@@ -38,12 +38,12 @@ ELF64_BOOTSTRAP_TEST_ENTRY_VA = 0x400000
 ELF64_BOOTSTRAP_TEST_WRITE_SYSCALL = 1
 ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x16
 ELF64_BOOTSTRAP_TEST_STDOUT_FD = 1
-ELF64_BOOTSTRAP_TEST_HELLO_VA = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x300
+ELF64_BOOTSTRAP_TEST_HELLO_VA = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x500
 ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT = b"hello\r\n"
 ELF64_BOOTSTRAP_TEST_HELLO_BUFFER = ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT + b"\x00"
 ELF64_BOOTSTRAP_TEST_HELLO_LENGTH = len(ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
 ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL = 60
-ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x2FE
+ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x4A8
 ELF64_BOOTSTRAP_TEST_EXIT_CODE = 42
 ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES = 8
 ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA = b"Overwritten in place by the Project Assembly OS.\n"
@@ -52,7 +52,7 @@ ELF64_BOOTSTRAP_TEST_FILE_MARKER = b"Project Assembly: CPL3 ext4 open/read verif
 ELF64_BOOTSTRAP_TEST_FILE_VA = ELF64_BOOTSTRAP_TEST_HELLO_VA + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES + 11
 ELF64_BOOTSTRAP_TEST_FILE_MARKER_VA = ELF64_BOOTSTRAP_TEST_FILE_VA + ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH
 ELF64_BOOTSTRAP_TEST_FILE_MARKER_LENGTH = len(ELF64_BOOTSTRAP_TEST_FILE_MARKER)
-ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE = 0x300 + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES + 11 + ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH + ELF64_BOOTSTRAP_TEST_FILE_MARKER_LENGTH
+ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE = 0x500 + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES + 11 + ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH + ELF64_BOOTSTRAP_TEST_FILE_MARKER_LENGTH
 
 ELF64_PAGE_PLAN_FLAG_VALID = 1
 ELF64_PAGE_MAP_USER = 1 << 0
@@ -706,7 +706,9 @@ LINUX_E2BIG = 7
 LINUX_EXDEV = 18
 LINUX_EINVAL = 22
 LINUX_ENAMETOOLONG = 36
+LINUX_EIO = 5
 LINUX_PATH_MAX = 4096
+LINUX_NAME_MAX = 255
 LINUX_EBUSY = 16
 LINUX_ENOSPC = 28
 LINUX_SYS_CLOCK_GETTIME = 228
@@ -908,7 +910,8 @@ LINUX_WRITE_MAX_BYTES = 4096
 LINUX_SYS_PRLIMIT64 = 302
 LINUX_SYS_GETCWD = 79
 LINUX_ENOENT = 2
-LINUX_NO_FS_PATH_SYSCALLS = (2, 21, 80, 89, 257, 267, 269)  # open access chdir readlink openat readlinkat faccessat
+LINUX_SYS_CHDIR = 80
+LINUX_NO_FS_PATH_SYSCALLS = (2, 21, 89, 257, 267, 269)  # open access readlink openat readlinkat faccessat
 LINUX_SYS_FCHDIR = 81
 LINUX_SYS_SCHED_RR_GET_INTERVAL = 148
 LINUX_SYS_IOPRIO_SET = 251
@@ -972,14 +975,20 @@ LINUX_SYS_SETDOMAINNAME = 171
 LINUX_UTS_NAME_MAX = 64
 LINUX_CAP_SETUID = 7
 LINUX_ENOTDIR = 20
+LINUX_EISDIR = 21
 LINUX_SYS_CLOSE = 3
 LINUX_SYS_OPEN = 2
 LINUX_SYS_OPENAT = 257
 LINUX_AT_FDCWD = -100
 LINUX_FD_EXT4_READ = 0x08
+LINUX_FD_EXT4_DIR = 0x04
 LINUX_EXT4_FD_COUNT = 8
+LINUX_EXT4_DIR_FD_COUNT = 4
+LINUX_EXT4_FILE_FD_BASE = LINUX_EXT4_DIR_FD_COUNT
+LINUX_EXT4_FILE_FD_COUNT = LINUX_EXT4_FD_COUNT - LINUX_EXT4_FILE_FD_BASE
 LINUX_O_LARGEFILE = 0x8000
 LINUX_O_NOCTTY = 0x100
+LINUX_O_DIRECTORY = 0x10000
 LINUX_EROFS = 30
 LINUX_SYS_READ = 0
 LINUX_SYS_FUTEX = 202
@@ -1139,6 +1148,36 @@ def linux_anon_stat_bytes() -> bytes:
 def linux_anon_statx_bytes() -> bytes:
     buf = bytearray(linux_fifo_statx_bytes())
     buf[28:30] = (0o600).to_bytes(2, "little")
+    return bytes(buf)
+
+
+def linux_ext4_file_statx_bytes(opened: "BootstrapRegularFile") -> bytes:
+    """Linux x86-64 statx layout for the cached ext4 regular file."""
+    buf = bytearray(linux_fifo_statx_bytes())
+    buf[4:8] = opened.block_size.to_bytes(4, "little")
+    buf[16:20] = opened.nlink.to_bytes(4, "little")
+    buf[20:24] = opened.uid.to_bytes(4, "little")
+    buf[24:28] = opened.gid.to_bytes(4, "little")
+    buf[28:30] = opened.mode.to_bytes(2, "little")
+    buf[32:40] = opened.inode.to_bytes(8, "little")
+    buf[40:48] = len(opened.data).to_bytes(8, "little")
+    buf[48:56] = opened.blocks.to_bytes(8, "little")
+    buf[128:132] = bytes(4)
+    return bytes(buf)
+
+
+def linux_ext4_dir_statx_bytes(opened: "BootstrapDirectory") -> bytes:
+    """Linux x86-64 statx layout for the cached ext4 root directory."""
+    buf = bytearray(linux_fifo_statx_bytes())
+    buf[4:8] = opened.block_size.to_bytes(4, "little")
+    buf[16:20] = opened.nlink.to_bytes(4, "little")
+    buf[20:24] = opened.uid.to_bytes(4, "little")
+    buf[24:28] = opened.gid.to_bytes(4, "little")
+    buf[28:30] = opened.mode.to_bytes(2, "little")
+    buf[32:40] = opened.inode.to_bytes(8, "little")
+    buf[40:48] = opened.size.to_bytes(8, "little")
+    buf[48:56] = opened.blocks.to_bytes(8, "little")
+    buf[128:132] = bytes(4)
     return bytes(buf)
 
 
@@ -1309,6 +1348,22 @@ class BootstrapRegularFile:
     nlink: int = 1
     blocks: int = 8
     block_size: int = 4096
+    status_flags: int = 0
+
+
+@dataclass
+class BootstrapDirectory:
+    inode: int = 2
+    mode: int = 0o040755
+    uid: int = 0
+    gid: int = 0
+    nlink: int = 5  # ., .. plus /bin, /tests, and mkfs.ext4's /lost+found
+    size: int = 4096
+    blocks: int = 8
+    block_size: int = 4096
+    offset: int = 0
+    refs: int = 0
+    status_flags: int = 0
 
 
 def linux_ext4_stat_bytes(opened: BootstrapRegularFile) -> bytes:
@@ -1323,6 +1378,407 @@ def linux_ext4_stat_bytes(opened: BootstrapRegularFile) -> bytes:
     buf[56:60] = opened.block_size.to_bytes(4, "little")
     buf[64:72] = opened.blocks.to_bytes(8, "little")
     return bytes(buf)
+
+
+def linux_ext4_dir_stat_bytes(opened: BootstrapDirectory) -> bytes:
+    """Linux x86-64 stat layout for the cached ext4 root directory."""
+    buf = bytearray(LINUX_STAT_SIZE)
+    buf[8:16] = opened.inode.to_bytes(8, "little")
+    buf[16:24] = opened.nlink.to_bytes(8, "little")
+    buf[24:28] = opened.mode.to_bytes(4, "little")
+    buf[28:32] = opened.uid.to_bytes(4, "little")
+    buf[32:36] = opened.gid.to_bytes(4, "little")
+    buf[48:56] = opened.size.to_bytes(8, "little")
+    buf[56:60] = opened.block_size.to_bytes(4, "little")
+    buf[64:72] = opened.blocks.to_bytes(8, "little")
+    return bytes(buf)
+
+
+def linux_ext4_validate_nvme_namespace(
+    identify_data: bytes,
+    filesystem_block_count: int,
+    lbas_per_filesystem_block: int,
+) -> int:
+    """Return NSZE when namespace format/capacity can host the ext4 volume."""
+    if len(identify_data) != 4096:
+        return -LINUX_EIO
+    if not 0 < filesystem_block_count <= 0xFFFFFFFFFFFFFFFF:
+        return -LINUX_EIO
+    if lbas_per_filesystem_block not in (2, 4, 8):
+        return -LINUX_EIO
+    namespace_size = int.from_bytes(identify_data[0:8], "little")
+    namespace_capacity = int.from_bytes(identify_data[8:16], "little")
+    namespace_utilization = int.from_bytes(identify_data[16:24], "little")
+    if (
+        not namespace_size
+        or not namespace_capacity
+        or namespace_capacity > namespace_size
+        or namespace_utilization > namespace_capacity
+    ):
+        return -LINUX_EIO
+    namespace_features = identify_data[24]
+    if namespace_features & 0xE0:  # NVMe 1.4 reserved NSFEAT bits
+        return -LINUX_EIO
+    if not (namespace_features & 0x01) and namespace_capacity != namespace_size:
+        return -LINUX_EIO
+    maximum_format = identify_data[25]
+    if maximum_format > 15:
+        return -LINUX_EIO
+    formatted_lba = identify_data[26]
+    if formatted_lba & 0xF0:  # reserved bits or extended metadata
+        return -LINUX_EIO
+    format_index = formatted_lba & 0x0F
+    if format_index > maximum_format:
+        return -LINUX_EIO
+    format_offset = 128 + format_index * 4
+    metadata_size = int.from_bytes(identify_data[format_offset:format_offset + 2], "little")
+    data_size_shift = identify_data[format_offset + 2]
+    if metadata_size != 0 or data_size_shift != 9:
+        return -LINUX_EIO
+    filesystem_lbas = filesystem_block_count * lbas_per_filesystem_block
+    if filesystem_lbas > 0xFFFFFFFFFFFFFFFF or filesystem_lbas > namespace_size:
+        return -LINUX_EIO
+    return namespace_size
+
+
+def linux_ext4_block_to_lba(
+    block: int,
+    block_count: int,
+    lba_shift: int,
+) -> int:
+    """Convert one in-range ext4 block to an NVMe LBA without overflow."""
+    if not 0 <= block <= 0xFFFFFFFFFFFFFFFF:
+        return -LINUX_EIO
+    if not 0 < block_count <= 0xFFFFFFFFFFFFFFFF or block >= block_count:
+        return -LINUX_EIO
+    if not 1 <= lba_shift <= 3:
+        return -LINUX_EIO
+    if block > (0xFFFFFFFFFFFFFFFF >> lba_shift):
+        return -LINUX_EIO
+    return block << lba_shift
+
+
+def linux_ext4_first_extent_block(
+    inode_block_area: bytes,
+    *,
+    block_count: int | None = None,
+) -> int:
+    """Return logical block zero's physical block, or -EIO for invalid metadata."""
+    if block_count is not None and not 0 < block_count <= 0xFFFFFFFFFFFFFFFF:
+        return -LINUX_EIO
+    if len(inode_block_area) != 60:
+        return -LINUX_EIO
+    magic, entries, maximum, depth = struct.unpack_from("<HHHH", inode_block_area, 0)
+    if magic != 0xF30A or not 1 <= entries <= maximum <= 4 or depth != 0:
+        return -LINUX_EIO
+    logical_start, extent_length, physical_high, physical_low = struct.unpack_from(
+        "<IHHI", inode_block_area, 12
+    )
+    if logical_start != 0 or not 1 <= extent_length <= 0x8000:
+        return -LINUX_EIO
+    physical_start = (physical_high << 32) | physical_low
+    if physical_start == 0:
+        return -LINUX_EIO
+    if block_count is not None and physical_start + extent_length > block_count:
+        return -LINUX_EIO
+    return physical_start
+
+
+EXT4_OS_LINUX = 0
+EXT4_FEATURE_INCOMPAT_FILETYPE = 0x02
+EXT4_FEATURE_INCOMPAT_EXTENTS = 0x40
+EXT4_FEATURE_INCOMPAT_64BIT = 0x80
+EXT4_FEATURE_INCOMPAT_FLEX_BG = 0x200
+EXT4_FEATURE_INCOMPAT_CSUM_SEED = 0x2000
+EXT4_FEATURE_RO_COMPAT_BIGALLOC = 0x0200
+EXT4_FEATURE_INCOMPAT_SUPPORTED = (
+    EXT4_FEATURE_INCOMPAT_FILETYPE
+    | EXT4_FEATURE_INCOMPAT_EXTENTS
+    | EXT4_FEATURE_INCOMPAT_64BIT
+    | EXT4_FEATURE_INCOMPAT_FLEX_BG
+    | EXT4_FEATURE_INCOMPAT_CSUM_SEED
+)
+
+
+def linux_ext4_validate_creator_os(creator_os: int) -> int:
+    """Require Linux inode osd2 semantics for the cached UID/GID decoder."""
+    if not 0 <= creator_os <= 0xFFFFFFFF or creator_os != EXT4_OS_LINUX:
+        return -LINUX_EIO
+    return 0
+
+
+def linux_ext4_validate_incompat_features(
+    features: int, ro_compat_features: int = 0,
+) -> int:
+    """Validate supported incompat bits and layout-sensitive ro-compat bits."""
+    if not 0 <= features <= 0xFFFFFFFF:
+        return -LINUX_EIO
+    if not features & EXT4_FEATURE_INCOMPAT_EXTENTS:
+        return -LINUX_EIO
+    if features & ~EXT4_FEATURE_INCOMPAT_SUPPORTED:
+        return -LINUX_EIO
+    if not 0 <= ro_compat_features <= 0xFFFFFFFF:
+        return -LINUX_EIO
+    if ro_compat_features & EXT4_FEATURE_RO_COMPAT_BIGALLOC:
+        return -LINUX_EIO
+    if (
+        features & EXT4_FEATURE_INCOMPAT_CSUM_SEED
+        and not ro_compat_features & 0x0400
+    ):
+        return -LINUX_EIO
+    return 0
+
+
+EXT4_INODE_HUGE_FILE_FL = 0x00040000
+EXT4_FEATURE_RO_COMPAT_HUGE_FILE = 0x0008
+
+
+def linux_ext4_inode_blocks_512(
+    inode: bytes, block_size: int, ro_compat_features: int,
+) -> int:
+    """Decode Linux ext4 i_blocks into the 512-byte units used by stat."""
+    if (
+        len(inode) < 128
+        or block_size not in (1024, 2048, 4096)
+        or not 0 <= ro_compat_features <= 0xFFFFFFFF
+    ):
+        return -LINUX_EIO
+    blocks = int.from_bytes(inode[0x1C:0x20], "little")
+    blocks |= int.from_bytes(inode[0x74:0x76], "little") << 32
+    flags = int.from_bytes(inode[0x20:0x24], "little")
+    if flags & EXT4_INODE_HUGE_FILE_FL:
+        if not ro_compat_features & EXT4_FEATURE_RO_COMPAT_HUGE_FILE:
+            return -LINUX_EIO
+        blocks *= block_size // 512
+    return blocks
+
+
+def linux_ext4_inode_owner_ids(inode: bytes) -> tuple[int, int] | int:
+    """Decode Linux ext4's 32-bit UID/GID from the base inode record."""
+    if len(inode) < 128:
+        return -LINUX_EIO
+    uid = int.from_bytes(inode[0x02:0x04], "little")
+    uid |= int.from_bytes(inode[0x78:0x7A], "little") << 16
+    gid = int.from_bytes(inode[0x18:0x1A], "little")
+    gid |= int.from_bytes(inode[0x7A:0x7C], "little") << 16
+    return uid, gid
+
+
+def linux_ext4_inode_location(
+    inode_number: int,
+    inode_count: int,
+    inodes_per_group: int,
+    inode_size: int,
+    block_size: int,
+    descriptor_size: int,
+    inode_table_start: int,
+    filesystem_block_count: int,
+) -> tuple[int, int] | int:
+    """Return an inode-table (physical block, byte offset), or -EIO.
+
+    This models the bounded single-block group-descriptor cache and prevents
+    32-bit multiplication from aliasing a distant group or inode onto an
+    earlier inode-table location.
+    """
+    u32_max = 0xFFFFFFFF
+    u64_max = 0xFFFFFFFFFFFFFFFF
+    if (
+        not 1 <= inode_number <= u32_max
+        or not 1 <= inode_count <= u32_max
+        or inode_number > inode_count
+        or not 1 <= inodes_per_group <= u32_max
+        or block_size not in (1024, 2048, 4096)
+        or not 128 <= inode_size <= block_size
+        or block_size % inode_size
+        or inodes_per_group < block_size // inode_size
+        or inodes_per_group > block_size * 8
+        or descriptor_size < 32
+        or descriptor_size > 1024
+        or (descriptor_size != 32 and (descriptor_size < 64 or descriptor_size % 8))
+        or descriptor_size & (descriptor_size - 1)
+        or not 1 <= inode_table_start <= u64_max
+        or not 1 <= filesystem_block_count <= u64_max
+    ):
+        return -LINUX_EIO
+
+    group, index = divmod(inode_number - 1, inodes_per_group)
+    descriptor_offset = group * descriptor_size
+    if descriptor_offset + descriptor_size > block_size:
+        return -LINUX_EIO
+
+    inode_byte_offset = index * inode_size
+    table_block_offset, within_block = divmod(inode_byte_offset, block_size)
+    if within_block + inode_size > block_size:
+        return -LINUX_EIO
+    if table_block_offset > u64_max - inode_table_start:
+        return -LINUX_EIO
+    physical_block = inode_table_start + table_block_offset
+    if physical_block >= filesystem_block_count:
+        return -LINUX_EIO
+    return physical_block, within_block
+
+
+def linux_ext4_dirent64_entries(
+    directory_block: bytes,
+    directory_size: int,
+    *,
+    has_filetype: bool = True,
+    inode_count: int | None = None,
+) -> list[tuple[int, int, bytes]]:
+    """Validate one root directory block and encode Linux getdents64 records.
+
+    Each tuple contains the ext4 record start, its next-visible-entry cookie, and
+    an aligned linux_dirent64 byte record. The entire ext4 chain is validated
+    before any record is returned to a caller.
+    """
+    if (
+        not isinstance(directory_block, bytes)
+        or isinstance(directory_size, bool)
+        or not isinstance(directory_size, int)
+        or not 0 <= directory_size <= len(directory_block)
+        or len(directory_block) > 4096
+    ):
+        raise ValueError("ext4 directory block bounds are invalid")
+    if inode_count is not None and (
+        isinstance(inode_count, bool)
+        or not isinstance(inode_count, int)
+        or not 0 <= inode_count <= 0xFFFFFFFF
+    ):
+        raise ValueError("ext4 inode count is invalid")
+    if not isinstance(has_filetype, bool):
+        raise ValueError("FILETYPE feature state must be boolean")
+
+    ext4_to_linux_type = (0, 8, 4, 2, 6, 1, 12, 10)
+    offset = 0
+    raw_records: list[tuple[int, int, bytes]] = []
+    while offset < directory_size:
+        remaining = directory_size - offset
+        if remaining < 8:
+            raise ValueError("truncated ext4 directory header")
+        inode = int.from_bytes(directory_block[offset:offset + 4], "little")
+        record_length = int.from_bytes(directory_block[offset + 4:offset + 6], "little")
+        name_length = (
+            directory_block[offset + 6]
+            if has_filetype
+            else int.from_bytes(directory_block[offset + 6:offset + 8], "little")
+        )
+        file_type = directory_block[offset + 7] if has_filetype else 0
+        if (
+            record_length < 8
+            or record_length & 3
+            or record_length > remaining
+            or name_length > LINUX_NAME_MAX
+            or name_length > record_length - 8
+        ):
+            raise ValueError("malformed ext4 directory record")
+        next_offset = offset + record_length
+        if inode:
+            name = directory_block[offset + 8:offset + 8 + name_length]
+            if (
+                name_length == 0
+                or b"\0" in name
+                or b"/" in name
+                or (inode_count is not None and inode > inode_count)
+                or (has_filetype and file_type > 7)
+            ):
+                raise ValueError("malformed active ext4 directory entry")
+            dtype = ext4_to_linux_type[file_type]
+            reclen = (20 + name_length + 7) & ~7
+            record = bytearray(
+                struct.pack("<QqHB", inode, next_offset, reclen, dtype)
+                + name
+                + b"\0"
+            )
+            record += bytes(reclen - len(record))
+            raw_records.append((offset, next_offset, bytes(record)))
+        offset = next_offset
+
+    # Linux updates each returned d_off to the position of the next visible
+    # entry (or EOF), passing over deleted inode-zero records in between.
+    records: list[tuple[int, int, bytes]] = []
+    for index, (start, _raw_end, record) in enumerate(raw_records):
+        cookie = (
+            raw_records[index + 1][0]
+            if index + 1 < len(raw_records)
+            else directory_size
+        )
+        mutable = bytearray(record)
+        struct.pack_into("<q", mutable, 8, cookie)
+        records.append((start, cookie, bytes(mutable)))
+    return records
+
+
+def linux_ext4_root_lookup(
+    directory_block: bytes,
+    directory_size: int,
+    name: bytes,
+    *,
+    has_filetype: bool = True,
+    inode_count: int | None = None,
+) -> int:
+    """Return a root dirent inode, -ENOENT for a miss, or -EIO for bad records."""
+    if inode_count is not None and not 0 <= inode_count <= 0xFFFFFFFF:
+        return -LINUX_EIO
+    if not name or len(name) > LINUX_NAME_MAX:
+        return -LINUX_ENOENT
+    if directory_size < 0 or directory_size > len(directory_block):
+        return -LINUX_EIO
+    offset = 0
+    found_inode = 0
+    while offset < directory_size:
+        if directory_size - offset < 8:
+            return -LINUX_EIO
+        inode = int.from_bytes(directory_block[offset:offset + 4], "little")
+        record_length = int.from_bytes(directory_block[offset + 4:offset + 6], "little")
+        name_length = (
+            directory_block[offset + 6]
+            if has_filetype
+            else int.from_bytes(directory_block[offset + 6:offset + 8], "little")
+        )
+        if (
+            record_length < 8
+            or record_length & 3
+            or offset + record_length > directory_size
+            or name_length > LINUX_NAME_MAX
+            or name_length > record_length - 8
+        ):
+            return -LINUX_EIO
+        if inode and name_length == 0:
+            return -LINUX_EIO
+        if inode:
+            entry_name = directory_block[offset + 8:offset + 8 + name_length]
+            if b"\0" in entry_name or b"/" in entry_name:
+                return -LINUX_EIO
+        if inode and inode_count is not None and inode > inode_count:
+            return -LINUX_EIO
+        if inode and has_filetype and directory_block[offset + 7] > 7:
+            return -LINUX_EIO
+        if inode and name_length == len(name):
+            entry_name = directory_block[offset + 8:offset + 8 + name_length]
+            if entry_name == name and not found_inode:
+                found_inode = inode
+        offset += record_length
+    return found_inode if found_inode else -LINUX_ENOENT
+
+
+LINUX_EXT4_ROOT_DIRECTORY_SIZE = 4096
+
+
+def linux_ext4_fixture_root_directory() -> bytes:
+    """Build a minimal valid root block containing the cached hello.txt inode."""
+    block = bytearray(LINUX_EXT4_ROOT_DIRECTORY_SIZE)
+    entries = (
+        (2, b".", 12, 2),
+        (2, b"..", 12, 2),
+        (12, b"hello.txt", LINUX_EXT4_ROOT_DIRECTORY_SIZE - 24, 1),
+    )
+    offset = 0
+    for inode, name, record_length, file_type in entries:
+        struct.pack_into("<IHB", block, offset, inode, record_length, len(name))
+        block[offset + 7] = file_type
+        block[offset + 8:offset + 8 + len(name)] = name
+        offset += record_length
+    return bytes(block)
 
 
 @dataclass
@@ -1386,6 +1842,15 @@ LINUX_SYS_MPROTECT = 10
 LINUX_SYS_MADVISE = 28
 LINUX_SYS_FSTAT = 5
 LINUX_SYS_LSEEK = 8
+LINUX_SYS_GETDENTS64 = 217
+LINUX_DT_UNKNOWN = 0
+LINUX_DT_FIFO = 1
+LINUX_DT_CHR = 2
+LINUX_DT_DIR = 4
+LINUX_DT_BLK = 6
+LINUX_DT_REG = 8
+LINUX_DT_LNK = 10
+LINUX_DT_SOCK = 12
 LINUX_SEEK_SET = 0
 LINUX_SEEK_CUR = 1
 LINUX_SEEK_END = 2
@@ -1487,12 +1952,21 @@ class BootstrapSyscallState:
     pipes: dict = field(default_factory=dict)
     eventfds: dict = field(default_factory=dict)
     regular_files: dict[int, BootstrapRegularFile] = field(default_factory=dict)
+    directories: dict[int, BootstrapDirectory] = field(default_factory=dict)
+    # M388: the syscall model validates every path component against a root
+    # directory block, just like the assembly ext4 dirent scanner.
+    root_directory_block: bytes = field(default_factory=linux_ext4_fixture_root_directory)
+    root_directory_size: int = LINUX_EXT4_ROOT_DIRECTORY_SIZE
+    root_dirent_has_filetype: bool = True
+    root_inode_count: int = 0xFFFFFFFF
 
     def _fd_open(self, fd: int, kind, cloexec: bool) -> None:
         self.fds[fd] = cloexec
         self.fd_kind[fd] = kind
         if kind != "console" and kind[0] == "f":
             self.regular_files[kind[1]].refs += 1
+        elif kind != "console" and kind[0] == "d":
+            self.directories[kind[1]].refs += 1
         elif kind != "console" and kind[0] == "e":
             self.eventfds[kind[1]].refs += 1
         elif kind != "console":
@@ -1509,6 +1983,10 @@ class BootstrapSyscallState:
             self.regular_files[kind[1]].refs -= 1
             if self.regular_files[kind[1]].refs == 0:
                 del self.regular_files[kind[1]]
+        elif kind != "console" and kind[0] == "d":
+            self.directories[kind[1]].refs -= 1
+            if self.directories[kind[1]].refs == 0:
+                del self.directories[kind[1]]
         elif kind != "console" and kind[0] == "e":
             self.eventfds[kind[1]].refs -= 1
             if self.eventfds[kind[1]].refs == 0:
@@ -1546,14 +2024,13 @@ class BootstrapSyscallState:
                 return -LINUX_ENOENT
         return -LINUX_ENAMETOOLONG
 
-    @staticmethod
-    def _read_user_path(address, readable_ranges, user_memory):
-        """Read a complete user pathname or return its negative Linux errno."""
+    def _root_path_inode(self, address, dirfd, readable_ranges, user_memory):
+        # Resolve the root and the cached regular-file inode. The mounted tree
+        # currently has no traversable subdirectories beyond inode 2.
         path = bytearray()
+        terminated = False
         for offset in range(LINUX_PATH_MAX):
             pointer = address + offset
-            if pointer > 0xFFFFFFFFFFFFFFFF:
-                return -LINUX_EFAULT
             for low, high in readable_ranges:
                 if low <= pointer < high:
                     segment = (user_memory or {}).get(low, bytes(high - low))
@@ -1562,15 +2039,60 @@ class BootstrapSyscallState:
             else:
                 return -LINUX_EFAULT
             if byte == 0:
-                return bytes(path)
+                terminated = True
+                break
             path.append(byte)
-        return -LINUX_ENAMETOOLONG
+        if not terminated:
+            return -LINUX_ENAMETOOLONG
+        if not path:
+            return -LINUX_ENOENT
 
-    def _cached_ext4_stat_bytes(self) -> bytes:
-        opened = next(iter(self.regular_files.values()), None)
-        if opened is None:
-            opened = BootstrapRegularFile(ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA)
-        return linux_ext4_stat_bytes(opened)
+        if not path.startswith(b"/") and dirfd != LINUX_AT_FDCWD:
+            if dirfd < 0 or dirfd >= LINUX_NOFILE_LIMIT or dirfd not in self.fds:
+                return -LINUX_EBADF
+            base_kind = self.fd_kind[dirfd]
+            if base_kind == "console" or base_kind[0] != "d":
+                return -LINUX_ENOTDIR
+            if self.directories[base_kind[1]].inode != 2:
+                return -LINUX_ENOTDIR
+
+        cursor = 0
+        while cursor < len(path):
+            while cursor < len(path) and path[cursor] == ord("/"):
+                cursor += 1
+            if cursor == len(path):
+                break
+            start = cursor
+            while cursor < len(path) and path[cursor] != ord("/"):
+                cursor += 1
+            component = bytes(path[start:cursor])
+            if len(component) > LINUX_NAME_MAX:
+                return -LINUX_ENAMETOOLONG
+            if component in (b".", b".."):
+                continue
+            inode = linux_ext4_root_lookup(
+                self.root_directory_block,
+                self.root_directory_size,
+                component,
+                has_filetype=self.root_dirent_has_filetype,
+                inode_count=self.root_inode_count,
+            )
+            if inode < 0:
+                return inode
+            if inode == 12:
+                if cursor < len(path):
+                    return -LINUX_ENOTDIR
+                return 12
+            return -LINUX_ENOENT
+        return 2
+
+    def _chdir_path_result(self, address, readable_ranges, user_memory):
+        inode = self._root_path_inode(
+            address, LINUX_AT_FDCWD, readable_ranges, user_memory,
+        )
+        if inode < 0:
+            return inode
+        return 0 if inode == 2 else -LINUX_ENOTDIR
 
     def dispatch(
         self,
@@ -1595,6 +2117,23 @@ class BootstrapSyscallState:
             or (live_cr3 & 0xFFF) != 0
         ):
             return BootstrapSyscallResult(False)
+
+        # Linux types these fd/cmd fields as unsigned int, so only the low 32
+        # register bits participate in descriptor and command lookup.
+        if syscall_number in (
+            LINUX_SYS_READ, LINUX_SYS_WRITE, LINUX_SYS_CLOSE, LINUX_SYS_DUP,
+            LINUX_SYS_DUP2, LINUX_SYS_DUP3, LINUX_SYS_FCNTL, LINUX_SYS_FSTAT,
+            LINUX_SYS_IOCTL, LINUX_SYS_FCHDIR, LINUX_SYS_FCHMOD, LINUX_SYS_FCHOWN,
+            LINUX_SYS_FSYNC, LINUX_SYS_FDATASYNC, LINUX_SYS_SYNCFS, LINUX_SYS_FLOCK,
+            LINUX_SYS_FADVISE64, LINUX_SYS_READAHEAD,
+        ):
+            arg0 &= 0xFFFFFFFF
+        if syscall_number in (LINUX_SYS_DUP2, LINUX_SYS_DUP3):
+            arg1 &= 0xFFFFFFFF
+        if syscall_number == LINUX_SYS_DUP3:
+            arg2 &= 0xFFFFFFFF
+        if syscall_number == LINUX_SYS_FCNTL:
+            arg1 &= 0xFFFFFFFF
 
         if syscall_number in (LINUX_SYS_READ, LINUX_SYS_WRITE) and self.fd_kind.get(arg0, "console") != "console" and self.fd_kind[arg0][0] == "e":
             # M288: eventfd read takes the counter (or 1 with EFD_SEMAPHORE),
@@ -1625,18 +2164,86 @@ class BootstrapSyscallState:
             return BootstrapSyscallResult(True, return_value=8)
         if syscall_number in (LINUX_SYS_READV, LINUX_SYS_WRITEV) and self.fd_kind.get(arg0, "console") != "console" and self.fd_kind[arg0][0] == "e":
             return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+        if syscall_number == LINUX_SYS_GETDENTS64:
+            # M388: fd and count are Linux unsigned-int syscall arguments.
+            fd = arg0 & 0xFFFFFFFF
+            count = arg2 & 0xFFFFFFFF
+            if fd not in self.fds:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            kind = self.fd_kind[fd]
+            if kind == "console" or kind[0] != "d":
+                return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)
+            opened = self.directories[kind[1]]
+            if not 0 <= opened.offset <= self.root_directory_size:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EIO)
+            try:
+                entries = linux_ext4_dirent64_entries(
+                    self.root_directory_block,
+                    self.root_directory_size,
+                    has_filetype=self.root_dirent_has_filetype,
+                    inode_count=self.root_inode_count,
+                )
+            except ValueError:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EIO)
+            valid_positions = {0}
+            boundary = 0
+            while boundary < self.root_directory_size:
+                record_length = int.from_bytes(
+                    self.root_directory_block[boundary + 4:boundary + 6],
+                    "little",
+                )
+                boundary += record_length
+                valid_positions.add(boundary)
+            if opened.offset not in valid_positions:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EIO)
+
+            output = bytearray()
+            next_offset = opened.offset
+            stopped_early = False
+            for entry_start, entry_next, record in entries:
+                if entry_start < opened.offset:
+                    continue
+                if len(output) + len(record) > count:
+                    if not output:
+                        # ext4 has consumed any deleted records before this
+                        # first live entry; keep the cursor at that entry.
+                        opened.offset = entry_start
+                        return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                    stopped_early = True
+                    break
+                destination = arg1 + len(output)
+                if (
+                    destination < 0
+                    or destination > 0xFFFFFFFFFFFFFFFF - len(record)
+                    or not any(
+                        start <= destination and destination + len(record) <= limit
+                        for start, limit in writable_ranges
+                    )
+                ):
+                    if not output:
+                        # As with -EINVAL, a first-record fault leaves the
+                        # current live entry pending after skipped tombstones.
+                        opened.offset = entry_start
+                        return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+                    stopped_early = True
+                    break
+                output.extend(record)
+                next_offset = entry_next
+            if not stopped_early:
+                next_offset = self.root_directory_size
+            opened.offset = next_offset
+            return BootstrapSyscallResult(True, return_value=len(output), output=bytes(output))
         if syscall_number in (LINUX_SYS_OPEN, LINUX_SYS_OPENAT):
-            # M385: a bounded read-only lookup of the Stage 5 ext4 /hello.txt.
+            # M388: the cached ext4 root can be opened, then used as openat's
+            # directory base for its existing /hello.txt regular-file entry.
             if syscall_number == LINUX_SYS_OPEN:
                 path_address, flags = arg0, arg1 & 0xFFFFFFFF
+                dirfd = LINUX_AT_FDCWD
             else:
-                # dirfd is a 32-bit int: compare only the low 32 bits.
-                if (arg0 & 0xFFFFFFFF) != (LINUX_AT_FDCWD & 0xFFFFFFFF):
-                    return BootstrapSyscallResult(
-                        True,
-                        return_value=-LINUX_EBADF if arg0 not in self.fds else -LINUX_ENOTDIR,
-                    )
                 path_address, flags = arg1, arg2 & 0xFFFFFFFF
+                dirfd = arg0 & 0xFFFFFFFF
+                if dirfd & 0x80000000:
+                    dirfd -= 0x100000000
             path = bytearray()
             terminated = False
             for offset in range(LINUX_PATH_MAX):
@@ -1654,23 +2261,101 @@ class BootstrapSyscallState:
                 path.append(byte)
             if not terminated:
                 return BootstrapSyscallResult(True, return_value=-LINUX_ENAMETOOLONG)
-            if bytes(path) != b"/hello.txt":
+            path_bytes = bytes(path)
+            if not path_bytes:
                 return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
+            absolute = path_bytes.startswith(b"/")
+            if syscall_number == LINUX_SYS_OPENAT and not absolute:
+                if dirfd != LINUX_AT_FDCWD:
+                    if dirfd < 0 or dirfd >= LINUX_NOFILE_LIMIT or dirfd not in self.fds:
+                        return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+                    base_kind = self.fd_kind[dirfd]
+                    if base_kind == "console" or base_kind[0] != "d":
+                        return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)
+                    if self.directories[base_kind[1]].inode != 2:
+                        return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)
+            # The bounded root walker folds repeated separators and root
+            # "."/".." components, but never traverses beneath a real entry.
+            component = None
+            cursor = 0
+            while cursor < len(path_bytes):
+                while cursor < len(path_bytes) and path_bytes[cursor] == ord("/"):
+                    cursor += 1
+                if cursor == len(path_bytes):
+                    break
+                start = cursor
+                while cursor < len(path_bytes) and path_bytes[cursor] != ord("/"):
+                    cursor += 1
+                part = path_bytes[start:cursor]
+                if len(part) > LINUX_NAME_MAX:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_ENAMETOOLONG)
+                if part in (b".", b".."):
+                    continue
+                # Scan the directory even for names outside the one-inode
+                # cache, so malformed dirents take precedence over ENOENT.
+                inode = linux_ext4_root_lookup(
+                    self.root_directory_block,
+                    self.root_directory_size,
+                    part,
+                    has_filetype=self.root_dirent_has_filetype,
+                    inode_count=self.root_inode_count,
+                )
+                if inode < 0:
+                    return BootstrapSyscallResult(True, return_value=inode)
+                if inode != 12:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
+                if cursor < len(path_bytes):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)
+                component = part
+                break
+            is_root = component is None
+            if is_root:
+                access = flags & 3
+                if access == 3:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                if access:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EISDIR)
+                allowed = LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK | LINUX_O_DIRECTORY
+                if flags & ~allowed:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                fd = next((candidate for candidate in range(3, LINUX_NOFILE_LIMIT) if candidate not in self.fds), None)
+                if fd is None:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EMFILE)
+                used_handles = set(self.regular_files) | set(self.directories)
+                handle = next((candidate for candidate in range(LINUX_EXT4_DIR_FD_COUNT) if candidate not in used_handles), None)
+                if handle is None:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EMFILE)
+                status_flags = LINUX_O_LARGEFILE | (flags & (LINUX_O_NONBLOCK | LINUX_O_DIRECTORY))
+                self.directories[handle] = BootstrapDirectory(status_flags=status_flags)
+                self._fd_open(fd, ("d", handle), bool(flags & LINUX_O_CLOEXEC))
+                return BootstrapSyscallResult(True, return_value=fd)
+            if component != b"hello.txt":
+                return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
+            if flags & LINUX_O_DIRECTORY:
+                return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)
             access = flags & 3
             if access == 3:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             if access:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EROFS)
-            allowed = LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK
+            allowed = LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK | LINUX_O_DIRECTORY
             if flags & ~allowed:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             fd = next((candidate for candidate in range(3, LINUX_NOFILE_LIMIT) if candidate not in self.fds), None)
             if fd is None:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EMFILE)
-            handle = next((candidate for candidate in range(LINUX_EXT4_FD_COUNT) if candidate not in self.regular_files), None)
+            used_handles = set(self.regular_files) | set(self.directories)
+            handle = next((candidate for candidate in range(
+                LINUX_EXT4_FILE_FD_BASE,
+                LINUX_EXT4_FILE_FD_BASE + LINUX_EXT4_FILE_FD_COUNT,
+            ) if candidate not in used_handles), None)
             if handle is None:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EMFILE)
-            self.regular_files[handle] = BootstrapRegularFile(ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA)
+            status_flags = LINUX_O_LARGEFILE | (flags & LINUX_O_NONBLOCK)
+            self.regular_files[handle] = BootstrapRegularFile(
+                ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA,
+                status_flags=status_flags,
+            )
             self._fd_open(fd, ("f", handle), bool(flags & LINUX_O_CLOEXEC))
             return BootstrapSyscallResult(True, return_value=fd)
 
@@ -1794,15 +2479,29 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=-LINUX_ESPIPE)
             return BootstrapSyscallResult(True, return_value=-LINUX_ENODEV)
         if syscall_number in (LINUX_SYS_FADVISE64, LINUX_SYS_READAHEAD):
-            # M320: no open fd is a regular file. fadvise64 on a pipe is
-            # -ESPIPE; readahead needs a readable fd.
+            # M388: the single-block ext4 cache accepts the standard fadvise
+            # hints as no-ops; pipe and non-file descriptor behavior is kept.
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             kind = self.fd_kind[arg0]
-            if syscall_number == LINUX_SYS_FADVISE64 and kind != "console" and kind[0] in "rw":
-                return BootstrapSyscallResult(True, return_value=-LINUX_ESPIPE)
-            if syscall_number == LINUX_SYS_READAHEAD and kind != "console" and kind[0] == "w":
+            if syscall_number == LINUX_SYS_FADVISE64:
+                if kind != "console" and kind[0] in "rw":
+                    return BootstrapSyscallResult(True, return_value=-LINUX_ESPIPE)
+                offset = arg1 - (1 << 64) if arg1 >= (1 << 63) else arg1
+                length = arg2 - (1 << 64) if arg2 >= (1 << 63) else arg2
+                advice = arg3 & 0xFFFFFFFF
+                if offset < 0 or length < 0 or advice > 5:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                if kind != "console" and kind[0] in ("f", "d"):
+                    return BootstrapSyscallResult(True, return_value=0)
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if kind != "console" and kind[0] == "w":
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            if kind != "console" and kind[0] == "f":
+                offset = arg1 - (1 << 64) if arg1 >= (1 << 63) else arg1
+                if offset < 0 or arg2 >= (1 << 63):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                return BootstrapSyscallResult(True, return_value=0)
             return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
         if syscall_number in (LINUX_SYS_CHROOT, LINUX_SYS_PIVOT_ROOT):
             # M319: chroot looks its path up first; pivot_root needs
@@ -2001,25 +2700,29 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
             return BootstrapSyscallResult(True, return_value=0)
         if syscall_number in (LINUX_SYS_STAT, LINUX_SYS_LSTAT):
-            # M390: lstat is identical because the cached entry is not a symlink.
-            path = self._read_user_path(arg0, readable_ranges, user_memory)
-            if isinstance(path, int):
-                return BootstrapSyscallResult(True, return_value=path)
-            if path not in (b"/hello.txt", b"hello.txt"):
-                return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
+            inode = self._root_path_inode(
+                arg0, LINUX_AT_FDCWD, readable_ranges, user_memory,
+            )
+            if inode < 0:
+                return BootstrapSyscallResult(True, return_value=inode)
+            stat = (
+                linux_ext4_dir_stat_bytes(BootstrapDirectory())
+                if inode == 2
+                else linux_ext4_stat_bytes(BootstrapRegularFile(ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA))
+            )
             for start, limit in writable_ranges:
                 if start <= arg1 and arg1 + LINUX_STAT_SIZE <= limit:
-                    return BootstrapSyscallResult(
-                        True, return_value=0, output=self._cached_ext4_stat_bytes()
-                    )
+                    return BootstrapSyscallResult(True, return_value=0, output=stat)
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number == LINUX_SYS_CREAT:
             # M381: like open with O_CREAT: there is nowhere to create files.
             return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg0, readable_ranges, user_memory))
         if syscall_number in (LINUX_SYS_FCHMOD, LINUX_SYS_FCHOWN):
-            # M380: console/pipe inodes have fixed attributes.
+            # M388: ext4 descriptors refer to the read-only mounted filesystem.
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            if self.fd_kind[arg0] != "console" and self.fd_kind[arg0][0] in ("f", "d"):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EROFS)
             if syscall_number == LINUX_SYS_FCHOWN and (arg1 & arg2 & 0xFFFFFFFF) == 0xFFFFFFFF:
                 return BootstrapSyscallResult(True, return_value=0)
             return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)
@@ -2285,6 +2988,8 @@ class BootstrapSyscallState:
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             kind = self.fd_kind[arg0]
+            if kind != "console" and kind[0] == "d":
+                return BootstrapSyscallResult(True, return_value=-LINUX_EISDIR)
             if kind != "console" and kind[0] != "r":
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             if arg2 > 1024:
@@ -2359,7 +3064,7 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             if self.fd_kind[arg0] != "console":
                 # M287: FIONREAD counts the bytes buffered in the pipe.
-                if arg1 & 0xFFFFFFFF == LINUX_FIONREAD and self.fd_kind[arg0][0] != "e":
+                if arg1 & 0xFFFFFFFF == LINUX_FIONREAD and self.fd_kind[arg0][0] in ("r", "w"):
                     if not any(low <= arg2 and arg2 + 4 <= high for low, high in writable_ranges):
                         return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
                     count = len(self.pipes[self.fd_kind[arg0][1]].data)
@@ -2481,6 +3186,11 @@ class BootstrapSyscallState:
             if ELF64_BOOTSTRAP_HEAP_BASE <= arg0 <= ELF64_BOOTSTRAP_HEAP_LIMIT:
                 self.current_break = arg0
             return BootstrapSyscallResult(True, return_value=self.current_break)
+        if syscall_number == LINUX_SYS_CHDIR:
+            return BootstrapSyscallResult(
+                True,
+                return_value=self._chdir_path_result(arg0, readable_ranges, user_memory),
+            )
         if syscall_number in LINUX_NO_FS_PATH_SYSCALLS:
             # M309: the path is read to its NUL first (EFAULT/ENAMETOOLONG).
             path = arg1 if syscall_number in (257, 267, 269) else arg0
@@ -2592,7 +3302,9 @@ class BootstrapSyscallState:
                 if kind == "console":
                     return BootstrapSyscallResult(True, return_value=LINUX_O_RDWR)
                 if kind[0] == "f":
-                    return BootstrapSyscallResult(True, return_value=0)
+                    return BootstrapSyscallResult(True, return_value=self.regular_files[kind[1]].status_flags)
+                if kind[0] == "d":
+                    return BootstrapSyscallResult(True, return_value=self.directories[kind[1]].status_flags)
                 if kind[0] == "e":
                     return BootstrapSyscallResult(True, return_value=LINUX_O_RDWR | (LINUX_O_NONBLOCK if self.eventfds[kind[1]].nonblock else 0))
                 pipe = self.pipes[kind[1]]
@@ -2600,10 +3312,14 @@ class BootstrapSyscallState:
                     return BootstrapSyscallResult(True, return_value=LINUX_O_NONBLOCK if pipe.nonblock_read else 0)
                 return BootstrapSyscallResult(True, return_value=1 | (LINUX_O_NONBLOCK if pipe.nonblock_write else 0))
             if arg1 == LINUX_F_SETFL:
-                # M287: only O_NONBLOCK changes anything (on a pipe end).
+                # M287/M388: only O_NONBLOCK changes; ext4 flags live on the shared description.
                 kind = self.fd_kind[arg0]
                 if kind != "console" and kind[0] == "f":
-                    pass
+                    opened = self.regular_files[kind[1]]
+                    opened.status_flags = (opened.status_flags & ~LINUX_O_NONBLOCK) | (arg2 & LINUX_O_NONBLOCK)
+                elif kind != "console" and kind[0] == "d":
+                    opened = self.directories[kind[1]]
+                    opened.status_flags = (opened.status_flags & ~LINUX_O_NONBLOCK) | (arg2 & LINUX_O_NONBLOCK)
                 elif kind != "console" and kind[0] == "e":
                     self.eventfds[kind[1]].nonblock = bool(arg2 & LINUX_O_NONBLOCK)
                 elif kind != "console":
@@ -2666,6 +3382,8 @@ class BootstrapSyscallState:
                             revents = LINUX_POLLNVAL
                         elif fd >= 0 and self.fd_kind[fd] == "console":
                             revents = events & LINUX_POLLOUT
+                        elif fd >= 0 and self.fd_kind[fd][0] in ("f", "d"):
+                            revents = events & (LINUX_POLLIN | LINUX_POLLOUT)
                         elif fd >= 0 and self.fd_kind[fd][0] == "e":
                             event = self.eventfds[self.fd_kind[fd][1]]
                             revents = (events & LINUX_POLLIN if event.counter else 0) | (events & LINUX_POLLOUT if event.counter < LINUX_EVENTFD_MAX else 0)
@@ -2743,6 +3461,8 @@ class BootstrapSyscallState:
                     output = opened.data[opened.offset:opened.offset + count]
                     opened.offset += count
                     return BootstrapSyscallResult(True, return_value=count, output=output)
+                if kind[0] == "d":
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EISDIR)
                 # M286: read from a pipe; an empty pipe with writers left
                 # would block forever (one thread), so it reports -EAGAIN.
                 if kind[0] != "r":
@@ -2864,10 +3584,11 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=-LINUX_ENOMEM)
             return BootstrapSyscallResult(True, return_value=0)
         if syscall_number in (LINUX_SYS_FSYNC, LINUX_SYS_FDATASYNC):
-            # M289: every open descriptor is a tty, pipe or eventfd, none of
-            # which can be synced: -EINVAL, as on Linux.
+            # M388: the read-only ext4 superblock is already synchronized.
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            if self.fd_kind[arg0] != "console" and self.fd_kind[arg0][0] in ("f", "d"):
+                return BootstrapSyscallResult(True, return_value=0)
             return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
         if syscall_number == LINUX_SYS_RSEQ:
             # M300: rseq(ptr, len, flags, sig) registers one 32-byte-aligned
@@ -3036,9 +3757,11 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
             return BootstrapSyscallResult(True, return_value=0, output=bytes(16))
         if syscall_number == LINUX_SYS_FCHDIR:
-            # M291: no descriptor names a directory.
+            # M388: root directory fds name the process's existing cwd (/).
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            if self.fd_kind[arg0][0] == "d":
+                return BootstrapSyscallResult(True, return_value=0)
             return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)
         if syscall_number == LINUX_SYS_FTRUNCATE:
             # M290: no descriptor names a regular file, so -EINVAL.
@@ -3171,48 +3894,83 @@ class BootstrapSyscallState:
             if first is None:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
             if first != 0:
-                return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg1, readable_ranges, user_memory))
+                raw_dirfd = arg0 & 0xFFFFFFFF
+                dirfd = raw_dirfd - 0x100000000 if raw_dirfd & 0x80000000 else raw_dirfd
+                inode = self._root_path_inode(arg1, dirfd, readable_ranges, user_memory)
+                if inode < 0:
+                    return BootstrapSyscallResult(True, return_value=inode)
+                statx = (
+                    linux_ext4_dir_statx_bytes(BootstrapDirectory())
+                    if inode == 2
+                    else linux_ext4_file_statx_bytes(BootstrapRegularFile(ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA))
+                )
+                for start, limit in writable_ranges:
+                    if start <= arg4 and arg4 + LINUX_STATX_SIZE <= limit:
+                        return BootstrapSyscallResult(True, return_value=0, output=statx)
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
             if not flags & LINUX_AT_EMPTY_PATH:
                 return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
-            if arg0 & 0xFFFFFFFF not in self.fds:
+            raw_dirfd = arg0 & 0xFFFFFFFF
+            dirfd = raw_dirfd - 0x100000000 if raw_dirfd & 0x80000000 else raw_dirfd
+            if dirfd != LINUX_AT_FDCWD and raw_dirfd not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             for start, limit in writable_ranges:
                 if start <= arg4 and arg4 + LINUX_STATX_SIZE <= limit:
-                    kind = self.fd_kind[arg0 & 0xFFFFFFFF]
-                    statx = linux_tty_statx_bytes() if kind == "console" else linux_anon_statx_bytes() if kind[0] == "e" else linux_fifo_statx_bytes()
+                    if dirfd == LINUX_AT_FDCWD:
+                        statx = linux_ext4_dir_statx_bytes(BootstrapDirectory())
+                    else:
+                        kind = self.fd_kind[raw_dirfd]
+                        statx = (
+                            linux_tty_statx_bytes() if kind == "console"
+                            else linux_anon_statx_bytes() if kind[0] == "e"
+                            else linux_ext4_file_statx_bytes(self.regular_files[kind[1]]) if kind[0] == "f"
+                            else linux_ext4_dir_statx_bytes(self.directories[kind[1]]) if kind[0] == "d"
+                            else linux_fifo_statx_bytes()
+                        )
                     return BootstrapSyscallResult(True, return_value=0, output=statx)
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number == LINUX_SYS_NEWFSTATAT:
-            # M390 resolves the first cached path; the empty-path descriptor
-            # operation from M270 remains unchanged.
-            if arg3 & 0xFFFFFFFF & ~LINUX_NEWFSTATAT_VALID_FLAGS:
+            # M270/M388: AT_EMPTY_PATH is fstat(dirfd); nonempty paths resolve
+            # against AT_FDCWD or a root-directory fd.
+            flags = arg3 & 0xFFFFFFFF
+            if flags & ~LINUX_NEWFSTATAT_VALID_FLAGS:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
-            # Linux treats a NULL pathname like an empty string for
-            # newfstatat when AT_EMPTY_PATH is supported.
-            path = b"" if arg1 == 0 else self._read_user_path(arg1, readable_ranges, user_memory)
-            if isinstance(path, int):
-                return BootstrapSyscallResult(True, return_value=path)
-            if not path:
-                if not arg3 & LINUX_AT_EMPTY_PATH:
-                    return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
-                arg0, arg1 = arg0 & 0xFFFFFFFF, arg2
-                syscall_number = LINUX_SYS_FSTAT
-            else:
-                if path not in (b"/hello.txt", b"hello.txt"):
-                    return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
-                if path == b"hello.txt":
-                    at_fdcwd = LINUX_AT_FDCWD & ((1 << 64) - 1)
-                    if (arg0 & ((1 << 64) - 1)) != at_fdcwd:
-                        return BootstrapSyscallResult(
-                            True,
-                            return_value=-LINUX_EBADF if arg0 not in self.fds else -LINUX_ENOTDIR,
-                        )
+            # M390: Linux treats a NULL pathname like an empty string when
+            # AT_EMPTY_PATH is set.
+            first = 0 if arg1 == 0 and flags & LINUX_AT_EMPTY_PATH else None
+            for low, high in readable_ranges if first is None else ():
+                if low <= arg1 < high:
+                    first = (user_memory or {}).get(low, bytes(high - low))[arg1 - low:arg1 - low + 1].ljust(1, b"\0")[0]
+                    break
+            if first is None:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            if first != 0:
+                raw_dirfd = arg0 & 0xFFFFFFFF
+                dirfd = raw_dirfd - 0x100000000 if raw_dirfd & 0x80000000 else raw_dirfd
+                inode = self._root_path_inode(arg1, dirfd, readable_ranges, user_memory)
+                if inode < 0:
+                    return BootstrapSyscallResult(True, return_value=inode)
+                stat = (
+                    linux_ext4_dir_stat_bytes(BootstrapDirectory())
+                    if inode == 2
+                    else linux_ext4_stat_bytes(BootstrapRegularFile(ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA))
+                )
                 for start, limit in writable_ranges:
                     if start <= arg2 and arg2 + LINUX_STAT_SIZE <= limit:
-                        return BootstrapSyscallResult(
-                            True, return_value=0, output=self._cached_ext4_stat_bytes()
-                        )
+                        return BootstrapSyscallResult(True, return_value=0, output=stat)
                 return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            if not flags & LINUX_AT_EMPTY_PATH:
+                return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
+            raw_dirfd = arg0 & 0xFFFFFFFF
+            dirfd = raw_dirfd - 0x100000000 if raw_dirfd & 0x80000000 else raw_dirfd
+            if dirfd == LINUX_AT_FDCWD:
+                stat = linux_ext4_dir_stat_bytes(BootstrapDirectory())
+                for start, limit in writable_ranges:
+                    if start <= arg2 and arg2 + LINUX_STAT_SIZE <= limit:
+                        return BootstrapSyscallResult(True, return_value=0, output=stat)
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            arg0, arg1 = raw_dirfd, arg2
+            syscall_number = LINUX_SYS_FSTAT
         if syscall_number == LINUX_SYS_FSTAT:
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
@@ -3223,26 +3981,85 @@ class BootstrapSyscallState:
                         linux_tty_stat_bytes() if kind == "console"
                         else linux_anon_stat_bytes() if kind[0] == "e"
                         else linux_ext4_stat_bytes(self.regular_files[kind[1]]) if kind[0] == "f"
+                        else linux_ext4_dir_stat_bytes(self.directories[kind[1]]) if kind[0] == "d"
                         else linux_fifo_stat_bytes()
                     )
                     return BootstrapSyscallResult(True, return_value=0, output=stat)
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number == LINUX_SYS_LSEEK:
-            if arg0 not in self.fds:
+            # Linux declares fd and whence as unsigned int; offset stays 64-bit.
+            fd = arg0 & 0xFFFFFFFF
+            whence = arg2 & 0xFFFFFFFF
+            if fd not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
-            kind = self.fd_kind[arg0]
-            if kind == "console" or kind[0] != "f":
+            kind = self.fd_kind[fd]
+            if kind == "console" or kind[0] not in ("d", "f"):
                 return BootstrapSyscallResult(True, return_value=-LINUX_ESPIPE)
-            opened = self.regular_files[kind[1]]
-            if arg2 == LINUX_SEEK_SET:
-                base = 0
-            elif arg2 == LINUX_SEEK_CUR:
-                base = opened.offset
-            elif arg2 == LINUX_SEEK_END:
-                base = len(opened.data)
-            else:
+            if whence not in (LINUX_SEEK_SET, LINUX_SEEK_CUR, LINUX_SEEK_END):
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             offset = arg1 - (1 << 64) if arg1 >= (1 << 63) else arg1
+
+            if kind[0] == "d":
+                opened = self.directories[kind[1]]
+                if (
+                    not isinstance(self.root_directory_block, bytes)
+                    or isinstance(self.root_directory_size, bool)
+                    or not isinstance(self.root_directory_size, int)
+                    or not 0 <= self.root_directory_size <= len(self.root_directory_block)
+                    or len(self.root_directory_block) > 4096
+                    or self.root_directory_size > 4096
+                ):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EIO)
+                # Validate every record length and collect all source cookies,
+                # including deleted entries that still occupy directory bytes.
+                boundaries = {0}
+                boundary = 0
+                while boundary < self.root_directory_size:
+                    remaining = self.root_directory_size - boundary
+                    if remaining < 8:
+                        return BootstrapSyscallResult(True, return_value=-LINUX_EIO)
+                    record_length = int.from_bytes(
+                        self.root_directory_block[boundary + 4:boundary + 6],
+                        "little",
+                    )
+                    if (
+                        record_length < 8
+                        or record_length & 3
+                        or record_length > remaining
+                    ):
+                        return BootstrapSyscallResult(True, return_value=-LINUX_EIO)
+                    boundary += record_length
+                    boundaries.add(boundary)
+                if whence == LINUX_SEEK_SET:
+                    base = 0
+                elif whence == LINUX_SEEK_CUR:
+                    base = opened.offset
+                else:
+                    base = self.root_directory_size
+                position = base + offset
+                if position < 0:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                if position >= (1 << 63):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EOVERFLOW)
+                if position > self.root_directory_size:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+
+                # Directory cookies are record-boundary positions. Include
+                # deleted inode-zero records because they occupy source bytes.
+                if position not in boundaries:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                opened.offset = position
+                return BootstrapSyscallResult(True, return_value=position)
+
+            if kind[0] != "f":
+                return BootstrapSyscallResult(True, return_value=-LINUX_ESPIPE)
+            opened = self.regular_files[kind[1]]
+            if whence == LINUX_SEEK_SET:
+                base = 0
+            elif whence == LINUX_SEEK_CUR:
+                base = opened.offset
+            else:
+                base = len(opened.data)
             position = base + offset
             if position < 0:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)

@@ -48,6 +48,10 @@ debugfs -w -R "set_inode_field <2> ctime 20231114221320" \
 
 debugfs -R 'stat /bin/busybox' "$WORK/nvme-ext4-busybox.img" >/dev/null 2>&1
 debugfs -R 'stat /tests/busybox.sh' "$WORK/nvme-ext4-busybox.img" >/dev/null 2>&1
+root_stat="$(debugfs -R 'stat <2>' "$WORK/nvme-ext4-busybox.img" 2>/dev/null)"
+grep -Eq 'Size:[[:space:]]+4096([[:space:]]|$)' <<< "$root_stat"
+grep -Eq 'Links:[[:space:]]+5([[:space:]]|$)' <<< "$root_stat"
+grep -Eq 'Blockcount:[[:space:]]+8([[:space:]]|$)' <<< "$root_stat"
 [[ "$(stat -c '%s' "$WORK/nvme-ext4-busybox.img")" == "16777216" ]]
 install -m 0644 "$WORK/nvme-ext4-busybox.img" "$IMAGE"
 printf 'Created %s (%s bytes)\n' "$IMAGE" "$(stat -c '%s' "$IMAGE")"

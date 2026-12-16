@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 6 status and next steps (updated after M390)
+## Stage 6 status and next steps (updated after M391)
 
 Stage 6 is the current stage. Its done-when test is **a static BusyBox shell
 runs scripted commands** under QEMU. M384 adds the pinned BusyBox source/build and ext4 NVMe image. M385 adds read-only
@@ -190,7 +190,10 @@ block, rejecting malformed record chains. M389 maps logical blocks through
 multiple initialized extents in an inline depth-zero extent leaf, including
 sparse holes. M390 adds path-based `stat`, `lstat`, and nonempty-path
 `newfstatat` for `/hello.txt` (or root-relative `hello.txt`); `AT_EMPTY_PATH`
-works for open descriptors and accepts a NULL pathname, but its `AT_FDCWD` form remains unsupported.
+works for open descriptors and accepts a NULL pathname. M391 opens the root
+directory as a reference-counted fd, resolves `openat` relative to it,
+generalizes path `stat`/`newfstatat`/`statx` over the cached root block, and
+adds `getdents64` and directory `lseek` for that single block.
 These are bounded bootstrap slices, not general filesystem path resolution. The BusyBox test still reports `BUSYBOX_NOT_RUN`:
 indexed extents, multi-block directory walking, general path traversal and
 `execve` are not implemented, so Stage 6 remains incomplete.
@@ -221,10 +224,10 @@ done-when test. Work on the real gaps, in this order:
    depth-zero extent leaf; indexed extent trees remain unsupported. M390
    resolves `stat`/`lstat` and nonempty-path `newfstatat` for cached
    `/hello.txt`, preserving `AT_EMPTY_PATH` for open descriptors (the
-   `AT_FDCWD` form remains unsupported). Next implement
-   indexed extent-tree walking and multi-block directory iteration, then
-   general path-component resolution, directory descriptors, `openat`
-   relative to directory fds and `getdents64`. Add the remaining
+   `AT_FDCWD` form remains unsupported). M391 adds root directory
+   descriptors, `openat` relative to them, root-path stat and single-block
+   `getdents64`. Next implement indexed extent-tree walking and multi-block
+   directory iteration, then path-component resolution below the root. Add the remaining
    `write`/`creat`/`unlink`/`mkdir` behavior BusyBox needs. Keep a per-process
    cwd.
 3. **Processes.** `fork`/`vfork`/`clone` (copy or COW address space, fd table),

@@ -69,7 +69,7 @@
 %define ELF64_BOOTSTRAP_TEST_WRITE_SYSCALL       1
 %define ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP    (ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x16)
 %define ELF64_BOOTSTRAP_TEST_STDOUT_FD           1
-%define ELF64_BOOTSTRAP_TEST_HELLO_VA            (ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x300)
+%define ELF64_BOOTSTRAP_TEST_HELLO_VA            (ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x500)
 %define ELF64_BOOTSTRAP_TEST_HELLO_LENGTH        7
 %define ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES    8 ; "hello CR LF NUL"
 %define ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH    49
@@ -78,9 +78,9 @@
 %define ELF64_BOOTSTRAP_TEST_FILE_MARKER_VA      (ELF64_BOOTSTRAP_TEST_FILE_VA + ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH)
 %define ELF64_BOOTSTRAP_TEST_FILE_MARKER_LENGTH  59
 %define ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL        60
-%define ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP     (ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x2FE)
+%define ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP     (ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x4A8)
 %define ELF64_BOOTSTRAP_TEST_EXIT_CODE           42
-%define ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE      (0x300 + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES + 11 + ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH + ELF64_BOOTSTRAP_TEST_FILE_MARKER_LENGTH)
+%define ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE      (0x500 + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES + 11 + ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH + ELF64_BOOTSTRAP_TEST_FILE_MARKER_LENGTH)
 
 %if (ELF64_BOOTSTRAP_STACK_BASE & ELF64_PAGE_MASK) != 0
     %error "bootstrap user-stack base must be page-aligned"
@@ -333,6 +333,7 @@ endstruc
 %define LINUX_ARCH_SET_FS      0x1002
 %define LINUX_ARCH_GET_FS      0x1003
 %define LINUX_EPERM            1
+%define LINUX_EIO              5
 %define LINUX_EROFS            30
 %define LINUX_E2BIG            7
 %define LINUX_EXDEV 18
@@ -340,6 +341,7 @@ endstruc
 %define LINUX_EOVERFLOW        75
 %define LINUX_ENAMETOOLONG     36
 %define LINUX_PATH_MAX         4096
+%define LINUX_NAME_MAX         255
 %define LINUX_EBUSY            16
 %define LINUX_ENOSPC           28
 %define LINUX_MSR_FS_BASE      0xC0000100
@@ -501,6 +503,7 @@ endstruc
 %define LINUX_UTS_NAME_MAX      64
 %define LINUX_CAP_SETUID       7
 %define LINUX_ENOTDIR          20
+%define LINUX_EISDIR            21
 %define LINUX_SYS_FTRUNCATE    77
 %define LINUX_SYS_MINCORE      27
 %define LINUX_SYS_FSYNC        74
@@ -566,14 +569,40 @@ endstruc
 %define LINUX_FD_CLOEXEC_STATE 0x80
 %define LINUX_FD_TYPE_MASK     0x7F
 %define LINUX_FD_EXT4_READ     0x08
+%define LINUX_FD_EXT4_DIR      0x04
 %define LINUX_EXT4_FD_COUNT    8
-%define LINUX_EXT4_FD_SIZE     16
+%define LINUX_EXT4_DIR_FD_COUNT 4
+%define LINUX_EXT4_FILE_FD_BASE 4
+%define LINUX_EXT4_FILE_FD_COUNT 4
+%define LINUX_FD_EXT4_DIR_INDEX_MASK 3
+%define LINUX_EXT4_FD_SIZE     32
 %define LINUX_EXT4_FD_OFFSET   0
+%define LINUX_EXT4_FD_DIR_POS  24
 %define LINUX_EXT4_FD_REFS     8
 %define LINUX_EXT4_FD_IN_USE   12
+%define LINUX_EXT4_FD_FLAGS    16
 %define LINUX_FD_PIPE_READ     0x10
 %define LINUX_FD_PIPE_WRITE    0x20
 %define LINUX_FD_PIPE_INDEX_MASK 7
+
+%if LINUX_EXT4_DIR_FD_COUNT != (LINUX_FD_EXT4_DIR_INDEX_MASK + 1)
+    %error "ext4 directory descriptor index mask does not cover its reserved rows"
+%endif
+%if LINUX_EXT4_FILE_FD_BASE != LINUX_EXT4_DIR_FD_COUNT
+    %error "ext4 regular-file rows must follow the directory rows"
+%endif
+%if (LINUX_EXT4_FILE_FD_BASE + LINUX_EXT4_FILE_FD_COUNT) != LINUX_EXT4_FD_COUNT
+    %error "ext4 directory/file descriptor partitions must cover the shared table"
+%endif
+%if LINUX_EXT4_FD_COUNT > (LINUX_FD_PIPE_INDEX_MASK + 1)
+    %error "ext4 descriptor indices exceed the encoded slot width"
+%endif
+%if LINUX_EXT4_FD_SIZE < (LINUX_EXT4_FD_FLAGS + 4)
+    %error "ext4 open-description rows do not contain status flags"
+%endif
+%if LINUX_EXT4_FD_SIZE < (LINUX_EXT4_FD_DIR_POS + 8)
+    %error "ext4 directory rows do not contain a shared directory cursor"
+%endif
 %define LINUX_SYS_PIPE         22
 %define LINUX_SYS_PIPE2        293
 %define LINUX_O_NONBLOCK       0x800
@@ -594,6 +623,7 @@ endstruc
 %define LINUX_O_CLOEXEC        0x80000
 %define LINUX_O_LARGEFILE      0x8000
 %define LINUX_O_NOCTTY         0x100
+%define LINUX_O_DIRECTORY      0x10000
 %define LINUX_AT_FDCWD          -100
 %define LINUX_NSIG             64
 %define LINUX_SIG_IGN          1
@@ -859,6 +889,15 @@ endstruc
 %define LINUX_SYS_MADVISE      28
 %define LINUX_SYS_FSTAT        5
 %define LINUX_SYS_LSEEK        8
+%define LINUX_SYS_GETDENTS64   217
+%define LINUX_DT_UNKNOWN       0
+%define LINUX_DT_FIFO          1
+%define LINUX_DT_CHR           2
+%define LINUX_DT_DIR           4
+%define LINUX_DT_BLK           6
+%define LINUX_DT_REG           8
+%define LINUX_DT_LNK           10
+%define LINUX_DT_SOCK          12
 %define LINUX_SEEK_SET         0
 %define LINUX_SEEK_CUR         1
 %define LINUX_SEEK_END         2

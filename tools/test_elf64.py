@@ -6,6 +6,16 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_READ,
+    LINUX_SYS_PREAD64,
+    LINUX_SYS_FCNTL,
+    LINUX_SYS_DUP,
+    LINUX_SYS_DUP2,
+    LINUX_SYS_DUP3,
+    LINUX_O_CLOEXEC,
+    LINUX_SYS_IOCTL,
+    LINUX_SYS_CLOSE,
+    LINUX_EXT4_ROOT_DIRECTORY_SIZE,
     LINUX_SYS_PREAD64,
     LINUX_SYS_GETITIMER,
     LINUX_SYS_STAT,
@@ -13,6 +23,22 @@ from elf64_model import (
     LINUX_SYS_CREAT,
     LINUX_SYS_FCHMOD,
     LINUX_SYS_FCHOWN,
+    LINUX_SYS_FCHDIR,
+    LINUX_SYS_CHDIR,
+    LINUX_SYS_NEWFSTATAT,
+    LINUX_SYS_STATX,
+    LINUX_AT_EMPTY_PATH,
+    LINUX_PATH_MAX,
+    LINUX_ENOTDIR,
+    LINUX_ENAMETOOLONG,
+    LINUX_SYS_FSYNC,
+    LINUX_SYS_FDATASYNC,
+    LINUX_SYS_SYNCFS,
+    LINUX_SYS_FLOCK,
+    LINUX_F_GETFD,
+    LINUX_FD_CLOEXEC,
+    LINUX_FIONREAD,
+    LINUX_ENOTTY,
     LINUX_SYS_UTIME,
     LINUX_SYS_UTIMES,
     LINUX_SYS_FUTIMESAT,
@@ -213,7 +239,22 @@ from elf64_model import (
     LINUX_SYS_OPEN,
     LINUX_SYS_OPENAT,
     LINUX_SYS_FSTAT,
+    LINUX_SYS_READV,
+    LINUX_EISDIR,
+    LINUX_ENOTDIR,
+    LINUX_ENAMETOOLONG,
+    LINUX_NAME_MAX,
+    LINUX_O_DIRECTORY,
+    LINUX_O_NONBLOCK,
+    LINUX_O_LARGEFILE,
+    LINUX_F_GETFL,
+    LINUX_F_SETFL,
+    LINUX_EXT4_FILE_FD_BASE,
     LINUX_SYS_LSEEK,
+    LINUX_SYS_GETDENTS64,
+    LINUX_SEEK_SET,
+    LINUX_SEEK_CUR,
+    LINUX_SEEK_END,
     LINUX_AT_FDCWD,
     LINUX_EROFS,
     LINUX_EOVERFLOW,
@@ -231,6 +272,7 @@ from elf64_model import (
     ext4_lookup_dirent_inode,
     ELF64_BOOTSTRAP_TEST_STDOUT_FD,
     LINUX_EBADF,
+    LINUX_EMFILE,
     LINUX_EFAULT,
     LINUX_ETIMEDOUT,
     LINUX_EAGAIN,
@@ -240,6 +282,18 @@ from elf64_model import (
     LINUX_ESRCH,
     LINUX_ESPIPE,
     LINUX_ENOENT,
+    LINUX_EIO,
+    linux_ext4_first_extent_block,
+    linux_ext4_inode_location,
+    linux_ext4_inode_owner_ids,
+    linux_ext4_inode_blocks_512,
+    linux_ext4_validate_incompat_features,
+    linux_ext4_validate_creator_os,
+    linux_ext4_block_to_lba,
+    linux_ext4_validate_nvme_namespace,
+    linux_ext4_root_lookup,
+    linux_ext4_dirent64_entries,
+    linux_ext4_fixture_root_directory,
     LINUX_EPERM,
     LINUX_ENOSYS,
     LINUX_SYS_EXIT,
@@ -894,7 +948,7 @@ class BootstrapSyscallTests(unittest.TestCase):
     PROCESS_ROOT_PA = 0x900000
     TEXT_START = ELF64_BOOTSTRAP_TEST_ENTRY_VA
     TEXT_END = ELF64_BOOTSTRAP_TEST_ENTRY_VA + ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE
-    TEXT = (bytes(0x300) + ELF64_BOOTSTRAP_TEST_HELLO_BUFFER + b"/hello.txt\0" + ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA + b"Project Assembly: CPL3 ext4 open/read verified /hello.txt\r\n")
+    TEXT = (bytes(ELF64_BOOTSTRAP_TEST_HELLO_VA - ELF64_BOOTSTRAP_TEST_ENTRY_VA) + ELF64_BOOTSTRAP_TEST_HELLO_BUFFER + b"/hello.txt\0" + ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA + b"Project Assembly: CPL3 ext4 open/read verified /hello.txt\r\n")
 
     def _dispatch(self, state, **overrides):
         args = {
@@ -916,9 +970,9 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertTrue(written.accepted)
         self.assertEqual(written.return_value, ELF64_BOOTSTRAP_TEST_HELLO_LENGTH)
         self.assertEqual(written.output, ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0x37F)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0x57F)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x16)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x2FE)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x4A8)
         exited = self._dispatch(state, syscall_number=LINUX_SYS_EXIT, arg0=ELF64_BOOTSTRAP_TEST_EXIT_CODE)
         self.assertEqual(exited.exit_status, 42)
         self.assertTrue(state.exited)
@@ -1640,9 +1694,9 @@ class BootstrapSyscallTests(unittest.TestCase):
         r = ((0x9000, 0x9004),)
         for number, flags in ((262, {"arg3": 0}), (332, {"arg2": 0, "arg3": 0})):
             with self.subTest(number=number):
-                cut = self._dispatch(state, syscall_number=number, arg0=0, arg1=0x9000, readable_ranges=r, user_memory={0x9000: b"abcd"}, **({"arg2": 0} | flags))
+                cut = self._dispatch(state, syscall_number=number, arg0=LINUX_AT_FDCWD & 0xFFFFFFFF, arg1=0x9000, readable_ranges=r, user_memory={0x9000: b"abcd"}, **({"arg2": 0} | flags))
                 self.assertEqual(cut.return_value, -14)
-                ok = self._dispatch(state, syscall_number=number, arg0=0, arg1=0x9000, readable_ranges=r, user_memory={0x9000: b"ab\0d"}, **({"arg2": 0} | flags))
+                ok = self._dispatch(state, syscall_number=number, arg0=LINUX_AT_FDCWD & 0xFFFFFFFF, arg1=0x9000, readable_ranges=r, user_memory={0x9000: b"ab\0d"}, **({"arg2": 0} | flags))
                 self.assertEqual(ok.return_value, -2)
         big = ((0x9000, 0xB000),)
         long_path = self._dispatch(state, syscall_number=262, arg0=0, arg1=0x9000, arg2=0, arg3=0, readable_ranges=big, user_memory={0x9000: b"a" * 0x2000})
@@ -2870,8 +2924,8 @@ class BootstrapSyscallTests(unittest.TestCase):
             readable_ranges=stack, user_memory=memory,
         )
         self.assertEqual(opened.return_value, 3)
-        self.assertEqual(state.fd_kind[3], ("f", 0))
-        self.assertEqual(self._dispatch(state, syscall_number=72, arg0=3, arg1=3).return_value, 0)
+        self.assertEqual(state.fd_kind[3], ("f", LINUX_EXT4_FILE_FD_BASE))
+        self.assertEqual(self._dispatch(state, syscall_number=72, arg0=3, arg1=3).return_value, LINUX_O_LARGEFILE)
         first = self._dispatch(state, syscall_number=0, arg0=3, arg1=0x70001000, arg2=5, writable_ranges=stack)
         self.assertEqual((first.return_value, first.output), (5, ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA[:5]))
         duplicate = self._dispatch(state, syscall_number=32, arg0=3)
@@ -2881,10 +2935,21 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(rest.output, ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA[5:])
         self.assertEqual(self._dispatch(state, syscall_number=0, arg0=4, arg1=0x70001000, arg2=1, writable_ranges=stack).return_value, 0)
         self.assertEqual(self._dispatch(state, syscall_number=3, arg0=3).return_value, 0)
-        self.assertIn(0, state.regular_files)
+        self.assertIn(LINUX_EXT4_FILE_FD_BASE, state.regular_files)
         self.assertEqual(self._dispatch(state, syscall_number=3, arg0=4).return_value, 0)
-        self.assertNotIn(0, state.regular_files)
+        self.assertNotIn(LINUX_EXT4_FILE_FD_BASE, state.regular_files)
         self.assertEqual(self._dispatch(state, syscall_number=0, arg0=4, arg1=0x70001000, arg2=1, writable_ranges=stack).return_value, -LINUX_EBADF)
+
+        # The high-index regular-file slot (row 4) is released and reused.
+        reopened = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPEN, arg0=0x70000000, arg1=0,
+            readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(reopened.return_value, 3)
+        self.assertEqual(state.fd_kind[3], ("f", LINUX_EXT4_FILE_FD_BASE))
+        self.assertIn(LINUX_EXT4_FILE_FD_BASE, state.regular_files)
+        self.assertEqual(self._dispatch(state, syscall_number=3, arg0=3).return_value, 0)
+        self.assertNotIn(LINUX_EXT4_FILE_FD_BASE, state.regular_files)
 
     def test_ext4_lseek_set_current_end_negative_and_overflow(self) -> None:
         stack = ((0x70000000, 0x70004000),)
@@ -2918,6 +2983,1835 @@ class BootstrapSyscallTests(unittest.TestCase):
             -LINUX_EOPNOTSUPP,
         )
 
+    def test_ext4_lseek_directory_cookies_rewind_and_share_across_dup(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        memory = {0x70000000: b"/\0"}
+        state = BootstrapSyscallState()
+        root = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPEN, arg0=0x70000000,
+            arg1=LINUX_O_DIRECTORY, readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(root.return_value, 3)
+
+        def seek(offset, whence, fd=3):
+            return self._dispatch(
+                state, syscall_number=LINUX_SYS_LSEEK, arg0=fd,
+                arg1=offset & ((1 << 64) - 1), arg2=whence,
+            ).return_value
+
+        first = self._dispatch(
+            state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=3, arg1=0x70001000, arg2=24, writable_ranges=stack,
+        )
+        self.assertEqual(first.return_value, 24)
+        self.assertEqual(state.directories[0].offset, 12)
+
+        self.assertEqual(seek(0, LINUX_SEEK_SET), 0)
+        self.assertEqual(state.directories[0].offset, 0)
+        rewound = self._dispatch(
+            state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=3, arg1=0x70001000, arg2=24, writable_ranges=stack,
+        )
+        self.assertEqual(rewound.return_value, 24)
+        self.assertEqual(rewound.output[19:21], b".\0")
+
+        duplicate = self._dispatch(state, syscall_number=32, arg0=3)
+        self.assertEqual(duplicate.return_value, 4)
+        self.assertEqual(seek(12, LINUX_SEEK_SET, fd=4), 12)
+        self.assertEqual(seek(0, LINUX_SEEK_CUR, fd=3), 12)
+        self.assertEqual(seek(12, LINUX_SEEK_CUR), 24)
+        self.assertEqual(state.directories[0].offset, 24)
+
+        self.assertEqual(seek(0, LINUX_SEEK_END), 4096)
+        eof = self._dispatch(
+            state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=4, arg1=0x70001000, arg2=128, writable_ranges=stack,
+        )
+        self.assertEqual(eof.return_value, 0)
+
+        for offset in (-1, 13, 4097):
+            with self.subTest(offset=offset):
+                self.assertEqual(
+                    seek(offset, LINUX_SEEK_SET),
+                    -LINUX_EINVAL,
+                )
+        self.assertEqual(seek(0, 3), -LINUX_EINVAL)
+        self.assertEqual(seek((1 << 63) - 1, LINUX_SEEK_END), -LINUX_EOVERFLOW)
+        self.assertEqual(
+            self._dispatch(
+                state, syscall_number=LINUX_SYS_LSEEK,
+                arg0=1, arg1=0, arg2=LINUX_SEEK_SET,
+            ).return_value,
+            -LINUX_ESPIPE,
+        )
+        self.assertEqual(
+            self._dispatch(
+                state, syscall_number=LINUX_SYS_LSEEK,
+                arg0=1, arg1=0, arg2=99,
+            ).return_value,
+            -LINUX_ESPIPE,
+        )
+
+        corrupt_state = BootstrapSyscallState()
+        corrupt_root = self._dispatch(
+            corrupt_state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=LINUX_O_DIRECTORY,
+            readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(corrupt_root.return_value, 3)
+        malformed_tail = bytearray(4096)
+        struct.pack_into("<IHB", malformed_tail, 0, 2, 12, 1)
+        malformed_tail[7] = 2
+        malformed_tail[8] = ord(".")
+        struct.pack_into("<IHB", malformed_tail, 12, 2, 0, 1)
+        malformed_tail[19] = ord("x")
+        corrupt_state.root_directory_block = bytes(malformed_tail)
+        corrupt_seek = self._dispatch(
+            corrupt_state, syscall_number=LINUX_SYS_LSEEK,
+            arg0=3, arg1=0, arg2=LINUX_SEEK_SET,
+        )
+        self.assertEqual(corrupt_seek.return_value, -LINUX_EIO)
+        self.assertEqual(corrupt_state.directories[0].offset, 0)
+
+        # Linux's fd and whence parameters are unsigned int even on x86-64;
+        # upper register bits are discarded before descriptor/whence checks.
+        abi_state = BootstrapSyscallState()
+        abi_root = self._dispatch(
+            abi_state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=LINUX_O_DIRECTORY,
+            readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(abi_root.return_value, 3)
+        abi_seek = self._dispatch(
+            abi_state, syscall_number=LINUX_SYS_LSEEK,
+            arg0=(1 << 32) | 3, arg1=0, arg2=(1 << 32) | LINUX_SEEK_SET,
+        )
+        self.assertEqual(abi_seek.return_value, 0)
+
+    def test_ext4_getdents64_root_directory_shared_cursor_and_errors(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        memory = {0x70000000: b"/\0".ljust(0x10, b"\0") + b"/hello.txt\0"}
+        state = BootstrapSyscallState()
+        root = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPEN, arg0=0x70000000,
+            arg1=LINUX_O_DIRECTORY, readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(root.return_value, 3)
+
+        # fd and count are unsigned-int syscall parameters: upper 32 bits
+        # are ignored, while the low 32 bits still name fd 3 and count 24.
+        abi_state = BootstrapSyscallState()
+        abi_root = self._dispatch(
+            abi_state, syscall_number=LINUX_SYS_OPEN, arg0=0x70000000,
+            arg1=LINUX_O_DIRECTORY, readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(abi_root.return_value, 3)
+        abi_result = self._dispatch(
+            abi_state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=(1 << 32) | 3, arg1=0x70001000,
+            arg2=(1 << 32) | 24, writable_ranges=stack,
+        )
+        self.assertEqual(abi_result.return_value, 24)
+        self.assertEqual(abi_state.directories[0].offset, 12)
+
+        # A too-small buffer and an invalid destination do not advance the
+        # shared directory cursor.
+        too_small = self._dispatch(
+            state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=3, arg1=0x70001000, arg2=23, writable_ranges=stack,
+        )
+        self.assertEqual(too_small.return_value, -LINUX_EINVAL)
+        self.assertEqual(state.directories[0].offset, 0)
+        bad_buffer = self._dispatch(
+            state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=3, arg1=0x71000000, arg2=128, writable_ranges=stack,
+        )
+        self.assertEqual(bad_buffer.return_value, -LINUX_EFAULT)
+        self.assertEqual(state.directories[0].offset, 0)
+
+        first = self._dispatch(
+            state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=3, arg1=0x70001000, arg2=24, writable_ranges=stack,
+        )
+        self.assertEqual(first.return_value, 24)
+        self.assertEqual(len(first.output), 24)
+        ino, cookie, reclen, dtype = struct.unpack_from("<QqHB", first.output)
+        self.assertEqual((ino, cookie, reclen, dtype), (2, 12, 24, 4))
+        self.assertEqual(first.output[19:21], b".\0")
+
+        # If a later record crosses the writable-segment boundary, Linux
+        # returns the earlier complete record rather than discarding it.
+        partial_range_state = BootstrapSyscallState()
+        partial_range_root = self._dispatch(
+            partial_range_state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=LINUX_O_DIRECTORY,
+            readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(partial_range_root.return_value, 3)
+        first_only = self._dispatch(
+            partial_range_state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=3, arg1=0x70001000, arg2=56,
+            writable_ranges=((0x70001000, 0x70001018),),
+        )
+        self.assertEqual(first_only.return_value, 24)
+        self.assertEqual(first_only.output[19:21], b".\0")
+        self.assertEqual(partial_range_state.directories[0].offset, 12)
+        remaining = self._dispatch(
+            partial_range_state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=3, arg1=0x70001000, arg2=128, writable_ranges=stack,
+        )
+        self.assertEqual(remaining.return_value, 56)
+        self.assertEqual(remaining.output[19:22], b"..\0")
+
+        # dup shares the open description and therefore its directory cursor.
+        duplicate = self._dispatch(state, syscall_number=32, arg0=3)
+        self.assertEqual(duplicate.return_value, 4)
+        second = self._dispatch(
+            state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=4, arg1=0x70001000, arg2=56, writable_ranges=stack,
+        )
+        self.assertEqual(second.return_value, 56)
+        records = []
+        offset = 0
+        while offset < len(second.output):
+            ino, cookie, reclen, dtype = struct.unpack_from(
+                "<QqHB", second.output, offset,
+            )
+            name = second.output[offset + 19:offset + reclen].split(b"\0", 1)[0]
+            records.append((ino, cookie, reclen, dtype, name))
+            offset += reclen
+        self.assertEqual(records, [
+            (2, 24, 24, 4, b".."),
+            (12, 4096, 32, 8, b"hello.txt"),
+        ])
+        eof = self._dispatch(
+            state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=3, arg1=0x70001000, arg2=128, writable_ranges=stack,
+        )
+        self.assertEqual(eof.return_value, 0)
+
+        # Partial reads leave the next entry pending when it does not fit.
+        partial_state = BootstrapSyscallState()
+        partial_root = self._dispatch(
+            partial_state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=LINUX_O_DIRECTORY,
+            readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(partial_root.return_value, 3)
+        for expected_name, expected_cookie in ((b".", 12), (b"..", 24)):
+            partial = self._dispatch(
+                partial_state, syscall_number=LINUX_SYS_GETDENTS64,
+                arg0=3, arg1=0x70001000, arg2=24, writable_ranges=stack,
+            )
+            self.assertEqual(partial.return_value, 24)
+            self.assertEqual(partial.output[19:20 + len(expected_name)], expected_name + b"\0")
+            self.assertEqual(
+                struct.unpack_from("<q", partial.output, 8)[0],
+                expected_cookie,
+            )
+        no_room = self._dispatch(
+            partial_state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=3, arg1=0x70001000, arg2=31, writable_ranges=stack,
+        )
+        self.assertEqual(no_room.return_value, -LINUX_EINVAL)
+        self.assertEqual(partial_state.directories[0].offset, 24)
+        last = self._dispatch(
+            partial_state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=3, arg1=0x70001000, arg2=32, writable_ranges=stack,
+        )
+        self.assertEqual(last.return_value, 32)
+        self.assertEqual(last.output[19:29], b"hello.txt\0")
+
+        # Other descriptors are rejected according to their object type.
+        file = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000010, arg1=0, readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(file.return_value, 5)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=5, arg1=0x70001000, arg2=128, writable_ranges=stack,
+        ).return_value, -LINUX_ENOTDIR)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=99, arg1=0x70001000, arg2=128, writable_ranges=stack,
+        ).return_value, -LINUX_EBADF)
+
+    def test_ext4_getdents64_rejects_corrupt_directory_and_legacy_filetype(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        state = BootstrapSyscallState()
+        root = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=LINUX_O_DIRECTORY,
+            readable_ranges=stack, user_memory={0x70000000: b"/\0"},
+        )
+        self.assertEqual(root.return_value, 3)
+        state.root_directory_block = bytes(4096)
+        corrupt = self._dispatch(
+            state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=3, arg1=0x70001000, arg2=128, writable_ranges=stack,
+        )
+        self.assertEqual(corrupt.return_value, -LINUX_EIO)
+        self.assertEqual(state.directories[0].offset, 0)
+
+        # An internally corrupted cursor must not be rounded into a valid entry.
+        state.root_directory_block = linux_ext4_fixture_root_directory()
+        state.directories[0].offset = 13
+        bad_cursor = self._dispatch(
+            state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=3, arg1=0x70001000, arg2=128, writable_ranges=stack,
+        )
+        self.assertEqual(bad_cursor.return_value, -LINUX_EIO)
+        self.assertEqual(state.directories[0].offset, 13)
+
+        legacy = bytearray(4096)
+        struct.pack_into("<IHH", legacy, 0, 2, 4096, 1)
+        legacy[8] = ord(".")
+        records = linux_ext4_dirent64_entries(
+            bytes(legacy), 4096, has_filetype=False, inode_count=2,
+        )
+        self.assertEqual(len(records), 1)
+        record = records[0][2]
+        self.assertEqual(struct.unpack_from("<QqHB", record), (2, 4096, 24, 0))
+        self.assertEqual(record[19:21], b".\0")
+
+        # ext4 file types 0..7 map to Linux DT_UNKNOWN/REG/DIR/CHR/BLK/FIFO/SOCK/LNK.
+        expected_types = (0, 8, 4, 2, 6, 1, 12, 10)
+        for ext4_type, linux_type in enumerate(expected_types):
+            typed = bytearray(4096)
+            struct.pack_into("<IHB", typed, 0, 2, 4096, 1)
+            typed[7] = ext4_type
+            typed[8] = ord("x")
+            rows = linux_ext4_dirent64_entries(
+                bytes(typed), 4096, has_filetype=True, inode_count=2,
+            )
+            self.assertEqual(rows[0][2][18], linux_type)
+        invalid_type = bytearray(4096)
+        struct.pack_into("<IHB", invalid_type, 0, 2, 4096, 1)
+        invalid_type[7] = 8
+        invalid_type[8] = ord("x")
+        with self.assertRaises(ValueError):
+            linux_ext4_dirent64_entries(
+                bytes(invalid_type), 4096, has_filetype=True, inode_count=2,
+            )
+
+        # d_off must skip deleted ext4 records between visible entries.
+        deleted_block = bytearray(4096)
+        struct.pack_into("<IHB", deleted_block, 0, 2, 12, 1)
+        deleted_block[7] = 2
+        deleted_block[8] = ord(".")
+        struct.pack_into("<IHB", deleted_block, 12, 0, 12, 0)
+        struct.pack_into("<IHB", deleted_block, 24, 3, 4072, 1)
+        deleted_block[31] = 1
+        deleted_block[32] = ord("x")
+        deleted_state = BootstrapSyscallState(
+            root_directory_block=bytes(deleted_block),
+            root_inode_count=3,
+        )
+        deleted_root = self._dispatch(
+            deleted_state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=LINUX_O_DIRECTORY,
+            readable_ranges=stack, user_memory={0x70000000: b"/\0"},
+        )
+        self.assertEqual(deleted_root.return_value, 3)
+        visible = self._dispatch(
+            deleted_state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=3, arg1=0x70001000, arg2=24, writable_ranges=stack,
+        )
+        self.assertEqual(visible.return_value, 24)
+        self.assertEqual(struct.unpack_from("<q", visible.output, 8)[0], 24)
+        self.assertEqual(visible.output[19:21], b".\0")
+        self.assertEqual(deleted_state.directories[0].offset, 24)
+        # A duplicate must observe that same next-visible-entry cookie.
+        # SEEK_CUR and the next getdents64 call both run through the duplicate.
+        duplicate = self._dispatch(deleted_state, syscall_number=32, arg0=3)
+        self.assertEqual(duplicate.return_value, 4)
+        position = self._dispatch(
+            deleted_state, syscall_number=LINUX_SYS_LSEEK,
+            arg0=duplicate.return_value, arg1=0, arg2=LINUX_SEEK_CUR,
+        )
+        self.assertEqual(position.return_value, 24)
+        next_visible = self._dispatch(
+            deleted_state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=duplicate.return_value, arg1=0x70001000, arg2=24,
+            writable_ranges=stack,
+        )
+        self.assertEqual(next_visible.return_value, 24)
+        self.assertEqual(
+            struct.unpack_from("<QqHB", next_visible.output),
+            (3, 4096, 24, 8),
+        )
+        self.assertEqual(next_visible.output[19:21], b"x\0")
+        self.assertEqual(deleted_state.directories[0].offset, 4096)
+        # The original descriptor shares the duplicate's EOF position.
+        eof = self._dispatch(
+            deleted_state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=3, arg1=0x70001000, arg2=24, writable_ranges=stack,
+        )
+        self.assertEqual(eof.return_value, 0)
+
+        # When deleted entries precede the first visible entry, a first-record
+        # EINVAL consumes the deleted records but leaves the live record pending.
+        leading_deleted = bytearray(4096)
+        struct.pack_into("<IHB", leading_deleted, 0, 0, 12, 0)
+        struct.pack_into("<IHB", leading_deleted, 12, 3, 4084, 1)
+        leading_deleted[19] = 1
+        leading_deleted[20] = ord("x")
+        small_state = BootstrapSyscallState(
+            root_directory_block=bytes(leading_deleted),
+            root_inode_count=3,
+        )
+        small_root = self._dispatch(
+            small_state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=LINUX_O_DIRECTORY,
+            readable_ranges=stack, user_memory={0x70000000: b"/\0"},
+        )
+        self.assertEqual(small_root.return_value, 3)
+        too_small = self._dispatch(
+            small_state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=3, arg1=0x70001000, arg2=23, writable_ranges=stack,
+        )
+        self.assertEqual(too_small.return_value, -LINUX_EINVAL)
+        self.assertEqual(small_state.directories[0].offset, 12)
+        retry = self._dispatch(
+            small_state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=3, arg1=0x70001000, arg2=24, writable_ranges=stack,
+        )
+        self.assertEqual(retry.return_value, 24)
+        self.assertEqual(struct.unpack_from("<QqHB", retry.output), (3, 4096, 24, 8))
+        self.assertEqual(retry.output[19:21], b"x\0")
+        self.assertEqual(small_state.directories[0].offset, 4096)
+
+        # A first-record EFAULT has identical position handling; retrying with
+        # a valid destination must return the same pending live entry.
+        fault_state = BootstrapSyscallState(
+            root_directory_block=bytes(leading_deleted),
+            root_inode_count=3,
+        )
+        fault_root = self._dispatch(
+            fault_state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=LINUX_O_DIRECTORY,
+            readable_ranges=stack, user_memory={0x70000000: b"/\0"},
+        )
+        self.assertEqual(fault_root.return_value, 3)
+        bad_buffer = self._dispatch(
+            fault_state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=3, arg1=0x71000000, arg2=24, writable_ranges=stack,
+        )
+        self.assertEqual(bad_buffer.return_value, -LINUX_EFAULT)
+        self.assertEqual(fault_state.directories[0].offset, 12)
+        retry = self._dispatch(
+            fault_state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=3, arg1=0x70001000, arg2=24, writable_ranges=stack,
+        )
+        self.assertEqual(retry.return_value, 24)
+        self.assertEqual(retry.output[19:21], b"x\0")
+        self.assertEqual(fault_state.directories[0].offset, 4096)
+
+    def test_ext4_fd_syscalls_use_linux_unsigned_int_argument_widths(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        state = BootstrapSyscallState()
+        opened = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=0,
+            readable_ranges=stack, user_memory={0x70000000: b"/hello.txt\0"},
+        )
+        self.assertEqual(opened.return_value, 3)
+        high_fd = (1 << 32) | 3
+
+        stdout_write = self._dispatch(
+            state, syscall_number=LINUX_SYS_WRITE,
+            arg0=(1 << 32) | 1, arg1=0x70003000, arg2=1,
+            readable_ranges=((0x70003000, 0x70004000),), user_memory={0x70003000: b"w"},
+        )
+        self.assertEqual((stdout_write.return_value, stdout_write.output), (1, b"w"))
+
+        stat = self._dispatch(
+            state, syscall_number=LINUX_SYS_FSTAT,
+            arg0=high_fd, arg1=0x70001000, writable_ranges=stack,
+        )
+        self.assertEqual(stat.return_value, 0)
+        self.assertEqual(int.from_bytes(stat.output[8:16], "little"), 12)
+
+        flags = self._dispatch(
+            state, syscall_number=LINUX_SYS_FCNTL,
+            arg0=high_fd, arg1=(1 << 32) | LINUX_F_GETFL,
+        )
+        self.assertEqual(flags.return_value, LINUX_O_LARGEFILE)
+        read = self._dispatch(
+            state, syscall_number=LINUX_SYS_READ,
+            arg0=high_fd, arg1=0x70002000, arg2=1, writable_ranges=stack,
+        )
+        self.assertEqual((read.return_value, read.output), (1, ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA[:1]))
+
+        duplicate = self._dispatch(
+            state, syscall_number=LINUX_SYS_DUP, arg0=high_fd,
+        )
+        self.assertEqual(duplicate.return_value, 4)
+        duplicate2 = self._dispatch(
+            state, syscall_number=LINUX_SYS_DUP2,
+            arg0=(1 << 32) | 4, arg1=(1 << 32) | 5,
+        )
+        self.assertEqual(duplicate2.return_value, 5)
+        duplicate3 = self._dispatch(
+            state, syscall_number=LINUX_SYS_DUP3,
+            arg0=(1 << 32) | 5, arg1=(1 << 32) | 6,
+            arg2=(1 << 32) | LINUX_O_CLOEXEC,
+        )
+        self.assertEqual(duplicate3.return_value, 6)
+        close_on_exec = self._dispatch(
+            state, syscall_number=LINUX_SYS_FCNTL,
+            arg0=(1 << 32) | 6, arg1=(1 << 32) | LINUX_F_GETFD,
+        )
+        self.assertEqual(close_on_exec.return_value, LINUX_FD_CLOEXEC)
+
+        ioctl = self._dispatch(
+            state, syscall_number=LINUX_SYS_IOCTL,
+            arg0=(1 << 32) | 3, arg1=LINUX_FIONREAD, arg2=0x70003000,
+            writable_ranges=stack,
+        )
+        self.assertEqual(ioctl.return_value, -LINUX_ENOTTY)
+
+        closed = self._dispatch(state, syscall_number=LINUX_SYS_CLOSE, arg0=high_fd)
+        self.assertEqual(closed.return_value, 0)
+        closed_again = self._dispatch(
+            state, syscall_number=LINUX_SYS_CLOSE, arg0=high_fd,
+        )
+        self.assertEqual(closed_again.return_value, -LINUX_EBADF)
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_FSTAT, arg0=high_fd, arg1=0x70001000, writable_ranges=stack).return_value,
+            -LINUX_EBADF,
+        )
+
+    def test_ext4_path_stat_and_newfstatat(self) -> None:
+        base = 0x70000000
+        stack = ((base, base + 0x5000),)
+        memory = bytearray(0x5000)
+        paths = {
+            0x00: b"/\0",
+            0x10: b"hello.txt\0",
+            0x30: b".\0",
+            0x40: b"/hello.txt\0",
+            0x60: b"missing\0",
+            0x80: b"hello.txt/\0",
+            0xA0: b"missing/..\0",
+        }
+        for offset, path in paths.items():
+            memory[offset:offset + len(path)] = path
+        user_memory = {base: bytes(memory)}
+        state = BootstrapSyscallState()
+        root = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPEN,
+            arg0=base, arg1=LINUX_O_DIRECTORY,
+            readable_ranges=stack, user_memory=user_memory,
+        )
+        self.assertEqual(root.return_value, 3)
+        file = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPENAT,
+            arg0=3, arg1=base + 0x10, arg2=0,
+            readable_ranges=stack, user_memory=user_memory,
+        )
+        self.assertEqual(file.return_value, 4)
+
+        root_stat = self._dispatch(
+            state, syscall_number=LINUX_SYS_STAT,
+            arg0=base, arg1=base + 0x1000,
+            readable_ranges=stack, writable_ranges=stack, user_memory=user_memory,
+        )
+        self.assertEqual(root_stat.return_value, 0)
+        self.assertEqual(int.from_bytes(root_stat.output[8:16], "little"), 2)
+        self.assertEqual(int.from_bytes(root_stat.output[24:28], "little") & 0o170000, 0o040000)
+        self.assertEqual(int.from_bytes(root_stat.output[48:56], "little"), 4096)
+
+        file_stat = self._dispatch(
+            state, syscall_number=LINUX_SYS_LSTAT,
+            arg0=base + 0x10, arg1=base + 0x1000,
+            readable_ranges=stack, writable_ranges=stack, user_memory=user_memory,
+        )
+        self.assertEqual(file_stat.return_value, 0)
+        self.assertEqual(int.from_bytes(file_stat.output[8:16], "little"), 12)
+        self.assertEqual(int.from_bytes(file_stat.output[24:28], "little") & 0o170000, 0o100000)
+        self.assertEqual(int.from_bytes(file_stat.output[48:56], "little"), len(ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA))
+
+        relative = self._dispatch(
+            state, syscall_number=LINUX_SYS_NEWFSTATAT,
+            arg0=3, arg1=base + 0x10, arg2=base + 0x1000, arg3=0,
+            readable_ranges=stack, writable_ranges=stack, user_memory=user_memory,
+        )
+        self.assertEqual(relative.return_value, 0)
+        self.assertEqual(int.from_bytes(relative.output[8:16], "little"), 12)
+
+        empty_cwd = self._dispatch(
+            state, syscall_number=LINUX_SYS_NEWFSTATAT,
+            arg0=LINUX_AT_FDCWD, arg1=base + 0xC0,
+            arg2=base + 0x1000, arg3=LINUX_AT_EMPTY_PATH,
+            readable_ranges=stack, writable_ranges=stack, user_memory=user_memory,
+        )
+        self.assertEqual(empty_cwd.return_value, 0)
+        self.assertEqual(int.from_bytes(empty_cwd.output[8:16], "little"), 2)
+        self.assertEqual(int.from_bytes(empty_cwd.output[24:28], "little") & 0o170000, 0o040000)
+        statx_cwd = self._dispatch(
+            state, syscall_number=LINUX_SYS_STATX,
+            arg0=LINUX_AT_FDCWD, arg1=base + 0xC0,
+            arg2=LINUX_AT_EMPTY_PATH, arg3=0x7FF, arg4=base + 0x2000,
+            readable_ranges=stack, writable_ranges=stack, user_memory=user_memory,
+        )
+        self.assertEqual(statx_cwd.return_value, 0)
+        self.assertEqual(int.from_bytes(statx_cwd.output[32:40], "little"), 2)
+        statx_relative_file = self._dispatch(
+            state, syscall_number=LINUX_SYS_STATX,
+            arg0=3, arg1=base + 0x10, arg2=0, arg3=0x7FF, arg4=base + 0x2000,
+            readable_ranges=stack, writable_ranges=stack, user_memory=user_memory,
+        )
+        self.assertEqual(statx_relative_file.return_value, 0)
+        self.assertEqual(int.from_bytes(statx_relative_file.output[32:40], "little"), 12)
+        self.assertEqual(int.from_bytes(statx_relative_file.output[28:30], "little") & 0o170000, 0o100000)
+
+        absolute_bad_dirfd = self._dispatch(
+            state, syscall_number=LINUX_SYS_NEWFSTATAT,
+            arg0=99, arg1=base + 0x40, arg2=base + 0x1000, arg3=0,
+            readable_ranges=stack, writable_ranges=stack, user_memory=user_memory,
+        )
+        self.assertEqual(absolute_bad_dirfd.return_value, 0)
+        self.assertEqual(int.from_bytes(absolute_bad_dirfd.output[8:16], "little"), 12)
+
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_NEWFSTATAT,
+            arg0=4, arg1=base + 0x10, arg2=base + 0x1000, arg3=0,
+            readable_ranges=stack, writable_ranges=stack, user_memory=user_memory,
+        ).return_value, -LINUX_ENOTDIR)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_NEWFSTATAT,
+            arg0=3, arg1=base + 0x60, arg2=base + 0x1000, arg3=0,
+            readable_ranges=stack, writable_ranges=stack, user_memory=user_memory,
+        ).return_value, -LINUX_ENOENT)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_NEWFSTATAT,
+            arg0=3, arg1=base + 0x80, arg2=base + 0x1000, arg3=0,
+            readable_ranges=stack, writable_ranges=stack, user_memory=user_memory,
+        ).return_value, -LINUX_ENOTDIR)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_NEWFSTATAT,
+            arg0=3, arg1=base + 0x10, arg2=base + 0x1000, arg3=0x200,
+            readable_ranges=stack, writable_ranges=stack, user_memory=user_memory,
+        ).return_value, -LINUX_EINVAL)
+
+    def test_ext4_chdir_root_path_semantics(self) -> None:
+        base = 0x70000000
+        stack = ((base, base + 0x6000),)
+        memory = bytearray(0x6000)
+        paths = {
+            0x00: b"/\0",
+            0x10: b".\0",
+            0x20: b"..\0",
+            0x30: b"////\0",
+            0x40: b"hello.txt\0",
+            0x60: b"hello.txt/\0",
+            0x80: b"missing\0",
+            0xA0: b"missing/..\0",
+            0xC0: b"\0",
+            0xE0: b"x" * (LINUX_NAME_MAX + 1) + b"\0",
+        }
+        for offset, path in paths.items():
+            memory[offset:offset + len(path)] = path
+        memory[0x200:0x200 + LINUX_PATH_MAX] = b"x" * LINUX_PATH_MAX
+        user_memory = {base: bytes(memory)}
+        state = BootstrapSyscallState()
+
+        def chdir(offset):
+            return self._dispatch(
+                state, syscall_number=LINUX_SYS_CHDIR, arg0=base + offset,
+                readable_ranges=stack, user_memory=user_memory,
+            ).return_value
+
+        self.assertEqual(chdir(0x00), 0)
+        self.assertEqual(chdir(0x10), 0)
+        self.assertEqual(chdir(0x20), 0)
+        self.assertEqual(chdir(0x30), 0)
+        self.assertEqual(chdir(0x40), -LINUX_ENOTDIR)
+        self.assertEqual(chdir(0x60), -LINUX_ENOTDIR)
+        self.assertEqual(chdir(0x80), -LINUX_ENOENT)
+        self.assertEqual(chdir(0xA0), -LINUX_ENOENT)
+        self.assertEqual(chdir(0xC0), -LINUX_ENOENT)
+        self.assertEqual(chdir(0xE0), -LINUX_ENAMETOOLONG)
+        self.assertEqual(
+            self._dispatch(
+                state, syscall_number=LINUX_SYS_CHDIR, arg0=0x71000000,
+                readable_ranges=stack, user_memory=user_memory,
+            ).return_value,
+            -LINUX_EFAULT,
+        )
+        self.assertEqual(
+            self._dispatch(
+                BootstrapSyscallState(root_directory_block=bytes(4096)),
+                syscall_number=LINUX_SYS_CHDIR, arg0=base + 0x80,
+                readable_ranges=stack, user_memory=user_memory,
+            ).return_value,
+            -LINUX_EIO,
+        )
+        self.assertEqual(
+            self._dispatch(
+                state, syscall_number=LINUX_SYS_FCHDIR, arg0=3,
+            ).return_value,
+            -LINUX_EBADF,
+        )
+
+    def test_fd_index_bits_do_not_alias_ext4_directory_type(self) -> None:
+        # Eventfd index 4 sets bit 0x04, which is also the ext4-directory tag.
+        event_state = BootstrapSyscallState()
+        event_fds = [
+            self._dispatch(event_state, syscall_number=290, arg0=0, arg1=0).return_value
+            for _ in range(5)
+        ]
+        self.assertEqual(event_fds, [3, 4, 5, 6, 7])
+        event_fd = event_fds[4]
+        self.assertEqual(self._dispatch(
+            event_state, syscall_number=LINUX_SYS_FCHDIR, arg0=event_fd,
+        ).return_value, -LINUX_ENOTDIR)
+        self.assertEqual(self._dispatch(
+            event_state, syscall_number=LINUX_SYS_FSYNC, arg0=event_fd,
+        ).return_value, -LINUX_EINVAL)
+        self.assertEqual(self._dispatch(
+            event_state, syscall_number=LINUX_SYS_FADVISE64,
+            arg0=event_fd, arg1=0, arg2=0, arg3=0,
+        ).return_value, -LINUX_EINVAL)
+        self.assertEqual(self._dispatch(
+            event_state, syscall_number=LINUX_SYS_FCHMOD,
+            arg0=event_fd, arg1=0o644,
+        ).return_value, -LINUX_EPERM)
+        self.assertEqual(self._dispatch(
+            event_state, syscall_number=LINUX_SYS_FCHOWN,
+            arg0=event_fd, arg1=1000, arg2=1000,
+        ).return_value, -LINUX_EPERM)
+
+        # Pipe index 4 has the same overlapping bit; it remains a FIFO.
+        pipe_state = BootstrapSyscallState()
+        pipe_fds = []
+        writable = ((0x70000000, 0x70001000),)
+        for _ in range(5):
+            result = self._dispatch(
+                pipe_state, syscall_number=22, arg0=0x70000000,
+                writable_ranges=writable,
+            )
+            self.assertEqual(result.return_value, 0)
+            pipe_fds = [
+                int.from_bytes(result.output[:4], "little"),
+                int.from_bytes(result.output[4:8], "little"),
+            ]
+        self.assertEqual(pipe_fds, [11, 12])
+        pipe_fd = pipe_fds[0]
+        self.assertEqual(self._dispatch(
+            pipe_state, syscall_number=LINUX_SYS_FCHDIR, arg0=pipe_fd,
+        ).return_value, -LINUX_ENOTDIR)
+        self.assertEqual(self._dispatch(
+            pipe_state, syscall_number=LINUX_SYS_FSYNC, arg0=pipe_fd,
+        ).return_value, -LINUX_EINVAL)
+        self.assertEqual(self._dispatch(
+            pipe_state, syscall_number=LINUX_SYS_FADVISE64,
+            arg0=pipe_fd, arg1=0, arg2=0, arg3=0,
+        ).return_value, -LINUX_ESPIPE)
+        self.assertEqual(self._dispatch(
+            pipe_state, syscall_number=LINUX_SYS_FCHMOD,
+            arg0=pipe_fd, arg1=0o644,
+        ).return_value, -LINUX_EPERM)
+        self.assertEqual(self._dispatch(
+            pipe_state, syscall_number=LINUX_SYS_FCHOWN,
+            arg0=pipe_fd, arg1=1000, arg2=1000,
+        ).return_value, -LINUX_EPERM)
+
+    def test_ext4_root_directory_openat_relative_and_fstat(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        memory_buffer = bytearray(0x4000)
+        memory_buffer[:2] = b"/\0"
+        memory_buffer[0x10:0x1A] = b"hello.txt\0"
+        memory_buffer[0x30:0x32] = b".\0"
+        memory_buffer[0x40:0x43] = b"..\0"
+        for address, path in (
+            (0x50, b"./hello.txt\0"),
+            (0x70, b"../hello.txt\0"),
+            (0x90, b"///hello.txt\0"),
+            (0xB0, b"hello.txt/\0"),
+            (0xC0, b"missing/../hello.txt\0"),
+            (0xE0, b"./\0"),
+            (0xF0, b"////\0"),
+            (0x110, b"\0"),
+        ):
+            memory_buffer[address:address + len(path)] = path
+        name_at_limit = b"x" * LINUX_NAME_MAX + b"\0"
+        name_over_limit = b"x" * (LINUX_NAME_MAX + 1) + b"\0"
+        memory_buffer[0x500:0x500 + len(name_at_limit)] = name_at_limit
+        memory_buffer[0x610:0x610 + len(name_over_limit)] = name_over_limit
+        memory_buffer[0x200:0x208] = (
+            (3).to_bytes(4, "little", signed=True)
+            + (0x0005).to_bytes(2, "little")
+            + bytes(2)
+        )
+        memory = {0x70000000: bytes(memory_buffer)}
+        state = BootstrapSyscallState()
+
+        root = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=LINUX_O_DIRECTORY,
+            readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(root.return_value, 3)
+        self.assertEqual(state.fd_kind[3], ("d", 0))
+        # fchdir accepts the live root directory descriptor. Its cwd is already
+        # "/", and Linux's unsigned-int fd ABI ignores upper register bits.
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_FCHDIR, arg0=(1 << 32) | 3).return_value,
+            0,
+        )
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_FCHDIR, arg0=1).return_value,
+            -LINUX_ENOTDIR,
+        )
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_FCHDIR, arg0=5).return_value,
+            -LINUX_EBADF,
+        )
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_FCHMOD, arg0=(1 << 32) | 3, arg1=0o755).return_value,
+            -LINUX_EROFS,
+        )
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_FCHOWN, arg0=(1 << 32) | 3, arg1=0xFFFFFFFF, arg2=0xFFFFFFFF).return_value,
+            -LINUX_EROFS,
+        )
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_FSYNC, arg0=(1 << 32) | 3).return_value,
+            0,
+        )
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_FDATASYNC, arg0=(1 << 32) | 3).return_value,
+            0,
+        )
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_SYNCFS, arg0=(1 << 32) | 3).return_value,
+            0,
+        )
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_FLOCK, arg0=(1 << 32) | 3, arg1=2).return_value,
+            0,
+        )
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_FADVISE64, arg0=3, arg1=0, arg2=0, arg3=0).return_value,
+            0,
+        )
+        root_stat = self._dispatch(
+            state, syscall_number=LINUX_SYS_FSTAT, arg0=3,
+            arg1=0x70003000, writable_ranges=stack,
+        )
+        self.assertEqual(root_stat.return_value, 0)
+        self.assertEqual(int.from_bytes(root_stat.output[8:16], "little"), 2)
+        self.assertEqual(int.from_bytes(root_stat.output[16:24], "little"), 5)
+        self.assertEqual(int.from_bytes(root_stat.output[24:28], "little") & 0o170000, 0o040000)
+        self.assertEqual(int.from_bytes(root_stat.output[48:56], "little"), 4096)
+        self.assertEqual(int.from_bytes(root_stat.output[56:60], "little"), 4096)
+        self.assertEqual(int.from_bytes(root_stat.output[64:72], "little"), 8)
+        directory_statx = self._dispatch(
+            state, syscall_number=332, arg0=3, arg1=0x70000020,
+            arg2=0x1000, arg3=0x7FF, arg4=0x70003000,
+            readable_ranges=stack, writable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(directory_statx.return_value, 0)
+        self.assertEqual(int.from_bytes(directory_statx.output[32:40], "little"), 2)
+        self.assertEqual(int.from_bytes(directory_statx.output[28:30], "little") & 0o170000, 0o040000)
+        self.assertEqual(int.from_bytes(directory_statx.output[16:20], "little"), 5)
+        self.assertEqual(int.from_bytes(directory_statx.output[4:8], "little"), 4096)
+        self.assertEqual(int.from_bytes(directory_statx.output[40:48], "little"), 4096)
+        self.assertEqual(int.from_bytes(directory_statx.output[48:56], "little"), 8)
+        for dot_path in (0x70000030, 0x70000040, 0x700000E0, 0x700000F0):
+            dot = self._dispatch(
+                state, syscall_number=LINUX_SYS_OPENAT,
+                arg0=3, arg1=dot_path, arg2=LINUX_O_DIRECTORY,
+                readable_ranges=stack, user_memory=memory,
+            )
+            self.assertEqual(dot.return_value, 4)
+            self.assertEqual(state.fd_kind[4][0], "d")
+            self.assertEqual(self._dispatch(state, syscall_number=3, arg0=4).return_value, 0)
+
+        # Dot components and repeated leading slashes stay rooted at inode 2.
+        for normalized_path in (0x70000050, 0x70000070, 0x70000090):
+            normalized = self._dispatch(
+                state, syscall_number=LINUX_SYS_OPENAT,
+                arg0=3, arg1=normalized_path, arg2=0,
+                readable_ranges=stack, user_memory=memory,
+            )
+            self.assertEqual(normalized.return_value, 4)
+            self.assertEqual(self._dispatch(state, syscall_number=3, arg0=4).return_value, 0)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_OPENAT,
+            arg0=3, arg1=0x700000B0, arg2=0,
+            readable_ranges=stack, user_memory=memory,
+        ).return_value, -LINUX_ENOTDIR)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_OPENAT,
+            arg0=3, arg1=0x700000C0, arg2=0,
+            readable_ranges=stack, user_memory=memory,
+        ).return_value, -LINUX_ENOENT)
+        # openat scans an empty path before validating a relative dirfd.
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_OPENAT,
+            arg0=5, arg1=0x70000110, arg2=0,
+            readable_ranges=stack, user_memory=memory,
+        ).return_value, -LINUX_ENOENT)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_OPENAT,
+            arg0=3, arg1=0x70000500, arg2=0,
+            readable_ranges=stack, user_memory=memory,
+        ).return_value, -LINUX_ENOENT)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_OPENAT,
+            arg0=3, arg1=0x70000610, arg2=0,
+            readable_ranges=stack, user_memory=memory,
+        ).return_value, -LINUX_ENAMETOOLONG)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=72, arg0=3, arg1=3,
+        ).return_value, LINUX_O_LARGEFILE | LINUX_O_DIRECTORY)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=72, arg0=3, arg1=4, arg2=0x800,
+        ).return_value, 0)
+        polled = self._dispatch(
+            state, syscall_number=7, arg0=0x70000200, arg1=1, arg2=0,
+            writable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(polled.return_value, 1)
+        self.assertEqual(int.from_bytes(polled.output[6:8], "little"), 5)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=16, arg0=3, arg1=0x541B,
+            arg2=0x70003000, writable_ranges=stack,
+        ).return_value, -25)
+
+        opened = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPENAT,
+            arg0=3, arg1=0x70000010, arg2=0,
+            readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(opened.return_value, 4)
+        self.assertEqual(state.fd_kind[4], ("f", LINUX_EXT4_FILE_FD_BASE))
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_FCHDIR, arg0=4).return_value,
+            -LINUX_ENOTDIR,
+        )
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_FCHMOD, arg0=4, arg1=0o644).return_value,
+            -LINUX_EROFS,
+        )
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_FCHOWN, arg0=4, arg1=1000, arg2=1000).return_value,
+            -LINUX_EROFS,
+        )
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_FADVISE64, arg0=(1 << 32) | 4, arg1=0, arg2=0, arg3=1).return_value,
+            0,
+        )
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_FADVISE64, arg0=4, arg1=(1 << 63), arg2=0, arg3=0).return_value,
+            -LINUX_EINVAL,
+        )
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_FADVISE64, arg0=4, arg1=0, arg2=0, arg3=6).return_value,
+            -LINUX_EINVAL,
+        )
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_READAHEAD, arg0=(1 << 32) | 4, arg1=0, arg2=4096).return_value,
+            0,
+        )
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_READAHEAD, arg0=4, arg1=(1 << 63), arg2=4096).return_value,
+            -LINUX_EINVAL,
+        )
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_READAHEAD, arg0=4, arg1=0, arg2=1 << 63).return_value,
+            -LINUX_EINVAL,
+        )
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_READAHEAD, arg0=3, arg1=0, arg2=4096).return_value,
+            -LINUX_EINVAL,
+        )
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_FSYNC, arg0=4).return_value, 0)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_FDATASYNC, arg0=4).return_value, 0)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_FLOCK, arg0=4, arg1=2).return_value, 0)
+        file_statx = self._dispatch(
+            state, syscall_number=332, arg0=4, arg1=0x70000020,
+            arg2=0x1000, arg3=0x7FF, arg4=0x70003000,
+            readable_ranges=stack, writable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(file_statx.return_value, 0)
+        self.assertEqual(int.from_bytes(file_statx.output[32:40], "little"), 12)
+        self.assertEqual(int.from_bytes(file_statx.output[28:30], "little") & 0o170000, 0o100000)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=0, arg0=3, arg1=0x70001000,
+            arg2=1, writable_ranges=stack,
+        ).return_value, -LINUX_EISDIR)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_READV, arg0=3,
+            arg1=0x70002000, arg2=1, writable_ranges=stack,
+        ).return_value, -LINUX_EISDIR)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_OPENAT,
+            arg0=4, arg1=0x70000010, arg2=0,
+            readable_ranges=stack, user_memory=memory,
+        ).return_value, -LINUX_ENOTDIR)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_OPENAT,
+            arg0=5, arg1=0x70000010, arg2=0,
+            readable_ranges=stack, user_memory=memory,
+        ).return_value, -LINUX_EBADF)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_OPENAT,
+            arg0=3, arg1=0x70000010, arg2=LINUX_O_DIRECTORY,
+            readable_ranges=stack, user_memory=memory,
+        ).return_value, -LINUX_ENOTDIR)
+        duplicate_root = self._dispatch(state, syscall_number=32, arg0=3)
+        self.assertEqual(duplicate_root.return_value, 5)
+        self.assertEqual(self._dispatch(state, syscall_number=3, arg0=3).return_value, 0)
+        reopened = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPENAT,
+            arg0=5, arg1=0x70000010, arg2=0,
+            readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(reopened.return_value, 3)
+        self.assertEqual(self._dispatch(state, syscall_number=3, arg0=3).return_value, 0)
+        self.assertEqual(self._dispatch(state, syscall_number=3, arg0=5).return_value, 0)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=1,
+            readable_ranges=stack, user_memory=memory,
+        ).return_value, -LINUX_EISDIR)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_FSTAT, arg0=3,
+            arg1=0x70003000, writable_ranges=stack,
+        ).return_value, -LINUX_EBADF)
+        first = self._dispatch(
+            state, syscall_number=0, arg0=4, arg1=0x70001000,
+            arg2=5, writable_ranges=stack,
+        )
+        self.assertEqual((first.return_value, first.output), (5, ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA[:5]))
+
+    def test_ext4_nvme_namespace_format_and_capacity(self) -> None:
+        def namespace(
+            *,
+            nsze: int = 32768,
+            ncap: int = 32768,
+            nuse: int = 0,
+            maximum_format: int = 0,
+            format_index: int = 0,
+            extended_metadata: bool = False,
+            metadata_size: int = 0,
+            data_size_shift: int = 9,
+            reserved_bits: int = 0,
+            thin_provisioning: bool = False,
+            reserved_namespace_features: int = 0,
+        ) -> bytes:
+            data = bytearray(4096)
+            struct.pack_into("<QQQ", data, 0, nsze, ncap, nuse)
+            data[24] = int(thin_provisioning) | (reserved_namespace_features & 0xE0)
+            data[25] = maximum_format
+            flbas = format_index & 0x0F
+            if extended_metadata:
+                flbas |= 0x10
+            flbas |= reserved_bits & 0xE0
+            data[26] = flbas
+            offset = 128 + format_index * 4
+            struct.pack_into("<HBB", data, offset, metadata_size, data_size_shift, 0)
+            return bytes(data)
+
+        self.assertEqual(linux_ext4_validate_nvme_namespace(namespace(), 4096, 8), 32768)
+        self.assertEqual(
+            linux_ext4_validate_nvme_namespace(
+                namespace(nsze=32768, ncap=16000, thin_provisioning=True), 2000, 8
+            ),
+            32768,
+        )
+        self.assertEqual(
+            linux_ext4_validate_nvme_namespace(
+                namespace(maximum_format=7, format_index=7), 4096, 8
+            ),
+            32768,
+        )
+        self.assertEqual(
+            linux_ext4_validate_nvme_namespace(namespace(nsze=32768), 4096, 8),
+            32768,
+        )
+        self.assertEqual(
+            linux_ext4_validate_nvme_namespace(namespace(nsze=32767), 4096, 8),
+            -LINUX_EIO,
+        )
+        # NCAP is an allocation ceiling, not the addressable LBA range.
+        # A thin-provisioned filesystem may span more logical blocks than NCAP.
+        self.assertEqual(
+            linux_ext4_validate_nvme_namespace(
+                namespace(nsze=32768, ncap=16000, thin_provisioning=True), 2001, 8
+            ),
+            32768,
+        )
+        # Namespace utilization must not exceed its allocatable capacity.
+        self.assertEqual(
+            linux_ext4_validate_nvme_namespace(
+                namespace(nsze=32768, ncap=16000, nuse=16001, thin_provisioning=True),
+                2001, 8,
+            ),
+            -LINUX_EIO,
+        )
+        self.assertEqual(
+            linux_ext4_validate_nvme_namespace(
+                namespace(nsze=32768, ncap=16000, nuse=16000, thin_provisioning=True),
+                2001, 8,
+            ),
+            32768,
+        )
+        # The addressable NSZE still bounds the complete ext4 block range.
+        self.assertEqual(
+            linux_ext4_validate_nvme_namespace(
+                namespace(nsze=32768, ncap=16000, thin_provisioning=True), 4097, 8
+            ),
+            -LINUX_EIO,
+        )
+        # A smaller NCAP is inconsistent unless the THINP feature is set.
+        self.assertEqual(
+            linux_ext4_validate_nvme_namespace(
+                namespace(nsze=32768, ncap=16000), 2000, 8
+            ),
+            -LINUX_EIO,
+        )
+        invalid_namespaces = (
+            namespace(nsze=0),
+            namespace(ncap=0),
+            namespace(nsze=100, ncap=101),
+            namespace(maximum_format=16),
+            namespace(maximum_format=0, format_index=1),
+            namespace(extended_metadata=True),
+            namespace(reserved_bits=0x20),
+            namespace(reserved_bits=0x40),
+            namespace(reserved_bits=0x80),
+            namespace(reserved_namespace_features=0x20),
+            namespace(reserved_namespace_features=0x40),
+            namespace(reserved_namespace_features=0x80),
+            namespace(metadata_size=8),
+            namespace(data_size_shift=12),
+        )
+        for identify in invalid_namespaces:
+            with self.subTest(identify=identify[:32]):
+                self.assertEqual(
+                    linux_ext4_validate_nvme_namespace(identify, 4096, 8),
+                    -LINUX_EIO,
+                )
+        self.assertEqual(
+            linux_ext4_validate_nvme_namespace(namespace(), 4096, 4), 32768
+        )
+        self.assertEqual(
+            linux_ext4_validate_nvme_namespace(namespace(), 4096, 2), 32768
+        )
+        self.assertEqual(
+            linux_ext4_validate_nvme_namespace(namespace(), 4096, 1), -LINUX_EIO
+        )
+        self.assertEqual(
+            linux_ext4_validate_nvme_namespace(namespace(), 0, 8), -LINUX_EIO
+        )
+        self.assertEqual(
+            linux_ext4_validate_nvme_namespace(namespace(), 1 << 63, 8), -LINUX_EIO
+        )
+        self.assertEqual(
+            linux_ext4_validate_nvme_namespace(namespace()[:-1], 4096, 8), -LINUX_EIO
+        )
+
+    def test_ext4_block_to_lba_checks_filesystem_and_integer_bounds(self) -> None:
+        self.assertEqual(linux_ext4_block_to_lba(0, 1, 3), 0)
+        self.assertEqual(linux_ext4_block_to_lba(15, 16, 3), 120)
+        self.assertEqual(linux_ext4_block_to_lba(15, 16, 0), -LINUX_EIO)
+        self.assertEqual(linux_ext4_block_to_lba(15, 16, 1), 30)
+        self.assertEqual(linux_ext4_block_to_lba(15, 16, 2), 60)
+        self.assertEqual(
+            linux_ext4_block_to_lba(16, 16, 3),
+            -LINUX_EIO,
+        )
+        self.assertEqual(linux_ext4_block_to_lba(-1, 16, 3), -LINUX_EIO)
+        self.assertEqual(linux_ext4_block_to_lba(1 << 64, 1 << 64, 3), -LINUX_EIO)
+        self.assertEqual(linux_ext4_block_to_lba(0, 0, 3), -LINUX_EIO)
+        self.assertEqual(linux_ext4_block_to_lba(0, 1, -1), -LINUX_EIO)
+        self.assertEqual(linux_ext4_block_to_lba(0, 1, 4), -LINUX_EIO)
+
+        maximum_block = 0xFFFFFFFFFFFFFFFF >> 3
+        self.assertEqual(
+            linux_ext4_block_to_lba(maximum_block, maximum_block + 1, 3),
+            maximum_block << 3,
+        )
+        self.assertEqual(
+            linux_ext4_block_to_lba(maximum_block + 1, maximum_block + 2, 3),
+            -LINUX_EIO,
+        )
+
+    def test_ext4_inline_first_extent_validation(self) -> None:
+        def extent_tree(*, entries: int = 1, maximum: int = 4, depth: int = 0,
+                        logical_start: int = 0, extent_length: int = 1,
+                        physical_start: int = 100) -> bytes:
+            data = bytearray(60)
+            struct.pack_into("<HHHHI", data, 0, 0xF30A, entries, maximum, depth, 0)
+            for index in range(entries):
+                logical = logical_start if index == 0 else index * 10
+                length = extent_length if index == 0 else 1
+                physical = physical_start if index == 0 else 100 + index
+                struct.pack_into(
+                    "<IHHI", data, 12 + index * 12, logical, length,
+                    (physical >> 32) & 0xFFFF, physical & 0xFFFFFFFF,
+                )
+            return bytes(data)
+
+        valid = extent_tree()
+        self.assertEqual(linux_ext4_first_extent_block(valid), 100)
+        self.assertEqual(linux_ext4_first_extent_block(extent_tree(entries=4)), 100)
+        self.assertEqual(linux_ext4_first_extent_block(extent_tree(extent_length=0x8000)), 100)
+
+        # The exclusive extent end may equal s_blocks_count, but may not exceed it.
+        self.assertEqual(linux_ext4_first_extent_block(valid, block_count=101), 100)
+        self.assertEqual(
+            linux_ext4_first_extent_block(valid, block_count=100),
+            -LINUX_EIO,
+        )
+        self.assertEqual(
+            linux_ext4_first_extent_block(
+                extent_tree(extent_length=2), block_count=101
+            ),
+            -LINUX_EIO,
+        )
+        self.assertEqual(
+            linux_ext4_first_extent_block(valid, block_count=0),
+            -LINUX_EIO,
+        )
+        self.assertEqual(
+            linux_ext4_first_extent_block(valid, block_count=1 << 64),
+            -LINUX_EIO,
+        )
+
+        invalid_trees = (
+            extent_tree(entries=0),
+            extent_tree(entries=2, maximum=1),
+            extent_tree(entries=1, maximum=5),
+            extent_tree(depth=1),
+            extent_tree(logical_start=1),
+            extent_tree(extent_length=0),
+            extent_tree(extent_length=0x8001),  # unwritten extent
+            extent_tree(physical_start=0),
+            b"short",
+        )
+        for tree in invalid_trees:
+            with self.subTest(tree=tree):
+                self.assertEqual(linux_ext4_first_extent_block(tree), -LINUX_EIO)
+
+    def test_ext4_requires_linux_creator_for_uid_gid_osd2(self) -> None:
+        self.assertEqual(linux_ext4_validate_creator_os(0), 0)
+        for creator_os in (1, 2, 3, 4, 0xFFFFFFFF):
+            with self.subTest(creator_os=creator_os):
+                self.assertEqual(linux_ext4_validate_creator_os(creator_os), -LINUX_EIO)
+        self.assertEqual(linux_ext4_validate_creator_os(-1), -LINUX_EIO)
+        self.assertEqual(linux_ext4_validate_creator_os(1 << 32), -LINUX_EIO)
+
+    def test_ext4_rejects_unsupported_superblock_features(self) -> None:
+        # CSUM_SEED changes metadata checksum seeding, not data layout.
+        supported = (0x02, 0x40, 0x80, 0x200, 0x2000)
+        for mask in range(1 << len(supported)):
+            features = 0
+            for bit, flag in enumerate(supported):
+                if mask & (1 << bit):
+                    features |= flag
+            expected = 0 if features & 0x40 else -LINUX_EIO
+            ro_compat = 0x400 if features & 0x2000 else 0
+            self.assertEqual(
+                linux_ext4_validate_incompat_features(features, ro_compat), expected,
+            )
+        # e2fsprogs may enable metadata_csum_seed by default.
+        self.assertEqual(linux_ext4_validate_incompat_features(0x40 | 0x2000, 0x400), 0)
+        self.assertEqual(linux_ext4_validate_incompat_features(0x40 | 0x2000), -LINUX_EIO)
+        self.assertEqual(linux_ext4_validate_incompat_features(0x40, -1), -LINUX_EIO)
+        self.assertEqual(linux_ext4_validate_incompat_features(0x40, 1 << 32), -LINUX_EIO)
+        # BIGALLOC makes extents cluster-addressed, not block-addressed.
+        self.assertEqual(linux_ext4_validate_incompat_features(0x40, 0x200), -LINUX_EIO)
+        self.assertEqual(linux_ext4_validate_incompat_features(0x40 | 0x2000, 0x600), -LINUX_EIO)
+        self.assertEqual(linux_ext4_validate_incompat_features(0x40, 0x408), 0)
+        for unsupported in (0x01, 0x04, 0x08, 0x10, 0x100, 0x400, 0x1000,
+                            0x4000, 0x8000, 0x10000, 0x20000,
+                            0x80000000):
+            self.assertEqual(
+                linux_ext4_validate_incompat_features(0x40 | unsupported),
+                -LINUX_EIO,
+            )
+        self.assertEqual(linux_ext4_validate_incompat_features(-1), -LINUX_EIO)
+        self.assertEqual(linux_ext4_validate_incompat_features(1 << 32), -LINUX_EIO)
+
+    def test_ext4_i_blocks_uses_full_48_bits_and_huge_file_units(self) -> None:
+        raw_inode = bytearray(128)
+        struct.pack_into("<I", raw_inode, 0x1C, 0x12345678)
+        struct.pack_into("<H", raw_inode, 0x74, 0xABCD)
+        expected_sectors = 0xABCD12345678
+        self.assertEqual(linux_ext4_inode_blocks_512(bytes(raw_inode), 4096, 0), expected_sectors)
+
+        # The huge-file inode flag changes i_blocks units from sectors to
+        # filesystem blocks, which stat reports as 512-byte sectors.
+        struct.pack_into("<I", raw_inode, 0x20, 0x00040000)
+        self.assertEqual(linux_ext4_inode_blocks_512(bytes(raw_inode), 4096, 0x8), expected_sectors * 8)
+        self.assertEqual(linux_ext4_inode_blocks_512(bytes(raw_inode), 1024, 0x8), expected_sectors * 2)
+        self.assertEqual(linux_ext4_inode_blocks_512(bytes(raw_inode), 4096, 0), -LINUX_EIO)
+        self.assertEqual(linux_ext4_inode_blocks_512(bytes(127), 4096, 0), -LINUX_EIO)
+        self.assertEqual(linux_ext4_inode_blocks_512(bytes(128), 512, 0), -LINUX_EIO)
+        self.assertEqual(linux_ext4_inode_blocks_512(bytes(128), 4096, -1), -LINUX_EIO)
+
+        normal = bytearray(128)
+        struct.pack_into("<I", normal, 0x1C, 8)
+        self.assertEqual(linux_ext4_inode_blocks_512(bytes(normal), 4096, 0x8), 8)
+
+        # The decoded 48-bit value is what fstat/statx must expose for both
+        # cached object classes, not a truncated 32-bit low word.
+        stack = ((0x70000000, 0x70004000),)
+        memory_buffer = bytearray(0x4000)
+        memory_buffer[:2] = b"/\0"
+        memory_buffer[0x10:0x1A] = b"hello.txt\0"
+        memory = {0x70000000: bytes(memory_buffer)}
+        state = BootstrapSyscallState()
+        root = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=LINUX_O_DIRECTORY,
+            readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(root.return_value, 3)
+        state.directories[0].blocks = expected_sectors
+        root_stat = self._dispatch(
+            state, syscall_number=LINUX_SYS_FSTAT, arg0=3,
+            arg1=0x70003000, writable_ranges=stack,
+        )
+        self.assertEqual(root_stat.return_value, 0)
+        self.assertEqual(int.from_bytes(root_stat.output[64:72], "little"), expected_sectors)
+        root_statx = self._dispatch(
+            state, syscall_number=332, arg0=3, arg1=0x70000020,
+            arg2=0x1000, arg3=0x7FF, arg4=0x70003000,
+            readable_ranges=stack, writable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(root_statx.return_value, 0)
+        self.assertEqual(int.from_bytes(root_statx.output[48:56], "little"), expected_sectors)
+        opened = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPENAT,
+            arg0=3, arg1=0x70000010, arg2=0,
+            readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(opened.return_value, 4)
+        state.regular_files[LINUX_EXT4_FILE_FD_BASE].blocks = expected_sectors
+        file_stat = self._dispatch(
+            state, syscall_number=LINUX_SYS_FSTAT, arg0=4,
+            arg1=0x70003000, writable_ranges=stack,
+        )
+        self.assertEqual(file_stat.return_value, 0)
+        self.assertEqual(int.from_bytes(file_stat.output[64:72], "little"), expected_sectors)
+        file_statx = self._dispatch(
+            state, syscall_number=332, arg0=4, arg1=0x70000020,
+            arg2=0x1000, arg3=0x7FF, arg4=0x70003000,
+            readable_ranges=stack, writable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(file_statx.return_value, 0)
+        self.assertEqual(int.from_bytes(file_statx.output[48:56], "little"), expected_sectors)
+
+    def test_ext4_inode_owner_ids_preserve_high_halves_in_stat(self) -> None:
+        raw_inode = bytearray(128)
+        struct.pack_into("<H", raw_inode, 0x02, 0x5678)
+        struct.pack_into("<H", raw_inode, 0x18, 0xDEF0)
+        struct.pack_into("<H", raw_inode, 0x78, 0x1234)
+        struct.pack_into("<H", raw_inode, 0x7A, 0x9ABC)
+        uid, gid = linux_ext4_inode_owner_ids(bytes(raw_inode))
+        self.assertEqual((uid, gid), (0x12345678, 0x9ABCDEF0))
+        self.assertEqual(linux_ext4_inode_owner_ids(bytes(128)), (0, 0))
+        self.assertEqual(linux_ext4_inode_owner_ids(bytes(127)), -LINUX_EIO)
+
+        stack = ((0x70000000, 0x70004000),)
+        memory_buffer = bytearray(0x4000)
+        memory_buffer[:2] = b"/\0"
+        memory_buffer[0x10:0x1A] = b"hello.txt\0"
+        memory = {0x70000000: bytes(memory_buffer)}
+        state = BootstrapSyscallState()
+        root = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=LINUX_O_DIRECTORY,
+            readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(root.return_value, 3)
+        root_description = state.directories[0]
+        root_description.uid = uid
+        root_description.gid = gid
+
+        root_stat = self._dispatch(
+            state, syscall_number=LINUX_SYS_FSTAT, arg0=3,
+            arg1=0x70003000, writable_ranges=stack,
+        )
+        self.assertEqual(root_stat.return_value, 0)
+        self.assertEqual(int.from_bytes(root_stat.output[28:32], "little"), uid)
+        self.assertEqual(int.from_bytes(root_stat.output[32:36], "little"), gid)
+        root_statx = self._dispatch(
+            state, syscall_number=332, arg0=3, arg1=0x70000020,
+            arg2=0x1000, arg3=0x7FF, arg4=0x70003000,
+            readable_ranges=stack, writable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(root_statx.return_value, 0)
+        self.assertEqual(int.from_bytes(root_statx.output[20:24], "little"), uid)
+        self.assertEqual(int.from_bytes(root_statx.output[24:28], "little"), gid)
+
+        opened = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPENAT,
+            arg0=3, arg1=0x70000010, arg2=0,
+            readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(opened.return_value, 4)
+        file_description = state.regular_files[LINUX_EXT4_FILE_FD_BASE]
+        file_description.uid = uid
+        file_description.gid = gid
+        file_stat = self._dispatch(
+            state, syscall_number=LINUX_SYS_FSTAT, arg0=4,
+            arg1=0x70003000, writable_ranges=stack,
+        )
+        self.assertEqual(file_stat.return_value, 0)
+        self.assertEqual(int.from_bytes(file_stat.output[28:32], "little"), uid)
+        self.assertEqual(int.from_bytes(file_stat.output[32:36], "little"), gid)
+        file_statx = self._dispatch(
+            state, syscall_number=332, arg0=4, arg1=0x70000020,
+            arg2=0x1000, arg3=0x7FF, arg4=0x70003000,
+            readable_ranges=stack, writable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(file_statx.return_value, 0)
+        self.assertEqual(int.from_bytes(file_statx.output[20:24], "little"), uid)
+        self.assertEqual(int.from_bytes(file_statx.output[24:28], "little"), gid)
+
+    def test_ext4_inode_table_location_uses_bounded_wide_offsets(self) -> None:
+        locate = linux_ext4_inode_location
+        # Group zero: exact inode offsets and the next inode-table block.
+        self.assertEqual(locate(1, 4096, 128, 256, 4096, 64, 100, 1000), (100, 0))
+        self.assertEqual(locate(16, 4096, 128, 256, 4096, 64, 100, 1000), (100, 3840))
+        self.assertEqual(locate(17, 4096, 128, 256, 4096, 64, 100, 1000), (101, 0))
+        # A later group uses its own descriptor slot and inode-table base.
+        self.assertEqual(locate(129, 4096, 128, 256, 4096, 64, 200, 1000), (200, 0))
+        # The final descriptor fits exactly; the next would cross the cached
+        # one-block GDT buffer.
+        self.assertEqual(locate(1009, 4096, 16, 256, 4096, 64, 100, 1000), (100, 0))
+        self.assertEqual(locate(1025, 4096, 16, 256, 4096, 64, 100, 1000), -LINUX_EIO)
+        # Linux ext4 accepts power-of-two descriptors up to 1024 bytes.
+        self.assertEqual(locate(1, 4096, 16, 256, 4096, 1024, 100, 1000), (100, 0))
+        self.assertEqual(locate(1, 4096, 16, 256, 4096, 2048, 100, 1000), -LINUX_EIO)
+        self.assertEqual(locate(1, 4096, 16, 256, 4096, 96, 100, 1000), -LINUX_EIO)
+        # Descriptor offset + full descriptor size must remain in the cache.
+        self.assertEqual(locate(497, 4096, 16, 256, 4096, 128, 100, 1000), (100, 0))
+        self.assertEqual(locate(513, 4096, 16, 256, 4096, 128, 100, 1000), -LINUX_EIO)
+        # A 32-bit group*descriptor_size multiplication would wrap this group
+        # to descriptor zero. The wide calculation must reject it instead.
+        self.assertEqual(
+            locate((1 << 30) + 1, 0xFFFFFFFF, 16, 256, 4096, 64, 100, 1000),
+            -LINUX_EIO,
+        )
+        # Reject arithmetic wrap and invalid inode/record geometry.
+        self.assertEqual(
+            locate(64, 100, 128, 256, 4096, 64, 0xFFFFFFFFFFFFFFFE, 0xFFFFFFFFFFFFFFFF),
+            -LINUX_EIO,
+        )
+        self.assertEqual(locate(0, 4096, 128, 256, 4096, 64, 100, 1000), -LINUX_EIO)
+        self.assertEqual(locate(1, 4096, 128, 256, 4096, 64, 0, 1000), -LINUX_EIO)
+        self.assertEqual(locate(1, 0, 128, 256, 4096, 64, 100, 1000), -LINUX_EIO)
+        self.assertEqual(locate(1, 4096, 0, 256, 4096, 64, 100, 1000), -LINUX_EIO)
+        self.assertEqual(locate(4097, 4096, 128, 256, 4096, 64, 100, 1000), -LINUX_EIO)
+        self.assertEqual(locate(2, 4096, 128, 192, 4096, 64, 100, 1000), -LINUX_EIO)
+        self.assertEqual(locate(2, 4096, 128, 256, 4096, 96, 100, 1000), -LINUX_EIO)
+        self.assertEqual(locate(1, 4096, 15, 256, 4096, 64, 100, 1000), -LINUX_EIO)
+        self.assertEqual(locate(1, 4096, 32769, 256, 4096, 64, 100, 1000), -LINUX_EIO)
+        self.assertEqual(locate(2, 4096, 128, 256, 4096, 64, 100, 101), (100, 256))
+        self.assertEqual(locate(17, 4096, 128, 256, 4096, 64, 100, 101), -LINUX_EIO)
+
+    def test_ext4_root_dirent_lookup_reports_corruption_separately(self) -> None:
+        def dirent(inode: int, record_length: int, name: bytes) -> bytes:
+            record = bytearray(record_length)
+            struct.pack_into("<IHB", record, 0, inode, record_length, len(name))
+            record[8:8 + len(name)] = name
+            return bytes(record)
+
+        deleted = dirent(0, 12, b"gone")
+        hello = dirent(12, 20, b"hello.txt")
+        valid_block = deleted + hello
+        self.assertEqual(linux_ext4_root_lookup(valid_block, len(valid_block), b"hello.txt"), 12)
+        self.assertEqual(linux_ext4_root_lookup(valid_block, len(valid_block), b"missing"), -LINUX_ENOENT)
+        self.assertEqual(linux_ext4_root_lookup(valid_block, 0, b"hello.txt"), -LINUX_ENOENT)
+
+        # A hit is not returned until later records have also been validated.
+        malformed_tail = valid_block + bytes(4)
+        self.assertEqual(
+            linux_ext4_root_lookup(malformed_tail, len(malformed_tail), b"hello.txt"),
+            -LINUX_EIO,
+        )
+
+        malformed_records = (
+            struct.pack("<IHB", 12, 4, 0) + bytes(1),       # record shorter than header
+            struct.pack("<IHB", 12, 10, 0) + bytes(5),    # unaligned record length
+            struct.pack("<IHB", 12, 20, 0) + bytes(9),    # extends past directory size
+            struct.pack("<IHB", 12, 12, 5) + bytes(5),    # name exceeds record payload
+            bytes(4),                                     # trailing fragment shorter than header
+        )
+        for malformed in malformed_records:
+            with self.subTest(record=malformed):
+                self.assertEqual(
+                    linux_ext4_root_lookup(malformed, len(malformed), b"hello.txt"),
+                    -LINUX_EIO,
+                )
+        self.assertEqual(linux_ext4_root_lookup(valid_block, len(valid_block) + 1, b"hello.txt"), -LINUX_EIO)
+
+        # With FILETYPE enabled, values above DT_SOCK are corrupt, including
+        # when the requested name would otherwise be a valid directory miss.
+        invalid_type = bytearray(valid_block)
+        invalid_type[12 + 7] = 8
+        self.assertEqual(
+            linux_ext4_root_lookup(bytes(invalid_type), len(invalid_type), b"missing"),
+            -LINUX_EIO,
+        )
+        # The legacy layout stores name_len as a 16-bit field at bytes 6-7.
+        legacy = bytearray(16)
+        struct.pack_into("<IHH", legacy, 0, 12, 16, 4)
+        legacy[8:12] = b"test"
+        self.assertEqual(
+            linux_ext4_root_lookup(bytes(legacy), len(legacy), b"test", has_filetype=False),
+            12,
+        )
+        struct.pack_into("<H", legacy, 6, 0x100)
+        self.assertEqual(
+            linux_ext4_root_lookup(bytes(legacy), len(legacy), b"test", has_filetype=False),
+            -LINUX_EIO,
+        )
+
+        # Live directory entries must have a non-empty name. Deleted entries
+        # (inode zero) may retain an empty name and are ignored.
+        empty_name = bytearray(12)
+        struct.pack_into("<IHB", empty_name, 0, 12, 12, 0)
+        self.assertEqual(
+            linux_ext4_root_lookup(bytes(empty_name), len(empty_name), b"missing"),
+            -LINUX_EIO,
+        )
+        deleted_empty_name = bytearray(empty_name)
+        struct.pack_into("<I", deleted_empty_name, 0, 0)
+        self.assertEqual(
+            linux_ext4_root_lookup(bytes(deleted_empty_name), len(deleted_empty_name), b"missing"),
+            -LINUX_ENOENT,
+        )
+
+        # Active ext4 names cannot contain path separators or NUL bytes.
+        for invalid_name in (b"bad/name", b"bad\0name"):
+            with self.subTest(invalid_name=invalid_name):
+                invalid_entry = bytearray(16)
+                struct.pack_into("<IHB", invalid_entry, 0, 12, 16, len(invalid_name))
+                invalid_entry[8:8 + len(invalid_name)] = invalid_name
+                self.assertEqual(
+                    linux_ext4_root_lookup(bytes(invalid_entry), len(invalid_entry), b"missing"),
+                    -LINUX_EIO,
+                )
+                # The same name bytes in a deleted entry are ignored.
+                struct.pack_into("<I", invalid_entry, 0, 0)
+                self.assertEqual(
+                    linux_ext4_root_lookup(bytes(invalid_entry), len(invalid_entry), b"missing"),
+                    -LINUX_ENOENT,
+                )
+
+        # A live entry cannot reference an inode beyond s_inodes_count.
+        self.assertEqual(
+            linux_ext4_root_lookup(valid_block, len(valid_block), b"hello.txt", inode_count=11),
+            -LINUX_EIO,
+        )
+        self.assertEqual(
+            linux_ext4_root_lookup(valid_block, len(valid_block), b"hello.txt", inode_count=12),
+            12,
+        )
+        # ext4 dirent inode numbers are unsigned 32-bit values. The assembly
+        # lookup must not confuse a valid inode with bit 31 set for -EIO.
+        high_inode = dirent(0x80000001, 12, b"x")
+        self.assertEqual(
+            linux_ext4_root_lookup(high_inode, len(high_inode), b"x", inode_count=0x80000001),
+            0x80000001,
+        )
+        maximum_inode = dirent(0xFFFFFFFF, 12, b"x")
+        self.assertEqual(
+            linux_ext4_root_lookup(maximum_inode, len(maximum_inode), b"x", inode_count=0xFFFFFFFF),
+            0xFFFFFFFF,
+        )
+        self.assertEqual(
+            linux_ext4_root_lookup(valid_block, len(valid_block), b"hello.txt", inode_count=-1),
+            -LINUX_EIO,
+        )
+
+    def test_openat_validates_root_dirents_before_reporting_name_miss(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        memory_buffer = bytearray(0x4000)
+        memory_buffer[:2] = b"/\0"
+        memory_buffer[0x10:0x18] = b"missing\0"
+        memory = {0x70000000: bytes(memory_buffer)}
+
+        def open_missing(state: BootstrapSyscallState) -> int:
+            root = self._dispatch(
+                state, syscall_number=LINUX_SYS_OPEN,
+                arg0=0x70000000, arg1=0,
+                readable_ranges=stack, user_memory=memory,
+            )
+            self.assertEqual(root.return_value, 3)
+            missing = self._dispatch(
+                state, syscall_number=LINUX_SYS_OPENAT,
+                arg0=root.return_value, arg1=0x70000010, arg2=0,
+                readable_ranges=stack, user_memory=memory,
+            )
+            return missing.return_value
+
+        # A well-formed root directory with no such entry remains ENOENT.
+        self.assertEqual(open_missing(BootstrapSyscallState()), -LINUX_ENOENT)
+
+        # Corrupt the first record length. Even a lookup for an unrelated
+        # missing name must report EIO rather than bypassing the dirent scan.
+        corrupt = bytearray(linux_ext4_fixture_root_directory())
+        struct.pack_into("<H", corrupt, 4, 10)
+        corrupt_state = BootstrapSyscallState(root_directory_block=bytes(corrupt))
+        self.assertEqual(open_missing(corrupt_state), -LINUX_EIO)
+
+        # A malformed file_type on a later entry must not be hidden by a miss.
+        corrupt_type = bytearray(linux_ext4_fixture_root_directory())
+        corrupt_type[24 + 7] = 8
+        corrupt_type_state = BootstrapSyscallState(root_directory_block=bytes(corrupt_type))
+        self.assertEqual(open_missing(corrupt_type_state), -LINUX_EIO)
+
+        # Active entries containing path separators or NUL are also corrupt,
+        # even when the requested component is unrelated.
+        for invalid_byte in (ord("/"), 0):
+            invalid_name = bytearray(linux_ext4_fixture_root_directory())
+            invalid_name[24 + 8] = invalid_byte
+            invalid_name_state = BootstrapSyscallState(root_directory_block=bytes(invalid_name))
+            self.assertEqual(open_missing(invalid_name_state), -LINUX_EIO)
+
+        # A live entry with an empty name is corrupt even when the requested
+        # path component is unrelated.
+        empty_name = bytearray(linux_ext4_fixture_root_directory())
+        empty_name[6] = 0
+        empty_name_state = BootstrapSyscallState(root_directory_block=bytes(empty_name))
+        self.assertEqual(open_missing(empty_name_state), -LINUX_EIO)
+
+        # A live dirent that exceeds the superblock inode count is corruption,
+        # even when its name is not the component being requested.
+        inode_range_state = BootstrapSyscallState(root_inode_count=11)
+        self.assertEqual(open_missing(inode_range_state), -LINUX_EIO)
+
+        # A valid target followed by a truncated dirent header must still fail
+        # closed when reached through the real openat dispatch path.
+        matching = bytearray(20)
+        struct.pack_into("<IHB", matching, 0, 12, 20, len(b"hello.txt"))
+        matching[8:17] = b"hello.txt"
+        malformed_directory = (bytes(matching) + bytes(4)).ljust(
+            LINUX_EXT4_ROOT_DIRECTORY_SIZE, bytes([0])
+        )
+        malformed_tail_state = BootstrapSyscallState(
+            root_directory_block=malformed_directory,
+            root_directory_size=24,
+        )
+        path_buffer = bytearray(0x4000)
+        path_buffer[:2] = b"/" + bytes([0])
+        path_buffer[0x10:0x1A] = b"hello.txt" + bytes([0])
+        path_memory = {0x70000000: bytes(path_buffer)}
+        root = self._dispatch(
+            malformed_tail_state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=0,
+            readable_ranges=stack, user_memory=path_memory,
+        )
+        self.assertEqual(root.return_value, 3)
+        opened = self._dispatch(
+            malformed_tail_state, syscall_number=LINUX_SYS_OPENAT,
+            arg0=root.return_value, arg1=0x70000010, arg2=0,
+            readable_ranges=stack, user_memory=path_memory,
+        )
+        self.assertEqual(opened.return_value, -LINUX_EIO)
+
+    def test_ext4_open_description_status_flags_and_fcntl(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        memory_buffer = bytearray(0x4000)
+        memory_buffer[:11] = b"/hello.txt\0"
+        memory_buffer[0x20:0x22] = b"/\0"
+        memory = {0x70000000: bytes(memory_buffer)}
+
+        # x86-64 forces O_LARGEFILE; O_NONBLOCK is retained and shared by dup.
+        state = BootstrapSyscallState()
+        opened = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=LINUX_O_NONBLOCK,
+            readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(opened.return_value, 3)
+        duplicate = self._dispatch(state, syscall_number=32, arg0=3)
+        self.assertEqual(duplicate.return_value, 4)
+        self.assertEqual(
+            self._dispatch(state, syscall_number=72, arg0=4, arg1=LINUX_F_GETFL).return_value,
+            LINUX_O_LARGEFILE | LINUX_O_NONBLOCK,
+        )
+        self.assertEqual(self._dispatch(
+            state, syscall_number=72, arg0=4, arg1=LINUX_F_SETFL, arg2=0,
+        ).return_value, 0)
+        self.assertEqual(
+            self._dispatch(state, syscall_number=72, arg0=3, arg1=LINUX_F_GETFL).return_value,
+            LINUX_O_LARGEFILE,
+        )
+        self.assertEqual(self._dispatch(
+            state, syscall_number=72, arg0=3, arg1=LINUX_F_SETFL, arg2=LINUX_O_NONBLOCK,
+        ).return_value, 0)
+        self.assertEqual(
+            self._dispatch(state, syscall_number=72, arg0=4, arg1=LINUX_F_GETFL).return_value,
+            LINUX_O_LARGEFILE | LINUX_O_NONBLOCK,
+        )
+        # Closing the final references frees the row; a later open must not
+        # inherit the previous description's O_NONBLOCK state.
+        self.assertEqual(self._dispatch(state, syscall_number=3, arg0=3).return_value, 0)
+        self.assertEqual(self._dispatch(state, syscall_number=3, arg0=4).return_value, 0)
+        reopened_file = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=0,
+            readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(reopened_file.return_value, 3)
+        self.assertEqual(
+            self._dispatch(state, syscall_number=72, arg0=3, arg1=LINUX_F_GETFL).return_value,
+            LINUX_O_LARGEFILE,
+        )
+
+        # O_DIRECTORY is retained only when requested; F_SETFL changes only
+        # O_NONBLOCK and does not clear O_DIRECTORY or O_LARGEFILE.
+        directory_state = BootstrapSyscallState()
+        directory = self._dispatch(
+            directory_state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000020, arg1=LINUX_O_DIRECTORY | LINUX_O_NONBLOCK,
+            readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(directory.return_value, 3)
+        directory_dup = self._dispatch(directory_state, syscall_number=32, arg0=3)
+        self.assertEqual(directory_dup.return_value, 4)
+        expected = LINUX_O_LARGEFILE | LINUX_O_DIRECTORY | LINUX_O_NONBLOCK
+        self.assertEqual(
+            self._dispatch(directory_state, syscall_number=72, arg0=3, arg1=LINUX_F_GETFL).return_value,
+            expected,
+        )
+        self.assertEqual(self._dispatch(
+            directory_state, syscall_number=72, arg0=4, arg1=LINUX_F_SETFL, arg2=0,
+        ).return_value, 0)
+        self.assertEqual(
+            self._dispatch(directory_state, syscall_number=72, arg0=3, arg1=LINUX_F_GETFL).return_value,
+            LINUX_O_LARGEFILE | LINUX_O_DIRECTORY,
+        )
+        self.assertEqual(self._dispatch(directory_state, syscall_number=3, arg0=3).return_value, 0)
+        self.assertEqual(self._dispatch(directory_state, syscall_number=3, arg0=4).return_value, 0)
+        reopened_directory = self._dispatch(
+            directory_state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000020, arg1=0,
+            readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(reopened_directory.return_value, 3)
+        self.assertEqual(
+            self._dispatch(directory_state, syscall_number=72, arg0=3, arg1=LINUX_F_GETFL).return_value,
+            LINUX_O_LARGEFILE,
+        )
+
+        plain_root = BootstrapSyscallState()
+        root = self._dispatch(
+            plain_root, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000020, arg1=0,
+            readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(root.return_value, 3)
+        self.assertEqual(
+            self._dispatch(plain_root, syscall_number=72, arg0=3, arg1=LINUX_F_GETFL).return_value,
+            LINUX_O_LARGEFILE,
+        )
+
+    def test_ext4_directory_and_file_descriptors_share_eight_open_slots(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        memory_buffer = bytearray(0x4000)
+        memory_buffer[:2] = b"/\0"
+        memory_buffer[0x10:0x1A] = b"hello.txt\0"
+        memory = {0x70000000: bytes(memory_buffer)}
+        state = BootstrapSyscallState()
+
+        directories = []
+        for _ in range(4):
+            opened = self._dispatch(
+                state, syscall_number=LINUX_SYS_OPEN,
+                arg0=0x70000000, arg1=LINUX_O_DIRECTORY,
+                readable_ranges=stack, user_memory=memory,
+            )
+            self.assertGreaterEqual(opened.return_value, 3)
+            directories.append(opened.return_value)
+
+        files = []
+        for _ in range(4):
+            opened = self._dispatch(
+                state, syscall_number=LINUX_SYS_OPENAT,
+                arg0=directories[0], arg1=0x70000010, arg2=0,
+                readable_ranges=stack, user_memory=memory,
+            )
+            self.assertGreaterEqual(opened.return_value, 3)
+            files.append(opened.return_value)
+
+        self.assertEqual(directories, [3, 4, 5, 6])
+        self.assertEqual(files, [7, 8, 9, 10])
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=LINUX_O_DIRECTORY,
+            readable_ranges=stack, user_memory=memory,
+        ).return_value, -LINUX_EMFILE)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_OPENAT,
+            arg0=directories[0], arg1=0x70000010, arg2=0,
+            readable_ranges=stack, user_memory=memory,
+        ).return_value, -LINUX_EMFILE)
+        self.assertEqual(len(state.fds), 11)
+
+        self.assertEqual(self._dispatch(
+            state, syscall_number=3, arg0=directories[0],
+        ).return_value, 0)
+        reopened = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=LINUX_O_DIRECTORY,
+            readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(reopened.return_value, directories[0])
+        self.assertEqual(state.fd_kind[reopened.return_value][0], "d")
+
+        # The reverse allocation order must preserve the same 4+4 capacity:
+        # regular files occupy rows 4-7, leaving directory rows 0-3 available.
+        state = BootstrapSyscallState()
+        files = []
+        for _ in range(4):
+            opened = self._dispatch(
+                state, syscall_number=LINUX_SYS_OPENAT,
+                arg0=LINUX_AT_FDCWD & ((1 << 64) - 1),
+                arg1=0x70000010, arg2=0,
+                readable_ranges=stack, user_memory=memory,
+            )
+            self.assertGreaterEqual(opened.return_value, 3)
+            files.append(opened.return_value)
+        directories = []
+        for _ in range(4):
+            opened = self._dispatch(
+                state, syscall_number=LINUX_SYS_OPEN,
+                arg0=0x70000000, arg1=LINUX_O_DIRECTORY,
+                readable_ranges=stack, user_memory=memory,
+            )
+            self.assertGreaterEqual(opened.return_value, 3)
+            directories.append(opened.return_value)
+        self.assertEqual(files, [3, 4, 5, 6])
+        self.assertEqual(directories, [7, 8, 9, 10])
+        self.assertEqual([state.fd_kind[fd][0] for fd in files], ["f"] * 4)
+        self.assertEqual([state.fd_kind[fd][0] for fd in directories], ["d"] * 4)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_OPENAT,
+            arg0=LINUX_AT_FDCWD & ((1 << 64) - 1),
+            arg1=0x70000010, arg2=0,
+            readable_ranges=stack, user_memory=memory,
+        ).return_value, -LINUX_EMFILE)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=LINUX_O_DIRECTORY,
+            readable_ranges=stack, user_memory=memory,
+        ).return_value, -LINUX_EMFILE)
+        self.assertEqual(len(state.fds), 11)
+
     def test_openat_cwd_cloexec_and_read_only_error_paths(self) -> None:
         stack = ((0x70000000, 0x70004000),)
         memory = {0x70000000: b"/hello.txt\0"}
@@ -2933,8 +4827,15 @@ class BootstrapSyscallTests(unittest.TestCase):
         for flags in (1, 2):
             self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=LINUX_SYS_OPEN, arg0=0x70000000, arg1=flags, readable_ranges=stack, user_memory=memory).return_value, -LINUX_EROFS)
         self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=LINUX_SYS_OPEN, arg0=0x70000000, arg1=0x40, readable_ranges=stack, user_memory=memory).return_value, -LINUX_EINVAL)
-        self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=LINUX_SYS_OPENAT, arg0=5, arg1=0x70000000, readable_ranges=stack, user_memory=memory).return_value, -LINUX_EBADF)
+        # Absolute openat paths ignore dirfd, including an otherwise-invalid fd.
+        self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=LINUX_SYS_OPENAT, arg0=5, arg1=0x70000000, arg2=0, readable_ranges=stack, user_memory=memory).return_value, 3)
         self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=LINUX_SYS_OPEN, arg0=0x70000000, readable_ranges=stack, user_memory={0x70000000: b"/missing\0"}).return_value, -LINUX_ENOENT)
+        relative = self._dispatch(
+            BootstrapSyscallState(), syscall_number=LINUX_SYS_OPENAT,
+            arg0=0xFFFFFF9C, arg1=0x70000000, arg2=0,
+            readable_ranges=stack, user_memory={0x70000000: b"hello.txt\0"},
+        )
+        self.assertEqual(relative.return_value, 3)
 
     def test_path_lookups_fail_without_a_filesystem(self) -> None:
         for number in (LINUX_SYS_OPEN, 21, 89, LINUX_SYS_OPENAT, 267, 269):
@@ -3325,7 +5226,7 @@ class Ext4PathStatTests(unittest.TestCase):
             readable_ranges=self.stack, writable_ranges=self.stack,
             user_memory=self.memory,
         )
-        self.assertEqual(null_without_flag.return_value, -LINUX_ENOENT)
+        self.assertEqual(null_without_flag.return_value, -LINUX_EFAULT)
 
         state = BootstrapSyscallState()
         opened = self._dispatch(

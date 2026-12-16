@@ -79,6 +79,17 @@ endstruc
 %define NVME_CC_ENABLE_VALUE  ((4 << 20) | (6 << 16) | 1)
 %define NVME_ADMIN_ENTRIES    16
 %define NVME_ADMIN_IDENTIFY   0x06
+%define NVME_NS_NSZE            0x00
+%define NVME_NS_NCAP            0x08
+%define NVME_NS_NUSE            0x10
+%define NVME_NS_NSFEAT          0x18
+%define NVME_NS_NLBAF           0x19
+%define NVME_NS_FLBAS           0x1A
+%define NVME_NS_LBAF            0x80
+%define NVME_NS_LBAF_SIZE       4
+%define NVME_NS_LBAF_METADATA   0x00
+%define NVME_NS_LBAF_DATA_SIZE  0x02
+%define NVME_NS_LBAF_COUNT_MAX  16
 %define NVME_POLL_LIMIT       0x04000000
 ; M222: I/O queue creation and the NVM Read command.
 %define NVME_ADMIN_CREATE_IO_SQ 0x01

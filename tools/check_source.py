@@ -2821,6 +2821,6 @@ for _token in ("MSR_EFER", "EFER_SCE", "MSR_STAR", "MSR_LSTAR", "MSR_SFMASK", "l
     if _token not in _syscall_init:
         raise AssertionError(f"SYSCALL MSR setup is missing {_token}")
 _fixture = (ROOT / "kernel/elf64.asm").read_text()
-# M385-M387 add the ext4 open/read/lseek/fstat/close calls: 20 SYSCALLs.
-if _fixture.count("db 0x0F, 0x05") != 20 or "db 0xCD, 0x80" in _fixture:
-    raise AssertionError("The user fixture must issue its 20 syscalls (including the M385-M387 ext4 file calls) with SYSCALL, never int 0x80")
+# M385-M387 add the ext4 open/read/lseek/fstat/close calls; M388 adds root-directory calls: 35 SYSCALLs.
+if _fixture.count("db 0x0F, 0x05") != 35 or "db 0xCD, 0x80" in _fixture:
+    raise AssertionError("The user fixture must issue its 35 syscalls (including the M385-M388 ext4 file and directory calls) with SYSCALL, never int 0x80")
