@@ -26,5 +26,7 @@
 %define EXT4_INODE_FLAGS         0x20
 %define EXT4_INODE_BLOCK         0x28
 %define EXT4_INODE_SIZE_HI       0x6C
+%define EXT4_S_IFMT              0xF000
+%define EXT4_S_IFDIR             0x4000
 %define EXT4_EXTENTS_FL          0x00080000
 %define EXT4_EXT_MAGIC           0xF30A
