@@ -1677,3 +1677,25 @@ correspondence remains manually reviewed; NASM and x86-64 ISA semantics are
 trusted. It does not prove machine-code encoding, active inode/type/name-byte
 validation, parser cursor/scan control flow, pointer safety, reference
 accounting, reclamation or the rest of the kernel.
+
+
+## Name-byte scan refinement (M507)
+
+The active-entry name check is factored into EXT4_VALIDATE_NAME_BYTES. It
+rejects an empty name, then scans the name bytes in reverse order, rejecting
+NUL and slash. The production parser invokes the macro with the dirent's
+8-byte header offset; the test-only entry point invokes the same macro with
+a zero offset.
+
+formal/ProjectAssembly/Ext4AssemblyNameBytes.lean proves that the fuel-bounded
+reverse scan agrees with M503's nameBytesValid list predicate when fuel is
+sufficient. The complete model additionally proves the nonempty-name
+precondition, matching the active-entry rule. The native fixture tests all
+256 single-byte values, valid names through length 64, and NUL/slash at every
+position.
+
+This is a partial name-byte-loop refinement only. The macro-to-Lean
+correspondence is manually reviewed; NASM and x86-64 ISA semantics remain
+trusted. Active inode/type bounds, parser cursor/scan control flow,
+pointer/buffer safety, reference accounting, reclamation and the rest of the
+kernel remain unverified.

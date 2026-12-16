@@ -49,6 +49,9 @@ class DirectoryTests(unittest.TestCase):
         cls.validate_dirent_length.argtypes = [ctypes.c_void_p, ctypes.c_uint32,
                                                ctypes.c_uint32,
                                                ctypes.POINTER(ctypes.c_uint32)]
+        cls.validate_name_bytes = cls.library.ext4_test_validate_name_bytes
+        cls.validate_name_bytes.restype = ctypes.c_int
+        cls.validate_name_bytes.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
 
     def check(self, data, block, cursor, expected, filetype=True):
         data = bytes(data)
@@ -142,6 +145,29 @@ class DirectoryTests(unittest.TestCase):
                                      (rec_len, name_len, remaining))
                     if expected:
                         self.assertEqual(out_rec_len.value, rec_len)
+
+    def test_assembly_name_byte_scan_matches_specification(self):
+        if self.native is None:
+            self.skipTest("NASM/LLD x86-64 native fixture is unavailable")
+
+        def validate(sample):
+            raw = ctypes.create_string_buffer(bytes(sample), max(1, len(sample)))
+            return self.validate_name_bytes(raw, len(sample))
+
+        self.assertEqual(validate(b""), 1)
+        for value in range(256):
+            expected = 0 if value not in (0, ord('/')) else 1
+            self.assertEqual(validate(bytes([value])), expected, value)
+
+        for length in range(1, 65):
+            valid = bytearray([ord('a')] * length)
+            self.assertEqual(validate(valid), 0, ("valid", length))
+            for bad_byte in (0, ord('/')):
+                for index in range(length):
+                    sample = valid.copy()
+                    sample[index] = bad_byte
+                    self.assertEqual(validate(sample), 1,
+                                     (length, index, bad_byte))
 
     def test_streaming_lookup_beyond_old_cache_limit(self):
         read_type = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p,
