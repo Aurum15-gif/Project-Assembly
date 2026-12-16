@@ -1,0 +1,27 @@
+M511 — execute the linked validator pointer and overflow guards
+
+`Ext4ValidatorExec.lean` adds a partial operational semantics for the
+validator's actual typed M510 instruction listing. It executes the listed
+TEST RDI,RDI / JE .invalid pair and proves that the null edge is taken exactly
+for a zero base. It also executes MOV RAX,RDI / ADD RAX,RSI / JC .invalid and
+proves that the invalid edge is taken exactly when the unsigned 64-bit
+exclusive end wraps. The result register is the architectural low 64-bit sum.
+
+The operational ADD carry is proved equal to M509's `addCarry64` predicate.
+The linked-fetch theorems instantiate M510's `Linked` byte-equality premise
+for each instruction in these guards, so the execution results apply to the
+certified kernel interval under that premise rather than to an unrelated
+opcode copy.
+
+The semantics intentionally tracks only RDI, RSI, RAX, CF and ZF and only
+implements the five guard instructions. Inputs are mathematical naturals
+restricted to unsigned 64-bit register values for the end-address theorem.
+This is not a complete x86-64 interpreter and does not prove the other entry
+checks, the scan loop's value-level execution, all memory-read bounds, stack
+or ABI preservation, caller physical mappings, reference updates, pinning,
+reclamation, or the remaining kernel and bootloader.
+
+Validation on this exact head is pending. No local Lean build, axiom audit,
+make check, native build or QEMU run has been performed in this session;
+the required PR workflow must establish the exact-head proof and native/UEFI
+results before this milestone can be considered validated.
