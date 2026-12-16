@@ -172,6 +172,16 @@ validator and directory bytes. Directory mounting and mutations still
 require pinned backing; this slice removes that dependency only from
 clean enumeration and seek.
 
+## Original directory materialization (M487)
+
+`ext4_materialize_directory` fills a caller-owned reservation for an unbacked
+original directory row. It checks inode identity/type/size, block geometry,
+reservation bounds, every initialized block and the complete record chain
+before publishing the data pointer; the reservation tail is zeroed. Failure
+leaves the row unbacked. Mount uses this helper before queueing child rows,
+which still checks dot/dotdot and accounts for canonical entries and aliases.
+This does not yet defer mount reservations or relocate canonical entries.
+
 ## Path lookup
 
 `ext4_namespace_lookup` resolves a NUL-terminated path against the

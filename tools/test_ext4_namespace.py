@@ -13,7 +13,8 @@ from ext4_model import (Ext4MountError, ext4_build_namespace, ext4_read_file_ran
                         ext4_read_original_range, ext4_read_uses_disk,
                         ext4_materialize_original, ext4_namespace_inode_referenced,
                         ext4_discover_regular_row, ext4_namespace_lookup, ext4_reclaim_regular_rows,
-                        ext4_original_directory_block, ext4_original_directory_validate)
+                        ext4_original_directory_block, ext4_original_directory_validate,
+                        ext4_materialize_directory)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -286,7 +287,8 @@ class NamespaceTests(unittest.TestCase):
                       2: directory(2, 2, size=size)}
             # Pinned directory data is not the source for disk validation.
             from ext4_model import Ext4Node
-            node = Ext4Node(2, 2, b"", 0o040755, 0, 0, 2, 24, bytes(size * 3))
+            node = Ext4Node(2, 2, b"", 0o040755, 0, 0, 2, 24, None,
+                            logical_size=size * 3)
             trace = []
             def read_block(number, logical):
                 trace.append(logical)
@@ -350,6 +352,74 @@ class NamespaceTests(unittest.TestCase):
             check(0, 1, [0, 1, 2])
             del blocks[1]
             check(0, 1, [0, 1])
+
+    def test_directory_materialization_is_transactional(self):
+        for size in (1024, 2048, 4096):
+            raw = inode(0o040755, size * 2)
+            blocks = [directory(2, 2, size=size), directory(2, 2, size=size)]
+            trace = []
+
+            def load_block(number, logical):
+                trace.append(logical)
+                return blocks[logical]
+
+            if self.native is not None:
+                record = c.create_string_buffer(raw)
+                native_trace = []
+
+                @READ_INODE
+                def load(number):
+                    return c.addressof(record) if number == 2 else None
+
+                @COPY_BLOCK
+                def transfer(pointer, logical, dest):
+                    native_trace.append(logical)
+                    if blocks[logical] is None:
+                        return 1
+                    c.memmove(dest, blocks[logical], size)
+                    return 0
+
+                context = c.create_string_buffer(CONTEXT_SIZE)
+                HEADER.pack_into(context, 0, 0, 0, 0, size, 100, 1, 0,
+                                 c.cast(load, c.c_void_p).value,
+                                 c.cast(transfer, c.c_void_p).value, 0, 128)
+                native = self.library.ext4_materialize_directory
+                native.argtypes = [c.c_void_p, c.c_void_p, c.c_void_p, c.c_uint64]
+                native.restype = c.c_int
+
+            def check(capacity, status, reads):
+                trace.clear()
+                kwargs = dict(block_size=size, inode_count=100, has_filetype=True,
+                              read_inode=lambda number: raw if number == 2 else None,
+                              read_block=load_block)
+                if status:
+                    with self.assertRaises(Ext4MountError) as exc:
+                        ext4_materialize_directory(2, size * 2, capacity, **kwargs)
+                    self.assertEqual(exc.exception.status, status)
+                else:
+                    self.assertEqual(ext4_materialize_directory(2, size * 2, capacity, **kwargs),
+                                     b"".join(blocks) + bytes(capacity - size * 2))
+                self.assertEqual(trace, reads)
+                if self.native is not None:
+                    native_trace.clear()
+                    row = c.create_string_buffer(ROW.pack(
+                        2, 0o040755, 0, 0, 2, size * 2, 0, 0, 0, 0, 2, 1))
+                    dest = c.create_string_buffer(b"\xA5" * (capacity + 16))
+                    self.assertEqual(native(context, row, dest, capacity), status)
+                    self.assertEqual(native_trace, reads)
+                    self.assertEqual(ROW.unpack_from(row)[7],
+                                     0 if status else c.addressof(dest))
+                    if not status:
+                        self.assertEqual(dest.raw[:capacity],
+                                         b"".join(blocks) + bytes(capacity - size * 2))
+                    self.assertEqual(dest.raw[capacity:capacity + 16], b"\xA5" * 16)
+
+            check(size * 2 - 1, 3, [])
+            check(size * 2 + 16, 0, [0, 1])
+            blocks[1] = bytes(size)
+            check(size * 2, 5, [0, 1])
+            blocks[1] = None
+            check(size * 2, 4, [0, 1])
 
     def test_lazy_mount_skips_large_and_unreadable_regular_data(self):
         size = 1024
