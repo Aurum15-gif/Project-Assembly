@@ -513,3 +513,5 @@ Notes:
 | M446 | Release mapped tails within the last external parent while retaining all parents | [progress note](progress/assembly-m446-progress-info.txt) |
 
 | M447 | Release emptied external parents and collapse a multiple-parent extent tree | [progress note](progress/assembly-m447-progress-info.txt) |
+
+| M448 | Append a new external parent when the previous parent is full | [progress note](progress/assembly-m448-progress-info.txt) |

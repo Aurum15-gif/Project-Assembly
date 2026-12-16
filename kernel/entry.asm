@@ -6532,13 +6532,15 @@ ext4_alloc_prepare:
     cmp word [rel ext4_alloc_leaf + 6], 2
     jne .new_leaf_space
     cmp word [rel ext4_alloc_parent + 2], 340
+    jb .new_leaf_space
+    cmp word [rel ext4_alloc_leaf + 2], EXT4_EXTENT_ROOT_MAX
     jae .unsupported
 .new_leaf_space:
     ; The current free candidate is data. Reserve another free block for
     ; the leaf, respecting the reserved pool and the inode sector limit.
     mov eax, [rbp + EXT4_SB_RESERVED_BLOCKS_LO]
     inc eax
-    cmp edx, eax
+    cmp [rbp + EXT4_SB_FREE_BLOCKS_LO], eax
     jbe .full
     mov eax, [rel ext4_alloc_count]
     add eax, 2
@@ -6632,6 +6634,8 @@ ext4_alloc_prepare:
     ; The parent was authenticated and copied during initial preflight.
     ; Keep the inode root unchanged; publish the parent only after leaves.
     movzx ecx, word [rel ext4_alloc_parent + 2]
+    cmp ecx, 340
+    je .promote_index
     lea rdi, [rel ext4_alloc_index_blocks]
     mov [rdi + rcx * 8], r10
     mov rax, [rdi + 340 * 8]
@@ -6644,7 +6648,7 @@ ext4_alloc_prepare:
     inc word [rel ext4_alloc_parent + 2]
     jmp .init_new_external
 .promote_index:
-    ; The fifth leaf is already staged. Reserve one more free block
+    ; The new leaf is already staged. Reserve one more free block
     ; beyond it for an external index, without consuming reserved space.
     mov eax, [rbp + EXT4_SB_RESERVED_BLOCKS_LO]
     inc eax
@@ -6668,6 +6672,8 @@ ext4_alloc_prepare:
     bts dword [rdi], r11d
     jc .bad
     mov [rel ext4_alloc_parent_block], r11
+    cmp word [rel ext4_alloc_leaf + 6], 2
+    je .new_parent_reservations
     mov [rel ext4_alloc_index_blocks + 340 * 8], r11
     dec word [r12 + EXT4_BG_FREE_BLOCKS_LO]
     dec dword [rbp + EXT4_SB_FREE_BLOCKS_LO]
@@ -6699,6 +6705,49 @@ ext4_alloc_prepare:
     mov word [rel ext4_alloc_leaf + 6], 2
     mov [rel ext4_alloc_leaf + EXT4_EXT_HEADER_SIZE], edx
     mov [rel ext4_alloc_leaf + EXT4_EXT_HEADER_SIZE + 4], r11d
+    jmp .init_new_external
+.new_parent_reservations:
+    ; A full parent is immutable. Register both new blocks in unused
+    ; slots without losing any original address for alias checking.
+    lea rdi, [rel ext4_alloc_index_blocks]
+    mov ecx, 1364
+    mov rax, r10
+.new_parent_find_slot:
+    cmp qword [rdi], 0
+    je .new_parent_record
+    add rdi, 8
+    dec ecx
+    jnz .new_parent_find_slot
+    jmp .bad
+.new_parent_record:
+    mov [rdi], rax
+    cmp rax, r11
+    je .new_parent_count
+    mov rax, r11
+    jmp .new_parent_find_slot
+.new_parent_count:
+    dec word [r12 + EXT4_BG_FREE_BLOCKS_LO]
+    dec dword [rbp + EXT4_SB_FREE_BLOCKS_LO]
+    inc dword [rel ext4_alloc_count]
+    ; Publish a new one-child parent; the original full parent stays on disk.
+    lea rdi, [rel ext4_alloc_parent]
+    xor eax, eax
+    mov ecx, 4096 / 8
+    cld
+    rep stosq
+    mov word [rel ext4_alloc_parent], EXT4_EXT_MAGIC
+    mov word [rel ext4_alloc_parent + 2], 1
+    mov word [rel ext4_alloc_parent + 4], 340
+    mov word [rel ext4_alloc_parent + 6], 1
+    mov [rel ext4_alloc_parent + EXT4_EXT_HEADER_SIZE], r13d
+    mov [rel ext4_alloc_parent + EXT4_EXT_HEADER_SIZE + 4], r10d
+    movzx ecx, word [rel ext4_alloc_leaf + 2]
+    imul ecx, EXT4_EXTENT_SIZE
+    lea rdi, [rel ext4_alloc_leaf + EXT4_EXT_HEADER_SIZE]
+    mov [rdi + rcx], r13d
+    mov [rdi + rcx + 4], r11d
+    mov dword [rdi + rcx + 8], 0
+    inc word [rel ext4_alloc_leaf + 2]
 .init_new_external:
     lea rdi, [rel ext4_alloc_external]
     xor eax, eax

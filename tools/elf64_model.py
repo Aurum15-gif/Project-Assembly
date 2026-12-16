@@ -2254,6 +2254,7 @@ class BootstrapSyscallState:
         allocations = set()
         new_leaves = {}
         new_parents = {}
+        staged_parent_roots = {}
         staged_roots = {}
         released = set()
         changed_roots = {}
@@ -2419,7 +2420,7 @@ class BootstrapSyscallState:
                         return unsupported()
                     leaf = staged_roots.get(ino, self.snapshot_disk_index_leaves.get(ino))
                     rightmost_key = 0
-                    parent = self.snapshot_disk_index_parents.get(ino)
+                    parent = staged_parent_roots.get(ino, self.snapshot_disk_index_parents.get(ino))
                     multi_parent = isinstance(parent, tuple)
                     rightmost_children = 0
                     if parent is not None:
@@ -2449,7 +2450,8 @@ class BootstrapSyscallState:
                         if any(b <= 1 or b in original or b in leaf_addresses
                                or b not in self.snapshot_disk_blocks
                                or b in self.snapshot_disk_free_blocks
-                               or parent_addresses.count(b) != 1 for b in parents):
+                               or parent_addresses.count(b) != 1 for b in parents
+                               if b != new_parents.get(ino)):
                             return bad()
                     if isinstance(leaf, tuple):
                         if not (1 if parent is not None else 2) <= len(leaf) <= (
@@ -2484,7 +2486,8 @@ class BootstrapSyscallState:
                     if runs > (340 if leaf is not None else 4):
                         # At most one new leaf and, when promoting a
                         # full depth-one root, one external parent.
-                        if ino in new_leaves or (parent is not None and rightmost_children == 340):
+                        full_parent = parent is not None and rightmost_children == 340
+                        if ino in new_leaves or (full_parent and multi_parent and len(parent) == 4):
                             return unsupported()
                         candidates = available - {block}
                         if not candidates:
@@ -2493,17 +2496,20 @@ class BootstrapSyscallState:
                         if (metadata <= 1 or metadata in leaf_blocks or
                                 metadata in self.snapshot_disk_blocks):
                             return bad()
-                        if parent is None and len(children) == 4:
+                        if full_parent or (parent is None and len(children) == 4):
                             remaining = candidates - {metadata}
                             if not remaining:
                                 return -LINUX_ENOSPC
-                            parent = min(remaining)
-                            if (parent <= 1 or parent in leaf_blocks or
-                                    parent in self.snapshot_disk_blocks):
+                            new_parent = min(remaining)
+                            if (new_parent <= 1 or new_parent in leaf_blocks or
+                                    new_parent in self.snapshot_disk_blocks):
                                 return bad()
-                            new_parents[ino] = parent
-                            allocations.add(parent)
-                            leaf_blocks.add(parent)
+                            new_parents[ino] = new_parent
+                            if full_parent:
+                                previous = parent if multi_parent else ((keys[0], parent),)
+                                staged_parent_roots[ino] = previous + ((logical, new_parent),)
+                            allocations.add(new_parent)
+                            leaf_blocks.add(new_parent)
                         new_leaves[ino] = metadata
                         if leaf is None:
                             staged_roots[ino] = metadata
@@ -2545,7 +2551,7 @@ class BootstrapSyscallState:
                 self.snapshot_disk_index_leaves[ino] = staged_roots[ino]
             for ino, parent in new_parents.items():
                 self.snapshot_disk_blocks[parent] = bytes(block_size)
-                self.snapshot_disk_index_parents[ino] = parent
+                self.snapshot_disk_index_parents[ino] = staged_parent_roots.get(ino, parent)
             ino = allocation_inode
             self._publish_snapshot_file(replace(self.namespace[ino],
                                                 blocks=self.namespace[ino].blocks + 8 * len(allocations)),
