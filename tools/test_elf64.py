@@ -14,6 +14,7 @@ from elf64_model import (
     LINUX_SYS_FCHOWN,
     LINUX_SYS_FCHDIR,
     LINUX_SYS_CHDIR,
+    LINUX_SYS_NEWFSTATAT,
     LINUX_PATH_MAX,
     LINUX_ENOTDIR,
     LINUX_ENAMETOOLONG,
@@ -3464,6 +3465,93 @@ class BootstrapSyscallTests(unittest.TestCase):
             self._dispatch(state, syscall_number=LINUX_SYS_FSTAT, arg0=high_fd, arg1=0x70001000, writable_ranges=stack).return_value,
             -LINUX_EBADF,
         )
+
+    def test_ext4_path_stat_and_newfstatat(self) -> None:
+        base = 0x70000000
+        stack = ((base, base + 0x5000),)
+        memory = bytearray(0x5000)
+        paths = {
+            0x00: b"/\0",
+            0x10: b"hello.txt\0",
+            0x30: b".\0",
+            0x40: b"/hello.txt\0",
+            0x60: b"missing\0",
+            0x80: b"hello.txt/\0",
+            0xA0: b"missing/..\0",
+        }
+        for offset, path in paths.items():
+            memory[offset:offset + len(path)] = path
+        user_memory = {base: bytes(memory)}
+        state = BootstrapSyscallState()
+        root = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPEN,
+            arg0=base, arg1=LINUX_O_DIRECTORY,
+            readable_ranges=stack, user_memory=user_memory,
+        )
+        self.assertEqual(root.return_value, 3)
+        file = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPENAT,
+            arg0=3, arg1=base + 0x10, arg2=0,
+            readable_ranges=stack, user_memory=user_memory,
+        )
+        self.assertEqual(file.return_value, 4)
+
+        root_stat = self._dispatch(
+            state, syscall_number=LINUX_SYS_STAT,
+            arg0=base, arg1=base + 0x1000,
+            readable_ranges=stack, writable_ranges=stack, user_memory=user_memory,
+        )
+        self.assertEqual(root_stat.return_value, 0)
+        self.assertEqual(int.from_bytes(root_stat.output[8:16], "little"), 2)
+        self.assertEqual(int.from_bytes(root_stat.output[24:28], "little") & 0o170000, 0o040000)
+        self.assertEqual(int.from_bytes(root_stat.output[48:56], "little"), 4096)
+
+        file_stat = self._dispatch(
+            state, syscall_number=LINUX_SYS_LSTAT,
+            arg0=base + 0x10, arg1=base + 0x1000,
+            readable_ranges=stack, writable_ranges=stack, user_memory=user_memory,
+        )
+        self.assertEqual(file_stat.return_value, 0)
+        self.assertEqual(int.from_bytes(file_stat.output[8:16], "little"), 12)
+        self.assertEqual(int.from_bytes(file_stat.output[24:28], "little") & 0o170000, 0o100000)
+        self.assertEqual(int.from_bytes(file_stat.output[48:56], "little"), 12)
+
+        relative = self._dispatch(
+            state, syscall_number=LINUX_SYS_NEWFSTATAT,
+            arg0=3, arg1=base + 0x10, arg2=base + 0x1000, arg3=0,
+            readable_ranges=stack, writable_ranges=stack, user_memory=user_memory,
+        )
+        self.assertEqual(relative.return_value, 0)
+        self.assertEqual(int.from_bytes(relative.output[8:16], "little"), 12)
+
+        absolute_bad_dirfd = self._dispatch(
+            state, syscall_number=LINUX_SYS_NEWFSTATAT,
+            arg0=99, arg1=base + 0x40, arg2=base + 0x1000, arg3=0,
+            readable_ranges=stack, writable_ranges=stack, user_memory=user_memory,
+        )
+        self.assertEqual(absolute_bad_dirfd.return_value, 0)
+        self.assertEqual(int.from_bytes(absolute_bad_dirfd.output[8:16], "little"), 12)
+
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_NEWFSTATAT,
+            arg0=4, arg1=base + 0x10, arg2=base + 0x1000, arg3=0,
+            readable_ranges=stack, writable_ranges=stack, user_memory=user_memory,
+        ).return_value, -LINUX_ENOTDIR)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_NEWFSTATAT,
+            arg0=3, arg1=base + 0x60, arg2=base + 0x1000, arg3=0,
+            readable_ranges=stack, writable_ranges=stack, user_memory=user_memory,
+        ).return_value, -LINUX_ENOENT)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_NEWFSTATAT,
+            arg0=3, arg1=base + 0x80, arg2=base + 0x1000, arg3=0,
+            readable_ranges=stack, writable_ranges=stack, user_memory=user_memory,
+        ).return_value, -LINUX_ENOTDIR)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_NEWFSTATAT,
+            arg0=3, arg1=base + 0x10, arg2=base + 0x1000, arg3=0x200,
+            readable_ranges=stack, writable_ranges=stack, user_memory=user_memory,
+        ).return_value, -LINUX_EINVAL)
 
     def test_ext4_chdir_root_path_semantics(self) -> None:
         base = 0x70000000

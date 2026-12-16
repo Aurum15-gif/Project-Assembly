@@ -1877,8 +1877,9 @@ class BootstrapSyscallState:
                 return -LINUX_ENOENT
         return -LINUX_ENAMETOOLONG
 
-    def _chdir_path_result(self, address, readable_ranges, user_memory):
-        # M388: the only traversable directory is ext4 inode 2 (the cwd).
+    def _root_path_inode(self, address, dirfd, readable_ranges, user_memory):
+        # Resolve the root and the cached regular-file inode. The mounted tree
+        # currently has no traversable subdirectories beyond inode 2.
         path = bytearray()
         terminated = False
         for offset in range(LINUX_PATH_MAX):
@@ -1898,6 +1899,15 @@ class BootstrapSyscallState:
             return -LINUX_ENAMETOOLONG
         if not path:
             return -LINUX_ENOENT
+
+        if not path.startswith(b"/") and dirfd != LINUX_AT_FDCWD:
+            if dirfd < 0 or dirfd >= LINUX_NOFILE_LIMIT or dirfd not in self.fds:
+                return -LINUX_EBADF
+            base_kind = self.fd_kind[dirfd]
+            if base_kind == "console" or base_kind[0] != "d":
+                return -LINUX_ENOTDIR
+            if self.directories[base_kind[1]].inode != 2:
+                return -LINUX_ENOTDIR
 
         cursor = 0
         while cursor < len(path):
@@ -1923,10 +1933,19 @@ class BootstrapSyscallState:
             if inode < 0:
                 return inode
             if inode == 12:
-                return -LINUX_ENOTDIR
-            # Directory inodes beyond the root are not yet traversable.
+                if cursor < len(path):
+                    return -LINUX_ENOTDIR
+                return 12
             return -LINUX_ENOENT
-        return 0
+        return 2
+
+    def _chdir_path_result(self, address, readable_ranges, user_memory):
+        inode = self._root_path_inode(
+            address, LINUX_AT_FDCWD, readable_ranges, user_memory,
+        )
+        if inode < 0:
+            return inode
+        return 0 if inode == 2 else -LINUX_ENOTDIR
 
     def dispatch(
         self,
@@ -2534,8 +2553,20 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
             return BootstrapSyscallResult(True, return_value=0)
         if syscall_number in (LINUX_SYS_STAT, LINUX_SYS_LSTAT):
-            # M382: the path does not resolve.
-            return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg0, readable_ranges, user_memory))
+            inode = self._root_path_inode(
+                arg0, LINUX_AT_FDCWD, readable_ranges, user_memory,
+            )
+            if inode < 0:
+                return BootstrapSyscallResult(True, return_value=inode)
+            stat = (
+                linux_ext4_dir_stat_bytes(BootstrapDirectory())
+                if inode == 2
+                else linux_ext4_stat_bytes(BootstrapRegularFile(ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA))
+            )
+            for start, limit in writable_ranges:
+                if start <= arg1 and arg1 + LINUX_STAT_SIZE <= limit:
+                    return BootstrapSyscallResult(True, return_value=0, output=stat)
+            return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number == LINUX_SYS_CREAT:
             # M381: like open with O_CREAT: there is nowhere to create files.
             return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg0, readable_ranges, user_memory))
@@ -3734,9 +3765,10 @@ class BootstrapSyscallState:
                     return BootstrapSyscallResult(True, return_value=0, output=statx)
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number == LINUX_SYS_NEWFSTATAT:
-            # M270: an empty path with AT_EMPTY_PATH is fstat(dirfd); any
-            # other path is -ENOENT (no filesystem yet).
-            if arg3 & 0xFFFFFFFF & ~LINUX_NEWFSTATAT_VALID_FLAGS:
+            # M270/M388: AT_EMPTY_PATH is fstat(dirfd); nonempty paths resolve
+            # against AT_FDCWD or a root-directory fd.
+            flags = arg3 & 0xFFFFFFFF
+            if flags & ~LINUX_NEWFSTATAT_VALID_FLAGS:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             first = None
             for low, high in readable_ranges:
@@ -3746,8 +3778,21 @@ class BootstrapSyscallState:
             if first is None:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
             if first != 0:
-                return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg1, readable_ranges, user_memory))
-            if not arg3 & LINUX_AT_EMPTY_PATH:
+                raw_dirfd = arg0 & 0xFFFFFFFF
+                dirfd = raw_dirfd - 0x100000000 if raw_dirfd & 0x80000000 else raw_dirfd
+                inode = self._root_path_inode(arg1, dirfd, readable_ranges, user_memory)
+                if inode < 0:
+                    return BootstrapSyscallResult(True, return_value=inode)
+                stat = (
+                    linux_ext4_dir_stat_bytes(BootstrapDirectory())
+                    if inode == 2
+                    else linux_ext4_stat_bytes(BootstrapRegularFile(ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA))
+                )
+                for start, limit in writable_ranges:
+                    if start <= arg2 and arg2 + LINUX_STAT_SIZE <= limit:
+                        return BootstrapSyscallResult(True, return_value=0, output=stat)
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            if not flags & LINUX_AT_EMPTY_PATH:
                 return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
             arg0, arg1 = arg0 & 0xFFFFFFFF, arg2
             syscall_number = LINUX_SYS_FSTAT
