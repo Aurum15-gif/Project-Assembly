@@ -879,3 +879,17 @@ The model covers promotion, subsequent staged append, ENOSPC and rejection
 of later depth-two release; QEMU verifies the resulting topology, checksums,
 retained children, data and allocation counters with e2fsck. Subsequent
 extent-changing depth-two transactions and crash atomicity remain open.
+
+## M441 existing depth-two append
+
+Accept a depth-two inode root with one checksummed external index and one
+through five initialized leaf children for append within the rightmost
+leaf. Validate the parent checksum, key, depth and capacity, walk every
+child, reject duplicate metadata addresses, and check all reservations
+and data/inode aliases. The parent and inode root stay unchanged; publish
+the modified leaf after allocation metadata and before the resized inode.
+No new index or leaf is allocated in this path. Existing depth-two leaf
+growth, release, multiple parents and crash atomicity remain unsupported.
+Model coverage includes corrupt parent/child reservations and aliases;
+QEMU reuses the promoted tree and verifies data, unchanged indexes,
+checksums, allocation counts and e2fsck.

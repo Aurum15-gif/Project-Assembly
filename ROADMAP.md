@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 6 status and next steps (M440 indexed root promotion)
+## Stage 6 status and next steps (M441 existing depth-two append)
 
 Stage 6 is the current stage. Its done-when test is **a static BusyBox shell
 runs scripted commands** under QEMU. M384 adds the pinned BusyBox source/build and ext4 NVMe image. M385 adds read-only
@@ -305,7 +305,9 @@ done-when test. Work on the real gaps, in this order:
    initialized run needs another slot. M439 adds a rightmost indexed child
    when an existing external leaf fills, preserving the prior leaf. M440
    promotes a full depth-one root to depth two with a new parent and fifth
-   leaf. Next advance appending to an existing depth-two tree.
+   leaf. M441 appends to a nonfull rightmost leaf under one existing
+   external index (up to five children). Next advance depth-two leaf growth
+   and release.
 3. **Processes.** `fork`/`vfork`/`clone` (copy or COW address space, fd table),
    `execve` of a static ELF from ext4 (reuse the Stage 4 loader), `wait4`/
    `waitid`, `exit_group` reaping, real pids, `getppid`.
