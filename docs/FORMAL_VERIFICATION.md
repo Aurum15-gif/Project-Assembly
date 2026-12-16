@@ -384,9 +384,12 @@ executing a separately duplicated Boolean guard.
 
 The execution state intentionally tracks only RDI, RSI, RAX, CF and ZF.
 This is enough for TEST/JZ and ADD/JC, but is not a complete x86-64
-semantics. The proof assumes register values are in their architectural
-unsigned widths where stated. The external linker-map and post-link artifact
-comparison remain trusted as documented under M510.
+semantics. `initialGuardState` reduces the mathematical base and size inputs
+modulo 2^64 to represent architectural register contents. The null-guard
+refinement to the M509 `base = 0` form assumes `base < 2^64`; the overflow
+refinement agrees with M509's modulo-aware `addCarry64` for all inputs. The
+external linker-map and post-link artifact comparison remain trusted as
+documented under M510.
 
 M511 does not yet prove the block-size/power-of-two checks, directory-size
 limit, raw FILETYPE check, the scan loop's value-level execution, the
