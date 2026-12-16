@@ -11,7 +11,8 @@ import unittest
 
 from ext4_model import (Ext4MountError, ext4_build_namespace, ext4_read_file_range,
                         ext4_read_original_range, ext4_read_uses_disk,
-                        ext4_materialize_original)
+                        ext4_materialize_original, ext4_namespace_inode_referenced,
+                        ext4_discover_regular_row, ext4_namespace_lookup)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -70,7 +71,7 @@ class NamespaceTests(unittest.TestCase):
         cls.native.restype = c.c_int
 
     def mount(self, records, blocks, expected=0, *, size=4096, capacity=65536,
-              filetype=True, ro_compat=0, lazy=False):
+              filetype=True, ro_compat=0, lazy=False, sparse=False):
         history = []
 
         def read(ino, logical):
@@ -83,7 +84,7 @@ class NamespaceTests(unittest.TestCase):
         try:
             nodes = ext4_build_namespace(records.get, read, block_size=size,
                                          has_filetype=filetype, capacity=capacity,
-                                         ro_compat=ro_compat, lazy_regular=lazy)
+                                         ro_compat=ro_compat, lazy_regular=lazy, sparse_regular=sparse)
             status = 0
         except Ext4MountError as exc:
             status = exc.status
@@ -120,7 +121,11 @@ class NamespaceTests(unittest.TestCase):
                          c.cast(transfer, c.c_void_p).value, 0,
                          min((len(raw) for raw in records.values()), default=128))
         build = self.native
-        if lazy:
+        if sparse:
+            build = self.library.ext4_namespace_build_sparse
+            build.argtypes = [c.c_void_p]
+            build.restype = c.c_int
+        elif lazy:
             build = self.library.ext4_namespace_build_lazy
             build.argtypes = [c.c_void_p]
             build.restype = c.c_int
@@ -146,6 +151,61 @@ class NamespaceTests(unittest.TestCase):
             if node.name:
                 self.assertEqual(c.string_at(row[9] + 8, len(node.name)), node.name)
         return nodes
+
+    def test_sparse_mount_more_regular_inodes_than_rows(self):
+        size = 4096
+        children = [(i, f"f{i}".encode(), 1) for i in range(11, 211)]
+        records = {2: inode(0o040755, size), 11: inode(0o100644, 5)}
+        blocks = {(2, 0): directory(2, 2, *children, size=size)}
+        nodes = self.mount(records, blocks, expected=3, lazy=True)
+        self.assertFalse(nodes)
+        nodes = self.mount(records, blocks, sparse=True)
+        self.assertEqual(list(nodes), [2])
+        self.assertTrue(ext4_namespace_inode_referenced(nodes, 210))
+        self.assertFalse(ext4_namespace_inode_referenced(nodes, 211))
+        discover = lambda parent, number: ext4_discover_regular_row(
+            nodes, parent, number, read_inode=records.get)
+        self.assertEqual(ext4_namespace_lookup(nodes, 2, b"/f11", discover=discover), 11)
+        self.assertEqual(ext4_namespace_lookup(nodes, 2, b"/f210", discover=discover), -5)
+        self.assertEqual(list(nodes), [2, 11])
+        if self.native is None:
+            return
+        buffers = {ino: c.create_string_buffer(raw) for ino, raw in records.items()}
+        @READ_INODE
+        def load(number):
+            return c.addressof(buffers[number]) if number in buffers else None
+        @COPY_BLOCK
+        def transfer(pointer, logical, dest):
+            if pointer != c.addressof(buffers[2]) or logical:
+                return -1
+            c.memmove(dest, blocks[2, 0], size)
+            return 0
+        arena = c.create_string_buffer(size)
+        context = c.create_string_buffer(CONTEXT_SIZE)
+        HEADER.pack_into(context, 0, c.addressof(arena), size, 0, size,
+                         0xFFFFFFFF, 1, 0, c.cast(load, c.c_void_p).value,
+                         c.cast(transfer, c.c_void_p).value, 0, 128)
+        build = self.library.ext4_namespace_build_sparse
+        build.argtypes = [c.c_void_p]
+        build.restype = c.c_int
+        self.assertEqual(build(context), 0)
+        referenced = self.library.ext4_namespace_inode_referenced
+        referenced.argtypes = [c.c_void_p, c.c_uint32]
+        referenced.restype = c.c_int
+        self.assertEqual(referenced(context, 210), 1)
+        self.assertEqual(referenced(context, 211), 0)
+        lookup = self.library.ext4_namespace_lookup
+        lookup.argtypes = [c.c_void_p, c.c_void_p, c.c_char_p, c.c_uint32,
+                           c.c_void_p, c.POINTER(c.c_uint64), c.c_void_p]
+        lookup.restype = c.c_int
+        root = c.addressof(context) + HEADER.size
+        scratch = c.create_string_buffer(8192)
+        out = c.c_uint64()
+        self.assertEqual(lookup(context, root, b"/f11", 32, scratch, c.byref(out), None), 0)
+        self.assertEqual(ROW.unpack(c.string_at(out.value, ROW.size))[0], 11)
+        self.assertEqual(HEADER.unpack_from(context)[-2], 2)
+        self.assertEqual(lookup(context, root, b"/f210", 32, scratch, c.byref(out), None), 5)
+        self.assertEqual(HEADER.unpack_from(context)[-2], 2)
 
     def test_lazy_mount_skips_large_and_unreadable_regular_data(self):
         size = 1024

@@ -170,8 +170,19 @@ the same metadata decoder as mount. Conflicting directory-entry types,
 invalid inode metadata, missing references and row exhaustion fail
 without publishing a new row. New rows initially have no data backing.
 Repeated lookups reuse the same stable row. Dirty RAM walks still require
-an existing row. The mount still populates all rows; the discovery path
-is groundwork for deferring that population, not removal of the row cap.
+an existing row. M484 first tries the established lazy-data mount; on capacity failure it
+retries with explicitly typed regular-file dirents omitted from the row
+queue. Directory and symlink rows remain eager, and unknown-type missing
+rows cannot be deferred. A post-traversal check rejects a typed dirent
+that disagrees with a populated row. The bootstrap hello row is discovered
+before materialization. On sparse mounts, RAM walks also permit discovery
+(bit 5) under the tracked kernel root, including dirty namespace walks,
+rename and internal creation/rmdir lookups. Creation checks both the row
+table and pinned directory references before choosing an unused volatile
+inode number. Deferred inode metadata is validated at first access.
+The 128-row limit now bounds discovered/pinned rows rather than the total
+number of typed regular files in a sparse mount; eviction is not yet
+implemented.
 
 M482 adds lookup flag bit 4 for streaming original directory blocks.
 The original inode must still have directory type and the row's size.

@@ -9,6 +9,9 @@ extern ext4_directory_stream_lookup
 global ext4_namespace_find
 global ext4_namespace_build
 global ext4_namespace_build_lazy
+global ext4_namespace_build_sparse
+global ext4_discover_regular_row
+global ext4_namespace_inode_referenced
 global ext4_materialize_original
 global ext4_namespace_lookup
 global ext4_read_file_range
@@ -39,7 +42,8 @@ ext4_namespace_find:
 ; Resolve a NUL-terminated path against a published namespace.
 ; RDI=namespace, RSI=start directory row (relative paths), RDX=path,
 ; ECX=flags (bit 0 follows a final symlink; bit 2 checks search permission,
-; bit 3 selects real credentials, bit 4 streams clean disk directories),
+; bit 3 selects real credentials, bit 4 streams clean disk directories,
+; bit 5 permits discovery during a RAM walk with kernel-root I/O),
 ; R8=8 KiB scratch for symlink
 ; expansion, R9=receives the row. When bit 2 is set, the seventh SysV
 ; argument is a callback (RDI=row, ESI=1, EDX=real-ID flag), returning
@@ -61,7 +65,7 @@ ext4_namespace_lookup:
     mov r14, rdx
     mov r15, r8
     mov ebp, ecx
-    and ebp, 29                 ; follow, scratch half, DAC, disk directory
+    and ebp, 61                 ; follow, scratch half, DAC, disk directory
     xor ebx, ebx                ; symlink expansions
     test r12, r12
     jz .einval
@@ -69,7 +73,7 @@ ext4_namespace_lookup:
     jz .einval
     test r15, r15
     jz .einval
-    test ecx, ~29
+    test ecx, ~61
     jnz .einval
     test ebp, 4
     jz .geometry
@@ -202,7 +206,7 @@ ext4_namespace_lookup:
     call ext4_namespace_find
     test rax, rax
     jnz .row_ready
-    test ebp, 16
+    test ebp, 48
     jz .eio
     mov rdi, r12
     mov rsi, r13
@@ -323,6 +327,10 @@ ext4_namespace_build:
 ; existing reference-model regression suite and explicit eager clients.
 ext4_namespace_build_lazy:
     mov esi, 1
+    jmp ext4_namespace_build_impl
+; Spare regular rows only for explicitly typed directory records.
+ext4_namespace_build_sparse:
+    mov esi, 3
 ext4_namespace_build_impl:
     push rbx
     push r12
@@ -428,6 +436,7 @@ ext4_namespace_build_impl:
     jne .next
     mov rdi, r12
     mov rsi, r13
+    mov edx, [rsp]
     call ext4_namespace_queue
     test eax, eax
     jnz .failed
@@ -436,6 +445,13 @@ ext4_namespace_build_impl:
     inc ebx
     cmp ebx, [r12 + EXT4_NAMESPACE.count]
     jb .populate
+    test dword [rsp], 2
+    jz .complete
+    mov rdi, r12
+    call ext4_validate_sparse_rows
+    test eax, eax
+    jnz .failed
+.complete:
     xor eax, eax
     jmp .return
 .geometry:
@@ -836,6 +852,8 @@ ext4_namespace_queue:
     push r13
     push r14
     push r15
+    sub rsp, 16
+    mov [rsp], edx
     mov r12, rdi
     mov r13, rsi
     mov r14, [r13 + EXT4_NODE.data]
@@ -900,6 +918,13 @@ ext4_namespace_queue:
     call ext4_namespace_find
     test rax, rax
     jnz .existing
+    test dword [rsp], 2
+    jz .queue_row
+    cmp ebx, 1
+    je .next
+    test ebx, ebx
+    jz .capacity                  ; unknown type cannot be deferred
+.queue_row:
     mov eax, [r12 + EXT4_NAMESPACE.count]
     cmp eax, EXT4_CACHE_MAX_NODES
     jae .capacity
@@ -938,6 +963,7 @@ ext4_namespace_queue:
 .bad:
     mov eax, 5
 .return:
+    add rsp, 16
     pop r15
     pop r14
     pop r13
@@ -945,6 +971,104 @@ ext4_namespace_queue:
     pop rbx
     ret
 
+
+; RDI=namespace, ESI=inode. EAX=1 if a pinned directory references
+; the number, 0 if absent. Mount/edits already validate record chains.
+; Used by volatile creation: absence from the row table is insufficient.
+ext4_namespace_inode_referenced:
+    mov ecx, [rdi + EXT4_NAMESPACE.count]
+    lea rdi, [rdi + EXT4_NAMESPACE.nodes]
+.row:
+    test ecx, ecx
+    jz .absent
+    cmp dword [rdi + EXT4_NODE.kind], 2
+    jne .next_row
+    mov r8, [rdi + EXT4_NODE.data]
+    mov r9d, [rdi + EXT4_NODE.size]
+    test r8, r8
+    jz .occupied
+    add r9, r8
+.record:
+    cmp r8, r9
+    jae .next_row
+    cmp [r8], esi
+    je .occupied
+    movzx eax, word [r8 + 4]
+    cmp eax, 8
+    jb .occupied
+    add r8, rax
+    cmp r8, r9
+    ja .occupied
+    jmp .record
+.next_row:
+    add rdi, EXT4_NODE_size
+    dec ecx
+    jmp .row
+.occupied:
+    mov eax, 1
+    ret
+.absent:
+    xor eax, eax
+    ret
+
+; Verify that no deferred typed regular dirent aliases a nonregular row.
+; Only absent type-1 references are permitted in the sparse mount.
+ext4_validate_sparse_rows:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov ebx, [r12 + EXT4_NAMESPACE.count]
+    lea r13, [r12 + EXT4_NAMESPACE.nodes]
+.row:
+    test ebx, ebx
+    jz .ok
+    cmp dword [r13 + EXT4_NODE.kind], 2
+    jne .next_row
+    mov r14, [r13 + EXT4_NODE.data]
+    mov r15d, [r13 + EXT4_NODE.size]
+    add r15, r14
+.record:
+    cmp r14, r15
+    jae .next_row
+    mov esi, [r14]
+    test esi, esi
+    jz .advance
+    mov rdi, r12
+    call ext4_namespace_find
+    movzx edx, byte [r14 + 7]
+    test rax, rax
+    jnz .present
+    cmp edx, 1
+    jne .bad
+    jmp .advance
+.present:
+    test edx, edx
+    jz .advance
+    cmp [rax + EXT4_NODE.kind], edx
+    jne .bad
+.advance:
+    movzx eax, word [r14 + 4]
+    add r14, rax
+    jmp .record
+.next_row:
+    add r13, EXT4_NODE_size
+    dec ebx
+    jmp .row
+.ok:
+    xor eax, eax
+    jmp .done
+.bad:
+    mov eax, 5
+.done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
 
 ; RDI=namespace I/O context, RSI=regular-file inode, RDX=byte offset,
 ; RCX=byte count, R8=destination. RAX=bytes copied or -EIO.
