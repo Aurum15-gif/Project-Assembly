@@ -6,6 +6,7 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_READ,
     LINUX_SYS_PREAD64,
     LINUX_SYS_FCNTL,
     LINUX_SYS_DUP,
