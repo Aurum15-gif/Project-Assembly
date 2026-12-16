@@ -5880,6 +5880,11 @@ ext4_index_leaf_read:
     mov [rsp], esi
     mov eax, [r12 + EXT4_INODE_GENERATION]
     mov [rsp + 4], eax
+    lea rdi, [rel ext4_read_index_blocks]
+    xor eax, eax
+    mov ecx, EXT4_EXTENT_ROOT_MAX + 2
+    cld
+    rep stosq
     lea rdi, [r12 + EXT4_INODE_BLOCK]
     cmp word [rdi], EXT4_EXT_MAGIC
     jne .bad
@@ -5905,12 +5910,12 @@ ext4_index_leaf_read:
     jb .bad
     cmp rsi, [rel ext4_block_count]
     jae .bad
-    mov [rel ext4_alloc_index_blocks + (EXT4_EXTENT_ROOT_MAX + 1) * 8], rsi
-    lea rdi, [rel ext4_alloc_parent]
+    mov [rel ext4_read_index_blocks + (EXT4_EXTENT_ROOT_MAX + 1) * 8], rsi
+    lea rdi, [rel ext4_read_index_parent]
     call ext4_read_block
     test eax, eax
     jnz .bad
-    lea rdi, [rel ext4_alloc_parent]
+    lea rdi, [rel ext4_read_index_parent]
     cmp word [rdi], EXT4_EXT_MAGIC
     jne .bad
     cmp word [rdi + 6], 1
@@ -5920,9 +5925,9 @@ ext4_index_leaf_read:
     mov eax, r13d
     mov ecx, 4092
     call ext4_crc32c
-    cmp eax, [rel ext4_alloc_parent + 4092]
+    cmp eax, [rel ext4_read_index_parent + 4092]
     jne .bad
-    lea rdi, [rel ext4_alloc_parent]
+    lea rdi, [rel ext4_read_index_parent]
     mov eax, [rdi + EXT4_EXT_HEADER_SIZE]
     cmp eax, [r12 + EXT4_INODE_BLOCK + EXT4_EXT_HEADER_SIZE]
     jne .bad
@@ -5945,7 +5950,7 @@ ext4_index_leaf_read:
     mov [rsp + 8], rax
     ; Record every child for reservation/alias checks, rejecting any
     ; duplicate address (including the parent) before following it.
-    lea r8, [rel ext4_alloc_index_blocks]
+    lea r8, [rel ext4_read_index_blocks]
     mov r9, r15
 .record_index:
     mov eax, [r9 + 4]
@@ -5953,7 +5958,7 @@ ext4_index_leaf_read:
     jb .bad
     cmp rax, [rel ext4_block_count]
     jae .bad
-    lea rdi, [rel ext4_alloc_index_blocks]
+    lea rdi, [rel ext4_read_index_blocks]
     mov ecx, EXT4_EXTENT_ROOT_MAX + 2
 .unique_index:
     cmp rax, [rdi]
@@ -6171,7 +6176,12 @@ ext4_alloc_prepare:
     jle .bad
     mov [rel ext4_alloc_leaf_block], rax
     mov [rel ext4_alloc_leaf_seed], edx
-    ; The reader recorded all external metadata addresses.
+    ; Copy validated addresses from scratch only when staging a transaction.
+    lea rsi, [rel ext4_read_index_blocks]
+    lea rdi, [rel ext4_alloc_index_blocks]
+    mov ecx, EXT4_EXTENT_ROOT_MAX + 2
+    cld
+    rep movsq
     ; Stage the original root separately from its rightmost leaf.
     lea rsi, [r12 + EXT4_INODE_BLOCK]
     lea rdi, [rel ext4_alloc_leaf]
@@ -19988,6 +19998,8 @@ ext4_alloc_new_leaf:
 ext4_alloc_leaf_collapsed:
     resb 1
 alignb 8
+ext4_read_index_blocks:
+    resq EXT4_EXTENT_ROOT_MAX + 2
 ext4_alloc_index_blocks:
     resq EXT4_EXTENT_ROOT_MAX + 2
 ext4_release_blocks:
@@ -20086,6 +20098,8 @@ ext4_alloc_bitmap:
 ext4_alloc_external:
     resb 4096
 ext4_alloc_previous_external:
+    resb 4096
+ext4_read_index_parent:
     resb 4096
 ext4_alloc_parent:
     resb 4096
