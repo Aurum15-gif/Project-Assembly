@@ -7,8 +7,7 @@ open ProjectAssembly.Ext4
 
 /--
 The subset of architectural state needed by the validator's null-pointer and
-exclusive-end overflow guards. Registers are represented as unsigned naturals;
-the width hypotheses below restrict the inputs to real x86-64 register values.
+exclusive-end overflow guards. Register inputs are normalized modulo 2^64.
 Only CF and ZF are retained because these guards use JE and JC/JB.
 -/
 structure GuardState where
@@ -104,7 +103,8 @@ theorem nullGuardExecution_exact (base size : Nat) :
           carry := false, zero := decide (base % word64Modulus = 0) }) := by
   simp [nullGuardExecution, executeGuardAt, fetch_test_rdi, fetch_null_je,
     executeGuardScalar, guardBranchTaken, initialGuardState,
-    Line.after, Line.bytes, Op.encode, little32, displacement, Distance.modulus]
+    Line.after, Line.bytes, Op.encode, little32, displacement, Distance.modulus,
+    decide_eq_true_eq]
 
 theorem nullGuardExecution_refines (base size : Nat)
     (hbase : base < word64Modulus) :
