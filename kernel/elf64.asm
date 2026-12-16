@@ -3277,7 +3277,9 @@ kernel_elf64_test_image:
     syscall
     test eax, eax
     jnz .bad_nested_file
-    cmp qword [rsp + 0x30], 16386
+    cmp qword [rsp + 0x30], 16383
+    jne .bad_nested_file
+    cmp qword [rsp + 0x40], 32
     jne .bad_nested_file
     ; NULL pathname + AT_EMPTY_PATH must write the descriptor's actual stat.
     mov edi, r14d
@@ -3289,15 +3291,15 @@ kernel_elf64_test_image:
     syscall
     test eax, eax
     jnz .bad_nested_file
-    cmp qword [rsp + 0x30], 16386
+    cmp qword [rsp + 0x30], 16383
     jne .bad_nested_file
-    ; Read across the new extent boundary, clipping at EOF.
+    ; Read the shortened extent tail, clipping at EOF.
     mov edi, r14d
     mov rsi, -5
     mov edx, LINUX_SEEK_END
     mov eax, LINUX_SYS_LSEEK
     syscall
-    cmp rax, 16381
+    cmp rax, 16378
     jne .bad_nested_file
     mov edi, r14d
     mov rsi, rsp
@@ -3306,9 +3308,9 @@ kernel_elf64_test_image:
     syscall
     cmp eax, 5
     jne .bad_nested_file
-    cmp dword [rsp], 0x31595800
+    cmp dword [rsp], 0
     jne .bad_nested_file
-    cmp byte [rsp + 4], '2'
+    cmp byte [rsp + 4], 'X'
     jne .bad_nested_file
     mov edi, r14d
     mov eax, LINUX_SYS_CLOSE
@@ -3534,7 +3536,7 @@ kernel_elf64_test_image:
     db 'X'
 .write_original:
     db 'O'
-    ; M427: append across two new logical blocks and close before sync.
+    ; M428: append across two new logical blocks, sync and release the tail.
 .verify_mapped_writeback:
     lea rdi, [rel .nested_link_path]
     mov esi, LINUX_O_RDWR
@@ -3553,12 +3555,29 @@ kernel_elf64_test_image:
     syscall
     cmp eax, 4
     jne .bad_snapshot_write
+    ; Global sync persists the two-block append before the tail release.
+    mov edi, r12d
+    mov eax, LINUX_SYS_FSYNC
+    syscall
+    test eax, eax
+    jnz .bad_snapshot_write
+    mov edi, r12d
+    mov esi, 16383
+    mov eax, LINUX_SYS_FTRUNCATE
+    syscall
+    test eax, eax
+    jnz .bad_snapshot_write
+    mov edi, r12d
+    mov eax, LINUX_SYS_FSYNC
+    syscall
+    test eax, eax
+    jnz .bad_snapshot_write
     mov edi, r12d
     mov eax, LINUX_SYS_CLOSE
     syscall
     test eax, eax
     jnz .bad_snapshot_write
-    jmp .sync_snapshot_write
+    jmp .verify_resize
 .allocated_bytes:
     db 'XY12'
     ; M402: write beyond the original block reservation, verify a zero
@@ -3603,12 +3622,13 @@ kernel_elf64_test_image:
     syscall
     cmp eax, ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH
     jne .bad_snapshot_write
-    ; Restoring the old size cannot make a resize eligible.
+    ; The final size matches the original disk inode: the transient
+    ; unsynchronized growth needs neither allocation nor block release.
     mov edi, r14d
     mov eax, LINUX_SYS_FSYNC
     syscall
-    cmp rax, -LINUX_EOPNOTSUPP
-    jne .bad_snapshot_write
+    test rax, rax
+    jnz .bad_snapshot_write
     jmp .close_snapshot_write
     ; M403: create, write, close, reopen, check exclusive creation and read-back.
 .verify_create:

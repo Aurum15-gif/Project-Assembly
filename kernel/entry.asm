@@ -5865,17 +5865,19 @@ ext4_group0_checksum:
     pop r12
     ret
 
-; M427: stage one additional block in the private single-group allocation
-; transaction. RDI=validated inode, ESI=new logical block; RAX=block/-errno.
-; The caller restricts all allocations in this sync to the same inode.
+; Stage a block change in the private single-group allocation transaction.
+; RDI=validated inode, ESI=logical block, EDX=0 append or 1 release final block.
+; RAX=physical block/-errno. Release is exclusive to one block per sync.
 ; On the first request, copy its inline extent leaf and verify disk metadata.
-; Later requests use the staged bitmap, counters and leaf, not disk state.
+; Later allocation requests use the staged bitmap, counters and leaf.
 ext4_alloc_prepare:
     push rbp
     push r12
     push r13
     push r14
     push r15
+    sub rsp, 16                         ; aligned calls; transaction direction
+    mov [rsp], edx
     mov r12, rdi
     mov r13d, esi
     cmp dword [rel ext4_block_size], 4096
@@ -5893,6 +5895,8 @@ ext4_alloc_prepare:
     ja .bad
     cmp word [r12 + EXT4_INODE_BLOCKS_HI], 0
     jne .unsupported
+    cmp dword [rsp], 0
+    jne .release_bounds
     mov eax, [rel ext4_alloc_count]
     cmp eax, EXT4_CACHE_BYTES / 4096
     jae .unsupported
@@ -5902,6 +5906,13 @@ ext4_alloc_prepare:
     jc .unsupported
     cmp dword [rel ext4_alloc_count], 0
     jne .reuse_metadata
+    jmp .load_metadata
+.release_bounds:
+    cmp dword [rel ext4_alloc_count], 0
+    jne .unsupported
+    cmp dword [r12 + EXT4_INODE_BLOCKS_LO], 8
+    jb .bad
+.load_metadata:
     ; The mapper validated the complete depth-zero leaf before this call.
     mov rsi, rdi
     lea rdi, [rel ext4_alloc_leaf]
@@ -6045,6 +6056,8 @@ ext4_alloc_prepare:
     movzx eax, word [r12 + EXT4_BG_FREE_BLOCKS_LO]
     cmp edx, eax
     jne .bad
+    cmp dword [rsp], 0
+    jne .release_extent
     cmp edx, [rbp + EXT4_SB_RESERVED_BLOCKS_LO]
     jbe .full
     test r15d, r15d
@@ -6085,9 +6098,67 @@ ext4_alloc_prepare:
     mov [rdx + 8], r15d
     inc word [r8 + 2]
 .extent_ready:
-    ; Stage bitmap and counts, computing all metadata checksums.
     bts dword [rdi], r15d
     jc .bad
+    dec word [r12 + EXT4_BG_FREE_BLOCKS_LO]
+    dec dword [rbp + EXT4_SB_FREE_BLOCKS_LO]
+    inc dword [rel ext4_alloc_count]
+    jmp .checksum_metadata
+.release_extent:
+    ; The removed logical block must be the final initialized extent block.
+    ; No indexed-tree edits, unwritten extents or preallocation past EOF.
+    lea r8, [rel ext4_alloc_leaf]
+    movzx r9d, word [r8 + 2]
+    test r9d, r9d
+    jz .unsupported
+    lea eax, [r9d - 1]
+    imul eax, EXT4_EXTENT_SIZE
+    lea rdx, [r8 + EXT4_EXT_HEADER_SIZE + rax]
+    movzx ecx, word [rdx + 4]
+    test ecx, ecx
+    jz .bad
+    cmp ecx, EXT4_EXTENT_INITIALIZED_MAX
+    ja .unsupported
+    mov eax, [rdx]
+    add rax, rcx
+    lea r10d, [r13 + 1]
+    cmp rax, r10
+    jne .unsupported
+    cmp word [rdx + 6], 0
+    jne .bad
+    mov r15d, [rdx + 8]
+    add r15, rcx
+    dec r15
+    cmp r15, [rel ext4_block_count]
+    jae .bad
+    ; Conservatively refuse the metadata prefix and both bitmap blocks.
+    mov eax, [rel ext4_inodes_per_group]
+    shl rax, 8
+    add rax, 4095
+    shr rax, 12
+    mov r10d, [r12 + EXT4_BG_INODE_TABLE_LO]
+    add rax, r10
+    cmp r15, rax
+    jb .bad
+    cmp r15d, [r12 + EXT4_BG_BLOCK_BITMAP_LO]
+    je .bad
+    cmp r15d, [r12 + EXT4_BG_INODE_BITMAP_LO]
+    je .bad
+    btr dword [rdi], r15d
+    jnc .bad
+    dec word [rdx + 4]
+    jnz .released
+    ; Remove the last slot when its only block has been released.
+    mov qword [rdx], 0
+    mov dword [rdx + 8], 0
+    dec word [r8 + 2]
+.released:
+    inc word [r12 + EXT4_BG_FREE_BLOCKS_LO]
+    inc dword [rbp + EXT4_SB_FREE_BLOCKS_LO]
+    mov dword [rel ext4_alloc_count], -1
+    mov [rel ext4_release_block], r15
+.checksum_metadata:
+    ; Recompute checksums over all staged allocation metadata.
     mov eax, [rel ext4_checksum_seed]
     mov ecx, r14d
     shr ecx, 3
@@ -6095,17 +6166,14 @@ ext4_alloc_prepare:
     mov [r12 + EXT4_BG_BLOCK_CSUM_LO], ax
     shr eax, 16
     mov [r12 + EXT4_BG_BLOCK_CSUM_HI], ax
-    dec word [r12 + EXT4_BG_FREE_BLOCKS_LO]
     mov rdi, r12
     call ext4_group0_checksum
     mov [r12 + EXT4_BG_CHECKSUM], ax
-    dec dword [rbp + EXT4_SB_FREE_BLOCKS_LO]
     mov eax, -1
     mov rdi, rbp
     mov ecx, EXT4_SB_CHECKSUM
     call ext4_crc32c
     mov [rbp + EXT4_SB_CHECKSUM], eax
-    inc dword [rel ext4_alloc_count]
     mov rax, r15
     jmp .return
 .reuse_metadata:
@@ -6124,6 +6192,7 @@ ext4_alloc_prepare:
 .bad:
     mov rax, -LINUX_EIO
 .return:
+    add rsp, 16
     pop r15
     pop r14
     pop r13
@@ -6167,7 +6236,7 @@ ext4_alloc_write_verify:
     pop r12
     ret
 
-; Publish allocation metadata before the inode references the new block.
+; Allocate before publishing the inode; release after removing its reference.
 ; An interruption can leak a block; this is not a journal transaction.
 ext4_alloc_publish:
     sub rsp, 8
@@ -6219,6 +6288,7 @@ ext4_snapshot_sync:
     ja .bad
     mov dword [rel ext4_alloc_count], 0
     mov dword [rel ext4_alloc_row], -1
+    mov qword [rel ext4_release_block], 0
     lea rdi, [rel ext4_resize_plan]
     xor eax, eax
     mov ecx, EXT4_CACHE_MAX_NODES * 2
@@ -6272,24 +6342,12 @@ ext4_snapshot_sync:
     mov eax, [r14 + EXT4_INODE_SIZE_LO]
     cmp eax, [rbp + EXT4_NODE.size]
     je .size_ready
-    ; M425: growth may cross logical block boundaries without allocation.
-    ; Every hole must contain only zeros at preflight. Block-removing shrink
-    ; and zero-length transitions still need extent/bitmap transactions.
+    ; Zero-length transitions remain unsupported. Cross-block shrink is
+    ; staged only after the original inode checksum has been verified.
     test eax, eax
     jz .unsupported_saved
     cmp eax, EXT4_CACHE_BYTES
     ja .bad
-    cmp eax, [rbp + EXT4_NODE.size]
-    jb .resize_checksum
-    mov edx, [rel ext4_block_size]
-    dec eax
-    mov ecx, [rbp + EXT4_NODE.size]
-    dec ecx
-    neg edx
-    and eax, edx
-    and ecx, edx
-    cmp eax, ecx
-    jne .unsupported_saved
 .resize_checksum:
     ; Restrict inode writes to the verified 256-byte CRC32C layout.
     test dword [rel ext4_feature_ro_compat], EXT4_FEATURE_RO_COMPAT_METADATA_CSUM
@@ -6323,6 +6381,44 @@ ext4_snapshot_sync:
     mov [rdx + 8], eax
     mov eax, [rbp + EXT4_NODE.size]
     mov [rdx + 12], eax
+    mov eax, [rdx + 8]
+    cmp eax, [rdx + 12]
+    jbe .size_ready
+    ; A nonzero shrink may remove exactly one logical block.
+    mov ecx, [rel ext4_block_size]
+    lea eax, [rax + rcx - 1]
+    mov esi, [rdx + 12]
+    lea esi, [rsi + rcx - 1]
+    neg ecx
+    and eax, ecx
+    and esi, ecx
+    cmp eax, esi
+    je .size_ready
+    cmp dword [rel ext4_block_size], 4096
+    jne .unsupported_saved
+    sub eax, esi
+    cmp eax, 4096
+    jne .unsupported_saved
+    cmp dword [rel ext4_alloc_count], 0
+    jne .unsupported_saved
+    ; Validate the removed mapping through the ordinary extent mapper.
+    mov rdi, r14
+    shr esi, 12
+    call ext4_inode_map_block
+    test rax, rax
+    js .bad
+    jz .unsupported_saved
+    mov rdi, r14
+    mov esi, [rbp + EXT4_NODE.size]
+    add esi, 4095
+    shr esi, 12
+    mov edx, 1
+    call ext4_alloc_prepare
+    cmp rax, -LINUX_EOPNOTSUPP
+    je .unsupported_saved
+    test rax, rax
+    jle .bad
+    mov [rel ext4_alloc_row], r12d
 .size_ready:
     xor r15d, r15d                     ; byte offset within the file
 .preflight_block:
@@ -6376,6 +6472,7 @@ ext4_snapshot_sync:
     mov rdi, r14
     mov esi, r15d
     shr esi, 12
+    xor edx, edx
     call ext4_alloc_prepare
     cmp rax, -LINUX_ENOSPC
     je .return
@@ -6450,6 +6547,9 @@ ext4_snapshot_sync:
     jbe .bad
     cmp [rdi], rax
     je .bad
+    mov rdx, [rel ext4_release_block]
+    cmp [rdi], rdx
+    je .bad
     add rdi, 24
     dec ecx
     jnz .check_alloc_alias
@@ -6466,6 +6566,8 @@ ext4_snapshot_sync:
     cmp rax, 1
     jbe .bad
     cmp rax, [rel ext4_alloc_bitmap_block]
+    je .bad
+    cmp rax, [rel ext4_release_block]
     je .bad
 .check_inode_data:
     lea rdi, [rel ext4_writeback_plan]
@@ -6547,7 +6649,7 @@ ext4_snapshot_sync:
     ; Reload the table block for each inode: multiple inodes may share it.
 .metadata_start:
     cmp dword [rel ext4_alloc_count], 0
-    je .no_allocation
+    jle .no_allocation
     call ext4_alloc_publish
     test eax, eax
     jnz .bad
@@ -6629,11 +6731,19 @@ ext4_snapshot_sync:
     jne .next_metadata
     mov eax, [rel ext4_alloc_count]
     shl eax, 3
+    cdqe
     add [rbp + EXT4_NODE.blocks], rax
 .next_metadata:
     inc r12d
     jmp .metadata_row
 .sync_success:
+    ; All changed inode blocks are durable before releasing the physical bit.
+    cmp dword [rel ext4_alloc_count], 0
+    jge .clear_dirty
+    call ext4_alloc_publish
+    test eax, eax
+    jnz .bad
+.clear_dirty:
     lea rdi, [rel ext4_snapshot_dirty_rows]
     xor eax, eax
     mov ecx, EXT4_CACHE_MAX_NODES
@@ -9004,9 +9114,8 @@ ext4_snapshot_resize:
     cld
     rep stosb
 .publish:
-    ; Growth may leave new logical blocks sparse; preflight checks their
-    ; actual mappings and contents. Shrink across a block boundary and
-    ; namespace mutations remain volatile.
+    ; Preflight determines whether the final nonzero size change can be
+    ; persisted. Namespace mutations and zero-length transitions stay volatile.
     cmp byte [rel kernel_user_snapshot_dirty], 1
     je .volatile_resize
     cmp dword [r8 + EXT4_NODE.kind], 1
@@ -9016,16 +9125,6 @@ ext4_snapshot_resize:
     jz .volatile_resize
     test r9d, r9d
     jz .volatile_resize
-    cmp r9d, eax
-    ja .eligible_resize
-    mov ecx, [r11 + EXT4_NAMESPACE.block_size]
-    neg ecx
-    dec eax
-    lea edx, [r9d - 1]
-    and eax, ecx
-    and edx, ecx
-    cmp eax, edx
-    jne .volatile_resize
 .eligible_resize:
     mov [r8 + EXT4_NODE.size], r9d
     lea rax, [r11 + EXT4_NAMESPACE.nodes]
@@ -19196,9 +19295,11 @@ ext4_resize_plan:
 ext4_alloc_bitmap_block:
     resq 1
 ext4_alloc_count:
-    resd 1
+    resd 1                             ; signed block delta: -1 releases one
 ext4_alloc_row:
     resd 1
+ext4_release_block:
+    resq 1
 ext4_alloc_leaf:
     resb EXT4_EXT_HEADER_SIZE + EXT4_EXTENT_ROOT_MAX * EXT4_EXTENT_SIZE
 ext4_snapshot_free_blocks:
