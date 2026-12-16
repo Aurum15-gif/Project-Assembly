@@ -155,11 +155,13 @@ def ext4_build_namespace(
     sparse_regular: bool = False,
     deferred_directories: bool = False,
     deferred_lazy: bool = False,
+    deferred_symlinks: bool = False,
 ) -> dict[int, Ext4Node]:
     """Build a complete snapshot. A missing data block denotes a sparse hole."""
     if (block_size not in (1024, 2048, 4096) or not 2 <= inode_count <= 0xFFFFFFFF
             or not 0 <= capacity <= EXT4_CACHE_BYTES or not isinstance(has_filetype, bool)):
         raise Ext4MountError(1)
+    deferred_lazy |= deferred_symlinks and not deferred_directories
     sparse_regular |= deferred_directories
     deferred_directories |= deferred_lazy
     lazy_regular |= deferred_lazy
@@ -185,7 +187,8 @@ def ext4_build_namespace(
             raise Ext4MountError(2)
         expected_kind[ino] = kind
         if int.from_bytes(raw[108:112], "little") or (size > capacity and not ((lazy_regular or sparse_regular) and kind == 1)
-                and not (deferred_directories and kind == 2)):
+                and not (deferred_directories and kind == 2)
+                and not (deferred_symlinks and kind == 7)):
             raise Ext4MountError(3)
         atime = ext4_inode_time(raw, 8, 0x8C)
         mtime = ext4_inode_time(raw, 16, 0x88)
@@ -194,6 +197,16 @@ def ext4_build_namespace(
             result[ino] = Ext4Node(ino, parent, name, mode, uid | high_uid << 16,
                                    gid | high_gid << 16, nlink, blocks, None,
                                    atime, mtime, ctime, size, cookie)
+            continue
+        if deferred_symlinks and kind == 7:
+            node = Ext4Node(ino, parent, name, mode, uid | high_uid << 16,
+                            gid | high_gid << 16, nlink, blocks, None,
+                            atime, mtime, ctime, size, cookie)
+            status, _ = ext4_original_symlink_target(node, block_size=block_size,
+                            inode_count=inode_count, read_inode=read_inode, read_block=read_block)
+            if status:
+                raise Ext4MountError(status)
+            result[ino] = node
             continue
         count = (size + block_size - 1) // block_size
         if kind == 2 and (links[ino] != 1 or size % block_size or count < 1):
@@ -704,6 +717,11 @@ def ext4_discover_directory_row(nodes, parent, number, **kwargs):
     return _ext4_discover_row(nodes, parent, number, 2, **kwargs)
 
 
+def ext4_discover_symlink_row(nodes, parent, number, **kwargs):
+    """Validate and discover a symlink without reserving its target."""
+    return _ext4_discover_row(nodes, parent, number, 7, **kwargs)
+
+
 def _ext4_discover_row(nodes, parent, number, kind, *, read_inode,
                        block_size=4096, inode_count=0xFFFFFFFF, ro_compat=0,
                        has_filetype=True, read_block=None):
@@ -740,7 +758,7 @@ def _ext4_discover_row(nodes, parent, number, kind, *, read_inode,
         mode, uid, size = struct.unpack_from("<HHI", raw)
         gid, nlink, blocks, flags = struct.unpack_from("<HHII", raw, 24)
         high_blocks, _, high_uid, high_gid = struct.unpack_from("<HHHH", raw, 116)
-        expected_mode = 0o100000 if kind == 1 else 0o040000
+        expected_mode = {1: 0o100000, 2: 0o040000, 7: 0o120000}[kind]
         if mode & 0o170000 != expected_mode or not nlink or struct.unpack_from("<I", raw, 108)[0]:
             return None
         blocks |= high_blocks << 32
@@ -766,6 +784,11 @@ def _ext4_discover_row(nodes, parent, number, kind, *, read_inode,
             for _, ino, _, name in rows:
                 if ino and (ino == number or name in (b".", b"..")):
                     return None
+        if kind == 7:
+            status, _ = ext4_original_symlink_target(result, block_size=block_size,
+                            inode_count=inode_count, read_inode=read_inode, read_block=read_block)
+            if status:
+                return None
         return result
     except (ValueError, OSError):
         return None

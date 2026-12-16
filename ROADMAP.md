@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M497)
+## Stage 7 status and next steps (M498)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -235,8 +235,10 @@ Debian userland needs much more, in roughly this order:
    M496 streams original symlink targets for path expansion and readlink.
    M497 exhaustively checks the bounded parent-first directory-discovery
    domain (16 rooted trees, 108 traces, 324 transitions across block sizes).
-   Next defer symlink backing at mount and discover absent symlink rows,
-   then enable bounded demand mounts and reclaim unpinned metadata.
+   M498 adds metadata-only symlink mount variants and gated discovery of
+   absent symlink rows. Next integrate unbacked symlink metadata writeback
+   and enable the metadata-only variants, then tackle global reference
+   accounting and reclamation for bounded demand mounts.
 3. **Processes.** `fork`/`vfork`/`clone` with copied or copy-on-write address
    spaces and descriptor tables; `execve` from a running process, reusing
    `kernel_run_init`'s pipeline and `#!` handling; `wait4`/`waitid`,
