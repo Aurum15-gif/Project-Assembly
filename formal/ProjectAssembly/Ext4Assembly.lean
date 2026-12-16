@@ -106,8 +106,11 @@ theorem ext4RemainingInBlockInstructions_refines
   have hBlockPositive : 0 < blockSize := by
     rcases hBlock with h | h | h <;> omega
   have hBlockLt : blockSize < word32Modulus := by
+    change blockSize < 4294967296
     rcases hBlock with h | h | h <;> omega
-  have hMaskLt : blockSize - 1 < word32Modulus := by omega
+  have hMaskLt : blockSize - 1 < word32Modulus := by
+    change blockSize - 1 < 4294967296
+    omega
   have hDirectoryLt : directorySize < word32Modulus := by
     change directorySize < 4294967296
     omega
