@@ -558,7 +558,7 @@ def ext4_materialize_directory(inode, row_size, capacity, *, block_size,
             raise Ext4MountError(4)
         body.extend(block)
     try:
-        ext4_directory_records(body, row_size, block_size=block_size,
+        ext4_directory_records(bytes(body), row_size, block_size=block_size,
                                inode_count=inode_count, has_filetype=has_filetype)
     except ValueError as exc:
         raise Ext4MountError(5) from exc
