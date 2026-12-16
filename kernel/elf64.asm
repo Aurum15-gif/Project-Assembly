@@ -3317,6 +3317,30 @@ kernel_elf64_test_image:
     db 'lost+found', 0
 .nested_link_path:
     db 'lost+found/nested/link', 0
+    ; M430: append beyond a hole, sync and truncate to zero.
+.verify_mapped_writeback:
+    lea rdi, [rel .nested_link_path]
+    mov esi, LINUX_O_RDWR
+    mov eax, LINUX_SYS_OPEN
+    syscall
+    cmp eax, -LINUX_ENOENT
+    je .sync_snapshot_write
+    test eax, eax
+    js .bad_snapshot_write
+    mov r12d, eax
+    mov edi, eax
+    mov rsi, rsp
+    push byte LINUX_SYS_FSTAT
+    pop rax
+    syscall
+    test eax, eax
+    jnz .bad_snapshot_write
+    mov r10d, 20478
+    cmp dword [rsp + 48], 339 * 4096
+    jb .mapped_append
+    mov r10d, [rsp + 48]
+    add r10d, 4094
+    jmp .mapped_append
     times (ELF64_BOOTSTRAP_TEST_HELLO_VA - ELF64_BOOTSTRAP_TEST_ENTRY_VA - ($ - kernel_elf64_test_image - 0x1000)) db 0
     db 'hello', 13, 10, 0
     db '/hello.txt', 0
@@ -3529,29 +3553,6 @@ kernel_elf64_test_image:
     db 'X'
 .write_original:
     db 'O'
-    ; M430: append beyond a hole, sync and truncate to zero.
-.verify_mapped_writeback:
-    lea rdi, [rel .nested_link_path]
-    mov esi, LINUX_O_RDWR
-    mov eax, LINUX_SYS_OPEN
-    syscall
-    cmp eax, -LINUX_ENOENT
-    je .sync_snapshot_write
-    test eax, eax
-    js .bad_snapshot_write
-    mov r12d, eax
-    mov edi, eax
-    mov rsi, rsp
-    push byte LINUX_SYS_FSTAT
-    pop rax
-    syscall
-    test eax, eax
-    jnz .bad_snapshot_write
-    mov r10d, 20478
-    cmp dword [rsp + 48], 339 * 4096
-    jb .mapped_append
-    mov r10d, [rsp + 48]
-    add r10d, 4094
 .mapped_append:
     mov edi, r12d
     lea rsi, [rel .allocated_bytes]
