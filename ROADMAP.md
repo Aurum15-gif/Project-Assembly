@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 6 status and next steps (M437 multi-leaf indexed extent release)
+## Stage 6 status and next steps (M438 inline extent root promotion)
 
 Stage 6 is the current stage. Its done-when test is **a static BusyBox shell
 runs scripted commands** under QEMU. M384 adds the pinned BusyBox source/build and ext4 NVMe image. M385 adds read-only
@@ -301,7 +301,9 @@ done-when test. Work on the real gaps, in this order:
    frees its metadata block after the shortened root is durable, preserving
    earlier children. M437 releases mapped tail blocks across multiple indexed
    leaves in one synchronization, retaining or removing the final leaf.
-   Next advance initialized extent tree growth when the rightmost leaf fills.
+   M438 promotes a full inline root to a single external leaf when a new
+   initialized run needs another slot. Next advance external rightmost-leaf
+   growth when the external leaf fills.
 3. **Processes.** `fork`/`vfork`/`clone` (copy or COW address space, fd table),
    `execve` of a static ELF from ext4 (reuse the Stage 4 loader), `wait4`/
    `waitid`, `exit_group` reaping, real pids, `getppid`.

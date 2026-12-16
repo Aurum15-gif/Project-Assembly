@@ -493,3 +493,5 @@ Notes:
 | M436 | Unlink an emptied rightmost indexed child and release its metadata block | [progress note](progress/assembly-m436-progress-info.txt) |
 
 | M437 | Release initialized tail blocks across multiple indexed extent leaves in one sync | [progress note](progress/assembly-m437-progress-info.txt) |
+
+| M438 | Promote a full inline extent root into a newly allocated checksummed external leaf | [progress note](progress/assembly-m438-progress-info.txt) |

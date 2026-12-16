@@ -1,0 +1,11 @@
+M438 — Inline extent root promotion
+===================================
+
+Allocate one external extent metadata block when a fifth inline run is
+needed. Preserve existing mappings, account for data and metadata blocks,
+and publish the initialized external leaf before its inode index. Continue
+appending in the same transaction. Model tests cover promotion, subsequent
+append, ENOSPC and collapse. QEMU constructs a fragmented free pool and
+checks initialized data, last durable leaf checksum, allocation counts and
+e2fsck after shrink and collapse. Self-hosted native validation is required.
+External leaf splitting, deeper mutations and BusyBox execution remain open.
