@@ -2858,20 +2858,28 @@ class BootstrapSyscallState:
             return -LINUX_EIO
         return self._snapshot_permission(node, mode, real=not flags & 0x200)
 
-    def _utimens_snapshot(self, dirfd, address, times, flags, readable_ranges, user_memory):
+    def _utimens_snapshot(self, dirfd, address, times, flags, readable_ranges, user_memory, *, legacy=None):
         """Change shared inode times; publication remains volatile."""
         if flags & ~0x1100:
             return -LINUX_EINVAL
         now, omit = 0x3fffffff, 0x3ffffffe
         stamps = ((0, now), (0, now))
         if times:
+            size = 16 if legacy == "seconds" else 32
             for low, high in readable_ranges:
-                if low <= times and times + 32 <= high:
-                    raw = (user_memory or {}).get(low, b"")[times-low:times-low+32].ljust(32, b"\0")
-                    stamps = (struct.unpack_from("<qq", raw), struct.unpack_from("<qq", raw, 16))
+                if low <= times and times + size <= high:
+                    raw = (user_memory or {}).get(low, b"")[times-low:times-low+size].ljust(size, b"\0")
                     break
             else:
                 return -LINUX_EFAULT
+            if legacy == "seconds":
+                stamps = tuple((sec, 0) for sec in struct.unpack("<qq", raw))
+            else:
+                stamps = (struct.unpack_from("<qq", raw), struct.unpack_from("<qq", raw, 16))
+                if legacy == "microseconds":
+                    if any(not 0 <= us < 1_000_000 for _, us in stamps):
+                        return -LINUX_EINVAL
+                    stamps = tuple((sec, us * 1000) for sec, us in stamps)
             if any(not 0 <= ns < 1_000_000_000 and ns not in (now, omit) for _, ns in stamps):
                 return -LINUX_EINVAL
             if all(ns == omit for _, ns in stamps):
@@ -4307,8 +4315,21 @@ class BootstrapSyscallState:
             if syscall_number == LINUX_SYS_FCHOWN and (arg1 & arg2 & 0xFFFFFFFF) == 0xFFFFFFFF:
                 return BootstrapSyscallResult(True, return_value=0)
             return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)
+        if self.namespace is not None and syscall_number in (LINUX_SYS_UTIME, LINUX_SYS_UTIMES, LINUX_SYS_FUTIMESAT):
+            if syscall_number == LINUX_SYS_FUTIMESAT:
+                dirfd = arg0 & 0xFFFFFFFF
+                if dirfd & 0x80000000:
+                    dirfd -= 0x100000000
+                address, times = arg1, arg2
+            else:
+                dirfd, address, times = LINUX_AT_FDCWD, arg0, arg1
+                if not address:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            legacy = "seconds" if syscall_number == LINUX_SYS_UTIME else "microseconds"
+            return BootstrapSyscallResult(True, return_value=self._utimens_snapshot(
+                dirfd, address, times, 0, readable_ranges, user_memory, legacy=legacy))
         if syscall_number in (LINUX_SYS_UTIME, LINUX_SYS_UTIMES):
-            # M379: timestamp setters; the path does not resolve.
+            # M379: timestamp setters without a mounted namespace.
             return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg0, readable_ranges, user_memory))
         if syscall_number == LINUX_SYS_FUTIMESAT:
             return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg1, readable_ranges, user_memory))

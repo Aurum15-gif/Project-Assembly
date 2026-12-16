@@ -1101,3 +1101,16 @@ return EINVAL without mutation. Update the shared row and preserve omitted
 times. Mark timestamp changes volatile: sync refuses them rather than
 silently dropping them. Legacy utime/utimes/futimesat, timestamp writeback,
 automatic time updates and birth time remain unsupported.
+
+## M461 legacy timestamp setters
+
+Route utime, utimes and futimesat through the existing volatile inode
+timestamp update. utime accepts two signed 64-bit seconds and sets
+nanoseconds to zero. utimes and futimesat accept two timeval records,
+each with microseconds in 0..999999, and convert to nanoseconds.
+Validate the entire argument before publication; NOW/OMIT sentinel
+values are not valid microseconds. NULL times select current time.
+Legacy paths follow symlinks; futimesat supports directory-relative
+paths and its NULL-path descriptor form. Keep existing authorization,
+shared ctime sampling, and volatile sync rejection. Automatic timestamp
+updates and durable timestamp writeback remain deferred.

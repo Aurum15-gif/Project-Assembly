@@ -12080,13 +12080,13 @@ kernel_user_exit_handler:
     je .sys_fchmod
     cmp rax, LINUX_SYS_FCHOWN
     je .sys_fchown
-    ; M379: timestamp setters.
+    ; Timestamp setters share the snapshot update path.
     cmp rax, LINUX_SYS_UTIME
-    je .sys_path_rdi_enoent
+    je .sys_utime
     cmp rax, LINUX_SYS_UTIMES
-    je .sys_path_rdi_enoent
+    je .sys_utimes
     cmp rax, LINUX_SYS_FUTIMESAT
-    je .sys_path_rsi_enoent
+    je .sys_futimesat
     cmp rax, LINUX_SYS_UTIMENSAT
     je .sys_utimensat
     ; M378: *at path-mutating calls: flag checks, then the path lookup.
@@ -16774,8 +16774,69 @@ kernel_user_exit_handler:
     mov r15d, [rbx + IRQ_FRAME_RDI_OFFSET]
     mov r12d, [rbx + IRQ_FRAME_RSI_OFFSET]
     jmp .sys_chmod_fd
+.sys_utime:
+    ; M461: legacy utimbuf contains two signed 64-bit seconds.
+    mov r14, [rbx + IRQ_FRAME_RDI_OFFSET]
+    test r14, r14
+    jz .sys_misc_efault
+    mov r15d, LINUX_AT_FDCWD
+    xor r13d, r13d
+    mov r12, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test r12, r12
+    jz .sys_utimens_resolve
+    mov rdi, r12
+    mov esi, 16
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rax, [r12]
+    mov rdx, [r12 + 8]
+    lea r12, [rel kernel_user_timestamp_args]
+    mov [r12], rax
+    mov qword [r12 + 8], 0
+    mov [r12 + 16], rdx
+    mov qword [r12 + 24], 0
+    jmp .sys_utimens_resolve
+.sys_utimes:
+    mov r14, [rbx + IRQ_FRAME_RDI_OFFSET]
+    test r14, r14
+    jz .sys_misc_efault
+    mov r15d, LINUX_AT_FDCWD
+    mov r12, [rbx + IRQ_FRAME_RSI_OFFSET]
+    jmp .sys_timeval_common
+.sys_futimesat:
+    mov r15d, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov r12, [rbx + IRQ_FRAME_RDX_OFFSET]
+.sys_timeval_common:
+    xor r13d, r13d
+    test r12, r12
+    jz .sys_utimens_resolve
+    mov rdi, r12
+    mov esi, 32
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rax, [r12 + 8]
+    mov rdx, [r12 + 24]
+    cmp rax, 999999
+    ja .sys_dup_einval
+    cmp rdx, 999999
+    ja .sys_dup_einval
+    imul rax, 1000
+    imul rdx, 1000
+    mov rcx, [r12]
+    mov r8, [r12 + 16]
+    lea r12, [rel kernel_user_timestamp_args]
+    mov [r12], rcx
+    mov [r12 + 8], rax
+    mov [r12 + 16], r8
+    mov [r12 + 24], rdx
+    jmp .sys_utimens_resolve
 .sys_utimensat:
     ; M460: update the shared atime/mtime pair and ctime in RAM.
+    mov r15d, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
     mov r13d, [rbx + IRQ_FRAME_R10_OFFSET]
     test r13d, ~0x1100
     jnz .sys_dup_einval
@@ -16808,8 +16869,6 @@ kernel_user_exit_handler:
     cmp rdx, 0x3ffffffe
     je .sys_ret_zero                 ; two OMITs need no inode lookup
 .sys_utimens_resolve:
-    mov r15d, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
     test r14, r14
     jnz .sys_utimens_nonnull
     test r13d, r13d
@@ -20586,6 +20645,8 @@ alignb 8
 kernel_user_winsize: resq 1
 kernel_user_timer_slack_xor: resq 1
 kernel_user_timezone: resq 1
+; Private normalized legacy timestamp arguments, single bootstrap process.
+kernel_user_timestamp_args: resq 4
 kernel_user_termios: resb LINUX_TERMIOS_SIZE
 kernel_user_utsname: resb LINUX_UTSNAME_SIZE
 alignb 8
