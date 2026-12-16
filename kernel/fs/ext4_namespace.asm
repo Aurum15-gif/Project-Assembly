@@ -18,6 +18,8 @@ global ext4_namespace_lookup
 global ext4_read_file_range
 global ext4_read_original_range
 global ext4_read_uses_disk
+global ext4_original_directory_block
+global ext4_original_directory_validate
 
 section .text progbits alloc exec nowrite align=16
 
@@ -1488,6 +1490,170 @@ ext4_original_directory_lookup:
     pop r14
     pop r13
     pop r12
+    pop rbx
+    ret
+
+; RDI=namespace, RSI=original directory row, EDX=logical block,
+; RCX=private output page, R8=block-relative cookie.
+; EAX=0 valid, 1 bad geometry/I/O/records, 2 invalid cookie.
+; Resolve the inode afresh; never expose directory holes as bytes.
+ext4_original_directory_block:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 16
+    mov r12, rdi
+    mov r13, rsi
+    mov r14d, edx
+    mov r15, rcx
+    mov [rsp], r8
+    test r15, r15
+    jz .bad
+    test r15d, 4095
+    jnz .bad
+    cmp dword [r13 + EXT4_NODE.kind], 2
+    jne .bad
+    mov ebx, [r12 + EXT4_NAMESPACE.block_size]
+    cmp ebx, 1024
+    jb .bad
+    cmp ebx, 4096
+    ja .bad
+    lea eax, [rbx - 1]
+    test eax, ebx
+    jnz .bad
+    mov edx, [r13 + EXT4_NODE.size]
+    test edx, edx
+    jz .bad
+    test edx, eax
+    jnz .bad
+    mov eax, r14d
+    imul rax, rbx
+    cmp rax, rdx
+    jae .bad
+    cmp qword [r12 + EXT4_NAMESPACE.read_inode], 0
+    je .bad
+    cmp qword [r12 + EXT4_NAMESPACE.copy_block], 0
+    je .bad
+    mov edi, [r13 + EXT4_NODE.inode]
+    test edi, edi
+    jz .bad
+    cmp edi, [r12 + EXT4_NAMESPACE.inode_count]
+    ja .bad
+    call [r12 + EXT4_NAMESPACE.read_inode]
+    test rax, rax
+    jz .bad
+    movzx edx, word [rax + EXT4_INODE_MODE]
+    and edx, EXT4_S_IFMT
+    cmp edx, EXT4_S_IFDIR
+    jne .bad
+    cmp dword [rax + EXT4_INODE_SIZE_HI], 0
+    jne .bad
+    mov edx, [r13 + EXT4_NODE.size]
+    cmp [rax + EXT4_INODE_SIZE_LO], edx
+    jne .bad
+    mov rdi, rax
+    mov esi, r14d
+    mov rdx, r15
+    call [r12 + EXT4_NAMESPACE.copy_block]
+    test eax, eax
+    jnz .bad
+    mov rdi, r15
+    mov esi, ebx
+    mov edx, ebx
+    mov ecx, [r12 + EXT4_NAMESPACE.inode_count]
+    mov r8d, [r12 + EXT4_NAMESPACE.has_filetype]
+    mov r9, [rsp]
+    call ext4_validate_directory
+    jmp .done
+.bad:
+    mov eax, 1
+.done:
+    add rsp, 16
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; RDI=namespace, RSI=directory row, RDX=absolute byte cookie.
+; Scan every block even after the cookie is found. Corruption takes
+; precedence over an invalid cookie, exactly as for the RAM validator.
+ext4_original_directory_validate:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 8
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+    mov ebx, [r12 + EXT4_NAMESPACE.block_size]
+    cmp ebx, 1024
+    jb .bad
+    cmp ebx, 4096
+    ja .bad
+    lea eax, [rbx - 1]
+    test eax, ebx
+    jnz .bad
+    mov r15d, [r13 + EXT4_NODE.size]
+    test r15d, r15d
+    jz .bad
+    test r15d, eax
+    jnz .bad
+    mov dword [rsp], 2
+    cmp r14, r15
+    jne .scan
+    mov dword [rsp], 0             ; EOF is a valid cookie
+.scan:
+    xor ebp, ebp
+.next:
+    mov rax, rbp
+    imul rax, rbx
+    cmp rax, r15
+    jae .result
+    xor r8d, r8d
+    mov rdx, r14
+    sub rdx, rax
+    jc .read
+    cmp rdx, rbx
+    jae .read
+    mov r8, rdx
+    ; Remember whether this block owns the requested cookie.
+    mov dword [rsp + 4], 1
+    jmp .transfer
+.read:
+    mov dword [rsp + 4], 0
+.transfer:
+    mov rdi, r12
+    mov rsi, r13
+    mov edx, ebp
+    lea rcx, [rel ext4_range_scratch]
+    call ext4_original_directory_block
+    cmp eax, 1
+    je .bad
+    cmp dword [rsp + 4], 0
+    je .advance
+    mov [rsp], eax
+.advance:
+    inc ebp
+    jmp .next
+.result:
+    mov eax, [rsp]
+    jmp .done
+.bad:
+    mov eax, 1
+.done:
+    add rsp, 8
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
     pop rbx
     ret
 

@@ -51,6 +51,8 @@ EXTERN ext4_namespace_build_lazy
 EXTERN ext4_namespace_build_sparse
 EXTERN ext4_discover_regular_row
 EXTERN ext4_reclaim_regular_rows
+EXTERN ext4_original_directory_block
+EXTERN ext4_original_directory_validate
 EXTERN ext4_namespace_inode_referenced
 EXTERN ext4_materialize_original
 EXTERN ext4_namespace_find
@@ -9153,6 +9155,126 @@ ext4_root_path_lookup:
     ret
 
 ; RDI=byte cookie, RSI=pinned directory row. Same validator as root.
+; RDI=absolute cookie, RSI=directory row. Clean directories use a
+; streamed validation pass; dirty directories retain their RAM view.
+; This also establishes the mode and invalidates the per-walk bounce tag.
+ext4_user_validate_directory:
+    mov byte [rel ext4_dir_stream_active], 0
+    mov dword [rel ext4_dir_stream_logical], -1
+    cmp byte [rel kernel_user_snapshot_dirty], 0
+    jne ext4_validate_fd_directory
+    cmp byte [rel ext4_writeback_failed], 0
+    jne ext4_validate_fd_directory
+    push r12
+    push r13
+    push r14
+    mov r12, rdi
+    mov r13, rsi
+    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
+    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical]
+    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
+    lea rcx, [rel inactive_root_smoke_space_info]
+    mov r8, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
+    call paging_root_set_switch_active_root
+    test eax, eax
+    jnz kernel_halt
+    lea rdi, [rel ext4_namespace]
+    mov rsi, r13
+    mov rdx, r12
+    call ext4_original_directory_validate
+    mov r14d, eax
+    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
+    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_physical]
+    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
+    mov rcx, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
+    lea r8, [rel inactive_root_smoke_space_info]
+    call paging_root_set_switch_active_root
+    test eax, eax
+    jnz kernel_halt
+    mov eax, r14d
+    test eax, eax
+    jnz .done
+    mov byte [rel ext4_dir_stream_active], 1
+.done:
+    pop r14
+    pop r13
+    pop r12
+    ret
+
+; RDI=row, RSI=validated absolute record cookie. RAX=record pointer or
+; zero on failure. Preserve R9/R10/R11, the getdents iterator state.
+; At most one private bounce block is retained for the current walk.
+ext4_user_directory_record:
+    cmp byte [rel ext4_dir_stream_active], 0
+    jne .disk
+    mov rax, [rdi + EXT4_NODE.data]
+    test rax, rax
+    jz .ram_done
+    add rax, rsi
+.ram_done:
+    ret
+.disk:
+    push r9
+    push r10
+    push r11
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13, rsi
+    mov ecx, [rel ext4_block_size]
+    lea eax, [rcx - 1]
+    and eax, esi
+    mov r15d, eax
+    bsf ecx, ecx
+    shr rsi, cl
+    mov r14d, esi
+    cmp r14d, [rel ext4_dir_stream_logical]
+    je .hit
+    mov dword [rel ext4_dir_stream_logical], -1
+    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
+    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical]
+    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
+    lea rcx, [rel inactive_root_smoke_space_info]
+    mov r8, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
+    call paging_root_set_switch_active_root
+    test eax, eax
+    jnz kernel_halt
+    lea rdi, [rel ext4_namespace]
+    mov rsi, r12
+    mov edx, r14d
+    lea rcx, [rel ext4_dir_stream_bounce]
+    xor r8d, r8d
+    call ext4_original_directory_block
+    mov r13d, eax
+    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
+    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_physical]
+    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
+    mov rcx, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
+    lea r8, [rel inactive_root_smoke_space_info]
+    call paging_root_set_switch_active_root
+    test eax, eax
+    jnz kernel_halt
+    test r13d, r13d
+    jnz .bad
+    mov [rel ext4_dir_stream_logical], r14d
+.hit:
+    lea rax, [rel ext4_dir_stream_bounce]
+    add rax, r15
+    jmp .done
+.bad:
+    xor eax, eax
+.done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop r11
+    pop r10
+    pop r9
+    ret
+
 ext4_validate_fd_directory:
     mov r9, rdi
     mov rdi, [rsi + EXT4_NODE.data]
@@ -17300,7 +17422,7 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_getdents64:
-    ; M388: enumerate the cached root directory into Linux dirent64
+    ; M486: enumerate clean directories from disk, dirty ones from RAM, into Linux dirent64
     ; records. fd and count are Linux unsigned-int syscall arguments.
     mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_state
@@ -17330,7 +17452,7 @@ kernel_user_exit_handler:
     mov rsi, [r13 + LINUX_EXT4_FD_DIR_NODE]
     cmp dword [rsi + EXT4_NODE.nlink], 0
     je .sys_ret_zero
-    call ext4_validate_fd_directory
+    call ext4_user_validate_directory
     xor r10d, r10d                            ; output byte count
     test eax, eax
     jnz .sys_getdents64_eio
@@ -17340,9 +17462,12 @@ kernel_user_exit_handler:
 .sys_getdents64_emit:
     cmp r12, r11
     jae .sys_getdents64_done
-    mov r8, [r13 + LINUX_EXT4_FD_DIR_NODE]
-    mov r8, [r8 + EXT4_NODE.data]
-    add r8, r12
+    mov rdi, [r13 + LINUX_EXT4_FD_DIR_NODE]
+    mov rsi, r12
+    call ext4_user_directory_record
+    test rax, rax
+    jz .sys_getdents64_eio
+    mov r8, rax
     mov eax, [r8]                            ; inode number
     movzx ecx, word [r8 + 4]                 ; source ext4 rec_len
     test eax, eax
@@ -17403,11 +17528,12 @@ kernel_user_exit_handler:
     call kernel_user_range_writable
     test eax, eax
     jz .sys_getdents64_fault
-    mov r8, [r13 + LINUX_EXT4_FD_DIR_NODE]
-    mov r8, [r8 + EXT4_NODE.data]
-    add r8, r12
-    mov eax, [r8]
-    mov [r14], rax                          ; d_ino, zero-extended
+    mov rdi, [r13 + LINUX_EXT4_FD_DIR_NODE]
+    mov rsi, r12
+    call ext4_user_directory_record
+    test rax, rax
+    jz .sys_getdents64_eio
+    mov r8, rax
     ; d_off is the next visible dirent position, after any deleted records.
     mov r9, r12
     movzx eax, word [r8 + 4]
@@ -17415,19 +17541,28 @@ kernel_user_exit_handler:
 .sys_getdents64_cookie_scan:
     cmp r9, r11
     jae .sys_getdents64_cookie_ready
-    mov r8, [r13 + LINUX_EXT4_FD_DIR_NODE]
-    mov r8, [r8 + EXT4_NODE.data]
-    add r8, r9
+    mov rdi, [r13 + LINUX_EXT4_FD_DIR_NODE]
+    mov rsi, r9
+    call ext4_user_directory_record
+    test rax, rax
+    jz .sys_getdents64_eio
+    mov r8, rax
     cmp dword [r8], 0
     jne .sys_getdents64_cookie_ready
     movzx eax, word [r8 + 4]
     add r9, rax
     jmp .sys_getdents64_cookie_scan
 .sys_getdents64_cookie_ready:
-    mov [r14 + 8], r9                      ; d_off: next live entry or EOF
-    mov r8, [r13 + LINUX_EXT4_FD_DIR_NODE]
-    mov r8, [r8 + EXT4_NODE.data]
-    add r8, r12
+    mov rdi, [r13 + LINUX_EXT4_FD_DIR_NODE]
+    mov rsi, r12
+    call ext4_user_directory_record
+    test rax, rax
+    jz .sys_getdents64_eio
+    mov r8, rax
+    ; Only publish after the next-visible cookie and current record are ready.
+    mov eax, [r8]
+    mov [r14], rax
+    mov [r14 + 8], r9
     movzx edx, byte [r8 + 6]
     cmp byte [rel ext4_dirent_has_filetype], 0
     jne .sys_getdents64_store_header
@@ -19273,7 +19408,7 @@ kernel_user_exit_handler:
     mov r14, rax
     mov rdi, r14
     mov rsi, [r13 + LINUX_EXT4_FD_DIR_NODE]
-    call ext4_validate_fd_directory
+    call ext4_user_validate_directory
     cmp eax, 1
     je .sys_lseek_dir_eio
     test eax, eax
@@ -22067,6 +22202,11 @@ ext4_namespace_error:
     resd 1
 ext4_namespace_sparse:
     resb 1
+ext4_dir_stream_active:
+    resb 1
+alignb 4
+ext4_dir_stream_logical:
+    resd 1
 alignb 4
 ext4_inode_count:
     resd 1
@@ -22139,6 +22279,8 @@ ext4_inode_block:
 ext4_data_block:
     resb 4096
 ext4_user_read_bounce:
+    resb 4096
+ext4_dir_stream_bounce:
     resb 4096
 ext4_alloc_super:
     resb 4096
