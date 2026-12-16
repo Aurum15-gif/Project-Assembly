@@ -236,3 +236,14 @@ inode/type checks, parser cursor/scan control flow, machine-code/source
 correspondence, pointer/buffer safety, and M502's reference-update, complete-
 scan, pin-map and reclamation-loop obligations. Whole-kernel formal
 verification remains unachieved.
+
+
+M507's exact-head Lean 4.37.0 build with warnings as errors, reverse-scan
+fuel theorem, equivalence to M503's list-based name-byte predicate, axiom
+audit, negative unchecked-proof fixture, native macro fixture, and UEFI/QEMU
+workflow all passed; PR #433 was automatically merged. M508 extends the
+refinement to active inode-number and file-type bounds. Remaining obligations
+include parser cursor/scan control flow, machine-code/source correspondence,
+pointer/buffer safety, reference accounting, reclamation, and M502's
+reference-update, complete-scan, pin-map and reclamation-loop obligations.
+Whole-kernel formal verification remains unachieved.
