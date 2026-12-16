@@ -3750,18 +3750,23 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg1, readable_ranges, user_memory))
             if not flags & LINUX_AT_EMPTY_PATH:
                 return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
-            if arg0 & 0xFFFFFFFF not in self.fds:
+            raw_dirfd = arg0 & 0xFFFFFFFF
+            dirfd = raw_dirfd - 0x100000000 if raw_dirfd & 0x80000000 else raw_dirfd
+            if dirfd != LINUX_AT_FDCWD and raw_dirfd not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             for start, limit in writable_ranges:
                 if start <= arg4 and arg4 + LINUX_STATX_SIZE <= limit:
-                    kind = self.fd_kind[arg0 & 0xFFFFFFFF]
-                    statx = (
-                        linux_tty_statx_bytes() if kind == "console"
-                        else linux_anon_statx_bytes() if kind[0] == "e"
-                        else linux_ext4_file_statx_bytes(self.regular_files[kind[1]]) if kind[0] == "f"
-                        else linux_ext4_dir_statx_bytes(self.directories[kind[1]]) if kind[0] == "d"
-                        else linux_fifo_statx_bytes()
-                    )
+                    if dirfd == LINUX_AT_FDCWD:
+                        statx = linux_ext4_dir_statx_bytes(BootstrapDirectory())
+                    else:
+                        kind = self.fd_kind[raw_dirfd]
+                        statx = (
+                            linux_tty_statx_bytes() if kind == "console"
+                            else linux_anon_statx_bytes() if kind[0] == "e"
+                            else linux_ext4_file_statx_bytes(self.regular_files[kind[1]]) if kind[0] == "f"
+                            else linux_ext4_dir_statx_bytes(self.directories[kind[1]]) if kind[0] == "d"
+                            else linux_fifo_statx_bytes()
+                        )
                     return BootstrapSyscallResult(True, return_value=0, output=statx)
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number == LINUX_SYS_NEWFSTATAT:
@@ -3794,7 +3799,15 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
             if not flags & LINUX_AT_EMPTY_PATH:
                 return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
-            arg0, arg1 = arg0 & 0xFFFFFFFF, arg2
+            raw_dirfd = arg0 & 0xFFFFFFFF
+            dirfd = raw_dirfd - 0x100000000 if raw_dirfd & 0x80000000 else raw_dirfd
+            if dirfd == LINUX_AT_FDCWD:
+                stat = linux_ext4_dir_stat_bytes(BootstrapDirectory())
+                for start, limit in writable_ranges:
+                    if start <= arg2 and arg2 + LINUX_STAT_SIZE <= limit:
+                        return BootstrapSyscallResult(True, return_value=0, output=stat)
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            arg0, arg1 = raw_dirfd, arg2
             syscall_number = LINUX_SYS_FSTAT
         if syscall_number == LINUX_SYS_FSTAT:
             if arg0 not in self.fds:

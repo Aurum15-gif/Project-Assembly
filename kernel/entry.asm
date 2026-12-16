@@ -10664,12 +10664,18 @@ kernel_user_exit_handler:
     jne .sys_path_scan_enoent
     test dword [rbx + IRQ_FRAME_RDX_OFFSET], LINUX_AT_EMPTY_PATH
     jz .sys_ret_enoent
-    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    movsxd rdi, dword [rbx + IRQ_FRAME_RDI_OFFSET]
+    cmp rdi, LINUX_AT_FDCWD
+    je .sys_statx_empty_cwd
     call kernel_user_fd_state
     test eax, eax
     jz .sys_ret_ebadf
     and eax, LINUX_FD_TYPE_MASK
     mov r15d, eax
+    jmp .sys_statx_empty_type_ready
+.sys_statx_empty_cwd:
+    mov r15d, LINUX_FD_EXT4_DIR
+.sys_statx_empty_type_ready:
     mov r13, [rbx + IRQ_FRAME_R8_OFFSET]
     mov rdi, r13
     mov esi, LINUX_STATX_SIZE

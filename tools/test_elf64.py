@@ -15,6 +15,8 @@ from elf64_model import (
     LINUX_SYS_FCHDIR,
     LINUX_SYS_CHDIR,
     LINUX_SYS_NEWFSTATAT,
+    LINUX_SYS_STATX,
+    LINUX_AT_EMPTY_PATH,
     LINUX_PATH_MAX,
     LINUX_ENOTDIR,
     LINUX_ENAMETOOLONG,
@@ -3523,6 +3525,24 @@ class BootstrapSyscallTests(unittest.TestCase):
         )
         self.assertEqual(relative.return_value, 0)
         self.assertEqual(int.from_bytes(relative.output[8:16], "little"), 12)
+
+        empty_cwd = self._dispatch(
+            state, syscall_number=LINUX_SYS_NEWFSTATAT,
+            arg0=LINUX_AT_FDCWD, arg1=base + 0xC0,
+            arg2=base + 0x1000, arg3=LINUX_AT_EMPTY_PATH,
+            readable_ranges=stack, writable_ranges=stack, user_memory=user_memory,
+        )
+        self.assertEqual(empty_cwd.return_value, 0)
+        self.assertEqual(int.from_bytes(empty_cwd.output[8:16], "little"), 2)
+        self.assertEqual(int.from_bytes(empty_cwd.output[24:28], "little") & 0o170000, 0o040000)
+        statx_cwd = self._dispatch(
+            state, syscall_number=LINUX_SYS_STATX,
+            arg0=LINUX_AT_FDCWD, arg1=base + 0xC0,
+            arg2=LINUX_AT_EMPTY_PATH, arg3=0x7FF, arg4=base + 0x2000,
+            readable_ranges=stack, writable_ranges=stack, user_memory=user_memory,
+        )
+        self.assertEqual(statx_cwd.return_value, 0)
+        self.assertEqual(int.from_bytes(statx_cwd.output[32:40], "little"), 2)
 
         absolute_bad_dirfd = self._dispatch(
             state, syscall_number=LINUX_SYS_NEWFSTATAT,
