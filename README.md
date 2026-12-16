@@ -4,9 +4,9 @@ An x86-64 operating-system project targeting the HP Pavilion Gaming Desktop TG01
 
 ## Current status
 
-**Stage 6 — Linux syscall ABI core, through M392.** Stages 0–5 are complete. The kernel boots under QEMU, reads and overwrites `/hello.txt` on ext4, and runs an embedded CPL3 program that opens the root directory, enumerates an entry, and reads the file. The [ext4 reader](docs/EXT4.md) currently caches one directory block and one file.
+**Stage 6 — Linux syscall ABI core, through M393.** Stages 0–5 are complete. The kernel boots under QEMU, reads and overwrites `/hello.txt` on ext4, and runs an embedded CPL3 program that opens the root directory, enumerates an entry, and reads the file. The [ext4 reader](docs/EXT4.md) walks inline and indexed extent trees. The syscall cache currently holds one directory block and one file.
 
-The Stage 6 completion test requires a static BusyBox shell to run its script. The pinned BusyBox 1.37.0 image boots through kernel readiness. `make busybox-test` still reports `BUSYBOX_NOT_RUN` because nested path resolution and ext4-backed execution are missing. Indexed extents, multi-block directories, process creation and reaping, and signal delivery remain open.
+The Stage 6 completion test requires a static BusyBox shell to run its script. The pinned BusyBox 1.37.0 image boots through kernel readiness. `make busybox-test` still reports `BUSYBOX_NOT_RUN` because nested path resolution and ext4-backed execution are missing. Multi-block directories, process creation and reaping, and signal delivery remain open.
 
 ## Where to look
 
@@ -21,4 +21,4 @@ The boot information block is defined in `boot/uefi/bootinfo.inc`; the bootloade
 
 ## Build and validation
 
-Use `make doctor` to inspect local prerequisites. The main validation targets are `make check` and `make native-build`; the Stage 6 shell target is `make busybox-test`. A test is complete only when its actual local result satisfies the target's stated assertions.
+Use `make doctor` to inspect local prerequisites. The main validation targets are `make check` and `make native-build`; the Stage 6 shell target is `make busybox-test`. Use `make qemu-ext4-test` with e2fsprogs to boot a valid indexed directory and check rejection of a damaged index. A test is complete only when its actual local result satisfies the target's stated assertions.

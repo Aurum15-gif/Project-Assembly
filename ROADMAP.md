@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 6 status and next steps (updated after M392)
+## Stage 6 status and next steps (updated after M393)
 
 Stage 6 is the current stage. Its done-when test is **a static BusyBox shell
 runs scripted commands** under QEMU. M384 adds the pinned BusyBox source/build and ext4 NVMe image. M385 adds read-only
@@ -196,9 +196,10 @@ generalizes path `stat`/`newfstatat`/`statx` over the cached root block, and
 adds `getdents64` and directory `lseek` for that single block. It also resolves
 `AT_EMPTY_PATH` on `AT_FDCWD` to the root cwd. M392 restores the QEMU 10
 NVMe boot path and the static BusyBox fixture build with current Linux headers.
-These are bounded bootstrap slices, not general filesystem path resolution. The BusyBox test still reports `BUSYBOX_NOT_RUN`:
-indexed extents, multi-block directory walking, general path traversal and
-`execve` are not implemented, so Stage 6 remains incomplete.
+M393 walks inline and indexed ext4 extent trees with a five-level depth
+limit. The syscall cache still holds a single root block and one file.
+The BusyBox test reports `BUSYBOX_NOT_RUN` pending path traversal and
+ext4-backed execution.
 
 What exists: the SYSCALL entry (M227) and a dispatcher in
 `kernel/entry.asm` (`.sys_*` handlers) mirrored by
@@ -223,11 +224,11 @@ done-when test. Work on the real gaps, in this order:
    adds `SEEK_SET`/`SEEK_CUR`/`SEEK_END` and M387 adds `fstat` metadata for that
    file. M388 validates the root inode and first-block dirent chain. M389
    generalizes logical block lookup across initialized extents in an inline
-   depth-zero extent leaf; indexed extent trees remain unsupported. M390
+   depth-zero extent leaf. M390
    resolves `stat`/`lstat` and nonempty-path `newfstatat` for cached
    `/hello.txt`, preserving `AT_EMPTY_PATH` for open descriptors. M391 adds root directory
    descriptors, `openat` relative to them, root-path stat and single-block
-   `getdents64`. Next implement indexed extent-tree walking and multi-block
+   `getdents64`. M393 adds indexed extent lookup. Next implement multi-block
    directory iteration, then path-component resolution below the root. Add the remaining
    `write`/`creat`/`unlink`/`mkdir` behavior BusyBox needs. Keep a per-process
    cwd.

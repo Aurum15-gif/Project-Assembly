@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 import struct
 
@@ -1193,6 +1194,7 @@ EXT4_EXT_MAGIC = 0xF30A
 EXT4_EXT_HEADER_SIZE = 12
 EXT4_EXTENT_SIZE = 12
 EXT4_EXTENT_ROOT_MAX = 4
+EXT4_EXTENT_MAX_DEPTH = 5
 EXT4_EXTENT_INITIALIZED_MAX = 0x8000
 EXT4_BLOCK_NUMBER_MAX = 0x0000FFFFFFFFFFFF
 
@@ -1223,71 +1225,120 @@ def ext4_filesystem_block_to_lba(
     return filesystem_block << lba_shift
 
 
+def ext4_map_extent_block(
+    inode_i_block: bytes | bytearray | memoryview,
+    logical_block: int,
+    *,
+    filesystem_block_count: int,
+    block_size: int = 4096,
+    read_block: Callable[[int], bytes] | None = None,
+) -> int | None:
+    """Return a physical block or None for a hole, raising on corrupt metadata.
+
+    Validate every entry of each visited node, reading only the selected
+    branch. A non-root node must start at its parent's key and stay inside
+    the half-open interval assigned to that subtree.
+    """
+    if not isinstance(inode_i_block, (bytes, bytearray, memoryview)):
+        raise ValueError("inode extent root must be bytes-like")
+    data = bytes(inode_i_block)
+    if len(data) != EXT4_EXT_HEADER_SIZE + EXT4_EXTENT_ROOT_MAX * EXT4_EXTENT_SIZE:
+        raise ValueError("inode i_block extent root must be exactly 60 bytes")
+    if type(logical_block) is not int or not 0 <= logical_block <= 0xFFFFFFFF:
+        raise ValueError("logical block must be an unsigned 32-bit integer")
+    if type(filesystem_block_count) is not int or not 0 < filesystem_block_count < 1 << 64:
+        raise ValueError("invalid filesystem block count")
+    if type(block_size) is not int or block_size not in (1024, 2048, 4096):
+        raise ValueError("invalid ext4 block size")
+
+    depth = struct.unpack_from("<H", data, 6)[0]
+    if depth > EXT4_EXTENT_MAX_DEPTH or (depth and read_block is None):
+        raise ValueError("unsupported extent tree")
+    lower, upper = 0, 1 << 32
+    visited: set[int] = set()
+    while True:
+        magic, entries, maximum, actual_depth, _ = struct.unpack_from("<HHHHI", data)
+        if magic != EXT4_EXT_MAGIC or actual_depth != depth:
+            raise ValueError("bad extent node magic or depth")
+        capacity = (len(data) - EXT4_EXT_HEADER_SIZE) // EXT4_EXTENT_SIZE
+        if not 1 <= maximum <= capacity or entries > maximum:
+            raise ValueError("invalid extent node count or capacity")
+        if not entries:
+            if depth or visited:
+                raise ValueError("empty index or external leaf")
+            return None
+        if visited and struct.unpack_from("<I", data, EXT4_EXT_HEADER_SIZE)[0] != lower:
+            raise ValueError("child does not start at the parent key")
+        if not depth:
+            break
+
+        selected = None
+        children = set()
+        previous_key = lower - 1
+        next_key = upper
+        for index in range(entries):
+            key, lo, hi, _ = struct.unpack_from(
+                "<IIHH", data, EXT4_EXT_HEADER_SIZE + index * EXT4_EXTENT_SIZE
+            )
+            child = (hi << 32) | lo
+            if not previous_key < key < upper:
+                raise ValueError("unordered or out-of-range index key")
+            if not 0 < child < filesystem_block_count or child in visited or child in children:
+                raise ValueError("invalid or repeated extent node reference")
+            children.add(child)
+            if key <= logical_block:
+                selected, lower = child, key
+            else:
+                next_key = min(next_key, key)
+            previous_key = key
+        if selected is None:
+            return None
+
+        upper = next_key
+        visited.add(selected)
+        depth -= 1
+        try:
+            data = read_block(selected)
+        except (KeyError, OSError) as exc:
+            raise ValueError("extent node read failed") from exc
+        if not isinstance(data, bytes) or len(data) != block_size:
+            raise ValueError("incomplete extent node read")
+
+    previous_end = lower
+    mapped_block = None
+    for index in range(entries):
+        start, length, hi, lo = struct.unpack_from(
+            "<IHHI", data, EXT4_EXT_HEADER_SIZE + index * EXT4_EXTENT_SIZE
+        )
+        if not 1 <= length <= EXT4_EXTENT_INITIALIZED_MAX:
+            raise ValueError("zero-length or unwritten ext4 extent")
+        if start < previous_end or start + length > upper:
+            raise ValueError("overlapping or out-of-range logical extent")
+        previous_end = start + length
+        physical = (hi << 32) | lo
+        end = physical + length
+        if not physical or end - 1 > EXT4_BLOCK_NUMBER_MAX or end > filesystem_block_count:
+            raise ValueError("physical extent outside the filesystem")
+        if any(physical <= node < end for node in visited):
+            raise ValueError("extent data aliases a visited tree node")
+        if start <= logical_block < previous_end:
+            mapped_block = physical + logical_block - start
+    return mapped_block
+
+
 def ext4_map_extent_leaf_block(
     inode_i_block: bytes | bytearray | memoryview,
     logical_block: int,
     *,
     filesystem_block_count: int | None = None,
 ) -> int | None:
-    """Map a logical block through an inline ext4 depth-zero extent leaf.
+    """Inline-only interface for callers without a block reader."""
+    return ext4_map_extent_block(
+        inode_i_block, logical_block,
+        filesystem_block_count=(1 << 48 if filesystem_block_count is None else filesystem_block_count),
+    )
 
-    Every extent entry is validated, ordered, initialized, and physically
-    bounded before a matching mapping is returned. When supplied,
-    filesystem_block_count bounds all physical ranges to the filesystem.
-    Indexed extent trees and unwritten extents are intentionally unsupported.
-    """
-    if not isinstance(inode_i_block, (bytes, bytearray, memoryview)):
-        raise ValueError("inode extent root must be bytes-like")
-    data = bytes(inode_i_block)
-    if len(data) != 60:
-        raise ValueError("inode i_block extent root must be exactly 60 bytes")
-    if (
-        isinstance(logical_block, bool)
-        or not isinstance(logical_block, int)
-        or not 0 <= logical_block <= 0xFFFFFFFF
-    ):
-        raise ValueError("logical block must be an unsigned 32-bit integer")
-    if filesystem_block_count is not None and (
-        isinstance(filesystem_block_count, bool)
-        or not isinstance(filesystem_block_count, int)
-        or not 0 < filesystem_block_count <= 0xFFFFFFFFFFFFFFFF
-    ):
-        raise ValueError("filesystem block count must be a nonzero unsigned 64-bit integer")
 
-    magic, entries, maximum, depth, _generation = struct.unpack_from("<HHHHI", data, 0)
-    if magic != EXT4_EXT_MAGIC or depth != 0:
-        raise ValueError("unsupported or invalid ext4 extent header")
-    if not 1 <= maximum <= EXT4_EXTENT_ROOT_MAX or entries > maximum:
-        raise ValueError("invalid inline ext4 extent count")
-    # Linux ext4 permits an empty depth-zero inline leaf for an empty file.
-    # With no extents, every logical block is a valid sparse hole.
-
-    previous_end = 0
-    mapped_block = None
-    for index in range(entries):
-        logical_start, length, physical_hi, physical_lo = struct.unpack_from(
-            "<IHHI", data, EXT4_EXT_HEADER_SIZE + index * EXT4_EXTENT_SIZE
-        )
-        if not 1 <= length <= EXT4_EXTENT_INITIALIZED_MAX:
-            raise ValueError("zero-length or unwritten ext4 extent")
-        logical_end = logical_start + length
-        if logical_end > 0x100000000:
-            raise ValueError("logical extent exceeds the 32-bit block space")
-        if index and logical_start < previous_end:
-            raise ValueError("ext4 extents overlap or are out of order")
-        previous_end = logical_end
-
-        physical_start = (physical_hi << 32) | physical_lo
-        if physical_start == 0:
-            raise ValueError("ext4 extent points at reserved physical block zero")
-        physical_end = physical_start + length
-        if physical_end - 1 > EXT4_BLOCK_NUMBER_MAX:
-            raise ValueError("physical extent exceeds the 48-bit block space")
-        if filesystem_block_count is not None and physical_end > filesystem_block_count:
-            raise ValueError("physical extent exceeds the filesystem block count")
-        if logical_start <= logical_block < logical_end:
-            mapped_block = physical_start + logical_block - logical_start
-    return mapped_block
 def ext4_lookup_dirent_inode(
     directory_block: bytes | bytearray | memoryview,
     name: bytes,
@@ -1464,26 +1515,18 @@ def linux_ext4_first_extent_block(
     inode_block_area: bytes,
     *,
     block_count: int | None = None,
+    block_size: int = 4096,
+    read_block: Callable[[int], bytes] | None = None,
 ) -> int:
-    """Return logical block zero's physical block, or -EIO for invalid metadata."""
-    if block_count is not None and not 0 < block_count <= 0xFFFFFFFFFFFFFFFF:
+    """The bootstrap file and directory both require a mapped block zero."""
+    try:
+        physical = ext4_map_extent_block(
+            inode_block_area, 0, block_size=block_size, read_block=read_block,
+            filesystem_block_count=(1 << 48 if block_count is None else block_count),
+        )
+    except ValueError:
         return -LINUX_EIO
-    if len(inode_block_area) != 60:
-        return -LINUX_EIO
-    magic, entries, maximum, depth = struct.unpack_from("<HHHH", inode_block_area, 0)
-    if magic != 0xF30A or not 1 <= entries <= maximum <= 4 or depth != 0:
-        return -LINUX_EIO
-    logical_start, extent_length, physical_high, physical_low = struct.unpack_from(
-        "<IHHI", inode_block_area, 12
-    )
-    if logical_start != 0 or not 1 <= extent_length <= 0x8000:
-        return -LINUX_EIO
-    physical_start = (physical_high << 32) | physical_low
-    if physical_start == 0:
-        return -LINUX_EIO
-    if block_count is not None and physical_start + extent_length > block_count:
-        return -LINUX_EIO
-    return physical_start
+    return physical if physical is not None else -LINUX_EIO
 
 
 EXT4_OS_LINUX = 0

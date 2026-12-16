@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Boot disposable ext4 trees through the real NVMe and CPL3 paths."""
+from __future__ import annotations
+
+from pathlib import Path
+import struct
+import subprocess
+import tempfile
+
+from ovmf_firmware import resolve_ovmf_pair
+from qemu_boot_test import EXT4_FILE_MARKER, EXT4_WRITE_MARKER, _read_log, prepare_nvme_image, run_boot_test
+
+
+BUILD = Path(__file__).resolve().parents[1] / "build"
+BLOCK_SIZE = 4096
+
+
+def indexed_root(image: Path) -> int:
+    """Grow the fixture root twice with e2fsprogs and locate the first child."""
+    subprocess.run(
+        ["debugfs", "-w", str(image)],
+        input="extent_open <2>\nroot\nsplit\nroot\nsplit\nextent_close\nquit\n",
+        text=True, check=True, capture_output=True, timeout=15,
+    )
+    subprocess.run(["e2fsck", "-fn", str(image)], check=True, timeout=30, capture_output=True)
+    # The checked-in 16 MiB fixture has one group with 4 KiB blocks.
+    # Use its actual inode size and table address, independent of mkfs version.
+    data = image.read_bytes()
+    inode_size, = struct.unpack_from("<H", data, 1024 + 0x58)
+    table, = struct.unpack_from("<I", data, BLOCK_SIZE + 8)
+    root = table * BLOCK_SIZE + inode_size + 0x28
+    magic, count, _, depth = struct.unpack_from("<HHHH", data, root)
+    key, lo, hi = struct.unpack_from("<IIH", data, root + 12)
+    child = ((hi << 32) | lo) * BLOCK_SIZE
+    if (magic, count, depth, key) != (0xF30A, 1, 2, 0) or not 0 < child < len(data):
+        raise ValueError("debugfs did not create a depth-two root extent tree")
+    if struct.unpack_from("<HHHH", data, child)[3] != 1:
+        raise ValueError("expected a depth-one external index node")
+    return child
+
+
+def boot(image: Path, name: str, *, rejected_stage: int | None = None) -> None:
+    code, variables, detail = resolve_ovmf_pair()
+    if code is None or variables is None:
+        raise RuntimeError(detail)
+    logs = BUILD / "ext4-test" / name
+    result = run_boot_test(
+        qemu="qemu-system-x86_64", ovmf_code=code, ovmf_vars=variables,
+        esp=BUILD / "esp", serial_log=logs / "serial.log", stderr_log=logs / "qemu.log",
+        nvme_image=image, timeout_seconds=90,
+    )
+    output = _read_log(result.serial_log)
+    passed = result.success
+    if rejected_stage is not None:
+        # A rejected volume leaves the embedded fixture without /hello.txt.
+        # Its failure trap is expected only after this exact diagnosis.
+        message = f"ext4 /hello.txt read failed; stage (hex): {rejected_stage:016X}"
+        passed = (result.status == "FATAL" and message in output
+                  and EXT4_FILE_MARKER not in output and EXT4_WRITE_MARKER not in output)
+    if not passed:
+        raise RuntimeError(f"{name} failed ({result.status}, {result.detail}), see {logs}")
+    print(f"{name} passed ({result.status}), see {result.serial_log}")
+
+
+def main() -> None:
+    with tempfile.TemporaryDirectory(prefix="assembly-ext4-") as work:
+        image = prepare_nvme_image(Path(work))
+        child = indexed_root(image)
+        boot(image, "indexed")
+        # Wrong remaining depth must fail before using any of the child entries.
+        with image.open("r+b") as stream:
+            stream.seek(child + 6)
+            stream.write(struct.pack("<H", 2))
+        boot(image, "invalid-depth", rejected_stage=0xE404)
+
+
+if __name__ == "__main__":
+    main()
