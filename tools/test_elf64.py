@@ -2856,6 +2856,58 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(state.namespace[stat(new)[0]].data, b"")
         self.assertTrue(state.snapshot_dirty)
 
+    def test_snapshot_reclaims_adjacent_relocation_ranges(self) -> None:
+        from ext4_model import EXT4_CACHE_BYTES, ext4_build_namespace, ext4_namespace_lookup
+        from test_ext4_lookup import tree
+
+        records, blocks = tree()
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+
+        def call(number, **kwargs):
+            return self._dispatch(state, syscall_number=number, **kwargs)
+
+        def op(path):
+            fd = call(LINUX_SYS_OPENAT, arg0=LINUX_AT_FDCWD, arg1=0x1000,
+                      arg2=0xC2, arg3=0o600,
+                      readable_ranges=((0x1000, 0x2000),),
+                      user_memory={0x1000: path + b"\0"}).return_value
+            self.assertGreaterEqual(fd, 0)
+            return fd, ext4_namespace_lookup(state.namespace, 2, path, follow=False)
+
+        def trunc(fd, size):
+            return call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=size).return_value
+
+        first, a = op(b"/m410-a")
+        second, b = op(b"/m410-b")
+        for fd in (first, second):
+            self.assertEqual(trunc(fd, 8192), 0)
+            self.assertEqual(call(LINUX_SYS_WRITE, arg0=fd, arg1=0x2000, arg2=3,
+                                  readable_ranges=((0x2000, 0x2003),),
+                                  user_memory={0x2000: b"old"}).return_value, 3)
+        original = state.snapshot_offsets[a]
+        self.assertEqual(state.snapshot_offsets[b], original + 8192)
+        self.assertEqual(trunc(first, 16384), 0)
+        self.assertEqual(trunc(second, 16384), 0)
+        self.assertEqual(state.snapshot_free_blocks,
+                         set(range(original // 4096, original // 4096 + 4)))
+        for inode in (a, b):
+            self.assertEqual(state.namespace[inode].data, b"old" + bytes(16381))
+        third, c = op(b"/m410-c")
+        state.snapshot_used = EXT4_CACHE_BYTES
+        before = (state.snapshot_offsets.copy(), state.snapshot_free_blocks.copy(),
+                  state.snapshot_capacities.copy(), state.namespace.copy())
+        self.assertEqual(trunc(third, 20480), -LINUX_ENOSPC)
+        self.assertEqual((state.snapshot_offsets, state.snapshot_free_blocks,
+                          state.snapshot_capacities, state.namespace), before)
+        self.assertEqual(trunc(third, 16384), 0)
+        self.assertEqual(state.snapshot_offsets[c], original)
+        self.assertEqual(state.snapshot_used, EXT4_CACHE_BYTES)
+        self.assertFalse(state.snapshot_free_blocks)
+        self.assertEqual(state.namespace[c].data, bytes(16384))
+        for inode in (a, b):
+            self.assertEqual(state.namespace[inode].data, b"old" + bytes(16381))
+
     def test_snapshot_reuses_backing_without_exposing_stale_data(self) -> None:
         from ext4_model import EXT4_CACHE_BYTES, ext4_build_namespace, ext4_namespace_lookup
         from test_ext4_lookup import tree
