@@ -1654,3 +1654,26 @@ instruction correspondence is manually reviewed and NASM/x86-64 semantics
 remain trusted. Record-length checks, alignment, active inode/type/name-byte
 validation, parser control flow, memory safety and the rest of the kernel
 remain unverified.
+
+
+## Record-length geometry refinement (M506)
+
+The production validator factors the four record-length geometry checks into
+EXT4_VALIDATE_DIRENT_LENGTH: the 16-bit rec_len must be at least the 8-byte
+header, be four-byte aligned, not exceed the remaining block/directory span,
+and contain the decoded name plus its 8-byte header. The macro is shared with
+a test-only native entry point.
+
+formal/ProjectAssembly/Ext4AssemblyRecordLength.lean models the 32-bit
+unsigned CMP condition codes (JB and JA), the alignment TEST, and the
+zero-extended 16-bit rec_len load. Under explicit rec_len < 65536,
+name_len <= 255, and remaining < 2^32 assumptions, its theorem proves that
+the macro accepts exactly the record-length geometry predicate in the M503
+specification. The native fixture exercises boundary and bounded exhaustive
+input combinations against the same predicate.
+
+This is a partial geometry refinement only. The macro-to-Lean instruction
+correspondence remains manually reviewed; NASM and x86-64 ISA semantics are
+trusted. It does not prove machine-code encoding, active inode/type/name-byte
+validation, parser cursor/scan control flow, pointer safety, reference
+accounting, reclamation or the rest of the kernel.

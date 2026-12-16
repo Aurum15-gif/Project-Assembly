@@ -2,3 +2,4 @@ import ProjectAssembly.Ext4Reclaim
 import ProjectAssembly.Ext4Dirent
 import ProjectAssembly.Ext4Assembly
 import ProjectAssembly.Ext4AssemblyHeader
+import ProjectAssembly.Ext4AssemblyRecordLength
