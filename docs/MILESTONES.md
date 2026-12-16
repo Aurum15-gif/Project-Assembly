@@ -583,3 +583,4 @@ Notes:
 | M494 | Enable deferred directory backing at kernel mount | [progress note](progress/assembly-m494-progress-info.txt) |
 | M495 | Demand directory metadata discovery | [progress note](progress/assembly-m495-progress-info.txt) |
 | M496 | Stream original symlink targets | [progress note](progress/assembly-m496-progress-info.txt) |
+| M497 | Metadata-only symlink mount and discovery | [progress note](progress/assembly-m497-progress-info.txt) |
