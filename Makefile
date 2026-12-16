@@ -1,4 +1,4 @@
-.PHONY: check check-audit check-boot check-build-transaction check-firmware check-memory doctor preflight bootstrap-toolchain publish-preflight publish-preflight-remote publish-plan build native-build test boot-test qemu-user-write-return-test qemu-user-exit-status-test qemu-init-test qemu-ext4-test busybox-fixture busybox-test clean
+.PHONY: check check-audit check-boot check-build-transaction check-firmware check-memory doctor preflight bootstrap-toolchain publish-preflight publish-preflight-remote publish-plan build native-build test boot-test qemu-user-write-return-test qemu-user-exit-status-test qemu-init-test qemu-ext4-test busybox-fixture busybox-test debian-fixture debian-test clean
 
 # Keep the complete host-side gate, but expose bounded groups so failures can
 # be reproduced without rerunning every source/reference suite.
@@ -35,6 +35,8 @@ check-boot:
 	python3 tools/test_native_validation_report.py
 	python3 tools/test_qemu_boot.py
 	python3 tools/test_qemu_busybox.py
+	python3 tools/test_qemu_debian.py
+	bash -n tools/make_debian_ext4_fixture.sh
 	python3 tools/test_qemu_fault_delivery.py
 	python3 tools/test_qemu_mce_delivery.py
 	python3 tools/test_qemu_double_fault_delivery.py
@@ -170,6 +172,13 @@ boot-test: build
 
 preflight:
 	python3 tools/check_environment.py --require-build
+
+# Stage 7 acceptance gate; the fixture is built separately with root privileges.
+debian-fixture:
+	bash tools/make_debian_ext4_fixture.sh
+
+debian-test: native-build
+	python3 tools/qemu_debian_test.py --timeout 180
 
 clean:
 	@if ! mkdir .build.lock 2>/dev/null; then printf 'Cannot clean while a native build or another cleanup is active.\n' >&2; exit 1; fi; \

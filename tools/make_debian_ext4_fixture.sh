@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Construct a stock Debian bookworm userspace from a fixed archive snapshot.
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+IMAGE="$ROOT/build/nvme-ext4-debian.img"
+SNAPSHOT=https://snapshot.debian.org/archive/debian/20250115T000000Z/
+if [[ "$EUID" != 0 ]]; then
+    echo 'Run sudo make debian-fixture (root is required to preserve Debian file ownership).' >&2
+    exit 1
+fi
+for tool in mmdebstrap mkfs.ext4 chroot truncate; do
+    command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
+done
+mkdir -p "$ROOT/build"
+WORK="$(mktemp -d "$ROOT/build/.debian-fixture.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+CONTENT="$WORK/root"
+export SOURCE_DATE_EPOCH=1736899200
+mmdebstrap --mode=root --architectures=amd64 --variant=minbase \
+    --include=sysvinit-core,login,passwd,util-linux,libpam-modules \
+    --aptopt='Acquire::Check-Valid-Until "false"' \
+    bookworm "$CONTENT" "deb [check-valid-until=no] $SNAPSHOT bookworm main"
+# Configure stock init/getty/login; do not replace or patch Debian executables.
+printf 'assembly\n' > "$CONTENT/etc/hostname"
+cat > "$CONTENT/etc/inittab" <<'INITTAB'
+id:2:initdefault:
+s0:2345:respawn:/sbin/agetty -L 115200 ttyS0 vt100
+INITTAB
+chroot "$CONTENT" /usr/sbin/useradd -m -s /bin/sh stage7
+# Disposable local QEMU-only account; no network or host credentials.
+printf 'stage7:assembly-test\n' | chroot "$CONTENT" /usr/sbin/chpasswd
+ln -s sbin/init "$CONTENT/init"
+printf 'Hello from the Project Assembly ext4 test image.\n' > "$CONTENT/hello.txt"
+chmod 0644 "$CONTENT/hello.txt"
+# Fixed package archive, geometry, UUID and hash seed; not a byte-identical image.
+truncate -s 512M "$WORK/debian.img"
+E2FSPROGS_FAKE_TIME="$SOURCE_DATE_EPOCH" mkfs.ext4 -q -F -b 4096 \
+    -L PA-STAGE7 -U 5041534d-0000-4000-8000-000000000007 \
+    -E hash_seed=5041534d-0000-4000-8000-000000000008,root_owner=0:0 \
+    -d "$CONTENT" "$WORK/debian.img"
+chmod 0644 "$WORK/debian.img"
+if [[ -n "${SUDO_UID:-}" && -n "${SUDO_GID:-}" ]]; then
+    chown "$SUDO_UID:$SUDO_GID" "$WORK/debian.img"
+fi
+mv -f "$WORK/debian.img" "$IMAGE"
+printf 'Created %s from %s\n' "$IMAGE" "$SNAPSHOT"
