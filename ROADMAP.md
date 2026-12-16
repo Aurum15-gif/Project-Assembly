@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 6 status and next steps (M399 directory descriptors)
+## Stage 6 status and next steps (M400 working directory)
 
 Stage 6 is the current stage. Its done-when test is **a static BusyBox shell
 runs scripted commands** under QEMU. M384 adds the pinned BusyBox source/build and ext4 NVMe image. M385 adds read-only
@@ -240,10 +240,9 @@ done-when test. Work on the real gaps, in this order:
    snapshot path with per-description row pointers, including positional reads.
    The native build and boot workflow passed for M398. M399 opens
    nested directories with independent open descriptions, shared dup cookies,
-   relative lookup, enumeration and stat. Next implement per-process cwd.
-   Add the remaining
-   `write`/`creat`/`unlink`/`mkdir` behavior BusyBox needs. Keep a per-process
-   cwd.
+   relative lookup, enumeration and stat. M400 tracks the current directory
+   of the bootstrap process and implements chdir/fchdir/getcwd. Next add the
+   remaining `write`/`creat`/`unlink`/`mkdir` behavior BusyBox needs.
 3. **Processes.** `fork`/`vfork`/`clone` (copy or COW address space, fd table),
    `execve` of a static ELF from ext4 (reuse the Stage 4 loader), `wait4`/
    `waitid`, `exit_group` reaping, real pids, `getppid`.

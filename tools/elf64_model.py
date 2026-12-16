@@ -55,7 +55,7 @@ ELF64_BOOTSTRAP_TEST_FILE_MARKER = b"Project Assembly: CPL3 ext4 open/read verif
 ELF64_BOOTSTRAP_TEST_FILE_VA = ELF64_BOOTSTRAP_TEST_HELLO_VA + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES + 11
 ELF64_BOOTSTRAP_TEST_FILE_MARKER_VA = ELF64_BOOTSTRAP_TEST_FILE_VA + ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH
 ELF64_BOOTSTRAP_TEST_FILE_MARKER_LENGTH = len(ELF64_BOOTSTRAP_TEST_FILE_MARKER)
-ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE = 0x800 + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES + 11 + ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH + ELF64_BOOTSTRAP_TEST_FILE_MARKER_LENGTH + 0x100
+ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE = 0x800 + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES + 11 + ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH + ELF64_BOOTSTRAP_TEST_FILE_MARKER_LENGTH + 0x200
 
 ELF64_PAGE_PLAN_FLAG_VALID = 1
 ELF64_PAGE_MAP_USER = 1 << 0
@@ -2014,6 +2014,7 @@ class BootstrapSyscallState:
     # M397: the mounted ext4 snapshot. Path stat calls resolve through it;
     # None keeps the root-and-hello.txt view used by older fixtures.
     namespace: dict[int, Ext4Node] | None = None
+    cwd_inode: int = 2
 
     @staticmethod
     def _nonempty_path_error(address, readable_ranges, user_memory):
@@ -2107,6 +2108,15 @@ class BootstrapSyscallState:
                             BootstrapRegularFile(ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA)))
             return (linux_ext4_dir_stat_bytes(self._root_directory()) if inode == 2
                     else linux_ext4_stat_bytes(BootstrapRegularFile(ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA)))
+        inode = self._snapshot_path_inode(address, dirfd, follow, readable_ranges, user_memory)
+        if inode < 0:
+            return inode
+        node = self.namespace[inode]
+        if statx:
+            return linux_ext4_node_statx_bytes(node, self.root_block_size)
+        return linux_ext4_node_stat_bytes(node, self.root_block_size)
+
+    def _snapshot_path_inode(self, address, dirfd, follow, readable_ranges, user_memory):
         path = bytearray()
         for offset in range(LINUX_PATH_MAX):
             pointer = address + offset
@@ -2124,7 +2134,7 @@ class BootstrapSyscallState:
             return -LINUX_ENAMETOOLONG
         if not path:
             return -LINUX_ENOENT
-        start_inode = 2
+        start_inode = 2 if path.startswith(b"/") else self.cwd_inode
         if not path.startswith(b"/") and dirfd != LINUX_AT_FDCWD:
             if dirfd < 0 or dirfd >= LINUX_NOFILE_LIMIT or dirfd not in self.fds:
                 return -LINUX_EBADF
@@ -2132,22 +2142,36 @@ class BootstrapSyscallState:
             if base_kind == "console" or base_kind[0] != "d":
                 return -LINUX_ENOTDIR
             start_inode = self.directories[base_kind[1]].inode
-        inode = ext4_namespace_lookup(self.namespace, start_inode, bytes(path), follow=follow,
+        return ext4_namespace_lookup(self.namespace, start_inode, bytes(path), follow=follow,
                                       block_size=self.root_block_size)
-        if inode < 0:
-            return inode
-        node = self.namespace[inode]
-        if statx:
-            return linux_ext4_node_statx_bytes(node, self.root_block_size)
-        return linux_ext4_node_stat_bytes(node, self.root_block_size)
 
     def _chdir_path_result(self, address, readable_ranges, user_memory):
-        inode = self._root_path_inode(
-            address, LINUX_AT_FDCWD, readable_ranges, user_memory,
-        )
+        if self.namespace is None:
+            inode = self._root_path_inode(address, LINUX_AT_FDCWD, readable_ranges, user_memory)
+            if inode < 0:
+                return inode
+            return 0 if inode == 2 else -LINUX_ENOTDIR
+        inode = self._snapshot_path_inode(address, LINUX_AT_FDCWD, True, readable_ranges, user_memory)
         if inode < 0:
             return inode
-        return 0 if inode == 2 else -LINUX_ENOTDIR
+        if self.namespace[inode].kind != 2:
+            return -LINUX_ENOTDIR
+        self.cwd_inode = inode
+        return 0
+
+    def _cwd_path(self):
+        if self.namespace is None or self.cwd_inode == 2:
+            return b"/\0"
+        components = []
+        inode = self.cwd_inode
+        for _ in range(128):
+            if inode == 2:
+                path = b"/" + b"/".join(reversed(components)) + b"\0"
+                return path if len(path) <= LINUX_PATH_MAX else -LINUX_ENAMETOOLONG
+            node = self.namespace[inode]
+            components.append(node.name)
+            inode = node.parent
+        return -LINUX_EIO
 
     def dispatch(
         self,
@@ -2306,7 +2330,7 @@ class BootstrapSyscallState:
             if not path_bytes:
                 return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
             absolute = path_bytes.startswith(b"/")
-            start_inode = 2
+            start_inode = 2 if absolute else self.cwd_inode
             if syscall_number == LINUX_SYS_OPENAT and not absolute:
                 if dirfd != LINUX_AT_FDCWD:
                     if dirfd < 0 or dirfd >= LINUX_NOFILE_LIMIT or dirfd not in self.fds:
@@ -3839,7 +3863,8 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             if self.fd_kind[arg0][0] == "d":
                 opened = self.directories[self.fd_kind[arg0][1]]
-                return BootstrapSyscallResult(True, return_value=0 if opened.inode == 2 else -LINUX_EOPNOTSUPP)
+                self.cwd_inode = opened.inode
+                return BootstrapSyscallResult(True, return_value=0)
             return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)
         if syscall_number == LINUX_SYS_FTRUNCATE:
             # M290: no descriptor names a regular file, so -EINVAL.
@@ -3991,7 +4016,7 @@ class BootstrapSyscallState:
             for start, limit in writable_ranges:
                 if start <= arg4 and arg4 + LINUX_STATX_SIZE <= limit:
                     if dirfd == LINUX_AT_FDCWD:
-                        statx = linux_ext4_dir_statx_bytes(self._root_directory())
+                        statx = linux_ext4_dir_statx_bytes(self._root_directory(inode=self.cwd_inode))
                     else:
                         kind = self.fd_kind[raw_dirfd]
                         statx = (
@@ -4034,7 +4059,7 @@ class BootstrapSyscallState:
             raw_dirfd = arg0 & 0xFFFFFFFF
             dirfd = raw_dirfd - 0x100000000 if raw_dirfd & 0x80000000 else raw_dirfd
             if dirfd == LINUX_AT_FDCWD:
-                stat = linux_ext4_dir_stat_bytes(self._root_directory())
+                stat = linux_ext4_dir_stat_bytes(self._root_directory(inode=self.cwd_inode))
                 for start, limit in writable_ranges:
                     if start <= arg2 and arg2 + LINUX_STAT_SIZE <= limit:
                         return BootstrapSyscallResult(True, return_value=0, output=stat)
@@ -4385,11 +4410,14 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=0)
             return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
         if syscall_number == LINUX_SYS_GETCWD:
-            if arg1 < 2:
+            path = self._cwd_path()
+            if isinstance(path, int):
+                return BootstrapSyscallResult(True, return_value=path)
+            if arg1 < len(path):
                 return BootstrapSyscallResult(True, return_value=-LINUX_ERANGE)
             for start, limit in writable_ranges:
-                if start <= arg0 and arg0 + 2 <= limit:
-                    return BootstrapSyscallResult(True, return_value=2, output=b"/\0")
+                if start <= arg0 and arg0 + len(path) <= limit:
+                    return BootstrapSyscallResult(True, return_value=len(path), output=path)
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number == LINUX_SYS_PRLIMIT64:
             if arg0 not in (0, LINUX_INIT_PID):

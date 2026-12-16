@@ -3380,15 +3380,69 @@ kernel_elf64_test_image:
     test eax, eax
     jnz .bad_dirfd
     mov edi, r14d
+    mov eax, LINUX_SYS_FCHDIR
+    syscall
+    test eax, eax
+    jnz .bad_dirfd
+    mov edi, r14d
     mov eax, LINUX_SYS_CLOSE
     syscall
     test eax, eax
     jnz .bad_dirfd
-    jmp .verify_nested
+    jmp .verify_cwd
 .bad_dirfd:
     ud2
 .parent_path:
     db '..', 0
+    ; M400: fchdir persists after close, getcwd is canonical, and
+    ; a relative chdir returns to root before the existing nested probe.
+.verify_cwd:
+    mov rdi, rsp
+    mov esi, 11
+    mov eax, LINUX_SYS_GETCWD
+    syscall
+    cmp rax, -LINUX_ERANGE
+    jne .bad_cwd
+    mov rdi, rsp
+    mov esi, 12
+    mov eax, LINUX_SYS_GETCWD
+    syscall
+    cmp eax, 12
+    jne .bad_cwd
+    mov rdi, rsp
+    lea rsi, [rel .cwd_expected]
+    mov ecx, 12
+    cld
+    repe cmpsb
+    jne .bad_cwd
+    mov edi, LINUX_AT_FDCWD
+    xor esi, esi
+    mov rdx, rsp
+    mov r10d, LINUX_AT_EMPTY_PATH
+    mov eax, LINUX_SYS_NEWFSTATAT
+    syscall
+    test eax, eax
+    jnz .bad_cwd
+    cmp qword [rsp + 8], 2
+    jbe .bad_cwd
+    lea rdi, [rel .parent_path]
+    mov eax, LINUX_SYS_CHDIR
+    syscall
+    test eax, eax
+    jnz .bad_cwd
+    mov rdi, rsp
+    mov esi, 2
+    mov eax, LINUX_SYS_GETCWD
+    syscall
+    cmp eax, 2
+    jne .bad_cwd
+    cmp word [rsp], '/'
+    jne .bad_cwd
+    jmp .verify_nested
+.bad_cwd:
+    ud2
+.cwd_expected:
+    db '/lost+found', 0
     times (ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE - ($ - kernel_elf64_test_image - 0x1000)) db 0
 kernel_elf64_test_image_end:
 

@@ -972,7 +972,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertTrue(written.accepted)
         self.assertEqual(written.return_value, ELF64_BOOTSTRAP_TEST_HELLO_LENGTH)
         self.assertEqual(written.output, ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0x97F)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0xA7F)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x16)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x5B5)
         exited = self._dispatch(state, syscall_number=LINUX_SYS_EXIT, arg0=ELF64_BOOTSTRAP_TEST_EXIT_CODE)
@@ -2787,7 +2787,73 @@ class BootstrapSyscallTests(unittest.TestCase):
                         readable_ranges=((0x1000, 0x2000),),
                         user_memory={0x1000: b"sh\0"}, writable_ranges=writable)
         self.assertEqual((pathstat.return_value, pathstat.output), (0, stat(fd)))
-        self.assertEqual(call(LINUX_SYS_FCHDIR, arg0=duplicate).return_value, -LINUX_EOPNOTSUPP)
+        self.assertEqual(call(LINUX_SYS_FCHDIR, arg0=duplicate).return_value, 0)
+
+    def test_snapshot_working_directory(self) -> None:
+        from ext4_model import ext4_build_namespace
+        from test_ext4_lookup import tree
+
+        records, blocks = tree()
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+        buf = 0x3000
+        writable = ((buf, buf + 512),)
+
+        def call(number, **kwargs):
+            return self._dispatch(state, syscall_number=number, **kwargs)
+
+        def mem(path):
+            return dict(readable_ranges=((0x1000, 0x2000),),
+                        user_memory={0x1000: path + b"\0"})
+
+        def cwd(size=512, valid=True):
+            result = call(79, arg0=buf, arg1=size,
+                          writable_ranges=writable if valid else ())
+            return result.return_value, result.output
+
+        def chdir(path):
+            return call(LINUX_SYS_CHDIR, arg0=0x1000, **mem(path)).return_value
+
+        def op(path, flags=0, dirfd=LINUX_AT_FDCWD):
+            return call(LINUX_SYS_OPENAT, arg0=dirfd, arg1=0x1000, arg2=flags,
+                        **mem(path)).return_value
+
+        self.assertEqual(cwd(), (2, b"/\0"))
+        root = op(b"/", LINUX_O_DIRECTORY)
+        self.assertEqual(chdir(b"/usr"), 0)
+        self.assertEqual(cwd(5), (5, b"/bin\0"))
+        self.assertEqual(cwd(4)[0], -34)
+        self.assertEqual(cwd(5, False)[0], -LINUX_EFAULT)
+        fd = op(b"sh")
+        data = call(LINUX_SYS_READ, arg0=fd, arg1=buf, arg2=5, writable_ranges=writable)
+        self.assertEqual((data.return_value, data.output), (5, b"ELF!!"))
+        self.assertEqual(call(LINUX_SYS_FCHDIR, arg0=fd).return_value, -LINUX_ENOTDIR)
+        self.assertEqual(chdir(b"sh"), -LINUX_ENOTDIR)
+        self.assertEqual(chdir(b"missing"), -LINUX_ENOENT)
+        self.assertEqual(chdir(b"/loop"), -LINUX_ELOOP)
+        self.assertEqual(cwd(), (5, b"/bin\0"))
+        empty = call(LINUX_SYS_NEWFSTATAT, arg0=LINUX_AT_FDCWD, arg1=0,
+                     arg2=buf, arg3=LINUX_AT_EMPTY_PATH, writable_ranges=writable)
+        self.assertEqual((empty.return_value, struct.unpack_from("<Q", empty.output, 8)[0]), (0, 11))
+        sx = call(LINUX_SYS_STATX, arg0=LINUX_AT_FDCWD, arg1=0x1000,
+                  arg2=LINUX_AT_EMPTY_PATH, arg3=0x7FF, arg4=buf,
+                  writable_ranges=writable, **mem(b""))
+        self.assertEqual((sx.return_value, struct.unpack_from("<Q", sx.output, 32)[0]), (0, 11))
+        tests = op(b"tests", LINUX_O_DIRECTORY, root)
+        self.assertGreaterEqual(tests, 3)
+        self.assertEqual(call(LINUX_SYS_FCHDIR, arg0=tests).return_value, 0)
+        self.assertEqual(call(LINUX_SYS_CLOSE, arg0=tests).return_value, 0)
+        self.assertEqual(cwd(), (7, b"/tests\0"))
+        self.assertGreaterEqual(op(b"run.sh"), 3)
+        relative_stat = call(LINUX_SYS_STAT, arg0=0x1000, arg1=buf,
+                             writable_ranges=writable, **mem(b"run.sh"))
+        self.assertEqual((relative_stat.return_value, struct.unpack_from("<Q", relative_stat.output, 8)[0]), (0, 15))
+        self.assertEqual(chdir(b"../bin/up"), 0)
+        self.assertEqual(cwd(), (7, b"/tests\0"))
+        self.assertEqual(chdir(b".."), 0)
+        self.assertEqual(cwd(), (2, b"/\0"))
+        self.assertEqual(chdir(b"../../.."), 0)
+        self.assertEqual(cwd(), (2, b"/\0"))
 
     def test_snapshot_root_fd_uses_mounted_directory(self) -> None:
         from ext4_model import ext4_build_namespace
