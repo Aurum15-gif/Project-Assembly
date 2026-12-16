@@ -6629,6 +6629,11 @@ ext4_snapshot_unlink:
     je .corrupt
     cmp dword [rsi + EXT4_NODE.references], 0
     je .corrupt
+    sub rsp, 8
+    call ext4_mutation_permission
+    add rsp, 8
+    test rax, rax
+    jnz .denied
     mov r9, [rdi + EXT4_NODE.data]
     mov r8d, [rdi + EXT4_NODE.size]
     add r8, r9
@@ -6684,6 +6689,7 @@ ext4_snapshot_unlink:
     ret
 .missing:
     mov rax, -LINUX_ENOENT
+.denied:
     ret
 
 ; M412: find the private basename's active directory record. Validate
@@ -6827,6 +6833,11 @@ ext4_snapshot_link:
     jnz .exists
     cmp byte [rel ext4_create_trailing], 0
     jne .missing
+    mov rdi, r15
+    xor esi, esi
+    call ext4_mutation_permission
+    test rax, rax
+    jnz .done
     mov ebx, [rel ext4_create_name_length]
     lea edx, [rbx + 11]
     and edx, -4
@@ -7056,6 +7067,16 @@ ext4_snapshot_rename:
     jz .corrupt
     cmp rax, r13                     ; hard-link aliases: successful no-op
     je .success
+    mov [rsp + 16], rax
+    call .authorize_source
+    test rax, rax
+    jnz .done
+    mov rdi, r15
+    mov rsi, [rsp + 16]
+    call ext4_mutation_permission
+    test rax, rax
+    jnz .done
+    mov rax, [rsp + 16]
     cmp qword [rsp + 40], 0
     jne .replace_directory
     cmp dword [rax + EXT4_NODE.kind], 2
@@ -7102,6 +7123,14 @@ ext4_snapshot_rename:
     mov r9, [rsp + 24]
     jmp .publish
 .find_space:
+    call .authorize_source
+    test rax, rax
+    jnz .done
+    mov rdi, r15
+    xor esi, esi
+    call ext4_mutation_permission
+    test rax, rax
+    jnz .done
     ; A move to a new parent adds one directory link unless replacing
     ; another directory. Do not mutate anything on overflow.
     cmp qword [rsp + 40], 0
@@ -7267,6 +7296,25 @@ ext4_snapshot_rename:
     pop r12
     pop rbx
     ret
+.authorize_source:
+    sub rsp, 8
+    mov rdi, r12
+    mov rsi, r13
+    call ext4_mutation_permission
+    test rax, rax
+    jnz .source_authorized
+    cmp r12, r15
+    je .source_authorized
+    cmp dword [r13 + EXT4_NODE.kind], 2
+    jne .source_authorized
+    ; Moving a directory across parents changes its dotdot entry.
+    mov rdi, r13
+    mov esi, 2
+    xor edx, edx
+    call ext4_node_permission
+.source_authorized:
+    add rsp, 8
+    ret
 .reject_dots:
     xor eax, eax
     cmp word [rel ext4_create_name], '.'
@@ -7314,6 +7362,11 @@ ext4_snapshot_rmdir:
     je .busy
     cmp dword [r12 + EXT4_NODE.nlink], 0
     je .corrupt
+    mov rdi, r12
+    mov rsi, r13
+    call ext4_mutation_permission
+    test rax, rax
+    jnz .done
     mov r8, [r13 + EXT4_NODE.data]
     mov r9d, [r13 + EXT4_NODE.size]
     add r9, r8
@@ -7493,6 +7546,11 @@ ext4_snapshot_create:
     neg rax
     jmp .done
 .find_inode:
+    mov rdi, r13
+    xor esi, esi
+    call ext4_mutation_permission
+    test rax, rax
+    jnz .done
     ; Select a reclaimable row but do not change it until all creation
     ; checks (including parent relocation) have succeeded.
     call ext4_snapshot_reusable_row
@@ -9316,6 +9374,42 @@ kernel_user_fd_release:
 ; RCX=inheritable capability sets of the user process. Clobbers nothing else.
 ; M419: RDI=row, ESI=R/W/X mask, EDX=1 real IDs, 0 filesystem IDs.
 ; Return RAX=0 or negative errno, preserve all callee-saved registers.
+; M421: RDI=parent, RSI=victim or zero for creation.
+; Require parent write/search; sticky removal requires ownership of the
+; parent or victim, or effective CAP_FOWNER. Preserve RDI and RSI.
+ext4_mutation_permission:
+    push rdi
+    push rsi
+    sub rsp, 8
+    mov esi, 3
+    xor edx, edx
+    call ext4_node_permission
+    add rsp, 8
+    pop rsi
+    pop rdi
+    test rax, rax
+    jnz .done
+    test rsi, rsi
+    jz .done
+    test dword [rdi + EXT4_NODE.mode], 0o1000
+    jz .done
+    mov ecx, [rel kernel_user_fsids]
+    cmp ecx, [rdi + EXT4_NODE.uid]
+    je .done
+    cmp ecx, [rsi + EXT4_NODE.uid]
+    je .done
+    sub rsp, 8
+    call kernel_user_caps_load
+    add rsp, 8
+    bt rax, LINUX_CAP_FOWNER
+    jc .allowed
+    mov rax, -LINUX_EPERM
+    ret
+.allowed:
+    xor eax, eax
+.done:
+    ret
+
 ext4_node_permission:
     test rdi, rdi
     jz .corrupt

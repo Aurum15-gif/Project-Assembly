@@ -2254,6 +2254,9 @@ class BootstrapSyscallState:
             if not parent.nlink:
                 return -LINUX_EIO
         node = self.namespace[inode]
+        error = self._snapshot_mutation_permission(parent, node)
+        if error:
+            return error
         if is_dir and any(i and n not in (b".", b"..") for _, i, _, n in
                           ext4_directory_records(node.data, len(node.data),
                             block_size=self.root_block_size, inode_count=self.root_inode_count,
@@ -2421,6 +2424,17 @@ class BootstrapSyscallState:
                 return 0
         return -LINUX_EACCES
 
+    def _snapshot_mutation_permission(self, parent, victim=None):
+        """Authorize a directory entry change before publishing anything."""
+        error = self._snapshot_permission(parent, 3)
+        if error:
+            return error
+        if (victim is not None and parent.mode & 0o1000
+                and self.fsids[0] not in (parent.uid, victim.uid)
+                and not self.cap_effective & (1 << LINUX_CAP_FOWNER)):
+            return -LINUX_EPERM
+        return 0
+
     def _link_snapshot_file(self, old, oldfd, new, newfd, flags, readable_ranges, user_memory):
         """Publish another directory entry for an existing inode, not a copy."""
         if flags & 0x1000:
@@ -2479,6 +2493,9 @@ class BootstrapSyscallState:
             return -LINUX_EEXIST
         if trailing:
             return -LINUX_ENOENT
+        error = self._snapshot_mutation_permission(parent)
+        if error:
+            return error
         directory = bytearray(parent.data)
         needed = (len(name) + 11) & ~3
         for offset, number, _, entry in records:
@@ -2592,14 +2609,32 @@ class BootstrapSyscallState:
         found = find(parent, new_name)
         if isinstance(found, int):
             return found
-        replaced = None
-        directory = bytearray(parent.data)
+        # Preserve the no-op rule for two names of the same inode.
         if found is not None:
             if flags:
                 return -LINUX_EEXIST
-            entry, replaced_inode = found
-            if replaced_inode == inode:
+            if found[1] == inode:
                 return 0
+        error = self._snapshot_mutation_permission(self.namespace[old_parent], node)
+        if error:
+            return error
+        if is_dir and old_parent != new_parent:
+            error = self._snapshot_permission(node, 2)
+            if error:
+                return error
+        if found is not None:
+            victim = self.namespace.get(found[1])
+            if victim is None:
+                return -LINUX_EIO
+            error = self._snapshot_mutation_permission(parent, victim)
+        else:
+            error = self._snapshot_mutation_permission(parent)
+        if error:
+            return error
+        replaced = None
+        directory = bytearray(parent.data)
+        if found is not None:
+            entry, replaced_inode = found
             replaced = self.namespace.get(replaced_inode)
             if replaced is None or not replaced.nlink:
                 return -LINUX_EIO
@@ -2724,6 +2759,9 @@ class BootstrapSyscallState:
             return -LINUX_ENOTDIR
         if not parent.nlink:
             return -LINUX_ENOENT
+        error = self._snapshot_mutation_permission(parent)
+        if error:
+            return error
         # M408: reuse an unlinked row only after all direct and ancestor
         # pins are gone. Keep dictionary order to mirror stable row order.
         pins = {self.cwd_inode}

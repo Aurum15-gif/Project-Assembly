@@ -459,3 +459,5 @@ Notes:
 | M419 | Enforce snapshot permissions for open, create, truncate and cwd changes | [progress note](progress/assembly-m419-progress-info.txt) |
 
 | M420 | Enforce directory search during snapshot path traversal and symlink expansion | [progress note](progress/assembly-m420-progress-info.txt) |
+
+| M421 | Enforce parent write/search and sticky-directory permissions for namespace mutations | [progress note](progress/assembly-m421-progress-info.txt) |

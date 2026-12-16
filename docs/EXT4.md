@@ -535,3 +535,17 @@ or metadata is disclosed. A final directory named without a child lookup
 need not itself grant search for stat; empty-path fd stat does not traverse.
 Internal structural lookups remain credential independent. Remaining
 mutation write/sticky checks, ACLs, timestamps and persistence are deferred.
+
+## M421 namespace mutation permissions
+
+Creation (including mkdir, symlink and hard link) requires write and search
+permission on the destination parent. Removing an entry requires the same
+permissions on its parent; a sticky directory additionally requires ownership
+of the parent or victim, or effective CAP_FOWNER. Rename checks both parents
+and the sticky policy for source and replacement victims; cross-parent directory
+moves also require write permission on the moved directory. Same-inode rename
+remains a no-op. Filesystem credentials, supplementary groups and effective
+capabilities apply. DAC override alone does not bypass sticky protection.
+Checks precede allocation and publication; denied operations preserve namespace
+and dirty state. ACLs, protected-hardlink policy, timestamps and persistence
+remain outside the bounded snapshot contract.
