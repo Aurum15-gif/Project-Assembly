@@ -162,7 +162,11 @@ expansion and the Lean instruction model is manually reviewed. NASM's
 assembler and the x86-64 ISA semantics are trusted components. This milestone
 does not yet prove the machine-code encoding, record-header loads, validation
 branches, cursor loop, pointer validity, caller memory preconditions, or the
-complete parser. Subsequent milestones must machine-check those connections
-and discharge M502's remaining reference-update, complete-scan, pin-map and
-reclamation-loop obligations. No claim of whole-kernel formal verification
-is permitted.
+complete parser. M504's exact-head Lean 4.37.0 build with warnings as errors, axiom audit,
+negative unchecked-proof fixture, native audits, and UEFI/QEMU workflow all
+passed; PR #430 was automatically merged. M505 extends this partial parser
+refinement to name-length header decoding and the legacy checksum-tail
+exception. Subsequent milestones must machine-check the remaining record
+validation, cursor loop, machine-code/source correspondence and M502's
+reference-update, complete-scan, pin-map and reclamation-loop obligations.
+No claim of whole-kernel formal verification is permitted.
