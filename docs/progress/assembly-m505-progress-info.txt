@@ -1,0 +1,31 @@
+M505: FILETYPE and legacy ext4 name-length decode refinement
+
+This milestone extends the partial implementation-refinement work from M504
+to the name-length decoding fragment inside ext4_validate_directory.
+
+The production validator now invokes EXT4_DECODE_NAME_LENGTH. In FILETYPE
+mode the macro reads the low name-length byte. In legacy mode it accepts a
+zero high byte as an 8-bit length; it rejects nonzero high bytes except for
+the exact deleted checksum-tail header (inode=0, rec_len=12, name_len=0,
+file_type=0xDE) when exactly 12 bytes remain.
+
+ProjectAssembly.Ext4AssemblyHeader models the zero-extended byte loads and
+the legacy dword comparison. It proves that the macro accepts exactly the
+lengths admitted by M503's recordNameLength model under the 255-byte limit.
+A separate theorem proves that the dword value 0xDE00000C is equivalent to
+the little-endian rec_len/name_len/file_type byte tuple. The native fixture
+executes the same NASM macro and enumerates FILETYPE/legacy modes, inode
+values, record lengths, low/high name bytes and remaining-span values.
+
+Proof boundary: the theorem covers this header-decoding fragment only. The
+correspondence between the NASM macro expansion and the Lean instruction
+model is manually reviewed; NASM and x86-64 ISA semantics remain trusted.
+The proof does not cover machine-code encoding, pointer/buffer validity,
+record-length/alignment checks, active inode/type/name-byte validation,
+cursor/scan control flow, reference accounting, reclamation or the rest of
+the kernel. No whole-kernel formal-verification claim is made.
+
+Validation on this branch is pending. Required exact-head evidence is the
+pinned Lean 4.37.0 build with warnings as errors and axiom audit, the native
+ext4 differential and macro fixture, source/ABI audits, and full UEFI/QEMU
+validation.

@@ -37,16 +37,19 @@ structure DirectoryRecord where
 The legacy checksum-tail exception is the ext4 fake deleted dirent
 (inode=0, rec_len=12, name_len=0, file_type=0xDE) at the end of a block.
 -/
+def legacyChecksumTail (bytes : Ext4Bytes) (offset remaining : Nat) : Bool :=
+  readLE32 bytes offset == 0 &&
+  readLE16 bytes (offset + 4) == 12 &&
+  byteAt bytes (offset + 6) == 0 &&
+  byteAt bytes (offset + 7) == 0xDE &&
+  remaining == 12
+
 def recordNameLength (bytes : Ext4Bytes) (offset : Nat)
     (hasFiletype : Bool) (remaining : Nat) : Nat :=
   let low := byteAt bytes (offset + 6)
   let high := byteAt bytes (offset + 7)
-  let checksumTail :=
-    readLE32 bytes offset == 0 &&
-    readLE16 bytes (offset + 4) == 12 &&
-    low == 0 && high == 0xDE && remaining == 12
   if hasFiletype then low
-  else if checksumTail then 0
+  else if legacyChecksumTail bytes offset remaining then 0
   else low + 256 * high
 
 def recordFileType (bytes : Ext4Bytes) (offset : Nat) (hasFiletype : Bool) : Nat :=

@@ -26,7 +26,4 @@ handling, M502's reference updates, complete-scan semantics, pin-map
 completeness, reclamation loop, or the rest of Project Assembly. No
 whole-kernel formal-verification claim is made.
 
-Validation on this exact branch is pending. Required evidence is the pinned
-Lean 4.37.0 build with warnings as errors and axiom audit, the native source
-and ABI audits, the ext4 native differential/assembly fixture, and full
-UEFI/QEMU validation on the exact PR head.
+Validation passed on exact PR head ad22db6605ee69d18f50e70a227b82692a274cef. The pinned Lean 4.37.0 project built with --wfail; the theorem axiom audit and negative unchecked-proof fixture passed. Native source/ABI/build-manifest audits, boot and artifact regressions (including the shared macro fixture), firmware and memory reference tests, UEFI/kernel assembly/link, QEMU/OVMF boot, CPL3 rejection tests, NMI, machine-check and double-fault delivery all passed. PR #430 was automatically merged to main as e176eac64a806d9da067b33d666931e246499d83. The proof remains a partial arithmetic-fragment refinement with manually reviewed macro correspondence; it does not verify the complete parser or kernel.

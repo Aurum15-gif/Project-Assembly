@@ -1630,3 +1630,27 @@ instruction correspondence is currently manually reviewed; NASM assembly
 and the x86-64 ISA semantics remain trusted. Header decoding, pointer and
 buffer safety, parser control flow, cursor handling, and the rest of the
 kernel are not covered by this proof.
+
+
+## FILETYPE and legacy name-length decode refinement (M505)
+
+The validator's name-length decoder is factored into the
+EXT4_DECODE_NAME_LENGTH macro. In FILETYPE mode it takes the low byte as
+name length. In legacy mode it accepts a zero high byte as an 8-bit name
+length; a nonzero high byte is rejected except for the exact deleted
+checksum-tail record, whose 32-bit header word is 0xDE00000C and whose
+remaining block/directory span is exactly 12 bytes.
+
+formal/ProjectAssembly/Ext4AssemblyHeader.lean proves that this instruction
+fragment accepts exactly the lengths admitted by M503's recordNameLength
+specification after the 255-byte name bound. It also proves that the dword
+checksum-tail comparison is equivalent to the little-endian rec_len/name_len/
+file_type byte conditions. A test-only native entry point expands the same
+NASM macro and exercises the FILETYPE/legacy combinations against the
+reference rule.
+
+This is a partial header-decoding refinement only. The macro-to-Lean
+instruction correspondence is manually reviewed and NASM/x86-64 semantics
+remain trusted. Record-length checks, alignment, active inode/type/name-byte
+validation, parser control flow, memory safety and the rest of the kernel
+remain unverified.
