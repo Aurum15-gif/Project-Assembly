@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 6 status and next steps (M470 `/init` from the snapshot)
+## Stage 6 status and next steps (M471 GNU OS/ABI executables)
 
 Stage 6 is the current stage. Its done-when test is **a static BusyBox shell
 runs scripted commands** under QEMU. M384 adds the pinned BusyBox source/build and ext4 NVMe image. M385 adds read-only
@@ -361,10 +361,12 @@ done-when test. Work on the real gaps, in this order:
    BusyBox. M470 starts `/init` from the snapshot as a fresh process after
    the CPL3 smoke exits, with its own stack, heap and mmap reserves and a
    Linux entry stack (argv, envp, auxv including `AT_PHDR`, `AT_RANDOM` and
-   `AT_EXECFN`); a probe executable checks them under QEMU. Next let `/init`
-   be a `#!` script so the BusyBox image can start `/bin/sh` on its test
-   script, then fix whatever glibc's startup and ash need to reach the
-   script's markers.
+   `AT_EXECFN`); a probe executable checks them under QEMU. M471 accepts
+   the GNU `EI_OSABI` byte of the pinned BusyBox, which the loader had
+   refused. Started directly with argv `{"/bin/sh", "/tests/busybox.sh"}` in
+   a local experiment, BusyBox then ran the whole test script. Next let
+   `/init` be a `#!` script and give the BusyBox image an `/init` that runs
+   the test script, so `make busybox-test` passes.
 4. **Signals.** `rt_sigaction`/`rt_sigprocmask`/`kill` delivery with a signal
    frame and `rt_sigreturn`; SIGCHLD; SIGINT from the console.
 5. **Threads and futex** as BusyBox or the test needs them (`clone` with

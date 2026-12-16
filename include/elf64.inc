@@ -59,6 +59,8 @@
 %define ELF64_BOOTSTRAP_STACK_FRAME_BYTES    80
 %define ELF64_BOOTSTRAP_STACK_FRAME_OFFSET   ((ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE) - 96)
 %define ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET   ((ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE) - 16)
+%define ELF64_OSABI_SYSV                     0
+%define ELF64_OSABI_GNU                      3
 %define ELF64_AT_NULL                        0
 %define ELF64_AT_PHDR                        3
 %define ELF64_AT_PHENT                       4
