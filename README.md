@@ -19,6 +19,10 @@ M384 added a pinned static BusyBox fixture and a separate ext4 NVMe test image. 
 - [`docs/MILESTONES.md`](docs/MILESTONES.md) — the complete milestone index, with links to per-milestone implementation and validation records.
 - [`docs/`](docs/) — subsystem contracts and design documents.
 
+## Boot protocol
+
+The boot information block is defined in `boot/uefi/bootinfo.inc`; the bootloader and kernel share its magic, version and field offsets. The kernel entry convention is `RDI = boot information pointer`.
+
 ## Build and validation
 
 Use `make doctor` to inspect local prerequisites. The main validation targets are `make check` and `make native-build`; the Stage 6 shell target is `make busybox-test`. A test is complete only when its actual local result satisfies the target's stated assertions.

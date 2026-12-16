@@ -6,6 +6,7 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_PREAD64,
     LINUX_SYS_GETITIMER,
     LINUX_SYS_STAT,
     LINUX_SYS_LSTAT,
@@ -2834,7 +2835,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         opened = self._dispatch(
             state, syscall_number=LINUX_SYS_OPEN,
             arg0=0x70000000, arg1=0,
-            readable_ranges=stack, user_memory={0x70000000: b"/hello.txt\\0"},
+            readable_ranges=stack, user_memory={0x70000000: b"/hello.txt\0"},
         )
         self.assertEqual(opened.return_value, 3)
         stat = self._dispatch(
