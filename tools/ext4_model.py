@@ -604,3 +604,46 @@ def ext4_reclaim_regular_rows(nodes, protected, desired=2, *, capacity=EXT4_CACH
                 and node.nlink and node.data is None):
             del nodes[number]
     return capacity - len(nodes)
+
+
+def ext4_original_directory_block(node, logical, cookie, *, block_size,
+                                  inode_count, has_filetype, read_inode, read_block):
+    """Validate an original directory block and a block-relative cookie."""
+    if (node.kind != 2 or block_size not in (1024, 2048, 4096)
+            or not node.data or len(node.data) % block_size
+            or not 0 <= logical < len(node.data) // block_size
+            or not 1 <= node.inode <= inode_count):
+        return 1, None
+    try:
+        raw = read_inode(node.inode)
+        if (raw is None or len(raw) < 128
+                or struct.unpack_from("<H", raw)[0] & 0xF000 != 0x4000
+                or struct.unpack_from("<I", raw, 108)[0]
+                or struct.unpack_from("<I", raw, 4)[0] != len(node.data)):
+            return 1, None
+        data = read_block(node.inode, logical)
+        if data is None or len(data) != block_size:
+            return 1, None
+        records = ext4_directory_records(data, block_size, block_size=block_size,
+                                        inode_count=inode_count, has_filetype=bool(has_filetype))
+        return (0 if cookie in {r[0] for r in records} | {block_size} else 2), data
+    except (OSError, ValueError):
+        return 1, None
+
+
+def ext4_original_directory_validate(node, cookie, **kwargs):
+    """Validate every block and an absolute cookie, prioritizing corruption."""
+    size = kwargs["block_size"]
+    if size not in (1024, 2048, 4096) or not node.data or len(node.data) % size:
+        return 1
+    result = 0 if cookie == len(node.data) else 2
+    for logical in range(len(node.data) // size):
+        local = cookie - logical * size
+        in_block = 0 <= local < size
+        status, _ = ext4_original_directory_block(
+            node, logical, local if in_block else 0, **kwargs)
+        if status == 1:
+            return 1
+        if in_block:
+            result = status
+    return result

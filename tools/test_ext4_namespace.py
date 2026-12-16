@@ -12,7 +12,8 @@ import unittest
 from ext4_model import (Ext4MountError, ext4_build_namespace, ext4_read_file_range,
                         ext4_read_original_range, ext4_read_uses_disk,
                         ext4_materialize_original, ext4_namespace_inode_referenced,
-                        ext4_discover_regular_row, ext4_namespace_lookup, ext4_reclaim_regular_rows)
+                        ext4_discover_regular_row, ext4_namespace_lookup, ext4_reclaim_regular_rows,
+                        ext4_original_directory_block, ext4_original_directory_validate)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -276,6 +277,79 @@ class NamespaceTests(unittest.TestCase):
         c.memmove(buffers[139], saved, len(saved))
         self.assertEqual(resolve(context, root, 139), pointers[13])
         self.assertEqual(resolve(context, root, 14), pointers[14])
+
+    def test_original_directory_block_and_cookie_validation(self):
+        for size in (1024, 2048, 4096):
+            raw = inode(0o040755, size * 3)
+            blocks = {0: directory(2, 2, size=size),
+                      1: directory(2, 2, (7, b"entry", 1), size=size),
+                      2: directory(2, 2, size=size)}
+            # Pinned directory data is not the source for disk validation.
+            from ext4_model import Ext4Node
+            node = Ext4Node(2, 2, b"", 0o040755, 0, 0, 2, 24, bytes(size * 3))
+            trace = []
+            def read_block(number, logical):
+                trace.append(logical)
+                if logical not in blocks:
+                    raise OSError
+                return blocks[logical]
+            kwargs = dict(block_size=size, inode_count=100, has_filetype=True,
+                          read_inode=lambda number: raw, read_block=read_block)
+            if self.native is not None:
+                record = c.create_string_buffer(raw)
+                native_trace = []
+                @READ_INODE
+                def load(number):
+                    return c.addressof(record) if number == 2 else None
+                @COPY_BLOCK
+                def transfer(pointer, logical, dest):
+                    native_trace.append(logical)
+                    if logical not in blocks:
+                        return -1
+                    if blocks[logical] is None:
+                        return 1
+                    c.memmove(dest, blocks[logical], size)
+                    return 0
+                context = c.create_string_buffer(CONTEXT_SIZE)
+                HEADER.pack_into(context, 0, 0, 0, 0, size, 100, 1, 0,
+                                 c.cast(load, c.c_void_p).value,
+                                 c.cast(transfer, c.c_void_p).value, 0, 128)
+                row = c.create_string_buffer(ROW.pack(
+                    2, 0o040755, 0, 0, 2, size * 3, 24, 0, 0, 0, 2, 1))
+                native = self.library.ext4_original_directory_validate
+                native.argtypes = [c.c_void_p, c.c_void_p, c.c_uint64]
+                native.restype = c.c_int
+                read = self.library.ext4_original_directory_block
+                read.argtypes = [c.c_void_p, c.c_void_p, c.c_uint32,
+                                 c.c_void_p, c.c_uint64]
+                read.restype = c.c_int
+                scratch = c.create_string_buffer(8192)
+                dest = (c.addressof(scratch) + 4095) & ~4095
+                self.assertEqual(read(context, row, 1, dest, 12), 0)
+                self.assertEqual(c.string_at(dest, size), blocks[1])
+                self.assertEqual(read(context, row, 3, dest, 0), 1)
+
+            def check(cookie, expected, reads):
+                trace.clear()
+                self.assertEqual(ext4_original_directory_validate(node, cookie, **kwargs), expected)
+                self.assertEqual(trace, reads)
+                if self.native is not None:
+                    native_trace.clear()
+                    self.assertEqual(native(context, row, cookie), expected)
+                    self.assertEqual(native_trace, reads)
+
+            check(0, 0, [0, 1, 2])
+            check(size + 12, 0, [0, 1, 2])
+            check(3 * size, 0, [0, 1, 2])
+            check(size + 1, 2, [0, 1, 2])
+            check(3 * size + 1, 2, [0, 1, 2])
+            blocks[2] = bytes(size)
+            check(0, 1, [0, 1, 2])
+            check(1, 1, [0, 1, 2])
+            blocks[2] = None
+            check(0, 1, [0, 1, 2])
+            del blocks[1]
+            check(0, 1, [0, 1])
 
     def test_lazy_mount_skips_large_and_unreadable_regular_data(self):
         size = 1024

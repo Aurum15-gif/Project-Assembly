@@ -155,6 +155,23 @@ Status codes identify geometry (1),
 inode (2), capacity (3), block transfer (4), directory (5), symlink (6),
 allocation or alias (7), file readback (8) and rollback failure (9).
 
+## Demand-backed directory enumeration (M486)
+
+Clean `getdents64` and directory `lseek` validate the original directory
+inode's type, size, and each mapped directory block. The cookie must
+be a record boundary or EOF; malformed blocks take precedence over an
+invalid cookie, even after the cookie has been found. Disk holes and I/O
+failures are rejected. Enumeration reads records through one private
+bounce page keyed by the logical block for the current syscall; it
+preserves the next-visible-record cookie and skips deleted records
+(including checksum tails). The current record is reloaded if cookie
+lookahead crossed a block, before writing the user record. Kernel-root
+transitions surround disk I/O, and all user copying occurs under the
+process root. Dirty or uncertain writeback state uses the existing RAM
+validator and directory bytes. Directory mounting and mutations still
+require pinned backing; this slice removes that dependency only from
+clean enumeration and seek.
+
 ## Path lookup
 
 `ext4_namespace_lookup` resolves a NUL-terminated path against the
