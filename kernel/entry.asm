@@ -9370,8 +9370,7 @@ ext4_snapshot_link:
 .grow:
     mov r12d, [r15 + EXT4_NODE.size]
     mov ecx, [rel ext4_namespace + EXT4_NAMESPACE.block_size]
-    mov edx, ecx
-    imul edx, EXT4_DIRECTORY_MAX_BLOCKS
+    mov edx, EXT4_CACHE_BYTES
     lea esi, [r12 + rcx]
     cmp esi, edx
     ja .full
@@ -9685,8 +9684,7 @@ ext4_snapshot_rename:
     mov eax, [r15 + EXT4_NODE.size]
     mov [rsp + 32], rax
     mov ecx, [rel ext4_namespace + EXT4_NAMESPACE.block_size]
-    mov edx, ecx
-    imul edx, EXT4_DIRECTORY_MAX_BLOCKS
+    mov edx, EXT4_CACHE_BYTES
     lea esi, [rax + rcx]
     cmp esi, edx
     ja .full
@@ -10160,8 +10158,7 @@ ext4_snapshot_create:
     mov eax, [r13 + EXT4_NODE.size]
     mov [rsp + 8], rax
     mov ecx, [r12 + EXT4_NAMESPACE.block_size]
-    mov edx, ecx
-    imul edx, EXT4_DIRECTORY_MAX_BLOCKS
+    mov edx, EXT4_CACHE_BYTES
     lea esi, [rax + rcx]
     cmp esi, edx
     ja .full

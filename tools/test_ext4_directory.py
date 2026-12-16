@@ -135,7 +135,18 @@ class DirectoryTests(unittest.TestCase):
                     self.check(data * 16, block, cookie, 0, flag)
                 for cookie in (1, block + 12, block * 16 + 1, 1 << 32):
                     self.check(data * 16, block, cookie, 2, flag)
-                self.check(data * 17, block, 0, 1, flag)
+                self.check(data * 17, block, 0, 0, flag)
+                self.check(data * 17, block, block * 16 + block - 12, 0, flag)
+                self.check(data * 17, block, block * 17, 0, flag)
+                self.check(data * 17, block, block * 16 + 1, 2, flag)
+                # A malformed late block overrides even a valid early cookie.
+                broken = bytearray(data * 17)
+                broken[block * 16 + 4:block * 16 + 6] = b"\0\0"
+                self.check(broken, block, 0, 1, flag)
+                # Arena-sized directories are permitted; an oversized buffer
+                # is rejected before any record is inspected.
+                self.check(data * (4194304 // block), block, 4194304, 0, flag)
+                self.check(data * (4194304 // block + 1), block, 0, 1, flag)
             self.check(data, 512, 0, 1)
             self.check(data, 1536, 0, 1)
             self.check(data, 8192, 0, 1)

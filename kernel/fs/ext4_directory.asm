@@ -21,9 +21,12 @@ ext4_validate_directory_impl:
     lea eax, [rdx - 1]
     test edx, eax
     jnz .invalid
-    imul eax, edx, EXT4_DIRECTORY_MAX_BLOCKS
-    cmp rsi, rax
+    cmp rsi, EXT4_CACHE_BYTES
     ja .invalid
+    ; The caller owns the contiguous buffer; reject wrapping end addresses.
+    mov rax, rdi
+    add rax, rsi
+    jc .invalid
     cmp r8d, 1
     ja .invalid
     push rbx

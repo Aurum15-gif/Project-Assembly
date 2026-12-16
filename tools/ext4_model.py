@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import struct
 
 
-EXT4_DIRECTORY_MAX_BLOCKS = 16
+EXT4_CACHE_BYTES = 4 * 1024 * 1024
 
 
 def ext4_directory_records(
@@ -26,7 +26,7 @@ def ext4_directory_records(
         or block_size not in (1024, 2048, 4096)
         or not isinstance(block_size, int)
         or not 0 <= directory_size <= len(directory_block)
-        or len(directory_block) > EXT4_DIRECTORY_MAX_BLOCKS * block_size
+        or len(directory_block) > EXT4_CACHE_BYTES
     ):
         raise ValueError("ext4 directory bounds are invalid")
     if inode_count is not None and (
@@ -66,7 +66,6 @@ def ext4_directory_records(
     return records
 
 
-EXT4_CACHE_BYTES = 4 * 1024 * 1024
 EXT4_CACHE_MAX_NODES = 128
 
 
@@ -189,7 +188,7 @@ def ext4_build_namespace(
                                    atime, mtime, ctime, size)
             continue
         count = (size + block_size - 1) // block_size
-        if kind == 2 and (links[ino] != 1 or size % block_size or not 1 <= count <= 16):
+        if kind == 2 and (links[ino] != 1 or size % block_size or count < 1):
             raise Ext4MountError(5)
         used += count * block_size
         if used > capacity:

@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M480)
+## Stage 7 status and next steps (M481)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -206,8 +206,10 @@ Debian userland needs much more, in roughly this order:
    a bounded bounce page. M480 mounts regular-file metadata without data
    reservations and reads unmaterialized files directly even after other
    RAM mutations. Writes, resize and executable loading materialize only
-   their selected file. The 128-row and eager directory/symlink limits
-   remain; demand-backed namespace lookup is next.
+   their selected file. M481 removes the separate 16-block directory ceiling from mount,
+   record validation and mutation; the shared arena is still bounded.
+   The 128-row and eager directory/symlink requirements remain;
+   demand-backed namespace lookup is next.
 3. **Processes.** `fork`/`vfork`/`clone` with copied or copy-on-write address
    spaces and descriptor tables; `execve` from a running process, reusing
    `kernel_run_init`'s pipeline and `#!` handling; `wait4`/`waitid`,
