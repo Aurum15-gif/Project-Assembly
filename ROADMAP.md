@@ -500,12 +500,6 @@ not a passing BusyBox shell test.
 | 15 | Target PC: HP Pavilion TG01-2260xt (see docs/VISION.md), installer | Installs from USB and boots to the desktop on that PC | |
 | 16 | **1.0** | Aim Lab runs on the target PC | |
 
-M503 remains responsible for connecting the model to the assembly implementation: prove or mechanically check the on-disk directory scanner, inode reference updates, complete pin map, and row reclamation loop. The bounded path lookup also needs path-depth-aware metadata reservation before discovery: syscall-entry reclamation currently guarantees only a small fixed reserve, so deep paths or multi-path operations can exhaust the 128-row table before the next clean boundary.
+M508 and later milestones remain responsible for connecting the ext4 specification to all active-entry and parser implementation paths. M504–M507 have machine-checked fragment refinements for block-remaining arithmetic, FILETYPE/legacy name-length decoding, record-length geometry, and the reverse name-byte scan. M508 addresses active inode-number and file-type guards. Remaining implementation obligations include cursor/scan control flow, machine-code/source correspondence, valid pointer and buffer ranges, M502's inode reference updates, complete pin map, and row reclamation loop. The bounded path lookup also needs path-depth-aware metadata reservation before discovery: syscall-entry reclamation currently guarantees only a small fixed reserve, so deep paths or multi-path operations can exhaust the 128-row table before the next clean boundary.
 
-
-Formal verification follow-on (M503): the Lean model now specifies ext4
-directory-record decoding, block-local record bounds, active name/inode/type
-validation, legacy checksum tails, complete directory coverage, and cursor
-semantics. M504 must connect the NASM parser, its pointer arithmetic, and
-caller buffer preconditions to this specification. The kernel is not yet
-formally verified.
+Formal verification follow-on (M508): the Lean model specifies ext4 directory-record decoding, block-local bounds, active name/inode/type constraints, legacy checksum tails, complete directory coverage, and cursor semantics. The existing fragment proofs do not yet establish the whole NASM parser's refinement or whole-kernel correctness. The kernel is not yet formally verified.
