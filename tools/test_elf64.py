@@ -3008,6 +3008,101 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(state.snapshot_disk_times[11], ((0, 0), (0, 0), (0, 0)))
         self.assertEqual(state.snapshot_disk_blocks, original)
 
+    def test_snapshot_durable_symlink_timestamps(self) -> None:
+        from elf64_model import LINUX_EIO, LINUX_SYS_SYNC
+        from ext4_model import ext4_build_namespace
+        from test_ext4_lookup import tree
+        from test_ext4_namespace import inode
+
+        def mounted(external=False):
+            records, blocks = tree()
+            target = b"./" * 32 + b"busybox" if external else b"busybox"
+            if external:
+                records[14] = inode(0o120777, len(target), blocks=8)
+                blocks[14, 0] = target.ljust(4096, b"\0")
+            state = BootstrapSyscallState(monotonic_ns=123456789, boot_epoch_seconds=1700000000)
+            state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+            state.snapshot_disk_files = {13: (5, (20,))}
+            state.snapshot_disk_blocks = {20: blocks[13, 0]}
+            if external:
+                state.snapshot_disk_files[14] = (len(target), (91,))
+                state.snapshot_disk_blocks[91] = blocks[14, 0]
+            else:
+                state.snapshot_disk_inline_symlinks[14] = target
+            return state, target
+
+        def call(number, **kw):
+            return self._dispatch(state, syscall_number=number, **kw).return_value
+
+        def update(values, flags=0x100):
+            return call(LINUX_SYS_UTIMENSAT, arg0=LINUX_AT_FDCWD, arg1=0x1000,
+                        arg2=0x2000, arg3=flags,
+                        readable_ranges=((0x1000, 0x2000), (0x2000, 0x2020)),
+                        user_memory={0x1000: b"/bin/sh\0", 0x2000: struct.pack("<qqqq", *values)})
+
+        values = (-7, 999999999, 1 << 33, 42)
+        current = (1700000000, 123456789)
+        expected = ((-7, 999999999), (1 << 33, 42), current)
+        for external in (False, True):
+            state, target = mounted(external)
+            original = state.snapshot_disk_blocks.copy()
+            mappings = state.snapshot_disk_files.copy()
+            inline = state.snapshot_disk_inline_symlinks.copy()
+            old = state.namespace[14]
+            target_times = (state.namespace[13].atime, state.namespace[13].mtime, state.namespace[13].ctime)
+            self.assertEqual(update(values), 0)
+            self.assertEqual(state.snapshot_time_dirty_inodes, {14})
+            self.assertEqual(state.snapshot_disk_times[14], (old.atime, old.mtime, old.ctime))
+            self.assertEqual(call(LINUX_SYS_SYNC), 0)
+            self.assertEqual(state.snapshot_disk_times[14], expected)
+            self.assertEqual(state.snapshot_disk_blocks, original)
+            self.assertEqual(state.snapshot_disk_files, mappings)
+            self.assertEqual(state.snapshot_disk_inline_symlinks, inline)
+            self.assertEqual(state.namespace[14].data, target)
+            self.assertEqual(state.namespace[14].nlink, old.nlink)
+            self.assertEqual(state.namespace[14].blocks, old.blocks)
+            self.assertEqual((state.namespace[13].atime, state.namespace[13].mtime, state.namespace[13].ctime),
+                             target_times)
+            self.assertEqual(update((0, 0x3ffffffe, 0, 0x3fffffff)), 0)
+            self.assertEqual(call(LINUX_SYS_LCHOWN, arg0=0x1000, arg1=0x12345678, arg2=1000,
+                                  readable_ranges=((0x1000, 0x2000),),
+                                  user_memory={0x1000: b"/bin/sh\0"}), 0)
+            self.assertEqual(call(LINUX_SYS_SYNC), 0)
+            self.assertEqual(state.snapshot_disk_times[14], (expected[0], current, current))
+            self.assertEqual(state.snapshot_disk_owners[14], (0x12345678, 1000))
+            self.assertEqual(update(values, flags=0), 0)
+            self.assertEqual(call(LINUX_SYS_SYNC), 0)
+            self.assertEqual(state.snapshot_disk_times[13], expected)
+            self.assertEqual(state.snapshot_disk_times[14], (expected[0], current, current))
+            self.assertEqual(state.snapshot_disk_blocks, original)
+
+            for extra, xattr, seconds in ((12, False, 0), (32, True, 0),
+                                         (32, False, 15032385536)):
+                state, _ = mounted(external)
+                state.snapshot_disk_time_extra_isize[14] = extra
+                if xattr:
+                    state.snapshot_disk_xattr_inodes.add(14)
+                self.assertEqual(update(values, flags=0), 0)
+                self.assertEqual(update((seconds, 0, 0, 0)), 0)
+                self.assertEqual(call(LINUX_SYS_SYNC), -LINUX_EOPNOTSUPP)
+                self.assertEqual(state.snapshot_disk_times[13], target_times)
+                self.assertEqual(state.snapshot_disk_times[14], (old.atime, old.mtime, old.ctime))
+                self.assertEqual(state.snapshot_disk_blocks, original)
+
+            state, _ = mounted(external)
+            if external:
+                state.snapshot_disk_blocks[91] = b"!" + original[91][1:]
+            else:
+                state.snapshot_disk_inline_symlinks[14] = b"!usybox"
+            corrupted = state.snapshot_disk_blocks.copy()
+            self.assertEqual(update(values, flags=0), 0)
+            self.assertEqual(update(values), 0)
+            self.assertEqual(call(LINUX_SYS_SYNC), -LINUX_EIO)
+            self.assertEqual(state.snapshot_disk_times[13], target_times)
+            self.assertEqual(state.snapshot_disk_times[14], (old.atime, old.mtime, old.ctime))
+            self.assertEqual(state.snapshot_disk_blocks, corrupted)
+            self.assertEqual(call(LINUX_SYS_SYNC), -LINUX_EIO)
+
     def test_snapshot_bounded_writes(self) -> None:
         from ext4_model import ext4_build_namespace
         from test_ext4_lookup import tree

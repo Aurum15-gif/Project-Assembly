@@ -7145,8 +7145,8 @@ ext4_snapshot_sync:
     cmp dword [rbp + EXT4_NODE.kind], 7
     jne .bad
     lea rax, [rel ext4_snapshot_dirty_rows]
-    cmp byte [rax + r12], 4             ; symlinks accept only ownership
-    jne .unsupported_saved
+    test byte [rax + r12], 0xf3         ; symlinks accept owner/time bits only
+    jnz .unsupported_saved
     jmp .preflight_kind_ready
 .preflight_directory_kind:
     lea rax, [rel ext4_snapshot_dirty_rows]
@@ -17099,7 +17099,10 @@ kernel_user_exit_handler:
     cmp dword [r14 + EXT4_NODE.kind], 2
     je .sys_utimens_directory_mode
     cmp dword [r14 + EXT4_NODE.kind], 1
+    je .sys_utimens_regular_link_mode
+    cmp dword [r14 + EXT4_NODE.kind], 7
     jne .sys_utimens_volatile
+.sys_utimens_regular_link_mode:
     test dword [r14 + EXT4_NODE.mode], 0o7000
     jnz .sys_utimens_volatile
     jmp .sys_utimens_mark_time

@@ -2309,8 +2309,15 @@ class BootstrapSyscallState:
             node = self.namespace.get(ino) if self.namespace else None
             if node is None or node.kind not in (1, 2, 7):
                 return bad()
+            if ino in self.snapshot_time_dirty_inodes:
+                extra = self.snapshot_disk_time_extra_isize.get(ino, 32)
+                if (not 16 <= extra <= 128 or extra % 4
+                        or any(not -2147483648 <= sec <= 15032385535 or not 0 <= ns <= 999999999
+                               for sec, ns in (node.atime, node.mtime, node.ctime))):
+                    return unsupported()
             if node.kind == 7:
-                if (ino not in self.snapshot_owner_dirty_inodes
+                if ((ino not in self.snapshot_owner_dirty_inodes
+                     and ino not in self.snapshot_time_dirty_inodes)
                         or ino in self.snapshot_mode_dirty_inodes
                         or ino in self.snapshot_data_dirty_inodes):
                     return unsupported()
@@ -2353,11 +2360,7 @@ class BootstrapSyscallState:
                 time_mode_mask = 0o4000 if node.kind == 2 else 0o7000
                 if (node.kind not in (1, 2) or ino in self.snapshot_data_dirty_inodes
                         or new_size != size or self.snapshot_disk_modes[ino] & time_mode_mask
-                        or node.mode & time_mode_mask or ino in self.snapshot_disk_xattr_inodes
-                        or not 16 <= self.snapshot_disk_time_extra_isize.get(ino, 32) <= 128
-                        or self.snapshot_disk_time_extra_isize.get(ino, 32) % 4
-                        or any(not -2147483648 <= sec <= 15032385535 or not 0 <= ns <= 999999999
-                               for sec, ns in (node.atime, node.mtime, node.ctime))):
+                        or node.mode & time_mode_mask or ino in self.snapshot_disk_xattr_inodes):
                     return unsupported()
             if (ino in self.snapshot_mode_dirty_inodes or ino in self.snapshot_owner_dirty_inodes
                     or ino in self.snapshot_time_dirty_inodes):
@@ -2948,7 +2951,8 @@ class BootstrapSyscallState:
         current = (self.boot_epoch_seconds + seconds, nanos)
         def select(stamp, old):
             return old if stamp[1] == omit else current if stamp[1] == now else stamp
-        eligible = (node.kind in (1, 2) and inode in self.snapshot_disk_files
+        eligible = ((node.kind in (1, 2, 7) and inode in self.snapshot_disk_files
+                     or node.kind == 7 and inode in self.snapshot_disk_inline_symlinks)
                     and not node.mode & (0o4000 if node.kind == 2 else 0o7000)
                     and (not self.snapshot_dirty or self.snapshot_data_only))
         if eligible:

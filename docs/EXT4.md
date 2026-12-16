@@ -1139,3 +1139,16 @@ short timestamp extensions and unrepresentable times. Preserve directory
 size, contents, links and allocation. Namespace changes remain volatile
 and prevent writeback, even when a timestamp change is also dirty.
 Symlink timestamps, automatic updates and crash atomicity remain deferred.
+
+## M464 durable symlink timestamps
+
+Allow the timestamp dirty bit alongside the ownership bit on supported
+original inline and single-block extent-backed symlinks. The existing
+symlink size, extent, mode and target-byte checks still apply before
+the common 256-byte CRC32C inode timestamp preflight and publication.
+AT_SYMLINK_NOFOLLOW selects the link itself; ordinary following calls
+continue to update the target inode. Preserve inline bytes, target
+blocks, allocation and link counts. Reject xattrs, unsupported timestamp
+extensions, out-of-range times and namespace mutations. Target mismatch
+latches an I/O error before publication. Automatic timestamp updates,
+broader symlink layouts and crash atomicity remain deferred.
