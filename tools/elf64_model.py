@@ -895,6 +895,7 @@ LINUX_SYS_LSM_GET_SELF_ATTR = 459
 LINUX_SYS_LSM_LIST_MODULES = 461
 LINUX_SYS_NAME_TO_HANDLE_AT = 303
 LINUX_SYS_OPEN_BY_HANDLE_AT = 304
+LINUX_CAP_CHOWN = 0
 LINUX_CAP_DAC_OVERRIDE = 1
 LINUX_CAP_DAC_READ_SEARCH = 2
 LINUX_CAP_FOWNER = 3
@@ -2197,12 +2198,16 @@ class BootstrapSyscallState:
             if description.inode == node.inode:
                 description.data = node.data
                 description.mode = node.mode
+                description.uid = node.uid
+                description.gid = node.gid
                 description.blocks = node.blocks
                 description.nlink = node.nlink
         for description in self.directories.values():
             if description.inode == node.inode:
                 description.size = len(node.data)
                 description.mode = node.mode
+                description.uid = node.uid
+                description.gid = node.gid
                 description.blocks = node.blocks
                 description.nlink = node.nlink
         self.snapshot_dirty = True
@@ -2257,6 +2262,57 @@ class BootstrapSyscallState:
                 self._publish_snapshot_file(replace(node, nlink=0 if is_dir else node.nlink - 1))
                 return 0
         return -LINUX_ENOENT
+
+    def _chown_snapshot_file(self, address, dirfd, uid, gid, flags, readable_ranges, user_memory, *, direct=False):
+        """Change shared ownership metadata after checking caller authority."""
+        uid &= 0xFFFFFFFF
+        gid &= 0xFFFFFFFF
+        omitted = 0xFFFFFFFF
+        by_fd = direct
+        if not direct and flags & 0x1000:
+            for low, high in readable_ranges:
+                if low <= address < high:
+                    segment = (user_memory or {}).get(low, bytes(high - low))
+                    first = segment[address - low] if address - low < len(segment) else 0
+                    break
+            else:
+                return -LINUX_EFAULT
+            by_fd = first == 0
+        if by_fd:
+            if not direct and dirfd == LINUX_AT_FDCWD:
+                inode = self.cwd_inode
+            elif dirfd not in self.fds:
+                return -LINUX_EBADF
+            else:
+                kind = self.fd_kind[dirfd]
+                if kind == "console" or kind[0] not in ("d", "f"):
+                    return 0 if uid == gid == omitted else -LINUX_EPERM
+                inode = (self.directories if kind[0] == "d" else self.regular_files)[kind[1]].inode
+        else:
+            inode = self._snapshot_path_inode(address, dirfd, not flags & 0x100,
+                                              readable_ranges, user_memory)
+        if inode < 0:
+            return inode
+        node = self.namespace.get(inode)
+        if node is None:
+            return -LINUX_EIO
+        if uid == gid == omitted:
+            return 0
+        if not self.cap_effective & (1 << LINUX_CAP_CHOWN):
+            if self.fsids[0] != node.uid or uid not in (omitted, node.uid):
+                return -LINUX_EPERM
+            if gid not in (omitted, node.gid, self.fsids[1]) and gid not in self.groups:
+                return -LINUX_EPERM
+        uid = node.uid if uid == omitted else uid
+        gid = node.gid if gid == omitted else gid
+        mode = node.mode
+        if node.kind == 1:
+            mode &= ~0o4000
+            if mode & 0o010:
+                mode &= ~0o2000
+        if (uid, gid, mode) != (node.uid, node.gid, node.mode):
+            self._publish_snapshot_file(replace(node, uid=uid, gid=gid, mode=mode))
+        return 0
 
     def _chmod_snapshot_file(self, address, dirfd, mode, flags, readable_ranges, user_memory, *, direct=False):
         """Change only permission/special bits on a resolved snapshot inode."""
@@ -3584,6 +3640,22 @@ class BootstrapSyscallState:
                 old, oldfd, new, newfd = arg1, signed_fd(arg0), arg3, signed_fd(arg2)
             return BootstrapSyscallResult(True, return_value=self._link_snapshot_file(
                 old, oldfd, new, newfd, flags, readable_ranges, user_memory))
+        if syscall_number in (LINUX_SYS_CHOWN, LINUX_SYS_LCHOWN, LINUX_SYS_FCHOWN, LINUX_SYS_FCHOWNAT) and self.namespace is not None:
+            direct = syscall_number == LINUX_SYS_FCHOWN
+            flags = (arg4 & 0xFFFFFFFF) if syscall_number == LINUX_SYS_FCHOWNAT else (0x100 if syscall_number == LINUX_SYS_LCHOWN else 0)
+            if flags & ~0x1100:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if direct:
+                address, dirfd, uid, gid = 0, arg0 & 0xFFFFFFFF, arg1, arg2
+            elif syscall_number == LINUX_SYS_FCHOWNAT:
+                address, uid, gid = arg1, arg2, arg3
+                dirfd = arg0 & 0xFFFFFFFF
+                if dirfd & 0x80000000:
+                    dirfd -= 0x100000000
+            else:
+                address, dirfd, uid, gid = arg0, LINUX_AT_FDCWD, arg1, arg2
+            return BootstrapSyscallResult(True, return_value=self._chown_snapshot_file(
+                address, dirfd, uid, gid, flags, readable_ranges, user_memory, direct=direct))
         if syscall_number in (LINUX_SYS_CHMOD, LINUX_SYS_FCHMOD, LINUX_SYS_FCHMODAT, LINUX_SYS_FCHMODAT2) and self.namespace is not None:
             direct = syscall_number == LINUX_SYS_FCHMOD
             flags = (arg3 & 0xFFFFFFFF) if syscall_number == LINUX_SYS_FCHMODAT2 else 0

@@ -483,3 +483,22 @@ paths and unauthorized changes leave metadata unchanged. Changes are visible
 through every hard link and open description, including stat and access
 queries; an unchanged mode does not mark the snapshot dirty. No persistence,
 ACL mutation, or full path-component authorization is provided yet.
+
+## M418 ownership modification
+
+`chown`, `fchown`, `lchown` and `fchownat` update the shared uid/gid on
+regular files, directories and symbolic links. A 32-bit all-ones ID leaves
+that field unchanged. Effective CAP_CHOWN authorizes arbitrary new IDs;
+otherwise the filesystem UID must own the row, an explicit UID must equal
+the existing owner, and an explicit GID must equal the existing group or
+belong to the caller's filesystem/supplementary groups. Both omitted IDs
+are a no-op after lookup. Explicit ownership requests clear setuid and
+executable setgid on regular files; non-executable setgid and directory
+special bits remain unchanged. The final link is followed by default;
+lchown and AT_SYMLINK_NOFOLLOW target the link itself. AT_EMPTY_PATH
+accepts an empty string for a pinned ext4 descriptor or cwd. Non-ext4
+fd ownership changes retain their prior behavior. Successful changes
+are visible through aliases, existing open descriptions and stat/access
+queries; denied requests do not alter metadata or dirty state. Ownership
+and mode changes remain volatile. ACLs, file capabilities and full path
+authorization are not implemented.

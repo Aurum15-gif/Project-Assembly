@@ -453,3 +453,5 @@ Notes:
 | M416 | Check snapshot inode access using real or filesystem credentials, mode bits and DAC capabilities | [progress note](progress/assembly-m416-progress-info.txt) |
 
 | M417 | Modify shared snapshot inode modes with owner and capability checks | [progress note](progress/assembly-m417-progress-info.txt) |
+
+| M418 | Modify shared snapshot ownership with credential checks and special-bit handling | [progress note](progress/assembly-m418-progress-info.txt) |
