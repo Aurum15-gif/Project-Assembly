@@ -3756,6 +3756,18 @@ kernel_elf64_test_image:
     and eax, 0o170000
     cmp eax, 0o040000
     jne .bad_growth
+    ; M407: detach the empty test directory and verify path disappearance.
+    lea rdi, [rel .mkdir_path]
+    mov eax, LINUX_SYS_RMDIR
+    syscall
+    test eax, eax
+    jnz .bad_growth
+    lea rdi, [rel .mkdir_path]
+    mov rsi, rsp
+    mov eax, LINUX_SYS_STAT
+    syscall
+    cmp rax, -LINUX_ENOENT
+    jne .bad_growth
     add rsp, 288
     jmp .verify_nested
 .bad_growth:

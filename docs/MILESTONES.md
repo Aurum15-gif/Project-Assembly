@@ -431,3 +431,5 @@ Notes:
 | M405 | Unlink individual volatile file/symlink names while preserving hard links, directory cookies and open inode lifetime | [progress note](progress/assembly-m405-progress-info.txt) |
 
 | M406 | Create volatile directories with mkdir/mkdirat, dot records, parent link counts and atomic capacity checks | [progress note](progress/assembly-m406-progress-info.txt) |
+
+| M407 | Remove empty snapshot directories, preserving detached descriptions and parent link counts | [progress note](progress/assembly-m407-progress-info.txt) |
