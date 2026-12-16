@@ -6510,23 +6510,45 @@ ext4_root_path_lookup:
 .ext4_path_parent_prefix:
     mov byte [r8 + r10], 0
 .ext4_path_parent_ready:
-    mov ebx, 1
+    or ebx, 1
 .ext4_path_resolve:
     sub rsp, 16
+    lea rax, [rel ext4_node_permission]
+    mov [rsp], rax                  ; seventh argument: search callback
     lea rdi, [rel ext4_namespace]
     mov rsi, r12
     lea rdx, [rel ext4_path_buffer]
     mov ecx, ebx
+    and ecx, 9                      ; follow and real-ID flags
+    or ecx, 4                       ; enforce search
     lea r8, [rel ext4_path_scratch]
-    mov r9, rsp
+    lea r9, [rsp + 8]
     call ext4_namespace_lookup
-    mov rcx, [rsp]
+    mov r12, [rsp + 8]
     add rsp, 16
     cmp eax, LINUX_EIO
     je .ext4_path_corrupt
     test eax, eax
     jnz .ext4_path_errno
-    mov rax, rcx
+    ; Parent lookup removes the basename; check its containing directory
+    ; explicitly before a caller searches or modifies that entry.
+    test ebx, 2
+    jz .ext4_path_success
+    cmp dword [r12 + EXT4_NODE.kind], 2
+    jne .ext4_path_enotdir
+    mov rdi, r12
+    mov esi, 1
+    xor edx, edx
+    test ebx, 8
+    setnz dl
+    call ext4_node_permission
+    neg eax
+    cmp eax, LINUX_EIO
+    je .ext4_path_corrupt
+    test eax, eax
+    jnz .ext4_path_errno
+.ext4_path_success:
+    mov rax, r12
     xor edx, edx
     jmp .ext4_path_done
 .ext4_path_errno:
@@ -11091,6 +11113,10 @@ kernel_user_exit_handler:
     xor edx, edx
     test r13d, LINUX_AT_SYMLINK_NOFOLLOW
     setz dl
+    test r13d, 0x200
+    jnz .sys_access_walk
+    or edx, 8                       ; real credentials throughout access walk
+.sys_access_walk:
     call ext4_root_path_lookup
     test edx, edx
     jnz .sys_access_path_error

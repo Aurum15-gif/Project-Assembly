@@ -519,3 +519,19 @@ retain their granted read/write access, including ftruncate on writable
 fds, after a credential or mode change. Intermediate-component search,
 other namespace mutations, sticky directories, ACLs and persistence remain
 outside this slice; it is not a complete filesystem authorization boundary.
+
+## M420 path search permissions
+
+Syscall path walks check execute/search permission on each directory before
+looking up a component, including dot and dot-dot. Symlink expansion checks
+the containing directories again when walking the expanded target, starting
+at root for absolute targets. Relative walks check cwd or the supplied
+directory descriptor, not its historical ancestors. Parent lookup checks
+the final parent explicitly after splitting off the basename. Ordinary
+operations use filesystem IDs and effective DAC capabilities; access queries
+without AT_EACCESS use real IDs and their corresponding capability policy
+throughout the walk. Failed search returns EACCES before child existence
+or metadata is disclosed. A final directory named without a child lookup
+need not itself grant search for stat; empty-path fd stat does not traverse.
+Internal structural lookups remain credential independent. Remaining
+mutation write/sticky checks, ACLs, timestamps and persistence are deferred.

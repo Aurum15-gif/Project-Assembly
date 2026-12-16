@@ -3006,6 +3006,80 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(cwd().output, b"/bin/back/child\0")
         self.assertEqual(lookup(b"..", moving), 11)
 
+    def test_snapshot_path_search_permissions(self) -> None:
+        from dataclasses import replace
+        from elf64_model import LINUX_EACCES, LINUX_CAP_DAC_READ_SEARCH
+        from ext4_model import ext4_build_namespace
+        from test_ext4_lookup import tree
+
+        records, blocks = tree()
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+        def call(n, **kw):
+            return self._dispatch(state, syscall_number=n, **kw).return_value
+        def mem(path):
+            return dict(readable_ranges=((0x1000, 0x2000),), user_memory={0x1000: path + b"\0"})
+        def op(path, flags=0, dirfd=LINUX_AT_FDCWD):
+            return call(LINUX_SYS_OPENAT, arg0=dirfd, arg1=0x1000, arg2=flags,
+                        arg3=0o600, **mem(path))
+        def stat(path, dirfd=LINUX_AT_FDCWD, flags=0):
+            return call(LINUX_SYS_NEWFSTATAT, arg0=dirfd, arg1=0x1000, arg2=0x3000,
+                        arg3=flags, writable_ranges=((0x3000, 0x4000),), **mem(path))
+        def access(path, flags=0):
+            return call(LINUX_SYS_FACCESSAT2, arg0=LINUX_AT_FDCWD, arg1=0x1000,
+                        arg2=0, arg3=flags, **mem(path))
+        def symlink(target, path):
+            return call(LINUX_SYS_SYMLINK, arg0=0x1000, arg1=0x2000,
+                        readable_ranges=((0x1000, 0x2000), (0x2000, 0x3000)),
+                        user_memory={0x1000: target + b"\0", 0x2000: path + b"\0"})
+        self.assertEqual(symlink(b"/bin/busybox", b"/tests/absolute"), 0)
+        self.assertEqual(symlink(b"../bin/busybox", b"/tests/relative"), 0)
+        fd = op(b"/bin/busybox")
+        dfd = op(b"/bin", 0x10000)
+        self.assertGreaterEqual(min(fd, dfd), 0)
+        self.assertEqual(call(LINUX_SYS_FCHDIR, arg0=dfd), 0)
+        state.namespace[11] = replace(state.namespace[11], uid=1000, gid=2000, mode=0o040744)
+        state.namespace[13] = replace(state.namespace[13], mode=0o100666)
+        state.fsids = [1001, 3000]
+        state.uids[0], state.gids[0] = 1001, 3000
+        state.cap_effective = 0
+        state.snapshot_dirty = False
+        before = dict(state.namespace)
+        for path in (b"/bin/busybox", b"/bin/missing", b"/bin/./busybox",
+                     b"/bin/../tests", b"/tests/absolute", b"/tests/relative",
+                     b"busybox", b".", b".."):
+            self.assertEqual(stat(path), -LINUX_EACCES, path)
+        self.assertEqual(stat(b"/bin"), 0)
+        self.assertEqual(stat(b"/tests/absolute", flags=0x100), 0)
+        self.assertEqual(stat(b"busybox", dirfd=dfd), -LINUX_EACCES)
+        self.assertEqual(stat(b"", dirfd=fd, flags=0x1000), 0)
+        self.assertEqual(stat(b"/tests", dirfd=dfd), 0)
+        self.assertEqual(op(b"/bin/new", 0x40 | 2), -LINUX_EACCES)
+        self.assertEqual(call(LINUX_SYS_MKDIR, arg0=0x1000, arg1=0o755, **mem(b"/bin/new")), -LINUX_EACCES)
+        self.assertEqual(call(LINUX_SYS_UNLINK, arg0=0x1000, **mem(b"/bin/busybox")), -LINUX_EACCES)
+        self.assertEqual(access(b"/bin/busybox"), -LINUX_EACCES)
+        self.assertEqual(access(b"/bin/busybox", 0x200), -LINUX_EACCES)
+        self.assertEqual(state.namespace, before)
+        self.assertFalse(state.snapshot_dirty)
+        state.fsids[0] = 1000
+        self.assertEqual(stat(b"/bin/busybox"), 0)
+        self.assertEqual(access(b"/bin/busybox"), -LINUX_EACCES)
+        self.assertEqual(access(b"/bin/busybox", 0x200), 0)
+        state.fsids[0] = 1001
+        state.uids[0] = 1000
+        self.assertEqual(access(b"/bin/busybox"), 0)
+        self.assertEqual(access(b"/bin/busybox", 0x200), -LINUX_EACCES)
+        state.uids[0] = 1001
+        state.cap_effective = 1 << LINUX_CAP_DAC_READ_SEARCH
+        self.assertEqual(stat(b"/tests/relative"), 0)
+        self.assertEqual(access(b"/bin/busybox"), -LINUX_EACCES)
+        self.assertEqual(access(b"/bin/busybox", 0x200), 0)
+        state.cap_effective = 0
+        state.namespace[11] = replace(state.namespace[11], mode=0o040754)
+        state.groups = [2000]
+        self.assertEqual(stat(b"/bin/busybox"), 0)
+        self.assertEqual(stat(b"/bin/../tests"), 0)
+
     def test_snapshot_open_and_truncate_enforce_permissions(self) -> None:
         from dataclasses import replace
         from elf64_model import LINUX_EACCES, LINUX_CAP_DAC_OVERRIDE, LINUX_CAP_DAC_READ_SEARCH
@@ -3050,8 +3124,11 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(state.namespace, before)
         self.assertEqual(state.fds, fds_before)
         self.assertFalse(state.snapshot_dirty)
-        close(op(b"/bin/busybox"))
+        self.assertEqual(op(b"/bin/busybox"), -LINUX_EACCES)
+        # Directory read alone permits enumeration, not lookup of children.
         close(op(b"/bin", 0x10000))
+        state.namespace[11] = replace(state.namespace[11], mode=0o040750)
+        close(op(b"/bin/busybox"))
         # A prior open grants ongoing I/O even after credentials change.
         self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=2).return_value, 0)
         self.assertEqual(state.namespace[13].data, before[13].data[:2])
@@ -3251,6 +3328,8 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(stat(dfd)[1], 0o040750)
         self.assertEqual(chmod(b"", 0o755, LINUX_AT_FDCWD, 0x1000), 0)
         self.assertEqual(mode(2), 0o040755)
+        # Keep search available while testing ownership of the final inode.
+        self.assertEqual(chmod(b"/bin", 0o751), 0)
         state.fsids = [1001, 3000]
         state.cap_effective = 0
         state.snapshot_dirty = False
@@ -3332,6 +3411,9 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(LINUX_SYS_FACCESSAT2, arg0=fd, arg1=0x9000,
                               arg2=4, arg3=0x1000), -LINUX_EFAULT)
 
+        # Permit owner/group search for the final-inode permission cases.
+        state.namespace[11] = replace(state.namespace[11], mode=0o040110)
+        before = dict(state.namespace)
         # Real IDs ignore effective DAC caps for a nonroot real UID.
         state.uids[0], state.gids[0] = 1000, 3000
         self.assertEqual(access(b"/bin/busybox", 6), 0)

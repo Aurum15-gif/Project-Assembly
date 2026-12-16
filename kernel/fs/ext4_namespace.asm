@@ -32,9 +32,13 @@ ext4_namespace_find:
 
 ; Resolve a NUL-terminated path against a published snapshot without I/O.
 ; RDI=namespace, RSI=start directory row (relative paths), RDX=path,
-; ECX=flags (bit 0 follows a final symlink), R8=8 KiB scratch for symlink
-; expansion, R9=receives the row. EAX=0 or a positive Linux errno:
-; ENOENT 2, EIO 5, EFAULT 14, ENOTDIR 20, EINVAL 22, ENAMETOOLONG 36, ELOOP 40.
+; ECX=flags (bit 0 follows a final symlink; bit 2 checks search permission,
+; bit 3 selects real credentials for that check), R8=8 KiB scratch for symlink
+; expansion, R9=receives the row. When bit 2 is set, the seventh SysV
+; argument is a callback (RDI=row, ESI=1, EDX=real-ID flag), returning
+; RAX=0 or negative errno. EAX=0 or a positive Linux errno:
+; ENOENT 2, EIO 5, EACCES 13, EFAULT 14, ENOTDIR 20, EINVAL 22,
+; ENAMETOOLONG 36, ELOOP 40.
 ; A trailing slash requires a directory and always follows a final symlink.
 ext4_namespace_lookup:
     push rbx
@@ -43,14 +47,14 @@ ext4_namespace_lookup:
     push r13
     push r14
     push r15
-    sub rsp, 24                 ; [rsp]=out, [rsp+8]=component length
+    sub rsp, 24                 ; [rsp]=out, +8=length, +16=callback
     mov [rsp], r9
     mov r12, rdi
     mov r13, rsi
     mov r14, rdx
     mov r15, r8
     mov ebp, ecx
-    and ebp, 1                  ; bit 0 follow, bit 1 scratch half
+    and ebp, 13                 ; bit 0 follow, bit 1 scratch half, bits 2/3 DAC
     xor ebx, ebx                ; symlink expansions
     test r12, r12
     jz .einval
@@ -58,8 +62,15 @@ ext4_namespace_lookup:
     jz .einval
     test r15, r15
     jz .einval
-    test ecx, ~1
+    test ecx, ~13
     jnz .einval
+    test ebp, 4
+    jz .geometry
+    mov rax, [rsp + 80]          ; seventh argument, only read in checked mode
+    test rax, rax
+    jz .einval
+    mov [rsp + 16], rax
+.geometry:
     cmp dword [r12 + EXT4_NAMESPACE.count], 0
     je .eio
     test r14, r14
@@ -91,6 +102,21 @@ ext4_namespace_lookup:
 .start:
     cmp byte [r14], 0
     je .found_dir
+    ; Every actual component, including dot/dotdot and expanded symlinks,
+    ; requires search on the containing directory, not the final inode.
+    test ebp, 4
+    jz .scan_component
+    mov rdi, r13
+    mov esi, 1
+    xor edx, edx
+    test ebp, 8
+    setnz dl
+    call [rsp + 16]
+    test rax, rax
+    jz .scan_component
+    neg eax
+    jmp .done
+.scan_component:
     mov rsi, r14
 .scan_name:
     mov al, [r14]

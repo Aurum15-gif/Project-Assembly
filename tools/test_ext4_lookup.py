@@ -72,7 +72,7 @@ class LookupTests(unittest.TestCase):
         self.inodes = {v: k for k, v in self.rows.items()}
         self.native = self.lookup
         self.native.argtypes = [c.c_void_p, c.c_void_p, c.c_char_p, c.c_uint32,
-                                c.c_void_p, c.POINTER(c.c_uint64)]
+                                c.c_void_p, c.POINTER(c.c_uint64), c.c_void_p]
         self.native.restype = c.c_int
 
     def check(self, path, expected, start=2, follow=False):
@@ -83,9 +83,37 @@ class LookupTests(unittest.TestCase):
         scratch = c.create_string_buffer(8192)
         out = c.c_uint64(0)
         status = self.native(self.context, self.rows[start], path, FOLLOW if follow else 0,
-                             scratch, c.byref(out))
+                             scratch, c.byref(out), None)
         got = -status if status else self.inodes[out.value]
         self.assertEqual(got, expected, path)
+
+    def test_checked_walk_callback(self):
+        # The native walker must call the supplied policy before each
+        # component and after restarting at a symlink target.
+        callback_type = c.CFUNCTYPE(c.c_int64, c.c_void_p, c.c_uint32, c.c_uint32)
+        calls = []
+        def check_row(pointer, mode, real):
+            ino = self.inodes[pointer]
+            calls.append((ino, mode, real))
+            return -13 if ino == 11 else 0
+        callback = callback_type(check_row)
+        for path, expected in ((b"/bin", 11), (b"/bin/sh", -13),
+                               (b"/bin/..", -13), (b"/usr/sh", -13),
+                               (b"/tests/run.sh", 15)):
+            self.assertEqual(ext4_namespace_lookup(self.nodes, 2, path, follow=True,
+                             search_permission=lambda row: -13 if row.inode == 11 else 0), expected)
+            if self.native is None:
+                continue
+            scratch = c.create_string_buffer(8192)
+            out = c.c_uint64()
+            calls.clear()
+            status = self.native(self.context, self.rows[2], path, 1 | 4 | 8,
+                                 scratch, c.byref(out), c.cast(callback, c.c_void_p))
+            self.assertEqual(-status if status else self.inodes[out.value], expected)
+            self.assertTrue(calls)
+            self.assertTrue(all(mode == 1 and real == 1 for _, mode, real in calls))
+            if expected == -13:
+                self.assertEqual(calls[-1][0], 11)
 
     def test_components_dots_and_slashes(self):
         for path, ino in ((b"/", 2), (b"//bin//busybox", 13), (b"bin/./busybox", 13),
