@@ -2875,6 +2875,38 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(state.namespace[13].blocks, count)
         self.assertNotIn(80, state.snapshot_disk_blocks)
         self.assertNotIn(81, state.snapshot_disk_blocks)
+        # M430: remove a hole-only suffix without changing allocation counts,
+        # then release a sparse file to zero and allocate from its empty leaf.
+        state = mounted()
+        state.snapshot_disk_free_blocks = {80, 81}
+        fd = op(b"/bin/busybox")
+        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=16384), 0)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=8195), 0)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_free_blocks, {80, 81})
+        self.assertEqual(write(fd, b"XY12", 20478), 4)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_files[13], (20482, (20, 42, 31, None, 80, 81)))
+        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=0), 0)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_files[13], (0, ()))
+        self.assertEqual(state.namespace[13].blocks, 0)
+        self.assertEqual(state.snapshot_disk_free_blocks, {20, 42, 31, 80, 81})
+        self.assertEqual(write(fd, b"Z", 1), 1)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_files[13], (2, (20,)))
+        self.assertEqual(state.snapshot_disk_blocks[20], b"\0Z" + b"\0" * 4094)
+        self.assertEqual(state.namespace[13].blocks, 8)
+        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=0), 0)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=8192), 0)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_files[13], (8192, (None, None)))
+        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=0), 0)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_files[13], (0, ()))
+        self.assertEqual(state.namespace[13].blocks, 0)
         # The second reservation may fail: neither data nor free bits are
         # published on ENOSPC or when the fragmented run needs a fifth slot.
         for free, second_hole, error in ((set(), False, -LINUX_ENOSPC),

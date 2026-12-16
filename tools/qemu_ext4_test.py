@@ -130,13 +130,13 @@ def main() -> None:
         # READY requires that probe to return normally as well as mount success.
         boot(image, "nested", inodes=6)
         # Inspect the QEMU-owned disk copy, not the original fixture. The
-        # CPL3 appends two initialized blocks, then releases both.
+        # CPL3 appends two initialized blocks beyond a hole, then truncates to zero.
         disk = nvme_image_path(BUILD / "ext4-test" / "nested")
         result = subprocess.run(
             ["debugfs", "-R", "cat /lost+found/nested/payload", str(disk)],
             check=True, capture_output=True, timeout=15,
         )
-        expected = b"A" * BLOCK_SIZE + b"B" * BLOCK_SIZE + b"en"
+        expected = b""
         if result.stdout != expected:
             raise RuntimeError("nested mapped-file disk readback differs from expected bytes")
         path = "/lost+found/nested/payload"
@@ -146,16 +146,15 @@ def main() -> None:
                 check=True, capture_output=True, timeout=15,
             )
             return int(result.stdout)
-        if [mapping(disk, i) for i in range(3)] != [mapping(image, i) for i in range(3)]:
-            raise RuntimeError("sparse growth changed the original physical mapping")
-        if any(mapping(volume, i) for volume in (image, disk) for i in (3, 4)):
-            raise RuntimeError("both appended logical blocks must be unmapped")
+        old_blocks = [mapping(image, i) for i in range(3)]
+        if not all(old_blocks) or any(mapping(disk, i) for i in range(6)):
+            raise RuntimeError("zero-length inode must have no mapped blocks")
         def free_blocks(volume):
             with volume.open("rb") as stream:
                 stream.seek(1024 + 12)
                 return struct.unpack("<I", stream.read(4))[0]
-        if free_blocks(disk) != free_blocks(image):
-            raise RuntimeError("both appended blocks must return to the free count")
+        if free_blocks(disk) != free_blocks(image) + len(old_blocks):
+            raise RuntimeError("all original and appended blocks must return to the free count")
         def allocated(volume, block):
             data = volume.read_bytes()
             bitmap, = struct.unpack_from("<I", data, BLOCK_SIZE)
@@ -166,19 +165,17 @@ def main() -> None:
         free = [b for b in range(2, total)
                 if not original[bitmap * BLOCK_SIZE + b // 8] & (1 << (b % 8))]
         released = free[:2]
-        if len(released) != 2 or any(allocated(disk, b) for b in released):
+        if len(released) != 2 or any(allocated(disk, b) for b in released + old_blocks):
             raise RuntimeError("incorrect released allocation bitmap bits")
         with disk.open("rb") as stream:
-            # Freed data is not wiped: verify both blocks were initialized
-            # before the two-block release, and the retained tail is zeroed.
+            # Freed data is not wiped: verify both appended blocks were initialized.
             for block, contents in ((released[0], b"\0" * (BLOCK_SIZE - 2) + b"XY"),
-                                    (released[1], b"12" + b"\0" * (BLOCK_SIZE - 2)),
-                                    (mapping(disk, 2), b"en" + b"\0" * (BLOCK_SIZE - 2))):
+                                    (released[1], b"12" + b"\0" * (BLOCK_SIZE - 2))):
                 stream.seek(block * BLOCK_SIZE)
                 if stream.read(BLOCK_SIZE) != contents:
                     raise RuntimeError("allocated block initialization or shrink tail mismatch")
         subprocess.run(["e2fsck", "-fn", str(disk)], check=True, timeout=30, capture_output=True)
-        print("M429 multi-block release, bitmap, counters and filesystem check passed")
+        print("M430 zero-length sparse release, bitmap, counters and filesystem check passed")
         if args.writeback_only:
             return
         with image.open("r+b") as stream:

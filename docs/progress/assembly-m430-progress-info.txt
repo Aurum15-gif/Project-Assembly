@@ -1,0 +1,12 @@
+M430 — Zero-length and sparse-tail release
+==========================================
+
+Extend M429's checked tail release to skip unmapped logical blocks and permit
+truncation to zero. Reject preallocation beyond EOF before release; retain the
+inode-before-free ordering and checksummed metadata readback. Permit subsequent
+growth from a validated empty inline extent root. The model exercises hole-only
+shrink, mixed sparse release, empty-file reallocation and wholly sparse files.
+The nested QEMU fixture writes beyond a hole, syncs, truncates to zero and checks
+EOF, size, sectors, allocation bits, free counts and e2fsck. Indexed mutation,
+other allocation groups, unwritten extents, crash atomicity and BusyBox execution
+remain open.

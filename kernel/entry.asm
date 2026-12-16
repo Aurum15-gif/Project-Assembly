@@ -6321,10 +6321,10 @@ ext4_snapshot_sync:
     cmp dword [rbp + EXT4_NODE.kind], 1
     jne .bad
     mov eax, [rbp + EXT4_NODE.size]
-    test eax, eax
-    jz .bad
     cmp eax, EXT4_CACHE_BYTES
     ja .bad
+    test eax, eax
+    jz .load_original
     mov rdx, [rbp + EXT4_NODE.data]
     cmp rdx, [rel ext4_namespace + EXT4_NAMESPACE.arena]
     jb .bad
@@ -6334,6 +6334,7 @@ ext4_snapshot_sync:
     mov eax, [rel ext4_namespace + EXT4_NAMESPACE.used]
     cmp rdx, rax
     ja .bad
+.load_original:
     mov edi, [rbp + EXT4_NODE.inode]
     call ext4_load_inode
     test rax, rax
@@ -6352,14 +6353,27 @@ ext4_snapshot_sync:
     cmp dword [r14 + EXT4_INODE_SIZE_HI], 0
     jne .bad
     mov eax, [r14 + EXT4_INODE_SIZE_LO]
-    cmp eax, [rbp + EXT4_NODE.size]
-    je .size_ready
-    ; Zero-length transitions remain unsupported. Cross-block shrink is
-    ; staged only after the original inode checksum has been verified.
-    test eax, eax
-    jz .unsupported_saved
     cmp eax, EXT4_CACHE_BYTES
     ja .bad
+    cmp eax, [rbp + EXT4_NODE.size]
+    je .size_ready
+    ; An empty original inode must have a validated empty inline leaf;
+    ; never turn preallocated blocks beyond EOF into initialized data.
+    test eax, eax
+    jnz .resize_checksum
+    cmp dword [rel ext4_block_size], 4096
+    jne .unsupported_saved
+    cmp word [r14 + EXT4_INODE_BLOCK + 6], 0
+    jne .unsupported_saved
+    cmp word [r14 + EXT4_INODE_BLOCK + 2], 0
+    jne .unsupported_saved
+    cmp word [r14 + EXT4_INODE_BLOCK + 4], EXT4_EXTENT_ROOT_MAX
+    jne .unsupported_saved
+    mov rdi, r14
+    xor esi, esi
+    call ext4_inode_map_block
+    test rax, rax
+    jnz .bad
 .resize_checksum:
     ; Restrict inode writes to the verified 256-byte CRC32C layout.
     test dword [rel ext4_feature_ro_compat], EXT4_FEATURE_RO_COMPAT_METADATA_CSUM
@@ -6408,10 +6422,27 @@ ext4_snapshot_sync:
     je .size_ready
     cmp dword [rel ext4_block_size], 4096
     jne .unsupported_saved
-    cmp dword [rel ext4_alloc_count], 0
-    jne .unsupported_saved
     mov r15d, eax
     shr r15d, 12
+    ; Require a validated inline leaf with no allocation past old EOF.
+    lea rdi, [r14 + EXT4_INODE_BLOCK]
+    cmp word [rdi + 6], 0
+    jne .unsupported_saved
+    cmp word [rdi + 4], EXT4_EXTENT_ROOT_MAX
+    jne .unsupported_saved
+    movzx ecx, word [rdi + 2]
+    cmp ecx, EXT4_EXTENT_ROOT_MAX
+    ja .bad
+    test ecx, ecx
+    jz .release_next
+    dec ecx
+    imul ecx, EXT4_EXTENT_SIZE
+    lea rdi, [rdi + EXT4_EXT_HEADER_SIZE + rcx]
+    mov eax, [rdi]
+    movzx ecx, word [rdi + 4]
+    add rax, rcx
+    cmp rax, r15
+    ja .unsupported_saved
 .release_next:
     dec r15d
     ; Validate the original mapping; the private leaf shrinks separately.
@@ -6420,7 +6451,12 @@ ext4_snapshot_sync:
     call ext4_inode_map_block
     test rax, rax
     js .bad
-    jz .unsupported_saved
+    jz .release_advance
+    cmp dword [rel ext4_alloc_count], 0
+    je .release_stage
+    cmp r12d, [rel ext4_alloc_row]
+    jne .unsupported_saved
+.release_stage:
     mov rdi, r14
     mov esi, r15d
     mov edx, 1
@@ -6430,6 +6466,7 @@ ext4_snapshot_sync:
     test rax, rax
     jle .bad
     mov [rel ext4_alloc_row], r12d
+.release_advance:
     mov eax, [rbp + EXT4_NODE.size]
     add eax, 4095
     shr eax, 12
@@ -9153,17 +9190,12 @@ ext4_snapshot_resize:
     cld
     rep stosb
 .publish:
-    ; Preflight determines whether the final nonzero size change can be
-    ; persisted. Namespace mutations and zero-length transitions stay volatile.
+    ; Preflight determines whether the final size change can be persisted.
+    ; Namespace mutations remain volatile.
     cmp byte [rel kernel_user_snapshot_dirty], 1
     je .volatile_resize
     cmp dword [r8 + EXT4_NODE.kind], 1
     jne .volatile_resize
-    mov eax, [r8 + EXT4_NODE.size]
-    test eax, eax
-    jz .volatile_resize
-    test r9d, r9d
-    jz .volatile_resize
 .eligible_resize:
     mov [r8 + EXT4_NODE.size], r9d
     lea rax, [r11 + EXT4_NAMESPACE.nodes]
