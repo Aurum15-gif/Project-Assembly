@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M502)
+## Stage 7 status and next steps (M503)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -499,3 +499,11 @@ not a passing BusyBox shell test.
 | 14 | Steam and Proton | Steam starts; a Proton test game reaches its menu | |
 | 15 | Target PC: HP Pavilion TG01-2260xt (see docs/VISION.md), installer | Installs from USB and boots to the desktop on that PC | |
 | 16 | **1.0** | Aim Lab runs on the target PC | |
+
+
+Formal verification follow-on (M503): the Lean model now specifies ext4
+directory-record decoding, block-local record bounds, active name/inode/type
+validation, legacy checksum tails, complete directory coverage, and cursor
+semantics. M504 must connect the NASM parser, its pointer arithmetic, and
+caller buffer preconditions to this specification. The kernel is not yet
+formally verified.

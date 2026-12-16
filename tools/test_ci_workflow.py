@@ -199,6 +199,7 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         formal_sources = (
             ROOT / "formal" / "ProjectAssembly.lean",
             ROOT / "formal" / "ProjectAssembly" / "Ext4Reclaim.lean",
+            ROOT / "formal" / "ProjectAssembly" / "Ext4Dirent.lean",
         )
         for path in formal_sources:
             source = path.read_text(encoding="utf-8").lower()

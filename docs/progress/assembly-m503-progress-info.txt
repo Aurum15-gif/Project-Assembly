@@ -1,0 +1,19 @@
+M503: machine-checked byte-level ext4 directory parser specification
+
+Added ProjectAssembly.Ext4Dirent to the pinned Lean 4.37.0 proof project.
+The model decodes little-endian inode/record-length fields, FILETYPE and
+legacy 16-bit name-length layouts, the legacy 12-byte checksum-tail record,
+per-block boundaries, alignment, active inode/type/name constraints, and
+native cursor result codes.
+
+Theorems prove per-record validity, contiguous coverage of the entire
+directory, rejection of malformed later records without publishing a valid
+prefix, cursor boundary semantics, and equivalence of parsed-record reference
+counts with the inode sequence. Malformed or incomplete scans fail closed.
+
+This is a machine-checked parser specification. It is not yet a proof that
+ext4_validate_directory's NASM instruction sequence refines the model. The
+existing native differential tests remain implementation evidence only.
+M504 must prove the assembly routine and its pointer/caller preconditions
+refine this specification before the kernel can be called formally verified.
+M503 Lean build, axiom audit, native build, and QEMU validation are pending.

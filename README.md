@@ -24,3 +24,6 @@ The boot information block is defined in `boot/uefi/bootinfo.inc`; the bootloade
 ## Build and validation
 
 Use `make doctor` to inspect local prerequisites. The main validation targets are `make check` and `make native-build`; the Stage 6 shell target is `make busybox-test`. Stage 7 uses `make debian-fixture` (requires root and snapshot access) followed by `make debian-test`. Use `make qemu-ext4-test` with e2fsprogs to boot a valid indexed directory and check rejection of a damaged index. `make qemu-init-test` (nasm and e2fsprogs) boots a probe executable stored as `/init`. The authoritative PR gate is the self-hosted Native build and UEFI boot validation workflow. A test is complete only when an actual run satisfies the target's stated assertions.
+
+
+M503 adds a machine-checked byte-level ext4 directory-record parser specification, including complete-block coverage, malformed-tail rejection, cursor semantics, and reference-count linkage. This still proves the specification, not the NASM instructions; assembly refinement remains M504 work.
