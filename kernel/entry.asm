@@ -5842,7 +5842,311 @@ ext4_inode_checksum:
     pop r12
     ret
 
-; M425: preflight original regular files, including zero-filled sparse growth.
+; M426: group zero's 64-byte descriptor checksum. RDI=descriptor.
+; CRC32C(seed, le32(0), descriptor with bg_checksum zero).
+ext4_group0_checksum:
+    push r12
+    push r13
+    sub rsp, 8
+    mov r12, rdi
+    movzx r13d, word [r12 + EXT4_BG_CHECKSUM]
+    mov word [r12 + EXT4_BG_CHECKSUM], 0
+    mov dword [rsp], 0
+    mov eax, [rel ext4_checksum_seed]
+    mov rdi, rsp
+    mov ecx, 4
+    call ext4_crc32c
+    mov rdi, r12
+    mov ecx, 64
+    call ext4_crc32c
+    mov [r12 + EXT4_BG_CHECKSUM], r13w
+    add rsp, 8
+    pop r13
+    pop r12
+    ret
+
+; Preflight and stage ONE allocation in a single 4KiB-block group.
+; RDI=validated inode, ESI=new logical block. RAX=physical block or -errno.
+; No disk writes here. Only append to an inline initialized leaf with space.
+; The caller has already verified the inode checksum and growth.
+ext4_alloc_prepare:
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13d, esi
+    cmp qword [rel ext4_alloc_physical], 0
+    jne .unsupported
+    cmp dword [rel ext4_block_size], 4096
+    jne .unsupported
+    cmp dword [rel ext4_desc_size], 64
+    jne .unsupported
+    cmp qword [rel ext4_block_count], 32768
+    ja .unsupported
+    lea rdi, [r12 + EXT4_INODE_BLOCK]
+    cmp word [rdi + 6], 0
+    jne .unsupported
+    cmp word [rdi + 4], EXT4_EXTENT_ROOT_MAX
+    jne .unsupported
+    movzx ecx, word [rdi + 2]
+    cmp ecx, EXT4_EXTENT_ROOT_MAX
+    jae .unsupported
+    test ecx, ecx
+    jz .leaf_ready
+    dec ecx
+    imul ecx, EXT4_EXTENT_SIZE
+    lea rdx, [rdi + EXT4_EXT_HEADER_SIZE + rcx]
+    mov eax, [rdx]
+    movzx ecx, word [rdx + 4]
+    add rax, rcx
+    cmp rax, r13
+    ja .unsupported
+.leaf_ready:
+    cmp word [r12 + EXT4_INODE_BLOCKS_HI], 0
+    jne .unsupported
+    cmp dword [r12 + EXT4_INODE_BLOCKS_LO], 0xFFFFFFF7
+    ja .unsupported
+    lea rdi, [rel ext4_alloc_super]
+    xor esi, esi
+    call ext4_read_block
+    test eax, eax
+    jnz .bad
+    lea rbp, [rel ext4_alloc_super + 1024]
+    cmp word [rbp + EXT4_SB_MAGIC], EXT4_SUPER_MAGIC
+    jne .bad
+    cmp word [rbp + EXT4_SB_STATE], 1
+    jne .unsupported
+    cmp dword [rbp + EXT4_SB_FIRST_DATA_BLOCK], 0
+    jne .unsupported
+    cmp dword [rbp + EXT4_SB_LOG_BLOCK_SIZE], 2
+    jne .unsupported
+    cmp dword [rbp + EXT4_SB_BLOCKS_COUNT_HI], 0
+    jne .unsupported
+    mov eax, [rbp + EXT4_SB_BLOCKS_COUNT_LO]
+    cmp rax, [rel ext4_block_count]
+    jne .bad
+    mov r14d, [rbp + EXT4_SB_BLOCKS_PER_GROUP]
+    cmp r14d, eax
+    jb .unsupported
+    cmp r14d, 32768
+    ja .unsupported
+    test r14d, 7
+    jnz .unsupported
+    mov eax, [rbp + EXT4_SB_FEATURE_RO_COMPAT]
+    test eax, EXT4_FEATURE_RO_COMPAT_METADATA_CSUM
+    jz .unsupported
+    and eax, ~0x46B                    ; ordinary sparse_super/large_file/etc.
+    jnz .unsupported
+    cmp byte [rbp + EXT4_SB_CHECKSUM_TYPE], EXT4_CSUM_TYPE_CRC32C
+    jne .unsupported
+    cmp dword [rbp + EXT4_SB_FREE_BLOCKS_HI], 0
+    jne .bad
+    cmp dword [rbp + EXT4_SB_RESERVED_BLOCKS_HI], 0
+    jne .unsupported
+    mov eax, -1
+    mov rdi, rbp
+    mov ecx, EXT4_SB_CHECKSUM
+    call ext4_crc32c
+    cmp eax, [rbp + EXT4_SB_CHECKSUM]
+    jne .bad
+    lea rdi, [rel ext4_alloc_gdt]
+    mov esi, 1
+    call ext4_read_block
+    test eax, eax
+    jnz .bad
+    lea r12, [rel ext4_alloc_gdt]
+    test word [r12 + EXT4_BG_FLAGS], EXT4_BG_BLOCK_UNINIT
+    jnz .unsupported
+    cmp dword [r12 + EXT4_BG_BLOCK_BITMAP_HI], 0
+    jne .unsupported
+    cmp dword [r12 + EXT4_BG_INODE_BITMAP_HI], 0
+    jne .unsupported
+    cmp dword [r12 + EXT4_BG_INODE_TABLE_HI], 0
+    jne .unsupported
+    cmp word [r12 + EXT4_BG_FREE_BLOCKS_HI], 0
+    jne .bad
+    mov rdi, r12
+    call ext4_group0_checksum
+    cmp ax, [r12 + EXT4_BG_CHECKSUM]
+    jne .bad
+    mov esi, [r12 + EXT4_BG_BLOCK_BITMAP_LO]
+    cmp esi, 2
+    jb .bad
+    cmp rsi, [rel ext4_block_count]
+    jae .bad
+    mov [rel ext4_alloc_bitmap_block], rsi
+    lea rdi, [rel ext4_alloc_bitmap]
+    call ext4_read_block
+    test eax, eax
+    jnz .bad
+    mov eax, [rel ext4_checksum_seed]
+    lea rdi, [rel ext4_alloc_bitmap]
+    mov ecx, r14d
+    shr ecx, 3
+    call ext4_crc32c
+    cmp ax, [r12 + EXT4_BG_BLOCK_CSUM_LO]
+    jne .bad
+    shr eax, 16
+    cmp ax, [r12 + EXT4_BG_BLOCK_CSUM_HI]
+    jne .bad
+    ; Validate metadata reservations before trusting free bits.
+    lea rdi, [rel ext4_alloc_bitmap]
+    test byte [rdi], 1
+    jz .bad
+    test byte [rdi], 2
+    jz .bad
+    mov ecx, [r12 + EXT4_BG_BLOCK_BITMAP_LO]
+    bt dword [rdi], ecx
+    jnc .bad
+    mov ecx, [r12 + EXT4_BG_INODE_BITMAP_LO]
+    cmp ecx, 2
+    jb .bad
+    cmp rcx, [rel ext4_block_count]
+    jae .bad
+    bt dword [rdi], ecx
+    jnc .bad
+    mov ecx, [r12 + EXT4_BG_INODE_TABLE_LO]
+    cmp ecx, 2
+    jb .bad
+    mov eax, [rel ext4_inodes_per_group]
+    shl rax, 8                         ; verified 256-byte inodes
+    add rax, 4095
+    shr rax, 12
+    add rax, rcx
+    cmp rax, [rel ext4_block_count]
+    ja .bad
+.table_bits:
+    cmp rcx, rax
+    jae .count_free
+    bt dword [rdi], ecx
+    jnc .bad
+    inc ecx
+    jmp .table_bits
+.count_free:
+    xor ecx, ecx
+    xor r15d, r15d                    ; first free block (zero is reserved)
+    xor edx, edx
+.scan:
+    cmp rcx, [rel ext4_block_count]
+    jae .count_done
+    bt dword [rdi], ecx
+    jc .next
+    inc edx
+    test r15d, r15d
+    cmovz r15d, ecx
+.next:
+    inc ecx
+    jmp .scan
+.count_done:
+    cmp edx, [rbp + EXT4_SB_FREE_BLOCKS_LO]
+    jne .bad
+    movzx eax, word [r12 + EXT4_BG_FREE_BLOCKS_LO]
+    cmp edx, eax
+    jne .bad
+    cmp edx, [rbp + EXT4_SB_RESERVED_BLOCKS_LO]
+    jbe .full
+    test r15d, r15d
+    jz .full
+    ; Stage bitmap and counts, computing all metadata checksums.
+    bts dword [rdi], r15d
+    jc .bad
+    mov eax, [rel ext4_checksum_seed]
+    mov ecx, r14d
+    shr ecx, 3
+    call ext4_crc32c
+    mov [r12 + EXT4_BG_BLOCK_CSUM_LO], ax
+    shr eax, 16
+    mov [r12 + EXT4_BG_BLOCK_CSUM_HI], ax
+    dec word [r12 + EXT4_BG_FREE_BLOCKS_LO]
+    mov rdi, r12
+    call ext4_group0_checksum
+    mov [r12 + EXT4_BG_CHECKSUM], ax
+    dec dword [rbp + EXT4_SB_FREE_BLOCKS_LO]
+    mov eax, -1
+    mov rdi, rbp
+    mov ecx, EXT4_SB_CHECKSUM
+    call ext4_crc32c
+    mov [rbp + EXT4_SB_CHECKSUM], eax
+    mov [rel ext4_alloc_logical], r13d
+    mov [rel ext4_alloc_physical], r15
+    mov rax, r15
+    jmp .return
+.full:
+    mov rax, -LINUX_ENOSPC
+    jmp .return
+.unsupported:
+    mov rax, -LINUX_EOPNOTSUPP
+    jmp .return
+.bad:
+    mov rax, -LINUX_EIO
+.return:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    ret
+
+; RDI=aligned metadata block buffer, RSI=validated physical block.
+; FUA followed by full-block comparison against an independent DMA buffer.
+ext4_alloc_write_verify:
+    push r12
+    push r13
+    sub rsp, 8
+    mov r12, rdi
+    mov r13, rsi
+    cmp rsi, [rel ext4_block_count]
+    jae .bad
+    shl rsi, 3
+    mov edx, 7
+    call nvme_io_write_lba_fua
+    test eax, eax
+    jnz .bad
+    lea rdi, [rel ext4_data_block]
+    mov rsi, r13
+    call ext4_read_block
+    test eax, eax
+    jnz .bad
+    lea rdi, [rel ext4_data_block]
+    mov rsi, r12
+    mov ecx, 4096
+    cld
+    repe cmpsb
+    jne .bad
+    xor eax, eax
+    jmp .return
+.bad:
+    mov eax, 1
+.return:
+    add rsp, 8
+    pop r13
+    pop r12
+    ret
+
+; Publish allocation metadata before the inode references the new block.
+; An interruption can leak a block; this is not a journal transaction.
+ext4_alloc_publish:
+    sub rsp, 8
+    lea rdi, [rel ext4_alloc_bitmap]
+    mov rsi, [rel ext4_alloc_bitmap_block]
+    call ext4_alloc_write_verify
+    test eax, eax
+    jnz .return
+    lea rdi, [rel ext4_alloc_gdt]
+    mov esi, 1
+    call ext4_alloc_write_verify
+    test eax, eax
+    jnz .return
+    lea rdi, [rel ext4_alloc_super]
+    xor esi, esi
+    call ext4_alloc_write_verify
+.return:
+    add rsp, 8
+    ret
+
+; M426: preflight original regular files, sparse growth and one new block.
 ; Data before inode publication. State 1 is unsupported; 2 is eligible data
 ; or resize. EIO latches.
 ; Data plan records: physical block, snapshot source, u32 length, zero-tail flag.
@@ -5871,6 +6175,8 @@ ext4_snapshot_sync:
     jz .bad
     cmp eax, EXT4_CACHE_MAX_NODES
     ja .bad
+    mov qword [rel ext4_alloc_physical], 0
+    mov dword [rel ext4_alloc_row], -1
     lea rdi, [rel ext4_resize_plan]
     xor eax, eax
     mov ecx, EXT4_CACHE_MAX_NODES * 2
@@ -6000,9 +6306,36 @@ ext4_snapshot_sync:
     xor eax, eax
     cld
     repe scasb
-    jne .unsupported_saved
+    jne .allocate_hole
     add r15d, edx
     jmp .preflight_block
+.allocate_hole:
+    ; Only growth into an appended logical block is eligible in M426.
+    lea rdx, [rel ext4_resize_plan]
+    mov rax, r12
+    shl rax, 4
+    add rdx, rax
+    cmp qword [rdx], 0
+    je .unsupported_saved
+    ; The bound is ceil(old_size/block_size)*block_size.
+    mov eax, [rdx + 8]
+    mov ecx, [rel ext4_block_size]
+    lea eax, [rax + rcx - 1]
+    neg ecx
+    and eax, ecx
+    cmp r15d, eax
+    jb .unsupported_saved
+    mov rdi, r14
+    mov esi, r15d
+    shr esi, 12
+    call ext4_alloc_prepare
+    cmp rax, -LINUX_ENOSPC
+    je .return
+    cmp rax, -LINUX_EOPNOTSUPP
+    je .unsupported_saved
+    test rax, rax
+    jle .bad
+    mov [rel ext4_alloc_row], r12d
 .mapped_block:
     cmp r13d, EXT4_CACHE_BYTES / 1024
     jae .bad
@@ -6028,6 +6361,15 @@ ext4_snapshot_sync:
     cmp eax, ecx
     cmova eax, ecx
     mov [rdx + 16], rax
+    mov r8, [rel ext4_alloc_physical]
+    cmp [rdx], r8
+    jne .existing_block
+    ; Do not expose stale bytes in the unused tail of a newly allocated block.
+    cmp eax, ecx
+    je .record_done
+    mov dword [rdx + 20], 1
+    jmp .record_done
+.existing_block:
     ; Shrinking clears the now-unused final-block tail before i_size changes.
     cmp eax, ecx
     je .record_done
@@ -6049,6 +6391,21 @@ ext4_snapshot_sync:
 .preflight_done:
     test r13d, r13d
     jz .metadata_start                 ; a wholly sparse file needs no data I/O
+    ; Check allocation metadata against all data destinations.
+    cmp qword [rel ext4_alloc_physical], 0
+    je .check_resize_blocks
+    lea rdi, [rel ext4_writeback_plan]
+    mov ecx, r13d
+    mov rax, [rel ext4_alloc_bitmap_block]
+.check_alloc_alias:
+    cmp qword [rdi], 1
+    jbe .bad
+    cmp [rdi], rax
+    je .bad
+    add rdi, 24
+    dec ecx
+    jnz .check_alloc_alias
+.check_resize_blocks:
     ; A data block must not alias any inode-table block in the resize plan.
     lea rdx, [rel ext4_resize_plan]
     mov r15d, EXT4_CACHE_MAX_NODES
@@ -6056,6 +6413,13 @@ ext4_snapshot_sync:
     mov rax, [rdx]
     test rax, rax
     jz .next_inode_block
+    cmp qword [rel ext4_alloc_physical], 0
+    je .check_inode_data
+    cmp rax, 1
+    jbe .bad
+    cmp rax, [rel ext4_alloc_bitmap_block]
+    je .bad
+.check_inode_data:
     lea rdi, [rel ext4_writeback_plan]
     mov ecx, r13d
 .check_inode_alias:
@@ -6134,6 +6498,12 @@ ext4_snapshot_sync:
     ; Publish each changed inode only after every data block has read back.
     ; Reload the table block for each inode: multiple inodes may share it.
 .metadata_start:
+    cmp qword [rel ext4_alloc_physical], 0
+    je .no_allocation
+    call ext4_alloc_publish
+    test eax, eax
+    jnz .bad
+.no_allocation:
     xor r12d, r12d
 .metadata_row:
     cmp r12d, [rel ext4_namespace + EXT4_NAMESPACE.count]
@@ -6169,6 +6539,21 @@ ext4_snapshot_sync:
     jne .bad
     mov eax, [r13 + 12]
     mov [r14 + EXT4_INODE_SIZE_LO], eax
+    cmp r12d, [rel ext4_alloc_row]
+    jne .inode_checksum
+    lea rdi, [r14 + EXT4_INODE_BLOCK]
+    movzx eax, word [rdi + 2]
+    imul eax, EXT4_EXTENT_SIZE
+    lea rdx, [rdi + EXT4_EXT_HEADER_SIZE + rax]
+    mov eax, [rel ext4_alloc_logical]
+    mov [rdx], eax
+    mov word [rdx + 4], 1
+    mov word [rdx + 6], 0
+    mov eax, [rel ext4_alloc_physical]
+    mov [rdx + 8], eax
+    inc word [rdi + 2]
+    add dword [r14 + EXT4_INODE_BLOCKS_LO], 8
+.inode_checksum:
     mov rdi, r14
     mov esi, [rbp + EXT4_NODE.inode]
     call ext4_inode_checksum
@@ -6196,6 +6581,9 @@ ext4_snapshot_sync:
     cld
     repe cmpsb
     jne .bad
+    cmp r12d, [rel ext4_alloc_row]
+    jne .next_metadata
+    add qword [rbp + EXT4_NODE.blocks], 8
 .next_metadata:
     inc r12d
     jmp .metadata_row
@@ -18759,6 +19147,14 @@ ext4_writeback_plan:
     resq 3 * (EXT4_CACHE_BYTES / 1024)
 ext4_resize_plan:
     resq 2 * EXT4_CACHE_MAX_NODES
+ext4_alloc_physical:
+    resq 1
+ext4_alloc_bitmap_block:
+    resq 1
+ext4_alloc_logical:
+    resd 1
+ext4_alloc_row:
+    resd 1
 ext4_snapshot_free_blocks:
     resb EXT4_CACHE_BYTES / 1024
 ext4_snapshot_plan_blocks:
@@ -18841,6 +19237,12 @@ ext4_gdt_block:
 ext4_inode_block:
     resb 4096
 ext4_data_block:
+    resb 4096
+ext4_alloc_super:
+    resb 4096
+ext4_alloc_gdt:
+    resb 4096
+ext4_alloc_bitmap:
     resb 4096
 alignb 4096
 ext4_root_dir_block:

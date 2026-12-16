@@ -2823,6 +2823,33 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), -LINUX_EOPNOTSUPP)
         self.assertEqual(state.snapshot_disk_files[13], (16387, (20, 42, 31, None, None)))
 
+        # M426: allocate one block beyond old EOF, preserving prior mappings,
+        # zeroing stale tail bytes, and consuming precisely one free bit.
+        state = mounted()
+        state.snapshot_disk_free_blocks = {80, 81}
+        fd = op(b"/bin/busybox")
+        count = state.namespace[13].blocks
+        self.assertEqual(write(fd, b"X", 12290), 1)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_files[13], (12291, (20, 42, 31, 80)))
+        self.assertEqual(state.snapshot_disk_free_blocks, {81})
+        self.assertEqual(state.snapshot_disk_blocks[80], b"\0\0X" + b"\0" * 4093)
+        self.assertEqual(state.namespace[13].blocks, count + 8)
+        self.assertFalse(state.snapshot_dirty)
+        for free, second_hole, error in ((set(), False, -LINUX_ENOSPC),
+                                         ({80, 81}, True, -LINUX_EOPNOTSUPP)):
+            state = mounted()
+            state.snapshot_disk_free_blocks = free
+            fd = op(b"/bin/busybox")
+            self.assertEqual(write(fd, b"X", 12290), 1)
+            if second_hole:
+                self.assertEqual(write(fd, b"Y", 16384), 1)
+            original = state.snapshot_disk_blocks.copy()
+            self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), error)
+            self.assertEqual(state.snapshot_disk_blocks, original)
+            self.assertEqual(state.snapshot_disk_free_blocks, free)
+            self.assertTrue(state.snapshot_dirty)
+
         for mapping, expected in (
             ((20, 42, None), -LINUX_EOPNOTSUPP),
             ((20, 42, 20), -LINUX_EIO),

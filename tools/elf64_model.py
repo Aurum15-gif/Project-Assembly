@@ -2032,6 +2032,8 @@ class BootstrapSyscallState:
     # None represents a hole. Disk blocks include the bytes beyond EOF.
     snapshot_disk_files: dict[int, tuple[int, tuple[int | None, ...]]] = field(default_factory=dict)
     snapshot_disk_blocks: dict[int, bytes] = field(default_factory=dict)
+    # None = unsupported allocator layout; a set models verified free bits.
+    snapshot_disk_free_blocks: set[int] | None = None
     snapshot_dirty_inodes: set[int] = field(default_factory=set)
     snapshot_writeback_failed: bool = False
     snapshot_used: int | None = None
@@ -2244,6 +2246,7 @@ class BootstrapSyscallState:
             return -LINUX_EOPNOTSUPP
         plan = []
         resize_plan = {}
+        allocation = None
         seen = set()
         block_size = self.root_block_size
 
@@ -2278,9 +2281,28 @@ class BootstrapSyscallState:
                 start = logical * block_size
                 data = node.data[start:start + block_size]
                 if block is None:
-                    if any(data):
+                    if not any(data):
+                        continue
+                    # Single appended initialized extent per sync, with a
+                    # free slot in the inline extent root.
+                    original = mapping[1]
+                    runs = sum(p is not None and
+                               (i == 0 or original[i - 1] is None or original[i - 1] + 1 != p)
+                               for i, p in enumerate(original))
+                    if (self.snapshot_disk_free_blocks is None or block_size != 4096
+                            or allocation is not None or logical < len(original)
+                            or new_size <= size or runs >= 4):
                         return unsupported()
-                    continue
+                    if not self.snapshot_disk_free_blocks:
+                        return -LINUX_ENOSPC
+                    block = min(self.snapshot_disk_free_blocks)
+                    if block <= 1 or block in self.snapshot_disk_blocks:
+                        return bad()
+                    allocation = (ino, block)
+                    updated = list(resize_plan[ino][1])
+                    updated[logical] = block
+                    resize_plan[ino] = (new_size, tuple(updated))
+                    data = data.ljust(block_size, b"\0")
                 if block <= 0 or block in seen:
                     return bad()
                 seen.add(block)
@@ -2293,10 +2315,18 @@ class BootstrapSyscallState:
         # A transfer error can follow earlier successful writes. Retain all
         # dirty state and latch EIO; this is not a crash-atomic transaction.
         for block, data in plan:
+            if allocation is not None and block == allocation[1]:
+                self.snapshot_disk_blocks[block] = data
+                continue
             original = self.snapshot_disk_blocks.get(block)
             if original is None or len(original) != block_size:
                 return bad()
             self.snapshot_disk_blocks[block] = data + original[len(data):]
+        if allocation is not None:
+            ino, block = allocation
+            self.snapshot_disk_free_blocks.remove(block)
+            self._publish_snapshot_file(replace(self.namespace[ino], blocks=self.namespace[ino].blocks + 8),
+                                        data_only=True)
         self.snapshot_disk_files.update(resize_plan)
         self.snapshot_dirty = False
         self.snapshot_data_only = False

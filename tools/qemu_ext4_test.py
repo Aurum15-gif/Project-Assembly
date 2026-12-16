@@ -130,13 +130,13 @@ def main() -> None:
         # READY requires that probe to return normally as well as mount success.
         boot(image, "nested", inodes=6)
         # Inspect the QEMU-owned disk copy, not the original fixture. The
-        # CPL3 grows the file into a new logical hole without disk allocation.
+        # CPL3 appends one initialized block and publishes its allocation.
         disk = nvme_image_path(BUILD / "ext4-test" / "nested")
         result = subprocess.run(
             ["debugfs", "-R", "cat /lost+found/nested/payload", str(disk)],
             check=True, capture_output=True, timeout=15,
         )
-        expected = b"A" * BLOCK_SIZE + b"B" * BLOCK_SIZE + b"end" + b"\0" * BLOCK_SIZE
+        expected = b"A" * BLOCK_SIZE + b"B" * BLOCK_SIZE + b"end" + b"\0" * (BLOCK_SIZE - 1) + b"X"
         if result.stdout != expected:
             raise RuntimeError("nested mapped-file disk readback differs from expected bytes")
         path = "/lost+found/nested/payload"
@@ -148,10 +148,21 @@ def main() -> None:
             return int(result.stdout)
         if [mapping(disk, i) for i in range(3)] != [mapping(image, i) for i in range(3)]:
             raise RuntimeError("sparse growth changed the original physical mapping")
-        if mapping(disk, 3) != 0:
-            raise RuntimeError("sparse growth allocated a disk block")
+        new_block = mapping(disk, 3)
+        if new_block <= 0 or mapping(image, 3) != 0:
+            raise RuntimeError("initialized extent allocation missing")
+        def free_blocks(volume):
+            with volume.open("rb") as stream:
+                stream.seek(1024 + 12)
+                return struct.unpack("<I", stream.read(4))[0]
+        if free_blocks(disk) != free_blocks(image) - 1:
+            raise RuntimeError("allocation did not consume exactly one free block")
+        with disk.open("rb") as stream:
+            stream.seek(new_block * BLOCK_SIZE)
+            if stream.read(BLOCK_SIZE) != b"\0\0X" + b"\0" * (BLOCK_SIZE - 3):
+                raise RuntimeError("new block was not initialized through its tail")
         subprocess.run(["e2fsck", "-fn", str(disk)], check=True, timeout=30, capture_output=True)
-        print("M425 sparse growth persistence, unchanged mappings and filesystem check passed")
+        print("M426 initialized extent allocation, counters, zero tail and filesystem check passed")
         if args.writeback_only:
             return
         with image.open("r+b") as stream:
