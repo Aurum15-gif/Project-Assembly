@@ -2,7 +2,8 @@
 # Construct a stock Debian bookworm userspace from a fixed archive snapshot.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-IMAGE="$ROOT/build/nvme-ext4-debian.img"
+CACHE="$ROOT/.debian-fixture"
+IMAGE="$CACHE/nvme-ext4-debian.img"
 SNAPSHOT=https://snapshot.debian.org/archive/debian/20250115T000000Z/
 if [[ "$EUID" != 0 ]]; then
     echo 'Run sudo make debian-fixture (root is required to preserve Debian file ownership).' >&2
@@ -11,8 +12,15 @@ fi
 for tool in mmdebstrap mkfs.ext4 chroot truncate; do
     command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
 done
-mkdir -p "$ROOT/build"
-WORK="$(mktemp -d "$ROOT/build/.debian-fixture.XXXXXX")"
+if [[ -L "$CACHE" || ( -e "$CACHE" && ! -d "$CACHE" ) ]]; then
+    echo "Refusing non-directory or symbolic-link fixture cache: $CACHE" >&2
+    exit 1
+fi
+mkdir -p "$CACHE"
+if [[ -n "${SUDO_UID:-}" && -n "${SUDO_GID:-}" ]]; then
+    chown "$SUDO_UID:$SUDO_GID" "$CACHE"
+fi
+WORK="$(mktemp -d "$CACHE/.work.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 CONTENT="$WORK/root"
 export SOURCE_DATE_EPOCH=1736899200

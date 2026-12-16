@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M473)
+## Stage 7 status and next steps (M474)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -190,7 +190,7 @@ Debian userland needs much more, in roughly this order:
    Debian root filesystem image and a QEMU test that boots it, waits for a
    `login:` prompt on the serial console, logs in and checks a shell command's
    output. Record its baseline; like `make busybox-test`, it passes only when
-   the whole sequence works. M473 adds `make debian-fixture` and `make debian-test` (see [Stage 7 fixture](docs/DEBIAN_TEST.md)). The actual QEMU baseline is not yet measured; the known source-level blockers are the bounded ext4 snapshot and lack of dynamic ELF/process support. The harness requires an actual authenticated login and shell output, not kernel READY.
+   the whole sequence works. M473 adds `make debian-fixture` and `make debian-test` (see [Stage 7 fixture](docs/DEBIAN_TEST.md)). M474 preserves the Debian fixture outside transactional native builds and adds an optional runner baseline step for an owner-provisioned image. The actual QEMU baseline is not yet measured; the known source-level blockers are the bounded ext4 snapshot and lack of dynamic ELF/process support. The harness requires an actual authenticated login and shell output, not kernel READY.
 2. **Storage at Debian scale.** The ext4 snapshot is a 4 MiB arena with at
    most 128 nodes; a minimal Debian root has thousands of files. Replace it
    with on-demand inode, directory and block reads behind a page cache.

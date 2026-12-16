@@ -29,7 +29,7 @@ class TransactionalBuildTests(unittest.TestCase):
             self.project,
             ignore=shutil.ignore_patterns(
                 ".git", "build", ".build.lock", ".build-staging.*", ".build-backup.*",
-                "__pycache__", "*.pyc",
+                "__pycache__", "*.pyc", ".debian-fixture",
             ),
         )
         self.fake_bin = self.temp_root / "fake-bin"
@@ -206,6 +206,37 @@ class TransactionalBuildTests(unittest.TestCase):
         verifier_args = self.log_path.read_text(encoding="utf-8")
         self.assertIn("--build-dir", verifier_args)
         self.assertIn(".build-staging.", verifier_args)
+        self._assert_no_temporary_build_paths()
+
+    def test_debian_fixture_survives_make_debian_test(self) -> None:
+        # Exercise the actual make target and harness through fixture validation.
+        # The native tools are deterministic fakes; intentionally invalid OVMF
+        # paths stop the harness before copying the image or starting QEMU.
+        cache = self.project / ".debian-fixture"
+        cache.mkdir()
+        fixture = cache / "nvme-ext4-debian.img"
+        with fixture.open("wb") as stream:
+            stream.write(b"fixture sentinel")
+            stream.truncate(512 * 1024 * 1024)
+        self._write_tool("qemu-system-x86_64", "#!/bin/sh\nexit 99\n")
+        env = os.environ.copy()
+        env.update({
+            "PATH": f"{self.fake_bin}:{env.get('PATH', '')}",
+            "FAKE_TOOL_LOG": str(self.log_path),
+            "OVMF_CODE": str(self.temp_root / "missing-code.fd"),
+            "OVMF_VARS": str(self.temp_root / "missing-vars.fd"),
+        })
+        result = subprocess.run(
+            ["make", "debian-test"], cwd=self.project, env=env,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, timeout=60, check=False,
+        )
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("Debian QEMU test: MISSING_FIRMWARE", result.stdout)
+        self.assertTrue((self.project / "build/esp/EFI/BOOT/BOOTX64.EFI").is_file())
+        self.assertEqual(fixture.stat().st_size, 512 * 1024 * 1024)
+        with fixture.open("rb") as stream:
+            self.assertEqual(stream.read(16), b"fixture sentinel")
         self._assert_no_temporary_build_paths()
 
     def test_symbolic_build_path_is_rejected_without_touching_target(self) -> None:
