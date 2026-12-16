@@ -338,3 +338,19 @@ This supports repeated nonempty file creation and deletion without consuming
 new arena space for each cycle. The arena high-water mark is unchanged by
 reuse; superseded relocation ranges and general free-space allocation are
 not yet reclaimed. All mutations remain volatile.
+
+## M410 relocation-range reclamation
+
+Growth beyond an inode's retained capacity first searches a bounded block
+free map for a contiguous abandoned range, then tries the unused arena
+tail. A successful relocation reserves the distinct destination before
+releasing the old range. Adjacent abandoned blocks naturally coalesce in
+the map; partial allocation leaves the rest available. Failure leaves the
+node, free map, and high-water mark unchanged. Existing contents are
+copied, newly exposed bytes zero-filled, and canonical child-entry
+pointers rebased for relocated directories. Inode rows, descriptor
+cookies, and all other backing reservations remain stable. The map is
+reset on mount and indexed by filesystem block (1024–4096 bytes).
+Directory creation's initial-block and combined parent/child preflight
+remain conservative tail checks; general allocation/compaction and
+persistent storage remain deferred. Detached backing still follows M409.

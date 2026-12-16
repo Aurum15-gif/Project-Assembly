@@ -2023,6 +2023,8 @@ class BootstrapSyscallState:
     snapshot_dirty: bool = False
     snapshot_used: int | None = None
     snapshot_capacities: dict[int, int] = field(default_factory=dict)
+    snapshot_offsets: dict[int, int] = field(default_factory=dict)
+    snapshot_free_blocks: set[int] = field(default_factory=set)
 
     @staticmethod
     def _nonempty_path_error(address, readable_ranges, user_memory):
@@ -2246,6 +2248,20 @@ class BootstrapSyscallState:
                 return 0
         return -LINUX_ENOENT
 
+    def _snapshot_layout(self):
+        # Mount reservations are contiguous in namespace insertion order.
+        # Once mutations begin, keep their byte offsets independently of size.
+        if self.snapshot_offsets:
+            return self.snapshot_offsets.copy()
+        offsets = {}
+        cursor = 0
+        block = self.root_block_size
+        for inode, node in self.namespace.items():
+            offsets[inode] = cursor
+            cursor += self.snapshot_capacities.get(
+                inode, (len(node.data) + block - 1) // block * block)
+        return offsets
+
     def _create_snapshot_file(self, parent_inode, name, mode, *, is_dir=False):
         parent = self.namespace[parent_inode]
         if parent.kind != 2:
@@ -2309,6 +2325,9 @@ class BootstrapSyscallState:
                 return error
             parent = self.namespace[parent_inode]
             directory = bytearray(parent.data)
+        self.snapshot_offsets = self._snapshot_layout()
+        if reusable is None or not retained:
+            self.snapshot_offsets[inode] = 0
         if reusable is not None:
             # Keep the reservation attached to the reused row. The new
             # logical contents are empty (or a freshly initialized directory).
@@ -2329,7 +2348,10 @@ class BootstrapSyscallState:
             struct.pack_into("<IHBB", child, 12, parent_inode, block - 12, 2, filetype)
             child[20:22] = b".."
             data = bytes(child)
-            self.snapshot_used = (self.snapshot_used if self.snapshot_used is not None else used) + child_cost
+            tail = self.snapshot_used if self.snapshot_used is not None else used
+            if child_cost:
+                self.snapshot_offsets[inode] = tail
+            self.snapshot_used = tail + child_cost
             self.snapshot_capacities[inode] = max(retained, block)
         node = Ext4Node(inode, parent_inode, name, (0o040000 if is_dir else 0o100000) | (mode & ~self.umask & 0o777),
                         self.fsids[0], self.fsids[1], 2 if is_dir else 1, len(data) // 512, data)
@@ -2349,10 +2371,30 @@ class BootstrapSyscallState:
             used = sum(rounded(len(row.data)) for row in self.namespace.values())
         capacity = self.snapshot_capacities.get(inode, rounded(len(node.data)))
         if size > capacity:
-            capacity = rounded(size)
-            if used + capacity > EXT4_CACHE_BYTES:
+            new_capacity = rounded(size)
+            needed = new_capacity // block
+            start = None
+            run = 0
+            for index in range(used // block):
+                run = run + 1 if index in self.snapshot_free_blocks else 0
+                if run == needed:
+                    start = index + 1 - needed
+                    break
+            if start is None and used + new_capacity > EXT4_CACHE_BYTES:
                 return -LINUX_ENOSPC
-            used += capacity
+            offsets = self._snapshot_layout()
+            if start is None:
+                destination = used
+                used += new_capacity
+            else:
+                destination = start * block
+                self.snapshot_free_blocks.difference_update(range(start, start + needed))
+            if capacity:
+                old = offsets[inode] // block
+                self.snapshot_free_blocks.update(range(old, old + capacity // block))
+            offsets[inode] = destination
+            self.snapshot_offsets = offsets
+            capacity = new_capacity
         self.snapshot_used = used
         self.snapshot_capacities[inode] = capacity
         self._publish_snapshot_file(replace(node, data=node.data[:size].ljust(size, b"\0"),

@@ -1,0 +1,19 @@
+M410 — Snapshot relocation-range reclamation
+=============================================
+
+Track abandoned backing ranges in a bounded block free map and prefer a
+contiguous free run when growing beyond retained capacity. Reserve a
+distinct destination before releasing the old reservation. Existing
+contents, zero-filled growth, inode identity and directory pointer
+rebasing are preserved; adjacent abandoned runs coalesce naturally.
+
+The reference regression relocates two adjacent allocations, verifies
+their contents and combined free range, then exercises allocation from
+that range with the arena tail exhausted. Oversized failure must not
+change the namespace or allocator state. The existing CPL3 fixture
+continues to exercise growth and repeated backing reuse. Initial mkdir
+allocation and combined parent/child preflight remain tail-conservative.
+General compaction, persistent storage and BusyBox execution remain open.
+
+Validation: local NASM and QEMU unavailable; authoritative self-hosted
+validation required.

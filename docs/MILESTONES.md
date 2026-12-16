@@ -437,3 +437,5 @@ Notes:
 | M408 | Reuse detached inode rows after descriptor, cwd and directory ancestry pins are gone | [progress note](progress/assembly-m408-progress-info.txt) |
 
 | M409 | Reuse detached inode backing with zero-filled replacement files and initialized directories | [progress note](progress/assembly-m409-progress-info.txt) |
+
+| M410 | Reclaim contiguous superseded snapshot relocation ranges for subsequent growth | [progress note](progress/assembly-m410-progress-info.txt) |

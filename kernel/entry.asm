@@ -5934,6 +5934,12 @@ ext4_namespace_mount:
     mov ebx, eax
     test eax, eax
     jnz .discard
+    ; No abandoned ranges exist immediately after a successful mount.
+    lea rdi, [rel ext4_snapshot_free_blocks]
+    xor eax, eax
+    mov ecx, EXT4_CACHE_BYTES / 1024
+    cld
+    rep stosb
     ; The existing user probe must read exactly the post-write file, even
     ; after the DMA scratch page has been reused for unrelated files.
     mov ebx, 8
@@ -7114,11 +7120,65 @@ ext4_snapshot_create:
     pop rbx
     ret
 
-; M402/M404: RDI=pinned node, RSI=new logical size (unsigned).
+; M410: allocate a whole-block range for relocation, preferring the first
+; contiguous abandoned run. RDI=rounded bytes, RAX=address or zero.
+; Free-map bytes are indexed by filesystem block (minimum 1024 bytes).
+; Only superseded reservations are marked free; live rows are never moved.
+ext4_snapshot_allocate_growth:
+    lea rsi, [rel ext4_namespace]
+    mov r8d, edi
+    bsf ecx, [rsi + EXT4_NAMESPACE.block_size]
+    mov r9d, edi
+    shr r9d, cl
+    mov r10d, [rsi + EXT4_NAMESPACE.used]
+    shr r10d, cl
+    lea r11, [rel ext4_snapshot_free_blocks]
+    xor eax, eax
+    xor edx, edx
+.scan:
+    cmp eax, r10d
+    jae .tail
+    cmp byte [r11 + rax], 0
+    je .reset
+    inc edx
+    cmp edx, r9d
+    je .found
+    jmp .next
+.reset:
+    xor edx, edx
+.next:
+    inc eax
+    jmp .scan
+.found:
+    sub eax, edx
+    inc eax
+    lea rdi, [r11 + rax]
+    shl eax, cl
+    mov r8d, eax
+    mov ecx, r9d
+    xor eax, eax
+    cld
+    rep stosb
+    mov eax, r8d
+    add rax, [rsi + EXT4_NAMESPACE.arena]
+    ret
+.tail:
+    mov eax, [rsi + EXT4_NAMESPACE.used]
+    lea edx, [rax + r8]
+    cmp edx, [rsi + EXT4_NAMESPACE.capacity]
+    ja .full
+    mov [rsi + EXT4_NAMESPACE.used], edx
+    add rax, [rsi + EXT4_NAMESPACE.arena]
+    ret
+.full:
+    xor eax, eax
+    ret
+
+; M402/M404/M410: RDI=pinned node, RSI=new logical size (unsigned).
 ; Directories are grown only by the creation routine, which initializes the new record.
-; Return RAX=0 or -ENOSPC. Leaf routine, preserves all callee-saved registers.
-; Initial reservations are block-rounded. Track their capacity separately
-; from logical size; relocations consume the bounded arena monotonically.
+; Return RAX=0 or -ENOSPC; preserves all callee-saved registers.
+; Track block-rounded capacity separately from logical size. Superseded
+; reservations become reusable only after a distinct destination is secured.
 ext4_snapshot_resize:
     cmp rsi, EXT4_CACHE_BYTES
     ja .full
@@ -7149,17 +7209,50 @@ ext4_snapshot_resize:
     lea eax, [r9 + rdx - 1]
     neg edx
     and eax, edx                       ; required new reservation
-    mov edx, [r11 + EXT4_NAMESPACE.used]
-    lea ecx, [rax + rdx]
-    cmp ecx, [r11 + EXT4_NAMESPACE.capacity]
-    ja .full
-    ; No error is possible beyond this point. Copy exactly the old size.
-    mov [r11 + EXT4_NAMESPACE.used], ecx
+    push rcx                         ; old reserved capacity
+    push rax                         ; new reserved capacity
+    push r8
+    push r9
+    push r10
+    push r11
+    sub rsp, 8
+    mov edi, eax
+    call ext4_snapshot_allocate_growth
+    add rsp, 8
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    mov rdi, rax
+    pop rax
+    pop rcx
+    test rdi, rdi
+    jz .full
+    ; No error or other allocation is possible beyond this point.
     mov [r10], eax
-    mov rdi, [r11 + EXT4_NAMESPACE.arena]
-    add rdi, rdx
     mov rsi, [r8 + EXT4_NODE.data]
     mov [r8 + EXT4_NODE.data], rdi
+    test ecx, ecx
+    jz .copy_old
+    ; The destination is disjoint. Release the old reservation into
+    ; the free map; its bytes remain intact until the copy completes.
+    push rdi
+    push rsi
+    mov eax, ecx
+    mov rdx, rsi
+    sub rdx, [r11 + EXT4_NAMESPACE.arena]
+    bsf ecx, [r11 + EXT4_NAMESPACE.block_size]
+    shr eax, cl
+    shr rdx, cl
+    lea rdi, [rel ext4_snapshot_free_blocks]
+    add rdi, rdx
+    mov ecx, eax
+    mov al, 1
+    cld
+    rep stosb
+    pop rsi
+    pop rdi
+.copy_old:
     mov ecx, [r8 + EXT4_NODE.size]
     cld
     rep movsb
@@ -16693,6 +16786,8 @@ ext4_create_name_length:
 alignb 4
 ext4_snapshot_capacities:
     resd EXT4_CACHE_MAX_NODES
+ext4_snapshot_free_blocks:
+    resb EXT4_CACHE_BYTES / 1024
 alignb 8
 ext4_namespace_physical:
     resq 1
