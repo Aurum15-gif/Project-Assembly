@@ -2257,6 +2257,7 @@ class BootstrapSyscallState:
         staged_roots = {}
         released = set()
         changed_roots = {}
+        removed_parents = set()
         seen = set()
         block_size = self.root_block_size
         leaf_addresses = [
@@ -2290,14 +2291,23 @@ class BootstrapSyscallState:
                     return unsupported()
                 blocks = (new_size + block_size - 1) // block_size
                 if blocks < len(physical):
-                    if ino in self.snapshot_disk_index_parents:
-                        return unsupported()
+                    parent = self.snapshot_disk_index_parents.get(ino)
                     # Skip holes; only mapped blocks consume a release slot.
                     tail = tuple(p for p in physical[blocks:] if p is not None)
                     leaf = self.snapshot_disk_index_leaves.get(ino)
                     rightmost_key = 0
+                    if parent is not None:
+                        if not isinstance(leaf, tuple) or not 1 <= len(leaf) <= 340:
+                            return unsupported()
+                        if (parent <= 1 or parent in physical or parent in leaf_addresses
+                                or parent not in self.snapshot_disk_blocks
+                                or (self.snapshot_disk_free_blocks is not None
+                                    and parent in self.snapshot_disk_free_blocks)
+                                or list(self.snapshot_disk_index_parents.values()).count(parent) != 1):
+                            return bad()
                     if isinstance(leaf, tuple):
-                        if not 2 <= len(leaf) <= 4:
+                        if not (1 if parent is not None else 2) <= len(leaf) <= (
+                                340 if parent is not None else 4):
                             return unsupported()
                         keys = [key for key, _ in leaf]
                         if keys != sorted(set(keys)) or any(
@@ -2323,7 +2333,7 @@ class BootstrapSyscallState:
                                for i, p in enumerate(physical) if i >= rightmost_key)
                     if runs > (340 if leaf is not None else 4):
                         return unsupported()
-                    if node.blocks < 8 * (len(tail) + len(children)):
+                    if node.blocks < 8 * (len(tail) + len(children) + (parent is not None)):
                         return bad()
                     for block in reversed(tail):
                         if (block <= 1 or block in self.snapshot_disk_free_blocks
@@ -2346,8 +2356,16 @@ class BootstrapSyscallState:
                                 return bad()
                             released.add(b)
                         if emptied:
-                            changed_roots[ino] = (remaining if len(remaining) > 1 else
-                                                  remaining[0][1] if remaining else None)
+                            if parent is not None:
+                                changed_roots[ino] = remaining or None
+                                if not remaining:
+                                    if parent in seen or parent in released:
+                                        return bad()
+                                    released.add(parent)
+                                    removed_parents.add(ino)
+                            else:
+                                changed_roots[ino] = (remaining if len(remaining) > 1 else
+                                                      remaining[0][1] if remaining else None)
                     if tail:
                         allocation_inode = ino
                     physical = physical[:blocks]
@@ -2488,6 +2506,8 @@ class BootstrapSyscallState:
                     del self.snapshot_disk_index_leaves[ino]
                 else:
                     self.snapshot_disk_index_leaves[ino] = root
+            for ino in removed_parents:
+                del self.snapshot_disk_index_parents[ino]
             self.snapshot_disk_free_blocks.update(released)
             for block in released:
                 del self.snapshot_disk_blocks[block]

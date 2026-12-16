@@ -1,0 +1,10 @@
+M443 — Depth-two tail release
+=============================
+
+Release mapped tail blocks across the authenticated leaves of a single
+external parent. Unlink empty children and free the parent on complete
+collapse to an inline root. Retain all metadata addresses in alias checks;
+publish shortened references before allocation metadata. Model and QEMU
+fixtures cover retained and collapsed trees, counters, checksums and
+filesystem consistency. Self-hosted native validation is required.
+Multiple parents, crash atomicity and BusyBox execution remain open.

@@ -6076,13 +6076,11 @@ ext4_alloc_prepare:
     ja .bad
     cmp word [rdi + 6], 0
     je .root_ready
-    ; Append, release or unlink the rightmost existing depth-one leaf.
+    ; Append or release through one external parent at depth two.
     ; Fully removed leaves need no writeback; stage at most one surviving leaf.
     cmp word [rdi + 6], 1
     je .indexed_ready
     cmp word [rdi + 6], 2
-    jne .unsupported
-    cmp dword [rsp], 0
     jne .unsupported
     cmp word [rdi + 2], 1
     jne .unsupported
@@ -6111,7 +6109,7 @@ ext4_alloc_prepare:
     test eax, eax
     jg .unsupported
     neg eax
-    cmp eax, EXT4_CACHE_BYTES / 4096 + EXT4_EXTENT_ROOT_MAX
+    cmp eax, EXT4_CACHE_BYTES / 4096 + 341
     jae .unsupported
     inc eax
     shl eax, 3
@@ -6124,6 +6122,13 @@ ext4_alloc_prepare:
     cmp word [rdi + 6], 0
     je .release_sectors
     movzx ecx, word [rdi + 2]
+    cmp word [rdi + 6], 2
+    jne .release_metadata_sectors
+    cmp dword [rel ext4_alloc_count], 0
+    je .release_metadata_sectors
+    movzx ecx, word [rel ext4_alloc_parent + 2]
+    inc ecx
+.release_metadata_sectors:
     lea eax, [rax + rcx * 8]
 .release_sectors:
     cmp [r12 + EXT4_INODE_BLOCKS_LO], eax
@@ -6135,13 +6140,17 @@ ext4_alloc_prepare:
     ; The previous leaf was removed. Load the next surviving rightmost
     ; child from the private root; all original children were authenticated
     ; and their reservations checked before the first release.
-    movzx eax, word [rel ext4_alloc_leaf + 2]
+    lea rdi, [rel ext4_alloc_leaf]
+    cmp word [rdi + 6], 2
+    jne .reload_child
+    lea rdi, [rel ext4_alloc_parent]
+.reload_child:
+    movzx eax, word [rdi + 2]
     test eax, eax
     jz .bad
     dec eax
     imul eax, EXT4_EXTENT_SIZE
-    lea rdi, [rel ext4_alloc_leaf + EXT4_EXT_HEADER_SIZE]
-    mov esi, [rdi + rax + 4]
+    mov esi, [rdi + EXT4_EXT_HEADER_SIZE + rax + 4]
     mov [rel ext4_alloc_leaf_block], rsi
     lea rdi, [rel ext4_alloc_external]
     call ext4_read_block
@@ -6189,6 +6198,15 @@ ext4_alloc_prepare:
     lea rdi, [rel ext4_alloc_parent]
     mov ecx, 4096 / 8
     rep movsq
+    cmp dword [rsp], 0
+    je .stage_root
+    ; At least one released data block, all leaves and the parent must
+    ; be accounted for before the first release.
+    movzx eax, word [rel ext4_alloc_parent + 2]
+    add eax, 2
+    shl eax, 3
+    cmp [rsp + 12], eax
+    jb .bad
 .stage_root:
     ; Stage the original root separately from its rightmost leaf.
     lea rsi, [r12 + EXT4_INODE_BLOCK]
@@ -6648,7 +6666,7 @@ ext4_alloc_prepare:
     je .bad
     ; A released data block must not alias any sibling extent metadata.
     lea r10, [rel ext4_alloc_index_blocks]
-    mov ecx, EXT4_EXTENT_ROOT_MAX
+    mov ecx, 341
 .release_child_alias:
     cmp r15, [r10]
     je .bad
@@ -6686,8 +6704,10 @@ ext4_alloc_prepare:
     inc word [r12 + EXT4_BG_FREE_BLOCKS_LO]
     inc dword [rbp + EXT4_SB_FREE_BLOCKS_LO]
     mov byte [rel ext4_alloc_leaf_collapsed], 1
-    ; Remove only the rightmost index. Preserve the header and other slots
-    ; unless the final child disappears and the root becomes inline.
+    ; Remove the rightmost index from its actual parent.
+    cmp word [rel ext4_alloc_leaf + 6], 2
+    je .release_external_index
+    ; Preserve the header and other slots unless the last child disappears.
     movzx ecx, word [rel ext4_alloc_leaf + 2]
     dec ecx
     mov [rel ext4_alloc_leaf + 2], cx
@@ -6698,6 +6718,33 @@ ext4_alloc_prepare:
     mov qword [r8], 0
     mov dword [r8 + 8], 0
     jmp .checksum_metadata
+.release_external_index:
+    movzx ecx, word [rel ext4_alloc_parent + 2]
+    test ecx, ecx
+    jz .bad
+    dec ecx
+    mov [rel ext4_alloc_parent + 2], cx
+    jz .release_empty_parent
+    imul ecx, EXT4_EXTENT_SIZE
+    lea r8, [rel ext4_alloc_parent + EXT4_EXT_HEADER_SIZE]
+    mov qword [r8 + rcx], 0
+    mov dword [r8 + rcx + 8], 0
+    mov rcx, [rel ext4_alloc_index_blocks + 340 * 8]
+    mov [rel ext4_alloc_parent_block], rcx
+    jmp .checksum_metadata
+.release_empty_parent:
+    ; No child remains: release the parent only after the inline root is
+    ; durable. The parent and all children remain in alias checks.
+    mov rcx, [rel ext4_alloc_index_blocks + 340 * 8]
+    test rcx, rcx
+    jz .bad
+    btr dword [rdi], ecx
+    jnc .bad
+    mov [rdx + rax * 8 + 16], rcx
+    dec dword [rel ext4_alloc_count]
+    inc word [r12 + EXT4_BG_FREE_BLOCKS_LO]
+    inc dword [rbp + EXT4_SB_FREE_BLOCKS_LO]
+    mov qword [rel ext4_alloc_parent_block], 0
 .empty_inline_root:
     push rdi
     lea rdi, [rel ext4_alloc_leaf]
@@ -6806,9 +6853,9 @@ ext4_alloc_leaf_publish:
 .current_leaf:
     ; An emptied leaf is unlinked by the inode, not written back empty.
     cmp byte [rel ext4_alloc_leaf_collapsed], 0
-    jne .none
+    jne .parent
     cmp qword [rel ext4_alloc_leaf_block], 0
-    je .none
+    je .parent
     mov eax, [rel ext4_alloc_leaf_seed]
     lea rdi, [rel ext4_alloc_external]
     mov ecx, 4092
@@ -6819,7 +6866,9 @@ ext4_alloc_leaf_publish:
     call ext4_alloc_write_verify
     test eax, eax
     jnz .return
-    ; Only after both leaves are durable may their changed parent be written.
+.parent:
+    ; Publish a shortened parent even when its last leaf was unlinked,
+    ; or an expanded parent after both new/modified leaves are durable.
     cmp qword [rel ext4_alloc_parent_block], 0
     je .none
     mov eax, [rel ext4_alloc_leaf_seed]
@@ -20030,7 +20079,7 @@ ext4_read_index_blocks:
 ext4_alloc_index_blocks:
     resq 341
 ext4_release_blocks:
-    resq EXT4_CACHE_BYTES / 4096 + EXT4_EXTENT_ROOT_MAX
+    resq EXT4_CACHE_BYTES / 4096 + 341
 ext4_alloc_leaf:
     resb EXT4_EXT_HEADER_SIZE + EXT4_EXTENT_ROOT_MAX * EXT4_EXTENT_SIZE
 ext4_snapshot_free_blocks:
