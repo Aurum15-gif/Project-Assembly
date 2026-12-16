@@ -3525,6 +3525,69 @@ class BootstrapSyscallTests(unittest.TestCase):
             -LINUX_EBADF,
         )
 
+    def test_fd_index_bits_do_not_alias_ext4_directory_type(self) -> None:
+        # Eventfd index 4 sets bit 0x04, which is also the ext4-directory tag.
+        event_state = BootstrapSyscallState()
+        event_fds = [
+            self._dispatch(event_state, syscall_number=290, arg0=0).return_value
+            for _ in range(5)
+        ]
+        self.assertEqual(event_fds, [3, 4, 5, 6, 7])
+        event_fd = event_fds[4]
+        self.assertEqual(self._dispatch(
+            event_state, syscall_number=LINUX_SYS_FCHDIR, arg0=event_fd,
+        ).return_value, -LINUX_ENOTDIR)
+        self.assertEqual(self._dispatch(
+            event_state, syscall_number=LINUX_SYS_FSYNC, arg0=event_fd,
+        ).return_value, -LINUX_EINVAL)
+        self.assertEqual(self._dispatch(
+            event_state, syscall_number=LINUX_SYS_FADVISE64,
+            arg0=event_fd, arg1=0, arg2=0, arg3=0,
+        ).return_value, -LINUX_EINVAL)
+        self.assertEqual(self._dispatch(
+            event_state, syscall_number=LINUX_SYS_FCHMOD,
+            arg0=event_fd, arg1=0o644,
+        ).return_value, -LINUX_EPERM)
+        self.assertEqual(self._dispatch(
+            event_state, syscall_number=LINUX_SYS_FCHOWN,
+            arg0=event_fd, arg1=1000, arg2=1000,
+        ).return_value, -LINUX_EPERM)
+
+        # Pipe index 4 has the same overlapping bit; it remains a FIFO.
+        pipe_state = BootstrapSyscallState()
+        pipe_fds = []
+        writable = ((0x70000000, 0x70001000),)
+        for _ in range(5):
+            result = self._dispatch(
+                pipe_state, syscall_number=22, arg0=0x70000000,
+                writable_ranges=writable,
+            )
+            self.assertEqual(result.return_value, 0)
+            pipe_fds = [
+                int.from_bytes(result.output[:4], "little"),
+                int.from_bytes(result.output[4:8], "little"),
+            ]
+        self.assertEqual(pipe_fds, [11, 12])
+        pipe_fd = pipe_fds[0]
+        self.assertEqual(self._dispatch(
+            pipe_state, syscall_number=LINUX_SYS_FCHDIR, arg0=pipe_fd,
+        ).return_value, -LINUX_ENOTDIR)
+        self.assertEqual(self._dispatch(
+            pipe_state, syscall_number=LINUX_SYS_FSYNC, arg0=pipe_fd,
+        ).return_value, -LINUX_EINVAL)
+        self.assertEqual(self._dispatch(
+            pipe_state, syscall_number=LINUX_SYS_FADVISE64,
+            arg0=pipe_fd, arg1=0, arg2=0, arg3=0,
+        ).return_value, -LINUX_ESPIPE)
+        self.assertEqual(self._dispatch(
+            pipe_state, syscall_number=LINUX_SYS_FCHMOD,
+            arg0=pipe_fd, arg1=0o644,
+        ).return_value, -LINUX_EPERM)
+        self.assertEqual(self._dispatch(
+            pipe_state, syscall_number=LINUX_SYS_FCHOWN,
+            arg0=pipe_fd, arg1=1000, arg2=1000,
+        ).return_value, -LINUX_EPERM)
+
     def test_ext4_root_directory_openat_relative_and_fstat(self) -> None:
         stack = ((0x70000000, 0x70004000),)
         memory_buffer = bytearray(0x4000)
