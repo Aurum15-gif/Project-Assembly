@@ -301,30 +301,35 @@ def main() -> None:
         boot(multi, "multi-child-payload", inodes=6)
         multi_disk = nvme_image_path(BUILD / "ext4-test" / "multi-child-payload")
         final = multi_disk.read_bytes()
-        if (final[pos + 0x28:pos + 0x28 + 60] != data[pos + 0x28:pos + 0x28 + 60]
+        retained_root = bytearray(data[pos + 0x28:pos + 0x28 + 60])
+        struct.pack_into("<H", retained_root, 2, 1)
+        retained_root[24:36] = bytes(12)
+        if (final[pos + 0x28:pos + 0x28 + 60] != retained_root
                 or final[leaf * BLOCK_SIZE:(leaf + 1) * BLOCK_SIZE] != data[leaf * BLOCK_SIZE:(leaf + 1) * BLOCK_SIZE]
-                or struct.unpack_from("<I", final, pos + 0x1c)[0] != 32):
-            raise RuntimeError("multi-child release changed the root, earlier leaf or sector accounting")
+                or struct.unpack_from("<I", final, pos + 0x1c)[0] != 16):
+            raise RuntimeError("rightmost child removal changed retained root/leaf or sector accounting")
         result = subprocess.run(["debugfs", "-R", f"cat {path}", str(multi_disk)],
                                 check=True, capture_output=True, timeout=15)
-        expected = b"A" * BLOCK_SIZE + b"BB"
+        expected = b"A" * BLOCK_SIZE
         if result.stdout != expected:
-            raise RuntimeError("multi-child release data mismatch")
+            raise RuntimeError("rightmost child removal data mismatch")
         added = [b for b in range(2, total)
                  if not data[bitmap_start + b // 8] & (1 << (b % 8))][:2]
-        if ([mapping(multi_disk, i) for i in range(2)] != old_blocks[:2]
-                or any(mapping(multi_disk, i) for i in range(2, 6))
+        if (mapping(multi_disk, 0) != old_blocks[0]
+                or any(mapping(multi_disk, i) for i in range(1, 6))
                 or len(added) != 2
                 or len(set(added + old_blocks + [leaf, second])) != 7
-                or any(allocated(multi_disk, b) for b in added + old_blocks[2:])
-                or not all(allocated(multi_disk, b) for b in old_blocks[:2] + [leaf, second])
-                or free_blocks(multi_disk) != free_blocks(multi) + 1):
-            raise RuntimeError("multi-child release mapping or allocation metadata mismatch")
+                or any(allocated(multi_disk, b) for b in added + old_blocks[1:] + [second])
+                or not all(allocated(multi_disk, b) for b in [old_blocks[0], leaf])
+                or free_blocks(multi_disk) != free_blocks(multi) + 3):
+            raise RuntimeError("rightmost child removal mapping or allocation metadata mismatch")
+        # The freed rightmost leaf still contains its last durable nonempty
+        # state: M435 shrink happened before M436 unlinked the child.
         right = final[second * BLOCK_SIZE:(second + 1) * BLOCK_SIZE]
         if (struct.unpack_from("<HHHH", right) != (0xF30A, 1, 340, 0)
                 or struct.unpack_from("<IHHI", right, 12) != (1, 1, 0, old_blocks[1])
                 or struct.unpack_from("<I", right, 4092)[0] != crc32c(inode_seed, right[:4092])):
-            raise RuntimeError("rightmost retained leaf mapping or checksum mismatch")
+            raise RuntimeError("released leaf did not preserve its last durable checksum")
         with multi_disk.open("rb") as stream:
             for block, contents in ((added[0], b"\0" * (BLOCK_SIZE - 2) + b"XY"),
                                     (added[1], b"12" + b"\0" * (BLOCK_SIZE - 2)),
@@ -333,7 +338,7 @@ def main() -> None:
                 if stream.read(BLOCK_SIZE) != contents:
                     raise RuntimeError("multi-child append initialization or retained tail mismatch")
         subprocess.run(["e2fsck", "-fn", str(multi_disk)], check=True, timeout=30, capture_output=True)
-        print("M435 multi-child rightmost append and release, preserved sibling, bitmap, counters and filesystem check passed")
+        print("M436 rightmost child removal after append and shrink, preserved sibling, bitmap, counters and filesystem check passed")
         if args.writeback_only:
             return
         with image.open("r+b") as stream:

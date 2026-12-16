@@ -3555,7 +3555,7 @@ kernel_elf64_test_image:
     syscall
     test eax, eax
     jnz .bad_snapshot_write
-    ; Multi-child fixture retains the rightmost leaf; single-child collapses.
+    ; Multi-child fixture shrinks then removes its rightmost child.
     mov edi, r12d
     mov rsi, rsp
     push byte LINUX_SYS_FSTAT
@@ -3584,7 +3584,9 @@ kernel_elf64_test_image:
     test eax, eax
     jnz .bad_snapshot_write
     cmp esi, 4097
-    jne .close_mapped_writeback
+    jb .close_mapped_writeback
+    mov si, 4096
+    ja .truncate_mapped
     xor esi, esi
     jmp .truncate_mapped
 .close_mapped_writeback:
@@ -3604,7 +3606,8 @@ kernel_elf64_test_image:
     lea rsi, [rel .write_byte]
     mov edx, 1
     mov r10d, 4097
-    mov eax, LINUX_SYS_PWRITE64
+    push byte LINUX_SYS_PWRITE64
+    pop rax
     syscall
     cmp eax, 1
     jne .bad_snapshot_write
@@ -3612,7 +3615,8 @@ kernel_elf64_test_image:
     mov rsi, rsp
     mov edx, 4
     mov r10d, 4094
-    mov eax, LINUX_SYS_PREAD64
+    push byte LINUX_SYS_PREAD64
+    pop rax
     syscall
     cmp eax, 4
     jne .bad_snapshot_write
@@ -3620,7 +3624,8 @@ kernel_elf64_test_image:
     jne .bad_snapshot_write
     mov edi, r15d
     mov rsi, rsp
-    mov eax, LINUX_SYS_FSTAT
+    push byte LINUX_SYS_FSTAT
+    pop rax
     syscall
     test eax, eax
     jnz .bad_snapshot_write
@@ -3628,21 +3633,24 @@ kernel_elf64_test_image:
     jne .bad_snapshot_write
     mov edi, r14d
     mov esi, ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH
-    mov eax, LINUX_SYS_FTRUNCATE
+    push byte LINUX_SYS_FTRUNCATE
+    pop rax
     syscall
     test eax, eax
     jnz .bad_snapshot_write
     mov edi, r15d
     xor esi, esi
     mov edx, LINUX_SEEK_END
-    mov eax, LINUX_SYS_LSEEK
+    push byte LINUX_SYS_LSEEK
+    pop rax
     syscall
     cmp eax, ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH
     jne .bad_snapshot_write
     ; The final size matches the original disk inode: the transient
     ; unsynchronized growth needs neither allocation nor block release.
     mov edi, r14d
-    mov eax, LINUX_SYS_FSYNC
+    push byte LINUX_SYS_FSYNC
+    pop rax
     syscall
     test rax, rax
     jnz .bad_snapshot_write

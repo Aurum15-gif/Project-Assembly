@@ -3040,10 +3040,55 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=4098), 0)
         self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
         self.assertEqual(state.snapshot_disk_free_blocks, {31, 80, 82})
-        # Removing the rightmost child is still outside this transaction.
+        # M436: remove the rightmost child and retain the earlier leaf.
         self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=4096), 0)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_files[13], (4096, (20,)))
+        self.assertEqual(state.namespace[13].blocks, 16)
+        self.assertEqual(state.snapshot_disk_index_leaves, {13: 60})
+        self.assertEqual(state.snapshot_disk_blocks[60], b"L" * 4096)
+        self.assertEqual(state.snapshot_disk_free_blocks, {31, 42, 61, 80, 82})
+        self.assertNotIn(61, state.snapshot_disk_blocks)
+        self.assertEqual(write(fd, b"Z", 8192), 1)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_files[13], (8193, (20, None, 31)))
+        self.assertEqual(state.namespace[13].blocks, 24)
+        self.assertEqual(state.snapshot_disk_index_leaves, {13: 60})
+        # Removing an additional child in the same sync is rejected with
+        # the original topology and allocation metadata untouched.
+        state = mounted()
+        state.namespace[13] = replace(state.namespace[13], blocks=40)
+        children = ((0, 60), (1, 61))
+        state.snapshot_disk_index_leaves = {13: children}
+        state.snapshot_disk_blocks.update({60: b"L" * 4096, 61: b"R" * 4096})
+        state.snapshot_disk_free_blocks = {80, 82}
+        fd = op(b"/bin/busybox")
+        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=0), 0)
+        before = state.snapshot_disk_blocks.copy()
         self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), -LINUX_EOPNOTSUPP)
-        self.assertEqual(state.snapshot_disk_files[13], (4098, (20, 42)))
+        self.assertEqual(state.snapshot_disk_blocks, before)
+        self.assertEqual(state.snapshot_disk_files[13], (8195, (20, 42, 31)))
+        self.assertEqual(state.snapshot_disk_index_leaves, {13: children})
+        self.assertEqual(state.snapshot_disk_free_blocks, {80, 82})
+        # A three-child tree retains its first two root entries when the
+        # final child is unlinked; a subsequent sync can remove another.
+        state = mounted()
+        state.namespace[13] = replace(state.namespace[13], blocks=48)
+        children = ((0, 60), (1, 61), (2, 62))
+        state.snapshot_disk_index_leaves = {13: children}
+        state.snapshot_disk_blocks.update({60: b"L" * 4096, 61: b"M" * 4096, 62: b"R" * 4096})
+        state.snapshot_disk_free_blocks = {80}
+        fd = op(b"/bin/busybox")
+        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=8192), 0)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_index_leaves, {13: children[:2]})
+        self.assertEqual(state.namespace[13].blocks, 32)
+        self.assertEqual(state.snapshot_disk_free_blocks, {31, 62, 80})
+        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=4096), 0)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_index_leaves, {13: 60})
+        self.assertEqual(state.namespace[13].blocks, 16)
+        self.assertEqual(state.snapshot_disk_free_blocks, {31, 42, 61, 62, 80})
         for children, free in (
                 (((0, 60), (1, 61)), {60, 80, 82}),
                 (((0, 20), (1, 61)), {80, 82}),
@@ -3075,7 +3120,7 @@ class BootstrapSyscallTests(unittest.TestCase):
                 state.snapshot_disk_blocks.setdefault(leaf, b"L" * 4096)
             state.snapshot_disk_free_blocks = free
             fd = op(b"/bin/busybox")
-            self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=4098), 0)
+            self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=4096), 0)
             before = state.snapshot_disk_blocks.copy()
             self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), -LINUX_EIO)
             self.assertEqual(state.snapshot_disk_blocks, before)

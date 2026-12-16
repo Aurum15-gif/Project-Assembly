@@ -806,3 +806,21 @@ two-child fixture appends across a hole then shrinks to two data blocks,
 checking retained bytes, zero tail, rightmost checksum, sibling/root,
 sector/free counts, bitmap and e2fsck. Child removal, deeper mutations,
 tree splits, unwritten extents and crash atomicity remain unsupported.
+
+## M436 rightmost indexed-child removal
+
+A supported depth-one multi-child tree may lose its entire rightmost leaf
+in a single shrink transaction. Stage the original inline root separately,
+remove its final index entry, and retain all earlier index entries and
+external leaves. Stage the emptied leaf's physical block alongside its data
+blocks, preserving all original child addresses for alias checks. Publish
+the shortened checksummed inode and root before freeing any bits; do not
+write an empty leaf. The final child still collapses to an empty inline
+root as in M433. A second mapped release after child removal is rejected
+before disk publication; holes preceding the removed leaf are allowed.
+The model covers two/three-child removal, repeated syncs, regrowth,
+corrupt reservations, and rejection of multi-leaf release. The QEMU fixture
+appends and shrinks before removing the rightmost child, checking retained
+root/sibling, last durable freed leaf, bytes, sector/free counts and e2fsck.
+Multi-leaf transactions, deeper changes, tree splits, unwritten extents
+and crash atomicity remain unsupported.

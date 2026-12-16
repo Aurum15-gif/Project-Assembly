@@ -6002,8 +6002,8 @@ ext4_alloc_prepare:
     ja .bad
     cmp word [rdi + 6], 0
     je .root_ready
-    ; Append or release within the rightmost existing depth-one leaf.
-    ; Removing a child from a multi-child root is not yet supported.
+    ; Append, release or unlink the rightmost existing depth-one leaf.
+    ; At most one external leaf is changed in a transaction.
     cmp word [rdi + 6], 1
     jne .unsupported
     cmp word [rdi + 2], 0
@@ -6026,6 +6026,9 @@ ext4_alloc_prepare:
     jne .reuse_metadata
     jmp .load_metadata
 .release_bounds:
+    ; After unlinking a child, another mapped release would edit its sibling.
+    cmp byte [rel ext4_alloc_leaf_collapsed], 0
+    jne .unsupported
     mov eax, [rel ext4_alloc_count]
     test eax, eax
     jg .unsupported
@@ -6075,6 +6078,12 @@ ext4_alloc_prepare:
     add rdi, 8
     dec ecx
     jnz .record_child
+    ; Stage the original root separately from its rightmost leaf.
+    lea rsi, [r12 + EXT4_INODE_BLOCK]
+    lea rdi, [rel ext4_alloc_leaf]
+    mov ecx, (EXT4_EXT_HEADER_SIZE + EXT4_EXTENT_ROOT_MAX * EXT4_EXTENT_SIZE) / 4
+    cld
+    rep movsd
 .load_super:
     lea rdi, [rel ext4_alloc_super]
     xor esi, esi
@@ -6361,16 +6370,13 @@ ext4_alloc_prepare:
     mov [rdx + rax * 8], r15
     dec dword [rel ext4_alloc_count]
     ; An empty external leaf must not remain reachable. Record its physical
-    ; block separately in the release plan and stage an empty inline root.
-    ; Keep leaf_block for the preflight alias checks, even after collapse.
+    ; block in the release plan and remove its last index from the staged root.
+    ; Keep all original child addresses for the preflight alias checks.
     cmp word [r8 + 2], 0
     jne .checksum_metadata
     mov rcx, [rel ext4_alloc_leaf_block]
     test rcx, rcx
     jz .checksum_metadata
-    ; Only the final child of a single-child root may collapse.
-    cmp qword [rel ext4_alloc_index_blocks + 8], 0
-    jne .unsupported
     btr dword [rdi], ecx
     jnc .bad
     mov [rdx + rax * 8 + 8], rcx
@@ -6378,6 +6384,19 @@ ext4_alloc_prepare:
     inc word [r12 + EXT4_BG_FREE_BLOCKS_LO]
     inc dword [rbp + EXT4_SB_FREE_BLOCKS_LO]
     mov byte [rel ext4_alloc_leaf_collapsed], 1
+    ; Remove only the rightmost index. Preserve the header and other slots
+    ; unless the final child disappears and the root becomes inline.
+    movzx ecx, word [rel ext4_alloc_leaf + 2]
+    dec ecx
+    mov [rel ext4_alloc_leaf + 2], cx
+    jz .empty_inline_root
+    imul ecx, EXT4_EXTENT_SIZE
+    lea r8, [rel ext4_alloc_leaf]
+    lea r8, [r8 + EXT4_EXT_HEADER_SIZE + rcx]
+    mov qword [r8], 0
+    mov dword [r8 + 8], 0
+    jmp .checksum_metadata
+.empty_inline_root:
     push rdi
     lea rdi, [rel ext4_alloc_leaf]
     xor eax, eax
@@ -6469,7 +6488,7 @@ ext4_alloc_write_verify:
 ; Publish a staged external leaf and verify every byte of its readback.
 ext4_alloc_leaf_publish:
     sub rsp, 8
-    ; A collapsed leaf is unlinked by the inode, not written back empty.
+    ; An emptied leaf is unlinked by the inode, not written back empty.
     cmp byte [rel ext4_alloc_leaf_collapsed], 0
     jne .none
     cmp qword [rel ext4_alloc_leaf_block], 0
@@ -6692,16 +6711,8 @@ ext4_snapshot_sync:
     test rax, rax
     jle .bad
     lea rdi, [rel ext4_data_block]
-    ; For multiple children, retain the first mapped block of the rightmost
-    ; leaf. This bounds the entire release to that leaf and preserves keys.
-    cmp word [r14 + EXT4_INODE_BLOCK + 2], 1
-    je .indexed_shrink_ready
-    mov eax, [rbp + EXT4_NODE.size]
-    add eax, 4095
-    shr eax, 12
-    cmp eax, [rdi + EXT4_EXT_HEADER_SIZE]
-    jbe .unsupported_saved
-.indexed_shrink_ready:
+    ; The rightmost leaf may be emptied. A subsequent mapped release
+    ; would require a second staged leaf and is rejected before publication.
     movzx ecx, word [rdi + 2]
 .shrink_leaf_ready:
     test ecx, ecx

@@ -2252,7 +2252,7 @@ class BootstrapSyscallState:
         allocation_inode = None
         allocations = set()
         released = set()
-        collapsed_leaves = set()
+        changed_roots = {}
         seen = set()
         block_size = self.root_block_size
         leaf_addresses = [
@@ -2300,7 +2300,9 @@ class BootstrapSyscallState:
                         if any(p is not None for p in physical[:keys[0]]):
                             return bad()
                         rightmost_key = keys[-1]
-                        if blocks <= rightmost_key:
+                        # Only one external leaf may be modified or removed.
+                        if blocks <= rightmost_key and any(
+                                p is not None for p in physical[blocks:rightmost_key]):
                             return unsupported()
                         children = tuple(b for _, b in leaf)
                     else:
@@ -2328,11 +2330,16 @@ class BootstrapSyscallState:
                                 or block in released):
                             return bad()
                         released.add(block)
-                    if isinstance(leaf, int) and not any(p is not None for p in physical[:blocks]):
-                        if leaf in seen or leaf in released:
+                    if children and not any(p is not None for p in physical[rightmost_key:blocks]):
+                        emptied = children[-1]
+                        if emptied in seen or emptied in released:
                             return bad()
-                        released.add(leaf)
-                        collapsed_leaves.add(ino)
+                        released.add(emptied)
+                        if isinstance(leaf, tuple):
+                            remaining = leaf[:-1]
+                            changed_roots[ino] = remaining[0][1] if len(remaining) == 1 else remaining
+                        else:
+                            changed_roots[ino] = None
                     if tail:
                         allocation_inode = ino
                     physical = physical[:blocks]
@@ -2419,8 +2426,11 @@ class BootstrapSyscallState:
         if released:
             # Publish the shortened mapping and remove collapsed roots before
             # making either data or extent metadata blocks free.
-            for ino in collapsed_leaves:
-                del self.snapshot_disk_index_leaves[ino]
+            for ino, root in changed_roots.items():
+                if root is None:
+                    del self.snapshot_disk_index_leaves[ino]
+                else:
+                    self.snapshot_disk_index_leaves[ino] = root
             self.snapshot_disk_free_blocks.update(released)
             for block in released:
                 del self.snapshot_disk_blocks[block]
