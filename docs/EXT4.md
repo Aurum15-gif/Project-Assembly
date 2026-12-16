@@ -549,3 +549,23 @@ capabilities apply. DAC override alone does not bypass sticky protection.
 Checks precede allocation and publication; denied operations preserve namespace
 and dirty state. ACLs, protected-hardlink policy, timestamps and persistence
 remain outside the bounded snapshot contract.
+
+## M422 in-place snapshot writeback
+
+The original boot-validated single-block /hello.txt inode supports synchronous
+in-place writeback. The dirty classification distinguishes clean, boot-file
+only, and unsupported mutations. A resize, namespace or metadata mutation,
+or a write to a different inode makes the snapshot unsupported for subsequent
+sync, even if the original size is restored. fsync, fdatasync, syncfs and sync
+retain their existing global-snapshot scope. For eligible writes, the BSP
+reads the original block into the aligned DMA buffer, overlays only the logical
+file bytes, writes with NVMe Force Unit Access, and reads back the logical bytes
+before clearing dirty state. Device MMIO remains absent from the process root;
+the syscall uses the registered sole-BSP sealed-root switch to enter the kernel
+root only for writeback, restoring the process root before returning to CPL3. Bytes beyond EOF are preserved. An I/O or readback
+failure latches EIO and leaves the dirty state intact; no further queue use is
+attempted by sync after an uncertain completion. No ext4 metadata is changed.
+The embedded CPL3 fixture synchronizes a changed byte and its restoration, then
+checks that a resize still fails sync. The existing one-BSP serialized queue
+and disposable image restrictions apply. General file writeback, sparse block
+allocation, metadata persistence and crash-consistent transactions are deferred.

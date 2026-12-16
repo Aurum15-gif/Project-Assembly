@@ -2740,6 +2740,61 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual((stat.return_value, struct.unpack_from("<Q", stat.output, 48)[0]), (0, 7))
         self.assertEqual(state.namespace[13].data, b"Qb12345")
 
+    def test_snapshot_in_place_writeback(self) -> None:
+        from elf64_model import LINUX_EIO, LINUX_SYS_SYNC
+        from ext4_model import ext4_build_namespace
+        from test_ext4_lookup import tree
+
+        records, blocks = tree()
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+        state.snapshot_disk_inode = 13
+        state.snapshot_disk_size = 5
+        state.snapshot_disk_block = b"ELF!!" + b"T" * (4096 - 5)
+
+        def call(number, **kwargs):
+            return self._dispatch(state, syscall_number=number, **kwargs).return_value
+
+        def op(path):
+            return call(LINUX_SYS_OPENAT, arg0=LINUX_AT_FDCWD, arg1=0x1000,
+                        arg2=2, readable_ranges=((0x1000, 0x2000),),
+                        user_memory={0x1000: path + b"\0"})
+
+        def write(fd, value, offset=0):
+            return call(18, arg0=fd, arg1=0x2000, arg2=len(value), arg3=offset,
+                        readable_ranges=((0x2000, 0x3000),), user_memory={0x2000: value})
+
+        fd = op(b"/bin/busybox")
+        self.assertGreaterEqual(fd, 0)
+        self.assertEqual(write(fd, b"X"), 1)
+        self.assertTrue(state.snapshot_dirty)
+        self.assertEqual(state.snapshot_disk_block[:5], b"ELF!!")
+        self.assertEqual(call(LINUX_SYS_FDATASYNC, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_block, b"XLF!!" + b"T" * (4096 - 5))
+        self.assertFalse(state.snapshot_dirty)
+        self.assertEqual(write(fd, b"Y", 1), 1)
+        self.assertEqual(call(LINUX_SYS_SYNC), 0)
+        self.assertEqual(state.snapshot_disk_block[:5], b"XYF!!")
+        self.assertEqual(write(fd, b"Z", 2), 1)
+        # A failed transfer leaves the snapshot dirty and disk unchanged.
+        saved = state.snapshot_disk_block
+        state.snapshot_disk_block = None
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), -LINUX_EIO)
+        self.assertTrue(state.snapshot_dirty)
+        state.snapshot_disk_block = saved
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), -LINUX_EIO)
+        self.assertEqual(state.snapshot_disk_block[:5], b"XYF!!")
+        # Simulate a fresh mount before exercising unsupported resize.
+        state.snapshot_writeback_failed = False
+        self.assertEqual(call(LINUX_SYS_SYNCFS, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_block[:5], b"XYZ!!")
+        self.assertEqual(write(fd, b"Q", 5), 1)
+        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=5), 0)
+        self.assertEqual(write(fd, b"R"), 1)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), -LINUX_EOPNOTSUPP)
+        self.assertEqual(state.snapshot_disk_block[:5], b"XYZ!!")
+        self.assertTrue(state.snapshot_dirty)
+
     def test_snapshot_create_regular_file(self) -> None:
         from ext4_model import ext4_build_namespace, ext4_namespace_lookup
         from test_ext4_lookup import tree

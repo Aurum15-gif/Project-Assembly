@@ -1,0 +1,13 @@
+M422 — In-place snapshot writeback
+==================================
+
+Classify dirty snapshots and synchronize only same-size writes to the original
+boot-validated single-block file. Use an aligned read-modify-write buffer,
+NVMe Force Unit Access and readback; preserve block tail and latch transfer
+failure without clearing dirty state. Enter the sealed kernel root for device
+I/O and restore the process root even on failure; no user pointers cross the
+switch. Other dirty mutations still return
+EOPNOTSUPP. The CPL3 fixture tests fdatasync of a changed byte, fsync of its
+restoration, and rejection after resize. The reference model exercises data
+persistence, EOF preservation and errors. Native validation runs on the
+self-hosted runner. General writeback and BusyBox execution remain open.

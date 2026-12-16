@@ -2027,6 +2027,12 @@ class BootstrapSyscallState:
     namespace: dict[int, Ext4Node] | None = None
     cwd_inode: int = 2
     snapshot_dirty: bool = False
+    snapshot_data_only: bool = False
+    # Optional disk fixture for the boot-validated single-block file.
+    snapshot_disk_inode: int | None = None
+    snapshot_disk_size: int = 0
+    snapshot_disk_block: bytes | None = None
+    snapshot_writeback_failed: bool = False
     snapshot_used: int | None = None
     snapshot_capacities: dict[int, int] = field(default_factory=dict)
     snapshot_offsets: dict[int, int] = field(default_factory=dict)
@@ -2203,7 +2209,8 @@ class BootstrapSyscallState:
         self.cwd_inode = inode
         return 0
 
-    def _publish_snapshot_file(self, node):
+    def _publish_snapshot_file(self, node, *, data_only=False):
+        self.snapshot_data_only = data_only and (not self.snapshot_dirty or self.snapshot_data_only)
         self.namespace[node.inode] = node
         for description in self.regular_files.values():
             if description.inode == node.inode:
@@ -2222,6 +2229,26 @@ class BootstrapSyscallState:
                 description.blocks = node.blocks
                 description.nlink = node.nlink
         self.snapshot_dirty = True
+
+    def _sync_snapshot(self):
+        if self.snapshot_writeback_failed:
+            return -LINUX_EIO
+        if not self.snapshot_dirty:
+            return 0
+        if not self.snapshot_data_only:
+            return -LINUX_EOPNOTSUPP
+        node = self.namespace.get(self.snapshot_disk_inode) if self.namespace else None
+        block = self.snapshot_disk_block
+        size = self.snapshot_disk_size
+        if (node is None or node.kind != 1 or block is None
+                or len(block) != self.root_block_size or not 0 < size <= len(block)
+                or len(node.data) != size):
+            self.snapshot_writeback_failed = True
+            return -LINUX_EIO
+        self.snapshot_disk_block = node.data + block[size:]
+        self.snapshot_dirty = False
+        self.snapshot_data_only = False
+        return 0
 
     def _unlink_snapshot_file(self, address, dirfd, readable_ranges, user_memory, *, is_dir=False):
         if not is_dir:
@@ -2917,7 +2944,9 @@ class BootstrapSyscallState:
                 return error
         node = self.namespace[opened.inode]
         updated = node.data[:offset] + data + node.data[end:]
-        self._publish_snapshot_file(replace(node, data=updated))
+        eligible = (node.inode == self.snapshot_disk_inode
+                    and len(updated) == self.snapshot_disk_size)
+        self._publish_snapshot_file(replace(node, data=updated), data_only=eligible)
         return count
 
     def _cwd_path(self):
@@ -4712,7 +4741,7 @@ class BootstrapSyscallState:
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             if self.fd_kind[arg0] != "console" and self.fd_kind[arg0][0] in ("f", "d"):
-                return BootstrapSyscallResult(True, return_value=-LINUX_EOPNOTSUPP if self.snapshot_dirty else 0)
+                return BootstrapSyscallResult(True, return_value=self._sync_snapshot())
             return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
         if syscall_number == LINUX_SYS_RSEQ:
             # M300: rseq(ptr, len, flags, sig) registers one 32-byte-aligned
@@ -4920,11 +4949,11 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=-LINUX_ENOMEM)
             return BootstrapSyscallResult(True, return_value=0, output=b"\x01" * pages)
         if syscall_number == LINUX_SYS_SYNC:
-            return BootstrapSyscallResult(True, return_value=-LINUX_EOPNOTSUPP if self.snapshot_dirty else 0)
+            return BootstrapSyscallResult(True, return_value=self._sync_snapshot())
         if syscall_number == LINUX_SYS_SYNCFS:
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
-            return BootstrapSyscallResult(True, return_value=-LINUX_EOPNOTSUPP if self.snapshot_dirty else 0)
+            return BootstrapSyscallResult(True, return_value=self._sync_snapshot())
         if syscall_number == LINUX_SYS_FLOCK:
             # M289: one process, so every lock is granted at once. The
             # operation is LOCK_SH 1, LOCK_EX 2 or LOCK_UN 8, plus LOCK_NB 4.
