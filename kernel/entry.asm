@@ -12686,6 +12686,36 @@ kernel_user_exit_handler:
     jz .sys_ret_ebadf
     jmp .sys_snapshot_sync
 .sys_snapshot_sync:
+    ; The process root deliberately excludes device MMIO. Only eligible
+    ; writeback needs the kernel root, and no user pointer is used there.
+    cmp byte [rel ext4_writeback_failed], 0
+    jne .sys_snapshot_sync_no_io
+    cmp byte [rel kernel_user_snapshot_dirty], 2
+    jne .sys_snapshot_sync_no_io
+    ; The sole BSP is in a syscall with IF clear on the shared kernel stack.
+    ; Use the sealed root inventory transition, not an untracked CR3 write.
+    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
+    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical]
+    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
+    lea rcx, [rel inactive_root_smoke_space_info]
+    mov r8, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
+    call paging_root_set_switch_active_root
+    test eax, eax
+    jnz kernel_halt
+    call ext4_snapshot_sync
+    mov r12, rax
+    ; Restore the process root even on I/O failure before returning to CPL3.
+    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
+    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_physical]
+    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
+    mov rcx, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
+    lea r8, [rel inactive_root_smoke_space_info]
+    call paging_root_set_switch_active_root
+    test eax, eax
+    jnz kernel_halt
+    mov rax, r12
+    jmp .sys_open_error
+.sys_snapshot_sync_no_io:
     call ext4_snapshot_sync
     jmp .sys_open_error
 

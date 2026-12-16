@@ -560,7 +560,9 @@ sync, even if the original size is restored. fsync, fdatasync, syncfs and sync
 retain their existing global-snapshot scope. For eligible writes, the BSP
 reads the original block into the aligned DMA buffer, overlays only the logical
 file bytes, writes with NVMe Force Unit Access, and reads back the logical bytes
-before clearing dirty state. Bytes beyond EOF are preserved. An I/O or readback
+before clearing dirty state. Device MMIO remains absent from the process root;
+the syscall uses the registered sole-BSP sealed-root switch to enter the kernel
+root only for writeback, restoring the process root before returning to CPL3. Bytes beyond EOF are preserved. An I/O or readback
 failure latches EIO and leaves the dirty state intact; no further queue use is
 attempted by sync after an uncertain completion. No ext4 metadata is changed.
 The embedded CPL3 fixture synchronizes a changed byte and its restoration, then
