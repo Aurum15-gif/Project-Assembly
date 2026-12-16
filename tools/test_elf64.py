@@ -3254,9 +3254,11 @@ class BootstrapSyscallTests(unittest.TestCase):
             self.assertEqual(state.snapshot_disk_blocks[1008][:1], b"Z")
             self.assertTrue(all(state.snapshot_disk_blocks[b] == before[b] for _, b in children))
             self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=len(payload)), 0)
-            before = state.snapshot_disk_blocks.copy()
-            self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), -LINUX_EOPNOTSUPP)
-            self.assertEqual(state.snapshot_disk_blocks, before)
+            self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+            self.assertEqual(state.snapshot_disk_index_leaves, {13: children})
+            self.assertEqual(state.snapshot_disk_index_parents, {13: 1006})
+            self.assertEqual(state.snapshot_disk_free_blocks, {1000, 1002, 1004, 1008})
+            self.assertEqual(state.namespace[13].blocks, 8 * 347)
         # M441: append to an existing depth-two tree without changing indexes.
         for parent, free, expected in ((66, {80, 82}, 0),
                                        (66, {66, 80, 82}, -LINUX_EIO),
@@ -3322,6 +3324,43 @@ class BootstrapSyscallTests(unittest.TestCase):
             self.assertEqual(state.snapshot_disk_blocks[1000][-2:], b"XY")
             self.assertEqual(state.snapshot_disk_blocks[1002][:2], b"12")
             self.assertTrue(all(state.snapshot_disk_blocks[b] == before[b] for _, b in children))
+        # M443: release across several depth-two leaves; keep one leaf
+        # and the parent, then remove the entire tree on truncation to zero.
+        for parent, free, expected in ((66, {80, 82}, 0),
+                                       (66, {66, 80, 82}, -LINUX_EIO),
+                                       (31, {80, 82}, -LINUX_EIO),
+                                       (60, {80, 82}, -LINUX_EIO),
+                                       (66, {61, 80, 82}, -LINUX_EIO)):
+            state = mounted()
+            children = ((0, 60), (1, 61), (2, 62))
+            state.namespace[13] = replace(state.namespace[13], blocks=56)
+            state.snapshot_disk_index_leaves = {13: children}
+            state.snapshot_disk_index_parents = {13: parent}
+            state.snapshot_disk_blocks.update({b: bytes(4096) for _, b in children})
+            state.snapshot_disk_blocks.setdefault(parent, bytes(4096))
+            state.snapshot_disk_free_blocks = free.copy()
+            fd = op(b"/bin/busybox")
+            self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=4096), 0)
+            before = state.snapshot_disk_blocks.copy()
+            self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), expected)
+            if expected:
+                self.assertEqual(state.snapshot_disk_blocks, before)
+                self.assertEqual(state.snapshot_disk_free_blocks, free)
+                self.assertEqual(state.snapshot_disk_index_leaves, {13: children})
+                self.assertEqual(state.snapshot_disk_index_parents, {13: parent})
+                continue
+            self.assertEqual(state.snapshot_disk_files[13], (4096, (20,)))
+            self.assertEqual(state.snapshot_disk_index_leaves, {13: ((0, 60),)})
+            self.assertEqual(state.snapshot_disk_index_parents, {13: parent})
+            self.assertEqual(state.namespace[13].blocks, 24)
+            self.assertEqual(state.snapshot_disk_free_blocks, free | {42, 31, 61, 62})
+            self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=0), 0)
+            self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+            self.assertEqual(state.snapshot_disk_files[13], (0, ()))
+            self.assertFalse(state.snapshot_disk_index_leaves)
+            self.assertFalse(state.snapshot_disk_index_parents)
+            self.assertEqual(state.namespace[13].blocks, 0)
+            self.assertEqual(state.snapshot_disk_free_blocks, free | {20, 42, 31, 60, 61, 62, parent})
         # A separate run is valid when the original inode has spare slots.
         state = mounted()
         state.snapshot_disk_files[13] = (8195, (20, 21, 22))

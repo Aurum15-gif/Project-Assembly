@@ -687,6 +687,77 @@ def main() -> None:
             raise RuntimeError("depth-two leaf growth data mismatch")
         subprocess.run(["e2fsck", "-fn", str(growth_disk)], check=True, timeout=30, capture_output=True)
         print("M442 depth-two leaf growth, retained parent, six children, checksums, counts and e2fsck passed")
+        # M443: use the two- and three-leaf fixtures with a new external
+        # parent. The existing probe fully truncates the two-child case;
+        # the three-child case shrinks across leaves to one retained block.
+        for source, count in ((multi, 2), (triple, 3)):
+            release_image = image.with_name(f"depth-two-release-{count}.img")
+            data = bytearray(source.read_bytes())
+            pool = [b for b in range(2, total)
+                    if not data[bitmap_start + b // 8] & (1 << (b % 8))]
+            parent_block = pool[0]
+            original_root = data[pos + 0x28:pos + 0x28 + 60]
+            original_children = [struct.unpack_from("<IIHH", original_root, 12 + i * 12)
+                                 for i in range(count)]
+            child_blocks = [child[1] for child in original_children]
+            parent_bytes = bytearray(BLOCK_SIZE)
+            struct.pack_into("<HHHHI", parent_bytes, 0, 0xF30A, count, 340, 1, 0)
+            parent_bytes[12:12 + 12 * count] = original_root[12:12 + 12 * count]
+            struct.pack_into("<I", parent_bytes, 4092, crc32c(inode_seed, parent_bytes[:4092]))
+            data[parent_block * BLOCK_SIZE:(parent_block + 1) * BLOCK_SIZE] = parent_bytes
+            data[bitmap_start + parent_block // 8] |= 1 << (parent_block % 8)
+            data[pos + 0x28:pos + 0x28 + 60] = bytes(60)
+            struct.pack_into("<HHHHI", data, pos + 0x28, 0xF30A, 1, 4, 2, 0)
+            struct.pack_into("<IIHH", data, pos + 0x28 + 12, 0, parent_block, 0, 0)
+            struct.pack_into("<I", data, pos + 0x1c, 8 * (4 + count))
+            struct.pack_into("<H", data, pos + 0x7c, 0)
+            struct.pack_into("<H", data, pos + 0x82, 0)
+            checksum = crc32c(inode_seed, data[pos:pos + inode_size])
+            struct.pack_into("<H", data, pos + 0x7c, checksum & 0xffff)
+            struct.pack_into("<H", data, pos + 0x82, checksum >> 16)
+            checksum = crc32c(seed, data[bitmap_start:bitmap_start + group_blocks // 8])
+            struct.pack_into("<H", data, gd + 0x18, checksum & 0xffff)
+            struct.pack_into("<H", data, gd + 0x38, checksum >> 16)
+            struct.pack_into("<H", data, gd + 0x0c, struct.unpack_from("<H", data, gd + 0x0c)[0] - 1)
+            struct.pack_into("<H", data, gd + 0x1e, 0)
+            checksum = crc32c(crc32c(seed, bytes(4)), data[gd:gd + 64])
+            struct.pack_into("<H", data, gd + 0x1e, checksum & 0xffff)
+            struct.pack_into("<I", data, sb + 0x0c, free_blocks(source) - 1)
+            struct.pack_into("<I", data, sb + 0x3fc, crc32c(0xFFFFFFFF, data[sb:sb + 0x3fc]))
+            release_image.write_bytes(data)
+            subprocess.run(["e2fsck", "-fn", str(release_image)], check=True, timeout=30, capture_output=True)
+            boot(release_image, f"depth-two-release-{count}", inodes=6)
+            released_disk = nvme_image_path(BUILD / "ext4-test" / f"depth-two-release-{count}")
+            durable = released_disk.read_bytes()
+            if count == 2:
+                retained = []
+                freed = old_blocks + child_blocks + [parent_block] + pool[1:3]
+                if inode_info(released_disk) != (0, 0, empty_root):
+                    raise RuntimeError("depth-two full collapse did not produce empty root")
+            else:
+                retained = [old_blocks[0], child_blocks[0], parent_block]
+                freed = old_blocks[1:] + child_blocks[1:] + pool[1:3]
+                surviving_parent = durable[parent_block * BLOCK_SIZE:(parent_block + 1) * BLOCK_SIZE]
+                if (durable[pos + 0x28:pos + 0x28 + 60] != data[pos + 0x28:pos + 0x28 + 60]
+                        or struct.unpack_from("<HHHH", surviving_parent) != (0xF30A, 1, 340, 1)
+                        or struct.unpack_from("<IIHH", surviving_parent, 12) != original_children[0]
+                        or any(surviving_parent[24:48])
+                        or struct.unpack_from("<I", surviving_parent, 4092)[0] != crc32c(inode_seed, surviving_parent[:4092])
+                        or durable[child_blocks[0] * BLOCK_SIZE:(child_blocks[0] + 1) * BLOCK_SIZE]
+                        != data[child_blocks[0] * BLOCK_SIZE:(child_blocks[0] + 1) * BLOCK_SIZE]
+                        or struct.unpack_from("<I", durable, pos + 0x1c)[0] != 24):
+                    raise RuntimeError("depth-two partial collapse changed retained mappings")
+            if (any(allocated(released_disk, b) for b in freed)
+                    or not all(allocated(released_disk, b) for b in retained)
+                    or free_blocks(released_disk) != free_blocks(release_image) + 4 + count - len(retained)
+                    or any(mapping(released_disk, i) for i in range(bool(retained), 6))):
+                raise RuntimeError("depth-two release mapping or allocation mismatch")
+            result = subprocess.run(["debugfs", "-R", f"cat {path}", str(released_disk)],
+                                    check=True, capture_output=True, timeout=15)
+            if result.stdout != (b"A" * BLOCK_SIZE if retained else b""):
+                raise RuntimeError("depth-two release retained data mismatch")
+            subprocess.run(["e2fsck", "-fn", str(released_disk)], check=True, timeout=30, capture_output=True)
+        print("M443 depth-two tail release, retained parent, full collapse, counts and e2fsck passed")
         if args.writeback_only:
             return
         with image.open("r+b") as stream:

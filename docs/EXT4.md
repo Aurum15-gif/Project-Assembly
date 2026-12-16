@@ -906,3 +906,16 @@ A full external index cannot grow further in this transaction. Model tests
 cover sixth-child growth and ENOSPC without publication; the QEMU fixture
 checks the six-child topology, checksum, counts, contents and e2fsck.
 Multiple parents, depth-two tail release and crash atomicity remain open.
+
+## M443 depth-two tail release
+
+For a depth-two root with one external parent, descend through its leaf
+children in reverse logical order, skipping holes. Unlink emptied leaves
+from the staged parent; authenticate the next surviving leaf before
+editing. If no child survives, remove the parent and rebuild an empty
+inline root. Account for every released data and metadata block, retain
+all original metadata addresses for alias checks, and publish the inode,
+surviving leaf and shortened parent before clearing the allocation bits.
+Model tests cover partial/full collapse and invalid reservations; QEMU
+verifies both outcomes, retained mappings, checksums, counts and e2fsck.
+Multiple-parent mutation and crash atomicity remain unsupported.
