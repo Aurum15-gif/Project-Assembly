@@ -435,3 +435,5 @@ Notes:
 | M407 | Remove empty snapshot directories, preserving detached descriptions and parent link counts | [progress note](progress/assembly-m407-progress-info.txt) |
 
 | M408 | Reuse detached inode rows after descriptor, cwd and directory ancestry pins are gone | [progress note](progress/assembly-m408-progress-info.txt) |
+
+| M409 | Reuse detached inode backing with zero-filled replacement files and initialized directories | [progress note](progress/assembly-m409-progress-info.txt) |

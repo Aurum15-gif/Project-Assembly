@@ -23,6 +23,7 @@ from elf64_model import (
     LINUX_SYS_CREAT,
     LINUX_SYS_FCHMOD,
     LINUX_SYS_FCHOWN,
+    LINUX_SYS_FTRUNCATE,
     LINUX_SYS_GETCWD,
     LINUX_SYS_FCHDIR,
     LINUX_SYS_CHDIR,
@@ -2855,6 +2856,69 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(state.namespace[stat(new)[0]].data, b"")
         self.assertTrue(state.snapshot_dirty)
 
+    def test_snapshot_reuses_backing_without_exposing_stale_data(self) -> None:
+        from ext4_model import EXT4_CACHE_BYTES, ext4_build_namespace, ext4_namespace_lookup
+        from test_ext4_lookup import tree
+
+        records, blocks = tree()
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+
+        def call(number, **kwargs):
+            return self._dispatch(state, syscall_number=number, **kwargs)
+
+        def mem(path):
+            return dict(readable_ranges=((0x1000, 0x2000),),
+                        user_memory={0x1000: path + b"\0"})
+
+        def op(path, flags=0xC2):
+            return call(LINUX_SYS_OPENAT, arg0=LINUX_AT_FDCWD, arg1=0x1000,
+                        arg2=flags, arg3=0o600, **mem(path)).return_value
+
+        def remove(path, directory=False):
+            return call(LINUX_SYS_UNLINKAT, arg0=LINUX_AT_FDCWD, arg1=0x1000,
+                        arg2=0x200 if directory else 0, **mem(path)).return_value
+
+        def close(fd):
+            self.assertEqual(call(LINUX_SYS_CLOSE, arg0=fd).return_value, 0)
+
+        def lookup(path):
+            return ext4_namespace_lookup(state.namespace, 2, path, follow=False)
+
+        fd = op(b"/m409")
+        ino = lookup(b"/m409")
+        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=8192).return_value, 0)
+        self.assertEqual(call(LINUX_SYS_WRITE, arg0=fd, arg1=0x2000, arg2=3,
+                              readable_ranges=((0x2000, 0x2003),),
+                              user_memory={0x2000: b"old"}).return_value, 3)
+        self.assertEqual(remove(b"/m409"), 0)
+        close(fd)
+        # No room for another reservation, yet the old 8 KiB is reusable.
+        state.snapshot_used = EXT4_CACHE_BYTES
+        for _ in range(3):
+            fd = op(b"/m409")
+            self.assertGreaterEqual(fd, 0)
+            self.assertEqual(lookup(b"/m409"), ino)
+            self.assertEqual(state.namespace[ino].data, b"")
+            self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=8192).return_value, 0)
+            self.assertEqual(state.namespace[ino].data, bytes(8192))
+            self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=8193).return_value, -LINUX_ENOSPC)
+            self.assertEqual(state.snapshot_used, EXT4_CACHE_BYTES)
+            close(fd)
+            self.assertEqual(remove(b"/m409"), 0)
+        self.assertEqual(call(LINUX_SYS_MKDIR, arg0=0x1000, arg1=0o755,
+                              **mem(b"/m409")).return_value, 0)
+        self.assertEqual(lookup(b"/m409"), ino)
+        self.assertEqual(lookup(b"/m409/.."), 2)
+        self.assertEqual(state.snapshot_capacities[ino], 8192)
+        self.assertEqual(state.snapshot_used, EXT4_CACHE_BYTES)
+        self.assertEqual(remove(b"/m409", True), 0)
+        fd = op(b"/m409")
+        self.assertGreaterEqual(fd, 0)
+        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=8192).return_value, 0)
+        self.assertEqual(state.namespace[ino].data, bytes(8192))
+        close(fd)
+
     def test_snapshot_reuse_unpinned_inode_rows(self) -> None:
         from ext4_model import EXT4_CACHE_MAX_NODES, ext4_build_namespace, ext4_namespace_lookup
         from test_ext4_lookup import tree
@@ -2907,7 +2971,7 @@ class BootstrapSyscallTests(unittest.TestCase):
             self.assertGreaterEqual(fd, 0)
             self.assertEqual(lookup(b"/m408-reuse"), old)
             self.assertEqual(state.namespace[old].data, b"")
-            self.assertNotIn(old, state.snapshot_capacities)
+            self.assertEqual(state.snapshot_capacities[old], 4096)
             close(fd)
             self.assertEqual(remove(b"/m408-reuse"), 0)
         self.assertEqual(state.snapshot_used, used)

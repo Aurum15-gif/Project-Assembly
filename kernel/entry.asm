@@ -6861,8 +6861,27 @@ ext4_snapshot_create:
     ; checks (including parent relocation) have succeeded.
     call ext4_snapshot_reusable_row
     mov [rsp + 16], rax
+    mov dword [rsp + 24], 0
     test rax, rax
-    jnz .slot_ready
+    jz .fresh_slot
+    ; Reuse the row's existing reservation, including truncated capacity.
+    mov rdx, rax
+    lea rcx, [r12 + EXT4_NAMESPACE.nodes]
+    sub rdx, rcx
+    shr rdx, 6
+    lea rcx, [rel ext4_snapshot_capacities]
+    mov edx, [rcx + rdx * 4]
+    test edx, edx
+    jnz .save_capacity
+    mov edx, [rax + EXT4_NODE.size]
+    mov ecx, [r12 + EXT4_NAMESPACE.block_size]
+    lea edx, [rdx + rcx - 1]
+    neg ecx
+    and edx, ecx
+.save_capacity:
+    mov [rsp + 24], edx
+    jmp .slot_ready
+.fresh_slot:
     cmp dword [r12 + EXT4_NAMESPACE.count], EXT4_CACHE_MAX_NODES
     jae .full
 .slot_ready:
@@ -6872,8 +6891,11 @@ ext4_snapshot_create:
     mov dword [rsp], 2
     cmp dword [r13 + EXT4_NODE.nlink], -1
     je .full
+    mov ecx, [r12 + EXT4_NAMESPACE.block_size]
+    cmp [rsp + 24], ecx
+    jae .scan_inode_start
     mov eax, [r12 + EXT4_NAMESPACE.used]
-    add eax, [r12 + EXT4_NAMESPACE.block_size]
+    add eax, ecx
     cmp eax, [r12 + EXT4_NAMESPACE.capacity]
     ja .full
 .scan_inode_start:
@@ -6937,11 +6959,23 @@ ext4_snapshot_create:
     ja .full
     cmp dword [rsp], 2
     jne .resize_parent
-    ; Parent resize consumes a new full backing; reserve room for both
-    ; it and the child's initial block before committing either.
+    ; Preflight the combined parent and child reservations. A previously
+    ; reused directory may already own spare capacity.
+    mov rdx, r13
+    lea rax, [r12 + EXT4_NAMESPACE.nodes]
+    sub rdx, rax
+    shr rdx, 6
+    lea rax, [rel ext4_snapshot_capacities]
+    mov edx, [rax + rdx * 4]
     mov eax, [r12 + EXT4_NAMESPACE.used]
+    cmp esi, edx
+    jbe .child_cost
     add eax, esi
+.child_cost:
+    cmp [rsp + 24], ecx
+    jae .check_combined
     add eax, ecx
+.check_combined:
     cmp eax, [r12 + EXT4_NAMESPACE.capacity]
     ja .full
 .resize_parent:
@@ -6975,14 +7009,15 @@ ext4_snapshot_create:
     mov rax, [rsp + 16]
     test rax, rax
     jz .append_row
-    ; The old backing remains reserved, but its capacity must not carry
-    ; into the replacement inode. Inactive descriptions are not consulted.
+    ; Keep the unpinned row's reservation. The new logical file is empty;
+    ; resize zeroes every byte before exposing it to the replacement file.
     mov rdx, rax
     lea rcx, [r12 + EXT4_NAMESPACE.nodes]
     sub rdx, rcx
     shr rdx, 6
     lea rcx, [rel ext4_snapshot_capacities]
-    mov dword [rcx + rdx * 4], 0
+    mov edi, [rsp + 24]
+    mov [rcx + rdx * 4], edi
     jmp .initialize_row
 .append_row:
     mov eax, [r12 + EXT4_NAMESPACE.count]
@@ -7008,8 +7043,11 @@ ext4_snapshot_create:
     mov dword [rax + EXT4_NODE.nlink], 1
     mov dword [rax + EXT4_NODE.size], 0
     mov qword [rax + EXT4_NODE.blocks], 0
+    cmp dword [rsp + 24], 0
+    jne .keep_backing
     mov rdx, [r12 + EXT4_NAMESPACE.arena]
     mov [rax + EXT4_NODE.data], rdx
+.keep_backing:
     mov [rax + EXT4_NODE.parent], r13
     mov [rax + EXT4_NODE.entry], r9
     mov edx, [rsp]
@@ -7027,11 +7065,15 @@ ext4_snapshot_create:
     mov [r8 + EXT4_NODE.blocks], rax
     mov dword [r8 + EXT4_NODE.nlink], 2
     inc dword [r13 + EXT4_NODE.nlink]
+    mov rdi, [r8 + EXT4_NODE.data]
+    cmp [rsp + 24], ecx
+    jae .child_backing_ready
     mov edx, [r12 + EXT4_NAMESPACE.used]
     add [r12 + EXT4_NAMESPACE.used], ecx
     mov rdi, [r12 + EXT4_NAMESPACE.arena]
     add rdi, rdx
     mov [r8 + EXT4_NODE.data], rdi
+.child_backing_ready:
     mov r9, rdi
     xor eax, eax
     cld
