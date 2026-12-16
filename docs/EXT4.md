@@ -158,11 +158,23 @@ allocation or alias (7), file readback (8) and rollback failure (9).
 ## Path lookup
 
 `ext4_namespace_lookup` resolves a NUL-terminated path against the
-published snapshot without device I/O. Absolute paths start at inode 2;
-relative paths start at a caller-supplied directory row. Repeated slashes
-and `.` are skipped, `..` moves to the row's recorded parent and stays at
-the root. Each component scans every live record of its directory and
-maps the inode back to a row; a missing row returns EIO.
+published namespace. Absolute paths start at inode 2; relative paths
+start at a caller-supplied directory row. Repeated slashes and `.` are
+skipped, `..` moves to the row's recorded parent and stays at the root.
+Each ordinary component maps its directory entry's inode to a stable
+row; a missing row returns EIO.
+
+M482 adds lookup flag bit 4 for streaming original directory blocks.
+The original inode must still have directory type and the row's size.
+The stream validates every block, including after a match, and distinguishes
+a missing name from mapping, transfer, or record corruption (EIO).
+Clean syscall path walks use this flag and the existing tracked kernel-root
+transition after copying the entire user path to private memory. They
+restore the process root before returning, including on error. A dirty
+snapshot or latched writeback error selects the original RAM walk instead,
+so uncommitted names remain visible. Parent pointers, permissions, symlink
+targets and inode rows are still pinned; this is a demand lookup primitive,
+not yet lazy directory mounting or inode-row discovery.
 
 Intermediate symbolic links are always followed. A final link is
 followed only when the caller sets bit 0, or when a trailing slash

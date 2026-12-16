@@ -9017,6 +9017,24 @@ ext4_root_path_lookup:
     or ebx, 1
 .ext4_path_resolve:
     sub rsp, 16
+    ; The entire user path is already private. Clean walks may stream
+    ; directory blocks, but never access user memory under the kernel root.
+    xor r15d, r15d
+    movzx edi, byte [rel kernel_user_snapshot_dirty]
+    movzx esi, byte [rel ext4_writeback_failed]
+    call ext4_read_uses_disk
+    test eax, eax
+    jz .ext4_path_walk_ready
+    mov r15d, 16
+    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
+    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical]
+    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
+    lea rcx, [rel inactive_root_smoke_space_info]
+    mov r8, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
+    call paging_root_set_switch_active_root
+    test eax, eax
+    jnz kernel_halt
+.ext4_path_walk_ready:
     lea rax, [rel ext4_node_permission]
     mov [rsp], rax                  ; seventh argument: search callback
     lea rdi, [rel ext4_namespace]
@@ -9025,10 +9043,24 @@ ext4_root_path_lookup:
     mov ecx, ebx
     and ecx, 9                      ; follow and real-ID flags
     or ecx, 4                       ; enforce search
+    or ecx, r15d                    ; stream clean directory blocks
     lea r8, [rel ext4_path_scratch]
     lea r9, [rsp + 8]
     call ext4_namespace_lookup
+    mov r13d, eax
     mov r12, [rsp + 8]
+    test r15d, r15d
+    jz .ext4_path_walk_done
+    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
+    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_physical]
+    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
+    mov rcx, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
+    lea r8, [rel inactive_root_smoke_space_info]
+    call paging_root_set_switch_active_root
+    test eax, eax
+    jnz kernel_halt
+.ext4_path_walk_done:
+    mov eax, r13d
     add rsp, 16
     cmp eax, LINUX_EIO
     je .ext4_path_corrupt

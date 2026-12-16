@@ -3,7 +3,8 @@
 import ctypes as c
 import unittest
 
-from ext4_model import ext4_build_namespace, ext4_namespace_lookup
+from ext4_model import (ext4_build_namespace, ext4_namespace_lookup,
+                        ext4_original_directory_lookup)
 from test_ext4_namespace import COPY_BLOCK, CONTEXT_SIZE, HEADER, READ_INODE, ROW, directory, inode
 
 
@@ -45,13 +46,19 @@ class LookupTests(unittest.TestCase):
 
     def setUp(self):
         records, blocks = tree()
+        self.records, self.blocks = records, blocks
         self.nodes = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
         self.native = None
         if self.lookup is None:
             return
         self.buffers = {i: c.create_string_buffer(r) for i, r in records.items()}
         address = {c.addressof(b): i for i, b in self.buffers.items()}
-        self.read = READ_INODE(lambda i: c.addressof(self.buffers[i]) if i in self.buffers else None)
+        def read(i):
+            if i not in records:
+                return None
+            c.memmove(self.buffers[i], records[i], len(records[i]))
+            return c.addressof(self.buffers[i])
+        self.read = READ_INODE(read)
 
         def copy(pointer, logical, destination):
             data = blocks.get((address[pointer], logical))
@@ -114,6 +121,44 @@ class LookupTests(unittest.TestCase):
             self.assertTrue(all(mode == 1 and real == 1 for _, mode, real in calls))
             if expected == -13:
                 self.assertEqual(calls[-1][0], 11)
+
+    def test_streamed_path_walk_uses_disk_not_cached_names(self):
+        def lookup(node, name):
+            return ext4_original_directory_lookup(
+                node, name, block_size=4096, inode_count=0xFFFFFFFF,
+                has_filetype=True, read_inode=self.records.get,
+                read_block=lambda ino, logical: self.blocks.get((ino, logical)))
+
+        def check(path, expected, follow=False):
+            self.assertEqual(ext4_namespace_lookup(self.nodes, 2, path,
+                             follow=follow, disk_lookup=lookup), expected)
+            if self.native is None:
+                return
+            scratch = c.create_string_buffer(8192)
+            out = c.c_uint64(0)
+            status = self.native(self.context, self.rows[2], path,
+                                 16 | int(follow), scratch, c.byref(out), None)
+            self.assertEqual(-status if status else self.inodes[out.value], expected)
+            if status:
+                self.assertEqual(out.value, 0)
+
+        check(b"/bin/sh", 13, True)
+        check(b"/usr/up/run.sh", 15, True)
+        check(b"/nope", -ENOENT)
+        check(b"/bin/sh/", -ENOTDIR)
+        # Change only the simulated disk. RAM still has /bin.
+        self.blocks[2, 0] = directory(2, 2, (11, b"alt", 2), (12, b"tests", 2))
+        self.check(b"/bin/sh", 13, follow=True)
+        check(b"/bin/sh", -ENOENT, True)
+        check(b"/alt/sh", 13, True)
+        self.blocks[2, 0] = directory(2, 2, (99, b"unknown", 1))
+        check(b"/unknown", -5)
+        self.blocks[2, 0] = bytes(4096)
+        check(b"/unknown", -5)
+        del self.blocks[2, 0]
+        check(b"/unknown", -5)
+        self.records[2] = inode(0o040755, 8192)
+        check(b"/unknown", -5)
 
     def test_components_dots_and_slashes(self):
         for path, ino in ((b"/", 2), (b"//bin//busybox", 13), (b"bin/./busybox", 13),
