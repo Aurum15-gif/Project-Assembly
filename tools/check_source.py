@@ -1377,15 +1377,22 @@ for name in (
 ):
     if f"call {name}" in KERNEL:
         raise AssertionError(f"Unrelated address-space lifecycle mutation must remain disconnected from startup: {name}")
-# Stage 4 (M211): the only startup seal is the retained ELF process root,
-# immediately before the BSP CPL3 transition, after its mappings were rewalked.
-if KERNEL.count("call paging_space_seal_for_activation") != 1:
-    raise AssertionError("Startup must seal exactly one address space: the M211 ELF process root")
+# Stage 4 (M211): startup seals only retained ELF process roots, immediately
+# before their BSP CPL3 transition and after their mappings were rewalked:
+# the smoke fixture's root, then (M470) the root of /init from the snapshot.
+if KERNEL.count("call paging_space_seal_for_activation") != 2:
+    raise AssertionError("Startup must seal exactly two address spaces: the M211 smoke and M470 /init process roots")
 _seal = KERNEL.index("call paging_space_seal_for_activation")
 if "; M211: seal the retained process ledger" not in KERNEL[max(0, _seal - 800):_seal]:
-    raise AssertionError("The startup seal must be the M211 ELF process-root seal")
+    raise AssertionError("The first startup seal must be the M211 ELF process-root seal")
 if KERNEL.index("serial_kernel_elf64_process_map_ready") > _seal:
     raise AssertionError("The ELF process root must be mapped and rewalked before it is sealed")
+_init_seal = KERNEL.index("call paging_space_seal_for_activation", _seal + 1)
+_init_body = KERNEL.split("\nkernel_run_init:\n", 1)[1].split("\n.init_absent:\n", 1)[0]
+if "call paging_space_seal_for_activation" not in _init_body or KERNEL.index("\nkernel_run_init:\n") > _init_seal:
+    raise AssertionError("The second startup seal must be the M470 /init process-root seal")
+if _init_body.index("call kernel_elf64_map_backing_smoke") > _init_body.index("call paging_space_seal_for_activation"):
+    raise AssertionError("The /init process root must be mapped and rewalked before it is sealed")
 
 ap_startup_resource_mapping = KERNEL.split("; M204 maps and zero-initializes every retained AP", 1)[1].split(".ap_startup_map_gate:", 1)[0]
 for token in (

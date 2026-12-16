@@ -51,6 +51,9 @@ EXTERN page_allocator_mapping_resolve_direct_alias
 EXTERN kernel_elf64_build_page_plan
 EXTERN kernel_elf64_materialize_backing
 EXTERN kernel_elf64_prepare_initial_stack
+EXTERN kernel_elf64_append_process_reserves
+EXTERN kernel_elf64_phdr_address
+EXTERN kernel_elf64_prepare_linux_stack
 EXTERN kernel_elf64_initial_stack_rsp
 EXTERN kernel_elf64_initial_stack_argv0
 EXTERN kernel_elf64_initial_stack_diag_stage
@@ -59,6 +62,7 @@ EXTERN kernel_elf64_process_map_context
 EXTERN kernel_elf64_process_state
 EXTERN paging_space_seal_for_activation
 EXTERN paging_root_set_switch_active_root
+EXTERN paging_root_set_unregister_inactive
 EXTERN kernel_elf64_process_map_diag_stage
 EXTERN kernel_elf64_process_map_diag_segment
 EXTERN kernel_elf64_process_map_diag_page
@@ -4057,6 +4061,8 @@ kernel_idle:
     mov [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.page_access_ranges], rax
     mov dword [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.flags], (ELF64_PROCESS_MAP_CONTEXT_VALID | ELF64_PROCESS_MAP_CONTEXT_KEEP_ROOT)
     mov dword [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.reserved], 0
+    mov dword [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.stack_segment_index], ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX
+    mov dword [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.reserved2], 0
     lea rdi, [rel kernel_elf64_test_page_plan]
     lea rsi, [rel kernel_elf64_test_backing_plan]
     lea rdx, [rel kernel_elf64_process_map_context]
@@ -4116,6 +4122,14 @@ kernel_idle:
     cmp qword [rax + PAGING_SPACE_INFO.activation_generation], 0
     je .elf64_cpl3_transition_failed
 
+    ; M470: the smoke's syscalls use the fixture's own reserve PT_LOADs.
+    mov dword [rel kernel_user_image_segments], ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX
+    mov qword [rel kernel_user_heap_base], ELF64_BOOTSTRAP_HEAP_BASE
+    mov qword [rel kernel_user_heap_limit], ELF64_BOOTSTRAP_HEAP_LIMIT
+    mov qword [rel kernel_user_mmap_base], ELF64_BOOTSTRAP_MMAP_BASE
+    mov qword [rel kernel_user_mmap_limit], ELF64_BOOTSTRAP_MMAP_LIMIT
+    mov qword [rel kernel_user_stack_bytes], ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE
+
     ; Execute the fixed ET_EXEC smoke at CPL3: one bounded hello write
     ; followed by exit status 42 through vector 0x80. Its exit handler rewrites
     ; IRETQ to a CPL0 continuation, which restores the kernel root.
@@ -4141,6 +4155,30 @@ kernel_idle:
 
     lea rdi, [rel serial_kernel_elf64_user_hello_ready]
     call arch_serial_write
+
+    ; M470: the smoke has exited; start /init from the ext4 snapshot.
+    call kernel_run_init
+    cmp eax, 1
+    jne .init_started
+    lea rdi, [rel serial_init_absent]
+    call arch_serial_write
+    jmp .init_reported
+.init_started:
+    sub rsp, 16
+    mov [rsp], rdx
+    mov [rsp + 8], rax
+    lea rdi, [rel serial_init_exited]
+    cmp dword [rsp + 8], 0
+    je .init_report_value
+    lea rdi, [rel serial_init_failed]
+    mov eax, [rsp + 8]
+    mov [rsp], rax
+.init_report_value:
+    call arch_serial_write
+    mov rdi, [rsp]
+    call arch_serial_write_hex64
+    add rsp, 16
+.init_reported:
 
     ; Verify IRETQ restores every interrupted GPR, the exact stack pointer,
     ; and selected RFLAGS bits. Preserve startup's register state around the
@@ -11199,6 +11237,265 @@ kernel_elf64_build_process_kernel_mappings:
     mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT
     ret
 
+; M470: release what the exited process still holds and give the next one
+; Linux's fresh-process defaults: descriptors 0-2 on the console, the root
+; directory as cwd, default signal dispositions and root credentials.
+kernel_user_process_reset:
+    push rbx
+    xor ebx, ebx
+.reset_fd:
+    mov rdi, rbx
+    call kernel_user_fd_state
+    test eax, eax
+    jz .reset_fd_next
+    mov rdi, rbx
+    call kernel_user_fd_release
+.reset_fd_next:
+    inc ebx
+    cmp ebx, LINUX_NOFILE_LIMIT
+    jb .reset_fd
+    lea rdi, [rel kernel_user_process_state_start]
+    lea rcx, [rel kernel_user_process_state_end]
+    sub rcx, rdi
+    xor eax, eax
+    cld
+    rep stosb
+    mov qword [rel kernel_user_exit_count], 0
+    mov qword [rel kernel_user_exit_status], 0
+    mov qword [rel kernel_user_write_count], 0
+    pop rbx
+    ret
+
+; M470: RAX = 64 bits for AT_RANDOM, from RDRAND when the CPU has it,
+; otherwise a TSC-derived mix. Clobbers RCX, RDX.
+kernel_random_qword:
+    test dword [rel cpu_info_record + CPU_INFO.leaf1_ecx], CPUID1_ECX_RDRAND
+    jz .random_tsc
+    mov ecx, RDRAND_RETRY_LIMIT
+.random_retry:
+    rdrand rax
+    jc .random_done
+    dec ecx
+    jnz .random_retry
+.random_tsc:
+    rdtsc
+    shl rdx, 32
+    or rax, rdx
+    mov rdx, 0x9E3779B97F4A7C15
+    imul rax, rdx
+    mov rdx, rax
+    shr rdx, 29
+    xor rax, rdx
+.random_done:
+    ret
+
+; M470: once the CPL3 smoke has exited, and while the BSP is the only online
+; CPU, start /init from the ext4 snapshot as a new process, as Linux does
+; for an initramfs: argv {"/init"}, envp {"HOME=/", "TERM=linux"}, root
+; credentials, descriptors 0-2 on the console. Its PT_LOADs are followed by
+; stack, brk-heap and mmap reserves. Returns EAX = 0 after /init exits, with
+; its exit status in RDX; 1 when the snapshot has no /init; otherwise a
+; failure code, stage << 8 | status.
+kernel_run_init:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 24                     ; [rsp]=lookup callback, [rsp+8]=row
+    cmp dword [rel ext4_namespace + EXT4_NAMESPACE.count], 0
+    je .init_absent
+    ; The exited smoke's descriptors and credentials do not carry over.
+    call kernel_user_process_reset
+    lea rdi, [rel ext4_path_buffer]
+    lea rsi, [rel kernel_init_path]
+    mov ecx, kernel_init_path_size
+    cld
+    rep movsb
+    lea rax, [rel ext4_node_permission]
+    mov [rsp], rax
+    lea rdi, [rel ext4_namespace]
+    lea rsi, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
+    lea rdx, [rel ext4_path_buffer]
+    mov ecx, 5                      ; follow a final symlink, check search
+    lea r8, [rel ext4_path_scratch]
+    lea r9, [rsp + 8]
+    call ext4_namespace_lookup
+    cmp eax, LINUX_ENOENT
+    je .init_absent
+    mov ebx, 0x100
+    test eax, eax
+    jnz .init_failed_status
+    mov r12, [rsp + 8]
+
+    ; execve requires a regular file that its credentials may execute.
+    mov ebx, 0x200
+    mov eax, LINUX_EACCES
+    cmp dword [r12 + EXT4_NODE.kind], 1
+    jne .init_failed_status
+    mov rdi, r12
+    mov esi, 1
+    xor edx, edx
+    call ext4_node_permission
+    test rax, rax
+    jz .init_executable
+    neg eax
+    jmp .init_failed_status
+.init_executable:
+
+    ; The smoke's retained root leaves the inventory before the shared
+    ; mapper metadata is rebuilt for /init. Its frames are not reclaimed yet.
+    mov ebx, 0x300
+    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
+    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_physical]
+    mov eax, 0xFF
+    test rdi, rdi
+    jz .init_failed_status
+    test rsi, rsi
+    jz .init_failed_status
+    call paging_root_set_unregister_inactive
+    test eax, eax
+    jnz .init_failed_status
+
+    ; The ELF image is the snapshot's verified file bytes.
+    mov ebx, 0x400
+    mov rdi, [r12 + EXT4_NODE.data]
+    mov esi, [r12 + EXT4_NODE.size]
+    lea rdx, [rel kernel_elf64_test_plan]
+    call kernel_elf64_build_plan
+    test eax, eax
+    jnz .init_failed_status
+    mov r13d, [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segment_count]
+    mov rdi, [r12 + EXT4_NODE.data]
+    lea rsi, [rel kernel_elf64_test_plan]
+    mov edx, r13d
+    call kernel_elf64_phdr_address
+    mov [rel kernel_init_exec_args + ELF64_EXEC_ARGS.phdr], rax
+    mov rdi, [r12 + EXT4_NODE.data]
+    movzx eax, word [rdi + ELF64_EHDR_PHNUM]
+    mov [rel kernel_init_exec_args + ELF64_EXEC_ARGS.phnum], rax
+
+    mov ebx, 0x500
+    lea rdi, [rel kernel_elf64_test_plan]
+    lea rsi, [rel kernel_init_layout]
+    call kernel_elf64_append_process_reserves
+    test eax, eax
+    jnz .init_failed_status
+
+    mov ebx, 0x600
+    lea rdi, [rel kernel_elf64_test_plan]
+    lea rsi, [rel kernel_elf64_test_page_plan]
+    call kernel_elf64_build_page_plan
+    test eax, eax
+    jnz .init_failed_status
+
+    mov ebx, 0x700
+    mov rdi, [r12 + EXT4_NODE.data]
+    lea rsi, [rel kernel_elf64_test_page_plan]
+    lea rdx, [rel kernel_elf64_test_backing_plan]
+    lea rcx, [rel kernel_elf64_backing_context]
+    call kernel_elf64_materialize_backing
+    test eax, eax
+    jnz .init_failed_status
+
+    ; argv, envp and auxv for the Linux entry stack.
+    lea rax, [rel kernel_init_path]
+    mov [rel kernel_init_argv], rax
+    mov [rel kernel_init_exec_args + ELF64_EXEC_ARGS.execfn], rax
+    lea rax, [rel kernel_init_env_home]
+    mov [rel kernel_init_envp], rax
+    lea rax, [rel kernel_init_env_term]
+    mov [rel kernel_init_envp + 8], rax
+    lea rax, [rel kernel_init_argv]
+    mov [rel kernel_init_exec_args + ELF64_EXEC_ARGS.argv], rax
+    lea rax, [rel kernel_init_envp]
+    mov [rel kernel_init_exec_args + ELF64_EXEC_ARGS.envp], rax
+    mov eax, [rel kernel_init_layout + ELF64_PROCESS_LAYOUT.stack_segment_index]
+    mov [rel kernel_init_exec_args + ELF64_EXEC_ARGS.stack_segment_index], eax
+    mov dword [rel kernel_init_exec_args + ELF64_EXEC_ARGS.argc], 1
+    mov dword [rel kernel_init_exec_args + ELF64_EXEC_ARGS.envc], 2
+    mov dword [rel kernel_init_exec_args + ELF64_EXEC_ARGS.reserved], 0
+    mov rax, [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.entry_point]
+    mov [rel kernel_init_exec_args + ELF64_EXEC_ARGS.entry], rax
+    mov eax, [rel cpu_info_record + CPU_INFO.leaf1_edx]
+    mov [rel kernel_init_exec_args + ELF64_EXEC_ARGS.hwcap], rax
+    mov qword [rel kernel_init_exec_args + ELF64_EXEC_ARGS.uid], 0
+    mov qword [rel kernel_init_exec_args + ELF64_EXEC_ARGS.gid], 0
+    call kernel_random_qword
+    mov [rel kernel_init_exec_args + ELF64_EXEC_ARGS.random], rax
+    call kernel_random_qword
+    mov [rel kernel_init_exec_args + ELF64_EXEC_ARGS.random + 8], rax
+    mov ebx, 0x800
+    lea rdi, [rel kernel_elf64_test_page_plan]
+    lea rsi, [rel kernel_elf64_test_backing_plan]
+    lea rdx, [rel kernel_elf64_backing_context]
+    lea rcx, [rel kernel_init_exec_args]
+    call kernel_elf64_prepare_linux_stack
+    test eax, eax
+    jnz .init_failed_status
+
+    mov ebx, 0x900
+    mov eax, [rel kernel_init_layout + ELF64_PROCESS_LAYOUT.stack_segment_index]
+    mov [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.stack_segment_index], eax
+    lea rdi, [rel kernel_elf64_test_page_plan]
+    lea rsi, [rel kernel_elf64_test_backing_plan]
+    lea rdx, [rel kernel_elf64_process_map_context]
+    call kernel_elf64_map_backing_smoke
+    test eax, eax
+    jnz .init_failed_status
+    mov eax, 0xFF
+    cmp dword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.flags], ELF64_PROCESS_STATE_RETAINED_FLAGS
+    jne .init_failed_status
+
+    mov ebx, 0xA00
+    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
+    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_context]
+    mov eax, 0xFF
+    test rdi, rdi
+    jz .init_failed_status
+    test rsi, rsi
+    jz .init_failed_status
+    mov rdx, [rdi + PAGING_SPACE_INFO.generation]
+    call paging_space_seal_for_activation
+    test eax, eax
+    jnz .init_failed_status
+
+    ; The process's syscalls use its own reserves from here on.
+    mov eax, r13d
+    mov [rel kernel_user_image_segments], eax
+    mov rax, [rel kernel_init_layout + ELF64_PROCESS_LAYOUT.heap_base]
+    mov [rel kernel_user_heap_base], rax
+    mov rax, [rel kernel_init_layout + ELF64_PROCESS_LAYOUT.heap_limit]
+    mov [rel kernel_user_heap_limit], rax
+    mov rax, [rel kernel_init_layout + ELF64_PROCESS_LAYOUT.mmap_base]
+    mov [rel kernel_user_mmap_base], rax
+    mov rax, [rel kernel_init_layout + ELF64_PROCESS_LAYOUT.mmap_limit]
+    mov [rel kernel_user_mmap_limit], rax
+    mov rax, [rel kernel_init_layout + ELF64_PROCESS_LAYOUT.stack_top]
+    sub rax, [rel kernel_init_layout + ELF64_PROCESS_LAYOUT.stack_base]
+    mov [rel kernel_user_stack_bytes], rax
+
+    call kernel_enter_user_smoke
+    mov edx, eax
+    xor eax, eax
+    jmp .init_return
+.init_absent:
+    mov eax, 1
+    jmp .init_return
+.init_failed_status:
+    movzx eax, al
+    or eax, ebx
+.init_return:
+    add rsp, 24
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
 ; Enter the retained process root only while the BSP is the sole online CPU.
 ; The function's prologue is retained in kernel_user_return_rsp so a successful
 ; vector-0x80 exit can discard the temporary TSS stack and resume this caller.
@@ -11469,8 +11766,9 @@ time_read_rtc:
     pop rbx
     ret
 
-; Returns RAX = page-aligned end of the highest image PT_LOAD (the stack
-; segment excluded), or 0 when the plan is not valid.
+; Returns RAX = page-aligned end of the highest image PT_LOAD (the stack,
+; heap and mmap reserves that follow the image segments are excluded), or 0
+; when the plan is not valid.
 kernel_user_initial_break:
     xor eax, eax
     lea r8, [rel kernel_elf64_test_plan]
@@ -11479,17 +11777,14 @@ kernel_user_initial_break:
     mov ecx, [r8 + ELF64_LOAD_PLAN.segment_count]
     cmp ecx, ELF64_MAX_LOAD_SEGMENTS
     ja .break_done
+    cmp ecx, [rel kernel_user_image_segments]
+    jb .break_done
+    mov ecx, [rel kernel_user_image_segments]
     lea r9, [r8 + ELF64_LOAD_PLAN.segments]
     xor r10d, r10d
 .break_segment:
     cmp r10d, ecx
     jae .break_done
-    cmp r10d, ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX
-    je .break_next
-    cmp r10d, ELF64_BOOTSTRAP_HEAP_SEGMENT_INDEX
-    je .break_next
-    cmp r10d, ELF64_BOOTSTRAP_MMAP_SEGMENT_INDEX
-    je .break_next
     mov rdx, [r9 + ELF64_LOAD_SEGMENT.virtual_address]
     add rdx, [r9 + ELF64_LOAD_SEGMENT.memory_size]
     add rdx, ELF64_PAGE_MASK
@@ -12592,6 +12887,7 @@ kernel_user_exit_handler:
     ; M238: brk moves the break inside the pre-mapped heap reserve. Requests
     ; outside [initial break, heap limit] leave it unchanged (Linux's failure
     ; convention). Growth zero-fills, as fresh Linux heap pages are zero.
+    ; M470: the reserve comes from the running process's layout.
     mov r13, [rel kernel_user_current_break]
     test r13, r13
     jnz .sys_brk_have_break
@@ -12600,10 +12896,9 @@ kernel_user_exit_handler:
     mov [rel kernel_user_current_break], r13
 .sys_brk_have_break:
     mov r14, [rbx + IRQ_FRAME_RDI_OFFSET]
-    cmp r14, ELF64_BOOTSTRAP_HEAP_BASE
+    cmp r14, [rel kernel_user_heap_base]
     jb .sys_brk_return
-    mov rax, ELF64_BOOTSTRAP_HEAP_LIMIT
-    cmp r14, rax
+    cmp r14, [rel kernel_user_heap_limit]
     ja .sys_brk_return
     cmp r14, r13
     jbe .sys_brk_set
@@ -12636,7 +12931,8 @@ kernel_user_exit_handler:
     mov r13, [rbx + IRQ_FRAME_RSI_OFFSET]
     test r13, r13
     jz .sys_mmap_einval
-    mov rax, (ELF64_BOOTSTRAP_MMAP_PAGE_COUNT * ELF64_PAGE_SIZE)
+    mov rax, [rel kernel_user_mmap_limit]
+    sub rax, [rel kernel_user_mmap_base]
     cmp r13, rax
     ja .sys_mmap_enomem
     add r13, ELF64_PAGE_MASK
@@ -12644,9 +12940,9 @@ kernel_user_exit_handler:
     mov r14, [rel kernel_user_mmap_next]
     test r14, r14
     jnz .sys_mmap_have_next
-    mov r14, ELF64_BOOTSTRAP_MMAP_BASE
+    mov r14, [rel kernel_user_mmap_base]
 .sys_mmap_have_next:
-    mov rax, ELF64_BOOTSTRAP_MMAP_LIMIT
+    mov rax, [rel kernel_user_mmap_limit]
     sub rax, r14
     cmp r13, rax
     ja .sys_mmap_enomem
@@ -12675,16 +12971,14 @@ kernel_user_exit_handler:
     mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
     test rax, ELF64_PAGE_MASK
     jnz .sys_mmap_einval
-    mov rcx, ELF64_BOOTSTRAP_MMAP_BASE
-    cmp rax, rcx
+    cmp rax, [rel kernel_user_mmap_base]
     jb .sys_mmap_einval
     mov rdx, [rbx + IRQ_FRAME_RSI_OFFSET]
     test rdx, rdx
     jz .sys_mmap_einval
     add rdx, rax
     jc .sys_mmap_einval
-    mov rcx, ELF64_BOOTSTRAP_MMAP_LIMIT
-    cmp rdx, rcx
+    cmp rdx, [rel kernel_user_mmap_limit]
     ja .sys_mmap_einval
     jmp .sys_ret_zero
 
@@ -19605,7 +19899,7 @@ kernel_user_exit_handler:
     mov rax, -1
     cmp r13, LINUX_RLIMIT_STACK
     jne .sys_prlimit64_not_stack
-    mov eax, ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE
+    mov rax, [rel kernel_user_stack_bytes]
 .sys_prlimit64_not_stack:
     cmp r13, LINUX_RLIMIT_NOFILE
     jne .sys_prlimit64_write
@@ -20511,6 +20805,19 @@ serial_syscall_ready:
     db 'Project Assembly: SYSCALL entry enabled (EFER.SCE, STAR, LSTAR, SFMASK)', 13, 10, 0
 serial_user_exit_status:
     db 'Project Assembly: user process exited with status (hex): ', 0
+serial_init_absent:
+    db 'Project Assembly: init: no /init in the ext4 snapshot; skipped', 13, 10, 0
+serial_init_exited:
+    db 'Project Assembly: init: /init exited with status (hex): ', 0
+serial_init_failed:
+    db 'Project Assembly: init: /init could not be started; status (hex): ', 0
+kernel_init_path:
+    db '/init', 0
+kernel_init_path_size equ $ - kernel_init_path
+kernel_init_env_home:
+    db 'HOME=/', 0
+kernel_init_env_term:
+    db 'TERM=linux', 0
 serial_madt_discovery:
     db 'Project Assembly: MADT topology parsed', 13, 10, 0
 serial_madt_invalid:
@@ -20859,12 +21166,38 @@ font8x8:
 
 section .bss nobits alloc noexec write align=16
 alignb 8
-kernel_user_saved_fs_base: resq 1
-kernel_user_fs_saved: resb 1
-alignb 8
 kernel_tsc_hz: resq 1
 kernel_tsc_base: resq 1
 kernel_boot_epoch_seconds: resq 1
+; System-wide state that outlives a process: the console terminal, the UTS
+; and time-zone settings, the reboot policy and the ext4 snapshot status.
+kernel_user_winsize: resq 1
+kernel_user_timezone: resq 1
+kernel_user_termios_set: resb 1
+kernel_user_winsize_set: resb 1
+kernel_user_utsname_set: resb 1
+kernel_user_cad_enabled: resb 1
+kernel_user_snapshot_dirty: resb 1 ; 0 clean, 1 unsupported, 2 file data only
+ext4_writeback_failed: resb 1
+alignb 8
+kernel_user_termios: resb LINUX_TERMIOS_SIZE
+kernel_user_utsname: resb LINUX_UTSNAME_SIZE
+; M470: the running process's address-space layout, set before it is entered.
+alignb 8
+kernel_user_heap_base: resq 1
+kernel_user_heap_limit: resq 1
+kernel_user_mmap_base: resq 1
+kernel_user_mmap_limit: resq 1
+kernel_user_stack_bytes: resq 1
+kernel_user_image_segments: resd 1 ; leading plan segments from the executable
+; M470: everything from here to kernel_user_process_state_end belongs to the
+; running process. Zero encodes each Linux default, so a new process starts
+; from a zeroed block after its predecessor's descriptors are released.
+alignb 16
+kernel_user_process_state_start:
+kernel_user_saved_fs_base: resq 1
+kernel_user_fs_saved: resb 1
+alignb 8
 kernel_user_clear_child_tid: resq 1
 kernel_user_current_break: resq 1
 kernel_user_mmap_next: resq 1
@@ -20892,19 +21225,11 @@ kernel_user_no_new_privs: resb 1
 kernel_user_keepcaps: resb 1
 kernel_user_child_subreaper: resb 1
 kernel_user_thp_disable: resb 1
-kernel_user_termios_set: resb 1
-kernel_user_winsize_set: resb 1
-kernel_user_utsname_set: resb 1
-kernel_user_cad_enabled: resb 1
 kernel_user_mempolicy: resb 1
 alignb 8
-kernel_user_winsize: resq 1
 kernel_user_timer_slack_xor: resq 1
-kernel_user_timezone: resq 1
 ; Private normalized legacy timestamp arguments, single bootstrap process.
 kernel_user_timestamp_args: resq 4
-kernel_user_termios: resb LINUX_TERMIOS_SIZE
-kernel_user_utsname: resb LINUX_UTSNAME_SIZE
 alignb 8
 kernel_user_comm: resb LINUX_TASK_COMM_LEN
 kernel_user_fd_xor: resb LINUX_NOFILE_LIMIT
@@ -20914,8 +21239,6 @@ kernel_user_eventfds: resb LINUX_EVENTFD_COUNT * LINUX_EVENTFD_SIZE
 alignb 16
 kernel_user_ext4_files: resb LINUX_EXT4_FD_COUNT * LINUX_EXT4_FD_SIZE
 kernel_user_cwd_node: resq 1 ; zero denotes root until first chdir
-kernel_user_snapshot_dirty: resb 1 ; 0 clean, 1 unsupported, 2 file data only
-ext4_writeback_failed: resb 1
 alignb 4
 kernel_user_ioprio: resd 1
 kernel_user_ids: resd 6
@@ -20929,6 +21252,14 @@ kernel_user_cap_effective_dropped: resq 1
 kernel_user_cap_permitted_dropped: resq 1
 kernel_user_cap_inheritable: resq 1
 alignb 16
+kernel_user_process_state_end:
+; M470: /init's argv, envp, layout and Linux entry-stack inputs.
+alignb 8
+kernel_init_argv: resq 2
+kernel_init_envp: resq 3
+kernel_init_layout: resb ELF64_PROCESS_LAYOUT_size
+alignb 8
+kernel_init_exec_args: resb ELF64_EXEC_ARGS_size
 
 alignb 8
 kernel_irq_smoke_count:

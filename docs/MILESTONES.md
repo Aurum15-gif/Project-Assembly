@@ -556,3 +556,4 @@ Notes:
 
 | M468 | Automatic access timestamps | [progress note](progress/assembly-m468-progress-info.txt) |
 | M469 | Accept `PT_TLS` in static ELF load plans; the boot fixture carries a TLS header | [progress note](progress/assembly-m469-progress-info.txt) |
+| M470 | Start `/init` from the ext4 snapshot with per-process reserves and a Linux entry stack | [progress note](progress/assembly-m470-progress-info.txt) |

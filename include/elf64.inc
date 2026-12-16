@@ -60,8 +60,85 @@
 %define ELF64_BOOTSTRAP_STACK_FRAME_OFFSET   ((ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE) - 96)
 %define ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET   ((ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE) - 16)
 %define ELF64_AT_NULL                        0
+%define ELF64_AT_PHDR                        3
+%define ELF64_AT_PHENT                       4
+%define ELF64_AT_PHNUM                       5
 %define ELF64_AT_PAGESZ                      6
+%define ELF64_AT_BASE                        7
+%define ELF64_AT_FLAGS                       8
 %define ELF64_AT_ENTRY                       9
+%define ELF64_AT_UID                         11
+%define ELF64_AT_EUID                        12
+%define ELF64_AT_GID                         13
+%define ELF64_AT_EGID                        14
+%define ELF64_AT_PLATFORM                    15
+%define ELF64_AT_HWCAP                       16
+%define ELF64_AT_CLKTCK                      17
+%define ELF64_AT_SECURE                      23
+%define ELF64_AT_RANDOM                      25
+%define ELF64_AT_HWCAP2                      26
+%define ELF64_AT_EXECFN                      31
+
+; M470: the first process started from the ext4 snapshot gets a Linux-like
+; layout. Its own PT_LOADs come first; three zero-fill reserves follow in the
+; load plan: a stack whose lower guard page stays unmapped, a brk heap that
+; starts at the first page after the image, and an anonymous mmap arena.
+%define ELF64_PROCESS_STACK_TOP          0x00007FFFFFFFF000
+%define ELF64_PROCESS_STACK_PAGE_COUNT   64
+%define ELF64_PROCESS_HEAP_PAGE_COUNT    256
+%define ELF64_PROCESS_MMAP_LIMIT         0x00007FFF00000000
+%define ELF64_PROCESS_MMAP_PAGE_COUNT    256
+%define ELF64_PROCESS_RESERVE_COUNT      3
+%define ELF64_PROCESS_STACK_BASE         (ELF64_PROCESS_STACK_TOP - (ELF64_PROCESS_STACK_PAGE_COUNT * ELF64_PAGE_SIZE))
+%define ELF64_PROCESS_MMAP_BASE          (ELF64_PROCESS_MMAP_LIMIT - (ELF64_PROCESS_MMAP_PAGE_COUNT * ELF64_PAGE_SIZE))
+; Linux bounds: argv and envp strings may use at most a quarter of the stack.
+%define ELF64_EXEC_MAX_STRINGS           64
+%define ELF64_EXEC_MAX_STRING_BYTES      ((ELF64_PROCESS_STACK_PAGE_COUNT * ELF64_PAGE_SIZE) / 4)
+%define ELF64_EXEC_AUXV_PAIRS            19
+
+%if ELF64_PROCESS_MMAP_LIMIT >= (ELF64_PROCESS_STACK_BASE - ELF64_PAGE_SIZE)
+    %error "process mmap arena must end below the stack guard page"
+%endif
+
+; Per-process layout published by kernel_elf64_append_process_reserves.
+struc ELF64_PROCESS_LAYOUT
+    .image_segment_count: resd 1
+    .stack_segment_index: resd 1
+    .stack_base:          resq 1
+    .stack_top:           resq 1
+    .heap_base:           resq 1
+    .heap_limit:          resq 1
+    .mmap_base:           resq 1
+    .mmap_limit:          resq 1
+endstruc
+%if ELF64_PROCESS_LAYOUT_size != 56
+    %error "ELF64 process-layout ABI changed"
+%endif
+
+; Inputs of kernel_elf64_prepare_linux_stack. Strings are kernel pointers to
+; NUL-terminated bytes; every user address in the frame is derived from the
+; stack segment's virtual base, never dereferenced by the kernel.
+struc ELF64_EXEC_ARGS
+    .stack_segment_index: resd 1
+    .argc:                resd 1
+    .envc:                resd 1
+    .reserved:            resd 1
+    .argv:                resq 1
+    .envp:                resq 1
+    .execfn:              resq 1
+    .entry:               resq 1
+    .phdr:                resq 1
+    .phnum:               resq 1
+    .hwcap:               resq 1
+    .uid:                 resd 1
+    .euid:                resd 1
+    .gid:                 resd 1
+    .egid:                resd 1
+    .random:              resb 16
+endstruc
+%if ELF64_EXEC_ARGS_size != 104
+    %error "ELF64 exec-argument ABI changed"
+%endif
 
 ; M212's fixed ET_EXEC fixture uses a deliberately narrow vector-0x80 ABI:
 ; write the known read-only hello buffer once, then exit with status 42.
@@ -208,6 +285,7 @@ endstruc
 %define ELF64_STACK_STATUS_VERIFY         5
 %define ELF64_STACK_STATUS_STATE          6
 %define ELF64_STACK_STATUS_LOCK           7
+%define ELF64_STACK_STATUS_CAPACITY       8
 
 struc ELF64_BACKING_SEGMENT
     .physical_base:     resq 1
@@ -315,9 +393,12 @@ struc ELF64_PROCESS_MAP_CONTEXT
     .page_access_ranges:    resq 1
     .flags:                 resd 1
     .reserved:              resd 1
+    ; M470: the plan segment holding the guarded stack (2 for the smoke).
+    .stack_segment_index:   resd 1
+    .reserved2:             resd 1
 endstruc
 
-%if ELF64_PROCESS_MAP_CONTEXT_size != 80
+%if ELF64_PROCESS_MAP_CONTEXT_size != 88
     %error "ELF64 process-map context ABI changed"
 %endif
 
