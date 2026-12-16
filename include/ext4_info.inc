@@ -49,6 +49,9 @@
 %define EXT4_BG_FREE_BLOCKS_HI   0x2C
 %define EXT4_BG_BLOCK_CSUM_HI    0x38
 %define EXT4_BG_BLOCK_UNINIT     0x02
+; Four direct-mapped clean read slots; block zero is the invalid tag.
+%define EXT4_READ_CACHE_SLOTS 4
+%define EXT4_READ_CACHE_SLOT_BYTES 4096
 ; Demand inode reader geometry and descriptor cache state.
 struc EXT4_INODE_READER
     .block_count:       resq 1

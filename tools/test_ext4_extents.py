@@ -13,7 +13,7 @@ import tempfile
 import unittest
 
 from elf64_model import LINUX_EIO, ext4_map_extent_block, linux_ext4_first_extent_block
-from ext4_model import Ext4InodeReader
+from ext4_model import Ext4InodeReader, Ext4ReadCache
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -92,6 +92,75 @@ class ExtentLookupTests(unittest.TestCase):
         inode[40:100] = root
         physical = self.native(bytes(inode), logical, count, size, transfer)
         self.assertEqual((physical, trace), (expected or 0, reads))
+
+    def test_read_cache_hits_collisions_failure_and_invalidation(self):
+        high = (1 << 32) + 1
+        for size in (1024, 2048, 4096):
+            data = {1: b"A" * size, 2: b"B" * size, high: b"C" * size}
+            trace = []
+
+            def read(block):
+                trace.append(block)
+                return data[block]
+
+            model = Ext4ReadCache(size, read)
+            if self.native is not None:
+                native = self.library.ext4_read_cached_block
+                native.argtypes = [ctypes.c_void_p, ctypes.c_uint64,
+                                   ctypes.c_void_p, ctypes.c_void_p,
+                                   ctypes.c_uint32, READ]
+                native.restype = ctypes.c_int
+                tags = (ctypes.c_uint64 * 4)()
+                slots = ctypes.create_string_buffer(4 * 4096)
+                scratch = ctypes.create_string_buffer(8192)
+                dest = (ctypes.addressof(scratch) + 4095) & ~4095
+                native_trace = []
+
+                @READ
+                def transfer(pointer, block):
+                    native_trace.append(block)
+                    if pointer != dest:
+                        return 1
+                    value = data.get(block)
+                    if value is None:
+                        # Simulate a failed transfer that overwrote scratch.
+                        ctypes.memset(pointer, 0xCC, size)
+                        return 1
+                    ctypes.memmove(pointer, value, size)
+                    return 0
+
+            def check(block, expected, reads):
+                trace.clear()
+                value = None if expected is None else expected * size
+                self.assertEqual(model.read(block), value)
+                self.assertEqual(trace, reads)
+                if self.native is not None:
+                    native_trace.clear()
+                    ctypes.memset(dest, 0xA5, 4096)
+                    status = native(dest, block, tags, slots, size, transfer)
+                    self.assertEqual(status, int(value is None))
+                    self.assertEqual(list(tags), model.tags)
+                    self.assertEqual(native_trace, reads)
+                    if value is not None:
+                        self.assertEqual(ctypes.string_at(dest, size), value)
+                        self.assertEqual(ctypes.string_at(dest + size, 4096 - size),
+                                         b"\xA5" * (4096 - size))
+
+            check(1, b"A", [1])
+            check(2, b"B", [2])
+            check(1, b"A", [])
+            check(high, b"C", [high])
+            check(2, b"B", [])
+            check(1, b"A", [1])
+            check(5, None, [5])
+            check(1, b"A", [1])
+            check(0, None, [])
+            # Simulate write invalidation, then a changed disk block.
+            data[1] = b"D" * size
+            model.invalidate()
+            if self.native is not None:
+                ctypes.memset(tags, 0, ctypes.sizeof(tags))
+            check(1, b"D", [1])
 
     def test_inode_reader_crosses_descriptor_pages_and_retries_failed_reads(self):
         size, ipg, record_size = 1024, 16, 128
