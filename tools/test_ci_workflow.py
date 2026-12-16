@@ -181,6 +181,34 @@ class NativeValidationWorkflowTests(unittest.TestCase):
             with self.subTest(token=token):
                 self.assertNotIn(token, self.source)
 
+    def test_formal_verification_job_is_part_of_the_native_gate(self) -> None:
+        proof_job = self.source.split("  formal-verification:", 1)[1]
+        self.assertIn("name: Machine-checked Lean proofs and axiom audit", proof_job)
+        self.assertIn("runs-on: self-hosted", proof_job)
+        self.assertIn("leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee", proof_job)
+        self.assertIn('build-args: "--wfail"', proof_job)
+        self.assertIn("axiom-audit: true", proof_job)
+        self.assertIn("axiom-audit-root: ProjectAssembly", proof_job)
+
+    def test_standard_check_includes_formal_verification(self) -> None:
+        makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+        check_line = next(line for line in makefile.splitlines() if line.startswith("check:"))
+        self.assertIn("formal-check", check_line)
+
+    def test_formal_sources_forbid_unchecked_proof_shortcuts(self) -> None:
+        formal_sources = (
+            ROOT / "formal" / "ProjectAssembly.lean",
+            ROOT / "formal" / "ProjectAssembly" / "Ext4Reclaim.lean",
+        )
+        for path in formal_sources:
+            source = path.read_text(encoding="utf-8").lower()
+            for forbidden in ("sorry", "admit", "native_decide"):
+                with self.subTest(path=path.name, forbidden=forbidden):
+                    self.assertNotIn(forbidden, source)
+
+    def test_auto_merge_token_can_read_required_check_runs(self) -> None:
+        self.assertIn("  checks: read", self.auto_merge_source)
+
     def test_auto_merge_uses_python_rest_api_without_gh_cli(self) -> None:
         self.assertIn("python3 .github/scripts/auto_merge.py", self.auto_merge_source)
         self.assertIn("GITHUB_TOKEN: ${{ github.token }}", self.auto_merge_source)

@@ -197,3 +197,22 @@ jobs:
           NATIVE_STEP_QEMU_MCE_TEST: ${{ steps.qemu-mce-test.outcome }}
           NATIVE_STEP_QEMU_DOUBLE_FAULT_TEST: ${{ steps.qemu-double-fault-test.outcome }}
         run: python3 tools/check_ci_outcomes.py
+
+
+  formal-verification:
+    name: Machine-checked Lean proofs and axiom audit
+    runs-on: self-hosted
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Build formal model and audit theorem axioms
+        uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
+        with:
+          auto-config: false
+          build: true
+          build-args: "--wfail"
+          axiom-audit: true
+          axiom-audit-root: ProjectAssembly
+          axiom-audit-allow: "propext,Classical.choice,Quot.sound"
+          use-mathlib-cache: false

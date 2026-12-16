@@ -10,6 +10,7 @@ from urllib.request import Request, urlopen
 
 
 API_URL = "https://api.github.com"
+REQUIRED_FORMAL_CHECK = "Machine-checked Lean proofs and axiom audit"
 
 
 def _request_json(
@@ -46,7 +47,7 @@ def merge_passing_pull_request(
     api_url: str = API_URL,
     opener=None,
 ) -> str:
-    """Merge only an open, ready PR whose current head exactly passed CI."""
+    """Merge only an open, ready PR whose exact head passed native and formal CI."""
     repo_path = quote(repo, safe="/")
     sha_path = quote(head_sha, safe="")
     pulls = _request_json(
@@ -78,6 +79,23 @@ def merge_passing_pull_request(
     if "do-not-merge" in labels:
         print(f"#{number} is labeled do-not-merge; skipping.")
         return "opted-out"
+
+    check_data = _request_json(
+        f"{api_url}/repos/{repo_path}/commits/{sha_path}/check-runs?per_page=100",
+        token,
+        opener=opener,
+    )
+    proof_checks = [
+        check for check in check_data.get("check_runs", [])
+        if check.get("name") == REQUIRED_FORMAL_CHECK
+    ]
+    if not proof_checks:
+        print(f"#{number} has no {REQUIRED_FORMAL_CHECK!r} check on {head_sha}; skipping.")
+        return "missing-formal-check"
+    latest_proof_check = max(proof_checks, key=lambda check: check.get("id", 0) or 0)
+    if latest_proof_check.get("status") != "completed" or latest_proof_check.get("conclusion") != "success":
+        print(f"#{number} formal verification check is not successful on {head_sha}; skipping.")
+        return "formal-check-not-success"
 
     result = _request_json(
         f"{api_url}/repos/{repo_path}/pulls/{number}/merge",
