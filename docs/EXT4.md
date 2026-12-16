@@ -93,7 +93,12 @@ slash, ENAMETOOLONG for a path or expansion of 4,096 bytes or a
 component over 255 bytes, and ELOOP after 40 expansions.
 `tools/ext4_model.py` holds the reference walk; `tools/test_ext4_lookup.py`
 checks the model and the NASM routine against the same built snapshot.
-The syscall layer does not call it yet.
+Since M397, `stat`, `lstat`, nonempty-path `newfstatat` and `statx`
+resolve through it and report the row's inode, mode, owner, links, size
+and blocks. `stat` follows a final link; `lstat` and `AT_SYMLINK_NOFOLLOW`
+do not. The user path is copied into a kernel buffer first. Directory
+descriptors still name only the root; `open`, `chdir` and execution still
+use the root-only view.
 
 ## File access
 
