@@ -71,3 +71,11 @@ negative-position error precedes descriptor classification and normal
 positions distinguish directory (EISDIR), nonseekable (ESPIPE) and bad
 fd (EBADF). Full repository validation still blocked: git ls-remote could
 not resolve github.com, and NASM and QEMU are absent. No merge.
+
+Translated only the new NASM pread64 handler to GNU as syntax and assembled
+it with gcc in an isolated shared-library harness. The source fingerprint
+f7d10236 matched the committed handler. Fifteen assertions passed using a
+synthetic interrupt frame, descriptor table, pinned node and a stubbed
+user-range check: contents, EOF, invalid positions/fds, nonseekable and
+directory errors, 32-bit fd width and unchanged shared offset. This is not
+the repository NASM build, model suite or QEMU validation.
