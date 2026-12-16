@@ -248,8 +248,22 @@ kernel-root I/O for discovery and unbacked components; a RAM-only walk
 without that authorization rejects an unbacked component. Enumeration and
 seek choose the view of the descriptor's directory, and getcwd chooses the
 view of each canonical parent. Existing root-switch and bounce-page
-protocols remain unchanged. The kernel mount selector is unchanged until
-an end-to-end deferred-mount regression covers these paths.
+protocols remain unchanged.
+
+## Deferred directory backing at kernel mount (M494)
+
+The kernel first attempts a complete metadata mount with both directory and
+regular bytes deferred (`ext4_namespace_build_lazy_directories`). On capacity
+failure it retries the typed sparse-regular variant with directory backing
+still deferred. Legacy untyped records remain supported by the complete-row
+variant. Before publishing mount readiness, the kernel verifies that root
+and every original directory row are unbacked, and emits a required serial
+marker. Dirty path walks under either mount mode may stream unbacked
+original directories; complete-row walks do not discover missing metadata.
+Metadata-only directory sync accepts unbacked rows while still rejecting
+unbacked data-dirty rows. Existing QEMU syscall and mutation tests exercise
+the deferred mount rather than the previous eager directory reservations.
+Symlink backing and the pinned metadata limit remain.
 
 ## Path lookup
 

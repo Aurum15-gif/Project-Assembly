@@ -76,7 +76,8 @@ class NamespaceTests(unittest.TestCase):
         cls.native.restype = c.c_int
 
     def mount(self, records, blocks, expected=0, *, size=4096, capacity=65536,
-              filetype=True, ro_compat=0, lazy=False, sparse=False, deferred=False):
+              filetype=True, ro_compat=0, lazy=False, sparse=False, deferred=False,
+              deferred_lazy=False):
         history = []
 
         def read(ino, logical):
@@ -90,7 +91,7 @@ class NamespaceTests(unittest.TestCase):
             nodes = ext4_build_namespace(records.get, read, block_size=size,
                                          has_filetype=filetype, capacity=capacity,
                                          ro_compat=ro_compat, lazy_regular=lazy, sparse_regular=sparse,
-                                         deferred_directories=deferred)
+                                         deferred_directories=deferred, deferred_lazy=deferred_lazy)
             status = 0
         except Ext4MountError as exc:
             status = exc.status
@@ -127,7 +128,11 @@ class NamespaceTests(unittest.TestCase):
                          c.cast(transfer, c.c_void_p).value, 0,
                          min((len(raw) for raw in records.values()), default=128))
         build = self.native
-        if deferred:
+        if deferred_lazy:
+            build = self.library.ext4_namespace_build_lazy_directories
+            build.argtypes = [c.c_void_p]
+            build.restype = c.c_int
+        elif deferred:
             build = self.library.ext4_namespace_build_deferred_directories
             build.argtypes = [c.c_void_p]
             build.restype = c.c_int
@@ -212,6 +217,35 @@ class NamespaceTests(unittest.TestCase):
             conflict = {**blocks, (2, 0): directory(2, 2, (11, b"alias", 1), size=size)}
             self.mount(records, conflict, 5, size=size, capacity=0, deferred=True)
 
+    def test_deferred_lazy_mount_retains_complete_metadata(self):
+        for size in (1024, 2048, 4096):
+            for typed in (True, False):
+                records = {2: inode(0o040755, size), 11: inode(0o040755, size),
+                           12: inode(0o100644, 7)}
+                blocks = {(2, 0): directory(2, 2, (11, b"dir", 2), size=size,
+                                             filetype=typed),
+                          (11, 0): directory(11, 2, (12, b"file", 1), size=size,
+                                              filetype=typed)}
+                self.mount(records, blocks, 3, size=size, capacity=0,
+                           lazy=True, filetype=typed)
+                nodes = self.mount(records, blocks, size=size, capacity=0,
+                                   filetype=typed, deferred_lazy=True)
+                self.assertEqual(list(nodes), [2, 11, 12])
+                self.assertTrue(all(node.data is None for node in nodes.values()))
+                self.assertEqual(nodes[12].logical_size, 7)
+                self.assertEqual(nodes[12].parent, 11)
+                self.assertEqual(nodes[12].entry_cookie, 25)
+            # The complete-row variant still fails closed at metadata capacity;
+            # sparse typed regular rows can then be retried without backing.
+            records = {2: inode(0o040755, size)}
+            children = [(i, f"f{i}".encode(), 1) for i in range(11, 139)]
+            # Use a larger block for the capacity test below.
+            if size == 4096:
+                blocks = {(2, 0): directory(2, 2, *children, size=size)}
+                self.mount(records, blocks, 3, size=size, capacity=0, deferred_lazy=True)
+                nodes = self.mount(records, blocks, size=size, capacity=0, deferred=True)
+                self.assertEqual(list(nodes), [2])
+
     def test_mixed_directory_reads_preserve_ram_edits(self):
         for size in (1024, 2048, 4096):
             records = {2: inode(0o040755, size), 11: inode(0o040755, size),
@@ -284,11 +318,17 @@ class NamespaceTests(unittest.TestCase):
             scratch = c.create_string_buffer(8192)
             out = c.c_uint64()
             native_trace.clear()
+            self.assertEqual(native(context, root, b"/new/file", 64,
+                                    scratch, c.byref(out), None), 5)
+            native_trace.clear()
             self.assertEqual(native(context, root, b"/new/file", 32,
                                     scratch, c.byref(out), None), 0)
             file_row = out.value
             self.assertEqual(ROW.unpack(c.string_at(file_row, ROW.size))[0], 12)
             self.assertTrue(native_trace and all(ino == 11 for ino, _ in native_trace))
+            self.assertEqual(native(context, root, b"/new/file", 64,
+                                    scratch, c.byref(out), None), 0)
+            self.assertEqual(out.value, file_row)
             native_trace.clear()
             self.assertEqual(native(context, root, b"/old/file", 32,
                                     scratch, c.byref(out), None), 2)

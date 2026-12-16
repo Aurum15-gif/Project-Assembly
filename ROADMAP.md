@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M493)
+## Stage 7 status and next steps (M494)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -229,7 +229,9 @@ Debian userland needs much more, in roughly this order:
    builder. M492 integrates on-demand directory materialization into create,
    unlink, link, rename and rmdir. M493 supports mixed backed/unbacked path
    lookup, directory enumeration/seek and canonical names after unrelated RAM
-   edits. Next enable deferred kernel mount with boot and mutation coverage.
+   edits. M494 enables deferred directory backing in the kernel's complete-row
+   and sparse-row mount modes, retaining metadata-only writeback. Next remove
+   the pinned directory/symlink metadata bottleneck with demand discovery.
 3. **Processes.** `fork`/`vfork`/`clone` with copied or copy-on-write address
    spaces and descriptor tables; `execve` from a running process, reusing
    `kernel_run_init`'s pipeline and `#!` handling; `wait4`/`waitid`,

@@ -48,8 +48,8 @@ EXTERN ext4_directory_uses_disk
 EXTERN ext4_read_cached_block
 EXTERN ext4_validate_directory
 EXTERN ext4_directory_stream_lookup
-EXTERN ext4_namespace_build_lazy
-EXTERN ext4_namespace_build_sparse
+EXTERN ext4_namespace_build_lazy_directories
+EXTERN ext4_namespace_build_deferred_directories
 EXTERN ext4_discover_regular_row
 EXTERN ext4_reclaim_regular_rows
 EXTERN ext4_original_directory_block
@@ -3954,6 +3954,8 @@ kernel_idle:
     call arch_serial_write
     mov edi, [rel ext4_namespace + EXT4_NAMESPACE.count]
     call arch_serial_write_hex64
+    lea rdi, [rel serial_ext4_directories_deferred]
+    call arch_serial_write
 
     lea rdi, [rel kernel_elf64_test_image]
     lea rsi, [rel kernel_elf64_test_page_plan]
@@ -7241,10 +7243,13 @@ ext4_snapshot_sync:
     mov rdx, [rbp + EXT4_NODE.data]
     test rdx, rdx
     jnz .preflight_backed
-    ; Only unmodified regular data may be absent; metadata sync does
-    ; not need a RAM copy. A data-dirty lazy row is an invariant failure.
+    ; Metadata-only sync does not need directory or regular backing.
+    ; Any data-dirty unbacked row remains an invariant failure.
     cmp dword [rbp + EXT4_NODE.kind], 1
+    je .preflight_unbacked
+    cmp dword [rbp + EXT4_NODE.kind], 2
     jne .bad
+.preflight_unbacked:
     lea rdx, [rel ext4_snapshot_dirty_rows]
     test byte [rdx + r12], 1
     jnz .bad
@@ -8186,11 +8191,11 @@ ext4_namespace_mount:
     mov [r12 + EXT4_NAMESPACE.copy_block], rax
     mov rdi, r12
     mov byte [rel ext4_namespace_sparse], 0
-    call ext4_namespace_build_lazy
+    call ext4_namespace_build_lazy_directories
     cmp eax, 3
     jne .mount_result
     mov rdi, r12
-    call ext4_namespace_build_sparse
+    call ext4_namespace_build_deferred_directories
     test eax, eax
     jnz .mount_result
     mov byte [rel ext4_namespace_sparse], 1
@@ -8198,6 +8203,23 @@ ext4_namespace_mount:
     mov ebx, eax
     test eax, eax
     jnz .discard
+    ; A successful boot must actually have deferred every original directory.
+    mov ebx, 5
+    mov ecx, [r12 + EXT4_NAMESPACE.count]
+    test ecx, ecx
+    jz .discard
+    lea rax, [r12 + EXT4_NAMESPACE.nodes]
+    cmp dword [rax + EXT4_NODE.kind], 2
+    jne .discard
+.verify_deferred:
+    cmp dword [rax + EXT4_NODE.kind], 2
+    jne .verify_next
+    cmp qword [rax + EXT4_NODE.data], 0
+    jne .discard
+.verify_next:
+    add rax, EXT4_NODE_size
+    dec ecx
+    jnz .verify_deferred
     ; No abandoned ranges exist immediately after a successful mount.
     lea rdi, [rel ext4_snapshot_free_blocks]
     xor eax, eax
@@ -9054,9 +9076,10 @@ ext4_root_path_lookup:
     call ext4_read_uses_disk
     test eax, eax
     jnz .ext4_path_clean
+    mov r15d, 64                    ; mixed I/O, complete metadata table
     cmp byte [rel ext4_namespace_sparse], 0
-    je .ext4_path_walk_ready
-    mov r15d, 32
+    je .ext4_path_switch
+    mov r15d, 32                    ; mixed I/O and sparse discovery
     jmp .ext4_path_switch
 .ext4_path_clean:
     mov r15d, 16
@@ -21543,6 +21566,8 @@ serial_kernel_elf64_page_plan_failed:
     db 'Project Assembly: ELF64 page-plan preparation failed; status (hex): ', 0
 serial_ext4_namespace_ready:
     db 'Project Assembly: ext4 namespace loaded, unique inodes (hex): ', 0
+serial_ext4_directories_deferred:
+    db 'Project Assembly: ext4 original directory backing deferred at mount', 13, 10, 0
 serial_ext4_namespace_failed:
     db 'Project Assembly: ext4 namespace rejected, status (hex): ', 0
 serial_kernel_elf64_backing_ready:
