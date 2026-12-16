@@ -23,6 +23,7 @@ from elf64_model import (
     LINUX_SYS_CREAT,
     LINUX_SYS_FCHMOD,
     LINUX_SYS_FCHOWN,
+    LINUX_SYS_GETCWD,
     LINUX_SYS_FCHDIR,
     LINUX_SYS_CHDIR,
     LINUX_SYS_NEWFSTATAT,
@@ -2852,6 +2853,76 @@ class BootstrapSyscallTests(unittest.TestCase):
                               user_memory={0x2000: b"!"}).return_value, 1)
         self.assertEqual(state.namespace[13].data, b"ELF!!!")
         self.assertEqual(state.namespace[stat(new)[0]].data, b"")
+        self.assertTrue(state.snapshot_dirty)
+
+    def test_snapshot_rmdir_detaches_empty_directory(self) -> None:
+        from ext4_model import ext4_build_namespace, ext4_namespace_lookup
+        from test_ext4_lookup import tree
+
+        records, blocks = tree()
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+
+        def call(number, **kwargs):
+            return self._dispatch(state, syscall_number=number, **kwargs)
+
+        def mem(path):
+            return dict(readable_ranges=((0x1000, 0x2000),),
+                        user_memory={0x1000: path + b"\0"})
+
+        def op(path, flags=0, dirfd=LINUX_AT_FDCWD):
+            return call(LINUX_SYS_OPENAT, arg0=dirfd, arg1=0x1000, arg2=flags,
+                        arg3=0o600, **mem(path)).return_value
+
+        def mkdir(path, dirfd=LINUX_AT_FDCWD):
+            return call(LINUX_SYS_MKDIRAT, arg0=dirfd, arg1=0x1000,
+                        arg2=0o755, **mem(path)).return_value
+
+        def rmdir(path, dirfd=LINUX_AT_FDCWD):
+            return call(LINUX_SYS_UNLINKAT, arg0=dirfd, arg1=0x1000,
+                        arg2=0x200, **mem(path)).return_value
+
+        def lookup(path):
+            return ext4_namespace_lookup(state.namespace, 2, path, follow=False)
+
+        parent = op(b"/tests", 0x10000)
+        links = state.namespace[12].nlink
+        self.assertEqual(rmdir(b"/"), -16)
+        self.assertEqual(rmdir(b"/tests/."), -LINUX_EINVAL)
+        self.assertEqual(rmdir(b"/tests/.."), -39)
+        self.assertEqual(rmdir(b"/tests"), -39)
+        self.assertEqual(rmdir(b"/bin/sh/"), -LINUX_ENOTDIR)
+        self.assertEqual(rmdir(b"run.sh", parent), -LINUX_ENOTDIR)
+        self.assertEqual(mkdir(b"remove", parent), 0)
+        ino = lookup(b"/tests/remove")
+        child = op(b"remove", 0x10000, parent)
+        self.assertGreaterEqual(child, 0)
+        fd = op(b"file", 0xC2, child)
+        self.assertGreaterEqual(fd, 0)
+        before = state.namespace.copy()
+        self.assertEqual(rmdir(b"remove", parent), -39)
+        self.assertEqual(state.namespace, before)
+        self.assertEqual(call(LINUX_SYS_CLOSE, arg0=fd).return_value, 0)
+        self.assertEqual(call(LINUX_SYS_UNLINKAT, arg0=child, arg1=0x1000,
+                              arg2=0, **mem(b"file")).return_value, 0)
+        self.assertEqual(call(LINUX_SYS_FCHDIR, arg0=child).return_value, 0)
+        self.assertEqual(rmdir(b"remove///", parent), 0)
+        self.assertEqual(lookup(b"/tests/remove"), -LINUX_ENOENT)
+        self.assertEqual(state.namespace[12].nlink, links)
+        stat = call(LINUX_SYS_FSTAT, arg0=child, arg1=0x3000,
+                    writable_ranges=((0x3000, 0x4000),))
+        self.assertEqual(struct.unpack_from("<QQ", stat.output, 8), (ino, 0))
+        self.assertEqual(call(LINUX_SYS_GETDENTS64, arg0=child, arg1=0x3000, arg2=512,
+                              writable_ranges=((0x3000, 0x4000),)).return_value, 0)
+        self.assertEqual(call(LINUX_SYS_GETCWD, arg0=0x3000, arg1=512,
+                              writable_ranges=((0x3000, 0x4000),)).return_value, -LINUX_ENOENT)
+        self.assertEqual(mkdir(b"forbidden", child), -LINUX_ENOENT)
+        self.assertEqual(op(b"forbidden", 0xC2, child), -LINUX_ENOENT)
+        self.assertEqual(mkdir(b"remove", parent), 0)
+        self.assertNotEqual(lookup(b"/tests/remove"), ino)
+        self.assertEqual(call(LINUX_SYS_RMDIR, arg0=0x1000,
+                              **mem(b"/tests/remove")).return_value, 0)
+        self.assertEqual(call(LINUX_SYS_CLOSE, arg0=child).return_value, 0)
         self.assertTrue(state.snapshot_dirty)
 
     def test_snapshot_mkdir_nested_and_atomic_capacity(self) -> None:

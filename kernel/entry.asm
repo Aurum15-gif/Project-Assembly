@@ -6587,7 +6587,14 @@ ext4_snapshot_unlink:
     cmp dword [rdi + EXT4_NODE.kind], 2
     jne .notdir
     cmp dword [rsi + EXT4_NODE.kind], 2
-    je .isdir
+    jne .file
+    cmp edx, 2
+    jne .isdir
+    jmp .check_links
+.file:
+    test edx, edx
+    jnz .notdir
+.check_links:
     cmp dword [rsi + EXT4_NODE.nlink], 0
     je .corrupt
     cmp dword [rsi + EXT4_NODE.references], 0
@@ -6624,6 +6631,11 @@ ext4_snapshot_unlink:
     mov word [r9 + 6], 0
     dec dword [rsi + EXT4_NODE.nlink]
     dec dword [rsi + EXT4_NODE.references]
+    cmp dword [rsi + EXT4_NODE.kind], 2
+    jne .canonical
+    mov dword [rsi + EXT4_NODE.nlink], 0
+    dec dword [rdi + EXT4_NODE.nlink]
+.canonical:
     cmp [rsi + EXT4_NODE.entry], r9
     jne .dirty
     mov qword [rsi + EXT4_NODE.entry], 0
@@ -6642,6 +6654,97 @@ ext4_snapshot_unlink:
     ret
 .missing:
     mov rax, -LINUX_ENOENT
+    ret
+
+; M407: resolve the private basename without following its final symlink,
+; require an empty directory, then detach its parent record. Node/backing
+; remain pinned for existing descriptions and cwd. RDI=parent.
+ext4_snapshot_rmdir:
+    push r12
+    push r13
+    push r14
+    sub rsp, 16
+    mov r12, rdi
+    cmp dword [r12 + EXT4_NODE.kind], 2
+    jne .notdir
+    lea rdx, [rel ext4_create_name]
+    cmp word [rdx], '.'
+    je .invalid
+    cmp word [rdx], '..'
+    jne .lookup
+    cmp byte [rdx + 2], 0
+    je .notempty
+.lookup:
+    lea rdi, [rel ext4_namespace]
+    mov rsi, r12
+    xor ecx, ecx
+    lea r8, [rel ext4_path_scratch]
+    mov r9, rsp
+    call ext4_namespace_lookup
+    test eax, eax
+    jnz .lookup_error
+    mov r13, [rsp]
+    cmp dword [r13 + EXT4_NODE.kind], 2
+    jne .notdir
+    cmp dword [r13 + EXT4_NODE.inode], EXT4_ROOT_INODE
+    je .busy
+    cmp dword [r12 + EXT4_NODE.nlink], 0
+    je .corrupt
+    mov r8, [r13 + EXT4_NODE.data]
+    mov r9d, [r13 + EXT4_NODE.size]
+    add r9, r8
+.scan:
+    cmp r8, r9
+    jae .empty
+    movzx ecx, word [r8 + 4]
+    cmp ecx, 8
+    jb .corrupt
+    lea r10, [r8 + rcx]
+    cmp r10, r9
+    ja .corrupt
+    cmp dword [r8], 0
+    je .next
+    cmp byte [r8 + 6], 1
+    jne .dotdot
+    cmp byte [r8 + 8], '.'
+    je .next
+    jmp .notempty
+.dotdot:
+    cmp byte [r8 + 6], 2
+    jne .notempty
+    cmp word [r8 + 8], '..'
+    jne .notempty
+.next:
+    mov r8, r10
+    jmp .scan
+.empty:
+    mov rdi, r12
+    mov rsi, r13
+    mov edx, 2
+    call ext4_snapshot_unlink
+    jmp .done
+.lookup_error:
+    neg rax
+    jmp .done
+.notdir:
+    mov rax, -LINUX_ENOTDIR
+    jmp .done
+.invalid:
+    mov rax, -LINUX_EINVAL
+    jmp .done
+.notempty:
+    mov rax, -LINUX_ENOTEMPTY
+    jmp .done
+.busy:
+    mov rax, -LINUX_EBUSY
+    jmp .done
+.corrupt:
+    mov rax, -LINUX_EIO
+.done:
+    add rsp, 16
+    pop r14
+    pop r13
+    pop r12
     ret
 
 ; M403/M406: RDI=parent directory, ESI=creation mode, EDX=kind (1/2).
@@ -6664,6 +6767,8 @@ ext4_snapshot_create:
 .create_kind:
     cmp dword [r13 + EXT4_NODE.kind], 2
     jne .notdir
+    cmp dword [r13 + EXT4_NODE.nlink], 0
+    je .detached
     ; Do not duplicate a final dangling symlink (target creation is deferred).
     mov rdi, r12
     mov rsi, r13
@@ -6854,6 +6959,9 @@ ext4_snapshot_create:
 .publish_created:
     inc dword [r12 + EXT4_NAMESPACE.count]
     mov byte [rel kernel_user_snapshot_dirty], 1
+    jmp .done
+.detached:
+    mov rax, -LINUX_ENOENT
     jmp .done
 .notdir:
     mov rax, -LINUX_ENOTDIR
@@ -8682,7 +8790,7 @@ kernel_user_exit_handler:
     cmp rax, LINUX_SYS_MKDIR
     je .sys_mkdir
     cmp rax, LINUX_SYS_RMDIR
-    je .sys_path_rdi_enoent
+    je .sys_rmdir
     cmp rax, LINUX_SYS_LINK
     je .sys_path_rdi_enoent
     cmp rax, LINUX_SYS_UNLINK
@@ -12411,6 +12519,8 @@ kernel_user_exit_handler:
     mov r15d, [rbx + IRQ_FRAME_RDX_OFFSET]  ; unsigned-int count
     mov rdi, r12
     mov rsi, [r13 + LINUX_EXT4_FD_DIR_NODE]
+    cmp dword [rsi + EXT4_NODE.nlink], 0
+    je .sys_ret_zero
     call ext4_validate_fd_directory
     xor r10d, r10d                            ; output byte count
     test eax, eax
@@ -13060,14 +13170,35 @@ kernel_user_exit_handler:
     jmp .sys_ret_zero
 
 .sys_unlinkat:
-    ; AT_REMOVEDIR is reserved for the later directory-removal slice.
     test dword [rbx + IRQ_FRAME_RDX_OFFSET], ~0x200
     jnz .sys_dup_einval
-    test dword [rbx + IRQ_FRAME_RDX_OFFSET], 0x200
-    jnz .sys_path_rsi_enoent
     mov r12d, [rbx + IRQ_FRAME_RDI_OFFSET]
     mov r15, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test dword [rbx + IRQ_FRAME_RDX_OFFSET], 0x200
+    jnz .sys_rmdir_common
     jmp .sys_unlink_common
+.sys_rmdir:
+    mov r12d, LINUX_AT_FDCWD
+    mov r15, [rbx + IRQ_FRAME_RDI_OFFSET]
+.sys_rmdir_common:
+    ; Resolve parent first, trimming trailing slashes but never following
+    ; the final name (even if it is a symlink with a trailing slash).
+    mov rdi, r15
+    mov esi, r12d
+    mov edx, 7
+    call ext4_root_path_lookup
+    test edx, edx
+    jz .sys_rmdir_parent
+    cmp edx, 1
+    je .sys_ret_eio
+    cmp rax, -LINUX_EEXIST
+    jne .sys_open_error
+    mov rax, -LINUX_EBUSY
+    jmp .sys_open_error
+.sys_rmdir_parent:
+    mov rdi, rax
+    call ext4_snapshot_rmdir
+    jmp .sys_open_error
 .sys_unlink:
     mov r12d, LINUX_AT_FDCWD
     mov r15, [rbx + IRQ_FRAME_RDI_OFFSET]
@@ -13100,6 +13231,7 @@ kernel_user_exit_handler:
 .sys_unlink_parent:
     mov rdi, rax
     mov rsi, r13
+    xor edx, edx
     call ext4_snapshot_unlink
     jmp .sys_open_error
 .sys_renameat2:
@@ -14915,6 +15047,8 @@ kernel_user_exit_handler:
     je .sys_getcwd_root
     dec r15d
     jz .sys_ret_eio
+    cmp dword [r14 + EXT4_NODE.nlink], 0
+    je .sys_ret_enoent
     mov rsi, [r14 + EXT4_NODE.entry]
     test rsi, rsi
     jz .sys_ret_eio

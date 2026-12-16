@@ -713,6 +713,7 @@ LINUX_EIO = 5
 LINUX_PATH_MAX = 4096
 LINUX_NAME_MAX = 255
 LINUX_EBUSY = 16
+LINUX_ENOTEMPTY = 39
 LINUX_ENOSPC = 28
 LINUX_SYS_CLOCK_GETTIME = 228
 LINUX_MONOTONIC_CLOCKS = (1, 4, 7)
@@ -2194,21 +2195,42 @@ class BootstrapSyscallState:
                 description.nlink = node.nlink
         self.snapshot_dirty = True
 
-    def _unlink_snapshot_file(self, address, dirfd, readable_ranges, user_memory):
-        inode = self._snapshot_path_inode(address, dirfd, False, readable_ranges, user_memory)
-        if inode < 0:
-            return inode
-        node = self.namespace[inode]
-        if node.kind == 2:
-            return -LINUX_EISDIR
+    def _unlink_snapshot_file(self, address, dirfd, readable_ranges, user_memory, *, is_dir=False):
+        if not is_dir:
+            inode = self._snapshot_path_inode(address, dirfd, False, readable_ranges, user_memory)
+            if inode < 0:
+                return inode
+            if self.namespace[inode].kind == 2:
+                return -LINUX_EISDIR
         result = self._snapshot_path_inode(address, dirfd, True, readable_ranges, user_memory,
-                                           parent=True)
+                                           parent=True, trim=is_dir)
         if isinstance(result, int):
-            return result
+            return -LINUX_EBUSY if is_dir and result == -LINUX_EEXIST else result
         parent_inode, name = result
         parent = self.namespace[parent_inode]
         if parent.kind != 2:
             return -LINUX_ENOTDIR
+        if is_dir:
+            if name == b".":
+                return -LINUX_EINVAL
+            if name == b"..":
+                return -LINUX_ENOTEMPTY
+            inode = ext4_namespace_lookup(self.namespace, parent_inode, name, follow=False,
+                                          block_size=self.root_block_size)
+            if inode < 0:
+                return inode
+            if self.namespace[inode].kind != 2:
+                return -LINUX_ENOTDIR
+            if inode == 2:
+                return -LINUX_EBUSY
+            if not parent.nlink:
+                return -LINUX_EIO
+        node = self.namespace[inode]
+        if is_dir and any(i and n not in (b".", b"..") for _, i, _, n in
+                          ext4_directory_records(node.data, len(node.data),
+                            block_size=self.root_block_size, inode_count=self.root_inode_count,
+                            has_filetype=self.root_dirent_has_filetype)):
+            return -LINUX_ENOTEMPTY
         if not node.nlink:
             return -LINUX_EIO
         directory = bytearray(parent.data)
@@ -2218,8 +2240,9 @@ class BootstrapSyscallState:
             if old_inode == inode and old_name == name:
                 struct.pack_into("<I", directory, offset, 0)
                 struct.pack_into("<H", directory, offset + 6, 0)
-                self.namespace[parent_inode] = replace(parent, data=bytes(directory))
-                self._publish_snapshot_file(replace(node, nlink=node.nlink - 1))
+                self._publish_snapshot_file(replace(parent, data=bytes(directory),
+                                                    nlink=parent.nlink - int(is_dir)))
+                self._publish_snapshot_file(replace(node, nlink=0 if is_dir else node.nlink - 1))
                 return 0
         return -LINUX_ENOENT
 
@@ -2227,6 +2250,8 @@ class BootstrapSyscallState:
         parent = self.namespace[parent_inode]
         if parent.kind != 2:
             return -LINUX_ENOTDIR
+        if not parent.nlink:
+            return -LINUX_ENOENT
         if len(self.namespace) >= EXT4_CACHE_MAX_NODES:
             return -LINUX_ENOSPC
         inode = next((i for i in range(11, min(self.root_inode_count + 1, 11 + EXT4_CACHE_MAX_NODES))
@@ -2346,6 +2371,8 @@ class BootstrapSyscallState:
                 path = b"/" + b"/".join(reversed(components)) + b"\0"
                 return path if len(path) <= LINUX_PATH_MAX else -LINUX_ENAMETOOLONG
             node = self.namespace[inode]
+            if not node.nlink:
+                return -LINUX_ENOENT
             components.append(node.name)
             inode = node.parent
         return -LINUX_EIO
@@ -2430,6 +2457,8 @@ class BootstrapSyscallState:
             if kind == "console" or kind[0] != "d":
                 return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)
             opened = self.directories[kind[1]]
+            if self.namespace is not None and not self.namespace[opened.inode].nlink:
+                return BootstrapSyscallResult(True, return_value=0)
             data, size = self._directory_source(opened.inode)
             try:
                 entries = linux_ext4_dirent64_entries(
@@ -3037,13 +3066,13 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=existing if existing < 0 else -LINUX_EEXIST)
             result = self._create_snapshot_file(parent_inode, name, mode, is_dir=True)
             return BootstrapSyscallResult(True, return_value=min(result, 0))
-        if syscall_number in (LINUX_SYS_UNLINK, LINUX_SYS_UNLINKAT) and self.namespace is not None:
+        if syscall_number in (LINUX_SYS_UNLINK, LINUX_SYS_UNLINKAT, LINUX_SYS_RMDIR) and self.namespace is not None:
+            is_dir = syscall_number == LINUX_SYS_RMDIR
             if syscall_number == LINUX_SYS_UNLINKAT:
                 flags = arg2 & 0xFFFFFFFF
                 if flags & ~0x200:
                     return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
-                if flags & 0x200:
-                    return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg1, readable_ranges, user_memory))
+                is_dir = bool(flags & 0x200)
                 address = arg1
                 dirfd = arg0 & 0xFFFFFFFF
                 if dirfd & 0x80000000:
@@ -3051,7 +3080,7 @@ class BootstrapSyscallState:
             else:
                 address, dirfd = arg0, LINUX_AT_FDCWD
             return BootstrapSyscallResult(True, return_value=self._unlink_snapshot_file(
-                address, dirfd, readable_ranges, user_memory))
+                address, dirfd, readable_ranges, user_memory, is_dir=is_dir))
         if syscall_number in (LINUX_SYS_RENAME, LINUX_SYS_MKDIR, LINUX_SYS_RMDIR, LINUX_SYS_LINK, LINUX_SYS_UNLINK, LINUX_SYS_CHMOD, LINUX_SYS_CHOWN, LINUX_SYS_LCHOWN):
             # M377: legacy path-mutating calls; their path (first) does not resolve.
             return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg0, readable_ranges, user_memory))

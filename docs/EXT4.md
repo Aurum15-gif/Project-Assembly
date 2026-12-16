@@ -293,3 +293,18 @@ for both the child's block and any required parent relocation. Exhaustion
 returns ENOSPC without a partial creation. The 128-node, 16-block-directory,
 and 4 MiB shared arena limits remain. Special mode bits, permission
 checks, directory removal, reclamation and disk writeback remain deferred.
+
+## M407 volatile directory removal
+
+`rmdir` and `unlinkat(AT_REMOVEDIR)` resolve the actual parent and final
+name, allowing trailing separators without following the final symlink.
+Only directories containing no live entries other than dot and dot-dot
+may be removed. Nonempty directories return ENOTEMPTY; the root returns
+EBUSY, dot EINVAL and dot-dot ENOTEMPTY. Successful removal clears the
+parent record without changing its length, decrements the parent's link
+count and sets the removed node's link count to zero. Existing directory
+descriptions retain their identity and metadata, and enumeration returns
+EOF. A detached working directory returns ENOENT from getcwd; creation
+inside a detached directory fails. The backing and node reservation remain
+retained; recreating the name allocates a distinct inode. Permission
+checks, reclamation and disk writeback remain deferred.

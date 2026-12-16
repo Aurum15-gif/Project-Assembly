@@ -343,6 +343,7 @@ endstruc
 %define LINUX_PATH_MAX         4096
 %define LINUX_NAME_MAX         255
 %define LINUX_EBUSY            16
+%define LINUX_ENOTEMPTY        39
 %define LINUX_ENOSPC           28
 %define LINUX_MSR_FS_BASE      0xC0000100
 %define LINUX_SYS_CLOCK_GETTIME 228
