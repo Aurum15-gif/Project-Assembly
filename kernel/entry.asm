@@ -5987,6 +5987,10 @@ ext4_alloc_prepare:
     sub rsp, 16                         ; aligned calls; transaction direction
     mov [rsp], edx
     mov [rsp + 4], ecx
+    mov eax, [rdi + EXT4_INODE_GENERATION]
+    mov [rsp + 8], eax
+    mov eax, [rdi + EXT4_INODE_BLOCKS_LO]
+    mov [rsp + 12], eax
     mov r12, rdi
     mov r13d, esi
     cmp dword [rel ext4_block_size], 4096
@@ -6016,7 +6020,7 @@ ext4_alloc_prepare:
     mov eax, [rel ext4_alloc_count]
     test eax, eax
     js .unsupported
-    cmp eax, EXT4_CACHE_BYTES / 4096
+    cmp eax, EXT4_CACHE_BYTES / 4096 + 1
     jae .unsupported
     inc eax
     shl eax, 3
@@ -6315,7 +6319,80 @@ ext4_alloc_prepare:
 .append_extent:
     movzx eax, word [r8 + 4]
     cmp r9d, eax
-    jae .unsupported
+    jb .append_slot
+    ; Promote a full inline root into one newly allocated external leaf.
+    ; Existing external leaf overflow is still unsupported.
+    cmp qword [rel ext4_alloc_leaf_block], 0
+    jne .unsupported
+    ; The current free candidate is data. Reserve another free block for
+    ; the leaf, respecting the reserved pool and the inode sector limit.
+    mov eax, [rbp + EXT4_SB_RESERVED_BLOCKS_LO]
+    inc eax
+    cmp edx, eax
+    jbe .full
+    mov eax, [rel ext4_alloc_count]
+    add eax, 2
+    shl eax, 3
+    add eax, [rsp + 12]
+    jc .unsupported
+    lea r10d, [r15 + 1]
+.find_leaf_block:
+    cmp r10, [rel ext4_block_count]
+    jae .full
+    bt dword [rdi], r10d
+    jnc .reserve_leaf_block
+    inc r10d
+    jmp .find_leaf_block
+.reserve_leaf_block:
+    mov eax, [rel ext4_inodes_per_group]
+    shl rax, 8
+    add rax, 4095
+    shr rax, 12
+    mov ecx, [r12 + EXT4_BG_INODE_TABLE_LO]
+    add rax, rcx
+    cmp r10, rax
+    jb .bad
+    ; The ordinary alias preflight also checks the newly reserved leaf.
+    bts dword [rdi], r10d
+    jc .bad
+    mov [rel ext4_alloc_leaf_block], r10
+    mov [rel ext4_alloc_index_blocks], r10
+    dec word [r12 + EXT4_BG_FREE_BLOCKS_LO]
+    dec dword [rbp + EXT4_SB_FREE_BLOCKS_LO]
+    inc dword [rel ext4_alloc_count]
+    ; Initialize the complete new metadata block, then copy the old leaf.
+    lea rdi, [rel ext4_alloc_external]
+    xor eax, eax
+    mov ecx, 4096 / 8
+    cld
+    rep stosq
+    lea rsi, [rel ext4_alloc_leaf]
+    lea rdi, [rel ext4_alloc_external]
+    mov ecx, (EXT4_EXT_HEADER_SIZE + EXT4_EXTENT_ROOT_MAX * EXT4_EXTENT_SIZE) / 4
+    rep movsd
+    mov word [rel ext4_alloc_external + 4], 340
+    ; The root key is the first original extent, not the appended key.
+    mov edx, [rel ext4_alloc_leaf + EXT4_EXT_HEADER_SIZE]
+    lea rdi, [rel ext4_alloc_leaf]
+    xor eax, eax
+    mov ecx, (EXT4_EXT_HEADER_SIZE + EXT4_EXTENT_ROOT_MAX * EXT4_EXTENT_SIZE) / 4
+    rep stosd
+    mov word [rel ext4_alloc_leaf], EXT4_EXT_MAGIC
+    mov word [rel ext4_alloc_leaf + 2], 1
+    mov word [rel ext4_alloc_leaf + 4], EXT4_EXTENT_ROOT_MAX
+    mov word [rel ext4_alloc_leaf + 6], 1
+    mov [rel ext4_alloc_leaf + EXT4_EXT_HEADER_SIZE], edx
+    mov [rel ext4_alloc_leaf + EXT4_EXT_HEADER_SIZE + 4], r10d
+    ; The leaf checksum seed binds it to the original inode and generation.
+    mov eax, [rel ext4_checksum_seed]
+    lea rdi, [rsp + 4]
+    mov ecx, 8
+    call ext4_crc32c
+    mov [rel ext4_alloc_leaf_seed], eax
+    lea rdi, [rel ext4_alloc_bitmap]
+    lea r8, [rel ext4_alloc_external]
+    movzx r9d, word [r8 + 2]
+.append_slot:
     imul r9d, EXT4_EXTENT_SIZE
     lea rdx, [r8 + EXT4_EXT_HEADER_SIZE + r9]
     mov [rdx], r13d

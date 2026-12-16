@@ -839,3 +839,17 @@ release; QEMU additionally constructs a three-child fixture and collapses
 it in one sync, checking the empty inode, mappings, allocation counts and
 e2fsck. Tree splits, deeper changes, unwritten extents and crash atomicity
 remain unsupported.
+
+## M438 inline extent root promotion
+
+When an appended initialized run exceeds the four inline slots, reserve a
+second free block for one new checksummed external leaf. Copy the original
+staged extents, construct a depth-one root keyed by the first extent, and
+continue appending into the external buffer. Include the metadata block in
+bitmap, sector and alias checks. Publish data and allocation metadata,
+then the authenticated leaf, then the inode root; no new references are
+published on preflight ENOSPC. The model tests promotion, later append in
+the same sync, collapse and insufficient space. The QEMU fragmented-pool
+fixture checks promotion through subsequent shrink and collapse, including
+last durable leaf checksum, data initialization, counters and e2fsck.
+External leaf splitting, deeper changes and crash atomicity remain open.

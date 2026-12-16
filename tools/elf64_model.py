@@ -2251,6 +2251,7 @@ class BootstrapSyscallState:
         resize_plan = {}
         allocation_inode = None
         allocations = set()
+        new_leaves = {}
         released = set()
         changed_roots = {}
         seen = set()
@@ -2363,7 +2364,7 @@ class BootstrapSyscallState:
                             or (allocation_inode is not None and allocation_inode != ino)
                             or logical < len(original) or new_size <= size):
                         return unsupported()
-                    leaf = self.snapshot_disk_index_leaves.get(ino)
+                    leaf = new_leaves.get(ino, self.snapshot_disk_index_leaves.get(ino))
                     rightmost_key = 0
                     if isinstance(leaf, tuple):
                         if not 2 <= len(leaf) <= 4:
@@ -2380,7 +2381,7 @@ class BootstrapSyscallState:
                         children = () if leaf is None else (leaf,)
                     if any(b <= 1 or b in original or b not in self.snapshot_disk_blocks
                            or b in self.snapshot_disk_free_blocks or leaf_addresses.count(b) != 1
-                           for b in children):
+                           for b in children if b != new_leaves.get(ino)):
                         return bad()
                     available = self.snapshot_disk_free_blocks - allocations
                     if not available:
@@ -2394,7 +2395,19 @@ class BootstrapSyscallState:
                                (i == rightmost_key or updated[i - 1] is None or updated[i - 1] + 1 != p)
                                for i, p in enumerate(updated) if i >= rightmost_key)
                     if runs > (340 if leaf is not None else 4):
-                        return unsupported()
+                        if leaf is not None:
+                            return unsupported()
+                        # A full inline root needs one additional free block.
+                        candidates = available - {block}
+                        if not candidates:
+                            return -LINUX_ENOSPC
+                        metadata = min(candidates)
+                        if (metadata <= 1 or metadata in leaf_blocks or
+                                metadata in self.snapshot_disk_blocks):
+                            return bad()
+                        new_leaves[ino] = metadata
+                        allocations.add(metadata)
+                        leaf_blocks.add(metadata)
                     allocation_inode = ino
                     allocations.add(block)
                     resize_plan[ino] = (new_size, tuple(updated))
@@ -2420,6 +2433,10 @@ class BootstrapSyscallState:
             self.snapshot_disk_blocks[block] = data + original[len(data):]
         if allocations:
             self.snapshot_disk_free_blocks.difference_update(allocations)
+            for ino, leaf in new_leaves.items():
+                # Model the reserved metadata block and published topology.
+                self.snapshot_disk_blocks[leaf] = bytes(block_size)
+                self.snapshot_disk_index_leaves[ino] = leaf
             ino = allocation_inode
             self._publish_snapshot_file(replace(self.namespace[ino],
                                                 blocks=self.namespace[ino].blocks + 8 * len(allocations)),

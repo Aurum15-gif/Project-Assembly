@@ -382,6 +382,63 @@ def main() -> None:
             raise RuntimeError("multi-leaf collapse retained file data")
         subprocess.run(["e2fsck", "-fn", str(triple_disk)], check=True, timeout=30, capture_output=True)
         print("M437 three-child single-sync collapse, bitmap, counters and filesystem check passed")
+        # M438: force a full inline root during the sparse append. Relocate
+        # one original data block so the first two free blocks are fragmented.
+        promote = image.with_name("promote-inline-payload.img")
+        data = bytearray(image.read_bytes())
+        relocated = None
+        for i, old in enumerate(old_blocks):
+            for destination in free[:8]:
+                candidates = sorted((set(free) - {destination}) | {old})
+                if candidates[1] != candidates[0] + 1:
+                    relocated = (i, old, destination, candidates[:3])
+                    break
+            if relocated:
+                break
+        if relocated is None:
+            raise RuntimeError("could not construct a fragmented free pool")
+        i, old, destination, (first_data, second_data, new_leaf) = relocated
+        mapped = old_blocks.copy()
+        mapped[i] = destination
+        data[destination * BLOCK_SIZE:(destination + 1) * BLOCK_SIZE] = data[old * BLOCK_SIZE:(old + 1) * BLOCK_SIZE]
+        data[bitmap_start + destination // 8] |= 1 << (destination % 8)
+        data[bitmap_start + old // 8] &= ~(1 << (old % 8))
+        data[pos + 0x28:pos + 0x28 + 60] = bytes(60)
+        struct.pack_into("<HHHHI", data, pos + 0x28, 0xF30A, 3, 4, 0, 0)
+        for logical, physical in enumerate(mapped):
+            struct.pack_into("<IHHI", data, pos + 0x28 + 12 + logical * 12,
+                             logical, 1, 0, physical)
+        struct.pack_into("<H", data, pos + 0x7c, 0)
+        struct.pack_into("<H", data, pos + 0x82, 0)
+        checksum = crc32c(inode_seed, data[pos:pos + inode_size])
+        struct.pack_into("<H", data, pos + 0x7c, checksum & 0xffff)
+        struct.pack_into("<H", data, pos + 0x82, checksum >> 16)
+        checksum = crc32c(seed, data[bitmap_start:bitmap_start + group_blocks // 8])
+        struct.pack_into("<H", data, gd + 0x18, checksum & 0xffff)
+        struct.pack_into("<H", data, gd + 0x38, checksum >> 16)
+        struct.pack_into("<H", data, gd + 0x1e, 0)
+        checksum = crc32c(crc32c(seed, bytes(4)), data[gd:gd + 64])
+        struct.pack_into("<H", data, gd + 0x1e, checksum & 0xffff)
+        promote.write_bytes(data)
+        subprocess.run(["e2fsck", "-fn", str(promote)], check=True, timeout=30, capture_output=True)
+        boot(promote, "promote-inline-payload", inodes=6)
+        promoted_disk = nvme_image_path(BUILD / "ext4-test" / "promote-inline-payload")
+        final = promoted_disk.read_bytes()
+        # The probe sees 48 sectors after promotion, shrinks the indexed
+        # leaf to two mappings, then collapses it. Inspect the last durable leaf.
+        external = final[new_leaf * BLOCK_SIZE:(new_leaf + 1) * BLOCK_SIZE]
+        if (inode_info(promoted_disk) != (0, 0, empty_root)
+                or any(allocated(promoted_disk, b) for b in mapped + [first_data, second_data, new_leaf])
+                or free_blocks(promoted_disk) != free_blocks(promote) + 3
+                or struct.unpack_from("<HHHH", external) != (0xF30A, 2, 340, 0)
+                or struct.unpack_from("<IHHI", external, 12) != (0, 1, 0, mapped[0])
+                or struct.unpack_from("<IHHI", external, 24) != (1, 1, 0, mapped[1])
+                or struct.unpack_from("<I", external, 4092)[0] != crc32c(inode_seed, external[:4092])
+                or final[first_data * BLOCK_SIZE:(first_data + 1) * BLOCK_SIZE] != b"\0" * 4094 + b"XY"
+                or final[second_data * BLOCK_SIZE:(second_data + 1) * BLOCK_SIZE] != b"12" + b"\0" * 4094):
+            raise RuntimeError("inline promotion, checksum or release mismatch")
+        subprocess.run(["e2fsck", "-fn", str(promoted_disk)], check=True, timeout=30, capture_output=True)
+        print("M438 inline promotion, initialized data, leaf checksum, collapse and e2fsck passed")
         if args.writeback_only:
             return
         with image.open("r+b") as stream:
