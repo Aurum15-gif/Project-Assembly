@@ -5977,7 +5977,7 @@ ext4_index_leaf_read:
 ; ECX=inode number for the external extent checksum.
 ; RAX=physical block/-errno. Only one inode and direction per transaction.
 ; On the first request, copy its inline or rightmost external leaf and verify metadata.
-; Later requests use the staged bitmap, counters and leaf.
+; Later requests use the staged bitmap, counters and current rightmost leaf.
 ext4_alloc_prepare:
     push rbp
     push r12
@@ -6003,7 +6003,7 @@ ext4_alloc_prepare:
     cmp word [rdi + 6], 0
     je .root_ready
     ; Append, release or unlink the rightmost existing depth-one leaf.
-    ; At most one external leaf is changed in a transaction.
+    ; Fully removed leaves need no writeback; stage at most one surviving leaf.
     cmp word [rdi + 6], 1
     jne .unsupported
     cmp word [rdi + 2], 0
@@ -6026,26 +6026,54 @@ ext4_alloc_prepare:
     jne .reuse_metadata
     jmp .load_metadata
 .release_bounds:
-    ; After unlinking a child, another mapped release would edit its sibling.
-    cmp byte [rel ext4_alloc_leaf_collapsed], 0
-    jne .unsupported
     mov eax, [rel ext4_alloc_count]
     test eax, eax
     jg .unsupported
     neg eax
-    cmp eax, EXT4_CACHE_BYTES / 4096
+    cmp eax, EXT4_CACHE_BYTES / 4096 + EXT4_EXTENT_ROOT_MAX
     jae .unsupported
     inc eax
     shl eax, 3
+    ; Count released blocks plus the remaining metadata reservations.
+    ; On reuse, the staged root has already dropped emptied children.
+    cmp dword [rel ext4_alloc_count], 0
+    je .release_root_ready
+    lea rdi, [rel ext4_alloc_leaf]
+.release_root_ready:
     cmp word [rdi + 6], 0
     je .release_sectors
     movzx ecx, word [rdi + 2]
-    lea eax, [rax + rcx * 8]             ; account for every external leaf
+    lea eax, [rax + rcx * 8]
 .release_sectors:
     cmp [r12 + EXT4_INODE_BLOCKS_LO], eax
     jb .bad
     cmp dword [rel ext4_alloc_count], 0
-    jne .reuse_metadata
+    je .load_metadata
+    cmp byte [rel ext4_alloc_leaf_collapsed], 0
+    je .reuse_metadata
+    ; The previous leaf was removed. Load the next surviving rightmost
+    ; child from the private root; all original children were authenticated
+    ; and their reservations checked before the first release.
+    movzx eax, word [rel ext4_alloc_leaf + 2]
+    test eax, eax
+    jz .bad
+    dec eax
+    imul eax, EXT4_EXTENT_SIZE
+    lea rdi, [rel ext4_alloc_leaf + EXT4_EXT_HEADER_SIZE]
+    mov esi, [rdi + rax + 4]
+    mov [rel ext4_alloc_leaf_block], rsi
+    lea rdi, [rel ext4_alloc_external]
+    call ext4_read_block
+    test eax, eax
+    jnz .bad
+    mov eax, [rel ext4_alloc_leaf_seed]
+    lea rdi, [rel ext4_alloc_external]
+    mov ecx, 4092
+    call ext4_crc32c
+    cmp eax, [rel ext4_alloc_external + 4092]
+    jne .bad
+    mov byte [rel ext4_alloc_leaf_collapsed], 0
+    jmp .reuse_metadata
 .load_metadata:
     ; The mapper validated the selected tree before this call.
     cmp word [rdi + 6], 0
@@ -6222,7 +6250,9 @@ ext4_alloc_prepare:
     movzx eax, word [r12 + EXT4_BG_FREE_BLOCKS_LO]
     cmp edx, eax
     jne .bad
-    ; Every external leaf must be allocated and outside reservations.
+    ; Check original child reservations once, before any staged bit clears.
+    cmp dword [rel ext4_alloc_count], 0
+    jne .leaf_reserved
     xor r11d, r11d
 .check_child_reservation:
     lea r8, [rel ext4_alloc_index_blocks]
@@ -6711,8 +6741,7 @@ ext4_snapshot_sync:
     test rax, rax
     jle .bad
     lea rdi, [rel ext4_data_block]
-    ; The rightmost leaf may be emptied. A subsequent mapped release
-    ; would require a second staged leaf and is rejected before publication.
+    ; Fully removed leaves can be discarded while descending the staged root.
     movzx ecx, word [rdi + 2]
 .shrink_leaf_ready:
     test ecx, ecx
@@ -7072,11 +7101,8 @@ ext4_snapshot_sync:
     mov [r14 + EXT4_INODE_SIZE_LO], eax
     cmp r12d, [rel ext4_alloc_row]
     jne .inode_checksum
-    cmp qword [rel ext4_alloc_leaf_block], 0
-    je .copy_inline_root
-    cmp byte [rel ext4_alloc_leaf_collapsed], 0
-    je .update_sectors
-.copy_inline_root:
+    ; The staged root records every removed index even when the final
+    ; surviving leaf was subsequently loaded and shortened.
     lea rdi, [r14 + EXT4_INODE_BLOCK]
     lea rsi, [rel ext4_alloc_leaf]
     mov ecx, (EXT4_EXT_HEADER_SIZE + EXT4_EXTENT_ROOT_MAX * EXT4_EXTENT_SIZE) / 4
@@ -19694,7 +19720,7 @@ alignb 8
 ext4_alloc_index_blocks:
     resq EXT4_EXTENT_ROOT_MAX
 ext4_release_blocks:
-    resq EXT4_CACHE_BYTES / 4096 + 1
+    resq EXT4_CACHE_BYTES / 4096 + EXT4_EXTENT_ROOT_MAX
 ext4_alloc_leaf:
     resb EXT4_EXT_HEADER_SIZE + EXT4_EXTENT_ROOT_MAX * EXT4_EXTENT_SIZE
 ext4_snapshot_free_blocks:

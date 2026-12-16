@@ -339,6 +339,49 @@ def main() -> None:
                     raise RuntimeError("multi-child append initialization or retained tail mismatch")
         subprocess.run(["e2fsck", "-fn", str(multi_disk)], check=True, timeout=30, capture_output=True)
         print("M436 rightmost child removal after append and shrink, preserved sibling, bitmap, counters and filesystem check passed")
+        # M437: add a third checksummed child, then truncate every leaf
+        # in one sync after the same two-block sparse append.
+        triple = image.with_name("three-child-payload.img")
+        third = new_blocks[1]
+        make_leaf(second, [(1, old_blocks[1])])
+        make_leaf(third, [(2, old_blocks[2])])
+        struct.pack_into("<H", data, pos + 0x28 + 2, 3)
+        struct.pack_into("<IIHH", data, pos + 0x28 + 36, 2, third, 0, 0)
+        struct.pack_into("<I", data, pos + 0x1c, 48)
+        struct.pack_into("<H", data, pos + 0x7c, 0)
+        struct.pack_into("<H", data, pos + 0x82, 0)
+        checksum = crc32c(inode_seed, data[pos:pos + inode_size])
+        struct.pack_into("<H", data, pos + 0x7c, checksum & 0xffff)
+        struct.pack_into("<H", data, pos + 0x82, checksum >> 16)
+        data[bitmap_start + third // 8] |= 1 << (third % 8)
+        checksum = crc32c(seed, data[bitmap_start:bitmap_start + group_blocks // 8])
+        struct.pack_into("<H", data, gd + 0x18, checksum & 0xffff)
+        struct.pack_into("<H", data, gd + 0x38, checksum >> 16)
+        struct.pack_into("<H", data, gd + 0x0c, struct.unpack_from("<H", data, gd + 0x0c)[0] - 1)
+        struct.pack_into("<H", data, gd + 0x1e, 0)
+        checksum = crc32c(crc32c(seed, bytes(4)), data[gd:gd + 64])
+        struct.pack_into("<H", data, gd + 0x1e, checksum & 0xffff)
+        struct.pack_into("<I", data, sb + 0x0c, free_blocks(multi) - 1)
+        struct.pack_into("<I", data, sb + 0x3fc, crc32c(0xFFFFFFFF, data[sb:sb + 0x3fc]))
+        triple.write_bytes(data)
+        subprocess.run(["e2fsck", "-fn", str(triple)], check=True, timeout=30, capture_output=True)
+        boot(triple, "three-child-payload", inodes=6)
+        triple_disk = nvme_image_path(BUILD / "ext4-test" / "three-child-payload")
+        appended = [b for b in range(2, total)
+                    if not data[bitmap_start + b // 8] & (1 << (b % 8))][:2]
+        released = old_blocks + [leaf, second, third] + appended
+        if (inode_info(triple_disk) != (0, 0, empty_root)
+                or len(set(released)) != 8
+                or any(allocated(triple_disk, b) for b in released)
+                or free_blocks(triple_disk) != free_blocks(triple) + 6
+                or any(mapping(triple_disk, i) for i in range(6))):
+            raise RuntimeError("multi-leaf collapse mapping or allocation mismatch")
+        result = subprocess.run(["debugfs", "-R", f"cat {path}", str(triple_disk)],
+                                check=True, capture_output=True, timeout=15)
+        if result.stdout:
+            raise RuntimeError("multi-leaf collapse retained file data")
+        subprocess.run(["e2fsck", "-fn", str(triple_disk)], check=True, timeout=30, capture_output=True)
+        print("M437 three-child single-sync collapse, bitmap, counters and filesystem check passed")
         if args.writeback_only:
             return
         with image.open("r+b") as stream:

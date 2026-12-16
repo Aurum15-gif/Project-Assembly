@@ -824,3 +824,18 @@ appends and shrinks before removing the rightmost child, checking retained
 root/sibling, last durable freed leaf, bytes, sector/free counts and e2fsck.
 Multi-leaf transactions, deeper changes, tree splits, unwritten extents
 and crash atomicity remain unsupported.
+
+## M437 multi-leaf indexed extent release
+
+A checked depth-one root can lose multiple rightmost children in one shrink
+transaction. Once a leaf becomes empty, stage its block release and remove
+its index; reuse the external buffer for the preceding child. Check all
+original reservations before staging, retain original child addresses for
+alias checks, and account for the remaining children in sector bounds.
+Only the final surviving modified leaf needs publication. Publish the staged
+root and surviving leaf before releasing any data or metadata bitmap bits.
+The model covers complete collapse, regrowth and partial preceding-leaf
+release; QEMU additionally constructs a three-child fixture and collapses
+it in one sync, checking the empty inode, mappings, allocation counts and
+e2fsck. Tree splits, deeper changes, unwritten extents and crash atomicity
+remain unsupported.
