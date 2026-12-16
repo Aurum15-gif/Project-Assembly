@@ -919,3 +919,16 @@ surviving leaf and shortened parent before clearing the allocation bits.
 Model tests cover partial/full collapse and invalid reservations; QEMU
 verifies both outcomes, retained mappings, checksums, counts and e2fsck.
 Multiple-parent mutation and crash atomicity remain unsupported.
+
+## M444 multiple-parent append
+
+Accept up to four external parents at depth two, each with at most 340
+leaf children. Authenticate every parent and leaf, keep all 1364 possible
+metadata addresses for duplicate, reservation and destination-alias checks,
+and append within the existing rightmost leaf. Preserve the root and all
+parents unchanged. Publish the updated leaf before the resized inode.
+The model represents multiple parents by ordered key/block pairs and
+rejects invalid earlier-parent reservations and aliases. QEMU verifies
+append to a two-parent tree, unchanged indexes, data, counts and e2fsck.
+Multiple-parent leaf growth and release, deeper mutation and crash
+atomicity remain unsupported.

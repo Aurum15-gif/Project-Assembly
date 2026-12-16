@@ -758,6 +758,63 @@ def main() -> None:
                 raise RuntimeError("depth-two release retained data mismatch")
             subprocess.run(["e2fsck", "-fn", str(released_disk)], check=True, timeout=30, capture_output=True)
         print("M443 depth-two tail release, retained parent, full collapse, counts and e2fsck passed")
+        # M444: split the five-child depth-two fixture into two parents,
+        # leaving the rightmost leaf with space for the usual append.
+        multi_parent = image.with_name("multiple-parent-append-payload.img")
+        data = bytearray(depth_two.read_bytes())
+        first_parent = next(b for b in range(2, total)
+                            if not data[bitmap_start + b // 8] & (1 << (b % 8)))
+        data[bitmap_start + first_parent // 8] |= 1 << (first_parent % 8)
+        parent_entries = [struct.unpack_from("<IIHH", index, 12 + i * 12) for i in range(5)]
+        for block, entries in ((first_parent, parent_entries[:2]), (parent, parent_entries[2:])):
+            payload = bytearray(BLOCK_SIZE)
+            struct.pack_into("<HHHHI", payload, 0, 0xF30A, len(entries), 340, 1, 0)
+            for slot, entry in enumerate(entries):
+                struct.pack_into("<IIHH", payload, 12 + slot * 12, *entry)
+            struct.pack_into("<I", payload, 4092, crc32c(inode_seed, payload[:4092]))
+            data[block * BLOCK_SIZE:(block + 1) * BLOCK_SIZE] = payload
+        struct.pack_into("<HHHHI", data, pos + 0x28, 0xF30A, 2, 4, 2, 0)
+        struct.pack_into("<IIHH", data, pos + 0x28 + 12, 0, first_parent, 0, 0)
+        struct.pack_into("<IIHH", data, pos + 0x28 + 24, parent_entries[2][0], parent, 0, 0)
+        struct.pack_into("<I", data, pos + 0x1c, 351 * 8)
+        struct.pack_into("<H", data, pos + 0x7c, 0)
+        struct.pack_into("<H", data, pos + 0x82, 0)
+        checksum = crc32c(inode_seed, data[pos:pos + inode_size])
+        struct.pack_into("<H", data, pos + 0x7c, checksum & 0xffff)
+        struct.pack_into("<H", data, pos + 0x82, checksum >> 16)
+        checksum = crc32c(seed, data[bitmap_start:bitmap_start + group_blocks // 8])
+        struct.pack_into("<H", data, gd + 0x18, checksum & 0xffff)
+        struct.pack_into("<H", data, gd + 0x38, checksum >> 16)
+        struct.pack_into("<H", data, gd + 0x0c, struct.unpack_from("<H", data, gd + 0x0c)[0] - 1)
+        struct.pack_into("<H", data, gd + 0x1e, 0)
+        checksum = crc32c(crc32c(seed, bytes(4)), data[gd:gd + 64])
+        struct.pack_into("<H", data, gd + 0x1e, checksum & 0xffff)
+        struct.pack_into("<I", data, sb + 0x0c, free_blocks(depth_two) - 1)
+        struct.pack_into("<I", data, sb + 0x3fc, crc32c(0xFFFFFFFF, data[sb:sb + 0x3fc]))
+        multi_parent.write_bytes(data)
+        subprocess.run(["e2fsck", "-fn", str(multi_parent)], check=True, timeout=30, capture_output=True)
+        boot(multi_parent, "multiple-parent-append-payload", inodes=6)
+        multi_parent_disk = nvme_image_path(BUILD / "ext4-test" / "multiple-parent-append-payload")
+        durable = multi_parent_disk.read_bytes()
+        new_data = next(b for b in range(2, total)
+                        if not data[bitmap_start + b // 8] & (1 << (b % 8)))
+        final_leaf = durable[sibling * BLOCK_SIZE:(sibling + 1) * BLOCK_SIZE]
+        if (durable[pos + 0x28:pos + 0x28 + 60] != data[pos + 0x28:pos + 0x28 + 60]
+                or any(durable[b * BLOCK_SIZE:(b + 1) * BLOCK_SIZE] != data[b * BLOCK_SIZE:(b + 1) * BLOCK_SIZE]
+                       for b in [first_parent, parent] + [entry[1] for entry in parent_entries[:-1]])
+                or struct.unpack_from("<I", final_leaf, 4092)[0] != crc32c(inode_seed, final_leaf[:4092])
+                or mapping(multi_parent_disk, 343) != second_data
+                or mapping(multi_parent_disk, 344) != new_data
+                or struct.unpack_from("<I", durable, pos + 0x1c)[0] != 352 * 8
+                or free_blocks(multi_parent_disk) != free_blocks(multi_parent) - 1
+                or not all(allocated(multi_parent_disk, b) for b in [new_data, parent, first_parent])):
+            raise RuntimeError("multiple-parent append metadata mismatch")
+        result = subprocess.run(["debugfs", "-R", f"cat {path}", str(multi_parent_disk)],
+                                check=True, capture_output=True, timeout=15)
+        if result.stdout != b"A" * (342 * BLOCK_SIZE) + bytes(4094) + b"XY12" + bytes(4094) + b"XY12":
+            raise RuntimeError("multiple-parent append data mismatch")
+        subprocess.run(["e2fsck", "-fn", str(multi_parent_disk)], check=True, timeout=30, capture_output=True)
+        print("M444 multiple-parent append, unchanged indexes, checksums, counts and e2fsck passed")
         if args.writeback_only:
             return
         with image.open("r+b") as stream:

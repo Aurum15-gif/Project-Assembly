@@ -1,0 +1,10 @@
+M444 — Multiple-parent append
+=============================
+
+Authenticate up to four external indexes and all their leaf children.
+Retain the complete metadata address set for alias and reservation
+checks. Append within the existing rightmost leaf without changing
+any parent or the root. Model and QEMU regressions cover earlier-parent
+validation, preserved indexes, data, counters and filesystem consistency.
+Self-hosted native validation is required. Multi-parent growth/release,
+crash atomicity and BusyBox execution remain open.
