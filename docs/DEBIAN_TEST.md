@@ -9,6 +9,11 @@ sudo make debian-fixture
 make debian-test
 ```
 
+The fixture is cached at `.debian-fixture/nvme-ext4-debian.img` outside
+`build/`, which native builds replace transactionally. `make clean` removes
+build outputs, not this fixture; remove the cache separately when desired.
+If an image was generated before M474, move it out of build before rebuilding.
+
 The 512 MiB ext4 fixture uses Debian bookworm amd64 minbase at archive snapshot
 20250115T000000Z, with stock sysvinit, getty, login and shell binaries. Only
 the fixture configuration is changed: /init points to /sbin/init, inittab
@@ -29,6 +34,12 @@ Baseline: **not measured yet**. M472 supports only a 4 MiB snapshot and 128
 nodes and static ELF execution. A Debian-size image and dynamic /sbin/init
 are outside that contract; the first actual failure must be determined
 from a real serial log. The normal CI boot suite does not build Debian
-or claim Stage 7 success. Its host checks exercise the serial state machine,
+or claim Stage 7 success. To run the actual baseline on the self-hosted runner,
+provision the image once outside the checkout and set the repository Actions
+variable `PA_DEBIAN_IMAGE` to its absolute path. Native validation then runs
+the Debian test after the normal boot checks, without installing packages or
+using sudo. It retains serial/stderr artifacts; this optional diagnostic is
+not a required native gate while Stage 7 is unfinished. Check its actual exit
+status and serial log, not the overall native workflow result. Its host checks exercise the serial state machine,
 including fragmented prompts, missing login, failed authentication, and
 echoed/partial marker rejection.

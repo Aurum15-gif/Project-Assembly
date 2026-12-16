@@ -9,3 +9,4 @@ __pycache__/
 .build.lock/
 .build-staging.*/
 .build-backup.*/
+.debian-fixture/

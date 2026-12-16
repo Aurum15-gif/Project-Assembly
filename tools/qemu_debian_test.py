@@ -136,7 +136,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--esp", type=Path, default=ROOT / "build/esp")
-    parser.add_argument("--image", type=Path, default=ROOT / "build/nvme-ext4-debian.img")
+    parser.add_argument("--image", type=Path, default=ROOT / ".debian-fixture/nvme-ext4-debian.img")
     parser.add_argument("--ovmf-code", type=Path)
     parser.add_argument("--ovmf-vars", type=Path)
     parser.add_argument("--serial-log", type=Path, default=ROOT / "build/debian-test.serial.log")
