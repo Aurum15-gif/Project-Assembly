@@ -15,7 +15,8 @@ from ext4_model import (Ext4MountError, ext4_build_namespace, ext4_read_file_ran
                         ext4_materialize_original, ext4_namespace_inode_referenced,
                         ext4_discover_regular_row, ext4_namespace_lookup, ext4_reclaim_regular_rows,
                         ext4_original_directory_block, ext4_original_directory_validate,
-                        ext4_materialize_directory, ext4_canonical_entry, ext4_original_canonical_entry)
+                        ext4_materialize_directory, ext4_canonical_entry, ext4_original_canonical_entry,
+                        ext4_materialize_snapshot_row)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -608,6 +609,9 @@ class NamespaceTests(unittest.TestCase):
                 native = self.library.ext4_materialize_directory
                 native.argtypes = [c.c_void_p, c.c_void_p, c.c_void_p, c.c_uint64]
                 native.restype = c.c_int
+                unified = self.library.ext4_materialize_snapshot_row
+                unified.argtypes = native.argtypes
+                unified.restype = c.c_int64
 
             def check(capacity, status, reads):
                 trace.clear()
@@ -622,6 +626,12 @@ class NamespaceTests(unittest.TestCase):
                     self.assertEqual(ext4_materialize_directory(2, size * 2, capacity, **kwargs),
                                      b"".join(blocks) + bytes(capacity - size * 2))
                 self.assertEqual(trace, reads)
+                trace.clear()
+                expected = -28 if status == 3 else -5 if status else 0
+                result, data = ext4_materialize_snapshot_row(2, 2, size * 2, capacity, **kwargs)
+                self.assertEqual(result, expected)
+                self.assertEqual(data, None if status else b"".join(blocks) + bytes(capacity - size * 2))
+                self.assertEqual(trace, reads)
                 if self.native is not None:
                     native_trace.clear()
                     row = c.create_string_buffer(ROW.pack(
@@ -635,6 +645,16 @@ class NamespaceTests(unittest.TestCase):
                         self.assertEqual(dest.raw[:capacity],
                                          b"".join(blocks) + bytes(capacity - size * 2))
                     self.assertEqual(dest.raw[capacity:capacity + 16], b"\xA5" * 16)
+                    # Exercise the same unified fill used by the kernel allocator.
+                    c.c_uint64.from_buffer(row, 32).value = 0
+                    native_trace.clear()
+                    c.memset(dest, 0xA5, capacity + 16)
+                    self.assertEqual(unified(context, row, dest, capacity), expected)
+                    self.assertEqual(native_trace, reads)
+                    self.assertEqual(ROW.unpack_from(row)[7], 0 if status else c.addressof(dest))
+                    if not status:
+                        self.assertEqual(dest.raw[:capacity], data)
+                    self.assertEqual(dest.raw[capacity:capacity + 16], b"\xA5" * 16)
 
             check(size * 2 - 1, 3, [])
             check(size * 2 + 16, 0, [0, 1])
@@ -642,6 +662,8 @@ class NamespaceTests(unittest.TestCase):
             check(size * 2, 5, [0, 1])
             blocks[1] = None
             check(size * 2, 4, [0, 1])
+            blocks[1] = directory(2, 2, size=size)
+            check(size * 2, 0, [0, 1])
 
     def test_lazy_mount_skips_large_and_unreadable_regular_data(self):
         size = 1024
