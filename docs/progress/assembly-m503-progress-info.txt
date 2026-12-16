@@ -27,3 +27,12 @@ M503 is based on the M502 follow-up that adds an executable negative
 axiom-audit fixture. The ordinary formal-check target and required proof job
 therefore compile the new parser model and verify that an unchecked sorryAx
 fixture is rejected by the audit policy.
+
+First M503 proof attempt: native build and all UEFI/QEMU tests passed, but
+Lean found that the parser's Prop-valued validity condition lacked a
+synthesized Decidable instance, and two helper theorem applications omitted
+their explicit parser arguments. The validator now uses an executable Bool
+predicate with a proved equivalence to the Prop contract, and the helper
+arguments are explicit. The directory-geometry gate is likewise Boolean.
+The previous incomplete tactic branches emitted sorry warnings; the repaired
+proofs must compile with --wfail and pass the axiom audit before acceptance.

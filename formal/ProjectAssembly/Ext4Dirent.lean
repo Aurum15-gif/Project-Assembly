@@ -66,12 +66,36 @@ def directoryRecordValid (bytes : Ext4Bytes)
   record.recLen ≤ remainingInBlock directorySize blockSize record.offset ∧
   record.nameLen ≤ 255 ∧
   record.nameLen + 8 ≤ record.recLen ∧
-  (hasFiletype = false → record.fileType = 0) ∧
-  (record.inode = 0 ∨
+  (if hasFiletype then True else record.fileType = 0) ∧
+  (if record.inode = 0 then True else
     (record.inode ≤ inodeCount ∧
      record.fileType ≤ 7 ∧
      record.nameLen > 0 ∧
      nameBytesValid bytes (record.offset + 8) record.nameLen = true))
+
+/-- Boolean executable form of the record-validation predicate. -/
+def directoryRecordValidB (bytes : Ext4Bytes)
+    (directorySize blockSize inodeCount : Nat) (hasFiletype : Bool)
+    (record : DirectoryRecord) : Bool :=
+  decide (record.offset % 4 = 0) &&
+  decide (8 ≤ record.recLen) &&
+  decide (record.recLen % 4 = 0) &&
+  decide (record.recLen ≤ remainingInBlock directorySize blockSize record.offset) &&
+  decide (record.nameLen ≤ 255) &&
+  decide (record.nameLen + 8 ≤ record.recLen) &&
+  (if hasFiletype then true else decide (record.fileType = 0)) &&
+  (if record.inode == 0 then true else
+    decide (record.inode ≤ inodeCount) &&
+    decide (record.fileType ≤ 7) &&
+    decide (record.nameLen > 0) &&
+    nameBytesValid bytes (record.offset + 8) record.nameLen)
+
+theorem directoryRecordValidB_eq_true_iff
+    (bytes : Ext4Bytes) (directorySize blockSize inodeCount : Nat)
+    (hasFiletype : Bool) (record : DirectoryRecord) :
+    directoryRecordValidB bytes directorySize blockSize inodeCount hasFiletype record = true
+      ↔ directoryRecordValid bytes directorySize blockSize inodeCount hasFiletype record := by
+  simp [directoryRecordValidB, directoryRecordValid, and_assoc, and_left_comm, and_comm]
 
 /-- Parse one record header at a reachable directory-record boundary. -/
 def parseDirentAt (bytes : Ext4Bytes)
@@ -85,7 +109,7 @@ def parseDirentAt (bytes : Ext4Bytes)
     nameLen := recordNameLength bytes offset hasFiletype remaining
     fileType := recordFileType bytes offset hasFiletype
   }
-  if directoryRecordValid bytes directorySize blockSize inodeCount hasFiletype record then
+  if directoryRecordValidB bytes directorySize blockSize inodeCount hasFiletype record then
     some record
   else
     none
@@ -97,10 +121,10 @@ theorem parseDirentAt_sound
       some record) :
     directoryRecordValid bytes directorySize blockSize inodeCount hasFiletype record := by
   unfold parseDirentAt at h
-  split at h
-  · cases h
-    assumption
-  · cases h
+  simp at h
+  rcases h with ⟨hValid, rfl⟩
+  exact (directoryRecordValidB_eq_true_iff bytes directorySize blockSize inodeCount
+    hasFiletype _).1 hValid
 
 theorem parseDirentAt_offset
     (bytes : Ext4Bytes) (directorySize blockSize inodeCount : Nat)
@@ -109,10 +133,9 @@ theorem parseDirentAt_offset
       some record) :
     record.offset = offset := by
   unfold parseDirentAt at h
-  split at h
-  · cases h
-    rfl
-  · cases h
+  simp at h
+  rcases h with ⟨_, rfl⟩
+  rfl
 
 /-- Fuel-bounded parser. Any malformed later record invalidates the whole scan. -/
 def parseDirentsFuel (fuel : Nat) (bytes : Ext4Bytes)
@@ -177,7 +200,8 @@ theorem parseDirentsFuel_covers
                   simp [hRest] at h
                   cases h
                   constructor
-                  · exact parseDirentAt_offset hParse
+                  · exact parseDirentAt_offset bytes directorySize blockSize inodeCount
+                      hasFiletype offset hParse
                   · exact ih _ _ hRest
 
 theorem parseDirentsFuel_records_valid
@@ -220,20 +244,21 @@ theorem parseDirentsFuel_records_valid
                   cases h
                   simp at hMem
                   rcases hMem with rfl | hMem
-                  · exact parseDirentAt_sound hParse
+                  · exact parseDirentAt_sound bytes directorySize blockSize inodeCount
+                      hasFiletype offset hParse
                   · exact ih _ _ hRest record hMem
 
-def supportedDirectoryBlockSize (blockSize : Nat) : Prop :=
-  blockSize = 1024 ∨ blockSize = 2048 ∨ blockSize = 4096
+def supportedDirectoryBlockSize (blockSize : Nat) : Bool :=
+  blockSize == 1024 || blockSize == 2048 || blockSize == 4096
 
 /-- Complete byte-level directory parser, with the 4 MiB metadata bound. -/
 def parseDirectory (bytes : Ext4Bytes)
     (directorySize blockSize inodeCount : Nat) (hasFiletype : Bool) :
     Option (List DirectoryRecord) :=
-  if supportedDirectoryBlockSize blockSize ∧
-      directorySize ≤ bytes.size ∧
-      directorySize ≤ 4194304 ∧
-      inodeCount ≤ 0xFFFFFFFF then
+  if supportedDirectoryBlockSize blockSize &&
+      decide (directorySize ≤ bytes.size) &&
+      decide (directorySize ≤ 4194304) &&
+      decide (inodeCount ≤ 0xFFFFFFFF) then
     parseDirentsFuel (directorySize + 1) bytes directorySize blockSize inodeCount hasFiletype 0
   else
     none
