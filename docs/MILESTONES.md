@@ -445,3 +445,5 @@ Notes:
 | M412 | Rename regular-file and symlink names while preserving open inode descriptions | [progress note](progress/assembly-m412-progress-info.txt) |
 
 | M413 | Rename directories with ancestry checks, parent link updates and retained descriptors | [progress note](progress/assembly-m413-progress-info.txt) |
+
+| M414 | Create hard links with shared inode identity, link counts and bounded directory growth | [progress note](progress/assembly-m414-progress-info.txt) |

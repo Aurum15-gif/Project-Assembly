@@ -3006,6 +3006,133 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(cwd().output, b"/bin/back/child\0")
         self.assertEqual(lookup(b"..", moving), 11)
 
+    def test_snapshot_hard_links_share_inode_and_lifetime(self) -> None:
+        from dataclasses import replace
+        from elf64_model import LINUX_CAP_DAC_READ_SEARCH, LINUX_EMLINK, LINUX_EXDEV
+        from ext4_model import ext4_build_namespace, ext4_namespace_lookup
+        from test_ext4_lookup import tree
+
+        records, blocks = tree()
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+        def call(n, **kw):
+            return self._dispatch(state, syscall_number=n, **kw)
+        def mem(path):
+            return dict(readable_ranges=((0x1000, 0x1200),), user_memory={0x1000: path + b"\0"})
+        def op(path, flags=0, dirfd=LINUX_AT_FDCWD):
+            return call(LINUX_SYS_OPENAT, arg0=dirfd, arg1=0x1000, arg2=flags,
+                        arg3=0o600, **mem(path)).return_value
+        def link(old, new, oldfd=LINUX_AT_FDCWD, newfd=LINUX_AT_FDCWD, flags=None):
+            args = dict(readable_ranges=((0x1000, 0x1200), (0x2000, 0x2200)),
+                        user_memory={0x1000: old + b"\0", 0x2000: new + b"\0"})
+            if flags is None:
+                return call(LINUX_SYS_LINK, arg0=0x1000, arg1=0x2000, **args).return_value
+            return call(LINUX_SYS_LINKAT, arg0=oldfd, arg1=0x1000, arg2=newfd,
+                        arg3=0x2000, arg4=flags, **args).return_value
+        def lookup(path):
+            return ext4_namespace_lookup(state.namespace, 2, path, follow=False)
+        def stat(fd):
+            result = call(LINUX_SYS_FSTAT, arg0=fd, arg1=0x3000,
+                          writable_ranges=((0x3000, 0x4000),))
+            self.assertEqual(result.return_value, 0)
+            return struct.unpack_from("<QQ", result.output, 8)
+        def unlink(path):
+            return call(LINUX_SYS_UNLINK, arg0=0x1000, **mem(path)).return_value
+
+        src_fd = op(b"/bin/busybox", 2)
+        src_dir = op(b"/bin", 0x10000)
+        dst_dir = op(b"/tests", 0x10000)
+        self.assertGreaterEqual(min(src_fd, src_dir, dst_dir), 0)
+        nodes = len(state.namespace)
+        links = state.namespace[13].nlink
+        self.assertEqual(link(b"/bin/busybox", b"/tests/alias"), 0)
+        self.assertEqual(link(b"busybox", b"second", src_dir, dst_dir, 0), 0)
+        self.assertEqual(link(b"", b"third", src_fd, dst_dir, 0x1000), 0)
+        self.assertEqual(len(state.namespace), nodes)
+        self.assertEqual(stat(src_fd), (13, links + 3))
+        alias_fd = op(b"alias", dirfd=dst_dir)
+        self.assertGreaterEqual(alias_fd, 0)
+        self.assertEqual(stat(alias_fd), (13, links + 3))
+        self.assertEqual(call(LINUX_SYS_WRITE, arg0=src_fd, arg1=0x1000, arg2=1,
+                              readable_ranges=((0x1000, 0x1001),),
+                              user_memory={0x1000: b"Z"}).return_value, 1)
+        result = call(LINUX_SYS_READ, arg0=alias_fd, arg1=0x3000, arg2=5,
+                      writable_ranges=((0x3000, 0x4000),))
+        self.assertEqual((result.return_value, result.output), (5, b"ZLF!!"))
+        self.assertEqual(unlink(b"/bin/busybox"), 0)
+        self.assertEqual(lookup(b"/bin/busybox"), -LINUX_ENOENT)
+        self.assertEqual(lookup(b"/tests/second"), 13)
+        self.assertEqual(stat(src_fd), (13, links + 2))
+        self.assertEqual(stat(alias_fd), (13, links + 2))
+
+        # link leaves final symlinks intact unless AT_SYMLINK_FOLLOW is set.
+        self.assertEqual(link(b"/bin/sh", b"/tests/symlink-alias"), 0)
+        self.assertEqual(lookup(b"/tests/symlink-alias"), 14)
+        self.assertEqual(link(b"/bin/sh", b"/tests/dangling-follow", flags=0x400), -LINUX_ENOENT)
+        self.assertEqual(link(b"/tests/alias", b"/bin/busybox"), 0)
+        self.assertEqual(link(b"/bin/sh", b"/tests/followed", flags=0x400), 0)
+        self.assertEqual(lookup(b"/tests/followed"), 13)
+
+        before = dict(state.namespace)
+        self.assertEqual(link(b"/tests/alias", b"/tests/second"), -LINUX_EEXIST)
+        self.assertEqual(link(b"/bin", b"/tests/dir-link"), -LINUX_EPERM)
+        self.assertEqual(link(b"/tests/alias", b"/tests/new/"), -LINUX_ENOENT)
+        self.assertEqual(link(b"/tests/alias", b"/"), -LINUX_EEXIST)
+        self.assertEqual(link(b"alias", b"new", dst_dir, -1, 0), -LINUX_EBADF)
+        self.assertEqual(link(b"", b"/tests/new", -1, flags=0x1000), -LINUX_EBADF)
+        self.assertEqual(link(b"", b"/tests/new", 0, flags=0x1000), -LINUX_EXDEV)
+        self.assertEqual(link(b"", b"/tests/new", dst_dir, flags=0x1000), -LINUX_EPERM)
+        self.assertEqual(link(b"/tests/alias", b"/tests/new", flags=1), -LINUX_EINVAL)
+        self.assertEqual(state.namespace, before)
+        saved_cap = state.cap_effective
+        state.cap_effective &= ~(1 << LINUX_CAP_DAC_READ_SEARCH)
+        self.assertEqual(link(b"", b"/tests/new", src_fd, flags=0x1000), -LINUX_ENOENT)
+        state.cap_effective = saved_cap
+        state.namespace[13] = replace(state.namespace[13], nlink=65000)
+        self.assertEqual(link(b"/tests/alias", b"/tests/new"), -LINUX_EMLINK)
+        self.assertEqual(lookup(b"/tests/new"), -LINUX_ENOENT)
+        state.namespace[13] = before[13]
+
+        fresh_fd = op(b"/tests/fresh", 0xC2)
+        self.assertGreaterEqual(fresh_fd, 0)
+        fresh_inode = stat(fresh_fd)[0]
+        self.assertEqual(unlink(b"/tests/fresh"), 0)
+        self.assertEqual(stat(fresh_fd), (fresh_inode, 0))
+        self.assertEqual(link(b"", b"/tests/resurrected", fresh_fd, flags=0x1000), -LINUX_ENOENT)
+        self.assertEqual(lookup(b"/tests/resurrected"), -LINUX_ENOENT)
+
+    def test_snapshot_hard_link_growth_and_enospc(self) -> None:
+        from ext4_model import EXT4_CACHE_BYTES, ext4_build_namespace, ext4_namespace_lookup
+        from test_ext4_lookup import tree
+        from test_ext4_namespace import directory
+
+        records, blocks = tree()
+        record = bytearray(records[15])
+        struct.pack_into("<H", record, 26, 15)
+        records[15] = bytes(record)
+        blocks[(12, 0)] = directory(12, 2, *((15, bytes([65 + i]) * 255, 1) for i in range(15)))
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+        name = b"z" * 255
+        def link():
+            return self._dispatch(state, syscall_number=LINUX_SYS_LINK, arg0=0x1000, arg1=0x2000,
+                                  readable_ranges=((0x1000, 0x1200), (0x2000, 0x2200)),
+                                  user_memory={0x1000: b"/bin/busybox\0",
+                                               0x2000: b"/tests/" + name + b"\0"}).return_value
+        state.snapshot_used = EXT4_CACHE_BYTES
+        before = dict(state.namespace)
+        self.assertEqual(link(), -LINUX_ENOSPC)
+        self.assertEqual(state.namespace, before)
+        self.assertEqual(state.snapshot_used, EXT4_CACHE_BYTES)
+        self.assertFalse(state.snapshot_dirty)
+        state.snapshot_used = None
+        self.assertEqual(link(), 0)
+        self.assertEqual(len(state.namespace[12].data), 8192)
+        self.assertEqual(len(state.namespace), len(before))
+        self.assertEqual(state.namespace[13].nlink, before[13].nlink + 1)
+        self.assertEqual(ext4_namespace_lookup(state.namespace, 2, b"/tests/" + name), 13)
+        self.assertEqual(ext4_namespace_lookup(state.namespace, 2, b"/bin/busybox"), 13)
+
     def test_snapshot_rename_growth_and_enospc(self) -> None:
         from ext4_model import EXT4_CACHE_BYTES, ext4_build_namespace, ext4_namespace_lookup
         from test_ext4_lookup import tree
