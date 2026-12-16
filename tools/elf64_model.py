@@ -2858,6 +2858,70 @@ class BootstrapSyscallState:
             return -LINUX_EIO
         return self._snapshot_permission(node, mode, real=not flags & 0x200)
 
+    def _utimens_snapshot(self, dirfd, address, times, flags, readable_ranges, user_memory):
+        """Change shared inode times; publication remains volatile."""
+        if flags & ~0x1100:
+            return -LINUX_EINVAL
+        now, omit = 0x3fffffff, 0x3ffffffe
+        stamps = ((0, now), (0, now))
+        if times:
+            for low, high in readable_ranges:
+                if low <= times and times + 32 <= high:
+                    raw = (user_memory or {}).get(low, b"")[times-low:times-low+32].ljust(32, b"\0")
+                    stamps = (struct.unpack_from("<qq", raw), struct.unpack_from("<qq", raw, 16))
+                    break
+            else:
+                return -LINUX_EFAULT
+            if any(not 0 <= ns < 1_000_000_000 and ns not in (now, omit) for _, ns in stamps):
+                return -LINUX_EINVAL
+            if all(ns == omit for _, ns in stamps):
+                return 0
+        by_fd = not address
+        if by_fd and flags:
+            return -LINUX_EINVAL
+        if address and flags & 0x1000:
+            for low, high in readable_ranges:
+                if low <= address < high:
+                    segment = (user_memory or {}).get(low, b"")
+                    first = segment[address-low:address-low+1].ljust(1, b"\0")
+                    by_fd = first == b"\0"
+                    break
+            else:
+                return -LINUX_EFAULT
+        if by_fd:
+            if address and dirfd == LINUX_AT_FDCWD:
+                inode = self.cwd_inode
+            elif dirfd not in self.fds:
+                return -LINUX_EBADF
+            else:
+                kind = self.fd_kind[dirfd]
+                if kind == "console" or kind[0] not in ("d", "f"):
+                    return 0 if not times else -LINUX_EOPNOTSUPP
+                inode = (self.directories if kind[0] == "d" else self.regular_files)[kind[1]].inode
+        else:
+            inode = self._snapshot_path_inode(address, dirfd, not flags & 0x100,
+                                              readable_ranges, user_memory)
+        if inode < 0:
+            return inode
+        node = self.namespace.get(inode)
+        if node is None:
+            return -LINUX_EIO
+        if self.fsids[0] != node.uid and not self.cap_effective & (1 << LINUX_CAP_FOWNER):
+            if not all(ns == now for _, ns in stamps):
+                return -LINUX_EPERM
+            error = self._snapshot_permission(node, 2)
+            if error:
+                return error
+        if not self.boot_epoch_seconds or self.monotonic_ns is None:
+            return -LINUX_EINVAL
+        seconds, nanos = divmod(self.monotonic_ns, 1_000_000_000)
+        current = (self.boot_epoch_seconds + seconds, nanos)
+        def select(stamp, old):
+            return old if stamp[1] == omit else current if stamp[1] == now else stamp
+        self._publish_snapshot_file(replace(node, atime=select(stamps[0], node.atime),
+                                            mtime=select(stamps[1], node.mtime), ctime=current))
+        return 0
+
     def _snapshot_permission(self, node, mode, *, real=False):
         """Shared inode mode check; opened descriptions retain granted access."""
         if not mode:
@@ -4249,6 +4313,12 @@ class BootstrapSyscallState:
         if syscall_number == LINUX_SYS_FUTIMESAT:
             return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg1, readable_ranges, user_memory))
         if syscall_number == LINUX_SYS_UTIMENSAT:
+            if self.namespace is not None:
+                dirfd = arg0 & 0xFFFFFFFF
+                if dirfd & 0x80000000:
+                    dirfd -= 0x100000000
+                return BootstrapSyscallResult(True, return_value=self._utimens_snapshot(
+                    dirfd, arg1, arg2, arg3 & 0xFFFFFFFF, readable_ranges, user_memory))
             if (arg3 & 0xFFFFFFFF) & ~0x1100:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             if arg1 == 0:

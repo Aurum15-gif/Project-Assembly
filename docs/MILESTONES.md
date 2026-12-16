@@ -537,3 +537,5 @@ Notes:
 | M458 | Persist setgid directory permissions | [progress note](progress/assembly-m458-progress-info.txt) |
 
 | M459 | Expose snapshot inode timestamps | [progress note](progress/assembly-m459-progress-info.txt) |
+
+| M460 | Update snapshot inode timestamps via utimensat | [progress note](progress/assembly-m460-progress-info.txt) |
