@@ -1562,8 +1562,15 @@ reclamation. Its theorems establish:
   modeled directories.
 - Complete scans detect references and prove absence, while incomplete scans
   fail closed as occupied.
-- Assuming the stored `EXT4_NODE.references` abstraction equals the global
-  directory-entry multiplicity, an eligible cache row remains named.
+- Assuming the stored `EXT4_NODE.references` abstraction equals the complete
+  global directory-entry count, a positive reference count implies a
+  directory entry names the inode. Detached zero-reference rows are not
+  claimed to be named.
+- The regular-row eligibility guard matches the assembly equality check:
+  inode >= 11, regular kind, nlink == references, no private data, and
+  unpinned. Detached rows with both counts zero are eligible, as in NASM.
+- The model covers regular-row eligibility only; it does not prove the
+  assembly's symlink or directory reclamation branches.
 - The sweep retains each row in its original slot or clears it only when all
   eligibility guards hold; it never moves rows or changes slot count.
 - The sweep clears no more occupied slots than `desired - free`.
@@ -1573,7 +1580,8 @@ reclamation. Its theorems establish:
 This is a machine-checked proof of the abstract model, not of the NASM
 implementation. It assumes the stored reference count matches all actual
 directory links and that the protection map includes dirty rows, reservations,
-open descriptors, cwd, and live parent chains. M503 must connect those
+open descriptors, cwd, and live parent chains. The equality predicate allows
+an unlinked detached row when both nlink and references are zero. M503 must connect those
 assumptions to the ext4 record parser, assembly reference updates, pin-map
 construction, pointer arithmetic, and reclaim loop. No whole-kernel formal
 verification claim is permitted until those refinement obligations are

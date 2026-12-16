@@ -499,3 +499,5 @@ not a passing BusyBox shell test.
 | 14 | Steam and Proton | Steam starts; a Proton test game reaches its menu | |
 | 15 | Target PC: HP Pavilion TG01-2260xt (see docs/VISION.md), installer | Installs from USB and boots to the desktop on that PC | |
 | 16 | **1.0** | Aim Lab runs on the target PC | |
+
+M503 remains responsible for connecting the model to the assembly implementation: prove or mechanically check the on-disk directory scanner, inode reference updates, complete pin map, and row reclamation loop. The bounded path lookup also needs path-depth-aware metadata reservation before discovery: syscall-entry reclamation currently guarantees only a small fixed reserve, so deep paths or multi-path operations can exhaust the 128-row table before the next clean boundary.
