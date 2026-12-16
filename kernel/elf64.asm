@@ -3335,11 +3335,6 @@ kernel_elf64_test_image:
     syscall
     test eax, eax
     jnz .bad_snapshot_write
-    mov r10d, 20478
-    cmp dword [rsp + 48], 339 * 4096
-    jb .mapped_append
-    mov r10d, [rsp + 48]
-    add r10d, 4094
     jmp .mapped_append
     times (ELF64_BOOTSTRAP_TEST_HELLO_VA - ELF64_BOOTSTRAP_TEST_ENTRY_VA - ($ - kernel_elf64_test_image - 0x1000)) db 0
     db 'hello', 13, 10, 0
@@ -3554,10 +3549,18 @@ kernel_elf64_test_image:
 .write_original:
     db 'O'
 .mapped_append:
+    mov r10d, 20478
+    cmp dword [rsp + 48], 339 * 4096
+    jb .mapped_append_data
+    mov r10d, [rsp + 48]
+    add r10d, 4094
+.mapped_append_data:
     mov edi, r12d
     lea rsi, [rel .allocated_bytes]
-    mov edx, 4
-    mov eax, LINUX_SYS_PWRITE64
+    push byte 4
+    pop rdx
+    push byte LINUX_SYS_PWRITE64
+    pop rax
     syscall
     cmp eax, 4
     jne .bad_snapshot_write
