@@ -37,7 +37,7 @@ theorem x86Ja_cmp32_eq (left right : Nat)
     have hNotEqual : left ≠ right := by omega
     simp [hBelow, hNotAbove, hNotEqual]
   · by_cases hEqual : left = right
-    · simp [hBelow, hEqual]
+    · simp [hEqual]
     · have hAbove : right < left := by omega
       simp [hBelow, hEqual, hAbove]
 
@@ -81,6 +81,6 @@ theorem ext4RecordLengthMacroAccepts_refines
   have hJaRemaining := x86Ja_cmp32_eq recLen remaining hRec32 hRemaining
   have hJaName := x86Ja_cmp32_eq (nameLen + 8) recLen hNameEnd32 hRec32
   simp [ext4RecordLengthMacroAccepts, hJb, hJaRemaining, hJaName,
-    Bool.and_eq_true_iff, beq_iff_eq, and_assoc, and_left_comm, and_comm]
+    beq_iff_eq, and_assoc, and_left_comm, and_comm]
 
 end ProjectAssembly.Ext4
