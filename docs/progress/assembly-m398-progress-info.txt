@@ -17,3 +17,18 @@ Validation: pending. The local environment could not resolve github.com
 for cloning and lacks NASM and QEMU; make check, native-build and
 busybox-test were not run. No physical hardware tests. Do not merge
 until the required checks run successfully. Stage 6 remains unfinished.
+
+Continuation: add the embedded CPL3 nested-file regression in the existing
+QEMU ext4 fixture. The parent directory's link count makes the nested
+symlink mandatory without relying on the result of the tested lookup.
+Verify fstat, NULL-path newfstatat (poisoning st_size first), SEEK_END and a
+short read across the final block boundary. Existing exit RIP unchanged.
+
+Host-only probe check: translated the instructions to GNU as syntax and ran
+against native Linux syscalls. Six cases matched expectations: empty parent
+and valid nested payload returned normally; missing file, missing symlink,
+wrong file size and wrong bytes trapped with SIGILL. The GNU as encoding
+of the combined directory and nested helpers was 557/585 bytes; this is
+not a NASM build or QEMU result. git ls-remote failed with DNS resolution;
+NASM and qemu-system-x86_64 are absent. Required repository checks remain
+unrun; M398 is still pending validation.

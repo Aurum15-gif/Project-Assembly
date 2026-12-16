@@ -132,3 +132,11 @@ through EOF in 512-byte batches. It requires `hello.txt`, increasing cookies,
 and matching final positions from `lseek` and `statx`. The multi-block QEMU
 fixture moves the file name to a noncontiguous second block. Extending a
 deleted record across the boundary must reject the directory at E406.
+
+The M398 embedded CPL3 regression checks the link count of lost+found; the
+nested QEMU fixture adds a subdirectory there and requires a successful
+relative openat of its symlink to the 8,195-byte payload, matching fstat and
+NULL-path newfstatat sizes, SEEK_END -5, and an eight-byte read clipped to
+five bytes across the final block boundary. Missing or wrong data traps
+before READY. Ordinary fixtures have no child directory and skip that
+additional probe. The existing exit RIP and hello marker stay unchanged.
