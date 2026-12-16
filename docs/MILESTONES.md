@@ -519,3 +519,5 @@ Notes:
 | M449 | Persist ordinary regular-file permission changes | [progress note](progress/assembly-m449-progress-info.txt) |
 
 | M450 | Persist ordinary regular-file ownership | [progress note](progress/assembly-m450-progress-info.txt) |
+
+| M451 | Persist ordinary directory permissions | [progress note](progress/assembly-m451-progress-info.txt) |

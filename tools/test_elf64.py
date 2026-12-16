@@ -2871,6 +2871,33 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(LINUX_SYS_SYNCFS, arg0=fd), -LINUX_EOPNOTSUPP)
         self.assertEqual(state.snapshot_disk_owners[13], old_owner)
         self.assertEqual(state.snapshot_disk_blocks, original)
+        # M451: directory chmod publishes only the inode, alongside file writes.
+        state = mounted()
+        state.snapshot_disk_files[11] = (4096, (90,))
+        state.snapshot_disk_blocks[90] = blocks[11, 0]
+        dfd = call(LINUX_SYS_OPENAT, arg0=LINUX_AT_FDCWD, arg1=0x1000,
+                   arg2=0, readable_ranges=((0x1000, 0x2000),),
+                   user_memory={0x1000: b"/bin\0"})
+        self.assertGreaterEqual(dfd, 0)
+        fd = op(b"/bin/busybox")
+        original = state.snapshot_disk_blocks.copy()
+        self.assertEqual(call(LINUX_SYS_FCHMOD, arg0=dfd, arg1=0o750), 0)
+        self.assertEqual(state.snapshot_disk_modes[11], 0o040755)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=dfd), 0)
+        self.assertEqual(state.snapshot_disk_modes[11], 0o040750)
+        self.assertEqual(state.snapshot_disk_blocks, original)
+        self.assertEqual(state.snapshot_disk_files[11], (4096, (90,)))
+        self.assertEqual(call(LINUX_SYS_FCHMOD, arg0=dfd, arg1=0o700), 0)
+        self.assertEqual(write(fd, b"X"), 1)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=dfd), 0)
+        self.assertEqual(state.snapshot_disk_modes[11], 0o040700)
+        self.assertEqual(state.snapshot_disk_blocks[90], original[90])
+        self.assertEqual(state.snapshot_disk_blocks[20][:1], b"X")
+        state.snapshot_disk_xattr_inodes.add(11)
+        self.assertEqual(call(LINUX_SYS_FCHMOD, arg0=dfd, arg1=0o755), 0)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=dfd), -LINUX_EOPNOTSUPP)
+        self.assertEqual(state.snapshot_disk_modes[11], 0o040700)
+        self.assertEqual(state.snapshot_disk_blocks[90], original[90])
         # M426: allocate one block beyond old EOF, preserving prior mappings,
         # zeroing stale tail bytes, and consuming precisely one free bit.
         state = mounted()
