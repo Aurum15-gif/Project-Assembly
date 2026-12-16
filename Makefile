@@ -1,8 +1,12 @@
-.PHONY: check check-audit check-boot check-build-transaction check-firmware check-memory doctor preflight bootstrap-toolchain publish-preflight publish-preflight-remote publish-plan build native-build test boot-test qemu-user-write-return-test qemu-user-exit-status-test qemu-init-test qemu-ext4-test busybox-fixture busybox-test debian-fixture debian-test clean
+.PHONY: check formal-check check-audit check-boot check-build-transaction check-firmware check-memory doctor preflight bootstrap-toolchain publish-preflight publish-preflight-remote publish-plan build native-build test boot-test qemu-user-write-return-test qemu-user-exit-status-test qemu-init-test qemu-ext4-test busybox-fixture busybox-test debian-fixture debian-test clean
 
 # Keep the complete host-side gate, but expose bounded groups so failures can
 # be reproduced without rerunning every source/reference suite.
-check: check-audit check-boot check-build-transaction check-firmware check-memory
+check: formal-check check-audit check-boot check-build-transaction check-firmware check-memory
+
+# Machine-checked Lean model proofs; requires the pinned toolchain via elan.
+formal-check:
+	lake build ProjectAssembly
 
 check-audit:
 	python3 tools/check_source.py

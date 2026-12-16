@@ -33,6 +33,27 @@ Read this file at the start of every task. Follow the owner's decisions in
 - If the current stage needs an earlier missing capability, implement it as
   part of the current stage instead of opening an unrelated side project.
 
+## Formal verification claim discipline
+
+- Keep testing, bounded exhaustive enumeration, model checking, theorem proving,
+  and implementation verification distinct. Passing tests—even exhaustive tests
+  over a finite domain—is not a mathematical proof.
+- A claim of a machine-checked proof requires proof-assistant source (Lean, Coq,
+  Isabelle, or equivalent), a pinned toolchain, a successful proof build, and an
+  axiom audit. Do not use sorry, admit, project-defined axioms, native_decide,
+  or other unchecked proof shortcuts.
+- The required proof job must run in the same Native build and UEFI boot
+  validation workflow. Auto-merge may proceed only when that whole workflow
+  succeeds, including the proof build and axiom audit.
+- A theorem about an abstract model proves only that model. Never describe the
+  NASM kernel or Project Assembly as formally verified until a machine-checked
+  refinement argument connects the actual implementation to the specification.
+- Every proof artifact and milestone record must list theorem statements,
+  assumptions, exact scope, and remaining refinement gaps. README and PR
+  summaries must use the same qualification.
+- M497/M499-style bounded enumeration must be described as bounded exhaustive
+  testing or model checking, not as a proof of the kernel.
+
 ## How to make changes
 
 - Keep each PR to one small, coherent slice. Prefer the smallest implementation

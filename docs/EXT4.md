@@ -1549,3 +1549,27 @@ Automatic atime is RAM-only and does not mark dirty rows or prevent existing
 data synchronization; explicit pending timestamp transactions may still
 publish the current atime. Durable automatic atime, relatime and O_NOATIME
 are deferred.
+
+## Machine-checked reclamation model (M501)
+
+The Lean module formalizes global directory-entry reference counts,
+fail-closed reference scans, and the cache-row reclamation decision.
+Machine-checked theorems establish:
+
+- A reference count is positive exactly when an entry names the inode.
+- A complete scan agrees with that count; an incomplete scan reports
+  occupied rather than absent.
+- Assuming the stored EXT4_NODE reference count equals the global count,
+  an eligible cache row remains named by at least one directory entry.
+- The bounded sweep preserves each slot's position and either retains its
+  original row or clears it only when every eligibility guard holds.
+- Reclamation is disabled outside a sparse, clean, writeback-successful,
+  near-capacity syscall boundary. Slot count and indices remain stable.
+
+This proves an abstract Lean model, not the NASM implementation. The model
+assumes that EXT4_NODE.references is an exact count of validated directory
+entries and that the protection map covers dirty rows, capacity reservations,
+and open file descriptors. Future work must prove or mechanically check those
+assumptions against the assembly scanner, reference updates, pin-map
+construction, and reclaim loop. The ext4 record parser, pointer arithmetic,
+concurrency, and the rest of the kernel are not covered by M501.

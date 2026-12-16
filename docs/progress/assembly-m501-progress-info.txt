@@ -66,5 +66,87 @@ one stale assertion: the synthetic /tests/run.sh inode has i_links_count=2
 while only one of its hardlink entries is visible to the bounded cache. The
 NASM discovery routine correctly stores the global nlink count (2), not the
 observed cache-scan count (1), preserving an undiscovered alias. The test now
-asserts (kind=regular, references=2) and documents why. Fresh full validation
-is required.
+asserts (kind=regular, references=2) and documents why.
+
+Run 49903410554: the complete required Native build and UEFI boot validation
+passed after the assertion correction. Native assembly/link, ext4 QEMU
+fixtures, init-script execution, CPL3 negative tests, NMI, machine-check and
+double-fault delivery all succeeded. PR #424 was then automatically merged.
+
+
+Added a pinned Lean 4.37.0 Lake project. The abstract model counts all inode
+occurrences across flattened directory entries, proves positive count iff
+membership, and proves that incomplete scans fail closed as occupied. It
+models the syscall-boundary gates and the bounded row-reclamation sweep;
+machine-checked theorems show that slots are never moved/inserted, cleared
+rows satisfy every eligibility guard, the requested free-slot budget stops
+further clearing, and slot count is stable.
+
+The model maps to EXT4_NODE inode/kind/nlink/references/data fields and the
+reclamation protection bit. The stored reference-count consistency and
+completeness of the protection map are assumptions, not proven assembly facts.
+The ext4 record parser, assembly reference increments, pin-map construction,
+pointer arithmetic, and the NASM-to-model refinement remain open refinement
+obligations. This milestone does not claim that the kernel is formally
+verified. M497/M499 remain bounded exhaustive tests, not proofs.
+
+The same required Native build and UEFI boot validation workflow now includes
+a GitHub-hosted Lean build with --wfail and an axiom audit. Auto-merge can
+succeed only when both the self-hosted native/QEMU job and Lean proof job
+succeed. Local Lean/elan is unavailable in the current editing environment;
+formal proof compilation and axiom audit are pending CI. Native validation
+is also pending for this new PR head. No production assembly changes.
+
+First required run 49898197280: the self-hosted native build, UEFI/QEMU boot,
+CPL3 and exception checks passed. The separate proof job failed before job
+setup; GitHub returned no steps and no downloadable logs. The proof job has
+been moved to the repository's self-hosted runner. Fresh proof compilation
+and axiom audit are still pending; the prior run is not counted as proof.
+
+Second required run 49898692702: the self-hosted native/QEMU job passed. Lean
+4.37.0 installed, but lean-action configuration failed because the
+dependency-free Lake package did not yet contain lake-manifest.json. Adding
+the minimal manifest required by Lake 5.0.0; proof compilation and axiom
+audit have not yet run and remain pending a fresh CI attempt.
+
+Third required run 49899386503: native/QEMU validation passed and Lean 4.37.0
+installed. Lake then rejected the manifest package name because hyphens are
+not valid Lean Name components. The package and manifest are now renamed to
+the valid identifier projectAssemblyFormal. Proof compilation and axiom
+audit remain pending a fresh CI run.
+
+Fourth required run 49899898862: the native build and full UEFI/QEMU validation
+passed. Lean installed and Lake loaded the package, but 'lake build' exited
+with code 1 because the Lake library was not marked as a default target. The
+axiom audit was skipped because compilation never began. This commit marks
+ProjectAssembly as the default target and adds a regression guard for that
+configuration. No proof claim is made until the new build and audit pass.
+
+Fifth required run 49900544884: native build and UEFI/QEMU validation were
+still running when inspected; the proof job ran and exposed actual Lean
+elaboration failures. The issues were: a reversed equality orientation in
+the reference-count induction; missing decidability for model predicates;
+and refinement proof branches that needed explicit simplification of the
+reclamation guard. This commit fixes those proof terms, replaces deprecated
+if_pos/if_neg rewrites, and adds a source-level CI regression check banning
+sorry, admit, and native_decide. The failed run is not proof evidence.
+
+Sixth required run 49900851463: native/QEMU validation passed. Lean compiled
+the main reference and refinement theorems, then failed --wfail on one unused
+induction-hypothesis simp argument and two slot-count proof branches where
+simp-only left the conditional as 'if True ∧ True' / 'if False'. The unused
+argument is removed, and the slot-count cases now simplify the guard and
+induction hypothesis together. The axiom audit was skipped because Lake build
+did not complete. New build and audit required.
+
+Seventh required run 49902054101 on the updated M501 head: native build and
+full UEFI/QEMU validation passed. The Lean job exposed issues introduced by
+the expanded budget theorem commit: the composite Prop lacked a synthesized
+Decidable instance, the positive reference-count induction needed arithmetic
+normalization, slot-count proofs retained unnecessary successor congruences,
+the newly-cleared budget branches needed simplification, and the boundary
+Bool/Prop equivalence needed conjunction reassociation. This commit replaces
+the composite decide with a fieldwise executable Bool predicate, repairs
+those proofs, and makes the standard 'make check' target include formal-check
+so the proof cannot be omitted from the ordinary local validation command.
+A fresh proof build and axiom audit are required.

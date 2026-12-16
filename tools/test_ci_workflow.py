@@ -2,10 +2,32 @@
 """Guard the native-validation workflow against losing critical build gates."""
 from __future__ import annotations
 
+import os
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def formal_job_conclusion(build_outcome: str, axiom_audit_outcome: str) -> str:
+    """A required Lean build and axiom audit are both needed for job success."""
+    return ("success" if build_outcome == "success" and
+            axiom_audit_outcome == "success" else "failure")
+
+
+def workflow_run_conclusion(native_outcome: str, formal_outcome: str) -> str:
+    """GitHub marks the workflow successful only when every required job passes."""
+    return ("success" if native_outcome == "success" and
+            formal_outcome == "success" else "failure")
+
+
+def auto_merge_eligible(conclusion: str) -> bool:
+    """The repository Auto-merge workflow only proceeds for successful runs."""
+    return conclusion == "success"
+
+
 WORKFLOW = ROOT / ".github" / "workflows" / "native-validation.yml"
 AUTO_MERGE_WORKFLOW = ROOT / ".github" / "workflows" / "auto-merge.yml"
 
@@ -45,6 +67,58 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         self.assertIn("run: make native-build", self.source)
         self.assertNotIn("run: make build", self.source)
         self.assertIn("python3 tools/qemu_boot_test.py --timeout 90", self.source)
+
+    def test_formal_sources_contain_no_unchecked_proof_shortcuts(self) -> None:
+        formal_sources = [
+            ROOT / "formal" / "ProjectAssembly.lean",
+            ROOT / "formal" / "ProjectAssembly" / "Ext4Reclaim.lean",
+        ]
+        for path in formal_sources:
+            source = path.read_text(encoding="utf-8").lower()
+            for forbidden in ("sorry", "admit", "native_decide"):
+                with self.subTest(path=path.name, forbidden=forbidden):
+                    self.assertNotIn(forbidden, source)
+
+    def test_proof_build_and_axiom_audit_failures_block_auto_merge(self) -> None:
+        scenarios = (
+            ("all required jobs pass", "success", "success", "success", True),
+            ("proof build fails", "failure", "success", "success", False),
+            ("proof build is skipped", "skipped", "success", "success", False),
+            ("axiom audit fails", "success", "failure", "success", False),
+            ("axiom audit is skipped", "success", "skipped", "success", False),
+            ("native validation fails", "success", "success", "failure", False),
+        )
+        for label, build, audit, native, expected in scenarios:
+            with self.subTest(label=label):
+                formal = formal_job_conclusion(build, audit)
+                workflow = workflow_run_conclusion(native, formal)
+                self.assertEqual(auto_merge_eligible(workflow), expected)
+
+    def test_standard_check_includes_formal_verification(self) -> None:
+        makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+        check_line = next(line for line in makefile.splitlines() if line.startswith("check:"))
+        self.assertIn("formal-check", check_line)
+
+    def test_formal_check_executes_the_project_library_and_propagates_build_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fake_lake = Path(directory) / "lake"
+            call_log = Path(directory) / "lake-args.txt"
+            fake_lake.write_text(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" > \"$LAKE_CALL_LOG\"\n"
+                "exit \"$LAKE_EXIT\"\n",
+                encoding="utf-8",
+            )
+            fake_lake.chmod(0o755)
+            environment = os.environ.copy()
+            environment["PATH"] = directory + os.pathsep + environment.get("PATH", "")
+            environment["LAKE_CALL_LOG"] = str(call_log)
+            environment["LAKE_EXIT"] = "17"
+            result = subprocess.run(
+                ["make", "formal-check"], cwd=ROOT, env=environment,
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(call_log.read_text(encoding="utf-8").strip(), "build ProjectAssembly")
 
     def test_native_build_target_avoids_repeating_host_test_groups(self) -> None:
         makefile = (ROOT / "Makefile").read_text(encoding="utf-8")

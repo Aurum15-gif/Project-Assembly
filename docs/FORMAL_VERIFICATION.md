@@ -1,0 +1,87 @@
+# Formal verification contract
+
+This document defines what Project Assembly may claim and what evidence is
+required. It exists to prevent tests, bounded exploration, and model proofs
+from being presented as proofs of the running kernel.
+
+## Claim vocabulary
+
+| Term | Required evidence | What it does not establish |
+|---|---|---|
+| Regression-tested | Executed test assertions and recorded result | Exhaustiveness or a mathematical proof |
+| Bounded exhaustive testing | Every case in a stated finite domain was enumerated | Correctness outside that domain |
+| Model checked | A transition system was exhaustively checked within stated bounds | Correctness of an implementation not linked to the model |
+| Machine-checked model proof | A pinned proof assistant checks explicit theorem statements with an axiom audit | That NASM or machine code implements the model |
+| Formally verified implementation | Machine-checked refinement/correctness argument connects the actual implementation to the specification, with assumptions and trusted base stated | Correctness beyond the proved assumptions and covered code |
+
+M497 and M499 are bounded exhaustive model/native differential tests. They
+are not machine-checked proofs and do not prove the kernel correct.
+
+## Required proof process
+
+1. State the mathematical objects, transition rules, preconditions, invariants,
+   and theorem statements before describing a behavior as verified.
+2. Keep proof-assistant source under formal/ and pin the Lean toolchain in
+   lean-toolchain. Do not add project axioms, sorry, admit, native_decide,
+   or other unchecked shortcuts.
+3. Run make formal-check locally when Lean is available. The required CI
+   job runs lake build --wfail and an axiom audit.
+4. The proof job is part of the same Native build and UEFI boot validation
+   workflow. The existing Auto-merge workflow only sees a successful overall
+   workflow, so a failed proof or axiom audit blocks auto-merge.
+5. Each proof record names the exact implementation fields/labels it models,
+   all assumptions, and every missing refinement obligation.
+6. Native tests and QEMU remain separate evidence. A passing proof does not
+   replace implementation tests, and passing tests do not replace a proof.
+
+## M501: proved model and assumptions
+
+ProjectAssembly.Ext4Reclaim machine-checks the following abstract results:
+
+- referenceCount_positive_iff_mem: the number of occurrences of an inode
+  in a validated entry list is positive exactly when that inode is present.
+  globalReferenceCount applies this count to the flattened entries of all
+  directories.
+- complete_scan_detects_reference and complete_scan_proves_absence: a complete
+  scan agrees with the global reference-presence predicate.
+  incomplete_scan_is_occupied and incomplete_global_scan_is_occupied prove
+  fail-closed behavior.
+- reclaimable_row_has_directory_entry: assuming the stored
+  EXT4_NODE.references abstraction equals the count across all directory
+  entries, an eligible row remains named by a directory entry.
+- reclaimUntil_refines: each input slot stays at the same position and is
+  either retained unchanged or cleared only if all reclaimability guards hold.
+- reclaimUntil_cleared_count_le_budget: newly cleared slots never exceed
+  desired - free; when the budget is already met, the bound is zero.
+- reclaimAtBoundary_refines, reclaimAtBoundary_disabled, and
+  reclaimAtBoundary_preserves_slot_count: the boundary gate requires a
+  sparse mount, clean namespace, successful writeback state, and near-capacity
+  condition; outside that gate no slot changes. Slot count and indices remain
+  stable.
+
+The abstract row fields correspond to EXT4_NODE.inode, kind, nlink,
+references, and data; the pin bit abstracts the syscall-boundary protection
+map. The initial free-slot count is supplied to the model, matching the
+assembly loop's input after it counts unused capacity and existing holes.
+
+## Explicit proof boundary
+
+M501 proves the Lean model only. It does not prove:
+
+- that ext4_directory_reference_scan validates every ext4 record correctly;
+- that ext4_namespace_inode_referenced implements the complete-scan result
+  semantics for every malformed input and I/O failure;
+- that every EXT4_NODE.references update equals the flattened global
+  directory-entry multiplicity, including aliases and overflow handling;
+- that ext4_reclaim_at_syscall_boundary constructs a complete pin map for
+  dirty rows, capacity reservations, and open file descriptors;
+- that the NASM loop, pointer arithmetic, timestamp clearing, and ABI behavior
+  refine reclaimUntil;
+- concurrent mutation, memory safety of all callers, the ext4 parser as a
+  whole, or the rest of the kernel.
+
+Those remain explicit refinement obligations for future work. Until they are discharged by
+machine-checked proofs or an independently justified verified-code technique,
+Project Assembly must not be described as a formally verified kernel. The
+only accurate M501 claim is that it contains a machine-checked proof of this
+bounded abstract reference/reclamation model.

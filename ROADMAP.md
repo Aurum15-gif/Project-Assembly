@@ -249,9 +249,16 @@ Debian userland needs much more, in roughly this order:
    descriptor classes, materialized/dirty rows and every live parent chain.
    Row addresses remain stable and the 128-entry table becomes a bounded
    working set rather than a mount-time filesystem-size limit. Materialized
-   data and the 4 MiB arena remain bounded; the Debian login-shell baseline
-   is still unmeasured. Next continue process/exec support and measure the
-   Debian fixture; Stage 7 is not complete.
+   data and the 4 MiB arena remain bounded. M501 also adds a pinned Lean
+   4.37.0 abstract model of global directory-entry counts, fail-closed scans
+   and bounded regular-row reclamation. The required proof build and axiom
+   audit run in the same workflow as native/QEMU validation. This proves the
+   abstract model only; NASM refinement, directory parsing, pin-map
+   completeness and assembly updates remain unproved. A cache-pressure edge
+   case also remains: deep path walks must reserve enough metadata rows before
+   discovery. M502 addresses that bounded demand-path reservation before
+   process/exec work. The Debian login-shell baseline remains unmeasured;
+   Stage 7 is not complete.
 3. **Processes.** `fork`/`vfork`/`clone` with copied or copy-on-write address
    spaces and descriptor tables; `execve` from a running process, reusing
    `kernel_run_init`'s pipeline and `#!` handling; `wait4`/`waitid`,
