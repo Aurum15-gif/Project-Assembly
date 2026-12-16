@@ -972,7 +972,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertTrue(written.accepted)
         self.assertEqual(written.return_value, ELF64_BOOTSTRAP_TEST_HELLO_LENGTH)
         self.assertEqual(written.output, ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0xF7F)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0xFFF)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x16)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x5B5)
         exited = self._dispatch(state, syscall_number=LINUX_SYS_EXIT, arg0=ELF64_BOOTSTRAP_TEST_EXIT_CODE)
@@ -2853,6 +2853,84 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(state.namespace[13].data, b"ELF!!!")
         self.assertEqual(state.namespace[stat(new)[0]].data, b"")
         self.assertTrue(state.snapshot_dirty)
+
+    def test_snapshot_mkdir_nested_and_atomic_capacity(self) -> None:
+        from ext4_model import EXT4_CACHE_BYTES, ext4_build_namespace, ext4_directory_records, ext4_namespace_lookup
+        from test_ext4_lookup import tree
+
+        records, blocks = tree()
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+
+        def call(number, **kwargs):
+            return self._dispatch(state, syscall_number=number, **kwargs)
+
+        def mem(path):
+            return dict(readable_ranges=((0x1000, 0x2000),),
+                        user_memory={0x1000: path + b"\0"})
+
+        def mkdir(path, dirfd=LINUX_AT_FDCWD):
+            return call(LINUX_SYS_MKDIRAT, arg0=dirfd, arg1=0x1000, arg2=0o777,
+                        **mem(path)).return_value
+
+        def op(path, flags=0, dirfd=LINUX_AT_FDCWD):
+            return call(LINUX_SYS_OPENAT, arg0=dirfd, arg1=0x1000, arg2=flags,
+                        arg3=0o600, **mem(path)).return_value
+
+        def lookup(path):
+            return ext4_namespace_lookup(state.namespace, 2, path, follow=False)
+
+        parent = op(b"/tests", 0x10000)
+        before = state.namespace[12].nlink
+        self.assertEqual(mkdir(b"new///", parent), 0)
+        self.assertEqual(mkdir(b"new", parent), -17)
+        self.assertEqual(mkdir(b"/"), -17)
+        self.assertEqual(mkdir(b"/bin/sh"), -17)
+        self.assertEqual(mkdir(b"/missing/child"), -LINUX_ENOENT)
+        self.assertEqual(mkdir(b"/tests/run.sh/child"), -LINUX_ENOTDIR)
+        ino = lookup(b"/tests/new")
+        node = state.namespace[ino]
+        self.assertEqual((node.mode, node.nlink, node.blocks), (0o040755, 2, 8))
+        self.assertEqual(state.namespace[12].nlink, before + 1)
+        self.assertEqual([(i, typ, name) for _, i, typ, name in
+                          ext4_directory_records(node.data, len(node.data))],
+                         [(ino, 2, b"."), (12, 2, b"..")])
+        stat = call(LINUX_SYS_FSTAT, arg0=parent, arg1=0x3000,
+                    writable_ranges=((0x3000, 0x4000),))
+        self.assertEqual(struct.unpack_from("<Q", stat.output, 16)[0], before + 1)
+        child = op(b"new", 0x10000, parent)
+        self.assertEqual(call(LINUX_SYS_FCHDIR, arg0=child).return_value, 0)
+        self.assertEqual(call(LINUX_SYS_MKDIR, arg0=0x1000, arg1=0o700,
+                              **mem(b"nested")).return_value, 0)
+        self.assertGreater(lookup(b"/tests/new/nested"), 0)
+        self.assertEqual(lookup(b"/tests/new/.."), 12)
+        self.assertGreaterEqual(op(b"file", 0xC2, child), 0)
+        self.assertGreater(lookup(b"/tests/new/file"), 0)
+        snapshot = state.namespace.copy()
+        state.snapshot_used = EXT4_CACHE_BYTES
+        self.assertEqual(mkdir(b"no-space", child), -LINUX_ENOSPC)
+        self.assertEqual(state.namespace, snapshot)
+        self.assertEqual(state.snapshot_used, EXT4_CACHE_BYTES)
+
+        # Fill a separate one-block directory so mkdir would need both
+        # a relocated parent (8 KiB) and the child's first block (4 KiB).
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+        parent = op(b"/tests", 0x10000)
+        for i in range(15):
+            fd = op(bytes([65+i]) + b"x"*254, 0xC1, parent)
+            self.assertGreaterEqual(fd, 0)
+            self.assertEqual(call(LINUX_SYS_CLOSE, arg0=fd).return_value, 0)
+        name = b"z"*255
+        snapshot = state.namespace.copy()
+        state.snapshot_used = EXT4_CACHE_BYTES - 8192
+        self.assertEqual(mkdir(name, parent), -LINUX_ENOSPC)
+        self.assertEqual(state.namespace, snapshot)
+        self.assertEqual(state.snapshot_used, EXT4_CACHE_BYTES - 8192)
+        state.snapshot_used = EXT4_CACHE_BYTES - 12288
+        self.assertEqual(mkdir(name, parent), 0)
+        self.assertEqual(len(state.namespace[12].data), 8192)
+        self.assertEqual(state.snapshot_used, EXT4_CACHE_BYTES)
 
     def test_snapshot_directory_growth(self) -> None:
         from ext4_model import EXT4_CACHE_BYTES, ext4_build_namespace, ext4_namespace_lookup

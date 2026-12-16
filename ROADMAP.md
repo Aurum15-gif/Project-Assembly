@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 6 status and next steps (M405 snapshot unlink)
+## Stage 6 status and next steps (M406 snapshot mkdir)
 
 Stage 6 is the current stage. Its done-when test is **a static BusyBox shell
 runs scripted commands** under QEMU. M384 adds the pinned BusyBox source/build and ext4 NVMe image. M385 adds read-only
@@ -246,8 +246,9 @@ done-when test. Work on the real gaps, in this order:
    bounded growth and truncation, including O_TRUNC. M403 creates regular
    files in existing directory slack, with O_CREAT/O_EXCL and creat. M404
    expands full directories within the bounded arena. M405 unlinks regular
-   files and symlinks without invalidating open descriptions. Next implement
-   mkdir/rmdir behavior and persistence.
+   files and symlinks without invalidating open descriptions. M406 creates
+   directories with mkdir/mkdirat, dot entries, and parent link counts.
+   Next implement rmdir behavior and persistence.
 3. **Processes.** `fork`/`vfork`/`clone` (copy or COW address space, fd table),
    `execve` of a static ELF from ext4 (reuse the Stage 4 loader), `wait4`/
    `waitid`, `exit_group` reaping, real pids, `getppid`.

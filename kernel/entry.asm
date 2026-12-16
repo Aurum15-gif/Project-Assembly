@@ -6462,6 +6462,19 @@ ext4_root_path_lookup:
     jz .ext4_path_resolve
     lea r8, [rel ext4_path_buffer]
     mov ecx, r14d
+    test ebx, 4                       ; mkdir accepts trailing separators
+    jz .ext4_path_no_trim
+.ext4_path_trim:
+    test ecx, ecx
+    jz .ext4_path_exists
+    cmp byte [r8 + rcx - 1], '/'
+    jne .ext4_path_trimmed
+    dec ecx
+    jmp .ext4_path_trim
+.ext4_path_trimmed:
+    mov r14d, ecx
+    mov byte [r8 + rcx], 0
+.ext4_path_no_trim:
     cmp byte [r8 + rcx - 1], '/'
     je .ext4_path_enoent
 .ext4_path_basename:
@@ -6530,6 +6543,10 @@ ext4_root_path_lookup:
     jmp .ext4_path_done
 .ext4_path_enotdir:
     mov rax, -LINUX_ENOTDIR
+    mov edx, 2
+    jmp .ext4_path_done
+.ext4_path_exists:
+    mov rax, -LINUX_EEXIST
     mov edx, 2
     jmp .ext4_path_done
 .ext4_path_enoent:
@@ -6627,9 +6644,9 @@ ext4_snapshot_unlink:
     mov rax, -LINUX_ENOENT
     ret
 
-; M403: RDI=parent directory, ESI=creation mode, basename in private buffer.
-; Return pinned new regular-file row, or negative errno. Only existing
-; record slack is reused first; expansion preserves rows and byte cookies.
+; M403/M406: RDI=parent directory, ESI=creation mode, EDX=kind (1/2).
+; Basename in private buffer. Return a pinned new row or negative errno.
+; Reuse record slack first; expansion preserves rows and byte cookies.
 ext4_snapshot_create:
     push rbx
     push r12
@@ -6640,10 +6657,13 @@ ext4_snapshot_create:
     lea r12, [rel ext4_namespace]
     mov r13, rdi
     mov r14d, esi
+    and r14d, 0o777
+    cmp edx, 2
+    jne .create_kind
+    bts r14d, 31                     ; private directory marker
+.create_kind:
     cmp dword [r13 + EXT4_NODE.kind], 2
     jne .notdir
-    cmp dword [r12 + EXT4_NAMESPACE.count], EXT4_CACHE_MAX_NODES
-    jae .full
     ; Do not duplicate a final dangling symlink (target creation is deferred).
     mov rdi, r12
     mov rsi, r13
@@ -6657,10 +6677,26 @@ ext4_snapshot_create:
     test eax, eax
     jnz .lookup_error
     mov eax, LINUX_ENOENT
+    bt r14d, 31
+    jnc .lookup_error
+    mov eax, LINUX_EEXIST
 .lookup_error:
     neg rax
     jmp .done
 .find_inode:
+    cmp dword [r12 + EXT4_NAMESPACE.count], EXT4_CACHE_MAX_NODES
+    jae .full
+    mov dword [rsp], 1
+    bt r14d, 31
+    jnc .scan_inode_start
+    mov dword [rsp], 2
+    cmp dword [r13 + EXT4_NODE.nlink], -1
+    je .full
+    mov eax, [r12 + EXT4_NAMESPACE.used]
+    add eax, [r12 + EXT4_NAMESPACE.block_size]
+    cmp eax, [r12 + EXT4_NAMESPACE.capacity]
+    ja .full
+.scan_inode_start:
     mov r15d, 11
 .inode_scan:
     cmp r15d, [r12 + EXT4_NAMESPACE.inode_count]
@@ -6713,6 +6749,16 @@ ext4_snapshot_create:
     lea esi, [rax + rcx]
     cmp esi, edx
     ja .full
+    cmp dword [rsp], 2
+    jne .resize_parent
+    ; Parent resize consumes a new full backing; reserve room for both
+    ; it and the child's initial block before committing either.
+    mov eax, [r12 + EXT4_NAMESPACE.used]
+    add eax, esi
+    add eax, ecx
+    cmp eax, [r12 + EXT4_NAMESPACE.capacity]
+    ja .full
+.resize_parent:
     mov rdi, r13
     call ext4_snapshot_resize
     test rax, rax
@@ -6732,7 +6778,8 @@ ext4_snapshot_create:
     mov [r9], r15d
     mov [r9 + 4], ax
     mov [r9 + 6], bl
-    mov al, [r12 + EXT4_NAMESPACE.has_filetype]
+    mov eax, [rsp]
+    imul eax, [r12 + EXT4_NAMESPACE.has_filetype]
     mov [r9 + 7], al
     lea rdi, [r9 + 8]
     lea rsi, [rel ext4_create_name]
@@ -6749,6 +6796,11 @@ ext4_snapshot_create:
     and r14d, edx
     and r14d, 0o777
     or r14d, EXT4_S_IFREG
+    cmp dword [rsp], 2
+    jne .mode_ready
+    and r14d, 0o777
+    or r14d, 0o040000
+.mode_ready:
     mov [rax + EXT4_NODE.mode], r14d
     mov rdx, [rel kernel_user_fsids]
     mov [rax + EXT4_NODE.uid], rdx
@@ -6759,8 +6811,47 @@ ext4_snapshot_create:
     mov [rax + EXT4_NODE.data], rdx
     mov [rax + EXT4_NODE.parent], r13
     mov [rax + EXT4_NODE.entry], r9
-    mov dword [rax + EXT4_NODE.kind], 1
+    mov edx, [rsp]
+    mov [rax + EXT4_NODE.kind], edx
     mov dword [rax + EXT4_NODE.references], 1
+    cmp edx, 2
+    jne .publish_created
+    ; Allocate and initialize the child's dot records. All checks have
+    ; already succeeded. This block has no on-disk checksum tail.
+    mov r8, rax
+    mov ecx, [r12 + EXT4_NAMESPACE.block_size]
+    mov [r8 + EXT4_NODE.size], ecx
+    mov eax, ecx
+    shr eax, 9
+    mov [r8 + EXT4_NODE.blocks], rax
+    mov dword [r8 + EXT4_NODE.nlink], 2
+    inc dword [r13 + EXT4_NODE.nlink]
+    mov edx, [r12 + EXT4_NAMESPACE.used]
+    add [r12 + EXT4_NAMESPACE.used], ecx
+    mov rdi, [r12 + EXT4_NAMESPACE.arena]
+    add rdi, rdx
+    mov [r8 + EXT4_NODE.data], rdi
+    mov r9, rdi
+    xor eax, eax
+    cld
+    rep stosb
+    mov [r9], r15d
+    mov word [r9 + 4], 12
+    mov byte [r9 + 6], 1
+    mov eax, [r12 + EXT4_NAMESPACE.has_filetype]
+    shl eax, 1
+    mov [r9 + 7], al
+    mov byte [r9 + 8], '.'
+    mov edx, [r13 + EXT4_NODE.inode]
+    mov [r9 + 12], edx
+    mov edx, [r12 + EXT4_NAMESPACE.block_size]
+    sub edx, 12
+    mov [r9 + 16], dx
+    mov byte [r9 + 18], 2
+    mov [r9 + 19], al
+    mov word [r9 + 20], '..'
+    mov rax, r8
+.publish_created:
     inc dword [r12 + EXT4_NAMESPACE.count]
     mov byte [rel kernel_user_snapshot_dirty], 1
     jmp .done
@@ -8568,7 +8659,7 @@ kernel_user_exit_handler:
     je .sys_utimensat
     ; M378: *at path-mutating calls: flag checks, then the path lookup.
     cmp rax, LINUX_SYS_MKDIRAT
-    je .sys_path_rsi_enoent
+    je .sys_mkdirat
     cmp rax, LINUX_SYS_FCHMODAT
     je .sys_path_rsi_enoent
     cmp rax, LINUX_SYS_RENAMEAT
@@ -8589,7 +8680,7 @@ kernel_user_exit_handler:
     cmp rax, LINUX_SYS_RENAME
     je .sys_path_rdi_enoent
     cmp rax, LINUX_SYS_MKDIR
-    je .sys_path_rdi_enoent
+    je .sys_mkdir
     cmp rax, LINUX_SYS_RMDIR
     je .sys_path_rdi_enoent
     cmp rax, LINUX_SYS_LINK
@@ -10523,6 +10614,7 @@ kernel_user_exit_handler:
     mov esi, [rbx + IRQ_FRAME_RSI_OFFSET]
 .sys_open_create:
     mov rdi, r13
+    mov edx, 1                       ; regular file
     call ext4_snapshot_create
     test rax, rax
     js .sys_open_error
@@ -12940,6 +13032,33 @@ kernel_user_exit_handler:
     test eax, eax
     jz .sys_ret_ebadf
     jmp .sys_ret_zero
+.sys_mkdirat:
+    mov r12d, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov r15d, [rbx + IRQ_FRAME_RDX_OFFSET]
+    jmp .sys_mkdir_common
+.sys_mkdir:
+    mov r12d, LINUX_AT_FDCWD
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov r15d, [rbx + IRQ_FRAME_RSI_OFFSET]
+.sys_mkdir_common:
+    mov esi, r12d
+    mov edx, 7                       ; resolve parent, trim trailing slash
+    call ext4_root_path_lookup
+    test edx, edx
+    jz .sys_mkdir_parent
+    cmp edx, 1
+    je .sys_ret_eio
+    jmp .sys_open_error
+.sys_mkdir_parent:
+    mov rdi, rax
+    mov esi, r15d
+    mov edx, 2                       ; directory
+    call ext4_snapshot_create
+    test rax, rax
+    js .sys_open_error
+    jmp .sys_ret_zero
+
 .sys_unlinkat:
     ; AT_REMOVEDIR is reserved for the later directory-removal slice.
     test dword [rbx + IRQ_FRAME_RDX_OFFSET], ~0x200
