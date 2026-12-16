@@ -3103,6 +3103,84 @@ class BootstrapSyscallTests(unittest.TestCase):
             self.assertEqual(state.snapshot_disk_blocks, corrupted)
             self.assertEqual(call(LINUX_SYS_SYNC), -LINUX_EIO)
 
+    def test_snapshot_automatic_metadata_ctime(self) -> None:
+        from dataclasses import replace
+        from elf64_model import LINUX_SYS_SYNC
+        from ext4_model import ext4_build_namespace
+        from test_ext4_lookup import tree
+
+        def mounted():
+            records, blocks = tree()
+            state = BootstrapSyscallState(monotonic_ns=123456789, boot_epoch_seconds=1700000000)
+            state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+            state.snapshot_disk_files = {11: (4096, (90,)), 13: (5, (20,))}
+            state.snapshot_disk_blocks = {90: blocks[11, 0], 20: blocks[13, 0]}
+            state.snapshot_disk_inline_symlinks[14] = b"busybox"
+            for ino in (11, 13, 14):
+                state.namespace[ino] = replace(state.namespace[ino], atime=(-1, 7), mtime=(42, 8), ctime=(9, 10))
+                state.snapshot_disk_time_extra_isize[ino] = 8
+            return state
+
+        def call(number, **kw):
+            return self._dispatch(state, syscall_number=number, **kw).return_value
+
+        def op(path, flags=0):
+            return call(LINUX_SYS_OPENAT, arg0=LINUX_AT_FDCWD, arg1=0x1000, arg2=flags,
+                        readable_ranges=((0x1000, 0x2000),), user_memory={0x1000: path + b"\0"})
+
+        def lchown(uid, gid):
+            return call(LINUX_SYS_LCHOWN, arg0=0x1000, arg1=uid, arg2=gid,
+                        readable_ranges=((0x1000, 0x2000),), user_memory={0x1000: b"/bin/sh\0"})
+
+        state = mounted()
+        original = state.snapshot_disk_blocks.copy()
+        fd, dfd = op(b"/bin/busybox", 2), op(b"/bin")
+        self.assertGreaterEqual(fd, 0)
+        self.assertGreaterEqual(dfd, 0)
+        self.assertEqual(call(LINUX_SYS_FCHMOD, arg0=fd, arg1=0o600), 0)
+        self.assertEqual(state.namespace[13].ctime, (1700000000, 123456789))
+        self.assertEqual(state.snapshot_disk_times[13], ((-1, 7), (42, 8), (9, 10)))
+        self.assertEqual(state.snapshot_time_dirty_inodes, set())
+        state.monotonic_ns = 2_987_654_321
+        self.assertEqual(call(LINUX_SYS_FCHOWN, arg0=dfd, arg1=1000, arg2=2000), 0)
+        self.assertEqual(lchown(1000, 2000), 0)
+        self.assertEqual(state.snapshot_ctime_dirty_inodes, {11, 13, 14})
+        self.assertEqual(call(LINUX_SYS_SYNC), 0)
+        self.assertEqual(state.snapshot_disk_times[13], ((-1, 7), (42, 8), (1700000000, 123456789)))
+        for ino in (11, 14):
+            self.assertEqual(state.snapshot_disk_times[ino], ((-1, 7), (42, 8), (1700000002, 987654321)))
+        self.assertEqual(state.snapshot_disk_blocks, original)
+        self.assertEqual(state.snapshot_ctime_dirty_inodes, set())
+        state.monotonic_ns += 1_000_000_000
+        self.assertEqual(call(LINUX_SYS_FCHMOD, arg0=fd, arg1=0o600), 0)
+        self.assertEqual(lchown(-1, -1), 0)
+        self.assertFalse(state.snapshot_dirty)
+        self.assertEqual(state.namespace[13].ctime, (1700000000, 123456789))
+        self.assertEqual(state.namespace[14].ctime, (1700000002, 987654321))
+        # A compatible data write and automatic ctime can share a transaction.
+        self.assertEqual(call(LINUX_SYS_FCHMOD, arg0=fd, arg1=0o644), 0)
+        self.assertEqual(call(LINUX_SYS_WRITE, arg0=fd, arg1=0x2000, arg2=1,
+                              readable_ranges=((0x2000, 0x2001),), user_memory={0x2000: b"X"}), 1)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_blocks[20][:1], b"X")
+        self.assertEqual(state.snapshot_disk_times[13][2], (1700000003, 987654321))
+        # Short ctime extension rejects the whole transaction.
+        state = mounted()
+        fd = op(b"/bin/busybox")
+        state.snapshot_disk_time_extra_isize[14] = 4
+        self.assertEqual(call(LINUX_SYS_FCHMOD, arg0=fd, arg1=0o600), 0)
+        self.assertEqual(lchown(1000, 2000), 0)
+        self.assertEqual(call(LINUX_SYS_SYNC), -LINUX_EOPNOTSUPP)
+        self.assertEqual(state.snapshot_disk_times[13][2], (9, 10))
+        self.assertEqual(state.snapshot_disk_times[14][2], (9, 10))
+        # No clock preserves the previous change time and normal mode writeback.
+        state = mounted()
+        state.monotonic_ns = None
+        fd = op(b"/bin/busybox")
+        self.assertEqual(call(LINUX_SYS_FCHMOD, arg0=fd, arg1=0o600), 0)
+        self.assertEqual(call(LINUX_SYS_SYNC), 0)
+        self.assertEqual(state.namespace[13].ctime, (9, 10))
+
     def test_snapshot_bounded_writes(self) -> None:
         from ext4_model import ext4_build_namespace
         from test_ext4_lookup import tree

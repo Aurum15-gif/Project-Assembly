@@ -1152,3 +1152,15 @@ blocks, allocation and link counts. Reject xattrs, unsupported timestamp
 extensions, out-of-range times and namespace mutations. Target mismatch
 latches an I/O error before publication. Automatic timestamp updates,
 broader symlink layouts and crash atomicity remain deferred.
+
+## M465 automatic metadata ctime
+
+Successful chmod/chown mutations that actually change mode or ownership
+sample realtime and update the shared inode change time. With no usable
+clock, retain the existing time. No-op and failed requests do not stamp.
+Track automatic ctime separately from explicit atime/mtime/ctime updates;
+the original checked metadata transaction needs only eight bytes of
+extra-isize for ctime and may still include compatible data changes.
+Preserve atime and mtime, existing mode/ownership restrictions and
+volatile namespace state. Automatic data and namespace timestamps
+remain deferred.

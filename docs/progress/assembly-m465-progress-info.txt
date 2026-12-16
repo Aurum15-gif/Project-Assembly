@@ -1,0 +1,9 @@
+M465 — Automatic metadata ctime
+===============================
+
+Stamp actual chmod/chown changes with realtime when available.
+Use an independent ctime dirty bit, preserving atime/mtime and compatible
+data writeback. Test original files, directories and symlinks, no-op,
+clock absence, short extension rejection, and combined data publication.
+Native validation pending; no dedicated new QEMU fixture. Automatic data
+and namespace timestamps remain deferred.
