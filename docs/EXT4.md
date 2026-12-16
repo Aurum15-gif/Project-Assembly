@@ -195,3 +195,20 @@ row count limit and output to PATH_MAX. Too-small buffers return ERANGE,
 unwritable buffers EFAULT, overlong paths ENAMETOOLONG; failed chdir leaves
 cwd unchanged. Directory mutation, permission enforcement and per-task
 state for multiple processes remain future work.
+
+## M401 bounded snapshot writes
+
+Regular files can be opened O_WRONLY or O_RDWR. `write` and `pwrite64`
+overwrite existing logical bytes in the pinned RAM snapshot, including
+zero-filled sparse regions. A request crossing EOF returns a short write;
+a nonempty write starting at or beyond EOF returns ENOSPC. Access modes
+are immutable across F_SETFL; read/pread64 reject write-only descriptions,
+and write/pwrite64 reject read-only descriptions. All opens and hard-link
+aliases observe the same node bytes. Dup shares the sequential offset;
+pwrite64 never advances it. Check the clipped source range before mutation.
+The first nonempty successful write marks the snapshot dirty. fsync,
+fdatasync, syncfs and sync reject dirty snapshots with EOPNOTSUPP because
+no writeback exists. These are volatile changes, not durable ext4 writes.
+Size changes, creation, truncation, append, vectored writes, permission
+checks and disk persistence remain unsupported. The synthetic model fixture
+without a mounted namespace remains read-only.

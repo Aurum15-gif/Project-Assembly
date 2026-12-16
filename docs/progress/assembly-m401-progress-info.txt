@@ -1,0 +1,14 @@
+M401 — Bounded snapshot writes
+==============================
+
+Enable writable opens of mounted regular files and sequential/positional
+writes within the existing logical file length. Preserve shared node data
+and duplicate offsets, reject inappropriate access modes, clip at EOF,
+and validate source memory before modification. No allocation, metadata
+mutation or disk I/O. Dirty snapshots cannot claim durable synchronization.
+Add model regression and extend the normal CPL3 probe to write, observe
+through a separate open, restore the byte and verify unchanged positional
+offset. The fixture text grows by 256 bytes; marker addresses remain fixed.
+
+Validation: awaiting authoritative self-hosted Native build and UEFI boot
+validation. Local NASM/QEMU prerequisites unavailable. Stage 6 unfinished.

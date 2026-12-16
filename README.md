@@ -4,9 +4,9 @@ An x86-64 operating-system project targeting the HP Pavilion Gaming Desktop TG01
 
 ## Current status
 
-**Stage 6 — Linux syscall ABI core, through M400 (snapshot working directory).** Stages 0–5 are complete. The kernel boots in QEMU, reads and overwrites `/hello.txt`, and loads a [bounded ext4 snapshot](docs/EXT4.md). An embedded CPL3 program enumerates the root through a duplicated descriptor and reads the file from the snapshot.
+**Stage 6 — Linux syscall ABI core, through M401 (bounded snapshot writes).** Stages 0–5 are complete. The kernel boots in QEMU, reads and overwrites `/hello.txt`, and loads a [bounded ext4 snapshot](docs/EXT4.md). An embedded CPL3 program enumerates the root through a duplicated descriptor and reads the file from the snapshot.
 
-The pinned BusyBox 1.37.0 image loads all eight inodes, including the shell binary and script. The stat-family syscalls resolve nested paths and symbolic links in the snapshot. M398 implements read-only regular-file opens and positional reads at nested snapshot paths; M399 adds nested directory descriptors and relative lookup, enumeration, seek and stat; M400 adds a working directory, `chdir`, `fchdir` and `getcwd`; write support and execution remain to be implemented. The Stage 6 completion test, `make busybox-test`, reports `BUSYBOX_NOT_RUN` until nested lookup and execution from disk work. Process creation, reaping and signal delivery remain open.
+The pinned BusyBox 1.37.0 image loads all eight inodes, including the shell binary and script. The stat-family syscalls resolve nested paths and symbolic links in the snapshot. M398 implements read-only regular-file opens and positional reads at nested snapshot paths; M399 adds nested directory descriptors and relative lookup, enumeration, seek and stat; M400 adds a working directory, `chdir`, `fchdir` and `getcwd`; M401 adds volatile, fixed-length overwrites of existing snapshot files; durable writes, creation/deletion and execution remain to be implemented. The Stage 6 completion test, `make busybox-test`, reports `BUSYBOX_NOT_RUN` until nested lookup and execution from disk work. Process creation, reaping and signal delivery remain open.
 
 ## Where to look
 
