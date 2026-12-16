@@ -1005,3 +1005,12 @@ entry or allocation changes are published. Reject extended attributes for
 permission updates on both files and directories to avoid stale ACLs.
 Directory ownership, special bits, namespace mutations and crash atomicity
 remain outside this slice.
+
+## M452 durable directory ownership
+
+Allow original ordinary directories to publish ownership-only or combined
+permission/ownership updates through the checked inode writeback path.
+Preserve full 32-bit IDs, size, directory data and allocation. Directory
+writeback rejects data dirty bits, unsupported extent flags, special modes
+and xattrs before publishing any planned writes. Namespace mutations and
+crash atomicity remain unsupported.
