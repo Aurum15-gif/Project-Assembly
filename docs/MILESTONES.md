@@ -555,3 +555,4 @@ Notes:
 | M467 | Automatic namespace timestamps | [progress note](progress/assembly-m467-progress-info.txt) |
 
 | M468 | Automatic access timestamps | [progress note](progress/assembly-m468-progress-info.txt) |
+| M469 | Accept `PT_TLS` in static ELF load plans; the boot fixture carries a TLS header | [progress note](progress/assembly-m469-progress-info.txt) |

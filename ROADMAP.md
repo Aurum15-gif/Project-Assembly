@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 6 status and next steps (M468 automatic access timestamps)
+## Stage 6 status and next steps (M469 static TLS executables)
 
 Stage 6 is the current stage. Its done-when test is **a static BusyBox shell
 runs scripted commands** under QEMU. M384 adds the pinned BusyBox source/build and ext4 NVMe image. M385 adds read-only
@@ -224,7 +224,9 @@ done-when test. Work on the real gaps, in this order:
    `make busybox-test` to boot that image and require the script's ordered
    serial markers. Its known baseline is `BUSYBOX_NOT_RUN`; each following
    slice should make the shell run further, and the test must not be treated
-   as passing until all script markers appear.
+   as passing until all script markers appear. The script uses only the ash
+   builtins `echo` and `test`, so the shell itself needs no `fork` or
+   `execve`; the blocker is starting `/bin/busybox` from the snapshot.
 2. **Files from ext4.** M385 opens and reads only `/hello.txt` through a cached
    one-file path, with shared open-file offsets and descriptor lifetime. M386
    adds `SEEK_SET`/`SEEK_CUR`/`SEEK_END` and M387 adds `fstat` metadata for that
@@ -352,7 +354,11 @@ done-when test. Work on the real gaps, in this order:
    independent automatic atime without disrupting data transactions.
 3. **Processes.** `fork`/`vfork`/`clone` (copy or COW address space, fd table),
    `execve` of a static ELF from ext4 (reuse the Stage 4 loader), `wait4`/
-   `waitid`, `exit_group` reaping, real pids, `getppid`.
+   `waitid`, `exit_group` reaping, real pids, `getppid`. M469 accepts
+   `PT_TLS` static executables, the layout of the pinned static glibc
+   BusyBox. Next start `/sbin/init` from the snapshot as a fresh process
+   after the CPL3 smoke exits, with its own stack, heap and mmap reserves
+   and a Linux initial stack (argv, envp, auxv including `AT_RANDOM`).
 4. **Signals.** `rt_sigaction`/`rt_sigprocmask`/`kill` delivery with a signal
    frame and `rt_sigreturn`; SIGCHLD; SIGINT from the console.
 5. **Threads and futex** as BusyBox or the test needs them (`clone` with
