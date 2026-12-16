@@ -23,6 +23,7 @@ global ext4_namespace_lookup
 global ext4_read_file_range
 global ext4_read_original_range
 global ext4_read_uses_disk
+global ext4_directory_uses_disk
 global ext4_original_directory_block
 global ext4_original_directory_validate
 
@@ -101,7 +102,7 @@ ext4_canonical_entry:
 ; RDI=namespace, RSI=start directory row (relative paths), RDX=path,
 ; ECX=flags (bit 0 follows a final symlink; bit 2 checks search permission,
 ; bit 3 selects real credentials, bit 4 streams clean disk directories,
-; bit 5 permits discovery during a RAM walk with kernel-root I/O),
+; bit 5 permits discovery and unbacked directory I/O during a mixed walk),
 ; R8=8 KiB scratch for symlink
 ; expansion, R9=receives the row. When bit 2 is set, the seventh SysV
 ; argument is a callback (RDI=row, ESI=1, EDX=real-ID flag), returning
@@ -213,10 +214,15 @@ ext4_namespace_lookup:
     mov r13, [r13 + EXT4_NODE.parent]
     jmp .component
 .search:
-    ; RSI=name, RCX=length. Stream the original directory in clean
-    ; mode, otherwise walk the pinned mutable directory bytes.
+    ; RSI=name, RCX=length. Clean mode streams all directories.
+    ; Mixed mode streams only unbacked originals, never stale RAM edits.
     test ebp, 16
-    jz .search_ram
+    jnz .search_disk
+    cmp qword [r13 + EXT4_NODE.data], 0
+    jne .search_ram
+    test ebp, 32
+    jz .eio
+.search_disk:
     mov rdx, rsi
     mov rdi, r12
     mov rsi, r13
@@ -1559,6 +1565,25 @@ ext4_read_uses_disk:
     xor eax, eax
     or edi, esi
     setz al
+    ret
+
+; RDI=directory row, ESI=dirty state, EDX=writeback failure.
+; Unbacked original directories have no unsynchronized record edits:
+; mutations must materialize first. Backed rows retain the clean/dirty policy.
+ext4_directory_uses_disk:
+    xor eax, eax
+    test rdi, rdi
+    jz .done
+    cmp dword [rdi + EXT4_NODE.kind], 2
+    jne .done
+    cmp qword [rdi + EXT4_NODE.data], 0
+    je .original
+    or esi, edx
+    setz al
+.done:
+    ret
+.original:
+    mov eax, 1
     ret
 
 ; RDI=namespace, RSI=stable regular-file row, RDX=offset,

@@ -44,6 +44,7 @@ EXTERN ext4_map_extent_block
 EXTERN ext4_read_inode_record
 EXTERN ext4_read_original_range
 EXTERN ext4_read_uses_disk
+EXTERN ext4_directory_uses_disk
 EXTERN ext4_read_cached_block
 EXTERN ext4_validate_directory
 EXTERN ext4_directory_stream_lookup
@@ -9045,7 +9046,8 @@ ext4_root_path_lookup:
 .ext4_path_resolve:
     sub rsp, 16
     ; The entire user path is already private. Clean walks may stream
-    ; directory blocks, but never access user memory under the kernel root.
+    ; directory blocks, including unbacked originals in mixed namespaces,
+    ; but never access user memory under the kernel root.
     xor r15d, r15d
     movzx edi, byte [rel kernel_user_snapshot_dirty]
     movzx esi, byte [rel ext4_writeback_failed]
@@ -9161,20 +9163,23 @@ ext4_root_path_lookup:
 
 ; RDI=byte cookie, RSI=pinned directory row. Same validator as root.
 ; RDI=absolute cookie, RSI=directory row. Clean directories use a
-; streamed validation pass; dirty directories retain their RAM view.
+; streamed validation pass; in dirty namespaces only unbacked originals
+; stream and materialized directories retain their RAM view.
 ; This also establishes the mode and invalidates the per-walk bounce tag.
 ext4_user_validate_directory:
     mov byte [rel ext4_dir_stream_active], 0
     mov dword [rel ext4_dir_stream_logical], -1
-    cmp byte [rel kernel_user_snapshot_dirty], 0
-    jne ext4_validate_fd_directory
-    cmp byte [rel ext4_writeback_failed], 0
-    jne ext4_validate_fd_directory
     push r12
     push r13
     push r14
     mov r12, rdi
     mov r13, rsi
+    mov rdi, r13
+    movzx esi, byte [rel kernel_user_snapshot_dirty]
+    movzx edx, byte [rel ext4_writeback_failed]
+    call ext4_directory_uses_disk
+    test eax, eax
+    jz .ram
     mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
     mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical]
     mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
@@ -9205,6 +9210,13 @@ ext4_user_validate_directory:
     pop r13
     pop r12
     ret
+.ram:
+    mov rdi, r12
+    mov rsi, r13
+    pop r14
+    pop r13
+    pop r12
+    jmp ext4_validate_fd_directory
 
 ; RDI=row, RSI=validated absolute record cookie. RAX=record pointer or
 ; zero on failure. Preserve R9/R10/R11, the getdents iterator state.
@@ -9281,17 +9293,22 @@ ext4_user_directory_record:
     ret
 
 ; RDI=child row. Clean namespace names come from their original directory
-; block; dirty names retain the RAM view. No user pointer crosses roots.
+; block; dirty names use RAM if their parent is backed, otherwise disk.
+; No user pointer crosses roots.
 ; The returned bounce record is consumed immediately by getcwd.
 ext4_user_canonical_entry:
     push r12
     push r13
     push r14
     mov r12, rdi
-    cmp byte [rel kernel_user_snapshot_dirty], 0
-    jne .ram
-    cmp byte [rel ext4_writeback_failed], 0
-    jne .ram
+    mov rdi, [r12 + EXT4_NODE.parent]
+    test rdi, rdi
+    jz .ram
+    movzx esi, byte [rel kernel_user_snapshot_dirty]
+    movzx edx, byte [rel ext4_writeback_failed]
+    call ext4_directory_uses_disk
+    test eax, eax
+    jz .ram
     mov dword [rel ext4_dir_stream_logical], -1
     mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
     mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical]
@@ -12049,7 +12066,7 @@ kernel_run_init:
     lea rdi, [rel ext4_namespace]
     lea rsi, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
     lea rdx, [rel ext4_path_buffer]
-    mov ecx, 37                     ; follow, check search, allow RAM discovery
+    mov ecx, 37                     ; follow, check search, allow mixed discovery
     lea r8, [rel ext4_path_scratch]
     lea r9, [rsp + 8]
     call ext4_namespace_lookup
@@ -12109,7 +12126,7 @@ kernel_run_init:
     lea rdi, [rel ext4_namespace]
     lea rsi, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
     lea rdx, [rel ext4_path_buffer]
-    mov ecx, 37                     ; follow, check search, allow RAM discovery
+    mov ecx, 37                     ; follow, check search, allow mixed discovery
     lea r8, [rel ext4_path_scratch]
     lea r9, [rsp + 8]
     call ext4_namespace_lookup
@@ -17543,7 +17560,8 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_getdents64:
-    ; M486: enumerate clean directories from disk, dirty ones from RAM, into Linux dirent64
+    ; Enumerate clean or unbacked original directories from disk, and
+    ; materialized dirty-namespace directories from RAM, into Linux dirent64
     ; records. fd and count are Linux unsigned-int syscall arguments.
     mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_state
