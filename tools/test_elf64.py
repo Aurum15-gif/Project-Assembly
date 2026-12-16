@@ -3006,6 +3006,108 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(cwd().output, b"/bin/back/child\0")
         self.assertEqual(lookup(b"..", moving), 11)
 
+    def test_snapshot_chown_credentials_and_shared_metadata(self) -> None:
+        from dataclasses import replace
+        from elf64_model import LINUX_CAP_CHOWN
+        from ext4_model import ext4_build_namespace
+        from test_ext4_lookup import tree
+
+        records, blocks = tree()
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+        state.namespace[13] = replace(state.namespace[13], uid=1000, gid=2000, mode=0o106750)
+        def call(n, **kw):
+            return self._dispatch(state, syscall_number=n, **kw)
+        def mem(path):
+            return dict(readable_ranges=((0x1000, 0x2000),), user_memory={0x1000: path + b"\0"})
+        def chown(path, uid=-1, gid=-1, dirfd=None, flags=None, nofollow=False):
+            if dirfd is None and flags is None:
+                return call(LINUX_SYS_LCHOWN if nofollow else LINUX_SYS_CHOWN,
+                            arg0=0x1000, arg1=uid, arg2=gid, **mem(path)).return_value
+            return call(LINUX_SYS_FCHOWNAT, arg0=LINUX_AT_FDCWD if dirfd is None else dirfd,
+                        arg1=0x1000, arg2=uid, arg3=gid, arg4=flags or 0, **mem(path)).return_value
+        def op(path, flags=0):
+            return call(LINUX_SYS_OPENAT, arg0=LINUX_AT_FDCWD, arg1=0x1000, arg2=flags,
+                        **mem(path)).return_value
+        def stat(fd):
+            r = call(LINUX_SYS_FSTAT, arg0=fd, arg1=0x3000, writable_ranges=((0x3000, 0x4000),))
+            self.assertEqual(r.return_value, 0)
+            return struct.unpack_from("<III", r.output, 24)
+        def attrs(inode):
+            n = state.namespace[inode]
+            return n.mode, n.uid, n.gid
+
+        fd = op(b"/bin/busybox")
+        dfd = op(b"/bin", 0x10000)
+        self.assertGreaterEqual(min(fd, dfd), 0)
+        self.assertEqual(call(LINUX_SYS_LINK, arg0=0x1000, arg1=0x2000,
+                              readable_ranges=((0x1000, 0x2000), (0x2000, 0x3000)),
+                              user_memory={0x1000: b"/bin/busybox\0", 0x2000: b"/tests/alias\0"}).return_value, 0)
+        alias_fd = op(b"/tests/alias")
+        self.assertGreaterEqual(alias_fd, 0)
+        original = state.namespace[13]
+        state.snapshot_dirty = False
+        self.assertEqual(chown(b"/bin/busybox"), 0)
+        self.assertFalse(state.snapshot_dirty)
+        self.assertEqual(chown(b"/bin/sh", 1001, 2001), 0)
+        self.assertEqual(attrs(13), (0o100750, 1001, 2001))
+        self.assertEqual(stat(fd), attrs(13))
+        self.assertEqual(stat(alias_fd), attrs(13))
+        self.assertEqual(state.namespace[13], replace(original, uid=1001, gid=2001, mode=0o100750))
+        self.assertTrue(state.snapshot_dirty)
+        self.assertEqual(chown(b"/bin/sh", 123, 456, nofollow=True), 0)
+        link_inode = next(n.inode for n in state.namespace.values() if n.name == b"sh")
+        self.assertEqual(attrs(link_inode)[1:], (123, 456))
+        self.assertEqual(attrs(13)[1:], (1001, 2001))
+        self.assertEqual(chown(b"/bin/sh", -1, 789, flags=0x100), 0)
+        self.assertEqual(attrs(link_inode)[1:], (123, 789))
+        self.assertEqual(chown(b"busybox", -1, 2002, dfd), 0)
+        self.assertEqual(chown(b"", 1002, -1, fd, 0x1000), 0)
+        self.assertEqual(stat(fd), (0o100750, 1002, 2002))
+        self.assertEqual(chown(b"", 55, 66, dfd, 0x1000), 0)
+        self.assertEqual(stat(dfd)[1:], (55, 66))
+        self.assertEqual(chown(b"", 77, 88, LINUX_AT_FDCWD, 0x1000), 0)
+        self.assertEqual(attrs(2)[1:], (77, 88))
+        self.assertEqual(chown(b"/bin/busybox", flags=0x400), -LINUX_EINVAL)
+        self.assertEqual(chown(b"busybox", dirfd=-1), -LINUX_EBADF)
+        self.assertEqual(chown(b"/bin/busybox", dirfd=-1), 0)
+        self.assertEqual(chown(b"/bin/absent"), -LINUX_ENOENT)
+        self.assertEqual(call(LINUX_SYS_FCHOWN, arg0=99, arg1=-1, arg2=-1).return_value, -LINUX_EBADF)
+        self.assertEqual(call(LINUX_SYS_FCHOWN, arg0=1, arg1=-1, arg2=-1).return_value, 0)
+        self.assertEqual(call(LINUX_SYS_FCHOWN, arg0=1, arg1=1, arg2=1).return_value, -LINUX_EPERM)
+
+        state.cap_effective = 0
+        state.fsids = [1003, 3000]
+        state.snapshot_dirty = False
+        before = dict(state.namespace)
+        self.assertEqual(chown(b"/bin/busybox", 1002, -1), -LINUX_EPERM)
+        self.assertEqual(state.namespace, before)
+        self.assertFalse(state.snapshot_dirty)
+        state.fsids[0] = 1002
+        self.assertEqual(chown(b"/bin/busybox", 1003, -1), -LINUX_EPERM)
+        self.assertEqual(chown(b"/bin/busybox", -1, 3001), -LINUX_EPERM)
+        self.assertEqual(chown(b"/bin/busybox", -1, 2002), 0)
+        self.assertEqual(chown(b"/bin/busybox", -1, 3000), 0)
+        state.groups = [3001]
+        self.assertEqual(chown(b"/bin/busybox", -1, 3001), 0)
+        self.assertEqual(stat(alias_fd), (0o100750, 1002, 3001))
+        state.cap_effective = 1 << LINUX_CAP_CHOWN
+        self.assertEqual(call(LINUX_SYS_FCHOWN, arg0=(1 << 32) | fd, arg1=1004, arg2=4000).return_value, 0)
+        self.assertEqual(stat(fd), (0o100750, 1004, 4000))
+
+        # Non-executable setgid is preserved; directory special bits survive.
+        state.cap_effective = (1 << 32) - 1
+        self.assertEqual(call(LINUX_SYS_FCHMOD, arg0=fd, arg1=0o2640).return_value, 0)
+        self.assertEqual(chown(b"/bin/busybox", -1, 4001), 0)
+        self.assertEqual(stat(fd), (0o102640, 1004, 4001))
+        self.assertEqual(call(LINUX_SYS_FCHMOD, arg0=dfd, arg1=0o2770).return_value, 0)
+        self.assertEqual(chown(b"/bin", 1, 2), 0)
+        self.assertEqual(stat(dfd), (0o042770, 1, 2))
+        self.assertEqual(call(LINUX_SYS_UNLINK, arg0=0x1000, **mem(b"/tests/alias")).return_value, 0)
+        self.assertEqual(call(LINUX_SYS_FCHOWN, arg0=alias_fd, arg1=1005, arg2=-1).return_value, 0)
+        self.assertEqual(stat(fd), (0o102640, 1005, 4001))
+        self.assertEqual(stat(alias_fd), stat(fd))
+
     def test_snapshot_chmod_modes_credentials_and_aliases(self) -> None:
         from dataclasses import replace
         from elf64_model import LINUX_CAP_FOWNER, LINUX_CAP_FSETID, LINUX_EACCES
