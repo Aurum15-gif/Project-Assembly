@@ -7426,15 +7426,26 @@ ext4_snapshot_create:
     push r13
     push r14
     push r15
-    sub rsp, 48
+    sub rsp, 64
+    mov [rsp + 48], edx             ; requested kind
+    mov dword [rsp + 52], 0          ; required child reservation
     mov qword [rsp + 32], 0           ; new child backing (if needed)
     lea r12, [rel ext4_namespace]
     mov r13, rdi
     mov r14d, esi
     and r14d, 0o777
+    cmp edx, 1
+    je .create_kind
+    mov ecx, [r12 + EXT4_NAMESPACE.block_size]
+    mov eax, ecx
     cmp edx, 2
-    jne .create_kind
-    bts r14d, 31                     ; private directory marker
+    je .child_capacity
+    mov eax, [rel ext4_symlink_target_length]
+    lea eax, [rax + rcx - 1]
+    neg ecx
+    and eax, ecx
+.child_capacity:
+    mov [rsp + 52], eax
 .create_kind:
     cmp dword [r13 + EXT4_NODE.kind], 2
     jne .notdir
@@ -7453,8 +7464,8 @@ ext4_snapshot_create:
     test eax, eax
     jnz .lookup_error
     mov eax, LINUX_ENOENT
-    bt r14d, 31
-    jnc .lookup_error
+    cmp dword [rsp + 48], 1
+    je .lookup_error
     mov eax, LINUX_EEXIST
 .lookup_error:
     neg rax
@@ -7488,10 +7499,10 @@ ext4_snapshot_create:
     cmp dword [r12 + EXT4_NAMESPACE.count], EXT4_CACHE_MAX_NODES
     jae .full
 .slot_ready:
-    mov dword [rsp], 1
-    bt r14d, 31
-    jnc .scan_inode_start
-    mov dword [rsp], 2
+    mov eax, [rsp + 48]
+    mov [rsp], eax
+    cmp eax, 2
+    jne .scan_inode_start
     cmp dword [r13 + EXT4_NODE.nlink], -1
     je .full
 .scan_inode_start:
@@ -7553,11 +7564,9 @@ ext4_snapshot_create:
     lea esi, [rax + rcx]
     cmp esi, edx
     ja .full
-    cmp dword [rsp], 2
-    jne .resize_parent
-    ; Plan parent growth, then a new child block if needed. Simulate on
-    ; the free map and restore it before any namespace change.
+    ; Plan parent growth and any child backing before publishing either.
     xor edx, edx
+    mov ecx, [rsp + 52]
     cmp [rsp + 24], ecx
     jae .plan_growth
     mov edx, ecx
@@ -7578,11 +7587,9 @@ ext4_snapshot_create:
     mov eax, [r12 + EXT4_NAMESPACE.block_size]
     xor r11d, r11d
 .insert:
-    ; For mkdir, allocate the child before inserting its name. In the
-    ; growth case the plan guarantees this succeeds after parent resize.
-    cmp dword [rsp], 2
-    jne .insert_ready
-    mov edi, [r12 + EXT4_NAMESPACE.block_size]
+    ; Allocate child backing before publishing the name. The plan above
+    ; guarantees success after any parent relocation.
+    mov edi, [rsp + 52]
     cmp [rsp + 24], edi
     jae .insert_ready
     push rax
@@ -7647,6 +7654,10 @@ ext4_snapshot_create:
     and r14d, 0o777
     or r14d, 0o040000
 .mode_ready:
+    cmp dword [rsp], 7
+    jne .store_mode
+    mov r14d, 0o120777              ; symlink mode ignores umask
+.store_mode:
     mov [rax + EXT4_NODE.mode], r14d
     mov rdx, [rel kernel_user_fsids]
     mov [rax + EXT4_NODE.uid], rdx
@@ -7663,11 +7674,44 @@ ext4_snapshot_create:
     mov edx, [rsp]
     mov [rax + EXT4_NODE.kind], edx
     mov dword [rax + EXT4_NODE.references], 1
-    cmp edx, 2
-    jne .publish_created
-    ; Allocate and initialize the child's dot records. All checks have
-    ; already succeeded. This block has no on-disk checksum tail.
+    cmp edx, 1
+    je .publish_created
+    ; Commit the child reservation. If it supersedes a smaller retained
+    ; range, release that range only now, after both allocations succeeded.
     mov r8, rax
+    mov ecx, [rsp + 52]
+    cmp [rsp + 24], ecx
+    jae .capacity_ready
+    mov rdi, [r8 + EXT4_NODE.data]
+    mov eax, [rsp + 24]
+    test eax, eax
+    jz .new_backing
+    sub rdi, [r12 + EXT4_NAMESPACE.arena]
+    bsf ecx, [r12 + EXT4_NAMESPACE.block_size]
+    shr rdi, cl
+    shr eax, cl
+    lea rdx, [rel ext4_snapshot_free_blocks]
+    add rdi, rdx
+    mov ecx, eax
+    mov al, 1
+    cld
+    rep stosb
+.new_backing:
+    mov rdi, [rsp + 32]
+    mov [r8 + EXT4_NODE.data], rdi
+    mov ecx, [rsp + 52]
+    mov [rsp + 24], ecx
+.capacity_ready:
+    mov rax, r8
+    lea rdx, [r12 + EXT4_NAMESPACE.nodes]
+    sub rax, rdx
+    shr rax, 6
+    lea rdx, [rel ext4_snapshot_capacities]
+    mov ecx, [rsp + 24]
+    mov [rdx + rax * 4], ecx
+    cmp dword [rsp], 7
+    je .initialize_symlink
+    ; Initialize the child's dot records. No on-disk checksum tail.
     mov ecx, [r12 + EXT4_NAMESPACE.block_size]
     mov [r8 + EXT4_NODE.size], ecx
     mov eax, ecx
@@ -7676,11 +7720,6 @@ ext4_snapshot_create:
     mov dword [r8 + EXT4_NODE.nlink], 2
     inc dword [r13 + EXT4_NODE.nlink]
     mov rdi, [r8 + EXT4_NODE.data]
-    cmp [rsp + 24], ecx
-    jae .child_backing_ready
-    mov rdi, [rsp + 32]
-    mov [r8 + EXT4_NODE.data], rdi
-.child_backing_ready:
     mov r9, rdi
     xor eax, eax
     cld
@@ -7701,6 +7740,18 @@ ext4_snapshot_create:
     mov [r9 + 19], al
     mov word [r9 + 20], '..'
     mov rax, r8
+    jmp .publish_created
+.initialize_symlink:
+    mov ecx, [rel ext4_symlink_target_length]
+    mov [r8 + EXT4_NODE.size], ecx
+    mov eax, [rsp + 52]
+    shr eax, 9
+    mov [r8 + EXT4_NODE.blocks], rax
+    mov rdi, [r8 + EXT4_NODE.data]
+    lea rsi, [rel ext4_symlink_target]
+    cld
+    rep movsb
+    mov rax, r8
 .publish_created:
     mov byte [rel kernel_user_snapshot_dirty], 1
     jmp .done
@@ -7713,7 +7764,7 @@ ext4_snapshot_create:
 .full:
     mov rax, -LINUX_ENOSPC
 .done:
-    add rsp, 48
+    add rsp, 64
     pop r15
     pop r14
     pop r13
@@ -9591,11 +9642,11 @@ kernel_user_exit_handler:
     cmp rax, LINUX_SYS_IOPRIO_SET
     je .sys_ioprio
     cmp rax, LINUX_SYS_READLINK
-    je .sys_path_rdi_enoent
+    je .sys_readlink
     cmp rax, LINUX_SYS_OPENAT
     je .sys_openat
     cmp rax, LINUX_SYS_READLINKAT
-    je .sys_path_rsi_enoent
+    je .sys_readlinkat
     cmp rax, LINUX_SYS_FACCESSAT
     je .sys_path_rsi_enoent
     cmp rax, LINUX_SYS_CLOSE
@@ -9715,7 +9766,7 @@ kernel_user_exit_handler:
     cmp rax, LINUX_SYS_LCHOWN
     je .sys_path_rdi_enoent
     cmp rax, LINUX_SYS_SYMLINK
-    je .sys_path_rsi_enoent
+    je .sys_symlink
     cmp rax, LINUX_SYS_IOPL
     je .sys_iopl
     cmp rax, LINUX_SYS_IOPERM
@@ -14201,10 +14252,92 @@ kernel_user_exit_handler:
     test dword [rbx + IRQ_FRAME_R8_OFFSET], ~0x1100
     jnz .sys_dup_einval
     jmp .sys_path_rsi_enoent
+.sys_symlink:
+    mov r12d, LINUX_AT_FDCWD
+    mov r13, [rbx + IRQ_FRAME_RSI_OFFSET]
+    jmp .sys_symlink_common
 .sys_symlinkat:
-    ; M378: symlinkat(target, newdirfd, linkpath): linkpath is RDX.
-    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
-    jmp .sys_path_scan_enoent
+    mov r12d, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov r13, [rbx + IRQ_FRAME_RDX_OFFSET]
+.sys_symlink_common:
+    ; Copy the opaque target first, checking every byte. It need not exist.
+    mov r14, [rbx + IRQ_FRAME_RDI_OFFSET]
+    xor r15d, r15d
+.sys_symlink_target_byte:
+    cmp r15d, LINUX_PATH_MAX
+    jae .sys_path_scan_toolong
+    lea rdi, [r14 + r15]
+    cmp rdi, r14
+    jb .sys_misc_efault
+    mov esi, 1
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov al, [r14 + r15]
+    test al, al
+    jz .sys_symlink_target_ready
+    lea rdx, [rel ext4_symlink_target]
+    mov [rdx + r15], al
+    inc r15d
+    jmp .sys_symlink_target_byte
+.sys_symlink_target_ready:
+    test r15d, r15d
+    jz .sys_ret_enoent
+    mov [rel ext4_symlink_target_length], r15d
+    mov rdi, r13
+    mov esi, r12d
+    mov edx, 7
+    call ext4_root_path_lookup
+    test edx, edx
+    jnz .sys_symlink_path_error
+    cmp byte [rel ext4_create_trailing], 0
+    jne .sys_ret_enoent
+    mov rdi, rax
+    mov esi, 0o777
+    mov edx, 7
+    call ext4_snapshot_create
+    test rax, rax
+    js .sys_open_error
+    jmp .sys_ret_zero
+.sys_symlink_path_error:
+    cmp edx, 1
+    je .sys_ret_eio
+    jmp .sys_open_error
+.sys_readlink:
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov esi, LINUX_AT_FDCWD
+    mov r12, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov r13d, [rbx + IRQ_FRAME_RDX_OFFSET]
+    jmp .sys_readlink_common
+.sys_readlinkat:
+    mov esi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov r12, [rbx + IRQ_FRAME_RDX_OFFSET]
+    mov r13d, [rbx + IRQ_FRAME_R10_OFFSET]
+.sys_readlink_common:
+    test r13d, r13d
+    jle .sys_dup_einval
+    xor edx, edx
+    call ext4_root_path_lookup
+    test edx, edx
+    jnz .sys_symlink_path_error
+    cmp dword [rax + EXT4_NODE.kind], 7
+    jne .sys_dup_einval
+    mov r14, rax
+    cmp r13d, [r14 + EXT4_NODE.size]
+    cmova r13d, [r14 + EXT4_NODE.size]
+    mov rdi, r12
+    mov esi, r13d
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, r12
+    mov rsi, [r14 + EXT4_NODE.data]
+    mov ecx, r13d
+    cld
+    rep movsb                       ; readlink never appends a NUL
+    mov rax, r13
+    jmp .sys_open_error
 .sys_iopl:
     ; M376: iopl(level). level > 3 -> EINVAL; 0 is a no-op; raising
     ; needs CAP_SYS_RAWIO, and user port I/O is never granted.
@@ -17503,6 +17636,11 @@ ext4_create_name_length:
     resd 1
 ext4_create_trailing:
     resb 1
+ext4_symlink_target:
+    resb LINUX_PATH_MAX
+alignb 4
+ext4_symlink_target_length:
+    resd 1
 alignb 4
 ext4_snapshot_capacities:
     resd EXT4_CACHE_MAX_NODES

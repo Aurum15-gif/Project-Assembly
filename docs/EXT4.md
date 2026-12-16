@@ -425,3 +425,23 @@ bounded arena allocator. Capacity failure leaves names, inode counts and
 link counts unchanged. This shares the existing serialized, volatile
 snapshot contract; full Linux discretionary permission and protected-hardlink
 policy, symlink creation, and persistent metadata updates remain deferred.
+
+## M415 symbolic-link creation and target retrieval
+
+`symlink` and `symlinkat` create new volatile inode rows with mode 0120777
+(independent of umask) and opaque nonempty target bytes (up to 4095 bytes).
+The target may be absolute, relative, dangling or cyclic; creation does
+not resolve it. Existing final names, including dangling symlinks, are not
+replaced. Destination parent lookup follows intermediate symlinks and
+accepts a directory fd or cwd. Trailing-slash destinations are rejected.
+
+The create allocator reserves block-rounded target storage, reusing a
+retained reservation if it fits. Parent growth and child allocation are
+preflighted together, including ranges released by parent relocation. When
+a larger child reservation supersedes an old one, the old range is freed
+only after successful allocation. The new row and directory record are
+published without changing other inode identities or directory cookies.
+`readlink` and `readlinkat` return at most the requested number of target
+bytes without a NUL terminator and do not follow the final symlink. These
+calls validate the output range and reject nonsymlink nodes. Empty-path
+readlinkat on O_PATH descriptors is deferred. Storage remains volatile.
