@@ -290,10 +290,43 @@ def ext4_canonical_entry(nodes, node):
     return parent.data[offset + 8:offset + 8 + name_length]
 
 
-def ext4_namespace_inode_referenced(nodes, number, *, block_size=4096):
-    return any(ino == number for node in nodes.values() if node.kind == 2
-               for _, ino, _, _ in ext4_directory_records(
-                   node.data, len(node.data), block_size=block_size))
+def ext4_reference_records(node, *, block_size=4096, inode_count=0xFFFFFFFF,
+                           has_filetype=True, read_inode=None, read_block=None):
+    """Yield validated RAM or original records with absolute byte offsets."""
+    length = node.logical_size if node.data is None else len(node.data)
+    if block_size not in (1024, 2048, 4096) or not length or length % block_size:
+        raise ValueError("invalid directory geometry")
+    for logical in range(length // block_size):
+        base = logical * block_size
+        if node.data is not None:
+            data = node.data[base:base + block_size]
+        else:
+            if read_inode is None or read_block is None:
+                raise OSError("directory I/O unavailable")
+            status, data = ext4_original_directory_block(
+                node, logical, 0, block_size=block_size, inode_count=inode_count,
+                has_filetype=has_filetype, read_inode=read_inode, read_block=read_block)
+            if status:
+                raise OSError("invalid original directory")
+        for offset, ino, dtype, name in ext4_directory_records(
+                data, block_size, block_size=block_size, inode_count=inode_count,
+                has_filetype=has_filetype):
+            yield base + offset, ino, dtype, name
+
+
+def ext4_namespace_inode_referenced(nodes, number, **kwargs):
+    try:
+        for node in nodes.values():
+            if node.kind == 2:
+                # Complete each directory scan before deciding it is absent.
+                found = False
+                for _, ino, _, _ in ext4_reference_records(node, **kwargs):
+                    found |= ino == number
+                if found:
+                    return True
+        return False
+    except (ValueError, OSError):
+        return True
 
 
 EXT4_PATH_MAX = 4096
@@ -598,8 +631,8 @@ def ext4_original_directory_lookup(node, name, *, block_size, inode_count,
 
 def ext4_discover_regular_row(nodes, parent, number, *, read_inode,
                               block_size=4096, inode_count=0xFFFFFFFF,
-                              ro_compat=0, has_filetype=True):
-    """Find all pinned directory references and decode an absent regular inode."""
+                              ro_compat=0, has_filetype=True, read_block=None):
+    """Find all RAM or original directory references and decode an absent regular inode."""
     if number in nodes:
         return nodes[number]
     if (len(nodes) >= EXT4_CACHE_MAX_NODES or not 1 <= number <= inode_count
@@ -611,9 +644,9 @@ def ext4_discover_regular_row(nodes, parent, number, *, read_inode,
         for node in nodes.values():
             if node.kind != 2:
                 continue
-            for offset, ino, dtype, name in ext4_directory_records(
-                    node.data, len(node.data), block_size=block_size,
-                    has_filetype=has_filetype, inode_count=inode_count):
+            for offset, ino, dtype, name in ext4_reference_records(
+                    node, block_size=block_size, has_filetype=has_filetype,
+                    inode_count=inode_count, read_inode=read_inode, read_block=read_block):
                 if ino != number:
                     continue
                 if dtype not in (0, 1):

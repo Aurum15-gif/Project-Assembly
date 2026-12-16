@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M489)
+## Stage 7 status and next steps (M490)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -223,7 +223,9 @@ Debian userland needs much more, in roughly this order:
    M488 replaces canonical dirent pointers with parent-relative cookies, resolved
    against current backing. M489 resolves clean canonical names from the
    original directory block for getcwd, with no parent RAM dependency.
-   Enable streamed directory reference scans before deferring directory backing.
+   M490 scans RAM or original directory records for regular-row discovery
+   and volatile inode-number exclusion. Next stream mount queue and sparse
+   validation scans before deferring mount reservations.
 3. **Processes.** `fork`/`vfork`/`clone` with copied or copy-on-write address
    spaces and descriptor tables; `execve` from a running process, reusing
    `kernel_run_init`'s pipeline and `#!` handling; `wait4`/`waitid`,

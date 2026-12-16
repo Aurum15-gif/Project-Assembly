@@ -678,7 +678,7 @@ ext4_decode_row_metadata:
     ret
 
 ; RDI=namespace, RSI=containing directory, EDX=streamed inode number.
-; Resolve an absent regular row using the pinned directory entries for
+; Resolve an absent regular row using RAM or original directory records for
 ; reference accounting. No backing is allocated. Publish count last.
 ; RAX=stable row or zero. Caller already selected the clean disk walk.
 ext4_discover_regular_row:
@@ -730,47 +730,24 @@ ext4_discover_regular_row:
     jz .scanned
     cmp dword [r15 + EXT4_NODE.kind], 2
     jne .next_row
-    mov r8, [r15 + EXT4_NODE.data]
-    test r8, r8
-    jz .bad
-    mov r9d, [r15 + EXT4_NODE.size]
-    lea r9, [r8 + r9]
-.record:
-    cmp r8, r9
-    jae .next_row
-    mov rax, r9
-    sub rax, r8
-    cmp rax, 8
-    jb .bad
-    movzx ecx, word [r8 + 4]
-    cmp ecx, 8
-    jb .bad
-    test ecx, 3
-    jnz .bad
-    cmp rcx, rax
-    ja .bad
-    cmp [r8], r14d
-    jne .advance
-    cmp byte [r8 + 7], 0
-    je .reference
-    cmp byte [r8 + 7], 1
-    jne .bad
-.reference:
-    inc dword [rsp + 24]
+    mov rdi, r12
+    mov rsi, r15
+    mov edx, r14d
+    mov ecx, 1
+    call ext4_directory_reference_scan
+    test rax, rax
+    js .bad
+    jz .next_row
+    add [rsp + 24], eax
+    jc .bad
     cmp qword [rsp + 8], 0
     jne .canonical
-    mov rax, r8
-    sub rax, [r15 + EXT4_NODE.data]
-    inc rax
-    mov [rsp + 8], rax
+    mov [rsp + 8], rdx
     mov [rsp + 16], r15
 .canonical:
     cmp r15, r13
-    jne .advance
+    jne .next_row
     mov dword [rsp + 28], 1
-.advance:
-    add r8, rcx
-    jmp .record
 .next_row:
     add r15, EXT4_NODE_size
     dec ebp
@@ -1138,43 +1115,154 @@ ext4_namespace_queue:
     ret
 
 
-; RDI=namespace, ESI=inode. EAX=1 if a pinned directory references
-; the number, 0 if absent. Mount/edits already validate record chains.
-; Used by volatile creation: absence from the row table is insufficient.
-ext4_namespace_inode_referenced:
-    mov ecx, [rdi + EXT4_NAMESPACE.count]
-    lea rdi, [rdi + EXT4_NAMESPACE.nodes]
-.row:
-    test ecx, ecx
-    jz .absent
-    cmp dword [rdi + EXT4_NODE.kind], 2
-    jne .next_row
-    mov r8, [rdi + EXT4_NODE.data]
-    mov r9d, [rdi + EXT4_NODE.size]
-    test r8, r8
-    jz .occupied
-    add r9, r8
+; RDI=namespace, RSI=directory, EDX=target inode, ECX=1 restrict matches
+; to regular or unknown type. RAX=count or -1, RDX=first offset+1.
+; RAM is authoritative when present; otherwise stream validated original
+; blocks under the kernel root. Never publish a partial count on error.
+ext4_directory_reference_scan:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 24
+    mov r12, rdi
+    mov r13, rsi
+    mov r14d, edx
+    mov [rsp + 8], ecx
+    mov qword [rsp], 0
+    xor ebx, ebx
+    xor r15d, r15d
+    mov ebp, [r12 + EXT4_NAMESPACE.block_size]
+    cmp ebp, 1024
+    jb .bad
+    cmp ebp, 4096
+    ja .bad
+    lea eax, [rbp - 1]
+    test ebp, eax
+    jnz .bad
+    mov edx, [r13 + EXT4_NODE.size]
+    test edx, eax
+    jnz .bad
+    test edx, edx
+    jz .bad
+.block:
+    cmp r15d, [r13 + EXT4_NODE.size]
+    jae .success
+    mov rax, [r13 + EXT4_NODE.data]
+    test rax, rax
+    jz .disk
+    add rax, r15
+    mov [rsp + 16], rax
+    mov rdi, rax
+    mov esi, ebp
+    mov edx, ebp
+    mov ecx, [r12 + EXT4_NAMESPACE.inode_count]
+    mov r8d, [r12 + EXT4_NAMESPACE.has_filetype]
+    xor r9d, r9d
+    call ext4_validate_directory
+    jmp .validated
+.disk:
+    mov eax, r15d
+    xor edx, edx
+    div ebp
+    mov edx, eax
+    mov rdi, r12
+    mov rsi, r13
+    lea rcx, [rel ext4_range_scratch]
+    mov [rsp + 16], rcx
+    xor r8d, r8d
+    call ext4_original_directory_block
+.validated:
+    test eax, eax
+    jnz .bad
+    mov r8, [rsp + 16]
+    xor r9d, r9d
 .record:
-    cmp r8, r9
-    jae .next_row
-    cmp [r8], esi
-    je .occupied
-    movzx eax, word [r8 + 4]
-    cmp eax, 8
-    jb .occupied
-    add r8, rax
-    cmp r8, r9
-    ja .occupied
+    cmp r9d, ebp
+    jae .advance_block
+    lea r10, [r8 + r9]
+    cmp [r10], r14d
+    jne .advance
+    cmp dword [rsp + 8], 0
+    je .match
+    cmp byte [r10 + 7], 0
+    je .match
+    cmp byte [r10 + 7], 1
+    jne .bad
+.match:
+    inc ebx
+    cmp qword [rsp], 0
+    jne .advance
+    lea eax, [r15 + r9 + 1]
+    mov [rsp], rax
+.advance:
+    movzx eax, word [r10 + 4]
+    add r9d, eax
     jmp .record
+.advance_block:
+    add r15d, ebp
+    jc .bad
+    jmp .block
+.success:
+    mov eax, ebx
+    mov rdx, [rsp]
+    jmp .done
+.bad:
+    mov rax, -1
+    xor edx, edx
+.done:
+    add rsp, 24
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+; RDI=namespace, ESI=inode. EAX=1 if referenced or uncertain, 0 if absent.
+; Caller must permit original-directory I/O under the kernel root.
+ext4_namespace_inode_referenced:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13d, esi
+    mov ebx, [r12 + EXT4_NAMESPACE.count]
+    cmp ebx, EXT4_CACHE_MAX_NODES
+    ja .occupied
+    lea r14, [r12 + EXT4_NAMESPACE.nodes]
+.row:
+    test ebx, ebx
+    jz .absent
+    cmp dword [r14 + EXT4_NODE.kind], 2
+    jne .next_row
+    mov rdi, r12
+    mov rsi, r14
+    mov edx, r13d
+    xor ecx, ecx
+    call ext4_directory_reference_scan
+    test rax, rax
+    jnz .occupied
 .next_row:
-    add rdi, EXT4_NODE_size
-    dec ecx
+    add r14, EXT4_NODE_size
+    dec ebx
     jmp .row
 .occupied:
     mov eax, 1
-    ret
+    jmp .done
 .absent:
     xor eax, eax
+.done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
     ret
 
 ; Verify that no deferred typed regular dirent aliases a nonregular row.
