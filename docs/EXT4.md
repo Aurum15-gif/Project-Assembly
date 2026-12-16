@@ -1607,3 +1607,26 @@ native differential tests compare `ext4_validate_directory` against the
 Python parser on malformed tails, block boundaries, and cursor positions.
 Instruction-level refinement of the assembly routine, pointer arithmetic,
 and caller buffer preconditions remains M504 work.
+
+
+## NASM block-bound arithmetic refinement (M504)
+
+The per-record loop calculates the minimum of the bytes remaining in the
+directory and the current filesystem block. The production validator uses
+the `EXT4_REMAINING_IN_BLOCK` macro for the 32-bit sequence
+`lea`/`and`/`mov`/`sub`/`mov`/`sub`/`cmp`/`cmova`. Its instruction semantics
+are modelled in `formal/ProjectAssembly/Ext4Assembly.lean`, including 32-bit
+truncation, wrapping subtraction, and the unsigned CMOVA condition.
+
+Under the supported 1/2/4 KiB block-size, 4 MiB directory-cache, and reachable
+offset preconditions, Lean proves that this sequence returns
+`min(directorySize - offset, blockSize - offset % blockSize)`. The native
+directory test compiles a test-only entry point that expands the same NASM
+macro and checks every offset in a three-block domain for all three block
+sizes, plus boundary offsets at the maximum cache size.
+
+This is a partial instruction-sequence refinement result. The macro-to-Lean
+instruction correspondence is currently manually reviewed; NASM assembly
+and the x86-64 ISA semantics remain trusted. Header decoding, pointer and
+buffer safety, parser control flow, cursor handling, and the rest of the
+kernel are not covered by this proof.
