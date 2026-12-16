@@ -12,13 +12,10 @@ def ext4DecodeNameLengthInstructions
     (remaining : Nat) : Option Nat :=
   let low := byteAt bytes (offset + 6)
   let high := byteAt bytes (offset + 7)
-  let checksumTail :=
-    readLE32 bytes offset = 0 ∧
-    readLE32 bytes (offset + 4) = 0xDE00000C ∧
-    remaining = 12
   if hasFiletype then some low
   else if high = 0 then some low
-  else if checksumTail then some low
+  else if readLE32 bytes offset = 0 ∧
+      readLE32 bytes (offset + 4) = 0xDE00000C ∧ remaining = 12 then some low
   else none
 
 theorem byteAt_lt_256 (bytes : Ext4Bytes) (index : Nat) :
@@ -39,16 +36,33 @@ theorem legacyChecksumWord_eq_iff (bytes : Ext4Bytes) (offset : Nat) :
   have h1 := byteAt_lt_256 bytes (offset + 5)
   have h2 := byteAt_lt_256 bytes (offset + 6)
   have h3 := byteAt_lt_256 bytes (offset + 7)
+  have hIndex1 : offset + 4 + 1 = offset + 5 := by omega
   have hIndex2 : offset + 4 + 2 = offset + 6 := by omega
   have hIndex3 : offset + 4 + 3 = offset + 7 := by omega
   constructor
   · intro h
-    unfold readLE32 readLE16 at *
-    simp only [hIndex2, hIndex3] at *
-    constructor <;> omega
+    have hWord :
+        byteAt bytes (offset + 4) +
+        256 * byteAt bytes (offset + 5) +
+        65536 * byteAt bytes (offset + 6) +
+        16777216 * byteAt bytes (offset + 7) = 0xDE00000C := by
+      unfold readLE32 at h
+      simpa only [hIndex1, hIndex2, hIndex3] using h
+    have hRec : byteAt bytes (offset + 4) +
+        256 * byteAt bytes (offset + 5) = 12 := by omega
+    have hLow : byteAt bytes (offset + 6) = 0 := by omega
+    have hHigh : byteAt bytes (offset + 7) = 0xDE := by omega
+    exact ⟨by simpa [readLE16] using hRec, hLow, hHigh⟩
   · rintro ⟨hRecLen, hLow, hHigh⟩
-    unfold readLE32 readLE16 at *
-    simp only [hIndex2, hIndex3] at *
+    have hRec : byteAt bytes (offset + 4) +
+        256 * byteAt bytes (offset + 5) = 12 := by
+      simpa [readLE16] using hRecLen
+    change
+      byteAt bytes (offset + 4) +
+      256 * byteAt bytes (offset + 4 + 1) +
+      65536 * byteAt bytes (offset + 4 + 2) +
+      16777216 * byteAt bytes (offset + 4 + 3) = 0xDE00000C
+    rw [hIndex1, hIndex2, hIndex3]
     omega
 
 theorem legacyChecksumTail_eq_iff (bytes : Ext4Bytes)
@@ -82,18 +96,15 @@ theorem ext4DecodeNameLengthInstructions_refines
       else none := by
   let low := byteAt bytes (offset + 6)
   let high := byteAt bytes (offset + 7)
-  let tailAsm :=
-    readLE32 bytes offset = 0 ∧
-      readLE32 bytes (offset + 4) = 0xDE00000C ∧
-      remaining = 12
   have hLowLt : low < 256 := by
     dsimp [low]
     exact byteAt_lt_256 bytes (offset + 6)
   have hLowLe : low ≤ 255 := by omega
   have hTail :
-      legacyChecksumTail bytes offset remaining = true ↔ tailAsm := by
-    dsimp [tailAsm]
-    exact legacyChecksumTail_eq_iff bytes offset remaining
+      legacyChecksumTail bytes offset remaining = true ↔
+        readLE32 bytes offset = 0 ∧
+        readLE32 bytes (offset + 4) = 0xDE00000C ∧ remaining = 12 :=
+    legacyChecksumTail_eq_iff bytes offset remaining
   cases hasFiletype with
   | true =>
       simp [ext4DecodeNameLengthInstructions, recordNameLength, low, hLowLe]
@@ -106,7 +117,10 @@ theorem ext4DecodeNameLengthInstructions_refines
           low, high, hHigh, hLowLe, hTailFalse]
       · by_cases hTailSpec :
             legacyChecksumTail bytes offset remaining = true
-        · have hTailAsm : tailAsm := hTail.mp hTailSpec
+        · have hTailAsm :
+              readLE32 bytes offset = 0 ∧
+              readLE32 bytes (offset + 4) = 0xDE00000C ∧ remaining = 12 :=
+            hTail.mp hTailSpec
           have hTailParts :
               readLE32 bytes offset = 0 ∧
               readLE16 bytes (offset + 4) = 12 ∧
@@ -118,7 +132,8 @@ theorem ext4DecodeNameLengthInstructions_refines
           rcases hTailParts with ⟨_, _, hLowZero, hHighDE, _⟩
           simp [ext4DecodeNameLengthInstructions, recordNameLength,
             low, high, hTailSpec, hTailAsm, hLowZero, hHighDE]
-        · have hTailAsmFalse : ¬ tailAsm := by
+        · have hTailAsmFalse : ¬ (readLE32 bytes offset = 0 ∧
+              readLE32 bytes (offset + 4) = 0xDE00000C ∧ remaining = 12) := by
             intro h
             exact hTailSpec (hTail.mpr h)
           have hTooLong : ¬ low + 256 * high ≤ 255 := by omega
