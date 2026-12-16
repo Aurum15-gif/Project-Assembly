@@ -5,6 +5,7 @@ default rel
 %include "include/ext4_info.inc"
 
 extern ext4_validate_directory
+extern ext4_directory_stream_lookup
 global ext4_namespace_find
 global ext4_namespace_build
 global ext4_namespace_build_lazy
@@ -35,10 +36,11 @@ ext4_namespace_find:
 .found:
     ret
 
-; Resolve a NUL-terminated path against a published snapshot without I/O.
+; Resolve a NUL-terminated path against a published namespace.
 ; RDI=namespace, RSI=start directory row (relative paths), RDX=path,
 ; ECX=flags (bit 0 follows a final symlink; bit 2 checks search permission,
-; bit 3 selects real credentials for that check), R8=8 KiB scratch for symlink
+; bit 3 selects real credentials, bit 4 streams clean disk directories),
+; R8=8 KiB scratch for symlink
 ; expansion, R9=receives the row. When bit 2 is set, the seventh SysV
 ; argument is a callback (RDI=row, ESI=1, EDX=real-ID flag), returning
 ; RAX=0 or negative errno. EAX=0 or a positive Linux errno:
@@ -59,7 +61,7 @@ ext4_namespace_lookup:
     mov r14, rdx
     mov r15, r8
     mov ebp, ecx
-    and ebp, 13                 ; bit 0 follow, bit 1 scratch half, bits 2/3 DAC
+    and ebp, 29                 ; follow, scratch half, DAC, disk directory
     xor ebx, ebx                ; symlink expansions
     test r12, r12
     jz .einval
@@ -67,7 +69,7 @@ ext4_namespace_lookup:
     jz .einval
     test r15, r15
     jz .einval
-    test ecx, ~13
+    test ecx, ~29
     jnz .einval
     test ebp, 4
     jz .geometry
@@ -149,8 +151,23 @@ ext4_namespace_lookup:
     mov r13, [r13 + EXT4_NODE.parent]
     jmp .component
 .search:
-    ; RSI=name, RCX=length; walk every record chain of the directory.
+    ; RSI=name, RCX=length. Stream the original directory in clean
+    ; mode, otherwise walk the pinned mutable directory bytes.
+    test ebp, 16
+    jz .search_ram
+    mov rdx, rsi
+    mov rdi, r12
+    mov rsi, r13
+    call ext4_original_directory_lookup
+    test rax, rax
+    js .eio
+    jz .enoent
+    mov edi, eax
+    jmp .match
+.search_ram:
     mov r8, [r13 + EXT4_NODE.data]
+    test r8, r8
+    jz .eio
     mov r10d, [r13 + EXT4_NODE.size]
     xor r9d, r9d
 .record:
@@ -999,6 +1016,70 @@ ext4_materialize_original:
     ret
 .invalid:
     mov rax, -5
+    ret
+
+; RDI=namespace, RSI=directory row, RDX=name, ECX=name length.
+; RAX=positive inode, zero miss, or negative error. Only original
+; directory data is read; caller selects this path for clean namespaces.
+ext4_original_directory_lookup:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    ; Keep the frame size visible to the ABI audit.
+%if EXT4_DIRECTORY_STREAM_size != 32
+    %error "directory stream stack frame size changed"
+%endif
+    sub rsp, 32
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+    mov r15d, ecx
+    cmp dword [r13 + EXT4_NODE.kind], 2
+    jne .bad
+    cmp qword [r12 + EXT4_NAMESPACE.read_inode], 0
+    je .bad
+    mov edi, [r13 + EXT4_NODE.inode]
+    test edi, edi
+    jz .bad
+    cmp edi, [r12 + EXT4_NAMESPACE.inode_count]
+    ja .bad
+    call [r12 + EXT4_NAMESPACE.read_inode]
+    test rax, rax
+    jz .bad
+    cmp dword [rax + EXT4_INODE_SIZE_HI], 0
+    jne .bad
+    mov edx, [r13 + EXT4_NODE.size]
+    cmp [rax + EXT4_INODE_SIZE_LO], edx
+    jne .bad
+    mov rbx, rax
+    mov eax, [r12 + EXT4_NAMESPACE.block_size]
+    mov [rsp + EXT4_DIRECTORY_STREAM.block_size], eax
+    mov eax, [r12 + EXT4_NAMESPACE.inode_count]
+    mov [rsp + EXT4_DIRECTORY_STREAM.inode_count], eax
+    mov eax, [r12 + EXT4_NAMESPACE.has_filetype]
+    mov [rsp + EXT4_DIRECTORY_STREAM.has_filetype], eax
+    mov dword [rsp + EXT4_DIRECTORY_STREAM.reserved], 0
+    mov rax, [r12 + EXT4_NAMESPACE.copy_block]
+    mov [rsp + EXT4_DIRECTORY_STREAM.read_block], rax
+    lea rax, [rel ext4_range_scratch]
+    mov [rsp + EXT4_DIRECTORY_STREAM.scratch], rax
+    mov rdi, rbx
+    mov rsi, r14
+    mov edx, r15d
+    mov rcx, rsp
+    call ext4_directory_stream_lookup
+    jmp .done
+.bad:
+    mov rax, -5
+.done:
+    add rsp, 32
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
     ret
 
 section .bss nobits alloc noexec write align=4096

@@ -263,6 +263,7 @@ def ext4_namespace_lookup(
     follow: bool = False,
     block_size: int = 4096,
     search_permission: Callable[[Ext4Node], int] | None = None,
+    disk_lookup: Callable[[Ext4Node, bytes], int] | None = None,
 ) -> int:
     """Resolve path; optional search callback returns zero or negative errno."""
     if len(path) >= EXT4_PATH_MAX:
@@ -304,9 +305,16 @@ def ext4_namespace_lookup(
             if name == b"..":
                 current = nodes[current].parent
                 continue
-            number = child(current, name)
-            if number is None:
+            if disk_lookup is None:
+                number = child(current, name)
+            else:
+                number = disk_lookup(nodes[current], name)
+                if number < 0:
+                    return -5
+            if not number:
                 return -ENOENT
+            if number not in nodes:
+                return -5
             rest = b"/".join(parts[index:])
             final = not rest.strip(b"/")
             trailing = index < len(parts)
@@ -489,3 +497,17 @@ def ext4_materialize_original(inode, kind, row_size, capacity, *,
     if len(data) != row_size:
         raise OSError("incomplete materialization")
     return data + bytes(capacity - row_size)
+
+
+def ext4_original_directory_lookup(node, name, *, block_size, inode_count,
+                                   has_filetype, read_inode, read_block):
+    """Resolve an original directory row through streamed disk records."""
+    if node.kind != 2 or not 1 <= node.inode <= inode_count:
+        return -5
+    raw = read_inode(node.inode)
+    if (raw is None or len(raw) < 128 or struct.unpack_from("<I", raw, 108)[0]
+            or struct.unpack_from("<I", raw, 4)[0] != len(node.data)):
+        return -5
+    return ext4_stream_directory_lookup(
+        raw, name, block_size=block_size, inode_count=inode_count,
+        has_filetype=has_filetype, read_block=lambda logical: read_block(node.inode, logical))
