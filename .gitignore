@@ -10,3 +10,4 @@ __pycache__/
 .build-staging.*/
 .build-backup.*/
 .debian-fixture/
+.lake/

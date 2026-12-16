@@ -588,3 +588,4 @@ Notes:
 | M499 | Expand bounded demand-directory verification to five inodes | [progress note](progress/assembly-m499-progress-info.txt) |
 | M500 | Enable metadata-only kernel mount and unbacked symlink metadata writeback | [progress note](progress/assembly-m500-progress-info.txt) |
 | M501 | Global inode-link accounting and safe metadata reclamation | [progress note](progress/assembly-m501-progress-info.txt) |
+| M502 | Machine-checked reference/reclamation model and mandatory proof gate | [progress note](progress/assembly-m502-progress-info.txt) |

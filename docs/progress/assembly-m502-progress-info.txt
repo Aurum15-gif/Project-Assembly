@@ -1,0 +1,35 @@
+M502: machine-checked abstract reference/reclamation model and mandatory proof gate
+
+This milestone carries the Lean 4.37.0 abstract model for global directory-entry
+reference counts, fail-closed scans, and bounded metadata-row reclamation onto
+the updated M501 implementation baseline.
+
+The model proves:
+- A positive per-inode or global reference count is equivalent to membership
+  in the validated directory-entry list(s).
+- Incomplete scans fail closed as occupied; complete scans agree with the
+  modeled reference predicate.
+- Assuming EXT4_NODE.references equals the global directory-entry count, an
+  eligible row remains named by a directory entry.
+- The reclamation sweep preserves slot order and count, clears only eligible
+  rows, and clears no more than desired - free rows.
+- Reclamation is disabled unless the sparse-mount, clean-namespace,
+  successful-writeback, near-capacity boundary conditions all hold.
+
+The proof job runs in the same Native build and UEFI boot validation workflow
+as the self-hosted native/QEMU tests. The Auto-merge helper separately checks
+the named proof check on the exact PR head SHA; a missing or non-successful
+proof check blocks merge even if a branch omits the job. The standard
+`make check` target includes `make formal-check`.
+
+This proves the abstract Lean model only. It assumes that stored global link
+counts and the protection map correspond to the actual filesystem state. It
+does not prove the NASM directory-record parser, assembly link-count updates,
+pin-map completeness, reclaim-loop pointer arithmetic, or machine-code
+refinement. Those are M503 obligations. Project Assembly must not yet be
+described as a formally verified kernel.
+
+Validation on the M502 PR head is pending. The preceding M501 implementation
+baseline passed Native build and full UEFI/QEMU validation in run 49903410554;
+the M502 proof build and axiom audit must pass on the new exact head before
+this milestone can be considered validated.
