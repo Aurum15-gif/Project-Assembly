@@ -13,6 +13,7 @@ import tempfile
 import unittest
 
 from elf64_model import LINUX_EIO, ext4_map_extent_block, linux_ext4_first_extent_block
+from ext4_model import Ext4InodeReader
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -53,7 +54,8 @@ class ExtentLookupTests(unittest.TestCase):
                         str(ROOT / "kernel/fs/ext4_extents.asm"), "-o", str(obj)], check=True)
         subprocess.run(["ld.lld", "-shared", "-z", "noexecstack", str(obj), "-o", str(lib)],
                        check=True)
-        cls.native = ctypes.CDLL(str(lib)).ext4_map_extent_block
+        cls.library = ctypes.CDLL(str(lib))
+        cls.native = cls.library.ext4_map_extent_block
         cls.native.restype = ctypes.c_int64
         cls.native.argtypes = [ctypes.c_void_p, ctypes.c_uint64, ctypes.c_uint64,
                                ctypes.c_uint32, READ]
@@ -90,6 +92,81 @@ class ExtentLookupTests(unittest.TestCase):
         inode[40:100] = root
         physical = self.native(bytes(inode), logical, count, size, transfer)
         self.assertEqual((physical, trace), (expected or 0, reads))
+
+    def test_inode_reader_crosses_descriptor_pages_and_retries_failed_reads(self):
+        size, ipg, record_size = 1024, 16, 128
+        first, second = bytearray(size), bytearray(size)
+        high = (1 << 32) + 80
+        struct.pack_into("<I", first, 15 * 64 + 8, 30)
+        struct.pack_into("<I", second, 8, high & 0xFFFFFFFF)
+        struct.pack_into("<I", second, 40, high >> 32)
+        data = {2: bytes(first), 3: bytes(second), 30: b"A" * size,
+                31: b"B" * size, high: b"C" * size, high + 1: b"D" * size}
+        trace = []
+
+        def read(block):
+            trace.append(block)
+            return data[block]
+
+        model = Ext4InodeReader(blocks=high + 2, gdt_start=2, inode_count=272,
+                                inodes_per_group=ipg, block_size=size,
+                                inode_size=record_size, desc_size=64, read_block=read)
+        operations = (
+            (241, b"A", [2, 30], 2, 30, 0),
+            (256, b"B", [31], 2, 31, 896),
+            (257, b"C", [3, high], 3, high, 0),
+            (272, b"D", [high + 1], 3, high + 1, 896),
+            (273, None, [], 3, 0, 0),
+            (1, None, [2], 2, 0, 0),
+            (257, b"C", [3, high], 3, high, 0),
+        )
+        if self.native is not None:
+            native = self.library.ext4_read_inode_record
+            native.argtypes = [ctypes.c_uint32, ctypes.c_void_p, READ,
+                               ctypes.c_void_p, ctypes.c_void_p]
+            native.restype = ctypes.c_void_p
+            context = ctypes.create_string_buffer(struct.pack(
+                "<QQQQIIIIII", high + 2, 2, 0, 0, 272, ipg, size,
+                record_size, 64, 0), 56)
+            scratch = [ctypes.create_string_buffer(8192) for _ in range(2)]
+            pages = [(ctypes.addressof(buf) + 4095) & ~4095 for buf in scratch]
+            native_trace = []
+
+            @READ
+            def transfer(buffer, block):
+                native_trace.append(block)
+                payload = data.get(block)
+                if payload is None:
+                    return 1
+                ctypes.memmove(buffer, payload, size)
+                return 0
+
+        def check(inode, value, reads, tag, disk, offset):
+            trace.clear()
+            expected = None if value is None else value * record_size
+            self.assertEqual(model.read(inode), expected)
+            self.assertEqual((trace, model.cached_gdt, model.disk_block,
+                              model.inode_offset), (reads, tag, disk, offset))
+            if self.native is not None:
+                native_trace.clear()
+                pointer = native(inode, context, transfer, *pages)
+                self.assertEqual(ctypes.string_at(pointer, record_size)
+                                 if pointer else None, expected)
+                fields = struct.unpack("<QQQQIIIIII", context.raw)
+                self.assertEqual((native_trace, fields[2], fields[3], fields[-1]),
+                                 (reads, tag, disk, offset))
+
+        for args in operations:
+            with self.subTest(inode=args[0]):
+                check(*args)
+        saved = data.pop(2)
+        check(241, None, [2], 0, 0, 0)
+        data[2] = saved
+        check(241, b"A", [2, 30], 2, 30, 0)
+        saved = data.pop(31)
+        check(256, None, [31], 2, 0, 0)
+        data[31] = saved
+        check(256, b"B", [31], 2, 31, 896)
 
     def test_native_rejects_missing_inode_flag_and_callback(self):
         if self.native is None:

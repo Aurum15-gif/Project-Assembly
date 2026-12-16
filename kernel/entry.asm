@@ -41,6 +41,7 @@ global kernel_elf64_build_process_kernel_mappings
 global kernel_user_exit_handler
 EXTERN kernel_elf64_build_plan
 EXTERN ext4_map_extent_block
+EXTERN ext4_read_inode_record
 EXTERN ext4_validate_directory
 EXTERN ext4_namespace_build
 EXTERN ext4_namespace_find
@@ -8029,69 +8030,19 @@ ext4_snapshot_sync:
     xor eax, eax
     ret
 
-; ext4_load_inode(EDI=inode number) -> RAX=pointer to the inode inside
-; ext4_inode_block, or zero. Only inodes described by the cached group
-; descriptor block are supported (all of group 0 on the test image).
+; ext4_load_inode(EDI=inode number) -> pointer to the requested inode or zero.
+; Preserve the existing writeback location outputs.
 ext4_load_inode:
-    sub rsp, 8                                  ; keep calls 16-byte aligned
-    test edi, edi
-    jz .inode_fail
-    ; All callers share the superblock inode-count bound, including future
-    ; inode-backed path traversal that does not originate in a dirent scan.
-    cmp edi, [rel ext4_inode_count]
-    ja .inode_fail
-    cmp dword [rel ext4_inodes_per_group], 0
-    je .inode_fail
-    lea eax, [rdi - 1]
-    xor edx, edx
-    div dword [rel ext4_inodes_per_group]
-    ; EAX = group, EDX = index within group
-    mov r8d, edx
-    ; Group indexes are untrusted 32-bit values. A 32-bit IMUL could wrap a
-    ; distant group back into the cached descriptor block.
-    mov ecx, [rel ext4_desc_size]
-    imul rax, rcx
-    mov rdx, rax
-    add rdx, rcx
-    jc .inode_fail
-    mov ecx, [rel ext4_block_size]
-    cmp rdx, rcx
-    ja .inode_fail
-    lea r9, [rel ext4_gdt_block]
-    add r9, rax
-    mov esi, [r9 + EXT4_BG_INODE_TABLE_LO]
-    cmp dword [rel ext4_desc_size], 64
-    jb .inode_table_ready
-    mov eax, [r9 + EXT4_BG_INODE_TABLE_HI]
-    shl rax, 32
-    or rsi, rax
-.inode_table_ready:
-    ; Filesystem block zero is reserved and cannot contain an inode table.
-    test rsi, rsi
-    jz .inode_fail
-    mov eax, r8d
-    mov ecx, [rel ext4_inode_size]
-    imul rax, rcx
-    xor edx, edx
-    mov ecx, [rel ext4_block_size]
-    div rcx
-    ; RAX = block within table, RDX = byte offset within that block.
-    ; Reject a wrapped physical inode-table block before ext4_read_block.
-    add rsi, rax
-    jc .inode_fail
+    sub rsp, 8
+    lea rsi, [rel ext4_inode_reader]
+    lea rdx, [rel ext4_read_block]
+    lea rcx, [rel ext4_gdt_block]
+    lea r8, [rel ext4_inode_block]
+    call ext4_read_inode_record
+    mov rdx, [rel ext4_inode_reader + EXT4_INODE_READER.disk_block]
+    mov [rel ext4_inode_disk_block], rdx
+    mov edx, [rel ext4_inode_reader + EXT4_INODE_READER.inode_offset]
     mov [rel ext4_inode_offset], edx
-    mov [rel ext4_inode_disk_block], rsi
-    lea rdi, [rel ext4_inode_block]
-    call ext4_read_block
-    test eax, eax
-    jnz .inode_fail
-    lea rax, [rel ext4_inode_block]
-    mov edx, [rel ext4_inode_offset]
-    add rax, rdx
-    add rsp, 8
-    ret
-.inode_fail:
-    xor eax, eax
     add rsp, 8
     ret
 
@@ -8479,12 +8430,35 @@ ext4_read_hello:
     ja .hello_fail_1
     ; NCAP counts allocated LBAs, not the namespace's addressable LBA range.
     ; The ext4 filesystem's block address space is bounded by NSZE above.
+    ; META_BG is unsupported, so the primary descriptor table is contiguous.
     mov esi, [rsi + EXT4_SB_FIRST_DATA_BLOCK]
+    xor eax, eax
+    cmp dword [rel ext4_block_size], 1024
+    sete al
+    cmp esi, eax
+    jne .hello_fail_1
     inc esi
+    lea rdi, [rel ext4_inode_reader]
+    mov [rdi + EXT4_INODE_READER.gdt_start], rsi
+    mov qword [rdi + EXT4_INODE_READER.cached_gdt], 0
+    mov rax, [rel ext4_block_count]
+    mov [rdi + EXT4_INODE_READER.block_count], rax
+    mov eax, [rel ext4_inode_count]
+    mov [rdi + EXT4_INODE_READER.inode_count], eax
+    mov eax, [rel ext4_inodes_per_group]
+    mov [rdi + EXT4_INODE_READER.inodes_per_group], eax
+    mov eax, [rel ext4_block_size]
+    mov [rdi + EXT4_INODE_READER.block_size], eax
+    mov eax, [rel ext4_inode_size]
+    mov [rdi + EXT4_INODE_READER.inode_size], eax
+    mov eax, [rel ext4_desc_size]
+    mov [rdi + EXT4_INODE_READER.desc_size], eax
     lea rdi, [rel ext4_gdt_block]
     call ext4_read_block
     test eax, eax
     jnz .hello_fail_2
+    mov rax, [rel ext4_inode_reader + EXT4_INODE_READER.gdt_start]
+    mov [rel ext4_inode_reader + EXT4_INODE_READER.cached_gdt], rax
     mov edi, EXT4_ROOT_INODE
     call ext4_load_inode
     test rax, rax
@@ -21561,6 +21535,8 @@ ext4_inode_disk_block:
     resq 1
 ext4_block_count:
     resq 1
+ext4_inode_reader:
+    resb EXT4_INODE_READER_size
 alignb 8
 ext4_namespace:
     resb EXT4_NAMESPACE_size

@@ -18,8 +18,12 @@ Use disposable test images.
 - Linux inode layout and `EXTENTS` are required. The allowed additional
   incompatibility flags are `FILETYPE`, `64BIT`, `FLEX_BG` and `CSUM_SEED`.
   The last requires `METADATA_CSUM`. The reader does not verify metadata
-  checksums. It rejects `BIGALLOC` and inodes outside the cached descriptor
-  block.
+  checksums. It rejects `BIGALLOC` and unsupported descriptor layouts (including
+  `META_BG`). M475 selects the required primary descriptor block on demand,
+  caching one page by its physical block number. The inode table uses a
+  separate scratch page. Both transfers are bounded by filesystem size;
+  a failed descriptor read invalidates its tag and inode location is
+  published only after a successful inode transfer.
 
 ## Logical block lookup
 
