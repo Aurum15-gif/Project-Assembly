@@ -759,3 +759,19 @@ beyond a hole and releases them plus an original block, verifying retained
 bytes, zeroed tail, leaf/root, sector/free counts, bitmap and e2fsck.
 Empty-leaf collapse, multiple children, tree splits, unwritten extents and
 crash atomicity remain unsupported.
+
+## M433 empty extent-leaf collapse
+
+A shrink removing all mappings in an existing single-child depth-one tree
+also stages release of the external leaf itself. The release plan includes
+one extra metadata slot and counts the leaf's eight sectors, preserving
+its physical address for data and inode alias checks. Build a zero-entry
+inline extent root with the normal four-slot capacity and publish it in the
+checksummed inode before freeing any data or leaf bits. Never publish an
+empty external leaf. The resulting inode may be empty or wholly sparse;
+subsequent growth uses the existing inline allocation path. The model covers
+zero-length collapse, sparse prefix retention, regrowth, and invalid leaf
+reservations. QEMU appends, shrinks and collapses the indexed payload, checks
+the intermediate retained block's zero tail, empty root, data/leaf bits,
+sector/free counts and e2fsck. Multiple children, tree splits, unwritten
+extents and crash atomicity remain unsupported.

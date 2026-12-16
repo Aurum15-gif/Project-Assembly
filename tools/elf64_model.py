@@ -2251,6 +2251,7 @@ class BootstrapSyscallState:
         allocation_inode = None
         allocations = set()
         released = set()
+        collapsed_leaves = set()
         seen = set()
         block_size = self.root_block_size
         leaf_blocks = set(self.snapshot_disk_index_leaves.values())
@@ -2288,9 +2289,8 @@ class BootstrapSyscallState:
                                        or allocation_inode is not None))):
                         return unsupported()
                     if leaf is not None:
-                        if not any(p is not None for p in physical[:blocks]):
-                            return unsupported()
-                        if (leaf <= 1 or leaf in physical
+                        if (leaf <= 1 or leaf in physical or not any(p is not None for p in physical)
+                                or sum(b == leaf for b in self.snapshot_disk_index_leaves.values()) != 1
                                 or leaf not in self.snapshot_disk_blocks
                                 or (self.snapshot_disk_free_blocks is not None
                                     and leaf in self.snapshot_disk_free_blocks)):
@@ -2309,6 +2309,11 @@ class BootstrapSyscallState:
                                 or block in released):
                             return bad()
                         released.add(block)
+                    if leaf is not None and not any(p is not None for p in physical[:blocks]):
+                        if leaf in seen or leaf in released:
+                            return bad()
+                        released.add(leaf)
+                        collapsed_leaves.add(ino)
                     if tail:
                         allocation_inode = ino
                     physical = physical[:blocks]
@@ -2379,7 +2384,10 @@ class BootstrapSyscallState:
                                         data_only=True)
         self.snapshot_disk_files.update(resize_plan)
         if released:
-            # Publish the shortened mapping before making the block free.
+            # Publish the shortened mapping and remove collapsed roots before
+            # making either data or extent metadata blocks free.
+            for ino in collapsed_leaves:
+                del self.snapshot_disk_index_leaves[ino]
             self.snapshot_disk_free_blocks.update(released)
             for block in released:
                 del self.snapshot_disk_blocks[block]

@@ -177,7 +177,7 @@ def main() -> None:
         subprocess.run(["e2fsck", "-fn", str(disk)], check=True, timeout=30, capture_output=True)
         print("M430 zero-length sparse release, bitmap, counters and filesystem check passed")
 
-        # Append and release using an existing single-child external leaf.
+        # Append, shrink and collapse an existing single-child external leaf.
         indexed = image.with_name("indexed-payload.img")
         indexed.write_bytes(image.read_bytes())
         subprocess.run(["debugfs", "-w", str(indexed)],
@@ -194,6 +194,8 @@ def main() -> None:
             pos = table * BLOCK_SIZE + (ino - 1) * inode_size
             sectors, = struct.unpack_from("<I", data, pos + 0x1c)
             magic, count, _, depth = struct.unpack_from("<HHHH", data, pos + 0x28)
+            if (magic, count, depth) == (0xF30A, 0, 0):
+                return 0, sectors, data[pos + 0x28:pos + 0x28 + 60]
             key, lo, hi = struct.unpack_from("<IIH", data, pos + 0x28 + 12)
             if (magic, count, depth, key, hi) != (0xF30A, 1, 1, 0, 0) or not lo:
                 raise RuntimeError("expected a single-child depth-one payload")
@@ -203,26 +205,22 @@ def main() -> None:
             raise RuntimeError("indexed fixture must have three data blocks and one leaf")
         boot(indexed, "indexed-payload", inodes=6)
         indexed_disk = nvme_image_path(BUILD / "ext4-test" / "indexed-payload")
-        if inode_info(indexed_disk) != (leaf, 24, root):
-            raise RuntimeError("indexed release changed root or incorrect sector count")
+        empty_root = struct.pack("<HHHHI", 0xF30A, 0, 4, 0, 0) + bytes(48)
+        if inode_info(indexed_disk) != (0, 0, empty_root):
+            raise RuntimeError("collapsed inode must have an empty inline root and zero sectors")
         result = subprocess.run(["debugfs", "-R", f"cat {path}", str(indexed_disk)],
                                 check=True, capture_output=True, timeout=15)
-        expected = b"A" * BLOCK_SIZE + b"B"
-        if result.stdout != expected:
-            raise RuntimeError("indexed release disk readback differs from expected bytes")
-        if ([mapping(indexed_disk, i) for i in range(2)] != old_blocks[:2]
-                or any(mapping(indexed_disk, i) for i in range(2, 6))):
-            raise RuntimeError("indexed release retained wrong mappings")
+        if result.stdout or any(mapping(indexed_disk, i) for i in range(6)):
+            raise RuntimeError("collapsed inode must have zero bytes and no data mappings")
         original_indexed = indexed.read_bytes()
         bitmap_indexed, = struct.unpack_from("<I", original_indexed, BLOCK_SIZE)
         new_blocks = [b for b in range(2, total)
                       if not original_indexed[bitmap_indexed * BLOCK_SIZE + b // 8]
                       & (1 << (b % 8))][:2]
         if (len(new_blocks) != 2 or len(set(new_blocks + old_blocks + [leaf])) != 6
-                or any(allocated(indexed_disk, b) for b in new_blocks + old_blocks[2:])
-                or not all(allocated(indexed_disk, b) for b in old_blocks[:2] + [leaf])
-                or free_blocks(indexed_disk) != free_blocks(indexed) + 1):
-            raise RuntimeError("indexed release allocation metadata mismatch")
+                or any(allocated(indexed_disk, b) for b in new_blocks + old_blocks + [leaf])
+                or free_blocks(indexed_disk) != free_blocks(indexed) + 4):
+            raise RuntimeError("collapsed leaf and data must all return to the free count")
         with indexed_disk.open("rb") as stream:
             for block, contents in ((new_blocks[0], b"\0" * (BLOCK_SIZE - 2) + b"XY"),
                                     (new_blocks[1], b"12" + b"\0" * (BLOCK_SIZE - 2)),
@@ -231,7 +229,7 @@ def main() -> None:
                 if stream.read(BLOCK_SIZE) != contents:
                     raise RuntimeError("indexed append initialization or retained tail mismatch")
         subprocess.run(["e2fsck", "-fn", str(indexed_disk)], check=True, timeout=30, capture_output=True)
-        print("M432 indexed append and tail release, leaf checksum, bitmap, counters and filesystem check passed")
+        print("M433 indexed append, tail release and empty-leaf collapse, bitmap, counters and filesystem check passed")
         if args.writeback_only:
             return
         with image.open("r+b") as stream:

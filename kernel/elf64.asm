@@ -3554,7 +3554,7 @@ kernel_elf64_test_image:
     syscall
     test eax, eax
     jnz .bad_snapshot_write
-    ; Indexed fixture retains two data blocks and its external leaf.
+    ; Indexed fixture first retains two blocks, then collapses its leaf.
     mov edi, r12d
     mov rsi, rsp
     mov eax, LINUX_SYS_FSTAT
@@ -3576,6 +3576,10 @@ kernel_elf64_test_image:
     syscall
     test eax, eax
     jnz .bad_snapshot_write
+    test esi, esi
+    jz .close_mapped_writeback
+    xor esi, esi
+    jmp .truncate_mapped
 .close_mapped_writeback:
     mov edi, r12d
     mov eax, LINUX_SYS_CLOSE

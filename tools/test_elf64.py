@@ -2938,10 +2938,50 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=4097), 0)
         self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
         self.assertEqual(state.snapshot_disk_free_blocks, {31, 80, 82})
-        # Collapsing the last external leaf is a separate transaction.
+        # M433: remove the last two data blocks and the external leaf,
+        # then allocate through the resulting empty inline root.
         self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=0), 0)
-        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), -LINUX_EOPNOTSUPP)
-        self.assertEqual(state.snapshot_disk_files[13], (4097, (20, 42)))
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_files[13], (0, ()))
+        self.assertEqual(state.namespace[13].blocks, 0)
+        self.assertEqual(state.snapshot_disk_index_leaves, {})
+        self.assertEqual(state.snapshot_disk_free_blocks, {20, 42, 31, 60, 80, 82})
+        self.assertNotIn(60, state.snapshot_disk_blocks)
+        self.assertEqual(write(fd, b"Z", 1), 1)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_files[13], (2, (20,)))
+        self.assertEqual(state.namespace[13].blocks, 8)
+        self.assertEqual(state.snapshot_disk_blocks[20], b"\0Z" + b"\0" * 4094)
+        # The last extent can also disappear while retaining a sparse prefix.
+        state = mounted()
+        state.namespace[13] = replace(state.namespace[13], data=b"\0" * 8192 + b"end", blocks=16)
+        state.snapshot_disk_files[13] = (8195, (None, None, 31))
+        state.snapshot_disk_index_leaves = {13: 60}
+        state.snapshot_disk_blocks[60] = b"L" * 4096
+        del state.snapshot_disk_blocks[20], state.snapshot_disk_blocks[42]
+        state.snapshot_disk_free_blocks = {20, 42, 80}
+        fd = op(b"/bin/busybox")
+        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=4096), 0)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_files[13], (4096, (None,)))
+        self.assertEqual(state.namespace[13].blocks, 0)
+        self.assertEqual(state.snapshot_disk_index_leaves, {})
+        self.assertEqual(state.snapshot_disk_free_blocks, {20, 42, 31, 60, 80})
+        self.assertNotIn(60, state.snapshot_disk_blocks)
+        # A bad reservation must leave the old root and disk mappings intact.
+        for leaf, free in ((60, {60, 80}), (31, {80})):
+            state = mounted()
+            state.namespace[13] = replace(state.namespace[13], blocks=32)
+            state.snapshot_disk_index_leaves = {13: leaf}
+            state.snapshot_disk_blocks.setdefault(leaf, b"L" * 4096)
+            state.snapshot_disk_free_blocks = free
+            fd = op(b"/bin/busybox")
+            self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=0), 0)
+            before = state.snapshot_disk_blocks.copy()
+            self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), -LINUX_EIO)
+            self.assertEqual(state.snapshot_disk_blocks, before)
+            self.assertEqual(state.snapshot_disk_index_leaves, {13: leaf})
+            self.assertEqual(state.snapshot_disk_free_blocks, free)
         # Reject a free external leaf or a free tail block before publishing.
         for free in ({60, 80}, {31, 80}):
             state = mounted()
