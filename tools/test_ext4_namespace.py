@@ -2,6 +2,7 @@
 
 import ctypes as c
 from dataclasses import replace
+from itertools import permutations, product
 from pathlib import Path
 import platform
 import shutil
@@ -407,6 +408,127 @@ class NamespaceTests(unittest.TestCase):
         self.assertEqual(HEADER.unpack_from(context)[-2], 2)
         self.assertEqual(lookup(context, root, b"/f210", 32, scratch, c.byref(out), None), 5)
         self.assertEqual(HEADER.unpack_from(context)[-2], 2)
+
+    def test_exhaustive_bounded_demand_directory_discovery(self):
+        # Every rooted tree on four fixed inode identities, every legal
+        # parent-first publication order, and every supported block size.
+        root_ino, children = 2, (11, 12, 13)
+        identities = (root_ino, *children)
+        choices = [tuple(i for i in identities if i != child)
+                   for child in children]
+        for size in (1024, 2048, 4096):
+            tree_count = trace_count = transition_count = 0
+            for candidate in product(*choices):
+                parents = dict(zip(children, candidate))
+                orders = [order for order in permutations(children)
+                          if all(parents[child] in (root_ino, *order[:i])
+                                 for i, child in enumerate(order))]
+                if not orders:
+                    continue
+                tree_count += 1
+                child_lists = {i: [n for n in children if parents[n] == i]
+                               for i in identities}
+                names = {i: f"d{i}".encode() for i in children}
+                records = {}
+                blocks = {}
+                for i in identities:
+                    record = bytearray(inode(0o040755, size))
+                    struct.pack_into("<H", record, 26, 2 + len(child_lists[i]))
+                    records[i] = bytes(record)
+                    blocks[i, 0] = directory(
+                        i, parents.get(i, root_ino),
+                        *((n, names[n], 2) for n in child_lists[i]), size=size)
+                mounted = self.mount(records, blocks, size=size, capacity=0,
+                                     deferred_lazy=True)
+                self.assertEqual(set(mounted), set(identities))
+                kwargs = dict(block_size=size, inode_count=100,
+                              has_filetype=True, read_inode=records.get,
+                              read_block=lambda i, n: blocks.get((i, n)))
+
+                if self.native is not None:
+                    buffers = {i: c.create_string_buffer(raw)
+                               for i, raw in records.items()}
+                    addresses = {c.addressof(buf): i for i, buf in buffers.items()}
+
+                    @READ_INODE
+                    def load(number):
+                        return c.addressof(buffers[number]) if number in buffers else None
+
+                    @COPY_BLOCK
+                    def transfer(pointer, logical, dest):
+                        block = blocks.get((addresses[pointer], logical))
+                        if block is None:
+                            return -1
+                        c.memmove(dest, block, size)
+                        return 0
+
+                    build = self.library.ext4_namespace_build_lazy_directories
+                    build.argtypes = [c.c_void_p]
+                    build.restype = c.c_int
+                    discover = self.library.ext4_discover_directory_row
+                    discover.argtypes = [c.c_void_p, c.c_void_p, c.c_uint32]
+                    discover.restype = c.c_void_p
+
+                for order in orders:
+                    with self.subTest(block_size=size, parents=parents, order=order):
+                        trace_count += 1
+                        nodes = {root_ino: mounted[root_ino]}
+                        if self.native is not None:
+                            context = c.create_string_buffer(CONTEXT_SIZE)
+                            arena = c.create_string_buffer(1)
+                            HEADER.pack_into(context, 0, c.addressof(arena), 0, 0,
+                                             size, 100, 1, 0,
+                                             c.cast(load, c.c_void_p).value,
+                                             c.cast(transfer, c.c_void_p).value, 0, 128)
+                            self.assertEqual(build(context), 0)
+                            self.assertEqual(HEADER.unpack_from(context)[-2], 4)
+                            row_base = c.addressof(context) + HEADER.size
+                            time_base = row_base + 128 * ROW.size
+                            # Construct the root-only starting state, without
+                            # changing the root's original address or metadata.
+                            c.c_uint32.from_buffer(context, HEADER.size - 8).value = 1
+                            c.memset(row_base + ROW.size, 0, 127 * ROW.size)
+                            c.memset(time_base + TIMES.size, 0, 127 * TIMES.size)
+                            pointers = {root_ino: row_base}
+
+                        for child in order:
+                            transition_count += 1
+                            parent = parents[child]
+                            before = nodes.copy()
+                            node = ext4_discover_directory_row(nodes, parent, child, **kwargs)
+                            self.assertIsNotNone(node)
+                            # The oracle is the generated tree, not the builder.
+                            # Every name has length three, so each preceding
+                            # ordinary entry occupies twelve bytes.
+                            cookie = 25 + 12 * child_lists[parent].index(child)
+                            self.assertEqual((node.inode, node.parent, node.name,
+                                              node.entry_cookie, node.kind, node.data,
+                                              node.logical_size, node.nlink),
+                                             (child, parent, names[child], cookie,
+                                              2, None, size, 2 + len(child_lists[child])))
+                            self.assertEqual(nodes, before)
+                            nodes[child] = node
+                            self.assertEqual(set(nodes), {root_ino, *order[:len(nodes) - 1]})
+                            if self.native is not None:
+                                count = len(before)
+                                old_rows = c.string_at(row_base, count * ROW.size)
+                                old_times = c.string_at(time_base, count * TIMES.size)
+                                pointer = discover(context, pointers[parent], child)
+                                self.assertEqual(pointer, row_base + count * ROW.size)
+                                self.assertEqual(c.string_at(row_base, count * ROW.size), old_rows)
+                                self.assertEqual(c.string_at(time_base, count * TIMES.size), old_times)
+                                self.assertEqual(HEADER.unpack_from(context)[-2], count + 1)
+                                self.assertEqual(HEADER.unpack_from(context)[2], 0)
+                                row = ROW.unpack(c.string_at(pointer, ROW.size))
+                                self.assertEqual(row[:7], (node.inode, node.mode, node.uid,
+                                                           node.gid, node.nlink, size, node.blocks))
+                                self.assertEqual(row[7:], (0, pointers[parent], cookie, 2, 1))
+                                self.assertEqual(TIMES.unpack(c.string_at(
+                                    time_base + count * TIMES.size, TIMES.size)),
+                                    (*node.atime, *node.mtime, *node.ctime))
+                                pointers[child] = pointer
+                        self.assertEqual(set(nodes), set(identities))
+            self.assertEqual((tree_count, trace_count, transition_count), (16, 36, 108))
 
     def test_demand_directory_discovery_is_transactional(self):
         for size in (1024, 2048, 4096):
