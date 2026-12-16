@@ -16,9 +16,10 @@ fi
 
 mkdir -p "$CONTENT/bin" "$CONTENT/tests"
 cp "$BUSYBOX" "$CONTENT/bin/busybox"
-chmod 0755 "$CONTENT/bin/busybox"
+chmod 0755 "$CONTENT/bin" "$CONTENT/tests" "$CONTENT/bin/busybox"
 ln -s busybox "$CONTENT/bin/sh"
 printf 'Hello from the Project Assembly ext4 test image.\n' > "$CONTENT/hello.txt"
+chmod 0644 "$CONTENT/hello.txt"
 cat > "$CONTENT/tests/busybox.sh" <<'SCRIPT'
 #!/bin/sh
 echo PA_BUSYBOX_SCRIPT_BEGIN
@@ -38,16 +39,22 @@ mkfs.ext4 -q -F -b 4096 -L PA-STAGE5 \
     -E hash_seed=5041534d-0000-4000-8000-000000000006,root_owner=0:0 \
     -d "$CONTENT" "$WORK/nvme-ext4-busybox.img"
 
-# Pin inode ctimes as mkfs.ext4 -d otherwise uses the wall clock.
+# mkfs.ext4 -d copies the build user's uid/gid and wall-clock ctime.
+# Set ownership inside the disposable image, including the symlink itself.
 for path in /hello.txt /bin/busybox /bin/sh /tests/busybox.sh /bin /tests; do
-    debugfs -w -R "set_inode_field $path ctime 20231114221320" \
-        "$WORK/nvme-ext4-busybox.img" >/dev/null 2>&1
+    for field in "uid 0" "gid 0" "ctime 20231114221320"; do
+        debugfs -w -R "set_inode_field $path $field" \
+            "$WORK/nvme-ext4-busybox.img" >/dev/null 2>&1
+    done
 done
 debugfs -w -R "set_inode_field <2> ctime 20231114221320" \
     "$WORK/nvme-ext4-busybox.img" >/dev/null 2>&1
 
 debugfs -R 'stat /bin/busybox' "$WORK/nvme-ext4-busybox.img" >/dev/null 2>&1
 debugfs -R 'stat /tests/busybox.sh' "$WORK/nvme-ext4-busybox.img" >/dev/null 2>&1
+hello_stat="$(debugfs -R 'stat /hello.txt' "$WORK/nvme-ext4-busybox.img" 2>/dev/null)"
+grep -Eq 'Mode:[[:space:]]+0644([[:space:]]|$)' <<< "$hello_stat"
+grep -Eq 'User:[[:space:]]+0[[:space:]]+Group:[[:space:]]+0([[:space:]]|$)' <<< "$hello_stat"
 root_stat="$(debugfs -R 'stat <2>' "$WORK/nvme-ext4-busybox.img" 2>/dev/null)"
 grep -Eq 'Size:[[:space:]]+4096([[:space:]]|$)' <<< "$root_stat"
 grep -Eq 'Links:[[:space:]]+5([[:space:]]|$)' <<< "$root_stat"

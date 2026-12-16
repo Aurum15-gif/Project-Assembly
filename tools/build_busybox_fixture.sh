@@ -27,7 +27,10 @@ tar -xjf "$ARCHIVE" --strip-components=1 -C "$SOURCE"
 (
     cd "$SOURCE"
     make defconfig
-    sed -i 's/^# CONFIG_STATIC is not set$/CONFIG_STATIC=y/' .config
+    # BusyBox 1.37.0's tc applet requires the CBQ ABI removed from recent
+    # Linux headers. It isn't used by the Stage 6 shell fixture.
+    sed -i -e 's/^# CONFIG_STATIC is not set$/CONFIG_STATIC=y/' \
+           -e 's/^CONFIG_TC=y$/# CONFIG_TC is not set/' .config
     make oldconfig </dev/null
     grep -qx 'CONFIG_STATIC=y' .config
     jobs="${JOBS:-4}"
