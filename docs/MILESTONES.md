@@ -531,3 +531,5 @@ Notes:
 | M455 | Persist sticky directory permissions | [progress note](progress/assembly-m455-progress-info.txt) |
 
 | M456 | Persist removal of regular-file set-ID bits | [progress note](progress/assembly-m456-progress-info.txt) |
+
+| M457 | Inherit group and setgid from parent directories | [progress note](progress/assembly-m457-progress-info.txt) |
