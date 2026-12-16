@@ -1,0 +1,27 @@
+M395 — Snapshot the ext4 namespace
+==================================
+
+The boot-time reader traverses directory entries breadth first and caches
+up to 128 unique inodes with 4 MiB of data in a verified supervisor direct
+alias. The builder reads full extents, zeroes regular-file holes and handles
+both inline and block-backed symlinks. It rejects directory cycles and bad
+parents. The embedded CPL3 program reads hello.txt from the new snapshot
+after its original DMA buffer has been reused.
+
+The Python model and NASM builder consume matching synthetic inodes and
+block callbacks. They check exact file bytes, metadata, hard links, file
+types, reads, boundaries, rollback and sparse data at all three block sizes.
+See docs/EXT4.md for the constraints. Resolving user paths below the root
+and executing the shell remain open.
+
+Local validation
+- make check passed with the five privileged installer tests skipped.
+- make native-build and the default QEMU boot passed.
+- make qemu-ext4-test passed all six boots. A two-level directory with
+  a multi-block file and relative symlink loaded six distinct inodes.
+  Changing only its parent pointer caused a mount failure at status 5.
+- The QEMU write-return and exit-status negative tests and NMI, MCE and
+  double-fault delivery tests passed.
+- make busybox-test loaded eight inodes and reached READY. It returned
+  BUSYBOX_NOT_RUN, the current Stage 6 baseline.
+- No physical hardware tests.

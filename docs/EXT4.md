@@ -48,13 +48,38 @@ page and the NVMe queue during boot. `make qemu-ext4-test` uses e2fsprogs to
 grow the root twice in a private fixture. It checks normal startup and a
 wrong-depth child rejected at E404.
 
+## Read-only namespace
+
+After the write/readback check, the BSP claims 1,024 contiguous driver
+pages under the paging lock and verifies their ownership and supervisor
+direct aliases. It releases the lock before issuing any NVMe commands.
+DMA still uses the page-aligned identity buffer. The reader copies each
+block from there to the verified alias. A failed mount releases the claim
+and halts startup. The completed snapshot remains pinned during user mode.
+
+The reader visits directories breadth first from inode 2. A fixed queue
+holds up to 128 unique inodes. Each row keeps the inode metadata, data
+address, parent and first directory entry. The arena holds 4 MiB, charging
+whole filesystem blocks per inode. Regular hard links reuse their inode
+and data. The reader zero-fills sparse regular-file holes, accepts inline
+symlinks up to 60 bytes and reads longer targets from mapped blocks.
+Targets must have 1 through 4,095 bytes and contain no NUL.
+
+Each directory must hold between one and 16 mapped blocks, start with
+dot and dot-dot, and have a unique parent. The reader checks dirent types
+against inode modes when a type is present. Unsupported special files,
+cycles, bad references and capacity exhaustion fail the complete mount.
+No partial namespace is published. Status codes identify geometry (1),
+inode (2), capacity (3), block transfer (4), directory (5), symlink (6),
+allocation or alias (7), file readback (8) and rollback failure (9).
+
 ## File access
 
-The root directory cache holds up to 16 filesystem blocks in logical order.
+The initial root probe caches up to 16 filesystem blocks in logical order.
 The reader requires a positive whole-block inode size, rejects holes, and
 uses a page-aligned scratch buffer for each transfer. The syscall path
 resolves the root and the cached regular file, including relative `openat`
-through a root fd. It performs no device I/O.
+through a root fd. File reads use the snapshot and perform no device I/O.
 
 Each block contains its own aligned record chain. Lookup, `getdents64` and
 directory `lseek` validate the whole cache, even after an early hit.

@@ -8,7 +8,10 @@ import subprocess
 import tempfile
 
 from ovmf_firmware import resolve_ovmf_pair
-from qemu_boot_test import EXT4_FILE_MARKER, EXT4_WRITE_MARKER, _read_log, prepare_nvme_image, run_boot_test
+from qemu_boot_test import (
+    EXT4_FILE_MARKER, EXT4_NAMESPACE_FAILED, EXT4_NAMESPACE_PREFIX, EXT4_WRITE_MARKER,
+    _read_log, prepare_nvme_image, run_boot_test,
+)
 
 
 BUILD = Path(__file__).resolve().parents[1] / "build"
@@ -66,7 +69,27 @@ def multiblock_root(image: Path) -> int:
     return first + BLOCK_SIZE - 12
 
 
-def boot(image: Path, name: str, *, rejected_stage: int | None = None) -> None:
+def nested_files(image: Path) -> int:
+    """Add a nested directory, a multi-page file and a relative fast link."""
+    payload = image.parent / "payload"
+    payload.write_bytes(b"A" * BLOCK_SIZE + b"B" * BLOCK_SIZE + b"end")
+    path = "/lost+found/nested"
+    commands = [f"mkdir {path}", f'write "{payload}" {path}/payload',
+                f"symlink {path}/link payload", "quit"]
+    subprocess.run(["debugfs", "-w", str(image)], input="\n".join(commands) + "\n",
+                   text=True, check=True, capture_output=True, timeout=15)
+    subprocess.run(["e2fsck", "-fn", str(image)], check=True, timeout=30, capture_output=True)
+    mapping = subprocess.run(["debugfs", "-R", f"bmap {path} 0", str(image)],
+                             text=True, check=True, capture_output=True, timeout=15)
+    start = int(mapping.stdout) * BLOCK_SIZE
+    block = image.read_bytes()[start:start + BLOCK_SIZE]
+    if not start or block[20:22] != b".." or b"payload" not in block:
+        raise ValueError("debugfs did not create the nested directory")
+    return start + 12
+
+
+def boot(image: Path, name: str, *, rejected_stage: int | None = None,
+         inodes: int | None = None, mount_error: int | None = None) -> None:
     code, variables, detail = resolve_ovmf_pair()
     if code is None or variables is None:
         raise RuntimeError(detail)
@@ -78,9 +101,13 @@ def boot(image: Path, name: str, *, rejected_stage: int | None = None) -> None:
     )
     output = _read_log(result.serial_log)
     passed = result.success
+    if inodes is not None:
+        passed = passed and f"{EXT4_NAMESPACE_PREFIX}{inodes:016X}" in output
+    if mount_error is not None:
+        passed = (result.status == "FATAL" and EXT4_WRITE_MARKER in output
+                  and f"{EXT4_NAMESPACE_FAILED}{mount_error:016X}" in output
+                  and EXT4_NAMESPACE_PREFIX not in output)
     if rejected_stage is not None:
-        # A rejected volume leaves the embedded fixture without /hello.txt.
-        # Its failure trap is expected only after this exact diagnosis.
         message = f"ext4 /hello.txt read failed; stage (hex): {rejected_stage:016X}"
         passed = (result.status == "FATAL" and message in output
                   and EXT4_FILE_MARKER not in output and EXT4_WRITE_MARKER not in output)
@@ -90,6 +117,15 @@ def boot(image: Path, name: str, *, rejected_stage: int | None = None) -> None:
 
 
 def main() -> None:
+    with tempfile.TemporaryDirectory(prefix="assembly-ext4-") as work:
+        image = prepare_nvme_image(Path(work))
+        parent_field = nested_files(image)
+        boot(image, "nested", inodes=6)
+        with image.open("r+b") as stream:
+            stream.seek(parent_field)
+            stream.write(struct.pack("<I", 2))  # should point at /lost+found
+        boot(image, "wrong-parent", mount_error=5)
+
     with tempfile.TemporaryDirectory(prefix="assembly-ext4-") as work:
         image = prepare_nvme_image(Path(work))
         tail = multiblock_root(image)

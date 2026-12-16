@@ -1,0 +1,198 @@
+"""Load raw inode records using the model and the kernel's NASM builder."""
+
+import ctypes as c
+from pathlib import Path
+import platform
+import shutil
+import struct
+import subprocess
+import tempfile
+import unittest
+
+from ext4_model import Ext4MountError, ext4_build_namespace
+
+
+ROOT = Path(__file__).resolve().parents[1]
+READ_INODE = c.CFUNCTYPE(c.c_void_p, c.c_uint32)
+COPY_BLOCK = c.CFUNCTYPE(c.c_int, c.c_void_p, c.c_uint32, c.c_void_p)
+HEADER = struct.Struct("<QIIIIIIQQII")
+ROW = struct.Struct("<IIIIIIQQQQII")
+
+
+def inode(mode, size, *, link=None, blocks=8, flags=0x80000):
+    record = bytearray(128)
+    struct.pack_into("<HHI", record, 0, mode, 0x1234, size)
+    struct.pack_into("<HHII", record, 24, 0xABCD, 2, blocks & 0xFFFFFFFF, flags)
+    struct.pack_into("<HHHH", record, 116, blocks >> 32, 0, 0x5678, 0x4321)
+    if link is not None:
+        record[40:40 + len(link)] = link
+    return bytes(record)
+
+
+def directory(number, parent, *children, size=4096, filetype=True):
+    block = bytearray(size)
+    offset = 0
+    entries = [(number, b".", 2), (parent, b"..", 2), *children]
+    for i, (ino, name, kind) in enumerate(entries):
+        length = (8 + len(name) + 3) & ~3 if i + 1 < len(entries) else size - offset
+        struct.pack_into("<IHBB", block, offset, ino, length, len(name), kind if filetype else 0)
+        block[offset + 8:offset + 8 + len(name)] = name
+        offset += length
+    return bytes(block)
+
+
+class NamespaceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.native = None
+        if (platform.system() != "Linux" or platform.machine() != "x86_64"
+                or not shutil.which("nasm") or not shutil.which("ld.lld")):
+            return
+        temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temp.cleanup)
+        library = Path(temp.name) / "namespace.so"
+        objects = []
+        for unit in ("ext4_directory", "ext4_namespace"):
+            obj = library.with_name(unit + ".o")
+            subprocess.run(["nasm", "-f", "elf64", "-I", str(ROOT) + "/",
+                            str(ROOT / "kernel/fs" / (unit + ".asm")), "-o", str(obj)], check=True)
+            objects.append(str(obj))
+        subprocess.run(["ld.lld", "-shared", "-Bsymbolic", "-z", "noexecstack",
+                        *objects, "-o", str(library)], check=True)
+        cls.native = c.CDLL(str(library)).ext4_namespace_build
+        cls.native.argtypes = [c.c_void_p]
+        cls.native.restype = c.c_int
+
+    def mount(self, records, blocks, expected=0, *, size=4096, capacity=65536,
+              filetype=True, ro_compat=0):
+        history = []
+
+        def read(ino, logical):
+            history.append((ino, logical))
+            if (ino, logical) not in blocks:
+                raise OSError
+            return blocks[ino, logical]
+
+        nodes = {}
+        try:
+            nodes = ext4_build_namespace(records.get, read, block_size=size,
+                                         has_filetype=filetype, capacity=capacity,
+                                         ro_compat=ro_compat)
+            status = 0
+        except Ext4MountError as exc:
+            status = exc.status
+        self.assertEqual(status, expected)
+        if self.native is None:
+            return nodes
+
+        buffers = {ino: c.create_string_buffer(data) for ino, data in records.items()}
+        by_address = {c.addressof(buf): ino for ino, buf in buffers.items()}
+        trace = []
+
+        @READ_INODE
+        def get_inode(ino):
+            return c.addressof(buffers[ino]) if ino in buffers else None
+
+        @COPY_BLOCK
+        def transfer(pointer, logical, destination):
+            key = (by_address[pointer], logical)
+            trace.append(key)
+            if key not in blocks:
+                return -1
+            if blocks[key] is None:
+                return 1
+            if len(blocks[key]) != size:
+                return -1
+            c.memmove(destination, blocks[key], size)
+            return 0
+
+        # Poison the destination so skipped hole writes cannot pass.
+        arena = c.create_string_buffer(b"\xA5" * capacity)
+        context = c.create_string_buffer(HEADER.size + 128 * ROW.size)
+        HEADER.pack_into(context, 0, c.addressof(arena), capacity, 0, size, 0xFFFFFFFF,
+                         filetype, ro_compat, c.cast(get_inode, c.c_void_p).value,
+                         c.cast(transfer, c.c_void_p).value, 0, 0)
+        self.assertEqual(self.native(context), expected)
+        self.assertEqual(history, trace)
+        header = HEADER.unpack_from(context)
+        self.assertEqual(header[-2], len(nodes))
+        used = sum((len(n.data) + size - 1) // size * size for n in nodes.values())
+        self.assertEqual(header[2], used)
+        for index, node in enumerate(nodes.values()):
+            row = ROW.unpack_from(context, HEADER.size + ROW.size * index)
+            self.assertEqual(row[:7], (node.inode, node.mode, node.uid, node.gid,
+                                       node.nlink, len(node.data), node.blocks))
+            self.assertEqual(row[10], node.kind)
+            self.assertEqual(c.c_uint32.from_address(row[8]).value, node.parent)
+            self.assertEqual(c.string_at(row[7], len(node.data)), node.data)
+            if node.name:
+                self.assertEqual(c.string_at(row[9] + 8, len(node.name)), node.name)
+        return nodes
+
+    def test_nested_sparse_hard_links_and_fast_symlink(self):
+        for size in (1024, 2048, 4096):
+            for flag in (True, False):
+                records = {
+                    2: inode(0o040755, size), 11: inode(0o040755, size),
+                    13: inode(0o100755, 2 * size + 3, blocks=1 << 33, flags=0xC0000),
+                    17: inode(0o120777, 4, link=b"tool", blocks=0, flags=0),
+                }
+                blocks = {
+                    (2, 0): directory(2, 2, (11, b"bin", 2), (13, b"alias", 1),
+                                      size=size, filetype=flag),
+                    (11, 0): directory(11, 2, (13, b"tool", 1), (17, b"sh", 7),
+                                       size=size, filetype=flag),
+                    (13, 0): b"A" * size, (13, 1): None, (13, 2): b"end".ljust(size, b"x"),
+                }
+                nodes = self.mount(records, blocks, size=size, capacity=size * 6,
+                                   filetype=flag, ro_compat=8)
+                self.assertEqual(nodes[13].data, b"A" * size + bytes(size) + b"end")
+                self.assertEqual(nodes[13].blocks, (1 << 33) * (size // 512))
+                self.assertEqual(nodes[13].uid, 0x56781234)
+                self.assertEqual(nodes[13].gid, 0x4321ABCD)
+                self.assertEqual(nodes[17].data, b"tool")
+                self.mount(records, blocks, 3, size=size, capacity=size * 6 - 1,
+                           filetype=flag, ro_compat=8)
+                self.mount(records, blocks, 2, size=size, filetype=flag)
+
+    def test_unpublished_on_missing_inode_or_failed_read(self):
+        records = {2: inode(0o040755, 4096), 7: inode(0o100644, 4097)}
+        blocks = {(2, 0): directory(2, 2, (7, b"file", 1)), (7, 0): b"z" * 4096}
+        self.mount({}, blocks, 2)
+        self.mount(records, blocks, 4)
+        self.mount(records, {(2, 0): None}, 4)
+        self.mount(records, blocks, 1, size=8192)
+        self.mount(records, blocks, 1, capacity=4194305)
+        self.mount(records, blocks, 3, capacity=4096)
+        self.mount({**records, 7: inode(0o040755, 4096)}, blocks, 2)
+
+    def test_invalid_parents_or_directory_aliases(self):
+        records = {2: inode(0o040755, 4096), 9: inode(0o040755, 4096)}
+        root = directory(2, 2, (9, b"sub", 2))
+        for child in (directory(9, 9), directory(9, 2, (2, b"loop", 2)),
+                      directory(9, 2, (9, b"again", 0)), directory(9, 2, (7, b"..", 1))):
+            self.mount(records, {(2, 0): root, (9, 0): child}, 5)
+        alias = directory(2, 2, (9, b"sub", 0), (9, b"alias", 0))
+        self.mount(records, {(2, 0): alias}, 5)
+        self.mount(records, {(2, 0): directory(2, 2, (9, b"child", 2)), (9, 0): bytes(4096)}, 5)
+
+    def test_block_symlinks_and_invalid_targets(self):
+        records = {2: inode(0o040755, 4096), 3: inode(0o120777, 65)}
+        blocks = {(2, 0): directory(2, 2, (3, b"link", 7)), (3, 0): b"x" * 4096}
+        self.assertEqual(self.mount(records, blocks)[3].data, b"x" * 65)
+        self.mount(records, {**blocks, (3, 0): None}, 4)
+        self.mount(records, {**blocks, (3, 0): bytes(4096)}, 6)
+        for length in (0, 61, 4096):
+            self.mount({**records, 3: inode(0o120777, length, blocks=0)}, blocks, 6)
+
+    def test_exact_node_limit_and_empty_files(self):
+        records = {index: inode(0o100644, 0) for index in range(3, 131)}
+        records[2] = inode(0o040755, 4096)
+        entries = [(i, str(i).encode(), 1) for i in range(3, 131)]
+        nodes = self.mount(records, {(2, 0): directory(2, 2, *entries[:-1])})
+        self.assertEqual(len(nodes), 128)
+        self.mount(records, {(2, 0): directory(2, 2, *entries)}, 3)
+
+
+if __name__ == "__main__":
+    unittest.main()

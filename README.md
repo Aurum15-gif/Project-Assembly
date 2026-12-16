@@ -4,9 +4,9 @@ An x86-64 operating-system project targeting the HP Pavilion Gaming Desktop TG01
 
 ## Current status
 
-**Stage 6 — Linux syscall ABI core, through M394.** Stages 0–5 are complete. The kernel boots in QEMU, reads and overwrites `/hello.txt` on ext4, and runs an embedded CPL3 program that enumerates the root through a duplicated descriptor and reads the file. The [ext4 reader](docs/EXT4.md) walks indexed extents and caches up to 16 root directory blocks.
+**Stage 6 — Linux syscall ABI core, through M395.** Stages 0–5 are complete. The kernel boots in QEMU, reads and overwrites `/hello.txt`, and loads a [bounded ext4 snapshot](docs/EXT4.md). An embedded CPL3 program enumerates the root through a duplicated descriptor and reads the file from the snapshot.
 
-The Stage 6 completion test requires a static BusyBox shell to run its script. The pinned BusyBox 1.37.0 image boots through kernel readiness. `make busybox-test` still reports `BUSYBOX_NOT_RUN` because nested path resolution and ext4-backed execution are missing. Process creation and reaping, and signal delivery remain open.
+The pinned BusyBox 1.37.0 image loads all eight inodes, including the shell binary and script. User path lookup still exposes only the root and `/hello.txt`. The Stage 6 completion test, `make busybox-test`, reports `BUSYBOX_NOT_RUN` until nested lookup and execution from disk work. Process creation, reaping and signal delivery remain open.
 
 ## Where to look
 

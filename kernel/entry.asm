@@ -42,6 +42,11 @@ global kernel_user_exit_handler
 EXTERN kernel_elf64_build_plan
 EXTERN ext4_map_extent_block
 EXTERN ext4_validate_directory
+EXTERN ext4_namespace_build
+EXTERN ext4_namespace_find
+EXTERN page_allocator_allocate
+EXTERN page_allocator_release
+EXTERN page_allocator_mapping_resolve_direct_alias
 EXTERN kernel_elf64_build_page_plan
 EXTERN kernel_elf64_materialize_backing
 EXTERN kernel_elf64_prepare_initial_stack
@@ -3920,6 +3925,16 @@ kernel_idle:
     mov dword [rel kernel_elf64_direct_alias_context + PAGE_ALLOCATOR_DIRECT_ALIAS_CONTEXT.flags], PAGE_ALLOCATOR_DIRECT_ALIAS_CONTEXT_VALID
     mov dword [rel kernel_elf64_direct_alias_context + PAGE_ALLOCATOR_DIRECT_ALIAS_CONTEXT.reserved], 0
 
+    ; Snapshot the volume before allocating any user-image frames. The
+    ; process inherits the supervisor direct map, never the NVMe doorbells.
+    call ext4_namespace_mount
+    test eax, eax
+    jnz .ext4_namespace_failed
+    lea rdi, [rel serial_ext4_namespace_ready]
+    call arch_serial_write
+    mov edi, [rel ext4_namespace + EXT4_NAMESPACE.count]
+    call arch_serial_write_hex64
+
     lea rdi, [rel kernel_elf64_test_image]
     lea rsi, [rel kernel_elf64_test_page_plan]
     lea rdx, [rel kernel_elf64_test_backing_plan]
@@ -5242,6 +5257,14 @@ kernel_idle:
 .ap_timer_delivery_halt:
     jmp kernel_halt
 
+.ext4_namespace_failed:
+    mov [rel ext4_namespace_error], eax
+    lea rdi, [rel serial_ext4_namespace_failed]
+    call arch_serial_write
+    mov edi, [rel ext4_namespace_error]
+    call arch_serial_write_hex64
+    jmp kernel_halt
+
 .elf64_plan_failed:
     mov eax, [rel kernel_elf64_test_status]
     test eax, eax
@@ -5846,6 +5869,162 @@ ext4_inode_first_block:
     ret
 .first_fail:
     xor eax, eax
+    ret
+
+; The paging lock covers claims and alias proofs only. The BSP is still
+; alone during all NVMe reads. Retain the claim for the lifetime of the
+; snapshot, independently of the user image's access registry.
+ext4_namespace_mount:
+    push rbx
+    push r12
+    push r13
+    pushfq
+    pop r13
+    cli
+    mov ebx, 7
+    cmp dword [rel ext4_file_inode_num], 0
+    je .return
+    lea r12, [rel ext4_namespace]
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .return
+    lea rdi, [rel page_allocator_info_record]
+    mov esi, EXT4_CACHE_PAGE_COUNT
+    mov edx, 1
+    mov ecx, PAGE_OWNER_DRIVER
+    lea r8, [rel ext4_namespace_physical]
+    call page_allocator_allocate
+    test eax, eax
+    jz .unlock
+    lea rdi, [rel page_allocator_info_record]
+    mov rsi, [rel ext4_namespace_physical]
+    test rsi, rsi
+    jz .rollback
+    mov rdx, rsi
+    add rdx, EXT4_CACHE_BYTES
+    jc .rollback
+    mov ecx, PAGE_OWNER_DRIVER
+    call page_access_owner_contains
+    test eax, eax
+    jnz .rollback
+    mov rdi, [rel ext4_namespace_physical]
+    mov esi, EXT4_CACHE_PAGE_COUNT
+    lea rdx, [rel kernel_elf64_direct_alias_context]
+    call page_allocator_mapping_resolve_direct_alias
+    test rax, rax
+    jz .rollback
+    mov [r12 + EXT4_NAMESPACE.arena], rax
+    call paging_global_lock_release
+    mov dword [r12 + EXT4_NAMESPACE.capacity], EXT4_CACHE_BYTES
+    mov eax, [rel ext4_block_size]
+    mov [r12 + EXT4_NAMESPACE.block_size], eax
+    mov eax, [rel ext4_inode_count]
+    mov [r12 + EXT4_NAMESPACE.inode_count], eax
+    movzx eax, byte [rel ext4_dirent_has_filetype]
+    mov [r12 + EXT4_NAMESPACE.has_filetype], eax
+    mov eax, [rel ext4_feature_ro_compat]
+    mov [r12 + EXT4_NAMESPACE.ro_compat], eax
+    lea rax, [rel ext4_namespace_read_inode]
+    mov [r12 + EXT4_NAMESPACE.read_inode], rax
+    lea rax, [rel ext4_namespace_copy_block]
+    mov [r12 + EXT4_NAMESPACE.copy_block], rax
+    mov rdi, r12
+    call ext4_namespace_build
+    mov ebx, eax
+    test eax, eax
+    jnz .discard
+    ; The existing user probe must read exactly the post-write file, even
+    ; after the DMA scratch page has been reused for unrelated files.
+    mov ebx, 8
+    mov rdi, r12
+    mov esi, [rel ext4_file_inode_num]
+    call ext4_namespace_find
+    test rax, rax
+    jz .discard
+    cmp dword [rax + EXT4_NODE.kind], 1
+    jne .discard
+    cmp dword [rax + EXT4_NODE.size], ext4_new_text_len
+    jne .discard
+    mov rsi, [rax + EXT4_NODE.data]
+    lea rdi, [rel ext4_new_text]
+    mov ecx, ext4_new_text_len
+    cld
+    repe cmpsb
+    jne .discard
+    mov [rel ext4_hello_cached], rax
+    xor ebx, ebx
+    jmp .return
+.discard:
+    mov dword [r12 + EXT4_NAMESPACE.count], 0
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .release_failed
+.rollback:
+    mov qword [r12 + EXT4_NAMESPACE.arena], 0
+    lea rdi, [rel page_allocator_info_record]
+    mov rsi, [rel ext4_namespace_physical]
+    mov edx, EXT4_CACHE_PAGE_COUNT
+    mov ecx, PAGE_OWNER_DRIVER
+    call page_allocator_release
+    test eax, eax
+    jz .unlock_failed
+    mov qword [rel ext4_namespace_physical], 0
+.unlock:
+    call paging_global_lock_release
+    jmp .return
+.unlock_failed:
+    call paging_global_lock_release
+.release_failed:
+    mov ebx, 9
+.return:
+    push r13
+    popfq
+    mov eax, ebx
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+ext4_namespace_read_inode:
+    push rbx
+    mov rbx, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
+    call ext4_load_inode
+    pop rbx
+    ret
+
+; DMA targets only an identity-mapped page. The destination is a supervisor
+; direct alias and must never be passed to the NVMe controller as a PRP.
+ext4_namespace_copy_block:
+    push rbx
+    push r12
+    push r13
+    mov r12, rdx
+    mov rbx, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
+    call ext4_inode_map_block
+    test rax, rax
+    js .bad
+    jz .hole
+    mov rsi, rax
+    lea rdi, [rel ext4_data_block]
+    call ext4_read_block
+    test eax, eax
+    jnz .bad
+    mov rdi, r12
+    lea rsi, [rel ext4_data_block]
+    mov ecx, [rel ext4_block_size]
+    cld
+    rep movsb
+    xor eax, eax
+    jmp .return
+.hole:
+    mov eax, 1
+    jmp .return
+.bad:
+    mov eax, -1
+.return:
+    pop r13
+    pop r12
+    pop rbx
     ret
 
 ; RDI=directory inode, RSI=destination (EXT4_DIRECTORY_CACHE_BYTES),
@@ -11992,7 +12171,7 @@ kernel_user_exit_handler:
 
 .sys_read_ext4:
     ; M385: read from the cached ext4 file data block with a shared open-file
-    ; offset. ext4_read_hello bounds the file to one page before this CPL3 path.
+    ; offset. Data lives in the verified read-only namespace snapshot.
     mov r14, [rbx + IRQ_FRAME_RDX_OFFSET]
     test r14, r14
     jz .sys_ret_zero
@@ -12016,8 +12195,8 @@ kernel_user_exit_handler:
     jz .sys_misc_efault
     mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
     mov rsi, [r13 + LINUX_EXT4_FD_OFFSET]
-    lea rdx, [rel ext4_data_block]
-    add rsi, rdx
+    mov rdx, [rel ext4_hello_cached]
+    add rsi, [rdx + EXT4_NODE.data]
     mov rcx, r14
     cld
     rep movsb
@@ -14841,6 +15020,10 @@ serial_kernel_elf64_page_plan_ready:
     db 'Project Assembly: ELF64 page-granular mapping plan passed; ELF segment pages not mapped yet', 13, 10, 0
 serial_kernel_elf64_page_plan_failed:
     db 'Project Assembly: ELF64 page-plan preparation failed; status (hex): ', 0
+serial_ext4_namespace_ready:
+    db 'Project Assembly: ext4 namespace loaded, unique inodes (hex): ', 0
+serial_ext4_namespace_failed:
+    db 'Project Assembly: ext4 namespace rejected, status (hex): ', 0
 serial_kernel_elf64_backing_ready:
     db 'Project Assembly: ELF64 image pages allocated, verified, zeroed and populated; still supervisor-only', 13, 10, 0
 serial_kernel_elf64_initial_stack_ready:
@@ -15508,6 +15691,15 @@ ext4_inode_offset:
 alignb 8
 ext4_block_count:
     resq 1
+alignb 8
+ext4_namespace:
+    resb EXT4_NAMESPACE_size
+ext4_namespace_physical:
+    resq 1
+ext4_hello_cached:
+    resq 1
+ext4_namespace_error:
+    resd 1
 ext4_dir_size:
     resd 1
 ext4_inode_count:
