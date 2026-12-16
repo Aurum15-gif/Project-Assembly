@@ -865,3 +865,17 @@ in alias checks. At most one metadata block is allocated per transaction;
 full indexed roots and deeper changes remain unsupported. Tests cover
 full and nearly full leaves, insufficient space, further append and release,
 plus a QEMU fragmented external-leaf growth fixture.
+
+## M440 indexed root promotion
+
+When all four inline indexes are occupied and the rightmost leaf fills,
+reserve a new leaf and a new external index. Copy the four original
+indexes, add the fifth, and stage a single depth-two inline index. Preserve
+prior children and stage any changes to the previous rightmost leaf.
+Count both new metadata reservations, check data/inode aliases against
+all six metadata blocks, and publish leaves, then external index, then
+inode after allocation metadata. Reject insufficient space before writes.
+The model covers promotion, subsequent staged append, ENOSPC and rejection
+of later depth-two release; QEMU verifies the resulting topology, checksums,
+retained children, data and allocation counters with e2fsck. Subsequent
+extent-changing depth-two transactions and crash atomicity remain open.

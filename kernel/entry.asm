@@ -6020,7 +6020,7 @@ ext4_alloc_prepare:
     mov eax, [rel ext4_alloc_count]
     test eax, eax
     js .unsupported
-    cmp eax, EXT4_CACHE_BYTES / 4096 + 1
+    cmp eax, EXT4_CACHE_BYTES / 4096 + 2
     jae .unsupported
     inc eax
     shl eax, 3
@@ -6320,14 +6320,10 @@ ext4_alloc_prepare:
     movzx eax, word [r8 + 4]
     cmp r9d, eax
     jb .append_slot
-    ; Promote an inline root or add a rightmost indexed child. Bound each
-    ; append transaction to one new metadata block.
+    ; Allocate at most one new leaf; a full indexed root additionally
+    ; needs one new external index. Never grow the tree twice per sync.
     cmp byte [rel ext4_alloc_new_leaf], 0
     jne .unsupported
-    cmp qword [rel ext4_alloc_leaf_block], 0
-    je .new_leaf_space
-    cmp word [rel ext4_alloc_leaf + 2], EXT4_EXTENT_ROOT_MAX
-    jae .unsupported
 .new_leaf_space:
     ; The current free candidate is data. Reserve another free block for
     ; the leaf, respecting the reserved pool and the inode sector limit.
@@ -6412,12 +6408,72 @@ ext4_alloc_prepare:
     movzx ecx, word [rel ext4_alloc_leaf + 2]
     lea rdi, [rel ext4_alloc_index_blocks]
     mov [rdi + rcx * 8], r10
+    cmp ecx, EXT4_EXTENT_ROOT_MAX
+    je .promote_index
     imul ecx, EXT4_EXTENT_SIZE
     lea rdi, [rel ext4_alloc_leaf + EXT4_EXT_HEADER_SIZE]
     mov [rdi + rcx], r13d
     mov [rdi + rcx + 4], r10d
     mov dword [rdi + rcx + 8], 0
     inc word [rel ext4_alloc_leaf + 2]
+    jmp .init_new_external
+.promote_index:
+    ; The fifth leaf is already staged. Reserve one more free block
+    ; beyond it for an external index, without consuming reserved space.
+    mov eax, [rbp + EXT4_SB_RESERVED_BLOCKS_LO]
+    inc eax
+    cmp [rbp + EXT4_SB_FREE_BLOCKS_LO], eax
+    jbe .full
+    mov eax, [rel ext4_alloc_count]
+    add eax, 2
+    shl eax, 3
+    add eax, [rsp + 12]
+    jc .unsupported
+    lea rdi, [rel ext4_alloc_bitmap]
+    lea r11d, [r10 + 1]
+.find_parent_block:
+    cmp r11, [rel ext4_block_count]
+    jae .full
+    bt dword [rdi], r11d
+    jnc .reserve_parent_block
+    inc r11d
+    jmp .find_parent_block
+.reserve_parent_block:
+    bts dword [rdi], r11d
+    jc .bad
+    mov [rel ext4_alloc_parent_block], r11
+    mov [rel ext4_alloc_index_blocks + (EXT4_EXTENT_ROOT_MAX + 1) * 8], r11
+    dec word [r12 + EXT4_BG_FREE_BLOCKS_LO]
+    dec dword [rbp + EXT4_SB_FREE_BLOCKS_LO]
+    inc dword [rel ext4_alloc_count]
+    ; Copy all four old indexes and append the new rightmost one.
+    lea rdi, [rel ext4_alloc_parent]
+    xor eax, eax
+    mov ecx, 4096 / 8
+    cld
+    rep stosq
+    lea rsi, [rel ext4_alloc_leaf]
+    lea rdi, [rel ext4_alloc_parent]
+    mov ecx, (EXT4_EXT_HEADER_SIZE + EXT4_EXTENT_ROOT_MAX * EXT4_EXTENT_SIZE) / 4
+    rep movsd
+    mov word [rel ext4_alloc_parent + 2], EXT4_EXTENT_ROOT_MAX + 1
+    mov word [rel ext4_alloc_parent + 4], 340
+    lea rdi, [rel ext4_alloc_parent + EXT4_EXT_HEADER_SIZE + EXT4_EXTENT_ROOT_MAX * EXT4_EXTENT_SIZE]
+    mov [rdi], r13d
+    mov [rdi + 4], r10d
+    ; Replace the inline root with a single depth-two index.
+    mov edx, [rel ext4_alloc_leaf + EXT4_EXT_HEADER_SIZE]
+    lea rdi, [rel ext4_alloc_leaf]
+    xor eax, eax
+    mov ecx, (EXT4_EXT_HEADER_SIZE + EXT4_EXTENT_ROOT_MAX * EXT4_EXTENT_SIZE) / 4
+    rep stosd
+    mov word [rel ext4_alloc_leaf], EXT4_EXT_MAGIC
+    mov word [rel ext4_alloc_leaf + 2], 1
+    mov word [rel ext4_alloc_leaf + 4], EXT4_EXTENT_ROOT_MAX
+    mov word [rel ext4_alloc_leaf + 6], 2
+    mov [rel ext4_alloc_leaf + EXT4_EXT_HEADER_SIZE], edx
+    mov [rel ext4_alloc_leaf + EXT4_EXT_HEADER_SIZE + 4], r11d
+.init_new_external:
     lea rdi, [rel ext4_alloc_external]
     xor eax, eax
     mov ecx, 4096 / 8
@@ -6658,6 +6714,19 @@ ext4_alloc_leaf_publish:
     lea rdi, [rel ext4_alloc_external]
     mov rsi, [rel ext4_alloc_leaf_block]
     call ext4_alloc_write_verify
+    test eax, eax
+    jnz .return
+    ; Only after both leaves are durable may their new parent be written.
+    cmp qword [rel ext4_alloc_parent_block], 0
+    je .none
+    mov eax, [rel ext4_alloc_leaf_seed]
+    lea rdi, [rel ext4_alloc_parent]
+    mov ecx, 4092
+    call ext4_crc32c
+    mov [rel ext4_alloc_parent + 4092], eax
+    lea rdi, [rel ext4_alloc_parent]
+    mov rsi, [rel ext4_alloc_parent_block]
+    call ext4_alloc_write_verify
     jmp .return
 .none:
     xor eax, eax
@@ -6719,11 +6788,12 @@ ext4_snapshot_sync:
     mov dword [rel ext4_alloc_row], -1
     mov qword [rel ext4_alloc_leaf_block], 0
     mov qword [rel ext4_alloc_previous_leaf_block], 0
+    mov qword [rel ext4_alloc_parent_block], 0
     mov byte [rel ext4_alloc_new_leaf], 0
     mov byte [rel ext4_alloc_leaf_collapsed], 0
     lea rdi, [rel ext4_alloc_index_blocks]
     xor eax, eax
-    mov ecx, EXT4_EXTENT_ROOT_MAX
+    mov ecx, EXT4_EXTENT_ROOT_MAX + 2
     cld
     rep stosq
     lea rdi, [rel ext4_resize_plan]
@@ -7043,7 +7113,7 @@ ext4_snapshot_sync:
     cmp [rdi], rax
     je .bad
     lea r8, [rel ext4_alloc_index_blocks]
-    mov r9d, EXT4_EXTENT_ROOT_MAX
+    mov r9d, EXT4_EXTENT_ROOT_MAX + 2
 .check_child_data:
     mov rdx, [r8]
     cmp [rdi], rdx
@@ -7082,7 +7152,7 @@ ext4_snapshot_sync:
     cmp rax, [rel ext4_alloc_bitmap_block]
     je .bad
     lea r8, [rel ext4_alloc_index_blocks]
-    mov ecx, EXT4_EXTENT_ROOT_MAX
+    mov ecx, EXT4_EXTENT_ROOT_MAX + 2
 .check_child_inode:
     cmp rax, [r8]
     je .bad
@@ -19843,6 +19913,8 @@ ext4_alloc_leaf_block:
     resq 1
 ext4_alloc_previous_leaf_block:
     resq 1
+ext4_alloc_parent_block:
+    resq 1
 ext4_alloc_leaf_seed:
     resd 1
 ext4_alloc_new_leaf:
@@ -19851,7 +19923,7 @@ ext4_alloc_leaf_collapsed:
     resb 1
 alignb 8
 ext4_alloc_index_blocks:
-    resq EXT4_EXTENT_ROOT_MAX
+    resq EXT4_EXTENT_ROOT_MAX + 2
 ext4_release_blocks:
     resq EXT4_CACHE_BYTES / 4096 + EXT4_EXTENT_ROOT_MAX
 ext4_alloc_leaf:
@@ -19948,6 +20020,8 @@ ext4_alloc_bitmap:
 ext4_alloc_external:
     resb 4096
 ext4_alloc_previous_external:
+    resb 4096
+ext4_alloc_parent:
     resb 4096
 alignb 4096
 ext4_root_dir_block:
