@@ -129,9 +129,11 @@ theorem ext4DecodeNameLengthInstructions_refines
             rcases hTailSpec with
               ⟨⟨⟨⟨hInode, hRecLen⟩, hLowZero⟩, hHighDE⟩, hRemaining⟩
             exact ⟨hInode, hRecLen, hLowZero, hHighDE, hRemaining⟩
-          rcases hTailParts with ⟨_, _, hLowZero, hHighDE, _⟩
+          rcases hTailParts with ⟨_, _, hLowZero, hHighDE, hRemaining⟩
+          have hTailSpec12 : legacyChecksumTail bytes offset 12 = true := by
+            simpa [hRemaining] using hTailSpec
           simp [ext4DecodeNameLengthInstructions, recordNameLength,
-            low, high, hTailSpec, hTailAsm, hLowZero, hHighDE]
+            low, high, hTailSpec12, hTailAsm, hLowZero, hHighDE, hRemaining]
         · have hTailAsmFalse : ¬ (readLE32 bytes offset = 0 ∧
               readLE32 bytes (offset + 4) = 0xDE00000C ∧ remaining = 12) := by
             intro h
