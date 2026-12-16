@@ -2252,10 +2252,20 @@ class BootstrapSyscallState:
             return -LINUX_ENOTDIR
         if not parent.nlink:
             return -LINUX_ENOENT
-        if len(self.namespace) >= EXT4_CACHE_MAX_NODES:
+        # M408: reuse an unlinked row only after all direct and ancestor
+        # pins are gone. Keep dictionary order to mirror stable row order.
+        pins = {self.cwd_inode}
+        pins.update(d.inode for d in self.regular_files.values())
+        pins.update(d.inode for d in self.directories.values())
+        pins.update(n.parent for n in self.namespace.values()
+                    if n.kind == 2 and n.parent != n.inode)
+        reusable = next((n.inode for n in self.namespace.values()
+                         if n.inode >= 11 and not n.nlink and n.inode not in pins), None)
+        if reusable is None and len(self.namespace) >= EXT4_CACHE_MAX_NODES:
             return -LINUX_ENOSPC
-        inode = next((i for i in range(11, min(self.root_inode_count + 1, 11 + EXT4_CACHE_MAX_NODES))
-                      if i not in self.namespace), None)
+        inode = reusable if reusable is not None else next((
+            i for i in range(11, min(self.root_inode_count + 1, 11 + EXT4_CACHE_MAX_NODES))
+            if i not in self.namespace), None)
         if inode is None:
             return -LINUX_ENOSPC
         block = self.root_block_size
@@ -2294,6 +2304,12 @@ class BootstrapSyscallState:
                 return error
             parent = self.namespace[parent_inode]
             directory = bytearray(parent.data)
+        if reusable is not None:
+            # The superseded backing is still charged to the arena even
+            # after the inode row is overwritten.
+            if self.snapshot_used is None:
+                self.snapshot_used = used
+            self.snapshot_capacities.pop(reusable, None)
         kind = 2 if is_dir else 1
         filetype = kind if self.root_dirent_has_filetype else 0
         struct.pack_into("<IHBB", directory, entry, inode, length, len(name), filetype)

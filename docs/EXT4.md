@@ -308,3 +308,17 @@ EOF. A detached working directory returns ENOENT from getcwd; creation
 inside a detached directory fails. The backing and node reservation remain
 retained; recreating the name allocates a distinct inode. Permission
 checks, reclamation and disk writeback remain deferred.
+
+## M408 detached inode reuse
+
+Creation preferentially selects an existing zero-link inode row with an
+inode number of at least 11, provided no active file or directory open
+description, current working directory, or other directory's parent pointer
+references it. Even detached descendants can retain their parent until they
+are themselves reused. Selection does not modify the row; all creation and
+parent-growth checks must succeed first. The chosen row is initialized in
+place with the same inode number and a reset backing-capacity entry. Other
+row pointers and directory cookies remain stable. The old backing reservation
+is still charged to the monotonic arena, so this milestone reclaims inode
+slots, not backing bytes. This supports repeated creation and deletion of
+empty files beyond the 128-row limit without exhausting the inode table.

@@ -433,3 +433,5 @@ Notes:
 | M406 | Create volatile directories with mkdir/mkdirat, dot records, parent link counts and atomic capacity checks | [progress note](progress/assembly-m406-progress-info.txt) |
 
 | M407 | Remove empty snapshot directories, preserving detached descriptions and parent link counts | [progress note](progress/assembly-m407-progress-info.txt) |
+
+| M408 | Reuse detached inode rows after descriptor, cwd and directory ancestry pins are gone | [progress note](progress/assembly-m408-progress-info.txt) |

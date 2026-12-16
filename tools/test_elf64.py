@@ -2855,6 +2855,87 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(state.namespace[stat(new)[0]].data, b"")
         self.assertTrue(state.snapshot_dirty)
 
+    def test_snapshot_reuse_unpinned_inode_rows(self) -> None:
+        from ext4_model import EXT4_CACHE_MAX_NODES, ext4_build_namespace, ext4_namespace_lookup
+        from test_ext4_lookup import tree
+
+        records, blocks = tree()
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+
+        def call(number, **kwargs):
+            return self._dispatch(state, syscall_number=number, **kwargs)
+
+        def mem(path):
+            return dict(readable_ranges=((0x1000, 0x2000),),
+                        user_memory={0x1000: path + b"\0"})
+
+        def op(path, flags=0, dirfd=LINUX_AT_FDCWD):
+            return call(LINUX_SYS_OPENAT, arg0=dirfd, arg1=0x1000, arg2=flags,
+                        arg3=0o600, **mem(path)).return_value
+
+        def remove(path, directory=False):
+            return call(LINUX_SYS_UNLINKAT, arg0=LINUX_AT_FDCWD, arg1=0x1000,
+                        arg2=0x200 if directory else 0, **mem(path)).return_value
+
+        def mkdir(path):
+            return call(LINUX_SYS_MKDIR, arg0=0x1000, arg1=0o755, **mem(path)).return_value
+
+        def close(fd):
+            self.assertEqual(call(LINUX_SYS_CLOSE, arg0=fd).return_value, 0)
+
+        def lookup(path):
+            return ext4_namespace_lookup(state.namespace, 2, path, follow=False)
+
+        fd = op(b"/old", 0xC2)
+        old = lookup(b"/old")
+        self.assertEqual(call(LINUX_SYS_WRITE, arg0=fd, arg1=0x2000, arg2=3,
+                              readable_ranges=((0x2000, 0x2003),),
+                              user_memory={0x2000: b"old"}).return_value, 3)
+        duplicate = call(LINUX_SYS_DUP, arg0=fd).return_value
+        self.assertEqual(remove(b"/old"), 0)
+        close(fd)
+        newfd = op(b"/new", 0xC2)
+        new = lookup(b"/new")
+        self.assertNotEqual(new, old)
+        close(newfd)
+        self.assertEqual(state.namespace[old].data, b"old")
+        close(duplicate)
+        used = state.snapshot_used
+        for _ in range(EXT4_CACHE_MAX_NODES + 10):
+            fd = op(b"/loop", 0xC2)
+            self.assertGreaterEqual(fd, 0)
+            self.assertEqual(lookup(b"/loop"), old)
+            self.assertEqual(state.namespace[old].data, b"")
+            self.assertNotIn(old, state.snapshot_capacities)
+            close(fd)
+            self.assertEqual(remove(b"/loop"), 0)
+        self.assertEqual(state.snapshot_used, used)
+        self.assertEqual(lookup(b"/new"), new)
+
+        # A detached descendant's ".." still references its parent, even
+        # after both names are gone. Neither row may be overwritten.
+        self.assertEqual(mkdir(b"/parent"), 0)
+        parent = lookup(b"/parent")
+        self.assertEqual(mkdir(b"/parent/child"), 0)
+        child = lookup(b"/parent/child")
+        childfd = op(b"/parent/child", 0x10000)
+        self.assertEqual(call(LINUX_SYS_FCHDIR, arg0=childfd).return_value, 0)
+        self.assertEqual(remove(b"/parent/child", True), 0)
+        self.assertEqual(remove(b"/parent", True), 0)
+        close(childfd)
+        fd = op(b"/other", 0xC2)
+        self.assertNotIn(lookup(b"/other"), (parent, child))
+        close(fd)
+        self.assertEqual(ext4_namespace_lookup(state.namespace, child, b".."), parent)
+        self.assertEqual(call(LINUX_SYS_CHDIR, arg0=0x1000, **mem(b"/")).return_value, 0)
+        fd = op(b"/reuse-child", 0xC2)
+        self.assertEqual(lookup(b"/reuse-child"), child)
+        close(fd)
+        fd = op(b"/reuse-parent", 0xC2)
+        self.assertEqual(lookup(b"/reuse-parent"), parent)
+        close(fd)
+
     def test_snapshot_rmdir_detaches_empty_directory(self) -> None:
         from ext4_model import ext4_build_namespace, ext4_namespace_lookup
         from test_ext4_lookup import tree
