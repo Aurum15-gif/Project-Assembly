@@ -441,3 +441,5 @@ Notes:
 | M410 | Reclaim contiguous superseded snapshot relocation ranges for subsequent growth | [progress note](progress/assembly-m410-progress-info.txt) |
 
 | M411 | Integrate directory creation with reclaimed backing and transactional parent/child allocation planning | [progress note](progress/assembly-m411-progress-info.txt) |
+
+| M412 | Rename regular-file and symlink names while preserving open inode descriptions | [progress note](progress/assembly-m412-progress-info.txt) |
