@@ -17,7 +17,8 @@ from ext4_model import (Ext4MountError, ext4_build_namespace, ext4_read_file_ran
                         ext4_original_directory_block, ext4_original_directory_validate,
                         ext4_materialize_directory, ext4_canonical_entry, ext4_original_canonical_entry,
                         ext4_materialize_snapshot_row, ext4_directory_uses_disk,
-                        ext4_original_directory_lookup, ext4_discover_directory_row)
+                        ext4_original_directory_lookup, ext4_discover_directory_row,
+                        ext4_original_symlink_target)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1225,6 +1226,89 @@ class NamespaceTests(unittest.TestCase):
         alias = directory(2, 2, (9, b"sub", 0), (9, b"alias", 0))
         self.mount(records, {(2, 0): alias}, 5)
         self.mount(records, {(2, 0): directory(2, 2, (9, b"child", 2)), (9, 0): bytes(4096)}, 5)
+
+    def test_original_symlink_target_and_lazy_expansion(self):
+        for size in (1024, 2048, 4096):
+            target = b"/" + b"/" * (size + 4) + b"file" if size < 4096 else b"/file"
+            records = {2: inode(0o040755, size),
+                       11: inode(0o120777, 4, link=b"file", blocks=0, flags=0),
+                       12: inode(0o120777, len(target)), 13: inode(0o100644, 0)}
+            blocks = {(2, 0): directory(2, 2, (11, b"fast", 7),
+                                        (12, b"slow", 7), (13, b"file", 1), size=size)}
+            for offset in range(0, len(target), size):
+                blocks[12, offset // size] = target[offset:offset + size].ljust(size, b"\x00")
+            nodes = self.mount(records, blocks, size=size, deferred_lazy=True)
+            for number in (11, 12):
+                node = nodes[number]
+                nodes[number] = replace(node, data=None, logical_size=len(node.data))
+            kwargs = dict(block_size=size, inode_count=100, read_inode=records.get,
+                          read_block=lambda i, n: blocks.get((i, n)))
+            def target_reader(node):
+                return ext4_original_symlink_target(node, **kwargs)[1]
+            self.assertEqual(target_reader(nodes[11]), b"file")
+            self.assertEqual(target_reader(nodes[12]), target)
+            self.assertEqual(ext4_namespace_lookup(nodes, 2, b"/fast", follow=True,
+                             block_size=size, disk_lookup=lambda node, name:
+                             {b"fast": 11, b"slow": 12, b"file": 13}.get(name, 0),
+                             symlink_target=target_reader), 13)
+            if self.native is None:
+                continue
+            buffers = {i: c.create_string_buffer(raw) for i, raw in records.items()}
+            addresses = {c.addressof(buf): i for i, buf in buffers.items()}
+            trace = []
+            @READ_INODE
+            def load(i):
+                return c.addressof(buffers[i]) if i in buffers else None
+            @COPY_BLOCK
+            def transfer(pointer, logical, dest):
+                key = (addresses[pointer], logical)
+                trace.append(key)
+                block = blocks.get(key)
+                if block is None:
+                    return -1
+                c.memmove(dest, block, size)
+                return 0
+            context, arena = c.create_string_buffer(CONTEXT_SIZE), c.create_string_buffer(8192)
+            HEADER.pack_into(context, 0, c.addressof(arena), 8192, 0, size, 100, 1, 0,
+                             c.cast(load, c.c_void_p).value,
+                             c.cast(transfer, c.c_void_p).value, 0, 128)
+            build = self.library.ext4_namespace_build_lazy_directories
+            build.argtypes = [c.c_void_p]
+            build.restype = c.c_int
+            self.assertEqual(build(context), 0)
+            root = c.addressof(context) + HEADER.size
+            fast, slow = root + ROW.size, root + 2 * ROW.size
+            for row in (fast, slow):
+                c.c_uint64.from_address(row + 32).value = 0
+            storage = c.create_string_buffer(8192 + 16)
+            dest = (c.addressof(storage) + 4095) & ~4095
+            read = self.library.ext4_original_symlink_target
+            read.argtypes = [c.c_void_p, c.c_void_p, c.c_void_p]
+            read.restype = c.c_int
+            trace.clear()
+            self.assertEqual(read(context, fast, dest), 0)
+            self.assertEqual(c.string_at(dest, 4096), b"file" + bytes(4092))
+            self.assertFalse(trace)
+            self.assertEqual(read(context, slow, dest), 0)
+            self.assertEqual(c.string_at(dest, 4096), target + bytes(4096 - len(target)))
+            self.assertEqual(trace, [(12, i) for i in range((len(target) + size - 1) // size)])
+            lookup = self.library.ext4_namespace_lookup
+            lookup.argtypes = [c.c_void_p, c.c_void_p, c.c_char_p, c.c_uint32,
+                               c.c_void_p, c.POINTER(c.c_uint64), c.c_void_p]
+            lookup.restype = c.c_int
+            scratch, out = c.create_string_buffer(8192), c.c_uint64()
+            for name in (b"/fast", b"/slow"):
+                self.assertEqual(lookup(context, root, name, 17, scratch, c.byref(out), None), 0)
+                self.assertEqual(ROW.unpack(c.string_at(out.value, ROW.size))[0], 13)
+            last = (12, (len(target) - 1) // size)
+            saved = blocks[last]
+            for corrupt, status in ((None, 4), (bytes(size), 6)):
+                blocks[last] = corrupt
+                self.assertEqual(ext4_original_symlink_target(nodes[12], **kwargs), (status, None))
+                self.assertEqual(read(context, slow, dest), status)
+                self.assertEqual(lookup(context, root, b"/slow", 17, scratch, c.byref(out), None), 5)
+                self.assertEqual(c.c_uint64.from_address(slow + 32).value, 0)
+            blocks[last] = saved
 
     def test_block_symlinks_and_invalid_targets(self):
         records = {2: inode(0o040755, 4096), 3: inode(0o120777, 65)}

@@ -363,6 +363,7 @@ def ext4_namespace_lookup(
     discover: Callable[[int, int], Ext4Node | None] | None = None,
     mixed: bool = False,
     demand_directories: bool = False,
+    symlink_target: Callable[[Ext4Node], bytes | None] | None = None,
 ) -> int:
     """Resolve path; optional search callback returns zero or negative errno."""
     if len(path) >= EXT4_PATH_MAX:
@@ -433,9 +434,14 @@ def ext4_namespace_lookup(
                 if links > EXT4_SYMLINK_MAX:
                     return -ELOOP
                 suffix = b"/" + rest if index < len(parts) else b""
-                if len(node.data) + len(suffix) >= EXT4_PATH_MAX:
+                target = node.data
+                if target is None and symlink_target is not None:
+                    target = symlink_target(node)
+                if target is None:
+                    return -EIO
+                if len(target) + len(suffix) >= EXT4_PATH_MAX:
                     return -ENAMETOOLONG
-                path = node.data + suffix
+                path = target + suffix
                 restart = True
                 break
             if final:
@@ -774,6 +780,38 @@ def ext4_reclaim_regular_rows(nodes, protected, desired=2, *, capacity=EXT4_CACH
                 and node.nlink and node.data is None):
             del nodes[number]
     return capacity - len(nodes)
+
+
+def ext4_original_symlink_target(node, *, block_size, inode_count, read_inode, read_block):
+    """Read an original target without publishing a backing pointer."""
+    size = node.logical_size if node.data is None else len(node.data)
+    if (node.kind != 7 or block_size not in (1024, 2048, 4096)
+            or not 1 <= node.inode <= inode_count or not 0 < size < 4096):
+        return 6, None
+    try:
+        raw = read_inode(node.inode)
+        if raw is None:
+            return 4, None
+        if len(raw) < 128 or (int.from_bytes(raw[:2], "little") & 0o170000) != 0o120000:
+            return 6, None
+        if int.from_bytes(raw[108:112], "little") or int.from_bytes(raw[4:8], "little") != size:
+            return 6, None
+        blocks = int.from_bytes(raw[28:32], "little") | int.from_bytes(raw[116:118], "little") << 32
+        if not blocks:
+            if size > 60:
+                return 6, None
+            target = raw[40:40 + size]
+        else:
+            data = bytearray()
+            for logical in range((size + block_size - 1) // block_size):
+                block = read_block(node.inode, logical)
+                if block is None or len(block) != block_size:
+                    return 4, None
+                data.extend(block)
+            target = bytes(data[:size])
+        return (6, None) if b"\x00" in target else (0, target)
+    except OSError:
+        return 4, None
 
 
 def ext4_original_directory_block(node, logical, cookie, *, block_size,

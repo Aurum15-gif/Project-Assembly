@@ -279,6 +279,19 @@ mode is exercised by native/model tests but is not yet selected by the
 kernel mount: symlink targets, global reference accounting beyond pinned
 parents and safe metadata reclamation remain prerequisites.
 
+## Original symlink target reads (M496)
+
+`ext4_original_symlink_target` validates an original symlink inode's type,
+size and inline or block-backed target into a caller-owned aligned 4 KiB
+page. It rejects missing blocks, malformed sizes and embedded NULs, clears
+the unused page tail on success and never publishes a backing pointer.
+Path expansion reads an unbacked target only in an I/O-enabled walk;
+backed targets remain authoritative. Readlink reads unbacked targets under
+a tracked kernel-root switch into the private directory bounce page,
+restores the process root and then copies the requested bytes without a
+NUL terminator. Kernel mount still loads symlink backing; the next slice
+will defer it and account for absent symlink rows.
+
 ## Path lookup
 
 `ext4_namespace_lookup` resolves a NUL-terminated path against the
