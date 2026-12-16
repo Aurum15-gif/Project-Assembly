@@ -1027,7 +1027,11 @@ ext4_original_directory_lookup:
     push r13
     push r14
     push r15
-    sub rsp, EXT4_DIRECTORY_STREAM_size
+    ; Keep the frame size visible to the ABI audit.
+%if EXT4_DIRECTORY_STREAM_size != 32
+    %error "directory stream stack frame size changed"
+%endif
+    sub rsp, 32
     mov r12, rdi
     mov r13, rsi
     mov r14, rdx
@@ -1070,7 +1074,7 @@ ext4_original_directory_lookup:
 .bad:
     mov rax, -5
 .done:
-    add rsp, EXT4_DIRECTORY_STREAM_size
+    add rsp, 32
     pop r15
     pop r14
     pop r13
