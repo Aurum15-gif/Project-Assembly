@@ -16,7 +16,7 @@ ext4_validate_directory's NASM instruction sequence refines the model. The
 existing native differential tests remain implementation evidence only.
 M504 must prove the assembly routine and its pointer/caller preconditions
 refine this specification before the kernel can be called formally verified.
-M503 Lean build, axiom audit, native build, and QEMU validation are pending.
+At the initial submission, M503 Lean build, axiom audit, native build, and QEMU validation were pending.
 
 A comment-only cross-reference was added immediately above
 ext4_validate_directory to identify the Lean contract and keep its format,
@@ -36,3 +36,6 @@ predicate with a proved equivalence to the Prop contract, and the helper
 arguments are explicit. The directory-geometry gate is likewise Boolean.
 The previous incomplete tactic branches emitted sorry warnings; the repaired
 proofs must compile with --wfail and pass the axiom audit before acceptance.
+
+
+Final validation on exact PR head 4573be94725a90e8ef87883a237c7ec00ed0d739 passed. The pinned Lean 4.37.0 project built with --wfail; the theorem axiom audit passed; and the negative unchecked-proof fixture was rejected as required. The Native build and UEFI/QEMU validation workflow also passed, including the ext4, init-script, CPL3, NMI, machine-check and double-fault checks. PR #429 was automatically merged. The final Boolean/Prop equivalence proof explicitly split FILETYPE and zero-inode cases; no sorry, admit, native_decide, project axiom or other unchecked shortcut was introduced.
