@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M477)
+## Stage 7 status and next steps (M478)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -199,8 +199,10 @@ Debian userland needs much more, in roughly this order:
    lookup one block at a time without the 16-block directory cache limit.
    M477 adds a four-page demand-read cache shared by inode, extent and
    directory/data reads, invalidated before all NVMe writes. Verification
-   reads bypass it. The eager namespace is unchanged; demand-backed
-   namespace access remains.
+   reads bypass it. M478 implements inode-backed byte-range reads, with
+   sparse holes, EOF clipping and 64-bit offsets, used by the existing
+   regular-file snapshot fill. Mount and syscall paths still require the
+   eager namespace; migrate them to demand-backed access next.
 3. **Processes.** `fork`/`vfork`/`clone` with copied or copy-on-write address
    spaces and descriptor tables; `execve` from a running process, reusing
    `kernel_run_init`'s pipeline and `#!` handling; `wait4`/`waitid`,

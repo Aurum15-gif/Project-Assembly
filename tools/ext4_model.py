@@ -109,6 +109,38 @@ def ext4_inode_time(raw: bytes, offset: int, extra: int) -> tuple[int, int]:
     return seconds, nanos
 
 
+def ext4_read_file_range(raw, offset, count, *, block_size, read_block):
+    """Read only intersecting blocks; raise OSError before progress, or return short."""
+    mode, = struct.unpack_from("<H", raw)
+    size = struct.unpack_from("<I", raw, 4)[0] | struct.unpack_from("<I", raw, 108)[0] << 32
+    if (mode & 0xF000 != 0x8000 or block_size not in (1024, 2048, 4096)
+            or not 0 <= offset < 1 << 64 or not 0 <= count < 1 << 64):
+        raise OSError("invalid file range")
+    count = min(count, max(0, size - offset))
+    if not count:
+        return b""
+    if offset + count > (1 << 32) * block_size:
+        raise OSError("range outside logical block space")
+    result = bytearray()
+    while count:
+        logical, within = divmod(offset, block_size)
+        length = min(count, block_size - within)
+        try:
+            block = read_block(logical)
+            if block is None:
+                block = bytes(block_size)
+            if len(block) != block_size:
+                raise OSError("short block")
+        except OSError:
+            if result:
+                return bytes(result)
+            raise
+        result.extend(block[within:within + length])
+        count -= length
+        offset += length
+    return bytes(result)
+
+
 def ext4_build_namespace(
     read_inode: Callable[[int], bytes | None],
     read_block: Callable[[int, int], bytes | None],
@@ -159,6 +191,14 @@ def ext4_build_namespace(
             raise Ext4MountError(6)
         if kind == 7 and not blocks:
             data = raw[40:40 + size]
+        elif kind == 1:
+            try:
+                data = ext4_read_file_range(raw, 0, size, block_size=block_size,
+                                            read_block=lambda logical: read_block(ino, logical))
+            except OSError as exc:
+                raise Ext4MountError(4) from exc
+            if len(data) != size:
+                raise Ext4MountError(4)
         else:
             body = bytearray()
             for index in range(count):
@@ -166,8 +206,6 @@ def ext4_build_namespace(
                     block = read_block(ino, index)
                 except OSError as exc:
                     raise Ext4MountError(4) from exc
-                if block is None and kind == 1:
-                    block = bytes(block_size)
                 if block is None or len(block) != block_size:
                     raise Ext4MountError(4)
                 body.extend(block)

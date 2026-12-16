@@ -8,6 +8,7 @@ extern ext4_validate_directory
 global ext4_namespace_find
 global ext4_namespace_build
 global ext4_namespace_lookup
+global ext4_read_file_range
 
 section .text progbits alloc exec nowrite align=16
 
@@ -521,6 +522,31 @@ ext4_namespace_copy:
     mov r13, rsi
     mov r14, rdx
     mov r15, [r13 + EXT4_NODE.data]
+    cmp dword [r13 + EXT4_NODE.kind], 1
+    jne .nonregular
+    ; The byte-range reader is also the complete-file materializer for
+    ; the legacy snapshot. Never publish a short or failed fill.
+    mov rdi, r12
+    mov rsi, r14
+    xor edx, edx
+    mov ecx, [r13 + EXT4_NODE.size]
+    mov r8, r15
+    call ext4_read_file_range
+    mov edx, [r13 + EXT4_NODE.size]
+    cmp rax, rdx
+    jne .bad_data
+    ; Keep the unused tail deterministic for future snapshot growth.
+    mov ecx, [r12 + EXT4_NAMESPACE.block_size]
+    dec ecx
+    mov eax, edx
+    neg eax
+    and ecx, eax
+    lea rdi, [r15 + rdx]
+    xor eax, eax
+    cld
+    rep stosb
+    jmp .done
+.nonregular:
     xor ebx, ebx
     cmp dword [r13 + EXT4_NODE.kind], 7
     jne .block
@@ -549,15 +575,7 @@ ext4_namespace_copy:
     call [r12 + EXT4_NAMESPACE.copy_block]
     test eax, eax
     jz .advance
-    cmp eax, 1
-    jne .bad_data
-    cmp dword [r13 + EXT4_NODE.kind], 1
-    jne .bad_data
-    mov rdi, r15
-    mov ecx, [r12 + EXT4_NAMESPACE.block_size]
-    xor eax, eax
-    cld
-    rep stosb
+    jmp .bad_data
 .advance:
     mov eax, [r12 + EXT4_NAMESPACE.block_size]
     add r15, rax
@@ -705,3 +723,132 @@ ext4_namespace_queue:
     pop r12
     pop rbx
     ret
+
+
+; RDI=namespace I/O context, RSI=regular-file inode, RDX=byte offset,
+; RCX=byte count, R8=destination. RAX=bytes copied or -EIO.
+; On an I/O failure after some progress return a short count. All
+; block reads use a private page so failures cannot damage the output.
+; The BSP owns the scratch and callbacks; callers must serialize.
+ext4_read_file_range:
+    test rdi, rdi
+    jz .invalid
+    test rsi, rsi
+    jz .invalid
+    movzx eax, word [rsi + EXT4_INODE_MODE]
+    and eax, EXT4_S_IFMT
+    cmp eax, EXT4_S_IFREG
+    jne .invalid
+    mov eax, [rdi + EXT4_NAMESPACE.block_size]
+    cmp eax, 1024
+    jb .invalid
+    cmp eax, 4096
+    ja .invalid
+    lea r9d, [rax - 1]
+    test eax, r9d
+    jnz .invalid
+    cmp qword [rdi + EXT4_NAMESPACE.copy_block], 0
+    je .invalid
+    mov r9d, [rsi + EXT4_INODE_SIZE_HI]
+    shl r9, 32
+    mov r10d, [rsi + EXT4_INODE_SIZE_LO]
+    or r9, r10
+    cmp rdx, r9
+    jae .empty
+    sub r9, rdx
+    cmp rcx, r9
+    cmova rcx, r9
+    test rcx, rcx
+    jz .empty
+    test r8, r8
+    jz .invalid
+    mov r9, r8
+    add r9, rcx
+    jc .invalid
+    ; Reject any range extending beyond the 32-bit logical block space.
+    mov r9, rax
+    shl r9, 32
+    lea r10, [rdx + rcx]
+    cmp r10, r9
+    ja .invalid
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 40
+    mov [rsp], rdi                 ; context
+    mov [rsp + 8], rsi             ; inode
+    mov [rsp + 16], rcx            ; remaining
+    mov r12, rdx                   ; current file position
+    mov r13, r8                    ; destination
+    mov r14d, eax                  ; block size
+    xor r15d, r15d                 ; copied bytes
+    bsf ebp, r14d
+.next:
+    mov rax, r12
+    mov ecx, ebp
+    shr rax, cl
+    mov esi, eax
+    lea ebx, [r14 - 1]
+    and ebx, r12d                  ; within-block offset
+    mov eax, r14d
+    sub eax, ebx
+    cmp rax, [rsp + 16]
+    cmova rax, [rsp + 16]
+    mov [rsp + 24], rax            ; bytes in this block
+    mov rdi, [rsp + 8]
+    lea rdx, [rel ext4_range_scratch]
+    mov rax, [rsp]
+    call [rax + EXT4_NAMESPACE.copy_block]
+    test eax, eax
+    jz .mapped
+    cmp eax, 1
+    jne .failed
+    mov rdi, r13
+    mov rcx, [rsp + 24]
+    xor eax, eax
+    cld
+    rep stosb
+    jmp .advance
+.mapped:
+    lea rsi, [rel ext4_range_scratch]
+    add rsi, rbx
+    mov rdi, r13
+    mov rcx, [rsp + 24]
+    cld
+    rep movsb
+.advance:
+    mov rax, [rsp + 24]
+    add r12, rax
+    add r13, rax
+    add r15, rax
+    sub [rsp + 16], rax
+    jnz .next
+    mov rax, r15
+    jmp .done
+.failed:
+    mov rax, r15
+    test rax, rax
+    jnz .done
+    mov rax, -5
+.done:
+    add rsp, 40
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.empty:
+    xor eax, eax
+    ret
+.invalid:
+    mov rax, -5
+    ret
+
+section .bss nobits alloc noexec write align=4096
+ext4_range_scratch:
+    resb 4096
