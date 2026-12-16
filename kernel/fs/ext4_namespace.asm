@@ -27,6 +27,7 @@ global ext4_read_original_range
 global ext4_read_uses_disk
 global ext4_directory_uses_disk
 global ext4_original_directory_block
+global ext4_original_symlink_target
 global ext4_original_directory_validate
 
 section .text progbits alloc exec nowrite align=16
@@ -321,8 +322,24 @@ ext4_namespace_lookup:
     inc ebx
     cmp ebx, EXT4_SYMLINK_MAX
     ja .eloop
-    ; target + rest (rest keeps its leading slashes) into the idle half.
+    ; Target + rest (rest keeps its leading slashes) into the idle half.
+    ; Backed targets are authoritative. Unbacked targets require I/O mode.
     mov ecx, [rax + EXT4_NODE.size]
+    mov [rsp + 8], rcx
+    mov rsi, [rax + EXT4_NODE.data]
+    test rsi, rsi
+    jnz .target_ready
+    test ebp, 240
+    jz .eio
+    mov rsi, rax
+    mov rdi, r12
+    lea rdx, [rel ext4_range_scratch]
+    call ext4_original_symlink_target
+    test eax, eax
+    jnz .eio
+    lea rsi, [rel ext4_range_scratch]
+.target_ready:
+    mov ecx, [rsp + 8]
     xor edx, edx
 .rest:
     cmp byte [r14 + rdx], 0
@@ -340,7 +357,6 @@ ext4_namespace_lookup:
     add rdi, EXT4_PATH_MAX
 .half:
     mov r8, rdi
-    mov rsi, [rax + EXT4_NODE.data]
     cld
     rep movsb
     mov rsi, r14
@@ -1962,6 +1978,111 @@ ext4_materialize_directory:
     mov eax, 5
 .done:
     add rsp, 16
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; RDI=namespace, RSI=original symlink row, RDX=aligned 4 KiB private page.
+; EAX=0 valid target, 4 I/O failure, 6 malformed target. No row publication.
+; All target bytes must be valid before the caller uses any of them.
+ext4_original_symlink_target:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13, rsi
+    mov r15, rdx
+    test r15, r15
+    jz .bad
+    test r15d, 4095
+    jnz .bad
+    cmp dword [r13 + EXT4_NODE.kind], 7
+    jne .bad
+    mov ebx, [r12 + EXT4_NAMESPACE.block_size]
+    cmp ebx, 1024
+    jb .bad
+    cmp ebx, 4096
+    ja .bad
+    lea eax, [rbx - 1]
+    test ebx, eax
+    jnz .bad
+    mov eax, [r13 + EXT4_NODE.size]
+    test eax, eax
+    jz .bad
+    cmp eax, 4096
+    jae .bad
+    cmp qword [r12 + EXT4_NAMESPACE.read_inode], 0
+    je .bad
+    mov edi, [r13 + EXT4_NODE.inode]
+    test edi, edi
+    jz .bad
+    cmp edi, [r12 + EXT4_NAMESPACE.inode_count]
+    ja .bad
+    call [r12 + EXT4_NAMESPACE.read_inode]
+    test rax, rax
+    jz .io
+    mov r14, rax
+    movzx eax, word [r14 + EXT4_INODE_MODE]
+    and eax, EXT4_S_IFMT
+    cmp eax, EXT4_S_IFLNK
+    jne .bad
+    cmp dword [r14 + EXT4_INODE_SIZE_HI], 0
+    jne .bad
+    mov ecx, [r13 + EXT4_NODE.size]
+    cmp [r14 + EXT4_INODE_SIZE_LO], ecx
+    jne .bad
+    mov eax, [r14 + EXT4_INODE_BLOCKS_LO]
+    movzx edx, word [r14 + EXT4_INODE_BLOCKS_HI]
+    or eax, edx
+    jnz .blocks
+    cmp ecx, 60
+    ja .bad
+    lea rsi, [r14 + EXT4_INODE_BLOCK]
+    mov rdi, r15
+    cld
+    rep movsb
+    jmp .validate
+.blocks:
+    cmp qword [r12 + EXT4_NAMESPACE.copy_block], 0
+    je .bad
+    xor ebx, ebx
+.next:
+    mov eax, ebx
+    imul eax, [r12 + EXT4_NAMESPACE.block_size]
+    cmp eax, [r13 + EXT4_NODE.size]
+    jae .validate
+    mov rdi, r14
+    mov esi, ebx
+    lea rdx, [r15 + rax]
+    call [r12 + EXT4_NAMESPACE.copy_block]
+    test eax, eax
+    jnz .io
+    inc ebx
+    jmp .next
+.validate:
+    mov rdi, r15
+    mov ecx, [r13 + EXT4_NODE.size]
+    xor eax, eax
+    cld
+    repne scasb
+    je .bad
+    ; Do not expose bytes beyond the target to subsequent consumers.
+    mov ecx, 4096
+    sub ecx, [r13 + EXT4_NODE.size]
+    rep stosb
+    xor eax, eax
+    jmp .done
+.io:
+    mov eax, 4
+    jmp .done
+.bad:
+    mov eax, 6
+.done:
     pop r15
     pop r14
     pop r13

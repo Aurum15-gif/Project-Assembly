@@ -53,6 +53,7 @@ EXTERN ext4_namespace_build_deferred_directories
 EXTERN ext4_discover_regular_row
 EXTERN ext4_reclaim_regular_rows
 EXTERN ext4_original_directory_block
+EXTERN ext4_original_symlink_target
 EXTERN ext4_original_directory_validate
 EXTERN ext4_namespace_inode_referenced
 EXTERN ext4_materialize_snapshot_row
@@ -9363,6 +9364,50 @@ ext4_user_canonical_entry:
     pop r14
     pop r13
     pop r12
+    ret
+
+; RDI=symlink row. RAX=target pointer or zero; consume before further I/O.
+; Backed targets stay authoritative. Read original targets into the private
+; directory bounce page under the kernel root, restoring process CR3 first.
+ext4_user_symlink_target:
+    mov rax, [rdi + EXT4_NODE.data]
+    test rax, rax
+    jnz .ready
+    push r12
+    push r13
+    push r14
+    mov r12, rdi
+    mov dword [rel ext4_dir_stream_logical], -1
+    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
+    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical]
+    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
+    lea rcx, [rel inactive_root_smoke_space_info]
+    mov r8, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
+    call paging_root_set_switch_active_root
+    test eax, eax
+    jnz kernel_halt
+    lea rdi, [rel ext4_namespace]
+    mov rsi, r12
+    lea rdx, [rel ext4_dir_stream_bounce]
+    call ext4_original_symlink_target
+    mov r13d, eax
+    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
+    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_physical]
+    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
+    mov rcx, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
+    lea r8, [rel inactive_root_smoke_space_info]
+    call paging_root_set_switch_active_root
+    test eax, eax
+    jnz kernel_halt
+    xor eax, eax
+    test r13d, r13d
+    jnz .done
+    lea rax, [rel ext4_dir_stream_bounce]
+.done:
+    pop r14
+    pop r13
+    pop r12
+.ready:
     ret
 
 ext4_validate_fd_directory:
@@ -18918,8 +18963,12 @@ kernel_user_exit_handler:
     call kernel_user_range_writable
     test eax, eax
     jz .sys_misc_efault
+    mov rdi, r14
+    call ext4_user_symlink_target
+    test rax, rax
+    jz .sys_ret_eio
     mov rdi, r12
-    mov rsi, [r14 + EXT4_NODE.data]
+    mov rsi, rax
     mov ecx, r13d
     cld
     rep movsb                       ; readlink never appends a NUL
