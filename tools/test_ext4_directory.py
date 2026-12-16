@@ -10,6 +10,7 @@ import tempfile
 import unittest
 
 from elf64_model import ext4_directory_records, linux_ext4_root_lookup, LINUX_EIO
+from ext4_model import ext4_stream_directory_lookup
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,7 +31,8 @@ class DirectoryTests(unittest.TestCase):
                         str(ROOT / "kernel/fs/ext4_directory.asm"), "-o", str(obj)], check=True)
         subprocess.run(["ld.lld", "-shared", "-z", "noexecstack", str(obj), "-o", str(lib)],
                        check=True)
-        cls.native = ctypes.CDLL(str(lib)).ext4_validate_directory
+        cls.library = ctypes.CDLL(str(lib))
+        cls.native = cls.library.ext4_validate_directory
         cls.native.restype = ctypes.c_int
         cls.native.argtypes = [ctypes.c_char_p, ctypes.c_uint64, ctypes.c_uint32,
                                ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint64]
@@ -46,6 +48,82 @@ class DirectoryTests(unittest.TestCase):
         self.assertEqual(result, expected)
         if self.native is not None:
             self.assertEqual(self.native(data, len(data), block, 42, filetype, cursor), expected)
+
+    def test_streaming_lookup_beyond_old_cache_limit(self):
+        read_type = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p,
+                                     ctypes.c_uint32, ctypes.c_void_p)
+        for size in (1024, 2048, 4096):
+            for filetype in (0, 1):
+                raw = bytearray(128)
+                struct.pack_into("<H", raw, 0, 0x41ED)
+                struct.pack_into("<I", raw, 4, size * 20)
+                blocks = []
+                for n in range(20):
+                    block = bytearray(size)
+                    name = b"target" if n == 18 else b"other"
+                    struct.pack_into("<IHBB", block, 0, 0xFFFFFFFF if n == 18 else 2,
+                                     size, len(name), filetype)
+                    block[8:8 + len(name)] = name
+                    blocks.append(bytes(block))
+                trace = []
+
+                def read(logical):
+                    trace.append(logical)
+                    value = blocks[logical]
+                    if isinstance(value, Exception):
+                        raise value
+                    return value
+
+                if self.native is not None:
+                    native = self.library.ext4_directory_stream_lookup
+                    native.argtypes = [ctypes.c_void_p, ctypes.c_char_p,
+                                       ctypes.c_uint32, ctypes.c_void_p]
+                    native.restype = ctypes.c_int64
+                    buffer = ctypes.create_string_buffer(8192)
+                    scratch = (ctypes.addressof(buffer) + 4095) & ~4095
+                    native_trace = []
+
+                    @read_type
+                    def transfer(inode, logical, dest):
+                        native_trace.append(logical)
+                        value = blocks[logical]
+                        if value is None:
+                            return 1
+                        if isinstance(value, Exception):
+                            return -1
+                        if dest != scratch:
+                            return -1
+                        ctypes.memmove(dest, value, size)
+                        return 0
+
+                    context = ctypes.create_string_buffer(struct.pack(
+                        "<IIIIQQ", size, 0xFFFFFFFF, filetype, 0,
+                        ctypes.cast(transfer, ctypes.c_void_p).value, scratch), 32)
+
+                def check(name, expected, count):
+                    trace.clear()
+                    self.assertEqual(ext4_stream_directory_lookup(
+                        raw, name, block_size=size, inode_count=0xFFFFFFFF,
+                        has_filetype=filetype, read_block=read), expected)
+                    self.assertEqual(trace, list(range(count)))
+                    if self.native is not None:
+                        native_trace.clear()
+                        self.assertEqual(native(bytes(raw), name, len(name), context), expected)
+                        self.assertEqual(native_trace, trace)
+
+                check(b"target", 0xFFFFFFFF, 20)
+                check(b"other", 2, 20)
+                check(b"missing", 0, 20)
+                last = blocks[-1]
+                blocks[-1] = bytes(size)
+                check(b"target", -3, 20)
+                blocks[-1] = None
+                check(b"target", -1, 20)
+                blocks[-1] = OSError("read failure")
+                check(b"target", -2, 20)
+                blocks[-1] = last
+                struct.pack_into("<I", raw, 4, size * 20 - 1)
+                check(b"target", -1, 0)
 
     def test_geometry_cookies_and_checksum_tail(self):
         for block in (1024, 2048, 4096):

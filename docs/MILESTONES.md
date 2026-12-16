@@ -562,3 +562,4 @@ Notes:
 | M473 | Pinned Debian userland fixture and interactive serial login acceptance test | [progress note](progress/assembly-m473-progress-info.txt) |
 | M474 | Preserve the Debian fixture across native build promotion and enable opt-in runner baseline | [progress note](progress/assembly-m474-progress-info.txt) |
 | M475 | Demand-read ext4 group descriptors and inode-table blocks | [progress note](progress/assembly-m475-progress-info.txt) |
+| M476 | Stream bootstrap ext4 directory lookup through a single block | [progress note](progress/assembly-m476-progress-info.txt) |

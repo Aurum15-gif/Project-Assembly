@@ -43,6 +43,7 @@ EXTERN kernel_elf64_build_plan
 EXTERN ext4_map_extent_block
 EXTERN ext4_read_inode_record
 EXTERN ext4_validate_directory
+EXTERN ext4_directory_stream_lookup
 EXTERN ext4_namespace_build
 EXTERN ext4_namespace_find
 EXTERN ext4_namespace_lookup
@@ -8237,64 +8238,25 @@ ext4_namespace_copy_block:
     pop rbx
     ret
 
-; RDI=directory inode, RSI=destination (EXT4_DIRECTORY_CACHE_BYTES),
-; RBX=NVMe BAR. EAX=valid bytes, 0 for invalid mapping, -1 for I/O error.
-; Each DMA uses the aligned scratch page, including for 1 and 2 KiB blocks.
-ext4_cache_directory:
-    push rbp
+; Stream callback: RDI=inode, ESI=logical block, RDX=aligned scratch.
+; EAX=0 on transfer, 1 for invalid mapping/hole, -1 for I/O failure.
+ext4_stream_directory_block:
     push r12
-    push r13
-    push r14
-    push r15
-    mov r12, rdi
-    mov r13, rsi
-    cmp dword [r12 + EXT4_INODE_SIZE_HI], 0
-    jne .bad
-    mov r14d, [r12 + EXT4_INODE_SIZE_LO]
-    test r14d, r14d
-    jz .bad
-    mov ebp, [rel ext4_block_size]
-    lea eax, [rbp - 1]
-    test r14d, eax
-    jnz .bad
-    imul eax, ebp, EXT4_DIRECTORY_MAX_BLOCKS
-    cmp r14d, eax
-    ja .bad
-    xor r15d, r15d
-.block:
-    mov rdi, r12
-    mov esi, r15d
+    mov r12, rdx
     call ext4_inode_map_block
     test rax, rax
-    jle .bad
-    lea rdi, [rel ext4_data_block]
+    jle .mapping
     mov rsi, rax
+    mov rdi, r12
     call ext4_read_block
     test eax, eax
-    jnz .io
-    mov rdi, r13
-    lea rsi, [rel ext4_data_block]
-    mov ecx, ebp
-    cld
-    rep movsb
-    mov r13, rdi
-    inc r15d
-    mov eax, r15d
-    imul eax, ebp
-    cmp eax, r14d
-    jb .block
-    jmp .done
-.io:
+    jz .done
     mov eax, -1
     jmp .done
-.bad:
-    xor eax, eax
+.mapping:
+    mov eax, 1
 .done:
-    pop r15
-    pop r14
-    pop r13
     pop r12
-    pop rbp
     ret
 
 ; ext4_read_hello -> EAX=0 and ext4_file_text filled with /hello.txt (up to
@@ -8499,19 +8461,29 @@ ext4_read_hello:
 .root_blocks_ready:
     mov [rel ext4_root_blocks], rdx
     mov rdi, rax
-    lea rsi, [rel ext4_root_dir_block]
-    call ext4_cache_directory
-    test eax, eax
-    jz .hello_fail_4
-    js .hello_fail_5
-    mov [rel ext4_dir_size], eax
-    lea rdi, [rel ext4_hello_name]
-    mov esi, ext4_hello_name_len
-    call ext4_root_lookup
-    test edx, edx
-    jnz .hello_fail_6
-    test eax, eax
-    jz .hello_fail_6
+    lea rsi, [rel ext4_hello_name]
+    mov edx, ext4_hello_name_len
+    sub rsp, EXT4_DIRECTORY_STREAM_size
+    mov rcx, rsp
+    mov eax, [rel ext4_block_size]
+    mov [rcx + EXT4_DIRECTORY_STREAM.block_size], eax
+    mov eax, [rel ext4_inode_count]
+    mov [rcx + EXT4_DIRECTORY_STREAM.inode_count], eax
+    movzx eax, byte [rel ext4_dirent_has_filetype]
+    mov [rcx + EXT4_DIRECTORY_STREAM.has_filetype], eax
+    mov dword [rcx + EXT4_DIRECTORY_STREAM.reserved], 0
+    lea rax, [rel ext4_stream_directory_block]
+    mov [rcx + EXT4_DIRECTORY_STREAM.read_block], rax
+    lea rax, [rel ext4_data_block]
+    mov [rcx + EXT4_DIRECTORY_STREAM.scratch], rax
+    call ext4_directory_stream_lookup
+    add rsp, EXT4_DIRECTORY_STREAM_size
+    cmp rax, -1
+    je .hello_fail_4
+    cmp rax, -2
+    je .hello_fail_5
+    test rax, rax
+    jle .hello_fail_6
     mov edx, [rel ext4_root_mode_pending]
     mov [rel ext4_root_mode], edx
     mov edi, eax
@@ -8828,16 +8800,6 @@ ext4_root_path_lookup:
     pop r12
     pop rbx
     ret
-
-; RDI=byte cookie. See ext4_validate_directory for the three return codes.
-ext4_validate_root_directory:
-    mov r9, rdi
-    lea rdi, [rel ext4_root_dir_block]
-    mov esi, [rel ext4_dir_size]
-    mov edx, [rel ext4_block_size]
-    mov ecx, [rel ext4_inode_count]
-    movzx r8d, byte [rel ext4_dirent_has_filetype]
-    jmp ext4_validate_directory
 
 ; RDI=byte cookie, RSI=pinned directory row. Same validator as root.
 ext4_validate_fd_directory:
@@ -10434,52 +10396,6 @@ ext4_snapshot_resize:
     ret
 .full:
     mov rax, -LINUX_ENOSPC
-    ret
-
-; RDI=name, ESI=length. EAX=unsigned inode or zero for a miss.
-; Return corruption separately in EDX, preserving the full inode range.
-ext4_root_lookup:
-    push r10                                  ; open path cursor
-    push r12
-    push r13
-    mov r12, rdi
-    mov r13d, esi
-    xor edi, edi
-    call ext4_validate_root_directory
-    mov edx, eax
-    xor eax, eax
-    test edx, edx
-    jnz .done
-    test r13d, r13d
-    jz .done
-    cmp r13d, 255
-    ja .done
-    lea r8, [rel ext4_root_dir_block]
-    mov r9d, [rel ext4_dir_size]
-    add r9, r8
-.entry:
-    cmp r8, r9
-    jae .done
-    cmp dword [r8], 0
-    je .next
-    cmp [r8 + 6], r13b                       ; legacy high byte checked above
-    jne .next
-    lea rsi, [r8 + 8]
-    mov rdi, r12
-    mov ecx, r13d
-    cld
-    repe cmpsb
-    jne .next
-    mov eax, [r8]
-    jmp .done
-.next:
-    movzx ecx, word [r8 + 4]
-    add r8, rcx
-    jmp .entry
-.done:
-    pop r13
-    pop r12
-    pop r10
     ret
 
 ; M222: nvme_submit_and_poll(R8D=new SQ tail, RSI=expected CQ entry,
@@ -21604,8 +21520,6 @@ ext4_hello_cached:
     resq 1
 ext4_namespace_error:
     resd 1
-ext4_dir_size:
-    resd 1
 ext4_inode_count:
     resd 1
 ext4_dirent_has_filetype:
@@ -21690,9 +21604,6 @@ ext4_read_index_parent:
     resb 4096
 ext4_alloc_parent:
     resb 4096
-alignb 4096
-ext4_root_dir_block:
-    resb EXT4_DIRECTORY_CACHE_BYTES
 alignb 16
 nvme_mapping_edit_context:
     resb PAGING_EDIT_CONTEXT_size

@@ -5,11 +5,13 @@ DEFAULT REL
 
 SECTION .text
 GLOBAL ext4_validate_directory
+GLOBAL ext4_directory_stream_lookup
 
 ; RDI=cache, RSI=valid bytes, EDX=block size, ECX=inode count,
 ; R8D=FILETYPE flag, R9=requested byte cookie (including EOF).
 ; EAX=0 valid, 1 malformed, 2 valid directory but invalid cookie.
 ext4_validate_directory:
+ext4_validate_directory_impl:
     test rdi, rdi
     jz .invalid
     cmp edx, 1024
@@ -101,4 +103,128 @@ ext4_validate_directory:
     ret
 .invalid:
     mov eax, 1
+    ret
+
+
+; RDI=directory inode, RSI=name, EDX=name length, RCX=stream context.
+; RAX=unsigned inode (first match), 0 miss, -1 geometry/mapping,
+; -2 transfer, -3 malformed records. No partial result is published.
+ext4_directory_stream_lookup:
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 32
+    test rdi, rdi
+    jz .mapping
+    test rsi, rsi
+    jz .mapping
+    test rcx, rcx
+    jz .mapping
+    test edx, edx
+    jz .mapping
+    cmp edx, 255
+    ja .mapping
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rcx
+    mov [rsp + 16], edx
+    mov r15, [r14 + EXT4_DIRECTORY_STREAM.scratch]
+    test r15, r15
+    jz .mapping
+    test r15d, 4095
+    jnz .mapping
+    cmp qword [r14 + EXT4_DIRECTORY_STREAM.read_block], 0
+    je .mapping
+    cmp dword [r14 + EXT4_DIRECTORY_STREAM.has_filetype], 1
+    ja .mapping
+    mov ebp, [r14 + EXT4_DIRECTORY_STREAM.block_size]
+    cmp ebp, 1024
+    jb .mapping
+    cmp ebp, 4096
+    ja .mapping
+    lea eax, [rbp - 1]
+    test eax, ebp
+    jnz .mapping
+    movzx edx, word [r12 + EXT4_INODE_MODE]
+    and edx, EXT4_S_IFMT
+    cmp edx, EXT4_S_IFDIR
+    jne .mapping
+    cmp dword [r12 + EXT4_INODE_SIZE_HI], 0
+    jne .mapping
+    mov edx, [r12 + EXT4_INODE_SIZE_LO]
+    test edx, edx
+    jz .mapping
+    test edx, eax
+    jnz .mapping
+    mov eax, edx
+    xor edx, edx
+    div ebp
+    mov [rsp + 4], eax
+    mov dword [rsp], 0
+    mov dword [rsp + 8], 0
+.block:
+    mov rdi, r12
+    mov esi, [rsp]
+    mov rdx, r15
+    call [r14 + EXT4_DIRECTORY_STREAM.read_block]
+    test eax, eax
+    js .io
+    jnz .mapping
+    mov rdi, r15
+    mov esi, ebp
+    mov edx, ebp
+    mov ecx, [r14 + EXT4_DIRECTORY_STREAM.inode_count]
+    mov r8d, [r14 + EXT4_DIRECTORY_STREAM.has_filetype]
+    xor r9d, r9d
+    call ext4_validate_directory_impl
+    test eax, eax
+    jnz .malformed
+    cmp dword [rsp + 8], 0
+    jne .next_block
+    mov r8, r15
+    lea r9, [r15 + rbp]
+.record:
+    cmp r8, r9
+    jae .next_block
+    cmp dword [r8], 0
+    je .next_record
+    movzx ecx, byte [r8 + 6]
+    cmp ecx, [rsp + 16]
+    jne .next_record
+    lea rsi, [r8 + 8]
+    mov rdi, r13
+    cld
+    repe cmpsb
+    jne .next_record
+    mov eax, [r8]
+    mov [rsp + 8], eax
+    jmp .next_block
+.next_record:
+    movzx eax, word [r8 + 4]
+    add r8, rax
+    jmp .record
+.next_block:
+    inc dword [rsp]
+    mov eax, [rsp]
+    cmp eax, [rsp + 4]
+    jb .block
+    mov eax, [rsp + 8]
+    jmp .done
+.mapping:
+    mov rax, -1
+    jmp .done
+.io:
+    mov rax, -2
+    jmp .done
+.malformed:
+    mov rax, -3
+.done:
+    add rsp, 32
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
     ret

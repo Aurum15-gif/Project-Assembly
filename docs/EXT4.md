@@ -106,9 +106,13 @@ root-only view.
 
 ## File access
 
-The initial root probe caches up to 16 filesystem blocks in logical order.
-The reader requires a positive whole-block inode size, rejects holes, and
-uses a page-aligned scratch buffer for each transfer. The syscall path
+Since M476 the initial root probe streams mapped directory blocks in logical
+order through one aligned scratch page, with no 16-block cache limit. It
+requires a positive whole-block 32-bit directory size, validates every record
+(including after a match), and retains only the first matching inode number.
+Invalid mapping or holes fail at E404, transfer failure at E405, malformed
+records or a missing name at E406. The eager snapshot still has its separate
+16-block directory limit. The syscall path
 resolves the root and any regular file in the published snapshot, including
 nested paths and symbolic links, with relative `openat` through a root fd.
 M398 stores a stable snapshot row pointer in each regular-file open
