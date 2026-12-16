@@ -39,6 +39,33 @@ def indexed_root(image: Path) -> int:
     return child
 
 
+def multiblock_root(image: Path) -> int:
+    """Fill block zero and relink the existing /hello.txt inode in block one."""
+    # In the pinned image, dot, dot-dot and lost+found occupy 44 bytes.
+    # 16*240 + 200 more bytes leaves only the 12-byte metadata checksum.
+    names = [f"{n:02d}" + "a" * 230 for n in range(17)]
+    names.insert(16, "b" * 192)
+    commands = ["unlink /hello.txt", *(f"write /dev/null /{name}" for name in names),
+                "link <12> /hello.txt", "quit"]
+    subprocess.run(["debugfs", "-w", str(image)], input="\n".join(commands) + "\n",
+                   text=True, check=True, capture_output=True, timeout=15)
+    subprocess.run(["e2fsck", "-fn", str(image)], check=True, timeout=30, capture_output=True)
+
+    def block(logical: int) -> int:
+        result = subprocess.run(["debugfs", "-R", f"bmap <2> {logical}", str(image)],
+                                text=True, check=True, capture_output=True, timeout=15)
+        return int(result.stdout) * BLOCK_SIZE
+
+    first, second = block(0), block(1)
+    data = image.read_bytes()
+    if (not first or not second or second == first + BLOCK_SIZE
+            or b"hello.txt" in data[first:first + BLOCK_SIZE]
+            or data[second + 248:second + 257] != b"hello.txt"
+            or struct.unpack_from("<IH", data, second)[1] != 240):
+        raise ValueError("expected /hello.txt after a 240-byte entry in a noncontiguous block")
+    return first + BLOCK_SIZE - 12
+
+
 def boot(image: Path, name: str, *, rejected_stage: int | None = None) -> None:
     code, variables, detail = resolve_ovmf_pair()
     if code is None or variables is None:
@@ -63,6 +90,17 @@ def boot(image: Path, name: str, *, rejected_stage: int | None = None) -> None:
 
 
 def main() -> None:
+    with tempfile.TemporaryDirectory(prefix="assembly-ext4-") as work:
+        image = prepare_nvme_image(Path(work))
+        tail = multiblock_root(image)
+        boot(image, "multiblock")
+        # Absorb the next block's first record into this block's deleted tail.
+        # A validator using only the total size would still find /hello.txt.
+        with image.open("r+b") as stream:
+            stream.seek(tail + 4)
+            stream.write(struct.pack("<H", 12 + 240))
+        boot(image, "cross-block", rejected_stage=0xE406)
+
     with tempfile.TemporaryDirectory(prefix="assembly-ext4-") as work:
         image = prepare_nvme_image(Path(work))
         child = indexed_root(image)
