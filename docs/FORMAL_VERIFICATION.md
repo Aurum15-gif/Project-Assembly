@@ -236,3 +236,32 @@ inode/type checks, parser cursor/scan control flow, machine-code/source
 correspondence, pointer/buffer safety, and M502's reference-update, complete-
 scan, pin-map and reclamation-loop obligations. Whole-kernel formal
 verification remains unachieved.
+
+
+M507's exact-head Lean 4.37.0 build with warnings as errors, reverse-scan
+fuel theorem, equivalence to M503's list-based name-byte predicate, axiom
+audit, negative unchecked-proof fixture, native macro fixture, and UEFI/QEMU
+workflow all passed; PR #433 was automatically merged. M508 extends the
+refinement to active inode-number and file-type bounds. Remaining obligations
+include parser cursor/scan control flow, machine-code/source correspondence,
+pointer/buffer safety, reference accounting, reclamation, and M502's
+reference-update, complete-scan, pin-map and reclamation-loop obligations.
+Whole-kernel formal verification remains unachieved.
+
+## M508: active-entry inode and file-type guards
+
+ProjectAssembly.Ext4AssemblyActiveMetadata models the unsigned 32-bit
+inode-number CMP/JA guard and unsigned 8-bit file-type CMP/JA guard. Under
+explicit inode < 2^32, inode_count < 2^32, and file_type < 256 assumptions,
+the theorem proves the two production guards accept exactly
+inode <= inode_count and file_type <= 7. The zero-inode deleted-entry skip
+is a separate parser control-flow branch and is not covered by this theorem.
+The native fixture executes the same NASM macro across every file-type byte
+value and inode/count boundary combinations.
+
+This is a fragment-level refinement. The macro-to-Lean condition-code
+correspondence remains manually reviewed; NASM and x86-64 ISA semantics
+remain trusted. The complete active-entry predicate, parser cursor/scan
+control flow, machine-code/source correspondence, pointer/buffer safety,
+reference accounting, reclamation and the rest of the kernel remain
+unverified. Whole-kernel formal verification is not achieved.

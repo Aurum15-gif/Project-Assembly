@@ -25,6 +25,4 @@ cursor/scan control flow, pointer/buffer safety, reference accounting,
 reclamation or the rest of the kernel. No whole-kernel formal-verification
 claim is made.
 
-Validation on this branch is pending. Required exact-head evidence is the
-pinned Lean 4.37.0 build with warnings as errors and axiom audit, native
-name-byte macro fixture, source/ABI audits, and full UEFI/QEMU validation.
+Validation passed on exact PR head 65d79101792350b4510a5cc2ccf5ed3d0ae16493. The pinned Lean 4.37.0 project built with --wfail; the reverse-scan/list-predicate equivalence and complete name-validator refinement theorems, axiom audit, and unchecked-proof rejection fixture passed. Native source/ABI/build-manifest audits, the name-byte macro fixture (all 256 single-byte values, empty input, valid names through length 64, and NUL/slash at every position), firmware and memory reference tests, UEFI/kernel assembly/link, QEMU/OVMF boot, CPL3 rejection tests, NMI, machine-check and double-fault delivery all passed. PR #433 was automatically merged to main as 27183c42facab3b67988dd5a71041abcd93b8f8f. The proof remains a partial byte-scan refinement with manually reviewed macro correspondence and trusted pointer-range assumptions; it does not verify the complete parser or kernel.

@@ -67,6 +67,15 @@ GLOBAL ext4_directory_stream_lookup
     jnz %%loop
 %endmacro
 
+; M508: active inode/file-type bounds are modelled in
+; formal/ProjectAssembly/Ext4AssemblyActiveMetadata.lean.
+%macro EXT4_VALIDATE_ACTIVE_DIRENT_METADATA 1
+    cmp dword [r11], ecx
+    ja %1
+    cmp byte [r11 + 7], 7
+    ja %1
+%endmacro
+
 ; RDI=cache, RSI=valid bytes, EDX=block size, ECX=inode count,
 ; R8D=FILETYPE flag, R9=requested byte cookie (including EOF).
 ; EAX=0 valid, 1 malformed, 2 valid directory but invalid cookie.
@@ -116,10 +125,7 @@ ext4_validate_directory_impl:
 .name:
     cmp dword [r11], 0
     je .next
-    cmp [r11], ecx
-    ja .bad
-    cmp byte [r11 + 7], 7
-    ja .bad
+    EXT4_VALIDATE_ACTIVE_DIRENT_METADATA .bad
     EXT4_VALIDATE_NAME_BYTES .bad, 8
 .next:
     add r10d, r12d
@@ -196,6 +202,19 @@ ext4_test_validate_name_bytes:
     mov r11, rdi
     mov eax, esi
     EXT4_VALIDATE_NAME_BYTES .bad, 0
+    xor eax, eax
+    ret
+.bad:
+    mov eax, 1
+    ret
+GLOBAL ext4_test_validate_active_metadata
+; SysV test ABI: RDI=8-byte dirent header, ESI=inode_count.
+; EAX=0 accepted, 1 rejected. The production parser skips inode==0 before
+; invoking this upper-bound macro.
+ext4_test_validate_active_metadata:
+    mov r11, rdi
+    mov ecx, esi
+    EXT4_VALIDATE_ACTIVE_DIRENT_METADATA .bad
     xor eax, eax
     ret
 .bad:

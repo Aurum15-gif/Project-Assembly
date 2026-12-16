@@ -593,3 +593,4 @@ Notes:
 | M504 | Prove NASM ext4 directory block-bound arithmetic refinement | [progress note](progress/assembly-m504-progress-info.txt) |
 | M505 | Prove ext4 FILETYPE and legacy name-length decoding refinement | [progress note](progress/assembly-m505-progress-info.txt) |
 | M506 | Prove ext4 record-length geometry refinement | [progress note](progress/assembly-m506-progress-info.txt) |
+| M507 | Prove ext4 name-byte scanning refinement | [progress note](progress/assembly-m507-progress-info.txt) |
