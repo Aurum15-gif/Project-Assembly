@@ -9304,7 +9304,7 @@ kernel_user_exit_handler:
 
 .sys_openat:
     ; M385: relative lookup is limited to AT_FDCWD until directory traversal exists.
-    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], LINUX_AT_FDCWD
+    cmp dword [rbx + IRQ_FRAME_RDI_OFFSET], LINUX_AT_FDCWD   ; dirfd is a 32-bit int
     je .sys_openat_cwd
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_state
