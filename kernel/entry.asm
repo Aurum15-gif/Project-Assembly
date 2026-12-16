@@ -9733,7 +9733,7 @@ kernel_user_exit_handler:
     cmp rax, LINUX_SYS_MKDIRAT
     je .sys_mkdirat
     cmp rax, LINUX_SYS_FCHMODAT
-    je .sys_path_rsi_enoent
+    je .sys_fchmodat
     cmp rax, LINUX_SYS_RENAMEAT
     je .sys_renameat
     cmp rax, LINUX_SYS_UNLINKAT
@@ -9760,7 +9760,7 @@ kernel_user_exit_handler:
     cmp rax, LINUX_SYS_UNLINK
     je .sys_unlink
     cmp rax, LINUX_SYS_CHMOD
-    je .sys_path_rdi_enoent
+    je .sys_chmod
     cmp rax, LINUX_SYS_CHOWN
     je .sys_path_rdi_enoent
     cmp rax, LINUX_SYS_LCHOWN
@@ -11385,12 +11385,130 @@ kernel_user_exit_handler:
     test eax, eax
     jz .sys_misc_efault
     jmp .sys_path_rsi_enoent
+.sys_chmod:
+    mov r14, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov r15d, LINUX_AT_FDCWD
+    mov r12d, [rbx + IRQ_FRAME_RSI_OFFSET]
+    xor r13d, r13d
+    jmp .sys_chmod_common
+.sys_fchmodat:
+    xor r13d, r13d
+    jmp .sys_chmod_at_args
 .sys_fchmodat2:
-    ; M342: fchmodat2(dirfd, path, mode, flags): flags beyond
-    ; AT_SYMLINK_NOFOLLOW|AT_EMPTY_PATH are -EINVAL, then -ENOENT.
-    test dword [rbx + IRQ_FRAME_R10_OFFSET], ~0x1100
+    mov r13d, [rbx + IRQ_FRAME_R10_OFFSET]
+    test r13d, ~0x1100
     jnz .sys_dup_einval
-    jmp .sys_path_rsi_enoent
+.sys_chmod_at_args:
+    mov r15d, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov r12d, [rbx + IRQ_FRAME_RDX_OFFSET]
+.sys_chmod_common:
+    ; M417: resolve path or empty-path pinned inode before authorization.
+    test r13d, LINUX_AT_EMPTY_PATH
+    jz .sys_chmod_path
+    mov rdi, r14
+    mov esi, 1
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    cmp byte [r14], 0
+    jne .sys_chmod_path
+    cmp r15d, LINUX_AT_FDCWD
+    je .sys_chmod_cwd
+.sys_chmod_fd:
+    mov edi, r15d
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    and eax, LINUX_FD_TYPE_MASK
+    test eax, LINUX_FD_EXT4_READ
+    jnz .sys_chmod_file
+    test eax, LINUX_FD_EVENTFD | LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
+    jnz .sys_getrlimit_eperm
+    test eax, LINUX_FD_EXT4_DIR
+    jz .sys_getrlimit_eperm
+    and eax, LINUX_FD_EXT4_DIR_INDEX_MASK
+    imul eax, eax, LINUX_EXT4_FD_SIZE
+    lea rcx, [rel kernel_user_ext4_files]
+    add rcx, rax
+    cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 1
+    jne .sys_ret_ebadf
+    mov r14, [rcx + LINUX_EXT4_FD_DIR_NODE]
+    jmp .sys_chmod_node
+.sys_chmod_file:
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    imul eax, eax, LINUX_EXT4_FD_SIZE
+    lea rcx, [rel kernel_user_ext4_files]
+    add rcx, rax
+    cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 1
+    jne .sys_ret_ebadf
+    mov r14, [rcx + LINUX_EXT4_FD_NODE]
+    jmp .sys_chmod_node
+.sys_chmod_cwd:
+    cmp dword [rel ext4_namespace + EXT4_NAMESPACE.count], 0
+    je .sys_ret_enoent
+    lea r14, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
+    mov rax, [rel kernel_user_cwd_node]
+    test rax, rax
+    cmovnz r14, rax
+    jmp .sys_chmod_node
+.sys_chmod_path:
+    mov rdi, r14
+    mov esi, r15d
+    xor edx, edx
+    test r13d, LINUX_AT_SYMLINK_NOFOLLOW
+    setz dl
+    call ext4_root_path_lookup
+    test edx, edx
+    jz .sys_chmod_path_ready
+    cmp edx, 1
+    je .sys_ret_eio
+    jmp .sys_open_error
+.sys_chmod_path_ready:
+    mov r14, rax
+.sys_chmod_node:
+    test r14, r14
+    jz .sys_ret_eio
+    cmp dword [r14 + EXT4_NODE.kind], 7
+    je .sys_landlock                ; Linux does not chmod symlink itself
+    call kernel_user_caps_load
+    mov edx, [rel kernel_user_fsids]
+    cmp edx, [r14 + EXT4_NODE.uid]
+    je .sys_chmod_owner
+    bt rax, LINUX_CAP_FOWNER
+    jnc .sys_getrlimit_eperm
+.sys_chmod_owner:
+    and r12d, 0o7777                ; ignore supplied type/upper bits
+    test r12d, 0o2000
+    jz .sys_chmod_publish
+    bt rax, LINUX_CAP_FSETID
+    jc .sys_chmod_publish
+    mov edx, [r14 + EXT4_NODE.gid]
+    cmp edx, [rel kernel_user_fsids + 4]
+    je .sys_chmod_publish
+    mov ecx, [rel kernel_user_group_count]
+    cmp ecx, LINUX_GROUPS_CAPACITY
+    ja .sys_ret_eio
+    lea rsi, [rel kernel_user_groups]
+.sys_chmod_group_scan:
+    test ecx, ecx
+    jz .sys_chmod_strip_sgid
+    cmp [rsi], edx
+    je .sys_chmod_publish
+    add rsi, 4
+    dec ecx
+    jmp .sys_chmod_group_scan
+.sys_chmod_strip_sgid:
+    and r12d, ~0o2000
+.sys_chmod_publish:
+    mov eax, [r14 + EXT4_NODE.mode]
+    and eax, ~0o7777
+    or eax, r12d
+    cmp eax, [r14 + EXT4_NODE.mode]
+    je .sys_ret_zero
+    mov [r14 + EXT4_NODE.mode], eax
+    mov byte [rel kernel_user_snapshot_dirty], 1
+    jmp .sys_ret_zero
 .sys_sysfs:
     ; M340: sysfs(option, arg1, arg2) with no filesystem types registered.
     ; Option 3 counts them (0); option 2 indexes past the end (-EINVAL);
@@ -14223,19 +14341,10 @@ kernel_user_exit_handler:
     je .sys_ret_zero
     jmp .sys_getrlimit_eperm
 .sys_fchmod:
-    ; fchmod's fd is unsigned int. A valid ext4 inode is on the read-only mount.
-    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_fd_state
-    test eax, eax
-    jz .sys_ret_ebadf
-    and eax, LINUX_FD_TYPE_MASK
-    test eax, LINUX_FD_EXT4_READ
-    jnz .sys_fchown_rofs
-    test eax, LINUX_FD_EVENTFD | LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
-    jnz .sys_getrlimit_eperm
-    test eax, LINUX_FD_EXT4_DIR
-    jnz .sys_fchown_rofs
-    jmp .sys_getrlimit_eperm
+    ; Direct fd arguments are unsigned, not AT_FDCWD.
+    mov r15d, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov r12d, [rbx + IRQ_FRAME_RSI_OFFSET]
+    jmp .sys_chmod_fd
 .sys_fchown_rofs:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EROFS
     xor eax, eax
