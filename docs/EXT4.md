@@ -1063,3 +1063,15 @@ umask. Ordinary permission bits still respect umask; symlink mode remains
 UID remains the new inode owner. With an ordinary parent, the filesystem GID
 is used as before. Existing entries are not changed. Creation remains
 volatile and durable setgid directory mode changes are not yet supported.
+
+## M458 durable setgid directory permissions
+
+Allow authorized chmod to set or clear set-group-ID on original directories
+and chown to change their ownership while preserving setgid. The sticky bit
+may coexist with setgid. Existing owner, group membership and CAP_FSETID
+checks determine the final mode before it is eligible for publication.
+Continue rejecting set-user-ID directory modes, unsupported inode flags,
+xattrs and directory data or size changes. Publish only the checked inode
+metadata; directory entries and allocation remain unchanged. Regular-file
+and symlink special-mode policies remain unchanged. Creation and other
+namespace changes remain volatile.

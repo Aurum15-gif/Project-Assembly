@@ -3017,7 +3017,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(LINUX_SYS_FSYNC, arg0=dfd), 0)
         self.assertEqual(state.snapshot_disk_modes[11], 0o040755)
         self.assertEqual(state.snapshot_disk_blocks, original)
-        self.assertEqual(call(LINUX_SYS_FCHMOD, arg0=dfd, arg1=0o2755), 0)
+        self.assertEqual(call(LINUX_SYS_FCHMOD, arg0=dfd, arg1=0o4755), 0)
         self.assertEqual(call(LINUX_SYS_FSYNC, arg0=dfd), -LINUX_EOPNOTSUPP)
         self.assertEqual(state.snapshot_disk_modes[11], 0o040755)
         self.assertEqual(state.snapshot_disk_blocks, original)
@@ -3054,6 +3054,41 @@ class BootstrapSyscallTests(unittest.TestCase):
             self.assertEqual(state.snapshot_disk_modes.get(13, 0o106755), 0o106755)
             self.assertEqual(state.snapshot_disk_blocks, original)
         records[13] = old_record
+        # M458: setgid directory mode/owner updates preserve directory data.
+        state = mounted()
+        state.snapshot_disk_files[11] = (4096, (90,))
+        state.snapshot_disk_blocks[90] = blocks[11, 0]
+        dfd = call(LINUX_SYS_OPENAT, arg0=LINUX_AT_FDCWD, arg1=0x1000,
+                   arg2=0, readable_ranges=((0x1000, 0x2000),),
+                   user_memory={0x1000: b"/bin\0"})
+        self.assertGreaterEqual(dfd, 0)
+        original = state.snapshot_disk_blocks.copy()
+        self.assertEqual(call(LINUX_SYS_FCHMOD, arg0=dfd, arg1=0o3775), 0)
+        self.assertEqual(state.snapshot_disk_modes[11], 0o040755)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=dfd), 0)
+        self.assertEqual(state.snapshot_disk_modes[11], 0o043775)
+        self.assertEqual(call(LINUX_SYS_FCHOWN, arg0=dfd, arg1=1000, arg2=0x12345678), 0)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=dfd), 0)
+        self.assertEqual(state.snapshot_disk_owners[11], (1000, 0x12345678))
+        self.assertEqual(state.snapshot_disk_modes[11], 0o043775)
+        # A nonmember owner without CAP_FSETID cannot retain setgid on chmod.
+        state.fsids = [1000, 2000]
+        state.cap_effective = 0
+        state.groups = []
+        self.assertEqual(call(LINUX_SYS_FCHMOD, arg0=dfd, arg1=0o2750), 0)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=dfd), 0)
+        self.assertEqual(state.snapshot_disk_modes[11], 0o040750)
+        state.groups = [0x12345678]
+        self.assertEqual(call(LINUX_SYS_FCHMOD, arg0=dfd, arg1=0o2750), 0)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=dfd), 0)
+        self.assertEqual(state.snapshot_disk_modes[11], 0o042750)
+        self.assertEqual(state.snapshot_disk_files[11], (4096, (90,)))
+        self.assertEqual(state.snapshot_disk_blocks, original)
+        state.snapshot_disk_xattr_inodes.add(11)
+        self.assertEqual(call(LINUX_SYS_FCHMOD, arg0=dfd, arg1=0o750), 0)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=dfd), -LINUX_EOPNOTSUPP)
+        self.assertEqual(state.snapshot_disk_modes[11], 0o042750)
+        self.assertEqual(state.snapshot_disk_blocks, original)
         # M426: allocate one block beyond old EOF, preserving prior mappings,
         # zeroing stale tail bytes, and consuming precisely one free bit.
         state = mounted()

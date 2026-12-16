@@ -7185,8 +7185,11 @@ ext4_snapshot_sync:
 .preflight_disk_kind:
     cmp eax, edx
     jne .bad
-    ; Existing set-ID bits may be removed on regular files only, without
+    ; Directory setgid is handled by the metadata-only mode checks below.
+    ; Existing regular-file set-ID bits may only be removed, without
     ; publishing data or size changes in the same inode transaction.
+    cmp dword [rbp + EXT4_NODE.kind], 2
+    je .preflight_setid_ready
     test word [r14 + EXT4_INODE_MODE], 0o6000
     jz .preflight_setid_ready
     cmp dword [rbp + EXT4_NODE.kind], 1
@@ -7214,7 +7217,7 @@ ext4_snapshot_sync:
     lea rdx, [rel ext4_snapshot_dirty_rows]
     test byte [rdx + r12], 6
     jz .size_compare
-    ; Sticky directories and removal of existing regular-file set-ID bits.
+    ; Sticky/setgid directories and removal of regular-file set-ID bits.
     cmp dword [rbp + EXT4_NODE.kind], 2
     je .metadata_directory_mode
     test word [r14 + EXT4_INODE_MODE], 0o1000
@@ -7223,9 +7226,9 @@ ext4_snapshot_sync:
     jnz .unsupported_saved
     jmp .metadata_mode_checked
 .metadata_directory_mode:
-    test word [r14 + EXT4_INODE_MODE], 0o6000
+    test word [r14 + EXT4_INODE_MODE], 0o4000
     jnz .unsupported_saved
-    test dword [rbp + EXT4_NODE.mode], 0o6000
+    test dword [rbp + EXT4_NODE.mode], 0o4000
     jnz .unsupported_saved
 .metadata_mode_checked:
     cmp eax, [rbp + EXT4_NODE.size]
@@ -13808,7 +13811,7 @@ kernel_user_exit_handler:
     mov ecx, 0o7000
     cmp dword [r14 + EXT4_NODE.kind], 2
     jne .sys_chmod_mask_ready
-    mov ecx, 0o6000
+    mov ecx, 0o4000
 .sys_chmod_mask_ready:
     test edx, ecx
     jnz .sys_chmod_volatile
@@ -17042,7 +17045,7 @@ kernel_user_exit_handler:
     mov ecx, 0o7000
     cmp dword [r14 + EXT4_NODE.kind], 2
     jne .sys_chown_mask_ready
-    mov ecx, 0o6000
+    mov ecx, 0o4000
 .sys_chown_mask_ready:
     test edx, ecx
     jnz .sys_chown_volatile
