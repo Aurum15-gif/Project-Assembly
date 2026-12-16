@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M503)
+## Stage 7 status and next steps (M504)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -251,7 +251,7 @@ Debian userland needs much more, in roughly this order:
    working set rather than a mount-time filesystem-size limit. Materialized
    data and the 4 MiB arena remain bounded; the Debian login-shell baseline
    is still unmeasured. Next continue process/exec support and measure the
-   Debian fixture; Stage 7 is not complete. M502 adds a pinned Lean 4.37.0 machine-checked abstract model for global directory-reference counts, fail-closed scans, and bounded cache-row reclamation, plus an axiom-audited proof job and exact-head Auto-merge guard. This proves the model only: NASM directory parsing, i_links_count/reference updates, pin-map completeness, and assembly refinement remain M503 obligations; the kernel must not yet be called formally verified.
+   Debian fixture; Stage 7 is not complete. M502 adds the pinned Lean 4.37.0 abstract reference/reclamation model and the mandatory exact-head proof gate. M503 is merged: it adds a byte-level Lean specification for ext4 directory records, with machine-checked coverage, record-validity, fail-closed scan, cursor, and parsed-reference theorems. Its exact-head Lean build/axiom audit and native UEFI/QEMU validation passed. M503 still proves the specification, not the NASM parser. M504 begins the implementation-refinement sequence by modelling x86-64 32-bit truncation, AND, SUB, unsigned CMP and CMOVA for the block-remaining arithmetic shared by the production validator and its native fixture. This proves one arithmetic fragment under explicit geometry and reachability preconditions; it does not verify the complete parser or kernel. Continue with record-header and validation control-flow refinement, then close M502's remaining reference-update, complete-scan, pin-map, and reclamation-loop obligations. Stage 7 remains incomplete; the Debian login-shell acceptance test is still unmeasured.
 3. **Processes.** `fork`/`vfork`/`clone` with copied or copy-on-write address
    spaces and descriptor tables; `execve` from a running process, reusing
    `kernel_run_init`'s pipeline and `#!` handling; `wait4`/`waitid`,

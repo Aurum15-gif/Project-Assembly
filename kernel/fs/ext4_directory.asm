@@ -7,6 +7,19 @@ SECTION .text
 GLOBAL ext4_validate_directory
 GLOBAL ext4_directory_stream_lookup
 
+; M504: arithmetic effect is proved in formal/ProjectAssembly/Ext4Assembly.lean.
+; The native fixture invokes this same macro as the production validator.
+%macro EXT4_REMAINING_IN_BLOCK 5
+    lea %1, [%2 - 1]
+    and %1, %3
+    mov %4, %2
+    sub %4, %1
+    mov %1, %5
+    sub %1, %3
+    cmp %4, %1
+    cmova %4, %1
+%endmacro
+
 ; RDI=cache, RSI=valid bytes, EDX=block size, ECX=inode count,
 ; R8D=FILETYPE flag, R9=requested byte cookie (including EOF).
 ; EAX=0 valid, 1 malformed, 2 valid directory but invalid cookie.
@@ -47,14 +60,7 @@ ext4_validate_directory_impl:
     je .done
     ; Each block has its own record chain, even when the next block
     ; happens to be contiguous in the cache.
-    lea eax, [rdx - 1]
-    and eax, r10d
-    mov ebx, edx
-    sub ebx, eax
-    mov eax, esi
-    sub eax, r10d
-    cmp ebx, eax
-    cmova ebx, eax
+    EXT4_REMAINING_IN_BLOCK eax, edx, r10d, ebx, esi
     cmp ebx, 8
     jb .bad
     lea r11, [rdi + r10]
@@ -112,6 +118,22 @@ ext4_validate_directory_impl:
     mov eax, 1
     ret
 
+
+%ifdef EXT4_TEST
+GLOBAL ext4_test_remaining_in_block
+; SysV test ABI: RDI=directory size, RSI=block size, RDX=record offset.
+; Preconditions match ext4_validate_directory's validated geometry and bounds.
+ext4_test_remaining_in_block:
+    push rbx
+    mov ecx, esi
+    mov esi, edi
+    mov r10d, edx
+    mov edx, ecx
+    EXT4_REMAINING_IN_BLOCK eax, edx, r10d, ebx, esi
+    mov eax, ebx
+    pop rbx
+    ret
+%endif
 
 ; RDI=directory inode, RSI=name, EDX=name length, RCX=stream context.
 ; RAX=unsigned inode (first match), 0 miss, -1 geometry/mapping,

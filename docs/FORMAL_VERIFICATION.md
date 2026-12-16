@@ -90,11 +90,13 @@ M502 proves the Lean model only. It does not prove:
 - concurrent mutation, memory safety of all callers, the ext4 parser as a
   whole, or the rest of the kernel.
 
-Those are explicit M504 refinement obligations. Until they are discharged by
-machine-checked proofs or an independently justified verified-code technique,
+These remain open implementation-refinement obligations. M504 begins the
+separate parser-refinement track with one bounded arithmetic fragment; it does
+not discharge the reference/reclamation obligations above. Until the actual
+implementation is connected to its specifications across all covered code,
 Project Assembly must not be described as a formally verified kernel. The
-only accurate M502 claim is that it contains a machine-checked proof of this
-bounded abstract reference/reclamation model.
+accurate M502 claim is a machine-checked proof of the bounded abstract
+reference/reclamation model.
 
 ## Negative axiom-audit fixture
 
@@ -129,6 +131,38 @@ Machine-checked results establish that:
 The model matches the contract exercised by the existing native differential
 tests for `ext4_validate_directory`, including malformed later blocks and
 legacy checksum tails. Those tests are implementation evidence, not a proof
-that the NASM instructions refine this Lean function. The actual instruction
-sequence, pointer arithmetic, and caller preconditions remain M504 refinement
-obligations. Project Assembly is not yet a formally verified kernel.
+that the NASM instructions refine this Lean function. M503's exact-head Lean
+build with warnings as errors, axiom audit, negative unchecked-proof fixture,
+and Native build/UEFI/QEMU workflow all passed; PR #429 was automatically
+merged. Project Assembly is not yet a formally verified kernel.
+
+## M504: 32-bit NASM directory block-bound arithmetic
+
+`ProjectAssembly.Ext4Assembly` models the architectural effects used by the
+block-remaining calculation: low-32-bit register writes, unsigned AND,
+wrapping SUB, and unsigned CMP followed by CMOVA. Under the validator's
+preconditions (block size exactly 1,024, 2,048, or 4,096 bytes; directory size
+at most 4 MiB; and record offset no greater than directory size), the proof
+establishes that the eight-instruction sequence computes
+`min(directorySize - offset, blockSize - offset % blockSize)`. These bounds
+show that the relevant subtractions do not borrow and the intermediate
+values do not wrap, so the 32-bit instruction result equals the unbounded
+specification result.
+
+The production `ext4_validate_directory` now invokes the
+`EXT4_REMAINING_IN_BLOCK` NASM macro. A test-only entry point expands the same
+macro, and the native fixture executes it over every reachable offset in a
+three-block domain for each supported block size plus boundary offsets at the
+4 MiB maximum. This is executable evidence that the compiled macro behaves
+as expected; it is not itself a mathematical proof.
+
+The current refinement boundary is explicit: Lean proves the stated x86
+arithmetic semantics, while the correspondence between the NASM macro
+expansion and the Lean instruction model is manually reviewed. NASM's
+assembler and the x86-64 ISA semantics are trusted components. This milestone
+does not yet prove the machine-code encoding, record-header loads, validation
+branches, cursor loop, pointer validity, caller memory preconditions, or the
+complete parser. Subsequent milestones must machine-check those connections
+and discharge M502's remaining reference-update, complete-scan, pin-map and
+reclamation-loop obligations. No claim of whole-kernel formal verification
+is permitted.

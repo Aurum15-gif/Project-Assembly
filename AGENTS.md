@@ -21,7 +21,7 @@ Read this file at the start of every task. Follow the owner's decisions in
 - Read `ROADMAP.md` and work on the earliest unfinished **stage**. Stage order,
   not milestone number, determines priority.
 - **Current stage: Stage 7 (dynamic linking, `/proc`, `/sys`, `/dev`).** The
-  latest milestone on `main` is M502; the next is M503. The done-when test is
+  latest merged milestone on `main` is M503; the next is M504. The done-when test is
   that an unmodified Debian userland boots to a login shell under QEMU; that
   test is implemented in M473 (`make debian-test`); its runtime baseline still needs to be measured. Read "Stage 7 status and next
   steps" in `ROADMAP.md` before choosing work; it records the current
@@ -65,6 +65,11 @@ Read this file at the start of every task. Follow the owner's decisions in
   the NASM kernel or Project Assembly as formally verified until a
   machine-checked refinement argument connects the actual implementation to
   the specification and states all assumptions and trusted components.
+- Owner requirement: all implementation code must be formally verified.
+  Every milestone must extend machine-checked implementation proofs or close
+  a documented prerequisite. Model-only theorems and runtime tests do not
+  satisfy this requirement; record uncovered code and trusted components, and
+  never claim complete verification while any implementation remains open.
 - The Lean proof job is mandatory in the Native build and UEFI boot validation
   workflow. Auto-merge independently requires the named proof check to be
   completed successfully on the exact PR head SHA; missing, skipped, stale,
@@ -93,9 +98,10 @@ Read this file at the start of every task. Follow the owner's decisions in
   test.
 - A subsystem contract or externally visible behavior → update its relevant
   document in `docs/`.
-- A started or completed milestone → update `docs/MILESTONES.md` in the same
-  PR. Put its progress note in
-  `docs/progress/assembly-m<N>-progress-info.txt`.
+- A started milestone → create or update its progress note at
+  `docs/progress/assembly-m<N>-progress-info.txt`. Add its row to
+  `docs/MILESTONES.md` when it merges to `main`; update the note with the
+  exact validation results before or at merge.
 - The current project snapshot → update the current-status section at the top
   of `README.md`; put completed milestone detail in its `docs/progress/` note.
 

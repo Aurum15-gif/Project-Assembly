@@ -27,7 +27,7 @@ class DirectoryTests(unittest.TestCase):
         cls.addClassCleanup(temp.cleanup)
         obj = Path(temp.name) / "directory.o"
         lib = obj.with_suffix(".so")
-        subprocess.run(["nasm", "-f", "elf64", "-I", str(ROOT) + "/",
+        subprocess.run(["nasm", "-DEXT4_TEST=1", "-f", "elf64", "-I", str(ROOT) + "/",
                         str(ROOT / "kernel/fs/ext4_directory.asm"), "-o", str(obj)], check=True)
         subprocess.run(["ld.lld", "-shared", "-z", "noexecstack", str(obj), "-o", str(lib)],
                        check=True)
@@ -36,6 +36,9 @@ class DirectoryTests(unittest.TestCase):
         cls.native.restype = ctypes.c_int
         cls.native.argtypes = [ctypes.c_char_p, ctypes.c_uint64, ctypes.c_uint32,
                                ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint64]
+        cls.remaining = cls.library.ext4_test_remaining_in_block
+        cls.remaining.restype = ctypes.c_uint32
+        cls.remaining.argtypes = [ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64]
 
     def check(self, data, block, cursor, expected, filetype=True):
         data = bytes(data)
@@ -48,6 +51,28 @@ class DirectoryTests(unittest.TestCase):
         self.assertEqual(result, expected)
         if self.native is not None:
             self.assertEqual(self.native(data, len(data), block, 42, filetype, cursor), expected)
+
+    def test_assembly_block_remainder_instruction_sequence(self):
+        if self.native is None:
+            self.skipTest("NASM/LLD x86-64 native fixture is unavailable")
+        # Exhaust every reachable offset in three blocks for each supported
+        # geometry, then probe the largest permitted directory boundary.
+        for block in (1024, 2048, 4096):
+            directory_size = block * 3 + 7
+            for offset in range(directory_size + 1):
+                expected = min(directory_size - offset, block - offset % block)
+                self.assertEqual(self.remaining(directory_size, block, offset), expected,
+                                 (directory_size, block, offset))
+            large_size = 4 * 1024 * 1024
+            candidates = {
+                0, 1, block - 1, block, block + 1,
+                large_size - 1, large_size,
+                large_size - block, large_size - block + 1,
+            }
+            for offset in sorted(candidates):
+                expected = min(large_size - offset, block - offset % block)
+                self.assertEqual(self.remaining(large_size, block, offset), expected,
+                                 (large_size, block, offset))
 
     def test_streaming_lookup_beyond_old_cache_limit(self):
         read_type = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p,
