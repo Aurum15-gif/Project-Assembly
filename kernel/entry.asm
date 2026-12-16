@@ -6136,17 +6136,13 @@ ext4_alloc_prepare:
     ja .bad
     cmp word [rdi + 6], 0
     je .root_ready
-    ; Append or release through one external parent at depth two.
+    ; Append or release within the rightmost external parent at depth two.
     ; Fully removed leaves need no writeback; stage at most one surviving leaf.
     cmp word [rdi + 6], 1
     je .indexed_ready
     cmp word [rdi + 6], 2
     jne .unsupported
-    cmp word [rdi + 2], 1
-    je .indexed_ready
-    ; Multi-parent release requires a separate transaction algorithm.
-    cmp dword [rsp], 0
-    jne .unsupported
+    ; Earlier parents remain intact during tail release.
 .indexed_ready:
     cmp word [rdi + 2], 0
     je .bad
@@ -6191,6 +6187,17 @@ ext4_alloc_prepare:
     je .release_metadata_sectors
     movzx ecx, word [rel ext4_alloc_parent + 2]
     inc ecx
+    ; Account for every unchanged earlier parent and its children.
+    lea r8, [rel ext4_alloc_index_blocks + 341 * 8]
+    mov r9d, 1023
+.release_earlier_count:
+    cmp qword [r8], 0
+    je .release_earlier_next
+    inc ecx
+.release_earlier_next:
+    add r8, 8
+    dec r9d
+    jnz .release_earlier_count
 .release_metadata_sectors:
     lea eax, [rax + rcx * 8]
 .release_sectors:
@@ -6265,8 +6272,17 @@ ext4_alloc_prepare:
     je .stage_root
     ; At least one released data block, all leaves and the parent must
     ; be accounted for before the first release.
-    movzx eax, word [rel ext4_alloc_parent + 2]
-    add eax, 2
+    mov eax, 1
+    lea r8, [rel ext4_alloc_index_blocks]
+    mov ecx, 1364
+.release_original_count:
+    cmp qword [r8], 0
+    je .release_original_next
+    inc eax
+.release_original_next:
+    add r8, 8
+    dec ecx
+    jnz .release_original_count
     shl eax, 3
     cmp [rsp + 12], eax
     jb .bad
@@ -6731,7 +6747,7 @@ ext4_alloc_prepare:
     je .bad
     ; A released data block must not alias any sibling extent metadata.
     lea r10, [rel ext4_alloc_index_blocks]
-    mov ecx, 341
+    mov ecx, 1364
 .release_child_alias:
     cmp r15, [r10]
     je .bad
@@ -6798,6 +6814,9 @@ ext4_alloc_prepare:
     mov [rel ext4_alloc_parent_block], rcx
     jmp .checksum_metadata
 .release_empty_parent:
+    ; Removing an entire parent in a multiple-parent tree is deferred.
+    cmp word [rel ext4_alloc_leaf + 2], 1
+    jne .unsupported
     ; No child remains: release the parent only after the inline root is
     ; durable. The parent and all children remain in alias checks.
     mov rcx, [rel ext4_alloc_index_blocks + 340 * 8]

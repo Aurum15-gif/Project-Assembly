@@ -2296,24 +2296,40 @@ class BootstrapSyscallState:
                 blocks = (new_size + block_size - 1) // block_size
                 if blocks < len(physical):
                     parent = self.snapshot_disk_index_parents.get(ino)
-                    if isinstance(parent, tuple):
-                        return unsupported()
+                    multi_parent = isinstance(parent, tuple)
+                    parents = () if parent is None else (parent,)
+                    if multi_parent:
+                        if not 2 <= len(parent) <= 4:
+                            return unsupported()
+                        parents = tuple(b for _, b in parent)
                     # Skip holes; only mapped blocks consume a release slot.
                     tail = tuple(p for p in physical[blocks:] if p is not None)
                     leaf = self.snapshot_disk_index_leaves.get(ino)
                     rightmost_key = 0
                     if parent is not None:
-                        if not isinstance(leaf, tuple) or not 1 <= len(leaf) <= 340:
+                        if not isinstance(leaf, tuple) or not 1 <= len(leaf) <= (1360 if multi_parent else 340):
                             return unsupported()
-                        if (parent <= 1 or parent in physical or parent in leaf_addresses
-                                or parent not in self.snapshot_disk_blocks
-                                or (self.snapshot_disk_free_blocks is not None
-                                    and parent in self.snapshot_disk_free_blocks)
-                                or parent_addresses.count(parent) != 1):
+                        if multi_parent:
+                            parent_keys = [key for key, _ in parent]
+                            leaf_keys = [key for key, _ in leaf]
+                            if (parent_keys != sorted(set(parent_keys)) or not leaf_keys
+                                    or parent_keys[0] != leaf_keys[0]
+                                    or any(key not in leaf_keys for key in parent_keys)):
+                                return bad()
+                            if any(sum(lo <= key < hi for key in leaf_keys) > 340
+                                   for lo, hi in zip(parent_keys, parent_keys[1:] + [len(physical)])):
+                                return unsupported()
+                            if tail and blocks <= parent_keys[-1]:
+                                return unsupported()
+                        if any(b <= 1 or b in physical or b in leaf_addresses
+                               or b not in self.snapshot_disk_blocks
+                               or (self.snapshot_disk_free_blocks is not None
+                                   and b in self.snapshot_disk_free_blocks)
+                               or parent_addresses.count(b) != 1 for b in parents):
                             return bad()
                     if isinstance(leaf, tuple):
                         if not (1 if parent is not None else 2) <= len(leaf) <= (
-                                340 if parent is not None else 4):
+                                1360 if multi_parent else 340 if parent is not None else 4):
                             return unsupported()
                         keys = [key for key, _ in leaf]
                         if keys != sorted(set(keys)) or any(
@@ -2339,7 +2355,7 @@ class BootstrapSyscallState:
                                for i, p in enumerate(physical) if i >= rightmost_key)
                     if runs > (340 if leaf is not None else 4):
                         return unsupported()
-                    if node.blocks < 8 * (len(tail) + len(children) + (parent is not None)):
+                    if node.blocks < 8 * (len(tail) + len(children) + len(parents)):
                         return bad()
                     for block in reversed(tail):
                         if (block <= 1 or block in self.snapshot_disk_free_blocks
