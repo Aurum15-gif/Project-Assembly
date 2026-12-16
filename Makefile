@@ -156,7 +156,8 @@ qemu-ext4-test: native-build
 busybox-fixture:
 	tools/build_busybox_fixture.sh
 
-# Expected to report BUSYBOX_NOT_RUN until ext4 path lookup and execve exist.
+# Stage 6 done-when test: the image's /init (#!/bin/sh) runs the script under
+# BusyBox sh, which must print its ordered markers (M472).
 busybox-test: native-build
 	$(MAKE) busybox-fixture
 	python3 tools/qemu_busybox_test.py --timeout 120

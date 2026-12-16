@@ -6750,3 +6750,78 @@ def process_syscall_state(layout: ProcessLayout) -> BootstrapSyscallState:
         mmap_limit=layout.mmap_limit,
         stack_bytes=layout.stack_top - layout.stack_base,
     )
+
+
+# M472: an /init that starts with "#!" names its interpreter. Linux's
+# binfmt_script reads the line from the first BINPRM_BUF_SIZE bytes.
+LINUX_BINPRM_BUF_SIZE = 256
+
+
+class ScriptError(ValueError):
+    """A #! line Linux would refuse; errno is the execve error."""
+
+    def __init__(self, errno: int, message: str):
+        super().__init__(message)
+        self.errno = errno
+
+
+def parse_script_interpreter(data: bytes | bytearray | memoryview) -> tuple[bytes, bytes | None] | None:
+    """Model of kernel_init_parse_script, which follows Linux's load_script.
+
+    Returns None when the file does not start with "#!", else the interpreter
+    path and the optional argument: the rest of the line after the path and
+    its blanks, trailing blanks removed, as one argument. Raises ScriptError
+    (ENOEXEC) when no interpreter is named or the name may be truncated.
+    """
+    if len(data) < 2 or bytes(data[:2]) != b"#!":
+        return None
+    buf = bytearray(LINUX_BINPRM_BUF_SIZE)
+    head = bytes(data[:LINUX_BINPRM_BUF_SIZE])
+    buf[:len(head)] = head
+    last = LINUX_BINPRM_BUF_SIZE - 1
+
+    def blank(index: int) -> bool:
+        return buf[index] in (0x20, 0x09)
+
+    def non_blank(first: int, end: int) -> int | None:
+        return next((i for i in range(first, end + 1) if not blank(i)), None)
+
+    def terminator(first: int, end: int) -> int | None:
+        return next((i for i in range(first, end + 1) if blank(i) or buf[i] == 0), None)
+
+    line_end = None
+    for index in range(LINUX_BINPRM_BUF_SIZE):  # strnchr stops at a NUL
+        if buf[index] == 0:
+            break
+        if buf[index] == 0x0A:
+            line_end = index
+            break
+    if line_end is None:
+        word = non_blank(2, last)
+        if word is None or terminator(word, last) is None:
+            raise ScriptError(LINUX_ENOEXEC, "the #! line has no complete interpreter path")
+        line_end = last
+    while blank(line_end - 1):
+        line_end -= 1
+    name = non_blank(2, line_end)
+    if name is None or name == line_end:
+        raise ScriptError(LINUX_ENOEXEC, "the #! line names no interpreter")
+    separator = terminator(name, line_end)
+    argument = None
+    if separator is not None and buf[separator] != 0:
+        argument = non_blank(separator, line_end)
+    buf[line_end] = 0
+    if argument is not None:
+        buf[separator] = 0
+
+    def c_string(start: int) -> bytes:
+        return bytes(buf[start:buf.index(0, start)])
+
+    return c_string(name), None if argument is None else c_string(argument)
+
+
+def script_argv(interpreter: bytes, argument: bytes | None, filename: bytes) -> tuple[bytes, ...]:
+    """argv Linux gives the interpreter of a script started as argv {filename}."""
+    if argument is None:
+        return (interpreter, filename)
+    return (interpreter, argument, filename)

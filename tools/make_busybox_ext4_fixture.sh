@@ -28,6 +28,9 @@ echo PA_BUSYBOX_SCRIPT_TEST_OK
 echo PA_BUSYBOX_SCRIPT_DONE
 SCRIPT
 chmod 0755 "$CONTENT/tests/busybox.sh"
+# The kernel starts /init; its #!/bin/sh line runs the script under BusyBox ash.
+ln -s tests/busybox.sh "$CONTENT/init"
+touch -h -d @1700000000 "$CONTENT/init"
 touch -d @1700000000 "$CONTENT/hello.txt" "$CONTENT/bin/busybox" \
     "$CONTENT/tests/busybox.sh" "$CONTENT/bin" "$CONTENT/tests" "$CONTENT"
 
@@ -41,7 +44,7 @@ mkfs.ext4 -q -F -b 4096 -L PA-STAGE5 \
 
 # mkfs.ext4 -d copies the build user's uid/gid and wall-clock ctime.
 # Set ownership inside the disposable image, including the symlink itself.
-for path in /hello.txt /bin/busybox /bin/sh /tests/busybox.sh /bin /tests; do
+for path in /hello.txt /bin/busybox /bin/sh /tests/busybox.sh /init /bin /tests; do
     for field in "uid 0" "gid 0" "ctime 20231114221320"; do
         debugfs -w -R "set_inode_field $path $field" \
             "$WORK/nvme-ext4-busybox.img" >/dev/null 2>&1
@@ -52,6 +55,9 @@ debugfs -w -R "set_inode_field <2> ctime 20231114221320" \
 
 debugfs -R 'stat /bin/busybox' "$WORK/nvme-ext4-busybox.img" >/dev/null 2>&1
 debugfs -R 'stat /tests/busybox.sh' "$WORK/nvme-ext4-busybox.img" >/dev/null 2>&1
+init_stat="$(debugfs -R 'stat /init' "$WORK/nvme-ext4-busybox.img" 2>/dev/null)"
+grep -Eq 'Type:[[:space:]]+symlink' <<< "$init_stat"
+grep -Eq 'Fast link dest:[[:space:]]+"tests/busybox.sh"' <<< "$init_stat"
 hello_stat="$(debugfs -R 'stat /hello.txt' "$WORK/nvme-ext4-busybox.img" 2>/dev/null)"
 grep -Eq 'Mode:[[:space:]]+0644([[:space:]]|$)' <<< "$hello_stat"
 grep -Eq 'User:[[:space:]]+0[[:space:]]+Group:[[:space:]]+0([[:space:]]|$)' <<< "$hello_stat"

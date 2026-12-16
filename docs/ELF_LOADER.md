@@ -255,6 +255,7 @@ followed by `stage << 8 | status`, which the QEMU boot test treats as fatal:
 | --- | --- | --- |
 | `0x100` | path lookup | Linux errno |
 | `0x200` | regular file with an execute bit | `EACCES` (13) |
+| `0xB00` | M472: the `#!` interpreter of a script `/init` | `ENOEXEC` (8) for a line without an interpreter or a nested script, the lookup errno, or `EACCES` |
 | `0x300` | unregister the smoke's retained root | paging status, `0xFF` when absent |
 | `0x400` | `kernel_elf64_build_plan` | `ELF64_STATUS_*` |
 | `0x500` | `kernel_elf64_append_process_reserves` | `ELF64_STATUS_*` |
@@ -273,6 +274,25 @@ zeroes the per-process syscall state (`kernel_user_process_state_start` to
 root directory becomes the working directory, signal dispositions return to
 their defaults and the credentials become root's. Global state such as the
 terminal settings, the host name and the snapshot persists.
+
+### `#!` scripts (M472)
+
+An `/init` that starts with `#!` is an interpreter script, parsed as Linux's
+`binfmt_script` parses it (`kernel_init_parse_script`). Its first 256 bytes,
+zero-padded, must hold the interpreter path, ended by a newline, a blank or a
+NUL, so the path is never truncated. The rest of the line after the path and
+its blanks, with trailing blanks removed, is one optional argument, which may
+contain blanks and may be cut at the buffer's end. The interpreter is looked
+up from the root like `/init` and must be a regular file that root may
+execute. It runs with argv `{interpreter, [argument], "/init"}`, and
+`AT_EXECFN` stays `"/init"`, as on Linux. The interpreter must be an ELF
+executable; Linux allows a few levels of nested scripts, but here a nested
+script is refused with `ENOEXEC`. `tools/elf64_model.py` mirrors the parsing
+in `parse_script_interpreter` and the argv in `script_argv`.
+
+The BusyBox test image's `/init` is a symbolic link to `/tests/busybox.sh`,
+whose `#!/bin/sh` line runs the test script under BusyBox `sh` with argv
+`{"/bin/sh", "/init"}`; `/bin/sh` is a symbolic link to `/bin/busybox`.
 
 ### Process layout
 
@@ -325,14 +345,18 @@ backing, under the global paging lock.
 also run by CI's boot step) stores the probe executable built from
 `tools/fixtures/init_probe.asm` as `/init`. The probe checks its entry stack,
 `brk`, `mmap`, `munmap`, `arch_prctl(ARCH_SET_FS)`, `RLIMIT_STACK` and
-`getpid` from CPL3 and exits with status 7. A second boot stores it without
-execute permission and requires failure status `0x20D`.
+`getpid` from CPL3 and exits with status 6 + argc, 7 as `/init`. A second boot
+stores it without execute permission and requires failure status `0x20D`.
+Since M472 a third boot makes `/init` the script `#!/init-link -x  y`, where
+`/init-link` is a symbolic link to the probe; the probe checks argv
+`{"/init-link", "-x  y", "/init"}` and exits with status 9. A fourth names a
+missing interpreter and requires failure status `0xB02`.
 
 Limits: there is one process at a time. Whether `/init` exits or fails,
 startup continues to the ready state; nothing reaps it or starts it again. The smoke's root is
 unregistered, but its frames and page tables are not reclaimed, a bounded
-one-time leak. `#!` scripts, `PT_INTERP`, the vDSO (`AT_SYSINFO_EHDR`) and
-`AT_MINSIGSTKSZ` are not supported yet.
+one-time leak. Nested `#!` interpreters, `PT_INTERP`, the vDSO
+(`AT_SYSINFO_EHDR`) and `AT_MINSIGSTKSZ` are not supported yet.
 
 ## Remaining Stage 4 acceptance and later loader work
 

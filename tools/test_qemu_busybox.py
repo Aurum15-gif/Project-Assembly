@@ -72,8 +72,8 @@ class BusyBoxQemuTests(unittest.TestCase):
 
             self.assertFalse(result.success)
             self.assertEqual(result.status, "BUSYBOX_NOT_RUN")
-            self.assertIn("embedded ELF fixture", result.detail)
-            self.assertIn("execve path", result.detail)
+            self.assertIn("/init script", result.detail)
+            self.assertIn("init: lines", result.detail)
             self.assertEqual(run.call_args.kwargs["nvme_image"], image.resolve())
 
     def test_script_completion_after_kernel_ready_is_success(self) -> None:

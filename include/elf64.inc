@@ -425,6 +425,7 @@ endstruc
 %define LINUX_EOVERFLOW        75
 %define LINUX_ENAMETOOLONG     36
 %define LINUX_PATH_MAX         4096
+%define LINUX_BINPRM_BUF_SIZE  256    ; M472: bytes of a #! line Linux reads
 %define LINUX_NAME_MAX         255
 %define LINUX_EBUSY            16
 %define LINUX_ENOTEMPTY        39

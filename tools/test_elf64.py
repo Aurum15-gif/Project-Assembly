@@ -369,6 +369,10 @@ from elf64_model import (
     build_linux_initial_stack,
     phdr_address,
     process_syscall_state,
+    LINUX_BINPRM_BUF_SIZE,
+    ScriptError,
+    parse_script_interpreter,
+    script_argv,
     map_page_backing,
 )
 
@@ -1302,6 +1306,58 @@ class ProcessStartTests(unittest.TestCase):
         rlimit = dispatch(302, 0, 3, 0, layout.stack_top - 16, writable_ranges=stack)
         self.assertEqual(rlimit.output, (64 * ELF64_PAGE_SIZE).to_bytes(8, "little") * 2)
 
+
+
+class ScriptInterpreterTests(unittest.TestCase):
+    """M472: #! lines parsed as Linux's binfmt_script parses them."""
+
+    def parsed(self, data: bytes):
+        return parse_script_interpreter(data)
+
+    def refused(self, data: bytes) -> None:
+        with self.assertRaises(ScriptError) as caught:
+            parse_script_interpreter(data)
+        self.assertEqual(caught.exception.errno, LINUX_ENOEXEC)
+
+    def test_files_without_a_hash_bang_are_not_scripts(self) -> None:
+        for data in (b"", b"#", b"# !/bin/sh\n", b"\x7fELF\x02\x01\x01\x03", b"!#/bin/sh\n"):
+            with self.subTest(data=data):
+                self.assertIsNone(self.parsed(data))
+
+    def test_interpreter_and_one_optional_argument(self) -> None:
+        self.assertEqual(self.parsed(b"#!/bin/sh\necho hi\n"), (b"/bin/sh", None))
+        self.assertEqual(self.parsed(b"#! /bin/sh -e \n"), (b"/bin/sh", b"-e"))
+        self.assertEqual(self.parsed(b"#!\t/bin/sh\t-x\t\n"), (b"/bin/sh", b"-x"))
+        # Everything after the interpreter is one argument, blanks included.
+        self.assertEqual(self.parsed(b"#!/usr/bin/env  python3  -u\n"), (b"/usr/bin/env", b"python3  -u"))
+        # A carriage return is part of the name ("bad interpreter: ^M").
+        self.assertEqual(self.parsed(b"#!/bin/sh\r\n"), (b"/bin/sh\r", None))
+
+    def test_lines_without_a_newline_inside_the_buffer(self) -> None:
+        self.assertEqual(self.parsed(b"#!/bin/sh"), (b"/bin/sh", None))
+        self.assertEqual(self.parsed(b"#!/bin/sh -x"), (b"/bin/sh", b"-x"))
+        # A trailing blank before the zero padding gives an empty argument.
+        self.assertEqual(self.parsed(b"#!/bin/sh "), (b"/bin/sh", b""))
+        # A NUL ends the newline search and the name.
+        self.assertEqual(self.parsed(b"#!/bin/sh\x00junk\n"), (b"/bin/sh", None))
+        # Arguments may be cut at the buffer; the path may not.
+        name, argument = self.parsed(b"#!/bin/sh " + b"a" * 300 + b"\n")
+        self.assertEqual((name, argument), (b"/bin/sh", b"a" * (LINUX_BINPRM_BUF_SIZE - 11)))
+        self.refused(b"#!" + b"a" * (LINUX_BINPRM_BUF_SIZE - 2))
+        self.assertEqual(self.parsed(b"#!" + b"a" * (LINUX_BINPRM_BUF_SIZE - 3) + b" "),
+                         (b"a" * (LINUX_BINPRM_BUF_SIZE - 3), None))
+        # "#!" alone names the empty path, which lookup then refuses.
+        self.assertEqual(self.parsed(b"#!"), (b"", None))
+
+    def test_lines_that_name_no_interpreter_are_refused(self) -> None:
+        for data in (b"#!\n", b"#!   \n", b"#!\t \t\nexit\n", b"#!" + b" " * (LINUX_BINPRM_BUF_SIZE - 2)):
+            with self.subTest(data=data[:12]):
+                self.refused(data)
+
+    def test_script_argv_puts_the_filename_after_the_interpreter(self) -> None:
+        self.assertEqual(script_argv(b"/bin/sh", None, b"/init"), (b"/bin/sh", b"/init"))
+        self.assertEqual(script_argv(b"/usr/bin/env", b"python3  -u", b"/init"),
+                         (b"/usr/bin/env", b"python3  -u", b"/init"))
 
 class BootstrapSyscallTests(unittest.TestCase):
     """M228 Linux x86-64 system-call table reference behaviour."""
