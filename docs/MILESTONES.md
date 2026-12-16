@@ -505,3 +505,5 @@ Notes:
 | M442 | Grow an existing depth-two external index with a new rightmost leaf | [progress note](progress/assembly-m442-progress-info.txt) |
 
 | M443 | Release tails across a single-parent depth-two extent tree, including full collapse | [progress note](progress/assembly-m443-progress-info.txt) |
+
+| M444 | Append within the rightmost leaf of a multiple-parent depth-two extent tree | [progress note](progress/assembly-m444-progress-info.txt) |

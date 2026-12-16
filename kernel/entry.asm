@@ -5874,7 +5874,7 @@ ext4_index_leaf_read:
     push r13
     push r14
     push r15
-    sub rsp, 24
+    sub rsp, 56
     mov r12, rdi
     mov r14, rdx
     mov [rsp], esi
@@ -5882,9 +5882,12 @@ ext4_index_leaf_read:
     mov [rsp + 4], eax
     lea rdi, [rel ext4_read_index_blocks]
     xor eax, eax
-    mov ecx, 341
+    mov ecx, 1364
     cld
     rep stosq
+    mov qword [rsp + 24], 0
+    mov qword [rsp + 32], 0
+    mov qword [rsp + 40], 0
     lea rdi, [r12 + EXT4_INODE_BLOCK]
     cmp word [rdi], EXT4_EXT_MAGIC
     jne .bad
@@ -5900,17 +5903,51 @@ ext4_index_leaf_read:
     je .inline_indexes
     cmp word [rdi + 6], 2
     jne .unsupported
-    ; One external index, bounded by its 340 on-disk child slots.
-    cmp word [rdi + 2], 1
-    jne .unsupported
-    cmp word [rdi + EXT4_EXT_HEADER_SIZE + 8], 0
+    ; Walk each external parent in root order. Keep the rightmost
+    ; parent in scratch and collect all addresses across the complete tree.
+    movzx eax, word [rdi + 2]
+    test eax, eax
+    jz .bad
+    cmp eax, EXT4_EXTENT_ROOT_MAX
+    ja .bad
+    imul eax, EXT4_EXTENT_SIZE
+    lea rdi, [rdi + EXT4_EXT_HEADER_SIZE]
+    mov [rsp + 24], rdi
+    add rax, rdi
+    mov [rsp + 32], rax
+    ; Earlier parents use slots 341 onward. The final parent's leaf
+    ; children occupy the original 0..339 slots.
+    lea rax, [rel ext4_read_index_blocks + 341 * 8]
+    mov [rsp + 40], rax
+.parent_loop:
+    mov rdi, [rsp + 24]
+    cmp word [rdi + 8], 0
     jne .bad
-    mov esi, [rdi + EXT4_EXT_HEADER_SIZE + 4]
+    mov esi, [rdi + 4]
     cmp esi, 2
     jb .bad
     cmp rsi, [rel ext4_block_count]
     jae .bad
+    lea rdi, [rel ext4_read_index_blocks]
+    mov ecx, 1364
+.unique_parent:
+    cmp rsi, [rdi]
+    je .bad
+    add rdi, 8
+    dec ecx
+    jnz .unique_parent
+    mov rax, [rsp + 24]
+    add rax, EXT4_EXTENT_SIZE
+    cmp rax, [rsp + 32]
+    je .last_parent
+    mov rax, [rsp + 40]
+    mov [rax], rsi
+    add rax, 8
+    mov [rsp + 40], rax
+    jmp .read_parent
+.last_parent:
     mov [rel ext4_read_index_blocks + 340 * 8], rsi
+.read_parent:
     lea rdi, [rel ext4_read_index_parent]
     call ext4_read_block
     test eax, eax
@@ -5929,7 +5966,8 @@ ext4_index_leaf_read:
     jne .bad
     lea rdi, [rel ext4_read_index_parent]
     mov eax, [rdi + EXT4_EXT_HEADER_SIZE]
-    cmp eax, [r12 + EXT4_INODE_BLOCK + EXT4_EXT_HEADER_SIZE]
+    mov rdx, [rsp + 24]
+    cmp eax, [rdx]
     jne .bad
     movzx eax, word [rdi + 2]
     test eax, eax
@@ -5951,6 +5989,14 @@ ext4_index_leaf_read:
     ; Record every child for reservation/alias checks, rejecting any
     ; duplicate address (including the parent) before following it.
     lea r8, [rel ext4_read_index_blocks]
+    cmp qword [rsp + 24], 0
+    je .record_begin
+    mov rax, [rsp + 24]
+    add rax, EXT4_EXTENT_SIZE
+    cmp rax, [rsp + 32]
+    je .record_begin
+    mov r8, [rsp + 40]
+.record_begin:
     mov r9, r15
 .record_index:
     mov eax, [r9 + 4]
@@ -5959,7 +6005,7 @@ ext4_index_leaf_read:
     cmp rax, [rel ext4_block_count]
     jae .bad
     lea rdi, [rel ext4_read_index_blocks]
-    mov ecx, 341
+    mov ecx, 1364
 .unique_index:
     cmp rax, [rdi]
     je .bad
@@ -5971,6 +6017,13 @@ ext4_index_leaf_read:
     add r9, EXT4_EXTENT_SIZE
     cmp r9, [rsp + 8]
     jb .record_index
+    cmp qword [rsp + 24], 0
+    je .child
+    mov rax, [rsp + 24]
+    add rax, EXT4_EXTENT_SIZE
+    cmp rax, [rsp + 32]
+    je .child
+    mov [rsp + 40], r8
 .child:
     ; Walk each child at its first key to validate root ordering, uniqueness,
     ; subtree bounds and the complete initialized extent leaf.
@@ -6026,6 +6079,13 @@ ext4_index_leaf_read:
     add r15, EXT4_EXTENT_SIZE
     cmp r15, [rsp + 8]
     jb .child
+    cmp qword [rsp + 24], 0
+    je .done
+    add qword [rsp + 24], EXT4_EXTENT_SIZE
+    mov rax, [rsp + 24]
+    cmp rax, [rsp + 32]
+    jb .parent_loop
+.done:
     mov edx, r13d
     mov rax, [rsp + 16]
     jmp .return
@@ -6035,7 +6095,7 @@ ext4_index_leaf_read:
 .bad:
     mov rax, -LINUX_EIO
 .return:
-    add rsp, 24
+    add rsp, 56
     pop r15
     pop r14
     pop r13
@@ -6083,6 +6143,9 @@ ext4_alloc_prepare:
     cmp word [rdi + 6], 2
     jne .unsupported
     cmp word [rdi + 2], 1
+    je .indexed_ready
+    ; Multi-parent release requires a separate transaction algorithm.
+    cmp dword [rsp], 0
     jne .unsupported
 .indexed_ready:
     cmp word [rdi + 2], 0
@@ -6188,7 +6251,7 @@ ext4_alloc_prepare:
     ; Copy validated addresses from scratch only when staging a transaction.
     lea rsi, [rel ext4_read_index_blocks]
     lea rdi, [rel ext4_alloc_index_blocks]
-    mov ecx, 341
+    mov ecx, 1364
     cld
     rep movsq
     ; Preserve the authenticated external index in transaction storage.
@@ -6377,7 +6440,7 @@ ext4_alloc_prepare:
     jb .bad
 .next_child_reservation:
     inc r11d
-    cmp r11d, 341
+    cmp r11d, 1364
     jb .check_child_reservation
 .leaf_reserved:
     cmp dword [rsp], 0
@@ -6426,6 +6489,8 @@ ext4_alloc_prepare:
     ; A single existing external parent can grow until its index is full.
     cmp word [rel ext4_alloc_leaf + 6], 2
     jne .new_leaf_space
+    cmp word [rel ext4_alloc_leaf + 2], 1
+    jne .unsupported
     cmp word [rel ext4_alloc_parent + 2], 340
     jae .unsupported
 .new_leaf_space:
@@ -6945,7 +7010,7 @@ ext4_snapshot_sync:
     mov byte [rel ext4_alloc_leaf_collapsed], 0
     lea rdi, [rel ext4_alloc_index_blocks]
     xor eax, eax
-    mov ecx, 341
+    mov ecx, 1364
     cld
     rep stosq
     lea rdi, [rel ext4_resize_plan]
@@ -7265,7 +7330,7 @@ ext4_snapshot_sync:
     cmp [rdi], rax
     je .bad
     lea r8, [rel ext4_alloc_index_blocks]
-    mov r9d, 341
+    mov r9d, 1364
 .check_child_data:
     mov rdx, [r8]
     cmp [rdi], rdx
@@ -7304,7 +7369,7 @@ ext4_snapshot_sync:
     cmp rax, [rel ext4_alloc_bitmap_block]
     je .bad
     lea r8, [rel ext4_alloc_index_blocks]
-    mov ecx, 341
+    mov ecx, 1364
 .check_child_inode:
     cmp rax, [r8]
     je .bad
@@ -20075,9 +20140,9 @@ ext4_alloc_leaf_collapsed:
     resb 1
 alignb 8
 ext4_read_index_blocks:
-    resq 341
+    resq 1364
 ext4_alloc_index_blocks:
-    resq 341
+    resq 1364
 ext4_release_blocks:
     resq EXT4_CACHE_BYTES / 4096 + 341
 ext4_alloc_leaf:
