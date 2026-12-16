@@ -674,3 +674,23 @@ blocks. The nested CPL3 fixture writes across two newly allocated blocks and
 host disk inspection checks their distinct mappings, exact contents, zero
 tails, free count and e2fsck. The model also exercises fragmented runs,
 inline capacity and insufficient space after a staged reservation.
+
+## M428 persistent tail-block release
+
+A nonzero shrink may remove exactly one mapped final logical block from an
+original regular inode's inline initialized extent leaf on the same verified
+single-group 4 KiB layout as M427. The final extent is shortened or its
+singleton slot removed; its sector count decreases by eight. The release
+preflight checks the original inode and allocation checksums, the allocated
+bitmap bit, metadata bounds and dirty-plan aliases. It stages the released
+bit, free counts and checksums in private buffers. Retained data and the
+zeroed partial tail are verified first; the shortened inode is published and
+read back before the bitmap, group descriptor and superblock are written.
+No allocation or second release may share this release transaction. This
+ordering is not crash-atomic; an interrupted write may leak the removed
+block. No secure erasure is promised. Zero-length, sparse-tail, multi-block
+and indexed-tree release remain unsupported. The nested QEMU fixture first
+allocates two adjacent blocks, then truncates across one boundary; it checks
+size and sector counts in CPL3 and verifies the surviving data, bitmap,
+free counts and e2fsck on the host. The model covers coalesced and singleton
+extent release, reuse, and preflight rejection.

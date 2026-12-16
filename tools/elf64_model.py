@@ -2248,6 +2248,7 @@ class BootstrapSyscallState:
         resize_plan = {}
         allocation_inode = None
         allocations = set()
+        released = set()
         seen = set()
         block_size = self.root_block_size
 
@@ -2272,11 +2273,31 @@ class BootstrapSyscallState:
                 return bad()
             new_size = len(node.data)
             if new_size != size:
-                if not new_size or (new_size < size and
-                                    (new_size - 1) // block_size != (size - 1) // block_size):
+                if not new_size:
                     return unsupported()
                 blocks = (new_size + block_size - 1) // block_size
-                physical = physical + (None,) * (blocks - len(physical))
+                if blocks < len(physical):
+                    # Release exactly one mapped final block in one inode.
+                    if (block_size != 4096 or self.snapshot_disk_free_blocks is None
+                            or allocation_inode is not None or len(physical) - blocks != 1
+                            or physical[-1] is None):
+                        return unsupported()
+                    runs = sum(p is not None and
+                               (i == 0 or physical[i - 1] is None or physical[i - 1] + 1 != p)
+                               for i, p in enumerate(physical))
+                    if runs > 4:
+                        return unsupported()
+                    block = physical[-1]
+                    if (block <= 1 or block in self.snapshot_disk_free_blocks
+                            or block not in self.snapshot_disk_blocks
+                            or block in physical[:-1] or block in seen
+                            or node.blocks < 8):
+                        return bad()
+                    allocation_inode = ino
+                    released.add(block)
+                    physical = physical[:blocks]
+                else:
+                    physical = physical + (None,) * (blocks - len(physical))
                 resize_plan[ino] = (new_size, physical)
             for logical, block in enumerate(physical):
                 start = logical * block_size
@@ -2289,6 +2310,7 @@ class BootstrapSyscallState:
                     # coalescing only consecutive logical and physical blocks.
                     original = mapping[1]
                     if (self.snapshot_disk_free_blocks is None or block_size != 4096
+                            or released
                             or (allocation_inode is not None and allocation_inode != ino)
                             or logical < len(original) or new_size <= size):
                         return unsupported()
@@ -2309,7 +2331,7 @@ class BootstrapSyscallState:
                     allocations.add(block)
                     resize_plan[ino] = (new_size, tuple(updated))
                     data = data.ljust(block_size, b"\0")
-                if block <= 0 or block in seen:
+                if block <= 0 or block in seen or block in released:
                     return bad()
                 seen.add(block)
                 if new_size < size and logical == len(physical) - 1:
@@ -2335,6 +2357,15 @@ class BootstrapSyscallState:
                                                 blocks=self.namespace[ino].blocks + 8 * len(allocations)),
                                         data_only=True)
         self.snapshot_disk_files.update(resize_plan)
+        if released:
+            # Publish the shortened mapping before making the block free.
+            self.snapshot_disk_free_blocks.update(released)
+            for block in released:
+                del self.snapshot_disk_blocks[block]
+            ino = allocation_inode
+            self._publish_snapshot_file(replace(self.namespace[ino],
+                                                blocks=self.namespace[ino].blocks - 8 * len(released)),
+                                        data_only=True)
         self.snapshot_dirty = False
         self.snapshot_data_only = False
         self.snapshot_dirty_inodes.clear()
@@ -3010,8 +3041,7 @@ class BootstrapSyscallState:
         self.snapshot_used = used
         self.snapshot_capacities[inode] = capacity
         eligible = (inode in self.snapshot_disk_files and node.kind == 1
-                    and size > 0 and len(node.data) > 0
-                    and (size > len(node.data) or rounded(size) == rounded(len(node.data))))
+                    and size > 0 and len(node.data) > 0)
         self._publish_snapshot_file(replace(node, data=node.data[:size].ljust(size, b"\0"),
                                             blocks=node.blocks if eligible and (not self.snapshot_dirty or self.snapshot_data_only)
                                             else rounded(size) // 512),

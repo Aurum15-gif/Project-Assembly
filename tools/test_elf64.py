@@ -2747,7 +2747,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         from test_ext4_namespace import inode
 
         records, blocks = tree()
-        records[13] = inode(0o100755, 8195)
+        records[13] = inode(0o100755, 8195, blocks=24)
         blocks[13, 0] = b"A" * 4096
         blocks[13, 1] = b"B" * 4096
         blocks[13, 2] = b"end" + b"T" * 4093
@@ -2850,6 +2850,22 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(state.snapshot_disk_blocks[81], b"12" + b"\0" * 4094)
         self.assertEqual(state.namespace[13].blocks, count + 16)
         self.assertFalse(state.snapshot_dirty)
+        # M428: shorten a coalesced run, preserve the retained block,
+        # zero its discarded tail and return precisely one block to the pool.
+        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=16383), 0)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_files[13], (16383, (20, 42, 31, 80)))
+        self.assertEqual(state.snapshot_disk_free_blocks, {81, 90})
+        self.assertNotIn(81, state.snapshot_disk_blocks)
+        self.assertEqual(state.snapshot_disk_blocks[80], b"\0" * 4094 + b"X\0")
+        self.assertEqual(state.namespace[13].blocks, count + 8)
+        # The returned block is eligible for a later allocation, with no
+        # stale bytes exposed even when the new write is partial.
+        self.assertEqual(write(fd, b"R", 16385), 1)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_files[13], (16386, (20, 42, 31, 80, 81)))
+        self.assertEqual(state.snapshot_disk_blocks[81], b"\0R" + b"\0" * 4094)
+        self.assertEqual(state.snapshot_disk_free_blocks, {90})
         # The second reservation may fail: neither data nor free bits are
         # published on ENOSPC or when the fragmented run needs a fifth slot.
         for free, second_hole, error in ((set(), False, -LINUX_ENOSPC),
@@ -2878,6 +2894,25 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(LINUX_SYS_SYNCFS, arg0=fd), 0)
         self.assertEqual(state.snapshot_disk_files[13], (16386, (20, 21, 22, 80, 82)))
         self.assertFalse(state.snapshot_disk_free_blocks)
+        # A singleton final extent is removed entirely.
+        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=16384), 0)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_files[13], (16384, (20, 21, 22, 80)))
+        self.assertEqual(state.snapshot_disk_free_blocks, {82})
+        self.assertNotIn(82, state.snapshot_disk_blocks)
+        # Reject inconsistent allocation metadata and multi-block release
+        # before any disk writes. The original mappings and bytes survive.
+        for size, free, error in ((4096, {80}, -LINUX_EOPNOTSUPP),
+                                  (8192, {31, 80}, -LINUX_EIO)):
+            state = mounted()
+            state.snapshot_disk_free_blocks = free.copy()
+            fd = op(b"/bin/busybox")
+            self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=size), 0)
+            original = state.snapshot_disk_blocks.copy()
+            self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), error)
+            self.assertEqual(state.snapshot_disk_files[13], (8195, (20, 42, 31)))
+            self.assertEqual(state.snapshot_disk_blocks, original)
+            self.assertEqual(state.snapshot_disk_free_blocks, free)
         # A second growing inode in the same sync remains unsupported.
         state = mounted()
         state.snapshot_disk_free_blocks = {80, 81}

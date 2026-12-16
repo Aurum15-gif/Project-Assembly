@@ -473,3 +473,5 @@ Notes:
 | M426 | Allocate one initialized appended extent block and publish checksummed allocation metadata | [progress note](progress/assembly-m426-progress-info.txt) |
 
 | M427 | Stage multiple appended initialized blocks and coalesce adjacent inline extents | [progress note](progress/assembly-m427-progress-info.txt) |
+
+| M428 | Persist a one-block tail release with checked allocation metadata and inode-before-free ordering | [progress note](progress/assembly-m428-progress-info.txt) |
