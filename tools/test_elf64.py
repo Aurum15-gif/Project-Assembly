@@ -3158,6 +3158,8 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(state.namespace[13].ctime, (1700000000, 123456789))
         self.assertEqual(state.namespace[14].ctime, (1700000002, 987654321))
         # A compatible data write and automatic ctime can share a transaction.
+        # Data writes now also update mtime, requiring mtime_extra.
+        state.snapshot_disk_time_extra_isize[13] = 12
         self.assertEqual(call(LINUX_SYS_FCHMOD, arg0=fd, arg1=0o644), 0)
         self.assertEqual(call(LINUX_SYS_WRITE, arg0=fd, arg1=0x2000, arg2=1,
                               readable_ranges=((0x2000, 0x2001),), user_memory={0x2000: b"X"}), 1)
@@ -3180,6 +3182,88 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(LINUX_SYS_FCHMOD, arg0=fd, arg1=0o600), 0)
         self.assertEqual(call(LINUX_SYS_SYNC), 0)
         self.assertEqual(state.namespace[13].ctime, (9, 10))
+
+    def test_snapshot_automatic_data_times(self) -> None:
+        from elf64_model import LINUX_EFAULT, LINUX_SYS_SYNC
+        from ext4_model import ext4_build_namespace
+        from test_ext4_lookup import tree
+
+        records, blocks = tree()
+
+        def mounted():
+            state = BootstrapSyscallState(monotonic_ns=123456789, boot_epoch_seconds=1700000000)
+            state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+            state.snapshot_disk_files = {13: (5, (20,))}
+            state.snapshot_disk_blocks = {20: blocks[13, 0]}
+            return state
+
+        def call(number, **kw):
+            return self._dispatch(state, syscall_number=number, **kw).return_value
+
+        def op(flags=2):
+            return call(LINUX_SYS_OPENAT, arg0=LINUX_AT_FDCWD, arg1=0x1000, arg2=flags,
+                        readable_ranges=((0x1000, 0x2000),), user_memory={0x1000: b"/bin/sh\0"})
+
+        def write(fd, count=1, pos=None):
+            return call(LINUX_SYS_WRITE if pos is None else 18, arg0=fd, arg1=0x2000,
+                        arg2=count, arg3=0 if pos is None else pos,
+                        readable_ranges=((0x2000, 0x2001),), user_memory={0x2000: b"X"})
+
+        state = mounted()
+        fd = op()
+        self.assertGreaterEqual(fd, 0)
+        old = state.namespace[13]
+        self.assertEqual(write(fd, 0), 0)
+        self.assertEqual(write(fd, 2), -LINUX_EFAULT)
+        self.assertEqual(state.namespace[13], old)
+        self.assertEqual(write(fd), 1)
+        first = (1700000000, 123456789)
+        self.assertEqual((state.namespace[13].atime, state.namespace[13].mtime, state.namespace[13].ctime),
+                         (old.atime, first, first))
+        self.assertEqual(state.snapshot_disk_times[13], (old.atime, old.mtime, old.ctime))
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_times[13], (old.atime, first, first))
+        self.assertEqual(state.snapshot_disk_blocks[20][:1], b"X")
+        state.monotonic_ns = 2_000_000_003
+        second = (1700000002, 3)
+        self.assertEqual(write(fd, pos=7), 1)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_times[13], (old.atime, second, second))
+        self.assertEqual(state.snapshot_disk_files[13], (8, (20,)))
+        state.monotonic_ns = 3_000_000_004
+        third = (1700000003, 4)
+        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=3), 0)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_times[13], (old.atime, third, third))
+        state.monotonic_ns = 4_000_000_005
+        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=3), 0)
+        self.assertEqual(state.namespace[13].mtime, third)
+        self.assertFalse(state.snapshot_dirty)
+        # Truncation to zero releases the last mapped block; provide a bitmap.
+        state.snapshot_disk_free_blocks = {80}
+        self.assertGreaterEqual(op(0x202), 0)
+        fourth = (1700000004, 5)
+        self.assertEqual(call(LINUX_SYS_SYNC), 0)
+        self.assertEqual(state.snapshot_disk_times[13], (old.atime, fourth, fourth))
+        self.assertEqual(state.snapshot_disk_files[13][0], 0)
+        self.assertEqual(state.snapshot_disk_free_blocks, {20, 80})
+        for extra, xattr in ((8, False), (32, True)):
+            state = mounted()
+            state.snapshot_disk_time_extra_isize[13] = extra
+            if xattr:
+                state.snapshot_disk_xattr_inodes.add(13)
+            original = state.snapshot_disk_blocks.copy()
+            fd = op()
+            self.assertEqual(write(fd), 1)
+            self.assertEqual(call(LINUX_SYS_SYNC), -LINUX_EOPNOTSUPP)
+            self.assertEqual(state.snapshot_disk_blocks, original)
+            self.assertEqual(state.snapshot_disk_times[13], (old.atime, old.mtime, old.ctime))
+        state = mounted()
+        state.monotonic_ns = None
+        fd = op()
+        self.assertEqual(write(fd), 1)
+        self.assertEqual(state.namespace[13].mtime, old.mtime)
+        self.assertEqual(call(LINUX_SYS_SYNC), 0)
 
     def test_snapshot_bounded_writes(self) -> None:
         from ext4_model import ext4_build_namespace

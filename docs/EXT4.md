@@ -1164,3 +1164,15 @@ extra-isize for ctime and may still include compatible data changes.
 Preserve atime and mtime, existing mode/ownership restrictions and
 volatile namespace state. Automatic data and namespace timestamps
 remain deferred.
+
+## M466 automatic regular-file data timestamps
+
+Nonzero successful write/pwrite and actual regular-file size changes update
+mtime and ctime from a shared realtime sample; atime is unchanged. No clock
+leaves prior timestamps intact. Failed, zero-length and unchanged-size
+operations do not stamp. An independent mtime bit accompanies data/ctime
+writeback, including same-size writes, without relaxing the explicit
+utimensat mixed-data restriction. Require valid mtime/ctime extra words,
+representable times and no xattrs before publishing. The existing data,
+allocation and checksummed inode ordering is unchanged. Namespace timestamps,
+read atime and crash atomicity remain deferred.
