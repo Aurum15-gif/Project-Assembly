@@ -559,3 +559,4 @@ Notes:
 | M470 | Start `/init` from the ext4 snapshot with per-process reserves and a Linux entry stack | [progress note](progress/assembly-m470-progress-info.txt) |
 | M471 | Accept GNU `EI_OSABI` static executables such as the pinned BusyBox | [progress note](progress/assembly-m471-progress-info.txt) |
 | M472 | `#!` script `/init`; the BusyBox image's `/init` runs its test under BusyBox `sh` (Stage 6 done) | [progress note](progress/assembly-m472-progress-info.txt) |
+| M473 | Pinned Debian userland fixture and interactive serial login acceptance test | [progress note](progress/assembly-m473-progress-info.txt) |
