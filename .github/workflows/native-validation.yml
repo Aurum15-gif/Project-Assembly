@@ -216,3 +216,5 @@ jobs:
           axiom-audit-root: ProjectAssembly
           axiom-audit-allow: "propext,Classical.choice,Quot.sound"
           use-mathlib-cache: false
+      - name: Verify rejection of an unchecked proof fixture
+        run: python3 tools/formal_audit_fixture.py

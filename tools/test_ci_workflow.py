@@ -215,16 +215,34 @@ class NativeValidationWorkflowTests(unittest.TestCase):
             self.assertEqual(call_log.read_text(encoding="utf-8").strip(),
                              "build ProjectAssembly")
 
-    def test_formal_sources_forbid_unchecked_proof_shortcuts(self) -> None:
-        formal_sources = (
-            ROOT / "formal" / "ProjectAssembly.lean",
-            ROOT / "formal" / "ProjectAssembly" / "Ext4Reclaim.lean",
-        )
-        for path in formal_sources:
-            source = path.read_text(encoding="utf-8").lower()
-            for forbidden in ("sorry", "admit", "native_decide"):
-                with self.subTest(path=path.name, forbidden=forbidden):
-                    self.assertNotIn(forbidden, source)
+    def test_formal_check_runs_unchecked_proof_fixture_after_build(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fake_lake = Path(directory) / "lake"
+            fake_python = Path(directory) / "python3"
+            call_log = Path(directory) / "commands.txt"
+            fake_lake.write_text(
+                "#!/bin/sh\nprintf 'lake %s\\n' \"$*\" >> \"$FORMAL_CALL_LOG\"\n",
+                encoding="utf-8",
+            )
+            fake_python.write_text(
+                "#!/bin/sh\nprintf 'python3 %s\\n' \"$*\" >> \"$FORMAL_CALL_LOG\"\n",
+                encoding="utf-8",
+            )
+            fake_lake.chmod(0o755)
+            fake_python.chmod(0o755)
+            environment = os.environ.copy()
+            environment["PATH"] = directory + os.pathsep + environment.get("PATH", "")
+            environment["FORMAL_CALL_LOG"] = str(call_log)
+            result = subprocess.run(
+                ["make", "--no-print-directory", "-f", str(ROOT / "Makefile"),
+                 "formal-check"],
+                cwd=ROOT, env=environment, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(
+                call_log.read_text(encoding="utf-8").splitlines(),
+                ["lake build ProjectAssembly", "python3 tools/formal_audit_fixture.py"],
+            )
 
     def test_auto_merge_uses_python_rest_api_without_gh_cli(self) -> None:
         self.assertIn("python3 .github/scripts/auto_merge.py", self.auto_merge_source)

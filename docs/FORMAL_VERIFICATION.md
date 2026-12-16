@@ -95,3 +95,12 @@ machine-checked proofs or an independently justified verified-code technique,
 Project Assembly must not be described as a formally verified kernel. The
 only accurate M502 claim is that it contains a machine-checked proof of this
 bounded abstract reference/reclamation model.
+
+## Negative axiom-audit fixture
+
+`tools/formal_audit_fixture.py` compiles a temporary theorem containing
+`sorry`, asks Lean to print its axioms, and verifies that the resulting
+`sorryAx` dependency is rejected by the local policy. The fixture is executed
+by both `make formal-check` and the required formal-verification workflow job.
+It exercises the negative path; the pinned action's axiom audit remains the
+full-library gate.
