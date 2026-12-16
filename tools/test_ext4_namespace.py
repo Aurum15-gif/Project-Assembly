@@ -17,7 +17,7 @@ from ext4_model import (Ext4MountError, ext4_build_namespace, ext4_read_file_ran
                         ext4_original_directory_block, ext4_original_directory_validate,
                         ext4_materialize_directory, ext4_canonical_entry, ext4_original_canonical_entry,
                         ext4_materialize_snapshot_row, ext4_directory_uses_disk,
-                        ext4_original_directory_lookup)
+                        ext4_original_directory_lookup, ext4_discover_directory_row)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -406,6 +406,96 @@ class NamespaceTests(unittest.TestCase):
         self.assertEqual(HEADER.unpack_from(context)[-2], 2)
         self.assertEqual(lookup(context, root, b"/f210", 32, scratch, c.byref(out), None), 5)
         self.assertEqual(HEADER.unpack_from(context)[-2], 2)
+
+    def test_demand_directory_discovery_is_transactional(self):
+        for size in (1024, 2048, 4096):
+            records = {2: inode(0o040755, size), 11: inode(0o040755, 2 * size),
+                       12: inode(0o040755, size)}
+            root_block = directory(2, 2, (11, b"dir", 2), size=size)
+            child_block = directory(11, 2, (12, b"sub", 2), size=size)
+            empty = bytearray(size)
+            struct.pack_into("<IHBB", empty, 0, 0, size, 0, 0)
+            blocks = {(2, 0): root_block, (11, 0): child_block,
+                      (11, 1): bytes(empty), (12, 0): directory(12, 11, size=size)}
+            nodes = self.mount(records, blocks, size=size, capacity=0, deferred_lazy=True)
+            nodes = {2: nodes[2]}
+            kwargs = dict(block_size=size, inode_count=100, has_filetype=True,
+                          read_inode=records.get, read_block=lambda i, n: blocks.get((i, n)))
+            if self.native is not None:
+                buffers = {ino: c.create_string_buffer(raw) for ino, raw in records.items()}
+                addresses = {c.addressof(buf): ino for ino, buf in buffers.items()}
+                @READ_INODE
+                def load(number):
+                    return c.addressof(buffers[number]) if number in buffers else None
+                @COPY_BLOCK
+                def transfer(pointer, logical, dest):
+                    block = blocks.get((addresses[pointer], logical))
+                    if block is None:
+                        return -1
+                    c.memmove(dest, block, size)
+                    return 0
+                context = c.create_string_buffer(CONTEXT_SIZE)
+                arena = c.create_string_buffer(1)
+                HEADER.pack_into(context, 0, c.addressof(arena), 0, 0, size, 100, 1, 0,
+                                 c.cast(load, c.c_void_p).value,
+                                 c.cast(transfer, c.c_void_p).value, 0, 128)
+                build = self.library.ext4_namespace_build_lazy_directories
+                build.argtypes = [c.c_void_p]
+                build.restype = c.c_int
+                self.assertEqual(build(context), 0)
+                root = c.addressof(context) + HEADER.size
+                # Simulate a demand mount with only its root published.
+                c.c_uint32.from_buffer(context, HEADER.size - 8).value = 1
+                c.memset(root + ROW.size, 0, 2 * ROW.size)
+                discover = self.library.ext4_discover_directory_row
+                discover.argtypes = [c.c_void_p, c.c_void_p, c.c_uint32]
+                discover.restype = c.c_void_p
+            # Bad parents, duplicate ordinary aliases, type conflicts and a
+            # corrupt later block must all fail before publishing a row.
+            for key, invalid in (
+                    ((11, 0), directory(11, 11, size=size)),
+                    ((2, 0), directory(2, 2, (11, b"a", 2), (11, b"b", 2), size=size)),
+                    ((2, 0), directory(2, 2, (11, b"dir", 1), size=size)),
+                    ((11, 1), bytes(size)), ((11, 1), None),
+                    ((11, 0), directory(11, 2, (11, b"cycle", 2), size=size))):
+                saved = blocks[key]
+                blocks[key] = invalid
+                self.assertIsNone(ext4_discover_directory_row(nodes, 2, 11, **kwargs))
+                if self.native is not None:
+                    self.assertIsNone(discover(context, root, 11))
+                    self.assertEqual(HEADER.unpack_from(context)[-2], 1)
+                    self.assertEqual(HEADER.unpack_from(context)[2], 0)
+                    self.assertEqual(c.c_uint32.from_address(root + ROW.size).value, 0)
+                blocks[key] = saved
+            child = ext4_discover_directory_row(nodes, 2, 11, **kwargs)
+            self.assertEqual((child.parent, child.name, child.entry_cookie, child.data),
+                             (2, b"dir", 25, None))
+            nodes[11] = child
+            sub = ext4_discover_directory_row(nodes, 11, 12, **kwargs)
+            self.assertEqual((sub.parent, sub.name, sub.data), (11, b"sub", None))
+            if self.native is not None:
+                lookup = self.library.ext4_namespace_lookup
+                lookup.argtypes = [c.c_void_p, c.c_void_p, c.c_char_p, c.c_uint32,
+                                   c.c_void_p, c.POINTER(c.c_uint64), c.c_void_p]
+                lookup.restype = c.c_int
+                scratch, out = c.create_string_buffer(8192), c.c_uint64()
+                self.assertEqual(lookup(context, root, b"/dir/sub", 32,
+                                        scratch, c.byref(out), None), 5)
+                self.assertEqual(lookup(context, root, b"/dir/sub", 128,
+                                        scratch, c.byref(out), None), 0)
+                self.assertEqual(HEADER.unpack_from(context)[-2], 3)
+                self.assertEqual(HEADER.unpack_from(context)[2], 0)
+                row = ROW.unpack(c.string_at(out.value, ROW.size))
+                self.assertEqual((row[0], row[7], row[8], row[9], row[10], row[11]),
+                                 (12, 0, root + ROW.size, 25, 2, 1))
+                self.assertEqual(lookup(context, root, b"/dir/sub/..", 128,
+                                        scratch, c.byref(out), None), 0)
+                self.assertEqual(out.value, root + ROW.size)
+                # A newly introduced alias to a pinned directory must not
+                # change its parent identity or traverse it.
+                blocks[2, 0] = directory(2, 2, (12, b"alias", 2), size=size)
+                self.assertEqual(lookup(context, root, b"/alias", 128,
+                                        scratch, c.byref(out), None), 5)
 
     def test_streamed_regular_reference_accounting(self):
         for size in (1024, 2048, 4096):

@@ -362,6 +362,7 @@ def ext4_namespace_lookup(
     disk_lookup: Callable[[Ext4Node, bytes], int] | None = None,
     discover: Callable[[int, int], Ext4Node | None] | None = None,
     mixed: bool = False,
+    demand_directories: bool = False,
 ) -> int:
     """Resolve path; optional search callback returns zero or negative errno."""
     if len(path) >= EXT4_PATH_MAX:
@@ -421,6 +422,8 @@ def ext4_namespace_lookup(
                 if new_node is None:
                     return -5
                 nodes[number] = new_node
+            if demand_directories and nodes[number].kind == 2 and nodes[number].parent != current:
+                return -EIO
             rest = b"/".join(parts[index:])
             final = not rest.strip(b"/")
             trailing = index < len(parts)
@@ -684,6 +687,20 @@ def ext4_discover_regular_row(nodes, parent, number, *, read_inode,
                               block_size=4096, inode_count=0xFFFFFFFF,
                               ro_compat=0, has_filetype=True, read_block=None):
     """Find all RAM or original directory references and decode an absent regular inode."""
+    return _ext4_discover_row(nodes, parent, number, 1, read_inode=read_inode,
+                              block_size=block_size, inode_count=inode_count,
+                              ro_compat=ro_compat, has_filetype=has_filetype,
+                              read_block=read_block)
+
+
+def ext4_discover_directory_row(nodes, parent, number, **kwargs):
+    """Validate and decode a directory without reserving backing or queuing children."""
+    return _ext4_discover_row(nodes, parent, number, 2, **kwargs)
+
+
+def _ext4_discover_row(nodes, parent, number, kind, *, read_inode,
+                       block_size=4096, inode_count=0xFFFFFFFF, ro_compat=0,
+                       has_filetype=True, read_block=None):
     if number in nodes:
         return nodes[number]
     if (len(nodes) >= EXT4_CACHE_MAX_NODES or not 1 <= number <= inode_count
@@ -691,6 +708,7 @@ def ext4_discover_regular_row(nodes, parent, number, *, read_inode,
         return None
     canonical = None
     in_parent = False
+    references = 0
     try:
         for node in nodes.values():
             if node.kind != 2:
@@ -700,12 +718,15 @@ def ext4_discover_regular_row(nodes, parent, number, *, read_inode,
                     inode_count=inode_count, read_inode=read_inode, read_block=read_block):
                 if ino != number:
                     continue
-                if dtype not in (0, 1):
+                if kind == 2 and name in (b".", b".."):
+                    continue
+                if dtype not in (0, kind):
                     return None
+                references += 1
                 if canonical is None:
                     canonical = node.inode, name, offset + 1
                 in_parent |= node.inode == parent
-        if not in_parent:
+        if not in_parent or (kind == 2 and references != 1):
             return None
         raw = read_inode(number)
         if raw is None or len(raw) < 128:
@@ -713,7 +734,8 @@ def ext4_discover_regular_row(nodes, parent, number, *, read_inode,
         mode, uid, size = struct.unpack_from("<HHI", raw)
         gid, nlink, blocks, flags = struct.unpack_from("<HHII", raw, 24)
         high_blocks, _, high_uid, high_gid = struct.unpack_from("<HHHH", raw, 116)
-        if mode & 0o170000 != 0o100000 or not nlink or struct.unpack_from("<I", raw, 108)[0]:
+        expected_mode = 0o100000 if kind == 1 else 0o040000
+        if mode & 0o170000 != expected_mode or not nlink or struct.unpack_from("<I", raw, 108)[0]:
             return None
         blocks |= high_blocks << 32
         if flags & 0x40000:
@@ -723,9 +745,22 @@ def ext4_discover_regular_row(nodes, parent, number, *, read_inode,
         atime = ext4_inode_time(raw, 8, 0x8C)
         mtime = ext4_inode_time(raw, 16, 0x88)
         ctime = ext4_inode_time(raw, 12, 0x84)
-        return Ext4Node(number, canonical[0], canonical[1], mode,
-                        uid | high_uid << 16, gid | high_gid << 16, nlink,
-                        blocks, None, atime, mtime, ctime, size, canonical[2])
+        result = Ext4Node(number, canonical[0], canonical[1], mode,
+                          uid | high_uid << 16, gid | high_gid << 16, nlink,
+                          blocks, None, atime, mtime, ctime, size, canonical[2])
+        if kind == 2:
+            rows = iter(ext4_reference_records(result, block_size=block_size,
+                        inode_count=inode_count, has_filetype=has_filetype,
+                        read_inode=read_inode, read_block=read_block))
+            dot, dotdot = next(rows, None), next(rows, None)
+            if (dot is None or dotdot is None or dot[1::2] != (number, b".")
+                    or dotdot[1::2] != (parent, b"..")
+                    or dot[2] not in (0, 2) or dotdot[2] not in (0, 2)):
+                return None
+            for _, ino, _, name in rows:
+                if ino and (ino == number or name in (b".", b"..")):
+                    return None
+        return result
     except (ValueError, OSError):
         return None
 

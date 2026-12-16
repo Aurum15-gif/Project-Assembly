@@ -15,6 +15,7 @@ global ext4_namespace_build_lazy_directories
 global ext4_namespace_build_sparse
 global ext4_namespace_build_deferred_directories
 global ext4_discover_regular_row
+global ext4_discover_directory_row
 global ext4_reclaim_regular_rows
 global ext4_namespace_inode_referenced
 global ext4_materialize_original
@@ -104,7 +105,8 @@ ext4_canonical_entry:
 ; ECX=flags (bit 0 follows a final symlink; bit 2 checks search permission,
 ; bit 3 selects real credentials, bit 4 streams clean disk directories,
 ; bit 5 permits discovery and unbacked directory I/O during a mixed walk,
-; bit 6 permits unbacked directory I/O without missing-row discovery),
+; bit 6 permits unbacked directory I/O without missing-row discovery,
+; bit 7 permits absent-directory discovery in a demand-metadata walk),
 ; R8=8 KiB scratch for symlink
 ; expansion, R9=receives the row. When bit 2 is set, the seventh SysV
 ; argument is a callback (RDI=row, ESI=1, EDX=real-ID flag), returning
@@ -126,7 +128,7 @@ ext4_namespace_lookup:
     mov r14, rdx
     mov r15, r8
     mov ebp, ecx
-    and ebp, 125                ; follow, DAC, disk and mixed directory modes
+    and ebp, 253                ; follow, DAC, disk and mixed directory modes
     xor ebx, ebx                ; symlink expansions
     test r12, r12
     jz .einval
@@ -134,7 +136,7 @@ ext4_namespace_lookup:
     jz .einval
     test r15, r15
     jz .einval
-    test ecx, ~125
+    test ecx, ~253
     jnz .einval
     test ebp, 4
     jz .geometry
@@ -222,7 +224,7 @@ ext4_namespace_lookup:
     jnz .search_disk
     cmp qword [r13 + EXT4_NODE.data], 0
     jne .search_ram
-    test ebp, 96
+    test ebp, 224
     jz .eio
 .search_disk:
     mov rdx, rsi
@@ -272,15 +274,31 @@ ext4_namespace_lookup:
     call ext4_namespace_find
     test rax, rax
     jnz .row_ready
-    test ebp, 48
+    test ebp, 176
     jz .eio
     mov rdi, r12
     mov rsi, r13
     mov edx, [rsp + 8]
     call ext4_discover_regular_row
     test rax, rax
+    jnz .row_ready
+    test ebp, 128
+    jz .eio
+    mov rdi, r12
+    mov rsi, r13
+    mov edx, [rsp + 8]
+    call ext4_discover_directory_row
+    test rax, rax
     jz .eio
 .row_ready:
+    ; Demand walks must not traverse an alias of a pinned directory.
+    test ebp, 128
+    jz .classify_rest
+    cmp dword [rax + EXT4_NODE.kind], 2
+    jne .classify_rest
+    cmp [rax + EXT4_NODE.parent], r13
+    jne .eio
+.classify_rest:
     ; Classify the rest: final component, with or without trailing slash.
     mov rdx, r14
     xor ecx, ecx                ; 1 when a slash follows
@@ -702,10 +720,16 @@ ext4_decode_row_metadata:
     ret
 
 ; RDI=namespace, RSI=containing directory, EDX=streamed inode number.
-; Resolve an absent regular row using RAM or original directory records for
-; reference accounting. No backing is allocated. Publish count last.
-; RAX=stable row or zero. Caller already selected the clean disk walk.
+; Resolve an absent regular or directory row using RAM/original records.
+; Directory discovery checks the unique ordinary reference among pinned
+; directories and validates the child's complete record chain and dot pair.
+; Neither variant allocates data backing. RAX=stable row or zero.
 ext4_discover_regular_row:
+    mov ecx, 1
+    jmp ext4_discover_row_impl
+ext4_discover_directory_row:
+    mov ecx, 2
+ext4_discover_row_impl:
     push rbx
     push rbp
     push r12
@@ -716,6 +740,7 @@ ext4_discover_regular_row:
     mov r12, rdi
     mov r13, rsi
     mov r14d, edx
+    mov [rsp + 32], ecx             ; requested kind
     test r14d, r14d
     jz .bad
     cmp r14d, [r12 + EXT4_NAMESPACE.inode_count]
@@ -757,7 +782,7 @@ ext4_discover_regular_row:
     mov rdi, r12
     mov rsi, r15
     mov edx, r14d
-    mov ecx, 1
+    mov ecx, [rsp + 32]
     call ext4_directory_reference_scan
     test rax, rax
     js .bad
@@ -779,6 +804,11 @@ ext4_discover_regular_row:
 .scanned:
     cmp dword [rsp + 28], 1
     jne .bad
+    cmp dword [rsp + 32], 2
+    jne .load_inode
+    cmp dword [rsp + 24], 1
+    jne .bad
+.load_inode:
     cmp qword [r12 + EXT4_NAMESPACE.read_inode], 0
     je .bad
     mov edi, r14d
@@ -786,11 +816,14 @@ ext4_discover_regular_row:
     test rax, rax
     jz .bad
     mov rbx, rax
-    ; Do not discover directory/symlink rows until their backing and
-    ; parent/target contracts are demand-capable.
     movzx edx, word [rbx + EXT4_INODE_MODE]
     and edx, EXT4_S_IFMT
-    cmp edx, EXT4_S_IFREG
+    mov eax, EXT4_S_IFREG
+    cmp dword [rsp + 32], 1
+    je .check_mode
+    mov eax, EXT4_S_IFDIR
+.check_mode:
+    cmp edx, eax
     jne .bad
     mov rax, [rsp]
     shl rax, 6
@@ -807,15 +840,29 @@ ext4_discover_regular_row:
     mov [r15 + EXT4_NODE.parent], rax
     mov eax, [rsp + 24]
     mov [r15 + EXT4_NODE.references], eax
-    mov dword [r15 + EXT4_NODE.kind], 1
+    mov eax, [rsp + 32]
+    mov [r15 + EXT4_NODE.kind], eax
     mov rdi, r12
     mov rsi, r15
     mov rdx, rbx
     call ext4_decode_row_metadata
     test eax, eax
+    jnz .unpublish
+    cmp dword [rsp + 32], 2
+    jne .valid_metadata
+    mov rdi, r12
+    mov rsi, r15
+    mov edx, 8                      ; validate only, never enqueue children
+    call ext4_namespace_queue
+    test eax, eax
     jz .valid_metadata
-    ; A failed decode must not leave a visible inode in a reused hole.
-    mov dword [r15 + EXT4_NODE.inode], 0
+.unpublish:
+    ; A failed decode or record scan must not leave a visible reused hole.
+    mov rdi, r15
+    xor eax, eax
+    mov ecx, EXT4_NODE_size / 8
+    cld
+    rep stosq
     jmp .bad
 .valid_metadata:
     mov eax, [rsp]
@@ -1160,6 +1207,14 @@ ext4_namespace_queue:
     cmp byte [r14 + 9], '.'
     je .bad
 .child:
+    test dword [rsp], 8
+    jz .enqueue_child
+    ; Demand discovery validates the new directory itself, without
+    ; publishing descendants or modifying their reference counts.
+    cmp esi, [r13 + EXT4_NODE.inode]
+    je .bad
+    jmp .next
+.enqueue_child:
     movzx ebx, byte [r14 + 7]
     mov rdi, r12
     call ext4_namespace_find
@@ -1233,8 +1288,9 @@ ext4_namespace_queue:
     ret
 
 
-; RDI=namespace, RSI=directory, EDX=target inode, ECX=1 restrict matches
-; to regular or unknown type. RAX=count or -1, RDX=first offset+1.
+; RDI=namespace, RSI=directory, EDX=target inode, ECX=expected type
+; (0 any, 1 regular/unknown, 2 directory/unknown excluding dot entries).
+; RAX=count or -1, RDX=first offset+1.
 ; RAM is authoritative when present; otherwise stream validated original
 ; blocks under the kernel root. Never publish a partial count on error.
 ext4_directory_reference_scan:
@@ -1282,11 +1338,23 @@ ext4_directory_reference_scan:
     lea r10, [r8 + r9]
     cmp [r10], r14d
     jne .advance
-    cmp dword [rsp + 8], 0
-    je .match
+    mov eax, [rsp + 8]
+    test eax, eax
+    jz .match
+    cmp eax, 2
+    jne .check_type
+    cmp byte [r10 + 8], '.'
+    jne .check_type
+    cmp byte [r10 + 6], 1
+    je .advance
+    cmp byte [r10 + 6], 2
+    jne .check_type
+    cmp byte [r10 + 9], '.'
+    je .advance
+.check_type:
     cmp byte [r10 + 7], 0
     je .match
-    cmp byte [r10 + 7], 1
+    cmp byte [r10 + 7], al
     jne .bad
 .match:
     inc ebx
