@@ -3006,6 +3006,83 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(cwd().output, b"/bin/back/child\0")
         self.assertEqual(lookup(b"..", moving), 11)
 
+    def test_snapshot_namespace_mutation_permissions(self) -> None:
+        from dataclasses import replace
+        from elf64_model import LINUX_EACCES, LINUX_CAP_DAC_OVERRIDE, LINUX_CAP_DAC_READ_SEARCH, LINUX_CAP_FOWNER
+        from ext4_model import ext4_build_namespace, ext4_namespace_lookup
+        from test_ext4_lookup import tree
+
+        records, blocks = tree()
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+
+        def call(n, **kw):
+            return self._dispatch(state, syscall_number=n, **kw).return_value
+
+        def one(n, path, **kw):
+            return call(n, arg0=0x1000, readable_ranges=((0x1000, 0x2000),),
+                        user_memory={0x1000: path + b"\0"}, **kw)
+
+        def two(n, old, new):
+            return call(n, arg0=0x1000, arg1=0x2000,
+                        readable_ranges=((0x1000, 0x2000), (0x2000, 0x3000)),
+                        user_memory={0x1000: old + b"\0", 0x2000: new + b"\0"})
+
+        self.assertEqual(one(LINUX_SYS_MKDIR, b"/tests/empty", arg1=0o755), 0)
+        empty = ext4_namespace_lookup(state.namespace, 2, b"/tests/empty")
+        self.assertGreater(empty, 0)
+        state.namespace[11] = replace(state.namespace[11], uid=1000, mode=0o040755)
+        state.namespace[12] = replace(state.namespace[12], uid=1000, mode=0o040755)
+        state.namespace[13] = replace(state.namespace[13], uid=2000)
+        state.namespace[15] = replace(state.namespace[15], uid=2000)
+        state.namespace[empty] = replace(state.namespace[empty], uid=2000, mode=0o040755)
+        state.fsids = [3000, 3000]
+        state.cap_effective = 0
+        state.snapshot_dirty = False
+        before = dict(state.namespace)
+        for caps in (0, 1 << LINUX_CAP_DAC_READ_SEARCH, 1 << LINUX_CAP_FOWNER):
+            state.cap_effective = caps
+            self.assertEqual(one(LINUX_SYS_MKDIR, b"/tests/new", arg1=0o755), -LINUX_EACCES)
+            self.assertEqual(two(LINUX_SYS_SYMLINK, b"opaque", b"/tests/new"), -LINUX_EACCES)
+            self.assertEqual(two(LINUX_SYS_LINK, b"/bin/busybox", b"/tests/new"), -LINUX_EACCES)
+            self.assertEqual(one(LINUX_SYS_UNLINK, b"/bin/busybox"), -LINUX_EACCES)
+            self.assertEqual(one(LINUX_SYS_RMDIR, b"/tests/empty"), -LINUX_EACCES)
+            self.assertEqual(two(LINUX_SYS_RENAME, b"/bin/busybox", b"/tests/new"), -LINUX_EACCES)
+            self.assertEqual(state.namespace, before)
+            self.assertFalse(state.snapshot_dirty)
+
+        state.namespace[11] = replace(state.namespace[11], mode=0o041777)
+        state.namespace[12] = replace(state.namespace[12], mode=0o041777)
+        before = dict(state.namespace)
+        for caps in (0, 1 << LINUX_CAP_DAC_OVERRIDE):
+            state.cap_effective = caps
+            self.assertEqual(one(LINUX_SYS_UNLINK, b"/bin/busybox"), -LINUX_EPERM)
+            self.assertEqual(one(LINUX_SYS_RMDIR, b"/tests/empty"), -LINUX_EPERM)
+            self.assertEqual(two(LINUX_SYS_RENAME, b"/bin/busybox", b"/tests/new"), -LINUX_EPERM)
+            self.assertEqual(state.namespace, before)
+            self.assertFalse(state.snapshot_dirty)
+        state.cap_effective = 0
+        # Creation in a sticky directory is permitted; replacing another
+        # owner's existing entry is not, even if the source is ours.
+        self.assertEqual(two(LINUX_SYS_SYMLINK, b"opaque", b"/bin/ours"), 0)
+        ours = ext4_namespace_lookup(state.namespace, 2, b"/bin/ours")
+        state.namespace[ours] = replace(state.namespace[ours], uid=3000)
+        before = dict(state.namespace)
+        state.snapshot_dirty = False
+        self.assertEqual(two(LINUX_SYS_RENAME, b"/bin/ours", b"/tests/run.sh"), -LINUX_EPERM)
+        self.assertEqual(state.namespace, before)
+        self.assertFalse(state.snapshot_dirty)
+        # The destination owner, victim owner, or CAP_FOWNER can remove.
+        state.fsids[0] = 2000
+        self.assertEqual(two(LINUX_SYS_RENAME, b"/tests/empty", b"/bin/moved"), 0)
+        self.assertEqual(one(LINUX_SYS_UNLINK, b"/bin/busybox"), 0)
+        state.fsids[0] = 1000
+        self.assertEqual(one(LINUX_SYS_UNLINK, b"/bin/ours"), 0)
+        state.fsids[0] = 3000
+        state.cap_effective = 1 << LINUX_CAP_FOWNER
+        self.assertEqual(one(LINUX_SYS_UNLINK, b"/tests/run.sh"), 0)
+        self.assertTrue(state.snapshot_dirty)
+
     def test_snapshot_path_search_permissions(self) -> None:
         from dataclasses import replace
         from elf64_model import LINUX_EACCES, LINUX_CAP_DAC_READ_SEARCH
@@ -3330,6 +3407,8 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(mode(2), 0o040755)
         # Keep search available while testing ownership of the final inode.
         self.assertEqual(chmod(b"/bin", 0o751), 0)
+        # The alias-removal case also needs write/search on its parent.
+        self.assertEqual(chmod(b"/tests", 0o777), 0)
         state.fsids = [1001, 3000]
         state.cap_effective = 0
         state.snapshot_dirty = False
