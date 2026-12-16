@@ -14,8 +14,11 @@ global ext4_namespace_build_lazy
 global ext4_namespace_build_lazy_directories
 global ext4_namespace_build_sparse
 global ext4_namespace_build_deferred_directories
+global ext4_namespace_build_metadata
+global ext4_namespace_build_sparse_metadata
 global ext4_discover_regular_row
 global ext4_discover_directory_row
+global ext4_discover_symlink_row
 global ext4_reclaim_regular_rows
 global ext4_namespace_inode_referenced
 global ext4_materialize_original
@@ -107,7 +110,7 @@ ext4_canonical_entry:
 ; bit 3 selects real credentials, bit 4 streams clean disk directories,
 ; bit 5 permits discovery and unbacked directory I/O during a mixed walk,
 ; bit 6 permits unbacked directory I/O without missing-row discovery,
-; bit 7 permits absent-directory discovery in a demand-metadata walk),
+; bit 7 permits absent directory/symlink discovery in a demand-metadata walk),
 ; R8=8 KiB scratch for symlink
 ; expansion, R9=receives the row. When bit 2 is set, the seventh SysV
 ; argument is a callback (RDI=row, ESI=1, EDX=real-ID flag), returning
@@ -290,6 +293,12 @@ ext4_namespace_lookup:
     mov edx, [rsp + 8]
     call ext4_discover_directory_row
     test rax, rax
+    jnz .row_ready
+    mov rdi, r12
+    mov rsi, r13
+    mov edx, [rsp + 8]
+    call ext4_discover_symlink_row
+    test rax, rax
     jz .eio
 .row_ready:
     ; Demand walks must not traverse an alias of a pinned directory.
@@ -439,6 +448,13 @@ ext4_namespace_build_lazy_directories:
 ; Metadata-only directory mount with sparse regular rows.
 ext4_namespace_build_deferred_directories:
     mov esi, 7
+    jmp ext4_namespace_build_impl
+; Retain symlink metadata but validate target bytes in bounded scratch.
+ext4_namespace_build_metadata:
+    mov esi, 21
+    jmp ext4_namespace_build_impl
+ext4_namespace_build_sparse_metadata:
+    mov esi, 23
 ext4_namespace_build_impl:
     push rbx
     push r12
@@ -511,6 +527,18 @@ ext4_namespace_build_impl:
     ; A null data pointer identifies the original disk-backed row.
     jmp .next
 .eager_size:
+    cmp edx, 7
+    jne .directory_mode
+    test dword [rsp], 16
+    jz .backed_size
+    mov rdi, r12
+    mov rsi, r13
+    lea rdx, [rel ext4_range_scratch]
+    call ext4_original_symlink_target
+    test eax, eax
+    jnz .failed
+    jmp .next
+.directory_mode:
     cmp edx, 2
     jne .backed_size
     test dword [rsp], 4
@@ -736,15 +764,19 @@ ext4_decode_row_metadata:
     ret
 
 ; RDI=namespace, RSI=containing directory, EDX=streamed inode number.
-; Resolve an absent regular or directory row using RAM/original records.
+; Resolve an absent regular, directory or symlink row using RAM/original records.
 ; Directory discovery checks the unique ordinary reference among pinned
 ; directories and validates the child's complete record chain and dot pair.
-; Neither variant allocates data backing. RAX=stable row or zero.
+; Symlinks validate their target in scratch. No variant allocates backing.
+; RAX=stable row or zero.
 ext4_discover_regular_row:
     mov ecx, 1
     jmp ext4_discover_row_impl
 ext4_discover_directory_row:
     mov ecx, 2
+    jmp ext4_discover_row_impl
+ext4_discover_symlink_row:
+    mov ecx, 7
 ext4_discover_row_impl:
     push rbx
     push rbp
@@ -838,6 +870,9 @@ ext4_discover_row_impl:
     cmp dword [rsp + 32], 1
     je .check_mode
     mov eax, EXT4_S_IFDIR
+    cmp dword [rsp + 32], 2
+    je .check_mode
+    mov eax, EXT4_S_IFLNK
 .check_mode:
     cmp edx, eax
     jne .bad
@@ -864,12 +899,22 @@ ext4_discover_row_impl:
     call ext4_decode_row_metadata
     test eax, eax
     jnz .unpublish
+    cmp dword [rsp + 32], 7
+    je .validate_symlink
     cmp dword [rsp + 32], 2
     jne .valid_metadata
     mov rdi, r12
     mov rsi, r15
     mov edx, 8                      ; validate only, never enqueue children
     call ext4_namespace_queue
+    test eax, eax
+    jz .valid_metadata
+    jmp .unpublish
+.validate_symlink:
+    mov rdi, r12
+    mov rsi, r15
+    lea rdx, [rel ext4_range_scratch]
+    call ext4_original_symlink_target
     test eax, eax
     jz .valid_metadata
 .unpublish:
@@ -1305,7 +1350,8 @@ ext4_namespace_queue:
 
 
 ; RDI=namespace, RSI=directory, EDX=target inode, ECX=expected type
-; (0 any, 1 regular/unknown, 2 directory/unknown excluding dot entries).
+; (0 any, 1 regular/unknown, 2 directory/unknown excluding dot entries,
+; 7 symlink/unknown).
 ; RAX=count or -1, RDX=first offset+1.
 ; RAM is authoritative when present; otherwise stream validated original
 ; blocks under the kernel root. Never publish a partial count on error.

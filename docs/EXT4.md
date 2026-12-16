@@ -289,8 +289,20 @@ Path expansion reads an unbacked target only in an I/O-enabled walk;
 backed targets remain authoritative. Readlink reads unbacked targets under
 a tracked kernel-root switch into the private directory bounce page,
 restores the process root and then copies the requested bytes without a
-NUL terminator. Kernel mount still loads symlink backing; the next slice
-will defer it and account for absent symlink rows.
+NUL terminator. Kernel mount still loads symlink backing.
+
+## Metadata-only symbolic links (M498)
+
+Explicit complete-row and sparse-regular metadata builders validate original
+symlink targets using bounded scratch, retaining inode metadata and canonical
+cookies without any arena reservation for targets. Invalid target sizes,
+missing blocks and embedded NULs still reject the private mount. Demand
+lookup bit 7 also permits absent symlink discovery: the shared reference
+scanner accepts symlink or untyped references among pinned parents, retains
+the first canonical cookie and validates the target before publication.
+Existing symlink alias semantics and backed mount variants are preserved.
+The active kernel mount continues to use the previous variants pending
+unbacked symlink metadata writeback integration.
 
 ## Bounded demand-directory verification (M497)
 

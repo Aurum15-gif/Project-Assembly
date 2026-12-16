@@ -1,0 +1,5 @@
+M498: metadata-only symbolic links
+
+Stage 7 storage: explicit complete and sparse-regular metadata builders validate symlink targets in bounded scratch instead of reserving arena backing. Shared absent-row discovery accepts symlink references, validates the target before publication, and preserves canonical cookies and alias counts among pinned directories. Gated demand walks resolve newly discovered symlinks using the original target reader. Model/native tests cover zero-capacity mounts, invalid targets, aliases, conflicting references and hole reuse at 1/2/4 KiB. Active kernel mount remains unchanged pending unbacked symlink metadata writeback integration.
+
+The original implementation passed required validation on PR #417 (run 49891161100); this rebased milestone retains the independently merged M497 exhaustive directory tests. Required validation of the combined tree is pending. Debian login baseline unmeasured.
