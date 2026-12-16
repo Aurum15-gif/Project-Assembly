@@ -7,7 +7,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 MAKEFILE = ROOT / "Makefile"
-GROUPS = ("formal-check", "check-audit", "check-boot", "check-build-transaction", "check-firmware", "check-memory")
+GROUPS = ("check-audit", "check-boot", "check-build-transaction", "check-firmware", "check-memory")
 
 
 def target_prerequisites(lines: list[str], target: str) -> list[str]:
@@ -40,7 +40,7 @@ class CheckGroupTests(unittest.TestCase):
         cls.lines = MAKEFILE.read_text().splitlines()
 
     def test_aggregate_check_runs_all_bounded_groups(self) -> None:
-        self.assertEqual(target_prerequisites(self.lines, "check"), list(GROUPS))
+        self.assertEqual(target_prerequisites(self.lines, "check"), ["formal-check", *GROUPS])
 
     def test_every_test_script_is_run_exactly_once(self) -> None:
         commands = [

@@ -49,3 +49,11 @@ CPL3, NMI, machine-check, and double-fault checks passed. The aggregate-check
 test then failed because tools/test_check_groups.py still expected only the
 five pre-formal groups. Its expected prerequisite list now includes
 formal-check. A fresh full run is required.
+
+Third M502 CI run 49907554889: Lean build and axiom audit passed; all native
+build and UEFI/QEMU checks passed. The aggregate-check test then failed
+because formal-check had been added to the GROUPS tuple, causing the
+self-referential test_check_groups.py invocation in check-audit to be counted
+as a test script. The test now keeps the five bounded test groups separate
+and explicitly asserts that formal-check precedes them in the aggregate
+target. Fresh full validation is required.
