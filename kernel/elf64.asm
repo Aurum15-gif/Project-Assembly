@@ -3554,15 +3554,17 @@ kernel_elf64_test_image:
     syscall
     test eax, eax
     jnz .bad_snapshot_write
-    ; Indexed fixture first retains two blocks, then collapses its leaf.
+    ; Multi-child fixture retains the append; single-child fixture collapses.
     mov edi, r12d
     mov rsi, rsp
     mov eax, LINUX_SYS_FSTAT
     syscall
     test eax, eax
     jnz .bad_snapshot_write
+    cmp byte [rsp + 0x40], 56
+    je .close_mapped_writeback
     xor esi, esi
-    cmp qword [rsp + 0x40], 48
+    cmp byte [rsp + 0x40], 48
     jne .truncate_mapped
     mov esi, 4097
 .truncate_mapped:

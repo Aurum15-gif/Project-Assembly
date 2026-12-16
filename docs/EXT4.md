@@ -775,3 +775,18 @@ reservations. QEMU appends, shrinks and collapses the indexed payload, checks
 the intermediate retained block's zero tail, empty root, data/leaf bits,
 sector/free counts and e2fsck. Multiple children, tree splits, unwritten
 extents and crash atomicity remain unsupported.
+
+## M434 multi-child indexed append
+
+A depth-one root with up to four existing children can append initialized
+blocks to its rightmost leaf. Authenticate every child using the inode seed,
+validate its full mapping and old EOF bounds, and verify all child bitmap
+reservations and aliases with planned data and inode destinations. Preserve
+the complete root and earlier leaves; publish the rightmost leaf after data
+and allocation metadata, then the inode. No new tree blocks are allocated.
+The model covers append, malformed keys, duplicate/free/aliased child blocks
+and continued rejection of multi-child cross-block shrink. QEMU constructs
+an actual checksummed two-child fixture, appends beyond a hole, and checks
+root and earlier leaf bytes, mapping, data, bitmap, counts and e2fsck.
+Multi-child release, deeper mutation, tree splits, unwritten extents and
+crash atomicity remain unsupported.

@@ -2035,7 +2035,8 @@ class BootstrapSyscallState:
     # None = unsupported allocator layout; a set models verified free bits.
     snapshot_disk_free_blocks: set[int] | None = None
     # Existing single-child depth-one trees, represented by their leaf block.
-    snapshot_disk_index_leaves: dict[int, int] = field(default_factory=dict)
+    # A single physical leaf, or ordered (logical key, physical leaf) pairs.
+    snapshot_disk_index_leaves: dict[int, int | tuple[tuple[int, int], ...]] = field(default_factory=dict)
     snapshot_dirty_inodes: set[int] = field(default_factory=set)
     snapshot_writeback_failed: bool = False
     snapshot_used: int | None = None
@@ -2254,7 +2255,11 @@ class BootstrapSyscallState:
         collapsed_leaves = set()
         seen = set()
         block_size = self.root_block_size
-        leaf_blocks = set(self.snapshot_disk_index_leaves.values())
+        leaf_addresses = [
+            block for leaves in self.snapshot_disk_index_leaves.values()
+            for block in ((leaves,) if isinstance(leaves, int) else tuple(b for _, b in leaves))
+        ]
+        leaf_blocks = set(leaf_addresses)
 
         def bad():
             self.snapshot_writeback_failed = True
@@ -2284,13 +2289,15 @@ class BootstrapSyscallState:
                     # Skip holes; only mapped blocks consume a release slot.
                     tail = tuple(p for p in physical[blocks:] if p is not None)
                     leaf = self.snapshot_disk_index_leaves.get(ino)
+                    if isinstance(leaf, tuple):
+                        return unsupported()
                     if (block_size != 4096 or
                             (tail and (self.snapshot_disk_free_blocks is None
                                        or allocation_inode is not None))):
                         return unsupported()
                     if leaf is not None:
                         if (leaf <= 1 or leaf in physical or not any(p is not None for p in physical)
-                                or sum(b == leaf for b in self.snapshot_disk_index_leaves.values()) != 1
+                                or leaf_addresses.count(leaf) != 1
                                 or leaf not in self.snapshot_disk_blocks
                                 or (self.snapshot_disk_free_blocks is not None
                                     and leaf in self.snapshot_disk_free_blocks)):
@@ -2336,9 +2343,23 @@ class BootstrapSyscallState:
                             or logical < len(original) or new_size <= size):
                         return unsupported()
                     leaf = self.snapshot_disk_index_leaves.get(ino)
-                    if leaf is not None and (leaf <= 1 or leaf in original
-                            or leaf not in self.snapshot_disk_blocks
-                            or leaf in self.snapshot_disk_free_blocks):
+                    rightmost_key = 0
+                    if isinstance(leaf, tuple):
+                        if not 2 <= len(leaf) <= 4:
+                            return unsupported()
+                        keys = [key for key, _ in leaf]
+                        if keys != sorted(set(keys)) or any(
+                                key < 0 or key >= len(original) or original[key] is None for key in keys):
+                            return bad()
+                        if any(p is not None for p in original[:keys[0]]):
+                            return bad()
+                        children = tuple(b for _, b in leaf)
+                        rightmost_key = keys[-1]
+                    else:
+                        children = () if leaf is None else (leaf,)
+                    if any(b <= 1 or b in original or b not in self.snapshot_disk_blocks
+                           or b in self.snapshot_disk_free_blocks or leaf_addresses.count(b) != 1
+                           for b in children):
                         return bad()
                     available = self.snapshot_disk_free_blocks - allocations
                     if not available:
@@ -2349,8 +2370,8 @@ class BootstrapSyscallState:
                     updated = list(resize_plan[ino][1])
                     updated[logical] = block
                     runs = sum(p is not None and
-                               (i == 0 or updated[i - 1] is None or updated[i - 1] + 1 != p)
-                               for i, p in enumerate(updated))
+                               (i == rightmost_key or updated[i - 1] is None or updated[i - 1] + 1 != p)
+                               for i, p in enumerate(updated) if i >= rightmost_key)
                     if runs > (340 if leaf is not None else 4):
                         return unsupported()
                     allocation_inode = ino

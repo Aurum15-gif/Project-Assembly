@@ -485,3 +485,5 @@ Notes:
 | M432 | Release indexed tail data while retaining a nonempty external leaf | [progress note](progress/assembly-m432-progress-info.txt) |
 
 | M433 | Collapse an emptied single-child external extent leaf into an inline root | [progress note](progress/assembly-m433-progress-info.txt) |
+
+| M434 | Append to the existing rightmost leaf of a multi-child depth-one extent tree | [progress note](progress/assembly-m434-progress-info.txt) |
