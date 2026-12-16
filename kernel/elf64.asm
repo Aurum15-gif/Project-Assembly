@@ -3730,21 +3730,21 @@ kernel_elf64_test_image:
     test eax, eax
     jnz .bad_growth
 .growth_done:
-    ; M406: reuse the unlinked file's name as a directory, then inspect
-    ; the new inode through stat. The original directory remains pinned.
-    lea rdi, [rel .create_path]
+    ; M406: create a root child so lost+found's link count still identifies
+    ; the separate nested-payload test fixture.
+    lea rdi, [rel .mkdir_path]
     mov esi, 0o755
     mov eax, LINUX_SYS_MKDIR
     syscall
     test eax, eax
     jnz .bad_growth
-    lea rdi, [rel .create_path]
+    lea rdi, [rel .mkdir_path]
     mov esi, 0o755
     mov eax, LINUX_SYS_MKDIR
     syscall
     cmp rax, -LINUX_EEXIST
     jne .bad_growth
-    lea rdi, [rel .create_path]
+    lea rdi, [rel .mkdir_path]
     mov rsi, rsp
     mov eax, LINUX_SYS_STAT
     syscall
@@ -3760,6 +3760,8 @@ kernel_elf64_test_image:
     jmp .verify_nested
 .bad_growth:
     ud2
+.mkdir_path:
+    db '/m406', 0
     times (ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE - ($ - kernel_elf64_test_image - 0x1000)) db 0
 kernel_elf64_test_image_end:
 
