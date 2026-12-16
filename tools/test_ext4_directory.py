@@ -44,6 +44,11 @@ class DirectoryTests(unittest.TestCase):
         cls.decode_name_length.argtypes = [ctypes.c_void_p, ctypes.c_uint32,
                                            ctypes.c_uint32,
                                            ctypes.POINTER(ctypes.c_uint32)]
+        cls.validate_dirent_length = cls.library.ext4_test_validate_dirent_length
+        cls.validate_dirent_length.restype = ctypes.c_int
+        cls.validate_dirent_length.argtypes = [ctypes.c_void_p, ctypes.c_uint32,
+                                               ctypes.c_uint32,
+                                               ctypes.POINTER(ctypes.c_uint32)]
 
     def check(self, data, block, cursor, expected, filetype=True):
         data = bytes(data)
@@ -112,6 +117,31 @@ class DirectoryTests(unittest.TestCase):
                                                   low, high, remaining))
                                 if valid:
                                     self.assertEqual(out_length.value, model_length)
+
+    def test_assembly_record_length_geometry_matches_specification(self):
+        if self.native is None:
+            self.skipTest("NASM/LLD x86-64 native fixture is unavailable")
+        rec_lengths = list(range(512)) + [65532, 65535]
+        name_lengths = (0, 1, 7, 8, 247, 248, 255)
+        remaining_values = (0, 7, 8, 11, 12, 15, 16, 31, 32,
+                            255, 256, 511, 65535)
+        for rec_len in rec_lengths:
+            header = bytearray(8)
+            struct.pack_into("<H", header, 4, rec_len)
+            raw = ctypes.create_string_buffer(bytes(header), 8)
+            for name_len in name_lengths:
+                for remaining in remaining_values:
+                    expected = (
+                        rec_len >= 8 and rec_len % 4 == 0 and
+                        rec_len <= remaining and name_len + 8 <= rec_len
+                    )
+                    out_rec_len = ctypes.c_uint32(0xFFFFFFFF)
+                    status = self.validate_dirent_length(
+                        raw, name_len, remaining, ctypes.byref(out_rec_len))
+                    self.assertEqual(status, 0 if expected else 1,
+                                     (rec_len, name_len, remaining))
+                    if expected:
+                        self.assertEqual(out_rec_len.value, rec_len)
 
     def test_streaming_lookup_beyond_old_cache_limit(self):
         read_type = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p,
