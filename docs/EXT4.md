@@ -1586,3 +1586,24 @@ assumptions to the ext4 record parser, assembly reference updates, pin-map
 construction, pointer arithmetic, and reclaim loop. No whole-kernel formal
 verification claim is permitted until those refinement obligations are
 discharged.
+
+
+## M503 machine-checked directory-record parser model
+
+The `ProjectAssembly.Ext4Dirent` Lean module specifies the byte-level ext4
+directory record format consumed by `ext4_validate_directory`. It models
+little-endian inode and record-length fields, FILETYPE and legacy 16-bit
+name-length encodings, the 12-byte legacy checksum-tail exception, per-block
+record boundaries, four-byte alignment, active inode/type/name validation,
+and native cursor result codes.
+
+Theorems establish per-record validity, contiguous whole-directory coverage,
+all-or-nothing parsing when a later record is malformed, cursor boundary
+validation, and equivalence between parsed-record reference counts and the
+inode sequence. Malformed or incomplete scans fail closed as occupied.
+
+This proves the parser specification, not the NASM implementation. Existing
+native differential tests compare `ext4_validate_directory` against the
+Python parser on malformed tails, block boundaries, and cursor positions.
+Instruction-level refinement of the assembly routine, pointer arithmetic,
+and caller buffer preconditions remains M504 work.

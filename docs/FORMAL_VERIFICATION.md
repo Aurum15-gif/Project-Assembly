@@ -90,7 +90,7 @@ M502 proves the Lean model only. It does not prove:
 - concurrent mutation, memory safety of all callers, the ext4 parser as a
   whole, or the rest of the kernel.
 
-Those are explicit M503 refinement obligations. Until they are discharged by
+Those are explicit M504 refinement obligations. Until they are discharged by
 machine-checked proofs or an independently justified verified-code technique,
 Project Assembly must not be described as a formally verified kernel. The
 only accurate M502 claim is that it contains a machine-checked proof of this
@@ -104,3 +104,31 @@ bounded abstract reference/reclamation model.
 by both `make formal-check` and the required formal-verification workflow job.
 It exercises the negative path; the pinned action's axiom audit remains the
 full-library gate.
+
+
+## M503: machine-checked directory-record parser model
+
+`ProjectAssembly.Ext4Dirent` specifies the byte-level ext4 directory record
+format used by `ext4_validate_directory`. It models little-endian inode and
+record-length decoding, FILETYPE and legacy 16-bit name-length layouts, the
+legacy checksum-tail exception, per-block record boundaries, four-byte
+alignment, active-entry inode/type/name checks, and cursor result codes.
+
+Machine-checked results establish that:
+- A successfully decoded record satisfies the record-length, block-boundary,
+  name-length, active-inode, file-type, and name-byte constraints.
+- A successful whole-directory parse returns a contiguous partition from
+  offset zero through the exact directory size; it cannot publish a valid
+  prefix when a later record is malformed.
+- Every record in a successful parse satisfies the validated-record predicate.
+- Cursor validation accepts only record starts or end-of-directory; malformed
+  or incomplete parses fail closed.
+- Counting parsed records is equivalent to counting their inode sequence;
+  incomplete and malformed parsed scans conservatively report occupied.
+
+The model matches the contract exercised by the existing native differential
+tests for `ext4_validate_directory`, including malformed later blocks and
+legacy checksum tails. Those tests are implementation evidence, not a proof
+that the NASM instructions refine this Lean function. The actual instruction
+sequence, pointer arithmetic, and caller preconditions remain M504 refinement
+obligations. Project Assembly is not yet a formally verified kernel.

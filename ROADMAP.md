@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M502)
+## Stage 7 status and next steps (M503)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -501,3 +501,11 @@ not a passing BusyBox shell test.
 | 16 | **1.0** | Aim Lab runs on the target PC | |
 
 M503 remains responsible for connecting the model to the assembly implementation: prove or mechanically check the on-disk directory scanner, inode reference updates, complete pin map, and row reclamation loop. The bounded path lookup also needs path-depth-aware metadata reservation before discovery: syscall-entry reclamation currently guarantees only a small fixed reserve, so deep paths or multi-path operations can exhaust the 128-row table before the next clean boundary.
+
+
+Formal verification follow-on (M503): the Lean model now specifies ext4
+directory-record decoding, block-local record bounds, active name/inode/type
+validation, legacy checksum tails, complete directory coverage, and cursor
+semantics. M504 must connect the NASM parser, its pointer arithmetic, and
+caller buffer preconditions to this specification. The kernel is not yet
+formally verified.
