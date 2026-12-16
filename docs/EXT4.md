@@ -301,8 +301,21 @@ lookup bit 7 also permits absent symlink discovery: the shared reference
 scanner accepts symlink or untyped references among pinned parents, retains
 the first canonical cookie and validates the target before publication.
 Existing symlink alias semantics and backed mount variants are preserved.
-The active kernel mount continues to use the previous variants pending
-unbacked symlink metadata writeback integration.
+The active kernel mount initially retained the previous variants.
+
+## Metadata-only kernel mount (M499)
+
+The kernel selects the complete metadata-only builder first and the
+sparse-regular metadata builder on capacity failure. Before materializing
+the bootstrap file, it verifies zero arena use and null data pointers on
+all original rows; the required QEMU marker records deferred directory
+and symlink backing. Symlink metadata-only writeback still requires the
+existing inline or single-block extent geometry, unchanged size, supported
+flags, checksum and metadata masks. The original target must be nonempty,
+bounded and NUL-free. A backed symlink additionally requires exact target
+byte equality; an unbacked symlink has no private target edits. No target
+bytes are written. Demand directory/symlink row discovery remains gated;
+full metadata capacity and global reference accounting remain bounded.
 
 ## Bounded demand-directory verification (M497)
 

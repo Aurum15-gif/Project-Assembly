@@ -31,6 +31,7 @@ global ext4_read_uses_disk
 global ext4_directory_uses_disk
 global ext4_original_directory_block
 global ext4_original_symlink_target
+global ext4_symlink_metadata_target_valid
 global ext4_original_directory_validate
 
 section .text progbits alloc exec nowrite align=16
@@ -2029,6 +2030,42 @@ ext4_materialize_directory:
     pop r13
     pop r12
     pop rbx
+    ret
+
+; RDI=symlink row, RSI=original target bytes (size already checked by
+; writeback preflight against the raw inode). EAX=1 if valid, else 0.
+; Original target bytes must be nonempty, bounded and NUL-free. A backed
+; row must also match exactly; unbacked rows have no private target edits.
+ext4_symlink_metadata_target_valid:
+    xor eax, eax
+    test rdi, rdi
+    jz .done
+    test rsi, rsi
+    jz .done
+    cmp dword [rdi + EXT4_NODE.kind], 7
+    jne .done
+    mov ecx, [rdi + EXT4_NODE.size]
+    test ecx, ecx
+    jz .done
+    cmp ecx, 4096
+    jae .done
+    mov r8, [rdi + EXT4_NODE.data]
+    mov r9, rsi
+    mov rdi, rsi
+    cld
+    repne scasb
+    je .done
+    test r8, r8
+    jz .valid
+    mov ecx, edi
+    sub ecx, r9d
+    mov rdi, r8
+    mov rsi, r9
+    repe cmpsb
+    jne .done
+.valid:
+    mov eax, 1
+.done:
     ret
 
 ; RDI=namespace, RSI=original symlink row, RDX=aligned 4 KiB private page.
