@@ -447,3 +447,5 @@ Notes:
 | M413 | Rename directories with ancestry checks, parent link updates and retained descriptors | [progress note](progress/assembly-m413-progress-info.txt) |
 
 | M414 | Create hard links with shared inode identity, link counts and bounded directory growth | [progress note](progress/assembly-m414-progress-info.txt) |
+
+| M415 | Create symbolic links and read their targets with bounded transactional backing allocation | [progress note](progress/assembly-m415-progress-info.txt) |

@@ -2549,7 +2549,7 @@ class BootstrapSyscallState:
             free.update(range(old, old + capacity // block))
         return not child_cost or self._snapshot_allocate_range(used, free, child_cost) is not None
 
-    def _create_snapshot_file(self, parent_inode, name, mode, *, is_dir=False):
+    def _create_snapshot_file(self, parent_inode, name, mode, *, is_dir=False, symlink_target=None):
         parent = self.namespace[parent_inode]
         if parent.kind != 2:
             return -LINUX_ENOTDIR
@@ -2578,7 +2578,9 @@ class BootstrapSyscallState:
                        for row in self.namespace.values())
         retained = 0 if reusable is None else self.snapshot_capacities.get(
             reusable, (len(self.namespace[reusable].data) + block - 1) // block * block)
-        child_cost = block if is_dir and retained < block else 0
+        child_capacity = block if is_dir else ((len(symlink_target) + block - 1) // block * block
+                                                if symlink_target is not None else 0)
+        child_cost = child_capacity if retained < child_capacity else 0
         if is_dir and parent.nlink == 0xFFFFFFFF:
             return -LINUX_ENOSPC
         directory = bytearray(parent.data)
@@ -2603,7 +2605,7 @@ class BootstrapSyscallState:
             size = entry + length
             if size > EXT4_DIRECTORY_MAX_BLOCKS * length:
                 return -LINUX_ENOSPC
-            if is_dir and not self._snapshot_plan_directory(parent_inode, size, child_cost, used):
+            if child_cost and not self._snapshot_plan_directory(parent_inode, size, child_cost, used):
                 return -LINUX_ENOSPC
             error = self._resize_snapshot_file(parent_inode, size)
             if error:
@@ -2626,7 +2628,14 @@ class BootstrapSyscallState:
             if self.snapshot_used is None:
                 self.snapshot_used = used
             self.snapshot_capacities[reusable] = retained
-        kind = 2 if is_dir else 1
+        if child_offset is not None:
+            if retained:
+                old = self.snapshot_offsets[inode] // block
+                self.snapshot_free_blocks.update(range(old, old + retained // block))
+            self.snapshot_offsets[inode] = child_offset
+        if child_capacity:
+            self.snapshot_capacities[inode] = max(retained, child_capacity)
+        kind = 2 if is_dir else 7 if symlink_target is not None else 1
         filetype = kind if self.root_dirent_has_filetype else 0
         struct.pack_into("<IHBB", directory, entry, inode, length, len(name), filetype)
         directory[entry + 8:entry + 8 + len(name)] = name
@@ -2640,13 +2649,12 @@ class BootstrapSyscallState:
             struct.pack_into("<IHBB", child, 12, parent_inode, block - 12, 2, filetype)
             child[20:22] = b".."
             data = bytes(child)
-            if child_offset is not None:
-                self.snapshot_offsets[inode] = child_offset
-            if self.snapshot_used is None:
-                self.snapshot_used = used
-            self.snapshot_capacities[inode] = max(retained, block)
-        node = Ext4Node(inode, parent_inode, name, (0o040000 if is_dir else 0o100000) | (mode & ~self.umask & 0o777),
-                        self.fsids[0], self.fsids[1], 2 if is_dir else 1, len(data) // 512, data)
+        elif symlink_target is not None:
+            data = symlink_target
+        node_mode = 0o120777 if symlink_target is not None else (
+            (0o040000 if is_dir else 0o100000) | (mode & ~self.umask & 0o777))
+        node = Ext4Node(inode, parent_inode, name, node_mode,
+                        self.fsids[0], self.fsids[1], 2 if is_dir else 1, child_capacity // 512, data)
         self._publish_snapshot_file(node)
         return inode
 
@@ -3389,6 +3397,46 @@ class BootstrapSyscallState:
             if self.namespace[inode].kind != 1:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             return BootstrapSyscallResult(True, return_value=self._resize_snapshot_file(inode, arg1))
+        if syscall_number in (LINUX_SYS_SYMLINK, LINUX_SYS_SYMLINKAT) and self.namespace is not None:
+            target = bytearray()
+            for offset in range(LINUX_PATH_MAX):
+                pointer = arg0 + offset
+                for low, high in readable_ranges:
+                    if low <= pointer < high:
+                        segment = (user_memory or {}).get(low, bytes(high - low))
+                        byte = segment[pointer - low] if pointer - low < len(segment) else 0
+                        break
+                else:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+                if not byte:
+                    break
+                target.append(byte)
+            else:
+                return BootstrapSyscallResult(True, return_value=-LINUX_ENAMETOOLONG)
+            if not target:
+                return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
+            if syscall_number == LINUX_SYS_SYMLINKAT:
+                dirfd = arg1 & 0xFFFFFFFF
+                if dirfd & 0x80000000:
+                    dirfd -= 0x100000000
+                address = arg2
+            else:
+                address, dirfd = arg1, LINUX_AT_FDCWD
+            result = self._snapshot_path_inode(address, dirfd, True, readable_ranges, user_memory,
+                                               parent=True, trim=True, with_trailing=True)
+            if isinstance(result, int):
+                return BootstrapSyscallResult(True, return_value=result)
+            parent_inode, name, trailing = result
+            if trailing:
+                return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
+            if self.namespace[parent_inode].kind != 2:
+                return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)
+            existing = ext4_namespace_lookup(self.namespace, parent_inode, name, follow=False,
+                                             block_size=self.root_block_size)
+            if existing != -LINUX_ENOENT:
+                return BootstrapSyscallResult(True, return_value=existing if existing < 0 else -LINUX_EEXIST)
+            result = self._create_snapshot_file(parent_inode, name, 0o777, symlink_target=bytes(target))
+            return BootstrapSyscallResult(True, return_value=min(result, 0))
         if syscall_number in (LINUX_SYS_MKDIR, LINUX_SYS_MKDIRAT) and self.namespace is not None:
             if syscall_number == LINUX_SYS_MKDIRAT:
                 address, mode = arg1, arg2
@@ -3978,6 +4026,27 @@ class BootstrapSyscallState:
                 True,
                 return_value=self._chdir_path_result(arg0, readable_ranges, user_memory),
             )
+        if syscall_number in (89, 267) and self.namespace is not None:
+            if syscall_number == 89:  # readlink
+                address, dirfd, buffer, count = arg0, LINUX_AT_FDCWD, arg1, arg2
+            else:                    # readlinkat
+                dirfd = arg0 & 0xFFFFFFFF
+                if dirfd & 0x80000000:
+                    dirfd -= 0x100000000
+                address, buffer, count = arg1, arg2, arg3
+            count &= 0xFFFFFFFF
+            if not 0 < count < 0x80000000:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            inode = self._snapshot_path_inode(address, dirfd, False, readable_ranges, user_memory)
+            if inode < 0:
+                return BootstrapSyscallResult(True, return_value=inode)
+            node = self.namespace[inode]
+            if node.kind != 7:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            data = node.data[:count]
+            if not any(low <= buffer and buffer + len(data) <= high for low, high in writable_ranges):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            return BootstrapSyscallResult(True, return_value=len(data), output=data)
         if syscall_number in LINUX_NO_FS_PATH_SYSCALLS:
             # M309: the path is read to its NUL first (EFAULT/ENAMETOOLONG).
             path = arg1 if syscall_number in (257, 267, 269) else arg0

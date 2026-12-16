@@ -3006,6 +3006,109 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(cwd().output, b"/bin/back/child\0")
         self.assertEqual(lookup(b"..", moving), 11)
 
+    def test_snapshot_symlink_create_read_and_resolve(self) -> None:
+        from ext4_model import ext4_build_namespace, ext4_namespace_lookup
+        from test_ext4_lookup import tree
+
+        records, blocks = tree()
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+        def call(n, **kw):
+            return self._dispatch(state, syscall_number=n, **kw)
+        def mem(path):
+            return dict(readable_ranges=((0x1000, 0x2000),), user_memory={0x1000: path + b"\0"})
+        def create(target, path, dirfd=None):
+            args = dict(readable_ranges=((0x1000, 0x2000), (0x2000, 0x3000)),
+                        user_memory={0x1000: target + b"\0", 0x2000: path + b"\0"})
+            if dirfd is None:
+                return call(LINUX_SYS_SYMLINK, arg0=0x1000, arg1=0x2000, **args).return_value
+            return call(LINUX_SYS_SYMLINKAT, arg0=0x1000, arg1=dirfd, arg2=0x2000, **args).return_value
+        def readlink(path, count=4096, dirfd=None, buffer=0x3000):
+            args = dict(writable_ranges=((0x3000, 0x4000),), **mem(path))
+            if dirfd is None:
+                return call(89, arg0=0x1000, arg1=buffer, arg2=count, **args)
+            return call(267, arg0=dirfd, arg1=0x1000, arg2=buffer, arg3=count, **args)
+        def lookup(path, follow=False):
+            return ext4_namespace_lookup(state.namespace, 2, path, follow=follow)
+
+        directory = call(LINUX_SYS_OPENAT, arg0=LINUX_AT_FDCWD, arg1=0x1000,
+                         arg2=0x10000, **mem(b"/tests")).return_value
+        self.assertGreaterEqual(directory, 0)
+        self.assertEqual(create(b"../bin/busybox", b"relative", directory), 0)
+        self.assertEqual(create(b"/bin", b"/tests/absolute"), 0)
+        self.assertEqual(create(b"missing", b"/tests/dangling"), 0)
+        self.assertEqual(create(b"cycle", b"/tests/cycle"), 0)
+        ino = lookup(b"/tests/relative")
+        self.assertGreater(ino, 0)
+        node = state.namespace[ino]
+        self.assertEqual((node.kind, node.mode, node.nlink, node.data),
+                         (7, 0o120777, 1, b"../bin/busybox"))
+        self.assertEqual(lookup(b"/tests/relative", True), 13)
+        self.assertEqual(lookup(b"/tests/absolute/busybox", True), 13)
+        self.assertEqual(lookup(b"/tests/dangling", True), -LINUX_ENOENT)
+        self.assertEqual(lookup(b"/tests/cycle", True), -40)
+        result = readlink(b"relative", 4, directory)
+        self.assertEqual((result.return_value, result.output), (4, b"../b"))
+        result = readlink(b"/tests/dangling")
+        self.assertEqual((result.return_value, result.output), (7, b"missing"))
+        result = readlink(b"/bin/sh")
+        self.assertEqual((result.return_value, result.output), (7, b"busybox"))
+        self.assertEqual(readlink(b"/tests/relative", 0).return_value, -LINUX_EINVAL)
+        self.assertEqual(readlink(b"/bin/busybox").return_value, -LINUX_EINVAL)
+        self.assertEqual(readlink(b"/tests/relative", buffer=0x4000).return_value, -LINUX_EFAULT)
+        before = dict(state.namespace)
+        self.assertEqual(create(b"other", b"/tests/dangling"), -LINUX_EEXIST)
+        self.assertEqual(create(b"", b"/tests/empty"), -LINUX_ENOENT)
+        self.assertEqual(create(b"a" * 4096, b"/tests/long"), -LINUX_ENAMETOOLONG)
+        self.assertEqual(create(b"x", b"/tests/trailing/"), -LINUX_ENOENT)
+        self.assertEqual(create(b"x", b"new", -1), -LINUX_EBADF)
+        self.assertEqual(state.namespace, before)
+        self.assertEqual(call(LINUX_SYS_UNLINK, arg0=0x1000,
+                              **mem(b"/tests/relative")).return_value, 0)
+        self.assertEqual(lookup(b"/tests/relative"), -LINUX_ENOENT)
+        self.assertEqual(create(b"x", b"/tests/reused"), 0)
+        self.assertEqual(lookup(b"/tests/reused"), ino)
+        result = readlink(b"/tests/reused")
+        self.assertEqual((result.return_value, result.output), (1, b"x"))
+
+    def test_snapshot_symlink_creation_transactional_growth(self) -> None:
+        from ext4_model import EXT4_CACHE_BYTES, ext4_build_namespace, ext4_namespace_lookup
+        from test_ext4_lookup import tree
+        from test_ext4_namespace import directory
+
+        records, blocks = tree()
+        record = bytearray(records[15])
+        struct.pack_into("<H", record, 26, 15)
+        records[15] = bytes(record)
+        blocks[(12, 0)] = directory(12, 2, *((15, bytes([65 + i]) * 255, 1) for i in range(15)))
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+        name = b"z" * 255
+        target = b"a" * 4095
+        def create():
+            return self._dispatch(state, syscall_number=LINUX_SYS_SYMLINK, arg0=0x1000, arg1=0x2000,
+                                  readable_ranges=((0x1000, 0x2000), (0x2000, 0x2200)),
+                                  user_memory={0x1000: target + b"\0",
+                                               0x2000: b"/tests/" + name + b"\0"}).return_value
+        before = dict(state.namespace)
+        # Complete exhaustion prevents parent relocation.
+        state.snapshot_used = EXT4_CACHE_BYTES
+        self.assertEqual(create(), -LINUX_ENOSPC)
+        self.assertEqual(state.namespace, before)
+        self.assertFalse(state.snapshot_dirty)
+        self.assertEqual(state.snapshot_used, EXT4_CACHE_BYTES)
+        state.snapshot_used = EXT4_CACHE_BYTES - 8192
+        # Pin realistic original offsets before simulating a full arena.
+        state.snapshot_offsets = state._snapshot_layout()
+        old_parent_offset = state.snapshot_offsets[12]
+        self.assertEqual(create(), 0)
+        self.assertEqual(len(state.namespace[12].data), 8192)
+        ino = ext4_namespace_lookup(state.namespace, 2, b"/tests/" + name)
+        self.assertEqual(state.namespace[ino].data, target)
+        self.assertEqual(state.snapshot_used, EXT4_CACHE_BYTES)
+        self.assertEqual(state.snapshot_capacities[ino], 4096)
+        self.assertEqual(state.snapshot_offsets[ino], old_parent_offset)
+
     def test_snapshot_hard_links_share_inode_and_lifetime(self) -> None:
         from dataclasses import replace
         from elf64_model import LINUX_CAP_DAC_READ_SEARCH, LINUX_EMLINK, LINUX_EXDEV
