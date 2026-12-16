@@ -515,3 +515,5 @@ Notes:
 | M447 | Release emptied external parents and collapse a multiple-parent extent tree | [progress note](progress/assembly-m447-progress-info.txt) |
 
 | M448 | Append a new external parent when the previous parent is full | [progress note](progress/assembly-m448-progress-info.txt) |
+
+| M449 | Persist ordinary regular-file permission changes | [progress note](progress/assembly-m449-progress-info.txt) |

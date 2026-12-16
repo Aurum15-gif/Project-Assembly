@@ -974,3 +974,14 @@ Reserve both blocks and the data block without using reserved space. Preserve
 all original address reservations and the old parent, and publish leaves and
 new parent before the inode root. One growth event per sync remains the
 limit; a full inode root and depth-three growth remain unsupported.
+
+## M449 durable regular-file permissions
+
+Ordinary chmod changes on original regular files are eligible for sync when
+no unsupported namespace mutation has occurred. Require the verified 256-byte
+CRC32C inode layout and ordinary extent flags; reject special mode bits in
+both original and requested modes. A separate dirty-row bit distinguishes
+permission-only sync from data or size updates. Publish the inode mode with
+its checksum using FUA and full inode-table-block readback. Permission-only
+sync does not rewrite file data or change allocation. Ownership, directory
+permissions, special mode bits, timestamps and crash atomicity remain open.

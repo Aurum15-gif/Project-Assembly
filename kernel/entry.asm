@@ -7175,6 +7175,17 @@ ext4_snapshot_sync:
     mov eax, [r14 + EXT4_INODE_SIZE_LO]
     cmp eax, EXT4_CACHE_BYTES
     ja .bad
+    lea rdx, [rel ext4_snapshot_dirty_rows]
+    test byte [rdx + r12], 2
+    jz .size_compare
+    ; Only ordinary permission bits may change in this slice.
+    test word [r14 + EXT4_INODE_MODE], 0o7000
+    jnz .unsupported_saved
+    test dword [rbp + EXT4_NODE.mode], 0o7000
+    jnz .unsupported_saved
+    cmp eax, [rbp + EXT4_NODE.size]
+    je .resize_checksum
+.size_compare:
     cmp eax, [rbp + EXT4_NODE.size]
     je .size_ready
     ; An empty original inode must have a validated empty inline leaf;
@@ -7309,6 +7320,9 @@ ext4_snapshot_sync:
     cmp r15d, eax
     ja .release_next
 .size_ready:
+    lea rdx, [rel ext4_snapshot_dirty_rows]
+    test byte [rdx + r12], 1
+    jz .next_row                       ; permission-only sync writes no data
     xor r15d, r15d                     ; byte offset within the file
 .preflight_block:
     cmp r15d, [rbp + EXT4_NODE.size]
@@ -7623,6 +7637,12 @@ ext4_snapshot_sync:
     jne .bad
     mov eax, [r13 + 12]
     mov [r14 + EXT4_INODE_SIZE_LO], eax
+    lea rdx, [rel ext4_snapshot_dirty_rows]
+    test byte [rdx + r12], 2
+    jz .inode_mode_ready
+    mov ax, [rbp + EXT4_NODE.mode]
+    mov [r14 + EXT4_INODE_MODE], ax
+.inode_mode_ready:
     cmp r12d, [rel ext4_alloc_row]
     jne .inode_checksum
     ; The staged root records every removed index even when the final
@@ -10068,7 +10088,7 @@ ext4_snapshot_resize:
     sub rdx, rax
     shr rdx, 6
     lea rax, [rel ext4_snapshot_dirty_rows]
-    mov byte [rax + rdx], 1
+    or byte [rax + rdx], 1
     mov byte [rel kernel_user_snapshot_dirty], 2
     jmp .unchanged
 .volatile_resize:
@@ -13609,6 +13629,25 @@ kernel_user_exit_handler:
     or eax, r12d
     cmp eax, [r14 + EXT4_NODE.mode]
     je .sys_ret_zero
+    ; Namespace mutations and special-mode changes stay volatile.
+    cmp byte [rel kernel_user_snapshot_dirty], 1
+    je .sys_chmod_volatile
+    cmp dword [r14 + EXT4_NODE.kind], 1
+    jne .sys_chmod_volatile
+    mov edx, [r14 + EXT4_NODE.mode]
+    or edx, eax
+    test edx, 0o7000
+    jnz .sys_chmod_volatile
+    mov [r14 + EXT4_NODE.mode], eax
+    lea rax, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
+    mov rdx, r14
+    sub rdx, rax
+    shr rdx, 6
+    lea rax, [rel ext4_snapshot_dirty_rows]
+    or byte [rax + rdx], 2
+    mov byte [rel kernel_user_snapshot_dirty], 2
+    jmp .sys_ret_zero
+.sys_chmod_volatile:
     mov [r14 + EXT4_NODE.mode], eax
     mov byte [rel kernel_user_snapshot_dirty], 1
     jmp .sys_ret_zero
@@ -17390,7 +17429,7 @@ kernel_user_exit_handler:
     sub rdx, rax
     shr rdx, 6
     lea rax, [rel ext4_snapshot_dirty_rows]
-    mov byte [rax + rdx], 1
+    or byte [rax + rdx], 1
     mov byte [rel kernel_user_snapshot_dirty], 2
 .sys_write_ext4_dirty_done:
     cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_PWRITE64
