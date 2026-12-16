@@ -1,0 +1,16 @@
+M479 — Clean-file syscall reads from the inode
+================================================
+Route read/pread64 for clean regular files through a freshly resolved
+original inode and M478 range reads. Verify the inode type and full size
+before data I/O. Dirty snapshots and latched writeback failures retain
+their RAM view. Switch through the tracked kernel root for each bounded
+bounce-page read, restore the process root before copying any user bytes,
+and return only completed bytes on partial failure. Only sequential
+reads advance shared offsets; successful positive reads update atime.
+
+Reference/native comparisons cover original-inode identity, dirty-state
+selection, mismatched metadata and partial failures. Existing QEMU boot
+probes exercise syscall reads and snapshot mutations. Mount still
+eagerly materializes files; demand-backed mount remains to be done.
+The Debian baseline remains unmeasured. Local native toolchain unavailable;
+the required self-hosted validation is authoritative.

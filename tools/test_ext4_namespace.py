@@ -9,7 +9,8 @@ import subprocess
 import tempfile
 import unittest
 
-from ext4_model import Ext4MountError, ext4_build_namespace, ext4_read_file_range
+from ext4_model import (Ext4MountError, ext4_build_namespace, ext4_read_file_range,
+                        ext4_read_original_range, ext4_read_uses_disk)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -135,6 +136,96 @@ class NamespaceTests(unittest.TestCase):
             if node.name:
                 self.assertEqual(c.string_at(row[9] + 8, len(node.name)), node.name)
         return nodes
+
+    def test_clean_file_reads_verify_original_inode_and_dirty_policy(self):
+        size = 1024
+        disk = {7: inode(0o100644, size + 5)}
+        payload = {0: b"A" * size, 1: b"B" * size}
+        reads = []
+
+        def get_inode(number):
+            reads.append(("inode", number))
+            return disk.get(number)
+
+        def get_block(logical):
+            reads.append(("block", logical))
+            if logical not in payload:
+                raise OSError("failed transfer")
+            return payload[logical]
+
+        if self.native is not None:
+            native = self.library.ext4_read_original_range
+            native.argtypes = [c.c_void_p, c.c_void_p, c.c_uint64,
+                               c.c_uint64, c.c_void_p]
+            native.restype = c.c_int64
+            policy = self.library.ext4_read_uses_disk
+            policy.argtypes = [c.c_uint32, c.c_uint32]
+            policy.restype = c.c_int
+            native_reads = []
+            record = c.create_string_buffer(128)
+
+            @READ_INODE
+            def load(number):
+                native_reads.append(("inode", number))
+                if number not in disk:
+                    return None
+                c.memmove(record, disk[number], 128)
+                return c.addressof(record)
+
+            @COPY_BLOCK
+            def transfer(pointer, logical, destination):
+                native_reads.append(("block", logical))
+                if pointer != c.addressof(record) or logical not in payload:
+                    return -1
+                c.memmove(destination, payload[logical], size)
+                return 0
+
+            context = c.create_string_buffer(CONTEXT_SIZE)
+            HEADER.pack_into(context, 0, 0, 0, 0, size, 100, 1, 0,
+                             c.cast(load, c.c_void_p).value,
+                             c.cast(transfer, c.c_void_p).value, 0, 128)
+
+        for dirty in (0, 1, 2, 255):
+            for failed in (0, 1):
+                expected = dirty == 0 and failed == 0
+                self.assertEqual(ext4_read_uses_disk(dirty, failed), expected)
+                if self.native is not None:
+                    self.assertEqual(policy(dirty, failed), int(expected))
+
+        def check(number, kind, row_size, expected, trace):
+            reads.clear()
+            args = (number, kind, row_size, size - 2, 10)
+            kwargs = dict(inode_count=100, block_size=size,
+                          read_inode=get_inode, read_block=get_block)
+            if expected is None:
+                with self.assertRaises(OSError):
+                    ext4_read_original_range(*args, **kwargs)
+            else:
+                self.assertEqual(ext4_read_original_range(*args, **kwargs), expected)
+            self.assertEqual(reads, trace)
+            if self.native is not None:
+                native_reads.clear()
+                row = c.create_string_buffer(ROW.pack(
+                    number, 0o100644, 0, 0, 1, row_size, 0, 0, 0, 0, kind, 1))
+                dest = c.create_string_buffer(b"\xA5" * 16)
+                result = native(context, row, size - 2, 10, dest)
+                self.assertEqual(result, -5 if expected is None else len(expected))
+                self.assertEqual(native_reads, trace)
+                copied = max(result, 0)
+                self.assertEqual(dest.raw[:copied], expected or b"")
+                self.assertEqual(dest.raw[copied:16], b"\xA5" * (16 - copied))
+
+        check(7, 1, size + 5, b"AABBBBB",
+              [("inode", 7), ("block", 0), ("block", 1)])
+        check(7, 1, size, None, [("inode", 7)])
+        check(7, 2, size + 5, None, [])
+        check(101, 1, size + 5, None, [])
+        check(8, 1, size + 5, None, [("inode", 8)])
+        del payload[1]
+        check(7, 1, size + 5, b"AA",
+              [("inode", 7), ("block", 0), ("block", 1)])
+        disk[7] = inode(0o040755, size + 5)
+        check(7, 1, size + 5, None, [("inode", 7)])
 
     def test_demand_file_ranges(self):
         for size in (1024, 2048, 4096):
