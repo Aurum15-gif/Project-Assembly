@@ -147,3 +147,9 @@ Trailing slashes require a directory and retain the lookup helper's link
 expansion rule. Successful opens keep O_NOFOLLOW in F_GETFL; F_SETFL may
 change only O_NONBLOCK. O_PATH and nested directory descriptors remain
 unsupported.
+
+Open allocates the lowest unused descriptor number, including 0–2 after
+closing a console descriptor. Independent opens through different names of
+the same inode retain independent offsets, while dup shares the original
+open description. A read rejected for an unwritable buffer leaves its offset
+unchanged.

@@ -2555,6 +2555,57 @@ class BootstrapSyscallTests(unittest.TestCase):
                                 arg1=0x3000, arg2=8, writable_ranges=((0x3000, 0x3010),))
         self.assertEqual((result.return_value, result.output), (5, b"ELF!!"))
 
+    def test_snapshot_open_reuses_lowest_fd_and_independent_offsets(self) -> None:
+        from ext4_model import ext4_build_namespace
+        from test_ext4_lookup import tree
+
+        records, blocks = tree()
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+
+        def call(number, **kwargs):
+            return self._dispatch(state, syscall_number=number, **kwargs)
+
+        def op(path, flags=0, dirfd=LINUX_AT_FDCWD):
+            return call(LINUX_SYS_OPENAT, arg0=dirfd, arg1=0x1000, arg2=flags,
+                        readable_ranges=((0x1000, 0x2000),),
+                        user_memory={0x1000: path + b"\0"}).return_value
+
+        def read(fd, count, writable=True):
+            result = call(LINUX_SYS_READ, arg0=fd, arg1=0x3000, arg2=count,
+                          writable_ranges=((0x3000, 0x3010),) if writable else ())
+            return result.return_value, result.output
+
+        self.assertEqual(call(LINUX_SYS_CLOSE, arg0=0).return_value, 0)
+        self.assertEqual(op(b"/missing"), -LINUX_ENOENT)
+        first = op(b"/bin/busybox")
+        self.assertEqual(first, 0)
+        self.assertEqual(call(LINUX_SYS_CLOSE, arg0=1).return_value, 0)
+        root = op(b"/", LINUX_O_DIRECTORY)
+        self.assertEqual(root, 1)
+        second = op(b"bin/sh", dirfd=root)
+        self.assertEqual(second, 3)
+        self.assertNotEqual(state.fd_kind[first], state.fd_kind[second])
+
+        for fd in (first, second):
+            result = call(LINUX_SYS_FSTAT, arg0=fd, arg1=0x3000,
+                          writable_ranges=((0x3000, 0x3200),))
+            self.assertEqual(result.return_value, 0)
+            self.assertEqual(struct.unpack_from("<Q", result.output, 8)[0], 13)
+
+        self.assertEqual(read(first, 2), (2, b"EL"))
+        self.assertEqual(read(second, 5), (5, b"ELF!!"))
+        duplicate = call(LINUX_SYS_DUP, arg0=first).return_value
+        self.assertEqual(duplicate, 4)
+        self.assertEqual(read(duplicate, 8, writable=False)[0], -LINUX_EFAULT)
+        self.assertEqual(read(duplicate, 8), (3, b"F!!"))
+        self.assertEqual(call(LINUX_SYS_CLOSE, arg0=first).return_value, 0)
+        reopened = op(b"bin/sh", dirfd=root)
+        self.assertEqual(reopened, 0)
+        self.assertEqual(read(reopened, 5), (5, b"ELF!!"))
+        self.assertEqual(read(duplicate, 1), (0, b""))
+        self.assertEqual(read(second, 1), (0, b""))
+
     def test_open_regular_files_from_snapshot(self) -> None:
         from ext4_model import ext4_build_namespace
         from test_ext4_lookup import tree

@@ -2362,7 +2362,7 @@ class BootstrapSyscallState:
                 allowed = LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK | LINUX_O_DIRECTORY | LINUX_O_NOFOLLOW
                 if flags & ~allowed:
                     return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
-                fd = next((candidate for candidate in range(3, LINUX_NOFILE_LIMIT) if candidate not in self.fds), None)
+                fd = next((candidate for candidate in range(LINUX_NOFILE_LIMIT) if candidate not in self.fds), None)
                 if fd is None:
                     return BootstrapSyscallResult(True, return_value=-LINUX_EMFILE)
                 used_handles = set(self.regular_files) | set(self.directories)
@@ -2385,7 +2385,7 @@ class BootstrapSyscallState:
             allowed = LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK | LINUX_O_DIRECTORY | LINUX_O_NOFOLLOW
             if flags & ~allowed:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
-            fd = next((candidate for candidate in range(3, LINUX_NOFILE_LIMIT) if candidate not in self.fds), None)
+            fd = next((candidate for candidate in range(LINUX_NOFILE_LIMIT) if candidate not in self.fds), None)
             if fd is None:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EMFILE)
             used_handles = set(self.regular_files) | set(self.directories)

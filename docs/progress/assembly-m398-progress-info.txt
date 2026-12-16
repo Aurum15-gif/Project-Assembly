@@ -39,3 +39,14 @@ resolve. The flag is retained in shared open-description status flags and
 cannot be cleared by F_SETFL. The model and regression cover final links,
 dangling links, loops, intermediate links, trailing slash, no descriptor
 allocation on errors, and shared flag retention.
+
+Continuation: align the model's open allocation with kernel_user_fd_lowest_free
+(starting at 0, not 3). Add a regression for reuse of closed standard
+descriptors, root fd as openat base, independent opens of the same inode,
+shared dup offsets, EFAULT without offset change, and reuse after close.
+Local validation: native Linux subprocess descriptor checks passed (10
+assertions). Executed the exact model allocation excerpt before and after
+this change with stubbed lookup and descriptor state; verified source
+fingerprints, reproduced the old behavior, and passed 9 targeted assertions.
+This is not the full repository regression. git ls-remote still fails DNS;
+NASM and QEMU are absent. Required build and boot validation remains blocked.
