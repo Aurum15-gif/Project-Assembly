@@ -543,3 +543,5 @@ Notes:
 | M461 | Implement legacy timestamp setters | [progress note](progress/assembly-m461-progress-info.txt) |
 
 | M462 | Persist regular-file timestamps | [progress note](progress/assembly-m462-progress-info.txt) |
+
+| M463 | Persist directory timestamps | [progress note](progress/assembly-m463-progress-info.txt) |

@@ -7150,8 +7150,8 @@ ext4_snapshot_sync:
     jmp .preflight_kind_ready
 .preflight_directory_kind:
     lea rax, [rel ext4_snapshot_dirty_rows]
-    test byte [rax + r12], 0xf9
-    jnz .unsupported_saved             ; directories accept only mode/owner bits
+    test byte [rax + r12], 0xf1
+    jnz .unsupported_saved             ; directories accept mode/owner/time bits
 .preflight_kind_ready:
     mov eax, [rbp + EXT4_NODE.size]
     cmp eax, EXT4_CACHE_BYTES
@@ -7231,15 +7231,16 @@ ext4_snapshot_sync:
     test dword [rbp + EXT4_NODE.mode], 0o4000
     jnz .unsupported_saved
 .metadata_mode_checked:
-    ; M462: timestamp publication is metadata-only on ordinary regular files.
+    ; M463: directory timestamps share metadata-only publication.
     test byte [rdx + r12], 8
     jz .metadata_size_checked
-    cmp dword [rbp + EXT4_NODE.kind], 1
-    jne .unsupported_saved
     test byte [rdx + r12], 1
     jnz .unsupported_saved
+    cmp dword [rbp + EXT4_NODE.kind], 2
+    je .timestamp_size_checked        ; directory mode already checked
     test word [r14 + EXT4_INODE_MODE], 0o7000
     jnz .unsupported_saved
+.timestamp_size_checked:
     cmp eax, [rbp + EXT4_NODE.size]
     jne .unsupported_saved
 .metadata_size_checked:
@@ -17095,10 +17096,17 @@ kernel_user_exit_handler:
     mov [r15 + 40], r9
     cmp byte [rel kernel_user_snapshot_dirty], 1
     je .sys_utimens_volatile
+    cmp dword [r14 + EXT4_NODE.kind], 2
+    je .sys_utimens_directory_mode
     cmp dword [r14 + EXT4_NODE.kind], 1
     jne .sys_utimens_volatile
     test dword [r14 + EXT4_NODE.mode], 0o7000
     jnz .sys_utimens_volatile
+    jmp .sys_utimens_mark_time
+.sys_utimens_directory_mode:
+    test dword [r14 + EXT4_NODE.mode], 0o4000
+    jnz .sys_utimens_volatile
+.sys_utimens_mark_time:
     lea rax, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
     mov rdx, r14
     sub rdx, rax
