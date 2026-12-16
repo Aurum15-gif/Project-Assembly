@@ -50,8 +50,25 @@ wrong-depth child rejected at E404.
 
 ## File access
 
-The root directory cache holds one block. The syscall path resolves root and
-the cached regular file, including relative `openat` through a root fd.
-Duplicated descriptors share offsets and status flags. Directory positions
-use byte offsets at record boundaries. File and directory syscalls read the
-cache without polling the device.
+The root directory cache holds up to 16 filesystem blocks in logical order.
+The reader requires a positive whole-block inode size, rejects holes, and
+uses a page-aligned scratch buffer for each transfer. The syscall path
+resolves the root and the cached regular file, including relative `openat`
+through a root fd. It performs no device I/O.
+
+Each block contains its own aligned record chain. Lookup, `getdents64` and
+directory `lseek` validate the whole cache, even after an early hit.
+The scanner accepts legacy and FILETYPE entries and skips inode-zero
+records, including checksum tails. It scans linearly without using HTree
+keys. Invalid records return EIO. Seeking to a non-boundary returns EINVAL.
+
+Duplicated descriptors share offsets and status flags. Directory cookies
+are byte offsets. A returned `d_off` points to the next live entry or EOF,
+even across deleted records and block boundaries. A seek can also target
+a deleted record boundary. The next read skips it.
+
+The CPL3 probe duplicates the root fd after reading dot, then enumerates
+through EOF in 512-byte batches. It requires `hello.txt`, increasing cookies,
+and matching final positions from `lseek` and `statx`. The multi-block QEMU
+fixture moves the file name to a noncontiguous second block. Extending a
+deleted record across the boundary must reject the directory at E406.

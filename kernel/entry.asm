@@ -41,6 +41,7 @@ global kernel_elf64_build_process_kernel_mappings
 global kernel_user_exit_handler
 EXTERN kernel_elf64_build_plan
 EXTERN ext4_map_extent_block
+EXTERN ext4_validate_directory
 EXTERN kernel_elf64_build_page_plan
 EXTERN kernel_elf64_materialize_backing
 EXTERN kernel_elf64_prepare_initial_stack
@@ -5847,79 +5848,71 @@ ext4_inode_first_block:
     xor eax, eax
     ret
 
-; ext4_find_dirent(RDI=name, ESI=name length, EDX=valid bytes in ext4_data_block)
-; -> EAX=inode number, zero when absent, -1 for a malformed record chain.
-; The caller supplies at most one block, so every record remains in the
-; bounded 4-KiB scratch buffer used by the NVMe reader.
-ext4_find_dirent:
-    test rdi, rdi
-    jz .dirent_bad
-    test esi, esi
-    jz .dirent_bad
-    test edx, edx
-    jz .dirent_bad
-    cmp edx, [rel ext4_block_size]
-    ja .dirent_bad
+; RDI=directory inode, RSI=destination (EXT4_DIRECTORY_CACHE_BYTES),
+; RBX=NVMe BAR. EAX=valid bytes, 0 for invalid mapping, -1 for I/O error.
+; Each DMA uses the aligned scratch page, including for 1 and 2 KiB blocks.
+ext4_cache_directory:
+    push rbp
     push r12
-    xor r12d, r12d                           ; first matching inode, retained until validation ends
-    xor r9d, r9d
-.dirent_loop:
-    cmp r9d, edx
-    jae .dirent_done
-    mov eax, edx
-    sub eax, r9d
-    cmp eax, 8
-    jb .dirent_corrupt
-    lea r8, [rel ext4_data_block]
-    add r8, r9
-    movzx r10d, word [r8 + 4]                ; rec_len
-    cmp r10d, 12                            ; minimum ext4 directory record size
-    jb .dirent_corrupt
-    test r10d, 3                             ; ext4 dirents are 4-byte aligned
-    jnz .dirent_corrupt
-    cmp r10d, eax                            ; record must fit the valid bytes
-    ja .dirent_corrupt
-    movzx r11d, byte [r8 + 6]                ; name_len (FILETYPE format)
-    mov eax, r11d
-    add eax, 8
-    cmp eax, r10d                            ; header and name must fit rec_len
-    ja .dirent_corrupt
-    cmp dword [r8], 0                        ; deleted entries are skipped
-    je .dirent_next
-    cmp r11d, esi
-    jne .dirent_next
-    push rdi
-    push rsi
-    mov ecx, esi
-    lea rsi, [r8 + 8]
-    mov rdi, [rsp + 8]
-    repe cmpsb
-    pop rsi
-    pop rdi
-    jne .dirent_next
-    test r12d, r12d
-    jnz .dirent_next
-    mov r12d, [r8]                           ; remember, but validate trailing records too
-.dirent_next:
-    add r9d, r10d
-    jmp .dirent_loop
-.dirent_done:
-    mov eax, r12d
-    pop r12
-    ret
-.dirent_corrupt:
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13, rsi
+    cmp dword [r12 + EXT4_INODE_SIZE_HI], 0
+    jne .bad
+    mov r14d, [r12 + EXT4_INODE_SIZE_LO]
+    test r14d, r14d
+    jz .bad
+    mov ebp, [rel ext4_block_size]
+    lea eax, [rbp - 1]
+    test r14d, eax
+    jnz .bad
+    imul eax, ebp, EXT4_DIRECTORY_MAX_BLOCKS
+    cmp r14d, eax
+    ja .bad
+    xor r15d, r15d
+.block:
+    mov rdi, r12
+    mov esi, r15d
+    call ext4_inode_map_block
+    test rax, rax
+    jle .bad
+    lea rdi, [rel ext4_data_block]
+    mov rsi, rax
+    call ext4_read_block
+    test eax, eax
+    jnz .io
+    mov rdi, r13
+    lea rsi, [rel ext4_data_block]
+    mov ecx, ebp
+    cld
+    rep movsb
+    mov r13, rdi
+    inc r15d
+    mov eax, r15d
+    imul eax, ebp
+    cmp eax, r14d
+    jb .block
+    jmp .done
+.io:
     mov eax, -1
+    jmp .done
+.bad:
+    xor eax, eax
+.done:
+    pop r15
+    pop r14
+    pop r13
     pop r12
-    ret
-.dirent_bad:
-    mov eax, -1
+    pop rbp
     ret
 
 ; ext4_read_hello -> EAX=0 and ext4_file_text filled with /hello.txt (up to
 ; 63 bytes, trailing newline removed), or a nonzero stage code.
 ext4_read_hello:
     sub rsp, 8                                  ; keep calls 16-byte aligned
-    mov dword [rel ext4_root_mode], 0           ; publish root only after its block is cached
+    mov dword [rel ext4_root_mode], 0           ; publish root only after directory validation
     mov dword [rel ext4_file_inode_num], 0      ; publish file only after its data is cached
     mov dword [rel ext4_dirent_has_filetype], 0
     lea rsi, [rel nvme_read_buffer]
@@ -6045,7 +6038,7 @@ ext4_read_hello:
     call ext4_load_inode
     test rax, rax
     jz .hello_fail_3
-    ; Retain the root directory's inode metadata and its bounded first block.
+    ; Retain the root directory's inode metadata and all mapped blocks.
     movzx edx, word [rax + EXT4_INODE_MODE]
     mov [rel ext4_root_mode_pending], edx
     and edx, 0xF000
@@ -6080,30 +6073,13 @@ ext4_read_hello:
     shl rdx, cl
 .root_blocks_ready:
     mov [rel ext4_root_blocks], rdx
-    cmp dword [rax + EXT4_INODE_SIZE_HI], 0
-    jne .hello_fail_4
-    mov ecx, [rax + EXT4_INODE_SIZE_LO]
-    test ecx, ecx
-    jz .hello_fail_4
-    cmp ecx, [rel ext4_block_size]
-    ja .hello_fail_4
-    mov [rel ext4_dir_size], ecx
-    call ext4_inode_first_block
-    test rax, rax
-    jz .hello_fail_4
-    lea rdi, [rel ext4_data_block]
-    mov rsi, rax
-    call ext4_read_block
+    mov rdi, rax
+    lea rsi, [rel ext4_root_dir_block]
+    call ext4_cache_directory
     test eax, eax
-    jnz .hello_fail_5
-    lea rsi, [rel ext4_data_block]
-    lea rdi, [rel ext4_root_dir_block]
-    mov ecx, [rel ext4_block_size]
-    cld
-    rep movsb
-    ; The directory cache is now valid; publish its mode for open("/").
-    mov edx, [rel ext4_root_mode_pending]
-    mov [rel ext4_root_mode], edx
+    jz .hello_fail_4
+    js .hello_fail_5
+    mov [rel ext4_dir_size], eax
     lea rdi, [rel ext4_hello_name]
     mov esi, ext4_hello_name_len
     call ext4_root_lookup
@@ -6111,6 +6087,8 @@ ext4_read_hello:
     jnz .hello_fail_6
     test eax, eax
     jz .hello_fail_6
+    mov edx, [rel ext4_root_mode_pending]
+    mov [rel ext4_root_mode], edx
     mov edi, eax
     mov [rel ext4_file_inode_pending], edi
     call ext4_load_inode
@@ -6224,10 +6202,6 @@ ext4_read_hello:
     add rsp, 8
     ret
 
-; M388: resolve one validated root-directory component from the boot-time
-; directory-block cache. RDI=name, ESI=name length; EAX=unsigned inode (zero
-; for a valid miss), EDX=0 for a valid scan or 1 for directory corruption.
-; Keeping status separate preserves the full unsigned ext4 32-bit inode range.
 ; ext4_root_path_lookup(RDI=path, ESI=signed dirfd) resolves against the
 ; cached root-only namespace. EAX=inode on success with EDX=0; EDX=1 means
 ; malformed ext4 directory data (-EIO); EDX=2 means EAX already holds -errno.
@@ -6375,103 +6349,60 @@ ext4_root_path_lookup:
     pop rbx
     ret
 
+; RDI=byte cookie. See ext4_validate_directory for the three return codes.
+ext4_validate_root_directory:
+    mov r9, rdi
+    lea rdi, [rel ext4_root_dir_block]
+    mov esi, [rel ext4_dir_size]
+    mov edx, [rel ext4_block_size]
+    mov ecx, [rel ext4_inode_count]
+    movzx r8d, byte [rel ext4_dirent_has_filetype]
+    jmp ext4_validate_directory
+
+; RDI=name, ESI=length. EAX=unsigned inode or zero for a miss.
+; Return corruption separately in EDX, preserving the full inode range.
 ext4_root_lookup:
+    push r10                                  ; open path cursor
     push r12
     push r13
-    push r14
-    xor r14d, r14d                           ; first hit, published after full-chain validation
-    test esi, esi
-    jz .root_lookup_missing
-    cmp esi, 255
-    ja .root_lookup_missing
     mov r12, rdi
     mov r13d, esi
-    xor r11d, r11d
-.root_lookup_entry:
-    cmp r11d, [rel ext4_dir_size]
-    jae .root_lookup_missing
-    mov eax, [rel ext4_dir_size]
-    sub eax, r11d
-    cmp eax, 8                               ; complete dirent header must remain
-    jb .root_lookup_bad
-    lea r8, [rel ext4_root_dir_block]
-    add r8, r11
-    movzx r9d, word [r8 + 4]                    ; rec_len
-    cmp r9d, 8
-    jb .root_lookup_bad
-    test r9d, 3
-    jnz .root_lookup_bad
-    mov eax, r11d
-    add eax, r9d
-    jc .root_lookup_bad
-    cmp eax, [rel ext4_dir_size]
-    ja .root_lookup_bad
-    ; ext4_dir_entry_2 has an 8-bit name_len plus file_type;
-    ; the legacy ext2/ext4 layout has a 16-bit name_len and no file_type.
-    cmp byte [rel ext4_dirent_has_filetype], 0
-    je .root_lookup_legacy_name
-    movzx edx, byte [r8 + 6]
-    jmp .root_lookup_name_ready
-.root_lookup_legacy_name:
-    movzx edx, word [r8 + 6]
-.root_lookup_name_ready:
-    cmp edx, 255
-    ja .root_lookup_bad
-    mov eax, r9d
-    sub eax, 8
-    cmp edx, eax
-    ja .root_lookup_bad
-    mov eax, [r8]
-    test eax, eax
-    jz .root_lookup_next
+    xor edi, edi
+    call ext4_validate_root_directory
+    mov edx, eax
+    xor eax, eax
     test edx, edx
-    jz .root_lookup_bad
-    ; Active ext4 names cannot contain NUL or '/'.
-    xor ecx, ecx
-.root_lookup_validate_name:
-    cmp ecx, edx
-    jae .root_lookup_name_valid
-    cmp byte [r8 + rcx + 8], 0
-    je .root_lookup_bad
-    cmp byte [r8 + rcx + 8], '/'
-    je .root_lookup_bad
-    inc ecx
-    jmp .root_lookup_validate_name
-.root_lookup_name_valid:
-    cmp eax, [rel ext4_inode_count]
-    ja .root_lookup_bad
-    cmp byte [rel ext4_dirent_has_filetype], 0
-    je .root_lookup_compare_name
-    cmp byte [r8 + 7], 7
-    ja .root_lookup_bad
-.root_lookup_compare_name:
-    cmp edx, r13d
-    jne .root_lookup_next
+    jnz .done
+    test r13d, r13d
+    jz .done
+    cmp r13d, 255
+    ja .done
+    lea r8, [rel ext4_root_dir_block]
+    mov r9d, [rel ext4_dir_size]
+    add r9, r8
+.entry:
+    cmp r8, r9
+    jae .done
+    cmp dword [r8], 0
+    je .next
+    cmp [r8 + 6], r13b                       ; legacy high byte checked above
+    jne .next
     lea rsi, [r8 + 8]
     mov rdi, r12
     mov ecx, r13d
     cld
     repe cmpsb
-    je .root_lookup_found
-.root_lookup_next:
-    add r11d, r9d
-    jmp .root_lookup_entry
-.root_lookup_found:
-    test r14d, r14d
-    jnz .root_lookup_next
-    mov r14d, [r8]
-    jmp .root_lookup_next
-.root_lookup_bad:
-    xor eax, eax
-    mov edx, 1
-    jmp .root_lookup_done
-.root_lookup_missing:
-    mov eax, r14d
-    xor edx, edx
-.root_lookup_done:
-    pop r14
+    jne .next
+    mov eax, [r8]
+    jmp .done
+.next:
+    movzx ecx, word [r8 + 4]
+    add r8, rcx
+    jmp .entry
+.done:
     pop r13
     pop r12
+    pop r10
     ret
 
 ; M222: nvme_submit_and_poll(R8D=new SQ tail, RSI=expected CQ entry,
@@ -11804,7 +11735,7 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_getdents64:
-    ; M388: enumerate the cached root directory block into Linux dirent64
+    ; M388: enumerate the cached root directory into Linux dirent64
     ; records. fd and count are Linux unsigned-int syscall arguments.
     mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_state
@@ -11832,86 +11763,12 @@ kernel_user_exit_handler:
     mov r12, [r13 + LINUX_EXT4_FD_DIR_POS]
     mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
     mov r15d, [rbx + IRQ_FRAME_RDX_OFFSET]  ; unsigned-int count
+    mov rdi, r12
+    call ext4_validate_root_directory
     xor r10d, r10d                            ; output byte count
-    mov r11d, [rel ext4_dir_size]
-    cmp r11d, 4096
-    ja .sys_getdents64_eio
-    cmp r11d, [rel ext4_block_size]
-    ja .sys_getdents64_eio
-    cmp r12, r11
-    ja .sys_getdents64_eio
-
-    ; Validate the entire cached directory chain before exposing any entries.
-    ; This keeps a malformed tail from being hidden behind a successful read.
-    xor r9d, r9d
-.sys_getdents64_validate:
-    cmp r9d, r11d
-    jae .sys_getdents64_cursor_check
-    mov eax, r11d
-    sub eax, r9d
-    cmp eax, 8
-    jb .sys_getdents64_eio
-    lea r8, [rel ext4_root_dir_block]
-    add r8, r9
-    movzx ecx, word [r8 + 4]                 ; ext4 rec_len
-    cmp ecx, 8
-    jb .sys_getdents64_eio
-    test ecx, 3
-    jnz .sys_getdents64_eio
-    cmp ecx, eax
-    ja .sys_getdents64_eio
-    cmp byte [rel ext4_dirent_has_filetype], 0
-    je .sys_getdents64_legacy_len
-    movzx edx, byte [r8 + 6]
-    jmp .sys_getdents64_len_ready
-.sys_getdents64_legacy_len:
-    movzx edx, word [r8 + 6]
-.sys_getdents64_len_ready:
-    cmp edx, LINUX_NAME_MAX
-    ja .sys_getdents64_eio
-    mov eax, ecx
-    sub eax, 8
-    cmp edx, eax
-    ja .sys_getdents64_eio
-    mov eax, [r8]
     test eax, eax
-    jz .sys_getdents64_validate_next
-    test edx, edx
-    jz .sys_getdents64_eio
-    cmp eax, [rel ext4_inode_count]
-    ja .sys_getdents64_eio
-    cmp byte [rel ext4_dirent_has_filetype], 0
-    je .sys_getdents64_validate_name
-    cmp byte [r8 + 7], 7
-    ja .sys_getdents64_eio
-.sys_getdents64_validate_name:
-    xor eax, eax
-.sys_getdents64_name_loop:
-    cmp eax, edx
-    jae .sys_getdents64_validate_next
-    cmp byte [r8 + rax + 8], 0
-    je .sys_getdents64_eio
-    cmp byte [r8 + rax + 8], '/'
-    je .sys_getdents64_eio
-    inc eax
-    jmp .sys_getdents64_name_loop
-.sys_getdents64_validate_next:
-    add r9d, ecx
-    jmp .sys_getdents64_validate
-
-    ; The shared cursor must be on a record boundary, not in the middle of a
-    ; dirent even if a stale/corrupt open-description row is observed.
-.sys_getdents64_cursor_check:
-    xor r9d, r9d
-.sys_getdents64_cursor_scan:
-    cmp r9, r12
-    je .sys_getdents64_emit
-    ja .sys_getdents64_eio
-    lea r8, [rel ext4_root_dir_block]
-    add r8, r9
-    movzx eax, word [r8 + 4]
-    add r9, rax
-    jmp .sys_getdents64_cursor_scan
+    jnz .sys_getdents64_eio
+    mov r11d, [rel ext4_dir_size]
 
 .sys_getdents64_emit:
     cmp r12, r11
@@ -13035,42 +12892,12 @@ kernel_user_exit_handler:
     test rax, rax
     js .sys_dup_einval
     mov r14, rax
-    mov r11d, [rel ext4_dir_size]
-    cmp r11d, 4096
-    ja .sys_lseek_dir_eio
-    cmp r11d, [rel ext4_block_size]
-    ja .sys_lseek_dir_eio
-    cmp r14, r11
-    ja .sys_dup_einval
-    ; Only ext4 record boundaries are valid seek cookies in this bounded
-    ; implementation. Validate the complete rec_len chain, even for SEEK_SET 0.
-    xor r9d, r9d
-    xor r10d, r10d
-.sys_lseek_dir_boundary:
-    cmp r9, r14
-    jne .sys_lseek_dir_validate
-    mov r10d, 1
-.sys_lseek_dir_validate:
-    cmp r9d, r11d
-    jae .sys_lseek_dir_boundary_done
-    mov eax, r11d
-    sub eax, r9d
-    cmp eax, 8
-    jb .sys_lseek_dir_eio
-    lea r8, [rel ext4_root_dir_block]
-    add r8, r9
-    movzx ecx, word [r8 + 4]
-    cmp ecx, 8
-    jb .sys_lseek_dir_eio
-    test ecx, 3
-    jnz .sys_lseek_dir_eio
-    cmp ecx, eax
-    ja .sys_lseek_dir_eio
-    add r9, rcx
-    jmp .sys_lseek_dir_boundary
-.sys_lseek_dir_boundary_done:
-    test r10d, r10d
-    jz .sys_dup_einval
+    mov rdi, r14
+    call ext4_validate_root_directory
+    cmp eax, 1
+    je .sys_lseek_dir_eio
+    test eax, eax
+    jnz .sys_dup_einval
 .sys_lseek_dir_ready:
     mov [r13 + LINUX_EXT4_FD_DIR_POS], r14
     mov [rbx + IRQ_FRAME_RAX_OFFSET], r14
@@ -15755,7 +15582,7 @@ ext4_data_block:
     resb 4096
 alignb 4096
 ext4_root_dir_block:
-    resb 4096
+    resb EXT4_DIRECTORY_CACHE_BYTES
 alignb 16
 nvme_mapping_edit_context:
     resb PAGING_EDIT_CONTEXT_size

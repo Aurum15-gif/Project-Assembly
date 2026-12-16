@@ -39,12 +39,12 @@ ELF64_BOOTSTRAP_TEST_ENTRY_VA = 0x400000
 ELF64_BOOTSTRAP_TEST_WRITE_SYSCALL = 1
 ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x16
 ELF64_BOOTSTRAP_TEST_STDOUT_FD = 1
-ELF64_BOOTSTRAP_TEST_HELLO_VA = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x500
+ELF64_BOOTSTRAP_TEST_HELLO_VA = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x800
 ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT = b"hello\r\n"
 ELF64_BOOTSTRAP_TEST_HELLO_BUFFER = ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT + b"\x00"
 ELF64_BOOTSTRAP_TEST_HELLO_LENGTH = len(ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
 ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL = 60
-ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x4EC
+ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x4F1
 ELF64_BOOTSTRAP_TEST_EXIT_CODE = 42
 ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES = 8
 ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA = b"Overwritten in place by the Project Assembly OS.\n"
@@ -53,7 +53,7 @@ ELF64_BOOTSTRAP_TEST_FILE_MARKER = b"Project Assembly: CPL3 ext4 open/read verif
 ELF64_BOOTSTRAP_TEST_FILE_VA = ELF64_BOOTSTRAP_TEST_HELLO_VA + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES + 11
 ELF64_BOOTSTRAP_TEST_FILE_MARKER_VA = ELF64_BOOTSTRAP_TEST_FILE_VA + ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH
 ELF64_BOOTSTRAP_TEST_FILE_MARKER_LENGTH = len(ELF64_BOOTSTRAP_TEST_FILE_MARKER)
-ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE = 0x500 + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES + 11 + ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH + ELF64_BOOTSTRAP_TEST_FILE_MARKER_LENGTH
+ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE = 0x800 + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES + 11 + ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH + ELF64_BOOTSTRAP_TEST_FILE_MARKER_LENGTH
 
 ELF64_PAGE_PLAN_FLAG_VALID = 1
 ELF64_PAGE_MAP_USER = 1 << 0
@@ -1663,27 +1663,28 @@ def linux_ext4_inode_location(
     return physical_block, within_block
 
 
-def linux_ext4_dirent64_entries(
+EXT4_DIRECTORY_MAX_BLOCKS = 16
+
+
+def ext4_directory_records(
     directory_block: bytes,
     directory_size: int,
     *,
     has_filetype: bool = True,
     inode_count: int | None = None,
-) -> list[tuple[int, int, bytes]]:
-    """Validate one root directory block and encode Linux getdents64 records.
-
-    Each tuple contains the ext4 record start, its next-visible-entry cookie, and
-    an aligned linux_dirent64 byte record. The entire ext4 chain is validated
-    before any record is returned to a caller.
-    """
+    block_size: int = 4096,
+) -> list[tuple[int, int, int, bytes]]:
+    """Validate all blocks and return (offset, inode, file_type, name), including holes."""
     if (
         not isinstance(directory_block, bytes)
         or isinstance(directory_size, bool)
         or not isinstance(directory_size, int)
+        or block_size not in (1024, 2048, 4096)
+        or not isinstance(block_size, int)
         or not 0 <= directory_size <= len(directory_block)
-        or len(directory_block) > 4096
+        or len(directory_block) > EXT4_DIRECTORY_MAX_BLOCKS * block_size
     ):
-        raise ValueError("ext4 directory block bounds are invalid")
+        raise ValueError("ext4 directory bounds are invalid")
     if inode_count is not None and (
         isinstance(inode_count, bool)
         or not isinstance(inode_count, int)
@@ -1693,64 +1694,59 @@ def linux_ext4_dirent64_entries(
     if not isinstance(has_filetype, bool):
         raise ValueError("FILETYPE feature state must be boolean")
 
-    ext4_to_linux_type = (0, 8, 4, 2, 6, 1, 12, 10)
     offset = 0
-    raw_records: list[tuple[int, int, bytes]] = []
+    records = []
     while offset < directory_size:
-        remaining = directory_size - offset
+        remaining = min(directory_size - offset, block_size - offset % block_size)
         if remaining < 8:
             raise ValueError("truncated ext4 directory header")
-        inode = int.from_bytes(directory_block[offset:offset + 4], "little")
-        record_length = int.from_bytes(directory_block[offset + 4:offset + 6], "little")
-        name_length = (
-            directory_block[offset + 6]
-            if has_filetype
-            else int.from_bytes(directory_block[offset + 6:offset + 8], "little")
-        )
-        file_type = directory_block[offset + 7] if has_filetype else 0
+        inode, length, name_length, file_type = struct.unpack_from("<IHBB", directory_block, offset)
+        if not has_filetype:
+            if (inode, length, name_length, file_type, remaining) != (0, 12, 0, 0xDE, 12):
+                name_length |= file_type << 8
+            file_type = 0
         if (
-            record_length < 8
-            or record_length & 3
-            or record_length > remaining
-            or name_length > LINUX_NAME_MAX
-            or name_length > record_length - 8
+            length < 8 or length & 3 or length > remaining
+            or name_length > LINUX_NAME_MAX or name_length > length - 8
         ):
             raise ValueError("malformed ext4 directory record")
-        next_offset = offset + record_length
-        if inode:
-            name = directory_block[offset + 8:offset + 8 + name_length]
-            if (
-                name_length == 0
-                or b"\0" in name
-                or b"/" in name
-                or (inode_count is not None and inode > inode_count)
-                or (has_filetype and file_type > 7)
-            ):
-                raise ValueError("malformed active ext4 directory entry")
-            dtype = ext4_to_linux_type[file_type]
-            reclen = (20 + name_length + 7) & ~7
-            record = bytearray(
-                struct.pack("<QqHB", inode, next_offset, reclen, dtype)
-                + name
-                + b"\0"
-            )
-            record += bytes(reclen - len(record))
-            raw_records.append((offset, next_offset, bytes(record)))
-        offset = next_offset
-
-    # Linux updates each returned d_off to the position of the next visible
-    # entry (or EOF), passing over deleted inode-zero records in between.
-    records: list[tuple[int, int, bytes]] = []
-    for index, (start, _raw_end, record) in enumerate(raw_records):
-        cookie = (
-            raw_records[index + 1][0]
-            if index + 1 < len(raw_records)
-            else directory_size
-        )
-        mutable = bytearray(record)
-        struct.pack_into("<q", mutable, 8, cookie)
-        records.append((start, cookie, bytes(mutable)))
+        name = directory_block[offset + 8:offset + 8 + name_length]
+        if inode and (
+            not name or b"\0" in name or b"/" in name
+            or (inode_count is not None and inode > inode_count)
+            or file_type > 7
+        ):
+            raise ValueError("malformed active ext4 directory entry")
+        records.append((offset, inode, file_type, name))
+        offset += length
     return records
+
+
+def linux_ext4_dirent64_entries(
+    directory_block: bytes,
+    directory_size: int,
+    *,
+    has_filetype: bool = True,
+    inode_count: int | None = None,
+    block_size: int = 4096,
+    cursor: int = 0,
+) -> list[tuple[int, int, bytes]]:
+    """Return (source offset, next live cookie, linux_dirent64) after a full scan."""
+    records = ext4_directory_records(
+        directory_block, directory_size, has_filetype=has_filetype,
+        inode_count=inode_count, block_size=block_size,
+    )
+    if cursor != directory_size and not any(row[0] == cursor for row in records):
+        raise ValueError("invalid directory cursor")
+    live = [row for row in records if row[1] and row[0] >= cursor]
+    ext4_to_linux_type = (0, 8, 4, 2, 6, 1, 12, 10)
+    entries = []
+    for index, (offset, inode, file_type, name) in enumerate(live):
+        cookie = live[index + 1][0] if index + 1 < len(live) else directory_size
+        reclen = (20 + len(name) + 7) & ~7
+        header = struct.pack("<QqHB", inode, cookie, reclen, ext4_to_linux_type[file_type])
+        entries.append((offset, cookie, (header + name).ljust(reclen, b"\0")))
+    return entries
 
 
 def linux_ext4_root_lookup(
@@ -1760,50 +1756,22 @@ def linux_ext4_root_lookup(
     *,
     has_filetype: bool = True,
     inode_count: int | None = None,
+    block_size: int = 4096,
 ) -> int:
     """Return a root dirent inode, -ENOENT for a miss, or -EIO for bad records."""
-    if inode_count is not None and not 0 <= inode_count <= 0xFFFFFFFF:
-        return -LINUX_EIO
     if not name or len(name) > LINUX_NAME_MAX:
         return -LINUX_ENOENT
-    if directory_size < 0 or directory_size > len(directory_block):
-        return -LINUX_EIO
-    offset = 0
-    found_inode = 0
-    while offset < directory_size:
-        if directory_size - offset < 8:
-            return -LINUX_EIO
-        inode = int.from_bytes(directory_block[offset:offset + 4], "little")
-        record_length = int.from_bytes(directory_block[offset + 4:offset + 6], "little")
-        name_length = (
-            directory_block[offset + 6]
-            if has_filetype
-            else int.from_bytes(directory_block[offset + 6:offset + 8], "little")
+    try:
+        records = ext4_directory_records(
+            directory_block, directory_size, has_filetype=has_filetype,
+            inode_count=inode_count, block_size=block_size,
         )
-        if (
-            record_length < 8
-            or record_length & 3
-            or offset + record_length > directory_size
-            or name_length > LINUX_NAME_MAX
-            or name_length > record_length - 8
-        ):
-            return -LINUX_EIO
-        if inode and name_length == 0:
-            return -LINUX_EIO
-        if inode:
-            entry_name = directory_block[offset + 8:offset + 8 + name_length]
-            if b"\0" in entry_name or b"/" in entry_name:
-                return -LINUX_EIO
-        if inode and inode_count is not None and inode > inode_count:
-            return -LINUX_EIO
-        if inode and has_filetype and directory_block[offset + 7] > 7:
-            return -LINUX_EIO
-        if inode and name_length == len(name):
-            entry_name = directory_block[offset + 8:offset + 8 + name_length]
-            if entry_name == name and not found_inode:
-                found_inode = inode
-        offset += record_length
-    return found_inode if found_inode else -LINUX_ENOENT
+    except ValueError:
+        return -LINUX_EIO
+    for _, inode, _, entry_name in records:
+        if inode and entry_name == name:
+            return inode
+    return -LINUX_ENOENT
 
 
 LINUX_EXT4_ROOT_DIRECTORY_SIZE = 4096
@@ -1998,12 +1966,17 @@ class BootstrapSyscallState:
     eventfds: dict = field(default_factory=dict)
     regular_files: dict[int, BootstrapRegularFile] = field(default_factory=dict)
     directories: dict[int, BootstrapDirectory] = field(default_factory=dict)
-    # M388: the syscall model validates every path component against a root
-    # directory block, just like the assembly ext4 dirent scanner.
+    # Directory bytes are contiguous in logical block order.
     root_directory_block: bytes = field(default_factory=linux_ext4_fixture_root_directory)
     root_directory_size: int = LINUX_EXT4_ROOT_DIRECTORY_SIZE
+    root_block_size: int = 4096
     root_dirent_has_filetype: bool = True
     root_inode_count: int = 0xFFFFFFFF
+
+    def _root_directory(self, status_flags: int = 0) -> BootstrapDirectory:
+        return BootstrapDirectory(size=self.root_directory_size, block_size=self.root_block_size,
+                                  blocks=(self.root_directory_size + 511) // 512,
+                                  status_flags=status_flags)
 
     def _fd_open(self, fd: int, kind, cloexec: bool) -> None:
         self.fds[fd] = cloexec
@@ -2120,7 +2093,7 @@ class BootstrapSyscallState:
                 self.root_directory_size,
                 component,
                 has_filetype=self.root_dirent_has_filetype,
-                inode_count=self.root_inode_count,
+                inode_count=self.root_inode_count, block_size=self.root_block_size,
             )
             if inode < 0:
                 return inode
@@ -2219,35 +2192,20 @@ class BootstrapSyscallState:
             if kind == "console" or kind[0] != "d":
                 return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)
             opened = self.directories[kind[1]]
-            if not 0 <= opened.offset <= self.root_directory_size:
-                return BootstrapSyscallResult(True, return_value=-LINUX_EIO)
             try:
                 entries = linux_ext4_dirent64_entries(
-                    self.root_directory_block,
-                    self.root_directory_size,
+                    self.root_directory_block, self.root_directory_size,
                     has_filetype=self.root_dirent_has_filetype,
-                    inode_count=self.root_inode_count,
+                    inode_count=self.root_inode_count, block_size=self.root_block_size,
+                    cursor=opened.offset,
                 )
             except ValueError:
-                return BootstrapSyscallResult(True, return_value=-LINUX_EIO)
-            valid_positions = {0}
-            boundary = 0
-            while boundary < self.root_directory_size:
-                record_length = int.from_bytes(
-                    self.root_directory_block[boundary + 4:boundary + 6],
-                    "little",
-                )
-                boundary += record_length
-                valid_positions.add(boundary)
-            if opened.offset not in valid_positions:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EIO)
 
             output = bytearray()
             next_offset = opened.offset
             stopped_early = False
             for entry_start, entry_next, record in entries:
-                if entry_start < opened.offset:
-                    continue
                 if len(output) + len(record) > count:
                     if not output:
                         # ext4 has consumed any deleted records before this
@@ -2343,7 +2301,7 @@ class BootstrapSyscallState:
                     self.root_directory_size,
                     part,
                     has_filetype=self.root_dirent_has_filetype,
-                    inode_count=self.root_inode_count,
+                    inode_count=self.root_inode_count, block_size=self.root_block_size,
                 )
                 if inode < 0:
                     return BootstrapSyscallResult(True, return_value=inode)
@@ -2371,7 +2329,7 @@ class BootstrapSyscallState:
                 if handle is None:
                     return BootstrapSyscallResult(True, return_value=-LINUX_EMFILE)
                 status_flags = LINUX_O_LARGEFILE | (flags & (LINUX_O_NONBLOCK | LINUX_O_DIRECTORY))
-                self.directories[handle] = BootstrapDirectory(status_flags=status_flags)
+                self.directories[handle] = self._root_directory(status_flags)
                 self._fd_open(fd, ("d", handle), bool(flags & LINUX_O_CLOEXEC))
                 return BootstrapSyscallResult(True, return_value=fd)
             if component != b"hello.txt":
@@ -2751,7 +2709,7 @@ class BootstrapSyscallState:
             if inode < 0:
                 return BootstrapSyscallResult(True, return_value=inode)
             stat = (
-                linux_ext4_dir_stat_bytes(BootstrapDirectory())
+                linux_ext4_dir_stat_bytes(self._root_directory())
                 if inode == 2
                 else linux_ext4_stat_bytes(BootstrapRegularFile(ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA))
             )
@@ -3945,7 +3903,7 @@ class BootstrapSyscallState:
                 if inode < 0:
                     return BootstrapSyscallResult(True, return_value=inode)
                 statx = (
-                    linux_ext4_dir_statx_bytes(BootstrapDirectory())
+                    linux_ext4_dir_statx_bytes(self._root_directory())
                     if inode == 2
                     else linux_ext4_file_statx_bytes(BootstrapRegularFile(ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA))
                 )
@@ -3962,7 +3920,7 @@ class BootstrapSyscallState:
             for start, limit in writable_ranges:
                 if start <= arg4 and arg4 + LINUX_STATX_SIZE <= limit:
                     if dirfd == LINUX_AT_FDCWD:
-                        statx = linux_ext4_dir_statx_bytes(BootstrapDirectory())
+                        statx = linux_ext4_dir_statx_bytes(self._root_directory())
                     else:
                         kind = self.fd_kind[raw_dirfd]
                         statx = (
@@ -3996,7 +3954,7 @@ class BootstrapSyscallState:
                 if inode < 0:
                     return BootstrapSyscallResult(True, return_value=inode)
                 stat = (
-                    linux_ext4_dir_stat_bytes(BootstrapDirectory())
+                    linux_ext4_dir_stat_bytes(self._root_directory())
                     if inode == 2
                     else linux_ext4_stat_bytes(BootstrapRegularFile(ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA))
                 )
@@ -4009,7 +3967,7 @@ class BootstrapSyscallState:
             raw_dirfd = arg0 & 0xFFFFFFFF
             dirfd = raw_dirfd - 0x100000000 if raw_dirfd & 0x80000000 else raw_dirfd
             if dirfd == LINUX_AT_FDCWD:
-                stat = linux_ext4_dir_stat_bytes(BootstrapDirectory())
+                stat = linux_ext4_dir_stat_bytes(self._root_directory())
                 for start, limit in writable_ranges:
                     if start <= arg2 and arg2 + LINUX_STAT_SIZE <= limit:
                         return BootstrapSyscallResult(True, return_value=0, output=stat)
@@ -4046,35 +4004,15 @@ class BootstrapSyscallState:
 
             if kind[0] == "d":
                 opened = self.directories[kind[1]]
-                if (
-                    not isinstance(self.root_directory_block, bytes)
-                    or isinstance(self.root_directory_size, bool)
-                    or not isinstance(self.root_directory_size, int)
-                    or not 0 <= self.root_directory_size <= len(self.root_directory_block)
-                    or len(self.root_directory_block) > 4096
-                    or self.root_directory_size > 4096
-                ):
-                    return BootstrapSyscallResult(True, return_value=-LINUX_EIO)
-                # Validate every record length and collect all source cookies,
-                # including deleted entries that still occupy directory bytes.
-                boundaries = {0}
-                boundary = 0
-                while boundary < self.root_directory_size:
-                    remaining = self.root_directory_size - boundary
-                    if remaining < 8:
-                        return BootstrapSyscallResult(True, return_value=-LINUX_EIO)
-                    record_length = int.from_bytes(
-                        self.root_directory_block[boundary + 4:boundary + 6],
-                        "little",
+                try:
+                    records = ext4_directory_records(
+                        self.root_directory_block, self.root_directory_size,
+                        has_filetype=self.root_dirent_has_filetype,
+                        inode_count=self.root_inode_count, block_size=self.root_block_size,
                     )
-                    if (
-                        record_length < 8
-                        or record_length & 3
-                        or record_length > remaining
-                    ):
-                        return BootstrapSyscallResult(True, return_value=-LINUX_EIO)
-                    boundary += record_length
-                    boundaries.add(boundary)
+                except ValueError:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EIO)
+                boundaries = {row[0] for row in records} | {self.root_directory_size}
                 if whence == LINUX_SEEK_SET:
                     base = 0
                 elif whence == LINUX_SEEK_CUR:

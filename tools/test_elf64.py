@@ -970,9 +970,9 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertTrue(written.accepted)
         self.assertEqual(written.return_value, ELF64_BOOTSTRAP_TEST_HELLO_LENGTH)
         self.assertEqual(written.output, ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0x57F)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0x87F)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x16)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x4EC)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x4F1)
         exited = self._dispatch(state, syscall_number=LINUX_SYS_EXIT, arg0=ELF64_BOOTSTRAP_TEST_EXIT_CODE)
         self.assertEqual(exited.exit_status, 42)
         self.assertTrue(state.exited)
@@ -3087,6 +3087,48 @@ class BootstrapSyscallTests(unittest.TestCase):
             arg0=(1 << 32) | 3, arg1=0, arg2=(1 << 32) | LINUX_SEEK_SET,
         )
         self.assertEqual(abi_seek.return_value, 0)
+
+    def test_multiblock_directory_seek_lookup_and_shared_cookie(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        memory = {0x70000000: b"/\0".ljust(16, b"\0") + b"/hello.txt\0"}
+        data = bytearray(8192)
+        struct.pack_into("<IHBB1s", data, 0, 2, 4084, 1, 2, b".")
+        struct.pack_into("<IHBB", data, 4084, 0, 12, 0, 0xDE)
+        struct.pack_into("<IHBB", data, 4096, 0, 16, 0, 0)
+        struct.pack_into("<IHBB9s", data, 4112, 12, 4080, 9, 1, b"hello.txt")
+        state = BootstrapSyscallState(root_directory_block=bytes(data), root_directory_size=8192)
+
+        def call(nr, a, b=0, c=0):
+            return self._dispatch(state, syscall_number=nr, arg0=a, arg1=b, arg2=c,
+                                  readable_ranges=stack, writable_ranges=stack, user_memory=memory)
+
+        self.assertEqual(call(LINUX_SYS_OPEN, 0x70000000, LINUX_O_DIRECTORY).return_value, 3)
+        self.assertEqual(call(32, 3).return_value, 4)  # dup
+        self.assertEqual(call(LINUX_SYS_OPEN, 0x70000010).return_value, 5)
+        stat = call(LINUX_SYS_FSTAT, 3, 0x70001000)
+        self.assertEqual(struct.unpack_from("<Q", stat.output, 48)[0], 8192)
+        first = call(LINUX_SYS_GETDENTS64, 3, 0x70001000, 24)
+        self.assertEqual(struct.unpack_from("<QqHB", first.output), (2, 4112, 24, 4))
+        self.assertEqual(call(LINUX_SYS_LSEEK, 4, 0, LINUX_SEEK_CUR).return_value, 4112)
+        self.assertEqual(call(LINUX_SYS_LSEEK, 4, 4097, LINUX_SEEK_SET).return_value, -LINUX_EINVAL)
+        second = call(LINUX_SYS_GETDENTS64, 4, 0x70001000, 32)
+        self.assertEqual(struct.unpack_from("<QqHB", second.output), (12, 8192, 32, 8))
+        self.assertEqual(second.output[19:29], b"hello.txt\0")
+        self.assertEqual(call(LINUX_SYS_GETDENTS64, 3, 0x70001000, 128).return_value, 0)
+        self.assertEqual(call(LINUX_SYS_LSEEK, 3, -4096, LINUX_SEEK_END).return_value, 4096)
+        self.assertEqual(call(LINUX_SYS_GETDENTS64, 4, 0x70001000, 32).output, second.output)
+        self.assertEqual(call(LINUX_SYS_LSEEK, 3, 0, LINUX_SEEK_SET).return_value, 0)
+
+        # A fake rec_len consumes the next deleted entry. The total size and
+        # remaining records are still valid if the block boundary is ignored.
+        struct.pack_into("<H", data, 4088, 28)
+        state.root_directory_block = bytes(data)
+        self.assertEqual(call(LINUX_SYS_OPEN, 0x70000010).return_value, -LINUX_EIO)
+        self.assertEqual(call(LINUX_SYS_LSEEK, 3, 0, LINUX_SEEK_SET).return_value, -LINUX_EIO)
+        corrupt = call(LINUX_SYS_GETDENTS64, 4, 0x70001000, 24)
+        self.assertEqual(corrupt.return_value, -LINUX_EIO)
+        self.assertFalse(corrupt.output)
+        self.assertEqual(state.directories[0].offset, 0)
 
     def test_ext4_getdents64_root_directory_shared_cursor_and_errors(self) -> None:
         stack = ((0x70000000, 0x70004000),)

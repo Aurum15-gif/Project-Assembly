@@ -2962,6 +2962,8 @@ kernel_elf64_test_image:
 .bad_root_entry:
     ud2
 .root_entry_ok:
+    jmp near .verify_directory
+.verified_directory:
     ; openat(rootfd, "./", O_DIRECTORY) normalizes to the root directory.
     db 0xC7, 0x44, 0x24, 0x40
     dd 0x002F2E
@@ -3113,6 +3115,98 @@ kernel_elf64_test_image:
     %error "CPL3 exit return RIP differs from the bootstrap ABI"
 %endif
     db 0x0F, 0x0B
+    ; Walk all remaining entries via a duplicate. Check its initial cookie,
+    ; each returned d_off, and the original descriptor at EOF against statx.
+.verify_directory:
+    mov rax, [rsp + 0x28]                  ; saved stx_size
+    push rbx
+    push r12
+    push r14
+    push r15
+    sub rsp, 512
+    mov r12, rax
+    mov edi, r13d
+    mov eax, LINUX_SYS_DUP
+    syscall
+    cmp eax, 4
+    jne .bad_directory
+    mov r14d, eax
+    mov edi, r14d
+    xor esi, esi
+    mov edx, LINUX_SEEK_CUR
+    mov eax, LINUX_SYS_LSEEK
+    syscall
+    cmp rax, 12
+    jne .bad_directory
+    mov r15, rax
+    xor ebx, ebx
+.directory_batch:
+    mov edi, r14d
+    mov rsi, rsp
+    mov edx, 512
+    mov eax, LINUX_SYS_GETDENTS64
+    syscall
+    cmp rax, 512
+    ja .bad_directory
+    test eax, eax
+    jz .directory_eof
+    mov r8, rsp
+    lea r9, [rsp + rax]
+.directory_record:
+    lea rax, [r8 + 24]
+    cmp rax, r9
+    ja .bad_directory
+    movzx edx, word [r8 + 16]
+    cmp edx, 24
+    jb .bad_directory
+    test edx, 7
+    jnz .bad_directory
+    lea rax, [r8 + rdx]
+    cmp rax, r9
+    ja .bad_directory
+    cmp [r8 + 8], r15
+    jbe .bad_directory
+    mov r15, [r8 + 8]
+    cmp r15, r12
+    ja .bad_directory
+    cmp edx, 32
+    jne .directory_next
+    mov rcx, 'hello.tx'
+    cmp [r8 + 19], rcx
+    jne .directory_next
+    cmp word [r8 + 27], 't'
+    jne .directory_next
+    inc ebx
+.directory_next:
+    mov r8, rax
+    cmp r8, r9
+    jb .directory_record
+    jmp .directory_batch
+.directory_eof:
+    cmp ebx, 1
+    jne .bad_directory
+    cmp r15, r12
+    jne .bad_directory
+    mov edi, r13d
+    xor esi, esi
+    mov edx, LINUX_SEEK_CUR
+    mov eax, LINUX_SYS_LSEEK
+    syscall
+    cmp rax, r12
+    jne .bad_directory
+    mov edi, r14d
+    mov eax, LINUX_SYS_CLOSE
+    syscall
+    test eax, eax
+    jnz .bad_directory
+    add rsp, 512
+    pop r15
+    pop r14
+    pop r12
+    pop rbx
+    jmp .verified_directory
+.bad_directory:
+    ud2
     times (ELF64_BOOTSTRAP_TEST_HELLO_VA - ELF64_BOOTSTRAP_TEST_ENTRY_VA - ($ - kernel_elf64_test_image - 0x1000)) db 0
     db 'hello', 13, 10, 0
     db '/hello.txt', 0
