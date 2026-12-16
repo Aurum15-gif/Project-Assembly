@@ -715,6 +715,7 @@ LINUX_NAME_MAX = 255
 LINUX_EBUSY = 16
 LINUX_ENOTEMPTY = 39
 LINUX_ENOSPC = 28
+LINUX_EMLINK = 31
 LINUX_SYS_CLOCK_GETTIME = 228
 LINUX_MONOTONIC_CLOCKS = (1, 4, 7)
 LINUX_CLOCK_REALTIME = 0
@@ -2251,6 +2252,96 @@ class BootstrapSyscallState:
                 return 0
         return -LINUX_ENOENT
 
+    def _link_snapshot_file(self, old, oldfd, new, newfd, flags, readable_ranges, user_memory):
+        """Publish another directory entry for an existing inode, not a copy."""
+        if flags & 0x1000:
+            for low, high in readable_ranges:
+                if low <= old < high:
+                    segment = (user_memory or {}).get(low, bytes(high - low))
+                    first = segment[old - low] if old - low < len(segment) else 0
+                    break
+            else:
+                return -LINUX_EFAULT
+            if first == 0:
+                if not self.cap_effective & (1 << LINUX_CAP_DAC_READ_SEARCH):
+                    return -LINUX_ENOENT
+                if oldfd == LINUX_AT_FDCWD:
+                    return -LINUX_EPERM
+                if oldfd not in self.fds:
+                    return -LINUX_EBADF
+                kind = self.fd_kind[oldfd]
+                if kind == "console" or kind[0] not in ("d", "f"):
+                    return -LINUX_EXDEV
+                if kind[0] == "d":
+                    return -LINUX_EPERM
+                inode = self.regular_files[kind[1]].inode
+            else:
+                inode = self._snapshot_path_inode(old, oldfd, bool(flags & 0x400),
+                                                  readable_ranges, user_memory)
+        else:
+            inode = self._snapshot_path_inode(old, oldfd, bool(flags & 0x400),
+                                              readable_ranges, user_memory)
+        if inode < 0:
+            return inode
+        node = self.namespace[inode]
+        if node.kind == 2:
+            return -LINUX_EPERM
+        if not node.nlink:
+            return -LINUX_ENOENT
+        if node.nlink >= 65000:
+            return -LINUX_EMLINK
+        destination = self._snapshot_path_inode(new, newfd, True, readable_ranges, user_memory,
+                                                parent=True, trim=True, with_trailing=True)
+        if isinstance(destination, int):
+            return destination
+        parent_inode, name, trailing = destination
+        parent = self.namespace[parent_inode]
+        if parent.kind != 2:
+            return -LINUX_ENOTDIR
+        if not parent.nlink:
+            return -LINUX_ENOENT
+        try:
+            records = ext4_directory_records(parent.data, len(parent.data), block_size=self.root_block_size,
+                                              inode_count=self.root_inode_count,
+                                              has_filetype=self.root_dirent_has_filetype)
+        except ValueError:
+            return -LINUX_EIO
+        if any(number and entry == name for _, number, _, entry in records):
+            return -LINUX_EEXIST
+        if trailing:
+            return -LINUX_ENOENT
+        directory = bytearray(parent.data)
+        needed = (len(name) + 11) & ~3
+        for offset, number, _, entry in records:
+            length = struct.unpack_from("<H", directory, offset + 4)[0]
+            if not number and directory[offset + 7] == 0xDE:
+                continue
+            minimum = (len(entry) + 11) & ~3 if number else 0
+            if length - minimum < needed:
+                continue
+            if minimum:
+                struct.pack_into("<H", directory, offset + 4, minimum)
+            position = offset + minimum
+            length -= minimum
+            break
+        else:
+            position = len(directory)
+            length = self.root_block_size
+            size = position + length
+            if size > EXT4_DIRECTORY_MAX_BLOCKS * length:
+                return -LINUX_ENOSPC
+            error = self._resize_snapshot_file(parent_inode, size)
+            if error:
+                return error
+            parent = self.namespace[parent_inode]
+            directory = bytearray(parent.data)
+        struct.pack_into("<IHBB", directory, position, inode, length, len(name),
+                         node.kind if self.root_dirent_has_filetype else 0)
+        directory[position + 8:position + 8 + len(name)] = name
+        self._publish_snapshot_file(replace(parent, data=bytes(directory)))
+        self._publish_snapshot_file(replace(node, nlink=node.nlink + 1))
+        return 0
+
     def _rename_snapshot_file(self, old, oldfd, new, newfd, flags, readable_ranges, user_memory):
         """Move a file, symlink or directory without changing inode identity."""
         def parent_name(address, dirfd):
@@ -3334,6 +3425,19 @@ class BootstrapSyscallState:
                 address, dirfd = arg0, LINUX_AT_FDCWD
             return BootstrapSyscallResult(True, return_value=self._unlink_snapshot_file(
                 address, dirfd, readable_ranges, user_memory, is_dir=is_dir))
+        if syscall_number in (LINUX_SYS_LINK, LINUX_SYS_LINKAT) and self.namespace is not None:
+            flags = (arg4 & 0xFFFFFFFF) if syscall_number == LINUX_SYS_LINKAT else 0
+            if flags & ~0x1400:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            def signed_fd(value):
+                value &= 0xFFFFFFFF
+                return value - 0x100000000 if value & 0x80000000 else value
+            if syscall_number == LINUX_SYS_LINK:
+                old, oldfd, new, newfd = arg0, LINUX_AT_FDCWD, arg1, LINUX_AT_FDCWD
+            else:
+                old, oldfd, new, newfd = arg1, signed_fd(arg0), arg3, signed_fd(arg2)
+            return BootstrapSyscallResult(True, return_value=self._link_snapshot_file(
+                old, oldfd, new, newfd, flags, readable_ranges, user_memory))
         if syscall_number in (LINUX_SYS_RENAME, LINUX_SYS_RENAMEAT, LINUX_SYS_RENAMEAT2) and self.namespace is not None:
             flags = (arg4 & 0xFFFFFFFF) if syscall_number == LINUX_SYS_RENAMEAT2 else 0
             if flags & ~7 or flags & 3 == 3:

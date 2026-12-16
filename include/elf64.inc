@@ -345,6 +345,7 @@ endstruc
 %define LINUX_EBUSY            16
 %define LINUX_ENOTEMPTY        39
 %define LINUX_ENOSPC           28
+%define LINUX_EMLINK           31
 %define LINUX_MSR_FS_BASE      0xC0000100
 %define LINUX_SYS_CLOCK_GETTIME 228
 %define LINUX_SYS_CLOCK_SETTIME 227

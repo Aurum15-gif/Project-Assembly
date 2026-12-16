@@ -405,3 +405,23 @@ link. The moved directory and descendants retain inode rows and cookies;
 getcwd observes their new ancestry. Allocation failure and link-count overflow
 are rejected before publishing any namespace change. EXCHANGE and WHITEOUT
 remain unsupported; all mutations are serialized and volatile.
+
+## M414 hard-link creation
+
+`link` and `linkat` add another directory entry for an existing regular file
+or symlink. The source is not copied, and no additional inode row or file
+backing is allocated. The entry names the same inode, increments its link
+and namespace reference counts, and shares contents and metadata with all
+existing descriptions. The final source symlink is followed only with
+`AT_SYMLINK_FOLLOW` (or normal trailing-slash resolution). `AT_EMPTY_PATH`
+accepts a readable empty string and an existing regular-file descriptor when
+CAP_DAC_READ_SEARCH is effective. Unlinked inodes cannot be resurrected;
+links to directories are rejected. Unsupported non-filesystem descriptors
+return EXDEV. The ext4 non-directory link limit is 65000 (EMLINK).
+
+Destination names must be absent in a live directory. Record slack or holes
+are reused first; when necessary the destination grows via the existing
+bounded arena allocator. Capacity failure leaves names, inode counts and
+link counts unchanged. This shares the existing serialized, volatile
+snapshot contract; full Linux discretionary permission and protected-hardlink
+policy, symlink creation, and persistent metadata updates remain deferred.

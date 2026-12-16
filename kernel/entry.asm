@@ -6722,6 +6722,195 @@ ext4_snapshot_rename_find:
     pop r12
     ret
 
+; M414: insert an additional name for an existing non-directory inode.
+; RDI=source path, ESI=source dirfd, RDX=destination path, ECX=dest dirfd,
+; R8D=AT_SYMLINK_FOLLOW|AT_EMPTY_PATH. No new inode or file backing.
+ext4_snapshot_link:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdx
+    mov r13d, ecx
+    mov r14, rdi
+    mov r15d, esi
+    mov ebx, r8d
+    test ebx, LINUX_AT_EMPTY_PATH
+    jz .source_path
+    mov esi, 1
+    call kernel_user_range_readable
+    test eax, eax
+    jz .fault
+    cmp byte [r14], 0
+    jne .source_path
+    call kernel_user_caps_load
+    bt rax, LINUX_CAP_DAC_READ_SEARCH
+    jnc .missing
+    movsxd rdi, r15d
+    cmp rdi, LINUX_AT_FDCWD
+    je .permission
+    call kernel_user_fd_state
+    test eax, eax
+    jz .badfd
+    and eax, LINUX_FD_TYPE_MASK
+    test eax, LINUX_FD_EXT4_READ
+    jnz .source_fd
+    test eax, LINUX_FD_EVENTFD | LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
+    jnz .cross_device
+    test eax, LINUX_FD_EXT4_DIR
+    jnz .permission
+    jmp .cross_device
+.source_fd:
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    imul eax, eax, LINUX_EXT4_FD_SIZE
+    lea rcx, [rel kernel_user_ext4_files]
+    add rcx, rax
+    cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 1
+    jne .badfd
+    mov rax, [rcx + LINUX_EXT4_FD_NODE]
+    jmp .source_ready
+.source_path:
+    mov rdi, r14
+    mov esi, r15d
+    xor edx, edx
+    test ebx, 0x400
+    setnz dl
+    call ext4_root_path_lookup
+    test edx, edx
+    jnz .path_error
+.source_ready:
+    mov r14, rax
+    cmp dword [r14 + EXT4_NODE.kind], 2
+    je .permission
+    cmp dword [r14 + EXT4_NODE.nlink], 0
+    je .missing                      ; no resurrection of an unlinked inode
+    cmp dword [r14 + EXT4_NODE.references], 0
+    je .corrupt
+    cmp dword [r14 + EXT4_NODE.nlink], 65000
+    jae .too_many
+    cmp dword [r14 + EXT4_NODE.references], -1
+    je .too_many
+    mov rdi, r12
+    mov esi, r13d
+    mov edx, 7
+    call ext4_root_path_lookup
+    test edx, edx
+    jnz .path_error
+    mov r15, rax
+    mov rdi, r15
+    call ext4_snapshot_rename_find
+    test rax, rax
+    js .done
+    jnz .exists
+    cmp byte [rel ext4_create_trailing], 0
+    jne .missing
+    mov ebx, [rel ext4_create_name_length]
+    lea edx, [rbx + 11]
+    and edx, -4
+    mov r9, [r15 + EXT4_NODE.data]
+    mov r8d, [r15 + EXT4_NODE.size]
+    add r8, r9
+.record:
+    cmp r9, r8
+    jae .grow
+    movzx r10d, word [r9 + 4]
+    xor r11d, r11d
+    cmp dword [r9], 0
+    jne .active
+    cmp byte [r9 + 7], 0xDE
+    je .next
+    jmp .space
+.active:
+    movzx r11d, byte [r9 + 6]
+    add r11d, 11
+    and r11d, -4
+.space:
+    mov eax, r10d
+    sub eax, r11d
+    cmp eax, edx
+    jae .insert
+.next:
+    add r9, r10
+    jmp .record
+.grow:
+    mov r12d, [r15 + EXT4_NODE.size]
+    mov ecx, [rel ext4_namespace + EXT4_NAMESPACE.block_size]
+    mov edx, ecx
+    imul edx, EXT4_DIRECTORY_MAX_BLOCKS
+    lea esi, [r12 + rcx]
+    cmp esi, edx
+    ja .full
+    mov rdi, r15
+    call ext4_snapshot_resize
+    test rax, rax
+    jnz .done
+    mov r9, [r15 + EXT4_NODE.data]
+    add r9, r12
+    mov eax, [rel ext4_namespace + EXT4_NAMESPACE.block_size]
+    xor r11d, r11d
+.insert:
+    ; All checks and allocations succeeded. Publish the alias in place.
+    test r11d, r11d
+    jz .record_length
+    mov [r9 + 4], r11w
+    add r9, r11
+.record_length:
+    mov [r9 + 4], ax
+    mov eax, [r14 + EXT4_NODE.inode]
+    mov [r9], eax
+    mov ecx, ebx
+    mov [r9 + 6], cl
+    mov eax, [r14 + EXT4_NODE.kind]
+    imul eax, [rel ext4_namespace + EXT4_NAMESPACE.has_filetype]
+    mov [r9 + 7], al
+    lea rdi, [r9 + 8]
+    lea rsi, [rel ext4_create_name]
+    cld
+    rep movsb
+    inc dword [r14 + EXT4_NODE.nlink]
+    inc dword [r14 + EXT4_NODE.references]
+    mov byte [rel kernel_user_snapshot_dirty], 1
+    xor eax, eax
+    jmp .done
+.path_error:
+    cmp edx, 1
+    je .corrupt
+    jmp .done
+.fault:
+    mov rax, -LINUX_EFAULT
+    jmp .done
+.badfd:
+    mov rax, -LINUX_EBADF
+    jmp .done
+.cross_device:
+    mov rax, -LINUX_EXDEV
+    jmp .done
+.permission:
+    mov rax, -LINUX_EPERM
+    jmp .done
+.missing:
+    mov rax, -LINUX_ENOENT
+    jmp .done
+.exists:
+    mov rax, -LINUX_EEXIST
+    jmp .done
+.too_many:
+    mov rax, -LINUX_EMLINK
+    jmp .done
+.corrupt:
+    mov rax, -LINUX_EIO
+    jmp .done
+.full:
+    mov rax, -LINUX_ENOSPC
+.done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
 ; M412/M413: rename a file, symlink or directory without following its final name.
 ; RDI=old path, ESI=old dirfd, RDX=new path, ECX=new dirfd, R8D=NOREPLACE.
 ; Check both names before mutation. Retain the old record as a byte offset
@@ -9516,7 +9705,7 @@ kernel_user_exit_handler:
     cmp rax, LINUX_SYS_RMDIR
     je .sys_rmdir
     cmp rax, LINUX_SYS_LINK
-    je .sys_path_rdi_enoent
+    je .sys_link
     cmp rax, LINUX_SYS_UNLINK
     je .sys_unlink
     cmp rax, LINUX_SYS_CHMOD
@@ -13989,11 +14178,24 @@ kernel_user_exit_handler:
 .sys_rename_unsupported:
     mov rax, -LINUX_EOPNOTSUPP
     jmp .sys_open_error
+.sys_link:
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov esi, LINUX_AT_FDCWD
+    mov rdx, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov ecx, LINUX_AT_FDCWD
+    xor r8d, r8d
+    jmp .sys_link_common
 .sys_linkat:
-    ; M378: AT_SYMLINK_FOLLOW|AT_EMPTY_PATH.
-    test dword [rbx + IRQ_FRAME_R8_OFFSET], ~0x1400
+    mov r8d, [rbx + IRQ_FRAME_R8_OFFSET]
+    test r8d, ~0x1400
     jnz .sys_dup_einval
-    jmp .sys_path_rsi_enoent
+    mov esi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov ecx, [rbx + IRQ_FRAME_RDX_OFFSET]
+    mov rdx, [rbx + IRQ_FRAME_R10_OFFSET]
+.sys_link_common:
+    call ext4_snapshot_link
+    jmp .sys_open_error
 .sys_fchownat:
     ; M378: AT_SYMLINK_NOFOLLOW|AT_EMPTY_PATH.
     test dword [rbx + IRQ_FRAME_R8_OFFSET], ~0x1100
