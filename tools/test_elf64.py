@@ -3024,9 +3024,26 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(state.snapshot_disk_blocks[80][-2:], b"XY")
         self.assertEqual(state.snapshot_disk_blocks[82][:2], b"12")
         self.assertEqual(state.snapshot_disk_free_blocks, set())
-        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=4097), 0)
+        # M435: release across a hole inside the rightmost child, retaining
+        # the root keys, sibling leaf and first mapping of the rightmost leaf.
+        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=4098), 0)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_files[13], (4098, (20, 42)))
+        self.assertEqual(state.namespace[13].blocks, 32)
+        self.assertEqual(state.snapshot_disk_index_leaves, {13: children})
+        self.assertEqual(state.snapshot_disk_blocks[60], b"L" * 4096)
+        self.assertEqual(state.snapshot_disk_blocks[42], b"BB" + b"\0" * 4094)
+        self.assertEqual(state.snapshot_disk_free_blocks, {31, 80, 82})
+        self.assertTrue(all(b not in state.snapshot_disk_blocks for b in (31, 80, 82)))
+        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=16384), 0)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=4098), 0)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_free_blocks, {31, 80, 82})
+        # Removing the rightmost child is still outside this transaction.
+        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=4096), 0)
         self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), -LINUX_EOPNOTSUPP)
-        self.assertEqual(state.snapshot_disk_files[13][0], 20482)
+        self.assertEqual(state.snapshot_disk_files[13], (4098, (20, 42)))
         for children, free in (
                 (((0, 60), (1, 61)), {60, 80, 82}),
                 (((0, 20), (1, 61)), {80, 82}),
@@ -3044,6 +3061,26 @@ class BootstrapSyscallTests(unittest.TestCase):
             self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), -LINUX_EIO)
             self.assertEqual(state.snapshot_disk_blocks, before)
             self.assertEqual(state.snapshot_disk_free_blocks, free)
+        # Invalid sibling reservation, tail reservation or alias must not
+        # publish any part of a multi-child release transaction.
+        for children, free in (
+                (((0, 60), (1, 61)), {60, 80}),
+                (((0, 60), (1, 61)), {31, 80}),
+                (((0, 31), (1, 61)), {80}),
+                (((0, 60), (1, 60)), {80})):
+            state = mounted()
+            state.namespace[13] = replace(state.namespace[13], blocks=40)
+            state.snapshot_disk_index_leaves = {13: children}
+            for _, leaf in children:
+                state.snapshot_disk_blocks.setdefault(leaf, b"L" * 4096)
+            state.snapshot_disk_free_blocks = free
+            fd = op(b"/bin/busybox")
+            self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=4098), 0)
+            before = state.snapshot_disk_blocks.copy()
+            self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), -LINUX_EIO)
+            self.assertEqual(state.snapshot_disk_blocks, before)
+            self.assertEqual(state.snapshot_disk_free_blocks, free)
+            self.assertEqual(state.snapshot_disk_files[13], (8195, (20, 42, 31)))
         # The second reservation may fail: neither data nor free bits are
         # published on ENOSPC or when the fragmented run needs a fifth slot.
         for free, second_hole, error in ((set(), False, -LINUX_ENOSPC),

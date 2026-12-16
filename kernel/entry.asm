@@ -6002,16 +6002,12 @@ ext4_alloc_prepare:
     ja .bad
     cmp word [rdi + 6], 0
     je .root_ready
-    ; Append to the rightmost existing depth-one leaf. Multi-child release
-    ; needs a separate transaction that can modify/remove multiple leaves.
+    ; Append or release within the rightmost existing depth-one leaf.
+    ; Removing a child from a multi-child root is not yet supported.
     cmp word [rdi + 6], 1
     jne .unsupported
     cmp word [rdi + 2], 0
     je .bad
-    cmp dword [rsp], 0
-    je .root_ready
-    cmp word [rdi + 2], 1
-    jne .unsupported
 .root_ready:
     cmp word [r12 + EXT4_INODE_BLOCKS_HI], 0
     jne .unsupported
@@ -6040,7 +6036,8 @@ ext4_alloc_prepare:
     shl eax, 3
     cmp word [rdi + 6], 0
     je .release_sectors
-    add eax, 8                         ; the external leaf remains allocated
+    movzx ecx, word [rdi + 2]
+    lea eax, [rax + rcx * 8]             ; account for every external leaf
 .release_sectors:
     cmp [r12 + EXT4_INODE_BLOCKS_LO], eax
     jb .bad
@@ -6338,8 +6335,15 @@ ext4_alloc_prepare:
     je .bad
     cmp r15d, [r12 + EXT4_BG_INODE_BITMAP_LO]
     je .bad
-    cmp r15, [rel ext4_alloc_leaf_block]
+    ; A released data block must not alias any sibling extent metadata.
+    lea r10, [rel ext4_alloc_index_blocks]
+    mov ecx, EXT4_EXTENT_ROOT_MAX
+.release_child_alias:
+    cmp r15, [r10]
     je .bad
+    add r10, 8
+    dec ecx
+    jnz .release_child_alias
     btr dword [rdi], r15d
     jnc .bad
     dec word [rdx + 4]
@@ -6364,6 +6368,9 @@ ext4_alloc_prepare:
     mov rcx, [rel ext4_alloc_leaf_block]
     test rcx, rcx
     jz .checksum_metadata
+    ; Only the final child of a single-child root may collapse.
+    cmp qword [rel ext4_alloc_index_blocks + 8], 0
+    jne .unsupported
     btr dword [rdi], ecx
     jnc .bad
     mov [rdx + rax * 8 + 8], rcx
@@ -6675,8 +6682,6 @@ ext4_snapshot_sync:
     ja .bad
     jmp .shrink_leaf_ready
 .indexed_shrink:
-    cmp word [rdi + 2], 1
-    jne .unsupported_saved
     ; Read into scratch, never overwrite a staged transaction for another row.
     mov rdi, r14
     mov esi, [rbp + EXT4_NODE.inode]
@@ -6687,7 +6692,16 @@ ext4_snapshot_sync:
     test rax, rax
     jle .bad
     lea rdi, [rel ext4_data_block]
-    ; The last mapped block may be removed, even with a retained sparse prefix.
+    ; For multiple children, retain the first mapped block of the rightmost
+    ; leaf. This bounds the entire release to that leaf and preserves keys.
+    cmp word [r14 + EXT4_INODE_BLOCK + 2], 1
+    je .indexed_shrink_ready
+    mov eax, [rbp + EXT4_NODE.size]
+    add eax, 4095
+    shr eax, 12
+    cmp eax, [rdi + EXT4_EXT_HEADER_SIZE]
+    jbe .unsupported_saved
+.indexed_shrink_ready:
     movzx ecx, word [rdi + 2]
 .shrink_leaf_ready:
     test ecx, ecx

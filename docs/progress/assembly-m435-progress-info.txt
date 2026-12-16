@@ -1,0 +1,12 @@
+M435 — Multi-child indexed tail release
+========================================
+
+Allow the checked multi-child depth-one transaction to release data from its
+rightmost leaf while retaining its first mapped block. Preserve all root
+entries and other leaves; account for every metadata block and reject
+release aliases with any child. Publish the shortened inode and checksummed
+leaf before freeing data blocks. Model tests cover sparse/fragmented release,
+hole-only shrink, corrupt reservations and unsupported child removal. QEMU
+appends across a hole then shrinks the two-child payload, verifying bytes,
+root/sibling, rightmost checksum, bitmap, counts and e2fsck. Child removal,
+deeper edits, tree splits, crash atomicity and BusyBox remain open.

@@ -3550,41 +3550,47 @@ kernel_elf64_test_image:
     jne .bad_snapshot_write
     ; Global sync persists the two-block append before the tail release.
     mov edi, r12d
-    mov eax, LINUX_SYS_FSYNC
+    push byte LINUX_SYS_FSYNC
+    pop rax
     syscall
     test eax, eax
     jnz .bad_snapshot_write
-    ; Multi-child fixture retains the append; single-child fixture collapses.
+    ; Multi-child fixture retains the rightmost leaf; single-child collapses.
     mov edi, r12d
     mov rsi, rsp
-    mov eax, LINUX_SYS_FSTAT
+    push byte LINUX_SYS_FSTAT
+    pop rax
     syscall
     test eax, eax
     jnz .bad_snapshot_write
-    cmp byte [rsp + 0x40], 56
-    je .close_mapped_writeback
     xor esi, esi
-    cmp byte [rsp + 0x40], 48
-    jne .truncate_mapped
+    cmp byte [rsp + 0x40], 40
+    je .truncate_mapped
     mov si, 4097
+    cmp byte [rsp + 0x40], 48
+    je .truncate_mapped
+    inc esi
 .truncate_mapped:
     mov edi, r12d
-    mov eax, LINUX_SYS_FTRUNCATE
+    push byte LINUX_SYS_FTRUNCATE
+    pop rax
     syscall
     test eax, eax
     jnz .bad_snapshot_write
     mov edi, r12d
-    mov eax, LINUX_SYS_FSYNC
+    push byte LINUX_SYS_FSYNC
+    pop rax
     syscall
     test eax, eax
     jnz .bad_snapshot_write
-    test esi, esi
-    jz .close_mapped_writeback
+    cmp esi, 4097
+    jne .close_mapped_writeback
     xor esi, esi
     jmp .truncate_mapped
 .close_mapped_writeback:
     mov edi, r12d
-    mov eax, LINUX_SYS_CLOSE
+    push byte LINUX_SYS_CLOSE
+    pop rax
     syscall
     test eax, eax
     jnz .bad_snapshot_write
