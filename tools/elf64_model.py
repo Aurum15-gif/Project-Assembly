@@ -2339,7 +2339,7 @@ class BootstrapSyscallState:
                 return bad()
             new_size = len(node.data)
             if ino in self.snapshot_mode_dirty_inodes or ino in self.snapshot_owner_dirty_inodes:
-                if (self.snapshot_disk_modes[ino] | node.mode) & 0o7000:
+                if (self.snapshot_disk_modes[ino] | node.mode) & (0o6000 if node.kind == 2 else 0o7000):
                     return unsupported()
                 if ino in self.snapshot_disk_xattr_inodes:
                     return unsupported()
@@ -2751,7 +2751,7 @@ class BootstrapSyscallState:
             eligible = (((inode in self.snapshot_disk_files and node.kind in (1, 2))
                          or (node.kind == 7 and (inode in self.snapshot_disk_inline_symlinks
                                                 or inode in self.snapshot_disk_files)))
-                        and not (node.mode | mode) & 0o7000
+                        and not (node.mode | mode) & (0o6000 if node.kind == 2 else 0o7000)
                         and (not self.snapshot_dirty or self.snapshot_data_only))
             if eligible:
                 self.snapshot_disk_modes.setdefault(inode, node.mode)
@@ -2800,7 +2800,7 @@ class BootstrapSyscallState:
         mode |= node.mode & ~0o7777
         if mode != node.mode:
             eligible = (inode in self.snapshot_disk_files and node.kind in (1, 2)
-                        and not (node.mode | mode) & 0o7000
+                        and not (node.mode | mode) & (0o6000 if node.kind == 2 else 0o7000)
                         and (not self.snapshot_dirty or self.snapshot_data_only))
             if eligible:
                 self.snapshot_disk_modes.setdefault(inode, node.mode)
