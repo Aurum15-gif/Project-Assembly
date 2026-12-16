@@ -328,3 +328,35 @@ assumes stable readable bytes and uses the x86 effects modeled in Lean.
 The axiom allowlist is unchanged. NASM-to-model correspondence still relies
 on manual review. Code bytes, stack and register preservation, physical
 mapping, callers, reference accounting and reclamation need separate proofs.
+
+## Linked validator layout (M510)
+
+`Ext4ValidatorCode.lean` defines the operand forms used by
+`ext4_validate_directory_impl`, an encoder and an 83-instruction listing.
+`image_size` and `certificate_matches` establish that the listing emits
+278 bytes and its hexadecimal representation equals the checked-in
+`Ext4Validator.hex`. Lake tracks the latter as a build input. Both results
+depend only on `propext`.
+
+`Ext4ValidatorLayout.lean` checks the signed displacement of every branch.
+`every_byte_covered` gives a unique containing instruction for every offset.
+For any kernel and base satisfying `Linked`, `linked_fetch` proves that
+every fetched instruction has its exact encoding at that kernel offset.
+`valid_edge` checks both arms, including untaken branches and back edges.
+`reachable_safe` proves that every finite path from entry stays on listed
+instructions, has at most three saved registers, restores them in reverse
+order and has no saves outstanding at either return. These layout results
+use only `propext`, `Classical.choice` and `Quot.sound`.
+
+The trusted post-link check in `tools/verify_artifacts.py` establishes
+the byte comparison for the image being promoted. It requires unique
+linker-map symbols, matching public and implementation entry offsets and
+the exact interval in .text up to `ext4_directory_stream_lookup`. The map,
+Python file I/O and hex decoding, Lean's file inclusion, the x86 encoding
+table and preservation of the image through loading are trusted. A build
+alone does not check the proof. CI requires both checks on the same commit.
+
+This proves structure. A value-level execution proof still has to connect
+the listing to M509, show that loads stay in the buffer, establish termination
+and prove the returned value and register restoration. Caller memory,
+physical stack, reference accounting, reclamation and other code remain open.
