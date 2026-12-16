@@ -1,0 +1,5 @@
+M491: streamed mount queue and sparse validation
+
+Stage 7 storage: queueing, sparse validation and reference accounting share a validated per-block RAM/original directory reader. Preserve canonical absolute offsets, dot/dotdot and alias/type checks. Explicit deferred-directory builder publishes directory metadata without reserving directory bytes; kernel mount does not yet select it. Model/native tests cover zero-capacity directory-only builds, later-block children, corrupt/hole records, invalid parents and deferred type conflicts, at 1/2/4 KiB block sizes.
+
+Required native validation pending. Debian login baseline unmeasured. Next integrate on-demand mutation materialization and mixed-view syscall paths.

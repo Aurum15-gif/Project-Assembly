@@ -153,11 +153,13 @@ def ext4_build_namespace(
     capacity: int = EXT4_CACHE_BYTES,
     lazy_regular: bool = False,
     sparse_regular: bool = False,
+    deferred_directories: bool = False,
 ) -> dict[int, Ext4Node]:
     """Build a complete snapshot. A missing data block denotes a sparse hole."""
     if (block_size not in (1024, 2048, 4096) or not 2 <= inode_count <= 0xFFFFFFFF
             or not 0 <= capacity <= EXT4_CACHE_BYTES or not isinstance(has_filetype, bool)):
         raise Ext4MountError(1)
+    sparse_regular |= deferred_directories
     queue = [(2, 2, b"", 0)]
     expected_kind = {2: 2}
     links = {2: 1}
@@ -179,7 +181,8 @@ def ext4_build_namespace(
         if not kind or not nlink or expected_kind[ino] not in (0, kind):
             raise Ext4MountError(2)
         expected_kind[ino] = kind
-        if int.from_bytes(raw[108:112], "little") or (size > capacity and not ((lazy_regular or sparse_regular) and kind == 1)):
+        if int.from_bytes(raw[108:112], "little") or (size > capacity and not ((lazy_regular or sparse_regular) and kind == 1)
+                and not (deferred_directories and kind == 2)):
             raise Ext4MountError(3)
         atime = ext4_inode_time(raw, 8, 0x8C)
         mtime = ext4_inode_time(raw, 16, 0x88)
@@ -192,7 +195,8 @@ def ext4_build_namespace(
         count = (size + block_size - 1) // block_size
         if kind == 2 and (links[ino] != 1 or size % block_size or count < 1):
             raise Ext4MountError(5)
-        used += count * block_size
+        if not (deferred_directories and kind == 2):
+            used += count * block_size
         if used > capacity:
             raise Ext4MountError(3)
         if kind == 7 and (size == 0 or size >= 4096 or (not blocks and size > 60)):
@@ -207,6 +211,8 @@ def ext4_build_namespace(
                 raise Ext4MountError(4) from exc
             if len(data) != size:
                 raise Ext4MountError(4)
+        elif kind == 2 and deferred_directories:
+            data = None
         elif kind == 2:
             data = ext4_materialize_directory(ino, size, size, block_size=block_size,
                                               inode_count=inode_count, has_filetype=has_filetype,
@@ -226,18 +232,18 @@ def ext4_build_namespace(
             raise Ext4MountError(6)
         result[ino] = Ext4Node(ino, parent, name, mode, uid | high_uid << 16,
                                gid | high_gid << 16, nlink, blocks, data, atime, mtime, ctime,
-                               entry_cookie=cookie)
+                               logical_size=size if data is None else None, entry_cookie=cookie)
         if kind != 2:
             continue
-        try:
-            rows = ext4_directory_records(data, size, block_size=block_size,
-                                         inode_count=inode_count, has_filetype=has_filetype)
-        except ValueError as exc:
-            raise Ext4MountError(5) from exc
-        if (len(rows) < 2 or rows[0][1::2] != (ino, b".") or rows[1][1::2] != (parent, b"..")
-                or rows[0][2] not in (0, 2) or rows[1][2] not in (0, 2)):
+        rows = iter(mount_directory_records(result[ino], block_size=block_size,
+                        inode_count=inode_count, has_filetype=has_filetype,
+                        read_inode=read_inode, read_block=read_block))
+        dot, dotdot = next(rows, None), next(rows, None)
+        if (dot is None or dotdot is None
+                or dot[1::2] != (ino, b".") or dotdot[1::2] != (parent, b"..")
+                or dot[2] not in (0, 2) or dotdot[2] not in (0, 2)):
             raise Ext4MountError(5)
-        for offset, number, dtype, child in rows[2:]:
+        for offset, number, dtype, child in rows:
             if number == 0:
                 continue
             if child in (b".", b".."):
@@ -263,9 +269,9 @@ def ext4_build_namespace(
         for node in result.values():
             if node.kind != 2:
                 continue
-            for _, number, dtype, _ in ext4_directory_records(
-                    node.data, len(node.data), block_size=block_size,
-                    inode_count=inode_count, has_filetype=has_filetype):
+            for _, number, dtype, _ in mount_directory_records(
+                    node, block_size=block_size, inode_count=inode_count,
+                    has_filetype=has_filetype, read_inode=read_inode, read_block=read_block):
                 if not number:
                     continue
                 if number not in result:
@@ -274,6 +280,14 @@ def ext4_build_namespace(
                 elif dtype and dtype != result[number].kind:
                     raise Ext4MountError(5)
     return result
+
+
+def mount_directory_records(node, **kwargs):
+    """Mount queue and sparse checks share bounded validated record scans."""
+    try:
+        yield from ext4_reference_records(node, **kwargs)
+    except (ValueError, OSError) as exc:
+        raise Ext4MountError(5) from exc
 
 
 def ext4_canonical_entry(nodes, node):

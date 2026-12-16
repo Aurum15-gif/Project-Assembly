@@ -212,7 +212,19 @@ unbacked original directories are validated one block at a time under the
 kernel root. Discovery counts all aliases and preserves the first absolute
 cookie plus one and its parent; any malformed or unreadable block prevents
 publication. Inode-number exclusion treats uncertain results as occupied.
-Mount queueing and sparse validation still require materialized directories.
+Mount queueing and sparse validation also share the bounded block reader (M491).
+
+## Streamed mount queue and sparse validation (M491)
+
+The mount queue consumes validated RAM or original directory blocks in order,
+checks dot/dotdot, publishes child cookies relative to the directory, and
+preserves type and alias checks. Sparse validation rereads unbacked directories
+one block at a time; malformed or unreadable records fail the private build
+with status 5 and clear its publication counters. The explicit
+`ext4_namespace_build_deferred_directories` variant combines sparse regular
+rows with unbacked directory metadata, without reserving directory bytes.
+The kernel continues to select the backed variants until mutations and
+mixed-view syscall paths can materialize or stream the required directories.
 
 ## Path lookup
 
