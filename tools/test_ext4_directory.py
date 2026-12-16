@@ -56,17 +56,43 @@ class DirectoryTests(unittest.TestCase):
         cls.validate_active_metadata.restype = ctypes.c_int
         cls.validate_active_metadata.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
 
-    def check(self, data, block, cursor, expected, filetype=True):
+    def check(self, data, block, cursor, expected, filetype=True, inode_count=42):
         data = bytes(data)
         try:
             rows = ext4_directory_records(data, len(data), block_size=block,
-                                          has_filetype=filetype, inode_count=42)
+                                          has_filetype=filetype, inode_count=inode_count)
             result = 0 if cursor in {r[0] for r in rows} | {len(data)} else 2
         except ValueError:
             result = 1
         self.assertEqual(result, expected)
         if self.native is not None:
-            self.assertEqual(self.native(data, len(data), block, 42, filetype, cursor), expected)
+            self.assertEqual(self.native(data, len(data), block, inode_count,
+                                         filetype, cursor), expected)
+
+    def test_active_record_unsigned_bounds_and_deleted_bypass(self):
+        # Exercise .name in the production loop, including signed/unsigned
+        # disagreement, and the raw high byte following the legacy decoder.
+        bounds = ((0, 0), (1, 0), (1, 1), (0x7fffffff, 0x80000000),
+                  (0x80000000, 0x7fffffff), (0x80000000, 0x80000000),
+                  (0xffffffff, 0xfffffffe), (0xffffffff, 0xffffffff))
+        for inode, limit in bounds:
+            for high in range(256):
+                with self.subTest(inode=inode, limit=limit, high=high):
+                    data = struct.pack("<IHBB4s", inode, 12, 1, high, b"x")
+                    typed_ok = not inode or (inode <= limit and high <= 7)
+                    legacy_ok = high == 0 and inode <= limit
+                    self.check(data, 1024, 0, 0 if typed_ok else 1, True, limit)
+                    self.check(data, 1024, 0, 0 if legacy_ok else 1, False, limit)
+
+        for length, name in ((0, b""), (1, b"\0"), (1, b"/")):
+            for inode in (0, 1):
+                data = struct.pack("<IHBB4s", inode, 12, length, 0, name)
+                for typed in (False, True):
+                    self.check(data, 1024, 0, 1 if inode else 0, typed)
+        # An active record cannot claim the deleted checksum-tail exception.
+        for inode in (0, 1):
+            data = struct.pack("<IHBB4x", inode, 12, 0, 0xde)
+            self.check(data, 1024, 0, 1 if inode else 0, False)
 
     def test_assembly_block_remainder_instruction_sequence(self):
         if self.native is None:

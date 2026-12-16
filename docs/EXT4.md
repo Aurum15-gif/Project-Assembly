@@ -1718,6 +1718,20 @@ cases using the same production macro.
 
 This is a partial active-metadata guard refinement only. The macro-to-Lean
 correspondence is manually reviewed; NASM and x86-64 ISA semantics remain
-trusted. The zero-inode branch, complete active-entry predicate, parser
+trusted. For this macro alone, parser
 cursor/scan control flow, pointer/buffer safety, reference accounting,
 reclamation and the rest of the kernel remain unverified.
+
+## Single-record validation (M508 follow-up)
+
+The zero-inode branch skips the type limit, the nonempty-name test and
+the name-byte scan. It runs **after** length decoding and geometry checks.
+Even an unused record needs a valid length and a name that fits. In legacy
+format a nonzero high byte fails decoding except for the exact deleted
+checksum tail. An active legacy entry that reaches the type comparison
+therefore has raw byte 7 equal to zero.
+
+The [one-record proof](FORMAL_VERIFICATION.md#one-record-from-header-to-advance)
+covers all these branches together. The native test calls the production
+validator in both layouts over every high byte, including signed-boundary
+inode numbers, empty names, forbidden characters and fake checksum tails.

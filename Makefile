@@ -6,7 +6,7 @@ check: formal-check check-audit check-boot check-build-transaction check-firmwar
 
 # Machine-checked Lean specification and theorem build.
 formal-check:
-	lake build ProjectAssembly
+	lake build --wfail ProjectAssembly
 	python3 tools/formal_audit_fixture.py
 
 check-audit:

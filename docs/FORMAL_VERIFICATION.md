@@ -261,7 +261,38 @@ value and inode/count boundary combinations.
 
 This is a fragment-level refinement. The macro-to-Lean condition-code
 correspondence remains manually reviewed; NASM and x86-64 ISA semantics
-remain trusted. The complete active-entry predicate, parser cursor/scan
+remain trusted. For this macro alone, parser cursor/scan
 control flow, machine-code/source correspondence, pointer/buffer safety,
 reference accounting, reclamation and the rest of the kernel remain
 unverified. Whole-kernel formal verification is not achieved.
+
+## One record from header to advance
+
+The M508 follow-up combines M504–M508 without changing the kernel.
+`ext4ActiveInstructions_refines` in `Ext4AssemblyActive.lean` covers the zero-inode JE and composes the metadata
+and reverse-name checks. The earlier decoder forces a zero high byte for
+every active legacy entry. The checksum exception requires a deleted entry.
+The load-width lemmas derive the 16- and 32-bit bounds from the bytes.
+
+`Ext4AssemblyRecord.lean` proves three results for the production loop
+between the block-remaining calculation and the advance at `.next`.
+
+* `ext4DirentInstructions_refines` returns exactly the record length from
+  `parseDirentAt`, or rejects exactly when it rejects. This includes the
+  short-header branch and malformed input. The assumed offset is four-byte
+  aligned and at most the directory size. The size is at most 4 MiB, the
+  block is 1, 2 or 4 KiB and the inode count fits in ECX.
+* `ext4RecordRead_bounds` bounds header reads after the eight-byte span
+  guard. After the length guards it bounds every possible name index even
+  if an active-entry check fails. It assumes a buffer of at least the
+  declared size and a decoded length at most 255.
+* `ext4DirentInstructions_progress` proves successful advancement by at
+  least eight bytes, preserving alignment without 32-bit wrap, block
+  crossing or directory overrun.
+
+The proofs use only the allowed Lean axioms `propext`, `Classical.choice`
+and `Quot.sound`. Both local and CI builds reject Lean warnings. The
+assembly-to-model correspondence still relies on review and on the stated
+x86 semantics. Arithmetic bounds alone do not establish readable physical
+memory. Cursor and end-of-directory control flow, the binary connection,
+caller obligations, reference accounting and reclamation remain open.
