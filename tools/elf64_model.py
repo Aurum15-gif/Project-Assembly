@@ -2234,9 +2234,9 @@ class BootstrapSyscallState:
             self.snapshot_dirty_inodes.add(node.inode)
             if mode_only:
                 self.snapshot_mode_dirty_inodes.add(node.inode)
-            elif owner_only:
+            if owner_only:
                 self.snapshot_owner_dirty_inodes.add(node.inode)
-            else:
+            if not mode_only and not owner_only:
                 self.snapshot_data_dirty_inodes.add(node.inode)
         self.namespace[node.inode] = node
         for description in self.regular_files.values():
@@ -2339,7 +2339,15 @@ class BootstrapSyscallState:
                 return bad()
             new_size = len(node.data)
             if ino in self.snapshot_mode_dirty_inodes or ino in self.snapshot_owner_dirty_inodes:
-                if (self.snapshot_disk_modes[ino] | node.mode) & (0o6000 if node.kind == 2 else 0o7000):
+                old_mode = self.snapshot_disk_modes[ino]
+                if node.kind == 1:
+                    if old_mode & 0o1000 or node.mode & 0o7000:
+                        return unsupported()
+                    if old_mode & 0o6000 and (ino in self.snapshot_data_dirty_inodes
+                                             or ino not in self.snapshot_mode_dirty_inodes
+                                             or new_size != size):
+                        return unsupported()
+                elif (old_mode | node.mode) & 0o6000:
                     return unsupported()
                 if ino in self.snapshot_disk_xattr_inodes:
                     return unsupported()
@@ -2751,13 +2759,16 @@ class BootstrapSyscallState:
             eligible = (((inode in self.snapshot_disk_files and node.kind in (1, 2))
                          or (node.kind == 7 and (inode in self.snapshot_disk_inline_symlinks
                                                 or inode in self.snapshot_disk_files)))
-                        and not (node.mode | mode) & (0o6000 if node.kind == 2 else 0o7000)
+                        and not node.mode & (0o1000 if node.kind == 1 else
+                                             0o6000 if node.kind == 2 else 0o7000)
+                        and not mode & (0o6000 if node.kind == 2 else 0o7000)
                         and (not self.snapshot_dirty or self.snapshot_data_only))
             if eligible:
                 self.snapshot_disk_modes.setdefault(inode, node.mode)
                 self.snapshot_disk_owners.setdefault(inode, (node.uid, node.gid))
             self._publish_snapshot_file(replace(node, uid=uid, gid=gid, mode=mode),
-                                        data_only=eligible, owner_only=eligible)
+                                        data_only=eligible, owner_only=eligible,
+                                        mode_only=eligible and mode != node.mode)
         return 0
 
     def _chmod_snapshot_file(self, address, dirfd, mode, flags, readable_ranges, user_memory, *, direct=False):
@@ -2800,7 +2811,9 @@ class BootstrapSyscallState:
         mode |= node.mode & ~0o7777
         if mode != node.mode:
             eligible = (inode in self.snapshot_disk_files and node.kind in (1, 2)
-                        and not (node.mode | mode) & (0o6000 if node.kind == 2 else 0o7000)
+                        and not node.mode & (0o1000 if node.kind == 1 else
+                                             0o6000 if node.kind == 2 else 0o7000)
+                        and not mode & (0o6000 if node.kind == 2 else 0o7000)
                         and (not self.snapshot_dirty or self.snapshot_data_only))
             if eligible:
                 self.snapshot_disk_modes.setdefault(inode, node.mode)

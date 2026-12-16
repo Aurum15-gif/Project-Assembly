@@ -3021,6 +3021,39 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(LINUX_SYS_FSYNC, arg0=dfd), -LINUX_EOPNOTSUPP)
         self.assertEqual(state.snapshot_disk_modes[11], 0o040755)
         self.assertEqual(state.snapshot_disk_blocks, original)
+        # M456: remove existing set-ID bits with metadata-only chmod/chown.
+        old_record = records[13]
+        records[13] = inode(0o106755, 8195, blocks=24)
+        for change_owner in (False, True):
+            state = mounted()
+            fd = op(b"/bin/busybox")
+            self.assertGreaterEqual(fd, 0)
+            original = state.snapshot_disk_blocks.copy()
+            if change_owner:
+                self.assertEqual(call(LINUX_SYS_FCHOWN, arg0=fd, arg1=1000, arg2=1001), 0)
+            else:
+                self.assertEqual(call(LINUX_SYS_FCHMOD, arg0=fd, arg1=0o755), 0)
+            self.assertEqual(state.snapshot_disk_modes[13], 0o106755)
+            self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+            self.assertEqual(state.snapshot_disk_modes[13], 0o100755)
+            if change_owner:
+                self.assertEqual(state.snapshot_disk_owners[13], (1000, 1001))
+            self.assertEqual(state.snapshot_disk_files[13], (8195, (20, 42, 31)))
+            self.assertEqual(state.snapshot_disk_blocks, original)
+        for obstruction in ("data", "xattr", "remaining-setid"):
+            state = mounted()
+            fd = op(b"/bin/busybox")
+            original = state.snapshot_disk_blocks.copy()
+            if obstruction == "xattr":
+                state.snapshot_disk_xattr_inodes.add(13)
+            self.assertEqual(call(LINUX_SYS_FCHMOD, arg0=fd,
+                                  arg1=0o2755 if obstruction == "remaining-setid" else 0o755), 0)
+            if obstruction == "data":
+                self.assertEqual(write(fd, b"Z"), 1)
+            self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), -LINUX_EOPNOTSUPP)
+            self.assertEqual(state.snapshot_disk_modes.get(13, 0o106755), 0o106755)
+            self.assertEqual(state.snapshot_disk_blocks, original)
+        records[13] = old_record
         # M426: allocate one block beyond old EOF, preserving prior mappings,
         # zeroing stale tail bytes, and consuming precisely one free bit.
         state = mounted()

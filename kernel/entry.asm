@@ -7185,10 +7185,23 @@ ext4_snapshot_sync:
 .preflight_disk_kind:
     cmp eax, edx
     jne .bad
-    ; Refuse special inode semantics (including immutable, journaled,
-    ; encrypted or verity files) and set-ID files in this bounded slice.
+    ; Existing set-ID bits may be removed on regular files only, without
+    ; publishing data or size changes in the same inode transaction.
     test word [r14 + EXT4_INODE_MODE], 0o6000
+    jz .preflight_setid_ready
+    cmp dword [rbp + EXT4_NODE.kind], 1
+    jne .unsupported_saved
+    lea rdx, [rel ext4_snapshot_dirty_rows]
+    test byte [rdx + r12], 1
     jnz .unsupported_saved
+    test byte [rdx + r12], 2
+    jz .unsupported_saved
+    test dword [rbp + EXT4_NODE.mode], 0o7000
+    jnz .unsupported_saved
+    mov eax, [r14 + EXT4_INODE_SIZE_LO]
+    cmp eax, [rbp + EXT4_NODE.size]
+    jne .unsupported_saved
+.preflight_setid_ready:
     cmp dword [rbp + EXT4_NODE.kind], 7
     je .preflight_inline_link
     cmp dword [r14 + EXT4_INODE_FLAGS], EXT4_EXTENTS_FL
@@ -7201,16 +7214,20 @@ ext4_snapshot_sync:
     lea rdx, [rel ext4_snapshot_dirty_rows]
     test byte [rdx + r12], 6
     jz .size_compare
-    ; Sticky directories are supported; set-ID and other special modes are not.
-    mov ecx, 0o7000
+    ; Sticky directories and removal of existing regular-file set-ID bits.
     cmp dword [rbp + EXT4_NODE.kind], 2
-    jne .metadata_mode_mask_ready
-    mov ecx, 0o6000
-.metadata_mode_mask_ready:
-    test word [r14 + EXT4_INODE_MODE], cx
+    je .metadata_directory_mode
+    test word [r14 + EXT4_INODE_MODE], 0o1000
     jnz .unsupported_saved
-    test dword [rbp + EXT4_NODE.mode], ecx
+    test dword [rbp + EXT4_NODE.mode], 0o7000
     jnz .unsupported_saved
+    jmp .metadata_mode_checked
+.metadata_directory_mode:
+    test word [r14 + EXT4_INODE_MODE], 0o6000
+    jnz .unsupported_saved
+    test dword [rbp + EXT4_NODE.mode], 0o6000
+    jnz .unsupported_saved
+.metadata_mode_checked:
     cmp eax, [rbp + EXT4_NODE.size]
     je .resize_checksum
     cmp dword [rbp + EXT4_NODE.kind], 2
@@ -13760,7 +13777,7 @@ kernel_user_exit_handler:
     or eax, r12d
     cmp eax, [r14 + EXT4_NODE.mode]
     je .sys_ret_zero
-    ; Namespace mutations and special-mode changes stay volatile.
+    ; Namespace mutations and unsupported special-mode changes stay volatile.
     cmp byte [rel kernel_user_snapshot_dirty], 1
     je .sys_chmod_volatile
     cmp dword [r14 + EXT4_NODE.kind], 1
@@ -13769,6 +13786,14 @@ kernel_user_exit_handler:
     jne .sys_chmod_volatile
 .sys_chmod_kind_ready:
     mov edx, [r14 + EXT4_NODE.mode]
+    cmp dword [r14 + EXT4_NODE.kind], 1
+    jne .sys_chmod_other_kind
+    test edx, 0o1000
+    jnz .sys_chmod_volatile
+    test eax, 0o7000
+    jnz .sys_chmod_volatile
+    jmp .sys_chmod_mode_checked
+.sys_chmod_other_kind:
     or edx, eax
     mov ecx, 0o7000
     cmp dword [r14 + EXT4_NODE.kind], 2
@@ -13777,6 +13802,7 @@ kernel_user_exit_handler:
 .sys_chmod_mask_ready:
     test edx, ecx
     jnz .sys_chmod_volatile
+.sys_chmod_mode_checked:
     mov [r14 + EXT4_NODE.mode], eax
     lea rax, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
     mov rdx, r14
@@ -16994,6 +17020,14 @@ kernel_user_exit_handler:
     jne .sys_chown_volatile
 .sys_chown_kind_ready:
     mov edx, [r14 + EXT4_NODE.mode]
+    cmp dword [r14 + EXT4_NODE.kind], 1
+    jne .sys_chown_other_kind
+    test edx, 0o1000
+    jnz .sys_chown_volatile
+    test eax, 0o7000
+    jnz .sys_chown_volatile
+    jmp .sys_chown_mode_checked
+.sys_chown_other_kind:
     or edx, eax
     mov ecx, 0o7000
     cmp dword [r14 + EXT4_NODE.kind], 2
@@ -17002,6 +17036,12 @@ kernel_user_exit_handler:
 .sys_chown_mask_ready:
     test edx, ecx
     jnz .sys_chown_volatile
+.sys_chown_mode_checked:
+    mov ecx, 4
+    cmp eax, [r14 + EXT4_NODE.mode]
+    je .sys_chown_dirty_ready
+    or ecx, 2
+.sys_chown_dirty_ready:
     mov [r14 + EXT4_NODE.uid], r12d
     mov [r14 + EXT4_NODE.gid], r13d
     mov [r14 + EXT4_NODE.mode], eax
@@ -17010,7 +17050,7 @@ kernel_user_exit_handler:
     sub rdx, rax
     shr rdx, 6
     lea rax, [rel ext4_snapshot_dirty_rows]
-    or byte [rax + rdx], 4
+    or byte [rax + rdx], cl
     mov byte [rel kernel_user_snapshot_dirty], 2
     jmp .sys_ret_zero
 .sys_chown_volatile:

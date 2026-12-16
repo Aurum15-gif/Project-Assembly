@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 6 status and next steps (M455 durable sticky directory permissions)
+## Stage 6 status and next steps (M456 durable set-ID removal)
 
 Stage 6 is the current stage. Its done-when test is **a static BusyBox shell
 runs scripted commands** under QEMU. M384 adds the pinned BusyBox source/build and ext4 NVMe image. M385 adds read-only
@@ -325,8 +325,10 @@ done-when test. Work on the real gaps, in this order:
    original inline symlinks without changing their target bytes. M454 extends
    ownership writeback to ordinary single-block extent-backed symlinks,
    verifying target bytes before publication. M455 permits durable sticky-bit
-   directory mode and owner changes while excluding set-ID modes. Next
-   advance other metadata writeback and crash consistency.
+   directory mode and owner changes while excluding set-ID modes. M456
+   durably removes existing set-ID bits on regular files through metadata-only
+   chmod or chown, without supporting new set-ID permissions. Next advance
+   other metadata writeback and crash consistency.
 3. **Processes.** `fork`/`vfork`/`clone` (copy or COW address space, fd table),
    `execve` of a static ELF from ext4 (reuse the Stage 4 loader), `wait4`/
    `waitid`, `exit_group` reaping, real pids, `getppid`.
