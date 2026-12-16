@@ -972,7 +972,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertTrue(written.accepted)
         self.assertEqual(written.return_value, ELF64_BOOTSTRAP_TEST_HELLO_LENGTH)
         self.assertEqual(written.output, ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0x87F)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0x97F)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x16)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x5B5)
         exited = self._dispatch(state, syscall_number=LINUX_SYS_EXIT, arg0=ELF64_BOOTSTRAP_TEST_EXIT_CODE)
@@ -2729,6 +2729,65 @@ class BootstrapSyscallTests(unittest.TestCase):
         read = call(LINUX_SYS_READ, arg0=dup, arg1=0x3000, arg2=8,
                     writable_ranges=((0x3000, 0x3010),))
         self.assertEqual((read.return_value, read.output), (3, b"F!!"))
+
+    def test_nested_directory_descriptors(self) -> None:
+        from ext4_model import ext4_build_namespace
+        from test_ext4_lookup import tree
+
+        records, blocks = tree()
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+        buf = 0x3000
+        writable = ((buf, buf + 512),)
+
+        def call(number, **kwargs):
+            return self._dispatch(state, syscall_number=number, **kwargs)
+
+        def op(path, dirfd=LINUX_AT_FDCWD, flags=LINUX_O_DIRECTORY):
+            return call(LINUX_SYS_OPENAT, arg0=dirfd, arg1=0x1000, arg2=flags,
+                        readable_ranges=((0x1000, 0x2000),),
+                        user_memory={0x1000: path + b"\0"}).return_value
+
+        def stat(fd):
+            result = call(LINUX_SYS_FSTAT, arg0=fd, arg1=buf, writable_ranges=writable)
+            self.assertEqual(result.return_value, 0)
+            return result.output
+
+        def dents(fd, count=512):
+            return call(LINUX_SYS_GETDENTS64, arg0=fd, arg1=buf, arg2=count,
+                        writable_ranges=writable)
+
+        directory = op(b"/usr")
+        self.assertEqual(directory, 3)
+        self.assertEqual(struct.unpack_from("<Q", stat(directory), 8)[0], 11)
+        dot = dents(directory, 24)
+        self.assertEqual((dot.return_value, dot.output[19:21]), (24, b".\0"))
+        duplicate = call(LINUX_SYS_DUP, arg0=directory).return_value
+        self.assertEqual(call(LINUX_SYS_LSEEK, arg0=duplicate, arg1=0, arg2=1).return_value, 12)
+        result = dents(duplicate)
+        names = []
+        at = 0
+        while at < len(result.output):
+            _, cookie, reclen, dtype = struct.unpack_from("<QqHB", result.output, at)
+            names.append((result.output[at+19:at+reclen].split(b"\0", 1)[0], dtype))
+            at += reclen
+        self.assertEqual(names, [(b"..", 4), (b"busybox", 8), (b"sh", 10),
+                                 (b"up", 10), (b"dangling", 10)])
+        self.assertEqual(cookie, 4096)
+        self.assertEqual(dents(directory).return_value, 0)
+        parent = op(b"..", directory)
+        self.assertEqual(struct.unpack_from("<Q", stat(parent), 8)[0], 2)
+        sibling = op(b"../tests", directory)
+        self.assertEqual(struct.unpack_from("<Q", stat(sibling), 8)[0], 12)
+        self.assertEqual(call(LINUX_SYS_CLOSE, arg0=directory).return_value, 0)
+        fd = op(b"sh", duplicate, 0)
+        self.assertEqual(struct.unpack_from("<Q", stat(fd), 8)[0], 13)
+        self.assertEqual(op(b"run.sh", sibling, 0), 7)
+        pathstat = call(LINUX_SYS_NEWFSTATAT, arg0=duplicate, arg1=0x1000, arg2=buf,
+                        readable_ranges=((0x1000, 0x2000),),
+                        user_memory={0x1000: b"sh\0"}, writable_ranges=writable)
+        self.assertEqual((pathstat.return_value, pathstat.output), (0, stat(fd)))
+        self.assertEqual(call(LINUX_SYS_FCHDIR, arg0=duplicate).return_value, -LINUX_EOPNOTSUPP)
 
     def test_snapshot_root_fd_uses_mounted_directory(self) -> None:
         from ext4_model import ext4_build_namespace

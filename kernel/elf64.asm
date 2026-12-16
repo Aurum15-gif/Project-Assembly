@@ -3246,7 +3246,7 @@ kernel_elf64_test_image:
     pop r14
     pop r12
     pop rbx
-    jmp .verify_nested
+    jmp .verify_nested_dirfd
 .bad_directory:
     ud2
 
@@ -3327,6 +3327,69 @@ kernel_elf64_test_image:
     db '/hello.txt', 0
     db 'Overwritten in place by the Project Assembly OS.', 10
     db 'Project Assembly: CPL3 ext4 open/read verified /hello.txt', 13, 10
+    ; M399: exercise a real non-root dirfd on every boot fixture.
+.verify_nested_dirfd:
+    lea rdi, [rel .nested_dir_path]
+    mov esi, LINUX_O_DIRECTORY
+    mov eax, LINUX_SYS_OPEN
+    syscall
+    cmp eax, 4
+    jne .bad_dirfd
+    mov r14d, eax
+    mov edi, eax
+    mov rsi, rsp
+    mov eax, LINUX_SYS_FSTAT
+    syscall
+    test eax, eax
+    jnz .bad_dirfd
+    mov r12, [rsp + 8]
+    cmp r12, 2
+    jbe .bad_dirfd
+    mov edi, r14d
+    mov rsi, rsp
+    mov edx, 24
+    mov eax, LINUX_SYS_GETDENTS64
+    syscall
+    cmp eax, 24
+    jne .bad_dirfd
+    cmp [rsp], r12
+    jne .bad_dirfd
+    cmp byte [rsp + 18], 4
+    jne .bad_dirfd
+    cmp word [rsp + 19], '.'
+    jne .bad_dirfd
+    mov edi, r14d
+    lea rsi, [rel .parent_path]
+    mov edx, LINUX_O_DIRECTORY
+    mov eax, LINUX_SYS_OPENAT
+    syscall
+    cmp eax, 5
+    jne .bad_dirfd
+    mov r12d, eax
+    mov edi, eax
+    mov rsi, rsp
+    mov eax, LINUX_SYS_FSTAT
+    syscall
+    test eax, eax
+    jnz .bad_dirfd
+    cmp qword [rsp + 8], 2
+    jne .bad_dirfd
+    mov edi, r12d
+    mov eax, LINUX_SYS_CLOSE
+    syscall
+    test eax, eax
+    jnz .bad_dirfd
+    mov edi, r14d
+    mov eax, LINUX_SYS_CLOSE
+    syscall
+    test eax, eax
+    jnz .bad_dirfd
+    jmp .verify_nested
+.bad_dirfd:
+    ud2
+.parent_path:
+    db '..', 0
+    times (ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE - ($ - kernel_elf64_test_image - 0x1000)) db 0
 kernel_elf64_test_image_end:
 
 section .bss nobits alloc noexec write align=16

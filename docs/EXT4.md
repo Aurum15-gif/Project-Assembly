@@ -168,3 +168,15 @@ open-description offset. Negative positions return EINVAL; bad descriptors
 return EBADF, directory reads EISDIR, and nonseekable descriptors ESPIPE.
 Positional writes and vectored positional I/O remain unsupported. The
 sequential read hot path is unchanged.
+
+## M399 directory descriptions
+
+Each directory description pins its own snapshot node in the slot formerly
+holding the root inode number; its byte cookie remains at offset 24. The
+32-byte row and split file/directory pool sizes are unchanged. `openat`
+and nonempty stat paths start at the selected directory, absolute paths
+ignore dirfd, and dot/dot-dot use the namespace walker. `fstat`, empty-path
+statx, `getdents64` and seek use the selected row. Dup shares its cookie;
+independent opens do not. `AT_FDCWD` still names root. Non-root `fchdir`
+returns EOPNOTSUPP until cwd support is implemented. The normal CPL3 boot
+probe opens lost+found, checks its dot entry and opens its parent via dirfd.
