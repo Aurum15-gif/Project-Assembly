@@ -16,6 +16,10 @@
 %define EXT4_SB_CREATOR_OS     0x48
 %define EXT4_OS_LINUX            0
 %define EXT4_SB_DESC_SIZE        0xFE
+%define EXT4_SB_UUID             0x68
+%define EXT4_SB_CHECKSUM_TYPE    0x175
+%define EXT4_SB_CHECKSUM_SEED    0x270
+%define EXT4_CSUM_TYPE_CRC32C    1
 %define EXT4_FEATURE_INCOMPAT_64BIT 0x80
 %define EXT4_FEATURE_INCOMPAT_FILETYPE 0x02
 %define EXT4_FEATURE_INCOMPAT_EXTENTS 0x40
@@ -45,6 +49,10 @@
 %define EXT4_INODE_FLAGS         0x20
 %define EXT4_INODE_BLOCK         0x28
 %define EXT4_INODE_SIZE_HI       0x6C
+%define EXT4_INODE_GENERATION    0x64
+%define EXT4_INODE_CHECKSUM_LO   0x7C
+%define EXT4_INODE_EXTRA_ISIZE   0x80
+%define EXT4_INODE_CHECKSUM_HI   0x82
 %define EXT4_S_IFMT              0xF000
 %define EXT4_S_IFDIR             0x4000
 %define EXT4_EXTENTS_FL          0x00080000

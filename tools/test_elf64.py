@@ -2789,9 +2789,21 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(write(fd, b"Z"), 1)
         self.assertEqual(call(LINUX_SYS_SYNC), 0)
         self.assertEqual(state.snapshot_disk_blocks[20][:1], b"Z")
-        self.assertEqual(write(fd, b"G", 8195), 1)
-        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=8195), 0)
+        self.assertEqual(write(fd, b"G", 8197), 1)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_files[13], (8198, (20, 42, 31)))
+        self.assertEqual(state.snapshot_disk_blocks[31][:6], b"123\0\0G")
+        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=8194), 0)
+        self.assertEqual(call(LINUX_SYS_FDATASYNC, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_files[13], (8194, (20, 42, 31)))
+        self.assertEqual(state.snapshot_disk_blocks[31], b"12" + b"\0" * 4094)
+        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=8198), 0)
+        self.assertEqual(call(LINUX_SYS_SYNCFS, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_blocks[31][:6], b"12\0\0\0\0")
+        self.assertEqual(write(fd, b"G", 12288), 1)
+        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=8198), 0)
         self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), -LINUX_EOPNOTSUPP)
+        self.assertEqual(state.snapshot_disk_files[13], (8198, (20, 42, 31)))
 
         for mapping, expected in (
             ((20, 42, None), -LINUX_EOPNOTSUPP),

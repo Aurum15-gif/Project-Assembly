@@ -2243,6 +2243,7 @@ class BootstrapSyscallState:
         if not self.snapshot_data_only:
             return -LINUX_EOPNOTSUPP
         plan = []
+        resize_plan = {}
         seen = set()
         block_size = self.root_block_size
 
@@ -2262,9 +2263,14 @@ class BootstrapSyscallState:
             if mapping is None or node.mode & 0o6000:
                 return unsupported()
             size, physical = mapping
-            if (len(node.data) != size or not 0 < size <= EXT4_CACHE_BYTES
+            if (not 0 < size <= EXT4_CACHE_BYTES
                     or len(physical) != (size + block_size - 1) // block_size):
                 return bad()
+            new_size = len(node.data)
+            if new_size != size:
+                if not new_size or (new_size - 1) // block_size != (size - 1) // block_size:
+                    return unsupported()
+                resize_plan[ino] = (new_size, physical)
             for logical, block in enumerate(physical):
                 if block is None:
                     return unsupported()
@@ -2272,7 +2278,10 @@ class BootstrapSyscallState:
                     return bad()
                 seen.add(block)
                 start = logical * block_size
-                plan.append((block, node.data[start:start + block_size]))
+                data = node.data[start:start + block_size]
+                if new_size < size and logical == len(physical) - 1:
+                    data = data.ljust(block_size, b"\0")
+                plan.append((block, data))
                 if len(plan) > EXT4_CACHE_BYTES // 1024:
                     return bad()
         if not plan:
@@ -2284,6 +2293,7 @@ class BootstrapSyscallState:
             if original is None or len(original) != block_size:
                 return bad()
             self.snapshot_disk_blocks[block] = data + original[len(data):]
+        self.snapshot_disk_files.update(resize_plan)
         self.snapshot_dirty = False
         self.snapshot_data_only = False
         self.snapshot_dirty_inodes.clear()
@@ -2958,8 +2968,13 @@ class BootstrapSyscallState:
             capacity = new_capacity
         self.snapshot_used = used
         self.snapshot_capacities[inode] = capacity
+        eligible = (inode in self.snapshot_disk_files and node.kind == 1
+                    and size > 0 and len(node.data) > 0
+                    and rounded(size) == rounded(len(node.data)))
         self._publish_snapshot_file(replace(node, data=node.data[:size].ljust(size, b"\0"),
-                                            blocks=rounded(size) // 512))
+                                            blocks=node.blocks if eligible and (not self.snapshot_dirty or self.snapshot_data_only)
+                                            else rounded(size) // 512),
+                                    data_only=eligible)
         return 0
 
     def _write_snapshot_file(self, opened, address, count, offset, readable_ranges, user_memory):

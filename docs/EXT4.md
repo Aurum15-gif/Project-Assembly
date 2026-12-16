@@ -590,3 +590,25 @@ native boot gate also runs the nested fixture with writes across a block
 boundary and two dirty inodes, and checks the resulting disk copy with debugfs
 and e2fsck. Sparse allocation, persistent resizing and metadata transactions
 remain deferred.
+
+## M424 persistent tail resize
+
+Eligible original regular files can grow or shrink to a nonzero size without
+changing the number of logical blocks. All blocks must already be initialized
+and mapped. Crossing an allocation boundary or resizing to zero keeps the
+snapshot volatile, even if a later resize restores the old size. This slice
+requires 256-byte Linux inodes with both CRC32C checksum fields and valid
+extra_isize for size-changing writeback. The seed comes from s_checksum_seed
+when CSUM_SEED is enabled, otherwise CRC32C(~0, s_uuid). Inode CRC covers the
+little-endian inode number, generation and complete inode with checksum fields
+zeroed. Preflight checks the existing inode checksum, rejects data aliases
+with planned inode-table blocks, and preserves the allocation count. Shrink
+zeros the final block after EOF. Growth exposes zero-filled gaps. Data FUA
+and readback complete before inode i_size and its checksum are updated by
+full inode-table-block read-modify-write, FUA and full-block readback. Multiple
+inodes sharing a table block are reloaded separately. Failures latch EIO and
+retain dirty state; this is not journaled or crash-atomic, and data can reach
+disk before size publication. The nested QEMU probe grows the file by one byte
+across the final block boundary of the write (not allocation), and host debugfs
+checks the exact new length/content; e2fsck checks consistency. General block
+allocation, freeing, zero-length truncation and timestamps remain deferred.

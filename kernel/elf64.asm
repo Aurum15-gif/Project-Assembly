@@ -3549,11 +3549,11 @@ kernel_elf64_test_image:
     mov r12d, eax
     mov edi, eax
     lea rsi, [rel .mapped_changed]
-    mov edx, 5
-    mov r10d, 4094
+    mov edx, 6
+    mov r10d, 8190
     mov eax, LINUX_SYS_PWRITE64
     syscall
-    cmp eax, 5
+    cmp eax, 6
     jne .bad_snapshot_write
     mov edi, r12d
     mov eax, LINUX_SYS_CLOSE
@@ -3562,7 +3562,7 @@ kernel_elf64_test_image:
     jnz .bad_snapshot_write
     jmp .sync_snapshot_write
 .mapped_changed:
-    db 'XY123'
+    db 'XY1234'
     ; M402: write beyond the original block reservation, verify a zero
     ; gap through another descriptor, then restore the original size.
 .verify_resize:

@@ -5789,10 +5789,64 @@ ext4_write_block:
     mov eax, 1
     ret
 
-; M423: preflight every dirty original regular file, then write only
-; initialized mapped blocks. No metadata is changed. State 1 is unsupported,
-; 2 is data-only. Failed I/O latches EIO (a command may still be outstanding).
-; Plan records are (physical block, snapshot source, logical byte count).
+; M424: raw reflected CRC32C, no final complement.
+; EAX=initial CRC, RDI=bytes, ECX=count -> EAX=CRC.
+ext4_crc32c:
+    test ecx, ecx
+    jz .done
+.byte:
+    movzx edx, byte [rdi]
+    xor eax, edx
+    mov edx, 8
+.bit:
+    shr eax, 1
+    jnc .next_bit
+    xor eax, 0x82F63B78
+.next_bit:
+    dec edx
+    jnz .bit
+    inc rdi
+    dec ecx
+    jnz .byte
+.done:
+    ret
+
+; RDI=256-byte inode with validated extra_isize, ESI=inode number.
+; Calculate the inode checksum with both checksum fields logically zero.
+; Restore both fields before returning; no DMA or publication here.
+ext4_inode_checksum:
+    push r12
+    push r13
+    push r14
+    sub rsp, 16
+    mov r12, rdi
+    mov [rsp], esi
+    mov eax, [r12 + EXT4_INODE_GENERATION]
+    mov [rsp + 4], eax
+    movzx r13d, word [r12 + EXT4_INODE_CHECKSUM_LO]
+    movzx r14d, word [r12 + EXT4_INODE_CHECKSUM_HI]
+    mov word [r12 + EXT4_INODE_CHECKSUM_LO], 0
+    mov word [r12 + EXT4_INODE_CHECKSUM_HI], 0
+    mov eax, [rel ext4_checksum_seed]
+    mov rdi, rsp
+    mov ecx, 8
+    call ext4_crc32c
+    mov rdi, r12
+    mov ecx, 256
+    call ext4_crc32c
+    mov [r12 + EXT4_INODE_CHECKSUM_LO], r13w
+    mov [r12 + EXT4_INODE_CHECKSUM_HI], r14w
+    add rsp, 16
+    pop r14
+    pop r13
+    pop r12
+    ret
+
+; M424: preflight original regular files; allow a nonzero size change only
+; inside the existing final allocated block. Data before inode publication.
+; State 1 is unsupported; 2 is eligible data or tail-resize. EIO latches.
+; Data plan records: physical block, snapshot source, u32 length, zero-tail flag.
+; Inode plan records (indexed by row): inode-table block, old size, new size.
 ext4_snapshot_sync:
     cmp byte [rel ext4_writeback_failed], 0
     jne .io_error
@@ -5817,6 +5871,11 @@ ext4_snapshot_sync:
     jz .bad
     cmp eax, EXT4_CACHE_MAX_NODES
     ja .bad
+    lea rdi, [rel ext4_resize_plan]
+    xor eax, eax
+    mov ecx, EXT4_CACHE_MAX_NODES * 2
+    cld
+    rep stosq
     xor r12d, r12d                      ; row index
     xor r13d, r13d                      ; plan count
 .preflight_row:
@@ -5864,7 +5923,54 @@ ext4_snapshot_sync:
     jne .bad
     mov eax, [r14 + EXT4_INODE_SIZE_LO]
     cmp eax, [rbp + EXT4_NODE.size]
+    je .size_ready
+    ; No allocation/free, sparse conversion or zero-length transition.
+    test eax, eax
+    jz .unsupported_saved
+    cmp eax, EXT4_CACHE_BYTES
+    ja .bad
+    mov edx, [rel ext4_block_size]
+    dec eax
+    mov ecx, [rbp + EXT4_NODE.size]
+    dec ecx
+    neg edx
+    and eax, edx
+    and ecx, edx
+    cmp eax, ecx
+    jne .unsupported_saved
+    ; Restrict inode writes to the verified 256-byte CRC32C layout.
+    test dword [rel ext4_feature_ro_compat], EXT4_FEATURE_RO_COMPAT_METADATA_CSUM
+    jz .unsupported_saved
+    cmp byte [rel ext4_checksum_type], EXT4_CSUM_TYPE_CRC32C
+    jne .unsupported_saved
+    cmp dword [rel ext4_inode_size], 256
+    jne .unsupported_saved
+    movzx eax, word [r14 + EXT4_INODE_EXTRA_ISIZE]
+    cmp eax, 4
+    jb .unsupported_saved
+    cmp eax, 128
+    ja .unsupported_saved
+    test eax, 3
+    jnz .unsupported_saved
+    mov rdi, r14
+    mov esi, [rbp + EXT4_NODE.inode]
+    call ext4_inode_checksum
+    cmp ax, [r14 + EXT4_INODE_CHECKSUM_LO]
     jne .bad
+    shr eax, 16
+    cmp ax, [r14 + EXT4_INODE_CHECKSUM_HI]
+    jne .bad
+    lea rdx, [rel ext4_resize_plan]
+    mov rax, r12
+    shl rax, 4
+    add rdx, rax
+    mov rax, [rel ext4_inode_disk_block]
+    mov [rdx], rax
+    mov eax, [r14 + EXT4_INODE_SIZE_LO]
+    mov [rdx + 8], eax
+    mov eax, [rbp + EXT4_NODE.size]
+    mov [rdx + 12], eax
+.size_ready:
     xor r15d, r15d                     ; byte offset within the file
 .preflight_block:
     cmp r15d, [rbp + EXT4_NODE.size]
@@ -5901,6 +6007,18 @@ ext4_snapshot_sync:
     cmp eax, ecx
     cmova eax, ecx
     mov [rdx + 16], rax
+    ; Shrinking clears the now-unused final-block tail before i_size changes.
+    cmp eax, ecx
+    je .record_done
+    lea r8, [rel ext4_resize_plan]
+    mov rax, r12
+    shl rax, 4
+    add r8, rax
+    mov eax, [r8 + 8]
+    cmp eax, [r8 + 12]
+    jbe .record_done
+    mov dword [rdx + 20], 1
+.record_done:
     inc r13d
     add r15d, ecx
     jmp .preflight_block
@@ -5910,6 +6028,25 @@ ext4_snapshot_sync:
 .preflight_done:
     test r13d, r13d
     jz .bad
+    ; A data block must not alias any inode-table block in the resize plan.
+    lea rdx, [rel ext4_resize_plan]
+    mov r15d, EXT4_CACHE_MAX_NODES
+.check_inode_block:
+    mov rax, [rdx]
+    test rax, rax
+    jz .next_inode_block
+    lea rdi, [rel ext4_writeback_plan]
+    mov ecx, r13d
+.check_inode_alias:
+    cmp [rdi], rax
+    je .bad
+    add rdi, 24
+    dec ecx
+    jnz .check_inode_alias
+.next_inode_block:
+    add rdx, 16
+    dec r15d
+    jnz .check_inode_block
     lea r12, [rel ext4_writeback_plan]
 .write_block:
     mov r14, [r12]
@@ -5926,6 +6063,13 @@ ext4_snapshot_sync:
     mov ecx, ebp
     cld
     rep movsb
+    cmp dword [r12 + 20], 0
+    je .write_data
+    mov ecx, [rel ext4_block_size]
+    sub ecx, ebp
+    xor eax, eax
+    rep stosb
+.write_data:
     mov rsi, r14
     cmp rsi, [rel ext4_block_count]
     jae .bad
@@ -5955,9 +6099,85 @@ ext4_snapshot_sync:
     mov ecx, ebp
     repe cmpsb
     jne .bad
+    cmp dword [r12 + 20], 0
+    je .next_data_block
+    mov ecx, [rel ext4_block_size]
+    sub ecx, ebp
+    xor eax, eax
+    repe scasb
+    jne .bad
+.next_data_block:
     add r12, 24
     dec r13d
     jnz .write_block
+    ; Publish each changed inode only after every data block has read back.
+    ; Reload the table block for each inode: multiple inodes may share it.
+    xor r12d, r12d
+.metadata_row:
+    cmp r12d, [rel ext4_namespace + EXT4_NAMESPACE.count]
+    jae .sync_success
+    lea r13, [rel ext4_resize_plan]
+    mov rax, r12
+    shl rax, 4
+    add r13, rax
+    cmp qword [r13], 0
+    je .next_metadata
+    mov rbp, r12
+    shl rbp, 6
+    lea rax, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
+    add rbp, rax
+    mov edi, [rbp + EXT4_NODE.inode]
+    call ext4_load_inode
+    test rax, rax
+    jz .bad
+    mov r14, rax
+    mov rax, [rel ext4_inode_disk_block]
+    cmp rax, [r13]
+    jne .bad
+    mov eax, [r13 + 8]
+    cmp [r14 + EXT4_INODE_SIZE_LO], eax
+    jne .bad
+    mov rdi, r14
+    mov esi, [rbp + EXT4_NODE.inode]
+    call ext4_inode_checksum
+    cmp ax, [r14 + EXT4_INODE_CHECKSUM_LO]
+    jne .bad
+    shr eax, 16
+    cmp ax, [r14 + EXT4_INODE_CHECKSUM_HI]
+    jne .bad
+    mov eax, [r13 + 12]
+    mov [r14 + EXT4_INODE_SIZE_LO], eax
+    mov rdi, r14
+    mov esi, [rbp + EXT4_NODE.inode]
+    call ext4_inode_checksum
+    mov [r14 + EXT4_INODE_CHECKSUM_LO], ax
+    shr eax, 16
+    mov [r14 + EXT4_INODE_CHECKSUM_HI], ax
+    lea rdi, [rel ext4_inode_block]
+    mov rsi, [r13]
+    ; Checked block-to-LBA conversion was already performed on load.
+    mov ecx, [rel ext4_lba_shift]
+    shl rsi, cl
+    mov edx, [rel ext4_lbas_per_block]
+    dec edx
+    call nvme_io_write_lba_fua
+    test eax, eax
+    jnz .bad
+    lea rdi, [rel ext4_data_block]
+    mov rsi, [r13]
+    call ext4_read_block
+    test eax, eax
+    jnz .bad
+    lea rdi, [rel ext4_data_block]
+    lea rsi, [rel ext4_inode_block]
+    mov ecx, [rel ext4_block_size]
+    cld
+    repe cmpsb
+    jne .bad
+.next_metadata:
+    inc r12d
+    jmp .metadata_row
+.sync_success:
     lea rdi, [rel ext4_snapshot_dirty_rows]
     xor eax, eax
     mov ecx, EXT4_CACHE_MAX_NODES
@@ -6041,6 +6261,7 @@ ext4_load_inode:
     add rsi, rax
     jc .inode_fail
     mov [rel ext4_inode_offset], edx
+    mov [rel ext4_inode_disk_block], rsi
     lea rdi, [rel ext4_inode_block]
     call ext4_read_block
     test eax, eax
@@ -6341,6 +6562,19 @@ ext4_read_hello:
     mov [rel ext4_inode_count], eax
     mov eax, [rsi + EXT4_SB_FEATURE_RO_COMPAT]
     mov [rel ext4_feature_ro_compat], eax
+    mov al, [rsi + EXT4_SB_CHECKSUM_TYPE]
+    mov [rel ext4_checksum_type], al
+    test dword [rsi + EXT4_SB_FEATURE_INCOMPAT], EXT4_FEATURE_INCOMPAT_CSUM_SEED
+    jz .hello_uuid_seed
+    mov eax, [rsi + EXT4_SB_CHECKSUM_SEED]
+    jmp .hello_seed_ready
+.hello_uuid_seed:
+    mov eax, -1
+    lea rdi, [rsi + EXT4_SB_UUID]
+    mov ecx, 16
+    call ext4_crc32c
+.hello_seed_ready:
+    mov [rel ext4_checksum_seed], eax
     ; Cache the filesystem block count so extents cannot address beyond it.
     mov eax, [rsi + EXT4_SB_BLOCKS_COUNT_LO]
     mov [rel ext4_block_count], eax
@@ -8314,6 +8548,35 @@ ext4_snapshot_resize:
     cld
     rep stosb
 .publish:
+    ; A same-block-count regular-file resize is eligible for on-disk
+    ; publication. All allocation-changing/namespace mutations stay volatile.
+    cmp byte [rel kernel_user_snapshot_dirty], 1
+    je .volatile_resize
+    cmp dword [r8 + EXT4_NODE.kind], 1
+    jne .volatile_resize
+    mov eax, [r8 + EXT4_NODE.size]
+    test eax, eax
+    jz .volatile_resize
+    test r9d, r9d
+    jz .volatile_resize
+    mov ecx, [r11 + EXT4_NAMESPACE.block_size]
+    neg ecx
+    dec eax
+    lea edx, [r9d - 1]
+    and eax, ecx
+    and edx, ecx
+    cmp eax, edx
+    jne .volatile_resize
+    mov [r8 + EXT4_NODE.size], r9d
+    lea rax, [r11 + EXT4_NAMESPACE.nodes]
+    mov rdx, r8
+    sub rdx, rax
+    shr rdx, 6
+    lea rax, [rel ext4_snapshot_dirty_rows]
+    mov byte [rax + rdx], 1
+    mov byte [rel kernel_user_snapshot_dirty], 2
+    jmp .unchanged
+.volatile_resize:
     mov [r8 + EXT4_NODE.size], r9d
     mov ecx, [r11 + EXT4_NAMESPACE.block_size]
     lea eax, [r9 + rcx - 1]
@@ -15625,7 +15888,7 @@ kernel_user_exit_handler:
     rep movsb
     cmp byte [rel kernel_user_snapshot_dirty], 1
     je .sys_write_ext4_dirty_done
-    ; Only same-size writes can reach here without state 1. Track the
+    ; Only eligible data or tail-resize writes reach here without state 1. Track the
     ; stable inode row, not the descriptor, so aliases share dirty state.
     lea rax, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
     mov rdx, r12
@@ -18432,7 +18695,13 @@ ext4_lbas_per_block:
     resd 1
 ext4_inode_offset:
     resd 1
+ext4_checksum_seed:
+    resd 1
+ext4_checksum_type:
+    resb 1
 alignb 8
+ext4_inode_disk_block:
+    resq 1
 ext4_block_count:
     resq 1
 alignb 8
@@ -18462,6 +18731,8 @@ ext4_snapshot_dirty_rows:
 alignb 8
 ext4_writeback_plan:
     resq 3 * (EXT4_CACHE_BYTES / 1024)
+ext4_resize_plan:
+    resq 2 * EXT4_CACHE_MAX_NODES
 ext4_snapshot_free_blocks:
     resb EXT4_CACHE_BYTES / 1024
 ext4_snapshot_plan_blocks:
