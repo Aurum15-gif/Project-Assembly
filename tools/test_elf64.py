@@ -3265,6 +3265,97 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(state.namespace[13].mtime, old.mtime)
         self.assertEqual(call(LINUX_SYS_SYNC), 0)
 
+    def test_snapshot_automatic_namespace_times(self) -> None:
+        from dataclasses import replace
+        from elf64_model import (LINUX_SYS_LINK, LINUX_SYS_MKDIR, LINUX_SYS_RMDIR,
+                                 LINUX_SYS_RENAME, LINUX_SYS_SYMLINK, LINUX_SYS_UNLINK,
+                                 LINUX_SYS_SYNC)
+        from ext4_model import ext4_build_namespace, ext4_namespace_lookup
+        from test_ext4_lookup import tree
+
+        records, blocks = tree()
+        state = BootstrapSyscallState(boot_epoch_seconds=1700000000, monotonic_ns=1)
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+        old = ((-1, 7), (42, 8), (9, 10))
+        for ino, node in list(state.namespace.items()):
+            state.namespace[ino] = replace(node, atime=old[0], mtime=old[1], ctime=old[2])
+
+        def lookup(path):
+            return ext4_namespace_lookup(state.namespace, 2, path, follow=False)
+
+        def times(ino):
+            n = state.namespace[ino]
+            return n.atime, n.mtime, n.ctime
+
+        def call(number, path, other=None, **kw):
+            mem = {0x1000: path + b"\0"}
+            if other is not None:
+                mem[0x2000] = other + b"\0"
+                kw["arg1"] = 0x2000
+            return self._dispatch(state, syscall_number=number, arg0=0x1000,
+                                  readable_ranges=((0x1000, 0x1100), (0x2000, 0x2100)),
+                                  user_memory=mem, **kw).return_value
+
+        def create(path):
+            return self._dispatch(state, syscall_number=LINUX_SYS_OPENAT,
+                                  arg0=LINUX_AT_FDCWD, arg1=0x1000, arg2=0xC2, arg3=0o600,
+                                  readable_ranges=((0x1000, 0x1100),),
+                                  user_memory={0x1000: path + b"\0"}).return_value
+
+        def advance(n):
+            state.monotonic_ns = n * 1_000_000_000 + n
+            return (1700000000 + n, n)
+
+        stamp = advance(1)
+        fd = create(b"/bin/new")
+        self.assertGreaterEqual(fd, 0)
+        new = lookup(b"/bin/new")
+        self.assertEqual(times(new), (stamp,) * 3)
+        self.assertEqual(times(11), (old[0], stamp, stamp))
+        self.assertEqual(times(13), old)
+        stamp2 = advance(2)
+        self.assertEqual(call(LINUX_SYS_MKDIR, b"/tests/dir", arg1=0o755), 0)
+        directory = lookup(b"/tests/dir")
+        self.assertEqual(times(directory), (stamp2,) * 3)
+        self.assertEqual(times(12), (old[0], stamp2, stamp2))
+        stamp3 = advance(3)
+        self.assertEqual(call(LINUX_SYS_SYMLINK, b"new", b"/bin/sym"), 0)
+        self.assertEqual(times(lookup(b"/bin/sym")), (stamp3,) * 3)
+        self.assertEqual(times(11), (old[0], stamp3, stamp3))
+        stamp4 = advance(4)
+        self.assertEqual(call(LINUX_SYS_LINK, b"/bin/new", b"/tests/alias"), 0)
+        self.assertEqual(times(new), (stamp, stamp, stamp4))
+        self.assertEqual(times(12), (old[0], stamp4, stamp4))
+        self.assertEqual(times(11), (old[0], stamp3, stamp3))
+        advance(5)
+        before = dict(state.namespace)
+        self.assertEqual(call(LINUX_SYS_RENAME, b"/bin/new", b"/tests/alias"), 0)
+        self.assertEqual(create(b"/bin/new"), -LINUX_EEXIST)
+        self.assertEqual(call(LINUX_SYS_UNLINK, b"/missing"), -LINUX_ENOENT)
+        self.assertEqual(state.namespace, before)
+        stamp6 = advance(6)
+        self.assertEqual(call(LINUX_SYS_RENAME, b"/bin/new", b"/tests/run.sh"), 0)
+        self.assertEqual(times(new), (stamp, stamp, stamp6))
+        self.assertEqual(times(15), (old[0], old[1], stamp6))
+        self.assertEqual(times(11), (old[0], stamp6, stamp6))
+        self.assertEqual(times(12), (old[0], stamp6, stamp6))
+        stamp7 = advance(7)
+        self.assertEqual(call(LINUX_SYS_UNLINK, b"/tests/alias"), 0)
+        self.assertEqual(times(new), (stamp, stamp, stamp7))
+        self.assertEqual(times(12), (old[0], stamp7, stamp7))
+        stamp8 = advance(8)
+        self.assertEqual(call(LINUX_SYS_RMDIR, b"/tests/dir"), 0)
+        self.assertEqual(times(directory), (stamp2, stamp2, stamp8))
+        self.assertEqual(times(12), (old[0], stamp8, stamp8))
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_SYNC).return_value,
+                         -LINUX_EOPNOTSUPP)
+        self.assertEqual(state.snapshot_ctime_dirty_inodes, set())
+        self.assertEqual(state.snapshot_mtime_dirty_inodes, set())
+        state.monotonic_ns = None
+        self.assertEqual(call(LINUX_SYS_MKDIR, b"/tests/reused", arg1=0o755), 0)
+        self.assertEqual(times(lookup(b"/tests/reused")), ((0, 0),) * 3)
+        self.assertEqual(times(12), (old[0], stamp8, stamp8))
+
     def test_snapshot_bounded_writes(self) -> None:
         from ext4_model import ext4_build_namespace
         from test_ext4_lookup import tree

@@ -1,0 +1,9 @@
+M467 — Automatic namespace timestamps
+=====================================
+
+Stamp newly created inode atime/mtime/ctime, changed parent mtime/ctime,
+and affected existing inode ctime after successful namespace publication.
+Preserve no-op/failure and missing-clock behavior; namespace writeback
+remains unsupported. Behavioral reference tests cover create, mkdir,
+symlink, link, rename replacement/no-op, unlink, rmdir and row reuse.
+Native validation pending; no dedicated new QEMU fixture.

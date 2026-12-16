@@ -551,3 +551,5 @@ Notes:
 | M465 | Automatically update metadata ctime | [progress note](progress/assembly-m465-progress-info.txt) |
 
 | M466 | Automatic regular-file data timestamps | [progress note](progress/assembly-m466-progress-info.txt) |
+
+| M467 | Automatic namespace timestamps | [progress note](progress/assembly-m467-progress-info.txt) |

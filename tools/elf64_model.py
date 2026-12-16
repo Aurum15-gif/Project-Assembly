@@ -2759,6 +2759,8 @@ class BootstrapSyscallState:
                 self._publish_snapshot_file(replace(parent, data=bytes(directory),
                                                     nlink=parent.nlink - int(is_dir)))
                 self._publish_snapshot_file(replace(node, nlink=0 if is_dir else node.nlink - 1))
+                self._touch_snapshot_ctime(parent, data_change=True)
+                self._touch_snapshot_ctime(node)
                 return 0
         return -LINUX_ENOENT
 
@@ -2877,7 +2879,7 @@ class BootstrapSyscallState:
             self._touch_snapshot_ctime(node)
         return 0
 
-    def _touch_snapshot_ctime(self, previous, *, data_change=False):
+    def _touch_snapshot_ctime(self, previous, *, data_change=False, created=False):
         """Automatically stamp ctime and, for data changes, mtime."""
         if not self.boot_epoch_seconds or self.monotonic_ns is None or self.monotonic_ns < 0:
             return
@@ -2885,8 +2887,10 @@ class BootstrapSyscallState:
         ino = previous.inode
         stamp = (self.boot_epoch_seconds + seconds, nanos)
         changes = {"ctime": stamp}
-        if data_change:
+        if data_change or created:
             changes["mtime"] = stamp
+        if created:
+            changes["atime"] = stamp
         self.namespace[ino] = replace(self.namespace[ino], **changes)
         if self.snapshot_data_only:
             self.snapshot_disk_times.setdefault(ino, (previous.atime, previous.mtime, previous.ctime))
@@ -3130,6 +3134,8 @@ class BootstrapSyscallState:
         directory[position + 8:position + 8 + len(name)] = name
         self._publish_snapshot_file(replace(parent, data=bytes(directory)))
         self._publish_snapshot_file(replace(node, nlink=node.nlink + 1))
+        self._touch_snapshot_ctime(parent, data_change=True)
+        self._touch_snapshot_ctime(node)
         return 0
 
     def _rename_snapshot_file(self, old, oldfd, new, newfd, flags, readable_ranges, user_memory):
@@ -3311,6 +3317,12 @@ class BootstrapSyscallState:
             node = replace(node, data=bytes(data))
         if is_dir or (node.parent == old_parent and node.name == old_name):
             self._publish_snapshot_file(replace(node, parent=new_parent, name=new_name))
+        self._touch_snapshot_ctime(self.namespace[old_parent], data_change=True)
+        if old_parent != new_parent:
+            self._touch_snapshot_ctime(self.namespace[new_parent], data_change=True)
+        self._touch_snapshot_ctime(node)
+        if replaced is not None:
+            self._touch_snapshot_ctime(replaced)
         return 0
 
     def _snapshot_layout(self):
@@ -3471,6 +3483,8 @@ class BootstrapSyscallState:
         node = Ext4Node(inode, parent_inode, name, node_mode,
                         self.fsids[0], gid, 2 if is_dir else 1, child_capacity // 512, data)
         self._publish_snapshot_file(node)
+        self._touch_snapshot_ctime(parent, data_change=True)
+        self._touch_snapshot_ctime(node, created=True)
         return inode
 
     def _resize_snapshot_file(self, inode, size):

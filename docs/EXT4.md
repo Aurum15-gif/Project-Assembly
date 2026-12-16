@@ -1176,3 +1176,15 @@ utimensat mixed-data restriction. Require valid mtime/ctime extra words,
 representable times and no xattrs before publishing. The existing data,
 allocation and checksummed inode ordering is unchanged. Namespace timestamps,
 read atime and crash atomicity remain deferred.
+
+## M467 automatic namespace timestamps
+
+Successful create, mkdir and symlink initialize all three timestamps on
+new or reused inode rows. Create, link, unlink, rmdir and rename stamp
+mtime and ctime on changed parent directories; link, unlink, rmdir and
+rename stamp ctime on affected existing inodes, including replaced and
+pinned detached rows. Cross-directory rename stamps both parents; same-inode
+rename and failed operations do not stamp. Existing atime is unchanged.
+No usable clock retains old times (zero on fresh rows). Each row samples
+realtime independently. Namespace mutations remain volatile and reject
+synchronization; no new durable transaction is introduced.
