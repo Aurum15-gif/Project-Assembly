@@ -245,6 +245,8 @@ from elf64_model import (
     LINUX_ENAMETOOLONG,
     LINUX_NAME_MAX,
     LINUX_O_DIRECTORY,
+    LINUX_O_NOFOLLOW,
+    LINUX_ELOOP,
     LINUX_O_NONBLOCK,
     LINUX_O_LARGEFILE,
     LINUX_F_GETFL,
@@ -2507,6 +2509,51 @@ class BootstrapSyscallTests(unittest.TestCase):
         for n in (LINUX_SYS_STAT, LINUX_SYS_LSTAT):
             self.assertEqual(self._dispatch(state, syscall_number=n, arg0=0x1000, arg1=0x1800, **mem).return_value, -LINUX_ENOENT)
             self.assertEqual(self._dispatch(state, syscall_number=n, arg0=0x9000, arg1=0x1800, **mem).return_value, -LINUX_EFAULT)
+
+    def test_open_nofollow_snapshot(self) -> None:
+        from ext4_model import ext4_build_namespace
+        from test_ext4_lookup import tree
+
+        records, blocks = tree()
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+
+        def op(path, flags, dirfd=LINUX_AT_FDCWD):
+            return self._dispatch(
+                state, syscall_number=LINUX_SYS_OPENAT, arg0=dirfd,
+                arg1=0x1000, arg2=flags, readable_ranges=((0x1000, 0x2000),),
+                user_memory={0x1000: path + b"\0"},
+            ).return_value
+
+        root = op(b"/", LINUX_O_NOFOLLOW | LINUX_O_DIRECTORY)
+        self.assertEqual(root, 3)
+        for path in (b"bin/sh", b"bin/dangling", b"loop", b"usr"):
+            self.assertEqual(op(path, LINUX_O_NOFOLLOW, root), -LINUX_ELOOP)
+            self.assertEqual(op(path, LINUX_O_NOFOLLOW | LINUX_O_DIRECTORY, root),
+                             -LINUX_ENOTDIR)
+        self.assertEqual(op(b"bin/sh/", LINUX_O_NOFOLLOW, root), -LINUX_ENOTDIR)
+        self.assertEqual(op(b"missing", LINUX_O_NOFOLLOW, root), -LINUX_ENOENT)
+        self.assertEqual(set(state.fds), {0, 1, 2, root})
+
+        # An intermediate symlink is still followed. Each successful open
+        # records the immutable nofollow flag in its open description.
+        fd = op(b"usr/busybox", LINUX_O_NOFOLLOW | LINUX_O_NONBLOCK, root)
+        self.assertEqual(fd, 4)
+        flags = lambda fd: self._dispatch(
+            state, syscall_number=LINUX_SYS_FCNTL, arg0=fd, arg1=LINUX_F_GETFL,
+        ).return_value
+        self.assertEqual(flags(fd), LINUX_O_LARGEFILE | LINUX_O_NOFOLLOW | LINUX_O_NONBLOCK)
+        self.assertEqual(flags(root), LINUX_O_LARGEFILE | LINUX_O_NOFOLLOW | LINUX_O_DIRECTORY)
+        duplicate = self._dispatch(state, syscall_number=LINUX_SYS_DUP, arg0=fd).return_value
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_FCNTL, arg0=duplicate, arg1=LINUX_F_SETFL,
+            arg2=0,
+        ).return_value, 0)
+        self.assertEqual(flags(fd), LINUX_O_LARGEFILE | LINUX_O_NOFOLLOW)
+        self.assertEqual(flags(duplicate), flags(fd))
+        result = self._dispatch(state, syscall_number=LINUX_SYS_READ, arg0=fd,
+                                arg1=0x3000, arg2=8, writable_ranges=((0x3000, 0x3010),))
+        self.assertEqual((result.return_value, result.output), (5, b"ELF!!"))
 
     def test_open_regular_files_from_snapshot(self) -> None:
         from ext4_model import ext4_build_namespace

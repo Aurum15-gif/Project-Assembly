@@ -32,3 +32,10 @@ of the combined directory and nested helpers was 557/585 bytes; this is
 not a NASM build or QEMU result. git ls-remote failed with DNS resolution;
 NASM and qemu-system-x86_64 are absent. Required repository checks remain
 unrun; M398 is still pending validation.
+
+Continuation: support read-only O_NOFOLLOW on open/openat. Final symlinks
+return ELOOP, or ENOTDIR with O_DIRECTORY; intermediate symlinks still
+resolve. The flag is retained in shared open-description status flags and
+cannot be cleared by F_SETFL. The model and regression cover final links,
+dangling links, loops, intermediate links, trailing slash, no descriptor
+allocation on errors, and shared flag retention.

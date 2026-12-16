@@ -10048,7 +10048,9 @@ kernel_user_exit_handler:
     ; M398: resolve the entire path against the pinned namespace. Directory
     ; descriptors still name only inode 2; regular files may live anywhere.
     mov esi, r12d
-    mov edx, 1
+    xor edx, edx
+    test r15d, LINUX_O_NOFOLLOW
+    setz dl
     call ext4_root_path_lookup
     test edx, edx
     jz .sys_open_node
@@ -10059,6 +10061,16 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 .sys_open_node:
     mov r13, rax
+    ; A final unfollowed symlink is not an openable regular file. Linux
+    ; reports ENOTDIR instead when O_DIRECTORY is also present.
+    cmp dword [r13 + EXT4_NODE.kind], 7
+    jne .sys_open_not_link
+    test r15d, LINUX_O_DIRECTORY
+    jnz .sys_ret_enotdir
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ELOOP
+    xor eax, eax
+    jmp .user_exit_return
+.sys_open_not_link:
     cmp dword [r13 + EXT4_NODE.kind], 2
     jne .sys_open_regular
     cmp dword [r13 + EXT4_NODE.inode], EXT4_ROOT_INODE
@@ -10075,7 +10087,7 @@ kernel_user_exit_handler:
     jae .sys_dup_einval
     test eax, eax
     jnz .sys_open_rofs
-    test r15d, ~(LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK | LINUX_O_DIRECTORY)
+    test r15d, ~(LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK | LINUX_O_DIRECTORY | LINUX_O_NOFOLLOW)
     jnz .sys_dup_einval
     jmp .sys_open_allocate_file
 .sys_open_root:
@@ -10088,7 +10100,7 @@ kernel_user_exit_handler:
     jae .sys_dup_einval
     test eax, eax
     jnz .sys_open_dir_access
-    test r15d, ~(LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK | LINUX_O_DIRECTORY)
+    test r15d, ~(LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK | LINUX_O_DIRECTORY | LINUX_O_NOFOLLOW)
     jnz .sys_dup_einval
     xor edi, edi
     call kernel_user_fd_lowest_free
@@ -10112,7 +10124,7 @@ kernel_user_exit_handler:
     mov dword [rcx + LINUX_EXT4_FD_REFS], 0
     mov dword [rcx + LINUX_EXT4_FD_IN_USE], 1
     mov eax, r15d
-    and eax, LINUX_O_NONBLOCK | LINUX_O_DIRECTORY
+    and eax, LINUX_O_NONBLOCK | LINUX_O_DIRECTORY | LINUX_O_NOFOLLOW
     or eax, LINUX_O_LARGEFILE
     mov [rcx + LINUX_EXT4_FD_FLAGS], eax
     mov esi, r12d
@@ -10152,7 +10164,7 @@ kernel_user_exit_handler:
     mov dword [rcx + LINUX_EXT4_FD_REFS], 0
     mov dword [rcx + LINUX_EXT4_FD_IN_USE], 1
     mov eax, r15d
-    and eax, LINUX_O_NONBLOCK
+    and eax, LINUX_O_NONBLOCK | LINUX_O_NOFOLLOW
     or eax, LINUX_O_LARGEFILE
     mov [rcx + LINUX_EXT4_FD_FLAGS], eax
     mov esi, r12d

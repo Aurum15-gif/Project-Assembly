@@ -140,3 +140,10 @@ NULL-path newfstatat sizes, SEEK_END -5, and an eight-byte read clipped to
 five bytes across the final block boundary. Missing or wrong data traps
 before READY. Ordinary fixtures have no child directory and skip that
 additional probe. The existing exit RIP and hello marker stay unchanged.
+
+Read-only open/openat accepts O_NOFOLLOW: intermediate links still resolve;
+a final link returns ELOOP (ENOTDIR if O_DIRECTORY is also requested).
+Trailing slashes require a directory and retain the lookup helper's link
+expansion rule. Successful opens keep O_NOFOLLOW in F_GETFL; F_SETFL may
+change only O_NONBLOCK. O_PATH and nested directory descriptors remain
+unsupported.

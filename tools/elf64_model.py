@@ -978,6 +978,7 @@ LINUX_SYS_SETDOMAINNAME = 171
 LINUX_UTS_NAME_MAX = 64
 LINUX_CAP_SETUID = 7
 LINUX_ENOTDIR = 20
+LINUX_ELOOP = 40
 LINUX_EISDIR = 21
 LINUX_SYS_CLOSE = 3
 LINUX_SYS_OPEN = 2
@@ -992,6 +993,7 @@ LINUX_EXT4_FILE_FD_COUNT = LINUX_EXT4_FD_COUNT - LINUX_EXT4_FILE_FD_BASE
 LINUX_O_LARGEFILE = 0x8000
 LINUX_O_NOCTTY = 0x100
 LINUX_O_DIRECTORY = 0x10000
+LINUX_O_NOFOLLOW = 0x20000
 LINUX_EROFS = 30
 LINUX_SYS_READ = 0
 LINUX_SYS_FUTEX = 202
@@ -2301,11 +2303,15 @@ class BootstrapSyscallState:
                         return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)
             node = None
             if self.namespace is not None:
-                inode = ext4_namespace_lookup(self.namespace, 2, path_bytes, follow=True,
+                inode = ext4_namespace_lookup(self.namespace, 2, path_bytes,
+                                              follow=not bool(flags & LINUX_O_NOFOLLOW),
                                               block_size=self.root_block_size)
                 if inode < 0:
                     return BootstrapSyscallResult(True, return_value=inode)
                 node = self.namespace[inode]
+                if node.kind == 7:
+                    error = LINUX_ENOTDIR if flags & LINUX_O_DIRECTORY else LINUX_ELOOP
+                    return BootstrapSyscallResult(True, return_value=-error)
                 if node.kind == 2 and inode != 2:
                     return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
                 if node.kind not in (1, 2):
@@ -2353,7 +2359,7 @@ class BootstrapSyscallState:
                     return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
                 if access:
                     return BootstrapSyscallResult(True, return_value=-LINUX_EISDIR)
-                allowed = LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK | LINUX_O_DIRECTORY
+                allowed = LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK | LINUX_O_DIRECTORY | LINUX_O_NOFOLLOW
                 if flags & ~allowed:
                     return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
                 fd = next((candidate for candidate in range(3, LINUX_NOFILE_LIMIT) if candidate not in self.fds), None)
@@ -2363,7 +2369,7 @@ class BootstrapSyscallState:
                 handle = next((candidate for candidate in range(LINUX_EXT4_DIR_FD_COUNT) if candidate not in used_handles), None)
                 if handle is None:
                     return BootstrapSyscallResult(True, return_value=-LINUX_EMFILE)
-                status_flags = LINUX_O_LARGEFILE | (flags & (LINUX_O_NONBLOCK | LINUX_O_DIRECTORY))
+                status_flags = LINUX_O_LARGEFILE | (flags & (LINUX_O_NONBLOCK | LINUX_O_DIRECTORY | LINUX_O_NOFOLLOW))
                 self.directories[handle] = self._root_directory(status_flags)
                 self._fd_open(fd, ("d", handle), bool(flags & LINUX_O_CLOEXEC))
                 return BootstrapSyscallResult(True, return_value=fd)
@@ -2376,7 +2382,7 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             if access:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EROFS)
-            allowed = LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK | LINUX_O_DIRECTORY
+            allowed = LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK | LINUX_O_DIRECTORY | LINUX_O_NOFOLLOW
             if flags & ~allowed:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             fd = next((candidate for candidate in range(3, LINUX_NOFILE_LIMIT) if candidate not in self.fds), None)
@@ -2389,7 +2395,7 @@ class BootstrapSyscallState:
             ) if candidate not in used_handles), None)
             if handle is None:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EMFILE)
-            status_flags = LINUX_O_LARGEFILE | (flags & LINUX_O_NONBLOCK)
+            status_flags = LINUX_O_LARGEFILE | (flags & (LINUX_O_NONBLOCK | LINUX_O_NOFOLLOW))
             if node is None:
                 opened = BootstrapRegularFile(
                     ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA, status_flags=status_flags,
