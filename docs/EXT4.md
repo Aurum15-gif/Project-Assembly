@@ -945,3 +945,13 @@ appends to a staged leaf; tests cover ENOSPC without publication. QEMU
 checks a two-parent growth fixture, preserved metadata, checksums, counts,
 contents and e2fsck. Full-parent splitting, multiple-parent release and
 crash atomicity remain unsupported.
+
+## M446 multiple-parent tail release
+
+Release mapped tail blocks and emptied leaves within the last external
+parent of a depth-two tree, retaining at least one child in that parent.
+Account for all original and surviving metadata reservations, including
+earlier parents; reject aliases to any original extent metadata. Publish
+the surviving leaf and shortened parent before releasing bitmap bits.
+Removing an entire parent, full-parent splitting and crash atomicity remain
+unsupported.

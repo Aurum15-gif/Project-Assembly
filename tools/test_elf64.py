@@ -3396,10 +3396,23 @@ class BootstrapSyscallTests(unittest.TestCase):
             self.assertEqual(state.snapshot_disk_blocks[82][:2], b"12")
             self.assertTrue(all(state.snapshot_disk_blocks[b] == before[b]
                                 for _, b in parents + children))
+            # M446: remove the final leaf and its data while retaining
+            # both parents and the first child of the last parent.
+            self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=8192), 0)
+            self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+            self.assertEqual(state.snapshot_disk_files[13], (8192, (20, 42)))
+            self.assertEqual(state.snapshot_disk_index_leaves, {13: children[:2]})
+            self.assertEqual(state.snapshot_disk_index_parents, {13: parents})
+            self.assertEqual(state.namespace[13].blocks, 48)
+            self.assertEqual(state.snapshot_disk_free_blocks, {31, 80, 82, 62})
+            self.assertTrue(all(state.snapshot_disk_blocks[b] == before[b]
+                                for _, b in parents + children[:2]))
+            # Removing an entire parent remains unsupported and must not publish.
             self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=4096), 0)
             before = state.snapshot_disk_blocks.copy()
             self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), -LINUX_EOPNOTSUPP)
             self.assertEqual(state.snapshot_disk_blocks, before)
+            self.assertEqual(state.snapshot_disk_free_blocks, {31, 80, 82, 62})
         # M445: grow the rightmost parent by one leaf, preserving earlier
         # parents; include an append after the new leaf is staged.
         for free, expected in (({1000, 1002, 1004, 1006}, 0),
