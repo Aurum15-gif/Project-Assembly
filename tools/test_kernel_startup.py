@@ -600,7 +600,14 @@ class KernelStartupContractTests(unittest.TestCase):
         ):
             with self.subTest(token=token):
                 self.assertIn(token, handler)
-        self.assertNotIn("call paging_root_set_switch_active_root", handler)
+        # Sync may temporarily enter the kernel root for device I/O and must
+        # return to the process root; the CPL3 writeback fixture exercises this.
+        # No other syscall, especially exit, may switch roots in this handler.
+        before_sync, sync_and_after = handler.split(".sys_snapshot_sync:", 1)
+        _, after_sync = sync_and_after.split(".sys_flock:", 1)
+        self.assertNotIn(
+            "call paging_root_set_switch_active_root", before_sync + after_sync
+        )
         continuation = SOURCE.split("kernel_user_exit_return:", 1)[1].split(
             "kernel_user_exit_handler:", 1
         )[0]
