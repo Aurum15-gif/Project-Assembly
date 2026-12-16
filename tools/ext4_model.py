@@ -199,8 +199,9 @@ def ext4_namespace_lookup(
     *,
     follow: bool = False,
     block_size: int = 4096,
+    search_permission: Callable[[Ext4Node], int] | None = None,
 ) -> int:
-    """Resolve path like Linux path walk; return an inode or a negative errno."""
+    """Resolve path; optional search callback returns zero or negative errno."""
     if len(path) >= EXT4_PATH_MAX:
         return -ENAMETOOLONG
     if not path:
@@ -227,7 +228,13 @@ def ext4_namespace_lookup(
         while index < len(parts):
             name = parts[index]
             index += 1
-            if not name or name == b".":
+            if not name:
+                continue
+            if search_permission is not None:
+                denied = search_permission(nodes[current])
+                if denied:
+                    return denied
+            if name == b".":
                 continue
             if len(name) > 255:
                 return -ENAMETOOLONG

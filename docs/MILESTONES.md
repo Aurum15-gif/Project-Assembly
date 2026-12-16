@@ -457,3 +457,5 @@ Notes:
 | M418 | Modify shared snapshot ownership with credential checks and special-bit handling | [progress note](progress/assembly-m418-progress-info.txt) |
 
 | M419 | Enforce snapshot permissions for open, create, truncate and cwd changes | [progress note](progress/assembly-m419-progress-info.txt) |
+
+| M420 | Enforce directory search during snapshot path traversal and symlink expansion | [progress note](progress/assembly-m420-progress-info.txt) |

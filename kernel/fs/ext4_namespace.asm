@@ -5,6 +5,7 @@ default rel
 %include "include/ext4_info.inc"
 
 extern ext4_validate_directory
+extern ext4_node_permission
 global ext4_namespace_find
 global ext4_namespace_build
 global ext4_namespace_lookup
@@ -32,9 +33,11 @@ ext4_namespace_find:
 
 ; Resolve a NUL-terminated path against a published snapshot without I/O.
 ; RDI=namespace, RSI=start directory row (relative paths), RDX=path,
-; ECX=flags (bit 0 follows a final symlink), R8=8 KiB scratch for symlink
+; ECX=flags (bit 0 follows a final symlink; bit 2 checks search permission,
+; bit 3 selects real credentials for that check), R8=8 KiB scratch for symlink
 ; expansion, R9=receives the row. EAX=0 or a positive Linux errno:
-; ENOENT 2, EIO 5, EFAULT 14, ENOTDIR 20, EINVAL 22, ENAMETOOLONG 36, ELOOP 40.
+; ENOENT 2, EIO 5, EACCES 13, EFAULT 14, ENOTDIR 20, EINVAL 22,
+; ENAMETOOLONG 36, ELOOP 40.
 ; A trailing slash requires a directory and always follows a final symlink.
 ext4_namespace_lookup:
     push rbx
@@ -50,7 +53,7 @@ ext4_namespace_lookup:
     mov r14, rdx
     mov r15, r8
     mov ebp, ecx
-    and ebp, 1                  ; bit 0 follow, bit 1 scratch half
+    and ebp, 13                 ; bit 0 follow, bit 1 scratch half, bits 2/3 DAC
     xor ebx, ebx                ; symlink expansions
     test r12, r12
     jz .einval
@@ -58,7 +61,7 @@ ext4_namespace_lookup:
     jz .einval
     test r15, r15
     jz .einval
-    test ecx, ~1
+    test ecx, ~13
     jnz .einval
     cmp dword [r12 + EXT4_NAMESPACE.count], 0
     je .eio
@@ -91,6 +94,21 @@ ext4_namespace_lookup:
 .start:
     cmp byte [r14], 0
     je .found_dir
+    ; Every actual component, including dot/dotdot and expanded symlinks,
+    ; requires search on the containing directory, not the final inode.
+    test ebp, 4
+    jz .scan_component
+    mov rdi, r13
+    mov esi, 1
+    xor edx, edx
+    test ebp, 8
+    setnz dl
+    call ext4_node_permission
+    test rax, rax
+    jz .scan_component
+    neg eax
+    jmp .done
+.scan_component:
     mov rsi, r14
 .scan_name:
     mov al, [r14]

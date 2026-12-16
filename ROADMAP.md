@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 6 status and next steps (M419 open permissions)
+## Stage 6 status and next steps (M420 path search permissions)
 
 Stage 6 is the current stage. Its done-when test is **a static BusyBox shell
 runs scripted commands** under QEMU. M384 adds the pinned BusyBox source/build and ext4 NVMe image. M385 adds read-only
@@ -266,8 +266,9 @@ done-when test. Work on the real gaps, in this order:
    capability checks. M418 implements chown/fchown/lchown/fchownat with
    ownership authorization and shared uid/gid metadata. M419 shares the DAC
    check with open/creat, truncate and chdir/fchdir, including the creation
-   parent's write/search permissions. Next enforce path-component search
-   and remaining namespace permissions, then persistence.
+   parent's write/search permissions. M420 enforces directory search during
+   path walking, including symlink expansion and real-ID access queries.
+   Next enforce remaining namespace mutation permissions, then persistence.
 3. **Processes.** `fork`/`vfork`/`clone` (copy or COW address space, fd table),
    `execve` of a static ELF from ext4 (reuse the Stage 4 loader), `wait4`/
    `waitid`, `exit_group` reaping, real pids, `getppid`.

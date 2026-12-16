@@ -2132,7 +2132,7 @@ class BootstrapSyscallState:
             return linux_ext4_node_statx_bytes(node, self.root_block_size)
         return linux_ext4_node_stat_bytes(node, self.root_block_size)
 
-    def _snapshot_path_inode(self, address, dirfd, follow, readable_ranges, user_memory, *, parent=False, trim=False, with_trailing=False):
+    def _snapshot_path_inode(self, address, dirfd, follow, readable_ranges, user_memory, *, parent=False, trim=False, with_trailing=False, real=False):
         path = bytearray()
         for offset in range(LINUX_PATH_MAX):
             pointer = address + offset
@@ -2170,13 +2170,21 @@ class BootstrapSyscallState:
             if len(name) > 255:
                 return -LINUX_ENAMETOOLONG
             parent_path = prefix or (b"/" if path.startswith(b"/") else b".")
-            inode = ext4_namespace_lookup(self.namespace, start_inode, parent_path, follow=True,
-                                          block_size=self.root_block_size)
+            inode = self._snapshot_lookup(start_inode, parent_path, follow=True, real=real)
             if inode < 0:
                 return inode
+            if self.namespace[inode].kind != 2:
+                return -LINUX_ENOTDIR
+            denied = self._snapshot_permission(self.namespace[inode], 1, real=real)
+            if denied:
+                return denied
             return (inode, name, trailing) if with_trailing else (inode, name)
-        return ext4_namespace_lookup(self.namespace, start_inode, bytes(path), follow=follow,
-                                      block_size=self.root_block_size)
+        return self._snapshot_lookup(start_inode, bytes(path), follow=follow, real=real)
+
+    def _snapshot_lookup(self, start, path, *, follow=False, real=False):
+        return ext4_namespace_lookup(self.namespace, start, path, follow=follow,
+                                     block_size=self.root_block_size,
+                                     search_permission=lambda node: self._snapshot_permission(node, 1, real=real))
 
     def _chdir_path_result(self, address, readable_ranges, user_memory):
         if self.namespace is None:
@@ -2381,10 +2389,10 @@ class BootstrapSyscallState:
                     inode = (self.directories if kind[0] == "d" else self.regular_files)[kind[1]].inode
             else:
                 inode = self._snapshot_path_inode(address, dirfd, not flags & 0x100,
-                                                  readable_ranges, user_memory)
+                                                  readable_ranges, user_memory, real=not flags & 0x200)
         else:
             inode = self._snapshot_path_inode(address, dirfd, not flags & 0x100,
-                                              readable_ranges, user_memory)
+                                              readable_ranges, user_memory, real=not flags & 0x200)
         if inode < 0:
             return inode
         node = self.namespace.get(inode)
@@ -3068,16 +3076,14 @@ class BootstrapSyscallState:
             create_parent = None
             if self.namespace is not None:
                 exclusive = flags & (LINUX_O_CREAT | LINUX_O_EXCL) == (LINUX_O_CREAT | LINUX_O_EXCL)
-                inode = ext4_namespace_lookup(self.namespace, start_inode, path_bytes,
-                                              follow=not exclusive and not bool(flags & LINUX_O_NOFOLLOW),
-                                              block_size=self.root_block_size)
+                inode = self._snapshot_lookup(start_inode, path_bytes,
+                                              follow=not exclusive and not bool(flags & LINUX_O_NOFOLLOW))
                 if inode == -LINUX_ENOENT and flags & LINUX_O_CREAT:
                     prefix, _, name = path_bytes.rpartition(b"/")
                     if not name:
                         return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
                     parent_path = prefix or (b"/" if absolute else b".")
-                    create_parent = ext4_namespace_lookup(self.namespace, start_inode, parent_path,
-                                                          follow=True, block_size=self.root_block_size)
+                    create_parent = self._snapshot_lookup(start_inode, parent_path, follow=True)
                     if create_parent < 0:
                         return BootstrapSyscallResult(True, return_value=create_parent)
                     if self.namespace[create_parent].kind != 2:
