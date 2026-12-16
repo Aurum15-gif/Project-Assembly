@@ -70,6 +70,24 @@ page and the NVMe queue during boot. `make qemu-ext4-test` uses e2fsprogs to
 grow the root twice in a private fixture. It checks normal startup and a
 wrong-depth child rejected at E404.
 
+## Inode-backed byte ranges (M478)
+
+`ext4_read_file_range` accepts a namespace I/O context, a regular-file
+inode record, an unsigned 64-bit byte offset, byte count and destination.
+It clips to the 64-bit inode size, issues only the logical-block reads
+intersecting the requested range, and zero-fills sparse holes. Requests
+at or beyond EOF return zero. A nonempty range outside the extent
+format's 32-bit logical-block space, invalid geometry, or an initial
+transfer failure returns -EIO; a later transfer failure returns the
+number of bytes already copied. The destination's untransferred bytes
+are untouched. A separate one-page scratch buffer isolates failed reads
+and is serialized with the existing BSP-only I/O callbacks.
+
+The regular-file snapshot builder now uses this reader and requires the
+entire file to be read successfully before publishing the mount. It
+zeroes the final block's unused tail. This is a step toward direct
+syscall reads; it does not yet remove the snapshot's arena or row limits.
+
 ## Read-only namespace
 
 After the write/readback check, the BSP claims 1,024 contiguous driver

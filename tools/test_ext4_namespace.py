@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import unittest
 
-from ext4_model import Ext4MountError, ext4_build_namespace
+from ext4_model import Ext4MountError, ext4_build_namespace, ext4_read_file_range
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -135,6 +135,80 @@ class NamespaceTests(unittest.TestCase):
             if node.name:
                 self.assertEqual(c.string_at(row[9] + 8, len(node.name)), node.name)
         return nodes
+
+    def test_demand_file_ranges(self):
+        for size in (1024, 2048, 4096):
+            high = (1 << 32) - 1
+            limit = (high + 1) * size
+            raw = bytearray(inode(0o100644, 0))
+            struct.pack_into("<I", raw, 4, (limit - 3) & 0xFFFFFFFF)
+            struct.pack_into("<I", raw, 108, (limit - 3) >> 32)
+            data = {0: b"A" * size, 1: None, 2: b"B" * size,
+                    high: b"C" * size}
+            trace = []
+
+            def read(logical):
+                trace.append(logical)
+                if logical not in data:
+                    raise OSError("missing block")
+                return data[logical]
+
+            if self.native is not None:
+                native = self.library.ext4_read_file_range
+                native.argtypes = [c.c_void_p, c.c_void_p, c.c_uint64,
+                                   c.c_uint64, c.c_void_p]
+                native.restype = c.c_int64
+                native_trace = []
+
+                @COPY_BLOCK
+                def transfer(pointer, logical, dest):
+                    native_trace.append(logical)
+                    if logical not in data:
+                        c.memset(dest, 0xCC, size)
+                        return -1
+                    block = data[logical]
+                    if block is None:
+                        return 1
+                    c.memmove(dest, block, size)
+                    return 0
+
+                context = c.create_string_buffer(CONTEXT_SIZE)
+                HEADER.pack_into(context, 0, 0, 0, 0, size, 0xFFFFFFFF,
+                                 1, 0, 0, c.cast(transfer, c.c_void_p).value, 0, 128)
+
+            def check(offset, count, expected, reads):
+                trace.clear()
+                if expected is None:
+                    with self.assertRaises(OSError):
+                        ext4_read_file_range(raw, offset, count, block_size=size,
+                                             read_block=read)
+                else:
+                    self.assertEqual(ext4_read_file_range(
+                        raw, offset, count, block_size=size, read_block=read), expected)
+                self.assertEqual(trace, reads)
+                if self.native is not None:
+                    native_trace.clear()
+                    dest = c.create_string_buffer(b"\xA5" * (count + 16))
+                    result = native(context, bytes(raw), offset, count, dest)
+                    self.assertEqual(result, -5 if expected is None else len(expected))
+                    self.assertEqual(native_trace, reads)
+                    length = max(result, 0)
+                    self.assertEqual(dest.raw[:length], expected or b"")
+                    self.assertEqual(dest.raw[length:count + 16],
+                                     b"\xA5" * (count + 16 - length))
+
+            check(size - 2, size + 5, b"AA" + bytes(size) + b"BBB", [0, 1, 2])
+            check(high * size + size - 9, 40, b"C" * 6, [high])
+            check(limit - 3, 20, b"", [])
+            check(0, 0, b"", [])
+            check(3 * size, 5, None, [3])
+            check(3 * size - 2, 5, b"BB", [2, 3])
+            # A malformed file size may exceed the extent logical address
+            # space, but the requested range must never wrap a block index.
+            struct.pack_into("<I", raw, 4, 2)
+            struct.pack_into("<I", raw, 108, limit >> 32)
+            check(limit - 1, 3, None, [])
+            check(limit, 1, None, [])
 
     def test_nested_sparse_hard_links_and_fast_symlink(self):
         for size in (1024, 2048, 4096):
