@@ -265,6 +265,20 @@ unbacked data-dirty rows. Existing QEMU syscall and mutation tests exercise
 the deferred mount rather than the previous eager directory reservations.
 Symlink backing and the pinned metadata limit remain.
 
+## Demand directory metadata discovery (M495)
+
+`ext4_discover_directory_row` uses the shared metadata decoder and bounded
+reference scanner. It excludes dot entries from ordinary directory alias
+counts, requires exactly one reference among currently pinned directories
+in the requested parent, and checks the child's complete original record
+chain, leading dot/dotdot and absence of duplicate dot or self entries.
+The unpublished row has no data reservation; failed validation clears its
+slot before returning. Lookup bit 7 permits directory discovery and checks
+that an already-pinned directory has the requested parent. This explicit
+mode is exercised by native/model tests but is not yet selected by the
+kernel mount: symlink targets, global reference accounting beyond pinned
+parents and safe metadata reclamation remain prerequisites.
+
 ## Path lookup
 
 `ext4_namespace_lookup` resolves a NUL-terminated path against the
