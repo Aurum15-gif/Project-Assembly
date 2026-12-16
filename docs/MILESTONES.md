@@ -461,3 +461,5 @@ Notes:
 | M420 | Enforce directory search during snapshot path traversal and symlink expansion | [progress note](progress/assembly-m420-progress-info.txt) |
 
 | M421 | Enforce parent write/search and sticky-directory permissions for namespace mutations | [progress note](progress/assembly-m421-progress-info.txt) |
+
+| M422 | Synchronize in-place writes to the boot-validated file using NVMe FUA and readback | [progress note](progress/assembly-m422-progress-info.txt) |

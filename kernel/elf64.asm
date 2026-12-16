@@ -3444,7 +3444,7 @@ kernel_elf64_test_image:
 .cwd_expected:
     db '/lost+found', 0
     ; M401: modify one byte of hello.txt, observe it through an
-    ; independent open and restore it. All changes stay in the snapshot.
+    ; independent open, synchronize it, then restore and synchronize it.
 .verify_snapshot_write:
     lea rdi, [rel .write_path]
     mov esi, LINUX_O_RDWR
@@ -3477,6 +3477,11 @@ kernel_elf64_test_image:
     cmp byte [rsp], 'X'
     jne .bad_snapshot_write
     mov edi, r14d
+    mov eax, LINUX_SYS_FDATASYNC
+    syscall
+    test rax, rax
+    jnz .bad_snapshot_write
+    mov edi, r14d
     lea rsi, [rel .write_original]
     mov edx, 1
     xor r10d, r10d
@@ -3504,8 +3509,8 @@ kernel_elf64_test_image:
     mov edi, r14d
     mov eax, LINUX_SYS_FSYNC
     syscall
-    cmp rax, -LINUX_EOPNOTSUPP
-    jne .bad_snapshot_write
+    test rax, rax
+    jnz .bad_snapshot_write
     jmp .verify_resize
 .close_snapshot_write:
     mov edi, r15d
@@ -3568,6 +3573,12 @@ kernel_elf64_test_image:
     mov eax, LINUX_SYS_LSEEK
     syscall
     cmp eax, ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH
+    jne .bad_snapshot_write
+    ; Restoring the old size cannot make a resize eligible.
+    mov edi, r14d
+    mov eax, LINUX_SYS_FSYNC
+    syscall
+    cmp rax, -LINUX_EOPNOTSUPP
     jne .bad_snapshot_write
     jmp .close_snapshot_write
     ; M403: create, write, close, reopen, check exclusive creation and read-back.

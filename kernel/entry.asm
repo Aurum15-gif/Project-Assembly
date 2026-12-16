@@ -5672,14 +5672,22 @@ ap_startup_verify_page:
 ; RBX=NVMe BAR0) issues one NVM Read on I/O queue 1, polls the completion with
 ; phase tracking across ring wrap, and returns EAX=0 on success.
 nvme_io_read_lba:
+    xor r8d, r8d
     mov r9d, NVME_IO_READ
     jmp nvme_io_transfer_lba
 
 ; M226: nvme_io_write_lba has the same ABI and issues an NVM Write.
 nvme_io_write_lba:
+    xor r8d, r8d
+    mov r9d, NVME_IO_WRITE
+    jmp nvme_io_transfer_lba
+
+; M422: Force Unit Access for synchronous snapshot writeback.
+nvme_io_write_lba_fua:
+    mov r8d, 1 << 30
     mov r9d, NVME_IO_WRITE
 
-; nvme_io_transfer_lba: shared body; R9D = NVM opcode.
+; nvme_io_transfer_lba: R9D = NVM opcode, R8D = CDW12 flags.
 nvme_io_transfer_lba:
     mov eax, [rel nvme_io_sq_tail]
     shl eax, 6
@@ -5700,7 +5708,8 @@ nvme_io_transfer_lba:
     mov dword [r10 + 4], 1                      ; NSID 1
     mov [r10 + 24], rdi                         ; PRP1 (4-KiB aligned buffer)
     mov [r10 + 40], rsi                         ; SLBA (64-bit, CDW10-11)
-    mov [r10 + 48], edx                         ; NLB - 1
+    or edx, r8d
+    mov [r10 + 48], edx                         ; NLB - 1 and command flags
     mov dword [r10 + 52], 0
     inc dword [rel nvme_io_next_cid]
     mov eax, [rel nvme_io_sq_tail]
@@ -5778,6 +5787,102 @@ ext4_write_block:
     jmp nvme_io_write_lba
 .write_block_bad:
     mov eax, 1
+    ret
+
+; M422: synchronize only the original boot-validated single-block file.
+; Dirty state 1 means unsupported changes; 2 means boot-file data only.
+; Failed transfers latch EIO since a timed-out command may be outstanding.
+ext4_snapshot_sync:
+    cmp byte [rel ext4_writeback_failed], 0
+    jne .io_error
+    cmp byte [rel kernel_user_snapshot_dirty], 0
+    je .clean
+    cmp byte [rel kernel_user_snapshot_dirty], 2
+    jne .unsupported
+    push rbx
+    push r12
+    push r13
+    mov r12, [rel ext4_hello_cached]
+    test r12, r12
+    jz .bad
+    mov eax, [rel ext4_file_inode_num]
+    cmp [r12 + EXT4_NODE.inode], eax
+    jne .bad
+    cmp dword [r12 + EXT4_NODE.kind], 1
+    jne .bad
+    mov r13d, [rel ext4_file_size]
+    test r13d, r13d
+    jz .bad
+    cmp r13d, [r12 + EXT4_NODE.size]
+    jne .bad
+    cmp r13d, [rel ext4_block_size]
+    ja .bad
+    cmp dword [rel nvme_mapping_status], 1
+    jne .bad
+    mov rbx, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
+    test rbx, rbx
+    jz .bad
+    mov rsi, [rel ext4_file_block]
+    test rsi, rsi
+    jz .bad
+    lea rdi, [rel ext4_data_block]
+    call ext4_read_block
+    test eax, eax
+    jnz .bad
+    ; Preserve bytes outside logical EOF; DMA only uses identity memory.
+    lea rdi, [rel ext4_data_block]
+    mov rsi, [r12 + EXT4_NODE.data]
+    mov ecx, r13d
+    cld
+    rep movsb
+    mov rsi, [rel ext4_file_block]
+    cmp rsi, [rel ext4_block_count]
+    jae .bad
+    mov ecx, [rel ext4_lba_shift]
+    mov rax, -1
+    shr rax, cl
+    cmp rsi, rax
+    ja .bad
+    shl rsi, cl
+    mov edx, [rel ext4_lbas_per_block]
+    dec edx
+    lea rdi, [rel ext4_data_block]
+    call nvme_io_write_lba_fua
+    test eax, eax
+    jnz .bad
+    lea rdi, [rel ext4_data_block]
+    xor eax, eax
+    mov ecx, 4096 / 8
+    rep stosq
+    lea rdi, [rel ext4_data_block]
+    mov rsi, [rel ext4_file_block]
+    call ext4_read_block
+    test eax, eax
+    jnz .bad
+    lea rdi, [rel ext4_data_block]
+    mov rsi, [r12 + EXT4_NODE.data]
+    mov ecx, r13d
+    repe cmpsb
+    jne .bad
+    mov byte [rel kernel_user_snapshot_dirty], 0
+    xor eax, eax
+    jmp .return
+.bad:
+    mov byte [rel ext4_writeback_failed], 1
+    mov rax, -LINUX_EIO
+.return:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.io_error:
+    mov rax, -LINUX_EIO
+    ret
+.unsupported:
+    mov rax, -LINUX_EOPNOTSUPP
+    ret
+.clean:
+    xor eax, eax
     ret
 
 ; ext4_load_inode(EDI=inode number) -> RAX=pointer to the inode inside
@@ -12405,8 +12510,8 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_fsync:
-    ; fsync/fdatasync accept the cached ext4 file and directory descriptors.
-    ; A modified volatile snapshot cannot be synchronized to disk.
+    ; fsync/fdatasync accept cached ext4 file and directory descriptors.
+    ; M422 synchronizes the eligible data-only snapshot as a whole.
     ; fd is an unsigned-int syscall argument.
     mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_state
@@ -12581,9 +12686,8 @@ kernel_user_exit_handler:
     jz .sys_ret_ebadf
     jmp .sys_snapshot_sync
 .sys_snapshot_sync:
-    cmp byte [rel kernel_user_snapshot_dirty], 0
-    jne .sys_landlock
-    jmp .sys_ret_zero
+    call ext4_snapshot_sync
+    jmp .sys_open_error
 
 .sys_flock:
     ; M289: flock(fd, op). One process holds every lock, so LOCK_SH (1),
@@ -15344,7 +15448,7 @@ kernel_user_exit_handler:
 
 .sys_write_ext4:
     ; M402: grow the pinned volatile file when the complete write fits.
-    ; Snapshot writes are volatile. Never modify ext4 metadata or issue DMA.
+    ; M422: only synchronization of the boot file's in-place writes uses DMA.
     and eax, LINUX_FD_PIPE_INDEX_MASK
     imul eax, eax, LINUX_EXT4_FD_SIZE
     lea r13, [rel kernel_user_ext4_files]
@@ -15384,7 +15488,18 @@ kernel_user_exit_handler:
     mov rcx, r14
     cld
     rep movsb
+    cmp byte [rel kernel_user_snapshot_dirty], 1
+    je .sys_write_ext4_dirty_done
+    cmp r12, [rel ext4_hello_cached]
+    jne .sys_write_ext4_unsupported
+    mov eax, [rel ext4_file_size]
+    cmp eax, [r12 + EXT4_NODE.size]
+    jne .sys_write_ext4_unsupported
+    mov byte [rel kernel_user_snapshot_dirty], 2
+    jmp .sys_write_ext4_dirty_done
+.sys_write_ext4_unsupported:
     mov byte [rel kernel_user_snapshot_dirty], 1
+.sys_write_ext4_dirty_done:
     cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_PWRITE64
     je .sys_write_ext4_done
     add [r13 + LINUX_EXT4_FD_OFFSET], r14
@@ -18091,7 +18206,8 @@ kernel_user_eventfds: resb LINUX_EVENTFD_COUNT * LINUX_EVENTFD_SIZE
 alignb 16
 kernel_user_ext4_files: resb LINUX_EXT4_FD_COUNT * LINUX_EXT4_FD_SIZE
 kernel_user_cwd_node: resq 1 ; zero denotes root until first chdir
-kernel_user_snapshot_dirty: resb 1
+kernel_user_snapshot_dirty: resb 1 ; 0 clean, 1 unsupported, 2 boot-file data only
+ext4_writeback_failed: resb 1
 alignb 4
 kernel_user_ioprio: resd 1
 kernel_user_ids: resd 6
