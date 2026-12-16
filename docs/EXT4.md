@@ -333,6 +333,20 @@ This extends bounded sequential testing, not an unbounded proof, and does
 not establish behavior for arbitrary filesystem inputs or concurrency.
 No production path changes.
 
+## Metadata-only kernel mount (M500)
+
+The kernel selects the complete metadata-only builder first and the
+sparse-regular metadata builder on capacity failure. Before materializing
+the bootstrap file, it verifies zero arena use and null data pointers on
+all original rows; the required QEMU marker records deferred directory
+and symlink backing. Symlink metadata-only writeback still requires the
+existing inline or single-block extent geometry, unchanged size, supported
+flags, checksum and metadata masks. The original target must be nonempty,
+bounded and NUL-free. A backed symlink additionally requires exact target
+byte equality; an unbacked symlink has no private target edits. No target
+bytes are written. Demand directory/symlink row discovery remains gated;
+full metadata capacity and global reference accounting remain bounded.
+
 ## Path lookup
 
 `ext4_namespace_lookup` resolves a NUL-terminated path against the
