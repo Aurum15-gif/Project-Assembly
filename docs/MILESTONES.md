@@ -489,3 +489,5 @@ Notes:
 | M434 | Append to the existing rightmost leaf of a multi-child depth-one extent tree | [progress note](progress/assembly-m434-progress-info.txt) |
 
 | M435 | Release data from the rightmost multi-child indexed leaf without removing it | [progress note](progress/assembly-m435-progress-info.txt) |
+
+| M436 | Unlink an emptied rightmost indexed child and release its metadata block | [progress note](progress/assembly-m436-progress-info.txt) |
