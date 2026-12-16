@@ -427,3 +427,5 @@ Notes:
 | M403 | Bounded volatile regular-file creation via open/openat and creat with O_EXCL, umask and stable directory records | [progress note](progress/assembly-m403-progress-info.txt) |
 
 | M404 | Grow full snapshot directories by a block, preserving directory cookies and rebasing child entries | [progress note](progress/assembly-m404-progress-info.txt) |
+
+| M405 | Unlink individual volatile file/symlink names while preserving hard links, directory cookies and open inode lifetime | [progress note](progress/assembly-m405-progress-info.txt) |

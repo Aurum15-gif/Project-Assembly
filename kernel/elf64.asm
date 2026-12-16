@@ -3604,7 +3604,27 @@ kernel_elf64_test_image:
     test eax, eax
     js .bad_snapshot_write
     mov r14d, eax
-    mov edi, eax
+    ; M405: unlink the name while this read descriptor pins the inode.
+    lea rdi, [rel .create_path]
+    mov eax, LINUX_SYS_UNLINK
+    syscall
+    test eax, eax
+    jnz .bad_snapshot_write
+    lea rdi, [rel .create_path]
+    xor esi, esi
+    mov eax, LINUX_SYS_OPEN
+    syscall
+    cmp rax, -LINUX_ENOENT
+    jne .bad_snapshot_write
+    mov edi, r14d
+    mov rsi, rsp
+    mov eax, LINUX_SYS_FSTAT
+    syscall
+    test eax, eax
+    jnz .bad_snapshot_write
+    cmp qword [rsp + 16], 0
+    jne .bad_snapshot_write
+    mov edi, r14d
     mov rsi, rsp
     mov edx, 1
     mov eax, LINUX_SYS_READ
