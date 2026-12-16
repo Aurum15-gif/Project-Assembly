@@ -95,7 +95,9 @@ theorem directoryRecordValidB_eq_true_iff
     (hasFiletype : Bool) (record : DirectoryRecord) :
     directoryRecordValidB bytes directorySize blockSize inodeCount hasFiletype record = true
       ↔ directoryRecordValid bytes directorySize blockSize inodeCount hasFiletype record := by
-  simp [directoryRecordValidB, directoryRecordValid, and_assoc, and_left_comm, and_comm]
+  cases hasFiletype <;> by_cases hInode : record.inode = 0 <;>
+    simp [directoryRecordValidB, directoryRecordValid, hInode,
+      and_assoc, and_left_comm, and_comm]
 
 /-- Parse one record header at a reachable directory-record boundary. -/
 def parseDirentAt (bytes : Ext4Bytes)
