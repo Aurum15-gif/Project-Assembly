@@ -32,7 +32,7 @@ if [[ ! -r /etc/debian_version ]] || ! command -v apt-get >/dev/null 2>&1; then
     exit 2
 fi
 
-PACKAGES=(make nasm qemu-system-x86 ovmf python3)
+PACKAGES=(make nasm qemu-system-x86 ovmf python3 e2fsprogs)
 if ! command -v lld-link >/dev/null 2>&1 || ! command -v ld.lld >/dev/null 2>&1; then
     PACKAGES+=(lld)
 fi

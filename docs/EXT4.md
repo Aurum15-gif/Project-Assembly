@@ -569,3 +569,24 @@ The embedded CPL3 fixture synchronizes a changed byte and its restoration, then
 checks that a resize still fails sync. The existing one-BSP serialized queue
 and disposable image restrictions apply. General file writeback, sparse block
 allocation, metadata persistence and crash-consistent transactions are deferred.
+
+## M423 mapped regular-file writeback
+
+Supersedes the single-file eligibility of M422. Same-size writes to original
+regular-file rows track dirty inode identity across descriptors and aliases.
+The global sync path enters the sealed kernel root and preflights all dirty
+rows against on-disk inode size, type and initialized extent mappings before
+issuing any writes. The bounded plan holds at most 4096 physical blocks (the
+4 MiB arena at the minimum 1 KiB block size); duplicate physical blocks in the
+plan are rejected. Only ordinary extent flags and non-set-ID files qualify.
+Holes, unsupported flags, metadata changes and any resize keep sync at
+EOPNOTSUPP; invalid mappings or I/O failure latch EIO. Each planned block uses
+read-modify-write, NVMe FUA and readback, preserving the final block tail.
+Successful completion clears all dirty rows; failure retains dirty state.
+This is not an atomic multi-block transaction: earlier blocks may persist
+before an I/O failure. The existing trusted disposable-image contract applies;
+this is not a full ext4 allocation/metadata consistency verifier. The required
+native boot gate also runs the nested fixture with writes across a block
+boundary and two dirty inodes, and checks the resulting disk copy with debugfs
+and e2fsck. Sparse allocation, persistent resizing and metadata transactions
+remain deferred.

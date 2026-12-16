@@ -76,7 +76,9 @@ jobs:
         id: qemu-boot
         if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
         continue-on-error: true
-        run: python3 tools/qemu_boot_test.py --timeout 90
+        run: |
+          python3 tools/qemu_boot_test.py --timeout 90
+          python3 tools/qemu_ext4_test.py --writeback-only
 
       - name: Verify a bad CPL3 write return traps before process exit
         id: qemu-user-write-return-test
@@ -147,6 +149,8 @@ jobs:
             build/kernel-reloc.map
             build/boot-test.serial.log
             build/boot-test.qemu.stderr.log
+            build/ext4-test/nested/serial.log
+            build/ext4-test/nested/qemu.log
             build/user-write-return-test.serial.log
             build/user-write-return-test.qemu.stderr.log
             build/user-exit-status-test.serial.log

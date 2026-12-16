@@ -2028,10 +2028,11 @@ class BootstrapSyscallState:
     cwd_inode: int = 2
     snapshot_dirty: bool = False
     snapshot_data_only: bool = False
-    # Optional disk fixture for the boot-validated single-block file.
-    snapshot_disk_inode: int | None = None
-    snapshot_disk_size: int = 0
-    snapshot_disk_block: bytes | None = None
+    # Optional original inode sizes and logical-to-physical mappings.
+    # None represents a hole. Disk blocks include the bytes beyond EOF.
+    snapshot_disk_files: dict[int, tuple[int, tuple[int | None, ...]]] = field(default_factory=dict)
+    snapshot_disk_blocks: dict[int, bytes] = field(default_factory=dict)
+    snapshot_dirty_inodes: set[int] = field(default_factory=set)
     snapshot_writeback_failed: bool = False
     snapshot_used: int | None = None
     snapshot_capacities: dict[int, int] = field(default_factory=dict)
@@ -2210,7 +2211,11 @@ class BootstrapSyscallState:
         return 0
 
     def _publish_snapshot_file(self, node, *, data_only=False):
+        if not self.snapshot_dirty:
+            self.snapshot_dirty_inodes.clear()
         self.snapshot_data_only = data_only and (not self.snapshot_dirty or self.snapshot_data_only)
+        if self.snapshot_data_only:
+            self.snapshot_dirty_inodes.add(node.inode)
         self.namespace[node.inode] = node
         for description in self.regular_files.values():
             if description.inode == node.inode:
@@ -2237,17 +2242,51 @@ class BootstrapSyscallState:
             return 0
         if not self.snapshot_data_only:
             return -LINUX_EOPNOTSUPP
-        node = self.namespace.get(self.snapshot_disk_inode) if self.namespace else None
-        block = self.snapshot_disk_block
-        size = self.snapshot_disk_size
-        if (node is None or node.kind != 1 or block is None
-                or len(block) != self.root_block_size or not 0 < size <= len(block)
-                or len(node.data) != size):
+        plan = []
+        seen = set()
+        block_size = self.root_block_size
+
+        def bad():
             self.snapshot_writeback_failed = True
             return -LINUX_EIO
-        self.snapshot_disk_block = node.data + block[size:]
+
+        def unsupported():
+            self.snapshot_data_only = False
+            return -LINUX_EOPNOTSUPP
+
+        for ino in sorted(self.snapshot_dirty_inodes):
+            node = self.namespace.get(ino) if self.namespace else None
+            if node is None or node.kind != 1:
+                return bad()
+            mapping = self.snapshot_disk_files.get(ino)
+            if mapping is None or node.mode & 0o6000:
+                return unsupported()
+            size, physical = mapping
+            if (len(node.data) != size or not 0 < size <= EXT4_CACHE_BYTES
+                    or len(physical) != (size + block_size - 1) // block_size):
+                return bad()
+            for logical, block in enumerate(physical):
+                if block is None:
+                    return unsupported()
+                if block <= 0 or block in seen:
+                    return bad()
+                seen.add(block)
+                start = logical * block_size
+                plan.append((block, node.data[start:start + block_size]))
+                if len(plan) > EXT4_CACHE_BYTES // 1024:
+                    return bad()
+        if not plan:
+            return bad()
+        # A transfer error can follow earlier successful writes. Retain all
+        # dirty state and latch EIO; this is not a crash-atomic transaction.
+        for block, data in plan:
+            original = self.snapshot_disk_blocks.get(block)
+            if original is None or len(original) != block_size:
+                return bad()
+            self.snapshot_disk_blocks[block] = data + original[len(data):]
         self.snapshot_dirty = False
         self.snapshot_data_only = False
+        self.snapshot_dirty_inodes.clear()
         return 0
 
     def _unlink_snapshot_file(self, address, dirfd, readable_ranges, user_memory, *, is_dir=False):
@@ -2944,9 +2983,7 @@ class BootstrapSyscallState:
                 return error
         node = self.namespace[opened.inode]
         updated = node.data[:offset] + data + node.data[end:]
-        eligible = (node.inode == self.snapshot_disk_inode
-                    and len(updated) == self.snapshot_disk_size)
-        self._publish_snapshot_file(replace(node, data=updated), data_only=eligible)
+        self._publish_snapshot_file(replace(node, data=updated), data_only=True)
         return count
 
     def _cwd_path(self):
