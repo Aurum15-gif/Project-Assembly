@@ -56,6 +56,7 @@ EXTERN ext4_original_directory_validate
 EXTERN ext4_namespace_inode_referenced
 EXTERN ext4_materialize_original
 EXTERN ext4_namespace_find
+EXTERN ext4_canonical_entry
 EXTERN ext4_namespace_lookup
 EXTERN page_allocator_allocate
 EXTERN page_allocator_release
@@ -9345,9 +9346,14 @@ ext4_snapshot_unlink:
     mov dword [rsi + EXT4_NODE.nlink], 0
     dec dword [rdi + EXT4_NODE.nlink]
 .canonical:
-    cmp [rsi + EXT4_NODE.entry], r9
+    cmp [rsi + EXT4_NODE.parent], rdi
     jne .dirty
-    mov qword [rsi + EXT4_NODE.entry], 0
+    mov rax, r9
+    sub rax, [rdi + EXT4_NODE.data]
+    inc rax
+    cmp [rsi + EXT4_NODE.entry_cookie], rax
+    jne .dirty
+    mov qword [rsi + EXT4_NODE.entry_cookie], 0
 .dirty:
     mov byte [rel kernel_user_snapshot_dirty], 1
     ; Save the detached target across the parent timestamp update.
@@ -9988,9 +9994,14 @@ ext4_snapshot_rename:
     mov dword [r10 + EXT4_NODE.nlink], 0
     dec dword [r15 + EXT4_NODE.nlink]
 .replacement_entry:
-    cmp [r10 + EXT4_NODE.entry], r9
+    cmp [r10 + EXT4_NODE.parent], r15
     jne .publish_source
-    mov qword [r10 + EXT4_NODE.entry], 0
+    mov rax, r9
+    sub rax, [r15 + EXT4_NODE.data]
+    inc rax
+    cmp [r10 + EXT4_NODE.entry_cookie], rax
+    jne .publish_source
+    mov qword [r10 + EXT4_NODE.entry_cookie], 0
 .publish_source:
     mov rax, [rsp + 40]
     test rax, rax
@@ -10009,13 +10020,21 @@ ext4_snapshot_rename:
     mov eax, [r13 + EXT4_NODE.kind]
     imul eax, [rel ext4_namespace + EXT4_NAMESPACE.has_filetype]
     mov [r9 + 7], al
-    cmp [r13 + EXT4_NODE.entry], rsi
+    cmp qword [r13 + EXT4_NODE.entry_cookie], 0
     je .canonical
-    cmp qword [r13 + EXT4_NODE.entry], 0
+    cmp [r13 + EXT4_NODE.parent], r12
+    jne .clear_old
+    mov rax, rsi
+    sub rax, [r12 + EXT4_NODE.data]
+    inc rax
+    cmp [r13 + EXT4_NODE.entry_cookie], rax
     jne .clear_old
 .canonical:
     mov [r13 + EXT4_NODE.parent], r15
-    mov [r13 + EXT4_NODE.entry], r9
+    mov rax, r9
+    sub rax, [r15 + EXT4_NODE.data]
+    inc rax
+    mov [r13 + EXT4_NODE.entry_cookie], rax
 .clear_old:
     cmp rsi, r9
     je .copy_name
@@ -10574,7 +10593,10 @@ ext4_snapshot_create:
     mov [rax + EXT4_NODE.data], rdx
 .keep_backing:
     mov [rax + EXT4_NODE.parent], r13
-    mov [rax + EXT4_NODE.entry], r9
+    mov rdx, r9
+    sub rdx, [r13 + EXT4_NODE.data]
+    inc rdx
+    mov [rax + EXT4_NODE.entry_cookie], rdx
     mov edx, [rsp]
     mov [rax + EXT4_NODE.kind], edx
     mov dword [rax + EXT4_NODE.references], 1
@@ -10900,26 +10922,8 @@ ext4_snapshot_resize:
     mov ecx, [r8 + EXT4_NODE.size]
     cld
     rep movsb
-    cmp dword [r8 + EXT4_NODE.kind], 2
-    jne .zero_growth
-    ; A directory can relocate, but all node rows and byte offsets remain
-    ; stable. Rebase each child's canonical dirent pointer, including cwd.
-    mov rdx, rdi
-    sub rdx, rsi
-    mov ecx, [r11 + EXT4_NAMESPACE.count]
-    lea rax, [r11 + EXT4_NAMESPACE.nodes]
-.rebase_entry:
-    test ecx, ecx
-    jz .zero_growth
-    cmp [rax + EXT4_NODE.parent], r8
-    jne .rebase_next
-    cmp qword [rax + EXT4_NODE.entry], 0
-    je .rebase_next
-    add [rax + EXT4_NODE.entry], rdx
-.rebase_next:
-    add rax, EXT4_NODE_size
-    dec ecx
-    jmp .rebase_entry
+    ; Canonical entry cookies remain stable across directory relocation.
+    jmp .zero_growth
 .reuse:
     mov [r10], ecx
 .zero_growth:
@@ -20582,7 +20586,9 @@ kernel_user_exit_handler:
     jz .sys_ret_eio
     cmp dword [r14 + EXT4_NODE.nlink], 0
     je .sys_ret_enoent
-    mov rsi, [r14 + EXT4_NODE.entry]
+    mov rdi, r14
+    call ext4_canonical_entry
+    mov rsi, rax
     test rsi, rsi
     jz .sys_ret_eio
     movzx ecx, byte [rsi + 6]

@@ -180,7 +180,19 @@ reservation bounds, every initialized block and the complete record chain
 before publishing the data pointer; the reservation tail is zeroed. Failure
 leaves the row unbacked. Mount uses this helper before queueing child rows,
 which still checks dot/dotdot and accounts for canonical entries and aliases.
-This does not yet defer mount reservations or relocate canonical entries.
+This does not yet defer mount reservations.
+
+## Canonical directory entry cookies (M488)
+
+A row stores its canonical parent and the directory-relative byte offset plus
+one (zero means no canonical name), not an arena pointer. Mount and deferred
+regular-row discovery publish the first record cookie. Create, unlink and
+rename update or clear the cookie using both the parent and offset, so equal
+cookies in distinct directories do not alias. Directory relocation copies
+bytes without rebasing child rows. `ext4_canonical_entry` resolves a cookie
+against current RAM backing, checking bounds, inode and record/name length;
+`getcwd` uses it. Unbacked parents still need a streamed canonical-name reader
+before directory mount backing can be deferred.
 
 ## Path lookup
 
@@ -344,7 +356,7 @@ node for a directory; `fchdir` uses the selected directory description.
 Closing the fd does not change cwd. Relative open and stat paths, including
 AT_FDCWD and empty-path cwd stat, use this node; absolute paths still start
 at root and explicit dirfds retain their own base. `getcwd` reconstructs
-canonical directory names by following the immutable parent/entry chain,
+canonical directory names by following the parent/entry-cookie chain,
 including the NUL in its return length. It bounds traversal to the snapshot
 row count limit and output to PATH_MAX. Too-small buffers return ERANGE,
 unwritable buffers EFAULT, overlong paths ENAMETOOLONG; failed chdir leaves
@@ -411,7 +423,7 @@ growth is bounded by the shared 4 MiB arena. The resize path reserves the entire
 backing before modifying state, copies old blocks unchanged and initializes
 the new block as a single valid dirent. If allocation fails, no inode or
 directory changes. The directory node remains stable, and all canonical
-child dirent pointers are rebased if backing moves. Directory descriptors
+child dirent cookies remain unchanged if backing moves (M488). Directory descriptors
 retain their byte cookies, including old EOF at the new block boundary;
 stat reports the new size and logical block allocation. The superseded
 reservation is not reclaimed. Changes remain volatile, without on-disk
@@ -503,7 +515,7 @@ releasing the old range. Adjacent abandoned blocks naturally coalesce in
 the map; partial allocation leaves the rest available. Failure leaves the
 node, free map, and high-water mark unchanged. Existing contents are
 copied, newly exposed bytes zero-filled, and canonical child-entry
-pointers rebased for relocated directories. Inode rows, descriptor
+cookies remain unchanged for relocated directories (M488). Inode rows, descriptor
 cookies, and all other backing reservations remain stable. The map is
 reset on mount and indexed by filesystem block (1024–4096 bytes).
 Directory creation's initial-block and combined parent/child preflight
