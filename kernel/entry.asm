@@ -7143,8 +7143,8 @@ ext4_snapshot_sync:
     cmp dword [rbp + EXT4_NODE.kind], 2
     jne .bad
     lea rax, [rel ext4_snapshot_dirty_rows]
-    cmp byte [rax + r12], 2
-    jne .unsupported_saved
+    test byte [rax + r12], 0xf9
+    jnz .unsupported_saved             ; directories accept only mode/owner bits
 .preflight_kind_ready:
     mov eax, [rbp + EXT4_NODE.size]
     cmp eax, EXT4_CACHE_BYTES
@@ -16889,7 +16889,10 @@ kernel_user_exit_handler:
     cmp byte [rel kernel_user_snapshot_dirty], 1
     je .sys_chown_volatile
     cmp dword [r14 + EXT4_NODE.kind], 1
+    je .sys_chown_kind_ready
+    cmp dword [r14 + EXT4_NODE.kind], 2
     jne .sys_chown_volatile
+.sys_chown_kind_ready:
     mov edx, [r14 + EXT4_NODE.mode]
     or edx, eax
     test edx, 0o7000

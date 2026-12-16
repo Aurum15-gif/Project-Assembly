@@ -2298,9 +2298,9 @@ class BootstrapSyscallState:
             node = self.namespace.get(ino) if self.namespace else None
             if node is None or node.kind not in (1, 2):
                 return bad()
-            if node.kind == 2 and (ino not in self.snapshot_mode_dirty_inodes
-                                   or ino in self.snapshot_data_dirty_inodes
-                                   or ino in self.snapshot_owner_dirty_inodes):
+            if node.kind == 2 and (ino in self.snapshot_data_dirty_inodes
+                                   or (ino not in self.snapshot_mode_dirty_inodes
+                                       and ino not in self.snapshot_owner_dirty_inodes)):
                 return unsupported()
             mapping = self.snapshot_disk_files.get(ino)
             if mapping is None or node.mode & 0o6000:
@@ -2720,7 +2720,7 @@ class BootstrapSyscallState:
             if mode & 0o010:
                 mode &= ~0o2000
         if (uid, gid, mode) != (node.uid, node.gid, node.mode):
-            eligible = (inode in self.snapshot_disk_files and node.kind == 1
+            eligible = (inode in self.snapshot_disk_files and node.kind in (1, 2)
                         and not (node.mode | mode) & 0o7000
                         and (not self.snapshot_dirty or self.snapshot_data_only))
             if eligible:

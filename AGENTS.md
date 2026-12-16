@@ -21,7 +21,7 @@ Read this file at the start of every task. Follow the owner's decisions in
 - Read `ROADMAP.md` and work on the earliest unfinished **stage**. Stage order,
   not milestone number, determines priority.
 - **Current stage: Stage 6 (Linux syscall ABI core).** The latest milestone on
-  `main` is M451; the next is M452. The done-when test is that a static BusyBox shell runs its
+  `main` is M452; the next is M453. The done-when test is that a static BusyBox shell runs its
   scripted commands under QEMU. Read "Stage 6 status and next steps" in
   `ROADMAP.md` before choosing work; it records the current baseline, missing
   functionality, and implementation order.
