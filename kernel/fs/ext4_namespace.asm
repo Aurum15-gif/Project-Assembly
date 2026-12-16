@@ -8,6 +8,7 @@ extern ext4_validate_directory
 extern ext4_directory_stream_lookup
 global ext4_namespace_find
 global ext4_canonical_entry
+global ext4_original_canonical_entry
 global ext4_namespace_build
 global ext4_namespace_build_lazy
 global ext4_namespace_build_sparse
@@ -1754,6 +1755,68 @@ ext4_original_directory_block:
     mov eax, 1
 .done:
     add rsp, 16
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; RDI=namespace, RSI=child row, RDX=caller-owned aligned bounce page.
+; Return a validated canonical record within that page, or zero.
+; Read only the parent's block containing the canonical record.
+ext4_original_canonical_entry:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, [r12 + EXT4_NODE.parent]
+    test r14, r14
+    jz .bad
+    cmp dword [r14 + EXT4_NODE.kind], 2
+    jne .bad
+    mov rax, [r12 + EXT4_NODE.entry_cookie]
+    test rax, rax
+    jz .bad
+    dec rax
+    test eax, 3
+    jnz .bad
+    mov edx, [r14 + EXT4_NODE.size]
+    cmp rax, rdx
+    jae .bad
+    mov ebx, [rdi + EXT4_NAMESPACE.block_size]
+    cmp ebx, 1024
+    jb .bad
+    cmp ebx, 4096
+    ja .bad
+    lea ecx, [rbx - 1]
+    test ebx, ecx
+    jnz .bad
+    mov r15d, eax
+    and r15d, ecx
+    bsf ecx, ebx
+    shr eax, cl
+    mov edx, eax
+    mov rsi, r14
+    mov rcx, r13
+    mov r8d, r15d
+    call ext4_original_directory_block
+    test eax, eax
+    jnz .bad
+    lea rax, [r13 + r15]
+    mov edx, [r12 + EXT4_NODE.inode]
+    test edx, edx
+    jz .bad
+    cmp [rax], edx
+    jne .bad
+    ; Directory validation already checked the complete block and name.
+    jmp .done
+.bad:
+    xor eax, eax
+.done:
     pop r15
     pop r14
     pop r13

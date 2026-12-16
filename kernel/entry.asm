@@ -57,6 +57,7 @@ EXTERN ext4_namespace_inode_referenced
 EXTERN ext4_materialize_original
 EXTERN ext4_namespace_find
 EXTERN ext4_canonical_entry
+EXTERN ext4_original_canonical_entry
 EXTERN ext4_namespace_lookup
 EXTERN page_allocator_allocate
 EXTERN page_allocator_release
@@ -9274,6 +9275,51 @@ ext4_user_directory_record:
     pop r11
     pop r10
     pop r9
+    ret
+
+; RDI=child row. Clean namespace names come from their original directory
+; block; dirty names retain the RAM view. No user pointer crosses roots.
+; The returned bounce record is consumed immediately by getcwd.
+ext4_user_canonical_entry:
+    push r12
+    push r13
+    push r14
+    mov r12, rdi
+    cmp byte [rel kernel_user_snapshot_dirty], 0
+    jne .ram
+    cmp byte [rel ext4_writeback_failed], 0
+    jne .ram
+    mov dword [rel ext4_dir_stream_logical], -1
+    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
+    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical]
+    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
+    lea rcx, [rel inactive_root_smoke_space_info]
+    mov r8, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
+    call paging_root_set_switch_active_root
+    test eax, eax
+    jnz kernel_halt
+    lea rdi, [rel ext4_namespace]
+    mov rsi, r12
+    lea rdx, [rel ext4_dir_stream_bounce]
+    call ext4_original_canonical_entry
+    mov r13, rax
+    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
+    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_physical]
+    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
+    mov rcx, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
+    lea r8, [rel inactive_root_smoke_space_info]
+    call paging_root_set_switch_active_root
+    test eax, eax
+    jnz kernel_halt
+    mov rax, r13
+    jmp .done
+.ram:
+    mov rdi, r12
+    call ext4_canonical_entry
+.done:
+    pop r14
+    pop r13
+    pop r12
     ret
 
 ext4_validate_fd_directory:
@@ -20587,7 +20633,7 @@ kernel_user_exit_handler:
     cmp dword [r14 + EXT4_NODE.nlink], 0
     je .sys_ret_enoent
     mov rdi, r14
-    call ext4_canonical_entry
+    call ext4_user_canonical_entry
     mov rsi, rax
     test rsi, rsi
     jz .sys_ret_eio

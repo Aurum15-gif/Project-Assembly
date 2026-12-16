@@ -683,6 +683,26 @@ def ext4_original_directory_block(node, logical, cookie, *, block_size,
         return 1, None
 
 
+def ext4_original_canonical_entry(nodes, node, **kwargs):
+    """Read only the block containing a canonical parent-relative cookie."""
+    parent = nodes.get(node.parent)
+    offset = node.entry_cookie - 1
+    size = kwargs["block_size"]
+    if parent is None or parent.kind != 2 or size not in (1024, 2048, 4096):
+        return None
+    length = parent.logical_size if parent.data is None else len(parent.data)
+    if not length or not 0 <= offset < length or offset & 3:
+        return None
+    logical, local = divmod(offset, size)
+    status, data = ext4_original_directory_block(parent, logical, local, **kwargs)
+    if status:
+        return None
+    ino, _, name_length, _ = struct.unpack_from("<IHBB", data, local)
+    if not ino or ino != node.inode:
+        return None
+    return data[local + 8:local + 8 + name_length]
+
+
 def ext4_original_directory_validate(node, cookie, **kwargs):
     """Validate every block and an absolute cookie, prioritizing corruption."""
     size = kwargs["block_size"]
