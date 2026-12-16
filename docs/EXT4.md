@@ -965,3 +965,12 @@ using the staged bitmap and keep all original addresses for alias checks.
 Publish surviving references before releasing data, leaf and parent bits.
 A completely empty tree collapses into the empty inline extent root.
 Full-parent growth and crash atomicity remain unsupported.
+
+## M448 full-parent growth
+
+When a full rightmost leaf belongs to a full external parent, append a new
+rightmost parent and leaf if the depth-two inode root has a spare slot.
+Reserve both blocks and the data block without using reserved space. Preserve
+all original address reservations and the old parent, and publish leaves and
+new parent before the inode root. One growth event per sync remains the
+limit; a full inode root and depth-three growth remain unsupported.
