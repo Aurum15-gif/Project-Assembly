@@ -2331,7 +2331,7 @@ class BootstrapSyscallState:
                                        and ino not in self.snapshot_owner_dirty_inodes)):
                 return unsupported()
             mapping = self.snapshot_disk_files.get(ino)
-            if mapping is None or node.mode & 0o6000:
+            if mapping is None or node.mode & (0o4000 if node.kind == 2 else 0o6000):
                 return unsupported()
             size, physical = mapping
             if (not 0 <= size <= EXT4_CACHE_BYTES
@@ -2347,7 +2347,7 @@ class BootstrapSyscallState:
                                              or ino not in self.snapshot_mode_dirty_inodes
                                              or new_size != size):
                         return unsupported()
-                elif (old_mode | node.mode) & 0o6000:
+                elif (old_mode | node.mode) & 0o4000:
                     return unsupported()
                 if ino in self.snapshot_disk_xattr_inodes:
                     return unsupported()
@@ -2760,8 +2760,8 @@ class BootstrapSyscallState:
                          or (node.kind == 7 and (inode in self.snapshot_disk_inline_symlinks
                                                 or inode in self.snapshot_disk_files)))
                         and not node.mode & (0o1000 if node.kind == 1 else
-                                             0o6000 if node.kind == 2 else 0o7000)
-                        and not mode & (0o6000 if node.kind == 2 else 0o7000)
+                                             0o4000 if node.kind == 2 else 0o7000)
+                        and not mode & (0o4000 if node.kind == 2 else 0o7000)
                         and (not self.snapshot_dirty or self.snapshot_data_only))
             if eligible:
                 self.snapshot_disk_modes.setdefault(inode, node.mode)
@@ -2812,8 +2812,8 @@ class BootstrapSyscallState:
         if mode != node.mode:
             eligible = (inode in self.snapshot_disk_files and node.kind in (1, 2)
                         and not node.mode & (0o1000 if node.kind == 1 else
-                                             0o6000 if node.kind == 2 else 0o7000)
-                        and not mode & (0o6000 if node.kind == 2 else 0o7000)
+                                             0o4000 if node.kind == 2 else 0o7000)
+                        and not mode & (0o4000 if node.kind == 2 else 0o7000)
                         and (not self.snapshot_dirty or self.snapshot_data_only))
             if eligible:
                 self.snapshot_disk_modes.setdefault(inode, node.mode)
