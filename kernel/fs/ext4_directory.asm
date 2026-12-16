@@ -20,6 +20,23 @@ GLOBAL ext4_directory_stream_lookup
     cmova %4, %1
 %endmacro
 
+; M505: the byte-layout proof is in formal/ProjectAssembly/Ext4AssemblyHeader.lean.
+; It is shared by the production validator and its native test entry point.
+%macro EXT4_DECODE_NAME_LENGTH 1
+    movzx eax, byte [r11 + 6]
+    test r8d, r8d
+    jnz %%done
+    cmp byte [r11 + 7], 0
+    je %%done
+    cmp dword [r11], 0
+    jne %1
+    cmp dword [r11 + 4], 0xDE00000C
+    jne %1
+    cmp ebx, 12
+    jne %1
+%%done:
+%endmacro
+
 ; RDI=cache, RSI=valid bytes, EDX=block size, ECX=inode count,
 ; R8D=FILETYPE flag, R9=requested byte cookie (including EOF).
 ; EAX=0 valid, 1 malformed, 2 valid directory but invalid cookie.
@@ -71,18 +88,7 @@ ext4_validate_directory_impl:
     jnz .bad
     cmp r12d, ebx
     ja .bad
-    movzx eax, byte [r11 + 6]
-    test r8d, r8d
-    jnz .name
-    cmp byte [r11 + 7], 0             ; legacy 16-bit name length
-    je .name
-    ; Metadata checksum tail is a fake, deleted record in either format.
-    cmp dword [r11], 0
-    jne .bad
-    cmp dword [r11 + 4], 0xDE00000C
-    jne .bad
-    cmp ebx, 12
-    jne .bad
+    EXT4_DECODE_NAME_LENGTH .bad
 .name:
     lea ebx, [rax + 8]
     cmp ebx, r12d
@@ -131,6 +137,24 @@ ext4_test_remaining_in_block:
     mov edx, ecx
     EXT4_REMAINING_IN_BLOCK eax, edx, r10d, ebx, esi
     mov eax, ebx
+    pop rbx
+    ret
+GLOBAL ext4_test_decode_name_length
+; SysV test ABI: RDI=8-byte header, ESI=FILETYPE flag, EDX=bytes remaining,
+; RCX=pointer to output name length. EAX=0 accepted, 1 rejected.
+ext4_test_decode_name_length:
+    push rbx
+    mov r11, rdi
+    mov r8d, esi
+    mov ebx, edx
+    mov r9, rcx
+    EXT4_DECODE_NAME_LENGTH .bad
+    mov [r9], eax
+    xor eax, eax
+    pop rbx
+    ret
+.bad:
+    mov eax, 1
     pop rbx
     ret
 %endif
