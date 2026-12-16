@@ -177,8 +177,9 @@ kernel_elf64_build_plan:
     je .unsupported
     cmp eax, ELF64_PT_INTERP
     je .unsupported
-    cmp eax, ELF64_PT_TLS
-    je .unsupported
+    ; M469: PT_TLS only describes the thread-local template inside a load
+    ; segment. Static libc reads it from the program headers and installs
+    ; the thread pointer itself, so the loader maps nothing extra for it.
     jmp .next_program_header
 
 .load_segment:
@@ -2613,7 +2614,7 @@ kernel_elf64_test_image:
     dd 0
     dw ELF64_EHDR_SIZE
     dw ELF64_PHDR_SIZE
-    dw ELF64_BOOTSTRAP_SEGMENT_COUNT
+    dw ELF64_BOOTSTRAP_SEGMENT_COUNT + 1     ; five PT_LOADs and one PT_TLS
     dw ELF64_EHDR_SIZE
     dw 0
     dw 0
@@ -2668,6 +2669,17 @@ kernel_elf64_test_image:
     dq 0
     dq (ELF64_BOOTSTRAP_MMAP_PAGE_COUNT * ELF64_PAGE_SIZE)
     dq ELF64_PAGE_SIZE
+
+    ; M469: a zero-initialized TLS template inside the RW BSS segment, as
+    ; static libc executables carry. The load plan must ignore it.
+    dd ELF64_PT_TLS
+    dd ELF64_PF_R
+    dq 0x1000
+    dq 0x0000000000401000
+    dq 0
+    dq 0
+    dq 8
+    dq 8
 
     times (0x1000 - ($ - kernel_elf64_test_image)) db 0
     ; M228 Linux x86-64 ABI: write(1, hello, 7) then exit(42), both via SYSCALL.

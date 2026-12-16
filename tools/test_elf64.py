@@ -892,10 +892,32 @@ class Elf64LoadPlanTests(unittest.TestCase):
         struct.pack_into("<H", image, 56, ELF64_MAX_PHDRS + 1)
         self.assert_status(image, ELF64_STATUS_CAPACITY)
 
-    def test_dynamic_interpreter_and_tls_segments_are_unsupported(self) -> None:
-        for segment_type in (ELF64_PT_DYNAMIC, ELF64_PT_INTERP, ELF64_PT_TLS):
+    def test_dynamic_and_interpreter_segments_are_unsupported(self) -> None:
+        for segment_type in (ELF64_PT_DYNAMIC, ELF64_PT_INTERP):
             with self.subTest(segment_type=segment_type):
                 self.assert_status(make_elf(phdr_types=[segment_type]), ELF64_STATUS_UNSUPPORTED)
+
+    def test_static_libc_tls_and_metadata_headers_are_ignored(self) -> None:
+        # M469: the program-header shape of a static glibc executable. PT_TLS
+        # and the GNU metadata headers describe bytes inside the PT_LOADs.
+        text = dict(DEFAULT_LOAD, p_offset=0, p_vaddr=0x400000, p_filesz=0x1001, p_memsz=0x1001)
+        data = dict(DEFAULT_LOAD, p_offset=0x1000, p_vaddr=0x402000, p_filesz=1, p_memsz=0x80,
+                    p_flags=ELF64_PF_R | ELF64_PF_W)
+        tls = dict(DEFAULT_LOAD, p_type=ELF64_PT_TLS, p_offset=0x1000, p_vaddr=0x402000,
+                   p_filesz=1, p_memsz=0x40, p_flags=ELF64_PF_R, p_align=8)
+        note = dict(DEFAULT_LOAD, p_type=4, p_offset=0x100, p_vaddr=0x400100, p_filesz=0x20,
+                    p_memsz=0x20, p_flags=ELF64_PF_R, p_align=8)
+        gnu_stack = dict(p_type=0x6474E551, p_flags=ELF64_PF_R | ELF64_PF_W, p_offset=0,
+                         p_vaddr=0, p_filesz=0, p_memsz=0, p_align=16)
+        relro = dict(DEFAULT_LOAD, p_type=0x6474E552, p_offset=0x1000, p_vaddr=0x402000,
+                     p_filesz=1, p_memsz=1, p_flags=ELF64_PF_R, p_align=1)
+        plan = build_load_plan(make_elf(loads=[text, note, tls, data, gnu_stack, relro]))
+        self.assertEqual(
+            [(seg.virtual_address, seg.memory_size, seg.flags) for seg in plan.segments],
+            [(0x400000, 0x1001, ELF64_PF_R | ELF64_PF_X), (0x402000, 0x80, ELF64_PF_R | ELF64_PF_W)],
+        )
+        # A TLS header alone still leaves the image without a PT_LOAD.
+        self.assert_status(make_elf(phdr_types=[ELF64_PT_TLS]), ELF64_STATUS_INVALID)
 
     def test_file_and_memory_sizes_must_be_consistent(self) -> None:
         row = dict(DEFAULT_LOAD, p_filesz=17, p_memsz=16)

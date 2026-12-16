@@ -184,8 +184,8 @@ def build_load_plan(image: bytes | bytearray | memoryview) -> LoadPlan:
         p_type, p_flags, p_offset, p_vaddr, _p_paddr, p_filesz, p_memsz, p_align = (
             struct.unpack_from("<IIQQQQQQ", data, phoff)
         )
-        if p_type in (ELF64_PT_DYNAMIC, ELF64_PT_INTERP, ELF64_PT_TLS):
-            raise ElfPlanError(ELF64_STATUS_UNSUPPORTED, "dynamic, interpreter, and TLS segments are unsupported")
+        if p_type in (ELF64_PT_DYNAMIC, ELF64_PT_INTERP):
+            raise ElfPlanError(ELF64_STATUS_UNSUPPORTED, "dynamic and interpreter segments are unsupported")
         if p_type != ELF64_PT_LOAD:
             continue
         if len(segments) >= ELF64_MAX_LOAD_SEGMENTS:

@@ -102,9 +102,14 @@ the test process image. User-stack setup and CPL3 entry remain later work.
   the initial loader avoids ambiguous page-level permission merging.
 - Alignment must be zero, one, or a power of two, with file offset and virtual
   address congruent modulo the alignment.
-- `PT_INTERP`, `PT_DYNAMIC`, and `PT_TLS` are not supported in
-  this static-executable milestone. Other non-loadable metadata headers are
-  ignored after the global program-header table has been validated.
+- `PT_INTERP` and `PT_DYNAMIC` are not supported in this static-executable
+  loader. Since M469, `PT_TLS` is accepted and ignored, like `PT_NOTE`,
+  `PT_GNU_STACK`, `PT_GNU_RELRO` and `PT_GNU_PROPERTY`: it only describes the
+  thread-local template inside a load segment, and static libc installs the
+  thread pointer itself with `arch_prctl(ARCH_SET_FS)`. The embedded boot
+  fixture carries a `PT_TLS` header so every boot exercises this path. Other
+  non-loadable metadata headers are ignored after the global program-header
+  table has been validated.
 
 ## Status contract
 
