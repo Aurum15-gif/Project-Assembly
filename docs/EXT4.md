@@ -1088,3 +1088,16 @@ and descriptor identity are unchanged. New/reused rows start at zero,
 without leaking old inode times. Birth time, timestamp mutation,
 automatic time updates and durable timestamp changes are not implemented
 in this slice.
+
+## M460 volatile utimensat
+
+Resolve original or created snapshot inodes by path, descriptor (NULL path)
+or AT_EMPTY_PATH, respecting AT_SYMLINK_NOFOLLOW. Validate both timespecs
+before mutation; two UTIME_OMIT values succeed without lookup. Explicit
+timestamps and mixed NOW/OMIT require the owner or CAP_FOWNER. NULL times
+or two NOW values additionally permit nonowners with write access. Sample
+the realtime clock once for NOW and ctime; if the clock is unavailable,
+return EINVAL without mutation. Update the shared row and preserve omitted
+times. Mark timestamp changes volatile: sync refuses them rather than
+silently dropping them. Legacy utime/utimes/futimesat, timestamp writeback,
+automatic time updates and birth time remain unsupported.

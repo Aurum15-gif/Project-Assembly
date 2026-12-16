@@ -2732,6 +2732,76 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(times(call(LINUX_SYS_FSTAT, arg0=fd, arg1=0x3000,
                                     writable_ranges=writable)), (0, 0, 0, 0, 0, 0))
 
+    def test_snapshot_utimensat(self) -> None:
+        from dataclasses import replace
+        from elf64_model import LINUX_SYS_SYNC, LINUX_EACCES
+        from ext4_model import ext4_build_namespace
+        from test_ext4_lookup import tree
+
+        records, blocks = tree()
+        state = BootstrapSyscallState(monotonic_ns=2_123_456_789, boot_epoch_seconds=1700000000)
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+        current = (1700000002, 123456789)
+        now, omit = 0x3fffffff, 0x3ffffffe
+
+        def call(number, **kwargs):
+            return self._dispatch(state, syscall_number=number, **kwargs)
+
+        def update(path=b"/bin/sh", stamps=None, flags=0, fd=LINUX_AT_FDCWD):
+            memory = {}
+            ranges = []
+            if path is not None:
+                memory[0x1000] = path + b"\0"
+                ranges.append((0x1000, 0x2000))
+            if stamps is not None:
+                memory[0x2000] = struct.pack("<qqqq", *stamps)
+                ranges.append((0x2000, 0x2020))
+            return call(LINUX_SYS_UTIMENSAT, arg0=fd, arg1=0x1000 if path is not None else 0,
+                        arg2=0x2000 if stamps is not None else 0, arg3=flags,
+                        readable_ranges=tuple(ranges), user_memory=memory).return_value
+
+        self.assertEqual(update(stamps=(-7, 12, 1 << 33, 999999999)), 0)
+        self.assertEqual((state.namespace[13].atime, state.namespace[13].mtime, state.namespace[13].ctime),
+                         ((-7, 12), (1 << 33, 999999999), current))
+        self.assertEqual(state.namespace[14].mtime, (0, 0))
+        self.assertEqual(update(stamps=(0, omit, 0, now)), 0)
+        self.assertEqual((state.namespace[13].atime, state.namespace[13].mtime), ((-7, 12), current))
+        self.assertEqual(update(stamps=(10, 20, 30, 40), flags=0x100), 0)
+        self.assertEqual(state.namespace[14].mtime, (30, 40))
+        fd = call(LINUX_SYS_OPENAT, arg0=LINUX_AT_FDCWD, arg1=0x1000, arg2=0,
+                  readable_ranges=((0x1000, 0x2000),),
+                  user_memory={0x1000: b"/bin/busybox\0"}).return_value
+        self.assertGreaterEqual(fd, 0)
+        self.assertEqual(update(None, (1, 2, 3, 4), fd=fd), 0)
+        self.assertEqual(update(b"", (5, 6, 7, 8), flags=LINUX_AT_EMPTY_PATH, fd=fd), 0)
+        result = call(LINUX_SYS_FSTAT, arg0=fd, arg1=0x3000, writable_ranges=((0x3000, 0x4000),))
+        self.assertEqual(result.return_value, 0)
+        self.assertEqual(struct.unpack_from("<qQqQqQ", result.output, 72), (5, 6, 7, 8, *current))
+        before = state.namespace.copy()
+        self.assertEqual(update(b"/missing", (0, omit, 0, omit)), 0)
+        self.assertEqual(update(stamps=(0, -1, 0, now)), -LINUX_EINVAL)
+        self.assertEqual(update(stamps=(0, now, 0, 1000000000)), -LINUX_EINVAL)
+        self.assertEqual(update(flags=1), -LINUX_EINVAL)
+        self.assertEqual(update(None, fd=999), -LINUX_EBADF)
+        self.assertEqual(update(None, flags=0x100, fd=fd), -LINUX_EINVAL)
+        self.assertEqual(call(LINUX_SYS_UTIMENSAT, arg0=fd, arg1=0, arg2=0x9000).return_value,
+                         -LINUX_EFAULT)
+        self.assertEqual(state.namespace, before)
+        state.namespace[13] = replace(state.namespace[13], uid=1000, gid=2000, mode=0o100666)
+        state.fsids = [1001, 3000]
+        state.cap_effective = 0
+        state.groups = []
+        self.assertEqual(update(stamps=(1, 2, 3, 4)), -LINUX_EPERM)
+        self.assertEqual(update(stamps=(0, omit, 0, now)), -LINUX_EPERM)
+        self.assertEqual(update(), 0)
+        self.assertEqual(state.namespace[13].atime, current)
+        self.assertEqual(update(stamps=(0, now, 0, now)), 0)
+        state.namespace[13] = replace(state.namespace[13], mode=0o100644)
+        self.assertEqual(update(), -LINUX_EACCES)
+        state.fsids = [1000, 3000]
+        self.assertEqual(update(stamps=(1, 2, 3, 4)), 0)
+        self.assertEqual(call(LINUX_SYS_SYNC).return_value, -LINUX_EOPNOTSUPP)
+
     def test_snapshot_bounded_writes(self) -> None:
         from ext4_model import ext4_build_namespace
         from test_ext4_lookup import tree
