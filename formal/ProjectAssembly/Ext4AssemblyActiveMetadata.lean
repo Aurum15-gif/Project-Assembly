@@ -43,7 +43,6 @@ theorem ext4ActiveMetadataMacroAccepts_refines
   have hInodeCmp :=
     x86Ja_cmp32_eq inode inodeCount hInode hInodeCount
   have hTypeCmp := x86Ja_cmp8_eq fileType 7 hFileType hSeven
-  simp [ext4ActiveMetadataMacroAccepts, hInodeCmp, hTypeCmp,
-    and_assoc, and_left_comm, and_comm]
+  simp [ext4ActiveMetadataMacroAccepts, hInodeCmp, hTypeCmp]
 
 end ProjectAssembly.Ext4
