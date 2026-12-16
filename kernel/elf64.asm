@@ -49,6 +49,9 @@ global kernel_elf64_build_page_plan
 global kernel_elf64_materialize_backing
 global kernel_elf64_map_backing_smoke
 global kernel_elf64_prepare_initial_stack
+global kernel_elf64_append_process_reserves
+global kernel_elf64_phdr_address
+global kernel_elf64_prepare_linux_stack
 global kernel_elf64_initial_stack_rsp
 global kernel_elf64_initial_stack_argv0
 global kernel_elf64_initial_stack_diag_stage
@@ -1505,6 +1508,553 @@ kernel_elf64_prepare_initial_stack:
     ret
 
 
+; M470: append the stack, brk heap and anonymous-mmap reserves to a validated
+; load plan that holds only an executable's PT_LOADs, and describe the layout.
+; The stack ends at ELF64_PROCESS_STACK_TOP, the heap starts on the first page
+; after the highest image byte, and the mmap arena ends at
+; ELF64_PROCESS_MMAP_LIMIT. RDI=valid ELF64_LOAD_PLAN (extended in place),
+; RSI=ELF64_PROCESS_LAYOUT output. Returns ELF64_STATUS_*: CAPACITY when the
+; plan has no room for the reserves, BOUNDS when the image reaches the mmap
+; arena. On failure the plan is unchanged and the layout stays zeroed.
+kernel_elf64_append_process_reserves:
+    mov r8, rdi
+    mov r9, rsi
+    test r9, r9
+    jz .reserve_invalid
+    mov rdi, r9
+    xor eax, eax
+    mov ecx, ELF64_PROCESS_LAYOUT_size / 8
+    cld
+    rep stosq
+    test r8, r8
+    jz .reserve_invalid
+    cmp dword [r8 + ELF64_LOAD_PLAN.flags], ELF64_PLAN_FLAG_VALID
+    jne .reserve_invalid
+    mov ecx, [r8 + ELF64_LOAD_PLAN.segment_count]
+    test ecx, ecx
+    jz .reserve_invalid
+    cmp ecx, ELF64_MAX_LOAD_SEGMENTS - ELF64_PROCESS_RESERVE_COUNT
+    ja .reserve_capacity
+
+    ; RDX = exclusive end of the highest image byte, rounded up to a page.
+    lea r10, [r8 + ELF64_LOAD_PLAN.segments]
+    xor edx, edx
+    mov r11d, ecx
+.reserve_scan:
+    mov rax, [r10 + ELF64_LOAD_SEGMENT.virtual_address]
+    add rax, [r10 + ELF64_LOAD_SEGMENT.memory_size]
+    jc .reserve_bounds
+    cmp rax, rdx
+    jbe .reserve_scan_next
+    mov rdx, rax
+.reserve_scan_next:
+    add r10, ELF64_LOAD_SEGMENT_size
+    dec r11d
+    jnz .reserve_scan
+    add rdx, ELF64_PAGE_MASK
+    jc .reserve_bounds
+    and rdx, ~ELF64_PAGE_MASK
+    mov rax, rdx
+    add rax, ELF64_PROCESS_HEAP_PAGE_COUNT * ELF64_PAGE_SIZE
+    jc .reserve_bounds
+    mov r11, ELF64_PROCESS_MMAP_BASE
+    cmp rax, r11
+    ja .reserve_bounds
+
+    mov [r9 + ELF64_PROCESS_LAYOUT.image_segment_count], ecx
+    mov [r9 + ELF64_PROCESS_LAYOUT.stack_segment_index], ecx
+    mov r11, ELF64_PROCESS_STACK_BASE
+    mov [r9 + ELF64_PROCESS_LAYOUT.stack_base], r11
+    mov r11, ELF64_PROCESS_STACK_TOP
+    mov [r9 + ELF64_PROCESS_LAYOUT.stack_top], r11
+    mov [r9 + ELF64_PROCESS_LAYOUT.heap_base], rdx
+    mov [r9 + ELF64_PROCESS_LAYOUT.heap_limit], rax
+    mov r11, ELF64_PROCESS_MMAP_BASE
+    mov [r9 + ELF64_PROCESS_LAYOUT.mmap_base], r11
+    mov r11, ELF64_PROCESS_MMAP_LIMIT
+    mov [r9 + ELF64_PROCESS_LAYOUT.mmap_limit], r11
+
+    ; R10 addresses segments[count]: append stack, heap, then mmap, all
+    ; zero-fill RW. File offset 0 keeps them congruent with their page VAs.
+    mov r11, ELF64_PROCESS_STACK_BASE
+    mov [r10 + ELF64_LOAD_SEGMENT.virtual_address], r11
+    mov qword [r10 + ELF64_LOAD_SEGMENT.memory_size], ELF64_PROCESS_STACK_PAGE_COUNT * ELF64_PAGE_SIZE
+    mov [r10 + ELF64_LOAD_SEGMENT_size + ELF64_LOAD_SEGMENT.virtual_address], rdx
+    mov qword [r10 + ELF64_LOAD_SEGMENT_size + ELF64_LOAD_SEGMENT.memory_size], ELF64_PROCESS_HEAP_PAGE_COUNT * ELF64_PAGE_SIZE
+    mov r11, ELF64_PROCESS_MMAP_BASE
+    mov [r10 + (2 * ELF64_LOAD_SEGMENT_size) + ELF64_LOAD_SEGMENT.virtual_address], r11
+    mov qword [r10 + (2 * ELF64_LOAD_SEGMENT_size) + ELF64_LOAD_SEGMENT.memory_size], ELF64_PROCESS_MMAP_PAGE_COUNT * ELF64_PAGE_SIZE
+    mov ecx, ELF64_PROCESS_RESERVE_COUNT
+.reserve_fill:
+    mov qword [r10 + ELF64_LOAD_SEGMENT.file_offset], 0
+    mov qword [r10 + ELF64_LOAD_SEGMENT.file_size], 0
+    mov dword [r10 + ELF64_LOAD_SEGMENT.flags], (ELF64_PF_R | ELF64_PF_W)
+    mov dword [r10 + ELF64_LOAD_SEGMENT.reserved], 0
+    mov qword [r10 + ELF64_LOAD_SEGMENT.alignment], ELF64_PAGE_SIZE
+    add r10, ELF64_LOAD_SEGMENT_size
+    dec ecx
+    jnz .reserve_fill
+    add dword [r8 + ELF64_LOAD_PLAN.segment_count], ELF64_PROCESS_RESERVE_COUNT
+    xor eax, eax
+    ret
+.reserve_capacity:
+    mov eax, ELF64_STATUS_CAPACITY
+    ret
+.reserve_bounds:
+    mov eax, ELF64_STATUS_BOUNDS
+    ret
+.reserve_invalid:
+    mov eax, ELF64_STATUS_INVALID
+    ret
+
+; M470: AT_PHDR of a validated image. RDI=ELF image accepted by
+; kernel_elf64_build_plan, RSI=its plan, EDX=number of leading image
+; segments. RAX=user address of the program-header table when one PT_LOAD
+; maps all of its file bytes, else 0 (static libc then uses __ehdr_start).
+kernel_elf64_phdr_address:
+    mov r8, [rdi + ELF64_EHDR_PHOFF]
+    movzx eax, word [rdi + ELF64_EHDR_PHNUM]
+    imul rax, rax, ELF64_PHDR_SIZE
+    add rax, r8
+    jc .phdr_none
+    mov r9, rax
+    lea r10, [rsi + ELF64_LOAD_PLAN.segments]
+    mov ecx, edx
+.phdr_scan:
+    test ecx, ecx
+    jz .phdr_none
+    mov rax, [r10 + ELF64_LOAD_SEGMENT.file_offset]
+    cmp r8, rax
+    jb .phdr_next
+    add rax, [r10 + ELF64_LOAD_SEGMENT.file_size]
+    jc .phdr_next
+    cmp r9, rax
+    ja .phdr_next
+    mov rax, r8
+    sub rax, [r10 + ELF64_LOAD_SEGMENT.file_offset]
+    add rax, [r10 + ELF64_LOAD_SEGMENT.virtual_address]
+    ret
+.phdr_next:
+    add r10, ELF64_LOAD_SEGMENT_size
+    dec ecx
+    jmp .phdr_scan
+.phdr_none:
+    xor eax, eax
+    ret
+
+; M470: build a Linux x86-64 process-entry stack in a materialized stack
+; reserve, laid out as Linux's create_elf_tables does: a NULL word at the top,
+; then AT_EXECFN, envp strings and argv strings below it; under a 16-byte
+; boundary the "x86_64" AT_PLATFORM string and 16 AT_RANDOM bytes; finally
+; argc, argv[], NULL, envp[], NULL and the auxv pairs ending in AT_NULL at a
+; 16-byte-aligned RSP. The extent is written only through its verified
+; direct-map alias; user addresses are derived from its virtual base.
+; RDI=valid ELF64_PAGE_PLAN, RSI=valid ELF64_BACKING_PLAN,
+; RDX=valid ELF64_BACKING_CONTEXT, RCX=ELF64_EXEC_ARGS.
+; Returns ELF64_STACK_STATUS_* and publishes kernel_elf64_initial_stack_rsp.
+%define LSTACK_LOCKED        0
+%define LSTACK_STATUS        8
+%define LSTACK_BASE         16
+%define LSTACK_TOP          24
+%define LSTACK_ALIAS        32
+%define LSTACK_STRINGS      40
+%define LSTACK_CURSOR       48
+%define LSTACK_PLATFORM     56
+%define LSTACK_RANDOM       64
+%define LSTACK_RSP          72
+%define LSTACK_TABLE        80
+%define LSTACK_INDEX        88
+%define LSTACK_EXECFN       96
+%define LSTACK_ARGV0       104
+%define LSTACK_PAGES       112
+%define LSTACK_LOCALS      120
+kernel_elf64_prepare_linux_stack:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, LSTACK_LOCALS
+    cld
+    mov dword [rsp + LSTACK_LOCKED], 0
+    mov qword [rel kernel_elf64_initial_stack_rsp], 0
+    mov qword [rel kernel_elf64_initial_stack_argv0], 0
+    mov rbx, rdi
+    mov rbp, rsi
+    mov r12, rdx
+    mov r13, rcx
+    test rbx, rbx
+    jz .lstack_invalid
+    test rbp, rbp
+    jz .lstack_invalid
+    test r12, r12
+    jz .lstack_invalid
+    test r13, r13
+    jz .lstack_invalid
+
+    ; Both plans must be valid and agree on the named RW+NX stack extent.
+    cmp dword [rbx + ELF64_PAGE_PLAN.flags], ELF64_PAGE_PLAN_FLAG_VALID
+    jne .lstack_plan
+    cmp dword [rbp + ELF64_BACKING_PLAN.flags], ELF64_BACKING_PLAN_FLAG_VALID
+    jne .lstack_plan
+    mov eax, [r13 + ELF64_EXEC_ARGS.stack_segment_index]
+    cmp eax, [rbx + ELF64_PAGE_PLAN.segment_count]
+    jae .lstack_plan
+    cmp eax, [rbp + ELF64_BACKING_PLAN.segment_count]
+    jae .lstack_plan
+    imul rdx, rax, ELF64_PAGE_SEGMENT_size
+    lea r14, [rbx + ELF64_PAGE_PLAN.segments + rdx]
+    imul rdx, rax, ELF64_BACKING_SEGMENT_size
+    lea r15, [rbp + ELF64_BACKING_PLAN.segments + rdx]
+    cmp dword [r14 + ELF64_PAGE_SEGMENT.map_flags], (ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX)
+    jne .lstack_plan
+    cmp qword [r14 + ELF64_PAGE_SEGMENT.file_size], 0
+    jne .lstack_plan
+    mov rcx, [r14 + ELF64_PAGE_SEGMENT.page_count]
+    test rcx, rcx
+    jz .lstack_plan
+    cmp rcx, ELF64_PROCESS_STACK_PAGE_COUNT
+    ja .lstack_plan
+    cmp rcx, [r15 + ELF64_BACKING_SEGMENT.page_count]
+    jne .lstack_backing
+    mov [rsp + LSTACK_PAGES], rcx
+    mov rax, [r14 + ELF64_PAGE_SEGMENT.virtual_page_base]
+    cmp rax, [r15 + ELF64_BACKING_SEGMENT.virtual_page_base]
+    jne .lstack_backing
+    cmp dword [r15 + ELF64_BACKING_SEGMENT.flags], ELF64_BACKING_SEGMENT_FLAG_VALID
+    jne .lstack_backing
+    mov rdx, [r15 + ELF64_BACKING_SEGMENT.physical_base]
+    test rdx, rdx
+    jz .lstack_backing
+    test rdx, ELF64_PAGE_MASK
+    jnz .lstack_backing
+    mov [rsp + LSTACK_BASE], rax
+    shl rcx, 12
+    add rax, rcx
+    jc .lstack_plan
+    mov [rsp + LSTACK_TOP], rax
+
+    ; Bound and measure every string before touching memory.
+    cmp dword [r13 + ELF64_EXEC_ARGS.reserved], 0
+    jne .lstack_invalid
+    mov eax, [r13 + ELF64_EXEC_ARGS.argc]
+    test eax, eax
+    jz .lstack_invalid
+    cmp eax, ELF64_EXEC_MAX_STRINGS
+    ja .lstack_capacity
+    cmp dword [r13 + ELF64_EXEC_ARGS.envc], ELF64_EXEC_MAX_STRINGS
+    ja .lstack_capacity
+    cmp qword [r13 + ELF64_EXEC_ARGS.argv], 0
+    je .lstack_invalid
+    cmp qword [r13 + ELF64_EXEC_ARGS.execfn], 0
+    je .lstack_invalid
+    cmp dword [r13 + ELF64_EXEC_ARGS.envc], 0
+    je .lstack_measure
+    cmp qword [r13 + ELF64_EXEC_ARGS.envp], 0
+    je .lstack_invalid
+.lstack_measure:
+    xor r8d, r8d                    ; total string bytes, NULs included
+    mov r9, [r13 + ELF64_EXEC_ARGS.argv]
+    mov r10d, [r13 + ELF64_EXEC_ARGS.argc]
+    call .lstack_measure_list
+    jc .lstack_capacity_or_invalid
+    mov r9, [r13 + ELF64_EXEC_ARGS.envp]
+    mov r10d, [r13 + ELF64_EXEC_ARGS.envc]
+    call .lstack_measure_list
+    jc .lstack_capacity_or_invalid
+    lea r9, [r13 + ELF64_EXEC_ARGS.execfn]
+    mov r10d, 1
+    call .lstack_measure_list
+    jc .lstack_capacity_or_invalid
+    mov [rsp + LSTACK_STRINGS], r8
+
+    ; Place strings, platform, random bytes and the table; reject frames that
+    ; would leave less than one page of the stack for the process itself.
+    mov rax, [rsp + LSTACK_TOP]
+    sub rax, 8
+    sub rax, r8
+    mov [rsp + LSTACK_CURSOR], rax
+    and rax, -16
+    sub rax, 7
+    mov [rsp + LSTACK_PLATFORM], rax
+    sub rax, 16
+    mov [rsp + LSTACK_RANDOM], rax
+    mov ecx, [r13 + ELF64_EXEC_ARGS.argc]
+    add ecx, [r13 + ELF64_EXEC_ARGS.envc]
+    add ecx, 3 + (2 * ELF64_EXEC_AUXV_PAIRS)
+    shl rcx, 3
+    sub rax, rcx
+    and rax, -16
+    mov [rsp + LSTACK_RSP], rax
+    mov rdx, [rsp + LSTACK_BASE]
+    add rdx, ELF64_PAGE_SIZE
+    cmp rax, rdx
+    jb .lstack_capacity
+
+    ; Serialize the ownership proof and alias writes, as for the smoke stack.
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .lstack_state
+    cmp dword [r12 + ELF64_BACKING_CONTEXT.flags], ELF64_BACKING_CONTEXT_VALID
+    jne .lstack_backing
+    cmp qword [r12 + ELF64_BACKING_CONTEXT.allocator_info], 0
+    je .lstack_backing
+    cmp qword [r12 + ELF64_BACKING_CONTEXT.page_access_info], 0
+    je .lstack_backing
+    cmp qword [r12 + ELF64_BACKING_CONTEXT.direct_alias_context], 0
+    je .lstack_backing
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .lstack_lock
+    mov dword [rsp + LSTACK_LOCKED], 1
+    mov rax, [r12 + ELF64_BACKING_CONTEXT.allocator_info]
+    mov rdx, [rax + PAGE_ALLOCATOR_INFO.generation]
+    mov rax, [r12 + ELF64_BACKING_CONTEXT.page_access_info]
+    cmp rdx, [rax + PAGE_ACCESS_INFO.allocator_generation]
+    jne .lstack_backing
+    mov rsi, [r15 + ELF64_BACKING_SEGMENT.physical_base]
+    mov rdx, [rsp + LSTACK_PAGES]
+    shl rdx, 12
+    add rdx, rsi
+    jc .lstack_backing
+    mov rdi, [r12 + ELF64_BACKING_CONTEXT.allocator_info]
+    mov ecx, PAGE_OWNER_USER_IMAGE
+    call page_access_owner_contains
+    test eax, eax
+    jnz .lstack_backing
+    mov rdi, [r15 + ELF64_BACKING_SEGMENT.physical_base]
+    mov rsi, [rsp + LSTACK_PAGES]
+    mov rdx, [r12 + ELF64_BACKING_CONTEXT.direct_alias_context]
+    call page_allocator_mapping_resolve_direct_alias
+    test rax, rax
+    jz .lstack_alias
+    sub rax, [rsp + LSTACK_BASE]
+    mov [rsp + LSTACK_ALIAS], rax   ; kernel address = alias delta + user VA
+
+    ; Table words start at RSP: argc, then argv pointers as strings are copied.
+    mov r14, [rsp + LSTACK_RSP]
+    add r14, [rsp + LSTACK_ALIAS]
+    mov eax, [r13 + ELF64_EXEC_ARGS.argc]
+    mov [r14], rax
+    add r14, 8
+    mov r9, [r13 + ELF64_EXEC_ARGS.argv]
+    mov r10d, [r13 + ELF64_EXEC_ARGS.argc]
+    call .lstack_copy_list
+    mov ecx, [r13 + ELF64_EXEC_ARGS.argc]
+    neg rcx
+    mov rax, [r14 + rcx * 8]
+    mov [rsp + LSTACK_ARGV0], rax
+    mov qword [r14], 0
+    add r14, 8
+    mov r9, [r13 + ELF64_EXEC_ARGS.envp]
+    mov r10d, [r13 + ELF64_EXEC_ARGS.envc]
+    call .lstack_copy_list
+    mov qword [r14], 0
+    add r14, 8
+    ; AT_EXECFN is the last string, just below the top NULL word; its user
+    ; address goes to a local instead of the table.
+    mov r15, r14
+    lea r14, [rsp + LSTACK_EXECFN]
+    lea r9, [r13 + ELF64_EXEC_ARGS.execfn]
+    mov r10d, 1
+    call .lstack_copy_list
+    mov r14, r15
+
+    ; Platform string and AT_RANDOM bytes.
+    mov rdi, [rsp + LSTACK_PLATFORM]
+    add rdi, [rsp + LSTACK_ALIAS]
+    mov dword [rdi], 0x5F363878     ; "x86_"
+    mov word [rdi + 4], 0x3436      ; "64"
+    mov byte [rdi + 6], 0
+    mov rdi, [rsp + LSTACK_RANDOM]
+    add rdi, [rsp + LSTACK_ALIAS]
+    mov rax, [r13 + ELF64_EXEC_ARGS.random]
+    mov [rdi], rax
+    mov rax, [r13 + ELF64_EXEC_ARGS.random + 8]
+    mov [rdi + 8], rax
+
+    ; Auxiliary vector, in Linux's order.
+    mov qword [r14 + 0], ELF64_AT_HWCAP
+    mov rax, [r13 + ELF64_EXEC_ARGS.hwcap]
+    mov [r14 + 8], rax
+    mov qword [r14 + 16], ELF64_AT_PAGESZ
+    mov qword [r14 + 24], ELF64_PAGE_SIZE
+    mov qword [r14 + 32], ELF64_AT_CLKTCK
+    mov qword [r14 + 40], 100
+    mov qword [r14 + 48], ELF64_AT_PHDR
+    mov rax, [r13 + ELF64_EXEC_ARGS.phdr]
+    mov [r14 + 56], rax
+    mov qword [r14 + 64], ELF64_AT_PHENT
+    mov qword [r14 + 72], ELF64_PHDR_SIZE
+    mov qword [r14 + 80], ELF64_AT_PHNUM
+    mov rax, [r13 + ELF64_EXEC_ARGS.phnum]
+    mov [r14 + 88], rax
+    mov qword [r14 + 96], ELF64_AT_BASE
+    mov qword [r14 + 104], 0
+    mov qword [r14 + 112], ELF64_AT_FLAGS
+    mov qword [r14 + 120], 0
+    mov qword [r14 + 128], ELF64_AT_ENTRY
+    mov rax, [r13 + ELF64_EXEC_ARGS.entry]
+    mov [r14 + 136], rax
+    mov qword [r14 + 144], ELF64_AT_UID
+    mov eax, [r13 + ELF64_EXEC_ARGS.uid]
+    mov [r14 + 152], rax
+    mov qword [r14 + 160], ELF64_AT_EUID
+    mov eax, [r13 + ELF64_EXEC_ARGS.euid]
+    mov [r14 + 168], rax
+    mov qword [r14 + 176], ELF64_AT_GID
+    mov eax, [r13 + ELF64_EXEC_ARGS.gid]
+    mov [r14 + 184], rax
+    mov qword [r14 + 192], ELF64_AT_EGID
+    mov eax, [r13 + ELF64_EXEC_ARGS.egid]
+    mov [r14 + 200], rax
+    mov qword [r14 + 208], ELF64_AT_SECURE
+    mov qword [r14 + 216], 0
+    mov qword [r14 + 224], ELF64_AT_RANDOM
+    mov rax, [rsp + LSTACK_RANDOM]
+    mov [r14 + 232], rax
+    mov qword [r14 + 240], ELF64_AT_HWCAP2
+    mov qword [r14 + 248], 0
+    mov qword [r14 + 256], ELF64_AT_EXECFN
+    mov rax, [rsp + LSTACK_EXECFN]
+    mov [r14 + 264], rax
+    mov qword [r14 + 272], ELF64_AT_PLATFORM
+    mov rax, [rsp + LSTACK_PLATFORM]
+    mov [r14 + 280], rax
+    mov qword [r14 + 288], ELF64_AT_NULL
+    mov qword [r14 + 296], 0
+%if (2 * ELF64_EXEC_AUXV_PAIRS * 8) != 304
+    %error "Linux auxv writer and ELF64_EXEC_AUXV_PAIRS disagree"
+%endif
+    add r14, 2 * ELF64_EXEC_AUXV_PAIRS * 8
+
+    ; The table must end below the random bytes, and argc must read back.
+    mov rax, [rsp + LSTACK_RANDOM]
+    add rax, [rsp + LSTACK_ALIAS]
+    cmp r14, rax
+    ja .lstack_verify
+    mov rax, [rsp + LSTACK_RSP]
+    add rax, [rsp + LSTACK_ALIAS]
+    mov edx, [r13 + ELF64_EXEC_ARGS.argc]
+    cmp [rax], rdx
+    jne .lstack_verify
+    cmp qword [r14 - 16], ELF64_AT_NULL
+    jne .lstack_verify
+    call paging_global_lock_release
+    mov dword [rsp + LSTACK_LOCKED], 0
+    mov rax, [rsp + LSTACK_RSP]
+    mov [rel kernel_elf64_initial_stack_rsp], rax
+    mov rax, [rsp + LSTACK_ARGV0]
+    mov [rel kernel_elf64_initial_stack_argv0], rax
+    xor eax, eax
+    jmp .lstack_return
+
+; R9=array of string pointers, R10D=count, R8=running total. CF set (and
+; RAX=ELF64_STACK_STATUS_*) when a pointer is NULL or a bound is exceeded.
+.lstack_measure_list:
+    test r10d, r10d
+    jz .lstack_measure_done
+    mov rsi, [r9]
+    test rsi, rsi
+    jz .lstack_measure_null
+    xor ecx, ecx
+.lstack_measure_byte:
+    cmp byte [rsi + rcx], 0
+    je .lstack_measure_end
+    inc ecx
+    cmp ecx, ELF64_EXEC_MAX_STRING_BYTES
+    jb .lstack_measure_byte
+    jmp .lstack_measure_big
+.lstack_measure_end:
+    lea r8, [r8 + rcx + 1]
+    cmp r8, ELF64_EXEC_MAX_STRING_BYTES
+    ja .lstack_measure_big
+    add r9, 8
+    dec r10d
+    jmp .lstack_measure_list
+.lstack_measure_done:
+    clc
+    ret
+.lstack_measure_null:
+    mov eax, ELF64_STACK_STATUS_INVALID
+    stc
+    ret
+.lstack_measure_big:
+    mov eax, ELF64_STACK_STATUS_CAPACITY
+    stc
+    ret
+
+; R9=array of string pointers, R10D=count. Copies each string to the user
+; cursor through the alias, storing its user address at R14 (advanced).
+.lstack_copy_list:
+    test r10d, r10d
+    jz .lstack_copy_done
+    mov rax, [rsp + 8 + LSTACK_CURSOR]
+    mov [r14], rax
+    add r14, 8
+    mov rdi, rax
+    add rdi, [rsp + 8 + LSTACK_ALIAS]
+    mov rsi, [r9]
+.lstack_copy_byte:
+    lodsb
+    stosb
+    inc qword [rsp + 8 + LSTACK_CURSOR]
+    test al, al
+    jnz .lstack_copy_byte
+    add r9, 8
+    dec r10d
+    jmp .lstack_copy_list
+.lstack_copy_done:
+    ret
+
+.lstack_capacity_or_invalid:
+    jmp .lstack_fail
+.lstack_invalid:
+    mov eax, ELF64_STACK_STATUS_INVALID
+    jmp .lstack_fail
+.lstack_plan:
+    mov eax, ELF64_STACK_STATUS_PLAN
+    jmp .lstack_fail
+.lstack_backing:
+    mov eax, ELF64_STACK_STATUS_BACKING
+    jmp .lstack_fail
+.lstack_alias:
+    mov eax, ELF64_STACK_STATUS_ALIAS
+    jmp .lstack_fail
+.lstack_verify:
+    mov eax, ELF64_STACK_STATUS_VERIFY
+    jmp .lstack_fail
+.lstack_state:
+    mov eax, ELF64_STACK_STATUS_STATE
+    jmp .lstack_fail
+.lstack_lock:
+    mov eax, ELF64_STACK_STATUS_LOCK
+    jmp .lstack_fail
+.lstack_capacity:
+    mov eax, ELF64_STACK_STATUS_CAPACITY
+.lstack_fail:
+    mov [rsp + LSTACK_STATUS], eax
+    cmp dword [rsp + LSTACK_LOCKED], 0
+    je .lstack_fail_unlocked
+    call paging_global_lock_release
+    mov dword [rsp + LSTACK_LOCKED], 0
+.lstack_fail_unlocked:
+    mov qword [rel kernel_elf64_initial_stack_rsp], 0
+    mov qword [rel kernel_elf64_initial_stack_argv0], 0
+    mov eax, [rsp + LSTACK_STATUS]
+.lstack_return:
+    add rsp, LSTACK_LOCALS
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+
 ; M209/M210: map image/stack extents in a registered inactive root, verify
 ; exact page permissions and ledger rows, then either retain the bootstrap
 ; process root or retire/unmap/finalize it according to the context flags.
@@ -1557,12 +2107,13 @@ kernel_elf64_map_backing_smoke:
     mov eax, [rbx + ELF64_PAGE_PLAN.segment_count]
     test eax, eax
     jz .pmap_plan
-    cmp eax, ELF64_BOOTSTRAP_SEGMENT_COUNT
-    jne .pmap_plan
     cmp eax, ELF64_MAX_LOAD_SEGMENTS
     ja .pmap_plan
     cmp eax, [rbp + ELF64_BACKING_PLAN.segment_count]
     jne .pmap_plan
+    ; M470: the caller names the stack segment; it must exist in this plan.
+    cmp [r12 + ELF64_PROCESS_MAP_CONTEXT.stack_segment_index], eax
+    jae .pmap_plan
     mov [rsp + 96], eax             ; segment count
     cmp qword [rbx + ELF64_PAGE_PLAN.reserved], 0
     jne .pmap_plan
@@ -1593,6 +2144,8 @@ kernel_elf64_map_backing_smoke:
     test eax, ~(ELF64_PROCESS_MAP_CONTEXT_VALID | ELF64_PROCESS_MAP_CONTEXT_KEEP_ROOT)
     jnz .pmap_input
     cmp dword [r12 + ELF64_PROCESS_MAP_CONTEXT.reserved], 0
+    jne .pmap_input
+    cmp dword [r12 + ELF64_PROCESS_MAP_CONTEXT.reserved2], 0
     jne .pmap_input
     mov r13, [r12 + ELF64_PROCESS_MAP_CONTEXT.allocator_info]
     test r13, r13
@@ -2106,29 +2659,34 @@ kernel_elf64_map_backing_smoke:
     jmp .pmap_verify_segment
 
 .pmap_verified:
-    ; M210: the third plan segment is the bootstrap user stack. Its exclusive
-    ; top is the initial RSP value and must satisfy the 16-byte entry alignment.
-    mov rax, [rbx + ELF64_PAGE_PLAN.segments + (ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.virtual_page_base]
-    cmp rax, ELF64_BOOTSTRAP_STACK_BASE
-    jne .pmap_plan
-    mov rcx, [rbx + ELF64_PAGE_PLAN.segments + (ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.page_count]
-    cmp rcx, ELF64_BOOTSTRAP_STACK_PAGE_COUNT
-    jne .pmap_plan
-    mov edx, [rbx + ELF64_PAGE_PLAN.segments + (ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.map_flags]
+    ; M210/M470: the context names the user stack segment. Its exclusive top
+    ; is above the initial RSP and must satisfy the 16-byte entry alignment.
+    mov eax, [r12 + ELF64_PROCESS_MAP_CONTEXT.stack_segment_index]
+    imul rax, rax, ELF64_PAGE_SEGMENT_size
+    lea rdx, [rbx + ELF64_PAGE_PLAN.segments + rax]
+    mov rax, [rdx + ELF64_PAGE_SEGMENT.virtual_page_base]
+    mov rcx, [rdx + ELF64_PAGE_SEGMENT.page_count]
+    mov edx, [rdx + ELF64_PAGE_SEGMENT.map_flags]
     cmp edx, (ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX)
     jne .pmap_plan
+    test rcx, rcx
+    jz .pmap_plan
+    cmp rax, ELF64_USER_MIN_ADDRESS + ELF64_PAGE_SIZE
+    jb .pmap_plan
+    mov rsi, rax
+    sub rsi, ELF64_PAGE_SIZE        ; guard page below the stack
     shl rcx, 12
     add rax, rcx
     jc .pmap_plan
-    cmp rax, ELF64_BOOTSTRAP_STACK_TOP
-    jne .pmap_plan
+    mov rdx, ELF64_USER_ADDRESS_LIMIT
+    cmp rax, rdx
+    ja .pmap_plan
     test rax, 15
     jnz .pmap_plan
 
     ; The page immediately below the stack must remain non-present in the
     ; private root; a successful walk to any translation is a guard failure.
     lea rdi, [rel elf64_process_map_paging_info]
-    mov rsi, ELF64_BOOTSTRAP_STACK_GUARD_BASE
     lea rdx, [rel direct_map_resolve_table]
     mov rcx, [r12 + ELF64_PROCESS_MAP_CONTEXT.direct_map_context]
     lea r8, [rel elf64_process_map_walk_result]
@@ -2503,8 +3061,21 @@ kernel_elf64_map_backing_smoke:
     test rax, rax
     jz .pmap_access
     mov [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.initial_rsp], rax
-    mov qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.stack_base], ELF64_BOOTSTRAP_STACK_BASE
-    mov qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.stack_top], ELF64_BOOTSTRAP_STACK_TOP
+    mov eax, [r12 + ELF64_PROCESS_MAP_CONTEXT.stack_segment_index]
+    imul rax, rax, ELF64_PAGE_SEGMENT_size
+    lea rdx, [rbx + ELF64_PAGE_PLAN.segments + rax]
+    mov rax, [rdx + ELF64_PAGE_SEGMENT.virtual_page_base]
+    mov [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.stack_base], rax
+    mov rcx, [rdx + ELF64_PAGE_SEGMENT.page_count]
+    shl rcx, 12
+    add rax, rcx
+    mov [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.stack_top], rax
+    ; The published entry RSP must lie inside the verified stack extent.
+    mov rcx, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.initial_rsp]
+    cmp rcx, rax
+    jae .pmap_access
+    cmp rcx, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.stack_base]
+    jb .pmap_access
     lea rax, [rel elf64_process_map_paging_info]
     mov [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.paging_info], rax
     mov [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set], r14

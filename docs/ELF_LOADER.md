@@ -234,6 +234,103 @@ before write. This is a fixture-only bootstrap ABI, not Linux `write`, not a
 general syscall table, and not a reusable user-output API. Stage 4 remains
 open until QEMU demonstrates the actual user output and exit on boot.
 
+## M470 starting `/init` from the ext4 snapshot
+
+Once the CPL3 smoke has exited, `kernel_run_init` starts `/init` from the
+ext4 snapshot as a new process, as Linux does for an initramfs. The path is
+resolved with `ext4_namespace_lookup`, following symbolic links and checking
+search permission on every directory. The final inode must be a regular file
+that root may execute (`ext4_node_permission` with the execute bit). An empty
+snapshot or a missing `/init` prints
+`Project Assembly: init: no /init in the ext4 snapshot; skipped` and boot
+continues as before. After `/init` exits, the kernel prints its status with
+`Project Assembly: init: /init exited with status (hex): `. Any failure
+prints `Project Assembly: init: /init could not be started; status (hex): `
+followed by `stage << 8 | status`, which the QEMU boot test treats as fatal:
+
+| Stage | Step | Status |
+| --- | --- | --- |
+| `0x100` | path lookup | Linux errno |
+| `0x200` | regular file with an execute bit | `EACCES` (13) |
+| `0x300` | unregister the smoke's retained root | paging status, `0xFF` when absent |
+| `0x400` | `kernel_elf64_build_plan` | `ELF64_STATUS_*` |
+| `0x500` | `kernel_elf64_append_process_reserves` | `ELF64_STATUS_*` |
+| `0x600` | `kernel_elf64_build_page_plan` | `ELF64_STATUS_*` |
+| `0x700` | `kernel_elf64_materialize_backing` | backing status |
+| `0x800` | `kernel_elf64_prepare_linux_stack` | `ELF64_STACK_STATUS_*` |
+| `0x900` | map and retain the new root | `ELF64_PROCESS_MAP_STATUS_*`, `0xFF` when not retained |
+| `0xA00` | seal the address space | paging status |
+
+The ELF image is the snapshot's contiguous, verified file bytes, so `/init`
+goes through the same build-plan, page-plan, backing, mapping, sealing and
+CPL3-entry path as the boot fixture. Before it starts,
+`kernel_user_process_reset` releases every descriptor the smoke left open and
+zeroes the per-process syscall state (`kernel_user_process_state_start` to
+`kernel_user_process_state_end`): descriptors 0-2 return to the console, the
+root directory becomes the working directory, signal dispositions return to
+their defaults and the credentials become root's. Global state such as the
+terminal settings, the host name and the snapshot persists.
+
+### Process layout
+
+`kernel_elf64_append_process_reserves` appends three zero-fill RW+NX
+segments to the executable's `PT_LOAD`s and describes them in an
+`ELF64_PROCESS_LAYOUT`:
+
+| Reserve | Pages | Placement |
+| --- | --- | --- |
+| stack | 64 (256 KiB) | ends at `0x7FFFFFFFF000`; the guard page below it stays unmapped |
+| brk heap | 256 (1 MiB) | starts on the first page after the highest image byte |
+| mmap arena | 256 (1 MiB) | ends at `0x7FFF00000000` |
+
+A plan with more than 13 image segments has no room (`CAPACITY`), and an
+image whose heap would reach the mmap arena is refused (`BOUNDS`). `brk`,
+`mmap`, `munmap` and `RLIMIT_STACK` read the running process's reserves from
+`kernel_user_heap_base`/`limit`, `kernel_user_mmap_base`/`limit` and
+`kernel_user_stack_bytes`; the initial break is the page-aligned end of the
+first `kernel_user_image_segments` plan segments. The smoke keeps its
+bootstrap reserves. `ELF64_PROCESS_MAP_CONTEXT.stack_segment_index` names the
+stack segment for the mapper, which requires it to be a nonempty user RW+NX
+extent with a non-present guard page and a 16-byte-aligned top inside user
+space, and publishes the stack base and top from it.
+
+### Linux entry stack
+
+`kernel_elf64_prepare_linux_stack` lays out the entry stack as Linux's
+`create_elf_tables` does. The top word stays NULL. Below it are the argv,
+envp and `AT_EXECFN` strings in ascending order, then, under a 16-byte
+boundary, the `"x86_64"` `AT_PLATFORM` string and the 16 `AT_RANDOM` bytes.
+RSP is `(random - (argc + envc + 3 + 38) * 8) & -16`, where argc, the argv
+pointers, NULL, the envp pointers, NULL and 19 auxv pairs start. The auxv
+order is `AT_HWCAP` (CPUID.1:EDX), `AT_PAGESZ`, `AT_CLKTCK` (100), `AT_PHDR`,
+`AT_PHENT`, `AT_PHNUM`, `AT_BASE` (0), `AT_FLAGS` (0), `AT_ENTRY`, `AT_UID`,
+`AT_EUID`, `AT_GID`, `AT_EGID`, `AT_SECURE` (0), `AT_RANDOM`, `AT_HWCAP2` (0),
+`AT_EXECFN`, `AT_PLATFORM` and `AT_NULL`. `AT_PHDR` comes from
+`kernel_elf64_phdr_address`: the image `PT_LOAD` whose file bytes hold the
+whole program-header table, or 0 when none does. `AT_RANDOM` uses RDRAND when
+the CPU has it and a TSC mix otherwise. At most 64 argv and 64 envp strings
+are accepted, their bytes including NULs must fit in 64 KiB, and at least one
+free page must remain below RSP. The strings, platform, random bytes and
+table are written only through the verified direct-map alias of the stack
+backing, under the global paging lock.
+
+`/init` receives argv `{"/init"}`, envp `{"HOME=/", "TERM=linux"}` and
+`AT_EXECFN` `"/init"`. `tools/elf64_model.py` mirrors the reserves
+(`append_process_reserves`), `AT_PHDR` (`phdr_address`), the stack builder
+(`build_linux_initial_stack`) and the syscall state of a started process
+(`process_syscall_state`). `tools/qemu_init_test.py` (`make qemu-init-test`,
+also run by CI's boot step) stores the probe executable built from
+`tools/fixtures/init_probe.asm` as `/init`. The probe checks its entry stack,
+`brk`, `mmap`, `munmap`, `arch_prctl(ARCH_SET_FS)`, `RLIMIT_STACK` and
+`getpid` from CPL3 and exits with status 7. A second boot stores it without
+execute permission and requires failure status `0x20D`.
+
+Limits: there is one process at a time. Whether `/init` exits or fails,
+startup continues to the ready state; nothing reaps it or starts it again. The smoke's root is
+unregistered, but its frames and page tables are not reclaimed, a bounded
+one-time leak. `#!` scripts, `PT_INTERP`, the vDSO (`AT_SYSINFO_EHDR`) and
+`AT_MINSIGSTKSZ` are not supported yet.
+
 ## Remaining Stage 4 acceptance and later loader work
 
 The M212/M213 fixture contains the fixed user-mode hello write, validates the

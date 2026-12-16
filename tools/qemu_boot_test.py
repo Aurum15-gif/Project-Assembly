@@ -52,6 +52,10 @@ ELF64_USER_HELLO_OUTPUT = "hello\r\n"
 ELF64_USER_EXT4_READ_MARKER = "Project Assembly: CPL3 ext4 open/read verified /hello.txt\r\n"
 ELF64_CPL3_READY_MARKER = "Project Assembly: ELF64 CPL3 entry and vector-0x80 exit returned to the kernel root; status 42 verified"
 ELF64_USER_HELLO_READY_MARKER = "Project Assembly: ELF64 user fixture wrote hello, read ext4 /hello.txt, and exited with status 42"
+# M470: after the smoke, the kernel starts /init from the ext4 snapshot.
+INIT_SKIPPED_MARKER = "Project Assembly: init: no /init in the ext4 snapshot; skipped"
+INIT_EXITED_MARKER = "Project Assembly: init: /init exited with status (hex):"
+INIT_FAILED_MARKER = "Project Assembly: init: /init could not be started; status (hex):"
 ELF64_CPL3_FAILED_MARKER = "Project Assembly: ELF64 CPL3 entry/exit transition failed; status (hex):"
 ELF64_INITIAL_STACK_READY_MARKER = "Project Assembly: ELF64 initial user stack frame verified: argc=1 argv[0]=hello envp=empty auxv=AT_PAGESZ,AT_ENTRY,AT_NULL RSP aligned"
 ELF64_INITIAL_STACK_FAILED_MARKER = "Project Assembly: ELF64 initial user stack frame preparation failed; status (hex): "
@@ -144,6 +148,7 @@ BOOT_PROGRESS_MARKERS = (
     ELF64_USER_EXT4_READ_MARKER,
     ELF64_CPL3_READY_MARKER,
     ELF64_USER_HELLO_READY_MARKER,
+    INIT_SKIPPED_MARKER,
     "Project Assembly: recoverable breakpoint exception preserved all GPRs, RSP, and DF/IF RFLAGS through IRETQ",
     "Project Assembly: software interrupt vector 32 frame, error-code, IF-clear, dispatch, duplicate-registration, and IRET smoke passed",
     "Project Assembly: APIC timer ticks counted on serial for 1 s:",
@@ -181,6 +186,7 @@ FATAL_MARKERS = (
     ELF64_PROCESS_MAP_FAILED_MARKER,
     ELF64_CPL3_FAILED_MARKER,
     USER_MAPPING_FAILED_MARKER,
+    INIT_FAILED_MARKER,
 )
 
 
@@ -614,6 +620,7 @@ def missing_boot_progress(output: str) -> tuple[str, ...]:
 
 # M175 requires boot-continuity mappings before READY; an unavailable plan is fatal.
 EXCEPTION_BOOT_PROGRESS_ALTERNATES = {
+    INIT_SKIPPED_MARKER: (INIT_EXITED_MARKER,),
     AP_TRAMPOLINE_READY_MARKER: (AP_TRAMPOLINE_SKIPPED_MARKER,),
     AP_TRAMPOLINE_ARRIVED_MARKER: (AP_TRAMPOLINE_ARRIVED_SKIPPED_MARKER,),
     AP_SCHEDULER_READY_MARKER: (AP_SCHEDULER_SKIPPED_MARKER,),

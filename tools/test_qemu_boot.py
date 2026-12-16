@@ -379,6 +379,7 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_kernel_elf64_user_stack_ready",
             "serial_kernel_elf64_cpl3_roundtrip_ready",
             "serial_kernel_elf64_user_hello_ready",
+            "serial_init_absent",
             "serial_breakpoint_exception_ready",
             "serial_irq_dispatch_smoke_ready",
             "serial_apic_timer_ready",

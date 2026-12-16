@@ -118,6 +118,8 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         qemu_step = self.source.split("      - name: Boot the generated image in QEMU with OVMF", 1)[1].split("      - name:", 1)[0]
         self.assertIn("if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}", qemu_step)
         self.assertIn("continue-on-error: true", qemu_step)
+        # M470: the boot step also starts a probe executable as /init.
+        self.assertIn("python3 tools/qemu_init_test.py --timeout 90", qemu_step)
 
     def test_qemu_user_write_return_negative_test_runs_after_normal_qemu_boot(self) -> None:
         step = self.source.split(

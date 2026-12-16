@@ -424,8 +424,9 @@ class KernelStartupContractTests(unittest.TestCase):
         code = "\n".join(line.split(";", 1)[0] for line in SOURCE.splitlines())
         self.assertEqual(code.lower().count("call address_space_build_prepare_activation"), 1)
         self.assertNotIn("call paging_space_activate", code.lower())
-        # The only startup seal is the M211 ELF process root (see check_source.py).
-        self.assertEqual(code.lower().count("call paging_space_seal_for_activation"), 1)
+        # Startup seals only ELF process roots: the M211 smoke and, since M470,
+        # /init from the ext4 snapshot (see check_source.py).
+        self.assertEqual(code.lower().count("call paging_space_seal_for_activation"), 2)
         self.assertLess(
             code.lower().index("call address_space_build_seal"),
             code.lower().index("call address_space_build_prepare_activation"),
@@ -572,7 +573,8 @@ class KernelStartupContractTests(unittest.TestCase):
             "LINUX_ENOTTY",
             "LINUX_SYS_MUNMAP",
             "kernel_user_mmap_next",
-            "ELF64_BOOTSTRAP_HEAP_LIMIT",
+            "kernel_user_heap_limit",
+            "kernel_user_mmap_limit",
             "kernel_user_current_break",
             "LINUX_SYS_UNAME",
             "LINUX_SYS_ARCH_PRCTL",

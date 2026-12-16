@@ -382,6 +382,250 @@ def build_initial_stack(
     return tuple(prepared), InitialStack(rsp, argv0, 1, plan.entry_point, auxv)
 
 
+# M470: the layout of a process started from an executable file. The stack
+# ends one page below the top of user space, the brk heap starts on the first
+# page after the image, and the anonymous-mmap arena ends 4 GiB lower, so the
+# guard page below the stack stays unmapped.
+ELF64_PROCESS_STACK_TOP = 0x00007FFFFFFFF000
+ELF64_PROCESS_STACK_PAGE_COUNT = 64
+ELF64_PROCESS_HEAP_PAGE_COUNT = 256
+ELF64_PROCESS_MMAP_LIMIT = 0x00007FFF00000000
+ELF64_PROCESS_MMAP_PAGE_COUNT = 256
+ELF64_PROCESS_RESERVE_COUNT = 3
+ELF64_PROCESS_STACK_BASE = ELF64_PROCESS_STACK_TOP - ELF64_PROCESS_STACK_PAGE_COUNT * ELF64_PAGE_SIZE
+ELF64_PROCESS_MMAP_BASE = ELF64_PROCESS_MMAP_LIMIT - ELF64_PROCESS_MMAP_PAGE_COUNT * ELF64_PAGE_SIZE
+ELF64_EXEC_MAX_STRINGS = 64
+ELF64_EXEC_MAX_STRING_BYTES = ELF64_PROCESS_STACK_PAGE_COUNT * ELF64_PAGE_SIZE // 4
+ELF64_EXEC_AUXV_PAIRS = 19
+ELF64_AT_PHDR = 3
+ELF64_AT_PHENT = 4
+ELF64_AT_PHNUM = 5
+ELF64_AT_BASE = 7
+ELF64_AT_FLAGS = 8
+ELF64_AT_UID = 11
+ELF64_AT_EUID = 12
+ELF64_AT_GID = 13
+ELF64_AT_EGID = 14
+ELF64_AT_PLATFORM = 15
+ELF64_AT_HWCAP = 16
+ELF64_AT_CLKTCK = 17
+ELF64_AT_SECURE = 23
+ELF64_AT_RANDOM = 25
+ELF64_AT_HWCAP2 = 26
+ELF64_AT_EXECFN = 31
+ELF64_LINUX_PLATFORM = b"x86_64\x00"
+ELF64_LINUX_CLKTCK = 100
+ELF64_STACK_STATUS_OK = 0
+ELF64_STACK_STATUS_INVALID = 1
+ELF64_STACK_STATUS_PLAN = 2
+ELF64_STACK_STATUS_BACKING = 3
+ELF64_STACK_STATUS_ALIAS = 4
+ELF64_STACK_STATUS_VERIFY = 5
+ELF64_STACK_STATUS_STATE = 6
+ELF64_STACK_STATUS_LOCK = 7
+ELF64_STACK_STATUS_CAPACITY = 8
+
+
+@dataclass(frozen=True)
+class ProcessLayout:
+    """ELF64_PROCESS_LAYOUT: where a process's reserves live."""
+
+    image_segment_count: int
+    stack_segment_index: int
+    stack_base: int
+    stack_top: int
+    heap_base: int
+    heap_limit: int
+    mmap_base: int
+    mmap_limit: int
+
+
+def append_process_reserves(plan: LoadPlan) -> tuple[LoadPlan, ProcessLayout]:
+    """Model of kernel_elf64_append_process_reserves.
+
+    Appends the stack, brk heap and anonymous-mmap reserves, in that order, as
+    zero-fill RW segments to a plan holding only an executable's PT_LOADs.
+    Raises CAPACITY when the plan has no room and BOUNDS when the heap would
+    reach the mmap arena.
+    """
+    if not isinstance(plan, LoadPlan) or not plan.segments:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "process reserves need a validated image plan")
+    count = len(plan.segments)
+    if count > ELF64_MAX_LOAD_SEGMENTS - ELF64_PROCESS_RESERVE_COUNT:
+        raise ElfPlanError(ELF64_STATUS_CAPACITY, "the plan has no room for the process reserves")
+    image_end = max(segment.virtual_address + segment.memory_size for segment in plan.segments)
+    heap_base = (image_end + ELF64_PAGE_SIZE - 1) & ~(ELF64_PAGE_SIZE - 1)
+    heap_limit = heap_base + ELF64_PROCESS_HEAP_PAGE_COUNT * ELF64_PAGE_SIZE
+    if heap_limit > ELF64_PROCESS_MMAP_BASE:
+        raise ElfPlanError(ELF64_STATUS_BOUNDS, "the image reaches the mmap arena")
+
+    def reserve(address: int, pages: int) -> LoadSegment:
+        return LoadSegment(0, address, 0, pages * ELF64_PAGE_SIZE, ELF64_PF_R | ELF64_PF_W, ELF64_PAGE_SIZE)
+
+    reserves = (
+        reserve(ELF64_PROCESS_STACK_BASE, ELF64_PROCESS_STACK_PAGE_COUNT),
+        reserve(heap_base, ELF64_PROCESS_HEAP_PAGE_COUNT),
+        reserve(ELF64_PROCESS_MMAP_BASE, ELF64_PROCESS_MMAP_PAGE_COUNT),
+    )
+    layout = ProcessLayout(
+        image_segment_count=count,
+        stack_segment_index=count,
+        stack_base=ELF64_PROCESS_STACK_BASE,
+        stack_top=ELF64_PROCESS_STACK_TOP,
+        heap_base=heap_base,
+        heap_limit=heap_limit,
+        mmap_base=ELF64_PROCESS_MMAP_BASE,
+        mmap_limit=ELF64_PROCESS_MMAP_LIMIT,
+    )
+    return LoadPlan(plan.image_size, plan.entry_point, plan.segments + reserves), layout
+
+
+def phdr_address(image: bytes | bytearray | memoryview, plan: LoadPlan, image_segment_count: int) -> int:
+    """Model of kernel_elf64_phdr_address: AT_PHDR, or 0 when no image PT_LOAD
+    maps every byte of the program-header table."""
+    phoff = struct.unpack_from("<Q", image, 32)[0]
+    phnum = struct.unpack_from("<H", image, 56)[0]
+    table_end = phoff + phnum * ELF64_PHDR_SIZE
+    if table_end >= 1 << 64:
+        return 0
+    for segment in plan.segments[:image_segment_count]:
+        file_end = segment.file_offset + segment.file_size
+        if segment.file_offset <= phoff and table_end <= file_end < 1 << 64:
+            return (segment.virtual_address + phoff - segment.file_offset) & ((1 << 64) - 1)
+    return 0
+
+
+@dataclass(frozen=True)
+class LinuxExecArgs:
+    """ELF64_EXEC_ARGS: what the kernel puts on a new process's stack."""
+
+    argv: tuple[bytes, ...]
+    envp: tuple[bytes, ...]
+    execfn: bytes
+    entry: int
+    phdr: int
+    phnum: int
+    hwcap: int = 0
+    uid: int = 0
+    euid: int = 0
+    gid: int = 0
+    egid: int = 0
+    random: bytes = bytes(16)
+
+
+@dataclass(frozen=True)
+class LinuxInitialStack:
+    rsp: int
+    argc: int
+    argv: tuple[int, ...]
+    envp: tuple[int, ...]
+    execfn: int
+    platform: int
+    random: int
+    auxv: tuple[tuple[int, int], ...]
+
+
+def build_linux_initial_stack(
+    plan: PagePlan,
+    backing: tuple[bytes, ...] | list[bytes],
+    stack_segment_index: int,
+    args: LinuxExecArgs,
+) -> tuple[tuple[bytes, ...], LinuxInitialStack]:
+    """Model of kernel_elf64_prepare_linux_stack.
+
+    Lays the stack out as Linux's create_elf_tables does: the top word stays
+    NULL; below it the argv, envp and AT_EXECFN strings in ascending order;
+    under a 16-byte boundary the "x86_64" AT_PLATFORM string and the 16
+    AT_RANDOM bytes; then argc, argv[], NULL, envp[], NULL and the auxv pairs
+    at a 16-byte-aligned RSP. Errors carry ELF64_STACK_STATUS_* values.
+    """
+    if not isinstance(plan, PagePlan) or not 0 <= stack_segment_index < len(plan.segments):
+        raise ElfPlanError(ELF64_STACK_STATUS_PLAN, "stack segment index is outside the page plan")
+    if not isinstance(backing, (tuple, list)) or stack_segment_index >= len(backing):
+        raise ElfPlanError(ELF64_STACK_STATUS_PLAN, "stack segment index is outside the backing plan")
+    segment = plan.segments[stack_segment_index]
+    if (
+        segment.map_flags != ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX
+        or segment.file_size != 0
+        or not 0 < segment.page_count <= ELF64_PROCESS_STACK_PAGE_COUNT
+    ):
+        raise ElfPlanError(ELF64_STACK_STATUS_PLAN, "the stack segment is not a bounded RW+NX reserve")
+    stack = bytearray(backing[stack_segment_index])
+    if len(stack) != segment.page_count * ELF64_PAGE_SIZE:
+        raise ElfPlanError(ELF64_STACK_STATUS_BACKING, "stack backing has the wrong byte extent")
+
+    argc, envc = len(args.argv), len(args.envp)
+    if argc == 0:
+        raise ElfPlanError(ELF64_STACK_STATUS_INVALID, "argv must hold at least argv[0]")
+    if argc > ELF64_EXEC_MAX_STRINGS or envc > ELF64_EXEC_MAX_STRINGS:
+        raise ElfPlanError(ELF64_STACK_STATUS_CAPACITY, "too many argv or envp strings")
+    if len(args.random) != 16:
+        raise ElfPlanError(ELF64_STACK_STATUS_INVALID, "AT_RANDOM needs 16 bytes")
+    strings = (*args.argv, *args.envp, args.execfn)
+    total = 0
+    for string in strings:
+        if string is None or b"\x00" in string:
+            raise ElfPlanError(ELF64_STACK_STATUS_INVALID, "strings are NUL-terminated C strings")
+        if len(string) >= ELF64_EXEC_MAX_STRING_BYTES:
+            raise ElfPlanError(ELF64_STACK_STATUS_CAPACITY, "a string exceeds the bound")
+        total += len(string) + 1
+        if total > ELF64_EXEC_MAX_STRING_BYTES:
+            raise ElfPlanError(ELF64_STACK_STATUS_CAPACITY, "the strings exceed the bound")
+
+    base = segment.virtual_page_base
+    top = base + segment.page_count * ELF64_PAGE_SIZE
+    cursor = top - 8 - total
+    platform = (cursor & -16) - len(ELF64_LINUX_PLATFORM)
+    random = platform - 16
+    rsp = (random - (argc + envc + 3 + 2 * ELF64_EXEC_AUXV_PAIRS) * 8) & -16
+    if rsp < base + ELF64_PAGE_SIZE:
+        raise ElfPlanError(ELF64_STACK_STATUS_CAPACITY, "the frame leaves under a page of stack")
+
+    pointers = []
+    for string in strings:
+        stack[cursor - base:cursor - base + len(string) + 1] = string + b"\x00"
+        pointers.append(cursor)
+        cursor += len(string) + 1
+    stack[platform - base:platform - base + len(ELF64_LINUX_PLATFORM)] = ELF64_LINUX_PLATFORM
+    stack[random - base:random - base + 16] = args.random
+    argv_pointers = tuple(pointers[:argc])
+    envp_pointers = tuple(pointers[argc:argc + envc])
+    execfn = pointers[-1]
+    mask32 = 0xFFFFFFFF
+    auxv = (
+        (ELF64_AT_HWCAP, args.hwcap),
+        (ELF64_AT_PAGESZ, ELF64_PAGE_SIZE),
+        (ELF64_AT_CLKTCK, ELF64_LINUX_CLKTCK),
+        (ELF64_AT_PHDR, args.phdr),
+        (ELF64_AT_PHENT, ELF64_PHDR_SIZE),
+        (ELF64_AT_PHNUM, args.phnum),
+        (ELF64_AT_BASE, 0),
+        (ELF64_AT_FLAGS, 0),
+        (ELF64_AT_ENTRY, args.entry),
+        (ELF64_AT_UID, args.uid & mask32),
+        (ELF64_AT_EUID, args.euid & mask32),
+        (ELF64_AT_GID, args.gid & mask32),
+        (ELF64_AT_EGID, args.egid & mask32),
+        (ELF64_AT_SECURE, 0),
+        (ELF64_AT_RANDOM, random),
+        (ELF64_AT_HWCAP2, 0),
+        (ELF64_AT_EXECFN, execfn),
+        (ELF64_AT_PLATFORM, platform),
+        (ELF64_AT_NULL, 0),
+    )
+    assert len(auxv) == ELF64_EXEC_AUXV_PAIRS
+    table = (argc, *argv_pointers, 0, *envp_pointers, 0, *(word for pair in auxv for word in pair))
+    if rsp + len(table) * 8 > random:
+        raise ElfPlanError(ELF64_STACK_STATUS_VERIFY, "the table reaches the AT_RANDOM bytes")
+    struct.pack_into(f"<{len(table)}Q", stack, rsp - base, *table)
+
+    prepared = list(backing)
+    prepared[stack_segment_index] = bytes(stack)
+    return tuple(prepared), LinuxInitialStack(
+        rsp, argc, argv_pointers, envp_pointers, execfn, platform, random, auxv,
+    )
+
+
 def retain_process_root(
     plan: PagePlan,
     initial: InitialStack,
@@ -394,14 +638,19 @@ def retain_process_root(
     kernel_mappings: tuple[MappedPage, ...] | list[MappedPage] = (),
     direct_map_verified: bool = False,
     boot_map_verified: bool = False,
+    stack_segment_index: int = ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX,
 ) -> RetainedProcessRoot:
-    """Validate metadata for an inactive process root without activating CR3."""
+    """Validate metadata for an inactive process root without activating CR3.
+
+    M470: like ELF64_PROCESS_MAP_CONTEXT.stack_segment_index, the caller names
+    the plan segment that holds the guarded user stack.
+    """
     if (
         not isinstance(plan, PagePlan)
-        or len(plan.segments) != 3
-        or not isinstance(initial, InitialStack)
+        or not 0 <= stack_segment_index < len(plan.segments)
+        or not isinstance(initial, (InitialStack, LinuxInitialStack))
     ):
-        raise ElfPlanError(ELF64_STATUS_INVALID, "missing validated three-segment process image or initial stack")
+        raise ElfPlanError(ELF64_STATUS_INVALID, "missing validated process image, stack segment or initial stack")
     if (
         root_physical <= 0
         or root_physical >= (1 << 52)
@@ -410,7 +659,11 @@ def retain_process_root(
         or root_set_generation <= 0
     ):
         raise ElfPlanError(ELF64_STATUS_INVALID, "process root must be a distinct registered inactive root")
-    if initial.entry_point != plan.entry_point or initial.rsp & 0xF:
+    if isinstance(initial, InitialStack):
+        entry_point = initial.entry_point
+    else:
+        entry_point = dict(initial.auxv).get(ELF64_AT_ENTRY)
+    if entry_point != plan.entry_point or initial.rsp & 0xF:
         raise ElfPlanError(ELF64_STATUS_INVALID, "initial process ABI does not match the image plan")
     if not isinstance(mapped_pages, (tuple, list)) or len(mapped_pages) != plan.total_page_count:
         raise ElfPlanError(ELF64_STATUS_INVALID, "retained root mapping count disagrees with the page plan")
@@ -507,16 +760,16 @@ def retain_process_root(
     if root_physical in physical_pages:
         raise ElfPlanError(ELF64_STATUS_INVALID, "process root page aliases user image backing")
 
-    stack = plan.segments[ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX]
+    stack = plan.segments[stack_segment_index]
     stack_top = stack.virtual_page_base + stack.page_count * ELF64_PAGE_SIZE
     guard = stack.virtual_page_base - ELF64_PAGE_SIZE
     if (
-        stack.virtual_page_base != ELF64_BOOTSTRAP_STACK_BASE
-        or stack.page_count != ELF64_BOOTSTRAP_STACK_PAGE_COUNT
-        or stack.map_flags != (ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX)
+        stack.map_flags != (ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX)
+        or stack.page_count <= 0
+        or stack.virtual_page_base < ELF64_USER_MIN_ADDRESS + ELF64_PAGE_SIZE
+        or stack_top > ELF64_USER_ADDRESS_LIMIT
+        or stack_top & 0xF
         or not (stack.virtual_page_base <= initial.rsp < stack_top)
-        or initial.rsp != ELF64_BOOTSTRAP_STACK_BASE + ELF64_BOOTSTRAP_STACK_FRAME_OFFSET
-        or initial.argv0 != ELF64_BOOTSTRAP_STACK_BASE + ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET
         or guard in by_va
     ):
         raise ElfPlanError(ELF64_STATUS_INVALID, "retained process stack or guard-page invariant failed")
@@ -1892,9 +2145,9 @@ LINUX_NOFILE_LIMIT = 1024
 ELF64_BOOTSTRAP_STACK_BYTES = 4 * 0x1000
 
 
-def linux_rlimit(resource: int) -> int:
+def linux_rlimit(resource: int, stack_bytes: int = ELF64_BOOTSTRAP_STACK_BYTES) -> int:
     if resource == LINUX_RLIMIT_STACK:
-        return ELF64_BOOTSTRAP_STACK_BYTES
+        return stack_bytes
     if resource == LINUX_RLIMIT_NOFILE:
         return LINUX_NOFILE_LIMIT
     return LINUX_RLIM_INFINITY
@@ -1913,7 +2166,13 @@ class BootstrapSyscallState:
     exit_status: int | None = None
     initial_break: int = 0
     current_break: int = 0
-    mmap_next: int = ELF64_BOOTSTRAP_MMAP_BASE
+    # M470: the running process's reserves; 0 means "start at mmap_base".
+    mmap_next: int = 0
+    heap_base: int = ELF64_BOOTSTRAP_HEAP_BASE
+    heap_limit: int = ELF64_BOOTSTRAP_HEAP_LIMIT
+    mmap_base: int = ELF64_BOOTSTRAP_MMAP_BASE
+    mmap_limit: int = ELF64_BOOTSTRAP_MMAP_LIMIT
+    stack_bytes: int = ELF64_BOOTSTRAP_STACK_BYTES
     sigmask: int = 0
     sigactions: dict = field(default_factory=dict)
     fs_base: int = 0
@@ -4919,13 +5178,13 @@ class BootstrapSyscallState:
             if arg2 & ~3 or arg3 != 0x22 or arg5 != 0 or arg1 == 0:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             length = (arg1 + 0xFFF) & ~0xFFF
-            if arg1 > ELF64_BOOTSTRAP_MMAP_LIMIT - ELF64_BOOTSTRAP_MMAP_BASE or length > ELF64_BOOTSTRAP_MMAP_LIMIT - self.mmap_next:
+            address = self.mmap_next or self.mmap_base
+            if arg1 > self.mmap_limit - self.mmap_base or length > self.mmap_limit - address:
                 return BootstrapSyscallResult(True, return_value=-LINUX_ENOMEM)
-            address = self.mmap_next
-            self.mmap_next += length
+            self.mmap_next = address + length
             return BootstrapSyscallResult(True, return_value=address)
         if syscall_number == LINUX_SYS_MUNMAP:
-            if arg0 & 0xFFF or arg1 == 0 or arg0 < ELF64_BOOTSTRAP_MMAP_BASE or arg0 + arg1 > ELF64_BOOTSTRAP_MMAP_LIMIT:
+            if arg0 & 0xFFF or arg1 == 0 or arg0 < self.mmap_base or arg0 + arg1 > self.mmap_limit:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             return BootstrapSyscallResult(True, return_value=0)
         if syscall_number == LINUX_SYS_BRK:
@@ -4933,7 +5192,7 @@ class BootstrapSyscallState:
             # else leaves it unchanged, Linux's failure convention.
             if not self.current_break:
                 self.current_break = self.initial_break
-            if ELF64_BOOTSTRAP_HEAP_BASE <= arg0 <= ELF64_BOOTSTRAP_HEAP_LIMIT:
+            if self.heap_base <= arg0 <= self.heap_limit:
                 self.current_break = arg0
             return BootstrapSyscallResult(True, return_value=self.current_break)
         if syscall_number == LINUX_SYS_CHDIR:
@@ -5872,7 +6131,7 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)
             for start, limit in writable_ranges:
                 if start <= arg1 and arg1 + 16 <= limit:
-                    return BootstrapSyscallResult(True, return_value=0, output=linux_rlimit(arg0).to_bytes(8, "little") * 2)
+                    return BootstrapSyscallResult(True, return_value=0, output=linux_rlimit(arg0, self.stack_bytes).to_bytes(8, "little") * 2)
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number == LINUX_SYS_GETGROUPS:
             # M267/M296: the supplementary groups setgroups stored.
@@ -6141,7 +6400,7 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=0)
             for start, limit in writable_ranges:
                 if start <= arg3 and arg3 + 16 <= limit:
-                    value = linux_rlimit(arg1).to_bytes(8, "little")
+                    value = linux_rlimit(arg1, self.stack_bytes).to_bytes(8, "little")
                     return BootstrapSyscallResult(True, return_value=0, output=value * 2)
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number == LINUX_SYS_SET_MEMPOLICY_HOME_NODE:
@@ -6471,3 +6730,17 @@ class BootstrapSyscallState:
             return BootstrapSyscallResult(True, return_value=self.gids[syscall_number == LINUX_SYS_GETEGID])
 
         return BootstrapSyscallResult(True, return_value=-LINUX_ENOSYS)
+
+
+def process_syscall_state(layout: ProcessLayout) -> BootstrapSyscallState:
+    """M470: the syscall state kernel_run_init gives a process it starts:
+    brk starts at the heap base, the page after the image, and mmap,
+    munmap and RLIMIT_STACK use the process's own reserves."""
+    return BootstrapSyscallState(
+        initial_break=layout.heap_base,
+        heap_base=layout.heap_base,
+        heap_limit=layout.heap_limit,
+        mmap_base=layout.mmap_base,
+        mmap_limit=layout.mmap_limit,
+        stack_bytes=layout.stack_top - layout.stack_base,
+    )

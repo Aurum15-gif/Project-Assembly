@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import struct
 import unittest
+from dataclasses import replace
 
 from elf64_model import (
     LINUX_SYS_READ,
@@ -334,6 +335,39 @@ from elf64_model import (
     materialize_page_backing,
     build_initial_stack,
     retain_process_root,
+    ELF64_AT_BASE,
+    ELF64_AT_CLKTCK,
+    ELF64_AT_EGID,
+    ELF64_AT_EUID,
+    ELF64_AT_EXECFN,
+    ELF64_AT_FLAGS,
+    ELF64_AT_GID,
+    ELF64_AT_HWCAP,
+    ELF64_AT_HWCAP2,
+    ELF64_AT_PHDR,
+    ELF64_AT_PHENT,
+    ELF64_AT_PHNUM,
+    ELF64_AT_PLATFORM,
+    ELF64_AT_RANDOM,
+    ELF64_AT_SECURE,
+    ELF64_AT_UID,
+    ELF64_BOOTSTRAP_HEAP_BASE,
+    ELF64_BOOTSTRAP_MMAP_BASE,
+    ELF64_EXEC_AUXV_PAIRS,
+    ELF64_EXEC_MAX_STRING_BYTES,
+    ELF64_PROCESS_MMAP_BASE,
+    ELF64_STACK_STATUS_BACKING,
+    ELF64_STACK_STATUS_CAPACITY,
+    ELF64_STACK_STATUS_INVALID,
+    ELF64_STACK_STATUS_PLAN,
+    LinuxExecArgs,
+    LoadPlan,
+    LoadSegment,
+    ProcessLayout,
+    append_process_reserves,
+    build_linux_initial_stack,
+    phdr_address,
+    process_syscall_state,
     map_page_backing,
 )
 
@@ -967,6 +1001,290 @@ class Elf64LoadPlanTests(unittest.TestCase):
         rows = [dict(DEFAULT_LOAD, p_vaddr=0x400000 + index * 0x1000,
                      p_offset=0x1000, p_align=1) for index in range(17)]
         self.assert_status(make_elf(loads=rows), ELF64_STATUS_CAPACITY)
+
+
+def read_linux_initial_stack(stack: bytes, base: int, rsp: int) -> dict:
+    """Walk an entry stack the way a static libc's _start does."""
+    def word(address: int) -> int:
+        return struct.unpack_from("<Q", stack, address - base)[0]
+
+    def string(address: int) -> bytes:
+        start = address - base
+        return bytes(stack[start:stack.index(b"\x00", start)])
+
+    argc = word(rsp)
+    cursor = rsp + 8
+    argv = [word(cursor + 8 * index) for index in range(argc)]
+    cursor += 8 * argc
+    assert word(cursor) == 0
+    cursor += 8
+    envp = []
+    while word(cursor):
+        envp.append(word(cursor))
+        cursor += 8
+    cursor += 8
+    auxv = []
+    while True:
+        pair = (word(cursor), word(cursor + 8))
+        auxv.append(pair)
+        cursor += 16
+        if pair[0] == ELF64_AT_NULL:
+            break
+    return {
+        "argv": [string(address) for address in argv],
+        "envp": [string(address) for address in envp],
+        "argv_addresses": argv,
+        "envp_addresses": envp,
+        "auxv": auxv,
+        "table_end": cursor,
+        "string": string,
+    }
+
+
+TWO_LOADS = [
+    dict(DEFAULT_LOAD, p_offset=0, p_vaddr=0x400000, p_filesz=0x1001, p_memsz=0x1001),
+    dict(DEFAULT_LOAD, p_offset=0, p_vaddr=0x402000, p_filesz=0, p_memsz=0x1800,
+         p_flags=ELF64_PF_R | ELF64_PF_W),
+]
+
+
+class ProcessStartTests(unittest.TestCase):
+    """M470: the layout and entry stack of a process started from a file."""
+
+    RANDOM = bytes(range(0xA0, 0xB0))
+
+    def _process(self, loads=TWO_LOADS):
+        image = make_elf(loads=loads)
+        plan, layout = append_process_reserves(build_load_plan(image))
+        pages = build_page_plan(plan)
+        return image, plan, layout, pages
+
+    def _args(self, **overrides):
+        values = dict(
+            argv=(b"/init",),
+            envp=(b"HOME=/", b"TERM=linux"),
+            execfn=b"/init",
+            entry=0x400000,
+            phdr=0x400040,
+            phnum=2,
+            hwcap=0x178BFBFF,
+            random=self.RANDOM,
+        )
+        values.update(overrides)
+        return LinuxExecArgs(**values)
+
+    def test_reserves_follow_the_image_and_leave_the_stack_guard_unmapped(self) -> None:
+        _image, plan, layout, pages = self._process()
+        self.assertEqual(layout, ProcessLayout(
+            image_segment_count=2,
+            stack_segment_index=2,
+            stack_base=0x00007FFFFFFBF000,
+            stack_top=0x00007FFFFFFFF000,
+            heap_base=0x404000,
+            heap_limit=0x504000,
+            mmap_base=0x00007FFEFFF00000,
+            mmap_limit=0x00007FFF00000000,
+        ))
+        self.assertEqual(len(plan.segments), 5)
+        rw_nx = ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX
+        stack, heap, mmap = pages.segments[2:]
+        self.assertEqual((stack.virtual_page_base, stack.page_count, stack.map_flags), (layout.stack_base, 64, rw_nx))
+        self.assertEqual((heap.virtual_page_base, heap.page_count, heap.map_flags), (layout.heap_base, 256, rw_nx))
+        self.assertEqual((mmap.virtual_page_base, mmap.page_count, mmap.map_flags), (layout.mmap_base, 256, rw_nx))
+        self.assertEqual(pages.total_page_count, 2 + 2 + 64 + 256 + 256)
+        backing = materialize_page_backing(make_elf(loads=TWO_LOADS), pages)
+        self.assertEqual(backing[2:], (bytes(64 * 4096), bytes(256 * 4096), bytes(256 * 4096)))
+        mapped = {page.virtual_address for page in map_page_backing(pages, tuple(0x1000000 * (i + 1) for i in range(5)))}
+        self.assertIn(layout.stack_top - ELF64_PAGE_SIZE, mapped)
+        self.assertNotIn(layout.stack_base - ELF64_PAGE_SIZE, mapped)
+        self.assertNotIn(layout.stack_top, mapped)
+        self.assertLess(layout.mmap_limit, layout.stack_base - ELF64_PAGE_SIZE)
+
+    def test_reserves_need_plan_room_and_a_heap_below_the_mmap_arena(self) -> None:
+        text = LoadSegment(0, 0x400000, 0x100, 0x100, ELF64_PF_R | ELF64_PF_X, 0x1000)
+
+        def plan(*extra):
+            return LoadPlan(0x1000, 0x400000, (text, *extra))
+
+        full = tuple(LoadSegment(0, 0x1000000 + i * 0x1000, 0, 0x10, ELF64_PF_R, 0x1000) for i in range(12))
+        self.assertEqual(len(append_process_reserves(plan(*full))[0].segments), 16)
+        with self.assertRaises(ElfPlanError) as caught:
+            append_process_reserves(plan(*full, LoadSegment(0, 0x2000000, 0, 0x10, ELF64_PF_R, 0x1000)))
+        self.assertEqual(caught.exception.status, ELF64_STATUS_CAPACITY)
+
+        mmap_base = ELF64_PROCESS_MMAP_BASE
+        highest = LoadSegment(0, mmap_base - 0x101000, 0, 0x1000, ELF64_PF_R | ELF64_PF_W, 0x1000)
+        _plan, layout = append_process_reserves(plan(highest))
+        self.assertEqual(layout.heap_limit, mmap_base)
+        too_high = replace(highest, memory_size=0x1001)
+        with self.assertRaises(ElfPlanError) as caught:
+            append_process_reserves(plan(too_high))
+        self.assertEqual(caught.exception.status, ELF64_STATUS_BOUNDS)
+
+    def test_phdr_address_needs_a_load_that_maps_the_whole_table(self) -> None:
+        image, plan, layout, _pages = self._process()
+        self.assertEqual(phdr_address(image, plan, layout.image_segment_count), 0x400040)
+        # The default fixture's only PT_LOAD starts at file offset 0x1000.
+        image = make_elf()
+        self.assertEqual(phdr_address(image, build_load_plan(image), 1), 0)
+        # A PT_LOAD that ends inside the table does not map it.
+        short = [dict(TWO_LOADS[0], p_filesz=0x40 + ELF64_PHDR_SIZE, p_memsz=0x1001), TWO_LOADS[1]]
+        image = make_elf(loads=short)
+        self.assertEqual(phdr_address(image, build_load_plan(image), 2), 0)
+        image = make_elf(loads=[dict(TWO_LOADS[0], p_filesz=0x40 + 2 * ELF64_PHDR_SIZE, p_memsz=0x1001), TWO_LOADS[1]])
+        self.assertEqual(phdr_address(image, build_load_plan(image), 2), 0x400040)
+        # Reserve segments map no file bytes and are never searched.
+        self.assertEqual(phdr_address(image, build_load_plan(image), 0), 0)
+
+    def test_linux_entry_stack_follows_create_elf_tables(self) -> None:
+        image, plan, layout, pages = self._process()
+        backing = materialize_page_backing(image, pages)
+        args = self._args()
+        prepared, initial = build_linux_initial_stack(pages, backing, layout.stack_segment_index, args)
+        self.assertEqual(prepared[:2] + prepared[3:], backing[:2] + backing[3:])
+        stack = prepared[2]
+        top = layout.stack_top
+        # 30 string bytes end at the NULL top word; under the 16-byte boundary
+        # come "x86_64" and the random bytes; 44 table words reach down to RSP.
+        self.assertEqual(initial.execfn, top - 8 - 6)
+        self.assertEqual(initial.argv, (top - 8 - 30,))
+        self.assertEqual(initial.platform, top - 0x30 - 7)
+        self.assertEqual(initial.random, top - 0x30 - 7 - 16)
+        self.assertEqual(initial.rsp, (initial.random - 44 * 8) & -16)
+        self.assertEqual(initial.rsp, 0x00007FFFFFFFEE50)
+        self.assertEqual(stack[-8:], bytes(8))
+
+        walked = read_linux_initial_stack(stack, layout.stack_base, initial.rsp)
+        self.assertEqual(walked["argv"], [b"/init"])
+        self.assertEqual(walked["envp"], [b"HOME=/", b"TERM=linux"])
+        self.assertEqual(tuple(walked["envp_addresses"]), initial.envp)
+        self.assertEqual(len(walked["auxv"]), ELF64_EXEC_AUXV_PAIRS)
+        self.assertEqual(tuple(walked["auxv"]), initial.auxv)
+        self.assertLessEqual(walked["table_end"], initial.random)
+        auxv = dict(walked["auxv"])
+        self.assertEqual([pair[0] for pair in walked["auxv"]], [
+            ELF64_AT_HWCAP, ELF64_AT_PAGESZ, ELF64_AT_CLKTCK, ELF64_AT_PHDR, ELF64_AT_PHENT,
+            ELF64_AT_PHNUM, ELF64_AT_BASE, ELF64_AT_FLAGS, ELF64_AT_ENTRY, ELF64_AT_UID,
+            ELF64_AT_EUID, ELF64_AT_GID, ELF64_AT_EGID, ELF64_AT_SECURE, ELF64_AT_RANDOM,
+            ELF64_AT_HWCAP2, ELF64_AT_EXECFN, ELF64_AT_PLATFORM, ELF64_AT_NULL,
+        ])
+        self.assertEqual(auxv[ELF64_AT_HWCAP], 0x178BFBFF)
+        self.assertEqual(auxv[ELF64_AT_PAGESZ], ELF64_PAGE_SIZE)
+        self.assertEqual(auxv[ELF64_AT_CLKTCK], 100)
+        self.assertEqual(auxv[ELF64_AT_PHDR], phdr_address(image, plan, 2))
+        self.assertEqual((auxv[ELF64_AT_PHENT], auxv[ELF64_AT_PHNUM]), (ELF64_PHDR_SIZE, 2))
+        self.assertEqual(auxv[ELF64_AT_ENTRY], 0x400000)
+        self.assertEqual([auxv[key] for key in (ELF64_AT_BASE, ELF64_AT_FLAGS, ELF64_AT_UID, ELF64_AT_EUID,
+                                                ELF64_AT_GID, ELF64_AT_EGID, ELF64_AT_SECURE, ELF64_AT_HWCAP2)], [0] * 8)
+        self.assertEqual(walked["string"](auxv[ELF64_AT_EXECFN]), b"/init")
+        self.assertEqual(walked["string"](auxv[ELF64_AT_PLATFORM]), b"x86_64")
+        random = auxv[ELF64_AT_RANDOM] - layout.stack_base
+        self.assertEqual(stack[random:random + 16], self.RANDOM)
+        self.assertEqual(stack[:initial.rsp - layout.stack_base], bytes(initial.rsp - layout.stack_base))
+
+    def test_linux_entry_stack_alignment_tracks_argc_and_string_sizes(self) -> None:
+        image, _plan, layout, pages = self._process()
+        backing = materialize_page_backing(image, pages)
+        for argc in range(1, 5):
+            for pad in range(0, 17):
+                args = self._args(argv=tuple(b"a" * (pad + i) for i in range(argc)), envp=())
+                prepared, initial = build_linux_initial_stack(pages, backing, 2, args)
+                with self.subTest(argc=argc, pad=pad):
+                    self.assertEqual(initial.rsp % 16, 0)
+                    walked = read_linux_initial_stack(prepared[2], layout.stack_base, initial.rsp)
+                    self.assertEqual(walked["argv"], list(args.argv))
+                    self.assertLessEqual(walked["table_end"], initial.random)
+                    self.assertLess(initial.random - walked["table_end"], 16)
+
+    def test_linux_entry_stack_rejects_bad_segments_and_oversized_frames(self) -> None:
+        image, _plan, layout, pages = self._process()
+        backing = materialize_page_backing(image, pages)
+
+        def status(*, index=2, plan=pages, stack_backing=backing, **overrides):
+            with self.assertRaises(ElfPlanError) as caught:
+                build_linux_initial_stack(plan, stack_backing, index, self._args(**overrides))
+            return caught.exception.status
+
+        self.assertEqual(status(index=0), ELF64_STACK_STATUS_PLAN)
+        self.assertEqual(status(index=5), ELF64_STACK_STATUS_PLAN)
+        self.assertEqual(status(index=3), ELF64_STACK_STATUS_PLAN)  # 256-page heap
+        self.assertEqual(status(stack_backing=backing[:2] + (bytes(4096),) + backing[3:]), ELF64_STACK_STATUS_BACKING)
+        self.assertEqual(status(argv=()), ELF64_STACK_STATUS_INVALID)
+        self.assertEqual(status(argv=(b"a",) * 65), ELF64_STACK_STATUS_CAPACITY)
+        self.assertEqual(status(envp=(b"A=1",) * 65), ELF64_STACK_STATUS_CAPACITY)
+        self.assertEqual(status(argv=(b"x" * ELF64_EXEC_MAX_STRING_BYTES,)), ELF64_STACK_STATUS_CAPACITY)
+        self.assertEqual(status(argv=(b"x" * 0x8000, b"y" * 0x7FFF)), ELF64_STACK_STATUS_CAPACITY)
+        self.assertEqual(status(argv=(b"a\x00b",)), ELF64_STACK_STATUS_INVALID)
+        self.assertEqual(status(random=bytes(8)), ELF64_STACK_STATUS_INVALID)
+        # The bound counts every NUL: 0x8001 + 0x7FFC + 3 bytes fill it exactly.
+        exact = dict(argv=(b"x" * 0x8000, b"y" * 0x7FFB), envp=(), execfn=b"/i")
+        build_linux_initial_stack(pages, backing, 2, self._args(**exact))
+        self.assertEqual(status(**dict(exact, execfn=b"/in")), ELF64_STACK_STATUS_CAPACITY)
+
+        # A four-page stack keeps one free page below its frame, or refuses.
+        small = [*TWO_LOADS, dict(DEFAULT_LOAD, p_offset=0, p_vaddr=0x70000000, p_filesz=0,
+                                  p_memsz=4 * ELF64_PAGE_SIZE, p_flags=ELF64_PF_R | ELF64_PF_W)]
+        small_image = make_elf(loads=small)
+        small_pages = build_page_plan(build_load_plan(small_image))
+        small_backing = materialize_page_backing(small_image, small_pages)
+        _prepared, initial = build_linux_initial_stack(small_pages, small_backing, 2, self._args(argv=(b"x" * 0x2E5F,)))
+        self.assertEqual(initial.rsp, 0x70001000)
+        self.assertEqual(status(plan=small_pages, stack_backing=small_backing, argv=(b"x" * 0x2E60,)),
+                         ELF64_STACK_STATUS_CAPACITY)
+
+    def test_started_process_root_is_retained_with_the_named_stack_segment(self) -> None:
+        image, _plan, layout, pages = self._process()
+        backing = materialize_page_backing(image, pages)
+        _prepared, initial = build_linux_initial_stack(pages, backing, layout.stack_segment_index, self._args())
+        mapped = map_page_backing(pages, tuple(0x1000000 * (i + 1) for i in range(5)))
+        proof = dict(
+            root_physical=0x800000, root_set_generation=3,
+            active_root_physical=0x900000, kernel_root_physical=0x900000,
+            direct_map_verified=True, boot_map_verified=True,
+            kernel_mappings=(
+                MappedPage(0xFFFF800001000000, 0x1000000, ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX),
+                MappedPage(0x100000, 0x100000, 0),
+            ),
+        )
+        process = retain_process_root(pages, initial, mapped, stack_segment_index=2, **proof)
+        self.assertEqual((process.stack_base, process.stack_top, process.initial_rsp),
+                         (layout.stack_base, layout.stack_top, initial.rsp))
+        self.assertEqual(process.entry_point, 0x400000)
+        # Text is not RW+NX; the heap and mmap reserves do not hold RSP.
+        for index in (0, 3, 4, 5):
+            with self.subTest(index=index), self.assertRaises(ElfPlanError):
+                retain_process_root(pages, initial, mapped, stack_segment_index=index, **proof)
+        with self.assertRaises(ElfPlanError):
+            retain_process_root(pages, replace(initial, rsp=initial.rsp + 8), mapped, stack_segment_index=2, **proof)
+
+    def test_started_process_syscalls_use_its_reserves(self) -> None:
+        _image, _plan, layout, _pages = self._process()
+        state = process_syscall_state(layout)
+        stack = ((layout.stack_base, layout.stack_top),)
+
+        def dispatch(number, *args, **extra):
+            values = dict(zip(("arg0", "arg1", "arg2", "arg3", "arg4", "arg5"), args))
+            return state.dispatch(syscall_number=number, process_root_pa=0x900000, live_cr3=0x900000, **values, **extra)
+
+        def call(number, *args):
+            return dispatch(number, *args).return_value
+
+        self.assertEqual(call(12, 0), layout.heap_base)
+        self.assertEqual(call(12, layout.heap_base + 0x21000), layout.heap_base + 0x21000)
+        self.assertEqual(call(12, layout.heap_limit + 1), layout.heap_base + 0x21000)
+        self.assertEqual(call(12, layout.heap_limit), layout.heap_limit)
+        self.assertEqual(call(12, ELF64_BOOTSTRAP_HEAP_BASE), layout.heap_limit)
+        self.assertEqual(call(9, 0, 0x2000, 3, 0x22, 2**64 - 1, 0), layout.mmap_base)
+        self.assertEqual(call(9, 0, 0x1000, 3, 0x22, 2**64 - 1, 0), layout.mmap_base + 0x2000)
+        self.assertEqual(call(9, 0, layout.mmap_limit - layout.mmap_base + 1, 3, 0x22, 2**64 - 1, 0), -12)
+        self.assertEqual(call(9, 0, layout.mmap_limit - layout.mmap_base - 0x3000, 3, 0x22, 2**64 - 1, 0),
+                         layout.mmap_base + 0x3000)
+        self.assertEqual(call(9, 0, 1, 3, 0x22, 2**64 - 1, 0), -12)
+        self.assertEqual(call(11, layout.mmap_base, 0x2000), 0)
+        self.assertEqual(call(11, ELF64_BOOTSTRAP_MMAP_BASE, 0x1000), -22)
+        self.assertEqual(call(11, layout.mmap_limit - 0x1000, 0x2000), -22)
+        rlimit = dispatch(302, 0, 3, 0, layout.stack_top - 16, writable_ranges=stack)
+        self.assertEqual(rlimit.output, (64 * ELF64_PAGE_SIZE).to_bytes(8, "little") * 2)
 
 
 class BootstrapSyscallTests(unittest.TestCase):
