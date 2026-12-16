@@ -3038,7 +3038,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         state.fsids = [1001, 2000]
         state.cap_effective = 0
         before = dict(state.namespace)
-        fds_before = set(state.fds)
+        fds_before = dict(state.fds)
         self.assertEqual(op(b"/bin/sh", 1), -LINUX_EACCES)
         self.assertEqual(op(b"/bin/busybox", 2 | 0x200), -LINUX_EACCES)
         self.assertEqual(call(LINUX_SYS_TRUNCATE, arg0=0x1000, arg1=0,
