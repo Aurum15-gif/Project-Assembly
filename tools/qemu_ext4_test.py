@@ -577,6 +577,42 @@ def main() -> None:
             raise RuntimeError("indexed root promotion data mismatch")
         subprocess.run(["e2fsck", "-fn", str(promoted)], check=True, timeout=30, capture_output=True)
         print("M440 indexed root promotion, preserved children, checksums, counts and e2fsck passed")
+        # M441: use the promoted payload's durable tree and allocation
+        # state, but retain the pristine hello inode/data for the boot probe.
+        depth_two = image.with_name("depth-two-append-payload.img")
+        fixture = bytearray(promote_root.read_bytes())
+        fixture[:2 * BLOCK_SIZE] = final[:2 * BLOCK_SIZE]
+        fixture[bitmap_start:bitmap_start + BLOCK_SIZE] = final[bitmap_start:bitmap_start + BLOCK_SIZE]
+        fixture[pos:pos + inode_size] = final[pos:pos + inode_size]
+        for block in [leaf, sibling, parent, first_data, second_data]:
+            fixture[block * BLOCK_SIZE:(block + 1) * BLOCK_SIZE] = final[block * BLOCK_SIZE:(block + 1) * BLOCK_SIZE]
+        depth_two.write_bytes(fixture)
+        subprocess.run(["e2fsck", "-fn", str(depth_two)], check=True, timeout=30, capture_output=True)
+        boot(depth_two, "depth-two-append-payload", inodes=6)
+        appended_disk = nvme_image_path(BUILD / "ext4-test" / "depth-two-append-payload")
+        appended_final = appended_disk.read_bytes()
+        appended_block = next(b for b in range(2, total)
+                              if not fixture[bitmap_start + b // 8] & (1 << (b % 8)))
+        rightmost = appended_final[sibling * BLOCK_SIZE:(sibling + 1) * BLOCK_SIZE]
+        # The old file ends two bytes into logical block 343; the probe
+        # appends four bytes at logical block 344's start.
+        if (appended_final[pos + 0x28:pos + 0x28 + 60] != root
+                or appended_final[parent * BLOCK_SIZE:(parent + 1) * BLOCK_SIZE] != index
+                or any(appended_final[b * BLOCK_SIZE:(b + 1) * BLOCK_SIZE] != fixture[b * BLOCK_SIZE:(b + 1) * BLOCK_SIZE]
+                       for _, b in children)
+                or struct.unpack_from("<I", rightmost, 4092)[0] != crc32c(inode_seed, rightmost[:4092])
+                or mapping(appended_disk, 343) != second_data
+                or mapping(appended_disk, 344) != appended_block
+                or struct.unpack_from("<I", appended_final, pos + 0x1c)[0] != 351 * 8
+                or free_blocks(appended_disk) != free_blocks(depth_two) - 1
+                or not allocated(appended_disk, appended_block)):
+            raise RuntimeError("depth-two append changed indexes or allocation incorrectly")
+        result = subprocess.run(["debugfs", "-R", f"cat {path}", str(appended_disk)],
+                                check=True, capture_output=True, timeout=15)
+        if result.stdout != b"A" * (342 * BLOCK_SIZE) + bytes(4094) + b"XY12" + bytes(4094) + b"XY12":
+            raise RuntimeError("depth-two append data mismatch")
+        subprocess.run(["e2fsck", "-fn", str(appended_disk)], check=True, timeout=30, capture_output=True)
+        print("M441 existing depth-two append, unchanged indexes, checksum, counts and e2fsck passed")
         if args.writeback_only:
             return
         with image.open("r+b") as stream:

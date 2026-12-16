@@ -2365,14 +2365,24 @@ class BootstrapSyscallState:
                     # coalescing only consecutive logical and physical blocks.
                     original = mapping[1]
                     if (self.snapshot_disk_free_blocks is None or block_size != 4096
-                            or released or ino in self.snapshot_disk_index_parents
+                            or released
                             or (allocation_inode is not None and allocation_inode != ino)
                             or logical < len(original) or new_size <= size):
                         return unsupported()
                     leaf = staged_roots.get(ino, self.snapshot_disk_index_leaves.get(ino))
                     rightmost_key = 0
+                    parent = self.snapshot_disk_index_parents.get(ino)
+                    if parent is not None:
+                        if not isinstance(leaf, tuple) or not 1 <= len(leaf) <= 5:
+                            return unsupported()
+                        if (parent <= 1 or parent in original or parent in leaf_addresses
+                                or parent not in self.snapshot_disk_blocks
+                                or parent in self.snapshot_disk_free_blocks
+                                or list(self.snapshot_disk_index_parents.values()).count(parent) != 1):
+                            return bad()
                     if isinstance(leaf, tuple):
-                        if not 2 <= len(leaf) <= (5 if ino in new_parents else 4):
+                        if not (1 if parent is not None else 2) <= len(leaf) <= (
+                                5 if ino in new_parents or parent is not None else 4):
                             return unsupported()
                         keys = [key for key, _ in leaf]
                         staged = resize_plan[ino][1]
@@ -2403,7 +2413,7 @@ class BootstrapSyscallState:
                     if runs > (340 if leaf is not None else 4):
                         # At most one new leaf and, when promoting a
                         # full depth-one root, one external parent.
-                        if ino in new_leaves:
+                        if ino in new_leaves or parent is not None:
                             return unsupported()
                         candidates = available - {block}
                         if not candidates:

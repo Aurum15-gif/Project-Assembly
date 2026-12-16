@@ -5883,24 +5883,89 @@ ext4_index_leaf_read:
     lea rdi, [r12 + EXT4_INODE_BLOCK]
     cmp word [rdi], EXT4_EXT_MAGIC
     jne .bad
-    cmp word [rdi + 6], 1
-    jne .unsupported
     cmp word [rdi + 4], EXT4_EXTENT_ROOT_MAX
     jne .unsupported
-    movzx eax, word [rdi + 2]
-    test eax, eax
-    jz .bad
-    cmp eax, EXT4_EXTENT_ROOT_MAX
-    ja .bad
-    imul eax, EXT4_EXTENT_SIZE
-    lea r15, [rdi + EXT4_EXT_HEADER_SIZE]
-    add rax, r15
-    mov [rsp + 8], rax
     mov eax, [rel ext4_checksum_seed]
     mov rdi, rsp
     mov ecx, 8
     call ext4_crc32c
     mov r13d, eax
+    lea rdi, [r12 + EXT4_INODE_BLOCK]
+    cmp word [rdi + 6], 1
+    je .inline_indexes
+    cmp word [rdi + 6], 2
+    jne .unsupported
+    ; One external index, bounded to five leaf children for append.
+    cmp word [rdi + 2], 1
+    jne .unsupported
+    cmp word [rdi + EXT4_EXT_HEADER_SIZE + 8], 0
+    jne .bad
+    mov esi, [rdi + EXT4_EXT_HEADER_SIZE + 4]
+    cmp esi, 2
+    jb .bad
+    cmp rsi, [rel ext4_block_count]
+    jae .bad
+    mov [rel ext4_alloc_index_blocks + (EXT4_EXTENT_ROOT_MAX + 1) * 8], rsi
+    lea rdi, [rel ext4_alloc_parent]
+    call ext4_read_block
+    test eax, eax
+    jnz .bad
+    lea rdi, [rel ext4_alloc_parent]
+    cmp word [rdi], EXT4_EXT_MAGIC
+    jne .bad
+    cmp word [rdi + 6], 1
+    jne .bad
+    cmp word [rdi + 4], 340
+    jne .unsupported
+    mov eax, r13d
+    mov ecx, 4092
+    call ext4_crc32c
+    cmp eax, [rel ext4_alloc_parent + 4092]
+    jne .bad
+    lea rdi, [rel ext4_alloc_parent]
+    mov eax, [rdi + EXT4_EXT_HEADER_SIZE]
+    cmp eax, [r12 + EXT4_INODE_BLOCK + EXT4_EXT_HEADER_SIZE]
+    jne .bad
+    movzx eax, word [rdi + 2]
+    test eax, eax
+    jz .bad
+    cmp eax, EXT4_EXTENT_ROOT_MAX + 1
+    ja .unsupported
+    jmp .index_bounds
+.inline_indexes:
+    movzx eax, word [rdi + 2]
+    test eax, eax
+    jz .bad
+    cmp eax, EXT4_EXTENT_ROOT_MAX
+    ja .bad
+.index_bounds:
+    imul eax, EXT4_EXTENT_SIZE
+    lea r15, [rdi + EXT4_EXT_HEADER_SIZE]
+    add rax, r15
+    mov [rsp + 8], rax
+    ; Record every child for reservation/alias checks, rejecting any
+    ; duplicate address (including the parent) before following it.
+    lea r8, [rel ext4_alloc_index_blocks]
+    mov r9, r15
+.record_index:
+    mov eax, [r9 + 4]
+    cmp eax, 2
+    jb .bad
+    cmp rax, [rel ext4_block_count]
+    jae .bad
+    lea rdi, [rel ext4_alloc_index_blocks]
+    mov ecx, EXT4_EXTENT_ROOT_MAX + 2
+.unique_index:
+    cmp rax, [rdi]
+    je .bad
+    add rdi, 8
+    dec ecx
+    jnz .unique_index
+    mov [r8], rax
+    add r8, 8
+    add r9, EXT4_EXTENT_SIZE
+    cmp r9, [rsp + 8]
+    jb .record_index
 .child:
     ; Walk each child at its first key to validate root ordering, uniqueness,
     ; subtree bounds and the complete initialized extent leaf.
@@ -6009,7 +6074,14 @@ ext4_alloc_prepare:
     ; Append, release or unlink the rightmost existing depth-one leaf.
     ; Fully removed leaves need no writeback; stage at most one surviving leaf.
     cmp word [rdi + 6], 1
+    je .indexed_ready
+    cmp word [rdi + 6], 2
     jne .unsupported
+    cmp dword [rsp], 0
+    jne .unsupported
+    cmp word [rdi + 2], 1
+    jne .unsupported
+.indexed_ready:
     cmp word [rdi + 2], 0
     je .bad
 .root_ready:
@@ -6099,17 +6171,7 @@ ext4_alloc_prepare:
     jle .bad
     mov [rel ext4_alloc_leaf_block], rax
     mov [rel ext4_alloc_leaf_seed], edx
-    ; Preserve every child address for reservation and destination checks.
-    lea rsi, [r12 + EXT4_INODE_BLOCK + EXT4_EXT_HEADER_SIZE]
-    movzx ecx, word [r12 + EXT4_INODE_BLOCK + 2]
-    lea rdi, [rel ext4_alloc_index_blocks]
-.record_child:
-    mov eax, [rsi + 4]
-    mov [rdi], rax
-    add rsi, EXT4_EXTENT_SIZE
-    add rdi, 8
-    dec ecx
-    jnz .record_child
+    ; The reader recorded all external metadata addresses.
     ; Stage the original root separately from its rightmost leaf.
     lea rsi, [r12 + EXT4_INODE_BLOCK]
     lea rdi, [rel ext4_alloc_leaf]
@@ -6262,7 +6324,7 @@ ext4_alloc_prepare:
     lea r8, [rel ext4_alloc_index_blocks]
     mov rcx, [r8 + r11 * 8]
     test rcx, rcx
-    jz .leaf_reserved
+    jz .next_child_reservation
     bt dword [rdi], ecx
     jnc .bad
     cmp ecx, [r12 + EXT4_BG_BLOCK_BITMAP_LO]
@@ -6277,8 +6339,9 @@ ext4_alloc_prepare:
     add rax, r10
     cmp rcx, rax
     jb .bad
+.next_child_reservation:
     inc r11d
-    cmp r11d, EXT4_EXTENT_ROOT_MAX
+    cmp r11d, EXT4_EXTENT_ROOT_MAX + 2
     jb .check_child_reservation
 .leaf_reserved:
     cmp dword [rsp], 0
@@ -6324,6 +6387,9 @@ ext4_alloc_prepare:
     ; needs one new external index. Never grow the tree twice per sync.
     cmp byte [rel ext4_alloc_new_leaf], 0
     jne .unsupported
+    ; Existing depth-two trees may extend only within the current leaf.
+    cmp word [rel ext4_alloc_leaf + 6], 2
+    je .unsupported
 .new_leaf_space:
     ; The current free candidate is data. Reserve another free block for
     ; the leaf, respecting the reserved pool and the inode sector limit.
