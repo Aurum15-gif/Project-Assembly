@@ -1,0 +1,14 @@
+M413 — Directory renaming
+=========================
+
+Extend rename/renameat/renameat2 (zero flags or NOREPLACE) to directory
+moves and empty-directory replacement. Check ancestry, type, destination
+emptiness and parent link capacity before mutation. Maintain dotdot,
+canonical parent pointers and parent link counts; preserve moved and
+replaced pinned directory rows, descendants, cwd and directory cookies.
+
+Reference tests cover cross-parent and same-parent replacement, nonempty
+sources, retained descriptors, cwd ancestry, dotdot, cycle rejection,
+NOREPLACE and type mismatches. Existing M412 growth tests remain.
+Local native validation unavailable; the self-hosted runner is authoritative.
+Persistent storage, EXCHANGE/WHITEOUT and BusyBox execution remain open.

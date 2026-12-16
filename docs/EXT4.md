@@ -386,3 +386,22 @@ the reclaimed-range allocator. Source record offsets remain stable through
 relocation; insufficient capacity leaves the namespace unchanged. Existing
 directory cookies are not shifted. As with other snapshot mutations, this
 requires serialized access and is not persistent.
+
+## M413 directory renaming
+
+The M412 rename family also moves directories, including nonempty source
+directories and replacement of an empty destination directory. Root and dot
+names cannot be moved; a bounded ancestry walk rejects moves into the source
+or its descendants with EINVAL. File/directory type mismatches and nonempty
+destinations are rejected before mutation. Trailing separators are accepted
+for directory sources and destinations.
+
+A cross-parent move changes the source's parent pointer and on-directory `..`
+record, subtracts a link from the old parent and adds one to the new parent.
+Replacing an empty directory removes one destination-parent link and detaches
+the replaced row with zero links, retaining its backing and parent pointer for
+existing cwd and descriptors. Same-parent replacement subtracts one parent
+link. The moved directory and descendants retain inode rows and cookies;
+getcwd observes their new ancestry. Allocation failure and link-count overflow
+are rejected before publishing any namespace change. EXCHANGE and WHITEOUT
+remain unsupported; all mutations are serialized and volatile.

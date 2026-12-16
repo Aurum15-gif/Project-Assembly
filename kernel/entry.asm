@@ -6722,7 +6722,7 @@ ext4_snapshot_rename_find:
     pop r12
     ret
 
-; M412: rename a regular file or symlink without following its final name.
+; M412/M413: rename a file, symlink or directory without following its final name.
 ; RDI=old path, ESI=old dirfd, RDX=new path, ECX=new dirfd, R8D=NOREPLACE.
 ; Check both names before mutation. Retain the old record as a byte offset
 ; across a possible relocation of its parent.
@@ -6737,6 +6737,7 @@ ext4_snapshot_rename:
     mov [rsp + 8], ecx
     mov [rsp + 12], r8d
     mov qword [rsp + 16], 0          ; replaced row, if any
+    mov qword [rsp + 40], 0          ; source directory's dotdot record
     mov edx, 7
     call ext4_root_path_lookup
     test edx, edx
@@ -6759,9 +6760,38 @@ ext4_snapshot_rename:
     jz .corrupt
     mov r13, rax
     cmp dword [r13 + EXT4_NODE.kind], 2
-    je .unsupported
+    je .source_dir
     cmp byte [rel ext4_create_trailing], 0
     jne .notdir
+    jmp .source_links
+.source_dir:
+    cmp dword [r13 + EXT4_NODE.inode], EXT4_ROOT_INODE
+    je .busy
+    cmp [r13 + EXT4_NODE.parent], r12
+    jne .corrupt
+    xor edi, edi
+    mov rsi, r13
+    call ext4_validate_fd_directory
+    test eax, eax
+    jnz .corrupt
+    ; The mount and mkdir both place dot and dotdot first. Validate the
+    ; actual second record before retaining its address for commit.
+    mov rax, [r13 + EXT4_NODE.data]
+    movzx ecx, word [rax + 4]
+    add rax, rcx
+    mov edx, [r13 + EXT4_NODE.size]
+    sub edx, ecx
+    cmp edx, 12
+    jb .corrupt
+    cmp byte [rax + 6], 2
+    jne .corrupt
+    cmp word [rax + 8], '..'
+    jne .corrupt
+    mov ecx, [r12 + EXT4_NODE.inode]
+    cmp [rax], ecx
+    jne .corrupt
+    mov [rsp + 40], rax
+.source_links:
     cmp dword [r13 + EXT4_NODE.nlink], 0
     je .corrupt
     cmp dword [r13 + EXT4_NODE.references], 0
@@ -6776,8 +6806,30 @@ ext4_snapshot_rename:
     call .reject_dots
     test eax, eax
     jnz .busy
+    cmp qword [rsp + 40], 0
+    jne .ancestry
     cmp byte [rel ext4_create_trailing], 0
     jne .notdir
+    jmp .destination
+.ancestry:
+    ; A directory cannot become its own ancestor. Bound the walk even
+    ; if the internal parent chain is corrupt.
+    mov rax, r15
+    mov ecx, EXT4_CACHE_MAX_NODES
+.ancestor:
+    cmp rax, r13
+    je .invalid
+    cmp dword [rax + EXT4_NODE.kind], 2
+    jne .notdir
+    cmp dword [rax + EXT4_NODE.inode], EXT4_ROOT_INODE
+    je .destination
+    mov rax, [rax + EXT4_NODE.parent]
+    test rax, rax
+    jz .corrupt
+    dec ecx
+    jnz .ancestor
+    jmp .corrupt
+.destination:
     mov rdi, r15
     call ext4_snapshot_rename_find
     test rax, rax
@@ -6793,8 +6845,44 @@ ext4_snapshot_rename:
     jz .corrupt
     cmp rax, r13                     ; hard-link aliases: successful no-op
     je .success
+    cmp qword [rsp + 40], 0
+    jne .replace_directory
     cmp dword [rax + EXT4_NODE.kind], 2
     je .isdir
+    jmp .replace_links
+.replace_directory:
+    cmp dword [rax + EXT4_NODE.kind], 2
+    jne .notdir
+    mov [rsp + 16], rax
+    xor edi, edi
+    mov rsi, rax
+    call ext4_validate_fd_directory
+    test eax, eax
+    jnz .corrupt
+    mov rax, [rsp + 16]
+    mov r8, [rax + EXT4_NODE.data]
+    mov r9d, [rax + EXT4_NODE.size]
+    add r9, r8
+.empty_scan:
+    cmp r8, r9
+    jae .replace_links
+    cmp dword [r8], 0
+    je .empty_next
+    cmp byte [r8 + 6], 1
+    jne .empty_dotdot
+    cmp byte [r8 + 8], '.'
+    je .empty_next
+    jmp .notempty
+.empty_dotdot:
+    cmp byte [r8 + 6], 2
+    jne .notempty
+    cmp word [r8 + 8], '..'
+    jne .notempty
+.empty_next:
+    movzx ecx, word [r8 + 4]
+    add r8, rcx
+    jmp .empty_scan
+.replace_links:
     cmp dword [rax + EXT4_NODE.nlink], 0
     je .corrupt
     cmp dword [rax + EXT4_NODE.references], 0
@@ -6803,6 +6891,15 @@ ext4_snapshot_rename:
     mov r9, [rsp + 24]
     jmp .publish
 .find_space:
+    ; A move to a new parent adds one directory link unless replacing
+    ; another directory. Do not mutate anything on overflow.
+    cmp qword [rsp + 40], 0
+    je .space_ready
+    cmp r12, r15
+    je .space_ready
+    cmp dword [r15 + EXT4_NODE.nlink], -1
+    je .full
+.space_ready:
     mov ebx, [rel ext4_create_name_length]
     lea edx, [rbx + 11]
     and edx, -4
@@ -6872,10 +6969,25 @@ ext4_snapshot_rename:
     jz .publish_source
     dec dword [r10 + EXT4_NODE.nlink]
     dec dword [r10 + EXT4_NODE.references]
+    cmp dword [r10 + EXT4_NODE.kind], 2
+    jne .replacement_entry
+    mov dword [r10 + EXT4_NODE.nlink], 0
+    dec dword [r15 + EXT4_NODE.nlink]
+.replacement_entry:
     cmp [r10 + EXT4_NODE.entry], r9
     jne .publish_source
     mov qword [r10 + EXT4_NODE.entry], 0
 .publish_source:
+    mov rax, [rsp + 40]
+    test rax, rax
+    jz .publish_name
+    cmp r12, r15
+    je .publish_name
+    dec dword [r12 + EXT4_NODE.nlink]
+    inc dword [r15 + EXT4_NODE.nlink]
+    mov ecx, [r15 + EXT4_NODE.inode]
+    mov [rax], ecx                   ; on-directory dotdot matches row parent
+.publish_name:
     mov eax, [r13 + EXT4_NODE.inode]
     mov [r9], eax
     mov ecx, [rel ext4_create_name_length]
@@ -6925,8 +7037,11 @@ ext4_snapshot_rename:
 .exists:
     mov rax, -LINUX_EEXIST
     jmp .done
-.unsupported:
-    mov rax, -LINUX_EOPNOTSUPP
+.invalid:
+    mov rax, -LINUX_EINVAL
+    jmp .done
+.notempty:
+    mov rax, -LINUX_ENOTEMPTY
     jmp .done
 .corrupt:
     mov rax, -LINUX_EIO

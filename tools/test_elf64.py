@@ -2913,10 +2913,92 @@ class BootstrapSyscallTests(unittest.TestCase):
         before = dict(state.namespace)
         self.assertEqual(rename(b"/tests/alias", b"/bin"), -LINUX_EISDIR)
         self.assertEqual(rename(b"/tests/alias", b"/tests/alias/"), -LINUX_ENOTDIR)
-        self.assertEqual(rename(b"/tests", b"/elsewhere"), -LINUX_EOPNOTSUPP)
+        self.assertEqual(rename(b"/tests", b"/tests/elsewhere"), -LINUX_EINVAL)
         self.assertEqual(rename(b"/tests/alias", b"/missing/alias"), -LINUX_ENOENT)
         self.assertEqual(rename(b"alias", b"new", d2, -1), -LINUX_EBADF)
         self.assertEqual(state.namespace, before)
+
+    def test_snapshot_rename_directory_ancestry_and_pins(self) -> None:
+        from ext4_model import ext4_build_namespace, ext4_directory_records, ext4_namespace_lookup
+        from test_ext4_lookup import tree
+
+        records, blocks = tree()
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+
+        def call(n, **kw):
+            return self._dispatch(state, syscall_number=n, **kw)
+        def mem(path):
+            return dict(readable_ranges=((0x1000, 0x1200),), user_memory={0x1000: path + b"\0"})
+        def mkdir(path):
+            return call(LINUX_SYS_MKDIR, arg0=0x1000, arg1=0o755, **mem(path)).return_value
+        def op(path, flags=0x10000, dirfd=LINUX_AT_FDCWD):
+            return call(LINUX_SYS_OPENAT, arg0=dirfd, arg1=0x1000, arg2=flags, **mem(path)).return_value
+        def rename(old, new, oldfd=LINUX_AT_FDCWD, newfd=LINUX_AT_FDCWD, flags=0):
+            return call(LINUX_SYS_RENAMEAT2, arg0=oldfd, arg1=0x1000, arg2=newfd,
+                        arg3=0x2000, arg4=flags, readable_ranges=((0x1000, 0x1200), (0x2000, 0x2200)),
+                        user_memory={0x1000: old + b"\0", 0x2000: new + b"\0"}).return_value
+        def lookup(path, start=2):
+            return ext4_namespace_lookup(state.namespace, start, path)
+        def cwd():
+            return call(LINUX_SYS_GETCWD, arg0=0x3000, arg1=512,
+                        writable_ranges=((0x3000, 0x4000),))
+        def stat(fd):
+            result = call(LINUX_SYS_FSTAT, arg0=fd, arg1=0x3000,
+                          writable_ranges=((0x3000, 0x4000),))
+            self.assertEqual(result.return_value, 0)
+            return struct.unpack_from("<QQ", result.output, 8)
+
+        for path in (b"/bin/moving", b"/bin/moving/child", b"/tests/target", b"/tests/empty"):
+            self.assertEqual(mkdir(path), 0)
+        moving = lookup(b"/bin/moving")
+        child = lookup(b"/bin/moving/child")
+        target = lookup(b"/tests/target")
+        moving_fd = op(b"/bin/moving")
+        child_fd = op(b"/bin/moving/child")
+        target_fd = op(b"/tests/target")
+        bin_fd = op(b"/bin")
+        tests_fd = op(b"/tests")
+        self.assertGreaterEqual(min(moving_fd, child_fd, target_fd, bin_fd, tests_fd), 0)
+        self.assertEqual(call(LINUX_SYS_FCHDIR, arg0=child_fd).return_value, 0)
+        self.assertEqual(cwd().output, b"/bin/moving/child\0")
+        before = dict(state.namespace)
+        self.assertEqual(rename(b"/bin/moving", b"/bin/moving/child/cycle"), -LINUX_EINVAL)
+        self.assertEqual(rename(b"/bin/moving", b"/bin/moving/self"), -LINUX_EINVAL)
+        self.assertEqual(rename(b"/bin/moving", b"/tests"), -39)
+        self.assertEqual(rename(b"/bin/moving", b"/tests/run.sh"), -LINUX_ENOTDIR)
+        self.assertEqual(rename(b"/bin/moving", b"/tests/target", flags=1), -LINUX_EEXIST)
+        self.assertEqual(rename(b"/", b"/other"), -16)
+        self.assertEqual(rename(b"/bin/moving", b"/bin/moving"), 0)
+        self.assertEqual(state.namespace, before)
+
+        old_links = state.namespace[11].nlink
+        new_links = state.namespace[12].nlink
+        moved_links = state.namespace[moving].nlink
+        self.assertEqual(rename(b"moving/", b"target/", bin_fd, tests_fd), 0)
+        self.assertEqual(lookup(b"/bin/moving"), -LINUX_ENOENT)
+        self.assertEqual(lookup(b"/tests/target/child"), child)
+        self.assertEqual(lookup(b"..", moving), 12)
+        self.assertEqual(state.namespace[moving].parent, 12)
+        self.assertEqual(ext4_directory_records(state.namespace[moving].data,
+                         len(state.namespace[moving].data))[1][1::2], (12, b".."))
+        self.assertEqual(stat(moving_fd), (moving, moved_links))
+        self.assertEqual(stat(target_fd), (target, 0))
+        self.assertEqual(stat(bin_fd), (11, old_links - 1))
+        self.assertEqual(stat(tests_fd), (12, new_links))
+        self.assertEqual(cwd().output, b"/tests/target/child\0")
+        self.assertEqual(op(b"child", dirfd=moving_fd) >= 0, True)
+        self.assertEqual(call(LINUX_SYS_GETDENTS64, arg0=target_fd, arg1=0x3000, arg2=512,
+                              writable_ranges=((0x3000, 0x4000),)).return_value, 0)
+
+        self.assertEqual(rename(b"/tests/target", b"/tests/empty"), 0)
+        self.assertEqual(stat(tests_fd), (12, new_links - 1))
+        self.assertEqual(cwd().output, b"/tests/empty/child\0")
+        self.assertEqual(rename(b"/tests/empty", b"/bin/back"), 0)
+        self.assertEqual(stat(tests_fd), (12, new_links - 2))
+        self.assertEqual(stat(bin_fd), (11, old_links))
+        self.assertEqual(cwd().output, b"/bin/back/child\0")
+        self.assertEqual(lookup(b"..", moving), 11)
 
     def test_snapshot_rename_growth_and_enospc(self) -> None:
         from ext4_model import EXT4_CACHE_BYTES, ext4_build_namespace, ext4_namespace_lookup

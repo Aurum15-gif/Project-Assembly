@@ -2252,7 +2252,7 @@ class BootstrapSyscallState:
         return -LINUX_ENOENT
 
     def _rename_snapshot_file(self, old, oldfd, new, newfd, flags, readable_ranges, user_memory):
-        """Move a regular-file or symlink name without changing inode identity."""
+        """Move a file, symlink or directory without changing inode identity."""
         def parent_name(address, dirfd):
             result = self._snapshot_path_inode(address, dirfd, True, readable_ranges, user_memory,
                                                parent=True, trim=True, with_trailing=True)
@@ -2289,9 +2289,21 @@ class BootstrapSyscallState:
         node = self.namespace.get(inode)
         if node is None or not node.nlink:
             return -LINUX_EIO
-        if node.kind == 2:
-            return -LINUX_EOPNOTSUPP
-        if trailing:
+        is_dir = node.kind == 2
+        dotdot = None
+        if is_dir:
+            if inode == 2:
+                return -LINUX_EBUSY
+            if node.parent != old_parent:
+                return -LINUX_EIO
+            try:
+                rows = records(node)
+            except ValueError:
+                return -LINUX_EIO
+            if len(rows) < 2 or rows[1][1::2] != (old_parent, b".."):
+                return -LINUX_EIO
+            dotdot = rows[1][0]
+        elif trailing:
             return -LINUX_ENOTDIR
         destination = parent_name(new, newfd)
         if isinstance(destination, int):
@@ -2299,8 +2311,23 @@ class BootstrapSyscallState:
         new_parent, new_name, trailing = destination
         if new_name in (b".", b".."):
             return -LINUX_EBUSY
-        if trailing:
+        if trailing and not is_dir:
             return -LINUX_ENOTDIR
+        if is_dir:
+            ancestor = new_parent
+            for _ in range(EXT4_CACHE_MAX_NODES):
+                if ancestor == inode:
+                    return -LINUX_EINVAL
+                row = self.namespace.get(ancestor)
+                if row is None:
+                    return -LINUX_EIO
+                if row.kind != 2:
+                    return -LINUX_ENOTDIR
+                if ancestor == 2:
+                    break
+                ancestor = row.parent
+            else:
+                return -LINUX_EIO
         parent = self.namespace[new_parent]
         found = find(parent, new_name)
         if isinstance(found, int):
@@ -2316,10 +2343,21 @@ class BootstrapSyscallState:
             replaced = self.namespace.get(replaced_inode)
             if replaced is None or not replaced.nlink:
                 return -LINUX_EIO
-            if replaced.kind == 2:
+            if is_dir:
+                if replaced.kind != 2:
+                    return -LINUX_ENOTDIR
+                try:
+                    if any(number and name not in (b".", b"..")
+                           for _, number, _, name in records(replaced)):
+                        return -LINUX_ENOTEMPTY
+                except ValueError:
+                    return -LINUX_EIO
+            elif replaced.kind == 2:
                 return -LINUX_EISDIR
             length = struct.unpack_from("<H", directory, entry + 4)[0]
         else:
+            if is_dir and old_parent != new_parent and parent.nlink == 0xFFFFFFFF:
+                return -LINUX_ENOSPC
             needed = (len(new_name) + 11) & ~3
             if old_parent == new_parent and struct.unpack_from("<H", directory, old_offset + 4)[0] >= needed:
                 entry = old_offset
@@ -2360,8 +2398,19 @@ class BootstrapSyscallState:
         if old_parent != new_parent:
             self._publish_snapshot_file(replace(self.namespace[old_parent], data=bytes(old_directory)))
         if replaced is not None:
-            self._publish_snapshot_file(replace(replaced, nlink=replaced.nlink - 1))
-        if node.parent == old_parent and node.name == old_name:
+            self._publish_snapshot_file(replace(replaced, nlink=0 if is_dir else replaced.nlink - 1))
+            if is_dir:
+                current = self.namespace[new_parent]
+                self._publish_snapshot_file(replace(current, nlink=current.nlink - 1))
+        if is_dir and old_parent != new_parent:
+            previous = self.namespace[old_parent]
+            current = self.namespace[new_parent]
+            self._publish_snapshot_file(replace(previous, nlink=previous.nlink - 1))
+            self._publish_snapshot_file(replace(current, nlink=current.nlink + 1))
+            data = bytearray(node.data)
+            struct.pack_into("<I", data, dotdot, new_parent)
+            node = replace(node, data=bytes(data))
+        if is_dir or (node.parent == old_parent and node.name == old_name):
             self._publish_snapshot_file(replace(node, parent=new_parent, name=new_name))
         return 0
 
