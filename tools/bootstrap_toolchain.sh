@@ -22,6 +22,8 @@ esac
 if [[ "${BOOTSTRAP_IGNORE_INSTALLED:-0}" != 1 ]] \
     && command -v make >/dev/null 2>&1 \
     && command -v python3 >/dev/null 2>&1 \
+    && command -v debugfs >/dev/null 2>&1 \
+    && command -v e2fsck >/dev/null 2>&1 \
     && PYTHONDONTWRITEBYTECODE=1 python3 "$ROOT/tools/check_environment.py" --require-build --require-vm >/dev/null 2>&1; then
     printf 'Project Assembly toolchain is already installed; no changes made.\n'
     exit 0
