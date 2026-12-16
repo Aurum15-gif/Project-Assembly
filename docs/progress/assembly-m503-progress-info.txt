@@ -17,3 +17,8 @@ existing native differential tests remain implementation evidence only.
 M504 must prove the assembly routine and its pointer/caller preconditions
 refine this specification before the kernel can be called formally verified.
 M503 Lean build, axiom audit, native build, and QEMU validation are pending.
+
+A comment-only cross-reference was added immediately above
+ext4_validate_directory to identify the Lean contract and keep its format,
+checksum-tail, block-boundary, and cursor semantics visible at the assembly
+implementation. No executable assembly instruction changed.

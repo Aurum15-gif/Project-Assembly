@@ -10,6 +10,10 @@ GLOBAL ext4_directory_stream_lookup
 ; RDI=cache, RSI=valid bytes, EDX=block size, ECX=inode count,
 ; R8D=FILETYPE flag, R9=requested byte cookie (including EOF).
 ; EAX=0 valid, 1 malformed, 2 valid directory but invalid cookie.
+; M503 specification: formal/ProjectAssembly/Ext4Dirent.lean.
+; Keep record layout, legacy checksum-tail handling, block bounds, complete
+; scan semantics, and cursor results synchronized with that specification.
+; This is a specification cross-reference, not an assembly refinement proof.
 ext4_validate_directory:
 ext4_validate_directory_impl:
     test rdi, rdi
