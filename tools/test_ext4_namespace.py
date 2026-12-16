@@ -416,14 +416,19 @@ class NamespaceTests(unittest.TestCase):
         self.assertEqual(HEADER.unpack_from(context)[-2], 2)
 
     def test_exhaustive_bounded_demand_directory_discovery(self):
-        # Every rooted tree on four fixed inode identities, every legal
-        # parent-first publication order, and every supported block size.
-        root_ino, children = 2, (11, 12, 13)
+        self.check_bounded_directory_discovery((11, 12, 13), (16, 36, 108, 83, 87))
+
+    def test_exhaustive_five_inode_demand_directory_discovery(self):
+        self.check_bounded_directory_discovery((11, 12, 13, 14), (125, 576, 2304, 976, 1248))
+
+    def check_bounded_directory_discovery(self, children, expected):
+        # Enumerate every rooted tree and legal parent-first order.
+        root_ino = 2
         identities = (root_ino, *children)
         choices = [tuple(i for i in identities if i != child)
                    for child in children]
         for size in (1024, 2048, 4096):
-            tree_count = trace_count = transition_count = 0
+            tree_count = trace_count = transition_count = state_count = edge_count = 0
             for candidate in product(*choices):
                 parents = dict(zip(children, candidate))
                 orders = [order for order in permutations(children)
@@ -432,6 +437,7 @@ class NamespaceTests(unittest.TestCase):
                 if not orders:
                     continue
                 tree_count += 1
+                states, edges = set(), set()
                 child_lists = {i: [n for n in children if parents[n] == i]
                                for i in identities}
                 names = {i: f"d{i}".encode() for i in children}
@@ -479,6 +485,7 @@ class NamespaceTests(unittest.TestCase):
                     with self.subTest(block_size=size, parents=parents, order=order):
                         trace_count += 1
                         nodes = {root_ino: mounted[root_ino]}
+                        states.add(frozenset(nodes))
                         if self.native is not None:
                             context = c.create_string_buffer(CONTEXT_SIZE)
                             arena = c.create_string_buffer(1)
@@ -487,7 +494,7 @@ class NamespaceTests(unittest.TestCase):
                                              c.cast(load, c.c_void_p).value,
                                              c.cast(transfer, c.c_void_p).value, 0, 128)
                             self.assertEqual(build(context), 0)
-                            self.assertEqual(HEADER.unpack_from(context)[-2], 4)
+                            self.assertEqual(HEADER.unpack_from(context)[-2], len(identities))
                             row_base = c.addressof(context) + HEADER.size
                             time_base = row_base + 128 * ROW.size
                             # Construct the root-only starting state, without
@@ -513,7 +520,9 @@ class NamespaceTests(unittest.TestCase):
                                              (child, parent, names[child], cookie,
                                               2, None, size, 2 + len(child_lists[child])))
                             self.assertEqual(nodes, before)
+                            edges.add((frozenset(before), child))
                             nodes[child] = node
+                            states.add(frozenset(nodes))
                             self.assertEqual(set(nodes), {root_ino, *order[:len(nodes) - 1]})
                             if self.native is not None:
                                 count = len(before)
@@ -534,7 +543,10 @@ class NamespaceTests(unittest.TestCase):
                                     (*node.atime, *node.mtime, *node.ctime))
                                 pointers[child] = pointer
                         self.assertEqual(set(nodes), set(identities))
-            self.assertEqual((tree_count, trace_count, transition_count), (16, 36, 108))
+                state_count += len(states)
+                edge_count += len(edges)
+            self.assertEqual((tree_count, trace_count, transition_count,
+                              state_count, edge_count), expected)
 
     def test_demand_directory_discovery_is_transactional(self):
         for size in (1024, 2048, 4096):

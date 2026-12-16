@@ -319,6 +319,20 @@ establish global alias accounting, concurrent correctness, reclamation,
 symlink behavior or Debian boot readiness. No kernel path or latency policy
 changes.
 
+## Expanded bounded directory verification (M499)
+
+The four-inode suite remains intact, and the same executable oracle now
+also covers all 125 rooted trees on five fixed inode identities. For each
+of 1/2/4 KiB block sizes, it exercises 576 complete parent-first orders
+and 2,304 discovery steps. It counts unique published inode sets and
+(parent-closed set, next inode) pairs separately per tree: 976 states and
+1,248 edges per geometry. These counts abstract away publication order;
+all legal orders still run, including distinct native row layouts.
+The expected counts were independently checked by Prüfer-tree enumeration.
+This extends bounded sequential testing, not an unbounded proof, and does
+not establish behavior for arbitrary filesystem inputs or concurrency.
+No production path changes.
+
 ## Path lookup
 
 `ext4_namespace_lookup` resolves a NUL-terminated path against the
