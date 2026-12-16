@@ -39,34 +39,34 @@ theorem legacyChecksumWord_eq_iff (bytes : Ext4Bytes) (offset : Nat) :
   have h1 := byteAt_lt_256 bytes (offset + 5)
   have h2 := byteAt_lt_256 bytes (offset + 6)
   have h3 := byteAt_lt_256 bytes (offset + 7)
+  have hIndex2 : offset + 4 + 2 = offset + 6 := by omega
+  have hIndex3 : offset + 4 + 3 = offset + 7 := by omega
   constructor
   · intro h
     unfold readLE32 readLE16 at *
+    simp only [hIndex2, hIndex3] at *
     constructor <;> omega
   · rintro ⟨hRecLen, hLow, hHigh⟩
     unfold readLE32 readLE16 at *
+    simp only [hIndex2, hIndex3] at *
     omega
 
 theorem legacyChecksumTail_eq_iff (bytes : Ext4Bytes)
     (offset remaining : Nat) :
-    (readLE32 bytes offset == 0 &&
-      readLE16 bytes (offset + 4) == 12 &&
-      byteAt bytes (offset + 6) == 0 &&
-      byteAt bytes (offset + 7) == 0xDE &&
-      remaining == 12) = true ↔
+    legacyChecksumTail bytes offset remaining = true ↔
       readLE32 bytes offset = 0 ∧
       readLE32 bytes (offset + 4) = 0xDE00000C ∧
       remaining = 12 := by
-  simp only [Bool.and_eq_true_iff, beq_iff_eq]
+  simp only [legacyChecksumTail, Bool.and_eq_true_iff, beq_iff_eq]
   constructor
-  · rintro ⟨hInode, hRecLen, hLow, hHigh, hRemaining⟩
+  · rintro ⟨⟨⟨⟨hInode, hRecLen⟩, hLow, hHigh⟩, hRemaining⟩
     exact ⟨hInode,
       (legacyChecksumWord_eq_iff bytes offset).2 ⟨hRecLen, hLow, hHigh⟩,
       hRemaining⟩
   · rintro ⟨hInode, hWord, hRemaining⟩
     rcases (legacyChecksumWord_eq_iff bytes offset).1 hWord with
       ⟨hRecLen, hLow, hHigh⟩
-    exact ⟨hInode, hRecLen, hLow, hHigh, hRemaining⟩
+    exact ⟨⟨⟨⟨hInode, hRecLen⟩, hLow⟩, hHigh⟩, hRemaining⟩
 
 /--
 The shared NASM name-length macro accepts exactly the lengths that the
@@ -82,10 +82,6 @@ theorem ext4DecodeNameLengthInstructions_refines
       else none := by
   let low := byteAt bytes (offset + 6)
   let high := byteAt bytes (offset + 7)
-  let tailSpec :=
-    readLE32 bytes offset == 0 &&
-      readLE16 bytes (offset + 4) == 12 &&
-      low == 0 && high == 0xDE && remaining == 12
   let tailAsm :=
     readLE32 bytes offset = 0 ∧
       readLE32 bytes (offset + 4) = 0xDE00000C ∧
@@ -94,34 +90,40 @@ theorem ext4DecodeNameLengthInstructions_refines
     dsimp [low]
     exact byteAt_lt_256 bytes (offset + 6)
   have hLowLe : low ≤ 255 := by omega
-  have hTail : tailSpec = true ↔ tailAsm := by
-    dsimp [tailSpec, tailAsm, low, high]
+  have hTail :
+      legacyChecksumTail bytes offset remaining = true ↔ tailAsm := by
+    dsimp [tailAsm]
     exact legacyChecksumTail_eq_iff bytes offset remaining
   cases hasFiletype with
   | true =>
-      simp [ext4DecodeNameLengthInstructions, recordNameLength,
-        low, high, hLowLe]
+      simp [ext4DecodeNameLengthInstructions, recordNameLength, low, hLowLe]
   | false =>
       by_cases hHigh : high = 0
-      · simp [ext4DecodeNameLengthInstructions, recordNameLength,
-          low, high, hHigh, hLowLe]
-      · by_cases hTailSpec : tailSpec = true
-        · have hTailParts :
+      · have hTailFalse :
+            legacyChecksumTail bytes offset remaining ≠ true := by
+          simp [legacyChecksumTail, high, hHigh]
+        simp [ext4DecodeNameLengthInstructions, recordNameLength,
+          low, high, hHigh, hLowLe, hTailFalse]
+      · by_cases hTailSpec :
+            legacyChecksumTail bytes offset remaining = true
+        · have hTailAsm : tailAsm := hTail.mp hTailSpec
+          have hTailParts :
               readLE32 bytes offset = 0 ∧
               readLE16 bytes (offset + 4) = 12 ∧
               low = 0 ∧ high = 0xDE ∧ remaining = 12 := by
-            dsimp [tailSpec] at hTailSpec
-            simp only [Bool.and_eq_true_iff, beq_iff_eq] at hTailSpec
-            exact hTailSpec
-          have hTailAsm : tailAsm := hTail.mp hTailSpec
-          rcases hTailParts with ⟨_, _, hLowZero, hHighDE, _⟩
+            simp only [legacyChecksumTail, Bool.and_eq_true_iff, beq_iff_eq] at hTailSpec
+            rcases hTailSpec with
+              ⟨⟨⟨⟨hInode, hRecLen⟩, hLowZero⟩, hHighDE⟩, hRemaining⟩
+            exact ⟨hInode, hRecLen, hLowZero, hHighDE, hRemaining⟩
+          rcases hTailParts with ⟨hInode, hRecLen, hLowZero, hHighDE, hRemaining⟩
           simp [ext4DecodeNameLengthInstructions, recordNameLength,
-            low, high, tailSpec, tailAsm, hHigh, hTailSpec, hTailAsm, hLowZero, hHighDE]
-        · have hTailAsm : ¬ tailAsm := by
+            low, high, hHigh, hTailSpec, hTailAsm, hLowZero, hHighDE,
+            hInode, hRecLen, hRemaining]
+        · have hTailAsmFalse : ¬ tailAsm := by
             intro h
             exact hTailSpec (hTail.mpr h)
           have hTooLong : ¬ low + 256 * high ≤ 255 := by omega
           simp [ext4DecodeNameLengthInstructions, recordNameLength,
-            low, high, tailSpec, tailAsm, hHigh, hTailSpec, hTailAsm, hTooLong]
+            low, high, hHigh, hTailSpec, hTailAsmFalse, hTooLong]
 
 end ProjectAssembly.Ext4
