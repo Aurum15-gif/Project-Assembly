@@ -125,10 +125,10 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="assembly-ext4-") as work:
         image = prepare_nvme_image(Path(work))
         parent_field = nested_files(image)
-        # The new subdirectory increases lost+found's link count, activating
-        # the embedded CPL3 probe of its link, fd stat, SEEK_END and tail bytes.
-        # READY requires that probe to return normally as well as mount success.
-        boot(image, "nested", inodes=6)
+        # The root-only demand mount retains the root and bootstrap file
+        # row. The subdirectory raises lost+found's link count, activating the
+        # CPL3 nested-link/fd-stat/SEEK_END probe, which must discover rows on demand.
+        boot(image, "nested", inodes=2)
         # Inspect the QEMU-owned disk copy, not the original fixture. The
         # CPL3 appends two initialized blocks beyond a hole, then truncates to zero.
         disk = nvme_image_path(BUILD / "ext4-test" / "nested")
