@@ -5866,9 +5866,10 @@ ext4_group0_checksum:
     ret
 
 ; Stage a block change in the private single-group allocation transaction.
-; RDI=validated inode, ESI=logical block, EDX=0 append or 1 release final block.
+; RDI=validated inode, ESI=logical block, EDX=0 append or 1 release final block,
+; ECX=inode number for the external extent checksum.
 ; RAX=physical block/-errno. Only one inode and direction per transaction.
-; On the first request, copy its inline extent leaf and verify disk metadata.
+; On the first request, copy its inline or single external leaf and verify metadata.
 ; Later requests use the staged bitmap, counters and leaf.
 ext4_alloc_prepare:
     push rbp
@@ -5878,6 +5879,7 @@ ext4_alloc_prepare:
     push r15
     sub rsp, 16                         ; aligned calls; transaction direction
     mov [rsp], edx
+    mov [rsp + 4], ecx
     mov r12, rdi
     mov r13d, esi
     cmp dword [rel ext4_block_size], 4096
@@ -5887,12 +5889,20 @@ ext4_alloc_prepare:
     cmp qword [rel ext4_block_count], 32768
     ja .unsupported
     lea rdi, [r12 + EXT4_INODE_BLOCK]
-    cmp word [rdi + 6], 0
-    jne .unsupported
     cmp word [rdi + 4], EXT4_EXTENT_ROOT_MAX
     jne .unsupported
     cmp word [rdi + 2], EXT4_EXTENT_ROOT_MAX
     ja .bad
+    cmp word [rdi + 6], 0
+    je .root_ready
+    ; M431: append only to an existing single-child depth-one tree.
+    cmp word [rdi + 6], 1
+    jne .unsupported
+    cmp word [rdi + 2], 1
+    jne .unsupported
+    cmp dword [rsp], 0
+    jne .unsupported
+.root_ready:
     cmp word [r12 + EXT4_INODE_BLOCKS_HI], 0
     jne .unsupported
     cmp dword [rsp], 0
@@ -5923,12 +5933,59 @@ ext4_alloc_prepare:
     cmp dword [rel ext4_alloc_count], 0
     jne .reuse_metadata
 .load_metadata:
-    ; The mapper validated the complete depth-zero leaf before this call.
+    ; The mapper validated the selected tree before this call.
+    cmp word [rdi + 6], 0
+    jne .load_external
     mov rsi, rdi
     lea rdi, [rel ext4_alloc_leaf]
     mov ecx, (EXT4_EXT_HEADER_SIZE + EXT4_EXTENT_ROOT_MAX * EXT4_EXTENT_SIZE) / 4
     cld
     rep movsd
+    jmp .load_super
+.load_external:
+    ; Read the existing external leaf into independent aligned staging.
+    cmp word [rdi + EXT4_EXT_HEADER_SIZE + 8], 0
+    jne .bad
+    mov esi, [rdi + EXT4_EXT_HEADER_SIZE + 4]
+    cmp esi, 2
+    jb .bad
+    cmp rsi, [rel ext4_block_count]
+    jae .bad
+    mov [rel ext4_alloc_leaf_block], rsi
+    lea rdi, [rel ext4_alloc_external]
+    call ext4_read_block
+    test eax, eax
+    jnz .bad
+    lea rdi, [rel ext4_alloc_external]
+    cmp word [rdi], EXT4_EXT_MAGIC
+    jne .bad
+    cmp word [rdi + 6], 0
+    jne .bad
+    cmp word [rdi + 4], 340
+    jne .unsupported
+    movzx eax, word [rdi + 2]
+    test eax, eax
+    jz .bad
+    cmp eax, 340
+    ja .bad
+    mov eax, [rdi + EXT4_EXT_HEADER_SIZE]
+    cmp eax, [r12 + EXT4_INODE_BLOCK + EXT4_EXT_HEADER_SIZE]
+    jne .bad
+    ; External extent tail checksum: CRC32C(fs seed, inode, generation,
+    ; extent header and all slots through the tail at byte 4092).
+    mov eax, [r12 + EXT4_INODE_GENERATION]
+    mov [rsp + 8], eax
+    mov eax, [rel ext4_checksum_seed]
+    lea rdi, [rsp + 4]
+    mov ecx, 8
+    call ext4_crc32c
+    mov [rel ext4_alloc_leaf_seed], eax
+    lea rdi, [rel ext4_alloc_external]
+    mov ecx, 4092
+    call ext4_crc32c
+    cmp eax, [rel ext4_alloc_external + 4092]
+    jne .bad
+.load_super:
     lea rdi, [rel ext4_alloc_super]
     xor esi, esi
     call ext4_read_block
@@ -6066,6 +6123,25 @@ ext4_alloc_prepare:
     movzx eax, word [r12 + EXT4_BG_FREE_BLOCKS_LO]
     cmp edx, eax
     jne .bad
+    ; The existing external leaf must be allocated and outside reservations.
+    mov rcx, [rel ext4_alloc_leaf_block]
+    test rcx, rcx
+    jz .leaf_reserved
+    bt dword [rdi], ecx
+    jnc .bad
+    cmp ecx, [r12 + EXT4_BG_BLOCK_BITMAP_LO]
+    je .bad
+    cmp ecx, [r12 + EXT4_BG_INODE_BITMAP_LO]
+    je .bad
+    mov eax, [rel ext4_inodes_per_group]
+    shl rax, 8
+    add rax, 4095
+    shr rax, 12
+    mov r10d, [r12 + EXT4_BG_INODE_TABLE_LO]
+    add rax, r10
+    cmp rcx, rax
+    jb .bad
+.leaf_reserved:
     cmp dword [rsp], 0
     jne .release_extent
     cmp edx, [rbp + EXT4_SB_RESERVED_BLOCKS_LO]
@@ -6075,6 +6151,10 @@ ext4_alloc_prepare:
     ; Stage the new extent before touching bitmap/counters. Append in
     ; logical order and coalesce consecutive logical AND physical blocks.
     lea r8, [rel ext4_alloc_leaf]
+    cmp qword [rel ext4_alloc_leaf_block], 0
+    je .append_leaf_ready
+    lea r8, [rel ext4_alloc_external]
+.append_leaf_ready:
     movzx r9d, word [r8 + 2]
     test r9d, r9d
     jz .append_extent
@@ -6098,7 +6178,8 @@ ext4_alloc_prepare:
     inc word [rdx + 4]
     jmp .extent_ready
 .append_extent:
-    cmp r9d, EXT4_EXTENT_ROOT_MAX
+    movzx eax, word [r8 + 4]
+    cmp r9d, eax
     jae .unsupported
     imul r9d, EXT4_EXTENT_SIZE
     lea rdx, [r8 + EXT4_EXT_HEADER_SIZE + r9]
@@ -6301,6 +6382,7 @@ ext4_snapshot_sync:
     ja .bad
     mov dword [rel ext4_alloc_count], 0
     mov dword [rel ext4_alloc_row], -1
+    mov qword [rel ext4_alloc_leaf_block], 0
     lea rdi, [rel ext4_resize_plan]
     xor eax, eax
     mov ecx, EXT4_CACHE_MAX_NODES * 2
@@ -6526,6 +6608,7 @@ ext4_snapshot_sync:
     mov esi, r15d
     shr esi, 12
     xor edx, edx
+    mov ecx, [rbp + EXT4_NODE.inode]
     call ext4_alloc_prepare
     cmp rax, -LINUX_ENOSPC
     je .return
@@ -6600,6 +6683,9 @@ ext4_snapshot_sync:
     jbe .bad
     cmp [rdi], rax
     je .bad
+    mov rdx, [rel ext4_alloc_leaf_block]
+    cmp [rdi], rdx
+    je .bad
     mov edx, [rel ext4_alloc_count]
     test edx, edx
     jns .next_alloc_alias
@@ -6629,6 +6715,8 @@ ext4_snapshot_sync:
     cmp rax, 1
     jbe .bad
     cmp rax, [rel ext4_alloc_bitmap_block]
+    je .bad
+    cmp rax, [rel ext4_alloc_leaf_block]
     je .bad
     mov ecx, [rel ext4_alloc_count]
     test ecx, ecx
@@ -6729,6 +6817,19 @@ ext4_snapshot_sync:
     call ext4_alloc_publish
     test eax, eax
     jnz .bad
+    ; Allocate before exposing the new external leaf references, then inode.
+    cmp qword [rel ext4_alloc_leaf_block], 0
+    je .no_allocation
+    mov eax, [rel ext4_alloc_leaf_seed]
+    lea rdi, [rel ext4_alloc_external]
+    mov ecx, 4092
+    call ext4_crc32c
+    mov [rel ext4_alloc_external + 4092], eax
+    lea rdi, [rel ext4_alloc_external]
+    mov rsi, [rel ext4_alloc_leaf_block]
+    call ext4_alloc_write_verify
+    test eax, eax
+    jnz .bad
 .no_allocation:
     xor r12d, r12d
 .metadata_row:
@@ -6767,11 +6868,14 @@ ext4_snapshot_sync:
     mov [r14 + EXT4_INODE_SIZE_LO], eax
     cmp r12d, [rel ext4_alloc_row]
     jne .inode_checksum
+    cmp qword [rel ext4_alloc_leaf_block], 0
+    jne .update_sectors
     lea rdi, [r14 + EXT4_INODE_BLOCK]
     lea rsi, [rel ext4_alloc_leaf]
     mov ecx, (EXT4_EXT_HEADER_SIZE + EXT4_EXTENT_ROOT_MAX * EXT4_EXTENT_SIZE) / 4
     cld
     rep movsd
+.update_sectors:
     mov eax, [rel ext4_alloc_count]
     shl eax, 3
     add [r14 + EXT4_INODE_BLOCKS_LO], eax
@@ -19369,6 +19473,11 @@ ext4_alloc_count:
     resd 1                             ; signed cumulative block delta
 ext4_alloc_row:
     resd 1
+ext4_alloc_leaf_block:
+    resq 1
+ext4_alloc_leaf_seed:
+    resd 1
+alignb 8
 ext4_release_blocks:
     resq EXT4_CACHE_BYTES / 4096
 ext4_alloc_leaf:
@@ -19461,6 +19570,8 @@ ext4_alloc_super:
 ext4_alloc_gdt:
     resb 4096
 ext4_alloc_bitmap:
+    resb 4096
+ext4_alloc_external:
     resb 4096
 alignb 4096
 ext4_root_dir_block:

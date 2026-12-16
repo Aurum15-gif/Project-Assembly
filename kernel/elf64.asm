@@ -3277,29 +3277,26 @@ kernel_elf64_test_image:
     syscall
     test eax, eax
     jnz .bad_nested_file
-    cmp qword [rsp + 0x30], 0
-    jne .bad_nested_file
-    cmp qword [rsp + 0x40], 0
-    jne .bad_nested_file
+    mov r12, [rsp + 0x30]
     ; NULL pathname + AT_EMPTY_PATH must write the descriptor's actual stat.
     mov edi, r14d
     xor esi, esi
     mov rdx, rsp
-    mov qword [rsp + 0x30], 0
+    mov qword [rsp + 0x30], -1
     mov r10d, LINUX_AT_EMPTY_PATH
     mov eax, LINUX_SYS_NEWFSTATAT
     syscall
     test eax, eax
     jnz .bad_nested_file
-    cmp qword [rsp + 0x30], 0
+    cmp [rsp + 0x30], r12
     jne .bad_nested_file
-    ; Empty file: EOF seek and read must both return zero.
+    ; Both fixtures: EOF seek must match size and read returns zero.
     mov edi, r14d
     xor esi, esi
     mov edx, LINUX_SEEK_END
     mov eax, LINUX_SYS_LSEEK
     syscall
-    test rax, rax
+    cmp rax, r12
     jne .bad_nested_file
     mov edi, r14d
     mov rsi, rsp
@@ -3557,6 +3554,17 @@ kernel_elf64_test_image:
     syscall
     test eax, eax
     jnz .bad_snapshot_write
+    ; Indexed fixture has one extra metadata block; retain its appended data.
+    mov edi, r12d
+    mov rsi, rsp
+    mov eax, LINUX_SYS_FSTAT
+    syscall
+    test eax, eax
+    jnz .bad_snapshot_write
+    cmp qword [rsp + 0x40], 48
+    je .close_mapped_writeback
+    cmp qword [rsp + 0x40], 40
+    jne .bad_snapshot_write
     mov edi, r12d
     xor esi, esi
     mov eax, LINUX_SYS_FTRUNCATE
@@ -3568,6 +3576,7 @@ kernel_elf64_test_image:
     syscall
     test eax, eax
     jnz .bad_snapshot_write
+.close_mapped_writeback:
     mov edi, r12d
     mov eax, LINUX_SYS_CLOSE
     syscall
