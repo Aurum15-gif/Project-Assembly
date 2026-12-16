@@ -170,3 +170,29 @@ exception. Subsequent milestones must machine-check the remaining record
 validation, cursor loop, machine-code/source correspondence and M502's
 reference-update, complete-scan, pin-map and reclamation-loop obligations.
 No claim of whole-kernel formal verification is permitted.
+
+
+## M505: FILETYPE and legacy name-length decoding
+
+ProjectAssembly.Ext4AssemblyHeader models the name-length decode fragment
+shared by the production validator and its native fixture. It proves that
+the macro accepts exactly the name lengths admitted by M503's
+recordNameLength model when the parser's 255-byte bound is applied. In
+FILETYPE mode the low byte is the name length. In legacy mode a nonzero high
+byte is rejected unless the record is the exact deleted checksum-tail entry
+(inode zero, rec_len 12, name_len zero, file_type 0xDE) and exactly 12 bytes
+remain in the current block/directory span.
+
+The proof separately establishes that the little-endian dword comparison
+against 0xDE00000C is equivalent to rec_len=12, name_len=0 and file_type=0xDE.
+The test-only NASM entry point expands the same macro used by
+ext4_validate_directory; the native test enumerates FILETYPE/legacy modes,
+inode values, record lengths, name bytes and remaining-span values, and
+compares acceptance and decoded lengths with the model.
+
+The proof boundary remains partial: the macro-to-Lean instruction
+correspondence is manually reviewed; NASM and x86-64 ISA semantics remain
+trusted. This does not prove machine-code encoding, header pointer validity,
+rec_len/alignment checks, inode/type/name-byte validation, cursor and scan
+control flow, reference accounting, reclamation, or the rest of the kernel.
+No whole-kernel formal-verification claim is permitted.
