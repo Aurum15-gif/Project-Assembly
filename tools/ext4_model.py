@@ -206,6 +206,10 @@ def ext4_build_namespace(
                 raise Ext4MountError(4) from exc
             if len(data) != size:
                 raise Ext4MountError(4)
+        elif kind == 2:
+            data = ext4_materialize_directory(ino, size, size, block_size=block_size,
+                                              inode_count=inode_count, has_filetype=has_filetype,
+                                              read_inode=read_inode, read_block=read_block)
         else:
             body = bytearray()
             for index in range(count):
@@ -531,14 +535,45 @@ def ext4_materialize_original(inode, kind, row_size, capacity, *,
     return data + bytes(capacity - row_size)
 
 
+def ext4_materialize_directory(inode, row_size, capacity, *, block_size,
+                               inode_count, has_filetype, read_inode, read_block):
+    """Fill a private reservation, checking all original directory records."""
+    if block_size not in (1024, 2048, 4096) or row_size <= 0 or row_size % block_size:
+        raise Ext4MountError(5)
+    if capacity < row_size:
+        raise Ext4MountError(3)
+    raw = read_inode(inode) if 1 <= inode <= inode_count else None
+    if (raw is None or len(raw) < 128
+            or struct.unpack_from("<H", raw)[0] & 0xF000 != 0x4000
+            or struct.unpack_from("<I", raw, 108)[0]
+            or struct.unpack_from("<I", raw, 4)[0] != row_size):
+        raise Ext4MountError(2)
+    body = bytearray()
+    for logical in range(row_size // block_size):
+        try:
+            block = read_block(inode, logical)
+        except OSError as exc:
+            raise Ext4MountError(4) from exc
+        if block is None or len(block) != block_size:
+            raise Ext4MountError(4)
+        body.extend(block)
+    try:
+        ext4_directory_records(bytes(body), row_size, block_size=block_size,
+                               inode_count=inode_count, has_filetype=has_filetype)
+    except ValueError as exc:
+        raise Ext4MountError(5) from exc
+    return bytes(body) + bytes(capacity - row_size)
+
+
 def ext4_original_directory_lookup(node, name, *, block_size, inode_count,
                                    has_filetype, read_inode, read_block):
     """Resolve an original directory row through streamed disk records."""
     if node.kind != 2 or not 1 <= node.inode <= inode_count:
         return -5
+    size = node.logical_size if node.data is None else len(node.data)
     raw = read_inode(node.inode)
     if (raw is None or len(raw) < 128 or struct.unpack_from("<I", raw, 108)[0]
-            or struct.unpack_from("<I", raw, 4)[0] != len(node.data)):
+            or struct.unpack_from("<I", raw, 4)[0] != size):
         return -5
     return ext4_stream_directory_lookup(
         raw, name, block_size=block_size, inode_count=inode_count,
@@ -609,9 +644,10 @@ def ext4_reclaim_regular_rows(nodes, protected, desired=2, *, capacity=EXT4_CACH
 def ext4_original_directory_block(node, logical, cookie, *, block_size,
                                   inode_count, has_filetype, read_inode, read_block):
     """Validate an original directory block and a block-relative cookie."""
+    size = node.logical_size if node.data is None else len(node.data)
     if (node.kind != 2 or block_size not in (1024, 2048, 4096)
-            or not node.data or len(node.data) % block_size
-            or not 0 <= logical < len(node.data) // block_size
+            or not size or size % block_size
+            or not 0 <= logical < size // block_size
             or not 1 <= node.inode <= inode_count):
         return 1, None
     try:
@@ -619,7 +655,7 @@ def ext4_original_directory_block(node, logical, cookie, *, block_size,
         if (raw is None or len(raw) < 128
                 or struct.unpack_from("<H", raw)[0] & 0xF000 != 0x4000
                 or struct.unpack_from("<I", raw, 108)[0]
-                or struct.unpack_from("<I", raw, 4)[0] != len(node.data)):
+                or struct.unpack_from("<I", raw, 4)[0] != size):
             return 1, None
         data = read_block(node.inode, logical)
         if data is None or len(data) != block_size:
@@ -634,10 +670,11 @@ def ext4_original_directory_block(node, logical, cookie, *, block_size,
 def ext4_original_directory_validate(node, cookie, **kwargs):
     """Validate every block and an absolute cookie, prioritizing corruption."""
     size = kwargs["block_size"]
-    if size not in (1024, 2048, 4096) or not node.data or len(node.data) % size:
+    length = node.logical_size if node.data is None else len(node.data)
+    if size not in (1024, 2048, 4096) or not length or length % size:
         return 1
-    result = 0 if cookie == len(node.data) else 2
-    for logical in range(len(node.data) // size):
+    result = 0 if cookie == length else 2
+    for logical in range(length // size):
         local = cookie - logical * size
         in_block = 0 <= local < size
         status, _ = ext4_original_directory_block(

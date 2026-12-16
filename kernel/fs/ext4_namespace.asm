@@ -14,6 +14,7 @@ global ext4_discover_regular_row
 global ext4_reclaim_regular_rows
 global ext4_namespace_inode_referenced
 global ext4_materialize_original
+global ext4_materialize_directory
 global ext4_namespace_lookup
 global ext4_read_file_range
 global ext4_read_original_range
@@ -429,16 +430,23 @@ ext4_namespace_build_impl:
     ja .capacity
     mov [r12 + EXT4_NAMESPACE.used], ecx
     add rdx, [r12 + EXT4_NAMESPACE.arena]
+    cmp dword [r13 + EXT4_NODE.kind], 2
+    je .fill_directory
     mov [r13 + EXT4_NODE.data], rdx
-
     mov rdi, r12
     mov rsi, r13
     mov rdx, r14
     call ext4_namespace_copy
     test eax, eax
     jnz .failed
-    cmp dword [r13 + EXT4_NODE.kind], 2
-    jne .next
+    jmp .next
+.fill_directory:
+    mov rdi, r12
+    mov rsi, r13
+    mov ecx, [r13 + EXT4_NODE.size]
+    call ext4_materialize_directory
+    test eax, eax
+    jnz .failed
     mov rdi, r12
     mov rsi, r13
     mov edx, [rsp]
@@ -1486,6 +1494,126 @@ ext4_original_directory_lookup:
     mov rax, -5
 .done:
     add rsp, 32
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; RDI=namespace, RSI=unbacked directory row, RDX=private destination,
+; RCX=reservation size. Return mount status (0, 2, 3, 4 or 5).
+; Check the original inode and complete directory record chain before
+; publishing data. The caller owns the reservation and canonical dirents.
+ext4_materialize_directory:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 16
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+    mov r15, rcx
+    test r12, r12
+    jz .bad_directory
+    test r13, r13
+    jz .bad_directory
+    cmp dword [r13 + EXT4_NODE.kind], 2
+    jne .bad_directory
+    cmp qword [r13 + EXT4_NODE.data], 0
+    jne .bad_directory
+    mov eax, [r12 + EXT4_NAMESPACE.block_size]
+    cmp eax, 1024
+    jb .bad_directory
+    cmp eax, 4096
+    ja .bad_directory
+    lea ecx, [rax - 1]
+    test eax, ecx
+    jnz .bad_directory
+    mov edx, [r13 + EXT4_NODE.size]
+    test edx, edx
+    jz .bad_directory
+    test edx, ecx
+    jnz .bad_directory
+    cmp r15, rdx
+    jb .capacity
+    test r14, r14
+    jz .capacity
+    mov rax, r14
+    add rax, r15
+    jc .capacity
+    cmp qword [r12 + EXT4_NAMESPACE.read_inode], 0
+    je .bad_inode
+    cmp qword [r12 + EXT4_NAMESPACE.copy_block], 0
+    je .bad_block
+    mov edi, [r13 + EXT4_NODE.inode]
+    test edi, edi
+    jz .bad_inode
+    cmp edi, [r12 + EXT4_NAMESPACE.inode_count]
+    ja .bad_inode
+    call [r12 + EXT4_NAMESPACE.read_inode]
+    test rax, rax
+    jz .bad_inode
+    mov rbx, rax
+    movzx eax, word [rbx + EXT4_INODE_MODE]
+    and eax, EXT4_S_IFMT
+    cmp eax, EXT4_S_IFDIR
+    jne .bad_inode
+    cmp dword [rbx + EXT4_INODE_SIZE_HI], 0
+    jne .bad_inode
+    mov eax, [r13 + EXT4_NODE.size]
+    cmp [rbx + EXT4_INODE_SIZE_LO], eax
+    jne .bad_inode
+    mov dword [rsp], 0
+.block:
+    mov esi, [rsp]
+    mov eax, esi
+    mov edx, [r12 + EXT4_NAMESPACE.block_size]
+    imul rax, rdx
+    mov ecx, [r13 + EXT4_NODE.size]
+    cmp rax, rcx
+    jae .validate
+    lea rdx, [r14 + rax]
+    mov rdi, rbx
+    call [r12 + EXT4_NAMESPACE.copy_block]
+    test eax, eax
+    jnz .bad_block
+    inc dword [rsp]
+    jmp .block
+.validate:
+    mov rdi, r14
+    mov esi, [r13 + EXT4_NODE.size]
+    mov edx, [r12 + EXT4_NAMESPACE.block_size]
+    mov ecx, [r12 + EXT4_NAMESPACE.inode_count]
+    mov r8d, [r12 + EXT4_NAMESPACE.has_filetype]
+    xor r9d, r9d
+    call ext4_validate_directory
+    test eax, eax
+    jnz .bad_directory
+    mov eax, [r13 + EXT4_NODE.size]
+    lea rdi, [r14 + rax]
+    mov rcx, r15
+    sub rcx, rax
+    xor eax, eax
+    cld
+    rep stosb
+    mov [r13 + EXT4_NODE.data], r14
+    jmp .done
+.bad_inode:
+    mov eax, 2
+    jmp .done
+.capacity:
+    mov eax, 3
+    jmp .done
+.bad_block:
+    mov eax, 4
+    jmp .done
+.bad_directory:
+    mov eax, 5
+.done:
+    add rsp, 16
     pop r15
     pop r14
     pop r13

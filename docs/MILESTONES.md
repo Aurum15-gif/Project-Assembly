@@ -573,3 +573,4 @@ Notes:
 | M484 | Retry capacity-limited mounts with deferred regular-file rows | [progress note](progress/assembly-m484-progress-info.txt) |
 | M485 | Reclaim clean unbacked regular metadata rows at syscall boundaries | [progress note](progress/assembly-m485-progress-info.txt) |
 | M486 | Stream clean directory enumeration and seek validation | [progress note](progress/assembly-m486-progress-info.txt) |
+| M487 | Transactional original directory materialization | [progress note](progress/assembly-m487-progress-info.txt) |
