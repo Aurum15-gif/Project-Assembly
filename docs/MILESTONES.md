@@ -463,3 +463,5 @@ Notes:
 | M421 | Enforce parent write/search and sticky-directory permissions for namespace mutations | [progress note](progress/assembly-m421-progress-info.txt) |
 
 | M422 | Synchronize in-place writes to the boot-validated file using NVMe FUA and readback | [progress note](progress/assembly-m422-progress-info.txt) |
+
+| M423 | Synchronize multiple mapped regular files through a bounded preflight and NVMe FUA plan | [progress note](progress/assembly-m423-progress-info.txt) |

@@ -2,6 +2,7 @@
 """Boot disposable ext4 trees through the real NVMe and CPL3 paths."""
 from __future__ import annotations
 
+import argparse
 from pathlib import Path
 import struct
 import subprocess
@@ -10,7 +11,7 @@ import tempfile
 from ovmf_firmware import resolve_ovmf_pair
 from qemu_boot_test import (
     EXT4_FILE_MARKER, EXT4_NAMESPACE_FAILED, EXT4_NAMESPACE_PREFIX, EXT4_WRITE_MARKER,
-    _read_log, prepare_nvme_image, run_boot_test,
+    _read_log, nvme_image_path, prepare_nvme_image, run_boot_test,
 )
 
 
@@ -117,6 +118,10 @@ def boot(image: Path, name: str, *, rejected_stage: int | None = None,
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--writeback-only", action="store_true",
+                        help="run the nested mapped-file writeback fixture only")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="assembly-ext4-") as work:
         image = prepare_nvme_image(Path(work))
         parent_field = nested_files(image)
@@ -124,6 +129,20 @@ def main() -> None:
         # the embedded CPL3 probe of its link, fd stat, SEEK_END and tail bytes.
         # READY requires that probe to return normally as well as mount success.
         boot(image, "nested", inodes=6)
+        # Inspect the QEMU-owned disk copy, not the original fixture. The
+        # CPL3 probe leaves a cross-block change durable and preserves the tail.
+        disk = nvme_image_path(BUILD / "ext4-test" / "nested")
+        result = subprocess.run(
+            ["debugfs", "-R", "cat /lost+found/nested/payload", str(disk)],
+            check=True, capture_output=True, timeout=15,
+        )
+        expected = b"A" * (BLOCK_SIZE - 2) + b"XY123" + b"B" * (BLOCK_SIZE - 3) + b"end"
+        if result.stdout != expected:
+            raise RuntimeError("nested mapped-file disk readback differs from expected bytes")
+        subprocess.run(["e2fsck", "-fn", str(disk)], check=True, timeout=30, capture_output=True)
+        print("M423 nested mapped-file persistence and filesystem check passed")
+        if args.writeback_only:
+            return
         with image.open("r+b") as stream:
             stream.seek(parent_field)
             stream.write(struct.pack("<I", 2))  # should point at /lost+found

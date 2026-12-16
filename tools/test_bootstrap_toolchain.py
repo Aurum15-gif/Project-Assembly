@@ -16,7 +16,7 @@ def _is_debian_host() -> bool:
 
 
 def _toolchain_installed() -> bool:
-    if shutil.which("make") is None:
+    if any(shutil.which(tool) is None for tool in ("make", "debugfs", "e2fsck")):
         return False
     probe = subprocess.run(
         ["python3", str(ROOT / "tools" / "check_environment.py"), "--require-build", "--require-vm"],
@@ -26,7 +26,7 @@ def _toolchain_installed() -> bool:
 
 
 class BootstrapToolchainTests(unittest.TestCase):
-    PACKAGES = ("make", "nasm", "qemu-system-x86", "ovmf", "python3")
+    PACKAGES = ("make", "nasm", "qemu-system-x86", "ovmf", "python3", "e2fsprogs")
     # Force the apt path even when the host already has every tool.
     FORCE_ENV = {"BOOTSTRAP_IGNORE_INSTALLED": "1"}
 
@@ -116,7 +116,8 @@ class BootstrapToolchainTests(unittest.TestCase):
             self.assertIn("qemu-system-x86", calls[1])
             self.assertIn("ovmf", calls[1])
             self.assertIn("python3", calls[1])
-            self.assertEqual(cache_log.read_text(encoding="utf-8").splitlines(), ["policy make nasm qemu-system-x86 ovmf python3"])
+            self.assertIn("e2fsprogs", calls[1])
+            self.assertEqual(cache_log.read_text(encoding="utf-8").splitlines(), ["policy make nasm qemu-system-x86 ovmf python3 e2fsprogs"])
             self.assertIn("Verifying package candidates", result.stdout)
 
     def test_failed_package_refresh_does_not_query_or_install(self) -> None:

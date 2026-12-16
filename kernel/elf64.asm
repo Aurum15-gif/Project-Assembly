@@ -3506,6 +3506,8 @@ kernel_elf64_test_image:
     jne .bad_snapshot_write
     cmp byte [rsp], 'O'
     jne .bad_snapshot_write
+    jmp .verify_mapped_writeback
+.sync_snapshot_write:
     mov edi, r14d
     mov eax, LINUX_SYS_FSYNC
     syscall
@@ -3532,6 +3534,35 @@ kernel_elf64_test_image:
     db 'X'
 .write_original:
     db 'O'
+    ; M423: the nested fixture has a multi-block payload. Dirty it before
+    ; synchronizing the already-dirty hello inode. Close its descriptor
+    ; first to prove that the writeback state belongs to the inode.
+.verify_mapped_writeback:
+    lea rdi, [rel .nested_link_path]
+    mov esi, LINUX_O_RDWR
+    mov eax, LINUX_SYS_OPEN
+    syscall
+    cmp rax, -LINUX_ENOENT
+    je .sync_snapshot_write
+    test rax, rax
+    js .bad_snapshot_write
+    mov r12d, eax
+    mov edi, eax
+    lea rsi, [rel .mapped_changed]
+    mov edx, 5
+    mov r10d, 4094
+    mov eax, LINUX_SYS_PWRITE64
+    syscall
+    cmp eax, 5
+    jne .bad_snapshot_write
+    mov edi, r12d
+    mov eax, LINUX_SYS_CLOSE
+    syscall
+    test eax, eax
+    jnz .bad_snapshot_write
+    jmp .sync_snapshot_write
+.mapped_changed:
+    db 'XY123'
     ; M402: write beyond the original block reservation, verify a zero
     ; gap through another descriptor, then restore the original size.
 .verify_resize:

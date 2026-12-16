@@ -5789,9 +5789,10 @@ ext4_write_block:
     mov eax, 1
     ret
 
-; M422: synchronize only the original boot-validated single-block file.
-; Dirty state 1 means unsupported changes; 2 means boot-file data only.
-; Failed transfers latch EIO since a timed-out command may be outstanding.
+; M423: preflight every dirty original regular file, then write only
+; initialized mapped blocks. No metadata is changed. State 1 is unsupported,
+; 2 is data-only. Failed I/O latches EIO (a command may still be outstanding).
+; Plan records are (physical block, snapshot source, logical byte count).
 ext4_snapshot_sync:
     cmp byte [rel ext4_writeback_failed], 0
     jne .io_error
@@ -5800,42 +5801,132 @@ ext4_snapshot_sync:
     cmp byte [rel kernel_user_snapshot_dirty], 2
     jne .unsupported
     push rbx
+    push rbp
     push r12
     push r13
-    mov r12, [rel ext4_hello_cached]
-    test r12, r12
-    jz .bad
-    mov eax, [rel ext4_file_inode_num]
-    cmp [r12 + EXT4_NODE.inode], eax
-    jne .bad
-    cmp dword [r12 + EXT4_NODE.kind], 1
-    jne .bad
-    mov r13d, [rel ext4_file_size]
-    test r13d, r13d
-    jz .bad
-    cmp r13d, [r12 + EXT4_NODE.size]
-    jne .bad
-    cmp r13d, [rel ext4_block_size]
-    ja .bad
+    push r14
+    push r15
+    sub rsp, 8
     cmp dword [rel nvme_mapping_status], 1
     jne .bad
     mov rbx, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
     test rbx, rbx
     jz .bad
-    mov rsi, [rel ext4_file_block]
-    test rsi, rsi
+    mov eax, [rel ext4_namespace + EXT4_NAMESPACE.count]
+    test eax, eax
     jz .bad
+    cmp eax, EXT4_CACHE_MAX_NODES
+    ja .bad
+    xor r12d, r12d                      ; row index
+    xor r13d, r13d                      ; plan count
+.preflight_row:
+    cmp r12d, [rel ext4_namespace + EXT4_NAMESPACE.count]
+    jae .preflight_done
+    lea rax, [rel ext4_snapshot_dirty_rows]
+    cmp byte [rax + r12], 0
+    je .next_row
+    mov rbp, r12
+    shl rbp, 6                         ; EXT4_NODE_size == 64
+    lea rax, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
+    add rbp, rax
+    cmp dword [rbp + EXT4_NODE.kind], 1
+    jne .bad
+    mov eax, [rbp + EXT4_NODE.size]
+    test eax, eax
+    jz .bad
+    cmp eax, EXT4_CACHE_BYTES
+    ja .bad
+    mov rdx, [rbp + EXT4_NODE.data]
+    cmp rdx, [rel ext4_namespace + EXT4_NAMESPACE.arena]
+    jb .bad
+    sub rdx, [rel ext4_namespace + EXT4_NAMESPACE.arena]
+    add rdx, rax
+    jc .bad
+    mov eax, [rel ext4_namespace + EXT4_NAMESPACE.used]
+    cmp rdx, rax
+    ja .bad
+    mov edi, [rbp + EXT4_NODE.inode]
+    call ext4_load_inode
+    test rax, rax
+    jz .bad
+    mov r14, rax
+    movzx eax, word [r14 + EXT4_INODE_MODE]
+    and eax, EXT4_S_IFMT
+    cmp eax, EXT4_S_IFREG
+    jne .bad
+    ; Refuse special inode semantics (including immutable, journaled,
+    ; encrypted or verity files) and set-ID files in this bounded slice.
+    test word [r14 + EXT4_INODE_MODE], 0o6000
+    jnz .unsupported_saved
+    cmp dword [r14 + EXT4_INODE_FLAGS], EXT4_EXTENTS_FL
+    jne .unsupported_saved
+    cmp dword [r14 + EXT4_INODE_SIZE_HI], 0
+    jne .bad
+    mov eax, [r14 + EXT4_INODE_SIZE_LO]
+    cmp eax, [rbp + EXT4_NODE.size]
+    jne .bad
+    xor r15d, r15d                     ; byte offset within the file
+.preflight_block:
+    cmp r15d, [rbp + EXT4_NODE.size]
+    jae .next_row
+    cmp r13d, EXT4_CACHE_BYTES / 1024
+    jae .bad
+    mov rdi, r14
+    mov esi, r15d
+    bsf ecx, [rel ext4_block_size]
+    shr esi, cl
+    call ext4_inode_map_block
+    test rax, rax
+    js .bad
+    jz .unsupported_saved             ; sparse allocation is not supported
+    ; Reject physical aliases within the entire dirty writeback plan.
+    lea rdx, [rel ext4_writeback_plan]
+    xor ecx, ecx
+.unique_block:
+    cmp ecx, r13d
+    jae .record_block
+    cmp [rdx], rax
+    je .bad
+    add rdx, 24
+    inc ecx
+    jmp .unique_block
+.record_block:
+    mov [rdx], rax
+    mov rax, [rbp + EXT4_NODE.data]
+    add rax, r15
+    mov [rdx + 8], rax
+    mov eax, [rbp + EXT4_NODE.size]
+    sub eax, r15d
+    mov ecx, [rel ext4_block_size]
+    cmp eax, ecx
+    cmova eax, ecx
+    mov [rdx + 16], rax
+    inc r13d
+    add r15d, ecx
+    jmp .preflight_block
+.next_row:
+    inc r12d
+    jmp .preflight_row
+.preflight_done:
+    test r13d, r13d
+    jz .bad
+    lea r12, [rel ext4_writeback_plan]
+.write_block:
+    mov r14, [r12]
+    mov r15, [r12 + 8]
+    mov ebp, [r12 + 16]
+    ; Read-modify-write the block so bytes beyond logical EOF are preserved.
+    mov rsi, r14
     lea rdi, [rel ext4_data_block]
     call ext4_read_block
     test eax, eax
     jnz .bad
-    ; Preserve bytes outside logical EOF; DMA only uses identity memory.
     lea rdi, [rel ext4_data_block]
-    mov rsi, [r12 + EXT4_NODE.data]
-    mov ecx, r13d
+    mov rsi, r15
+    mov ecx, ebp
     cld
     rep movsb
-    mov rsi, [rel ext4_file_block]
+    mov rsi, r14
     cmp rsi, [rel ext4_block_count]
     jae .bad
     mov ecx, [rel ext4_lba_shift]
@@ -5855,24 +5946,38 @@ ext4_snapshot_sync:
     mov ecx, 4096 / 8
     rep stosq
     lea rdi, [rel ext4_data_block]
-    mov rsi, [rel ext4_file_block]
+    mov rsi, r14
     call ext4_read_block
     test eax, eax
     jnz .bad
     lea rdi, [rel ext4_data_block]
-    mov rsi, [r12 + EXT4_NODE.data]
-    mov ecx, r13d
+    mov rsi, r15
+    mov ecx, ebp
     repe cmpsb
     jne .bad
-    mov byte [rel kernel_user_snapshot_dirty], 0
+    add r12, 24
+    dec r13d
+    jnz .write_block
+    lea rdi, [rel ext4_snapshot_dirty_rows]
     xor eax, eax
+    mov ecx, EXT4_CACHE_MAX_NODES
+    rep stosb
+    mov byte [rel kernel_user_snapshot_dirty], 0
+    jmp .return
+.unsupported_saved:
+    mov byte [rel kernel_user_snapshot_dirty], 1
+    mov rax, -LINUX_EOPNOTSUPP
     jmp .return
 .bad:
     mov byte [rel ext4_writeback_failed], 1
     mov rax, -LINUX_EIO
 .return:
+    add rsp, 8
+    pop r15
+    pop r14
     pop r13
     pop r12
+    pop rbp
     pop rbx
     ret
 .io_error:
@@ -15478,7 +15583,7 @@ kernel_user_exit_handler:
 
 .sys_write_ext4:
     ; M402: grow the pinned volatile file when the complete write fits.
-    ; M422: only synchronization of the boot file's in-place writes uses DMA.
+    ; M423: synchronization of mapped in-place file writes uses DMA.
     and eax, LINUX_FD_PIPE_INDEX_MASK
     imul eax, eax, LINUX_EXT4_FD_SIZE
     lea r13, [rel kernel_user_ext4_files]
@@ -15520,15 +15625,15 @@ kernel_user_exit_handler:
     rep movsb
     cmp byte [rel kernel_user_snapshot_dirty], 1
     je .sys_write_ext4_dirty_done
-    cmp r12, [rel ext4_hello_cached]
-    jne .sys_write_ext4_unsupported
-    mov eax, [rel ext4_file_size]
-    cmp eax, [r12 + EXT4_NODE.size]
-    jne .sys_write_ext4_unsupported
+    ; Only same-size writes can reach here without state 1. Track the
+    ; stable inode row, not the descriptor, so aliases share dirty state.
+    lea rax, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
+    mov rdx, r12
+    sub rdx, rax
+    shr rdx, 6
+    lea rax, [rel ext4_snapshot_dirty_rows]
+    mov byte [rax + rdx], 1
     mov byte [rel kernel_user_snapshot_dirty], 2
-    jmp .sys_write_ext4_dirty_done
-.sys_write_ext4_unsupported:
-    mov byte [rel kernel_user_snapshot_dirty], 1
 .sys_write_ext4_dirty_done:
     cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_PWRITE64
     je .sys_write_ext4_done
@@ -18236,7 +18341,7 @@ kernel_user_eventfds: resb LINUX_EVENTFD_COUNT * LINUX_EVENTFD_SIZE
 alignb 16
 kernel_user_ext4_files: resb LINUX_EXT4_FD_COUNT * LINUX_EXT4_FD_SIZE
 kernel_user_cwd_node: resq 1 ; zero denotes root until first chdir
-kernel_user_snapshot_dirty: resb 1 ; 0 clean, 1 unsupported, 2 boot-file data only
+kernel_user_snapshot_dirty: resb 1 ; 0 clean, 1 unsupported, 2 file data only
 ext4_writeback_failed: resb 1
 alignb 4
 kernel_user_ioprio: resd 1
@@ -18352,6 +18457,11 @@ ext4_symlink_target_length:
 alignb 4
 ext4_snapshot_capacities:
     resd EXT4_CACHE_MAX_NODES
+ext4_snapshot_dirty_rows:
+    resb EXT4_CACHE_MAX_NODES
+alignb 8
+ext4_writeback_plan:
+    resq 3 * (EXT4_CACHE_BYTES / 1024)
 ext4_snapshot_free_blocks:
     resb EXT4_CACHE_BYTES / 1024
 ext4_snapshot_plan_blocks:
