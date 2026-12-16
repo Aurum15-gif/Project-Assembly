@@ -451,3 +451,5 @@ Notes:
 | M415 | Create symbolic links and read their targets with bounded transactional backing allocation | [progress note](progress/assembly-m415-progress-info.txt) |
 
 | M416 | Check snapshot inode access using real or filesystem credentials, mode bits and DAC capabilities | [progress note](progress/assembly-m416-progress-info.txt) |
+
+| M417 | Modify shared snapshot inode modes with owner and capability checks | [progress note](progress/assembly-m417-progress-info.txt) |

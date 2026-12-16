@@ -465,3 +465,21 @@ for empty-path queries yet. Unknown flags or mode bits return EINVAL;
 insufficient final-inode permissions return EACCES. These checks do not yet
 enforce directory search permission at every path component, ACLs, or access
 policy in other filesystem operations. All metadata remains volatile.
+
+## M417 mode modification
+
+`chmod`, `fchmod`, `fchmodat` and `fchmodat2` change the low twelve
+permission and special mode bits of regular-file and directory rows, leaving
+the file type, inode identity, data, ownership and link counts intact. The
+caller must own the inode (filesystem UID) or hold effective CAP_FOWNER.
+Without CAP_FSETID, requesting set-group-ID on an inode whose group is neither
+the filesystem GID nor a supplementary group clears that bit. Umask does not
+apply to chmod. Path calls follow the final symlink by default;
+AT_SYMLINK_NOFOLLOW on a final symlink returns EOPNOTSUPP. AT_EMPTY_PATH
+with fchmodat2 accepts an empty string for an ext4 descriptor or cwd.
+Direct fchmod uses an unsigned fd and also works on pinned unlinked rows.
+Non-ext4 descriptors retain the existing EPERM behavior. Invalid flags,
+paths and unauthorized changes leave metadata unchanged. Changes are visible
+through every hard link and open description, including stat and access
+queries; an unchanged mode does not mark the snapshot dirty. No persistence,
+ACL mutation, or full path-component authorization is provided yet.
