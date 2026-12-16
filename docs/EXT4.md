@@ -160,3 +160,11 @@ getdents64 and directory seek cookies; its synthetic hello.txt root remains
 only the fallback for older tests without a mounted snapshot. This mirrors
 the kernel's verified root directory cache. Nested directory descriptors
 are still deferred.
+
+Read-only `pread64` copies from the descriptor's pinned snapshot row at a
+signed 64-bit explicit offset. It clips the transfer to EOF, verifies the
+writable user buffer for nonempty transfers, and never changes the shared
+open-description offset. Negative positions return EINVAL; bad descriptors
+return EBADF, directory reads EISDIR, and nonseekable descriptors ESPIPE.
+Positional writes and vectored positional I/O remain unsupported. The
+sequential read hot path is unchanged.

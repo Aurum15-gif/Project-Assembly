@@ -61,3 +61,13 @@ state and real byte records. All 7 source fingerprints matched and all 23
 targeted assertions passed, including the legacy fallback. The full
 repository regression was not run; DNS prevents cloning and NASM and QEMU
 are unavailable. No build or boot validation is claimed.
+
+Continuation: implement regular-file pread64 using the pinned snapshot row,
+with an explicit signed position, EOF clipping, checked destination and no
+shared-offset updates. Keep the sequential read path unchanged; update the
+reference model and add a regression covering nested files, dup, independent
+file data, error paths and offset preservation. Host Linux confirmed the
+negative-position error precedes descriptor classification and normal
+positions distinguish directory (EISDIR), nonseekable (ESPIPE) and bad
+fd (EBADF). Full repository validation still blocked: git ls-remote could
+not resolve github.com, and NASM and QEMU are absent. No merge.

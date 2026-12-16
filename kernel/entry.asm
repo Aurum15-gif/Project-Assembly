@@ -8151,7 +8151,7 @@ kernel_user_exit_handler:
     cmp rax, LINUX_SYS_CLOCK_NANOSLEEP
     je .sys_clock_nanosleep
     cmp rax, LINUX_SYS_PREAD64
-    je .sys_positional_io
+    je .sys_pread64
     cmp rax, LINUX_SYS_PWRITE64
     je .sys_positional_io
     cmp rax, LINUX_SYS_PREADV2
@@ -12935,6 +12935,56 @@ kernel_user_exit_handler:
     cmp qword [rbx + IRQ_FRAME_R10_OFFSET], 0
     jl .sys_dup_einval
     jmp .sys_positional_io
+.sys_pread64:
+    ; M398: read a regular file at a signed 64-bit position without
+    ; modifying its shared open description. Keep the read hot path intact.
+    mov r15, [rbx + IRQ_FRAME_R10_OFFSET]
+    test r15, r15
+    js .sys_dup_einval
+    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    and eax, LINUX_FD_TYPE_MASK
+    test eax, LINUX_FD_EXT4_READ
+    jnz .sys_pread64_file
+    test eax, LINUX_FD_EVENTFD | LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
+    jnz .sys_positional_io_espipe
+    test eax, LINUX_FD_EXT4_DIR
+    jnz .sys_read_isdir
+    jmp .sys_positional_io_espipe
+.sys_pread64_file:
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    imul eax, eax, LINUX_EXT4_FD_SIZE
+    lea r13, [rel kernel_user_ext4_files]
+    add r13, rax
+    cmp dword [r13 + LINUX_EXT4_FD_IN_USE], 1
+    jne .sys_ret_ebadf
+    mov r13, [r13 + LINUX_EXT4_FD_NODE]
+    mov edx, [r13 + EXT4_NODE.size]
+    cmp r15, rdx
+    jae .sys_ret_zero
+    sub rdx, r15
+    mov r14, [rbx + IRQ_FRAME_RDX_OFFSET]
+    cmp r14, rdx
+    cmova r14, rdx
+    test r14, r14
+    jz .sys_ret_zero
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rsi, r14
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rsi, [r13 + EXT4_NODE.data]
+    add rsi, r15
+    mov rcx, r14
+    cld
+    rep movsb
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], r14
+    xor eax, eax
+    jmp .user_exit_return
+
 .sys_positional_io:
     ; M386: positional I/O has its own argument layout; it is not lseek.
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]

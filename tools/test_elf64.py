@@ -2667,6 +2667,58 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(reopened, binary)
         self.assertEqual(read(reopened, 5), (5, b"ELF!!"))
 
+    def test_snapshot_pread64_preserves_shared_offset(self) -> None:
+        from ext4_model import ext4_build_namespace
+        from test_ext4_lookup import tree
+
+        records, blocks = tree()
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+
+        def call(number, **kwargs):
+            return self._dispatch(state, syscall_number=number, **kwargs)
+
+        def op(path, flags=0):
+            return call(LINUX_SYS_OPEN, arg0=0x1000, arg1=flags,
+                        readable_ranges=((0x1000, 0x2000),),
+                        user_memory={0x1000: path + b"\0"}).return_value
+
+        fd = op(b"/bin/sh")
+        self.assertEqual(fd, 3)
+        dup = call(LINUX_SYS_DUP, arg0=fd).return_value
+        root = op(b"/", LINUX_O_DIRECTORY)
+        script = op(b"/tests/run.sh")
+
+        def pread(fd, offset, count, writable=True):
+            result = call(LINUX_SYS_PREAD64, arg0=fd, arg1=0x3000,
+                          arg2=count, arg3=offset,
+                          writable_ranges=((0x3000, 0x3010),) if writable else ())
+            return result.return_value, result.output
+
+        def tell(fd):
+            return call(LINUX_SYS_LSEEK, arg0=fd, arg1=0, arg2=1).return_value
+
+        read = call(LINUX_SYS_READ, arg0=fd, arg1=0x3000, arg2=2,
+                    writable_ranges=((0x3000, 0x3010),))
+        self.assertEqual((read.return_value, read.output), (2, b"EL"))
+        self.assertEqual(pread(dup, 1, 3), (3, b"LF!"))
+        self.assertEqual(pread(fd, 3, 8), (2, b"!!"))
+        self.assertEqual(pread(script, 0, 8), (3, b"ok\n"))
+        self.assertEqual(pread(fd, 5, 8, writable=False), (0, b""))
+        self.assertEqual(pread(fd, (1 << 63) - 1, 1), (0, b""))
+        self.assertEqual(pread(fd, 0, 0, writable=False), (0, b""))
+        self.assertEqual(pread(fd, 0, 1, writable=False)[0], -LINUX_EFAULT)
+        self.assertEqual(pread(fd, 1 << 63, 1)[0], -LINUX_EINVAL)
+        self.assertEqual(pread(9999, (1 << 64) - 1, 1)[0], -LINUX_EINVAL)
+        self.assertEqual(pread(9999, 0, 1)[0], -LINUX_EBADF)
+        self.assertEqual(pread(1, 0, 1)[0], -LINUX_ESPIPE)
+        self.assertEqual(pread(root, 0, 1)[0], -LINUX_EISDIR)
+        self.assertEqual(pread(fd | (1 << 32), 0, 1), (1, b"E"))
+        self.assertEqual((tell(fd), tell(dup), tell(script)), (2, 2, 0))
+        read = call(LINUX_SYS_READ, arg0=dup, arg1=0x3000, arg2=8,
+                    writable_ranges=((0x3000, 0x3010),))
+        self.assertEqual((read.return_value, read.output), (3, b"F!!"))
+
     def test_snapshot_root_fd_uses_mounted_directory(self) -> None:
         from ext4_model import ext4_build_namespace
         from test_ext4_lookup import tree
@@ -3244,7 +3296,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(seek(0, 0, fd=5), -LINUX_EBADF)
         self.assertEqual(
             self._dispatch(state, syscall_number=LINUX_SYS_PREAD64, arg0=3, arg1=0, arg2=1).return_value,
-            -LINUX_EOPNOTSUPP,
+            -LINUX_EFAULT,
         )
 
     def test_ext4_lseek_directory_cookies_rewind_and_share_across_dup(self) -> None:

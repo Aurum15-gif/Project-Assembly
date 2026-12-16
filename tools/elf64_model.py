@@ -3038,7 +3038,27 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             kind = self.fd_kind[arg0]
             return BootstrapSyscallResult(True, return_value=-LINUX_EOPNOTSUPP if kind != "console" and kind[0] == "f" else -LINUX_ESPIPE)
-        if syscall_number in (LINUX_SYS_PREAD64, LINUX_SYS_PWRITE64):
+        if syscall_number == LINUX_SYS_PREAD64:
+            # M398: read at a signed file position, never advancing the
+            # open description's shared offset.
+            if not 0 <= arg3 < (1 << 63):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            fd = arg0 & 0xFFFFFFFF
+            if fd not in self.fds:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            kind = self.fd_kind[fd]
+            if kind == "console" or kind[0] not in ("f", "d"):
+                return BootstrapSyscallResult(True, return_value=-LINUX_ESPIPE)
+            if kind[0] == "d":
+                return BootstrapSyscallResult(True, return_value=-LINUX_EISDIR)
+            opened = self.regular_files[kind[1]]
+            count = min(arg2, max(0, len(opened.data) - arg3))
+            if count == 0:
+                return BootstrapSyscallResult(True, return_value=0)
+            if not any(start <= arg1 and arg1 + count <= limit for start, limit in writable_ranges):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            return BootstrapSyscallResult(True, return_value=count, output=opened.data[arg3:arg3 + count])
+        if syscall_number == LINUX_SYS_PWRITE64:
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             kind = self.fd_kind[arg0]
