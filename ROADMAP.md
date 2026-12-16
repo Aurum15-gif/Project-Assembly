@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 6 status and next steps (M467 automatic namespace timestamps)
+## Stage 6 status and next steps (M468 automatic access timestamps)
 
 Stage 6 is the current stage. Its done-when test is **a static BusyBox shell
 runs scripted commands** under QEMU. M384 adds the pinned BusyBox source/build and ext4 NVMe image. M385 adds read-only
@@ -347,7 +347,9 @@ done-when test. Work on the real gaps, in this order:
    mtime and ctime on successful regular-file writes and size changes,
    including durable data transactions. M467 automatically stamps newly created
    inodes, modified parent directories and affected inode change times on
-   successful namespace operations. Next implement automatic access timestamps.
+   successful namespace operations. M468 stamps volatile atime on positive-length
+   read/pread, getdents64 and readlink. Next extend checked writeback to
+   independent automatic atime without disrupting data transactions.
 3. **Processes.** `fork`/`vfork`/`clone` (copy or COW address space, fd table),
    `execve` of a static ELF from ext4 (reuse the Stage 4 loader), `wait4`/
    `waitid`, `exit_group` reaping, real pids, `getppid`.
