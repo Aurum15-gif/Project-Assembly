@@ -206,3 +206,22 @@ include active inode/type/name-byte validation, parser cursor/scan control
 flow, machine-code/source correspondence, and M502's reference-update,
 complete-scan, pin-map and reclamation-loop obligations. Whole-kernel formal
 verification remains unachieved.
+
+## M506: record-length geometry guards
+
+ProjectAssembly.Ext4AssemblyRecordLength models the unsigned 32-bit CMP
+condition codes used by the production record-length macro: JB rejects
+rec_len < 8, TEST checks four-byte alignment, and JA rejects rec_len greater
+than the remaining span or name_len+8 greater than rec_len. The theorem
+proves equivalence to M503's record-length geometry predicate under the
+explicit preconditions rec_len < 65536 (the zero-extended word load),
+name_len <= 255 (established by the M505 decoder and M503 validity bound),
+and remaining < 2^32. The native fixture executes the same NASM macro over
+boundary and bounded exhaustive combinations.
+
+This proof is still a fragment-level refinement. The correspondence between
+NASM macro expansion and the Lean instruction model is manually reviewed;
+NASM and x86-64 ISA semantics remain trusted. Machine-code encoding,
+active inode/type/name-byte checks, cursor/scan control flow, pointer/buffer
+safety, reference accounting, reclamation and the rest of the kernel remain
+unverified. Whole-kernel formal verification is not achieved.
