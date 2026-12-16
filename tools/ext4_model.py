@@ -377,3 +377,35 @@ def ext4_stream_directory_lookup(raw, name, *, block_size, inode_count,
             if inode and entry == name and not found:
                 found = inode
     return found
+
+
+class Ext4ReadCache:
+    """Four clean physical-block slots, invalidated before device writes."""
+
+    def __init__(self, block_size, read_block):
+        if block_size not in (1024, 2048, 4096):
+            raise ValueError("unsupported block size")
+        self.block_size = block_size
+        self.read_block = read_block
+        self.invalidate()
+
+    def invalidate(self):
+        self.tags = [0] * 4
+        self.data = [None] * 4
+
+    def read(self, block):
+        if not 0 < block < 1 << 64:
+            return None
+        index = block & 3
+        if self.tags[index] == block:
+            return self.data[index]
+        self.tags[index] = 0
+        try:
+            data = self.read_block(block)
+        except (OSError, KeyError):
+            return None
+        if len(data) != self.block_size:
+            return None
+        self.data[index] = bytes(data)
+        self.tags[index] = block
+        return self.data[index]

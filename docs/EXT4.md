@@ -25,6 +25,24 @@ Use disposable test images.
   a failed descriptor read invalidates its tag and inode location is
   published only after a successful inode transfer.
 
+## Demand block cache (M477)
+
+A four-slot direct-mapped read cache keys blocks by the full physical
+filesystem block number; slot selection uses the low two bits. Only
+positive blocks within the mounted volume are cached. Each slot has 4 KiB
+of private storage, but transfers copy only the mounted block size.
+Inode-table, extent-tree, streaming directory and snapshot data reads
+share it. The caller still receives its own copy in its aligned DMA
+scratch buffer; cache memory is never exposed as an inode or data pointer.
+A miss invalidates the slot before I/O and publishes the tag only after
+success. The BSP serializes the cache with its NVMe queue.
+
+All NVM writes, including FUA and writes that subsequently fail, clear
+all cache tags and the separate primary descriptor tag before submission.
+The geometry setup also clears the tags. Writeback verification reads
+continue to use the uncached device path. This is a clean read cache,
+not a writeback cache or a replacement for the eager namespace.
+
 ## Logical block lookup
 
 `ext4_map_extent_block` accepts the inode, logical block, filesystem block

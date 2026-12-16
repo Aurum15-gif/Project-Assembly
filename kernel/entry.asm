@@ -42,6 +42,7 @@ global kernel_user_exit_handler
 EXTERN kernel_elf64_build_plan
 EXTERN ext4_map_extent_block
 EXTERN ext4_read_inode_record
+EXTERN ext4_read_cached_block
 EXTERN ext4_validate_directory
 EXTERN ext4_directory_stream_lookup
 EXTERN ext4_namespace_build
@@ -5729,6 +5730,17 @@ nvme_io_write_lba_fua:
 
 ; nvme_io_transfer_lba: R9D = NVM opcode, R8D = CDW12 flags.
 nvme_io_transfer_lba:
+    ; Invalidate before any write, even when completion is uncertain.
+    ; Raw readback verification must never reuse a clean cached block.
+    cmp r9d, NVME_IO_WRITE
+    jne .cache_ready
+%assign cache_slot 0
+%rep EXT4_READ_CACHE_SLOTS
+    mov qword [rel ext4_read_cache_tags + cache_slot * 8], 0
+%assign cache_slot cache_slot + 1
+%endrep
+    mov qword [rel ext4_inode_reader + EXT4_INODE_READER.cached_gdt], 0
+.cache_ready:
     mov eax, [rel nvme_io_sq_tail]
     shl eax, 6
     lea r10, [rel nvme_io_sq]
@@ -5809,6 +5821,22 @@ ext4_read_block:
     dec edx
     jmp nvme_io_read_lba
 .read_block_bad:
+    mov eax, 1
+    ret
+
+; Cached read ABI matches ext4_read_block. The caller keeps its own
+; aligned scratch page; raw writeback/readback paths still bypass the cache.
+ext4_cached_read_block:
+    cmp rsi, [rel ext4_block_count]
+    jae .bad
+    test rsi, rsi
+    jz .bad
+    lea rdx, [rel ext4_read_cache_tags]
+    lea rcx, [rel ext4_read_cache_data]
+    mov r8d, [rel ext4_block_size]
+    lea r9, [rel ext4_read_block]
+    jmp ext4_read_cached_block
+.bad:
     mov eax, 1
     ret
 
@@ -8036,7 +8064,7 @@ ext4_snapshot_sync:
 ext4_load_inode:
     sub rsp, 8
     lea rsi, [rel ext4_inode_reader]
-    lea rdx, [rel ext4_read_block]
+    lea rdx, [rel ext4_cached_read_block]
     lea rcx, [rel ext4_gdt_block]
     lea r8, [rel ext4_inode_block]
     call ext4_read_inode_record
@@ -8052,7 +8080,7 @@ ext4_load_inode:
 ext4_inode_map_block:
     mov rdx, [rel ext4_block_count]
     mov ecx, [rel ext4_block_size]
-    lea r8, [rel ext4_read_block]
+    lea r8, [rel ext4_cached_read_block]
     jmp ext4_map_extent_block
 
 ; ext4_inode_first_block(RAX=inode) -> RAX=physical block of logical block 0.
@@ -8217,7 +8245,7 @@ ext4_namespace_copy_block:
     jz .hole
     mov rsi, rax
     lea rdi, [rel ext4_data_block]
-    call ext4_read_block
+    call ext4_cached_read_block
     test eax, eax
     jnz .bad
     mov rdi, r12
@@ -8248,7 +8276,7 @@ ext4_stream_directory_block:
     jle .mapping
     mov rsi, rax
     mov rdi, r12
-    call ext4_read_block
+    call ext4_cached_read_block
     test eax, eax
     jz .done
     mov eax, -1
@@ -8262,6 +8290,11 @@ ext4_stream_directory_block:
 ; ext4_read_hello -> EAX=0 and ext4_file_text filled with /hello.txt (up to
 ; 63 bytes, trailing newline removed), or a nonzero stage code.
 ext4_read_hello:
+%assign cache_slot 0
+%rep EXT4_READ_CACHE_SLOTS
+    mov qword [rel ext4_read_cache_tags + cache_slot * 8], 0
+%assign cache_slot cache_slot + 1
+%endrep
     sub rsp, 8                                  ; keep calls 16-byte aligned
     mov dword [rel ext4_root_mode], 0           ; publish root only after directory validation
     mov dword [rel ext4_file_inode_num], 0      ; publish file only after its data is cached
@@ -21453,6 +21486,12 @@ ext4_block_count:
     resq 1
 ext4_inode_reader:
     resb EXT4_INODE_READER_size
+alignb 8
+ext4_read_cache_tags:
+    resq EXT4_READ_CACHE_SLOTS
+alignb 16
+ext4_read_cache_data:
+    resb EXT4_READ_CACHE_SLOTS * EXT4_READ_CACHE_SLOT_BYTES
 alignb 8
 ext4_namespace:
     resb EXT4_NAMESPACE_size

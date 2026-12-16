@@ -6,6 +6,7 @@ default rel
 
 global ext4_map_extent_block
 global ext4_read_inode_record
+global ext4_read_cached_block
 
 ; A single scratch page suffices because all keys and child addresses in the
 ; current node are checked before following an index. Only the BSP uses it.
@@ -20,6 +21,80 @@ global ext4_read_inode_record
 %endif
 
 section .text progbits alloc exec nowrite align=16
+
+; RDI=destination (DMA scratch), RSI=positive physical block,
+; RDX=four qword tags (zero invalid), RCX=four 4-KiB cache slots,
+; R8D=block size, R9=read callback with the original RDI/RSI ABI.
+; Caller bounds the block by the mounted volume and serializes accesses.
+; EAX=0 success, 1 failure. The cache is never a DMA target.
+ext4_read_cached_block:
+    test rdi, rdi
+    jz .invalid
+    test rsi, rsi
+    jz .invalid
+    test rdx, rdx
+    jz .invalid
+    test rcx, rcx
+    jz .invalid
+    test r9, r9
+    jz .invalid
+    test edi, 4095
+    jnz .invalid
+    cmp r8d, 1024
+    jb .invalid
+    cmp r8d, 4096
+    ja .invalid
+    lea eax, [r8 - 1]
+    test eax, r8d
+    jnz .invalid
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov ebp, r8d
+    mov r12, rdi
+    mov r13, rsi
+    mov eax, esi
+    and eax, EXT4_READ_CACHE_SLOTS - 1
+    lea r14, [rdx + rax * 8]
+    shl eax, 12
+    lea r15, [rcx + rax]
+    cmp [r14], r13
+    je .hit
+    mov qword [r14], 0
+    call r9
+    test eax, eax
+    jnz .failed
+    mov rdi, r15
+    mov rsi, r12
+    mov ecx, ebp
+    cld
+    rep movsb
+    mov [r14], r13
+    jmp .success
+.hit:
+    mov rdi, r12
+    mov rsi, r15
+    mov ecx, ebp
+    cld
+    rep movsb
+.success:
+    xor eax, eax
+    jmp .done
+.failed:
+    mov eax, 1
+.done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    ret
+.invalid:
+    mov eax, 1
+    ret
+
 
 ; EDI=inode, RSI=EXT4_INODE_READER, RDX=read callback,
 ; RCX=descriptor scratch page, R8=inode scratch page. RBX unchanged.
