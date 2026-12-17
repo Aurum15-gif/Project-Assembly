@@ -1602,6 +1602,7 @@ theorem executeHeaderLoadAt_name_length (memory : HeaderMemory) (state : GuardSt
   change (readHeaderByte memory ((state.r11 + 6) % word64Modulus)).map
     (fun value => (0x8e, { state with rax := value })) = _
   rw [hEffective, readHeaderByte_at_offset memory (offset + 6) (by omega) hAddress]
+  rfl
 
 /-- MOVZX R12D, word [R11+4] agrees with little-endian rec_len decoding. -/
 theorem executeHeaderLoadAt_record_length (memory : HeaderMemory) (state : GuardState)
@@ -1627,6 +1628,7 @@ theorem executeHeaderLoadAt_record_length (memory : HeaderMemory) (state : Guard
   rw [hEffective4, hEffective5,
     readHeaderByte_at_offset memory (offset + 4) (by omega) hAddress4,
     readHeaderByte_at_offset memory (offset + 5) (by omega) hAddress5]
+  rfl
 
 theorem linked_fetch_load_name_length {kernel : List Nat} {base : Nat}
     (linked : Linked kernel base) :
@@ -1684,8 +1686,9 @@ theorem headerLoads_after_span_guard (memory : HeaderMemory) (state : GuardState
   have hAddress : state.rdi + state.r10 < word64Modulus := by omega
   have hMacro : remainingInBlockMacroExecution state = some (0x80, computed) :=
     remainingInBlockMacroExecution_refines_at_offset state hOffset hSize hBlock
+  have hComputedAddress : computed.rdi + computed.r10 < word64Modulus := hAddress
   have hGuard : headerGuardExecution computed = some (0x89, headerState) := by
-    simpa only [if_neg hNotShort, Nat.mod_eq_of_lt hAddress] using
+    simpa only [ite_eq_right hNotShort, Nat.mod_eq_of_lt hComputedAddress] using
       headerGuardExecution_refines computed hSpan32
   have hMemoryEnd : memory.base + memory.bytes.size < word64Modulus := by omega
   have hMemoryHeader : state.r10 + 8 ≤ memory.bytes.size := by
