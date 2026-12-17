@@ -352,7 +352,7 @@ implementation are explicit external assumptions. -/
 theorem callerScanInput (layout : KernelScratchLayout) (m : HeaderMemory)
     (entryRsp block inodeCount filetype copyBlock inode name nameLength : Nat)
     (hAbi : entryRsp % 16 = 8) (hRoom : 184 ≤ entryRsp)
-    (hCanonicalStack : entryRsp < word64Modulus)
+    (hCanonicalStack : entryRsp + 8 < word64Modulus)
     (mapped : Nat → Prop)
     (hScratchMapped : MappedRange mapped layout.scratchAddress 4096)
     (hStackMapped : MappedRange mapped (entryRsp - 184) 192)
