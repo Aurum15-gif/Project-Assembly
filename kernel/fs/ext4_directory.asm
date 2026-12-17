@@ -21,6 +21,7 @@ GLOBAL ext4_directory_stream_lookup
 %endmacro
 
 ; M505: the byte-layout proof is in formal/ProjectAssembly/Ext4AssemblyHeader.lean.
+; M522: linked decoder execution is in formal/ProjectAssembly/Ext4ValidatorDecoder.lean.
 ; It is shared by the production validator and its native test entry point.
 %macro EXT4_DECODE_NAME_LENGTH 1
     movzx eax, byte [r11 + 6]
@@ -37,8 +38,10 @@ GLOBAL ext4_directory_stream_lookup
 %%done:
 %endmacro
 
-; M506: record-length guards are modelled in
+; M506: the record-length specification is in
 ; formal/ProjectAssembly/Ext4AssemblyRecordLength.lean.
+; M522: linked record-geometry execution is in
+; formal/ProjectAssembly/Ext4ValidatorDecoder.lean.
 %macro EXT4_VALIDATE_DIRENT_LENGTH 1
     movzx r12d, word [r11 + 4]
     cmp r12d, 8
@@ -144,58 +147,6 @@ ext4_validate_directory_impl:
 
 
 %ifdef EXT4_TEST
-GLOBAL ext4_test_remaining_in_block
-; SysV test ABI: RDI=directory size, RSI=block size, RDX=record offset.
-; Preconditions match ext4_validate_directory's validated geometry and bounds.
-ext4_test_remaining_in_block:
-    push rbx
-    mov ecx, esi
-    mov esi, edi
-    mov r10d, edx
-    mov edx, ecx
-    EXT4_REMAINING_IN_BLOCK eax, edx, r10d, ebx, esi
-    mov eax, ebx
-    pop rbx
-    ret
-GLOBAL ext4_test_decode_name_length
-; SysV test ABI: RDI=8-byte header, ESI=FILETYPE flag, EDX=bytes remaining,
-; RCX=pointer to output name length. EAX=0 accepted, 1 rejected.
-ext4_test_decode_name_length:
-    push rbx
-    mov r11, rdi
-    mov r8d, esi
-    mov ebx, edx
-    mov r9, rcx
-    EXT4_DECODE_NAME_LENGTH .bad
-    mov [r9], eax
-    xor eax, eax
-    pop rbx
-    ret
-.bad:
-    mov eax, 1
-    pop rbx
-    ret
-GLOBAL ext4_test_validate_dirent_length
-; SysV test ABI: RDI=8-byte header, ESI=decoded name length, EDX=remaining
-; bytes, RCX=pointer to output rec_len. EAX=0 accepted, 1 rejected.
-ext4_test_validate_dirent_length:
-    push rbx
-    push r12
-    mov r11, rdi
-    mov eax, esi
-    mov ebx, edx
-    mov r9, rcx
-    EXT4_VALIDATE_DIRENT_LENGTH .bad
-    mov [r9], r12d
-    xor eax, eax
-    pop r12
-    pop rbx
-    ret
-.bad:
-    mov eax, 1
-    pop r12
-    pop rbx
-    ret
 GLOBAL ext4_test_validate_name_bytes
 ; SysV test ABI: RDI=name-byte buffer, ESI=length. EAX=0 valid, 1 invalid.
 ext4_test_validate_name_bytes:
