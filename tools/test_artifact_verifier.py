@@ -28,6 +28,7 @@ from verify_artifacts import (
     KERNEL_MAGIC,
     main as verify_main,
     validate_ap_trampoline,
+    validate_boot_planner_raw_map,
     validate_kernel,
     validate_pe,
 )
@@ -520,7 +521,7 @@ class ArtifactVerifierTests(unittest.TestCase):
         bad = map_text.replace(old, new)
         self.assertNotEqual(bad, map_text)
         with self.assertRaisesRegex(ValueError, "raw-map validation branch target"):
-            validate_kernel(kernel, bad)
+            validate_boot_planner_raw_map(kernel, bad, 0x1000, 0x50000)
 
     def test_boot_planner_raw_map_rejects_misdirected_descriptor_branch(self) -> None:
         kernel, map_text = make_kernel_and_map()
@@ -529,7 +530,7 @@ class ArtifactVerifierTests(unittest.TestCase):
         bad = map_text.replace(old, new)
         self.assertNotEqual(bad, map_text)
         with self.assertRaisesRegex(ValueError, "raw-map validation branch target"):
-            validate_kernel(kernel, bad)
+            validate_boot_planner_raw_map(kernel, bad, 0x1000, 0x50000)
 
     def test_boot_planner_raw_map_rejects_misdirected_overflow_branch(self) -> None:
         kernel, map_text = make_kernel_and_map()
@@ -538,7 +539,7 @@ class ArtifactVerifierTests(unittest.TestCase):
         bad = map_text.replace(old, new)
         self.assertNotEqual(bad, map_text)
         with self.assertRaisesRegex(ValueError, "raw-map validation branch target"):
-            validate_kernel(kernel, bad)
+            validate_boot_planner_raw_map(kernel, bad, 0x1000, 0x50000)
 
     def test_boot_planner_raw_map_rejects_misdirected_memory_map_branch(self) -> None:
         kernel, map_text = make_kernel_and_map()
@@ -547,7 +548,7 @@ class ArtifactVerifierTests(unittest.TestCase):
         bad = map_text.replace(old, new)
         self.assertNotEqual(bad, map_text)
         with self.assertRaisesRegex(ValueError, "raw-map validation branch target"):
-            validate_kernel(kernel, bad)
+            validate_boot_planner_raw_map(kernel, bad, 0x1000, 0x50000)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map(entry=0x2000)
