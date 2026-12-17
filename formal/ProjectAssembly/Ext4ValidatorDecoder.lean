@@ -98,21 +98,21 @@ def executeValidatorAt (memory : HeaderMemory) (pc : Nat) (state : GuardState) :
               let flags := x86Cmp32 value immediate.val
               (line.after, { state with
                 carry := flags.carry
-        zero := flags.zero })
+                zero := flags.zero })
       | .cmpInodeZero =>
           (readHeaderDword memory (state.r11 % word64Modulus)).map
             fun value =>
               let flags := x86Cmp32 value 0
               (line.after, { state with
                 carry := flags.carry
-        zero := flags.zero })
+                zero := flags.zero })
       | .cmpTail immediate =>
           (readHeaderDword memory ((state.r11 + 4) % word64Modulus)).map
             fun value =>
               let flags := x86Cmp32 value immediate.val
               (line.after, { state with
                 carry := flags.carry
-        zero := flags.zero })
+                zero := flags.zero })
       | .jcc condition _ target =>
           some (if guardBranchTaken condition state then target else line.after, state)
       | op =>
