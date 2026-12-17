@@ -60,6 +60,7 @@ BOOT_CACHE_OVERLAP_RESOLVE_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCach
 BOOT_CACHE_BOUNDARY_UPDATE_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheBoundaryUpdate.hex"
 BOOT_CACHE_SEGMENT_RETURN_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheSegmentReturn.hex"
 BOOT_CACHE_CAPTURE_ENTRY_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheCaptureEntry.hex"
+BOOT_CACHE_CAPTURE_GUARDS_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheCaptureGuards.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -1566,6 +1567,30 @@ def validate_boot_cache_capture_entry(kernel: bytes, map_text: str, text_start: 
         fail("linked cache-policy capture entry differs from certificate")
 
 
+def validate_boot_cache_capture_guards(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind the capture pointer/capacity guard bytes and all rel32 targets."""
+    start = _map_value(map_text, "cache_policy_capture") + 32
+    expected = bytes.fromhex(BOOT_CACHE_CAPTURE_GUARDS_HEX.read_text(encoding="ascii"))
+    if len(expected) != 119 or not text_start <= start < start + 119 <= text_end:
+        fail("cache capture guards certificate window is invalid")
+    raw = bytearray(kernel[start:start + 119])
+    if len(raw) != 119:
+        fail("cache capture guards certificate window is truncated")
+    for pos, symbol in (
+        (17, "capture_input"), (30, "capture_input"),
+        (39, "capture_input"), (52, "capture_input"),
+        (61, "capture_input"), (74, "capture_input"),
+        (83, "capture_input"), (96, "capture_input"),
+        (105, "capture_capacity"), (115, "capture_capacity"),
+    ):
+        target = start + pos + 4 + struct.unpack_from("<i", raw, pos)[0]
+        if target != _map_value(map_text, "cache_policy_capture." + symbol) or not text_start <= target < text_end:
+            fail("cache capture guards certificate branch target disagrees with linker map")
+        raw[pos:pos + 4] = b"\0" * 4
+    if raw != expected:
+        fail("linked cache capture guards differ from certificate")
+
+
 def validate_boot_overlap_calls(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Certify the first three planner overlap CALL and TEST/JNE sites."""
     planner = _map_value(map_text, "boot_map_plan_build")
@@ -1705,6 +1730,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_cache_boundary_update(kernel, map_text, text_address, text_address + text_size)
     validate_boot_cache_segment_return(kernel, map_text, text_address, text_address + text_size)
     validate_boot_cache_capture_entry(kernel, map_text, text_address, text_address + text_size)
+    validate_boot_cache_capture_guards(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),

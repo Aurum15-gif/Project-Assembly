@@ -61,6 +61,7 @@ from verify_artifacts import (
     BOOT_CACHE_BOUNDARY_UPDATE_HEX,
     BOOT_CACHE_SEGMENT_RETURN_HEX,
     BOOT_CACHE_CAPTURE_ENTRY_HEX,
+    BOOT_CACHE_CAPTURE_GUARDS_HEX,
     KERNEL_MAGIC,
     main as verify_main,
     validate_ap_trampoline,
@@ -100,6 +101,7 @@ from verify_artifacts import (
     validate_boot_cache_boundary_update,
     validate_boot_cache_segment_return,
     validate_boot_cache_capture_entry,
+    validate_boot_cache_capture_guards,
     validate_kernel,
     validate_pe,
 )
@@ -231,6 +233,10 @@ CACHE_SEGMENT_RETURN_LENGTH = 14
 # Synthetic capture address, disjoint from the other certified windows.
 CACHE_CAPTURE_ENTRY_START = 0x30000
 CACHE_CAPTURE_ENTRY_LENGTH = 32
+CACHE_CAPTURE_GUARDS_START = CACHE_CAPTURE_ENTRY_START + CACHE_CAPTURE_ENTRY_LENGTH
+CACHE_CAPTURE_GUARDS_LENGTH = 119
+CACHE_CAPTURE_INPUT = CACHE_CAPTURE_ENTRY_START + 0x400
+CACHE_CAPTURE_CAPACITY = CACHE_CAPTURE_ENTRY_START + 0x410
 
 
 def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
@@ -344,8 +350,16 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     image[CACHE_SEGMENT_RETURN_START:CACHE_SEGMENT_RETURN_START + CACHE_SEGMENT_RETURN_LENGTH] = cache_segment_return
     cache_capture_entry = bytes.fromhex(BOOT_CACHE_CAPTURE_ENTRY_HEX.read_text(encoding="ascii"))
     image[CACHE_CAPTURE_ENTRY_START:CACHE_CAPTURE_ENTRY_START + CACHE_CAPTURE_ENTRY_LENGTH] = cache_capture_entry
+    capture_guards = bytearray.fromhex(BOOT_CACHE_CAPTURE_GUARDS_HEX.read_text(encoding="ascii"))
+    for pos, target in (
+        (17, CACHE_CAPTURE_INPUT), (30, CACHE_CAPTURE_INPUT), (39, CACHE_CAPTURE_INPUT), (52, CACHE_CAPTURE_INPUT), (61, CACHE_CAPTURE_INPUT), (74, CACHE_CAPTURE_INPUT), (83, CACHE_CAPTURE_INPUT), (96, CACHE_CAPTURE_INPUT), (105, CACHE_CAPTURE_CAPACITY), (115, CACHE_CAPTURE_CAPACITY),
+    ):
+        struct.pack_into("<i", capture_guards, pos, target - CACHE_CAPTURE_GUARDS_START - pos - 4)
+    image[CACHE_CAPTURE_GUARDS_START:CACHE_CAPTURE_GUARDS_START + CACHE_CAPTURE_GUARDS_LENGTH] = capture_guards
     symbols = (
         (CACHE_CAPTURE_ENTRY_START, "cache_policy_capture"),
+        (CACHE_CAPTURE_INPUT, "cache_policy_capture.capture_input"),
+        (CACHE_CAPTURE_CAPACITY, "cache_policy_capture.capture_capacity"),
         (OVERLAP_START, "boot_map_ranges_overlap"),
         (0x1C2920, "boot_map_plan_info_record"),
         (0x1C2978, "boot_map_plan_info_record_end"),
@@ -1785,6 +1799,25 @@ class ArtifactVerifierTests(unittest.TestCase):
         self.assertNotEqual(bad, map_text)
         with self.assertRaisesRegex(ValueError, "cache-policy capture entry.*certificate"):
             validate_boot_cache_capture_entry(kernel, bad, 0x1000, 0x50000)
+
+    def test_cache_capture_guards_reject_each_changed_byte(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        validate_boot_cache_capture_guards(kernel, map_text, 0x1000, 0x50000)
+        for offset in range(CACHE_CAPTURE_GUARDS_LENGTH):
+            changed = bytearray(kernel)
+            changed[CACHE_CAPTURE_GUARDS_START + offset] ^= 1
+            with self.subTest(offset=offset), self.assertRaisesRegex(ValueError, "cache capture guards.*certificate"):
+                validate_boot_cache_capture_guards(bytes(changed), map_text, 0x1000, 0x50000)
+
+    def test_cache_capture_guards_reject_misdirected_labels(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for target, symbol in ((CACHE_CAPTURE_INPUT, "capture_input"), (CACHE_CAPTURE_CAPACITY, "capture_capacity")):
+            old = f"{target:x} {target:x} 0 1 cache_policy_capture.{symbol}\n"
+            new = f"{target + 1:x} {target + 1:x} 0 1 cache_policy_capture.{symbol}\n"
+            bad = map_text.replace(old, new)
+            self.assertNotEqual(bad, map_text)
+            with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "cache capture guards.*certificate"):
+                validate_boot_cache_capture_guards(kernel, bad, 0x1000, 0x50000)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map(entry=0x2000)

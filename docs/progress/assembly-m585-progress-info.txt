@@ -1,0 +1,16 @@
+M585 — Certify cache-policy capture pointer and capacity guards
+
+Certify the 119 bytes immediately after the M584 prologue, including
+CAP_INFO_SAFE initialization, null/alignment guards for CPU_INFO,
+PAGING_INFO, CACHE_POLICY_INFO and range storage, and DWORD capacity
+1–32. The ten rel32 fields are normalized only after checking their
+actual destinations against the linked input/capacity rejection labels.
+The Lean model proves acceptance, the zero store, and byte preservation
+outside that local. Stack mapping, nonwrap and register width remain
+premises. Endpoint arithmetic, pairwise disjointness, output writes,
+hardware reads, normalization and caller provenance remain open.
+
+GNU as and objdump independently checked instruction opcodes and sizes;
+the authoritative NASM-linked artifact and Lean checks are pending.
+Local Lean, NASM and QEMU unavailable. No production instructions
+changed; no tests retired.

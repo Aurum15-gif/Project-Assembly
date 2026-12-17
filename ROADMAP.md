@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M584)
+## Stage 7 status and next steps (M585)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -395,7 +395,8 @@ Debian userland needs much more, in roughly this order:
    Fixed-MTRR paths and caller-derived memory/provenance premises remain open.
    M584 certifies the linked 32-byte cache-policy capture prologue, six
    callee-saved pushes, 144-byte local reservation and argument-register
-   binding. Pointer validation and normalization remain open.
+   binding. M585 certifies the four pointer null/alignment guards, capacity
+   bounds and initial local zero store. Normalization remains open.
    Next certify capture pointer extents and pairwise disjointness before any
    output write, then prove variable-MTRR normalization, live re-walk,
    block-copy semantics, alternate caller/direct-map arena provenance,

@@ -2716,3 +2716,26 @@ pairwise storage separation, output initialization, PAT/MTRR capture,
 variable-range normalization, live re-walk, block-copy behavior and caller
 provenance remain open. No production instructions change and no tests are
 retired. Exact-head CI pending.
+
+M584 exact-head validation: PR #514, head
+21c030510146fe8d708d7b5f60b970bdf70a1948, Actions run 50121765867.
+Lean built 203 jobs; axiom audit checked 10,741 declarations under the
+allowlist [propext, Classical.choice, Quot.sound]. The unchecked-proof
+fixture rejected sorryAx. Native assembly/link, QEMU/OVMF boot, bad CPL3
+write-return, invalid exit-status, NMI, machine-check and double-fault
+checks passed. Optional Debian baseline skipped. Auto-merge run
+50124293222 succeeded; merged as 152d3a884f5aef736689ba3285a38bd92eff9a4c.
+
+## Cache-policy capture pointer and capacity guards (M585)
+
+BootCacheCaptureGuards.lean certifies the next 119 linked bytes of
+cache_policy_capture: the zero store to CAP_INFO_SAFE, four non-null and
+8-byte alignment guards and the capacity range 1–32. The certificate
+normalizes only the ten rel32 fields; each is independently decoded and
+checked against its actual linked rejection symbol, so no branch bytes
+are ignored. The proof states the exact accepted predicate in the model,
+the local zero store and unchanged bytes outside that local, conditional
+on the preceding prologue and mapped, nonwrapping stack and register
+premises. Pointer endpoints, all six disjointness checks, actual storage
+provenance, subsequent output writes and PAT/MTRR capture remain open.
+No production instruction changes or test retirements. Exact-head CI pending.
