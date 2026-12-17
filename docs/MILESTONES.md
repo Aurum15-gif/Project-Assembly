@@ -600,4 +600,5 @@ Notes:
 | M511 | Prove linked validator pointer and overflow guards | [progress note](progress/assembly-m511-progress-info.txt) |
 | M512 | Execute and refine linked ext4 block-size guard | [progress note](progress/assembly-m512-progress-info.txt) |
 | M513 | Execute and refine linked validator cache-size guard | [progress note](progress/assembly-m513-progress-info.txt) |
-| M514 | Execute and refine linked validator FILETYPE guard | [progress note](progress/assembly-m514-progress-info.txt) |\n| M515 | Prove linked validator prologue stack effects | [progress note](progress/assembly-m515-progress-info.txt) |
+| M514 | Execute and refine linked validator FILETYPE guard | [progress note](progress/assembly-m514-progress-info.txt) |
+| M515 | Prove linked validator prologue stack effects | [progress note](progress/assembly-m515-progress-info.txt) |
