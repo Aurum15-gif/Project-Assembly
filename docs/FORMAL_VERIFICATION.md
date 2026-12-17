@@ -969,8 +969,9 @@ This closes the modeled caller-buffer correspondence for the original
 directory-stream path only. The theorem names the mapping assumptions as
 MappedRange predicates for the complete 4 KiB scratch page and the 192-byte
 caller/callee stack window; it does not prove either mapping. Other explicit
-assumptions are the SysV-aligned entry stack, a page-aligned and canonical
-runtime kernel image base, valid namespace/context memory and the abstract stack-context field model, and a
+assumptions are the SysV-aligned entry stack, a page-aligned runtime image base whose range does not wrap 64-bit
+arithmetic (x86-64 canonical-address validation remains unproved), valid
+namespace/context memory and the abstract stack-context field model, and a
 nonzero read callback that successfully writes a stable complete block to the
 scratch page. The boot-map
 installation, callback implementation and bytes written by the callback
