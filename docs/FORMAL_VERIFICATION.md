@@ -2090,3 +2090,31 @@ kernels and independent signed destination and operand checks against
 M563 artifact 17118889823 passed. NASM, Lean and QEMU unavailable
 locally; exact-head CI authoritative. Next certify MTRR default-type
 and capability guards.
+
+M564 exact-head validation: PR #494, head f5cbe3699b025970eab2b830e2647944d01c113f,
+Actions run 50062398645 (#3856). Lean built 148 jobs with warnings fatal;
+axiom audit checked 8,122 declarations within propext, Classical.choice
+and Quot.sound; unchecked-proof fixture rejected. Both mandatory jobs
+passed including native assembly/link, QEMU/OVMF boot and fault-path
+validation. Auto-merge 9e658b873995862ecbf8e4c86e973e242d4fdfca.
+
+## WB range MTRR default-type and capability validation (M565)
+
+M565 — WB range MTRR default-type and capability validation
+
+BootCacheMtrrCapability.lean binds 190 contiguous bytes from WB entry
++328 and the 13-byte default-WC capability branch, 51 instructions,
+13 relative destinations and 20 decoded operands. Models sign-extended
+reserved-mask AND, enable check, fixed-type bit/flag equality, variable
+count and fixed/WC capability checks, default type comparisons and the
+WC-only capability branch. Proves ordered rejection, acceptance under
+the modeled metadata contract, WC flag requirement and frame preservation.
+Reads assume stable mapped byte memory and architectural register/flag
+semantics. Remaining storage/record/segment validation, UC entry,
+epilogue and hardware/mapping refinement are open. No production
+instruction changes or test retirements.
+
+Local objdump extraction from M564 artifact 17121960192, full binary
+comparison against M563 and independent signed-target/operand checks
+passed. NASM, Lean and QEMU unavailable locally; exact-head CI is
+authoritative. Next certify variable-array storage and disjointness.
