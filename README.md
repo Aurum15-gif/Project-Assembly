@@ -58,6 +58,8 @@ M537 certifies the startup plan/array pointer and capacity/flags stores,
 and derives the byte-level context loads at the planner call boundary.
 M538 proves the modeled emitter's stack saves and publication stores preserve
 all 120 context bytes, composing the linked initialization and emission slices.
+M539 certifies the planner's complete range-overlap helper and its unsigned
+branch outcomes, including the three checks among the startup output objects.
 Runtime BSS/stack
 mappings and block-copy callback semantics remain
 assumptions; alternate callers, reference updates, pinning, reclamation and
