@@ -40,6 +40,7 @@ from verify_artifacts import (
     BOOT_PLANNER_SEAL_HEX,
     BOOT_PLANNER_RETURN_HEX,
     BOOT_DESCRIPTOR_PREFLIGHT_HEX,
+    BOOT_DESCRIPTOR_SCAN_HEX,
     KERNEL_MAGIC,
     main as verify_main,
     validate_ap_trampoline,
@@ -58,6 +59,7 @@ from verify_artifacts import (
     validate_boot_planner_seal,
     validate_boot_planner_return,
     validate_boot_descriptor_preflight,
+    validate_boot_descriptor_scan,
     validate_kernel,
     validate_pe,
 )
@@ -144,6 +146,8 @@ PLANNER_RETURN_START = PLAN_ENTRY + 0xC30
 PLANNER_RETURN_LENGTH = 106
 DESCRIPTOR_PREFLIGHT_START = 0x3DA79
 DESCRIPTOR_PREFLIGHT_LENGTH = 250
+DESCRIPTOR_SCAN_START = DESCRIPTOR_PREFLIGHT_START + DESCRIPTOR_PREFLIGHT_LENGTH
+DESCRIPTOR_SCAN_LENGTH = 164
 
 
 def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
@@ -213,6 +217,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     image[PLANNER_RETURN_START:PLANNER_RETURN_START + PLANNER_RETURN_LENGTH] = planner_return
     descriptor_preflight = bytes.fromhex(BOOT_DESCRIPTOR_PREFLIGHT_HEX.read_text(encoding="ascii"))
     image[DESCRIPTOR_PREFLIGHT_START:DESCRIPTOR_PREFLIGHT_START + DESCRIPTOR_PREFLIGHT_LENGTH] = descriptor_preflight
+    descriptor_scan = bytes.fromhex(BOOT_DESCRIPTOR_SCAN_HEX.read_text(encoding="ascii"))
+    image[DESCRIPTOR_SCAN_START:DESCRIPTOR_SCAN_START + DESCRIPTOR_SCAN_LENGTH] = descriptor_scan
     symbols = (
         (OVERLAP_START, "boot_map_ranges_overlap"),
         (0x1C2920, "boot_map_plan_info_record"),
@@ -235,6 +241,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (0x271808, "boot_map_descriptor_diag_length"),
         (0x2717fc, "boot_map_descriptor_diag_flags"),
         (0x3db73, "boot_map_descriptor_find.descriptor_loop"),
+        (0x3dbfb, "boot_map_descriptor_find.descriptor_next"),
+        (0x3dc05, "boot_map_descriptor_find.descriptor_return"),
         (0x3DC17, "boot_map_require_wb"),
         (SECTION_ENTRY, "boot_map_emit_kernel_section"),
         (PLAN_ENTRY + 0xC30, "boot_map_plan_build.plan_helper_error"),
@@ -1094,6 +1102,36 @@ class ArtifactVerifierTests(unittest.TestCase):
             self.assertNotEqual(bad, map_text)
             with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "descriptor preflight.*disagrees"):
                 validate_boot_descriptor_preflight(kernel, bad, 0x1000, 0x50000)
+
+    def test_descriptor_scan_rejects_each_changed_byte(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for offset in range(DESCRIPTOR_SCAN_LENGTH):
+            changed = bytearray(kernel)
+            changed[DESCRIPTOR_SCAN_START + offset] ^= 1
+            with self.subTest(offset=offset), self.assertRaisesRegex(ValueError, "descriptor scan.*certificate"):
+                validate_boot_descriptor_scan(bytes(changed), map_text, 0x1000, 0x50000)
+
+    def test_descriptor_scan_rejects_misdirected_targets(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for address, symbol in (
+            (0x3dc03, "boot_map_descriptor_find.descriptor_none_pop"),
+            (0x3dbfb, "boot_map_descriptor_find.descriptor_next"),
+            (0x2717f4, "boot_map_descriptor_diag_overlap_count"),
+            (0x2717f8, "boot_map_descriptor_diag_type"),
+            (0x271800, "boot_map_descriptor_diag_base"),
+            (0x271808, "boot_map_descriptor_diag_length"),
+            (0x2717fc, "boot_map_descriptor_diag_flags"),
+            (0x3dc05, "boot_map_descriptor_find.descriptor_return"),
+            (0x3db73, "boot_map_descriptor_find.descriptor_loop"),
+            (0x3dc14, "boot_map_descriptor_find.descriptor_none"),
+            (0x3dc17, "boot_map_require_wb"),
+        ):
+            old = f"{address:x} {address:x} 0 1 {symbol}\n"
+            new = f"{address + 1:x} {address + 1:x} 0 1 {symbol}\n"
+            bad = map_text.replace(old, new)
+            self.assertNotEqual(bad, map_text)
+            with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "descriptor scan.*disagrees"):
+                validate_boot_descriptor_scan(kernel, bad, 0x1000, 0x50000)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map(entry=0x2000)

@@ -39,6 +39,7 @@ BOOT_PLANNER_FRAMEBUFFER_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlanne
 BOOT_PLANNER_SEAL_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerSeal.hex"
 BOOT_PLANNER_RETURN_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerReturn.hex"
 BOOT_DESCRIPTOR_PREFLIGHT_HEX = ROOT / "formal" / "ProjectAssembly" / "BootDescriptorPreflight.hex"
+BOOT_DESCRIPTOR_SCAN_HEX = ROOT / "formal" / "ProjectAssembly" / "BootDescriptorScan.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -1005,6 +1006,48 @@ def validate_boot_descriptor_preflight(kernel: bytes, map_text: str, text_start:
         fail("descriptor preflight loop boundary disagrees with linker map")
 
 
+def validate_boot_descriptor_scan(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind descriptor scan, diagnostic writes, loop and return."""
+    start = _map_value(map_text, "boot_map_descriptor_find") + 250
+    expected = bytes.fromhex(BOOT_DESCRIPTOR_SCAN_HEX.read_text(encoding="ascii"))
+    if len(expected) != 164 or not text_start <= start < start + 164 <= text_end:
+        fail("descriptor scan certificate window is invalid")
+    if kernel[start:start + 164] != expected:
+        fail("linked descriptor scan differs from certificate")
+    for pos, width, next_pc, symbol, is_text in (
+        (5, 4, 9, "boot_map_descriptor_find.descriptor_none_pop", True),
+        (27, 1, 28, "boot_map_descriptor_find.descriptor_next", True),
+        (40, 1, 41, "boot_map_descriptor_find.descriptor_next", True),
+        (48, 1, 49, "boot_map_descriptor_find.descriptor_next", True),
+        (53, 1, 54, "boot_map_descriptor_find.descriptor_next", True),
+        (58, 1, 59, "boot_map_descriptor_find.descriptor_next", True),
+        (61, 4, 65, "boot_map_descriptor_diag_overlap_count", False),
+        (71, 4, 75, "boot_map_descriptor_diag_type", False),
+        (78, 4, 82, "boot_map_descriptor_diag_base", False),
+        (85, 4, 89, "boot_map_descriptor_diag_length", False),
+        (96, 4, 100, "boot_map_descriptor_diag_flags", False),
+        (104, 1, 105, "boot_map_descriptor_find.descriptor_next", True),
+        (113, 1, 114, "boot_map_descriptor_find.descriptor_next", True),
+        (118, 1, 119, "boot_map_descriptor_find.descriptor_next", True),
+        (123, 1, 124, "boot_map_descriptor_find.descriptor_next", True),
+        (135, 1, 136, "boot_map_descriptor_find.descriptor_return", True),
+        (140, 4, 144, "boot_map_descriptor_find.descriptor_loop", True),
+    ):
+        target = start + next_pc + struct.unpack_from("<b" if width == 1 else "<i", kernel, start + pos)[0]
+        if target != _map_value(map_text, symbol) or (is_text and not text_start <= target < text_end):
+            fail("descriptor scan relative target disagrees with linker map")
+    for offset, symbol in (
+        (0, "boot_map_descriptor_find.descriptor_loop"),
+        (136, "boot_map_descriptor_find.descriptor_next"),
+        (144, "boot_map_descriptor_find.descriptor_none_pop"),
+        (146, "boot_map_descriptor_find.descriptor_return"),
+        (161, "boot_map_descriptor_find.descriptor_none"),
+        (164, "boot_map_require_wb"),
+    ):
+        if start + offset != _map_value(map_text, symbol):
+            fail("descriptor scan entry disagrees with linker map")
+
+
 def validate_boot_overlap_calls(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Certify the first three planner overlap CALL and TEST/JNE sites."""
     planner = _map_value(map_text, "boot_map_plan_build")
@@ -1123,6 +1166,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_planner_seal(kernel, map_text, text_address, text_address + text_size)
     validate_boot_planner_return(kernel, map_text, text_address, text_address + text_size)
     validate_boot_descriptor_preflight(kernel, map_text, text_address, text_address + text_size)
+    validate_boot_descriptor_scan(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),

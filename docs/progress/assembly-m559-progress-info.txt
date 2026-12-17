@@ -18,3 +18,10 @@ certify the descriptor scan and return.
 Local objdump extraction of the archived M547 linked kernel checked all
 250 bytes and 21 signed relative destinations and 11 operands.
 NASM, Lean and QEMU unavailable locally; exact-head CI is authoritative.
+
+M559 exact-head validation: PR #489, head 21be3968363366edd3dca31bd4d7f8ca6219d875,
+Actions run 50053636578. Lean built 133 jobs with warnings fatal; axiom
+audit checked 7,381 declarations within propext, Classical.choice and
+Quot.sound; unchecked-proof fixture rejected. Both mandatory jobs
+passed, including assembly/link, QEMU/OVMF boot and fault-path checks.
+Auto-merge commit d4975db7d8f5d8c403594ac464fcedf82633391a.
