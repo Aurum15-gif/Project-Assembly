@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M581)
+## Stage 7 status and next steps (M582)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -388,7 +388,8 @@ Debian userland needs much more, in roughly this order:
    M579 certifies the five-register helper return and saved-span restoration.
    M580 composes the variable traversal and conditional per-tick saved-span integrity.
    M581 derives stable frame geometry, saved-span induction and a bounded backedge trace.
-   Next establish matching-width totality and count+1 fuel sufficiency, then helper return composition and stack/local preservation
+   M582 proves matching-width totality and count+1 fuel sufficiency under explicit byte, width and separation premises.
+   Next establish helper return composition and stack/local preservation
    through normalization, installation and rewalk, block-copy semantics and
    alternate caller/direct-map arena provenance, reference updates, pinning
    and the reclamation loop.

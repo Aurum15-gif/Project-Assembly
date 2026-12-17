@@ -667,3 +667,4 @@ Notes:
 | M578 | Certify cache segment boundary updates and variable exits | [progress note](progress/assembly-m578-progress-info.txt) |
 | M579 | Certify cache segment helper five-register return | [progress note](progress/assembly-m579-progress-info.txt) |
 | M580 | Compose linked ordered variable traversal slices | [progress note](progress/assembly-m580-progress-info.txt) |
+| M581 | Derive variable traversal frame and count invariant | [progress note](progress/assembly-m581-progress-info.txt) |

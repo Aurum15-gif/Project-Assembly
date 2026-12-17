@@ -19,3 +19,11 @@ No production changes or test retirements.
 
 Local Lean, NASM and QEMU unavailable. Mandatory exact-head CI
 authoritative.
+
+M581 exact-head validation: PR #511, head 61c3f96f63b600662d47662145ae33737a4ee79d,
+Actions run 50100537024 (#3888). Run #3886 failed Lean on the DONE
+rewrite; #3887 failed on a deprecated lemma warning. Both corrected
+without changing theorem statements. Lean built 197 jobs; axiom audit
+accepted 10,608 declarations and rejected the unchecked-proof fixture.
+Native assembly/link, QEMU/OVMF boot and required fault-path checks passed.
+Automatically merged as 1bd60874228635e3a82b871d3da9ab1062aaeefa.

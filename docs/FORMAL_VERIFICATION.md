@@ -2637,3 +2637,28 @@ No production changes or test retirements.
 
 Local Lean, NASM and QEMU unavailable. Mandatory exact-head CI
 authoritative.
+
+M581 exact-head validation: PR #511, head 61c3f96f63b600662d47662145ae33737a4ee79d,
+Actions run 50100537024 (#3888). Run #3886 failed Lean on the DONE
+rewrite; #3887 failed on a deprecated lemma warning. Both corrected
+without changing theorem statements. Lean built 197 jobs; axiom audit
+accepted 10,608 declarations and rejected the unchecked-proof fixture.
+Native assembly/link, QEMU/OVMF boot and required fault-path checks passed.
+Automatically merged as 1bd60874228635e3a82b871d3da9ab1062aaeefa.
+
+## Variable traversal totality and sufficient fuel (M582)
+
+M582 — Variable traversal totality and sufficient fuel
+
+BootCacheTraversalTotality.lean proves byte bounds for little-endian reads
+and preservation by stores, overlap result DWORD widths, and preservation
+of byte validity/current type/match-count width through every routed tick.
+Under initial byte validity and current-type width, the linked tick
+returns a loop or terminal result rather than a model-only sentinel.
+With count <= 32 and count/local separation, induction on fuel uses
+M581's stable count and exact backedge advance to prove count+1 visits
+suffice for the linked traversal to reach the return boundary, including
+undefined-overlap early exits. No new production instructions or test
+retirements. Actual mapping/nonaliasing, row-storage provenance, caller
+width/separation derivation, fixed path and whole-helper return composition
+remain open. Local Lean, NASM and QEMU unavailable; exact-head CI pending.
