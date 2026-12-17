@@ -32,3 +32,7 @@ locally. Five privilege-dependent bootstrap tests skipped. Ten independent
 Lean kernel reductions checked empty, deleted and active records, high
 cursors, partial tails, a slash and an invalid inode. The optional
 wrong-parent test timing mismatch and unmeasured Debian baseline remain.
+
+PR #453 merged automatically as 77472f1a3269e4d5ccb8efa8bf2ea7d3d3f322be.
+The Native build and UEFI boot validation workflow completed successfully
+on 9415f32b41064e64c13c24d97a9c80d0d83af5bb in run 49980822007.
