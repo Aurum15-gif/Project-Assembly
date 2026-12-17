@@ -57,3 +57,4 @@ import ProjectAssembly.BootCacheRangePreflight
 import ProjectAssembly.BootCacheCr0Width
 import ProjectAssembly.BootCachePat
 import ProjectAssembly.BootCacheMtrrCapability
+import ProjectAssembly.BootCacheArrayStorage

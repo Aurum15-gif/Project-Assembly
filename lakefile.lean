@@ -82,7 +82,10 @@ input_file bootCachePatBytes where
 input_file bootCacheMtrrCapabilityBytes where
   path := "formal/ProjectAssembly/BootCacheMtrrCapability.hex"
 
+input_file bootCacheArrayStorageBytes where
+  path := "formal/ProjectAssembly/BootCacheArrayStorage.hex"
+
 @[default_target]
 lean_lib ProjectAssembly where
   srcDir := "formal"
-  needs := #[ext4ValidatorBytes, bootPlannerEntryBytes, bootPlannerPreflightBytes, bootPlannerOverlapRestBytes, bootPlannerRawMapBytes, bootPlannerRawOverlapBytes, bootPlannerDescriptorArrayBytes, bootPlannerDescriptorOverlapBytes, bootPlannerPagingValidationBytes, bootPlannerCacheImageBytes, bootPlannerOutputInitBytes, bootPlannerSectionCallsBytes, bootPlannerBootInfoPageBytes, bootPlannerRawMapPageBytes, bootPlannerApPageBytes, bootPlannerAcpiLoopBytes, bootPlannerFramebufferBytes, bootPlannerSealBytes, bootPlannerReturnBytes, bootDescriptorPreflightBytes, bootDescriptorScanBytes, bootCacheWrapperBytes, bootCacheRangePreflightBytes, bootCacheCr0WidthBytes, bootCachePatBytes, bootCacheMtrrCapabilityBytes]
+  needs := #[ext4ValidatorBytes, bootPlannerEntryBytes, bootPlannerPreflightBytes, bootPlannerOverlapRestBytes, bootPlannerRawMapBytes, bootPlannerRawOverlapBytes, bootPlannerDescriptorArrayBytes, bootPlannerDescriptorOverlapBytes, bootPlannerPagingValidationBytes, bootPlannerCacheImageBytes, bootPlannerOutputInitBytes, bootPlannerSectionCallsBytes, bootPlannerBootInfoPageBytes, bootPlannerRawMapPageBytes, bootPlannerApPageBytes, bootPlannerAcpiLoopBytes, bootPlannerFramebufferBytes, bootPlannerSealBytes, bootPlannerReturnBytes, bootDescriptorPreflightBytes, bootDescriptorScanBytes, bootCacheWrapperBytes, bootCacheRangePreflightBytes, bootCacheCr0WidthBytes, bootCachePatBytes, bootCacheMtrrCapabilityBytes, bootCacheArrayStorageBytes]
