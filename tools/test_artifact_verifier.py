@@ -32,6 +32,7 @@ from verify_artifacts import (
     BOOT_PLANNER_CACHE_IMAGE_HEX,
     BOOT_PLANNER_OUTPUT_INIT_HEX,
     BOOT_PLANNER_SECTION_CALLS_HEX,
+    BOOT_PLANNER_BOOTINFO_PAGE_HEX,
     KERNEL_MAGIC,
     main as verify_main,
     validate_ap_trampoline,
@@ -42,6 +43,7 @@ from verify_artifacts import (
     validate_boot_planner_paging_validation,
     validate_boot_planner_cache_image,
     validate_boot_planner_section_calls,
+    validate_boot_planner_bootinfo_page,
     validate_kernel,
     validate_pe,
 )
@@ -112,6 +114,8 @@ PLANNER_OUTPUT_INIT_START = PLAN_ENTRY + 0x6F8
 PLANNER_OUTPUT_INIT_LENGTH = 51
 PLANNER_SECTION_CALLS_START = PLAN_ENTRY + 0x72B
 PLANNER_SECTION_CALLS_LENGTH = 201
+PLANNER_BOOTINFO_PAGE_START = PLAN_ENTRY + 0x7F4
+PLANNER_BOOTINFO_PAGE_LENGTH = 117
 
 
 def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
@@ -165,6 +169,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     image[PLANNER_OUTPUT_INIT_START:PLANNER_OUTPUT_INIT_START + PLANNER_OUTPUT_INIT_LENGTH] = output_init
     section_calls = bytes.fromhex(BOOT_PLANNER_SECTION_CALLS_HEX.read_text(encoding="ascii"))
     image[PLANNER_SECTION_CALLS_START:PLANNER_SECTION_CALLS_START + PLANNER_SECTION_CALLS_LENGTH] = section_calls
+    bootinfo_page = bytes.fromhex(BOOT_PLANNER_BOOTINFO_PAGE_HEX.read_text(encoding="ascii"))
+    image[PLANNER_BOOTINFO_PAGE_START:PLANNER_BOOTINFO_PAGE_START + PLANNER_BOOTINFO_PAGE_LENGTH] = bootinfo_page
     symbols = (
         (OVERLAP_START, "boot_map_ranges_overlap"),
         (0x1C2920, "boot_map_plan_info_record"),
@@ -176,6 +182,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (0x1C67C0, "kernel_stack_bottom"),
         (0x1CA7C0, "kernel_stack_top"),
         (EMIT_ENTRY, "boot_map_emit_range"),
+        (0x3DA79, "boot_map_descriptor_find"),
+        (0x3DC17, "boot_map_require_wb"),
         (SECTION_ENTRY, "boot_map_emit_kernel_section"),
         (PLAN_ENTRY + 0xC30, "boot_map_plan_build.plan_helper_error"),
         (0x2717C0, "boot_map_plan_failure_stage"),
@@ -783,6 +791,32 @@ class ArtifactVerifierTests(unittest.TestCase):
             self.assertNotEqual(bad, map_text)
             with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "planner section calls relative target"):
                 validate_boot_planner_section_calls(kernel, bad, 0x1000, 0x50000)
+
+    def test_bootinfo_page_rejects_each_changed_byte(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for offset in range(PLANNER_BOOTINFO_PAGE_LENGTH):
+            changed = bytearray(kernel)
+            changed[PLANNER_BOOTINFO_PAGE_START + offset] ^= 1
+            with self.subTest(offset=offset), self.assertRaisesRegex(ValueError, "planner BootInfo page.*certificate"):
+                validate_boot_planner_bootinfo_page(bytes(changed), map_text, 0x1000, 0x50000)
+
+    def test_bootinfo_page_rejects_misdirected_targets(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for address, symbol in (
+            (0x2717C0, "boot_map_plan_failure_stage"),
+            (PLAN_ENTRY + 0xC4E, "boot_map_plan_build.plan_descriptor"),
+            (0x3DA79, "boot_map_descriptor_find"),
+            (0x3DC17, "boot_map_require_wb"),
+            (PLAN_ENTRY + 0xC63, "boot_map_plan_build.plan_cache"),
+            (EMIT_ENTRY, "boot_map_emit_range"),
+            (PLAN_ENTRY + 0xC30, "boot_map_plan_build.plan_helper_error"),
+        ):
+            old = f"{address:x} {address:x} 0 1 {symbol}\n"
+            new = f"{address + 1:x} {address + 1:x} 0 1 {symbol}\n"
+            bad = map_text.replace(old, new)
+            self.assertNotEqual(bad, map_text)
+            with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "planner BootInfo page relative target"):
+                validate_boot_planner_bootinfo_page(kernel, bad, 0x1000, 0x50000)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map(entry=0x2000)

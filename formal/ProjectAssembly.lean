@@ -43,3 +43,4 @@ import ProjectAssembly.BootPlannerPagingValidation
 import ProjectAssembly.BootPlannerCacheImage
 import ProjectAssembly.BootPlannerOutputInit
 import ProjectAssembly.BootPlannerSectionCalls
+import ProjectAssembly.BootPlannerBootInfoPage

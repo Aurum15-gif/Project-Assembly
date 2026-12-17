@@ -1688,3 +1688,34 @@ KERNEL.BIN and kernel.map artifact. All 201 bytes, 36 instruction
 boundaries, 20 relative targets and four stage/flag/owner tuples were
 checked against the artifact. NASM, Lean and QEMU are unavailable
 locally; exact-head CI is authoritative.
+
+M551 exact-head validation: PR #481, head 8e6c00ff9efc0996af6d89853e202d129b726cf9,
+Actions run 50043303907. Lean 4.37.0 built 109 jobs, axiom audit checked
+5,546 declarations with only allowlisted propext, Classical.choice and
+Quot.sound; unchecked-proof fixture rejected. Both mandatory jobs passed,
+including native assembly/link, QEMU/OVMF boot and fault-path validation.
+Auto-merge commit 704bf31d01327433f67b5ffd69f797da7f79a3f0.
+
+## BootInfo-page emission sequence (M552)
+
+M552 — BootInfo-page emission sequence
+
+BootPlannerBootInfoPage.lean binds the 117-byte linked slice at planner
+PC 0x7f4 through 0x869 (exclusive), including 25 instructions, one stage
+store, three helper CALLs and four rejection branches. The kernel checks
+the eight relative destinations and immediate operands, including
+stage 5, the alignment mask, 4096-byte lengths, EFI_LOADER_DATA and R/NX
+loader-data publication flags/owner. The Lean model ties the three
+argument records to the prior context inputs, proves the ordered
+descriptor lookup, WB-cache requirement and range emission results, and
+proves misalignment, missing-descriptor, cache-error, emit-error and
+successful fallthrough paths with typed QWORD/DWORD helper returns.
+
+The physical frame/context reads, R12 and RBX preservation, hardware
+stage store, mapped page bounds and actual callback semantics are still
+premises. No production instructions change or tests retire. Next cover
+the raw memory-map page-rounded extent and its descriptor/cache/emission
+sequence. Local objdump/Python extraction of the validated M547 artifact
+checked 117 bytes and 25 instruction boundaries, and signed displacement
+and immediate checks confirmed all eight targets and operands. NASM,
+Lean and QEMU are unavailable locally; exact-head CI is authoritative.
