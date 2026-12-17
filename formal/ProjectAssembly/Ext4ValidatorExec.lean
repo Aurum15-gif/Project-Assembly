@@ -32,7 +32,7 @@ def guardBranchTaken (condition : Condition) (state : GuardState) : Bool :=
   | .above => !state.carry && !state.zero
 
 /--
-Architectural effects for the three scalar instructions used by the guards.
+Architectural effects for the scalar instructions covered by the current guards.
 Unsupported operations deliberately have no semantics in this partial
 interpreter; later milestones extend it rather than silently approximating them.
 -/
@@ -258,13 +258,15 @@ theorem blockGuardExecution_refines (block : Nat)
   · simp [blockGuardExecution, runGuardUntil, executeGuardAt,
       fetch_cmp_block_min, fetch_jb_block_min, executeGuardScalar,
       guardBranchTaken, initialGuardState, hBlock, hMin, hMax, low,
-      ext4BlockGuard, hJb, hJa]
+      ext4BlockGuard, hJb, hJa, x86Cmp32, Nat.mod_eq_of_lt hBlock,
+      Nat.mod_eq_of_lt hMin, Nat.mod_eq_of_lt hMax]
   · by_cases high : 4096 < block
     · simp [blockGuardExecution, runGuardUntil, executeGuardAt,
         fetch_cmp_block_min, fetch_jb_block_min, fetch_cmp_block_max,
         fetch_ja_block_max, executeGuardScalar, guardBranchTaken,
         initialGuardState, hBlock, hMin, hMax, low, high,
-        ext4BlockGuard, hJb, hJa]
+        ext4BlockGuard, hJb, hJa, x86Cmp32, Nat.mod_eq_of_lt hBlock,
+        Nat.mod_eq_of_lt hMin, Nat.mod_eq_of_lt hMax]
     · have hLower : 1024 ≤ block := by omega
       have hUpper : block ≤ 4096 := by omega
       have hSubMask := hMaskSub hLower
@@ -274,13 +276,15 @@ theorem blockGuardExecution_refines (block : Nat)
           fetch_ja_block_max, fetch_block_mask_lea, fetch_block_mask_test,
           fetch_jne_block_mask, executeGuardScalar, guardBranchTaken,
           initialGuardState, hBlock, hMin, hMax, low, high, hLower, hUpper,
-          hSubMask, mask, ext4BlockGuard, hJb, hJa]
+          hSubMask, mask, ext4BlockGuard, hJb, hJa, x86Cmp32,
+          Nat.mod_eq_of_lt hBlock, Nat.mod_eq_of_lt hMin, Nat.mod_eq_of_lt hMax]
       · simp [blockGuardExecution, runGuardUntil, executeGuardAt,
           fetch_cmp_block_min, fetch_jb_block_min, fetch_cmp_block_max,
           fetch_ja_block_max, fetch_block_mask_lea, fetch_block_mask_test,
           fetch_jne_block_mask, executeGuardScalar, guardBranchTaken,
           initialGuardState, hBlock, hMin, hMax, low, high, hLower, hUpper,
-          hSubMask, mask, ext4BlockGuard, hJb, hJa]
+          hSubMask, mask, ext4BlockGuard, hJb, hJa, x86Cmp32,
+          Nat.mod_eq_of_lt hBlock, Nat.mod_eq_of_lt hMin, Nat.mod_eq_of_lt hMax]
 
 /-- Each instruction in the block guard is covered by M510's linked-byte premise. -/
 theorem linked_fetch_cmp_block_min {kernel : List Nat} {base : Nat}
