@@ -138,8 +138,8 @@ memory mapping, absence of faults and hardware iteration refinement
 are premises; clear_succ proves the abstract per-iteration effect. -/
 def repZero (s : Machine) : Option Machine :=
   if s.rax = 0 ∧ s.df = false then
-    some { s with mem := clearWords s.mem s.rdi s.rcx,
-      rdi := (s.rdi + 8 * s.rcx) % word64Modulus, rcx := 0 }
+    some { rax := s.rax, rdi := (s.rdi + 8 * s.rcx) % word64Modulus,
+           rcx := 0, df := s.df, mem := clearWords s.mem s.rdi s.rcx }
   else none
 
 def step (i : Inputs) (pc : Nat) (s : Machine) : Option (Nat × Machine) :=
@@ -216,20 +216,20 @@ theorem planMemory_inside (i : Inputs) (m : ByteMemory) (off : Nat)
     planMemory i m (i.plan + off) = planByte i off := by
   unfold planMemory planByte
   by_cases h12 : 12 ≤ off ∧ off < 16
-  · rw [if_pos h12, writeLE_outside _ _ _ _ _ (by omega),
+  · rw [ite_eq_left h12, writeLE_outside _ _ _ _ _ (by omega),
       writeLE_inside _ _ _ _ _ (by omega) (by omega)]
     congr 1 <;> omega
-  · rw [if_neg h12]
+  · rw [ite_eq_right h12]
     by_cases h16 : 16 ≤ off ∧ off < 20
-    · rw [if_pos h16, writeLE_outside _ _ _ _ _ (by omega),
+    · rw [ite_eq_left h16, writeLE_outside _ _ _ _ _ (by omega),
         writeLE_outside _ _ _ _ _ (by omega),
         writeLE_inside _ _ _ _ _ (by omega) (by omega)]
       congr 1 <;> omega
-    · rw [if_neg h16]
+    · rw [ite_eq_right h16]
       by_cases h24 : 24 ≤ off ∧ off < 32
-      · rw [if_pos h24, writeLE_inside _ _ _ _ _ (by omega) (by omega)]
+      · rw [ite_eq_left h24, writeLE_inside _ _ _ _ _ (by omega) (by omega)]
         congr 1 <;> omega
-      · rw [if_neg h24, writeLE_outside _ _ _ _ _ (by omega),
+      · rw [ite_eq_right h24, writeLE_outside _ _ _ _ _ (by omega),
           writeLE_outside _ _ _ _ _ (by omega),
           writeLE_outside _ _ _ _ _ (by omega),
           clear_inside _ _ _ _ (by omega) (by omega)]
@@ -266,7 +266,7 @@ theorem linked_accepts {kernel : List Nat} {planner : Nat}
     (linked : Linked kernel planner) (i : Inputs) (s : Machine) (valid : Valid i) :
     linkedRun kernel planner i s = some (0x72b, acceptedState i s) := by
   unfold linkedRun
-  rw [if_pos linked.bytes]
+  rw [ite_eq_left linked.bytes]
   exact run_accepts i s valid
 
 end ProjectAssembly.BootPlannerOutputInit
