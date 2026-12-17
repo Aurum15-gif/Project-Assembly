@@ -197,7 +197,7 @@ refinement remain open. No installed page table is claimed. -/
 theorem linkedDataPublication {kernel : List Nat}
     {emitEntry sectionEntry planEntry dataOffset : Nat}
     (layout : KernelScratchLayout)
-    (section : BootSection.Linked kernel sectionEntry planEntry dataOffset layout.memoryEndOffset)
+    (sectionLinked : BootSection.Linked kernel sectionEntry planEntry dataOffset layout.memoryEndOffset)
     (linked : Linked kernel emitEntry sectionEntry)
     (dataBeforeBss : dataOffset ≤ layout.bssStartOffset)
     (noCarry : layout.imageBase + layout.memoryEndOffset + 4095 < word64Modulus)
@@ -218,7 +218,7 @@ theorem linkedDataPublication {kernel : List Nat}
       lo ≤ layout.scratchAddress ∧ layout.scratchAddress + 4096 ≤ lo + (hi - lo) ∧
       slotAddress ctx s.count + 24 < word64Modulus := by
   obtain ⟨lo, hi, _call, round, _loAligned, _hiAligned, before, after⟩ :=
-    BootSection.linkedDataScratchCoverage layout section dataBeforeBss noCarry
+    BootSection.linkedDataScratchCoverage layout sectionLinked dataBeforeBss noCarry
   let row : RangeRow := ⟨lo, hi - lo, 5, 0x4b444154⟩
   have success := linkedTail_success linked ctx s row (by decide) plan ranges align capacity limit
   refine ⟨lo, hi, publish s row, round, linkedEmitCall_refines linked lo hi 5 0x4b444154,
