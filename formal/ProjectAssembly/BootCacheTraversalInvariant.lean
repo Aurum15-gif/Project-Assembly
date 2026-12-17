@@ -240,7 +240,7 @@ theorem tick_done (entry : Nat) (s : State) (rdx : Nat)
   change (BootCacheOrderedTraversal.route entry (BootCacheOrderedTraversal.checkedOverlap entry) ((BootCacheOrderedTraversal.selectionLayout entry).doneEntry, s)).bind
     (fun q => some (BootCacheBoundaryUpdate.run 0xffffffff (BootCacheOrderedTraversal.boundaryLayout entry) q.1 rdx q.2)) = _
   unfold BootCacheOrderedTraversal.route
-  rw [if_pos (show (BootCacheOrderedTraversal.selectionLayout entry).doneEntry = (BootCacheOrderedTraversal.selectionLayout entry).doneEntry from rfl)] <;> rfl
+  rw [ite_eq_left (show (BootCacheOrderedTraversal.selectionLayout entry).doneEntry = (BootCacheOrderedTraversal.selectionLayout entry).doneEntry from rfl)] <;> rfl
 
 theorem tick_backedge_inside (entry : Nat) (s : State) (rdx : Nat) (out : BootCacheOrderedTraversal.Result)
     (h : BootCacheOrderedTraversal.tick entry s rdx = some out)
