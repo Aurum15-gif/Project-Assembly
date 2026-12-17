@@ -1547,3 +1547,41 @@ structural check confirmed both helper destinations and both shared
 rejection targets. NASM, Lean and QEMU are unavailable locally; exact-head
 CI is authoritative.
 
+
+
+M547 exact-head validation: PR #477, head 49913cc394bf16396586149f540bf48b6ce574c7,
+Actions run 50033839831. Lean 4.37.0 built 97 jobs with warnings as errors;
+axiom audit checked 4,827 declarations, only allowlisted propext,
+Classical.choice and Quot.sound; unchecked-proof fixture rejected. Native
+validation report marked native build and virtual boot verified. Source/ABI/
+build-manifest audits, boot/artifact tests, build-transaction tests, firmware
+and memory suites, native assembly/link, QEMU/OVMF boot, CPL3 write-return and
+exit-status tests, NMI, machine-check and double-fault tests all passed.
+Optional Debian login-shell baseline was skipped. Auto-merge commit
+774252e954421ab26052a5cd4f5087d9d277e933.
+
+## Paging metadata validation (M548)
+
+M548 — Paging metadata validation
+
+BootPlannerPagingValidation.lean certifies the 316-byte linked slice at
+planner PC 0x53a through 0x676 (exclusive). It covers the saved plan-pointer
+load, scratch and diagnostic initialization, supported paging flags,
+four/five-level mode selection, virtual-address width and LA57 consistency,
+and physical-address width bounds (32 through 52 bits). The certificate
+binds 22 relative control-flow edges and 15 RIP-relative global diagnostic
+stores to their linker symbols.
+
+The Lean model proves the valid path and ten distinct rejection details.
+It composes M541's validated plan/PAGING_INFO pointer bounds and M543's
+saved plan-pointer local; the mapped PAGING_INFO snapshot, field offsets,
+DWORD load semantics, physical stack/global stores and their memory mapping
+remain explicit assumptions. No production instructions change and no
+tests retire. Next certify cache/PAT policy checks and the kernel-image
+bounds before page mapping and callback paths.
+
+Local validation used the M547 native artifact's linked KERNEL.BIN and
+kernel.map, objdump disassembly, and Python structural checks of all 316
+bytes, 22 branches and 15 data-store targets. NASM, Lean and QEMU are
+unavailable locally; exact-head CI is authoritative.
+

@@ -27,6 +27,7 @@ BOOT_PLANNER_RAW_MAP_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerRaw
 BOOT_PLANNER_RAW_OVERLAP_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerRawOverlap.hex"
 BOOT_PLANNER_DESCRIPTOR_ARRAY_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerDescriptorArray.hex"
 BOOT_PLANNER_DESCRIPTOR_OVERLAP_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerDescriptorOverlap.hex"
+BOOT_PLANNER_PAGING_VALIDATION_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerPagingValidation.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -589,6 +590,79 @@ def validate_boot_planner_descriptor_overlap(kernel: bytes, map_text: str, text_
             fail("descriptor-array overlap branch target disagrees with linker map")
 
 
+def validate_boot_planner_paging_validation(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Certify paging metadata validation, all branch targets and diagnostic stores."""
+    planner = _map_value(map_text, "boot_map_plan_build")
+    reject = _map_value(map_text, "boot_map_plan_build.plan_paging")
+    start = planner + 0x53A
+    expected = bytes.fromhex(BOOT_PLANNER_PAGING_VALIDATION_HEX.read_text(encoding="ascii"))
+    if len(expected) != 316 or not text_start <= start < start + 316 <= text_end:
+        fail("paging validation certificate window is invalid")
+    if kernel[start:start + 316] != expected:
+        fail("linked paging validation differs from certificate")
+    branches = (
+        (0x45, 2, "boot_map_plan_build.plan_paging_flags_nonzero"),
+        (0x51, 5, "boot_map_plan_build.plan_paging"),
+        (0x5E, 2, "boot_map_plan_build.plan_paging_valid_flag"),
+        (0x6A, 5, "boot_map_plan_build.plan_paging"),
+        (0x74, 2, "boot_map_plan_build.plan_paging_flags_supported"),
+        (0x80, 5, "boot_map_plan_build.plan_paging"),
+        (0x8C, 2, "boot_map_plan_build.plan_four_level"),
+        (0x91, 2, "boot_map_plan_build.plan_five_level"),
+        (0x9D, 5, "boot_map_plan_build.plan_paging"),
+        (0xA7, 2, "boot_map_plan_build.plan_five_width"),
+        (0xB3, 5, "boot_map_plan_build.plan_paging"),
+        (0xBF, 2, "boot_map_plan_build.plan_five_la57"),
+        (0xCB, 5, "boot_map_plan_build.plan_paging"),
+        (0xD8, 2, "boot_map_plan_build.plan_paging_valid"),
+        (0xDF, 2, "boot_map_plan_build.plan_four_width"),
+        (0xEB, 5, "boot_map_plan_build.plan_paging"),
+        (0xF7, 2, "boot_map_plan_build.plan_four_la57"),
+        (0x103, 5, "boot_map_plan_build.plan_paging"),
+        (0x117, 2, "boot_map_plan_build.plan_phys_width_low"),
+        (0x123, 5, "boot_map_plan_build.plan_paging"),
+        (0x12B, 2, "boot_map_plan_build.plan_phys_width_valid"),
+        (0x137, 5, "boot_map_plan_build.plan_paging"),
+    )
+    for offset, length, symbol in branches:
+        if length == 2:
+            displacement = struct.unpack_from("<b", kernel, start + offset + 1)[0]
+        else:
+            displacement = struct.unpack_from("<i", kernel, start + offset + 1)[0]
+        target = start + offset + length + displacement
+        expected_target = reject if symbol == "boot_map_plan_build.plan_paging" else _map_value(map_text, symbol)
+        if target != expected_target or not text_start <= target < text_end:
+            fail("paging validation branch target disagrees with linker map")
+
+    stores = (
+        (0x0D, 10, 2, "boot_map_plan_helper_status"),
+        (0x17, 11, 3, "boot_map_plan_pages_diag"),
+        (0x22, 10, 2, "boot_map_plan_ranges_diag"),
+        (0x2C, 11, 3, "boot_map_plan_tables_diag"),
+        (0x37, 10, 2, "boot_map_plan_paging_detail"),
+        (0x47, 10, 2, "boot_map_plan_paging_detail"),
+        (0x60, 10, 2, "boot_map_plan_paging_detail"),
+        (0x76, 10, 2, "boot_map_plan_paging_detail"),
+        (0x93, 10, 2, "boot_map_plan_paging_detail"),
+        (0xA9, 10, 2, "boot_map_plan_paging_detail"),
+        (0xC1, 10, 2, "boot_map_plan_paging_detail"),
+        (0xE1, 10, 2, "boot_map_plan_paging_detail"),
+        (0xF9, 10, 2, "boot_map_plan_paging_detail"),
+        (0x119, 10, 2, "boot_map_plan_paging_detail"),
+        (0x12D, 10, 2, "boot_map_plan_paging_detail"),
+    )
+    for offset, length, displacement_offset, symbol in stores:
+        if displacement_offset == 3:
+            if kernel[start + offset:start + offset + 3] != b"\x48\xc7\x05":
+                fail("paging validation QWORD diagnostic store opcode is inconsistent")
+        elif kernel[start + offset:start + offset + 2] != b"\xc7\x05":
+            fail("paging validation DWORD diagnostic store opcode is inconsistent")
+        displacement = struct.unpack_from("<i", kernel, start + offset + displacement_offset)[0]
+        target = start + offset + length + displacement
+        if target != _map_value(map_text, symbol):
+            fail("paging validation diagnostic store target disagrees with linker map")
+
+
 def validate_boot_overlap_calls(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Certify the first three planner overlap CALL and TEST/JNE sites."""
     planner = _map_value(map_text, "boot_map_plan_build")
@@ -695,6 +769,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_planner_raw_overlap(kernel, map_text, text_address, text_address + text_size)
     validate_boot_planner_descriptor_array(kernel, map_text, text_address, text_address + text_size)
     validate_boot_planner_descriptor_overlap(kernel, map_text, text_address, text_address + text_size)
+    validate_boot_planner_paging_validation(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),

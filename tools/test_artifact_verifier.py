@@ -28,6 +28,7 @@ from verify_artifacts import (
     BOOT_PLANNER_RAW_OVERLAP_HEX,
     BOOT_PLANNER_DESCRIPTOR_ARRAY_HEX,
     BOOT_PLANNER_DESCRIPTOR_OVERLAP_HEX,
+    BOOT_PLANNER_PAGING_VALIDATION_HEX,
     KERNEL_MAGIC,
     main as verify_main,
     validate_ap_trampoline,
@@ -35,6 +36,7 @@ from verify_artifacts import (
     validate_boot_planner_raw_overlap,
     validate_boot_planner_descriptor_array,
     validate_boot_planner_descriptor_overlap,
+    validate_boot_planner_paging_validation,
     validate_kernel,
     validate_pe,
 )
@@ -97,6 +99,8 @@ PLANNER_DESCRIPTOR_ARRAY_START = PLAN_ENTRY + 0x468
 PLANNER_DESCRIPTOR_ARRAY_LENGTH = 136
 PLANNER_DESCRIPTOR_OVERLAP_START = PLAN_ENTRY + 0x4F0
 PLANNER_DESCRIPTOR_OVERLAP_LENGTH = 74
+PLANNER_PAGING_VALIDATION_START = PLAN_ENTRY + 0x53A
+PLANNER_PAGING_VALIDATION_LENGTH = 316
 
 
 def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
@@ -142,6 +146,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     image[PLANNER_DESCRIPTOR_ARRAY_START:PLANNER_DESCRIPTOR_ARRAY_START + PLANNER_DESCRIPTOR_ARRAY_LENGTH] = descriptor_array
     descriptor_overlap = bytes.fromhex(BOOT_PLANNER_DESCRIPTOR_OVERLAP_HEX.read_text(encoding="ascii"))
     image[PLANNER_DESCRIPTOR_OVERLAP_START:PLANNER_DESCRIPTOR_OVERLAP_START + PLANNER_DESCRIPTOR_OVERLAP_LENGTH] = descriptor_overlap
+    paging_validation = bytes.fromhex(BOOT_PLANNER_PAGING_VALIDATION_HEX.read_text(encoding="ascii"))
+    image[PLANNER_PAGING_VALIDATION_START:PLANNER_PAGING_VALIDATION_START + PLANNER_PAGING_VALIDATION_LENGTH] = paging_validation
     symbols = (
         (OVERLAP_START, "boot_map_ranges_overlap"),
         (0x1C2920, "boot_map_plan_info_record"),
@@ -156,6 +162,24 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (SECTION_ENTRY, "boot_map_emit_kernel_section"),
         (PLAN_ENTRY, "boot_map_plan_build"),
         (PLAN_ENTRY + 0xC39, "boot_map_plan_build.plan_context"),
+        (PLAN_ENTRY + 0x590, "boot_map_plan_build.plan_paging_flags_nonzero"),
+        (PLAN_ENTRY + 0x5A9, "boot_map_plan_build.plan_paging_valid_flag"),
+        (PLAN_ENTRY + 0x5BF, "boot_map_plan_build.plan_paging_flags_supported"),
+        (PLAN_ENTRY + 0x5DC, "boot_map_plan_build.plan_five_level"),
+        (PLAN_ENTRY + 0x5F2, "boot_map_plan_build.plan_five_width"),
+        (PLAN_ENTRY + 0x60A, "boot_map_plan_build.plan_five_la57"),
+        (PLAN_ENTRY + 0x614, "boot_map_plan_build.plan_four_level"),
+        (PLAN_ENTRY + 0x62A, "boot_map_plan_build.plan_four_width"),
+        (PLAN_ENTRY + 0x642, "boot_map_plan_build.plan_four_la57"),
+        (PLAN_ENTRY + 0x64A, "boot_map_plan_build.plan_paging_valid"),
+        (PLAN_ENTRY + 0x662, "boot_map_plan_build.plan_phys_width_low"),
+        (PLAN_ENTRY + 0x676, "boot_map_plan_build.plan_phys_width_valid"),
+        (PLAN_ENTRY + 0xC5C, "boot_map_plan_build.plan_paging"),
+        (0x2717C4, "boot_map_plan_paging_detail"),
+        (0x2717C8, "boot_map_plan_helper_status"),
+        (0x2717CC, "boot_map_plan_ranges_diag"),
+        (0x2717D0, "boot_map_plan_pages_diag"),
+        (0x2717D8, "boot_map_plan_tables_diag"),
         (PLAN_ENTRY + 0xC94, "boot_map_plan_build.plan_input_ret"),
         (PLAN_ENTRY + 0xC40, "boot_map_plan_build.plan_capacity"),
         (PLAN_ENTRY + 0xC6A, "boot_map_plan_build.plan_overflow"),
@@ -630,6 +654,44 @@ class ArtifactVerifierTests(unittest.TestCase):
             self.assertNotEqual(bad, map_text)
             with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, f"descriptor-array overlap {kind} target"):
                 validate_boot_planner_descriptor_overlap(kernel, bad, 0x1000, 0x50000)
+
+    def test_paging_validation_rejects_each_changed_byte(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for offset in range(PLANNER_PAGING_VALIDATION_LENGTH):
+            changed = bytearray(kernel)
+            changed[PLANNER_PAGING_VALIDATION_START + offset] ^= 1
+            with self.subTest(offset=offset), self.assertRaisesRegex(ValueError, "linked paging validation.*certificate"):
+                validate_kernel(bytes(changed), map_text)
+
+    def test_paging_validation_rejects_misdirected_branches_and_stores(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        targets = (
+            (PLAN_ENTRY + 0x590, "boot_map_plan_build.plan_paging_flags_nonzero"),
+            (PLAN_ENTRY + 0x5A9, "boot_map_plan_build.plan_paging_valid_flag"),
+            (PLAN_ENTRY + 0x5BF, "boot_map_plan_build.plan_paging_flags_supported"),
+            (PLAN_ENTRY + 0x614, "boot_map_plan_build.plan_four_level"),
+            (PLAN_ENTRY + 0x5DC, "boot_map_plan_build.plan_five_level"),
+            (PLAN_ENTRY + 0x5F2, "boot_map_plan_build.plan_five_width"),
+            (PLAN_ENTRY + 0x60A, "boot_map_plan_build.plan_five_la57"),
+            (PLAN_ENTRY + 0x62A, "boot_map_plan_build.plan_four_width"),
+            (PLAN_ENTRY + 0x642, "boot_map_plan_build.plan_four_la57"),
+            (PLAN_ENTRY + 0x64A, "boot_map_plan_build.plan_paging_valid"),
+            (PLAN_ENTRY + 0x662, "boot_map_plan_build.plan_phys_width_low"),
+            (PLAN_ENTRY + 0x676, "boot_map_plan_build.plan_phys_width_valid"),
+            (PLAN_ENTRY + 0xC5C, "boot_map_plan_build.plan_paging"),
+            (0x2717C4, "boot_map_plan_paging_detail"),
+            (0x2717C8, "boot_map_plan_helper_status"),
+            (0x2717CC, "boot_map_plan_ranges_diag"),
+            (0x2717D0, "boot_map_plan_pages_diag"),
+            (0x2717D8, "boot_map_plan_tables_diag"),
+        )
+        for address, symbol in targets:
+            old = f"{address:x} {address:x} 0 1 {symbol}\n"
+            new = f"{address + 1:x} {address + 1:x} 0 1 {symbol}\n"
+            bad = map_text.replace(old, new)
+            self.assertNotEqual(bad, map_text)
+            with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "paging validation .* target"):
+                validate_boot_planner_paging_validation(kernel, bad, 0x1000, 0x50000)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map(entry=0x2000)

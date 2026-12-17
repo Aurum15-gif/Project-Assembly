@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M547)
+## Stage 7 status and next steps (M548)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -346,12 +346,14 @@ Debian userland needs much more, in roughly this order:
    the saved raw-map extent from M544. M546 adds the 136-byte descriptor-array
    validation and checked bounds stores, with ten rejection targets. M547
    binds the two descriptor-array overlap CALLs and both TEST/JNZ rejection
-   branches to the linked helper and saved locals. Next prove remaining
-   context loads and page mappings,
-   descriptor/cache callbacks, and actual stack/local preservation through
-   the callback path, normalization, installation and rewalk, then block-copy
-   semantics and the alternate caller/direct-map arena provenance, followed
-   by reference updates, pin-map construction and the reclamation loop.
+   branches to the linked helper and saved locals. M548 certifies the paging
+   metadata block: supported flags, four/five-level mode, VA width, LA57,
+   physical width, ten rejection details, 22 control-flow edges and 15
+   diagnostic stores. Next certify cache/PAT policy and kernel-image bounds,
+   then page mappings, descriptor/cache callbacks and stack/local preservation
+   through normalization, installation and rewalk, block-copy semantics and
+   alternate caller/direct-map arena provenance, reference updates, pinning
+   and the reclamation loop.
 3. **Processes.** `fork`/`vfork`/`clone` with copied or copy-on-write address
    spaces and descriptor tables; `execve` from a running process, reusing
    `kernel_run_init`'s pipeline and `#!` handling; `wait4`/`waitid`,
