@@ -497,14 +497,13 @@ theorem fileTypeGuardExecution_refines (flag : Nat)
     (hFlag : flag < word32Modulus) :
     (fileTypeGuardExecution flag).map Prod.fst =
       some (if flag ≤ 1 then 0x4f else 0x110) := by
-  have hImmediate : (1 : Fin 128).val = 1 := by decide +kernel
   have hJa := x86Ja_cmp32_eq flag 1 hFlag (by decide)
   by_cases accepted : flag ≤ 1
   · simp [fileTypeGuardExecution, runGuardUntilBoundary, initialGuardState,
-      Nat.mod_eq_of_lt hFlag, hImmediate, hJa, accepted]
+      Nat.mod_eq_of_lt hFlag, hJa, accepted]
   · have rejected : 1 < flag := by omega
     simp [fileTypeGuardExecution, runGuardUntilBoundary, initialGuardState,
-      Nat.mod_eq_of_lt hFlag, hImmediate, hJa, accepted, rejected]
+      Nat.mod_eq_of_lt hFlag, hJa, accepted, rejected]
 
 /-- The FILETYPE compare and branch are covered by M510's linked-byte premise. -/
 theorem linked_fetch_cmp_filetype {kernel : List Nat} {base : Nat}
