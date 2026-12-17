@@ -64,6 +64,18 @@ def streamSetupOps : List CallerOp :=
   [.setRdiScratch, .setEsiBlock, .setEdxBlock, .loadEcxInodeCount,
    .loadR8Filetype, .clearR9, .callValidator]
 
+def CallerOp.stackDelta : CallerOp → Nat
+  | .pushRbx | .pushRbp | .pushR12 | .pushR13 | .pushR14 | .pushR15 => 8
+  | .subRsp32 => 32
+  | _ => 0
+
+def frameDelta (ops : List CallerOp) : Nat :=
+  ops.foldl (fun total op => total + op.stackDelta) 0
+
+theorem originalFrameDelta : frameDelta originalFrameOps = 72 := by decide
+
+theorem streamFrameDelta : frameDelta streamFrameOps = 72 := by decide
+
 def originalFrameImage := originalFrameOps.flatMap CallerOp.encode
 def originalSetupImage := originalSetupOps.flatMap CallerOp.encode
 def streamFrameImage := streamFrameOps.flatMap CallerOp.encode
@@ -251,6 +263,9 @@ def streamEntryFromOriginal (s : OriginalLookupState) : StreamCallState :=
     blockSize := s.ctx.blockSize
     inodeCount := s.ctx.inodeCount
     hasFiletype := s.ctx.hasFiletype
+    rbx := s.inodePtr
+    rbp := s.ctx.blockSize
+    r12 := s.inodePtr
     rdi := 0
     rsi := 0
     rdx := 0
@@ -281,9 +296,9 @@ def StreamCallState.toGuardState (s : StreamCallState) : GuardState :=
     r9 := s.r9
     rax := 0
     rsp := s.rsp
-    rbx := 0
-    rbp := 0
-    r12 := 0
+    rbx := s.rbx
+    rbp := s.rbp
+    r12 := s.r12
     r10 := 0
     r11 := 0
     saved := []
@@ -293,7 +308,7 @@ def StreamCallState.toGuardState (s : StreamCallState) : GuardState :=
 def callerValidatorState (layout : KernelScratchLayout)
     (entryRsp block inodeCount filetype copyBlock inode name nameLength : Nat) : GuardState :=
   let original := runOriginalSetup layout
-    (initialOriginalState (entryRsp - 72) block inodeCount filetype copyBlock
+    (initialOriginalState (entryRsp - frameDelta originalFrameOps) block inodeCount filetype copyBlock
       inode name nameLength)
   let stream := runStreamSetup (streamEntryFromOriginal original)
   stream.toGuardState
@@ -305,10 +320,12 @@ theorem callerValidatorState_spec (layout : KernelScratchLayout)
     s.rdi = layout.scratchAddress ∧ s.rsi = block % word32Modulus ∧
     s.rdx = block % word32Modulus ∧ s.rcx = inodeCount % word32Modulus ∧
     s.r8 = filetype % word32Modulus ∧ s.r9 = 0 ∧
+    s.rbx = inode ∧ s.rbp = block % word32Modulus ∧ s.r12 = inode ∧
     s.rsp = entryRsp - 160 := by
   simp [callerValidatorState, runOriginalSetup, originalSetupOps, executeOriginalOp,
     initialOriginalState, runStreamSetup, streamEntryFromOriginal, streamSetupOps,
-    executeStreamOp, StreamCallState.toGuardState]
+    executeStreamOp, StreamCallState.toGuardState, frameDelta, originalFrameOps,
+    streamFrameOps, CallerOp.stackDelta]
 
 theorem callerStackAlignment (entryRsp : Nat)
     (hAbi : entryRsp % 16 = 8) (hRoom : 184 ≤ entryRsp) :
