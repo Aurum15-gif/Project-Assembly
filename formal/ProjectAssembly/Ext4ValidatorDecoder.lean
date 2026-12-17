@@ -394,6 +394,100 @@ theorem nameLengthDecoderExecution_value_refines
     · simp [hOne, recordNameLength]
   simp [hPC, hLow, hAccepted, hDecoded]
 
+
+/--
+The linked record-length instructions accept exactly the four geometry
+conditions in the directory-record specification. The result register R12D
+is the loaded little-endian rec_len on both the success and failure exits.
+-/
+theorem recordLengthExecution_refines
+    (memory : HeaderMemory) (state : GuardState) (offset nameLen remaining : Nat)
+    (hPointer : state.r11 = memory.base + offset)
+    (hHeader : offset + 8 ≤ memory.bytes.size)
+    (hEnd : memory.base + memory.bytes.size < word64Modulus)
+    (hName : state.rax = nameLen)
+    (hRemaining : state.rbx = remaining)
+    (hNameBound : nameLen ≤ 255)
+    (hRemainingBound : remaining < word32Modulus) :
+    (recordLengthExecution memory state).map
+      (fun result => (result.1, result.2.r12)) =
+      some (if 8 ≤ readLE16 memory.bytes (offset + 4) ∧
+          readLE16 memory.bytes (offset + 4) % 4 = 0 ∧
+          readLE16 memory.bytes (offset + 4) ≤ remaining ∧
+          nameLen + 8 ≤ readLE16 memory.bytes (offset + 4)
+        then (0xd0, readLE16 memory.bytes (offset + 4))
+        else (0x104, readLE16 memory.bytes (offset + 4))) := by
+  let recLen := readLE16 memory.bytes (offset + 4)
+  have hRecBound : recLen < 65536 := readLE16_lt memory.bytes (offset + 4)
+  have hRec32 : recLen < word32Modulus := by
+    change recLen < 4294967296
+    omega
+  have hNameEndBound : nameLen + 8 < word32Modulus := by
+    change nameLen + 8 < 4294967296
+    omega
+  have hEightBound : 8 < word32Modulus := by decide
+  have hEffective4 : (state.r11 + 4) % word64Modulus =
+      memory.base + (offset + 4) := by
+    rw [hPointer, Nat.mod_eq_of_lt (by omega : memory.base + offset + 4 < word64Modulus)]
+    omega
+  have hEffective5 : (state.r11 + 5) % word64Modulus =
+      memory.base + (offset + 5) := by
+    rw [hPointer, Nat.mod_eq_of_lt (by omega : memory.base + offset + 5 < word64Modulus)]
+    omega
+  have hLoad : executeValidatorAt memory 0xaf state =
+      some (0xb4, { state with r12 := recLen }) := by
+    have hLoadOld := executeHeaderLoadAt_record_length memory state offset
+      hPointer hHeader hEnd
+    simpa [executeValidatorAt, fetch_load_record_length] using hLoadOld
+  have hAlignmentMask : and32 recLen 3 = recLen % 4 := by
+    rw [and32_of_mask_lt recLen 3 hRec32]
+    simpa using (Nat.and_two_pow_sub_one_eq_mod recLen 2)
+  have hCmpMinimum :
+      x86Jb (x86Cmp32 recLen 8) = decide (recLen < 8) :=
+    x86Jb_cmp32_eq recLen 8 hRec32 hEightBound
+  have hCmpRemaining :
+      x86Ja (x86Cmp32 recLen remaining) = decide (remaining < recLen) :=
+    x86Ja_cmp32_eq recLen remaining hRec32 hRemainingBound
+  have hCmpNameEnd :
+      x86Ja (x86Cmp32 (nameLen + 8) recLen) =
+        decide (recLen < nameLen + 8) :=
+    x86Ja_cmp32_eq (nameLen + 8) recLen hNameEndBound hRec32
+  by_cases hMinimum : 8 ≤ recLen
+  · by_cases hAligned : recLen % 4 = 0
+    · by_cases hWithin : recLen ≤ remaining
+      · by_cases hNameFits : nameLen + 8 ≤ recLen
+        · simp [recordLengthExecution, executeValidatorAt, executeValidatorScalar,
+            executeGuardAt, fetch_cmp_rec_len_minimum, fetch_jb_rec_len_minimum,
+            fetch_test_rec_len_alignment, fetch_jnz_rec_len_alignment,
+            fetch_cmp_rec_len_remaining, fetch_ja_rec_len_remaining,
+            fetch_lea_name_end, fetch_cmp_name_end_rec_len,
+            fetch_ja_name_end_rec_len, hLoad, hName, hRemaining,
+            hMinimum, hAligned, hWithin, hNameFits, hAlignmentMask,
+            hCmpMinimum, hCmpRemaining, hCmpNameEnd, guardBranchTaken,
+            Line.after, Line.bytes, Op.encode, x86Cmp32, Nat.mod_eq_of_lt hRec32]
+      · simp [recordLengthExecution, executeValidatorAt, executeValidatorScalar,
+          executeGuardAt, fetch_cmp_rec_len_minimum, fetch_jb_rec_len_minimum,
+          fetch_test_rec_len_alignment, fetch_jnz_rec_len_alignment,
+          fetch_cmp_rec_len_remaining, fetch_ja_rec_len_remaining,
+          fetch_lea_name_end, fetch_cmp_name_end_rec_len,
+          fetch_ja_name_end_rec_len, hLoad, hName, hRemaining,
+          hMinimum, hAligned, hWithin, hNameFits, hAlignmentMask,
+          hCmpMinimum, hCmpRemaining, hCmpNameEnd, guardBranchTaken,
+          Line.after, Line.bytes, Op.encode, x86Cmp32, Nat.mod_eq_of_lt hRec32]
+    · simp [recordLengthExecution, executeValidatorAt, executeValidatorScalar,
+        executeGuardAt, fetch_cmp_rec_len_minimum, fetch_jb_rec_len_minimum,
+        fetch_test_rec_len_alignment, fetch_jnz_rec_len_alignment,
+        fetch_cmp_rec_len_remaining, fetch_ja_rec_len_remaining,
+        fetch_lea_name_end, fetch_cmp_name_end_rec_len,
+        fetch_ja_name_end_rec_len, hLoad, hName, hRemaining,
+        hMinimum, hAligned, hAlignmentMask, hCmpMinimum,
+        guardBranchTaken, Line.after, Line.bytes, Op.encode,
+        x86Cmp32, Nat.mod_eq_of_lt hRec32]
+  · simp [recordLengthExecution, executeValidatorAt, executeValidatorScalar,
+      executeGuardAt, fetch_cmp_rec_len_minimum, fetch_jb_rec_len_minimum,
+      hLoad, hMinimum, hCmpMinimum, guardBranchTaken,
+      Line.after, Line.bytes, Op.encode, x86Cmp32, Nat.mod_eq_of_lt hRec32]
+
 theorem fetch_test_filetype :
     fetch 0x8e = some ⟨0x8e, .testR8d⟩ := by decide +kernel
 
