@@ -288,6 +288,32 @@ def validate_boot_range_stack(kernel: bytes, map_text: str, text_start: int, tex
 
 
 
+def validate_boot_allocations(map_text: str, bss_start: int, bss_end: int) -> None:
+    """Check the linked allocation facts used by BootAllocation.Layout."""
+    if (not 0 < bss_start < bss_end
+            or _map_value(map_text, "__bss_start") != bss_start
+            or _map_value(map_text, "__bss_end") != bss_end):
+        fail("boot allocation BSS bounds disagree with the linked section")
+    allocations = (
+        ("boot_map_plan_info_record", "boot_map_plan_info_record_end", 88),
+        ("boot_map_context_record", "boot_map_context_record_end", 120),
+        ("boot_map_ranges", "boot_map_ranges_end", 520 * 24),
+        ("kernel_stack_bottom", "kernel_stack_top", 16384),
+    )
+    previous_end = bss_start
+    for start_name, end_name, size in allocations:
+        start = _map_value(map_text, start_name)
+        end = _map_value(map_text, end_name)
+        if start % 16 or end - start != size:
+            fail(f"boot allocation {start_name} has incorrect alignment or extent")
+        if not bss_start <= start < end <= bss_end:
+            fail(f"boot allocation {start_name} lies outside BSS")
+        if start < previous_end:
+            fail(f"boot allocation {start_name} overlaps or precedes the previous allocation")
+        previous_end = end
+
+
+
 def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None = None) -> dict[str, int]:
     """Check the flat image against linker map data and, when available, ELF symbols."""
     if len(kernel) < 32 or len(kernel) >= MAX_KERNEL_BYTES:
@@ -361,6 +387,9 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_range(kernel, map_text, text_address, text_address + text_size)
     validate_boot_range_guard(kernel, map_text, text_address, text_address + text_size)
     validate_boot_range_stack(kernel, map_text, text_address, text_address + text_size)
+    if addresses[-1] + sections[-1][2] != memory_size:
+        fail("linked BSS extent disagrees with the kernel runtime image size")
+    validate_boot_allocations(map_text, addresses[-1], memory_size)
 
     return {
         "file_size": len(kernel),

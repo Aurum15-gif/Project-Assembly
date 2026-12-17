@@ -1152,3 +1152,34 @@ disjointness are explicit premises; the actual hardware translations,
 context field loads, caller allocation provenance, descriptor/cache
 callbacks, normalization, installation and rewalk are not established.
 No executable instructions or existing tests change. Exact-head CI required.
+
+M535 exact-head validation: PR #463, head
+8631bc5d994909cdf18315b843a471f6efb709aa, Actions run 49997671566.
+Both mandatory jobs passed, including Lean 4.37.0 --wfail, the 3,247-declaration
+axiom audit (only propext, Classical.choice, Quot.sound), negative proof
+fixture, native build, artifact audits and all required QEMU tests.
+Auto-merge produced 9c86e9ebe23710ad7b3f3228d6fa59a3fc8f807f.
+
+## Startup boot-map allocation certificate (M536)
+
+`BootAllocation.lean` defines the allocation facts checked by the native
+artifact verifier: exact 88-byte plan, 120-byte context, 12,480-byte range
+array and 16,384-byte kernel-stack allocations, 16-byte alignment, BSS
+containment and ordered nonoverlap. The assembly changes export the
+allocation bounds and add end labels only; no instruction or allocation
+sizes change. The verifier also checks the linked BSS extent against the
+runtime image size. Negative fixtures alter extents, ordering and BSS
+containment.
+
+`allocationPremises` derives M535's count/array/frame separation and
+nonwrapping geometry from the linked-layout facts, a nonwrapping aligned
+runtime image and a complete frame contained in the startup stack.
+`linkedStaticPublicationFrame` instantiates M535's linked publication
+and stack proof with the derived premises. The context is the intended
+startup context with capacity 520 and plan/array pointers relocated by
+the same image base. Actual context initialization/loads and RSP at the
+call boundary, physical translation nonaliasing and mappedness remain
+explicit obligations. The external artifact verifier is trusted; it is
+not a machine-checked linker proof. Descriptor/cache callbacks,
+normalization, installation and rewalk remain open. No existing tests
+are removed; exact-head CI required.
