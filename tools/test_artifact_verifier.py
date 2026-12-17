@@ -269,9 +269,10 @@ class ArtifactVerifierTests(unittest.TestCase):
     def test_boot_section_rejects_changed_data_destination(self) -> None:
         kernel, map_text = make_kernel_and_map()
         bad = map_text.replace(
-            "51000            51000        0     1 __kernel_data_start",
-            "50000            50000        0     1 __kernel_data_start",
+            "51000            51000        0     1         __kernel_data_start",
+            "50000            50000        0     1         __kernel_data_start",
         )
+        self.assertNotEqual(bad, map_text)
         with self.assertRaisesRegex(ValueError, "boot-section.*destination"):
             validate_kernel(kernel, bad)
 

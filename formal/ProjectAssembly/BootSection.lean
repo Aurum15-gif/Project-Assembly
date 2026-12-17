@@ -89,9 +89,9 @@ theorem executeRound_valid (first last : Nat) (ordered : first < last)
   have hHi := ceil_ge last
   have hRounded : pageFloor first < pageFloor (last + 4095) := by omega
   unfold executeRound
-  rw [if_neg (by omega : ¬ last ≤ first)]
-  rw [if_neg (by omega : ¬ word64Modulus ≤ last + 4095)]
-  exact if_neg (by omega : ¬ pageFloor (last + 4095) ≤ pageFloor first)
+  rw [ite_eq_right (by omega : ¬ last ≤ first)]
+  rw [ite_eq_right (by omega : ¬ word64Modulus ≤ last + 4095)]
+  exact ite_eq_right (by omega : ¬ pageFloor (last + 4095) ≤ pageFloor first)
 
 theorem linkedRound_invalid {kernel : List Nat} {sectionEntry planEntry dataOffset memoryEnd : Nat}
     (linked : Linked kernel sectionEntry planEntry dataOffset memoryEnd)
