@@ -69,3 +69,4 @@ import ProjectAssembly.BootCacheSegmentEntry
 import ProjectAssembly.BootCacheFixedSelection
 import ProjectAssembly.BootCacheVariableSelection
 import ProjectAssembly.BootCacheOverlapResolve
+import ProjectAssembly.BootCacheBoundaryUpdate

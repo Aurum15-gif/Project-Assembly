@@ -2503,3 +2503,35 @@ Local objdump extraction from M576 native artifact 17128819158,
 full kernel comparison against M575 and independent signed target
 and operand checks passed. NASM, Lean and QEMU unavailable locally;
 exact-head CI authoritative. Next certify boundary update and loop.
+
+M577 exact-head validation: PR #507, head 952543f6ca24b1a11595ec6f13aa663509e4d1fc,
+Actions run 50086456245 (#3878). Initial run #3877 failed Lean on
+conditional simplification and redundant rewrites following cases.
+Corrected with normalized conditionals and direct case results.
+Lean built 187 jobs with warnings fatal; axiom audit checked 10,259
+declarations within propext, Classical.choice and Quot.sound;
+unchecked-proof fixture rejected. Both mandatory jobs passed including
+native assembly/link, QEMU/OVMF boot and fault-path validation.
+Auto-merge d7a128189cad8e802af5fdc14292587aba75cb90.
+
+## Cache segment helper boundary update, backedge and exits (M578)
+
+M578 — Cache segment helper boundary update, backedge and exits
+
+BootCacheBoundaryUpdate.lean binds 47 contiguous bytes at segment
+helper entry +455 (14 instructions, five relative destinations,
+one decoded immediate). Models the matching-range end and future-range
+base minimum stores, no-store skip, exact DWORD index increment and
+backedge, DONE's NEXT read/output write and EAX result, and undefined
+overlap's no-store 0xffffffff error. Proves exact minimum and monotone
+progress under width and cursor premises, preservation outside local
+and output stores, bounded index increment, output and rejection.
+Mapped nonwrapping reads/writes, actual register widths and architectural
+instruction/flag semantics remain premises. Five-register epilogue,
+ordered variable traversal composition, caller/callee and physical
+mapping refinement remain open. No production changes or test retirements.
+
+Local objdump extraction from M577 native artifact 17131338959,
+full kernel comparison against M576 and independent signed destination
+and immediate checks passed. NASM, Lean and QEMU unavailable locally;
+exact-head CI authoritative. Next certify the helper's return.
