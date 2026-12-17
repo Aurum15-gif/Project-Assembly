@@ -477,9 +477,8 @@ theorem fetch_ja_filetype :
       some (0x49, { state with
         carry := (x86Cmp32 state.r8 1).carry
         zero := (x86Cmp32 state.r8 1).zero }) := by
-  have hImmediate : (1 : Fin 128).val = 1 := by decide +kernel
   simp [executeGuardAt, fetch_cmp_filetype, executeGuardScalar,
-    Line.after, Line.bytes, Op.encode, hImmediate]
+    Line.after, Line.bytes, Op.encode]
 
 @[simp] theorem executeGuardAt_ja_filetype (state : GuardState) :
     executeGuardAt 0x49 state =
