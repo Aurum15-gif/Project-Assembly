@@ -26,3 +26,14 @@ Local validation: GNU as reassembled the candidate 74-byte window and a
 structural check confirmed both helper destinations and both shared
 rejection targets. NASM, Lean and QEMU are unavailable locally; exact-head
 CI is authoritative.
+
+
+M547 exact-head validation: PR #477, head 49913cc394bf16396586149f540bf48b6ce574c7,
+Actions run 50033839831. Lean 4.37.0 built 97 jobs; axiom audit checked
+4,827 declarations with only allowlisted propext, Classical.choice and
+Quot.sound; unchecked-proof fixture rejected. Native validation report
+marked native build and virtual boot verified. Audits, regression suites,
+build transaction, firmware/memory tests, assembly/link, QEMU/OVMF boot,
+CPL3, NMI, MCE and double-fault tests passed. Optional Debian login-shell
+baseline skipped. Auto-merge commit
+774252e954421ab26052a5cd4f5087d9d277e933.

@@ -28,7 +28,10 @@ input_file bootPlannerDescriptorArrayBytes where
 input_file bootPlannerDescriptorOverlapBytes where
   path := "formal/ProjectAssembly/BootPlannerDescriptorOverlap.hex"
 
+input_file bootPlannerPagingValidationBytes where
+  path := "formal/ProjectAssembly/BootPlannerPagingValidation.hex"
+
 @[default_target]
 lean_lib ProjectAssembly where
   srcDir := "formal"
-  needs := #[ext4ValidatorBytes, bootPlannerEntryBytes, bootPlannerPreflightBytes, bootPlannerOverlapRestBytes, bootPlannerRawMapBytes, bootPlannerRawOverlapBytes, bootPlannerDescriptorArrayBytes, bootPlannerDescriptorOverlapBytes]
+  needs := #[ext4ValidatorBytes, bootPlannerEntryBytes, bootPlannerPreflightBytes, bootPlannerOverlapRestBytes, bootPlannerRawMapBytes, bootPlannerRawOverlapBytes, bootPlannerDescriptorArrayBytes, bootPlannerDescriptorOverlapBytes, bootPlannerPagingValidationBytes]
