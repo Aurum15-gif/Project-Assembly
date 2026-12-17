@@ -101,7 +101,7 @@ def ending (s : Machine) : Nat := base s + s.frame.regs.r13
 def limit (o : Operands) (s : Machine) : Nat :=
   readLE s.frame.mem (sp s + o.limitOffset) 8
 
-def initialize (o : Operands) (s : Machine) : ByteMemory :=
+def initializeLocals (o : Operands) (s : Machine) : ByteMemory :=
   writeLE (writeLE s.frame.mem (sp s) 8 (ending s))
     (sp s + o.initialCursorOffset) 8 (base s)
 
@@ -116,7 +116,7 @@ The preceding input guard supplies a nonempty requested length. -/
 def setup (o : Operands) (entry : Nat) (l : Layout) (s : Machine) : SetupResult :=
   if 2^64 ≤ ending s then ⟨l.overflow, ending s % (2^64), s.frame.mem⟩
   else if limit o s < ending s then ⟨l.overflow, ending s, s.frame.mem⟩
-  else ⟨start entry + 24, ending s, initialize o s⟩
+  else ⟨start entry + 24, ending s, initializeLocals o s⟩
 
 theorem rejects_carry (entry : Nat) (l : Layout) (s : Machine)
     (bad : 2^64 ≤ ending s) :
@@ -130,13 +130,13 @@ theorem rejects_limit (entry : Nat) (l : Layout) (s : Machine)
 
 theorem setup_accepts (entry : Nat) (l : Layout) (s : Machine)
     (nowrap : ending s < 2^64) (bound : ending s ≤ limit specOperands s) :
-    setup specOperands entry l s = ⟨start entry + 24, ending s, initialize specOperands s⟩ := by
+    setup specOperands entry l s = ⟨start entry + 24, ending s, initializeLocals specOperands s⟩ := by
   simp only [setup, ite_eq_right (Nat.not_le.mpr nowrap), ite_eq_right (Nat.not_lt.mpr bound)]
 
 theorem initialized_end (s : Machine) (nowrap : ending s < 2^64) :
-    readLE (initialize specOperands s) (sp s) 8 = ending s := by
+    readLE (initializeLocals specOperands s) (sp s) 8 = ending s := by
   let first := writeLE s.frame.mem (sp s) 8 (ending s)
-  have same : readLE (initialize specOperands s) (sp s) 8 = readLE first (sp s) 8 := by
+  have same : readLE (initializeLocals specOperands s) (sp s) 8 = readLE first (sp s) 8 := by
     apply readLE_congr
     intro a lo hi
     change writeLE first (sp s + 8) 8 (base s) a = first a
@@ -145,14 +145,14 @@ theorem initialized_end (s : Machine) (nowrap : ending s < 2^64) :
   exact readLE_writeLE _ _ _ _ nowrap
 
 theorem initialized_cursor (s : Machine) (width : base s < 2^64) :
-    readLE (initialize specOperands s) (sp s + 8) 8 = base s := by
+    readLE (initializeLocals specOperands s) (sp s + 8) 8 = base s := by
   change readLE (writeLE (writeLE s.frame.mem (sp s) 8 (ending s))
     (sp s + 8) 8 (base s)) (sp s + 8) 8 = base s
   exact readLE_writeLE _ _ _ _ width
 
 theorem initialize_outside (s : Machine) (a : Nat)
     (outside : a < sp s ∨ sp s + 16 ≤ a) :
-    initialize specOperands s a = s.frame.mem a := by
+    initializeLocals specOperands s a = s.frame.mem a := by
   change writeLE (writeLE s.frame.mem (sp s) 8 (ending s))
     (sp s + 8) 8 (base s) a = s.frame.mem a
   rw [writeLE_outside _ _ _ _ _ (by omega), writeLE_outside _ _ _ _ _ (by omega)]
@@ -171,9 +171,9 @@ def callArgs (o : Operands) (s : Machine) (m : ByteMemory) : CallArgs :=
     sp s + o.nextPointerOffset⟩
 
 theorem initial_call (s : Machine) (width : base s < 2^64) :
-    callArgs specOperands s (initialize specOperands s) =
+    callArgs specOperands s (initializeLocals specOperands s) =
       ⟨s.frame.regs.rbx, base s, sp s + 16⟩ := by
-  change (⟨s.frame.regs.rbx, readLE (initialize specOperands s) (sp s + 8) 8,
+  change (⟨s.frame.regs.rbx, readLE (initializeLocals specOperands s) (sp s + 8) 8,
     sp s + 16⟩ : CallArgs) = _
   rw [initialized_cursor s width]
 
@@ -181,11 +181,11 @@ structure Reply where
   rax : Nat
   next : Nat
 
-def matches (expected : Nat) (v : Reply) : Prop :=
+def typeMatches (expected : Nat) (v : Reply) : Prop :=
   v.rax % (2^32) = expected % (2^32)
 
-instance (expected : Nat) (v : Reply) : Decidable (matches expected v) := by
-  unfold matches
+instance (expected : Nat) (v : Reply) : Decidable (typeMatches expected v) := by
+  unfold typeMatches
   infer_instance
 
 def clamp (next finish : Nat) : Nat := if next ≤ finish then next else finish
@@ -206,24 +206,24 @@ inductive Step where
 is rejected before reading NEXT; a nonadvancing NEXT is rejected
 before storing the cursor; an accepted NEXT is clamped to END. -/
 def step (expected cursor finish : Nat) (v : Reply) : Step :=
-  if matches expected v then
+  if typeMatches expected v then
     if v.next ≤ cursor then .stalled
     else if clamp v.next finish < finish then .again (clamp v.next finish)
     else .complete
   else .wrongType
 
 theorem rejects_type (expected cursor finish : Nat) (v : Reply)
-    (bad : ¬ matches expected v) :
+    (bad : ¬ typeMatches expected v) :
     step expected cursor finish v = .wrongType := by
   simp only [step, ite_eq_right bad]
 
 theorem rejects_nonadvance (expected cursor finish : Nat) (v : Reply)
-    (same : matches expected v) (bad : v.next ≤ cursor) :
+    (same : typeMatches expected v) (bad : v.next ≤ cursor) :
     step expected cursor finish v = .stalled := by
   simp only [step, ite_eq_left same, ite_eq_left bad]
 
 theorem good_step (expected cursor finish : Nat) (v : Reply)
-    (same : matches expected v) (progress : cursor < v.next) :
+    (same : typeMatches expected v) (progress : cursor < v.next) :
     step expected cursor finish v =
       if clamp v.next finish < finish then .again (clamp v.next finish) else .complete := by
   simp only [step, ite_eq_left same, ite_eq_right (Nat.not_le.mpr progress)]
@@ -333,7 +333,7 @@ theorem no_exhaustion (expected finish : Nat) (reply : Nat → Reply) (fuel curs
 theorem all_good (expected finish : Nat) (reply : Nat → Reply) (fuel cursor : Nat)
     (inside : cursor < finish) (enough : finish - cursor ≤ fuel)
     (good : ∀ c, cursor ≤ c → c < finish →
-      matches expected (reply c) ∧ c < (reply c).next) :
+      typeMatches expected (reply c) ∧ c < (reply c).next) :
     iterate expected finish reply fuel cursor = .complete := by
   induction fuel generalizing cursor with
   | zero => omega
@@ -365,9 +365,11 @@ theorem run_no_exhaustion (entry : Nat) (l : Layout) (s : Machine)
     (run specOperands entry l s reply).2 ≠ some .exhausted := by
   unfold run
   split
-  · decide
+  · change (none : Option Outcome) ≠ some .exhausted
+    decide
   · split
-    · decide
+    · change (none : Option Outcome) ≠ some .exhausted
+      decide
     · intro h
       have bad : iterate s.frame.regs.rbp (ending s) reply (ending s - base s) (base s) =
           .exhausted := Option.some.inj h
