@@ -173,8 +173,8 @@ class ArtifactVerifierTests(unittest.TestCase):
         kernel, map_text = make_kernel_and_map()
         info = validate_kernel(kernel, map_text)
         self.assertEqual(info["entry_offset"], 0x1000)
-        self.assertEqual(info["memory_size"], 0x5000)
-        self.assertEqual(info["bss_offset"], 0x4000)
+        self.assertEqual(info["memory_size"], BSS_END)
+        self.assertEqual(info["bss_offset"], 0x52000)
 
     def test_validator_rejects_changes_anywhere_in_linked_code(self) -> None:
         kernel, map_text = make_kernel_and_map()
