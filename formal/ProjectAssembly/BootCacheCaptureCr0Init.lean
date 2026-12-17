@@ -60,13 +60,17 @@ def Op.encode : Op → List Nat
   | .loadCapacity => [0x44, 0x89, 0xf9]
   | .scaleCapacity => [0x48, 0x6b, 0xc9, 0x03]
 
-def listing : List Op :=
+def guardListing : List Op :=
   [.readCr0, .saveCr0, .loadPagingCr0, .loadMask, .andRax, .andRdx,
-   .cmpMasked, .jnePaging, .testPg, .jePaging, .testCdnw, .jnePaging,
-   .setOutputPointer, .zeroEax, .loadOutputQwords, .cld, .repStosq,
+   .cmpMasked, .jnePaging, .testPg, .jePaging, .testCdnw, .jnePaging]
+
+def initListing : List Op :=
+  [.setOutputPointer, .zeroEax, .loadOutputQwords, .cld, .repStosq,
    .storeRangesPointer, .storeCapacity, .storeWidth, .loadSavedCr0,
    .storeCr0Snapshot, .setInfoSafe, .setRangesPointer, .loadCapacity,
    .scaleCapacity, .zeroEax, .cld, .repStosq]
+
+def listing : List Op := guardListing ++ initListing
 
 def imageLines : List (List Nat) := listing.map Op.encode
 def image : List Nat := imageLines.flatten
@@ -155,55 +159,56 @@ def snapshotAfterSave (s : State) (liveCr0 : Nat) : Nat :=
 def clearBytes (m : ByteMemory) (address width : Nat) : ByteMemory :=
   fun a => if address ≤ a ∧ a < address + width then 0 else m a
 
-/-- The typed interpreter follows the linked order. REP STOSQ is represented
-as its forward byte footprint; each occurrence is immediately preceded by
-CLD, which clears DF. Addresses are mathematical naturals, so nonwrapping
-and mapped memory remain explicit caller premises. -/
-def run (liveCr0 : Nat) : List Op → State → Route × State
-  | [], s => (.ready, s)
-  | op :: rest, s =>
-    match op with
-    | .readCr0 => run liveCr0 rest {s with rax := liveCr0}
-    | .saveCr0 =>
-        run liveCr0 rest {s with mem := writeLE s.mem (s.rsp + 136) 8 s.rax}
-    | .loadPagingCr0 =>
-        run liveCr0 rest {s with rdx := readLE s.mem (s.r13 + 8) 8}
-    | .loadMask => run liveCr0 rest {s with rcx := 0xe0000000}
-    | .andRax => run liveCr0 rest {s with rax := s.rax &&& s.rcx}
-    | .andRdx => run liveCr0 rest {s with rdx := s.rdx &&& s.rcx}
-    | .cmpMasked =>
-        run liveCr0 rest
-          {s with carry := decide (s.rax < s.rdx), zero := decide (s.rax = s.rdx)}
-    | .jnePaging => if s.zero then run liveCr0 rest s else (.pagingError, s)
-    | .testPg =>
-        run liveCr0 rest {s with zero := decide ((s.rax &&& 0x80000000) = 0)}
-    | .jePaging => if s.zero then (.pagingError, s) else run liveCr0 rest s
-    | .testCdnw =>
-        run liveCr0 rest {s with zero := decide ((s.rax &&& 0x60000000) = 0)}
-    | .setOutputPointer => run liveCr0 rest {s with rdi := s.rbx}
-    | .zeroEax => run liveCr0 rest {s with rax := 0, carry := false, zero := true}
-    | .loadOutputQwords => run liveCr0 rest {s with rcx := 19}
-    | .cld => run liveCr0 rest {s with direction := false}
-    | .repStosq =>
-        let width := 8 * s.rcx
-        run liveCr0 rest
-          {s with mem := clearBytes s.mem s.rdi width,
-            rdi := s.rdi + width, rcx := 0}
-    | .storeRangesPointer =>
-        run liveCr0 rest {s with mem := writeLE s.mem (s.rbx + 24) 8 s.rbp}
-    | .storeCapacity =>
-        run liveCr0 rest {s with mem := writeLE s.mem (s.rbx + 16) 4 (s.r15 % 2 ^ 32)}
-    | .storeWidth =>
-        run liveCr0 rest {s with mem := writeLE s.mem (s.rbx + 8) 4 (s.r14 % 2 ^ 32)}
-    | .loadSavedCr0 =>
-        run liveCr0 rest {s with rax := readLE s.mem (s.rsp + 136) 8}
-    | .storeCr0Snapshot =>
-        run liveCr0 rest {s with mem := writeLE s.mem (s.rbx + 144) 8 s.rax}
-    | .setInfoSafe =>
-        run liveCr0 rest {s with mem := writeLE s.mem (s.rsp + 128) 4 1}
-    | .setRangesPointer => run liveCr0 rest {s with rdi := s.rbp}
-    | .loadCapacity => run liveCr0 rest {s with rcx := s.r15 % 2 ^ 32}
-    | .scaleCapacity => run liveCr0 rest {s with rcx := s.rcx * 3}
+/-- The guard's first store saves live CR0 in CAP_CR0. The remaining
+fields record the masked operands and CMP flags. The stack slot must not
+overlap PAGING_INFO.cr0. -/
+def guardState (s : State) (liveCr0 : Nat) : State :=
+  let saved := writeLE s.mem (s.rsp + 136) 8 liveCr0
+  let snapshot := readLE saved (s.r13 + 8) 8
+  let maskedLive := maskedCr0 liveCr0
+  let maskedSnapshot := maskedCr0 snapshot
+  let withMemory := {s with mem := saved}
+  let withRax := {withMemory with rax := maskedLive}
+  let withRdx := {withRax with rdx := maskedSnapshot}
+  let withMask := {withRdx with rcx := 0xe0000000}
+  let withCarry := {withMask with carry := decide (maskedLive < maskedSnapshot)}
+  {withCarry with zero := decide (maskedLive = maskedSnapshot)}
+
+/-- Clear the 152-byte CACHE_POLICY_INFO record, then publish its ranges
+pointer, capacity, and physical width. -/
+def outputBeforeSnapshot (s : State) : ByteMemory :=
+  let cleared := clearBytes s.mem s.rbx 152
+  let ranges := writeLE cleared (s.rbx + 24) 8 s.rbp
+  let capacity := writeLE ranges (s.rbx + 16) 4 (s.r15 % (2 ^ 32))
+  writeLE capacity (s.rbx + 8) 4 (s.r14 % (2 ^ 32))
+
+/-- Reload the saved CR0 into CACHE_POLICY_INFO, set CAP_INFO_SAFE, then
+zero 3*capacity QWORDs (24*capacity bytes) in caller range storage. -/
+def initializedMemory (s : State) : ByteMemory :=
+  let beforeSnapshot := outputBeforeSnapshot s
+  let withSnapshot := writeLE beforeSnapshot (s.rbx + 144) 8
+    (readLE beforeSnapshot (s.rsp + 136) 8)
+  let withSafeFlag := writeLE withSnapshot (s.rsp + 128) 4 1
+  clearBytes withSafeFlag s.rbp (8 * (3 * (s.r15 % (2 ^ 32))))
+
+/-- Big-step semantics of the accepted-path initialization suffix. The
+linked typed listing fixes the exact instruction sequence and encodings. -/
+def initializeState (s : State) : State :=
+  let withMemory := {s with mem := initializedMemory s}
+  let withRax := {withMemory with rax := 0}
+  let withRcx := {withRax with rcx := 0}
+  let withRdi := {withRcx with rdi := s.rbp + 8 * (3 * (s.r15 % (2 ^ 32)))}
+  let withCarry := {withRdi with carry := false}
+  let withZero := {withCarry with zero := true}
+  {withZero with direction := false}
+
+/-- The linked CR0 guards reject a mismatched PG/CD/NW snapshot, missing
+CR0.PG, or either CR0.CD/CR0.NW bit. Only acceptance reaches initialization. -/
+def run (liveCr0 : Nat) (s : State) : Route × State :=
+  let guarded := guardState s liveCr0
+  match expectedRoute liveCr0 (snapshotAfterSave s liveCr0) with
+  | .pagingError => (.pagingError, guarded)
+  | .ready => (.ready, initializeState guarded)
 
 def StackPagingSeparate (s : State) : Prop :=
   s.rsp + 144 ≤ s.r13 + 8 ∨ s.r13 + 16 ≤ s.rsp + 136
@@ -220,54 +225,49 @@ theorem snapshot_stable (s : State) (liveCr0 : Nat)
   · exact Or.inl (by omega)
 
 theorem execution_route (liveCr0 : Nat) (s : State) :
-    (run liveCr0 listing s).1 =
+    (run liveCr0 s).1 =
       expectedRoute liveCr0 (snapshotAfterSave s liveCr0) := by
-  simp [run, listing, expectedRoute, snapshotAfterSave, maskedCr0]
+  simp [run]
 
 theorem ready_iff (liveCr0 : Nat) (s : State) :
-    (run liveCr0 listing s).1 = .ready ↔
+    (run liveCr0 s).1 = .ready ↔
       accepted liveCr0 (snapshotAfterSave s liveCr0) := by
   rw [execution_route]
-  simp [expectedRoute, accepted, maskedCr0]
+  by_cases same : maskedCr0 liveCr0 = maskedCr0 (snapshotAfterSave s liveCr0)
+  · by_cases pgZero : (maskedCr0 liveCr0 &&& 0x80000000) = 0
+    · simp [expectedRoute, accepted, maskedCr0, same, pgZero]
+    · by_cases cdZero : (maskedCr0 liveCr0 &&& 0x60000000) = 0
+      · simp [expectedRoute, accepted, maskedCr0, same, pgZero, cdZero]
+      · simp [expectedRoute, accepted, maskedCr0, same, pgZero, cdZero]
+  · simp [expectedRoute, accepted, maskedCr0, same]
 
 theorem ready_iff_snapshot (liveCr0 : Nat) (s : State)
     (separate : StackPagingSeparate s) :
-    (run liveCr0 listing s).1 = .ready ↔
+    (run liveCr0 s).1 = .ready ↔
       accepted liveCr0 (readLE s.mem (s.r13 + 8) 8) := by
   rw [ready_iff, snapshot_stable s liveCr0 separate]
 
-def outputBeforeSnapshot (s : State) (liveCr0 : Nat) : ByteMemory :=
-  let saved := writeLE s.mem (s.rsp + 136) 8 liveCr0
-  let cleared := clearBytes saved s.rbx 152
-  let ranges := writeLE cleared (s.rbx + 24) 8 s.rbp
-  let capacity := writeLE ranges (s.rbx + 16) 4 (s.r15 % 2 ^ 32)
-  writeLE capacity (s.rbx + 8) 4 (s.r14 % 2 ^ 32)
-
-def initializedMemory (s : State) (liveCr0 : Nat) : ByteMemory :=
-  let beforeSnapshot := outputBeforeSnapshot s liveCr0
-  let withSnapshot := writeLE beforeSnapshot (s.rbx + 144) 8
-    (readLE beforeSnapshot (s.rsp + 136) 8)
-  let withSafeFlag := writeLE withSnapshot (s.rsp + 128) 4 1
-  clearBytes withSafeFlag s.rbp (8 * (3 * (s.r15 % 2 ^ 32)))
-
 theorem accepted_initialization (liveCr0 : Nat) (s : State)
     (h : accepted liveCr0 (snapshotAfterSave s liveCr0)) :
-    (run liveCr0 listing s).2.mem = initializedMemory s liveCr0 := by
+    (run liveCr0 s).2.mem = initializedMemory (guardState s liveCr0) := by
   rcases h with ⟨same, pg, cdnw⟩
-  simp [run, listing, initializedMemory, outputBeforeSnapshot,
-    snapshotAfterSave, maskedCr0, same, pg, cdnw]
+  have ready : expectedRoute liveCr0 (snapshotAfterSave s liveCr0) = .ready := by
+    simp [expectedRoute, maskedCr0, same, pg, cdnw]
+  simp [run, ready, initializeState]
 
 theorem rejected_memory (liveCr0 : Nat) (s : State)
     (h : ¬ accepted liveCr0 (snapshotAfterSave s liveCr0)) :
-    (run liveCr0 listing s).2.mem =
+    (run liveCr0 s).2.mem =
       writeLE s.mem (s.rsp + 136) 8 liveCr0 := by
-  by_cases same : maskedCr0 liveCr0 = maskedCr0 (snapshotAfterSave s liveCr0)
-  · by_cases pgZero : (maskedCr0 liveCr0 &&& 0x80000000) = 0
-    · simp [run, listing, snapshotAfterSave, maskedCr0, same, pgZero]
-    · by_cases cdnwZero : (maskedCr0 liveCr0 &&& 0x60000000) = 0
-      · exact False.elim (h ⟨same, pgZero, cdnwZero⟩)
-      · simp [run, listing, snapshotAfterSave, maskedCr0, same, pgZero, cdnwZero]
-  · simp [run, listing, snapshotAfterSave, maskedCr0, same]
+  have rejected : expectedRoute liveCr0 (snapshotAfterSave s liveCr0) = .pagingError := by
+    by_cases same : maskedCr0 liveCr0 = maskedCr0 (snapshotAfterSave s liveCr0)
+    · by_cases pgZero : (maskedCr0 liveCr0 &&& 0x80000000) = 0
+      · simp [expectedRoute, maskedCr0, same, pgZero]
+      · by_cases cdZero : (maskedCr0 liveCr0 &&& 0x60000000) = 0
+        · exact False.elim (h ⟨same, pgZero, cdZero⟩)
+        · simp [expectedRoute, maskedCr0, same, pgZero, cdZero]
+    · simp [expectedRoute, maskedCr0, same]
+  simp [run, rejected, guardState]
 
 def StackOutputSeparate (s : State) : Prop :=
   s.rsp + 144 ≤ s.rbx ∨ s.rbx + 152 ≤ s.rsp + 136
@@ -275,7 +275,7 @@ def StackOutputSeparate (s : State) : Prop :=
 theorem rejected_output_unchanged (liveCr0 : Nat) (s : State)
     (h : ¬ accepted liveCr0 (snapshotAfterSave s liveCr0))
     (separate : StackOutputSeparate s) (i : Nat) (hi : i < 152) :
-    (run liveCr0 listing s).2.mem (s.rbx + i) = s.mem (s.rbx + i) := by
+    (run liveCr0 s).2.mem (s.rbx + i) = s.mem (s.rbx + i) := by
   rw [rejected_memory liveCr0 s h]
   exact writeLE_outside s.mem (s.rsp + 136) 8 liveCr0 (s.rbx + i) (by
     rcases separate with before | after
@@ -284,12 +284,12 @@ theorem rejected_output_unchanged (liveCr0 : Nat) (s : State)
 
 theorem accepted_ranges_zero (liveCr0 : Nat) (s : State)
     (h : accepted liveCr0 (snapshotAfterSave s liveCr0))
-    (i : Nat) (hi : i < 8 * (3 * (s.r15 % 2 ^ 32))) :
-    (run liveCr0 listing s).2.mem (s.rbp + i) = 0 := by
+    (i : Nat) (hi : i < 8 * (3 * (s.r15 % (2 ^ 32)))) :
+    (run liveCr0 s).2.mem (s.rbp + i) = 0 := by
   rw [accepted_initialization liveCr0 s h]
   have lo : s.rbp ≤ s.rbp + i := by omega
-  have upper : s.rbp + i < s.rbp + 8 * (3 * (s.r15 % 2 ^ 32)) := by omega
-  simp [initializedMemory, clearBytes, lo, upper]
+  have upper : s.rbp + i < s.rbp + 8 * (3 * (s.r15 % (2 ^ 32))) := by omega
+  simp [initializedMemory, clearBytes, guardState, lo, upper]
 
 def routePC (l : Layout) : Route → Nat
   | .pagingError => l.pagingError
