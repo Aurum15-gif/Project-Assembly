@@ -56,6 +56,8 @@ M536 checks the linked startup allocation extents and derives plan/array/frame
 separation for the modeled publication call within the kernel stack.
 M537 certifies the startup plan/array pointer and capacity/flags stores,
 and derives the byte-level context loads at the planner call boundary.
+M538 proves the modeled emitter's stack saves and publication stores preserve
+all 120 context bytes, composing the linked initialization and emission slices.
 Runtime BSS/stack
 mappings and block-copy callback semantics remain
 assumptions; alternate callers, reference updates, pinning, reclamation and
