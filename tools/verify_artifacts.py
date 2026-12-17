@@ -12,6 +12,7 @@ from check_relocations import RelocationAuditError, audit_elf
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BUILD_DIR = ROOT / "build"
 EXT4_VALIDATOR_HEX = ROOT / "formal" / "ProjectAssembly" / "Ext4Validator.hex"
+EXT4_VALIDATOR_CALLER_HEX = ROOT / "formal" / "ProjectAssembly" / "Ext4ValidatorCaller.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -137,6 +138,69 @@ def validate_ext4_validator(kernel: bytes, map_text: str, text_start: int, text_
         fail("linked ext4 validator differs from its Lean encoding certificate")
 
 
+
+def validate_ext4_validator_caller(
+    kernel: bytes, map_text: str, text_start: int, text_end: int,
+) -> None:
+    """Bind both production caller frames and call sites to Lean's certificate."""
+    windows = (
+        ("ext4_original_directory_lookup", "ext4_original_directory_lookup_frame_ready", 13),
+        ("ext4_original_directory_lookup_stream_setup",
+         "ext4_original_directory_lookup_stream_setup_end", 73),
+        ("ext4_directory_stream_lookup", "ext4_directory_stream_lookup_frame_ready", 13),
+        ("ext4_directory_stream_validate_setup",
+         "ext4_directory_stream_validate_setup_end", 23),
+    )
+    expected = bytes.fromhex(EXT4_VALIDATOR_CALLER_HEX.read_text(encoding="ascii"))
+    if len(expected) != sum(length for _, _, length in windows):
+        fail("Lean validator-caller certificate has an unexpected length")
+    cursor = 0
+    resolved: list[tuple[str, int, int]] = []
+    for start_name, end_name, length in windows:
+        start = _map_value(map_text, start_name)
+        end = _map_value(map_text, end_name)
+        if not text_start <= start < end <= text_end or end - start != length:
+            fail(f"invalid linked validator-caller range {start_name}..{end_name}")
+        if kernel[start:end] != expected[cursor:cursor + length]:
+            fail(f"linked validator caller {start_name} differs from its Lean certificate")
+        resolved.append((start_name, start, end))
+        cursor += length
+
+    original_setup = resolved[1]
+    stream_setup = resolved[3]
+    stream_entry = _map_value(map_text, "ext4_directory_stream_lookup")
+    validator_entry = _map_value(map_text, "ext4_validate_directory_impl")
+
+    def require_call_target(end: int, target: int, label: str) -> None:
+        call = end - 5
+        if kernel[call] != 0xE8:
+            fail(f"{label} does not end in a near CALL")
+        displacement = struct.unpack_from("<i", kernel, call + 1)[0]
+        if call + 5 + displacement != target:
+            fail(f"{label} CALL target disagrees with the linked symbol")
+
+    require_call_target(original_setup[2], stream_entry, "original-directory caller")
+    require_call_target(stream_setup[2], validator_entry, "stream validator caller")
+
+    bss_start = _map_value(map_text, "__bss_start")
+    bss_end = _map_value(map_text, "__bss_end")
+    data_start = _map_value(map_text, "__kernel_data_start")
+    memory_end = _map_value(map_text, "__kernel_memory_end")
+    scratch = _map_value(map_text, "ext4_range_scratch")
+    if not data_start <= bss_start <= scratch or scratch % PAGE_SIZE:
+        fail("ext4 validator scratch is not page aligned inside kernel BSS")
+    if scratch + PAGE_SIZE > bss_end or bss_end > memory_end:
+        fail("ext4 validator scratch page extends outside kernel BSS/image")
+
+    # The LEA in the original caller must resolve to that exact BSS page.
+    lea = original_setup[1] + 44
+    if kernel[lea:lea + 3] != b"\\x48\\x8d\\x05":
+        fail("original-directory caller lost the RIP-relative scratch LEA")
+    displacement = struct.unpack_from("<i", kernel, lea + 3)[0]
+    if lea + 7 + displacement != scratch:
+        fail("original-directory caller scratch LEA disagrees with ext4_range_scratch")
+
+
 def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None = None) -> dict[str, int]:
     """Check the flat image against linker map data and, when available, ELF symbols."""
     if len(kernel) < 32 or len(kernel) >= MAX_KERNEL_BYTES:
@@ -205,6 +269,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     if map_file_end > addresses[-1]:
         fail("file-backed kernel bytes extend into the BSS output section")
     validate_ext4_validator(kernel, map_text, text_address, text_address + text_size)
+    validate_ext4_validator_caller(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),
