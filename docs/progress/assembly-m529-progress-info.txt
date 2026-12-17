@@ -33,3 +33,11 @@ Assembly changes add labels only; no executable instruction bytes change.
 Local Lean, NASM and QEMU are unavailable in this environment. Exact-head
 CI must pass the warnings-as-errors Lean build, axiom audit, unchecked-proof
 rejection fixture and Native build/UEFI/QEMU validation before merge.
+
+M529 exact-head validation: PR #457, head
+67a438b393def76a84243125cdc34b969346bba8, Actions run 49990670196.
+Both mandatory jobs passed, including Lean 4.37.0 --wfail, the 2,650-declaration
+axiom audit (only propext, Classical.choice, Quot.sound), negative proof
+fixture, native build, artifact audits and all required QEMU tests.
+The opt-in Debian login-shell baseline was skipped. Auto-merge produced
+97e697746b2eb389d1a211895c8c5a403a60589f.

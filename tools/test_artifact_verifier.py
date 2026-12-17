@@ -14,6 +14,7 @@ from test_relocations import _elf_fixture
 from verify_artifacts import (
     EXT4_VALIDATOR_HEX,
     EXT4_VALIDATOR_CALLER_HEX,
+    BOOT_SECTION_HEX,
     KERNEL_MAGIC,
     main as verify_main,
     validate_ap_trampoline,
@@ -55,6 +56,10 @@ STREAM_FRAME_START = 0x19E26
 STREAM_SETUP_START = 0x19F29
 SCRATCH_OFFSET = 0x1EC000
 BSS_END = 0x271810
+SECTION_ENTRY = 0x3DDC9
+PLAN_ENTRY = 0x3E38C
+ROUND_START = SECTION_ENTRY + 0x26
+DATA_SETUP_START = PLAN_ENTRY + 0x7CB
 
 
 def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
@@ -68,7 +73,12 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     for start, length in zip(starts, lengths):
         image[start:start + length] = caller[cursor:cursor + length]
         cursor += length
+    boot = bytes.fromhex(BOOT_SECTION_HEX.read_text(encoding="ascii"))
+    image[ROUND_START:ROUND_START + 33] = boot[:33]
+    image[DATA_SETUP_START:DATA_SETUP_START + 33] = boot[33:]
     symbols = (
+        (SECTION_ENTRY, "boot_map_emit_kernel_section"),
+        (PLAN_ENTRY, "boot_map_plan_build"),
         (VALIDATOR_START, "ext4_validate_directory"),
         (VALIDATOR_START, "ext4_validate_directory_impl"),
         (STREAM_FRAME_START, "ext4_directory_stream_lookup"),
@@ -246,6 +256,24 @@ class ArtifactVerifierTests(unittest.TestCase):
     def test_caller_calls_the_certified_validator_and_stream_routine(self) -> None:
         kernel, map_text = make_kernel_and_map()
         validate_kernel(kernel, map_text)
+
+    def test_boot_section_rejects_every_changed_certificate_byte(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for start in (ROUND_START, DATA_SETUP_START):
+            for offset in range(33):
+                changed = bytearray(kernel)
+                changed[start + offset] ^= 1
+                with self.subTest(start=start, offset=offset), self.assertRaisesRegex(ValueError, "boot-section.*certificate"):
+                    validate_kernel(bytes(changed), map_text)
+
+    def test_boot_section_rejects_changed_data_destination(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        bad = map_text.replace(
+            "51000            51000        0     1 __kernel_data_start",
+            "50000            50000        0     1 __kernel_data_start",
+        )
+        with self.assertRaisesRegex(ValueError, "boot-section.*destination"):
+            validate_kernel(kernel, bad)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map(entry=0x2000)

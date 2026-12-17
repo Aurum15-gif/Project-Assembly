@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BUILD_DIR = ROOT / "build"
 EXT4_VALIDATOR_HEX = ROOT / "formal" / "ProjectAssembly" / "Ext4Validator.hex"
 EXT4_VALIDATOR_CALLER_HEX = ROOT / "formal" / "ProjectAssembly" / "Ext4ValidatorCaller.hex"
+BOOT_SECTION_HEX = ROOT / "formal" / "ProjectAssembly" / "BootSection.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -207,6 +208,33 @@ def validate_ext4_validator_caller(
     if lea + 7 + displacement != scratch:
         fail("original-directory caller scratch LEA disagrees with ext4_range_scratch")
 
+def validate_boot_section(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Check the linked kernel-data call and section-rounding proof windows."""
+    section = _map_value(map_text, "boot_map_emit_kernel_section")
+    plan = _map_value(map_text, "boot_map_plan_build")
+    rounded = section + 0x26
+    setup = plan + 0x7cb
+    expected = bytes.fromhex(BOOT_SECTION_HEX.read_text(encoding="ascii"))
+    if len(expected) != 66:
+        fail("boot-section certificate must contain 66 bytes")
+    for start, encoded in ((rounded, expected[:33]), (setup, expected[33:])):
+        if not text_start <= start < start + 33 <= text_end:
+            fail("boot-section certificate window lies outside .text")
+        if kernel[start:start + 33] != encoded:
+            fail("linked boot-section instructions differ from their Lean certificate")
+
+    # Decode signed RIP-relative displacements from the certified CALL setup.
+    data = _map_value(map_text, "__kernel_data_start")
+    memory_end = _map_value(map_text, "__kernel_memory_end")
+    for pos, end, target in ((setup + 3, setup + 7, data),
+                             (setup + 10, setup + 14, memory_end),
+                             (setup + 29, setup + 33, section)):
+        if end + struct.unpack_from("<i", kernel, pos)[0] != target:
+            fail("boot-section certificate destination disagrees with linker symbol")
+    if not data < memory_end:
+        fail("boot-section data range is empty or reversed")
+
+
 def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None = None) -> dict[str, int]:
     """Check the flat image against linker map data and, when available, ELF symbols."""
     if len(kernel) < 32 or len(kernel) >= MAX_KERNEL_BYTES:
@@ -276,6 +304,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
         fail("file-backed kernel bytes extend into the BSS output section")
     validate_ext4_validator(kernel, map_text, text_address, text_address + text_size)
     validate_ext4_validator_caller(kernel, map_text, text_address, text_address + text_size)
+    validate_boot_section(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),
