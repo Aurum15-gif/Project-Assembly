@@ -58,3 +58,4 @@ import ProjectAssembly.BootCacheCr0Width
 import ProjectAssembly.BootCachePat
 import ProjectAssembly.BootCacheMtrrCapability
 import ProjectAssembly.BootCacheArrayStorage
+import ProjectAssembly.BootCacheFixedScan

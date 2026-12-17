@@ -2149,3 +2149,32 @@ Local objdump extraction of M565 artifact 17120219406 and byte comparison
 against M564 kernel passed; nine signed destinations and ten immediate/
 field operands independently checked. NASM, Lean and QEMU unavailable
 locally; exact-head CI authoritative. Next certify fixed MTRR type scan.
+
+M566 exact-head validation: PR #496, head 73252daec072f16d581bbb41a5df7c50f354089b,
+Actions run 50066222469 (#3860). Lean built 154 jobs with warnings fatal;
+axiom audit checked 8,434 declarations within propext, Classical.choice
+and Quot.sound; unchecked-proof fixture rejected. Both mandatory jobs
+passed including native assembly/link, QEMU/OVMF boot and fault-path
+validation. Auto-merge 8d87b3ad1dcaf60ae527fcff2077144fc3822b6f.
+
+## WB range fixed MTRR type scan (M567)
+
+M567 — WB range fixed MTRR type scan
+
+BootCacheFixedScan.lean binds 103 contiguous bytes at WB entry +625
+through the variable-loop entry (31 instructions, eleven relative
+destinations and thirteen decoded operands). Models fixed-disabled skip,
+eleven register reads, eight byte checks each, distinct WC-capability
+guard, nested counter progression in register-major order, first
+invalid index and the final R15 reset. Proves scan completeness,
+first-invalid bounds, counter reconstruction and transitions, exact
+byte extraction, fixed register bounds, WC guard and memory/RSP
+preservation. Stable mapped snapshot, bounded register/address
+inputs and architectural flag/register semantics remain premises.
+Variable record/segment checks, UC entry, return and hardware/mapping
+refinement remain open. No production changes or test retirements.
+
+Local objdump extraction from M566 native artifact 17123165637, full
+kernel byte comparison against M565 and independent branch/operand
+checks passed. NASM, Lean and QEMU unavailable locally; exact-head CI
+authoritative. Next certify variable-record validation.

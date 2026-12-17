@@ -46,6 +46,7 @@ BOOT_CACHE_CR0_WIDTH_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheCr0Wi
 BOOT_CACHE_PAT_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCachePat.hex"
 BOOT_CACHE_MTRR_CAPABILITY_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheMtrrCapability.hex"
 BOOT_CACHE_ARRAY_STORAGE_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheArrayStorage.hex"
+BOOT_CACHE_FIXED_SCAN_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheFixedScan.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -1202,6 +1203,35 @@ def validate_boot_cache_array_storage(kernel: bytes, map_text: str, text_start: 
         fail("WB cache array storage fallthrough disagrees with linker map")
 
 
+def validate_boot_cache_fixed_scan(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind both fixed-MTRR counters, their type checks and the WC branch."""
+    start = _map_value(map_text, "cache_policy_range_is_wb") + 625
+    prefix = "cache_policy_range_type_common."
+    expected = bytes.fromhex(BOOT_CACHE_FIXED_SCAN_HEX.read_text(encoding="ascii"))
+    if len(expected) != 103 or not text_start <= start < start + 103 <= text_end:
+        fail("WB cache fixed scan certificate window is invalid")
+    if kernel[start:start + 103] != expected:
+        fail("linked WB cache fixed scan differs from certificate")
+    for pos, width, next_pc, symbol in (
+        (7, 1, 8, "wb_fixed_valid"),
+        (16, 1, 17, "wb_fixed_valid"),
+        (47, 1, 48, "wb_fixed_byte_ok"),
+        (52, 1, 53, "wb_fixed_byte_wc"),
+        (57, 1, 58, "wb_fixed_byte_ok"),
+        (62, 1, 63, "wb_fixed_byte_ok"),
+        (68, 4, 72, "wb_ledger"),
+        (80, 1, 81, "wb_fixed_validate_byte"),
+        (85, 1, 86, "wb_fixed_validate_reg"),
+        (94, 4, 98, "wb_ledger"),
+        (99, 1, 100, "wb_fixed_byte_ok"),
+    ):
+        target = start + next_pc + struct.unpack_from("<b" if width == 1 else "<i", kernel, start + pos)[0]
+        if target != _map_value(map_text, prefix + symbol) or not text_start <= target < text_end:
+            fail("WB cache fixed scan relative target disagrees with linker map")
+    if start + 103 != _map_value(map_text, prefix + "wb_validate_loop"):
+        fail("WB cache fixed scan fallthrough disagrees with linker map")
+
+
 def validate_boot_overlap_calls(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Certify the first three planner overlap CALL and TEST/JNE sites."""
     planner = _map_value(map_text, "boot_map_plan_build")
@@ -1327,6 +1357,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_cache_pat(kernel, map_text, text_address, text_address + text_size)
     validate_boot_cache_mtrr_capability(kernel, map_text, text_address, text_address + text_size)
     validate_boot_cache_array_storage(kernel, map_text, text_address, text_address + text_size)
+    validate_boot_cache_fixed_scan(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),
