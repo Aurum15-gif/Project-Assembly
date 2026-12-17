@@ -1504,3 +1504,46 @@ all-input rejection refinement remain open. Two descriptor-array overlap
 calls and later planner operations remain to be verified. No production
 instructions change or tests retire. Exact-head CI required; local
 toolchain unavailable.
+
+
+M546 exact-head validation: PR #475, head 69401cfd8ee7ffd50212d963a5e87e33399a5373,
+Actions run 50031046802. Native source/ABI/build-manifest audits, boot and
+artifact regression tests, transactional build tests, firmware and memory
+checks, native build, QEMU/OVMF boot, CPL3 write-return and exit-status tests,
+NMI, machine-check and double-fault tests all passed. The optional Debian
+login-shell baseline was skipped. Lean 4.37.0 built 94 jobs with warnings
+as errors; axiom audit checked 4,732 declarations, only allowlisted
+propext, Classical.choice and Quot.sound; the unchecked-proof fixture was
+rejected. Auto-merge commit a286f5343bf24d1a9cec74a10e8664482cd504dd.
+
+## Descriptor-array overlap calls (M547)
+
+M547 — Descriptor-array overlap calls
+
+BootPlannerDescriptorOverlap.lean certifies the 74-byte linked slice at
+planner PC 0x4f0 through 0x53a (exclusive). It binds both CALL rel32
+targets to boot_map_ranges_overlap and both TEST/JNZ rejection branches
+to boot_map_plan_build.plan_context. The first call checks the plan
+record against the UEFI descriptor array; the second checks the output
+range array against that same descriptor array.
+
+The Lean execution composes with the linked BootOverlap helper, models
+short-circuit behavior, proves continuation when both half-open intervals
+are disjoint, and proves rejection for overlap at either call. It composes
+the prior M543 saved plan/output locals with M546's descriptor base/end
+locals. It also carries forward the signed-64 capacity-product bound and
+the nonwrapping endpoint premises from M541/M542/M546.
+
+Assumptions remain: stable mapped snapshots, physical RSP translations
+and stack read/write effects, SysV CALL/RET behavior and callee-saved
+register preservation. This is a scoped linked instruction certificate
+and helper composition, not a complete CPU or planner proof. Later
+context loads, paging/cache validation and callbacks, block-copy
+semantics, physical mapping refinement and alternate caller provenance
+remain open. No production instructions change and no tests retire.
+
+Local validation: GNU as reassembled the candidate 74-byte window and a
+structural check confirmed both helper destinations and both shared
+rejection targets. NASM, Lean and QEMU are unavailable locally; exact-head
+CI is authoritative.
+

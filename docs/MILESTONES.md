@@ -632,3 +632,4 @@ Notes:
 | M543 | Verify remaining planner overlap calls | [progress note](progress/assembly-m543-progress-info.txt) |
 | M544 | Verify BootInfo and raw UEFI map header | [progress note](progress/assembly-m544-progress-info.txt) |
 | M545 | Certify seven raw-map overlap calls | [progress note](progress/assembly-m545-progress-info.txt) |
+| M546 | Certify descriptor-array preflight and checked bounds | [progress note](progress/assembly-m546-progress-info.txt) |
