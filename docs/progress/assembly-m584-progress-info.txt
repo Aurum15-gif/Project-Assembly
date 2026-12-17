@@ -27,3 +27,12 @@ explicit arithmetic and conjunction proofs, adds the synthetic window and
 symbol, and tests all 32 byte mutations plus a misdirected symbol. GNU as
 and objdump independently confirmed the 32-byte instruction encoding;
 this does not replace the NASM-linked artifact gate. Corrected CI pending.
+
+M584 exact-head validation: PR #514, head
+21c030510146fe8d708d7b5f60b970bdf70a1948, Actions run 50121765867.
+Lean built 203 jobs; axiom audit checked 10,741 declarations under the
+allowlist [propext, Classical.choice, Quot.sound]. The unchecked-proof
+fixture rejected sorryAx. Native assembly/link, QEMU/OVMF boot, bad CPL3
+write-return, invalid exit-status, NMI, machine-check and double-fault
+checks passed. Optional Debian baseline skipped. Auto-merge run
+50124293222 succeeded; merged as 152d3a884f5aef736689ba3285a38bd92eff9a4c.
