@@ -348,13 +348,24 @@ theorem nameLengthDecoderExecution_pc_refines
   have hInodeBound := readLE32_lt memory.bytes offset
   have hTailBound := readLE32_lt memory.bytes (offset + 4)
   have hLowBound := byteAt_lt_256 memory.bytes (offset + 7)
+  have hByte7Mod : byteAt memory.bytes (offset + 7) % word32Modulus =
+      byteAt memory.bytes (offset + 7) :=
+    Nat.mod_eq_of_lt (by omega)
+  have hInodeMod : readLE32 memory.bytes offset % word32Modulus =
+      readLE32 memory.bytes offset := Nat.mod_eq_of_lt hInodeBound
+  have hTailMod : readLE32 memory.bytes (offset + 4) % word32Modulus =
+      readLE32 memory.bytes (offset + 4) := Nat.mod_eq_of_lt hTailBound
   rcases hFlag with hZero | hOne
   · by_cases hHigh : byteAt memory.bytes (offset + 7) = 0
-    · simp [nameLengthDecoderExecution, executeValidatorAt, executeValidatorScalar,
+    · have hLegacy : legacyNameLengthAccepted memory.bytes offset remaining = true := by
+        unfold legacyNameLengthAccepted
+        simp [hHigh]
+      simp [nameLengthDecoderExecution, executeValidatorAt, executeValidatorScalar,
         executeHeaderLoadAt, executeGuardAt, fetch_load_name_length,
         fetch_test_filetype, fetch_jnz_filetype, fetch_cmp_filetype_byte,
         fetch_je_filetype_byte, hByte6, hByte7, hDword0, hDword4,
-        hZero, hHigh, hRemaining, hInodeBound, hTailBound, hLowBound,
+        hZero, hHigh, hLegacy, hRemaining, hInodeBound, hTailBound,
+        hLowBound, hByte7Mod, hInodeMod, hTailMod,
         guardBranchTaken, Line.after, Line.bytes, Op.encode, x86Cmp32,
         Nat.mod_eq_of_lt hRemainingBound]
     · by_cases hInode : readLE32 memory.bytes offset = 0
@@ -371,7 +382,7 @@ theorem nameLengthDecoderExecution_pc_refines
               fetch_cmp_checksum_tail, fetch_jne_checksum_tail, fetch_cmp_remaining_12,
               fetch_jne_remaining_12, hByte6, hByte7, hDword0, hDword4,
               hZero, hHigh, hInode, hTail, hTwelve, hLegacy, hRemaining,
-              hInodeBound, hTailBound, hLowBound, guardBranchTaken,
+              hInodeBound, hTailBound, hLowBound, hByte7Mod, hInodeMod, hTailMod, guardBranchTaken,
               Line.after, Line.bytes, Op.encode, x86Cmp32,
               Nat.mod_eq_of_lt hRemainingBound]
           · have hLegacy : legacyNameLengthAccepted memory.bytes offset remaining = false := by
@@ -384,7 +395,7 @@ theorem nameLengthDecoderExecution_pc_refines
               fetch_cmp_checksum_tail, fetch_jne_checksum_tail, fetch_cmp_remaining_12,
               fetch_jne_remaining_12, hByte6, hByte7, hDword0, hDword4,
               hZero, hHigh, hInode, hTail, hTwelve, hLegacy, hRemaining,
-              hInodeBound, hTailBound, hLowBound, guardBranchTaken,
+              hInodeBound, hTailBound, hLowBound, hByte7Mod, hInodeMod, hTailMod, guardBranchTaken,
               Line.after, Line.bytes, Op.encode, x86Cmp32,
               Nat.mod_eq_of_lt hRemainingBound]
         · have hLegacy : legacyNameLengthAccepted memory.bytes offset remaining = false := by
@@ -396,7 +407,7 @@ theorem nameLengthDecoderExecution_pc_refines
             fetch_je_filetype_byte, fetch_cmp_inode_zero, fetch_jne_inode_zero,
             fetch_cmp_checksum_tail, fetch_jne_checksum_tail, hByte6, hByte7,
             hDword0, hDword4, hZero, hHigh, hInode, hTail, hLegacy, hRemaining,
-            hInodeBound, hTailBound, hLowBound, guardBranchTaken,
+            hInodeBound, hTailBound, hLowBound, hByte7Mod, hInodeMod, hTailMod, guardBranchTaken,
             Line.after, Line.bytes, Op.encode, x86Cmp32,
             Nat.mod_eq_of_lt hRemainingBound]
       · have hLegacy : legacyNameLengthAccepted memory.bytes offset remaining = false := by
@@ -407,7 +418,7 @@ theorem nameLengthDecoderExecution_pc_refines
           fetch_test_filetype, fetch_jnz_filetype, fetch_cmp_filetype_byte,
           fetch_je_filetype_byte, fetch_cmp_inode_zero, fetch_jne_inode_zero,
           hByte6, hByte7, hDword0, hDword4, hZero, hHigh, hInode, hLegacy,
-          hRemaining, hInodeBound, hTailBound, hLowBound, guardBranchTaken,
+          hRemaining, hInodeBound, hTailBound, hLowBound, hByte7Mod, hInodeMod, hTailMod, guardBranchTaken,
           Line.after, Line.bytes, Op.encode, x86Cmp32,
           Nat.mod_eq_of_lt hRemainingBound]
   · simp [nameLengthDecoderExecution, executeValidatorAt, executeValidatorScalar,
@@ -461,6 +472,15 @@ theorem nameLengthDecoderExecution_loads_name_length
       some (readLE32 memory.bytes (offset + 4)) := by
     rw [hEffective4]
     exact readHeaderDword_at_offset memory (offset + 4) (by omega) hAddress4
+  have hInodeBound := readLE32_lt memory.bytes offset
+  have hTailBound := readLE32_lt memory.bytes (offset + 4)
+  have hLowBound := byteAt_lt_256 memory.bytes (offset + 7)
+  have hByte7Mod : byteAt memory.bytes (offset + 7) % word32Modulus =
+      byteAt memory.bytes (offset + 7) := Nat.mod_eq_of_lt (by omega)
+  have hInodeMod : readLE32 memory.bytes offset % word32Modulus =
+      readLE32 memory.bytes offset := Nat.mod_eq_of_lt hInodeBound
+  have hTailMod : readLE32 memory.bytes (offset + 4) % word32Modulus =
+      readLE32 memory.bytes (offset + 4) := Nat.mod_eq_of_lt hTailBound
   rcases hFlag with hZero | hOne
   · simp [nameLengthDecoderExecution, executeValidatorAt, executeValidatorScalar,
       executeHeaderLoadAt, executeGuardAt, fetch_load_name_length,
@@ -468,7 +488,8 @@ theorem nameLengthDecoderExecution_loads_name_length
       fetch_je_filetype_byte, fetch_cmp_inode_zero, fetch_jne_inode_zero,
       fetch_cmp_checksum_tail, fetch_jne_checksum_tail, fetch_cmp_remaining_12,
       fetch_jne_remaining_12, hByte6, hByte7, hDword0, hDword4,
-      hZero, hRemaining, hRemainingBound, guardBranchTaken,
+      hZero, hRemaining, hRemainingBound, hInodeBound, hTailBound, hLowBound,
+      hByte7Mod, hInodeMod, hTailMod, guardBranchTaken,
       Line.after, Line.bytes, Op.encode, x86Cmp32,
       Nat.mod_eq_of_lt hRemainingBound]
   · simp [nameLengthDecoderExecution, executeValidatorAt, executeValidatorScalar,
@@ -571,7 +592,8 @@ theorem recordLengthExecution_refines
   · by_cases hAligned : recLen % 4 = 0
     · by_cases hWithin : recLen ≤ remaining
       · by_cases hNameFits : nameLen + 8 ≤ recLen
-        · simp [recordLengthExecution, executeValidatorAt, executeValidatorScalar,
+        · simp [recordLengthExecution, hLoad]
+        simp [executeValidatorAt, executeValidatorScalar,
             executeGuardAt, fetch_cmp_rec_len_minimum, fetch_jb_rec_len_minimum,
             fetch_test_rec_len_alignment, fetch_jnz_rec_len_alignment,
             fetch_cmp_rec_len_remaining, fetch_ja_rec_len_remaining,
@@ -580,7 +602,8 @@ theorem recordLengthExecution_refines
             hMinimum, hAligned, hWithin, hNameFits, hAlignmentMask,
             hCmpMinimum, hCmpRemaining, hCmpNameEnd, guardBranchTaken,
             Line.after, Line.bytes, Op.encode, x86Cmp32, Nat.mod_eq_of_lt hRec32]
-      · simp [recordLengthExecution, executeValidatorAt, executeValidatorScalar,
+      · simp [recordLengthExecution, hLoad]
+        simp [executeValidatorAt, executeValidatorScalar,
           executeGuardAt, fetch_cmp_rec_len_minimum, fetch_jb_rec_len_minimum,
           fetch_test_rec_len_alignment, fetch_jnz_rec_len_alignment,
           fetch_cmp_rec_len_remaining, fetch_ja_rec_len_remaining,
@@ -589,7 +612,8 @@ theorem recordLengthExecution_refines
           hMinimum, hAligned, hWithin, hNameFits, hAlignmentMask,
           hCmpMinimum, hCmpRemaining, hCmpNameEnd, guardBranchTaken,
           Line.after, Line.bytes, Op.encode, x86Cmp32, Nat.mod_eq_of_lt hRec32]
-    · simp [recordLengthExecution, executeValidatorAt, executeValidatorScalar,
+    · simp [recordLengthExecution, hLoad]
+        simp [executeValidatorAt, executeValidatorScalar,
         executeGuardAt, fetch_cmp_rec_len_minimum, fetch_jb_rec_len_minimum,
         fetch_test_rec_len_alignment, fetch_jnz_rec_len_alignment,
         fetch_cmp_rec_len_remaining, fetch_ja_rec_len_remaining,
@@ -598,7 +622,8 @@ theorem recordLengthExecution_refines
         hMinimum, hAligned, hAlignmentMask, hCmpMinimum,
         guardBranchTaken, Line.after, Line.bytes, Op.encode,
         x86Cmp32, Nat.mod_eq_of_lt hRec32]
-  · simp [recordLengthExecution, executeValidatorAt, executeValidatorScalar,
+  · simp [recordLengthExecution, hLoad]
+        simp [executeValidatorAt, executeValidatorScalar,
       executeGuardAt, fetch_cmp_rec_len_minimum, fetch_jb_rec_len_minimum,
       hLoad, hMinimum, hCmpMinimum, guardBranchTaken,
       Line.after, Line.bytes, Op.encode, x86Cmp32, Nat.mod_eq_of_lt hRec32]
