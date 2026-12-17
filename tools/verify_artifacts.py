@@ -1660,7 +1660,7 @@ def validate_boot_cache_capture_cr0_init(kernel: bytes, map_text: str, text_star
     for pos in (31, 42, 54):
         target = start + pos + 4 + struct.unpack_from("<i", raw, pos)[0]
         if target != _map_value(map_text, "cache_policy_capture.capture_paging") or not text_start <= target < text_end:
-            fail("cache capture CR0 initialization branch target disagrees with linker map")
+            fail("cache capture CR0 initialization certificate branch target disagrees with linker map")
         raw[pos:pos + 4] = b"\0" * 4
     if raw != expected:
         fail("linked cache capture CR0 initialization differs from certificate")
