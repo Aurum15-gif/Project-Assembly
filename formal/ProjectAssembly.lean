@@ -63,3 +63,4 @@ import ProjectAssembly.BootCacheVariableScan
 import ProjectAssembly.BootCacheSegmentLoop
 import ProjectAssembly.BootCacheRangeReturn
 import ProjectAssembly.BootCacheUcPreflight
+import ProjectAssembly.BootCacheUcEndpoints

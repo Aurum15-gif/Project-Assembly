@@ -2305,3 +2305,36 @@ Local objdump extraction from M570 artifact 17125459208 and full
 kernel comparison against M569 passed, along with signed destination
 and operand checks. NASM, Lean and QEMU unavailable locally;
 exact-head CI authoritative. Next certify UC CR0 and range endpoints.
+
+M571 exact-head validation: PR #501, head 885142fbbccdf82cfcb8f273f67b0fc37ba6d445,
+Actions run 50076024033 (#3870). Initial run #3869 failed on
+stack-lemma premise/argument ordering and an unused simp argument.
+Corrected with the reused lemmas' 56-byte incoming-room premise
+(the UC prologue itself uses 48 bytes). Lean built 169 jobs with
+warnings fatal; axiom audit checked 9,345 declarations within propext,
+Classical.choice and Quot.sound; unchecked-proof fixture rejected.
+Both mandatory jobs passed including native assembly/link,
+QEMU/OVMF boot and fault-path validation. Auto-merge
+e8417af9c29f3ba44fc737ed30976116c544d134.
+
+## UC CR0, physical width and range endpoints (M572)
+
+M572 — UC CR0, physical width and requested-range endpoints
+
+BootCacheUcEndpoints.lean binds 89 contiguous bytes from UC entry +112
+through the live-PAT entry (26 instructions, eight relative destinations,
+eight decoded operands). Models masked CR0 snapshot/live comparison,
+paging/cache mode guards, width 32..52, exact masked shift in R15,
+R14 ADD and carry, strict base bound and inclusive exclusive-end bound.
+Proves ordered rejection, acceptance, exact endpoint registers and
+read-only memory/RSP preservation. Reuses common CR0/width semantics
+but does not perform the WB local stores. Successful hardware reads,
+stable mapped snapshot, register widths and architectural flag/shift
+semantics remain premises. UC PAT/return, segment helper, physical
+mapping and full caller/callee refinement remain open. No production
+changes or test retirements.
+
+Local objdump extraction from M571 native artifact 17127442575,
+full kernel comparison against M570 and independent signed branch
+and operand checks passed. Lean, NASM and QEMU unavailable locally;
+exact-head CI authoritative. Next certify UC PAT and return.

@@ -657,3 +657,4 @@ Notes:
 | M568 | Certify variable MTRR record validation | [progress note](progress/assembly-m568-progress-info.txt) |
 | M569 | Certify WB requested range and segment loop | [progress note](progress/assembly-m569-progress-info.txt) |
 | M570 | Certify WB range error dispatcher and return | [progress note](progress/assembly-m570-progress-info.txt) |
+| M571 | Certify UC range entry and preflight | [progress note](progress/assembly-m571-progress-info.txt) |
