@@ -1547,7 +1547,7 @@ theorem readHeaderByte_at_offset (memory : HeaderMemory) (offset : Nat)
       offset < memory.bytes.size ∧ memory.base + offset < word64Modulus :=
     ⟨by omega, hBound, hAddress⟩
   unfold readHeaderByte
-  rw [hSub, if_pos hCheck]
+  rw [hSub, ite_eq_left hCheck]
 
 /-- Out-of-interval byte accesses do not silently return zero. -/
 theorem readHeaderByte_outside (memory : HeaderMemory) (address : Nat)
@@ -1558,7 +1558,7 @@ theorem readHeaderByte_outside (memory : HeaderMemory) (address : Nat)
       address - memory.base < memory.bytes.size ∧ address < word64Modulus) := by
     omega
   unfold readHeaderByte
-  rw [if_neg hCheck]
+  rw [ite_eq_right hCheck]
 
 /--
 Execute the two linked MOVZX header loads in the explicit snapshot.
