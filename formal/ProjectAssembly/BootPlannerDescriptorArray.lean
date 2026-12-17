@@ -103,7 +103,8 @@ def step (i : Inputs) (pc : Nat) (s : Machine) : Option (Nat × Machine) :=
   | 1241 => some (1245, { s with rdx := (s.rcx * 32) % word64Modulus })
   | 1245 =>
     let total := s.rax + s.rdx
-    some (1248, { s with rdx := total % word64Modulus,
+    some (1248, { s with
+      rdx := total % word64Modulus
       carry := decide (word64Modulus ≤ total) })
   | 1248 => some (if s.carry then 0xc6a else 1254, s)
   | 1254 => some (1259, { s with localWrites := (s.rsp + 16, s.rax) :: s.localWrites })
@@ -119,8 +120,12 @@ def run (i : Inputs) : Nat → Nat → Machine → Option (Nat × Machine)
       | some (next, t) => run i fuel next t
 
 def acceptedState (i : Inputs) (s : Machine) : Machine :=
-  { s with rax := i.pointer, rcx := i.storedCount.val, rdx := endAddress i,
-    carry := false, localWrites := (s.rsp + 24, endAddress i) ::
+  { s with
+    rax := i.pointer
+    rcx := i.storedCount.val
+    rdx := endAddress i
+    carry := false
+    localWrites := (s.rsp + 24, endAddress i) ::
       (s.rsp + 16, i.pointer) :: s.localWrites }
 
 theorem run_accepts (i : Inputs) (s : Machine) (valid : Valid i) :
