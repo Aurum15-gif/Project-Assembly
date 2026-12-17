@@ -219,7 +219,7 @@ theorem execute_clear {kernel : List Nat} {helper : Nat}
     (disjoint : NoOverlap i) :
     execute kernel helper i s = some .continued := by
   rw [execute_refines callee]
-  simp [disjoint.planBoot, disjoint.planMemoryMap, disjoint.planCache,
+  simp [expectedOutcome, disjoint.planBoot, disjoint.planMemoryMap, disjoint.planCache,
     disjoint.planPaging, disjoint.rangesBoot, disjoint.rangesMemoryMap,
     disjoint.rangesCache, disjoint.rangesPaging]
 
@@ -249,6 +249,7 @@ theorem linkedBranchTarget {kernel : List Nat} {planner helper reject : Nat}
   unfold start at h
   omega
 
+set_option maxRecDepth 4096 in
 theorem linkedExecute_refines {kernel : List Nat}
     {planner helper reject : Nat}
     (calls : Linked kernel planner helper reject)
@@ -262,6 +263,7 @@ theorem linkedExecute_refines {kernel : List Nat}
     exact execute_refines callee i s
   · exact linkedBranchTarget calls
 
+set_option maxRecDepth 4096 in
 theorem linkedExecute_clear {kernel : List Nat}
     {planner helper reject : Nat}
     (calls : Linked kernel planner helper reject)
@@ -334,6 +336,7 @@ theorem staticArgs (layout : Layout) (base bootInfo memoryMapInfo cachePolicyInf
     rangesBootArgs, rangesMemoryMapArgs, rangesCacheArgs, rangesPagingArgs,
     staticInputs, arrayBytes, h]
 
+set_option maxRecDepth 4096 in
 theorem linkedAllOverlapCalls_clear {kernel : List Nat}
     {planner helper reject : Nat}
     (firstCalls : BootOverlapCalls.Linked kernel planner helper reject)
