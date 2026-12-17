@@ -87,7 +87,10 @@ theorem linkedValidatorReturn_refines {kernel : List Nat} {base : Nat}
         validateDirectoryABI m.bytes s.rdi s.rsi s.block s.count s.flag s.r9 := by
       unfold validateDirectoryABI
       rw [ite_eq_left abi]
-      simpa [mid, GuardState.entryScratch, GuardState.typed, beq_iff_eq] using status
+      have typed : s.typed = (s.flag == 1) := by
+        by_cases h : s.flag = 1 <;> simp [GuardState.typed, h]
+      rw [← typed]
+      exact status
     let t : GuardState := { pre with rsp := incRsp64 pre.rsp }
     refine ⟨0x10f, pre, t, entry.trans run, ?_, result, ?_, bx, bp, len, frame⟩
     · rw [linkedReturnAt_eq linked, executeReturnAt_success]
