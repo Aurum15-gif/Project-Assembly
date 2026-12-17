@@ -187,9 +187,12 @@ def validate_ext4_validator_caller(
     data_start = _map_value(map_text, "__kernel_data_start")
     memory_end = _map_value(map_text, "__kernel_memory_end")
     scratch = _map_value(map_text, "ext4_range_scratch")
+    scratch_end = _map_value(map_text, "ext4_range_scratch_end")
     if not data_start <= bss_start <= scratch or scratch % PAGE_SIZE:
         fail("ext4 validator scratch is not page aligned inside kernel BSS")
-    if scratch + PAGE_SIZE > bss_end or bss_end > memory_end:
+    if scratch_end - scratch != PAGE_SIZE:
+        fail("ext4 validator scratch page is not exactly one page")
+    if scratch_end > bss_end or bss_end > memory_end:
         fail("ext4 validator scratch page extends outside kernel BSS/image")
 
     # The LEA in the original caller must resolve to that exact BSS page.
