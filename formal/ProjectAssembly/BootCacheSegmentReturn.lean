@@ -131,8 +131,6 @@ theorem restore_saved (m middle : ByteMemory) (sp : Nat) (r : SavedRegisters)
     span_read _ _ sp (sp - 24) preserved (by omega) (by omega), h13,
     span_read _ _ sp (sp - 32) preserved (by omega) (by omega), h14,
     span_read _ _ sp (sp - 40) preserved (by omega) (by omega), h15]
-  cases r
-  rfl
 
 theorem locals_preserve_span (m : ByteMemory) (i : BootCacheSegmentEntry.Inputs)
     (room : 56 ≤ i.rsp) :
