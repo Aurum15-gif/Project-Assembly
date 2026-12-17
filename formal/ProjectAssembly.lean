@@ -66,3 +66,4 @@ import ProjectAssembly.BootCacheUcPreflight
 import ProjectAssembly.BootCacheUcEndpoints
 import ProjectAssembly.BootCacheUcPatReturn
 import ProjectAssembly.BootCacheSegmentEntry
+import ProjectAssembly.BootCacheFixedSelection

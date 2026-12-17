@@ -271,6 +271,20 @@ def main() -> None:
     policy = base_policy(fixed_enabled=True, fixed_types=tuple(fixed))
     expect_error(ERR_NOT_WB, range_is_wb, policy, 0xC5000, 0x1000)
 
+    # Distinct fixed slots: a selected UC byte must not alias any other byte.
+    fixed_bounds = ([(i * 0x10000, (i + 1) * 0x10000) for i in range(8)]
+                    + [(0x80000 + i * 0x4000, 0x80000 + (i + 1) * 0x4000) for i in range(16)]
+                    + [(0xC0000 + i * PAGE, 0xC0000 + (i + 1) * PAGE) for i in range(64)])
+    for slot, (lo, hi) in enumerate(fixed_bounds):
+        fixed = [TYPE_WB] * 88
+        fixed[slot] = TYPE_UC
+        policy = base_policy(fixed_enabled=True, fixed_types=tuple(fixed))
+        assert _fixed_type(policy, lo) == (TYPE_UC, hi)
+        assert _fixed_type(policy, hi - 1) == (TYPE_UC, hi)
+        expect_error(ERR_NOT_WB, range_is_wb, policy, lo, PAGE)
+        if slot + 1 < len(fixed_bounds):
+            range_is_wb(policy, hi, PAGE)
+
     # Defined MTRR overlap rules: identical types and UC dominance; WB+WT=>WT.
     policy = base_policy(variable=(VariableMtrr(0x400000, 0x800000, TYPE_WB),
                                    VariableMtrr(0x600000, 0x800000, TYPE_WB)))
