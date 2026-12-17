@@ -2535,3 +2535,36 @@ Local objdump extraction from M577 native artifact 17131338959,
 full kernel comparison against M576 and independent signed destination
 and immediate checks passed. NASM, Lean and QEMU unavailable locally;
 exact-head CI authoritative. Next certify the helper's return.
+
+M578 exact-head validation: PR #508, head 24358ae978db70eeebb7ef41d318ab7933766b41,
+Actions run 50088988892 (#3880). Initial run #3879 passed native but
+failed Lean on boundary/publication elaboration and record syntax.
+Corrected with explicit record reductions and theorem-local budgets.
+Lean built 190 jobs with warnings fatal; axiom audit checked 10,384
+declarations within propext, Classical.choice and Quot.sound;
+unchecked-proof fixture rejected. Both mandatory jobs passed including
+native assembly/link, QEMU/OVMF boot and fault-path validation.
+Auto-merge f64487a20dbd29471df61aa8b36d47f5dbf07226.
+
+## Cache segment helper five-register return (M579)
+
+M579 — Cache segment helper five-register return
+
+BootCacheSegmentReturn.lean binds 14 contiguous linked bytes at
+helper entry +502, seven instructions ending at the next function.
+Decodes ADD RSP,16 and models five POPs and RET, preserving RBP,
+RAX and byte memory. Proves exact saved words from the distinct
+five-store entry, return-word integrity, local reservation/store
+preservation, and arbitrary disjoint-store preservation of the
+saved/return span. Conditional restoration uses the actual incoming
+return word and all saved registers. Mapped nonwrapping stack
+addresses, RBP preservation and intervening saved-span integrity,
+architectural instruction semantics, ordered scan composition and
+whole caller/callee refinement remain premises or open obligations.
+No production changes or test retirements.
+
+Local objdump extraction from M578 native artifact 17132888301,
+full kernel comparison against M577 and exact epilogue bytes,
+immediate and next-function boundary checks passed. NASM, Lean
+and QEMU unavailable locally; exact-head CI authoritative.
+Next compose ordered variable traversal and prove saved-span integrity.
