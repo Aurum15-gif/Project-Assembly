@@ -397,3 +397,31 @@ validator's full return status, memory-read safety, stack/ABI preservation,
 or caller mapping guarantees. M502 reference/reclamation refinement and
 the rest of the kernel and bootloader remain open. No whole-kernel formal
 verification claim is permitted.
+
+
+## Linked validator block-size guard execution (M512)
+
+M512 extends `Ext4ValidatorExec.lean` with architectural effects for the
+listed `CMP EDX,imm32`, `LEA EAX,[RDX-1]`, and `TEST EDX,EAX`
+instructions, plus the existing Jcc interpreter. `blockGuardExecution`
+fetches the seven actual instruction lines from the M510 listing, executes
+the lower bound, upper bound and power-of-two checks, and stops at either
+`.invalid` or the next scan phase. `blockGuardExecution_refines` proves
+that the execution reaches scan setup exactly when M509's
+`ext4BlockGuard` accepts, under the EDX unsigned-32-bit input bound.
+
+The LEA model uses wrapping 32-bit subtraction. The proof uses the preceding
+lower-bound branch to establish that the subtraction cannot underflow on any
+path that reaches the TEST instruction; it then identifies the LEA result
+with the specification's `truncate32 (block - 1)`. Each of the seven
+instruction fetches is also instantiated through M510's `linked_fetch`
+theorem, under the linked-kernel byte-equality premise.
+
+The operational state still tracks only RDI, RSI, RDX, RAX, CF and ZF.
+The interpreter is partial and fails closed for unsupported instructions.
+This milestone does not yet prove the RSI cache-size guard, R8D FILETYPE
+guard, prologue save/restore, scan-loop value semantics, memory-read bounds,
+caller mapping guarantees, full validator return status, reference updates,
+pinning, reclamation, or the rest of the kernel and bootloader. The ISA
+semantic interpretation and M510's external linker/post-link trusted base
+remain assumptions. No whole-kernel formal verification claim is permitted.
