@@ -16,13 +16,20 @@ structure GuardState where
   rdx : Nat
   r8 : Nat
   rax : Nat
+  rsp : Nat
+  rbx : Nat
+  rbp : Nat
+  r12 : Nat
+  r10 : Nat
+  saved : List (Saved × Nat)
   carry : Bool
   zero : Bool
   deriving DecidableEq, Repr
 
 def initialGuardState (base size : Nat) : GuardState :=
   { rdi := base % word64Modulus, rsi := size % word64Modulus,
-    rdx := 0, r8 := 0, rax := 0, carry := false, zero := false }
+    rdx := 0, r8 := 0, rax := 0, rsp := 0, rbx := 0, rbp := 0,
+    r12 := 0, r10 := 0, saved := [], carry := false, zero := false }
 
 /-- The condition-code interpretation used by the encoded Jcc instructions. -/
 def guardBranchTaken (condition : Condition) (state : GuardState) : Bool :=
@@ -37,6 +44,9 @@ Architectural effects for the scalar instructions covered by the current guards.
 Unsupported operations deliberately have no semantics in this partial
 interpreter; later milestones extend it rather than silently approximating them.
 -/
+def decRsp64 (rsp : Nat) : Nat :=
+  (rsp + word64Modulus - 8) % word64Modulus
+
 def guardCmp64 (left right : Nat) : X86UnsignedCmp :=
   { carry := decide (left < right), zero := decide (left = right) }
 
@@ -67,6 +77,17 @@ def executeGuardScalar (op : Op) (state : GuardState) : Option GuardState :=
   | .testEdxEax =>
       let result := and32 state.rdx state.rax
       some { state with carry := false, zero := decide (result = 0) }
+  | .push register =>
+      let value := match register with
+        | .rbx => state.rbx
+        | .rbp => state.rbp
+        | .r12 => state.r12
+      some { state with rsp := decRsp64 state.rsp,
+        saved := (register, value) :: state.saved }
+  | .movEbp immediate =>
+      some { state with rbp := immediate.val }
+  | .clearR10d =>
+      some { state with r10 := 0 }
   | _ => none
 
 /-- Execute one instruction fetched from the M510 typed linked-code listing. -/
