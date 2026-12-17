@@ -160,12 +160,9 @@ theorem scratchAddress_nonzero (layout : KernelScratchLayout) :
 theorem scratchAddress_page_in_image (layout : KernelScratchLayout) :
     layout.scratchAddress + 4096 ≤ layout.imageBase + layout.memoryEndOffset := by
   unfold KernelScratchLayout.scratchAddress
-  calc
-    layout.imageBase + layout.scratchOffset + 4096 ≤
-        layout.imageBase + layout.bssEndOffset :=
-      Nat.add_le_add_left layout.scratchPageFits _
-    _ ≤ layout.imageBase + layout.memoryEndOffset :=
-      Nat.add_le_add_left layout.bssFitsImage _
+  have hPage := layout.scratchPageFits
+  have hBss := layout.bssFitsImage
+  omega
 
 theorem scratchAddress_nonwrapping (layout : KernelScratchLayout) :
     layout.scratchAddress + 4096 < word64Modulus := by
@@ -397,7 +394,7 @@ theorem callerScanInput (layout : KernelScratchLayout) (m : HeaderMemory)
   have hSize : block < word64Modulus := Nat.lt_trans hBlock32 h32lt64
   have hEnd : layout.scratchAddress + block < word64Modulus := by
     have hPage : layout.scratchOffset + 4096 ≤ layout.memoryEndOffset :=
-      le_trans layout.scratchPageFits layout.bssFitsImage
+      Nat.le_trans layout.scratchPageFits layout.bssFitsImage
     have hBlockLe : block ≤ 4096 := by
       rcases hBlock with h | h | h <;> omega
     have hScratchPlus : layout.scratchOffset + block ≤ layout.memoryEndOffset := by
