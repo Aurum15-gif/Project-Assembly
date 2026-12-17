@@ -391,11 +391,12 @@ refinement agrees with M509's modulo-aware `addCarry64` for all inputs. The
 external linker-map and post-link artifact comparison remain trusted as
 documented under M510.
 
-M511 does not yet prove the block-size/power-of-two checks, directory-size
-limit, raw FILETYPE check, the scan loop's value-level execution, the
-validator's full return status, memory-read safety, stack/ABI preservation,
-or caller mapping guarantees. M502 reference/reclamation refinement and
-the rest of the kernel and bootloader remain open. No whole-kernel formal
+M511 by itself did not prove the block-size/power-of-two checks; M512 adds
+that linked execution refinement. The remaining RSI directory-size limit,
+R8D FILETYPE check, prologue save/restore, scan-loop value-level execution,
+validator return status, memory-read safety, stack/ABI preservation, caller
+mapping guarantees, M502 reference/reclamation implementation refinement,
+and most of the kernel and bootloader remain open. No whole-kernel formal
 verification claim is permitted.
 
 
