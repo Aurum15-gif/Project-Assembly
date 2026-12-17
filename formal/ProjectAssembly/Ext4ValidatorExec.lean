@@ -861,7 +861,7 @@ theorem validatorInvalidReturnExecution_refines
     validatorInvalidReturnExecution entryRsp returnAddress =
       some (returnAddress, { initialGuardState 1 0 with
         rsp := incRsp64 entryRsp, rax := 1 }) := by
-  simp [validatorInvalidReturnExecution, invalidReturnExecution_refines hRsp,
+  simp [validatorInvalidReturnExecution, invalidReturnExecution_refines entryRsp hRsp,
     executeReturnAt, fetch_ret_invalid]
 
 /-- Linked-byte premises for every instruction in the success epilogue. -/
