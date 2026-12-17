@@ -15,6 +15,7 @@ structure GuardState where
   rsi : Nat
   rdx : Nat
   r8 : Nat
+  r9 : Nat
   rax : Nat
   rsp : Nat
   rbx : Nat
@@ -28,7 +29,7 @@ structure GuardState where
 
 def initialGuardState (base size : Nat) : GuardState :=
   { rdi := base % word64Modulus, rsi := size % word64Modulus,
-    rdx := 0, r8 := 0, rax := 0, rsp := 0, rbx := 0, rbp := 0,
+    rdx := 0, r8 := 0, r9 := 0, rax := 0, rsp := 0, rbx := 0, rbp := 0,
     r12 := 0, r10 := 0, saved := [], carry := false, zero := false }
 
 /-- The condition-code interpretation used by the encoded Jcc instructions. -/
@@ -97,6 +98,14 @@ def executeGuardScalar (op : Op) (state : GuardState) : Option GuardState :=
       some { state with rbp := immediate.val }
   | .clearR10d =>
       some { state with r10 := 0 }
+  | .cmpR10R9 =>
+      let flags := guardCmp64 state.r10 state.r9
+      some { state with carry := flags.carry, zero := flags.zero }
+  | .clearEbp =>
+      some { state with rbp := 0, carry := false, zero := true }
+  | .cmpR10Rsi =>
+      let flags := guardCmp64 state.r10 state.rsi
+      some { state with carry := flags.carry, zero := flags.zero }
   | .movEaxEbp =>
       some { state with rax := state.rbp % word32Modulus }
   | .movEax immediate =>
@@ -592,6 +601,11 @@ def prologueExecution (entryRsp rbx rbp r12 : Nat) :
       rbp := rbp % word64Modulus
       r12 := r12 % word64Modulus }
 
+/-- Execute the linked prologue from an arbitrary architectural entry state. -/
+def prologueExecutionFromState (state : GuardState) :
+    Option (Nat × GuardState) :=
+  runGuardUntilBoundary 0x5b 5 0x4f state
+
 /-- Exact instruction identities for the validator prologue. -/
 theorem fetch_push_rbx :
     fetch 0x4f = some ⟨0x4f, .push .rbx⟩ := by decide +kernel
@@ -947,5 +961,163 @@ theorem linked_fetch_ret_invalid {kernel : List Nat} {base : Nat}
     (kernel.drop (base + 0x115)).take 1 =
       (⟨0x115, .ret⟩ : Line).bytes := by
   exact linked_fetch linked fetch_ret_invalid
+
+
+/-- The first record-loop prelude after the callee-saved prologue. -/
+def runGuardUntilScanBoundary (fuel pc : Nat) (state : GuardState) :
+    Option (Nat × GuardState) :=
+  if pc = 0x6b ∨ pc = 0x109 ∨ pc = 0x110 then some (pc, state)
+  else
+    match fuel with
+    | 0 => none
+    | fuel + 1 =>
+        match executeGuardAt pc state with
+        | none => none
+        | some (next, nextState) =>
+            runGuardUntilScanBoundary fuel next nextState
+
+/--
+Execute the linked prologue followed by the cursor/EOF prelude of the
+record loop. The run stops at the record parser, successful epilogue, or
+invalid return block; it does not interpret the record body.
+-/
+def validatorScanPreludeExecution (state : GuardState) :
+    Option (Nat × GuardState) :=
+  match prologueExecutionFromState state with
+  | some (_, prologueState) =>
+      runGuardUntilScanBoundary 5 0x5b prologueState
+  | none => none
+
+/-- Exact instruction identities for the first record-loop prelude. -/
+theorem fetch_cmp_cursor :
+    fetch 0x5b = some ⟨0x5b, .cmpR10R9⟩ := by decide +kernel
+
+theorem fetch_jne_cursor :
+    fetch 0x5e = some ⟨0x5e, .jcc .notEqual .short 0x62⟩ := by decide +kernel
+
+theorem fetch_clear_ebp :
+    fetch 0x60 = some ⟨0x60, .clearEbp⟩ := by decide +kernel
+
+theorem fetch_cmp_end :
+    fetch 0x62 = some ⟨0x62, .cmpR10Rsi⟩ := by decide +kernel
+
+theorem fetch_je_end :
+    fetch 0x65 = some ⟨0x65, .jcc .equal .near 0x109⟩ := by decide +kernel
+
+@[simp] theorem executeGuardAt_cmp_cursor (state : GuardState) :
+    executeGuardAt 0x5b state =
+      some (0x5e, { state with
+        carry := (guardCmp64 state.r10 state.r9).carry
+        zero := (guardCmp64 state.r10 state.r9).zero }) := by
+  simp [executeGuardAt, fetch_cmp_cursor, executeGuardScalar,
+    Line.after, Line.bytes, Op.encode]
+
+@[simp] theorem executeGuardAt_jne_cursor (state : GuardState) :
+    executeGuardAt 0x5e state =
+      some (if !state.zero then 0x62 else 0x60, state) := by
+  simp [executeGuardAt, fetch_jne_cursor, guardBranchTaken,
+    Line.after, Line.bytes, Op.encode, little32, displacement, Distance.modulus]
+
+@[simp] theorem executeGuardAt_clear_ebp (state : GuardState) :
+    executeGuardAt 0x60 state =
+      some (0x62, { state with rbp := 0, carry := false, zero := true }) := by
+  simp [executeGuardAt, fetch_clear_ebp, executeGuardScalar,
+    Line.after, Line.bytes, Op.encode]
+
+@[simp] theorem executeGuardAt_cmp_end (state : GuardState) :
+    executeGuardAt 0x62 state =
+      some (0x65, { state with
+        carry := (guardCmp64 state.r10 state.rsi).carry
+        zero := (guardCmp64 state.r10 state.rsi).zero }) := by
+  simp [executeGuardAt, fetch_cmp_end, executeGuardScalar,
+    Line.after, Line.bytes, Op.encode]
+
+@[simp] theorem executeGuardAt_je_end (state : GuardState) :
+    executeGuardAt 0x65 state =
+      some (if state.zero then 0x109 else 0x6b, state) := by
+  simp [executeGuardAt, fetch_je_end, guardBranchTaken,
+    Line.after, Line.bytes, Op.encode, little32, displacement, Distance.modulus]
+
+/-- The generic linked prologue has the same stack and register effects as M515. -/
+theorem prologueExecutionFromState_refines (state : GuardState)
+    (hRsp : state.rsp < word64Modulus) (hStack : 24 ≤ state.rsp) :
+    prologueExecutionFromState state =
+      some (0x5b, { state with
+        rsp := state.rsp - 24
+        rbp := 2
+        r10 := 0
+        saved := [(.r12, state.r12), (.rbp, state.rbp), (.rbx, state.rbx)] ++ state.saved }) := by
+  have hDec1 : decRsp64 state.rsp = state.rsp - 8 :=
+    decRsp64_of_ge8 state.rsp (by omega) hRsp
+  have hDec2 : decRsp64 (state.rsp - 8) = state.rsp - 16 := by
+    rw [decRsp64_of_ge8 (state.rsp - 8) (by omega) (by omega)]
+    omega
+  have hDec3 : decRsp64 (state.rsp - 16) = state.rsp - 24 := by
+    rw [decRsp64_of_ge8 (state.rsp - 16) (by omega) (by omega)]
+    omega
+  simp [prologueExecutionFromState, runGuardUntilBoundary,
+    hDec1, hDec2, hDec3]
+
+/--
+The linked first loop iteration resets the status to zero exactly when the
+cursor equals the initial offset (zero). It branches to the successful
+epilogue exactly for an empty directory; otherwise it reaches the record
+parser at 0x6b. R9 and RSI are unsigned 64-bit inputs.
+-/
+theorem validatorScanPreludeExecution_refines (state : GuardState)
+    (hRsp : state.rsp < word64Modulus) (hStack : 24 ≤ state.rsp)
+    (hSize : state.rsi < word64Modulus) (hCursor : state.r9 < word64Modulus) :
+    validatorScanPreludeExecution state =
+      some (if 0 = state.rsi then 0x109 else 0x6b,
+        { state with
+          rsp := state.rsp - 24
+          rbp := if state.r9 = 0 then 0 else 2
+          r10 := 0
+          saved := [(.r12, state.r12), (.rbp, state.rbp), (.rbx, state.rbx)] ++ state.saved
+          carry := decide (0 < state.rsi)
+          zero := decide (0 = state.rsi) }) := by
+  have hPrologue := prologueExecutionFromState_refines state hRsp hStack
+  unfold validatorScanPreludeExecution
+  rw [hPrologue]
+  by_cases hCursorZero : state.r9 = 0
+  · by_cases hSizeZero : state.rsi = 0
+    · simp [runGuardUntilScanBoundary, hCursorZero, hSizeZero]
+    · have hSizePos : 0 < state.rsi := Nat.pos_of_ne_zero hSizeZero
+      simp [runGuardUntilScanBoundary, hCursorZero, hSizeZero, hSizePos]
+  · by_cases hSizeZero : state.rsi = 0
+    · simp [runGuardUntilScanBoundary, hCursorZero, hSizeZero]
+    · have hSizePos : 0 < state.rsi := Nat.pos_of_ne_zero hSizeZero
+      simp [runGuardUntilScanBoundary, hCursorZero, hSizeZero, hSizePos]
+
+/-- Linked-byte premise for the cursor comparison. -/
+theorem linked_fetch_cmp_cursor {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x5b)).take 3 =
+      (⟨0x5b, .cmpR10R9⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_cmp_cursor
+
+theorem linked_fetch_jne_cursor {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x5e)).take 2 =
+      (⟨0x5e, .jcc .notEqual .short 0x62⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_jne_cursor
+
+theorem linked_fetch_clear_ebp {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x60)).take 2 =
+      (⟨0x60, .clearEbp⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_clear_ebp
+
+theorem linked_fetch_cmp_end {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x62)).take 3 =
+      (⟨0x62, .cmpR10Rsi⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_cmp_end
+
+theorem linked_fetch_je_end {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x65)).take 6 =
+      (⟨0x65, .jcc .equal .near 0x109⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_je_end
 
 end ProjectAssembly.Ext4.Validator
