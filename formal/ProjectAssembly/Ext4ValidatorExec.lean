@@ -14,6 +14,7 @@ structure GuardState where
   rdi : Nat
   rsi : Nat
   rdx : Nat
+  r8 : Nat
   rax : Nat
   carry : Bool
   zero : Bool
@@ -21,7 +22,7 @@ structure GuardState where
 
 def initialGuardState (base size : Nat) : GuardState :=
   { rdi := base % word64Modulus, rsi := size % word64Modulus,
-    rdx := 0, rax := 0, carry := false, zero := false }
+    rdx := 0, r8 := 0, rax := 0, carry := false, zero := false }
 
 /-- The condition-code interpretation used by the encoded Jcc instructions. -/
 def guardBranchTaken (condition : Condition) (state : GuardState) : Bool :=
@@ -54,6 +55,9 @@ def executeGuardScalar (op : Op) (state : GuardState) : Option GuardState :=
         zero := decide (result = 0) }
   | .cmpRsi immediate =>
       let flags := guardCmp64 state.rsi immediate.val
+      some { state with carry := flags.carry, zero := flags.zero }
+  | .cmpR8d immediate =>
+      let flags := x86Cmp32 state.r8 immediate.val
       some { state with carry := flags.carry, zero := flags.zero }
   | .cmpEdx immediate =>
       let flags := x86Cmp32 state.rdx immediate.val
@@ -454,5 +458,63 @@ theorem linked_fetch_ja_size_max {kernel : List Nat} {base : Nat}
     (kernel.drop (base + 0x33)).take 6 =
       (⟨0x33, .jcc .above .near 0x110⟩ : Line).bytes := by
   exact linked_fetch linked fetch_ja_size_max
+
+
+/-- Execute CMP R8D,1; JA .invalid from the actual M510 listing. -/
+def fileTypeGuardExecution (flag : Nat) : Option (Nat × GuardState) :=
+  runGuardUntilBoundary 0x4f 2 0x45
+    { initialGuardState 1 0 with r8 := flag % word32Modulus }
+
+/-- Exact instruction identities for the R8D FILETYPE guard. -/
+theorem fetch_cmp_filetype :
+    fetch 0x45 = some ⟨0x45, .cmpR8d 1⟩ := by decide +kernel
+
+theorem fetch_ja_filetype :
+    fetch 0x49 = some ⟨0x49, .jcc .above .near 0x110⟩ := by decide +kernel
+
+@[simp] theorem executeGuardAt_cmp_filetype (state : GuardState) :
+    executeGuardAt 0x45 state =
+      some (0x49, { state with
+        carry := (x86Cmp32 state.r8 1).carry
+        zero := (x86Cmp32 state.r8 1).zero }) := by
+  simp [executeGuardAt, fetch_cmp_filetype, executeGuardScalar,
+    Line.after, Line.bytes, Op.encode]
+
+@[simp] theorem executeGuardAt_ja_filetype (state : GuardState) :
+    executeGuardAt 0x49 state =
+      some (if x86Ja { carry := state.carry, zero := state.zero }
+        then 0x110 else 0x4f, state) := by
+  simp [executeGuardAt, fetch_ja_filetype, guardBranchTaken,
+    Line.after, Line.bytes, Op.encode, little32, displacement, Distance.modulus]
+
+/--
+The linked R8D CMP/JA guard reaches the validator prologue exactly for
+FILETYPE values 0 and 1, matching M509's `!x86Ja (x86Cmp32 flag 1)`
+entry predicate. The input is the architectural unsigned 32-bit R8D value.
+-/
+theorem fileTypeGuardExecution_refines (flag : Nat)
+    (hFlag : flag < word32Modulus) :
+    (fileTypeGuardExecution flag).map Prod.fst =
+      some (if flag ≤ 1 then 0x4f else 0x110) := by
+  have hJa := x86Ja_cmp32_eq flag 1 hFlag (by decide)
+  by_cases accepted : flag ≤ 1
+  · simp [fileTypeGuardExecution, runGuardUntilBoundary, initialGuardState,
+      Nat.mod_eq_of_lt hFlag, hJa, accepted]
+  · have rejected : 1 < flag := by omega
+    simp [fileTypeGuardExecution, runGuardUntilBoundary, initialGuardState,
+      Nat.mod_eq_of_lt hFlag, hJa, accepted, rejected]
+
+/-- The FILETYPE compare and branch are covered by M510's linked-byte premise. -/
+theorem linked_fetch_cmp_filetype {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x45)).take 4 =
+      (⟨0x45, .cmpR8d 1⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_cmp_filetype
+
+theorem linked_fetch_ja_filetype {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x49)).take 6 =
+      (⟨0x49, .jcc .above .near 0x110⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_ja_filetype
 
 end ProjectAssembly.Ext4.Validator
