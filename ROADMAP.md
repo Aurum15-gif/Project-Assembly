@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M570)
+## Stage 7 status and next steps (M571)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -377,7 +377,8 @@ Debian userland needs much more, in roughly this order:
    M568 certifies normalized variable MTRR record guards and the scan.
    M569 certifies requested-range guards and conditional segment-loop progression.
    M570 certifies WB error dispatch and saved-frame return.
-   Next certify the separate UC callee and segment helper, then stack/local preservation
+   M571 certifies the UC entry and input/metadata guards.
+   Next certify UC CR0, width/end, live PAT and return, then the segment helper and stack/local preservation
    through normalization, installation and rewalk, block-copy semantics and
    alternate caller/direct-map arena provenance, reference updates, pinning
    and the reclamation loop.

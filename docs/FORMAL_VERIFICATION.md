@@ -2276,3 +2276,32 @@ Local objdump extraction from M569 native artifact 17125268715, full
 kernel byte comparison against M568 and signed target/immediate
 checks passed. NASM, Lean and QEMU unavailable locally; exact-head
 CI authoritative. Next certify separate UC range callee.
+
+M570 exact-head validation: PR #500, head b63365e4919d68656fbd814b0a3b47fb06656348,
+Actions run 50074245361 (#3868). Lean built 166 jobs with warnings fatal;
+axiom audit checked 9,259 declarations within propext, Classical.choice
+and Quot.sound; unchecked-proof fixture rejected. Both mandatory jobs
+passed including native assembly/link, QEMU/OVMF boot and fault-path
+validation. Auto-merge 125947cce196235f837137de185ecd26d90d4382.
+
+## UC range entry and metadata preflight (M571)
+
+M571 — UC range entry and metadata preflight
+
+BootCacheUcPreflight.lean binds 112 bytes from cache_policy_range_is_uc
+through the CR0 entry (27 instructions, eight relative destinations,
+eight decoded operands). Models the six ordered pushes, unchanged RBP,
+argument register copies and exact input/metadata checks on the
+post-PUSH snapshot. Reuses the identical WB metadata guard semantics
+but proves the distinct 48-byte UC frame geometry, saved-word view,
+return-word preservation and context preservation conditional on
+separation. Mapped nonwrapping stack and context reads, register
+widths and architectural instruction semantics remain premises.
+UC CR0/width/end, live PAT and return, segment helper and complete
+implementation refinement remain open. No production changes or
+test retirements.
+
+Local objdump extraction from M570 artifact 17125459208 and full
+kernel comparison against M569 passed, along with signed destination
+and operand checks. NASM, Lean and QEMU unavailable locally;
+exact-head CI authoritative. Next certify UC CR0 and range endpoints.
