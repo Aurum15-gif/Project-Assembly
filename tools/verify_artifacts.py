@@ -33,6 +33,7 @@ BOOT_PLANNER_OUTPUT_INIT_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlanne
 BOOT_PLANNER_SECTION_CALLS_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerSectionCalls.hex"
 BOOT_PLANNER_BOOTINFO_PAGE_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerBootInfoPage.hex"
 BOOT_PLANNER_RAW_MAP_PAGE_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerRawMapPage.hex"
+BOOT_PLANNER_AP_PAGE_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerApPage.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -795,6 +796,37 @@ def validate_boot_planner_raw_map_page(kernel: bytes, map_text: str, text_start:
             fail("planner raw-map page relative target disagrees with linker map")
 
 
+def validate_boot_planner_ap_page(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind optional AP trampoline page guards and callback destinations."""
+    planner = _map_value(map_text, "boot_map_plan_build")
+    start = planner + 0x92A
+    expected = bytes.fromhex(BOOT_PLANNER_AP_PAGE_HEX.read_text(encoding="ascii"))
+    if len(expected) != 221 or not text_start <= start < start + 221 <= text_end:
+        fail("planner AP page certificate window is invalid")
+    if kernel[start:start + 221] != expected:
+        fail("linked planner AP page differs from certificate")
+    for pos, width, next_pc, symbol in (
+        (2, 4, 10, "boot_map_plan_failure_stage"),
+        (24, 4, 28, "boot_map_plan_build.plan_ap_trampoline_absent"),
+        (53, 4, 57, "boot_map_plan_build.plan_descriptor"),
+        (66, 4, 70, "boot_map_plan_build.plan_descriptor"),
+        (79, 4, 83, "boot_map_plan_build.plan_descriptor"),
+        (92, 4, 96, "boot_map_plan_build.plan_descriptor"),
+        (106, 4, 110, "boot_map_descriptor_find"),
+        (115, 4, 119, "boot_map_plan_build.plan_descriptor"),
+        (137, 4, 141, "boot_map_require_wb"),
+        (145, 4, 149, "boot_map_plan_build.plan_cache"),
+        (177, 4, 181, "boot_map_emit_range"),
+        (185, 4, 189, "boot_map_plan_build.plan_helper_error"),
+        (190, 1, 191, "boot_map_plan_build.plan_ap_trampoline_done"),
+        (202, 4, 206, "boot_map_plan_build.plan_descriptor"),
+        (217, 4, 221, "boot_map_plan_build.plan_descriptor"),
+    ):
+        target = start + next_pc + struct.unpack_from("<b" if width == 1 else "<i", kernel, start + pos)[0]
+        if target != _map_value(map_text, symbol) or (symbol != "boot_map_plan_failure_stage" and not text_start <= target < text_end):
+            fail("planner AP page relative target disagrees with linker map")
+
+
 def validate_boot_overlap_calls(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Certify the first three planner overlap CALL and TEST/JNE sites."""
     planner = _map_value(map_text, "boot_map_plan_build")
@@ -907,6 +939,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_planner_section_calls(kernel, map_text, text_address, text_address + text_size)
     validate_boot_planner_bootinfo_page(kernel, map_text, text_address, text_address + text_size)
     validate_boot_planner_raw_map_page(kernel, map_text, text_address, text_address + text_size)
+    validate_boot_planner_ap_page(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),

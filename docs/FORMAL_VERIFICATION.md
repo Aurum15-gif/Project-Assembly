@@ -1756,3 +1756,31 @@ artifact verified all 193 bytes and 41 instruction boundaries; signed
 displacement and immediate checks confirmed all 11 targets and seven
 operands. NASM, Lean and QEMU are unavailable locally; exact-head CI is
 authoritative.
+
+M553 exact-head validation: PR #483, head 1b3b54f9d966464514398ee60c0188fbf6bfe605,
+Actions run 50045462884. Lean 4.37.0 built 115 jobs, axiom audit checked
+6,052 declarations with only allowlisted propext, Classical.choice and
+Quot.sound; unchecked-proof fixture rejected. Both mandatory jobs passed,
+including assembly/link, QEMU/OVMF boot and fault-path validation.
+Auto-merge commit 3936550c0e5159bf13f4be08a49f30e73fa3806a.
+
+## Optional AP trampoline page emission (M554)
+
+M554 — Optional AP trampoline page emission
+
+BootPlannerApPage.lean binds the contiguous 221-byte slice at planner
+PC 0x92a through 0xa07 (exclusive), including the stage-16 store,
+presence flag, size, low-memory bounds and alignment checks, descriptor
+lookup, WB requirement and range emission, and the absent-path zero
+field checks. It decodes 15 relative destinations (including the short
+jump) and 11 immediate operands. The model proves absent and invalid
+paths, the accepted page bounds, and the ordered callback outcomes.
+Physical context reads, register preservation, flags, stage stores,
+mapping and callee behavior remain explicit refinement obligations.
+No production instructions change or tests retire. Next certify the ACPI
+descriptor enumeration and emission loop.
+
+Local objdump and byte extraction from the successful M547 kernel artifact,
+and independent displacement and immediate decoding, checked the candidate
+window. NASM, Lean and QEMU are unavailable locally; exact-head CI is
+authoritative.
