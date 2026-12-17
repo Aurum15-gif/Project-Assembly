@@ -27,6 +27,8 @@ remain open. The x86 ISA interpretation and M510 linker/post-link comparison
 remain trusted. No whole-validator or whole-kernel formal verification claim
 is permitted.
 
-Validation on this branch is pending. No local Lean build, axiom audit,
-native build or QEMU run has been performed in this session; the exact-head
-PR checks must pass before this milestone can be considered validated.
+Validation: PR #446 automatically merged after the required checks passed
+on exact head 703d65b9aa5be8024dbc120b246d27379a94e834 (Actions run 49966380992).
+Lean build with warnings as errors, axiom audit, unchecked-proof rejection,
+native build and UEFI/QEMU validation passed. No local native or Lean run
+is claimed.

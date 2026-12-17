@@ -604,3 +604,4 @@ Notes:
 | M515 | Prove linked validator prologue stack effects | [progress note](progress/assembly-m515-progress-info.txt) |
 | M516 | Prove linked validator epilogue and return paths | [progress note](progress/assembly-m516-progress-info.txt) |
 | M517 | Execute linked validator cursor and EOF prelude | [progress note](progress/assembly-m517-progress-info.txt) |
+| M518 | Execute linked validator remaining-block macro | [progress note](progress/assembly-m518-progress-info.txt) |

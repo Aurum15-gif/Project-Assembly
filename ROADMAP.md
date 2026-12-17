@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M518)
+## Stage 7 status and next steps (M519)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -275,8 +275,10 @@ Debian userland needs much more, in roughly this order:
    cursor comparison, conditional EBP status reset, and the empty-directory
    branch. M518 executes the linked eight-instruction remaining-in-block
    macro and proves its RBX result equals the bounded directory/block span.
-   Next prove the minimum eight-byte header guard and R11 record pointer,
-   then decode name length and record length, establish record-body memory
+   M519 proves the linked eight-byte header guard and record address,
+   with header address bounds conditional on the exact remaining span.
+   Next generalize M518 to all reachable offsets, decode name length and
+   record length, establish record-body memory
    bounds, prove the R10D/R12D cursor increment and loop back-edge, and
    continue through full-scan completion, caller mapping guarantees,
    reference updates, pin-map construction and reclamation loop.

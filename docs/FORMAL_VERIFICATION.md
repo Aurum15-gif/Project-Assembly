@@ -587,3 +587,26 @@ reference updates, pinning, reclamation, physical stack memory and the rest
 of the kernel and bootloader remain open. The x86 ISA interpretation and
 M510 linker/post-link comparison remain trusted. No whole-validator or
 whole-kernel formal verification claim is permitted.
+
+## Linked validator header guard and record address (M519)
+
+M519 extends the partial linked-instruction interpreter with R11,
+CMP EBX,8, JB .bad, and LEA R11,[RDI+R10] at offsets 0x80–0x88.
+The theorem headerGuardExecution_refines proves that a zero-extended
+remaining span shorter than eight bytes reaches .bad before any header
+load; otherwise it reaches the decoder with the computed record address.
+
+The theorem headerGuardExecution_header_bounds proves that all eight
+header byte addresses are inside the directory interval when the
+incoming remaining span equals remainingInBlock, the offset is within
+the directory, the directory size is at most 4 MiB, the exclusive end
+address does not wrap, and the header guard accepts. The three actual
+instruction fetches are connected to M510's linked-byte premise.
+
+This theorem is conditional on the exact incoming span at arbitrary
+record offsets. M518 establishes that span only at offset zero.
+Generalizing M518 to all reachable record offsets, proving the remaining
+record decoder and scan, establishing mapped memory and load semantics,
+and proving reference accounting and reclamation remain open. The
+x86 ISA interpretation, abstract stack, and linked-image checks remain
+trusted or incomplete; this is not a whole-validator verification.
