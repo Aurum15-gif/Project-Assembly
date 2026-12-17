@@ -2568,3 +2568,40 @@ full kernel comparison against M577 and exact epilogue bytes,
 immediate and next-function boundary checks passed. NASM, Lean
 and QEMU unavailable locally; exact-head CI authoritative.
 Next compose ordered variable traversal and prove saved-span integrity.
+
+M579 exact-head validation: PR #509, head ee9f3071db45922a851253064ead3976e4faaead,
+Actions run 50092411158 (#3883). Initial run #3881 passed native but
+failed Lean on a stack-address rewrite under a let; #3882 exposed
+redundant trailing tactics after the equality closed. Both corrected
+without changing theorem statements. Lean built 193 jobs with warnings
+fatal; axiom audit checked 10,471 declarations within propext,
+Classical.choice and Quot.sound; unchecked-proof fixture rejected.
+Both mandatory jobs passed including native assembly/link, QEMU/OVMF
+boot and fault-path validation. Auto-merge
+651a1d062275fd8ccba19e8a4ecdc64d3444cbca.
+
+## Ordered variable helper traversal composition (M580)
+
+M580 — Ordered variable helper traversal composition
+
+BootCacheOrderedTraversal.lean composes the existing 61-byte selection,
+79-byte overlap and 47-byte boundary certificates (187 linked bytes,
+no new instruction bytes). Shared relative target geometry drives
+dispatch directly from the selected PC; missing certificates, unknown
+targets, failed DWORD width guards and exhausted fuel are model-only
+sentinels, not additional production errors. Links the actual guarded
+slice functions and their specification counterparts for each tick
+and a fuel-bounded ordered traversal initialized by the decoded counter
+instructions. Proves selection/overlap state stability, exact backedge
+index increment under the 32-record bound, and saved-span integrity
+for each completed tick under local/output separation. A full loop
+invariant establishing stable count/row storage, all width premises,
+termination and output separation across iterations is still open;
+so are whole-helper return composition, caller connection, and
+architectural instruction/mapped-memory semantics. No production
+changes or test retirements.
+
+Existing linked certificates and artifact mutation regressions remain
+mandatory; local Lean, NASM and QEMU unavailable. Exact-head CI is
+authoritative. Next establish the traversal invariant and bounded
+termination, then compose helper return and the WB caller.
