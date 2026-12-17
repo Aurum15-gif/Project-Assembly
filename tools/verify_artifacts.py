@@ -28,6 +28,7 @@ BOOT_PLANNER_RAW_OVERLAP_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlanne
 BOOT_PLANNER_DESCRIPTOR_ARRAY_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerDescriptorArray.hex"
 BOOT_PLANNER_DESCRIPTOR_OVERLAP_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerDescriptorOverlap.hex"
 BOOT_PLANNER_PAGING_VALIDATION_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerPagingValidation.hex"
+BOOT_PLANNER_CACHE_IMAGE_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerCacheImage.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -663,6 +664,43 @@ def validate_boot_planner_paging_validation(kernel: bytes, map_text: str, text_s
             fail("paging validation diagnostic store target disagrees with linker map")
 
 
+def validate_boot_planner_cache_image(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Certify cache/PAT and kernel-image checks and their linked destinations."""
+    planner = _map_value(map_text, "boot_map_plan_build")
+    start = planner + 0x676
+    expected = bytes.fromhex(BOOT_PLANNER_CACHE_IMAGE_HEX.read_text(encoding="ascii"))
+    if len(expected) != 130 or not text_start <= start < start + 130 <= text_end:
+        fail("cache/image certificate window is invalid")
+    if kernel[start:start + 130] != expected:
+        fail("linked cache/image preflight differs from certificate")
+    for offset, opcode, symbol in (
+        (0x04, 0x84, "boot_map_plan_build.plan_cache"),
+        (0x13, 0x85, "boot_map_plan_build.plan_cache"),
+        (0x29, 0x85, "boot_map_plan_build.plan_cache"),
+        (0x39, 0x85, "boot_map_plan_build.plan_cache"),
+        (0x45, 0x85, "boot_map_plan_build.plan_cache"),
+        (0x57, 0x85, "boot_map_plan_build.plan_kernel"),
+        (0x67, 0x82, "boot_map_plan_build.plan_kernel"),
+        (0x77, 0x85, "boot_map_plan_build.plan_kernel"),
+    ):
+        if kernel[start + offset:start + offset + 2] != bytes((0x0F, opcode)):
+            fail("cache/image branch opcode is inconsistent")
+        target = start + offset + 6 + struct.unpack_from("<i", kernel, start + offset + 2)[0]
+        if target != _map_value(map_text, symbol) or not text_start <= target < text_end:
+            fail("cache/image branch target disagrees with linker map")
+    for offset, modrm, symbol in (
+        (0x4B, 0x05, "__image_start"),
+        (0x6D, 0x15, "__kernel_memory_end"),
+    ):
+        if kernel[start + offset:start + offset + 3] != bytes((0x48, 0x8D, modrm)):
+            fail("cache/image LEA opcode is inconsistent")
+        target = start + offset + 7 + struct.unpack_from("<i", kernel, start + offset + 3)[0]
+        if target != _map_value(map_text, symbol):
+            fail("cache/image LEA target disagrees with linker map")
+    if _map_value(map_text, "__image_start") != 0:
+        fail("cache/image base symbol must be image offset zero")
+
+
 def validate_boot_overlap_calls(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Certify the first three planner overlap CALL and TEST/JNE sites."""
     planner = _map_value(map_text, "boot_map_plan_build")
@@ -770,6 +808,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_planner_descriptor_array(kernel, map_text, text_address, text_address + text_size)
     validate_boot_planner_descriptor_overlap(kernel, map_text, text_address, text_address + text_size)
     validate_boot_planner_paging_validation(kernel, map_text, text_address, text_address + text_size)
+    validate_boot_planner_cache_image(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),

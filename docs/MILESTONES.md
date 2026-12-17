@@ -634,3 +634,4 @@ Notes:
 | M545 | Certify seven raw-map overlap calls | [progress note](progress/assembly-m545-progress-info.txt) |
 | M546 | Certify descriptor-array preflight and checked bounds | [progress note](progress/assembly-m546-progress-info.txt) |
 | M547 | Certify descriptor-array overlap calls | [progress note](progress/assembly-m547-progress-info.txt) |
+| M548 | Certify paging metadata validation | [progress note](progress/assembly-m548-progress-info.txt) |

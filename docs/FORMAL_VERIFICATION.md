@@ -1585,3 +1585,38 @@ kernel.map, objdump disassembly, and Python structural checks of all 316
 bytes, 22 branches and 15 data-store targets. NASM, Lean and QEMU are
 unavailable locally; exact-head CI is authoritative.
 
+
+M548 exact-head validation: PR #478, head 971e5de592732ca5acbfc309cfa7f304574fdf41,
+Actions run 50038867650. Lean 4.37.0 built 100 jobs with warnings as
+errors; axiom audit checked 5,028 declarations with only allowlisted
+propext, Classical.choice and Quot.sound; unchecked-proof fixture
+rejected. Both mandatory workflow jobs succeeded, including native
+assembly/link, QEMU/OVMF boot and fault-path checks. Optional Debian
+login-shell baseline remained unmeasured. Auto-merge commit
+6c8ce97c021ec92b57248057dc898e7ad6e0f594.
+
+## Cache/PAT policy and kernel-image preflight (M549)
+
+M549 — Cache/PAT policy and kernel-image preflight
+
+BootPlannerCacheImage.lean models the contiguous 130-byte linked slice
+at planner PC 0x676 through 0x6f8 (exclusive). It binds five cache
+rejection branches, three kernel-layout rejection branches and the two
+RIP-relative image-start/end LEAs. The model covers nonzero cache flags,
+required bits, PAT[3] UC, active CR0 matching its captured snapshot,
+CR0.CD/NW clear, the BootInfo kernel base, checked exclusive-end ADD,
+linked image-end equality and the saved end at RSP+8. It proves accepted
+execution, all eight rejection cases and preservation of prior paging
+state in the abstract frame.
+
+The image certificate is tied to the loaded flat image under an explicit
+runtime relocation-base premise; the cache/BootInfo fields and CR0 are
+stable mapped snapshots or hardware inputs. Physical register/frame and
+memory correspondence, callback paths, clearing plan/range storage and
+page mapping remain open. No production instructions change and no tests
+retire. The verifier rejects mutation of every byte and branch/LEA target
+mismatches.
+
+Local Python structural verification and objdump on the successful M547
+artifact confirmed all 130 bytes, eight branches and two LEA destinations.
+NASM, Lean and QEMU are unavailable locally; exact-head CI is authoritative.
