@@ -1272,3 +1272,30 @@ execution, physical page translations and remaining kernel code are
 open. The zero-length endpoint behavior is preserved, not silently
 replaced by mathematical empty-set semantics. No executable instructions
 or existing tests change. Exact-head CI required.
+
+M539 exact-head validation: PR #467, head
+0007cd7f5458651d788b46190cd78a253aefb777, Actions run 50002141831.
+Both mandatory jobs passed, including Lean 4.37.0 --wfail, the 3,517-declaration
+axiom audit (only propext, Classical.choice, Quot.sound), negative proof
+fixture, native build, artifact audits and all required QEMU tests.
+Auto-merge produced a1af47de39027cbdb25b556b1bf471fd1ffa3ee5.
+
+## First three planner overlap calls (M540)
+
+`BootOverlapCalls.lean` certifies the 105-byte slice beginning with the
+array-bound local stores and ending with the third overlap TEST/JNE.
+The artifact checker compares the linked bytes, verifies all three
+relative CALL destinations and the common rejection branch destination.
+The model represents array/context, array/plan and plan/context arguments,
+including the low-QWORD SUB and the 32-bit immediate lengths, then calls
+M539's scalar helper. `linkedExecute_refines` gives the ordered
+short-circuit outcome for all modeled inputs; `linkedStaticCalls_clear`
+derives the continuation under M536's startup allocation geometry.
+
+The model assumes the entry registers and saved plan-pointer slot,
+stable locals across calls, modeled CALL/RET behavior, width-valid inputs
+and actual nonaliasing mapped memory. It reports the helper status on
+rejection, not the planner's later error code. The common rejection
+handler, later input checks, earlier planner loads/frame stores, physical
+stack effects, and remaining mapping/descriptor/cache paths are open.
+No executable bytes or existing tests change. Exact-head CI required.
