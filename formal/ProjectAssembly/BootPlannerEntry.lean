@@ -141,7 +141,8 @@ def step (i : Inputs) (pc : Nat) (s : Machine) : Option (Nat × Machine) :=
   | 102 => some (105, { s with rdx := s.rax })
   | 105 =>
       let total := s.rdx + 88
-      some (109, { s with rdx := total % word64Modulus,
+      some (109, { s with
+        rdx := total % word64Modulus
         carry := decide (word64Modulus ≤ total) })
   | 109 => some (if s.carry then 0xc39 else 115, s)
   | 115 => some (120, { s with
@@ -228,15 +229,23 @@ theorem linkedAccepts {kernel : List Nat} {planner contextReject earlyReject : N
     (planAligned : i.context.planInfo % 8 = 0)
     (planNoWrap : i.context.planInfo + 88 < word64Modulus)
     (stackRoom : 104 ≤ i.entryRsp) :
-    linkedRun kernel planner i =
-      some (120, acceptedState i) := by
-  simp [linkedRun, linked.bytes, (run_accepts i contextNonzero contextAligned
-    contextValid reservedZero planNonzero planAligned planNoWrap stackRoom).1]
+    linkedRun kernel planner i = some (120, acceptedState i) ∧
+      planner + 0xc94 = earlyReject ∧ planner + 0xc39 = contextReject := by
+  have hRun : linkedRun kernel planner i = some (120, acceptedState i) := by
+    simp [linkedRun, linked.bytes, (run_accepts i contextNonzero contextAligned
+      contextValid reservedZero planNonzero planAligned planNoWrap stackRoom).1]
+  have hEarly := linked.earlyNull
+  have hContext := linked.contextFlags
+  constructor
+  · exact hRun
+  constructor <;> omega
 
 theorem linkedRejectionTargets {kernel : List Nat}
     {planner contextReject earlyReject : Nat}
     (linked : Linked kernel planner contextReject earlyReject) :
     planner + 0xc94 = earlyReject ∧ planner + 0xc39 = contextReject := by
+  have hEarly := linked.earlyNull
+  have hContext := linked.contextFlags
   constructor <;> omega
 
 theorem frameLayout (sp : Nat) (stackRoom : 104 ≤ sp)
