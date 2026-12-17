@@ -2212,3 +2212,37 @@ kernel byte comparison against M566 and independent signed relative
 target/operand checks passed. NASM, Lean and QEMU unavailable locally;
 exact-head CI authoritative. Next certify requested range and segment
 loop.
+
+M568 exact-head validation: PR #498, head 3ac049567b8e0c90903237ee44bc11043ef9fdaf,
+Actions run 50070915093 (#3865). Initial run #3864 failed on two
+simplified conjunctions in the scan-result theorems; corrected with
+explicit proofs. Lean built 160 jobs with warnings fatal; axiom audit
+checked 8,870 declarations within propext, Classical.choice and
+Quot.sound; unchecked-proof fixture rejected. Both mandatory jobs passed
+including native assembly/link, QEMU/OVMF boot and fault-path validation.
+Auto-merge cbbee49791a151089782613434ec9c6e4909415b.
+
+## WB requested range and segment loop (M569)
+
+M569 — WB requested range and segment loop
+
+BootCacheSegmentLoop.lean binds 83 contiguous bytes at WB entry +895
+through the success jump (24 instructions, eight relative destinations
+including the actual segment helper, seven decoded operands). Models
+requested endpoint carry/limit rejection, ordered END/CURSOR QWORD
+stores, actual helper argument addresses, returned EAX comparison,
+strict NEXT progress, clamping and cursor store. Proves exact local
+loads, preservation outside caller stores, loop backedge progress,
+completion clamping, absence of model-only fuel exhaustion for
+nonempty ranges, and successful traversal under the reply contract.
+The helper's actual semantics and side effects are not proved: its
+reply oracle and stable END/CURSOR, restored register/RSP, mapping,
+width and architectural call semantics remain explicit premises.
+UC entry, shared error/return epilogue, segment helper and remaining
+hardware/mapping refinement are open. No production instruction
+changes or test retirements.
+
+Local objdump extraction from M568 native artifact 17123818424, full
+kernel byte comparison against M567 and independent signed target/
+operand checks passed. NASM, Lean and QEMU unavailable locally;
+exact-head CI authoritative. Next certify shared rejection and return.

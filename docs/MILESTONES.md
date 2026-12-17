@@ -654,3 +654,4 @@ Notes:
 | M565 | Certify MTRR default-type and capability guards | [progress note](progress/assembly-m565-progress-info.txt) |
 | M566 | Certify WB cache array storage and disjointness | [progress note](progress/assembly-m566-progress-info.txt) |
 | M567 | Certify fixed MTRR type scan | [progress note](progress/assembly-m567-progress-info.txt) |
+| M568 | Certify variable MTRR record validation | [progress note](progress/assembly-m568-progress-info.txt) |
