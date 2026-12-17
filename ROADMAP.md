@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M510)
+## Stage 7 status and next steps (M511)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -258,9 +258,13 @@ Debian userland needs much more, in roughly this order:
    components to the entry guards and whole scan. The loop checks every
    record after a cursor match and rejects malformed tails.
    M510 ties the linked bytes of `ext4_validate_directory` to a typed listing
-   and checks jumps and stack layout. Next prove that executing that listing
-   implements M509, verify caller buffer obligations, and continue the
-   reference scan, reference updates, pin map and reclamation loop proofs.
+   and checks jumps and stack layout. M511 starts value-level execution
+   refinement for the actual linked listing: the TEST/JZ null-pointer guard
+   and MOV/ADD/JC exclusive-end overflow guard now have machine-checked
+   branch semantics tied to M509's `addCarry64` predicate. Continue the
+   remaining entry guards and scan execution proof, prove every memory read
+   stays within the caller buffer, then address reference updates, the
+   complete reference scan, pin-map construction and the reclamation loop.
 3. **Processes.** `fork`/`vfork`/`clone` with copied or copy-on-write address
    spaces and descriptor tables; `execve` from a running process, reusing
    `kernel_run_init`'s pipeline and `#!` handling; `wait4`/`waitid`,

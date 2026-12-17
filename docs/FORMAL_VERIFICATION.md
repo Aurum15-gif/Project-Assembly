@@ -360,3 +360,40 @@ This proves structure. A value-level execution proof still has to connect
 the listing to M509, show that loads stay in the buffer, establish termination
 and prove the returned value and register restoration. Caller memory,
 physical stack, reference accounting, reclamation and other code remain open.
+
+
+## Linked validator guard execution (M511)
+
+`Ext4ValidatorExec.lean` adds a deliberately partial operational semantics
+for the value-level effects used by the validator's pointer guards. The
+interpreter fetches instructions from the M510 typed listing rather than
+executing a separately duplicated Boolean guard.
+
+- `nullGuardExecution_exact` executes the listed `TEST RDI,RDI` and
+  `JE .invalid`; the invalid edge is taken exactly when the base pointer is
+  zero.
+- `endAddressGuardExecution_exact` executes the listed `MOV RAX,RDI`,
+  `ADD RAX,RSI` and `JC .invalid`; it returns the low 64-bit sum and takes
+  the invalid edge exactly when the unsigned exclusive end wraps.
+- `addCarry64_machine_flag` identifies the operational ADD carry bit with
+  M509's `addCarry64` predicate for unsigned 64-bit input registers.
+- The `linked_fetch_*` theorems instantiate M510's `linked_fetch` theorem
+  for these instructions. Under the same `Linked kernel base` premise used
+  by M510, their fetched encodings are the corresponding bytes in the linked
+  kernel interval.
+
+The execution state intentionally tracks only RDI, RSI, RAX, CF and ZF.
+This is enough for TEST/JZ and ADD/JC, but is not a complete x86-64
+semantics. `initialGuardState` reduces the mathematical base and size inputs
+modulo 2^64 to represent architectural register contents. The null-guard
+refinement to the M509 `base = 0` form assumes `base < 2^64`; the overflow
+refinement agrees with M509's modulo-aware `addCarry64` for all inputs. The
+external linker-map and post-link artifact comparison remain trusted as
+documented under M510.
+
+M511 does not yet prove the block-size/power-of-two checks, directory-size
+limit, raw FILETYPE check, the scan loop's value-level execution, the
+validator's full return status, memory-read safety, stack/ABI preservation,
+or caller mapping guarantees. M502 reference/reclamation refinement and
+the rest of the kernel and bootloader remain open. No whole-kernel formal
+verification claim is permitted.
