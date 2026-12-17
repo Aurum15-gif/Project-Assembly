@@ -18,3 +18,14 @@ saved plan, context and source-record pointers remain stable; the linked
 overlap helper is the executed implementation. No production instruction
 bytes change and no tests are retired. Local Lean/NASM/QEMU unavailable;
 exact-head CI required.
+
+
+M543 exact-head validation: PR #471, head
+30279debdf1c52ef42b64df3c8be81094a5cb126, Actions run 50020840640.
+Lean 4.37.0 built all 85 targets with warnings treated as errors. The
+axiom audit checked 4,199 declarations and found only the allowlisted
+propext, Classical.choice and Quot.sound; the unchecked-proof fixture
+was rejected as expected. Native build, artifact audits, QEMU/OVMF boot,
+CPL3 negative tests, NMI, machine-check and double-fault delivery all
+passed. The optional Debian login-shell baseline was skipped. Auto-merge
+produced 6e7f2f90ffd0016c465101cb4876dd8e29a245e2.

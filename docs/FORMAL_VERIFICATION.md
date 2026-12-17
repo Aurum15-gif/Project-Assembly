@@ -1403,3 +1403,44 @@ This milestone does not prove those external records are physically mapped
 or pairwise nonaliasing, nor the subsequent input-record descriptor/version
 checks or later callbacks. No production instruction bytes change and no
 tests are retired. Exact-head CI required.
+
+
+M543 exact-head validation: PR #471, head
+30279debdf1c52ef42b64df3c8be81094a5cb126, Actions run 50020840640.
+Lean 4.37.0 built all 85 targets with warnings treated as errors. The
+axiom audit checked 4,199 declarations and found only the allowlisted
+propext, Classical.choice and Quot.sound; the unchecked-proof fixture
+was rejected as expected. Native build, artifact audits, QEMU/OVMF boot,
+CPL3 negative tests, NMI, machine-check and double-fault delivery all
+passed. The optional Debian login-shell baseline was skipped. Auto-merge
+produced 6e7f2f90ffd0016c465101cb4876dd8e29a245e2.
+
+## BootInfo and raw UEFI map header validation (M544)
+
+BootPlannerRawMap.lean certifies the 196-byte linked slice beginning at
+boot_map_plan_build PC 0x2b0 and ending at PC 0x374, immediately before
+the first raw-map overlap CALL. It checks the BootInfo magic, ABI version,
+record size and reserved field; memory descriptor version and the 40..4096
+descriptor-size range; nonzero raw-map pointer and size; the 1 MiB map-size
+limit; checked pointer-plus-size carry; and exact divisibility of the map
+byte length by descriptor size. It stores the raw-map start and exclusive
+end in the planner frame and checks the quotient against the descriptor
+count in MEMORY_MAP_INFO. The post-link verifier compares every byte and
+binds all 13 conditional branches to the linked rejection symbols.
+
+The PC-indexed model proves the accepted path, bad-magic and bad-descriptor-
+version rejection, raw-map end-overflow rejection, partial-descriptor
+rejection and descriptor-count mismatch rejection. It proves that the
+bounded quotient is representable through EAX. The linked acceptance
+theorem connects the slice to the exact bytes and rejection targets.
+
+Assumptions: the M542 preflight and M543 overlap calls have returned;
+r12/r13, RSP and the planner's saved plan/array locals retain their stated
+values; the BootInfo and MEMORY_MAP_INFO contents at those pointers are
+stable and mapped; the raw-map buffer is readable; and the previous helper
+calls preserve the SysV callee-saved registers and stack frame. The model
+treats the two raw-map stack stores as abstract local writes. It does not
+prove physical mappings, actual stack translations or memory effects,
+raw-map nonaliasing, the seven subsequent raw-map overlap calls, descriptor
+array validation, or later callbacks. No production instruction bytes
+change and no tests are retired. Exact-head CI required.

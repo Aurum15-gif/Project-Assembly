@@ -24,9 +24,11 @@ from verify_artifacts import (
     BOOT_PLANNER_ENTRY_HEX,
     BOOT_PLANNER_PREFLIGHT_HEX,
     BOOT_PLANNER_OVERLAP_REST_HEX,
+    BOOT_PLANNER_RAW_MAP_HEX,
     KERNEL_MAGIC,
     main as verify_main,
     validate_ap_trampoline,
+    validate_boot_planner_raw_map,
     validate_kernel,
     validate_pe,
 )
@@ -81,6 +83,8 @@ PLANNER_PREFLIGHT_START = PLAN_ENTRY + 0x78
 PLANNER_PREFLIGHT_LENGTH = 204
 PLANNER_OVERLAP_REST_START = PLAN_ENTRY + 0x1AD
 PLANNER_OVERLAP_REST_LENGTH = 259
+PLANNER_RAW_MAP_START = PLAN_ENTRY + 0x2B0
+PLANNER_RAW_MAP_LENGTH = 196
 
 
 def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
@@ -118,6 +122,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     image[PLANNER_PREFLIGHT_START:PLANNER_PREFLIGHT_START + PLANNER_PREFLIGHT_LENGTH] = planner_preflight
     planner_overlap_rest = bytes.fromhex(BOOT_PLANNER_OVERLAP_REST_HEX.read_text(encoding="ascii"))
     image[PLANNER_OVERLAP_REST_START:PLANNER_OVERLAP_REST_START + PLANNER_OVERLAP_REST_LENGTH] = planner_overlap_rest
+    planner_raw_map = bytes.fromhex(BOOT_PLANNER_RAW_MAP_HEX.read_text(encoding="ascii"))
+    image[PLANNER_RAW_MAP_START:PLANNER_RAW_MAP_START + PLANNER_RAW_MAP_LENGTH] = planner_raw_map
     symbols = (
         (OVERLAP_START, "boot_map_ranges_overlap"),
         (0x1C2920, "boot_map_plan_info_record"),
@@ -135,6 +141,9 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (PLAN_ENTRY + 0xC94, "boot_map_plan_build.plan_input_ret"),
         (PLAN_ENTRY + 0xC40, "boot_map_plan_build.plan_capacity"),
         (PLAN_ENTRY + 0xC6A, "boot_map_plan_build.plan_overflow"),
+        (PLAN_ENTRY + 0xC32, "boot_map_plan_build.plan_input"),
+        (PLAN_ENTRY + 0xC4E, "boot_map_plan_build.plan_descriptor"),
+        (PLAN_ENTRY + 0xC47, "boot_map_plan_build.plan_memory_map"),
         (VALIDATOR_START, "ext4_validate_directory"),
         (VALIDATOR_START, "ext4_validate_directory_impl"),
         (STREAM_FRAME_START, "ext4_directory_stream_lookup"),
@@ -496,6 +505,50 @@ class ArtifactVerifierTests(unittest.TestCase):
             changed[PLANNER_OVERLAP_REST_START + offset] ^= 1
             with self.subTest(offset=offset), self.assertRaisesRegex(ValueError, "remaining planner overlap.*certificate"):
                 validate_kernel(bytes(changed), map_text)
+
+    def test_boot_planner_raw_map_rejects_each_changed_byte(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for offset in range(PLANNER_RAW_MAP_LENGTH):
+            changed = bytearray(kernel)
+            changed[PLANNER_RAW_MAP_START + offset] ^= 1
+            with self.subTest(offset=offset), self.assertRaisesRegex(ValueError, "raw-map validation.*certificate"):
+                validate_kernel(bytes(changed), map_text)
+
+    def test_boot_planner_raw_map_rejects_misdirected_input_branch(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        old = f"{PLAN_ENTRY + 0xC32:x} {PLAN_ENTRY + 0xC32:x} 0 1 boot_map_plan_build.plan_input\n"
+        new = f"{PLAN_ENTRY + 0xC33:x} {PLAN_ENTRY + 0xC33:x} 0 1 boot_map_plan_build.plan_input\n"
+        bad = map_text.replace(old, new)
+        self.assertNotEqual(bad, map_text)
+        with self.assertRaisesRegex(ValueError, "raw-map validation branch target"):
+            validate_boot_planner_raw_map(kernel, bad, 0x1000, 0x50000)
+
+    def test_boot_planner_raw_map_rejects_misdirected_descriptor_branch(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        old = f"{PLAN_ENTRY + 0xC4E:x} {PLAN_ENTRY + 0xC4E:x} 0 1 boot_map_plan_build.plan_descriptor\n"
+        new = f"{PLAN_ENTRY + 0xC4F:x} {PLAN_ENTRY + 0xC4F:x} 0 1 boot_map_plan_build.plan_descriptor\n"
+        bad = map_text.replace(old, new)
+        self.assertNotEqual(bad, map_text)
+        with self.assertRaisesRegex(ValueError, "raw-map validation branch target"):
+            validate_boot_planner_raw_map(kernel, bad, 0x1000, 0x50000)
+
+    def test_boot_planner_raw_map_rejects_misdirected_overflow_branch(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        old = f"{PLAN_ENTRY + 0xC6A:x} {PLAN_ENTRY + 0xC6A:x} 0 1 boot_map_plan_build.plan_overflow\n"
+        new = f"{PLAN_ENTRY + 0xC6B:x} {PLAN_ENTRY + 0xC6B:x} 0 1 boot_map_plan_build.plan_overflow\n"
+        bad = map_text.replace(old, new)
+        self.assertNotEqual(bad, map_text)
+        with self.assertRaisesRegex(ValueError, "raw-map validation branch target"):
+            validate_boot_planner_raw_map(kernel, bad, 0x1000, 0x50000)
+
+    def test_boot_planner_raw_map_rejects_misdirected_memory_map_branch(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        old = f"{PLAN_ENTRY + 0xC47:x} {PLAN_ENTRY + 0xC47:x} 0 1 boot_map_plan_build.plan_memory_map\n"
+        new = f"{PLAN_ENTRY + 0xC48:x} {PLAN_ENTRY + 0xC48:x} 0 1 boot_map_plan_build.plan_memory_map\n"
+        bad = map_text.replace(old, new)
+        self.assertNotEqual(bad, map_text)
+        with self.assertRaisesRegex(ValueError, "raw-map validation branch target"):
+            validate_boot_planner_raw_map(kernel, bad, 0x1000, 0x50000)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map(entry=0x2000)
