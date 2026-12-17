@@ -2689,4 +2689,29 @@ selection entry initializes the counters and the loop initializes its row
 temporaries before use. This is a variable-route theorem only. Fixed-MTRR paths, actual caller derivation of
 the width/separation premises, mapped-memory and row-storage provenance,
 and normalization/installation/re-walk/block-copy/caller integration remain
-open. No production changes or test retirements. Exact-head CI pending.
+open. No production changes or test retirements. M583 exact-head validation: PR #513, head fccfe122915a17ed8acc6da734e6acaa52daa916, Actions run 50111218606 (#3892). Both mandatory jobs passed. The Lean proof build and axiom audit passed, and the unchecked-proof fixture rejected sorryAx. Native assembly/link, QEMU/OVMF boot, bad CPL3 write-return, invalid exit-status, NMI vector-2, machine-check vector-18 and double-fault vector-8/IST1 checks passed. The optional Debian login-shell baseline was skipped. Automatically merged as 0416cf77577716638208e9fa3b10498dba710dac.
+
+
+## Linked fixed-MTRR selection and epilogue composition (M584)
+
+BootCacheFixedTraversalReturn.lean composes the linked 87-byte common
+entry, the 228-byte fixed-selection block, and the 14-byte five-register
+return sequence. With fixed MTRRs enabled in the post-prologue snapshot,
+addresses below 512 KiB route to entry+87; addresses from 512 KiB to 1 MiB
+route to entry+120, offset 33 within the same certified selection block.
+The selection model proves the 64-KiB, 16-KiB and 4-KiB boundaries, a fixed
+register index below 11, a byte slot below 8, and a strictly advancing next
+boundary no greater than 1 MiB. It connects the selected fixed-MTRR word to
+the post-prologue byte memory, proves the extracted type byte and NEXT
+publication, preserves ByteValid and the saved span, then composes the
+epilogue to restore RBX/R12/R13/R14/R15, preserve RBP, restore the original
+return word and return with RSP=entry RSP+8.
+
+The premises remain explicit: the fixed word must be separate from the
+caller stack and saved span; the NEXT output must be disjoint from the
+saved/return span; the selected bytes must be mapped and ByteValid; the
+768-KiB-to-1-MiB mask-to-page-floor identity is supplied rather than proved;
+and SavedWidth, stack-room and SysV entry alignment are required. This does
+not prove MTRR capture provenance, the live caller's separation derivation,
+page mapping, or normalization/installation/rewalk. No production code
+changes or test retirements. Exact-head CI pending.

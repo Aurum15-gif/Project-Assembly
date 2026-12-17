@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M583)
+## Stage 7 status and next steps (M584)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -389,13 +389,7 @@ Debian userland needs much more, in roughly this order:
    M580 composes the variable traversal and conditional per-tick saved-span integrity.
    M581 derives stable frame geometry, saved-span induction and a bounded backedge trace.
    M582 proves matching-width totality and count+1 fuel sufficiency under explicit byte, width and separation premises.
-   M583 composes the linked variable route, count-bounded traversal and
-   certified epilogue, proving saved-register and return-word restoration
-   under explicit byte-validity, stack, width and output-separation premises.
-   Fixed-MTRR paths and caller-derived memory/provenance premises remain open.
-   Next establish normalization, installation and rewalk, block-copy
-   semantics, alternate caller/direct-map arena provenance, reference updates,
-   pinning and the reclamation loop.
+   M583 composes the linked variable route, count-bounded traversal and certified epilogue. Its exact-head Lean proof, axiom audit, unchecked-proof rejection, native build/link and QEMU/OVMF boot passed on PR #513 (run #3892); the optional Debian login-shell baseline was skipped. M584 composes the fixed-MTRR selection route through the linked return: the common entry lands at entry+87 for the 64-KiB path or entry+120 (offset +33 in the certified selection block) for the 512-KiB-and-above paths, then returns through entry+502. Under explicit ByteValid, fixed-word/stack separation, output-pointer separation, SavedWidth, stack-room, SysV alignment and high-range mask-rounding premises, it proves the selected register and byte slot are in bounds, the next boundary is published, the saved span is preserved, and the epilogue restores the caller frame. Caller derivation, actual mapping/provenance, and normalization/installation/rewalk remain open. Next establish normalization, installation and rewalk, block-copy semantics, alternate caller/direct-map arena provenance, reference updates, pinning and the reclamation loop.
 3. **Processes.** `fork`/`vfork`/`clone` with copied or copy-on-write address
    spaces and descriptor tables; `execve` from a running process, reusing
    `kernel_run_init`'s pipeline and `#!` handling; `wait4`/`waitid`,

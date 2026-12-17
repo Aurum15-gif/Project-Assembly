@@ -669,3 +669,5 @@ Notes:
 | M580 | Compose linked ordered variable traversal slices | [progress note](progress/assembly-m580-progress-info.txt) |
 | M581 | Derive variable traversal frame and count invariant | [progress note](progress/assembly-m581-progress-info.txt) |
 | M582 | Prove variable traversal totality and sufficient fuel | [progress note](progress/assembly-m582-progress-info.txt) |
+| M583 | Compose linked variable traversal through the epilogue | [progress note](progress/assembly-m583-progress-info.txt) |
+| M584 | Compose linked fixed-MTRR selection through the epilogue | [progress note](progress/assembly-m584-progress-info.txt) |
