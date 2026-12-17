@@ -138,6 +138,10 @@ structure KernelScratchLayout where
 def KernelScratchLayout.scratchAddress (layout : KernelScratchLayout) : Nat :=
   layout.imageBase + layout.scratchOffset
 
+/-- Every byte in a virtual interval is mapped in the active kernel root. -/
+def MappedRange (mapped : Nat → Prop) (base size : Nat) : Prop :=
+  ∀ offset, offset < size → mapped (base + offset)
+
 theorem scratchAddress_aligned (layout : KernelScratchLayout) :
     layout.scratchAddress % 4096 = 0 := by
   simp [KernelScratchLayout.scratchAddress, Nat.add_mod,
@@ -349,12 +353,17 @@ theorem callerScanInput (layout : KernelScratchLayout) (m : HeaderMemory)
     (entryRsp block inodeCount filetype copyBlock inode name nameLength : Nat)
     (hAbi : entryRsp % 16 = 8) (hRoom : 184 ≤ entryRsp)
     (hCanonicalStack : entryRsp < word64Modulus)
+    (mapped : Nat → Prop)
+    (hScratchMapped : MappedRange mapped layout.scratchAddress 4096)
+    (hStackMapped : MappedRange mapped (entryRsp - 184) 192)
     (hBlock : block = 1024 ∨ block = 2048 ∨ block = 4096)
     (hFiletype : filetype = 0 ∨ filetype = 1)
     (hCopyBlock : copyBlock ≠ 0)
     (hMemory : m.base = layout.scratchAddress ∧ m.bytes.size = block) :
     let s := callerValidatorState layout entryRsp block inodeCount filetype
       copyBlock inode name nameLength
+    MappedRange mapped layout.scratchAddress 4096 ∧
+    MappedRange mapped (entryRsp - 184) 192 ∧
     ScanInput m s ∧ ext4EntryGuard s.rdi s.rsi s.block s.flag = true ∧
     s.rdi = m.base ∧ s.rsi = m.bytes.size ∧ s.rsp % 16 = 8 ∧
     (runOriginalSetup layout (initialOriginalState (entryRsp - frameDelta originalFrameOps) block inodeCount
@@ -418,7 +427,7 @@ theorem callerScanInput (layout : KernelScratchLayout) (m : HeaderMemory)
         filetype copyBlock inode name nameLength)).ctx.readBlock ≠ 0 := by
     rw [hOriginal.2.2.2.2.1]
     exact hCopyBlock
-  exact ⟨hScan, hGuard, hBaseMemory, hSizeMemory, hRsp, hReadBlock⟩
+  exact ⟨hScratchMapped, hStackMapped, hScan, hGuard, hBaseMemory, hSizeMemory, hRsp, hReadBlock⟩
 
 /-- Compose the linked caller windows with M528's complete validator proof.
 The caller's stack window, BSS page mapping and successful block-copy
@@ -431,6 +440,9 @@ theorem linkedCallerValidatorReturn {kernel : List Nat} {base : Nat}
     (entryRsp block inodeCount filetype copyBlock inode name nameLength : Nat)
     (hAbi : entryRsp % 16 = 8) (hRoom : 184 ≤ entryRsp)
     (hCanonicalStack : entryRsp < word64Modulus)
+    (mapped : Nat → Prop)
+    (hScratchMapped : MappedRange mapped layout.scratchAddress 4096)
+    (hStackMapped : MappedRange mapped (entryRsp - 184) 192)
     (hBlock : block = 1024 ∨ block = 2048 ∨ block = 4096)
     (hFiletype : filetype = 0 ∨ filetype = 1)
     (hCopyBlock : copyBlock ≠ 0)
@@ -438,14 +450,18 @@ theorem linkedCallerValidatorReturn {kernel : List Nat} {base : Nat}
     let s := callerValidatorState layout entryRsp block inodeCount filetype
       copyBlock inode name nameLength
     LinkedCaller kernel offsets ∧
+    MappedRange mapped layout.scratchAddress 4096 ∧
+    MappedRange mapped (entryRsp - 184) 192 ∧
     ∃ pc pre t, Trace (linkedStep kernel base m) 0 s pc pre ∧
       linkedReturnAt kernel base pc pre 0x19f40 = some (0x19f40, t) ∧
       t.rax = validateDirectoryABI m.bytes s.rdi s.rsi s.block s.count s.flag s.r9 ∧
       t.rsp = s.rsp + 8 ∧ t.rbx = s.rbx ∧ t.rbp = s.rbp ∧
       t.r12 = s.r12 ∧ t.saved = s.saved := by
-  obtain ⟨hScan, hGuard, hBase, hSize, hAlign, _hReadBlock⟩ :=
+  obtain ⟨_hScratchMapped, _hStackMapped, hScan, hGuard, hBase, hSize,
+      hAlign, _hReadBlock⟩ :=
     callerScanInput layout m entryRsp block inodeCount filetype copyBlock inode
-      name nameLength hAbi hRoom hCanonicalStack hBlock hFiletype hCopyBlock hMemory
+      name nameLength hAbi hRoom hCanonicalStack mapped hScratchMapped hStackMapped
+      hBlock hFiletype hCopyBlock hMemory
   let s := callerValidatorState layout entryRsp block inodeCount filetype
     copyBlock inode name nameLength
   obtain ⟨hRdi, hRsi, _hRdx, _hRcx, _hR8, _hR9, _hRbx, _hRbp, _hR12, hRsp⟩ :=
@@ -472,7 +488,7 @@ theorem linkedCallerValidatorReturn {kernel : List Nat} {base : Nat}
     exact ⟨hBase, hSize⟩
   have result := linkedValidatorReturn_refines validatorLinked m s 0x19f40
     hp hs hStack hReturn buffer
-  exact ⟨callerLinked, by
+  exact ⟨callerLinked, hScratchMapped, hStackMapped, by
     simpa [s] using result⟩
 
 end ProjectAssembly.Ext4.Validator
