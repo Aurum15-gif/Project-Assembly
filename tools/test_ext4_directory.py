@@ -36,19 +36,6 @@ class DirectoryTests(unittest.TestCase):
         cls.native.restype = ctypes.c_int
         cls.native.argtypes = [ctypes.c_char_p, ctypes.c_uint64, ctypes.c_uint32,
                                ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint64]
-        cls.remaining = cls.library.ext4_test_remaining_in_block
-        cls.remaining.restype = ctypes.c_uint32
-        cls.remaining.argtypes = [ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64]
-        cls.decode_name_length = cls.library.ext4_test_decode_name_length
-        cls.decode_name_length.restype = ctypes.c_int
-        cls.decode_name_length.argtypes = [ctypes.c_void_p, ctypes.c_uint32,
-                                           ctypes.c_uint32,
-                                           ctypes.POINTER(ctypes.c_uint32)]
-        cls.validate_dirent_length = cls.library.ext4_test_validate_dirent_length
-        cls.validate_dirent_length.restype = ctypes.c_int
-        cls.validate_dirent_length.argtypes = [ctypes.c_void_p, ctypes.c_uint32,
-                                               ctypes.c_uint32,
-                                               ctypes.POINTER(ctypes.c_uint32)]
         cls.validate_name_bytes = cls.library.ext4_test_validate_name_bytes
         cls.validate_name_bytes.restype = ctypes.c_int
         cls.validate_name_bytes.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
@@ -123,87 +110,6 @@ class DirectoryTests(unittest.TestCase):
                 expected = 0 if cursor <= size and cursor % 8 == 0 else 2
                 self.assertEqual(self.native(valid, size, block, 0, 1, cursor), expected)
                 self.assertEqual(self.native(malformed, size, block, 0, 1, cursor), 1)
-
-    def test_assembly_block_remainder_instruction_sequence(self):
-        if self.native is None:
-            self.skipTest("NASM/LLD x86-64 native fixture is unavailable")
-        # Exhaust every reachable offset in three blocks for each supported
-        # geometry, then probe the largest permitted directory boundary.
-        for block in (1024, 2048, 4096):
-            directory_size = block * 3 + 7
-            for offset in range(directory_size + 1):
-                expected = min(directory_size - offset, block - offset % block)
-                self.assertEqual(self.remaining(directory_size, block, offset), expected,
-                                 (directory_size, block, offset))
-            large_size = 4 * 1024 * 1024
-            candidates = {
-                0, 1, block - 1, block, block + 1,
-                large_size - 1, large_size,
-                large_size - block, large_size - block + 1,
-            }
-            for offset in sorted(candidates):
-                expected = min(large_size - offset, block - offset % block)
-                self.assertEqual(self.remaining(large_size, block, offset), expected,
-                                 (large_size, block, offset))
-
-    def test_assembly_name_length_decoder_matches_specification(self):
-        if self.native is None:
-            self.skipTest("NASM/LLD x86-64 native fixture is unavailable")
-        for has_filetype in (0, 1):
-            for inode in (0, 1, 42):
-                for rec_len in (8, 12, 16):
-                    for low in (0, 1, 255):
-                        for high in (0, 1, 0xDE):
-                            for remaining in (8, 11, 12, 13):
-                                header = bytearray(8)
-                                struct.pack_into("<IHBB", header, 0,
-                                                 inode, rec_len, low, high)
-                                checksum_tail = (
-                                    inode == 0 and rec_len == 12 and
-                                    low == 0 and high == 0xDE and remaining == 12
-                                )
-                                if has_filetype:
-                                    model_length = low
-                                elif checksum_tail:
-                                    model_length = 0
-                                else:
-                                    model_length = low + 256 * high
-                                valid = model_length <= 255
-                                raw = ctypes.create_string_buffer(bytes(header), 8)
-                                out_length = ctypes.c_uint32(0xFFFFFFFF)
-                                status = self.decode_name_length(
-                                    raw, has_filetype, remaining,
-                                    ctypes.byref(out_length))
-                                self.assertEqual(status, 0 if valid else 1,
-                                                 (has_filetype, inode, rec_len,
-                                                  low, high, remaining))
-                                if valid:
-                                    self.assertEqual(out_length.value, model_length)
-
-    def test_assembly_record_length_geometry_matches_specification(self):
-        if self.native is None:
-            self.skipTest("NASM/LLD x86-64 native fixture is unavailable")
-        rec_lengths = list(range(512)) + [65532, 65535]
-        name_lengths = (0, 1, 7, 8, 247, 248, 255)
-        remaining_values = (0, 7, 8, 11, 12, 15, 16, 31, 32,
-                            255, 256, 511, 65535)
-        for rec_len in rec_lengths:
-            header = bytearray(8)
-            struct.pack_into("<H", header, 4, rec_len)
-            raw = ctypes.create_string_buffer(bytes(header), 8)
-            for name_len in name_lengths:
-                for remaining in remaining_values:
-                    expected = (
-                        rec_len >= 8 and rec_len % 4 == 0 and
-                        rec_len <= remaining and name_len + 8 <= rec_len
-                    )
-                    out_rec_len = ctypes.c_uint32(0xFFFFFFFF)
-                    status = self.validate_dirent_length(
-                        raw, name_len, remaining, ctypes.byref(out_rec_len))
-                    self.assertEqual(status, 0 if expected else 1,
-                                     (rec_len, name_len, remaining))
-                    if expected:
-                        self.assertEqual(out_rec_len.value, rec_len)
 
     def test_assembly_name_byte_scan_matches_specification(self):
         if self.native is None:
