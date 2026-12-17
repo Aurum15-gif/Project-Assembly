@@ -2605,3 +2605,35 @@ Existing linked certificates and artifact mutation regressions remain
 mandatory; local Lean, NASM and QEMU unavailable. Exact-head CI is
 authoritative. Next establish the traversal invariant and bounded
 termination, then compose helper return and the WB caller.
+
+M580 exact-head validation: PR #510, corrected head 81b92b9adc1df5da219fe7131a2836687fabf092,
+Actions run 50095653697 (#3885). Run #3884 passed native but failed
+Lean on a routed equality, comment placement and boundary reductions.
+Corrected without changing theorem statements. Lean built 195 jobs;
+axiom audit accepted 10,551 declarations, unchecked-proof fixture rejected.
+Native assembly/link, QEMU/OVMF boot and fault-path validation passed.
+Automatically merged as e81e8ebf34707a62f3c356ac6b9b7d8d103b6777.
+
+## Variable traversal frame and count invariant (M581)
+
+M581 — Variable traversal frame and count invariant
+
+BootCacheTraversalInvariant.lean derives RSP, R12/R13/R14/RBP
+stability from the existing linked slice semantics. Every backedge
+preserves all bytes outside the eight-byte local minimum word;
+separate count and array-pointer words remain unchanged. Induction
+over the M580 ordered model preserves the saved/return span through
+all completed iterations and terminal publication, given initial
+local/output separation. A trace of completed backedges preserves
+frame geometry and outside-local bytes and advances the index
+exactly once per row. With count <= 32, initial index in range and
+count-word separation, no trace exceeds count minus initial index,
+and no backedge follows the DONE comparison. This bounds completed
+backedges; it does not prove every tick exists (width and mapping
+premises), nor that the count+1 fuel execution cannot return a
+model-only sentinel. Full width/row invariants, totality, actual
+caller separation, fixed-path and return composition remain open.
+No production changes or test retirements.
+
+Local Lean, NASM and QEMU unavailable. Mandatory exact-head CI
+authoritative.

@@ -21,3 +21,11 @@ Existing linked certificates and artifact mutation regressions remain
 mandatory; local Lean, NASM and QEMU unavailable. Exact-head CI is
 authoritative. Next establish the traversal invariant and bounded
 termination, then compose helper return and the WB caller.
+
+M580 exact-head validation: PR #510, corrected head 81b92b9adc1df5da219fe7131a2836687fabf092,
+Actions run 50095653697 (#3885). Run #3884 passed native but failed
+Lean on a routed equality, comment placement and boundary reductions.
+Corrected without changing theorem statements. Lean built 195 jobs;
+axiom audit accepted 10,551 declarations, unchecked-proof fixture rejected.
+Native assembly/link, QEMU/OVMF boot and fault-path validation passed.
+Automatically merged as e81e8ebf34707a62f3c356ac6b9b7d8d103b6777.
