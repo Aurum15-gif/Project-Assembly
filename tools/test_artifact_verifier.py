@@ -199,7 +199,13 @@ class ArtifactVerifierTests(unittest.TestCase):
     def test_empty_aligned_data_uses_final_elf_file_end_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map(empty_data=True)
         info = validate_kernel(
-            kernel, map_text, _elf_fixture(file_end=0x51000, memory_size=BSS_END)
+            kernel, map_text, _elf_fixture(
+                file_end=0x51000, memory_size=BSS_END,
+                text_address=0x1000, text_size=0x4f000,
+                rodata_address=0x50000, rodata_size=0x1000,
+                data_address=0x51000, data_size=0,
+                bss_address=0x51000, bss_size=BSS_END - 0x51000,
+            )
         )
         self.assertEqual(info["file_size"], 0x51000)
         self.assertEqual(info["file_end"], 0x51000)
