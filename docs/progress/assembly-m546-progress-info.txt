@@ -1,0 +1,19 @@
+M546 — Descriptor-array preflight
+
+BootPlannerDescriptorArray.lean certifies the 136-byte window at planner
+PC 0x468 through 0x4f0 (exclusive), including nine memory-map rejection
+branches and the exclusive-end carry branch. The value model checks
+flags, stored/descriptor counts, capacity, the 512-entry ceiling,
+nonzero/aligned pointer, and computes the count-times-32 extent and
+saved base/end locals. It proves acceptance, bounded multiplication,
+zero/failure-flag rejection and carry rejection. Post-link validation
+checks each byte and branch destination; regression fixtures mutate
+each byte and both rejection symbol addresses.
+
+Stable mapped MEMORY_MAP_INFO reads, physical stack writes, machine
+word pointer and frame correspondence remain premises. The next two
+descriptor-array overlap calls, paging and cache checks, callbacks,
+physical stack/mapping semantics and all later code remain uncovered.
+No production instruction changes or tests retire. Local GNU as
+reassembled the candidate window; NASM/Lean/QEMU unavailable locally.
+Exact-head CI is required.

@@ -631,3 +631,4 @@ Notes:
 | M542 | Verify planner source-pointer and range-array preflight | [progress note](progress/assembly-m542-progress-info.txt) |
 | M543 | Verify remaining planner overlap calls | [progress note](progress/assembly-m543-progress-info.txt) |
 | M544 | Verify BootInfo and raw UEFI map header | [progress note](progress/assembly-m544-progress-info.txt) |
+| M545 | Verify raw UEFI map overlap calls | [progress note](progress/assembly-m545-progress-info.txt) |

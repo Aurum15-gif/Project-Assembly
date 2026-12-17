@@ -1474,3 +1474,31 @@ not a complete CPU or planner proof. Descriptor-array validation and
 calls, remaining callbacks and physical stack/mapping refinement remain
 open. No production instructions change or tests retire. Exact-head
 CI required; local toolchain unavailable.
+
+M545 exact-head validation: PR #474, head 3ab38a446fe4ea9771fa58420c1d0fcc2b44d52b,
+Actions run 50027519280. Lean proof job built 91 jobs; axiom audit checked
+4,577 declarations, only allowlisted propext, Classical.choice and Quot.sound;
+negative fixture rejected. Native build and UEFI boot validation succeeded.
+Auto-merge commit ce83dcf1e784e8dde6277fda3330b79c17b3e326.
+
+## Descriptor-array preflight (M546)
+
+M546 — Descriptor-array preflight
+
+BootPlannerDescriptorArray.lean certifies the 136-byte window at planner
+PC 0x468 through 0x4f0 (exclusive), including nine memory-map rejection
+branches and the exclusive-end carry branch. The value model checks
+flags, stored/descriptor counts, capacity, the 512-entry ceiling,
+nonzero/aligned pointer, and computes the count-times-32 extent and
+saved base/end locals. It proves acceptance, bounded multiplication,
+zero/failure-flag rejection and carry rejection. Post-link validation
+checks each byte and branch destination; regression fixtures mutate
+each byte and both rejection symbol addresses.
+
+Stable mapped MEMORY_MAP_INFO reads, physical stack writes, machine
+word pointer and frame correspondence remain premises. The next two
+descriptor-array overlap calls, paging and cache checks, callbacks,
+physical stack/mapping semantics and all later code remain uncovered.
+No production instruction changes or tests retire. Local GNU as
+reassembled the candidate window; NASM/Lean/QEMU unavailable locally.
+Exact-head CI is required.
