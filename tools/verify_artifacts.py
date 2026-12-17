@@ -52,6 +52,7 @@ BOOT_CACHE_SEGMENT_LOOP_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheSe
 BOOT_CACHE_RANGE_RETURN_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheRangeReturn.hex"
 BOOT_CACHE_UC_PREFLIGHT_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheUcPreflight.hex"
 BOOT_CACHE_UC_ENDPOINTS_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheUcEndpoints.hex"
+BOOT_CACHE_UC_PAT_RETURN_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheUcPatReturn.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -1369,6 +1370,40 @@ def validate_boot_cache_uc_endpoints(kernel: bytes, map_text: str, text_start: i
             fail("UC cache endpoints relative target disagrees with linker map")
 
 
+def validate_boot_cache_uc_pat_return(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind UC PAT checks, error dispatch and return."""
+    start = _map_value(map_text, "cache_policy_range_is_uc") + 201
+    prefix = "cache_policy_range_is_uc."
+    expected = bytes.fromhex(BOOT_CACHE_UC_PAT_RETURN_HEX.read_text(encoding="ascii"))
+    if len(expected) != 95 or not text_start <= start < start + 95 <= text_end:
+        fail("UC cache PAT return certificate window is invalid")
+    if kernel[start:start + 95] != expected:
+        fail("linked UC cache PAT return differs from certificate")
+    for offset, symbol in (
+        (51, "uc_input"),
+        (58, "uc_flags"),
+        (65, "uc_ledger"),
+        (72, "uc_overflow"),
+        (79, "uc_not_uc"),
+        (84, "uc_return"),
+    ):
+        if start + offset != _map_value(map_text, prefix + symbol):
+            fail("UC cache PAT return entry disagrees with linker map")
+    for pos, next_pc, symbol in (
+        (19, 20, "uc_ledger"),
+        (32, 33, "uc_ledger"),
+        (46, 47, "uc_not_uc"),
+        (50, 51, "uc_return"),
+        (57, 58, "uc_return"),
+        (64, 65, "uc_return"),
+        (71, 72, "uc_return"),
+        (78, 79, "uc_return"),
+    ):
+        target = start + next_pc + struct.unpack_from("<b", kernel, start + pos)[0]
+        if target != _map_value(map_text, prefix + symbol) or not text_start <= target < text_end:
+            fail("UC cache PAT return relative target disagrees with linker map")
+
+
 def validate_boot_overlap_calls(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Certify the first three planner overlap CALL and TEST/JNE sites."""
     planner = _map_value(map_text, "boot_map_plan_build")
@@ -1500,6 +1535,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_cache_range_return(kernel, map_text, text_address, text_address + text_size)
     validate_boot_cache_uc_preflight(kernel, map_text, text_address, text_address + text_size)
     validate_boot_cache_uc_endpoints(kernel, map_text, text_address, text_address + text_size)
+    validate_boot_cache_uc_pat_return(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),

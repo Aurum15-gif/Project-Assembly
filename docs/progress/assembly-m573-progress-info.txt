@@ -1,0 +1,19 @@
+M573 — UC live PAT validation and return
+
+BootCacheUcPatReturn.lean binds 95 contiguous bytes from UC entry +201
+through RET (32 instructions, eight relative destinations, thirteen
+decoded operands). Models RDMSR EDX:EAX reconstruction, captured PAT
+comparison, PAT[0] WB and PAT[3] UC guards, scratch register results,
+five error entries and shared six-POP/RET restoration. Proves accepted
+and rejected PAT outcomes, read-only frame preservation and conditional
+restoration of saved registers, return word and RSP under preserved
+saved-word premise. Successful architectural MSR read, stable mapped
+snapshot, nonwrapping stack addresses, widths and instruction semantics
+remain external premises. UC whole-path composition, segment helper,
+WB callback and hardware/mapping refinement remain open. No production
+changes or test retirements.
+
+Local objdump extraction from M572 native artifact 17127767382, full
+kernel comparison against M571, signed target and immediate checks
+passed. NASM, Lean and QEMU unavailable locally; exact-head CI
+authoritative. Next certify segment-helper entry and initial guards.

@@ -53,6 +53,7 @@ from verify_artifacts import (
     BOOT_CACHE_RANGE_RETURN_HEX,
     BOOT_CACHE_UC_PREFLIGHT_HEX,
     BOOT_CACHE_UC_ENDPOINTS_HEX,
+    BOOT_CACHE_UC_PAT_RETURN_HEX,
     KERNEL_MAGIC,
     main as verify_main,
     validate_ap_trampoline,
@@ -84,6 +85,7 @@ from verify_artifacts import (
     validate_boot_cache_range_return,
     validate_boot_cache_uc_preflight,
     validate_boot_cache_uc_endpoints,
+    validate_boot_cache_uc_pat_return,
     validate_kernel,
     validate_pe,
 )
@@ -198,6 +200,8 @@ CACHE_UC_PREFLIGHT_START = CACHE_RANGE_RETURN_START + CACHE_RANGE_RETURN_LENGTH
 CACHE_UC_PREFLIGHT_LENGTH = 112
 CACHE_UC_ENDPOINTS_START = CACHE_UC_PREFLIGHT_START + CACHE_UC_PREFLIGHT_LENGTH
 CACHE_UC_ENDPOINTS_LENGTH = 89
+CACHE_UC_PAT_RETURN_START = CACHE_UC_ENDPOINTS_START + CACHE_UC_ENDPOINTS_LENGTH
+CACHE_UC_PAT_RETURN_LENGTH = 95
 
 
 def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
@@ -295,6 +299,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     image[CACHE_UC_PREFLIGHT_START:CACHE_UC_PREFLIGHT_START + CACHE_UC_PREFLIGHT_LENGTH] = cache_uc
     cache_uc_end = bytes.fromhex(BOOT_CACHE_UC_ENDPOINTS_HEX.read_text(encoding="ascii"))
     image[CACHE_UC_ENDPOINTS_START:CACHE_UC_ENDPOINTS_START + CACHE_UC_ENDPOINTS_LENGTH] = cache_uc_end
+    cache_uc_pat = bytes.fromhex(BOOT_CACHE_UC_PAT_RETURN_HEX.read_text(encoding="ascii"))
+    image[CACHE_UC_PAT_RETURN_START:CACHE_UC_PAT_RETURN_START + CACHE_UC_PAT_RETURN_LENGTH] = cache_uc_pat
     symbols = (
         (OVERLAP_START, "boot_map_ranges_overlap"),
         (0x1C2920, "boot_map_plan_info_record"),
@@ -348,6 +354,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (0x3148f, "cache_policy_range_is_uc.uc_flags"),
         (0x31496, "cache_policy_range_is_uc.uc_ledger"),
         (0x3149d, "cache_policy_range_is_uc.uc_overflow"),
+        (0x314a4, "cache_policy_range_is_uc.uc_not_uc"),
+        (0x314a9, "cache_policy_range_is_uc.uc_return"),
         (0x312ef, "cache_policy_range_type_common.wb_validate_next"),
         (0x312e5, "cache_policy_range_type_common.wb_type_ok"),
         (0x312e7, "cache_policy_range_type_common.wb_validate_wc"),
@@ -1523,6 +1531,31 @@ class ArtifactVerifierTests(unittest.TestCase):
             self.assertNotEqual(bad, map_text)
             with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "UC cache endpoints"):
                 validate_boot_cache_uc_endpoints(kernel, bad, 0x1000, 0x50000)
+
+    def test_cache_uc_pat_return_rejects_each_changed_byte(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for offset in range(CACHE_UC_PAT_RETURN_LENGTH):
+            changed = bytearray(kernel)
+            changed[CACHE_UC_PAT_RETURN_START + offset] ^= 1
+            with self.subTest(offset=offset), self.assertRaisesRegex(ValueError, "UC cache PAT return.*certificate"):
+                validate_boot_cache_uc_pat_return(bytes(changed), map_text, 0x1000, 0x50000)
+
+    def test_cache_uc_pat_return_rejects_misdirected_targets(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for address, symbol in (
+            (0x31488, "cache_policy_range_is_uc.uc_input"),
+            (0x3148f, "cache_policy_range_is_uc.uc_flags"),
+            (0x31496, "cache_policy_range_is_uc.uc_ledger"),
+            (0x3149d, "cache_policy_range_is_uc.uc_overflow"),
+            (0x314a4, "cache_policy_range_is_uc.uc_not_uc"),
+            (0x314a9, "cache_policy_range_is_uc.uc_return"),
+        ):
+            old = f"{address:x} {address:x} 0 1 {symbol}\n"
+            new = f"{address + 1:x} {address + 1:x} 0 1 {symbol}\n"
+            bad = map_text.replace(old, new)
+            self.assertNotEqual(bad, map_text)
+            with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "UC cache PAT return"):
+                validate_boot_cache_uc_pat_return(kernel, bad, 0x1000, 0x50000)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map(entry=0x2000)

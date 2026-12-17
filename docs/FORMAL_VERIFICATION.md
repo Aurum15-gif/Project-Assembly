@@ -2338,3 +2338,32 @@ Local objdump extraction from M571 native artifact 17127442575,
 full kernel comparison against M570 and independent signed branch
 and operand checks passed. Lean, NASM and QEMU unavailable locally;
 exact-head CI authoritative. Next certify UC PAT and return.
+
+M572 exact-head validation: PR #502, head 8350114a24760e0a3d1eabd8c5a302ce4206e0ea,
+Actions run 50077512528 (#3871). Lean built 172 jobs with warnings fatal;
+axiom audit checked 9,474 declarations within propext, Classical.choice
+and Quot.sound; unchecked-proof fixture rejected. Both mandatory jobs
+passed including native assembly/link, QEMU/OVMF boot and fault-path
+validation. Auto-merge 8ba4c515cc6497e4dacc8ff47475fc655f0e7bdd.
+
+## UC live PAT validation and return (M573)
+
+M573 — UC live PAT validation and return
+
+BootCacheUcPatReturn.lean binds 95 contiguous bytes from UC entry +201
+through RET (32 instructions, eight relative destinations, thirteen
+decoded operands). Models RDMSR EDX:EAX reconstruction, captured PAT
+comparison, PAT[0] WB and PAT[3] UC guards, scratch register results,
+five error entries and shared six-POP/RET restoration. Proves accepted
+and rejected PAT outcomes, read-only frame preservation and conditional
+restoration of saved registers, return word and RSP under preserved
+saved-word premise. Successful architectural MSR read, stable mapped
+snapshot, nonwrapping stack addresses, widths and instruction semantics
+remain external premises. UC whole-path composition, segment helper,
+WB callback and hardware/mapping refinement remain open. No production
+changes or test retirements.
+
+Local objdump extraction from M572 native artifact 17127767382, full
+kernel comparison against M571, signed target and immediate checks
+passed. NASM, Lean and QEMU unavailable locally; exact-head CI
+authoritative. Next certify segment-helper entry and initial guards.
