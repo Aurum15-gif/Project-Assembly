@@ -423,9 +423,29 @@ theorem, under the linked-kernel byte-equality premise.
 
 The operational state still tracks only RDI, RSI, RDX, RAX, CF and ZF.
 The interpreter is partial and fails closed for unsupported instructions.
-This milestone does not yet prove the RSI cache-size guard, R8D FILETYPE
-guard, prologue save/restore, scan-loop value semantics, memory-read bounds,
+M513 subsequently proves the RSI cache-size guard. The R8D FILETYPE guard,
+prologue save/restore, scan-loop value semantics, memory-read bounds,
 caller mapping guarantees, full validator return status, reference updates,
 pinning, reclamation, or the rest of the kernel and bootloader. The ISA
 semantic interpretation and M510's external linker/post-link trusted base
 remain assumptions. No whole-kernel formal verification claim is permitted.
+
+
+## Linked validator cache-size guard execution (M513)
+
+M513 extends the partial instruction interpreter with 64-bit unsigned compare
+semantics for `CMP RSI,4194304` and executes the linked `JA .invalid`
+branch. `sizeGuardExecution_refines` proves that the two instructions reach
+the overflow-check entry at offset 0x39 exactly when the architectural RSI
+value is at most 4 MiB; larger values branch to the invalid return. The
+theorem assumes the M509 unsigned-64-bit input precondition for RSI.
+`linked_fetch_cmp_size_max` and `linked_fetch_ja_size_max` instantiate
+M510's linked-fetch theorem for both instructions.
+
+The new comparison semantics tracks only CF and ZF, the flags consumed by
+JA. The ISA interpretation of the encoded instruction and M510's linker-map
+and post-link byte checks remain trusted components. M513 does not yet prove
+the R8D FILETYPE guard, prologue register saves, scan initialization, scan
+loop, memory-read bounds, caller mapping guarantees, return-status refinement,
+reference updates, pinning, reclamation, or the rest of the kernel and
+bootloader. No whole-kernel formal verification claim is permitted.
