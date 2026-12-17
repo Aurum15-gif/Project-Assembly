@@ -1,0 +1,25 @@
+M513 — execute the linked validator cache-size guard
+
+Extend `Ext4ValidatorExec.lean` with unsigned 64-bit compare semantics for
+the typed `CMP RSI,4194304` instruction. The `sizeGuardExecution` slice
+fetches the actual compare and `JA .invalid` instructions at offsets 0x2c
+and 0x33 from the M510 listing. `sizeGuardExecution_refines` proves that
+the execution reaches the exclusive-end overflow guard at 0x39 exactly when
+the unsigned 64-bit RSI size is at most 4 MiB; larger values reach .invalid.
+The theorem states the M509 unsigned-64-bit input precondition.
+
+Both instructions are connected to the linked kernel interval by
+M510's `linked_fetch` theorem under the `Linked kernel base` premise.
+The interpreter models only the CF and ZF flags consumed by JA and remains
+partial for instructions not yet covered.
+
+This does not yet prove the R8D FILETYPE guard, prologue register saves,
+scan initialization, scan-loop value semantics, memory-read bounds, caller
+mapping guarantees, full validator return status, reference updates, pinning,
+reclamation, or the rest of the kernel and bootloader. The x86 ISA semantic
+interpretation and M510's external linker/post-link boundary remain trusted.
+No whole-kernel formal verification claim is permitted.
+
+Validation on this branch is pending. No local Lean build, axiom audit,
+native build or QEMU run has been performed in this session; the exact-head
+PR checks must pass before this milestone can be considered validated.
