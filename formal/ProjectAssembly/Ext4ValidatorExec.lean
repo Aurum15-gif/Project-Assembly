@@ -1254,13 +1254,17 @@ theorem remainingInBlockMacroExecution_refines (state : GuardState)
         rbx := remainingInBlock state.rsi state.rdx 0
         carry := (x86Cmp32 state.rdx state.rsi).carry
         zero := (x86Cmp32 state.rdx state.rsi).zero }) := by
-  have hSizeLt : state.rsi < word32Modulus := by omega
+  have hSizeLt : state.rsi < word32Modulus := by
+    change state.rsi < 4294967296
+    omega
   have hBlockLt : state.rdx < word32Modulus := by
+    change state.rdx < 4294967296
     rcases hBlock with h | h | h <;> omega
   have hCmovaMin :
       (if x86Ja (x86Cmp32 state.rdx state.rsi) then state.rsi else state.rdx) =
         remainingInBlock state.rsi state.rdx 0 := by
     rw [x86Ja_cmp32_eq state.rdx state.rsi hBlockLt hSizeLt]
+    simp only [decide_eq_true_eq]
     change cmovaAfterUnsignedCompare state.rdx state.rsi = _
     rw [cmovaAfterUnsignedCompare_eq_min]
     simp [remainingInBlock, Nat.min_comm]
