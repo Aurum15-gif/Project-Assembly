@@ -166,7 +166,7 @@ def metadataValid (o : Operands) (i : Inputs) : Prop :=
 /-- Eight actual diagnostic stores in their instruction order. The
 addresses are the linker-bound destinations, interpreted in the
 flat byte snapshot. Relocation and mapping are external premises. -/
-def initialize (l : Layout) (i : Inputs) (m : ByteMemory) : ByteMemory :=
+def initDiagnostics (l : Layout) (i : Inputs) (m : ByteMemory) : ByteMemory :=
   let a := writeLE m l.requestedBase 8 i.base.val
   let b := writeLE a l.requestedLength 8 i.length.val
   let c := writeLE b l.requestedType 4 i.requiredType.val
@@ -187,9 +187,9 @@ def OutsideDiagnostics (l : Layout) (a : Nat) : Prop :=
   (a < l.lastFlags ∨ l.lastFlags + 4 ≤ a)
 
 theorem initialize_outside (l : Layout) (i : Inputs) (m : ByteMemory) (a : Nat)
-    (outside : OutsideDiagnostics l a) : initialize l i m a = m a := by
+    (outside : OutsideDiagnostics l a) : initDiagnostics l i m a = m a := by
   obtain ⟨h1,h2,h3,h4,h5,h6,h7,h8⟩ := outside
-  unfold initialize
+  unfold initDiagnostics
   rw [writeLE_outside _ _ _ _ _ h8, writeLE_outside _ _ _ _ _ h7,
     writeLE_outside _ _ _ _ _ h6, writeLE_outside _ _ _ _ _ h5,
     writeLE_outside _ _ _ _ _ h4, writeLE_outside _ _ _ _ _ h3,
@@ -206,15 +206,15 @@ inductive Outcome where
   | framedReject (mem : ByteMemory) (rsp : Nat)
   | ready (mem : ByteMemory) (rsp : Nat) (state : Ready)
 
-/-- Rejections before PUSH do not initialize diagnostics. All framed
+/-- Rejections before PUSH do not initDiagnostics diagnostics. All framed
 paths first save six registers, reserve the decoded local slot and
-initialize diagnostics before checking the requested end and metadata.
+initDiagnostics diagnostics before checking the requested end and metadata.
 No array dereference takes place in this slice. -/
 def run (o : Operands) (l : Layout) (i : Inputs) (m : ByteMemory)
     (sp : Nat) (regs : SavedRegisters) : Outcome :=
   if earlyValid o i then
     let saved := BootRangeByteStack.saveBytes m sp regs
-    let out := initialize l i saved
+    let out := initDiagnostics l i saved
     let rsp := sp - 48 - o.localSize
     if requestEnd i < word64Modulus ∧ metadataValid o i then
       .ready out rsp ⟨requestEnd i, i.array.val, i.stored.val, 0⟩
@@ -245,7 +245,7 @@ theorem framed_reject {kernel : List Nat} {entry : Nat} {l : Layout}
     (sp : Nat) (regs : SavedRegisters) (early : earlyValid specOperands i)
     (bad : ¬ (requestEnd i < word64Modulus ∧ metadataValid specOperands i)) :
     linkedRun kernel entry l i m sp regs =
-      some (.framedReject (initialize l i (BootRangeByteStack.saveBytes m sp regs)) (sp - 48 - 8)) := by
+      some (.framedReject (initDiagnostics l i (BootRangeByteStack.saveBytes m sp regs)) (sp - 48 - 8)) := by
   rw [linked_refines linked]
   simp [run, early, bad, specOperands]
 
@@ -254,7 +254,7 @@ theorem accepts {kernel : List Nat} {entry : Nat} {l : Layout}
     (sp : Nat) (regs : SavedRegisters) (early : earlyValid specOperands i)
     (safe : requestEnd i < word64Modulus) (valid : metadataValid specOperands i) :
     linkedRun kernel entry l i m sp regs =
-      some (.ready (initialize l i (BootRangeByteStack.saveBytes m sp regs))
+      some (.ready (initDiagnostics l i (BootRangeByteStack.saveBytes m sp regs))
         (sp - 48 - 8) ⟨requestEnd i, i.array.val, i.stored.val, 0⟩) := by
   rw [linked_refines linked]
   simp [run, early, safe, valid, specOperands]
@@ -272,9 +272,9 @@ theorem scan_bounds (i : Inputs) (_valid : metadataValid specOperands i)
 
 theorem initialize_preserves_frame (l : Layout) (i : Inputs) (m : ByteMemory) (sp : Nat)
     (separate : ∀ a, sp - 48 ≤ a → a < sp + 8 → OutsideDiagnostics l a) :
-    PreservesFrame (wordView m) (wordView (initialize l i m)) sp := by
+    PreservesFrame (wordView m) (wordView (initDiagnostics l i m)) sp := by
   intro a low high _aligned
-  change readLE (initialize l i m) a 8 = readLE m a 8
+  change readLE (initDiagnostics l i m) a 8 = readLE m a 8
   apply readLE_congr
   intro b lo hi
   exact initialize_outside l i m b (separate b (by omega) (by omega))
