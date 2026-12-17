@@ -149,8 +149,8 @@ theorem execution_spec (c : Context) (s : State) :
         have upperPaging : pagingWidth c ≤ 52 := by omega
         have pagingZeroTrue : decide (cpuWidth c = pagingWidth c) = true := by
           simp [eq]
-        simp_all [listing, run, expected, Nat.not_lt.mpr lower,
-          Nat.not_lt.mpr upper, Nat.not_lt.mpr lowerPaging, Nat.not_lt.mpr upperPaging]
+        simp_all [listing, run, expected, Nat.not_lt.mpr upper,
+          Nat.not_lt.mpr lowerPaging, Nat.not_lt.mpr upperPaging]
       · have pagingZeroFalse : decide (cpuWidth c = pagingWidth c) = false := by
           simp [eq]
         simp_all [listing, run, expected, Nat.not_lt.mpr lower, Nat.not_lt.mpr upper]
@@ -169,11 +169,10 @@ theorem execution_spec (c : Context) (s : State) :
         have upperPaging : pagingWidth c ≤ 52 := by omega
         have pagingZeroTrue : decide (cpuWidth c = pagingWidth c) = true := by
           simp [eq]
-        simp_all [listing, run, expected, Nat.not_lt.mpr lower,
-          Nat.not_lt.mpr upper, Nat.not_lt.mpr lowerPaging, Nat.not_lt.mpr upperPaging]
+        simp_all [listing, run, expected]
       · have pagingZeroFalse : decide (cpuWidth c = pagingWidth c) = false := by
           simp [eq]
-        simp_all [listing, run, expected, Nat.not_lt.mpr lower, Nat.not_lt.mpr upper]
+        simp_all [listing, run, expected]
 
 def accepted (c : Context) : Prop :=
   (features c &&& 4) ≠ 0 ∧
@@ -206,8 +205,7 @@ theorem ready_iff (c : Context) (s : State) :
     by_cases eq : cpuWidth c = pagingWidth c
     · have lowerPaging : 32 ≤ pagingWidth c := by omega
       have upperPaging : pagingWidth c ≤ 52 := by omega
-      simp_all [expected, accepted, Nat.not_lt.mpr lower, Nat.not_lt.mpr upper,
-        Nat.not_lt.mpr lowerPaging, Nat.not_lt.mpr upperPaging]
+      simp_all [expected, accepted, Nat.not_lt.mpr lowerPaging, Nat.not_lt.mpr upperPaging]
     · simp_all [expected, accepted, Nat.not_lt.mpr lower, Nat.not_lt.mpr upper]
 
 theorem accepted_width (c : Context) (s : State) (h : accepted c) :
@@ -218,8 +216,7 @@ theorem accepted_width (c : Context) (s : State) (h : accepted c) :
   rcases h with ⟨a, b, d, p, lo, hi, eq⟩
   have lowerPaging : 32 ≤ pagingWidth c := by omega
   have upperPaging : pagingWidth c ≤ 52 := by omega
-  simp_all [expected, Nat.not_lt.mpr lo, Nat.not_lt.mpr hi,
-    Nat.not_lt.mpr lowerPaging, Nat.not_lt.mpr upperPaging]
+  simp_all [expected, Nat.not_lt.mpr lowerPaging, Nat.not_lt.mpr upperPaging]
 
 def window (kernel : List Nat) (entry : Nat) : List Nat :=
   (kernel.drop (entry + 418)).take 95
