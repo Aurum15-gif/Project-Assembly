@@ -50,7 +50,7 @@ def writeFields (m : ByteMemory) (plan array planField arrayField capField flagF
   let c := writeLE b capField 4 520
   writeLE c flagField 4 1
 
-def initialize (m : ByteMemory) (context plan array : Nat) : ByteMemory :=
+def initContextBytes (m : ByteMemory) (context plan array : Nat) : ByteMemory :=
   writeFields m plan array (context + 72) (context + 96)
     (context + 104) (context + 108)
 
@@ -77,10 +77,10 @@ def linkedSetup (kernel : List Nat) (m : ByteMemory) (imageBase entry : Nat) :
 theorem linkedSetup_refines {kernel : List Nat} {entry planner : Nat} {layout : Layout}
     (linked : Linked kernel entry planner layout) (m : ByteMemory) (imageBase : Nat) :
     linkedSetup kernel m imageBase entry =
-      some (initialize m (imageBase + layout.contextOffset)
+      some (initContextBytes m (imageBase + layout.contextOffset)
         (imageBase + layout.planOffset) (imageBase + layout.arrayOffset),
         imageBase + layout.contextOffset, imageBase + planner) := by
-  simp [linkedSetup, linked.bytes, executeSetup, initialize, linked.planLEA,
+  simp [linkedSetup, linked.bytes, executeSetup, initContextBytes, linked.planLEA,
     linked.planStore, linked.arrayLEA, linked.arrayStore, linked.capacityStore,
     linked.flagsStore, linked.contextLEA, linked.callTarget, Nat.add_assoc]
 
@@ -99,32 +99,32 @@ def loadContext (m : ByteMemory) (context : Nat) : Context :=
 
 theorem initialize_reads (m : ByteMemory) (context plan array : Nat)
     (planWidth : plan < 256 ^ 8) (arrayWidth : array < 256 ^ 8) :
-    loadContext (initialize m context plan array) context = ⟨plan, array, 520⟩ ∧
-    readLE (initialize m context plan array) (context + 108) 4 = 1 := by
-  have p : readLE (initialize m context plan array) (context + 72) 8 = plan := by
-    unfold initialize writeFields
+    loadContext (initContextBytes m context plan array) context = ⟨plan, array, 520⟩ ∧
+    readLE (initContextBytes m context plan array) (context + 108) 4 = 1 := by
+  have p : readLE (initContextBytes m context plan array) (context + 72) 8 = plan := by
+    unfold initContextBytes writeFields
     rw [readLE_writeLE_separate _ _ _ _ _ _ (by omega),
       readLE_writeLE_separate _ _ _ _ _ _ (by omega),
       readLE_writeLE_separate _ _ _ _ _ _ (by omega)]
     exact readLE_writeLE m (context + 72) 8 plan planWidth
-  have a : readLE (initialize m context plan array) (context + 96) 8 = array := by
-    unfold initialize writeFields
+  have a : readLE (initContextBytes m context plan array) (context + 96) 8 = array := by
+    unfold initContextBytes writeFields
     rw [readLE_writeLE_separate _ _ _ _ _ _ (by omega),
       readLE_writeLE_separate _ _ _ _ _ _ (by omega)]
     exact readLE_writeLE _ (context + 96) 8 array arrayWidth
-  have c : readLE (initialize m context plan array) (context + 104) 4 = 520 := by
-    unfold initialize writeFields
+  have c : readLE (initContextBytes m context plan array) (context + 104) 4 = 520 := by
+    unfold initContextBytes writeFields
     rw [readLE_writeLE_separate _ _ _ _ _ _ (by omega)]
     exact readLE_writeLE _ (context + 104) 4 520 (by decide)
-  have f : readLE (initialize m context plan array) (context + 108) 4 = 1 := by
-    unfold initialize writeFields
+  have f : readLE (initContextBytes m context plan array) (context + 108) 4 = 1 := by
+    unfold initContextBytes writeFields
     exact readLE_writeLE _ (context + 108) 4 1 (by decide)
   exact ⟨by simp [loadContext, p, a, c], f⟩
 
 theorem initialize_outside (m : ByteMemory) (context plan array address : Nat)
     (outside : address < context ∨ context + 120 ≤ address) :
-    initialize m context plan array address = m address := by
-  unfold initialize writeFields
+    initContextBytes m context plan array address = m address := by
+  unfold initContextBytes writeFields
   rw [writeLE_outside _ _ _ _ _ (by omega),
     writeLE_outside _ _ _ _ _ (by omega),
     writeLE_outside _ _ _ _ _ (by omega),
@@ -142,13 +142,13 @@ theorem linkedStartupContext {kernel : List Nat} {entry planner : Nat} {layout :
     (encoded : PlanBytes m (bootContext layout imageBase) s) :
     let ctx := bootContext layout imageBase
     let context := imageBase + layout.contextOffset
-    let out := initialize m context ctx.planPointer ctx.rangesPointer
+    let out := initContextBytes m context ctx.planPointer ctx.rangesPointer
     linkedSetup kernel m imageBase entry = some (out, context, imageBase + planner) ∧
     loadContext out context = ctx ∧ readLE out (context + 108) 4 = 1 ∧
     PlanBytes out ctx s := by
   let ctx := bootContext layout imageBase
   let context := imageBase + layout.contextOffset
-  let out := initialize m context ctx.planPointer ctx.rangesPointer
+  let out := initContextBytes m context ctx.planPointer ctx.rangesPointer
   have planOrder := layout.planBeforeContext
   have contextOrder := layout.contextBeforeArray
   have arrayOrder := layout.arrayBeforeStack
