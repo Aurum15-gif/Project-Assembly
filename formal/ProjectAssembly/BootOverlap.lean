@@ -56,12 +56,10 @@ The branches use the literal signed rel8 destinations. -/
 def step (arg : Args) (pc : Nat) (s : State) : Option (Nat × State) :=
   match pc with
   | 0 => some (3, { s with r8 := arg.a })
-  | 3 => some (6, { s with r8 := (s.r8 + arg.n) % word64Modulus,
-      cf := decide (word64Modulus ≤ s.r8 + arg.n) })
+  | 3 => some (6, { s with r8 := (s.r8 + arg.n) % word64Modulus, cf := decide (word64Modulus ≤ s.r8 + arg.n) })
   | 6 => some (if s.cf then 35 else 8, s)
   | 8 => some (11, { s with r9 := arg.b })
-  | 11 => some (14, { s with r9 := (s.r9 + arg.m) % word64Modulus,
-      cf := decide (word64Modulus ≤ s.r9 + arg.m) })
+  | 11 => some (14, { s with r9 := (s.r9 + arg.m) % word64Modulus, cf := decide (word64Modulus ≤ s.r9 + arg.m) })
   | 14 => some (if s.cf then 35 else 16, s)
   | 16 => some (19, { s with cf := decide (arg.a < s.r9) })
   | 19 => some (if s.cf then 21 else 32, s)
@@ -78,9 +76,10 @@ def run (arg : Args) : Nat → Nat → State → Option Nat
   | 0, _, _ => none
   | fuel + 1, pc, s =>
     if pc = 31 ∨ pc = 34 ∨ pc = 40 then some s.rax
-    else do
-      let (next, t) ← step arg pc s
-      run arg fuel next t
+    else
+      match step arg pc s with
+      | none => none
+      | some (next, t) => run arg fuel next t
 
 def spec (arg : Args) : Nat :=
   if word64Modulus ≤ arg.a + arg.n then 2
