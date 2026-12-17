@@ -334,9 +334,9 @@ theorem callerValidatorState_spec (layout : KernelScratchLayout)
     s.rbx = inode ∧ s.rbp = block % word32Modulus ∧ s.r12 = inode ∧
     s.rsp = entryRsp - frameDelta originalFrameOps - 8 -
       frameDelta streamFrameOps - 8 := by
-  simp [callerValidatorState, runOriginalSetup, originalSetupOps,
+  simp [callerValidatorState, runOriginalSetup, originalSetupOps, executeOriginalOp,
     initialOriginalState, runStreamSetup, streamEntryFromOriginal, streamSetupOps,
-    StreamCallState.toGuardState, frameDelta, originalFrameOps,
+    executeStreamOp, StreamCallState.toGuardState, frameDelta, originalFrameOps,
     streamFrameOps, CallerOp.stackDelta] <;> omega
 
 theorem callerStackAlignment (entryRsp : Nat)
