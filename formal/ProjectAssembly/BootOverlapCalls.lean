@@ -110,6 +110,7 @@ theorem execute_refines {kernel : List Nat} {helper : Nat}
         else .continued) := by
   unfold execute
   rw [linkedRun_refines callee, linkedRun_refines callee, linkedRun_refines callee]
+  simp
 
 theorem execute_clear {kernel : List Nat} {helper : Nat}
     (i : Inputs) (s : State)
@@ -119,6 +120,7 @@ theorem execute_clear {kernel : List Nat} {helper : Nat}
     execute kernel helper i s = some .continued := by
   unfold execute
   rw [firstClear, secondClear, thirdClear]
+  simp
 
 theorem linkedExecute_refines {kernel : List Nat} {planner helper reject : Nat}
     (calls : Linked kernel planner helper reject)
@@ -157,19 +159,23 @@ theorem staticArgs (layout : Layout) (base : Nat) :
       _ = 12480 := by
         simp only [Nat.mod_eq_of_lt bound, Nat.mod_self, Nat.add_zero]
   refine ⟨?_, ?_, rfl⟩
-  · apply Args.ext
-    · rfl
-    · exact h
-    · rfl
-    · rfl
-  · apply Args.ext
-    · rfl
-    · exact h
-    · rfl
-    · rfl
+  · change Args.mk (base + layout.arrayOffset)
+      ((base + layout.arrayOffset + 12480 + word64Modulus -
+        (base + layout.arrayOffset)) % word64Modulus)
+      (base + layout.contextOffset) 120 =
+      Args.mk (base + layout.arrayOffset) 12480
+        (base + layout.contextOffset) 120
+    rw [h]
+  · change Args.mk (base + layout.arrayOffset)
+      ((base + layout.arrayOffset + 12480 + word64Modulus -
+        (base + layout.arrayOffset)) % word64Modulus)
+      (base + layout.planOffset) 88 =
+      Args.mk (base + layout.arrayOffset) 12480
+        (base + layout.planOffset) 88
+    rw [h]
 
 theorem linkedStaticCalls_clear {kernel : List Nat} {planner helper reject : Nat}
-    (calls : Linked kernel planner helper)
+    (calls : Linked kernel planner helper reject)
     (callee : BootOverlap.Linked kernel helper)
     (layout : Layout) (base : Nat) (s : State)
     (bound : base + layout.bssEnd < word64Modulus) :
