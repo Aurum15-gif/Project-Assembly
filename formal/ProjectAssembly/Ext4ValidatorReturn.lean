@@ -22,7 +22,7 @@ theorem linkedReturnAt_eq {kernel : List Nat} {base : Nat}
   unfold linkedReturnAt
   cases h : fetch pc with
   | none => simp [executeReturnAt, h]
-  | some line => simp [h, linked_fetch linked h]
+  | some line => simp [linked_fetch linked h]
 
 /-- The successful entry predicate supplies the numeric scan preconditions;
 only the buffer correspondence must be supplied by the caller. -/
