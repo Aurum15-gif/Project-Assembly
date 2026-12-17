@@ -362,7 +362,7 @@ theorem cpuExtentExecution_pc (s : Machine) :
       some (if word64Modulus ≤ s.r12 + 64 then specLayout.overflowError else 22) := by
   by_cases h : word64Modulus ≤ s.r12 + 64 <;>
     simp [cpuExtentExecution, runUntilBoundary, executeAt, fetch, listing,
-      executeScalar, h, specLayout, Line.after, Line.bytes, Op.encode, little32,
+      executeScalar, updateRaxFlags, h, specLayout, Line.after, Line.bytes, Op.encode, little32,
       word64Modulus]
 
 theorem pagingExtentExecution_pc (s : Machine) :
@@ -370,7 +370,7 @@ theorem pagingExtentExecution_pc (s : Machine) :
       some (if word64Modulus ≤ s.r13 + 64 then specLayout.overflowError else 45) := by
   by_cases h : word64Modulus ≤ s.r13 + 64 <;>
     simp [pagingExtentExecution, runUntilBoundary, executeAt, fetch, listing,
-      executeScalar, h, specLayout, Line.after, Line.bytes, Op.encode, little32,
+      executeScalar, updateRaxFlags, h, specLayout, Line.after, Line.bytes, Op.encode, little32,
       word64Modulus]
 
 theorem infoExtentExecution_pc (s : Machine) :
@@ -378,7 +378,7 @@ theorem infoExtentExecution_pc (s : Machine) :
       some (if word64Modulus ≤ s.rbx + 152 then specLayout.overflowError else 70) := by
   by_cases h : word64Modulus ≤ s.rbx + 152 <;>
     simp [infoExtentExecution, runUntilBoundary, executeAt, fetch, listing,
-      executeScalar, h, specLayout, Line.after, Line.bytes, Op.encode, little32,
+      executeScalar, updateRaxFlags, h, specLayout, Line.after, Line.bytes, Op.encode, little32,
       word64Modulus]
 
 theorem rangeProduct_fits (s : Machine) (capacity : s.r15 ≤ 32) :
@@ -387,14 +387,22 @@ theorem rangeProduct_fits (s : Machine) (capacity : s.r15 ≤ 32) :
   have hmodulus : 768 < word64Modulus := by decide
   omega
 
+theorem rangeProduct_signedFits (s : Machine) (capacity : s.r15 ≤ 32) :
+    s.r15 * 24 < 2 ^ 63 := by
+  have hproduct : s.r15 * 24 ≤ 768 := by omega
+  have hmodulus : 768 < 2 ^ 63 := by decide
+  omega
+
 theorem rangesExtentExecution_pc (s : Machine) (capacity : s.r15 ≤ 32) :
     (rangesExtentExecution s).map Prod.fst =
       some (if word64Modulus ≤ s.rbp + s.r15 * 24 then specLayout.overflowError else 96) := by
-  have _productBound := rangeProduct_fits s capacity
+  have noSignedOverflow : ¬ 2 ^ 63 ≤ s.r15 * 24 := by
+    have bound := rangeProduct_signedFits s capacity
+    omega
   by_cases h : word64Modulus ≤ s.rbp + s.r15 * 24 <;>
     simp [rangesExtentExecution, runUntilBoundary, executeAt, fetch, listing,
-      executeScalar, h, specLayout, Line.after, Line.bytes, Op.encode,
-      little32, word64Modulus]
+      executeScalar, updateRaxFlags, updateRaxCarry, h, noSignedOverflow,
+      specLayout, Line.after, Line.bytes, Op.encode, little32, word64Modulus]
 
 
 theorem cpuExtentExecution_words (s : Machine)
@@ -406,7 +414,7 @@ theorem cpuExtentExecution_words (s : Machine)
   have h0 : s.rsp ≠ s.rsp + 8 := by omega
   have h8 : s.rsp + 8 ≠ s.rsp := by omega
   simp [cpuExtentExecution, runUntilBoundary, executeAt, fetch, listing,
-    executeScalar, hnot, h0, h8, writeQWord, specLayout,
+    executeScalar, updateRaxFlags, hnot, h0, h8, writeQWord, specLayout,
     Line.after, Line.bytes, Op.encode, little32, word64Modulus]
 
 theorem pagingExtentExecution_words (s : Machine)
@@ -418,7 +426,7 @@ theorem pagingExtentExecution_words (s : Machine)
   have h16 : s.rsp + 16 ≠ s.rsp + 24 := by omega
   have h24 : s.rsp + 24 ≠ s.rsp + 16 := by omega
   simp [pagingExtentExecution, runUntilBoundary, executeAt, fetch, listing,
-    executeScalar, hnot, h16, h24, writeQWord, specLayout,
+    executeScalar, updateRaxFlags, hnot, h16, h24, writeQWord, specLayout,
     Line.after, Line.bytes, Op.encode, little32, word64Modulus]
 
 theorem infoExtentExecution_words (s : Machine)
@@ -430,7 +438,7 @@ theorem infoExtentExecution_words (s : Machine)
   have h32 : s.rsp + 32 ≠ s.rsp + 40 := by omega
   have h40 : s.rsp + 40 ≠ s.rsp + 32 := by omega
   simp [infoExtentExecution, runUntilBoundary, executeAt, fetch, listing,
-    executeScalar, hnot, h32, h40, writeQWord, specLayout,
+    executeScalar, updateRaxFlags, hnot, h32, h40, writeQWord, specLayout,
     Line.after, Line.bytes, Op.encode, little32, word64Modulus]
 
 theorem rangesExtentExecution_words (s : Machine)
@@ -440,12 +448,15 @@ theorem rangesExtentExecution_words (s : Machine)
       (result.2.mem (s.rsp + 48), result.2.mem (s.rsp + 56))) =
       some (s.rbp, s.rbp + s.r15 * 24) := by
   have productBound : s.r15 * 24 < word64Modulus := rangeProduct_fits s capacity
+  have noSignedOverflow : ¬ 2 ^ 63 ≤ s.r15 * 24 := by
+    have bound := rangeProduct_signedFits s capacity
+    omega
   have hnot : ¬ word64Modulus ≤ s.rbp + s.r15 * 24 := by omega
   have h48 : s.rsp + 48 ≠ s.rsp + 56 := by omega
   have h56 : s.rsp + 56 ≠ s.rsp + 48 := by omega
   simp [rangesExtentExecution, runUntilBoundary, executeAt, fetch, listing,
-    executeScalar, productBound, hnot, h48, h56,
-    writeQWord, specLayout, Line.after, Line.bytes, Op.encode, little32,
+    executeScalar, updateRaxFlags, updateRaxCarry, productBound,
+    noSignedOverflow, hnot, h48, h56, writeQWord, specLayout, Line.after, Line.bytes, Op.encode, little32,
     word64Modulus]
 
 
@@ -475,9 +486,9 @@ theorem cpuPagingDisjointExecution_pc (s : Machine) :
   by_cases h1 : s.mem s.rsp < s.mem (s.rsp + 24)
   · by_cases h2 : s.mem (s.rsp + 16) < s.mem (s.rsp + 8) <;>
       simp [cpuPagingDisjointExecution, runUntilBoundary, executeAt, fetch,
-        listing, executeScalar, h1, h2, specLayout, Line.after, Line.bytes, Op.encode]
+        listing, executeScalar, updateFlags, h1, h2, specLayout, Line.after, Line.bytes, Op.encode]
   · simp [cpuPagingDisjointExecution, runUntilBoundary, executeAt, fetch,
-      listing, executeScalar, h1, specLayout, Line.after, Line.bytes, Op.encode]
+      listing, executeScalar, updateFlags, h1, specLayout, Line.after, Line.bytes, Op.encode]
 
 theorem cpuInfoDisjointExecution_pc (s : Machine) :
     (cpuInfoDisjointExecution s).map Prod.fst =
@@ -487,9 +498,9 @@ theorem cpuInfoDisjointExecution_pc (s : Machine) :
   by_cases h1 : s.mem s.rsp < s.mem (s.rsp + 40)
   · by_cases h2 : s.mem (s.rsp + 32) < s.mem (s.rsp + 8) <;>
       simp [cpuInfoDisjointExecution, runUntilBoundary, executeAt, fetch,
-        listing, executeScalar, h1, h2, specLayout, Line.after, Line.bytes, Op.encode]
+        listing, executeScalar, updateFlags, h1, h2, specLayout, Line.after, Line.bytes, Op.encode]
   · simp [cpuInfoDisjointExecution, runUntilBoundary, executeAt, fetch,
-      listing, executeScalar, h1, specLayout, Line.after, Line.bytes, Op.encode]
+      listing, executeScalar, updateFlags, h1, specLayout, Line.after, Line.bytes, Op.encode]
 
 theorem cpuRangesDisjointExecution_pc (s : Machine) :
     (cpuRangesDisjointExecution s).map Prod.fst =
@@ -499,9 +510,9 @@ theorem cpuRangesDisjointExecution_pc (s : Machine) :
   by_cases h1 : s.mem s.rsp < s.mem (s.rsp + 56)
   · by_cases h2 : s.mem (s.rsp + 48) < s.mem (s.rsp + 8) <;>
       simp [cpuRangesDisjointExecution, runUntilBoundary, executeAt, fetch,
-        listing, executeScalar, h1, h2, specLayout, Line.after, Line.bytes, Op.encode]
+        listing, executeScalar, updateFlags, h1, h2, specLayout, Line.after, Line.bytes, Op.encode]
   · simp [cpuRangesDisjointExecution, runUntilBoundary, executeAt, fetch,
-      listing, executeScalar, h1, specLayout, Line.after, Line.bytes, Op.encode]
+      listing, executeScalar, updateFlags, h1, specLayout, Line.after, Line.bytes, Op.encode]
 
 theorem pagingInfoDisjointExecution_pc (s : Machine) :
     (pagingInfoDisjointExecution s).map Prod.fst =
@@ -511,9 +522,9 @@ theorem pagingInfoDisjointExecution_pc (s : Machine) :
   by_cases h1 : s.mem (s.rsp + 16) < s.mem (s.rsp + 40)
   · by_cases h2 : s.mem (s.rsp + 32) < s.mem (s.rsp + 24) <;>
       simp [pagingInfoDisjointExecution, runUntilBoundary, executeAt, fetch,
-        listing, executeScalar, h1, h2, specLayout, Line.after, Line.bytes, Op.encode]
+        listing, executeScalar, updateFlags, h1, h2, specLayout, Line.after, Line.bytes, Op.encode]
   · simp [pagingInfoDisjointExecution, runUntilBoundary, executeAt, fetch,
-      listing, executeScalar, h1, specLayout, Line.after, Line.bytes, Op.encode]
+      listing, executeScalar, updateFlags, h1, specLayout, Line.after, Line.bytes, Op.encode]
 
 theorem pagingRangesDisjointExecution_pc (s : Machine) :
     (pagingRangesDisjointExecution s).map Prod.fst =
@@ -523,9 +534,9 @@ theorem pagingRangesDisjointExecution_pc (s : Machine) :
   by_cases h1 : s.mem (s.rsp + 16) < s.mem (s.rsp + 56)
   · by_cases h2 : s.mem (s.rsp + 48) < s.mem (s.rsp + 24) <;>
       simp [pagingRangesDisjointExecution, runUntilBoundary, executeAt, fetch,
-        listing, executeScalar, h1, h2, specLayout, Line.after, Line.bytes, Op.encode]
+        listing, executeScalar, updateFlags, h1, h2, specLayout, Line.after, Line.bytes, Op.encode]
   · simp [pagingRangesDisjointExecution, runUntilBoundary, executeAt, fetch,
-      listing, executeScalar, h1, specLayout, Line.after, Line.bytes, Op.encode]
+      listing, executeScalar, updateFlags, h1, specLayout, Line.after, Line.bytes, Op.encode]
 
 theorem infoRangesDisjointExecution_pc (s : Machine) :
     (infoRangesDisjointExecution s).map Prod.fst =
@@ -535,9 +546,9 @@ theorem infoRangesDisjointExecution_pc (s : Machine) :
   by_cases h1 : s.mem (s.rsp + 32) < s.mem (s.rsp + 56)
   · by_cases h2 : s.mem (s.rsp + 48) < s.mem (s.rsp + 40) <;>
       simp [infoRangesDisjointExecution, runUntilBoundary, executeAt, fetch,
-        listing, executeScalar, h1, h2, specLayout, Line.after, Line.bytes, Op.encode]
+        listing, executeScalar, updateFlags, h1, h2, specLayout, Line.after, Line.bytes, Op.encode]
   · simp [infoRangesDisjointExecution, runUntilBoundary, executeAt, fetch,
-      listing, executeScalar, h1, specLayout, Line.after, Line.bytes, Op.encode]
+      listing, executeScalar, updateFlags, h1, specLayout, Line.after, Line.bytes, Op.encode]
 
 /-- Every instruction in this slice is tied to the linked kernel bytes;
 the ten rel32 destinations are separately bound to the linker symbols. -/
