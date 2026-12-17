@@ -123,38 +123,38 @@ theorem restore_savedWords (m : WordMemory) (sp : Nat)
       ite_eq_right (show sp - 8 ≠ sp - 40 by omega),
       ite_eq_right (show sp - 8 ≠ sp - 32 by omega),
       ite_eq_right (show sp - 8 ≠ sp - 24 by omega),
-      ite_eq_right (show sp - 8 ≠ sp - 16 by omega),
-      ite_eq_left (show sp - 8 = sp - 8 by rfl)]
+      ite_eq_right (show sp - 8 ≠ sp - 16 by omega)]
+    simp
   have read16 : saveWords m sp r (sp - 16) = r.rbp := by
     simp only [saveWords,
       writeWord,
       ite_eq_right (show sp - 16 ≠ sp - 48 by omega),
       ite_eq_right (show sp - 16 ≠ sp - 40 by omega),
       ite_eq_right (show sp - 16 ≠ sp - 32 by omega),
-      ite_eq_right (show sp - 16 ≠ sp - 24 by omega),
-      ite_eq_left (show sp - 16 = sp - 16 by rfl)]
+      ite_eq_right (show sp - 16 ≠ sp - 24 by omega)]
+    simp
   have read24 : saveWords m sp r (sp - 24) = r.r12 := by
     simp only [saveWords,
       writeWord,
       ite_eq_right (show sp - 24 ≠ sp - 48 by omega),
       ite_eq_right (show sp - 24 ≠ sp - 40 by omega),
-      ite_eq_right (show sp - 24 ≠ sp - 32 by omega),
-      ite_eq_left (show sp - 24 = sp - 24 by rfl)]
+      ite_eq_right (show sp - 24 ≠ sp - 32 by omega)]
+    simp
   have read32 : saveWords m sp r (sp - 32) = r.r13 := by
     simp only [saveWords,
       writeWord,
       ite_eq_right (show sp - 32 ≠ sp - 48 by omega),
-      ite_eq_right (show sp - 32 ≠ sp - 40 by omega),
-      ite_eq_left (show sp - 32 = sp - 32 by rfl)]
+      ite_eq_right (show sp - 32 ≠ sp - 40 by omega)]
+    simp
   have read40 : saveWords m sp r (sp - 40) = r.r14 := by
     simp only [saveWords,
       writeWord,
-      ite_eq_right (show sp - 40 ≠ sp - 48 by omega),
-      ite_eq_left (show sp - 40 = sp - 40 by rfl)]
+      ite_eq_right (show sp - 40 ≠ sp - 48 by omega)]
+    simp
   have read48 : saveWords m sp r (sp - 48) = r.r15 := by
     simp only [saveWords,
-      writeWord,
-      ite_eq_left (show sp - 48 = sp - 48 by rfl)]
+      writeWord]
+    simp
   have readReturn := saveWords_outside m sp r sp (Or.inr (Nat.le_refl sp)) room
   rw [restoreWords, a64, a56, a48, a40, a32, a24, a16, a8, readReturn,
     read8, read16, read24, read32, read40, read48]
