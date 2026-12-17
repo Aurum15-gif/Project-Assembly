@@ -116,7 +116,7 @@ theorem execute_refines {kernel : List Nat} {helper : Nat}
         else .continued) := by
   unfold execute
   rw [linkedRun_refines callee, linkedRun_refines callee, linkedRun_refines callee]
-  simp only []
+  simp
 
 theorem execute_clear {kernel : List Nat} {helper : Nat}
     (i : Inputs) (s : State)
@@ -126,7 +126,7 @@ theorem execute_clear {kernel : List Nat} {helper : Nat}
     execute kernel helper i s = some .continued := by
   unfold execute
   rw [firstClear, secondClear, thirdClear]
-  simp only []
+  simp
 
 theorem linkedExecute_refines {kernel : List Nat} {planner helper reject : Nat}
     (calls : Linked kernel planner helper reject)
