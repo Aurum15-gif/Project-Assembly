@@ -299,23 +299,32 @@ theorem type_result (l : Layout) (s : Machine)
   have notWc : ¬ capWC specOperands s ≠ capWCFlag specOperands s := fun h => h wc
   simp only [run, ite_eq_right notClear, ite_eq_right en, ite_eq_right notDf,
     ite_eq_right notCnt, ite_eq_right notCf, ite_eq_right notWc]
-  have distinct : specOperands.uc ≠ specOperands.wc := by decide
-  by_cases hu : defaultType specOperands s = specOperands.uc
-  · have hn : defaultType specOperands s ≠ specOperands.wc := by
-      intro h
-      exact distinct (hu.symm.trans h)
-    simp [typeAccept, plainType, hu, hn]
-  · by_cases hw : defaultType specOperands s = specOperands.wc
-    · by_cases flagOK : wcEnabled specOperands s
-      · simp [typeAccept, hu, hw, flagOK]
-      · simp [typeAccept, hu, hw, flagOK]
-    · by_cases ht : defaultType specOperands s = specOperands.wt
-      · simp [typeAccept, plainType, hu, hw, ht]
-      · by_cases hp : defaultType specOperands s = specOperands.wp
-        · simp [typeAccept, plainType, hu, hw, ht, hp]
-        · by_cases hb : defaultType specOperands s = specOperands.wb
-          · simp [typeAccept, plainType, hu, hw, ht, hp, hb]
-          · simp [typeAccept, plainType, hu, hw, ht, hp, hb]
+  simp only [typeAccept, plainType]
+  generalize defaultType specOperands s = t
+  have uc : specOperands.uc = 0 := rfl
+  have wc' : specOperands.wc = 1 := rfl
+  have wt : specOperands.wt = 4 := rfl
+  have wp : specOperands.wp = 5 := rfl
+  have wb : specOperands.wb = 6 := rfl
+  simp only [uc, wc', wt, wp, wb]
+  by_cases h0 : t = 0
+  · subst t
+    simp
+  · by_cases h1 : t = 1
+    · subst t
+      by_cases enabledWC : wcEnabled specOperands s
+      · simp [enabledWC]
+      · simp [enabledWC]
+    · by_cases h4 : t = 4
+      · subst t
+        simp
+      · by_cases h5 : t = 5
+        · subst t
+          simp
+        · by_cases h6 : t = 6
+          · subst t
+            simp
+          · simp [h0, h1, h4, h5, h6]
 
 theorem accepts (l : Layout) (s : Machine)
     (v : MetadataValid specOperands s) (ty : typeAccept specOperands s) :
@@ -337,7 +346,27 @@ theorem preserves_frame (o : Operands) (l : Layout) (s : Machine) :
     (run o l s).2.frame.rsp = s.frame.rsp ∧
     (run o l s).2.frame.regs = s.frame.regs := by
   unfold run
-  repeat' first | split | exact ⟨rfl, rfl, rfl⟩
+  split
+  · exact ⟨rfl, rfl, rfl⟩
+  · split
+    · exact ⟨rfl, rfl, rfl⟩
+    · split
+      · exact ⟨rfl, rfl, rfl⟩
+      · split
+        · exact ⟨rfl, rfl, rfl⟩
+        · split
+          · exact ⟨rfl, rfl, rfl⟩
+          · split
+            · exact ⟨rfl, rfl, rfl⟩
+            · split
+              · exact ⟨rfl, rfl, rfl⟩
+              · split
+                · split <;> exact ⟨rfl, rfl, rfl⟩
+                · split
+                  · exact ⟨rfl, rfl, rfl⟩
+                  · split
+                    · exact ⟨rfl, rfl, rfl⟩
+                    · split <;> exact ⟨rfl, rfl, rfl⟩
 
 def linkedRun (kernel : List Nat) (entry : Nat) (l : Layout) (s : Machine) :
     Option (Nat × Machine) :=
