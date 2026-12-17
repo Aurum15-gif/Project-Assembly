@@ -39,6 +39,8 @@ global ext4_original_directory_lookup
 global ext4_original_directory_lookup_frame_ready
 global ext4_original_directory_lookup_stream_setup
 global ext4_original_directory_lookup_stream_setup_end
+global ext4_range_scratch
+global ext4_range_scratch_end
 
 section .text progbits alloc exec nowrite align=16
 
@@ -2584,3 +2586,4 @@ ext4_original_directory_validate:
 section .bss nobits alloc noexec write align=4096
 ext4_range_scratch:
     resb 4096
+ext4_range_scratch_end:
