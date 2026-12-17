@@ -143,6 +143,7 @@ theorem execution_spec (c : Context) (s : State) :
       have highZeroFalse : decide (cpuWidth c = 52) = false := by
         have h : cpuWidth c ≠ 52 := by omega
         simp [h]
+      have highNot : ¬ 52 < cpuWidth c := by omega
       by_cases eq : cpuWidth c = pagingWidth c
       · have pagingZeroTrue : decide (cpuWidth c = pagingWidth c) = true := by
           simp [eq]
