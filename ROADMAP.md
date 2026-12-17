@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M513)
+## Stage 7 status and next steps (M514)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -263,12 +263,13 @@ Debian userland needs much more, in roughly this order:
    guard, tied to M509's `addCarry64` predicate. M512 extends the interpreter
    through the EDX block-size range and power-of-two checks and proves that
    the actual listing reaches scan setup exactly when M509's
-   `ext4BlockGuard` accepts. M513 adds value-level execution of the linked
-   RSI 4 MiB cache-size compare/JA guard, connecting its fallthrough to the
-   overflow-check entry exactly when `size ≤ 4194304`. Next prove the R8D
-   FILETYPE guard and register-save/scan initialization, then continue through
-   the record loop, caller memory bounds, reference updates, complete
-   reference scan, pin-map construction and reclamation loop.
+   `ext4BlockGuard` accepts. M513 adds value-level execution of the linked RSI 4 MiB cache-size compare/JA
+   guard, connecting its fallthrough to the overflow-check entry exactly when
+   `size ≤ 4194304`. M514 proves the linked R8D FILETYPE CMP/JA guard reaches
+   the prologue exactly for flag values 0 and 1. Next prove the register-save
+   and scan initialization sequence, then continue through the record loop,
+   caller memory bounds, reference updates, complete reference scan, pin-map
+   construction and reclamation loop.
 3. **Processes.** `fork`/`vfork`/`clone` with copied or copy-on-write address
    spaces and descriptor tables; `execve` from a running process, reusing
    `kernel_run_init`'s pipeline and `#!` handling; `wait4`/`waitid`,
