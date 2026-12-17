@@ -643,3 +643,4 @@ Notes:
 | M554 | Certify optional AP trampoline page emission | [progress note](progress/assembly-m554-progress-info.txt) |
 | M555 | Certify ACPI descriptor enumeration and emission | [progress note](progress/assembly-m555-progress-info.txt) |
 | M556 | Certify framebuffer mapping sequence | [progress note](progress/assembly-m556-progress-info.txt) |
+| M557 | Certify planner normalization and sealing | [progress note](progress/assembly-m557-progress-info.txt) |

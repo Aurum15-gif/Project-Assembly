@@ -38,6 +38,7 @@ from verify_artifacts import (
     BOOT_PLANNER_ACPI_LOOP_HEX,
     BOOT_PLANNER_FRAMEBUFFER_HEX,
     BOOT_PLANNER_SEAL_HEX,
+    BOOT_PLANNER_RETURN_HEX,
     KERNEL_MAGIC,
     main as verify_main,
     validate_ap_trampoline,
@@ -54,6 +55,7 @@ from verify_artifacts import (
     validate_boot_planner_acpi_loop,
     validate_boot_planner_framebuffer,
     validate_boot_planner_seal,
+    validate_boot_planner_return,
     validate_kernel,
     validate_pe,
 )
@@ -136,6 +138,8 @@ PLANNER_FRAMEBUFFER_START = PLAN_ENTRY + 0xAC2
 PLANNER_FRAMEBUFFER_LENGTH = 209
 PLANNER_SEAL_START = PLAN_ENTRY + 0xB93
 PLANNER_SEAL_LENGTH = 157
+PLANNER_RETURN_START = PLAN_ENTRY + 0xC30
+PLANNER_RETURN_LENGTH = 106
 
 
 def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
@@ -201,6 +205,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     image[PLANNER_FRAMEBUFFER_START:PLANNER_FRAMEBUFFER_START + PLANNER_FRAMEBUFFER_LENGTH] = framebuffer
     seal = bytes.fromhex(BOOT_PLANNER_SEAL_HEX.read_text(encoding="ascii"))
     image[PLANNER_SEAL_START:PLANNER_SEAL_START + PLANNER_SEAL_LENGTH] = seal
+    planner_return = bytes.fromhex(BOOT_PLANNER_RETURN_HEX.read_text(encoding="ascii"))
+    image[PLANNER_RETURN_START:PLANNER_RETURN_START + PLANNER_RETURN_LENGTH] = planner_return
     symbols = (
         (OVERLAP_START, "boot_map_ranges_overlap"),
         (0x1C2920, "boot_map_plan_info_record"),
@@ -261,6 +267,7 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (0x3effd, "boot_map_plan_build.plan_plan_error"),
         (0x3efb1, "boot_map_plan_build.plan_framebuffer_provenance_done"),
         (0x3f011, "boot_map_plan_build.plan_return"),
+        (0x3f002, "boot_map_plan_build.plan_fail"),
         (0x2717f4, "boot_map_descriptor_diag_overlap_count"),
         (0x3ee46, "boot_map_plan_build.plan_acpi_next"),
         (0x3edd5, "boot_map_plan_build.plan_acpi_type"),
@@ -1008,6 +1015,39 @@ class ArtifactVerifierTests(unittest.TestCase):
             self.assertNotEqual(bad, map_text)
             with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "planner sealing relative target"):
                 validate_boot_planner_seal(kernel, bad, 0x1000, 0x50000)
+
+    def test_planner_return_rejects_each_changed_byte(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for offset in range(PLANNER_RETURN_LENGTH):
+            changed = bytearray(kernel)
+            changed[PLANNER_RETURN_START + offset] ^= 1
+            with self.subTest(offset=offset), self.assertRaisesRegex(ValueError, "planner return.*certificate"):
+                validate_boot_planner_return(bytes(changed), map_text, 0x1000, 0x50000)
+
+    def test_planner_return_rejects_misdirected_targets(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for address, symbol in (
+            (0x3f002, "boot_map_plan_build.plan_fail"),
+            (0x3f011, "boot_map_plan_build.plan_return"),
+            (PLAN_ENTRY + 0xc30, "boot_map_plan_build.plan_helper_error"),
+            (PLAN_ENTRY + 0xc32, "boot_map_plan_build.plan_input"),
+            (PLAN_ENTRY + 0xc39, "boot_map_plan_build.plan_context"),
+            (PLAN_ENTRY + 0xc40, "boot_map_plan_build.plan_capacity"),
+            (PLAN_ENTRY + 0xc47, "boot_map_plan_build.plan_memory_map"),
+            (PLAN_ENTRY + 0xc4e, "boot_map_plan_build.plan_descriptor"),
+            (PLAN_ENTRY + 0xc55, "boot_map_plan_build.plan_kernel"),
+            (PLAN_ENTRY + 0xc5c, "boot_map_plan_build.plan_paging"),
+            (PLAN_ENTRY + 0xc63, "boot_map_plan_build.plan_cache"),
+            (PLAN_ENTRY + 0xc6a, "boot_map_plan_build.plan_overflow"),
+            (PLAN_ENTRY + 0xc71, "boot_map_plan_build.plan_plan_error"),
+            (PLAN_ENTRY + 0xc94, "boot_map_plan_build.plan_input_ret"),
+        ):
+            old = f"{address:x} {address:x} 0 1 {symbol}\n"
+            new = f"{address + 1:x} {address + 1:x} 0 1 {symbol}\n"
+            bad = map_text.replace(old, new)
+            self.assertNotEqual(bad, map_text)
+            with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "planner return.*disagrees"):
+                validate_boot_planner_return(kernel, bad, 0x1000, 0x50000)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map(entry=0x2000)
