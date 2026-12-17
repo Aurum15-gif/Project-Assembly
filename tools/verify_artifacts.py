@@ -22,6 +22,7 @@ BOOT_OVERLAP_HEX = ROOT / "formal" / "ProjectAssembly" / "BootOverlap.hex"
 BOOT_OVERLAP_CALLS_HEX = ROOT / "formal" / "ProjectAssembly" / "BootOverlapCalls.hex"
 BOOT_PLANNER_ENTRY_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerEntry.hex"
 BOOT_PLANNER_PREFLIGHT_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerPreflight.hex"
+BOOT_SOURCE_OVERLAP_HEX = ROOT / "formal" / "ProjectAssembly" / "BootSourceOverlap.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -428,6 +429,27 @@ def validate_boot_planner_preflight(kernel: bytes, map_text: str, text_start: in
 
 
 
+def validate_boot_source_overlap(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind the eight plan/source and array/source overlap sites."""
+    planner = _map_value(map_text, "boot_map_plan_build")
+    helper = _map_value(map_text, "boot_map_ranges_overlap")
+    reject = _map_value(map_text, "boot_map_plan_build.plan_context")
+    start = planner + 429
+    expected = bytes.fromhex(BOOT_SOURCE_OVERLAP_HEX.read_text(encoding="ascii"))
+    if len(expected) != 259 or not text_start <= start < start + 259 <= text_end:
+        fail("boot-source overlap certificate window is invalid")
+    if kernel[start:start + 259] != expected:
+        fail("linked boot-source overlap differs from its certificate")
+    for end in (23, 54, 85, 116, 152, 185, 218, 251):
+        if start + end + struct.unpack_from("<i", kernel, start + end - 4)[0] != helper:
+            fail("boot-source overlap CALL destination disagrees with linker map")
+    for end in (31, 62, 93, 124, 160, 193, 226, 259):
+        if start + end + struct.unpack_from("<i", kernel, start + end - 4)[0] != reject:
+            fail("boot-source overlap rejection destination disagrees with linker map")
+    if not text_start <= reject < text_end:
+        fail("boot-source overlap rejection destination is outside .text")
+
+
 def validate_boot_overlap_calls(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Certify the first three planner overlap CALL and TEST/JNE sites."""
     planner = _map_value(map_text, "boot_map_plan_build")
@@ -529,6 +551,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_overlap_calls(kernel, map_text, text_address, text_address + text_size)
     validate_boot_planner_entry(kernel, map_text, text_address, text_address + text_size)
     validate_boot_planner_preflight(kernel, map_text, text_address, text_address + text_size)
+    validate_boot_source_overlap(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),

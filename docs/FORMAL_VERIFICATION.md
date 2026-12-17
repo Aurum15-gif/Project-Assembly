@@ -1375,3 +1375,24 @@ does not establish physical mappings, nonaliasing of external records,
 actual memory effects of later local stores, or the remaining helper calls.
 No production instruction bytes change and no tests are retired.
 Exact-head CI required.
+
+M542 exact-head validation: PR #470, head c181e5692cf2505f675d565ffa9fa3308577545e,
+Actions run 50017578865. Both mandatory jobs passed; Lean built 82 targets,
+axiom audit covered 4,096 declarations within the allowlist and the unchecked
+proof fixture was rejected. Auto-merge produced 8f62c01b488173be65fdf72a1057065c59cb0efb.
+
+## Source-record overlap calls (M543)
+
+M543 — Verify linked planner source-record overlap calls
+
+BootSourceOverlap.lean covers 259 linked bytes starting at planner PC 429.
+The eight calls compare the plan and output array against each of the four
+source records, preserving ordered short-circuit status. The native verifier
+checks the exact bytes and resolves every CALL and JNE against linked symbols.
+Mutation tests cover each byte. The preflight array-length theorem connects
+the modeled exclusive end to the 24-byte range capacity arithmetic.
+
+The model assumes stable locals, width-valid register values, mapped records,
+and abstract CALL/RET behavior. Physical stack writes, the later raw-map
+and descriptor-array checks, and callbacks remain open. No production
+instructions or existing tests change. Exact-head CI required.

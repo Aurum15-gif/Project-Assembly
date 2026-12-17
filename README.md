@@ -64,6 +64,7 @@ M540 certifies the first three planner CALL sites and composes their modeled
 argument setup and conditional branch results with the linked helper. M541
 certifies the planner entry guards, callee-saved frame, initial context loads,
 plan-pointer validation and saved local through the first overlap-call boundary. M542 certifies the intervening source-pointer and range-array preflight, including the capacity multiplication and exclusive-end overflow checks.
+M543 extends linked overlap-call coverage to the eight plan/source and array/source checks.
 Runtime BSS/stack
 mappings and block-copy callback semantics remain
 assumptions; alternate callers, reference updates, pinning, reclamation and
