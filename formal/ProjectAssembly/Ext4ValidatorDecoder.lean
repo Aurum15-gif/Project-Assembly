@@ -50,6 +50,11 @@ theorem readHeaderDword_at_offset (memory : HeaderMemory) (offset : Nat)
 /-- Scalar semantics added for the linked name-length and record-geometry path. -/
 def executeValidatorScalar (op : Op) (state : GuardState) : Option GuardState :=
   match op with
+  | .testEax =>
+      some { state with carry := false, zero := decide (state.rax % word32Modulus = 0) }
+  | .decEax =>
+      let result := sub32 state.rax 1
+      some { state with rax := result, zero := decide (result = 0) }
   | .testR8d =>
       some { state with
         carry := false
@@ -106,6 +111,15 @@ def executeValidatorAt (memory : HeaderMemory) (pc : Nat) (state : GuardState) :
               (line.after, { state with
                 carry := flags.carry
                 zero := flags.zero })
+      | .cmpInodeEcx =>
+          (readHeaderDword memory (state.r11 % word64Modulus)).map fun value =>
+            let flags := x86Cmp32 value state.rcx
+            (line.after, { state with carry := flags.carry, zero := flags.zero })
+      | .cmpName immediate =>
+          (readHeaderByte memory ((state.r11 + state.rax + 8) % word64Modulus)).map
+            fun value =>
+              let flags := x86Cmp8 value immediate.val
+              (line.after, { state with carry := flags.carry, zero := flags.zero })
       | .cmpTail immediate =>
           (readHeaderDword memory ((state.r11 + 4) % word64Modulus)).map
             fun value =>
