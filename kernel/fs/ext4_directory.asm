@@ -8,7 +8,6 @@ GLOBAL ext4_validate_directory
 GLOBAL ext4_directory_stream_lookup
 
 ; M504: arithmetic effect is proved in formal/ProjectAssembly/Ext4Assembly.lean.
-; The native fixture invokes this same macro as the production validator.
 %macro EXT4_REMAINING_IN_BLOCK 5
     lea %1, [%2 - 1]
     and %1, %3
@@ -22,7 +21,6 @@ GLOBAL ext4_directory_stream_lookup
 
 ; M505: the byte-layout proof is in formal/ProjectAssembly/Ext4AssemblyHeader.lean.
 ; M522: linked decoder execution is in formal/ProjectAssembly/Ext4ValidatorDecoder.lean.
-; It is shared by the production validator and its native test entry point.
 %macro EXT4_DECODE_NAME_LENGTH 1
     movzx eax, byte [r11 + 6]
     test r8d, r8d

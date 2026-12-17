@@ -18,15 +18,32 @@ eight, four-byte aligned, no greater than the remaining span, and large
 enough for the decoded name plus the eight-byte header; R12D retains the
 little-endian rec_len on both success and failure paths.
 
-linked_fetch_name_decoder_and_record_geometry connects all modeled compare
-and branch instruction bytes to M510's linked-image certificate. Together
-with M520 and M521, this subsumes three Python native-wrapper regression
-tests: test_assembly_block_remainder_instruction_sequence,
-test_assembly_name_length_decoder_matches_specification, and
-test_assembly_record_length_geometry_matches_specification. Those tests,
-their test-only assembly wrappers, and their ctypes bindings are removed.
-The production macros, native integration validator tests, active-metadata
-and name-byte tests, build checks, and QEMU tests remain.
+decodeGeometryExecution_refines connects the two runs, including the
+register state on each path. The decoder preserves R11 and RBX. A bad
+legacy length reaches .bad with R12 unchanged. Otherwise the word load
+uses that same R11, and the geometry checks use that span and decoded
+length. Both exits preserve the cursor, status and saved registers.
+The checksum comparison uses M505's legacyChecksumTail_eq_iff.
+
+linked_fetch_name_decoder_and_record_geometry and M521's MOVZX fetch
+lemmas identify the instruction bytes in the certified kernel interval.
+Three tests in tools/test_ext4_directory.py and their test-only wrappers
+and bindings are retired with the following production proofs.
+
+- test_assembly_block_remainder_instruction_sequence is covered by
+  remainingInBlockMacroExecution_refines_at_offset for all supported block
+  sizes and all offsets through EOF, including unaligned offsets.
+- test_assembly_name_length_decoder_matches_specification is covered by
+  nameLengthDecoderExecution_pc_refines, legacyNameLengthAccepted_iff and
+  nameLengthDecoderExecution_value_refines for every eight-byte header,
+  either validated flag and any unsigned 32-bit span.
+- test_assembly_record_length_geometry_matches_specification is covered by
+  recordLengthExecution_refines for all word lengths, decoded lengths
+  through 255 and unsigned 32-bit spans, including spans below eight.
+
+These claims concern the production branches and register values. The
+removed harnesses converted the results to a test ABI. Native integration,
+active-metadata, name-byte, artifact-integrity and QEMU checks remain.
 
 The theorem assumes an explicit contiguous byte snapshot equal to the
 directory buffer, an in-range record offset, a nonwrapping address interval,
@@ -38,4 +55,12 @@ guarantees, reference accounting and reclamation remain open. The x86 ISA
 interpretation and external linked-image comparison remain trusted. No
 whole-validator or whole-kernel verification is claimed.
 
-Validation pending exact-head Lean proof/axiom audit and native/UEFI/QEMU CI.
+Local validation used Lean 4.37.0 with warnings as errors. The pinned
+axiom-audit v0.1.2 checked 1,934 declarations with only propext,
+Classical.choice and Quot.sound allowed. The negative fixture rejected
+sorryAx. Leanchecker replayed ProjectAssembly successfully. All 11 native
+directory tests on the M521 source passed before retirement. NASM emitted
+byte-identical production .text for ext4_directory.asm before and after
+the wrapper removals. make check passed with five privilege-dependent
+bootstrap tests skipped. make native-build and the QEMU readiness boot
+passed. The required CI jobs must validate the final PR revision.

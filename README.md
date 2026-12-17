@@ -26,10 +26,8 @@ linked span proof to all in-range offsets and composes it with those bounds.
 M521 models checked snapshot reads and proves the two linked MOVZX header
 loads refine byte and little-endian word decoding. M522 executes the linked
 legacy/FILETYPE name-length decoder and record-length geometry, including the
-legacy checksum-tail exception. Three duplicate native-wrapper tests for the
-remaining-span, name-length and record-geometry macros and their test-only
-assembly wrappers are retired against the corresponding linked refinement
-proofs; exact-head validation is pending. The interpreter remains partial:
+legacy checksum-tail exception. The combined proof carries the pointer and
+span through both parts and covers early rejection. Open obligations include
 physical stack and buffer mapping, active-entry metadata, name-byte scan,
 record-body bounds, loop back-edge, caller memory guarantees, reference
 updates, pinning, reclamation, and most of the kernel and bootloader remain open.
