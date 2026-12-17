@@ -352,13 +352,13 @@ theorem run_accepts (l : Layout) (s : Machine) (r8 r9 : Nat)
       (run specOperands l s r8 r9).index = count specOperands s := by
   have h : (scan specOperands s (count specOperands s) 0 (initial s r8 r9)).1 = none :=
     (scan_none _ _ _ _ _).2 (by intro k _ hi; exact all k (by simpa using hi))
-  simp only [run, h]
+  simp only [run, h] <;> exact ⟨True.intro, True.intro⟩
 
 theorem run_rejects (l : Layout) (s : Machine) (r8 r9 j : Nat)
     (bad : (scan specOperands s (count specOperands s) 0 (initial s r8 r9)).1 = some j) :
     (run specOperands l s r8 r9).target = l.ledger ∧
       (run specOperands l s r8 r9).index = j := by
-  simp only [run, bad]
+  simp only [run, bad] <;> exact ⟨True.intro, True.intro⟩
 
 theorem exact_address (s : Machine) (j : Nat)
     (noCarry : s.frame.regs.r14 + 24 * j < 2^64) :
