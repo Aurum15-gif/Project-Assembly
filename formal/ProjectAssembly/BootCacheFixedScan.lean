@@ -312,9 +312,15 @@ theorem bad_preserves (o : Operands) (s : Machine) (k : Nat) :
     MemoryPreserved (badState o s k) s :=
   ⟨rfl, rfl⟩
 
+set_option maxHeartbeats 1000000 in
 theorem done_preserves (o : Operands) (s : Machine) :
-    MemoryPreserved (doneState o s) s :=
-  ⟨rfl, rfl⟩
+    MemoryPreserved (doneState o s) s := by
+  let t := badState o s (o.registers * o.bytesPerReg - 1)
+  let u : Machine := { t with r11 := o.bytesPerReg }
+  have h₁ : MemoryPreserved t s := bad_preserves o s _
+  have h₂ : MemoryPreserved (resetReg u) u := reset_preserves u
+  change MemoryPreserved (resetReg u) s
+  exact ⟨h₂.1.trans h₁.1, h₂.2.trans h₁.2⟩
 
 set_option maxHeartbeats 1000000 in
 theorem preserves_memory (o : Operands) (l : Layout) (s : Machine) :
