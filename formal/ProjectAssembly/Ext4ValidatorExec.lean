@@ -6,8 +6,8 @@ namespace ProjectAssembly.Ext4.Validator
 open ProjectAssembly.Ext4
 
 /--
-The subset of architectural state needed by the validator's null-pointer and
-exclusive-end overflow guards. Register inputs are normalized modulo 2^64.
+The subset of architectural state needed by the validator's null-pointer,
+block-size and exclusive-end overflow guards. Register inputs are normalized modulo 2^64.
 Only CF and ZF are retained because these guards use JE and JC/JB.
 -/
 structure GuardState where
