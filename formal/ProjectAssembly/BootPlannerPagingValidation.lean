@@ -180,7 +180,7 @@ structure Valid (i : Inputs) : Prop where
 structure Machine where
   planLocal : Nat
   rbp : Nat
-  framebufferAbsent : Nat
+  localFlag36 : Nat
   helperStatus : Nat
   pagesDiag : Nat
   rangesDiag : Nat
@@ -189,9 +189,9 @@ structure Machine where
   deriving DecidableEq, Repr
 
 /-- M548 reads the plan pointer previously saved at [RSP+32], then
-initializes the framebuffer flag and global diagnostics. -/
+initializes a local scratch flag and global diagnostics. -/
 def initializedState (s : Machine) : Machine :=
-  { s with rbp := s.planLocal, framebufferAbsent := 0,
+  { s with rbp := s.planLocal, localFlag36 := 0,
     helperStatus := 0, pagesDiag := 0, rangesDiag := 0,
     tablesDiag := 0, pagingDetail := 0 }
 
