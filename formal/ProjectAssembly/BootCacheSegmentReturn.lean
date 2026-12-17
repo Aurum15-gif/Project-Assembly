@@ -117,6 +117,7 @@ theorem restore_saved (m middle : ByteMemory) (sp : Nat) (r : SavedRegisters)
   unfold restore
   have a0 : sp - 56 + 16 = sp - 40 := by omega
   rw [a0]
+  dsimp only
   rw [show sp - 40 + 48 = sp + 8 by omega,
     show sp - 40 + 40 = sp by omega,
     show sp - 40 + 32 = sp - 8 by omega,
