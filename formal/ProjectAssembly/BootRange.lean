@@ -220,7 +220,10 @@ theorem linkedDataPublication {kernel : List Nat}
   obtain ⟨lo, hi, _call, round, _loAligned, _hiAligned, before, after⟩ :=
     BootSection.linkedDataScratchCoverage layout sectionLinked dataBeforeBss noCarry
   let row : RangeRow := ⟨lo, hi - lo, 5, 0x4b444154⟩
-  have success := linkedTail_success linked ctx s row (by decide) plan ranges align capacity limit
+  have ownerNonzero : row.owner ≠ 0 := by
+    change (0x4b444154 : Nat) ≠ 0
+    decide
+  have success := linkedTail_success linked ctx s row ownerNonzero plan ranges align capacity limit
   refine ⟨lo, hi, publish s row, round, linkedEmitCall_refines linked lo hi 5 0x4b444154,
     success, publish_count s row, publish_row s row, ?_, before, ?_, ?_⟩
   · intro j other
