@@ -1098,3 +1098,32 @@ The actual byte representation, plan/context/range store disjointness,
 physical mappings, descriptor/cache callbacks, normalization, installation,
 rewalk and remaining kernel are not proved. No kernel instruction bytes
 or existing tests change; exact-head CI is required.
+
+M533 exact-head validation: PR #461, head
+7311737b3cce8d482e83ebabffe71ae11f72f8ad, Actions run 49995767989.
+Both mandatory jobs passed, including Lean 4.37.0 --wfail, the 3,129-declaration
+axiom audit (only propext, Classical.choice, Quot.sound), negative proof
+fixture, native build, artifact audits and all required QEMU tests.
+Auto-merge produced f0cfb14a54f7e3e8a8055b7c8920e951af9d6c8e.
+
+## Range publication byte memory (M534)
+
+`BootRangeBytes.lean` refines the four MOV field stores and count INC in
+M531's certified tail to a byte-addressed little-endian snapshot.
+`publishBytes_refines` proves the count and every allocated record's
+byte encoding after publication, preserving all other records when the
+count field is disjoint from the array. `publishBytes_preservesFrame`
+derives M533's word-frame preservation from the exact store footprints
+and disjoint saved/return-byte intervals. `linkedPublicationBytes_refines`
+composes these results with the existing linked tail and return
+certificates, including nonwrapping slot and count bounds.
+
+This is a conditional snapshot refinement, not proof of physical
+translations or actual disjoint caller allocations. The incoming
+count/record byte correspondence, width-valid values, mapped stable
+memory, and equality of the publication-boundary stack to the saved
+register snapshot remain premises. Decoding the incoming DWORD count
+and linking PUSH/POP/RET to byte stores/loads remain open, as do
+descriptor/cache callbacks, normalization, installation, page-table
+rewalk and remaining kernel code. No production bytes or tests change;
+exact-head CI required.

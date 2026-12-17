@@ -48,6 +48,8 @@ M532 models the linked preceding range guards and proves their acceptance of
 an aligned KDAT interval under explicit physical/canonical endpoint bounds.
 M533 connects the six-register range-emission frame and return to an
 address-indexed QWORD stack model, under frame-preservation assumptions.
+M534 refines the linked publication stores to little-endian byte footprints
+and derives saved-frame preservation from explicit interval disjointness.
 Runtime BSS/stack
 mappings and block-copy callback semantics remain
 assumptions; alternate callers, reference updates, pinning, reclamation and

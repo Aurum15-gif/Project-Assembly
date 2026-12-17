@@ -1,0 +1,15 @@
+M534 — Refine linked publication stores to byte memory
+
+BootRangeBytes.lean models the existing certified publication MOVs and
+count INC as little-endian byte writes. The proofs establish all record
+and count byte encodings, unchanged other records, and saved-frame
+preservation given disjoint slot/count/stack intervals. The linked
+tail and epilogue certificates are reused and the resulting abstract
+return state equals that of the pre-publication stack snapshot.
+
+Width-valid input fields, mapped stable nonaliasing byte snapshots,
+incoming count encoding, and actual caller allocation disjointness are
+not established here. Byte-level PUSH/POP/RET round trips and physical
+translations, descriptor/cache checks, normalization, installation and
+rewalk remain open. No executable bytes or existing tests change.
+Local Lean/NASM/QEMU unavailable; exact-head CI required.

@@ -13,3 +13,10 @@ frame RSP. Physical byte mapping, publication-store disjointness, earlier
 descriptor/cache callbacks, normalization, installation and rewalk remain
 unproved. No executable instructions or existing tests change. Local Lean,
 NASM and QEMU unavailable; exact-head CI required.
+
+M533 exact-head validation: PR #461, head
+7311737b3cce8d482e83ebabffe71ae11f72f8ad, Actions run 49995767989.
+Both mandatory jobs passed, including Lean 4.37.0 --wfail, the 3,129-declaration
+axiom audit (only propext, Classical.choice, Quot.sound), negative proof
+fixture, native build, artifact audits and all required QEMU tests.
+Auto-merge produced f0cfb14a54f7e3e8a8055b7c8920e951af9d6c8e.
