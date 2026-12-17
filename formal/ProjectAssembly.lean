@@ -25,3 +25,4 @@ import ProjectAssembly.BootSection
 import ProjectAssembly.BootRange
 import ProjectAssembly.BootRangeGuard
 import ProjectAssembly.BootRangeStack
+import ProjectAssembly.BootRangeBytes
