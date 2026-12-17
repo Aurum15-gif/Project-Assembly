@@ -19,3 +19,10 @@ kernels and independent signed destination and operand checks against
 M563 artifact 17118889823 passed. NASM, Lean and QEMU unavailable
 locally; exact-head CI authoritative. Next certify MTRR default-type
 and capability guards.
+
+M564 exact-head validation: PR #494, head f5cbe3699b025970eab2b830e2647944d01c113f,
+Actions run 50062398645 (#3856). Lean built 148 jobs with warnings fatal;
+axiom audit checked 8,122 declarations within propext, Classical.choice
+and Quot.sound; unchecked-proof fixture rejected. Both mandatory jobs
+passed including native assembly/link, QEMU/OVMF boot and fault-path
+validation. Auto-merge 9e658b873995862ecbf8e4c86e973e242d4fdfca.

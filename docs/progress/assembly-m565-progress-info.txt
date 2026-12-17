@@ -1,0 +1,18 @@
+M565 — WB range MTRR default-type and capability validation
+
+BootCacheMtrrCapability.lean binds 190 contiguous bytes from WB entry
++328 and the 13-byte default-WC capability branch, 51 instructions,
+13 relative destinations and 20 decoded operands. Models sign-extended
+reserved-mask AND, enable check, fixed-type bit/flag equality, variable
+count and fixed/WC capability checks, default type comparisons and the
+WC-only capability branch. Proves ordered rejection, acceptance under
+the modeled metadata contract, WC flag requirement and frame preservation.
+Reads assume stable mapped byte memory and architectural register/flag
+semantics. Remaining storage/record/segment validation, UC entry,
+epilogue and hardware/mapping refinement are open. No production
+instruction changes or test retirements.
+
+Local objdump extraction from M564 artifact 17121960192, full binary
+comparison against M563 and independent signed-target/operand checks
+passed. NASM, Lean and QEMU unavailable locally; exact-head CI is
+authoritative. Next certify variable-array storage and disjointness.

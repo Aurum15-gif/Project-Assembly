@@ -650,3 +650,4 @@ Notes:
 | M561 | Certify linked write-back cache wrapper | [progress note](progress/assembly-m561-progress-info.txt) |
 | M562 | Certify linked WB cache range preflight | [progress note](progress/assembly-m562-progress-info.txt) |
 | M563 | Certify WB cache CR0 and width guards | [progress note](progress/assembly-m563-progress-info.txt) |
+| M564 | Certify PAT validation and live PAT read | [progress note](progress/assembly-m564-progress-info.txt) |
