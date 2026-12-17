@@ -146,7 +146,7 @@ theorem endAddressGuardExecution_exact (base size : Nat) :
   simp [endAddressGuardExecution, executeGuardAt, fetch_move_base,
     fetch_add_size, fetch_add_jc, executeGuardScalar, guardBranchTaken,
     initialGuardState, Line.after, Line.bytes, Op.encode, little32,
-    displacement, Distance.modulus]
+    displacement, Distance.modulus, x86Jb]
 
 theorem endAddressGuardExecution_refines (base size : Nat) :
     (endAddressGuardExecution base size).map Prod.fst =
@@ -238,15 +238,72 @@ reach the scan setup exactly when M509's block guard accepts. The EDX input
 is the architectural low 32-bit value. The LEA subtraction is modelled with
 32-bit wraparound; after the lower-bound branch its result equals block-1.
 -/
+/-- Instruction-step lemmas keep execution tied to the typed listing. -/
+@[simp] theorem executeGuardAt_cmp_block_min (state : GuardState) :
+    executeGuardAt 0x09 state =
+      some (0x0f, { state with
+        carry := (x86Cmp32 state.rdx 1024).carry
+        zero := (x86Cmp32 state.rdx 1024).zero }) := by
+  simp [executeGuardAt, fetch_cmp_block_min, executeGuardScalar,
+    Line.after, Line.bytes, Op.encode, little32]
+
+@[simp] theorem executeGuardAt_jb_block_min (state : GuardState) :
+    executeGuardAt 0x0f state =
+      some (if x86Jb { carry := state.carry, zero := state.zero }
+        then 0x110 else 0x15, state) := by
+  simp [executeGuardAt, fetch_jb_block_min, guardBranchTaken,
+    Line.after, Line.bytes, Op.encode, little32, displacement, Distance.modulus]
+
+@[simp] theorem executeGuardAt_cmp_block_max (state : GuardState) :
+    executeGuardAt 0x15 state =
+      some (0x1b, { state with
+        carry := (x86Cmp32 state.rdx 4096).carry
+        zero := (x86Cmp32 state.rdx 4096).zero }) := by
+  simp [executeGuardAt, fetch_cmp_block_max, executeGuardScalar,
+    Line.after, Line.bytes, Op.encode, little32]
+
+@[simp] theorem executeGuardAt_ja_block_max (state : GuardState) :
+    executeGuardAt 0x1b state =
+      some (if x86Ja { carry := state.carry, zero := state.zero }
+        then 0x110 else 0x21, state) := by
+  simp [executeGuardAt, fetch_ja_block_max, guardBranchTaken,
+    Line.after, Line.bytes, Op.encode, little32, displacement, Distance.modulus]
+
+@[simp] theorem executeGuardAt_block_mask_lea (state : GuardState) :
+    executeGuardAt 0x21 state =
+      some (0x24, { state with rax := sub32 state.rdx 1 }) := by
+  simp [executeGuardAt, fetch_block_mask_lea, executeGuardScalar,
+    Line.after, Line.bytes, Op.encode]
+
+@[simp] theorem executeGuardAt_block_mask_test (state : GuardState) :
+    executeGuardAt 0x24 state =
+      some (0x26, { state with
+        carry := false, zero := decide (and32 state.rdx state.rax = 0) }) := by
+  simp [executeGuardAt, fetch_block_mask_test, executeGuardScalar,
+    Line.after, Line.bytes, Op.encode]
+
+@[simp] theorem executeGuardAt_jne_block_mask (state : GuardState) :
+    executeGuardAt 0x26 state =
+      some (if !state.zero then 0x110 else 0x2c, state) := by
+  simp [executeGuardAt, fetch_jne_block_mask, guardBranchTaken,
+    Line.after, Line.bytes, Op.encode, little32, displacement, Distance.modulus]
+
+/--
+The seven linked instructions implementing EXT4_BLOCK_SIZE validation
+reach the scan setup exactly when M509's block guard accepts. EDX is
+normalized to its architectural low 32 bits. The LEA subtraction wraps at
+32 bits; the preceding lower-bound branch proves it cannot underflow on any
+path reaching TEST.
+-/
 theorem blockGuardExecution_refines (block : Nat)
     (hBlock : block < word32Modulus) :
     (blockGuardExecution block).map Prod.fst =
       some (if ext4BlockGuard block then 0x2c else 0x110) := by
   have hMin : 1024 < word32Modulus := by decide
   have hMax : 4096 < word32Modulus := by decide
-  have hSub : block - 1 < word32Modulus := by omega
   have hJb := x86Jb_cmp32_eq block 1024 hBlock hMin
   have hJa := x86Ja_cmp32_eq block 4096 hBlock hMax
+  have hSub : block - 1 < word32Modulus := by omega
   have hMaskSub (hLower : 1024 ≤ block) :
       sub32 block 1 = truncate32 (block - 1) := by
     calc
@@ -255,36 +312,20 @@ theorem blockGuardExecution_refines (block : Nat)
       _ = truncate32 (block - 1) :=
         (truncate32_of_lt hSub).symm
   by_cases low : block < 1024
-  · simp [blockGuardExecution, runGuardUntil, executeGuardAt,
-      fetch_cmp_block_min, fetch_jb_block_min, executeGuardScalar,
-      guardBranchTaken, initialGuardState, hBlock, hMin, hMax, low,
-      ext4BlockGuard, hJb, hJa, x86Cmp32, Nat.mod_eq_of_lt hBlock,
-      Nat.mod_eq_of_lt hMin, Nat.mod_eq_of_lt hMax, beq_iff_eq]
+  · simp [blockGuardExecution, runGuardUntil, initialGuardState,
+      Nat.mod_eq_of_lt hBlock, low, hJb, ext4BlockGuard]
   · by_cases high : 4096 < block
-    · simp [blockGuardExecution, runGuardUntil, executeGuardAt,
-        fetch_cmp_block_min, fetch_jb_block_min, fetch_cmp_block_max,
-        fetch_ja_block_max, executeGuardScalar, guardBranchTaken,
-        initialGuardState, hBlock, hMin, hMax, low, high,
-        ext4BlockGuard, hJb, hJa, x86Cmp32, Nat.mod_eq_of_lt hBlock,
-        Nat.mod_eq_of_lt hMin, Nat.mod_eq_of_lt hMax, beq_iff_eq]
+    · simp [blockGuardExecution, runGuardUntil, initialGuardState,
+        Nat.mod_eq_of_lt hBlock, low, high, hJb, hJa, ext4BlockGuard]
     · have hLower : 1024 ≤ block := by omega
-      have hUpper : block ≤ 4096 := by omega
       have hSubMask := hMaskSub hLower
       by_cases mask : and32 block (truncate32 (block - 1)) = 0
-      · simp [blockGuardExecution, runGuardUntil, executeGuardAt,
-          fetch_cmp_block_min, fetch_jb_block_min, fetch_cmp_block_max,
-          fetch_ja_block_max, fetch_block_mask_lea, fetch_block_mask_test,
-          fetch_jne_block_mask, executeGuardScalar, guardBranchTaken,
-          initialGuardState, hBlock, hMin, hMax, low, high, hLower, hUpper,
-          hSubMask, mask, ext4BlockGuard, hJb, hJa, x86Cmp32,
-          Nat.mod_eq_of_lt hBlock, Nat.mod_eq_of_lt hMin, Nat.mod_eq_of_lt hMax, beq_iff_eq]
-      · simp [blockGuardExecution, runGuardUntil, executeGuardAt,
-          fetch_cmp_block_min, fetch_jb_block_min, fetch_cmp_block_max,
-          fetch_ja_block_max, fetch_block_mask_lea, fetch_block_mask_test,
-          fetch_jne_block_mask, executeGuardScalar, guardBranchTaken,
-          initialGuardState, hBlock, hMin, hMax, low, high, hLower, hUpper,
-          hSubMask, mask, ext4BlockGuard, hJb, hJa, x86Cmp32,
-          Nat.mod_eq_of_lt hBlock, Nat.mod_eq_of_lt hMin, Nat.mod_eq_of_lt hMax, beq_iff_eq]
+      · simp [blockGuardExecution, runGuardUntil, initialGuardState,
+          Nat.mod_eq_of_lt hBlock, low, high, hJb, hJa, hSubMask, mask,
+          ext4BlockGuard, beq_iff_eq]
+      · simp [blockGuardExecution, runGuardUntil, initialGuardState,
+          Nat.mod_eq_of_lt hBlock, low, high, hJb, hJa, hSubMask, mask,
+          ext4BlockGuard, beq_iff_eq]
 
 /-- Each instruction in the block guard is covered by M510's linked-byte premise. -/
 theorem linked_fetch_cmp_block_min {kernel : List Nat} {base : Nat}
