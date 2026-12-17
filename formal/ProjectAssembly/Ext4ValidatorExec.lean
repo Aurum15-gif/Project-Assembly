@@ -6,9 +6,10 @@ namespace ProjectAssembly.Ext4.Validator
 open ProjectAssembly.Ext4
 
 /--
-The subset of architectural state needed by the validator's null-pointer,
-block-size and exclusive-end overflow guards. Register inputs are normalized modulo 2^64.
-Only CF and ZF are retained because these guards use JE and JC/JB.
+The subset of architectural state needed by the validator's entry guards,
+callee-saved prologue, first record-loop prelude and return paths. Register
+inputs are unsigned 64-bit values; only CF and ZF are retained because the
+modeled conditional branches consume those flags.
 -/
 structure GuardState where
   rdi : Nat
@@ -41,9 +42,10 @@ def guardBranchTaken (condition : Condition) (state : GuardState) : Bool :=
   | .above => x86Ja { carry := state.carry, zero := state.zero }
 
 /--
-Architectural effects for the scalar instructions covered by the current guards.
-Unsupported operations deliberately have no semantics in this partial
-interpreter; later milestones extend it rather than silently approximating them.
+Architectural effects for the scalar instructions covered by the current
+verified validator slices. Unsupported operations deliberately have no
+semantics in this partial interpreter; later milestones extend it rather
+than silently approximating them.
 -/
 def decRsp64 (rsp : Nat) : Nat :=
   (rsp + word64Modulus - 8) % word64Modulus
