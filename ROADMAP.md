@@ -399,10 +399,11 @@ Debian userland needs much more, in roughly this order:
    bounds and initial local zero store. Normalization remains open.
    M586 certifies capture pointer extents and all six pairwise disjointness
    checks. M587 certifies the linked MSR/MTRR/PAT feature checks, paging-valid
-   flag and CPU/paging physical-address-width agreement. Next certify live
-   CR0 checks and output initialization, then prove variable-MTRR normalization, live re-walk,
-   block-copy semantics, alternate caller/direct-map arena provenance,
-   reference updates, pinning and the reclamation loop.
+   flag and CPU/paging physical-address-width agreement. M588 certifies the
+   live CR0 PG/CD/NW checks and initial cache-info/range-array writes. Next
+   prove variable-MTRR normalization, live re-walk, block-copy semantics,
+   alternate caller/direct-map arena provenance, reference updates, pinning
+   and the reclamation loop.
 3. **Processes.** `fork`/`vfork`/`clone` with copied or copy-on-write address
    spaces and descriptor tables; `execve` from a running process, reusing
    `kernel_run_init`'s pipeline and `#!` handling; `wait4`/`waitid`,

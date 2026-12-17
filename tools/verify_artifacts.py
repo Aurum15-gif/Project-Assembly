@@ -63,6 +63,7 @@ BOOT_CACHE_CAPTURE_ENTRY_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheC
 BOOT_CACHE_CAPTURE_GUARDS_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheCaptureGuards.hex"
 BOOT_CACHE_CAPTURE_EXTENTS_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheCaptureExtents.hex"
 BOOT_CACHE_CAPTURE_CPU_PAGING_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheCaptureCpuPaging.hex"
+BOOT_CACHE_CAPTURE_CR0_INIT_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheCaptureCr0Init.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -1647,6 +1648,24 @@ def validate_boot_cache_capture_cpu_paging(kernel: bytes, map_text: str, text_st
         fail("linked cache capture CPU paging differs from certificate")
 
 
+def validate_boot_cache_capture_cr0_init(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind the live CR0 guard and cache-info/range initialization slice."""
+    start = _map_value(map_text, "cache_policy_capture") + 513
+    expected = bytes.fromhex(BOOT_CACHE_CAPTURE_CR0_INIT_HEX.read_text(encoding="ascii"))
+    if len(expected) != 126 or not text_start <= start < start + 126 <= text_end:
+        fail("cache capture CR0 initialization certificate window is invalid")
+    raw = bytearray(kernel[start:start + 126])
+    if len(raw) != 126:
+        fail("cache capture CR0 initialization certificate window is truncated")
+    for pos in (31, 42, 54):
+        target = start + pos + 4 + struct.unpack_from("<i", raw, pos)[0]
+        if target != _map_value(map_text, "cache_policy_capture.capture_paging") or not text_start <= target < text_end:
+            fail("cache capture CR0 initialization branch target disagrees with linker map")
+        raw[pos:pos + 4] = b"\0" * 4
+    if raw != expected:
+        fail("linked cache capture CR0 initialization differs from certificate")
+
+
 def validate_boot_overlap_calls(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Certify the first three planner overlap CALL and TEST/JNE sites."""
     planner = _map_value(map_text, "boot_map_plan_build")
@@ -1789,6 +1808,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_cache_capture_guards(kernel, map_text, text_address, text_address + text_size)
     validate_boot_cache_capture_extents(kernel, map_text, text_address, text_address + text_size)
     validate_boot_cache_capture_cpu_paging(kernel, map_text, text_address, text_address + text_size)
+    validate_boot_cache_capture_cr0_init(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),

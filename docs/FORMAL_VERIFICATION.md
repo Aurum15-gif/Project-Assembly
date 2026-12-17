@@ -2790,3 +2790,38 @@ addresses and stability during these reads remain premises, as does the
 architectural interpretation of byte values. The linked certificate does
 not prove hardware feature truth, caller provenance, CR0, normalization or
 whole-function refinement. No production instructions or tests are removed.
+
+
+M587 exact-head validation: PR #518, head
+a1593e62ab954f003ad36dcdc2a876598c4f619b, Actions run 50180205157.
+The Lean build completed 211 jobs with warnings treated as errors; the
+axiom audit succeeded and the unchecked-proof fixture rejected sorryAx.
+The native job passed source/ABI/build audits, boot/artifact regression,
+build-transaction, firmware and memory tests, native assembly/link,
+QEMU/OVMF boot, CPL3 write-return and invalid-exit negative tests, NMI,
+machine-check and double-fault delivery. Optional Debian baseline skipped.
+Auto-merged as e0894a94fd190041fd552bf144f42bd51c839a40.
+
+## Cache-policy capture live CR0 guards and output initialization (M588)
+
+BootCacheCaptureCr0Init.lean binds the 126 linked bytes at
+cache_policy_capture +513 to a typed 29-instruction listing. The three
+rel32 rejection branches are decoded and checked against the linked
+capture_paging label. The interpreter models the live CR0 read and local
+save, masked comparison with PAGING_INFO.cr0, PG-required and CD/NW-clear
+tests, then the accepted-path output and range-array initialization.
+The acceptance predicate requires equality of the masked PG/CD/NW bits,
+PG set, and CD/NW clear. The accepted memory result clears the 152-byte
+CACHE_POLICY_INFO record, stores the ranges pointer, capacity, physical
+width and CR0 snapshot, sets CAP_INFO_SAFE, and clears 24*capacity bytes
+of caller range storage. The rejected result contains only the local
+CAP_CR0 save; caller output preservation follows with an explicit
+stack/output non-overlap premise.
+
+Mapped, stable, nonwrapping byte memory, architectural CR0 width, and
+stack separation from the paging record and caller output remain premises.
+M586's linked extent/disjointness certificate covers caller object ranges;
+this slice does not prove stack mapping or physical provenance. Variable
+MTRR normalization, live re-walk, block copy, and caller/direct-map arena
+provenance remain open. No production instructions change and no tests
+are retired. Exact-head validation pending.

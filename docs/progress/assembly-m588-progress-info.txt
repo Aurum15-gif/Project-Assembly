@@ -1,0 +1,24 @@
+M588 — Certify live CR0 guards and cache output initialization
+
+The 126 linked bytes at cache_policy_capture +513 contain the live CR0
+snapshot, comparison against PAGING_INFO.cr0 under mask 0xE0000000,
+PG-required and CD/NW-clear tests, then the first output initialization.
+Three near conditional branches must target capture_paging. The typed
+Lean interpreter models CMP/JNE, TEST/JE/JNE, MOV, CLD and both REP STOSQ
+footprints. Acceptance requires the masked live and captured CR0 bits to
+agree, PG=1, and CD=NW=0. The accepted path clears all 152 bytes of
+CACHE_POLICY_INFO, writes ranges_pointer, variable_capacity,
+physical_address_bits and cr0_snapshot, sets CAP_INFO_SAFE, and clears
+24*capacity bytes of range storage. The rejected path has only the local
+CAP_CR0 save before returning to capture_paging; an explicit stack/output
+separation premise proves caller output bytes are unchanged.
+
+The linked certificate normalizes only the three rel32 fields and binds
+each to the linker-map capture_paging symbol. The model assumes mapped,
+stable, nonwrapping byte memory, architectural 64-bit CR0 values, and
+stack/paging and stack/output separation; the previous M586 certificate
+covers caller-object extent and pairwise disjointness. This is a slice
+proof, not whole-function refinement. Variable-MTRR normalization,
+live re-walk, block copy and real caller/direct-map provenance remain open.
+No production instructions change and no existing tests are removed.
+Exact-head validation pending.
