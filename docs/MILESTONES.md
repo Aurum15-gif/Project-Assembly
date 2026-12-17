@@ -614,3 +614,4 @@ Notes:
 | M525 | Verify the complete linked directory scan | [progress note](progress/assembly-m525-progress-info.txt) |
 | M526 | Compose linked validator prologue, scan and epilogue | [progress note](progress/assembly-m526-progress-info.txt) |
 | M527 | Verify the linked entry guard sequence | [progress note](progress/assembly-m527-progress-info.txt) |
+| M528 | Compose the linked validator and modeled return | [progress note](progress/assembly-m528-progress-info.txt) |
