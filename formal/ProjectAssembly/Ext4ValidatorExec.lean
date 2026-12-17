@@ -1352,7 +1352,7 @@ theorem fetch_lea_record :
         zero := (x86Cmp32 state.rbx 8).zero }) := by
   simp [executeGuardAt, fetch_cmp_header_size, executeGuardScalar,
     Line.after, Line.bytes, Op.encode]
-  rfl
+  constructor <;> rfl
 
 @[simp] theorem executeGuardAt_jb_header_size (state : GuardState) :
     executeGuardAt 0x83 state =
