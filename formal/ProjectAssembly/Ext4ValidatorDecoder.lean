@@ -326,7 +326,7 @@ theorem fetch_ja_name_end_rec_len :
     (hRead : readHeaderDword memory ((state.r11 + 4) % word64Modulus) = some value) :
     executeValidatorAt memory 0xa0 state =
       some (0xa8, { state with
-        carry := (x86Cmp32 value 0xDE00000C).carry
+        carry := (x86Cmp32 value ((0xDE00000C : Fin 4294967296).val)).carry
         zero := (x86Cmp32 value 0xDE00000C).zero }) := by
   simp [executeValidatorAt, fetch_cmp_checksum_tail, hRead,
     lineAfter_cmp_checksum_tail]
@@ -342,7 +342,7 @@ theorem fetch_ja_name_end_rec_len :
     (state : GuardState) :
     executeValidatorAt memory 0xaa state =
       some (0xad, { state with
-        carry := (x86Cmp32 state.rbx 12).carry
+        carry := (x86Cmp32 state.rbx ((12 : Fin 128).val)).carry
         zero := (x86Cmp32 state.rbx 12).zero }) := by
   simp [executeValidatorAt, executeValidatorScalar, fetch_cmp_remaining_12,
     executeGuardScalar, lineAfter_cmp_remaining_12]
@@ -358,7 +358,7 @@ theorem fetch_ja_name_end_rec_len :
     (state : GuardState) :
     executeValidatorAt memory 0xb4 state =
       some (0xb8, { state with
-        carry := (x86Cmp32 state.r12 8).carry
+        carry := (x86Cmp32 state.r12 ((8 : Fin 128).val)).carry
         zero := (x86Cmp32 state.r12 8).zero }) := by
   simp [executeValidatorAt, executeValidatorScalar, fetch_cmp_rec_len_minimum,
     lineAfter_cmp_rec_len_minimum]
@@ -375,7 +375,7 @@ theorem fetch_ja_name_end_rec_len :
     executeValidatorAt memory 0xba state =
       some (0xc1, { state with
         carry := false
-        zero := decide (and32 state.r12 3 = 0) }) := by
+        zero := decide (and32 state.r12 ((3 : Fin 4294967296).val) = 0) }) := by
   simp [executeValidatorAt, executeValidatorScalar, fetch_test_rec_len_alignment,
     lineAfter_test_rec_len_alignment]
 
@@ -569,10 +569,26 @@ theorem nameLengthDecoderExecution_pair_refines
       some (readLE32 memory.bytes (offset + 4)) := by
     rw [hEffective4]
     exact readHeaderDword_at_offset memory (offset + 4) (by omega) hAddress4
-  have hMagicBound : 0xDE00000C < word32Modulus := by decide
-  have hMagicMod : 0xDE00000C % word32Modulus = 0xDE00000C :=
+  have hMagicBound :
+      ((0xDE00000C : Fin 4294967296).val) < word32Modulus := by
+    exact (0xDE00000C : Fin 4294967296).isLt
+  have hMagicMod :
+      ((0xDE00000C : Fin 4294967296).val) % word32Modulus =
+        ((0xDE00000C : Fin 4294967296).val) :=
     Nat.mod_eq_of_lt hMagicBound
-  have hTwelveMod : 12 % word32Modulus = 12 := by decide
+  have hTwelveBound : ((12 : Fin 128).val) < word32Modulus := by
+    have h := (12 : Fin 128).isLt
+    change ((12 : Fin 128).val) < 4294967296
+    omega
+  have hTwelveMod :
+      ((12 : Fin 128).val) % word32Modulus = ((12 : Fin 128).val) :=
+    Nat.mod_eq_of_lt hTwelveBound
+  have hInodeBound := readLE32_lt memory.bytes offset
+  have hInodeMod : readLE32 memory.bytes offset % word32Modulus =
+      readLE32 memory.bytes offset := Nat.mod_eq_of_lt hInodeBound
+  have hTailBound := readLE32_lt memory.bytes (offset + 4)
+  have hTailMod : readLE32 memory.bytes (offset + 4) % word32Modulus =
+      readLE32 memory.bytes (offset + 4) := Nat.mod_eq_of_lt hTailBound
   have hLowBound := byteAt_lt_256 memory.bytes (offset + 7)
   have hByte7Mod : byteAt memory.bytes (offset + 7) % word32Modulus =
       byteAt memory.bytes (offset + 7) := Nat.mod_eq_of_lt (by
@@ -679,7 +695,7 @@ theorem nameLengthDecoderExecution_pc_refines
             (0x104, byteAt memory.bytes (offset + 6)) := by
           simpa [hRun, hAccepted] using hPair
         have hPc : pc = 0x104 := congrArg Prod.fst hPairValue
-        simp [hRun, hAccepted, hPc]
+        simp [hAccepted, hPc]
 
 /-- The actual name-length decoder returns the specification's decoded value on acceptance. -/
 theorem nameLengthDecoderExecution_value_refines
@@ -736,7 +752,7 @@ theorem recordLengthGeometryExecution_refines
     change nameLen + 8 < 4294967296
     omega
   have hEightBound : 8 < word32Modulus := by decide
-  have hThree : ((3 : Fin word32Modulus).val) = 3 := by decide
+  have hThree : ((3 : Fin 4294967296).val) = 3 := by decide
   have hEight : ((8 : Fin 128).val) = 8 := by decide
   have hAlignmentMask : and32 recLen 3 = recLen % 4 := by
     rw [and32_of_mask_lt recLen 3 (by decide)]
