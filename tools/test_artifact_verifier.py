@@ -86,12 +86,12 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     )
 
 
-def make_kernel_and_map(*, empty_data: bool = False) -> tuple[bytes, str]:
+def make_kernel_and_map(*, empty_data: bool = False, entry: int = 0x1000) -> tuple[bytes, str]:
     file_end = 0x51000 if empty_data else 0x52000
     bss_start = file_end
     memory_end = BSS_END
     image = bytearray(file_end)
-    struct.pack_into("<QIIQQ", image, 0, KERNEL_MAGIC, 1, 32, 0x1000, memory_end)
+    struct.pack_into("<QIIQQ", image, 0, KERNEL_MAGIC, 1, 32, entry, memory_end)
     data_size = 0 if empty_data else 0x1000
     map_lines = [
         "               0                0       20     1 .kernel_header",
@@ -188,10 +188,10 @@ class ArtifactVerifierTests(unittest.TestCase):
         kernel, map_text = make_kernel_and_map()
         for bad in (
             map_text.replace("ext4_validate_directory_impl", "missing"),
-            map_text + "1010 1010 0 1 ext4_validate_directory\n",
-            map_text.replace("1010 1010 0 1 ext4_validate_directory_impl",
-                             "1011 1011 0 1 ext4_validate_directory_impl"),
-            map_text.replace("200     4 .text", "100     4 .text"),
+            map_text + "19d10 19d10 0 1 ext4_validate_directory\n",
+            map_text.replace("19d10 19d10 0 1 ext4_validate_directory_impl",
+                             "19d11 19d11 0 1 ext4_validate_directory_impl"),
+            map_text.replace("4f000  4096 .text", "00100  4096 .text"),
         ):
             with self.assertRaisesRegex(ValueError, "symbol"):
                 validate_kernel(kernel, bad)
@@ -205,6 +205,35 @@ class ArtifactVerifierTests(unittest.TestCase):
         self.assertEqual(info["file_end"], 0x51000)
         self.assertEqual(info["bss_offset"], 0x51000)
 
+    def test_caller_rejects_modified_scratch_setup_instruction(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        changed = bytearray(kernel)
+        changed[ORIGINAL_SETUP_START + 44] ^= 1
+        with self.assertRaisesRegex(ValueError, "caller.*certificate"):
+            validate_kernel(bytes(changed), map_text)
+
+    def test_caller_requires_scratch_page_inside_bss(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        bad = map_text.replace(
+            "1ec000 1ec000 0 1 ext4_range_scratch",
+            "271000 271000 0 1 ext4_range_scratch",
+        )
+        with self.assertRaisesRegex(ValueError, "scratch page"):
+            validate_kernel(kernel, bad)
+
+    def test_caller_scratch_lea_must_resolve_to_linked_symbol(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        bad = map_text.replace(
+            "1ec000 1ec000 0 1 ext4_range_scratch",
+            "1ed000 1ed000 0 1 ext4_range_scratch",
+        )
+        with self.assertRaisesRegex(ValueError, "LEA"):
+            validate_kernel(kernel, bad)
+
+    def test_caller_calls_the_certified_validator_and_stream_routine(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        validate_kernel(kernel, map_text)
+
     def test_kernel_entry_must_match_linker_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map(entry=0x2000)
         with self.assertRaisesRegex(ValueError, "disagrees with linker map"):
@@ -212,7 +241,7 @@ class ArtifactVerifierTests(unittest.TestCase):
 
     def test_kernel_file_size_must_match_linker_end(self) -> None:
         kernel, map_text = make_kernel_and_map()
-        map_text = map_text.replace("3008             3008", "3000             3000")
+        map_text = map_text.replace("52000            52000        0     1 __image_file_end", "51000            51000        0     1 __image_file_end")
         with self.assertRaisesRegex(ValueError, "file end"):
             validate_kernel(kernel, map_text)
 
