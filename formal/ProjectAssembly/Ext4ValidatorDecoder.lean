@@ -575,6 +575,10 @@ theorem nameLengthDecoderExecution_pair_refines
       readLE32 memory.bytes offset := Nat.mod_eq_of_lt hInodeBound
   have hTailMod : readLE32 memory.bytes (offset + 4) % word32Modulus =
       readLE32 memory.bytes (offset + 4) := Nat.mod_eq_of_lt hTailBound
+  have hMagicBound : 0xDE00000C < word32Modulus := by decide
+  have hMagicMod : 0xDE00000C % word32Modulus = 0xDE00000C :=
+    Nat.mod_eq_of_lt hMagicBound
+  have hTwelveMod : 12 % word32Modulus = 12 := by decide
   have hLoad : executeValidatorAt memory 0x89 state =
       some (0x8e, { state with rax := byteAt memory.bytes (offset + 6) }) := by
     simpa [executeValidatorAt, fetch_load_name_length] using
@@ -595,11 +599,13 @@ theorem nameLengthDecoderExecution_pair_refines
               have hChecksum := legacyChecksumTail_of_machine_checks memory.bytes offset
                 remaining hInode hTail hTwelve
               simp [hHigh, hChecksum]
+            have hLegacy12 : legacyNameLengthAccepted memory.bytes offset 12 = true := by
+              simpa [hTwelve] using hLegacy
             unfold nameLengthDecoderExecution
             rw [hLoad]
             simp [x86Cmp32, hZero, hHigh, hInode, hTail, hTwelve, hLegacy, hByte7,
-              hDword0, hDword4, hByte7Mod, hInodeMod, hTailMod, hRemaining,
-              Nat.mod_eq_of_lt hRemainingBound]
+              hDword0, hDword4, hByte7Mod, hInodeMod, hTailMod, hMagicMod,
+              hTwelveMod, hLegacy12, hRemaining, Nat.mod_eq_of_lt hRemainingBound]
           · have hTailFalse : legacyChecksumTail memory.bytes offset remaining = false := by
               cases h : legacyChecksumTail memory.bytes offset remaining with
               | false => rfl
@@ -612,7 +618,7 @@ theorem nameLengthDecoderExecution_pair_refines
             unfold nameLengthDecoderExecution
             rw [hLoad]
             simp [x86Cmp32, hZero, hHigh, hInode, hTail, hTwelve, hLegacy, hByte7,
-              hDword0, hDword4, hByte7Mod, hInodeMod, hTailMod, hRemaining,
+              hDword0, hDword4, hByte7Mod, hInodeMod, hTailMod, hMagicMod, hTwelveMod, hRemaining,
               Nat.mod_eq_of_lt hRemainingBound]
         · have hTailFalse : legacyChecksumTail memory.bytes offset remaining = false := by
             cases h : legacyChecksumTail memory.bytes offset remaining with
@@ -626,7 +632,7 @@ theorem nameLengthDecoderExecution_pair_refines
           unfold nameLengthDecoderExecution
           rw [hLoad]
           simp [x86Cmp32, hZero, hHigh, hInode, hTail, hLegacy, hByte7, hDword0, hDword4,
-            hByte7Mod, hInodeMod, hTailMod]
+            hByte7Mod, hInodeMod, hTailMod, hMagicMod]
       · have hTailFalse : legacyChecksumTail memory.bytes offset remaining = false := by
           cases h : legacyChecksumTail memory.bytes offset remaining with
           | false => rfl
