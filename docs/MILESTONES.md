@@ -611,3 +611,4 @@ Notes:
 | M522 | Execute linked name decoder and record geometry | [progress note](progress/assembly-m522-progress-info.txt) |
 | M523 | Verify linked active-entry checks and reverse name scan | [progress note](progress/assembly-m523-progress-info.txt) |
 | M524 | Verify one linked directory record and its back edge | [progress note](progress/assembly-m524-progress-info.txt) |
+| M525 | Verify the complete linked directory scan | [progress note](progress/assembly-m525-progress-info.txt) |

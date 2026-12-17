@@ -30,8 +30,10 @@ legacy checksum-tail exception. The combined proof carries the pointer and
 span through both parts and covers early rejection. M523 proves the
 linked zero-inode skip, unsigned metadata checks, and reverse name scan
 with bounded reads. M524 connects these paths into a complete record
-step with bounded advancement through the backward jump. The complete
-scan, caller memory guarantees, physical
+step with bounded advancement through the backward jump. M525 proves
+the entire loop from initialized scan registers to the epilogue, including
+rejection of malformed tails after a cursor match. Entry and return
+composition, caller memory guarantees, physical
 stack and buffer mapping, reference updates, pinning, reclamation and
 most of the kernel and bootloader remain open.
 Project Assembly is not yet a formally verified OS.

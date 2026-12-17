@@ -16,3 +16,4 @@ import ProjectAssembly.Ext4ValidatorDecoder
 import ProjectAssembly.Ext4ValidatorActive
 import ProjectAssembly.Ext4ValidatorSlices
 import ProjectAssembly.Ext4ValidatorRecord
+import ProjectAssembly.Ext4ValidatorScan
