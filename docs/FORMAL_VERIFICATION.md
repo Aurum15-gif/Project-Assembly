@@ -389,7 +389,10 @@ modulo 2^64 to represent architectural register contents. The null-guard
 refinement to the M509 `base = 0` form assumes `base < 2^64`; the overflow
 refinement agrees with M509's modulo-aware `addCarry64` for all inputs. The
 external linker-map and post-link artifact comparison remain trusted as
-documented under M510.
+documented under M510. The mapping from encoded `Op` constructors to the
+architectural effects in `executeGuardScalar` is an explicit ISA model and
+remains a trusted semantic interpretation; this proof does not mechanically
+verify x86 hardware or the ISA specification.
 
 M511 by itself did not prove the block-size/power-of-two checks; M512 adds
 that linked execution refinement. The remaining RSI directory-size limit,
