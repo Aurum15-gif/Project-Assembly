@@ -73,7 +73,7 @@ theorem image_length : image.length = 316 := by decide +kernel
 
 def start (planner : Nat) : Nat := planner + 0x53a
 
-def branchTargets (planner pagingReject : Nat) : List Nat :=
+def branchTargets (planner : Nat) : List Nat :=
   [ start planner + 0x45 + 2 + 0x0f,
     start planner + 0x51 + 5 + 0x6cc,
     start planner + 0x5e + 2 + 0x0f,
@@ -138,7 +138,7 @@ RIP-relative diagnostic stores, in addition to the exact linked bytes. -/
 structure Linked (kernel : List Nat)
     (planner helperStatus pagesDiag rangesDiag tablesDiag pagingDetail pagingReject : Nat) : Prop where
   bytes : (kernel.drop (start planner)).take 316 = image
-  branches : branchTargets planner pagingReject =
+  branches : branchTargets planner =
     expectedBranchTargets planner pagingReject
   stores : storeTargets planner =
     expectedStoreTargets helperStatus pagesDiag rangesDiag tablesDiag pagingDetail
@@ -202,6 +202,11 @@ def acceptedState (i : Inputs) (s : Machine) : Machine :=
 def rejectedState (i : Inputs) (s : Machine) (detail : Nat) : Machine :=
   let base := initializedState s
   { base with rbp := planPointer i, pagingDetail := detail }
+
+/-- Physical-width failures occur after the mode DWORD has replaced the
+saved plan local; RBP still retains the previously loaded plan pointer. -/
+def rejectedAfterMode (i : Inputs) (s : Machine) (detail : Nat) : Machine :=
+  { acceptedState i s with pagingDetail := detail }
 
 theorem initializedRbp (i : Inputs) (s : Machine)
     (stackRead : s.planLocal = planPointer i) :
@@ -306,11 +311,12 @@ theorem run_rejects_missing_valid_flag (i : Inputs) (s : Machine)
   simp [run, step, initializedState, rejectedState, stackRead, nonzero, missing]
 
 theorem run_rejects_unsupported_flags (i : Inputs) (s : Machine)
-    (stackRead : s.planLocal = planPointer i) (flags : FlagsValid i)
+    (stackRead : s.planLocal = planPointer i)
+    (nonzero : i.flags.val ≠ 0) (validBit : i.flags.val % 2 ≠ 0)
     (unsupported : (i.flags.val &&& 0xffffff00) ≠ 0) :
     run i 24 0x53a s = some (0xc5c, rejectedState i s 3) := by
   simp [run, step, initializedState, rejectedState, stackRead,
-    flags.flagsNonzero, flags.validBit, unsupported]
+    nonzero, validBit, unsupported]
 
 theorem run_rejects_invalid_level_count (i : Inputs) (s : Machine)
     (stackRead : s.planLocal = planPointer i) (flags : FlagsValid i)
@@ -352,25 +358,25 @@ theorem run_rejects_four_level_la57 (i : Inputs) (s : Machine)
 theorem run_rejects_physical_width_low (i : Inputs) (s : Machine)
     (stackRead : s.planLocal = planPointer i) (mode : ModeValid i)
     (low : i.physicalAddressBits.val < 32) :
-    run i 24 0x53a s = some (0xc5c, rejectedState i s 9) := by
+    run i 24 0x53a s = some (0xc5c, rejectedAfterMode i s 9) := by
   rcases mode.levelFourOrFive with h4 | h5
-  · simp [run, step, initializedState, rejectedState, stackRead,
+  · simp [run, step, initializedState, rejectedAfterMode, acceptedState, stackRead,
       mode.flags.flagsNonzero, mode.flags.validBit, mode.flags.supportedFlags,
       h4, mode.fourVirtualWidth h4, mode.fourLa57Clear h4, low]
-  · simp [run, step, initializedState, rejectedState, stackRead,
+  · simp [run, step, initializedState, rejectedAfterMode, acceptedState, stackRead,
       mode.flags.flagsNonzero, mode.flags.validBit, mode.flags.supportedFlags,
       h5, mode.fiveVirtualWidth h5, mode.fiveLa57Set h5, low]
 
 theorem run_rejects_physical_width_high (i : Inputs) (s : Machine)
     (stackRead : s.planLocal = planPointer i) (mode : ModeValid i)
     (high : 52 < i.physicalAddressBits.val) :
-    run i 24 0x53a s = some (0xc5c, rejectedState i s 10) := by
+    run i 24 0x53a s = some (0xc5c, rejectedAfterMode i s 10) := by
   have noLow : ¬ i.physicalAddressBits.val < 32 := by omega
   rcases mode.levelFourOrFive with h4 | h5
-  · simp [run, step, initializedState, rejectedState, stackRead,
+  · simp [run, step, initializedState, rejectedAfterMode, acceptedState, stackRead,
       mode.flags.flagsNonzero, mode.flags.validBit, mode.flags.supportedFlags,
       h4, mode.fourVirtualWidth h4, mode.fourLa57Clear h4, noLow, high]
-  · simp [run, step, initializedState, rejectedState, stackRead,
+  · simp [run, step, initializedState, rejectedAfterMode, acceptedState, stackRead,
       mode.flags.flagsNonzero, mode.flags.validBit, mode.flags.supportedFlags,
       h5, mode.fiveVirtualWidth h5, mode.fiveLa57Set h5, noLow, high]
 
