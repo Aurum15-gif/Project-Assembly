@@ -499,3 +499,30 @@ restoration on every return path, stack fault behavior, scan-loop semantics,
 memory-read bounds, reference accounting, pinning, reclamation, or the rest
 of the kernel and bootloader. No whole-kernel formal verification claim is
 permitted.
+
+
+## Linked validator epilogue and return paths (M516)
+
+M516 extends the partial instruction interpreter with abstract POP semantics,
+RAX return-value moves, and a terminal RET model. POP consumes the top
+register/value pair from the abstract saved-value stack, restores the named
+callee-saved register, and increments RSP by eight bytes. The RET model
+validates the listed RET instruction, increments RSP by eight, and transfers
+to an explicitly supplied return address.
+
+The success epilogue executes `MOV EAX,EBP`, `POP R12`, `POP RBP`,
+`POP RBX`, and the RET at offsets 0x109–0x10f. Its refinement theorem
+proves restoration of the incoming R12/RBP/RBX values, restoration of RSP to
+the function-entry value, an empty abstract saved stack, and return status 2.
+The pre-prologue invalid path executes `MOV EAX,1` and RET at 0x110–0x115,
+proving status 1 with no saved-register frame. The return-address value is
+an explicit assumption to the RET model, not a proof of the actual stack
+memory read. Linked-fetch theorems connect all epilogue and return-path
+instructions to M510's linked-byte premise.
+
+The abstract saved-value stack does not prove the actual memory reads/writes
+performed by PUSH/POP/RET, writable stack mapping, or stack-fault behavior.
+The ISA semantic interpretation and M510 linker/post-link checks remain
+trusted. The scan loop, caller memory bounds, physical mapping, reference
+updates, pinning, reclamation, and most of the kernel and bootloader remain
+open. No whole-kernel formal verification claim is permitted.

@@ -47,8 +47,18 @@ interpreter; later milestones extend it rather than silently approximating them.
 def decRsp64 (rsp : Nat) : Nat :=
   (rsp + word64Modulus - 8) % word64Modulus
 
+def incRsp64 (rsp : Nat) : Nat :=
+  (rsp + 8) % word64Modulus
+
 def guardCmp64 (left right : Nat) : X86UnsignedCmp :=
   { carry := decide (left < right), zero := decide (left = right) }
+
+def restoreSavedRegister (state : GuardState) (register : Saved) (value rsp : Nat)
+    (rest : List (Saved × Nat)) : GuardState :=
+  match register with
+  | .rbx => { state with rsp := rsp, rbx := value, saved := rest }
+  | .rbp => { state with rsp := rsp, rbp := value, saved := rest }
+  | .r12 => { state with rsp := rsp, r12 := value, saved := rest }
 
 def executeGuardScalar (op : Op) (state : GuardState) : Option GuardState :=
   match op with
@@ -87,6 +97,17 @@ def executeGuardScalar (op : Op) (state : GuardState) : Option GuardState :=
       some { state with rbp := immediate.val }
   | .clearR10d =>
       some { state with r10 := 0 }
+  | .movEaxEbp =>
+      some { state with rax := state.rbp % word32Modulus }
+  | .movEax immediate =>
+      some { state with rax := immediate.val }
+  | .pop register =>
+      match state.saved with
+      | (top, value) :: rest =>
+          if top = register then
+            some (restoreSavedRegister state register value (incRsp64 state.rsp) rest)
+          else none
+      | [] => none
   | _ => none
 
 /-- Execute one instruction fetched from the M510 typed linked-code listing. -/
@@ -400,7 +421,8 @@ theorem linked_fetch_jne_block_mask {kernel : List Nat} {base : Nat}
 /--
 A parameterized boundary runner for short linked instruction slices. It
 stops at the invalid block or the caller-selected next phase and fails closed
-if the instruction slice is incomplete.
+if the instruction slice is incomplete. A separate address-only runner is
+used when deliberately executing the invalid return block itself.
 -/
 def runGuardUntilBoundary (boundary fuel pc : Nat) (state : GuardState) :
     Option (Nat × GuardState) :=
@@ -413,6 +435,19 @@ def runGuardUntilBoundary (boundary fuel pc : Nat) (state : GuardState) :
         | none => none
         | some (next, nextState) =>
             runGuardUntilBoundary boundary fuel next nextState
+
+/-- Run to one exact address without treating the invalid block as a stop. -/
+def runGuardUntilAddress (boundary fuel pc : Nat) (state : GuardState) :
+    Option (Nat × GuardState) :=
+  if pc = boundary then some (pc, state)
+  else
+    match fuel with
+    | 0 => none
+    | fuel + 1 =>
+        match executeGuardAt pc state with
+        | none => none
+        | some (next, nextState) =>
+            runGuardUntilAddress boundary fuel next nextState
 
 /-- Execute CMP RSI,4194304; JA .invalid from the actual M510 listing. -/
 def sizeGuardExecution (size : Nat) : Option (Nat × GuardState) :=
@@ -676,5 +711,241 @@ theorem linked_fetch_clear_r10d {kernel : List Nat} {base : Nat}
     (kernel.drop (base + 0x58)).take 3 =
       (⟨0x58, .clearR10d⟩ : Line).bytes := by
   exact linked_fetch linked fetch_clear_r10d
+
+
+/-- Execute the success epilogue up to (but not including) RET. -/
+def validEpilogueExecution (state : GuardState) :
+    Option (Nat × GuardState) :=
+  runGuardUntilBoundary 0x10f 4 0x109 state
+
+/-- Execute the pre-prologue invalid return path up to (but not including) RET. -/
+def invalidReturnExecution (entryRsp : Nat) :
+    Option (Nat × GuardState) :=
+  runGuardUntilAddress 0x115 1 0x110
+    { initialGuardState 1 0 with rsp := entryRsp % word64Modulus }
+
+/-- A RET reads its caller-provided return address and advances RSP. The
+memory read itself is an explicit trusted boundary, not part of this model. -/
+def executeReturnAt (pc : Nat) (state : GuardState) (returnAddress : Nat) :
+    Option (Nat × GuardState) :=
+  match fetch pc with
+  | some line =>
+      match line.op with
+      | .ret => some (returnAddress, { state with rsp := incRsp64 state.rsp })
+      | _ => none
+  | none => none
+
+/-- The full success path: verified prologue, epilogue, then abstract RET. -/
+def validatorSuccessReturnExecution
+    (entryRsp rbx rbp r12 returnAddress : Nat) :
+    Option (Nat × GuardState) :=
+  match prologueExecution entryRsp rbx rbp r12 with
+  | some (_, prologueState) =>
+      match validEpilogueExecution prologueState with
+      | some (_, epilogueState) => executeReturnAt 0x10f epilogueState returnAddress
+      | none => none
+  | none => none
+
+/-- The invalid path returns before any prologue save has occurred. -/
+def validatorInvalidReturnExecution (entryRsp returnAddress : Nat) :
+    Option (Nat × GuardState) :=
+  match invalidReturnExecution entryRsp with
+  | some (_, state) => executeReturnAt 0x115 state returnAddress
+  | none => none
+
+/-- Exact instruction identities for the success epilogue and both RETs. -/
+theorem fetch_mov_eax_ebp :
+    fetch 0x109 = some ⟨0x109, .movEaxEbp⟩ := by decide +kernel
+
+theorem fetch_pop_r12 :
+    fetch 0x10b = some ⟨0x10b, .pop .r12⟩ := by decide +kernel
+
+theorem fetch_pop_rbp :
+    fetch 0x10d = some ⟨0x10d, .pop .rbp⟩ := by decide +kernel
+
+theorem fetch_pop_rbx :
+    fetch 0x10e = some ⟨0x10e, .pop .rbx⟩ := by decide +kernel
+
+theorem fetch_ret_success :
+    fetch 0x10f = some ⟨0x10f, .ret⟩ := by decide +kernel
+
+theorem fetch_mov_eax_one :
+    fetch 0x110 = some ⟨0x110, .movEax 1⟩ := by decide +kernel
+
+theorem fetch_ret_invalid :
+    fetch 0x115 = some ⟨0x115, .ret⟩ := by decide +kernel
+
+@[simp] theorem executeGuardAt_mov_eax_ebp (state : GuardState) :
+    executeGuardAt 0x109 state =
+      some (0x10b, { state with rax := state.rbp % word32Modulus }) := by
+  simp [executeGuardAt, fetch_mov_eax_ebp, executeGuardScalar,
+    Line.after, Line.bytes, Op.encode]
+
+@[simp] theorem executeGuardAt_pop_r12 (state : GuardState) :
+    executeGuardAt 0x10b state =
+      (match state.saved with
+       | (.r12, value) :: rest =>
+           some (0x10d, { state with rsp := incRsp64 state.rsp, r12 := value, saved := rest })
+       | _ => none) := by
+  cases hSaved : state.saved with
+  | nil =>
+      simp [executeGuardAt, fetch_pop_r12, executeGuardScalar, hSaved,
+        Line.after, Line.bytes, Op.encode]
+  | cons head rest =>
+      rcases head with ⟨top, value⟩
+      cases top <;>
+        simp [executeGuardAt, fetch_pop_r12, executeGuardScalar, hSaved,
+          Line.after, Line.bytes, Op.encode] <;> rfl
+
+@[simp] theorem executeGuardAt_pop_rbp (state : GuardState) :
+    executeGuardAt 0x10d state =
+      (match state.saved with
+       | (.rbp, value) :: rest =>
+           some (0x10e, { state with rsp := incRsp64 state.rsp, rbp := value, saved := rest })
+       | _ => none) := by
+  cases hSaved : state.saved with
+  | nil =>
+      simp [executeGuardAt, fetch_pop_rbp, executeGuardScalar, hSaved,
+        Line.after, Line.bytes, Op.encode]
+  | cons head rest =>
+      rcases head with ⟨top, value⟩
+      cases top <;>
+        simp [executeGuardAt, fetch_pop_rbp, executeGuardScalar, hSaved,
+          Line.after, Line.bytes, Op.encode] <;> rfl
+
+@[simp] theorem executeGuardAt_pop_rbx (state : GuardState) :
+    executeGuardAt 0x10e state =
+      (match state.saved with
+       | (.rbx, value) :: rest =>
+           some (0x10f, { state with rsp := incRsp64 state.rsp, rbx := value, saved := rest })
+       | _ => none) := by
+  cases hSaved : state.saved with
+  | nil =>
+      simp [executeGuardAt, fetch_pop_rbx, executeGuardScalar, hSaved,
+        Line.after, Line.bytes, Op.encode]
+  | cons head rest =>
+      rcases head with ⟨top, value⟩
+      cases top <;>
+        simp [executeGuardAt, fetch_pop_rbx, executeGuardScalar, hSaved,
+          Line.after, Line.bytes, Op.encode] <;> rfl
+
+@[simp] theorem executeGuardAt_mov_eax_one (state : GuardState) :
+    executeGuardAt 0x110 state =
+      some (0x115, { state with rax := 1 }) := by
+  simp [executeGuardAt, fetch_mov_eax_one, executeGuardScalar,
+    Line.after, Line.bytes, Op.encode, little32]
+
+theorem executeReturnAt_success (state : GuardState) (returnAddress : Nat) :
+    executeReturnAt 0x10f state returnAddress =
+      some (returnAddress, { state with rsp := incRsp64 state.rsp }) := by
+  simp [executeReturnAt, fetch_ret_success]
+
+theorem executeReturnAt_invalid (state : GuardState) (returnAddress : Nat) :
+    executeReturnAt 0x115 state returnAddress =
+      some (returnAddress, { state with rsp := incRsp64 state.rsp }) := by
+  simp [executeReturnAt, fetch_ret_invalid]
+
+/-- A 64-bit RSP increment does not wrap when the result remains in range. -/
+theorem incRsp64_of_lt (rsp : Nat) (h : rsp + 8 < word64Modulus) :
+    incRsp64 rsp = rsp + 8 := by
+  unfold incRsp64
+  exact Nat.mod_eq_of_lt h
+
+/--
+The success path restores the incoming callee-saved values and function-entry
+RSP before RET, returns status 2 in RAX, then consumes the return address.
+-/
+theorem validatorSuccessReturnExecution_refines
+    (entryRsp rbx rbp r12 returnAddress : Nat)
+    (hRsp : entryRsp < word64Modulus)
+    (hRbx : rbx < word64Modulus)
+    (hRbp : rbp < word64Modulus)
+    (hR12 : r12 < word64Modulus)
+    (hStack : 24 ≤ entryRsp) :
+    validatorSuccessReturnExecution entryRsp rbx rbp r12 returnAddress =
+      some (returnAddress, { initialGuardState 1 0 with
+        rsp := incRsp64 entryRsp
+        rax := 2
+        rbx := rbx
+        rbp := rbp
+        r12 := r12
+        r10 := 0
+        saved := [] }) := by
+  have hPrologue := prologueExecution_refines entryRsp rbx rbp r12
+    hRsp hRbx hRbp hR12 hStack
+  have hInc1 : incRsp64 (entryRsp - 24) = entryRsp - 16 := by
+    rw [incRsp64_of_lt (entryRsp - 24) (by omega)]
+    omega
+  have hInc2 : incRsp64 (entryRsp - 16) = entryRsp - 8 := by
+    rw [incRsp64_of_lt (entryRsp - 16) (by omega)]
+    omega
+  have hInc3 : incRsp64 (entryRsp - 8) = entryRsp := by
+    rw [incRsp64_of_lt (entryRsp - 8) (by omega)]
+    omega
+  have hTwoMod : 2 % word32Modulus = 2 :=
+    Nat.mod_eq_of_lt (by decide : 2 < word32Modulus)
+  simp [validatorSuccessReturnExecution, validEpilogueExecution,
+    runGuardUntilBoundary, executeReturnAt, fetch_ret_success,
+    hPrologue, hInc1, hInc2, hInc3, hTwoMod]
+
+/-- The invalid return path sets RAX=1 without creating or consuming a save frame. -/
+theorem invalidReturnExecution_refines (entryRsp : Nat)
+    (hRsp : entryRsp < word64Modulus) :
+    invalidReturnExecution entryRsp =
+      some (0x115, { initialGuardState 1 0 with rsp := entryRsp, rax := 1 }) := by
+  simp [invalidReturnExecution, runGuardUntilAddress, initialGuardState,
+    Nat.mod_eq_of_lt hRsp]
+
+theorem validatorInvalidReturnExecution_refines
+    (entryRsp returnAddress : Nat) (hRsp : entryRsp < word64Modulus) :
+    validatorInvalidReturnExecution entryRsp returnAddress =
+      some (returnAddress, { initialGuardState 1 0 with
+        rsp := incRsp64 entryRsp, rax := 1 }) := by
+  simp [validatorInvalidReturnExecution, invalidReturnExecution_refines entryRsp hRsp,
+    executeReturnAt, fetch_ret_invalid]
+
+/-- Linked-byte premises for every instruction in the success epilogue. -/
+theorem linked_fetch_mov_eax_ebp {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x109)).take 2 =
+      (⟨0x109, .movEaxEbp⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_mov_eax_ebp
+
+theorem linked_fetch_pop_r12 {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x10b)).take 2 =
+      (⟨0x10b, .pop .r12⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_pop_r12
+
+theorem linked_fetch_pop_rbp {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x10d)).take 1 =
+      (⟨0x10d, .pop .rbp⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_pop_rbp
+
+theorem linked_fetch_pop_rbx {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x10e)).take 1 =
+      (⟨0x10e, .pop .rbx⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_pop_rbx
+
+theorem linked_fetch_ret_success {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x10f)).take 1 =
+      (⟨0x10f, .ret⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_ret_success
+
+/-- Linked-byte premises for the pre-prologue invalid return path. -/
+theorem linked_fetch_mov_eax_one {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x110)).take 5 =
+      (⟨0x110, .movEax 1⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_mov_eax_one
+
+theorem linked_fetch_ret_invalid {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x115)).take 1 =
+      (⟨0x115, .ret⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_ret_invalid
 
 end ProjectAssembly.Ext4.Validator
