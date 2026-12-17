@@ -1998,3 +1998,34 @@ checked all 40 bytes, 13 instruction boundaries, five signed relative
 destinations and five immediates. NASM, Lean and QEMU are unavailable
 locally; exact-head CI is authoritative. Next certify the cache-policy
 range callee.
+
+M561 exact-head validation: PR #491, head 4797569289d4654aa5ad10474f47c22a6dc92db1,
+Actions run 50057389611 (#3852). Lean built 139 jobs with warnings fatal;
+axiom audit checked 7,682 declarations within propext, Classical.choice
+and Quot.sound; unchecked-proof fixture rejected. Both mandatory jobs
+passed, including native assembly/link, QEMU/OVMF boot and fault-path
+validation. Auto-merge commit e3e04b6a20369a685c8f05e80f808100c6a460c7.
+
+## Linked WB cache range preflight (M562)
+
+M562 — Linked WB cache range preflight
+
+BootCacheRangePreflight.lean binds 121 bytes at cache_policy_range_is_wb
+through the reserved-field guard (29 instructions, eight relative
+destinations and ten decoded immediate/field operands). The WB entry
+saves six incoming registers in byte memory, sets the required type to
+6, reserves 40 unwritten local bytes and copies the arguments. The model
+proves frame size/alignment, saved-word view and preservation of the
+return word and of flags/reserved loads under explicit separation.
+It models the five ordered input checks and the required, unknown and
+reserved metadata flag checks with distinct error edges and masked RAX.
+
+The shared UC entry, CR0/PAT/MTRR snapshot and range/segment validation,
+error epilogue, real register/flag semantics, nonwrapping runtime stack
+and actual memory mappings remain obligations. No production instructions
+change and no tests retire. Next certify the CR0/physical-width guards.
+
+Local objdump extraction and comparison of M560 and M561 archived native
+kernels matched all 121 bytes; eight signed relative destinations and ten
+operands were independently checked against M561 artifact 17118258027.
+NASM, Lean and QEMU unavailable locally; exact-head CI is authoritative.

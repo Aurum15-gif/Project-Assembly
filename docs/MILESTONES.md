@@ -647,3 +647,4 @@ Notes:
 | M558 | Certify planner rejection and return epilogue | [progress note](progress/assembly-m558-progress-info.txt) |
 | M559 | Certify descriptor lookup preflight | [progress note](progress/assembly-m559-progress-info.txt) |
 | M560 | Certify descriptor scan and helper return | [progress note](progress/assembly-m560-progress-info.txt) |
+| M561 | Certify linked write-back cache wrapper | [progress note](progress/assembly-m561-progress-info.txt) |

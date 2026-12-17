@@ -15,3 +15,10 @@ checked all 40 bytes, 13 instruction boundaries, five signed relative
 destinations and five immediates. NASM, Lean and QEMU are unavailable
 locally; exact-head CI is authoritative. Next certify the cache-policy
 range callee.
+
+M561 exact-head validation: PR #491, head 4797569289d4654aa5ad10474f47c22a6dc92db1,
+Actions run 50057389611 (#3852). Lean built 139 jobs with warnings fatal;
+axiom audit checked 7,682 declarations within propext, Classical.choice
+and Quot.sound; unchecked-proof fixture rejected. Both mandatory jobs
+passed, including native assembly/link, QEMU/OVMF boot and fault-path
+validation. Auto-merge commit e3e04b6a20369a685c8f05e80f808100c6a460c7.
