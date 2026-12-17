@@ -255,7 +255,8 @@ theorem framed_reject {kernel : List Nat} {entry : Nat} {l : Layout}
     linkedRun kernel entry l i m sp regs =
       some (.framedReject (initDiagnostics l i (BootRangeByteStack.saveBytes m sp regs)) (sp - 48 - 8)) := by
   rw [linked_refines linked]
-  simp [run, early, bad, specOperands]
+  simp only [run, ite_eq_left early, ite_eq_right bad]
+  rfl
 
 theorem accepts {kernel : List Nat} {entry : Nat} {l : Layout}
     (linked : Linked kernel entry l) (i : Inputs) (m : ByteMemory)
@@ -265,7 +266,9 @@ theorem accepts {kernel : List Nat} {entry : Nat} {l : Layout}
       some (.ready (initDiagnostics l i (BootRangeByteStack.saveBytes m sp regs))
         (sp - 48 - 8) ⟨requestEnd i, i.array.val, i.stored.val, 0⟩) := by
   rw [linked_refines linked]
-  simp [run, early, safe, valid, specOperands]
+  have ready : requestEnd i < word64Modulus ∧ metadataValid specOperands i := ⟨safe, valid⟩
+  simp only [run, ite_eq_left early, ite_eq_left ready]
+  rfl
 
 /-- M546 supplies the additional no-wrap premise that this helper does
 not check independently. The loop may use it only for the same stable
