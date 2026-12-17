@@ -1,0 +1,15 @@
+M538 — Preserve startup context across linked range emission
+
+BootContextPreserve.lean derives preservation of all 120 context bytes
+across the certified save and publication stores using the checked M536
+allocation geometry. The composition uses actual modeled QWORD/QWORD/
+DWORD context loads after the six saves in the M531 linked tail result,
+and establishes unchanged pointers, capacity and flags after publication.
+It composes the M537 initialization and M535/M536 return slices.
+
+The composition is conditional on the stated snapshot boundaries, not
+a continuous planner execution. Intervening planner/callback effects,
+guard acceptance, actual stack position, input widths and mapped
+nonaliasing memory remain explicit obligations. No production bytes or
+existing tests change. Local Lean/NASM/QEMU unavailable; exact-head CI
+required.

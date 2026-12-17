@@ -1212,3 +1212,32 @@ paging-info loads, other context fields and stable mapped nonaliasing
 memory remain explicit obligations. The external linked-artifact checker
 and modeled ISA effects are trusted. No production instructions or
 existing regression tests are removed. Exact-head CI required.
+
+M537 exact-head validation: PR #465, head
+4be17dfe06242b368d26ee85e308fe16ff9d329f, Actions run 50000033332.
+Both mandatory jobs passed, including Lean 4.37.0 --wfail, the 3,346-declaration
+axiom audit (only propext, Classical.choice, Quot.sound), negative proof
+fixture, native build, artifact audits and all required QEMU tests.
+Auto-merge produced a06310ac37e0ecac8356426132c1d6131d3a799d.
+
+## Context preservation across range emission (M538)
+
+`BootContextPreserve.lean` derives preservation of every byte of the
+120-byte startup context across the certified six PUSH stores, four
+range-record MOV stores and count INC from the linked M536 allocation
+geometry. It proves that the byte-loaded plan pointer, array pointer,
+capacity and flags after the saves and publication match the incoming
+context. `linkedStaticContextPreserved` uses the loaded context in the
+linked tail result, rather than passing only a separate abstract value.
+`linkedInitializedContextPreserved` composes M537 initialization and
+M536/M535 byte publication and stack return over the stated snapshots.
+
+This closes the context write-footprint obligation of the emitter's
+modeled successful save/publication path. It is not a continuous trace
+from startup through the planner: the intervening instructions and
+callbacks must establish the emitter's entry snapshot and guard boundary.
+Actual stack position, mapped stable byte memory, physical translation
+nonaliasing, remaining context loads, input register widths and
+planner/callback effects remain obligations. Existing linked byte
+certificates are reused; no production instructions or tests change.
+Exact-head CI required.
