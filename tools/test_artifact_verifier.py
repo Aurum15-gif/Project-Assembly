@@ -80,6 +80,7 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (ORIGINAL_SETUP_START, "ext4_original_directory_lookup_stream_setup"),
         (ORIGINAL_SETUP_START + 73, "ext4_original_directory_lookup_stream_setup_end"),
         (SCRATCH_OFFSET, "ext4_range_scratch"),
+        (SCRATCH_OFFSET + 4096, "ext4_range_scratch_end"),
     )
     return bytes(image), map_text + "".join(
         f"{address:x} {address:x} 0 1 {name}\n" for address, name in symbols
@@ -232,6 +233,9 @@ class ArtifactVerifierTests(unittest.TestCase):
         bad = map_text.replace(
             "1ec000 1ec000 0 1 ext4_range_scratch",
             "1ed000 1ed000 0 1 ext4_range_scratch",
+        ).replace(
+            "1ed000 1ed000 0 1 ext4_range_scratch_end",
+            "1ee000 1ee000 0 1 ext4_range_scratch_end",
         )
         with self.assertRaisesRegex(ValueError, "LEA"):
             validate_kernel(kernel, bad)
