@@ -16,7 +16,10 @@ input_file bootPlannerPreflightBytes where
 input_file bootPlannerOverlapRestBytes where
   path := "formal/ProjectAssembly/BootPlannerOverlapRest.hex"
 
+input_file bootPlannerRawMapBytes where
+  path := "formal/ProjectAssembly/BootPlannerRawMap.hex"
+
 @[default_target]
 lean_lib ProjectAssembly where
   srcDir := "formal"
-  needs := #[ext4ValidatorBytes, bootPlannerEntryBytes, bootPlannerPreflightBytes, bootPlannerOverlapRestBytes]
+  needs := #[ext4ValidatorBytes, bootPlannerEntryBytes, bootPlannerPreflightBytes, bootPlannerOverlapRestBytes, bootPlannerRawMapBytes]

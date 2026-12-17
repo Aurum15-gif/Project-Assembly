@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M543)
+## Stage 7 status and next steps (M544)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -333,10 +333,18 @@ Debian userland needs much more, in roughly this order:
    against four source records, then the output range array against those
    same four records. All eight helper calls and their context-rejection
    branches are bound to the linked kernel.
-   Next prove the planner's subsequent input-record descriptor/version
-   validation, remaining context loads and page mappings, descriptor/cache
-   callbacks, and actual stack/local preservation through the callback path,
-   normalization, installation and rewalk, then block-copy
+   M544 certifies the next 196 linked bytes from planner PC 0x2b0 through
+   PC 0x374. It validates the BootInfo magic, version, size and reserved
+   fields; UEFI descriptor version and size bounds; nonzero map pointer,
+   nonzero map size and the 1 MiB limit; checked exclusive-end arithmetic;
+   raw-map start/end stack locals; exact descriptor-size divisibility; and
+   agreement with the memory-map descriptor count. All 13 conditional
+   branches are bound to their linked input, descriptor, overflow or
+   memory-map rejection labels.
+   Next prove the seven raw-map overlap CALL sites and the descriptor-array
+   validation/calls, then remaining context loads and page mappings,
+   descriptor/cache callbacks, and actual stack/local preservation through
+   the callback path, normalization, installation and rewalk, then block-copy
    semantics and the alternate caller/direct-map arena provenance, followed
    by reference updates, pin-map construction and the reclamation loop.
 3. **Processes.** `fork`/`vfork`/`clone` with copied or copy-on-write address
