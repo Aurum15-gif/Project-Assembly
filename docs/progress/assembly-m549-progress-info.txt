@@ -21,3 +21,10 @@ mismatches.
 Local Python structural verification and objdump on the successful M547
 artifact confirmed all 130 bytes, eight branches and two LEA destinations.
 NASM, Lean and QEMU are unavailable locally; exact-head CI is authoritative.
+
+M549 exact-head validation: PR #479, head 6fa16ea489f2217ef035b5215ff5f9880b8c7f2f,
+Actions run 50040381950. Lean 4.37.0 built 103 jobs, axiom audit checked
+5,206 declarations with only allowlisted propext, Classical.choice and
+Quot.sound; unchecked-proof fixture rejected. Both mandatory jobs passed,
+including assembly/link and QEMU/OVMF boot. Auto-merge commit
+e1cbff29c81429ee975c4029a1afdc6003be85b9.

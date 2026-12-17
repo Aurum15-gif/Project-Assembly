@@ -34,7 +34,10 @@ input_file bootPlannerPagingValidationBytes where
 input_file bootPlannerCacheImageBytes where
   path := "formal/ProjectAssembly/BootPlannerCacheImage.hex"
 
+input_file bootPlannerOutputInitBytes where
+  path := "formal/ProjectAssembly/BootPlannerOutputInit.hex"
+
 @[default_target]
 lean_lib ProjectAssembly where
   srcDir := "formal"
-  needs := #[ext4ValidatorBytes, bootPlannerEntryBytes, bootPlannerPreflightBytes, bootPlannerOverlapRestBytes, bootPlannerRawMapBytes, bootPlannerRawOverlapBytes, bootPlannerDescriptorArrayBytes, bootPlannerDescriptorOverlapBytes, bootPlannerPagingValidationBytes, bootPlannerCacheImageBytes]
+  needs := #[ext4ValidatorBytes, bootPlannerEntryBytes, bootPlannerPreflightBytes, bootPlannerOverlapRestBytes, bootPlannerRawMapBytes, bootPlannerRawOverlapBytes, bootPlannerDescriptorArrayBytes, bootPlannerDescriptorOverlapBytes, bootPlannerPagingValidationBytes, bootPlannerCacheImageBytes, bootPlannerOutputInitBytes]

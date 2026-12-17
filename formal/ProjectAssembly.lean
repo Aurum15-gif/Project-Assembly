@@ -41,3 +41,4 @@ import ProjectAssembly.BootPlannerDescriptorArray
 import ProjectAssembly.BootPlannerDescriptorOverlap
 import ProjectAssembly.BootPlannerPagingValidation
 import ProjectAssembly.BootPlannerCacheImage
+import ProjectAssembly.BootPlannerOutputInit

@@ -1620,3 +1620,34 @@ mismatches.
 Local Python structural verification and objdump on the successful M547
 artifact confirmed all 130 bytes, eight branches and two LEA destinations.
 NASM, Lean and QEMU are unavailable locally; exact-head CI is authoritative.
+
+M549 exact-head validation: PR #479, head 6fa16ea489f2217ef035b5215ff5f9880b8c7f2f,
+Actions run 50040381950. Lean 4.37.0 built 103 jobs, axiom audit checked
+5,206 declarations with only allowlisted propext, Classical.choice and
+Quot.sound; unchecked-proof fixture rejected. Both mandatory jobs passed,
+including assembly/link and QEMU/OVMF boot. Auto-merge commit
+e1cbff29c81429ee975c4029a1afdc6003be85b9.
+
+## Plan and output-range initialization (M550)
+
+M550 — Plan and output-range initialization
+
+BootPlannerOutputInit.lean certifies the 51-byte linked slice at planner
+PC 0x6f8 through 0x72b (exclusive). It models all 17 instructions,
+including the two forward zero REP STOSQ spans and the three little-endian
+plan field stores. The first span clears all 88 plan bytes; the second
+clears all 24*capacity range bytes. It proves a zero-span base and
+single-QWORD extension, the accepted execution and final register state,
+the complete plan-byte specification, zero range bytes, and preservation
+outside both intervals. Prior plan/capacity/pointer bounds and paging-mode
+selection are carried forward under explicit disjointness and stable
+snapshot premises.
+
+Physical translation, actual frame/RBX/RBP provenance, absence of faults,
+hardware REP iteration and stable source bytes during the clears remain
+refinement premises. No production instructions change and no tests retire.
+The next slice is the four kernel-section emission calls.
+
+Local objdump and Python extraction of the M547 successful native artifact
+confirmed the contiguous 51 bytes and 17 instruction boundaries. NASM,
+Lean and QEMU are unavailable locally; exact-head CI is authoritative.

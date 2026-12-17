@@ -635,3 +635,4 @@ Notes:
 | M546 | Certify descriptor-array preflight and checked bounds | [progress note](progress/assembly-m546-progress-info.txt) |
 | M547 | Certify descriptor-array overlap calls | [progress note](progress/assembly-m547-progress-info.txt) |
 | M548 | Certify paging metadata validation | [progress note](progress/assembly-m548-progress-info.txt) |
+| M549 | Certify cache and kernel-image preflight | [progress note](progress/assembly-m549-progress-info.txt) |
