@@ -289,6 +289,7 @@ theorem run_done_index {S : Type} (o : Operands) (i : Inputs) (cb : Callbacks S)
   induction ds generalizing index f with
   | nil =>
     simp [run] at h
+    simp only [List.length_nil, Nat.add_zero]
     omega
   | cons d ds ih =>
     cases step : iteration o i cb d f with
