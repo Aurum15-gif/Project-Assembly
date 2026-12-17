@@ -118,7 +118,7 @@ instance (a b : Nat) : Decidable (definedPair a b) := by
   infer_instance
 
 theorem same_type (a : Nat) : combine specOperands a a = some a := by
-  simp only [combine, ite_eq_left (Eq.refl a)]
+  simp [combine]
 
 theorem uc_left (a : Nat) : combine specOperands 0 a = some 0 := by
   by_cases h : a = 0
@@ -159,16 +159,19 @@ theorem rejects_undefined (a b : Nat) (bad : ¬ definedPair a b) :
   have ne : a ≠ b := fun h => bad (Or.inl h)
   have na : a ≠ 0 := fun h => bad (Or.inr (Or.inl h))
   have nb : b ≠ 0 := fun h => bad (Or.inr (Or.inr (Or.inl h)))
+  change (if a = b then some a else if a = 0 then some 0 else
+    if b = 0 then some 0 else if a = 6 then
+      if b = 4 then some 4 else none
+    else if a = 4 then if b = 6 then some 4 else none else none) = none
+  rw [ite_eq_right ne, ite_eq_right na, ite_eq_right nb]
   by_cases wb : a = 6
   · have nw : b ≠ 4 := fun h => bad (Or.inr (Or.inr (Or.inr (Or.inl ⟨wb, h⟩))))
-    simp only [combine, specOperands, ite_eq_right ne, ite_eq_right na, ite_eq_right nb,
-      ite_eq_left wb, ite_eq_right nw]
-  · by_cases wt : a = 4
+    rw [ite_eq_left wb, ite_eq_right nw]
+  · rw [ite_eq_right wb]
+    by_cases wt : a = 4
     · have nw : b ≠ 6 := fun h => bad (Or.inr (Or.inr (Or.inr (Or.inr ⟨wt, h⟩))))
-      simp only [combine, specOperands, ite_eq_right ne, ite_eq_right na, ite_eq_right nb,
-        ite_eq_right wb, ite_eq_left wt, ite_eq_right nw]
-    · simp only [combine, specOperands, ite_eq_right ne, ite_eq_right na, ite_eq_right nb,
-        ite_eq_right wb, ite_eq_right wt]
+      rw [ite_eq_left wt, ite_eq_right nw]
+    · rw [ite_eq_right wt]
 
 def resolved (o : Operands) (current incoming count : Nat) : Option (Nat × Nat) :=
   if count = 0 then some (incoming, o.initialCount)
@@ -227,13 +230,11 @@ set_option maxHeartbeats 2000000 in
 theorem run_preserved (o : Operands) (l : Layout) (s : State) :
     Preserved (run o l s) s := by
   unfold run
-  cases h : resolved o s.frame.regs.r15 s.rcx s.r9 with
+  cases resolved o s.frame.regs.r15 s.rcx s.r9 with
   | none =>
-    rw [h]
     exact ⟨rfl, rfl, rfl, rfl, rfl⟩
   | some v =>
     rcases v with ⟨ty, n⟩
-    rw [h]
     exact update_preserved s _ ty n
 
 def linkedRun (kernel : List Nat) (entry : Nat) (l : Layout) (s : State) :
