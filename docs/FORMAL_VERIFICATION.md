@@ -833,3 +833,45 @@ locally. Five privilege-dependent bootstrap tests skipped. Separate
 kernel reductions checked a high-half pointer, nonzero upper argument
 bits, a valid typed record, legacy rejection, an accepted checksum tail
 at nonzero offset and a truncated header.
+
+Both required checks passed on 36dbcee6173089c7efa14ed96377bfdfacab92bd
+in Actions run 49979994077. PR #452 merged automatically as
+c4004c5bc3573322ccc74bb5625a5253b07b500f. The pinned BusyBox 1.37.0
+fixture booted in QEMU and completed the Stage 6 scripted shell test.
+A separate differential run matched the model on 36,000 native calls
+with nonzero upper argument bits, including all three return statuses.
+
+## Verify the complete linked directory scan (M525)
+
+In `Ext4ValidatorScan.lean`, `linkedScan_refines` executes .record
+at 0x5b through .done at 0x109, starting with R10 = 0 and RBP = 2.
+The final RBP equals M503's `validateDirectory`. This includes empty
+directories, matching EOF, invalid cursors with nonzero high bits, and
+a later parse failure after a matching record. Each iteration checks
+its instructions against the linked bytes and takes the actual PC and
+registers from the preceding step.
+
+`linkedScanSuffix_refines` handles any aligned offset at or below RSI,
+including an earlier cursor match. M509 supplies a sufficient iteration
+bound of one per eight remaining bytes plus one. `ScanStop` witnesses a
+contiguous sequence of successfully parsed records up to the final R10.
+The scan reaches EOF with status 0 or 2, or stops before EOF at a record
+that fails to parse, with status 1. `linkedScan_malformedTail` proves the
+latter even with incoming status 0. The six input registers, RSP and saved
+values survive every iteration.
+
+Assumptions remain M510's linked-image premise, the modeled instruction
+semantics, M524's `ScanInput` for a stable snapshot and an abstract stack.
+Entry guards, prologue and return still need composition with this trace.
+Physical memory mapping, snapshot stability, callers, reference updates,
+pinning, reclamation and the rest of the system remain open. This proof
+changes no kernel instructions or tests.
+
+Local Lean 4.37.0 build with warnings as errors and the pinned audit of
+2,117 declarations passed. Only propext, Classical.choice and Quot.sound
+were allowed. The negative axiom fixture, Leanchecker replay, make check,
+make native-build, linked image audit and QEMU readiness boot passed
+locally. Five privilege-dependent bootstrap tests skipped. Ten independent
+Lean kernel reductions checked empty, deleted and active records, high
+cursors, partial tails, a slash and an invalid inode. The optional
+wrong-parent test timing mismatch and unmeasured Debian baseline remain.

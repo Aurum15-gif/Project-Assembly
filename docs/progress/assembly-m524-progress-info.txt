@@ -37,3 +37,10 @@ locally. Five privilege-dependent bootstrap tests skipped. Separate
 kernel reductions checked a high-half pointer, nonzero upper argument
 bits, a valid typed record, legacy rejection, an accepted checksum tail
 at nonzero offset and a truncated header.
+
+Both required checks passed on 36dbcee6173089c7efa14ed96377bfdfacab92bd
+in Actions run 49979994077. PR #452 merged automatically as
+c4004c5bc3573322ccc74bb5625a5253b07b500f. The pinned BusyBox 1.37.0
+fixture booted in QEMU and completed the Stage 6 scripted shell test.
+A separate differential run matched the model on 36,000 native calls
+with nonzero upper argument bits, including all three return statuses.
