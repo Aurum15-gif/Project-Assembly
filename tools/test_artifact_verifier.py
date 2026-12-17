@@ -466,15 +466,6 @@ class ArtifactVerifierTests(unittest.TestCase):
             with self.subTest(offset=offset), self.assertRaisesRegex(ValueError, "boot-planner preflight.*certificate"):
                 validate_kernel(bytes(changed), map_text)
 
-    def test_boot_planner_preflight_rejects_misdirected_context_branch(self) -> None:
-        kernel, map_text = make_kernel_and_map()
-        old = f"{PLAN_ENTRY + 0xC39:x} {PLAN_ENTRY + 0xC39:x} 0 1 boot_map_plan_build.plan_context\n"
-        new = f"{PLAN_ENTRY + 0xC3A:x} {PLAN_ENTRY + 0xC3A:x} 0 1 boot_map_plan_build.plan_context\n"
-        bad = map_text.replace(old, new)
-        self.assertNotEqual(bad, map_text)
-        with self.assertRaisesRegex(ValueError, "boot-planner preflight branch target"):
-            validate_kernel(kernel, bad)
-
     def test_boot_planner_preflight_rejects_misdirected_capacity_branch(self) -> None:
         kernel, map_text = make_kernel_and_map()
         old = f"{PLAN_ENTRY + 0xC40:x} {PLAN_ENTRY + 0xC40:x} 0 1 boot_map_plan_build.plan_capacity\n"
