@@ -47,3 +47,4 @@ import ProjectAssembly.BootPlannerBootInfoPage
 import ProjectAssembly.BootPlannerRawMapPage
 import ProjectAssembly.BootPlannerApPage
 import ProjectAssembly.BootPlannerAcpiLoop
+import ProjectAssembly.BootPlannerFramebuffer

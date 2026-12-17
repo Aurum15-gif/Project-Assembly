@@ -1812,3 +1812,35 @@ framebuffer mapping sequence.
 Local objdump extraction from the M547 successful linked artifact and
 independent displacement/immediate decoding checked the 187 bytes.
 NASM, Lean and QEMU are unavailable locally; exact-head CI is authoritative.
+
+M555 exact-head validation: PR #485, head 1382b9b7dd1862bd25215543abbb213306f7e4d8,
+Actions run 50047629709. Lean 4.37.0 built 121 jobs, axiom audit checked
+6,525 declarations with only allowlisted propext, Classical.choice and
+Quot.sound; unchecked-proof fixture rejected. Both mandatory jobs passed,
+including assembly/link, QEMU/OVMF boot and fault-path validation.
+Auto-merge commit 27ec22abaa054f559344b321fe0f8e10f1414409.
+
+## Framebuffer page-rounded mapping sequence (M556)
+
+M556 — Framebuffer page-rounded mapping sequence
+
+BootPlannerFramebuffer.lean binds the 209-byte slice from planner PC
+0xac2 through 0xb93 (exclusive). It checks 12 relative destinations,
+including the overlap-count diagnostic read, and 12 immediate operands.
+The model composes M553's page-rounded extent and independent carry
+guards, with M549's captured PAT[3] UC premise. It proves missing,
+both overflow, overlapping-descriptor, non-UC and emission error paths,
+and successful publication with the decoded MMIO type, RW/NX/PWT/PCD
+flags and framebuffer owner. It models both descriptor-present and
+descriptor-absent provenance updates, including the saved frame locals.
+
+The descriptor result and overlap diagnostic must correspond to the
+same actual helper invocation; mapped BootInfo/cache snapshots, physical
+registers/stack, actual diagnostic and provenance stores, and callee
+implementation refinement remain explicit premises. No production
+instructions change and no tests retire. Next certify normalization,
+table estimation and final planner sealing.
+
+Local objdump extraction from the successful M547 native artifact and
+independent displacement/immediate decoding checked the 209-byte window.
+NASM, Lean and QEMU are unavailable locally; exact-head CI is authoritative.
