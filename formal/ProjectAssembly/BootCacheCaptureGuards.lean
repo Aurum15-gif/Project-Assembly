@@ -120,17 +120,49 @@ theorem ready_iff (s : State) :
       (s.rbx ≠ 0 ∧ (s.rbx &&& 7) = 0) ∧
       (s.rbp ≠ 0 ∧ (s.rbp &&& 7) = 0) ∧
       s.r15 ≠ 0 ∧ s.r15 ≤ 32 := by
-  by_cases a : s.r12 = 0 ∨ (s.r12 &&& 7) ≠ 0
-  · simp [route, specOperands, a] at * <;> tauto
-  · by_cases b : s.r13 = 0 ∨ (s.r13 &&& 7) ≠ 0
-    · simp [route, specOperands, a, b] at * <;> tauto
-    · by_cases c : s.rbx = 0 ∨ (s.rbx &&& 7) ≠ 0
-      · simp [route, specOperands, a, b, c] at * <;> tauto
-      · by_cases d : s.rbp = 0 ∨ (s.rbp &&& 7) ≠ 0
-        · simp [route, specOperands, a, b, c, d] at * <;> tauto
-        · by_cases e : s.r15 = 0 ∨ 32 < s.r15
-          · simp [route, specOperands, a, b, c, d, e] at * <;> tauto
-          · simp [route, specOperands, a, b, c, d, e] at * <;> tauto
+  constructor
+  · intro h
+    have h12nz : s.r12 ≠ 0 := by
+      intro hz
+      simp [route, specOperands, hz] at h
+    have h12align : (s.r12 &&& 7) = 0 := by
+      by_contra hz
+      simp [route, specOperands, h12nz, hz] at h
+    have h13nz : s.r13 ≠ 0 := by
+      intro hz
+      simp [route, specOperands, h12nz, h12align, hz] at h
+    have h13align : (s.r13 &&& 7) = 0 := by
+      by_contra hz
+      simp [route, specOperands, h12nz, h12align, h13nz, hz] at h
+    have hbnz : s.rbx ≠ 0 := by
+      intro hz
+      simp [route, specOperands, h12nz, h12align, h13nz, h13align, hz] at h
+    have hbalign : (s.rbx &&& 7) = 0 := by
+      by_contra hz
+      simp [route, specOperands, h12nz, h12align, h13nz, h13align, hbnz, hz] at h
+    have hpnz : s.rbp ≠ 0 := by
+      intro hz
+      simp [route, specOperands, h12nz, h12align, h13nz, h13align, hbnz, hbalign, hz] at h
+    have hpalign : (s.rbp &&& 7) = 0 := by
+      by_contra hz
+      simp [route, specOperands, h12nz, h12align, h13nz, h13align,
+        hbnz, hbalign, hpnz, hz] at h
+    have h15nz : s.r15 ≠ 0 := by
+      intro hz
+      simp [route, specOperands, h12nz, h12align, h13nz, h13align,
+        hbnz, hbalign, hpnz, hpalign, hz] at h
+    have h15le : s.r15 ≤ 32 := by
+      by_contra hnot
+      have hlarge : 32 < s.r15 := by omega
+      simp [route, specOperands, h12nz, h12align, h13nz, h13align,
+        hbnz, hbalign, hpnz, hpalign, h15nz, hlarge] at h
+    exact ⟨⟨h12nz, h12align⟩, ⟨h13nz, h13align⟩,
+      ⟨hbnz, hbalign⟩, ⟨hpnz, hpalign⟩, h15nz, h15le⟩
+  · rintro ⟨⟨h12nz, h12align⟩, ⟨h13nz, h13align⟩,
+      ⟨hbnz, hbalign⟩, ⟨hpnz, hpalign⟩, h15nz, h15le⟩
+    have h15not : ¬ 32 < s.r15 := by omega
+    simp [route, specOperands, h12nz, h12align, h13nz, h13align,
+      hbnz, hbalign, hpnz, hpalign, h15nz, h15not]
 
 theorem local_zero (l : Layout) (s : State) (i : Nat) (hi : i < 8) :
     (run specOperands l s).2 (s.rsp + 128 + i) = 0 := by
@@ -170,6 +202,6 @@ theorem linked_refines {kernel : List Nat} {entry : Nat} {l : Layout}
       destinations (window kernel entry) (entry + 32) = expectedTargets l ∧
       entry + 151 = l.ready :=
     ⟨linked.size, linked.bytes, linked.targets, linked.ready⟩
-  rw [linkedRun, if_pos certified, linked.bytes, operands_match]
+  rw [linkedRun, ite_eq_left certified, linked.bytes, operands_match]
 
 end ProjectAssembly.BootCacheCaptureGuards
