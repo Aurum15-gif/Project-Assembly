@@ -12,8 +12,10 @@ return-word span through the traversal; the linked epilogue restores RBX,
 R12–R15, preserves RBP, restores the caller return word and returns with
 RSP equal to the original entry RSP plus eight.
 
-The theorem covers the variable route only (fixed MTRR disabled or address
-at/above 1 MiB). It does not prove fixed-MTRR selection, actual virtual/physical
+The theorem is independent of the pre-entry R8/R9/RCX/R10 values because the
+linked selection entry initializes the counters and the loop initializes
+its row temporaries before use. It covers the variable route only (fixed MTRR
+disabled or address at/above 1 MiB). It does not prove fixed-MTRR selection, actual virtual/physical
 mapping, row-storage provenance, or derivation of the count, width and
 non-aliasing premises from the real callers. Normalization, installation,
 re-walk, block-copy semantics, alternate caller/direct-map arena provenance,
