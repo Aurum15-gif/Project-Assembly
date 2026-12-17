@@ -28,7 +28,7 @@ def _elf_fixture(
     bss_address: int = 0x3000,
     bss_size: int = 0x1000,
 ) -> bytes:
-    """Build a linked ELF with a populated rodata and empty data section.
+    """Build a linked ELF with configurable file-backed and BSS sections.
 
     Relocation tuples are (section_offset, symbol_index, type, addend).
     Symbol index 1 is kernel_entry and 2 is __kernel_memory_size.
