@@ -222,6 +222,8 @@ theorem run_accepts (i : Inputs) (s : Machine) (valid : Valid i) :
   have hDescNonzero : i.bootInfo.descriptorSize ≠ 0 := by omega
   have hDescLow : ¬ i.bootInfo.descriptorSize < 40 := by omega
   have hDescHigh : ¬ i.bootInfo.descriptorSize > 4096 := by omega
+  have hMapSizeBound := valid.mapSizeBound
+  have hMapSizeLow : ¬ 0x100000 < i.bootInfo.memoryMapSize := by omega
   have hEndMod :
       (i.bootInfo.memoryMapPointer + i.bootInfo.memoryMapSize) %
         word64Modulus =
@@ -243,7 +245,7 @@ theorem run_accepts (i : Inputs) (s : Machine) (valid : Valid i) :
     valid.header.version, valid.header.size, valid.header.reserved,
     valid.header.descriptorVersion, valid.header.descriptorSizeMin,
     valid.header.descriptorSizeMax, valid.mapPointerNonzero,
-    valid.mapSizeNonzero, valid.mapSizeBound, valid.mapSizeDivisible,
+    valid.mapSizeNonzero, hMapSizeLow, valid.mapSizeDivisible,
     valid.descriptorCountMatches, hDescNonzero, hDescLow, hDescHigh,
     hEndMod, hNoCarryDecide, hQuotientMod]
 
@@ -273,9 +275,10 @@ theorem run_rejects_map_end_overflow (i : Inputs) (s : Machine)
   have hDescMax := header.descriptorSizeMax
   have hDescLow : ¬ i.bootInfo.descriptorSize < 40 := by omega
   have hDescHigh : ¬ i.bootInfo.descriptorSize > 4096 := by omega
+  have hMapSizeLow : ¬ 0x100000 < i.bootInfo.memoryMapSize := by omega
   simp [run, step, header.magic, header.version, header.size,
     header.reserved, header.descriptorVersion, pointerNonzero,
-    sizeNonzero, sizeBound, hDescLow, hDescHigh, overflow]
+    sizeNonzero, hMapSizeLow, hDescLow, hDescHigh, overflow]
 
 theorem run_rejects_partial_descriptor (i : Inputs) (s : Machine)
     (header : HeaderValid i)
@@ -299,9 +302,10 @@ theorem run_rejects_partial_descriptor (i : Inputs) (s : Machine)
   have hDescNonzero : i.bootInfo.descriptorSize ≠ 0 := by omega
   have hDescLow : ¬ i.bootInfo.descriptorSize < 40 := by omega
   have hDescHigh : ¬ i.bootInfo.descriptorSize > 4096 := by omega
+  have hMapSizeLow : ¬ 0x100000 < i.bootInfo.memoryMapSize := by omega
   simp [run, step, header.magic, header.version, header.size,
     header.reserved, header.descriptorVersion, pointerNonzero,
-    sizeNonzero, sizeBound, hNoCarryDecide, hDescNonzero,
+    sizeNonzero, hMapSizeLow, hNoCarryDecide, hDescNonzero,
     hDescLow, hDescHigh, remainderNonzero]
 
 theorem run_rejects_descriptor_count_mismatch (i : Inputs) (s : Machine)
@@ -328,6 +332,7 @@ theorem run_rejects_descriptor_count_mismatch (i : Inputs) (s : Machine)
   have hDescNonzero : i.bootInfo.descriptorSize ≠ 0 := by omega
   have hDescLow : ¬ i.bootInfo.descriptorSize < 40 := by omega
   have hDescHigh : ¬ i.bootInfo.descriptorSize > 4096 := by omega
+  have hMapSizeLow : ¬ 0x100000 < i.bootInfo.memoryMapSize := by omega
   have hQuotientFits : i.bootInfo.memoryMapSize /
       i.bootInfo.descriptorSize < 2^32 := by
     have hdiv :
@@ -341,7 +346,7 @@ theorem run_rejects_descriptor_count_mismatch (i : Inputs) (s : Machine)
     Nat.mod_eq_of_lt hQuotientFits
   simp [run, step, header.magic, header.version, header.size,
     header.reserved, header.descriptorVersion, pointerNonzero,
-    sizeNonzero, sizeBound, hNoCarryDecide, hDescNonzero,
+    sizeNonzero, hMapSizeLow, hNoCarryDecide, hDescNonzero,
     hDescLow, hDescHigh, divisible,
     hQuotientMod, countMismatch]
 
