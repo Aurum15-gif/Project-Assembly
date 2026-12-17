@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M586)
+## Stage 7 status and next steps (M587)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -397,8 +397,10 @@ Debian userland needs much more, in roughly this order:
    callee-saved pushes, 144-byte local reservation and argument-register
    binding. M585 certifies the four pointer null/alignment guards, capacity
    bounds and initial local zero store. Normalization remains open.
-   Next certify capture pointer extents and pairwise disjointness before any
-   output write, then prove variable-MTRR normalization, live re-walk,
+   M586 certifies capture pointer extents and all six pairwise disjointness
+   checks. M587 certifies the linked MSR/MTRR/PAT feature checks, paging-valid
+   flag and CPU/paging physical-address-width agreement. Next certify live
+   CR0 checks and output initialization, then prove variable-MTRR normalization, live re-walk,
    block-copy semantics, alternate caller/direct-map arena provenance,
    reference updates, pinning and the reclamation loop.
 3. **Processes.** `fork`/`vfork`/`clone` with copied or copy-on-write address
