@@ -1844,3 +1844,35 @@ table estimation and final planner sealing.
 Local objdump extraction from the successful M547 native artifact and
 independent displacement/immediate decoding checked the 209-byte window.
 NASM, Lean and QEMU are unavailable locally; exact-head CI is authoritative.
+
+M556 exact-head validation: PR #486, head 17e49c17a753cb841fdc984e74c6df8ec2b30a0a,
+Actions run 50048806584. Lean 4.37.0 built 124 jobs, axiom audit checked
+6,822 declarations with only allowlisted propext, Classical.choice and
+Quot.sound; unchecked-proof fixture rejected. Both mandatory jobs passed,
+including assembly/link, QEMU/OVMF boot and fault-path validation.
+Auto-merge commit 5ede17d2984c08f9de24fb8cc15c863c88986280.
+
+## Normalization, table estimation and planner sealing (M557)
+
+M557 — Normalization, table estimation and final planner sealing
+
+BootPlannerSeal.lean binds the 157-byte contiguous slice at planner PC
+0xb93 through 0xc30 (exclusive), covering 34 instructions, 19 relative
+destinations and 14 decoded immediate/field offsets. The model proves
+the ordered normalization and table-estimation calls, failure-stage and
+helper-status propagation, publication of total/range/table counts before
+the nonempty guard, empty-plan rejection, and successful PLAN_ONLY sealing
+with the optional GOP framebuffer provenance flag and cleared last error.
+The earlier saved plan and range pointers are carried forward and the
+framebuffer provenance local is preserved in the abstract frame.
+
+The two helpers' actual plan updates, stable context and physical plan
+and scratch bytes, CALL/RET preservation and diagnostic stores remain
+explicit refinement premises. The shared rejection dispatcher and
+physical epilogue are outside this window and are next. No production
+instructions change and no tests retire.
+
+Local objdump and Python extraction from the archived linked kernel
+confirmed the 157 bytes and instruction boundaries; all relative targets
+and immediate/field operands were checked. NASM, Lean and QEMU are not
+available locally; exact-head CI is authoritative.

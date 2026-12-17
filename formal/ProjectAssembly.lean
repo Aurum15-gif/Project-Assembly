@@ -48,3 +48,4 @@ import ProjectAssembly.BootPlannerRawMapPage
 import ProjectAssembly.BootPlannerApPage
 import ProjectAssembly.BootPlannerAcpiLoop
 import ProjectAssembly.BootPlannerFramebuffer
+import ProjectAssembly.BootPlannerSeal

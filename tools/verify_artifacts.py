@@ -36,6 +36,7 @@ BOOT_PLANNER_RAW_MAP_PAGE_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlann
 BOOT_PLANNER_AP_PAGE_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerApPage.hex"
 BOOT_PLANNER_ACPI_LOOP_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerAcpiLoop.hex"
 BOOT_PLANNER_FRAMEBUFFER_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerFramebuffer.hex"
+BOOT_PLANNER_SEAL_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerSeal.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -886,6 +887,41 @@ def validate_boot_planner_framebuffer(kernel: bytes, map_text: str, text_start: 
             fail("planner framebuffer relative target disagrees with linker map")
 
 
+def validate_boot_planner_seal(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind planner normalization, estimation and final sealing destinations."""
+    planner = _map_value(map_text, "boot_map_plan_build")
+    start = planner + 0xB93
+    expected = bytes.fromhex(BOOT_PLANNER_SEAL_HEX.read_text(encoding="ascii"))
+    if len(expected) != 157 or not text_start <= start < start + 157 <= text_end:
+        fail("planner sealing certificate window is invalid")
+    if kernel[start:start + 157] != expected:
+        fail("linked planner sealing differs from certificate")
+    for pos, width, next_pc, symbol, is_text in (
+        (2, 4, 10, "boot_map_plan_failure_stage", False),
+        (12, 4, 20, "boot_map_plan_failure_stage", False),
+        (28, 4, 32, "boot_map_normalize_ranges", True),
+        (35, 1, 36, "boot_map_plan_build.plan_normalize_ok", True),
+        (38, 4, 42, "boot_map_plan_helper_status", False),
+        (43, 1, 44, "boot_map_plan_build.plan_helper_error", True),
+        (46, 4, 54, "boot_map_plan_failure_stage", False),
+        (62, 4, 66, "boot_map_estimate_tables", True),
+        (69, 1, 70, "boot_map_plan_build.plan_estimate_ok", True),
+        (72, 4, 76, "boot_map_plan_helper_status", False),
+        (77, 1, 78, "boot_map_plan_build.plan_helper_error", True),
+        (85, 4, 89, "boot_map_plan_pages_diag", False),
+        (94, 4, 98, "boot_map_plan_ranges_diag", False),
+        (105, 4, 109, "boot_map_plan_tables_diag", False),
+        (115, 1, 116, "boot_map_plan_build.plan_nonempty", True),
+        (118, 4, 126, "boot_map_plan_failure_stage", False),
+        (127, 1, 128, "boot_map_plan_build.plan_plan_error", True),
+        (141, 1, 142, "boot_map_plan_build.plan_framebuffer_provenance_done", True),
+        (156, 1, 157, "boot_map_plan_build.plan_return", True),
+    ):
+        target = start + next_pc + struct.unpack_from("<b" if width == 1 else "<i", kernel, start + pos)[0]
+        if target != _map_value(map_text, symbol) or (is_text and not text_start <= target < text_end):
+            fail("planner sealing relative target disagrees with linker map")
+
+
 def validate_boot_overlap_calls(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Certify the first three planner overlap CALL and TEST/JNE sites."""
     planner = _map_value(map_text, "boot_map_plan_build")
@@ -1001,6 +1037,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_planner_ap_page(kernel, map_text, text_address, text_address + text_size)
     validate_boot_planner_acpi_loop(kernel, map_text, text_address, text_address + text_size)
     validate_boot_planner_framebuffer(kernel, map_text, text_address, text_address + text_size)
+    validate_boot_planner_seal(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),
