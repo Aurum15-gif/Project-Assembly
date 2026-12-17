@@ -640,3 +640,4 @@ Notes:
 | M551 | Certify four kernel-section emission calls | [progress note](progress/assembly-m551-progress-info.txt) |
 | M552 | Certify BootInfo-page emission sequence | [progress note](progress/assembly-m552-progress-info.txt) |
 | M553 | Certify raw memory-map page extent and emission | [progress note](progress/assembly-m553-progress-info.txt) |
+| M554 | Certify optional AP trampoline page emission | [progress note](progress/assembly-m554-progress-info.txt) |

@@ -1784,3 +1784,31 @@ Local objdump and byte extraction from the successful M547 kernel artifact,
 and independent displacement and immediate decoding, checked the candidate
 window. NASM, Lean and QEMU are unavailable locally; exact-head CI is
 authoritative.
+
+M554 exact-head validation: PR #484, head 43225e26ee7c6c6c69e0c090c3abac2555db1239,
+Actions run 50046417104. Lean 4.37.0 built 118 jobs, axiom audit checked
+6,242 declarations with only allowlisted propext, Classical.choice and
+Quot.sound; unchecked-proof fixture rejected. Both mandatory jobs passed,
+including assembly/link, QEMU/OVMF boot and fault-path validation.
+Auto-merge commit aa6362c6eb1c15746fd060f3ab0db1c18c81b0e2.
+
+## ACPI descriptor enumeration and emission (M555)
+
+M555 — ACPI descriptor enumeration and emission
+
+BootPlannerAcpiLoop.lean binds the 187-byte slice from planner PC 0xa07
+through 0xac2 (exclusive). It checks 13 relative destinations and nine
+immediate operands. The model covers descriptor selection, the three
+extent guards, ordered WB and range-emission callbacks, saved extent
+locals, skipped records, first-error termination, and completed-loop
+count. M546 supplies descriptor address and DWORD increment bounds.
+
+The loop model consumes a stable snapshot of exactly storedCount records;
+physical reads, actual register preservation, stage and stack stores,
+CALL/RET, and callback implementation refinement remain premises. No
+production instructions change or tests retire. Next certify the
+framebuffer mapping sequence.
+
+Local objdump extraction from the M547 successful linked artifact and
+independent displacement/immediate decoding checked the 187 bytes.
+NASM, Lean and QEMU are unavailable locally; exact-head CI is authoritative.
