@@ -25,3 +25,10 @@ KERNEL.BIN and kernel.map artifact. All 201 bytes, 36 instruction
 boundaries, 20 relative targets and four stage/flag/owner tuples were
 checked against the artifact. NASM, Lean and QEMU are unavailable
 locally; exact-head CI is authoritative.
+
+M551 exact-head validation: PR #481, head 8e6c00ff9efc0996af6d89853e202d129b726cf9,
+Actions run 50043303907. Lean 4.37.0 built 109 jobs, axiom audit checked
+5,546 declarations with only allowlisted propext, Classical.choice and
+Quot.sound; unchecked-proof fixture rejected. Both mandatory jobs passed,
+including native assembly/link, QEMU/OVMF boot and fault-path validation.
+Auto-merge commit 704bf31d01327433f67b5ffd69f797da7f79a3f0.

@@ -637,3 +637,4 @@ Notes:
 | M548 | Certify paging metadata validation | [progress note](progress/assembly-m548-progress-info.txt) |
 | M549 | Certify cache and kernel-image preflight | [progress note](progress/assembly-m549-progress-info.txt) |
 | M550 | Certify plan and output-range initialization | [progress note](progress/assembly-m550-progress-info.txt) |
+| M551 | Certify four kernel-section emission calls | [progress note](progress/assembly-m551-progress-info.txt) |
