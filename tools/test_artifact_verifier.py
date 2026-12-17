@@ -29,6 +29,7 @@ from verify_artifacts import (
     BOOT_PLANNER_DESCRIPTOR_ARRAY_HEX,
     BOOT_PLANNER_DESCRIPTOR_OVERLAP_HEX,
     BOOT_PLANNER_PAGING_VALIDATION_HEX,
+    BOOT_PLANNER_CACHE_IMAGE_HEX,
     KERNEL_MAGIC,
     main as verify_main,
     validate_ap_trampoline,
@@ -37,6 +38,7 @@ from verify_artifacts import (
     validate_boot_planner_descriptor_array,
     validate_boot_planner_descriptor_overlap,
     validate_boot_planner_paging_validation,
+    validate_boot_planner_cache_image,
     validate_kernel,
     validate_pe,
 )
@@ -101,6 +103,8 @@ PLANNER_DESCRIPTOR_OVERLAP_START = PLAN_ENTRY + 0x4F0
 PLANNER_DESCRIPTOR_OVERLAP_LENGTH = 74
 PLANNER_PAGING_VALIDATION_START = PLAN_ENTRY + 0x53A
 PLANNER_PAGING_VALIDATION_LENGTH = 316
+PLANNER_CACHE_IMAGE_START = PLAN_ENTRY + 0x676
+PLANNER_CACHE_IMAGE_LENGTH = 130
 
 
 def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
@@ -148,6 +152,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     image[PLANNER_DESCRIPTOR_OVERLAP_START:PLANNER_DESCRIPTOR_OVERLAP_START + PLANNER_DESCRIPTOR_OVERLAP_LENGTH] = descriptor_overlap
     paging_validation = bytes.fromhex(BOOT_PLANNER_PAGING_VALIDATION_HEX.read_text(encoding="ascii"))
     image[PLANNER_PAGING_VALIDATION_START:PLANNER_PAGING_VALIDATION_START + PLANNER_PAGING_VALIDATION_LENGTH] = paging_validation
+    cache_image = bytes.fromhex(BOOT_PLANNER_CACHE_IMAGE_HEX.read_text(encoding="ascii"))
+    image[PLANNER_CACHE_IMAGE_START:PLANNER_CACHE_IMAGE_START + PLANNER_CACHE_IMAGE_LENGTH] = cache_image
     symbols = (
         (OVERLAP_START, "boot_map_ranges_overlap"),
         (0x1C2920, "boot_map_plan_info_record"),
@@ -175,6 +181,9 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (PLAN_ENTRY + 0x662, "boot_map_plan_build.plan_phys_width_low"),
         (PLAN_ENTRY + 0x676, "boot_map_plan_build.plan_phys_width_valid"),
         (PLAN_ENTRY + 0xC5C, "boot_map_plan_build.plan_paging"),
+        (PLAN_ENTRY + 0xC63, "boot_map_plan_build.plan_cache"),
+        (PLAN_ENTRY + 0xC55, "boot_map_plan_build.plan_kernel"),
+        (0, "__image_start"),
         (0x2717C4, "boot_map_plan_paging_detail"),
         (0x2717C8, "boot_map_plan_helper_status"),
         (0x2717CC, "boot_map_plan_ranges_diag"),
@@ -692,6 +701,33 @@ class ArtifactVerifierTests(unittest.TestCase):
             self.assertNotEqual(bad, map_text)
             with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "paging validation .* target"):
                 validate_boot_planner_paging_validation(kernel, bad, 0x1000, 0x50000)
+
+    def test_cache_image_rejects_each_changed_byte(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for offset in range(PLANNER_CACHE_IMAGE_LENGTH):
+            changed = bytearray(kernel)
+            changed[PLANNER_CACHE_IMAGE_START + offset] ^= 1
+            with self.subTest(offset=offset), self.assertRaisesRegex(ValueError, "cache/image.*certificate"):
+                validate_kernel(bytes(changed), map_text)
+
+    def test_cache_image_rejects_misdirected_targets(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for address, symbol, kind in (
+            (PLAN_ENTRY + 0xC63, "boot_map_plan_build.plan_cache", "branch"),
+            (PLAN_ENTRY + 0xC55, "boot_map_plan_build.plan_kernel", "branch"),
+            (0, "__image_start", "LEA"),
+        ):
+            old = f"{address:x} {address:x} 0 1 {symbol}\n"
+            new = f"{address + 1:x} {address + 1:x} 0 1 {symbol}\n"
+            bad = map_text.replace(old, new)
+            self.assertNotEqual(bad, map_text)
+            with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, f"cache/image {kind} target"):
+                validate_boot_planner_cache_image(kernel, bad, 0x1000, 0x50000)
+        bad = map_text.replace(f"{BSS_END:5x}            {BSS_END:5x}        0     1 __kernel_memory_end =",
+                               f"{BSS_END + 1:5x}            {BSS_END + 1:5x}        0     1 __kernel_memory_end =")
+        self.assertNotEqual(bad, map_text)
+        with self.assertRaisesRegex(ValueError, "cache/image LEA target"):
+            validate_boot_planner_cache_image(kernel, bad, 0x1000, 0x50000)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map(entry=0x2000)
