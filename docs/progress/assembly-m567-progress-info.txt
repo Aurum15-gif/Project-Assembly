@@ -17,3 +17,13 @@ Local objdump extraction from M566 native artifact 17123165637, full
 kernel byte comparison against M565 and independent branch/operand
 checks passed. NASM, Lean and QEMU unavailable locally; exact-head CI
 authoritative. Next certify variable-record validation.
+
+M567 exact-head validation: PR #497, head de1baa9cbecc558545c5a024bb5b4c7ec705b14b,
+Actions run 50068636633 (#3863). Runs #3861 and #3862 failed on
+memory/completion-state preservation elaboration; corrected by composing
+state preservation lemmas with theorem-local heartbeat budgets. Lean
+built 157 jobs with warnings fatal; axiom audit checked 8,602 declarations
+within propext, Classical.choice and Quot.sound; unchecked-proof fixture
+rejected. Both mandatory jobs passed including native assembly/link,
+QEMU/OVMF boot and fault-path validation. Auto-merge
+b419b6503de891a67add07ef0bc0605ce8cf5191.

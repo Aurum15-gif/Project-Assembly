@@ -48,6 +48,7 @@ from verify_artifacts import (
     BOOT_CACHE_MTRR_CAPABILITY_HEX,
     BOOT_CACHE_ARRAY_STORAGE_HEX,
     BOOT_CACHE_FIXED_SCAN_HEX,
+    BOOT_CACHE_VARIABLE_SCAN_HEX,
     KERNEL_MAGIC,
     main as verify_main,
     validate_ap_trampoline,
@@ -74,6 +75,7 @@ from verify_artifacts import (
     validate_boot_cache_mtrr_capability,
     validate_boot_cache_array_storage,
     validate_boot_cache_fixed_scan,
+    validate_boot_cache_variable_scan,
     validate_kernel,
     validate_pe,
 )
@@ -178,6 +180,8 @@ CACHE_ARRAY_STORAGE_START = CACHE_MTRR_CAPABILITY_START + CACHE_MTRR_CAPABILITY_
 CACHE_ARRAY_STORAGE_LENGTH = 107
 CACHE_FIXED_SCAN_START = CACHE_ARRAY_STORAGE_START + CACHE_ARRAY_STORAGE_LENGTH
 CACHE_FIXED_SCAN_LENGTH = 103
+CACHE_VARIABLE_SCAN_START = CACHE_FIXED_SCAN_START + CACHE_FIXED_SCAN_LENGTH
+CACHE_VARIABLE_SCAN_LENGTH = 167
 
 
 def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
@@ -265,6 +269,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     image[CACHE_ARRAY_STORAGE_START:CACHE_ARRAY_STORAGE_START + CACHE_ARRAY_STORAGE_LENGTH] = cache_storage
     cache_fixed = bytes.fromhex(BOOT_CACHE_FIXED_SCAN_HEX.read_text(encoding="ascii"))
     image[CACHE_FIXED_SCAN_START:CACHE_FIXED_SCAN_START + CACHE_FIXED_SCAN_LENGTH] = cache_fixed
+    cache_variable = bytes.fromhex(BOOT_CACHE_VARIABLE_SCAN_HEX.read_text(encoding="ascii"))
+    image[CACHE_VARIABLE_SCAN_START:CACHE_VARIABLE_SCAN_START + CACHE_VARIABLE_SCAN_LENGTH] = cache_variable
     symbols = (
         (OVERLAP_START, "boot_map_ranges_overlap"),
         (0x1C2920, "boot_map_plan_info_record"),
@@ -307,6 +313,10 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (0x31202, "cache_policy_range_type_common.wb_fixed_validate_byte"),
         (0x311f4, "cache_policy_range_type_common.wb_fixed_validate_reg"),
         (0x31250, "cache_policy_range_type_common.wb_validate_loop"),
+        (0x312f7, "cache_policy_range_type_common.wb_ranges_valid"),
+        (0x312ef, "cache_policy_range_type_common.wb_validate_next"),
+        (0x312e5, "cache_policy_range_type_common.wb_type_ok"),
+        (0x312e7, "cache_policy_range_type_common.wb_validate_wc"),
         (CACHE_MTRR_CAPABILITY_WC, "cache_policy_range_type_common.wb_default_wc"),
         (0x3135c, "cache_policy_range_type_common.wb_not_wb"),
         (SECTION_ENTRY, "boot_map_emit_kernel_section"),
@@ -1358,6 +1368,31 @@ class ArtifactVerifierTests(unittest.TestCase):
             self.assertNotEqual(bad, map_text)
             with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "WB cache fixed scan"):
                 validate_boot_cache_fixed_scan(kernel, bad, 0x1000, 0x50000)
+
+    def test_cache_variable_scan_rejects_each_changed_byte(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for offset in range(CACHE_VARIABLE_SCAN_LENGTH):
+            changed = bytearray(kernel)
+            changed[CACHE_VARIABLE_SCAN_START + offset] ^= 1
+            with self.subTest(offset=offset), self.assertRaisesRegex(ValueError, "WB cache variable scan.*certificate"):
+                validate_boot_cache_variable_scan(bytes(changed), map_text, 0x1000, 0x50000)
+
+    def test_cache_variable_scan_rejects_misdirected_targets(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for address, symbol in (
+            (0x312f7, "cache_policy_range_type_common.wb_ranges_valid"),
+            (0x312ef, "cache_policy_range_type_common.wb_validate_next"),
+            (0x3136a, "cache_policy_range_type_common.wb_ledger"),
+            (0x312e5, "cache_policy_range_type_common.wb_type_ok"),
+            (0x312e7, "cache_policy_range_type_common.wb_validate_wc"),
+            (0x31250, "cache_policy_range_type_common.wb_validate_loop"),
+        ):
+            old = f"{address:x} {address:x} 0 1 {symbol}\n"
+            new = f"{address + 1:x} {address + 1:x} 0 1 {symbol}\n"
+            bad = map_text.replace(old, new)
+            self.assertNotEqual(bad, map_text)
+            with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "WB cache variable scan"):
+                validate_boot_cache_variable_scan(kernel, bad, 0x1000, 0x50000)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map(entry=0x2000)

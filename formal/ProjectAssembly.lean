@@ -59,3 +59,4 @@ import ProjectAssembly.BootCachePat
 import ProjectAssembly.BootCacheMtrrCapability
 import ProjectAssembly.BootCacheArrayStorage
 import ProjectAssembly.BootCacheFixedScan
+import ProjectAssembly.BootCacheVariableScan

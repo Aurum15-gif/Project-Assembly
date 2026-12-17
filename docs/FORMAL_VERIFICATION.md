@@ -2178,3 +2178,37 @@ Local objdump extraction from M566 native artifact 17123165637, full
 kernel byte comparison against M565 and independent branch/operand
 checks passed. NASM, Lean and QEMU unavailable locally; exact-head CI
 authoritative. Next certify variable-record validation.
+
+M567 exact-head validation: PR #497, head de1baa9cbecc558545c5a024bb5b4c7ec705b14b,
+Actions run 50068636633 (#3863). Runs #3861 and #3862 failed on
+memory/completion-state preservation elaboration; corrected by composing
+state preservation lemmas with theorem-local heartbeat budgets. Lean
+built 157 jobs with warnings fatal; axiom audit checked 8,602 declarations
+within propext, Classical.choice and Quot.sound; unchecked-proof fixture
+rejected. Both mandatory jobs passed including native assembly/link,
+QEMU/OVMF boot and fault-path validation. Auto-merge
+b419b6503de891a67add07ef0bc0605ce8cf5191.
+
+## WB range variable MTRR record validation (M568)
+
+M568 — WB range normalized variable MTRR record validation
+
+BootCacheVariableScan.lean binds 167 contiguous bytes at WB entry +728
+through the variable-scan exit (44 instructions, sixteen relative
+destinations and fifteen decoded operands). Models disabled-record skip,
+exact flag validation, base alignment, ordered nonempty endpoints,
+physical limit, size-minus-one bit tests, type and WC-capability
+checks, the bounded loop and per-path RAX/RCX/RDX/R8/R9/R15 results.
+Proves active guard contract, bounded index/address arithmetic,
+all-record acceptance, first-invalid index and memory/RSP preservation.
+Stable mapped snapshot, nonwrapping field addresses, width and
+architectural register/flag semantics remain premises; bit-mask tests
+are modeled directly, not a separate power-of-two equivalence proof.
+Requested-range/segment evaluation, UC entry, return and hardware/
+mapping refinement remain open. No production changes or test retirements.
+
+Local objdump extraction from M567 native artifact 17123948077, full
+kernel byte comparison against M566 and independent signed relative
+target/operand checks passed. NASM, Lean and QEMU unavailable locally;
+exact-head CI authoritative. Next certify requested range and segment
+loop.
