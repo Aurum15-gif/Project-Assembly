@@ -20,8 +20,9 @@ composes the caller state with M528's linked validator-to-ABI theorem.
 
 Explicit assumptions: MappedRange predicates for the complete 4 KiB
 scratch page and the 192-byte caller/callee stack window; a SysV-aligned
-entry stack; a page-aligned, canonical runtime kernel image base; valid
-namespace/context memory; and a nonzero read callback that successfully
+entry stack; a page-aligned runtime image base whose range does not wrap
+64-bit arithmetic (x86-64 canonical-address validation remains unproved);
+valid namespace/context memory; and a nonzero read callback that successfully
 writes a stable complete block.
 The boot-map installation, callback implementation and bytes written by
 the callback are not machine-checked here. The alternate materialized-
