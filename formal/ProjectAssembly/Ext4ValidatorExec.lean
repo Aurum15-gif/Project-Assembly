@@ -26,10 +26,10 @@ def initialGuardState (base size : Nat) : GuardState :=
 /-- The condition-code interpretation used by the encoded Jcc instructions. -/
 def guardBranchTaken (condition : Condition) (state : GuardState) : Bool :=
   match condition with
-  | .below => state.carry
+  | .below => x86Jb { carry := state.carry, zero := state.zero }
   | .equal => state.zero
   | .notEqual => !state.zero
-  | .above => !state.carry && !state.zero
+  | .above => x86Ja { carry := state.carry, zero := state.zero }
 
 /--
 Architectural effects for the scalar instructions covered by the current guards.
