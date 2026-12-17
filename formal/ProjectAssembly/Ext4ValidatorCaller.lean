@@ -411,10 +411,10 @@ theorem callerScanInput (layout : KernelScratchLayout) (m : HeaderMemory)
     rw [hrsp]
     exact hRspAlign.2.2.2.1
   have hOriginal := originalLookupSetup_refines layout
-    (initialOriginalState (entryRsp - 72) block inodeCount filetype copyBlock
+    (initialOriginalState (entryRsp - frameDelta originalFrameOps) block inodeCount filetype copyBlock
       inode name nameLength)
   have hReadBlock :
-      (runOriginalSetup layout (initialOriginalState (entryRsp - 72) block inodeCount
+      (runOriginalSetup layout (initialOriginalState (entryRsp - frameDelta originalFrameOps) block inodeCount
         filetype copyBlock inode name nameLength)).ctx.readBlock ≠ 0 := by
     rw [hOriginal.2.2.2.2.1]
     exact hCopyBlock
