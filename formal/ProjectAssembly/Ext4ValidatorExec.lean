@@ -101,10 +101,10 @@ theorem nullGuardExecution_exact (base size : Nat) :
       some (if base % word64Modulus = 0 then 0x110 else 0x09,
         { initialGuardState base size with
           carry := false, zero := decide (base % word64Modulus = 0) }) := by
-  simp [nullGuardExecution, executeGuardAt, fetch_test_rdi, fetch_null_je,
-    executeGuardScalar, guardBranchTaken, initialGuardState,
-    Line.after, Line.bytes, Op.encode, little32, displacement, Distance.modulus,
-    decide_eq_true_eq]
+  by_cases h : base % word64Modulus = 0 <;>
+    simp [nullGuardExecution, executeGuardAt, fetch_test_rdi, fetch_null_je,
+      executeGuardScalar, guardBranchTaken, initialGuardState, h,
+      Line.after, Line.bytes, Op.encode, little32, displacement, Distance.modulus]
 
 theorem nullGuardExecution_refines (base size : Nat)
     (hbase : base < word64Modulus) :
