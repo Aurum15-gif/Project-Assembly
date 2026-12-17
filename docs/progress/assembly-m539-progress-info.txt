@@ -1,0 +1,16 @@
+M539 — Verify linked planner range-overlap helper
+
+BootOverlap.lean certifies all 41 linked bytes of the range-overlap
+helper. The PC-indexed scalar model executes the two carry guards,
+unsigned endpoint comparisons, branches and three RET statuses.
+The linked theorem distinguishes clear, overlap and overflow and
+preserves zero-length endpoint behavior. The startup layout proves
+the three checks among the context, plan and output array clear.
+The native verifier checks the whole helper; mutation tests cover
+every byte.
+
+The instruction semantics and linked listing are trusted; physical
+RET stack access, actual CALL argument setup, width-valid register
+inputs, other flags and other input snapshot checks remain open.
+No production instructions or existing tests change. Local Lean/NASM/
+QEMU unavailable; exact-head CI required.

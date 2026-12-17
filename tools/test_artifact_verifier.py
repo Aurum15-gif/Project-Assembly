@@ -19,6 +19,7 @@ from verify_artifacts import (
     BOOT_RANGE_GUARD_HEX,
     BOOT_RANGE_STACK_HEX,
     BOOT_CONTEXT_INIT_HEX,
+    BOOT_OVERLAP_HEX,
     KERNEL_MAGIC,
     main as verify_main,
     validate_ap_trampoline,
@@ -68,6 +69,7 @@ EMIT_SETUP_START = SECTION_ENTRY + 0x7C
 ROUND_START = SECTION_ENTRY + 0x26
 DATA_SETUP_START = PLAN_ENTRY + 0x7CB
 CONTEXT_SETUP_START = 0x1B9E
+OVERLAP_START = 0x3DA50
 
 
 def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
@@ -95,7 +97,10 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     image[EMIT_ENTRY + 0x175:EMIT_ENTRY + 0x184] = stack[14:]
     init = bytes.fromhex(BOOT_CONTEXT_INIT_HEX.read_text(encoding="ascii"))
     image[CONTEXT_SETUP_START:CONTEXT_SETUP_START + 60] = init
+    overlap = bytes.fromhex(BOOT_OVERLAP_HEX.read_text(encoding="ascii"))
+    image[OVERLAP_START:OVERLAP_START + 41] = overlap
     symbols = (
+        (OVERLAP_START, "boot_map_ranges_overlap"),
         (0x1C2920, "boot_map_plan_info_record"),
         (0x1C2978, "boot_map_plan_info_record_end"),
         (0x1C29D0, "boot_map_context_record"),
@@ -382,6 +387,14 @@ class ArtifactVerifierTests(unittest.TestCase):
         self.assertNotEqual(bad, map_text)
         with self.assertRaisesRegex(ValueError, "boot-context initialization.*destination"):
             validate_kernel(kernel, bad)
+
+    def test_boot_overlap_rejects_every_changed_instruction_byte(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for offset in range(41):
+            changed = bytearray(kernel)
+            changed[OVERLAP_START + offset] ^= 1
+            with self.subTest(offset=offset), self.assertRaisesRegex(ValueError, "boot-overlap.*certificate"):
+                validate_kernel(bytes(changed), map_text)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map(entry=0x2000)

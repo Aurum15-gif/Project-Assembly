@@ -1241,3 +1241,34 @@ nonaliasing, remaining context loads, input register widths and
 planner/callback effects remain obligations. Existing linked byte
 certificates are reused; no production instructions or tests change.
 Exact-head CI required.
+
+M538 exact-head validation: PR #466, head
+835650ffaea8de2b0bd93c443e5fbd653c24a3dc, Actions run 50000719148.
+Both mandatory jobs passed, including Lean 4.37.0 --wfail, the 3,365-declaration
+axiom audit (only propext, Classical.choice, Quot.sound), negative proof
+fixture, native build, artifact audits and all required QEMU tests.
+Auto-merge produced c6465bd1873429595a1bfa6caa1cd864cd0987e2.
+
+## Planner range-overlap helper (M539)
+
+`BootOverlap.lean` certifies the complete 41-byte
+boot_map_ranges_overlap helper, extracted from the previously validated
+M536 ELF. The native verifier checks all bytes at the linked symbol;
+mutation tests exercise each byte. The PC-indexed scalar interpreter
+models the two ADD carry tests, unsigned CMP/branch tests and all three
+EAX/RET outcomes. `run_refines` proves the exact endpoint status
+specification for all modeled inputs within twelve instructions.
+`linkedClear`, `linkedOverlap` and `linkedOverflow` connect each
+outcome to the linked certificate; `nonempty_overlap_iff` relates the
+endpoint test to intersection only for nonempty intervals.
+`staticChecks_clear` derives the three startup output/context check
+results from M536 allocation geometry.
+
+The instruction-byte/semantics correspondence uses the trusted listing
+and modeled arithmetic; RET is a boundary returning EAX, not a physical
+stack read. Width-valid register values, actual CALL setup, other
+flags, other source-record overlap checks, planner and callback
+execution, physical page translations and remaining kernel code are
+open. The zero-length endpoint behavior is preserved, not silently
+replaced by mathematical empty-set semantics. No executable instructions
+or existing tests change. Exact-head CI required.

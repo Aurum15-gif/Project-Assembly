@@ -624,3 +624,4 @@ Notes:
 | M535 | Verify range-emission byte stack round trip | [progress note](progress/assembly-m535-progress-info.txt) |
 | M536 | Verify startup boot-map allocation separation | [progress note](progress/assembly-m536-progress-info.txt) |
 | M537 | Verify startup boot-map output context initialization | [progress note](progress/assembly-m537-progress-info.txt) |
+| M538 | Preserve startup context across linked range emission | [progress note](progress/assembly-m538-progress-info.txt) |
