@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M572)
+## Stage 7 status and next steps (M573)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -379,7 +379,8 @@ Debian userland needs much more, in roughly this order:
    M570 certifies WB error dispatch and saved-frame return.
    M571 certifies the UC entry and input/metadata guards.
    M572 certifies UC CR0, width and endpoint checks.
-   Next certify UC live PAT and return, then the segment helper and stack/local preservation
+   M573 certifies UC live PAT validation and return.
+   Next certify the segment helper and stack/local preservation
    through normalization, installation and rewalk, block-copy semantics and
    alternate caller/direct-map arena provenance, reference updates, pinning
    and the reclamation loop.
