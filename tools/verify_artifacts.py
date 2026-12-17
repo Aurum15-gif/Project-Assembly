@@ -26,6 +26,7 @@ BOOT_PLANNER_OVERLAP_REST_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlann
 BOOT_PLANNER_RAW_MAP_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerRawMap.hex"
 BOOT_PLANNER_RAW_OVERLAP_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerRawOverlap.hex"
 BOOT_PLANNER_DESCRIPTOR_ARRAY_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerDescriptorArray.hex"
+BOOT_PLANNER_DESCRIPTOR_OVERLAP_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerDescriptorOverlap.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -563,6 +564,31 @@ def validate_boot_planner_descriptor_array(kernel: bytes, map_text: str, text_st
             fail("descriptor-array branch target disagrees with linker map")
 
 
+def validate_boot_planner_descriptor_overlap(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Certify the two descriptor-array overlap CALLs and rejection branches."""
+    planner = _map_value(map_text, "boot_map_plan_build")
+    helper = _map_value(map_text, "boot_map_ranges_overlap")
+    reject = _map_value(map_text, "boot_map_plan_build.plan_context")
+    start = planner + 0x4F0
+    expected = bytes.fromhex(BOOT_PLANNER_DESCRIPTOR_OVERLAP_HEX.read_text(encoding="ascii"))
+    if len(expected) != 74 or not text_start <= start < start + 74 <= text_end:
+        fail("descriptor-array overlap certificate window is invalid")
+    if kernel[start:start + 74] != expected:
+        fail("linked descriptor-array overlap calls differ from certificate")
+    for offset in (23, 61):
+        if kernel[start + offset] != 0xE8:
+            fail("descriptor-array overlap CALL opcode is inconsistent")
+        target = start + offset + 5 + struct.unpack_from("<i", kernel, start + offset + 1)[0]
+        if target != helper or not text_start <= target < text_end:
+            fail("descriptor-array overlap CALL target disagrees with linker map")
+    for offset in (30, 68):
+        if kernel[start + offset:start + offset + 2] != b"\\x0f\\x85":
+            fail("descriptor-array overlap branch opcode is inconsistent")
+        target = start + offset + 6 + struct.unpack_from("<i", kernel, start + offset + 2)[0]
+        if target != reject or not text_start <= target < text_end:
+            fail("descriptor-array overlap branch target disagrees with linker map")
+
+
 def validate_boot_overlap_calls(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Certify the first three planner overlap CALL and TEST/JNE sites."""
     planner = _map_value(map_text, "boot_map_plan_build")
@@ -668,6 +694,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_planner_raw_map(kernel, map_text, text_address, text_address + text_size)
     validate_boot_planner_raw_overlap(kernel, map_text, text_address, text_address + text_size)
     validate_boot_planner_descriptor_array(kernel, map_text, text_address, text_address + text_size)
+    validate_boot_planner_descriptor_overlap(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),

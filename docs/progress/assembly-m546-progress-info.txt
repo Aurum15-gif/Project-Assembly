@@ -18,3 +18,13 @@ all-input rejection refinement remain open. Two descriptor-array overlap
 calls and later planner operations remain to be verified. No production
 instructions change or tests retire. Exact-head CI required; local
 toolchain unavailable.
+
+
+M546 exact-head validation: PR #475, head 69401cfd8ee7ffd50212d963a5e87e33399a5373,
+Actions run 50031046802. Native audits, regression suites, transactional
+build, firmware/memory checks, native build and QEMU/OVMF boot plus CPL3,
+NMI, machine-check and double-fault tests passed. Optional Debian baseline
+was skipped. Lean 4.37.0 built 94 jobs; axiom audit checked 4,732
+ declarations with only allowlisted propext, Classical.choice and Quot.sound;
+unchecked-proof fixture rejected. Auto-merge commit
+ a286f5343bf24d1a9cec74a10e8664482cd504dd.
