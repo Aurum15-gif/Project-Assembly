@@ -34,6 +34,7 @@ BOOT_PLANNER_SECTION_CALLS_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlan
 BOOT_PLANNER_BOOTINFO_PAGE_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerBootInfoPage.hex"
 BOOT_PLANNER_RAW_MAP_PAGE_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerRawMapPage.hex"
 BOOT_PLANNER_AP_PAGE_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerApPage.hex"
+BOOT_PLANNER_ACPI_LOOP_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerAcpiLoop.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -827,6 +828,35 @@ def validate_boot_planner_ap_page(kernel: bytes, map_text: str, text_start: int,
             fail("planner AP page relative target disagrees with linker map")
 
 
+def validate_boot_planner_acpi_loop(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind the ACPI descriptor enumeration, back edge and callback destinations."""
+    planner = _map_value(map_text, "boot_map_plan_build")
+    start = planner + 0xA07
+    expected = bytes.fromhex(BOOT_PLANNER_ACPI_LOOP_HEX.read_text(encoding="ascii"))
+    if len(expected) != 187 or not text_start <= start < start + 187 <= text_end:
+        fail("planner ACPI loop certificate window is invalid")
+    if kernel[start:start + 187] != expected:
+        fail("linked planner ACPI loop differs from certificate")
+    for pos, width, next_pc, symbol in (
+        (2, 4, 10, "boot_map_plan_failure_stage"),
+        (30, 4, 34, "boot_map_plan_build.plan_framebuffer"),
+        (53, 1, 54, "boot_map_plan_build.plan_acpi_next"),
+        (60, 1, 61, "boot_map_plan_build.plan_acpi_type"),
+        (65, 1, 66, "boot_map_plan_build.plan_acpi_next"),
+        (83, 4, 87, "boot_map_plan_build.plan_descriptor"),
+        (96, 4, 100, "boot_map_plan_build.plan_descriptor"),
+        (105, 4, 109, "boot_map_plan_build.plan_descriptor"),
+        (130, 4, 134, "boot_map_require_wb"),
+        (138, 4, 142, "boot_map_plan_build.plan_cache"),
+        (167, 4, 171, "boot_map_emit_range"),
+        (175, 4, 179, "boot_map_plan_build.plan_helper_error"),
+        (183, 4, 187, "boot_map_plan_build.plan_acpi_loop"),
+    ):
+        target = start + next_pc + struct.unpack_from("<b" if width == 1 else "<i", kernel, start + pos)[0]
+        if target != _map_value(map_text, symbol) or (symbol != "boot_map_plan_failure_stage" and not text_start <= target < text_end):
+            fail("planner ACPI loop relative target disagrees with linker map")
+
+
 def validate_boot_overlap_calls(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Certify the first three planner overlap CALL and TEST/JNE sites."""
     planner = _map_value(map_text, "boot_map_plan_build")
@@ -940,6 +970,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_planner_bootinfo_page(kernel, map_text, text_address, text_address + text_size)
     validate_boot_planner_raw_map_page(kernel, map_text, text_address, text_address + text_size)
     validate_boot_planner_ap_page(kernel, map_text, text_address, text_address + text_size)
+    validate_boot_planner_acpi_loop(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),

@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M554)
+## Stage 7 status and next steps (M555)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -358,8 +358,9 @@ Debian userland needs much more, in roughly this order:
    page descriptor/cache/range emission sequence and its four rejection
    branches. M553 certifies the raw memory-map rounded extent, two carry
    guards and emission sequence. M554 certifies optional SIPI/AP trampoline
-   page validation and emission. Next certify the ACPI descriptor loop,
-   then remaining page mappings,
+   page validation and emission. M555 certifies the ACPI descriptor loop,
+   including bounds, selection, extent guards and callback sequencing.
+   Next certify the framebuffer mapping sequence, then remaining page mappings,
    descriptor/cache callbacks and stack/local preservation
    through normalization, installation and rewalk, block-copy semantics and
    alternate caller/direct-map arena provenance, reference updates, pinning

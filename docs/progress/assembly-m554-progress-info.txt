@@ -16,3 +16,10 @@ Local objdump and byte extraction from the successful M547 kernel artifact,
 and independent displacement and immediate decoding, checked the candidate
 window. NASM, Lean and QEMU are unavailable locally; exact-head CI is
 authoritative.
+
+M554 exact-head validation: PR #484, head 43225e26ee7c6c6c69e0c090c3abac2555db1239,
+Actions run 50046417104. Lean 4.37.0 built 118 jobs, axiom audit checked
+6,242 declarations with only allowlisted propext, Classical.choice and
+Quot.sound; unchecked-proof fixture rejected. Both mandatory jobs passed,
+including assembly/link, QEMU/OVMF boot and fault-path validation.
+Auto-merge commit aa6362c6eb1c15746fd060f3ab0db1c18c81b0e2.

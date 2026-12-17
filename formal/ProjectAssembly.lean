@@ -46,3 +46,4 @@ import ProjectAssembly.BootPlannerSectionCalls
 import ProjectAssembly.BootPlannerBootInfoPage
 import ProjectAssembly.BootPlannerRawMapPage
 import ProjectAssembly.BootPlannerApPage
+import ProjectAssembly.BootPlannerAcpiLoop
