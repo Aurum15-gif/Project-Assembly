@@ -503,9 +503,10 @@ theorem linkedCallerValidatorReturn {kernel : List Nat} {base : Nat}
     callerValidatorState_spec layout entryRsp block inodeCount filetype
       copyBlock inode name nameLength
   have hScratchBound : layout.scratchOffset ≤ layout.memoryEndOffset := by
-    have hPage := layout.scratchPageFits
-    have hBss := layout.bssFitsImage
-    omega
+    calc
+      layout.scratchOffset ≤ layout.scratchOffset + 4096 := Nat.le_add_right _ _
+      _ ≤ layout.bssEndOffset := layout.scratchPageFits
+      _ ≤ layout.memoryEndOffset := layout.bssFitsImage
   have hp : s.rdi < word64Modulus := by
     rw [hRdi]
     unfold KernelScratchLayout.scratchAddress
@@ -516,6 +517,7 @@ theorem linkedCallerValidatorReturn {kernel : List Nat} {base : Nat}
       _ < word64Modulus := layout.imageCanonical
   have hBlock32 : block < word32Modulus := by
     rcases hBlock with h | h | h <;> simp [word32Modulus, h]
+  have h32lt64 : word32Modulus < word64Modulus := by decide +kernel
   have hs : s.rsi < word64Modulus := by
     rw [hRsi, Nat.mod_eq_of_lt hBlock32]
     exact Nat.lt_trans hBlock32 h32lt64
