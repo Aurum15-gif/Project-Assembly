@@ -24,6 +24,7 @@ BOOT_PLANNER_ENTRY_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerEntry
 BOOT_PLANNER_PREFLIGHT_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerPreflight.hex"
 BOOT_PLANNER_OVERLAP_REST_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerOverlapRest.hex"
 BOOT_PLANNER_RAW_MAP_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerRawMap.hex"
+BOOT_PLANNER_RAW_OVERLAP_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerRawOverlap.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -505,6 +506,31 @@ def validate_boot_planner_raw_map(kernel: bytes, map_text: str, text_start: int,
             fail("raw-map validation rejection target is outside .text")
 
 
+def validate_boot_planner_raw_overlap(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Certify the seven raw-map overlap calls and rejection branches."""
+    planner = _map_value(map_text, "boot_map_plan_build")
+    helper = _map_value(map_text, "boot_map_ranges_overlap")
+    reject = _map_value(map_text, "boot_map_plan_build.plan_context")
+    start = planner + 0x374
+    expected = bytes.fromhex(BOOT_PLANNER_RAW_OVERLAP_HEX.read_text(encoding="ascii"))
+    if len(expected) != 244 or not text_start <= start < start + 244 <= text_end:
+        fail("raw-map overlap certificate window is invalid")
+    if kernel[start:start + 244] != expected:
+        fail("linked raw-map overlap differs from its certificate")
+    for offset in (23, 61, 95, 129, 163, 197, 231):
+        if kernel[start + offset] != 0xE8:
+            fail("raw-map overlap CALL opcode is inconsistent")
+        target = start + offset + 5 + struct.unpack_from("<i", kernel, start + offset + 1)[0]
+        if target != helper or not text_start <= target < text_end:
+            fail("raw-map overlap CALL target disagrees with linker map")
+    for offset in (30, 68, 102, 136, 170, 204, 238):
+        if kernel[start + offset:start + offset + 2] != b"\x0f\x85":
+            fail("raw-map overlap branch opcode is inconsistent")
+        target = start + offset + 6 + struct.unpack_from("<i", kernel, start + offset + 2)[0]
+        if target != reject or not text_start <= target < text_end:
+            fail("raw-map overlap branch target disagrees with linker map")
+
+
 def validate_boot_overlap_calls(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Certify the first three planner overlap CALL and TEST/JNE sites."""
     planner = _map_value(map_text, "boot_map_plan_build")
@@ -608,6 +634,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_planner_preflight(kernel, map_text, text_address, text_address + text_size)
     validate_boot_planner_overlap_rest(kernel, map_text, text_address, text_address + text_size)
     validate_boot_planner_raw_map(kernel, map_text, text_address, text_address + text_size)
+    validate_boot_planner_raw_overlap(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),
