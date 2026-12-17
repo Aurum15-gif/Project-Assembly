@@ -20,6 +20,7 @@ BOOT_RANGE_STACK_HEX = ROOT / "formal" / "ProjectAssembly" / "BootRangeStack.hex
 BOOT_CONTEXT_INIT_HEX = ROOT / "formal" / "ProjectAssembly" / "BootContextInit.hex"
 BOOT_OVERLAP_HEX = ROOT / "formal" / "ProjectAssembly" / "BootOverlap.hex"
 BOOT_OVERLAP_CALLS_HEX = ROOT / "formal" / "ProjectAssembly" / "BootOverlapCalls.hex"
+BOOT_PLANNER_ENTRY_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerEntry.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -352,6 +353,37 @@ def validate_boot_overlap(kernel: bytes, map_text: str, text_start: int, text_en
 
 
 
+def validate_boot_planner_entry(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Certify planner entry guards, frame setup, context loads and local store."""
+    planner = _map_value(map_text, "boot_map_plan_build")
+    context_reject = _map_value(map_text, "boot_map_plan_build.plan_context")
+    early_reject = _map_value(map_text, "boot_map_plan_build.plan_input_ret")
+    start = planner
+    expected = bytes.fromhex(BOOT_PLANNER_ENTRY_HEX.read_text(encoding="ascii"))
+    if len(expected) != 120 or not text_start <= start < start + 120 <= text_end:
+        fail("boot-planner entry certificate window is invalid")
+    if kernel[start:start + 120] != expected:
+        fail("linked boot-planner entry differs from its certificate")
+
+    branches = (
+        (3, b"\x0f\x84", early_reject),
+        (16, b"\x0f\x85", early_reject),
+        (45, b"\x0f\x85", context_reject),
+        (56, b"\x0f\x85", context_reject),
+        (84, b"\x0f\x84", context_reject),
+        (96, b"\x0f\x85", context_reject),
+        (109, b"\x0f\x82", context_reject),
+    )
+    for offset, opcode, target in branches:
+        if kernel[start + offset:start + offset + 2] != opcode:
+            fail("boot-planner entry branch opcode is inconsistent")
+        displacement = struct.unpack_from("<i", kernel, start + offset + 2)[0]
+        if start + offset + 6 + displacement != target:
+            fail("boot-planner entry branch target disagrees with linker map")
+        if not text_start <= target < text_end:
+            fail("boot-planner entry rejection target is outside .text")
+
+
 def validate_boot_overlap_calls(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Certify the first three planner overlap CALL and TEST/JNE sites."""
     planner = _map_value(map_text, "boot_map_plan_build")
@@ -451,6 +483,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_context_init(kernel, map_text, text_address, text_address + text_size)
     validate_boot_overlap(kernel, map_text, text_address, text_address + text_size)
     validate_boot_overlap_calls(kernel, map_text, text_address, text_address + text_size)
+    validate_boot_planner_entry(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),

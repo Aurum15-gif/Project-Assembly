@@ -61,7 +61,9 @@ all 120 context bytes, composing the linked initialization and emission slices.
 M539 certifies the planner's complete range-overlap helper and its unsigned
 branch outcomes, including the three checks among the startup output objects.
 M540 certifies the first three planner CALL sites and composes their modeled
-argument setup and conditional branch results with the linked helper.
+argument setup and conditional branch results with the linked helper. M541
+certifies the planner entry guards, callee-saved frame, initial context loads,
+plan-pointer validation and saved local through the first overlap-call boundary.
 Runtime BSS/stack
 mappings and block-copy callback semantics remain
 assumptions; alternate callers, reference updates, pinning, reclamation and
