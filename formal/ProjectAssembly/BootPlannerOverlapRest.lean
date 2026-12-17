@@ -178,39 +178,41 @@ def execute (kernel : List Nat) (helper : Nat) (i : Inputs) (s : State) :
                               | some h =>
                                 if h ≠ 0 then some (.rejected h) else some .continued
 
+def expectedOutcome (i : Inputs) : BootOverlapCalls.Outcome :=
+  if spec (planBootArgs i) ≠ 0 then .rejected (spec (planBootArgs i))
+  else if spec (planMemoryMapArgs i) ≠ 0 then .rejected (spec (planMemoryMapArgs i))
+  else if spec (planCacheArgs i) ≠ 0 then .rejected (spec (planCacheArgs i))
+  else if spec (planPagingArgs i) ≠ 0 then .rejected (spec (planPagingArgs i))
+  else if spec (rangesBootArgs i) ≠ 0 then .rejected (spec (rangesBootArgs i))
+  else if spec (rangesMemoryMapArgs i) ≠ 0 then .rejected (spec (rangesMemoryMapArgs i))
+  else if spec (rangesCacheArgs i) ≠ 0 then .rejected (spec (rangesCacheArgs i))
+  else if spec (rangesPagingArgs i) ≠ 0 then .rejected (spec (rangesPagingArgs i))
+  else .continued
+
 theorem execute_refines {kernel : List Nat} {helper : Nat}
     (callee : BootOverlap.Linked kernel helper) (i : Inputs) (s : State) :
-    execute kernel helper i s =
-      some (if spec (planBootArgs i) ≠ 0 then .rejected (spec (planBootArgs i))
-        else if spec (planMemoryMapArgs i) ≠ 0 then .rejected (spec (planMemoryMapArgs i))
-        else if spec (planCacheArgs i) ≠ 0 then .rejected (spec (planCacheArgs i))
-        else if spec (planPagingArgs i) ≠ 0 then .rejected (spec (planPagingArgs i))
-        else if spec (rangesBootArgs i) ≠ 0 then .rejected (spec (rangesBootArgs i))
-        else if spec (rangesMemoryMapArgs i) ≠ 0 then .rejected (spec (rangesMemoryMapArgs i))
-        else if spec (rangesCacheArgs i) ≠ 0 then .rejected (spec (rangesCacheArgs i))
-        else if spec (rangesPagingArgs i) ≠ 0 then .rejected (spec (rangesPagingArgs i))
-        else .continued) := by
+    execute kernel helper i s = some (expectedOutcome i) := by
   unfold execute
   rw [linkedRun_refines callee, linkedRun_refines callee,
     linkedRun_refines callee, linkedRun_refines callee,
     linkedRun_refines callee, linkedRun_refines callee,
     linkedRun_refines callee, linkedRun_refines callee]
   by_cases h1 : spec (planBootArgs i) ≠ 0
-  · simp [h1]
+  · simp [expectedOutcome, h1]
   · by_cases h2 : spec (planMemoryMapArgs i) ≠ 0
-    · simp [h1, h2]
+    · simp [expectedOutcome, h1, h2]
     · by_cases h3 : spec (planCacheArgs i) ≠ 0
-      · simp [h1, h2, h3]
+      · simp [expectedOutcome, h1, h2, h3]
       · by_cases h4 : spec (planPagingArgs i) ≠ 0
-        · simp [h1, h2, h3, h4]
+        · simp [expectedOutcome, h1, h2, h3, h4]
         · by_cases h5 : spec (rangesBootArgs i) ≠ 0
-          · simp [h1, h2, h3, h4, h5]
+          · simp [expectedOutcome, h1, h2, h3, h4, h5]
           · by_cases h6 : spec (rangesMemoryMapArgs i) ≠ 0
-            · simp [h1, h2, h3, h4, h5, h6]
+            · simp [expectedOutcome, h1, h2, h3, h4, h5, h6]
             · by_cases h7 : spec (rangesCacheArgs i) ≠ 0
-              · simp [h1, h2, h3, h4, h5, h6, h7]
+              · simp [expectedOutcome, h1, h2, h3, h4, h5, h6, h7]
               · by_cases h8 : spec (rangesPagingArgs i) ≠ 0 <;>
-                  simp [h1, h2, h3, h4, h5, h6, h7, h8]
+                  simp [expectedOutcome, h1, h2, h3, h4, h5, h6, h7, h8]
 
 theorem execute_clear {kernel : List Nat} {helper : Nat}
     (callee : BootOverlap.Linked kernel helper) (i : Inputs) (s : State)
@@ -241,7 +243,7 @@ theorem linkedCallTargets {kernel : List Nat} {planner helper reject : Nat}
     calls.call5, calls.call6, calls.call7, calls.call8⟩
 
 theorem linkedBranchTarget {kernel : List Nat} {planner helper reject : Nat}
-    (calls : Linked kernel planner helper) :
+    (calls : Linked kernel planner helper reject) :
     planner + 0xc39 = reject := by
   have h := calls.branch1
   unfold start at h
@@ -252,15 +254,7 @@ theorem linkedExecute_refines {kernel : List Nat}
     (calls : Linked kernel planner helper reject)
     (callee : BootOverlap.Linked kernel helper) (i : Inputs) (s : State) :
     linkedExecute kernel planner helper i s =
-      some (if spec (planBootArgs i) ≠ 0 then .rejected (spec (planBootArgs i))
-        else if spec (planMemoryMapArgs i) ≠ 0 then .rejected (spec (planMemoryMapArgs i))
-        else if spec (planCacheArgs i) ≠ 0 then .rejected (spec (planCacheArgs i))
-        else if spec (planPagingArgs i) ≠ 0 then .rejected (spec (planPagingArgs i))
-        else if spec (rangesBootArgs i) ≠ 0 then .rejected (spec (rangesBootArgs i))
-        else if spec (rangesMemoryMapArgs i) ≠ 0 then .rejected (spec (rangesMemoryMapArgs i))
-        else if spec (rangesCacheArgs i) ≠ 0 then .rejected (spec (rangesCacheArgs i))
-        else if spec (rangesPagingArgs i) ≠ 0 then .rejected (spec (rangesPagingArgs i))
-        else .continued) ∧ planner + 0xc39 = reject := by
+      some (expectedOutcome i) ∧ planner + 0xc39 = reject := by
   constructor
   · change (if (kernel.drop (start planner)).take 259 = image then
         execute kernel helper i s else none) = _
