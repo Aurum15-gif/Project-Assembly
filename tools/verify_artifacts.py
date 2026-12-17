@@ -653,9 +653,9 @@ def validate_boot_planner_paging_validation(kernel: bytes, map_text: str, text_s
     )
     for offset, length, displacement_offset, symbol in stores:
         if displacement_offset == 3:
-            if kernel[start + offset:start + offset + 3] != b"\\x48\\xc7\\x05":
+            if kernel[start + offset:start + offset + 3] != b"\x48\xc7\x05":
                 fail("paging validation QWORD diagnostic store opcode is inconsistent")
-        elif kernel[start + offset:start + offset + 2] != b"\\xc7\\x05":
+        elif kernel[start + offset:start + offset + 2] != b"\xc7\x05":
             fail("paging validation DWORD diagnostic store opcode is inconsistent")
         displacement = struct.unpack_from("<i", kernel, start + offset + displacement_offset)[0]
         target = start + offset + length + displacement
