@@ -663,3 +663,4 @@ Notes:
 | M574 | Certify cache segment helper entry and routing | [progress note](progress/assembly-m574-progress-info.txt) |
 | M575 | Correct fixed MTRR low-slot selection and certify fixed branches | [progress note](progress/assembly-m575-progress-info.txt) |
 | M576 | Certify cache segment variable selection and membership | [progress note](progress/assembly-m576-progress-info.txt) |
+| M577 | Certify cache segment variable overlap resolution | [progress note](progress/assembly-m577-progress-info.txt) |

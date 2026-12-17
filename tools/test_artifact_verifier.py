@@ -58,6 +58,7 @@ from verify_artifacts import (
     BOOT_CACHE_FIXED_SELECTION_HEX,
     BOOT_CACHE_VARIABLE_SELECTION_HEX,
     BOOT_CACHE_OVERLAP_RESOLVE_HEX,
+    BOOT_CACHE_BOUNDARY_UPDATE_HEX,
     KERNEL_MAGIC,
     main as verify_main,
     validate_ap_trampoline,
@@ -94,6 +95,7 @@ from verify_artifacts import (
     validate_boot_cache_fixed_selection,
     validate_boot_cache_variable_selection,
     validate_boot_cache_overlap_resolve,
+    validate_boot_cache_boundary_update,
     validate_kernel,
     validate_pe,
 )
@@ -218,6 +220,8 @@ CACHE_VARIABLE_SELECTION_START = CACHE_FIXED_SELECTION_START + CACHE_FIXED_SELEC
 CACHE_VARIABLE_SELECTION_LENGTH = 61
 CACHE_OVERLAP_RESOLVE_START = CACHE_VARIABLE_SELECTION_START + CACHE_VARIABLE_SELECTION_LENGTH
 CACHE_OVERLAP_RESOLVE_LENGTH = 79
+CACHE_BOUNDARY_UPDATE_START = CACHE_OVERLAP_RESOLVE_START + CACHE_OVERLAP_RESOLVE_LENGTH
+CACHE_BOUNDARY_UPDATE_LENGTH = 47
 
 
 def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
@@ -325,6 +329,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     image[CACHE_VARIABLE_SELECTION_START:CACHE_VARIABLE_SELECTION_START + CACHE_VARIABLE_SELECTION_LENGTH] = cache_variable_selection
     cache_overlap_resolve = bytes.fromhex(BOOT_CACHE_OVERLAP_RESOLVE_HEX.read_text(encoding="ascii"))
     image[CACHE_OVERLAP_RESOLVE_START:CACHE_OVERLAP_RESOLVE_START + CACHE_OVERLAP_RESOLVE_LENGTH] = cache_overlap_resolve
+    cache_boundary_update = bytes.fromhex(BOOT_CACHE_BOUNDARY_UPDATE_HEX.read_text(encoding="ascii"))
+    image[CACHE_BOUNDARY_UPDATE_START:CACHE_BOUNDARY_UPDATE_START + CACHE_BOUNDARY_UPDATE_LENGTH] = cache_boundary_update
     symbols = (
         (OVERLAP_START, "boot_map_ranges_overlap"),
         (0x1C2920, "boot_map_plan_info_record"),
@@ -1699,6 +1705,32 @@ class ArtifactVerifierTests(unittest.TestCase):
             self.assertNotEqual(bad, map_text)
             with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "cache overlap resolve"):
                 validate_boot_cache_overlap_resolve(kernel, bad, 0x1000, 0x50000)
+
+    def test_cache_boundary_update_rejects_each_changed_byte(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for offset in range(CACHE_BOUNDARY_UPDATE_LENGTH):
+            changed = bytearray(kernel)
+            changed[CACHE_BOUNDARY_UPDATE_START + offset] ^= 1
+            with self.subTest(offset=offset), self.assertRaisesRegex(ValueError, "cache boundary update.*certificate"):
+                validate_boot_cache_boundary_update(bytes(changed), map_text, 0x1000, 0x50000)
+
+    def test_cache_boundary_update_rejects_misdirected_targets(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for address, symbol in (
+            (0x30a05, "cache_policy_type_at_segment.type_update_end"),
+            (0x30a11, "cache_policy_type_at_segment.type_before_range"),
+            (0x30a1b, "cache_policy_type_at_segment.type_variable_next"),
+            (0x30985, "cache_policy_type_at_segment.type_variable_loop"),
+            (0x30a23, "cache_policy_type_at_segment.type_variable_done"),
+            (0x30a2f, "cache_policy_type_at_segment.type_undefined"),
+            (0x30a34, "cache_policy_type_at_segment.type_return"),
+        ):
+            old = f"{address:x} {address:x} 0 1 {symbol}\n"
+            new = f"{address + 1:x} {address + 1:x} 0 1 {symbol}\n"
+            bad = map_text.replace(old, new)
+            self.assertNotEqual(bad, map_text)
+            with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "cache boundary update"):
+                validate_boot_cache_boundary_update(kernel, bad, 0x1000, 0x50000)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map(entry=0x2000)
