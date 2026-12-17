@@ -232,7 +232,10 @@ theorem linked_scan_saved_span {kernel : List Nat} {entry : Nat}
 theorem tick_done (entry : Nat) (s : State) (rdx : Nat)
     (ending : BootCacheVariableSelection.count BootCacheVariableSelection.specOperands s ≤ s.r8 % (2^32)) :
     BootCacheOrderedTraversal.tick entry s rdx = some (BootCacheBoundaryUpdate.run 0xffffffff (BootCacheOrderedTraversal.boundaryLayout entry) s rdx .done) := by
-  unfold BootCacheOrderedTraversal.tick BootCacheOrderedTraversal.compose
+  change (BootCacheOrderedTraversal.route entry (BootCacheOrderedTraversal.checkedOverlap entry)
+    (BootCacheVariableSelection.step BootCacheVariableSelection.specOperands
+      (BootCacheOrderedTraversal.selectionLayout entry) s)).bind
+    (fun q => some (BootCacheBoundaryUpdate.run 0xffffffff (BootCacheOrderedTraversal.boundaryLayout entry) q.1 rdx q.2)) = _
   rw [BootCacheVariableSelection.done (BootCacheOrderedTraversal.selectionLayout entry) s ending]
   change (BootCacheOrderedTraversal.route entry (BootCacheOrderedTraversal.checkedOverlap entry) ((BootCacheOrderedTraversal.selectionLayout entry).doneEntry, s)).bind
     (fun q => some (BootCacheBoundaryUpdate.run 0xffffffff (BootCacheOrderedTraversal.boundaryLayout entry) q.1 rdx q.2)) = _
