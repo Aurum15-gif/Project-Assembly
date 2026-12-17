@@ -1068,7 +1068,7 @@ parser at 0x6b. R9 and RSI are unsigned 64-bit inputs.
 -/
 theorem validatorScanPreludeExecution_refines (state : GuardState)
     (hRsp : state.rsp < word64Modulus) (hStack : 24 ≤ state.rsp)
-    (hSize : state.rsi < word64Modulus) (hCursor : state.r9 < word64Modulus) :
+    (_hSize : state.rsi < word64Modulus) (_hCursor : state.r9 < word64Modulus) :
     validatorScanPreludeExecution state =
       some (if 0 = state.rsi then 0x109 else 0x6b,
         { state with
