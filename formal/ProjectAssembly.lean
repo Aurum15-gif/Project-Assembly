@@ -24,3 +24,4 @@ import ProjectAssembly.Ext4ValidatorCaller
 import ProjectAssembly.BootSection
 import ProjectAssembly.BootRange
 import ProjectAssembly.BootRangeGuard
+import ProjectAssembly.BootRangeStack

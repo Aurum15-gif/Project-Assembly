@@ -16,3 +16,11 @@ normalization, installation, page-table walking, activation and remaining
 kernel code are not proved. No executable bytes or tests change except
 additional certificate regression tests. Local Lean/NASM/QEMU unavailable;
 authoritative exact-head CI required.
+
+M532 exact-head validation: PR #460, head
+d1ebe473c9af60c8036fa2de33a45ffe7e709fa7, Actions run 49994510145.
+Both mandatory jobs passed, including Lean 4.37.0 --wfail, the 2,982-declaration
+axiom audit (only propext, Classical.choice, Quot.sound), negative proof
+fixture, native build, artifact audits and all required QEMU tests.
+The opt-in Debian login-shell baseline was skipped. Auto-merge produced
+feb7f6a75fa2fafdf231bd7b2606b46a94487e88.

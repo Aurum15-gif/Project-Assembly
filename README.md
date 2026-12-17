@@ -46,6 +46,8 @@ that interval to the final range-emission call and modeled 24-byte record
 publication, including capacity rejection and preservation of other records.
 M532 models the linked preceding range guards and proves their acceptance of
 an aligned KDAT interval under explicit physical/canonical endpoint bounds.
+M533 connects the six-register range-emission frame and return to an
+address-indexed QWORD stack model, under frame-preservation assumptions.
 Runtime BSS/stack
 mappings and block-copy callback semantics remain
 assumptions; alternate callers, reference updates, pinning, reclamation and

@@ -1,0 +1,15 @@
+M533 — Verify linked boot-map range stack frame
+
+BootRangeStack.lean certifies the 14-byte save sequence and 15-byte shared
+return. It models six QWORD stores at descending addresses, the untouched
+local slot, six restores and the caller return word. linkedFrame_refines
+proves preservation of the six registers, return address and final RSP,
+with aligned frame geometry and a conditional middle-execution preservation
+premise. Native artifact checks and return-byte mutation tests are added.
+
+The stack model assumes width-valid QWORD values, mapped nonaliasing stack
+words, nonwrapping bounds and middle execution preserving saved words and
+frame RSP. Physical byte mapping, publication-store disjointness, earlier
+descriptor/cache callbacks, normalization, installation and rewalk remain
+unproved. No executable instructions or existing tests change. Local Lean,
+NASM and QEMU unavailable; exact-head CI required.

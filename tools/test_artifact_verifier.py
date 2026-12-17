@@ -17,6 +17,7 @@ from verify_artifacts import (
     BOOT_SECTION_HEX,
     BOOT_RANGE_HEX,
     BOOT_RANGE_GUARD_HEX,
+    BOOT_RANGE_STACK_HEX,
     KERNEL_MAGIC,
     main as verify_main,
     validate_ap_trampoline,
@@ -87,6 +88,9 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     guards = bytes.fromhex(BOOT_RANGE_GUARD_HEX.read_text(encoding="ascii"))
     image[EMIT_ENTRY:EMIT_ENTRY + 264] = guards[:264]
     image[EMIT_ENTRY + 0x184:EMIT_ENTRY + 0x18a] = guards[264:]
+    stack = bytes.fromhex(BOOT_RANGE_STACK_HEX.read_text(encoding="ascii"))
+    image[EMIT_ENTRY + 0x16:EMIT_ENTRY + 0x24] = stack[:14]
+    image[EMIT_ENTRY + 0x175:EMIT_ENTRY + 0x184] = stack[14:]
     symbols = (
         (EMIT_ENTRY, "boot_map_emit_range"),
         (SECTION_ENTRY, "boot_map_emit_kernel_section"),
@@ -305,6 +309,15 @@ class ArtifactVerifierTests(unittest.TestCase):
                 changed[start + offset] ^= 1
                 with self.subTest(start=start, offset=offset), self.assertRaisesRegex(ValueError, "boot-range guard.*certificate"):
                     validate_kernel(bytes(changed), map_text)
+
+    def test_boot_range_stack_rejects_every_changed_return_byte(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        # Save bytes are already covered by the M532 guard mutation test.
+        for offset in range(15):
+            changed = bytearray(kernel)
+            changed[EMIT_ENTRY + 0x175 + offset] ^= 1
+            with self.subTest(offset=offset), self.assertRaisesRegex(ValueError, "boot-range stack.*certificate"):
+                validate_kernel(bytes(changed), map_text)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map(entry=0x2000)
