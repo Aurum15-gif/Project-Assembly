@@ -209,15 +209,17 @@ def estimated {S : Type} (o : Operands) (a : Args) (cb : Callbacks S)
   applyResult (estimateFrame o a cb f) (estResult o a cb f)
 
 def published {S : Type} (f : Frame S) : Frame S :=
-  { f with pagesDiag := f.plan.totalPages.val, rangesDiag := f.plan.rangeCount.val,
+  { f with
+    pagesDiag := f.plan.totalPages.val
+    rangesDiag := f.plan.rangeCount.val
     tablesDiag := f.plan.tablePages.val }
 
 def sealFlags (o : Operands) (absent : Nat) : Nat :=
   if absent = o.absentClear then o.validPlanOnly else o.validPlanOnly ||| o.absentFlag
 
 def sealed {S : Type} (o : Operands) (f : Frame S) : Frame S :=
-  { published f with plan := { f.plan with flags := sealFlags o f.absent.val,
-    lastError := o.successError } }
+  let plan := { f.plan with flags := sealFlags o f.absent.val, lastError := o.successError }
+  { published f with plan := plan }
 
 /-- Diagnostic publication precedes the nonempty check. The common
 error dispatcher and physical epilogue are outside this slice. -/
