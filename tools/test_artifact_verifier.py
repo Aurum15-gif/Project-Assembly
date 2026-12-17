@@ -15,6 +15,7 @@ from verify_artifacts import (
     EXT4_VALIDATOR_HEX,
     EXT4_VALIDATOR_CALLER_HEX,
     BOOT_SECTION_HEX,
+    BOOT_RANGE_HEX,
     KERNEL_MAGIC,
     main as verify_main,
     validate_ap_trampoline,
@@ -58,6 +59,9 @@ SCRATCH_OFFSET = 0x1EC000
 BSS_END = 0x271810
 SECTION_ENTRY = 0x3DDC9
 PLAN_ENTRY = 0x3E38C
+EMIT_ENTRY = 0x3DC3F
+EMIT_TAIL_START = EMIT_ENTRY + 0x108
+EMIT_SETUP_START = SECTION_ENTRY + 0x7C
 ROUND_START = SECTION_ENTRY + 0x26
 DATA_SETUP_START = PLAN_ENTRY + 0x7CB
 
@@ -76,7 +80,11 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     boot = bytes.fromhex(BOOT_SECTION_HEX.read_text(encoding="ascii"))
     image[ROUND_START:ROUND_START + 33] = boot[:33]
     image[DATA_SETUP_START:DATA_SETUP_START + 33] = boot[33:]
+    emitted = bytes.fromhex(BOOT_RANGE_HEX.read_text(encoding="ascii"))
+    image[EMIT_TAIL_START:EMIT_TAIL_START + 109] = emitted[:109]
+    image[EMIT_SETUP_START:EMIT_SETUP_START + 23] = emitted[109:]
     symbols = (
+        (EMIT_ENTRY, "boot_map_emit_range"),
         (SECTION_ENTRY, "boot_map_emit_kernel_section"),
         (PLAN_ENTRY, "boot_map_plan_build"),
         (VALIDATOR_START, "ext4_validate_directory"),
@@ -275,6 +283,15 @@ class ArtifactVerifierTests(unittest.TestCase):
         self.assertNotEqual(bad, map_text)
         with self.assertRaisesRegex(ValueError, "boot-section.*destination"):
             validate_kernel(kernel, bad)
+
+    def test_boot_range_rejects_every_changed_certificate_byte(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for start, length in ((EMIT_TAIL_START, 109), (EMIT_SETUP_START, 23)):
+            for offset in range(length):
+                changed = bytearray(kernel)
+                changed[start + offset] ^= 1
+                with self.subTest(start=start, offset=offset), self.assertRaisesRegex(ValueError, "boot-range.*certificate"):
+                    validate_kernel(bytes(changed), map_text)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map(entry=0x2000)

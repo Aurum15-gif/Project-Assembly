@@ -1,0 +1,16 @@
+M531 — Verify linked boot-map range publication
+
+BootRange.lean certifies the 23-byte final section CALL and 109-byte
+range-emission tail, with native checks of the bytes and CALL target.
+The model verifies the owner/context/capacity rejection paths and the
+four field stores followed by count publication, preserving all other
+abstract records. linkedDataPublication composes the rounded M530
+interval with a KDAT WRITE|NX record covering the whole scratch page.
+
+Explicit assumptions: preceding descriptor/cache/address guards succeed,
+register values at the tail boundary correspond to the call, width-valid
+fields and stable nonaliasing context/plan/array memory correspond to the
+abstract model. Actual physical loads/stores, epilogue stack effects,
+normalization, installation, rewalk, activation and block-copy callbacks
+remain unproved. No kernel instruction bytes or existing tests change.
+Local Lean/NASM/QEMU unavailable; exact-head CI required.

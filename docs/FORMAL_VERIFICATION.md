@@ -1010,3 +1010,34 @@ The theorem does not prove context validation, descriptor ownership,
 cache policy, range emission, normalization, installation, rewalk,
 activation, or actual mapped memory. No executable kernel bytes change;
 no tests are retired. Exact-head CI is required.
+
+M530 exact-head validation: PR #458, head
+cb249281c6771c8ca52496cab857ed3b09d66805, Actions run 49992437010.
+Both mandatory jobs passed, including Lean 4.37.0 --wfail, the 2,771-declaration
+axiom audit (only propext, Classical.choice, Quot.sound), negative proof
+fixture, native build, artifact audits and all required QEMU tests.
+The opt-in Debian login-shell baseline was skipped. Auto-merge produced
+9cf30cf5dc082c147ba239f6b67a55174067d711.
+
+## Boot-map range record publication (M531)
+
+`BootRange.lean` certifies the 23-byte final section CALL setup and
+109-byte emission tail from the cache-valid boundary to the shared
+epilogue. The artifact verifier compares both exact windows and resolves
+the CALL destination. The source bytes were extracted from the validated
+M528 kernel artifact; exact-head native CI checks the current image.
+The abstract record model executes owner/context/capacity checks, four
+field stores and the count increment. It proves the selected record,
+unchanged other records, nonwrapping slot bounds and error-state
+preservation. `linkedDataPublication` composes the rounded M530 interval
+with the final call and conditional publication of a KDAT WRITE|NX record
+covering the scratch page.
+
+This is not a complete emit-range proof: reaching the cache-valid boundary
+with the modeled register values, the preceding descriptor/cache/address
+guards, width-valid field inputs, stable nonaliasing context/plan/array
+memory and its correspondence to abstract records are assumptions.
+Physical byte loads/stores, normalization, installation, page-table rewalk,
+activation, stack mapping and callback semantics remain open. The
+epilogue and its stack effects are not executed by this model. No executable
+kernel bytes or existing tests change; exact-head CI is required.

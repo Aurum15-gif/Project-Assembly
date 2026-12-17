@@ -41,7 +41,10 @@ return address and RSP increment. M529 links the original-directory caller's
 stack frames, stream-context setup, scratch-page address and validator
 arguments to the kernel image, then composes the caller buffer contract with
 M528. M530 ties the linked kernel-data call and page-rounding instructions to a
-scratch-page coverage theorem for the requested boot mapping. Runtime BSS/stack
+scratch-page coverage theorem for the requested boot mapping. M531 connects
+that interval to the final range-emission call and modeled 24-byte record
+publication, including capacity rejection and preservation of other records.
+Runtime BSS/stack
 mappings and block-copy callback semantics remain
 assumptions; alternate callers, reference updates, pinning, reclamation and
 most of the kernel and bootloader remain open.

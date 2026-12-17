@@ -616,3 +616,4 @@ Notes:
 | M527 | Verify the linked entry guard sequence | [progress note](progress/assembly-m527-progress-info.txt) |
 | M528 | Compose the linked validator and modeled return | [progress note](progress/assembly-m528-progress-info.txt) |
 | M529 | Verify original directory validator caller buffer | [progress note](progress/assembly-m529-progress-info.txt) |
+| M530 | Verify linked kernel-data mapping request geometry | [progress note](progress/assembly-m530-progress-info.txt) |

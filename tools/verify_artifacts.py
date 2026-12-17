@@ -14,6 +14,7 @@ DEFAULT_BUILD_DIR = ROOT / "build"
 EXT4_VALIDATOR_HEX = ROOT / "formal" / "ProjectAssembly" / "Ext4Validator.hex"
 EXT4_VALIDATOR_CALLER_HEX = ROOT / "formal" / "ProjectAssembly" / "Ext4ValidatorCaller.hex"
 BOOT_SECTION_HEX = ROOT / "formal" / "ProjectAssembly" / "BootSection.hex"
+BOOT_RANGE_HEX = ROOT / "formal" / "ProjectAssembly" / "BootRange.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -235,6 +236,26 @@ def validate_boot_section(kernel: bytes, map_text: str, text_start: int, text_en
         fail("boot-section data range is empty or reversed")
 
 
+def validate_boot_range(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind the section's final CALL and range-publication tail to Lean."""
+    emit = _map_value(map_text, "boot_map_emit_range")
+    section = _map_value(map_text, "boot_map_emit_kernel_section")
+    tail = emit + 0x108
+    setup = section + 0x7c
+    expected = bytes.fromhex(BOOT_RANGE_HEX.read_text(encoding="ascii"))
+    if len(expected) != 132:
+        fail("boot-range certificate must contain 132 bytes")
+    for start, encoded in ((tail, expected[:109]), (setup, expected[109:])):
+        end = start + len(encoded)
+        if not text_start <= start < end <= text_end:
+            fail("boot-range certificate window lies outside .text")
+        if kernel[start:end] != encoded:
+            fail("linked boot-range instructions differ from their Lean certificate")
+    if setup + 23 + struct.unpack_from("<i", kernel, setup + 19)[0] != emit:
+        fail("boot-range CALL destination disagrees with linker symbol")
+
+
+
 def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None = None) -> dict[str, int]:
     """Check the flat image against linker map data and, when available, ELF symbols."""
     if len(kernel) < 32 or len(kernel) >= MAX_KERNEL_BYTES:
@@ -305,6 +326,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_ext4_validator(kernel, map_text, text_address, text_address + text_size)
     validate_ext4_validator_caller(kernel, map_text, text_address, text_address + text_size)
     validate_boot_section(kernel, map_text, text_address, text_address + text_size)
+    validate_boot_range(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),

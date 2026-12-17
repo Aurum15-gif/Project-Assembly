@@ -13,3 +13,11 @@ normalization, installation, page-table walking, activation, stack mappings,
 and callback semantics are unproved. No executable instructions or existing
 tests are removed. Local Lean/NASM/QEMU unavailable; authoritative
 exact-head native and Lean jobs must pass.
+
+M530 exact-head validation: PR #458, head
+cb249281c6771c8ca52496cab857ed3b09d66805, Actions run 49992437010.
+Both mandatory jobs passed, including Lean 4.37.0 --wfail, the 2,771-declaration
+axiom audit (only propext, Classical.choice, Quot.sound), negative proof
+fixture, native build, artifact audits and all required QEMU tests.
+The opt-in Debian login-shell baseline was skipped. Auto-merge produced
+9cf30cf5dc082c147ba239f6b67a55174067d711.
