@@ -35,6 +35,10 @@ global ext4_original_directory_block
 global ext4_original_symlink_target
 global ext4_symlink_metadata_target_valid
 global ext4_original_directory_validate
+global ext4_original_directory_lookup
+global ext4_original_directory_lookup_frame_ready
+global ext4_original_directory_lookup_stream_setup
+global ext4_original_directory_lookup_stream_setup_end
 
 section .text progbits alloc exec nowrite align=16
 
