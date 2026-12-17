@@ -82,7 +82,7 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (SCRATCH_OFFSET, "ext4_range_scratch"),
     )
     return bytes(image), map_text + "".join(
-        f"{address:x} {address:x} 0 1 {name}\\n" for address, name in symbols
+        f"{address:x} {address:x} 0 1 {name}\n" for address, name in symbols
     )
 
 
@@ -109,7 +109,7 @@ def make_kernel_and_map(*, empty_data: bool = False) -> tuple[bytes, str]:
         f"           {BSS_END:5x}            {BSS_END:5x}        0     1 __kernel_memory_end = __bss_end",
         f"           {BSS_END:5x}            {BSS_END:5x}        0     1 __kernel_memory_size = __kernel_memory_end - __image_start",
     ]
-    return with_validator(image, "\\n".join(map_lines) + "\\n")
+    return with_validator(image, "\n".join(map_lines) + "\n")
 
 
 class ArtifactVerifierTests(unittest.TestCase):
