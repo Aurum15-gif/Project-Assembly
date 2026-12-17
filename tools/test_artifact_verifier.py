@@ -56,6 +56,7 @@ from verify_artifacts import (
     BOOT_CACHE_UC_PAT_RETURN_HEX,
     BOOT_CACHE_SEGMENT_ENTRY_HEX,
     BOOT_CACHE_FIXED_SELECTION_HEX,
+    BOOT_CACHE_VARIABLE_SELECTION_HEX,
     KERNEL_MAGIC,
     main as verify_main,
     validate_ap_trampoline,
@@ -90,6 +91,7 @@ from verify_artifacts import (
     validate_boot_cache_uc_pat_return,
     validate_boot_cache_segment_entry,
     validate_boot_cache_fixed_selection,
+    validate_boot_cache_variable_selection,
     validate_kernel,
     validate_pe,
 )
@@ -210,6 +212,8 @@ CACHE_SEGMENT_ENTRY_START = 0x3083E
 CACHE_SEGMENT_ENTRY_LENGTH = 87
 CACHE_FIXED_SELECTION_START = CACHE_SEGMENT_ENTRY_START + CACHE_SEGMENT_ENTRY_LENGTH
 CACHE_FIXED_SELECTION_LENGTH = 228
+CACHE_VARIABLE_SELECTION_START = CACHE_FIXED_SELECTION_START + CACHE_FIXED_SELECTION_LENGTH
+CACHE_VARIABLE_SELECTION_LENGTH = 61
 
 
 def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
@@ -313,6 +317,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     image[CACHE_SEGMENT_ENTRY_START:CACHE_SEGMENT_ENTRY_START + CACHE_SEGMENT_ENTRY_LENGTH] = cache_segment_entry
     cache_fixed_selection = bytes.fromhex(BOOT_CACHE_FIXED_SELECTION_HEX.read_text(encoding="ascii"))
     image[CACHE_FIXED_SELECTION_START:CACHE_FIXED_SELECTION_START + CACHE_FIXED_SELECTION_LENGTH] = cache_fixed_selection
+    cache_variable_selection = bytes.fromhex(BOOT_CACHE_VARIABLE_SELECTION_HEX.read_text(encoding="ascii"))
+    image[CACHE_VARIABLE_SELECTION_START:CACHE_VARIABLE_SELECTION_START + CACHE_VARIABLE_SELECTION_LENGTH] = cache_variable_selection
     symbols = (
         (OVERLAP_START, "boot_map_ranges_overlap"),
         (0x1C2920, "boot_map_plan_info_record"),
@@ -359,6 +365,10 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (0x31371, "cache_policy_range_type_common.wb_overflow"),
         (0x3083e, "cache_policy_type_at_segment"),
         (0x30979, "cache_policy_type_at_segment.type_variable"),
+        (0x30a23, "cache_policy_type_at_segment.type_variable_done"),
+        (0x30a1b, "cache_policy_type_at_segment.type_variable_next"),
+        (0x30a11, "cache_policy_type_at_segment.type_before_range"),
+        (0x30985, "cache_policy_type_at_segment.type_variable_loop"),
         (0x308b6, "cache_policy_type_at_segment.type_fixed_512"),
         (0x3095a, "cache_policy_type_at_segment.type_fixed_extract"),
         (0x308eb, "cache_policy_type_at_segment.type_fixed_640"),
@@ -1628,6 +1638,30 @@ class ArtifactVerifierTests(unittest.TestCase):
             self.assertNotEqual(bad, map_text)
             with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "cache fixed selection"):
                 validate_boot_cache_fixed_selection(kernel, bad, 0x1000, 0x50000)
+
+    def test_cache_variable_selection_rejects_each_changed_byte(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for offset in range(CACHE_VARIABLE_SELECTION_LENGTH):
+            changed = bytearray(kernel)
+            changed[CACHE_VARIABLE_SELECTION_START + offset] ^= 1
+            with self.subTest(offset=offset), self.assertRaisesRegex(ValueError, "cache variable selection.*certificate"):
+                validate_boot_cache_variable_selection(bytes(changed), map_text, 0x1000, 0x50000)
+
+    def test_cache_variable_selection_rejects_misdirected_targets(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for address, symbol in (
+            (0x30a23, "cache_policy_type_at_segment.type_variable_done"),
+            (0x30a1b, "cache_policy_type_at_segment.type_variable_next"),
+            (0x30a11, "cache_policy_type_at_segment.type_before_range"),
+            (0x30985, "cache_policy_type_at_segment.type_variable_loop"),
+            (0x30979, "cache_policy_type_at_segment.type_variable"),
+        ):
+            old = f"{address:x} {address:x} 0 1 {symbol}\n"
+            new = f"{address + 1:x} {address + 1:x} 0 1 {symbol}\n"
+            bad = map_text.replace(old, new)
+            self.assertNotEqual(bad, map_text)
+            with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "cache variable selection"):
+                validate_boot_cache_variable_selection(kernel, bad, 0x1000, 0x50000)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map(entry=0x2000)

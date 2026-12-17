@@ -661,3 +661,4 @@ Notes:
 | M572 | Certify UC CR0 and range endpoint validation | [progress note](progress/assembly-m572-progress-info.txt) |
 | M573 | Certify UC live PAT validation and return | [progress note](progress/assembly-m573-progress-info.txt) |
 | M574 | Certify cache segment helper entry and routing | [progress note](progress/assembly-m574-progress-info.txt) |
+| M575 | Correct fixed MTRR low-slot selection and certify fixed branches | [progress note](progress/assembly-m575-progress-info.txt) |
