@@ -159,7 +159,7 @@ def pagingPointer (i : Inputs) : Nat :=
 
 structure FlagsValid (i : Inputs) : Prop where
   flagsNonzero : i.flags.val ≠ 0
-  validBit : (i.flags.val &&& 1) ≠ 0
+  validBit : i.flags.val % 2 ≠ 0
   supportedFlags : (i.flags.val &&& 0xffffff00) = 0
 
 structure ModeValid (i : Inputs) : Prop where
@@ -180,7 +180,7 @@ structure Valid (i : Inputs) : Prop where
 structure Machine where
   planLocal : Nat
   rbp : Nat
-  localFlag36 : Nat
+  scratchFlag36 : Nat
   helperStatus : Nat
   pagesDiag : Nat
   rangesDiag : Nat
@@ -191,16 +191,17 @@ structure Machine where
 /-- M548 reads the plan pointer previously saved at [RSP+32], then
 initializes a local scratch flag and global diagnostics. -/
 def initializedState (s : Machine) : Machine :=
-  { s with rbp := s.planLocal, localFlag36 := 0,
+  { planLocal := s.planLocal, rbp := s.planLocal, scratchFlag36 := 0,
     helperStatus := 0, pagesDiag := 0, rangesDiag := 0,
     tablesDiag := 0, pagingDetail := 0 }
 
 def acceptedState (i : Inputs) (s : Machine) : Machine :=
-  { initializedState s with rbp := planPointer i,
-    planLocal := i.levelCount.val }
+  let base := initializedState s
+  { base with rbp := planPointer i, planLocal := i.levelCount.val }
 
 def rejectedState (i : Inputs) (s : Machine) (detail : Nat) : Machine :=
-  { initializedState s with rbp := planPointer i, pagingDetail := detail }
+  let base := initializedState s
+  { base with rbp := planPointer i, pagingDetail := detail }
 
 theorem initializedRbp (i : Inputs) (s : Machine)
     (stackRead : s.planLocal = planPointer i) :
@@ -230,8 +231,8 @@ def step (i : Inputs) (pc : Nat) (s : Machine) : Option (Nat × Machine) :=
       some (if i.flags.val = 0 then 0xc5c else 0x590,
         if i.flags.val = 0 then { s with pagingDetail := 1 } else s)
   | 0x590 =>
-      some (if (i.flags.val &&& 1) = 0 then 0xc5c else 0x5a9,
-        if (i.flags.val &&& 1) = 0 then { s with pagingDetail := 2 } else s)
+      some (if i.flags.val % 2 = 0 then 0xc5c else 0x5a9,
+        if i.flags.val % 2 = 0 then { s with pagingDetail := 2 } else s)
   | 0x5a9 =>
       some (if (i.flags.val &&& 0xffffff00) ≠ 0 then 0xc5c else 0x5bf,
         if (i.flags.val &&& 0xffffff00) ≠ 0 then { s with pagingDetail := 3 } else s)
@@ -276,6 +277,8 @@ theorem run_accepts (i : Inputs) (s : Machine) (valid : Valid i)
   rcases valid.mode.levelFourOrFive with h4 | h5
   · have width := valid.mode.fourVirtualWidth h4
     have la57 := valid.mode.fourLa57Clear h4
+    have min := valid.physicalMin
+    have max := valid.physicalMax
     have noLow : ¬ i.physicalAddressBits.val < 32 := by omega
     have noHigh : ¬ 52 < i.physicalAddressBits.val := by omega
     simp [run, step, initializedState, acceptedState, stackRead,
@@ -283,6 +286,8 @@ theorem run_accepts (i : Inputs) (s : Machine) (valid : Valid i)
       valid.mode.flags.supportedFlags, h4, width, la57, noLow, noHigh]
   · have width := valid.mode.fiveVirtualWidth h5
     have la57 := valid.mode.fiveLa57Set h5
+    have min := valid.physicalMin
+    have max := valid.physicalMax
     have noLow : ¬ i.physicalAddressBits.val < 32 := by omega
     have noHigh : ¬ 52 < i.physicalAddressBits.val := by omega
     simp [run, step, initializedState, acceptedState, stackRead,
@@ -296,7 +301,7 @@ theorem run_rejects_zero_flags (i : Inputs) (s : Machine)
 
 theorem run_rejects_missing_valid_flag (i : Inputs) (s : Machine)
     (stackRead : s.planLocal = planPointer i)
-    (nonzero : i.flags.val ≠ 0) (missing : (i.flags.val &&& 1) = 0) :
+    (nonzero : i.flags.val ≠ 0) (missing : i.flags.val % 2 = 0) :
     run i 24 0x53a s = some (0xc5c, rejectedState i s 2) := by
   simp [run, step, initializedState, rejectedState, stackRead, nonzero, missing]
 
