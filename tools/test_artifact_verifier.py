@@ -686,8 +686,8 @@ class ArtifactVerifierTests(unittest.TestCase):
             (0x2717D8, "boot_map_plan_tables_diag"),
         )
         for address, symbol in targets:
-            old = f"{address:x} {address:x} 0 1 {symbol}\\n"
-            new = f"{address + 1:x} {address + 1:x} 0 1 {symbol}\\n"
+            old = f"{address:x} {address:x} 0 1 {symbol}\n"
+            new = f"{address + 1:x} {address + 1:x} 0 1 {symbol}\n"
             bad = map_text.replace(old, new)
             self.assertNotEqual(bad, map_text)
             with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "paging validation .* target"):
