@@ -616,7 +616,8 @@ theorem nameLengthDecoderExecution_pair_refines
             unfold nameLengthDecoderExecution
             rw [hLoad]
             simp [x86Cmp32, hZero, hHigh, hInode, hTail, hTwelve, hLegacy, hByte7,
-              hDword0, hDword4, hMagicMod, hTwelveMod, hRemaining, hByte7Mod]
+              hDword0, hDword4, hMagicMod, hTwelveMod, hRemaining, hByte7Mod,
+              Nat.mod_eq_of_lt hRemainingBound]
         · have hTailFalse : legacyChecksumTail memory.bytes offset remaining = false := by
             cases h : legacyChecksumTail memory.bytes offset remaining with
             | false => rfl
@@ -629,7 +630,7 @@ theorem nameLengthDecoderExecution_pair_refines
           unfold nameLengthDecoderExecution
           rw [hLoad]
           simp [x86Cmp32, hZero, hHigh, hInode, hTail, hLegacy, hByte7, hDword0, hDword4,
-            hMagicMod, hByte7Mod]
+            hMagicMod, hByte7Mod, hTailMod]
       · have hTailFalse : legacyChecksumTail memory.bytes offset remaining = false := by
           cases h : legacyChecksumTail memory.bytes offset remaining with
           | false => rfl
@@ -641,10 +642,11 @@ theorem nameLengthDecoderExecution_pair_refines
           simp [hHigh, hTailFalse]
         unfold nameLengthDecoderExecution
         rw [hLoad]
-        simp [x86Cmp32, hZero, hHigh, hInode, hLegacy, hByte7, hDword0, hByte7Mod]
+        simp [x86Cmp32, hZero, hHigh, hInode, hLegacy, hByte7, hDword0,
+          hByte7Mod, hInodeMod]
   · unfold nameLengthDecoderExecution
     rw [hLoad]
-    simp [x86Cmp32, hOne]
+    simp [hOne]
 
 /-- Projecting the pair theorem gives the exact linked decoder control-flow result. -/
 theorem nameLengthDecoderExecution_pc_refines
@@ -672,7 +674,7 @@ theorem nameLengthDecoderExecution_pc_refines
             (0xaf, byteAt memory.bytes (offset + 6)) := by
           simpa [hRun, hAccepted] using hPair
         have hPc : pc = 0xaf := congrArg Prod.fst hPairValue
-        simp [hRun, hAccepted, hPc]
+        simp [hAccepted, hPc]
       · have hPairValue : (pc, decoded.rax) =
             (0x104, byteAt memory.bytes (offset + 6)) := by
           simpa [hRun, hAccepted] using hPair
@@ -734,12 +736,14 @@ theorem recordLengthGeometryExecution_refines
     change nameLen + 8 < 4294967296
     omega
   have hEightBound : 8 < word32Modulus := by decide
+  have hThree : ((3 : Fin word32Modulus).val) = 3 := by decide
+  have hEight : ((8 : Fin 128).val) = 8 := by decide
   have hAlignmentMask : and32 recLen 3 = recLen % 4 := by
     rw [and32_of_mask_lt recLen 3 (by decide)]
     simpa using (Nat.and_two_pow_sub_one_eq_mod recLen 2)
   have hCmpMinimum :
-      (x86Cmp32 recLen 8).carry = decide (recLen < 8) := by
-    simpa [x86Jb] using x86Jb_cmp32_eq recLen 8 hRec32 hEightBound
+      (x86Cmp32 recLen ((8 : Fin 128).val)).carry = decide (recLen < 8) := by
+    simpa [hEight, x86Jb] using x86Jb_cmp32_eq recLen 8 hRec32 hEightBound
   have hCmpRemaining :
       x86Ja (x86Cmp32 recLen remaining) = decide (remaining < recLen) :=
     x86Ja_cmp32_eq recLen remaining hRec32 hRemainingBound
@@ -755,21 +759,21 @@ theorem recordLengthGeometryExecution_refines
         by_cases hNameFits : nameLen + 8 ≤ recLen
         · have hNotNameTooLong : ¬ recLen < nameLen + 8 := by omega
           simp [recordLengthGeometryExecution, hR12, hName, hRemaining,
-            hMinimum, hNotShort, hAligned, hWithin, hNotBeyond, hNameFits,
+            hMinimum, hNotShort, hAligned, hThree, hWithin, hNotBeyond, hNameFits,
             hNotNameTooLong, hAlignmentMask, hCmpMinimum, hCmpRemaining,
             hCmpNameEnd, Nat.mod_eq_of_lt hNameEndBound]
         · have hNameTooLong : recLen < nameLen + 8 := by omega
           simp [recordLengthGeometryExecution, hR12, hName, hRemaining,
-            hMinimum, hNotShort, hAligned, hWithin, hNotBeyond, hNameFits,
+            hMinimum, hNotShort, hAligned, hThree, hWithin, hNotBeyond, hNameFits,
             hNameTooLong, hAlignmentMask, hCmpMinimum, hCmpRemaining,
             hCmpNameEnd, Nat.mod_eq_of_lt hNameEndBound]
       · have hSpanTooLong : remaining < recLen := by omega
         simp [recordLengthGeometryExecution, hR12, hRemaining,
-          hMinimum, hNotShort, hAligned, hWithin, hSpanTooLong,
+          hMinimum, hNotShort, hAligned, hThree, hWithin, hSpanTooLong,
           hAlignmentMask, hCmpMinimum, hCmpRemaining]
     · have hMisaligned : recLen % 4 ≠ 0 := by omega
       simp [recordLengthGeometryExecution, hR12, hMinimum, hNotShort,
-        hAligned, hMisaligned, hAlignmentMask, hCmpMinimum]
+        hAligned, hThree, hAlignmentMask, hCmpMinimum]
   · have hTooShort : recLen < 8 := by omega
     simp [recordLengthGeometryExecution, hR12, hMinimum, hTooShort, hCmpMinimum]
 
