@@ -367,12 +367,12 @@ theorem cpuExtentExecution_pc (s : Machine) :
     have h' : 18446744073709551552 ≤ s.r12 := by omega
     simp [cpuExtentExecution, runUntilBoundary, executeAt, fetch, listing,
       executeScalar, updateRaxFlags, h', specLayout, Line.after, Line.bytes,
-      Op.encode, little32, word64Modulus]
+      Op.encode, word64Modulus]
   · rw [word64Modulus_eq] at h
     have h' : ¬ 18446744073709551552 ≤ s.r12 := by omega
     simp [cpuExtentExecution, runUntilBoundary, executeAt, fetch, listing,
       executeScalar, updateRaxFlags, h', specLayout, Line.after, Line.bytes,
-      Op.encode, little32, word64Modulus]
+      Op.encode, word64Modulus]
 
 theorem pagingExtentExecution_pc (s : Machine) :
     (pagingExtentExecution s).map Prod.fst =
@@ -382,12 +382,12 @@ theorem pagingExtentExecution_pc (s : Machine) :
     have h' : 18446744073709551552 ≤ s.r13 := by omega
     simp [pagingExtentExecution, runUntilBoundary, executeAt, fetch, listing,
       executeScalar, updateRaxFlags, h', specLayout, Line.after, Line.bytes,
-      Op.encode, little32, word64Modulus]
+      Op.encode, word64Modulus]
   · rw [word64Modulus_eq] at h
     have h' : ¬ 18446744073709551552 ≤ s.r13 := by omega
     simp [pagingExtentExecution, runUntilBoundary, executeAt, fetch, listing,
       executeScalar, updateRaxFlags, h', specLayout, Line.after, Line.bytes,
-      Op.encode, little32, word64Modulus]
+      Op.encode, word64Modulus]
 
 theorem infoExtentExecution_pc (s : Machine) :
     (infoExtentExecution s).map Prod.fst =
@@ -397,12 +397,12 @@ theorem infoExtentExecution_pc (s : Machine) :
     have h' : 18446744073709551464 ≤ s.rbx := by omega
     simp [infoExtentExecution, runUntilBoundary, executeAt, fetch, listing,
       executeScalar, updateRaxFlags, h', specLayout, Line.after, Line.bytes,
-      Op.encode, little32, word64Modulus]
+      Op.encode, word64Modulus]
   · rw [word64Modulus_eq] at h
     have h' : ¬ 18446744073709551464 ≤ s.rbx := by omega
     simp [infoExtentExecution, runUntilBoundary, executeAt, fetch, listing,
       executeScalar, updateRaxFlags, h', specLayout, Line.after, Line.bytes,
-      Op.encode, little32, word64Modulus]
+      Op.encode, word64Modulus]
 
 theorem rangeProduct_fits (s : Machine) (capacity : s.r15 ≤ 32) :
     s.r15 * 24 < word64Modulus := by
