@@ -35,6 +35,9 @@ global ext4_original_directory_block
 global ext4_original_symlink_target
 global ext4_symlink_metadata_target_valid
 global ext4_original_directory_validate
+global ext4_original_directory_lookup
+global ext4_range_scratch
+global ext4_range_scratch_end
 
 section .text progbits alloc exec nowrite align=16
 
@@ -2577,3 +2580,4 @@ ext4_original_directory_validate:
 section .bss nobits alloc noexec write align=4096
 ext4_range_scratch:
     resb 4096
+ext4_range_scratch_end:

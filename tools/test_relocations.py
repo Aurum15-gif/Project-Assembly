@@ -19,8 +19,16 @@ def _elf_fixture(
     symbol_entry_section: int = 2,
     header_entry_as_section_symbol: bool = False,
     header_entry_addend: int = 0,
+    text_address: int = 0x1000,
+    text_size: int = 16,
+    rodata_address: int = 0x2000,
+    rodata_size: int = 8,
+    data_address: int = 0x3000,
+    data_size: int = 0,
+    bss_address: int = 0x3000,
+    bss_size: int = 0x1000,
 ) -> bytes:
-    """Build a linked ELF with a populated rodata and empty data section.
+    """Build a linked ELF with configurable file-backed and BSS sections.
 
     Relocation tuples are (section_offset, symbol_index, type, addend).
     Symbol index 1 is kernel_entry and 2 is __kernel_memory_size.
@@ -69,8 +77,9 @@ def _elf_fixture(
 
     payloads = {
         ".kernel_header": struct.pack("<QIIQQ", 0x314E52454B534150, 1, 32, entry_address, memory_size),
-        ".text": b"\x48\x8d\x05\x00\x00\x00\x00\xc3" + b"\x90" * 8,
-        ".rodata": struct.pack("<Q", 7),
+        ".text": b"\x48\x8d\x05\x00\x00\x00\x00\xc3" + b"\x90" * (text_size - 8),
+        ".rodata": struct.pack("<Q", 7) + b"\0" * (rodata_size - 8),
+        ".data": b"\0" * data_size,
         ".rela.kernel_header": rela_bytes(header_relocations),
         ".rela.text": rela_bytes(text_relocations),
         ".symtab": symtab,
@@ -82,10 +91,10 @@ def _elf_fixture(
         # name, type, flags, address, payload, size, link, info, align, entsize
         ("", 0, 0, 0, b"", 0, 0, 0, 0, 0),
         (".kernel_header", 1, 0x2, 0, payloads[".kernel_header"], 32, 0, 0, 8, 0),
-        (".text", 1, 0x6, 0x1000, payloads[".text"], 16, 0, 0, 16, 0),
-        (".rodata", 1, 0x2, 0x2000, payloads[".rodata"], 8, 0, 0, 8, 0),
-        (".data", 1, 0x3, 0x3000, b"", 0, 0, 0, 8, 0),
-        (".bss", 8, 0x3, 0x3000, b"", 0x1000, 0, 0, 4096, 0),
+        (".text", 1, 0x6, text_address, payloads[".text"], text_size, 0, 0, 16, 0),
+        (".rodata", 1, 0x2, rodata_address, payloads[".rodata"], rodata_size, 0, 0, 8, 0),
+        (".data", 1, 0x3, data_address, payloads[".data"], data_size, 0, 0, 8, 0),
+        (".bss", 8, 0x3, bss_address, b"", bss_size, 0, 0, 4096, 0),
         (".rela.kernel_header", 4, 0, 0, payloads[".rela.kernel_header"], len(payloads[".rela.kernel_header"]), 8, 1, 8, 24),
         (".rela.text", 4, 0, 0, payloads[".rela.text"], len(payloads[".rela.text"]), 8, 2, 8, 24),
         (".symtab", 2, 0, 0, symtab, len(symtab), 9, symtab_local_boundary, 8, 24),
