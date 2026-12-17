@@ -648,3 +648,4 @@ Notes:
 | M559 | Certify descriptor lookup preflight | [progress note](progress/assembly-m559-progress-info.txt) |
 | M560 | Certify descriptor scan and helper return | [progress note](progress/assembly-m560-progress-info.txt) |
 | M561 | Certify linked write-back cache wrapper | [progress note](progress/assembly-m561-progress-info.txt) |
+| M562 | Certify linked WB cache range preflight | [progress note](progress/assembly-m562-progress-info.txt) |
