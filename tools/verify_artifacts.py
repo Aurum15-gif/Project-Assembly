@@ -143,32 +143,36 @@ def validate_ext4_validator_caller(
     kernel: bytes, map_text: str, text_start: int, text_end: int,
 ) -> None:
     """Bind both production caller frames and call sites to Lean's certificate."""
+    # The starts are fixed instruction offsets within the containing function.
+    # Avoid NASM non-local labels in the middle of functions: they would change
+    # the scope of existing local labels.
+    original_frame = _map_value(map_text, "ext4_original_directory_lookup")
+    original_setup = original_frame + 0x57
+    stream_frame = _map_value(map_text, "ext4_directory_stream_lookup")
+    stream_setup = stream_frame + 0x103
     windows = (
-        ("ext4_original_directory_lookup", "ext4_original_directory_lookup_frame_ready", 13),
-        ("ext4_original_directory_lookup_stream_setup",
-         "ext4_original_directory_lookup_stream_setup_end", 73),
-        ("ext4_directory_stream_lookup", "ext4_directory_stream_lookup_frame_ready", 13),
-        ("ext4_directory_stream_validate_setup",
-         "ext4_directory_stream_validate_setup_end", 23),
+        ("original lookup frame", original_frame, 13),
+        ("original lookup stream setup", original_setup, 73),
+        ("stream lookup frame", stream_frame, 13),
+        ("stream lookup validator setup", stream_setup, 23),
     )
     expected = bytes.fromhex(EXT4_VALIDATOR_CALLER_HEX.read_text(encoding="ascii"))
     if len(expected) != sum(length for _, _, length in windows):
         fail("Lean validator-caller certificate has an unexpected length")
     cursor = 0
     resolved: list[tuple[str, int, int]] = []
-    for start_name, end_name, length in windows:
-        start = _map_value(map_text, start_name)
-        end = _map_value(map_text, end_name)
-        if not text_start <= start < end <= text_end or end - start != length:
-            fail(f"invalid linked validator-caller range {start_name}..{end_name}")
+    for label, start, length in windows:
+        end = start + length
+        if not text_start <= start < end <= text_end:
+            fail(f"invalid linked validator-caller range: {label}")
         if kernel[start:end] != expected[cursor:cursor + length]:
-            fail(f"linked validator caller {start_name} differs from its Lean certificate")
-        resolved.append((start_name, start, end))
+            fail(f"linked validator caller {label} differs from its Lean certificate")
+        resolved.append((label, start, end))
         cursor += length
 
     original_setup = resolved[1]
     stream_setup = resolved[3]
-    stream_entry = _map_value(map_text, "ext4_directory_stream_lookup")
+    stream_entry = stream_frame
     validator_entry = _map_value(map_text, "ext4_validate_directory_impl")
 
     def require_call_target(end: int, target: int, label: str) -> None:
@@ -202,7 +206,6 @@ def validate_ext4_validator_caller(
     displacement = struct.unpack_from("<i", kernel, lea + 3)[0]
     if lea + 7 + displacement != scratch:
         fail("original-directory caller scratch LEA disagrees with ext4_range_scratch")
-
 
 def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None = None) -> dict[str, int]:
     """Check the flat image against linker map data and, when available, ELF symbols."""
