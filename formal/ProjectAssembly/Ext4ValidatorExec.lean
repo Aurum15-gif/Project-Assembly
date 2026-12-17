@@ -1018,7 +1018,7 @@ theorem fetch_je_end :
     executeGuardAt 0x5e state =
       some (if !state.zero then 0x62 else 0x60, state) := by
   simp [executeGuardAt, fetch_jne_cursor, guardBranchTaken,
-    Line.after, Line.bytes, Op.encode, little32, displacement, Distance.modulus]
+    Line.after, Line.bytes, Op.encode, displacement, Distance.modulus]
 
 @[simp] theorem executeGuardAt_clear_ebp (state : GuardState) :
     executeGuardAt 0x60 state =
@@ -1083,13 +1083,14 @@ theorem validatorScanPreludeExecution_refines (state : GuardState)
   rw [hPrologue]
   by_cases hCursorZero : state.r9 = 0
   · by_cases hSizeZero : state.rsi = 0
-    · simp [runGuardUntilScanBoundary, hCursorZero, hSizeZero]
+    · simp [runGuardUntilScanBoundary, guardCmp64, hCursorZero, hSizeZero, eq_comm]
     · have hSizePos : 0 < state.rsi := Nat.pos_of_ne_zero hSizeZero
-      simp [runGuardUntilScanBoundary, hCursorZero, hSizeZero, hSizePos]
-  · by_cases hSizeZero : state.rsi = 0
-    · simp [runGuardUntilScanBoundary, hCursorZero, hSizeZero]
+      simp [runGuardUntilScanBoundary, guardCmp64, hCursorZero, hSizePos, eq_comm]
+  · have hCursorPos : 0 < state.r9 := Nat.pos_of_ne_zero hCursorZero
+    by_cases hSizeZero : state.rsi = 0
+    · simp [runGuardUntilScanBoundary, guardCmp64, hCursorZero, hCursorPos, hSizeZero, eq_comm]
     · have hSizePos : 0 < state.rsi := Nat.pos_of_ne_zero hSizeZero
-      simp [runGuardUntilScanBoundary, hCursorZero, hSizeZero, hSizePos]
+      simp [runGuardUntilScanBoundary, guardCmp64, hCursorZero, hCursorPos, hSizePos, eq_comm]
 
 /-- Linked-byte premise for the cursor comparison. -/
 theorem linked_fetch_cmp_cursor {kernel : List Nat} {base : Nat}
