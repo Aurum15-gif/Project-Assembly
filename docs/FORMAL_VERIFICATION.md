@@ -1474,3 +1474,33 @@ not a complete CPU or planner proof. Descriptor-array validation and
 calls, remaining callbacks and physical stack/mapping refinement remain
 open. No production instructions change or tests retire. Exact-head
 CI required; local toolchain unavailable.
+
+M545 exact-head validation: PR #474, head 3ab38a446fe4ea9771fa58420c1d0fcc2b44d52b,
+Actions run 50027519280. Lean 4.37.0 built 91 jobs with warnings treated
+as errors; axiom audit checked 4,577 declarations, only allowlisted
+propext, Classical.choice and Quot.sound; negative fixture rejected.
+Native build and UEFI boot validation succeeded. Auto-merge commit
+ce83dcf1e784e8dde6277fda3330b79c17b3e326.
+
+## Descriptor-array validation and bounds (M546)
+
+M546 — Descriptor-array preflight and checked bounds
+
+BootPlannerDescriptorArray.lean models the linked 136-byte slice at
+planner PC 0x468 through 0x4f0 (exclusive). It checks memory-map flags,
+stored count against M544's descriptor count, capacity and the 512-entry
+limit, nonnull/aligned input pointer, 32-byte descriptor-array sizing
+and checked exclusive-end arithmetic. The model preserves the two
+abstract local writes for the subsequent overlap calls and proves the
+accepted path and selected rejection paths (zero flags, count mismatch,
+overflow). The post-link verifier checks every byte and all ten branch
+targets, with mutation and shared-symbol mismatch fixtures.
+
+Premises remain: mapped, stable snapshot reads, machine-width pointers,
+actual saved frame and physical stack accesses, and prior calls'
+preservation. The flag and comparison branches are grouped in the
+instruction-indexed model; complete hardware semantics and a general
+all-input rejection refinement remain open. Two descriptor-array overlap
+calls and later planner operations remain to be verified. No production
+instructions change or tests retire. Exact-head CI required; local
+toolchain unavailable.
