@@ -19,3 +19,4 @@ import ProjectAssembly.Ext4ValidatorRecord
 import ProjectAssembly.Ext4ValidatorScan
 import ProjectAssembly.Ext4ValidatorComposition
 import ProjectAssembly.Ext4ValidatorEntry
+import ProjectAssembly.Ext4ValidatorReturn

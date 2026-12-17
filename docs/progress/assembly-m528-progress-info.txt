@@ -1,0 +1,18 @@
+M528 — Compose the linked validator and modeled return
+
+linkedValidatorReturn_refines composes the actual linked entry, scan,
+prologue, epilogue, invalid return MOV and both RETs with the
+validateDirectoryABI specification. It preserves the incoming abstract
+save frame and RBX/RBP/R12, advances RSP eight bytes beyond function
+entry and returns the caller-supplied address. Numeric scan input
+conditions follow from the entry guard; buffer correspondence is only
+required for accepted inputs. A rejected entry needs no buffer.
+
+The linked certificate, modeled ISA, stable byte snapshot, abstract
+stack and caller-supplied return address remain assumptions. Physical
+stack reads/writes, canonical addresses, actual mappings, caller
+guarantees, reference accounting, pinning, reclamation and the
+remaining OS are not proved. No kernel bytes or tests change.
+
+Local Lean, NASM and QEMU are unavailable. Both required jobs on the
+exact PR head must pass before automatic merge.

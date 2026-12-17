@@ -35,8 +35,10 @@ the entire loop from initialized scan registers to the epilogue, including
 rejection of malformed tails after a cursor match. M526 composes the linked
 prologue, scan and shared epilogue up to RET for all three result codes.
 M527 connects the linked entry guard sequence to the ABI predicate for full
-register inputs, preserving the arguments and save frame. RET composition,
-the RET stack read, caller memory guarantees, physical
+register inputs, preserving the arguments and save frame. M528 composes
+both linked entry-to-RET paths and the ABI result, including the modeled
+return address and RSP increment. The actual RET stack read, caller memory
+guarantees, physical
 stack and buffer mapping, reference updates, pinning, reclamation and
 most of the kernel and bootloader remain open.
 Project Assembly is not yet a formally verified OS.

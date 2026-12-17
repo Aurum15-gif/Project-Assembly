@@ -910,3 +910,25 @@ assumptions. Full function composition, physical memory mapping and stack
 semantics, actual caller guarantees, reference accounting and reclamation
 remain open. No kernel bytes or regression tests change. Exact-head CI
 must establish the proof before merge.
+
+Both mandatory jobs passed on 503bf5655a947d230c0807c8943f3a6535c9f895
+in Actions run 49984672444. Lean 4.37.0 built with warnings as errors;
+the axiom audit covered 2,147 declarations within the existing allowlist,
+and the unchecked-proof fixture passed. Native build and UEFI/QEMU
+validation passed. PR #455 automatically merged as
+2fa8625c62e40686c3d0b20b8afc366f9cba01f7.
+
+## Complete linked validator and modeled return (M528)
+
+`Ext4ValidatorReturn.lean` composes the linked entry, prologue, scan and
+epilogue traces, the invalid MOV, and both linked RET instructions.
+`linkedValidatorReturn_refines` targets validateDirectoryABI for all
+accepted and rejected entry cases, preserves the abstract save frame and
+RBX/RBP/R12, and returns to the supplied caller address with RSP advanced
+by eight. Only accepted inputs require buffer correspondence; numeric
+scan premises follow from the entry guard. The theorem assumes a linked
+image certificate, modeled ISA, stable snapshot, abstract saved values,
+nonwrapping stack with room for saves and a supplied return address.
+It does not establish actual stack loads/stores, address canonicality,
+caller mappings, memory stability or the remaining kernel. No production
+bytes or tests are changed. Exact-head CI must validate the proof.

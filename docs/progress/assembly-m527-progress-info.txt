@@ -15,3 +15,10 @@ change; no runtime cost is introduced.
 
 Local Lean, NASM and QEMU are unavailable. Both required jobs on the
 exact PR head must pass before automatic merge.
+
+Both mandatory jobs passed on 503bf5655a947d230c0807c8943f3a6535c9f895
+in Actions run 49984672444. Lean 4.37.0 built with warnings as errors;
+the axiom audit covered 2,147 declarations within the existing allowlist,
+and the unchecked-proof fixture passed. Native build and UEFI/QEMU
+validation passed. PR #455 automatically merged as
+2fa8625c62e40686c3d0b20b8afc366f9cba01f7.
