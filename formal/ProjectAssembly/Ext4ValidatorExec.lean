@@ -82,8 +82,8 @@ def executeGuardScalar (op : Op) (state : GuardState) : Option GuardState :=
         | .rbx => state.rbx
         | .rbp => state.rbp
         | .r12 => state.r12
-      some { state with rsp := decRsp64 state.rsp,
-        saved := (register, value) :: state.saved }
+      some { state with rsp := (decRsp64 state.rsp),
+        saved := ((register, value) :: state.saved) }
   | .movEbp immediate =>
       some { state with rbp := immediate.val }
   | .clearR10d =>
@@ -601,9 +601,8 @@ theorem fetch_clear_r10d :
 @[simp] theorem executeGuardAt_mov_ebp_two (state : GuardState) :
     executeGuardAt 0x53 state =
       some (0x58, { state with rbp := 2 }) := by
-  have hImmediate : (2 : Fin 4294967296).val = 2 := by decide +kernel
   simp [executeGuardAt, fetch_mov_ebp_two, executeGuardScalar,
-    Line.after, Line.bytes, Op.encode, little32, hImmediate]
+    Line.after, Line.bytes, Op.encode, little32]
 
 @[simp] theorem executeGuardAt_clear_r10d (state : GuardState) :
     executeGuardAt 0x58 state =
