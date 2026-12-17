@@ -444,8 +444,29 @@ M510's linked-fetch theorem for both instructions.
 
 The new comparison semantics tracks only CF and ZF, the flags consumed by
 JA. The ISA interpretation of the encoded instruction and M510's linker-map
-and post-link byte checks remain trusted components. M513 does not yet prove
-the R8D FILETYPE guard, prologue register saves, scan initialization, scan
-loop, memory-read bounds, caller mapping guarantees, return-status refinement,
-reference updates, pinning, reclamation, or the rest of the kernel and
-bootloader. No whole-kernel formal verification claim is permitted.
+and post-link byte checks remain trusted components. M513 by itself did not prove the R8D FILETYPE guard; M514 adds that linked
+execution refinement. The prologue register saves, scan initialization,
+scan loop, memory-read bounds, caller mapping guarantees, return-status
+refinement, reference updates, pinning, reclamation, and the rest of the
+kernel and bootloader remain open. No whole-kernel formal verification claim
+is permitted.
+
+
+## Linked validator FILETYPE guard execution (M514)
+
+M514 extends the interpreter state with R8 and models the listed
+`CMP R8D,1` instruction using unsigned 32-bit comparison flags. The
+`fileTypeGuardExecution` slice executes the actual compare and `JA .invalid`
+branch at offsets 0x45 and 0x49. `fileTypeGuardExecution_refines` proves
+that control reaches the prologue at 0x4f exactly for flag values 0 and 1,
+matching M509's `!x86Ja (x86Cmp32 flag 1)` entry predicate under the
+unsigned-32-bit input bound. The two instruction fetches are connected to
+the linked kernel interval by M510's `linked_fetch` theorem.
+
+The interpreter now tracks RDI, RSI, RDX, R8, RAX, CF and ZF. It remains a
+partial interpreter and fails closed on unsupported instructions. M514 does
+not prove the push/pop prologue, callee-saved register preservation, stack
+alignment, EBP/R10 initialization, scan-loop semantics, caller memory bounds,
+physical mapping, or the rest of the kernel and bootloader. The ISA semantic
+interpretation and M510's linker-map/post-link checks remain trusted
+components. No whole-kernel formal verification claim is permitted.
