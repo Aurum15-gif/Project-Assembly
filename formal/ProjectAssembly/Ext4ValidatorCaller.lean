@@ -248,6 +248,9 @@ structure StreamCallState where
   blockSize : Nat
   inodeCount : Nat
   hasFiletype : Nat
+  rbx : Nat
+  rbp : Nat
+  r12 : Nat
   rdi : Nat
   rsi : Nat
   rdx : Nat
@@ -258,7 +261,7 @@ structure StreamCallState where
   deriving DecidableEq, Repr
 
 def streamEntryFromOriginal (s : OriginalLookupState) : StreamCallState :=
-  { rsp := s.rsp - 72
+  { rsp := s.rsp - frameDelta streamFrameOps
     scratch := s.ctx.scratch
     blockSize := s.ctx.blockSize
     inodeCount := s.ctx.inodeCount
@@ -321,7 +324,8 @@ theorem callerValidatorState_spec (layout : KernelScratchLayout)
     s.rdx = block % word32Modulus ∧ s.rcx = inodeCount % word32Modulus ∧
     s.r8 = filetype % word32Modulus ∧ s.r9 = 0 ∧
     s.rbx = inode ∧ s.rbp = block % word32Modulus ∧ s.r12 = inode ∧
-    s.rsp = entryRsp - 160 := by
+    s.rsp = entryRsp - frameDelta originalFrameOps - 8 -
+      frameDelta streamFrameOps - 8 := by
   simp [callerValidatorState, runOriginalSetup, originalSetupOps, executeOriginalOp,
     initialOriginalState, runStreamSetup, streamEntryFromOriginal, streamSetupOps,
     executeStreamOp, StreamCallState.toGuardState, frameDelta, originalFrameOps,
@@ -329,10 +333,12 @@ theorem callerValidatorState_spec (layout : KernelScratchLayout)
 
 theorem callerStackAlignment (entryRsp : Nat)
     (hAbi : entryRsp % 16 = 8) (hRoom : 184 ≤ entryRsp) :
-    (entryRsp - 72) % 16 = 0 ∧
-    (entryRsp - 80) % 16 = 8 ∧
-    (entryRsp - 152) % 16 = 0 ∧
-    (entryRsp - 160) % 16 = 8 ∧ 24 ≤ entryRsp - 160 := by
+    (entryRsp - frameDelta originalFrameOps) % 16 = 0 ∧
+    (entryRsp - frameDelta originalFrameOps - 8) % 16 = 8 ∧
+    (entryRsp - frameDelta originalFrameOps - 8 - frameDelta streamFrameOps) % 16 = 0 ∧
+    (entryRsp - frameDelta originalFrameOps - 8 - frameDelta streamFrameOps - 8) % 16 = 8 ∧
+    24 ≤ entryRsp - frameDelta originalFrameOps - 8 - frameDelta streamFrameOps - 8 := by
+  rw [originalFrameDelta, streamFrameDelta]
   omega
 
 /-- The original-directory path supplies a one-block, page-aligned buffer
@@ -351,7 +357,7 @@ theorem callerScanInput (layout : KernelScratchLayout) (m : HeaderMemory)
       copyBlock inode name nameLength
     ScanInput m s ∧ ext4EntryGuard s.rdi s.rsi s.block s.flag = true ∧
     s.rdi = m.base ∧ s.rsi = m.bytes.size ∧ s.rsp % 16 = 8 ∧
-    (runOriginalSetup layout (initialOriginalState (entryRsp - 72) block inodeCount
+    (runOriginalSetup layout (initialOriginalState (entryRsp - frameDelta originalFrameOps) block inodeCount
       filetype copyBlock inode name nameLength)).ctx.readBlock ≠ 0 := by
   have hBlock32 : block < word32Modulus := by
     rcases hBlock with h | h | h <;> simp [h, word32Modulus]
@@ -378,7 +384,7 @@ theorem callerScanInput (layout : KernelScratchLayout) (m : HeaderMemory)
       ⟨hSupported, by omega⟩⟩
   let s := callerValidatorState layout entryRsp block inodeCount filetype
     copyBlock inode name nameLength
-  obtain ⟨hrdi, hrsi, hrdx, hrcx, hr8, hr9, hrsp⟩ :=
+  obtain ⟨hrdi, hrsi, hrdx, hrcx, hr8, hr9, _hrbx, _hrbp, _hr12, hrsp⟩ :=
     callerValidatorState_spec layout entryRsp block inodeCount filetype
       copyBlock inode name nameLength
   have hRspAlign := callerStackAlignment entryRsp hAbi hRoom
@@ -442,22 +448,23 @@ theorem linkedCallerValidatorReturn {kernel : List Nat} {base : Nat}
       name nameLength hAbi hRoom hCanonicalStack hBlock hFiletype hCopyBlock hMemory
   let s := callerValidatorState layout entryRsp block inodeCount filetype
     copyBlock inode name nameLength
-  have hState := callerValidatorState_spec layout entryRsp block inodeCount filetype
-    copyBlock inode name nameLength
+  obtain ⟨hRdi, hRsi, _hRdx, _hRcx, _hR8, _hR9, _hRbx, _hRbp, _hR12, hRsp⟩ :=
+    callerValidatorState_spec layout entryRsp block inodeCount filetype
+      copyBlock inode name nameLength
   have hp : s.rdi < word64Modulus := by
-    rw [hState.1]
+    rw [hRdi]
     exact by
       have h := layout.imageCanonical
       unfold KernelScratchLayout.scratchAddress at *
       omega
   have hs : s.rsi < word64Modulus := by
-    rw [hState.2.1]
+    rw [hRsi]
     rcases hBlock with h | h | h <;> omega
   have hStack : 24 ≤ s.rsp := by
-    rw [hState.2.2.2.2.2.2]
+    rw [hRsp]
     omega
   have hReturn : s.rsp + 8 < word64Modulus := by
-    rw [hState.2.2.2.2.2.2]
+    rw [hRsp]
     omega
   have buffer : ext4EntryGuard s.rdi s.rsi s.block s.flag = true →
       s.rdi = m.base ∧ s.rsi = m.bytes.size := by
