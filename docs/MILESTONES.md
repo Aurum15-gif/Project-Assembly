@@ -671,3 +671,4 @@ Notes:
 | M582 | Prove variable traversal totality and sufficient fuel | [progress note](progress/assembly-m582-progress-info.txt) |
 | M583 | Compose linked variable traversal and return | [progress note](progress/assembly-m583-progress-info.txt) |
 | M584 | Certify linked cache-policy capture prologue | [progress note](progress/assembly-m584-progress-info.txt) |
+| M585 | Certify cache-policy capture pointer and capacity guards | [progress note](progress/assembly-m585-progress-info.txt) |

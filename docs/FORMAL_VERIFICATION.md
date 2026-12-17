@@ -2738,4 +2738,37 @@ the local zero store and unchanged bytes outside that local, conditional
 on the preceding prologue and mapped, nonwrapping stack and register
 premises. Pointer endpoints, all six disjointness checks, actual storage
 provenance, subsequent output writes and PAT/MTRR capture remain open.
-No production instruction changes or test retirements. Exact-head CI pending.
+The exact-head gate passed on PR #516, head e0288e4dc034e8a154dedc532e66c3e66d2e0ad5,
+Actions run 50132600686: Lean 4.37.0 built 205 jobs with --wfail; the
+axiom audit checked 10,861 declarations under [propext, Classical.choice,
+Quot.sound], and the unchecked-proof fixture rejected sorryAx. Native
+build/link, QEMU/OVMF boot, CPL3 write-return, invalid exit, NMI,
+machine-check and double-fault checks passed. The optional Debian
+baseline was skipped. Auto-merged as 3cf3fbeb40c6edf99f5a76fc4c93210cf49327c7.
+No production instruction changes or test retirements.
+
+
+## Cache-policy capture extents and pairwise disjointness (M586)
+
+BootCacheCaptureExtents.lean provides a typed 63-instruction listing for
+the 267-byte slice immediately following M585. Its encoder proves the
+listing is contiguous, its twelve short JAE edges land on the next pair
+check or the continuation, and its rendered bytes match the certificate.
+The linked-image predicate binds the normalized 267-byte window and all
+ten rel32 fields to the four overflow branches and six input-rejection
+branches. The artifact verifier independently checks those ten near
+targets and all twelve short local targets.
+
+The instruction interpreter models each checked endpoint calculation,
+including the CPU, paging, cache-info and range-array local stores, then
+models all six inlined two-compare/JAE/JMP overlap checks. Each phase has
+a machine-checked program-counter theorem; each successful endpoint phase
+also proves the corresponding start/end QWORDs in the stack-local word
+memory. The range multiplication is exact under the M585 capacity bound
+of 1–32. The local stack prefix must be mapped and disjoint from caller
+objects before local writes can be separated from those objects; pointer
+register values are interpreted as architectural 64-bit values. Caller
+and alternate direct-map arena provenance, normalization, hardware reads,
+live re-walk, block copy, reference updates, pinning and reclamation remain
+open. No production instructions change and no tests are retired.
+Exact-head validation pending.
