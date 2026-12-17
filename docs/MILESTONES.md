@@ -646,3 +646,4 @@ Notes:
 | M557 | Certify planner normalization and sealing | [progress note](progress/assembly-m557-progress-info.txt) |
 | M558 | Certify planner rejection and return epilogue | [progress note](progress/assembly-m558-progress-info.txt) |
 | M559 | Certify descriptor lookup preflight | [progress note](progress/assembly-m559-progress-info.txt) |
+| M560 | Certify descriptor scan and helper return | [progress note](progress/assembly-m560-progress-info.txt) |
