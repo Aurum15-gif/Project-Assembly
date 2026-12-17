@@ -931,4 +931,50 @@ image certificate, modeled ISA, stable snapshot, abstract saved values,
 nonwrapping stack with room for saves and a supplied return address.
 It does not establish actual stack loads/stores, address canonicality,
 caller mappings, memory stability or the remaining kernel. No production
-bytes or tests are changed. Exact-head CI must validate the proof.
+bytes or tests are changed.
+
+Both mandatory jobs passed on exact PR head
+cd312c2deaec4b4c845af22748fbea466620b972 in Actions run 49985856680.
+Lean 4.37.0 built with --wfail; the axiom audit covered 2,156
+declarations using only the existing allowlist (propext, Classical.choice,
+Quot.sound), and the unchecked-proof rejection fixture passed. Native
+build, artifact/source/ABI audits, UEFI/QEMU boot, CPL3 write-return and
+exit-status rejection tests, NMI, machine-check and double-fault delivery
+all passed. The optional Debian login-shell baseline was skipped because
+PA_DEBIAN_IMAGE was not provisioned. PR #456 automatically merged as
+f3e37ff6e8fcc81be32484b09f30dc385d052175.
+
+## Original-directory caller buffer contract (M529)
+
+`Ext4ValidatorCaller.lean` encodes four linked instruction windows (122
+bytes): the original lookup's five-register frame, its stream-context
+construction and RIP-relative scratch-page LEA/CALL, the stream lookup's
+five-register frame, and the validator argument setup/CALL. The linked
+artifact verifier checks each window against the Lean encoding, resolves
+both CALL targets, checks the LEA against `ext4_range_scratch`, and checks
+that the full aligned scratch page lies inside linked kernel BSS.
+
+`originalLookupSetup_refines` proves the stack context fields, callback
+pointer, scratch pointer, and SysV argument registers. The stream-call
+model proves the validator receives the scratch pointer, one block as both
+buffer length and block size, inode count, FILETYPE flag and zero cursor.
+The certified prologues and call effects establish 16-byte stack alignment
+at both call sites. `callerScanInput` derives the accepted entry guard and
+`ScanInput` for supported ext4 block sizes and FILETYPE values, assuming
+the successful read callback's stable block snapshot has the corresponding
+base and length. `linkedCallerValidatorReturn` composes that caller state
+with M528's linked validator-to-ABI theorem.
+
+This closes the modeled caller-buffer correspondence for the original
+directory-stream path only. Explicit assumptions remain: the SysV-aligned
+entry stack and its mapped writable range; a page-aligned, canonical
+runtime kernel image base; kernel-root mapping of the BSS page; valid
+namespace/context memory; and a nonzero read callback that successfully
+writes a stable complete block to the scratch page. The boot-map
+installation, callback implementation and bytes written by the callback
+are not yet machine-checked. The alternate materialized-directory caller,
+direct-map arena provenance, reference accounting, pin-map construction,
+reclamation and the rest of the kernel remain open. No executable
+instruction bytes are changed; the assembly additions are labels only.
+Exact-head CI must build this proof with warnings as errors, audit its
+axioms and validate the native/UEFI/QEMU path before merge.
