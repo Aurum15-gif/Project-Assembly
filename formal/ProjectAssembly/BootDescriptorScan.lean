@@ -222,12 +222,12 @@ theorem scan_first (o : Operands) (l : BootDescriptorPreflight.Layout) (i : Inpu
   | cons d ds ih =>
     by_cases ov : overlaps o i d
     · by_cases hit : qualifies o i d
-      · simp only [scan, if_pos ov, if_pos hit, firstMatch, if_pos (And.intro ov hit)]
+      · simp only [scan, ite_eq_left ov, ite_eq_left hit, firstMatch, ite_eq_left (And.intro ov hit)]
       · have bad : ¬ (overlaps o i d ∧ qualifies o i d) := fun h => hit h.2
-        simp only [scan, if_pos ov, if_neg hit, firstMatch, if_neg bad]
+        simp only [scan, ite_eq_left ov, ite_eq_right hit, firstMatch, ite_eq_right bad]
         exact ih (index + 1) (recordOverlap l m d)
     · have bad : ¬ (overlaps o i d ∧ qualifies o i d) := fun h => ov h.1
-      simp only [scan, if_neg ov, firstMatch, if_neg bad]
+      simp only [scan, ite_eq_right ov, firstMatch, ite_eq_right bad]
       exact ih (index + 1) m
 
 theorem first_bounds (o : Operands) (i : Inputs) (ds : List Descriptor)
@@ -237,11 +237,11 @@ theorem first_bounds (o : Operands) (i : Inputs) (ds : List Descriptor)
   | nil => simp [firstMatch] at h
   | cons d ds ih =>
     by_cases hit : overlaps o i d ∧ qualifies o i d
-    · simp only [firstMatch, if_pos hit, Option.some.injEq] at h
+    · simp only [firstMatch, ite_eq_left hit, Option.some.injEq] at h
       simp only [List.length_cons]
       omega
     · have tail : firstMatch o i ds (index + 1) = some found := by
-        simpa only [firstMatch, if_neg hit] using h
+        simpa only [firstMatch, ite_eq_right hit] using h
       have bounds := ih (index + 1) tail
       simp only [List.length_cons]
       omega
@@ -250,20 +250,20 @@ theorem scan_hit (o : Operands) (l : BootDescriptorPreflight.Layout) (i : Inputs
     (d : Descriptor) (ds : List Descriptor) (index : Nat) (m : ByteMemory)
     (ov : overlaps o i d) (hit : qualifies o i d) :
     scan o l i (d :: ds) index m = ⟨some index, recordOverlap l m d⟩ := by
-  simp only [scan, if_pos ov, if_pos hit]
+  simp only [scan, ite_eq_left ov, ite_eq_left hit]
 
 theorem scan_overlap_miss (o : Operands) (l : BootDescriptorPreflight.Layout) (i : Inputs)
     (d : Descriptor) (ds : List Descriptor) (index : Nat) (m : ByteMemory)
     (ov : overlaps o i d) (miss : ¬ qualifies o i d) :
     scan o l i (d :: ds) index m =
       scan o l i ds (index + 1) (recordOverlap l m d) := by
-  simp only [scan, if_pos ov, if_neg miss]
+  simp only [scan, ite_eq_left ov, ite_eq_right miss]
 
 theorem scan_skip (o : Operands) (l : BootDescriptorPreflight.Layout) (i : Inputs)
     (d : Descriptor) (ds : List Descriptor) (index : Nat) (m : ByteMemory)
     (miss : ¬ overlaps o i d) :
     scan o l i (d :: ds) index m = scan o l i ds (index + 1) m := by
-  simp only [scan, if_neg miss]
+  simp only [scan, ite_eq_right miss]
 
 theorem scan_outside (o : Operands) (l : BootDescriptorPreflight.Layout) (i : Inputs)
     (ds : List Descriptor) (index : Nat) (m : ByteMemory) (a : Nat)
