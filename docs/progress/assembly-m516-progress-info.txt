@@ -22,6 +22,15 @@ mapping, reference updates, pinning, reclamation and the rest of the kernel
 and bootloader remain open. No whole-kernel formal verification claim is
 permitted.
 
-Validation on this branch is pending. No local Lean build, axiom audit,
-native build or QEMU run has been performed in this session; the exact-head
-PR checks must pass before this milestone can be considered validated.
+Validation: PR #444 was automatically merged on 2026-12-17 after both required
+checks passed on exact head `b4760d8a21f4b6174a43327e3fbacd465e6bca0a`
+(GitHub Actions run 49952587544).
+
+- Lean 4.37.0 proof build with warnings treated as errors: passed.
+- Axiom audit and negative unchecked-proof fixture: passed.
+- Native build/link, source/ABI/build-manifest audits, boot/artifact
+  regressions, transaction tests, firmware and paging reference tests: passed.
+- QEMU/OVMF boot, CPL3 negative tests, NMI, machine-check and double-fault
+  tests: passed.
+- Optional Debian login-shell baseline: skipped (opt-in); it remains
+  unmeasured. No local `make check` or `make native-build` run is claimed.

@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M516)
+## Stage 7 status and next steps (M517)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -269,10 +269,13 @@ Debian userland needs much more, in roughly this order:
    the prologue exactly for flag values 0 and 1. M515 models the three linked
    callee-saved pushes, their abstract saved-value stack and RSP adjustment,
    then proves EBP/R10 initialization and the resulting SysV stack alignment.
-   M516 is to prove the linked success epilogue restores R12/RBP/RBX and
-   RSP, returns the validator status in RAX, and handles the pre-prologue
-   invalid return path. Then prove the record loop, caller memory bounds,
-   reference updates, complete reference scan, pin-map construction and
+   M516 proves that the linked success epilogue restores R12/RBP/RBX
+   and RSP, returns status 2 in RAX, and that the pre-prologue invalid path
+   returns status 1. M517 executes the linked first record-loop prelude:
+   cursor comparison, conditional EBP status reset, and the empty-directory
+   branch. Next prove record-body decoding and memory-read bounds, the
+   R10D/R12D cursor increment and loop back-edge, full-scan completion,
+   caller mapping guarantees, reference updates, pin-map construction and
    reclamation loop.
 3. **Processes.** `fork`/`vfork`/`clone` with copied or copy-on-write address
    spaces and descriptor tables; `execve` from a running process, reusing
