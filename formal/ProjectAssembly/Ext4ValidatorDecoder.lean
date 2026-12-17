@@ -56,21 +56,25 @@ def executeValidatorScalar (op : Op) (state : GuardState) : Option GuardState :=
         zero := decide (state.r8 % word32Modulus = 0) }
   | .cmpR12d immediate =>
       let flags := x86Cmp32 state.r12 immediate.val
-      some { state with carry := flags.carry
+      some { state with
+        carry := flags.carry
         zero := flags.zero }
   | .testR12d immediate =>
       let result := and32 state.r12 immediate.val
-      some { state with carry := false
+      some { state with
+        carry := false
         zero := decide (result = 0) }
   | .cmpR12dEbx =>
       let flags := x86Cmp32 state.r12 state.rbx
-      some { state with carry := flags.carry
+      some { state with
+        carry := flags.carry
         zero := flags.zero }
   | .leaNameEnd =>
       some { state with rbx := (state.rax + 8) % word32Modulus }
   | .cmpEbxR12d =>
       let flags := x86Cmp32 state.rbx state.r12
-      some { state with carry := flags.carry
+      some { state with
+        carry := flags.carry
         zero := flags.zero }
   | other => executeGuardScalar other state
 
@@ -92,19 +96,22 @@ def executeValidatorAt (memory : HeaderMemory) (pc : Nat) (state : GuardState) :
           (readHeaderByte memory ((state.r11 + 7) % word64Modulus)).map
             fun value =>
               let flags := x86Cmp32 value immediate.val
-              (line.after, { state with carry := flags.carry
+              (line.after, { state with
+                carry := flags.carry
         zero := flags.zero })
       | .cmpInodeZero =>
           (readHeaderDword memory (state.r11 % word64Modulus)).map
             fun value =>
               let flags := x86Cmp32 value 0
-              (line.after, { state with carry := flags.carry
+              (line.after, { state with
+                carry := flags.carry
         zero := flags.zero })
       | .cmpTail immediate =>
           (readHeaderDword memory ((state.r11 + 4) % word64Modulus)).map
             fun value =>
               let flags := x86Cmp32 value immediate.val
-              (line.after, { state with carry := flags.carry
+              (line.after, { state with
+                carry := flags.carry
         zero := flags.zero })
       | .jcc condition _ target =>
           some (if guardBranchTaken condition state then target else line.after, state)
@@ -185,6 +192,64 @@ theorem legacyNameLengthAccepted_iff (bytes : Ext4Bytes) (offset remaining : Nat
       omega
 
 /-- The dword checksum-tail marker has the exact ext4 little-endian fields. -/
+
+theorem fetch_test_filetype :
+    fetch 0x8e = some ⟨0x8e, .testR8d⟩ := by decide +kernel
+
+theorem fetch_jnz_filetype :
+    fetch 0x91 = some ⟨0x91, .jcc .notEqual .short 0xaf⟩ := by decide +kernel
+
+theorem fetch_cmp_filetype_byte :
+    fetch 0x93 = some ⟨0x93, .cmpType 0⟩ := by decide +kernel
+
+theorem fetch_je_filetype_byte :
+    fetch 0x98 = some ⟨0x98, .jcc .equal .short 0xaf⟩ := by decide +kernel
+
+theorem fetch_cmp_inode_zero :
+    fetch 0x9a = some ⟨0x9a, .cmpInodeZero⟩ := by decide +kernel
+
+theorem fetch_jne_inode_zero :
+    fetch 0x9e = some ⟨0x9e, .jcc .notEqual .short 0x104⟩ := by decide +kernel
+
+theorem fetch_cmp_checksum_tail :
+    fetch 0xa0 = some ⟨0xa0, .cmpTail 0xDE00000C⟩ := by decide +kernel
+
+theorem fetch_jne_checksum_tail :
+    fetch 0xa8 = some ⟨0xa8, .jcc .notEqual .short 0x104⟩ := by decide +kernel
+
+theorem fetch_cmp_remaining_12 :
+    fetch 0xaa = some ⟨0xaa, .cmpEbx 12⟩ := by decide +kernel
+
+theorem fetch_jne_remaining_12 :
+    fetch 0xad = some ⟨0xad, .jcc .notEqual .short 0x104⟩ := by decide +kernel
+
+theorem fetch_cmp_rec_len_minimum :
+    fetch 0xb4 = some ⟨0xb4, .cmpR12d 8⟩ := by decide +kernel
+
+theorem fetch_jb_rec_len_minimum :
+    fetch 0xb8 = some ⟨0xb8, .jcc .below .short 0x104⟩ := by decide +kernel
+
+theorem fetch_test_rec_len_alignment :
+    fetch 0xba = some ⟨0xba, .testR12d 3⟩ := by decide +kernel
+
+theorem fetch_jnz_rec_len_alignment :
+    fetch 0xc1 = some ⟨0xc1, .jcc .notEqual .short 0x104⟩ := by decide +kernel
+
+theorem fetch_cmp_rec_len_remaining :
+    fetch 0xc3 = some ⟨0xc3, .cmpR12dEbx⟩ := by decide +kernel
+
+theorem fetch_ja_rec_len_remaining :
+    fetch 0xc6 = some ⟨0xc6, .jcc .above .short 0x104⟩ := by decide +kernel
+
+theorem fetch_lea_name_end :
+    fetch 0xc8 = some ⟨0xc8, .leaNameEnd⟩ := by decide +kernel
+
+theorem fetch_cmp_name_end_rec_len :
+    fetch 0xcb = some ⟨0xcb, .cmpEbxR12d⟩ := by decide +kernel
+
+theorem fetch_ja_name_end_rec_len :
+    fetch 0xce = some ⟨0xce, .jcc .above .short 0x104⟩ := by decide +kernel
+
 theorem checksumTailDword_fields (bytes : Ext4Bytes) (offset : Nat)
     (h : readLE32 bytes (offset + 4) = 0xDE00000C) :
     readLE16 bytes (offset + 4) = 12 ∧
