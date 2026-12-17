@@ -13,6 +13,7 @@ Only CF and ZF are retained because these guards use JE and JC/JB.
 structure GuardState where
   rdi : Nat
   rsi : Nat
+  rdx : Nat
   rax : Nat
   carry : Bool
   zero : Bool
@@ -20,7 +21,7 @@ structure GuardState where
 
 def initialGuardState (base size : Nat) : GuardState :=
   { rdi := base % word64Modulus, rsi := size % word64Modulus,
-    rax := 0, carry := false, zero := false }
+    rdx := 0, rax := 0, carry := false, zero := false }
 
 /-- The condition-code interpretation used by the encoded Jcc instructions. -/
 def guardBranchTaken (condition : Condition) (state : GuardState) : Bool :=
@@ -48,6 +49,14 @@ def executeGuardScalar (op : Op) (state : GuardState) : Option GuardState :=
         rax := result
         carry := decide (word64Modulus ≤ total)
         zero := decide (result = 0) }
+  | .cmpEdx immediate =>
+      let flags := x86Cmp32 state.rdx immediate.val
+      some { state with carry := flags.carry, zero := flags.zero }
+  | .leaMask false =>
+      some { state with rax := sub32 state.rdx 1 }
+  | .testEdxEax =>
+      let result := and32 state.rdx state.rax
+      some { state with carry := false, zero := decide (result = 0) }
   | _ => none
 
 /-- Execute one instruction fetched from the M510 typed linked-code listing. -/
@@ -178,5 +187,142 @@ theorem linked_fetch_add_jc {kernel : List Nat} {base : Nat}
     (kernel.drop (base + 0x3f)).take 6 =
       (⟨0x3f, .jcc .below .near 0x110⟩ : Line).bytes := by
   exact linked_fetch linked fetch_add_jc
+
+
+/--
+Run a finite instruction slice until it reaches either the invalid return
+block or the next validated phase. A missing instruction or unsupported
+operation fails closed with `none`.
+-/
+def runGuardUntil (fuel pc : Nat) (state : GuardState) :
+    Option (Nat × GuardState) :=
+  if pc = 0x110 ∨ pc = 0x2c then some (pc, state)
+  else
+    match fuel with
+    | 0 => none
+    | fuel + 1 =>
+        match executeGuardAt pc state with
+        | none => none
+        | some (next, nextState) => runGuardUntil fuel next nextState
+
+/-- Execute the actual block-size/power-of-two guard at offsets 0x09–0x2b. -/
+def blockGuardExecution (block : Nat) : Option (Nat × GuardState) :=
+  runGuardUntil 7 0x09
+    { initialGuardState 1 0 with rdx := block % word32Modulus }
+
+/-- Exact instruction identities for the block-size guard in the M510 listing. -/
+theorem fetch_cmp_block_min :
+    fetch 0x09 = some ⟨0x09, .cmpEdx 1024⟩ := by decide +kernel
+
+theorem fetch_jb_block_min :
+    fetch 0x0f = some ⟨0x0f, .jcc .below .near 0x110⟩ := by decide +kernel
+
+theorem fetch_cmp_block_max :
+    fetch 0x15 = some ⟨0x15, .cmpEdx 4096⟩ := by decide +kernel
+
+theorem fetch_ja_block_max :
+    fetch 0x1b = some ⟨0x1b, .jcc .above .near 0x110⟩ := by decide +kernel
+
+theorem fetch_block_mask_lea :
+    fetch 0x21 = some ⟨0x21, .leaMask false⟩ := by decide +kernel
+
+theorem fetch_block_mask_test :
+    fetch 0x24 = some ⟨0x24, .testEdxEax⟩ := by decide +kernel
+
+theorem fetch_jne_block_mask :
+    fetch 0x26 = some ⟨0x26, .jcc .notEqual .near 0x110⟩ := by decide +kernel
+
+/--
+The seven linked instructions implementing EXT4_BLOCK_SIZE validation
+reach the scan setup exactly when M509's block guard accepts. The EDX input
+is the architectural low 32-bit value. The LEA subtraction is modelled with
+32-bit wraparound; after the lower-bound branch its result equals block-1.
+-/
+theorem blockGuardExecution_refines (block : Nat)
+    (hBlock : block < word32Modulus) :
+    (blockGuardExecution block).map Prod.fst =
+      some (if ext4BlockGuard block then 0x2c else 0x110) := by
+  have hMin : 1024 < word32Modulus := by decide
+  have hMax : 4096 < word32Modulus := by decide
+  have hSub : block - 1 < word32Modulus := by omega
+  have hJb := x86Jb_cmp32_eq block 1024 hBlock hMin
+  have hJa := x86Ja_cmp32_eq block 4096 hBlock hMax
+  have hMaskSub (hLower : 1024 ≤ block) :
+      sub32 block 1 = truncate32 (block - 1) := by
+    calc
+      sub32 block 1 = block - 1 :=
+        sub32_of_no_borrow hBlock (by omega)
+      _ = truncate32 (block - 1) :=
+        (truncate32_of_lt hSub).symm
+  by_cases low : block < 1024
+  · simp [blockGuardExecution, runGuardUntil, executeGuardAt,
+      fetch_cmp_block_min, fetch_jb_block_min, executeGuardScalar,
+      guardBranchTaken, initialGuardState, hBlock, hMin, hMax, low,
+      ext4BlockGuard, hJb, hJa]
+  · by_cases high : 4096 < block
+    · simp [blockGuardExecution, runGuardUntil, executeGuardAt,
+        fetch_cmp_block_min, fetch_jb_block_min, fetch_cmp_block_max,
+        fetch_ja_block_max, executeGuardScalar, guardBranchTaken,
+        initialGuardState, hBlock, hMin, hMax, low, high,
+        ext4BlockGuard, hJb, hJa]
+    · have hLower : 1024 ≤ block := by omega
+      have hUpper : block ≤ 4096 := by omega
+      have hSubMask := hMaskSub hLower
+      by_cases mask : and32 block (truncate32 (block - 1)) = 0
+      · simp [blockGuardExecution, runGuardUntil, executeGuardAt,
+          fetch_cmp_block_min, fetch_jb_block_min, fetch_cmp_block_max,
+          fetch_ja_block_max, fetch_block_mask_lea, fetch_block_mask_test,
+          fetch_jne_block_mask, executeGuardScalar, guardBranchTaken,
+          initialGuardState, hBlock, hMin, hMax, low, high, hLower, hUpper,
+          hSubMask, mask, ext4BlockGuard, hJb, hJa]
+      · simp [blockGuardExecution, runGuardUntil, executeGuardAt,
+          fetch_cmp_block_min, fetch_jb_block_min, fetch_cmp_block_max,
+          fetch_ja_block_max, fetch_block_mask_lea, fetch_block_mask_test,
+          fetch_jne_block_mask, executeGuardScalar, guardBranchTaken,
+          initialGuardState, hBlock, hMin, hMax, low, high, hLower, hUpper,
+          hSubMask, mask, ext4BlockGuard, hJb, hJa]
+
+/-- Each instruction in the block guard is covered by M510's linked-byte premise. -/
+theorem linked_fetch_cmp_block_min {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x09)).take 6 =
+      (⟨0x09, .cmpEdx 1024⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_cmp_block_min
+
+theorem linked_fetch_jb_block_min {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x0f)).take 6 =
+      (⟨0x0f, .jcc .below .near 0x110⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_jb_block_min
+
+theorem linked_fetch_cmp_block_max {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x15)).take 6 =
+      (⟨0x15, .cmpEdx 4096⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_cmp_block_max
+
+theorem linked_fetch_ja_block_max {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x1b)).take 6 =
+      (⟨0x1b, .jcc .above .near 0x110⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_ja_block_max
+
+theorem linked_fetch_block_mask_lea {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x21)).take 3 =
+      (⟨0x21, .leaMask false⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_block_mask_lea
+
+theorem linked_fetch_block_mask_test {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x24)).take 2 =
+      (⟨0x24, .testEdxEax⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_block_mask_test
+
+theorem linked_fetch_jne_block_mask {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x26)).take 6 =
+      (⟨0x26, .jcc .notEqual .near 0x110⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_jne_block_mask
 
 end ProjectAssembly.Ext4.Validator
