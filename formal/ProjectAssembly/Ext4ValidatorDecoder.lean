@@ -262,6 +262,15 @@ theorem fetch_ja_name_end_rec_len :
     fetch 0xce = some ⟨0xce, .jcc .above .short 0x104⟩ := by decide +kernel
 
 
+@[simp] theorem lineAfter_cmp_remaining_12 :
+    (⟨0xaa, .cmpEbx 12⟩ : Line).after = 0xad := by decide +kernel
+
+@[simp] theorem lineAfter_cmp_rec_len_minimum :
+    (⟨0xb4, .cmpR12d 8⟩ : Line).after = 0xb8 := by decide +kernel
+
+@[simp] theorem lineAfter_test_rec_len_alignment :
+    (⟨0xba, .testR12d 3⟩ : Line).after = 0xc1 := by decide +kernel
+
 @[simp] theorem executeValidatorAt_test_filetype (memory : HeaderMemory)
     (state : GuardState) :
     executeValidatorAt memory 0x8e state =
@@ -320,8 +329,7 @@ theorem fetch_ja_name_end_rec_len :
         carry := (x86Cmp32 value 0xDE00000C).carry
         zero := (x86Cmp32 value 0xDE00000C).zero }) := by
   simp [executeValidatorAt, fetch_cmp_checksum_tail, hRead,
-    Line.after, Line.bytes, Op.encode]
-  <;> rfl
+    lineAfter_cmp_checksum_tail]
 
 @[simp] theorem executeValidatorAt_jne_checksum_tail (memory : HeaderMemory)
     (state : GuardState) :
@@ -337,8 +345,7 @@ theorem fetch_ja_name_end_rec_len :
         carry := (x86Cmp32 state.rbx 12).carry
         zero := (x86Cmp32 state.rbx 12).zero }) := by
   simp [executeValidatorAt, executeValidatorScalar, fetch_cmp_remaining_12,
-    executeGuardScalar, Line.after, Line.bytes, Op.encode]
-  <;> rfl
+    executeGuardScalar, lineAfter_cmp_remaining_12]
 
 @[simp] theorem executeValidatorAt_jne_remaining_12 (memory : HeaderMemory)
     (state : GuardState) :
@@ -354,8 +361,7 @@ theorem fetch_ja_name_end_rec_len :
         carry := (x86Cmp32 state.r12 8).carry
         zero := (x86Cmp32 state.r12 8).zero }) := by
   simp [executeValidatorAt, executeValidatorScalar, fetch_cmp_rec_len_minimum,
-    Line.after, Line.bytes, Op.encode]
-  <;> rfl
+    lineAfter_cmp_rec_len_minimum]
 
 @[simp] theorem executeValidatorAt_jb_rec_len_minimum (memory : HeaderMemory)
     (state : GuardState) :
@@ -371,8 +377,7 @@ theorem fetch_ja_name_end_rec_len :
         carry := false
         zero := decide (and32 state.r12 3 = 0) }) := by
   simp [executeValidatorAt, executeValidatorScalar, fetch_test_rec_len_alignment,
-    Line.after, Line.bytes, Op.encode, little32]
-  <;> rfl
+    lineAfter_test_rec_len_alignment]
 
 @[simp] theorem executeValidatorAt_jnz_rec_len_alignment (memory : HeaderMemory)
     (state : GuardState) :
