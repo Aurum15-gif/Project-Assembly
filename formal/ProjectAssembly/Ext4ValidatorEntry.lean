@@ -43,11 +43,11 @@ theorem blockMask_low32 (s : GuardState) (lower : 1024 ≤ s.block) :
   have sub : sub32 s.rdx 1 = sub32 s.block 1 := by
     unfold sub32
     rw [Nat.mod_eq_of_lt hb]
+    rfl
   rw [sub, sub32_of_no_borrow hb (by omega),
     truncate32_of_lt (by omega : s.block - 1 < word32Modulus)]
-  have small : s.block - 1 < 2 ^ 32 := by
-    change s.block - 1 < 4294967296
-    omega
+  have small : s.block - 1 < 2 ^ 32 :=
+    Nat.lt_of_le_of_lt (Nat.sub_le _ _) hb
   have lo : s.rdx &&& (2 ^ 32 - 1) = s.block := by
     simpa [GuardState.block, word32Modulus] using
       (Nat.and_two_pow_sub_one_eq_mod s.rdx 32)
@@ -84,9 +84,9 @@ theorem entryGuardExecution_refines (s : GuardState)
   have hb : s.block < word32Modulus := Nat.mod_lt _ (by decide)
   have hf : s.flag < word32Modulus := Nat.mod_lt _ (by decide)
   have cmpBlock (n : Nat) : x86Cmp32 s.rdx n = x86Cmp32 s.block n := by
-    simp [x86Cmp32, GuardState.block, Nat.mod_mod]
+    simp [x86Cmp32, GuardState.block]
   have cmpFlag (n : Nat) : x86Cmp32 s.r8 n = x86Cmp32 s.flag n := by
-    simp [x86Cmp32, GuardState.flag, Nat.mod_mod]
+    simp [x86Cmp32, GuardState.flag]
   have jb := x86Jb_cmp32_eq s.block 1024 hb (by decide)
   have ja := x86Ja_cmp32_eq s.block 4096 hb (by decide)
   have jf := x86Ja_cmp32_eq s.flag 1 hf (by decide)
