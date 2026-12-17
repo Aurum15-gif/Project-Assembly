@@ -2772,3 +2772,21 @@ and alternate direct-map arena provenance, normalization, hardware reads,
 live re-walk, block copy, reference updates, pinning and reclamation remain
 open. No production instructions change and no tests are retired.
 Exact-head validation pending.
+
+## Cache-policy capture CPU and paging metadata guards (M587)
+
+BootCacheCaptureCpuPaging.lean binds the next 95 linked bytes at
+cache_policy_capture +418 to a typed 15-instruction listing. Seven rel32
+fields are normalized only after their CPU/paging rejection destinations
+are checked against the linker map. The Lean linked-window premise includes
+all seven destinations and the +513 continuation. Execution models TEST,
+MOVZX, CMP and the corresponding JZ/JB/JA/JNE branches, in listing order.
+The execution_spec theorem establishes the ordered rejection route and R14
+value, ready_iff characterizes acceptance (MSR, MTRR, PAT, valid paging,
+CPU width 32–52 inclusive, and matching paging DWORD width), and
+accepted_width proves R14 contains the zero-extended CPU width on acceptance.
+The byte-memory context is read-only; mapped, valid, nonwrapping record
+addresses and stability during these reads remain premises, as does the
+architectural interpretation of byte values. The linked certificate does
+not prove hardware feature truth, caller provenance, CR0, normalization or
+whole-function refinement. No production instructions or tests are removed.
