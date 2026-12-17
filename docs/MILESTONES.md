@@ -659,3 +659,4 @@ Notes:
 | M570 | Certify WB range error dispatcher and return | [progress note](progress/assembly-m570-progress-info.txt) |
 | M571 | Certify UC range entry and preflight | [progress note](progress/assembly-m571-progress-info.txt) |
 | M572 | Certify UC CR0 and range endpoint validation | [progress note](progress/assembly-m572-progress-info.txt) |
+| M573 | Certify UC live PAT validation and return | [progress note](progress/assembly-m573-progress-info.txt) |

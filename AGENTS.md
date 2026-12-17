@@ -21,7 +21,7 @@ Read this file at the start of every task. Follow the owner's decisions in
 - Read `ROADMAP.md` and work on the earliest unfinished **stage**. Stage order,
   not milestone number, determines priority.
 - **Current stage: Stage 7 (dynamic linking, `/proc`, `/sys`, `/dev`).** The
-  latest merged milestone on `main` is M572; the next is M573. The done-when test is
+  latest merged milestone on `main` is M573; the next is M574. The done-when test is
   that an unmodified Debian userland boots to a login shell under QEMU; that
   test is implemented in M473 (`make debian-test`); its runtime baseline still needs to be measured. Read "Stage 7 status and next
   steps" in `ROADMAP.md` before choosing work; it records the current

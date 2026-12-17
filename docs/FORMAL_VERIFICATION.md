@@ -2367,3 +2367,33 @@ Local objdump extraction from M572 native artifact 17127767382, full
 kernel comparison against M571, signed target and immediate checks
 passed. NASM, Lean and QEMU unavailable locally; exact-head CI
 authoritative. Next certify segment-helper entry and initial guards.
+
+M573 exact-head validation: PR #503, head c676ba34bd1a229b6059770a7f20cca4cb854972,
+Actions run 50078736980 (#3872). Lean built 175 jobs with warnings fatal;
+axiom audit checked 9,621 declarations within propext, Classical.choice
+and Quot.sound; unchecked-proof fixture rejected. Both mandatory jobs
+passed including native assembly/link, QEMU/OVMF boot and fault-path
+validation. Auto-merge 0fc75f46f53d9ae816a3e2793deaafb8dea29dbf.
+
+## Cache segment helper entry and routing (M574)
+
+M574 — Cache segment helper entry and routing
+
+BootCacheSegmentEntry.lean binds 87 contiguous bytes at
+cache_policy_type_at_segment (20 instructions, three relative
+destinations, nine decoded operands). Models the five ordered
+register saves, 16-byte local reservation, argument register copies,
+sign-extended all-ones NEXT initialization, DWORD count initialization,
+default-type load, fixed-enable and address-bound routing. Proves
+exact local reads, stack geometry, read-only context preservation
+conditional on disjointness, unchanged return word, preservation of
+saved bytes by the local stores, and ordered branch outcomes.
+Mapped nonwrapping stack/context reads and architectural semantics
+remain premises. Fixed and variable selection, overlap resolution,
+helper return, caller/callee composition and physical mapping
+refinement remain open. No production changes or test retirements.
+
+Local objdump extraction from M573 artifact 17128207999, full kernel
+comparison against M572 and signed target/operand checks passed.
+Lean, NASM and QEMU unavailable locally; exact-head CI authoritative.
+Next certify fixed range index and boundary selection.
