@@ -432,7 +432,7 @@ theorem sizeGuardExecution_refines (size : Nat)
       simp [guardCmp64, x86Ja, hLt, hNotGt]
     · by_cases hEq : size = 4194304
       · have hNotGt : ¬ 4194304 < size := by omega
-        simp [guardCmp64, x86Ja, hLt, hEq, hNotGt]
+        simp [guardCmp64, x86Ja, hEq]
       · have hGt : 4194304 < size := by omega
         simp [guardCmp64, x86Ja, hLt, hEq, hGt]
   by_cases accepted : size ≤ 4194304
