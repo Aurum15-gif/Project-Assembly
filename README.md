@@ -12,8 +12,12 @@ directory specification (M503), and the record checks (M504–M508).
 M509 proves that the validator's instruction model implements the complete
 directory scan, including input rejection, malformed tails, and 64-bit cursor
 results. M510 checks the linked validator against a Lean encoding of all 83
-instructions and proves its control-flow and stack layout. Connecting the
-instruction values to the scan, caller memory guarantees, reference updates,
+instructions and proves its control-flow and stack layout. M511 adds
+machine-checked value-level execution proofs for the linked null-pointer and
+64-bit exclusive-end overflow guards. M512 extends execution through the
+block-size range and power-of-two checks and connects that path to M509's
+`ext4BlockGuard`. The interpreter is still partial: the cache-size and
+FILETYPE guards, scan loop, caller memory guarantees, reference updates,
 pinning, reclamation, and most of the kernel and bootloader remain open.
 Project Assembly is not yet a formally verified OS.
 
