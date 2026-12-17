@@ -20,3 +20,10 @@ table estimation and final planner sealing.
 Local objdump extraction from the successful M547 native artifact and
 independent displacement/immediate decoding checked the 209-byte window.
 NASM, Lean and QEMU are unavailable locally; exact-head CI is authoritative.
+
+M556 exact-head validation: PR #486, head 17e49c17a753cb841fdc984e74c6df8ec2b30a0a,
+Actions run 50048806584. Lean 4.37.0 built 124 jobs, axiom audit checked
+6,822 declarations with only allowlisted propext, Classical.choice and
+Quot.sound; unchecked-proof fixture rejected. Both mandatory jobs passed,
+including assembly/link, QEMU/OVMF boot and fault-path validation.
+Auto-merge commit 5ede17d2984c08f9de24fb8cc15c863c88986280.
