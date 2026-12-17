@@ -875,3 +875,18 @@ locally. Five privilege-dependent bootstrap tests skipped. Ten independent
 Lean kernel reductions checked empty, deleted and active records, high
 cursors, partial tails, a slash and an invalid inode. The optional
 wrong-parent test timing mismatch and unmeasured Debian baseline remain.
+
+## Compose the linked prologue, scan and epilogue (M526)
+
+`Ext4ValidatorComposition.lean` lifts the existing scalar boundary runner
+into instruction traces and composes the actual prologue, complete scan,
+and shared epilogue. `linkedPrologueScanEpilogue_refines` starts at 0x4f
+and reaches 0x10f (immediately before RET). RAX equals validateDirectory,
+including statuses 0, 1 and 2; RSP, RBX, RBP, R12 and the incoming abstract
+saved-value list are restored. This requires the existing linked-image
+certificate, ScanInput, and a nonwrapping entry stack pointer with space
+for three saves. The actual caller mappings, memory stability, stack
+reads/writes, RET, entry guards, reference accounting, pinning, reclamation
+and remaining system are not established by this theorem. The executable
+kernel and regression tests are unchanged. The pinned axiom allowlist is
+unchanged. Exact-head CI must establish the proof before merge.

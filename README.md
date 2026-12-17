@@ -32,8 +32,9 @@ linked zero-inode skip, unsigned metadata checks, and reverse name scan
 with bounded reads. M524 connects these paths into a complete record
 step with bounded advancement through the backward jump. M525 proves
 the entire loop from initialized scan registers to the epilogue, including
-rejection of malformed tails after a cursor match. Entry and return
-composition, caller memory guarantees, physical
+rejection of malformed tails after a cursor match. M526 composes the linked
+prologue, scan and shared epilogue up to RET for all three result codes.
+Entry guard composition, the RET stack read, caller memory guarantees, physical
 stack and buffer mapping, reference updates, pinning, reclamation and
 most of the kernel and bootloader remain open.
 Project Assembly is not yet a formally verified OS.
