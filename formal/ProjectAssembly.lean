@@ -75,3 +75,4 @@ import ProjectAssembly.BootCacheOrderedTraversal
 import ProjectAssembly.BootCacheTraversalInvariant
 import ProjectAssembly.BootCacheTraversalTotality
 import ProjectAssembly.BootCacheTraversalReturn
+import ProjectAssembly.BootCacheCaptureEntry

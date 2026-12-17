@@ -59,6 +59,7 @@ BOOT_CACHE_VARIABLE_SELECTION_HEX = ROOT / "formal" / "ProjectAssembly" / "BootC
 BOOT_CACHE_OVERLAP_RESOLVE_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheOverlapResolve.hex"
 BOOT_CACHE_BOUNDARY_UPDATE_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheBoundaryUpdate.hex"
 BOOT_CACHE_SEGMENT_RETURN_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheSegmentReturn.hex"
+BOOT_CACHE_CAPTURE_ENTRY_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheCaptureEntry.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -1555,6 +1556,15 @@ def validate_boot_cache_segment_return(kernel: bytes, map_text: str, text_start:
     if start + 14 != _map_value(map_text, "cache_policy_verify_live_snapshot"):
         fail("cache segment return end disagrees with linker map")
 
+def validate_boot_cache_capture_entry(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind the cache-policy capture prologue and argument-register setup."""
+    start = _map_value(map_text, "cache_policy_capture")
+    expected = bytes.fromhex(BOOT_CACHE_CAPTURE_ENTRY_HEX.read_text(encoding="ascii"))
+    if len(expected) != 32 or not text_start <= start < start + 32 <= text_end:
+        fail("cache-policy capture entry certificate window is invalid")
+    if kernel[start:start + 32] != expected:
+        fail("linked cache-policy capture entry differs from certificate")
+
 
 def validate_boot_overlap_calls(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Certify the first three planner overlap CALL and TEST/JNE sites."""
@@ -1694,6 +1704,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_cache_overlap_resolve(kernel, map_text, text_address, text_address + text_size)
     validate_boot_cache_boundary_update(kernel, map_text, text_address, text_address + text_size)
     validate_boot_cache_segment_return(kernel, map_text, text_address, text_address + text_size)
+    validate_boot_cache_capture_entry(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),

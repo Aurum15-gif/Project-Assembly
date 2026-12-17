@@ -60,6 +60,7 @@ from verify_artifacts import (
     BOOT_CACHE_OVERLAP_RESOLVE_HEX,
     BOOT_CACHE_BOUNDARY_UPDATE_HEX,
     BOOT_CACHE_SEGMENT_RETURN_HEX,
+    BOOT_CACHE_CAPTURE_ENTRY_HEX,
     KERNEL_MAGIC,
     main as verify_main,
     validate_ap_trampoline,
@@ -98,6 +99,7 @@ from verify_artifacts import (
     validate_boot_cache_overlap_resolve,
     validate_boot_cache_boundary_update,
     validate_boot_cache_segment_return,
+    validate_boot_cache_capture_entry,
     validate_kernel,
     validate_pe,
 )
@@ -226,6 +228,9 @@ CACHE_BOUNDARY_UPDATE_START = CACHE_OVERLAP_RESOLVE_START + CACHE_OVERLAP_RESOLV
 CACHE_BOUNDARY_UPDATE_LENGTH = 47
 CACHE_SEGMENT_RETURN_START = CACHE_BOUNDARY_UPDATE_START + CACHE_BOUNDARY_UPDATE_LENGTH
 CACHE_SEGMENT_RETURN_LENGTH = 14
+# Synthetic capture address, disjoint from the other certified windows.
+CACHE_CAPTURE_ENTRY_START = 0x30000
+CACHE_CAPTURE_ENTRY_LENGTH = 32
 
 
 def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
@@ -337,7 +342,10 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     image[CACHE_BOUNDARY_UPDATE_START:CACHE_BOUNDARY_UPDATE_START + CACHE_BOUNDARY_UPDATE_LENGTH] = cache_boundary_update
     cache_segment_return = bytes.fromhex(BOOT_CACHE_SEGMENT_RETURN_HEX.read_text(encoding="ascii"))
     image[CACHE_SEGMENT_RETURN_START:CACHE_SEGMENT_RETURN_START + CACHE_SEGMENT_RETURN_LENGTH] = cache_segment_return
+    cache_capture_entry = bytes.fromhex(BOOT_CACHE_CAPTURE_ENTRY_HEX.read_text(encoding="ascii"))
+    image[CACHE_CAPTURE_ENTRY_START:CACHE_CAPTURE_ENTRY_START + CACHE_CAPTURE_ENTRY_LENGTH] = cache_capture_entry
     symbols = (
+        (CACHE_CAPTURE_ENTRY_START, "cache_policy_capture"),
         (OVERLAP_START, "boot_map_ranges_overlap"),
         (0x1C2920, "boot_map_plan_info_record"),
         (0x1C2978, "boot_map_plan_info_record_end"),
@@ -1759,6 +1767,24 @@ class ArtifactVerifierTests(unittest.TestCase):
             self.assertNotEqual(bad, map_text)
             with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "cache segment return"):
                 validate_boot_cache_segment_return(kernel, bad, 0x1000, 0x50000)
+
+    def test_cache_capture_entry_accepts_fixture_and_rejects_each_changed_byte(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        validate_boot_cache_capture_entry(kernel, map_text, 0x1000, 0x50000)
+        for offset in range(CACHE_CAPTURE_ENTRY_LENGTH):
+            changed = bytearray(kernel)
+            changed[CACHE_CAPTURE_ENTRY_START + offset] ^= 1
+            with self.subTest(offset=offset), self.assertRaisesRegex(ValueError, "cache-policy capture entry.*certificate"):
+                validate_boot_cache_capture_entry(bytes(changed), map_text, 0x1000, 0x50000)
+
+    def test_cache_capture_entry_rejects_misdirected_symbol(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        old = f"{CACHE_CAPTURE_ENTRY_START:x} {CACHE_CAPTURE_ENTRY_START:x} 0 1 cache_policy_capture\n"
+        new = f"{CACHE_CAPTURE_ENTRY_START + 1:x} {CACHE_CAPTURE_ENTRY_START + 1:x} 0 1 cache_policy_capture\n"
+        bad = map_text.replace(old, new)
+        self.assertNotEqual(bad, map_text)
+        with self.assertRaisesRegex(ValueError, "cache-policy capture entry.*certificate"):
+            validate_boot_cache_capture_entry(kernel, bad, 0x1000, 0x50000)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map(entry=0x2000)
