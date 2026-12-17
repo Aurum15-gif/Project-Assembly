@@ -6,9 +6,6 @@ DEFAULT REL
 SECTION .text
 GLOBAL ext4_validate_directory
 GLOBAL ext4_directory_stream_lookup
-GLOBAL ext4_directory_stream_lookup_frame_ready
-GLOBAL ext4_directory_stream_validate_setup
-GLOBAL ext4_directory_stream_validate_setup_end
 
 ; M504: arithmetic effect is proved in formal/ProjectAssembly/Ext4Assembly.lean.
 %macro EXT4_REMAINING_IN_BLOCK 5
@@ -156,7 +153,6 @@ ext4_directory_stream_lookup:
     push r14
     push r15
     sub rsp, 32
-ext4_directory_stream_lookup_frame_ready:
     test rdi, rdi
     jz .mapping
     test rsi, rsi
@@ -213,7 +209,6 @@ ext4_directory_stream_lookup_frame_ready:
     test eax, eax
     js .io
     jnz .mapping
-ext4_directory_stream_validate_setup:
     mov rdi, r15
     mov esi, ebp
     mov edx, ebp
@@ -221,7 +216,6 @@ ext4_directory_stream_validate_setup:
     mov r8d, [r14 + EXT4_DIRECTORY_STREAM.has_filetype]
     xor r9d, r9d
     call ext4_validate_directory_impl
-ext4_directory_stream_validate_setup_end:
     test eax, eax
     jnz .malformed
     cmp dword [rsp + 8], 0
