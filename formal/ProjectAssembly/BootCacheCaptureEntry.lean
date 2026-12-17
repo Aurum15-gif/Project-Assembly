@@ -73,18 +73,17 @@ theorem linked_prologue_refines {kernel : List Nat} {entry : Nat}
     linkedRun kernel entry m i = some (run m i) := by
   simp [linkedRun, linked.bytes]
 
+set_option maxRecDepth 2048 in
 theorem stack_geometry (m : ByteMemory) (i : Inputs)
     (room : 192 ≤ i.rsp) :
-    (run m i).rsp = i.rsp - 192 ∧ (run m i).rsp + 192 = i.rsp := by
-  constructor
-  · rfl
-  · simp [run, stack]
-    omega
+    (run m i).rsp = i.rsp - 192 ∧ (run m i).rsp + 192 = i.rsp :=
+  ⟨rfl, Nat.sub_add_cancel room⟩
 
+set_option maxRecDepth 2048 in
 theorem stack_alignment (m : ByteMemory) (i : Inputs)
     (room : 192 ≤ i.rsp) (abi : i.rsp % 16 = 8) :
     (run m i).rsp % 16 = 8 := by
-  simp [run, stack]
+  change (i.rsp - 192) % 16 = 8
   omega
 
 theorem argument_registers (m : ByteMemory) (i : Inputs) :
@@ -93,8 +92,8 @@ theorem argument_registers (m : ByteMemory) (i : Inputs) :
     (run m i).r12 = i.rdi ∧
     (run m i).r13 = i.rsi ∧
     (run m i).r14 = i.regs.r14 ∧
-    (run m i).r15 = i.r8 % (2 ^ 32) := by
-  rfl
+    (run m i).r15 = i.r8 % (2 ^ 32) :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- The six PUSH stores have the exact byte-level QWORD view described by
 the shared stack model. The reserved 144-byte local area is unwritten.

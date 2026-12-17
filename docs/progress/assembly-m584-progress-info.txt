@@ -17,3 +17,13 @@ arena provenance remain open. No production instructions change and no
 tests are retired.
 
 Local Lean, NASM and QEMU unavailable. Mandatory exact-head CI pending.
+
+Initial exact-head CI (#3893, run 50115496026) failed: Lean recursion
+limits in the stack geometry/alignment proofs and a conjunction proof
+requiring explicit constructors; synthetic artifact fixtures lacked the
+new capture symbol and bytes. The native linked-image check and QEMU
+steps succeeded but the overall validation failed. The correction uses
+explicit arithmetic and conjunction proofs, adds the synthetic window and
+symbol, and tests all 32 byte mutations plus a misdirected symbol. GNU as
+and objdump independently confirmed the 32-byte instruction encoding;
+this does not replace the NASM-linked artifact gate. Corrected CI pending.
