@@ -131,7 +131,6 @@ def acceptedState (i : Inputs) (s : Machine) : Machine :=
 theorem run_accepts (i : Inputs) (s : Machine) (valid : Valid i) :
     run i 32 1128 s = some (1264, acceptedState i s) := by
   have hValidBit : i.flags.val % 2 ≠ 0 := by simpa using valid.validBit
-  have hAligned : i.pointer % 8 = 0 := by simpa using valid.aligned
   have hCap := Nat.not_lt.mpr valid.withinCapacity
   have hMax := Nat.not_lt.mpr valid.withinMaximum
   have hMul : (i.storedCount.val * 32) % word64Modulus = i.storedCount.val * 32 :=
@@ -141,7 +140,7 @@ theorem run_accepts (i : Inputs) (s : Machine) (valid : Valid i) :
   have hCarry := Nat.not_le.mpr hEnd
   simp [run, step, acceptedState, endAddress, byteCount, valid.flagsNonzero,
     hValidBit, valid.noBadBits, ← valid.countMatches, hCap, hMax,
-    valid.pointerNonzero, hAligned, hMul, hAdd, hCarry]
+    valid.pointerNonzero, valid.aligned, hMul, hAdd, hCarry]
 
 theorem run_rejects_zero_flags (i : Inputs) (s : Machine) (bad : i.flags.val = 0) :
     run i 32 1128 s = some (0xc47, s) := by
@@ -164,14 +163,13 @@ theorem run_rejects_overflow (i : Inputs) (s : Machine)
     (overflow : word64Modulus ≤ endAddress i) :
     ∃ final, run i 32 1128 s = some (0xc6a, final) := by
   have hValidBit : i.flags.val % 2 ≠ 0 := by simpa using validBit
-  have hAligned : i.pointer % 8 = 0 := by simpa using aligned
   have hCap := Nat.not_lt.mpr capacity
   have hMax := Nat.not_lt.mpr maximum
   have hMul : (i.storedCount.val * 32) % word64Modulus = i.storedCount.val * 32 :=
     Nat.mod_eq_of_lt (byteCountFits i)
   have hCarry : word64Modulus ≤ i.pointer + i.storedCount.val * 32 := overflow
   simp [run, step, nonzero, hValidBit, noBadBits, ← countMatches, hCap, hMax,
-    pointerNonzero, hAligned, hMul, hCarry]
+    pointerNonzero, aligned, hMul, hCarry]
 
 def linkedRun (kernel : List Nat) (planner : Nat) (i : Inputs) (s : Machine) :
     Option (Nat × Machine) :=
