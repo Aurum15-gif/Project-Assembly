@@ -795,7 +795,7 @@ theorem fetch_ret_invalid :
       rcases head with ⟨top, value⟩
       cases top <;>
         simp [executeGuardAt, fetch_pop_r12, executeGuardScalar, hSaved,
-          Line.after, Line.bytes, Op.encode]
+          Line.after, Line.bytes, Op.encode] <;> rfl
 
 @[simp] theorem executeGuardAt_pop_rbp (state : GuardState) :
     executeGuardAt 0x10d state =
@@ -811,7 +811,7 @@ theorem fetch_ret_invalid :
       rcases head with ⟨top, value⟩
       cases top <;>
         simp [executeGuardAt, fetch_pop_rbp, executeGuardScalar, hSaved,
-          Line.after, Line.bytes, Op.encode]
+          Line.after, Line.bytes, Op.encode] <;> rfl
 
 @[simp] theorem executeGuardAt_pop_rbx (state : GuardState) :
     executeGuardAt 0x10e state =
@@ -827,7 +827,7 @@ theorem fetch_ret_invalid :
       rcases head with ⟨top, value⟩
       cases top <;>
         simp [executeGuardAt, fetch_pop_rbx, executeGuardScalar, hSaved,
-          Line.after, Line.bytes, Op.encode]
+          Line.after, Line.bytes, Op.encode] <;> rfl
 
 @[simp] theorem executeGuardAt_mov_eax_one (state : GuardState) :
     executeGuardAt 0x110 state =
