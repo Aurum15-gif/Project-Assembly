@@ -1435,4 +1435,91 @@ theorem linked_fetch_lea_record {kernel : List Nat} {base : Nat}
       (⟨0x85, .leaR11⟩ : Line).bytes := by
   exact linked_fetch linked fetch_lea_record
 
+/--
+The actual eight-instruction linked macro refines the remaining span at
+every in-range record offset, not just the initial zero offset. The two
+subtractions cannot borrow under the cache, block-size and offset bounds.
+CF/ZF are the flags of the final unsigned comparison.
+-/
+theorem remainingInBlockMacroExecution_refines_at_offset (state : GuardState)
+    (hOffset : state.r10 ≤ state.rsi)
+    (hSize : state.rsi ≤ 4194304)
+    (hBlock : state.rdx = 1024 ∨ state.rdx = 2048 ∨ state.rdx = 4096) :
+    remainingInBlockMacroExecution state =
+      some (0x80, { state with
+        rax := state.rsi - state.r10
+        rbx := remainingInBlock state.rsi state.rdx state.r10
+        carry := (x86Cmp32 (state.rdx - state.r10 % state.rdx)
+          (state.rsi - state.r10)).carry
+        zero := (x86Cmp32 (state.rdx - state.r10 % state.rdx)
+          (state.rsi - state.r10)).zero }) := by
+  have hSizeLt : state.rsi < word32Modulus := by
+    change state.rsi < 4294967296
+    omega
+  have hBlockLt : state.rdx < word32Modulus := by
+    change state.rdx < 4294967296
+    rcases hBlock with h | h | h <;> omega
+  have hBlockPositive : 0 < state.rdx := by
+    rcases hBlock with h | h | h <;> omega
+  have hOffsetLt : state.r10 < word32Modulus := by omega
+  have hMaskSub : sub32 state.rdx 1 = state.rdx - 1 :=
+    sub32_of_no_borrow hBlockLt (by omega)
+  have hAnd : and32 (state.rdx - 1) state.r10 = state.r10 % state.rdx := by
+    rw [and32_of_mask_lt (state.rdx - 1) state.r10 hOffsetLt, Nat.and_comm]
+    exact supportedDirectoryMask_eq_mod state.r10 state.rdx hBlock
+  have hWithin : state.r10 % state.rdx < state.rdx :=
+    Nat.mod_lt _ hBlockPositive
+  have hBlockSub : sub32 state.rdx (state.r10 % state.rdx) =
+      state.rdx - state.r10 % state.rdx :=
+    sub32_of_no_borrow hBlockLt (Nat.le_of_lt hWithin)
+  have hDirectorySub : sub32 state.rsi state.r10 = state.rsi - state.r10 :=
+    sub32_of_no_borrow hSizeLt hOffset
+  have hBlockRemainingLt : state.rdx - state.r10 % state.rdx < word32Modulus := by
+    omega
+  have hDirectoryRemainingLt : state.rsi - state.r10 < word32Modulus := by
+    omega
+  have hCmovaMin :
+      (if x86Ja (x86Cmp32 (state.rdx - state.r10 % state.rdx)
+        (state.rsi - state.r10)) then state.rsi - state.r10
+        else state.rdx - state.r10 % state.rdx) =
+        remainingInBlock state.rsi state.rdx state.r10 := by
+    rw [x86Ja_cmp32_eq _ _ hBlockRemainingLt hDirectoryRemainingLt]
+    simp only [decide_eq_true_eq]
+    change cmovaAfterUnsignedCompare _ _ = _
+    rw [cmovaAfterUnsignedCompare_eq_min]
+    exact Nat.min_comm _ _
+  simp [remainingInBlockMacroExecution, runGuardUntilMacroBoundary,
+    Nat.mod_eq_of_lt hSizeLt, Nat.mod_eq_of_lt hBlockLt,
+    hMaskSub, hAnd, hBlockSub, hDirectorySub]
+  exact hCmovaMin
+
+/--
+Compose the linked macro with M519's header guard. The exact-span premise
+is now derived from execution at any in-range record offset. An accepted
+header's eight byte addresses are within the nonwrapping directory
+interval; mapping and actual byte loads remain separate obligations.
+-/
+theorem remainingInBlockMacroExecution_header_bounds (state : GuardState)
+    (hOffset : state.r10 ≤ state.rsi)
+    (hSize : state.rsi ≤ 4194304)
+    (hBlock : state.rdx = 1024 ∨ state.rdx = 2048 ∨ state.rdx = 4096)
+    (hEnd : state.rdi + state.rsi < word64Modulus)
+    (hAccept : 8 ≤ remainingInBlock state.rsi state.rdx state.r10) :
+    ∃ computed : GuardState,
+      remainingInBlockMacroExecution state = some (0x80, computed) ∧
+      (headerGuardExecution computed).map (fun result => (result.1, result.2.r11)) =
+        some (0x89, state.rdi + state.r10) ∧
+      ∀ i : Nat, i < 8 →
+        state.rdi ≤ state.rdi + state.r10 + i ∧
+        state.rdi + state.r10 + i < state.rdi + state.rsi := by
+  let computed : GuardState := { state with
+    rax := state.rsi - state.r10
+    rbx := remainingInBlock state.rsi state.rdx state.r10
+    carry := (x86Cmp32 (state.rdx - state.r10 % state.rdx)
+      (state.rsi - state.r10)).carry
+    zero := (x86Cmp32 (state.rdx - state.r10 % state.rdx)
+      (state.rsi - state.r10)).zero }
+  refine ⟨computed, remainingInBlockMacroExecution_refines_at_offset state hOffset hSize hBlock, ?_⟩
+  exact headerGuardExecution_header_bounds computed rfl hOffset hSize hEnd hAccept
+
 end ProjectAssembly.Ext4.Validator

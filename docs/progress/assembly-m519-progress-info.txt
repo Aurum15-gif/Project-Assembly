@@ -21,4 +21,8 @@ and proving reference accounting and reclamation remain open. The
 x86 ISA interpretation, abstract stack, and linked-image checks remain
 trusted or incomplete; this is not a whole-validator verification.
 
-Validation pending exact-head Lean and native CI; no local toolchain available.
+Validation: PR #447 automatically merged as 80cf448fe936aab80f9e7d5fcdee34bd0eda632f
+following successful exact-head validation of 85690f637c3dc81c36a25f14f3968eda926c1d87
+(Actions run 49967849139). Lean build, axiom audit, unchecked-proof rejection,
+native build and UEFI/QEMU validation passed. Optional Debian baseline skipped.
+No local toolchain run is claimed.
