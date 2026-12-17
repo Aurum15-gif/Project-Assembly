@@ -2684,8 +2684,9 @@ current-type DWORD width, count <= 32, count-word separation, output-pointer
 disjointness from the 48-byte saved/return span, SavedWidth, stack-room and
 SysV entry-alignment premises, the linked scan reaches entry+502 and the
 certified epilogue restores RBX/R12/R13/R14/R15, preserves RBP, restores
-the original return word and returns with RSP=entry RSP+8. This is a
-variable-route theorem only. Fixed-MTRR paths, actual caller derivation of
+the original return word and returns with RSP=entry RSP+8. The pre-entry R8/R9/RCX/R10 values are arbitrary because the linked
+selection entry initializes the counters and the loop initializes its row
+temporaries before use. This is a variable-route theorem only. Fixed-MTRR paths, actual caller derivation of
 the width/separation premises, mapped-memory and row-storage provenance,
 and normalization/installation/re-walk/block-copy/caller integration remain
 open. No production changes or test retirements. Exact-head CI pending.
