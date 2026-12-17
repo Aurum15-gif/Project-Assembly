@@ -238,6 +238,7 @@ theorem fetch_jne_block_mask :
       some (0x0f, { state with
         carry := (x86Cmp32 state.rdx 1024).carry
         zero := (x86Cmp32 state.rdx 1024).zero }) := by
+  have hImmediate : (1024 : Fin 4294967296).val = 1024 := by decide +kernel
   simp [executeGuardAt, fetch_cmp_block_min, executeGuardScalar,
     Line.after, Line.bytes, Op.encode, little32, hImmediate]
 
@@ -253,6 +254,7 @@ theorem fetch_jne_block_mask :
       some (0x1b, { state with
         carry := (x86Cmp32 state.rdx 4096).carry
         zero := (x86Cmp32 state.rdx 4096).zero }) := by
+  have hImmediate : (4096 : Fin 4294967296).val = 4096 := by decide +kernel
   simp [executeGuardAt, fetch_cmp_block_max, executeGuardScalar,
     Line.after, Line.bytes, Op.encode, little32, hImmediate]
 
@@ -282,13 +284,6 @@ theorem fetch_jne_block_mask :
   simp [executeGuardAt, fetch_jne_block_mask, guardBranchTaken,
     Line.after, Line.bytes, Op.encode, little32, displacement, Distance.modulus]
 
-/--
-The seven linked instructions implementing EXT4_BLOCK_SIZE validation
-reach the scan setup exactly when M509's block guard accepts. EDX is
-normalized to its architectural low 32 bits. The LEA subtraction wraps at
-32 bits; the preceding lower-bound branch proves it cannot underflow on any
-path reaching TEST.
--/
 /--
 The seven linked instructions implementing EXT4_BLOCK_SIZE validation
 reach scan setup exactly when M509's block guard accepts. EDX is the
