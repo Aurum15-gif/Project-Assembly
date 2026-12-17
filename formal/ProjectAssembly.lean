@@ -60,3 +60,4 @@ import ProjectAssembly.BootCacheMtrrCapability
 import ProjectAssembly.BootCacheArrayStorage
 import ProjectAssembly.BootCacheFixedScan
 import ProjectAssembly.BootCacheVariableScan
+import ProjectAssembly.BootCacheSegmentLoop

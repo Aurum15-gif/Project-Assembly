@@ -48,6 +48,7 @@ BOOT_CACHE_MTRR_CAPABILITY_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCach
 BOOT_CACHE_ARRAY_STORAGE_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheArrayStorage.hex"
 BOOT_CACHE_FIXED_SCAN_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheFixedScan.hex"
 BOOT_CACHE_VARIABLE_SCAN_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheVariableScan.hex"
+BOOT_CACHE_SEGMENT_LOOP_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheSegmentLoop.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -1267,6 +1268,31 @@ def validate_boot_cache_variable_scan(kernel: bytes, map_text: str, text_start: 
         fail("WB cache variable scan exit disagrees with linker map")
 
 
+def validate_boot_cache_segment_loop(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind requested-end guards, actual segment CALL and loop backedge."""
+    start = _map_value(map_text, "cache_policy_range_is_wb") + 895
+    expected = bytes.fromhex(BOOT_CACHE_SEGMENT_LOOP_HEX.read_text(encoding="ascii"))
+    if len(expected) != 83 or not text_start <= start < start + 83 <= text_end:
+        fail("WB cache segment loop certificate window is invalid")
+    if kernel[start:start + 83] != expected:
+        fail("linked WB cache segment loop differs from certificate")
+    for pos, width, next_pc, symbol in (
+        (7, 1, 8, "cache_policy_range_type_common.wb_overflow"),
+        (14, 1, 15, "cache_policy_range_type_common.wb_overflow"),
+        (38, 4, 42, "cache_policy_type_at_segment"),
+        (45, 1, 46, "cache_policy_range_type_common.wb_not_wb"),
+        (57, 1, 58, "cache_policy_range_type_common.wb_ledger"),
+        (63, 1, 64, "cache_policy_range_type_common.wb_advance"),
+        (78, 1, 79, "cache_policy_range_type_common.wb_segment_loop"),
+        (82, 1, 83, "cache_policy_range_type_common.wb_return"),
+    ):
+        target = start + next_pc + struct.unpack_from("<b" if width == 1 else "<i", kernel, start + pos)[0]
+        if target != _map_value(map_text, symbol) or not text_start <= target < text_end:
+            fail("WB cache segment loop relative target disagrees with linker map")
+    if start != _map_value(map_text, "cache_policy_range_type_common.wb_ranges_valid"):
+        fail("WB cache segment loop entry disagrees with linker map")
+
+
 def validate_boot_overlap_calls(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Certify the first three planner overlap CALL and TEST/JNE sites."""
     planner = _map_value(map_text, "boot_map_plan_build")
@@ -1394,6 +1420,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_cache_array_storage(kernel, map_text, text_address, text_address + text_size)
     validate_boot_cache_fixed_scan(kernel, map_text, text_address, text_address + text_size)
     validate_boot_cache_variable_scan(kernel, map_text, text_address, text_address + text_size)
+    validate_boot_cache_segment_loop(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),
