@@ -657,3 +657,48 @@ decoder, record geometry, active-entry metadata and name scan, the
 back-edge and full scan, reference accounting and reclamation remain open.
 The ISA interpretation and external linked-image comparison remain
 trusted. No whole-validator or whole-kernel verification is claimed.
+
+## Linked name-length decoder and record-length geometry (M522)
+
+M522 adds a memory-aware interpreter for the linked instructions from 0x89
+through 0xce. Checked dword reads use the same contiguous HeaderMemory
+snapshot as M521 and fail closed if any accessed byte is outside the buffer.
+The interpreter executes the linked MOVZX name-length load, FILETYPE TEST/JNZ,
+legacy byte/inode/checksum-tail comparisons, record-length MOVZX, minimum
+length and four-byte-alignment guards, remaining-span comparison, and
+name-length-plus-header comparison.
+
+nameLengthDecoderExecution_pc_refines proves the linked branch path reaches
+the record-length load exactly for FILETYPE records or legacy records with a
+zero high byte or the exact deleted checksum-tail form. The checksum-tail
+machine checks (zero inode, dword 0xDE00000C, and twelve remaining bytes)
+are connected to the byte-level legacyChecksumTail predicate.
+nameLengthDecoderExecution_value_refines proves the accepted EAX value is
+recordNameLength. recordLengthExecution_refines proves the linked geometry
+sequence reaches the active-entry check exactly when rec_len is at least
+eight, four-byte aligned, no greater than the remaining span, and large
+enough for the decoded name plus the eight-byte header; R12D retains the
+little-endian rec_len on both success and failure paths.
+
+linked_fetch_name_decoder_and_record_geometry connects the compared and
+branched instruction bytes to M510's linked-image certificate. Together
+with M520's remaining-span theorem and M521's checked MOVZX load proofs, this
+subsumes three Python native-wrapper regression tests:
+tools/test_ext4_directory.py::test_assembly_block_remainder_instruction_sequence,
+::test_assembly_name_length_decoder_matches_specification, and
+::test_assembly_record_length_geometry_matches_specification. Their
+test-only assembly wrappers and ctypes bindings are removed; the production
+macros remain. The native integration validator tests, active-metadata and
+name-byte tests, build checks, and QEMU tests remain.
+
+The theorem assumes an explicit contiguous byte snapshot equal to the
+directory buffer, an in-range record offset, a nonwrapping address interval,
+the validated 0/1 FILETYPE flag, and the M520 remaining-span bound. This slice
+stops at the active-entry check at 0xd0. Active inode/type bounds, name-byte
+loads, record-body memory access, memory mapping/fault behavior, memory
+stability, cursor increment/back-edge, complete scan, caller memory
+guarantees, reference accounting and reclamation remain open. The x86 ISA
+interpretation and external linked-image comparison remain trusted. No
+whole-validator or whole-kernel verification is claimed.
+
+Validation pending exact-head Lean proof/axiom audit and native/UEFI/QEMU CI.
