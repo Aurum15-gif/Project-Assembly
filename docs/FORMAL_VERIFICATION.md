@@ -1041,3 +1041,32 @@ Physical byte loads/stores, normalization, installation, page-table rewalk,
 activation, stack mapping and callback semantics remain open. The
 epilogue and its stack effects are not executed by this model. No executable
 kernel bytes or existing tests change; exact-head CI is required.
+
+M531 exact-head validation: PR #459, head
+444af5956e08995c87cba2436b66c75663c38f46, Actions run 49993629672.
+Both mandatory jobs passed, including Lean 4.37.0 --wfail, the 2,878-declaration
+axiom audit (only propext, Classical.choice, Quot.sound), negative proof
+fixture, native build, artifact audits and all required QEMU tests.
+The opt-in Debian login-shell baseline was skipped. Auto-merge produced
+228b03cf6160addcd4378b7d9b9d0d0a4a3a6869.
+
+## Boot-map range entry guards (M532)
+
+`BootRangeGuard.lean` certifies the 264-byte entry through cache-valid
+boundary plus the six-byte pre-frame MOV/RET rejection. The verifier
+compares both windows against the linked image. The ordered guard model
+represents null/alignment, nonempty aligned length, unsigned end overflow,
+paging-info null/width, physical SHR quotient, virtual-width SHL/SAR
+sign-extension, and allowed flags/cache-index tests. The theorem
+`linkedKdatGuard_ready` derives acceptance of an aligned nonempty KDAT
+WRITE|NX interval given the explicit context and endpoint premises;
+`linkedEmit_ready` composes this guard boundary with M531 publication.
+Rejections preserve modeled records.
+
+Assumptions: width-valid register inputs, stable mapped context and
+paging-info DWORD loads, modeled shifts/flags and stack-frame behavior;
+the exact bytes are certified, not a full instruction interpreter.
+Physical context loads, stack and record store refinement, descriptor
+ownership, cache-policy callback, normalization, installation, rewalk,
+activation and ext4 callback semantics are still open. No executable
+kernel bytes or existing tests change; exact-head CI is required.

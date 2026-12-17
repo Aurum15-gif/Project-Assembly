@@ -1,0 +1,18 @@
+M532 — Verify linked range entry guards
+
+BootRangeGuard.lean certifies the 264-byte entry-to-cache-valid window
+and six-byte pre-frame rejection. The native artifact verifier compares
+both against the Lean listing; mutation tests cover every byte.
+The ordered guard model covers alignment, nonempty length, carry,
+paging-info pointer and widths, physical endpoint checks, virtual
+sign-extension checks, and flags/cache-index checks. linkedKdatGuard_ready
+proves acceptance for a nonempty aligned KDAT range under explicit
+physical and low-canonical endpoint premises. linkedEmit_ready composes
+the modeled guards with M531 record publication.
+
+Width-valid registers, mapped stable context loads, modeled ISA effects
+and stack/record memory remain assumptions. Descriptor/cache callbacks,
+normalization, installation, page-table walking, activation and remaining
+kernel code are not proved. No executable bytes or tests change except
+additional certificate regression tests. Local Lean/NASM/QEMU unavailable;
+authoritative exact-head CI required.
