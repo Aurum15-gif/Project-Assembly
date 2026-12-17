@@ -114,23 +114,58 @@ def expected (c : Context) (s : State) : Route × Nat :=
 theorem execution_spec (c : Context) (s : State) :
     ((run c listing s).1, (run c listing s).2.r14) = expected c s := by
   by_cases a : (features c &&& 4) = 0
-  · simp_all [listing, run, expected] <;> split_ifs <;> omega
+  · simp_all [listing, run, expected]
   by_cases b : (features c &&& 262144) = 0
-  · simp_all [listing, run, expected] <;> split_ifs <;> omega
+  · simp_all [listing, run, expected]
   by_cases d : (features c &&& 524288) = 0
-  · simp_all [listing, run, expected] <;> split_ifs <;> omega
+  · simp_all [listing, run, expected]
   by_cases p : (pagingFlags c &&& 1) = 0
-  · simp_all [listing, run, expected] <;> split_ifs <;> omega
+  · simp_all [listing, run, expected]
   by_cases lo : cpuWidth c < 32
-  · simp_all [listing, run, expected] <;> split_ifs <;> omega
+  · simp_all [listing, run, expected]
   by_cases hi : 52 < cpuWidth c
-  · have nlt : ¬ cpuWidth c < 52 := by omega
-    have ne : cpuWidth c ≠ 52 := by omega
-    simp_all [listing, run, expected] <;> split_ifs <;> omega
+  · have lowNot : ¬ cpuWidth c < 32 := by omega
+    have lowCarryFalse : decide (cpuWidth c < 32) = false := by
+      simp [lowNot]
+    have highCarryFalse : decide (cpuWidth c < 52) = false := by
+      have h : ¬ cpuWidth c < 52 := by omega
+      simp [h]
+    have highZeroFalse : decide (cpuWidth c = 52) = false := by
+      have h : cpuWidth c ≠ 52 := by omega
+      simp [h]
+    simp_all [listing, run, expected]
   · by_cases lt : cpuWidth c < 52
-    · by_cases eq : cpuWidth c = pagingWidth c <;> simp_all [listing, run, expected] <;> split_ifs <;> omega
+    · have lowNot : ¬ cpuWidth c < 32 := by omega
+      have lowCarryFalse : decide (cpuWidth c < 32) = false := by
+        simp [lowNot]
+      have highCarryTrue : decide (cpuWidth c < 52) = true := by
+        simp [lt]
+      have highZeroFalse : decide (cpuWidth c = 52) = false := by
+        have h : cpuWidth c ≠ 52 := by omega
+        simp [h]
+      by_cases eq : cpuWidth c = pagingWidth c
+      · have pagingZeroTrue : decide (cpuWidth c = pagingWidth c) = true := by
+          simp [eq]
+        simp_all [listing, run, expected]
+      · have pagingZeroFalse : decide (cpuWidth c = pagingWidth c) = false := by
+          simp [eq]
+        simp_all [listing, run, expected]
     · have eq52 : cpuWidth c = 52 := by omega
-      by_cases eq : cpuWidth c = pagingWidth c <;> simp_all [listing, run, expected] <;> split_ifs <;> omega
+      have lowNot : ¬ cpuWidth c < 32 := by omega
+      have lowCarryFalse : decide (cpuWidth c < 32) = false := by
+        simp [lowNot]
+      have highNot : ¬ 52 < cpuWidth c := by omega
+      have highCarryFalse : decide (cpuWidth c < 52) = false := by
+        simp [highNot]
+      have highZeroTrue : decide (cpuWidth c = 52) = true := by
+        simp [eq52]
+      by_cases eq : cpuWidth c = pagingWidth c
+      · have pagingZeroTrue : decide (cpuWidth c = pagingWidth c) = true := by
+          simp [eq]
+        simp_all [listing, run, expected]
+      · have pagingZeroFalse : decide (cpuWidth c = pagingWidth c) = false := by
+          simp [eq]
+        simp_all [listing, run, expected]
 
 def accepted (c : Context) : Prop :=
   (features c &&& 4) ≠ 0 ∧
@@ -145,22 +180,30 @@ theorem ready_iff (c : Context) (s : State) :
   change (run c listing s).1 = (expected c s).1 at h
   rw [h]
   by_cases a : (features c &&& 4) = 0
-  · simp_all [expected, accepted] <;> split_ifs <;> omega
+  · simp_all [expected, accepted]
   by_cases b : (features c &&& 262144) = 0
-  · simp_all [expected, accepted] <;> split_ifs <;> omega
+  · simp_all [expected, accepted]
   by_cases d : (features c &&& 524288) = 0
-  · simp_all [expected, accepted] <;> split_ifs <;> omega
+  · simp_all [expected, accepted]
   by_cases p : (pagingFlags c &&& 1) = 0
-  · simp_all [expected, accepted] <;> split_ifs <;> omega
+  · simp_all [expected, accepted]
   by_cases lo : cpuWidth c < 32
   · have n : ¬ 32 ≤ cpuWidth c := by omega
-    simp_all [expected, accepted] <;> split_ifs <;> omega
+    simp_all [expected, accepted]
   by_cases hi : 52 < cpuWidth c
   · have n : ¬ cpuWidth c ≤ 52 := by omega
-    simp_all [expected, accepted] <;> split_ifs <;> omega
+    simp_all [expected, accepted]
   · have lower : 32 ≤ cpuWidth c := by omega
     have upper : cpuWidth c ≤ 52 := by omega
-    by_cases eq : cpuWidth c = pagingWidth c <;> simp_all [expected, accepted] <;> split_ifs <;> omega
+    have lowNot : ¬ cpuWidth c < 32 := by omega
+    have highNot : ¬ 52 < cpuWidth c := by omega
+    by_cases eq : cpuWidth c = pagingWidth c
+    · have lowerPaging : 32 ≤ pagingWidth c := by omega
+      have upperPaging : pagingWidth c ≤ 52 := by omega
+      have lowPagingNot : ¬ pagingWidth c < 32 := by omega
+      have highPagingNot : ¬ 52 < pagingWidth c := by omega
+      simp_all [expected, accepted]
+    · simp_all [expected, accepted]
 
 theorem accepted_width (c : Context) (s : State) (h : accepted c) :
     (run c listing s).2.r14 = cpuWidth c := by
@@ -168,9 +211,11 @@ theorem accepted_width (c : Context) (s : State) (h : accepted c) :
   change (run c listing s).2.r14 = (expected c s).2 at hspec
   rw [hspec]
   rcases h with ⟨a, b, d, p, lo, hi, eq⟩
-  have nlo : ¬ cpuWidth c < 32 := by omega
-  have nhi : ¬ 52 < cpuWidth c := by omega
-  simp_all [expected] <;> split_ifs <;> omega
+  have lowNot : ¬ cpuWidth c < 32 := by omega
+  have highNot : ¬ 52 < cpuWidth c := by omega
+  have lowPagingNot : ¬ pagingWidth c < 32 := by omega
+  have highPagingNot : ¬ 52 < pagingWidth c := by omega
+  simp_all [expected]
 
 def window (kernel : List Nat) (entry : Nat) : List Nat :=
   (kernel.drop (entry + 418)).take 95
