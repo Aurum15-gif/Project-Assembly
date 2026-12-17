@@ -201,9 +201,10 @@ theorem run_accepts (i : Inputs)
   · unfold finalRsp
     omega
 
-theorem run_null_context (i : Inputs) :
+theorem run_null_context (i : Inputs)
+    (contextNull : i.contextPtr = 0) :
     run i 3 0 (initial i) = some (0xc94, initial i) := by
-  simp [run, step, initial]
+  simp [run, step, initial, contextNull]
 
 theorem run_misaligned_context (i : Inputs)
     (contextNonzero : i.contextPtr ≠ 0)
@@ -211,7 +212,7 @@ theorem run_misaligned_context (i : Inputs)
     run i 5 0 (initial i) = some (0xc94, initial i) := by
   simp [run, step, initial, contextNonzero, contextMisaligned]
 
-def linkedRun (kernel : List Nat) (planner contextReject earlyReject : Nat)
+def linkedRun (kernel : List Nat) (planner : Nat)
     (i : Inputs) : Option (Nat × Machine) :=
   if (kernel.drop planner).take 120 = image then
     run i 40 0 (initial i)
@@ -227,7 +228,7 @@ theorem linkedAccepts {kernel : List Nat} {planner contextReject earlyReject : N
     (planAligned : i.context.planInfo % 8 = 0)
     (planNoWrap : i.context.planInfo + 88 < word64Modulus)
     (stackRoom : 104 ≤ i.entryRsp) :
-    linkedRun kernel planner contextReject earlyReject i =
+    linkedRun kernel planner i =
       some (120, acceptedState i) := by
   simp [linkedRun, linked.bytes, (run_accepts i contextNonzero contextAligned
     contextValid reservedZero planNonzero planAligned planNoWrap stackRoom).1]
