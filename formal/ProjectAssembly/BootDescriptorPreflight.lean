@@ -163,6 +163,14 @@ def metadataValid (o : Operands) (i : Inputs) : Prop :=
     i.stored.val ≤ i.capacity.val ∧ i.stored.val ≤ o.maximum ∧
     i.array.val ≠ 0 ∧ (i.array.val &&& o.arrayMask) = 0
 
+instance (o : Operands) (i : Inputs) : Decidable (earlyValid o i) := by
+  unfold earlyValid
+  infer_instance
+
+instance (o : Operands) (i : Inputs) : Decidable (metadataValid o i) := by
+  unfold metadataValid
+  infer_instance
+
 /-- Eight actual diagnostic stores in their instruction order. The
 addresses are the linker-bound destinations, interpreted in the
 flat byte snapshot. Relocation and mapping are external premises. -/
