@@ -33,6 +33,7 @@ from verify_artifacts import (
     BOOT_PLANNER_OUTPUT_INIT_HEX,
     BOOT_PLANNER_SECTION_CALLS_HEX,
     BOOT_PLANNER_BOOTINFO_PAGE_HEX,
+    BOOT_PLANNER_RAW_MAP_PAGE_HEX,
     KERNEL_MAGIC,
     main as verify_main,
     validate_ap_trampoline,
@@ -44,6 +45,7 @@ from verify_artifacts import (
     validate_boot_planner_cache_image,
     validate_boot_planner_section_calls,
     validate_boot_planner_bootinfo_page,
+    validate_boot_planner_raw_map_page,
     validate_kernel,
     validate_pe,
 )
@@ -116,6 +118,8 @@ PLANNER_SECTION_CALLS_START = PLAN_ENTRY + 0x72B
 PLANNER_SECTION_CALLS_LENGTH = 201
 PLANNER_BOOTINFO_PAGE_START = PLAN_ENTRY + 0x7F4
 PLANNER_BOOTINFO_PAGE_LENGTH = 117
+PLANNER_RAW_MAP_PAGE_START = PLAN_ENTRY + 0x869
+PLANNER_RAW_MAP_PAGE_LENGTH = 193
 
 
 def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
@@ -171,6 +175,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     image[PLANNER_SECTION_CALLS_START:PLANNER_SECTION_CALLS_START + PLANNER_SECTION_CALLS_LENGTH] = section_calls
     bootinfo_page = bytes.fromhex(BOOT_PLANNER_BOOTINFO_PAGE_HEX.read_text(encoding="ascii"))
     image[PLANNER_BOOTINFO_PAGE_START:PLANNER_BOOTINFO_PAGE_START + PLANNER_BOOTINFO_PAGE_LENGTH] = bootinfo_page
+    raw_map_page = bytes.fromhex(BOOT_PLANNER_RAW_MAP_PAGE_HEX.read_text(encoding="ascii"))
+    image[PLANNER_RAW_MAP_PAGE_START:PLANNER_RAW_MAP_PAGE_START + PLANNER_RAW_MAP_PAGE_LENGTH] = raw_map_page
     symbols = (
         (OVERLAP_START, "boot_map_ranges_overlap"),
         (0x1C2920, "boot_map_plan_info_record"),
@@ -817,6 +823,33 @@ class ArtifactVerifierTests(unittest.TestCase):
             self.assertNotEqual(bad, map_text)
             with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "planner BootInfo page relative target"):
                 validate_boot_planner_bootinfo_page(kernel, bad, 0x1000, 0x50000)
+
+    def test_raw_map_page_rejects_each_changed_byte(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for offset in range(PLANNER_RAW_MAP_PAGE_LENGTH):
+            changed = bytearray(kernel)
+            changed[PLANNER_RAW_MAP_PAGE_START + offset] ^= 1
+            with self.subTest(offset=offset), self.assertRaisesRegex(ValueError, "planner raw-map page.*certificate"):
+                validate_boot_planner_raw_map_page(bytes(changed), map_text, 0x1000, 0x50000)
+
+    def test_raw_map_page_rejects_misdirected_targets(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for address, symbol in (
+            (0x2717C0, "boot_map_plan_failure_stage"),
+            (PLAN_ENTRY + 0xC4E, "boot_map_plan_build.plan_descriptor"),
+            (PLAN_ENTRY + 0xC6A, "boot_map_plan_build.plan_overflow"),
+            (0x3DA79, "boot_map_descriptor_find"),
+            (0x3DC17, "boot_map_require_wb"),
+            (PLAN_ENTRY + 0xC63, "boot_map_plan_build.plan_cache"),
+            (EMIT_ENTRY, "boot_map_emit_range"),
+            (PLAN_ENTRY + 0xC30, "boot_map_plan_build.plan_helper_error"),
+        ):
+            old = f"{address:x} {address:x} 0 1 {symbol}\n"
+            new = f"{address + 1:x} {address + 1:x} 0 1 {symbol}\n"
+            bad = map_text.replace(old, new)
+            self.assertNotEqual(bad, map_text)
+            with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "planner raw-map page relative target"):
+                validate_boot_planner_raw_map_page(kernel, bad, 0x1000, 0x50000)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map(entry=0x2000)

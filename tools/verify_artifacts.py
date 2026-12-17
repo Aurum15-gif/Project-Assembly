@@ -32,6 +32,7 @@ BOOT_PLANNER_CACHE_IMAGE_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlanne
 BOOT_PLANNER_OUTPUT_INIT_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerOutputInit.hex"
 BOOT_PLANNER_SECTION_CALLS_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerSectionCalls.hex"
 BOOT_PLANNER_BOOTINFO_PAGE_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerBootInfoPage.hex"
+BOOT_PLANNER_RAW_MAP_PAGE_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerRawMapPage.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -767,6 +768,33 @@ def validate_boot_planner_bootinfo_page(kernel: bytes, map_text: str, text_start
             fail("planner BootInfo page relative target disagrees with linker map")
 
 
+def validate_boot_planner_raw_map_page(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind raw-map rounding and emission stage, helper calls and rejection targets."""
+    planner = _map_value(map_text, "boot_map_plan_build")
+    start = planner + 0x869
+    expected = bytes.fromhex(BOOT_PLANNER_RAW_MAP_PAGE_HEX.read_text(encoding="ascii"))
+    if len(expected) != 193 or not text_start <= start < start + 193 <= text_end:
+        fail("planner raw-map page certificate window is invalid")
+    if kernel[start:start + 193] != expected:
+        fail("linked planner raw-map page differs from certificate")
+    for pos, next_pc, symbol, is_text in (
+        (2, 10, "boot_map_plan_failure_stage", False),
+        (0x1C, 0x20, "boot_map_plan_build.plan_descriptor", True),
+        (0x25, 0x29, "boot_map_plan_build.plan_descriptor", True),
+        (0x3C, 0x40, "boot_map_plan_build.plan_overflow", True),
+        (0x49, 0x4D, "boot_map_plan_build.plan_overflow", True),
+        (0x74, 0x78, "boot_map_descriptor_find", True),
+        (0x7D, 0x81, "boot_map_plan_build.plan_descriptor", True),
+        (0x90, 0x94, "boot_map_require_wb", True),
+        (0x98, 0x9C, "boot_map_plan_build.plan_cache", True),
+        (0xB5, 0xB9, "boot_map_emit_range", True),
+        (0xBD, 0xC1, "boot_map_plan_build.plan_helper_error", True),
+    ):
+        target = start + next_pc + struct.unpack_from("<i", kernel, start + pos)[0]
+        if target != _map_value(map_text, symbol) or (is_text and not text_start <= target < text_end):
+            fail("planner raw-map page relative target disagrees with linker map")
+
+
 def validate_boot_overlap_calls(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Certify the first three planner overlap CALL and TEST/JNE sites."""
     planner = _map_value(map_text, "boot_map_plan_build")
@@ -878,6 +906,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_planner_output_init(kernel, map_text, text_address, text_address + text_size)
     validate_boot_planner_section_calls(kernel, map_text, text_address, text_address + text_size)
     validate_boot_planner_bootinfo_page(kernel, map_text, text_address, text_address + text_size)
+    validate_boot_planner_raw_map_page(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),
