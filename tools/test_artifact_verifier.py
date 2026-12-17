@@ -18,6 +18,7 @@ from verify_artifacts import (
     BOOT_RANGE_HEX,
     BOOT_RANGE_GUARD_HEX,
     BOOT_RANGE_STACK_HEX,
+    BOOT_CONTEXT_INIT_HEX,
     KERNEL_MAGIC,
     main as verify_main,
     validate_ap_trampoline,
@@ -66,6 +67,7 @@ EMIT_TAIL_START = EMIT_ENTRY + 0x108
 EMIT_SETUP_START = SECTION_ENTRY + 0x7C
 ROUND_START = SECTION_ENTRY + 0x26
 DATA_SETUP_START = PLAN_ENTRY + 0x7CB
+CONTEXT_SETUP_START = 0x1B9E
 
 
 def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
@@ -91,15 +93,17 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     stack = bytes.fromhex(BOOT_RANGE_STACK_HEX.read_text(encoding="ascii"))
     image[EMIT_ENTRY + 0x16:EMIT_ENTRY + 0x24] = stack[:14]
     image[EMIT_ENTRY + 0x175:EMIT_ENTRY + 0x184] = stack[14:]
+    init = bytes.fromhex(BOOT_CONTEXT_INIT_HEX.read_text(encoding="ascii"))
+    image[CONTEXT_SETUP_START:CONTEXT_SETUP_START + 60] = init
     symbols = (
-        (0x60000, "boot_map_plan_info_record"),
-        (0x60058, "boot_map_plan_info_record_end"),
-        (0x60060, "boot_map_context_record"),
-        (0x600D8, "boot_map_context_record_end"),
-        (0x600E0, "boot_map_ranges"),
-        (0x631A0, "boot_map_ranges_end"),
-        (0x64000, "kernel_stack_bottom"),
-        (0x68000, "kernel_stack_top"),
+        (0x1C2920, "boot_map_plan_info_record"),
+        (0x1C2978, "boot_map_plan_info_record_end"),
+        (0x1C29D0, "boot_map_context_record"),
+        (0x1C2A48, "boot_map_context_record_end"),
+        (0x1C2A50, "boot_map_ranges"),
+        (0x1C5B10, "boot_map_ranges_end"),
+        (0x1C67C0, "kernel_stack_bottom"),
+        (0x1CA7C0, "kernel_stack_top"),
         (EMIT_ENTRY, "boot_map_emit_range"),
         (SECTION_ENTRY, "boot_map_emit_kernel_section"),
         (PLAN_ENTRY, "boot_map_plan_build"),
@@ -330,10 +334,10 @@ class ArtifactVerifierTests(unittest.TestCase):
     def test_boot_allocation_rejects_incorrect_extent(self) -> None:
         kernel, map_text = make_kernel_and_map()
         for old, new, symbol in (
-            ("60058", "60057", "boot_map_plan_info_record_end"),
-            ("600d8", "600d9", "boot_map_context_record_end"),
-            ("631a0", "631b8", "boot_map_ranges_end"),
-            ("68000", "68010", "kernel_stack_top"),
+            ("1c2978", "1c2977", "boot_map_plan_info_record_end"),
+            ("1c2a48", "1c2a49", "boot_map_context_record_end"),
+            ("1c5b10", "1c5b28", "boot_map_ranges_end"),
+            ("1ca7c0", "1ca7d0", "kernel_stack_top"),
         ):
             bad = map_text.replace(f"{old} {old} 0 1 {symbol}\n",
                                    f"{new} {new} 0 1 {symbol}\n")
@@ -343,22 +347,40 @@ class ArtifactVerifierTests(unittest.TestCase):
 
     def test_boot_allocation_rejects_overlapping_array(self) -> None:
         kernel, map_text = make_kernel_and_map()
-        bad = map_text.replace("600e0 600e0 0 1 boot_map_ranges\n",
-                               "60070 60070 0 1 boot_map_ranges\n")
-        bad = bad.replace("631a0 631a0 0 1 boot_map_ranges_end\n",
-                          "63130 63130 0 1 boot_map_ranges_end\n")
+        bad = map_text.replace("1c2a50 1c2a50 0 1 boot_map_ranges\n",
+                               "1c29e0 1c29e0 0 1 boot_map_ranges\n")
+        bad = bad.replace("1c5b10 1c5b10 0 1 boot_map_ranges_end\n",
+                          "1c5aa0 1c5aa0 0 1 boot_map_ranges_end\n")
         self.assertNotEqual(bad, map_text)
         with self.assertRaisesRegex(ValueError, "boot allocation.*overlaps"):
             validate_kernel(kernel, bad)
 
     def test_boot_allocation_rejects_stack_outside_bss(self) -> None:
         kernel, map_text = make_kernel_and_map()
-        bad = map_text.replace("64000 64000 0 1 kernel_stack_bottom\n",
+        bad = map_text.replace("1c67c0 1c67c0 0 1 kernel_stack_bottom\n",
                                "270000 270000 0 1 kernel_stack_bottom\n")
-        bad = bad.replace("68000 68000 0 1 kernel_stack_top\n",
+        bad = bad.replace("1ca7c0 1ca7c0 0 1 kernel_stack_top\n",
                           "274000 274000 0 1 kernel_stack_top\n")
         self.assertNotEqual(bad, map_text)
         with self.assertRaisesRegex(ValueError, "boot allocation.*outside BSS"):
+            validate_kernel(kernel, bad)
+
+    def test_boot_context_init_rejects_each_changed_byte(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for offset in range(60):
+            changed = bytearray(kernel)
+            changed[CONTEXT_SETUP_START + offset] ^= 1
+            with self.subTest(offset=offset), self.assertRaisesRegex(ValueError, "boot-context initialization.*certificate"):
+                validate_kernel(bytes(changed), map_text)
+
+    def test_boot_context_init_rejects_relocated_plan_symbol(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        bad = map_text.replace("1c2920 1c2920 0 1 boot_map_plan_info_record\n",
+                               "1c2910 1c2910 0 1 boot_map_plan_info_record\n")
+        bad = bad.replace("1c2978 1c2978 0 1 boot_map_plan_info_record_end\n",
+                          "1c2968 1c2968 0 1 boot_map_plan_info_record_end\n")
+        self.assertNotEqual(bad, map_text)
+        with self.assertRaisesRegex(ValueError, "boot-context initialization.*destination"):
             validate_kernel(kernel, bad)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:

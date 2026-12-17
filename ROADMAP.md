@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M536)
+## Stage 7 status and next steps (M537)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -311,8 +311,11 @@ Debian userland needs much more, in roughly this order:
    load, composing with publication under full array/frame separation.
    M536 checks the linked startup BSS allocation bounds and derives the
    publication count/array/frame separation from actual allocation geometry
-   given the runtime context pointers and stack-position premises. Next prove
-   those caller register/context-load correspondences and page mappings,
+   given the runtime context pointers and stack-position premises. M537
+   certifies the startup output-pointer/capacity/flags initialization and
+   planner CALL setup, proving the initialized byte-level context fields.
+   Next prove their preservation through the planner, actual stack position,
+   remaining context loads and page mappings,
    descriptor/cache callbacks,
    normalization, installation and rewalk, then block-copy
    semantics and the alternate caller/direct-map arena provenance, followed

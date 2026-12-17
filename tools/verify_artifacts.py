@@ -17,6 +17,7 @@ BOOT_SECTION_HEX = ROOT / "formal" / "ProjectAssembly" / "BootSection.hex"
 BOOT_RANGE_HEX = ROOT / "formal" / "ProjectAssembly" / "BootRange.hex"
 BOOT_RANGE_GUARD_HEX = ROOT / "formal" / "ProjectAssembly" / "BootRangeGuard.hex"
 BOOT_RANGE_STACK_HEX = ROOT / "formal" / "ProjectAssembly" / "BootRangeStack.hex"
+BOOT_CONTEXT_INIT_HEX = ROOT / "formal" / "ProjectAssembly" / "BootContextInit.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -314,6 +315,30 @@ def validate_boot_allocations(map_text: str, bss_start: int, bss_end: int) -> No
 
 
 
+def validate_boot_context_init(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Certify the startup output pointers, capacity, flags and planner CALL."""
+    start = _map_value(map_text, "kernel_entry") + 0xB9E
+    expected = bytes.fromhex(BOOT_CONTEXT_INIT_HEX.read_text(encoding="ascii"))
+    if len(expected) != 60 or not text_start <= start < start + 60 <= text_end:
+        fail("boot-context initialization certificate window is invalid")
+    if kernel[start:start + 60] != expected:
+        fail("linked boot-context initialization differs from its Lean certificate")
+    context = _map_value(map_text, "boot_map_context_record")
+    plan = _map_value(map_text, "boot_map_plan_info_record")
+    array = _map_value(map_text, "boot_map_ranges")
+    planner = _map_value(map_text, "boot_map_plan_build")
+    # Each tuple contains the displacement position, next RIP and target.
+    for offset, end, target in (
+        (3, 7, plan), (10, 14, context + 72),
+        (17, 21, array), (24, 28, context + 96),
+        (30, 38, context + 104), (40, 48, context + 108),
+        (51, 55, context), (56, 60, planner),
+    ):
+        if start + end + struct.unpack_from("<i", kernel, start + offset)[0] != target:
+            fail("boot-context initialization destination disagrees with linker symbol")
+
+
+
 def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None = None) -> dict[str, int]:
     """Check the flat image against linker map data and, when available, ELF symbols."""
     if len(kernel) < 32 or len(kernel) >= MAX_KERNEL_BYTES:
@@ -390,6 +415,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     if addresses[-1] + sections[-1][2] != memory_size:
         fail("linked BSS extent disagrees with the kernel runtime image size")
     validate_boot_allocations(map_text, addresses[-1], memory_size)
+    validate_boot_context_init(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),
