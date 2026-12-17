@@ -23,6 +23,7 @@ from verify_artifacts import (
     BOOT_OVERLAP_CALLS_HEX,
     BOOT_PLANNER_ENTRY_HEX,
     BOOT_PLANNER_PREFLIGHT_HEX,
+    BOOT_PLANNER_OVERLAP_REST_HEX,
     KERNEL_MAGIC,
     main as verify_main,
     validate_ap_trampoline,
@@ -78,6 +79,8 @@ PLANNER_ENTRY_START = PLAN_ENTRY
 PLANNER_ENTRY_LENGTH = 120
 PLANNER_PREFLIGHT_START = PLAN_ENTRY + 0x78
 PLANNER_PREFLIGHT_LENGTH = 204
+PLANNER_OVERLAP_REST_START = PLAN_ENTRY + 0x1AD
+PLANNER_OVERLAP_REST_LENGTH = 259
 
 
 def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
@@ -113,6 +116,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     image[PLANNER_ENTRY_START:PLANNER_ENTRY_START + PLANNER_ENTRY_LENGTH] = planner_entry
     planner_preflight = bytes.fromhex(BOOT_PLANNER_PREFLIGHT_HEX.read_text(encoding="ascii"))
     image[PLANNER_PREFLIGHT_START:PLANNER_PREFLIGHT_START + PLANNER_PREFLIGHT_LENGTH] = planner_preflight
+    planner_overlap_rest = bytes.fromhex(BOOT_PLANNER_OVERLAP_REST_HEX.read_text(encoding="ascii"))
+    image[PLANNER_OVERLAP_REST_START:PLANNER_OVERLAP_REST_START + PLANNER_OVERLAP_REST_LENGTH] = planner_overlap_rest
     symbols = (
         (OVERLAP_START, "boot_map_ranges_overlap"),
         (0x1C2920, "boot_map_plan_info_record"),
@@ -483,6 +488,14 @@ class ArtifactVerifierTests(unittest.TestCase):
         self.assertNotEqual(bad, map_text)
         with self.assertRaisesRegex(ValueError, "boot-planner preflight branch target"):
             validate_kernel(kernel, bad)
+
+    def test_boot_planner_overlap_rest_rejects_each_changed_byte(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for offset in range(PLANNER_OVERLAP_REST_LENGTH):
+            changed = bytearray(kernel)
+            changed[PLANNER_OVERLAP_REST_START + offset] ^= 1
+            with self.subTest(offset=offset), self.assertRaisesRegex(ValueError, "remaining planner overlap.*certificate"):
+                validate_kernel(bytes(changed), map_text)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map(entry=0x2000)

@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M542)
+## Stage 7 status and next steps (M543)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -329,9 +329,13 @@ Debian userland needs much more, in roughly this order:
    capacity-times-24 multiplication and checked exclusive-end calculation.
    It connects the resulting array bounds to M540's static call inputs under
    explicit allocation-layout premises.
-   Next prove the remaining overlap CALL sites and context preservation
-   through planner/callback paths, actual stack position, remaining context
-   loads and page mappings, descriptor/cache callbacks,
+   M543 certifies the remaining eight overlap CALL sites: the saved plan
+   against four source records, then the output range array against those
+   same four records. All eight helper calls and their context-rejection
+   branches are bound to the linked kernel.
+   Next prove the planner's subsequent input-record descriptor/version
+   validation, remaining context loads and page mappings, descriptor/cache
+   callbacks, and actual stack/local preservation through the callback path,
    normalization, installation and rewalk, then block-copy
    semantics and the alternate caller/direct-map arena provenance, followed
    by reference updates, pin-map construction and the reclamation loop.
