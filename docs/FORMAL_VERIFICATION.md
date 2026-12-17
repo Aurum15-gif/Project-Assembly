@@ -890,3 +890,23 @@ reads/writes, RET, entry guards, reference accounting, pinning, reclamation
 and remaining system are not established by this theorem. The executable
 kernel and regression tests are unchanged. The pinned axiom allowlist is
 unchanged. Exact-head CI must establish the proof before merge.
+
+Both required jobs passed on bf5f4e854f918f72ba9ab4bf70f3a453d9965328
+in Actions run 49983508296. Lean 4.37.0 built with warnings as errors;
+the audit checked 2,126 declarations against the existing allowlist, and
+the unchecked-proof rejection fixture passed. Native build and UEFI/QEMU
+validation passed. PR #454 merged automatically as
+09611ae6adabb5745464a30ad27673391fdaca47.
+
+## Linked entry guard composition (M527)
+
+`Ext4ValidatorEntry.lean` connects the complete entry guard trace to
+M509's ext4EntryGuard for the full 64-bit base and size and low 32-bit
+block and FILETYPE values. It preserves the argument registers, stack,
+and callee-saved values, including high halves of EDX and R8D's containing
+registers. Rejection reaches 0x110 before any stack or directory read;
+acceptance reaches 0x4f. The linked certificate and modeled ISA remain
+assumptions. Full function composition, physical memory mapping and stack
+semantics, actual caller guarantees, reference accounting and reclamation
+remain open. No kernel bytes or regression tests change. Exact-head CI
+must establish the proof before merge.

@@ -1,0 +1,17 @@
+M527 — Verify the linked validator entry guards
+
+linkedEntryGuards_refines connects the actual entry trace to M509's
+ext4EntryGuard predicate for full-width base and size and low 32-bit
+block size and FILETYPE flag. All modeled registers other than RAX
+and CF/ZF survive. The rejected path stops at 0x110 before any stack
+or buffer access; the accepted path stops at 0x4f. The bit test ignores
+the upper half of RDX.
+
+Linked-image correspondence and modeled ISA effects remain assumptions.
+Full entry-to-return composition, the actual stack and buffer mappings,
+memory stability, callers, reference accounting, pinning, reclamation
+and the rest of the OS remain unverified. No executable code or tests
+change; no runtime cost is introduced.
+
+Local Lean, NASM and QEMU are unavailable. Both required jobs on the
+exact PR head must pass before automatic merge.

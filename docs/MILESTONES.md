@@ -613,3 +613,4 @@ Notes:
 | M524 | Verify one linked directory record and its back edge | [progress note](progress/assembly-m524-progress-info.txt) |
 | M525 | Verify the complete linked directory scan | [progress note](progress/assembly-m525-progress-info.txt) |
 | M526 | Compose linked validator prologue, scan and epilogue | [progress note](progress/assembly-m526-progress-info.txt) |
+| M527 | Verify the linked entry guard sequence | [progress note](progress/assembly-m527-progress-info.txt) |
