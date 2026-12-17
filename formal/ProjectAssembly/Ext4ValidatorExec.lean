@@ -415,7 +415,7 @@ theorem fetch_ja_size_max :
       some (if x86Ja { carry := state.carry, zero := state.zero }
         then 0x110 else 0x39, state) := by
   simp [executeGuardAt, fetch_ja_size_max, guardBranchTaken,
-    Line.after, Line.bytes, Op.encode, little32, displacement, Distance.modulus
+    Line.after, Line.bytes, Op.encode, little32, displacement, Distance.modulus]
 
 /--
 The linked CMP/JA cache-size guard rejects sizes above 4 MiB and reaches the
@@ -426,16 +426,15 @@ theorem sizeGuardExecution_refines (size : Nat)
     (hSize : size < word64Modulus) :
     (sizeGuardExecution size).map Prod.fst =
       some (if size ≤ 4194304 then 0x39 else 0x110) := by
-  have hImmediate : (4194304 : Fin 2147483648).val = 4194304 := by decide +kernel
   have hJa : x86Ja (guardCmp64 size 4194304) = decide (4194304 < size) := by
     simp [guardCmp64, x86Ja]
     omega
   by_cases accepted : size ≤ 4194304
   · simp [sizeGuardExecution, runGuardUntilBoundary, initialGuardState,
-      Nat.mod_eq_of_lt hSize, hImmediate, hJa, accepted]
+      Nat.mod_eq_of_lt hSize, hJa, accepted]
   · have rejected : 4194304 < size := by omega
     simp [sizeGuardExecution, runGuardUntilBoundary, initialGuardState,
-      Nat.mod_eq_of_lt hSize, hImmediate, hJa, accepted, rejected]
+      Nat.mod_eq_of_lt hSize, hJa, accepted, rejected]
 
 /-- The cache-size compare and branch are covered by M510's linked-byte premise. -/
 theorem linked_fetch_cmp_size_max {kernel : List Nat} {base : Nat}
