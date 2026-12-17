@@ -242,6 +242,21 @@ structure Machine where
 def writeQWord (m : WordMemory) (address value : Nat) : WordMemory :=
   fun a => if a = address then value else m a
 
+/-- Single-field updates keep the instruction interpreter's register and flag
+transitions explicit without relying on multi-field update syntax. -/
+def updateRaxFlags (s : Machine) (rax : Nat) (carry zero : Bool) : Machine :=
+  let s := { s with rax := rax }
+  let s := { s with carry := carry }
+  { s with zero := zero }
+
+def updateRaxCarry (s : Machine) (rax : Nat) (carry : Bool) : Machine :=
+  let s := { s with rax := rax }
+  { s with carry := carry }
+
+def updateFlags (s : Machine) (carry zero : Bool) : Machine :=
+  let s := { s with carry := carry }
+  { s with zero := zero }
+
 def executeScalar (op : Op) (s : Machine) : Option Machine :=
   match op with
   | .movStackR12 =>
@@ -250,8 +265,8 @@ def executeScalar (op : Op) (s : Machine) : Option Machine :=
   | .addRax64 =>
       let total := s.rax + 64
       let result := total % word64Modulus
-      some { s with rax := result, carry := decide (word64Modulus ≤ total),
-        zero := decide (result = 0) }
+      some (updateRaxFlags s result (decide (word64Modulus ≤ total))
+        (decide (result = 0)))
   | .movStack8Rax =>
       some { s with mem := writeQWord s.mem (s.rsp + 8) s.rax }
   | .movStack16R13 =>
@@ -265,8 +280,8 @@ def executeScalar (op : Op) (s : Machine) : Option Machine :=
   | .addRax152 =>
       let total := s.rax + 152
       let result := total % word64Modulus
-      some { s with rax := result, carry := decide (word64Modulus ≤ total),
-        zero := decide (result = 0) }
+      some (updateRaxFlags s result (decide (word64Modulus ≤ total))
+        (decide (result = 0)))
   | .movStack40Rax =>
       some { s with mem := writeQWord s.mem (s.rsp + 40) s.rax }
   | .movStack48Rbp =>
@@ -274,13 +289,13 @@ def executeScalar (op : Op) (s : Machine) : Option Machine :=
   | .movRaxR15 => some { s with rax := s.r15 }
   | .imulRax24 =>
       let product := s.rax * 24
-      some { s with rax := product % word64Modulus,
-        carry := decide (2 ^ 63 ≤ product) }
+      some (updateRaxCarry s (product % word64Modulus)
+        (decide (2 ^ 63 ≤ product)))
   | .addRaxRbp =>
       let total := s.rax + s.rbp
       let result := total % word64Modulus
-      some { s with rax := result, carry := decide (word64Modulus ≤ total),
-        zero := decide (result = 0) }
+      some (updateRaxFlags s result (decide (word64Modulus ≤ total))
+        (decide (result = 0)))
   | .movStack56Rax =>
       some { s with mem := writeQWord s.mem (s.rsp + 56) s.rax }
   | .movRaxStack0 => some { s with rax := s.mem s.rsp }
@@ -289,16 +304,16 @@ def executeScalar (op : Op) (s : Machine) : Option Machine :=
   | .movRaxStack48 => some { s with rax := s.mem (s.rsp + 48) }
   | .cmpRaxStack8 =>
       let other := s.mem (s.rsp + 8)
-      some { s with carry := decide (s.rax < other), zero := decide (s.rax = other) }
+      some (updateFlags s (decide (s.rax < other)) (decide (s.rax = other)))
   | .cmpRaxStack24 =>
       let other := s.mem (s.rsp + 24)
-      some { s with carry := decide (s.rax < other), zero := decide (s.rax = other) }
+      some (updateFlags s (decide (s.rax < other)) (decide (s.rax = other)))
   | .cmpRaxStack40 =>
       let other := s.mem (s.rsp + 40)
-      some { s with carry := decide (s.rax < other), zero := decide (s.rax = other) }
+      some (updateFlags s (decide (s.rax < other)) (decide (s.rax = other)))
   | .cmpRaxStack56 =>
       let other := s.mem (s.rsp + 56)
-      some { s with carry := decide (s.rax < other), zero := decide (s.rax = other) }
+      some (updateFlags s (decide (s.rax < other)) (decide (s.rax = other)))
   | .jbOverflow | .jaeLocal _ | .jmpInput => none
 
 def executeAt (l : Layout) (pc : Nat) (state : Machine) :
@@ -366,14 +381,20 @@ theorem infoExtentExecution_pc (s : Machine) :
       executeScalar, h, specLayout, Line.after, Line.bytes, Op.encode, little32,
       word64Modulus]
 
+theorem rangeProduct_fits (s : Machine) (capacity : s.r15 ≤ 32) :
+    s.r15 * 24 < word64Modulus := by
+  have hproduct : s.r15 * 24 ≤ 768 := by omega
+  have hmodulus : 768 < word64Modulus := by decide
+  omega
+
 theorem rangesExtentExecution_pc (s : Machine) (capacity : s.r15 ≤ 32) :
     (rangesExtentExecution s).map Prod.fst =
       some (if word64Modulus ≤ s.rbp + s.r15 * 24 then specLayout.overflowError else 96) := by
-  have productBound : s.r15 * 24 < word64Modulus := by omega
+  have _productBound := rangeProduct_fits s capacity
   by_cases h : word64Modulus ≤ s.rbp + s.r15 * 24 <;>
     simp [rangesExtentExecution, runUntilBoundary, executeAt, fetch, listing,
-      executeScalar, h, productBound, specLayout, Line.after, Line.bytes,
-      Op.encode, little32, word64Modulus]
+      executeScalar, h, specLayout, Line.after, Line.bytes, Op.encode,
+      little32, word64Modulus]
 
 
 theorem cpuExtentExecution_words (s : Machine)
@@ -385,7 +406,7 @@ theorem cpuExtentExecution_words (s : Machine)
   have h0 : s.rsp ≠ s.rsp + 8 := by omega
   have h8 : s.rsp + 8 ≠ s.rsp := by omega
   simp [cpuExtentExecution, runUntilBoundary, executeAt, fetch, listing,
-    executeScalar, hnot, noOverflow, h0, h8, writeQWord, specLayout,
+    executeScalar, hnot, h0, h8, writeQWord, specLayout,
     Line.after, Line.bytes, Op.encode, little32, word64Modulus]
 
 theorem pagingExtentExecution_words (s : Machine)
@@ -397,7 +418,7 @@ theorem pagingExtentExecution_words (s : Machine)
   have h16 : s.rsp + 16 ≠ s.rsp + 24 := by omega
   have h24 : s.rsp + 24 ≠ s.rsp + 16 := by omega
   simp [pagingExtentExecution, runUntilBoundary, executeAt, fetch, listing,
-    executeScalar, hnot, noOverflow, h16, h24, writeQWord, specLayout,
+    executeScalar, hnot, h16, h24, writeQWord, specLayout,
     Line.after, Line.bytes, Op.encode, little32, word64Modulus]
 
 theorem infoExtentExecution_words (s : Machine)
@@ -409,7 +430,7 @@ theorem infoExtentExecution_words (s : Machine)
   have h32 : s.rsp + 32 ≠ s.rsp + 40 := by omega
   have h40 : s.rsp + 40 ≠ s.rsp + 32 := by omega
   simp [infoExtentExecution, runUntilBoundary, executeAt, fetch, listing,
-    executeScalar, hnot, noOverflow, h32, h40, writeQWord, specLayout,
+    executeScalar, hnot, h32, h40, writeQWord, specLayout,
     Line.after, Line.bytes, Op.encode, little32, word64Modulus]
 
 theorem rangesExtentExecution_words (s : Machine)
@@ -418,12 +439,12 @@ theorem rangesExtentExecution_words (s : Machine)
     (rangesExtentExecution s).map (fun result =>
       (result.2.mem (s.rsp + 48), result.2.mem (s.rsp + 56))) =
       some (s.rbp, s.rbp + s.r15 * 24) := by
-  have productBound : s.r15 * 24 < word64Modulus := by omega
+  have productBound : s.r15 * 24 < word64Modulus := rangeProduct_fits s capacity
   have hnot : ¬ word64Modulus ≤ s.rbp + s.r15 * 24 := by omega
   have h48 : s.rsp + 48 ≠ s.rsp + 56 := by omega
   have h56 : s.rsp + 56 ≠ s.rsp + 48 := by omega
   simp [rangesExtentExecution, runUntilBoundary, executeAt, fetch, listing,
-    executeScalar, capacity, productBound, hnot, noOverflow, h48, h56,
+    executeScalar, productBound, hnot, h48, h56,
     writeQWord, specLayout, Line.after, Line.bytes, Op.encode, little32,
     word64Modulus]
 
