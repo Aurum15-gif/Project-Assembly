@@ -21,7 +21,7 @@ Read this file at the start of every task. Follow the owner's decisions in
 - Read `ROADMAP.md` and work on the earliest unfinished **stage**. Stage order,
   not milestone number, determines priority.
 - **Current stage: Stage 7 (dynamic linking, `/proc`, `/sys`, `/dev`).** The
-  latest merged milestone on `main` is M520; the next is M521. The done-when test is
+  latest merged milestone on `main` is M521; the next is M522. The done-when test is
   that an unmodified Debian userland boots to a login shell under QEMU; that
   test is implemented in M473 (`make debian-test`); its runtime baseline still needs to be measured. Read "Stage 7 status and next
   steps" in `ROADMAP.md` before choosing work; it records the current
@@ -77,6 +77,29 @@ Read this file at the start of every task. Follow the owner's decisions in
 - Update docs/FORMAL_VERIFICATION.md and the milestone progress note whenever
   theorem scope, assumptions, axiom dependencies, or refinement gaps change.
 
+
+## Formal verification replacing redundant Python tests
+
+- Python reference models and tests remain valuable for behavior not yet covered
+  by implementation proofs. Do not remove them merely because a similar abstract
+  Lean model has been proved.
+- A Python test may be retired only when a machine-checked implementation-refinement
+  theorem covers the same production instruction path, its complete tested input
+  domain and preconditions, accepted and rejected cases, and observable outputs.
+  The actual linked instruction bytes must be connected to the theorem through
+  the repository's linked-image certificate.
+- The pinned Lean proof build with warnings treated as errors, theorem axiom audit,
+  and unchecked-proof rejection fixture must all pass on the exact PR head before
+  the deletion can merge.
+- Record each removed test's path and name, the replacement theorem, and the exact
+  validation evidence in docs/FORMAL_VERIFICATION.md and the milestone progress
+  note. Remove test-only assembly wrappers and Python bindings only when no other
+  test or tool uses them.
+- Retain tests for uncovered code, hardware behavior, memory mapping and faults,
+  integration, QEMU boot, build and binary integrity, and proof-pipeline integrity.
+  Keep Python reference models while other tests or tools still depend on them;
+  retire unused functions incrementally rather than deleting a whole model module.
+
 ## Repository map
 
 - `boot/` — UEFI bootloader and boot information block.
@@ -92,8 +115,10 @@ Read this file at the start of every task. Follow the owner's decisions in
 
 - A `struc` in `include/` → update its size assertion and every assembly
   consumer.
-- A kernel algorithm → update the matching reference model and add a test for
-  the new behavior.
+- A kernel algorithm → update the matching reference model and add a real-behavior
+  test for new behavior, unless a machine-checked implementation-refinement proof
+  over the linked production instructions already subsumes that test; in that case,
+  document the replacement theorem and retire the redundant test.
 - A new or reordered boot serial message → update the markers in the QEMU boot
   test.
 - A subsystem contract or externally visible behavior → update its relevant

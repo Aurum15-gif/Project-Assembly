@@ -23,4 +23,9 @@ back-edge and full scan, reference accounting and reclamation remain open.
 The ISA interpretation and external linked-image comparison remain
 trusted. No whole-validator or whole-kernel verification is claimed.
 
-Validation pending exact-head Lean and native CI. Local toolchain unavailable.
+Validation: PR #449 automatically merged as ac880b99228a1e83fc5275aef9bbd26204256999
+following successful exact-head validation of 8c22329a1cedf648b2ea928ea6895a05ceed4e21
+(Actions run 49969766181). The Native build and UEFI boot job passed; the
+separate machine-checked Lean proof and axiom-audit job passed. Optional
+Debian baseline was not part of this required validation. No local toolchain
+run is claimed.
