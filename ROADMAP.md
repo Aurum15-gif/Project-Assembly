@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M550)
+## Stage 7 status and next steps (M551)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -353,7 +353,9 @@ Debian userland needs much more, in roughly this order:
    kernel-image extent and saved endpoint, including eight rejection
    branches and two linker-relative LEAs. M550 certifies plan/output range
    initialization, including both REP STOSQ spans and three field stores.
-   Next certify kernel-section emission calls, then page mappings,
+   M551 certifies four kernel-section emission call setups, 20 relative
+   targets and ordered short-circuit outcomes. Next certify the BootInfo
+   page descriptor/cache/range emission sequence, then page mappings,
    descriptor/cache callbacks and stack/local preservation
    through normalization, installation and rewalk, block-copy semantics and
    alternate caller/direct-map arena provenance, reference updates, pinning

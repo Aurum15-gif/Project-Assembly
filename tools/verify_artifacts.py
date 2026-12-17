@@ -30,6 +30,7 @@ BOOT_PLANNER_DESCRIPTOR_OVERLAP_HEX = ROOT / "formal" / "ProjectAssembly" / "Boo
 BOOT_PLANNER_PAGING_VALIDATION_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerPagingValidation.hex"
 BOOT_PLANNER_CACHE_IMAGE_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerCacheImage.hex"
 BOOT_PLANNER_OUTPUT_INIT_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerOutputInit.hex"
+BOOT_PLANNER_SECTION_CALLS_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerSectionCalls.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -713,6 +714,34 @@ def validate_boot_planner_output_init(kernel: bytes, map_text: str, text_start: 
         fail("linked planner output initialization differs from certificate")
 
 
+def validate_boot_planner_section_calls(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind four linked section-call setups, stage stores and rejection branches."""
+    planner = _map_value(map_text, "boot_map_plan_build")
+    start = planner + 0x72B
+    expected = bytes.fromhex(BOOT_PLANNER_SECTION_CALLS_HEX.read_text(encoding="ascii"))
+    if len(expected) != 201 or not text_start <= start < start + 201 <= text_end:
+        fail("planner section calls certificate window is invalid")
+    if kernel[start:start + 201] != expected:
+        fail("linked planner section calls differ from certificate")
+    for offset, call_offset, first_symbol, limit_symbol in (
+        (0, 38, "__kernel_header_start", "__kernel_header_end"),
+        (51, 35, "__kernel_text_start", "__kernel_text_end"),
+        (99, 38, "__kernel_rodata_start", "__kernel_rodata_end"),
+        (150, 38, "__kernel_data_start", "__kernel_memory_end"),
+    ):
+        site = start + offset
+        for pos, next_pc, symbol, is_text in (
+            (2, 10, "boot_map_plan_failure_stage", False),
+            (13, 17, first_symbol, False),
+            (20, 24, limit_symbol, False),
+            (call_offset + 1, call_offset + 5, "boot_map_emit_kernel_section", True),
+            (call_offset + 9, call_offset + 13, "boot_map_plan_build.plan_helper_error", True),
+        ):
+            target = site + next_pc + struct.unpack_from("<i", kernel, site + pos)[0]
+            if target != _map_value(map_text, symbol) or (is_text and not text_start <= target < text_end):
+                fail("planner section calls relative target disagrees with linker map")
+
+
 def validate_boot_overlap_calls(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Certify the first three planner overlap CALL and TEST/JNE sites."""
     planner = _map_value(map_text, "boot_map_plan_build")
@@ -822,6 +851,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_planner_paging_validation(kernel, map_text, text_address, text_address + text_size)
     validate_boot_planner_cache_image(kernel, map_text, text_address, text_address + text_size)
     validate_boot_planner_output_init(kernel, map_text, text_address, text_address + text_size)
+    validate_boot_planner_section_calls(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),

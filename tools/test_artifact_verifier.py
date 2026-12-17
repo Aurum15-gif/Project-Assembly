@@ -31,6 +31,7 @@ from verify_artifacts import (
     BOOT_PLANNER_PAGING_VALIDATION_HEX,
     BOOT_PLANNER_CACHE_IMAGE_HEX,
     BOOT_PLANNER_OUTPUT_INIT_HEX,
+    BOOT_PLANNER_SECTION_CALLS_HEX,
     KERNEL_MAGIC,
     main as verify_main,
     validate_ap_trampoline,
@@ -40,6 +41,7 @@ from verify_artifacts import (
     validate_boot_planner_descriptor_overlap,
     validate_boot_planner_paging_validation,
     validate_boot_planner_cache_image,
+    validate_boot_planner_section_calls,
     validate_kernel,
     validate_pe,
 )
@@ -108,6 +110,8 @@ PLANNER_CACHE_IMAGE_START = PLAN_ENTRY + 0x676
 PLANNER_CACHE_IMAGE_LENGTH = 130
 PLANNER_OUTPUT_INIT_START = PLAN_ENTRY + 0x6F8
 PLANNER_OUTPUT_INIT_LENGTH = 51
+PLANNER_SECTION_CALLS_START = PLAN_ENTRY + 0x72B
+PLANNER_SECTION_CALLS_LENGTH = 201
 
 
 def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
@@ -159,6 +163,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     image[PLANNER_CACHE_IMAGE_START:PLANNER_CACHE_IMAGE_START + PLANNER_CACHE_IMAGE_LENGTH] = cache_image
     output_init = bytes.fromhex(BOOT_PLANNER_OUTPUT_INIT_HEX.read_text(encoding="ascii"))
     image[PLANNER_OUTPUT_INIT_START:PLANNER_OUTPUT_INIT_START + PLANNER_OUTPUT_INIT_LENGTH] = output_init
+    section_calls = bytes.fromhex(BOOT_PLANNER_SECTION_CALLS_HEX.read_text(encoding="ascii"))
+    image[PLANNER_SECTION_CALLS_START:PLANNER_SECTION_CALLS_START + PLANNER_SECTION_CALLS_LENGTH] = section_calls
     symbols = (
         (OVERLAP_START, "boot_map_ranges_overlap"),
         (0x1C2920, "boot_map_plan_info_record"),
@@ -171,6 +177,12 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (0x1CA7C0, "kernel_stack_top"),
         (EMIT_ENTRY, "boot_map_emit_range"),
         (SECTION_ENTRY, "boot_map_emit_kernel_section"),
+        (PLAN_ENTRY + 0xC30, "boot_map_plan_build.plan_helper_error"),
+        (0x2717C0, "boot_map_plan_failure_stage"),
+        (0x1000, "__kernel_text_start"),
+        (0x48484, "__kernel_text_end"),
+        (0x49000, "__kernel_rodata_start"),
+        (0x50311, "__kernel_rodata_end"),
         (PLAN_ENTRY, "boot_map_plan_build"),
         (PLAN_ENTRY + 0xC39, "boot_map_plan_build.plan_context"),
         (PLAN_ENTRY + 0x590, "boot_map_plan_build.plan_paging_flags_nonzero"),
@@ -741,6 +753,36 @@ class ArtifactVerifierTests(unittest.TestCase):
             changed[PLANNER_OUTPUT_INIT_START + offset] ^= 1
             with self.subTest(offset=offset), self.assertRaisesRegex(ValueError, "planner output initialization.*certificate"):
                 validate_kernel(bytes(changed), map_text)
+
+    def test_section_calls_rejects_each_changed_byte(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for offset in range(PLANNER_SECTION_CALLS_LENGTH):
+            changed = bytearray(kernel)
+            changed[PLANNER_SECTION_CALLS_START + offset] ^= 1
+            with self.subTest(offset=offset), self.assertRaisesRegex(ValueError, "planner section calls.*certificate"):
+                validate_boot_planner_section_calls(bytes(changed), map_text, 0x1000, 0x50000)
+
+    def test_section_calls_rejects_misdirected_targets(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for symbol in (
+            "__kernel_header_start", "__kernel_header_end",
+            "__kernel_text_start", "__kernel_text_end",
+            "__kernel_rodata_start", "__kernel_rodata_end",
+            "__kernel_data_start", "__kernel_memory_end",
+            "boot_map_plan_failure_stage", "boot_map_emit_kernel_section",
+            "boot_map_plan_build.plan_helper_error",
+        ):
+            changed = []
+            for line in map_text.splitlines():
+                fields = line.split()
+                if len(fields) >= 5 and fields[4] == symbol:
+                    fields[0] = fields[1] = f"{int(fields[0], 16) + 1:x}"
+                    line = " ".join(fields)
+                changed.append(line)
+            bad = "\n".join(changed) + "\n"
+            self.assertNotEqual(bad, map_text)
+            with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "planner section calls relative target"):
+                validate_boot_planner_section_calls(kernel, bad, 0x1000, 0x50000)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map(entry=0x2000)
