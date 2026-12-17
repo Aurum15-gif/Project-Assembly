@@ -72,13 +72,7 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (VALIDATOR_START, "ext4_validate_directory"),
         (VALIDATOR_START, "ext4_validate_directory_impl"),
         (STREAM_FRAME_START, "ext4_directory_stream_lookup"),
-        (STREAM_FRAME_START + 13, "ext4_directory_stream_lookup_frame_ready"),
-        (STREAM_SETUP_START, "ext4_directory_stream_validate_setup"),
-        (STREAM_SETUP_START + 23, "ext4_directory_stream_validate_setup_end"),
         (ORIGINAL_FRAME_START, "ext4_original_directory_lookup"),
-        (ORIGINAL_FRAME_START + 13, "ext4_original_directory_lookup_frame_ready"),
-        (ORIGINAL_SETUP_START, "ext4_original_directory_lookup_stream_setup"),
-        (ORIGINAL_SETUP_START + 73, "ext4_original_directory_lookup_stream_setup_end"),
         (SCRATCH_OFFSET, "ext4_range_scratch"),
         (SCRATCH_OFFSET + 4096, "ext4_range_scratch_end"),
     )
