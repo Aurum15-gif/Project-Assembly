@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M541)
+## Stage 7 status and next steps (M542)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -323,12 +323,15 @@ Debian userland needs much more, in roughly this order:
    M541 certifies the first 120 linked bytes of boot_map_plan_build: entry
    guards, the six-register frame, initial context loads, plan-pointer checks
    and the saved plan local. The model proves the accepted path and frame
-   alignment under explicit stack and mapped-context premises.
-   Next prove the remaining context/output pointer validation and array
-   capacity arithmetic before the overlap calls, then later input loads,
-   remaining overlap CALL sites and context preservation through planner/
-   callback paths, actual stack position, remaining context loads and page
-   mappings, descriptor/cache callbacks,
+   alignment under explicit stack and mapped-context premises. M542 certifies
+   the next 204 linked bytes: four source-record pointer guards and extent
+   checks, range-array pointer validation, the minimum-capacity check,
+   capacity-times-24 multiplication and checked exclusive-end calculation.
+   It connects the resulting array bounds to M540's static call inputs under
+   explicit allocation-layout premises.
+   Next prove the remaining overlap CALL sites and context preservation
+   through planner/callback paths, actual stack position, remaining context
+   loads and page mappings, descriptor/cache callbacks,
    normalization, installation and rewalk, then block-copy
    semantics and the alternate caller/direct-map arena provenance, followed
    by reference updates, pin-map construction and the reclamation loop.

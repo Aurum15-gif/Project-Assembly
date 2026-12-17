@@ -33,3 +33,4 @@ import ProjectAssembly.BootContextPreserve
 import ProjectAssembly.BootOverlap
 import ProjectAssembly.BootOverlapCalls
 import ProjectAssembly.BootPlannerEntry
+import ProjectAssembly.BootPlannerPreflight

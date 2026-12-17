@@ -1336,3 +1336,42 @@ abstract writes; their physical stack translations and byte-level effects
 are not proved. The rejection handlers and all code after the local store
 remain outside this slice. No production instruction bytes change and no
 tests are retired. Exact-head CI required.
+
+
+M541 exact-head validation: PR #469, head
+cba8a1d5f2ed6202de92efc18547d8e2194166f7, Actions run 50014149136.
+Lean 4.37.0 built all 79 targets with warnings treated as errors.
+The axiom audit checked 3,846 declarations and found only the allowlisted
+propext, Classical.choice and Quot.sound; the unchecked-proof fixture was
+rejected as expected. Native build, artifact audits, QEMU/OVMF boot, CPL3
+negative tests, NMI, machine-check and double-fault delivery all passed.
+The optional Debian login-shell baseline was skipped. Auto-merge produced
+558db1a48cf37a9b714e1f043cfed6dd1ae71caa.
+
+## Planner source-pointer and range-array preflight (M542)
+
+BootPlannerPreflight.lean certifies the 204-byte slice from planner PC
+0x78 through the boundary at PC 0x144. It validates nonzero and aligned
+boot-info, memory-map, cache-policy and paging-info pointers; checks each
+fixed record extent for 64-bit carry; validates the ranges-array pointer;
+checks the minimum 520-entry capacity; and computes the array byte extent
+and exclusive end with signed-multiply and unsigned-add overflow guards.
+The post-link verifier compares all bytes and binds all 17 conditional
+branches to the linked context, capacity and overflow labels.
+
+The PC-indexed model retains M541's machine state and proves the accepted
+path to PC 0x144, a null boot-info rejection, a too-small-capacity rejection,
+and an array-end overflow rejection. It proves that a 32-bit capacity
+multiplied by the 24-byte range record size cannot overflow signed 64-bit
+IMUL. The resulting RAX/RDX array bounds are connected to M540's static
+call inputs when the context, plan pointer, array base and capacity match
+the stated allocation-layout premises.
+
+Assumptions: the M541 entry slice has accepted, context fields are stable
+and mapped, the four source-record pointers are width-valid/nonzero/aligned,
+their fixed extents do not wrap, the range-array pointer is stable/nonzero/
+aligned, and capacity is the zero-extended 32-bit context field. The proof
+does not establish physical mappings, nonaliasing of external records,
+actual memory effects of later local stores, or the remaining helper calls.
+No production instruction bytes change and no tests are retired.
+Exact-head CI required.
