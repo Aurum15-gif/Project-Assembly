@@ -15,9 +15,10 @@ results. M510 checks the linked validator against a Lean encoding of all 83
 instructions and proves its control-flow and stack layout. M511 adds
 machine-checked value-level execution proofs for the linked null-pointer and
 64-bit exclusive-end overflow guards. M512 proves the linked EDX block-size range and power-of-two guard against
-M509's `ext4BlockGuard`. M513 proves the linked RSI 4 MiB cache-size guard. M514 proves the linked R8D
-FILETYPE guard for values 0 and 1. The interpreter is still partial: the
-prologue and scan initialization, scan loop, caller memory guarantees,
+M509's `ext4BlockGuard`. M513 proves the linked RSI 4 MiB cache-size guard. M514 proves the linked R8D FILETYPE guard for values 0 and 1. M515 proves the
+linked prologue's three callee-saved pushes, abstract saved-value order, RSP
+adjustment, EBP/R10 initialization and SysV stack alignment. The interpreter
+is still partial: epilogue restoration, scan loop, caller memory guarantees,
 reference updates, pinning, reclamation, and most of the kernel and bootloader
 remain open.
 Project Assembly is not yet a formally verified OS.
