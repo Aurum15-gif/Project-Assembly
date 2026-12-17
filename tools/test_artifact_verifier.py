@@ -39,6 +39,7 @@ from verify_artifacts import (
     BOOT_PLANNER_FRAMEBUFFER_HEX,
     BOOT_PLANNER_SEAL_HEX,
     BOOT_PLANNER_RETURN_HEX,
+    BOOT_DESCRIPTOR_PREFLIGHT_HEX,
     KERNEL_MAGIC,
     main as verify_main,
     validate_ap_trampoline,
@@ -56,6 +57,7 @@ from verify_artifacts import (
     validate_boot_planner_framebuffer,
     validate_boot_planner_seal,
     validate_boot_planner_return,
+    validate_boot_descriptor_preflight,
     validate_kernel,
     validate_pe,
 )
@@ -140,6 +142,8 @@ PLANNER_SEAL_START = PLAN_ENTRY + 0xB93
 PLANNER_SEAL_LENGTH = 157
 PLANNER_RETURN_START = PLAN_ENTRY + 0xC30
 PLANNER_RETURN_LENGTH = 106
+DESCRIPTOR_PREFLIGHT_START = 0x3DA79
+DESCRIPTOR_PREFLIGHT_LENGTH = 250
 
 
 def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
@@ -207,6 +211,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     image[PLANNER_SEAL_START:PLANNER_SEAL_START + PLANNER_SEAL_LENGTH] = seal
     planner_return = bytes.fromhex(BOOT_PLANNER_RETURN_HEX.read_text(encoding="ascii"))
     image[PLANNER_RETURN_START:PLANNER_RETURN_START + PLANNER_RETURN_LENGTH] = planner_return
+    descriptor_preflight = bytes.fromhex(BOOT_DESCRIPTOR_PREFLIGHT_HEX.read_text(encoding="ascii"))
+    image[DESCRIPTOR_PREFLIGHT_START:DESCRIPTOR_PREFLIGHT_START + DESCRIPTOR_PREFLIGHT_LENGTH] = descriptor_preflight
     symbols = (
         (OVERLAP_START, "boot_map_ranges_overlap"),
         (0x1C2920, "boot_map_plan_info_record"),
@@ -219,6 +225,16 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (0x1CA7C0, "kernel_stack_top"),
         (EMIT_ENTRY, "boot_map_emit_range"),
         (0x3DA79, "boot_map_descriptor_find"),
+        (0x3dc14, "boot_map_descriptor_find.descriptor_none"),
+        (0x3dc03, "boot_map_descriptor_find.descriptor_none_pop"),
+        (0x2717e0, "boot_map_descriptor_diag_requested_base"),
+        (0x2717e8, "boot_map_descriptor_diag_requested_length"),
+        (0x2717f0, "boot_map_descriptor_diag_requested_type"),
+        (0x2717f8, "boot_map_descriptor_diag_type"),
+        (0x271800, "boot_map_descriptor_diag_base"),
+        (0x271808, "boot_map_descriptor_diag_length"),
+        (0x2717fc, "boot_map_descriptor_diag_flags"),
+        (0x3db73, "boot_map_descriptor_find.descriptor_loop"),
         (0x3DC17, "boot_map_require_wb"),
         (SECTION_ENTRY, "boot_map_emit_kernel_section"),
         (PLAN_ENTRY + 0xC30, "boot_map_plan_build.plan_helper_error"),
@@ -1048,6 +1064,36 @@ class ArtifactVerifierTests(unittest.TestCase):
             self.assertNotEqual(bad, map_text)
             with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "planner return.*disagrees"):
                 validate_boot_planner_return(kernel, bad, 0x1000, 0x50000)
+
+    def test_descriptor_preflight_rejects_each_changed_byte(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for offset in range(DESCRIPTOR_PREFLIGHT_LENGTH):
+            changed = bytearray(kernel)
+            changed[DESCRIPTOR_PREFLIGHT_START + offset] ^= 1
+            with self.subTest(offset=offset), self.assertRaisesRegex(ValueError, "descriptor preflight.*certificate"):
+                validate_boot_descriptor_preflight(bytes(changed), map_text, 0x1000, 0x50000)
+
+    def test_descriptor_preflight_rejects_misdirected_targets(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for address, symbol in (
+            (0x3dc14, "boot_map_descriptor_find.descriptor_none"),
+            (0x3dc03, "boot_map_descriptor_find.descriptor_none_pop"),
+            (0x2717e0, "boot_map_descriptor_diag_requested_base"),
+            (0x2717e8, "boot_map_descriptor_diag_requested_length"),
+            (0x2717f0, "boot_map_descriptor_diag_requested_type"),
+            (0x2717f4, "boot_map_descriptor_diag_overlap_count"),
+            (0x2717f8, "boot_map_descriptor_diag_type"),
+            (0x271800, "boot_map_descriptor_diag_base"),
+            (0x271808, "boot_map_descriptor_diag_length"),
+            (0x2717fc, "boot_map_descriptor_diag_flags"),
+            (0x3db73, "boot_map_descriptor_find.descriptor_loop"),
+        ):
+            old = f"{address:x} {address:x} 0 1 {symbol}\n"
+            new = f"{address + 1:x} {address + 1:x} 0 1 {symbol}\n"
+            bad = map_text.replace(old, new)
+            self.assertNotEqual(bad, map_text)
+            with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "descriptor preflight.*disagrees"):
+                validate_boot_descriptor_preflight(kernel, bad, 0x1000, 0x50000)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map(entry=0x2000)

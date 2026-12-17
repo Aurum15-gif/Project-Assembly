@@ -20,3 +20,10 @@ Local objdump of the archived native kernel and linker-map inspection
 checked all 106 bytes; independent displacement and operand checks
 matched the targets and error constants. NASM, Lean and QEMU are
 unavailable locally; exact-head CI is authoritative.
+
+M558 exact-head validation: PR #488, head e209f258d0b0223ffca843d79a8ddc0b9f92b4e4,
+Actions run 50051889893. Lean 4.37.0 built 130 jobs; axiom audit checked
+7,194 declarations within propext, Classical.choice and Quot.sound;
+unchecked-proof fixture rejected. Both mandatory jobs passed, including
+native assembly/link, QEMU/OVMF boot and fault-path validation.
+Auto-merge commit 76d585d86bbdc815a36bb57c76891288ca4d9d90.

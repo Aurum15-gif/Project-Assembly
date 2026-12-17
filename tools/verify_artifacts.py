@@ -38,6 +38,7 @@ BOOT_PLANNER_ACPI_LOOP_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerA
 BOOT_PLANNER_FRAMEBUFFER_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerFramebuffer.hex"
 BOOT_PLANNER_SEAL_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerSeal.hex"
 BOOT_PLANNER_RETURN_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerReturn.hex"
+BOOT_DESCRIPTOR_PREFLIGHT_HEX = ROOT / "formal" / "ProjectAssembly" / "BootDescriptorPreflight.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -966,6 +967,44 @@ def validate_boot_planner_return(kernel: bytes, map_text: str, text_start: int, 
             fail("planner return entry disagrees with linker map")
 
 
+def validate_boot_descriptor_preflight(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind descriptor lookup entry, guards and diagnostic initialization."""
+    start = _map_value(map_text, "boot_map_descriptor_find")
+    expected = bytes.fromhex(BOOT_DESCRIPTOR_PREFLIGHT_HEX.read_text(encoding="ascii"))
+    if len(expected) != 250 or not text_start <= start < start + 250 <= text_end:
+        fail("descriptor preflight certificate window is invalid")
+    if kernel[start:start + 250] != expected:
+        fail("linked descriptor preflight differs from certificate")
+    for pos, next_pc, symbol, is_text in (
+        (5, 9, "boot_map_descriptor_find.descriptor_none", True),
+        (18, 22, "boot_map_descriptor_find.descriptor_none", True),
+        (31, 35, "boot_map_descriptor_find.descriptor_none", True),
+        (40, 44, "boot_map_descriptor_find.descriptor_none", True),
+        (151, 155, "boot_map_descriptor_find.descriptor_none_pop", True),
+        (160, 164, "boot_map_descriptor_find.descriptor_none_pop", True),
+        (172, 176, "boot_map_descriptor_find.descriptor_none_pop", True),
+        (184, 188, "boot_map_descriptor_find.descriptor_none_pop", True),
+        (196, 200, "boot_map_descriptor_find.descriptor_none_pop", True),
+        (205, 209, "boot_map_descriptor_find.descriptor_none_pop", True),
+        (217, 221, "boot_map_descriptor_find.descriptor_none_pop", True),
+        (230, 234, "boot_map_descriptor_find.descriptor_none_pop", True),
+        (243, 247, "boot_map_descriptor_find.descriptor_none_pop", True),
+        (73, 77, "boot_map_descriptor_diag_requested_base", False),
+        (80, 84, "boot_map_descriptor_diag_requested_length", False),
+        (87, 91, "boot_map_descriptor_diag_requested_type", False),
+        (93, 101, "boot_map_descriptor_diag_overlap_count", False),
+        (103, 111, "boot_map_descriptor_diag_type", False),
+        (114, 122, "boot_map_descriptor_diag_base", False),
+        (125, 133, "boot_map_descriptor_diag_length", False),
+        (135, 143, "boot_map_descriptor_diag_flags", False),
+    ):
+        target = start + next_pc + struct.unpack_from("<i", kernel, start + pos)[0]
+        if target != _map_value(map_text, symbol) or (is_text and not text_start <= target < text_end):
+            fail("descriptor preflight relative target disagrees with linker map")
+    if start + 250 != _map_value(map_text, "boot_map_descriptor_find.descriptor_loop"):
+        fail("descriptor preflight loop boundary disagrees with linker map")
+
+
 def validate_boot_overlap_calls(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Certify the first three planner overlap CALL and TEST/JNE sites."""
     planner = _map_value(map_text, "boot_map_plan_build")
@@ -1083,6 +1122,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_planner_framebuffer(kernel, map_text, text_address, text_address + text_size)
     validate_boot_planner_seal(kernel, map_text, text_address, text_address + text_size)
     validate_boot_planner_return(kernel, map_text, text_address, text_address + text_size)
+    validate_boot_descriptor_preflight(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),

@@ -50,3 +50,4 @@ import ProjectAssembly.BootPlannerAcpiLoop
 import ProjectAssembly.BootPlannerFramebuffer
 import ProjectAssembly.BootPlannerSeal
 import ProjectAssembly.BootPlannerReturn
+import ProjectAssembly.BootDescriptorPreflight

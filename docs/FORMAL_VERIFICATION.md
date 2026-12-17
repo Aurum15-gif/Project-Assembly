@@ -1908,3 +1908,33 @@ Local objdump of the archived native kernel and linker-map inspection
 checked all 106 bytes; independent displacement and operand checks
 matched the targets and error constants. NASM, Lean and QEMU are
 unavailable locally; exact-head CI is authoritative.
+
+M558 exact-head validation: PR #488, head e209f258d0b0223ffca843d79a8ddc0b9f92b4e4,
+Actions run 50051889893. Lean 4.37.0 built 130 jobs; axiom audit checked
+7,194 declarations within propext, Classical.choice and Quot.sound;
+unchecked-proof fixture rejected. Both mandatory jobs passed, including
+native assembly/link, QEMU/OVMF boot and fault-path validation.
+Auto-merge commit 76d585d86bbdc815a36bb57c76891288ca4d9d90.
+
+## Descriptor lookup preflight (M559)
+
+M559 — Descriptor lookup preflight
+
+BootDescriptorPreflight.lean binds 250 bytes at boot_map_descriptor_find
+entry through descriptor_loop (exclusive), including 13 rejection branches
+and eight diagnostic destinations. Decodes the guards, local reservation,
+metadata offsets and count limits. Models early rejection before any writes,
+six PUSH byte stores, eight ordered diagnostic stores, requested-end carry
+guard and metadata checks; proves ready/rejected outcomes and byte
+preservation outside the diagnostics. Derives saved-frame preservation
+under explicit diagnostic separation and record bounds under a separate
+array no-wrap premise (the helper itself does not check this).
+
+Stable metadata and mapped byte correspondence, actual register/flag
+semantics, stack nonwrap, diagnostic separation and scan/return refinement
+remain open. No production instructions change or tests retire. Next
+certify the descriptor scan and return.
+
+Local objdump extraction of the archived M547 linked kernel checked all
+250 bytes and 21 signed relative destinations and 11 operands.
+NASM, Lean and QEMU unavailable locally; exact-head CI is authoritative.
