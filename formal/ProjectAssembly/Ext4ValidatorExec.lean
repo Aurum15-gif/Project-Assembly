@@ -7,8 +7,8 @@ open ProjectAssembly.Ext4
 
 /--
 The subset of architectural state needed by the validator's entry guards,
-callee-saved prologue, record-loop prelude and remaining-span macro, and return paths. Register
-inputs are unsigned 64-bit values; only CF and ZF are retained because the
+callee-saved prologue, record-loop prelude, remaining-span macro, header guard,
+record address and return paths. Register inputs are unsigned 64-bit values; only CF and ZF are retained because the
 modeled conditional branches consume those flags.
 -/
 structure GuardState where
@@ -23,6 +23,7 @@ structure GuardState where
   rbp : Nat
   r12 : Nat
   r10 : Nat
+  r11 : Nat
   saved : List (Saved × Nat)
   carry : Bool
   zero : Bool
@@ -31,7 +32,7 @@ structure GuardState where
 def initialGuardState (base size : Nat) : GuardState :=
   { rdi := base % word64Modulus, rsi := size % word64Modulus,
     rdx := 0, r8 := 0, r9 := 0, rax := 0, rsp := 0, rbx := 0, rbp := 0,
-    r12 := 0, r10 := 0, saved := [], carry := false, zero := false }
+    r12 := 0, r10 := 0, r11 := 0, saved := [], carry := false, zero := false }
 
 /-- The condition-code interpretation used by the encoded Jcc instructions. -/
 def guardBranchTaken (condition : Condition) (state : GuardState) : Bool :=
@@ -124,6 +125,11 @@ def executeGuardScalar (op : Op) (state : GuardState) : Option GuardState :=
   | .cmovaEbxEax =>
       let flags : X86UnsignedCmp := { carry := state.carry, zero := state.zero }
       some { state with rbx := if x86Ja flags then state.rax else state.rbx }
+  | .cmpEbx immediate =>
+      let flags := x86Cmp32 state.rbx immediate.val
+      some { state with carry := flags.carry, zero := flags.zero }
+  | .leaR11 =>
+      some { state with r11 := (state.rdi + state.r10) % word64Modulus }
   | .movEaxEbp =>
       some { state with rax := state.rbp % word32Modulus }
   | .movEax immediate =>
@@ -1321,5 +1327,111 @@ theorem linked_fetch_cmova_ebx_eax {kernel : List Nat} {base : Nat}
     (kernel.drop (base + 0x7d)).take 3 =
       (⟨0x7d, .cmovaEbxEax⟩ : Line).bytes := by
   exact linked_fetch linked fetch_cmova_ebx_eax
+
+
+/-- Execute the linked header-size comparison, conditional branch and record LEA. -/
+def headerGuardExecution (state : GuardState) : Option (Nat × GuardState) := do
+  let (pc, compared) ← executeGuardAt 0x80 state
+  let (next, branched) ← executeGuardAt pc compared
+  if next = 0x104 then some (next, branched)
+  else executeGuardAt next branched
+
+theorem fetch_cmp_header_size :
+    fetch 0x80 = some ⟨0x80, .cmpEbx 8⟩ := by decide +kernel
+
+theorem fetch_jb_header_size :
+    fetch 0x83 = some ⟨0x83, .jcc .below .short 0x104⟩ := by decide +kernel
+
+theorem fetch_lea_record :
+    fetch 0x85 = some ⟨0x85, .leaR11⟩ := by decide +kernel
+
+@[simp] theorem executeGuardAt_cmp_header_size (state : GuardState) :
+    executeGuardAt 0x80 state =
+      some (0x83, { state with
+        carry := (x86Cmp32 state.rbx 8).carry
+        zero := (x86Cmp32 state.rbx 8).zero }) := by
+  simp [executeGuardAt, fetch_cmp_header_size, executeGuardScalar,
+    Line.after, Line.bytes, Op.encode]
+
+@[simp] theorem executeGuardAt_jb_header_size (state : GuardState) :
+    executeGuardAt 0x83 state =
+      some (if state.carry then 0x104 else 0x85, state) := by
+  simp [executeGuardAt, fetch_jb_header_size, guardBranchTaken, x86Jb,
+    Line.after, Line.bytes, Op.encode, displacement, Distance.modulus]
+
+@[simp] theorem executeGuardAt_lea_record (state : GuardState) :
+    executeGuardAt 0x85 state =
+      some (0x89, { state with r11 := (state.rdi + state.r10) % word64Modulus }) := by
+  simp [executeGuardAt, fetch_lea_record, executeGuardScalar,
+    Line.after, Line.bytes, Op.encode]
+
+/--
+For a zero-extended remaining span, the linked comparison and branch reject
+spans shorter than eight bytes before any header load. Otherwise the linked
+LEA computes the wrapping 64-bit record address, preserving comparison flags.
+-/
+theorem headerGuardExecution_refines (state : GuardState)
+    (hSpan : state.rbx < word32Modulus) :
+    headerGuardExecution state =
+      some (if state.rbx < 8 then 0x104 else 0x89,
+        { state with
+          r11 := if state.rbx < 8 then state.r11
+            else (state.rdi + state.r10) % word64Modulus
+          carry := (x86Cmp32 state.rbx 8).carry
+          zero := (x86Cmp32 state.rbx 8).zero }) := by
+  have hCarry : (x86Cmp32 state.rbx 8).carry = decide (state.rbx < 8) :=
+    x86Jb_cmp32_eq state.rbx 8 hSpan (by decide)
+  by_cases hShort : state.rbx < 8
+  · simp [headerGuardExecution, hCarry, hShort]
+  · simp [headerGuardExecution, hCarry, hShort]
+
+/--
+If the span from the record arithmetic is exact and the caller supplies a
+nonwrapping directory interval, acceptance implies all eight header byte
+addresses lie inside that interval. This is an address-range theorem, not
+a memory mapping or memory-load proof.
+-/
+theorem headerGuardExecution_header_bounds (state : GuardState)
+    (hSpan : state.rbx = remainingInBlock state.rsi state.rdx state.r10)
+    (hOffset : state.r10 ≤ state.rsi) (hSize : state.rsi ≤ 4194304)
+    (hEnd : state.rdi + state.rsi < word64Modulus)
+    (hAccept : 8 ≤ state.rbx) :
+    (headerGuardExecution state).map (fun result => (result.1, result.2.r11)) =
+      some (0x89, state.rdi + state.r10) ∧
+    ∀ i : Nat, i < 8 →
+      state.rdi ≤ state.rdi + state.r10 + i ∧
+      state.rdi + state.r10 + i < state.rdi + state.rsi := by
+  have hRemaining : state.rbx ≤ state.rsi - state.r10 := by
+    rw [hSpan]
+    exact Nat.min_le_left _ _
+  have hSpan32 : state.rbx < word32Modulus := by
+    change state.rbx < 4294967296
+    omega
+  have hNotShort : ¬ state.rbx < 8 := by omega
+  have hAddress : state.rdi + state.r10 < word64Modulus := by omega
+  constructor
+  · simp [headerGuardExecution_refines state hSpan32, hNotShort,
+      Nat.mod_eq_of_lt hAddress]
+  · intro i hi
+    constructor <;> omega
+
+/-- All three header-guard instructions are bound to the linked image. -/
+theorem linked_fetch_cmp_header_size {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x80)).take 3 =
+      (⟨0x80, .cmpEbx 8⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_cmp_header_size
+
+theorem linked_fetch_jb_header_size {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x83)).take 2 =
+      (⟨0x83, .jcc .below .short 0x104⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_jb_header_size
+
+theorem linked_fetch_lea_record {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x85)).take 4 =
+      (⟨0x85, .leaR11⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_lea_record
 
 end ProjectAssembly.Ext4.Validator
