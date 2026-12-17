@@ -127,13 +127,17 @@ theorem advance_geometry (s : State) (m : ByteMemory) :
   unfold advance
   exact ⟨rfl, rfl, rfl, rfl, rfl⟩
 
+set_option maxHeartbeats 2000000 in
 theorem matching_boundary (s : State) (width : s.r10 < 2^64) :
     nextBoundary (nextState s .matching) = min s.r10 (nextBoundary s) := by
+  unfold nextBoundary nextState advance
   change readLE (minimumStore s s.r10) s.frame.rsp 8 = _
   exact minimum_exact s s.r10 width
 
+set_option maxHeartbeats 2000000 in
 theorem before_boundary (s : State) (width : s.frame.regs.rbx < 2^64) :
     nextBoundary (nextState s .beforeRange) = min s.frame.regs.rbx (nextBoundary s) := by
+  unfold nextBoundary nextState advance
   change readLE (minimumStore s s.frame.regs.rbx) s.frame.rsp 8 = _
   exact minimum_exact s s.frame.regs.rbx width
 
@@ -141,8 +145,9 @@ theorem skip_boundary (s : State) :
     nextBoundary (nextState s .skip) = nextBoundary s := rfl
 
 def publish (s : State) : State :=
-  { s with frame := { s.frame with rax := s.frame.regs.r15 % (2^32),
-    mem := writeLE s.frame.mem s.frame.regs.r14 8 (nextBoundary s) } }
+  let m := writeLE s.frame.mem s.frame.regs.r14 8 (nextBoundary s)
+  let f := { s.frame with rax := s.frame.regs.r15 % (2^32) }
+  { s with frame := { f with mem := m } }
 
 def reject (code : Nat) (s : State) : State :=
   { s with frame := { s.frame with rax := code } }
@@ -163,20 +168,26 @@ def run (code : Nat) (l : Layout) (s : State) (rdx : Nat) (path : Path) : Result
   | .beforeRange => ⟨l.loopEntry, nextState s .beforeRange, rdx⟩
   | .skip => ⟨l.loopEntry, nextState s .skip, rdx⟩
 
+set_option maxHeartbeats 2000000 in
 theorem done_output (s : State) (width : nextBoundary s < 2^64) :
     readLE (publish s).frame.mem s.frame.regs.r14 8 = nextBoundary s := by
+  unfold publish
   change readLE (writeLE s.frame.mem s.frame.regs.r14 8 (nextBoundary s))
     s.frame.regs.r14 8 = _
   exact readLE_writeLE _ _ _ _ width
 
+set_option maxHeartbeats 2000000 in
 theorem done_type (s : State) (width : s.frame.regs.r15 < 2^32) :
     (publish s).frame.rax = s.frame.regs.r15 := by
+  unfold publish
   change s.frame.regs.r15 % (2^32) = s.frame.regs.r15
   exact Nat.mod_eq_of_lt width
 
+set_option maxHeartbeats 2000000 in
 theorem done_outside (s : State) (a : Nat)
     (outside : a < s.frame.regs.r14 ∨ s.frame.regs.r14 + 8 ≤ a) :
     (publish s).frame.mem a = s.frame.mem a := by
+  unfold publish
   change writeLE s.frame.mem s.frame.regs.r14 8 (nextBoundary s) a = s.frame.mem a
   exact writeLE_outside _ _ _ _ _ outside
 
