@@ -45,6 +45,7 @@ BOOT_CACHE_RANGE_PREFLIGHT_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCach
 BOOT_CACHE_CR0_WIDTH_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheCr0Width.hex"
 BOOT_CACHE_PAT_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCachePat.hex"
 BOOT_CACHE_MTRR_CAPABILITY_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheMtrrCapability.hex"
+BOOT_CACHE_ARRAY_STORAGE_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheArrayStorage.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -1174,6 +1175,33 @@ def validate_boot_cache_mtrr_capability(kernel: bytes, map_text: str, text_start
         fail("WB cache MTRR capability fallthrough disagrees with linker map")
 
 
+def validate_boot_cache_array_storage(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind WB range array storage and disjointness guards."""
+    start = _map_value(map_text, "cache_policy_range_is_wb") + 518
+    prefix = "cache_policy_range_type_common."
+    expected = bytes.fromhex(BOOT_CACHE_ARRAY_STORAGE_HEX.read_text(encoding="ascii"))
+    if len(expected) != 107 or not text_start <= start < start + 107 <= text_end:
+        fail("WB cache array storage certificate window is invalid")
+    if kernel[start:start + 107] != expected:
+        fail("linked WB cache array storage differs from certificate")
+    for pos, width, next_pc, symbol in (
+        (8, 4, 12, "wb_ledger"),
+        (17, 4, 21, "wb_ledger"),
+        (30, 4, 34, "wb_ledger"),
+        (43, 4, 47, "wb_ledger"),
+        (59, 4, 63, "wb_ledger"),
+        (86, 4, 90, "wb_ledger"),
+        (96, 1, 97, "wb_storage_disjoint"),
+        (101, 1, 102, "wb_storage_disjoint"),
+        (103, 4, 107, "wb_ledger"),
+    ):
+        target = start + next_pc + struct.unpack_from("<b" if width == 1 else "<i", kernel, start + pos)[0]
+        if target != _map_value(map_text, prefix + symbol) or not text_start <= target < text_end:
+            fail("WB cache array storage relative target disagrees with linker map")
+    if start + 107 != _map_value(map_text, prefix + "wb_storage_disjoint"):
+        fail("WB cache array storage fallthrough disagrees with linker map")
+
+
 def validate_boot_overlap_calls(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Certify the first three planner overlap CALL and TEST/JNE sites."""
     planner = _map_value(map_text, "boot_map_plan_build")
@@ -1298,6 +1326,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_cache_cr0_width(kernel, map_text, text_address, text_address + text_size)
     validate_boot_cache_pat(kernel, map_text, text_address, text_address + text_size)
     validate_boot_cache_mtrr_capability(kernel, map_text, text_address, text_address + text_size)
+    validate_boot_cache_array_storage(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),

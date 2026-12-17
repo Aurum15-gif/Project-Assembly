@@ -2118,3 +2118,34 @@ Local objdump extraction from M564 artifact 17121960192, full binary
 comparison against M563 and independent signed-target/operand checks
 passed. NASM, Lean and QEMU unavailable locally; exact-head CI is
 authoritative. Next certify variable-array storage and disjointness.
+
+M565 exact-head validation: PR #495, head a2fb98083df07d80b61440f749610cc190208b8e,
+Actions run 50064868451 (#3859). Initial runs #3857 and #3858 failed
+on type-case simplification/generalization and frame-proof elaboration.
+Corrected with direct guard proofs and a factored frame lemma (local
+heartbeat budget only). Lean built 151 jobs with warnings fatal; axiom
+audit checked 8,297 declarations within propext, Classical.choice and
+Quot.sound; unchecked-proof fixture rejected. Both mandatory jobs passed
+including native assembly/link, QEMU/OVMF boot and fault-path validation.
+Auto-merge 8bcc8442fd4f9b39bfb2012a94f4282b3dba0732.
+
+## WB range variable-array storage and disjointness (M566)
+
+M566 — WB range variable-array storage and disjointness
+
+BootCacheArrayStorage.lean binds 107 contiguous bytes from WB entry
++518 through storage-disjoint fallthrough (25 instructions, nine relative
+destinations and ten decoded operands). Models count/capacity checks,
+array pointer guard, modular IMUL/ADD, the two ordered local QWORD
+stores and context-end carry and disjointness branches. Proves guarded
+record bounds, exact extent under DWORD-width premise, exact endpoint
+loads, preservation outside the local stores, and conditional disjointness.
+Stable mapped byte reads, nonwrapping stack, bounded architectural
+registers, instruction/flag semantics and physical correspondence are
+external obligations. Fixed/variable record and segment checks, UC entry
+and epilogue remain open. No production changes or test retirements.
+
+Local objdump extraction of M565 artifact 17120219406 and byte comparison
+against M564 kernel passed; nine signed destinations and ten immediate/
+field operands independently checked. NASM, Lean and QEMU unavailable
+locally; exact-head CI authoritative. Next certify fixed MTRR type scan.
