@@ -88,7 +88,7 @@ structure BootInfo where
 structure Inputs where
   preflight : BootPlannerPreflight.Inputs
   bootInfo : BootInfo
-  descriptorCount : Nat
+  descriptorCount : Fin (2^32)
 
 def bootInfoMagic : Nat := 0x314d53412d4a5250
 
@@ -135,7 +135,7 @@ structure Valid (i : Inputs) : Prop where
   mapSizeDivisible :
     i.bootInfo.memoryMapSize % i.bootInfo.descriptorSize = 0
   descriptorCountMatches :
-    i.bootInfo.memoryMapSize / i.bootInfo.descriptorSize = i.descriptorCount
+    i.bootInfo.memoryMapSize / i.bootInfo.descriptorSize = i.descriptorCount.val
 
 /-- The 1 MiB map bound and minimum 40-byte descriptor size ensure the
 quotient compared through EAX is representable in 32 bits. -/
@@ -188,7 +188,7 @@ def step (i : Inputs) (pc : Nat) (s : Machine) :
         rax := s.rcx / i.bootInfo.descriptorSize
         rdx := s.rcx % i.bootInfo.descriptorSize })
   | 865 => some (if s.rdx = 0 then 874 else 0xc4e, s)
-  | 874 => some (if s.rax % (2^32) = i.descriptorCount then 884 else 0xc47, s)
+  | 874 => some (if s.rax % (2^32) = i.descriptorCount.val then 884 else 0xc47, s)
   | _ => none
 
 /-- Return at the certified end or one of the four linked rejection
@@ -236,18 +236,15 @@ theorem run_accepts (i : Inputs) (s : Machine) (valid : Valid i) :
       decide (word64Modulus ≤
         i.bootInfo.memoryMapPointer + i.bootInfo.memoryMapSize) = false := by
     simp [hNoCarry]
-  have hQuotientFits := quotientFitsDword i valid
-  have hQuotientMod :
-      (i.bootInfo.memoryMapSize / i.bootInfo.descriptorSize) % (2^32) =
-        i.bootInfo.memoryMapSize / i.bootInfo.descriptorSize :=
-    Nat.mod_eq_of_lt hQuotientFits
+  have hCountFits : i.descriptorCount.val < 2^32 := i.descriptorCount.isLt
+  have hCountMod : i.descriptorCount.val % (2^32) = i.descriptorCount.val :=
+    Nat.mod_eq_of_lt hCountFits
   simp [run, step, acceptedState, valid.header.magic,
     valid.header.version, valid.header.size, valid.header.reserved,
-    valid.header.descriptorVersion, valid.header.descriptorSizeMin,
-    valid.header.descriptorSizeMax, valid.mapPointerNonzero,
+    valid.header.descriptorVersion, valid.mapPointerNonzero,
     valid.mapSizeNonzero, hMapSizeLow, valid.mapSizeDivisible,
     valid.descriptorCountMatches, hDescNonzero, hDescLow, hDescHigh,
-    hEndMod, hNoCarryDecide, hQuotientMod]
+    hEndMod, hNoCarryDecide, hCountMod]
 
 theorem run_rejects_bad_magic (i : Inputs) (s : Machine)
     (badMagic : i.bootInfo.magic ≠ bootInfoMagic) :
@@ -318,7 +315,7 @@ theorem run_rejects_descriptor_count_mismatch (i : Inputs) (s : Machine)
     (divisible : i.bootInfo.memoryMapSize %
       i.bootInfo.descriptorSize = 0)
     (countMismatch : i.bootInfo.memoryMapSize /
-      i.bootInfo.descriptorSize ≠ i.descriptorCount) :
+      i.bootInfo.descriptorSize ≠ i.descriptorCount.val) :
     ∃ final, run i 48 688 s = some (0xc47, final) := by
   have hNoCarry : ¬ word64Modulus ≤
       i.bootInfo.memoryMapPointer + i.bootInfo.memoryMapSize :=
