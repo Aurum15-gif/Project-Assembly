@@ -521,14 +521,14 @@ theorem linkedCallerValidatorReturn {kernel : List Nat} {base : Nat}
   have hs : s.rsi < word64Modulus := by
     rw [hRsi, Nat.mod_eq_of_lt hBlock32]
     exact Nat.lt_trans hBlock32 h32lt64
-  have hRspCanonical : s.rsp = entryRsp - 160 := by
+  have hRspExact : s.rsp = entryRsp - 160 := by
     rw [hRsp, originalFrameDelta, streamFrameDelta]
     omega
   have hStack : 24 ≤ s.rsp := by
-    rw [hRspCanonical]
+    rw [hRspExact]
     omega
   have hReturn : s.rsp + 8 < word64Modulus := by
-    rw [hRspCanonical]
+    rw [hRspExact]
     omega
   have buffer : ext4EntryGuard s.rdi s.rsi s.block s.flag = true →
       s.rdi = m.base ∧ s.rsi = m.bytes.size := by
