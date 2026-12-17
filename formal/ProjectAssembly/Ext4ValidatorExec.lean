@@ -1268,8 +1268,13 @@ theorem remainingInBlockMacroExecution_refines (state : GuardState)
     change cmovaAfterUnsignedCompare state.rdx state.rsi = _
     rw [cmovaAfterUnsignedCompare_eq_min]
     simp [remainingInBlock, Nat.min_comm]
+  have hFlags : ({ carry := (x86Cmp32 state.rdx state.rsi).carry,
+      zero := (x86Cmp32 state.rdx state.rsi).zero } : X86UnsignedCmp) =
+      x86Cmp32 state.rdx state.rsi := by
+    cases x86Cmp32 state.rdx state.rsi <;> rfl
   simp [remainingInBlockMacroExecution, runGuardUntilMacroBoundary,
-    hOffset, hSizeLt, hBlockLt, hCmovaMin, and32, sub32, truncate32]
+    hOffset, and32, sub32, truncate32]
+  simp [Nat.mod_eq_of_lt hSizeLt, Nat.mod_eq_of_lt hBlockLt, hFlags, hCmovaMin]
 
 /-- Every macro instruction is covered by M510's linked-byte premise. -/
 theorem linked_fetch_lea_remaining {kernel : List Nat} {base : Nat}
