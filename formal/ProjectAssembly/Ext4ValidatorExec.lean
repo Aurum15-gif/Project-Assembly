@@ -111,15 +111,24 @@ def executeGuardScalar (op : Op) (state : GuardState) : Option GuardState :=
       let flags := guardCmp64 state.r10 state.rsi
       some { state with carry := flags.carry, zero := flags.zero }
   | .andEaxR10d =>
-      some { state with rax := and32 state.rax state.r10 }
+      some { state with
+        rax := and32 state.rax state.r10
+        carry := false
+        zero := decide (and32 state.rax state.r10 = 0) }
   | .movEbxEdx =>
       some { state with rbx := state.rdx % word32Modulus }
   | .subEbxEax =>
-      some { state with rbx := sub32 state.rbx state.rax }
+      some { state with
+        rbx := sub32 state.rbx state.rax
+        carry := (x86Cmp32 state.rbx state.rax).carry
+        zero := (x86Cmp32 state.rbx state.rax).zero }
   | .movEaxEsi =>
       some { state with rax := state.rsi % word32Modulus }
   | .subEaxR10d =>
-      some { state with rax := sub32 state.rax state.r10 }
+      some { state with
+        rax := sub32 state.rax state.r10
+        carry := (x86Cmp32 state.rax state.r10).carry
+        zero := (x86Cmp32 state.rax state.r10).zero }
   | .cmpEbxEax =>
       let flags := x86Cmp32 state.rbx state.rax
       some { state with carry := flags.carry, zero := flags.zero }
@@ -1201,7 +1210,10 @@ theorem fetch_cmova_ebx_eax :
 
 @[simp] theorem executeGuardAt_and_remaining (state : GuardState) :
     executeGuardAt 0x6f state =
-      some (0x72, { state with rax := and32 state.rax state.r10 }) := by
+      some (0x72, { state with
+        rax := and32 state.rax state.r10
+        carry := false
+        zero := decide (and32 state.rax state.r10 = 0) }) := by
   simp [executeGuardAt, fetch_and_remaining, executeGuardScalar,
     Line.after, Line.bytes, Op.encode]
 
@@ -1213,7 +1225,10 @@ theorem fetch_cmova_ebx_eax :
 
 @[simp] theorem executeGuardAt_sub_ebx_eax (state : GuardState) :
     executeGuardAt 0x74 state =
-      some (0x76, { state with rbx := sub32 state.rbx state.rax }) := by
+      some (0x76, { state with
+        rbx := sub32 state.rbx state.rax
+        carry := (x86Cmp32 state.rbx state.rax).carry
+        zero := (x86Cmp32 state.rbx state.rax).zero }) := by
   simp [executeGuardAt, fetch_sub_ebx_eax, executeGuardScalar,
     Line.after, Line.bytes, Op.encode]
 
@@ -1225,7 +1240,10 @@ theorem fetch_cmova_ebx_eax :
 
 @[simp] theorem executeGuardAt_sub_eax_r10d (state : GuardState) :
     executeGuardAt 0x78 state =
-      some (0x7b, { state with rax := sub32 state.rax state.r10 }) := by
+      some (0x7b, { state with
+        rax := sub32 state.rax state.r10
+        carry := (x86Cmp32 state.rax state.r10).carry
+        zero := (x86Cmp32 state.rax state.r10).zero }) := by
   simp [executeGuardAt, fetch_sub_eax_r10d, executeGuardScalar,
     Line.after, Line.bytes, Op.encode]
 
@@ -1438,10 +1456,67 @@ theorem linked_fetch_lea_record {kernel : List Nat} {base : Nat}
 
 /--
 The actual eight-instruction linked macro refines the remaining span at
-every in-range record offset, not just the initial zero offset. The two
+every in-range record offset using only the low 32 bits of RDX. The two
 subtractions cannot borrow under the cache, block-size and offset bounds.
 CF/ZF are the flags of the final unsigned comparison.
 -/
+theorem remainingInBlockMacroExecution_low32 (state : GuardState) (block : Nat)
+    (hEdx : state.rdx % word32Modulus = block)
+    (hOffset : state.r10 ≤ state.rsi)
+    (hSize : state.rsi ≤ 4194304)
+    (hBlock : block = 1024 ∨ block = 2048 ∨ block = 4096) :
+    remainingInBlockMacroExecution state =
+      some (0x80, { state with
+        rax := state.rsi - state.r10
+        rbx := remainingInBlock state.rsi block state.r10
+        carry := (x86Cmp32 (block - state.r10 % block)
+          (state.rsi - state.r10)).carry
+        zero := (x86Cmp32 (block - state.r10 % block)
+          (state.rsi - state.r10)).zero }) := by
+  have hSizeLt : state.rsi < word32Modulus := by
+    change state.rsi < 4294967296
+    omega
+  have hBlockLt : block < word32Modulus := by
+    change block < 4294967296
+    rcases hBlock with h | h | h <;> omega
+  have hBlockPositive : 0 < block := by
+    rcases hBlock with h | h | h <;> omega
+  have hOffsetLt : state.r10 < word32Modulus := by omega
+  have hMaskSub : sub32 state.rdx 1 = block - 1 := by
+    have eq : sub32 state.rdx 1 = sub32 block 1 := by
+      unfold sub32
+      rw [hEdx, Nat.mod_eq_of_lt hBlockLt]
+    exact eq.trans (sub32_of_no_borrow hBlockLt (by omega))
+  have hAnd : and32 (block - 1) state.r10 = state.r10 % block := by
+    rw [and32_of_mask_lt (block - 1) state.r10 hOffsetLt, Nat.and_comm]
+    exact supportedDirectoryMask_eq_mod state.r10 block hBlock
+  have hWithin : state.r10 % block < block :=
+    Nat.mod_lt _ hBlockPositive
+  have hBlockSub : sub32 block (state.r10 % block) =
+      block - state.r10 % block :=
+    sub32_of_no_borrow hBlockLt (Nat.le_of_lt hWithin)
+  have hDirectorySub : sub32 state.rsi state.r10 = state.rsi - state.r10 :=
+    sub32_of_no_borrow hSizeLt hOffset
+  have hBlockRemainingLt : block - state.r10 % block < word32Modulus := by
+    omega
+  have hDirectoryRemainingLt : state.rsi - state.r10 < word32Modulus := by
+    omega
+  have hCmovaMin :
+      (if x86Ja (x86Cmp32 (block - state.r10 % block)
+        (state.rsi - state.r10)) then state.rsi - state.r10
+        else block - state.r10 % block) =
+        remainingInBlock state.rsi block state.r10 := by
+    rw [x86Ja_cmp32_eq _ _ hBlockRemainingLt hDirectoryRemainingLt]
+    simp only [decide_eq_true_eq]
+    change cmovaAfterUnsignedCompare _ _ = _
+    rw [cmovaAfterUnsignedCompare_eq_min]
+    exact Nat.min_comm _ _
+  simp [remainingInBlockMacroExecution, runGuardUntilMacroBoundary,
+    Nat.mod_eq_of_lt hSizeLt, hEdx,
+    hMaskSub, hAnd, hBlockSub, hDirectorySub]
+  exact hCmovaMin
+
+/-- Specialization to callers supplying a zero-extended block size. -/
 theorem remainingInBlockMacroExecution_refines_at_offset (state : GuardState)
     (hOffset : state.r10 ≤ state.rsi)
     (hSize : state.rsi ≤ 4194304)
@@ -1454,45 +1529,11 @@ theorem remainingInBlockMacroExecution_refines_at_offset (state : GuardState)
           (state.rsi - state.r10)).carry
         zero := (x86Cmp32 (state.rdx - state.r10 % state.rdx)
           (state.rsi - state.r10)).zero }) := by
-  have hSizeLt : state.rsi < word32Modulus := by
-    change state.rsi < 4294967296
-    omega
-  have hBlockLt : state.rdx < word32Modulus := by
-    change state.rdx < 4294967296
+  have h : state.rdx < word32Modulus := by
+    unfold word32Modulus
     rcases hBlock with h | h | h <;> omega
-  have hBlockPositive : 0 < state.rdx := by
-    rcases hBlock with h | h | h <;> omega
-  have hOffsetLt : state.r10 < word32Modulus := by omega
-  have hMaskSub : sub32 state.rdx 1 = state.rdx - 1 :=
-    sub32_of_no_borrow hBlockLt (by omega)
-  have hAnd : and32 (state.rdx - 1) state.r10 = state.r10 % state.rdx := by
-    rw [and32_of_mask_lt (state.rdx - 1) state.r10 hOffsetLt, Nat.and_comm]
-    exact supportedDirectoryMask_eq_mod state.r10 state.rdx hBlock
-  have hWithin : state.r10 % state.rdx < state.rdx :=
-    Nat.mod_lt _ hBlockPositive
-  have hBlockSub : sub32 state.rdx (state.r10 % state.rdx) =
-      state.rdx - state.r10 % state.rdx :=
-    sub32_of_no_borrow hBlockLt (Nat.le_of_lt hWithin)
-  have hDirectorySub : sub32 state.rsi state.r10 = state.rsi - state.r10 :=
-    sub32_of_no_borrow hSizeLt hOffset
-  have hBlockRemainingLt : state.rdx - state.r10 % state.rdx < word32Modulus := by
-    omega
-  have hDirectoryRemainingLt : state.rsi - state.r10 < word32Modulus := by
-    omega
-  have hCmovaMin :
-      (if x86Ja (x86Cmp32 (state.rdx - state.r10 % state.rdx)
-        (state.rsi - state.r10)) then state.rsi - state.r10
-        else state.rdx - state.r10 % state.rdx) =
-        remainingInBlock state.rsi state.rdx state.r10 := by
-    rw [x86Ja_cmp32_eq _ _ hBlockRemainingLt hDirectoryRemainingLt]
-    simp only [decide_eq_true_eq]
-    change cmovaAfterUnsignedCompare _ _ = _
-    rw [cmovaAfterUnsignedCompare_eq_min]
-    exact Nat.min_comm _ _
-  simp [remainingInBlockMacroExecution, runGuardUntilMacroBoundary,
-    Nat.mod_eq_of_lt hSizeLt, Nat.mod_eq_of_lt hBlockLt,
-    hMaskSub, hAnd, hBlockSub, hDirectorySub]
-  exact hCmovaMin
+  exact remainingInBlockMacroExecution_low32 state state.rdx (Nat.mod_eq_of_lt h)
+    hOffset hSize hBlock
 
 /--
 Compose the linked macro with M519's header guard. The exact-span premise

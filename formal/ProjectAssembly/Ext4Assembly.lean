@@ -15,7 +15,7 @@ def and32 (left right : Nat) : Nat :=
 
 /-- Unsigned 32-bit subtraction, including wraparound. -/
 def sub32 (left right : Nat) : Nat :=
-  truncate32 (left + word32Modulus - right)
+  truncate32 (left % word32Modulus + word32Modulus - right % word32Modulus)
 
 /-- CMOVA after CMP destination, source, using unsigned condition flags. -/
 def cmovaAfterUnsignedCompare (destination source : Nat) : Nat :=
@@ -23,7 +23,7 @@ def cmovaAfterUnsignedCompare (destination source : Nat) : Nat :=
 
 /--
 The instruction-level arithmetic effect of the eight-instruction sequence
-shared by ext4_validate_directory and its native test entry point:
+used by ext4_validate_directory:
 
   lea eax, [edx - 1]
   and eax, r10d
@@ -62,7 +62,9 @@ theorem sub32_of_no_borrow {left right : Nat}
     (hLeft : left < word32Modulus)
     (hRight : right ≤ left) :
     sub32 left right = left - right := by
-  unfold sub32 truncate32 word32Modulus
+  unfold sub32
+  rw [Nat.mod_eq_of_lt hLeft, Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt hRight hLeft)]
+  unfold truncate32 word32Modulus
   change left < 4294967296 at hLeft
   have hArithmetic :
       left + 4294967296 - right = (left - right) + 4294967296 := by omega

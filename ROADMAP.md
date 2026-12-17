@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M523)
+## Stage 7 status and next steps (M524)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -283,9 +283,10 @@ Debian userland needs much more, in roughly this order:
    executes the linked legacy/FILETYPE name-length decoder and record-length
    geometry, including the exact legacy checksum-tail exception. M523 proves
    the linked deleted-entry branch, unsigned metadata checks, reverse name
-   loop, and bounds for each name byte. Next connect these instruction
-   traces to the preceding fragments and prove the R10D/R12D cursor
-   increment and loop back-edge. Continue through full-scan completion,
+   loop, and bounds for each name byte. M524 proves one linked record
+   from span calculation to rejection or aligned advancement through the
+   loop back edge. Next prove all iterations including cursor status, EOF
+   and malformed tails, then compose entry and return paths. Continue with
    caller mapping guarantees, reference updates, pin-map construction and
    reclamation loop.
 3. **Processes.** `fork`/`vfork`/`clone` with copied or copy-on-write address

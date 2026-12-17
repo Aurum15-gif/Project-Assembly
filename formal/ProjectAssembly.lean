@@ -14,3 +14,5 @@ import ProjectAssembly.Ext4ValidatorLayout
 import ProjectAssembly.Ext4ValidatorExec
 import ProjectAssembly.Ext4ValidatorDecoder
 import ProjectAssembly.Ext4ValidatorActive
+import ProjectAssembly.Ext4ValidatorSlices
+import ProjectAssembly.Ext4ValidatorRecord

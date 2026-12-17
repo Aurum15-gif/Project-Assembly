@@ -785,3 +785,51 @@ The separate full ext4 suite on M522 failed its wrong-parent case. It
 expects a mount-time error but root-only mounting deferred discovery and
 the user probe halted later. The required writeback cases and the four
 following image cases passed separately. This issue remains open.
+
+Both required checks passed on eb39863a27965ec5c595e0206619b851f17b41e5
+in Actions run 49978960963. PR #451 merged automatically as
+b3aa1e93419b4e5ee45635774d1cf42dd28bc14d. Separate QEMU boots also confirmed
+rejection of type 8, an empty active name, a leading NUL and a trailing
+slash at stage 0xE406. The wrong-parent diagnostic reached the CPL3
+fixture's .bad_snapshot_write UD2 at 0x400B0E, CS 0x23, with RAX = -EIO.
+The optional harness still expects a mount-time rejection.
+
+## Verify one linked directory record and its back edge (M524)
+
+`linkedRecordStep_refines` in `Ext4ValidatorRecord.lean` starts at
+0x6b with an aligned offset at or below the declared size. Its
+`RecordStep` postcondition distinguishes the two outcomes of M503's
+`parseDirentAt`.
+
+- A failed parse reaches .bad at 0x104 without advancing R10.
+- A successful parse reaches .record at 0x5b via the actual ADD and JMP.
+  R12 holds the parsed length. R10 advances by at least eight without
+  wrapping or crossing either the directory or block boundary. It stays
+  four-byte aligned. CF and ZF are clear after the addition.
+
+Both paths preserve all argument registers, EBP status, RSP and saved
+values. `Ext4ValidatorSlices.lean` proves that each successful earlier
+runner is a sequence of actual interpreter steps. M520–M523 supply the
+results for each fragment, including checked loads. There is no premise
+for an intermediate span, pointer, name length or record length.
+
+`ScanInput` requires a stable snapshot with base RDI, length RSI at most
+4 MiB, a nonwrapping exclusive end, supported EDX, and R8D of 0 or 1.
+RDX, RCX and R8 may have arbitrary high halves. The interpreter now masks
+both operands of 32-bit subtraction and reports CF/ZF for AND and SUB,
+including the intermediate flags overwritten before the final CMP.
+
+The proof uses M510's linked-image premise, the modeled ISA and abstract
+stack. It does not yet compose all iterations with entry and return, prove
+memory mapping or stability, or verify callers, reference updates, pinning,
+reclamation or the rest of the OS. It changes no executable kernel bytes
+and adds no runtime latency.
+
+Local Lean 4.37.0 build with warnings as errors and the pinned audit of
+2,098 declarations passed. Only propext, Classical.choice and Quot.sound
+were allowed. The negative axiom fixture, Leanchecker replay, make check,
+make native-build, linked image audit and QEMU readiness boot passed
+locally. Five privilege-dependent bootstrap tests skipped. Separate
+kernel reductions checked a high-half pointer, nonzero upper argument
+bits, a valid typed record, legacy rejection, an accepted checksum tail
+at nonzero offset and a truncated header.
