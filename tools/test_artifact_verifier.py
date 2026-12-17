@@ -624,8 +624,8 @@ class ArtifactVerifierTests(unittest.TestCase):
             (OVERLAP_START, "boot_map_ranges_overlap", "CALL"),
             (PLAN_ENTRY + 0xC39, "boot_map_plan_build.plan_context", "branch"),
         ):
-            old = f"{address:x} {address:x} 0 1 {symbol}\\n"
-            new = f"{address + 1:x} {address + 1:x} 0 1 {symbol}\\n"
+            old = f"{address:x} {address:x} 0 1 {symbol}\n"
+            new = f"{address + 1:x} {address + 1:x} 0 1 {symbol}\n"
             bad = map_text.replace(old, new)
             self.assertNotEqual(bad, map_text)
             with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, f"descriptor-array overlap {kind} target"):
