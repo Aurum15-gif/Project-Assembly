@@ -407,15 +407,15 @@ theorem callerScanInput (layout : KernelScratchLayout) (m : HeaderMemory)
     rw [hrsi]
     rcases hBlock with h | h | h <;> omega
   have hMemoryEnd : m.base + m.bytes.size < word64Modulus := by
-    rw [← hBaseMemory, ← hSizeMemory]
+    rw [hMemory.1, hMemory.2]
     exact hEnd
   have hScan : ScanInput m s :=
     ⟨hBaseMemory, hSizeMemory, hSmall, hMemoryEnd, by
       simpa [hBlockState] using hBlock, by
       simpa [hFlagState] using hFiletype⟩
   have hGuard : ext4EntryGuard s.rdi s.rsi s.block s.flag = true := by
-    simpa [hrdi, hrsi, hrdx, hr8, Nat.mod_eq_of_lt hBlock32,
-      Nat.mod_eq_of_lt hFlag32] using hAccepted
+    simpa [GuardState.block, GuardState.flag, hrdi, hrsi, hrdx, hr8,
+      Nat.mod_eq_of_lt hBlock32, Nat.mod_eq_of_lt hFlag32] using hAccepted
   have hRsp : s.rsp % 16 = 8 := by
     rw [hrsp]
     exact hRspAlign.2.2.2.1
@@ -457,8 +457,8 @@ theorem linkedCallerValidatorReturn {kernel : List Nat} {base : Nat}
       t.rax = validateDirectoryABI m.bytes s.rdi s.rsi s.block s.count s.flag s.r9 ∧
       t.rsp = s.rsp + 8 ∧ t.rbx = s.rbx ∧ t.rbp = s.rbp ∧
       t.r12 = s.r12 ∧ t.saved = s.saved := by
-  obtain ⟨_hScratchMapped, _hStackMapped, hScan, hGuard, hBase, hSize,
-      hAlign, _hReadBlock⟩ :=
+  obtain ⟨_hScratchMapped, _hStackMapped, _hScan, _hGuard, hBase, hSize,
+      _hAlign, _hReadBlock⟩ :=
     callerScanInput layout m entryRsp block inodeCount filetype copyBlock inode
       name nameLength hAbi hRoom hCanonicalStack mapped hScratchMapped hStackMapped
       hBlock hFiletype hCopyBlock hMemory
