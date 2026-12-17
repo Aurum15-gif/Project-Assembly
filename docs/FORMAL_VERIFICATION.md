@@ -2029,3 +2029,31 @@ Local objdump extraction and comparison of M560 and M561 archived native
 kernels matched all 121 bytes; eight signed relative destinations and ten
 operands were independently checked against M561 artifact 17118258027.
 NASM, Lean and QEMU unavailable locally; exact-head CI is authoritative.
+
+M562 exact-head validation: PR #492, head 1d3200d1b6abe2e65aa108f71d5ebe2f8f8568f4,
+Actions run 50058790601 (#3853). Lean built 142 jobs with warnings fatal;
+axiom audit checked 7,840 declarations within propext, Classical.choice
+and Quot.sound; unchecked-proof fixture rejected. Both mandatory jobs
+passed, including native assembly/link, QEMU/OVMF boot and fault-path
+validation. Auto-merge commit 617aac096904531ef7a70a71d22eea086750ab8c.
+
+## WB range CR0, physical-width and PAT setup (M563)
+
+M563 — WB range CR0, physical-width and PAT setup
+
+BootCacheCr0Width.lean binds the 101-byte slice at WB entry +121
+through the PAT-loop entry (23 instructions, five relative destinations
+and ten decoded operands). Models masked CR0 snapshot comparison,
+PG/CD/NW guards, unsigned 32..52 width checks, the 64-bit SHL,
+little-endian physical-limit local store and PAT snapshot setup.
+Proves each rejection path, accepted fallthrough, nonwrapping power
+of two, stored limit, preservation outside the local and conditional
+PAT snapshot correspondence. The actual CR0 read and byte mappings,
+register/flag semantics and stack/address nonwrap remain premises.
+The PAT loop, live MSR checks, remaining MTRR/range checks, UC entry
+and epilogue remain open. No production changes or test retirements.
+
+Local objdump extraction from M562 native artifact 17117549635,
+independent signed target and operand checks matched all 101 bytes.
+NASM, Lean and QEMU unavailable locally; exact-head CI is authoritative.
+Next certify the PAT loop and live PAT read.
