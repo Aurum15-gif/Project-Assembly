@@ -1265,11 +1265,7 @@ theorem remainingInBlockMacroExecution_refines (state : GuardState)
     rw [cmovaAfterUnsignedCompare_eq_min]
     simp [remainingInBlock, Nat.min_comm]
   simp [remainingInBlockMacroExecution, runGuardUntilMacroBoundary,
-    executeGuardAt, fetch_lea_remaining, fetch_and_remaining, fetch_mov_ebx_edx,
-    fetch_sub_ebx_eax, fetch_mov_eax_esi, fetch_sub_eax_r10d,
-    fetch_cmp_ebx_eax, fetch_cmova_ebx_eax, executeGuardScalar,
-    hOffset, hSizeLt, hBlockLt, hCmovaMin,
-    Line.after, Line.bytes, Op.encode, and32, sub32, truncate32]
+    hOffset, hSizeLt, hBlockLt, hCmovaMin, and32, sub32, truncate32]
 
 /-- Every macro instruction is covered by M510's linked-byte premise. -/
 theorem linked_fetch_lea_remaining {kernel : List Nat} {base : Nat}
