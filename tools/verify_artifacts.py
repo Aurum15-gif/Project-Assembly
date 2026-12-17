@@ -56,6 +56,7 @@ BOOT_CACHE_UC_PAT_RETURN_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheU
 BOOT_CACHE_SEGMENT_ENTRY_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheSegmentEntry.hex"
 BOOT_CACHE_FIXED_SELECTION_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheFixedSelection.hex"
 BOOT_CACHE_VARIABLE_SELECTION_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheVariableSelection.hex"
+BOOT_CACHE_OVERLAP_RESOLVE_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheOverlapResolve.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -1479,6 +1480,35 @@ def validate_boot_cache_variable_selection(kernel: bytes, map_text: str, text_st
             fail("cache variable selection relative target disagrees with linker map")
 
 
+def validate_boot_cache_overlap_resolve(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind matching MTRR overlap decisions and match counter."""
+    start = _map_value(map_text, "cache_policy_type_at_segment") + 376
+    prefix = "cache_policy_type_at_segment."
+    expected = bytes.fromhex(BOOT_CACHE_OVERLAP_RESOLVE_HEX.read_text(encoding="ascii"))
+    if len(expected) != 79 or not text_start <= start < start + 79 <= text_end:
+        fail("cache overlap resolve certificate window is invalid")
+    if kernel[start:start + 79] != expected:
+        fail("linked cache overlap resolve differs from certificate")
+    if start + 79 != _map_value(map_text, prefix + "type_update_end"):
+        fail("cache overlap resolve fallthrough disagrees with linker map")
+    for pos, next_pc, symbol in (
+        (4, 5, "type_first_match"),
+        (9, 10, "type_same_match"),
+        (15, 16, "type_uc_match"),
+        (20, 21, "type_uc_match"),
+        (26, 27, "type_overlap_check_reverse"),
+        (31, 32, "type_undefined"),
+        (39, 40, "type_same_match"),
+        (45, 46, "type_undefined"),
+        (50, 51, "type_undefined"),
+        (58, 59, "type_same_match"),
+        (69, 70, "type_update_end"),
+    ):
+        target = start + next_pc + struct.unpack_from("<b", kernel, start + pos)[0]
+        if target != _map_value(map_text, prefix + symbol) or not text_start <= target < text_end:
+            fail("cache overlap resolve relative target disagrees with linker map")
+
+
 def validate_boot_overlap_calls(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Certify the first three planner overlap CALL and TEST/JNE sites."""
     planner = _map_value(map_text, "boot_map_plan_build")
@@ -1614,6 +1644,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_cache_segment_entry(kernel, map_text, text_address, text_address + text_size)
     validate_boot_cache_fixed_selection(kernel, map_text, text_address, text_address + text_size)
     validate_boot_cache_variable_selection(kernel, map_text, text_address, text_address + text_size)
+    validate_boot_cache_overlap_resolve(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),

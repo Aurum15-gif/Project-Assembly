@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M576)
+## Stage 7 status and next steps (M577)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -383,7 +383,8 @@ Debian userland needs much more, in roughly this order:
    M574 certifies segment helper entry and initial routing.
    M575 corrects fixed low-slot selection and certifies the fixed branches and extraction.
    M576 certifies variable scan entry and half-open row membership.
-   Next certify overlap resolution, boundary update/backedge and helper return, then stack/local preservation
+   M577 certifies the matching-range overlap decisions and match count.
+   Next certify boundary update/backedge and helper return, then stack/local preservation
    through normalization, installation and rewalk, block-copy semantics and
    alternate caller/direct-map arena provenance, reference updates, pinning
    and the reclamation loop.

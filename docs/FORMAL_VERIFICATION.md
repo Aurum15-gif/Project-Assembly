@@ -2471,3 +2471,35 @@ Local objdump extraction from M575 native artifact 17130148760;
 signed target and operand checks passed. NASM, Lean and QEMU
 unavailable locally; exact-head CI authoritative. Next certify
 overlap resolution.
+
+M576 exact-head validation: PR #506, head eaf8459eb103a739ae1cac96825ac054a73fdc94,
+Actions run 50084564235 (#3876). Initial run #3875 passed native but
+failed Lean on two preservation elaboration timeouts; corrected with
+explicit record unfolding and theorem-local budgets. Lean built 184
+jobs with warnings fatal; axiom audit checked 10,135 declarations within
+propext, Classical.choice and Quot.sound; unchecked-proof fixture
+rejected. Both mandatory jobs passed including native assembly/link,
+QEMU/OVMF boot and fault-path validation. Auto-merge
+e412183d5c3f80f8962e8a27356e6af287e8cc26.
+
+## Cache segment helper variable overlap resolution (M577)
+
+M577 — Cache segment helper variable overlap resolution
+
+BootCacheOverlapResolve.lean binds 79 contiguous bytes at segment
+helper entry +376 (25 instructions, eleven relative destinations,
+ten decoded operands). Models the first matching range, identical
+types, both UC dominance branches, both WB/WT orders, undefined
+pairs, and exact DWORD match-count update. Proves the admitted
+five-by-five two-type table, rejection of undefined pairs, bounded
+count increments, and memory/RSP/index preservation. Inputs are
+zero-extended DWORDs; the earlier scan/metadata proofs and architectural
+instruction semantics remain premises. Ordered multi-record resolution,
+boundary update/backedge, return, whole-helper/caller composition and
+physical mapping refinement remain open. No production changes or
+test retirements.
+
+Local objdump extraction from M576 native artifact 17128819158,
+full kernel comparison against M575 and independent signed target
+and operand checks passed. NASM, Lean and QEMU unavailable locally;
+exact-head CI authoritative. Next certify boundary update and loop.
