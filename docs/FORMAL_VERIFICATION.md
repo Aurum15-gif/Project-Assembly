@@ -1938,3 +1938,34 @@ certify the descriptor scan and return.
 Local objdump extraction of the archived M547 linked kernel checked all
 250 bytes and 21 signed relative destinations and 11 operands.
 NASM, Lean and QEMU unavailable locally; exact-head CI is authoritative.
+
+M559 exact-head validation: PR #489, head 21be3968363366edd3dca31bd4d7f8ca6219d875,
+Actions run 50053636578. Lean built 133 jobs with warnings fatal; axiom
+audit checked 7,381 declarations within propext, Classical.choice and
+Quot.sound; unchecked-proof fixture rejected. Both mandatory jobs
+passed, including assembly/link, QEMU/OVMF boot and fault-path checks.
+Auto-merge commit d4975db7d8f5d8c403594ac464fcedf82633391a.
+
+## Descriptor scan and helper return (M560)
+
+M560 — Descriptor scan, overlap diagnostics and helper return
+
+BootDescriptorScan.lean binds the 164-byte slice at descriptor lookup
+entry +250 through +414 (exclusive): 50 instructions, 17 relative
+destinations and nine decoded operand/field offsets. It models valid,
+nonempty, nonwrapping overlapping descriptors, five ordered diagnostic
+writes, exact type/alignment/containment selection, first qualifying
+index, null return, selected record bounds, and frame preservation
+through initialization and scanning. The existing six-POP/RET model
+restores the original return word and registers under stated premises.
+
+The list is a stable snapshot of exactly the stored count; RecordBytes
+describes DWORD/QWORD loads but physical address/mapping correspondence,
+stable reads, diagnostic nonaliasing, register/flag refinement and stack
+nonwrap remain external obligations. No production instructions change
+and no tests retire. Next certify the WB cache helper.
+
+Local objdump extraction of the archived native kernel matched all
+164 bytes and 50 instruction boundaries; signed displacements and
+operand offsets were checked independently. NASM, Lean and QEMU
+are unavailable locally; exact-head CI is authoritative.
