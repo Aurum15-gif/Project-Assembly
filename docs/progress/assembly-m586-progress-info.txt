@@ -22,4 +22,4 @@ reads, live re-walk, block copy, reference updates, pinning and
 reclamation remain open. No production instructions change and no tests
 are retired. The artifact verifier checks every linked byte, ten near
 branch targets and twelve short branch targets, with mutation and
-misdirection regression tests. Exact-head validation pending.
+misdirection regression tests. Exact-head validation passed on PR #517, final head 6752baa765c766ae232321e3eb71a2ebfaeee628, Actions run 50157470673. Both the machine-checked Lean proof and axiom audit job (including unchecked-proof rejection) and the native assembly/link and QEMU/OVMF boot job passed, including the negative CPL3 and fatal exception fixtures. Optional Debian baseline skipped. Automatically merged as b9e9b3a6a9d478c8132d38ab58eb491d3f83745e.

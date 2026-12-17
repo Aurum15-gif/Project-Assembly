@@ -2771,4 +2771,16 @@ register values are interpreted as architectural 64-bit values. Caller
 and alternate direct-map arena provenance, normalization, hardware reads,
 live re-walk, block copy, reference updates, pinning and reclamation remain
 open. No production instructions change and no tests are retired.
-Exact-head validation pending.
+Exact-head validation passed on PR #517, final head 6752baa765c766ae232321e3eb71a2ebfaeee628, Actions run 50157470673. Both the machine-checked Lean proof and axiom audit job (including unchecked-proof rejection) and the native assembly/link and QEMU/OVMF boot job passed, including the negative CPL3 and fatal exception fixtures. Optional Debian baseline skipped. Automatically merged as b9e9b3a6a9d478c8132d38ab58eb491d3f83745e.
+
+### M587 — Capture CPU and paging metadata guards
+
+The next 95 bytes at capture offset 418 are certified against the linked image.
+Seven rel32 branches are bound to the CPU or paging rejection labels. The
+model checks MSR/MTRR/PAT feature bits, the paging-valid flag, the zero-extended
+CPU physical width 32–52 and equality with the paging width, in linked order.
+Mapped, stable, nonwrapping byte memory and register/address correspondence
+remain explicit premises; flags other than the modeled branch decisions,
+CR0 reads, output initialization, normalization, live re-walk and caller
+provenance remain open. The window itself performs no memory writes. No
+production instructions changed or tests retired. Exact-head validation pending.

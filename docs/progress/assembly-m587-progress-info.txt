@@ -1,0 +1,13 @@
+M587 — Certify cache-policy capture CPU and paging metadata guards
+
+The 95 linked bytes after M586 bind seven rejection branches to capture_cpu
+or capture_paging, and certify the three CPU feature TESTs, paging-valid
+TEST, MOVZX CPU physical-width load, inclusive width bounds 32–52, and
+comparison against paging metadata. The Lean model reads the fields from
+a byte snapshot, preserves memory, and proves the accepted path and width
+result. Mapped, stable, nonwrapping byte memory and register/address
+correspondence remain premises. CR0 checks, caller provenance, output
+initialization, normalization, live re-walk, and remaining paths remain open.
+No production instructions changed or tests retired. GNU as and objdump
+independently checked the instruction encodings and length; local Lean,
+NASM and QEMU unavailable. Exact-head validation pending.

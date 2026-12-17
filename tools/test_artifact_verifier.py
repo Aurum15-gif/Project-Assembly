@@ -63,6 +63,7 @@ from verify_artifacts import (
     BOOT_CACHE_CAPTURE_ENTRY_HEX,
     BOOT_CACHE_CAPTURE_GUARDS_HEX,
     BOOT_CACHE_CAPTURE_EXTENTS_HEX,
+    BOOT_CACHE_CAPTURE_CPU_PAGING_HEX,
     KERNEL_MAGIC,
     main as verify_main,
     validate_ap_trampoline,
@@ -104,6 +105,7 @@ from verify_artifacts import (
     validate_boot_cache_capture_entry,
     validate_boot_cache_capture_guards,
     validate_boot_cache_capture_extents,
+    validate_boot_cache_capture_cpu_paging,
     validate_kernel,
     validate_pe,
 )
@@ -242,6 +244,10 @@ CACHE_CAPTURE_CAPACITY = CACHE_CAPTURE_ENTRY_START + 0x410
 CACHE_CAPTURE_EXTENTS_START = CACHE_CAPTURE_GUARDS_START + CACHE_CAPTURE_GUARDS_LENGTH
 CACHE_CAPTURE_EXTENTS_LENGTH = 267
 CACHE_CAPTURE_OVERFLOW = CACHE_CAPTURE_ENTRY_START + 0x420
+CACHE_CAPTURE_CPU_PAGING_START = CACHE_CAPTURE_EXTENTS_START + CACHE_CAPTURE_EXTENTS_LENGTH
+CACHE_CAPTURE_CPU_PAGING_LENGTH = 95
+CACHE_CAPTURE_CPU = CACHE_CAPTURE_ENTRY_START + 0x430
+CACHE_CAPTURE_PAGING = CACHE_CAPTURE_ENTRY_START + 0x440
 
 
 def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
@@ -372,7 +378,18 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         struct.pack_into("<i", capture_extents, pos,
             target - CACHE_CAPTURE_EXTENTS_START - pos - 4)
     image[CACHE_CAPTURE_EXTENTS_START:CACHE_CAPTURE_EXTENTS_START + CACHE_CAPTURE_EXTENTS_LENGTH] = capture_extents
+    capture_cpu_paging = bytearray.fromhex(BOOT_CACHE_CAPTURE_CPU_PAGING_HEX.read_text(encoding="ascii"))
+    for pos, target in (
+        (11, CACHE_CAPTURE_CPU), (26, CACHE_CAPTURE_CPU), (41, CACHE_CAPTURE_CPU),
+        (55, CACHE_CAPTURE_PAGING), (71, CACHE_CAPTURE_CPU), (81, CACHE_CAPTURE_CPU),
+        (91, CACHE_CAPTURE_PAGING),
+    ):
+        struct.pack_into("<i", capture_cpu_paging, pos,
+            target - CACHE_CAPTURE_CPU_PAGING_START - pos - 4)
+    image[CACHE_CAPTURE_CPU_PAGING_START:CACHE_CAPTURE_CPU_PAGING_START + CACHE_CAPTURE_CPU_PAGING_LENGTH] = capture_cpu_paging
     symbols = (
+        (CACHE_CAPTURE_CPU, "cache_policy_capture.capture_cpu"),
+        (CACHE_CAPTURE_PAGING, "cache_policy_capture.capture_paging"),
         (CACHE_CAPTURE_ENTRY_START, "cache_policy_capture"),
         (CACHE_CAPTURE_INPUT, "cache_policy_capture.capture_input"),
         (CACHE_CAPTURE_CAPACITY, "cache_policy_capture.capture_capacity"),
@@ -1857,6 +1874,28 @@ class ArtifactVerifierTests(unittest.TestCase):
             self.assertNotEqual(bad, map_text)
             with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "cache capture extents.*certificate"):
                 validate_boot_cache_capture_extents(kernel, bad, 0x1000, 0x50000)
+
+    def test_cache_capture_cpu_paging_rejects_each_changed_byte(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        validate_boot_cache_capture_cpu_paging(kernel, map_text, 0x1000, 0x50000)
+        for offset in range(CACHE_CAPTURE_CPU_PAGING_LENGTH):
+            changed = bytearray(kernel)
+            changed[CACHE_CAPTURE_CPU_PAGING_START + offset] ^= 1
+            with self.subTest(offset=offset), self.assertRaisesRegex(ValueError, "cache capture CPU paging.*certificate"):
+                validate_boot_cache_capture_cpu_paging(bytes(changed), map_text, 0x1000, 0x50000)
+
+    def test_cache_capture_cpu_paging_rejects_misdirected_labels(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for target, symbol in (
+            (CACHE_CAPTURE_CPU, "capture_cpu"),
+            (CACHE_CAPTURE_PAGING, "capture_paging"),
+        ):
+            old = f"{target:x} {target:x} 0 1 cache_policy_capture.{symbol}\n"
+            new = f"{target + 1:x} {target + 1:x} 0 1 cache_policy_capture.{symbol}\n"
+            bad = map_text.replace(old, new)
+            self.assertNotEqual(bad, map_text)
+            with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "cache capture CPU paging.*certificate"):
+                validate_boot_cache_capture_cpu_paging(kernel, bad, 0x1000, 0x50000)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map(entry=0x2000)

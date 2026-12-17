@@ -78,3 +78,4 @@ import ProjectAssembly.BootCacheTraversalReturn
 import ProjectAssembly.BootCacheCaptureEntry
 import ProjectAssembly.BootCacheCaptureGuards
 import ProjectAssembly.BootCacheCaptureExtents
+import ProjectAssembly.BootCacheCaptureCpuPaging
