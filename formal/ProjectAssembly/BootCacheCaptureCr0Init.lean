@@ -234,7 +234,7 @@ theorem ready_iff_snapshot (liveCr0 : Nat) (s : State)
     (separate : StackPagingSeparate s) :
     (run liveCr0 listing s).1 = .ready ↔
       accepted liveCr0 (readLE s.mem (s.r13 + 8) 8) := by
-  rw [ready_iff, snapshot_stable liveCr0 s separate]
+  rw [ready_iff, snapshot_stable s liveCr0 separate]
 
 def outputBeforeSnapshot (s : State) (liveCr0 : Nat) : ByteMemory :=
   let saved := writeLE s.mem (s.rsp + 136) 8 liveCr0
