@@ -526,3 +526,34 @@ The ISA semantic interpretation and M510 linker/post-link checks remain
 trusted. The scan loop, caller memory bounds, physical mapping, reference
 updates, pinning, reclamation, and most of the kernel and bootloader remain
 open. No whole-kernel formal verification claim is permitted.
+
+
+## Linked validator record-loop prelude (M517)
+
+M517 extends the architectural state with R9 and adds unsigned 64-bit CMP
+semantics for `CMP R10,R9` and `CMP R10,RSI`, plus the zero-extending
+`XOR EBP,EBP` effect. It introduces a generic linked-prologue runner so the
+scan slice starts from an explicit function-entry state and preserves the
+actual RSI size and R9 cursor inputs through the callee-saved prologue.
+
+`validatorScanPreludeExecution_refines` executes the linked prologue and
+the first record-loop control slice at offsets 0x5b–0x6a:
+`CMP R10,R9; JNE .check_end; XOR EBP,EBP; CMP R10,RSI; JE .done`.
+It proves that the first iteration clears EBP exactly when the cursor is
+zero (the initial R10 offset), branches to the success epilogue at 0x109
+exactly when RSI is zero, and otherwise reaches the record parser at 0x6b.
+The final CF/ZF values are those of the unsigned R10-versus-RSI comparison.
+The theorem assumes unsigned-64-bit RSI/R9 and an entry RSP with 24 bytes of
+headroom. Each instruction fetch is connected to M510's linked kernel
+interval by `linked_fetch`.
+
+This is only the loop prelude. It does not prove the record-body loads,
+remaining-in-block calculation, name-length decoding, record-length
+geometry, active-entry metadata, name-byte scan, R10D/R12D increment,
+back-edge execution, or complete-scan rejection of malformed tails. It also
+does not prove caller memory mapping/bounds, reference updates, pinning,
+reclamation, physical stack memory, or the rest of the kernel and bootloader.
+The saved-value stack remains abstract; M510's linker/post-link comparison
+and the x86 ISA interpretation remain trusted. M509's algorithm-level scan
+theorem is not, by itself, an implementation refinement proof. No
+whole-validator or whole-kernel formal verification claim is permitted.
