@@ -82,8 +82,7 @@ def executeGuardScalar (op : Op) (state : GuardState) : Option GuardState :=
         | .rbx => state.rbx
         | .rbp => state.rbp
         | .r12 => state.r12
-      some { state with rsp := (decRsp64 state.rsp),
-        saved := ((register, value) :: state.saved) }
+      some { state with rsp := decRsp64 state.rsp, saved := (register, value) :: state.saved }
   | .movEbp immediate =>
       some { state with rbp := immediate.val }
   | .clearR10d =>
