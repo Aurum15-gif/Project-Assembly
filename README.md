@@ -37,9 +37,11 @@ prologue, scan and shared epilogue up to RET for all three result codes.
 M527 connects the linked entry guard sequence to the ABI predicate for full
 register inputs, preserving the arguments and save frame. M528 composes
 both linked entry-to-RET paths and the ABI result, including the modeled
-return address and RSP increment. The actual RET stack read, caller memory
-guarantees, physical
-stack and buffer mapping, reference updates, pinning, reclamation and
+return address and RSP increment. M529 links the original-directory caller's
+stack frames, stream-context setup, scratch-page address and validator
+arguments to the kernel image, then composes the caller buffer contract with
+M528. Runtime BSS/stack mappings and block-copy callback semantics remain
+assumptions; alternate callers, reference updates, pinning, reclamation and
 most of the kernel and bootloader remain open.
 Project Assembly is not yet a formally verified OS.
 
