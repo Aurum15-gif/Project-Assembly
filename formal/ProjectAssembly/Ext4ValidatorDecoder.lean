@@ -321,6 +321,7 @@ theorem fetch_ja_name_end_rec_len :
         zero := (x86Cmp32 value 0xDE00000C).zero }) := by
   simp [executeValidatorAt, fetch_cmp_checksum_tail, hRead,
     Line.after, Line.bytes, Op.encode]
+  <;> norm_num
 
 @[simp] theorem executeValidatorAt_jne_checksum_tail (memory : HeaderMemory)
     (state : GuardState) :
@@ -337,6 +338,7 @@ theorem fetch_ja_name_end_rec_len :
         zero := (x86Cmp32 state.rbx 12).zero }) := by
   simp [executeValidatorAt, executeValidatorScalar, fetch_cmp_remaining_12,
     executeGuardScalar, Line.after, Line.bytes, Op.encode]
+  <;> norm_num
 
 @[simp] theorem executeValidatorAt_jne_remaining_12 (memory : HeaderMemory)
     (state : GuardState) :
@@ -353,6 +355,7 @@ theorem fetch_ja_name_end_rec_len :
         zero := (x86Cmp32 state.r12 8).zero }) := by
   simp [executeValidatorAt, executeValidatorScalar, fetch_cmp_rec_len_minimum,
     Line.after, Line.bytes, Op.encode]
+  <;> norm_num
 
 @[simp] theorem executeValidatorAt_jb_rec_len_minimum (memory : HeaderMemory)
     (state : GuardState) :
@@ -369,6 +372,7 @@ theorem fetch_ja_name_end_rec_len :
         zero := decide (and32 state.r12 3 = 0) }) := by
   simp [executeValidatorAt, executeValidatorScalar, fetch_test_rec_len_alignment,
     Line.after, Line.bytes, Op.encode, little32]
+  <;> norm_num
 
 @[simp] theorem executeValidatorAt_jnz_rec_len_alignment (memory : HeaderMemory)
     (state : GuardState) :
@@ -499,7 +503,6 @@ theorem legacyNameLengthAccepted_value (bytes : Ext4Bytes)
     rcases hFields with ⟨⟨⟨⟨_, _⟩, hLow⟩, _⟩, _⟩
     simp [hTail, hLow]
 
-/-- The linked CMP/Jcc name decoder's acceptance condition. -/
 /-- The linked CMP/Jcc name decoder returns the low byte and the exact .done/.bad PC. -/
 theorem nameLengthDecoderExecution_pair_refines
     (memory : HeaderMemory) (state : GuardState) (offset remaining : Nat)
@@ -521,19 +524,30 @@ theorem nameLengthDecoderExecution_pair_refines
   have hAddress4 : memory.base + offset + 4 + 3 < word64Modulus := by omega
   have hEffective6 : (state.r11 + 6) % word64Modulus =
       memory.base + (offset + 6) := by
-    rw [hPointer, Nat.mod_eq_of_lt hAddress6]
-    omega
+    calc
+      (state.r11 + 6) % word64Modulus =
+          (memory.base + offset + 6) % word64Modulus := by rw [hPointer]
+      _ = memory.base + offset + 6 := Nat.mod_eq_of_lt (by omega)
+      _ = memory.base + (offset + 6) := by omega
   have hEffective7 : (state.r11 + 7) % word64Modulus =
       memory.base + (offset + 7) := by
-    rw [hPointer, Nat.mod_eq_of_lt hAddress7]
-    omega
+    calc
+      (state.r11 + 7) % word64Modulus =
+          (memory.base + offset + 7) % word64Modulus := by rw [hPointer]
+      _ = memory.base + offset + 7 := Nat.mod_eq_of_lt (by omega)
+      _ = memory.base + (offset + 7) := by omega
   have hEffective0 : state.r11 % word64Modulus =
       memory.base + offset := by
-    rw [hPointer, Nat.mod_eq_of_lt (by omega : memory.base + offset < word64Modulus)]
+    calc
+      state.r11 % word64Modulus = (memory.base + offset) % word64Modulus := by rw [hPointer]
+      _ = memory.base + offset := Nat.mod_eq_of_lt (by omega)
   have hEffective4 : (state.r11 + 4) % word64Modulus =
       memory.base + (offset + 4) := by
-    rw [hPointer, Nat.mod_eq_of_lt (by omega : memory.base + offset + 4 < word64Modulus)]
-    omega
+    calc
+      (state.r11 + 4) % word64Modulus =
+          (memory.base + offset + 4) % word64Modulus := by rw [hPointer]
+      _ = memory.base + offset + 4 := Nat.mod_eq_of_lt (by omega)
+      _ = memory.base + (offset + 4) := by omega
   have hByte6 : readHeaderByte memory ((state.r11 + 6) % word64Modulus) =
       some (byteAt memory.bytes (offset + 6)) := by
     rw [hEffective6]
@@ -572,7 +586,7 @@ theorem nameLengthDecoderExecution_pair_refines
         simp [hHigh]
       unfold nameLengthDecoderExecution
       rw [hLoad]
-      simp [hZero, hHigh, hLegacy, hByte7, hByte7Mod]
+      simp [x86Cmp32, hZero, hHigh, hLegacy, hByte7, hByte7Mod]
     · by_cases hInode : readLE32 memory.bytes offset = 0
       · by_cases hTail : readLE32 memory.bytes (offset + 4) = 0xDE00000C
         · by_cases hTwelve : remaining = 12
@@ -583,7 +597,7 @@ theorem nameLengthDecoderExecution_pair_refines
               simp [hHigh, hChecksum]
             unfold nameLengthDecoderExecution
             rw [hLoad]
-            simp [hZero, hHigh, hInode, hTail, hTwelve, hLegacy, hByte7,
+            simp [x86Cmp32, hZero, hHigh, hInode, hTail, hTwelve, hLegacy, hByte7,
               hDword0, hDword4, hByte7Mod, hInodeMod, hTailMod, hRemaining,
               Nat.mod_eq_of_lt hRemainingBound]
           · have hTailFalse : legacyChecksumTail memory.bytes offset remaining = false := by
@@ -597,7 +611,7 @@ theorem nameLengthDecoderExecution_pair_refines
               simp [hHigh, hTailFalse]
             unfold nameLengthDecoderExecution
             rw [hLoad]
-            simp [hZero, hHigh, hInode, hTail, hTwelve, hLegacy, hByte7,
+            simp [x86Cmp32, hZero, hHigh, hInode, hTail, hTwelve, hLegacy, hByte7,
               hDword0, hDword4, hByte7Mod, hInodeMod, hTailMod, hRemaining,
               Nat.mod_eq_of_lt hRemainingBound]
         · have hTailFalse : legacyChecksumTail memory.bytes offset remaining = false := by
@@ -611,7 +625,7 @@ theorem nameLengthDecoderExecution_pair_refines
             simp [hHigh, hTailFalse]
           unfold nameLengthDecoderExecution
           rw [hLoad]
-          simp [hZero, hHigh, hInode, hTail, hLegacy, hByte7, hDword0, hDword4,
+          simp [x86Cmp32, hZero, hHigh, hInode, hTail, hLegacy, hByte7, hDword0, hDword4,
             hByte7Mod, hInodeMod, hTailMod]
       · have hTailFalse : legacyChecksumTail memory.bytes offset remaining = false := by
           cases h : legacyChecksumTail memory.bytes offset remaining with
@@ -624,10 +638,10 @@ theorem nameLengthDecoderExecution_pair_refines
           simp [hHigh, hTailFalse]
         unfold nameLengthDecoderExecution
         rw [hLoad]
-        simp [hZero, hHigh, hInode, hLegacy, hByte7, hDword0, hByte7Mod, hInodeMod]
+        simp [x86Cmp32, hZero, hHigh, hInode, hLegacy, hByte7, hDword0, hByte7Mod, hInodeMod]
   · unfold nameLengthDecoderExecution
     rw [hLoad]
-    simp [hOne]
+    simp [x86Cmp32, hOne]
 
 /-- Projecting the pair theorem gives the exact linked decoder control-flow result. -/
 theorem nameLengthDecoderExecution_pc_refines
@@ -644,8 +658,23 @@ theorem nameLengthDecoderExecution_pc_refines
         legacyNameLengthAccepted memory.bytes offset remaining then 0xaf else 0x104) := by
   have hPair := nameLengthDecoderExecution_pair_refines memory state offset remaining
     hPointer hHeader hEnd hFlag hRemaining hRemainingBound
-  have hProject := congrArg (Option.map Prod.fst) hPair
-  simpa using hProject
+  cases hRun : nameLengthDecoderExecution memory state with
+  | none =>
+      simp [hRun] at hPair
+  | some result =>
+      rcases result with ⟨pc, decoded⟩
+      by_cases hAccepted : state.r8 % word32Modulus = 1 ∨
+          legacyNameLengthAccepted memory.bytes offset remaining
+      · have hPairValue : (pc, decoded.rax) =
+            (0xaf, byteAt memory.bytes (offset + 6)) := by
+          simpa [hRun, hAccepted] using hPair
+        have hPc : pc = 0xaf := congrArg Prod.fst hPairValue
+        simp [hRun, hAccepted, hPc]
+      · have hPairValue : (pc, decoded.rax) =
+            (0x104, byteAt memory.bytes (offset + 6)) := by
+          simpa [hRun, hAccepted] using hPair
+        have hPc : pc = 0x104 := congrArg Prod.fst hPairValue
+        simp [hRun, hAccepted, hPc]
 
 /-- The actual name-length decoder returns the specification's decoded value on acceptance. -/
 theorem nameLengthDecoderExecution_value_refines
@@ -672,7 +701,8 @@ theorem nameLengthDecoderExecution_value_refines
     rcases hFlag with hZero | hOne
     · have hLegacy : legacyNameLengthAccepted memory.bytes offset remaining = true := by
         simpa [hZero] using hAccepted
-      exact legacyNameLengthAccepted_value memory.bytes offset remaining hLegacy
+      simpa [hZero] using
+        legacyNameLengthAccepted_value memory.bytes offset remaining hLegacy
     · simp [recordNameLength, hOne]
   simpa [hAccepted, hNameValue] using hPair
 
