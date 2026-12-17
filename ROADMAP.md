@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M557)
+## Stage 7 status and next steps (M558)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -363,8 +363,9 @@ Debian userland needs much more, in roughly this order:
    M556 certifies the framebuffer mapping sequence, including the no-overlap
    fallback, UC validation and publication. M557 certifies normalization and
    table-estimation call sequencing, diagnostic publication and planner sealing.
-   Next certify the common rejection dispatcher and epilogue, then descriptor/cache callbacks
-   and stack/local preservation
+   M558 certifies the common rejection dispatcher and epilogue, completing
+   contiguous planner byte certificates under stated refinement premises.
+   Next certify descriptor lookup and cache callbacks, then stack/local preservation
    through normalization, installation and rewalk, block-copy semantics and
    alternate caller/direct-map arena provenance, reference updates, pinning
    and the reclamation loop.

@@ -1876,3 +1876,35 @@ Local objdump and Python extraction from the archived linked kernel
 confirmed the 157 bytes and instruction boundaries; all relative targets
 and immediate/field operands were checked. NASM, Lean and QEMU are not
 available locally; exact-head CI is authoritative.
+
+M557 exact-head validation: PR #487, head 07f52a1b0bd5e24985e17f63d45e6e8256457674,
+Actions run 50050332800. Lean 4.37.0 built 127 jobs; axiom audit checked
+7,082 declarations within propext, Classical.choice and Quot.sound;
+unchecked-proof fixture rejected. Both mandatory jobs passed, including
+native assembly/link, QEMU/OVMF boot and fault-path validation.
+Auto-merge commit eec99c5ec813bfcc620d6055dc0a898aecbd5094.
+
+## Common planner rejection dispatcher and return epilogue (M558)
+
+M558 — Common planner rejection dispatcher and return epilogue
+
+BootPlannerReturn.lean binds the 106-byte contiguous slice at planner
+PC 0xc30 through 0xc9a (exclusive). It decodes ten fixed error codes,
+helper-status forwarding, eleven short-branch destinations, failure-store
+offsets and flags, the 56-byte local reservation and frameless input
+return. It proves exact failure-field bytes and preservation outside the
+eight-byte failure footprint, and composes the six PUSH-byte encoding
+with the POP/RET model and conditional failure stores. The original return
+address is read from the incoming byte snapshot.
+
+The middle must preserve the six saved QWORDs and return word. Physical
+mapping, nonwrapping stack and plan addresses, actual register
+correspondence, callbacks and disjoint failure stores remain premises.
+This closes contiguous planner certificate coverage, not whole-planner
+implementation refinement. No production instructions change or tests
+retire. Next certify descriptor lookup and cache callbacks.
+
+Local objdump of the archived native kernel and linker-map inspection
+checked all 106 bytes; independent displacement and operand checks
+matched the targets and error constants. NASM, Lean and QEMU are
+unavailable locally; exact-head CI is authoritative.
