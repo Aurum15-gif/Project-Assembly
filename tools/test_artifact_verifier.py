@@ -13,6 +13,7 @@ from unittest.mock import patch
 from test_relocations import _elf_fixture
 from verify_artifacts import (
     EXT4_VALIDATOR_HEX,
+    EXT4_VALIDATOR_CALLER_HEX,
     KERNEL_MAGIC,
     main as verify_main,
     validate_ap_trampoline,
@@ -47,35 +48,68 @@ def make_ap_trampoline() -> bytes:
     return bytes(image)
 
 
+VALIDATOR_START = 0x19D10
+ORIGINAL_FRAME_START = 0x1B5B7
+ORIGINAL_SETUP_START = 0x1B60E
+STREAM_FRAME_START = 0x19E26
+STREAM_SETUP_START = 0x19F29
+SCRATCH_OFFSET = 0x1EC000
+BSS_END = 0x271810
+
+
 def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     validator = bytes.fromhex(EXT4_VALIDATOR_HEX.read_text(encoding="ascii"))
-    start = 0x1010
-    end = start + len(validator)
-    image[start:end] = validator
-    return bytes(image), map_text + (
-        f"{start:x} {start:x} 0 1 ext4_validate_directory\n"
-        f"{start:x} {start:x} 0 1 ext4_validate_directory_impl\n"
-        f"{end:x} {end:x} 0 1 ext4_directory_stream_lookup\n"
+    caller = bytes.fromhex(EXT4_VALIDATOR_CALLER_HEX.read_text(encoding="ascii"))
+    image[VALIDATOR_START:VALIDATOR_START + len(validator)] = validator
+    lengths = (13, 73, 13, 23)
+    starts = (ORIGINAL_FRAME_START, ORIGINAL_SETUP_START,
+              STREAM_FRAME_START, STREAM_SETUP_START)
+    cursor = 0
+    for start, length in zip(starts, lengths):
+        image[start:start + length] = caller[cursor:cursor + length]
+        cursor += length
+    symbols = (
+        (VALIDATOR_START, "ext4_validate_directory"),
+        (VALIDATOR_START, "ext4_validate_directory_impl"),
+        (STREAM_FRAME_START, "ext4_directory_stream_lookup"),
+        (STREAM_FRAME_START + 13, "ext4_directory_stream_lookup_frame_ready"),
+        (STREAM_SETUP_START, "ext4_directory_stream_validate_setup"),
+        (STREAM_SETUP_START + 23, "ext4_directory_stream_validate_setup_end"),
+        (ORIGINAL_FRAME_START, "ext4_original_directory_lookup"),
+        (ORIGINAL_FRAME_START + 13, "ext4_original_directory_lookup_frame_ready"),
+        (ORIGINAL_SETUP_START, "ext4_original_directory_lookup_stream_setup"),
+        (ORIGINAL_SETUP_START + 73, "ext4_original_directory_lookup_stream_setup_end"),
+        (SCRATCH_OFFSET, "ext4_range_scratch"),
+    )
+    return bytes(image), map_text + "".join(
+        f"{address:x} {address:x} 0 1 {name}\\n" for address, name in symbols
     )
 
 
-def make_kernel_and_map(entry: int = 0x1000) -> tuple[bytes, str]:
-    image = bytearray(0x3008)
-    struct.pack_into("<QIIQQ", image, 0, KERNEL_MAGIC, 1, 32, entry, 0x5000)
-    map_text = """\
-             VMA              LMA     Size Align Out     In      Symbol
-               0                0       20     1 .kernel_header
-               0                0        0     1         __kernel_header_start = .
-              20               20        0     1         __kernel_header_end = .
-            1000             1000      200     4 .text
-            1000             1000        0     1                 kernel_entry
-            2000             2000        8     1 .rodata
-            3000             3000        8     1 .data
-            3008             3008        0     1 __image_file_end = .
-            4000             4000     1000    16 .bss
-            5000             5000        0     1 __kernel_memory_size = __kernel_memory_end - __image_start
-"""
-    return with_validator(image, map_text)
+def make_kernel_and_map(*, empty_data: bool = False) -> tuple[bytes, str]:
+    file_end = 0x51000 if empty_data else 0x52000
+    bss_start = file_end
+    memory_end = BSS_END
+    image = bytearray(file_end)
+    struct.pack_into("<QIIQQ", image, 0, KERNEL_MAGIC, 1, 32, 0x1000, memory_end)
+    data_size = 0 if empty_data else 0x1000
+    map_lines = [
+        "               0                0       20     1 .kernel_header",
+        "               0                0        0     1         __kernel_header_start = .",
+        "              20               20        0     1         __kernel_header_end = .",
+        "            1000             1000    4f000  4096 .text",
+        "            1000             1000        0     1                 kernel_entry",
+        "           50000            50000     1000  4096 .rodata",
+        "           51000            51000        0     1         __kernel_data_start = .",
+        f"           51000            51000 {data_size:5x}  4096 .data",
+        f"           {file_end:5x}            {file_end:5x}        0     1 __image_file_end = .",
+        f"           {bss_start:5x}            {bss_start:5x} {memory_end - bss_start:6x}  4096 .bss",
+        f"           {bss_start:5x}            {bss_start:5x}        0     1         __bss_start = .",
+        f"           {BSS_END:5x}            {BSS_END:5x}        0     1         __bss_end = .",
+        f"           {BSS_END:5x}            {BSS_END:5x}        0     1 __kernel_memory_end = __bss_end",
+        f"           {BSS_END:5x}            {BSS_END:5x}        0     1 __kernel_memory_size = __kernel_memory_end - __image_start",
+    ]
+    return with_validator(image, "\\n".join(map_lines) + "\\n")
 
 
 class ArtifactVerifierTests(unittest.TestCase):
@@ -146,7 +180,7 @@ class ArtifactVerifierTests(unittest.TestCase):
         kernel, map_text = make_kernel_and_map()
         for i in range(len(bytes.fromhex(EXT4_VALIDATOR_HEX.read_text(encoding="ascii")))):
             changed = bytearray(kernel)
-            changed[0x1010 + i] ^= 1
+            changed[VALIDATOR_START + i] ^= 1
             with self.subTest(offset=i), self.assertRaisesRegex(ValueError, "certificate"):
                 validate_kernel(bytes(changed), map_text)
 
@@ -163,25 +197,13 @@ class ArtifactVerifierTests(unittest.TestCase):
                 validate_kernel(kernel, bad)
 
     def test_empty_aligned_data_uses_final_elf_file_end_symbol(self) -> None:
-        image = bytearray(0x2008)
-        struct.pack_into("<QIIQQ", image, 0, KERNEL_MAGIC, 1, 32, 0x1000, 0x4000)
-        map_text = """\
-             VMA              LMA     Size Align Out     In      Symbol
-               0                0       20     1 .kernel_header
-               0                0        0     1         __kernel_header_start = .
-              20               20        0     1         __kernel_header_end = .
-            1000             1000      200    16 .text
-            1000             1000        0     1                 kernel_entry
-            2000             2000        8     8 .rodata
-            3000             3000        0     8 .data
-            3000             3000        0     1 __image_file_end = SIZEOF ( .data ) > 0 ? __kernel_data_end : __kernel_rodata_end
-            3000             3000     1000  4096 .bss
-            4000             4000        0     1 __kernel_memory_size = __kernel_memory_end - __image_start
-"""
-        info = validate_kernel(*with_validator(image, map_text), _elf_fixture())
-        self.assertEqual(info["file_size"], 0x2008)
-        self.assertEqual(info["file_end"], 0x2008)
-        self.assertEqual(info["bss_offset"], 0x3000)
+        kernel, map_text = make_kernel_and_map(empty_data=True)
+        info = validate_kernel(
+            kernel, map_text, _elf_fixture(file_end=0x51000, memory_size=BSS_END)
+        )
+        self.assertEqual(info["file_size"], 0x51000)
+        self.assertEqual(info["file_end"], 0x51000)
+        self.assertEqual(info["bss_offset"], 0x51000)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map(entry=0x2000)
