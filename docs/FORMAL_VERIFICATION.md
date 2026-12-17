@@ -632,3 +632,28 @@ memory, header reads, record decoding, back-edge execution, full scan,
 reference accounting, pinning, and reclamation remain open. The x86 ISA
 interpretation and external linked-image comparison remain trusted.
 No whole-validator or whole-kernel verification is claimed.
+
+## Linked bounded header loads (M521)
+
+M521 introduces HeaderMemory, an explicit contiguous directory byte-array
+snapshot, and a checked readHeaderByte operation that returns none for
+out-of-interval addresses. It interprets the linked MOVZX EAX, byte
+[R11+6] and MOVZX R12D, word [R11+4] instructions. Their byte-address and
+little-endian load refinement theorems connect the results to byteAt and
+readLE16 under an in-range, nonwrapping header assumption. The word read
+requires both bytes. The two instruction encodings are connected to the
+linked image by M510's linked_fetch theorem.
+
+headerLoads_after_span_guard composes M520's actual remaining-span
+execution and M519's actual header-guard execution with the two load
+theorems, deriving pointer and header bounds from the accepted span.
+The snapshot base and length must equal the architectural buffer base and
+size. This does not prove the intervening decoder branches reach the
+record-length load or preserve R11; the two load results are separate
+instruction slices from the accepted header state.
+
+Physical mapping, fault behavior, memory stability, the remaining name
+decoder, record geometry, active-entry metadata and name scan, the
+back-edge and full scan, reference accounting and reclamation remain open.
+The ISA interpretation and external linked-image comparison remain
+trusted. No whole-validator or whole-kernel verification is claimed.
