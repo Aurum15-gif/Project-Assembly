@@ -127,7 +127,13 @@ theorem staticArgs (layout : Layout) (base : Nat) :
     rw [show base + layout.arrayOffset + 12480 + word64Modulus -
       (base + layout.arrayOffset) = 12480 + word64Modulus by omega]
     have bound : 12480 < word64Modulus := by decide
-    simp [Nat.add_mod, Nat.mod_eq_of_lt bound]
+    -- Apply addition modulo once; a simp rule for it can expand recursively.
+    calc
+      (12480 + word64Modulus) % word64Modulus =
+          (12480 % word64Modulus + word64Modulus % word64Modulus) % word64Modulus :=
+        Nat.add_mod 12480 word64Modulus word64Modulus
+      _ = 12480 := by
+        simp only [Nat.mod_self, Nat.add_zero, Nat.mod_mod, Nat.mod_eq_of_lt bound]
   exact ⟨by simp [firstArgs, staticInputs, h], by simp [secondArgs, staticInputs, h], rfl⟩
 
 theorem linkedStaticCalls_clear {kernel : List Nat} {planner helper reject : Nat}
