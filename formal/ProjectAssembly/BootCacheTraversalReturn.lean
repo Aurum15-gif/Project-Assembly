@@ -19,10 +19,12 @@ structure Linked (kernel : List Nat) (entry : Nat) : Prop where
   traversal : BootCacheOrderedTraversal.Linked kernel entry
   epilogue : BootCacheSegmentReturn.Linked kernel entry (entry + 502) (entry + 516)
 
-/-- State after the common entry frame has been established. The linked
-selection entry initializes R8D and R9D before the first loop visit. -/
-def initialState (m : ByteMemory) (i : BootCacheSegmentEntry.Inputs) : State :=
-  ⟨BootCacheSegmentEntry.frame BootCacheSegmentEntry.specOperands m i, 0, 0, 0, 0⟩
+/-- State immediately before the linked variable-selection entry. The
+loop-register values are arbitrary: the linked entry initializes R8D/R9D,
+and the loop overwrites RCX/R10 before using them. -/
+def initialState (m : ByteMemory) (i : BootCacheSegmentEntry.Inputs)
+    (r8 r9 rcx r10 : Nat) : State :=
+  ⟨BootCacheSegmentEntry.frame BootCacheSegmentEntry.specOperands m i, r8, r9, rcx, r10⟩
 
 theorem linked_entry_routes_variable {kernel : List Nat} {entry : Nat}
     (linked : Linked kernel entry) (m : ByteMemory) (i : BootCacheSegmentEntry.Inputs)
@@ -47,17 +49,17 @@ separate obligations. -/
 theorem linked_variable_scan_restores
     {kernel : List Nat} {entry : Nat}
     (linked : Linked kernel entry)
-    (m : ByteMemory) (i : BootCacheSegmentEntry.Inputs) (rdx : Nat)
+    (m : ByteMemory) (i : BootCacheSegmentEntry.Inputs) (rdx r8 r9 rcx r10 : Nat)
     (room : 56 ≤ i.rsp) (abi : i.rsp % 16 = 8)
     (width : SavedWidth i.regs)
     (variablePath :
-      (BootCacheSegmentEntry.flags i (initialState m i).frame.mem &&& 4) = 0 ∨
+      (BootCacheSegmentEntry.flags i (initialState m i r8 r9 rcx r10).frame.mem &&& 4) = 0 ∨
         1048576 ≤ i.address)
-    (bytes : BootCacheTraversalTotality.ByteValid (initialState m i).frame.mem)
-    (current : (initialState m i).frame.regs.r15 < 2^32)
+    (bytes : BootCacheTraversalTotality.ByteValid (initialState m i r8 r9 rcx r10).frame.mem)
+    (current : (initialState m i r8 r9 rcx r10).frame.regs.r15 < 2^32)
     (bound : BootCacheVariableSelection.count BootCacheVariableSelection.specOperands
-      (initialState m i) ≤ 32)
-    (countSeparate : BootCacheTraversalInvariant.CountSeparate (initialState m i))
+      (initialState m i r8 r9 rcx r10) ≤ 32)
+    (countSeparate : BootCacheTraversalInvariant.CountSeparate (initialState m i r8 r9 rcx r10))
     (outputSeparate :
       i.nextPointer + 8 ≤ i.rsp - 40 ∨ i.rsp + 8 ≤ i.nextPointer) :
     ∃ out : BootCacheOrderedTraversal.Result,
@@ -66,16 +68,16 @@ theorem linked_variable_scan_restores
           BootCacheSegmentEntry.frame BootCacheSegmentEntry.specOperands m i) ∧
       BootCacheOrderedTraversal.linkedScan kernel entry
         (BootCacheVariableSelection.count BootCacheVariableSelection.specOperands
-          (initialState m i) + 1) (initialState m i) rdx = some out ∧
+          (initialState m i r8 r9 rcx r10) + 1) (initialState m i r8 r9 rcx r10) rdx = some out ∧
       out.target = entry + 502 ∧
       BootCacheTraversalTotality.Valid out.state ∧
-      BootCacheTraversalInvariant.Geometry out.state (initialState m i) ∧
+      BootCacheTraversalInvariant.Geometry out.state (initialState m i r8 r9 rcx r10) ∧
       BootCacheSegmentReturn.linkedRun kernel entry (entry + 502) (entry + 516)
         out.state.frame.mem out.state.frame.rsp i.regs.rbp out.state.frame.rax =
         some ⟨⟨i.rsp + 8, readLE m i.rsp 8, i.regs⟩,
           out.state.frame.rax, out.state.frame.mem⟩ ∧
-      (initialState m i).frame.rsp % 16 = 0 := by
-  let s := initialState m i
+      (initialState m i r8 r9 rcx r10).frame.rsp % 16 = 0 := by
+  let s := initialState m i r8 r9 rcx r10
   have route :
       BootCacheSegmentEntry.route BootCacheSegmentEntry.specOperands
         (entryLayout entry) i s.frame.mem =
