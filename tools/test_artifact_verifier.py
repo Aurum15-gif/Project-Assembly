@@ -26,11 +26,13 @@ from verify_artifacts import (
     BOOT_PLANNER_OVERLAP_REST_HEX,
     BOOT_PLANNER_RAW_MAP_HEX,
     BOOT_PLANNER_RAW_OVERLAP_HEX,
+    BOOT_PLANNER_DESCRIPTOR_ARRAY_HEX,
     KERNEL_MAGIC,
     main as verify_main,
     validate_ap_trampoline,
     validate_boot_planner_raw_map,
     validate_boot_planner_raw_overlap,
+    validate_boot_planner_descriptor_array,
     validate_kernel,
     validate_pe,
 )
@@ -89,6 +91,8 @@ PLANNER_RAW_MAP_START = PLAN_ENTRY + 0x2B0
 PLANNER_RAW_MAP_LENGTH = 196
 PLANNER_RAW_OVERLAP_START = PLAN_ENTRY + 0x374
 PLANNER_RAW_OVERLAP_LENGTH = 244
+PLANNER_DESCRIPTOR_ARRAY_START = PLAN_ENTRY + 0x468
+PLANNER_DESCRIPTOR_ARRAY_LENGTH = 136
 
 
 def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
@@ -130,6 +134,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     image[PLANNER_RAW_MAP_START:PLANNER_RAW_MAP_START + PLANNER_RAW_MAP_LENGTH] = planner_raw_map
     raw_overlap = bytes.fromhex(BOOT_PLANNER_RAW_OVERLAP_HEX.read_text(encoding="ascii"))
     image[PLANNER_RAW_OVERLAP_START:PLANNER_RAW_OVERLAP_START + PLANNER_RAW_OVERLAP_LENGTH] = raw_overlap
+    descriptor_array = bytes.fromhex(BOOT_PLANNER_DESCRIPTOR_ARRAY_HEX.read_text(encoding="ascii"))
+    image[PLANNER_DESCRIPTOR_ARRAY_START:PLANNER_DESCRIPTOR_ARRAY_START + PLANNER_DESCRIPTOR_ARRAY_LENGTH] = descriptor_array
     symbols = (
         (OVERLAP_START, "boot_map_ranges_overlap"),
         (0x1C2920, "boot_map_plan_info_record"),
@@ -576,6 +582,27 @@ class ArtifactVerifierTests(unittest.TestCase):
             self.assertNotEqual(bad, map_text)
             with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, f"raw-map overlap {kind} target"):
                 validate_boot_planner_raw_overlap(kernel, bad, 0x1000, 0x50000)
+
+    def test_descriptor_array_rejects_each_changed_byte(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for offset in range(PLANNER_DESCRIPTOR_ARRAY_LENGTH):
+            changed = bytearray(kernel)
+            changed[PLANNER_DESCRIPTOR_ARRAY_START + offset] ^= 1
+            with self.subTest(offset=offset), self.assertRaisesRegex(ValueError, "descriptor-array.*certificate"):
+                validate_kernel(bytes(changed), map_text)
+
+    def test_descriptor_array_rejects_misdirected_targets(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for address, symbol in (
+            (PLAN_ENTRY + 0xC47, "boot_map_plan_build.plan_memory_map"),
+            (PLAN_ENTRY + 0xC6A, "boot_map_plan_build.plan_overflow"),
+        ):
+            old = f"{address:x} {address:x} 0 1 {symbol}\n"
+            new = f"{address + 1:x} {address + 1:x} 0 1 {symbol}\n"
+            bad = map_text.replace(old, new)
+            self.assertNotEqual(bad, map_text)
+            with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "descriptor-array branch target"):
+                validate_boot_planner_descriptor_array(kernel, bad, 0x1000, 0x50000)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map(entry=0x2000)

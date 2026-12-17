@@ -63,7 +63,7 @@ branch outcomes, including the three checks among the startup output objects.
 M540 certifies the first three planner CALL sites and composes their modeled
 argument setup and conditional branch results with the linked helper. M541
 certifies the planner entry guards, callee-saved frame, initial context loads,
-plan-pointer validation and saved local through the first overlap-call boundary. M542 certifies the intervening source-pointer and range-array preflight, including the capacity multiplication and exclusive-end overflow checks. M543 certifies the eight subsequent overlap calls and their short-circuit rejection paths. M544 certifies the BootInfo header and raw UEFI map descriptor extent/count checks through the first raw-map overlap call. M545 connects the seven raw-map overlap calls to their linked helper and rejection branches.
+plan-pointer validation and saved local through the first overlap-call boundary. M542 certifies the intervening source-pointer and range-array preflight, including the capacity multiplication and exclusive-end overflow checks. M543 certifies the eight subsequent overlap calls and their short-circuit rejection paths. M544 certifies the BootInfo header and raw UEFI map descriptor extent/count checks through the first raw-map overlap call. M545 connects the seven raw-map overlap calls to their linked helper and rejection branches. M546 extends the linked planner model through descriptor-array preflight and checked bounds storage.
 Runtime BSS/stack
 mappings and block-copy callback semantics remain
 assumptions; alternate callers, reference updates, pinning, reclamation and
