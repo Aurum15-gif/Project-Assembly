@@ -516,7 +516,7 @@ cache_policy_type_at_segment:
     mov rax, r13
     shr rax, 16
     mov r11d, eax
-    shl r11d, 16
+    and r11d, 7                  ; retain byte index 0..7, not its physical offset
     inc rax
     shl rax, 16
     mov [rsp + 0], rax

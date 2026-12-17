@@ -109,7 +109,10 @@ input_file bootCacheUcPatReturnBytes where
 input_file bootCacheSegmentEntryBytes where
   path := "formal/ProjectAssembly/BootCacheSegmentEntry.hex"
 
+input_file bootCacheFixedSelectionBytes where
+  path := "formal/ProjectAssembly/BootCacheFixedSelection.hex"
+
 @[default_target]
 lean_lib ProjectAssembly where
   srcDir := "formal"
-  needs := #[ext4ValidatorBytes, bootPlannerEntryBytes, bootPlannerPreflightBytes, bootPlannerOverlapRestBytes, bootPlannerRawMapBytes, bootPlannerRawOverlapBytes, bootPlannerDescriptorArrayBytes, bootPlannerDescriptorOverlapBytes, bootPlannerPagingValidationBytes, bootPlannerCacheImageBytes, bootPlannerOutputInitBytes, bootPlannerSectionCallsBytes, bootPlannerBootInfoPageBytes, bootPlannerRawMapPageBytes, bootPlannerApPageBytes, bootPlannerAcpiLoopBytes, bootPlannerFramebufferBytes, bootPlannerSealBytes, bootPlannerReturnBytes, bootDescriptorPreflightBytes, bootDescriptorScanBytes, bootCacheWrapperBytes, bootCacheRangePreflightBytes, bootCacheCr0WidthBytes, bootCachePatBytes, bootCacheMtrrCapabilityBytes, bootCacheArrayStorageBytes, bootCacheFixedScanBytes, bootCacheVariableScanBytes, bootCacheSegmentLoopBytes, bootCacheRangeReturnBytes, bootCacheUcPreflightBytes, bootCacheUcEndpointsBytes, bootCacheUcPatReturnBytes, bootCacheSegmentEntryBytes]
+  needs := #[ext4ValidatorBytes, bootPlannerEntryBytes, bootPlannerPreflightBytes, bootPlannerOverlapRestBytes, bootPlannerRawMapBytes, bootPlannerRawOverlapBytes, bootPlannerDescriptorArrayBytes, bootPlannerDescriptorOverlapBytes, bootPlannerPagingValidationBytes, bootPlannerCacheImageBytes, bootPlannerOutputInitBytes, bootPlannerSectionCallsBytes, bootPlannerBootInfoPageBytes, bootPlannerRawMapPageBytes, bootPlannerApPageBytes, bootPlannerAcpiLoopBytes, bootPlannerFramebufferBytes, bootPlannerSealBytes, bootPlannerReturnBytes, bootDescriptorPreflightBytes, bootDescriptorScanBytes, bootCacheWrapperBytes, bootCacheRangePreflightBytes, bootCacheCr0WidthBytes, bootCachePatBytes, bootCacheMtrrCapabilityBytes, bootCacheArrayStorageBytes, bootCacheFixedScanBytes, bootCacheVariableScanBytes, bootCacheSegmentLoopBytes, bootCacheRangeReturnBytes, bootCacheUcPreflightBytes, bootCacheUcEndpointsBytes, bootCacheUcPatReturnBytes, bootCacheSegmentEntryBytes, bootCacheFixedSelectionBytes]

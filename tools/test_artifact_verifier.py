@@ -55,6 +55,7 @@ from verify_artifacts import (
     BOOT_CACHE_UC_ENDPOINTS_HEX,
     BOOT_CACHE_UC_PAT_RETURN_HEX,
     BOOT_CACHE_SEGMENT_ENTRY_HEX,
+    BOOT_CACHE_FIXED_SELECTION_HEX,
     KERNEL_MAGIC,
     main as verify_main,
     validate_ap_trampoline,
@@ -88,6 +89,7 @@ from verify_artifacts import (
     validate_boot_cache_uc_endpoints,
     validate_boot_cache_uc_pat_return,
     validate_boot_cache_segment_entry,
+    validate_boot_cache_fixed_selection,
     validate_kernel,
     validate_pe,
 )
@@ -206,6 +208,8 @@ CACHE_UC_PAT_RETURN_START = CACHE_UC_ENDPOINTS_START + CACHE_UC_ENDPOINTS_LENGTH
 CACHE_UC_PAT_RETURN_LENGTH = 95
 CACHE_SEGMENT_ENTRY_START = 0x3083E
 CACHE_SEGMENT_ENTRY_LENGTH = 87
+CACHE_FIXED_SELECTION_START = CACHE_SEGMENT_ENTRY_START + CACHE_SEGMENT_ENTRY_LENGTH
+CACHE_FIXED_SELECTION_LENGTH = 228
 
 
 def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
@@ -307,6 +311,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     image[CACHE_UC_PAT_RETURN_START:CACHE_UC_PAT_RETURN_START + CACHE_UC_PAT_RETURN_LENGTH] = cache_uc_pat
     cache_segment_entry = bytes.fromhex(BOOT_CACHE_SEGMENT_ENTRY_HEX.read_text(encoding="ascii"))
     image[CACHE_SEGMENT_ENTRY_START:CACHE_SEGMENT_ENTRY_START + CACHE_SEGMENT_ENTRY_LENGTH] = cache_segment_entry
+    cache_fixed_selection = bytes.fromhex(BOOT_CACHE_FIXED_SELECTION_HEX.read_text(encoding="ascii"))
+    image[CACHE_FIXED_SELECTION_START:CACHE_FIXED_SELECTION_START + CACHE_FIXED_SELECTION_LENGTH] = cache_fixed_selection
     symbols = (
         (OVERLAP_START, "boot_map_ranges_overlap"),
         (0x1C2920, "boot_map_plan_info_record"),
@@ -354,6 +360,10 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (0x3083e, "cache_policy_type_at_segment"),
         (0x30979, "cache_policy_type_at_segment.type_variable"),
         (0x308b6, "cache_policy_type_at_segment.type_fixed_512"),
+        (0x3095a, "cache_policy_type_at_segment.type_fixed_extract"),
+        (0x308eb, "cache_policy_type_at_segment.type_fixed_640"),
+        (0x3091d, "cache_policy_type_at_segment.type_fixed_768"),
+        (0x30a34, "cache_policy_type_at_segment.type_return"),
         (0x3133b, "cache_policy_range_type_common.wb_advance"),
         (0x3130f, "cache_policy_range_type_common.wb_segment_loop"),
         (0x3137d, "cache_policy_range_type_common.wb_return"),
@@ -1586,6 +1596,38 @@ class ArtifactVerifierTests(unittest.TestCase):
             self.assertNotEqual(bad, map_text)
             with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "cache segment entry"):
                 validate_boot_cache_segment_entry(kernel, bad, 0x1000, 0x50000)
+
+    def test_cache_fixed_selection_rejects_each_changed_byte(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for offset in range(CACHE_FIXED_SELECTION_LENGTH):
+            changed = bytearray(kernel)
+            changed[CACHE_FIXED_SELECTION_START + offset] ^= 1
+            with self.subTest(offset=offset), self.assertRaisesRegex(ValueError, "cache fixed selection.*certificate"):
+                validate_boot_cache_fixed_selection(bytes(changed), map_text, 0x1000, 0x50000)
+
+    def test_cache_fixed_selection_rejects_old_low_slot_shift(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        changed = bytearray(kernel)
+        changed[CACHE_FIXED_SELECTION_START + 13:CACHE_FIXED_SELECTION_START + 17] = bytes.fromhex("41c1e310")
+        with self.assertRaisesRegex(ValueError, "cache fixed selection.*certificate"):
+            validate_boot_cache_fixed_selection(bytes(changed), map_text, 0x1000, 0x50000)
+
+    def test_cache_fixed_selection_rejects_misdirected_targets(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for address, symbol in (
+            (0x3095a, "cache_policy_type_at_segment.type_fixed_extract"),
+            (0x308eb, "cache_policy_type_at_segment.type_fixed_640"),
+            (0x3091d, "cache_policy_type_at_segment.type_fixed_768"),
+            (0x30a34, "cache_policy_type_at_segment.type_return"),
+            (0x308b6, "cache_policy_type_at_segment.type_fixed_512"),
+            (0x30979, "cache_policy_type_at_segment.type_variable"),
+        ):
+            old = f"{address:x} {address:x} 0 1 {symbol}\n"
+            new = f"{address + 1:x} {address + 1:x} 0 1 {symbol}\n"
+            bad = map_text.replace(old, new)
+            self.assertNotEqual(bad, map_text)
+            with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "cache fixed selection"):
+                validate_boot_cache_fixed_selection(kernel, bad, 0x1000, 0x50000)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map(entry=0x2000)

@@ -54,6 +54,7 @@ BOOT_CACHE_UC_PREFLIGHT_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheUc
 BOOT_CACHE_UC_ENDPOINTS_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheUcEndpoints.hex"
 BOOT_CACHE_UC_PAT_RETURN_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheUcPatReturn.hex"
 BOOT_CACHE_SEGMENT_ENTRY_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheSegmentEntry.hex"
+BOOT_CACHE_FIXED_SELECTION_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheFixedSelection.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -1424,6 +1425,37 @@ def validate_boot_cache_segment_entry(kernel: bytes, map_text: str, text_start: 
             fail("cache segment entry relative target disagrees with linker map")
 
 
+def validate_boot_cache_fixed_selection(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind all fixed MTRR selection branches, extraction, and output store."""
+    start = _map_value(map_text, "cache_policy_type_at_segment") + 87
+    prefix = "cache_policy_type_at_segment."
+    expected = bytes.fromhex(BOOT_CACHE_FIXED_SELECTION_HEX.read_text(encoding="ascii"))
+    if len(expected) != 228 or not text_start <= start < start + 228 <= text_end:
+        fail("cache fixed selection certificate window is invalid")
+    if kernel[start:start + 228] != expected:
+        fail("linked cache fixed selection differs from certificate")
+    for offset, symbol in (
+        (197, "type_fixed_extract"),
+        (86, "type_fixed_640"),
+        (136, "type_fixed_768"),
+        (33, "type_fixed_512"),
+        (228, "type_variable"),
+    ):
+        if start + offset != _map_value(map_text, prefix + symbol):
+            fail("cache fixed selection entry disagrees with linker map")
+    for pos, width, next_pc, symbol in (
+        (29, 4, 33, "type_fixed_extract"),
+        (41, 1, 42, "type_fixed_640"),
+        (85, 1, 86, "type_fixed_extract"),
+        (94, 1, 95, "type_fixed_768"),
+        (135, 1, 136, "type_fixed_extract"),
+        (224, 4, 228, "type_return"),
+    ):
+        target = start + next_pc + struct.unpack_from("<b" if width == 1 else "<i", kernel, start + pos)[0]
+        if target != _map_value(map_text, prefix + symbol) or not text_start <= target < text_end:
+            fail("cache fixed selection relative target disagrees with linker map")
+
+
 def validate_boot_overlap_calls(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Certify the first three planner overlap CALL and TEST/JNE sites."""
     planner = _map_value(map_text, "boot_map_plan_build")
@@ -1557,6 +1589,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_cache_uc_endpoints(kernel, map_text, text_address, text_address + text_size)
     validate_boot_cache_uc_pat_return(kernel, map_text, text_address, text_address + text_size)
     validate_boot_cache_segment_entry(kernel, map_text, text_address, text_address + text_size)
+    validate_boot_cache_fixed_selection(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),

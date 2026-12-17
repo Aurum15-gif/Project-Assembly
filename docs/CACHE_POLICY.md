@@ -64,6 +64,13 @@ and out-of-width addresses. The normalized fixed/variable MTRR records remain
 a captured snapshot and are not reread by this helper; any MTRR change requires
 a fresh `cache_policy_capture` before mapping publication.
 
+M575 corrects the first fixed-MTRR register's 64-KiB byte selection: the
+index is retained as 0..7, then scaled by eight only at byte extraction.
+Previously the extra left shift caused the masked x86 shift count to be
+zero for all eight intervals. The same-length correction preserves linked
+addresses. Fixed range boundaries and the remaining fixed registers retain
+their existing behavior.
+
 ### `cache_policy_verify_live_snapshot` — Milestone 151
 
 Input: a validated `CACHE_POLICY_INFO *`. The verifier re-reads IA32_PAT,
