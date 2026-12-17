@@ -205,11 +205,17 @@ theorem preserved_if (p : Prop) [Decidable p] (a b : Nat × State) (s : State)
   · rw [ite_eq_left h]; exact ha
   · rw [ite_eq_right h]; exact hb
 
+set_option maxHeartbeats 2000000 in
 theorem addr_preserved (o : Operands) (s : State) (pc : Nat) :
-    Preserved (pc, addressState o s) s := ⟨rfl, rfl, rfl, rfl⟩
+    Preserved (pc, addressState o s) s := by
+  unfold Preserved addressState
+  exact ⟨rfl, rfl, rfl, rfl⟩
 
+set_option maxHeartbeats 2000000 in
 theorem row_preserved (o : Operands) (s : State) (pc : Nat) :
-    Preserved (pc, rowState o s) s := ⟨rfl, rfl, rfl, rfl⟩
+    Preserved (pc, rowState o s) s := by
+  unfold Preserved rowState addressState
+  exact ⟨rfl, rfl, rfl, rfl⟩
 
 set_option maxHeartbeats 1000000 in
 theorem step_preserves (o : Operands) (l : Layout) (s : State) :
