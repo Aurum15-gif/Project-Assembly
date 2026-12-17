@@ -1299,3 +1299,40 @@ rejection, not the planner's later error code. The common rejection
 handler, later input checks, earlier planner loads/frame stores, physical
 stack effects, and remaining mapping/descriptor/cache paths are open.
 No executable bytes or existing tests change. Exact-head CI required.
+
+
+M540 exact-head validation: PR #468, head
+f8ca2fe6d3f7787cd9b7cf8fef74e399703f88e9, Actions run 50009804225.
+Lean 4.37.0 built all 76 targets with warnings treated as errors.
+The axiom audit checked 3,600 declarations and found only the allowlisted
+propext, Classical.choice and Quot.sound; the unchecked-proof fixture was
+rejected as expected. The native build, artifact checks, QEMU/OVMF boot and
+all required CPL3, NMI, machine-check and double-fault tests passed.
+The optional Debian login-shell baseline was skipped. Auto-merge produced
+4b9c7e0b1c7676ecfaf33c1aabbc7d53b94b9f57.
+
+## Planner entry frame and context loads (M541)
+
+BootPlannerEntry.lean certifies the first 120 linked bytes of
+boot_map_plan_build, from the null/alignment entry guards through the
+six callee-saved pushes, 56-byte local reservation, context flags and
+reserved checks, four source-pointer loads, plan-pointer null/alignment/
+overflow checks, and the saved plan-pointer local. The artifact verifier
+compares the complete byte window and resolves both early-return branches
+and all five context-rejection branches against their linked local labels.
+
+The PC-indexed model proves the accepted path's register assignments,
+saved-register order, stack adjustment, pointer validation and local
+write. It separately checks the null and misaligned context branches.
+The frame arithmetic proves that an ABI-entry RSP of 8 mod 16 becomes
+16-byte aligned after the 104-byte frame, and that the saved local lies
+inside the local area below the saved-register slots.
+
+Assumptions: stable mapped context bytes with the modeled field values,
+width-valid nonzero/aligned pointers, no wrapping plan end, a mapped stack
+with at least 104 bytes below entry RSP, and the SysV entry alignment for
+the frame-layout corollary. Pushes and the local store are represented as
+abstract writes; their physical stack translations and byte-level effects
+are not proved. The rejection handlers and all code after the local store
+remain outside this slice. No production instruction bytes change and no
+tests are retired. Exact-head CI required.

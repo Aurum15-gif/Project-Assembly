@@ -626,3 +626,4 @@ Notes:
 | M537 | Verify startup boot-map output context initialization | [progress note](progress/assembly-m537-progress-info.txt) |
 | M538 | Preserve startup context across linked range emission | [progress note](progress/assembly-m538-progress-info.txt) |
 | M539 | Verify complete linked planner overlap helper | [progress note](progress/assembly-m539-progress-info.txt) |
+| M540 | Verify first three linked planner overlap calls | [progress note](progress/assembly-m540-progress-info.txt) |

@@ -1,0 +1,24 @@
+M541 — Verify planner entry frame and context input loads
+
+BootPlannerEntry.lean certifies the first 120 linked bytes of
+boot_map_plan_build. The slice covers the null/alignment entry guards,
+six callee-saved pushes, 56-byte local reservation, RBX/RBP setup,
+context flags/reserved checks, four source-pointer loads, plan-pointer
+null/alignment/overflow checks and the saved plan-pointer local.
+
+The PC-indexed model proves the accepted path's register values, saved
+register order, stack adjustment and local write. Null and misaligned
+context pointers branch to the no-frame return; invalid context flags,
+reserved state, or plan-pointer checks branch to the context rejection
+label. The frame arithmetic shows the 104-byte frame aligns RSP from
+the SysV entry residue and keeps the plan-pointer local below the saved
+register slots. The post-link verifier compares every byte and resolves
+all seven conditional branch targets against the local linker symbols.
+
+Assumptions: stable mapped context bytes with the modeled field values,
+width-valid nonzero/aligned pointers, nonwrapping plan extent, and a mapped
+stack with at least 104 bytes below entry RSP. Pushes and the local store
+are abstract writes; physical stack translations and byte-level effects
+are not proved. Rejection handlers and code after the local store remain
+outside this slice. No production instruction bytes change and no tests
+are retired. Local Lean/NASM/QEMU unavailable; exact-head CI required.

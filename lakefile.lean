@@ -7,7 +7,10 @@ package projectAssemblyFormal where
 input_file ext4ValidatorBytes where
   path := "formal/ProjectAssembly/Ext4Validator.hex"
 
+input_file bootPlannerEntryBytes where
+  path := "formal/ProjectAssembly/BootPlannerEntry.hex"
+
 @[default_target]
 lean_lib ProjectAssembly where
   srcDir := "formal"
-  needs := #[ext4ValidatorBytes]
+  needs := #[ext4ValidatorBytes, bootPlannerEntryBytes]
