@@ -194,7 +194,7 @@ def validate_ext4_validator_caller(
 
     # The LEA in the original caller must resolve to that exact BSS page.
     lea = original_setup[1] + 44
-    if kernel[lea:lea + 3] != b"\\x48\\x8d\\x05":
+    if kernel[lea:lea + 3] != b"\x48\x8d\x05":
         fail("original-directory caller lost the RIP-relative scratch LEA")
     displacement = struct.unpack_from("<i", kernel, lea + 3)[0]
     if lea + 7 + displacement != scratch:
