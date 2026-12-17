@@ -25,3 +25,10 @@ Physical mappings, actual stack translations/memory effects, raw-map
 nonaliasing, seven later raw-map overlap calls, descriptor-array checks
 and callbacks remain open. No production instruction bytes change and no
 tests are retired. Local Lean/NASM/QEMU unavailable; exact-head CI required.
+
+M544 exact-head validation: PR #473, head d0a12a2355c8c0c76185485ca1107b8ec1be4a45,
+Actions run 50025890640. Lean 4.37.0 built 88 jobs with warnings treated
+as errors; axiom audit checked 4,484 declarations, only allowlisted
+propext, Classical.choice and Quot.sound; negative fixture rejected.
+Native build and UEFI boot validation succeeded. Auto-merge commit
+3ce57bc5a43bd8fc19949ea027e667d3f09503cf.

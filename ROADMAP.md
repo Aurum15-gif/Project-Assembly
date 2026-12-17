@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M544)
+## Stage 7 status and next steps (M545)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -341,7 +341,9 @@ Debian userland needs much more, in roughly this order:
    agreement with the memory-map descriptor count. All 13 conditional
    branches are bound to their linked input, descriptor, overflow or
    memory-map rejection labels.
-   Next prove the seven raw-map overlap CALL sites and the descriptor-array
+   M545 adds the 244-byte raw-map overlap call group, binding seven CALLs
+   and seven rejection branches and proving ordered helper outcomes and
+   the saved raw-map extent from M544. Next prove the descriptor-array
    validation/calls, then remaining context loads and page mappings,
    descriptor/cache callbacks, and actual stack/local preservation through
    the callback path, normalization, installation and rewalk, then block-copy

@@ -36,3 +36,4 @@ import ProjectAssembly.BootPlannerEntry
 import ProjectAssembly.BootPlannerPreflight
 import ProjectAssembly.BootPlannerOverlapRest
 import ProjectAssembly.BootPlannerRawMap
+import ProjectAssembly.BootPlannerRawOverlap

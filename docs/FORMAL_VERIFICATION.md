@@ -1444,3 +1444,33 @@ prove physical mappings, actual stack translations or memory effects,
 raw-map nonaliasing, the seven subsequent raw-map overlap calls, descriptor
 array validation, or later callbacks. No production instruction bytes
 change and no tests are retired. Exact-head CI required.
+
+M544 exact-head validation: PR #473, head d0a12a2355c8c0c76185485ca1107b8ec1be4a45,
+Actions run 50025890640. Lean 4.37.0 built 88 jobs with warnings treated
+as errors; axiom audit checked 4,484 declarations, only allowlisted
+propext, Classical.choice and Quot.sound; negative fixture rejected.
+Native build and UEFI boot validation succeeded. Auto-merge commit
+3ce57bc5a43bd8fc19949ea027e667d3f09503cf.
+
+## Raw-map overlap call group (M545)
+
+M545 — Raw UEFI map overlap calls
+
+BootPlannerRawOverlap.lean models the seven calls in the linked 244-byte
+window at planner PC 0x374 through 0x468 (exclusive). It connects the
+plan, output array, context and four source-record extents to the
+raw-map extent. The ordered helper composition returns the first
+nonzero result or continues after seven clear results. It proves
+the raw extent length from M544's accepted header bounds and the
+presence of the two abstract local writes. The post-link verifier
+checks each byte and all seven CALL and seven JNE targets; regression
+fixtures cover byte mutations and shared-symbol target mismatches.
+
+Remaining premises: saved stack locals are the actual current values,
+callee-saved register context and frame survive each call, operands
+represent machine-width values, and physical mappings/memory effects
+are correct. This is a scoped linked certificate and model refinement,
+not a complete CPU or planner proof. Descriptor-array validation and
+calls, remaining callbacks and physical stack/mapping refinement remain
+open. No production instructions change or tests retire. Exact-head
+CI required; local toolchain unavailable.
