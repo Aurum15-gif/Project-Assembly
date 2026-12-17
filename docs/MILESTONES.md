@@ -618,3 +618,4 @@ Notes:
 | M529 | Verify original directory validator caller buffer | [progress note](progress/assembly-m529-progress-info.txt) |
 | M530 | Verify linked kernel-data mapping request geometry | [progress note](progress/assembly-m530-progress-info.txt) |
 | M531 | Verify linked boot-map range publication | [progress note](progress/assembly-m531-progress-info.txt) |
+| M532 | Verify linked boot-map range entry guards | [progress note](progress/assembly-m532-progress-info.txt) |

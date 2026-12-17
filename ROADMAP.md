@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M532)
+## Stage 7 status and next steps (M533)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -302,7 +302,10 @@ Debian userland needs much more, in roughly this order:
    conditional on the earlier descriptor/cache/address guards and abstract
    nonaliasing record memory. M532 models the linked range entry guards,
    including width and permission checks, and composes with publication.
-   Next prove physical memory/stack refinement, descriptor/cache callbacks,
+   M533 certifies the frame and return and proves address-indexed QWORD
+   save/restore and return-word preservation under nonwrapping/alignment
+   and frame-preservation premises. Next prove physical byte/mapping and
+   plan-store disjointness, descriptor/cache callbacks,
    normalization, installation and rewalk, then block-copy
    semantics and the alternate caller/direct-map arena provenance, followed
    by reference updates, pin-map construction and the reclamation loop.

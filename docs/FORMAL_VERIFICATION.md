@@ -1070,3 +1070,31 @@ Physical context loads, stack and record store refinement, descriptor
 ownership, cache-policy callback, normalization, installation, rewalk,
 activation and ext4 callback semantics are still open. No executable
 kernel bytes or existing tests change; exact-head CI is required.
+
+M532 exact-head validation: PR #460, head
+d1ebe473c9af60c8036fa2de33a45ffe7e709fa7, Actions run 49994510145.
+Both mandatory jobs passed, including Lean 4.37.0 --wfail, the 2,982-declaration
+axiom audit (only propext, Classical.choice, Quot.sound), negative proof
+fixture, native build, artifact audits and all required QEMU tests.
+The opt-in Debian login-shell baseline was skipped. Auto-merge produced
+feb7f6a75fa2fafdf231bd7b2606b46a94487e88.
+
+## Range-emission stack frame (M533)
+
+`BootRangeStack.lean` certifies the 14-byte save sequence (already within
+M532's guard certificate) and the 15-byte shared return. The native artifact
+verifier checks both windows. Its address-indexed QWORD memory model stores
+the six saved registers at distinct descending addresses and reserves an
+untouched local slot. `restore_savedWords` proves that the POP/RET model
+restores every register and reads the original return word.
+`linkedFrame_refines` composes the certified windows with a middle
+execution preserving the saved words, proves final RSP = entry RSP + 8,
+16-byte frame alignment, and untouched local and return words on entry.
+
+Assumptions: width-valid QWORD values, mapped nonaliasing aligned stack
+words, nonwrapping stack bounds, middle execution retaining frame RSP and
+preserving the saved/return words, abstract QWORD ISA effects.
+The actual byte representation, plan/context/range store disjointness,
+physical mappings, descriptor/cache callbacks, normalization, installation,
+rewalk and remaining kernel are not proved. No kernel instruction bytes
+or existing tests change; exact-head CI is required.
