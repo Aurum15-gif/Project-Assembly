@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M517)
+## Stage 7 status and next steps (M518)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -273,10 +273,13 @@ Debian userland needs much more, in roughly this order:
    and RSP, returns status 2 in RAX, and that the pre-prologue invalid path
    returns status 1. M517 executes the linked first record-loop prelude:
    cursor comparison, conditional EBP status reset, and the empty-directory
-   branch. Next prove record-body decoding and memory-read bounds, the
-   R10D/R12D cursor increment and loop back-edge, full-scan completion,
-   caller mapping guarantees, reference updates, pin-map construction and
-   reclamation loop.
+   branch. M518 executes the linked eight-instruction remaining-in-block
+   macro and proves its RBX result equals the bounded directory/block span.
+   Next prove the minimum eight-byte header guard and R11 record pointer,
+   then decode name length and record length, establish record-body memory
+   bounds, prove the R10D/R12D cursor increment and loop back-edge, and
+   continue through full-scan completion, caller mapping guarantees,
+   reference updates, pin-map construction and reclamation loop.
 3. **Processes.** `fork`/`vfork`/`clone` with copied or copy-on-write address
    spaces and descriptor tables; `execve` from a running process, reusing
    `kernel_run_init`'s pipeline and `#!` handling; `wait4`/`waitid`,

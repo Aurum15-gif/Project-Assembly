@@ -7,7 +7,7 @@ open ProjectAssembly.Ext4
 
 /--
 The subset of architectural state needed by the validator's entry guards,
-callee-saved prologue, first record-loop prelude and return paths. Register
+callee-saved prologue, record-loop prelude and remaining-span macro, and return paths. Register
 inputs are unsigned 64-bit values; only CF and ZF are retained because the
 modeled conditional branches consume those flags.
 -/
@@ -85,7 +85,7 @@ def executeGuardScalar (op : Op) (state : GuardState) : Option GuardState :=
   | .cmpEdx immediate =>
       let flags := x86Cmp32 state.rdx immediate.val
       some { state with carry := flags.carry, zero := flags.zero }
-  | .leaMask false =>
+  | .leaMask _ =>
       some { state with rax := sub32 state.rdx 1 }
   | .testEdxEax =>
       let result := and32 state.rdx state.rax
@@ -108,6 +108,22 @@ def executeGuardScalar (op : Op) (state : GuardState) : Option GuardState :=
   | .cmpR10Rsi =>
       let flags := guardCmp64 state.r10 state.rsi
       some { state with carry := flags.carry, zero := flags.zero }
+  | .andEaxR10d =>
+      some { state with rax := and32 state.rax state.r10 }
+  | .movEbxEdx =>
+      some { state with rbx := state.rdx % word32Modulus }
+  | .subEbxEax =>
+      some { state with rbx := sub32 state.rbx state.rax }
+  | .movEaxEsi =>
+      some { state with rax := state.rsi % word32Modulus }
+  | .subEaxR10d =>
+      some { state with rax := sub32 state.rax state.r10 }
+  | .cmpEbxEax =>
+      let flags := x86Cmp32 state.rbx state.rax
+      some { state with carry := flags.carry, zero := flags.zero }
+  | .cmovaEbxEax =>
+      let flags : X86UnsignedCmp := { carry := state.carry, zero := state.zero }
+      some { state with rbx := if x86Ja flags then state.rax else state.rbx }
   | .movEaxEbp =>
       some { state with rax := state.rbp % word32Modulus }
   | .movEax immediate =>
@@ -1122,5 +1138,188 @@ theorem linked_fetch_je_end {kernel : List Nat} {base : Nat}
     (kernel.drop (base + 0x65)).take 6 =
       (⟨0x65, .jcc .equal .near 0x109⟩ : Line).bytes := by
   exact linked_fetch linked fetch_je_end
+
+
+/-- Run the eight linked instructions implementing EXT4_REMAINING_IN_BLOCK. -/
+def runGuardUntilMacroBoundary (fuel pc : Nat) (state : GuardState) :
+    Option (Nat × GuardState) :=
+  if pc = 0x80 then some (pc, state)
+  else
+    match fuel with
+    | 0 => none
+    | fuel + 1 =>
+        match executeGuardAt pc state with
+        | none => none
+        | some (next, nextState) =>
+            runGuardUntilMacroBoundary fuel next nextState
+
+/--
+Execute the production eight-instruction remaining-in-block macro from the
+record-loop entry. M517 establishes that R10 is zero on the first record.
+-/
+def remainingInBlockMacroExecution (state : GuardState) :
+    Option (Nat × GuardState) :=
+  runGuardUntilMacroBoundary 8 0x6b state
+
+/-- Exact instruction identities for EXT4_REMAINING_IN_BLOCK. -/
+theorem fetch_lea_remaining :
+    fetch 0x6b = some ⟨0x6b, .leaMask true⟩ := by decide +kernel
+
+theorem fetch_and_remaining :
+    fetch 0x6f = some ⟨0x6f, .andEaxR10d⟩ := by decide +kernel
+
+theorem fetch_mov_ebx_edx :
+    fetch 0x72 = some ⟨0x72, .movEbxEdx⟩ := by decide +kernel
+
+theorem fetch_sub_ebx_eax :
+    fetch 0x74 = some ⟨0x74, .subEbxEax⟩ := by decide +kernel
+
+theorem fetch_mov_eax_esi :
+    fetch 0x76 = some ⟨0x76, .movEaxEsi⟩ := by decide +kernel
+
+theorem fetch_sub_eax_r10d :
+    fetch 0x78 = some ⟨0x78, .subEaxR10d⟩ := by decide +kernel
+
+theorem fetch_cmp_ebx_eax :
+    fetch 0x7b = some ⟨0x7b, .cmpEbxEax⟩ := by decide +kernel
+
+theorem fetch_cmova_ebx_eax :
+    fetch 0x7d = some ⟨0x7d, .cmovaEbxEax⟩ := by decide +kernel
+
+@[simp] theorem executeGuardAt_lea_remaining (state : GuardState) :
+    executeGuardAt 0x6b state =
+      some (0x6f, { state with rax := sub32 state.rdx 1 }) := by
+  simp [executeGuardAt, fetch_lea_remaining, executeGuardScalar,
+    Line.after, Line.bytes, Op.encode]
+
+@[simp] theorem executeGuardAt_and_remaining (state : GuardState) :
+    executeGuardAt 0x6f state =
+      some (0x72, { state with rax := and32 state.rax state.r10 }) := by
+  simp [executeGuardAt, fetch_and_remaining, executeGuardScalar,
+    Line.after, Line.bytes, Op.encode]
+
+@[simp] theorem executeGuardAt_mov_ebx_edx (state : GuardState) :
+    executeGuardAt 0x72 state =
+      some (0x74, { state with rbx := state.rdx % word32Modulus }) := by
+  simp [executeGuardAt, fetch_mov_ebx_edx, executeGuardScalar,
+    Line.after, Line.bytes, Op.encode]
+
+@[simp] theorem executeGuardAt_sub_ebx_eax (state : GuardState) :
+    executeGuardAt 0x74 state =
+      some (0x76, { state with rbx := sub32 state.rbx state.rax }) := by
+  simp [executeGuardAt, fetch_sub_ebx_eax, executeGuardScalar,
+    Line.after, Line.bytes, Op.encode]
+
+@[simp] theorem executeGuardAt_mov_eax_esi (state : GuardState) :
+    executeGuardAt 0x76 state =
+      some (0x78, { state with rax := state.rsi % word32Modulus }) := by
+  simp [executeGuardAt, fetch_mov_eax_esi, executeGuardScalar,
+    Line.after, Line.bytes, Op.encode]
+
+@[simp] theorem executeGuardAt_sub_eax_r10d (state : GuardState) :
+    executeGuardAt 0x78 state =
+      some (0x7b, { state with rax := sub32 state.rax state.r10 }) := by
+  simp [executeGuardAt, fetch_sub_eax_r10d, executeGuardScalar,
+    Line.after, Line.bytes, Op.encode]
+
+@[simp] theorem executeGuardAt_cmp_ebx_eax (state : GuardState) :
+    executeGuardAt 0x7b state =
+      some (0x7d, { state with
+        carry := (x86Cmp32 state.rbx state.rax).carry
+        zero := (x86Cmp32 state.rbx state.rax).zero }) := by
+  simp [executeGuardAt, fetch_cmp_ebx_eax, executeGuardScalar,
+    Line.after, Line.bytes, Op.encode]
+
+@[simp] theorem executeGuardAt_cmova_ebx_eax (state : GuardState) :
+    executeGuardAt 0x7d state =
+      some (0x80, { state with
+        rbx := if x86Ja { carry := state.carry, zero := state.zero }
+          then state.rax else state.rbx }) := by
+  simp [executeGuardAt, fetch_cmova_ebx_eax, executeGuardScalar,
+    Line.after, Line.bytes, Op.encode]
+
+/--
+The linked macro computes the M509 remaining span for the first record
+(offset zero), including 32-bit register truncation and CMOVA's unsigned
+condition. RAX holds the directory size and RBX holds the minimum of the
+directory and block spans; CF/ZF retain the preceding CMP result.
+-/
+theorem remainingInBlockMacroExecution_refines (state : GuardState)
+    (hOffset : state.r10 = 0)
+    (hSize : state.rsi ≤ 4194304)
+    (hBlock : state.rdx = 1024 ∨ state.rdx = 2048 ∨ state.rdx = 4096) :
+    remainingInBlockMacroExecution state =
+      some (0x80, { state with
+        rax := state.rsi
+        rbx := remainingInBlock state.rsi state.rdx 0
+        carry := (x86Cmp32 state.rdx state.rsi).carry
+        zero := (x86Cmp32 state.rdx state.rsi).zero }) := by
+  have hSizeLt : state.rsi < word32Modulus := by
+    change state.rsi < 4294967296
+    omega
+  have hBlockLt : state.rdx < word32Modulus := by
+    change state.rdx < 4294967296
+    rcases hBlock with h | h | h <;> omega
+  have hCmovaMin :
+      (if x86Ja (x86Cmp32 state.rdx state.rsi) then state.rsi else state.rdx) =
+        remainingInBlock state.rsi state.rdx 0 := by
+    rw [x86Ja_cmp32_eq state.rdx state.rsi hBlockLt hSizeLt]
+    simp only [decide_eq_true_eq]
+    change cmovaAfterUnsignedCompare state.rdx state.rsi = _
+    rw [cmovaAfterUnsignedCompare_eq_min]
+    simp [remainingInBlock, Nat.min_comm]
+  simp [remainingInBlockMacroExecution, runGuardUntilMacroBoundary,
+    hOffset, and32, sub32, truncate32]
+  simp [Nat.mod_eq_of_lt hSizeLt, Nat.mod_eq_of_lt hBlockLt]
+  exact hCmovaMin
+
+/-- Every macro instruction is covered by M510's linked-byte premise. -/
+theorem linked_fetch_lea_remaining {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x6b)).take 4 =
+      (⟨0x6b, .leaMask true⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_lea_remaining
+
+theorem linked_fetch_and_remaining {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x6f)).take 3 =
+      (⟨0x6f, .andEaxR10d⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_and_remaining
+
+theorem linked_fetch_mov_ebx_edx {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x72)).take 2 =
+      (⟨0x72, .movEbxEdx⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_mov_ebx_edx
+
+theorem linked_fetch_sub_ebx_eax {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x74)).take 2 =
+      (⟨0x74, .subEbxEax⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_sub_ebx_eax
+
+theorem linked_fetch_mov_eax_esi {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x76)).take 2 =
+      (⟨0x76, .movEaxEsi⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_mov_eax_esi
+
+theorem linked_fetch_sub_eax_r10d {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x78)).take 3 =
+      (⟨0x78, .subEaxR10d⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_sub_eax_r10d
+
+theorem linked_fetch_cmp_ebx_eax {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x7b)).take 2 =
+      (⟨0x7b, .cmpEbxEax⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_cmp_ebx_eax
+
+theorem linked_fetch_cmova_ebx_eax {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x7d)).take 3 =
+      (⟨0x7d, .cmovaEbxEax⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_cmova_ebx_eax
 
 end ProjectAssembly.Ext4.Validator

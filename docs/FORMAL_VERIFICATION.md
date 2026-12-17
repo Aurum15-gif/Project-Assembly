@@ -557,3 +557,33 @@ The saved-value stack remains abstract; M510's linker/post-link comparison
 and the x86 ISA interpretation remain trusted. M509's algorithm-level scan
 theorem is not, by itself, an implementation refinement proof. No
 whole-validator or whole-kernel formal verification claim is permitted.
+
+
+## Linked validator remaining-in-block macro execution (M518)
+
+M518 extends the partial interpreter with the eight scalar instructions in
+the production `EXT4_REMAINING_IN_BLOCK` expansion at offsets 0x6b–0x7d:
+`LEA EAX,[EDX-1]`, `AND EAX,R10D`, `MOV EBX,EDX`,
+`SUB EBX,EAX`, `MOV EAX,ESI`, `SUB EAX,R10D`,
+`CMP EBX,EAX`, and `CMOVA EBX,EAX`. The semantics include 32-bit
+truncation, wrapping subtraction, unsigned comparison flags and CMOVA's
+CF=0/ZF=0 condition.
+
+`remainingInBlockMacroExecution_refines` proves that, from the first
+record-loop entry where M517 establishes R10=0, the linked instruction
+sequence leaves RAX equal to the directory size and RBX equal to
+`remainingInBlock size block 0` (the minimum of the directory and block
+spans). CF/ZF are preserved from the final CMP EBX,EAX. Preconditions are
+the 4 MiB directory-size bound, a supported 1024/2048/4096-byte block size,
+and the zero initial record offset. Every instruction fetch is connected to
+M510's linked kernel interval by `linked_fetch`.
+
+This milestone stops before `CMP EBX,8; JB .bad` and `LEA R11,[RDI+R10]`.
+It therefore does not yet prove that the eight-byte header is available or
+that the resulting record pointer is within the caller's buffer, and it
+does not execute any header/name/record-length loads. The record parser,
+cursor increment/back-edge, complete-scan behavior, caller memory mapping,
+reference updates, pinning, reclamation, physical stack memory and the rest
+of the kernel and bootloader remain open. The x86 ISA interpretation and
+M510 linker/post-link comparison remain trusted. No whole-validator or
+whole-kernel formal verification claim is permitted.
