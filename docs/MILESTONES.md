@@ -639,3 +639,4 @@ Notes:
 | M550 | Certify plan and output-range initialization | [progress note](progress/assembly-m550-progress-info.txt) |
 | M551 | Certify four kernel-section emission calls | [progress note](progress/assembly-m551-progress-info.txt) |
 | M552 | Certify BootInfo-page emission sequence | [progress note](progress/assembly-m552-progress-info.txt) |
+| M553 | Certify raw memory-map page extent and emission | [progress note](progress/assembly-m553-progress-info.txt) |
