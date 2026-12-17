@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M514)
+## Stage 7 status and next steps (M515)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -266,8 +266,10 @@ Debian userland needs much more, in roughly this order:
    `ext4BlockGuard` accepts. M513 adds value-level execution of the linked RSI 4 MiB cache-size compare/JA
    guard, connecting its fallthrough to the overflow-check entry exactly when
    `size ≤ 4194304`. M514 proves the linked R8D FILETYPE CMP/JA guard reaches
-   the prologue exactly for flag values 0 and 1. Next prove the register-save
-   and scan initialization sequence, then continue through the record loop,
+   the prologue exactly for flag values 0 and 1. M515 models the three linked
+   callee-saved pushes, their abstract saved-value stack and RSP adjustment,
+   then proves EBP/R10 initialization and the resulting SysV stack alignment.
+   Next prove the epilogue pops and return-value path, then the record loop,
    caller memory bounds, reference updates, complete reference scan, pin-map
    construction and reclamation loop.
 3. **Processes.** `fork`/`vfork`/`clone` with copied or copy-on-write address
