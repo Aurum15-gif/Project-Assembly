@@ -22,6 +22,7 @@ from verify_artifacts import (
     BOOT_OVERLAP_HEX,
     BOOT_OVERLAP_CALLS_HEX,
     BOOT_PLANNER_ENTRY_HEX,
+    BOOT_PLANNER_PREFLIGHT_HEX,
     KERNEL_MAGIC,
     main as verify_main,
     validate_ap_trampoline,
@@ -75,6 +76,8 @@ OVERLAP_START = 0x3DA50
 OVERLAP_CALLS_START = PLAN_ENTRY + 0x144
 PLANNER_ENTRY_START = PLAN_ENTRY
 PLANNER_ENTRY_LENGTH = 120
+PLANNER_PREFLIGHT_START = PLAN_ENTRY + 0x78
+PLANNER_PREFLIGHT_LENGTH = 204
 
 
 def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
@@ -108,6 +111,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     image[OVERLAP_CALLS_START:OVERLAP_CALLS_START + 105] = calls
     planner_entry = bytes.fromhex(BOOT_PLANNER_ENTRY_HEX.read_text(encoding="ascii"))
     image[PLANNER_ENTRY_START:PLANNER_ENTRY_START + PLANNER_ENTRY_LENGTH] = planner_entry
+    planner_preflight = bytes.fromhex(BOOT_PLANNER_PREFLIGHT_HEX.read_text(encoding="ascii"))
+    image[PLANNER_PREFLIGHT_START:PLANNER_PREFLIGHT_START + PLANNER_PREFLIGHT_LENGTH] = planner_preflight
     symbols = (
         (OVERLAP_START, "boot_map_ranges_overlap"),
         (0x1C2920, "boot_map_plan_info_record"),
@@ -123,6 +128,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (PLAN_ENTRY, "boot_map_plan_build"),
         (PLAN_ENTRY + 0xC39, "boot_map_plan_build.plan_context"),
         (PLAN_ENTRY + 0xC94, "boot_map_plan_build.plan_input_ret"),
+        (PLAN_ENTRY + 0xC40, "boot_map_plan_build.plan_capacity"),
+        (PLAN_ENTRY + 0xC6A, "boot_map_plan_build.plan_overflow"),
         (VALIDATOR_START, "ext4_validate_directory"),
         (VALIDATOR_START, "ext4_validate_directory_impl"),
         (STREAM_FRAME_START, "ext4_directory_stream_lookup"),
@@ -449,6 +456,41 @@ class ArtifactVerifierTests(unittest.TestCase):
         bad = map_text.replace(old, new)
         self.assertNotEqual(bad, map_text)
         with self.assertRaisesRegex(ValueError, "boot-planner entry branch target"):
+            validate_kernel(kernel, bad)
+
+    def test_boot_planner_preflight_rejects_each_changed_byte(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for offset in range(PLANNER_PREFLIGHT_LENGTH):
+            changed = bytearray(kernel)
+            changed[PLANNER_PREFLIGHT_START + offset] ^= 1
+            with self.subTest(offset=offset), self.assertRaisesRegex(ValueError, "boot-planner preflight.*certificate"):
+                validate_kernel(bytes(changed), map_text)
+
+    def test_boot_planner_preflight_rejects_misdirected_context_branch(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        old = f"{PLAN_ENTRY + 0xC39:x} {PLAN_ENTRY + 0xC39:x} 0 1 boot_map_plan_build.plan_context\n"
+        new = f"{PLAN_ENTRY + 0xC3A:x} {PLAN_ENTRY + 0xC3A:x} 0 1 boot_map_plan_build.plan_context\n"
+        bad = map_text.replace(old, new)
+        self.assertNotEqual(bad, map_text)
+        with self.assertRaisesRegex(ValueError, "boot-planner preflight branch target"):
+            validate_kernel(kernel, bad)
+
+    def test_boot_planner_preflight_rejects_misdirected_capacity_branch(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        old = f"{PLAN_ENTRY + 0xC40:x} {PLAN_ENTRY + 0xC40:x} 0 1 boot_map_plan_build.plan_capacity\n"
+        new = f"{PLAN_ENTRY + 0xC41:x} {PLAN_ENTRY + 0xC41:x} 0 1 boot_map_plan_build.plan_capacity\n"
+        bad = map_text.replace(old, new)
+        self.assertNotEqual(bad, map_text)
+        with self.assertRaisesRegex(ValueError, "boot-planner preflight branch target"):
+            validate_kernel(kernel, bad)
+
+    def test_boot_planner_preflight_rejects_misdirected_overflow_branch(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        old = f"{PLAN_ENTRY + 0xC6A:x} {PLAN_ENTRY + 0xC6A:x} 0 1 boot_map_plan_build.plan_overflow\n"
+        new = f"{PLAN_ENTRY + 0xC6B:x} {PLAN_ENTRY + 0xC6B:x} 0 1 boot_map_plan_build.plan_overflow\n"
+        bad = map_text.replace(old, new)
+        self.assertNotEqual(bad, map_text)
+        with self.assertRaisesRegex(ValueError, "boot-planner preflight branch target"):
             validate_kernel(kernel, bad)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:
