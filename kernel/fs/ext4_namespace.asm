@@ -2012,6 +2012,7 @@ ext4_original_directory_lookup:
     %error "directory stream stack frame size changed"
 %endif
     sub rsp, 32
+ext4_original_directory_lookup_frame_ready:
     mov r12, rdi
     mov r13, rsi
     mov r14, rdx
@@ -2034,6 +2035,7 @@ ext4_original_directory_lookup:
     cmp [rax + EXT4_INODE_SIZE_LO], edx
     jne .bad
     mov rbx, rax
+ext4_original_directory_lookup_stream_setup:
     mov eax, [r12 + EXT4_NAMESPACE.block_size]
     mov [rsp + EXT4_DIRECTORY_STREAM.block_size], eax
     mov eax, [r12 + EXT4_NAMESPACE.inode_count]
@@ -2050,6 +2052,7 @@ ext4_original_directory_lookup:
     mov edx, r15d
     mov rcx, rsp
     call ext4_directory_stream_lookup
+ext4_original_directory_lookup_stream_setup_end:
     jmp .done
 .bad:
     mov rax, -5
