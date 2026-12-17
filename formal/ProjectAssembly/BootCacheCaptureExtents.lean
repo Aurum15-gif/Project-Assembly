@@ -360,26 +360,41 @@ def rangesExtentExecution (s : Machine) :=
 theorem cpuExtentExecution_pc (s : Machine) :
     (cpuExtentExecution s).map Prod.fst =
       some (if word64Modulus ≤ s.r12 + 64 then specLayout.overflowError else 22) := by
-  by_cases h : word64Modulus ≤ s.r12 + 64 <;>
+  by_cases h : word64Modulus ≤ s.r12 + 64
+  · have h' : word64Modulus - 64 ≤ s.r12 := by omega
     simp [cpuExtentExecution, runUntilBoundary, executeAt, fetch, listing,
-      executeScalar, updateRaxFlags, h, specLayout, Line.after, Line.bytes, Op.encode, little32,
-      word64Modulus]
+      executeScalar, updateRaxFlags, h', specLayout, Line.after, Line.bytes,
+      Op.encode, little32, word64Modulus]
+  · have h' : ¬ word64Modulus - 64 ≤ s.r12 := by omega
+    simp [cpuExtentExecution, runUntilBoundary, executeAt, fetch, listing,
+      executeScalar, updateRaxFlags, h', specLayout, Line.after, Line.bytes,
+      Op.encode, little32, word64Modulus]
 
 theorem pagingExtentExecution_pc (s : Machine) :
     (pagingExtentExecution s).map Prod.fst =
       some (if word64Modulus ≤ s.r13 + 64 then specLayout.overflowError else 45) := by
-  by_cases h : word64Modulus ≤ s.r13 + 64 <;>
+  by_cases h : word64Modulus ≤ s.r13 + 64
+  · have h' : word64Modulus - 64 ≤ s.r13 := by omega
     simp [pagingExtentExecution, runUntilBoundary, executeAt, fetch, listing,
-      executeScalar, updateRaxFlags, h, specLayout, Line.after, Line.bytes, Op.encode, little32,
-      word64Modulus]
+      executeScalar, updateRaxFlags, h', specLayout, Line.after, Line.bytes,
+      Op.encode, little32, word64Modulus]
+  · have h' : ¬ word64Modulus - 64 ≤ s.r13 := by omega
+    simp [pagingExtentExecution, runUntilBoundary, executeAt, fetch, listing,
+      executeScalar, updateRaxFlags, h', specLayout, Line.after, Line.bytes,
+      Op.encode, little32, word64Modulus]
 
 theorem infoExtentExecution_pc (s : Machine) :
     (infoExtentExecution s).map Prod.fst =
       some (if word64Modulus ≤ s.rbx + 152 then specLayout.overflowError else 70) := by
-  by_cases h : word64Modulus ≤ s.rbx + 152 <;>
+  by_cases h : word64Modulus ≤ s.rbx + 152
+  · have h' : word64Modulus - 152 ≤ s.rbx := by omega
     simp [infoExtentExecution, runUntilBoundary, executeAt, fetch, listing,
-      executeScalar, updateRaxFlags, h, specLayout, Line.after, Line.bytes, Op.encode, little32,
-      word64Modulus]
+      executeScalar, updateRaxFlags, h', specLayout, Line.after, Line.bytes,
+      Op.encode, little32, word64Modulus]
+  · have h' : ¬ word64Modulus - 152 ≤ s.rbx := by omega
+    simp [infoExtentExecution, runUntilBoundary, executeAt, fetch, listing,
+      executeScalar, updateRaxFlags, h', specLayout, Line.after, Line.bytes,
+      Op.encode, little32, word64Modulus]
 
 theorem rangeProduct_fits (s : Machine) (capacity : s.r15 ≤ 32) :
     s.r15 * 24 < word64Modulus := by
@@ -396,50 +411,61 @@ theorem rangeProduct_signedFits (s : Machine) (capacity : s.r15 ≤ 32) :
 theorem rangesExtentExecution_pc (s : Machine) (capacity : s.r15 ≤ 32) :
     (rangesExtentExecution s).map Prod.fst =
       some (if word64Modulus ≤ s.rbp + s.r15 * 24 then specLayout.overflowError else 96) := by
+  have productBound : s.r15 * 24 < word64Modulus := rangeProduct_fits s capacity
+  have productMod : s.r15 * 24 % word64Modulus = s.r15 * 24 :=
+    Nat.mod_eq_of_lt productBound
   have noSignedOverflow : ¬ 2 ^ 63 ≤ s.r15 * 24 := by
     have bound := rangeProduct_signedFits s capacity
     omega
-  by_cases h : word64Modulus ≤ s.rbp + s.r15 * 24 <;>
+  by_cases h : word64Modulus ≤ s.rbp + s.r15 * 24
+  · have h' : word64Modulus ≤ s.r15 * 24 % word64Modulus + s.rbp := by
+      rw [productMod]
+      omega
     simp [rangesExtentExecution, runUntilBoundary, executeAt, fetch, listing,
-      executeScalar, updateRaxFlags, updateRaxCarry, h, noSignedOverflow,
+      executeScalar, updateRaxFlags, updateRaxCarry, h, h', noSignedOverflow,
       specLayout, Line.after, Line.bytes, Op.encode, little32, word64Modulus]
-
+  · have h' : ¬ word64Modulus ≤ s.r15 * 24 % word64Modulus + s.rbp := by
+      rw [productMod]
+      omega
+    simp [rangesExtentExecution, runUntilBoundary, executeAt, fetch, listing,
+      executeScalar, updateRaxFlags, updateRaxCarry, h, h', noSignedOverflow,
+      specLayout, Line.after, Line.bytes, Op.encode, little32, word64Modulus]
 
 theorem cpuExtentExecution_words (s : Machine)
     (noOverflow : s.r12 + 64 < word64Modulus) :
     (cpuExtentExecution s).map (fun result =>
       (result.2.mem s.rsp, result.2.mem (s.rsp + 8))) =
       some (s.r12, s.r12 + 64) := by
-  have hnot : ¬ word64Modulus ≤ s.r12 + 64 := by omega
+  have hnot' : ¬ word64Modulus - 64 ≤ s.r12 := by omega
   have h0 : s.rsp ≠ s.rsp + 8 := by omega
   have h8 : s.rsp + 8 ≠ s.rsp := by omega
   simp [cpuExtentExecution, runUntilBoundary, executeAt, fetch, listing,
-    executeScalar, updateRaxFlags, hnot, h0, h8, writeQWord, specLayout,
-    Line.after, Line.bytes, Op.encode, little32, word64Modulus]
+    executeScalar, updateRaxFlags, noOverflow, hnot', h0, h8, writeQWord,
+    specLayout, Line.after, Line.bytes, Op.encode, little32, word64Modulus]
 
 theorem pagingExtentExecution_words (s : Machine)
     (noOverflow : s.r13 + 64 < word64Modulus) :
     (pagingExtentExecution s).map (fun result =>
       (result.2.mem (s.rsp + 16), result.2.mem (s.rsp + 24))) =
       some (s.r13, s.r13 + 64) := by
-  have hnot : ¬ word64Modulus ≤ s.r13 + 64 := by omega
+  have hnot' : ¬ word64Modulus - 64 ≤ s.r13 := by omega
   have h16 : s.rsp + 16 ≠ s.rsp + 24 := by omega
   have h24 : s.rsp + 24 ≠ s.rsp + 16 := by omega
   simp [pagingExtentExecution, runUntilBoundary, executeAt, fetch, listing,
-    executeScalar, updateRaxFlags, hnot, h16, h24, writeQWord, specLayout,
-    Line.after, Line.bytes, Op.encode, little32, word64Modulus]
+    executeScalar, updateRaxFlags, noOverflow, hnot', h16, h24, writeQWord,
+    specLayout, Line.after, Line.bytes, Op.encode, little32, word64Modulus]
 
 theorem infoExtentExecution_words (s : Machine)
     (noOverflow : s.rbx + 152 < word64Modulus) :
     (infoExtentExecution s).map (fun result =>
       (result.2.mem (s.rsp + 32), result.2.mem (s.rsp + 40))) =
       some (s.rbx, s.rbx + 152) := by
-  have hnot : ¬ word64Modulus ≤ s.rbx + 152 := by omega
+  have hnot' : ¬ word64Modulus - 152 ≤ s.rbx := by omega
   have h32 : s.rsp + 32 ≠ s.rsp + 40 := by omega
   have h40 : s.rsp + 40 ≠ s.rsp + 32 := by omega
   simp [infoExtentExecution, runUntilBoundary, executeAt, fetch, listing,
-    executeScalar, updateRaxFlags, hnot, h32, h40, writeQWord, specLayout,
-    Line.after, Line.bytes, Op.encode, little32, word64Modulus]
+    executeScalar, updateRaxFlags, noOverflow, hnot', h32, h40, writeQWord,
+    specLayout, Line.after, Line.bytes, Op.encode, little32, word64Modulus]
 
 theorem rangesExtentExecution_words (s : Machine)
     (capacity : s.r15 ≤ 32)
@@ -448,17 +474,21 @@ theorem rangesExtentExecution_words (s : Machine)
       (result.2.mem (s.rsp + 48), result.2.mem (s.rsp + 56))) =
       some (s.rbp, s.rbp + s.r15 * 24) := by
   have productBound : s.r15 * 24 < word64Modulus := rangeProduct_fits s capacity
+  have productMod : s.r15 * 24 % word64Modulus = s.r15 * 24 :=
+    Nat.mod_eq_of_lt productBound
+  have sumBound : s.r15 * 24 + s.rbp < word64Modulus := by omega
   have noSignedOverflow : ¬ 2 ^ 63 ≤ s.r15 * 24 := by
     have bound := rangeProduct_signedFits s capacity
     omega
-  have hnot : ¬ word64Modulus ≤ s.rbp + s.r15 * 24 := by omega
+  have hnotBranch : ¬ word64Modulus ≤ s.r15 * 24 % word64Modulus + s.rbp := by
+    rw [productMod]
+    omega
   have h48 : s.rsp + 48 ≠ s.rsp + 56 := by omega
   have h56 : s.rsp + 56 ≠ s.rsp + 48 := by omega
   simp [rangesExtentExecution, runUntilBoundary, executeAt, fetch, listing,
-    executeScalar, updateRaxFlags, updateRaxCarry, productBound,
-    noSignedOverflow, hnot, h48, h56, writeQWord, specLayout, Line.after, Line.bytes, Op.encode, little32,
-    word64Modulus]
-
+    executeScalar, updateRaxFlags, updateRaxCarry, productMod, sumBound,
+    noSignedOverflow, hnotBranch, h48, h56, writeQWord, specLayout,
+    Line.after, Line.bytes, Op.encode, little32, word64Modulus]
 
 def cpuPagingDisjointExecution (s : Machine) :=
   runUntilBoundary specLayout 124 7 96 s
