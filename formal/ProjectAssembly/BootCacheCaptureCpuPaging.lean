@@ -116,13 +116,13 @@ theorem execution_spec (c : Context) (s : State) :
   by_cases a : (features c &&& 4) = 0
   · simp_all [listing, run, expected] <;> omega
   by_cases b : (features c &&& 262144) = 0
-  · simp_all [listing, run, expected]
+  · simp_all [listing, run, expected] <;> omega
   by_cases d : (features c &&& 524288) = 0
-  · simp_all [listing, run, expected]
+  · simp_all [listing, run, expected] <;> omega
   by_cases p : (pagingFlags c &&& 1) = 0
-  · simp_all [listing, run, expected]
+  · simp_all [listing, run, expected] <;> omega
   by_cases lo : cpuWidth c < 32
-  · simp_all [listing, run, expected]
+  · simp_all [listing, run, expected] <;> omega
   by_cases hi : 52 < cpuWidth c
   · have nlt : ¬ cpuWidth c < 52 := by omega
     have ne : cpuWidth c ≠ 52 := by omega
@@ -147,17 +147,17 @@ theorem ready_iff (c : Context) (s : State) :
   by_cases a : (features c &&& 4) = 0
   · simp_all [expected, accepted] <;> omega
   by_cases b : (features c &&& 262144) = 0
-  · simp_all [expected, accepted]
+  · simp_all [expected, accepted] <;> omega
   by_cases d : (features c &&& 524288) = 0
-  · simp_all [expected, accepted]
+  · simp_all [expected, accepted] <;> omega
   by_cases p : (pagingFlags c &&& 1) = 0
-  · simp_all [expected, accepted]
+  · simp_all [expected, accepted] <;> omega
   by_cases lo : cpuWidth c < 32
   · have n : ¬ 32 ≤ cpuWidth c := by omega
-    simp_all [expected, accepted]
+    simp_all [expected, accepted] <;> omega
   by_cases hi : 52 < cpuWidth c
   · have n : ¬ cpuWidth c ≤ 52 := by omega
-    simp_all [expected, accepted]
+    simp_all [expected, accepted] <;> omega
   · have lower : 32 ≤ cpuWidth c := by omega
     have upper : cpuWidth c ≤ 52 := by omega
     by_cases eq : cpuWidth c = pagingWidth c <;> simp_all [expected, accepted] <;> omega
