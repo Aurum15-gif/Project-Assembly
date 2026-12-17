@@ -638,3 +638,4 @@ Notes:
 | M549 | Certify cache and kernel-image preflight | [progress note](progress/assembly-m549-progress-info.txt) |
 | M550 | Certify plan and output-range initialization | [progress note](progress/assembly-m550-progress-info.txt) |
 | M551 | Certify four kernel-section emission calls | [progress note](progress/assembly-m551-progress-info.txt) |
+| M552 | Certify BootInfo-page emission sequence | [progress note](progress/assembly-m552-progress-info.txt) |
