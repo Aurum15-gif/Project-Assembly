@@ -330,10 +330,10 @@ theorem callerValidatorState_spec (layout : KernelScratchLayout)
     s.rbx = inode ∧ s.rbp = block % word32Modulus ∧ s.r12 = inode ∧
     s.rsp = entryRsp - frameDelta originalFrameOps - 8 -
       frameDelta streamFrameOps - 8 := by
-  simp [callerValidatorState, runOriginalSetup, originalSetupOps, executeOriginalOp,
+  simp [callerValidatorState, runOriginalSetup, originalSetupOps,
     initialOriginalState, runStreamSetup, streamEntryFromOriginal, streamSetupOps,
     StreamCallState.toGuardState, frameDelta, originalFrameOps,
-    streamFrameOps, CallerOp.stackDelta]
+    streamFrameOps, CallerOp.stackDelta] <;> omega
 
 theorem callerStackAlignment (entryRsp : Nat)
     (hAbi : entryRsp % 16 = 8) (hRoom : 184 ≤ entryRsp) :
@@ -494,6 +494,8 @@ theorem linkedCallerValidatorReturn {kernel : List Nat} {base : Nat}
     rw [hRdi]
     unfold KernelScratchLayout.scratchAddress
     exact lt_of_le_of_lt (Nat.add_le_add_left hScratchBound _) layout.imageCanonical
+  have hBlock32 : block < word32Modulus := by
+    rcases hBlock with h | h | h <;> norm_num [word32Modulus, h]
   have hs : s.rsi < word64Modulus := by
     rw [hRsi, Nat.mod_eq_of_lt hBlock32]
     rcases hBlock with h | h | h <;> norm_num [word64Modulus, h]
