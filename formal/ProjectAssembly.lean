@@ -53,3 +53,4 @@ import ProjectAssembly.BootPlannerReturn
 import ProjectAssembly.BootDescriptorPreflight
 import ProjectAssembly.BootDescriptorScan
 import ProjectAssembly.BootCacheWrapper
+import ProjectAssembly.BootCacheRangePreflight

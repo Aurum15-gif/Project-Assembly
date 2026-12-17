@@ -42,6 +42,7 @@ from verify_artifacts import (
     BOOT_DESCRIPTOR_PREFLIGHT_HEX,
     BOOT_DESCRIPTOR_SCAN_HEX,
     BOOT_CACHE_WRAPPER_HEX,
+    BOOT_CACHE_RANGE_PREFLIGHT_HEX,
     KERNEL_MAGIC,
     main as verify_main,
     validate_ap_trampoline,
@@ -62,6 +63,7 @@ from verify_artifacts import (
     validate_boot_descriptor_preflight,
     validate_boot_descriptor_scan,
     validate_boot_cache_wrapper,
+    validate_boot_cache_range_preflight,
     validate_kernel,
     validate_pe,
 )
@@ -152,6 +154,8 @@ DESCRIPTOR_SCAN_START = DESCRIPTOR_PREFLIGHT_START + DESCRIPTOR_PREFLIGHT_LENGTH
 DESCRIPTOR_SCAN_LENGTH = 164
 CACHE_WRAPPER_START = DESCRIPTOR_SCAN_START + DESCRIPTOR_SCAN_LENGTH
 CACHE_WRAPPER_LENGTH = 40
+CACHE_RANGE_PREFLIGHT_START = 0x30f78
+CACHE_RANGE_PREFLIGHT_LENGTH = 121
 
 
 def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
@@ -225,6 +229,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     image[DESCRIPTOR_SCAN_START:DESCRIPTOR_SCAN_START + DESCRIPTOR_SCAN_LENGTH] = descriptor_scan
     wrapper = bytes.fromhex(BOOT_CACHE_WRAPPER_HEX.read_text(encoding="ascii"))
     image[CACHE_WRAPPER_START:CACHE_WRAPPER_START + CACHE_WRAPPER_LENGTH] = wrapper
+    cache_preflight = bytes.fromhex(BOOT_CACHE_RANGE_PREFLIGHT_HEX.read_text(encoding="ascii"))
+    image[CACHE_RANGE_PREFLIGHT_START:CACHE_RANGE_PREFLIGHT_START + CACHE_RANGE_PREFLIGHT_LENGTH] = cache_preflight
     symbols = (
         (OVERLAP_START, "boot_map_ranges_overlap"),
         (0x1C2920, "boot_map_plan_info_record"),
@@ -252,6 +258,10 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (0x3DC17, "boot_map_require_wb"),
         (0x3dc39, "boot_map_require_wb.wb_bad"),
         (0x30f78, "cache_policy_range_is_wb"),
+        (0x30f7f, "cache_policy_range_type_common"),
+        (0x31378, "cache_policy_range_type_common.wb_input"),
+        (0x31363, "cache_policy_range_type_common.wb_flags_error"),
+        (0x3136a, "cache_policy_range_type_common.wb_ledger"),
         (SECTION_ENTRY, "boot_map_emit_kernel_section"),
         (PLAN_ENTRY + 0xC30, "boot_map_plan_build.plan_helper_error"),
         (0x2717C0, "boot_map_plan_failure_stage"),
@@ -1162,6 +1172,29 @@ class ArtifactVerifierTests(unittest.TestCase):
             self.assertNotEqual(bad, map_text)
             with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "WB cache wrapper.*disagrees"):
                 validate_boot_cache_wrapper(kernel, bad, 0x1000, 0x50000)
+
+    def test_cache_range_preflight_rejects_each_changed_byte(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for offset in range(CACHE_RANGE_PREFLIGHT_LENGTH):
+            changed = bytearray(kernel)
+            changed[CACHE_RANGE_PREFLIGHT_START + offset] ^= 1
+            with self.subTest(offset=offset), self.assertRaisesRegex(ValueError, "WB cache range preflight.*certificate"):
+                validate_boot_cache_range_preflight(bytes(changed), map_text, 0x1000, 0x50000)
+
+    def test_cache_range_preflight_rejects_misdirected_targets(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for address, symbol in (
+            (0x30f7f, "cache_policy_range_type_common"),
+            (0x31378, "cache_policy_range_type_common.wb_input"),
+            (0x31363, "cache_policy_range_type_common.wb_flags_error"),
+            (0x3136a, "cache_policy_range_type_common.wb_ledger"),
+        ):
+            old = f"{address:x} {address:x} 0 1 {symbol}\n"
+            new = f"{address + 1:x} {address + 1:x} 0 1 {symbol}\n"
+            bad = map_text.replace(old, new)
+            self.assertNotEqual(bad, map_text)
+            with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "WB cache range preflight.*disagrees"):
+                validate_boot_cache_range_preflight(kernel, bad, 0x1000, 0x50000)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map(entry=0x2000)

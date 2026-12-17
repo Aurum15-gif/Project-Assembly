@@ -41,6 +41,7 @@ BOOT_PLANNER_RETURN_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerRetu
 BOOT_DESCRIPTOR_PREFLIGHT_HEX = ROOT / "formal" / "ProjectAssembly" / "BootDescriptorPreflight.hex"
 BOOT_DESCRIPTOR_SCAN_HEX = ROOT / "formal" / "ProjectAssembly" / "BootDescriptorScan.hex"
 BOOT_CACHE_WRAPPER_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheWrapper.hex"
+BOOT_CACHE_RANGE_PREFLIGHT_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheRangePreflight.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -1072,6 +1073,26 @@ def validate_boot_cache_wrapper(kernel: bytes, map_text: str, text_start: int, t
             fail("WB cache wrapper entry disagrees with linker map")
 
 
+def validate_boot_cache_range_preflight(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind the WB range entry frame and initial input/metadata guards."""
+    start = _map_value(map_text, "cache_policy_range_is_wb")
+    expected = bytes.fromhex(BOOT_CACHE_RANGE_PREFLIGHT_HEX.read_text(encoding="ascii"))
+    if len(expected) != 121 or not text_start <= start < start + 121 <= text_end:
+        fail("WB cache range preflight certificate window is invalid")
+    if kernel[start:start + 121] != expected:
+        fail("linked WB cache range preflight differs from certificate")
+    for pos, next_pc, suffix in (
+        (33, 37, "wb_input"), (46, 50, "wb_input"), (55, 59, "wb_input"),
+        (68, 72, "wb_input"), (81, 85, "wb_input"),
+        (95, 99, "wb_flags_error"), (107, 111, "wb_ledger"), (117, 121, "wb_ledger"),
+    ):
+        target = start + next_pc + struct.unpack_from("<i", kernel, start + pos)[0]
+        if target != _map_value(map_text, "cache_policy_range_type_common." + suffix) or not text_start <= target < text_end:
+            fail("WB cache range preflight relative target disagrees with linker map")
+    if start + 7 != _map_value(map_text, "cache_policy_range_type_common"):
+        fail("WB cache range preflight common entry disagrees with linker map")
+
+
 def validate_boot_overlap_calls(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Certify the first three planner overlap CALL and TEST/JNE sites."""
     planner = _map_value(map_text, "boot_map_plan_build")
@@ -1192,6 +1213,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_descriptor_preflight(kernel, map_text, text_address, text_address + text_size)
     validate_boot_descriptor_scan(kernel, map_text, text_address, text_address + text_size)
     validate_boot_cache_wrapper(kernel, map_text, text_address, text_address + text_size)
+    validate_boot_cache_range_preflight(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),
