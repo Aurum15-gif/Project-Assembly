@@ -625,3 +625,4 @@ Notes:
 | M536 | Verify startup boot-map allocation separation | [progress note](progress/assembly-m536-progress-info.txt) |
 | M537 | Verify startup boot-map output context initialization | [progress note](progress/assembly-m537-progress-info.txt) |
 | M538 | Preserve startup context across linked range emission | [progress note](progress/assembly-m538-progress-info.txt) |
+| M539 | Verify complete linked planner overlap helper | [progress note](progress/assembly-m539-progress-info.txt) |

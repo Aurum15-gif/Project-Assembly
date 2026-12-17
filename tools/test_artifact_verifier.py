@@ -20,6 +20,7 @@ from verify_artifacts import (
     BOOT_RANGE_STACK_HEX,
     BOOT_CONTEXT_INIT_HEX,
     BOOT_OVERLAP_HEX,
+    BOOT_OVERLAP_CALLS_HEX,
     KERNEL_MAGIC,
     main as verify_main,
     validate_ap_trampoline,
@@ -70,6 +71,7 @@ ROUND_START = SECTION_ENTRY + 0x26
 DATA_SETUP_START = PLAN_ENTRY + 0x7CB
 CONTEXT_SETUP_START = 0x1B9E
 OVERLAP_START = 0x3DA50
+OVERLAP_CALLS_START = PLAN_ENTRY + 0x144
 
 
 def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
@@ -99,6 +101,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     image[CONTEXT_SETUP_START:CONTEXT_SETUP_START + 60] = init
     overlap = bytes.fromhex(BOOT_OVERLAP_HEX.read_text(encoding="ascii"))
     image[OVERLAP_START:OVERLAP_START + 41] = overlap
+    calls = bytes.fromhex(BOOT_OVERLAP_CALLS_HEX.read_text(encoding="ascii"))
+    image[OVERLAP_CALLS_START:OVERLAP_CALLS_START + 105] = calls
     symbols = (
         (OVERLAP_START, "boot_map_ranges_overlap"),
         (0x1C2920, "boot_map_plan_info_record"),
@@ -395,6 +399,24 @@ class ArtifactVerifierTests(unittest.TestCase):
             changed[OVERLAP_START + offset] ^= 1
             with self.subTest(offset=offset), self.assertRaisesRegex(ValueError, "boot-overlap.*certificate"):
                 validate_kernel(bytes(changed), map_text)
+
+    def test_boot_overlap_calls_reject_each_changed_byte(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for offset in range(105):
+            changed = bytearray(kernel)
+            changed[OVERLAP_CALLS_START + offset] ^= 1
+            with self.subTest(offset=offset), self.assertRaisesRegex(ValueError, "boot-overlap calls.*certificate"):
+                validate_kernel(bytes(changed), map_text)
+
+    def test_boot_overlap_calls_reject_relocated_helper(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        changed = bytearray(kernel)
+        changed[OVERLAP_START + 0x40:OVERLAP_START + 0x40 + 41] = kernel[OVERLAP_START:OVERLAP_START + 41]
+        bad = map_text.replace("3da50 3da50 0 1 boot_map_ranges_overlap\n",
+                               "3da90 3da90 0 1 boot_map_ranges_overlap\n")
+        self.assertNotEqual(bad, map_text)
+        with self.assertRaisesRegex(ValueError, "boot-overlap calls.*destination"):
+            validate_kernel(bytes(changed), bad)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map(entry=0x2000)

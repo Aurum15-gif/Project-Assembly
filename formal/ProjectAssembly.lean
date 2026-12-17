@@ -31,3 +31,4 @@ import ProjectAssembly.BootAllocation
 import ProjectAssembly.BootContextInit
 import ProjectAssembly.BootContextPreserve
 import ProjectAssembly.BootOverlap
+import ProjectAssembly.BootOverlapCalls

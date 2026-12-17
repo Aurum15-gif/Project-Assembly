@@ -19,6 +19,7 @@ BOOT_RANGE_GUARD_HEX = ROOT / "formal" / "ProjectAssembly" / "BootRangeGuard.hex
 BOOT_RANGE_STACK_HEX = ROOT / "formal" / "ProjectAssembly" / "BootRangeStack.hex"
 BOOT_CONTEXT_INIT_HEX = ROOT / "formal" / "ProjectAssembly" / "BootContextInit.hex"
 BOOT_OVERLAP_HEX = ROOT / "formal" / "ProjectAssembly" / "BootOverlap.hex"
+BOOT_OVERLAP_CALLS_HEX = ROOT / "formal" / "ProjectAssembly" / "BootOverlapCalls.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -351,6 +352,26 @@ def validate_boot_overlap(kernel: bytes, map_text: str, text_start: int, text_en
 
 
 
+def validate_boot_overlap_calls(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Certify the first three planner overlap CALL and TEST/JNE sites."""
+    planner = _map_value(map_text, "boot_map_plan_build")
+    helper = _map_value(map_text, "boot_map_ranges_overlap")
+    start = planner + 0x144
+    expected = bytes.fromhex(BOOT_OVERLAP_CALLS_HEX.read_text(encoding="ascii"))
+    if len(expected) != 105 or not text_start <= start < start + 105 <= text_end:
+        fail("boot-overlap calls certificate window is invalid")
+    if kernel[start:start + 105] != expected:
+        fail("linked boot-overlap calls differ from their Lean certificate")
+    for end in (31, 66, 97):
+        if start + end + struct.unpack_from("<i", kernel, start + end - 4)[0] != helper:
+            fail("boot-overlap calls destination disagrees with linker symbol")
+    branches = [start + end + struct.unpack_from("<i", kernel, start + end - 4)[0]
+                for end in (39, 74, 105)]
+    if len(set(branches)) != 1 or not text_start <= branches[0] < text_end:
+        fail("boot-overlap calls rejection destination is inconsistent")
+
+
+
 def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None = None) -> dict[str, int]:
     """Check the flat image against linker map data and, when available, ELF symbols."""
     if len(kernel) < 32 or len(kernel) >= MAX_KERNEL_BYTES:
@@ -429,6 +450,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_allocations(map_text, addresses[-1], memory_size)
     validate_boot_context_init(kernel, map_text, text_address, text_address + text_size)
     validate_boot_overlap(kernel, map_text, text_address, text_address + text_size)
+    validate_boot_overlap_calls(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),

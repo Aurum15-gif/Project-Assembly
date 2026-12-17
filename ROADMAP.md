@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M539)
+## Stage 7 status and next steps (M540)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -318,8 +318,10 @@ Debian userland needs much more, in roughly this order:
    emitter save/publication/return slices from linked allocation geometry.
    M539 certifies the complete planner range-overlap helper and proves its
    clear/overlap/overflow returns, including the three checks among the
-   startup context, plan and output array. Next link the planner CALL sites
-   and context preservation in the intervening planner/callback paths,
+   startup context, plan and output array. M540 certifies those three CALL
+   sites and their modeled argument setup and success/rejection branches.
+   Next prove preceding planner input loads and frame stores, remaining
+   overlap CALL sites and context preservation through planner/callback paths,
    actual stack position, remaining context loads and page mappings,
    descriptor/cache callbacks,
    normalization, installation and rewalk, then block-copy

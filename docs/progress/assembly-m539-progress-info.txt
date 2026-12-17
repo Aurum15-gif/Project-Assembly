@@ -14,3 +14,10 @@ RET stack access, actual CALL argument setup, width-valid register
 inputs, other flags and other input snapshot checks remain open.
 No production instructions or existing tests change. Local Lean/NASM/
 QEMU unavailable; exact-head CI required.
+
+M539 exact-head validation: PR #467, head
+0007cd7f5458651d788b46190cd78a253aefb777, Actions run 50002141831.
+Both mandatory jobs passed, including Lean 4.37.0 --wfail, the 3,517-declaration
+axiom audit (only propext, Classical.choice, Quot.sound), negative proof
+fixture, native build, artifact audits and all required QEMU tests.
+Auto-merge produced a1af47de39027cbdb25b556b1bf471fd1ffa3ee5.
