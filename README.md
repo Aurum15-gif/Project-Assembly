@@ -40,7 +40,9 @@ both linked entry-to-RET paths and the ABI result, including the modeled
 return address and RSP increment. M529 links the original-directory caller's
 stack frames, stream-context setup, scratch-page address and validator
 arguments to the kernel image, then composes the caller buffer contract with
-M528. Runtime BSS/stack mappings and block-copy callback semantics remain
+M528. M530 ties the linked kernel-data call and page-rounding instructions to a
+scratch-page coverage theorem for the requested boot mapping. Runtime BSS/stack
+mappings and block-copy callback semantics remain
 assumptions; alternate callers, reference updates, pinning, reclamation and
 most of the kernel and bootloader remain open.
 Project Assembly is not yet a formally verified OS.

@@ -981,3 +981,32 @@ reclamation and the rest of the kernel remain open. No executable
 instruction bytes are changed; the assembly additions are labels only.
 Exact-head CI must build this proof with warnings as errors, audit its
 axioms and validate the native/UEFI/QEMU path before merge.
+
+M529 exact-head validation: PR #457, head
+67a438b393def76a84243125cdc34b969346bba8, Actions run 49990670196.
+Both mandatory jobs passed, including Lean 4.37.0 --wfail, the 2,650-declaration
+axiom audit (only propext, Classical.choice, Quot.sound), negative proof
+fixture, native build, artifact audits and all required QEMU tests.
+The opt-in Debian login-shell baseline was skipped. Auto-merge produced
+97e697746b2eb389d1a211895c8c5a403a60589f.
+
+## Kernel-data boot mapping request (M530)
+
+`BootSection.lean` certifies two 33-byte linked instruction windows: the
+kernel-data call setup in boot_map_plan_build and the unsigned section bounds
+and page-rounding slice in boot_map_emit_kernel_section. The native artifact
+verifier compares both windows against the Lean listing and resolves the two
+RIP-relative LEAs and CALL against their linker symbols. The call requests
+the data-to-memory-end interval with WRITE|NX flags (5), owner KDAT.
+
+`linkedRound_invalid` and `linkedRound_overflow` establish the modeled
+rejection outcomes. `linkedDataCall_refines` and
+`linkedDataScratchCoverage` establish the call's bounds and that the
+accepted rounded range is page-aligned and contains the whole M529 scratch
+page. Assumptions: linked certificate and resolved symbols, modeled
+unsigned comparisons/ADD carry/AND low-bit clearing, valid section-entry
+registers, nonwrapping runtime image and end+4095, and data preceding BSS.
+The theorem does not prove context validation, descriptor ownership,
+cache policy, range emission, normalization, installation, rewalk,
+activation, or actual mapped memory. No executable kernel bytes change;
+no tests are retired. Exact-head CI is required.
