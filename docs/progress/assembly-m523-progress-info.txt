@@ -54,3 +54,11 @@ The separate full ext4 suite on M522 failed its wrong-parent case. It
 expects a mount-time error but root-only mounting deferred discovery and
 the user probe halted later. The required writeback cases and the four
 following image cases passed separately. This issue remains open.
+
+Both required checks passed on eb39863a27965ec5c595e0206619b851f17b41e5
+in Actions run 49978960963. PR #451 merged automatically as
+b3aa1e93419b4e5ee45635774d1cf42dd28bc14d. Separate QEMU boots also confirmed
+rejection of type 8, an empty active name, a leading NUL and a trailing
+slash at stage 0xE406. The wrong-parent diagnostic reached the CPL3
+fixture's .bad_snapshot_write UD2 at 0x400B0E, CS 0x23, with RAX = -EIO.
+The optional harness still expects a mount-time rejection.

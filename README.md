@@ -29,7 +29,9 @@ legacy/FILETYPE name-length decoder and record-length geometry, including the
 legacy checksum-tail exception. The combined proof carries the pointer and
 span through both parts and covers early rejection. M523 proves the
 linked zero-inode skip, unsigned metadata checks, and reverse name scan
-with bounded reads. The outer loop, caller memory guarantees, physical
+with bounded reads. M524 connects these paths into a complete record
+step with bounded advancement through the backward jump. The complete
+scan, caller memory guarantees, physical
 stack and buffer mapping, reference updates, pinning, reclamation and
 most of the kernel and bootloader remain open.
 Project Assembly is not yet a formally verified OS.
