@@ -101,6 +101,25 @@ def linkedExecute (kernel : List Nat) (planner helper : Nat)
     execute kernel helper i s
   else none
 
+theorem execute_refines {kernel : List Nat} {helper : Nat}
+    (callee : BootOverlap.Linked kernel helper) (i : Inputs) (s : State) :
+    execute kernel helper i s =
+      some (if spec (firstArgs i) ≠ 0 then .rejected (spec (firstArgs i))
+        else if spec (secondArgs i) ≠ 0 then .rejected (spec (secondArgs i))
+        else if spec (thirdArgs i) ≠ 0 then .rejected (spec (thirdArgs i))
+        else .continued) := by
+  unfold execute
+  rw [linkedRun_refines callee, linkedRun_refines callee, linkedRun_refines callee]
+
+theorem execute_clear {kernel : List Nat} {helper : Nat}
+    (i : Inputs) (s : State)
+    (firstClear : linkedRun kernel helper (firstArgs i) s = some 0)
+    (secondClear : linkedRun kernel helper (secondArgs i) s = some 0)
+    (thirdClear : linkedRun kernel helper (thirdArgs i) s = some 0) :
+    execute kernel helper i s = some .continued := by
+  unfold execute
+  rw [firstClear, secondClear, thirdClear]
+
 theorem linkedExecute_refines {kernel : List Nat} {planner helper reject : Nat}
     (calls : Linked kernel planner helper reject)
     (callee : BootOverlap.Linked kernel helper) (i : Inputs) (s : State) :
@@ -109,7 +128,10 @@ theorem linkedExecute_refines {kernel : List Nat} {planner helper reject : Nat}
         else if spec (secondArgs i) ≠ 0 then .rejected (spec (secondArgs i))
         else if spec (thirdArgs i) ≠ 0 then .rejected (spec (thirdArgs i))
         else .continued) := by
-  simp [linkedExecute, calls.bytes, execute, linkedRun_refines callee]
+  change (if (kernel.drop (start planner)).take 105 = image then
+      execute kernel helper i s else none) = _
+  rw [calls.bytes]
+  exact execute_refines callee i s
 
 def staticInputs (layout : Layout) (base : Nat) : Inputs :=
   ⟨base + layout.arrayOffset, base + layout.arrayOffset + 12480,
@@ -122,28 +144,46 @@ theorem staticArgs (layout : Layout) (base : Nat) :
       ⟨base + layout.arrayOffset, 12480, base + layout.planOffset, 88⟩ ∧
     thirdArgs (staticInputs layout base) =
       ⟨base + layout.planOffset, 88, base + layout.contextOffset, 120⟩ := by
+  have sub : base + layout.arrayOffset + 12480 + word64Modulus -
+      (base + layout.arrayOffset) = 12480 + word64Modulus := by omega
+  have bound : 12480 < word64Modulus := by decide
   have h : (base + layout.arrayOffset + 12480 + word64Modulus -
       (base + layout.arrayOffset)) % word64Modulus = 12480 := by
-    rw [show base + layout.arrayOffset + 12480 + word64Modulus -
-      (base + layout.arrayOffset) = 12480 + word64Modulus by omega]
-    have bound : 12480 < word64Modulus := by decide
-    -- Apply addition modulo once; a simp rule for it can expand recursively.
+    rw [sub]
     calc
       (12480 + word64Modulus) % word64Modulus =
           (12480 % word64Modulus + word64Modulus % word64Modulus) % word64Modulus :=
         Nat.add_mod 12480 word64Modulus word64Modulus
       _ = 12480 := by
-        simp only [Nat.mod_self, Nat.add_zero, Nat.mod_mod, Nat.mod_eq_of_lt bound]
-  exact ⟨by simp [firstArgs, staticInputs, h], by simp [secondArgs, staticInputs, h], rfl⟩
+        simp only [Nat.mod_eq_of_lt bound, Nat.mod_self, Nat.add_zero]
+  refine ⟨?_, ?_, rfl⟩
+  · apply Args.ext
+    · rfl
+    · exact h
+    · rfl
+    · rfl
+  · apply Args.ext
+    · rfl
+    · exact h
+    · rfl
+    · rfl
 
 theorem linkedStaticCalls_clear {kernel : List Nat} {planner helper reject : Nat}
-    (calls : Linked kernel planner helper reject)
+    (calls : Linked kernel planner helper)
     (callee : BootOverlap.Linked kernel helper)
     (layout : Layout) (base : Nat) (s : State)
     (bound : base + layout.bssEnd < word64Modulus) :
     linkedExecute kernel planner helper (staticInputs layout base) s = some .continued := by
   obtain ⟨a, b, c⟩ := staticArgs layout base
   obtain ⟨ha, hb, hc⟩ := staticChecks_clear callee layout base s bound
-  simp [linkedExecute, calls.bytes, execute, a, b, c, ha, hb, hc]
+  have hclear : execute kernel helper (staticInputs layout base) s = some .continued := by
+    apply execute_clear
+    · simpa only [a] using ha
+    · simpa only [b] using hb
+    · simpa only [c] using hc
+  change (if (kernel.drop (start planner)).take 105 = image then
+      execute kernel helper (staticInputs layout base) s else none) = some .continued
+  rw [calls.bytes]
+  exact hclear
 
 end ProjectAssembly.BootOverlapCalls
