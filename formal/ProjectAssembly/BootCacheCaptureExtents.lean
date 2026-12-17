@@ -397,12 +397,12 @@ theorem infoExtentExecution_pc (s : Machine) :
     have h' : 18446744073709551464 ≤ s.rbx := by omega
     simp [infoExtentExecution, runUntilBoundary, executeAt, fetch, listing,
       executeScalar, updateRaxFlags, h', specLayout, Line.after, Line.bytes,
-      Op.encode, word64Modulus]
+      Op.encode, little32, word64Modulus]
   · rw [word64Modulus_eq] at h
     have h' : ¬ 18446744073709551464 ≤ s.rbx := by omega
     simp [infoExtentExecution, runUntilBoundary, executeAt, fetch, listing,
       executeScalar, updateRaxFlags, h', specLayout, Line.after, Line.bytes,
-      Op.encode, word64Modulus]
+      Op.encode, little32, word64Modulus]
 
 theorem rangeProduct_fits (s : Machine) (capacity : s.r15 ≤ 32) :
     s.r15 * 24 < word64Modulus := by
@@ -480,7 +480,8 @@ theorem infoExtentExecution_words (s : Machine)
   have hnot' : ¬ 18446744073709551464 ≤ s.rbx := by omega
   simp [infoExtentExecution, runUntilBoundary, executeAt, fetch, listing,
     executeScalar, updateRaxFlags, hnot', writeQWord,
-    specLayout, Line.after, Line.bytes, Op.encode, little32, word64Modulus]
+    specLayout, Line.after, Line.bytes, Op.encode, little32, word64Modulus] <;>
+      assumption
 
 theorem rangesExtentExecution_words (s : Machine)
     (capacity : s.r15 ≤ 32)
@@ -497,18 +498,23 @@ theorem rangesExtentExecution_words (s : Machine)
       s.r15 * 24 % 18446744073709551616 = s.r15 * 24 :=
     Nat.mod_eq_of_lt productBound
   have sumBound : s.r15 * 24 + s.rbp < 18446744073709551616 := by omega
-  have sumMod :
-      (s.r15 * 24 + s.rbp) % 18446744073709551616 =
-        s.r15 * 24 + s.rbp :=
-    Nat.mod_eq_of_lt sumBound
-  have sumOrder : s.r15 * 24 + s.rbp = s.rbp + s.r15 * 24 :=
-    Nat.add_comm _ _
+  have hnotBranch :
+      ¬ 18446744073709551616 ≤
+        s.r15 * 24 % 18446744073709551616 + s.rbp := by
+    rw [productMod]
+    omega
   have noSignedOverflow : ¬ 9223372036854775808 ≤ s.r15 * 24 := by
     have bound := rangeProduct_signedFits s capacity
     omega
-  simp_all [rangesExtentExecution, runUntilBoundary, executeAt, fetch, listing,
-    executeScalar, updateRaxFlags, updateRaxCarry, writeQWord, specLayout,
-    Line.after, Line.bytes, Op.encode, little32, word64Modulus]
+  have endpoint :
+      (s.r15 * 24 % 18446744073709551616 + s.rbp) %
+        18446744073709551616 = s.rbp + s.r15 * 24 := by
+    rw [productMod, Nat.mod_eq_of_lt sumBound]
+    omega
+  simp [rangesExtentExecution, runUntilBoundary, executeAt, fetch, listing,
+    executeScalar, updateRaxFlags, updateRaxCarry, hnotBranch,
+    noSignedOverflow, writeQWord, specLayout, Line.after, Line.bytes,
+    Op.encode, word64Modulus] <;> first | exact endpoint | omega
 
 def cpuPagingDisjointExecution (s : Machine) :=
   runUntilBoundary specLayout 124 7 96 s
