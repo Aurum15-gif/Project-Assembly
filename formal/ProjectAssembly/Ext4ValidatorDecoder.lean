@@ -718,40 +718,24 @@ theorem recordLengthGeometryExecution_refines
   · by_cases hAligned : recLen % 4 = 0
     · by_cases hWithin : recLen ≤ remaining
       · by_cases hNameFits : nameLen + 8 ≤ recLen
-        · simp [recordLengthGeometryExecution, executeValidatorAt,
-            executeValidatorScalar, fetch_cmp_rec_len_minimum,
-            fetch_jb_rec_len_minimum, fetch_test_rec_len_alignment,
-            fetch_jnz_rec_len_alignment, fetch_cmp_rec_len_remaining,
-            fetch_ja_rec_len_remaining, fetch_lea_name_end,
-            fetch_cmp_name_end_rec_len, fetch_ja_name_end_rec_len,
-            hR12, hName, hRemaining, hMinimum, hAligned, hWithin,
-            hNameFits, hAlignmentMask, hCmpMinimum, hCmpRemaining,
-            hCmpNameEnd, guardBranchTaken, Line.after, Line.bytes,
-            Op.encode, x86Cmp32, Nat.mod_eq_of_lt hRec32,
-            Nat.mod_eq_of_lt hNameEndBound]
-      · simp [recordLengthGeometryExecution, executeValidatorAt,
-          executeValidatorScalar, fetch_cmp_rec_len_minimum,
-          fetch_jb_rec_len_minimum, fetch_test_rec_len_alignment,
-          fetch_jnz_rec_len_alignment, fetch_cmp_rec_len_remaining,
-          fetch_ja_rec_len_remaining, fetch_lea_name_end,
-          fetch_cmp_name_end_rec_len, fetch_ja_name_end_rec_len,
-          hR12, hName, hRemaining, hMinimum, hAligned, hWithin,
-          hNameFits, hAlignmentMask, hCmpMinimum, hCmpRemaining,
-          hCmpNameEnd, guardBranchTaken, Line.after, Line.bytes,
-          Op.encode, x86Cmp32, Nat.mod_eq_of_lt hRec32,
-          Nat.mod_eq_of_lt hNameEndBound]
-    · simp [recordLengthGeometryExecution, executeValidatorAt,
-        executeValidatorScalar, fetch_cmp_rec_len_minimum,
-        fetch_jb_rec_len_minimum, fetch_test_rec_len_alignment,
-        fetch_jnz_rec_len_alignment, hR12, hName, hRemaining,
-        hMinimum, hAligned, hAlignmentMask, hCmpMinimum,
-        guardBranchTaken, Line.after, Line.bytes, Op.encode,
-        x86Cmp32, Nat.mod_eq_of_lt hRec32]
-  · simp [recordLengthGeometryExecution, executeValidatorAt,
-      executeValidatorScalar, fetch_cmp_rec_len_minimum,
-      fetch_jb_rec_len_minimum, hR12, hMinimum, hCmpMinimum,
-      guardBranchTaken, Line.after, Line.bytes, Op.encode,
-      x86Cmp32, Nat.mod_eq_of_lt hRec32]
+        · simp [recordLengthGeometryExecution, hR12, hName, hRemaining,
+            hMinimum, hAligned, hWithin, hNameFits, hAlignmentMask,
+            hCmpMinimum, hCmpRemaining, hCmpNameEnd,
+            Nat.mod_eq_of_lt hRec32, Nat.mod_eq_of_lt hNameEndBound]
+        · have hNameTooLong : recLen < nameLen + 8 := by omega
+          simp [recordLengthGeometryExecution, hR12, hName, hRemaining,
+            hMinimum, hAligned, hWithin, hNameFits, hNameTooLong,
+            hAlignmentMask, hCmpMinimum, hCmpRemaining, hCmpNameEnd,
+            Nat.mod_eq_of_lt hRec32, Nat.mod_eq_of_lt hNameEndBound]
+      · have hSpanTooLong : remaining < recLen := by omega
+        simp [recordLengthGeometryExecution, hR12, hName, hRemaining,
+          hMinimum, hAligned, hWithin, hSpanTooLong, hAlignmentMask,
+          hCmpMinimum, hCmpRemaining, Nat.mod_eq_of_lt hRec32]
+    · simp [recordLengthGeometryExecution, hR12, hMinimum, hAligned,
+        hAlignmentMask, hCmpMinimum, Nat.mod_eq_of_lt hRec32]
+  · have hTooShort : recLen < 8 := by omega
+    simp [recordLengthGeometryExecution, hR12, hMinimum, hTooShort,
+      hCmpMinimum, Nat.mod_eq_of_lt hRec32]
 
 /-- Compose the linked rec_len load with its checked geometry execution. -/
 theorem recordLengthExecution_refines
@@ -783,7 +767,8 @@ theorem recordLengthExecution_refines
   have hGeometry := recordLengthGeometryExecution_refines memory
     { state with r12 := recLen } nameLen remaining recLen rfl hName hRemaining
     hNameBound hRemainingBound (readLE16_lt memory.bytes (offset + 4))
-  simpa [recLen] using hRun ▸ hGeometry
+  rw [hRun]
+  simpa [recLen] using hGeometry
 
 
 theorem linked_fetch_name_decoder_and_record_geometry {kernel : List Nat} {base : Nat}
