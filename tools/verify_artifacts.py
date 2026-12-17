@@ -582,7 +582,7 @@ def validate_boot_planner_descriptor_overlap(kernel: bytes, map_text: str, text_
         if target != helper or not text_start <= target < text_end:
             fail("descriptor-array overlap CALL target disagrees with linker map")
     for offset in (30, 68):
-        if kernel[start + offset:start + offset + 2] != b"\\x0f\\x85":
+        if kernel[start + offset:start + offset + 2] != b"\x0f\x85":
             fail("descriptor-array overlap branch opcode is inconsistent")
         target = start + offset + 6 + struct.unpack_from("<i", kernel, start + offset + 2)[0]
         if target != reject or not text_start <= target < text_end:
