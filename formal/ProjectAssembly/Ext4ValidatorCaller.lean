@@ -412,35 +412,15 @@ theorem linkedCallerValidatorReturn {kernel : List Nat} {base : Nat}
     (hFiletype : filetype = 0 ∨ filetype = 1)
     (hCopyBlock : copyBlock ≠ 0)
     (hMemory : m.base = layout.scratchAddress ∧ m.bytes.size = block) :
+    let s := callerValidatorState layout entryRsp block inodeCount filetype
+      copyBlock inode name nameLength
     LinkedCaller kernel offsets ∧
-    ∃ pc pre t, Trace (linkedStep kernel base m) 0
-      (callerValidatorState layout entryRsp block inodeCount filetype
-        copyBlock inode name nameLength) pc pre ∧
+    ∃ pc pre t, Trace (linkedStep kernel base m) 0 s pc pre ∧
       linkedReturnAt kernel base pc pre 0x19f40 = some (0x19f40, t) ∧
-      t.rax = validateDirectoryABI m.bytes
-        (callerValidatorState layout entryRsp block inodeCount filetype
-          copyBlock inode name nameLength).rdi
-        (callerValidatorState layout entryRsp block inodeCount filetype
-          copyBlock inode name nameLength).rsi
-        (callerValidatorState layout entryRsp block inodeCount filetype
-          copyBlock inode name nameLength).block
-        (callerValidatorState layout entryRsp block inodeCount filetype
-          copyBlock inode name nameLength).count
-        (callerValidatorState layout entryRsp block inodeCount filetype
-          copyBlock inode name nameLength).flag
-        (callerValidatorState layout entryRsp block inode name nameLength).r9 ∧
-      t.rsp = (callerValidatorState layout entryRsp block inodeCount filetype
-        copyBlock inode name nameLength).rsp + 8 ∧
-      t.rbx = (callerValidatorState layout entryRsp block inodeCount filetype
-        copyBlock inode name nameLength).rbx ∧
-      t.rbp = (callerValidatorState layout entryRsp block inodeCount filetype
-        copyBlock inode name nameLength).rbp ∧
-      t.r12 = (callerValidatorState layout entryRsp block inodeCount filetype
-        copyBlock inode name nameLength).r12 ∧
-      t.saved = (callerValidatorState layout entryRsp block inodeCount filetype
-        copyBlock inode name nameLength).saved := by
-  have hCode := callerLinked
-  obtain ⟨hScan, hGuard, hBase, hSize, hAlign⟩ :=
+      t.rax = validateDirectoryABI m.bytes s.rdi s.rsi s.block s.count s.flag s.r9 ∧
+      t.rsp = s.rsp + 8 ∧ t.rbx = s.rbx ∧ t.rbp = s.rbp ∧
+      t.r12 = s.r12 ∧ t.saved = s.saved := by
+  obtain ⟨hScan, hGuard, hBase, hSize, hAlign, _hReadBlock⟩ :=
     callerScanInput layout m entryRsp block inodeCount filetype copyBlock inode
       name nameLength hAbi hRoom hCanonicalStack hBlock hFiletype hCopyBlock hMemory
   let s := callerValidatorState layout entryRsp block inodeCount filetype
@@ -460,7 +440,7 @@ theorem linkedCallerValidatorReturn {kernel : List Nat} {base : Nat}
     rw [hState.2.2.2.2.2.2]
     omega
   have hReturn : s.rsp + 8 < word64Modulus := by
-    rw [hState.2.2.2.2.2.1]
+    rw [hState.2.2.2.2.2.2]
     omega
   have buffer : ext4EntryGuard s.rdi s.rsi s.block s.flag = true →
       s.rdi = m.base ∧ s.rsi = m.bytes.size := by
