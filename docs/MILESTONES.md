@@ -652,3 +652,4 @@ Notes:
 | M563 | Certify WB cache CR0 and width guards | [progress note](progress/assembly-m563-progress-info.txt) |
 | M564 | Certify PAT validation and live PAT read | [progress note](progress/assembly-m564-progress-info.txt) |
 | M565 | Certify MTRR default-type and capability guards | [progress note](progress/assembly-m565-progress-info.txt) |
+| M566 | Certify WB cache array storage and disjointness | [progress note](progress/assembly-m566-progress-info.txt) |
