@@ -610,3 +610,25 @@ record decoder and scan, establishing mapped memory and load semantics,
 and proving reference accounting and reclamation remain open. The
 x86 ISA interpretation, abstract stack, and linked-image checks remain
 trusted or incomplete; this is not a whole-validator verification.
+
+## General-offset linked remaining span and header bounds (M520)
+
+M520 generalizes M518's linked remaining-in-block macro refinement from
+offset zero to every offset at or below the bounded directory size.
+The proof uses the supported power-of-two block mask identity and proves
+that neither subtraction borrows. It establishes the final RAX directory
+remainder, the RBX specification span, and the final CMP's CF/ZF.
+The linked instruction and byte certificates from M518 are unchanged.
+
+remainingInBlockMacroExecution_header_bounds composes the generalized
+execution result with M519's header guard. The exact incoming span is
+derived from the macro rather than assumed separately. With a nonwrapping
+directory end and an accepted span, every one of the eight header byte
+addresses is inside the directory interval.
+
+The theorem covers in-range offsets, but the scan-loop invariant that all
+successive offsets are in range remains to be established. Actual mapped
+memory, header reads, record decoding, back-edge execution, full scan,
+reference accounting, pinning, and reclamation remain open. The x86 ISA
+interpretation and external linked-image comparison remain trusted.
+No whole-validator or whole-kernel verification is claimed.
