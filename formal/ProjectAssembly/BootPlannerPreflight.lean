@@ -212,7 +212,11 @@ structure PointerValid (i : Inputs) : Prop where
 theorem capacityProductFitsSigned64 (capacity : Nat)
     (capacityFitsDword : capacity < 2^32) :
     capacity * 24 < signed64Limit ∧ capacity * 24 < word64Modulus := by
-  constructor <;> unfold signed64Limit <;> omega
+  constructor
+  · unfold signed64Limit
+    omega
+  · unfold ProjectAssembly.Ext4.word64Modulus
+    omega
 
 theorem run_accepts (i : Inputs) (valid : PointerValid i)
     (capacityMinimum : 520 ≤ i.rangesCapacity)
@@ -231,12 +235,18 @@ theorem run_accepts (i : Inputs) (valid : PointerValid i)
       i.rangesCapacity * 24 := Nat.mod_eq_of_lt productBounds.2
   have rangeEndMod : (i.rangesPointer + i.rangesCapacity * 24) % word64Modulus =
       i.rangesPointer + i.rangesCapacity * 24 := Nat.mod_eq_of_lt rangesEndNoWrap
-  have noBootCarry : ¬ word64Modulus ≤ i.entry.context.bootInfo + 176 := by omega
-  have noMemoryMapCarry : ¬ word64Modulus ≤ i.entry.context.memoryMapInfo + 104 := by omega
-  have noCacheCarry : ¬ word64Modulus ≤ i.entry.context.cachePolicyInfo + 152 := by omega
-  have noPagingCarry : ¬ word64Modulus ≤ i.entry.context.targetPagingInfo + 64 := by omega
-  have noProductOverflow : ¬ signed64Limit ≤ i.rangesCapacity * 24 := by omega
-  have noRangeEndCarry : ¬ word64Modulus ≤ i.rangesPointer + i.rangesCapacity * 24 := by omega
+  have noBootCarry : ¬ word64Modulus ≤ i.entry.context.bootInfo + 176 :=
+    Nat.not_le.mpr valid.bootNoWrap
+  have noMemoryMapCarry : ¬ word64Modulus ≤ i.entry.context.memoryMapInfo + 104 :=
+    Nat.not_le.mpr valid.memoryMapNoWrap
+  have noCacheCarry : ¬ word64Modulus ≤ i.entry.context.cachePolicyInfo + 152 :=
+    Nat.not_le.mpr valid.cacheNoWrap
+  have noPagingCarry : ¬ word64Modulus ≤ i.entry.context.targetPagingInfo + 64 :=
+    Nat.not_le.mpr valid.pagingNoWrap
+  have noProductOverflow : ¬ signed64Limit ≤ i.rangesCapacity * 24 :=
+    Nat.not_le.mpr productBounds.1
+  have noRangeEndCarry : ¬ word64Modulus ≤ i.rangesPointer + i.rangesCapacity * 24 :=
+    Nat.not_le.mpr rangesEndNoWrap
   have noBootCarryDecide : decide (word64Modulus ≤ i.entry.context.bootInfo + 176) = false := by
     simp [noBootCarry]
   have noMemoryMapCarryDecide : decide (word64Modulus ≤ i.entry.context.memoryMapInfo + 104) = false := by
@@ -265,10 +275,14 @@ theorem run_rejects_null_boot_info (i : Inputs)
 theorem run_rejects_capacity (i : Inputs) (valid : PointerValid i)
     (capacityTooSmall : i.rangesCapacity < 520) :
     ∃ s, run i 48 120 (initial i) = some (0xc40, s) := by
-  have noBootCarry : ¬ word64Modulus ≤ i.entry.context.bootInfo + 176 := by omega
-  have noMemoryMapCarry : ¬ word64Modulus ≤ i.entry.context.memoryMapInfo + 104 := by omega
-  have noCacheCarry : ¬ word64Modulus ≤ i.entry.context.cachePolicyInfo + 152 := by omega
-  have noPagingCarry : ¬ word64Modulus ≤ i.entry.context.targetPagingInfo + 64 := by omega
+  have noBootCarry : ¬ word64Modulus ≤ i.entry.context.bootInfo + 176 :=
+    Nat.not_le.mpr valid.bootNoWrap
+  have noMemoryMapCarry : ¬ word64Modulus ≤ i.entry.context.memoryMapInfo + 104 :=
+    Nat.not_le.mpr valid.memoryMapNoWrap
+  have noCacheCarry : ¬ word64Modulus ≤ i.entry.context.cachePolicyInfo + 152 :=
+    Nat.not_le.mpr valid.cacheNoWrap
+  have noPagingCarry : ¬ word64Modulus ≤ i.entry.context.targetPagingInfo + 64 :=
+    Nat.not_le.mpr valid.pagingNoWrap
   have noBootCarryDecide : decide (word64Modulus ≤ i.entry.context.bootInfo + 176) = false := by
     simp [noBootCarry]
   have noMemoryMapCarryDecide : decide (word64Modulus ≤ i.entry.context.memoryMapInfo + 104) = false := by
@@ -291,14 +305,19 @@ theorem run_rejects_ranges_end_overflow (i : Inputs) (valid : PointerValid i)
   have productBounds := capacityProductFitsSigned64 i.rangesCapacity valid.capacityFitsDword
   have productMod : (i.rangesCapacity * 24) % word64Modulus =
       i.rangesCapacity * 24 := Nat.mod_eq_of_lt productBounds.2
-  have noProductOverflow : ¬ signed64Limit ≤ i.rangesCapacity * 24 := by omega
+  have noProductOverflow : ¬ signed64Limit ≤ i.rangesCapacity * 24 :=
+    Nat.not_le.mpr productBounds.1
   have noProductOverflowDecide :
       decide (signed64Limit ≤ i.rangesCapacity * 24) = false := by
     simp [noProductOverflow]
-  have noBootCarry : ¬ word64Modulus ≤ i.entry.context.bootInfo + 176 := by omega
-  have noMemoryMapCarry : ¬ word64Modulus ≤ i.entry.context.memoryMapInfo + 104 := by omega
-  have noCacheCarry : ¬ word64Modulus ≤ i.entry.context.cachePolicyInfo + 152 := by omega
-  have noPagingCarry : ¬ word64Modulus ≤ i.entry.context.targetPagingInfo + 64 := by omega
+  have noBootCarry : ¬ word64Modulus ≤ i.entry.context.bootInfo + 176 :=
+    Nat.not_le.mpr valid.bootNoWrap
+  have noMemoryMapCarry : ¬ word64Modulus ≤ i.entry.context.memoryMapInfo + 104 :=
+    Nat.not_le.mpr valid.memoryMapNoWrap
+  have noCacheCarry : ¬ word64Modulus ≤ i.entry.context.cachePolicyInfo + 152 :=
+    Nat.not_le.mpr valid.cacheNoWrap
+  have noPagingCarry : ¬ word64Modulus ≤ i.entry.context.targetPagingInfo + 64 :=
+    Nat.not_le.mpr valid.pagingNoWrap
   have noBootCarryDecide : decide (word64Modulus ≤ i.entry.context.bootInfo + 176) = false := by
     simp [noBootCarry]
   have noMemoryMapCarryDecide : decide (word64Modulus ≤ i.entry.context.memoryMapInfo + 104) = false := by
