@@ -18,10 +18,11 @@ supported block sizes and FILETYPE values, given a successful callback
 snapshot with the matching base and length. linkedCallerValidatorReturn
 composes the caller state with M528's linked validator-to-ABI theorem.
 
-Explicit assumptions: the SysV-aligned entry stack and its mapped writable
-range; a page-aligned, canonical runtime kernel image base; kernel-root
-mapping of the BSS scratch page; valid namespace/context memory; and a
-nonzero read callback that successfully writes a stable complete block.
+Explicit assumptions: MappedRange predicates for the complete 4 KiB
+scratch page and the 192-byte caller/callee stack window; a SysV-aligned
+entry stack; a page-aligned, canonical runtime kernel image base; valid
+namespace/context memory; and a nonzero read callback that successfully
+writes a stable complete block.
 The boot-map installation, callback implementation and bytes written by
 the callback are not machine-checked here. The alternate materialized-
 directory caller, direct-map arena provenance, reference accounting,
