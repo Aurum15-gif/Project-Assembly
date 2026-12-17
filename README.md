@@ -54,6 +54,8 @@ M535 proves little-endian byte reconstruction and composes the linked
 save, publication and return models over a single byte snapshot.
 M536 checks the linked startup allocation extents and derives plan/array/frame
 separation for the modeled publication call within the kernel stack.
+M537 certifies the startup plan/array pointer and capacity/flags stores,
+and derives the byte-level context loads at the planner call boundary.
 Runtime BSS/stack
 mappings and block-copy callback semantics remain
 assumptions; alternate callers, reference updates, pinning, reclamation and

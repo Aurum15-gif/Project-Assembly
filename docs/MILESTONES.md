@@ -622,3 +622,4 @@ Notes:
 | M533 | Verify linked range-emission stack frame | [progress note](progress/assembly-m533-progress-info.txt) |
 | M534 | Refine linked range publication to byte stores | [progress note](progress/assembly-m534-progress-info.txt) |
 | M535 | Verify range-emission byte stack round trip | [progress note](progress/assembly-m535-progress-info.txt) |
+| M536 | Verify startup boot-map allocation separation | [progress note](progress/assembly-m536-progress-info.txt) |

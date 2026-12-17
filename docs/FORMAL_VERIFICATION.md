@@ -1183,3 +1183,32 @@ explicit obligations. The external artifact verifier is trusted; it is
 not a machine-checked linker proof. Descriptor/cache callbacks,
 normalization, installation and rewalk remain open. No existing tests
 are removed; exact-head CI required.
+
+M536 exact-head validation: PR #464, head
+ef77ea2b0a0387abc74bb3c720c7d15782cdca59, Actions run 49998584742.
+Both mandatory jobs passed, including Lean 4.37.0 --wfail, the 3,295-declaration
+axiom audit (only propext, Classical.choice, Quot.sound), negative proof
+fixture, native build, artifact audits and all required QEMU tests.
+Auto-merge produced 76a36cce0d39c74d38fe6ffd0b5b6d6f910b8b0a.
+
+## Startup boot-map output context initialization (M537)
+
+`BootContextInit.lean` certifies the 60-byte startup window containing
+the plan and range-array pointer LEA/MOV pairs, capacity and flags DWORD
+stores, context LEA and planner CALL. The artifact verifier checks the
+bytes and all eight RIP-relative destinations against the actual linker
+symbols and context field offsets. Per-byte mutation tests and a relocated
+plan-symbol test exercise that certificate. The model executes the
+four little-endian writes and resolves the call argument/target.
+`linkedStartupContext` proves that the initialized QWORD plan pointer,
+QWORD range pointer and DWORD capacity loads yield M536's bootContext,
+that flags read as 1, and that existing plan/array byte encodings are
+preserved. Capacity is not widened into the adjacent flags field.
+
+The proof stops at the planner CALL setup, excluding its stack effect,
+earlier startup instructions and subsequent planner/callback execution.
+Preservation of initialized fields until emission, actual RSP bounds,
+paging-info loads, other context fields and stable mapped nonaliasing
+memory remain explicit obligations. The external linked-artifact checker
+and modeled ISA effects are trusted. No production instructions or
+existing regression tests are removed. Exact-head CI required.
