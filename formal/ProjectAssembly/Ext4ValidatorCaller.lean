@@ -231,7 +231,7 @@ def executeOriginalOp (layout : KernelScratchLayout) :
 
 def runOriginalSetup (layout : KernelScratchLayout) (s : OriginalLookupState) :
     OriginalLookupState :=
-  originalSetupOps.foldl (executeOriginalOp layout) s
+  originalSetupOps.foldl (fun state op => executeOriginalOp layout op state) s
 
 theorem originalLookupSetup_refines (layout : KernelScratchLayout)
     (s : OriginalLookupState) :
@@ -292,7 +292,7 @@ def executeStreamOp : CallerOp → StreamCallState → StreamCallState
   | _, s => s
 
 def runStreamSetup (s : StreamCallState) : StreamCallState :=
-  streamSetupOps.foldl executeStreamOp s
+  streamSetupOps.foldl (fun state op => executeStreamOp op state) s
 
 def StreamCallState.toGuardState (s : StreamCallState) : GuardState :=
   { rdi := s.rdi
@@ -377,9 +377,11 @@ theorem callerScanInput (layout : KernelScratchLayout) (m : HeaderMemory)
     omega
   have hBase : layout.scratchAddress < word64Modulus := by
     unfold KernelScratchLayout.scratchAddress
-    exact lt_of_le_of_lt (Nat.add_le_add_left hScratchBound _) layout.imageCanonical
+    omega
   have hSize : block < word64Modulus := by
-    rcases hBlock with h | h | h <;> norm_num [word64Modulus, h]
+    have h32lt64 : word32Modulus < word64Modulus := by
+      norm_num [word32Modulus, word64Modulus]
+    exact Nat.lt_trans hBlock32 h32lt64
   have hEnd : layout.scratchAddress + block < word64Modulus := by
     have hPage : layout.scratchOffset + 4096 ≤ layout.memoryEndOffset :=
       le_trans layout.scratchPageFits layout.bssFitsImage
@@ -495,7 +497,7 @@ theorem linkedCallerValidatorReturn {kernel : List Nat} {base : Nat}
     unfold KernelScratchLayout.scratchAddress
     exact lt_of_le_of_lt (Nat.add_le_add_left hScratchBound _) layout.imageCanonical
   have hBlock32 : block < word32Modulus := by
-    rcases hBlock with h | h | h <;> norm_num [word32Modulus, h]
+    rcases hBlock with h | h | h <;> simp [word32Modulus, h]
   have hs : s.rsi < word64Modulus := by
     rw [hRsi, Nat.mod_eq_of_lt hBlock32]
     rcases hBlock with h | h | h <;> norm_num [word64Modulus, h]
