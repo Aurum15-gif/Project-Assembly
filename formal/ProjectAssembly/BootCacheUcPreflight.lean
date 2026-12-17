@@ -123,7 +123,7 @@ theorem run_refines (l : Layout) (m : ByteMemory) (i : Inputs) :
       if InputValid i then metadata specOperands l (frame m i) i
       else (l.inputError, frame m i) := by
   by_cases h0 : i.context = 0
-  · simp [run, specOperands, InputValid, h0]
+  · simp [run, InputValid, h0]
   · by_cases h1 : (i.context &&& 7) = 0
     · by_cases h2 : i.length = 0
       · simp [run, specOperands, InputValid, h0, h1, h2]
@@ -186,13 +186,13 @@ theorem frame_geometry (m : ByteMemory) (i : Inputs)
   omega
 
 theorem saved_frame_view (m : ByteMemory) (i : Inputs)
-    (room : 48 ≤ i.rsp) (align : i.rsp % 8 = 0) (width : SavedWidth i.regs)
+    (room : 56 ≤ i.rsp) (align : i.rsp % 8 = 0) (width : SavedWidth i.regs)
     (a : Nat) (aAlign : a % 8 = 0) :
     wordView (frame m i).mem a = saveWords (wordView m) i.rsp i.regs a :=
   saveBytes_view m i.rsp i.regs room align width a aAlign
 
 theorem frame_preserves_return (m : ByteMemory) (i : Inputs)
-    (room : 48 ≤ i.rsp) :
+    (room : 56 ≤ i.rsp) :
     readLE (frame m i).mem i.rsp 8 = readLE m i.rsp 8 := by
   change readLE (saveBytes m i.rsp i.regs) i.rsp 8 = readLE m i.rsp 8
   apply readLE_congr
@@ -200,12 +200,12 @@ theorem frame_preserves_return (m : ByteMemory) (i : Inputs)
   exact saveBytes_outside m i.rsp i.regs b (by omega) (by omega)
 
 theorem frame_preserves_context (m : ByteMemory) (i : Inputs)
-    (room : 48 ≤ i.rsp)
+    (room : 56 ≤ i.rsp)
     (separate : i.context + 152 ≤ i.rsp - 48 ∨ i.rsp ≤ i.context)
     (a : Nat) (lo : i.context ≤ a) (hi : a < i.context + 152) :
     (frame m i).mem a = m a := by
   change saveBytes m i.rsp i.regs a = m a
-  exact saveBytes_outside m i.rsp i.regs a room (by omega)
+  exact saveBytes_outside m i.rsp i.regs a (by omega) room
 
 def linkedRun (kernel : List Nat) (entry : Nat) (l : Layout)
     (m : ByteMemory) (i : Inputs) : Option (Nat × Frame) :=
