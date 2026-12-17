@@ -47,8 +47,18 @@ interpreter; later milestones extend it rather than silently approximating them.
 def decRsp64 (rsp : Nat) : Nat :=
   (rsp + word64Modulus - 8) % word64Modulus
 
+def incRsp64 (rsp : Nat) : Nat :=
+  (rsp + 8) % word64Modulus
+
 def guardCmp64 (left right : Nat) : X86UnsignedCmp :=
   { carry := decide (left < right), zero := decide (left = right) }
+
+def restoreSavedRegister (state : GuardState) (register : Saved) (value rsp : Nat)
+    (rest : List (Saved × Nat)) : GuardState :=
+  match register with
+  | .rbx => { state with rsp := rsp, rbx := value, saved := rest }
+  | .rbp => { state with rsp := rsp, rbp := value, saved := rest }
+  | .r12 => { state with rsp := rsp, r12 := value, saved := rest }
 
 def executeGuardScalar (op : Op) (state : GuardState) : Option GuardState :=
   match op with
@@ -87,6 +97,17 @@ def executeGuardScalar (op : Op) (state : GuardState) : Option GuardState :=
       some { state with rbp := immediate.val }
   | .clearR10d =>
       some { state with r10 := 0 }
+  | .movEaxEbp =>
+      some { state with rax := state.rbp % word32Modulus }
+  | .movEax immediate =>
+      some { state with rax := immediate.val }
+  | .pop register =>
+      match state.saved with
+      | (top, value) :: rest =>
+          if top = register then
+            some (restoreSavedRegister state register value (incRsp64 state.rsp) rest)
+          else none
+      | [] => none
   | _ => none
 
 /-- Execute one instruction fetched from the M510 typed linked-code listing. -/
