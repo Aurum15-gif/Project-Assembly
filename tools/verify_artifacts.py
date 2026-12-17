@@ -43,6 +43,7 @@ BOOT_DESCRIPTOR_SCAN_HEX = ROOT / "formal" / "ProjectAssembly" / "BootDescriptor
 BOOT_CACHE_WRAPPER_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheWrapper.hex"
 BOOT_CACHE_RANGE_PREFLIGHT_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheRangePreflight.hex"
 BOOT_CACHE_CR0_WIDTH_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheCr0Width.hex"
+BOOT_CACHE_PAT_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCachePat.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -1110,6 +1111,33 @@ def validate_boot_cache_cr0_width(kernel: bytes, map_text: str, text_start: int,
         fail("WB cache CR0 width PAT entry disagrees with linker map")
 
 
+def validate_boot_cache_pat(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind the PAT loop, live PAT read and out-of-line WC jump."""
+    start = _map_value(map_text, "cache_policy_range_is_wb") + 222
+    prefix = "cache_policy_range_type_common."
+    wc = _map_value(map_text, prefix + "wb_pat_wc")
+    expected = bytes.fromhex(BOOT_CACHE_PAT_HEX.read_text(encoding="ascii"))
+    if len(expected) != 111 or not (text_start <= start < start + 106 <= text_end
+                                     and text_start <= wc < wc + 5 <= text_end):
+        fail("WB cache PAT certificate window is invalid")
+    if kernel[start:start + 106] != expected[:106] or kernel[wc:wc + 5] != expected[106:]:
+        fail("linked WB cache PAT differs from certificate")
+    for pos, width, next_pc, symbol in (
+        (22, 1, 23, "wb_pat_type_ok"), (28, 4, 32, "wb_pat_wc"),
+        (36, 1, 37, "wb_pat_type_ok"), (41, 1, 42, "wb_pat_type_ok"),
+        (46, 1, 47, "wb_pat_type_ok"), (52, 4, 56, "wb_ledger"),
+        (64, 1, 65, "wb_pat_validate_loop"), (78, 4, 82, "wb_not_wb"),
+        (102, 4, 106, "wb_ledger"),
+    ):
+        target = start + next_pc + struct.unpack_from("<b" if width == 1 else "<i", kernel, start + pos)[0]
+        if target != _map_value(map_text, prefix + symbol) or not text_start <= target < text_end:
+            fail("WB cache PAT relative target disagrees with linker map")
+    if wc + 5 + struct.unpack_from("<i", kernel, wc + 1)[0] != start + 56:
+        fail("WB cache PAT WC trampoline disagrees with type-ok entry")
+    if start + 56 != _map_value(map_text, prefix + "wb_pat_type_ok"):
+        fail("WB cache PAT type-ok entry disagrees with linker map")
+
+
 def validate_boot_overlap_calls(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Certify the first three planner overlap CALL and TEST/JNE sites."""
     planner = _map_value(map_text, "boot_map_plan_build")
@@ -1232,6 +1260,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_cache_wrapper(kernel, map_text, text_address, text_address + text_size)
     validate_boot_cache_range_preflight(kernel, map_text, text_address, text_address + text_size)
     validate_boot_cache_cr0_width(kernel, map_text, text_address, text_address + text_size)
+    validate_boot_cache_pat(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),

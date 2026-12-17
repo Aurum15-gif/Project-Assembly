@@ -55,3 +55,4 @@ import ProjectAssembly.BootDescriptorScan
 import ProjectAssembly.BootCacheWrapper
 import ProjectAssembly.BootCacheRangePreflight
 import ProjectAssembly.BootCacheCr0Width
+import ProjectAssembly.BootCachePat

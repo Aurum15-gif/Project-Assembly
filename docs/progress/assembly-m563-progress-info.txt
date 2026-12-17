@@ -16,3 +16,12 @@ Local objdump extraction from M562 native artifact 17117549635,
 independent signed target and operand checks matched all 101 bytes.
 NASM, Lean and QEMU unavailable locally; exact-head CI is authoritative.
 Next certify the PAT loop and live PAT read.
+
+M563 exact-head validation: PR #493, head 0570279eec6e328862618394acdb29274879b84f,
+Actions run 50060941421 (#3855). Initial run #3854 failed Lean on two
+record-construction syntax errors and a PAT snapshot proof elaboration
+timeout; corrected without changing obligations. Lean built 145 jobs with
+warnings fatal; axiom audit checked 7,953 declarations within propext,
+Classical.choice and Quot.sound; unchecked-proof fixture rejected. Both
+mandatory jobs passed including native assembly/link, QEMU/OVMF boot
+and fault-path validation. Auto-merge d2b99f18a54fe608d3ba759295ca28137e88f190.

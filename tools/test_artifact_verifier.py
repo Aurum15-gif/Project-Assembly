@@ -44,6 +44,7 @@ from verify_artifacts import (
     BOOT_CACHE_WRAPPER_HEX,
     BOOT_CACHE_RANGE_PREFLIGHT_HEX,
     BOOT_CACHE_CR0_WIDTH_HEX,
+    BOOT_CACHE_PAT_HEX,
     KERNEL_MAGIC,
     main as verify_main,
     validate_ap_trampoline,
@@ -66,6 +67,7 @@ from verify_artifacts import (
     validate_boot_cache_wrapper,
     validate_boot_cache_range_preflight,
     validate_boot_cache_cr0_width,
+    validate_boot_cache_pat,
     validate_kernel,
     validate_pe,
 )
@@ -160,6 +162,9 @@ CACHE_RANGE_PREFLIGHT_START = 0x30f78
 CACHE_RANGE_PREFLIGHT_LENGTH = 121
 CACHE_CR0_WIDTH_START = CACHE_RANGE_PREFLIGHT_START + CACHE_RANGE_PREFLIGHT_LENGTH
 CACHE_CR0_WIDTH_LENGTH = 101
+CACHE_PAT_START = CACHE_CR0_WIDTH_START + CACHE_CR0_WIDTH_LENGTH
+CACHE_PAT_LENGTH = 106
+CACHE_PAT_WC = 0x3134A
 
 
 def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
@@ -237,6 +242,9 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     image[CACHE_RANGE_PREFLIGHT_START:CACHE_RANGE_PREFLIGHT_START + CACHE_RANGE_PREFLIGHT_LENGTH] = cache_preflight
     cache_cr0 = bytes.fromhex(BOOT_CACHE_CR0_WIDTH_HEX.read_text(encoding="ascii"))
     image[CACHE_CR0_WIDTH_START:CACHE_CR0_WIDTH_START + CACHE_CR0_WIDTH_LENGTH] = cache_cr0
+    cache_pat = bytes.fromhex(BOOT_CACHE_PAT_HEX.read_text(encoding="ascii"))
+    image[CACHE_PAT_START:CACHE_PAT_START + CACHE_PAT_LENGTH] = cache_pat[:106]
+    image[CACHE_PAT_WC:CACHE_PAT_WC + 5] = cache_pat[106:]
     symbols = (
         (OVERLAP_START, "boot_map_ranges_overlap"),
         (0x1C2920, "boot_map_plan_info_record"),
@@ -269,6 +277,9 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (0x31363, "cache_policy_range_type_common.wb_flags_error"),
         (0x3136a, "cache_policy_range_type_common.wb_ledger"),
         (0x31056, "cache_policy_range_type_common.wb_pat_validate_loop"),
+        (0x3108e, "cache_policy_range_type_common.wb_pat_type_ok"),
+        (CACHE_PAT_WC, "cache_policy_range_type_common.wb_pat_wc"),
+        (0x3135c, "cache_policy_range_type_common.wb_not_wb"),
         (SECTION_ENTRY, "boot_map_emit_kernel_section"),
         (PLAN_ENTRY + 0xC30, "boot_map_plan_build.plan_helper_error"),
         (0x2717C0, "boot_map_plan_failure_stage"),
@@ -1223,6 +1234,30 @@ class ArtifactVerifierTests(unittest.TestCase):
             self.assertNotEqual(bad, map_text)
             with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "WB cache CR0 width.*disagrees"):
                 validate_boot_cache_cr0_width(kernel, bad, 0x1000, 0x50000)
+
+    def test_cache_pat_rejects_each_changed_byte(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for address in list(range(CACHE_PAT_START, CACHE_PAT_START + CACHE_PAT_LENGTH)) + list(range(CACHE_PAT_WC, CACHE_PAT_WC + 5)):
+            changed = bytearray(kernel)
+            changed[address] ^= 1
+            with self.subTest(address=address), self.assertRaisesRegex(ValueError, "WB cache PAT.*certificate"):
+                validate_boot_cache_pat(bytes(changed), map_text, 0x1000, 0x50000)
+
+    def test_cache_pat_rejects_misdirected_targets(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for address, symbol in (
+            (0x31056, "cache_policy_range_type_common.wb_pat_validate_loop"),
+            (0x3108e, "cache_policy_range_type_common.wb_pat_type_ok"),
+            (CACHE_PAT_WC, "cache_policy_range_type_common.wb_pat_wc"),
+            (0x3135c, "cache_policy_range_type_common.wb_not_wb"),
+            (0x3136a, "cache_policy_range_type_common.wb_ledger"),
+        ):
+            old = f"{address:x} {address:x} 0 1 {symbol}\n"
+            new = f"{address + 1:x} {address + 1:x} 0 1 {symbol}\n"
+            bad = map_text.replace(old, new)
+            self.assertNotEqual(bad, map_text)
+            with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "WB cache PAT"):
+                validate_boot_cache_pat(kernel, bad, 0x1000, 0x50000)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map(entry=0x2000)
