@@ -259,14 +259,14 @@ theorem blockGuardExecution_refines (block : Nat)
       fetch_cmp_block_min, fetch_jb_block_min, executeGuardScalar,
       guardBranchTaken, initialGuardState, hBlock, hMin, hMax, low,
       ext4BlockGuard, hJb, hJa, x86Cmp32, Nat.mod_eq_of_lt hBlock,
-      Nat.mod_eq_of_lt hMin, Nat.mod_eq_of_lt hMax]
+      Nat.mod_eq_of_lt hMin, Nat.mod_eq_of_lt hMax, beq_iff_eq]
   · by_cases high : 4096 < block
     · simp [blockGuardExecution, runGuardUntil, executeGuardAt,
         fetch_cmp_block_min, fetch_jb_block_min, fetch_cmp_block_max,
         fetch_ja_block_max, executeGuardScalar, guardBranchTaken,
         initialGuardState, hBlock, hMin, hMax, low, high,
         ext4BlockGuard, hJb, hJa, x86Cmp32, Nat.mod_eq_of_lt hBlock,
-        Nat.mod_eq_of_lt hMin, Nat.mod_eq_of_lt hMax]
+        Nat.mod_eq_of_lt hMin, Nat.mod_eq_of_lt hMax, beq_iff_eq]
     · have hLower : 1024 ≤ block := by omega
       have hUpper : block ≤ 4096 := by omega
       have hSubMask := hMaskSub hLower
@@ -277,14 +277,14 @@ theorem blockGuardExecution_refines (block : Nat)
           fetch_jne_block_mask, executeGuardScalar, guardBranchTaken,
           initialGuardState, hBlock, hMin, hMax, low, high, hLower, hUpper,
           hSubMask, mask, ext4BlockGuard, hJb, hJa, x86Cmp32,
-          Nat.mod_eq_of_lt hBlock, Nat.mod_eq_of_lt hMin, Nat.mod_eq_of_lt hMax]
+          Nat.mod_eq_of_lt hBlock, Nat.mod_eq_of_lt hMin, Nat.mod_eq_of_lt hMax, beq_iff_eq]
       · simp [blockGuardExecution, runGuardUntil, executeGuardAt,
           fetch_cmp_block_min, fetch_jb_block_min, fetch_cmp_block_max,
           fetch_ja_block_max, fetch_block_mask_lea, fetch_block_mask_test,
           fetch_jne_block_mask, executeGuardScalar, guardBranchTaken,
           initialGuardState, hBlock, hMin, hMax, low, high, hLower, hUpper,
           hSubMask, mask, ext4BlockGuard, hJb, hJa, x86Cmp32,
-          Nat.mod_eq_of_lt hBlock, Nat.mod_eq_of_lt hMin, Nat.mod_eq_of_lt hMax]
+          Nat.mod_eq_of_lt hBlock, Nat.mod_eq_of_lt hMin, Nat.mod_eq_of_lt hMax, beq_iff_eq]
 
 /-- Each instruction in the block guard is covered by M510's linked-byte premise. -/
 theorem linked_fetch_cmp_block_min {kernel : List Nat} {base : Nat}
