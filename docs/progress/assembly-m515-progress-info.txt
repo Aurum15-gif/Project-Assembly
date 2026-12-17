@@ -1,0 +1,28 @@
+M515 — execute the linked validator prologue
+
+Extend `Ext4ValidatorExec.lean` with RSP, RBX, RBP, R12, R10 and an
+abstract LIFO saved-value stack. The interpreter models the three actual
+PUSH instructions at offsets 0x4f, 0x50 and 0x51 as eight-byte wrapping RSP
+decrements and saved register/value entries. It models `MOV EBP,2` and
+`XOR R10D,R10D` as their zero-extending architectural register effects.
+
+`prologueExecution_refines` executes the five linked instructions at
+0x4f–0x5a and proves the saved-value order R12/RBP/RBX, the 24-byte RSP
+adjustment, RBP=2 and R10=0, assuming a valid 64-bit entry RSP with at least
+24 bytes of headroom. `prologue_rsp_alignment` proves that an entry RSP
+congruent to 8 modulo 16 becomes 16-byte aligned after the three pushes.
+Each instruction fetch is connected to M510's linked kernel interval by
+`linked_fetch`.
+
+The saved-value list is an abstract stack and does not prove the actual
+memory stores performed by PUSH or that the stack memory is mapped/writable.
+The x86 ISA semantic interpretation and M510 linker/post-link checks remain
+trusted. Epilogue POPs, callee-saved restoration, stack fault behavior,
+scan-loop semantics, memory-read bounds, caller mapping guarantees, full
+validator return status, reference updates, pinning, reclamation, and the
+rest of the kernel and bootloader remain unverified. No whole-kernel formal
+verification claim is permitted.
+
+Validation on this branch is pending. No local Lean build, axiom audit,
+native build or QEMU run has been performed in this session; the exact-head
+PR checks must pass before this milestone can be considered validated.

@@ -16,13 +16,20 @@ structure GuardState where
   rdx : Nat
   r8 : Nat
   rax : Nat
+  rsp : Nat
+  rbx : Nat
+  rbp : Nat
+  r12 : Nat
+  r10 : Nat
+  saved : List (Saved × Nat)
   carry : Bool
   zero : Bool
   deriving DecidableEq, Repr
 
 def initialGuardState (base size : Nat) : GuardState :=
   { rdi := base % word64Modulus, rsi := size % word64Modulus,
-    rdx := 0, r8 := 0, rax := 0, carry := false, zero := false }
+    rdx := 0, r8 := 0, rax := 0, rsp := 0, rbx := 0, rbp := 0,
+    r12 := 0, r10 := 0, saved := [], carry := false, zero := false }
 
 /-- The condition-code interpretation used by the encoded Jcc instructions. -/
 def guardBranchTaken (condition : Condition) (state : GuardState) : Bool :=
@@ -37,6 +44,9 @@ Architectural effects for the scalar instructions covered by the current guards.
 Unsupported operations deliberately have no semantics in this partial
 interpreter; later milestones extend it rather than silently approximating them.
 -/
+def decRsp64 (rsp : Nat) : Nat :=
+  (rsp + word64Modulus - 8) % word64Modulus
+
 def guardCmp64 (left right : Nat) : X86UnsignedCmp :=
   { carry := decide (left < right), zero := decide (left = right) }
 
@@ -67,6 +77,16 @@ def executeGuardScalar (op : Op) (state : GuardState) : Option GuardState :=
   | .testEdxEax =>
       let result := and32 state.rdx state.rax
       some { state with carry := false, zero := decide (result = 0) }
+  | .push register =>
+      let value := match register with
+        | .rbx => state.rbx
+        | .rbp => state.rbp
+        | .r12 => state.r12
+      some { state with rsp := decRsp64 state.rsp, saved := (register, value) :: state.saved }
+  | .movEbp immediate =>
+      some { state with rbp := immediate.val }
+  | .clearR10d =>
+      some { state with r10 := 0 }
   | _ => none
 
 /-- Execute one instruction fetched from the M510 typed linked-code listing. -/
@@ -516,5 +536,145 @@ theorem linked_fetch_ja_filetype {kernel : List Nat} {base : Nat}
     (kernel.drop (base + 0x49)).take 6 =
       (⟨0x49, .jcc .above .near 0x110⟩ : Line).bytes := by
   exact linked_fetch linked fetch_ja_filetype
+
+
+/-- One 64-bit push decrements RSP with architectural wraparound. -/
+theorem decRsp64_of_ge8 (rsp : Nat) (hLow : 8 ≤ rsp)
+    (hBound : rsp < word64Modulus) :
+    decRsp64 rsp = rsp - 8 := by
+  unfold decRsp64
+  have hEq : rsp + word64Modulus - 8 = word64Modulus + (rsp - 8) := by omega
+  rw [hEq, Nat.add_mod]
+  simp [Nat.mod_eq_of_lt (by omega : rsp - 8 < word64Modulus)]
+
+/-- Execute the three callee-saved pushes and the two scan-register initializers. -/
+def prologueExecution (entryRsp rbx rbp r12 : Nat) :
+    Option (Nat × GuardState) :=
+  runGuardUntilBoundary 0x5b 5 0x4f
+    { initialGuardState 1 0 with
+      rsp := entryRsp % word64Modulus
+      rbx := rbx % word64Modulus
+      rbp := rbp % word64Modulus
+      r12 := r12 % word64Modulus }
+
+/-- Exact instruction identities for the validator prologue. -/
+theorem fetch_push_rbx :
+    fetch 0x4f = some ⟨0x4f, .push .rbx⟩ := by decide +kernel
+
+theorem fetch_push_rbp :
+    fetch 0x50 = some ⟨0x50, .push .rbp⟩ := by decide +kernel
+
+theorem fetch_push_r12 :
+    fetch 0x51 = some ⟨0x51, .push .r12⟩ := by decide +kernel
+
+theorem fetch_mov_ebp_two :
+    fetch 0x53 = some ⟨0x53, .movEbp 2⟩ := by decide +kernel
+
+theorem fetch_clear_r10d :
+    fetch 0x58 = some ⟨0x58, .clearR10d⟩ := by decide +kernel
+
+@[simp] theorem executeGuardAt_push_rbx (state : GuardState) :
+    executeGuardAt 0x4f state =
+      some (0x50, { state with
+        rsp := decRsp64 state.rsp
+        saved := (.rbx, state.rbx) :: state.saved }) := by
+  simp [executeGuardAt, fetch_push_rbx, executeGuardScalar,
+    Line.after, Line.bytes, Op.encode]
+
+@[simp] theorem executeGuardAt_push_rbp (state : GuardState) :
+    executeGuardAt 0x50 state =
+      some (0x51, { state with
+        rsp := decRsp64 state.rsp
+        saved := (.rbp, state.rbp) :: state.saved }) := by
+  simp [executeGuardAt, fetch_push_rbp, executeGuardScalar,
+    Line.after, Line.bytes, Op.encode]
+
+@[simp] theorem executeGuardAt_push_r12 (state : GuardState) :
+    executeGuardAt 0x51 state =
+      some (0x53, { state with
+        rsp := decRsp64 state.rsp
+        saved := (.r12, state.r12) :: state.saved }) := by
+  simp [executeGuardAt, fetch_push_r12, executeGuardScalar,
+    Line.after, Line.bytes, Op.encode]
+
+@[simp] theorem executeGuardAt_mov_ebp_two (state : GuardState) :
+    executeGuardAt 0x53 state =
+      some (0x58, { state with rbp := 2 }) := by
+  simp [executeGuardAt, fetch_mov_ebp_two, executeGuardScalar,
+    Line.after, Line.bytes, Op.encode, little32]
+
+@[simp] theorem executeGuardAt_clear_r10d (state : GuardState) :
+    executeGuardAt 0x58 state =
+      some (0x5b, { state with r10 := 0 }) := by
+  simp [executeGuardAt, fetch_clear_r10d, executeGuardScalar,
+    Line.after, Line.bytes, Op.encode]
+
+/--
+The actual linked prologue saves the incoming RBX/RBP/R12 values in push
+order, adjusts RSP by 24 bytes, sets EBP to 2, and clears R10D. The RSP
+precondition rules out underflow in this particular stack frame.
+-/
+theorem prologueExecution_refines (entryRsp rbx rbp r12 : Nat)
+    (hRsp : entryRsp < word64Modulus)
+    (hRbx : rbx < word64Modulus)
+    (hRbp : rbp < word64Modulus)
+    (hR12 : r12 < word64Modulus)
+    (hStack : 24 ≤ entryRsp) :
+    prologueExecution entryRsp rbx rbp r12 =
+      some (0x5b, { initialGuardState 1 0 with
+        rsp := entryRsp - 24
+        rbx := rbx
+        rbp := 2
+        r12 := r12
+        r10 := 0
+        saved := [(.r12, r12), (.rbp, rbp), (.rbx, rbx)] }) := by
+  have hDec1 : decRsp64 entryRsp = entryRsp - 8 :=
+    decRsp64_of_ge8 entryRsp (by omega) hRsp
+  have hDec2 : decRsp64 (entryRsp - 8) = entryRsp - 16 := by
+    rw [decRsp64_of_ge8 (entryRsp - 8) (by omega) (by omega)]
+    omega
+  have hDec3 : decRsp64 (entryRsp - 16) = entryRsp - 24 := by
+    rw [decRsp64_of_ge8 (entryRsp - 16) (by omega) (by omega)]
+    omega
+  simp [prologueExecution, runGuardUntilBoundary, initialGuardState,
+    Nat.mod_eq_of_lt hRsp, Nat.mod_eq_of_lt hRbx, Nat.mod_eq_of_lt hRbp,
+    Nat.mod_eq_of_lt hR12, hDec1, hDec2, hDec3]
+
+/-- Three 8-byte pushes turn the SysV function-entry RSP alignment into 16-byte alignment. -/
+theorem prologue_rsp_alignment (entryRsp : Nat)
+    (hStack : 24 ≤ entryRsp) (hEntryAlignment : entryRsp % 16 = 8) :
+    (entryRsp - 24) % 16 = 0 := by
+  omega
+
+/-- Every prologue instruction is covered by M510's linked-byte premise. -/
+theorem linked_fetch_push_rbx {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x4f)).take 1 =
+      (⟨0x4f, .push .rbx⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_push_rbx
+
+theorem linked_fetch_push_rbp {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x50)).take 1 =
+      (⟨0x50, .push .rbp⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_push_rbp
+
+theorem linked_fetch_push_r12 {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x51)).take 2 =
+      (⟨0x51, .push .r12⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_push_r12
+
+theorem linked_fetch_mov_ebp_two {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x53)).take 5 =
+      (⟨0x53, .movEbp 2⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_mov_ebp_two
+
+theorem linked_fetch_clear_r10d {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x58)).take 3 =
+      (⟨0x58, .clearR10d⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_clear_r10d
 
 end ProjectAssembly.Ext4.Validator

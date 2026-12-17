@@ -21,6 +21,15 @@ kernel and bootloader. The x86 ISA semantic interpretation and M510's
 external linker/post-link boundary remain trusted. No whole-kernel formal
 verification claim is permitted.
 
-Validation on this branch is pending. No local Lean build, axiom audit,
-native build or QEMU run has been performed in this session; the exact-head
-PR checks must pass before this milestone can be considered validated.
+Validation: PR #442 was automatically merged on 2026-12-17 after both required
+checks passed on exact head `50e43bed78a50a7ea7b5639315d2984d5ba3ea02`
+(GitHub Actions run 49941742527).
+
+- Lean 4.37.0 proof build with warnings treated as errors: passed.
+- Axiom audit and negative unchecked-proof fixture: passed.
+- Native build/link, source/ABI/build-manifest audits, boot/artifact
+  regressions, transaction tests, firmware and paging reference tests: passed.
+- QEMU/OVMF boot, CPL3 negative tests, NMI, machine-check and double-fault
+  tests: passed.
+- Optional Debian login-shell baseline: skipped (opt-in); it remains
+  unmeasured. No local `make check` or `make native-build` run is claimed.

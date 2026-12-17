@@ -464,9 +464,38 @@ unsigned-32-bit input bound. The two instruction fetches are connected to
 the linked kernel interval by M510's `linked_fetch` theorem.
 
 The interpreter now tracks RDI, RSI, RDX, R8, RAX, CF and ZF. It remains a
-partial interpreter and fails closed on unsupported instructions. M514 does
-not prove the push/pop prologue, callee-saved register preservation, stack
-alignment, EBP/R10 initialization, scan-loop semantics, caller memory bounds,
-physical mapping, or the rest of the kernel and bootloader. The ISA semantic
-interpretation and M510's linker-map/post-link checks remain trusted
-components. No whole-kernel formal verification claim is permitted.
+partial interpreter and fails closed on unsupported instructions. M515
+subsequently proves the three prologue pushes, abstract saved-value order,
+RSP adjustment, EBP/R10 initialization and entry-to-call stack alignment.
+The epilogue pops, memory-backed stack stores, callee-saved restoration,
+scan-loop semantics, caller memory bounds, physical mapping, and the rest of
+the kernel and bootloader remain open. The ISA semantic interpretation and
+M510's linker-map/post-link checks remain trusted components. No whole-kernel
+formal verification claim is permitted.
+
+
+## Linked validator prologue execution (M515)
+
+M515 extends the partial architectural state with RSP, RBX, RBP, R12, R10
+and an abstract saved-value stack. The interpreter models each linked PUSH as
+an eight-byte wrapping RSP decrement plus a LIFO entry containing the
+register identity and incoming value. It models `MOV EBP,2` as a zero-
+extending RBP assignment and `XOR R10D,R10D` as a zero-extending R10 clear.
+
+`prologueExecution_refines` executes the five instructions at offsets
+0x4f–0x5a and proves that RBX, RBP and R12 are saved in the order
+R12/RBP/RBX, RSP is reduced by 24 bytes, RBP becomes 2 and R10 becomes zero.
+The theorem assumes a valid unsigned-64-bit entry RSP with at least 24 bytes
+of headroom. `prologue_rsp_alignment` proves that an entry RSP congruent to
+8 modulo 16 becomes 16-byte aligned after the three pushes. Each of the five
+instruction fetches is connected to the linked kernel interval by M510's
+`linked_fetch` theorem.
+
+The saved-value list is an abstract stack, not a proof of the actual memory
+stores performed by PUSH or of writable/mapped stack memory. The ISA
+interpretation, M510 linker-map/post-link comparison, and caller stack mapping
+remain trusted or open. This milestone does not prove the epilogue POPs,
+restoration on every return path, stack fault behavior, scan-loop semantics,
+memory-read bounds, reference accounting, pinning, reclamation, or the rest
+of the kernel and bootloader. No whole-kernel formal verification claim is
+permitted.
