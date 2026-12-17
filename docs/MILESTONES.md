@@ -620,3 +620,4 @@ Notes:
 | M531 | Verify linked boot-map range publication | [progress note](progress/assembly-m531-progress-info.txt) |
 | M532 | Verify linked boot-map range entry guards | [progress note](progress/assembly-m532-progress-info.txt) |
 | M533 | Verify linked range-emission stack frame | [progress note](progress/assembly-m533-progress-info.txt) |
+| M534 | Refine linked range publication to byte stores | [progress note](progress/assembly-m534-progress-info.txt) |

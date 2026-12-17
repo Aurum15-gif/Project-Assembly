@@ -1,0 +1,14 @@
+M535 — Verify byte-level range-emission stack round trip
+
+BootRangeByteStack.lean proves little-endian reconstruction for
+width-valid values, including the count DWORD and aligned saved
+QWORDs. It refines the six linked PUSH stores to byte memory, proves
+preservation of the entire plan encoding under allocation separation,
+and composes the existing linked save, publication and RET models.
+The final return word is decoded from the original byte snapshot.
+
+Actual mapped memory, physical byte translations, context field loads,
+width-valid register values and caller allocation disjointness remain
+premises. Descriptor/cache callbacks, normalization, installation and
+rewalk are open. No executable instructions or existing tests change.
+Local Lean/NASM/QEMU unavailable; exact-head CI required.

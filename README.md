@@ -50,6 +50,8 @@ M533 connects the six-register range-emission frame and return to an
 address-indexed QWORD stack model, under frame-preservation assumptions.
 M534 refines the linked publication stores to little-endian byte footprints
 and derives saved-frame preservation from explicit interval disjointness.
+M535 proves little-endian byte reconstruction and composes the linked
+save, publication and return models over a single byte snapshot.
 Runtime BSS/stack
 mappings and block-copy callback semantics remain
 assumptions; alternate callers, reference updates, pinning, reclamation and

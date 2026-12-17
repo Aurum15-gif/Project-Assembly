@@ -1127,3 +1127,28 @@ and linking PUSH/POP/RET to byte stores/loads remain open, as do
 descriptor/cache callbacks, normalization, installation, page-table
 rewalk and remaining kernel code. No production bytes or tests change;
 exact-head CI required.
+
+M534 exact-head validation: PR #462, head
+ce9b593fb18970d10d5ffe257908ed6c2cbb91f3, Actions run 49996782688.
+Both mandatory jobs passed, including Lean 4.37.0 --wfail, the 3,206-declaration
+axiom audit (only propext, Classical.choice, Quot.sound), negative proof
+fixture, native build, artifact audits and all required QEMU tests.
+Auto-merge produced 78f3c0e111d7ac78787402e44c9e499a6a5ccb13.
+
+## Range-emission byte stack round trip (M535)
+
+`BootRangeByteStack.lean` proves width-bounded little-endian reconstruction
+from encoded digits for arbitrary byte widths, including the four-byte
+incoming count and eight-byte stack stores. It establishes the word view
+of each aligned PUSH byte store, preserves the complete count/record
+encoding across the six pushes under explicit interval separation, and
+composes with M534's byte publication and M533's linked RET model.
+`linkedBytePublicationFrame` targets the original six registers, the
+return address read from the original byte snapshot, and RSP + 8.
+
+The existing linked certificates are reused. Width-valid inputs,
+nonwrapping stack/array/count, stable mapped memory and allocation
+disjointness are explicit premises; the actual hardware translations,
+context field loads, caller allocation provenance, descriptor/cache
+callbacks, normalization, installation and rewalk are not established.
+No executable instructions or existing tests change. Exact-head CI required.
