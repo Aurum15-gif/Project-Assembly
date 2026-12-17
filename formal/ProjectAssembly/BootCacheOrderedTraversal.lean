@@ -216,7 +216,7 @@ theorem tick_routed (entry : Nat) (s : State) (rdx : Nat) (out : Result)
     rw [hr] at h
     have eq : BootCacheBoundaryUpdate.run 0xffffffff (boundaryLayout entry)
         q.1 rdx q.2 = out := Option.some.inj h
-    exact ⟨q, hr, stable_trans (route_stable entry p q hr) (selection_stable entry s), eq.symm⟩
+    exact ⟨q, rfl, stable_trans (route_stable entry p q hr) (selection_stable entry s), eq.symm⟩
 
 set_option maxHeartbeats 2000000 in
 theorem boundary_backedge (entry : Nat) (s : State) (rdx : Nat) (path : Path)
@@ -245,10 +245,10 @@ theorem tick_backedge (entry : Nat) (s : State) (rdx : Nat) (out : Result)
   have b : q.1.r8 < 32 := by rw [stable.2.2]; exact bounded
   rw [boundary_backedge entry q.1 rdx q.2 b back, stable.2.2]
 
-/-- Any actual boundary path preserves the saved/return span when
+/- Any actual boundary path preserves the saved/return span when
 the local NEXT word is below it and the caller's output word is
 disjoint. No output separation is assumed for the undefined path. -/
-set_option maxHeartbeats 2000000 in
+set_option maxHeartbeats 10000000 in
 theorem boundary_span (entry : Nat) (saved : ByteMemory) (sp : Nat) (s : State)
     (rdx : Nat) (path : Path) (preserved : SavedSpan saved s.frame.mem sp)
     (localSep : s.frame.rsp + 8 ≤ sp - 40)
@@ -259,20 +259,26 @@ theorem boundary_span (entry : Nat) (saved : ByteMemory) (sp : Nat) (s : State)
   intro a lo hi
   cases path with
   | matching =>
-    change BootCacheBoundaryUpdate.minimumStore s s.r10 a = saved a
-    rw [BootCacheBoundaryUpdate.minimum_outside s s.r10 a (Or.inr (by omega))]
-    exact preserved a lo hi
+    simp only [BootCacheBoundaryUpdate.run, BootCacheBoundaryUpdate.nextState,
+      BootCacheBoundaryUpdate.advance]
+    exact (BootCacheBoundaryUpdate.minimum_outside s s.r10 a (Or.inr (by omega))).trans
+      (preserved a lo hi)
   | beforeRange =>
-    change BootCacheBoundaryUpdate.minimumStore s s.frame.regs.rbx a = saved a
-    rw [BootCacheBoundaryUpdate.minimum_outside s s.frame.regs.rbx a (Or.inr (by omega))]
+    simp only [BootCacheBoundaryUpdate.run, BootCacheBoundaryUpdate.nextState,
+      BootCacheBoundaryUpdate.advance]
+    exact (BootCacheBoundaryUpdate.minimum_outside s s.frame.regs.rbx a (Or.inr (by omega))).trans
+      (preserved a lo hi)
+  | skip =>
+    simp only [BootCacheBoundaryUpdate.run, BootCacheBoundaryUpdate.nextState,
+      BootCacheBoundaryUpdate.advance]
     exact preserved a lo hi
-  | skip => exact preserved a lo hi
   | done =>
-    change (BootCacheBoundaryUpdate.publish s).frame.mem a = saved a
+    simp only [BootCacheBoundaryUpdate.run]
     have sep := outputSep rfl
-    rw [BootCacheBoundaryUpdate.done_outside s a (by omega)]
+    exact (BootCacheBoundaryUpdate.done_outside s a (by omega)).trans (preserved a lo hi)
+  | undefined =>
+    simp only [BootCacheBoundaryUpdate.run, BootCacheBoundaryUpdate.reject]
     exact preserved a lo hi
-  | undefined => exact preserved a lo hi
 
 theorem tick_span (entry : Nat) (saved : ByteMemory) (sp : Nat) (s : State)
     (rdx : Nat) (out : Result) (h : tick entry s rdx = some out)
