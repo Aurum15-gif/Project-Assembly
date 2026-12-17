@@ -1,0 +1,19 @@
+M584 — Certify cache-policy capture entry and argument binding
+
+BootCacheCaptureEntry.lean binds the first 32 linked bytes of
+cache_policy_capture: six callee-saved PUSH instructions, SUB RSP,144,
+and the five argument-register MOVs. The linked slice refines the stack
+pointer to entry RSP-192, saves the original RBX/RBP/R12–R15 values in
+byte-addressed memory, preserves R14, and binds RDI/RSI/RDX/RCX/R8D to
+R12/R13/RBX/RBP/R15D. The DWORD move is modeled as zero-extension.
+The shared byte-stack theorem proves the exact QWORD view of all six
+saved words under explicit stack-room, alignment and width premises.
+The reserved local area is not assumed to be initialized.
+
+This is only the capture prologue. Pointer extent checks, pairwise
+disjointness, output initialization, PAT/MTRR reads, variable-range
+normalization, live re-walk, block-copy semantics and caller/direct-map
+arena provenance remain open. No production instructions change and no
+tests are retired.
+
+Local Lean, NASM and QEMU unavailable. Mandatory exact-head CI pending.
