@@ -103,7 +103,8 @@ theorem secondEndpoints (i : Inputs) :
     (secondArgs i).a + (secondArgs i).n = outputEnd i ∧
     (secondArgs i).b + (secondArgs i).m = descriptorEnd i := by
   constructor
-  · unfold secondArgs outputStart outputEnd
+  · change outputStart i + (outputEnd i - outputStart i) = outputEnd i
+    dsimp [outputEnd, outputStart]
     omega
   · unfold secondArgs descriptorStart descriptorEnd
     dsimp [BootPlannerDescriptorArray.endAddress,
@@ -218,7 +219,6 @@ theorem linkedExecute_clear {kernel : List Nat} {planner helper reject : Nat}
       (by rw [firstA, firstB]; exact planSeparate)
     rw [BootOverlap.linkedRun_refines callee] at h
     injection h with result
-    exact result
   have secondClear : BootOverlap.spec (secondArgs i) = 0 := by
     have h := BootOverlap.linkedClear callee (secondArgs i) s
       (by rw [secondA]; exact valid.rangesEndNoWrap)
@@ -226,7 +226,6 @@ theorem linkedExecute_clear {kernel : List Nat} {planner helper reject : Nat}
       (by rw [secondA, secondB]; exact arraySeparate)
     rw [BootOverlap.linkedRun_refines callee] at h
     injection h with result
-    exact result
   have hLinked := linkedExecute_refines calls callee i s
   rw [hLinked.1]
   simp [expectedOutcome, firstClear, secondClear]
@@ -249,7 +248,6 @@ theorem linkedExecute_rejects_plan_overlap {kernel : List Nat}
       (by rw [firstA]; exact overlapRight)
     rw [BootOverlap.linkedRun_refines callee] at h
     injection h with result
-    exact result
   have hLinked := linkedExecute_refines calls callee i s
   rw [hLinked.1]
   simp [expectedOutcome, firstOverlap]
@@ -275,7 +273,6 @@ theorem linkedExecute_rejects_array_overlap {kernel : List Nat}
       (by rw [firstA, firstB]; exact planSeparate)
     rw [BootOverlap.linkedRun_refines callee] at h
     injection h with result
-    exact result
   have secondOverlap : BootOverlap.spec (secondArgs i) = 1 := by
     have h := BootOverlap.linkedOverlap callee (secondArgs i) s
       (by rw [secondA]; exact valid.rangesEndNoWrap)
@@ -284,7 +281,6 @@ theorem linkedExecute_rejects_array_overlap {kernel : List Nat}
       (by rw [secondA]; exact overlapRight)
     rw [BootOverlap.linkedRun_refines callee] at h
     injection h with result
-    exact result
   have hLinked := linkedExecute_refines calls callee i s
   rw [hLinked.1]
   simp [expectedOutcome, firstClear, secondOverlap]
