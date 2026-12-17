@@ -37,6 +37,15 @@ default rel
 %include "include/elf64.inc"
 
 global kernel_entry
+; Linked BSS extent certificate for the boot-map allocation proof.
+global boot_map_plan_info_record
+global boot_map_plan_info_record_end
+global boot_map_context_record
+global boot_map_context_record_end
+global boot_map_ranges
+global boot_map_ranges_end
+global kernel_stack_bottom
+global kernel_stack_top
 global kernel_elf64_build_process_kernel_mappings
 global kernel_user_exit_handler
 EXTERN kernel_elf64_build_plan
@@ -23124,15 +23133,18 @@ inactive_root_smoke_mappings:
 alignb 16
 boot_map_plan_info_record:
     resb BOOT_MAP_PLAN_INFO_size
+boot_map_plan_info_record_end:
 alignb 16
 boot_map_install_info_record:
     resb BOOT_MAP_INSTALL_INFO_size
 alignb 16
 boot_map_context_record:
     resb BOOT_MAP_CONTEXT_size
+boot_map_context_record_end:
 alignb 16
 boot_map_ranges:
     resb BOOT_MAP_MAX_RANGES * BOOT_MAP_RANGE_size
+boot_map_ranges_end:
 alignb 16
 boot_map_install_lock:
     resq 1

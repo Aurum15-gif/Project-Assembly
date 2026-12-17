@@ -52,6 +52,8 @@ M534 refines the linked publication stores to little-endian byte footprints
 and derives saved-frame preservation from explicit interval disjointness.
 M535 proves little-endian byte reconstruction and composes the linked
 save, publication and return models over a single byte snapshot.
+M536 checks the linked startup allocation extents and derives plan/array/frame
+separation for the modeled publication call within the kernel stack.
 Runtime BSS/stack
 mappings and block-copy callback semantics remain
 assumptions; alternate callers, reference updates, pinning, reclamation and
