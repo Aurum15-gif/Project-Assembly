@@ -114,7 +114,7 @@ def expected (c : Context) (s : State) : Route × Nat :=
 theorem execution_spec (c : Context) (s : State) :
     ((run c listing s).1, (run c listing s).2.r14) = expected c s := by
   by_cases a : (features c &&& 4) = 0
-  · simp_all [listing, run, expected]
+  · simp_all [listing, run, expected] <;> omega
   by_cases b : (features c &&& 262144) = 0
   · simp_all [listing, run, expected]
   by_cases d : (features c &&& 524288) = 0
@@ -126,11 +126,11 @@ theorem execution_spec (c : Context) (s : State) :
   by_cases hi : 52 < cpuWidth c
   · have nlt : ¬ cpuWidth c < 52 := by omega
     have ne : cpuWidth c ≠ 52 := by omega
-    simp_all [listing, run, expected]
+    simp_all [listing, run, expected] <;> omega
   · by_cases lt : cpuWidth c < 52
-    · by_cases eq : cpuWidth c = pagingWidth c <;> simp_all [listing, run, expected]
+    · by_cases eq : cpuWidth c = pagingWidth c <;> simp_all [listing, run, expected] <;> omega
     · have eq52 : cpuWidth c = 52 := by omega
-      by_cases eq : cpuWidth c = pagingWidth c <;> simp_all [listing, run, expected]
+      by_cases eq : cpuWidth c = pagingWidth c <;> simp_all [listing, run, expected] <;> omega
 
 def accepted (c : Context) : Prop :=
   (features c &&& 4) ≠ 0 ∧
@@ -145,7 +145,7 @@ theorem ready_iff (c : Context) (s : State) :
   change (run c listing s).1 = (expected c s).1 at h
   rw [h]
   by_cases a : (features c &&& 4) = 0
-  · simp_all [expected, accepted]
+  · simp_all [expected, accepted] <;> omega
   by_cases b : (features c &&& 262144) = 0
   · simp_all [expected, accepted]
   by_cases d : (features c &&& 524288) = 0
@@ -160,7 +160,7 @@ theorem ready_iff (c : Context) (s : State) :
     simp_all [expected, accepted]
   · have lower : 32 ≤ cpuWidth c := by omega
     have upper : cpuWidth c ≤ 52 := by omega
-    by_cases eq : cpuWidth c = pagingWidth c <;> simp_all [expected, accepted]
+    by_cases eq : cpuWidth c = pagingWidth c <;> simp_all [expected, accepted] <;> omega
 
 theorem accepted_width (c : Context) (s : State) (h : accepted c) :
     (run c listing s).2.r14 = cpuWidth c := by
@@ -170,7 +170,7 @@ theorem accepted_width (c : Context) (s : State) (h : accepted c) :
   rcases h with ⟨a, b, d, p, lo, hi, eq⟩
   have nlo : ¬ cpuWidth c < 32 := by omega
   have nhi : ¬ 52 < cpuWidth c := by omega
-  simp [expected, a, b, d, p, nlo, nhi, eq]
+  simp_all [expected] <;> omega
 
 def window (kernel : List Nat) (entry : Nat) : List Nat :=
   (kernel.drop (entry + 418)).take 95
@@ -223,6 +223,6 @@ theorem linked_refines {kernel : List Nat} {entry : Nat} {l : Layout}
       normalized (window kernel entry) = image ∧
       destinations (window kernel entry) (entry + 418) = expectedTargets l ∧
       entry + 513 = l.ready := ⟨h.size, h.bytes, h.targets, h.ready⟩
-  rw [linkedRun, if_pos certified]
+  simp [linkedRun, certified]
 
 end ProjectAssembly.BootCacheCaptureCpuPaging
