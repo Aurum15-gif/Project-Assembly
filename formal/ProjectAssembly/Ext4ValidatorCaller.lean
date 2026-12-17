@@ -332,7 +332,7 @@ theorem callerValidatorState_spec (layout : KernelScratchLayout)
       frameDelta streamFrameOps - 8 := by
   simp [callerValidatorState, runOriginalSetup, originalSetupOps, executeOriginalOp,
     initialOriginalState, runStreamSetup, streamEntryFromOriginal, streamSetupOps,
-    executeStreamOp, StreamCallState.toGuardState, frameDelta, originalFrameOps,
+    StreamCallState.toGuardState, frameDelta, originalFrameOps,
     streamFrameOps, CallerOp.stackDelta]
 
 theorem callerStackAlignment (entryRsp : Nat)
@@ -352,7 +352,6 @@ implementation are explicit external assumptions. -/
 theorem callerScanInput (layout : KernelScratchLayout) (m : HeaderMemory)
     (entryRsp block inodeCount filetype copyBlock inode name nameLength : Nat)
     (hAbi : entryRsp % 16 = 8) (hRoom : 184 ≤ entryRsp)
-    (hCanonicalStack : entryRsp + 8 < word64Modulus)
     (mapped : Nat → Prop)
     (hScratchMapped : MappedRange mapped layout.scratchAddress 4096)
     (hStackMapped : MappedRange mapped (entryRsp - 184) 192)
@@ -372,19 +371,29 @@ theorem callerScanInput (layout : KernelScratchLayout) (m : HeaderMemory)
     rcases hBlock with h | h | h <;> simp [h, word32Modulus]
   have hFlag32 : filetype < word32Modulus := by
     rcases hFiletype with h | h <;> simp [h, word32Modulus]
-  have hBase : layout.scratchAddress < word64Modulus := by
-    have h := layout.imageCanonical
-    unfold KernelScratchLayout.scratchAddress
+  have hScratchBound : layout.scratchOffset ≤ layout.memoryEndOffset := by
+    have hPage := layout.scratchPageFits
+    have hBss := layout.bssFitsImage
     omega
-  have hSize : block < word64Modulus := by omega
+  have hBase : layout.scratchAddress < word64Modulus := by
+    unfold KernelScratchLayout.scratchAddress
+    exact lt_of_le_of_lt (Nat.add_le_add_left hScratchBound _) layout.imageCanonical
+  have hSize : block < word64Modulus := by
+    rcases hBlock with h | h | h <;> norm_num [word64Modulus, h]
   have hEnd : layout.scratchAddress + block < word64Modulus := by
-    have hPage : layout.scratchOffset + 4096 ≤ layout.memoryEndOffset := by
-      omega
+    have hPage : layout.scratchOffset + 4096 ≤ layout.memoryEndOffset :=
+      le_trans layout.scratchPageFits layout.bssFitsImage
     have hBlockLe : block ≤ 4096 := by
       rcases hBlock with h | h | h <;> omega
-    have h := layout.imageCanonical
+    have hScratchPlus : layout.scratchOffset + block ≤ layout.memoryEndOffset := by
+      omega
     unfold KernelScratchLayout.scratchAddress
-    omega
+    calc
+      layout.imageBase + layout.scratchOffset + block =
+          layout.imageBase + (layout.scratchOffset + block) := by omega
+      _ ≤ layout.imageBase + layout.memoryEndOffset :=
+        Nat.add_le_add_left hScratchPlus _
+      _ < word64Modulus := layout.imageCanonical
   have hSupported : supportedDirectoryBlockSize block = true := by
     rcases hBlock with h | h | h <;> simp [supportedDirectoryBlockSize, h]
   have hAccepted : ext4EntryGuard layout.scratchAddress block block filetype = true := by
@@ -402,9 +411,13 @@ theorem callerScanInput (layout : KernelScratchLayout) (m : HeaderMemory)
   have hFlagState : s.flag = filetype := by
     simp [s, GuardState.flag, hr8, Nat.mod_eq_of_lt hFlag32]
   have hBaseMemory : s.rdi = m.base := by rw [hrdi, hMemory.1]
-  have hSizeMemory : s.rsi = m.bytes.size := by rw [hrsi, hMemory.2]
+  have hSizeMemory : s.rsi = m.bytes.size := by
+    calc
+      s.rsi = block % word32Modulus := hrsi
+      _ = block := Nat.mod_eq_of_lt hBlock32
+      _ = m.bytes.size := hMemory.2.symm
   have hSmall : s.rsi ≤ 4194304 := by
-    rw [hrsi]
+    rw [hrsi, Nat.mod_eq_of_lt hBlock32]
     rcases hBlock with h | h | h <;> omega
   have hMemoryEnd : m.base + m.bytes.size < word64Modulus := by
     rw [hMemory.1, hMemory.2]
@@ -413,9 +426,15 @@ theorem callerScanInput (layout : KernelScratchLayout) (m : HeaderMemory)
     ⟨hBaseMemory, hSizeMemory, hSmall, hMemoryEnd, by
       simpa [hBlockState] using hBlock, by
       simpa [hFlagState] using hFiletype⟩
+  have hBlockArg : s.rdx % word32Modulus = block := by
+    rw [hrdx, Nat.mod_eq_of_lt hBlock32, Nat.mod_eq_of_lt hBlock32]
+  have hFlagArg : s.r8 % word32Modulus = filetype := by
+    rw [hr8, Nat.mod_eq_of_lt hFlag32, Nat.mod_eq_of_lt hFlag32]
   have hGuard : ext4EntryGuard s.rdi s.rsi s.block s.flag = true := by
-    simpa [GuardState.block, GuardState.flag, hrdi, hrsi, hrdx, hr8,
-      Nat.mod_eq_of_lt hBlock32, Nat.mod_eq_of_lt hFlag32] using hAccepted
+    change ext4EntryGuard s.rdi s.rsi (s.rdx % word32Modulus)
+      (s.r8 % word32Modulus) = true
+    rw [hrdi, hrsi, Nat.mod_eq_of_lt hBlock32, hBlockArg, hFlagArg]
+    exact hAccepted
   have hRsp : s.rsp % 16 = 8 := by
     rw [hrsp]
     exact hRspAlign.2.2.2.1
@@ -439,7 +458,7 @@ theorem linkedCallerValidatorReturn {kernel : List Nat} {base : Nat}
     (layout : KernelScratchLayout) (m : HeaderMemory)
     (entryRsp block inodeCount filetype copyBlock inode name nameLength : Nat)
     (hAbi : entryRsp % 16 = 8) (hRoom : 184 ≤ entryRsp)
-    (hCanonicalStack : entryRsp < word64Modulus)
+    (hCanonicalStack : entryRsp + 8 < word64Modulus)
     (mapped : Nat → Prop)
     (hScratchMapped : MappedRange mapped layout.scratchAddress 4096)
     (hStackMapped : MappedRange mapped (entryRsp - 184) 192)
@@ -460,27 +479,32 @@ theorem linkedCallerValidatorReturn {kernel : List Nat} {base : Nat}
   obtain ⟨_hScratchMapped, _hStackMapped, _hScan, _hGuard, hBase, hSize,
       _hAlign, _hReadBlock⟩ :=
     callerScanInput layout m entryRsp block inodeCount filetype copyBlock inode
-      name nameLength hAbi hRoom hCanonicalStack mapped hScratchMapped hStackMapped
+      name nameLength hAbi hRoom mapped hScratchMapped hStackMapped
       hBlock hFiletype hCopyBlock hMemory
   let s := callerValidatorState layout entryRsp block inodeCount filetype
     copyBlock inode name nameLength
   obtain ⟨hRdi, hRsi, _hRdx, _hRcx, _hR8, _hR9, _hRbx, _hRbp, _hR12, hRsp⟩ :=
     callerValidatorState_spec layout entryRsp block inodeCount filetype
       copyBlock inode name nameLength
+  have hScratchBound : layout.scratchOffset ≤ layout.memoryEndOffset := by
+    have hPage := layout.scratchPageFits
+    have hBss := layout.bssFitsImage
+    omega
   have hp : s.rdi < word64Modulus := by
     rw [hRdi]
-    exact by
-      have h := layout.imageCanonical
-      unfold KernelScratchLayout.scratchAddress at *
-      omega
+    unfold KernelScratchLayout.scratchAddress
+    exact lt_of_le_of_lt (Nat.add_le_add_left hScratchBound _) layout.imageCanonical
   have hs : s.rsi < word64Modulus := by
-    rw [hRsi]
-    rcases hBlock with h | h | h <;> omega
+    rw [hRsi, Nat.mod_eq_of_lt hBlock32]
+    rcases hBlock with h | h | h <;> norm_num [word64Modulus, h]
+  have hRspCanonical : s.rsp = entryRsp - 160 := by
+    rw [hRsp, originalFrameDelta, streamFrameDelta]
+    omega
   have hStack : 24 ≤ s.rsp := by
-    rw [hRsp]
+    rw [hRspCanonical]
     omega
   have hReturn : s.rsp + 8 < word64Modulus := by
-    rw [hRsp]
+    rw [hRspCanonical]
     omega
   have buffer : ext4EntryGuard s.rdi s.rsi s.block s.flag = true →
       s.rdi = m.base ∧ s.rsi = m.bytes.size := by
