@@ -7,7 +7,7 @@ open ProjectAssembly.Ext4
 
 /--
 The subset of architectural state needed by the validator's entry guards,
-callee-saved prologue, first record-loop prelude and return paths. Register
+callee-saved prologue, record-loop prelude and remaining-span macro, and return paths. Register
 inputs are unsigned 64-bit values; only CF and ZF are retained because the
 modeled conditional branches consume those flags.
 -/
