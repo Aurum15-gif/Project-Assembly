@@ -96,8 +96,7 @@ def width (o : Operands) (s : Machine) : Nat :=
   readLE s.frame.mem (s.frame.regs.rbx + o.widthOffset) 4
 
 def cr0State (o : Operands) (cr0 : Nat) (s : Machine) : Machine :=
-  { s with frame := { s.frame with rax := snapshot o s },
-    rcx := o.cr0Mask, rdx := live o cr0 }
+  ⟨{ s.frame with rax := snapshot o s }, o.cr0Mask, live o cr0, s.r10, s.r11⟩
 
 def widthState (o : Operands) (cr0 : Nat) (s : Machine) : Machine :=
   let t := cr0State o cr0 s
@@ -112,8 +111,7 @@ def finish (o : Operands) (cr0 : Nat) (s : Machine) : Machine :=
   let t := widthState o cr0 s
   let mem := writeLE t.frame.mem (t.frame.rsp + o.limitOffset) 8 (shifted o s)
   let pat := readLE mem (t.frame.regs.rbx + o.patOffset) 8
-  { t with frame := { t.frame with mem := mem, rax := pat },
-    rcx := width o s, r10 := pat, r11 := 0 }
+  ⟨{ t.frame with mem := mem, rax := pat }, width o s, t.rdx, pat, 0⟩
 
 /-- Grouped execution of the masked snapshot comparison, PG/CD/NW
 tests, unsigned width comparisons, SHL/local store and PAT setup.
@@ -225,6 +223,10 @@ theorem pat_snapshot (cr0 : Nat) (s : Machine)
     apply readLE_congr
     intro b lo hi
     exact finish_outside cr0 s b (by omega)
+  change readLE (finish specOperands cr0 s).frame.mem (s.frame.regs.rbx + 32) 8 =
+      readLE s.frame.mem (s.frame.regs.rbx + 32) 8 ∧
+    readLE (finish specOperands cr0 s).frame.mem (s.frame.regs.rbx + 32) 8 =
+      readLE s.frame.mem (s.frame.regs.rbx + 32) 8 ∧ 0 = 0
   exact ⟨same, same, rfl⟩
 
 def linkedRun (kernel : List Nat) (entry ledger patLoop cr0 : Nat) (s : Machine) :
