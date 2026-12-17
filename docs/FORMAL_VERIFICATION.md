@@ -2689,4 +2689,30 @@ selection entry initializes the counters and the loop initializes its row
 temporaries before use. This is a variable-route theorem only. Fixed-MTRR paths, actual caller derivation of
 the width/separation premises, mapped-memory and row-storage provenance,
 and normalization/installation/re-walk/block-copy/caller integration remain
-open. No production changes or test retirements. Exact-head CI pending.
+open. No production changes or test retirements. Exact-head CI completed successfully; validation evidence follows.
+
+M583 exact-head validation: PR #513, head
+fccfe122915a17ed8acc6da734e6acaa52daa916, Actions run 50111218606 (#3892).
+Lean 4.37.0 built 201 jobs with --wfail. The axiom audit checked 10,670
+declarations under the allowlist [propext, Classical.choice, Quot.sound];
+the unchecked-proof fixture rejected sorryAx as expected. Native assembly/link
+and QEMU/OVMF boot passed, as did the bad CPL3 write-return, invalid
+exit-status, NMI vector-2, machine-check vector-18 and double-fault
+vector-8/IST1 tests. The optional Debian login-shell baseline was skipped.
+Automatically merged as 0416cf77577716638208e9fa3b10498dba710dac.
+
+
+## Cache-policy capture prologue and argument binding (M584)
+
+BootCacheCaptureEntry.lean binds the first 32 linked bytes of
+cache_policy_capture: six callee-saved PUSH instructions, SUB RSP,144 and
+five argument-register MOVs. Its linked execution model refines the 192-byte
+stack reservation, the original six saved words, R14 preservation and the
+RDI/RSI/RDX/RCX/R8D argument bindings. The byte-stack theorem proves the
+saved-word QWORD view under explicit nonwrapping stack-room, entry-alignment
+and saved-register-width premises. The 144-byte local reservation is not
+assumed initialized. This is an entry-slice proof only; pointer validation,
+pairwise storage separation, output initialization, PAT/MTRR capture,
+variable-range normalization, live re-walk, block-copy behavior and caller
+provenance remain open. No production instructions change and no tests are
+retired. Exact-head CI pending.
