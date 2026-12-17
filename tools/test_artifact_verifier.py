@@ -228,6 +228,15 @@ class ArtifactVerifierTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "scratch page"):
             validate_kernel(kernel, bad)
 
+    def test_caller_scratch_must_occupy_exactly_one_page(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        bad = map_text.replace(
+            "1ed000 1ed000 0 1 ext4_range_scratch_end",
+            "1ecfff 1ecfff 0 1 ext4_range_scratch_end",
+        )
+        with self.assertRaisesRegex(ValueError, "exactly one page"):
+            validate_kernel(kernel, bad)
+
     def test_caller_scratch_lea_must_resolve_to_linked_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map()
         bad = map_text.replace(
