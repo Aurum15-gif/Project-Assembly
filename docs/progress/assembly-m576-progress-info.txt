@@ -1,0 +1,19 @@
+M576 — Cache segment helper variable scan entry and membership
+
+BootCacheVariableSelection.lean binds 61 contiguous bytes at helper
+entry +315 (16 instructions, four relative destinations, nine decoded
+operands). Models initial R8D/R9D zero, unsigned count test, exact
+modular row address, valid-record check, base/end/type loads and
+before/inside/after half-open membership. Proves all ordered outcomes,
+counter initialization, exact address under nonwrap, allocated row
+bounds under the preceding capacity premise, and memory/RSP/counter
+preservation. Mapped stable byte reads, DWORD counter invariant,
+nonwrapping fields and architectural instruction/flag semantics remain
+premises. Overlap resolution, boundary update/backedge, helper return
+and caller/callee composition remain open. No production changes or
+test retirements.
+
+Local objdump extraction from M575 native artifact 17130148760;
+signed target and operand checks passed. NASM, Lean and QEMU
+unavailable locally; exact-head CI authoritative. Next certify
+overlap resolution.
