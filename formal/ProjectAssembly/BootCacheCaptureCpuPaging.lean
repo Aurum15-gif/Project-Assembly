@@ -149,8 +149,8 @@ theorem execution_spec (c : Context) (s : State) :
         have upperPaging : pagingWidth c ≤ 52 := by omega
         have pagingZeroTrue : decide (cpuWidth c = pagingWidth c) = true := by
           simp [eq]
-        simp_all [listing, run, expected, Nat.not_lt.mpr upper,
-          Nat.not_lt.mpr lowerPaging, Nat.not_lt.mpr upperPaging]
+        simp_all [listing, run, expected, Nat.not_lt.mpr lowerPaging,
+          Nat.not_lt.mpr upperPaging]
       · have pagingZeroFalse : decide (cpuWidth c = pagingWidth c) = false := by
           simp [eq]
         simp_all [listing, run, expected, Nat.not_lt.mpr lower, Nat.not_lt.mpr upper]
