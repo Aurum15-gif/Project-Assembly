@@ -477,11 +477,10 @@ theorem infoExtentExecution_words (s : Machine)
       (result.2.mem (s.rsp + 32), result.2.mem (s.rsp + 40))) =
       some (s.rbx, s.rbx + 152) := by
   rw [word64Modulus_eq] at noOverflow
-  have noOverflow' : s.rbx + 152 < 18446744073709551616 := noOverflow
   have hnot' : ¬ 18446744073709551464 ≤ s.rbx := by omega
   simp [infoExtentExecution, runUntilBoundary, executeAt, fetch, listing,
-    executeScalar, updateRaxFlags, noOverflow', hnot', writeQWord,
-    specLayout, Line.after, Line.bytes, Op.encode, word64Modulus]
+    executeScalar, updateRaxFlags, hnot', writeQWord,
+    specLayout, Line.after, Line.bytes, Op.encode, little32, word64Modulus]
 
 theorem rangesExtentExecution_words (s : Machine)
     (capacity : s.r15 ≤ 32)
@@ -501,13 +500,8 @@ theorem rangesExtentExecution_words (s : Machine)
   have noSignedOverflow : ¬ 9223372036854775808 ≤ s.r15 * 24 := by
     have bound := rangeProduct_signedFits s capacity
     omega
-  have hnotBranch :
-      ¬ 18446744073709551616 ≤
-        s.r15 * 24 % 18446744073709551616 + s.rbp := by
-    rw [productMod]
-    omega
   simp [rangesExtentExecution, runUntilBoundary, executeAt, fetch, listing,
-    executeScalar, updateRaxFlags, updateRaxCarry, productMod,
+    executeScalar, updateRaxFlags, updateRaxCarry, productMod, sumBound,
     noSignedOverflow, writeQWord, specLayout, Line.after, Line.bytes,
     Op.encode, word64Modulus]
 
