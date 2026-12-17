@@ -966,11 +966,13 @@ base and length. `linkedCallerValidatorReturn` composes that caller state
 with M528's linked validator-to-ABI theorem.
 
 This closes the modeled caller-buffer correspondence for the original
-directory-stream path only. Explicit assumptions remain: the SysV-aligned
-entry stack and its mapped writable range; a page-aligned, canonical
-runtime kernel image base; kernel-root mapping of the BSS page; valid
-namespace/context memory; and a nonzero read callback that successfully
-writes a stable complete block to the scratch page. The boot-map
+directory-stream path only. The theorem names the mapping assumptions as
+MappedRange predicates for the complete 4 KiB scratch page and the 192-byte
+caller/callee stack window; it does not prove either mapping. Other explicit
+assumptions are the SysV-aligned entry stack, a page-aligned and canonical
+runtime kernel image base, valid namespace/context memory, and a nonzero
+read callback that successfully writes a stable complete block to the scratch
+page. The boot-map
 installation, callback implementation and bytes written by the callback
 are not yet machine-checked. The alternate materialized-directory caller,
 direct-map arena provenance, reference accounting, pin-map construction,
