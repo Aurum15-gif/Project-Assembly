@@ -52,7 +52,10 @@ input_file bootPlannerApPageBytes where
 input_file bootPlannerAcpiLoopBytes where
   path := "formal/ProjectAssembly/BootPlannerAcpiLoop.hex"
 
+input_file bootPlannerFramebufferBytes where
+  path := "formal/ProjectAssembly/BootPlannerFramebuffer.hex"
+
 @[default_target]
 lean_lib ProjectAssembly where
   srcDir := "formal"
-  needs := #[ext4ValidatorBytes, bootPlannerEntryBytes, bootPlannerPreflightBytes, bootPlannerOverlapRestBytes, bootPlannerRawMapBytes, bootPlannerRawOverlapBytes, bootPlannerDescriptorArrayBytes, bootPlannerDescriptorOverlapBytes, bootPlannerPagingValidationBytes, bootPlannerCacheImageBytes, bootPlannerOutputInitBytes, bootPlannerSectionCallsBytes, bootPlannerBootInfoPageBytes, bootPlannerRawMapPageBytes, bootPlannerApPageBytes, bootPlannerAcpiLoopBytes]
+  needs := #[ext4ValidatorBytes, bootPlannerEntryBytes, bootPlannerPreflightBytes, bootPlannerOverlapRestBytes, bootPlannerRawMapBytes, bootPlannerRawOverlapBytes, bootPlannerDescriptorArrayBytes, bootPlannerDescriptorOverlapBytes, bootPlannerPagingValidationBytes, bootPlannerCacheImageBytes, bootPlannerOutputInitBytes, bootPlannerSectionCallsBytes, bootPlannerBootInfoPageBytes, bootPlannerRawMapPageBytes, bootPlannerApPageBytes, bootPlannerAcpiLoopBytes, bootPlannerFramebufferBytes]

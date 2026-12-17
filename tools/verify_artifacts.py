@@ -35,6 +35,7 @@ BOOT_PLANNER_BOOTINFO_PAGE_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlan
 BOOT_PLANNER_RAW_MAP_PAGE_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerRawMapPage.hex"
 BOOT_PLANNER_AP_PAGE_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerApPage.hex"
 BOOT_PLANNER_ACPI_LOOP_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerAcpiLoop.hex"
+BOOT_PLANNER_FRAMEBUFFER_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerFramebuffer.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -857,6 +858,34 @@ def validate_boot_planner_acpi_loop(kernel: bytes, map_text: str, text_start: in
             fail("planner ACPI loop relative target disagrees with linker map")
 
 
+def validate_boot_planner_framebuffer(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind framebuffer rounding, overlap diagnostic, guards and callback destinations."""
+    planner = _map_value(map_text, "boot_map_plan_build")
+    start = planner + 0xAC2
+    expected = bytes.fromhex(BOOT_PLANNER_FRAMEBUFFER_HEX.read_text(encoding="ascii"))
+    if len(expected) != 209 or not text_start <= start < start + 209 <= text_end:
+        fail("planner framebuffer certificate window is invalid")
+    if kernel[start:start + 209] != expected:
+        fail("linked planner framebuffer differs from certificate")
+    for pos, width, next_pc, symbol, is_text in (
+        (2, 4, 10, "boot_map_plan_failure_stage", False),
+        (28, 4, 32, "boot_map_plan_build.plan_descriptor", True),
+        (37, 4, 41, "boot_map_plan_build.plan_descriptor", True),
+        (60, 4, 64, "boot_map_plan_build.plan_overflow", True),
+        (73, 4, 77, "boot_map_plan_build.plan_overflow", True),
+        (116, 4, 120, "boot_map_descriptor_find", True),
+        (124, 1, 125, "boot_map_plan_build.plan_framebuffer_descriptor_valid", True),
+        (127, 4, 132, "boot_map_descriptor_diag_overlap_count", False),
+        (134, 4, 138, "boot_map_plan_build.plan_descriptor", True),
+        (168, 4, 172, "boot_map_plan_build.plan_cache", True),
+        (197, 4, 201, "boot_map_emit_range", True),
+        (205, 4, 209, "boot_map_plan_build.plan_helper_error", True),
+    ):
+        target = start + next_pc + struct.unpack_from("<b" if width == 1 else "<i", kernel, start + pos)[0]
+        if target != _map_value(map_text, symbol) or (is_text and not text_start <= target < text_end):
+            fail("planner framebuffer relative target disagrees with linker map")
+
+
 def validate_boot_overlap_calls(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Certify the first three planner overlap CALL and TEST/JNE sites."""
     planner = _map_value(map_text, "boot_map_plan_build")
@@ -971,6 +1000,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_planner_raw_map_page(kernel, map_text, text_address, text_address + text_size)
     validate_boot_planner_ap_page(kernel, map_text, text_address, text_address + text_size)
     validate_boot_planner_acpi_loop(kernel, map_text, text_address, text_address + text_size)
+    validate_boot_planner_framebuffer(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),

@@ -36,6 +36,7 @@ from verify_artifacts import (
     BOOT_PLANNER_RAW_MAP_PAGE_HEX,
     BOOT_PLANNER_AP_PAGE_HEX,
     BOOT_PLANNER_ACPI_LOOP_HEX,
+    BOOT_PLANNER_FRAMEBUFFER_HEX,
     KERNEL_MAGIC,
     main as verify_main,
     validate_ap_trampoline,
@@ -50,6 +51,7 @@ from verify_artifacts import (
     validate_boot_planner_raw_map_page,
     validate_boot_planner_ap_page,
     validate_boot_planner_acpi_loop,
+    validate_boot_planner_framebuffer,
     validate_kernel,
     validate_pe,
 )
@@ -128,6 +130,8 @@ PLANNER_AP_PAGE_START = PLAN_ENTRY + 0x92A
 PLANNER_AP_PAGE_LENGTH = 221
 PLANNER_ACPI_LOOP_START = PLAN_ENTRY + 0xA07
 PLANNER_ACPI_LOOP_LENGTH = 187
+PLANNER_FRAMEBUFFER_START = PLAN_ENTRY + 0xAC2
+PLANNER_FRAMEBUFFER_LENGTH = 209
 
 
 def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
@@ -189,6 +193,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     image[PLANNER_AP_PAGE_START:PLANNER_AP_PAGE_START + PLANNER_AP_PAGE_LENGTH] = ap_page
     acpi_loop = bytes.fromhex(BOOT_PLANNER_ACPI_LOOP_HEX.read_text(encoding="ascii"))
     image[PLANNER_ACPI_LOOP_START:PLANNER_ACPI_LOOP_START + PLANNER_ACPI_LOOP_LENGTH] = acpi_loop
+    framebuffer = bytes.fromhex(BOOT_PLANNER_FRAMEBUFFER_HEX.read_text(encoding="ascii"))
+    image[PLANNER_FRAMEBUFFER_START:PLANNER_FRAMEBUFFER_START + PLANNER_FRAMEBUFFER_LENGTH] = framebuffer
     symbols = (
         (OVERLAP_START, "boot_map_ranges_overlap"),
         (0x1C2920, "boot_map_plan_info_record"),
@@ -240,6 +246,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (0x3ED75, "boot_map_plan_build.plan_ap_trampoline_absent"),
         (0x3ED93, "boot_map_plan_build.plan_ap_trampoline_done"),
         (0x3ee4e, "boot_map_plan_build.plan_framebuffer"),
+        (0x3eee0, "boot_map_plan_build.plan_framebuffer_descriptor_valid"),
+        (0x2717f4, "boot_map_descriptor_diag_overlap_count"),
         (0x3ee46, "boot_map_plan_build.plan_acpi_next"),
         (0x3edd5, "boot_map_plan_build.plan_acpi_type"),
         (0x3edac, "boot_map_plan_build.plan_acpi_loop"),
@@ -925,6 +933,34 @@ class ArtifactVerifierTests(unittest.TestCase):
             self.assertNotEqual(bad, map_text)
             with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "planner ACPI loop relative target"):
                 validate_boot_planner_acpi_loop(kernel, bad, 0x1000, 0x50000)
+
+    def test_framebuffer_rejects_each_changed_byte(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for offset in range(PLANNER_FRAMEBUFFER_LENGTH):
+            changed = bytearray(kernel)
+            changed[PLANNER_FRAMEBUFFER_START + offset] ^= 1
+            with self.subTest(offset=offset), self.assertRaisesRegex(ValueError, "planner framebuffer.*certificate"):
+                validate_boot_planner_framebuffer(bytes(changed), map_text, 0x1000, 0x50000)
+
+    def test_framebuffer_rejects_misdirected_targets(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for address, symbol in (
+            (0x2717c0, "boot_map_plan_failure_stage"),
+            (0x3efda, "boot_map_plan_build.plan_descriptor"),
+            (0x3eff6, "boot_map_plan_build.plan_overflow"),
+            (0x3da79, "boot_map_descriptor_find"),
+            (0x3eee0, "boot_map_plan_build.plan_framebuffer_descriptor_valid"),
+            (0x2717f4, "boot_map_descriptor_diag_overlap_count"),
+            (0x3efef, "boot_map_plan_build.plan_cache"),
+            (0x3dc3f, "boot_map_emit_range"),
+            (0x3efbc, "boot_map_plan_build.plan_helper_error"),
+        ):
+            old = f"{address:x} {address:x} 0 1 {symbol}\n"
+            new = f"{address + 1:x} {address + 1:x} 0 1 {symbol}\n"
+            bad = map_text.replace(old, new)
+            self.assertNotEqual(bad, map_text)
+            with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "planner framebuffer relative target"):
+                validate_boot_planner_framebuffer(kernel, bad, 0x1000, 0x50000)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map(entry=0x2000)

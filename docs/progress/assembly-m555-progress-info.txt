@@ -16,3 +16,10 @@ framebuffer mapping sequence.
 Local objdump extraction from the M547 successful linked artifact and
 independent displacement/immediate decoding checked the 187 bytes.
 NASM, Lean and QEMU are unavailable locally; exact-head CI is authoritative.
+
+M555 exact-head validation: PR #485, head 1382b9b7dd1862bd25215543abbb213306f7e4d8,
+Actions run 50047629709. Lean 4.37.0 built 121 jobs, axiom audit checked
+6,525 declarations with only allowlisted propext, Classical.choice and
+Quot.sound; unchecked-proof fixture rejected. Both mandatory jobs passed,
+including assembly/link, QEMU/OVMF boot and fault-path validation.
+Auto-merge commit 27ec22abaa054f559344b321fe0f8e10f1414409.
