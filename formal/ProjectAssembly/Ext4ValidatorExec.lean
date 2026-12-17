@@ -232,12 +232,6 @@ theorem fetch_block_mask_test :
 theorem fetch_jne_block_mask :
     fetch 0x26 = some ⟨0x26, .jcc .notEqual .near 0x110⟩ := by decide +kernel
 
-/--
-The seven linked instructions implementing EXT4_BLOCK_SIZE validation
-reach the scan setup exactly when M509's block guard accepts. The EDX input
-is the architectural low 32-bit value. The LEA subtraction is modelled with
-32-bit wraparound; after the lower-bound branch its result equals block-1.
--/
 /-- Instruction-step lemmas keep execution tied to the typed listing. -/
 @[simp] theorem executeGuardAt_cmp_block_min (state : GuardState) :
     executeGuardAt 0x09 state =
@@ -245,7 +239,7 @@ is the architectural low 32-bit value. The LEA subtraction is modelled with
         carry := (x86Cmp32 state.rdx 1024).carry
         zero := (x86Cmp32 state.rdx 1024).zero }) := by
   simp [executeGuardAt, fetch_cmp_block_min, executeGuardScalar,
-    Line.after, Line.bytes, Op.encode, little32]
+    Line.after, Line.bytes, Op.encode, little32, hImmediate]
 
 @[simp] theorem executeGuardAt_jb_block_min (state : GuardState) :
     executeGuardAt 0x0f state =
@@ -260,7 +254,7 @@ is the architectural low 32-bit value. The LEA subtraction is modelled with
         carry := (x86Cmp32 state.rdx 4096).carry
         zero := (x86Cmp32 state.rdx 4096).zero }) := by
   simp [executeGuardAt, fetch_cmp_block_max, executeGuardScalar,
-    Line.after, Line.bytes, Op.encode, little32]
+    Line.after, Line.bytes, Op.encode, little32, hImmediate]
 
 @[simp] theorem executeGuardAt_ja_block_max (state : GuardState) :
     executeGuardAt 0x1b state =
@@ -295,6 +289,13 @@ normalized to its architectural low 32 bits. The LEA subtraction wraps at
 32 bits; the preceding lower-bound branch proves it cannot underflow on any
 path reaching TEST.
 -/
+/--
+The seven linked instructions implementing EXT4_BLOCK_SIZE validation
+reach scan setup exactly when M509's block guard accepts. EDX is the
+architectural low 32-bit value. LEA subtraction wraps at 32 bits; the
+preceding lower-bound branch proves it cannot underflow on any path reaching
+TEST.
+-/
 theorem blockGuardExecution_refines (block : Nat)
     (hBlock : block < word32Modulus) :
     (blockGuardExecution block).map Prod.fst =
@@ -322,7 +323,7 @@ theorem blockGuardExecution_refines (block : Nat)
       by_cases mask : and32 block (truncate32 (block - 1)) = 0
       · simp [blockGuardExecution, runGuardUntil, initialGuardState,
           Nat.mod_eq_of_lt hBlock, low, high, hJb, hJa, hSubMask, mask,
-          ext4BlockGuard, beq_iff_eq]
+          ext4BlockGuard]
       · simp [blockGuardExecution, runGuardUntil, initialGuardState,
           Nat.mod_eq_of_lt hBlock, low, high, hJb, hJa, hSubMask, mask,
           ext4BlockGuard, beq_iff_eq]
