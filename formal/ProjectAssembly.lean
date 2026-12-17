@@ -72,3 +72,4 @@ import ProjectAssembly.BootCacheOverlapResolve
 import ProjectAssembly.BootCacheBoundaryUpdate
 import ProjectAssembly.BootCacheSegmentReturn
 import ProjectAssembly.BootCacheOrderedTraversal
+import ProjectAssembly.BootCacheTraversalInvariant
