@@ -36,6 +36,9 @@ Architectural effects for the scalar instructions covered by the current guards.
 Unsupported operations deliberately have no semantics in this partial
 interpreter; later milestones extend it rather than silently approximating them.
 -/
+def guardCmp64 (left right : Nat) : X86UnsignedCmp :=
+  { carry := decide (left < right), zero := decide (left = right) }
+
 def executeGuardScalar (op : Op) (state : GuardState) : Option GuardState :=
   match op with
   | .testRdi =>
@@ -49,6 +52,9 @@ def executeGuardScalar (op : Op) (state : GuardState) : Option GuardState :=
         rax := result
         carry := decide (word64Modulus ≤ total)
         zero := decide (result = 0) }
+  | .cmpRsi immediate =>
+      let flags := guardCmp64 state.rsi immediate.val
+      some { state with carry := flags.carry, zero := flags.zero }
   | .cmpEdx immediate =>
       let flags := x86Cmp32 state.rdx immediate.val
       some { state with carry := flags.carry, zero := flags.zero }
@@ -365,5 +371,83 @@ theorem linked_fetch_jne_block_mask {kernel : List Nat} {base : Nat}
     (kernel.drop (base + 0x26)).take 6 =
       (⟨0x26, .jcc .notEqual .near 0x110⟩ : Line).bytes := by
   exact linked_fetch linked fetch_jne_block_mask
+
+
+/--
+A parameterized boundary runner for short linked instruction slices. It
+stops at the invalid block or the caller-selected next phase and fails closed
+if the instruction slice is incomplete.
+-/
+def runGuardUntilBoundary (boundary fuel pc : Nat) (state : GuardState) :
+    Option (Nat × GuardState) :=
+  if pc = 0x110 ∨ pc = boundary then some (pc, state)
+  else
+    match fuel with
+    | 0 => none
+    | fuel + 1 =>
+        match executeGuardAt pc state with
+        | none => none
+        | some (next, nextState) =>
+            runGuardUntilBoundary boundary fuel next nextState
+
+/-- Execute CMP RSI,4194304; JA .invalid from the actual M510 listing. -/
+def sizeGuardExecution (size : Nat) : Option (Nat × GuardState) :=
+  runGuardUntilBoundary 0x39 2 0x2c (initialGuardState 1 size)
+
+/-- Exact instruction identities for the cache-size guard. -/
+theorem fetch_cmp_size_max :
+    fetch 0x2c = some ⟨0x2c, .cmpRsi 4194304⟩ := by decide +kernel
+
+theorem fetch_ja_size_max :
+    fetch 0x33 = some ⟨0x33, .jcc .above .near 0x110⟩ := by decide +kernel
+
+@[simp] theorem executeGuardAt_cmp_size_max (state : GuardState) :
+    executeGuardAt 0x2c state =
+      some (0x33, { state with
+        carry := (guardCmp64 state.rsi 4194304).carry
+        zero := (guardCmp64 state.rsi 4194304).zero }) := by
+  have hImmediate : (4194304 : Fin 2147483648).val = 4194304 := by decide +kernel
+  simp [executeGuardAt, fetch_cmp_size_max, executeGuardScalar,
+    Line.after, Line.bytes, Op.encode, little32, hImmediate]
+
+@[simp] theorem executeGuardAt_ja_size_max (state : GuardState) :
+    executeGuardAt 0x33 state =
+      some (if x86Ja { carry := state.carry, zero := state.zero }
+        then 0x110 else 0x39, state) := by
+  simp [executeGuardAt, fetch_ja_size_max, guardBranchTaken,
+    Line.after, Line.bytes, Op.encode, little32, displacement, Distance.modulus
+
+/--
+The linked CMP/JA cache-size guard rejects sizes above 4 MiB and reaches the
+overflow guard exactly for accepted sizes. The input is an unsigned 64-bit
+RSI value, matching the precondition in M509's entry-guard refinement.
+-/
+theorem sizeGuardExecution_refines (size : Nat)
+    (hSize : size < word64Modulus) :
+    (sizeGuardExecution size).map Prod.fst =
+      some (if size ≤ 4194304 then 0x39 else 0x110) := by
+  have hImmediate : (4194304 : Fin 2147483648).val = 4194304 := by decide +kernel
+  have hJa : x86Ja (guardCmp64 size 4194304) = decide (4194304 < size) := by
+    simp [guardCmp64, x86Ja]
+    omega
+  by_cases accepted : size ≤ 4194304
+  · simp [sizeGuardExecution, runGuardUntilBoundary, initialGuardState,
+      Nat.mod_eq_of_lt hSize, hImmediate, hJa, accepted]
+  · have rejected : 4194304 < size := by omega
+    simp [sizeGuardExecution, runGuardUntilBoundary, initialGuardState,
+      Nat.mod_eq_of_lt hSize, hImmediate, hJa, accepted, rejected]
+
+/-- The cache-size compare and branch are covered by M510's linked-byte premise. -/
+theorem linked_fetch_cmp_size_max {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x2c)).take 7 =
+      (⟨0x2c, .cmpRsi 4194304⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_cmp_size_max
+
+theorem linked_fetch_ja_size_max {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x33)).take 6 =
+      (⟨0x33, .jcc .above .near 0x110⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_ja_size_max
 
 end ProjectAssembly.Ext4.Validator
