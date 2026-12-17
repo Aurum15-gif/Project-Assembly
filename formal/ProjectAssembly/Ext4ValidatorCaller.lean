@@ -333,7 +333,9 @@ theorem callerScanInput (layout : KernelScratchLayout) (m : HeaderMemory)
     let s := callerValidatorState layout entryRsp block inodeCount filetype
       copyBlock inode name nameLength
     ScanInput m s ∧ ext4EntryGuard s.rdi s.rsi s.block s.flag = true ∧
-    s.rdi = m.base ∧ s.rsi = m.bytes.size ∧ s.rsp % 16 = 8 := by
+    s.rdi = m.base ∧ s.rsi = m.bytes.size ∧ s.rsp % 16 = 8 ∧
+    (runOriginalSetup layout (initialOriginalState (entryRsp - 72) block inodeCount
+      filetype copyBlock inode name nameLength)).ctx.readBlock ≠ 0 := by
   have hBlock32 : block < word32Modulus := by
     rcases hBlock with h | h | h <;> simp [h, word32Modulus]
   have hFlag32 : filetype < word32Modulus := by
@@ -385,7 +387,15 @@ theorem callerScanInput (layout : KernelScratchLayout) (m : HeaderMemory)
   have hRsp : s.rsp % 16 = 8 := by
     rw [hrsp]
     exact hRspAlign.2.2.2.1
-  exact ⟨hScan, hGuard, hBaseMemory, hSizeMemory, hRsp⟩
+  have hOriginal := originalLookupSetup_refines layout
+    (initialOriginalState (entryRsp - 72) block inodeCount filetype copyBlock
+      inode name nameLength)
+  have hReadBlock :
+      (runOriginalSetup layout (initialOriginalState (entryRsp - 72) block inodeCount
+        filetype copyBlock inode name nameLength)).ctx.readBlock ≠ 0 := by
+    rw [hOriginal.2.2.2.2.1]
+    exact hCopyBlock
+  exact ⟨hScan, hGuard, hBaseMemory, hSizeMemory, hRsp, hReadBlock⟩
 
 /-- Compose the linked caller windows with M528's complete validator proof.
 The caller's stack window, BSS page mapping and successful block-copy
@@ -447,7 +457,7 @@ theorem linkedCallerValidatorReturn {kernel : List Nat} {base : Nat}
     rw [hState.2.1]
     rcases hBlock with h | h | h <;> omega
   have hStack : 24 ≤ s.rsp := by
-    rw [hState.2.2.2.2.2.1]
+    rw [hState.2.2.2.2.2.2]
     omega
   have hReturn : s.rsp + 8 < word64Modulus := by
     rw [hState.2.2.2.2.2.1]
