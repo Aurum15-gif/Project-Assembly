@@ -40,6 +40,7 @@ BOOT_PLANNER_SEAL_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerSeal.h
 BOOT_PLANNER_RETURN_HEX = ROOT / "formal" / "ProjectAssembly" / "BootPlannerReturn.hex"
 BOOT_DESCRIPTOR_PREFLIGHT_HEX = ROOT / "formal" / "ProjectAssembly" / "BootDescriptorPreflight.hex"
 BOOT_DESCRIPTOR_SCAN_HEX = ROOT / "formal" / "ProjectAssembly" / "BootDescriptorScan.hex"
+BOOT_CACHE_WRAPPER_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheWrapper.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -1048,6 +1049,29 @@ def validate_boot_descriptor_scan(kernel: bytes, map_text: str, text_start: int,
             fail("descriptor scan entry disagrees with linker map")
 
 
+def validate_boot_cache_wrapper(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind the WB guard wrapper, rejection return and tail JMP."""
+    start = _map_value(map_text, "boot_map_require_wb")
+    expected = bytes.fromhex(BOOT_CACHE_WRAPPER_HEX.read_text(encoding="ascii"))
+    if len(expected) != 40 or not text_start <= start < start + 40 <= text_end:
+        fail("WB cache wrapper certificate window is invalid")
+    if kernel[start:start + 40] != expected:
+        fail("linked WB cache wrapper differs from certificate")
+    for pos, width, next_pc, symbol in (
+        (4, 1, 5, "boot_map_require_wb.wb_bad"),
+        (13, 1, 14, "boot_map_require_wb.wb_bad"),
+        (18, 1, 19, "boot_map_require_wb.wb_bad"),
+        (28, 1, 29, "boot_map_require_wb.wb_bad"),
+        (30, 4, 34, "cache_policy_range_is_wb"),
+    ):
+        target = start + next_pc + struct.unpack_from("<b" if width == 1 else "<i", kernel, start + pos)[0]
+        if target != _map_value(map_text, symbol) or not text_start <= target < text_end:
+            fail("WB cache wrapper relative target disagrees with linker map")
+    for offset, symbol in ((34, "boot_map_require_wb.wb_bad"), (40, "boot_map_emit_range")):
+        if start + offset != _map_value(map_text, symbol):
+            fail("WB cache wrapper entry disagrees with linker map")
+
+
 def validate_boot_overlap_calls(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Certify the first three planner overlap CALL and TEST/JNE sites."""
     planner = _map_value(map_text, "boot_map_plan_build")
@@ -1167,6 +1191,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_planner_return(kernel, map_text, text_address, text_address + text_size)
     validate_boot_descriptor_preflight(kernel, map_text, text_address, text_address + text_size)
     validate_boot_descriptor_scan(kernel, map_text, text_address, text_address + text_size)
+    validate_boot_cache_wrapper(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),

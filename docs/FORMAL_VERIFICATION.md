@@ -1969,3 +1969,32 @@ Local objdump extraction of the archived native kernel matched all
 164 bytes and 50 instruction boundaries; signed displacements and
 operand offsets were checked independently. NASM, Lean and QEMU
 are unavailable locally; exact-head CI is authoritative.
+
+M560 exact-head validation: PR #490, head 4269b219defff4c925778fc88c03bb5c53a95432,
+Actions run 50055988524 (#3851). Run #3850 failed on 15 deprecated
+conditional rewrite lemma references; replaced with ite_eq_left/right.
+Lean built 136 jobs with warnings fatal; axiom audit checked 7,575
+declarations within propext, Classical.choice and Quot.sound;
+unchecked-proof fixture rejected. Both mandatory jobs passed, including
+native assembly/link, QEMU/OVMF boot and fault-path validation.
+Auto-merge commit 419de5c92faf61a52514f53870418d1d9459973d.
+
+## Linked write-back cache wrapper (M561)
+
+M561 — Linked write-back cache wrapper
+
+BootCacheWrapper.lean binds the complete 40-byte boot_map_require_wb
+wrapper (13 instructions, four rejection branches and one tail jump).
+Decodes five immediates: pointer alignment mask, zero comparison,
+required flag mask and comparison, and rejection error. The grouped
+execution proves exact guard acceptance, the error-9 return with the
+original return word and RSP+8, and the tail transfer with RAX=11,
+unchanged RDI/RSI/RDX/RSP, under byte-snapshot, width and stack premises.
+The actual cache_policy_range_is_wb result and physical mappings remain
+unproved; no production instructions change and no tests retire.
+
+Local extraction from M560's successful native artifact 17119005419
+checked all 40 bytes, 13 instruction boundaries, five signed relative
+destinations and five immediates. NASM, Lean and QEMU are unavailable
+locally; exact-head CI is authoritative. Next certify the cache-policy
+range callee.
