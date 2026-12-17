@@ -85,15 +85,21 @@ helper result. The result reports the helper status, not the eventual
 planner error code. No writes outside the two locals and CALL return
 slot are modeled; their physical memory effects are not proved. -/
 def execute (kernel : List Nat) (helper : Nat) (i : Inputs) (s : State) :
-    Option Outcome := do
-  let a ← linkedRun kernel helper (firstArgs i) s
-  if a ≠ 0 then some (.rejected a)
-  else
-    let b ← linkedRun kernel helper (secondArgs i) s
-    if b ≠ 0 then some (.rejected b)
+    Option Outcome :=
+  match linkedRun kernel helper (firstArgs i) s with
+  | none => none
+  | some a =>
+    if a ≠ 0 then some (.rejected a)
     else
-      let c ← linkedRun kernel helper (thirdArgs i) s
-      if c ≠ 0 then some (.rejected c) else some .continued
+      match linkedRun kernel helper (secondArgs i) s with
+      | none => none
+      | some b =>
+        if b ≠ 0 then some (.rejected b)
+        else
+          match linkedRun kernel helper (thirdArgs i) s with
+          | none => none
+          | some c =>
+            if c ≠ 0 then some (.rejected c) else some .continued
 
 def linkedExecute (kernel : List Nat) (planner helper : Nat)
     (i : Inputs) (s : State) : Option Outcome :=
@@ -110,7 +116,6 @@ theorem execute_refines {kernel : List Nat} {helper : Nat}
         else .continued) := by
   unfold execute
   rw [linkedRun_refines callee, linkedRun_refines callee, linkedRun_refines callee]
-  simp
 
 theorem execute_clear {kernel : List Nat} {helper : Nat}
     (i : Inputs) (s : State)
@@ -120,7 +125,6 @@ theorem execute_clear {kernel : List Nat} {helper : Nat}
     execute kernel helper i s = some .continued := by
   unfold execute
   rw [firstClear, secondClear, thirdClear]
-  simp
 
 theorem linkedExecute_refines {kernel : List Nat} {planner helper reject : Nat}
     (calls : Linked kernel planner helper reject)
