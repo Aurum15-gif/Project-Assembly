@@ -606,3 +606,4 @@ Notes:
 | M517 | Execute linked validator cursor and EOF prelude | [progress note](progress/assembly-m517-progress-info.txt) |
 | M518 | Execute linked validator remaining-block macro | [progress note](progress/assembly-m518-progress-info.txt) |
 | M519 | Prove linked validator header guard and record address | [progress note](progress/assembly-m519-progress-info.txt) |
+| M520 | Refine linked remaining span at every in-range offset | [progress note](progress/assembly-m520-progress-info.txt) |

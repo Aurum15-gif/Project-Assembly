@@ -1522,4 +1522,182 @@ theorem remainingInBlockMacroExecution_header_bounds (state : GuardState)
   refine ⟨computed, remainingInBlockMacroExecution_refines_at_offset state hOffset hSize hBlock, ?_⟩
   exact headerGuardExecution_header_bounds computed rfl hOffset hSize hEnd hAccept
 
+/--
+An explicit, contiguous directory byte-array snapshot. This models readable
+bytes in one nonwrapping address interval, not page tables or x86 faults.
+-/
+structure HeaderMemory where
+  base : Nat
+  bytes : Ext4Bytes
+
+/-- Fail closed rather than use the specification's out-of-range default. -/
+def readHeaderByte (memory : HeaderMemory) (address : Nat) : Option Nat :=
+  if memory.base ≤ address ∧
+      address - memory.base < memory.bytes.size ∧ address < word64Modulus then
+    some (byteAt memory.bytes (address - memory.base))
+  else none
+
+theorem readHeaderByte_at_offset (memory : HeaderMemory) (offset : Nat)
+    (hBound : offset < memory.bytes.size)
+    (hAddress : memory.base + offset < word64Modulus) :
+    readHeaderByte memory (memory.base + offset) =
+      some (byteAt memory.bytes offset) := by
+  have hSub : memory.base + offset - memory.base = offset := by omega
+  have hCheck : memory.base ≤ memory.base + offset ∧
+      offset < memory.bytes.size ∧ memory.base + offset < word64Modulus :=
+    ⟨by omega, hBound, hAddress⟩
+  unfold readHeaderByte
+  rw [hSub, if_pos hCheck]
+
+/-- Out-of-interval byte accesses do not silently return zero. -/
+theorem readHeaderByte_outside (memory : HeaderMemory) (address : Nat)
+    (h : address < memory.base ∨ memory.bytes.size ≤ address - memory.base ∨
+      word64Modulus ≤ address) :
+    readHeaderByte memory address = none := by
+  have hCheck : ¬ (memory.base ≤ address ∧
+      address - memory.base < memory.bytes.size ∧ address < word64Modulus) := by
+    omega
+  unfold readHeaderByte
+  rw [if_neg hCheck]
+
+/--
+Execute the two linked MOVZX header loads in the explicit snapshot.
+The word load is little-endian and requires both bytes to be present.
+Other memory-reading instructions remain unsupported in this slice.
+-/
+def executeHeaderLoadAt (memory : HeaderMemory) (pc : Nat) (state : GuardState) :
+    Option (Nat × GuardState) :=
+  match fetch pc with
+  | none => none
+  | some line =>
+      match line.op with
+      | .loadNameLen =>
+          (readHeaderByte memory ((state.r11 + 6) % word64Modulus)).map
+            fun value => (line.after, { state with rax := value })
+      | .loadRecLen => do
+          let low ← readHeaderByte memory ((state.r11 + 4) % word64Modulus)
+          let high ← readHeaderByte memory ((state.r11 + 5) % word64Modulus)
+          some (line.after, { state with r12 := low + 256 * high })
+      | _ => none
+
+theorem fetch_load_name_length :
+    fetch 0x89 = some ⟨0x89, .loadNameLen⟩ := by decide +kernel
+
+theorem fetch_load_record_length :
+    fetch 0xaf = some ⟨0xaf, .loadRecLen⟩ := by decide +kernel
+
+/-- MOVZX EAX, byte [R11+6] agrees with the header specification. -/
+theorem executeHeaderLoadAt_name_length (memory : HeaderMemory) (state : GuardState)
+    (offset : Nat) (hPointer : state.r11 = memory.base + offset)
+    (hHeader : offset + 8 ≤ memory.bytes.size)
+    (hEnd : memory.base + memory.bytes.size < word64Modulus) :
+    executeHeaderLoadAt memory 0x89 state =
+      some (0x8e, { state with rax := byteAt memory.bytes (offset + 6) }) := by
+  have hAddress : memory.base + (offset + 6) < word64Modulus := by omega
+  have hEffective : (state.r11 + 6) % word64Modulus =
+      memory.base + (offset + 6) := by
+    rw [hPointer, Nat.add_assoc, Nat.mod_eq_of_lt hAddress]
+  unfold executeHeaderLoadAt
+  rw [fetch_load_name_length]
+  change (readHeaderByte memory ((state.r11 + 6) % word64Modulus)).map
+    (fun value => (0x8e, { state with rax := value })) = _
+  rw [hEffective, readHeaderByte_at_offset memory (offset + 6) (by omega) hAddress]
+
+/-- MOVZX R12D, word [R11+4] agrees with little-endian rec_len decoding. -/
+theorem executeHeaderLoadAt_record_length (memory : HeaderMemory) (state : GuardState)
+    (offset : Nat) (hPointer : state.r11 = memory.base + offset)
+    (hHeader : offset + 8 ≤ memory.bytes.size)
+    (hEnd : memory.base + memory.bytes.size < word64Modulus) :
+    executeHeaderLoadAt memory 0xaf state =
+      some (0xb4, { state with r12 := readLE16 memory.bytes (offset + 4) }) := by
+  have hAddress4 : memory.base + (offset + 4) < word64Modulus := by omega
+  have hAddress5 : memory.base + (offset + 5) < word64Modulus := by omega
+  have hEffective4 : (state.r11 + 4) % word64Modulus =
+      memory.base + (offset + 4) := by
+    rw [hPointer, Nat.add_assoc, Nat.mod_eq_of_lt hAddress4]
+  have hEffective5 : (state.r11 + 5) % word64Modulus =
+      memory.base + (offset + 5) := by
+    rw [hPointer, Nat.add_assoc, Nat.mod_eq_of_lt hAddress5]
+  unfold executeHeaderLoadAt
+  rw [fetch_load_record_length]
+  change (do
+    let low ← readHeaderByte memory ((state.r11 + 4) % word64Modulus)
+    let high ← readHeaderByte memory ((state.r11 + 5) % word64Modulus)
+    some (0xb4, { state with r12 := low + 256 * high })) = _
+  rw [hEffective4, hEffective5,
+    readHeaderByte_at_offset memory (offset + 4) (by omega) hAddress4,
+    readHeaderByte_at_offset memory (offset + 5) (by omega) hAddress5]
+
+theorem linked_fetch_load_name_length {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0x89)).take 5 =
+      (⟨0x89, .loadNameLen⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_load_name_length
+
+theorem linked_fetch_load_record_length {kernel : List Nat} {base : Nat}
+    (linked : Linked kernel base) :
+    (kernel.drop (base + 0xaf)).take 5 =
+      (⟨0xaf, .loadRecLen⟩ : Line).bytes := by
+  exact linked_fetch linked fetch_load_record_length
+
+/--
+The accepted remaining-span and header-guard execution supplies the
+pointer and bounds for both MOVZX load theorems. The rec_len load is a
+separate instruction slice; this does not prove the intervening decoder
+branches reach it or preserve R11.
+-/
+theorem headerLoads_after_span_guard (memory : HeaderMemory) (state : GuardState)
+    (hBase : memory.base = state.rdi)
+    (hLength : memory.bytes.size = state.rsi)
+    (hOffset : state.r10 ≤ state.rsi)
+    (hSize : state.rsi ≤ 4194304)
+    (hBlock : state.rdx = 1024 ∨ state.rdx = 2048 ∨ state.rdx = 4096)
+    (hEnd : state.rdi + state.rsi < word64Modulus)
+    (hAccept : 8 ≤ remainingInBlock state.rsi state.rdx state.r10) :
+    ∃ computed headerState : GuardState,
+      remainingInBlockMacroExecution state = some (0x80, computed) ∧
+      headerGuardExecution computed = some (0x89, headerState) ∧
+      executeHeaderLoadAt memory 0x89 headerState =
+        some (0x8e, { headerState with rax := byteAt memory.bytes (state.r10 + 6) }) ∧
+      executeHeaderLoadAt memory 0xaf headerState =
+        some (0xb4, { headerState with r12 := readLE16 memory.bytes (state.r10 + 4) }) := by
+  let span := remainingInBlock state.rsi state.rdx state.r10
+  let computed : GuardState := { state with
+    rax := state.rsi - state.r10
+    rbx := span
+    carry := (x86Cmp32 (state.rdx - state.r10 % state.rdx)
+      (state.rsi - state.r10)).carry
+    zero := (x86Cmp32 (state.rdx - state.r10 % state.rdx)
+      (state.rsi - state.r10)).zero }
+  let headerState : GuardState := { computed with
+    r11 := state.rdi + state.r10
+    carry := (x86Cmp32 computed.rbx 8).carry
+    zero := (x86Cmp32 computed.rbx 8).zero }
+  have hSpan : span ≤ state.rsi - state.r10 := Nat.min_le_left _ _
+  have hSpan32 : computed.rbx < word32Modulus := by
+    change span < 4294967296
+    omega
+  have hNotShort : ¬ computed.rbx < 8 := by
+    change ¬ span < 8
+    change 8 ≤ span at hAccept
+    omega
+  have hAddress : state.rdi + state.r10 < word64Modulus := by omega
+  have hMacro : remainingInBlockMacroExecution state = some (0x80, computed) :=
+    remainingInBlockMacroExecution_refines_at_offset state hOffset hSize hBlock
+  have hGuard : headerGuardExecution computed = some (0x89, headerState) := by
+    simpa only [if_neg hNotShort, Nat.mod_eq_of_lt hAddress] using
+      headerGuardExecution_refines computed hSpan32
+  have hMemoryEnd : memory.base + memory.bytes.size < word64Modulus := by omega
+  have hMemoryHeader : state.r10 + 8 ≤ memory.bytes.size := by
+    change 8 ≤ span at hAccept
+    omega
+  have hPointer : headerState.r11 = memory.base + state.r10 := by
+    change state.rdi + state.r10 = memory.base + state.r10
+    omega
+  exact ⟨computed, headerState, hMacro, hGuard,
+    executeHeaderLoadAt_name_length memory headerState state.r10
+      hPointer hMemoryHeader hMemoryEnd,
+    executeHeaderLoadAt_record_length memory headerState state.r10
+      hPointer hMemoryHeader hMemoryEnd⟩
+
 end ProjectAssembly.Ext4.Validator

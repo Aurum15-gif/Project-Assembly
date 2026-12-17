@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M520)
+## Stage 7 status and next steps (M521)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -278,8 +278,10 @@ Debian userland needs much more, in roughly this order:
    M519 proves the linked eight-byte header guard and record address,
    with header address bounds conditional on the exact remaining span.
    M520 generalizes the linked macro to every in-range offset and composes
-   it with the header guard, deriving the exact-span premise. Next model
-   header loads, decode name length and record length, establish record-body memory
+   it with the header guard, deriving the exact-span premise. M521 models
+   checked snapshot byte reads and the two linked MOVZX header loads, deriving
+   their pointer and bounds from accepted header execution. Next execute the
+   intervening name-length decoder branches and record geometry, establish record-body memory
    bounds, prove the R10D/R12D cursor increment and loop back-edge, and
    continue through full-scan completion, caller mapping guarantees,
    reference updates, pin-map construction and reclamation loop.

@@ -23,7 +23,9 @@ and the empty-directory branch. M518 executes the linked remaining-in-block
 macro and proves the initial available record span. M519 proves the linked
 header guard and conditional header address bounds. M520 generalizes the
 linked span proof to all in-range offsets and composes it with those bounds.
-The interpreter remains partial: physical stack memory, record decoding, loop
+M521 models checked snapshot reads and proves the two linked MOVZX header
+loads refine byte and little-endian word decoding. The interpreter remains
+partial: physical stack and buffer mapping, intervening decoder branches, record geometry, loop
 back-edge, caller memory guarantees, reference updates, pinning, reclamation,
 and most of the kernel and bootloader remain open.
 Project Assembly is not yet a formally verified OS.
