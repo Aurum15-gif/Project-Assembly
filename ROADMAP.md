@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M583)
+## Stage 7 status and next steps (M584)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -393,9 +393,13 @@ Debian userland needs much more, in roughly this order:
    certified epilogue, proving saved-register and return-word restoration
    under explicit byte-validity, stack, width and output-separation premises.
    Fixed-MTRR paths and caller-derived memory/provenance premises remain open.
-   Next establish normalization, installation and rewalk, block-copy
-   semantics, alternate caller/direct-map arena provenance, reference updates,
-   pinning and the reclamation loop.
+   M584 certifies the linked 32-byte cache-policy capture prologue, six
+   callee-saved pushes, 144-byte local reservation and argument-register
+   binding. Pointer validation and normalization remain open.
+   Next certify capture pointer extents and pairwise disjointness before any
+   output write, then prove variable-MTRR normalization, live re-walk,
+   block-copy semantics, alternate caller/direct-map arena provenance,
+   reference updates, pinning and the reclamation loop.
 3. **Processes.** `fork`/`vfork`/`clone` with copied or copy-on-write address
    spaces and descriptor tables; `execve` from a running process, reusing
    `kernel_run_init`'s pipeline and `#!` handling; `wait4`/`waitid`,
