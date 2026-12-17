@@ -173,10 +173,10 @@ theorem run_rejects_snapshot (i : Inputs) (s : Machine)
 
 theorem run_rejects_cr0 (i : Inputs) (s : Machine)
     (nonzero : i.cacheFlags.val ≠ 0) (bits : cacheMask i = 11)
-    (patUC : pat3 i = 0) (matches : i.cr0.val = i.cr0Snapshot.val)
+    (patUC : pat3 i = 0) (snapshotEqual : i.cr0.val = i.cr0Snapshot.val)
     (bad : cr0Mask i ≠ 0) :
     run i 12 0x676 s = some (0xc63, { s with rax := i.cr0.val }) := by
-  simp [run, step, nonzero, bits, patUC, matches, bad]
+  simp [run, step, nonzero, bits, patUC, snapshotEqual, bad]
 
 theorem run_rejects_image_base (i : Inputs) (s : Machine)
     (cache : CacheValid i) (bad : i.loadBase.val ≠ i.kernelBase.val) :
