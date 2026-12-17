@@ -299,32 +299,60 @@ theorem type_result (l : Layout) (s : Machine)
   have notWc : ¬ capWC specOperands s ≠ capWCFlag specOperands s := fun h => h wc
   simp only [run, ite_eq_right notClear, ite_eq_right en, ite_eq_right notDf,
     ite_eq_right notCnt, ite_eq_right notCf, ite_eq_right notWc]
-  simp only [typeAccept, plainType]
-  generalize defaultType specOperands s = t
-  have uc : specOperands.uc = 0 := rfl
-  have wc' : specOperands.wc = 1 := rfl
-  have wt : specOperands.wt = 4 := rfl
-  have wp : specOperands.wp = 5 := rfl
-  have wb : specOperands.wb = 6 := rfl
-  simp only [uc, wc', wt, wp, wb]
-  by_cases h0 : t = 0
-  · subst t
-    simp
-  · by_cases h1 : t = 1
-    · subst t
-      by_cases enabledWC : wcEnabled specOperands s
-      · simp [enabledWC]
-      · simp [enabledWC]
-    · by_cases h4 : t = 4
-      · subst t
-        simp
-      · by_cases h5 : t = 5
-        · subst t
-          simp
-        · by_cases h6 : t = 6
-          · subst t
-            simp
-          · simp [h0, h1, h4, h5, h6]
+  have distinct : specOperands.uc ≠ specOperands.wc := by decide
+  by_cases hu : defaultType specOperands s = specOperands.uc
+  · have hn : defaultType specOperands s ≠ specOperands.wc := by
+      intro h
+      exact distinct (hu.symm.trans h)
+    have accepted : typeAccept specOperands s := by
+      unfold typeAccept
+      rw [ite_eq_right hn]
+      exact Or.inl hu
+    rw [ite_eq_left hu, ite_eq_left accepted]
+  · by_cases hw : defaultType specOperands s = specOperands.wc
+    · rw [ite_eq_right hu, ite_eq_left hw]
+      by_cases flagOK : wcEnabled specOperands s
+      · have accepted : typeAccept specOperands s := by
+          unfold typeAccept
+          rw [ite_eq_left hw]
+          exact flagOK
+        rw [ite_eq_left flagOK, ite_eq_left accepted]
+      · have rejected : ¬ typeAccept specOperands s := by
+          unfold typeAccept
+          rw [ite_eq_left hw]
+          exact flagOK
+        rw [ite_eq_right flagOK, ite_eq_right rejected]
+    · rw [ite_eq_right hu, ite_eq_right hw]
+      by_cases ht : defaultType specOperands s = specOperands.wt
+      · have accepted : typeAccept specOperands s := by
+          unfold typeAccept
+          rw [ite_eq_right hw]
+          exact Or.inr (Or.inl ht)
+        rw [ite_eq_left ht, ite_eq_left accepted]
+      · rw [ite_eq_right ht]
+        by_cases hp : defaultType specOperands s = specOperands.wp
+        · have accepted : typeAccept specOperands s := by
+            unfold typeAccept
+            rw [ite_eq_right hw]
+            exact Or.inr (Or.inr (Or.inl hp))
+          rw [ite_eq_left hp, ite_eq_left accepted]
+        · rw [ite_eq_right hp]
+          by_cases hb : defaultType specOperands s = specOperands.wb
+          · have accepted : typeAccept specOperands s := by
+              unfold typeAccept
+              rw [ite_eq_right hw]
+              exact Or.inr (Or.inr (Or.inr hb))
+            rw [ite_eq_left hb, ite_eq_left accepted]
+          · have rejected : ¬ typeAccept specOperands s := by
+              unfold typeAccept
+              rw [ite_eq_right hw]
+              intro h
+              rcases h with h | h | h | h
+              · exact hu h
+              · exact ht h
+              · exact hp h
+              · exact hb h
+            rw [ite_eq_right hb, ite_eq_right rejected]
 
 theorem accepts (l : Layout) (s : Machine)
     (v : MetadataValid specOperands s) (ty : typeAccept specOperands s) :
@@ -341,32 +369,55 @@ theorem wc_requires_flag (s : Machine)
     typeAccept specOperands s ↔ wcEnabled specOperands s := by
   simp only [typeAccept, ite_eq_left wc]
 
+def FramePreserved (out : Nat × Machine) (s : Machine) : Prop :=
+  out.2.frame.mem = s.frame.mem ∧ out.2.frame.rsp = s.frame.rsp ∧
+    out.2.frame.regs = s.frame.regs
+
+theorem framePreserved_if (p : Prop) [Decidable p] (a b : Nat × Machine)
+    (s : Machine) (ha : FramePreserved a s) (hb : FramePreserved b s) :
+    FramePreserved (if p then a else b) s := by
+  by_cases h : p
+  · rw [ite_eq_left h]
+    exact ha
+  · rw [ite_eq_right h]
+    exact hb
+
+theorem state_preserves (s : Machine) (pc a c d : Nat) :
+    FramePreserved (pc, state s a c d) s :=
+  ⟨rfl, rfl, rfl⟩
+
+set_option maxHeartbeats 1000000 in
 theorem preserves_frame (o : Operands) (l : Layout) (s : Machine) :
     (run o l s).2.frame.mem = s.frame.mem ∧
     (run o l s).2.frame.rsp = s.frame.rsp ∧
     (run o l s).2.frame.regs = s.frame.regs := by
+  change FramePreserved (run o l s) s
   unfold run
-  split
-  · exact ⟨rfl, rfl, rfl⟩
-  · split
-    · exact ⟨rfl, rfl, rfl⟩
-    · split
-      · exact ⟨rfl, rfl, rfl⟩
-      · split
-        · exact ⟨rfl, rfl, rfl⟩
-        · split
-          · exact ⟨rfl, rfl, rfl⟩
-          · split
-            · exact ⟨rfl, rfl, rfl⟩
-            · split
-              · exact ⟨rfl, rfl, rfl⟩
-              · split
-                · split <;> exact ⟨rfl, rfl, rfl⟩
-                · split
-                  · exact ⟨rfl, rfl, rfl⟩
-                  · split
-                    · exact ⟨rfl, rfl, rfl⟩
-                    · split <;> exact ⟨rfl, rfl, rfl⟩
+  apply framePreserved_if
+  · exact state_preserves _ _ _ _ _
+  · apply framePreserved_if
+    · exact state_preserves _ _ _ _ _
+    · apply framePreserved_if
+      · exact state_preserves _ _ _ _ _
+      · apply framePreserved_if
+        · exact state_preserves _ _ _ _ _
+        · apply framePreserved_if
+          · exact state_preserves _ _ _ _ _
+          · apply framePreserved_if
+            · exact state_preserves _ _ _ _ _
+            · apply framePreserved_if
+              · exact state_preserves _ _ _ _ _
+              · apply framePreserved_if
+                · apply framePreserved_if
+                  · exact state_preserves _ _ _ _ _
+                  · exact state_preserves _ _ _ _ _
+                · apply framePreserved_if
+                  · exact state_preserves _ _ _ _ _
+                  · apply framePreserved_if
+                    · exact state_preserves _ _ _ _ _
+                    · apply framePreserved_if
+                      · exact state_preserves _ _ _ _ _
+                      · exact state_preserves _ _ _ _ _
 
 def linkedRun (kernel : List Nat) (entry : Nat) (l : Layout) (s : Machine) :
     Option (Nat × Machine) :=
