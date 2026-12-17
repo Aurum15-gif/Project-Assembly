@@ -497,13 +497,18 @@ theorem rangesExtentExecution_words (s : Machine)
       s.r15 * 24 % 18446744073709551616 = s.r15 * 24 :=
     Nat.mod_eq_of_lt productBound
   have sumBound : s.r15 * 24 + s.rbp < 18446744073709551616 := by omega
+  have sumMod :
+      (s.r15 * 24 + s.rbp) % 18446744073709551616 =
+        s.r15 * 24 + s.rbp :=
+    Nat.mod_eq_of_lt sumBound
+  have sumOrder : s.r15 * 24 + s.rbp = s.rbp + s.r15 * 24 :=
+    Nat.add_comm _ _
   have noSignedOverflow : ¬ 9223372036854775808 ≤ s.r15 * 24 := by
     have bound := rangeProduct_signedFits s capacity
     omega
-  simp [rangesExtentExecution, runUntilBoundary, executeAt, fetch, listing,
-    executeScalar, updateRaxFlags, updateRaxCarry, productMod, sumBound,
-    noSignedOverflow, writeQWord, specLayout, Line.after, Line.bytes,
-    Op.encode, word64Modulus]
+  simp_all [rangesExtentExecution, runUntilBoundary, executeAt, fetch, listing,
+    executeScalar, updateRaxFlags, updateRaxCarry, writeQWord, specLayout,
+    Line.after, Line.bytes, Op.encode, little32, word64Modulus]
 
 def cpuPagingDisjointExecution (s : Machine) :=
   runUntilBoundary specLayout 124 7 96 s
