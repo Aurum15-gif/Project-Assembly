@@ -116,7 +116,11 @@ theorem execute_refines {kernel : List Nat} {helper : Nat}
         else .continued) := by
   unfold execute
   rw [linkedRun_refines callee, linkedRun_refines callee, linkedRun_refines callee]
-  simp
+  by_cases h1 : spec (firstArgs i) ≠ 0
+  · simp [h1]
+  · by_cases h2 : spec (secondArgs i) ≠ 0
+    · simp [h1, h2]
+    · by_cases h3 : spec (thirdArgs i) ≠ 0 <;> simp [h1, h2, h3]
 
 theorem execute_clear {kernel : List Nat} {helper : Nat}
     (i : Inputs) (s : State)
