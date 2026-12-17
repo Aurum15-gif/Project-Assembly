@@ -1851,7 +1851,7 @@ class ArtifactVerifierTests(unittest.TestCase):
             (CACHE_CAPTURE_OVERFLOW, "capture_overflow"),
             (CACHE_CAPTURE_INPUT, "capture_input"),
         ):
-            old = f"{target:x} {target:x} 0 1 cache_policy_capture.{symbol}\\n"
+            old = f"{target:x} {target:x} 0 1 cache_policy_capture.{symbol}\n"
             new = f"{target + 1:x} {target + 1:x} 0 1 cache_policy_capture.{symbol}\\n"
             bad = map_text.replace(old, new)
             self.assertNotEqual(bad, map_text)

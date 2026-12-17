@@ -1611,7 +1611,7 @@ def validate_boot_cache_capture_extents(kernel: bytes, map_text: str, text_start
         target = start + pos + 4 + struct.unpack_from("<i", raw, pos)[0]
         if target != _map_value(map_text, "cache_policy_capture." + symbol) or not text_start <= target < text_end:
             fail("cache capture extents certificate branch target disagrees with linker map")
-        raw[pos:pos + 4] = b"\\0" * 4
+        raw[pos:pos + 4] = b"\0" * 4
     for pos, target_offset in (
         (105, 124), (117, 124), (133, 152), (145, 152),
         (161, 180), (173, 180), (190, 209), (202, 209),
