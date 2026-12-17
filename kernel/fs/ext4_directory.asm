@@ -53,23 +53,23 @@ GLOBAL ext4_directory_stream_lookup
     ja %1
 %endmacro
 
-; M507: the reverse name-byte scan is modelled in
-; formal/ProjectAssembly/Ext4AssemblyNameBytes.lean.
-%macro EXT4_VALIDATE_NAME_BYTES 2
+; M523: linkedNameBytes_refines in Ext4ValidatorActive.lean checks the
+; production name scan from TEST through the backward JNZ.
+%macro EXT4_VALIDATE_NAME_BYTES 1
     test eax, eax
     jz %1
 %%loop:
     dec eax
-    cmp byte [r11 + rax + %2], 0
+    cmp byte [r11 + rax + 8], 0
     je %1
-    cmp byte [r11 + rax + %2], '/'
+    cmp byte [r11 + rax + 8], '/'
     je %1
     test eax, eax
     jnz %%loop
 %endmacro
 
-; M508: active inode/file-type bounds are modelled in
-; formal/ProjectAssembly/Ext4AssemblyActiveMetadata.lean.
+; M523: linkedMetadata_refines in Ext4ValidatorActive.lean checks these
+; unsigned branches against the inode limit and raw file-type byte.
 %macro EXT4_VALIDATE_ACTIVE_DIRENT_METADATA 1
     cmp dword [r11], ecx
     ja %1
@@ -127,7 +127,7 @@ ext4_validate_directory_impl:
     cmp dword [r11], 0
     je .next
     EXT4_VALIDATE_ACTIVE_DIRENT_METADATA .bad
-    EXT4_VALIDATE_NAME_BYTES .bad, 8
+    EXT4_VALIDATE_NAME_BYTES .bad
 .next:
     add r10d, r12d
     jmp .record
@@ -142,34 +142,6 @@ ext4_validate_directory_impl:
 .invalid:
     mov eax, 1
     ret
-
-
-%ifdef EXT4_TEST
-GLOBAL ext4_test_validate_name_bytes
-; SysV test ABI: RDI=name-byte buffer, ESI=length. EAX=0 valid, 1 invalid.
-ext4_test_validate_name_bytes:
-    mov r11, rdi
-    mov eax, esi
-    EXT4_VALIDATE_NAME_BYTES .bad, 0
-    xor eax, eax
-    ret
-.bad:
-    mov eax, 1
-    ret
-GLOBAL ext4_test_validate_active_metadata
-; SysV test ABI: RDI=8-byte dirent header, ESI=inode_count.
-; EAX=0 accepted, 1 rejected. The production parser skips inode==0 before
-; invoking this upper-bound macro.
-ext4_test_validate_active_metadata:
-    mov r11, rdi
-    mov ecx, esi
-    EXT4_VALIDATE_ACTIVE_DIRENT_METADATA .bad
-    xor eax, eax
-    ret
-.bad:
-    mov eax, 1
-    ret
-%endif
 
 ; RDI=directory inode, RSI=name, EDX=name length, RCX=stream context.
 ; RAX=unsigned inode (first match), 0 miss, -1 geometry/mapping,

@@ -15,6 +15,7 @@ structure GuardState where
   rdi : Nat
   rsi : Nat
   rdx : Nat
+  rcx : Nat := 0
   r8 : Nat
   r9 : Nat
   rax : Nat

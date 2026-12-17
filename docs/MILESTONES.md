@@ -609,3 +609,4 @@ Notes:
 | M520 | Refine linked remaining span at every in-range offset | [progress note](progress/assembly-m520-progress-info.txt) |
 | M521 | Refine linked bounded header loads | [progress note](progress/assembly-m521-progress-info.txt) |
 | M522 | Execute linked name decoder and record geometry | [progress note](progress/assembly-m522-progress-info.txt) |
+| M523 | Verify linked active-entry checks and reverse name scan | [progress note](progress/assembly-m523-progress-info.txt) |

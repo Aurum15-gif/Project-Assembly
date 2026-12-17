@@ -27,7 +27,7 @@ class DirectoryTests(unittest.TestCase):
         cls.addClassCleanup(temp.cleanup)
         obj = Path(temp.name) / "directory.o"
         lib = obj.with_suffix(".so")
-        subprocess.run(["nasm", "-DEXT4_TEST=1", "-f", "elf64", "-I", str(ROOT) + "/",
+        subprocess.run(["nasm", "-f", "elf64", "-I", str(ROOT) + "/",
                         str(ROOT / "kernel/fs/ext4_directory.asm"), "-o", str(obj)], check=True)
         subprocess.run(["ld.lld", "-shared", "-z", "noexecstack", str(obj), "-o", str(lib)],
                        check=True)
@@ -36,12 +36,6 @@ class DirectoryTests(unittest.TestCase):
         cls.native.restype = ctypes.c_int
         cls.native.argtypes = [ctypes.c_char_p, ctypes.c_uint64, ctypes.c_uint32,
                                ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint64]
-        cls.validate_name_bytes = cls.library.ext4_test_validate_name_bytes
-        cls.validate_name_bytes.restype = ctypes.c_int
-        cls.validate_name_bytes.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
-        cls.validate_active_metadata = cls.library.ext4_test_validate_active_metadata
-        cls.validate_active_metadata.restype = ctypes.c_int
-        cls.validate_active_metadata.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
 
     def check(self, data, block, cursor, expected, filetype=True, inode_count=42):
         data = bytes(data)
@@ -110,45 +104,6 @@ class DirectoryTests(unittest.TestCase):
                 expected = 0 if cursor <= size and cursor % 8 == 0 else 2
                 self.assertEqual(self.native(valid, size, block, 0, 1, cursor), expected)
                 self.assertEqual(self.native(malformed, size, block, 0, 1, cursor), 1)
-
-    def test_assembly_name_byte_scan_matches_specification(self):
-        if self.native is None:
-            self.skipTest("NASM/LLD x86-64 native fixture is unavailable")
-
-        def validate(sample):
-            raw = ctypes.create_string_buffer(bytes(sample), max(1, len(sample)))
-            return self.validate_name_bytes(raw, len(sample))
-
-        self.assertEqual(validate(b""), 1)
-        for value in range(256):
-            expected = 0 if value not in (0, ord('/')) else 1
-            self.assertEqual(validate(bytes([value])), expected, value)
-
-        for length in range(1, 65):
-            valid = bytearray([ord('a')] * length)
-            self.assertEqual(validate(valid), 0, ("valid", length))
-            for bad_byte in (0, ord('/')):
-                for index in range(length):
-                    sample = valid.copy()
-                    sample[index] = bad_byte
-                    self.assertEqual(validate(sample), 1,
-                                     (length, index, bad_byte))
-
-    def test_assembly_active_inode_and_filetype_guards_match_specification(self):
-        if self.native is None:
-            self.skipTest("NASM/LLD x86-64 native fixture is unavailable")
-        inode_values = (0, 1, 2, 7, 255, 256, 65535, 0xFFFFFFFE, 0xFFFFFFFF)
-        inode_counts = (0, 1, 7, 255, 256, 65535, 0xFFFFFFFF)
-        header = ctypes.create_string_buffer(8)
-        for inode in inode_values:
-            struct.pack_into("<I", header, 0, inode)
-            for inode_count in inode_counts:
-                for file_type in range(256):
-                    struct.pack_into("B", header, 7, file_type)
-                    expected = inode <= inode_count and file_type <= 7
-                    status = self.validate_active_metadata(header, inode_count)
-                    self.assertEqual(status, 0 if expected else 1,
-                                     (inode, inode_count, file_type))
 
     def test_streaming_lookup_beyond_old_cache_limit(self):
         read_type = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p,

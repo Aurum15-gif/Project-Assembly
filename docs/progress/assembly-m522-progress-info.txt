@@ -63,4 +63,6 @@ directory tests on the M521 source passed before retirement. NASM emitted
 byte-identical production .text for ext4_directory.asm before and after
 the wrapper removals. make check passed with five privilege-dependent
 bootstrap tests skipped. make native-build and the QEMU readiness boot
-passed. The required CI jobs must validate the final PR revision.
+passed. Both required jobs passed on
+f7941b7bcb60e80959270e36c678923271ee4a84 in Actions run 49977791795.
+PR #450 merged automatically as 093af04a9efdd1107b075f24d12d0da02accb9e1.
