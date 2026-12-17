@@ -427,8 +427,14 @@ theorem sizeGuardExecution_refines (size : Nat)
     (sizeGuardExecution size).map Prod.fst =
       some (if size ≤ 4194304 then 0x39 else 0x110) := by
   have hJa : x86Ja (guardCmp64 size 4194304) = decide (4194304 < size) := by
-    simp [guardCmp64, x86Ja]
-    omega
+    by_cases hLt : size < 4194304
+    · have hNotGt : ¬ 4194304 < size := by omega
+      simp [guardCmp64, x86Ja, hLt, hNotGt]
+    · by_cases hEq : size = 4194304
+      · have hNotGt : ¬ 4194304 < size := by omega
+        simp [guardCmp64, x86Ja, hLt, hEq, hNotGt]
+      · have hGt : 4194304 < size := by omega
+        simp [guardCmp64, x86Ja, hLt, hEq, hGt]
   by_cases accepted : size ≤ 4194304
   · simp [sizeGuardExecution, runGuardUntilBoundary, initialGuardState,
       Nat.mod_eq_of_lt hSize, hJa, accepted]
