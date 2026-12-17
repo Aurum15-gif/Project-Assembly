@@ -123,7 +123,7 @@ structure LinkedCaller (kernel : List Nat) (offsets : CallerOffsets) : Prop wher
     (kernel.drop offsets.streamSetup).take streamSetupImage.length = streamSetupImage
 
 /-- Linker-map facts for the dedicated scratch page. Offsets are relative to
-the kernel image; the runtime image base is page aligned and canonical. -/
+the kernel image; the runtime image base is page aligned and its range does not wrap 64-bit arithmetic. -/
 structure KernelScratchLayout where
   imageBase : Nat
   bssStartOffset : Nat
@@ -137,7 +137,7 @@ structure KernelScratchLayout where
   scratchPageFits : scratchOffset + 4096 ≤ bssEndOffset
   bssFitsImage : bssEndOffset ≤ memoryEndOffset
   imageSizeBound : memoryEndOffset ≤ 4194304
-  imageCanonical : imageBase + memoryEndOffset < word64Modulus
+  imageNonwrapping : imageBase + memoryEndOffset < word64Modulus
 
 def KernelScratchLayout.scratchAddress (layout : KernelScratchLayout) : Nat :=
   layout.imageBase + layout.scratchOffset
@@ -167,12 +167,12 @@ theorem scratchAddress_page_in_image (layout : KernelScratchLayout) :
     _ ≤ layout.imageBase + layout.memoryEndOffset :=
       Nat.add_le_add_left layout.bssFitsImage _
 
-theorem scratchAddress_canonical (layout : KernelScratchLayout) :
+theorem scratchAddress_nonwrapping (layout : KernelScratchLayout) :
     layout.scratchAddress + 4096 < word64Modulus := by
   calc
     layout.scratchAddress + 4096 ≤ layout.imageBase + layout.memoryEndOffset :=
       scratchAddress_page_in_image layout
-    _ < word64Modulus := layout.imageCanonical
+    _ < word64Modulus := layout.imageNonwrapping
 
 structure StreamContext where
   blockSize : Nat
@@ -392,7 +392,7 @@ theorem callerScanInput (layout : KernelScratchLayout) (m : HeaderMemory)
       layout.imageBase + layout.scratchOffset ≤
           layout.imageBase + layout.memoryEndOffset :=
         Nat.add_le_add_left hScratchBound _
-      _ < word64Modulus := layout.imageCanonical
+      _ < word64Modulus := layout.imageNonwrapping
   have h32lt64 : word32Modulus < word64Modulus := by decide +kernel
   have hSize : block < word64Modulus := Nat.lt_trans hBlock32 h32lt64
   have hEnd : layout.scratchAddress + block < word64Modulus := by
@@ -408,7 +408,7 @@ theorem callerScanInput (layout : KernelScratchLayout) (m : HeaderMemory)
           layout.imageBase + (layout.scratchOffset + block) := by omega
       _ ≤ layout.imageBase + layout.memoryEndOffset :=
         Nat.add_le_add_left hScratchPlus _
-      _ < word64Modulus := layout.imageCanonical
+      _ < word64Modulus := layout.imageNonwrapping
   have hSupported : supportedDirectoryBlockSize block = true := by
     rcases hBlock with h | h | h <;> simp [supportedDirectoryBlockSize, h]
   have hAccepted : ext4EntryGuard layout.scratchAddress block block filetype = true := by
@@ -474,7 +474,7 @@ theorem linkedCallerValidatorReturn {kernel : List Nat} {base : Nat}
     (layout : KernelScratchLayout) (m : HeaderMemory)
     (entryRsp block inodeCount filetype copyBlock inode name nameLength : Nat)
     (hAbi : entryRsp % 16 = 8) (hRoom : 184 ≤ entryRsp)
-    (hCanonicalStack : entryRsp + 8 < word64Modulus)
+    (hStackNonwrapping : entryRsp + 8 < word64Modulus)
     (mapped : Nat → Prop)
     (hScratchMapped : MappedRange mapped layout.scratchAddress 4096)
     (hStackMapped : MappedRange mapped (entryRsp - 184) 192)
@@ -514,7 +514,7 @@ theorem linkedCallerValidatorReturn {kernel : List Nat} {base : Nat}
       layout.imageBase + layout.scratchOffset ≤
           layout.imageBase + layout.memoryEndOffset :=
         Nat.add_le_add_left hScratchBound _
-      _ < word64Modulus := layout.imageCanonical
+      _ < word64Modulus := layout.imageNonwrapping
   have hBlock32 : block < word32Modulus := by
     rcases hBlock with h | h | h <;> simp [word32Modulus, h]
   have h32lt64 : word32Modulus < word64Modulus := by decide +kernel
