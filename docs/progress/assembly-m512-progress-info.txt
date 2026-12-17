@@ -23,6 +23,15 @@ encoded `Op` constructors to x86 architectural effects remains a trusted
 semantic interpretation, as does M510's external linker/post-link boundary.
 No whole-kernel formal verification claim is permitted.
 
-Validation on this branch is pending. No local Lean build, axiom audit,
-native build or QEMU run has been performed in this session; the exact-head
-PR checks must pass before this milestone can be considered validated.
+Validation: PR #440 was automatically merged on 2026-12-17 after both required
+checks passed on exact head `318feb736a0f016d381a5145619661358ab24526`
+(GitHub Actions run 49939620019).
+
+- Lean 4.37.0 proof build with warnings treated as errors: passed.
+- Axiom audit and negative unchecked-proof fixture: passed.
+- Native build/link, source/ABI/build-manifest audits, boot/artifact
+  regressions, transaction tests, firmware and paging reference tests: passed.
+- QEMU/OVMF boot, CPL3 negative tests, NMI, machine-check and double-fault
+  tests: passed.
+- Optional Debian login-shell baseline: skipped (opt-in); it remains
+  unmeasured. No local `make check` or `make native-build` run is claimed.

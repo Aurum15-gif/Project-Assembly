@@ -598,3 +598,4 @@ Notes:
 | M509 | Prove ext4 directory scan and validator result refinement | [progress note](progress/assembly-m509-progress-info.txt) |
 | M510 | Bind the linked ext4 validator to its Lean instruction listing | [progress note](progress/assembly-m510-progress-info.txt) |
 | M511 | Prove linked validator pointer and overflow guards | [progress note](progress/assembly-m511-progress-info.txt) |
+| M512 | Execute and refine linked ext4 block-size guard | [progress note](progress/assembly-m512-progress-info.txt) |
