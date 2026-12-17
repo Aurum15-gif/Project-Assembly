@@ -259,10 +259,11 @@ theorem run_accepts (i : Inputs) (valid : PointerValid i)
     simp [noProductOverflow]
   have noRangeEndCarryDecide : decide (word64Modulus ≤ i.rangesPointer + i.rangesCapacity * 24) = false := by
     simp [noRangeEndCarry]
+  have capacityNotLow : ¬ i.rangesCapacity < 520 := Nat.not_lt.mpr capacityMinimum
   simp [run, step, initial, BootPlannerEntry.acceptedState, readyState, valid.bootNonzero, valid.bootAligned,
     valid.memoryMapNonzero, valid.memoryMapAligned, valid.cacheNonzero,
     valid.cacheAligned, valid.pagingNonzero, valid.pagingAligned,
-    valid.rangesNonzero, valid.rangesAligned, capacityMinimum,
+    valid.rangesNonzero, valid.rangesAligned, capacityNotLow,
     bootMod, memoryMapMod, cacheMod, pagingMod, productMod, rangeEndMod,
     noBootCarryDecide, noMemoryMapCarryDecide, noCacheCarryDecide,
     noPagingCarryDecide, noProductOverflowDecide, noRangeEndCarryDecide]
@@ -326,11 +327,12 @@ theorem run_rejects_ranges_end_overflow (i : Inputs) (valid : PointerValid i)
     simp [noCacheCarry]
   have noPagingCarryDecide : decide (word64Modulus ≤ i.entry.context.targetPagingInfo + 64) = false := by
     simp [noPagingCarry]
+  have capacityNotLow : ¬ i.rangesCapacity < 520 := Nat.not_lt.mpr capacityMinimum
   simp [run, step, initial, BootPlannerEntry.acceptedState,
     valid.bootNonzero, valid.bootAligned, valid.memoryMapNonzero,
     valid.memoryMapAligned, valid.cacheNonzero, valid.cacheAligned,
     valid.pagingNonzero, valid.pagingAligned, valid.rangesNonzero,
-    valid.rangesAligned, capacityMinimum, productMod,
+    valid.rangesAligned, capacityNotLow, productMod,
     noProductOverflowDecide, noBootCarryDecide,
     noMemoryMapCarryDecide, noCacheCarryDecide,
     noPagingCarryDecide, rangesEndOverflow]
