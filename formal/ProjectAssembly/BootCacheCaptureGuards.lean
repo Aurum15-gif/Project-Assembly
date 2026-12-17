@@ -126,40 +126,54 @@ theorem ready_iff (s : State) :
       intro hz
       simp [route, specOperands, hz] at h
     have h12align : (s.r12 &&& 7) = 0 := by
-      by_contra hz
-      simp [route, specOperands, h12nz, hz] at h
+      by_cases hmask : (s.r12 &&& 7) = 0
+      · exact hmask
+      · simp [route, specOperands, h12nz, hmask] at h
     have h13nz : s.r13 ≠ 0 := by
       intro hz
       simp [route, specOperands, h12nz, h12align, hz] at h
     have h13align : (s.r13 &&& 7) = 0 := by
-      by_contra hz
-      simp [route, specOperands, h12nz, h12align, h13nz, hz] at h
+      by_cases hmask : (s.r13 &&& 7) = 0
+      · exact hmask
+      · simp [route, specOperands, h12nz, h12align, h13nz, hmask] at h
     have hbnz : s.rbx ≠ 0 := by
       intro hz
       simp [route, specOperands, h12nz, h12align, h13nz, h13align, hz] at h
     have hbalign : (s.rbx &&& 7) = 0 := by
-      by_contra hz
-      simp [route, specOperands, h12nz, h12align, h13nz, h13align, hbnz, hz] at h
+      by_cases hmask : (s.rbx &&& 7) = 0
+      · exact hmask
+      · simp [route, specOperands, h12nz, h12align, h13nz, h13align, hbnz, hmask] at h
     have hpnz : s.rbp ≠ 0 := by
       intro hz
-      simp [route, specOperands, h12nz, h12align, h13nz, h13align, hbnz, hbalign, hz] at h
-    have hpalign : (s.rbp &&& 7) = 0 := by
-      by_contra hz
       simp [route, specOperands, h12nz, h12align, h13nz, h13align,
-        hbnz, hbalign, hpnz, hz] at h
+        hbnz, hbalign, hz] at h
+    have hpalign : (s.rbp &&& 7) = 0 := by
+      by_cases hmask : (s.rbp &&& 7) = 0
+      · exact hmask
+      · simp [route, specOperands, h12nz, h12align, h13nz, h13align,
+          hbnz, hbalign, hpnz, hmask] at h
     have h15nz : s.r15 ≠ 0 := by
       intro hz
       simp [route, specOperands, h12nz, h12align, h13nz, h13align,
         hbnz, hbalign, hpnz, hpalign, hz] at h
     have h15le : s.r15 ≤ 32 := by
-      by_contra hnot
-      have hlarge : 32 < s.r15 := by omega
-      simp [route, specOperands, h12nz, h12align, h13nz, h13align,
-        hbnz, hbalign, hpnz, hpalign, h15nz, hlarge] at h
+      by_cases hlarge : 32 < s.r15
+      · simp [route, specOperands, h12nz, h12align, h13nz, h13align,
+          hbnz, hbalign, hpnz, hpalign, hlarge] at h
+      · omega
     exact ⟨⟨h12nz, h12align⟩, ⟨h13nz, h13align⟩,
       ⟨hbnz, hbalign⟩, ⟨hpnz, hpalign⟩, h15nz, h15le⟩
-  · rintro ⟨⟨h12nz, h12align⟩, ⟨h13nz, h13align⟩,
-      ⟨hbnz, hbalign⟩, ⟨hpnz, hpalign⟩, h15nz, h15le⟩
+  · intro h
+    have h12nz := h.1.1
+    have h12align := h.1.2
+    have h13nz := h.2.1.1
+    have h13align := h.2.1.2
+    have hbnz := h.2.2.1.1
+    have hbalign := h.2.2.1.2
+    have hpnz := h.2.2.2.1.1
+    have hpalign := h.2.2.2.1.2
+    have h15nz := h.2.2.2.2.1
+    have h15le := h.2.2.2.2.2
     have h15not : ¬ 32 < s.r15 := by omega
     simp [route, specOperands, h12nz, h12align, h13nz, h13align,
       hbnz, hbalign, hpnz, hpalign, h15nz, h15not]
