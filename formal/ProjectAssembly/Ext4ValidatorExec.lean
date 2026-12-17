@@ -790,7 +790,7 @@ theorem fetch_ret_invalid :
   cases hSaved : state.saved with
   | nil =>
       simp [executeGuardAt, fetch_pop_r12, executeGuardScalar, hSaved,
-        restoreSavedRegister, Line.after, Line.bytes, Op.encode]
+        Line.after, Line.bytes, Op.encode]
   | cons head rest =>
       rcases head with ⟨top, value⟩
       cases top <;>
@@ -806,7 +806,7 @@ theorem fetch_ret_invalid :
   cases hSaved : state.saved with
   | nil =>
       simp [executeGuardAt, fetch_pop_rbp, executeGuardScalar, hSaved,
-        restoreSavedRegister, Line.after, Line.bytes, Op.encode]
+        Line.after, Line.bytes, Op.encode]
   | cons head rest =>
       rcases head with ⟨top, value⟩
       cases top <;>
@@ -822,7 +822,7 @@ theorem fetch_ret_invalid :
   cases hSaved : state.saved with
   | nil =>
       simp [executeGuardAt, fetch_pop_rbx, executeGuardScalar, hSaved,
-        restoreSavedRegister, Line.after, Line.bytes, Op.encode]
+        Line.after, Line.bytes, Op.encode]
   | cons head rest =>
       rcases head with ⟨top, value⟩
       cases top <;>
