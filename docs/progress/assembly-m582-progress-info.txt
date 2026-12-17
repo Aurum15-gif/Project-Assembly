@@ -11,4 +11,14 @@ suffice for the linked traversal to reach the return boundary, including
 undefined-overlap early exits. No new production instructions or test
 retirements. Actual mapping/nonaliasing, row-storage provenance, caller
 width/separation derivation, fixed path and whole-helper return composition
-remain open. Local Lean, NASM and QEMU unavailable; exact-head CI pending.
+remain open. Local Lean, NASM and QEMU unavailable; exact-head CI evidence recorded below.
+
+M582 exact-head validation: PR #512, head
+b1c7d42bef3d0a03f8689f8ddfb910d392f1f549, Actions run 50105539648 (#3890).
+Lean 4.37.0 built 199 jobs with warnings fatal. The axiom audit checked
+10,653 declarations under the allowlist [propext, Classical.choice,
+Quot.sound]; the unchecked-proof fixture rejected sorryAx as expected.
+Native build/link and QEMU/OVMF boot passed, as did the bad CPL3 write-return,
+invalid exit-status, NMI vector-2, machine-check vector-18 and double-fault
+vector-8/IST1 tests. The optional Debian login-shell baseline was skipped.
+Automatically merged as a6147c4ff93098d82f37e0976713f5fdaa2648d2.

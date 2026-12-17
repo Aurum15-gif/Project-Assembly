@@ -2661,4 +2661,32 @@ suffice for the linked traversal to reach the return boundary, including
 undefined-overlap early exits. No new production instructions or test
 retirements. Actual mapping/nonaliasing, row-storage provenance, caller
 width/separation derivation, fixed path and whole-helper return composition
-remain open. Local Lean, NASM and QEMU unavailable; exact-head CI pending.
+remain open. Local Lean, NASM and QEMU unavailable; exact-head CI completed successfully as recorded below.
+
+M582 exact-head validation: PR #512, head
+b1c7d42bef3d0a03f8689f8ddfb910d392f1f549, Actions run 50105539648 (#3890).
+Lean 4.37.0 built 199 jobs with warnings fatal. The axiom audit checked
+10,653 declarations under the allowlist [propext, Classical.choice,
+Quot.sound]; the unchecked-proof fixture rejected sorryAx as expected.
+Native build/link and QEMU/OVMF boot passed, as did the bad CPL3 write-return,
+invalid exit-status, NMI vector-2, machine-check vector-18 and double-fault
+vector-8/IST1 tests. The optional Debian login-shell baseline was skipped.
+Automatically merged as a6147c4ff93098d82f37e0976713f5fdaa2648d2.
+
+
+## Linked variable traversal and epilogue composition (M583)
+
+BootCacheTraversalReturn.lean composes the linked 87-byte common entry and
+variable-route branch, the linked ordered selection/overlap/boundary slices,
+the count+1 totality proof, the saved-span induction and the 14-byte
+five-register return sequence. Under explicit post-prologue ByteValid,
+current-type DWORD width, count <= 32, count-word separation, output-pointer
+disjointness from the 48-byte saved/return span, SavedWidth, stack-room and
+SysV entry-alignment premises, the linked scan reaches entry+502 and the
+certified epilogue restores RBX/R12/R13/R14/R15, preserves RBP, restores
+the original return word and returns with RSP=entry RSP+8. The pre-entry R8/R9/RCX/R10 values are arbitrary because the linked
+selection entry initializes the counters and the loop initializes its row
+temporaries before use. This is a variable-route theorem only. Fixed-MTRR paths, actual caller derivation of
+the width/separation premises, mapped-memory and row-storage provenance,
+and normalization/installation/re-walk/block-copy/caller integration remain
+open. No production changes or test retirements. Exact-head CI pending.
