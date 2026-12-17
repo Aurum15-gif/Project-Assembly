@@ -302,12 +302,34 @@ theorem done_counters (s : Machine) :
     (doneState specOperands s).rcx = 56 := by
   exact ⟨rfl, rfl, rfl⟩
 
+def MemoryPreserved (out s : Machine) : Prop :=
+  out.frame.mem = s.frame.mem ∧ out.frame.rsp = s.frame.rsp
+
+theorem reset_preserves (s : Machine) : MemoryPreserved (resetReg s) s :=
+  ⟨rfl, rfl⟩
+
+theorem bad_preserves (o : Operands) (s : Machine) (k : Nat) :
+    MemoryPreserved (badState o s k) s :=
+  ⟨rfl, rfl⟩
+
+theorem done_preserves (o : Operands) (s : Machine) :
+    MemoryPreserved (doneState o s) s :=
+  ⟨rfl, rfl⟩
+
+set_option maxHeartbeats 1000000 in
 theorem preserves_memory (o : Operands) (l : Layout) (s : Machine) :
     (run o l s).2.frame.mem = s.frame.mem ∧ (run o l s).2.frame.rsp = s.frame.rsp := by
-  unfold run
-  split
-  · split <;> exact ⟨rfl, rfl⟩
-  · exact ⟨rfl, rfl⟩
+  change MemoryPreserved (run o l s).2 s
+  by_cases on : fixedEnabled o s
+  · cases h : scan o s (o.registers * o.bytesPerReg) 0 with
+    | none =>
+      rw [run, ite_eq_left on, h]
+      exact done_preserves o s
+    | some k =>
+      rw [run, ite_eq_left on, h]
+      exact bad_preserves o s k
+  · rw [run, ite_eq_right on]
+    exact reset_preserves s
 
 def linkedRun (kernel : List Nat) (entry : Nat) (l : Layout) (s : Machine) :
     Option (Nat × Machine) :=
