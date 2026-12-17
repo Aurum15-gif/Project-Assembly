@@ -102,10 +102,14 @@ theorem callerCertificate_matches :
 /-- Offsets are taken from the unique symbols in the final kernel linker map. -/
 structure CallerOffsets where
   originalFrame : Nat
-  originalSetup : Nat
   streamFrame : Nat
-  streamSetup : Nat
   deriving DecidableEq, Repr
+
+def CallerOffsets.originalSetup (offsets : CallerOffsets) : Nat :=
+  offsets.originalFrame + 0x57
+
+def CallerOffsets.streamSetup (offsets : CallerOffsets) : Nat :=
+  offsets.streamFrame + 0x103
 
 /-- The four caller instruction windows must be byte-for-byte linked code. -/
 structure LinkedCaller (kernel : List Nat) (offsets : CallerOffsets) : Prop where
