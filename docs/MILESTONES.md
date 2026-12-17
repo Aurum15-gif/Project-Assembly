@@ -617,3 +617,4 @@ Notes:
 | M528 | Compose the linked validator and modeled return | [progress note](progress/assembly-m528-progress-info.txt) |
 | M529 | Verify original directory validator caller buffer | [progress note](progress/assembly-m529-progress-info.txt) |
 | M530 | Verify linked kernel-data mapping request geometry | [progress note](progress/assembly-m530-progress-info.txt) |
+| M531 | Verify linked boot-map range publication | [progress note](progress/assembly-m531-progress-info.txt) |

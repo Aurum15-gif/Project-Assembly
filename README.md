@@ -44,6 +44,8 @@ M528. M530 ties the linked kernel-data call and page-rounding instructions to a
 scratch-page coverage theorem for the requested boot mapping. M531 connects
 that interval to the final range-emission call and modeled 24-byte record
 publication, including capacity rejection and preservation of other records.
+M532 models the linked preceding range guards and proves their acceptance of
+an aligned KDAT interval under explicit physical/canonical endpoint bounds.
 Runtime BSS/stack
 mappings and block-copy callback semantics remain
 assumptions; alternate callers, reference updates, pinning, reclamation and

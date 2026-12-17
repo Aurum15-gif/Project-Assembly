@@ -16,6 +16,7 @@ from verify_artifacts import (
     EXT4_VALIDATOR_CALLER_HEX,
     BOOT_SECTION_HEX,
     BOOT_RANGE_HEX,
+    BOOT_RANGE_GUARD_HEX,
     KERNEL_MAGIC,
     main as verify_main,
     validate_ap_trampoline,
@@ -83,6 +84,9 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     emitted = bytes.fromhex(BOOT_RANGE_HEX.read_text(encoding="ascii"))
     image[EMIT_TAIL_START:EMIT_TAIL_START + 109] = emitted[:109]
     image[EMIT_SETUP_START:EMIT_SETUP_START + 23] = emitted[109:]
+    guards = bytes.fromhex(BOOT_RANGE_GUARD_HEX.read_text(encoding="ascii"))
+    image[EMIT_ENTRY:EMIT_ENTRY + 264] = guards[:264]
+    image[EMIT_ENTRY + 0x184:EMIT_ENTRY + 0x18a] = guards[264:]
     symbols = (
         (EMIT_ENTRY, "boot_map_emit_range"),
         (SECTION_ENTRY, "boot_map_emit_kernel_section"),
@@ -291,6 +295,15 @@ class ArtifactVerifierTests(unittest.TestCase):
                 changed = bytearray(kernel)
                 changed[start + offset] ^= 1
                 with self.subTest(start=start, offset=offset), self.assertRaisesRegex(ValueError, "boot-range.*certificate"):
+                    validate_kernel(bytes(changed), map_text)
+
+    def test_boot_range_guard_rejects_every_changed_certificate_byte(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for start, length in ((EMIT_ENTRY, 264), (EMIT_ENTRY + 0x184, 6)):
+            for offset in range(length):
+                changed = bytearray(kernel)
+                changed[start + offset] ^= 1
+                with self.subTest(start=start, offset=offset), self.assertRaisesRegex(ValueError, "boot-range guard.*certificate"):
                     validate_kernel(bytes(changed), map_text)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:

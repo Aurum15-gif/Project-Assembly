@@ -15,6 +15,7 @@ EXT4_VALIDATOR_HEX = ROOT / "formal" / "ProjectAssembly" / "Ext4Validator.hex"
 EXT4_VALIDATOR_CALLER_HEX = ROOT / "formal" / "ProjectAssembly" / "Ext4ValidatorCaller.hex"
 BOOT_SECTION_HEX = ROOT / "formal" / "ProjectAssembly" / "BootSection.hex"
 BOOT_RANGE_HEX = ROOT / "formal" / "ProjectAssembly" / "BootRange.hex"
+BOOT_RANGE_GUARD_HEX = ROOT / "formal" / "ProjectAssembly" / "BootRangeGuard.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -256,6 +257,21 @@ def validate_boot_range(kernel: bytes, map_text: str, text_start: int, text_end:
 
 
 
+def validate_boot_range_guard(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Check the entry-to-cache-valid range guards and early rejection."""
+    emit = _map_value(map_text, "boot_map_emit_range")
+    expected = bytes.fromhex(BOOT_RANGE_GUARD_HEX.read_text(encoding="ascii"))
+    if len(expected) != 270:
+        fail("boot-range guard certificate must contain 270 bytes")
+    for start, encoded in ((emit, expected[:264]), (emit + 0x184, expected[264:])):
+        end = start + len(encoded)
+        if not text_start <= start < end <= text_end:
+            fail("boot-range guard certificate window lies outside .text")
+        if kernel[start:end] != encoded:
+            fail("linked boot-range guard instructions differ from their Lean certificate")
+
+
+
 def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None = None) -> dict[str, int]:
     """Check the flat image against linker map data and, when available, ELF symbols."""
     if len(kernel) < 32 or len(kernel) >= MAX_KERNEL_BYTES:
@@ -327,6 +343,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_ext4_validator_caller(kernel, map_text, text_address, text_address + text_size)
     validate_boot_section(kernel, map_text, text_address, text_address + text_size)
     validate_boot_range(kernel, map_text, text_address, text_address + text_size)
+    validate_boot_range_guard(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),
