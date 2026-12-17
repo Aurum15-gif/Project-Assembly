@@ -61,6 +61,7 @@ BOOT_CACHE_BOUNDARY_UPDATE_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCach
 BOOT_CACHE_SEGMENT_RETURN_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheSegmentReturn.hex"
 BOOT_CACHE_CAPTURE_ENTRY_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheCaptureEntry.hex"
 BOOT_CACHE_CAPTURE_GUARDS_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheCaptureGuards.hex"
+BOOT_CACHE_CAPTURE_EXTENTS_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheCaptureExtents.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -1591,6 +1592,38 @@ def validate_boot_cache_capture_guards(kernel: bytes, map_text: str, text_start:
         fail("linked cache capture guards differ from certificate")
 
 
+def validate_boot_cache_capture_extents(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind linked extent arithmetic and all six half-open disjointness checks."""
+    start = _map_value(map_text, "cache_policy_capture") + 151
+    expected = bytes.fromhex(BOOT_CACHE_CAPTURE_EXTENTS_HEX.read_text(encoding="ascii"))
+    if len(expected) != 267 or not text_start <= start < start + 267 <= text_end:
+        fail("cache capture extents certificate window is invalid")
+    raw = bytearray(kernel[start:start + 267])
+    if len(raw) != 267:
+        fail("cache capture extents certificate window is truncated")
+    for pos, symbol in (
+        (13, "capture_overflow"), (36, "capture_overflow"),
+        (61, "capture_overflow"), (87, "capture_overflow"),
+        (120, "capture_input"), (148, "capture_input"),
+        (176, "capture_input"), (205, "capture_input"),
+        (234, "capture_input"), (263, "capture_input"),
+    ):
+        target = start + pos + 4 + struct.unpack_from("<i", raw, pos)[0]
+        if target != _map_value(map_text, "cache_policy_capture." + symbol) or not text_start <= target < text_end:
+            fail("cache capture extents certificate branch target disagrees with linker map")
+        raw[pos:pos + 4] = b"\\0" * 4
+    for pos, target_offset in (
+        (105, 124), (117, 124), (133, 152), (145, 152),
+        (161, 180), (173, 180), (190, 209), (202, 209),
+        (219, 238), (231, 238), (248, 267), (260, 267),
+    ):
+        target = start + pos + 2 + struct.unpack_from("<b", raw, pos + 1)[0]
+        if target != start + target_offset:
+            fail("cache capture extents certificate local branch target is invalid")
+    if raw != expected:
+        fail("linked cache capture extents differ from certificate")
+
+
 def validate_boot_overlap_calls(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Certify the first three planner overlap CALL and TEST/JNE sites."""
     planner = _map_value(map_text, "boot_map_plan_build")
@@ -1731,6 +1764,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_cache_segment_return(kernel, map_text, text_address, text_address + text_size)
     validate_boot_cache_capture_entry(kernel, map_text, text_address, text_address + text_size)
     validate_boot_cache_capture_guards(kernel, map_text, text_address, text_address + text_size)
+    validate_boot_cache_capture_extents(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),

@@ -48,7 +48,7 @@ def Op.encode (pc : Nat) : Op → List Nat
   | .movStackR12 => [0x4c, 0x89, 0x24, 0x24]
   | .movRaxR12 => [0x4c, 0x89, 0xe0]
   | .addRax64 => [0x48, 0x83, 0xc0, 0x40]
-  | .jbOverflow => [0x0f, 0x82] ++ little32 (0x58f - (pc + 6))
+  | .jbOverflow => [0x0f, 0x82, 0, 0, 0, 0]
   | .movStack8Rax => [0x48, 0x89, 0x44, 0x24, 0x08]
   | .movStack16R13 => [0x4c, 0x89, 0x6c, 0x24, 0x10]
   | .movRaxR13 => [0x4c, 0x89, 0xe8]
@@ -71,7 +71,7 @@ def Op.encode (pc : Nat) : Op → List Nat
   | .cmpRaxStack40 => [0x48, 0x3b, 0x44, 0x24, 0x28]
   | .cmpRaxStack56 => [0x48, 0x3b, 0x44, 0x24, 0x38]
   | .jaeLocal target => [0x73, (target + 256 - (pc + 2)) % 256]
-  | .jmpInput => [0xe9] ++ little32 (0x59d - (pc + 5))
+  | .jmpInput => [0xe9, 0, 0, 0, 0]
 
 structure Line where
   pc : Nat
@@ -83,18 +83,9 @@ def Line.after (line : Line) : Nat := line.pc + line.bytes.length
 
 def Line.branchValid (line : Line) : Bool :=
   match line.op with
-  | .jbOverflow =>
-      decide (signedTarget (line.pc + 6)
-        ((line.bytes[2]?).getD 0 + 256 * (line.bytes[3]?).getD 0 +
-          65536 * (line.bytes[4]?).getD 0 + 16777216 * (line.bytes[5]?).getD 0)
-        (2 ^ 32) = 0x58f)
   | .jaeLocal target =>
       decide (signedTarget (line.pc + 2) ((line.bytes[1]?).getD 0) 256 = target)
-  | .jmpInput =>
-      decide (signedTarget (line.pc + 5)
-        ((line.bytes[1]?).getD 0 + 256 * (line.bytes[2]?).getD 0 +
-          65536 * (line.bytes[3]?).getD 0 + 16777216 * (line.bytes[4]?).getD 0)
-        (2 ^ 32) = 0x59d)
+  | .jbOverflow | .jmpInput => true
   | _ => true
 
 def listing : List Line :=
@@ -215,15 +206,20 @@ def expectedTargets (l : Layout) (start : Nat) : List Nat :=
    start + l.inputError, start + l.inputError, start + l.inputError,
    start + l.inputError, start + l.inputError, start + l.inputError]
 
+def normalized (raw : List Nat) : List Nat :=
+  (List.range 267).map fun i =>
+    if displacementPositions.any (fun p => decide (p ≤ i ∧ i < p + 4))
+    then 0 else byte raw i
+
 structure Linked (kernel : List Nat) (entry : Nat) (l : Layout) : Prop where
   size : (window kernel entry).length = 267
-  bytes : window kernel entry = image
+  bytes : normalized (window kernel entry) = image
   targets : destinations (window kernel entry) (entry + 151) = expectedTargets l (entry + 151)
   ready : l.ready = 267
 
 theorem linked_image {kernel : List Nat} {entry : Nat} {l : Layout}
     (linked : Linked kernel entry l) :
-    window kernel entry = image := linked.bytes
+    normalized (window kernel entry) = image := linked.bytes
 
 theorem linked_targets {kernel : List Nat} {entry : Nat} {l : Layout}
     (linked : Linked kernel entry l) :
@@ -242,8 +238,7 @@ structure Machine where
   mem : WordMemory
   carry : Bool
   zero : Bool
-  deriving DecidableEq, Repr
-
+ 
 def writeQWord (m : WordMemory) (address value : Nat) : WordMemory :=
   fun a => if a = address then value else m a
 
@@ -474,7 +469,7 @@ theorem infoRangesDisjointExecution_pc (s : Machine) :
 the ten rel32 destinations are separately bound to the linker symbols. -/
 theorem linked_execution_slice {kernel : List Nat} {entry : Nat}
     {l : Layout} (linked : Linked kernel entry l) :
-    (kernel.drop (entry + 151)).take 267 = image ∧
+    normalized (window kernel entry) = image ∧
     destinations (window kernel entry) (entry + 151) =
       expectedTargets l (entry + 151) := ⟨linked.bytes, linked.targets⟩
 
