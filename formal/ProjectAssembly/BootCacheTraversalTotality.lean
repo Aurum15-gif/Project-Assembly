@@ -12,7 +12,9 @@ def ByteValid (m : ByteMemory) : Prop := ∀ a, m a < 256
 theorem read_bound (m : ByteMemory) (valid : ByteValid m) (address width : Nat) :
     readLE m address width < 256 ^ width := by
   induction width generalizing address with
-  | zero => decide
+  | zero =>
+    change 0 < (1 : Nat)
+    decide
   | succ width ih =>
     have head := valid address
     have tail := ih (address + 1)
@@ -33,13 +35,17 @@ def Valid (s : State) : Prop :=
 
 theorem initial_valid (s : State) (bytes : ByteValid s.frame.mem)
     (current : s.frame.regs.r15 < 2^32) :
-    Valid (BootCacheVariableSelection.initCounters BootCacheVariableSelection.specOperands s) := ⟨bytes, current, by decide⟩
+    Valid (BootCacheVariableSelection.initCounters BootCacheVariableSelection.specOperands s) := by
+  refine ⟨bytes, current, ?_⟩
+  change 0 < (2^32 : Nat)
+  decide
 
+set_option maxHeartbeats 10000000 in
 theorem row_width (s : State) (valid : Valid s) :
     BootCacheOrderedTraversal.Widths (BootCacheVariableSelection.rowState BootCacheVariableSelection.specOperands s) := by
-  refine ⟨valid.2.1, ?_, valid.2.2⟩
-  change readLE s.frame.mem (BootCacheVariableSelection.rowAddress BootCacheVariableSelection.specOperands s + 16) 4 < 2^32
-  exact read_bound s.frame.mem valid.1 _ 4
+  change s.frame.regs.r15 < 2^32 ∧
+    readLE s.frame.mem (BootCacheVariableSelection.rowAddress BootCacheVariableSelection.specOperands s + 16) 4 < 2^32 ∧ s.r9 < 2^32
+  exact ⟨valid.2.1, read_bound s.frame.mem valid.1 _ 4, valid.2.2⟩
 
 theorem combine_width (a b ty : Nat) (current : a < 2^32)
     (h : BootCacheOverlapResolve.combine BootCacheOverlapResolve.specOperands a b = some ty) : ty < 2^32 := by
@@ -78,9 +84,10 @@ theorem resolved_width (a b n ty k : Nat) (current : a < 2^32)
     cases hc : BootCacheOverlapResolve.combine BootCacheOverlapResolve.specOperands a b with
     | none => rw [hc] at h; contradiction
     | some t =>
+      have width := combine_width a b t current hc
       rw [hc] at h
       cases h
-      exact ⟨combine_width a b t current hc, Nat.mod_lt _ (by decide)⟩
+      exact ⟨width, Nat.mod_lt _ (by decide)⟩
 
 theorem minimum_valid (s : State) (candidate : Nat) (bytes : ByteValid s.frame.mem) :
     ByteValid (BootCacheBoundaryUpdate.minimumStore s candidate) := by
@@ -235,7 +242,7 @@ theorem iterate_total (entry fuel : Nat) (s : State) (d : Nat)
   | zero => omega
   | succ fuel ih =>
     obtain ⟨out, one, nextValid, target⟩ := tick_total entry s d valid
-    simp only [BootCacheOrderedTraversal.iterate, one, Option.bind_some]
+    simp only [BootCacheOrderedTraversal.iterate, one]
     change (∃ result : BootCacheOrderedTraversal.Result, (if out.target = (BootCacheOrderedTraversal.boundaryLayout entry).loopEntry then
       BootCacheOrderedTraversal.iterate entry (BootCacheOrderedTraversal.tick entry) fuel out.state out.rdx
       else if out.target = (BootCacheOrderedTraversal.boundaryLayout entry).ret then some out else none) =
