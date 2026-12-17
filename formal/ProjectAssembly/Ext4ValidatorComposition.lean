@@ -32,8 +32,13 @@ theorem epilogueFromState_refines (s : GuardState) (entryRsp bx bp len : Nat)
     (hStack : 24 ≤ entryRsp) (stack : s.rsp = entryRsp - 24)
     (frame : s.saved = [(.r12, len), (.rbp, bp), (.rbx, bx)] ++ rest) :
     validEpilogueExecution s =
-      some (0x10f, { s with rax := s.rbp % word32Modulus, rsp := entryRsp,
-        rbx := bx, rbp := bp, r12 := len, saved := rest }) := by
+      some (0x10f, { s with
+        rax := s.rbp % word32Modulus
+        rsp := entryRsp
+        rbx := bx
+        rbp := bp
+        r12 := len
+        saved := rest }) := by
   have hInc1 : incRsp64 (entryRsp - 24) = entryRsp - 16 := by
     rw [incRsp64_of_lt (entryRsp - 24) (by omega)]
     omega
@@ -57,7 +62,10 @@ theorem linkedPrologueScanEpilogue_refines {kernel : List Nat} {base : Nat}
       t.rax = validateDirectory m.bytes s.rsi s.block s.count s.typed s.r9 ∧
       t.rsp = s.rsp ∧ t.rbx = s.rbx ∧ t.rbp = s.rbp ∧ t.r12 = s.r12 ∧
       t.saved = s.saved := by
-  let start : GuardState := { s with rsp := s.rsp - 24, rbp := 2, r10 := 0,
+  let start : GuardState := { s with
+    rsp := s.rsp - 24
+    rbp := 2
+    r10 := 0
     saved := [(.r12, s.r12), (.rbp, s.rbp), (.rbx, s.rbx)] ++ s.saved }
   have pro : Steps m 0x4f s 0x5b start :=
     boundarySteps m 0x5b 5 0x4f s (prologueExecutionFromState_refines s hRsp hStack)
@@ -81,15 +89,25 @@ theorem linkedPrologueScanEpilogue_refines {kernel : List Nat} {base : Nat}
     · rw [zero]; decide
     · rw [one]; decide
     · rw [two]; decide
-  let restored : GuardState := { scanned with rax := result, rsp := s.rsp,
-    rbx := s.rbx, rbp := s.rbp, r12 := s.r12, saved := s.saved }
+  let restored : GuardState := { scanned with
+    rax := result
+    rsp := s.rsp
+    rbx := s.rbx
+    rbp := s.rbp
+    r12 := s.r12
+    saved := s.saved }
   have ep : Steps m 0x109 scanned 0x10f restored := by
     apply boundarySteps m 0x10f 4 0x109 scanned
     have h := epilogueFromState_refines scanned s.rsp s.rbx s.rbp s.r12
       s.saved hRsp hStack rfl rfl
     change validEpilogueExecution scanned =
-      some (0x10f, { scanned with rax := result % word32Modulus, rsp := s.rsp,
-        rbx := s.rbx, rbp := s.rbp, r12 := s.r12, saved := s.saved }) at h
+      some (0x10f, { scanned with
+        rax := result % word32Modulus
+        rsp := s.rsp
+        rbx := s.rbx
+        rbp := s.rbp
+        r12 := s.r12
+        saved := s.saved }) at h
     rw [Nat.mod_eq_of_lt small] at h
     exact h
   exact ⟨restored, (pro.linked linked).trans (scan.trans (ep.linked linked)),
