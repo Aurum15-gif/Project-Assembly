@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M534)
+## Stage 7 status and next steps (M535)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -306,8 +306,10 @@ Debian userland needs much more, in roughly this order:
    save/restore and return-word preservation under nonwrapping/alignment
    and frame-preservation premises. M534 refines the linked publication
    stores to byte encodings and derives frame preservation from disjoint
-   count, record and stack intervals. Next prove byte-level PUSH/POP/RET
-   round trips, actual caller allocation disjointness and page mappings,
+   count, record and stack intervals. M535 proves little-endian value
+   reconstruction, byte-level PUSH/POP/RET correspondence and the count
+   load, composing with publication under full array/frame separation.
+   Next prove actual caller allocation disjointness and page mappings,
    descriptor/cache callbacks,
    normalization, installation and rewalk, then block-copy
    semantics and the alternate caller/direct-map arena provenance, followed
