@@ -53,6 +53,7 @@ BOOT_CACHE_RANGE_RETURN_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheRa
 BOOT_CACHE_UC_PREFLIGHT_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheUcPreflight.hex"
 BOOT_CACHE_UC_ENDPOINTS_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheUcEndpoints.hex"
 BOOT_CACHE_UC_PAT_RETURN_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheUcPatReturn.hex"
+BOOT_CACHE_SEGMENT_ENTRY_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheSegmentEntry.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -1404,6 +1405,25 @@ def validate_boot_cache_uc_pat_return(kernel: bytes, map_text: str, text_start: 
             fail("UC cache PAT return relative target disagrees with linker map")
 
 
+def validate_boot_cache_segment_entry(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind segment-helper entry and fixed/variable routing."""
+    start = _map_value(map_text, "cache_policy_type_at_segment")
+    prefix = "cache_policy_type_at_segment."
+    expected = bytes.fromhex(BOOT_CACHE_SEGMENT_ENTRY_HEX.read_text(encoding="ascii"))
+    if len(expected) != 87 or not text_start <= start < start + 87 <= text_end:
+        fail("cache segment entry certificate window is invalid")
+    if kernel[start:start + 87] != expected:
+        fail("linked cache segment entry differs from certificate")
+    for pos, width, next_pc, symbol in (
+        (61, 4, 65, "type_variable"),
+        (74, 4, 78, "type_variable"),
+        (86, 1, 87, "type_fixed_512"),
+    ):
+        target = start + next_pc + struct.unpack_from("<b" if width == 1 else "<i", kernel, start + pos)[0]
+        if target != _map_value(map_text, prefix + symbol) or not text_start <= target < text_end:
+            fail("cache segment entry relative target disagrees with linker map")
+
+
 def validate_boot_overlap_calls(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Certify the first three planner overlap CALL and TEST/JNE sites."""
     planner = _map_value(map_text, "boot_map_plan_build")
@@ -1536,6 +1556,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_cache_uc_preflight(kernel, map_text, text_address, text_address + text_size)
     validate_boot_cache_uc_endpoints(kernel, map_text, text_address, text_address + text_size)
     validate_boot_cache_uc_pat_return(kernel, map_text, text_address, text_address + text_size)
+    validate_boot_cache_segment_entry(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),
