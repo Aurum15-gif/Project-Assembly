@@ -1375,3 +1375,31 @@ does not establish physical mappings, nonaliasing of external records,
 actual memory effects of later local stores, or the remaining helper calls.
 No production instruction bytes change and no tests are retired.
 Exact-head CI required.
+
+
+## Remaining planner overlap calls (M543)
+
+The linked slice begins at boot_map_plan_build PC 0x1ad and ends at
+PC 0x2b0. It covers eight further calls to boot_map_ranges_overlap:
+the saved 88-byte plan against the four source records, followed by the
+range-array interval against those same four records. The model requires
+all eight helper results to be clear before execution reaches the next
+input-record load. The post-link verifier compares all 259 bytes, binds
+all eight CALL rel32 targets to boot_map_ranges_overlap, and binds all
+eight conditional rejection branches to plan_context.
+
+The PC-independent call model composes with the M540 overlap helper
+certificate and proves the exact short-circuit result for any helper
+statuses. Under eight explicit no-overlap premises it proves that the
+remaining calls continue. A static-argument theorem binds the saved-plan
+and range-array arguments to the allocation layout; inputsFromPreflight
+connects M542's accepted RAX/RDX array bounds and saved plan pointer to
+these M543 arguments.
+
+Assumptions: M541 entry and M542 preflight have accepted; array start/end,
+saved plan and four source-record pointers remain stable; each of the
+eight source-record pairs satisfies the helper's no-overlap specification.
+This milestone does not prove those external records are physically mapped
+or pairwise nonaliasing, nor the subsequent input-record descriptor/version
+checks or later callbacks. No production instruction bytes change and no
+tests are retired. Exact-head CI required.

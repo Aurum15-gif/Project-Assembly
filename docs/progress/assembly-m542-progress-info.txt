@@ -24,3 +24,16 @@ and capacity is the zero-extended 32-bit context field. Physical mappings,
 external-record nonaliasing, later local stores and the remaining helper
 calls remain open. No production instruction bytes change and no tests
 are retired. Local Lean/NASM/QEMU unavailable; exact-head CI required.
+
+
+M542 exact-head validation: PR #470, head
+c181e5692cf2505f675d565ffa9fa3308577545e, Actions run 50017578865.
+Both mandatory jobs passed. Lean 4.37.0 built all 82 targets with
+warnings treated as errors; axiom-audit checked 4,096 declarations and
+found only propext, Classical.choice and Quot.sound; the unchecked-proof
+fixture was rejected as expected. Native source, ABI, build-manifest and
+artifact regression audits passed. UEFI loader/kernel link and QEMU/OVMF
+boot passed. CPL3 write-return and exit-status rejection, NMI, machine-
+check and double-fault delivery tests all passed. The optional Debian
+login-shell baseline was skipped. Auto-merge produced
+8f62c01b488173be65fdf72a1057065c59cb0efb.

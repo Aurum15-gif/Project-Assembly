@@ -628,3 +628,4 @@ Notes:
 | M539 | Verify complete linked planner overlap helper | [progress note](progress/assembly-m539-progress-info.txt) |
 | M540 | Verify first three linked planner overlap calls | [progress note](progress/assembly-m540-progress-info.txt) |
 | M541 | Verify planner entry frame and context input loads | [progress note](progress/assembly-m541-progress-info.txt) |
+| M542 | Verify planner source-pointer and range-array preflight | [progress note](progress/assembly-m542-progress-info.txt) |
