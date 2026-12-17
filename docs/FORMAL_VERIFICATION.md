@@ -2246,3 +2246,33 @@ Local objdump extraction from M568 native artifact 17123818424, full
 kernel byte comparison against M567 and independent signed target/
 operand checks passed. NASM, Lean and QEMU unavailable locally;
 exact-head CI authoritative. Next certify shared rejection and return.
+
+M569 exact-head validation: PR #499, head 5c55ae46aecddaa4529cc64ad8aa43c86c7a403e,
+Actions run 50072962458 (#3867). Initial run #3866 failed on reserved
+Lean identifiers and two closed-option cases; corrected without
+changing obligations. Lean built 163 jobs with warnings fatal; axiom
+audit checked 9,169 declarations within propext, Classical.choice
+and Quot.sound; unchecked-proof fixture rejected. Both mandatory jobs
+passed including native assembly/link, QEMU/OVMF boot and fault-path
+validation. Auto-merge c3d3a4b92c33813e30a55f35abf63258cdb8711f.
+
+## WB range error dispatcher and shared return (M570)
+
+M570 — WB range error dispatcher and shared return
+
+BootCacheRangeReturn.lean binds 48 contiguous bytes at WB entry +996
+through RET (17 instructions, four relative destinations and six
+decoded operands). Models the five exact zero-extended EAX error
+codes, unchanged success RAX, ADD RSP,40, six POPs and RET. Composes
+existing saved-byte/word restoration theorems with the 88-byte
+incoming frame, proving restored saved registers, return address,
+RSP and unchanged memory under the saved-frame preservation premise.
+The complete intervening caller/helper stack preservation, physical
+stack mapping and architectural POP/RET refinement remain open.
+The separate UC callee and segment helper remain uncovered. No
+production instruction changes or test retirements.
+
+Local objdump extraction from M569 native artifact 17125268715, full
+kernel byte comparison against M568 and signed target/immediate
+checks passed. NASM, Lean and QEMU unavailable locally; exact-head
+CI authoritative. Next certify separate UC range callee.

@@ -50,6 +50,7 @@ from verify_artifacts import (
     BOOT_CACHE_FIXED_SCAN_HEX,
     BOOT_CACHE_VARIABLE_SCAN_HEX,
     BOOT_CACHE_SEGMENT_LOOP_HEX,
+    BOOT_CACHE_RANGE_RETURN_HEX,
     KERNEL_MAGIC,
     main as verify_main,
     validate_ap_trampoline,
@@ -78,6 +79,7 @@ from verify_artifacts import (
     validate_boot_cache_fixed_scan,
     validate_boot_cache_variable_scan,
     validate_boot_cache_segment_loop,
+    validate_boot_cache_range_return,
     validate_kernel,
     validate_pe,
 )
@@ -186,6 +188,8 @@ CACHE_VARIABLE_SCAN_START = CACHE_FIXED_SCAN_START + CACHE_FIXED_SCAN_LENGTH
 CACHE_VARIABLE_SCAN_LENGTH = 167
 CACHE_SEGMENT_LOOP_START = CACHE_VARIABLE_SCAN_START + CACHE_VARIABLE_SCAN_LENGTH
 CACHE_SEGMENT_LOOP_LENGTH = 83
+CACHE_RANGE_RETURN_START = CACHE_SEGMENT_LOOP_START + CACHE_SEGMENT_LOOP_LENGTH + 18
+CACHE_RANGE_RETURN_LENGTH = 48
 
 
 def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
@@ -277,6 +281,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     image[CACHE_VARIABLE_SCAN_START:CACHE_VARIABLE_SCAN_START + CACHE_VARIABLE_SCAN_LENGTH] = cache_variable
     cache_segment = bytes.fromhex(BOOT_CACHE_SEGMENT_LOOP_HEX.read_text(encoding="ascii"))
     image[CACHE_SEGMENT_LOOP_START:CACHE_SEGMENT_LOOP_START + CACHE_SEGMENT_LOOP_LENGTH] = cache_segment
+    cache_return = bytes.fromhex(BOOT_CACHE_RANGE_RETURN_HEX.read_text(encoding="ascii"))
+    image[CACHE_RANGE_RETURN_START:CACHE_RANGE_RETURN_START + CACHE_RANGE_RETURN_LENGTH] = cache_return
     symbols = (
         (OVERLAP_START, "boot_map_ranges_overlap"),
         (0x1C2920, "boot_map_plan_info_record"),
@@ -1431,6 +1437,31 @@ class ArtifactVerifierTests(unittest.TestCase):
             self.assertNotEqual(bad, map_text)
             with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "WB cache segment loop"):
                 validate_boot_cache_segment_loop(kernel, bad, 0x1000, 0x50000)
+
+    def test_cache_range_return_rejects_each_changed_byte(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for offset in range(CACHE_RANGE_RETURN_LENGTH):
+            changed = bytearray(kernel)
+            changed[CACHE_RANGE_RETURN_START + offset] ^= 1
+            with self.subTest(offset=offset), self.assertRaisesRegex(ValueError, "WB cache range return.*certificate"):
+                validate_boot_cache_range_return(bytes(changed), map_text, 0x1000, 0x50000)
+
+    def test_cache_range_return_rejects_misdirected_targets(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for address, symbol in (
+            (0x3135c, "cache_policy_range_type_common.wb_not_wb"),
+            (0x31363, "cache_policy_range_type_common.wb_flags_error"),
+            (0x3136a, "cache_policy_range_type_common.wb_ledger"),
+            (0x31371, "cache_policy_range_type_common.wb_overflow"),
+            (0x31378, "cache_policy_range_type_common.wb_input"),
+            (0x3137d, "cache_policy_range_type_common.wb_return"),
+        ):
+            old = f"{address:x} {address:x} 0 1 {symbol}\n"
+            new = f"{address + 1:x} {address + 1:x} 0 1 {symbol}\n"
+            bad = map_text.replace(old, new)
+            self.assertNotEqual(bad, map_text)
+            with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "WB cache range return"):
+                validate_boot_cache_range_return(kernel, bad, 0x1000, 0x50000)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map(entry=0x2000)

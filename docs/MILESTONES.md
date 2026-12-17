@@ -655,3 +655,4 @@ Notes:
 | M566 | Certify WB cache array storage and disjointness | [progress note](progress/assembly-m566-progress-info.txt) |
 | M567 | Certify fixed MTRR type scan | [progress note](progress/assembly-m567-progress-info.txt) |
 | M568 | Certify variable MTRR record validation | [progress note](progress/assembly-m568-progress-info.txt) |
+| M569 | Certify WB requested range and segment loop | [progress note](progress/assembly-m569-progress-info.txt) |
