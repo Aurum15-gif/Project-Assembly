@@ -23,7 +23,15 @@ checks, the scan loop's value-level execution, all memory-read bounds, stack
 or ABI preservation, caller physical mappings, reference updates, pinning,
 reclamation, or the remaining kernel and bootloader.
 
-Validation on this exact head is pending. No local Lean build, axiom audit,
-make check, native build or QEMU run has been performed in this session;
-the required PR workflow must establish the exact-head proof and native/UEFI
-results before this milestone can be considered validated.
+Validation: PR #439 was automatically merged on 2026-12-17 after both required
+checks passed on exact head `7eccdfc21f2afc48c1a2dd7ea493b496a84d465b`
+(GitHub Actions run 49937199798).
+
+- Machine-checked Lean proof build with warnings treated as errors: passed.
+- Axiom audit and negative unchecked-proof fixture: passed.
+- Native build, link, source/ABI/build-manifest audits, boot/artifact
+  regressions, transaction tests, firmware and paging reference tests: passed.
+- QEMU/OVMF boot, CPL3 negative tests, NMI, machine-check and double-fault
+  tests: passed.
+- Optional Debian login-shell baseline: skipped (opt-in); it remains
+  unmeasured. No local `make check` or `make native-build` run is claimed.

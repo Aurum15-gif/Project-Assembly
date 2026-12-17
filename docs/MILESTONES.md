@@ -596,3 +596,5 @@ Notes:
 | M507 | Prove ext4 name-byte scanning refinement | [progress note](progress/assembly-m507-progress-info.txt) |
 | M508 | Prove active inode/type guards and compose the one-record validator | [progress note](progress/assembly-m508-progress-info.txt) |
 | M509 | Prove ext4 directory scan and validator result refinement | [progress note](progress/assembly-m509-progress-info.txt) |
+| M510 | Bind the linked ext4 validator to its Lean instruction listing | [progress note](progress/assembly-m510-progress-info.txt) |
+| M511 | Prove linked validator pointer and overflow guards | [progress note](progress/assembly-m511-progress-info.txt) |

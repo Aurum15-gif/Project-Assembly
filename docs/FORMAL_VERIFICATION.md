@@ -389,11 +389,43 @@ modulo 2^64 to represent architectural register contents. The null-guard
 refinement to the M509 `base = 0` form assumes `base < 2^64`; the overflow
 refinement agrees with M509's modulo-aware `addCarry64` for all inputs. The
 external linker-map and post-link artifact comparison remain trusted as
-documented under M510.
+documented under M510. The mapping from encoded `Op` constructors to the
+architectural effects in `executeGuardScalar` is an explicit ISA model and
+remains a trusted semantic interpretation; this proof does not mechanically
+verify x86 hardware or the ISA specification.
 
-M511 does not yet prove the block-size/power-of-two checks, directory-size
-limit, raw FILETYPE check, the scan loop's value-level execution, the
-validator's full return status, memory-read safety, stack/ABI preservation,
-or caller mapping guarantees. M502 reference/reclamation refinement and
-the rest of the kernel and bootloader remain open. No whole-kernel formal
+M511 by itself did not prove the block-size/power-of-two checks; M512 adds
+that linked execution refinement. The remaining RSI directory-size limit,
+R8D FILETYPE check, prologue save/restore, scan-loop value-level execution,
+validator return status, memory-read safety, stack/ABI preservation, caller
+mapping guarantees, M502 reference/reclamation implementation refinement,
+and most of the kernel and bootloader remain open. No whole-kernel formal
 verification claim is permitted.
+
+
+## Linked validator block-size guard execution (M512)
+
+M512 extends `Ext4ValidatorExec.lean` with architectural effects for the
+listed `CMP EDX,imm32`, `LEA EAX,[RDX-1]`, and `TEST EDX,EAX`
+instructions, plus the existing Jcc interpreter. `blockGuardExecution`
+fetches the seven actual instruction lines from the M510 listing, executes
+the lower bound, upper bound and power-of-two checks, and stops at either
+`.invalid` or the next scan phase. `blockGuardExecution_refines` proves
+that the execution reaches scan setup exactly when M509's
+`ext4BlockGuard` accepts, under the EDX unsigned-32-bit input bound.
+
+The LEA model uses wrapping 32-bit subtraction. The proof uses the preceding
+lower-bound branch to establish that the subtraction cannot underflow on any
+path that reaches the TEST instruction; it then identifies the LEA result
+with the specification's `truncate32 (block - 1)`. Each of the seven
+instruction fetches is also instantiated through M510's `linked_fetch`
+theorem, under the linked-kernel byte-equality premise.
+
+The operational state still tracks only RDI, RSI, RDX, RAX, CF and ZF.
+The interpreter is partial and fails closed for unsupported instructions.
+This milestone does not yet prove the RSI cache-size guard, R8D FILETYPE
+guard, prologue save/restore, scan-loop value semantics, memory-read bounds,
+caller mapping guarantees, full validator return status, reference updates,
+pinning, reclamation, or the rest of the kernel and bootloader. The ISA
+semantic interpretation and M510's external linker/post-link trusted base
+remain assumptions. No whole-kernel formal verification claim is permitted.
