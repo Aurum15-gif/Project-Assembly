@@ -50,6 +50,7 @@ BOOT_CACHE_FIXED_SCAN_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheFixe
 BOOT_CACHE_VARIABLE_SCAN_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheVariableScan.hex"
 BOOT_CACHE_SEGMENT_LOOP_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheSegmentLoop.hex"
 BOOT_CACHE_RANGE_RETURN_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheRangeReturn.hex"
+BOOT_CACHE_UC_PREFLIGHT_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheUcPreflight.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -1319,6 +1320,30 @@ def validate_boot_cache_range_return(kernel: bytes, map_text: str, text_start: i
             fail("WB cache range return relative target disagrees with linker map")
 
 
+def validate_boot_cache_uc_preflight(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind the separate UC range entry and metadata guards."""
+    start = _map_value(map_text, "cache_policy_range_is_uc")
+    prefix = "cache_policy_range_is_uc."
+    expected = bytes.fromhex(BOOT_CACHE_UC_PREFLIGHT_HEX.read_text(encoding="ascii"))
+    if len(expected) != 112 or not text_start <= start < start + 112 <= text_end:
+        fail("UC cache preflight certificate window is invalid")
+    if kernel[start:start + 112] != expected:
+        fail("linked UC cache preflight differs from certificate")
+    for pos, next_pc, symbol in (
+        (24, 28, "uc_input"),
+        (37, 41, "uc_input"),
+        (46, 50, "uc_input"),
+        (59, 63, "uc_input"),
+        (72, 76, "uc_input"),
+        (86, 90, "uc_flags"),
+        (98, 102, "uc_ledger"),
+        (108, 112, "uc_ledger"),
+    ):
+        target = start + next_pc + struct.unpack_from("<i", kernel, start + pos)[0]
+        if target != _map_value(map_text, prefix + symbol) or not text_start <= target < text_end:
+            fail("UC cache preflight relative target disagrees with linker map")
+
+
 def validate_boot_overlap_calls(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Certify the first three planner overlap CALL and TEST/JNE sites."""
     planner = _map_value(map_text, "boot_map_plan_build")
@@ -1448,6 +1473,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_cache_variable_scan(kernel, map_text, text_address, text_address + text_size)
     validate_boot_cache_segment_loop(kernel, map_text, text_address, text_address + text_size)
     validate_boot_cache_range_return(kernel, map_text, text_address, text_address + text_size)
+    validate_boot_cache_uc_preflight(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),
