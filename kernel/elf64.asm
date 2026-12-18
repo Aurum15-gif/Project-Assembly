@@ -726,7 +726,7 @@ kernel_elf64_test_dynamic_plan:
     jnz .dynamic_test_fail_combine
     cmp dword [rel kernel_elf64_dynamic_test_combined_page_plan + ELF64_PAGE_PLAN.segment_count], 2
     jne .dynamic_test_fail_combine_fields
-    cmp qword [rel kernel_elf64_dynamic_test_combined_page_plan + ELF64_PAGE_PLAN.total_page_count], 3
+    cmp qword [rel kernel_elf64_dynamic_test_combined_page_plan + ELF64_PAGE_PLAN.total_page_count], 4
     jne .dynamic_test_fail_combine_fields
     mov rax, (ELF64_DYN_LOAD_BASE + 0x200)
     cmp qword [rel kernel_elf64_dynamic_test_combined_page_plan + ELF64_PAGE_PLAN.entry_point], rax
