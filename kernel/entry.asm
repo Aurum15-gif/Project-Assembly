@@ -12468,6 +12468,7 @@ mov r13d, [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segment_count]
     lea rsi, [rel kernel_elf64_test_page_plan]
     lea rdx, [rel kernel_elf64_test_backing_plan]
     lea rcx, [rel kernel_elf64_backing_context]
+    xor r8d, r8d
     call kernel_elf64_materialize_backing
     test eax, eax
     jnz .init_failed_status
