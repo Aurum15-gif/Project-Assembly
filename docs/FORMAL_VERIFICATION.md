@@ -32,9 +32,10 @@ are not machine-checked proofs and do not prove the kernel correct.
    queued, or failed proof check blocks merging.
    On pull requests the proof job restores previously checked modules from
    `.lake/build` and Lake re-checks every module whose source, input file or
-   dependency changed. Pushes to `main` and manual runs never restore that
-   cache: they re-check every proof from scratch, so a stale or bad cached
-   result cannot survive on `main`. The cache is saved only after the build,
+   dependency changed. Runs on `main` never restore that cache: they re-check
+   every proof from scratch, so a stale or bad cached result cannot survive on
+   `main`. Auto-merge's squash merge does not trigger push workflows, so after
+   each merge it starts that full `main` run with a workflow dispatch. The cache is saved only after the build,
    axiom audit and unchecked-proof fixture all pass.
 5. Each proof record names the exact implementation fields/labels it models,
    all assumptions, and every missing refinement obligation.
