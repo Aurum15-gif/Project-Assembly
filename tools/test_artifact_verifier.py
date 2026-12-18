@@ -83,6 +83,7 @@ from verify_artifacts import (
     LINUX_TASK_IDENTITY_READ_HEX,
     ELF_INTERPRETER_PATH_COPY_HEX,
     ELF_INTERPRETER_PAIR_HEX,
+    PAGING_CANONICAL_HEX,
     ELF_INTERPRETER_REBASE_HEX,
     KERNEL_MAGIC,
     main as verify_main,
@@ -178,6 +179,7 @@ ELF_INTERPRETER_PATH_COPY_START = 0x48020
 ELF_INTERPRETER_PAIR_START = 0x48040
 ELF_INTERPRETER_REBASE_START = 0x48080
 ELF_RELATIVE_RELOCATION_STORE_START = 0x480A0
+PAGING_CANONICAL_START = 0x48300
 ELF_INTERPRETER_BASE_PUBLISH_START = 0x1208
 ELF_INTERPRETER_ENTRY_STORE_START = 0x1210
 LINUX_TASK_IDENTITY_BASE_START = 0x1220
@@ -622,11 +624,14 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (ELF_INTERPRETER_PAIR_START, "kernel_elf64_interpreter_plan_is_acceptable"),
         (ELF_INTERPRETER_REBASE_START, "kernel_elf64_place_interpreter_plan.interpreter_rebase_entry_add_instruction"),
         (ELF_RELATIVE_RELOCATION_STORE_START, "kernel_elf64_apply_relative_relocations.relative_relocation_store_instruction"),
+        (PAGING_CANONICAL_START, "paging_smp_is_canonical"),
     )
     at_base_store = bytes.fromhex(ELF_STACK_AT_BASE_HEX.read_text(encoding="ascii"))
     image[ELF_STACK_AT_BASE_START:ELF_STACK_AT_BASE_START + len(at_base_store)] = at_base_store
     interpreter_path_copy = bytes.fromhex(ELF_INTERPRETER_PATH_COPY_HEX.read_text(encoding="ascii"))
     image[ELF_INTERPRETER_PATH_COPY_START:ELF_INTERPRETER_PATH_COPY_START + len(interpreter_path_copy)] = interpreter_path_copy
+    paging_canonical = bytes.fromhex(PAGING_CANONICAL_HEX.read_text(encoding="ascii"))
+    image[PAGING_CANONICAL_START:PAGING_CANONICAL_START + len(paging_canonical)] = paging_canonical
     interpreter_pair = bytes.fromhex(ELF_INTERPRETER_PAIR_HEX.read_text(encoding="ascii"))
     image[ELF_INTERPRETER_PAIR_START:ELF_INTERPRETER_PAIR_START + len(interpreter_pair)] = interpreter_pair
     interpreter_rebase = bytes.fromhex(ELF_INTERPRETER_REBASE_HEX.read_text(encoding="ascii"))
@@ -2364,6 +2369,42 @@ class CertificateCoverageTests(unittest.TestCase):
         self.assertGreater(coverage["certified_bytes"], 0)
         self.assertLessEqual(coverage["certified_bytes"], coverage["text_bytes"])
         self.assertEqual(sum(r["size"] for r in coverage["regions"]), coverage["text_bytes"])
+
+
+class PagingCanonicalCertificateTests(unittest.TestCase):
+    def test_any_changed_canonical_check_byte_is_rejected(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        validate_kernel(kernel, map_text)
+        for offset in (0, 7, 18, 24, 39):
+            changed = bytearray(kernel)
+            changed[PAGING_CANONICAL_START + offset] ^= 0x01
+            with self.subTest(offset=offset):
+                with self.assertRaisesRegex(ValueError, "canonical-address check differs"):
+                    validate_kernel(bytes(changed), map_text)
+
+    def test_canonical_window_counts_as_certified(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        regions = {r["symbol"]: r for r in validate_kernel(kernel, map_text)["coverage"]["regions"]}
+        self.assertGreaterEqual(regions["paging_smp_is_canonical"]["certified"], 40)
+
+    def test_certificate_matches_the_assembled_source(self) -> None:
+        import re
+        import shutil
+        import subprocess
+        nasm = shutil.which("nasm")
+        if nasm is None:
+            self.skipTest("nasm is not installed")
+        root = Path(__file__).resolve().parents[1]
+        source = (root / "kernel/mm/paging_smp.asm").read_text(encoding="utf-8")
+        match = re.search(r"^paging_smp_is_canonical:\n(.*?)\n(?=\S[^\n]*:\n|;)", source, re.S | re.M)
+        self.assertIsNotNone(match)
+        body = "BITS 64\npaging_smp_is_canonical:\n" + match.group(1) + "\n"
+        with tempfile.TemporaryDirectory() as temporary:
+            asm = Path(temporary) / "canonical.asm"
+            out = Path(temporary) / "canonical.bin"
+            asm.write_text(body, encoding="utf-8")
+            subprocess.run([nasm, "-f", "bin", "-o", str(out), str(asm)], check=True)
+            self.assertEqual(out.read_bytes(), bytes.fromhex(PAGING_CANONICAL_HEX.read_text(encoding="ascii")))
 
 
 if __name__ == "__main__":

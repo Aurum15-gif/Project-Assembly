@@ -3230,3 +3230,12 @@ The freeze cannot end while any row is below its size, while the loader or
 trampoline are outside the ledger, or while a certified window lacks a
 recorded refinement proof.
 
+## Shared x86 subset and canonical-address check (M619)
+
+`X86Subset.lean` is a shared decoder and executor for register-only
+instructions on RAX–RDI, CMP/MOV/SUB/XOR, SHL/SAR by CL, forward rel8 Jcc and
+RET, modeling ZF and CF only; unmodeled bytes fault. `PagingCanonical.lean`
+uses it to prove all 40 bytes of `paging_smp_is_canonical`: it returns 1
+exactly for width 48 or 57 and an address canonical for that width. Trusted:
+the subset's decoder and effects, the assembler, post-link binding and RET.
+
