@@ -2872,3 +2872,13 @@ caller/direct-map provenance remain open. The typed x86 semantics, linker map
 and artifact verifier remain trusted. No production instructions or Python
 tests were removed. Exact-head CI is required before treating this slice as
 validated.
+
+### M592 validation correction
+
+The first exact-head build exposed a proof tactic heartbeat failure in the
+accepted normalization theorem and a nested-modulo simplification gap in
+the WC routing theorem. The follow-up commit decomposes guard execution from
+normalization execution and supplies the modulo identity explicitly. The
+first run's axiom audit and unchecked-proof fixture were skipped because
+Lean compilation failed. The corrected exact-head proof build and both
+formal gates remain unvalidated until the rerun completes.
