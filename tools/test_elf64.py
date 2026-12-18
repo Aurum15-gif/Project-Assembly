@@ -9980,7 +9980,7 @@ class DynamicElfMetadataTests(unittest.TestCase):
             (root / "lib64").mkdir()
             outside.write_bytes(self._dynamic_image(elf_type=ELF64_ET_DYN, interpreter=None))
             (root / "sbin" / "init").write_bytes(self._dynamic_image(elf_type=ELF64_ET_DYN))
-            (root / "lib64" / "ld-linux-x86-64.so.2").symlink_to(outside)
+            (root / "lib64" / "ld-linux-x86-64.so.2").symlink_to("../../outside")
             with self.assertRaises(ValueError):
                 inspect_debian_root(root)
 
@@ -9993,12 +9993,12 @@ class DynamicElfMetadataTests(unittest.TestCase):
             (root / "sbin").mkdir()
             (root / "lib64").mkdir()
             (root / "lib" / "x86_64-linux-gnu").mkdir(parents=True)
-            (root / "sbin" / "init").write_bytes(self._dynamic_image())
+            (root / "sbin" / "init").write_bytes(self._dynamic_image(elf_type=ELF64_ET_DYN))
             loader = self._dynamic_image(elf_type=ELF64_ET_DYN, interpreter=None)
             target = root / "lib" / "x86_64-linux-gnu" / "ld-linux-x86-64.so.2"
             target.write_bytes(loader)
             (root / "lib64" / "ld-linux-x86-64.so.2").symlink_to(
-                "../lib/x86_64-linux-gnu/ld-linux-x86-64.so.2"
+                "/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2"
             )
             reports = inspect_debian_root(root)
         self.assertIn("ET_DYN", reports[0])
