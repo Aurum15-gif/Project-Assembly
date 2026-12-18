@@ -132,6 +132,7 @@ from verify_artifacts import (
     validate_boot_cache_capture_variable_normalize,
     validate_elf_interpreter_path_copy,
     validate_elf_relative_relocation_store,
+    validate_elf_backing_reserved,
     validate_elf_interpreter_base_publish,
     validate_elf_interpreter_entry_store,
     validate_linux_task_identity,
@@ -623,6 +624,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (ELF_INTERPRETER_PATH_COPY_START, "kernel_elf64_copy_interpreter_path.interpreter_path_copy_instruction"),
         (ELF_INTERPRETER_PAIR_START, "kernel_elf64_interpreter_plan_is_acceptable"),
         (ELF_INTERPRETER_REBASE_START, "kernel_elf64_place_interpreter_plan.interpreter_rebase_entry_add_instruction"),
+        (0x48100, "kernel_elf64_apply_relative_relocations.resolve_fail"),
+        (0x480B0, "kernel_elf64_apply_relative_relocations.backing_reserved_instruction"),
         (ELF_RELATIVE_RELOCATION_STORE_START, "kernel_elf64_apply_relative_relocations.relative_relocation_store_instruction"),
         (ECAM_WIDTH_START, "pcie_ecam_validate_physical_address"),
     )
@@ -636,6 +639,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     image[ELF_INTERPRETER_PAIR_START:ELF_INTERPRETER_PAIR_START + len(interpreter_pair)] = interpreter_pair
     interpreter_rebase = bytes.fromhex(ELF_INTERPRETER_REBASE_HEX.read_text(encoding="ascii"))
     image[ELF_INTERPRETER_REBASE_START:ELF_INTERPRETER_REBASE_START + len(interpreter_rebase)] = interpreter_rebase
+    image[0x480B0:0x480BA] = bytes.fromhex("83 7f 1c 00 0f 85 46 00 00 00")
+    image[0x48100:0x48107] = bytes.fromhex("31 c0 48 83 c4 08 c3")
     relative_store = bytes.fromhex(ELF_RELATIVE_RELOCATION_STORE_HEX.read_text(encoding="ascii"))
     compare = bytes.fromhex(ELF_RELATIVE_RELOCATION_COMPARE_HEX.read_text(encoding="ascii"))
     image[ELF_RELATIVE_RELOCATION_STORE_START + 3:ELF_RELATIVE_RELOCATION_STORE_START + 6] = compare
@@ -837,6 +842,21 @@ class ArtifactVerifierTests(unittest.TestCase):
         changed[ELF_RELATIVE_RELOCATION_STORE_START + 1] ^= 1
         with self.assertRaisesRegex(ValueError, "relative-relocation store"):
             validate_elf_relative_relocation_store(bytes(changed), map_text, 0x1000, 0x50000)
+
+    def test_backing_reserved_operand_width_and_offset(self) -> None:
+        map_text = "0 0 0 1 kernel_elf64_apply_relative_relocations.backing_reserved_instruction"
+        map_text += "\n10 0 0 1 kernel_elf64_apply_relative_relocations.resolve_fail"
+        window = bytes.fromhex("83 7f 1c 00 0f 85 06 00 00 00") + bytes(6) + bytes.fromhex("31 c0 48 83 c4 08 c3")
+        validate_elf_backing_reserved(window, map_text, 0, len(window))
+        for index in (*range(4, 10), *range(16, 23)):
+            changed = bytearray(window)
+            changed[index] ^= 1
+            with self.subTest(index=index), self.assertRaisesRegex(ValueError, "backing failure"):
+                validate_elf_backing_reserved(bytes(changed), map_text, 0, len(changed))
+        for encoding in ("48 83 7f 1c 00", "66 83 7f 1c 00", "83 7f 18 00", "83 7f 1c 01"):
+            data = bytes.fromhex(encoding)
+            with self.subTest(encoding=encoding), self.assertRaisesRegex(ValueError, "backing reserved"):
+                validate_elf_backing_reserved(data, map_text, 0, len(data))
 
     def test_relative_store_compare_mutations_and_text_bounds(self) -> None:
         symbol = "kernel_elf64_apply_relative_relocations.relative_relocation_store_instruction"

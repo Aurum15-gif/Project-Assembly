@@ -3871,6 +3871,7 @@ kernel_elf64_apply_relative_relocations:
     jne .resolve_backing_next
     cmp dword [rdi + ELF64_BACKING_SEGMENT.flags], ELF64_BACKING_SEGMENT_FLAG_VALID
     jne .resolve_fail
+.backing_reserved_instruction:
     cmp dword [rdi + ELF64_BACKING_SEGMENT.reserved], 0
     jne .resolve_fail
     mov rax, [rdi + ELF64_BACKING_SEGMENT.page_count]

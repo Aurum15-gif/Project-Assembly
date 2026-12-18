@@ -1,0 +1,28 @@
+# M616 — Certify the 32-bit reserved-field comparison
+
+ELF64_BACKING_SEGMENT occupies 32 bytes. Its final four bytes are
+reserved. The old eight-byte test folded the next descriptor's low
+physical-address word into the condition. The Lean decomposition
+theorem identifies precisely when that turns a valid zero into rejection.
+
+Assembly assertions pin both field offsets and the descriptor stride.
+A label at the existing comparison lets the post-link verifier check
+the exact opcode, ModRM, displacement 28 and immediate 0. The model
+proves the zero and nonzero cases and independence from changes to
+the next record. It assumes RDI points at the correct descriptor and
+the field bytes can be read. The adjacent JNE is tied to the actual failure block. A nonzero
+reserved field takes that branch and the modeled failure epilogue returns
+zero to the saved caller PC. Descriptor selection, stack provenance and
+faults remain outside the proof.
+
+A local x86-64 harness compared both encodings across 1,089 pairs
+of zero and one-hot DWORDs. The verifier rejected 16-bit and 64-bit
+variants, an incorrect displacement and an incorrect immediate.
+
+The assembled comparison, near branch and failure return passed 2,244
+local dispatch cases. Mutations of the opcode, displacement and return
+were rejected by the post-link verifier.
+The local artifact suite passed 158 tests.
+
+M615 passed native validation, Lean, axiom audit and fixture rejection
+on a34152e in Actions run 50367524353.

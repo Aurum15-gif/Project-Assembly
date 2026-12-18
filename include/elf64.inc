@@ -353,7 +353,7 @@ struc ELF64_BACKING_PLAN
     .segments:          resb ELF64_MAX_LOAD_SEGMENTS * ELF64_BACKING_SEGMENT_size
 endstruc
 
-%if ELF64_BACKING_SEGMENT_size != 32
+%if ELF64_BACKING_SEGMENT_size != 32 || ELF64_BACKING_SEGMENT.reserved != 28 || ELF64_BACKING_SEGMENT.physical_base != 0
     %error "ELF64 backing-segment ABI changed"
 %endif
 %if ELF64_BACKING_PLAN.segments != 48 || ELF64_BACKING_PLAN_size != 560

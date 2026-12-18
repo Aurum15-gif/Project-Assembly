@@ -68,6 +68,8 @@ BOOT_CACHE_CAPTURE_VARIABLE_READ_HEX = ROOT / "formal" / "ProjectAssembly" / "Bo
 BOOT_CACHE_CAPTURE_VARIABLE_NORMALIZE_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheCaptureVariableNormalize.hex"
 ELF_STACK_AT_BASE_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfStackAtBase.hex"
 ELF_DYNAMIC_AT_BASE_ZERO_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfDynamicAtBaseZero.hex"
+ELF_BACKING_FAILURE_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfBackingFailure.hex"
+ELF_BACKING_RESERVED_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfBackingReserved.hex"
 ELF_RELATIVE_RELOCATION_COMPARE_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfRelativeRelocationCompare.hex"
 ELF_RELATIVE_RELOCATION_STORE_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfRelativeRelocationStore.hex"
 ELF_INTERPRETER_BASE_PUBLISH_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfInterpreterBasePublish.hex"
@@ -1989,6 +1991,27 @@ def validate_linux_task_identity(kernel: bytes, map_text: str, text_start: int, 
         fail("Linux task identity DWORD read differs from its Lean certificate")
 
 
+def validate_elf_backing_reserved(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Reject a widened read into the following backing descriptor."""
+    start = _map_value(map_text, "kernel_elf64_apply_relative_relocations.backing_reserved_instruction")
+    expected = bytes.fromhex(ELF_BACKING_RESERVED_HEX.read_text(encoding="ascii"))
+    if len(expected) != 4 or not text_start <= start < start + 4 <= text_end:
+        fail("ELF backing reserved certificate window is invalid")
+    if kernel[start:start + 4] != expected:
+        fail("linked ELF backing reserved comparison differs from its Lean certificate")
+    failure = _map_value(map_text, "kernel_elf64_apply_relative_relocations.resolve_fail")
+    certificate = bytes.fromhex(ELF_BACKING_FAILURE_HEX.read_text(encoding="ascii"))
+    if len(certificate) != 9 or not start + 10 < failure < failure + 7 <= text_end:
+        fail("ELF backing failure certificate window is invalid")
+    if kernel[start + 4:start + 6] != certificate[:2] or len(kernel) < start + 10:
+        fail("ELF backing failure branch opcode differs from its certificate")
+    displacement, = struct.unpack_from("<i", kernel, start + 6)
+    if start + 10 + displacement != failure:
+        fail("ELF backing failure branch target disagrees with linker map")
+    if kernel[failure:failure + 7] != certificate[2:]:
+        fail("ELF backing failure return differs from its certificate")
+
+
 def validate_elf_relative_relocation_store(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Bind the RELATIVE relocation's eight-byte publication store to Lean."""
     start = _map_value(
@@ -2181,6 +2204,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_cache_capture_variable_normalize(kernel, map_text, text_address, text_address + text_size)
     validate_elf_stack_at_base_store(kernel, map_text, text_address, text_address + text_size)
     validate_elf_dynamic_at_base_zero(kernel, map_text, text_address, text_address + text_size)
+    validate_elf_backing_reserved(kernel, map_text, text_address, text_address + text_size)
     validate_elf_relative_relocation_store(kernel, map_text, text_address, text_address + text_size)
     validate_elf_interpreter_base_publish(kernel, map_text, text_address, text_address + text_size)
     validate_elf_interpreter_entry_store(kernel, map_text, text_address, text_address + text_size)

@@ -94,6 +94,10 @@ def decode : List Nat → Option (Instr × Nat)
   | 0xC3 :: _ => some (.ret, 1)
   | _ => none
 
+/-- Instruction fetch at a byte offset. Kept as its own definition so proofs
+rewrite each fetch with a decoded-instruction lemma. -/
+def fetch (code : List Nat) (pc : Nat) : Option (Instr × Nat) := decode (code.drop pc)
+
 structure State where
   rax : Nat
   rcx : Nat
@@ -118,7 +122,7 @@ the 64-bit register; SHL by CL masks the count to six bits and leaves flags
 unchanged for a zero count. -/
 def step (code : List Nat) (mem : ByteMemory) (s : State) : State :=
   if s.halted then s else
-  match decode (code.drop s.pc) with
+  match fetch code s.pc with
   | none => { s with halted := true, fault := true }
   | some (i, len) =>
     let next := s.pc + len
@@ -168,24 +172,24 @@ def spec (mem : ByteMemory) (rdi rsi : Nat) : Nat :=
 
 /-! ## Decoding the certified bytes -/
 
-theorem decode_00 : decode (image.drop 0) = some (.xorEaxEax, 2) := by decide +kernel
-theorem decode_02 : decode (image.drop 2) = some (.testRdiRdi, 3) := by decide +kernel
-theorem decode_05 : decode (image.drop 5) = some (.jcc .z 44, 2) := by decide +kernel
-theorem decode_07 : decode (image.drop 7) = some (.cmpDwordRdiImm 16 2147483656, 7) := by decide +kernel
-theorem decode_14 : decode (image.drop 14) = some (.jcc .b 35, 2) := by decide +kernel
-theorem decode_16 : decode (image.drop 16) = some (.movzxEcxByteRdi 48, 4) := by decide +kernel
-theorem decode_20 : decode (image.drop 20) = some (.cmpEcxImm8 36, 3) := by decide +kernel
-theorem decode_23 : decode (image.drop 23) = some (.jcc .b 26, 2) := by decide +kernel
-theorem decode_25 : decode (image.drop 25) = some (.cmpEcxImm8 52, 3) := by decide +kernel
-theorem decode_28 : decode (image.drop 28) = some (.jcc .a 21, 2) := by decide +kernel
-theorem decode_30 : decode (image.drop 30) = some (.movEaxImm 1, 5) := by decide +kernel
-theorem decode_35 : decode (image.drop 35) = some (.shlRaxCl, 3) := by decide +kernel
-theorem decode_38 : decode (image.drop 38) = some (.cmpRsiRax, 3) := by decide +kernel
-theorem decode_41 : decode (image.drop 41) = some (.jcc .ae 6, 2) := by decide +kernel
-theorem decode_43 : decode (image.drop 43) = some (.movEaxImm 1, 5) := by decide +kernel
-theorem decode_48 : decode (image.drop 48) = some (.ret, 1) := by decide +kernel
-theorem decode_49 : decode (image.drop 49) = some (.xorEaxEax, 2) := by decide +kernel
-theorem decode_51 : decode (image.drop 51) = some (.ret, 1) := by decide +kernel
+theorem decode_00 : fetch image 0 = some (.xorEaxEax, 2) := by decide +kernel
+theorem decode_02 : fetch image 2 = some (.testRdiRdi, 3) := by decide +kernel
+theorem decode_05 : fetch image 5 = some (.jcc .z 44, 2) := by decide +kernel
+theorem decode_07 : fetch image 7 = some (.cmpDwordRdiImm 16 2147483656, 7) := by decide +kernel
+theorem decode_14 : fetch image 14 = some (.jcc .b 35, 2) := by decide +kernel
+theorem decode_16 : fetch image 16 = some (.movzxEcxByteRdi 48, 4) := by decide +kernel
+theorem decode_20 : fetch image 20 = some (.cmpEcxImm8 36, 3) := by decide +kernel
+theorem decode_23 : fetch image 23 = some (.jcc .b 26, 2) := by decide +kernel
+theorem decode_25 : fetch image 25 = some (.cmpEcxImm8 52, 3) := by decide +kernel
+theorem decode_28 : fetch image 28 = some (.jcc .a 21, 2) := by decide +kernel
+theorem decode_30 : fetch image 30 = some (.movEaxImm 1, 5) := by decide +kernel
+theorem decode_35 : fetch image 35 = some (.shlRaxCl, 3) := by decide +kernel
+theorem decode_38 : fetch image 38 = some (.cmpRsiRax, 3) := by decide +kernel
+theorem decode_41 : fetch image 41 = some (.jcc .ae 6, 2) := by decide +kernel
+theorem decode_43 : fetch image 43 = some (.movEaxImm 1, 5) := by decide +kernel
+theorem decode_48 : fetch image 48 = some (.ret, 1) := by decide +kernel
+theorem decode_49 : fetch image 49 = some (.xorEaxEax, 2) := by decide +kernel
+theorem decode_51 : fetch image 51 = some (.ret, 1) := by decide +kernel
 
 /-! ## The whole function -/
 
