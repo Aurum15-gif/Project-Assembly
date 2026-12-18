@@ -9,6 +9,16 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class DebianFixtureTrustTests(unittest.TestCase):
+    def test_fixture_builder_inspects_unmodified_init_and_interpreter(self):
+        source = (ROOT / "tools" / "make_debian_ext4_fixture.sh").read_text(encoding="utf-8")
+        self.assertIn("--include=sysvinit-core", source)
+        self.assertIn('python3 "$ROOT/tools/inspect_debian_elf.py" "$CONTENT"', source)
+        self.assertLess(
+            source.index('python3 "$ROOT/tools/inspect_debian_elf.py" "$CONTENT"'),
+            source.index('ln -s sbin/init "$CONTENT/init"'),
+        )
+
+
     def test_snapshot_uses_explicit_debian_archive_signing_keyring(self):
         source = (ROOT / "tools" / "make_debian_ext4_fixture.sh").read_text(encoding="utf-8")
         self.assertIn("debian-archive-keyring", source)
