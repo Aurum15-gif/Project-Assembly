@@ -1480,6 +1480,7 @@ kernel_elf64_combine_page_plans:
     push r14
     push r15
     sub rsp, 88
+    mov qword [rsp + 72], 0
     cld
     mov r12, rdi
     mov r13, rsi
@@ -1580,6 +1581,7 @@ kernel_elf64_combine_page_plans:
     ; Validate every cross-image page range. Each input's own page planner
     ; already established internal non-overlap.
 .combine_ranges:
+    mov qword [rsp + 72], 1       ; output is safe to clear on later rejection
     mov qword [rsp], 0
     mov qword [rsp + 80], 0
     xor ebp, ebp                 ; main entry found in an executable page
@@ -1701,6 +1703,8 @@ kernel_elf64_combine_page_plans:
 .combine_invalid:
     mov eax, ELF64_STATUS_INVALID
 .combine_clear:
+    cmp qword [rsp + 72], 1
+    jne .combine_return
     test r14, r14
     jz .combine_return
     test r14, 15
