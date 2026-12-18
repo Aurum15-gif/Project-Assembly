@@ -1180,13 +1180,16 @@ def combine_page_plans(main: PagePlan, interpreter: PagePlan) -> PagePlan:
             raise ElfPlanError(ELF64_STATUS_CAPACITY, "combined page plan exceeds page budget")
     if page_sum != main.total_page_count + interpreter.total_page_count:
         raise ElfPlanError(ELF64_STATUS_INVALID, "combined page count is inconsistent")
-    if not any(
-        segment.virtual_page_base <= main.entry_point
-        < segment.virtual_page_base + segment.page_count * ELF64_PAGE_SIZE
-        and not (segment.map_flags & ELF64_PAGE_MAP_NX)
-        for segment in main.segments
-    ):
-        raise ElfPlanError(ELF64_STATUS_INVALID, "main entry is not executable")
+    def entry_is_executable(plan: PagePlan) -> bool:
+        return any(
+            segment.virtual_page_base <= plan.entry_point
+            < segment.virtual_page_base + segment.page_count * ELF64_PAGE_SIZE
+            and not (segment.map_flags & ELF64_PAGE_MAP_NX)
+            for segment in plan.segments
+        )
+
+    if not entry_is_executable(main) or not entry_is_executable(interpreter):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "main/interpreter entry is not executable")
 
     return PagePlan(
         max(main.image_size, interpreter.image_size),
