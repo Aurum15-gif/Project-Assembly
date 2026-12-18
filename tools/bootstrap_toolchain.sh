@@ -5,6 +5,11 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APPLY=0
+INCLUDE_DEBIAN_FIXTURE="${BOOTSTRAP_INCLUDE_DEBIAN_FIXTURE:-0}"
+if [[ "$INCLUDE_DEBIAN_FIXTURE" != 0 && "$INCLUDE_DEBIAN_FIXTURE" != 1 ]]; then
+    printf 'BOOTSTRAP_INCLUDE_DEBIAN_FIXTURE must be 0 or 1.\\n' >&2
+    exit 2
+fi
 case "${1:-}" in
     "") ;;
     --apply) APPLY=1 ;;
@@ -35,6 +40,9 @@ if [[ ! -r /etc/debian_version ]] || ! command -v apt-get >/dev/null 2>&1; then
 fi
 
 PACKAGES=(make nasm qemu-system-x86 ovmf python3 e2fsprogs)
+if [[ "$INCLUDE_DEBIAN_FIXTURE" == 1 ]]; then
+    PACKAGES+=(mmdebstrap)
+fi
 if ! command -v lld-link >/dev/null 2>&1 || ! command -v ld.lld >/dev/null 2>&1; then
     PACKAGES+=(lld)
 fi
