@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ovmf_firmware import resolve_ovmf_pair
-from test_elf64 import make_dynamic_pie
+from test_elf64 import make_dynamic_pie, make_elf
 from qemu_boot_test import (
     INIT_EXITED_MARKER,
     INIT_FAILED_MARKER,
@@ -110,7 +110,7 @@ def make_image(directory: Path, probe: Path, case: InitCase) -> Path:
             commands.append("mkdir /lib64")
             interpreter = directory / "interpreter"
             if case.static_interpreter:
-                interpreter.write_bytes(probe.read_bytes())
+                interpreter.write_bytes(make_elf())
             else:
                 interpreter.write_bytes(make_dynamic_pie(interpreter=None))
             commands += [
