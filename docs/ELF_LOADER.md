@@ -424,12 +424,21 @@ output preserves the main executable's entry point and concatenates the main
 descriptors before the interpreter descriptors. Its image-size field is the
 maximum of the two source image sizes; file offsets remain relative to their
 own source image and must not yet be passed to the single-source backing
-routine. M604 will add explicit per-segment source identity before allocating
-and populating both image sets.
+routine. M604 adds an explicit source index to every page descriptor and a
+bounded two-entry source table. The multi-image materializer allocates all
+segment extents under one allocator mutation lock, rebuilds the page-access
+registry once at the resulting generation, resolves and registers each direct
+alias, zeroes every extent, then copies from the descriptor's exact source
+image. It checks each source's own image bound, byte-for-byte copied contents,
+BSS suffix, pre-segment prefix and trailing page padding. The combined backing
+plan therefore preserves the one-to-one descriptor order for the subsequent
+mapper. The dynamic-init path reaches status `0x487` after successful backing
+materialization; it still stops before process-root mapping.
 
 The dynamic-init path now appends the main image's fixed heap, stack and mmap
 reserves, builds the main page plan, and combines it with the placed
 interpreter page plan. The synthetic linked QEMU fixture also verifies the
 combined segment/page totals, main entry preservation and rejection of a
-cross-image page collision. Status `0x483` means only that combined planning
-succeeded. No physical backing is allocated and no process root is mapped.
+cross-image page collision. Status `0x483` records the earlier combined-planning boundary. M604 advances
+the real dynamic-init path through physical backing allocation/population and
+reports `0x487` only after that succeeds. No process root is mapped.
