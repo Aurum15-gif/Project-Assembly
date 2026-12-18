@@ -209,8 +209,13 @@ Debian userland needs much more, in roughly this order:
    or PIE `ET_DYN` main image, load the declared `ET_DYN` interpreter,
    preserve the main executable's entry and program-header metadata, and
    pass a nonzero `AT_BASE` before continuing with dynamic-linker syscalls
-   and shared-library mapping. The Debian
-   harness still requires an authenticated login and shell output.
+   and shared-library mapping. M597 adds a bounded ET_DYN load bias and
+   rebased PT_LOAD plan, records PT_INTERP/PT_DYNAMIC extents, and exercises
+   the linked byte/page planner with a synthetic PIE fixture during Stage 7
+   boot. The main ET_DYN image is still deliberately not entered: the
+   interpreter must first be loaded into a separate range and AT_BASE
+   published. The Debian harness still requires an authenticated login and
+   shell output.
 2. **Storage at Debian scale.** The ext4 snapshot is a 4 MiB arena with at
    most 128 nodes; a minimal Debian root has thousands of files. Replace it
    with on-demand inode, directory and block reads behind a page cache.
