@@ -238,7 +238,7 @@ theorem ready_iff (liveCr0 : Nat) (s : State) :
     · simp [expectedRoute, accepted, same, pgZero]
     · by_cases cdZero : (maskedCr0 liveCr0 &&& 0x60000000) = 0
       · simp [expectedRoute, accepted, same, pgZero, cdZero]
-      · simp [expectedRoute, accepted, maskedCr0, same, pgZero, cdZero]
+      · simp [expectedRoute, accepted, same, pgZero, cdZero]
   · simp [expectedRoute, accepted, same]
 
 theorem ready_iff_snapshot (liveCr0 : Nat) (s : State)
@@ -266,7 +266,7 @@ theorem rejected_memory (liveCr0 : Nat) (s : State)
       · by_cases cdZero : (maskedCr0 liveCr0 &&& 0x60000000) = 0
         · exact False.elim (h ⟨same, pgZero, cdZero⟩)
         · simp [expectedRoute, same, pgZero, cdZero]
-    · simp [expectedRoute, maskedCr0, same]
+    · simp [expectedRoute, same]
   simp [run, rejected, guardState]
 
 def StackOutputSeparate (s : State) : Prop :=
