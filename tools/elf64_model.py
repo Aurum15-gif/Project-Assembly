@@ -527,7 +527,11 @@ def parse_relative_relocations(
         raise ElfPlanError(ELF64_STATUS_INVALID, "PT_DYNAMIC has no DT_NULL terminator")
 
     required = {ELF64_DT_RELA, ELF64_DT_RELASZ, ELF64_DT_RELAENT}
+    if not seen:
+        return ()
     if not seen.intersection(required):
+        if ELF64_DT_RELACOUNT in seen:
+            raise ElfPlanError(ELF64_STATUS_INVALID, "DT_RELACOUNT has no DT_RELA descriptor")
         return ()
     if not required.issubset(seen) or values[ELF64_DT_RELAENT] != ELF64_RELA_ENTRY_SIZE:
         raise ElfPlanError(ELF64_STATUS_INVALID, "incomplete or invalid DT_RELA descriptor")

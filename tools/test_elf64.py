@@ -519,6 +519,15 @@ class Elf64RelativeRelocationTests(unittest.TestCase):
         with self.assertRaises(ElfPlanError):
             parse_relative_relocations(bad_target, plan)
 
+    def test_rejects_relacount_without_a_rela_descriptor(self) -> None:
+        image = make_dynamic_pie(interpreter=None)
+        plan = build_load_plan(image)
+        bad = bytearray(image)
+        struct.pack_into("<QQ", bad, 0x2080, ELF64_DT_RELACOUNT, 1)
+        struct.pack_into("<QQ", bad, 0x2090, ELF64_DT_NULL, 0)
+        with self.assertRaisesRegex(ElfPlanError, "DT_RELACOUNT has no DT_RELA"):
+            parse_relative_relocations(bad, plan)
+
     def test_rejects_rel_relr_and_plt_relocation_tables(self) -> None:
         image = make_dynamic_pie(interpreter=None)
         plan = build_load_plan(image)
