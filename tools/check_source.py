@@ -7,6 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BOOTINFO = (ROOT / "boot/uefi/bootinfo.inc").read_text()
 BOOT = (ROOT / "boot/uefi/bootloader.asm").read_text()
 KERNEL = (ROOT / "kernel/entry.asm").read_text()
+ELF64 = (ROOT / "kernel/elf64.asm").read_text()
 ARCH = (ROOT / "kernel/arch/x86_64/descriptors.asm").read_text()
 SCHEDULER = (ROOT / "kernel/scheduler.asm").read_text()
 DESCRIPTOR_ABI = (ROOT / "include/x86_64_descriptor.inc").read_text()
@@ -1429,8 +1430,8 @@ if not (
 ):
     raise AssertionError("M605 must keep AT_BASE zero, prepare the main stack, map the combined root and then seal it")
 
-_reloc_start = KERNEL.index("kernel_elf64_apply_relative_relocations:")
-_reloc_end = KERNEL.index("kernel_elf64_map_backing_smoke:", _reloc_start)
+_reloc_start = ELF64.index("kernel_elf64_apply_relative_relocations:")
+_reloc_end = ELF64.index("kernel_elf64_map_backing_smoke:", _reloc_start)
 _reloc_body = KERNEL[_reloc_start:_reloc_end]
 for _token in (
     "ELF64_DT_RELA",

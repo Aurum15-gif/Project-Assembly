@@ -3441,6 +3441,8 @@ kernel_elf64_apply_relative_relocations:
     jc .reloc_bounds
     mov [r15 + 16], rdx
     shr rax, 4
+    cmp rax, ELF64_MAX_DYNAMIC_ENTRIES
+    ja .reloc_capacity
     mov [r15 + 24], rax
     mov qword [r15 + 32], 0
     mov qword [r15 + 40], 0

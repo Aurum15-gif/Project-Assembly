@@ -44,6 +44,7 @@ ELF64_DT_RELACOUNT = 0x6FFFFFF9
 ELF64_R_X86_64_RELATIVE = 8
 ELF64_RELA_ENTRY_SIZE = 24
 ELF64_MAX_RELATIVE_RELOCATIONS = 4096
+ELF64_MAX_DYNAMIC_ENTRIES = 256
 ELF64_PF_X = 1
 ELF64_PF_W = 2
 ELF64_PF_R = 4
@@ -499,6 +500,8 @@ def parse_relative_relocations(
         or plan.dynamic_offset + plan.dynamic_size > len(data)
     ):
         raise ElfPlanError(ELF64_STATUS_INVALID, "invalid PT_DYNAMIC relocation metadata")
+    if plan.dynamic_size // 16 > ELF64_MAX_DYNAMIC_ENTRIES:
+        raise ElfPlanError(ELF64_STATUS_CAPACITY, "PT_DYNAMIC exceeds the bounded entry count")
 
     values: dict[int, int] = {}
     seen: set[int] = set()
