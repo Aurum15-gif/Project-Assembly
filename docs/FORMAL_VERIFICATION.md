@@ -3156,3 +3156,13 @@ execution remain trusted or runtime-tested. fork/vfork/clone, PID allocation,
 mutable task records, copied/COW address spaces, per-task descriptor tables,
 execve, wait/reap and scheduling remain unimplemented. No claim is made that
 process lifecycle or the Stage 7 process model is formally verified.
+
+## M611 — Task identity record mapping
+
+`LinuxTaskIdentity.memory_of_linked_record` derives all five field byte
+premises from `LinkedIdentityRecord` and `RecordMapped`. The latter assumes
+that the 20 linked bytes appear unchanged at the supplied runtime base.
+`linked_identity_fields` composes the result with the little-endian reads
+to obtain PID/TID/PPID/PGID/SID = 1/1/0/1/1. The post-link verifier still
+checks the image. The loader, runtime base, instruction execution and
+dispatch remain trusted or tested. No new axioms or test removals.
