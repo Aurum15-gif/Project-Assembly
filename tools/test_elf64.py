@@ -1374,6 +1374,7 @@ class Elf64MultiSourceBackingTests(unittest.TestCase):
         main_image = make_dynamic_pie()
         main_image.extend(bytes(0x300))
         interpreter_image = make_dynamic_pie(interpreter=None)
+        struct.pack_into("<Q", interpreter_image, ELF64_EHDR_SIZE + ELF64_PHDR_SIZE + 40, 0x180)
         main = build_page_plan(build_load_plan(main_image))
         interpreter = build_page_plan(
             place_interpreter_plan(
