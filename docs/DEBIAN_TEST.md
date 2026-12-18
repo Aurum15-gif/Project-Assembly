@@ -53,3 +53,21 @@ that job's VM. A path on another computer is insufficient. Check the
 Debian step's result and its serial log independently of the required
 native job. The host tests exercise fragmented prompts, missing login,
 failed authentication and rejection of echoed or partial markers.
+
+
+## M590 — root link-count cross-check
+
+The original CPL3 probe accepted only root link counts 3 and 5, matching
+small earlier fixtures. The Debian image's root reports 18. The probe now
+retains the fstat link count and, during its complete getdents64 scan,
+counts every record whose d_type is DT_DIR. This includes the mandatory
+. and .. records, so ext4's directory invariant is checked directly:
+the number of directory records equals i_links_count (two plus the
+immediate child-directory count). The existing monotonic d_off, directory
+size, record geometry and hello.txt checks remain in place. A mismatch
+fails the CPL3 probe after enumeration rather than rejecting a valid Debian
+root before examining its entries.
+
+The QEMU test on the exact PR head must confirm that this check passes before
+any later Debian boot failure is diagnosed. Until that run completes, the
+post-M590 Debian boot status is pending.
