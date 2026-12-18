@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Merge the PR whose exact head passed native validation, without gh CLI."""
+"""Merge only an authorized, ready PR whose exact head passed native and formal CI."""
 from __future__ import annotations
 
 import json
@@ -10,6 +10,8 @@ from urllib.request import Request, urlopen
 
 
 API_URL = "https://api.github.com"
+ALLOWED_PR_AUTHORS = frozenset({"Aurum15-gif"})
+REQUIRED_NATIVE_CHECK = "Assemble, link, and boot with OVMF"
 REQUIRED_FORMAL_CHECK = "Machine-checked Lean proofs and axiom audit"
 
 
@@ -47,7 +49,7 @@ def merge_passing_pull_request(
     api_url: str = API_URL,
     opener=None,
 ) -> str:
-    """Merge only an open, ready PR whose exact head passed native and formal CI."""
+    """Merge only an open, ready, owner-authored PR whose exact head passed both required checks."""
     repo_path = quote(repo, safe="/")
     sha_path = quote(head_sha, safe="")
     pulls = _request_json(
@@ -72,6 +74,10 @@ def merge_passing_pull_request(
         return "stale-head"
 
     number = pull["number"]
+    author = pull.get("user", {}).get("login")
+    if author not in ALLOWED_PR_AUTHORS:
+        print(f"#{number} is authored by {author!r}, which is not an authorized contributor; skipping.")
+        return "unauthorized-author"
     if pull.get("draft"):
         print(f"#{number} is a draft; skipping.")
         return "draft"
@@ -85,17 +91,22 @@ def merge_passing_pull_request(
         token,
         opener=opener,
     )
-    proof_checks = [
-        check for check in check_data.get("check_runs", [])
-        if check.get("name") == REQUIRED_FORMAL_CHECK
-    ]
-    if not proof_checks:
-        print(f"#{number} has no {REQUIRED_FORMAL_CHECK!r} check on {head_sha}; skipping.")
-        return "missing-formal-check"
-    latest_proof_check = max(proof_checks, key=lambda check: check.get("id", 0) or 0)
-    if latest_proof_check.get("status") != "completed" or latest_proof_check.get("conclusion") != "success":
-        print(f"#{number} formal verification check is not successful on {head_sha}; skipping.")
-        return "formal-check-not-success"
+    required_checks = (
+        (REQUIRED_NATIVE_CHECK, "missing-native-check", "native-check-not-success"),
+        (REQUIRED_FORMAL_CHECK, "missing-formal-check", "formal-check-not-success"),
+    )
+    for check_name, missing_result, failed_result in required_checks:
+        matching_checks = [
+            check for check in check_data.get("check_runs", [])
+            if check.get("name") == check_name
+        ]
+        if not matching_checks:
+            print(f"#{number} has no {check_name!r} check on {head_sha}; skipping.")
+            return missing_result
+        latest_check = max(matching_checks, key=lambda check: check.get("id", 0) or 0)
+        if latest_check.get("status") != "completed" or latest_check.get("conclusion") != "success":
+            print(f"#{number} {check_name!r} check is not successful on {head_sha}; skipping.")
+            return failed_result
 
     result = _request_json(
         f"{api_url}/repos/{repo_path}/pulls/{number}/merge",
