@@ -55,7 +55,7 @@ MISSING_INTERPRETER_STATUS = 0xB00 | 2
 PT_INTERP_MISSING_STATUS = 0x420 | 2
 PT_INTERP_STATIC_STATUS = 0x450 | 3
 PT_INTERP_PERMISSION_STATUS = 0x430 | 13
-PT_INTERP_PLACED_STATUS = 0x470 | 3
+PT_INTERP_COMBINED_STATUS = 0x480 | 3
 PT_INTERP_PATH = b"/lib64/ld-linux-x86-64.so.2\x00"
 SCRIPT = b"#!/init-link -x  y \nthe probe ignores this line\n"
 MISSING_INTERPRETER_SCRIPT = b"#!/missing/sh\n"
@@ -82,7 +82,7 @@ CASES = (
     InitCase("dynamic-interpreter-missing", 0o100755, None, PT_INTERP_MISSING_STATUS, dynamic_image=True, interpreter_present=False),
     InitCase("dynamic-interpreter-static", 0o100755, None, PT_INTERP_STATIC_STATUS, dynamic_image=True, static_interpreter=True),
     InitCase("dynamic-interpreter-not-executable", 0o100755, None, PT_INTERP_PERMISSION_STATUS, dynamic_image=True, interpreter_executable=False),
-    InitCase("dynamic-interpreter-valid", 0o100755, None, PT_INTERP_PLACED_STATUS, dynamic_image=True),
+    InitCase("dynamic-interpreter-valid", 0o100755, None, PT_INTERP_COMBINED_STATUS, dynamic_image=True),
 )
 
 
