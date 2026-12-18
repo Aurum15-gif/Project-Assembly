@@ -1352,6 +1352,15 @@ class Elf64CombinedPagePlanTests(unittest.TestCase):
         )
         with self.assertRaises(ElfPlanError):
             combine_page_plans(replace(main, entry_point=0x500000), interpreter)
+        interpreter_nonexec = replace(
+            interpreter,
+            segments=(replace(
+                interpreter.segments[0],
+                map_flags=interpreter.segments[0].map_flags | 4,
+            ),) + interpreter.segments[1:],
+        )
+        with self.assertRaises(ElfPlanError):
+            combine_page_plans(main, interpreter_nonexec)
         with self.assertRaises(ElfPlanError):
             combine_page_plans(
                 replace(main, total_page_count=ELF64_MAX_USER_PAGES),
