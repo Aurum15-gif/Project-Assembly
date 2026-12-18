@@ -9968,6 +9968,22 @@ class DynamicElfMetadataTests(unittest.TestCase):
             inspect_elf64_metadata(image)
         self.assertEqual(caught.exception.status, ELF64_STATUS_BOUNDS)
 
+    def test_debian_root_inspector_rejects_interpreter_symlink_escape(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as temporary:
+            parent = Path(temporary)
+            root = parent / "root"
+            outside = parent / "outside"
+            (root / "sbin").mkdir(parents=True)
+            (root / "lib64").mkdir()
+            outside.write_bytes(self._dynamic_image(elf_type=ELF64_ET_DYN, interpreter=None))
+            (root / "sbin" / "init").write_bytes(self._dynamic_image())
+            (root / "lib64" / "ld-linux-x86-64.so.2").symlink_to(outside)
+            with self.assertRaises(ValueError):
+                inspect_debian_root(root)
+
     def test_debian_root_inspector_resolves_interpreter_symlink_inside_root(self):
         import tempfile
         from pathlib import Path
