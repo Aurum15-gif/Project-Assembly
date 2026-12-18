@@ -235,7 +235,6 @@ struc ELF64_LOAD_PLAN
     .dynamic_offset:        resq 1
     .dynamic_size:          resq 1
     .dynamic_virtual_address: resq 1
-    .reserved2:             resq 1
     .segments:              resb ELF64_MAX_LOAD_SEGMENTS * ELF64_LOAD_SEGMENT_size
 endstruc
 
