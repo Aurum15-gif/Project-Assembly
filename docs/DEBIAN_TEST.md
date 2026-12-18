@@ -58,16 +58,22 @@ failed authentication and rejection of echoed or partial markers.
 ## M590 — root link-count cross-check
 
 The original CPL3 probe accepted only root link counts 3 and 5, matching
-small earlier fixtures. The Debian image's root reports 18. The probe now
-retains the fstat link count and, during its complete getdents64 scan,
-counts every record whose d_type is DT_DIR. This includes the mandatory
-. and .. records, so ext4's directory invariant is checked directly:
-the number of directory records equals i_links_count (two plus the
-immediate child-directory count). The existing monotonic d_off, directory
-size, record geometry and hello.txt checks remain in place. A mismatch
-fails the CPL3 probe after enumeration rather than rejecting a valid Debian
-root before examining its entries.
+small earlier fixtures. The pinned Debian image's root reports 18. The
+fixture builder now counts the immediate child directories in the unpacked
+Debian root tree, adds the mkfs-created lost+found directory and the two
+mandatory dot entries, then compares that expected value with the on-disk
+root inode's Links field from debugfs stat <2>. For this pinned fixture the
+expected value is 18. This validates ext4's i_links_count = 2 + immediate
+child directories against the directory set that mkfs.ext4 receives.
 
-The QEMU test on the exact PR head must confirm that this check passes before
-any later Debian boot failure is diagnosed. Until that run completes, the
-post-M590 Debian boot status is pending.
+The CPL3 probe now accepts the root link-count range 3 through 18, covering
+the Debian fixture as well as the existing small QEMU fixtures. Its existing
+directory enumeration, record geometry, monotonic d_off, directory-size and
+hello.txt assertions remain unchanged. The probe's fixed-address byte layout
+is preserved by using a same-length pair of range branches and local failure
+label. The exact Debian count is checked when the fixture is built, not by
+adding code to the fixed-size CPL3 image.
+
+The owner-run make debian-fixture step must pass its debugfs cross-check
+before make debian-test is run. The hosted native job does not provision the
+optional Debian fixture, so Debian login-shell success remains unverified.
