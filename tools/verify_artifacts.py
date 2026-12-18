@@ -68,6 +68,7 @@ BOOT_CACHE_CAPTURE_VARIABLE_READ_HEX = ROOT / "formal" / "ProjectAssembly" / "Bo
 BOOT_CACHE_CAPTURE_VARIABLE_NORMALIZE_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheCaptureVariableNormalize.hex"
 ELF_STACK_AT_BASE_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfStackAtBase.hex"
 ELF_DYNAMIC_AT_BASE_ZERO_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfDynamicAtBaseZero.hex"
+ELF_RELATIVE_RELOCATION_COMPARE_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfRelativeRelocationCompare.hex"
 ELF_RELATIVE_RELOCATION_STORE_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfRelativeRelocationStore.hex"
 ELF_INTERPRETER_BASE_PUBLISH_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfInterpreterBasePublish.hex"
 ELF_INTERPRETER_ENTRY_STORE_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfInterpreterEntryStore.hex"
@@ -1894,6 +1895,11 @@ def validate_elf_relative_relocation_store(kernel: bytes, map_text: str, text_st
         fail("ELF relative-relocation store certificate window is invalid")
     if kernel[start:start + 3] != expected:
         fail("linked ELF relative-relocation store differs from its Lean certificate")
+    compare = bytes.fromhex(ELF_RELATIVE_RELOCATION_COMPARE_HEX.read_text(encoding="ascii"))
+    if len(compare) != 3 or start + 6 > text_end:
+        fail("ELF relative-relocation compare certificate window is invalid")
+    if kernel[start + 3:start + 6] != compare:
+        fail("linked ELF relative-relocation compare differs from its Lean certificate")
 
 
 def validate_elf_interpreter_path_copy(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
