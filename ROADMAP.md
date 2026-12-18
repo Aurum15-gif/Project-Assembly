@@ -418,10 +418,12 @@ Debian userland needs much more, in roughly this order:
    raw base/mask reconstruction and valid-bit skip/normalize branch.
    M592 covers mask legality, direct memory-type dispatch, canonical
    mask and size checks, base alignment and the exclusive physical limit.
-   WC capability handling, range publication, loop progression,
-   live re-walk, block-copy semantics,
-   alternate caller/direct-map arena provenance, reference updates, pinning
-   and the reclamation loop remain open.
+   M594 composes the fixed-MTRR selection path through its linked epilogue,
+   preserving the saved span and publishing the next boundary under explicit
+   stack, memory-separation and mask-rounding premises. Caller-derived
+   provenance, WC capability handling, range publication, loop progression,
+   live re-walk, block-copy semantics, alternate caller/direct-map arena
+   provenance, reference updates, pinning and reclamation remain open.
 3. **Processes.** `fork`/`vfork`/`clone` with copied or copy-on-write address
    spaces and descriptor tables; `execve` from a running process, reusing
    `kernel_run_init`'s pipeline and `#!` handling; `wait4`/`waitid`,

@@ -2886,3 +2886,26 @@ range publication, the loop backedge, live re-walk, block copying and
 caller/direct-map provenance remain open. No kernel instructions or
 existing tests were removed. The new results use at most `propext`,
 `Classical.choice` and `Quot.sound`.
+
+
+## Fixed-MTRR selection through the linked epilogue (M594)
+
+`BootCacheFixedTraversalReturn.lean` composes the linked common segment
+entry, the 228-byte fixed-selection block and the 14-byte five-register
+return epilogue. It proves that enabled fixed MTRRs route addresses below
+512 KiB to the first selection instruction and addresses from 512 KiB
+through 1 MiB to the 512-KiB dispatch within that block. Under the
+fixed-range mask-rounding premise, the selected 64-KiB, 16-KiB or 4-KiB
+range has a register index below 11, byte slot below 8 and a strictly
+advancing next boundary no greater than 1 MiB.
+
+The composed result connects fixed-word byte extraction and NEXT
+publication to the linked return, preserving ByteValid memory, the
+five-register saved span and the caller return word. It requires explicit
+stack room/alignment, saved-register width, mapped byte-valid memory,
+fixed-word/local and output/saved-span separation, and the high-range
+mask-rounding premise. Actual caller derivation of these premises,
+hardware MSR provenance, the full capture-to-normalization path, live
+re-walk, block-copy and direct-map arena provenance remain open. This is a
+proof-only slice; no production instructions or Python tests were removed.
+Exact-head CI validation is pending.
