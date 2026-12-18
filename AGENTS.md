@@ -42,11 +42,14 @@ Read this file at the start of every task. Follow the owner's decisions in
 - Do not add tests that merely search source text for expected lines. Test
   behavior through reference models, executable fixtures, or QEMU where
   appropriate.
-- Run the relevant checks yourself and state exactly what ran. Never claim a
-  build, test, or hardware behavior passed without evidence.
-- If a local prerequisite is unavailable, run the checks that are possible and
-  report the specific checks that could not be run. Do not invent a passing
-  result or add an empty commit just to trigger automation.
+- Do not build, test, or run proofs locally before pushing, and do not install
+  toolchains (NASM, QEMU, OVMF, Lean) to reproduce CI. GitHub Actions runs every
+  check on every PR head; pre-checking the same thing is redundant. Push and
+  let Actions validate. Reproduce a failure locally only when the Actions logs
+  do not explain it.
+- Never claim a build, test, proof, or hardware behavior passed unless the
+  exact-head Actions check passed. Do not invent a passing result or add an
+  empty commit just to trigger automation.
 - Never stop at a status report or end with an unperformed "next step".
   Choose a reasonable implementation when details are underspecified and
   continue, unless genuinely blocked.
@@ -160,9 +163,9 @@ Read this file at the start of every task. Follow the owner's decisions in
   pass. Do not ask the owner whether to merge.
 - After every push, check validation on the exact PR head. Monitor CI in
   the background at sensible intervals. Keep working while checks run.
-  Review the diff and proof assumptions, run independent local checks,
-  derive missing proof cases, and prepare tests or candidate Lean proofs
-  in scratch space. Prioritize useful implementation and proof work.
+  Review the diff and proof assumptions, derive missing proof cases, and
+  prepare tests or candidate Lean proofs in scratch space. Prioritize useful
+  implementation and proof work.
   Do not block on a long polling loop while independent work is available.
 - On failure, prioritize the failing head immediately. Read the relevant
   logs, diagnose the cause, push the correction and restart monitoring
@@ -173,22 +176,18 @@ Read this file at the start of every task. Follow the owner's decisions in
 
 ## Validation commands
 
-Run these before merging when the environment has the required tools. The standard `make check` target includes the pinned Lean `formal-check`:
+Agents do not run these before pushing; GitHub Actions runs them on every PR
+head. They are listed so a failure in the Actions logs can be traced to its
+make target, and for the owner's own use. The standard `make check` target
+includes the pinned Lean `formal-check`:
 
 ```sh
 make check
 make native-build
+make busybox-test   # Stage 6 shell milestone
 ```
 
-For the Stage 6 shell milestone, also run:
-
-```sh
-make busybox-test
-```
-
-Use `make doctor` to inspect prerequisites. On Debian/Ubuntu,
-`make bootstrap-toolchain` prints the guarded package-install command;
-`sudo tools/bootstrap_toolchain.sh --apply` applies it.
+`make doctor` reports missing prerequisites.
 
 **GitHub Actions is the authoritative validation for this repository.** Every
 workflow runs on a standard GitHub-hosted `ubuntu-24.04` runner. No self-hosted
