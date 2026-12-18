@@ -66,6 +66,7 @@ from verify_artifacts import (
     BOOT_CACHE_CAPTURE_CPU_PAGING_HEX,
     BOOT_CACHE_CAPTURE_CR0_INIT_HEX,
     BOOT_CACHE_CAPTURE_VARIABLE_READ_HEX,
+    BOOT_CACHE_CAPTURE_VARIABLE_NORMALIZE_HEX,
     KERNEL_MAGIC,
     main as verify_main,
     validate_ap_trampoline,
@@ -110,6 +111,7 @@ from verify_artifacts import (
     validate_boot_cache_capture_cpu_paging,
     validate_boot_cache_capture_cr0_init,
     validate_boot_cache_capture_variable_read,
+    validate_boot_cache_capture_variable_normalize,
     validate_kernel,
     validate_pe,
 )
@@ -254,6 +256,11 @@ CACHE_CAPTURE_CR0_INIT_START = CACHE_CAPTURE_CPU_PAGING_START + CACHE_CAPTURE_CP
 CACHE_CAPTURE_CR0_INIT_LENGTH = 126
 CACHE_CAPTURE_VARIABLE_READ_START = CACHE_CAPTURE_ENTRY_START + 0x454
 CACHE_CAPTURE_VARIABLE_READ_LENGTH = 69
+CACHE_CAPTURE_VARIABLE_NORMALIZE_START = CACHE_CAPTURE_VARIABLE_READ_START + CACHE_CAPTURE_VARIABLE_READ_LENGTH
+CACHE_CAPTURE_VARIABLE_NORMALIZE_LENGTH = 229
+CACHE_CAPTURE_VARIABLE_TYPE_OK = CACHE_CAPTURE_VARIABLE_NORMALIZE_START + 100
+CACHE_CAPTURE_VARIABLE_WC = CACHE_CAPTURE_VARIABLE_NORMALIZE_START + 353
+CACHE_CAPTURE_MTRR_ERROR = CACHE_CAPTURE_VARIABLE_NORMALIZE_START + 404
 CACHE_CAPTURE_SUCCESS = CACHE_CAPTURE_ENTRY_START + 0x5AD
 CACHE_CAPTURE_VARIABLE_NEXT = CACHE_CAPTURE_ENTRY_START + 0x5A4
 CACHE_CAPTURE_CPU = CACHE_CAPTURE_ENTRY_START + 0x430
@@ -408,6 +415,21 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         struct.pack_into("<i", capture_variable_read, pos,
                          target - CACHE_CAPTURE_VARIABLE_READ_START - pos - 4)
     image[CACHE_CAPTURE_VARIABLE_READ_START:CACHE_CAPTURE_VARIABLE_READ_START + CACHE_CAPTURE_VARIABLE_READ_LENGTH] = capture_variable_read
+
+    capture_variable_normalize = bytearray.fromhex(BOOT_CACHE_CAPTURE_VARIABLE_NORMALIZE_HEX.read_text(encoding="ascii"))
+    normalize_branches = (
+        (25, 4, CACHE_CAPTURE_MTRR_ERROR), (54, 4, CACHE_CAPTURE_MTRR_ERROR),
+        (71, 1, CACHE_CAPTURE_VARIABLE_TYPE_OK), (77, 4, CACHE_CAPTURE_VARIABLE_WC),
+        (85, 1, CACHE_CAPTURE_VARIABLE_TYPE_OK), (90, 1, CACHE_CAPTURE_VARIABLE_TYPE_OK),
+        (96, 4, CACHE_CAPTURE_MTRR_ERROR), (126, 4, CACHE_CAPTURE_MTRR_ERROR),
+        (135, 4, CACHE_CAPTURE_MTRR_ERROR), (150, 4, CACHE_CAPTURE_MTRR_ERROR),
+        (177, 4, CACHE_CAPTURE_MTRR_ERROR), (202, 4, CACHE_CAPTURE_MTRR_ERROR),
+        (214, 4, CACHE_CAPTURE_MTRR_ERROR), (225, 4, CACHE_CAPTURE_MTRR_ERROR),
+    )
+    for pos, width, target in normalize_branches:
+        struct.pack_into("<b" if width == 1 else "<i", capture_variable_normalize, pos,
+                         target - CACHE_CAPTURE_VARIABLE_NORMALIZE_START - pos - width)
+    image[CACHE_CAPTURE_VARIABLE_NORMALIZE_START:CACHE_CAPTURE_VARIABLE_NORMALIZE_START + CACHE_CAPTURE_VARIABLE_NORMALIZE_LENGTH] = capture_variable_normalize
     symbols = (
         (CACHE_CAPTURE_CPU, "cache_policy_capture.capture_cpu"),
         (CACHE_CAPTURE_PAGING, "cache_policy_capture.capture_paging"),
@@ -417,6 +439,9 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (CACHE_CAPTURE_VARIABLE_READ_START, "cache_policy_capture.capture_variable_loop"),
         (CACHE_CAPTURE_SUCCESS, "cache_policy_capture.capture_success"),
         (CACHE_CAPTURE_VARIABLE_NEXT, "cache_policy_capture.capture_variable_next"),
+        (CACHE_CAPTURE_VARIABLE_TYPE_OK, "cache_policy_capture.capture_variable_type_ok"),
+        (CACHE_CAPTURE_VARIABLE_WC, "cache_policy_capture.capture_variable_wc"),
+        (CACHE_CAPTURE_MTRR_ERROR, "cache_policy_capture.capture_mtrr_error"),
         (CACHE_CAPTURE_OVERFLOW, "cache_policy_capture.capture_overflow"),
         (OVERLAP_START, "boot_map_ranges_overlap"),
         (0x1C2920, "boot_map_plan_info_record"),
@@ -1971,6 +1996,37 @@ class ArtifactVerifierTests(unittest.TestCase):
             self.assertNotEqual(bad, map_text)
             with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "branch target"):
                 validate_boot_cache_capture_variable_read(kernel, bad, 0x1000, 0x50000)
+
+    def test_cache_capture_variable_normalize_rejects_each_changed_byte(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        validate_boot_cache_capture_variable_normalize(kernel, map_text, 0x1000, 0x50000)
+        for offset in range(CACHE_CAPTURE_VARIABLE_NORMALIZE_LENGTH):
+            changed = bytearray(kernel)
+            changed[CACHE_CAPTURE_VARIABLE_NORMALIZE_START + offset] ^= 1
+            with self.subTest(offset=offset), self.assertRaises(ValueError):
+                validate_boot_cache_capture_variable_normalize(bytes(changed), map_text, 0x1000, 0x50000)
+
+    def test_cache_capture_variable_normalize_rejects_misdirected_labels(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for target, symbol in (
+            (CACHE_CAPTURE_VARIABLE_TYPE_OK, "capture_variable_type_ok"),
+            (CACHE_CAPTURE_VARIABLE_WC, "capture_variable_wc"),
+            (CACHE_CAPTURE_MTRR_ERROR, "capture_mtrr_error"),
+        ):
+            old = f"{target:x} {target:x} 0 1 cache_policy_capture.{symbol}\\n"
+            new = f"{target + 1:x} {target + 1:x} 0 1 cache_policy_capture.{symbol}\\n"
+            bad = map_text.replace(old, new)
+            self.assertNotEqual(bad, map_text)
+            with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "branch target"):
+                validate_boot_cache_capture_variable_normalize(kernel, bad, 0x1000, 0x50000)
+
+    def test_cache_capture_variable_normalize_rejects_truncation_and_text_overrun(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        end = CACHE_CAPTURE_VARIABLE_NORMALIZE_START + CACHE_CAPTURE_VARIABLE_NORMALIZE_LENGTH
+        with self.assertRaisesRegex(ValueError, "certificate window is truncated"):
+            validate_boot_cache_capture_variable_normalize(kernel[:end - 1], map_text, 0x1000, 0x50000)
+        with self.assertRaisesRegex(ValueError, "certificate window is invalid"):
+            validate_boot_cache_capture_variable_normalize(kernel, map_text, 0x1000, end - 1)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map(entry=0x2000)

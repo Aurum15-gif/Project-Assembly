@@ -2854,3 +2854,21 @@ validation, size/alignment and physical-limit arithmetic, range publication,
 live re-walk, and caller/direct-map provenance remain open. No production
 instructions or Python tests were changed or retired. Exact-head CI is
 required before treating this proof slice as validated.
+
+## Variable-MTRR mask legality and normalized extent arithmetic (M592)
+
+`BootCacheCaptureVariableNormalize.lean` certifies the 229 linked bytes
+immediately after M591's 69-byte raw-slot capture. It covers reserved-bit
+checks for PHYSMASK and PHYSBASE, supported memory-type dispatch (with WC
+routed to its existing capability handler), size calculation, nonzero and
+power-of-two checks, canonical contiguous-mask comparison, base alignment,
+checked exclusive-end addition, and MAXPHYADDR limit validation.
+
+The accepted-path theorem states the normalized size, physical base and
+exclusive end, with explicit assumptions for raw MSR inputs and the physical
+width mask/limit. Separate theorems cover reserved-bit rejection and WC
+delegation. The later live re-walk, range publication, block copy, and
+caller/direct-map provenance remain open. The typed x86 semantics, linker map
+and artifact verifier remain trusted. No production instructions or Python
+tests were removed. Exact-head CI is required before treating this slice as
+validated.

@@ -1,0 +1,38 @@
+# M592 — Certify variable-MTRR mask normalization
+
+## Scope
+
+M592 extends M591's linked variable-MTRR slot-read proof through the raw
+PHYSMASK/PHYSBASE legality checks and normalized extent arithmetic. The
+229-byte linked slice starts immediately after the 69-byte M591 capture
+certificate and ends after the physical-limit comparison.
+
+The typed instruction model covers reserved-bit rejection for the raw mask
+and base; supported memory-type dispatch (with WC delegated to its existing
+capability guard); size reconstruction from the complemented physical mask
+plus 4 KiB; nonzero and power-of-two checks; exact canonical contiguous-mask
+comparison; base alignment; checked exclusive-end addition; and MAXPHYADDR
+limit validation.
+
+The linked-image certificate checks every byte, normalizing only the fourteen
+relative branch displacements. The artifact verifier binds all branch targets
+to linker symbols and rejects changed bytes, redirected branches, truncation,
+and text-boundary violations.
+
+## Assumptions and limits
+
+The preceding M584-M591 proofs supply the capture frame, raw RDMSR values,
+physical-address width and mask/limit setup. This slice does not prove
+hardware register contents or physical-memory mapping. WC handling is
+delegated to the existing WC capability branch. Range publication, live
+re-walk, block-copy semantics, alternate caller/direct-map arena provenance,
+reference updates, pinning and reclamation remain open. The typed x86
+semantics, linker map and artifact verifier remain trusted. No production
+instructions or Python tests are removed.
+
+## Validation
+
+Pending exact-head GitHub Actions:
+- Native source/ABI/build audits, regression tests, assembly/link and QEMU/OVMF.
+- Lean 4.37 build with warnings treated as errors.
+- Theorem axiom audit and unchecked-proof rejection fixture.

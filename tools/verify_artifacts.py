@@ -65,6 +65,7 @@ BOOT_CACHE_CAPTURE_EXTENTS_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCach
 BOOT_CACHE_CAPTURE_CPU_PAGING_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheCaptureCpuPaging.hex"
 BOOT_CACHE_CAPTURE_CR0_INIT_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheCaptureCr0Init.hex"
 BOOT_CACHE_CAPTURE_VARIABLE_READ_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheCaptureVariableRead.hex"
+BOOT_CACHE_CAPTURE_VARIABLE_NORMALIZE_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheCaptureVariableNormalize.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -1690,6 +1691,43 @@ def validate_boot_cache_capture_variable_read(kernel: bytes, map_text: str, text
         fail("linked cache capture variable-read slice differs from certificate")
 
 
+
+def validate_boot_cache_capture_variable_normalize(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind variable-MTRR reserved-bit, mask, size, alignment and limit checks."""
+    start = _map_value(map_text, "cache_policy_capture.capture_variable_loop") + 69
+    expected = bytes.fromhex(BOOT_CACHE_CAPTURE_VARIABLE_NORMALIZE_HEX.read_text(encoding="ascii"))
+    if len(expected) != 229 or not text_start <= start < start + 229 <= text_end:
+        fail("cache capture variable-normalize certificate window is invalid")
+    raw = bytearray(kernel[start:start + 229])
+    if len(raw) != 229:
+        fail("cache capture variable-normalize certificate window is truncated")
+    branches = (
+        (25, 4, "capture_mtrr_error"),
+        (54, 4, "capture_mtrr_error"),
+        (71, 1, "capture_variable_type_ok"),
+        (77, 4, "capture_variable_wc"),
+        (85, 1, "capture_variable_type_ok"),
+        (90, 1, "capture_variable_type_ok"),
+        (96, 4, "capture_mtrr_error"),
+        (126, 4, "capture_mtrr_error"),
+        (135, 4, "capture_mtrr_error"),
+        (150, 4, "capture_mtrr_error"),
+        (177, 4, "capture_mtrr_error"),
+        (202, 4, "capture_mtrr_error"),
+        (214, 4, "capture_mtrr_error"),
+        (225, 4, "capture_mtrr_error"),
+    )
+    for pos, width, symbol in branches:
+        displacement = struct.unpack_from("<b" if width == 1 else "<i", raw, pos)[0]
+        target = start + pos + width + displacement
+        expected_target = _map_value(map_text, "cache_policy_capture." + symbol)
+        if target != expected_target or not text_start <= target < text_end:
+            fail("cache capture variable-normalize branch target disagrees with linker map")
+        raw[pos:pos + width] = b"\\0" * width
+    if raw != expected:
+        fail("linked cache capture variable-normalize slice differs from certificate")
+
+
 def validate_boot_overlap_calls(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Certify the first three planner overlap CALL and TEST/JNE sites."""
     planner = _map_value(map_text, "boot_map_plan_build")
@@ -1834,6 +1872,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_cache_capture_cpu_paging(kernel, map_text, text_address, text_address + text_size)
     validate_boot_cache_capture_cr0_init(kernel, map_text, text_address, text_address + text_size)
     validate_boot_cache_capture_variable_read(kernel, map_text, text_address, text_address + text_size)
+    validate_boot_cache_capture_variable_normalize(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),
