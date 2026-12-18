@@ -326,7 +326,7 @@ boundary, the `"x86_64"` `AT_PLATFORM` string and the 16 `AT_RANDOM` bytes.
 RSP is `(random - (argc + envc + 3 + 38) * 8) & -16`, where argc, the argv
 pointers, NULL, the envp pointers, NULL and 19 auxv pairs start. The auxv
 order is `AT_HWCAP` (CPUID.1:EDX), `AT_PAGESZ`, `AT_CLKTCK` (100), `AT_PHDR`,
-`AT_PHENT`, `AT_PHNUM`, `AT_BASE` (0), `AT_FLAGS` (0), `AT_ENTRY`, `AT_UID`,
+`AT_PHENT`, `AT_PHNUM`, `AT_BASE` (`ELF64_EXEC_ARGS.interp_base`, zero for the current static caller), `AT_FLAGS` (0), `AT_ENTRY`, `AT_UID`,
 `AT_EUID`, `AT_GID`, `AT_EGID`, `AT_SECURE` (0), `AT_RANDOM`, `AT_HWCAP2` (0),
 `AT_EXECFN`, `AT_PLATFORM` and `AT_NULL`. `AT_PHDR` comes from
 `kernel_elf64_phdr_address`: the image `PT_LOAD` whose file bytes hold the
@@ -335,13 +335,15 @@ the CPU has it and a TSC mix otherwise. At most 64 argv and 64 envp strings
 are accepted, their bytes including NULs must fit in 64 KiB, and at least one
 free page must remain below RSP. The strings, platform, random bytes and
 table are written only through the verified direct-map alias of the stack
-backing, under the global paging lock. M598 adds a stable linker symbol and an
-exact linked-byte certificate for the instruction that writes the current
-zero `AT_BASE` value. The post-link artifact verifier binds that symbol to the
-committed instruction bytes; the Lean theorem proves the abstract eight-byte
-zero-store effect. Stack mapping, store reachability and CPU instruction
-semantics remain explicit proof assumptions. This does not yet provide a
-nonzero interpreter base.
+backing, under the global paging lock. M598 certified the original linked
+zero-store instruction as a prerequisite. M599 replaces it with a two-MOV
+load/store sequence that reads `ELF64_EXEC_ARGS.interp_base` and writes the
+value to `AT_BASE`. The post-link artifact verifier binds the exact instruction
+window to its certificate, and the Lean theorem proves the abstract
+read-then-write effect. The current static caller leaves the BSS-backed field
+zero. Argument-field readability, stack mapping, instruction reachability and
+CPU instruction semantics remain explicit assumptions. The interpreter
+producer and its mapping are not implemented yet.
 
 `/init` receives argv `{"/init"}`, envp `{"HOME=/", "TERM=linux"}` and
 `AT_EXECFN` `"/init"`. `tools/elf64_model.py` mirrors the reserves
