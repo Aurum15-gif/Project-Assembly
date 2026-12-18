@@ -14,6 +14,8 @@ CPL3, prints PA_INIT_PROBE_OK and exits with status 6 + argc. The boots:
   exits with status 9.
 - missing-interpreter (M472): /init names an interpreter that does not
   exist, which the kernel must refuse with ENOENT.
+- dynamic-interpreter-path (M600): /init is PIE with PT_INTERP; the kernel
+  must copy the validated path before refusing execution pending mapping.
 """
 from __future__ import annotations
 
@@ -26,6 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ovmf_firmware import resolve_ovmf_pair
+from test_elf64 import make_dynamic_pie
 from qemu_boot_test import (
     INIT_EXITED_MARKER,
     INIT_FAILED_MARKER,
@@ -45,6 +48,7 @@ SCRIPT_EXIT_STATUS = 9
 NOT_EXECUTABLE_STATUS = 0x200 | 13
 # Stage 0xB (the #! interpreter) with ENOENT (2).
 MISSING_INTERPRETER_STATUS = 0xB00 | 2
+DYNAMIC_INTERPRETER_STATUS = 0x420 | 3
 SCRIPT = b"#!/init-link -x  y \nthe probe ignores this line\n"
 MISSING_INTERPRETER_SCRIPT = b"#!/missing/sh\n"
 
@@ -56,6 +60,7 @@ class InitCase:
     exit_status: int | None
     failure_status: int | None
     script: bytes | None = None
+    dynamic_image: bool = False
 
 
 CASES = (
@@ -63,6 +68,7 @@ CASES = (
     InitCase("not-executable", 0o100644, None, NOT_EXECUTABLE_STATUS),
     InitCase("script", 0o100755, SCRIPT_EXIT_STATUS, None, SCRIPT),
     InitCase("missing-interpreter", 0o100755, None, MISSING_INTERPRETER_STATUS, MISSING_INTERPRETER_SCRIPT),
+    InitCase("dynamic-interpreter-path", 0o100755, None, DYNAMIC_INTERPRETER_STATUS, dynamic_image=True),
 )
 
 
@@ -82,7 +88,11 @@ def make_image(directory: Path, probe: Path, case: InitCase) -> Path:
     image = directory / "nvme-ext4-init.img"
     image.write_bytes(gzip.decompress(NVME_EXT4_FIXTURE.read_bytes()))
     mode = case.mode
-    if case.script is None:
+    if case.dynamic_image:
+        dynamic = directory / "init.dynamic"
+        dynamic.write_bytes(make_dynamic_pie())
+        commands = [f"write {dynamic} init"]
+    elif case.script is None:
         commands = [f"write {probe} init"]
     else:
         script = directory / "init.sh"

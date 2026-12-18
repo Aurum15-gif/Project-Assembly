@@ -67,6 +67,7 @@ BOOT_CACHE_CAPTURE_CR0_INIT_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCac
 BOOT_CACHE_CAPTURE_VARIABLE_READ_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheCaptureVariableRead.hex"
 BOOT_CACHE_CAPTURE_VARIABLE_NORMALIZE_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheCaptureVariableNormalize.hex"
 ELF_STACK_AT_BASE_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfStackAtBase.hex"
+ELF_INTERPRETER_PATH_COPY_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfInterpreterPathCopy.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -1813,6 +1814,16 @@ def validate_elf_stack_at_base_store(kernel: bytes, map_text: str, text_start: i
         fail("linked ELF AT_BASE store differs from its certificate")
 
 
+def validate_elf_interpreter_path_copy(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind CLD/REP MOVSB used by the validated PT_INTERP path-copy helper."""
+    start = _map_value(map_text, "kernel_elf64_copy_interpreter_path.interpreter_path_copy_instruction")
+    expected = bytes.fromhex(ELF_INTERPRETER_PATH_COPY_HEX.read_text(encoding="ascii"))
+    if len(expected) != 3 or not text_start <= start < start + 3 <= text_end:
+        fail("ELF interpreter path copy certificate window is invalid")
+    if kernel[start:start + 3] != expected:
+        fail("linked ELF interpreter path copy differs from its certificate")
+
+
 def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None = None) -> dict[str, int]:
     """Check the flat image against linker map data and, when available, ELF symbols."""
     if len(kernel) < 32 or len(kernel) >= MAX_KERNEL_BYTES:
@@ -1939,6 +1950,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_cache_capture_variable_read(kernel, map_text, text_address, text_address + text_size)
     validate_boot_cache_capture_variable_normalize(kernel, map_text, text_address, text_address + text_size)
     validate_elf_stack_at_base_store(kernel, map_text, text_address, text_address + text_size)
+    validate_elf_interpreter_path_copy(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),

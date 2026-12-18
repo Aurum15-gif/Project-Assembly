@@ -18,7 +18,6 @@ ELF64_EXEC_ARGS into the Linux AT_BASE auxiliary-vector value.
   two-MOV instruction window to the argument-field read and auxv byte writes.
 - Extend the static /init QEMU probe to assert that AT_BASE remains zero when
   no interpreter base is supplied.
-- Update the ELF loader contract and record the trusted instruction semantics.
 
 ## Deliberate boundary
 
@@ -31,8 +30,8 @@ interpreter before setting this field.
 
 ## Validation
 
-Exact PR head `490230b58693e0af6383e9489c4d41058da761bc`, workflow
-`50261480159`, completed successfully at 2026-12-18 09:07:13 UTC.
+Final exact PR head `3385adcae85b9c4e6ac56872f064b1963b6c8daf`, workflow
+`50263088025`, completed successfully at 2026-12-18 09:10:16 UTC.
 
 - Native assembly/link and post-link instruction certificate: passed.
 - Python ELF stack model, artifact-verifier mutation test and bounded host
@@ -46,5 +45,5 @@ Exact PR head `490230b58693e0af6383e9489c4d41058da761bc`, workflow
 - Optional Debian login-shell diagnostic: skipped by workflow configuration;
   M599 does not load or map PT_INTERP.
 
-PR #532 was open when this exact-head run completed. Auto-merge is expected to
-run after the progress-note update receives its own exact-head validation.
+PR #532 was automatically merged at 2026-12-18 09:10:28 UTC. Merge commit:
+`66aa334743b6b921cf019a0d280f7677e183f3dd`.

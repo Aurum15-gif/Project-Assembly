@@ -48,6 +48,7 @@ extern paging_root_set_finalize_retired
 
 global kernel_elf64_build_plan
 global kernel_elf64_test_dynamic_plan
+global kernel_elf64_copy_interpreter_path
 global kernel_elf64_build_page_plan
 global kernel_elf64_materialize_backing
 global kernel_elf64_map_backing_smoke
@@ -641,6 +642,20 @@ kernel_elf64_test_dynamic_plan:
     jne .dynamic_test_fail
     cmp qword [rel kernel_elf64_dynamic_test_plan + ELF64_LOAD_PLAN.dynamic_virtual_address], (ELF64_DYN_LOAD_BASE + 0x400)
     jne .dynamic_test_fail
+    ; Copy the validated PT_INTERP string into a disjoint kernel-owned buffer.
+    lea rdi, [rel kernel_elf64_dynamic_test_image]
+    lea rsi, [rel kernel_elf64_dynamic_test_plan]
+    lea rdx, [rel kernel_elf64_dynamic_test_path_buffer]
+    mov ecx, ELF64_MAX_INTERPRETER_BYTES
+    call kernel_elf64_copy_interpreter_path
+    test eax, eax
+    jnz .dynamic_test_fail
+    lea rsi, [rel kernel_elf64_dynamic_test_interp]
+    lea rdi, [rel kernel_elf64_dynamic_test_path_buffer]
+    mov rcx, (kernel_elf64_dynamic_test_interp_end - kernel_elf64_dynamic_test_interp)
+    cld
+    repe cmpsb
+    jne .dynamic_test_fail
     ; The validated rebased byte plan must also produce the matching page plan.
     lea rdi, [rel kernel_elf64_dynamic_test_plan]
     lea rsi, [rel kernel_elf64_dynamic_test_page_plan]
@@ -661,6 +676,59 @@ kernel_elf64_test_dynamic_plan:
     mov eax, 1
 .dynamic_test_return:
     pop rbx
+    ret
+
+
+; Copy the validated PT_INTERP byte range into a bounded kernel-owned path
+; buffer. The caller must pass a load plan returned by kernel_elf64_build_plan.
+; RDI = image bytes, RSI = ELF64_LOAD_PLAN, RDX = destination, RCX = capacity.
+; EAX = ELF64_STATUS_*.
+kernel_elf64_copy_interpreter_path:
+    test rdi, rdi
+    jz .copy_interp_invalid
+    test rsi, rsi
+    jz .copy_interp_invalid
+    test rdx, rdx
+    jz .copy_interp_invalid
+    cmp dword [rsi + ELF64_LOAD_PLAN.flags], ELF64_PLAN_FLAG_VALID
+    jne .copy_interp_invalid
+    mov r8, [rsi + ELF64_LOAD_PLAN.interpreter_size]
+    test r8, r8
+    jz .copy_interp_unsupported
+    cmp r8, rcx
+    ja .copy_interp_capacity
+    mov r9, [rsi + ELF64_LOAD_PLAN.interpreter_offset]
+    mov r10, [rsi + ELF64_LOAD_PLAN.image_size]
+    cmp r9, r10
+    ja .copy_interp_bounds
+    mov rax, r9
+    add rax, r8
+    jc .copy_interp_bounds
+    cmp rax, r10
+    ja .copy_interp_bounds
+    add rdi, r9
+    jc .copy_interp_bounds
+    cmp byte [rdi + r8 - 1], 0
+    jne .copy_interp_invalid
+    mov rsi, rdi
+    mov rdi, rdx
+    mov rcx, r8
+    .interpreter_path_copy_instruction:
+    cld
+    rep movsb
+    xor eax, eax
+    ret
+.copy_interp_unsupported:
+    mov eax, ELF64_STATUS_UNSUPPORTED
+    ret
+.copy_interp_capacity:
+    mov eax, ELF64_STATUS_CAPACITY
+    ret
+.copy_interp_bounds:
+    mov eax, ELF64_STATUS_BOUNDS
+    ret
+.copy_interp_invalid:
+    mov eax, ELF64_STATUS_INVALID
     ret
 
 
@@ -4998,3 +5066,8 @@ kernel_elf64_process_map_diag_pa:
 alignb 16
 elf64_process_map_walk_result:
     resb PAGING_RESULT_size
+
+section .bss
+alignb 16
+kernel_elf64_dynamic_test_path_buffer:
+    resb ELF64_MAX_INTERPRETER_BYTES

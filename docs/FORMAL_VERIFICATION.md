@@ -2961,3 +2961,19 @@ interpreter mapping, instruction reachability, or the x86 decoder/hardware
 execution semantics. Those remain explicit assumptions and trusted
 components. The current static caller leaves interp_base zero; no dynamic
 interpreter is loaded by M599.
+
+
+## M600: linked PT_INTERP path copy
+
+`ProjectAssembly.ElfInterpreterPathCopy` certifies the three linked bytes
+`cld; rep movsb` at
+`kernel_elf64_copy_interpreter_path.interpreter_path_copy_instruction`.
+The post-link artifact verifier binds that linker-map symbol to the committed
+hex certificate, and a mutation regression rejects changes to the instruction
+window. The Lean theorem proves byte correspondence for a disjoint source and
+destination range, assuming RSI, RDI and RCX already contain the validated
+source, destination and path length. The helper's register setup, branch
+sequence, source/destination mapping and the x86 instruction semantics remain
+explicit assumptions/trusted components. The QEMU dynamic-PIE fixture exercises
+the real kernel path-copy helper through `kernel_run_init`; it intentionally
+stops before ext4 interpreter lookup or interpreter mapping.
