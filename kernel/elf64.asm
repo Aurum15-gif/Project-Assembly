@@ -691,13 +691,17 @@ kernel_elf64_test_dynamic_plan:
     call kernel_elf64_place_interpreter_plan
     test eax, eax
     jnz .dynamic_test_fail_place
-    cmp qword [rel kernel_elf64_dynamic_test_interpreter_plan + ELF64_LOAD_PLAN.load_bias], ELF64_INTERP_LOAD_BASE
+    mov rax, ELF64_INTERP_LOAD_BASE
+    cmp qword [rel kernel_elf64_dynamic_test_interpreter_plan + ELF64_LOAD_PLAN.load_bias], rax
     jne .dynamic_test_fail_fields
-    cmp qword [rel kernel_elf64_dynamic_test_interpreter_plan + ELF64_LOAD_PLAN.entry_point], (ELF64_INTERP_LOAD_BASE + 0x200)
+    mov rax, (ELF64_INTERP_LOAD_BASE + 0x200)
+    cmp qword [rel kernel_elf64_dynamic_test_interpreter_plan + ELF64_LOAD_PLAN.entry_point], rax
     jne .dynamic_test_fail_fields
-    cmp qword [rel kernel_elf64_dynamic_test_interpreter_plan + ELF64_LOAD_PLAN.dynamic_virtual_address], (ELF64_INTERP_LOAD_BASE + 0x400)
+    mov rax, (ELF64_INTERP_LOAD_BASE + 0x400)
+    cmp qword [rel kernel_elf64_dynamic_test_interpreter_plan + ELF64_LOAD_PLAN.dynamic_virtual_address], rax
     jne .dynamic_test_fail_fields
-    cmp qword [rel kernel_elf64_dynamic_test_interpreter_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.virtual_address], ELF64_INTERP_LOAD_BASE
+    mov rax, ELF64_INTERP_LOAD_BASE
+    cmp qword [rel kernel_elf64_dynamic_test_interpreter_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.virtual_address], rax
     jne .dynamic_test_fail_fields
     lea rdi, [rel kernel_elf64_dynamic_test_interpreter_plan]
     lea rsi, [rel kernel_elf64_dynamic_test_interpreter_page_plan]
@@ -706,9 +710,11 @@ kernel_elf64_test_dynamic_plan:
     jnz .dynamic_test_fail_page
     cmp dword [rel kernel_elf64_dynamic_test_interpreter_page_plan + ELF64_PAGE_PLAN.segment_count], 1
     jne .dynamic_test_fail_page
-    cmp qword [rel kernel_elf64_dynamic_test_interpreter_page_plan + ELF64_PAGE_PLAN.entry_point], (ELF64_INTERP_LOAD_BASE + 0x200)
+    mov rax, (ELF64_INTERP_LOAD_BASE + 0x200)
+    cmp qword [rel kernel_elf64_dynamic_test_interpreter_page_plan + ELF64_PAGE_PLAN.entry_point], rax
     jne .dynamic_test_fail_page
-    cmp qword [rel kernel_elf64_dynamic_test_interpreter_page_plan + ELF64_PAGE_PLAN.segments + ELF64_PAGE_SEGMENT.virtual_page_base], ELF64_INTERP_LOAD_BASE
+    mov rax, ELF64_INTERP_LOAD_BASE
+    cmp qword [rel kernel_elf64_dynamic_test_interpreter_page_plan + ELF64_PAGE_PLAN.segments + ELF64_PAGE_SEGMENT.virtual_page_base], rax
     jne .dynamic_test_fail_page
 
     ; The main image's fixed brk heap must fit before the interpreter arena.
@@ -720,7 +726,8 @@ kernel_elf64_test_dynamic_plan:
     rep movsq
     mov qword [rel kernel_elf64_dynamic_test_interpreter_plan + ELF64_LOAD_PLAN.interpreter_offset], 0
     mov qword [rel kernel_elf64_dynamic_test_interpreter_plan + ELF64_LOAD_PLAN.interpreter_size], 0
-    mov qword [rel kernel_elf64_dynamic_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.virtual_address], (ELF64_INTERP_LOAD_BASE - ELF64_PAGE_SIZE)
+    mov rax, (ELF64_INTERP_LOAD_BASE - ELF64_PAGE_SIZE)
+    mov [rel kernel_elf64_dynamic_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.virtual_address], rax
     lea rdi, [rel kernel_elf64_dynamic_test_plan]
     lea rsi, [rel kernel_elf64_dynamic_test_interpreter_plan]
     call kernel_elf64_place_interpreter_plan
