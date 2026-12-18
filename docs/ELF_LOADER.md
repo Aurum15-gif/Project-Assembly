@@ -349,8 +349,8 @@ verified row is materialized and its ELF image is parsed into a separate load
 plan. The target must be ET_DYN with PT_DYNAMIC, must not request a nested
 PT_INTERP, and the combined main/interpreter PT_LOAD count must leave room for
 the three process reserves. The linked pair predicate is certified and
-mutation-checked. QEMU covers a missing target, a static target and a valid
-non-nested dynamic linker. A valid target deliberately stops before disjoint
+mutation-checked. QEMU covers a missing target, a static target, a non-executable target and a
+valid non-nested dynamic linker. A valid target deliberately stops before disjoint
 rebasing, backing allocation, page-table mapping, entry or AT_BASE publication.
 
 `/init` receives argv `{"/init"}`, envp `{"HOME=/", "TERM=linux"}` and
