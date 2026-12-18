@@ -192,6 +192,7 @@ jobs:
             build/mce-test.qemu.stderr.log
             build/double-fault-test.serial.log
             build/double-fault-test.qemu.stderr.log
+            build/certificate-coverage.txt
             build/esp/EFI/BOOT/BOOTX64.EFI
             build/esp/EFI/PROJECT/KERNEL.BIN
             build/esp/EFI/PROJECT/APTRAMP.BIN
