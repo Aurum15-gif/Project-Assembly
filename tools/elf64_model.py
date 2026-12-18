@@ -13,6 +13,7 @@ ELF64_PHDR_SIZE = 56
 ELF64_MAX_PHDRS = 32
 ELF64_MAX_LOAD_SEGMENTS = 16
 ELF64_ET_EXEC = 2
+ELF64_ET_DYN = 3
 ELF64_EM_X86_64 = 62
 ELF64_EV_CURRENT = 1
 ELF64_OSABI_SYSV = 0
@@ -6831,3 +6832,100 @@ def script_argv(interpreter: bytes, argument: bytes | None, filename: bytes) -> 
     if argument is None:
         return (interpreter, filename)
     return (interpreter, argument, filename)
+
+
+@dataclass(frozen=True)
+class ElfImageMetadata:
+    """Bounded ELF64 metadata needed to diagnose dynamic interpreter images."""
+
+    elf_type: int
+    machine: int
+    entry_point: int
+    load_segment_count: int
+    has_dynamic_segment: bool
+    interpreter_path: bytes | None
+
+
+def inspect_elf64_metadata(image: bytes | bytearray | memoryview) -> ElfImageMetadata:
+    """Inspect ET_EXEC/ET_DYN program headers without accepting them for execution.
+
+    This is intentionally separate from build_load_plan: it identifies the
+    actual interpreter contract of a dynamic image while the kernel loader
+    remains static-ET_EXEC-only. Every table and file range is bounded before
+    the corresponding bytes are read.
+    """
+    data = memoryview(image)
+    if len(data) < ELF64_EHDR_SIZE:
+        raise ElfPlanError(ELF64_STATUS_BOUNDS, "truncated ELF64 header")
+    if bytes(data[:4]) != b"\x7fELF":
+        raise ElfPlanError(ELF64_STATUS_INVALID, "bad ELF magic")
+    if (
+        bytes(data[4:7]) != bytes((2, 1, 1))
+        or data[7] not in (ELF64_OSABI_SYSV, ELF64_OSABI_GNU)
+        or data[8] != 0
+    ):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "unsupported ELF identity")
+
+    (
+        elf_type, machine, version, entry, phoff, _shoff, flags,
+        ehsize, phentsize, phnum, _shentsize, _shnum, _shstrndx,
+    ) = struct.unpack_from("<HHIQQQIHHHHHH", data, 16)
+    if elf_type not in (ELF64_ET_EXEC, ELF64_ET_DYN) or machine != ELF64_EM_X86_64:
+        raise ElfPlanError(ELF64_STATUS_UNSUPPORTED, "only x86-64 ET_EXEC/ET_DYN images can be inspected")
+    if version != ELF64_EV_CURRENT or flags != 0 or ehsize != ELF64_EHDR_SIZE:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "invalid ELF64 header fields")
+    if phentsize != ELF64_PHDR_SIZE or phoff < ELF64_EHDR_SIZE or phnum == 0:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "invalid program-header table")
+    if phnum > ELF64_MAX_PHDRS:
+        raise ElfPlanError(ELF64_STATUS_CAPACITY, "too many program headers")
+    ph_end = phoff + phnum * ELF64_PHDR_SIZE
+    if ph_end < phoff or ph_end > len(data):
+        raise ElfPlanError(ELF64_STATUS_BOUNDS, "program-header table exceeds image")
+
+    interpreter: bytes | None = None
+    dynamic_count = 0
+    load_count = 0
+    for index in range(phnum):
+        offset = phoff + index * ELF64_PHDR_SIZE
+        p_type, _p_flags, p_offset, _p_vaddr, _p_paddr, p_filesz, p_memsz, _p_align = (
+            struct.unpack_from("<IIQQQQQQ", data, offset)
+        )
+        if p_type not in (ELF64_PT_INTERP, ELF64_PT_DYNAMIC, ELF64_PT_LOAD):
+            continue
+        file_end = p_offset + p_filesz
+        if p_offset > len(data) or file_end < p_offset or file_end > len(data):
+            raise ElfPlanError(ELF64_STATUS_BOUNDS, "program-header file range exceeds image")
+        if p_type == ELF64_PT_LOAD:
+            if p_memsz == 0 or p_filesz > p_memsz:
+                raise ElfPlanError(ELF64_STATUS_INVALID, "invalid PT_LOAD file/memory size")
+            load_count += 1
+        elif p_type == ELF64_PT_DYNAMIC:
+            dynamic_count += 1
+            if dynamic_count > 1 or p_memsz < p_filesz:
+                raise ElfPlanError(ELF64_STATUS_INVALID, "invalid or duplicate PT_DYNAMIC")
+        else:
+            if interpreter is not None:
+                raise ElfPlanError(ELF64_STATUS_INVALID, "duplicate PT_INTERP")
+            if p_filesz < 2 or p_filesz > 4096 or p_memsz != p_filesz:
+                raise ElfPlanError(ELF64_STATUS_INVALID, "invalid PT_INTERP size")
+            raw_path = bytes(data[p_offset:file_end])
+            if raw_path[-1] != 0 or b"\x00" in raw_path[:-1]:
+                raise ElfPlanError(ELF64_STATUS_INVALID, "PT_INTERP is not one NUL-terminated path")
+            interpreter = raw_path[:-1]
+            if not interpreter.startswith(b"/"):
+                raise ElfPlanError(ELF64_STATUS_INVALID, "PT_INTERP path is not absolute")
+            if any(part in (b".", b"..") for part in interpreter.split(b"/")):
+                raise ElfPlanError(ELF64_STATUS_INVALID, "PT_INTERP path contains dot components")
+
+    if load_count == 0:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "image has no PT_LOAD segments")
+    if interpreter is not None and dynamic_count == 0:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "PT_INTERP image has no PT_DYNAMIC")
+    return ElfImageMetadata(
+        elf_type=elf_type,
+        machine=machine,
+        entry_point=entry,
+        load_segment_count=load_count,
+        has_dynamic_segment=dynamic_count == 1,
+        interpreter_path=interpreter,
+    )

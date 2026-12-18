@@ -199,12 +199,18 @@ Debian userland needs much more, in roughly this order:
    immediate root child directories, adds mkfs-created lost+found and the
    two dot entries, and compares that value with debugfs' on-disk root
    inode link count. The CPL3 probe accepts 3 through 18 so both the Debian
-   and small QEMU fixtures remain supported. Rerun the Debian gate before
-   diagnosing later blockers. M595 adds an opt-in hosted fixture build using
-   the guarded bootstrap path and records the login-shell test outcome and
-   serial diagnostics. This remains a diagnostic until the complete
-   authenticated login and shell-output sequence reaches READY. The
-   harness requires an authenticated login and shell output.
+   and small QEMU fixtures remain supported. M595 builds the pinned
+   fixture on hosted CI using the Debian archive keyring. The first corrected
+   run reaches `/init` but the static-only ELF loader returns
+   `ELF64_STATUS_UNSUPPORTED` (serial status `0x403`) before login.
+   M596 inspects the actual `/sbin/init` and `PT_INTERP` dynamic-linker
+   images, including whether init is a PIE `ET_DYN` image. Pull the
+   dynamic-linking prerequisite forward from item 4: support an `ET_EXEC`
+   or PIE `ET_DYN` main image, load the declared `ET_DYN` interpreter,
+   preserve the main executable's entry and program-header metadata, and
+   pass a nonzero `AT_BASE` before continuing with dynamic-linker syscalls
+   and shared-library mapping. The Debian
+   harness still requires an authenticated login and shell output.
 2. **Storage at Debian scale.** The ext4 snapshot is a 4 MiB arena with at
    most 128 nodes; a minimal Debian root has thousands of files. Replace it
    with on-demand inode, directory and block reads behind a page cache.

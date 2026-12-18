@@ -86,5 +86,10 @@ label. The exact Debian count is checked when the fixture is built, not by
 adding code to the fixed-size CPL3 image.
 
 The owner-run make debian-fixture step must pass its debugfs cross-check
-before make debian-test is run. The hosted native job does not provision the
-optional Debian fixture, so Debian login-shell success remains unverified.
+before make debian-test is run. The M595 hosted baseline now provisions the fixture with the Debian
+archive keyring. The fixture build succeeds, but the unmodified Debian
+`/init` currently fails in the kernel's static-only ELF loader with
+`ELF64_STATUS_UNSUPPORTED` (serial status `0x403`) before a login prompt.
+M596 records the exact `PT_INTERP` and `PT_DYNAMIC` metadata of `/sbin/init`
+and its `ET_DYN` interpreter. Dynamic interpreter loading and the subsequent
+dynamic-linker runtime remain open Stage 7 requirements.

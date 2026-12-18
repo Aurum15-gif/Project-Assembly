@@ -74,6 +74,23 @@ map. The assembly equality guard permits detached rows with zero nlink and
 zero references; such rows need not have a directory entry. The initial free-slot count is supplied to the model, matching the
 assembly loop's input after it counts unused capacity and existing holes.
 
+## M596: ELF64 loader proof boundary
+
+The ELF64 loader is not currently covered by a linked machine-checked
+implementation proof. In particular, `kernel_elf64_build_plan`,
+`kernel_elf64_build_page_plan`, backing materialization, page mapping and
+Linux initial-stack construction remain outside the Lean refinement coverage.
+The Python `elf64_model.py` and its regression tests are reference-model and
+runtime-test evidence only; they do not prove the NASM implementation.
+
+The M595 Debian run reached `kernel_elf64_build_plan` and returned
+`ELF64_STATUS_UNSUPPORTED` for the unmodified dynamic `/init` image.
+M596 inspects the real `PT_INTERP`, `PT_DYNAMIC` and `ET_DYN` contract but
+does not change the kernel loader. Dynamic interpreter mapping, load-bias
+calculation, `AT_BASE` publication, and dynamic-linker syscalls remain both
+unimplemented and unproved. No complete formal-verification claim is made
+for the ELF64 loader or Stage 7 userland.
+
 ## Explicit proof boundary
 
 M502 proves the Lean model only. It does not prove:
