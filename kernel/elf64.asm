@@ -1655,7 +1655,10 @@ kernel_elf64_combine_page_plans:
     test r8, ELF64_PAGE_MASK
     jnz .combine_invalid
     cmp r8, ELF64_USER_MIN_ADDRESS
-    jb .combine_bounds_interp
+    jae .combine_interp_min_valid
+    mov eax, 0x41
+    jmp .combine_clear
+.combine_interp_min_valid:
     mov eax, [rdi + ELF64_PAGE_SEGMENT.map_flags]
     test eax, ELF64_PAGE_MAP_USER
     jz .combine_invalid
@@ -1680,12 +1683,21 @@ kernel_elf64_combine_page_plans:
 .combine_interpreter_page_counted:
 
     shl r10, 12
-    jc .combine_bounds_interp
+    jnc .combine_interp_shift_valid
+    mov eax, 0x42
+    jmp .combine_clear
+.combine_interp_shift_valid:
     add r10, r8
-    jc .combine_bounds_interp
+    jnc .combine_interp_add_valid
+    mov eax, 0x43
+    jmp .combine_clear
+.combine_interp_add_valid:
     mov rdx, ELF64_USER_ADDRESS_LIMIT
     cmp r10, rdx
-    ja .combine_bounds_interp
+    jbe .combine_interp_limit_valid
+    mov eax, 0x44
+    jmp .combine_clear
+.combine_interp_limit_valid:
     mov rdx, [r13 + ELF64_PAGE_PLAN.entry_point]
     cmp rdx, r8
     jb .combine_interp_entry_next
