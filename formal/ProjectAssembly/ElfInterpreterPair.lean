@@ -29,14 +29,16 @@ individual PT_LOAD count to sixteen, so the 32-bit addition cannot carry. -/
 def executePairGuard (instruction : List Nat) (imageType interpreterSize
     mainSegments interpreterSegments : Nat) : Nat :=
   if instruction = pairGuardImage then
-    if imageType = 3 ∧ interpreterSize = 0 ∧ mainSegments + interpreterSegments ≤ 13 then 1 else 0
+    if mainSegments + interpreterSegments < 2 ^ 32 ∧ imageType = 3 ∧
+        interpreterSize = 0 ∧ mainSegments + interpreterSegments ≤ 13 then 1 else 0
   else 0
 
 theorem accepts_iff (imageType interpreterSize mainSegments interpreterSegments : Nat)
     (mainBound : mainSegments ≤ 16) (interpreterBound : interpreterSegments ≤ 16) :
     executePairGuard pairGuardImage imageType interpreterSize mainSegments interpreterSegments = 1
       ↔ accepts imageType interpreterSize mainSegments interpreterSegments := by
-  simp [executePairGuard, accepts]
+  have noCarry : mainSegments + interpreterSegments < 2 ^ 32 := by omega
+  simp [executePairGuard, accepts, noCarry]
 
 structure Linked (kernel : List Nat) (guard : Nat) : Prop where
   guardBytes : (kernel.drop guard).take 35 = pairGuardImage
