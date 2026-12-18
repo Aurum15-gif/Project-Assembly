@@ -41,7 +41,7 @@ theorem copyRange_writes (memory : ByteMemory) (source destination count index :
     copyRange memory source destination count (destination + index) =
       memory (source + index) := by
   have lower : destination ≤ destination + index := by omega
-  have upper : destination + index < destination + count := by omega
+  have upper : destination + index < destination + count := Nat.add_lt_add_left inside destination
   have offset : destination + index - destination = index := by omega
   simp [copyRange, lower, upper, offset]
 
