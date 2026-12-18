@@ -519,6 +519,11 @@ class Elf64LoadPlanTests(unittest.TestCase):
             with self.subTest(path=path[:40]):
                 self.assert_status(make_dynamic_pie(interpreter=path), ELF64_STATUS_INVALID)
 
+    def test_pie_rejects_dynamic_segment_memory_tail(self) -> None:
+        image = make_dynamic_pie()
+        struct.pack_into("<Q", image, ELF64_EHDR_SIZE + (3 * ELF64_PHDR_SIZE) + 40, 48)
+        self.assert_status(image, ELF64_STATUS_INVALID)
+
     def test_pie_rejects_duplicate_or_unmapped_interpreter_and_dynamic_headers(self) -> None:
         image = make_dynamic_pie()
         path = b"/lib64/ld-linux-x86-64.so.2\x00"
