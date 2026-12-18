@@ -7,7 +7,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APPLY=0
 INCLUDE_DEBIAN_FIXTURE="${BOOTSTRAP_INCLUDE_DEBIAN_FIXTURE:-0}"
 if [[ "$INCLUDE_DEBIAN_FIXTURE" != 0 && "$INCLUDE_DEBIAN_FIXTURE" != 1 ]]; then
-    printf 'BOOTSTRAP_INCLUDE_DEBIAN_FIXTURE must be 0 or 1.\\n' >&2
+    printf 'BOOTSTRAP_INCLUDE_DEBIAN_FIXTURE must be 0 or 1.\n' >&2
     exit 2
 fi
 case "${1:-}" in
@@ -29,6 +29,7 @@ if [[ "${BOOTSTRAP_IGNORE_INSTALLED:-0}" != 1 ]] \
     && command -v python3 >/dev/null 2>&1 \
     && command -v debugfs >/dev/null 2>&1 \
     && command -v e2fsck >/dev/null 2>&1 \
+    && { [[ "$INCLUDE_DEBIAN_FIXTURE" != 1 ]] || command -v mmdebstrap >/dev/null 2>&1; } \
     && PYTHONDONTWRITEBYTECODE=1 python3 "$ROOT/tools/check_environment.py" --require-build --require-vm >/dev/null 2>&1; then
     printf 'Project Assembly toolchain is already installed; no changes made.\n'
     exit 0
