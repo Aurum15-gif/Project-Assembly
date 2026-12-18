@@ -430,7 +430,7 @@ def make_elf(*, loads=None, entry=0x400000, phdr_types=None, phnum=None, image_s
     return image
 
 
-def make_dynamic_pie(*, interpreter=b"/lib64/ld-linux-x86-64.so.2\x00", include_dynamic=True, load_origin=0, relative_relocation=True):
+def make_dynamic_pie(*, interpreter=b"/lib64/ld-linux-x86-64.so.2\x00", include_dynamic=True, load_origin=0, relative_relocation=True, main_jmprel=False):
     text = dict(
         DEFAULT_LOAD, p_type=1, p_offset=0, p_vaddr=load_origin,
         p_filesz=0x1000, p_memsz=0x1000, p_align=0x1000,
@@ -450,15 +450,24 @@ def make_dynamic_pie(*, interpreter=b"/lib64/ld-linux-x86-64.so.2\x00", include_
         ))
     if include_dynamic:
         dynamic_size = 64 if relative_relocation else 32
+        dynamic_start = 0x2080
+        if main_jmprel:
+            dynamic_start -= 16
+            dynamic_size += 16
         rows.append(dict(
             DEFAULT_LOAD, p_type=ELF64_PT_DYNAMIC, p_flags=ELF64_PF_R | ELF64_PF_W,
-            p_offset=0x2080, p_vaddr=load_origin + 0x2080,
+            p_offset=dynamic_start, p_vaddr=load_origin + dynamic_start,
             p_filesz=dynamic_size, p_memsz=dynamic_size, p_align=8,
         ))
     image = make_elf(loads=rows, entry=load_origin + 0x200, image_size=0x3000)
     struct.pack_into("<H", image, 16, ELF64_ET_DYN)
     if interpreter is not None:
         image[0x300:0x300 + len(interpreter)] = interpreter
+    if main_jmprel:
+        if not include_dynamic or not relative_relocation or interpreter is None:
+            raise ValueError("JMPREL probe requires a dynamic main with RELA")
+        # Isolate tag rejection without introducing PLTRELSZ or PLTREL.
+        struct.pack_into("<QQ", image, 0x2070, ELF64_DT_JMPREL, load_origin + 0x20E0)
     if include_dynamic and relative_relocation:
         struct.pack_into(
             "<QQQQ", image, 0x2080,
@@ -475,6 +484,12 @@ def make_dynamic_pie(*, interpreter=b"/lib64/ld-linux-x86-64.so.2\x00", include_
 
 
 class Elf64RelativeRelocationTests(unittest.TestCase):
+    def test_main_jmprel_rejected_after_load_planning(self) -> None:
+        image = make_dynamic_pie(main_jmprel=True)
+        plan = build_load_plan(image)
+        with self.assertRaisesRegex(ElfPlanError, "unsupported dynamic relocation"):
+            parse_relative_relocations(image, plan)
+
     def test_parses_and_applies_main_and_rebased_interpreter_relative_relocations(self) -> None:
         main_image = make_dynamic_pie(interpreter=b"/ld.so\x00")
         interpreter_image = make_dynamic_pie(interpreter=None)

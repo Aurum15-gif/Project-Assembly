@@ -698,3 +698,4 @@ Notes:
 | M609 | Measure the pinned Debian dynamic-linking contract | [progress note](progress/assembly-m609-progress-info.txt) |
 | M610 | Route process identity syscalls through a task record | [progress note](progress/assembly-m610-progress-info.txt) |
 | M611 | Derive task identity fields from the linked record | [progress note](progress/assembly-m611-progress-info.txt) |
+| M612 | Isolate main-image DT_JMPREL refusal | [progress note](progress/assembly-m612-progress-info.txt) |
