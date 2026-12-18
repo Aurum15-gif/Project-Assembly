@@ -125,7 +125,7 @@ class BootstrapToolchainTests(unittest.TestCase):
     def test_optional_debian_fixture_dependency_uses_guarded_package_preflight(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
-            packages = (*self.PACKAGES, "mmdebstrap")
+            packages = (*self.PACKAGES, "mmdebstrap", "debian-archive-keyring")
             apt_log = self._fake_apt(directory)
             cache_log = self._fake_apt_cache(directory, packages=packages)
             result = self._run(directory, {"BOOTSTRAP_INCLUDE_DEBIAN_FIXTURE": "1"})
@@ -135,6 +135,7 @@ class BootstrapToolchainTests(unittest.TestCase):
             self.assertTrue(calls[0].endswith("update"))
             self.assertTrue(calls[1].startswith("install -y --no-install-recommends"))
             self.assertIn("mmdebstrap", calls[1])
+            self.assertIn("debian-archive-keyring", calls[1])
             self.assertEqual(cache_log.read_text(encoding="utf-8").splitlines(),
                              ["policy " + " ".join(packages)])
 
@@ -144,12 +145,12 @@ class BootstrapToolchainTests(unittest.TestCase):
             apt_log = self._fake_apt(directory)
             packages = (*self.PACKAGES, "mmdebstrap")
             cache_log = self._fake_apt_cache(
-                directory, missing={"mmdebstrap"}, packages=packages
+                directory, missing={"debian-archive-keyring"}, packages=packages
             )
             result = self._run(directory, {"BOOTSTRAP_INCLUDE_DEBIAN_FIXTURE": "1"})
             self.assertEqual(result.returncode, 4)
             self.assertEqual(len(apt_log.read_text(encoding="utf-8").splitlines()), 1)
-            self.assertIn("No install candidate is available for mmdebstrap", result.stderr)
+            self.assertIn("No install candidate is available for debian-archive-keyring", result.stderr)
             self.assertEqual(cache_log.read_text(encoding="utf-8").splitlines(),
                              ["policy " + " ".join(packages)])
 
