@@ -3776,12 +3776,15 @@ kernel_elf64_apply_relative_relocations:
     mov eax, [rdi + ELF64_PAGE_SEGMENT.source_index]
     cmp eax, [r15 + 104]
     jne .resolve_page_next
+    mov qword [r15 + 152], 0x11
     mov rax, [rdi + ELF64_PAGE_SEGMENT.virtual_address]
     cmp rax, [r15 + 120]
     jne .resolve_page_next
+    mov qword [r15 + 152], 0x12
     mov rax, [rdi + ELF64_PAGE_SEGMENT.memory_size]
     cmp rax, [r15 + 144]
     jne .resolve_page_next
+    mov qword [r15 + 152], 0x13
     test dword [rdi + ELF64_PAGE_SEGMENT.map_flags], ELF64_PAGE_MAP_WRITE
     jz .resolve_fail
     mov rax, [rdi + ELF64_PAGE_SEGMENT.page_count]
