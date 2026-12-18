@@ -160,7 +160,7 @@ theorem active_slot_spec (c : Context)
       _ = 0x201 + 2 * c.index := by omega
   simp [run, listing, initial, execute, hBound]
   constructor
-  · exact hIndex32
+  · exact Nat.mod_eq_of_lt hIndex32
   constructor
   · exact hMask
   constructor
