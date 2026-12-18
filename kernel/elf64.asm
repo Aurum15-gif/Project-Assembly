@@ -3773,13 +3773,9 @@ kernel_elf64_apply_relative_relocations:
     jae .resolve_fail
     imul rax, r11, ELF64_PAGE_SEGMENT_size
     lea rdi, [r12 + ELF64_PAGE_PLAN.segments + rax]
-    mov eax, [rdi + ELF64_PAGE_SEGMENT.source_index]
-    mov edx, eax
-    add edx, 0x30
-    mov [r15 + 152], rdx
-    cmp eax, [r15 + 104]
-    jne .resolve_page_next
-    mov qword [r15 + 152], 0x11
+    ; The combined plan has globally disjoint page extents. Match the
+    ; exact rebased PT_LOAD byte interval; the corresponding backing row is
+    ; independently bound below by its virtual page base and page count.
     mov rax, [rdi + ELF64_PAGE_SEGMENT.virtual_address]
     cmp rax, [r15 + 120]
     jne .resolve_page_next
@@ -3788,6 +3784,8 @@ kernel_elf64_apply_relative_relocations:
     cmp rax, [r15 + 144]
     jne .resolve_page_next
     mov qword [r15 + 152], 0x13
+    mov rax, [rdi + ELF64_PAGE_SEGMENT.virtual_page_base]
+    mov [r15 + 160], rax
     test dword [rdi + ELF64_PAGE_SEGMENT.map_flags], ELF64_PAGE_MAP_WRITE
     jz .resolve_fail
     mov rax, [rdi + ELF64_PAGE_SEGMENT.page_count]
@@ -3817,6 +3815,9 @@ kernel_elf64_apply_relative_relocations:
     cmp dword [rdi + ELF64_BACKING_SEGMENT.flags], ELF64_BACKING_SEGMENT_FLAG_VALID
     jne .resolve_fail
     cmp qword [rdi + ELF64_BACKING_SEGMENT.reserved], 0
+    jne .resolve_fail
+    mov rax, [rdi + ELF64_BACKING_SEGMENT.virtual_page_base]
+    cmp rax, [r15 + 160]
     jne .resolve_fail
     mov rax, [rdi + ELF64_BACKING_SEGMENT.page_count]
     cmp rax, [r15 + 144]
