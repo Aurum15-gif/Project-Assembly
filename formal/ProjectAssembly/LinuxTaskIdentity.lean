@@ -124,4 +124,41 @@ theorem getsid_current_reads_one (memory : ByteMemory) (base : Nat)
   unfold readIdentityField
   exact readLE_of_digits memory (base + 16) 4 1 (by decide) linked.sidBytes
 
+
+/-- The loader preserves the linked record at the address used by the reader.
+No field values are assumed here. -/
+def RecordMapped (kernel : List Nat) (recordOffset : Nat)
+    (memory : ByteMemory) (base : Nat) : Prop :=
+  ∀ i, i < 20 → memory (base + i) =
+    ((kernel.drop recordOffset).take 20)[i]?.getD 0
+
+theorem memory_of_linked_record {kernel : List Nat} {recordOffset base : Nat}
+    {memory : ByteMemory} (linked : LinkedIdentityRecord kernel recordOffset)
+    (mapped : RecordMapped kernel recordOffset memory base) :
+    LinkedIdentityMemory memory base := by
+  unfold RecordMapped at mapped
+  rw [linked.recordBytes] at mapped
+  constructor
+  all_goals
+    intro i hi
+    have cases4 : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 := by omega
+    rcases cases4 with h | h | h | h <;> subst i
+  all_goals
+    try rw [Nat.add_assoc]
+    rw [mapped] <;> decide +kernel
+
+/-- All five DWORD results follow from one linked window and its mapping. -/
+theorem linked_identity_fields {kernel : List Nat} {recordOffset base : Nat}
+    {memory : ByteMemory} (linked : LinkedIdentityRecord kernel recordOffset)
+    (mapped : RecordMapped kernel recordOffset memory base) :
+    readIdentityField memory base 0 = 1 ∧
+    readIdentityField memory base 4 = 1 ∧
+    readIdentityField memory base 8 = 0 ∧
+    readIdentityField memory base 12 = 1 ∧
+    readIdentityField memory base 16 = 1 := by
+  have fields := memory_of_linked_record linked mapped
+  exact ⟨getpid_reads_one memory base fields, gettid_reads_one memory base fields,
+    getppid_reads_zero memory base fields, getpgrp_reads_one memory base fields,
+    getsid_current_reads_one memory base fields⟩
+
 end ProjectAssembly.LinuxTaskIdentity

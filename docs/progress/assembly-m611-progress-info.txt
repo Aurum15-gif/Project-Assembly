@@ -1,0 +1,11 @@
+# M611 — Derive task identity fields from the linked record
+
+M610 proved DWORD reads given separate byte premises for each field.
+M611 derives those premises from the certified 20-byte window and a
+single byte-preserving mapping assumption. The combined theorem covers
+offsets 0, 4, 8, 12 and 16. Loader correctness, address selection, x86
+execution and syscall dispatch remain outside this proof.
+
+Validation baseline: M610 head 2a169f5 passed native validation, Lean,
+axiom audit and unchecked-proof rejection in run 4072 after a rerun.
+M611 requires fresh checks on its own head. No Debian login is claimed.
