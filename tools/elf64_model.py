@@ -14,6 +14,9 @@ ELF64_MAX_PHDRS = 32
 ELF64_MAX_LOAD_SEGMENTS = 16
 ELF64_ET_EXEC = 2
 ELF64_ET_DYN = 3
+ELF64_DYN_LOAD_BASE = 0x0000000040000000
+ELF64_DYN_MAX_ALIGNMENT = 0x40000000
+ELF64_MAX_INTERPRETER_BYTES = 4096
 ELF64_EM_X86_64 = 62
 ELF64_EV_CURRENT = 1
 ELF64_OSABI_SYSV = 0
@@ -96,6 +99,14 @@ class LoadPlan:
     image_size: int
     entry_point: int
     segments: tuple[LoadSegment, ...]
+    image_type: int = ELF64_ET_EXEC
+    load_bias: int = 0
+    interpreter_offset: int | None = None
+    interpreter_size: int = 0
+    interpreter_path: bytes | None = None
+    dynamic_offset: int | None = None
+    dynamic_size: int = 0
+    dynamic_virtual_address: int | None = None
 
 
 @dataclass(frozen=True)
@@ -153,11 +164,11 @@ class MappedPage:
 
 
 def build_load_plan(image: bytes | bytearray | memoryview) -> LoadPlan:
-    """Validate an ET_EXEC image and return ordered, non-overlapping PT_LOAD segments."""
+    """Validate static ET_EXEC or bounded interpreter-based PIE ET_DYN images."""
     data = memoryview(image)
     if len(data) < ELF64_EHDR_SIZE:
         raise ElfPlanError(ELF64_STATUS_BOUNDS, "truncated ELF64 header")
-    if bytes(data[:4]) != b"\x7fELF":
+    if bytes(data[:4]) != b"\\x7fELF":
         raise ElfPlanError(ELF64_STATUS_INVALID, "bad ELF magic")
     if (
         bytes(data[4:7]) != bytes((2, 1, 1))
@@ -170,8 +181,8 @@ def build_load_plan(image: bytes | bytearray | memoryview) -> LoadPlan:
         e_type, e_machine, e_version, e_entry, e_phoff, _e_shoff, e_flags,
         e_ehsize, e_phentsize, e_phnum, _e_shentsize, _e_shnum, _e_shstrndx,
     ) = struct.unpack_from("<HHIQQQIHHHHHH", data, 16)
-    if e_type != ELF64_ET_EXEC or e_machine != ELF64_EM_X86_64:
-        raise ElfPlanError(ELF64_STATUS_UNSUPPORTED, "only x86-64 ET_EXEC is supported")
+    if e_type not in (ELF64_ET_EXEC, ELF64_ET_DYN) or e_machine != ELF64_EM_X86_64:
+        raise ElfPlanError(ELF64_STATUS_UNSUPPORTED, "only x86-64 ET_EXEC and interpreter-based ET_DYN are supported")
     if e_version != ELF64_EV_CURRENT or e_flags != 0 or e_ehsize != ELF64_EHDR_SIZE:
         raise ElfPlanError(ELF64_STATUS_INVALID, "invalid ELF64 header fields")
     if e_phentsize != ELF64_PHDR_SIZE or e_phoff < ELF64_EHDR_SIZE or e_phnum == 0:
@@ -181,18 +192,80 @@ def build_load_plan(image: bytes | bytearray | memoryview) -> LoadPlan:
     ph_end = e_phoff + e_phnum * ELF64_PHDR_SIZE
     if ph_end > len(data) or ph_end < e_phoff:
         raise ElfPlanError(ELF64_STATUS_BOUNDS, "program-header table exceeds image")
-    if not (ELF64_USER_MIN_ADDRESS <= e_entry < ELF64_USER_ADDRESS_LIMIT):
+
+    headers = [
+        struct.unpack_from("<IIQQQQQQ", data, e_phoff + index * ELF64_PHDR_SIZE)
+        for index in range(e_phnum)
+    ]
+    load_bias = 0
+    if e_type == ELF64_ET_DYN:
+        load_headers = [header for header in headers if header[0] == ELF64_PT_LOAD]
+        if not load_headers:
+            raise ElfPlanError(ELF64_STATUS_INVALID, "ET_DYN image has no PT_LOAD segments")
+        min_page = min(header[3] & ~(ELF64_PAGE_SIZE - 1) for header in load_headers)
+        max_alignment = ELF64_PAGE_SIZE
+        for (_kind, _flags, _offset, vaddr, _paddr, _filesz, _memsz, align) in load_headers:
+            if align > 1 and (align & (align - 1)):
+                raise ElfPlanError(ELF64_STATUS_INVALID, "PT_LOAD alignment is not a power of two")
+            effective_align = max(ELF64_PAGE_SIZE, align)
+            if effective_align > ELF64_DYN_MAX_ALIGNMENT:
+                raise ElfPlanError(ELF64_STATUS_CAPACITY, "ET_DYN alignment exceeds the bounded load arena")
+            max_alignment = max(max_alignment, effective_align)
+        if min_page & (max_alignment - 1):
+            raise ElfPlanError(ELF64_STATUS_INVALID, "ET_DYN lowest load page is not aligned to the maximum segment alignment")
+        image_base = (ELF64_DYN_LOAD_BASE + max_alignment - 1) & ~(max_alignment - 1)
+        load_bias = image_base - min_page
+        if load_bias < 0 or load_bias & (max_alignment - 1):
+            raise ElfPlanError(ELF64_STATUS_INVALID, "ET_DYN load bias is not suitably aligned")
+    elif not (ELF64_USER_MIN_ADDRESS <= e_entry < ELF64_USER_ADDRESS_LIMIT):
         raise ElfPlanError(ELF64_STATUS_INVALID, "entry point is outside user address space")
+
+    entry_point = e_entry + load_bias
+    if entry_point < e_entry or not (ELF64_USER_MIN_ADDRESS <= entry_point < ELF64_USER_ADDRESS_LIMIT):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "rebased entry point is outside user address space")
 
     segments: list[LoadSegment] = []
     entry_is_executable = False
-    for index in range(e_phnum):
-        phoff = e_phoff + index * ELF64_PHDR_SIZE
-        p_type, p_flags, p_offset, p_vaddr, _p_paddr, p_filesz, p_memsz, p_align = (
-            struct.unpack_from("<IIQQQQQQ", data, phoff)
-        )
+    interpreter_offset: int | None = None
+    interpreter_size = 0
+    interpreter_path: bytes | None = None
+    dynamic_offset: int | None = None
+    dynamic_size = 0
+    dynamic_virtual_address: int | None = None
+
+    for (p_type, p_flags, p_offset, p_vaddr, _p_paddr, p_filesz, p_memsz, p_align) in headers:
         if p_type in (ELF64_PT_DYNAMIC, ELF64_PT_INTERP):
-            raise ElfPlanError(ELF64_STATUS_UNSUPPORTED, "dynamic and interpreter segments are unsupported")
+            if e_type != ELF64_ET_DYN:
+                raise ElfPlanError(ELF64_STATUS_UNSUPPORTED, "dynamic and interpreter segments are unsupported for ET_EXEC")
+            file_end = p_offset + p_filesz
+            if p_offset > len(data) or file_end > len(data) or file_end < p_offset:
+                raise ElfPlanError(ELF64_STATUS_BOUNDS, "dynamic program-header file bytes exceed image")
+            if p_type == ELF64_PT_INTERP:
+                if interpreter_offset is not None:
+                    raise ElfPlanError(ELF64_STATUS_INVALID, "duplicate PT_INTERP")
+                if p_filesz < 2 or p_filesz > ELF64_MAX_INTERPRETER_BYTES or p_memsz != p_filesz:
+                    raise ElfPlanError(ELF64_STATUS_INVALID, "invalid PT_INTERP extent")
+                raw_path = bytes(data[p_offset:file_end])
+                if raw_path[-1] != 0 or b"\\x00" in raw_path[:-1] or not raw_path.startswith(b"/"):
+                    raise ElfPlanError(ELF64_STATUS_INVALID, "PT_INTERP must be one absolute NUL-terminated path")
+                path_parts = raw_path[:-1].split(b"/")
+                if any(part in (b".", b"..") for part in path_parts):
+                    raise ElfPlanError(ELF64_STATUS_INVALID, "PT_INTERP contains dot path components")
+                interpreter_offset = p_offset
+                interpreter_size = p_filesz
+                interpreter_path = raw_path[:-1]
+            else:
+                if dynamic_offset is not None:
+                    raise ElfPlanError(ELF64_STATUS_INVALID, "duplicate PT_DYNAMIC")
+                if p_filesz == 0 or p_filesz > p_memsz or (p_filesz % 16) != 0:
+                    raise ElfPlanError(ELF64_STATUS_INVALID, "invalid PT_DYNAMIC extent")
+                dynamic_vaddr = p_vaddr + load_bias
+                if dynamic_vaddr < p_vaddr or dynamic_vaddr + p_memsz >= ELF64_USER_ADDRESS_LIMIT:
+                    raise ElfPlanError(ELF64_STATUS_INVALID, "PT_DYNAMIC address is outside user range")
+                dynamic_offset = p_offset
+                dynamic_size = p_filesz
+                dynamic_virtual_address = dynamic_vaddr
+            continue
         if p_type != ELF64_PT_LOAD:
             continue
         if len(segments) >= ELF64_MAX_LOAD_SEGMENTS:
@@ -206,11 +279,13 @@ def build_load_plan(image: bytes | bytearray | memoryview) -> LoadPlan:
         file_end = p_offset + p_filesz
         if p_offset > len(data) or file_end > len(data) or file_end < p_offset:
             raise ElfPlanError(ELF64_STATUS_BOUNDS, "PT_LOAD file bytes exceed image")
-        memory_end = p_vaddr + p_memsz
+        memory_address = p_vaddr + load_bias
+        memory_end = memory_address + p_memsz
         if (
-            p_vaddr < ELF64_USER_MIN_ADDRESS
-            or p_vaddr >= ELF64_USER_ADDRESS_LIMIT
-            or memory_end <= p_vaddr
+            memory_address < p_vaddr
+            or memory_address < ELF64_USER_MIN_ADDRESS
+            or memory_address >= ELF64_USER_ADDRESS_LIMIT
+            or memory_end <= memory_address
             or memory_end > ELF64_USER_ADDRESS_LIMIT
         ):
             raise ElfPlanError(ELF64_STATUS_INVALID, "PT_LOAD memory range is not a user range")
@@ -219,19 +294,47 @@ def build_load_plan(image: bytes | bytearray | memoryview) -> LoadPlan:
                 raise ElfPlanError(ELF64_STATUS_INVALID, "PT_LOAD alignment is not a power of two")
             if (p_offset & (p_align - 1)) != (p_vaddr & (p_align - 1)):
                 raise ElfPlanError(ELF64_STATUS_INVALID, "PT_LOAD offset and VA are incongruent")
+        if e_type == ELF64_ET_DYN and (p_offset & (ELF64_PAGE_SIZE - 1)) != (p_vaddr & (ELF64_PAGE_SIZE - 1)):
+            raise ElfPlanError(ELF64_STATUS_INVALID, "ET_DYN PT_LOAD offset and VA are not page-congruent")
         for prior in segments:
             prior_end = prior.virtual_address + prior.memory_size
-            if p_vaddr < prior_end and prior.virtual_address < memory_end:
+            if memory_address < prior_end and prior.virtual_address < memory_end:
                 raise ElfPlanError(ELF64_STATUS_INVALID, "overlapping PT_LOAD memory ranges")
-        if (p_flags & ELF64_PF_X) and p_vaddr <= e_entry < memory_end:
+        if (p_flags & ELF64_PF_X) and memory_address <= entry_point < memory_end:
             entry_is_executable = True
-        segments.append(LoadSegment(p_offset, p_vaddr, p_filesz, p_memsz, p_flags, p_align))
+        segments.append(LoadSegment(p_offset, memory_address, p_filesz, p_memsz, p_flags, p_align))
 
     if not segments:
         raise ElfPlanError(ELF64_STATUS_INVALID, "no PT_LOAD segments")
     if not entry_is_executable:
         raise ElfPlanError(ELF64_STATUS_INVALID, "entry point is not in an executable PT_LOAD segment")
-    return LoadPlan(len(data), e_entry, tuple(segments))
+
+    if e_type == ELF64_ET_DYN:
+        if interpreter_offset is None or dynamic_offset is None or dynamic_virtual_address is None:
+            raise ElfPlanError(ELF64_STATUS_UNSUPPORTED, "ET_DYN execution requires one PT_INTERP and one PT_DYNAMIC")
+        interpreter_mapped = any(
+            interpreter_offset >= segment.file_offset
+            and interpreter_offset + interpreter_size <= segment.file_offset + segment.file_size
+            for segment in segments
+        )
+        if not interpreter_mapped:
+            raise ElfPlanError(ELF64_STATUS_INVALID, "PT_INTERP bytes are not covered by a file-backed PT_LOAD")
+        dynamic_mapped = any(
+            dynamic_virtual_address >= segment.virtual_address
+            and dynamic_virtual_address + dynamic_size <= segment.virtual_address + segment.memory_size
+            and dynamic_offset >= segment.file_offset
+            and dynamic_offset + dynamic_size <= segment.file_offset + segment.file_size
+            and dynamic_virtual_address - segment.virtual_address == dynamic_offset - segment.file_offset
+            for segment in segments
+        )
+        if not dynamic_mapped:
+            raise ElfPlanError(ELF64_STATUS_INVALID, "PT_DYNAMIC is not covered by its matching PT_LOAD bytes")
+
+    return LoadPlan(
+        len(data), entry_point, tuple(segments), e_type, load_bias,
+        interpreter_offset, interpreter_size, interpreter_path,
+        dynamic_offset, dynamic_size, dynamic_virtual_address,
+    )
 
 def build_page_plan(plan: LoadPlan) -> PagePlan:
     """Convert a validated byte plan into disjoint 4-KiB user mapping extents.
