@@ -700,3 +700,4 @@ Notes:
 | M611 | Derive task identity fields from the linked record | [progress note](progress/assembly-m611-progress-info.txt) |
 | M612 | Isolate main-image DT_JMPREL refusal | [progress note](progress/assembly-m612-progress-info.txt) |
 | M613 | Check both relocated words from user mode | [progress note](progress/assembly-m613-progress-info.txt) |
+| M614 | Decode bounded packed ELF relocations during inspection | [progress note](progress/assembly-m614-progress-info.txt) |

@@ -42,6 +42,7 @@ DT_RELA_FORMAT = 7
 RELA_SIZE = 24
 SYMBOL_SIZE = 24
 MAX_DYNAMIC_ENTRIES = 4096
+MAX_RELR_TARGETS = 4096
 MAX_RELOCATIONS = 1_000_000
 MAX_STRING_TABLE = 16 * 1024 * 1024
 MAX_HASH_WORDS = 1_000_000
@@ -72,6 +73,7 @@ class DynamicContract:
     hash_tables: tuple[str, ...]
     has_rel: bool
     has_relr: bool
+    relr_targets: tuple[int, ...]
     has_textrel: bool
     has_tls: bool
     plt_format: str
@@ -92,6 +94,7 @@ class DynamicContract:
             f"max_sym={self.max_symbol_index} SYMTAB={symbols} HASH={hashes} "
             f"REL={'yes' if self.has_rel else 'no'} "
             f"RELR={'yes' if self.has_relr else 'no'} "
+            f"RELR_targets={len(self.relr_targets)} "
             f"TEXTREL={'yes' if self.has_textrel else 'no'} "
             f"PT_TLS={'yes' if self.has_tls else 'no'}"
         )
@@ -113,6 +116,41 @@ def _relocation_rows(data: memoryview, offset: int, size: int) -> tuple[tuple[tu
         totals[name] += 1
         max_symbol = max(max_symbol, symbol_index)
     return tuple(sorted(totals.items())), max_symbol
+
+
+def _relr_targets(data: memoryview, offset: int, size: int,
+                  loads: list[tuple[int, int, int, int]]) -> tuple[int, ...]:
+    """Expand ELF64 address and bitmap entries without applying any writes."""
+    targets: dict[int, None] = {}
+    cursor = None
+
+    def emit(address: int) -> None:
+        if address % 8 or address + 8 > 1 << 64:
+            raise ValueError("unaligned or overflowing RELR target")
+        if address in targets:
+            raise ValueError("duplicate RELR target")
+        if len(targets) >= MAX_RELR_TARGETS:
+            raise ValueError("expanded RELR target count exceeds inspection bound")
+        if sum(start <= address and address + 8 <= start + length
+               for _, start, _, length in loads) != 1:
+            raise ValueError("RELR target requires exactly one PT_LOAD memory range")
+        targets[address] = None
+
+    for pos in range(offset, offset + size, 8):
+        word, = struct.unpack_from("<Q", data, pos)
+        if not word & 1:
+            emit(word)
+            cursor = word + 8
+        else:
+            if cursor is None:
+                raise ValueError("RELR bitmap before initial address")
+            if cursor + 63 * 8 > 1 << 64:
+                raise ValueError("RELR bitmap cursor overflow")
+            for bit in range(1, 64):
+                if word & (1 << bit):
+                    emit(cursor + (bit - 1) * 8)
+            cursor += 63 * 8
+    return tuple(targets)
 
 
 def inspect_dynamic_contract(image: bytes | bytearray | memoryview) -> DynamicContract:
@@ -147,7 +185,7 @@ def inspect_dynamic_contract(image: bytes | bytearray | memoryview) -> DynamicCo
         if p_type == PT_LOAD:
             file_end = p_offset + p_filesz
             mem_end = p_vaddr + p_memsz
-            if file_end < p_offset or file_end > len(data) or mem_end < p_vaddr or p_filesz > p_memsz:
+            if file_end < p_offset or file_end > len(data) or mem_end > 1 << 64 or p_filesz > p_memsz:
                 raise ValueError("invalid PT_LOAD extent")
             loads.append((p_offset, p_vaddr, p_filesz, p_memsz))
         elif p_type == PT_DYNAMIC:
@@ -164,7 +202,7 @@ def inspect_dynamic_contract(image: bytes | bytearray | memoryview) -> DynamicCo
 
     def va_to_offset(address: int, size: int, what: str) -> int:
         end = address + size
-        if end < address:
+        if end > 1 << 64:
             raise ValueError(f"{what} virtual range overflows")
         matches = [
             p_offset + (address - p_vaddr)
@@ -266,6 +304,18 @@ def inspect_dynamic_contract(image: bytes | bytearray | memoryview) -> DynamicCo
             raise ValueError(f"{label} dynamic descriptors are incomplete")
         return all(present)
 
+    has_relr = table_tags((DT_RELR, DT_RELRSZ, DT_RELRENT), "DT_RELR")
+    relr_targets = ()
+    if has_relr:
+        size = values[DT_RELRSZ]
+        if values[DT_RELRENT] != 8 or size % 8:
+            raise ValueError("invalid ELF64 RELR entry size or table length")
+        if size // 8 > MAX_RELR_TARGETS:
+            raise ValueError("RELR table exceeds inspection bound")
+        if size:
+            offset = va_to_offset(values[DT_RELR], size, "DT_RELR")
+            relr_targets = _relr_targets(data, offset, size, loads)
+
     rela_rows: tuple[tuple[str, int], ...] = ()
     max_symbol_index = 0
     rela_tags = (DT_RELA, DT_RELASZ, DT_RELAENT)
@@ -312,7 +362,8 @@ def inspect_dynamic_contract(image: bytes | bytearray | memoryview) -> DynamicCo
         symbol_entry_size=symbol_entry_size,
         hash_tables=tuple(hashes),
         has_rel=any(tag in values for tag in (DT_REL, DT_RELSZ, DT_RELENT)),
-        has_relr=any(tag in values for tag in (DT_RELR, DT_RELRSZ, DT_RELRENT)),
+        has_relr=has_relr,
+        relr_targets=relr_targets,
         has_textrel=DT_TEXTREL in values,
         has_tls=tls,
         plt_format=plt_format,
