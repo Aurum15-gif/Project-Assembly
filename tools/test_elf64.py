@@ -479,8 +479,12 @@ class Elf64LoadPlanTests(unittest.TestCase):
         self.assertEqual(pages.entry_point, ELF64_DYN_LOAD_BASE + 0x200)
         self.assertEqual(pages.segments[0].virtual_page_base, ELF64_DYN_LOAD_BASE)
 
-    def test_pie_requires_interpreter_and_dynamic_segment(self) -> None:
-        self.assert_status(make_dynamic_pie(interpreter=None), ELF64_STATUS_UNSUPPORTED)
+    def test_dynamic_linker_pie_needs_dynamic_segment_but_no_nested_interpreter(self) -> None:
+        plan = build_load_plan(make_dynamic_pie(interpreter=None))
+        self.assertEqual(plan.image_type, ELF64_ET_DYN)
+        self.assertIsNone(plan.interpreter_path)
+        self.assertIsNone(plan.interpreter_offset)
+        self.assertIsNotNone(plan.dynamic_offset)
         self.assert_status(make_dynamic_pie(include_dynamic=False), ELF64_STATUS_UNSUPPORTED)
 
     def test_pie_interpreter_path_is_bounded_absolute_and_terminated(self) -> None:
