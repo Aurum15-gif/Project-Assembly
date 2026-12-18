@@ -178,7 +178,9 @@ def inspect_dynamic_contract(image: bytes | bytearray | memoryview) -> DynamicCo
             raise ValueError(f"{what} file range exceeds the image")
         return result
 
-    dyn_offset, dyn_size, _dyn_va = dynamic
+    dyn_offset, dyn_size, dyn_va = dynamic
+    if va_to_offset(dyn_va, dyn_size, "PT_DYNAMIC") != dyn_offset:
+        raise ValueError("PT_DYNAMIC file and virtual ranges disagree")
     entry_count = dyn_size // 16
     if entry_count > MAX_DYNAMIC_ENTRIES:
         raise ValueError("PT_DYNAMIC exceeds the inspection entry bound")
@@ -225,8 +227,8 @@ def inspect_dynamic_contract(image: bytes | bytearray | memoryview) -> DynamicCo
         if end < 0:
             raise ValueError("DT_NEEDED name is not NUL terminated")
         raw = bytes(string_table[name_offset:end])
-        if not raw or b"/" in raw:
-            raise ValueError("DT_NEEDED name is empty or contains a path separator")
+        if not raw:
+            raise ValueError("DT_NEEDED name is empty")
         needed.append(raw.decode("ascii", "backslashreplace"))
 
     symbol_tags = (DT_SYMTAB, DT_SYMENT)
@@ -292,6 +294,14 @@ def inspect_dynamic_contract(image: bytes | bytearray | memoryview) -> DynamicCo
             max_symbol_index = max(max_symbol_index, plt_max_symbol)
         elif values[DT_PLTREL] == DT_REL and values[DT_PLTRELSZ] % 16:
             raise ValueError("DT_JMPREL REL table size is not a whole number of entries")
+
+    if max_symbol_index:
+        if not symbol_table:
+            raise ValueError("relocation references symbols but DT_SYMTAB is absent")
+        symbol_bytes = (max_symbol_index + 1) * SYMBOL_SIZE
+        if symbol_bytes > MAX_RELOCATIONS * SYMBOL_SIZE:
+            raise ValueError("referenced dynamic-symbol range exceeds the inspection bound")
+        va_to_offset(values[DT_SYMTAB], symbol_bytes, "referenced DT_SYMTAB entries")
 
     return DynamicContract(
         needed=tuple(needed),

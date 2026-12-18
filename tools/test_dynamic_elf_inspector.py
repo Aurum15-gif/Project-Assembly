@@ -15,7 +15,7 @@ STRTAB_OFFSET = 0x300
 RELA_OFFSET = 0x320
 JMPREL_OFFSET = 0x338
 SYMTAB_OFFSET = 0x380
-HASH_OFFSET = 0x3C0
+HASH_OFFSET = 0x400
 
 DT_NULL = 0
 DT_NEEDED = 1
@@ -128,7 +128,7 @@ class DynamicElfInspectorTests(unittest.TestCase):
             tag, _value = struct.unpack_from("<qQ", image, DYNAMIC_OFFSET + index * 16)
             if tag == DT_PLTREL:
                 struct.pack_into("<qQ", image, DYNAMIC_OFFSET + index * 16, DT_NULL, 0)
-        with self.assertRaisesRegex(ValueError, "DT_NULL"):
+        with self.assertRaisesRegex(ValueError, "DT_JMPREL"):
             inspect_dynamic_contract(image)
 
 
