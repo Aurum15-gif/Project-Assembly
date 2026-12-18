@@ -432,7 +432,7 @@ alias, zeroes every extent, then copies from the descriptor's exact source
 image. It checks each source's own image bound, byte-for-byte copied contents,
 BSS suffix, pre-segment prefix and trailing page padding. The combined backing
 plan therefore preserves the one-to-one descriptor order for the subsequent
-mapper. The dynamic-init path reaches status `0x487` after successful backing
+mapper. The dynamic-init path reaches status `0x484` after successful backing
 materialization; it still stops before process-root mapping.
 
 The dynamic-init path now appends the main image's fixed heap, stack and mmap
@@ -441,4 +441,4 @@ interpreter page plan. The synthetic linked QEMU fixture also verifies the
 combined segment/page totals, main entry preservation and rejection of a
 cross-image page collision. Status `0x483` records the earlier combined-planning boundary. M604 advances
 the real dynamic-init path through physical backing allocation/population and
-reports `0x487` only after that succeeds. No process root is mapped.
+reports `0x484` only after that succeeds. No process root is mapped.
