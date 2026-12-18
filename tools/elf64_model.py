@@ -412,10 +412,10 @@ def place_interpreter_plan(main_plan: LoadPlan, interpreter_plan: LoadPlan) -> L
         raise ElfPlanError(ELF64_STATUS_INVALID, "interpreter arena does not satisfy PT_LOAD alignment")
     if min_page >= ELF64_INTERP_LOAD_BASE:
         raise ElfPlanError(ELF64_STATUS_INVALID, "interpreter link-time origin exceeds its arena")
-    new_bias = ELF64_INTERP_LOAD_BASE - min_page
-    if new_bias < interpreter_plan.load_bias:
-        raise ElfPlanError(ELF64_STATUS_INVALID, "interpreter rebase would move below its validated bias")
-    delta = new_bias - interpreter_plan.load_bias
+    delta = ELF64_INTERP_LOAD_BASE - min_page
+    new_bias = interpreter_plan.load_bias + delta
+    if new_bias >= (1 << 64):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "interpreter load bias overflows")
 
     new_entry = interpreter_plan.entry_point + delta
     new_dynamic = interpreter_plan.dynamic_virtual_address
