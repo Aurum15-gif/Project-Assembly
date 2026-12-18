@@ -113,7 +113,6 @@ theorem linked_entry_routes_fixed64 {kernel : List Nat} {entry : Nat}
   rw [BootCacheSegmentEntry.linked_refines linked.prologue m i]
   have route := BootCacheSegmentEntry.route_fixed64 (entryLayout entry) i
     (initialFrame m i).mem on below
-  rw [BootCacheSegmentEntry.linked_refines linked.prologue m i]
   simp only [BootCacheSegmentEntry.run, initialFrame,
     Option.some.injEq, Prod.mk.injEq]
   constructor
@@ -129,7 +128,6 @@ theorem linked_entry_routes_fixed512 {kernel : List Nat} {entry : Nat}
   rw [BootCacheSegmentEntry.linked_refines linked.prologue m i]
   have route := BootCacheSegmentEntry.route_fixed512 (entryLayout entry) i
     (initialFrame m i).mem on lo inside
-  rw [BootCacheSegmentEntry.linked_refines linked.prologue m i]
   simp only [BootCacheSegmentEntry.run, initialFrame,
     Option.some.injEq, Prod.mk.injEq]
   constructor
