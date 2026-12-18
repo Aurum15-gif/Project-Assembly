@@ -16,6 +16,8 @@ DEFAULT REL
 %include "include/paging_alias_guard.inc"
 %include "include/paging_root_set.inc"
 
+%define ELF64_DYNAMIC_TEST_IMAGE_SIZE 0x2000
+
 extern paging_global_lock_try_acquire
 extern paging_global_lock_release
 extern paging_global_mutation_lock
@@ -3526,7 +3528,6 @@ kernel_elf64_map_backing_smoke:
     ret
 
 section .rodata
-%define ELF64_DYNAMIC_TEST_IMAGE_SIZE 0x2000
 align 4096
 kernel_elf64_dynamic_test_image:
     db 0x7F, 'E', 'L', 'F', 2, 1, 1, 0, 0
