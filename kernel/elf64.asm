@@ -3765,7 +3765,7 @@ kernel_elf64_apply_relative_relocations:
     inc r10d
     jmp .resolve_load_scan
 .resolve_load_found:
-    mov qword [r15 + 152], 2
+    mov qword [r15 + 152], 0x20
     mov r10d, [r12 + ELF64_PAGE_PLAN.segment_count]
     xor r11d, r11d
 .resolve_page_scan:
@@ -3774,6 +3774,9 @@ kernel_elf64_apply_relative_relocations:
     imul rax, r11, ELF64_PAGE_SEGMENT_size
     lea rdi, [r12 + ELF64_PAGE_PLAN.segments + rax]
     mov eax, [rdi + ELF64_PAGE_SEGMENT.source_index]
+    mov edx, eax
+    add edx, 0x30
+    mov [r15 + 152], rdx
     cmp eax, [r15 + 104]
     jne .resolve_page_next
     mov qword [r15 + 152], 0x11
