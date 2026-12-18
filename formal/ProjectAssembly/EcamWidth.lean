@@ -227,14 +227,20 @@ theorem refines_spec (mem : ByteMemory) (rdi rsi rax rcx : Nat) (zf cf : Bool) :
           by_cases e : w = 52
           · have notLt52 : ¬ w < 52 := by omega
             by_cases below : rsi < 2 ^ w
-            · simp [run, step, entry, taken, decode_00, decode_02, decode_05, decode_07,
+            · have lit : rsi < 4503599627370496 := by rw [e] at below; exact below
+              have nge : ¬ 4503599627370496 ≤ rsi := by omega
+              simp [run, step, entry, taken, decode_00, decode_02, decode_05, decode_07,
                 decode_14, decode_16, decode_20, decode_23, decode_25, decode_28,
                 decode_30, decode_35, decode_38, decode_41, decode_43, decode_48,
-                h0, h1, hw, w32, h2, h3, e, notLt52, w64, wNonzero, powMod, powDiv, below]
-            · simp [run, step, entry, taken, decode_00, decode_02, decode_05, decode_07,
+                h0, h1, hw, w32, h2, h3, e, notLt52, w64, wNonzero, powMod, powDiv, below,
+                lit, nge]
+            · have lit : ¬ rsi < 4503599627370496 := by rw [e] at below; exact below
+              have ge : 4503599627370496 ≤ rsi := by omega
+              simp [run, step, entry, taken, decode_00, decode_02, decode_05, decode_07,
                 decode_14, decode_16, decode_20, decode_23, decode_25, decode_28,
                 decode_30, decode_35, decode_38, decode_41, decode_49, decode_51,
-                h0, h1, hw, w32, h2, h3, e, notLt52, w64, wNonzero, powMod, powDiv, below]
+                h0, h1, hw, w32, h2, h3, e, notLt52, w64, wNonzero, powMod, powDiv, below,
+                lit, ge]
           · have lt52 : w < 52 := by omega
             by_cases below : rsi < 2 ^ w
             · simp [run, step, entry, taken, decode_00, decode_02, decode_05, decode_07,
