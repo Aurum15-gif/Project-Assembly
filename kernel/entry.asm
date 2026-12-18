@@ -52,6 +52,7 @@ EXTERN kernel_elf64_build_plan
 EXTERN kernel_elf64_test_dynamic_plan
 EXTERN kernel_elf64_copy_interpreter_path
 EXTERN kernel_elf64_interpreter_plan_is_acceptable
+EXTERN kernel_elf64_place_interpreter_plan
 EXTERN ext4_map_extent_block
 EXTERN ext4_read_inode_record
 EXTERN ext4_read_original_range
@@ -12365,7 +12366,20 @@ kernel_run_init:
     call kernel_elf64_interpreter_plan_is_acceptable
     test eax, eax
     jz .init_pt_interp_invalid
-    mov ebx, 0x460                  ; valid target found; disjoint mapping pending
+
+    ; M602: place the actual interpreter above the main image and its brk
+    ; heap, then derive its page-granular descriptors below the mmap arena.
+    mov ebx, 0x470
+    lea rdi, [rel kernel_elf64_test_plan]
+    lea rsi, [rel kernel_elf64_interpreter_plan]
+    call kernel_elf64_place_interpreter_plan
+    test eax, eax
+    jnz .init_failed_status
+    lea rdi, [rel kernel_elf64_interpreter_plan]
+    lea rsi, [rel kernel_elf64_interpreter_page_plan]
+    call kernel_elf64_build_page_plan
+    test eax, eax
+    jnz .init_failed_status
     mov eax, ELF64_STATUS_UNSUPPORTED
     jmp .init_failed_status
 .init_pt_interp_invalid:
@@ -23244,6 +23258,9 @@ kernel_elf64_test_plan:
 alignb 16
 kernel_elf64_interpreter_plan:
     resb ELF64_LOAD_PLAN_size
+alignb 16
+kernel_elf64_interpreter_page_plan:
+    resb ELF64_PAGE_PLAN_size
 alignb 16
 kernel_elf64_test_overlap_plan:
     resb ELF64_LOAD_PLAN_size

@@ -2994,3 +2994,25 @@ namespace traversal, permission decisions, row materialization, the ELF parser,
 or the caller's plan provenance and register setup. The QEMU fixture exercises
 those production paths for missing, static, non-executable and valid interpreter
 targets. Interpreter rebasing, mapping, entry and AT_BASE publication remain open.
+
+
+## M602: linked interpreter rebase arithmetic
+
+`ProjectAssembly.ElfInterpreterPlacement` certifies the three linked bytes
+of `add rax,r12` at
+`kernel_elf64_place_interpreter_plan.interpreter_rebase_entry_add_instruction`.
+The post-link artifact verifier binds that local map symbol to
+`ElfInterpreterPlacement.hex`, and mutation tests reject changed bytes.
+The Lean theorem proves that the modeled 64-bit ADD returns the exact sum with
+CF clear when the validated entry-plus-delta is below (2^{64}).
+
+This is one arithmetic slice of the placement helper, not a proof of its
+scans, arena bounds, two-pass commit, register setup, or caller provenance.
+The theorem assumes RAX already contains the interpreter entry and R12 the
+nonnegative rebase delta; x86 decoding/execution and the artifact verifier
+remain trusted. The QEMU synthetic planner regression and the real Debian
+init path exercise the production helper, including rejection when the main
+image plus brk heap collides with the interpreter arena. No existing tests or
+production instructions were removed. Backing allocation, page-table mapping,
+relocation, interpreter entry and AT_BASE publication remain unproved and
+unimplemented.

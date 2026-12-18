@@ -50,6 +50,7 @@ global kernel_elf64_build_plan
 global kernel_elf64_test_dynamic_plan
 global kernel_elf64_copy_interpreter_path
 global kernel_elf64_interpreter_plan_is_acceptable
+global kernel_elf64_place_interpreter_plan
 global kernel_elf64_build_page_plan
 global kernel_elf64_materialize_backing
 global kernel_elf64_map_backing_smoke
@@ -671,7 +672,91 @@ kernel_elf64_test_dynamic_plan:
     jne .dynamic_test_fail
     cmp qword [rel kernel_elf64_dynamic_test_page_plan + ELF64_PAGE_PLAN.segments + ELF64_PAGE_SEGMENT.page_count], 2
     jne .dynamic_test_fail
+
+    ; Clone the parser-validated PIE as a non-nested interpreter candidate.
+    lea rsi, [rel kernel_elf64_dynamic_test_plan]
+    lea rdi, [rel kernel_elf64_dynamic_test_interpreter_plan]
+    mov ecx, ELF64_LOAD_PLAN_size / 8
+    cld
+    rep movsq
+    mov qword [rel kernel_elf64_dynamic_test_interpreter_plan + ELF64_LOAD_PLAN.interpreter_offset], 0
+    mov qword [rel kernel_elf64_dynamic_test_interpreter_plan + ELF64_LOAD_PLAN.interpreter_size], 0
+    lea rdi, [rel kernel_elf64_dynamic_test_plan]
+    lea rsi, [rel kernel_elf64_dynamic_test_interpreter_plan]
+    call kernel_elf64_interpreter_plan_is_acceptable
+    test eax, eax
+    jz .dynamic_test_fail_pair
+    lea rdi, [rel kernel_elf64_dynamic_test_plan]
+    lea rsi, [rel kernel_elf64_dynamic_test_interpreter_plan]
+    call kernel_elf64_place_interpreter_plan
+    test eax, eax
+    jnz .dynamic_test_fail_place
+    mov rax, ELF64_INTERP_LOAD_BASE
+    cmp qword [rel kernel_elf64_dynamic_test_interpreter_plan + ELF64_LOAD_PLAN.load_bias], rax
+    jne .dynamic_test_fail_fields
+    mov rax, (ELF64_INTERP_LOAD_BASE + 0x200)
+    cmp qword [rel kernel_elf64_dynamic_test_interpreter_plan + ELF64_LOAD_PLAN.entry_point], rax
+    jne .dynamic_test_fail_fields
+    mov rax, (ELF64_INTERP_LOAD_BASE + 0x400)
+    cmp qword [rel kernel_elf64_dynamic_test_interpreter_plan + ELF64_LOAD_PLAN.dynamic_virtual_address], rax
+    jne .dynamic_test_fail_fields
+    mov rax, ELF64_INTERP_LOAD_BASE
+    cmp qword [rel kernel_elf64_dynamic_test_interpreter_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.virtual_address], rax
+    jne .dynamic_test_fail_fields
+    lea rdi, [rel kernel_elf64_dynamic_test_interpreter_plan]
+    lea rsi, [rel kernel_elf64_dynamic_test_interpreter_page_plan]
+    call kernel_elf64_build_page_plan
+    test eax, eax
+    jnz .dynamic_test_fail_page
+    cmp dword [rel kernel_elf64_dynamic_test_interpreter_page_plan + ELF64_PAGE_PLAN.segment_count], 1
+    jne .dynamic_test_fail_page
+    mov rax, (ELF64_INTERP_LOAD_BASE + 0x200)
+    cmp qword [rel kernel_elf64_dynamic_test_interpreter_page_plan + ELF64_PAGE_PLAN.entry_point], rax
+    jne .dynamic_test_fail_page
+    mov rax, ELF64_INTERP_LOAD_BASE
+    cmp qword [rel kernel_elf64_dynamic_test_interpreter_page_plan + ELF64_PAGE_PLAN.segments + ELF64_PAGE_SEGMENT.virtual_page_base], rax
+    jne .dynamic_test_fail_page
+
+    ; The main image's fixed brk heap must fit before the interpreter arena.
+    ; Rejection is atomic: the candidate interpreter plan remains unchanged.
+    lea rsi, [rel kernel_elf64_dynamic_test_plan]
+    lea rdi, [rel kernel_elf64_dynamic_test_interpreter_plan]
+    mov ecx, ELF64_LOAD_PLAN_size / 8
+    cld
+    rep movsq
+    mov qword [rel kernel_elf64_dynamic_test_interpreter_plan + ELF64_LOAD_PLAN.interpreter_offset], 0
+    mov qword [rel kernel_elf64_dynamic_test_interpreter_plan + ELF64_LOAD_PLAN.interpreter_size], 0
+    mov rax, (ELF64_INTERP_LOAD_BASE - ELF64_PAGE_SIZE)
+    mov [rel kernel_elf64_dynamic_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.virtual_address], rax
+    lea rdi, [rel kernel_elf64_dynamic_test_plan]
+    lea rsi, [rel kernel_elf64_dynamic_test_interpreter_plan]
+    call kernel_elf64_place_interpreter_plan
+    test eax, eax
+    jz .dynamic_test_fail_collision
+    cmp qword [rel kernel_elf64_dynamic_test_interpreter_plan + ELF64_LOAD_PLAN.load_bias], ELF64_DYN_LOAD_BASE
+    jne .dynamic_test_fail_atomic
+    cmp qword [rel kernel_elf64_dynamic_test_interpreter_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.virtual_address], ELF64_DYN_LOAD_BASE
+    jne .dynamic_test_fail_atomic
+    mov qword [rel kernel_elf64_dynamic_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.virtual_address], ELF64_DYN_LOAD_BASE
     xor eax, eax
+    jmp .dynamic_test_return
+.dynamic_test_fail_pair:
+    mov eax, 2
+    jmp .dynamic_test_return
+.dynamic_test_fail_place:
+    mov eax, 3
+    jmp .dynamic_test_return
+.dynamic_test_fail_fields:
+    mov eax, 4
+    jmp .dynamic_test_return
+.dynamic_test_fail_page:
+    mov eax, 5
+    jmp .dynamic_test_return
+.dynamic_test_fail_collision:
+    mov eax, 6
+    jmp .dynamic_test_return
+.dynamic_test_fail_atomic:
+    mov eax, 7
     jmp .dynamic_test_return
 .dynamic_test_fail:
     mov eax, 1
@@ -762,6 +847,244 @@ kernel_elf64_interpreter_plan_is_acceptable:
 .interpreter_pair_reject:
     xor eax, eax
     ret
+
+
+
+; M602: place a validated non-nested ET_DYN interpreter in a disjoint arena.
+; RDI = main ET_DYN plan (with PT_INTERP), RSI = interpreter ET_DYN plan.
+; The main image plus its fixed brk heap must end at/below INTERP_LOAD_BASE;
+; the interpreter must end below the process mmap arena. The resulting ranges
+; are therefore disjoint from main, heap, mmap and stack reservations.
+; Returns EAX=0 on success, EAX=1 on rejection. Failure leaves RSI unchanged.
+kernel_elf64_place_interpreter_plan:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 16
+    mov rbx, rdi                    ; main plan
+    mov rbp, rsi                    ; interpreter plan
+
+    test rbx, rbx
+    jz .place_invalid
+    test rbp, rbp
+    jz .place_invalid
+    test rbx, 15
+    jnz .place_invalid
+    test rbp, 15
+    jnz .place_invalid
+    cmp rbx, rbp
+    je .place_invalid
+    cmp dword [rbx + ELF64_LOAD_PLAN.flags], ELF64_PLAN_FLAG_VALID
+    jne .place_invalid
+    cmp dword [rbp + ELF64_LOAD_PLAN.flags], ELF64_PLAN_FLAG_VALID
+    jne .place_invalid
+    cmp dword [rbx + ELF64_LOAD_PLAN.image_type], ELF64_ET_DYN
+    jne .place_invalid
+    cmp dword [rbp + ELF64_LOAD_PLAN.image_type], ELF64_ET_DYN
+    jne .place_invalid
+    cmp qword [rbx + ELF64_LOAD_PLAN.interpreter_size], 0
+    je .place_invalid
+    cmp qword [rbp + ELF64_LOAD_PLAN.interpreter_size], 0
+    jne .place_invalid
+    cmp qword [rbx + ELF64_LOAD_PLAN.dynamic_size], 0
+    je .place_invalid
+    cmp qword [rbp + ELF64_LOAD_PLAN.dynamic_size], 0
+    je .place_invalid
+
+    mov r13d, [rbx + ELF64_LOAD_PLAN.segment_count]
+    test r13d, r13d
+    jz .place_invalid
+    cmp r13d, ELF64_MAX_LOAD_SEGMENTS - ELF64_PROCESS_RESERVE_COUNT
+    ja .place_invalid
+    mov eax, [rbp + ELF64_LOAD_PLAN.segment_count]
+    test eax, eax
+    jz .place_invalid
+    cmp eax, ELF64_MAX_LOAD_SEGMENTS - ELF64_PROCESS_RESERVE_COUNT
+    ja .place_invalid
+    add eax, r13d
+    jc .place_invalid
+    cmp eax, ELF64_MAX_LOAD_SEGMENTS - ELF64_PROCESS_RESERVE_COUNT
+    ja .place_invalid
+
+    ; Find the highest page-rounded main-image end. Its brk heap follows it.
+    mov qword [rsp], 0
+    lea r14, [rbx + ELF64_LOAD_PLAN.segments]
+.place_main_scan:
+    test r13d, r13d
+    jz .place_main_complete
+    mov rax, [r14 + ELF64_LOAD_SEGMENT.virtual_address]
+    mov rcx, [r14 + ELF64_LOAD_SEGMENT.memory_size]
+    test rcx, rcx
+    jz .place_invalid
+    add rax, rcx
+    jc .place_invalid
+    add rax, ELF64_PAGE_MASK
+    jc .place_invalid
+    and rax, ~ELF64_PAGE_MASK
+    cmp rax, [rsp]
+    jbe .place_main_next
+    mov [rsp], rax
+.place_main_next:
+    add r14, ELF64_LOAD_SEGMENT_size
+    dec r13d
+    jmp .place_main_scan
+.place_main_complete:
+    mov rax, [rsp]
+    add rax, (ELF64_PROCESS_HEAP_PAGE_COUNT * ELF64_PAGE_SIZE)
+    jc .place_invalid
+    mov r11, ELF64_INTERP_LOAD_BASE
+    cmp rax, r11
+    ja .place_invalid             ; main image + brk heap would overlap linker
+
+    ; Determine the interpreter's lowest linked page and maximum p_align.
+    mov r13d, [rbp + ELF64_LOAD_PLAN.segment_count]
+    lea r14, [rbp + ELF64_LOAD_PLAN.segments]
+    mov r15, -1                   ; minimum linked page
+    mov rax, ELF64_PAGE_SIZE
+    mov [rsp + 8], rax            ; maximum effective alignment
+.place_interp_scan:
+    test r13d, r13d
+    jz .place_interp_scan_done
+    mov rax, [r14 + ELF64_LOAD_SEGMENT.virtual_address]
+    and rax, ~ELF64_PAGE_MASK
+    cmp rax, r15
+    jae .place_min_ready
+    mov r15, rax
+.place_min_ready:
+    mov rax, [r14 + ELF64_LOAD_SEGMENT.alignment]
+    cmp rax, 1
+    jbe .place_interp_next
+    mov rcx, rax
+    dec rcx
+    test rax, rcx
+    jnz .place_invalid
+    cmp rax, ELF64_DYN_MAX_ALIGNMENT
+    ja .place_invalid
+    cmp rax, [rsp + 8]
+    jbe .place_interp_next
+    mov [rsp + 8], rax
+.place_interp_next:
+    add r14, ELF64_LOAD_SEGMENT_size
+    dec r13d
+    jmp .place_interp_scan
+.place_interp_scan_done:
+    cmp r15, -1
+    je .place_invalid
+    mov rcx, [rsp + 8]
+    dec rcx
+    test r15, rcx
+    jnz .place_invalid           ; lowest page satisfies every p_align
+    mov rax, ELF64_INTERP_LOAD_BASE
+    test rax, rcx
+    jnz .place_invalid           ; fixed arena satisfies every p_align
+    mov r11, ELF64_INTERP_LOAD_BASE
+    cmp r15, r11
+    jae .place_invalid
+    sub rax, r15
+    jc .place_invalid
+    mov r12, rax                 ; delta from the already-rebased low page
+    mov rax, [rbp + ELF64_LOAD_PLAN.load_bias]
+    add rax, r12
+    jc .place_invalid            ; new ELF load bias
+
+    ; Validate the rebased entry and PT_DYNAMIC before changing any field.
+    mov rax, [rbp + ELF64_LOAD_PLAN.entry_point]
+    .interpreter_rebase_entry_add_instruction:
+    add rax, r12
+    jc .place_invalid
+    cmp rax, ELF64_USER_MIN_ADDRESS
+    jb .place_invalid
+    mov r11, ELF64_USER_ADDRESS_LIMIT
+    cmp rax, r11
+    jae .place_invalid
+    mov rax, [rbp + ELF64_LOAD_PLAN.dynamic_virtual_address]
+    add rax, r12
+    jc .place_invalid
+    cmp rax, ELF64_USER_MIN_ADDRESS
+    jb .place_invalid
+    mov rcx, [rbp + ELF64_LOAD_PLAN.dynamic_size]
+    test rcx, rcx
+    jz .place_invalid
+    add rax, rcx
+    jc .place_invalid
+    mov r11, ELF64_USER_ADDRESS_LIMIT
+    cmp rax, r11
+    ja .place_invalid
+
+    ; Validate every rebased PT_LOAD and its rounded end against mmap.
+    mov qword [rsp + 8], 0
+    mov r13d, [rbp + ELF64_LOAD_PLAN.segment_count]
+    lea r14, [rbp + ELF64_LOAD_PLAN.segments]
+.place_interp_extent_scan:
+    test r13d, r13d
+    jz .place_interp_extent_done
+    mov rax, [r14 + ELF64_LOAD_SEGMENT.virtual_address]
+    add rax, r12
+    jc .place_invalid
+    mov r11, ELF64_INTERP_LOAD_BASE
+    cmp rax, r11
+    jb .place_invalid
+    mov rcx, [r14 + ELF64_LOAD_SEGMENT.memory_size]
+    test rcx, rcx
+    jz .place_invalid
+    mov rdx, rax
+    add rdx, rcx
+    jc .place_invalid
+    mov r11, ELF64_USER_ADDRESS_LIMIT
+    cmp rdx, r11
+    ja .place_invalid
+    add rdx, ELF64_PAGE_MASK
+    jc .place_invalid
+    and rdx, ~ELF64_PAGE_MASK
+    mov r11, ELF64_PROCESS_MMAP_BASE
+    cmp rdx, r11
+    ja .place_invalid
+    cmp rdx, [rsp + 8]
+    jbe .place_interp_extent_next
+    mov [rsp + 8], rdx
+.place_interp_extent_next:
+    add r14, ELF64_LOAD_SEGMENT_size
+    dec r13d
+    jmp .place_interp_extent_scan
+.place_interp_extent_done:
+
+    ; All checks passed. Commit the same delta to every absolute ELF address.
+    mov rax, [rbp + ELF64_LOAD_PLAN.load_bias]
+    add rax, r12
+    mov [rbp + ELF64_LOAD_PLAN.load_bias], rax
+    mov rax, [rbp + ELF64_LOAD_PLAN.entry_point]
+    add rax, r12
+    mov [rbp + ELF64_LOAD_PLAN.entry_point], rax
+    mov rax, [rbp + ELF64_LOAD_PLAN.dynamic_virtual_address]
+    add rax, r12
+    mov [rbp + ELF64_LOAD_PLAN.dynamic_virtual_address], rax
+    mov r13d, [rbp + ELF64_LOAD_PLAN.segment_count]
+    lea r14, [rbp + ELF64_LOAD_PLAN.segments]
+.place_commit_segments:
+    test r13d, r13d
+    jz .place_success
+    add qword [r14 + ELF64_LOAD_SEGMENT.virtual_address], r12
+    add r14, ELF64_LOAD_SEGMENT_size
+    dec r13d
+    jmp .place_commit_segments
+.place_success:
+    xor eax, eax
+    jmp .place_return
+.place_invalid:
+    mov eax, 1
+.place_return:
+    add rsp, 16
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
 
 
 kernel_elf64_build_page_plan:
@@ -5011,6 +5334,12 @@ kernel_elf64_dynamic_test_plan:
     resb ELF64_LOAD_PLAN_size
 alignb 16
 kernel_elf64_dynamic_test_page_plan:
+    resb ELF64_PAGE_PLAN_size
+alignb 16
+kernel_elf64_dynamic_test_interpreter_plan:
+    resb ELF64_LOAD_PLAN_size
+alignb 16
+kernel_elf64_dynamic_test_interpreter_page_plan:
     resb ELF64_PAGE_PLAN_size
 alignb 8
 kernel_elf64_initial_stack_rsp:

@@ -392,3 +392,24 @@ The parser runs once per image load, not in the interrupt, scheduler, or input
 hot path. Its bounded header/segment scans add process-startup work only; no
 steady-state click-to-photon or audio latency is added by this validation
 milestone.
+
+
+## M602 disjoint interpreter placement
+
+The resolved, non-nested ET_DYN interpreter is rebased into the fixed
+`ELF64_INTERP_LOAD_BASE` arena at `0x0000001000000000`. The arena is aligned
+to the maximum supported PT_LOAD alignment (1 GiB). Before changing the
+interpreter plan, the kernel checks that the page-rounded main-image end plus
+the fixed 256-page brk heap ends below this arena. It then checks that the
+rebased interpreter entry, PT_DYNAMIC extent and every PT_LOAD remain in
+canonical user space and that the highest page-rounded interpreter extent
+ends below the process mmap arena. This establishes disjoint main-image,
+heap, interpreter, mmap and stack ranges without guessing page-permission
+merges. The interpreter's own page planner then rejects any internal
+same-page PT_LOAD overlap.
+
+The M602 synthetic PT_INTERP QEMU init case parses a separate interpreter ELF
+file, performs this placement, and builds its page plan. It deliberately stops before physical
+backing allocation, page-table mapping, relocations, interpreter entry or
+nonzero AT_BASE publication. Serial status `0x473` means placement and page
+planning succeeded; it is not a Debian login-shell pass.

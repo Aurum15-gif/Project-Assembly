@@ -5,7 +5,7 @@ on:
     branches: [main]
     paths-ignore: ['docs/**']
   pull_request:
-    paths-ignore: ['**.md', 'docs/**']
+    paths-ignore: ['docs/**']
   workflow_dispatch:
 
 # A newer push to the same branch or PR cancels the older, now-stale run.

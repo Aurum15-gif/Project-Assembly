@@ -10,6 +10,9 @@
 %define ELF64_ET_EXEC                   2
 %define ELF64_ET_DYN                    3
 %define ELF64_DYN_LOAD_BASE             0x0000000040000000
+; Main PIEs occupy the low arena; the dynamic linker is rebased above the
+; main image and its fixed brk heap, below the process mmap arena.
+%define ELF64_INTERP_LOAD_BASE          0x0000001000000000
 %define ELF64_DYN_MAX_ALIGNMENT         0x40000000
 %define ELF64_MAX_INTERPRETER_BYTES     4096
 %define ELF64_EM_X86_64                 62
@@ -97,6 +100,12 @@
 %define ELF64_PROCESS_RESERVE_COUNT      3
 %define ELF64_PROCESS_STACK_BASE         (ELF64_PROCESS_STACK_TOP - (ELF64_PROCESS_STACK_PAGE_COUNT * ELF64_PAGE_SIZE))
 %define ELF64_PROCESS_MMAP_BASE          (ELF64_PROCESS_MMAP_LIMIT - (ELF64_PROCESS_MMAP_PAGE_COUNT * ELF64_PAGE_SIZE))
+%if (ELF64_INTERP_LOAD_BASE & (ELF64_DYN_MAX_ALIGNMENT - 1)) != 0
+    %error "interpreter arena must satisfy the maximum supported PT_LOAD alignment"
+%endif
+%if (ELF64_INTERP_LOAD_BASE + (ELF64_PROCESS_HEAP_PAGE_COUNT * ELF64_PAGE_SIZE)) >= ELF64_PROCESS_MMAP_BASE
+    %error "interpreter arena must leave the mmap and stack reservations disjoint"
+%endif
 ; Linux bounds: argv and envp strings may use at most a quarter of the stack.
 %define ELF64_EXEC_MAX_STRINGS           64
 %define ELF64_EXEC_MAX_STRING_BYTES      ((ELF64_PROCESS_STACK_PAGE_COUNT * ELF64_PAGE_SIZE) / 4)

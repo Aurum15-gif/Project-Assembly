@@ -15,6 +15,7 @@ ELF64_MAX_LOAD_SEGMENTS = 16
 ELF64_ET_EXEC = 2
 ELF64_ET_DYN = 3
 ELF64_DYN_LOAD_BASE = 0x0000000040000000
+ELF64_INTERP_LOAD_BASE = 0x0000001000000000
 ELF64_DYN_MAX_ALIGNMENT = 0x40000000
 ELF64_MAX_INTERPRETER_BYTES = 4096
 ELF64_EM_X86_64 = 62
@@ -358,6 +359,103 @@ def validate_interpreter_pair(main_plan: LoadPlan, interpreter_image: bytes | by
     if len(main_plan.segments) + len(interpreter_plan.segments) > ELF64_MAX_LOAD_SEGMENTS - 3:
         raise ElfPlanError(ELF64_STATUS_CAPACITY, "main and interpreter images leave no room for process reserves")
     return interpreter_plan
+
+
+
+def place_interpreter_plan(main_plan: LoadPlan, interpreter_plan: LoadPlan) -> LoadPlan:
+    """Rebase a validated ET_DYN interpreter into its disjoint process arena.
+
+    The main image plus its fixed brk heap must end below the interpreter
+    arena. The interpreter must end below the fixed mmap arena. This leaves
+    independent main-image, heap, interpreter, mmap and stack intervals.
+    """
+    if (
+        not isinstance(main_plan, LoadPlan)
+        or not isinstance(interpreter_plan, LoadPlan)
+        or main_plan.image_type != ELF64_ET_DYN
+        or main_plan.interpreter_size <= 0
+        or main_plan.dynamic_size <= 0
+        or interpreter_plan.image_type != ELF64_ET_DYN
+        or interpreter_plan.interpreter_size != 0
+        or interpreter_plan.interpreter_offset is not None
+        or interpreter_plan.dynamic_size <= 0
+        or not main_plan.segments
+        or not interpreter_plan.segments
+        or len(main_plan.segments) + len(interpreter_plan.segments) > ELF64_MAX_LOAD_SEGMENTS - 3
+    ):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "invalid main/interpreter plan pair")
+
+    page_mask = ELF64_PAGE_SIZE - 1
+    main_end = 0
+    for segment in main_plan.segments:
+        if segment.memory_size <= 0:
+            raise ElfPlanError(ELF64_STATUS_INVALID, "empty main PT_LOAD")
+        end = segment.virtual_address + segment.memory_size
+        if end >= (1 << 64) or end <= segment.virtual_address:
+            raise ElfPlanError(ELF64_STATUS_INVALID, "main PT_LOAD range overflows")
+        main_end = max(main_end, (end + page_mask) & ~page_mask)
+    heap_end = main_end + ELF64_PROCESS_HEAP_PAGE_COUNT * ELF64_PAGE_SIZE
+    if heap_end >= (1 << 64) or heap_end > ELF64_INTERP_LOAD_BASE:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "main image and brk heap collide with interpreter arena")
+
+    min_page = min(segment.virtual_address & ~page_mask for segment in interpreter_plan.segments)
+    max_alignment = ELF64_PAGE_SIZE
+    for segment in interpreter_plan.segments:
+        alignment = segment.alignment
+        if alignment > 1:
+            if alignment & (alignment - 1):
+                raise ElfPlanError(ELF64_STATUS_INVALID, "interpreter PT_LOAD alignment is not a power of two")
+            if alignment > ELF64_DYN_MAX_ALIGNMENT:
+                raise ElfPlanError(ELF64_STATUS_CAPACITY, "interpreter PT_LOAD alignment exceeds the bounded arena")
+            max_alignment = max(max_alignment, alignment)
+    if min_page & (max_alignment - 1) or ELF64_INTERP_LOAD_BASE & (max_alignment - 1):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "interpreter arena does not satisfy PT_LOAD alignment")
+    if min_page >= ELF64_INTERP_LOAD_BASE:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "interpreter link-time origin exceeds its arena")
+    delta = ELF64_INTERP_LOAD_BASE - min_page
+    new_bias = interpreter_plan.load_bias + delta
+    if new_bias >= (1 << 64):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "interpreter load bias overflows")
+
+    new_entry = interpreter_plan.entry_point + delta
+    new_dynamic = interpreter_plan.dynamic_virtual_address
+    if new_dynamic is None:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "interpreter has no PT_DYNAMIC address")
+    new_dynamic += delta
+    if (
+        new_entry >= (1 << 64)
+        or not (ELF64_USER_MIN_ADDRESS <= new_entry < ELF64_USER_ADDRESS_LIMIT)
+        or new_dynamic >= (1 << 64)
+        or new_dynamic < ELF64_USER_MIN_ADDRESS
+        or new_dynamic + interpreter_plan.dynamic_size >= (1 << 64)
+        or new_dynamic + interpreter_plan.dynamic_size > ELF64_USER_ADDRESS_LIMIT
+    ):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "rebased interpreter metadata exceeds user space")
+
+    rebased_segments: list[LoadSegment] = []
+    for segment in interpreter_plan.segments:
+        address = segment.virtual_address + delta
+        end = address + segment.memory_size
+        if (
+            address >= (1 << 64)
+            or address < ELF64_INTERP_LOAD_BASE
+            or end >= (1 << 64)
+            or end <= address
+            or end > ELF64_USER_ADDRESS_LIMIT
+        ):
+            raise ElfPlanError(ELF64_STATUS_INVALID, "rebased interpreter PT_LOAD exceeds user space")
+        page_end = (end + page_mask) & ~page_mask
+        if page_end >= (1 << 64) or page_end > ELF64_PROCESS_MMAP_BASE:
+            raise ElfPlanError(ELF64_STATUS_INVALID, "interpreter image collides with mmap arena")
+        rebased_segments.append(replace(segment, virtual_address=address))
+
+    return replace(
+        interpreter_plan,
+        entry_point=new_entry,
+        load_bias=new_bias,
+        dynamic_virtual_address=new_dynamic,
+        segments=tuple(rebased_segments),
+    )
 
 
 def build_page_plan(plan: LoadPlan) -> PagePlan:

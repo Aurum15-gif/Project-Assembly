@@ -9,8 +9,9 @@ from dataclasses import replace
 from elf64_model import ELF64_ET_DYN, inspect_elf64_metadata
 from inspect_debian_elf import inspect_debian_root
 from elf64_model import (
-    ELF64_DYN_LOAD_BASE, ELF64_PT_DYNAMIC, ELF64_PT_INTERP, copy_interpreter_path,
-    validate_interpreter_pair,
+    ELF64_DYN_LOAD_BASE, ELF64_INTERP_LOAD_BASE, ELF64_PROCESS_HEAP_PAGE_COUNT,
+    ELF64_PROCESS_MMAP_BASE, ELF64_PAGE_SIZE, ELF64_PT_DYNAMIC, ELF64_PT_INTERP,
+    copy_interpreter_path, place_interpreter_plan, validate_interpreter_pair,
     ELF64_PF_R, ELF64_PF_W, ELF64_PF_X,
 )
 
@@ -316,7 +317,6 @@ from elf64_model import (
     ELF64_AT_NULL,
     ELF64_AT_PAGESZ,
     ELF64_AT_ENTRY,
-    ELF64_PAGE_SIZE,
     ELF64_PAGE_MAP_NX,
     ELF64_PAGE_MAP_USER,
     ELF64_PAGE_MAP_PWT,
@@ -527,6 +527,58 @@ class Elf64LoadPlanTests(unittest.TestCase):
         with self.assertRaises(ElfPlanError) as invalid_main:
             validate_interpreter_pair(build_load_plan(make_elf()), make_dynamic_pie(interpreter=None))
         self.assertEqual(invalid_main.exception.status, ELF64_STATUS_UNSUPPORTED)
+
+
+    def test_interpreter_is_rebased_above_main_image_and_heap(self) -> None:
+        main = build_load_plan(make_dynamic_pie())
+        interpreter = build_load_plan(make_dynamic_pie(interpreter=None))
+        placed = place_interpreter_plan(main, interpreter)
+        self.assertEqual(placed.load_bias, ELF64_INTERP_LOAD_BASE)
+        self.assertEqual(placed.entry_point, ELF64_INTERP_LOAD_BASE + 0x200)
+        self.assertEqual(placed.dynamic_virtual_address, ELF64_INTERP_LOAD_BASE + 0x2080)
+        self.assertEqual(
+            [segment.virtual_address for segment in placed.segments],
+            [ELF64_INTERP_LOAD_BASE, ELF64_INTERP_LOAD_BASE + 0x2000],
+        )
+        main_pages = build_page_plan(main)
+        interpreter_pages = build_page_plan(placed)
+        main_end = max(
+            segment.virtual_page_base + segment.page_count * ELF64_PAGE_SIZE
+            for segment in main_pages.segments
+        )
+        self.assertLessEqual(
+            main_end + ELF64_PROCESS_HEAP_PAGE_COUNT * ELF64_PAGE_SIZE,
+            interpreter_pages.segments[0].virtual_page_base,
+        )
+        self.assertLess(
+            max(s.virtual_page_base + s.page_count * ELF64_PAGE_SIZE for s in interpreter_pages.segments),
+            ELF64_PROCESS_MMAP_BASE,
+        )
+
+    def test_interpreter_placement_rejects_main_heap_collision_without_mutation(self) -> None:
+        main = build_load_plan(make_dynamic_pie())
+        interpreter = build_load_plan(make_dynamic_pie(interpreter=None))
+        colliding_main = replace(
+            main,
+            segments=(replace(main.segments[0], virtual_address=ELF64_INTERP_LOAD_BASE - 0x1000),),
+        )
+        with self.assertRaisesRegex(ElfPlanError, "heap"):
+            place_interpreter_plan(colliding_main, interpreter)
+        self.assertEqual(interpreter.load_bias, ELF64_DYN_LOAD_BASE)
+        self.assertEqual(interpreter.segments[0].virtual_address, ELF64_DYN_LOAD_BASE)
+
+    def test_interpreter_placement_rejects_mmap_collision_and_bad_alignment(self) -> None:
+        main = build_load_plan(make_dynamic_pie())
+        interpreter = build_load_plan(make_dynamic_pie(interpreter=None))
+        too_large = replace(
+            interpreter.segments[0],
+            memory_size=ELF64_PROCESS_MMAP_BASE - ELF64_INTERP_LOAD_BASE + ELF64_PAGE_SIZE,
+        )
+        with self.assertRaisesRegex(ElfPlanError, "mmap"):
+            place_interpreter_plan(main, replace(interpreter, segments=(too_large,)))
+        bad_alignment = replace(interpreter.segments[0], alignment=0x3000)
+        with self.assertRaisesRegex(ElfPlanError, "power of two"):
+            place_interpreter_plan(main, replace(interpreter, segments=(bad_alignment,)))
 
     def test_pie_interpreter_path_is_bounded_absolute_and_terminated(self) -> None:
         for path in (
