@@ -17485,7 +17485,7 @@ kernel_user_exit_handler:
 ; ESI selects a DWORD in the current task's identity record. EDX=1 requests
 ; Linux getpgid/getsid PID validation; PID 0 means the current task.
 .sys_task_identity_read:
-kernel_user_task_identity_base_instruction:
+.task_identity_base_instruction:
     lea rdi, [rel kernel_user_init_task_identity]
     test edx, edx
     jz .sys_task_identity_load
@@ -17495,7 +17495,7 @@ kernel_user_task_identity_base_instruction:
     cmp eax, [rdi + LINUX_TASK_IDENTITY.pid]
     jne .sys_task_identity_esrch
 .sys_task_identity_load:
-kernel_user_task_identity_read_instruction:
+.task_identity_read_instruction:
     mov eax, [rdi + rsi]
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax

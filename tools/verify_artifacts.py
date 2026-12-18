@@ -1866,7 +1866,7 @@ def validate_linux_task_identity(kernel: bytes, map_text: str, text_start: int, 
     if kernel[record:record + len(record_expected)] != record_expected:
         fail("Linux task identity record differs from its Lean certificate")
 
-    base_start = _map_value(map_text, "kernel_user_task_identity_base_instruction")
+    base_start = _map_value(map_text, "kernel_user_exit_handler.task_identity_base_instruction")
     base_expected = bytes.fromhex(LINUX_TASK_IDENTITY_BASE_HEX.read_text(encoding="ascii"))
     if len(base_expected) != 7 or not text_start <= base_start < base_start + 7 <= text_end:
         fail("Linux task identity base certificate window is invalid")
@@ -1875,7 +1875,7 @@ def validate_linux_task_identity(kernel: bytes, map_text: str, text_start: int, 
     if base_start + 7 + displacement != record:
         fail("Linux task identity base does not target the identity record")
 
-    read_start = _map_value(map_text, "kernel_user_task_identity_read_instruction")
+    read_start = _map_value(map_text, "kernel_user_exit_handler.task_identity_read_instruction")
     read_expected = bytes.fromhex(LINUX_TASK_IDENTITY_READ_HEX.read_text(encoding="ascii"))
     if len(read_expected) != 3 or not text_start <= read_start < read_start + 3 <= text_end:
         fail("Linux task identity read certificate window is invalid")

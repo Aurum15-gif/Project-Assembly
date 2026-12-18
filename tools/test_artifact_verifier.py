@@ -176,7 +176,7 @@ ELF_INTERPRETER_BASE_PUBLISH_START = 0x1208
 ELF_INTERPRETER_ENTRY_STORE_START = 0x1210
 LINUX_TASK_IDENTITY_BASE_START = 0x1220
 LINUX_TASK_IDENTITY_READ_START = 0x1227
-LINUX_TASK_IDENTITY_RECORD_START = 0x4F000
+LINUX_TASK_IDENTITY_RECORD_START = 0x50020
 SECTION_ENTRY = 0x3DDC9
 PLAN_ENTRY = 0x3E38C
 EMIT_ENTRY = 0x3DC3F
@@ -609,8 +609,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (ELF_INTERPRETER_BASE_PUBLISH_START, "kernel_run_init.dynamic_interp_base_publish_instruction"),
         (ELF_INTERPRETER_ENTRY_STORE_START, "kernel_run_init.dynamic_interp_entry_store_instruction"),
         (0x52000, "kernel_elf64_process_state"),
-        (LINUX_TASK_IDENTITY_BASE_START, "kernel_user_task_identity_base_instruction"),
-        (LINUX_TASK_IDENTITY_READ_START, "kernel_user_task_identity_read_instruction"),
+        (LINUX_TASK_IDENTITY_BASE_START, "kernel_user_exit_handler.task_identity_base_instruction"),
+        (LINUX_TASK_IDENTITY_READ_START, "kernel_user_exit_handler.task_identity_read_instruction"),
         (LINUX_TASK_IDENTITY_RECORD_START, "kernel_user_init_task_identity"),
         (ELF_INTERPRETER_PATH_COPY_START, "kernel_elf64_copy_interpreter_path.interpreter_path_copy_instruction"),
         (ELF_INTERPRETER_PAIR_START, "kernel_elf64_interpreter_plan_is_acceptable"),
