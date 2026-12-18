@@ -85,11 +85,16 @@ runtime-test evidence only; they do not prove the NASM implementation.
 
 The M595 Debian run reached `kernel_elf64_build_plan` and returned
 `ELF64_STATUS_UNSUPPORTED` for the unmodified dynamic `/init` image.
-M596 inspects the real `PT_INTERP`, `PT_DYNAMIC` and `ET_DYN` contract but
-does not change the kernel loader. Dynamic interpreter mapping, load-bias
-calculation, `AT_BASE` publication, and dynamic-linker syscalls remain both
-unimplemented and unproved. No complete formal-verification claim is made
-for the ELF64 loader or Stage 7 userland.
+M596 inspects the real `PT_INTERP`, `PT_DYNAMIC` and `ET_DYN` contract.
+M597 changes `kernel_elf64_build_plan` and
+`kernel_elf64_build_page_plan` to derive a bounded ET_DYN load bias, rebase
+PT_LOAD ranges, and validate PT_INTERP/PT_DYNAMIC metadata. A synthetic
+linked QEMU fixture exercises those NASM paths, while Python tests exercise
+the reference model. Neither is a machine-checked implementation-refinement
+proof. The ELF64 NASM changes therefore remain outside Lean coverage.
+Interpreter mapping, dynamic relocations, `AT_BASE` publication, and
+dynamic-linker syscalls remain unimplemented and unproved. No complete
+formal-verification claim is made for the ELF64 loader or Stage 7 userland.
 
 ## Explicit proof boundary
 
