@@ -1,0 +1,14 @@
+M416 — Snapshot access checks
+=============================
+
+Implement access/faccessat/faccessat2 over the existing namespace. Check
+final-inode R/W/X mode bits by owner, group (including supplementary groups)
+and other, with real-ID versus AT_EACCESS credential selection and bounded
+DAC capability overrides. Resolve symlinks by default; support final-link
+nofollow, empty-path ext4 descriptors, cwd, invalid modes and flags.
+Queries do not mutate the namespace or credentials. Add behavioral model
+regressions for mode selection, capabilities, symlinks and descriptors.
+Full path-component search permission, ACLs, permission enforcement in
+other operations, non-ext4 empty-path queries, metadata mutation, persistence
+and BusyBox execution remain outstanding. Local native validation unavailable;
+self-hosted validation is authoritative.

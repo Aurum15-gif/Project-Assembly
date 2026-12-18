@@ -1,0 +1,23 @@
+# Assembly M150 progress
+
+- Branch: `work/m150-verify-paging-mode-snapshot`
+- Base: M149 validated progress commit `caea67be57097acc7639ba8dd0ee7919e0ccccb0`
+- Scope: add a read-only consistency gate for the M149 live paging/segment-base snapshot against the active paging context and inactive candidate.
+- Added `ADDRESS_SPACE_BUILD_ERROR_CPU_MODE` and standalone `address_space_build_verify_cpu_state` in `kernel/mm/address_space_build.asm`.
+- The verifier calls `paging_space_validate_pair` to revalidate the current live CR0/CR3/CR4/EFER, the active/candidate mode relationship, PCID-0 policy, root ownership, and inactive-root status. It requires the captured CR0/CR3/CR4/EFER to match the freshly validated active PAGING_INFO and checks candidate root identity against the sealed build record.
+- Enforces CR0.PE/PG/WP; CR4.PAE; EFER.LME/LMA/NXE; LA57 and PGE metadata; PCIDE/PAGING_FLAG_PCID consistency; PCID 0; CR3 root/physical-width consistency; reserved low/high bits; and CR3 no-flush bit clear.
+- Re-reads IA32_FS_BASE, IA32_GS_BASE, and IA32_KERNEL_GS_BASE and compares them to the capture. Every nonzero base is checked as a supervisor identity-mapped NX data anchor in the candidate. Anchor validation allows 4-KiB, 2-MiB, and 1-GiB WB/PAT0 non-global leaves, with the leaf-specific PAT bit position. It accepts writable or read-only data pages and does not claim to prove every offset-based segment reference.
+- M148's `address_space_build_verify_descriptor_state` now composes M147 range verification and M150 CPU-state verification before parsing GDT/TSS/IDT bytes.
+- Updated `tools/test_address_space_build.py` with source-contract checks for current-snapshot revalidation, mode/PCID/W^X requirements, CR3 reserved/no-flush policy, segment MSR freshness and mapping anchors, large-page PAT policy, and the absence of state-changing instructions or startup/READY integration.
+- Updated `docs/TRANSITION_STATE_CAPTURE.md`, `docs/ADDRESS_SPACE_TRANSITION_AUDIT.md`, and `docs/ADDRESS_SPACE_ACTIVATION.md`.
+- The verifier is not called by startup or the activation READY path. It performs no CR writes, WRMSR, TLB invalidations, descriptor writes, or CR3 switch. Ordinary QEMU startup does not execute this standalone audit.
+- CI: GitHub Actions run 149 (run ID 48876804003) PASS for commit
+  fc8fd8a7e01fb007e2917fd55d1cd8a52417bf56. All 16 workflow steps passed:
+  toolchain readiness, source/ABI/build audits, boot regressions, transactional
+  build tests, firmware and memory/paging/address-space suites, native
+  assembly/link, OVMF/QEMU boot, report/artifact collection, and required-
+  outcome enforcement.
+- Scope caveat: QEMU validates the unchanged ordinary startup path. It does
+  not call address_space_build_verify_cpu_state or the composed descriptor
+  audit. The new routines passed source-contract tests and native assembly/
+  link only; no activation or CR3 switch was performed.

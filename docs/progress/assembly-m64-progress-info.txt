@@ -1,0 +1,9 @@
+Milestone 64 — PCIe ECAM UEFI MMIO ownership preflight
+======================================================
+
+Backfilled from the legacy milestone archive during documentation consolidation. The original summary is preserved below; this migration does not add new implementation or validation claims.
+
+- Added `pcie_ecam_validate_resource_ownership`, a fail-closed cross-check between one MCFG allocation and the complete UEFI physical-memory inventory. It requires a single `EFI_MEMORY_MAPPED_IO` descriptor to contain the entire aperture, requires the descriptor to advertise UC without WB, and rejects all other descriptor overlaps and all four boot-reservation intersections.
+- The ownership preflight rejects partial or truncated memory/MCFG inventories and malformed descriptor/reservation metadata. Adjacent descriptors are not merged to claim an aperture.
+- This is a firmware memory-map provenance check, not a live resource allocator: it does not inspect PCI host-bridge resource windows, reserve the range, install page tables, verify resulting translations, or access ECAM. It is linked but not called by startup.
+- Added 32 reference/source-contract tests for single-owner containment, alias conflicts, partial/split ownership, cache attributes, reservation overlaps, and malformed metadata.

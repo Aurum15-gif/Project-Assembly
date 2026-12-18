@@ -1,0 +1,34 @@
+M553 — Raw memory-map page-rounded extent and emission
+
+BootPlannerRawMapPage.lean binds the 193-byte slice at planner PC 0x869
+through 0x92a (exclusive), containing 41 instructions, the stage-6
+diagnostic write, three helper CALLs and seven rejection branches.
+The kernel checks 11 relative destinations and seven immediate operands,
+including both sign-extended page masks and the rounding addend. The
+model records the saved base before either carry guard and the saved
+length only on the ready path. It connects the prior M544 BootInfo
+snapshot and raw extent to the rounded-page request, proves both carry
+rejections, the zero-pointer/size rejection, containment, positive
+page-aligned length and nonwrapping end, and composes the descriptor
+lookup, WB check and range publication with explicit short-circuit
+outcomes. The rounded ADD still requires its independent carry guard.
+
+The model uses natural-number page-floor semantics for the two ANDs.
+Mapped snapshot stability, actual register/flag correspondence, physical
+scratch locals, CALL/RET and callee semantics and diagnostic stores
+remain explicit refinement obligations. No production instructions change
+or tests retire. Next certify the optional SIPI/AP trampoline page
+descriptor/cache/emission sequence.
+
+Local objdump and Python extraction from the successful M547 native
+artifact verified all 193 bytes and 41 instruction boundaries; signed
+displacement and immediate checks confirmed all 11 targets and seven
+operands. NASM, Lean and QEMU are unavailable locally; exact-head CI is
+authoritative.
+
+M553 exact-head validation: PR #483, head 1b3b54f9d966464514398ee60c0188fbf6bfe605,
+Actions run 50045462884. Lean 4.37.0 built 115 jobs, axiom audit checked
+6,052 declarations with only allowlisted propext, Classical.choice and
+Quot.sound; unchecked-proof fixture rejected. Both mandatory jobs passed,
+including assembly/link, QEMU/OVMF boot and fault-path validation.
+Auto-merge commit 3936550c0e5159bf13f4be08a49f30e73fa3806a.

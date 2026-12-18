@@ -1,0 +1,23 @@
+Milestone 177 — final allocator-RAM direct-map rewalk
+
+Branch: work/m177-direct-map-final-rewalk
+Scope: kernel/mm/address_space_build.asm, Python reference/source tests,
+README and address-space/direct-map documentation.
+
+Added address_space_build_verify_direct_mappings. It validates the direct-map
+range plan and installer accounting, confirms the candidate root and committed
+byte total, re-proves effective WB for each physical extent using the live
+PAT/MTRR snapshot, then re-walks each expected 4-KiB boundary or 2-MiB interior
+leaf for exact translation, size, supervisor RW/NX permissions, PAT index zero,
+and Global=0.
+
+The verifier is called during address_space_build_seal and again immediately
+before activation-readiness checks. It does not change CR3 or TLB state. The
+generic lifecycle ledger remains 4-KiB-only and does not claim direct-map
+large-leaf unmap support.
+
+Reference coverage includes aligned and unaligned extents, boundary fragments,
+missing/altered translations, permission and cache-selector drift, effective
+WB rejection, and physical holes.
+
+GitHub Actions: both native validation runs passed, including source/reference tests, assembly/link, OVMF QEMU boot, and NMI, machine-check, and double-fault delivery checks.

@@ -1,0 +1,21 @@
+Milestone 199 — AP online admission
+
+Behavior added
+- The AP idle thread continues to publish RUNNING after its IRETQ entry, then waits with IF clear for an explicit BSP admission request.
+- BSP installs the immutable TLB-IPI callback and passes its real self-delivery smoke before requesting AP admission.
+- The request is published in the AP's CPU-local scheduler flags with OFFLINE|ADMIT_REQUEST.
+- Before publishing RUNNING, the AP validates its IA32_APIC_BASE physical base and mode. If the BSP uses x2APIC and the AP is still in xAPIC mode, it verifies CPUID x2APIC support and enables x2APIC locally. It then reads back TPR=0 and SVR=0x1FF through xAPIC MMIO or x2APIC MSRs. It does not enable the local timer.
+- The AP calls paging_smp_cpu_online itself with its APIC ID, current CR3 physical root, and startup root-set generation.
+- The guarded SMP API requires the AP's own APIC ID, IF clear, a matching live CR3, the immutable TLB-IPI sender, an active root descriptor, a PRESENT/OFFLINE CPU record, an empty shootdown mailbox, and the owner-aware global mutation lock.
+- The API publishes active-root metadata and the CPU ONLINE flag, increments online_count, and releases the lock. The AP then publishes its local ONLINE flag, executes STI, publishes INTERRUPTS_ENABLED, and waits in an STI/HLT loop.
+- BSP waits with a finite budget for the AP's ONLINE and INTERRUPTS_ENABLED flags, verifies the matching APIC ID, and requires online_count == 2.
+- The no-AP path emits an explicit admission-skipped marker and retains online_count == 1.
+
+Boundary
+- The AP can now receive maskable interrupts, including the existing TLB IPI vector. A real remote shootdown is not yet exercised by this milestone.
+- The AP local timer remains disabled. Per-CPU timer ticks and preemptive scheduler dispatch are future work.
+- Stage 3 remains incomplete until all QEMU vCPUs are online and execute threads.
+
+Validation
+- Local make check and make native-build could not be run: no local repository checkout or NASM/QEMU/OVMF toolchain is available in this environment.
+- Native validation run #2925 passed source/ABI/build-manifest audits, boot/artifact regression tests, transactional build tests, firmware/ACPI tests, memory/paging tests, native assembly/link, QEMU UEFI boot with AP online admission, NMI, machine-check, double-fault/IST1, and final enforcement.

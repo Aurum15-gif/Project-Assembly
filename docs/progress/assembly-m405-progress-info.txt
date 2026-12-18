@@ -1,0 +1,15 @@
+M405 — Volatile snapshot file unlink
+====================================
+
+Implement unlink and zero-flag unlinkat against the parent and basename,
+preserving unrelated hard links and open descriptions. Clear deleted
+directory records without changing their length, decrement link counts,
+and retain detached nodes/backing so open descriptors remain usable.
+Reference tests cover dirfd deletion, hard links, symlinks, fstat, name
+reuse, and I/O through the original descriptor. The CPL3 probe removes
+the file created in M403 while it is still open, checks ENOENT and zero
+links, then reads its data. Node/arena reclamation, rmdir and disk
+writeback remain deferred.
+
+Validation: no local checkout/native toolchain available; authoritative
+self-hosted validation required. BusyBox completion remains outstanding.

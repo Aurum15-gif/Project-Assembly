@@ -1,0 +1,29 @@
+M586 — Certify capture pointer extents and pairwise disjointness
+
+BootCacheCaptureExtents.lean models a typed, contiguous 63-instruction
+listing for the 267 linked bytes immediately after M585 (offsets +0x97
+through +0x1A2). The instruction encoder is byte-exact apart from ten
+rel32 displacements, which are decoded and bound to the four
+capture_overflow and six capture_input branches. All twelve short JAE
+edges are checked locally and independently by the artifact verifier.
+
+The interpreter proves the four checked exclusive-end calculations and
+their corresponding stack-local QWORD stores: CPU_INFO +64, PAGING_INFO
++64, CACHE_POLICY_INFO +152, and range storage capacity ×24. It then
+proves each of the six inlined pairwise half-open overlap checks reaches
+capture_input exactly when both strict inequalities hold, otherwise
+continuing to the next check. M585's accepted capacity 1–32 makes IMUL
+exact. The local stack prefix must be mapped and disjoint from caller
+objects before its stores can be separated from those objects; pointer
+register values are interpreted as architectural 64-bit values.
+
+Caller and alternate direct-map arena provenance, normalization, hardware
+reads, live re-walk, block copy, reference updates, pinning and
+reclamation remain open. No production instructions change and no tests
+are retired. The artifact verifier checks every linked byte, ten near
+branch targets and twelve short branch targets, with mutation and
+misdirection regression tests. Exact-head validation passed on 6752baa765c766ae232321e3eb71a2ebfaeee628,
+workflow 50157470673: 208 Lean jobs, 11359 audited declarations within the
+allowlist, unchecked-proof negative fixture rejected, native build and
+QEMU/OVMF boot passed. Automatically merged as b9e9b3a6a9d478c8132d38ab58eb491d3f83745e.
+The optional Debian login-shell baseline was not run.

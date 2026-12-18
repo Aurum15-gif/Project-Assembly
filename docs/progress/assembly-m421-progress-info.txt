@@ -1,0 +1,12 @@
+M421 — Namespace mutation permissions
+=====================================
+
+Enforce parent write/search for mkdir, symlink, hard link, unlink, rmdir
+and rename; retain open-create checks. Sticky directories require the parent
+or victim owner or effective CAP_FOWNER for removal and replacement. Rename
+checks both parents and cross-parent directory write permission. Denied changes
+leave namespace and dirty state intact. Reference-model regressions cover
+ordinary DAC, sticky protection, capability and owner cases. Local native
+validation is unavailable; required self-hosted workflow is authoritative.
+ACLs, protected-hardlink policy, timestamps, persistence and BusyBox execution
+remain open.

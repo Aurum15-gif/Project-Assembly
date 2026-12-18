@@ -1,0 +1,12 @@
+M486 — Stream clean directory enumeration and seek
+===================================================
+Validate original directory inode and each block with a bounded page,
+including cookie boundaries and later corruption. Clean getdents64
+reads one logical block at a time through a private bounce page and
+preserves next-visible cookies, deleted records, partial output and
+user-root isolation. Clean lseek uses the streamed cookie validator.
+Dirty directories retain RAM behavior. Native/model tests cover 1/2/4
+KiB blocks, invalid/EOF cookies, corrupt tails, holes, and I/O errors.
+Existing QEMU directory syscall probes cover enumeration and seek.
+Mount still pins directories/symlinks; Debian baseline unmeasured.
+Local native toolchain unavailable; required self-hosted check pending.

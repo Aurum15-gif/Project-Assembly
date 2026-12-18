@@ -1,0 +1,21 @@
+# Assembly M146 progress
+
+- Branch: `work/m146-capture-live-bsp-transition-state`
+- Base: M145 completed branch head `fb7de432c4974f0a7167764d4eedb75f108f69b6`
+- Scope: add a read-only BSP continuation-state snapshot for a future candidate-root continuity verifier.
+- Added `include/transition_state.inc`: fixed 88-byte ABI with RIP/RSP/RFLAGS, raw GDTR/IDTR images, TR, and CS/SS/DS/ES/FS/GS selectors.
+- Added `arch_capture_transition_state` to `kernel/arch/x86_64/descriptors.asm`. It captures the caller's continuation RIP and pre-call RSP, records RFLAGS before validation instructions, reads descriptor-register state with SGDT/SIDT/STR, and publishes VALID last.
+- Added source-contract tests to `tools/test_kernel_startup.py`. Tests assert field coverage, ABI offsets/size, publication order, and absence of paging/descriptor activation instructions.
+- Added `docs/TRANSITION_STATE_CAPTURE.md` and updated the transition/activation audit documents with exact coverage and limitations.
+- The API is not called from startup. It does not verify candidate-root mappings, parse the GDT/IDT or TSS, capture FS/GS MSR bases, or capture fresh CR3/CR4/EFER. It does not load CR3, invalidate TLB entries, alter descriptor registers, or enable interrupts.
+- Build integration: added an explicit repository include path to the
+  descriptor-module NASM invocation and corrected ABI offset guards to use
+  NASM dotted STRUC field symbols. The test asserts both limit/base offsets.
+- CI: GitHub Actions run 121 (run ID 48870463092) PASS for commit
+  53c7f753f46398781b75cb5b02a5bc95c39c793a.
+  All 16 job steps passed: toolchain readiness, source/ABI/build audits,
+  boot regressions, transaction tests, firmware tests, allocator/paging/
+  address-space tests, native NASM assembly/link, OVMF/QEMU boot, report and
+  artifact collection, and required-outcome enforcement.
+- Intermediate failures were source/build integration issues corrected before
+  the passing run; they did not validate the earlier commits.

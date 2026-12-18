@@ -1,0 +1,27 @@
+M545 — Raw UEFI map overlap calls
+
+BootPlannerRawOverlap.lean models the seven calls in the linked 244-byte
+window at planner PC 0x374 through 0x468 (exclusive). It connects the
+plan, output array, context and four source-record extents to the
+raw-map extent. The ordered helper composition returns the first
+nonzero result or continues after seven clear results. It proves
+the raw extent length from M544's accepted header bounds and the
+presence of the two abstract local writes. The post-link verifier
+checks each byte and all seven CALL and seven JNE targets; regression
+fixtures cover byte mutations and shared-symbol target mismatches.
+
+Remaining premises: saved stack locals are the actual current values,
+callee-saved register context and frame survive each call, operands
+represent machine-width values, and physical mappings/memory effects
+are correct. This is a scoped linked certificate and model refinement,
+not a complete CPU or planner proof. Descriptor-array validation and
+calls, remaining callbacks and physical stack/mapping refinement remain
+open. No production instructions change or tests retire. Exact-head
+CI required; local toolchain unavailable.
+
+M545 exact-head validation: PR #474, head 3ab38a446fe4ea9771fa58420c1d0fcc2b44d52b,
+Actions run 50027519280. Lean 4.37.0 built 91 jobs with warnings treated
+as errors; axiom audit checked 4,577 declarations, only allowlisted
+propext, Classical.choice and Quot.sound; negative fixture rejected.
+Native build and UEFI boot validation succeeded. Auto-merge commit
+ce83dcf1e784e8dde6277fda3330b79c17b3e326.

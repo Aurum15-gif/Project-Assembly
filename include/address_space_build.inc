@@ -1,0 +1,112 @@
+; Ordered inactive address-space construction: RAM direct map, then boot identity map.
+%define ADDRESS_SPACE_BUILD_CONTEXT_VALID (1 << 0)
+%define ADDRESS_SPACE_BUILD_FLAG_VALID       (1 << 0)
+%define ADDRESS_SPACE_BUILD_FLAG_STARTED     (1 << 1)
+%define ADDRESS_SPACE_BUILD_FLAG_DIRECT_OK   (1 << 2)
+%define ADDRESS_SPACE_BUILD_FLAG_BOOT_OK     (1 << 3)
+%define ADDRESS_SPACE_BUILD_FLAG_FAILED      (1 << 4)
+%define ADDRESS_SPACE_BUILD_FLAG_SEALED       (1 << 5)
+%define ADDRESS_SPACE_BUILD_FLAG_LEDGER_OK    (1 << 6)
+%define ADDRESS_SPACE_BUILD_ERROR_NONE       0
+%define ADDRESS_SPACE_BUILD_ERROR_INPUT      1
+%define ADDRESS_SPACE_BUILD_ERROR_ROOT       2
+%define ADDRESS_SPACE_BUILD_ERROR_DIRECT     3
+%define ADDRESS_SPACE_BUILD_ERROR_BOOT       4
+%define ADDRESS_SPACE_BUILD_ERROR_PARTIAL    5
+%define ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE  6
+%define ADDRESS_SPACE_BUILD_ERROR_GENERATION  7
+%define ADDRESS_SPACE_BUILD_ERROR_LEDGER      8
+%define ADDRESS_SPACE_BUILD_ERROR_VERIFY      9
+%define ADDRESS_SPACE_BUILD_ERROR_ACTIVATION  10
+%define ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR   11
+%define ADDRESS_SPACE_BUILD_ERROR_ACTIVE_ROOT 12
+%define ADDRESS_SPACE_BUILD_ERROR_TLB_POLICY  13
+%define ADDRESS_SPACE_BUILD_ERROR_STALE       14
+%define ADDRESS_SPACE_BUILD_ERROR_ROOT_REGISTRY 15
+%define ADDRESS_SPACE_BUILD_ERROR_CPU_MODE 16
+%define ADDRESS_SPACE_BUILD_ERROR_MAPPING_OWNER 21
+%define ADDRESS_SPACE_BUILD_ERROR_ACCESS_REGISTRY 22
+
+%define ADDRESS_SPACE_TRANSITION_MAP_WRITE      (1 << 0)
+%define ADDRESS_SPACE_TRANSITION_MAP_NX         (1 << 1)
+%define ADDRESS_SPACE_TRANSITION_MAP_EXEC       (1 << 2)
+%define ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY  (1 << 3)
+%define ADDRESS_SPACE_TRANSITION_MAP_ALLOW_LARGE (1 << 4)
+
+%define ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_VALID (1 << 0)
+
+%define ADDRESS_SPACE_ACTIVATION_REPORT_VALID             (1 << 0)
+%define ADDRESS_SPACE_ACTIVATION_REPORT_READY             (1 << 1)
+%define ADDRESS_SPACE_ACTIVATION_REPORT_LEDGER_SEALED      (1 << 2)
+%define ADDRESS_SPACE_ACTIVATION_REPORT_ALLOCATOR_STABLE   (1 << 3)
+%define ADDRESS_SPACE_ACTIVATION_REPORT_ROOT_INACTIVE      (1 << 4)
+%define ADDRESS_SPACE_ACTIVATION_REPORT_TLB_FLUSH_REQUIRED (1 << 5)
+%define ADDRESS_SPACE_ACTIVATION_REPORT_BOOT_VERIFIED      (1 << 6)
+%define ADDRESS_SPACE_ACTIVATION_CR3_FLUSH_PCID0           1
+
+struc ADDRESS_SPACE_BUILD_INFO
+    .flags:             resd 1
+    .last_error:        resd 1
+    .root_physical:     resq 1
+    .direct_error:      resd 1
+    .boot_error:        resd 1
+    .sealed_generation: resq 1
+endstruc
+%if ADDRESS_SPACE_BUILD_INFO_size != 32
+    %error "ADDRESS_SPACE_BUILD_INFO must remain 32 bytes"
+%endif
+
+struc ADDRESS_SPACE_MAPPING_OWNER_CONTEXT
+    .allocator_info:       resq 1
+    .boot_map_context:     resq 1
+    .lapic_physical_base:  resq 1 ; exact exclusive 4-KiB LAPIC owner, zero when unavailable
+    .flags:                resd 1
+    .reserved:             resd 1
+    .nvme_physical_base:   resq 1 ; M220: exact claimed NVMe BAR0 register page, zero when unavailable
+endstruc
+%if ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_size != 40
+    %error "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT must remain 40 bytes"
+%endif
+
+struc ADDRESS_SPACE_BUILD_CONTEXT
+    .direct_map_context: resq 1
+    .boot_map_context:   resq 1
+    .build_info:         resq 1
+    .flags:              resd 1
+    .reserved:           resd 1
+    .paging_space_info:  resq 1 ; required initialized PAGING_SPACE_INFO *
+    .paging_space_context: resq 1 ; PAGING_SPACE_CONTEXT * for the same root
+    .activation_report:  resq 1 ; ADDRESS_SPACE_ACTIVATION_REPORT *
+    .root_set:           resq 1 ; sealed PAGING_ROOT_SET_INFO *
+    .root_descriptor:    resq 1 ; caller-owned PAGING_ROOT_DESCRIPTOR scratch
+    .mapping_owner_context: resq 1 ; allocator + boot-map owner validator context
+endstruc
+%if ADDRESS_SPACE_BUILD_CONTEXT_size != 80
+    %error "ADDRESS_SPACE_BUILD_CONTEXT must remain 80 bytes"
+%endif
+
+struc ADDRESS_SPACE_ACTIVATION_REPORT
+    .flags:                 resd 1
+    .last_error:            resd 1
+    .root_physical:         resq 1
+    .space_generation:      resq 1
+    .allocator_generation:  resq 1
+    .activation_generation: resq 1
+    .required_cr3_flush:    resd 1 ; ADDRESS_SPACE_ACTIVATION_CR3_FLUSH_PCID0
+    .pcid:                  resd 1 ; currently always zero
+endstruc
+%if ADDRESS_SPACE_ACTIVATION_REPORT_size != 48
+    %error "ADDRESS_SPACE_ACTIVATION_REPORT must remain 48 bytes"
+%endif
+
+; address_space_build_verify_boot_mappings re-walks every boot-continuity
+; page and validates translation, supervisor, W^X, and PAT selector bits.
+; address_space_build_seal runs this verification before recording the build
+; seal. address_space_build_prepare_activation captures a fresh BSP transition
+; snapshot and runs the generation-sealed transition-precondition verifier
+; immediately before sealing PAGING_SPACE_INFO metadata. It never loads CR3.
+
+%define ADDRESS_SPACE_BUILD_ERROR_TRANSITION_LOCK 17
+%define ADDRESS_SPACE_BUILD_ERROR_TRANSITION_REGISTRY 18
+%define ADDRESS_SPACE_BUILD_ERROR_TRANSITION_STALE 19
+%define ADDRESS_SPACE_BUILD_ERROR_TRANSITION_CACHE 20

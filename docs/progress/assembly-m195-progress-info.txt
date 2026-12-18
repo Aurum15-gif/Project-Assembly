@@ -1,0 +1,14 @@
+Milestone 195 — permanent AP-local GDT/TSS/IST and IDT load
+
+Implementation
+- Expanded AP_TRAMPOLINE_CPU_LOCAL from 128 to 256 bytes. BSP startup stores the exact mapped AP stack top in the CPU-local record before publishing the trampoline READY mailbox.
+- Added arch_init_ap_descriptors. It requires IF clear and the exact stack-top argument, creates a private five-slot GDT and TSS in the AP's CPU-local extent, and loads the new GDT.
+- The 16-KiB AP stack is divided into four disjoint 4-KiB stack regions: RSP0 uses the top, while IST1/IST2/IST3 use the three lower slices.
+- The AP reloads CS and data selectors, clears FS/GS selectors, loads TR, and loads the shared immutable 256-entry IDT locally.
+- The AP reads back GDTR, TR, the hardware-set busy TSS descriptor type, and IDTR. Only after all checks pass does it publish descriptor-ready and then ARRIVED.
+- BSP arrival validation now requires descriptor-ready in addition to the matching APIC ID, launch generation, root generation, LONG_MODE mailbox, and unchanged online_count.
+- The AP remains offline and IF remains clear. This milestone does not enable interrupts, qualify local cache policy, initialize scheduler state, admit the CPU, or perform remote TLB shootdown.
+
+Validation
+- Local make check and make native-build were not run in this GitHub-only editing environment.
+- Native build, QEMU UEFI boot, AP descriptor installation/arrival, NMI, machine-check, and double-fault/IST1 validation are pending the PR workflow. Do not claim M195 complete until that workflow passes.

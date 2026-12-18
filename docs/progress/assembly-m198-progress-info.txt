@@ -1,0 +1,20 @@
+# M198 progress — AP-local initial idle thread
+
+## Behaviour added
+
+- `kernel_scheduler_ap_init` constructs a complete 176-byte `IRQ_FRAME` at the bottom of the AP's ordinary RSP0 stack page, above the three dedicated IST slices and clear of the startup call stack.
+- The synthetic frame targets `kernel_scheduler_ap_idle`, passes the AP CPU-local record in RDI, restores the kernel CS/SS selectors, keeps IF clear, and sets the initial RSP to `stack_top - 8`.
+- After publishing ARRIVED, the AP restores all GPRs from the frame, skips the synthetic vector/error slots, and enters the idle thread through IRETQ.
+- The idle-thread entry verifies READY, publishes RUNNING, and remains in CLI/HLT. It does not enable interrupts or join the SMP online inventory.
+- BSP waits with a bounded budget for RUNNING and validates the frame pointer, entry RIP, CPU-local argument, selectors, RFLAGS, stack pointer, and APIC identity before accepting startup.
+- QEMU boot validation requires the AP idle-thread marker and checks its APIC ID against the resource reservation, INIT target, READY mailbox, ARRIVED record, and scheduler-context marker.
+
+## Admission boundary
+
+The AP remains OFFLINE, with IF clear, no local timer, and no preemptive dispatch. The online count remains one. Online admission, per-CPU timer delivery and scheduler dispatch, and remote TLB shootdown remain future Stage 3 work.
+
+## Validation
+
+- `make check` — not run locally; this environment has no checked-out repository/toolchain.
+- `make native-build` — not run locally for the same reason.
+- Native validation run #2913 passed source/ABI/build-manifest audits, boot/artifact regression tests, transactional build tests, firmware/ACPI tests, memory/paging tests, native assembly/link, QEMU UEFI boot with the AP idle-thread marker, NMI, machine-check, double-fault/IST1, and final enforcement.

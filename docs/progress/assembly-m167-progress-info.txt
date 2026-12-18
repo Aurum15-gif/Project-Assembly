@@ -1,0 +1,25 @@
+Milestone 167 — active-root rejection for inactive address spaces
+=================================================================
+
+Backfilled from the legacy milestone archive during documentation consolidation. The original summary is preserved below; this migration does not add new implementation or validation claims.
+
+M167 adds a live startup probe of the actual paging_space_init API. It supplies
+two distinct PAGING_INFO records containing the same root physical address:
+the active firmware CR3 root. The initializer must return
+PAGING_SPACE_ERROR_ACTIVE_ROOT, leave the address-space info invalid with that
+exact last-error code, and preserve every seeded field of the caller's mapping
+storage. This proves that an alias-free metadata setup is still not enough to
+misclassify the active root as an inactive address space.
+
+The startup probe is deliberately negative. It exits at the active-root gate
+before acquiring the paging mutation lock or initializing the mapping ledger.
+It does not call map callbacks, write PTEs, allocate table pages, seal the
+address space, change CR3, or enable AP startup. No inactive root is created
+in this milestone; successful AP resource mapping remains future work.
+
+GitHub Actions run #630 (run ID 48905013014) passed on commit
+cea05364bc68b7a9d29bdda9f4685538d888483c. All host-validation groups,
+source/ABI audits, native NASM assembly/link, OVMF/QEMU boot, and NMI,
+machine-check, and double-fault/IST1 delivery tests passed. The QEMU serial
+log contains the active-CR3 rejection marker before the kernel idle-loop
+marker. Native build and virtual boot were recorded as verified.

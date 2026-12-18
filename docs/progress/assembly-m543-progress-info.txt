@@ -1,0 +1,31 @@
+M543 — Verify remaining planner overlap calls
+
+The linked slice begins at boot_map_plan_build PC 0x1ad and ends at
+PC 0x2b0. It covers eight further calls to boot_map_ranges_overlap:
+the saved 88-byte plan against the 120-byte context and four source
+records, followed by the range-array interval against those same four
+records. The model requires all eight helper results to be clear before
+execution reaches the next input-record load.
+
+The proof composes with M540's linked overlap helper and M541/M542's
+accepted planner state. It binds all eight call sites and rejection
+branches to the linked kernel image. It does not claim that subsequent
+input-record descriptor/version validation, physical mappings, external
+record nonaliasing or later callbacks are proved.
+
+Assumptions: M541 entry and M542 preflight have accepted; array start/end,
+saved plan, context and source-record pointers remain stable; the linked
+overlap helper is the executed implementation. No production instruction
+bytes change and no tests are retired. Local Lean/NASM/QEMU unavailable;
+exact-head CI required.
+
+
+M543 exact-head validation: PR #471, head
+30279debdf1c52ef42b64df3c8be81094a5cb126, Actions run 50020840640.
+Lean 4.37.0 built all 85 targets with warnings treated as errors. The
+axiom audit checked 4,199 declarations and found only the allowlisted
+propext, Classical.choice and Quot.sound; the unchecked-proof fixture
+was rejected as expected. Native build, artifact audits, QEMU/OVMF boot,
+CPL3 negative tests, NMI, machine-check and double-fault delivery all
+passed. The optional Debian login-shell baseline was skipped. Auto-merge
+produced 6e7f2f90ffd0016c465101cb4876dd8e29a245e2.

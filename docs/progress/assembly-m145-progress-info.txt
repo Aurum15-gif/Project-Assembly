@@ -1,0 +1,18 @@
+# Assembly M145 progress
+
+- Branch: `work/m145-audit-address-space-transition-continuity`
+- Base: M144 branch head `d1ea8440f7866aa6e61415cb7fad1baef6f3411e`
+- Scope: source-level audit of the immediate BSP continuity footprint for a future address-space-root transition.
+- Added `docs/ADDRESS_SPACE_TRANSITION_AUDIT.md` with the current coverage inventory, explicit exclusions, and required pre-CR3 gates.
+- Added `tools/test_address_space_transition.py` and integrated it into `make check`.
+- The audit identifies coverage for the executing kernel image through BSS, current kernel stack, GDT/GDTR, IDT/IDTR, TSS and IST stacks, BootInfo, raw UEFI memory-map storage, ACPI Reclaim/NVS ranges, GOP framebuffer with UC policy, and COM1 port-I/O diagnostics.
+- Explicitly excluded from the current boot map: Local APIC MMIO, PCIe ECAM, AP trampoline/AP resources, and future runtime allocations/device mappings.
+- The audit is not a hardware activation proof. No CR3 write, TLB operation, interrupt enable, AP startup, or new MMIO access is added.
+- CI: GitHub Actions run 115 (run ID 48869117980) PASS for commit 9d305cfa1cd026aaccee47c094169c9c0d5155c7.
+  Source/ABI/build audits, boot/artifact regressions, transaction tests,
+  firmware tests, allocator/paging/address-space tests, native assembly/link,
+  OVMF/QEMU boot, report collection, artifact upload, and required-outcome
+  enforcement all passed.
+- Intermediate validation corrections: initial runs exposed check-group
+  registration and source-test assertion assumptions; those were corrected.
+  The final run above is the authoritative passing result.

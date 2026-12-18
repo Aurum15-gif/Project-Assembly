@@ -1,0 +1,43 @@
+M529 — Prove original-directory caller buffer setup
+
+Ext4ValidatorCaller.lean certifies four linked instruction windows (122
+bytes): the original lookup's five-register frame, its stream-context
+construction and RIP-relative scratch-page LEA/CALL, the stream lookup's
+five-register frame, and the validator argument setup/CALL. The artifact
+verifier checks the windows against the Lean byte encoding, resolves both
+CALL targets, checks the LEA target against ext4_range_scratch, and verifies
+that the full aligned scratch page lies inside linked kernel BSS.
+
+originalLookupSetup_refines proves the stack context fields, callback
+pointer, scratch pointer and SysV arguments. The stream-call model proves
+the validator receives the scratch page, one block as both buffer length
+and block size, inode count, FILETYPE flag and zero cursor. The certified
+prologues and CALL effects establish 16-byte stack alignment at both call
+sites. callerScanInput derives the accepted entry guard and ScanInput for
+supported block sizes and FILETYPE values, given a successful callback
+snapshot with the matching base and length. linkedCallerValidatorReturn
+composes the caller state with M528's linked validator-to-ABI theorem.
+
+Explicit assumptions: MappedRange predicates for the complete 4 KiB
+scratch page and the 192-byte caller/callee stack window; a SysV-aligned
+entry stack; a page-aligned runtime image base whose range does not wrap
+64-bit arithmetic (x86-64 canonical-address validation remains unproved);
+valid namespace/context memory; and a nonzero read callback that successfully
+writes a stable complete block.
+The boot-map installation, callback implementation and bytes written by
+the callback are not machine-checked here. The alternate materialized-
+directory caller, direct-map arena provenance, reference accounting,
+pin-map construction, reclamation and the rest of the kernel remain open.
+Assembly changes add labels only; no executable instruction bytes change.
+
+Local Lean, NASM and QEMU are unavailable in this environment. Exact-head
+CI must pass the warnings-as-errors Lean build, axiom audit, unchecked-proof
+rejection fixture and Native build/UEFI/QEMU validation before merge.
+
+M529 exact-head validation: PR #457, head
+67a438b393def76a84243125cdc34b969346bba8, Actions run 49990670196.
+Both mandatory jobs passed, including Lean 4.37.0 --wfail, the 2,650-declaration
+axiom audit (only propext, Classical.choice, Quot.sound), negative proof
+fixture, native build, artifact audits and all required QEMU tests.
+The opt-in Debian login-shell baseline was skipped. Auto-merge produced
+97e697746b2eb389d1a211895c8c5a403a60589f.

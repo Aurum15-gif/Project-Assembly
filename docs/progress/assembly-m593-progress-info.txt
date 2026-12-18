@@ -1,0 +1,36 @@
+# M593 — Parallelize hosted validation feedback
+
+## Scope
+
+Reduce the time from a PR push to useful CI feedback without changing any
+required validation or auto-merge condition.
+
+## Changes
+
+- Start the native NASM/LLD build immediately after toolchain readiness, while
+  the independent host regression groups execute concurrently.
+- Run the audit, boot/reference, build-transaction, firmware, and memory test
+  groups as five independent processes with isolated logs and individual
+  success/failure outputs. The wrapper waits for every group and preserves each
+  result for the validation report and final gate; a failure never suppresses
+  the other groups or native build.
+- Cache the pinned Lean toolchain and Lake package sources using keys derived
+  from `lean-toolchain` and `lake-manifest.json`. Proof builds, warning policy,
+  axiom audit, and unchecked-proof fixture remain mandatory.
+- Retain the existing per-PR concurrency cancellation, full native build,
+  QEMU/OVMF tests, and exact-head formal check. No required checks are skipped.
+
+## Validation
+
+Exact-head GitHub Actions run 50227550052 on commit
+ba97e96dde6670f40f11e4159575776c01ce5952 passed both required jobs:
+- The workflow contract tests and five parallel host validation groups
+  passed, with individual outcomes preserved.
+- Native assembly/link, QEMU/OVMF boot and the full negative/fault-delivery
+  regression suite passed.
+- Lean build with warnings treated as errors, theorem axiom audit and
+  unchecked-proof rejection fixture passed.
+
+PR #525 automatically merged as
+37b11d4ed760b211a6533a689dbe325e6ee1d01d. No kernel implementation, proof
+theorem, or existing behavior test was removed.

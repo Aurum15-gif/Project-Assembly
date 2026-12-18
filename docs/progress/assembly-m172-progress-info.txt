@@ -1,0 +1,15 @@
+Milestone 172 — three-page ledger split and table reclamation
+=============================================================
+
+Backfilled from the legacy milestone archive during documentation consolidation. The original summary is preserved below; this migration does not add new implementation or validation claims.
+
+M172 mapped three contiguous 4-KiB pages into one inactive-root ledger row.
+Removing the middle page split that row into two one-page rows. Removing the
+left page trimmed the ledger again; removing the final right page emptied the
+ledger and reclaimed exactly the child-table chain. The root and all three
+caller-owned data pages remained owned. The page-access registry was refreshed
+to the allocator's final generation. No CR3 switch, TLB invalidation, or AP
+startup occurred.
+
+The M172 implementation passed GitHub Actions run #773 on its implementation
+commit and run #776 on its documentation-inclusive final head.

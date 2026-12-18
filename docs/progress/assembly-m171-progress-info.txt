@@ -1,0 +1,23 @@
+Milestone 171 — two-page unmap and table reclamation
+====================================================
+
+Backfilled from the legacy milestone archive during documentation consolidation. The original summary is preserved below; this migration does not add new implementation or validation claims.
+
+M171 extended the M170 two-page inactive-root mapping smoke through two
+checked unmaps. The first removed the lower leaf while retaining the adjacent
+sibling, trimmed the ledger to one page, and reclaimed no intermediate tables.
+The second removed the last leaf, emptied the ledger, and reclaimed exactly
+`PAGING_INFO.level_count - 1` child-table pages through the allocator-backed
+LIFO release journal. The inactive root and both caller-owned data pages
+remained owned; the page-access registry was refreshed to the final allocator
+generation.
+
+The active-root writable-alias verifier accepts verified 4-KiB, 2-MiB, and
+1-GiB leaves while requiring exact frame translation and effective
+supervisor-writable permissions. The target mapping being unmapped remains an
+exact 4-KiB non-global leaf. The runtime path does not switch CR3, invalidate
+TLBs, or activate the target root.
+
+This milestone did not populate the complete kernel/boot/direct-map address
+space, perform the full post-registration alias-guard scan, or run the full
+address-space build/seal pipeline.

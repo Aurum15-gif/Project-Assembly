@@ -1,0 +1,10 @@
+M439 — External extent leaf growth
+==================================
+
+Allocate a new rightmost sibling when an existing external leaf fills and
+the depth-one root has a spare index. Retain a staged copy of the prior
+leaf, publish both checksummed leaves before the inode, and charge both
+data and metadata reservations. One metadata allocation per sync remains
+the bound. Model and QEMU tests cover growth, allocation and retained data.
+Native validation is required on the self-hosted runner. Full indexed-root
+growth, deeper mutations, crash atomicity and BusyBox execution remain open.

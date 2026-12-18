@@ -1,0 +1,25 @@
+# Assembly M153 progress
+
+- Branch: `work/m153-qemu-nmi-delivery-smoke-test`
+- Base: M152 final validated branch-head commit `2aefdfff76c4f472906f1257b5d12343ab4c3813`
+- Scope: exercise one actual QEMU-injected NMI through the installed vector-2 gate, IST2 stack, shared exception entry, fatal dispatcher, COM1 output, and terminal HLT loop. Keep the test separate from normal startup and activation.
+- The fatal dispatcher now emits `Project Assembly: NMI vector 2 dispatched` only when the saved exception vector equals 2, then emits the existing generic fatal message. No generic exception path was changed for non-NMI vectors.
+- Extended `address_space_build_verify_fault_path` to verify the new NMI-specific string as supervisor RO/NX through the M151 cache-aware candidate-root range verifier.
+- Added `tools/qemu_fault_delivery_test.py`: boots the generated image with the standard QEMU/OVMF command and a private HMP Unix monitor socket, waits for all startup milestones and READY, issues the QEMU `nmi` monitor command, then requires the vector-2 marker followed by the common fatal marker and verifies the emulator remains active in the HLT loop. OVMF variable storage remains a private temporary copy; the CODE/VARS pair must be distinct, including hard-link identity.
+- Added `tools/test_qemu_fault_delivery.py` for host-side ordering/negative-case/monitor-command checks. Registered it and the NMI harness for py_compile and `make check-boot`.
+- Added a required conditional `qemu-nmi-test` workflow stage after normal QEMU boot. The final outcome gate requires it to pass whenever native build and normal QEMU boot pass. Validation report and uploaded artifacts include the NMI serial and QEMU stderr logs.
+- Updated `tools/check_ci_outcomes.py`, `tools/native_validation_report.py`, `tools/test_ci_outcomes.py`, `tools/test_ci_workflow.py`, and `tools/test_native_validation_report.py` for the new gate/outcomes.
+- Updated `docs/X86_64_EXCEPTION_HANDLING.md`, `docs/ADDRESS_SPACE_TRANSITION_AUDIT.md`, and `docs/ADDRESS_SPACE_ACTIVATION.md`.
+- Scope limit: the test exercises emulated NMI delivery only. It does not inject a double fault or machine check, test NMI nesting, decode/recover machine-check banks, or validate physical hardware. The candidate-root verifier remains standalone and is not executed by the test; no CR3 transition occurs.
+- CI: GitHub Actions run 347 (run ID 48882953884) PASS for code/test
+  commit 254b02ae498fff5e919f2bb9d9159cbf6a9c8504. All 17 workflow steps
+  passed: toolchain readiness, source/ABI/build audits, startup regressions,
+  transactional build checks, firmware/ACPI/PCIe/AML tests, allocator/
+  paging/address-space suites, native NASM assembly/link, OVMF/QEMU normal
+  startup, injected NMI vector-2 delivery and fatal HLT-loop verification,
+  report/artifact collection, and required-outcome enforcement.
+- Verification boundary: QEMU validated emulated BSP NMI delivery through
+  vector 2 and the installed IST2/fatal path. It did not inject double fault
+  or machine check, test nested NMI, or validate physical hardware. The
+  candidate-root fault-path verifier remains standalone; no CR3 transition
+  occurred.

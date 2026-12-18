@@ -1,0 +1,5 @@
+M496: stream original symlink targets
+
+Stage 7 storage: validated original symlink target reader supports inline and multi-block targets with bounded private scratch, no arena reservation and no row publication. Path expansion uses it for unbacked symlinks during authorized I/O walks; readlink restores process root before copying from the private bounce page. Model/native regressions cover fast and extent-backed targets, multi-block reads, missing/corrupt final blocks, target expansion and unchanged row backing. Kernel mount still loads symlink bytes until metadata-only symlink mount/discovery is integrated.
+
+Required validation pending. Debian login baseline unmeasured.

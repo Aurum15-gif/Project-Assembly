@@ -1,0 +1,407 @@
+#!/usr/bin/env python3
+"""Reference and source-contract tests for the AP resource lifecycle coordinator."""
+from __future__ import annotations
+
+from pathlib import Path
+import unittest
+
+from ap_resource_lifecycle import (
+    CONTEXT_AP_QUIESCED,
+    CONTEXT_VALID,
+    Environment,
+    Lifecycle,
+    Outcome,
+    Phase,
+    Status,
+    TEARDOWN,
+    VALID,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+ABI = (ROOT / "include/ap_trampoline.inc").read_text()
+ASM = (ROOT / "kernel/cpu/ap_trampoline_resources.asm").read_text()
+MAKE = (ROOT / "Makefile").read_text()
+DOC_PATH = ROOT / "docs/AP_RESOURCE_LIFECYCLE.md"
+
+
+def make_lifecycle(stack_pages: int = 3, local_pages: int = 2) -> Lifecycle:
+    status, lifecycle = Lifecycle.begin(
+        apic_id=4,
+        launch_generation=9,
+        root_physical=0x9000,
+        stack_pages=stack_pages,
+        cpu_local_pages=local_pages,
+    )
+    assert status == Status.OK and lifecycle is not None
+    return lifecycle
+
+
+def normal_callback(env: Environment, calls: list[tuple[Phase, int]]):
+    def callback(journal, operation: Phase, index: int):
+        calls.append((operation, index))
+        changed = env.apply(operation, index)
+        return (Outcome.DONE if changed else Outcome.ALREADY), 0
+    return callback
+
+
+def make_ready(lifecycle: Lifecycle, calls=None) -> list[tuple[Phase, int]]:
+    calls = [] if calls is None else calls
+    callback = normal_callback(lifecycle.env, calls)
+    for expected in (Phase.ALLOCATE, Phase.MAP, Phase.BIND, Phase.INITIALIZE):
+        assert lifecycle.journal.state == expected
+        assert lifecycle.step(context_flags=CONTEXT_VALID, callback=callback) == Status.OK
+    assert lifecycle.journal.state == Phase.READY
+    return calls
+
+
+class LifecycleReferenceTests(unittest.TestCase):
+    def test_complete_create_teardown_and_reverse_order(self):
+        life = make_lifecycle(stack_pages=3, local_pages=2)
+        calls: list[tuple[Phase, int]] = []
+        make_ready(life, calls)
+        self.assertEqual(life.journal.completed_mask, 0x0F)
+        self.assertEqual(life.begin_teardown(context_flags=CONTEXT_VALID), Status.CONTEXT)
+        self.assertEqual(
+            life.begin_teardown(context_flags=CONTEXT_VALID | CONTEXT_AP_QUIESCED),
+            Status.OK,
+        )
+        cb = normal_callback(life.env, calls)
+        while life.journal.state not in (Phase.COMPLETE, Phase.FAILED):
+            self.assertEqual(
+                life.step(context_flags=CONTEXT_VALID | CONTEXT_AP_QUIESCED, callback=cb),
+                Status.OK,
+            )
+        self.assertEqual(life.journal.state, Phase.COMPLETE)
+        self.assertEqual(life.journal.completed_mask, 0x3FF)
+        self.assertEqual(life.journal.resource_state, "released")
+        self.assertEqual(life.env.allocated, set())
+        self.assertEqual(life.env.released, {"cpu_local", "stack"})
+
+        teardown = calls[4:]
+        self.assertEqual(teardown[0], (Phase.RETIRE_ROOT, 0))
+        self.assertEqual(
+            [i for op, i in teardown if op == Phase.UNMAP_CPU_LOCAL], [1, 0]
+        )
+        self.assertEqual(
+            [i for op, i in teardown if op == Phase.UNMAP_STACK], [2, 1, 0]
+        )
+        op_sequence = [op for op, _ in teardown]
+        self.assertLess(op_sequence.index(Phase.FINALIZE_ROOT), op_sequence.index(Phase.RELEASE_CPU_LOCAL))
+        self.assertLess(op_sequence.index(Phase.RELEASE_CPU_LOCAL), op_sequence.index(Phase.RELEASE_STACK))
+
+    def test_transient_retry_preserves_operation_cursor_and_generation(self):
+        life = make_lifecycle()
+        journal = life.journal
+        original = (journal.state, journal.pending_index, journal.generation)
+        calls = 0
+
+        def callback(j, operation, index):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return Outcome.RETRY, 77
+            life.env.apply(operation, index)
+            return Outcome.DONE, 0
+
+        self.assertEqual(life.step(context_flags=CONTEXT_VALID, callback=callback), Status.RETRY)
+        self.assertEqual((journal.state, journal.pending_index, journal.generation), original)
+        self.assertEqual((journal.last_status, journal.last_error), (Outcome.RETRY, 77))
+        self.assertEqual(life.step(context_flags=CONTEXT_VALID, callback=callback), Status.OK)
+        self.assertEqual(journal.state, Phase.MAP)
+        self.assertEqual(calls, 2)
+
+    def test_uncertain_side_effect_is_reconciled_as_already(self):
+        life = make_lifecycle()
+        calls = 0
+
+        def callback(j, operation, index):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                life.env.apply(operation, index)
+                return Outcome.UNCERTAIN, 91
+            changed = life.env.apply(operation, index)
+            return (Outcome.DONE if changed else Outcome.ALREADY), 0
+
+        generation = life.journal.generation
+        self.assertEqual(life.step(context_flags=CONTEXT_VALID, callback=callback), Status.UNCERTAIN)
+        self.assertEqual(life.journal.state, Phase.ALLOCATE)
+        self.assertEqual(life.journal.generation, generation)
+        self.assertEqual(life.step(context_flags=CONTEXT_VALID, callback=callback), Status.OK)
+        self.assertEqual(life.journal.state, Phase.MAP)
+        self.assertEqual(calls, 2)
+
+    def test_uncertain_unmap_retries_same_page_without_double_advance(self):
+        life = make_lifecycle(stack_pages=1, local_pages=1)
+        make_ready(life)
+        self.assertEqual(life.begin_teardown(context_flags=CONTEXT_VALID | CONTEXT_AP_QUIESCED), Status.OK)
+        cb = normal_callback(life.env, [])
+        self.assertEqual(life.step(context_flags=CONTEXT_VALID | CONTEXT_AP_QUIESCED, callback=cb), Status.OK)
+        self.assertEqual(life.journal.state, Phase.UNMAP_CPU_LOCAL)
+        self.assertEqual(life.journal.pending_index, 0)
+        calls = 0
+
+        def callback(j, operation, index):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                life.env.apply(operation, index)
+                return Outcome.UNCERTAIN, 33
+            return (Outcome.ALREADY if not life.env.apply(operation, index) else Outcome.DONE), 0
+
+        before = life.journal.generation
+        self.assertEqual(life.step(context_flags=CONTEXT_VALID | CONTEXT_AP_QUIESCED, callback=callback), Status.UNCERTAIN)
+        self.assertEqual(life.journal.pending_index, 0)
+        self.assertEqual(life.journal.generation, before)
+        self.assertEqual(life.step(context_flags=CONTEXT_VALID | CONTEXT_AP_QUIESCED, callback=callback), Status.OK)
+        self.assertEqual(life.journal.state, Phase.UNMAP_STACK)
+        self.assertEqual(calls, 2)
+
+    def test_partial_mapping_retry_keeps_phase_until_full_ledger(self):
+        life = make_lifecycle(stack_pages=2, local_pages=2)
+        calls = 0
+
+        def callback(journal, operation, index):
+            nonlocal calls
+            calls += 1
+            if operation == Phase.ALLOCATE:
+                life.env.apply(operation, index)
+                return Outcome.DONE, 0
+            if operation == Phase.MAP and calls == 2:
+                life.env.guard_reserved = True
+                life.env.mapped_pages.add(("stack", 0))
+                life.env.ledger_pages.add(("stack", 0))
+                return Outcome.RETRY, 41
+            changed = life.env.apply(operation, index)
+            return (Outcome.DONE if changed else Outcome.ALREADY), 0
+
+        self.assertEqual(life.step(context_flags=CONTEXT_VALID, callback=callback), Status.OK)
+        self.assertEqual(life.journal.state, Phase.MAP)
+        self.assertEqual(life.step(context_flags=CONTEXT_VALID, callback=callback), Status.RETRY)
+        self.assertEqual(life.journal.state, Phase.MAP)
+        self.assertEqual(life.journal.completed_mask, 0x01)
+        self.assertEqual(life.step(context_flags=CONTEXT_VALID, callback=callback), Status.OK)
+        self.assertEqual(life.journal.state, Phase.BIND)
+        expected = ({("stack", i) for i in range(2)}
+                    | {("cpu_local", i) for i in range(2)})
+        self.assertEqual(life.env.mapped_pages, expected)
+        self.assertEqual(life.env.ledger_pages, expected)
+
+    def test_guard_stays_reserved_until_root_finalization(self):
+        life = make_lifecycle(stack_pages=1, local_pages=1)
+        make_ready(life)
+        self.assertTrue(life.env.guard_reserved)
+        self.assertEqual(life.begin_teardown(context_flags=CONTEXT_VALID | CONTEXT_AP_QUIESCED), Status.OK)
+        cb = normal_callback(life.env, [])
+        self.assertEqual(life.step(context_flags=CONTEXT_VALID | CONTEXT_AP_QUIESCED, callback=cb), Status.OK)
+        self.assertEqual(life.journal.state, Phase.UNMAP_CPU_LOCAL)
+        self.assertEqual(life.step(context_flags=CONTEXT_VALID | CONTEXT_AP_QUIESCED, callback=cb), Status.OK)
+        self.assertEqual(life.journal.state, Phase.UNMAP_STACK)
+        self.assertEqual(life.step(context_flags=CONTEXT_VALID | CONTEXT_AP_QUIESCED, callback=cb), Status.OK)
+        self.assertEqual(life.journal.state, Phase.FINALIZE_ROOT)
+        self.assertTrue(life.env.guard_reserved)
+        self.assertEqual(life.step(context_flags=CONTEXT_VALID | CONTEXT_AP_QUIESCED, callback=cb), Status.OK)
+        self.assertEqual(life.journal.state, Phase.RELEASE_CPU_LOCAL)
+        self.assertFalse(life.env.guard_reserved)
+
+    def test_pte_ledger_disagreement_is_not_repaired_during_unmap(self):
+        life = make_lifecycle(stack_pages=1, local_pages=1)
+        make_ready(life)
+        self.assertEqual(life.begin_teardown(context_flags=CONTEXT_VALID | CONTEXT_AP_QUIESCED), Status.OK)
+        cb = normal_callback(life.env, [])
+        self.assertEqual(life.step(context_flags=CONTEXT_VALID | CONTEXT_AP_QUIESCED, callback=cb), Status.OK)
+        key = ("cpu_local", 0)
+        life.env.mapped_pages.remove(key)
+        self.assertIn(key, life.env.ledger_pages)
+        self.assertEqual(life.step(context_flags=CONTEXT_VALID | CONTEXT_AP_QUIESCED, callback=cb), Status.FATAL)
+        self.assertEqual(life.journal.state, Phase.FAILED)
+        self.assertIn(key, life.env.ledger_pages)
+        self.assertEqual(life.env.released, set())
+
+    def test_callback_cannot_mutate_auxiliary_journal_field(self):
+        life = make_lifecycle()
+
+        def corrupt(journal, operation, index):
+            journal.resource_state = "released"
+            life.env.apply(operation, index)
+            return Outcome.DONE, 0
+
+        self.assertEqual(life.step(context_flags=CONTEXT_VALID, callback=corrupt), Status.FATAL)
+        self.assertEqual(life.journal.state, Phase.FAILED)
+
+    def test_release_before_root_finalization_fails_closed(self):
+        life = make_lifecycle()
+        make_ready(life)
+        life.begin_teardown(context_flags=CONTEXT_VALID | CONTEXT_AP_QUIESCED)
+        # Skip directly to a corrupted release phase.
+        life.journal.state = Phase.RELEASE_CPU_LOCAL
+        life.journal.pending_index = 0
+        life.journal.completed_mask = 0xFF
+
+        def callback(j, operation, index):
+            try:
+                life.env.apply(operation, index)
+            except RuntimeError:
+                return Outcome.FATAL, 5
+            return Outcome.DONE, 0
+
+        self.assertEqual(life.step(context_flags=CONTEXT_VALID | CONTEXT_AP_QUIESCED, callback=callback), Status.FATAL)
+        self.assertEqual(life.journal.state, Phase.FAILED)
+        self.assertEqual(life.env.allocated, {"stack", "cpu_local"})
+
+    def test_quiescence_must_be_proved_by_callback_not_only_context_bit(self):
+        life = make_lifecycle()
+        make_ready(life)
+        life.env.ap_never_launched_or_quiesced = False
+        self.assertEqual(
+            life.begin_teardown(context_flags=CONTEXT_VALID | CONTEXT_AP_QUIESCED),
+            Status.STATE,
+        )
+        self.assertEqual(life.journal.state, Phase.READY)
+
+    def test_teardown_step_requires_quiesced_context_each_time(self):
+        life = make_lifecycle()
+        make_ready(life)
+        life.begin_teardown(context_flags=CONTEXT_VALID | CONTEXT_AP_QUIESCED)
+        cb = normal_callback(life.env, [])
+        self.assertEqual(life.step(context_flags=CONTEXT_VALID, callback=cb), Status.CONTEXT)
+        self.assertEqual(life.journal.state, Phase.RETIRE_ROOT)
+
+    def test_callback_cannot_mutate_coordinator_journal(self):
+        life = make_lifecycle()
+
+        def corrupt(j, operation, index):
+            j.pending_index += 1
+            return Outcome.DONE, 0
+
+        self.assertEqual(life.step(context_flags=CONTEXT_VALID, callback=corrupt), Status.FATAL)
+        self.assertEqual(life.journal.state, Phase.FAILED)
+
+    def test_done_without_postcondition_is_fatal(self):
+        life = make_lifecycle()
+        self.assertEqual(
+            life.step(context_flags=CONTEXT_VALID, callback=lambda *_: (Outcome.DONE, 0)),
+            Status.FATAL,
+        )
+        self.assertEqual(life.journal.state, Phase.FAILED)
+
+    def test_bitmap_mismatch_blocks_callback(self):
+        life = make_lifecycle()
+        life.journal.completed_mask = 1
+        called = False
+
+        def callback(*_):
+            nonlocal called
+            called = True
+            return Outcome.DONE, 0
+
+        self.assertEqual(life.step(context_flags=CONTEXT_VALID, callback=callback), Status.STATE)
+        self.assertFalse(called)
+
+    def test_invalid_resource_counts_and_active_root_are_rejected(self):
+        for count in (0, 17):
+            status, life = Lifecycle.begin(
+                apic_id=1, launch_generation=1, root_physical=0x1000,
+                stack_pages=count, cpu_local_pages=1,
+            )
+            self.assertEqual(status, Status.INVALID)
+            self.assertIsNone(life)
+        status, life = Lifecycle.begin(
+            apic_id=1, launch_generation=1, root_physical=0x1000,
+            stack_pages=1, cpu_local_pages=1, inactive=False,
+        )
+        self.assertEqual(status, Status.STATE)
+        self.assertIsNone(life)
+
+    def test_callback_fatal_outcome_is_terminal(self):
+        life = make_lifecycle()
+        self.assertEqual(
+            life.step(context_flags=CONTEXT_VALID, callback=lambda *_: (Outcome.FATAL, 14)),
+            Status.FATAL,
+        )
+        self.assertEqual(life.step(context_flags=CONTEXT_VALID, callback=lambda *_: (Outcome.DONE, 0)), Status.STATE)
+
+
+class LifecycleSourceContractTests(unittest.TestCase):
+    def test_fixed_abi_sizes_and_release_state(self):
+        self.assertIn("AP_TRAMPOLINE_RESOURCE_LIFECYCLE_size != 128", ABI)
+        self.assertIn("AP_TRAMPOLINE_RESOURCE_LIFECYCLE_CONTEXT_size != 24", ABI)
+        self.assertIn("AP_TRAMPOLINE_RESOURCE_STATE_RELEASED", ABI)
+
+    def test_all_coordinator_entry_points_are_exported(self):
+        for symbol in (
+            "ap_trampoline_resources_lifecycle_begin",
+            "ap_trampoline_resources_lifecycle_begin_teardown",
+            "ap_trampoline_resources_lifecycle_step",
+        ):
+            self.assertIn(f"GLOBAL {symbol}", ASM)
+            self.assertIn(f"{symbol}:", ASM)
+
+    def test_operation_sequence_and_exact_page_index_validation(self):
+        for token in (
+            "AP_TRAMPOLINE_LIFECYCLE_STATE_ALLOCATE",
+            "AP_TRAMPOLINE_LIFECYCLE_STATE_MAP",
+            "AP_TRAMPOLINE_LIFECYCLE_STATE_BIND",
+            "AP_TRAMPOLINE_LIFECYCLE_STATE_INITIALIZE",
+            "AP_TRAMPOLINE_LIFECYCLE_STATE_RETIRE_ROOT",
+            "AP_TRAMPOLINE_LIFECYCLE_STATE_UNMAP_CPU_LOCAL",
+            "AP_TRAMPOLINE_LIFECYCLE_STATE_UNMAP_STACK",
+            "AP_TRAMPOLINE_LIFECYCLE_STATE_FINALIZE_ROOT",
+            "AP_TRAMPOLINE_LIFECYCLE_STATE_RELEASE_CPU_LOCAL",
+            "AP_TRAMPOLINE_LIFECYCLE_STATE_RELEASE_STACK",
+        ):
+            self.assertIn(token, ABI)
+            self.assertIn(token, ASM)
+        self.assertIn("cpu_local_unmap_index", ASM)
+        self.assertIn("stack_unmap_index", ASM)
+        self.assertIn("PAGING_SPACE_FLAG_DESTROYED", ASM)
+        self.assertIn("AP_TRAMPOLINE_RESOURCE_STATE_RELEASED", ASM)
+
+    def test_callback_retry_and_journal_immutability_contract(self):
+        self.assertIn("AP_TRAMPOLINE_LIFECYCLE_CALLBACK_RETRY", ABI)
+        self.assertIn("AP_TRAMPOLINE_LIFECYCLE_CALLBACK_UNCERTAIN", ABI)
+        self.assertIn("AP_TRAMPOLINE_LIFECYCLE_CALLBACK_ALREADY", ABI)
+        self.assertIn(".life_step_callback_retry", ASM)
+        self.assertIn(".life_step_callback_uncertain", ASM)
+        self.assertIn(".life_step_callback_fatal", ASM)
+        self.assertIn("AP_TRAMPOLINE_RESOURCE_LIFECYCLE.completed_mask", ASM)
+        self.assertIn("AP_TRAMPOLINE_RESOURCE_LIFECYCLE.pending_operation", ASM)
+
+    def test_teardown_requires_quiescence_and_root_finalization(self):
+        self.assertIn("AP_TRAMPOLINE_LIFECYCLE_CONTEXT_AP_QUIESCED", ASM)
+        self.assertIn("paging_root_set_finalize_retired", DOC_PATH.read_text() if DOC_PATH.exists() else "")
+        self.assertIn("RETIRE_ROOT", ABI)
+        self.assertIn("RELEASE_CPU_LOCAL", ABI)
+        self.assertIn("PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED", ASM)
+        self.assertIn("PAGING_SPACE_INFO.pcid", ASM)
+
+    def test_partial_mapping_journal_bounds_and_postmap_completion_gate(self):
+        self.assertIn("AP_TRAMPOLINE_MAP_TRANSACTION.stack_mapped_count", ASM)
+        self.assertIn("AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_mapped_count", ASM)
+        self.assertIn("AP_TRAMPOLINE_MAP_TRANSACTION.stack_ledgered_count", ASM)
+        self.assertIn("AP_TRAMPOLINE_MAP_TRANSACTION.pending_kind", ASM)
+        self.assertIn("AP_TRAMPOLINE_MAP_TXN_PENDING_CPU_LOCAL", ASM)
+        self.assertIn("AP_TRAMPOLINE_MAP_TXN_STATE_LEDGERED", ASM)
+
+    def test_callback_context_reserved_is_immutable(self):
+        self.assertIn("[rsp + 152], eax", ASM)
+        self.assertIn("AP_TRAMPOLINE_RESOURCE_LIFECYCLE_CONTEXT.reserved], eax", ASM)
+
+    def test_callback_adapter_boundary_is_documented(self):
+        documentation = DOC_PATH.read_text() if DOC_PATH.exists() else ""
+        self.assertIn("AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER", documentation)
+        self.assertIn("ap_trampoline_resources_lifecycle_dispatch", documentation)
+        self.assertIn("PAGING_SPACE_TEARDOWN_CONTEXT", documentation)
+        self.assertIn("not a live-AP hot-", documentation)
+        self.assertIn("The dispatcher uses an explicit 112-byte", documentation)
+        self.assertIn("routes EMPTY/PREPARED, mapping recovery, ledger recovery, and rollback-required", documentation)
+        self.assertNotIn("not a default concrete callback dispatcher", documentation)
+
+    def test_new_test_is_wired_once(self):
+        self.assertEqual(MAKE.count("tools/test_ap_resource_lifecycle.py"), 2)
+        memory = MAKE.split("check-memory:", 1)[1].split("\ndoctor:", 1)[0]
+        self.assertEqual(memory.count("tools/test_ap_resource_lifecycle.py"), 1)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

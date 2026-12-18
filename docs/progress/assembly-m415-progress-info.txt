@@ -1,0 +1,12 @@
+M415 — Symbolic-link creation
+==============================
+
+Implement symlink/symlinkat and readlink/readlinkat for the bounded RAM
+snapshot. Copy target bytes without resolving them; preserve relative,
+absolute, dangling and cyclic targets. Allocate block-rounded backing
+with the existing parent/child preflight and retained-range reuse.
+Readlink returns a truncated target without NUL, validating the output.
+Reference tests cover target resolution, mode, collisions, row reuse,
+readlink bounds and exhausted-arena allocation. Local native validation
+unavailable; self-hosted validation is authoritative. Persistence and
+BusyBox execution remain outstanding.

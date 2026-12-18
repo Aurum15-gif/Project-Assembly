@@ -1,0 +1,12 @@
+M423 — Mapped regular-file writeback
+====================================
+
+Track data-only dirty inode rows. Preflight original inode sizes and mapped
+initialized blocks, rejecting holes, special flags and duplicate physical
+blocks before writes. Synchronize the bounded block plan with FUA and readback;
+preserve logical EOF tail bytes, latch EIO and retain dirty state on failure.
+Global synchronization remains non-atomic across multiple blocks. The nested
+CPL3 fixture writes across a block boundary and synchronizes two dirty files;
+host debugfs verifies the persisted bytes and e2fsck checks the image. The
+required native validation gate runs this nested fixture. Persistent resizing,
+allocation, metadata transactions and BusyBox execution remain open.

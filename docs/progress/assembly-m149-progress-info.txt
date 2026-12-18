@@ -1,0 +1,27 @@
+# Assembly M149 progress
+
+- Branch: `work/m149-capture-paging-and-segment-base-state`
+- Base: M148 validated implementation/progress commit `486d77ef5fce3e295cbfcde96352c23d0b8e0092`
+- Scope: extend the M146 BSP live-state snapshot with paging-control and segment-base values without changing active CPU state.
+- Expanded `BSP_TRANSITION_STATE` from 88 to 144 bytes. New fixed fields:
+  - CR0 at offset 88
+  - raw CR3 at offset 96
+  - CR4 at offset 104
+  - IA32_EFER at offset 112
+  - IA32_FS_BASE at offset 120
+  - IA32_GS_BASE at offset 128
+  - IA32_KERNEL_GS_BASE at offset 136
+- Updated `arch_capture_transition_state` to read CR0/CR3/CR4 with MOV-from-control-register and read EFER/FS/GS bases using four RDMSR operations. All values are written before the VALID flag is published.
+- The capture routine performs no CR writes, WRMSR, CR3 switching, TLB invalidations, or descriptor-register writes. Startup does not call the routine; the inherited UEFI root remains active.
+- Updated `tools/test_kernel_startup.py` to check the full field set, fixed offsets, four RDMSR operations and index-to-field pairing, publication order, and absence of state-changing instructions.
+- Updated `docs/TRANSITION_STATE_CAPTURE.md`, `docs/ADDRESS_SPACE_TRANSITION_AUDIT.md`, and `docs/ADDRESS_SPACE_ACTIVATION.md`.
+- CI: GitHub Actions run 141 (run ID 48874904903) PASS for commit
+  ea9af6a48c0453bea7b24e1744ac2875042ea57e. All 16 workflow steps passed:
+  source/ABI/build audits, boot regressions, transactional build tests,
+  firmware and memory/paging/address-space reference suites, native
+  assembly/link, OVMF/QEMU boot, validation report/artifact collection, and
+  required-outcome enforcement.
+- Scope caveat: QEMU validates the existing startup path only. Startup does
+  not call the capture API, and the QEMU test does not execute its RDMSR/control-
+  register reads. The capture API passed source-contract tests and native
+  assembly/link; no activation or CR3 switch was performed.

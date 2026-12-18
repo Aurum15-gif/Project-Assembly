@@ -1,0 +1,9 @@
+M456 — Durable removal of regular-file set-ID bits
+==================================================
+
+Allow checked metadata-only chmod/chown to clear existing regular-file set-ID
+bits, marking mode and owner changes independently. Reject remaining special
+bits, xattrs and data or size changes on the original set-ID inode. Model
+regressions cover both operations, unchanged blocks and allocation, and
+rejected mixed writes, xattrs and partial removal. Native validation pending;
+no dedicated new QEMU fixture.

@@ -1,0 +1,8 @@
+Milestone 89 — AP resource lifecycle coordinator
+================================================
+
+Backfilled from the legacy milestone archive during documentation consolidation. The original summary is preserved below; this migration does not add new implementation or validation claims.
+
+- Added the fixed 128-byte per-AP lifecycle journal and 24-byte callback context, with exported begin, begin-teardown, and step entry points. Creation and reverse-order teardown use durable phase, page-index, completion-mask, and generation state. Callback outcomes are DONE, ALREADY, RETRY, UNCERTAIN, and FATAL.
+- Teardown is accepted only for an AP proven never launched on the target root. It retires the root, unmaps CPU-local then stack pages, finalizes the root and guard, and releases physical pages only after the root is DESTROYED.
+- Added the Python reference lifecycle model and 25 tests. Milestone 90 supplies the concrete dispatcher described above.

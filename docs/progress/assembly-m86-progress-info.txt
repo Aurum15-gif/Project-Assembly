@@ -1,0 +1,7 @@
+Milestone 86 — AP mapping transaction recovery
+==============================================
+
+Backfilled from the legacy milestone archive during documentation consolidation. The original summary is preserved below; this migration does not add new implementation or validation claims.
+
+- Added separate recovery entry points for uncertain page mappings, committed-but-unledgered pages, and rollback-required transactions. They share full request/root, generation, extent, storage-disjointness, and capacity validation. Mapping recovery retries only after independent verification proves a pending target slot absent; ledger recovery retries only the pending ledger insertion and never remaps; rollback recovery resumes reverse-order removal of transaction-owned pages.
+- Fixed recovery capacity accounting and stack-frame restoration. The 94-case focused mapping suite and all five bounded host groups passed at the Milestone 86 checkpoint. Native assembly/link and firmware boot remained unavailable.

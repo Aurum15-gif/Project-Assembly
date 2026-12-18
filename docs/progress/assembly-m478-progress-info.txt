@@ -1,0 +1,14 @@
+M478 — Inode-backed byte-range reads
+=====================================
+Add a regular-file byte-range reader using the namespace's block callback,
+64-bit file size and position, bounded 32-bit logical blocks, EOF clipping,
+sparse zero-fill and one private scratch page. A failed first transfer
+returns EIO; later failure returns only the bytes already copied.
+The snapshot builder uses the same reader for regular-file materialization,
+requires complete reads and zeroes unused tail bytes. Native and reference
+tests cover cross-block ranges, sparse holes, high logical blocks, EOF,
+overflow rejection, and partial I/O failure without destination corruption.
+
+This is a direct-read primitive, not yet a lazy mount or syscall conversion.
+The legacy arena and row count remain. Debian baseline remains unmeasured.
+Local native build/QEMU unavailable; rely on required self-hosted validation.

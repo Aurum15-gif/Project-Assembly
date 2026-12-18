@@ -1,0 +1,17 @@
+Milestone 181 — firmware isolation after kernel-root activation
+
+Branch: claude/m179-kernel-root-activation (stacked on M180)
+
+After the M180 self-walk, startup walks two addresses in the live kernel root
+that must not be mapped and requires PAGING_ERROR_NOT_PRESENT for each:
+1. the former firmware root page at its identity address (taken from the
+   original active PAGING_INFO, and required to differ from the kernel root);
+2. the null page (VA 0).
+This verifies that the former firmware root page's old identity alias and the
+null page are absent from the kernel root. It does not prove that every former
+firmware page-table page is inaccessible through all possible aliases. Failure prints stage, VA, and
+flags and halts. The QEMU boot test requires the isolation marker before READY,
+and tools/check_source.py enforces both negative walks.
+
+Validation in this session: native build, `make check`, OVMF/QEMU boot, and
+NMI/MCE/double-fault delivery. Hosted CI pending.

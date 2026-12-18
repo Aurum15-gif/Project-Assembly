@@ -1,0 +1,9 @@
+M466 — Automatic regular-file data timestamps
+=============================================
+
+Stamp mtime and ctime on successful regular-file writes and actual size
+changes. Preserve atime and previous no-clock behavior. Publish automatic
+timestamps with existing data transactions after preflight, including
+in-place writes. Reference tests cover write/pwrite, truncate, O_TRUNC,
+invalid/zero operations, unsupported layouts and absent clock. Native
+validation pending; no dedicated new QEMU fixture.

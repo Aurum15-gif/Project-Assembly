@@ -1,0 +1,42 @@
+Milestone 176 — startup activation-readiness gate
+=================================================
+
+Backfilled from the legacy milestone archive during documentation consolidation. The original summary is preserved below; this migration does not add new implementation or validation claims.
+
+M176 connects the final software activation-readiness gate to the normal BSP
+startup path. After M175 completes the private inactive-root build and
+`address_space_build_seal`, startup calls
+`address_space_build_prepare_activation`. The verifier revalidates the sealed
+build, allocator and installer generations, active/candidate-root separation,
+live CPU paging mode, cache policy, continuation RIP/RSP, GDT/IDT/TSS/IST
+state, exception entry paths, and required candidate-root mappings. It then
+seals the `PAGING_SPACE_INFO` lifecycle metadata and publishes an
+`ADDRESS_SPACE_ACTIVATION_REPORT`.
+
+Before reporting success, startup independently checks the report flags,
+error, candidate root, address-space and allocator generations, activation
+generation, and the required PCID-0 CR3 flush policy. Any mismatch emits the
+available report/stage diagnostics and halts. The success marker explicitly
+states that the candidate root remains inactive and that a flushing PCID-0
+CR3 load is required before any future activation.
+
+M176 also normalizes the descriptor transition state. The private GDT switch
+clears inherited FS/GS selectors because bootstrap code does not use those
+segments; their live base MSRs are captured separately. The kernel code/data
+GDT descriptors and AP trampoline GDT descriptors pre-set the accessed bit so
+hardware selector loads do not mutate descriptor bytes during the continuity
+audit. The range verifier reloads effective PTE flags after inspecting the
+leaf size before applying writable/NX checks.
+
+The M176 gate is a software proof only. It does not execute
+`paging_space_activate`, load the candidate root into CR3, invalidate TLB
+entries, launch APs, or claim physical-hardware activation. The candidate root
+remains inactive. No actual CR3 transition or TLB flush is performed.
+
+GitHub Actions run #1096 (run ID `48997775468`) passed the complete required
+native-validation workflow on commit
+`c96886836922f4a317d43e54ca0eb538d0ee32ec`: source/ABI/build-manifest
+audits, all host regression groups, native NASM assembly/link, OVMF/QEMU boot
+through the M176 readiness success marker, NMI/vector-2, machine-check/vector-18,
+double-fault/vector-8 via IST1, artifact collection, and final outcome
+enforcement.

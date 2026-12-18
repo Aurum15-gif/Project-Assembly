@@ -1,0 +1,42 @@
+Project Assembly — Milestone 81 progress checkpoint
+
+Git branch: work/milestone-81-ap-resource-mapping
+Git commit: 6b103111d288e2798aa30223998da695aea7e313 (Preflight AP mappings against live ledger capacity)
+
+Current work:
+- AP resource mapping remains a Python reference contract; no NASM mapping
+  adapter or runtime recovery API has been implemented.
+- The paging commit backend consumes one PAGING_EDIT_PLAN per 4-KiB leaf.
+- The lifecycle ledger registers one record per contiguous mapping request,
+  but safe pagewise rollback through paging_space_unmap_page requires each
+  committed AP page to be registered before the next page is mapped.
+- AP-owned destination virtual pages must be absent. Existing translations
+  cannot be adopted because the ledger has no borrowed-mapping ownership bit.
+- The lifecycle ledger has a hard maximum of 256 records
+  (PAGING_SPACE_MAX_MAPPINGS). paging_space_init accepts a caller-selected
+  capacity no greater than 256; admission must account for that configured
+  capacity and current mapping_count before any page-table mutation.
+- Maximum AP resource extents consume 16 stack pages plus 4 CPU-local pages,
+  or 20 records per AP. Twelve maximum-sized AP pairs require 240 free slots;
+  thirteen exceed the 256-record hard limit.
+- The reference model now tests capacity validation, reduced configured
+  capacity, and pre-existing ledger occupancy.
+- Verified writable-WB aliases and actual zero-initialization remain modeled
+  as a gate only, not implemented in runtime code.
+
+Validation:
+- tools/test_ap_trampoline_resource_map.py: 56 PASS.
+- make check-memory: PASS.
+- make check-audit: PASS.
+- tools/test_check_groups.py: 3 PASS.
+- git diff --check: PASS.
+
+Limitations:
+- No NASM AP mapping module, callback adapter, or runtime recovery API exists.
+- Active-root writable-WB alias resolution and actual resource initialization
+  are not implemented.
+- Stack guard pages remain unimplemented.
+- NASM, QEMU, OVMF_CODE, and OVMF_VARS are unavailable. No native assembly,
+  native kernel link, firmware boot, or physical hardware validation is claimed.
+- AP startup, INIT/SIPI delivery, CR3 activation, TLB invalidation, and
+  multicore execution remain disabled.

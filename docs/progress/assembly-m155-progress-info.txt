@@ -1,0 +1,32 @@
+# Assembly M155 progress
+
+- Branch: `work/m154-qemu-mce-delivery-smoke-test`
+- Base: M154 code/test validation commit `d7fedfb96e0d2dfbcfb425e1881174743bc3f431`
+- Scope: integrate the previously separate M152 transition-precondition snapshot
+  verifier into the currently validated M153/M154 line.
+- Added standalone `address_space_build_verify_transition_preconditions`.
+  It snapshots build seal, paging-space ledger/generations, allocator counters
+  and pointers, root-set header/candidate descriptor, direct/boot installer
+  records, paging resolver/owner/target callback pointers and cookies, and
+  cache-policy metadata while holding the shared global mutation lock.
+- Releases the lock while it composes the descriptor-state and candidate-root
+  range audit plus live paging-pair/PAT/MTRR checks; reacquires the lock to
+  reject snapshot drift; then performs final live pair/cache freshness checks.
+- Added fail-closed transition lock/registry/stale/cache error codes and 50
+  structural checks for snapshot coverage, lock order/release, revalidation,
+  stack-frame layout and absence of privileged state modifications.
+- The routine remains opt-in, not called by startup/build seal/activation READY
+  or the QEMU NMI/MCE tests. It requires IF clear but performs no CR/MSR,
+  page-table, TLB, descriptor-register, or CR3 changes.
+- CI: GitHub Actions run 401 (run ID 48887127067) PASS for code/test
+  commit bdf6a53b9812cf4c8bab793e843b2d08f5d2c569. All 18 workflow steps
+  passed: source/ABI/build audits, boot and artifact regression tests,
+  transactional build checks, ACPI/PCIe/AML/UEFI tests, allocator/paging/
+  address-space tests including the 50-check snapshot audit, native assembly
+  and link, OVMF/QEMU startup, injected NMI vector-2 delivery, synthetic MCE
+  vector-18 delivery, report/artifact upload, and final outcome enforcement.
+- Fault-delivery startup policy: the NMI/MCE harnesses accept either the
+  completed identity-map plan milestone or the explicit "plan unavailable"
+  startup outcome, while still requiring every other ordered marker and READY.
+  The normal QEMU boot gate remains strict and still requires the completed
+  identity-map plan milestone.

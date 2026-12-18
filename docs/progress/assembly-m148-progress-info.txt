@@ -1,0 +1,22 @@
+# Assembly M148 progress
+
+- Branch: `work/m148-audit-gdt-idt-tss-continuity`
+- Base: M147 validated progress commit `a3f9f6e3794687a820972b089bcccef3d2971b73`
+- Scope: add a standalone read-only audit of concrete GDT, TSS, exception-stack and IDT contents against the sealed inactive root.
+- Added `include/x86_64_descriptor.inc` with shared selectors, GDT/IDT dimensions, TSS field offsets, stack size, and descriptor attributes. Compile-time guards pin the expected BSP layout.
+- Updated `kernel/arch/x86_64/descriptors.asm` to use the shared ABI constants. The initializer writes the available TSS descriptor type (0x89); hardware changes it to the busy type (0x8B) when LTR executes.
+- Exported the M147 range walker as `address_space_transition_verify_range` for reuse by the descriptor audit.
+- Added `address_space_build_verify_descriptor_state` in `kernel/mm/address_space_build.asm`. It first reruns the M147 live-range checks, validates the exact five-slot GDT and selector layout, decodes the live busy TSS descriptor base, checks the 104-byte TSS and reserved/IO-map fields, and verifies the full four 16-KiB RSP0/IST1/2/3 stack extents.
+- The M148 routine scans all 256 IDT entries: present ring-0 interrupt-gate attributes, kernel CS selector, reserved dword zero, exact IST assignment for vectors 2/8/18, and executable supervisor identity-mapped handler pages.
+- Added source-contract checks to `tools/test_address_space_build.py` and documented the audit and busy-TSS rule in the transition/activation docs.
+- The descriptor auditor is not called from startup or activation READY. It makes no GDT/IDT/TR/TSS writes, CR3 writes, TLB invalidations, or interrupt-state changes. QEMU startup will not execute this standalone audit.
+- CI: GitHub Actions run 132 (run ID 48873935534) PASS for branch-head
+  commit f0bcf38a00f1594e24fd7647d69158f823f844d9. All 16 job steps passed:
+  toolchain readiness, source/ABI/build audits, boot/artifact regressions,
+  transactional build checks, firmware inventory, memory/paging/address-space
+  tests, native assembly/link, OVMF/QEMU startup, report/artifact collection,
+  and required-outcome enforcement.
+- Verification boundary: QEMU validated the unchanged ordinary startup
+  path. It did not execute address_space_build_verify_descriptor_state;
+  the descriptor auditor itself was validated by source-contract tests and
+  successful native assembly/link only. No replacement-root switch occurred.

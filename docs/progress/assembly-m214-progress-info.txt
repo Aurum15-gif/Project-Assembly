@@ -1,0 +1,42 @@
+Project Assembly — M214 progress
+Branch: m214/verify-user-write-return-trap
+Status: IN PROGRESS (CPL3 bad write-return runtime test; Stage 4 remains open)
+
+Scope
+-----
+Exercise the user fixture's UD2 path in a real QEMU boot without changing the
+normal kernel build or the success-path fixture.
+
+Implementation
+--------------
+- The new harness copies the generated ESP into a private temporary directory.
+  It refuses symbolic links in the source ESP and validates that the loader,
+  kernel, and AP trampoline resolve inside that tree.
+- It scans KERNEL.BIN for exactly one encoded `cmp eax,7; je short +2; ud2`
+  signature. The private copy is patched to compare against six; the normal
+  build/esp tree is untouched. Missing or ambiguous signatures fail closed.
+- The kernel still returns seven. The CPL3 fixture therefore executes UD2 at
+  user VA 0x400016 instead of reaching its exit call.
+- The serial validator requires the verified user stack marker, literal
+  "hello\r\n" bytes, the common fatal exception marker, vector 6, and saved
+  user RIP 0x400016. It rejects the normal CPL3 and hello/exit success markers
+  and requires QEMU to remain in its fatal HLT loop.
+- Host tests cover unique/ambiguous/missing binary patch signatures, exact
+  serial ordering, vector/RIP mismatches, and the normal QEMU topology.
+- The native-validation workflow runs the negative boot after the normal
+  QEMU boot, uploads its serial/stderr logs, reports the result, and fails
+  closed if the negative run is skipped or fails.
+
+Limits
+-----
+This tests the existing CPL3 failure policy. It does not alter the normal
+kernel image or add user exception recovery, general syscall handling, or
+multi-CPU process-root activation.
+
+Validation
+----------
+The source and harness have not been executed against the full repository:
+this environment has no repository checkout, NASM, QEMU, or OVMF, and cannot
+resolve GitHub from the container. The host test suite and native QEMU test
+remain unrun here. No passing result is claimed. Stage 4 remains open pending
+the normal hello/exit boot and this negative CPL3 boot on the native runner.

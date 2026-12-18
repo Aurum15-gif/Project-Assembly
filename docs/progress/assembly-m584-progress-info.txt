@@ -1,0 +1,38 @@
+M584 — Certify cache-policy capture entry and argument binding
+
+BootCacheCaptureEntry.lean binds the first 32 linked bytes of
+cache_policy_capture: six callee-saved PUSH instructions, SUB RSP,144,
+and the five argument-register MOVs. The linked slice refines the stack
+pointer to entry RSP-192, saves the original RBX/RBP/R12–R15 values in
+byte-addressed memory, preserves R14, and binds RDI/RSI/RDX/RCX/R8D to
+R12/R13/RBX/RBP/R15D. The DWORD move is modeled as zero-extension.
+The shared byte-stack theorem proves the exact QWORD view of all six
+saved words under explicit stack-room, alignment and width premises.
+The reserved local area is not assumed to be initialized.
+
+This is only the capture prologue. Pointer extent checks, pairwise
+disjointness, output initialization, PAT/MTRR reads, variable-range
+normalization, live re-walk, block-copy semantics and caller/direct-map
+arena provenance remain open. No production instructions change and no
+tests are retired.
+
+Local Lean, NASM and QEMU unavailable. Mandatory exact-head CI pending.
+
+Initial exact-head CI (#3893, run 50115496026) failed: Lean recursion
+limits in the stack geometry/alignment proofs and a conjunction proof
+requiring explicit constructors; synthetic artifact fixtures lacked the
+new capture symbol and bytes. The native linked-image check and QEMU
+steps succeeded but the overall validation failed. The correction uses
+explicit arithmetic and conjunction proofs, adds the synthetic window and
+symbol, and tests all 32 byte mutations plus a misdirected symbol. GNU as
+and objdump independently confirmed the 32-byte instruction encoding;
+this does not replace the NASM-linked artifact gate. Corrected CI pending.
+
+M584 exact-head validation: PR #514, head
+21c030510146fe8d708d7b5f60b970bdf70a1948, Actions run 50121765867.
+Lean built 203 jobs; axiom audit checked 10,741 declarations under the
+allowlist [propext, Classical.choice, Quot.sound]. The unchecked-proof
+fixture rejected sorryAx. Native assembly/link, QEMU/OVMF boot, bad CPL3
+write-return, invalid exit-status, NMI, machine-check and double-fault
+checks passed. Optional Debian baseline skipped. Auto-merge run
+50124293222 succeeded; merged as 152d3a884f5aef736689ba3285a38bd92eff9a4c.

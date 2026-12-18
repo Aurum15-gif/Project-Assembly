@@ -1,0 +1,60 @@
+Project Assembly — M211 progress
+Branch: m211/cpl3-user-exit
+Status: IN PROGRESS (restricted BSP-only CPL3 smoke; Stage 4 remains open)
+
+Scope
+-----
+Add the first controlled CPL3 entry/exit round trip against the retained M210
+process root. This is a single-CPU bootstrap test, not a general syscall ABI,
+process object, scheduler activation path, or Stage 4 completion.
+
+Implementation
+--------------
+- The IDT now exposes exactly one DPL3 gate: vector 0x80. Its ISR normalizes
+  into the shared 176-byte long-mode IRQ frame and enters the common dispatcher.
+  Every other IDT gate remains DPL0; the descriptor-continuity audit checks the
+  exact vector-0x80 DPL3 attribute and the existing IST policy for other gates.
+- The static ET_EXEC smoke payload is nine bytes:
+  mov eax,42; int 0x80; ud2. The ELF plan retains the nine-byte file extent
+  while its executable segment remains RX and page-aligned.
+- The vector-0x80 handler accepts only the fixed test frame: exact user CS/SS,
+  return RIP, initial RSP, RAX exit value, retained process state, and live
+  process-root CR3. It rejects every other syscall frame through the existing
+  fatal exception path.
+- The handler does not take the page-table mutation lock. It stores the exit
+  status and rewrites IRETQ to a CPL0 continuation on the TSS RSP0 stack.
+  After IRETQ has left interrupt context, that continuation switches back to
+  the kernel root through paging_root_set_switch_active_root and only then
+  publishes the one-shot round-trip proof and returns to startup.
+- The new root-switch API is limited to exactly one online BSP and no installed
+  TLB-IPI sender. It validates the sealed PCID-0 source/target space records,
+  reloads CR3 with bit 63 clear, flushes global entries by toggling CR4.PGE
+  when enabled, updates the active/inactive root descriptors and space flags,
+  advances root-set generation, and rebases the BSP CPU-root record.
+- The process root is inactive again after the test and retains its
+  TLB-flush-required state. The process state remains NOT_ACTIVATION_READY for
+  generic scheduling; it is marked round-trip verified only after the kernel
+  root and BSP inventory have been restored.
+- QEMU boot readiness requires the status-42 CPL3 round-trip marker. Missing
+  the marker makes boot incomplete; the matching failure marker is fatal.
+  Regression coverage includes a Python root-set model for kernel->process->
+  kernel switching, rejection of multi-CPU/IPI conditions, PCID mismatch and
+  stale generations, and source contracts for the IDT/IRQ/return boundaries.
+
+Explicit limits
+---------------
+- No arbitrary ELF or general syscall interface exists. Only the fixed
+  vector-0x80 status-42 smoke is accepted.
+- No user-mode exception recovery, process scheduling, reusable stack
+  allocator, or multi-CPU address-space switch exists.
+- The fixture does not print "hello"; Stage 4 acceptance still requires a
+  static ELF to print "hello" and exit.
+- The process root remains a retained bootstrap test object, not a general
+  activation-ready address space.
+
+Validation
+----------
+This environment has no local Project-Assembly checkout, NASM, QEMU, or OVMF
+tools available, so make check, make native-build, and an actual QEMU/OVMF boot
+could not be run here. The repository source and test contracts were reviewed
+through the GitHub branch. No GitHub Actions result is claimed or awaited.

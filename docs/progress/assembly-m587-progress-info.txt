@@ -1,0 +1,23 @@
+M587 — Certify cache capture CPU and paging metadata guards
+
+The validated M586 kernel-reloc.elf (workflow 50157470673) was independently
+disassembled with objdump. The 95 bytes at capture +418 through +512
+contain 15 instructions and seven near rejection branches. The typed
+Lean encoder and artifact verifier bind those bytes and branch targets.
+The instruction interpreter executes the three feature TESTs, the
+paging-valid TEST, MOVZX R14D, two unsigned width comparisons and the
+paging-width comparison. The ordered route and R14 result are specified
+for every modeled input; acceptance requires all three features, valid
+paging, width 32–52 and equal CPU/paging width. The input byte memory
+is read-only and mapped, valid, nonwrapping and stable memory is assumed.
+No hardware truth, real-caller provenance, CR0 or whole-function proof
+is claimed. No production instructions or existing tests are removed.
+Exact-head validation passed on PR #518, head
+a1593e62ab954f003ad36dcdc2a876598c4f619b, Actions run 50180205157.
+The Lean build completed 211 jobs with warnings treated as errors; the
+axiom audit succeeded and the unchecked-proof fixture rejected sorryAx.
+The native job passed source/ABI/build audits, boot/artifact regression,
+build-transaction, firmware and memory tests, native assembly/link,
+QEMU/OVMF boot, CPL3 write-return and invalid-exit negative tests, NMI,
+machine-check and double-fault delivery. Optional Debian baseline skipped.
+Auto-merged as e0894a94fd190041fd552bf144f42bd51c839a40.

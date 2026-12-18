@@ -1,0 +1,44 @@
+# Assembly M157 progress
+
+- Branch: `work/m157-qemu-double-fault-delivery-test`
+- Base: M156 validated branch-head commit `4e69a1600c75581f836826ab7233e2fa04bee93d`
+- Scope: add a separate QEMU/GDB run that attempts to cause a real #DF after
+  ordinary boot reaches READY and verifies vector 8 / IST1 fatal delivery.
+- Added `double_fault_test_trigger`, a test-only `MOV RSP, noncanonical; PUSH RAX; UD2`
+  sequence. The trigger is not called by normal entry or idle code. The candidate-root
+  fault-path audit includes its supervisor RO/X extent.
+- Added `tools/qemu_double_fault_delivery_test.py`. It starts a distinct
+  OVMF/QEMU boot with private QMP/GDB Unix sockets and an OVMF_VARS copy; pauses the BSP through QMP, then matches
+  paused guest code bytes against KERNEL.BIN to derive the loaded image base;
+  resolves the test symbol from kernel.map; then redirects test-VM RIP to the trigger and arms one-shot NMI return. QMP injects
+  an NMI to wake HLT; the test-only handler consumes the flag and IRETQ returns
+  with the original valid RSP. The trigger sets non-canonical RSP immediately
+  before PUSH, so #SS delivery on the same bad stack must escalate to #DF/IST1.
+- Pass requires READY, the vector-8-only serial marker, the common fatal marker,
+  and QEMU remaining active in the terminal HLT loop. New host tests cover RSP
+  framing, map-symbol lookup, image relocation matching, serial ordering,
+  negative marker cases, and the isolated QMP/GDB launch configuration.
+- Added a mandatory CI outcome, native report fields, uploaded serial/stderr
+  evidence, workflow checks, and source docs. Existing NMI/MCE stages remain.
+- Safety/validation boundary: the GDB socket is private to a throwaway QEMU
+  run; no production machine is touched, and no normal-startup register or
+  paging state is changed. CI must prove the actual QEMU #DF delivery; if the
+  emulator exits/triple-faults or no vector-8 marker is observed, the gate fails.
+- CI: GitHub Actions run 465 (run ID 48891605603) PASS for code/test
+  commit 1541726e723878f6f8e4b0cb99233b6e410a16ed. All 18 workflow steps
+  passed, including source/ABI/build audits, boot and artifact regressions,
+  transactional build tests, ACPI/PCIe/AML/UEFI suites, allocator/paging/
+  address-space tests, native NASM assembly/link, OVMF/QEMU normal startup,
+  separate NMI vector-2 and synthetic MCE vector-18 delivery, the new
+  double-fault vector-8/IST1 delivery test, artifact upload, and final gate.
+- Runtime evidence: QEMU serial reported the vector-8-only marker followed by
+  the common fatal marker; the harness confirmed the VM remained active in
+  the terminal HLT loop. CI output: "QEMU generated a double fault, delivered
+  vector 8 through IST1, and entered the fatal halt path".
+- The test uses a one-shot armed NMI return only in the private test VM to wake
+  the BSP from HLT; the handler clears the flag before IRETQ. The trigger then
+  sets a non-canonical RSP immediately before PUSH, causing #SS delivery to
+  escalate to #DF/IST1. With the flag unset, normal NMI remains fatal.
+- Validation is QEMU/OVMF emulation only. It is not physical-hardware fault
+  validation or a recoverable double-fault design. No CR3 switch or paging
+  structure change is made; normal startup does not arm or call the trigger.

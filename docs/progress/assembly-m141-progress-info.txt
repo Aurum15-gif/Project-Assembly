@@ -1,0 +1,44 @@
+Project Assembly — Milestone 141 progress record
+
+Milestone: Require ordered kernel startup milestones before QEMU READY
+Branch: work/m141-verify-boot-startup-milestones
+Base commit: ad9af83329ca5d1126f0bcb461d0131f6269b340 (M140 validation record)
+
+Observed baseline:
+- M140 hosted validation booted the kernel to its idle loop under OVMF/QEMU.
+- The captured serial log showed the kernel completing CPU discovery, physical
+  memory inventory/planning, direct-map policy verification, ACPI/MADT
+  discovery, inherited-root inventory sealing, boot identity-map planning,
+  allocator/page-access initialization, PCIe ECAM inventory, and PCI scan.
+- The prior QEMU classifier considered the single idle-loop marker sufficient
+  for READY, even if earlier startup milestones were absent or out of order.
+
+Implemented:
+- Added an ordered BOOT_PROGRESS_MARKERS contract to tools/qemu_boot_test.py.
+- QEMU readiness now requires every required startup marker to appear in the
+  expected order before the idle-loop marker.
+- A log containing the idle-loop marker but missing or reordering required
+  milestones is classified INCOMPLETE and fails the boot test immediately.
+- The native validation report uses the same classifier, so incomplete startup
+  output cannot be marked as a verified virtual boot.
+- Expanded fake-QEMU and report regressions for complete progress, missing
+  progress, and out-of-order progress.
+
+Validation:
+- Hosted GitHub Actions run 84 (run ID 48862797263): PASS.
+- All workflow steps completed successfully, including source/ABI/build audits,
+  boot/artifact regressions, transactional build tests, ACPI/PCIe/AML/UEFI
+  tests, allocator/paging/address-space tests, native NASM assembly/link, OVMF/
+  QEMU boot, report collection, and required-outcome enforcement.
+- The strengthened QEMU readiness tests passed, and the report gate passed.
+- This is hosted native-build and virtual-machine validation, not physical-
+  hardware validation or actual activation of the replacement CR3.
+- The marker contract is based on the M140 OVMF/QEMU serial capture.
+
+Scope boundary:
+- No kernel assembly, bootloader, or paging runtime behavior is changed.
+- The markers prove observed startup progress only. Direct-map and
+  boot-continuity identity-map messages explicitly state that those mappings
+  are planned but not installed.
+- No CR3 activation, AP startup, or physical-hardware validation is claimed.
+- No merge to main or release publication is performed.

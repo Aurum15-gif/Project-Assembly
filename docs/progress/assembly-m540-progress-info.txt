@@ -1,0 +1,23 @@
+M540 — Verify first three linked planner overlap calls
+
+BootOverlapCalls.lean certifies the 105-byte array-bounds-store and
+three CALL/TEST/JNE window. The native verifier checks all bytes,
+CALL destinations and common rejection target; mutation tests cover
+every byte and relocated helper correspondence. The proof composes
+modeled argument setup with M539's linked scalar helper and shows
+the static startup allocations pass all three checks.
+
+Incoming register and local-slot correspondence, stable frame and
+CALL/RET stack effects, mapped nonaliasing memory and later planner
+rejection/status handling remain premises or open obligations.
+No executable instruction bytes or existing tests change.
+
+M540 exact-head validation: PR #468, head
+f8ca2fe6d3f7787cd9b7cf8fef74e399703f88e9, Actions run 50009804225.
+Both mandatory jobs passed. Lean 4.37.0 built all 76 targets with
+warnings treated as errors; axiom-audit checked 3,600 declarations and
+found only propext, Classical.choice and Quot.sound; the unchecked-proof
+fixture was rejected as expected. Native build, artifact audits, QEMU/OVMF
+boot, user write-return and exit-status negative tests, NMI, machine-check
+and double-fault tests all passed. The optional Debian login-shell baseline
+was skipped. Auto-merge produced 4b9c7e0b1c7676ecfaf33c1aabbc7d53b94b9f57.

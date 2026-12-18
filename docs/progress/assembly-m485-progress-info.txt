@@ -1,0 +1,12 @@
+M485 — Reclaim clean regular metadata rows
+===========================================
+At syscall boundaries on clean sparse mounts, reserve up to two available
+row slots by clearing unpinned linked regular rows with no RAM backing.
+Protect open descriptions, dirty rows and capacity reservations. No
+eviction occurs inside multi-row operations. Stable row addresses and the
+high-water count remain; discovery and creation reuse holes, and failed
+inode decoding leaves a hole unpublished. Volatile access time may be
+lost on eviction. Model/native tests fill the table, preserve pinned rows,
+reuse holes, reject invalid metadata and retry. Dirty, materialized and
+nonregular rows remain pinned. Debian baseline remains unmeasured.
+Local native toolchain unavailable; required self-hosted validation pending.

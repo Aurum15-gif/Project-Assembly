@@ -1,0 +1,11 @@
+M433 — Empty extent-leaf collapse
+=================================
+
+Extend indexed release to remove every mapped block and the final external
+leaf, publishing a checksummed empty inline root before freeing its physical
+block. Retain the leaf address for alias checks and count its eight sectors.
+The model covers sparse-prefix collapse, zero-length collapse, subsequent
+inline allocation and corrupt reservations. The indexed QEMU fixture appends,
+shrinks and collapses, checking the zeroed retained tail, empty root, sector
+count, bitmap, counters and e2fsck. Multi-child trees, tree splits, crash
+atomicity and BusyBox execution remain open.

@@ -1,0 +1,10 @@
+M464 — Durable symlink timestamps
+=================================
+
+Reuse the existing checked metadata transaction for timestamp updates
+on original inline and single-block extent-backed symlinks. Preserve
+target bytes, mappings, links and existing ownership restrictions.
+Regression tests cover nofollow versus follow, NOW/OMIT, combined
+ownership, timestamp bounds, short extensions, xattrs and target
+mismatch before any publication. Native validation pending; no dedicated
+new QEMU fixture. Automatic timestamp updates remain deferred.

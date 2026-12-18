@@ -1,0 +1,11 @@
+M440 — Indexed root promotion
+=============================
+
+When the fourth indexed leaf fills, allocate a new leaf and external
+parent index and promote the inline root to depth two. Preserve original
+children, account for both metadata allocations, and publish leaf blocks
+before the parent and inode. Model tests cover promotion, subsequent
+staged append, ENOSPC and unsupported later release. QEMU verifies five
+children, checksums, payload bytes, counters and e2fsck. Authoritative
+validation runs on the self-hosted runner. Later depth-two mutations,
+crash atomicity and BusyBox execution remain open.

@@ -1,0 +1,36 @@
+M541 — Verify planner entry frame and context input loads
+
+BootPlannerEntry.lean certifies the first 120 linked bytes of
+boot_map_plan_build. The slice covers the null/alignment entry guards,
+six callee-saved pushes, 56-byte local reservation, RBX/RBP setup,
+context flags/reserved checks, four source-pointer loads, plan-pointer
+null/alignment/overflow checks and the saved plan-pointer local.
+
+The PC-indexed model proves the accepted path's register values, saved
+register order, stack adjustment and local write. Null and misaligned
+context pointers branch to the no-frame return; invalid context flags,
+reserved state, or plan-pointer checks branch to the context rejection
+label. The frame arithmetic shows the 104-byte frame aligns RSP from
+the SysV entry residue and keeps the plan-pointer local below the saved
+register slots. The post-link verifier compares every byte and resolves
+all seven conditional branch targets against the local linker symbols.
+
+Assumptions: stable mapped context bytes with the modeled field values,
+width-valid nonzero/aligned pointers, nonwrapping plan extent, and a mapped
+stack with at least 104 bytes below entry RSP. Pushes and the local store
+are abstract writes; physical stack translations and byte-level effects
+are not proved. Rejection handlers and code after the local store remain
+outside this slice. No production instruction bytes change and no tests
+are retired. Local Lean/NASM/QEMU unavailable; exact-head CI required.
+
+
+M541 exact-head validation: PR #469, head
+cba8a1d5f2ed6202de92efc18547d8e2194166f7, Actions run 50014149136.
+Both mandatory jobs passed. Lean 4.37.0 built all 79 targets with
+warnings treated as errors; axiom-audit checked 3,846 declarations and
+found only propext, Classical.choice and Quot.sound; the unchecked-proof
+fixture was rejected as expected. Native build and artifact audits passed.
+QEMU/OVMF boot, CPL3 write-return and exit-status rejection, NMI, machine-
+check and double-fault delivery tests all passed. The optional Debian
+login-shell baseline was skipped. Auto-merge produced
+558db1a48cf37a9b714e1f043cfed6dd1ae71caa.

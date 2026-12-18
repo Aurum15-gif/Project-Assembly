@@ -1,0 +1,86 @@
+/*
+ * Flat, position-independent x86-64 kernel image.
+ *
+ * The first 32 bytes are the versioned transport header. Every protection
+ * class begins on a 4-KiB boundary so an inactive address space can preserve
+ * W^X at page granularity when it adds the kernel identity mappings.
+ */
+ENTRY(kernel_entry)
+SECTIONS
+{
+    . = 0;
+    __image_start = .;
+
+    .kernel_header ALIGN(4096) :
+    {
+        __kernel_header_start = .;
+        KEEP(*(.kernel_header))
+        __kernel_header_end = .;
+    }
+
+    .text ALIGN(4096) :
+    {
+        __kernel_text_start = .;
+        *(.text*)
+        __kernel_text_end = .;
+    }
+
+    .rodata ALIGN(4096) :
+    {
+        __kernel_rodata_start = .;
+        *(.rdata*) *(.rodata*)
+        __kernel_rodata_end = .;
+    }
+
+    .data ALIGN(4096) :
+    {
+        __kernel_data_start = .;
+        *(.data*)
+        __kernel_data_end = .;
+    }
+
+    /* Flat binary output ends at the last populated file-backed section.
+       An empty aligned .data or .rodata section must not extend the file end
+       merely because its output-section address advanced to a page boundary. */
+    __image_file_end = SIZEOF(.data) > 0 ? __kernel_data_end :
+                       (SIZEOF(.rodata) > 0 ? __kernel_rodata_end : __kernel_text_end);
+
+    .bss ALIGN(4096) (NOLOAD) :
+    {
+        __bss_start = .;
+        *(.bss*) *(COMMON)
+        __bss_end = .;
+    }
+
+    __kernel_memory_end = __bss_end;
+    __kernel_memory_size = __kernel_memory_end - __image_start;
+
+    /* Fail the link if the boot protocol's flat-image and protection layout
+       assumptions stop matching the actual output-section addresses. */
+    ASSERT(__kernel_header_start == 0,
+           "kernel transport header must begin at image offset zero")
+    ASSERT(__kernel_header_end - __kernel_header_start == 32,
+           "kernel transport header must be exactly 32 bytes")
+    ASSERT(__kernel_header_end <= __kernel_text_start,
+           "kernel header must precede executable text")
+    ASSERT(__kernel_text_start % 4096 == 0,
+           "kernel text must begin on a page boundary")
+    ASSERT(__kernel_text_end <= __kernel_rodata_start,
+           "kernel text must precede read-only data")
+    ASSERT(__kernel_rodata_start % 4096 == 0,
+           "kernel rodata must begin on a page boundary")
+    ASSERT(__kernel_rodata_end <= __kernel_data_start,
+           "kernel rodata must precede writable data")
+    ASSERT(__kernel_data_start % 4096 == 0,
+           "kernel data must begin on a page boundary")
+    ASSERT(__kernel_data_end <= __bss_start,
+           "kernel data must precede BSS")
+    ASSERT(__bss_start % 4096 == 0,
+           "kernel BSS must begin on a page boundary")
+    ASSERT(__image_file_end <= __bss_start,
+           "file-backed kernel bytes must end before BSS")
+    ASSERT(__kernel_memory_size <= 4 * 1024 * 1024,
+           "kernel runtime image exceeds the bootloader's 4 MiB allocation")
+
+    /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) }
+}

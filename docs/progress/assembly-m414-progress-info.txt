@@ -1,0 +1,16 @@
+M414 — Hard-link creation
+==========================
+
+Implement link/linkat for existing non-directory snapshot rows. Support
+separate directory descriptors, optional final symlink following and
+capability-checked empty-path linking of live regular-file descriptions.
+Reject directory links, collisions, detached sources, invalid flags and
+link-limit overflow before publication. Reuse directory slack or grow the
+parent using the existing reclaiming allocator; do not allocate another
+inode or file backing.
+
+Reference regressions cover shared writes and metadata, alias lifetime,
+symlink following, descriptor linking and failure atomicity with exhausted
+capacity. Local native validation unavailable; the self-hosted runner is
+authoritative. Full permission policy, persistence and BusyBox execution
+remain open.

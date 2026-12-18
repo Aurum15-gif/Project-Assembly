@@ -1,0 +1,13 @@
+M428 — Persistent block release
+================================
+
+Stage release of one initialized final extent block on supported nonzero
+regular-file shrink. Shorten or remove the last inline extent, decrement
+sector accounting and publish checksummed inode metadata before freeing the
+bitmap bit and updating free counters/checksums. Retained partial tails are
+zeroed. Model regression covers coalesced/singleton release, reuse and
+preflight failures. Nested CPL3 and host checks exercise two-block allocation
+followed by one-block release, stat sector accounting, exact surviving data,
+bitmap bits, free counts and e2fsck. Multi-block and zero-length release,
+indexed mutation, crash-atomic metadata transactions and BusyBox execution
+remain open.

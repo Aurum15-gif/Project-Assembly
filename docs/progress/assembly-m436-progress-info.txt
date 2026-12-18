@@ -1,0 +1,12 @@
+M436 — Rightmost indexed-child removal
+=======================================
+
+Allow one emptied rightmost child to be unlinked in a checked depth-one
+shrink transaction. Preserve earlier root entries and leaves, stage the
+metadata block release, and publish the inode before freeing any bits.
+Reject a transaction that would also modify a preceding leaf. Model tests
+cover two/three-child removal, sequential syncs, regrowth and rejected
+multi-leaf release. The QEMU fixture appends, shrinks and removes a child,
+checking preserved sibling/root, last durable freed leaf, data, bitmap,
+counts and e2fsck. Multi-leaf transactions, splits, crash atomicity and
+BusyBox execution remain open.

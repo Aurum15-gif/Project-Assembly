@@ -1,0 +1,30 @@
+M571 — UC range entry and metadata preflight
+
+BootCacheUcPreflight.lean binds 112 bytes from cache_policy_range_is_uc
+through the CR0 entry (27 instructions, eight relative destinations,
+eight decoded operands). Models the six ordered pushes, unchanged RBP,
+argument register copies and exact input/metadata checks on the
+post-PUSH snapshot. Reuses the identical WB metadata guard semantics
+but proves the distinct 48-byte UC frame geometry, saved-word view,
+return-word preservation and context preservation conditional on
+separation. Mapped nonwrapping stack and context reads, register
+widths and architectural instruction semantics remain premises.
+UC CR0/width/end, live PAT and return, segment helper and complete
+implementation refinement remain open. No production changes or
+test retirements.
+
+Local objdump extraction from M570 artifact 17125459208 and full
+kernel comparison against M569 passed, along with signed destination
+and operand checks. NASM, Lean and QEMU unavailable locally;
+exact-head CI authoritative. Next certify UC CR0 and range endpoints.
+
+M571 exact-head validation: PR #501, head 885142fbbccdf82cfcb8f273f67b0fc37ba6d445,
+Actions run 50076024033 (#3870). Initial run #3869 failed on
+stack-lemma premise/argument ordering and an unused simp argument.
+Corrected with the reused lemmas' 56-byte incoming-room premise
+(the UC prologue itself uses 48 bytes). Lean built 169 jobs with
+warnings fatal; axiom audit checked 9,345 declarations within propext,
+Classical.choice and Quot.sound; unchecked-proof fixture rejected.
+Both mandatory jobs passed including native assembly/link,
+QEMU/OVMF boot and fault-path validation. Auto-merge
+e8417af9c29f3ba44fc737ed30976116c544d134.

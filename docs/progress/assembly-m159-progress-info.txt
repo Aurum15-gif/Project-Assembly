@@ -1,0 +1,50 @@
+# Assembly M159 progress
+
+- Branch: `work/m159-activation-transition-precondition-gate`
+- Base: M158 validated branch-head commit `e6fc25001b2cd2f29971c87c21b1c10fe2c41ebc`
+- Scope: make the existing generation-sealed transition-precondition verifier
+  mandatory inside the opt-in address-space activation-readiness operation,
+  immediately before the paging-space metadata seal.
+- `address_space_build_prepare_activation` now reserves an aligned 144-byte
+  `BSP_TRANSITION_STATE` local record plus one qword of allocator-generation
+  scratch, captures the live BSP state with `arch_capture_transition_state`,
+  and calls `address_space_build_verify_transition_preconditions` before
+  `paging_space_seal_for_activation`.
+- Any transition-precondition error is propagated unchanged to the activation
+  report and build record with READY cleared. A capture error fails closed as
+  `ADDRESS_SPACE_BUILD_ERROR_INPUT`.
+- Existing boot-mapping rewalk, allocator/install checks, and paging-space seal
+  remain in place. The new gate is a final additional check, not a replacement.
+- Added source-contract assertions for call order, frame size/alignment,
+  scratch-slot relocation, error propagation, and the absence of CR3/CR/TLB/
+  descriptor mutations in the readiness function.
+- Updated activation and transition-audit docs. Startup still does not call
+  `address_space_build_prepare_activation`; no CR3 write, page-table mutation,
+  TLB invalidation, or candidate-root activation is introduced.
+- Validation boundary: CI must assemble/link the new caller and run all host
+  audits. The activation-readiness call path is not exercised by normal QEMU
+  startup, so no runtime candidate-root activation is claimed. Physical
+  hardware validation remains outstanding.
+- CI evidence so far: run 490 assembled/linked the M159 code, booted under
+  OVMF/QEMU, and passed NMI/MCE/#DF delivery (including #DF/IST1); that
+  intermediate commit's memory group still contained the pre-M159 scratch-slot
+  assertion. Run 495 includes the corrected source-contract test and passed all
+  host groups plus native assembly/link, but the ordinary QEMU boot gate saw
+  `identity-map plan unavailable`, so the strict READY gate withheld exception
+  tests and the final workflow gate failed. This is a startup-plan/boot result,
+  not an M159 activation-gate execution: normal startup does not call
+  `address_space_build_prepare_activation`.
+- Acceptance remains strict: do not weaken the normal QEMU boot gate. A final
+  branch-head run must pass the host groups, native build, normal READY boot,
+  separate NMI/MCE/#DF tests, and final required-outcome gate.
+- CI: GitHub Actions run #510, attempt 2 (run ID 48894077805) PASS on
+  final branch-head commit 71b0032fec98e42c1a98722b29c618764165adc9. All 18
+  workflow steps passed: source/ABI/build audits, all five host groups,
+  native NASM assembly/link, OVMF/QEMU ordinary READY boot, separate NMI
+  vector-2/IST2 delivery, synthetic MCE vector-18/IST3 delivery, generated
+  double-fault vector-8/IST1 delivery, report/artifact upload, and final gate.
+- The #DF runtime output explicitly reported successful vector-8 delivery
+  through IST1 and the fatal HLT path. No CR3 transition or activation routine
+  invocation occurred.
+- Physical-hardware validation, live execution of the opt-in activation
+  readiness function, and any future CR3 activation backend remain outstanding.

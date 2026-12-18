@@ -1,0 +1,15 @@
+M484 — Sparse regular-file mount retry
+======================================
+Retry a capacity-limited lazy-data mount without queuing explicitly
+typed regular-file rows. Preserve eager directory and symlink metadata,
+validate typed entries against populated rows, and resolve the bootstrap
+hello row before loading its bytes. Permit discovery for dirty RAM walks,
+internal basename lookups and rename; all device I/O uses the tracked
+kernel root. Reserve inode numbers referenced by pinned directory data
+even if their regular rows were deferred. Existing small mounts retain
+their original row population and ordering.
+Native/model regression covers 200 typed files, missing metadata, row
+publication and inode reservation; QEMU fixture adds 150 real files.
+Live row exhaustion, unknown-type and nonregular rows, eager directory
+arena and Debian baseline remain limitations. Local native toolchain
+unavailable; self-hosted required validation is authoritative.

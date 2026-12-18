@@ -1,0 +1,10 @@
+Milestone 65 — exclusive physical-MMIO resource registry
+========================================================
+
+Backfilled from the legacy milestone archive during documentation consolidation. The original summary is preserved below; this migration does not add new implementation or validation claims.
+
+- Added a bounded, caller-storage-backed MMIO registry with 64 slots maximum. It provides initialization, exclusive page-aligned physical-range claims, owner/generation-checked release, and a full integrity validator.
+- Claims use an atomic compare-exchange spin lock, reject all overlapping intervals (including same-owner duplicates), permit adjacent half-open intervals, and publish monotonically increasing 64-bit generations. Generation wrap is refused.
+- Release requires the exact slot/generation/owner token, clears the record and caller token, and rejects replayed or stale handles. The integrity validator checks active counts, zeroed free records, range validity, unique generations, and pairwise non-overlap.
+- The registry is linked into both kernel outputs but is not initialized or called by startup. It does not establish MMIO provenance, install mappings, change memory types, or access device registers. ECAM users must first pass the CPU-width, UC-policy, and UEFI-resource-ownership gates and still prevent conflicting page-table aliases.
+- Added `docs/MMIO_RESOURCE_REGISTRY.md` and 22 Python reference/source-contract tests. Native NASM assembly/link and QEMU/OVMF boot remain separate required validation gates.

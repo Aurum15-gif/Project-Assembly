@@ -1,0 +1,57 @@
+# M604 — Materialize main and interpreter image backing
+
+## Scope
+
+M604 advances Stage 7 from the M603 combined page plan through physical
+backing allocation and population for both the main PIE and its separately
+resolved ET_DYN interpreter.
+
+## Changes
+
+- Extend each page-plan segment with a source-image index and a zero-required
+  reserved field. Main-image descriptors use source 0; M603's combined-plan
+  helper tags interpreter descriptors as source 1.
+- Add a bounded two-entry backing-source table carrying each image's kernel
+  buffer and exact byte length.
+- Extend the existing materializer to validate the selected source index and
+  each segment's file extent against that source's independent size. Preserve
+  the single-source call form for existing static-image paths.
+- Allocate every combined-plan segment under one allocator mutation lock,
+  then initialize the page-access registry once at the resulting allocator
+  generation. Resolve and register every direct-map alias, zero every extent,
+  and populate file bytes from the descriptor's source image.
+- Retain byte-for-byte copy verification, BSS zero checks, prefix zero checks
+  and trailing page-padding checks for every extent.
+- Exercise the multi-source materializer on the real dynamic /init path.
+  The expected fail-closed boundary after successful population is 0x484;
+  mapping both images into one process root remains outside M604.
+- Extend the Python reference model and tests for source selection, different
+  source sizes, exact byte copies, BSS/prefix/padding zeroes, missing source
+  rejection and truncated source extents.
+
+## Deliberate boundary
+
+M604 does not map the combined backing into a process root, apply dynamic
+relocations, enter the interpreter, or publish nonzero AT_BASE. It does not
+rerun the optional Debian login-shell measurement. Physical frames allocated
+for the dynamic-init smoke remain owner-ledger recorded after the boundary,
+consistent with the existing fail-closed materialization path.
+
+## Formal scope
+
+The linked NASM materializer and its allocator/page-access interactions do not
+yet have a Lean implementation-refinement theorem. Source-table provenance,
+register setup, loop/control-flow, allocator ownership, generation changes,
+direct-map resolution, memory writes and hardware semantics remain documented
+trusted/unproved components. The QEMU regression is runtime evidence, not a
+machine-checked proof. No claim is made that ELF backing or dynamic linking is
+formally verified.
+
+## Validation
+
+Pending exact-head GitHub Actions:
+- Python ELF reference-model and multi-source backing regressions.
+- NASM assembly, native link, artifact checks, OVMF/QEMU boot and the dynamic
+  /init path through the 0x484 multi-image backing boundary.
+- Lean warning-as-error build, theorem axiom audit and unchecked-proof
+  rejection fixture.

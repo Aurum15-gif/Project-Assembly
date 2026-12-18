@@ -1,0 +1,16 @@
+Milestone 187 adds a preemptive BSP round-robin scheduler.
+
+- Two kernel threads start from synthetic 176-byte long-mode IRQ frames on
+  separate 16-KiB stacks. Each frame includes the saved RSP and SS slots that
+  IRETQ always consumes in 64-bit mode, even at the same privilege level.
+- The periodic local-APIC vector-32 callback sends EOI, saves the interrupted
+  frame, and alternates the ISR restore frame between thread A and thread B.
+- Each thread emits A or B once per time slice and sleeps with STI/HLT.
+- The boot gate requires the actual A-B-A-B serial sequence before the
+  scheduler-ready marker and READY.
+- The timer remains active after the existing one-second PIT-referenced
+  Stage 1 validation and becomes the scheduler clock.
+
+This is BSP-only and does not start APs or use floating-point/SIMD state.
+Native assembly/link and QEMU/OVMF runtime validation passed in run
+#49215744385, including normal boot, NMI, machine-check, and double-fault tests.

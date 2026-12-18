@@ -1,0 +1,25 @@
+Milestone 205 — validate bounded static ELF64 load plans
+
+Goal
+- Begin Stage 4 with a real kernel-side validator for x86-64 static ELF64 ET_EXEC images.
+- Produce a bounded, kernel-owned PT_LOAD plan for a later mapping and CPL3-entry milestone.
+
+Implementation
+- Add a fixed ABI for at most 32 ELF64 program headers and 16 retained PT_LOAD segments.
+- Validate the ELF64 identity, ET_EXEC type, x86-64 machine, header sizes, program-header-table bounds, PT_LOAD file/memory extents, lower-half user VA ranges, segment permission policy, alignment congruence, non-overlap, and executable entry-point containment.
+- Reject PT_DYNAMIC, PT_INTERP, PT_TLS, W+X, malformed, out-of-range, and capacity-exceeding images.
+- Keep the parser pure: it validates bytes and returns a load plan; it does not allocate memory, map pages, create a process, or enter CPL3.
+- Execute an actual parser smoke during QEMU startup using both a valid static image fixture and a deliberately truncated copy. The boot gate requires the serial success marker before READY.
+
+Validation
+- Added a Python reference model and focused tests for valid input and malformed/unsupported cases, including malformed ELF header size, alignment congruence, overflow, and capacity boundaries.
+- Added the new parser object to both the flat kernel and relocation-preserving ELF link inputs.
+- Added the ELF smoke success/failure markers to the ordered QEMU boot classifier, with parser failure classified as fatal.
+- Corrected the ELF64 ABI's duplicate header-size constant: the 64-byte header size is now distinct from the e_ehsize field offset (52), and a compile-time assertion guards both values.
+- Native validation workflow #2988 passed all 17 required steps on the current PR head. The four-vCPU QEMU/OVMF serial log confirms that the truncated image was rejected, the valid two-segment fixture produced the expected load plan, and the kernel reached READY. NMI, machine-check, and double-fault/IST1 delivery also passed.
+- Local `make check` and `make native-build` were not run because this environment could not resolve github.com to obtain a working tree.
+- This milestone does not complete Stage 4. The roadmap acceptance test still requires mapping a static ELF into user pages, entering CPL3 safely, printing "hello", and exiting.
+
+
+Fail-closed refinement
+- The truncated-image smoke now seeds a previously VALID plan before parsing the shorter image. The parser validates the entire output-plan extent and input/output non-overlap before clearing; if the safely bounded image is too short for an ELF header, it clears the stale plan and returns BOUNDS. Cases where output memory cannot safely be written (null, misaligned, overflowing, or aliasing pointers) fail without modifying untrusted memory.

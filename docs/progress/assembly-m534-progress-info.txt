@@ -1,0 +1,22 @@
+M534 — Refine linked publication stores to byte memory
+
+BootRangeBytes.lean models the existing certified publication MOVs and
+count INC as little-endian byte writes. The proofs establish all record
+and count byte encodings, unchanged other records, and saved-frame
+preservation given disjoint slot/count/stack intervals. The linked
+tail and epilogue certificates are reused and the resulting abstract
+return state equals that of the pre-publication stack snapshot.
+
+Width-valid input fields, mapped stable nonaliasing byte snapshots,
+incoming count encoding, and actual caller allocation disjointness are
+not established here. Byte-level PUSH/POP/RET round trips and physical
+translations, descriptor/cache checks, normalization, installation and
+rewalk remain open. No executable bytes or existing tests change.
+Local Lean/NASM/QEMU unavailable; exact-head CI required.
+
+M534 exact-head validation: PR #462, head
+ce9b593fb18970d10d5ffe257908ed6c2cbb91f3, Actions run 49996782688.
+Both mandatory jobs passed, including Lean 4.37.0 --wfail, the 3,206-declaration
+axiom audit (only propext, Classical.choice, Quot.sound), negative proof
+fixture, native build, artifact audits and all required QEMU tests.
+Auto-merge produced 78f3c0e111d7ac78787402e44c9e499a6a5ccb13.

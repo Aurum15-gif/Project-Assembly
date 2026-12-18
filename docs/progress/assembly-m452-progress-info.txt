@@ -1,0 +1,8 @@
+M452 — Durable directory ownership
+==================================
+
+Permit owner-only and combined mode/owner dirty bits on original ordinary
+directories. Preserve full UID/GID, size, directory data and allocations.
+Model regression covers owner-only fsync, combined metadata and file writes,
+omitted UID, and xattr rejection before unrelated writes. Native validation
+pending; no dedicated new QEMU directory-ownership fixture.

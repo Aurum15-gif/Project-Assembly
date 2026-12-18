@@ -1,0 +1,43 @@
+Project Assembly — Milestone 93 progress and validation record
+
+Milestone: Isolated QEMU firmware-variable overlays
+Branch: work/milestone-93-next-implementation
+Base commit: c8ce246baca6bea0da0e565281660a03401c220e (Milestone 92)
+
+Implemented:
+- tools/qemu_boot_test.py now creates a unique temporary directory under the
+  stderr-log directory for each invocation and copies the OVMF VARS template
+  to a private writable overlay inside it.
+- QEMU receives the temporary overlay as its writable pflash VARS device.
+  The overlay remains alive for the entire QEMU process lifetime and is
+  deleted by temporary-directory cleanup on every normal result path.
+- Removed the fixed OVMF_VARS.boot-test.fd output path, preventing collisions
+  with and accidental overwrites of an existing file in the log directory.
+- Extended fake-QEMU tests to capture the exact overlay path and bytes, then
+  verify the overlay and its temporary directory are gone, the source template
+  is byte-for-byte unchanged, and a pre-existing legacy-path sentinel remains
+  unchanged after READY, FATAL, TIMEOUT, and EARLY_EXIT outcomes.
+- Updated README.md, docs/NATIVE_VALIDATION_STATUS.md, and
+  docs/IMPLEMENTATION_STATUS.md with the new behavior and limits.
+
+Focused validation:
+- tools/test_qemu_boot.py: 17 PASS.
+- tools/test_environment.py: 8 PASS.
+- All five bounded host groups passed independently: make check-audit,
+  make check-boot, make check-build-transaction, make check-firmware, and
+  make check-memory. The final check-boot run includes the launch-error cleanup
+  regression. The firmware group passed on rerun with an extended command
+  window after an earlier invocation reached its 180-second limit.
+- make doctor reports native build and virtual boot BLOCKED because NASM,
+  qemu-system-x86_64, OVMF_CODE, and OVMF_VARS are unavailable.
+- make native-build exited at prerequisite preflight (exit 2). A before/after
+  top-level tree comparison was identical; no build output was changed.
+- No native assembly, native kernel link, project relocation inspection,
+  QEMU/OVMF boot, or physical-hardware validation was performed.
+
+Safety boundary:
+- This milestone changes host-side test artifact handling only.
+- It does not activate APs, send INIT/SIPI, activate a target CR3, invalidate
+  TLBs, or enable multicore execution.
+- No native assembly, native kernel link, OVMF boot, or physical-hardware
+  validation is claimed.

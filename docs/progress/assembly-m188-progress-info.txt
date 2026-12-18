@@ -1,0 +1,29 @@
+Milestone 188 — bounded BSP TLB IPI transport
+
+- Added a mode-aware fixed-vector sender for the reserved TLB IPI vector 0xF1.
+  xAPIC delivery uses the guarded UC LAPIC ICR mapping; x2APIC uses the
+  64-bit ICR MSR and preserves the full 32-bit destination ID.
+- Both modes poll ICR delivery status with a finite retry budget. The sender
+  requires IF=0, ownership of the global paging mutation lock, the exact
+  published APIC_INFO record, and the verified xAPIC mapping state when in
+  xAPIC mode. It refuses all vectors except PAGING_SMP_VECTOR_TLB and emits
+  no INIT/SIPI commands.
+- Added the write-once paging_smp_set_ipi_sender callback. The callback checks
+  the target CPU descriptor, online state, and exact request generation before
+  dispatching to the fixed-vector sender.
+- Installed IDT vector 0xF1 with a normalized frame. The handler resolves the
+  executing APIC ID and dispatches live mailbox requests to
+  paging_smp_handle_tlb_ipi, then sends mode-specific EOI.
+- Startup installs the callback under the owner-aware lock, sends a real
+  fixed IPI to the BSP, and waits for the armed handler path to validate the
+  APIC ID, count delivery, clear its arm, and EOI. The QEMU READY gate requires
+  the new serial marker before scheduler readiness.
+- APs remain PRESENT/OFFLINE. M188 validates local IPI transport and handler
+  wiring only; AP INIT/SIPI, per-CPU descriptor setup, remote shootdown, and
+  AP scheduling remain future work.
+- Added/updated source and host tests for bounded ICR delivery, callback
+  mailbox binding, vector installation, mode-specific EOI, startup ordering,
+  and the QEMU serial readiness gate.
+- Local build/test commands were not run in this GitHub-only session. Native
+  assembly/link and QEMU/OVMF validation are pending.
+

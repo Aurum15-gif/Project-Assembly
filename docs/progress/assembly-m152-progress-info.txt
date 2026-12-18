@@ -1,0 +1,25 @@
+# Assembly M152 progress
+
+- Branch: `work/m152-audit-nmi-mce-fault-continuity`
+- Base: M151 validated branch-head commit `12f734c19e539a3c8b75ca7a7374ae0e5b9f35f4`
+- Scope: close the explicit NMI/double-fault/machine-check fault-path mapping dependency gap without enabling interrupts or changing the active root.
+- Exported bounded linker symbols for the common exception entry, fatal dispatcher, diagnostic BSS record, fatal message, serial writer, and serial-ready byte.
+- Added standalone `address_space_build_verify_fault_path(RDI=ADDRESS_SPACE_BUILD_CONTEXT *, RSI=BSP_TRANSITION_STATE *)`:
+  - Calls `address_space_build_verify_descriptor_state` first, so all 256 IDT gates, the live GDT/TSS, NMI IST2, double-fault IST1, machine-check IST3, and all 16 KiB RSP0/IST stacks are verified.
+  - Uses the M151 transition range walker to verify exact candidate mappings for `isr_common`, `kernel_exception_dispatch`, `arch_serial_write`, `exception_halt_message`, the six saved exception diagnostic qwords, and `serial_ready`.
+  - The code ranges require supervisor RO/X; the message requires supervisor RO/NX; diagnostics and serial-ready state require supervisor RW/NX. Every range inherits IF-clear, live PAT/MTRR refresh, identity, and per-page effective-WB checks.
+- Source-contract tests verify NMI/DF/MCE vector and IST assignments, CPU error-code vector handling, the common save/alignment path, non-returning fatal HLT loop, CR2/diagnostic writes, bounded COM1 polling/port-I/O path, linker section collection, boot-map full-image ranges, and full planned-page rewalk.
+- The handler remains fatal: it records the exception frame and CR2, attempts bounded optional COM1 output, and halts. It does not decode IA32_MCG_STATUS or machine-check banks, implement recovery/nested-NMI policy, or establish AP-local descriptor state.
+- The verifier is not called by startup, the build seal, or activation READY. No interrupt enablement, CR/MSR writes, page-table writes, TLB operations, CR3 switch, or explicit QEMU fault injection is added.
+- Updated `docs/X86_64_EXCEPTION_HANDLING.md`, `docs/ADDRESS_SPACE_TRANSITION_AUDIT.md`, and `docs/ADDRESS_SPACE_ACTIVATION.md`.
+- CI: GitHub Actions run 167 (run ID 48881060348) PASS for code/test
+  commit c6f268a08d4ca6d65f895f9979927db9b4418268. All 16 workflow steps
+  passed: toolchain readiness, source/ABI/build audits, startup regressions,
+  transactional build checks, firmware/ACPI/PCIe/AML tests, allocator/
+  paging/address-space suites, native NASM assembly/link, OVMF/QEMU boot,
+  report/artifact collection, and required-outcome enforcement.
+- Verification boundary: ordinary QEMU startup did not invoke
+  address_space_build_verify_fault_path and did not inject NMI, double fault,
+  or machine check. The new fault-path verifier passed source-contract
+  checks and native assembly/link; no CR3 transition or hardware fault
+  delivery test was performed.

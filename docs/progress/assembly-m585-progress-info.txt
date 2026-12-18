@@ -1,0 +1,22 @@
+M585 — Certify cache-policy capture pointer and capacity guards
+
+Certify the 119 bytes immediately after the M584 prologue, including
+CAP_INFO_SAFE initialization, null/alignment guards for CPU_INFO,
+PAGING_INFO, CACHE_POLICY_INFO and range storage, and DWORD capacity
+1–32. The ten rel32 fields are normalized only after checking their
+actual destinations against the linked input/capacity rejection labels.
+The Lean model proves acceptance, the zero store, and byte preservation
+outside that local. Stack mapping, nonwrap and register width remain
+premises. Endpoint arithmetic, pairwise disjointness, output writes,
+hardware reads, normalization and caller provenance remain open.
+
+The exact-head CI gate passed on PR #516, final head
+e0288e4dc034e8a154dedc532e66c3e66d2e0ad5, Actions run 50132600686.
+Lean 4.37.0 built 205 jobs with --wfail. The axiom audit checked 10,861
+declarations under the allowlist [propext, Classical.choice, Quot.sound];
+the unchecked-proof fixture rejected sorryAx as expected. Native
+assembly/link and QEMU/OVMF boot passed, as did the bad CPL3 write-return,
+invalid exit-status, NMI vector-2, machine-check vector-18 and double-fault
+vector-8/IST1 tests. The optional Debian login-shell baseline was skipped.
+Automatically merged as 3cf3fbeb40c6edf99f5a76fc4c93210cf49327c7.
+No production instructions changed; no tests retired.

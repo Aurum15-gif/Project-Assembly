@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Regression tests for NASM-to-linker manifest validation."""
+from pathlib import Path
+import tempfile
+import unittest
+
+from check_build_manifest import audit_build_manifest
+
+
+VALID_BUILD = r'''#!/usr/bin/env bash
+nasm -f win64 -I "$ROOT/boot/uefi/" "$ROOT/boot/uefi/bootloader.asm" -o "$BUILD/obj/bootloader.obj"
+nasm -f bin -I "$ROOT/" "$ROOT/boot/ap_trampoline.asm" -o "$BUILD/obj/ap-trampoline.bin"
+TRAMPOLINE_BYTES="$(wc -c < "$BUILD/obj/ap-trampoline.bin")"
+if (( TRAMPOLINE_BYTES != 4096 )); then exit 1; fi
+cp "$BUILD/obj/ap-trampoline.bin" "$ESP/EFI/PROJECT/APTRAMP.BIN"
+nasm -f elf64 -I "$ROOT/" "$ROOT/kernel/entry.asm" -o "$BUILD/obj/kernel-entry.o"
+lld-link /subsystem:efi_application /out:"$ESP/EFI/BOOT/BOOTX64.EFI" "$BUILD/obj/bootloader.obj"
+ld.lld -T "$ROOT/kernel/linker.ld" --oformat=binary -Map "$BUILD/kernel.map" -o "$ESP/EFI/PROJECT/KERNEL.BIN" "$BUILD/obj/kernel-entry.o"
+ld.lld -T "$ROOT/kernel/linker.ld" --emit-relocs -Map "$BUILD/kernel-reloc.map" -o "$BUILD/kernel-reloc.elf" "$BUILD/obj/kernel-entry.o"
+python3 "$ROOT/tools/check_relocations.py" "$BUILD/kernel-reloc.elf"
+python3 "$ROOT/tools/verify_artifacts.py"
+'''
+
+
+class BuildManifestTests(unittest.TestCase):
+    def make_root(self) -> Path:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        (root / "boot/uefi").mkdir(parents=True)
+        (root / "boot/ap_trampoline.asm").write_text("; AP trampoline fixture\n")
+        (root / "kernel").mkdir()
+        (root / "include").mkdir()
+        (root / "tools").mkdir()
+        for path in ("boot/uefi/bootloader.asm", "kernel/entry.asm", "kernel/linker.ld"):
+            (root / path).write_text("; fixture\n")
+        return root
+
+    def test_valid_manifest(self) -> None:
+        root = self.make_root()
+        self.assertEqual(audit_build_manifest(root, VALID_BUILD), [])
+
+    def test_missing_source_is_reported(self) -> None:
+        root = self.make_root()
+        (root / "kernel/entry.asm").unlink()
+        errors = audit_build_manifest(root, VALID_BUILD)
+        self.assertTrue(any("kernel/entry.asm" in item for item in errors))
+
+    def test_unlinked_assembled_object_is_reported(self) -> None:
+        root = self.make_root()
+        script = "\n".join(
+            line.replace(' "$BUILD/obj/kernel-entry.o"', "") if line.startswith("ld.lld ") else line
+            for line in VALID_BUILD.splitlines()
+        )
+        errors = audit_build_manifest(root, script)
+        self.assertTrue(any("not linked" in item for item in errors))
+
+    def test_unfinished_shell_continuation_is_reported(self) -> None:
+        root = self.make_root()
+        errors = audit_build_manifest(root, VALID_BUILD + "\nnasm -f elf64 " + chr(92))
+        self.assertTrue(any("continued tool command" in item for item in errors))
+
+    def test_unproduced_linker_object_is_reported(self) -> None:
+        root = self.make_root()
+        script = VALID_BUILD.replace(
+            '"$BUILD/obj/kernel-entry.o"\npython3 "$ROOT/tools/check_relocations.py"',
+            '"$BUILD/obj/kernel-entry.o" "$BUILD/obj/missing.o"\npython3 "$ROOT/tools/check_relocations.py"',
+        )
+        errors = audit_build_manifest(root, script)
+        self.assertTrue(any("not produced by NASM" in item for item in errors))
+
+    def test_nested_literal_includes_are_resolved(self) -> None:
+        root = self.make_root()
+        (root / "boot/uefi/bootloader.asm").write_text('%include "bootinfo.inc"\n')
+        (root / "boot/uefi/bootinfo.inc").write_text('%include "nested.inc"\n')
+        (root / "boot/uefi/nested.inc").write_text("; nested fixture\n")
+        (root / "kernel/entry.asm").write_text('%include "include/pci_info.inc"\n')
+        (root / "include/pci_info.inc").write_text("; ABI fixture\n")
+        self.assertEqual(audit_build_manifest(root, VALID_BUILD), [])
+
+    def test_missing_nested_include_is_reported(self) -> None:
+        root = self.make_root()
+        (root / "boot/uefi/bootloader.asm").write_text('%include "bootinfo.inc"\n')
+        (root / "boot/uefi/bootinfo.inc").write_text('%include "missing.inc"\n')
+        errors = audit_build_manifest(root, VALID_BUILD)
+        self.assertTrue(any("missing.inc" in item for item in errors))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

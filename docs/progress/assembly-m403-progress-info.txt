@@ -1,0 +1,14 @@
+M403 — Bounded regular-file creation
+=====================================
+
+Create regular files in existing directory slack without moving published
+snapshot nodes or directory records. Support O_CREAT/O_EXCL and creat,
+including cwd and dirfd paths. Check descriptor and namespace capacity
+before publication. New files can grow using M402. The reference regression
+exercises creation, exclusive failure, write/reopen, truncation and fd
+exhaustion; the CPL3 probe creates a file in lost+found and verifies data
+after reopening. Directory expansion, dangling-link target creation, unlink,
+mkdir and disk writeback remain deferred.
+
+Validation: local native toolchain unavailable; rely on the authoritative
+self-hosted workflow. BusyBox shell completion remains outstanding.

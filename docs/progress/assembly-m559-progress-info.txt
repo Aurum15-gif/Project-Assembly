@@ -1,0 +1,27 @@
+M559 — Descriptor lookup preflight
+
+BootDescriptorPreflight.lean binds 250 bytes at boot_map_descriptor_find
+entry through descriptor_loop (exclusive), including 13 rejection branches
+and eight diagnostic destinations. Decodes the guards, local reservation,
+metadata offsets and count limits. Models early rejection before any writes,
+six PUSH byte stores, eight ordered diagnostic stores, requested-end carry
+guard and metadata checks; proves ready/rejected outcomes and byte
+preservation outside the diagnostics. Derives saved-frame preservation
+under explicit diagnostic separation and record bounds under a separate
+array no-wrap premise (the helper itself does not check this).
+
+Stable metadata and mapped byte correspondence, actual register/flag
+semantics, stack nonwrap, diagnostic separation and scan/return refinement
+remain open. No production instructions change or tests retire. Next
+certify the descriptor scan and return.
+
+Local objdump extraction of the archived M547 linked kernel checked all
+250 bytes and 21 signed relative destinations and 11 operands.
+NASM, Lean and QEMU unavailable locally; exact-head CI is authoritative.
+
+M559 exact-head validation: PR #489, head 21be3968363366edd3dca31bd4d7f8ca6219d875,
+Actions run 50053636578. Lean built 133 jobs with warnings fatal; axiom
+audit checked 7,381 declarations within propext, Classical.choice and
+Quot.sound; unchecked-proof fixture rejected. Both mandatory jobs
+passed, including assembly/link, QEMU/OVMF boot and fault-path checks.
+Auto-merge commit d4975db7d8f5d8c403594ac464fcedf82633391a.

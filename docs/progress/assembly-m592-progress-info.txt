@@ -1,0 +1,73 @@
+# M592 — Certify variable-MTRR mask normalization
+
+## Scope
+
+M592 extends M591's linked variable-MTRR slot-read proof through the raw
+PHYSMASK/PHYSBASE legality checks and normalized extent arithmetic. The
+229-byte linked slice starts immediately after the 69-byte M591 capture
+certificate and ends after the physical-limit comparison.
+
+The typed instruction model covers reserved-bit rejection for the raw mask
+and base; supported memory-type dispatch (with WC delegated to its existing
+capability guard); size reconstruction from the complemented physical mask
+plus 4 KiB; nonzero and power-of-two checks; exact canonical contiguous-mask
+comparison; base alignment; checked exclusive-end addition; and MAXPHYADDR
+limit validation.
+
+The linked-image certificate checks every byte, normalizing only the fourteen
+relative branch displacements. The artifact verifier binds all branch targets
+to linker symbols and rejects changed bytes, redirected branches, truncation,
+and text-boundary violations.
+
+## Follow-up after the failed Lean build
+
+The hosted proof job on 2e28ee0 failed at both uses of norm_num. The
+pinned project uses Std without Mathlib. Replacing the tactic alone still
+exceeded the simplifier step limit. The repaired proof uses kernel
+reduction of 256 ∣ 2^32, separates dispatch from arithmetic, and proves
+the exact wrapped decrement of a nonzero word. It keeps the original
+heartbeat limit. The final JA now consumes CMP's CF and ZF.
+
+The linked acceptance theorem covers both directions of the direct
+acceptance predicate. Every non-WC failure routes to the error handler.
+WC first passes both reserved-bit guards, then delegates. The typed
+listing determines all displacement fields and the 100-byte guard size.
+A new regression moves the three short jumps and their linker symbol
+together by one instruction. The previous verifier accepted that change.
+The updated check requires all three to meet the WB fallthrough.
+
+## Assumptions and limits
+
+The caller supplies a valid slot and four stable word-sized frame values.
+Raw MSR provenance, MAXPHYADDR setup, WC capability handling, publication,
+loop progression, live re-walk, block copying and caller/direct-map
+provenance remain open. The typed x86 semantics, link map and artifact
+verifier remain trusted. Production NASM is unchanged. The new checks add
+no boot or syscall work. No Python test was retired.
+
+## Validation
+
+- Reproduced the prior Lean failure locally with the pinned 4.37.0 toolchain.
+- lake build --wfail ProjectAssembly.BootCacheCaptureVariableNormalize
+  completed successfully (169 jobs). Local #print axioms checks for the
+  13 public theorems reported only propext, Classical.choice, Quot.sound
+  or no axioms. python3 tools/formal_audit_fixture.py rejected sorryAx.
+- python3 tools/test_artifact_verifier.py -k variable_normalize ran all
+  four focused tests successfully, including every byte mutation, moved
+  symbols, the joint displacement/symbol change and text bounds.
+- The local check-audit, check-boot, check-build-transaction, check-firmware
+  and check-memory groups completed successfully. The first check-boot run
+  hit an incomplete JSON capture in the runner termination test. The isolated
+  suite and the repeated group passed. The five privileged bootstrap tests
+  skipped on the host ran successfully in an isolated container.
+- make native-build produced the same KERNEL.BIN SHA-256 as before the
+  repair. python3 tools/qemu_boot_test.py --timeout 90 reached READY.
+- Exact-head GitHub Actions run 50232835873 on commit
+  26bcec448aea34fc2f3d1149ae576817897c5dae passed both required jobs:
+  the native build/UEFI/QEMU matrix and the Lean warning-as-error build,
+  theorem axiom audit and unchecked-proof rejection fixture.
+- The optional Debian fixture step was skipped because no prebuilt image was
+  provisioned. Debian login-shell success remains an open Stage 7 gate.
+
+PR #524 automatically merged as
+66f2ea4742776687121a8b12186ad01640348fce.

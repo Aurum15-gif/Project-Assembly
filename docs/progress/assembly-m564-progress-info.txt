@@ -1,0 +1,28 @@
+M564 — WB range PAT validation and live read
+
+BootCachePat.lean binds 106 contiguous bytes from WB entry +222
+through the live-PAT comparison, plus the five-byte out-of-line WC
+trampoline (31 instructions, ten relative destinations and fifteen
+decoded operands). Models all eight PAT type checks, the first invalid
+index, WC acceptance via the actual JMP, entry-zero WB check, RDMSR
+selector and EDX:EAX reconstruction, and distinct rejection edges.
+Proves the scan succeeds iff all eight types pass, first-bad bounds,
+exact in-range byte index, accepted/rejected outcomes, and preservation
+of the saved frame and byte memory. The linked model requires R11=0,
+stable mapped reads, bounded register inputs and a successful live MSR
+read with supplied halves. Actual hardware/register/flag refinement,
+MTRR/segment checks, UC entry and epilogue remain open. No production
+instructions change and no tests retire.
+
+Local objdump extraction, byte comparison of the M562/M563 native
+kernels and independent signed destination and operand checks against
+M563 artifact 17118889823 passed. NASM, Lean and QEMU unavailable
+locally; exact-head CI authoritative. Next certify MTRR default-type
+and capability guards.
+
+M564 exact-head validation: PR #494, head f5cbe3699b025970eab2b830e2647944d01c113f,
+Actions run 50062398645 (#3856). Lean built 148 jobs with warnings fatal;
+axiom audit checked 8,122 declarations within propext, Classical.choice
+and Quot.sound; unchecked-proof fixture rejected. Both mandatory jobs
+passed including native assembly/link, QEMU/OVMF boot and fault-path
+validation. Auto-merge 9e658b873995862ecbf8e4c86e973e242d4fdfca.

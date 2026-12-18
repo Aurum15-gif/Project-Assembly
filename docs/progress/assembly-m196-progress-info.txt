@@ -1,0 +1,14 @@
+Milestone 196 — AP-local cache qualification before ARRIVED
+
+Implementation
+- Wired the existing ap_trampoline_validate_local_cache callback into the real AP entry after private GDT/TSS/IST installation and local IDT load.
+- Added CACHE_EMPTY/BUSY/READY/FAILED state to the AP's existing 256-byte CPU-local record without changing its size. AP publishes CACHE_READY only after successful local qualification; failures publish CACHE_FAILED and halt.
+- Added separate, 16-byte-aligned AP scratch storage for CPU_INFO, PAGING_INFO, CACHE_POLICY_INFO, and up to 32 variable-MTRR ranges. The BSP initializes the 56-byte cache context before SIPI.
+- BSP snapshots the exact variable-MTRR base/mask MSRs before SIPI. With AP caching disabled after INIT, the AP installs the BSP's validated PAT, fixed/variable MTRRs, and default type, flushes caches, enables normal caching, and flushes local translations.
+- AP then captures its own CPU features, active paging context, PAT, and MTRRs, compares the captured policy against the BSP snapshot, and reruns the complete root/resource validator using those AP-local snapshots. This includes trampoline and AP entry code, stack, CPU-local mappings, effective-WB policy, and allocator ownership.
+- BSP retains the owner-verified global mutation lock after SIPI delivery until it observes CACHE_READY, descriptor-ready, ARRIVED, and the matching APIC/launch/root tuple. The AP checks that the BSP still owns the lock before and after the proof.
+- Updated the QEMU serial ARRIVED marker so it explicitly means AP-local cache qualification passed; the existing QEMU boot gate therefore requires the real qualification path.
+
+Validation
+- Local make check and make native-build were not run in this GitHub-only editing environment.
+- Native build, QEMU UEFI boot with AP-local cache qualification, NMI, machine-check, and double-fault/IST1 validation are pending the PR workflow. Do not claim M196 complete until the full native validation workflow passes.

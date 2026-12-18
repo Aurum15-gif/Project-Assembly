@@ -1,0 +1,68 @@
+Project Assembly — Milestone 100 progress and validation record
+
+Milestone: Read-only GitHub publication readiness preflight
+Branch: work/milestone-100-github-publish-preflight
+Base commit: a14118e (Milestone 99 checkpoint)
+Implementation commit: 06912d981ee29f22a54aa61e26503d21bcc28d2e
+Tag: milestone-100-github-publish-preflight (created at checkpoint)
+
+Implemented:
+- Added tools/check_publish_readiness.py and make publish-preflight as a
+  read-only local gate before publishing the native-validation workflow.
+- Requires a named branch, resolvable HEAD commit, clean working tree, and a
+  tracked .github/workflows/native-validation.yml.
+- Requires exactly one origin fetch URL and one origin push URL that identify
+  the same GitHub repository.
+- Recognizes HTTPS, SCP-style SSH, and ssh:// GitHub URL forms.
+- Rejects local bundle paths, non-GitHub hosts, multiple URLs, fetch/push
+  destination mismatch, and embedded credentials.
+- Never prints or stores raw remote URLs. Does not contact GitHub, test
+  authentication, alter Git config, commit, or push.
+- Added ten regression tests using temporary local Git repositories and
+  synthetic origin configurations. Updated README and native-validation
+  documentation.
+
+Focused validation:
+- tools/test_publish_readiness.py: 10 PASS.
+- tools/test_check_groups.py: 3 PASS.
+- make check-audit: PASS; 39 NASM source/object pairs, 129 exported symbols,
+  107 call-entry stack checks, linker-layout and position-independence audits,
+  Python compilation, and shell syntax checks passed.
+- make check-build-transaction: PASS (8 tests).
+- make check-firmware: PASS.
+- make check-boot exceeded the 360-second command window at
+  test_bootloader_file_read.py. The preceding 16 component suites passed in
+  that run; the remaining suites passed separately:
+  test_bootloader_file_read.py (6), test_bootloader_ap_trampoline.py (11),
+  test_kernel_startup.py (11). The aggregate target is not claimed as PASS.
+- make check-memory exceeded the 240-second command window at its final
+  test_nasm_local_labels.py. Earlier suites completed; the final suite passed
+  separately (4). The aggregate target is not claimed as PASS.
+- git diff --check: PASS.
+
+Publication preflight:
+- make publish-preflight: expected BLOCKED (exit 2). The worktree is clean
+  and the workflow is tracked, but origin points to a local M98 repository
+  bundle rather than a GitHub HTTPS/SSH remote.
+- Fetch/push URLs are redacted; no network request, authentication check, or
+  push was performed.
+
+Native validation:
+- make doctor: command exits 0 but reports native build and virtual boot as
+  BLOCKED. NASM, qemu-system-x86_64, OVMF_CODE, and OVMF_VARS are missing;
+  ld.lld, lld-link, and Python 3 are present.
+- make native-build: exit 2 at prerequisite preflight after static source
+  checks. No build directory, .build.lock, or staging directory was created.
+- No NASM assembly, native kernel link, emitted relocation inspection,
+  QEMU/OVMF boot, or physical hardware validation was performed.
+
+Safety boundary:
+- AP startup, INIT/SIPI delivery, CR3 activation, TLB invalidation, AP-side
+  execution, and multicore operation remain disabled.
+- M100 only adds a publication preflight. It does not publish to GitHub or
+  establish native/firmware execution evidence.
+
+Next step:
+- Configure origin to the actual intended GitHub repository, then rerun
+  make publish-preflight. After reviewing the exact branch and diff, publish
+  explicitly and run .github/workflows/native-validation.yml on GitHub.

@@ -1,0 +1,19 @@
+M474 — Keep Debian fixture independent of native build outputs
+==============================================================
+Fixes a lifecycle defect in M473: the Debian image was stored in build/,
+but make debian-test first invokes native-build, which transactionally
+replaces the build directory. The fixture cache now lives in the ignored
+.debian-fixture/ directory; both the builder and harness agree on the path.
+A behavioral regression runs the actual make target with fake native tools
+and invalid firmware, requiring the harness to reach firmware validation
+with the original sparse fixture still intact.
+
+The native workflow also has an opt-in Debian baseline diagnostic if the
+owner sets PA_DEBIAN_IMAGE to an existing fixture on the self-hosted runner
+outside the checkout. No additional packages or host privileges are
+required by this step. It is not a required native gate and does not mark
+Stage 7 complete; the actual serial login acceptance result is separate.
+
+Validation: local native toolchain/fixture build unavailable. The ready PR's
+self-hosted native validation is authoritative. Actual Debian baseline is
+unmeasured until the fixture is provisioned and booted.

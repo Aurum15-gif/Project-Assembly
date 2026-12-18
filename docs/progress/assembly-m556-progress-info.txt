@@ -1,0 +1,29 @@
+M556 — Framebuffer page-rounded mapping sequence
+
+BootPlannerFramebuffer.lean binds the 209-byte slice from planner PC
+0xac2 through 0xb93 (exclusive). It checks 12 relative destinations,
+including the overlap-count diagnostic read, and 12 immediate operands.
+The model composes M553's page-rounded extent and independent carry
+guards, with M549's captured PAT[3] UC premise. It proves missing,
+both overflow, overlapping-descriptor, non-UC and emission error paths,
+and successful publication with the decoded MMIO type, RW/NX/PWT/PCD
+flags and framebuffer owner. It models both descriptor-present and
+descriptor-absent provenance updates, including the saved frame locals.
+
+The descriptor result and overlap diagnostic must correspond to the
+same actual helper invocation; mapped BootInfo/cache snapshots, physical
+registers/stack, actual diagnostic and provenance stores, and callee
+implementation refinement remain explicit premises. No production
+instructions change and no tests retire. Next certify normalization,
+table estimation and final planner sealing.
+
+Local objdump extraction from the successful M547 native artifact and
+independent displacement/immediate decoding checked the 209-byte window.
+NASM, Lean and QEMU are unavailable locally; exact-head CI is authoritative.
+
+M556 exact-head validation: PR #486, head 17e49c17a753cb841fdc984e74c6df8ec2b30a0a,
+Actions run 50048806584. Lean 4.37.0 built 124 jobs, axiom audit checked
+6,822 declarations with only allowlisted propext, Classical.choice and
+Quot.sound; unchecked-proof fixture rejected. Both mandatory jobs passed,
+including assembly/link, QEMU/OVMF boot and fault-path validation.
+Auto-merge commit 5ede17d2984c08f9de24fb8cc15c863c88986280.

@@ -1,0 +1,34 @@
+Project Assembly — Milestone 140 progress record
+
+Milestone: Strengthen boot-map nonempty-plan control-flow regression
+Branch: work/m140-strengthen-boot-map-nonempty-regression
+Base commit: 97d966c541426a9613816c70cdfa886b7705dc16 (M139)
+Implementation commit: 21543848bf98c105a874eb7aad45176f4261fe9f
+
+Implemented:
+- Strengthened the source-contract regression in tools/test_boot_map.py.
+- The test now verifies the complete ordered control-flow contract:
+  compare total_pages against zero; branch to .plan_nonempty only for a
+  nonzero value; assign failure stage 12 for zero; jump to the plan-error
+  path; and place the success label after the zero-page failure path.
+- Retained a guard against reintroducing TEST with an immediate-zero mask,
+  which does not test whether the page-count operand is nonzero.
+
+Validation:
+- Hosted GitHub Actions run 48862397801 (run 73): PASS.
+- Source/ABI/build-manifest audits: PASS.
+- Boot and artifact regression group: PASS, including the strengthened M140
+  source-contract regression.
+- Transactional build tests: PASS.
+- ACPI/PCIe/AML/UEFI reference tests: PASS.
+- Allocator/paging/address-space reference tests: PASS.
+- Native UEFI loader and kernel assembly/link: PASS.
+- OVMF/QEMU boot: PASS; the harness reported that the kernel reached its
+  idle loop.
+- Native validation report marked both native build and virtual boot verified.
+- These results establish hosted CI and QEMU validation, not physical-hardware
+  validation or activation of the inactive replacement address space.
+
+Scope boundary:
+- No kernel assembly or runtime behavior changed in M140.
+- No merge to main, release, or publication is performed.

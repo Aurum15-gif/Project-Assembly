@@ -1,0 +1,28 @@
+Milestone 206 — prepare page-granular ELF64 user mapping plans
+
+Goal
+- Convert the validated M205 PT_LOAD byte plan into a bounded 4-KiB user-page plan for a later physical allocator/page-table mapping milestone.
+- Preserve original file and memory byte extents so the eventual population step can zero pages and copy the ELF file bytes at their exact virtual offsets.
+
+Implementation
+- Add fixed ABI records for at most 16 page-mapped segments and 65,536 total user pages.
+- Round each segment's memory extent down/up to the containing 4-KiB pages and retain the first-page byte offset, file offset/size, original virtual address/memory size, and page count.
+- Derive supervisor-to-user mapping policy: user access for all segments, writable only for PF_W, and NX for non-executable segments.
+- Reject rounded page overlap between any two PT_LOAD segments, including byte-disjoint segments sharing a 4-KiB page. This avoids implicit page-permission merging.
+- Revalidate the input load-plan ABI, user ranges, file extents, alignment congruence, W^X policy, and executable entry containment before publishing a valid output plan.
+- Startup smoke validates the real assembly builder on the valid M205 fixture (RX file-backed and RW BSS-only extents), then alters a copy to a byte-disjoint shared-page case and requires fail-closed invalidation of the output plan.
+- Add a Python reference model and tests for the expected descriptors, unaligned page offsets, shared-page rejection, and page-capacity bounds.
+- The new operation is planning only: no pages are allocated or mapped, no file bytes are copied, no BSS is zeroed, and no process or CPL3 transition is created.
+
+Validation
+- Native validation workflow #2992 passed all 17 required steps on the current M206 head.
+- Source, ABI, build-manifest, boot regression, transactional build, firmware/ACPI, and memory/paging tests all passed.
+- Native NASM assembly and linking passed.
+- Four-vCPU OVMF/QEMU boot passed. The serial trace contains both the M205 ELF load-plan marker and the M206 page-plan success marker before READY, then confirms APIC IDs 1, 2, and 3 are all online and each AP's two scheduler workers run.
+- NMI vector 2, machine-check vector 18, and double-fault vector 8 through IST1 all passed. The native-validation report marks native build, virtual boot, and all three exception-delivery tests verified; serial classification is READY.
+- Local `make check` and `make native-build` were not run because this container has no NASM or QEMU and no working repository checkout.
+- The real QEMU boot gate requires the page-plan success marker before READY and classifies page-plan failures as fatal.
+
+Boundary
+- M206 does not complete Stage 4. The roadmap acceptance test remains a static ELF that prints "hello" and exits.
+- Physical page allocation, private inactive-root PTE installation, file-byte population/BSS clearing, user stack construction, and controlled IRETQ entry into CPL3 remain subsequent Stage 4 work.

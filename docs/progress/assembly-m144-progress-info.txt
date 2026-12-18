@@ -1,0 +1,32 @@
+Project Assembly — Milestone 144 progress record
+
+Milestone: Guard the runtime address-space activation boundary
+Branch: work/m144-guard-runtime-activation-boundary
+Base: 0dc6c9ee6e418ed9f84719f32e1778bc9bc822e1 (M143 successful validation)
+Implementation commits:
+- 21e461da3f8ee1efa2585bac6311750f32a2d9c0
+- 0922f9178e46232a186a4c6bc1e6479e5bdea39f
+
+Implemented:
+- Added a kernel-startup regression ensuring the boot call graph does not
+  invoke address_space_build_prepare_activation, paging_space_seal_for_activation,
+  or a future paging_space_activate backend.
+- The regression also forbids CR3 writes, INVLPG, and INVPCID in kernel entry,
+  and confirms the boot-map startup marker still says "not installed".
+- Documented that the inherited UEFI root remains active until a separate
+  transition audit covers the live instruction pointer, stack, descriptors,
+  interrupt state, memory accesses, and device accesses across a root switch.
+
+Validation:
+- GitHub Actions run 103 (run ID 48863991845): PASS.
+- Source/ABI/build-manifest audits, boot regressions, transactional build tests,
+  ACPI/PCIe/AML/UEFI reference tests, allocator/paging/address-space tests,
+  native NASM assembly/link, OVMF/QEMU boot, report collection, and required-
+  outcome enforcement all completed successfully.
+- This validates the hosted source/build/emulator path; it does not enable or
+  validate replacement-CR3 activation on physical hardware.
+
+Scope boundary:
+- This milestone adds guardrails and documentation only; no runtime paging
+  behavior or architectural state changes.
+- No merge to main or release publication is performed.

@@ -1,0 +1,34 @@
+M551 — Four kernel-section emission calls
+
+BootPlannerSectionCalls.lean binds the contiguous 201-byte window at
+planner PC 0x72b through 0x7f4 (exclusive), covering all 36 instructions
+of the four header, text, rodata and data+BSS emission setups and branches.
+A little-endian signed-displacement decoder binds eight LEAs, four
+diagnostic-stage writes, four CALLs and four TEST/JNZ exits to linker
+symbols. The kernel checks concrete decoded destinations and arguments.
+The linked execution transports the four decoded requests to their
+relocated ABI operands and proves ordered callback state and first-error
+short-circuit behavior for arbitrary DWORD callback results, including
+success at stage 4. The flag/owner pairs are R/NX header, R/X text, R/NX
+rodata and RW/NX data+BSS.
+
+The callbacks themselves are abstract here; the pre-existing BootSection
+rounding and BootRange publication proofs remain scoped. Physical RSP
+translation, CALL/RET, callee preservation, actual diagnostic stores,
+nonwrapping relocation and mapped snapshots still need implementation
+refinement. This is not a complete kernel-section or planner proof.
+No production instruction changes or test retirements. Next certify
+the BootInfo page descriptor/cache/range emission sequence.
+
+Local objdump and Python extraction used the successful M547 native
+KERNEL.BIN and kernel.map artifact. All 201 bytes, 36 instruction
+boundaries, 20 relative targets and four stage/flag/owner tuples were
+checked against the artifact. NASM, Lean and QEMU are unavailable
+locally; exact-head CI is authoritative.
+
+M551 exact-head validation: PR #481, head 8e6c00ff9efc0996af6d89853e202d129b726cf9,
+Actions run 50043303907. Lean 4.37.0 built 109 jobs, axiom audit checked
+5,546 declarations with only allowlisted propext, Classical.choice and
+Quot.sound; unchecked-proof fixture rejected. Both mandatory jobs passed,
+including native assembly/link, QEMU/OVMF boot and fault-path validation.
+Auto-merge commit 704bf31d01327433f67b5ffd69f797da7f79a3f0.

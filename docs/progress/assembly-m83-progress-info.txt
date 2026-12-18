@@ -1,0 +1,45 @@
+Project Assembly — Milestone 83 progress checkpoint
+
+Branch: work/milestone-81-ap-resource-mapping
+Base commit: b7b2a5b (Add persistent AP mapping transaction journal)
+
+Implemented:
+- Added a transaction-level Python reference orchestrator for the persistent
+  AP mapping journal.
+- Preflight validates nonzero resource/space/context identity and generation,
+  canonical virtual extents, page alignment and physical bounds, stack/local
+  virtual non-overlap, and configured ledger capacity/current occupancy.
+- Maps stack then CPU-local pages, registering each committed page before the
+  next page commit.
+- Rejects pre-existing mappings for AP-owned destination slots.
+- Separates uncertain post-commit mapping recovery from ledger-only recovery.
+  Uncertain commits require independent exact mapping verification.
+- Ledger recovery retries only the pending registration; resumption skips
+  already mapped pages rather than replaying PTE commits.
+- Reverse-order rollback removes only transaction-owned ledgered pages and
+  preserves rollback-required state if unmapping fails.
+- Added nine transaction orchestration tests; focused AP resource-map suite:
+  68 PASS.
+- Updated AP resource mapping and implementation-status documentation.
+
+Validation:
+- python3 tools/test_ap_trampoline_resource_map.py: 68 PASS.
+- make check-memory: PASS.
+- make check-audit: PASS.
+- git diff --check: PASS.
+
+Not implemented:
+- NASM ap_trampoline_resources_map adapter.
+- Runtime mapping callback integration with paging_plan_map_4k and
+  paging_commit_map_4k.
+- Runtime transaction recovery entry points.
+- Active-root writable-WB alias resolution and actual resource zeroing.
+- Guard pages or AP startup integration.
+
+Native validation limits:
+- NASM, QEMU, OVMF_CODE, and OVMF_VARS unavailable.
+- No native assembly, native link, firmware boot, or hardware validation.
+
+Safety boundary:
+- AP startup, INIT/SIPI delivery, CR3 activation, TLB invalidation, and
+  multicore execution remain disabled.

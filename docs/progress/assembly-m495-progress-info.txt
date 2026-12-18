@@ -1,0 +1,5 @@
+M495: demand directory metadata discovery
+
+Stage 7 storage: shared absent-row discovery handles directories with a unique ordinary reference in pinned parents, a checked original inode and a complete original record scan. Dot/dotdot and self-reference checks precede publication; no directory backing or child rows are allocated. Explicit lookup flag 128 enables demand directory lookup while checking parent identity of already-pinned directories. Tests exercise nested discovery, duplicate/type conflicts, wrong parent, later block failure, self entries, and alias traversal rejection at 1/2/4 KiB. The default kernel mount remains unchanged.
+
+Required validation pending. Next demand symlink targets and safe metadata reclamation, then bounded demand mounts. Debian baseline unmeasured.

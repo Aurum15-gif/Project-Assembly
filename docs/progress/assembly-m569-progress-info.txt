@@ -1,0 +1,31 @@
+M569 — WB requested range and segment loop
+
+BootCacheSegmentLoop.lean binds 83 contiguous bytes at WB entry +895
+through the success jump (24 instructions, eight relative destinations
+including the actual segment helper, seven decoded operands). Models
+requested endpoint carry/limit rejection, ordered END/CURSOR QWORD
+stores, actual helper argument addresses, returned EAX comparison,
+strict NEXT progress, clamping and cursor store. Proves exact local
+loads, preservation outside caller stores, loop backedge progress,
+completion clamping, absence of model-only fuel exhaustion for
+nonempty ranges, and successful traversal under the reply contract.
+The helper's actual semantics and side effects are not proved: its
+reply oracle and stable END/CURSOR, restored register/RSP, mapping,
+width and architectural call semantics remain explicit premises.
+UC entry, shared error/return epilogue, segment helper and remaining
+hardware/mapping refinement are open. No production instruction
+changes or test retirements.
+
+Local objdump extraction from M568 native artifact 17123818424, full
+kernel byte comparison against M567 and independent signed target/
+operand checks passed. NASM, Lean and QEMU unavailable locally;
+exact-head CI authoritative. Next certify shared rejection and return.
+
+M569 exact-head validation: PR #499, head 5c55ae46aecddaa4529cc64ad8aa43c86c7a403e,
+Actions run 50072962458 (#3867). Initial run #3866 failed on reserved
+Lean identifiers and two closed-option cases; corrected without
+changing obligations. Lean built 163 jobs with warnings fatal; axiom
+audit checked 9,169 declarations within propext, Classical.choice
+and Quot.sound; unchecked-proof fixture rejected. Both mandatory jobs
+passed including native assembly/link, QEMU/OVMF boot and fault-path
+validation. Auto-merge c3d3a4b92c33813e30a55f35abf63258cdb8711f.

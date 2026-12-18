@@ -1,0 +1,26 @@
+Milestone 165 — live AP resource reservation smoke
+==================================================
+
+Backfilled from the legacy milestone archive during documentation consolidation. The original summary is preserved below; this migration does not add new implementation or validation claims.
+
+M165 connects the BSP-side `ap_trampoline_resources_allocate` routine to the
+live physical-page allocator during startup. A deliberately noncanonical
+CPU-local request is first rejected without allocator or record mutation. The
+valid request reserves a one-page stack and a two-page CPU-local extent: the
+object is 4 KiB, but its virtual address begins at offset `0x123`, so the
+allocator must claim two backing pages. The smoke verifies the READY resource
+record, AP-specific owner tags, disjoint physical extents, generation/counter
+deltas, then releases CPU-local and stack extents in reverse acquisition
+order and checks the original free/owner counts and page totals are restored.
+
+The test runs after the M164 allocator smoke and before `page_access_init`.
+It exercises physical ownership metadata only: no AP page is mapped, read,
+written, zeroed, or launched. The AP mapping/lifecycle dispatcher, INIT/SIPI,
+AP-side execution, and CR3 activation remain disconnected from startup.
+GitHub Actions run #605 (run ID 48903090439) passed on commit
+`94e7715dbf6bf253157e1cc8a2af9007b3b70e87`. All five host-validation
+groups, native NASM assembly/link, normal OVMF/QEMU boot with the AP-resource
+smoke marker, and NMI, machine-check, and double-fault/IST1 delivery tests
+passed. Final CI outcome enforcement passed. This is emulated BSP-side
+resource-allocation validation only, not AP execution or physical-hardware
+validation.

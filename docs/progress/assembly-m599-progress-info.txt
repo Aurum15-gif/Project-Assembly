@@ -1,0 +1,49 @@
+# M599 — Carry a validated interpreter base into AT_BASE
+
+## Scope
+
+M598 closed the linked-image proof prerequisite for changing the ELF initial
+stack ABI. M599 carries the caller-supplied interpreter load bias through
+ELF64_EXEC_ARGS into the Linux AT_BASE auxiliary-vector value.
+
+## Changes
+
+- Add ELF64_EXEC_ARGS.interp_base after phnum, update the asserted ABI size,
+  and preserve the existing zero value for the current static ET_EXEC caller
+  (the argument record is BSS-zeroed).
+- Load the field and store it into the AT_BASE auxv slot.
+- Update the Python reference model and add a nonzero-base stack serialization
+  regression.
+- Extend the linked-image certificate and Lean theorem to connect the exact
+  two-MOV instruction window to the argument-field read and auxv byte writes.
+- Extend the static /init QEMU probe to assert that AT_BASE remains zero when
+  no interpreter base is supplied.
+
+## Deliberate boundary
+
+M599 does not locate, materialize or map PT_INTERP yet. It only carries a
+validated interpreter load bias supplied by a future loader. The current
+kernel_run_init path remains static ET_EXEC and leaves interp_base at zero.
+The future interpreter loader must prove that a nonzero base is page-aligned,
+canonical, mapped in the process address space and associated with the loaded
+interpreter before setting this field.
+
+## Validation
+
+Final exact PR head `3385adcae85b9c4e6ac56872f064b1963b6c8daf`, workflow
+`50263088025`, completed successfully at 2026-12-18 09:10:16 UTC.
+
+- Native assembly/link and post-link instruction certificate: passed.
+- Python ELF stack model, artifact-verifier mutation test and bounded host
+  validation groups: passed.
+- OVMF/QEMU boot and static /init AT_BASE-zero regression: passed.
+- CPL3 invalid write-return and invalid exit-status tests: passed.
+- NMI vector 2, machine-check vector 18 and double-fault IST1 vector 8: passed.
+- Lean warning-as-error build and linked AT_BASE load/store theorem: passed.
+- Theorem axiom audit: passed.
+- Unchecked-proof rejection fixture: passed.
+- Optional Debian login-shell diagnostic: skipped by workflow configuration;
+  M599 does not load or map PT_INTERP.
+
+PR #532 was automatically merged at 2026-12-18 09:10:28 UTC. Merge commit:
+`66aa334743b6b921cf019a0d280f7677e183f3dd`.

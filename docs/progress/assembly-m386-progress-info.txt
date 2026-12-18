@@ -1,0 +1,18 @@
+M386 — seek the first ext4 file
+================================
+
+- Implemented lseek for the existing read-only ext4 /hello.txt descriptor.
+- SEEK_SET, SEEK_CUR, and SEEK_END update the shared open-file offset.
+- Negative resulting offsets return EINVAL; signed 64-bit addition overflow
+  returns EOVERFLOW. Seeking past EOF remains valid; subsequent read returns EOF.
+- Console, pipe and eventfd descriptors remain ESPIPE; closed descriptors EBADF.
+- Positional pread/pwrite operations remain explicitly unsupported for regular
+  ext4 files and are no longer routed through the lseek argument interpretation.
+- The CPL3 fixture seeks to offset zero after the initial byte-for-byte read,
+  rereads the first five bytes, and compares the prefix before printing its
+  existing success marker.
+- Host reference tests cover SET/CUR/END, invalid whence, negative positions,
+  signed overflow, non-seekable descriptors, EBADF, and positional I/O separation.
+
+Validation note: this environment has no local repository checkout, NASM,
+QEMU, or OVMF. The host tests and native/QEMU validation have not been run here.

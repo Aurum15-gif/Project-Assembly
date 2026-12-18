@@ -1,0 +1,30 @@
+M469 — Accept PT_TLS in static ELF load plans
+=============================================
+
+The pinned BusyBox 1.37.0 is a static glibc ET_EXEC with four PT_LOADs
+plus PT_NOTE, PT_TLS, PT_GNU_PROPERTY, PT_GNU_STACK and PT_GNU_RELRO.
+kernel_elf64_build_plan rejected PT_TLS as unsupported, so the loader
+could never accept it. PT_TLS only describes the thread-local template
+inside a load segment; static libc reads it from the program headers and
+installs the thread pointer itself with arch_prctl(ARCH_SET_FS). The
+parser now ignores it like the other metadata headers. PT_INTERP and
+PT_DYNAMIC remain unsupported.
+
+The embedded CPL3 boot fixture gains a sixth program header, a PT_TLS
+template inside its RW BSS segment, so every boot runs the native parser
+over a TLS header. Its load plan is unchanged at five segments.
+
+tools/elf64_model.py mirrors the change. test_elf64 replaces the TLS
+rejection with a static-glibc-shaped image (text, note, TLS, data,
+GNU_STACK, GNU_RELRO) whose plan keeps only the two PT_LOADs, and checks
+that a TLS header alone still has no PT_LOAD.
+
+Local validation
+- make check passed.
+- make native-build passed.
+- make boot-test passed with the TLS-bearing fixture.
+- Negative check: restoring the PT_TLS rejection makes the boot stop at
+  "ELF64 load-plan validation failed; status 3" (UNSUPPORTED).
+- make busybox-test still reports BUSYBOX_NOT_RUN; execution from ext4 is
+  the next slice.
+- No physical hardware tests.

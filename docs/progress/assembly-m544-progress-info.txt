@@ -1,0 +1,34 @@
+M544 — Verify BootInfo and raw UEFI map header validation
+
+BootPlannerRawMap.lean certifies 196 linked bytes from planner PC 0x2b0
+through PC 0x374, immediately before the first raw-map overlap CALL.
+The slice validates BootInfo magic/version/size/reserved fields, UEFI
+descriptor version and size bounds, the raw-map pointer and byte count,
+the 1 MiB maximum, checked exclusive-end arithmetic, exact descriptor-size
+divisibility, and agreement with MEMORY_MAP_INFO.descriptor_count. It
+records the raw-map start and end in the planner's stack locals.
+
+The PC-indexed model proves the accepted path and rejection paths for
+bad BootInfo magic, bad descriptor version, raw-map end overflow, a
+partial descriptor, and descriptor-count mismatch. It proves the
+descriptor quotient fits the 32-bit EAX comparison. The linked certificate
+compares all 196 bytes and binds all 13 conditional branches to the
+input, descriptor, overflow and memory-map rejection symbols. It also
+reuses M542's accepted preflight theorem.
+
+Assumptions: M542 preflight and M543 overlap calls have returned; r12/r13,
+RSP and the planner's saved plan/array locals retain their stated values;
+BootInfo and MEMORY_MAP_INFO contents are stable and mapped; the raw-map
+buffer is readable; and prior helper calls preserve the SysV callee-saved
+registers and stack frame. The stack stores are abstract local writes.
+Physical mappings, actual stack translations/memory effects, raw-map
+nonaliasing, seven later raw-map overlap calls, descriptor-array checks
+and callbacks remain open. No production instruction bytes change and no
+tests are retired. Local Lean/NASM/QEMU unavailable; exact-head CI required.
+
+M544 exact-head validation: PR #473, head d0a12a2355c8c0c76185485ca1107b8ec1be4a45,
+Actions run 50025890640. Lean 4.37.0 built 88 jobs with warnings treated
+as errors; axiom audit checked 4,484 declarations, only allowlisted
+propext, Classical.choice and Quot.sound; negative fixture rejected.
+Native build and UEFI boot validation succeeded. Auto-merge commit
+3ce57bc5a43bd8fc19949ea027e667d3f09503cf.

@@ -1,0 +1,42 @@
+M575 — Fixed MTRR range selection and low-slot correction
+
+The M574 disassembly exposed an extra SHL R11D,16 in the first
+fixed-register branch: the later SHL ECX,3 and masked SH RAX,CL count
+selected byte zero for all eight 64-KiB slots. Replace it with the
+same-length AND R11D,7, retaining the correct index. GNU as/objdump
+confirmed the four-byte replacement encoding; all other linked bytes
+are expected unchanged (exact-head CI verifies the actual artifact).
+
+BootCacheFixedSelection.lean binds 228 bytes at helper entry +87
+(57 instructions, six relative destinations, 27 decoded operands)
+for the four fixed branches and common extraction/NEXT store. Models
+actual local store/read ordering, masked shift, selected fixed word,
+and output store; proves first-region byte index and shift, bounds
+and progress for the first three regions, fourth-region index bounds,
+and exact NEXT store under width and mapping premises. The fourth
+region's high-mask/page-floor equivalence remains explicit, as do
+architectural instruction semantics and caller separation; variable
+scan, overlap, helper return and end-to-end composition remain open.
+No tests retired.
+
+Local comparison: M574 artifact 17129416193 kernel identical to M573.
+Executed only the linked, nonprivileged helper in an isolated x86-64
+container with synthetic 152-byte contexts and a writable NEXT word,
+selecting each of 88 fixed slots at both endpoints (176 checks).
+Old linked bytes failed 14 cases (slots 1..7); locally patched four
+bytes passed all 176. This was a patched binary fixture, NOT a native
+build of this PR. Added reference vectors for all slots and linked
+byte/target mutation tests. Lean, NASM and QEMU unavailable locally;
+exact-head CI authoritative. Next certify variable range selection.
+
+M575 exact-head validation: PR #505, head 49d8f0cd188280a3110532398474e7601bb68215,
+Actions run 50082193931 (#3874). Lean built 181 jobs with warnings fatal;
+axiom audit checked 9,989 declarations within propext, Classical.choice
+and Quot.sound; unchecked-proof fixture rejected. Both mandatory jobs
+passed including native assembly/link, QEMU/OVMF boot and fault-path
+validation. Auto-merge d3615d7e69814cd0c290202a0a0808d34e798e43.
+M575 native artifact 17130148760: full binary comparison against M574
+confirmed only the two changed bytes of the same-length instruction.
+The actual rebuilt nonprivileged helper (not a patched fixture) passed
+all 176 synthetic fixed-slot endpoint checks in an isolated local
+x86-64 process.

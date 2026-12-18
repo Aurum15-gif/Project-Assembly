@@ -1,0 +1,28 @@
+M562 — Linked WB cache range preflight
+
+BootCacheRangePreflight.lean binds 121 bytes at cache_policy_range_is_wb
+through the reserved-field guard (29 instructions, eight relative
+destinations and ten decoded immediate/field operands). The WB entry
+saves six incoming registers in byte memory, sets the required type to
+6, reserves 40 unwritten local bytes and copies the arguments. The model
+proves frame size/alignment, saved-word view and preservation of the
+return word and of flags/reserved loads under explicit separation.
+It models the five ordered input checks and the required, unknown and
+reserved metadata flag checks with distinct error edges and masked RAX.
+
+The shared UC entry, CR0/PAT/MTRR snapshot and range/segment validation,
+error epilogue, real register/flag semantics, nonwrapping runtime stack
+and actual memory mappings remain obligations. No production instructions
+change and no tests retire. Next certify the CR0/physical-width guards.
+
+Local objdump extraction and comparison of M560 and M561 archived native
+kernels matched all 121 bytes; eight signed relative destinations and ten
+operands were independently checked against M561 artifact 17118258027.
+NASM, Lean and QEMU unavailable locally; exact-head CI is authoritative.
+
+M562 exact-head validation: PR #492, head 1d3200d1b6abe2e65aa108f71d5ebe2f8f8568f4,
+Actions run 50058790601 (#3853). Lean built 142 jobs with warnings fatal;
+axiom audit checked 7,840 declarations within propext, Classical.choice
+and Quot.sound; unchecked-proof fixture rejected. Both mandatory jobs
+passed, including native assembly/link, QEMU/OVMF boot and fault-path
+validation. Auto-merge commit 617aac096904531ef7a70a71d22eea086750ab8c.

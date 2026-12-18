@@ -1,0 +1,141 @@
+# AP resource alias verification and initialization — Milestone 87
+
+## Scope and activation boundary
+
+`ap_trampoline_resources_initialize` is an opt-in post-mapping operation. It
+accepts only a READY resource record whose mapping transaction is in the
+LEDGERED state. The target address space must remain inactive, unsealed, and
+not previously activated. The function does not modify that target root; it
+uses a separately proven alias in the currently active BSP root to initialize
+the already allocated AP stack and CPU-local physical extents.
+
+The API is not called from kernel startup or AP startup. INIT/SIPI delivery,
+AP admission, CR3 activation, TLB invalidation, and multicore execution remain
+disabled. Guard pages are not yet implemented.
+
+## ABI and preconditions
+
+The entry ABI is:
+
+- `RDI`: `AP_TRAMPOLINE_RESOURCE_RECORD *`
+- `RSI`: matching `AP_TRAMPOLINE_REQUEST *`
+- `RDX`: completed 136-byte `AP_TRAMPOLINE_MAP_TRANSACTION *`
+- `RCX`: `AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT *`
+
+`AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT` is a separate 88-byte structure. It
+references the output `PAGING_INFO` scratch record, current `CPU_INFO`, cache-
+policy snapshot, 40-byte `PAGE_ACCESS_INFO`, table resolver and cookie, and two
+caller-supplied candidate aliases: one for the AP stack extent and one for the
+CPU-local extent. These aliases must already be addressable in the currently
+active BSP root; the initializer does not derive them from the direct-map plan.
+The context also includes the base and byte length of the complete BSP
+call-stack region. That stack region must be aligned, non-wrapping, canonical
+under the current 48- or 57-bit paging mode, sufficiently large for the current
+frame and helper call frames, and disjoint from every candidate zeroing alias.
+
+The caller must execute with interrupts disabled, own the global page-table
+mutation lock as the BSP, and have no pending SMP reclamation barrier. The
+allocator generation and AP owner records must remain stable throughout the
+operation. The target paging root must differ from the captured active root.
+
+## Alias proof and initialization order
+
+The initializer captures the active paging context again and binds it to the
+active-root snapshot in the address-space context. It checks the active root's
+physical/virtual address widths, paging levels, NXE and CR0.WP state, and
+requires the cache snapshot and access registry to describe the captured
+paging mode.
+
+The two candidate aliases come directly from the caller. They may be existing
+identity or other active-root mappings, but no particular alias form is
+assumed. The initializer does not use `direct_map_plan_address`: that API
+returns prospective addresses which are not dereferenceable until a separate
+backend installs the map. Instead, it walks every 4-KiB page of both
+caller-supplied aliases through `paging_walk_virtual` before publishing either
+registry entry. Every translation must resolve to the exact corresponding
+physical page and have effective PRESENT and WRITABLE permissions and
+supervisor access. NX is not required on this temporary alias in the inherited
+active UEFI root: startup does not rewrite that root, and the AP stack and
+CPU-local mappings in the inactive target root are independently verified
+RW/NX. It additionally requires PAT index zero and asks
+`cache_policy_range_is_wb` to prove effective WB under the captured MTRR/PAT
+policy, including live PAT and CR0 consistency checks. A supplied alias that
+is not already mapped with those properties fails closed.
+
+Both full extents pass the page-table and cache-policy checks before the access
+registry is changed. Existing registry rows are scanned against both
+candidates in virtual and physical address space. Only an exact same alias,
+physical extent, page count, and owner tuple can be reused; any partial or
+conflicting overlap fails before new registrations are published. The
+registry's configured capacity is preflighted for both additions together.
+
+The initializer registers `PAGE_OWNER_AP_STACK` and
+`PAGE_OWNER_AP_CPU_LOCAL` aliases through `page_access_register_verified`,
+then zeroes the full page extents with `page_access_zero_owned`. Ownership is
+rechecked by the access registry path. The stack allocation is page-granular;
+the CPU-local object may span up to five backing pages when its requested
+virtual start is not page-aligned.
+
+Control records, active and target paging metadata, allocator ledgers, paging
+space ledger, cache/access backing arrays, and the declared BSP call-stack
+interval are checked for virtual-range overlap with the candidate aliases. The
+context and metadata pointers are a trusted kernel-internal contract; their
+backing storage must remain in kernel-owned frames, distinct from the AP-owned
+resource extents. The initializer rejects malformed endpoints and stale
+allocator generations rather than guessing or adopting existing mappings.
+
+## Failure and recovery boundary
+
+A failed active-root walk, PTE permission check, physical-address match, PAT
+or MTRR proof, cache check, ownership check, or alias-disjointness check returns
+without registering a new alias or changing resource contents. Both extents
+are preflighted before the first registry publication. Exact-existing registry
+rows are idempotent. A registry capacity or conflict error fails closed.
+
+After both registrations, the zeroing routine revalidates the allocator
+ownership and registered range before writing. This is a bounded synchronous
+operation under the caller-held lock; it is not a page-fault recovery mechanism.
+Native exception behavior and emitted instruction behavior remain unvalidated
+until assembly, linking, and firmware execution are available.
+
+## Validation
+
+The focused reference/source-contract suite is
+`tools/test_ap_trampoline_resource_initialize.py` (15 tests); page-access registry
+coverage remains in `tools/test_page_access.py`. Tests cover caller-supplied
+aliases distinct from any prospective direct-map VA, four-/five-level
+canonicality, exact page translation, permissions, PAT/MTRR WB, protected
+ranges, registry conflict/capacity preflight, and no mutation on a failed
+second extent. These tests model the contract and inspect source ordering;
+they do not execute NASM machine code. The audit also runs a conservative
+local-label scope checker over direct branch targets in 40 kernel/boot assembly
+sources (macro bodies are excluded); this caught
+and corrected two pre-existing cross-function local-label branches. The extent
+walker source contract explicitly checks that its loop bound loads the stored
+page count rather than treating the frame offset as an immediate bound. Before M192, the API was not integrated into startup. M192 now invokes it
+for the first AP's resources but still does not enable AP execution.
+
+
+## Milestone 192 — initialization after startup page-table allocation
+
+The startup integration maps the AP stack and CPU-local extent into the
+inactive kernel root before invoking the initializer. Those mappings can
+allocate intermediate page tables and advance PAGE_ALLOCATOR_INFO.generation
+after the resource allocator recorded its original generation.
+
+The initializer now accepts a current allocator generation equal to or newer
+than the resource record's allocation generation. It rejects a zero or
+backward epoch, then continues to prove the exact AP stack and CPU-local owner
+extents and requires the verified page-access registry to match the current
+allocator epoch. The BSP holds the global mutation lock with interrupts
+disabled throughout initialization. This preserves the original ownership
+proof while allowing legitimate page-table allocations made after the AP
+extents were claimed.
+
+The startup supplies the physical identity aliases in the still-active UEFI
+root, checks the initializer's result and the two new access-registry rows,
+and reads back every qword in both extents to verify the zeroing side effect.
+The target kernel root is still inactive; no AP entry binding, mailbox
+preparation, SIPI delivery, or online admission occurs in M192. Immediately
+after the later CR3 handoff, startup invalidates this UEFI-root identity-alias
+registry so no caller can reuse stale alias evidence under the kernel root.

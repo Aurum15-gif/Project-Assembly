@@ -1,0 +1,26 @@
+Milestone 174 — allocator-RAM direct-map installation in an inactive root
+=========================================================================
+
+Backfilled from the legacy milestone archive during documentation consolidation. The original summary is preserved below; this migration does not add new implementation or validation claims.
+
+M174 connects `direct_map_install` to startup after the M173 inactive-root
+mapping/unmapping smoke. It builds the allocator-RAM map only in the private
+inactive root, using 2-MiB leaves for aligned interiors and 4-KiB leaves at
+extent boundaries. Every committed leaf is independently walked and checked
+for exact translation, supervisor writable/NX permissions, PAT index zero,
+and Global=0.
+
+The allocator table-page journal is bounded by the 256-entry owner ledger.
+Preflight checks estimated table pages against free pages, owner slots, journal
+capacity, and final page-access registry capacity. A dedicated allocator-ledger
+validator recognizes new table pages; writable active-root identity aliases
+and effective-WB policy are proved before page-table pages are touched. After
+every installer attempt, startup refreshes the active-root page-access registry
+for the inactive root, retained M173 data pages, and all still-owned tables.
+The registry count and allocator generation are checked. A failed refresh
+invalidates the registry and marks the installer failed.
+
+The direct-map planner remains `PLAN_ONLY`, and its leaves are not entered in
+the per-root lifecycle ledger or active-root page-access registry. M174 does
+not activate the candidate root or change CR3/TLB state. Physical-hardware
+validation remains outstanding.

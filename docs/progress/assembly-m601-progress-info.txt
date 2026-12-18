@@ -1,0 +1,47 @@
+# M601 — Resolve and validate PT_INTERP through ext4
+
+## Scope
+
+M601 advances the dynamic-linking prerequisite by resolving the validated
+PT_INTERP path against the live ext4 namespace and validating the actual
+interpreter file as a separate non-nested ET_DYN image.
+
+## Changes
+
+- Copy the parser-validated absolute path into the kernel path buffer.
+- Resolve the path through ext4 namespace lookup with symlink following,
+  search permission checks and demand directory discovery.
+- Require an executable regular file, materialize its verified row and parse
+  its ELF bytes into a separate load plan.
+- Require ET_DYN, PT_DYNAMIC and no nested PT_INTERP.
+- Require the combined main/interpreter PT_LOAD count to leave three fixed
+  slots for stack, heap and mmap reserves.
+- Add a linked 35-byte predicate certificate, Lean theorem and mutation
+  regression for interpreter type, nesting and combined segment capacity.
+- Add Python reference-model validation and QEMU cases for missing, static,
+  non-executable and valid dynamic interpreter targets.
+- Update the ELF loader contract, formal proof scope, Debian status, roadmap,
+  milestone index and current project snapshot.
+
+## Deliberate boundary
+
+M601 stops after interpreter validation. It does not choose a disjoint
+interpreter load bias, build combined page/backing plans, allocate/map the
+interpreter image, enter its entry point, relocate the main image or publish
+a nonzero AT_BASE. The valid QEMU case is expected to stop with status 0x463.
+The Debian login-shell acceptance test is not claimed to pass.
+
+## Validation
+
+GitHub Actions on PR head `820e66b37bc0d6eef36107ab5782ac670f4625da`:
+- Native build, linking, linked-certificate verification, host validation,
+  OVMF/QEMU boot, CPL3 negative tests, NMI, MCE and double-fault delivery:
+  **passed**.
+- All four PT_INTERP QEMU cases passed with observed statuses: missing target
+  `0x422`, static target `0x453`, non-executable target `0x43D`, and valid
+  non-nested ET_DYN target `0x463`.
+- Lean warning-as-error build, theorem axiom audit and unchecked-proof
+  rejection: **passed**.
+- Optional Debian login-shell acceptance: **not passed**. The real Debian
+  `/init` and its dynamic linker now resolve and validate; serial output ends
+  at `0x463` (interpreter mapping pending), before a login prompt.

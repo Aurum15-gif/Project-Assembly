@@ -1,0 +1,18 @@
+M480 — Lazy regular-file materialization
+=========================================
+The kernel mount traverses metadata and directories but neither reads
+nor reserves RAM for original regular-file contents. A null data pointer
+marks an original disk-backed row; hard links share the same row.
+Unmaterialized reads use the original disk inode even after unrelated
+RAM mutations. Mutation and executable loading reserve and fill only
+the selected file, publishing the RAM pointer after a complete read,
+zeroing the tail and releasing a failed reservation for reuse. The
+boot /hello.txt verification materializes its row explicitly. Metadata
+sync and detached-row reuse distinguish unmaterialized originals from
+RAM-backed files.
+
+Model/native tests exercise lazy mounts with large and unreadable
+regular files, hard links, short capacity, failed fills and publication.
+The full-file mutation/exec arena remains 4 MiB; row size is 32-bit,
+namespace traversal still limited to 128 rows and 16-block directories.
+Debian baseline unmeasured; local native toolchain unavailable.

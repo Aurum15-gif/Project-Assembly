@@ -1,0 +1,31 @@
+M579 — Cache segment helper five-register return
+
+BootCacheSegmentReturn.lean binds 14 contiguous linked bytes at
+helper entry +502, seven instructions ending at the next function.
+Decodes ADD RSP,16 and models five POPs and RET, preserving RBP,
+RAX and byte memory. Proves exact saved words from the distinct
+five-store entry, return-word integrity, local reservation/store
+preservation, and arbitrary disjoint-store preservation of the
+saved/return span. Conditional restoration uses the actual incoming
+return word and all saved registers. Mapped nonwrapping stack
+addresses, RBP preservation and intervening saved-span integrity,
+architectural instruction semantics, ordered scan composition and
+whole caller/callee refinement remain premises or open obligations.
+No production changes or test retirements.
+
+Local objdump extraction from M578 native artifact 17132888301,
+full kernel comparison against M577 and exact epilogue bytes,
+immediate and next-function boundary checks passed. NASM, Lean
+and QEMU unavailable locally; exact-head CI authoritative.
+Next compose ordered variable traversal and prove saved-span integrity.
+
+M579 exact-head validation: PR #509, head ee9f3071db45922a851253064ead3976e4faaead,
+Actions run 50092411158 (#3883). Initial run #3881 passed native but
+failed Lean on a stack-address rewrite under a let; #3882 exposed
+redundant trailing tactics after the equality closed. Both corrected
+without changing theorem statements. Lean built 193 jobs with warnings
+fatal; axiom audit checked 10,471 declarations within propext,
+Classical.choice and Quot.sound; unchecked-proof fixture rejected.
+Both mandatory jobs passed including native assembly/link, QEMU/OVMF
+boot and fault-path validation. Auto-merge
+651a1d062275fd8ccba19e8a4ecdc64d3444cbca.

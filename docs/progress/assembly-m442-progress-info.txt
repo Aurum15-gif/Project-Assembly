@@ -1,0 +1,10 @@
+M442 — Depth-two leaf growth
+===========================
+
+Extend a full rightmost leaf under an existing external parent by adding
+one new leaf index. Support the parent's 340 child slots, preserve the
+inode root and earlier children, and publish checksummed leaves before
+the updated parent. Model and QEMU fixtures cover sixth-child growth,
+allocation accounting and ENOSPC without publication. Native validation
+is required on the self-hosted runner. Depth-two release, multiple parents,
+crash atomicity and BusyBox execution remain open.

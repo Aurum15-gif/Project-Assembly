@@ -1,0 +1,14 @@
+M420 — Path search permissions
+==============================
+
+Check execute/search on each containing directory before consuming a path
+component, including dot/dotdot and symlink restarts. Use real credentials
+for plain access and filesystem credentials otherwise. Check the resolved
+parent when separating a basename. Preserve raw internal lookup behavior
+and descriptor-only operations. Add behavioral tests for hidden children,
+absolute and relative symlinks, cwd/dirfd paths, capability and group
+bypasses, access credential selection and unchanged state on denial.
+Update earlier final-inode tests to distinguish search from read permission.
+Namespace write/sticky checks, timestamps, ACLs, persistence and BusyBox
+execution remain open. Local native toolchain unavailable; required
+self-hosted validation is authoritative.
