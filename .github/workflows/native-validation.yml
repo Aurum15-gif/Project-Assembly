@@ -57,18 +57,18 @@ jobs:
           run_group() {
             local target="$1"
             make "$target" > "$log_dir/$target.log" 2>&1
-            printf '%s\\n' "$?" > "$log_dir/$target.status"
+            printf '%s\n' "$?" > "$log_dir/$target.status"
           }
 
-          make check-audit &
+          run_group check-audit &
           pids_audit=$!
-          make check-boot &
+          run_group check-boot &
           pids_boot=$!
-          make check-build-transaction &
+          run_group check-build-transaction &
           pids_transaction=$!
-          make check-firmware &
+          run_group check-firmware &
           pids_firmware=$!
-          make check-memory &
+          run_group check-memory &
           pids_memory=$!
 
           # Each make process writes to a separate log and reports its own
@@ -91,8 +91,8 @@ jobs:
               outcome=failure
               failed=1
             fi
-            printf '%s=%s\\n' "$output" "$outcome" >> "$GITHUB_OUTPUT"
-            printf '\\n===== %s (%s) =====\\n' "$target" "$outcome"
+            printf '%s=%s\n' "$output" "$outcome" >> "$GITHUB_OUTPUT"
+            printf '\n===== %s (%s) =====\n' "$target" "$outcome"
             cat "$log_dir/$target.log"
           }
 
