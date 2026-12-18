@@ -3713,6 +3713,22 @@ kernel_elf64_apply_relative_relocations:
     call arch_serial_write_hex64
     mov edi, [r12 + ELF64_PAGE_PLAN.segment_count]
     call arch_serial_write_hex64
+    mov rdi, [r15 + 112]
+    call arch_serial_write_hex64
+    mov rdi, r13
+    call arch_serial_write_hex64
+    mov rax, [r15 + 112]
+    imul rax, ELF64_BACKING_SEGMENT_size
+    lea rdi, [r13 + ELF64_BACKING_PLAN.segments + rax]
+    mov rsi, rdi
+    mov rdi, [rsi + ELF64_BACKING_SEGMENT.virtual_page_base]
+    call arch_serial_write_hex64
+    mov rdi, [rsi + ELF64_BACKING_SEGMENT.page_count]
+    call arch_serial_write_hex64
+    mov edi, [rsi + ELF64_BACKING_SEGMENT.flags]
+    call arch_serial_write_hex64
+    mov rdi, [r15 + 160]
+    call arch_serial_write_hex64
     mov eax, [r15 + 152]
     add eax, 0x100
     jmp .reloc_return
