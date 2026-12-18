@@ -11,8 +11,13 @@ exact encoding, and only the milestone records say where a refinement proof
 of behavior exists. The UEFI loader, AP trampoline and non-certified data are
 listed as uncovered. No kernel code or proofs change.
 
-Validation: exact-head GitHub Actions (no local checks, per AGENTS.md).
 New tests cover the recording view, range merging, symbol splitting that
 keeps NASM local labels inside their parent, the formatted report, the
 verifier entry point writing the report, and a valid synthetic kernel
 reporting nonzero certified bytes.
+
+Merged via PR #564 at 540f898468377f1c5df3e2e8b2ed6827cc6eeea6.
+PR head c39d3c4bef5be9e589cad1bc1354a748d7b6127a passed both jobs.
+Native build, host groups and QEMU: https://github.com/Aurum15-gif/Project-Assembly/actions/runs/50394052851/job/155479292710
+Lean, axiom audit and rejection fixture: https://github.com/Aurum15-gif/Project-Assembly/actions/runs/50394052851/job/155479292320
+The opt-in Debian login test did not run.

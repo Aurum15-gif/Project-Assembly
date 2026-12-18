@@ -20,4 +20,8 @@ transfer, and fault-free CPU_INFO reads, which the ABI requires. The model
 state holds only RAX, RCX, RSI, RDI, ZF and CF; the decoder rejects all other
 byte patterns, so no other register is written. Callers are not covered.
 
-Validation: exact-head GitHub Actions (no local checks, per AGENTS.md).
+Merged via PR #565 at 29495ef26cee50dc95b69c10cc49e54f2506422b.
+PR head b5d0a4e91dad120a4ccede41839a3598cf5013c9 passed both jobs.
+Native build, host groups and QEMU: https://github.com/Aurum15-gif/Project-Assembly/actions/runs/50402426925/job/155508170409
+Lean, axiom audit and rejection fixture: https://github.com/Aurum15-gif/Project-Assembly/actions/runs/50402426925/job/155508169632
+The opt-in Debian login test did not run.
