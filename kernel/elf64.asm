@@ -20,6 +20,7 @@ DEFAULT REL
 
 extern paging_global_lock_try_acquire
 extern paging_global_lock_release
+extern arch_serial_write_hex64
 extern paging_global_mutation_lock
 extern direct_map_resolve_table
 extern page_allocator_allocate
