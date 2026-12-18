@@ -31,8 +31,8 @@ structure Linked (kernel : List Nat) (copyAt : Nat) : Prop where
 RSI=source, RDI=destination and RCX=count. The caller supplies disjoint ranges. -/
 def executeCertifiedCopy (instruction : List Nat) (memory : ByteMemory)
     (source destination count : Nat)
-    (disjoint : destination + count ≤ source ∨ source + count ≤ destination) : ByteMemory :=
-  if instruction = interpreterPathCopyImage ∧ disjoint then
+    (_disjoint : destination + count ≤ source ∨ source + count ≤ destination) : ByteMemory :=
+  if instruction = interpreterPathCopyImage then
     copyRange memory source destination count
   else memory
 
@@ -53,7 +53,7 @@ theorem linked_copy_writes {kernel : List Nat} {copyAt : Nat}
     executeCertifiedCopy ((kernel.drop copyAt).take 3) memory source destination count disjoint
       (destination + index) = memory (source + index) := by
   rw [linked.bytes]
-  simpa [executeCertifiedCopy, interpreterPathCopyImage, disjoint] using
+  simpa [executeCertifiedCopy, interpreterPathCopyImage] using
     copyRange_writes memory source destination count index inside
 
 end ProjectAssembly.ElfInterpreterPathCopy
