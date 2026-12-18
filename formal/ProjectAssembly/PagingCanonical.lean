@@ -52,21 +52,21 @@ def spec (rdi esi : Nat) : Nat :=
   let w := esi % 2 ^ 32
   if (w = 48 ∨ w = 57) ∧ canonical w rdi then 1 else 0
 
-theorem decode_00 : decode (image.drop 0) = some (.cmpR32Imm8 6 48, 3) := by decide +kernel
-theorem decode_03 : decode (image.drop 3) = some (.jcc .z 5, 2) := by decide +kernel
-theorem decode_05 : decode (image.drop 5) = some (.cmpR32Imm8 6 57, 3) := by decide +kernel
-theorem decode_08 : decode (image.drop 8) = some (.jcc .nz 27, 2) := by decide +kernel
-theorem decode_10 : decode (image.drop 10) = some (.movR64R64 0 7, 3) := by decide +kernel
-theorem decode_13 : decode (image.drop 13) = some (.movR32Imm 1 64, 5) := by decide +kernel
-theorem decode_18 : decode (image.drop 18) = some (.subR32R32 1 6, 2) := by decide +kernel
-theorem decode_20 : decode (image.drop 20) = some (.shlR64Cl 0, 3) := by decide +kernel
-theorem decode_23 : decode (image.drop 23) = some (.sarR64Cl 0, 3) := by decide +kernel
-theorem decode_26 : decode (image.drop 26) = some (.cmpR64R64 0 7, 3) := by decide +kernel
-theorem decode_29 : decode (image.drop 29) = some (.jcc .nz 6, 2) := by decide +kernel
-theorem decode_31 : decode (image.drop 31) = some (.movR32Imm 0 1, 5) := by decide +kernel
-theorem decode_36 : decode (image.drop 36) = some (.ret, 1) := by decide +kernel
-theorem decode_37 : decode (image.drop 37) = some (.xorR32R32 0 0, 2) := by decide +kernel
-theorem decode_39 : decode (image.drop 39) = some (.ret, 1) := by decide +kernel
+theorem decode_00 : fetch image 0 = some (.cmpR32Imm8 6 48, 3) := by decide +kernel
+theorem decode_03 : fetch image 3 = some (.jcc .z 5, 2) := by decide +kernel
+theorem decode_05 : fetch image 5 = some (.cmpR32Imm8 6 57, 3) := by decide +kernel
+theorem decode_08 : fetch image 8 = some (.jcc .nz 27, 2) := by decide +kernel
+theorem decode_10 : fetch image 10 = some (.movR64R64 0 7, 3) := by decide +kernel
+theorem decode_13 : fetch image 13 = some (.movR32Imm 1 64, 5) := by decide +kernel
+theorem decode_18 : fetch image 18 = some (.subR32R32 1 6, 2) := by decide +kernel
+theorem decode_20 : fetch image 20 = some (.shlR64Cl 0, 3) := by decide +kernel
+theorem decode_23 : fetch image 23 = some (.sarR64Cl 0, 3) := by decide +kernel
+theorem decode_26 : fetch image 26 = some (.cmpR64R64 0 7, 3) := by decide +kernel
+theorem decode_29 : fetch image 29 = some (.jcc .nz 6, 2) := by decide +kernel
+theorem decode_31 : fetch image 31 = some (.movR32Imm 0 1, 5) := by decide +kernel
+theorem decode_36 : fetch image 36 = some (.ret, 1) := by decide +kernel
+theorem decode_37 : fetch image 37 = some (.xorR32R32 0 0, 2) := by decide +kernel
+theorem decode_39 : fetch image 39 = some (.ret, 1) := by decide +kernel
 
 /-! ## The shift round trip is exactly canonicality -/
 

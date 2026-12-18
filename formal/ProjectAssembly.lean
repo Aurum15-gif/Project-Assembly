@@ -86,6 +86,7 @@ import ProjectAssembly.BootCacheFixedTraversalReturn
 import ProjectAssembly.ElfStackAtBase
 import ProjectAssembly.ElfDynamicAtBaseZero
 import ProjectAssembly.ElfRelativeRelocationStore
+import ProjectAssembly.ElfBackingReserved
 import ProjectAssembly.ElfInterpreterPathCopy
 import ProjectAssembly.ElfInterpreterPair
 import ProjectAssembly.ElfInterpreterPlacement

@@ -67,6 +67,10 @@ def decode : List Nat → Option (Instr × Nat)
       if 0xB8 ≤ b ∧ b < 0xC0 then some (.movR32Imm (b - 0xB8) (le32 i0 i1 i2 i3), 5) else none
   | _ => none
 
+/-- Instruction fetch at a byte offset, kept as its own definition so proofs
+rewrite each fetch with a decoded-instruction lemma. -/
+def fetch (code : List Nat) (pc : Nat) : Option (Instr × Nat) := decode (code.drop pc)
+
 structure State where
   reg : Nat → Nat
   zf : Bool
@@ -96,7 +100,7 @@ count to six bits and leave flags unchanged for a zero count; otherwise CF is
 the last bit shifted out and ZF reflects the result. -/
 def step (code : List Nat) (s : State) : State :=
   if s.halted then s else
-  match decode (code.drop s.pc) with
+  match fetch code s.pc with
   | none => { s with halted := true, fault := true }
   | some (i, len) =>
     let next := s.pc + len
