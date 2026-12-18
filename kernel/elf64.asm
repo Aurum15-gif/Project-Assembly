@@ -1772,8 +1772,6 @@ kernel_elf64_combine_page_plans:
     mov dword [r14 + ELF64_PAGE_PLAN.flags], ELF64_PAGE_PLAN_FLAG_VALID
     xor eax, eax
     jmp .combine_return
-.combine_invalid:
-    mov eax, ELF64_STATUS_INVALID
 .combine_bounds:
     mov eax, ELF64_STATUS_BOUNDS
     jmp .combine_clear
