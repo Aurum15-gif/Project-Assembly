@@ -3215,6 +3215,16 @@ memory, the branch and return model shows nonzero values reach that
 block and return zero. Register provenance, descriptor selection,
 memory faults, stack bounds and hardware semantics remain open. No new axioms or test removals.
 
+## Complete ECAM physical-width function (M618)
+
+`EcamWidth.lean` covers all 52 bytes of `pcie_ecam_validate_physical_address`.
+Unlike earlier windows whose semantics were stated directly as the intended
+result, it decodes the certified bytes, executes the decoded instructions and
+proves the outcome equal to a separate specification for every input
+(`refines_spec`, `linked_refines_spec`). Trusted: the decoder and instruction
+effects, the assembler and post-link binding, RET's control transfer and
+fault-free CPU_INFO reads. Its callers in `pcie_ecam_uc.asm` are not covered.
+
 ## Production coverage ledger (verification freeze)
 
 The owner's verification freeze (`docs/VISION.md`) ends only when no
