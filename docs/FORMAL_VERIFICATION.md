@@ -3259,3 +3259,31 @@ uses it to prove all 40 bytes of `paging_smp_is_canonical`: it returns 1
 exactly for width 48 or 57 and an address canonical for that width. Trusted:
 the subset's decoder and effects, the assembler, post-link binding and RET.
 
+## Decoded whole-function proofs with the shared x86 subset (M621–M629)
+
+`X86Subset.lean` grows to REX register forms (all sixteen registers),
+ADD/SUB/TEST/INC/DEC/SHR on 64-bit registers, TEST/MOV with sign-extended
+imm32, MOV/TEST/OR on 32-bit registers, SETZ, JBE, signed rel8 and JMP rel32,
+PUSH/POP over a word stack, ADD r8 from byte memory and an explicit "exited"
+outcome for jumps that leave the certified bytes. Each function below is
+certified byte-for-byte, decoded and executed, and proved against a separate
+specification for every input; the verifier binds every listed symbol:
+
+- `paging_space_ranges_disjoint` — nonempty, non-wrapping, disjoint ranges.
+- `boot_map_bucket_delta`, `direct_map_install_bucket_delta` — new bucket
+  count and last bucket, after the M622 wrap fix.
+- `ap_trampoline_validate_canonical`, `page_access_is_canonical` — same
+  contract as `paging_smp_is_canonical`; the latter also restores RCX/RSP.
+- `ext4_read_uses_disk` — disk read exactly when dirty and failure are zero.
+- 58 tail-call/fall-through wrappers and interrupt entry stubs — exact
+  register and stack effects before the transfer, and the transfer target.
+- `acpi_checksum`, `fadt_checksum` — byte sum modulo 256 for 1 ≤ ECX < 2^32,
+  proved by induction over the loop.
+- `page_allocator_process_root_release` — owner check and tail call.
+
+Trusted: the subset's decoder and effects, the word-granular stack and the
+separate byte memory (no proved function both pushes and loads), the
+assembler, post-link binding and RET. Callers and jump targets are separate
+functions. These files disable only the unused-simp-argument linter, because
+their case splits share one simp set; all proofs are checked and audited.
+
