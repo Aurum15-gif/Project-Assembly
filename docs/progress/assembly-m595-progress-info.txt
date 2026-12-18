@@ -1,0 +1,44 @@
+# M595 — Rerun the Stage 7 Debian login-shell gate on hosted CI
+
+## Scope
+
+Rerun the pinned Debian bookworm login-shell acceptance test after M590
+removed the fixture-specific root link-count assumption. The goal is to
+establish the next real Stage 7 runtime blocker, not to infer Debian support
+from the ordinary kernel READY marker.
+
+## Changes
+
+- Extend the guarded toolchain bootstrap with an opt-in
+  `BOOTSTRAP_INCLUDE_DEBIAN_FIXTURE=1` mode. It checks for `mmdebstrap` and
+  `/usr/share/keyrings/debian-archive-keyring.gpg`, verifies both package
+  candidates before installation, and leaves the standard native toolchain
+  package set unchanged otherwise.
+- Extend the hosted native workflow's existing optional Debian step. It can
+  consume a prebuilt `PA_DEBIAN_IMAGE` or build the pinned fixture when
+  `PA_BUILD_DEBIAN_FIXTURE=true`. This M595 branch runs the fixture build
+  once so the post-M590 baseline is actually measured.
+- Record the Debian step outcome in the native validation report and include
+  the serial and QEMU stderr logs in the artifact manifest.
+- Add workflow-contract and guarded-bootstrap tests for the opt-in path.
+- Keep the Debian step diagnostic and non-blocking while Stage 7 is
+  incomplete. The ordinary required native, QEMU/OVMF and formal checks are
+  unchanged. A successful Stage 7 result requires the complete authenticated
+  login, shell prompt and `PA_DEBIAN_LOGIN_OK` output sequence.
+
+## Validation
+
+Pending exact-head GitHub Actions:
+- Guarded bootstrap tests, including missing-package-candidate rejection.
+- Hosted workflow contract tests and native validation report tests.
+- Native build, all required QEMU/OVMF tests, Lean warning-as-error build,
+  theorem axiom audit and unchecked-proof rejection fixture.
+- The opt-in pinned Debian fixture construction and QEMU login-shell test.
+  The first attempt installed mmdebstrap but failed before unpacking Debian
+  because the hosted Ubuntu image lacked Debian archive signing keys. M595
+  now provisions `debian-archive-keyring`; the corrected exact-head run must
+  confirm signature verification, fixture creation and the QEMU login test.
+  The Debian test result is diagnostic; any failure must be diagnosed from
+  its serial and QEMU stderr logs before claiming Stage 7 acceptance.
+
+No production kernel instruction or existing behavior test is removed.

@@ -142,14 +142,22 @@ jobs:
         continue-on-error: true
         run: python3 tools/qemu_double_fault_delivery_test.py --timeout 90
 
-      # Optional Stage 7 diagnostic: the owner provisions a fixture outside
-      # the checkout. The existing required native checks are unchanged.
+      # Optional Stage 7 diagnostic. A prebuilt image can be supplied with
+      # PA_DEBIAN_IMAGE; PA_BUILD_DEBIAN_FIXTURE opts into guarded mmdebstrap
+      # provisioning. M595 runs the fixture once to remeasure the post-M590 baseline.
       - name: Measure Debian login-shell baseline (opt-in)
-        if: ${{ !cancelled() && steps.qemu-boot.outcome == 'success' && vars.PA_DEBIAN_IMAGE != '' }}
+        id: debian-test
+        if: ${{ !cancelled() && steps.qemu-boot.outcome == 'success' && (vars.PA_DEBIAN_IMAGE != '' || vars.PA_BUILD_DEBIAN_FIXTURE == 'true' || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'm595/debian-login-shell-baseline')) }}
         continue-on-error: true
         env:
           PA_DEBIAN_IMAGE: ${{ vars.PA_DEBIAN_IMAGE }}
-        run: python3 tools/qemu_debian_test.py --image "$PA_DEBIAN_IMAGE" --timeout 180
+        run: |
+          if [[ -z "${PA_DEBIAN_IMAGE:-}" ]]; then
+            sudo env APT_ACQUIRE_TIMEOUT=30 BOOTSTRAP_INCLUDE_DEBIAN_FIXTURE=1 tools/bootstrap_toolchain.sh --apply
+            sudo make debian-fixture
+            PA_DEBIAN_IMAGE=".debian-fixture/nvme-ext4-debian.img"
+          fi
+          python3 tools/qemu_debian_test.py --image "$PA_DEBIAN_IMAGE" --timeout 180
 
       - name: Collect native validation report
         if: always()
@@ -168,6 +176,7 @@ jobs:
           NATIVE_STEP_QEMU_NMI_TEST: ${{ steps.qemu-nmi-test.outcome }}
           NATIVE_STEP_QEMU_MCE_TEST: ${{ steps.qemu-mce-test.outcome }}
           NATIVE_STEP_QEMU_DOUBLE_FAULT_TEST: ${{ steps.qemu-double-fault-test.outcome }}
+          NATIVE_STEP_DEBIAN_TEST: ${{ steps.debian-test.outcome }}
         run: python3 tools/native_validation_report.py --build-dir build --output build/native-validation-report.json
 
       - name: Upload build and boot diagnostics

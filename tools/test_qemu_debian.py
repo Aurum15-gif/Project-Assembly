@@ -1,8 +1,21 @@
 #!/usr/bin/env python3
 """Exercise the serial protocol without claiming a Debian boot passed."""
 import unittest
+from pathlib import Path
 
 from qemu_debian_test import COMMAND, LoginSession, MARKER
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class DebianFixtureTrustTests(unittest.TestCase):
+    def test_snapshot_uses_explicit_debian_archive_signing_keyring(self):
+        source = (ROOT / "tools" / "make_debian_ext4_fixture.sh").read_text(encoding="utf-8")
+        self.assertIn("debian-archive-keyring", source)
+        self.assertIn("signed-by=/usr/share/keyrings/debian-archive-keyring.gpg", source)
+        self.assertIn("check-valid-until=no", source)
+        self.assertNotIn("trusted=yes", source)
+        self.assertNotIn("allow-unauthenticated", source)
 
 
 class LoginSessionTest(unittest.TestCase):

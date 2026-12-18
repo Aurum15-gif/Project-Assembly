@@ -46,11 +46,11 @@ class BootstrapToolchainTests(unittest.TestCase):
         executable.chmod(0o755)
         return log
 
-    def _fake_apt_cache(self, directory: Path, *, missing=(), exit_code=0) -> Path:
+    def _fake_apt_cache(self, directory: Path, *, missing=(), exit_code=0, packages=None) -> Path:
         log = directory / "apt-cache.log"
         executable = directory / "apt-cache"
         rows = []
-        for package in self.PACKAGES:
+        for package in (self.PACKAGES if packages is None else packages):
             candidate = "(none)" if package in set(missing) else "1.2.3"
             rows.extend((f"{package}:", "  Installed: (none)", f"  Candidate: {candidate}"))
         executable.write_text(
@@ -80,6 +80,8 @@ class BootstrapToolchainTests(unittest.TestCase):
             root_env = [f"PATH={env['PATH']}", "BOOTSTRAP_IGNORE_INSTALLED=1"]
             if "APT_ACQUIRE_TIMEOUT" in env:
                 root_env.append(f"APT_ACQUIRE_TIMEOUT={env['APT_ACQUIRE_TIMEOUT']}")
+            if "BOOTSTRAP_INCLUDE_DEBIAN_FIXTURE" in env:
+                root_env.append(f"BOOTSTRAP_INCLUDE_DEBIAN_FIXTURE={env['BOOTSTRAP_INCLUDE_DEBIAN_FIXTURE']}")
             command = [sudo, "-n", "env", *root_env, str(SCRIPT), "--apply"]
             run_env = os.environ.copy()
 
@@ -119,6 +121,38 @@ class BootstrapToolchainTests(unittest.TestCase):
             self.assertIn("e2fsprogs", calls[1])
             self.assertEqual(cache_log.read_text(encoding="utf-8").splitlines(), ["policy make nasm qemu-system-x86 ovmf python3 e2fsprogs"])
             self.assertIn("Verifying package candidates", result.stdout)
+
+    def test_optional_debian_fixture_dependency_uses_guarded_package_preflight(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            packages = (*self.PACKAGES, "mmdebstrap", "debian-archive-keyring")
+            apt_log = self._fake_apt(directory)
+            cache_log = self._fake_apt_cache(directory, packages=packages)
+            result = self._run(directory, {"BOOTSTRAP_INCLUDE_DEBIAN_FIXTURE": "1"})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            calls = apt_log.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(calls), 2)
+            self.assertTrue(calls[0].endswith("update"))
+            self.assertTrue(calls[1].startswith("install -y --no-install-recommends"))
+            self.assertIn("mmdebstrap", calls[1])
+            self.assertIn("debian-archive-keyring", calls[1])
+            self.assertEqual(cache_log.read_text(encoding="utf-8").splitlines(),
+                             ["policy " + " ".join(packages)])
+
+    def test_optional_debian_fixture_dependency_fails_closed_without_candidate(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            apt_log = self._fake_apt(directory)
+            packages = (*self.PACKAGES, "mmdebstrap", "debian-archive-keyring")
+            cache_log = self._fake_apt_cache(
+                directory, missing={"debian-archive-keyring"}, packages=packages
+            )
+            result = self._run(directory, {"BOOTSTRAP_INCLUDE_DEBIAN_FIXTURE": "1"})
+            self.assertEqual(result.returncode, 4)
+            self.assertEqual(len(apt_log.read_text(encoding="utf-8").splitlines()), 1)
+            self.assertIn("No install candidate is available for debian-archive-keyring", result.stderr)
+            self.assertEqual(cache_log.read_text(encoding="utf-8").splitlines(),
+                             ["policy " + " ".join(packages)])
 
     def test_failed_package_refresh_does_not_query_or_install(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

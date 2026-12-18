@@ -91,6 +91,8 @@ class NativeValidationWorkflowTests(unittest.TestCase):
             "build/mce-test.qemu.stderr.log",
             "build/double-fault-test.serial.log",
             "build/double-fault-test.qemu.stderr.log",
+            "build/debian-test.serial.log",
+            "build/debian-test.qemu.stderr.log",
             "build/user-write-return-test.serial.log",
             "build/user-write-return-test.qemu.stderr.log",
             "build/user-exit-status-test.serial.log",
@@ -103,7 +105,7 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         self.assertIn("if: always()", report_step)
         for step_id in ("bootstrap", "doctor", "native-build", "qemu-boot",
                          "qemu-user-write-return-test", "qemu-user-exit-status-test",
-                         "qemu-nmi-test", "qemu-mce-test", "qemu-double-fault-test"):
+                         "qemu-nmi-test", "qemu-mce-test", "qemu-double-fault-test", "debian-test"):
             with self.subTest(step_id=step_id):
                 self.assertIn(f"steps.{step_id}.outcome", report_step)
         for output in ("audit", "boot_tests", "build_transaction", "firmware", "memory"):
@@ -189,6 +191,19 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         self.assertIn("steps.qemu-boot.outcome == 'success'", mce_step)
         self.assertIn("python3 tools/qemu_mce_delivery_test.py --timeout 90", mce_step)
         self.assertIn("continue-on-error: true", mce_step)
+
+    def test_debian_stage7_diagnostic_uses_guarded_fixture_bootstrap(self) -> None:
+        step = self.source.split(
+            "      - name: Measure Debian login-shell baseline (opt-in)", 1
+        )[1].split("      - name:", 1)[0]
+        self.assertIn("id: debian-test", step)
+        self.assertIn("vars.PA_DEBIAN_IMAGE != ''", step)
+        self.assertIn("vars.PA_BUILD_DEBIAN_FIXTURE == 'true'", step)
+        self.assertIn("m595/debian-login-shell-baseline", step)
+        self.assertIn("BOOTSTRAP_INCLUDE_DEBIAN_FIXTURE=1 tools/bootstrap_toolchain.sh --apply", step)
+        self.assertIn("sudo make debian-fixture", step)
+        self.assertIn('python3 tools/qemu_debian_test.py --image "$PA_DEBIAN_IMAGE" --timeout 180', step)
+        self.assertIn("continue-on-error: true", step)
 
     def test_final_gate_aggregates_outcomes_after_diagnostics_are_uploaded(self) -> None:
         upload_pos = self.source.index("      - name: Upload build and boot diagnostics")

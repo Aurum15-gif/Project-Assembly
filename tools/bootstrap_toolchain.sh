@@ -5,6 +5,11 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APPLY=0
+INCLUDE_DEBIAN_FIXTURE="${BOOTSTRAP_INCLUDE_DEBIAN_FIXTURE:-0}"
+if [[ "$INCLUDE_DEBIAN_FIXTURE" != 0 && "$INCLUDE_DEBIAN_FIXTURE" != 1 ]]; then
+    printf 'BOOTSTRAP_INCLUDE_DEBIAN_FIXTURE must be 0 or 1.\n' >&2
+    exit 2
+fi
 case "${1:-}" in
     "") ;;
     --apply) APPLY=1 ;;
@@ -24,6 +29,7 @@ if [[ "${BOOTSTRAP_IGNORE_INSTALLED:-0}" != 1 ]] \
     && command -v python3 >/dev/null 2>&1 \
     && command -v debugfs >/dev/null 2>&1 \
     && command -v e2fsck >/dev/null 2>&1 \
+    && { [[ "$INCLUDE_DEBIAN_FIXTURE" != 1 ]] || { command -v mmdebstrap >/dev/null 2>&1 && [[ -r /usr/share/keyrings/debian-archive-keyring.gpg ]]; }; } \
     && PYTHONDONTWRITEBYTECODE=1 python3 "$ROOT/tools/check_environment.py" --require-build --require-vm >/dev/null 2>&1; then
     printf 'Project Assembly toolchain is already installed; no changes made.\n'
     exit 0
@@ -35,6 +41,9 @@ if [[ ! -r /etc/debian_version ]] || ! command -v apt-get >/dev/null 2>&1; then
 fi
 
 PACKAGES=(make nasm qemu-system-x86 ovmf python3 e2fsprogs)
+if [[ "$INCLUDE_DEBIAN_FIXTURE" == 1 ]]; then
+    PACKAGES+=(mmdebstrap debian-archive-keyring)
+fi
 if ! command -v lld-link >/dev/null 2>&1 || ! command -v ld.lld >/dev/null 2>&1; then
     PACKAGES+=(lld)
 fi

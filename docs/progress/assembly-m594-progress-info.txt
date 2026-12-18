@@ -36,8 +36,18 @@ mapping premises. MTRR capture provenance and normalization, installation,
 rewalk, block-copy, alternate caller/direct-map arena provenance, reference
 updates, pinning and reclamation remain open.
 
-No production changes or Python test retirements. Local Lean/NASM/QEMU
-prerequisites are unavailable in this environment. The exact-head GitHub
-Actions Lean proof/axiom audit and native build/UEFI boot workflow are
-mandatory; results are pending and this note must be updated from the exact
-PR-head run before merge.
+## Validation
+
+Exact-head GitHub Actions run 50239691305 on commit
+c5b27952c30926b37eb0fe57fa465b09e2bb5600 passed both required jobs:
+- Native build and UEFI/OVMF validation passed, including all five parallel
+  host groups, normal boot, CPL3 negative tests, NMI, machine-check and
+  double-fault delivery, diagnostic collection and final native gate.
+- Lean build with warnings treated as errors, the ProjectAssembly theorem
+  axiom audit, and the unchecked-proof rejection fixture all passed.
+- The optional Debian login-shell step was skipped because no prebuilt
+  PA_DEBIAN_IMAGE was configured. Stage 7 Debian acceptance remains open.
+
+PR #526 was automatically merged on 2026-12-18 as
+8680ce5fb4c328d08bc09e87a7eab2853b71969c. No local Lean/NASM/QEMU build was
+run in this environment; the exact-head hosted checks above are authoritative.

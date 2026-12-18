@@ -62,5 +62,12 @@ no boot or syscall work. No Python test was retired.
   skipped on the host ran successfully in an isolated container.
 - make native-build produced the same KERNEL.BIN SHA-256 as before the
   repair. python3 tools/qemu_boot_test.py --timeout 90 reached READY.
-- These are local results. The full library build, axiom audit and complete
-  QEMU matrix on the exact PR head remain required in GitHub Actions.
+- Exact-head GitHub Actions run 50232835873 on commit
+  26bcec448aea34fc2f3d1149ae576817897c5dae passed both required jobs:
+  the native build/UEFI/QEMU matrix and the Lean warning-as-error build,
+  theorem axiom audit and unchecked-proof rejection fixture.
+- The optional Debian fixture step was skipped because no prebuilt image was
+  provisioned. Debian login-shell success remains an open Stage 7 gate.
+
+PR #524 automatically merged as
+66f2ea4742776687121a8b12186ad01640348fce.
