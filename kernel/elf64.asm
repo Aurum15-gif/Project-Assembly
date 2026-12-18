@@ -1601,10 +1601,6 @@ kernel_elf64_combine_page_plans:
     jae .combine_copy
     imul rdx, rax, ELF64_PAGE_SEGMENT_size
     lea rdi, [r12 + ELF64_PAGE_PLAN.segments + rdx]
-    cmp dword [rdi + ELF64_PAGE_SEGMENT.source_index], 0
-    jne .combine_invalid
-    cmp dword [rdi + ELF64_PAGE_SEGMENT.reserved], 0
-    jne .combine_invalid
     mov r8, [rdi + ELF64_PAGE_SEGMENT.virtual_page_base]
     test r8, ELF64_PAGE_MASK
     jnz .combine_invalid
@@ -1655,10 +1651,6 @@ kernel_elf64_combine_page_plans:
     jae .combine_main_next
     imul rdx, rax, ELF64_PAGE_SEGMENT_size
     lea rdi, [r13 + ELF64_PAGE_PLAN.segments + rdx]
-    cmp dword [rdi + ELF64_PAGE_SEGMENT.source_index], 0
-    jne .combine_invalid
-    cmp dword [rdi + ELF64_PAGE_SEGMENT.reserved], 0
-    jne .combine_invalid
     mov r8, [rdi + ELF64_PAGE_SEGMENT.virtual_page_base]
     test r8, ELF64_PAGE_MASK
     jnz .combine_invalid
@@ -1740,6 +1732,19 @@ kernel_elf64_combine_page_plans:
     mov ecx, r15d
     imul ecx, ELF64_PAGE_SEGMENT_size / 8
     rep movsq
+    ; Normalize all main descriptors to source 0 and clear the new reserved
+    ; word, independent of the input buffer's prior contents.
+    mov ecx, r15d
+    lea rdi, [r14 + ELF64_PAGE_PLAN.segments]
+.combine_tag_main:
+    test ecx, ecx
+    jz .combine_main_tagged
+    mov dword [rdi + ELF64_PAGE_SEGMENT.source_index], 0
+    mov dword [rdi + ELF64_PAGE_SEGMENT.reserved], 0
+    add rdi, ELF64_PAGE_SEGMENT_size
+    dec ecx
+    jmp .combine_tag_main
+.combine_main_tagged:
     lea rsi, [r13 + ELF64_PAGE_PLAN.segments]
     mov ecx, ebx
     imul ecx, ELF64_PAGE_SEGMENT_size / 8
