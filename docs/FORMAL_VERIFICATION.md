@@ -2992,5 +2992,5 @@ carry.
 The theorem covers only this linked pair predicate. It does not prove ext4
 namespace traversal, permission decisions, row materialization, the ELF parser,
 or the caller's plan provenance and register setup. The QEMU fixture exercises
-those production paths for missing, static and valid interpreter targets.
-Interpreter rebasing, mapping, entry and AT_BASE publication remain open.
+those production paths for missing, static, non-executable and valid interpreter
+targets. Interpreter rebasing, mapping, entry and AT_BASE publication remain open.
