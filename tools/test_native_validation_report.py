@@ -146,7 +146,7 @@ class NativeValidationReportTests(unittest.TestCase):
             build = Path(temporary) / "build"
             build.mkdir(parents=True)
             (build / "debian-test.serial.log").write_text(
-                "PA_DEBIAN_LOGIN_OK\\n", encoding="ascii"
+                "PA_DEBIAN_LOGIN_OK\n", encoding="ascii"
             )
             report = report_module.collect_report(
                 build_dir=build, root=Path(temporary),
