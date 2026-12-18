@@ -204,6 +204,7 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         self.assertIn("sudo make debian-fixture", step)
         self.assertIn('python3 tools/qemu_debian_test.py --image "$PA_DEBIAN_IMAGE" --timeout 180', step)
         self.assertIn("continue-on-error: true", step)
+
     def test_final_gate_aggregates_outcomes_after_diagnostics_are_uploaded(self) -> None:
         upload_pos = self.source.index("      - name: Upload build and boot diagnostics")
         enforce_pos = self.source.index("      - name: Enforce required native validation outcomes")
