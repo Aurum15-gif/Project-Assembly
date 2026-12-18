@@ -12289,6 +12289,12 @@ kernel_run_init:
     call kernel_elf64_build_plan
     test eax, eax
     jnz .init_failed_status
+    ; M597 validates PIE and PT_INTERP metadata, but the second image is not
+    ; mapped yet. Never enter a dynamic main image without its interpreter.
+    cmp dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.image_type], ELF64_ET_EXEC
+    jne .init_dynamic_unsupported
+    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.interpreter_size], 0
+    jne .init_dynamic_unsupported
     mov r13d, [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segment_count]
     mov rdi, [r12 + EXT4_NODE.data]
     lea rsi, [rel kernel_elf64_test_plan]
@@ -12405,6 +12411,10 @@ kernel_run_init:
 .init_absent:
     mov eax, 1
     jmp .init_return
+.init_dynamic_unsupported:
+    mov ebx, 0x410
+    mov eax, ELF64_STATUS_UNSUPPORTED
+    jmp .init_failed_status
 .init_failed_status:
     movzx eax, al
     or eax, ebx
