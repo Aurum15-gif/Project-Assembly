@@ -638,6 +638,20 @@ kernel_elf64_test_dynamic_plan:
     jne .dynamic_test_fail
     cmp qword [rel kernel_elf64_dynamic_test_plan + ELF64_LOAD_PLAN.dynamic_virtual_address], (ELF64_DYN_LOAD_BASE + 0x400)
     jne .dynamic_test_fail
+    ; The validated rebased byte plan must also produce the matching page plan.
+    lea rdi, [rel kernel_elf64_dynamic_test_plan]
+    lea rsi, [rel kernel_elf64_dynamic_test_page_plan]
+    call kernel_elf64_build_page_plan
+    test eax, eax
+    jnz .dynamic_test_fail
+    cmp dword [rel kernel_elf64_dynamic_test_page_plan + ELF64_PAGE_PLAN.segment_count], 1
+    jne .dynamic_test_fail
+    cmp qword [rel kernel_elf64_dynamic_test_page_plan + ELF64_PAGE_PLAN.entry_point], (ELF64_DYN_LOAD_BASE + 0x200)
+    jne .dynamic_test_fail
+    cmp qword [rel kernel_elf64_dynamic_test_page_plan + ELF64_PAGE_PLAN.segments + ELF64_PAGE_SEGMENT.virtual_page_base], ELF64_DYN_LOAD_BASE
+    jne .dynamic_test_fail
+    cmp qword [rel kernel_elf64_dynamic_test_page_plan + ELF64_PAGE_PLAN.segments + ELF64_PAGE_SEGMENT.page_count], 2
+    jne .dynamic_test_fail
     xor eax, eax
     jmp .dynamic_test_return
 .dynamic_test_fail:
@@ -4894,6 +4908,9 @@ kernel_elf64_process_state:
 alignb 16
 kernel_elf64_dynamic_test_plan:
     resb ELF64_LOAD_PLAN_size
+alignb 16
+kernel_elf64_dynamic_test_page_plan:
+    resb ELF64_PAGE_PLAN_size
 alignb 8
 kernel_elf64_initial_stack_rsp:
     resq 1
