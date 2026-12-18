@@ -6,6 +6,9 @@ import struct
 import unittest
 from dataclasses import replace
 
+from elf64_model import ELF64_ET_DYN, inspect_elf64_metadata
+from inspect_debian_elf import inspect_debian_root
+
 from elf64_model import (
     LINUX_SYS_READ,
     LINUX_SYS_PREAD64,
@@ -9872,6 +9875,120 @@ class Ext4DirectoryEntryTests(unittest.TestCase):
                     ext4_lookup_dirent_inode(block, b"file", valid_size=size)
         with self.assertRaises(ValueError):
             ext4_lookup_dirent_inode(bytes(4097), b"file")
+
+
+class DynamicElfMetadataTests(unittest.TestCase):
+    @staticmethod
+    def _dynamic_image(*, elf_type=ELF64_ET_EXEC, interpreter=b"/lib64/ld-linux-x86-64.so.2\\x00"):
+        loads = [DEFAULT_LOAD]
+        if interpreter is not None:
+            loads.append(dict(
+                DEFAULT_LOAD, p_type=ELF64_PT_INTERP, p_flags=ELF64_PF_R,
+                p_offset=0x1100, p_vaddr=0x401100,
+                p_filesz=len(interpreter), p_memsz=len(interpreter), p_align=1,
+            ))
+        loads.append(dict(
+            DEFAULT_LOAD, p_type=ELF64_PT_DYNAMIC,
+            p_flags=ELF64_PF_R | ELF64_PF_W,
+            p_offset=0x1200, p_vaddr=0x401200,
+            p_filesz=16, p_memsz=16, p_align=8,
+        ))
+        image = make_elf(loads=loads, image_size=0x1300)
+        struct.pack_into("<H", image, 16, elf_type)
+        if interpreter is not None:
+            image[0x1100:0x1100 + len(interpreter)] = interpreter
+        image[0x1200:0x1210] = bytes(16)
+        return image
+
+    def test_inspects_debian_style_et_exec_interpreter_and_dynamic_segment(self):
+        metadata = inspect_elf64_metadata(self._dynamic_image())
+        self.assertEqual(metadata.elf_type, ELF64_ET_EXEC)
+        self.assertEqual(metadata.machine, ELF64_EM_X86_64)
+        self.assertEqual(metadata.interpreter_path, b"/lib64/ld-linux-x86-64.so.2")
+        self.assertTrue(metadata.has_dynamic_segment)
+        self.assertEqual(metadata.load_segment_count, 1)
+
+        # The execution validator deliberately remains static-only.
+        with self.assertRaises(ElfPlanError) as caught:
+            build_load_plan(self._dynamic_image())
+        self.assertEqual(caught.exception.status, ELF64_STATUS_UNSUPPORTED)
+
+    def test_inspects_dynamic_linker_et_dyn_without_nested_interpreter(self):
+        metadata = inspect_elf64_metadata(
+            self._dynamic_image(elf_type=ELF64_ET_DYN, interpreter=None)
+        )
+        self.assertEqual(metadata.elf_type, ELF64_ET_DYN)
+        self.assertIsNone(metadata.interpreter_path)
+        self.assertTrue(metadata.has_dynamic_segment)
+
+    def test_rejects_relative_unterminated_and_embedded_nul_interpreter_paths(self):
+        cases = (
+            ("relative", b"lib64/ld.so\\x00"),
+            ("unterminated", b"/lib64/ld.so"),
+            ("embedded NUL", b"/lib\\x00evil\\x00"),
+            ("dot component", b"/lib/../evil\\x00"),
+        )
+        for label, interpreter in cases:
+            with self.subTest(label=label):
+                with self.assertRaises(ElfPlanError):
+                    inspect_elf64_metadata(self._dynamic_image(interpreter=interpreter))
+
+    def test_rejects_duplicate_interpreter_and_missing_dynamic_segment(self):
+        image = self._dynamic_image()
+        second = dict(
+            DEFAULT_LOAD, p_type=ELF64_PT_INTERP, p_flags=ELF64_PF_R,
+            p_offset=0x1140, p_vaddr=0x401140,
+            p_filesz=8, p_memsz=8, p_align=1,
+        )
+        duplicate = make_elf(loads=[
+            DEFAULT_LOAD,
+            dict(DEFAULT_LOAD, p_type=ELF64_PT_INTERP, p_flags=ELF64_PF_R,
+                 p_offset=0x1100, p_vaddr=0x401100, p_filesz=8, p_memsz=8, p_align=1),
+            second,
+        ], image_size=0x1300)
+        duplicate[0x1100:0x1108] = b"/ld.so\\x00"
+        duplicate[0x1140:0x1148] = b"/ld.so\\x00"
+        with self.assertRaises(ElfPlanError):
+            inspect_elf64_metadata(duplicate)
+
+        without_dynamic = make_elf(loads=[
+            DEFAULT_LOAD,
+            dict(DEFAULT_LOAD, p_type=ELF64_PT_INTERP, p_flags=ELF64_PF_R,
+                 p_offset=0x1100, p_vaddr=0x401100,
+                 p_filesz=8, p_memsz=8, p_align=1),
+        ], image_size=0x1200)
+        without_dynamic[0x1100:0x1108] = b"/ld.so\\x00"
+        with self.assertRaises(ElfPlanError):
+            inspect_elf64_metadata(without_dynamic)
+
+    def test_rejects_interpreter_file_range_outside_image(self):
+        image = self._dynamic_image()
+        struct.pack_into("<Q", image, ELF64_EHDR_SIZE + ELF64_PHDR_SIZE + 8, 0x2000)
+        with self.assertRaises(ElfPlanError) as caught:
+            inspect_elf64_metadata(image)
+        self.assertEqual(caught.exception.status, ELF64_STATUS_BOUNDS)
+
+    def test_debian_root_inspector_resolves_interpreter_symlink_inside_root(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "sbin").mkdir()
+            (root / "lib64").mkdir()
+            (root / "lib" / "x86_64-linux-gnu").mkdir(parents=True)
+            (root / "sbin" / "init").write_bytes(self._dynamic_image())
+            loader = self._dynamic_image(elf_type=ELF64_ET_DYN, interpreter=None)
+            target = root / "lib" / "x86_64-linux-gnu" / "ld-linux-x86-64.so.2"
+            target.write_bytes(loader)
+            (root / "lib64" / "ld-linux-x86-64.so.2").symlink_to(
+                "../lib/x86_64-linux-gnu/ld-linux-x86-64.so.2"
+            )
+            reports = inspect_debian_root(root)
+        self.assertIn("ET_EXEC", reports[0])
+        self.assertIn("PT_INTERP=/lib64/ld-linux-x86-64.so.2", reports[0])
+        self.assertIn("ET_DYN", reports[1])
+        self.assertIn("PT_INTERP=none", reports[1])
 
 
 if __name__ == "__main__":
