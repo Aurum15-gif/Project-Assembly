@@ -3,6 +3,47 @@
 Read this file at the start of every task. Follow the owner's decisions in
 [docs/VISION.md](docs/VISION.md) and the implementation order in [ROADMAP.md](ROADMAP.md).
 
+## Which instructions win
+
+1. The owner's direct requests in the current conversation, for that task.
+   If one conflicts with a rule here, follow the owner and say which rule it
+   overrides.
+2. This file.
+3. Any custom or system instructions configured for the agent.
+
+## Working autonomously
+
+- When asked to advance Project Assembly or work through its roadmap, keep
+  going through as many sequential milestones as execution limits allow.
+  Do not stop after one PR while authorized roadmap work remains.
+- After a PR passes all required checks and auto-merges, confirm `main` has
+  updated, branch from it and start the next milestone.
+- For a bounded request, such as fixing one bug or speeding up CI, finish
+  that scope and do not expand into unrelated roadmap work.
+- Choose what to build next and in what order yourself, from `ROADMAP.md`.
+  Do not ask the owner to pick between next steps.
+- Stop only near execution limits, at a genuine blocker, or for a decision
+  these files cannot reasonably settle.
+
+## Communication with the owner
+
+- The owner does not write code; do not ask him to write, edit or run it.
+  Ask him to try something only when it needs his hardware.
+- Do not send status-only messages or end a reply early while actionable
+  work remains.
+- At the end of a run, give one consolidated summary: work completed, PRs
+  opened and their merge status, actual Actions results, and remaining
+  blockers or unfinished work. Say plainly what could not be verified, and
+  distinguish pending checks from completed ones.
+
+## Efficient tool use
+
+- Batch independent GitHub operations. Avoid re-reading unchanged files.
+- Poll a workflow run at sensible intervals and only for real status
+  changes; do not repeat identical rapid requests.
+- Fetch CI logs only to diagnose a failure or an unexpected result.
+- Prefer complete, coherent commits over many small ones.
+
 ## Project decisions and scope
 
 - Project Assembly targets only the exact HP Pavilion Gaming Desktop TG01-2260xt
