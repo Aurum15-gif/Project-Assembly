@@ -22,10 +22,15 @@ required validation or auto-merge condition.
 
 ## Validation
 
-Pending exact-head GitHub Actions:
-- CI workflow contract tests, including parallel group outcome propagation.
-- Native build and complete QEMU/OVMF regression suite.
-- Lean build with warnings treated as errors, theorem axiom audit, and
-  unchecked-proof rejection fixture.
+Exact-head GitHub Actions run 50227550052 on commit
+ba97e96dde6670f40f11e4159575776c01ce5952 passed both required jobs:
+- The workflow contract tests and five parallel host validation groups
+  passed, with individual outcomes preserved.
+- Native assembly/link, QEMU/OVMF boot and the full negative/fault-delivery
+  regression suite passed.
+- Lean build with warnings treated as errors, theorem axiom audit and
+  unchecked-proof rejection fixture passed.
 
-No kernel implementation, proof theorem, or existing behavior test is removed.
+PR #525 automatically merged as
+37b11d4ed760b211a6533a689dbe325e6ee1d01d. No kernel implementation, proof
+theorem, or existing behavior test was removed.
