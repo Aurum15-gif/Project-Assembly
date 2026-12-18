@@ -3166,3 +3166,12 @@ that the 20 linked bytes appear unchanged at the supplied runtime base.
 to obtain PID/TID/PPID/PGID/SID = 1/1/0/1/1. The post-link verifier still
 checks the image. The loader, runtime base, instruction execution and
 dispatch remain trusted or tested. No new axioms or test removals.
+
+## M613 — Relocation readback
+
+`ElfRelativeRelocationStore.linked_relative_store_user_read` proves a
+little-endian user read returns the full 64-bit value given the linked
+store, a fitting value, and correspondence of all eight alias bytes.
+The synthetic interpreter exercises two actual user addresses. Computing
+the target and value, paging correspondence and x86 execution remain
+unproved. No additional axioms or test removals.
