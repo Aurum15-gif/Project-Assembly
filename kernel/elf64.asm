@@ -3725,8 +3725,23 @@ kernel_elf64_apply_relative_relocations:
     cmp eax, [r13 + ELF64_BACKING_PLAN.segment_count]
     jae .resolve_diagnostic_backing_done
     imul rax, ELF64_BACKING_SEGMENT_size
-    lea rdi, [r13 + ELF64_BACKING_PLAN.segments + rax]
-    mov rdi, [rdi + ELF64_BACKING_SEGMENT.virtual_page_base]
+    lea rsi, [r13 + ELF64_BACKING_PLAN.segments + rax]
+    mov rdi, [rsi + ELF64_BACKING_SEGMENT.virtual_page_base]
+    call arch_serial_write_hex64
+    mov rax, [r15 + 40]
+    imul rax, ELF64_BACKING_SEGMENT_size
+    lea rsi, [r13 + ELF64_BACKING_PLAN.segments + rax]
+    mov rdi, [rsi + ELF64_BACKING_SEGMENT.page_count]
+    call arch_serial_write_hex64
+    mov rax, [r15 + 40]
+    imul rax, ELF64_BACKING_SEGMENT_size
+    lea rsi, [r13 + ELF64_BACKING_PLAN.segments + rax]
+    mov edi, [rsi + ELF64_BACKING_SEGMENT.flags]
+    call arch_serial_write_hex64
+    mov rax, [r15 + 40]
+    imul rax, ELF64_BACKING_SEGMENT_size
+    lea rsi, [r13 + ELF64_BACKING_PLAN.segments + rax]
+    mov edi, [rsi + ELF64_BACKING_SEGMENT.reserved]
     call arch_serial_write_hex64
     inc qword [r15 + 40]
     jmp .resolve_diagnostic_backing_dump
