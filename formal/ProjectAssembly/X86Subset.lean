@@ -42,11 +42,16 @@ inductive Instr where
   | testR32R32 (dst src : Nat)    -- [REX] 85 /r, mod=11
   | orR32R32 (dst src : Nat)      -- 09 /r, mod=11
   | setzR8 (r : Nat)              -- 0F 94 /0, mod=11, r < 4 (AL/CL/DL/BL)
+  | pushImm (v : Nat)             -- 6A ib / 68 id, sign-extended
+  | jmpRel32 (rel : Nat)          -- E9 cd; offsets are taken mod 2^32
   | push (r : Nat)                -- 50+r
   | pop (r : Nat)                 -- 58+r
   | jcc (c : Cond) (rel : Nat)    -- 7x rel8, forward only
   | ret                           -- C3
   deriving DecidableEq
+
+/-- Sign-extend an imm32 to 64 bits. -/
+def sext32 (imm : Nat) : Nat := if imm < 2 ^ 31 then imm else imm + (2 ^ 64 - 2 ^ 32)
 
 def le32 (b0 b1 b2 b3 : Nat) : Nat := b0 + 256 * (b1 + 256 * (b2 + 256 * b3))
 
@@ -60,7 +65,11 @@ and REX.B the r/m field, giving registers 0..15. -/
 def decodeRex (rex op m : Nat) (rest : List Nat) : Option (Instr × Nat) :=
   let r := modrmReg m + 8 * ((rex / 4) % 2)
   let b := modrmRm m + 8 * (rex % 2)
-  if !(isRegDirect m) then none
+  if 0xB8 ≤ op ∧ op < 0xC0 ∧ (rex / 8) % 2 = 0 then
+    match rest with
+    | i1 :: i2 :: i3 :: _ => some (.movR32Imm (op - 0xB8 + 8 * (rex % 2)) (le32 m i1 i2 i3), 6)
+    | _ => none
+  else if !(isRegDirect m) then none
   else if (rex / 8) % 2 = 0 then
     if op = 0x85 then some (.testR32R32 b r, 3) else none
   else if op = 0x39 then some (.cmpR64R64 b r, 3)
@@ -104,6 +113,9 @@ def decodeLegacy : List Nat → Option (Instr × Nat)
   | 0x73 :: d :: _ => if d < 128 then some (.jcc .ae d, 2) else none
   | 0x76 :: d :: _ => if d < 128 then some (.jcc .be d, 2) else none
   | 0xEB :: d :: _ => if d < 128 then some (.jcc .always d, 2) else none
+  | 0x6A :: v :: _ => some (.pushImm (if v < 128 then v else v + (2 ^ 64 - 256)), 2)
+  | 0x68 :: i0 :: i1 :: i2 :: i3 :: _ => some (.pushImm (sext32 (le32 i0 i1 i2 i3)), 5)
+  | 0xE9 :: i0 :: i1 :: i2 :: i3 :: _ => some (.jmpRel32 (le32 i0 i1 i2 i3), 5)
   | 0xC3 :: _ => some (.ret, 1)
   | b :: rest =>
       if 0x50 ≤ b ∧ b < 0x58 then some (.push (b - 0x50), 1)
@@ -134,6 +146,9 @@ structure State where
   pc : Nat
   halted : Bool
   fault : Bool
+  /-- Set when control leaves the certified bytes through a jump: a tail
+  transfer to another function, not a fault. -/
+  exited : Bool := false
 
 def setReg (f : Nat → Nat) (r v : Nat) : Nat → Nat :=
   fun i => if i = r then v else f i
@@ -148,9 +163,6 @@ def taken (c : Cond) (s : State) : Bool :=
   | .be => s.cf || s.zf
   | .always => true
 
-/-- Sign-extend an imm32 to 64 bits. -/
-def sext32 (imm : Nat) : Nat := if imm < 2 ^ 31 then imm else imm + (2 ^ 64 - 2 ^ 32)
-
 /-- Arithmetic right shift of a 64-bit value by 0 < c < 64. -/
 def sar64 (v c : Nat) : Nat :=
   if v < 2 ^ 63 then v / 2 ^ c else v / 2 ^ c + (2 ^ 64 - 2 ^ (64 - c))
@@ -162,7 +174,9 @@ the last bit shifted out and ZF reflects the result. -/
 def step (code : List Nat) (s : State) : State :=
   if s.halted then s else
   match fetch code s.pc with
-  | none => { s with halted := true, fault := true }
+  | none =>
+    if code.length ≤ s.pc then { s with halted := true, exited := true }
+    else { s with halted := true, fault := true }
   | some (i, len) =>
     let next := s.pc + len
     match i with
@@ -237,6 +251,10 @@ def step (code : List Nat) (s : State) : State :=
     | .setzR8 r =>
       let v := s.reg r % W64
       { s with reg := setReg s.reg r (v - v % 256 + (if s.zf then 1 else 0)), pc := next }
+    | .pushImm v =>
+      let sp := (s.reg 4 % W64 + W64 - 8) % W64
+      { s with stack := setReg s.stack sp v, reg := setReg s.reg 4 sp, pc := next }
+    | .jmpRel32 rel => { s with pc := (next + rel) % 2 ^ 32 }
     | .push r =>
       let sp := (s.reg 4 % W64 + W64 - 8) % W64
       { s with stack := setReg s.stack sp (s.reg r % W64), reg := setReg s.reg 4 sp, pc := next }

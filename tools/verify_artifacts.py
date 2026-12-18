@@ -85,6 +85,66 @@ BUCKET_DELTA_HEX = ROOT / "formal" / "ProjectAssembly" / "BucketDelta.hex"
 AP_CANONICAL_HEX = ROOT / "formal" / "ProjectAssembly" / "ApCanonical.hex"
 PAGE_ACCESS_CANONICAL_HEX = ROOT / "formal" / "ProjectAssembly" / "PageAccessCanonical.hex"
 EXT4_READ_USES_DISK_HEX = ROOT / "formal" / "ProjectAssembly" / "Ext4ReadUsesDisk.hex"
+TAIL_WRAPPERS_HEX = ROOT / "formal" / "ProjectAssembly" / "TailWrappers.hex"
+# Wrapper symbol, jump-target symbol and jump form, in TailWrappers.lean order.
+TAIL_WRAPPERS = (
+    ("isr_0", "isr_common", "rel32"),
+    ("isr_1", "isr_common", "rel32"),
+    ("isr_2", "isr_common", "rel32"),
+    ("isr_3", "isr_common", "rel32"),
+    ("isr_4", "isr_common", "rel32"),
+    ("isr_5", "isr_common", "rel32"),
+    ("isr_6", "isr_common", "rel32"),
+    ("isr_7", "isr_common", "rel32"),
+    ("isr_8", "isr_common", "rel32"),
+    ("isr_9", "isr_common", "rel32"),
+    ("isr_10", "isr_common", "rel32"),
+    ("isr_11", "isr_common", "rel32"),
+    ("isr_12", "isr_common", "rel32"),
+    ("isr_13", "isr_common", "rel32"),
+    ("isr_14", "isr_common", "rel32"),
+    ("isr_15", "isr_common", "rel32"),
+    ("isr_16", "isr_common", "rel32"),
+    ("isr_17", "isr_common", "rel32"),
+    ("isr_18", "isr_common", "rel32"),
+    ("isr_19", "isr_common", "rel32"),
+    ("isr_20", "isr_common", "rel32"),
+    ("isr_21", "isr_common", "rel32"),
+    ("isr_22", "isr_common", "rel32"),
+    ("isr_23", "isr_common", "rel32"),
+    ("isr_24", "isr_common", "rel32"),
+    ("isr_25", "isr_common", "rel32"),
+    ("isr_26", "isr_common", "rel32"),
+    ("isr_27", "isr_common", "rel32"),
+    ("isr_28", "isr_common", "rel32"),
+    ("isr_29", "isr_common", "rel32"),
+    ("isr_30", "isr_common", "rel32"),
+    ("isr_31", "isr_common", "rel32"),
+    ("isr_tlb_ipi", "isr_common", "rel32"),
+    ("isr_user_syscall", "isr_common", "rel32"),
+    ("isr_default", "isr_common", "rel32"),
+    ("isr_timer_irq32", "isr_timer_irq_common", "rel8"),
+    ("ap_trampoline_resources_map", "ap_trampoline_resources_map_entry", "rel8"),
+    ("ap_trampoline_resources_map_recover", "ap_trampoline_resources_map_entry", "rel8"),
+    ("ap_trampoline_resources_ledger_recover", "ap_trampoline_resources_map_entry", "rel8"),
+    ("ap_trampoline_resources_map_rollback_recover", "ap_trampoline_resources_map_entry", "rel8"),
+    ("ext4_namespace_build", "ext4_namespace_build_impl", "rel8"),
+    ("ext4_namespace_build_lazy", "ext4_namespace_build_impl", "rel8"),
+    ("ext4_namespace_build_sparse", "ext4_namespace_build_impl", "rel8"),
+    ("ext4_namespace_build_lazy_directories", "ext4_namespace_build_impl", "rel8"),
+    ("ext4_namespace_build_deferred_directories", "ext4_namespace_build_impl", "rel8"),
+    ("ext4_namespace_build_metadata", "ext4_namespace_build_impl", "rel8"),
+    ("ext4_namespace_build_sparse_metadata", "ext4_namespace_build_impl", "rel8"),
+    ("ext4_discover_regular_row", "ext4_discover_row_impl", "rel8"),
+    ("ext4_discover_directory_row", "ext4_discover_row_impl", "rel8"),
+    ("ext4_reclaim_regular_rows", "ext4_reclaim_metadata_rows", "rel8"),
+    ("cache_policy_range_is_mtrr_uc", "cache_policy_range_type_common", "rel8"),
+    ("direct_map_install_preflight", "direct_map_install_preflight_impl", "rel8"),
+    ("direct_map_install_preflight_locked", "direct_map_install_preflight_impl", "rel8"),
+    ("page_allocator_mapping_resolve_direct_alias_one", "page_allocator_mapping_resolve_direct_alias", "rel32"),
+    ("paging_smp_mutations_allowed", "paging_smp_reclamation_allowed", "rel32"),
+    ("paging_guard_validate_registry", "paging_guard_registry_validate_internal", "rel32"),
+)
 ELF_INTERPRETER_REBASE_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfInterpreterPlacement.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
@@ -2117,6 +2177,31 @@ def validate_ext4_read_uses_disk(kernel: bytes, map_text: str, text_start: int, 
         fail("linked ext4 read-source predicate differs from its Lean certificate")
 
 
+def validate_tail_wrappers(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind each tail-call wrapper to its TailWrappers.lean listing and target."""
+    lines = TAIL_WRAPPERS_HEX.read_text(encoding="ascii").split()
+    if len(lines) != len(TAIL_WRAPPERS):
+        fail("tail-wrapper certificate and table disagree")
+    for (name, target, kind), line in zip(TAIL_WRAPPERS, lines):
+        expected = bytes.fromhex(line)
+        start = _map_value(map_text, name)
+        end = start + len(expected)
+        if not text_start <= start < end <= text_end:
+            fail(f"tail wrapper {name} certificate window is invalid")
+        if kernel[start:end] != expected:
+            fail(f"linked tail wrapper {name} differs from its Lean certificate")
+        if kind == "rel32":
+            if expected[-5] != 0xE9:
+                fail(f"tail wrapper {name} does not end in JMP rel32")
+            rel = struct.unpack_from("<i", expected, len(expected) - 4)[0]
+        else:
+            if expected[-2] != 0xEB:
+                fail(f"tail wrapper {name} does not end in JMP rel8")
+            rel = struct.unpack_from("<b", expected, len(expected) - 1)[0]
+        if end + rel != _map_value(map_text, target):
+            fail(f"tail wrapper {name} does not jump to {target}")
+
+
 def validate_elf_interpreter_rebase(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Bind the linked interpreter-address addition to its Lean certificate."""
     start = _map_value(
@@ -2274,6 +2359,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_ap_canonical(kernel, map_text, text_address, text_address + text_size)
     validate_page_access_canonical(kernel, map_text, text_address, text_address + text_size)
     validate_ext4_read_uses_disk(kernel, map_text, text_address, text_address + text_size)
+    validate_tail_wrappers(kernel, map_text, text_address, text_address + text_size)
     coverage = certificate_coverage(kernel.read_ranges, map_text, text_address, text_address + text_size)
     kernel = plain_kernel
 

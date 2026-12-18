@@ -89,6 +89,8 @@ from verify_artifacts import (
     AP_CANONICAL_HEX,
     PAGE_ACCESS_CANONICAL_HEX,
     EXT4_READ_USES_DISK_HEX,
+    TAIL_WRAPPERS,
+    TAIL_WRAPPERS_HEX,
     ELF_INTERPRETER_REBASE_HEX,
     KERNEL_MAGIC,
     main as verify_main,
@@ -192,6 +194,78 @@ DIRECT_BUCKET_DELTA_START = 0x483E0
 AP_CANONICAL_START = 0x48440
 PAGE_ACCESS_CANONICAL_START = 0x48480
 EXT4_READ_USES_DISK_START = 0x484C0
+# Tail wrappers keep their object-relative distance to their jump targets.
+TAIL_WRAPPER_STARTS = {
+    "isr_0": 0x4A000,
+    "isr_1": 0x4A009,
+    "isr_2": 0x4A012,
+    "isr_3": 0x4A01B,
+    "isr_4": 0x4A024,
+    "isr_5": 0x4A02D,
+    "isr_6": 0x4A036,
+    "isr_7": 0x4A03F,
+    "isr_8": 0x4A048,
+    "isr_9": 0x4A04F,
+    "isr_10": 0x4A058,
+    "isr_11": 0x4A05F,
+    "isr_12": 0x4A066,
+    "isr_13": 0x4A06D,
+    "isr_14": 0x4A074,
+    "isr_15": 0x4A07B,
+    "isr_16": 0x4A084,
+    "isr_17": 0x4A08D,
+    "isr_18": 0x4A094,
+    "isr_19": 0x4A09D,
+    "isr_20": 0x4A0A6,
+    "isr_21": 0x4A0AF,
+    "isr_22": 0x4A0B6,
+    "isr_23": 0x4A0BF,
+    "isr_24": 0x4A0C8,
+    "isr_25": 0x4A0D1,
+    "isr_26": 0x4A0DA,
+    "isr_27": 0x4A0E3,
+    "isr_28": 0x4A0EC,
+    "isr_29": 0x4A0F5,
+    "isr_30": 0x4A0FC,
+    "isr_31": 0x4A103,
+    "isr_tlb_ipi": 0x4A10C,
+    "isr_user_syscall": 0x4A118,
+    "isr_default": 0x4A124,
+    "isr_timer_irq32": 0x4A19A,
+    "ap_trampoline_resources_map": 0x4A2B0,
+    "ap_trampoline_resources_map_recover": 0x4A2B8,
+    "ap_trampoline_resources_ledger_recover": 0x4A2C0,
+    "ap_trampoline_resources_map_rollback_recover": 0x4A2C8,
+    "ext4_namespace_build": 0x4A310,
+    "ext4_namespace_build_lazy": 0x4A314,
+    "ext4_namespace_build_sparse": 0x4A31B,
+    "ext4_namespace_build_lazy_directories": 0x4A322,
+    "ext4_namespace_build_deferred_directories": 0x4A329,
+    "ext4_namespace_build_metadata": 0x4A330,
+    "ext4_namespace_build_sparse_metadata": 0x4A337,
+    "ext4_discover_regular_row": 0x4A7F2,
+    "ext4_discover_directory_row": 0x4A7F9,
+    "ext4_reclaim_regular_rows": 0x4AA45,
+    "cache_policy_range_is_mtrr_uc": 0x4AA80,
+    "direct_map_install_preflight": 0x4AAD0,
+    "direct_map_install_preflight_locked": 0x4AAD4,
+    "page_allocator_mapping_resolve_direct_alias_one": 0x4AD23,
+    "paging_smp_mutations_allowed": 0x4B089,
+    "paging_guard_validate_registry": 0x4BC72,
+}
+TAIL_WRAPPER_TARGETS = {
+    "isr_common": 0x4A270,
+    "isr_timer_irq_common": 0x4A1A0,
+    "ap_trampoline_resources_map_entry": 0x4A2D0,
+    "ext4_namespace_build_impl": 0x4A343,
+    "ext4_discover_row_impl": 0x4A805,
+    "ext4_reclaim_metadata_rows": 0x4AA47,
+    "cache_policy_range_type_common": 0x4AA90,
+    "direct_map_install_preflight_impl": 0x4AAD8,
+    "page_allocator_mapping_resolve_direct_alias": 0x4AB10,
+    "paging_smp_reclamation_allowed": 0x4AD70,
+    "paging_guard_registry_validate_internal": 0x4B0C0,
+}
 ELF_INTERPRETER_BASE_PUBLISH_START = 0x1208
 ELF_INTERPRETER_ENTRY_STORE_START = 0x1210
 LINUX_TASK_IDENTITY_BASE_START = 0x1220
@@ -645,6 +719,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (AP_CANONICAL_START, "ap_trampoline_validate_canonical"),
         (PAGE_ACCESS_CANONICAL_START, "page_access_is_canonical"),
         (EXT4_READ_USES_DISK_START, "ext4_read_uses_disk"),
+        *((address, name) for name, address in TAIL_WRAPPER_STARTS.items()),
+        *((address, name) for name, address in TAIL_WRAPPER_TARGETS.items()),
     )
     at_base_store = bytes.fromhex(ELF_STACK_AT_BASE_HEX.read_text(encoding="ascii"))
     image[ELF_STACK_AT_BASE_START:ELF_STACK_AT_BASE_START + len(at_base_store)] = at_base_store
@@ -663,6 +739,9 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     image[PAGE_ACCESS_CANONICAL_START:PAGE_ACCESS_CANONICAL_START + 46] = page_access_canonical
     image[EXT4_READ_USES_DISK_START:EXT4_READ_USES_DISK_START + 8] = bytes.fromhex(
         EXT4_READ_USES_DISK_HEX.read_text(encoding="ascii"))
+    for (name, _target, _kind), line in zip(TAIL_WRAPPERS, TAIL_WRAPPERS_HEX.read_text(encoding="ascii").split()):
+        wrapper = bytes.fromhex(line)
+        image[TAIL_WRAPPER_STARTS[name]:TAIL_WRAPPER_STARTS[name] + len(wrapper)] = wrapper
     interpreter_pair = bytes.fromhex(ELF_INTERPRETER_PAIR_HEX.read_text(encoding="ascii"))
     image[ELF_INTERPRETER_PAIR_START:ELF_INTERPRETER_PAIR_START + len(interpreter_pair)] = interpreter_pair
     interpreter_rebase = bytes.fromhex(ELF_INTERPRETER_REBASE_HEX.read_text(encoding="ascii"))
@@ -2597,6 +2676,54 @@ class Ext4ReadUsesDiskCertificateTests(unittest.TestCase):
             subprocess.run([nasm, "-f", "elf64", "-I", str(root) + "/", "-o", str(obj),
                             str(root / "kernel/fs/ext4_namespace.asm")], check=True)
             self.assertIn(bytes.fromhex(EXT4_READ_USES_DISK_HEX.read_text(encoding="ascii")), obj.read_bytes())
+
+
+class TailWrapperCertificateTests(unittest.TestCase):
+    def test_every_wrapper_is_bound_and_counted(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        regions = {r["symbol"]: r for r in validate_kernel(kernel, map_text)["coverage"]["regions"]}
+        lines = TAIL_WRAPPERS_HEX.read_text(encoding="ascii").split()
+        for (name, _target, _kind), line in zip(TAIL_WRAPPERS, lines):
+            self.assertGreaterEqual(regions[name]["certified"], len(line) // 2)
+
+    def test_changed_wrapper_byte_is_rejected(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for name in ("isr_8", "isr_default", "ext4_namespace_build_lazy", "paging_smp_mutations_allowed"):
+            changed = bytearray(kernel)
+            changed[TAIL_WRAPPER_STARTS[name]] ^= 0x01
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, f"linked tail wrapper {name} differs"):
+                    validate_kernel(bytes(changed), map_text)
+
+    def test_moved_target_is_rejected(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        target = TAIL_WRAPPER_TARGETS["isr_common"]
+        moved = map_text.replace(f"{target:x} {target:x} 0 1 isr_common", f"{target + 16:x} {target + 16:x} 0 1 isr_common")
+        self.assertNotEqual(moved, map_text)
+        with self.assertRaisesRegex(ValueError, "does not jump to isr_common"):
+            validate_kernel(kernel, moved)
+
+    def test_certificates_occur_in_the_assembled_sources(self) -> None:
+        import shutil
+        import subprocess
+        nasm = shutil.which("nasm")
+        if nasm is None:
+            self.skipTest("nasm is not installed")
+        root = Path(__file__).resolve().parents[1]
+        sources = ("kernel/arch/x86_64/descriptors.asm", "kernel/fs/ext4_namespace.asm",
+                   "kernel/cpu/ap_trampoline_resources.asm", "kernel/mm/cache_policy.asm",
+                   "kernel/mm/direct_map_install.asm", "kernel/mm/page_allocator.asm",
+                   "kernel/mm/paging_smp.asm", "kernel/mm/paging_space.asm")
+        objects = []
+        with tempfile.TemporaryDirectory() as temporary:
+            for index, source in enumerate(sources):
+                obj = Path(temporary) / f"{index}.o"
+                subprocess.run([nasm, "-f", "elf64", "-I", str(root) + "/", "-o", str(obj),
+                                str(root / source)], check=True)
+                objects.append(obj.read_bytes())
+        for (name, _target, _kind), line in zip(TAIL_WRAPPERS, TAIL_WRAPPERS_HEX.read_text(encoding="ascii").split()):
+            with self.subTest(name=name):
+                self.assertTrue(any(bytes.fromhex(line) in data for data in objects))
 
 
 if __name__ == "__main__":
