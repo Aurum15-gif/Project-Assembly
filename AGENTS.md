@@ -23,7 +23,7 @@ Read this file at the start of every task. Follow the owner's decisions in
 - Choose what to build next and in what order yourself, from `ROADMAP.md`.
   Do not ask the owner to pick between next steps.
 - Stop only near execution limits, at a genuine blocker, or for a decision
-  these files cannot reasonably settle.
+  these files cannot reasonably settle. Pending CI is none of these.
 
 ## Communication with the owner
 
@@ -205,18 +205,25 @@ Read this file at the start of every task. Follow the owner's decisions in
   squash-merges a ready, non-draft PR only when the Native build and UEFI boot
   validation workflow and the exact-head machine-checked Lean proof check both
   pass. Do not ask the owner whether to merge.
-- After every push, check validation on the exact PR head. Monitor CI in
-  the background at sensible intervals. Keep working while checks run.
-  Review the diff and proof assumptions, derive missing proof cases, and
-  prepare tests or candidate Lean proofs in scratch space. Prioritize useful
-  implementation and proof work.
-  Do not block on a long polling loop while independent work is available.
-- On failure, prioritize the failing head immediately. Read the relevant
-  logs, diagnose the cause, push the correction and restart monitoring
-  on the new SHA. Never weaken checks or use empty commits.
-- Keep dependent work unpublished until required checks pass and auto-merge
-  completes. Verify the updated main, branch from it and reconcile scratch
-  work with the merged sources before publishing the next milestone.
+- **Never stop working or end your turn because CI is running.** A pending
+  check is never a reason to wait, idle, or hand control back to the owner.
+  CI takes many minutes; keep doing real work the whole time.
+- After every push, immediately start the next piece of work. Check the
+  exact-head CI status only between work steps, not in a waiting loop.
+- While a PR's checks run:
+  - If the next roadmap slice does not depend on the pending PR, branch it
+    from `main`, implement it and open its own PR. Several independent PRs
+    may be open at once; that is not stacking.
+  - If it depends on the pending PR, write it now on a local branch from the
+    pending PR's head (do not push it as a PR targeting that branch), then
+    rebase it onto `main` and publish it as soon as the pending PR merges.
+  - Otherwise review the diff and proof assumptions, derive missing proof
+    cases, and draft tests or Lean proofs for upcoming milestones.
+- On failure, switch to the failing PR immediately. Read the relevant logs,
+  diagnose the cause, push the correction and keep working while the new
+  head runs. Never weaken checks or use empty commits.
+- Before publishing dependent work after a merge, confirm `main` updated and
+  reconcile the local branch with the merged sources.
 
 ## Validation commands
 
