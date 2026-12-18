@@ -39,10 +39,29 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         self.assertIn("apt-cache policy", self.bootstrap)
         self.assertIn("Acquire::Retries=0", self.bootstrap)
 
-    def test_workflow_runs_all_bounded_host_validation_groups(self) -> None:
+    def test_workflow_runs_all_bounded_host_validation_groups_in_parallel(self) -> None:
+        step = self.source.split("      - name: Run bounded host validation groups in parallel", 1)[1].split("      - name:", 1)[0]
         for target in ("check-audit", "check-boot", "check-build-transaction", "check-firmware", "check-memory"):
             with self.subTest(target=target):
-                self.assertIn(f"run: make {target}", self.source)
+                self.assertIn(f"make {target} &", step)
+        for output in ("audit", "boot_tests", "build_transaction", "firmware", "memory"):
+            with self.subTest(output=output):
+                self.assertIn(f'"{output}=$outcome"', step)
+        self.assertIn("wait \"$pids_audit\"", step)
+        self.assertIn("wait \"$pids_memory\"", step)
+        self.assertIn("exit \"$failed\"", step)
+
+    def test_formal_job_caches_pinned_lean_toolchain_and_lake_dependencies(self) -> None:
+        cache = self.source.split("      - name: Cache Lean toolchain and Lake dependencies", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("uses: actions/cache@v4", cache)
+        self.assertIn("~/.elan/toolchains", cache)
+        self.assertIn(".lake/packages", cache)
+        self.assertIn("hashFiles('lean-toolchain')", cache)
+        self.assertIn("hashFiles('lake-manifest.json')", cache)
+
+    def test_newer_pushes_cancel_obsolete_native_validation(self) -> None:
+        self.assertIn("group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}", self.source)
+        self.assertIn("cancel-in-progress: true", self.source)
 
     def test_workflow_runs_real_build_and_ovmf_boot_gate(self) -> None:
         self.assertIn("run: make native-build", self.source)
@@ -76,13 +95,14 @@ class NativeValidationWorkflowTests(unittest.TestCase):
     def test_always_run_report_captures_every_gate_outcome(self) -> None:
         report_step = self.source.split("      - name: Collect native validation report", 1)[1].split("      - name:", 1)[0]
         self.assertIn("if: always()", report_step)
-        for step_id in (
-            "bootstrap", "doctor", "audit", "boot-tests", "build-transaction",
-            "firmware", "memory", "native-build", "qemu-boot", "qemu-user-write-return-test", "qemu-user-exit-status-test",
-            "qemu-nmi-test", "qemu-mce-test", "qemu-double-fault-test",
-        ):
+        for step_id in ("bootstrap", "doctor", "native-build", "qemu-boot",
+                         "qemu-user-write-return-test", "qemu-user-exit-status-test",
+                         "qemu-nmi-test", "qemu-mce-test", "qemu-double-fault-test"):
             with self.subTest(step_id=step_id):
                 self.assertIn(f"steps.{step_id}.outcome", report_step)
+        for output in ("audit", "boot_tests", "build_transaction", "firmware", "memory"):
+            with self.subTest(output=output):
+                self.assertIn(f"steps.host-validation.outputs.{output}", report_step)
         self.assertIn("tools/native_validation_report.py", report_step)
 
     def test_uploaded_diagnostics_include_bootstrap_summary_and_kernel_maps(self) -> None:
@@ -103,11 +123,7 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         for step_name in (
             "Install native toolchain and VM firmware",
             "Report toolchain readiness",
-            "Run source, ABI, and build-manifest audits",
-            "Run boot and artifact regression tests",
-            "Test transactional build preservation and promotion",
-            "Run ACPI, PCIe, AML, and UEFI inventory reference tests",
-            "Run allocator, paging, and address-space reference tests",
+            "Run bounded host validation groups in parallel",
         ):
             step = self.source.split(f"      - name: {step_name}", 1)[1].split("      - name:", 1)[0]
             with self.subTest(step=step_name):
@@ -170,13 +186,14 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         gate = self.source[enforce_pos:]
         self.assertIn("if: always()", gate)
         self.assertIn("run: python3 tools/check_ci_outcomes.py", gate)
-        for step_id in (
-            "bootstrap", "doctor", "audit", "boot-tests", "build-transaction",
-            "firmware", "memory", "native-build", "qemu-boot", "qemu-user-write-return-test", "qemu-user-exit-status-test",
-            "qemu-nmi-test", "qemu-mce-test",
-        ):
+        for step_id in ("bootstrap", "doctor", "native-build", "qemu-boot",
+                         "qemu-user-write-return-test", "qemu-user-exit-status-test",
+                         "qemu-nmi-test", "qemu-mce-test"):
             with self.subTest(step_id=step_id):
                 self.assertIn(f"steps.{step_id}.outcome", gate)
+        for output in ("audit", "boot_tests", "build_transaction", "firmware", "memory"):
+            with self.subTest(output=output):
+                self.assertIn(f"steps.host-validation.outputs.{output}", gate)
 
     def test_workflow_does_not_target_physical_disks(self) -> None:
         forbidden = ("/dev/sd", "/dev/nvme", "mkfs.", "dd if=")
