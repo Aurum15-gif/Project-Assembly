@@ -599,7 +599,6 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (SCRATCH_OFFSET, "ext4_range_scratch"),
         (SCRATCH_OFFSET + 4096, "ext4_range_scratch_end"),
         (ELF_STACK_AT_BASE_START, "kernel_elf64_prepare_linux_stack.at_base_load_store"),
-        (0x1200, "kernel_run_init.dynamic_interp_base_zero_instruction"),
         (ELF_INTERPRETER_BASE_PUBLISH_START, "kernel_run_init.dynamic_interp_base_publish_instruction"),
         (ELF_INTERPRETER_ENTRY_STORE_START, "kernel_run_init.dynamic_interp_entry_store_instruction"),
         (0x52000, "kernel_elf64_process_state"),
