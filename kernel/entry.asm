@@ -49,6 +49,7 @@ global kernel_stack_top
 global kernel_elf64_build_process_kernel_mappings
 global kernel_user_exit_handler
 EXTERN kernel_elf64_build_plan
+EXTERN kernel_elf64_interpreter_plan_type_is_dyn
 EXTERN kernel_elf64_test_dynamic_plan
 EXTERN ext4_map_extent_block
 EXTERN ext4_read_inode_record
@@ -12296,10 +12297,87 @@ kernel_run_init:
     call kernel_elf64_build_plan
     test eax, eax
     jnz .init_failed_status
-    ; M597 validates PIE and PT_INTERP metadata, but the second image is not
-    ; mapped yet. Never enter a dynamic main image without its interpreter.
+    ; M600 resolves the PT_INTERP path through the live ext4 namespace and
+    ; validates the interpreter as a separate ET_DYN image. It is not mapped
+    ; or entered yet; that remains a later milestone.
     cmp dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.image_type], ELF64_ET_EXEC
+    je .init_static_image
+    cmp dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.image_type], ELF64_ET_DYN
     jne .init_dynamic_unsupported
+    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.interpreter_size], 0
+    je .init_dynamic_unsupported
+    mov r14, r12                    ; retain the main executable row
+    mov rsi, [r14 + EXT4_NODE.data]
+    add rsi, [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.interpreter_offset]
+    jc .init_interpreter_invalid
+    lea rdi, [rel ext4_path_buffer]
+    mov ecx, [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.interpreter_size]
+    cld
+    rep movsb
+
+    mov ebx, 0x420                  ; PT_INTERP namespace lookup
+    lea rax, [rel ext4_node_permission]
+    mov [rsp], rax
+    lea rdi, [rel ext4_namespace]
+    lea rsi, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
+    lea rdx, [rel ext4_path_buffer]
+    mov ecx, 165                    ; follow, search, mixed and demand discovery
+    lea r8, [rel ext4_path_scratch]
+    lea r9, [rsp + 8]
+    call ext4_namespace_lookup
+    test eax, eax
+    jnz .init_failed_status
+    mov r12, [rsp + 8]
+
+    mov ebx, 0x430                  ; interpreter must be executable regular file
+    mov eax, LINUX_EACCES
+    cmp dword [r12 + EXT4_NODE.kind], 1
+    jne .init_failed_status
+    mov rdi, r12
+    mov esi, 1
+    xor edx, edx
+    call ext4_node_permission
+    test rax, rax
+    jz .init_interpreter_executable
+    neg eax
+    jmp .init_failed_status
+.init_interpreter_executable:
+    mov ebx, 0x440                  ; materialize the verified interpreter row
+    mov rdi, r12
+    call ext4_materialize_row
+    test rax, rax
+    jz .init_interpreter_backed
+    neg eax
+    jmp .init_failed_status
+.init_interpreter_backed:
+    mov ebx, 0x450                  ; parse the actual interpreter ELF image
+    mov rdi, [r12 + EXT4_NODE.data]
+    mov esi, [r12 + EXT4_NODE.size]
+    lea rdx, [rel kernel_elf64_interpreter_plan]
+    call kernel_elf64_build_plan
+    test eax, eax
+    jnz .init_failed_status
+    lea rdi, [rel kernel_elf64_interpreter_plan]
+    call kernel_elf64_interpreter_plan_type_is_dyn
+    test eax, eax
+    jz .init_interpreter_invalid
+    cmp qword [rel kernel_elf64_interpreter_plan + ELF64_LOAD_PLAN.interpreter_size], 0
+    jne .init_interpreter_invalid
+    ; The combined image plus stack/heap/mmap reserves must fit the fixed plan.
+    mov eax, [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segment_count]
+    add eax, [rel kernel_elf64_interpreter_plan + ELF64_LOAD_PLAN.segment_count]
+    jc .init_interpreter_invalid
+    cmp eax, ELF64_MAX_LOAD_SEGMENTS - 3
+    ja .init_interpreter_invalid
+    mov ebx, 0x460                  ; valid PT_INTERP found; mapping is pending
+    mov eax, ELF64_STATUS_UNSUPPORTED
+    jmp .init_failed_status
+.init_interpreter_invalid:
+    mov ebx, 0x450
+    mov eax, ELF64_STATUS_UNSUPPORTED
+    jmp .init_failed_status
+
+.init_static_image:
     cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.interpreter_size], 0
     jne .init_dynamic_unsupported
     mov r13d, [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segment_count]
@@ -23167,6 +23245,9 @@ boot_map_install_lock:
     resq 1
 alignb 16
 kernel_elf64_test_plan:
+    resb ELF64_LOAD_PLAN_size
+alignb 16
+kernel_elf64_interpreter_plan:
     resb ELF64_LOAD_PLAN_size
 alignb 16
 kernel_elf64_test_overlap_plan:
