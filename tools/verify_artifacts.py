@@ -751,6 +751,7 @@ def validate_boot_planner_paging_validation(kernel: bytes, map_text: str, text_s
             fail("paging validation diagnostic store target disagrees with linker map")
 
 
+
 def validate_boot_planner_cache_image(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Certify cache/PAT and kernel-image checks and their linked destinations."""
     planner = _map_value(map_text, "boot_map_plan_build")
@@ -758,9 +759,7 @@ def validate_boot_planner_cache_image(kernel: bytes, map_text: str, text_start: 
     expected = bytes.fromhex(BOOT_PLANNER_CACHE_IMAGE_HEX.read_text(encoding="ascii"))
     if len(expected) != 130 or not text_start <= start < start + 130 <= text_end:
         fail("cache/image certificate window is invalid")
-    if kernel[start:start + 130] != expected:
-        fail("linked cache/image preflight differs from certificate")
-    for offset, opcode, symbol in (
+    branch_relocations = (
         (0x04, 0x84, "boot_map_plan_build.plan_cache"),
         (0x13, 0x85, "boot_map_plan_build.plan_cache"),
         (0x29, 0x85, "boot_map_plan_build.plan_cache"),
@@ -769,16 +768,24 @@ def validate_boot_planner_cache_image(kernel: bytes, map_text: str, text_start: 
         (0x57, 0x85, "boot_map_plan_build.plan_kernel"),
         (0x67, 0x82, "boot_map_plan_build.plan_kernel"),
         (0x77, 0x85, "boot_map_plan_build.plan_kernel"),
-    ):
+    )
+    lea_relocations = (
+        (0x4B, 0x05, "__image_start"),
+        (0x6D, 0x15, "__kernel_memory_end"),
+    )
+    _compare_linked_window(
+        kernel, start, expected,
+        tuple((offset + 2, 4) for offset, _opcode, _symbol in branch_relocations)
+        + tuple((offset + 3, 4) for offset, _modrm, _symbol in lea_relocations),
+        "linked cache/image preflight",
+    )
+    for offset, opcode, symbol in branch_relocations:
         if kernel[start + offset:start + offset + 2] != bytes((0x0F, opcode)):
             fail("cache/image branch opcode is inconsistent")
         target = start + offset + 6 + struct.unpack_from("<i", kernel, start + offset + 2)[0]
         if target != _map_value(map_text, symbol) or not text_start <= target < text_end:
             fail("cache/image branch target disagrees with linker map")
-    for offset, modrm, symbol in (
-        (0x4B, 0x05, "__image_start"),
-        (0x6D, 0x15, "__kernel_memory_end"),
-    ):
+    for offset, modrm, symbol in lea_relocations:
         if kernel[start + offset:start + offset + 3] != bytes((0x48, 0x8D, modrm)):
             fail("cache/image LEA opcode is inconsistent")
         target = start + offset + 7 + struct.unpack_from("<i", kernel, start + offset + 3)[0]
@@ -786,8 +793,6 @@ def validate_boot_planner_cache_image(kernel: bytes, map_text: str, text_start: 
             fail("cache/image LEA target disagrees with linker map")
     if _map_value(map_text, "__image_start") != 0:
         fail("cache/image base symbol must be image offset zero")
-
-
 def validate_boot_planner_output_init(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Certify the contiguous plan and output-range initialization instructions."""
     planner = _map_value(map_text, "boot_map_plan_build")
@@ -799,6 +804,7 @@ def validate_boot_planner_output_init(kernel: bytes, map_text: str, text_start: 
         fail("linked planner output initialization differs from certificate")
 
 
+
 def validate_boot_planner_section_calls(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Bind four linked section-call setups, stage stores and rejection branches."""
     planner = _map_value(map_text, "boot_map_plan_build")
@@ -806,14 +812,14 @@ def validate_boot_planner_section_calls(kernel: bytes, map_text: str, text_start
     expected = bytes.fromhex(BOOT_PLANNER_SECTION_CALLS_HEX.read_text(encoding="ascii"))
     if len(expected) != 201 or not text_start <= start < start + 201 <= text_end:
         fail("planner section calls certificate window is invalid")
-    if kernel[start:start + 201] != expected:
-        fail("linked planner section calls differ from certificate")
-    for offset, call_offset, first_symbol, limit_symbol in (
+    relocations = []
+    sections = (
         (0, 38, "__kernel_header_start", "__kernel_header_end"),
         (51, 35, "__kernel_text_start", "__kernel_text_end"),
         (99, 38, "__kernel_rodata_start", "__kernel_rodata_end"),
         (150, 38, "__kernel_data_start", "__kernel_memory_end"),
-    ):
+    )
+    for offset, call_offset, first_symbol, limit_symbol in sections:
         site = start + offset
         for pos, next_pc, symbol, is_text in (
             (2, 10, "boot_map_plan_failure_stage", False),
@@ -822,10 +828,12 @@ def validate_boot_planner_section_calls(kernel: bytes, map_text: str, text_start
             (call_offset + 1, call_offset + 5, "boot_map_emit_kernel_section", True),
             (call_offset + 9, call_offset + 13, "boot_map_plan_build.plan_helper_error", True),
         ):
+            relocations.append((offset + pos, 4))
             target = site + next_pc + struct.unpack_from("<i", kernel, site + pos)[0]
             if target != _map_value(map_text, symbol) or (is_text and not text_start <= target < text_end):
                 fail("planner section calls relative target disagrees with linker map")
-
+    _compare_linked_window(kernel, start, expected, relocations,
+                            "linked planner section calls")
 
 def validate_boot_planner_bootinfo_page(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Bind the BootInfo-page emission stage, helper calls and rejection targets."""
@@ -834,9 +842,7 @@ def validate_boot_planner_bootinfo_page(kernel: bytes, map_text: str, text_start
     expected = bytes.fromhex(BOOT_PLANNER_BOOTINFO_PAGE_HEX.read_text(encoding="ascii"))
     if len(expected) != 117 or not text_start <= start < start + 117 <= text_end:
         fail("planner BootInfo page certificate window is invalid")
-    if kernel[start:start + 117] != expected:
-        fail("linked planner BootInfo page differs from certificate")
-    for pos, next_pc, symbol, is_text in (
+    targets = (
         (2, 10, "boot_map_plan_failure_stage", False),
         (0x16, 0x1A, "boot_map_plan_build.plan_descriptor", True),
         (0x2C, 0x30, "boot_map_descriptor_find", True),
@@ -845,11 +851,13 @@ def validate_boot_planner_bootinfo_page(kernel: bytes, map_text: str, text_start
         (0x4E, 0x52, "boot_map_plan_build.plan_cache", True),
         (0x69, 0x6D, "boot_map_emit_range", True),
         (0x71, 0x75, "boot_map_plan_build.plan_helper_error", True),
-    ):
+    )
+    _compare_linked_window(kernel, start, expected, tuple((pos, 4) for pos, _next, _sym, _text in targets),
+                            "linked planner BootInfo page")
+    for pos, next_pc, symbol, is_text in targets:
         target = start + next_pc + struct.unpack_from("<i", kernel, start + pos)[0]
         if target != _map_value(map_text, symbol) or (is_text and not text_start <= target < text_end):
             fail("planner BootInfo page relative target disagrees with linker map")
-
 
 def validate_boot_planner_raw_map_page(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Bind raw-map rounding and emission stage, helper calls and rejection targets."""
@@ -858,9 +866,7 @@ def validate_boot_planner_raw_map_page(kernel: bytes, map_text: str, text_start:
     expected = bytes.fromhex(BOOT_PLANNER_RAW_MAP_PAGE_HEX.read_text(encoding="ascii"))
     if len(expected) != 193 or not text_start <= start < start + 193 <= text_end:
         fail("planner raw-map page certificate window is invalid")
-    if kernel[start:start + 193] != expected:
-        fail("linked planner raw-map page differs from certificate")
-    for pos, next_pc, symbol, is_text in (
+    targets = (
         (2, 10, "boot_map_plan_failure_stage", False),
         (0x1C, 0x20, "boot_map_plan_build.plan_descriptor", True),
         (0x25, 0x29, "boot_map_plan_build.plan_descriptor", True),
@@ -872,11 +878,13 @@ def validate_boot_planner_raw_map_page(kernel: bytes, map_text: str, text_start:
         (0x98, 0x9C, "boot_map_plan_build.plan_cache", True),
         (0xB5, 0xB9, "boot_map_emit_range", True),
         (0xBD, 0xC1, "boot_map_plan_build.plan_helper_error", True),
-    ):
+    )
+    _compare_linked_window(kernel, start, expected, tuple((pos, 4) for pos, _next, _sym, _text in targets),
+                            "linked planner raw-map page")
+    for pos, next_pc, symbol, is_text in targets:
         target = start + next_pc + struct.unpack_from("<i", kernel, start + pos)[0]
         if target != _map_value(map_text, symbol) or (is_text and not text_start <= target < text_end):
             fail("planner raw-map page relative target disagrees with linker map")
-
 
 def validate_boot_planner_ap_page(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Bind optional AP trampoline page guards and callback destinations."""
@@ -885,9 +893,7 @@ def validate_boot_planner_ap_page(kernel: bytes, map_text: str, text_start: int,
     expected = bytes.fromhex(BOOT_PLANNER_AP_PAGE_HEX.read_text(encoding="ascii"))
     if len(expected) != 221 or not text_start <= start < start + 221 <= text_end:
         fail("planner AP page certificate window is invalid")
-    if kernel[start:start + 221] != expected:
-        fail("linked planner AP page differs from certificate")
-    for pos, width, next_pc, symbol in (
+    targets = (
         (2, 4, 10, "boot_map_plan_failure_stage"),
         (24, 4, 28, "boot_map_plan_build.plan_ap_trampoline_absent"),
         (53, 4, 57, "boot_map_plan_build.plan_descriptor"),
@@ -903,11 +909,13 @@ def validate_boot_planner_ap_page(kernel: bytes, map_text: str, text_start: int,
         (190, 1, 191, "boot_map_plan_build.plan_ap_trampoline_done"),
         (202, 4, 206, "boot_map_plan_build.plan_descriptor"),
         (217, 4, 221, "boot_map_plan_build.plan_descriptor"),
-    ):
+    )
+    _compare_linked_window(kernel, start, expected, tuple((pos, width) for pos, width, _next, _sym in targets),
+                            "linked planner AP page")
+    for pos, width, next_pc, symbol in targets:
         target = start + next_pc + struct.unpack_from("<b" if width == 1 else "<i", kernel, start + pos)[0]
         if target != _map_value(map_text, symbol) or (symbol != "boot_map_plan_failure_stage" and not text_start <= target < text_end):
             fail("planner AP page relative target disagrees with linker map")
-
 
 def validate_boot_planner_acpi_loop(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Bind the ACPI descriptor enumeration, back edge and callback destinations."""
@@ -916,9 +924,7 @@ def validate_boot_planner_acpi_loop(kernel: bytes, map_text: str, text_start: in
     expected = bytes.fromhex(BOOT_PLANNER_ACPI_LOOP_HEX.read_text(encoding="ascii"))
     if len(expected) != 187 or not text_start <= start < start + 187 <= text_end:
         fail("planner ACPI loop certificate window is invalid")
-    if kernel[start:start + 187] != expected:
-        fail("linked planner ACPI loop differs from certificate")
-    for pos, width, next_pc, symbol in (
+    targets = (
         (2, 4, 10, "boot_map_plan_failure_stage"),
         (30, 4, 34, "boot_map_plan_build.plan_framebuffer"),
         (53, 1, 54, "boot_map_plan_build.plan_acpi_next"),
@@ -932,11 +938,13 @@ def validate_boot_planner_acpi_loop(kernel: bytes, map_text: str, text_start: in
         (167, 4, 171, "boot_map_emit_range"),
         (175, 4, 179, "boot_map_plan_build.plan_helper_error"),
         (183, 4, 187, "boot_map_plan_build.plan_acpi_loop"),
-    ):
+    )
+    _compare_linked_window(kernel, start, expected, tuple((pos, width) for pos, width, _next, _sym in targets),
+                            "linked planner ACPI loop")
+    for pos, width, next_pc, symbol in targets:
         target = start + next_pc + struct.unpack_from("<b" if width == 1 else "<i", kernel, start + pos)[0]
         if target != _map_value(map_text, symbol) or (symbol != "boot_map_plan_failure_stage" and not text_start <= target < text_end):
             fail("planner ACPI loop relative target disagrees with linker map")
-
 
 def validate_boot_planner_framebuffer(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Bind framebuffer rounding, overlap diagnostic, guards and callback destinations."""
@@ -945,9 +953,7 @@ def validate_boot_planner_framebuffer(kernel: bytes, map_text: str, text_start: 
     expected = bytes.fromhex(BOOT_PLANNER_FRAMEBUFFER_HEX.read_text(encoding="ascii"))
     if len(expected) != 209 or not text_start <= start < start + 209 <= text_end:
         fail("planner framebuffer certificate window is invalid")
-    if kernel[start:start + 209] != expected:
-        fail("linked planner framebuffer differs from certificate")
-    for pos, width, next_pc, symbol, is_text in (
+    targets = (
         (2, 4, 10, "boot_map_plan_failure_stage", False),
         (28, 4, 32, "boot_map_plan_build.plan_descriptor", True),
         (37, 4, 41, "boot_map_plan_build.plan_descriptor", True),
@@ -960,11 +966,13 @@ def validate_boot_planner_framebuffer(kernel: bytes, map_text: str, text_start: 
         (168, 4, 172, "boot_map_plan_build.plan_cache", True),
         (197, 4, 201, "boot_map_emit_range", True),
         (205, 4, 209, "boot_map_plan_build.plan_helper_error", True),
-    ):
+    )
+    _compare_linked_window(kernel, start, expected, tuple((pos, width) for pos, width, _next, _sym, _text in targets),
+                            "linked planner framebuffer")
+    for pos, width, next_pc, symbol, is_text in targets:
         target = start + next_pc + struct.unpack_from("<b" if width == 1 else "<i", kernel, start + pos)[0]
         if target != _map_value(map_text, symbol) or (is_text and not text_start <= target < text_end):
             fail("planner framebuffer relative target disagrees with linker map")
-
 
 def validate_boot_planner_seal(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Bind planner normalization, estimation and final sealing destinations."""
@@ -973,9 +981,7 @@ def validate_boot_planner_seal(kernel: bytes, map_text: str, text_start: int, te
     expected = bytes.fromhex(BOOT_PLANNER_SEAL_HEX.read_text(encoding="ascii"))
     if len(expected) != 157 or not text_start <= start < start + 157 <= text_end:
         fail("planner sealing certificate window is invalid")
-    if kernel[start:start + 157] != expected:
-        fail("linked planner sealing differs from certificate")
-    for pos, width, next_pc, symbol, is_text in (
+    targets = (
         (2, 4, 10, "boot_map_plan_failure_stage", False),
         (12, 4, 20, "boot_map_plan_failure_stage", False),
         (28, 4, 32, "boot_map_normalize_ranges", True),
@@ -995,12 +1001,13 @@ def validate_boot_planner_seal(kernel: bytes, map_text: str, text_start: int, te
         (127, 1, 128, "boot_map_plan_build.plan_plan_error", True),
         (141, 1, 142, "boot_map_plan_build.plan_framebuffer_provenance_done", True),
         (156, 1, 157, "boot_map_plan_build.plan_return", True),
-    ):
+    )
+    _compare_linked_window(kernel, start, expected, tuple((pos, width) for pos, width, _next, _sym, _text in targets),
+                            "linked planner sealing")
+    for pos, width, next_pc, symbol, is_text in targets:
         target = start + next_pc + struct.unpack_from("<b" if width == 1 else "<i", kernel, start + pos)[0]
         if target != _map_value(map_text, symbol) or (is_text and not text_start <= target < text_end):
             fail("planner sealing relative target disagrees with linker map")
-
-
 def validate_boot_planner_return(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Bind planner error dispatcher and framed/frameless return."""
     planner = _map_value(map_text, "boot_map_plan_build")
