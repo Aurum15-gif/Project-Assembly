@@ -3175,3 +3175,22 @@ store, a fitting value, and correspondence of all eight alias bytes.
 The synthetic interpreter exercises two actual user addresses. Computing
 the target and value, paging correspondence and x86 execution remain
 unproved. No additional axioms or test removals.
+
+## M615 — Relocation store and comparison traces
+
+`ElfRelativeRelocationStore.LinkedPair` binds the store and the next
+three bytes of CMP to certificates checked against the linked kernel.
+`linked_compare_mismatch` and `linked_store_compare_zero` give the ZF
+outcomes for unequal words and immediate readback. `checked_trace_success`
+reduces sequential successful visits to the store trace for fitting values.
+`checked_trace_postconditions` combines successful comparisons, final
+word values and preservation of untouched memory. `linked_two_image_read`
+covers either image after concatenating the two passes, given aligned,
+distinct alias targets and byte correspondence at the user address.
+
+`linked_alias_read` derives the readback for an offset-preserving
+4 KiB page map injective on target pages. The supplied map is a premise.
+
+The trace is supplied. These theorems do not derive it from NASM control
+flow or prove x86 execution, JNE, preflight, alias resolution, paging or
+absence of concurrent modification. No new axioms or test removals.

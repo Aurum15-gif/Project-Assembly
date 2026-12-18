@@ -70,6 +70,7 @@ from verify_artifacts import (
     ELF_STACK_AT_BASE_HEX,
     ELF_DYNAMIC_AT_BASE_ZERO_HEX,
     ELF_RELATIVE_RELOCATION_STORE_HEX,
+    ELF_RELATIVE_RELOCATION_COMPARE_HEX,
     ELF_INTERPRETER_BASE_PUBLISH_HEX,
     ELF_INTERPRETER_ENTRY_STORE_HEX,
     LINUX_TASK_IDENTITY_RECORD_HEX,
@@ -626,6 +627,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     interpreter_rebase = bytes.fromhex(ELF_INTERPRETER_REBASE_HEX.read_text(encoding="ascii"))
     image[ELF_INTERPRETER_REBASE_START:ELF_INTERPRETER_REBASE_START + len(interpreter_rebase)] = interpreter_rebase
     relative_store = bytes.fromhex(ELF_RELATIVE_RELOCATION_STORE_HEX.read_text(encoding="ascii"))
+    compare = bytes.fromhex(ELF_RELATIVE_RELOCATION_COMPARE_HEX.read_text(encoding="ascii"))
+    image[ELF_RELATIVE_RELOCATION_STORE_START + 3:ELF_RELATIVE_RELOCATION_STORE_START + 6] = compare
     image[ELF_RELATIVE_RELOCATION_STORE_START:ELF_RELATIVE_RELOCATION_STORE_START + len(relative_store)] = relative_store
     return bytes(image), map_text + "".join(
         f"{address:x} {address:x} 0 1 {name}\n" for address, name in symbols
@@ -824,6 +827,21 @@ class ArtifactVerifierTests(unittest.TestCase):
         changed[ELF_RELATIVE_RELOCATION_STORE_START + 1] ^= 1
         with self.assertRaisesRegex(ValueError, "relative-relocation store"):
             validate_elf_relative_relocation_store(bytes(changed), map_text, 0x1000, 0x50000)
+
+    def test_relative_store_compare_mutations_and_text_bounds(self) -> None:
+        symbol = "kernel_elf64_apply_relative_relocations.relative_relocation_store_instruction"
+        map_text = f"0 0 0 1 {symbol}"
+        window = bytes.fromhex("48 89 07 48 39 07")
+        validate_elf_relative_relocation_store(window, map_text, 0, len(window))
+        for bit in range(48):
+            changed = bytearray(window)
+            changed[bit // 8] ^= 1 << (bit % 8)
+            instruction = "store" if bit < 24 else "compare"
+            with self.subTest(bit=bit), self.assertRaisesRegex(ValueError, f"relative-relocation {instruction}"):
+                validate_elf_relative_relocation_store(bytes(changed), map_text, 0, len(window))
+        for end in range(6):
+            with self.subTest(end=end), self.assertRaisesRegex(ValueError, "certificate window"):
+                validate_elf_relative_relocation_store(window, map_text, 0, end)
 
     def test_linked_interpreter_path_copy_matches_its_certificate(self) -> None:
         kernel, map_text = make_kernel_and_map()
