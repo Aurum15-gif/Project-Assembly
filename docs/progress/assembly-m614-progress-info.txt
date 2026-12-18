@@ -1,0 +1,17 @@
+# M614 — Inspect packed ELF relocation targets
+
+M609 established that the pinned loader uses RELR. M614 closes the
+inventory gap between tag presence and the actual target list. The
+inspector expands address and bitmap entries, checks unique aligned
+64-bit targets in PT_LOAD memory and reports their count. It performs
+no writes and does not change kernel acceptance.
+
+Local validation ran test_dynamic_elf_inspector, test_elf64 and
+test_qemu_init. 353 passed and two NASM-dependent tests skipped.
+The ordered targets matched readelf -rW for all 13 entries in the
+workspace Debian 13 loader and 1,095 in its libc. These are host
+binaries, separate from the pinned Debian acceptance image.
+
+The inspector is a host diagnostic. Its decoder, ELF parsing and
+readelf comparison are outside the linked implementation proof.
+M613 passed native and Lean checks in runs 50359684152 and 50362325405.

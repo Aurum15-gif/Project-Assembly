@@ -66,7 +66,54 @@ def make_dynamic_elf(*, include_null: bool = True, include_tls: bool = False) ->
     return image
 
 
+def relr_image(*words: int) -> bytearray:
+    image = make_dynamic_elf()
+    entries = [(36, BASE + 0x440), (35, 8 * len(words)), (37, 8), (0, 0)]
+    for i, row in enumerate(entries):
+        struct.pack_into("<QQ", image, DYNAMIC_OFFSET + 16 * i, *row)
+    struct.pack_into("<" + "Q" * len(words), image, 0x440, *words)
+    return image
+
+
 class DynamicElfInspectorTests(unittest.TestCase):
+    def test_relr_address_bitmap_high_bit_and_next_window(self) -> None:
+        contract = inspect_dynamic_contract(relr_image(BASE + 0x300, (1 << 63) | 3, 3))
+        self.assertEqual(contract.relr_targets, (BASE + 0x300, BASE + 0x308,
+                                                 BASE + 0x4F8, BASE + 0x500))
+        self.assertIn("RELR_targets=4", contract.report())
+
+    def test_relr_empty_bitmap_and_address_reset(self) -> None:
+        contract = inspect_dynamic_contract(relr_image(BASE, 1, 3, BASE + 0x580))
+        self.assertEqual(contract.relr_targets, (BASE, BASE + 0x200, BASE + 0x580))
+
+    def test_relr_expansion_cap_and_cursor_overflow(self) -> None:
+        from unittest.mock import patch
+        with patch("dynamic_elf_inspector.MAX_RELR_TARGETS", 2):
+            with self.assertRaisesRegex(ValueError, "expanded RELR"):
+                inspect_dynamic_contract(relr_image(BASE, 7))
+        image = relr_image((1 << 64) - 8, 1)
+        # A second memory-only PT_LOAD ends exactly at the address-space limit.
+        struct.pack_into("<H", image, 56, 3)
+        struct.pack_into("<IIQQQQQQ", image, 64 + 112, 1, 6, 0,
+                         (1 << 64) - 8, 0, 0, 8, 8)
+        with self.assertRaisesRegex(ValueError, "cursor overflow"):
+            inspect_dynamic_contract(image)
+
+    def test_invalid_relr_streams(self) -> None:
+        for words, reason in [((3,), "before initial"), ((BASE, BASE), "duplicate"),
+                              ((BASE + 2,), "unaligned"), ((BASE + 0x5F8, 3), "PT_LOAD")]:
+            with self.subTest(words=words), self.assertRaisesRegex(ValueError, reason):
+                inspect_dynamic_contract(relr_image(*words))
+
+    def test_invalid_relr_descriptors(self) -> None:
+        for field, value, reason in [(32, 0, "incomplete"), (40, 4, "entry size"),
+                                     (24, 9, "length"), (24, 4097 * 8, "bound"),
+                                     (8, BASE + 0x500, "file-backed")]:
+            image = relr_image(BASE)
+            struct.pack_into("<Q", image, DYNAMIC_OFFSET + field, value)
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, reason):
+                inspect_dynamic_contract(image)
+
     def test_reports_dependencies_relocation_types_and_symbol_metadata(self) -> None:
         contract = inspect_dynamic_contract(make_dynamic_elf())
         self.assertEqual(contract.needed, ("libc.so.6", "libm.so.6"))

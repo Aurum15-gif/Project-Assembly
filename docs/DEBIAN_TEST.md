@@ -157,3 +157,14 @@ resolve symbols, apply GLOB_DAT/JUMP_SLOT, load DT_NEEDED objects or claim
 that the Debian login-shell test passes. The pinned fixture build prints the
 actual metadata when run; ordinary CI unit tests use bounded synthetic ELF
 images and do not substitute synthetic counts for the Debian binaries.
+
+## Packed relative relocation inventory (M614)
+
+The inspector reports RELR presence and RELR_targets, the expanded
+count. An address entry selects one word and starts a cursor eight
+bytes later. Bitmap bits 1 through 63 select the next 63 words, then
+the cursor advances 504 bytes even for an empty bitmap. The table
+must be file-backed. Targets may include zero-filled PT_LOAD memory.
+The bounded inspection profile requires complete descriptors, eight-byte
+entries and aligned, unique targets. It limits both encoded entries and
+expanded targets to 4,096 per image. The kernel still rejects RELR.
