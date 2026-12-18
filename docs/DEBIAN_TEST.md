@@ -120,12 +120,14 @@ QEMU boundary is not a Debian login-shell result; the optional real-Debian
 measurement has not been rerun for M605.
 
 M606 advances the synthetic dynamic-interpreter init case to status 0x48E.
-Both source images now parse a bounded DT_RELA table, accept only
-symbol-free R_X86_64_RELATIVE entries, reject duplicate targets and
-unsupported REL/RELR/PLT formats, and apply the rebased qword through a
-writable owner-verified page-access alias. The relocation table and all
-targets are preflighted while allocator mutations are locked, before any
-backing is changed. This synthetic case exercises the actual linked caller
-and relocation routine for both main and interpreter images; it still stops
-before interpreter entry and nonzero AT_BASE. The optional Debian login-shell
-measurement has not been rerun for M606.
+Both source images parse bounded DT_RELA tables, accept only symbol-free
+R_X86_64_RELATIVE entries, reject duplicate targets and unsupported REL,
+RELR and PLT formats, and apply rebased qwords through writable
+owner-verified page-access aliases. PR #541 merged after the exact-head native
+build/UEFI boot and Lean proof/axiom-audit jobs passed.
+
+M607 advances the same case to status 0x48F. The dynamic caller supplies the
+interpreter load bias as nonzero AT_BASE, preserves the main executable entry
+as AT_ENTRY, and the stack writer verifies both values after serialization.
+Interpreter entry and the optional Debian login-shell measurement remain
+outstanding; no Debian acceptance claim is made.

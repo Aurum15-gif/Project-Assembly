@@ -1,0 +1,54 @@
+# M607 — Publish the interpreter load bias in AT_BASE
+
+## Scope
+
+M607 advances the synthetic dynamic-interpreter /init path from M606's
+relocated and sealed combined process root to a Linux entry stack carrying the
+interpreter load bias in AT_BASE. AT_ENTRY must continue to identify the main
+executable. The milestone stops before entering the interpreter.
+
+## Changes
+
+- Read the validated interpreter plan's load_bias and require it to equal the
+  fixed interpreter arena base before copying it into
+  ELF64_EXEC_ARGS.interp_base.
+- Keep the static /init path's explicit AT_BASE=0 store.
+- Read back the serialized AT_BASE and AT_ENTRY values from the constructed
+  auxiliary vector, requiring them to match interp_base and the main image's
+  entry_point respectively.
+- Advance the synthetic dynamic-interpreter QEMU boundary from 0x48E to
+  0x48F. The fixture still does not enter the interpreter.
+- Extend the linked implementation certificate and Lean model proof for the
+  exact two-MOV load-bias-to-exec-argument instruction window. Retain the
+  existing stack AT_BASE certificate and static zero-store certificate.
+
+## Deliberate boundary
+
+M607 does not enter the interpreter, load DT_NEEDED shared objects, resolve
+symbol-based relocations, implement PLT binding, REL/RELR, IFUNC or TLS, or
+boot the Debian login shell. The synthetic QEMU boundary is not the Stage 7
+done-when test.
+
+## Formal scope
+
+The new Lean theorem models the certified eight-byte sequence
+MOV RAX,[R13+32]; MOV [R14+64],RAX. The post-link artifact verifier binds
+those exact bytes to the production dynamic-init caller. The theorem assumes
+R13 points to the interpreter load plan and R14 points to the exec-argument
+record; pointer setup, the load-bias equality check, caller control flow,
+stack serialization, mapping, and x86 decoder/hardware semantics remain
+trusted or separately tested. The existing ElfStackAtBase theorem covers the
+subsequent value flow from interp_base to AT_BASE.
+
+## Validation
+
+Pending exact-head GitHub Actions:
+
+- ELF reference-model and source-contract tests, including nonzero AT_BASE
+  and main-image AT_ENTRY preservation.
+- Artifact verifier positive and mutation tests for the new linked MOV
+  certificate.
+- NASM assembly, native link, artifact verification, OVMF/QEMU dynamic-init
+  integration through status 0x48F, and required regressions.
+- Lean warning-as-error build, theorem axiom audit and unchecked-proof
+  rejection fixture.

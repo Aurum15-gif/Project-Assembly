@@ -326,7 +326,7 @@ boundary, the `"x86_64"` `AT_PLATFORM` string and the 16 `AT_RANDOM` bytes.
 RSP is `(random - (argc + envc + 3 + 38) * 8) & -16`, where argc, the argv
 pointers, NULL, the envp pointers, NULL and 19 auxv pairs start. The auxv
 order is `AT_HWCAP` (CPUID.1:EDX), `AT_PAGESZ`, `AT_CLKTCK` (100), `AT_PHDR`,
-`AT_PHENT`, `AT_PHNUM`, `AT_BASE` (`ELF64_EXEC_ARGS.interp_base`, zero for the current static caller), `AT_FLAGS` (0), `AT_ENTRY`, `AT_UID`,
+`AT_PHENT`, `AT_PHNUM`, `AT_BASE` (`ELF64_EXEC_ARGS.interp_base`: zero for static /init, the interpreter load bias for dynamic /init), `AT_FLAGS` (0), `AT_ENTRY`, `AT_UID`,
 `AT_EUID`, `AT_GID`, `AT_EGID`, `AT_SECURE` (0), `AT_RANDOM`, `AT_HWCAP2` (0),
 `AT_EXECFN`, `AT_PLATFORM` and `AT_NULL`. `AT_PHDR` comes from
 `kernel_elf64_phdr_address`: the image `PT_LOAD` whose file bytes hold the
@@ -338,11 +338,15 @@ table are written only through the verified direct-map alias of the stack
 backing, under the global paging lock. M598 certified the original linked
 zero-store instruction as a prerequisite. M599 replaces it with a two-MOV
 load/store sequence that reads `ELF64_EXEC_ARGS.interp_base` and writes the
-value to `AT_BASE`. The post-link artifact verifier binds the exact instruction
-window to its certificate, and the Lean theorem proves the abstract
-read-then-write effect. The current static caller leaves the BSS-backed field
-zero. Argument-field readability, stack mapping, instruction reachability and
-CPU instruction semantics remain explicit assumptions. M600 adds a bounded PT_INTERP path-copy helper. M601 resolves that absolute
+value to `AT_BASE`. M607 supplies the dynamic caller's interpreter
+`ELF64_LOAD_PLAN.load_bias` after checking the fixed interpreter arena base;
+the static caller continues to set zero. The stack writer reads back both
+serialized `AT_BASE` and `AT_ENTRY`, requiring them to match the exec
+arguments (the main executable's entry remains `AT_ENTRY`). The post-link
+artifact verifier binds the caller's load-bias copy and the stack's AT_BASE
+store to their linked certificates. The Lean theorems model those two MOV
+windows. Plan construction, pointer setup, stack mapping, caller control flow
+and CPU instruction semantics remain explicit assumptions. M600 adds a bounded PT_INTERP path-copy helper. M601 resolves that absolute
 path through the live ext4 namespace, including symlink following and demand
 directory discovery. The target must be an executable regular file; its
 verified row is materialized and its ELF image is parsed into a separate load

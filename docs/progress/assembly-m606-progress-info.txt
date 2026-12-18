@@ -44,13 +44,18 @@ loop, and allocator/hardware semantics remain trusted/unproved components.
 
 ## Validation
 
-Pending exact-head GitHub Actions:
+PR #541 merged as f5a71e66a2b92806b4259755580cf013441b31db after exact-head
+validation on commit 81a0582763c64e077d2eeb1ed91a2cfeb44e2a38 (workflow run
+50322171515):
 
-- ELF reference-model tests, including main/interpreter rebasing and malformed
-  relocation rejection.
-- QEMU /init integration cases, including one relocation in each image and
-  the 0x48E boundary.
-- NASM assembly, native link, artifact verification, OVMF/QEMU boot and
-  required fault-delivery regressions.
-- Lean warning-as-error build, theorem axiom audit and unchecked-proof
-  rejection fixture.
+- Native build and UEFI/QEMU validation: passed, including the dynamic
+  interpreter fixture at 0x48E, user-write/return and exit-status checks,
+  and the configured fault-delivery regressions.
+- Machine-checked Lean build, theorem axiom audit and unchecked-proof
+  rejection fixture: passed.
+- An intermediate native run exposed a width mismatch in the backing
+  descriptor reserved-field check; changing the read from qword to dword
+  fixed the false rejection. The final exact-head native job passed.
+- The optional Debian login-shell acceptance test was not run as part of
+  this milestone; the synthetic QEMU fixture is not the Stage 7 done-when
+  test.

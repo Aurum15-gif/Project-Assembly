@@ -3105,3 +3105,32 @@ Symbol lookup, GLOB_DAT/JUMP_SLOT, PLT binding, REL/RELR, TLS, interpreter
 entry, nonzero AT_BASE and the Debian login-shell acceptance test remain
 incomplete. No claim is made that dynamic linking or the ELF loader is
 formally verified.
+
+
+## M607: publish the interpreter load bias in AT_BASE
+
+M607 changes the dynamic-init caller's AT_BASE source. It loads the validated
+interpreter plan's load_bias, checks it equals the fixed interpreter arena
+base, and copies it into ELF64_EXEC_ARGS.interp_base. The static /init path
+retains its explicit zero store. The Linux stack writer then reads back both
+serialized AT_BASE and AT_ENTRY, requiring the former to equal interp_base
+and the latter to equal the main executable's entry_point.
+
+ProjectAssembly.ElfDynamicAtBaseLoadStore certifies the exact eight linked
+bytes for MOV RAX,[R13+32] and MOV [R14+64],RAX. Its theorem models the
+little-endian load of ELF64_LOAD_PLAN.load_bias and the write to
+ELF64_EXEC_ARGS.interp_base. The post-link verifier binds those bytes to
+kernel_run_init.dynamic_interp_base_load_store_instruction and rejects
+mutation. The theorem assumes R13 points to the interpreter load plan, R14
+points to the exec-argument record, and the instructions execute. The
+load-bias equality check, pointer setup, caller control flow, stack writer,
+and x86 decoder/hardware semantics remain trusted or separately tested.
+
+The existing ElfDynamicAtBaseZero certificate now binds the static caller's
+explicit zero store. The existing ElfStackAtBase certificate proves the
+caller-supplied interp_base value is serialized into AT_BASE. QEMU exercises
+the actual dynamic caller and verifies the synthetic boundary advances to
+0x48F with AT_BASE nonzero and AT_ENTRY still naming the main image. This is
+runtime integration evidence, not a proof of the load-plan builder, complete
+stack writer, page mapper, interpreter entry, or dynamic linker. No claim is
+made that the kernel or dynamic linking is fully formally verified.
