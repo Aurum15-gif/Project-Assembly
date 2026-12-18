@@ -12385,19 +12385,19 @@ kernel_run_init:
 
     ; M603: append the main process reserves, build its page plan, and
     ; combine the main and interpreter descriptors without overlapping pages.
-    mov ebx, 0x480
+    mov ebx, 0x490
     lea rdi, [rel kernel_elf64_test_plan]
     lea rsi, [rel kernel_init_layout]
     call kernel_elf64_append_process_reserves
     test eax, eax
     jnz .init_failed_status
-    mov ebx, 0x481
+    mov ebx, 0x4A0
     lea rdi, [rel kernel_elf64_test_plan]
     lea rsi, [rel kernel_elf64_test_page_plan]
     call kernel_elf64_build_page_plan
     test eax, eax
     jnz .init_failed_status
-    mov ebx, 0x482
+    mov ebx, 0x4B0
     lea rdi, [rel kernel_elf64_test_page_plan]
     lea rsi, [rel kernel_elf64_interpreter_page_plan]
     lea rdx, [rel kernel_elf64_combined_page_plan]
