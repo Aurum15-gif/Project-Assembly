@@ -349,6 +349,45 @@ def build_page_plan(plan: LoadPlan) -> PagePlan:
         raise ElfPlanError(ELF64_STATUS_INVALID, "invalid ELF64 image size")
     if not (ELF64_USER_MIN_ADDRESS <= plan.entry_point < ELF64_USER_ADDRESS_LIMIT):
         raise ElfPlanError(ELF64_STATUS_INVALID, "entry point is outside user address space")
+    if plan.image_type == ELF64_ET_EXEC:
+        if (
+            plan.load_bias != 0
+            or plan.interpreter_offset is not None
+            or plan.interpreter_size != 0
+            or plan.interpreter_path is not None
+            or plan.dynamic_offset is not None
+            or plan.dynamic_size != 0
+            or plan.dynamic_virtual_address is not None
+        ):
+            raise ElfPlanError(ELF64_STATUS_INVALID, "static ET_EXEC plan contains dynamic metadata")
+    elif plan.image_type == ELF64_ET_DYN:
+        if (
+            plan.load_bias <= 0
+            or plan.load_bias & (ELF64_PAGE_SIZE - 1)
+            or plan.dynamic_offset is None
+            or plan.dynamic_size <= 0
+            or plan.dynamic_size % 16
+            or plan.dynamic_virtual_address is None
+            or not (ELF64_USER_MIN_ADDRESS <= plan.dynamic_virtual_address < ELF64_USER_ADDRESS_LIMIT)
+        ):
+            raise ElfPlanError(ELF64_STATUS_INVALID, "invalid ET_DYN plan metadata")
+        if plan.dynamic_offset < 0 or plan.dynamic_offset + plan.dynamic_size > plan.image_size:
+            raise ElfPlanError(ELF64_STATUS_BOUNDS, "PT_DYNAMIC extent exceeds image")
+        if plan.interpreter_offset is None:
+            if plan.interpreter_size != 0 or plan.interpreter_path is not None:
+                raise ElfPlanError(ELF64_STATUS_INVALID, "incomplete PT_INTERP metadata")
+        elif (
+            plan.interpreter_offset < 0
+            or plan.interpreter_size < 2
+            or plan.interpreter_size > ELF64_MAX_INTERPRETER_BYTES
+            or plan.interpreter_offset + plan.interpreter_size > plan.image_size
+            or plan.interpreter_path is None
+            or len(plan.interpreter_path) + 1 != plan.interpreter_size
+            or not plan.interpreter_path.startswith(b"/")
+        ):
+            raise ElfPlanError(ELF64_STATUS_INVALID, "invalid PT_INTERP plan metadata")
+    else:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "unknown ELF image type")
     if not plan.segments:
         raise ElfPlanError(ELF64_STATUS_INVALID, "load plan has no segments")
     if len(plan.segments) > ELF64_MAX_LOAD_SEGMENTS:
