@@ -686,3 +686,5 @@ Notes:
 | M597 | Plan bounded PIE images and dynamic ELF metadata | [progress note](progress/assembly-m597-progress-info.txt) |
 | M598 | Certify linked ELF initial-stack AT_BASE store | [progress note](progress/assembly-m598-progress-info.txt) |
 | M599 | Carry interpreter base through the initial-stack AT_BASE field | [progress note](progress/assembly-m599-progress-info.txt) |
+| M600 | Copy the validated PT_INTERP path into kernel memory | [progress note](progress/assembly-m600-progress-info.txt) |
+| M601 | Resolve and validate PT_INTERP target through ext4 | [progress note](progress/assembly-m601-progress-info.txt) |
