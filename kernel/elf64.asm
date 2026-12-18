@@ -3429,7 +3429,7 @@ kernel_elf64_apply_relative_relocations:
     mov rax, [rbp + ELF64_LOAD_PLAN.dynamic_size]
     test rax, rax
     jz .reloc_invalid
-    test eax, 15
+    test rax, 15
     jnz .reloc_invalid
     mov rdx, [rbp + ELF64_LOAD_PLAN.dynamic_offset]
     add rdx, rax
@@ -3545,7 +3545,8 @@ kernel_elf64_apply_relative_relocations:
     jc .reloc_bounds
     cmp rax, ELF64_USER_MIN_ADDRESS
     jb .reloc_bounds
-    cmp rdx, ELF64_USER_ADDRESS_LIMIT
+    mov rcx, ELF64_USER_ADDRESS_LIMIT
+    cmp rdx, rcx
     ja .reloc_bounds
 
     ; DT_RELA must be contained by exactly one file-backed PT_LOAD range.
@@ -3618,7 +3619,23 @@ kernel_elf64_apply_relative_relocations:
     add rax, [r15 + 64]
     jc .reloc_bounds
     mov [r15 + 72], rax
-    cmp qword [rax + 8], ELF64_R_X86_64_RELATIVE
+    ; Reject duplicate destinations before the apply pass can mutate backing.
+    mov r10, [r15 + 24]
+    xor r11d, r11d
+.reloc_duplicate_scan:
+    cmp r11, r10
+    jae .reloc_duplicate_done
+    imul rax, r11, ELF64_RELA_ENTRY_SIZE
+    add rax, [r15 + 64]
+    jc .reloc_bounds
+    mov rdx, [rax]
+    mov rax, [r15 + 72]
+    cmp rdx, [rax]
+    je .reloc_invalid
+    inc r11
+    jmp .reloc_duplicate_scan
+.reloc_duplicate_done:
+    cmp qword [r15 + 72 + 8], ELF64_R_X86_64_RELATIVE
     jne .reloc_unsupported
     mov rax, [r15 + 72]
     mov rdx, [rax]
@@ -3631,15 +3648,18 @@ kernel_elf64_apply_relative_relocations:
     mov rax, rdx
     add rax, 8
     jc .reloc_bounds
-    cmp rax, ELF64_USER_ADDRESS_LIMIT
+    mov rcx, ELF64_USER_ADDRESS_LIMIT
+    cmp rax, rcx
     ja .reloc_bounds
     mov [r15 + 88], rdx
     mov rax, [rbp + ELF64_LOAD_PLAN.load_bias]
     mov rdx, [r15 + 72]
     add rax, [rdx + 16]
+    jo .reloc_bounds
     cmp rax, ELF64_USER_MIN_ADDRESS
     jb .reloc_bounds
-    cmp rax, ELF64_USER_ADDRESS_LIMIT
+    mov rcx, ELF64_USER_ADDRESS_LIMIT
+    cmp rax, rcx
     jae .reloc_bounds
     mov [r15 + 136], rax
     call .reloc_resolve_target
@@ -3666,12 +3686,14 @@ kernel_elf64_apply_relative_relocations:
     mov rax, [rbp + ELF64_LOAD_PLAN.load_bias]
     mov rdx, [r15 + 72]
     add rax, [rdx + 16]
+    jo .reloc_bounds
     mov [r15 + 136], rax
     call .reloc_resolve_target
     test rax, rax
     jz .reloc_invalid
     mov rdi, rax
     mov rax, [r15 + 136]
+.relative_relocation_store_instruction:
     mov [rdi], rax
     cmp [rdi], rax
     jne .reloc_invalid
@@ -3682,6 +3704,8 @@ kernel_elf64_apply_relative_relocations:
     test qword [r15 + 128], 8
     jnz .reloc_invalid
 .reloc_empty_table:
+    cmp qword [r15 + 120], 0
+    jne .reloc_invalid
     xor eax, eax
     jmp .reloc_return
 .reloc_success:
@@ -3692,6 +3716,16 @@ kernel_elf64_apply_relative_relocations:
 ; R15 remains the stable local-frame base; returns RAX=target alias or zero.
 .reloc_resolve_target:
     sub rsp, 8
+    ; Recompute the image-only count on every target because local 112 is
+    ; reused by the page and access-range scans.
+    mov eax, [rbp + ELF64_LOAD_PLAN.segment_count]
+    cmp dword [r15 + 104], 0
+    jne .resolve_load_count_ready
+    cmp eax, ELF64_PROCESS_RESERVE_COUNT
+    jbe .resolve_fail
+    sub eax, ELF64_PROCESS_RESERVE_COUNT
+.resolve_load_count_ready:
+    mov [r15 + 112], eax
     mov rax, [r15 + 88]
     test rax, 7
     jnz .resolve_fail
@@ -3740,6 +3774,8 @@ kernel_elf64_apply_relative_relocations:
     jne .resolve_page_next
     test dword [rdi + ELF64_PAGE_SEGMENT.map_flags], ELF64_PAGE_MAP_WRITE
     jz .resolve_fail
+    mov rax, [rdi + ELF64_PAGE_SEGMENT.page_count]
+    mov [r15 + 144], rax
     mov [r15 + 112], r11d
     mov rax, [r15 + 88]
     sub rax, [rdi + ELF64_PAGE_SEGMENT.virtual_page_base]
@@ -3765,7 +3801,12 @@ kernel_elf64_apply_relative_relocations:
     jne .resolve_fail
     cmp qword [rdi + ELF64_BACKING_SEGMENT.reserved], 0
     jne .resolve_fail
+    mov rax, [rdi + ELF64_BACKING_SEGMENT.page_count]
+    cmp rax, [r15 + 144]
+    jne .resolve_fail
     mov rax, [r15 + 128]
+    cmp [rdi + ELF64_BACKING_SEGMENT.page_count], rax
+    jbe .resolve_fail
     shl rax, 12
     add rax, [rdi + ELF64_BACKING_SEGMENT.physical_base]
     jc .resolve_fail
@@ -3793,11 +3834,19 @@ kernel_elf64_apply_relative_relocations:
     ja .resolve_fail
     cmp ecx, PAGE_ACCESS_MAX_MAPPINGS
     ja .resolve_fail
+    cmp dword [rdi + PAGE_ACCESS_INFO.mapping_capacity], PAGE_ACCESS_MAX_MAPPINGS
+    ja .resolve_fail
+    cmp dword [rdi + PAGE_ACCESS_INFO.reserved], 0
+    jne .resolve_fail
     mov r11, [rdi + PAGE_ACCESS_INFO.mappings_pointer]
     test r11, r11
     jz .resolve_fail
     test r11, 7
     jnz .resolve_fail
+    mov eax, [rdi + PAGE_ACCESS_INFO.mapping_capacity]
+    imul rax, PAGE_ACCESS_RANGE_size
+    add rax, r11
+    jc .resolve_fail
     mov dword [r15 + 112], 0
     xor r10d, r10d
 .resolve_access_scan:
@@ -3866,7 +3915,9 @@ kernel_elf64_apply_relative_relocations:
 .reloc_return:
     cmp dword [r15 + 8], 0
     je .reloc_epilogue
+    mov [r15 + 144], eax
     call paging_global_lock_release
+    mov eax, [r15 + 144]
     push qword [r15 + 0]
     popfq
     jmp .reloc_epilogue
