@@ -1,3 +1,5 @@
+import ProjectAssembly.BootRangeByteStack
+
 /-!
 # A small decoded x86-64 subset shared by whole-function proofs
 
@@ -13,6 +15,8 @@ Register numbers: 0 RAX, 1 RCX, 2 RDX, 3 RBX, 4 RSP, 5 RBP, 6 RSI, 7 RDI.
 -/
 
 namespace ProjectAssembly.X86Subset
+
+open ProjectAssembly.BootRangeBytes
 
 def W64 : Nat := 2 ^ 64
 def W32 : Nat := 2 ^ 32
@@ -142,16 +146,12 @@ def decode (bytes : List Nat) : Option (Instr × Nat) :=
 rewrite each fetch with a decoded-instruction lemma. -/
 def fetch (code : List Nat) (pc : Nat) : Option (Instr × Nat) := decode (code.drop pc)
 
-/-- The stack is modeled as 64-bit words at byte addresses, written only by
-PUSH and read only by POP. This is sound for functions that touch memory
-through no other instruction (the decoder has no other memory forms). -/
+/-- One little-endian byte memory serves PUSH/POP (8-byte stores and loads
+at RSP) and every memory operand, so stack and data accesses alias exactly
+as they do on the CPU. -/
 structure State where
   reg : Nat → Nat
-  stack : Nat → Nat := fun _ => 0
-  /-- Byte memory read by ADD r8,[b]. It is separate from `stack`, so a
-  proof that uses both must not rely on stack/memory aliasing; no function
-  proved so far both pushes and reads memory. -/
-  mem : Nat → Nat := fun _ => 0
+  mem : ByteMemory := fun _ => 0
   zf : Bool
   cf : Bool
   pc : Nat
@@ -273,14 +273,14 @@ def step (code : List Nat) (s : State) : State :=
       { s with reg := setReg s.reg r res, zf := decide (res = 0), pc := next }
     | .pushImm v =>
       let sp := (s.reg 4 % W64 + W64 - 8) % W64
-      { s with stack := setReg s.stack sp v, reg := setReg s.reg 4 sp, pc := next }
+      { s with mem := writeLE s.mem sp 8 v, reg := setReg s.reg 4 sp, pc := next }
     | .jmpRel32 rel => { s with pc := (next + rel) % 2 ^ 32 }
     | .push r =>
       let sp := (s.reg 4 % W64 + W64 - 8) % W64
-      { s with stack := setReg s.stack sp (s.reg r % W64), reg := setReg s.reg 4 sp, pc := next }
+      { s with mem := writeLE s.mem sp 8 (s.reg r % W64), reg := setReg s.reg 4 sp, pc := next }
     | .pop r =>
       let sp := s.reg 4 % W64
-      { s with reg := setReg (setReg s.reg r (s.stack sp)) 4 ((sp + 8) % W64), pc := next }
+      { s with reg := setReg (setReg s.reg r (readLE s.mem sp 8)) 4 ((sp + 8) % W64), pc := next }
     | .jcc c d =>
       -- rel8 is signed: bytes 128..255 jump backwards by 256 - d.
       { s with pc := if taken c s then (if d < 128 then next + d else next + d - 256) else next }
@@ -290,9 +290,23 @@ def run (code : List Nat) : Nat → State → State
   | 0, s => s
   | n + 1, s => run code n (step code s)
 
-def entry (reg : Nat → Nat) (zf cf : Bool) (stack : Nat → Nat := fun _ => 0)
-    (mem : Nat → Nat := fun _ => 0) : State :=
-  { reg := reg, stack := stack, mem := mem, zf := zf, cf := cf, pc := 0, halted := false,
-    fault := false }
+def entry (reg : Nat → Nat) (zf cf : Bool) (mem : ByteMemory := fun _ => 0) : State :=
+  { reg := reg, mem := mem, zf := zf, cf := cf, pc := 0, halted := false, fault := false }
+
+@[simp] theorem mod_W64_lt (x : Nat) : x % W64 < 18446744073709551616 :=
+  Nat.mod_lt _ (by decide)
+
+/-- An 8-byte push followed by an 8-byte load of the same slot. -/
+theorem read_pushed (m : ByteMemory) (sp v : Nat) (hv : v < 18446744073709551616) :
+    readLE (writeLE m sp 8 v) sp 8 = v :=
+  ProjectAssembly.BootRangeByteStack.readLE_writeLE m sp 8 v (by simpa using hv)
+
+/-- A later push to a disjoint 8-byte slot leaves an earlier slot intact. -/
+theorem read_under (m : ByteMemory) (a b v : Nat)
+    (disjoint : a + 8 ≤ b ∨ b + 8 ≤ a) :
+    readLE (writeLE m b 8 v) a 8 = readLE m a 8 := by
+  apply readLE_congr
+  intro x lo hi
+  exact writeLE_outside m b 8 v x (by omega)
 
 end ProjectAssembly.X86Subset

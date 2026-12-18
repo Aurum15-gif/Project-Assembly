@@ -128,14 +128,14 @@ byte sum modulo 256 after 4·ECX + 2 instructions. -/
 theorem refines_spec (reg mem : Nat → Nat) (zf cf : Bool)
     (hn0 : 0 < reg 1 % 2 ^ 32) (hrdi : reg 7 < 2 ^ 64)
     (hb : reg 7 + reg 1 % 2 ^ 32 ≤ 2 ^ 64) :
-    (run image (4 * (reg 1 % 2 ^ 32) + 2) (entry reg zf cf (fun _ => 0) mem)).halted = true ∧
-      (run image (4 * (reg 1 % 2 ^ 32) + 2) (entry reg zf cf (fun _ => 0) mem)).fault = false ∧
-      (run image (4 * (reg 1 % 2 ^ 32) + 2) (entry reg zf cf (fun _ => 0) mem)).reg 0 =
+    (run image (4 * (reg 1 % 2 ^ 32) + 2) (entry reg zf cf mem)).halted = true ∧
+      (run image (4 * (reg 1 % 2 ^ 32) + 2) (entry reg zf cf mem)).fault = false ∧
+      (run image (4 * (reg 1 % 2 ^ 32) + 2) (entry reg zf cf mem)).reg 0 =
         sumBytes mem (reg 7) (reg 1 % 2 ^ 32) % 256 := by
   have hW : W64 = 18446744073709551616 := by decide
   have hn : reg 1 % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt _ (by decide)
   have h7W : reg 7 % W64 = reg 7 := by rw [hW]; omega
-  have head : Head mem (reg 7) (reg 1 % 2 ^ 32) 0 (run image 1 (entry reg zf cf (fun _ => 0) mem)) := by
+  have head : Head mem (reg 7) (reg 1 % 2 ^ 32) 0 (run image 1 (entry reg zf cf mem)) := by
     unfold Head
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
       simp [run, step, entry, setReg, decode_00, sumBytes, h7W, W32]
@@ -153,7 +153,7 @@ theorem linked_refines_spec {kernel : List Nat} {offset : Nat} (linked : Linked 
     (hn0 : 0 < reg 1 % 2 ^ 32) (hrdi : reg 7 < 2 ^ 64)
     (hb : reg 7 + reg 1 % 2 ^ 32 ≤ 2 ^ 64) :
     (run ((kernel.drop offset).take 12) (4 * (reg 1 % 2 ^ 32) + 2)
-        (entry reg zf cf (fun _ => 0) mem)).reg 0 =
+        (entry reg zf cf mem)).reg 0 =
       sumBytes mem (reg 7) (reg 1 % 2 ^ 32) % 256 := by
   rw [linked.bytes]
   exact (refines_spec reg mem zf cf hn0 hrdi hb).2.2

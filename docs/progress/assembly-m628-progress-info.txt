@@ -7,8 +7,7 @@ loop, that for 1 ≤ ECX < 2^32 and a table that does not wrap the address
 space the function runs 4·ECX + 2 instructions and returns the byte sum
 modulo 256 in RAX. The verifier binds both symbols to the certificate.
 
-Trusted: the X86Subset decoder and effects (byte memory is separate from the
-PUSH/POP stack model; this function does not push), the assembler, post-link
+Trusted: the X86Subset decoder and effects (one byte memory for stack and data), the assembler, post-link
 binding and RET. Callers, and ECX = 0 (which would loop 2^32 times), are not
 covered.
 Validation: exact-head GitHub Actions (no local checks, per AGENTS.md).

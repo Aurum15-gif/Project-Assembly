@@ -1,14 +1,14 @@
 # M625 — PUSH/POP in the x86 subset and page_access_is_canonical
 
-X86Subset gains PUSH r64 and POP r64 over a stack of 64-bit words at byte
-addresses. The decoder has no other memory forms, so a proof over the subset
-cannot have a load or store that aliases the stack model.
+X86Subset gains PUSH r64 and POP r64 as 8-byte little-endian stores and
+loads in the subset's single byte memory, so stack and data accesses alias
+exactly as on the CPU.
 
 PageAccessCanonical.lean certifies all 46 bytes of page_access_is_canonical
 (kernel/mm/page_access.asm), executes them and proves every input halts
 within 16 instructions, returns PagingCanonical.spec in RAX, and restores RCX
 (pushed on entry, popped on both returns) and RSP.
 
-Trusted: the X86Subset decoder and effects (including the word-granular
-stack), the assembler, post-link binding and RET. Callers are not covered.
+Trusted: the X86Subset decoder and effects (including the byte-memory
+stack model), the assembler, post-link binding and RET. Callers are not covered.
 Validation: exact-head GitHub Actions (no local checks, per AGENTS.md).

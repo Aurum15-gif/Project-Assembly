@@ -3264,7 +3264,7 @@ the subset's decoder and effects, the assembler, post-link binding and RET.
 `X86Subset.lean` grows to REX register forms (all sixteen registers),
 ADD/SUB/TEST/INC/DEC/SHR on 64-bit registers, TEST/MOV with sign-extended
 imm32, MOV/TEST/OR on 32-bit registers, SETZ, JBE, signed rel8 and JMP rel32,
-PUSH/POP over a word stack, ADD r8 from byte memory and an explicit "exited"
+PUSH/POP and ADD r8 over one little-endian byte memory, and an explicit "exited"
 outcome for jumps that leave the certified bytes. Each function below is
 certified byte-for-byte, decoded and executed, and proved against a separate
 specification for every input; the verifier binds every listed symbol:
@@ -3281,9 +3281,9 @@ specification for every input; the verifier binds every listed symbol:
   proved by induction over the loop.
 - `page_allocator_process_root_release` — owner check and tail call.
 
-Trusted: the subset's decoder and effects, the word-granular stack and the
-separate byte memory (no proved function both pushes and loads), the
-assembler, post-link binding and RET. Callers and jump targets are separate
+Trusted: the subset's decoder and effects (pushes are 8-byte little-endian
+stores into the same byte memory that loads read, so stack and data alias as
+on the CPU), the assembler, post-link binding and RET. Callers and jump targets are separate
 functions. These files disable only the unused-simp-argument linter, because
 their case splits share one simp set; all proofs are checked and audited.
 

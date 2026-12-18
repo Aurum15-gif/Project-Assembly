@@ -17,6 +17,7 @@ set_option linter.unusedSimpArgs false
 namespace ProjectAssembly.PageAccessCanonical
 
 open ProjectAssembly.X86Subset
+open ProjectAssembly.BootRangeBytes
 open ProjectAssembly.PagingCanonical (spec canonical roundtrip_16 roundtrip_7 sar64_lt run_add run_halted)
 
 def listing : List (List Nat) :=
@@ -74,7 +75,7 @@ theorem decode_45 : fetch image 45 = some (.ret, 1) := by decide +kernel
 theorem width_path (n : Nat) (s : State) (x c sp v : Nat)
     (hx : x < 2 ^ 64) (hc : 0 < c) (hc64 : c < 64) (hsp : sp < 2 ^ 64)
     (hpc : s.pc = 18) (hhalt : s.halted = false) (hfault : s.fault = false)
-    (h1 : s.reg 1 = c) (h7 : s.reg 7 = x) (h4 : s.reg 4 = sp) (hv : s.stack sp = v) :
+    (h1 : s.reg 1 = c) (h7 : s.reg 7 = x) (h4 : s.reg 4 = sp) (hv : readLE s.mem sp 8 = v) :
     (run image (9 + n) s).halted = true ∧ (run image (9 + n) s).fault = false ∧
       (run image (9 + n) s).reg 0 = (if sar64 (x * 2 ^ c % 2 ^ 64) c = x then 1 else 0) ∧
       (run image (9 + n) s).reg 1 = v ∧
@@ -112,33 +113,34 @@ theorem width_path (n : Nat) (s : State) (x c sp v : Nat)
 
 /-- Every path halts within 16 instructions, returns `PagingCanonical.spec`
 in RAX, and restores RCX and RSP. -/
-theorem refines_spec (reg : Nat → Nat) (zf cf : Bool) (stack : Nat → Nat)
+theorem refines_spec (reg : Nat → Nat) (zf cf : Bool) (mem : ByteMemory)
     (hrdi : reg 7 < 2 ^ 64) (hrcx : reg 1 < 2 ^ 64) (hrsp : reg 4 < 2 ^ 64) :
-    (run image 16 (entry reg zf cf stack)).halted = true ∧
-      (run image 16 (entry reg zf cf stack)).fault = false ∧
-      (run image 16 (entry reg zf cf stack)).reg 0 = spec (reg 7) (reg 6) ∧
-      (run image 16 (entry reg zf cf stack)).reg 1 = reg 1 ∧
-      (run image 16 (entry reg zf cf stack)).reg 4 = reg 4 := by
+    (run image 16 (entry reg zf cf mem)).halted = true ∧
+      (run image 16 (entry reg zf cf mem)).fault = false ∧
+      (run image 16 (entry reg zf cf mem)).reg 0 = spec (reg 7) (reg 6) ∧
+      (run image 16 (entry reg zf cf mem)).reg 1 = reg 1 ∧
+      (run image 16 (entry reg zf cf mem)).reg 4 = reg 4 := by
   have hW : W64 = 18446744073709551616 := by decide
   have hW32 : W32 = 4294967296 := by decide
   have h7 : reg 7 % W64 = reg 7 := Nat.mod_eq_of_lt hrdi
   have h1 : reg 1 % W64 = reg 1 := Nat.mod_eq_of_lt hrcx
   have h4 : reg 4 % W64 = reg 4 := Nat.mod_eq_of_lt hrsp
+  have hb : reg 1 < 18446744073709551616 := hrcx
   -- The saved slot and the restored stack pointer.
   have spLt : (reg 4 + W64 - 8) % W64 < 2 ^ 64 := Nat.mod_lt _ (by decide)
   have restore : ((reg 4 + W64 - 8) % W64 + 8) % W64 = reg 4 := by rw [hW]; omega
   by_cases h48 : reg 6 % W32 = 48
   · have h48p : reg 6 % 2 ^ 32 = 48 := h48
     have h48n : reg 6 % 4294967296 = 48 := h48
-    have pre : (run image 5 (entry reg zf cf stack)).pc = 18 ∧
-        (run image 5 (entry reg zf cf stack)).halted = false ∧
-        (run image 5 (entry reg zf cf stack)).fault = false ∧
-        (run image 5 (entry reg zf cf stack)).reg 1 = 16 ∧
-        (run image 5 (entry reg zf cf stack)).reg 7 = reg 7 ∧
-        (run image 5 (entry reg zf cf stack)).reg 4 = (reg 4 + W64 - 8) % W64 ∧
-        (run image 5 (entry reg zf cf stack)).stack ((reg 4 + W64 - 8) % W64) = reg 1 := by
+    have pre : (run image 5 (entry reg zf cf mem)).pc = 18 ∧
+        (run image 5 (entry reg zf cf mem)).halted = false ∧
+        (run image 5 (entry reg zf cf mem)).fault = false ∧
+        (run image 5 (entry reg zf cf mem)).reg 1 = 16 ∧
+        (run image 5 (entry reg zf cf mem)).reg 7 = reg 7 ∧
+        (run image 5 (entry reg zf cf mem)).reg 4 = (reg 4 + W64 - 8) % W64 ∧
+        readLE (run image 5 (entry reg zf cf mem)).mem ((reg 4 + W64 - 8) % W64) 8 = reg 1 := by
       simp [run, step, entry, taken, setReg, decode_00, decode_01, decode_04, decode_11,
-        decode_16, h48, h48n, h1, h4, hW32]
+        decode_16, h48, h48n, h1, h4, hW32, hb, read_pushed]
     have post := width_path 2 _ (reg 7) 16 _ (reg 1) hrdi (by decide) (by decide) spLt
       pre.1 pre.2.1 pre.2.2.1 pre.2.2.2.1 pre.2.2.2.2.1 pre.2.2.2.2.2.1 pre.2.2.2.2.2.2
     rw [show (16 : Nat) = 5 + (9 + 2) from rfl, run_add]
@@ -154,15 +156,15 @@ theorem refines_spec (reg : Nat → Nat) (zf cf : Bool) (stack : Nat → Nat)
     · have h57p : reg 6 % 2 ^ 32 = 57 := h57
       have h57n : reg 6 % 4294967296 = 57 := h57
       have h48n : ¬ reg 6 % 4294967296 = 48 := h48
-      have pre : (run image 7 (entry reg zf cf stack)).pc = 18 ∧
-          (run image 7 (entry reg zf cf stack)).halted = false ∧
-          (run image 7 (entry reg zf cf stack)).fault = false ∧
-          (run image 7 (entry reg zf cf stack)).reg 1 = 7 ∧
-          (run image 7 (entry reg zf cf stack)).reg 7 = reg 7 ∧
-          (run image 7 (entry reg zf cf stack)).reg 4 = (reg 4 + W64 - 8) % W64 ∧
-          (run image 7 (entry reg zf cf stack)).stack ((reg 4 + W64 - 8) % W64) = reg 1 := by
+      have pre : (run image 7 (entry reg zf cf mem)).pc = 18 ∧
+          (run image 7 (entry reg zf cf mem)).halted = false ∧
+          (run image 7 (entry reg zf cf mem)).fault = false ∧
+          (run image 7 (entry reg zf cf mem)).reg 1 = 7 ∧
+          (run image 7 (entry reg zf cf mem)).reg 7 = reg 7 ∧
+          (run image 7 (entry reg zf cf mem)).reg 4 = (reg 4 + W64 - 8) % W64 ∧
+          readLE (run image 7 (entry reg zf cf mem)).mem ((reg 4 + W64 - 8) % W64) 8 = reg 1 := by
         simp [run, step, entry, taken, setReg, decode_00, decode_01, decode_04, decode_06,
-          decode_09, decode_11, decode_16, h48, h57, h57n, h48n, h1, h4, hW32]
+          decode_09, decode_11, decode_16, h48, h57, h57n, h48n, h1, h4, hW32, hb, read_pushed]
       have post := width_path 0 _ (reg 7) 7 _ (reg 1) hrdi (by decide) (by decide) spLt
         pre.1 pre.2.1 pre.2.2.1 pre.2.2.2.1 pre.2.2.2.2.1 pre.2.2.2.2.2.1 pre.2.2.2.2.2.2
       rw [show (16 : Nat) = 7 + (9 + 0) from rfl, run_add]
@@ -187,15 +189,15 @@ structure Linked (kernel : List Nat) (offset : Nat) : Prop where
   bytes : (kernel.drop offset).take 46 = image
 
 theorem linked_refines_spec {kernel : List Nat} {offset : Nat} (linked : Linked kernel offset)
-    (reg : Nat → Nat) (zf cf : Bool) (stack : Nat → Nat)
+    (reg : Nat → Nat) (zf cf : Bool) (mem : ByteMemory)
     (hrdi : reg 7 < 2 ^ 64) (hrcx : reg 1 < 2 ^ 64) (hrsp : reg 4 < 2 ^ 64) :
-    (run ((kernel.drop offset).take 46) 16 (entry reg zf cf stack)).halted = true ∧
-      (run ((kernel.drop offset).take 46) 16 (entry reg zf cf stack)).fault = false ∧
-      (run ((kernel.drop offset).take 46) 16 (entry reg zf cf stack)).reg 0 =
+    (run ((kernel.drop offset).take 46) 16 (entry reg zf cf mem)).halted = true ∧
+      (run ((kernel.drop offset).take 46) 16 (entry reg zf cf mem)).fault = false ∧
+      (run ((kernel.drop offset).take 46) 16 (entry reg zf cf mem)).reg 0 =
         spec (reg 7) (reg 6) ∧
-      (run ((kernel.drop offset).take 46) 16 (entry reg zf cf stack)).reg 1 = reg 1 ∧
-      (run ((kernel.drop offset).take 46) 16 (entry reg zf cf stack)).reg 4 = reg 4 := by
+      (run ((kernel.drop offset).take 46) 16 (entry reg zf cf mem)).reg 1 = reg 1 ∧
+      (run ((kernel.drop offset).take 46) 16 (entry reg zf cf mem)).reg 4 = reg 4 := by
   rw [linked.bytes]
-  exact refines_spec reg zf cf stack hrdi hrcx hrsp
+  exact refines_spec reg zf cf mem hrdi hrcx hrsp
 
 end ProjectAssembly.PageAccessCanonical
