@@ -3719,6 +3719,10 @@ kernel_elf64_apply_relative_relocations:
     call arch_serial_write_hex64
     mov rdi, [r15 + 160]
     call arch_serial_write_hex64
+    mov rdi, [r15 + 144]
+    call arch_serial_write_hex64
+    mov rdi, [r15 + 128]
+    call arch_serial_write_hex64
     mov qword [r15 + 40], 0
 .resolve_diagnostic_backing_dump:
     mov rax, [r15 + 40]
