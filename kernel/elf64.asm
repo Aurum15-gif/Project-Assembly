@@ -957,11 +957,11 @@ kernel_elf64_place_interpreter_plan:
     cmp r15, ELF64_INTERP_LOAD_BASE
     jae .place_invalid
     sub rax, r15
-    jc .place_invalid            ; new load bias
-    cmp rax, [rbp + ELF64_LOAD_PLAN.load_bias]
-    jb .place_invalid
-    sub rax, [rbp + ELF64_LOAD_PLAN.load_bias]
-    mov r12, rax                 ; nonnegative rebase delta
+    jc .place_invalid
+    mov r12, rax                 ; delta from the already-rebased low page
+    mov rax, [rbp + ELF64_LOAD_PLAN.load_bias]
+    add rax, r12
+    jc .place_invalid            ; new ELF load bias
 
     ; Validate the rebased entry and PT_DYNAMIC before changing any field.
     mov rax, [rbp + ELF64_LOAD_PLAN.entry_point]
