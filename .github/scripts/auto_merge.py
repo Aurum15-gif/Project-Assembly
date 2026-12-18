@@ -74,7 +74,7 @@ def merge_passing_pull_request(
         return "stale-head"
 
     number = pull["number"]
-    author = pull.get("user", {}).get("login")
+    author = (pull.get("user") or {}).get("login")
     if author not in ALLOWED_PR_AUTHORS:
         print(f"#{number} is authored by {author!r}, which is not an authorized contributor; skipping.")
         return "unauthorized-author"
