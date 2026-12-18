@@ -2857,28 +2857,32 @@ required before treating this proof slice as validated.
 
 ## Variable-MTRR mask legality and normalized extent arithmetic (M592)
 
-`BootCacheCaptureVariableNormalize.lean` certifies the 229 linked bytes
-immediately after M591's 69-byte raw-slot capture. It covers reserved-bit
-checks for PHYSMASK and PHYSBASE, supported memory-type dispatch (with WC
-routed to its existing capability handler), size calculation, nonzero and
-power-of-two checks, canonical contiguous-mask comparison, base alignment,
-checked exclusive-end addition, and MAXPHYADDR limit validation.
+`BootCacheCaptureVariableNormalize.lean` covers the 229 bytes beginning
+69 bytes after `cache_policy_capture.capture_variable_loop`. The guard
+listing occupies 100 bytes. Its UC, WT and WP branches must land at the
+first arithmetic instruction, the WB fallthrough. Both `Linked.joinPoint`
+and the artifact verifier enforce this even if the symbol and jumps move
+together. The model derives the fourteen displacement fields from the typed
+listing. The verifier checks each target against the in-text linker symbol
+and compares all remaining bytes with the certificate.
 
-The accepted-path theorem states the normalized size, physical base and
-exclusive end, with explicit assumptions for raw MSR inputs and the physical
-width mask/limit. Separate theorems cover reserved-bit rejection and WC
-delegation. The later live re-walk, range publication, block copy, and
-caller/direct-map provenance remain open. The typed x86 semantics, linker map
-and artifact verifier remain trusted. No production instructions or Python
-tests were removed. Exact-head CI is required before treating this slice as
-validated.
+For word-sized PHYSBASE, PHYSMASK, physical mask and exclusive physical
+limit, `linked_accepts_iff` characterizes direct acceptance exactly. Both
+reserved-bit checks and one of the four direct memory types must pass.
+The computed size must fit a word, be nonzero and pass the power-of-two
+test. The reconstructed mask must match the masked raw input. The base must
+be aligned to the size and the sum must fit a word and be at most the
+physical limit. `accepted_spec` gives the size in RAX, base in R8 and
+exclusive end in RDX. The modeled JA uses the carry and zero flags from
+CMP, including the equal-end case. `rejected_spec` covers every non-WC
+failure. Reserved bits also reject WC. Otherwise `wc_type_delegates`
+stops at the capability handler.
 
-### M592 validation correction
-
-The first exact-head build exposed a proof tactic heartbeat failure in the
-accepted normalization theorem and a nested-modulo simplification gap in
-the WC routing theorem. The follow-up commit decomposes guard execution from
-normalization execution and supplies the modulo identity explicitly. The
-first run's axiom audit and unchecked-proof fixture were skipped because
-Lean compilation failed. The corrected exact-head proof build and both
-formal gates remain unvalidated until the rerun completes.
+The caller supplies a valid slot and the four stable frame values. This
+proof does not derive MAXPHYADDR, establish hardware MSR contents, or
+connect the preceding raw reads to those inputs. The instruction semantics,
+link map and artifact verifier remain trusted. WC capability handling,
+range publication, the loop backedge, live re-walk, block copying and
+caller/direct-map provenance remain open. No kernel instructions or
+existing tests were removed. The new results use at most `propext`,
+`Classical.choice` and `Quot.sound`.

@@ -19,42 +19,48 @@ relative branch displacements. The artifact verifier binds all branch targets
 to linker symbols and rejects changed bytes, redirected branches, truncation,
 and text-boundary violations.
 
+## Follow-up after the failed Lean build
+
+The hosted proof job on 2e28ee0 failed at both uses of norm_num. The
+pinned project uses Std without Mathlib. Replacing the tactic alone still
+exceeded the simplifier step limit. The repaired proof uses kernel
+reduction of 256 ∣ 2^32, separates dispatch from arithmetic, and proves
+the exact wrapped decrement of a nonzero word. It keeps the original
+heartbeat limit. The final JA now consumes CMP's CF and ZF.
+
+The linked acceptance theorem covers both directions of the direct
+acceptance predicate. Every non-WC failure routes to the error handler.
+WC first passes both reserved-bit guards, then delegates. The typed
+listing determines all displacement fields and the 100-byte guard size.
+A new regression moves the three short jumps and their linker symbol
+together by one instruction. The previous verifier accepted that change.
+The updated check requires all three to meet the WB fallthrough.
+
 ## Assumptions and limits
 
-The preceding M584-M591 proofs supply the capture frame, raw RDMSR values,
-physical-address width and mask/limit setup. This slice does not prove
-hardware register contents or physical-memory mapping. WC handling is
-delegated to the existing WC capability branch. Range publication, live
-re-walk, block-copy semantics, alternate caller/direct-map arena provenance,
-reference updates, pinning and reclamation remain open. The typed x86
-semantics, linker map and artifact verifier remain trusted. No production
-instructions or Python tests are removed.
+The caller supplies a valid slot and four stable word-sized frame values.
+Raw MSR provenance, MAXPHYADDR setup, WC capability handling, publication,
+loop progression, live re-walk, block copying and caller/direct-map
+provenance remain open. The typed x86 semantics, link map and artifact
+verifier remain trusted. Production NASM is unchanged. The new checks add
+no boot or syscall work. No Python test was retired.
 
 ## Validation
 
-Initial exact-head CI (commit 2e4dc067) passed native source/ABI/build audits,
-regression tests, assembly/link and QEMU/OVMF. The Lean build exposed two
-unsolved rejection theorems caused by unfolding `inv64` before simplifying
-their matching hypotheses, plus unused simp arguments in the WC/rejection
-proofs. The proofs now retain `inv64` as an opaque expression during guard
-simplification so the hypotheses match the execution model. Revalidation
-pending on the updated exact PR head:
-- Lean 4.37 build with warnings treated as errors.
-- Theorem axiom audit and unchecked-proof rejection fixture.
-- Native workflow rerun after the proof-only correction.
-
-## Follow-up validation
-
-The first exact-head Lean run at commit `6bc9661f` failed in
-`BootCacheCaptureVariableNormalize.lean`. The combined `simp_all` proof
-exceeded Lean's 200,000-heartbeat limit in `accepted_spec`; the WC
-delegation theorem also needed an explicit equality between
-`baseRaw % 2^32 % 256` and `baseRaw % 256`. The axiom audit and unchecked
-proof fixture were skipped because the build failed.
-
-The correction at `b6f2fb22` separates guard execution from normalization
-execution, keeps the first simplification scoped to the guard listing, and
-uses the accepted-path arithmetic predicates only for the normalization
-listing. The WC proof now states the nested-modulo identity explicitly.
-Revalidation on the new exact PR head is required; no formal check has yet
-passed for M592.
+- Reproduced the prior Lean failure locally with the pinned 4.37.0 toolchain.
+- lake build --wfail ProjectAssembly.BootCacheCaptureVariableNormalize
+  completed successfully (169 jobs). Local #print axioms checks for the
+  13 public theorems reported only propext, Classical.choice, Quot.sound
+  or no axioms. python3 tools/formal_audit_fixture.py rejected sorryAx.
+- python3 tools/test_artifact_verifier.py -k variable_normalize ran all
+  four focused tests successfully, including every byte mutation, moved
+  symbols, the joint displacement/symbol change and text bounds.
+- The local check-audit, check-boot, check-build-transaction, check-firmware
+  and check-memory groups completed successfully. The first check-boot run
+  hit an incomplete JSON capture in the runner termination test. The isolated
+  suite and the repeated group passed. The five privileged bootstrap tests
+  skipped on the host ran successfully in an isolated container.
+- make native-build produced the same KERNEL.BIN SHA-256 as before the
+  repair. python3 tools/qemu_boot_test.py --timeout 90 reached READY.
+- These are local results. The full library build, axiom audit and complete
+  QEMU matrix on the exact PR head remain required in GitHub Actions.

@@ -2027,6 +2027,25 @@ class ArtifactVerifierTests(unittest.TestCase):
             validate_boot_cache_capture_variable_normalize(kernel[:end - 1], map_text, 0x1000, 0x50000)
         with self.assertRaisesRegex(ValueError, "certificate window is invalid"):
             validate_boot_cache_capture_variable_normalize(kernel, map_text, 0x1000, end - 1)
+        with self.assertRaisesRegex(ValueError, "branch target"):
+            validate_boot_cache_capture_variable_normalize(kernel, map_text, 0x1000, CACHE_CAPTURE_MTRR_ERROR)
+
+    def test_cache_capture_variable_normalize_requires_type_ok_at_fallthrough(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        # The three short jumps must join the WB fallthrough at byte 100.
+        # Keep the linker symbol and all three displacements in agreement.
+        target = CACHE_CAPTURE_VARIABLE_TYPE_OK
+        symbol = "cache_policy_capture.capture_variable_type_ok"
+        bad_map = map_text.replace(
+            f"{target:x} {target:x} 0 1 {symbol}\n",
+            f"{target + 5:x} {target + 5:x} 0 1 {symbol}\n",
+        )
+        self.assertNotEqual(map_text, bad_map)
+        changed = bytearray(kernel)
+        for pos in (71, 85, 90):
+            changed[CACHE_CAPTURE_VARIABLE_NORMALIZE_START + pos] += 5
+        with self.assertRaisesRegex(ValueError, "branch target"):
+            validate_boot_cache_capture_variable_normalize(bytes(changed), bad_map, 0x1000, 0x50000)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map(entry=0x2000)

@@ -190,7 +190,7 @@ def execute (c : Context) (op : Op) (s : State) : State :=
       {s with rdx := total % word64, cf := total >= word64}
   | .jbEndError => if s.cf then {s with route := .error} else s
   | .cmpRdxLimit => {s with zf := s.rdx == c.physLimit, cf := s.rdx < c.physLimit}
-  | .jaLimitError => if s.rdx > c.physLimit then {s with route := .error} else s
+  | .jaLimitError => if !s.cf && !s.zf then {s with route := .error} else s
 
 def runNormalization (c : Context) : List Op → State → State
   | [], s => {s with route := .accept}
@@ -235,32 +235,56 @@ structure Accepted (c : Context) : Prop where
   endNoCarry : normalizedEnd c < word64
   endWithinLimit : normalizedEnd c ≤ c.physLimit
 
-/-- Success proves reserved-bit legality, supported type, canonical contiguous
-mask, power-of-two size, aligned base, and a bounded non-wrapping end. -/
+private theorem lowByte (v : Nat) : v % word32 % 256 = v % 256 :=
+  Nat.mod_mod_of_dvd v (by decide +kernel)
+
+/-- The unsigned JA after CMP takes exactly the strict-above case. -/
+private theorem above (x y : Nat) : (y ≤ x ∧ ¬ x = y) ↔ y < x := by omega
+
+private theorem dec_word (x : Nat) (pos : x ≠ 0) (bound : x < word64) :
+    (x + word64 - 1) % word64 = x - 1 := by
+  rw [Nat.add_comm, Nat.add_sub_assoc (Nat.pos_of_ne_zero pos), Nat.add_mod_left]
+  exact Nat.mod_eq_of_lt (by omega)
+
+private theorem normalized_execution (c : Context) (s : State) (hs : s.route = .continue)
+    (h : Accepted c) :
+    let out := runNormalization c normalizationListing s
+    out.route = .accept ∧ out.rax = normalizedSize c ∧
+    out.r8 = normalizedBase c ∧ out.rdx = normalizedEnd c := by
+  have sizeDec := dec_word _ h.sizeNonzero h.sizeNoCarry
+  simp [runNormalization, normalizationListing, execute, hs, ← normalizedSize.eq_def,
+    ← normalizedBase.eq_def, ← normalizedEnd.eq_def, ← normalizedMask.eq_def,
+    Nat.mod_eq_of_lt h.sizeNoCarry, Nat.not_le.mpr h.sizeNoCarry,
+    h.sizeNonzero, sizeDec, h.sizePowerOfTwo, h.canonicalMask, h.baseAligned,
+    Nat.mod_eq_of_lt h.endNoCarry, Nat.not_le.mpr h.endNoCarry,
+    above, Nat.not_lt.mpr h.endWithinLimit]
+
+private theorem dispatch (c : Context)
+    (hMask : c.maskRaw &&& inv64 (c.physMask ||| 2048) = 0)
+    (hBase : c.baseRaw &&& inv64 (c.physMask ||| 255) = 0)
+    (hType : c.baseRaw % 256 = 0 ∨ c.baseRaw % 256 = 4 ∨
+      c.baseRaw % 256 = 5 ∨ c.baseRaw % 256 = 6) :
+    ∃ s : State, s.route = .continue ∧ run c = runNormalization c normalizationListing s := by
+  rcases hType with ty | ty | ty | ty <;>
+    simp [run, runGuard, guardListing, execute, initial, hMask, hBase, lowByte, ty] <;>
+    exact ⟨_, rfl, rfl⟩
+
+/-- The four direct memory types fall through with the normalized range in
+R8 and RDX and its non-wrapping size in RAX. WC has a separate guard. -/
 theorem accepted_spec (c : Context) (h : Accepted c) :
     (run c).route = .accept ∧ (run c).rax = normalizedSize c ∧
     (run c).r8 = normalizedBase c ∧ (run c).rdx = normalizedEnd c := by
-  rcases h.typeValid with hUc | hWt | hWp | hWb
-  all_goals
-    have hTypeMod : c.baseRaw % word32 % 256 = c.baseRaw % 256 := by
-      exact Nat.mod_mod_of_dvd c.baseRaw (by norm_num [word32])
-    simp_all only [run, runGuard, guardListing, execute, initial,
-      h.maskReserved, h.baseReserved, hTypeMod]
-    simp [runNormalization, normalizationListing, execute,
-      normalizedSize, normalizedBase, normalizedEnd,
-      h.sizeNoCarry, h.sizeNonzero, h.sizePowerOfTwo,
-      h.canonicalMask, h.baseAligned, h.endNoCarry,
-      h.endWithinLimit]
+  obtain ⟨s, hs, run_eq⟩ := dispatch c h.maskReserved h.baseReserved h.typeValid
+  rw [run_eq]
+  exact normalized_execution c s hs h
 
 theorem wc_type_delegates (c : Context)
     (hMask : c.maskRaw &&& inv64 (c.physMask ||| 2048) = 0)
     (hBase : c.baseRaw &&& inv64 (c.physMask ||| 255) = 0)
     (hType : c.baseRaw % 256 = 1) :
     (run c).route = .wc := by
-  have hTypeMod : c.baseRaw % word32 % 256 = c.baseRaw % 256 := by
-      exact Nat.mod_mod_of_dvd c.baseRaw (by norm_num [word32])
   simp [run, runGuard, guardListing, execute, initial,
-    hMask, hBase, hTypeMod, hType]
+    hMask, hBase, lowByte, hType]
 
 theorem reserved_mask_rejected (c : Context)
     (hBad : c.maskRaw &&& inv64 (c.physMask ||| 2048) ≠ 0) :
@@ -273,6 +297,75 @@ theorem reserved_base_rejected (c : Context)
     (run c).route = .error := by
   simp [run, runGuard, guardListing, execute, initial, hMask, hBad]
 
+theorem unsupported_type_rejected (c : Context)
+    (hMask : c.maskRaw &&& inv64 (c.physMask ||| 2048) = 0)
+    (hBase : c.baseRaw &&& inv64 (c.physMask ||| 255) = 0)
+    (hType : c.baseRaw % 256 ≠ 0 ∧ c.baseRaw % 256 ≠ 1 ∧
+      c.baseRaw % 256 ≠ 4 ∧ c.baseRaw % 256 ≠ 5 ∧ c.baseRaw % 256 ≠ 6) :
+    (run c).route = .error := by
+  obtain ⟨uc, wc, wt, wp, wb⟩ := hType
+  simp [run, runGuard, guardListing, execute, initial, hMask, hBase, lowByte, uc, wc, wt, wp, wb]
+
+private theorem bad_extent (c : Context) (s : State) (hs : s.route = .continue)
+    (bad : ¬ (normalizedSize c < word64 ∧ normalizedSize c ≠ 0 ∧
+      normalizedSize c &&& (normalizedSize c - 1) = 0 ∧
+      normalizedMask c = c.maskRaw &&& c.physMask ∧
+      normalizedBase c &&& (normalizedSize c - 1) = 0 ∧
+      normalizedEnd c < word64 ∧ normalizedEnd c ≤ c.physLimit)) :
+    (runNormalization c normalizationListing s).route = .error := by
+  by_cases size : word64 ≤ normalizedSize c
+  · simp [runNormalization, normalizationListing, execute, hs, ← normalizedSize.eq_def, size]
+  have sizeBound := Nat.lt_of_not_ge size
+  have sizeMod := Nat.mod_eq_of_lt sizeBound
+  have nonzero : normalizedSize c ≠ 0 := by
+    unfold normalizedSize pageSize
+    omega
+  have sizeDec := dec_word _ nonzero sizeBound
+  by_cases power : normalizedSize c &&& (normalizedSize c - 1) = 0
+  case neg =>
+    simp [runNormalization, normalizationListing, execute, hs, ← normalizedSize.eq_def,
+      sizeMod, size, nonzero, sizeDec, power]
+  by_cases mask : normalizedMask c = c.maskRaw &&& c.physMask
+  case neg =>
+    simp [runNormalization, normalizationListing, execute, hs, ← normalizedSize.eq_def,
+      sizeMod, size, nonzero, sizeDec, power, ← normalizedMask.eq_def, mask]
+  by_cases aligned : normalizedBase c &&& (normalizedSize c - 1) = 0
+  case neg =>
+    simp [runNormalization, normalizationListing, execute, hs, ← normalizedSize.eq_def,
+      sizeMod, size, nonzero, sizeDec, power, ← normalizedMask.eq_def, mask,
+      ← normalizedBase.eq_def, aligned]
+  by_cases carry : word64 ≤ normalizedEnd c
+  · simp [runNormalization, normalizationListing, execute, hs, ← normalizedSize.eq_def,
+      sizeMod, size, nonzero, sizeDec, power, ← normalizedMask.eq_def, mask,
+      ← normalizedBase.eq_def, aligned, ← normalizedEnd.eq_def, carry]
+  have bound := Nat.lt_of_not_ge carry
+  have limit : c.physLimit < normalizedEnd c :=
+    Nat.lt_of_not_ge fun le => bad ⟨sizeBound, nonzero, power, mask, aligned, bound, le⟩
+  simp [runNormalization, normalizationListing, execute, hs, ← normalizedSize.eq_def,
+    sizeMod, size, nonzero, sizeDec, power, ← normalizedMask.eq_def, mask,
+    ← normalizedBase.eq_def, aligned, ← normalizedEnd.eq_def, carry,
+    Nat.mod_eq_of_lt bound, above, limit]
+
+/-- Every non-WC failure of the stated predicates takes the MTRR error
+branch, including the overflow, alignment and upper bound guards. -/
+theorem rejected_spec (c : Context)
+    (maskWidth : c.physMask < word64) (limitWidth : c.physLimit < word64)
+    (baseWidth : c.baseRaw < word64) (rawWidth : c.maskRaw < word64)
+    (nonWC : c.baseRaw % 256 ≠ 1) (bad : ¬ Accepted c) : (run c).route = .error := by
+  by_cases mask : c.maskRaw &&& inv64 (c.physMask ||| 2048) = 0
+  case neg => exact reserved_mask_rejected c mask
+  by_cases base : c.baseRaw &&& inv64 (c.physMask ||| 255) = 0
+  case neg => exact reserved_base_rejected c mask base
+  by_cases ty : c.baseRaw % 256 = 0 ∨ c.baseRaw % 256 = 4 ∨
+      c.baseRaw % 256 = 5 ∨ c.baseRaw % 256 = 6
+  case neg => exact unsupported_type_rejected c mask base (by omega)
+  obtain ⟨s, hs, run_eq⟩ := dispatch c mask base ty
+  rw [run_eq]
+  apply bad_extent c s hs
+  rintro ⟨size, nonzero, power, canonical, aligned, carry, limit⟩
+  exact bad ⟨maskWidth, limitWidth, baseWidth, rawWidth, mask, base, ty,
+    size, nonzero, power, canonical, aligned, carry, limit⟩
+
 inductive Target where
   | error | typeOk | wc
   deriving DecidableEq, Repr
@@ -283,27 +376,28 @@ structure Branch where
   target : Target
   deriving DecidableEq, Repr
 
-def branches : List Branch :=
-  [{offset := 25, width := 4, target := .error},
-   {offset := 54, width := 4, target := .error},
-   {offset := 71, width := 1, target := .typeOk},
-   {offset := 77, width := 4, target := .wc},
-   {offset := 85, width := 1, target := .typeOk},
-   {offset := 90, width := 1, target := .typeOk},
-   {offset := 96, width := 4, target := .error},
-   {offset := 126, width := 4, target := .error},
-   {offset := 135, width := 4, target := .error},
-   {offset := 150, width := 4, target := .error},
-   {offset := 177, width := 4, target := .error},
-   {offset := 202, width := 4, target := .error},
-   {offset := 214, width := 4, target := .error},
-   {offset := 225, width := 4, target := .error}]
+/-- Derive the displacement fields from the instructions being executed. -/
+def branchFields : List Op → Nat → List Branch
+  | [], _ => []
+  | op :: rest, pc =>
+    let tail := branchFields rest (pc + op.encode.length)
+    match op with
+    | .jeUc | .jeWt | .jeWp => ⟨pc + 1, 1, .typeOk⟩ :: tail
+    | .jeWc => ⟨pc + 2, 4, .wc⟩ :: tail
+    | .jneMaskError | .jneBaseError | .jneTypeError | .jbSizeError | .jeZeroError
+    | .jnePowerError | .jneCanonicalError | .jneAlignError | .jbEndError | .jaLimitError =>
+      ⟨pc + 2, 4, .error⟩ :: tail
+    | _ => tail
 
-def displacementOffsets : List Nat :=
-  [25,26,27,28,54,55,56,57,71,77,78,79,80,85,90,
-   96,97,98,99,126,127,128,129,135,136,137,138,
-   150,151,152,153,177,178,179,180,202,203,204,205,
-   214,215,216,217,225,226,227,228]
+def branches : List Branch := branchFields listing 0
+
+theorem branch_fields : branches.map Branch.offset =
+    [25, 54, 71, 77, 85, 90, 96, 126, 135, 150, 177, 202, 214, 225] := by
+  decide +kernel
+
+def guardBytes : Nat := (guardListing.flatMap Op.encode).length
+
+theorem guard_length : guardBytes = 100 := by decide +kernel
 
 def byte (raw : List Nat) (p : Nat) : Nat := (raw[p]?).getD 0
 def dword (raw : List Nat) (p : Nat) : Nat :=
@@ -312,7 +406,8 @@ def dword (raw : List Nat) (p : Nat) : Nat :=
 
 def normalized (raw : List Nat) : List Nat :=
   (List.range 229).map fun i =>
-    if displacementOffsets.contains i then 0 else byte raw i
+    if branches.any (fun b => decide (b.offset ≤ i ∧ i < b.offset + b.width))
+    then 0 else byte raw i
 
 def window (kernel : List Nat) (entry : Nat) : List Nat :=
   (kernel.drop (entry + 69)).take 229
@@ -335,6 +430,7 @@ def expectedTargets (layout : Layout) : List Nat :=
     | .wc => layout.wc
 
 structure Linked (kernel : List Nat) (entry : Nat) (layout : Layout) : Prop where
+  joinPoint : layout.typeOk = entry + 69 + guardBytes
   size : (window kernel entry).length = 229
   bytes : normalized (window kernel entry) = image
   targets : branchDestinations (window kernel entry) (entry + 69) =
@@ -342,7 +438,8 @@ structure Linked (kernel : List Nat) (entry : Nat) (layout : Layout) : Prop wher
 
 def linkedRun (kernel : List Nat) (entry : Nat) (layout : Layout)
     (c : Context) : Option State :=
-  if (window kernel entry).length = 229 ∧
+  if layout.typeOk = entry + 69 + guardBytes ∧
+      (window kernel entry).length = 229 ∧
       normalized (window kernel entry) = image ∧
       branchDestinations (window kernel entry) (entry + 69) =
         expectedTargets layout then
@@ -352,6 +449,26 @@ def linkedRun (kernel : List Nat) (entry : Nat) (layout : Layout)
 theorem linked_refines {kernel : List Nat} {entry : Nat} {layout : Layout}
     (linked : Linked kernel entry layout) (c : Context) :
     linkedRun kernel entry layout c = some (run c) := by
-  simp [linkedRun, linked.size, linked.bytes, linked.targets]
+  simp [linkedRun, linked.joinPoint, linked.size, linked.bytes, linked.targets]
+
+/-- Under the four word-width bounds, direct acceptance is equivalent to
+the guard predicates. A valid WC encoding leaves for a separate handler. -/
+theorem linked_accepts_iff {kernel : List Nat} {entry : Nat} {layout : Layout}
+    (linked : Linked kernel entry layout) (c : Context)
+    (maskWidth : c.physMask < word64) (limitWidth : c.physLimit < word64)
+    (baseWidth : c.baseRaw < word64) (rawWidth : c.maskRaw < word64) :
+    (linkedRun kernel entry layout c).map State.route = some .accept ↔ Accepted c := by
+  rw [linked_refines linked]
+  simp only [Option.map_some, Option.some.injEq]
+  refine ⟨fun ok => ?_, fun h => (accepted_spec c h).1⟩
+  by_cases mask : c.maskRaw &&& inv64 (c.physMask ||| 2048) = 0
+  case neg => simp [reserved_mask_rejected c mask] at ok
+  by_cases base : c.baseRaw &&& inv64 (c.physMask ||| 255) = 0
+  case neg => simp [reserved_base_rejected c mask base] at ok
+  by_cases wc : c.baseRaw % 256 = 1
+  · simp [wc_type_delegates c mask base wc] at ok
+  apply Classical.byContradiction
+  intro bad
+  simp [rejected_spec c maskWidth limitWidth baseWidth rawWidth wc bad] at ok
 
 end ProjectAssembly.BootCacheCaptureVariableNormalize

@@ -1691,7 +1691,6 @@ def validate_boot_cache_capture_variable_read(kernel: bytes, map_text: str, text
         fail("linked cache capture variable-read slice differs from certificate")
 
 
-
 def validate_boot_cache_capture_variable_normalize(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Bind variable-MTRR reserved-bit, mask, size, alignment and limit checks."""
     start = _map_value(map_text, "cache_policy_capture.capture_variable_loop") + 69
@@ -1701,26 +1700,22 @@ def validate_boot_cache_capture_variable_normalize(kernel: bytes, map_text: str,
     raw = bytearray(kernel[start:start + 229])
     if len(raw) != 229:
         fail("cache capture variable-normalize certificate window is truncated")
+    error = _map_value(map_text, "cache_policy_capture.capture_mtrr_error")
+    wc = _map_value(map_text, "cache_policy_capture.capture_variable_wc")
+    type_ok = _map_value(map_text, "cache_policy_capture.capture_variable_type_ok")
+    # UC, WT and WP must enter the same code as the WB fallthrough, even
+    # when the linker symbol and all three branch displacements move together.
+    if type_ok != start + 100:
+        fail("cache capture variable-normalize branch target misses the WB fallthrough")
     branches = (
-        (25, 4, "capture_mtrr_error"),
-        (54, 4, "capture_mtrr_error"),
-        (71, 1, "capture_variable_type_ok"),
-        (77, 4, "capture_variable_wc"),
-        (85, 1, "capture_variable_type_ok"),
-        (90, 1, "capture_variable_type_ok"),
-        (96, 4, "capture_mtrr_error"),
-        (126, 4, "capture_mtrr_error"),
-        (135, 4, "capture_mtrr_error"),
-        (150, 4, "capture_mtrr_error"),
-        (177, 4, "capture_mtrr_error"),
-        (202, 4, "capture_mtrr_error"),
-        (214, 4, "capture_mtrr_error"),
-        (225, 4, "capture_mtrr_error"),
+        (25, 4, error), (54, 4, error), (71, 1, type_ok), (77, 4, wc),
+        (85, 1, type_ok), (90, 1, type_ok), (96, 4, error), (126, 4, error),
+        (135, 4, error), (150, 4, error), (177, 4, error), (202, 4, error),
+        (214, 4, error), (225, 4, error),
     )
-    for pos, width, symbol in branches:
+    for pos, width, expected_target in branches:
         displacement = struct.unpack_from("<b" if width == 1 else "<i", raw, pos)[0]
         target = start + pos + width + displacement
-        expected_target = _map_value(map_text, "cache_policy_capture." + symbol)
         if target != expected_target or not text_start <= target < text_end:
             fail("cache capture variable-normalize branch target disagrees with linker map")
         raw[pos:pos + width] = b"\0" * width
