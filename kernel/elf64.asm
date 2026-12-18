@@ -1860,6 +1860,9 @@ kernel_elf64_materialize_backing:
     jb .back_input
     add rdx, rsi
     jc .back_input
+    mov [rsp + BACK_LOCAL_SOURCE_BASE], rsi
+    mov rdx, [rdi + ELF64_BACKING_SOURCE_TABLE.sources + ELF64_BACKING_SOURCE.image_size]
+    mov [rsp + BACK_LOCAL_SOURCE_SIZE], rdx
     mov rsi, [rdi + ELF64_BACKING_SOURCE_TABLE.sources + ELF64_BACKING_SOURCE_size + ELF64_BACKING_SOURCE.image_base]
     test rsi, rsi
     jz .back_input
@@ -1868,6 +1871,16 @@ kernel_elf64_materialize_backing:
     jb .back_input
     add rdx, rsi
     jc .back_input
+    ; Source buffers may be equal only if the caller deliberately supplies
+    ; the same immutable image twice; partial overlap is never meaningful.
+    mov rax, [rsp + BACK_LOCAL_SOURCE_BASE]
+    add rax, [rsp + BACK_LOCAL_SOURCE_SIZE]
+    jc .back_input
+    cmp [rsp + BACK_LOCAL_SOURCE_BASE], rdx
+    jae .back_source_buffers_disjoint
+    cmp rsi, rax
+    jb .back_input
+.back_source_buffers_disjoint:
 .back_source_table_valid:
     mov ecx, [rbx + ELF64_PAGE_PLAN.segment_count]
     test ecx, ecx
