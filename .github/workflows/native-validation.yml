@@ -144,10 +144,11 @@ jobs:
 
       # Optional Stage 7 diagnostic. A prebuilt image can be supplied with
       # PA_DEBIAN_IMAGE; PA_BUILD_DEBIAN_FIXTURE opts into guarded mmdebstrap
-      # provisioning. M595 runs the fixture once to remeasure the post-M590 baseline.
+      # provisioning. M595 remeasured the post-M590 baseline; M609 captures the
+      # pinned dynamic-linker dependency/relocation contract.
       - name: Measure Debian login-shell baseline (opt-in)
         id: debian-test
-        if: ${{ !cancelled() && steps.qemu-boot.outcome == 'success' && (vars.PA_DEBIAN_IMAGE != '' || vars.PA_BUILD_DEBIAN_FIXTURE == 'true' || (github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'm595/debian-login-shell-baseline' || github.event.pull_request.head.ref == 'm596/certify-elf64-interpreter-rejection' || github.event.pull_request.head.ref == 'm597/plan-pie-dynamic-images' || github.event.pull_request.head.ref == 'm601/resolve-pt-interp-ext4'))) }}
+        if: ${{ !cancelled() && steps.qemu-boot.outcome == 'success' && (vars.PA_DEBIAN_IMAGE != '' || vars.PA_BUILD_DEBIAN_FIXTURE == 'true' || (github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'm595/debian-login-shell-baseline' || github.event.pull_request.head.ref == 'm596/certify-elf64-interpreter-rejection' || github.event.pull_request.head.ref == 'm597/plan-pie-dynamic-images' || github.event.pull_request.head.ref == 'm601/resolve-pt-interp-ext4' || github.event.pull_request.head.ref == 'm609/measure-debian-relocation-contract'))) }}
         continue-on-error: true
         env:
           PA_DEBIAN_IMAGE: ${{ vars.PA_DEBIAN_IMAGE }}

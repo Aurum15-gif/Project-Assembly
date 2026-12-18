@@ -131,6 +131,16 @@ before interpreter entry and nonzero AT_BASE. The optional Debian login-shell
 measurement has not been rerun for M606.
 
 
+## M607 — Synthetic interpreter handoff
+
+The dynamic `/init` fixture now enters a separately validated and relocated
+ET_DYN interpreter. Its initial stack carries the interpreter load bias as
+nonzero `AT_BASE` while retaining the main executable's entry in `AT_ENTRY`.
+The interpreter checks both auxiliary-vector values and exits with status
+zero only when they match. This is a synthetic handoff test, not a real
+ld-linux or Debian login-shell test. Symbol relocations and shared-library
+loading remain unsupported.
+
 ## M608 — Dynamic relocation and dependency inventory
 
 The Debian ELF inspector now parses each image's bounded PT_DYNAMIC array and
