@@ -31,8 +31,17 @@ by linked-image refinement evidence.
 
 ## Validation
 
-Pending exact-head GitHub Actions:
-- Artifact verifier regression tests, including one-byte mutation rejection.
-- Native assembly/link and OVMF/QEMU boot regressions.
-- Lean warning-as-error build, axiom audit and unchecked-proof rejection.
+Exact PR head `244d904a213b7f73bdd51d305b724d4e81b3cd7d`, workflow
+`50259462969`, completed successfully at 2026-12-18 08:51:32 UTC.
 
+- Native assembly/link and post-link artifact verification: passed.
+- Bounded host validation and source/ABI audits: passed.
+- OVMF/QEMU boot and /init regression: passed.
+- CPL3 invalid write-return and invalid exit-status tests: passed.
+- NMI vector 2, machine-check vector 18 and double-fault IST1 vector 8 tests: passed.
+- Lean warning-as-error build and theorem axiom audit: passed.
+- Unchecked-proof rejection fixture: passed.
+- Optional Debian login-shell diagnostic: skipped by workflow configuration; M598 does not load a dynamic interpreter.
+
+PR #531 was automatically merged at 2026-12-18 08:51:42 UTC. Merge commit:
+`781560fde70ee5dbc416d751b6979775dcd8f50c`.
