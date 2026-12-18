@@ -337,6 +337,36 @@ def build_load_plan(image: bytes | bytearray | memoryview) -> LoadPlan:
         dynamic_offset, dynamic_size, dynamic_virtual_address,
     )
 
+def validate_interpreter_pair(main_plan: LoadPlan, interpreter_image: bytes | bytearray | memoryview) -> LoadPlan:
+    """Validate the PT_INTERP image before a future combined mapping step.
+
+    The main image must be a dynamic ET_DYN with a declared PT_INTERP. The
+    resolved interpreter must itself be ET_DYN, contain PT_DYNAMIC, and not
+    recursively request another interpreter. Both plans reserve three of the
+    fixed sixteen segment slots for stack, heap and mmap.
+    """
+    if not isinstance(main_plan, LoadPlan):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "missing main ELF load plan")
+    if (
+        main_plan.image_type != ELF64_ET_DYN
+        or main_plan.interpreter_path is None
+        or main_plan.interpreter_size <= 1
+        or main_plan.dynamic_offset is None
+    ):
+        raise ElfPlanError(ELF64_STATUS_UNSUPPORTED, "main image has no supported PT_INTERP contract")
+    interpreter_plan = build_load_plan(interpreter_image)
+    if (
+        interpreter_plan.image_type != ELF64_ET_DYN
+        or interpreter_plan.interpreter_path is not None
+        or interpreter_plan.interpreter_size != 0
+        or interpreter_plan.dynamic_offset is None
+    ):
+        raise ElfPlanError(ELF64_STATUS_UNSUPPORTED, "PT_INTERP target must be a non-nested ET_DYN image")
+    if len(main_plan.segments) + len(interpreter_plan.segments) > ELF64_MAX_LOAD_SEGMENTS - 3:
+        raise ElfPlanError(ELF64_STATUS_CAPACITY, "main and interpreter images leave no room for process reserves")
+    return interpreter_plan
+
+
 def build_page_plan(plan: LoadPlan) -> PagePlan:
     """Convert a validated byte plan into disjoint 4-KiB user mapping extents.
 
