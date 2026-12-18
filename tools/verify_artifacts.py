@@ -86,6 +86,7 @@ AP_CANONICAL_HEX = ROOT / "formal" / "ProjectAssembly" / "ApCanonical.hex"
 PAGE_ACCESS_CANONICAL_HEX = ROOT / "formal" / "ProjectAssembly" / "PageAccessCanonical.hex"
 EXT4_READ_USES_DISK_HEX = ROOT / "formal" / "ProjectAssembly" / "Ext4ReadUsesDisk.hex"
 TAIL_WRAPPERS_HEX = ROOT / "formal" / "ProjectAssembly" / "TailWrappers.hex"
+CHECKSUM_HEX = ROOT / "formal" / "ProjectAssembly" / "Checksum.hex"
 # Wrapper symbol, jump-target symbol and jump form, in TailWrappers.lean order.
 TAIL_WRAPPERS = (
     ("isr_0", "isr_common", "rel32"),
@@ -2202,6 +2203,17 @@ def validate_tail_wrappers(kernel: bytes, map_text: str, text_start: int, text_e
             fail(f"tail wrapper {name} does not jump to {target}")
 
 
+def validate_checksums(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind both byte-identical table-checksum loops to Checksum.lean."""
+    expected = bytes.fromhex(CHECKSUM_HEX.read_text(encoding="ascii"))
+    for symbol in ("acpi_checksum", "fadt_checksum"):
+        start = _map_value(map_text, symbol)
+        if len(expected) != 12 or not text_start <= start < start + 12 <= text_end:
+            fail(f"{symbol} certificate window is invalid")
+        if kernel[start:start + 12] != expected:
+            fail(f"linked {symbol} differs from its Lean certificate")
+
+
 def validate_elf_interpreter_rebase(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Bind the linked interpreter-address addition to its Lean certificate."""
     start = _map_value(
@@ -2360,6 +2372,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_page_access_canonical(kernel, map_text, text_address, text_address + text_size)
     validate_ext4_read_uses_disk(kernel, map_text, text_address, text_address + text_size)
     validate_tail_wrappers(kernel, map_text, text_address, text_address + text_size)
+    validate_checksums(kernel, map_text, text_address, text_address + text_size)
     coverage = certificate_coverage(kernel.read_ranges, map_text, text_address, text_address + text_size)
     kernel = plain_kernel
 

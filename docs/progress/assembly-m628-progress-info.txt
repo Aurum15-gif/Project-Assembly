@@ -1,0 +1,14 @@
+# M628 — Byte memory and the ACPI/FADT checksum loop
+
+X86Subset gains ADD r8,[base] over a byte memory, DEC r32, and signed rel8
+branches (backward loops). acpi_checksum and fadt_checksum link the same
+12-byte loop. Checksum.lean certifies it and proves, by induction on the
+loop, that for 1 ≤ ECX < 2^32 and a table that does not wrap the address
+space the function runs 4·ECX + 2 instructions and returns the byte sum
+modulo 256 in RAX. The verifier binds both symbols to the certificate.
+
+Trusted: the X86Subset decoder and effects (byte memory is separate from the
+PUSH/POP stack model; this function does not push), the assembler, post-link
+binding and RET. Callers, and ECX = 0 (which would loop 2^32 times), are not
+covered.
+Validation: exact-head GitHub Actions (no local checks, per AGENTS.md).

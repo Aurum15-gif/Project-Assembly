@@ -42,6 +42,8 @@ inductive Instr where
   | testR32R32 (dst src : Nat)    -- [REX] 85 /r, mod=11
   | orR32R32 (dst src : Nat)      -- 09 /r, mod=11
   | setzR8 (r : Nat)              -- 0F 94 /0, mod=11, r < 4 (AL/CL/DL/BL)
+  | addR8Mem (r b : Nat)          -- 02 /r, mod=00: ADD r8, byte [b] (r < 4, b ∉ {4, 5})
+  | decR32 (r : Nat)              -- FF /1, mod=11
   | pushImm (v : Nat)             -- 6A ib / 68 id, sign-extended
   | jmpRel32 (rel : Nat)          -- E9 cd; offsets are taken mod 2^32
   | push (r : Nat)                -- 50+r
@@ -98,6 +100,11 @@ def decodeLegacy : List Nat → Option (Instr × Nat)
       if isRegDirect m then some (.subR32R32 (modrmRm m) (modrmReg m), 2) else none
   | 0x89 :: m :: _ =>
       if isRegDirect m then some (.movR32R32 (modrmRm m) (modrmReg m), 2) else none
+  | 0x02 :: m :: _ =>
+      if m < 64 ∧ modrmReg m < 4 ∧ modrmRm m ≠ 4 ∧ modrmRm m ≠ 5 then
+        some (.addR8Mem (modrmReg m) (modrmRm m), 2) else none
+  | 0xFF :: m :: _ =>
+      if isRegDirect m ∧ modrmReg m = 1 then some (.decR32 (modrmRm m), 2) else none
   | 0x09 :: m :: _ =>
       if isRegDirect m then some (.orR32R32 (modrmRm m) (modrmReg m), 2) else none
   | 0x0F :: 0x94 :: m :: _ =>
@@ -106,13 +113,13 @@ def decodeLegacy : List Nat → Option (Instr × Nat)
       if isRegDirect m then some (.testR32R32 (modrmRm m) (modrmReg m), 2) else none
   | 0x31 :: m :: _ =>
       if isRegDirect m then some (.xorR32R32 (modrmRm m) (modrmReg m), 2) else none
-  | 0x74 :: d :: _ => if d < 128 then some (.jcc .z d, 2) else none
-  | 0x75 :: d :: _ => if d < 128 then some (.jcc .nz d, 2) else none
-  | 0x72 :: d :: _ => if d < 128 then some (.jcc .b d, 2) else none
-  | 0x77 :: d :: _ => if d < 128 then some (.jcc .a d, 2) else none
-  | 0x73 :: d :: _ => if d < 128 then some (.jcc .ae d, 2) else none
-  | 0x76 :: d :: _ => if d < 128 then some (.jcc .be d, 2) else none
-  | 0xEB :: d :: _ => if d < 128 then some (.jcc .always d, 2) else none
+  | 0x74 :: d :: _ => some (.jcc .z d, 2)
+  | 0x75 :: d :: _ => some (.jcc .nz d, 2)
+  | 0x72 :: d :: _ => some (.jcc .b d, 2)
+  | 0x77 :: d :: _ => some (.jcc .a d, 2)
+  | 0x73 :: d :: _ => some (.jcc .ae d, 2)
+  | 0x76 :: d :: _ => some (.jcc .be d, 2)
+  | 0xEB :: d :: _ => some (.jcc .always d, 2)
   | 0x6A :: v :: _ => some (.pushImm (if v < 128 then v else v + (2 ^ 64 - 256)), 2)
   | 0x68 :: i0 :: i1 :: i2 :: i3 :: _ => some (.pushImm (sext32 (le32 i0 i1 i2 i3)), 5)
   | 0xE9 :: i0 :: i1 :: i2 :: i3 :: _ => some (.jmpRel32 (le32 i0 i1 i2 i3), 5)
@@ -141,6 +148,10 @@ through no other instruction (the decoder has no other memory forms). -/
 structure State where
   reg : Nat → Nat
   stack : Nat → Nat := fun _ => 0
+  /-- Byte memory read by ADD r8,[b]. It is separate from `stack`, so a
+  proof that uses both must not rely on stack/memory aliasing; no function
+  proved so far both pushes and reads memory. -/
+  mem : Nat → Nat := fun _ => 0
   zf : Bool
   cf : Bool
   pc : Nat
@@ -251,6 +262,15 @@ def step (code : List Nat) (s : State) : State :=
     | .setzR8 r =>
       let v := s.reg r % W64
       { s with reg := setReg s.reg r (v - v % 256 + (if s.zf then 1 else 0)), pc := next }
+    | .addR8Mem r b =>
+      let v := s.reg r % W64
+      let byte := s.mem (s.reg b % W64) % 256
+      let sum := v % 256 + byte
+      { s with reg := setReg s.reg r (v - v % 256 + sum % 256), zf := decide (sum % 256 = 0),
+               cf := decide (256 ≤ sum), pc := next }
+    | .decR32 r =>
+      let res := (s.reg r % W32 + W32 - 1) % W32
+      { s with reg := setReg s.reg r res, zf := decide (res = 0), pc := next }
     | .pushImm v =>
       let sp := (s.reg 4 % W64 + W64 - 8) % W64
       { s with stack := setReg s.stack sp v, reg := setReg s.reg 4 sp, pc := next }
@@ -261,14 +281,18 @@ def step (code : List Nat) (s : State) : State :=
     | .pop r =>
       let sp := s.reg 4 % W64
       { s with reg := setReg (setReg s.reg r (s.stack sp)) 4 ((sp + 8) % W64), pc := next }
-    | .jcc c d => { s with pc := if taken c s then next + d else next }
+    | .jcc c d =>
+      -- rel8 is signed: bytes 128..255 jump backwards by 256 - d.
+      { s with pc := if taken c s then (if d < 128 then next + d else next + d - 256) else next }
     | .ret => { s with halted := true }
 
 def run (code : List Nat) : Nat → State → State
   | 0, s => s
   | n + 1, s => run code n (step code s)
 
-def entry (reg : Nat → Nat) (zf cf : Bool) (stack : Nat → Nat := fun _ => 0) : State :=
-  { reg := reg, stack := stack, zf := zf, cf := cf, pc := 0, halted := false, fault := false }
+def entry (reg : Nat → Nat) (zf cf : Bool) (stack : Nat → Nat := fun _ => 0)
+    (mem : Nat → Nat := fun _ => 0) : State :=
+  { reg := reg, stack := stack, mem := mem, zf := zf, cf := cf, pc := 0, halted := false,
+    fault := false }
 
 end ProjectAssembly.X86Subset

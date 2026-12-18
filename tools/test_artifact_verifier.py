@@ -91,6 +91,7 @@ from verify_artifacts import (
     EXT4_READ_USES_DISK_HEX,
     TAIL_WRAPPERS,
     TAIL_WRAPPERS_HEX,
+    CHECKSUM_HEX,
     ELF_INTERPRETER_REBASE_HEX,
     KERNEL_MAGIC,
     main as verify_main,
@@ -194,6 +195,8 @@ DIRECT_BUCKET_DELTA_START = 0x483E0
 AP_CANONICAL_START = 0x48440
 PAGE_ACCESS_CANONICAL_START = 0x48480
 EXT4_READ_USES_DISK_START = 0x484C0
+ACPI_CHECKSUM_START = 0x484D0
+FADT_CHECKSUM_START = 0x484E0
 # Tail wrappers keep their object-relative distance to their jump targets.
 TAIL_WRAPPER_STARTS = {
     "isr_0": 0x4A000,
@@ -719,6 +722,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (AP_CANONICAL_START, "ap_trampoline_validate_canonical"),
         (PAGE_ACCESS_CANONICAL_START, "page_access_is_canonical"),
         (EXT4_READ_USES_DISK_START, "ext4_read_uses_disk"),
+        (ACPI_CHECKSUM_START, "acpi_checksum"),
+        (FADT_CHECKSUM_START, "fadt_checksum"),
         *((address, name) for name, address in TAIL_WRAPPER_STARTS.items()),
         *((address, name) for name, address in TAIL_WRAPPER_TARGETS.items()),
     )
@@ -739,6 +744,9 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     image[PAGE_ACCESS_CANONICAL_START:PAGE_ACCESS_CANONICAL_START + 46] = page_access_canonical
     image[EXT4_READ_USES_DISK_START:EXT4_READ_USES_DISK_START + 8] = bytes.fromhex(
         EXT4_READ_USES_DISK_HEX.read_text(encoding="ascii"))
+    checksum = bytes.fromhex(CHECKSUM_HEX.read_text(encoding="ascii"))
+    image[ACPI_CHECKSUM_START:ACPI_CHECKSUM_START + 12] = checksum
+    image[FADT_CHECKSUM_START:FADT_CHECKSUM_START + 12] = checksum
     for (name, _target, _kind), line in zip(TAIL_WRAPPERS, TAIL_WRAPPERS_HEX.read_text(encoding="ascii").split()):
         wrapper = bytes.fromhex(line)
         image[TAIL_WRAPPER_STARTS[name]:TAIL_WRAPPER_STARTS[name] + len(wrapper)] = wrapper
@@ -2724,6 +2732,33 @@ class TailWrapperCertificateTests(unittest.TestCase):
         for (name, _target, _kind), line in zip(TAIL_WRAPPERS, TAIL_WRAPPERS_HEX.read_text(encoding="ascii").split()):
             with self.subTest(name=name):
                 self.assertTrue(any(bytes.fromhex(line) in data for data in objects))
+
+
+class ChecksumCertificateTests(unittest.TestCase):
+    def test_changed_checksum_bytes_are_rejected(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        validate_kernel(kernel, map_text)
+        for start, symbol in ((ACPI_CHECKSUM_START, "acpi_checksum"), (FADT_CHECKSUM_START, "fadt_checksum")):
+            for offset in (0, 2, 9, 11):
+                changed = bytearray(kernel)
+                changed[start + offset] ^= 0x01
+                with self.subTest(symbol=symbol, offset=offset):
+                    with self.assertRaisesRegex(ValueError, f"linked {symbol} differs"):
+                        validate_kernel(bytes(changed), map_text)
+
+    def test_certificate_occurs_in_both_assembled_sources(self) -> None:
+        import shutil
+        import subprocess
+        nasm = shutil.which("nasm")
+        if nasm is None:
+            self.skipTest("nasm is not installed")
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as temporary:
+            for source in ("kernel/firmware/acpi.asm", "kernel/firmware/fadt.asm"):
+                obj = Path(temporary) / (Path(source).stem + ".o")
+                subprocess.run([nasm, "-f", "elf64", "-I", str(root) + "/", "-o", str(obj),
+                                str(root / source)], check=True)
+                self.assertIn(bytes.fromhex(CHECKSUM_HEX.read_text(encoding="ascii")), obj.read_bytes())
 
 
 if __name__ == "__main__":
