@@ -1,10 +1,10 @@
 ; Project Assembly — bounded ELF64 ET_EXEC and PIE ET_DYN load planner.
 ;
 ; This module validates static ET_EXEC and interpreter-based ET_DYN metadata,
-; derives disjoint 4-KiB user extents, materializes allocator-owned backing
-; through a verified supervisor direct map, and qualifies private inactive-root
-; mappings. ET_DYN planning is not dynamic execution: interpreter mapping,
-; relocations, TLS, W+X, and ambiguous shared pages remain unavailable.
+; derives disjoint 4-KiB user extents, materializes allocator-owned backing,
+; applies the bounded symbol-free RELATIVE relocation subset through verified
+; page-access aliases, and qualifies private inactive-root mappings. Symbol
+; lookup, REL/RELR, PLT binding, TLS, W+X, and shared pages remain unavailable.
 
 BITS 64
 DEFAULT REL
