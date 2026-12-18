@@ -12429,12 +12429,26 @@ kernel_run_init:
     test eax, eax
     jnz .init_failed_status
     cmp dword [rel kernel_elf64_combined_backing_plan + ELF64_BACKING_PLAN.flags], ELF64_BACKING_PLAN_FLAG_VALID
-    je .init_backing_valid
+    jne .init_backing_invalid
+    mov eax, [rel kernel_elf64_combined_page_plan + ELF64_PAGE_PLAN.segment_count]
+    cmp eax, [rel kernel_elf64_combined_backing_plan + ELF64_BACKING_PLAN.segment_count]
+    jne .init_backing_invalid
+    mov rax, [rel kernel_elf64_combined_page_plan + ELF64_PAGE_PLAN.total_page_count]
+    cmp rax, [rel kernel_elf64_combined_backing_plan + ELF64_BACKING_PLAN.total_page_count]
+    jne .init_backing_invalid
+    cmp dword [rel page_access_info_record + PAGE_ACCESS_INFO.flags], PAGE_ACCESS_FLAG_VALID
+    jne .init_backing_invalid
+    mov eax, [rel kernel_elf64_combined_page_plan + ELF64_PAGE_PLAN.segment_count]
+    cmp eax, [rel page_access_info_record + PAGE_ACCESS_INFO.mapping_count]
+    jne .init_backing_invalid
+    mov rax, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.generation]
+    cmp rax, [rel page_access_info_record + PAGE_ACCESS_INFO.allocator_generation]
+    jne .init_backing_invalid
+    mov eax, ELF64_STATUS_OK
+    jmp .init_failed_status
+.init_backing_invalid:
     mov ebx, 0x485
     mov eax, ELF64_STATUS_INVALID
-    jmp .init_failed_status
-.init_backing_valid:
-    mov eax, ELF64_STATUS_OK
     jmp .init_failed_status
 .init_pt_interp_invalid:
     mov ebx, 0x450
