@@ -370,7 +370,7 @@ struc ELF64_BACKING_SOURCE_TABLE
     .sources:      resb ELF64_BACKING_SOURCE_COUNT * ELF64_BACKING_SOURCE_size
 endstruc
 
-%if ELF64_BACKING_SOURCE_size != 16 || ELF64_BACKING_SOURCE_TABLE_size != 40
+%if ELF64_BACKING_SOURCE_size != 16 || ELF64_BACKING_SOURCE_TABLE_size != 48
     %error "ELF64 backing-source ABI changed"
 %endif
 
