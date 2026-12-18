@@ -732,7 +732,11 @@ kernel_elf64_build_page_plan:
     cmp rax, ELF64_USER_ADDRESS_LIMIT
     jae .pg_invalid
     cmp qword [rbx + ELF64_LOAD_PLAN.interpreter_size], 0
-    je .pg_type_valid
+    jne .pg_interp_present
+    cmp qword [rbx + ELF64_LOAD_PLAN.interpreter_offset], 0
+    jne .pg_invalid
+    jmp .pg_type_valid
+.pg_interp_present:
     mov rax, [rbx + ELF64_LOAD_PLAN.interpreter_offset]
     add rax, [rbx + ELF64_LOAD_PLAN.interpreter_size]
     jc .pg_invalid
