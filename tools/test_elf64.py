@@ -1377,8 +1377,8 @@ class Elf64MultiSourceBackingTests(unittest.TestCase):
         main = build_page_plan(build_load_plan(main_image))
         interpreter = build_page_plan(
             place_interpreter_plan(
-                build_load_plan(interpreter_image),
                 build_load_plan(main_image),
+                build_load_plan(interpreter_image),
             )
         )
         combined = combine_page_plans(main, interpreter)
@@ -1407,8 +1407,8 @@ class Elf64MultiSourceBackingTests(unittest.TestCase):
         main = build_page_plan(build_load_plan(main_image))
         interpreter = build_page_plan(
             place_interpreter_plan(
-                build_load_plan(interpreter_image),
                 build_load_plan(main_image),
+                build_load_plan(interpreter_image),
             )
         )
         combined = combine_page_plans(main, interpreter)
