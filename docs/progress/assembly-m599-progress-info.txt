@@ -31,9 +31,20 @@ interpreter before setting this field.
 
 ## Validation
 
-Pending exact-head GitHub Actions:
-- Python ELF stack model and artifact-verifier regressions.
-- Native assembly/link, OVMF/QEMU and static AT_BASE-zero probe.
-- Lean warning-as-error build, linked instruction certificate, axiom audit
-  and unchecked-proof rejection.
+Exact PR head `490230b58693e0af6383e9489c4d41058da761bc`, workflow
+`50261480159`, completed successfully at 2026-12-18 09:07:13 UTC.
 
+- Native assembly/link and post-link instruction certificate: passed.
+- Python ELF stack model, artifact-verifier mutation test and bounded host
+  validation groups: passed.
+- OVMF/QEMU boot and static /init AT_BASE-zero regression: passed.
+- CPL3 invalid write-return and invalid exit-status tests: passed.
+- NMI vector 2, machine-check vector 18 and double-fault IST1 vector 8: passed.
+- Lean warning-as-error build and linked AT_BASE load/store theorem: passed.
+- Theorem axiom audit: passed.
+- Unchecked-proof rejection fixture: passed.
+- Optional Debian login-shell diagnostic: skipped by workflow configuration;
+  M599 does not load or map PT_INTERP.
+
+PR #532 was open when this exact-head run completed. Auto-merge is expected to
+run after the progress-note update receives its own exact-head validation.
