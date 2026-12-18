@@ -197,7 +197,7 @@ Debian userland needs much more, in roughly this order:
    is `KERNEL_FATAL`: the CPL3 probe assumed root link counts of 3 or 5,
    while the Debian root reports 18. M590 removes that fixture-specific
    assumption and cross-checks fstat.st_nlink against every DT_DIR record
-   from the complete root getdents64 stream, including . and ... Rerun the
+   from the complete root getdents64 stream, including `.` and `..`. Rerun the
    Debian gate before diagnosing later blockers. The
    harness requires an authenticated login and shell output.
 2. **Storage at Debian scale.** The ext4 snapshot is a 4 MiB arena with at
