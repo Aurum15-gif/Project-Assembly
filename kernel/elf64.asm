@@ -2251,7 +2251,7 @@ kernel_elf64_prepare_linux_stack:
     mov rax, [r13 + ELF64_EXEC_ARGS.phnum]
     mov [r14 + 88], rax
     mov qword [r14 + 96], ELF64_AT_BASE
-kernel_elf64_linux_at_base_store:
+kernel_elf64_linux_at_base_store equ $
     mov qword [r14 + 104], 0
     mov qword [r14 + 112], ELF64_AT_FLAGS
     mov qword [r14 + 120], 0
