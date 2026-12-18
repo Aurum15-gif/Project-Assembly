@@ -227,7 +227,7 @@ theorem snapshot_stable (s : State) (liveCr0 : Nat)
 theorem execution_route (liveCr0 : Nat) (s : State) :
     (run liveCr0 s).1 =
       expectedRoute liveCr0 (snapshotAfterSave s liveCr0) := by
-  simp [run]
+  cases route : expectedRoute liveCr0 (snapshotAfterSave s liveCr0) <;> simp [run, route]
 
 theorem ready_iff (liveCr0 : Nat) (s : State) :
     (run liveCr0 s).1 = .ready ↔
@@ -235,11 +235,11 @@ theorem ready_iff (liveCr0 : Nat) (s : State) :
   rw [execution_route]
   by_cases same : maskedCr0 liveCr0 = maskedCr0 (snapshotAfterSave s liveCr0)
   · by_cases pgZero : (maskedCr0 liveCr0 &&& 0x80000000) = 0
-    · simp [expectedRoute, accepted, maskedCr0, same, pgZero]
+    · simp [expectedRoute, accepted, same, pgZero]
     · by_cases cdZero : (maskedCr0 liveCr0 &&& 0x60000000) = 0
+      · simp [expectedRoute, accepted, same, pgZero, cdZero]
       · simp [expectedRoute, accepted, maskedCr0, same, pgZero, cdZero]
-      · simp [expectedRoute, accepted, maskedCr0, same, pgZero, cdZero]
-  · simp [expectedRoute, accepted, maskedCr0, same]
+  · simp [expectedRoute, accepted, same]
 
 theorem ready_iff_snapshot (liveCr0 : Nat) (s : State)
     (separate : StackPagingSeparate s) :
@@ -252,7 +252,7 @@ theorem accepted_initialization (liveCr0 : Nat) (s : State)
     (run liveCr0 s).2.mem = initializedMemory (guardState s liveCr0) := by
   rcases h with ⟨same, pg, cdnw⟩
   have ready : expectedRoute liveCr0 (snapshotAfterSave s liveCr0) = .ready := by
-    simp [expectedRoute, maskedCr0, same, pg, cdnw]
+    simp [expectedRoute, same, pg, cdnw]
   simp [run, ready, initializeState]
 
 theorem rejected_memory (liveCr0 : Nat) (s : State)
@@ -262,10 +262,10 @@ theorem rejected_memory (liveCr0 : Nat) (s : State)
   have rejected : expectedRoute liveCr0 (snapshotAfterSave s liveCr0) = .pagingError := by
     by_cases same : maskedCr0 liveCr0 = maskedCr0 (snapshotAfterSave s liveCr0)
     · by_cases pgZero : (maskedCr0 liveCr0 &&& 0x80000000) = 0
-      · simp [expectedRoute, maskedCr0, same, pgZero]
+      · simp [expectedRoute, same, pgZero]
       · by_cases cdZero : (maskedCr0 liveCr0 &&& 0x60000000) = 0
         · exact False.elim (h ⟨same, pgZero, cdZero⟩)
-        · simp [expectedRoute, maskedCr0, same, pgZero, cdZero]
+        · simp [expectedRoute, same, pgZero, cdZero]
     · simp [expectedRoute, maskedCr0, same]
   simp [run, rejected, guardState]
 
@@ -301,14 +301,14 @@ def linkedRun (kernel : List Nat) (entry : Nat) (l : Layout)
       normalized (window kernel entry) = image ∧
       destinations (window kernel entry) (entry + 513) = expectedTargets l ∧
       entry + 639 = l.ready then
-    let result := run liveCr0 listing s
+    let result := run liveCr0 s
     some (routePC l result.1, result.2)
   else none
 
 theorem linked_refines {kernel : List Nat} {entry : Nat} {l : Layout}
     (linked : Linked kernel entry l) (liveCr0 : Nat) (s : State) :
     linkedRun kernel entry l liveCr0 s =
-      some (routePC l (run liveCr0 listing s).1, (run liveCr0 listing s).2) := by
+      some (routePC l (run liveCr0 s).1, (run liveCr0 s).2) := by
   have certified : (window kernel entry).length = 126 ∧
       normalized (window kernel entry) = image ∧
       destinations (window kernel entry) (entry + 513) = expectedTargets l ∧
