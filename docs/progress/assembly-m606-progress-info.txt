@@ -44,13 +44,19 @@ loop, and allocator/hardware semantics remain trusted/unproved components.
 
 ## Validation
 
-Pending exact-head GitHub Actions:
+Implementation commit `81a0582763c64e077d2eeb1ed91a2cfeb44e2a38` passed GitHub
+Actions run 4059:
 
-- ELF reference-model tests, including main/interpreter rebasing and malformed
-  relocation rejection.
-- QEMU /init integration cases, including one relocation in each image and
-  the 0x48E boundary.
-- NASM assembly, native link, artifact verification, OVMF/QEMU boot and
-  required fault-delivery regressions.
+- Native assembly and link: passed.
+- Bounded host validation groups (audit, boot tests, build transaction,
+  firmware and memory): passed.
+- OVMF/QEMU boot, ext4 writeback and dynamic-init integration: passed.
+- CPL3 write-return and invalid-exit-status regressions: passed.
+- NMI vector-2, machine-check vector-18 and double-fault vector-8 IST1
+  delivery regressions: passed.
 - Lean warning-as-error build, theorem axiom audit and unchecked-proof
-  rejection fixture.
+  rejection fixture: passed.
+- Optional Debian login-shell measurement: skipped; the Stage 7 done-when
+  test has not been rerun.
+
+The workflow completed successfully on the exact implementation commit.

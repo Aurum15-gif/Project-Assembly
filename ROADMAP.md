@@ -242,10 +242,13 @@ Debian userland needs much more, in roughly this order:
    rejects duplicate targets and unsupported REL/RELR/PLT formats, and
    applies the rebased values only through the exact owner-verified writable
    page-access alias while allocator mutations are locked. The synthetic
-   dynamic-init path reaches `0x48E`. It still stops before interpreter
-   entry and nonzero AT_BASE; symbol-based relocations and PLT resolution
-   remain unsupported. The optional Debian login-shell measurement has not
-   been rerun on M606.
+   dynamic-init path reaches `0x48E`. M607 publishes the interpreter load
+   bias as nonzero `AT_BASE`, retains the main executable's entry as
+   `AT_ENTRY`, selects the validated interpreter entry for CPL3 and runs a
+   synthetic interpreter that checks both auxv values before exiting.
+   Symbol-based relocations, GLOB_DAT/JUMP_SLOT, PLT binding and shared-library
+   mapping remain unsupported. The optional Debian login-shell acceptance
+   test has not been rerun.
 2. **Storage at Debian scale.** The ext4 snapshot is a 4 MiB arena with at
    most 128 nodes; a minimal Debian root has thousands of files. Replace it
    with on-demand inode, directory and block reads behind a page cache.

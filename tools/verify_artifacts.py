@@ -69,6 +69,8 @@ BOOT_CACHE_CAPTURE_VARIABLE_NORMALIZE_HEX = ROOT / "formal" / "ProjectAssembly" 
 ELF_STACK_AT_BASE_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfStackAtBase.hex"
 ELF_DYNAMIC_AT_BASE_ZERO_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfDynamicAtBaseZero.hex"
 ELF_RELATIVE_RELOCATION_STORE_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfRelativeRelocationStore.hex"
+ELF_INTERPRETER_BASE_PUBLISH_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfInterpreterBasePublish.hex"
+ELF_INTERPRETER_ENTRY_STORE_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfInterpreterEntryStore.hex"
 ELF_INTERPRETER_PATH_COPY_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfInterpreterPathCopy.hex"
 ELF_INTERPRETER_PAIR_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfInterpreterPair.hex"
 ELF_INTERPRETER_REBASE_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfInterpreterPlacement.hex"
@@ -1828,6 +1830,30 @@ def validate_elf_dynamic_at_base_zero(kernel: bytes, map_text: str, text_start: 
         fail("linked ELF dynamic-init AT_BASE zero differs from its certificate")
 
 
+def validate_elf_interpreter_base_publish(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind the validated interpreter load-bias publication to its argument field."""
+    start = _map_value(map_text, "kernel_run_init.dynamic_interp_base_publish_instruction")
+    expected = bytes.fromhex(ELF_INTERPRETER_BASE_PUBLISH_HEX.read_text(encoding="ascii"))
+    if len(expected) != 4 or not text_start <= start < start + 4 <= text_end:
+        fail("ELF interpreter AT_BASE publication certificate window is invalid")
+    if kernel[start:start + 4] != expected:
+        fail("ELF interpreter AT_BASE publication differs from its Lean certificate")
+
+
+def validate_elf_interpreter_entry_store(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind the interpreter-entry publication store and its RIP-relative target."""
+    start = _map_value(map_text, "kernel_run_init.dynamic_interp_entry_store_instruction")
+    expected = bytes.fromhex(ELF_INTERPRETER_ENTRY_STORE_HEX.read_text(encoding="ascii"))
+    if len(expected) != 7 or not text_start <= start < start + 7 <= text_end:
+        fail("ELF interpreter entry store certificate window is invalid")
+    process_state = _map_value(map_text, "kernel_elf64_process_state")
+    target = process_state + 24  # ELF64_PROCESS_STATE.entry_point
+    _compare_linked_window(kernel, start, expected, [(3, 4)], "ELF interpreter entry store")
+    displacement = struct.unpack_from("<i", kernel, start + 3)[0]
+    if start + 7 + displacement != target:
+        fail("ELF interpreter entry store does not target process_state.entry_point")
+
+
 def validate_elf_relative_relocation_store(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Bind the RELATIVE relocation's eight-byte publication store to Lean."""
     start = _map_value(
@@ -2004,6 +2030,8 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_elf_stack_at_base_store(kernel, map_text, text_address, text_address + text_size)
     validate_elf_dynamic_at_base_zero(kernel, map_text, text_address, text_address + text_size)
     validate_elf_relative_relocation_store(kernel, map_text, text_address, text_address + text_size)
+    validate_elf_interpreter_base_publish(kernel, map_text, text_address, text_address + text_size)
+    validate_elf_interpreter_entry_store(kernel, map_text, text_address, text_address + text_size)
     validate_elf_interpreter_path_copy(kernel, map_text, text_address, text_address + text_size)
     validate_elf_interpreter_pair(kernel, map_text, text_address, text_address + text_size)
     validate_elf_interpreter_rebase(kernel, map_text, text_address, text_address + text_size)

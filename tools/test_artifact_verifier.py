@@ -70,6 +70,8 @@ from verify_artifacts import (
     ELF_STACK_AT_BASE_HEX,
     ELF_DYNAMIC_AT_BASE_ZERO_HEX,
     ELF_RELATIVE_RELOCATION_STORE_HEX,
+    ELF_INTERPRETER_BASE_PUBLISH_HEX,
+    ELF_INTERPRETER_ENTRY_STORE_HEX,
     ELF_INTERPRETER_PATH_COPY_HEX,
     ELF_INTERPRETER_PAIR_HEX,
     ELF_INTERPRETER_REBASE_HEX,
@@ -120,6 +122,8 @@ from verify_artifacts import (
     validate_boot_cache_capture_variable_normalize,
     validate_elf_interpreter_path_copy,
     validate_elf_relative_relocation_store,
+    validate_elf_interpreter_base_publish,
+    validate_elf_interpreter_entry_store,
     validate_elf_interpreter_rebase,
     validate_kernel,
     validate_pe,
@@ -164,6 +168,8 @@ ELF_INTERPRETER_PATH_COPY_START = 0x48020
 ELF_INTERPRETER_PAIR_START = 0x48040
 ELF_INTERPRETER_REBASE_START = 0x48080
 ELF_RELATIVE_RELOCATION_STORE_START = 0x480A0
+ELF_INTERPRETER_BASE_PUBLISH_START = 0x1208
+ELF_INTERPRETER_ENTRY_STORE_START = 0x1210
 SECTION_ENTRY = 0x3DDC9
 PLAN_ENTRY = 0x3E38C
 EMIT_ENTRY = 0x3DC3F
@@ -593,6 +599,9 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (SCRATCH_OFFSET, "ext4_range_scratch"),
         (SCRATCH_OFFSET + 4096, "ext4_range_scratch_end"),
         (ELF_STACK_AT_BASE_START, "kernel_elf64_prepare_linux_stack.at_base_load_store"),
+        (ELF_INTERPRETER_BASE_PUBLISH_START, "kernel_run_init.dynamic_interp_base_publish_instruction"),
+        (ELF_INTERPRETER_ENTRY_STORE_START, "kernel_run_init.dynamic_interp_entry_store_instruction"),
+        (0x52000, "kernel_elf64_process_state"),
         (ELF_INTERPRETER_PATH_COPY_START, "kernel_elf64_copy_interpreter_path.interpreter_path_copy_instruction"),
         (ELF_INTERPRETER_PAIR_START, "kernel_elf64_interpreter_plan_is_acceptable"),
         (ELF_INTERPRETER_REBASE_START, "kernel_elf64_place_interpreter_plan.interpreter_rebase_entry_add_instruction"),
@@ -638,6 +647,12 @@ def make_kernel_and_map(*, empty_data: bool = False, entry: int = 0x1000) -> tup
         f"           {BSS_END:5x}            {BSS_END:5x}        0     1 __kernel_memory_size = __kernel_memory_end - __image_start",
     ]
     image[0x1200:0x1208] = bytes.fromhex(ELF_DYNAMIC_AT_BASE_ZERO_HEX.read_text(encoding="ascii"))
+    image[ELF_INTERPRETER_BASE_PUBLISH_START:ELF_INTERPRETER_BASE_PUBLISH_START + 4] = bytes.fromhex(
+        ELF_INTERPRETER_BASE_PUBLISH_HEX.read_text(encoding="ascii")
+    )
+    entry_store = bytearray.fromhex(ELF_INTERPRETER_ENTRY_STORE_HEX.read_text(encoding="ascii"))
+    struct.pack_into("<i", entry_store, 3, 0x52018 - (ELF_INTERPRETER_ENTRY_STORE_START + 7))
+    image[ELF_INTERPRETER_ENTRY_STORE_START:ELF_INTERPRETER_ENTRY_STORE_START + 7] = entry_store
     return with_validator(image, "\n".join(map_lines) + "\n")
 
 
@@ -726,6 +741,35 @@ class ArtifactVerifierTests(unittest.TestCase):
         changed[0x1207] ^= 1
         with self.assertRaisesRegex(ValueError, "ELF dynamic-init AT_BASE zero"):
             validate_kernel(bytes(changed), map_text)
+
+    def test_linked_interpreter_base_publish_matches_its_certificate(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        validate_elf_interpreter_base_publish(kernel, map_text, 0x1000, 0x50000)
+
+    def test_linked_interpreter_base_publish_rejects_modified_instruction(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        changed = bytearray(kernel)
+        changed[ELF_INTERPRETER_BASE_PUBLISH_START + 1] ^= 1
+        with self.assertRaisesRegex(ValueError, "interpreter AT_BASE publication"):
+            validate_elf_interpreter_base_publish(bytes(changed), map_text, 0x1000, 0x50000)
+
+    def test_linked_interpreter_entry_store_matches_its_certificate_and_target(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        validate_elf_interpreter_entry_store(kernel, map_text, 0x1000, 0x50000)
+
+    def test_linked_interpreter_entry_store_rejects_modified_instruction(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        changed = bytearray(kernel)
+        changed[ELF_INTERPRETER_ENTRY_STORE_START] ^= 1
+        with self.assertRaisesRegex(ValueError, "interpreter entry store"):
+            validate_elf_interpreter_entry_store(bytes(changed), map_text, 0x1000, 0x50000)
+
+    def test_linked_interpreter_entry_store_rejects_wrong_target(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        changed = bytearray(kernel)
+        changed[ELF_INTERPRETER_ENTRY_STORE_START + 3] ^= 1
+        with self.assertRaisesRegex(ValueError, "does not target process_state.entry_point"):
+            validate_elf_interpreter_entry_store(bytes(changed), map_text, 0x1000, 0x50000)
 
     def test_linked_relative_relocation_store_matches_its_certificate(self) -> None:
         kernel, map_text = make_kernel_and_map()

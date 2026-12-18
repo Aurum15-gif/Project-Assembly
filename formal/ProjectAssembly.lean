@@ -89,3 +89,5 @@ import ProjectAssembly.ElfRelativeRelocationStore
 import ProjectAssembly.ElfInterpreterPathCopy
 import ProjectAssembly.ElfInterpreterPair
 import ProjectAssembly.ElfInterpreterPlacement
+import ProjectAssembly.ElfInterpreterBasePublish
+import ProjectAssembly.ElfInterpreterEntryStore

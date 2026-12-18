@@ -3105,3 +3105,32 @@ Symbol lookup, GLOB_DAT/JUMP_SLOT, PLT binding, REL/RELR, TLS, interpreter
 entry, nonzero AT_BASE and the Debian login-shell acceptance test remain
 incomplete. No claim is made that dynamic linking or the ELF loader is
 formally verified.
+
+
+## M607: dynamic interpreter handoff
+
+M607 changes the dynamic `/init` path to publish the validated interpreter
+load bias in `ELF64_EXEC_ARGS.interp_base`, preserve the main executable's
+entry in `AT_ENTRY`, select the interpreter's validated page-plan entry as
+the process entry, seal the combined root and enter user mode. The synthetic
+interpreter checks `AT_BASE` and `AT_ENTRY` from its initial stack before
+exiting successfully.
+
+`ProjectAssembly.ElfInterpreterBasePublish` certifies the linked
+`mov [r13+64],rax` store into the exec-argument record.
+`ProjectAssembly.ElfInterpreterEntryStore` certifies the linked
+RIP-relative store into `ELF64_PROCESS_STATE.entry_point`; the post-link
+artifact verifier additionally checks that its displacement resolves to the
+entry-point field, not merely to arbitrary writable memory.
+
+These theorems prove only the modeled stores, assuming the validated
+interpreter load bias or entry address is already in RAX, the destination
+pointer/target is correct, and the instruction executes. The load-bias and
+entry-plan validation, caller control flow, process-root mapping and sealing,
+stack construction, IRETQ transition, SYSCALL dispatch, x86 decoding and
+hardware execution remain trusted or runtime-tested rather than covered by
+these store theorems. The QEMU fixture proves the synthetic interpreter
+handoff and auxv values, not compatibility with the full glibc dynamic linker.
+Symbol-based relocations, GLOB_DAT/JUMP_SLOT, PLT binding, shared-library
+mapping and the Debian login-shell acceptance test remain incomplete. No
+claim is made that dynamic linking or the ELF loader is formally verified.

@@ -18,8 +18,11 @@ CPL3, prints PA_INIT_PROBE_OK and exits with status 6 + argc. The boots:
   ext4 lookup must return ENOENT.
 - dynamic-interpreter-static (M601): the target exists but is ET_EXEC, so
   the kernel must reject it as an invalid dynamic linker.
-- dynamic-interpreter-valid (M601): the target is a non-nested ET_DYN image;
-  the kernel resolves and validates it, places it in a disjoint ET_DYN arena, builds both process page plans and combines them, then materializes both images, applies bounded symbol-free R_X86_64_RELATIVE relocations to the main image and interpreter through verified page-access aliases, builds the main initial stack and maps the combined extents into a retained inactive process root. It stops before interpreter entry and nonzero AT_BASE.
+- dynamic-interpreter-valid (M607): the kernel resolves and validates a
+  non-nested ET_DYN interpreter, materializes both images, applies bounded
+  symbol-free R_X86_64_RELATIVE relocations, publishes AT_BASE, maps the
+  combined root and enters a synthetic interpreter. The interpreter checks
+  AT_BASE and the main executable's AT_ENTRY before exiting.
 """
 from __future__ import annotations
 
@@ -55,7 +58,6 @@ MISSING_INTERPRETER_STATUS = 0xB00 | 2
 PT_INTERP_MISSING_STATUS = 0x420 | 2
 PT_INTERP_STATIC_STATUS = 0x450 | 3
 PT_INTERP_PERMISSION_STATUS = 0x430 | 13
-PT_INTERP_MAPPED_STATUS = 0x480 | 0x0E
 PT_INTERP_PATH = b"/lib64/ld-linux-x86-64.so.2\x00"
 SCRIPT = b"#!/init-link -x  y \nthe probe ignores this line\n"
 MISSING_INTERPRETER_SCRIPT = b"#!/missing/sh\n"
@@ -72,6 +74,7 @@ class InitCase:
     interpreter_present: bool = True
     static_interpreter: bool = False
     interpreter_executable: bool = True
+    success_marker: str | None = PROBE_OK
 
 
 CASES = (
@@ -82,7 +85,7 @@ CASES = (
     InitCase("dynamic-interpreter-missing", 0o100755, None, PT_INTERP_MISSING_STATUS, dynamic_image=True, interpreter_present=False),
     InitCase("dynamic-interpreter-static", 0o100755, None, PT_INTERP_STATIC_STATUS, dynamic_image=True, static_interpreter=True),
     InitCase("dynamic-interpreter-not-executable", 0o100755, None, PT_INTERP_PERMISSION_STATUS, dynamic_image=True, interpreter_executable=False),
-    InitCase("dynamic-interpreter-valid", 0o100755, None, PT_INTERP_MAPPED_STATUS, dynamic_image=True),
+    InitCase("dynamic-interpreter-valid", 0o100755, 0, None, dynamic_image=True, success_marker=None),
 )
 
 
@@ -93,6 +96,17 @@ def build_probe(directory: Path) -> Path:
         check=True, capture_output=True, text=True,
     )
     return probe
+
+
+def build_dynamic_interpreter(directory: Path) -> bytes:
+    """Assemble a tiny ET_DYN interpreter that checks AT_BASE and AT_ENTRY."""
+    output = directory / "dynamic-interpreter-entry.bin"
+    subprocess.run(
+        ["nasm", "-f", "bin", "-o", str(output),
+         str(ROOT / "tools" / "fixtures" / "dynamic_interpreter_entry.asm")],
+        check=True, capture_output=True, text=True,
+    )
+    return output.read_bytes()
 
 
 def make_image(directory: Path, probe: Path, case: InitCase) -> Path:
@@ -112,7 +126,12 @@ def make_image(directory: Path, probe: Path, case: InitCase) -> Path:
             if case.static_interpreter:
                 interpreter.write_bytes(make_elf())
             else:
-                interpreter.write_bytes(make_dynamic_pie(interpreter=None, relative_relocation=True))
+                interpreter_image = bytearray(make_dynamic_pie(interpreter=None, relative_relocation=True))
+                entry_code = build_dynamic_interpreter(directory)
+                if len(entry_code) > 0x1000 - 0x200:
+                    raise ValueError("synthetic interpreter entry fixture exceeds its first load page")
+                interpreter_image[0x200:0x200 + len(entry_code)] = entry_code
+                interpreter.write_bytes(interpreter_image)
             commands += [
                 f"write {interpreter} /lib64/ld-linux-x86-64.so.2",
                 "set_inode_field /lib64/ld-linux-x86-64.so.2 mode " + ("0100755" if case.interpreter_executable else "0100644"),
@@ -162,13 +181,13 @@ def check_case(case: InitCase, output: str, status: str) -> str | None:
             return f"boot ended with {status}"
         if PROBE_FAIL in output:
             return "the probe reported a failed check (its exit status names it)"
-        if PROBE_OK not in output:
-            return "the probe did not report success"
+        if case.success_marker is not None and case.success_marker not in output:
+            return "the init image did not report success"
         exited = reported_value(output, INIT_EXITED_MARKER)
         if exited != case.exit_status:
             return f"/init exit status {exited!r}, expected {case.exit_status}"
-        if output.index(PROBE_OK) > output.index(INIT_EXITED_MARKER):
-            return "the exit report preceded the probe's output"
+        if case.success_marker is not None and output.index(case.success_marker) > output.index(INIT_EXITED_MARKER):
+            return "the exit report preceded the init success marker"
         return None
     if status != "FATAL":
         return f"boot ended with {status}, expected the init failure marker"
