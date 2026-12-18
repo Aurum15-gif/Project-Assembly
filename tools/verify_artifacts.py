@@ -714,7 +714,7 @@ def validate_boot_planner_paging_validation(kernel: bytes, map_text: str, text_s
         target = start + offset + length + displacement
         expected_target = reject if symbol == "boot_map_plan_build.plan_paging" else _map_value(map_text, symbol)
         if target != expected_target or not text_start <= target < text_end:
-            fail("paging validation branch target disagrees with linker map (certificate relocation)")
+            fail("linked paging validation certificate branch target disagrees with linker map")
 
     stores = (
         (0x0D, 10, 2, "boot_map_plan_helper_status"),
@@ -742,13 +742,13 @@ def validate_boot_planner_paging_validation(kernel: bytes, map_text: str, text_s
     for offset, length, displacement_offset, symbol in stores:
         if displacement_offset == 3:
             if kernel[start + offset:start + offset + 3] != b"\x48\xc7\x05":
-                fail("paging validation QWORD diagnostic store opcode is inconsistent")
+                fail("linked paging validation certificate QWORD diagnostic store opcode is inconsistent")
         elif kernel[start + offset:start + offset + 2] != b"\xc7\x05":
-            fail("paging validation DWORD diagnostic store opcode is inconsistent")
+            fail("linked paging validation certificate DWORD diagnostic store opcode is inconsistent")
         displacement = struct.unpack_from("<i", kernel, start + offset + displacement_offset)[0]
         target = start + offset + length + displacement
         if target != _map_value(map_text, symbol):
-            fail("paging validation diagnostic store target disagrees with linker map (certificate relocation)")
+            fail("linked paging validation certificate diagnostic store target disagrees with linker map")
 
 
 
