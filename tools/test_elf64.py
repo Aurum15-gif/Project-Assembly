@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Host reference tests for bounded static ELF64 load-plan validation."""
+"""Host reference tests for bounded static and PIE ELF64 load planning."""
 from __future__ import annotations
 
 import struct
