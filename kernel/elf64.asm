@@ -2392,6 +2392,7 @@ kernel_elf64_materialize_backing:
     add rsi, [rsp + BACK_LOCAL_FILE_OFFSET]
     jc .back_populate_failed
     mov [rsp + BACK_LOCAL_SOURCE], rsi
+    mov rdi, [rsp + BACK_LOCAL_DEST]
     mov rcx, [rsp + BACK_LOCAL_FILE_SIZE]
     cld
     rep movsb
