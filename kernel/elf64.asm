@@ -698,8 +698,45 @@ kernel_elf64_build_page_plan:
     cmp dword [rbx + ELF64_LOAD_PLAN.reserved], 0
     jne .pg_invalid
     cmp dword [rbx + ELF64_LOAD_PLAN.image_type], ELF64_ET_EXEC
-    je .pg_type_valid
+    je .pg_static_metadata
     cmp dword [rbx + ELF64_LOAD_PLAN.image_type], ELF64_ET_DYN
+    jne .pg_invalid
+    cmp qword [rbx + ELF64_LOAD_PLAN.load_bias], 0
+    je .pg_invalid
+    test qword [rbx + ELF64_LOAD_PLAN.load_bias], ELF64_PAGE_MASK
+    jnz .pg_invalid
+    cmp qword [rbx + ELF64_LOAD_PLAN.dynamic_size], 0
+    je .pg_invalid
+    mov rax, [rbx + ELF64_LOAD_PLAN.dynamic_offset]
+    add rax, [rbx + ELF64_LOAD_PLAN.dynamic_size]
+    jc .pg_invalid
+    cmp rax, [rbx + ELF64_LOAD_PLAN.image_size]
+    ja .pg_invalid
+    mov rax, [rbx + ELF64_LOAD_PLAN.dynamic_virtual_address]
+    cmp rax, ELF64_USER_MIN_ADDRESS
+    jb .pg_invalid
+    cmp rax, ELF64_USER_ADDRESS_LIMIT
+    jae .pg_invalid
+    cmp qword [rbx + ELF64_LOAD_PLAN.interpreter_size], 0
+    je .pg_type_valid
+    mov rax, [rbx + ELF64_LOAD_PLAN.interpreter_offset]
+    add rax, [rbx + ELF64_LOAD_PLAN.interpreter_size]
+    jc .pg_invalid
+    cmp rax, [rbx + ELF64_LOAD_PLAN.image_size]
+    ja .pg_invalid
+    jmp .pg_type_valid
+.pg_static_metadata:
+    cmp qword [rbx + ELF64_LOAD_PLAN.load_bias], 0
+    jne .pg_invalid
+    cmp qword [rbx + ELF64_LOAD_PLAN.interpreter_offset], 0
+    jne .pg_invalid
+    cmp qword [rbx + ELF64_LOAD_PLAN.interpreter_size], 0
+    jne .pg_invalid
+    cmp qword [rbx + ELF64_LOAD_PLAN.dynamic_offset], 0
+    jne .pg_invalid
+    cmp qword [rbx + ELF64_LOAD_PLAN.dynamic_size], 0
+    jne .pg_invalid
+    cmp qword [rbx + ELF64_LOAD_PLAN.dynamic_virtual_address], 0
     jne .pg_invalid
 .pg_type_valid:
     mov r15d, [rbx + ELF64_LOAD_PLAN.segment_count]
