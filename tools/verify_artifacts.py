@@ -80,6 +80,7 @@ LINUX_TASK_IDENTITY_READ_HEX = ROOT / "formal" / "ProjectAssembly" / "LinuxTaskI
 ELF_INTERPRETER_PATH_COPY_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfInterpreterPathCopy.hex"
 ELF_INTERPRETER_PAIR_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfInterpreterPair.hex"
 ECAM_WIDTH_HEX = ROOT / "formal" / "ProjectAssembly" / "EcamWidth.hex"
+BUCKET_DELTA_TAIL_HEX = ROOT / "formal" / "ProjectAssembly" / "BucketDeltaTail.hex"
 PAGING_CANONICAL_HEX = ROOT / "formal" / "ProjectAssembly" / "PagingCanonical.hex"
 ELF_INTERPRETER_REBASE_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfInterpreterPlacement.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
@@ -2063,6 +2064,21 @@ def validate_elf_interpreter_pair(kernel: bytes, map_text: str, text_start: int,
 
 
 
+def validate_bucket_delta_tails(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind the shared bucket-delta clamp/count tail at both production entries."""
+    expected = bytes.fromhex(BUCKET_DELTA_TAIL_HEX.read_text(encoding="ascii"))
+    for function, clamp in (
+        ("boot_map_bucket_delta", "bucket_first"),
+        ("direct_map_install_bucket_delta", "bucket_clamp_done"),
+    ):
+        start = _map_value(map_text, function) + 37
+        join = _map_value(map_text, f"{function}.{clamp}")
+        if len(expected) != 36 or join != start + 18 or not text_start <= start < start + 36 <= text_end:
+            fail(f"{function} bucket-delta tail certificate window is invalid")
+        if kernel[start:start + 36] != expected:
+            fail(f"linked {function} bucket-delta tail differs from its Lean certificate")
+
+
 def validate_paging_canonical(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Bind the complete linked canonical-address check to PagingCanonical.lean."""
     start = _map_value(map_text, "paging_smp_is_canonical")
@@ -2237,6 +2253,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_elf_interpreter_rebase(kernel, map_text, text_address, text_address + text_size)
     validate_ecam_width(kernel, map_text, text_address, text_address + text_size)
     validate_paging_canonical(kernel, map_text, text_address, text_address + text_size)
+    validate_bucket_delta_tails(kernel, map_text, text_address, text_address + text_size)
     coverage = certificate_coverage(kernel.read_ranges, map_text, text_address, text_address + text_size)
     kernel = plain_kernel
 

@@ -1,0 +1,13 @@
+# M632 — Linked bucket-delta clamp/count tail
+
+Proof-only continuation of M622. A common 36-byte instruction window is
+bound at both production helper entries. The modeled count specification
+uses natural-number subtraction and accounts for a previous bucket of
+2^64-1. The artifact regression mutates each certified byte independently.
+
+The instruction-boundary model assumes incoming scalar bucket registers,
+word-sized previous and last+1, and the validity predicate. Earlier guards,
+shifts, RDX publication, caller behavior, hardware and RET transfer remain
+unproved. No production instructions or existing tests removed.
+
+Validation: exact-head Actions pending. No local checks run.
