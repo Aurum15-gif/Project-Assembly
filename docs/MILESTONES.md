@@ -685,3 +685,5 @@ Notes:
 | M596 | Inspect the pinned Debian init ELF contract | [progress note](progress/assembly-m596-progress-info.txt) |
 | M597 | Plan bounded PIE images and dynamic ELF metadata | [progress note](progress/assembly-m597-progress-info.txt) |
 | M598 | Certify linked ELF initial-stack AT_BASE store | [progress note](progress/assembly-m598-progress-info.txt) |
+| M599 | Carry interpreter base into AT_BASE | [progress note](progress/assembly-m599-progress-info.txt) |
+| M600 | Resolve and validate PT_INTERP target image | [progress note](progress/assembly-m600-progress-info.txt) |
