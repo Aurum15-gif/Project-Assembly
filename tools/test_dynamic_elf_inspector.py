@@ -34,12 +34,12 @@ DT_TEXTREL = 22
 DT_RELA_FORMAT = 7
 
 
-def make_dynamic_elf(*, include_null: bool = True) -> bytearray:
+def make_dynamic_elf(*, include_null: bool = True, include_tls: bool = False) -> bytearray:
     image = bytearray(IMAGE_SIZE)
     image[:8] = b"\x7fELF\x02\x01\x01\x00"
     struct.pack_into(
         "<HHIQQQIHHHHHH", image, 16,
-        3, 62, 1, BASE + 0x100, 64, 0, 0, 64, 56, 2, 0, 0, 0,
+        3, 62, 1, BASE + 0x100, 64, 0, 0, 64, 56, 3 if include_tls else 2, 0, 0, 0,
     )
     struct.pack_into("<IIQQQQQQ", image, 64, 1, 5, 0, BASE, 0, IMAGE_SIZE, 0x600, 0x1000)
     dynamic_entries = [
@@ -57,6 +57,8 @@ def make_dynamic_elf(*, include_null: bool = True) -> bytearray:
         struct.pack_into("<qQ", image, DYNAMIC_OFFSET + index * 16, tag, value)
     dynamic_size = len(dynamic_entries) * 16
     struct.pack_into("<IIQQQQQQ", image, 64 + 56, 2, 4, DYNAMIC_OFFSET, DYNAMIC_VA, 0, dynamic_size, dynamic_size, 8)
+    if include_tls:
+        struct.pack_into("<IIQQQQQQ", image, 64 + 112, 7, 4, 0x480, BASE + 0x480, 0, 16, 32, 8)
     image[STRTAB_OFFSET:STRTAB_OFFSET + 21] = b"\0libc.so.6\0libm.so.6\0"
     struct.pack_into("<QQq", image, RELA_OFFSET, BASE + 0x450, (1 << 32) | 6, 0)
     struct.pack_into("<QQq", image, JMPREL_OFFSET, BASE + 0x458, (2 << 32) | 7, 0)
@@ -79,18 +81,16 @@ class DynamicElfInspectorTests(unittest.TestCase):
         self.assertIn("R_X86_64_JUMP_SLOT:1", contract.report())
 
     def test_reports_gnu_hash_and_tls_without_sysv_hash(self) -> None:
-        image = make_dynamic_elf()
+        image = make_dynamic_elf(include_tls=True)
         # Replace DT_HASH with a bounded GNU-hash header and its arrays.
         for index in range(14):
             tag, value = struct.unpack_from("<qQ", image, DYNAMIC_OFFSET + index * 16)
             if tag == DT_HASH:
                 struct.pack_into("<qQ", image, DYNAMIC_OFFSET + index * 16, 0x6FFFFEF5, BASE + HASH_OFFSET)
         struct.pack_into("<IIII", image, HASH_OFFSET, 1, 1, 1, 5)
-        # The synthetic PT_TLS header is not needed here; add it by changing
-        # the second program header's type, then retain PT_DYNAMIC coverage
-        # through the first PT_LOAD.
         contract = inspect_dynamic_contract(image)
         self.assertEqual(contract.hash_tables, ("GNU",))
+        self.assertTrue(contract.has_tls)
 
     def test_rejects_missing_dynamic_terminator(self) -> None:
         with self.assertRaisesRegex(ValueError, "DT_NULL"):
