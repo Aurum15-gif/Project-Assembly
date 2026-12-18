@@ -1705,12 +1705,21 @@ kernel_elf64_combine_page_plans:
 
 .combine_copy:
     test ebp, ebp
-    jz .combine_invalid_final
+    jnz .combine_main_entry_found
+    mov eax, 0x21
+    jmp .combine_clear
+.combine_main_entry_found:
     test r11d, r11d
-    jz .combine_invalid_final
+    jnz .combine_interpreter_entry_found
+    mov eax, 0x22
+    jmp .combine_clear
+.combine_interpreter_entry_found:
     mov rax, [rsp + 80]
     cmp rax, [rsp + 40]
-    jne .combine_invalid_final
+    je .combine_page_sum_valid
+    mov eax, 0x23
+    jmp .combine_clear
+.combine_page_sum_valid:
     mov rdi, r14
     xor eax, eax
     mov ecx, ELF64_PAGE_PLAN_size / 8
