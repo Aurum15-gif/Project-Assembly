@@ -12429,7 +12429,11 @@ kernel_run_init:
     test eax, eax
     jnz .init_failed_status
     cmp dword [rel kernel_elf64_combined_backing_plan + ELF64_BACKING_PLAN.flags], ELF64_BACKING_PLAN_FLAG_VALID
-    jne .init_failed_status
+    je .init_backing_valid
+    mov ebx, 0x485
+    mov eax, ELF64_STATUS_INVALID
+    jmp .init_failed_status
+.init_backing_valid:
     mov eax, ELF64_STATUS_OK
     jmp .init_failed_status
 .init_pt_interp_invalid:
