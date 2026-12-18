@@ -333,7 +333,7 @@ kernel_elf64_build_plan:
     test rax, rax
     jz .invalid
     cmp rax, [r14 + ELF64_PHDR_MEMSZ]
-    ja .invalid
+    jne .invalid
     test rax, 15
     jnz .invalid
     mov rdx, [r14 + ELF64_PHDR_OFFSET]
