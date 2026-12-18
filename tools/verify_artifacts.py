@@ -68,6 +68,7 @@ BOOT_CACHE_CAPTURE_VARIABLE_READ_HEX = ROOT / "formal" / "ProjectAssembly" / "Bo
 BOOT_CACHE_CAPTURE_VARIABLE_NORMALIZE_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheCaptureVariableNormalize.hex"
 ELF_STACK_AT_BASE_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfStackAtBase.hex"
 ELF_DYNAMIC_AT_BASE_ZERO_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfDynamicAtBaseZero.hex"
+ELF_DYNAMIC_AT_BASE_LOAD_STORE_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfDynamicAtBaseLoadStore.hex"
 ELF_RELATIVE_RELOCATION_STORE_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfRelativeRelocationStore.hex"
 ELF_INTERPRETER_PATH_COPY_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfInterpreterPathCopy.hex"
 ELF_INTERPRETER_PAIR_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfInterpreterPair.hex"
@@ -1828,6 +1829,16 @@ def validate_elf_dynamic_at_base_zero(kernel: bytes, map_text: str, text_start: 
         fail("linked ELF dynamic-init AT_BASE zero differs from its certificate")
 
 
+def validate_elf_dynamic_at_base_load_store(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind the dynamic-init interpreter-load-bias copy to its Lean certificate."""
+    start = _map_value(map_text, "kernel_run_init.dynamic_interp_base_load_store_instruction")
+    expected = bytes.fromhex(ELF_DYNAMIC_AT_BASE_LOAD_STORE_HEX.read_text(encoding="ascii"))
+    if len(expected) != 8 or not text_start <= start < start + 8 <= text_end:
+        fail("ELF dynamic-init AT_BASE load/store certificate window is invalid")
+    if kernel[start:start + 8] != expected:
+        fail("linked ELF dynamic-init AT_BASE load/store differs from its certificate")
+
+
 def validate_elf_relative_relocation_store(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Bind the RELATIVE relocation's eight-byte publication store to Lean."""
     start = _map_value(
@@ -2003,6 +2014,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_cache_capture_variable_normalize(kernel, map_text, text_address, text_address + text_size)
     validate_elf_stack_at_base_store(kernel, map_text, text_address, text_address + text_size)
     validate_elf_dynamic_at_base_zero(kernel, map_text, text_address, text_address + text_size)
+    validate_elf_dynamic_at_base_load_store(kernel, map_text, text_address, text_address + text_size)
     validate_elf_relative_relocation_store(kernel, map_text, text_address, text_address + text_size)
     validate_elf_interpreter_path_copy(kernel, map_text, text_address, text_address + text_size)
     validate_elf_interpreter_pair(kernel, map_text, text_address, text_address + text_size)

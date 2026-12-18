@@ -69,6 +69,7 @@ from verify_artifacts import (
     BOOT_CACHE_CAPTURE_VARIABLE_NORMALIZE_HEX,
     ELF_STACK_AT_BASE_HEX,
     ELF_DYNAMIC_AT_BASE_ZERO_HEX,
+    ELF_DYNAMIC_AT_BASE_LOAD_STORE_HEX,
     ELF_RELATIVE_RELOCATION_STORE_HEX,
     ELF_INTERPRETER_PATH_COPY_HEX,
     ELF_INTERPRETER_PAIR_HEX,
@@ -119,6 +120,7 @@ from verify_artifacts import (
     validate_boot_cache_capture_variable_read,
     validate_boot_cache_capture_variable_normalize,
     validate_elf_interpreter_path_copy,
+    validate_elf_dynamic_at_base_load_store,
     validate_elf_relative_relocation_store,
     validate_elf_interpreter_rebase,
     validate_kernel,
@@ -626,7 +628,8 @@ def make_kernel_and_map(*, empty_data: bool = False, entry: int = 0x1000) -> tup
         "              20               20        0     1         __kernel_header_end = .",
         "            1000             1000    4f000  4096 .text",
         "            1000             1000        0     1                 kernel_entry",
-        "            1200             1200        0     1                 kernel_run_init.dynamic_interp_base_zero_instruction",
+        "            1200             1200        0     1                 kernel_run_init.static_interp_base_zero_instruction",
+        "            1210             1210        0     1                 kernel_run_init.dynamic_interp_base_load_store_instruction",
         "           50000            50000     1000  4096 .rodata",
         "           51000            51000        0     1         __kernel_data_start = .",
         f"           51000            51000 {data_size:5x}  4096 .data",
@@ -638,10 +641,22 @@ def make_kernel_and_map(*, empty_data: bool = False, entry: int = 0x1000) -> tup
         f"           {BSS_END:5x}            {BSS_END:5x}        0     1 __kernel_memory_size = __kernel_memory_end - __image_start",
     ]
     image[0x1200:0x1208] = bytes.fromhex(ELF_DYNAMIC_AT_BASE_ZERO_HEX.read_text(encoding="ascii"))
+    image[0x1210:0x1218] = bytes.fromhex(ELF_DYNAMIC_AT_BASE_LOAD_STORE_HEX.read_text(encoding="ascii"))
     return with_validator(image, "\n".join(map_lines) + "\n")
 
 
 class ArtifactVerifierTests(unittest.TestCase):
+    def test_dynamic_at_base_load_store_certificate_is_bound_to_linked_bytes(self) -> None:
+        image = bytearray(0x2000)
+        expected = bytes.fromhex(ELF_DYNAMIC_AT_BASE_LOAD_STORE_HEX.read_text(encoding="ascii"))
+        image[0x1210:0x1218] = expected
+        map_text = "1210 1210 0 1 kernel_run_init.dynamic_interp_base_load_store_instruction\\n"
+        validate_elf_dynamic_at_base_load_store(bytes(image), map_text, 0x1000, 0x2000)
+        image[0x1210] ^= 1
+        with self.assertRaisesRegex(ValueError, "linked ELF dynamic-init AT_BASE load/store differs"):
+            validate_elf_dynamic_at_base_load_store(bytes(image), map_text, 0x1000, 0x2000)
+
+
     def test_valid_ap_trampoline_page_passes(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "APTRAMP.BIN"
