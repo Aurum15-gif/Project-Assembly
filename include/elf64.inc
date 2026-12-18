@@ -1,6 +1,6 @@
-; Minimal, bounded ELF64 static-executable load-plan ABI.
-; Stage 4 initially validates PT_LOAD ranges; mapping and privilege transition
-; are separate milestones and must consume only a VALID plan.
+; Bounded ELF64 static and PIE load-plan ABI.
+; PT_LOAD ranges and dynamic metadata are validated separately from image
+; materialization, interpreter mapping, and privilege transition.
 
 %define ELF64_EHDR_SIZE                 64
 %define ELF64_PHDR_SIZE                 56
