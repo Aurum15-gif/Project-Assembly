@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M606)
+## Stage 7 status and next steps (M610)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -253,7 +253,12 @@ Debian userland needs much more, in roughly this order:
    the pinned fixture is built. This is inspection only: no new relocation or
    shared-library execution is claimed. Symbol resolution, GLOB_DAT/JUMP_SLOT,
    PLT binding and shared-library mapping remain unsupported. The optional
-   Debian login-shell acceptance test has not been rerun.
+   Debian login-shell acceptance test has not been rerun. M609 runs the
+   bounded inspector against the pinned Debian fixture: /sbin/init is PIE
+   ET_DYN with libselinux.so.1/libc.so.6 dependencies, 27 RELATIVE, 5 GLOB_DAT
+   and 104 JUMP_SLOT relocations; ld-linux has one IRELATIVE, four JUMP_SLOT
+   and RELR metadata. The opt-in QEMU login-shell diagnostic still stops at
+   init startup with status 0x58F; this is not a passing Stage 7 test.
 2. **Storage at Debian scale.** The ext4 snapshot is a 4 MiB arena with at
    most 128 nodes; a minimal Debian root has thousands of files. Replace it
    with on-demand inode, directory and block reads behind a page cache.
@@ -481,6 +486,11 @@ Debian userland needs much more, in roughly this order:
    `kernel_run_init`'s pipeline and `#!` handling; `wait4`/`waitid`,
    `exit_group` reaping, real PIDs and `getppid`; user processes on the
    scheduler.
+
+M610 begins the process work by introducing an explicit init-task identity
+record and routing getpid/gettid/getppid/getpgrp/getpgid/getsid through it.
+The record is still single-task and immutable; fork/clone, mutable PID
+allocation, wait/reap and scheduling remain future work.
 4. **Dynamic linking.** `PT_INTERP`: map `ld-linux-x86-64.so.2` and pass
    `AT_BASE`; file-backed `mmap` (`MAP_PRIVATE` and `MAP_SHARED`,
    `PROT_EXEC`), `mprotect`, and `munmap` that frees pages.

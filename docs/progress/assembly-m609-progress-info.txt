@@ -28,9 +28,23 @@ mapping.
 
 ## Validation
 
-Pending exact-head GitHub Actions:
+Exact-head commit `93b760cb1cde804b97566288f8efb068da6df93d` passed GitHub
+Actions run 4070 for native validation, Lean build, axiom audit and unchecked
+proof rejection. The opt-in Debian diagnostic also built the pinned fixture
+and reported the following actual ELF contract:
 
-- Native build and UEFI/QEMU validation.
-- Debian fixture construction and actual dynamic-contract report.
-- Lean warning-as-error build, theorem axiom audit and unchecked-proof
-  rejection fixture.
+- `/sbin/init`: PIE ET_DYN, entry `0x3b60`, four PT_LOAD segments,
+  DT_NEEDED `libselinux.so.1` and `libc.so.6`; DT_RELA includes 4
+  `R_X86_64_5`, 5 `R_X86_64_GLOB_DAT` and 27
+  `R_X86_64_RELATIVE`; DT_JMPREL contains 104
+  `R_X86_64_JUMP_SLOT`; maximum symbol index 114; GNU hash; no REL, RELR,
+  TEXTREL or PT_TLS.
+- `ld-linux-x86-64.so.2`: ET_DYN, entry `0x1aa50`, four PT_LOAD segments,
+  no DT_NEEDED; DT_RELA contains one `R_X86_64_IRELATIVE`; DT_JMPREL
+  contains four `R_X86_64_JUMP_SLOT`; maximum symbol index 35; SYSV and
+  GNU hashes; RELR present; no REL, TEXTREL or PT_TLS.
+
+The optional Debian QEMU login-shell diagnostic did not pass: it returned
+`KERNEL_FATAL`, and the serial log reports that `/init` could not be
+started with status `0x58F`. No login prompt was reached. This remains an
+unresolved Stage 7 blocker, not a successful acceptance test.

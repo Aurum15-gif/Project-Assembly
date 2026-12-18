@@ -44,10 +44,20 @@ docs/FORMAL_VERIFICATION.md for the complete trusted-component boundary.
 
 ## Validation
 
-Pending exact-head GitHub Actions:
+Implementation commit `d1135939c442850fb1fccd14ed196219cf07724e` passed GitHub
+Actions run 4064:
 
-- Host source, model, artifact-verifier and startup regressions.
-- NASM assembly, native link, OVMF/QEMU boot and synthetic interpreter entry.
-- CPL3 exit, NMI, machine-check and double-fault regressions.
+- Native assembly and link: passed.
+- Bounded host validation groups (audit, boot tests, build transaction,
+  firmware and memory): passed.
+- OVMF/QEMU boot, ext4 writeback and dynamic-init integration, including
+  synthetic interpreter entry and AT_BASE/AT_ENTRY checks: passed.
+- CPL3 write-return and invalid-exit-status regressions: passed.
+- NMI vector-2, machine-check vector-18 and double-fault vector-8 IST1
+  delivery regressions: passed.
 - Lean warning-as-error build, theorem axiom audit and unchecked-proof
-  rejection fixture.
+  rejection fixture: passed.
+- Optional Debian login-shell measurement: skipped; the Stage 7 done-when
+  test has not been rerun.
+
+The workflow completed successfully on the exact implementation commit.
