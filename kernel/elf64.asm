@@ -1750,10 +1750,12 @@ kernel_elf64_combine_page_plans:
     jz .combine_return
     test r14, 15
     jnz .combine_return
+    mov [rsp + 40], rax
     mov rdi, r14
-    xor edx, edx
+    xor eax, eax
     mov ecx, ELF64_PAGE_PLAN_size / 8
     rep stosq
+    mov eax, [rsp + 40]
 .combine_return:
     add rsp, 88
     pop r15
