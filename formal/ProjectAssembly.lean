@@ -86,3 +86,4 @@ import ProjectAssembly.BootCacheFixedTraversalReturn
 import ProjectAssembly.ElfStackAtBase
 import ProjectAssembly.ElfInterpreterPathCopy
 import ProjectAssembly.ElfInterpreterPair
+import ProjectAssembly.ElfInterpreterPlacement
