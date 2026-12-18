@@ -13,6 +13,7 @@ Changes
 - Auto-merge is restricted to PRs authored by `Aurum15-gif`.
 - Auto-merge independently requires successful native and Lean checks on the
   exact PR head SHA.
+- Native diagnostic artifacts expire after one day to limit storage use.
 - A branch-scoped bootstrap auto-merge job is used only for this migration PR:
   the existing `workflow_run` auto-merge workflow is read from `main` until
   the migration PR lands.
