@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Behavior tests for the self-hosted runner's GitHub REST auto-merge helper."""
+"""Behavior tests for the GitHub-hosted runner's GitHub REST auto-merge helper."""
 from __future__ import annotations
 
 import json
