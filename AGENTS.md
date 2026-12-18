@@ -158,9 +158,18 @@ Read this file at the start of every task. Follow the owner's decisions in
   squash-merges a ready, non-draft PR only when the Native build and UEFI boot
   validation workflow and the exact-head machine-checked Lean proof check both
   pass. Do not ask the owner whether to merge.
-- After every push, wait for that check on your PR. If it fails, read the
-  log, fix the branch, and push again before starting any new milestone. A
-  red PR never merges and blocks later work.
+- After every push, check validation on the exact PR head. Monitor CI in
+  the background at sensible intervals. Keep working while checks run.
+  Review the diff and proof assumptions, run independent local checks,
+  derive missing proof cases, and prepare tests or candidate Lean proofs
+  in scratch space. Prioritize useful implementation and proof work.
+  Do not block on a long polling loop while independent work is available.
+- On failure, prioritize the failing head immediately. Read the relevant
+  logs, diagnose the cause, push the correction and restart monitoring
+  on the new SHA. Never weaken checks or use empty commits.
+- Keep dependent work unpublished until required checks pass and auto-merge
+  completes. Verify the updated main, branch from it and reconcile scratch
+  work with the merged sources before publishing the next milestone.
 
 ## Validation commands
 
