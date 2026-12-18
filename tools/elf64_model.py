@@ -1166,6 +1166,9 @@ def combine_page_plans(main: PagePlan, interpreter: PagePlan) -> PagePlan:
             or segment.virtual_page_base & (ELF64_PAGE_SIZE - 1)
             or segment.page_count <= 0
             or segment.page_count > ELF64_MAX_USER_PAGES
+            or not (segment.map_flags & ELF64_PAGE_MAP_USER)
+            or segment.map_flags & ~(ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX)
+            or (segment.map_flags & ELF64_PAGE_MAP_WRITE and not segment.map_flags & ELF64_PAGE_MAP_NX)
         ):
             raise ElfPlanError(ELF64_STATUS_INVALID, "invalid combined page extent")
         end = segment.virtual_page_base + segment.page_count * ELF64_PAGE_SIZE
