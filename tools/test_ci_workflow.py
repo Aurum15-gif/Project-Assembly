@@ -109,6 +109,28 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         self.assertEqual(enforce["env"]["NATIVE_SCOPE_HOST"], "${{ steps.scope.outputs.host }}")
         self.assertEqual(enforce["env"]["NATIVE_SCOPE_BOOT"], "${{ steps.scope.outputs.boot }}")
 
+    def test_binding_only_host_step_propagates_verifier_status(self):
+        import yaml
+
+        steps = yaml.safe_load(self.source)["jobs"]["native-build-and-boot"]["steps"]
+        host = next(step for step in steps if step.get("id") == "host-validation")
+        self.assertEqual(host["env"]["BINDING_ONLY"], "${{ steps.scope.outputs.binding_only }}")
+        with tempfile.TemporaryDirectory() as root:
+            tools = Path(root) / "tools"
+            tools.mkdir()
+            output = Path(root) / "outputs"
+            env = dict(os.environ, RUNNER_TEMP=root, BINDING_ONLY="true", GITHUB_OUTPUT=str(output))
+            for code in (0, 17):
+                output.write_text("")
+                (tools / "test_artifact_verifier.py").write_text(f"raise SystemExit({code})")
+                result = subprocess.run(["bash", "-eo", "pipefail", "-c", host["run"]],
+                                        env=env, cwd=root, capture_output=True)
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertCountEqual(output.read_text().splitlines(), [
+                    f"{name}=skipped" for name in
+                    ("audit", "boot_tests", "build_transaction", "firmware", "memory")
+                ])
+
     def test_newer_pushes_cancel_obsolete_native_validation(self) -> None:
         self.assertIn("group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}", self.source)
         self.assertIn("cancel-in-progress: true", self.source)

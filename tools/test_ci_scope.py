@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import unittest
 
-from ci_scope import classify
+from ci_scope import binding_only, changed_paths, classify
+from contextlib import chdir
+from unittest.mock import patch
+import os
+import subprocess
 from invalidate_certificate_modules import invalidate
 from tempfile import TemporaryDirectory
 from pathlib import Path
@@ -15,7 +19,7 @@ class CiScopeTests(unittest.TestCase):
         self.assertEqual(classify(["formal/ProjectAssembly/EcamWidth.lean"]),
                          {"host": False, "boot": False, "lean": True})
 
-    def test_certificate_change_also_runs_the_host_verifier_tests(self):
+    def test_certificate_change_selects_native_and_proof_jobs(self):
         self.assertEqual(classify(["formal/ProjectAssembly/EcamWidth.hex"]),
                          {"host": True, "boot": False, "lean": True})
 
@@ -39,6 +43,14 @@ class CiScopeTests(unittest.TestCase):
                          {"host": True, "boot": True, "lean": True})
 
 
+    def test_binding_scope_excludes_mixed_native_changes(self):
+        paths = ["formal/Foo.lean", "formal/Foo.hex", "docs/status.md",
+                 "tools/verify_artifacts.py", "tools/test_artifact_verifier.py"]
+        self.assertTrue(binding_only(paths))
+        for extra in ("kernel/foo.asm", "Makefile", "tools/test_page_allocator.py"):
+            self.assertFalse(binding_only(paths + [extra]))
+        self.assertFalse(binding_only(["formal/Foo.lean"]))
+
     def test_init_boot_inputs_select_qemu(self):
         for path in ("tools/test_elf64.py", "tools/elf64_model.py",
                      "tools/fixtures/init_probe.asm", "tools/fixtures/dynamic_interpreter_entry.asm"):
@@ -47,6 +59,34 @@ class CiScopeTests(unittest.TestCase):
     def test_scope_and_cache_tools_require_lean(self):
         for name in ("ci_scope", "invalidate_certificate_modules"):
             self.assertTrue(classify([f"tools/{name}.py"])["lean"])
+
+
+class ChangeRangeTests(unittest.TestCase):
+    def test_push_includes_earlier_commits_and_rename_source(self):
+        with TemporaryDirectory() as root, chdir(root):
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-c", "user.name=Test", "-c", "user.email=test@example.org", *args],
+                    text=True,
+                ).strip()
+
+            git("init", "-q")
+            Path("kernel").mkdir()
+            Path("kernel/old.asm").write_text("ret")
+            git("add", ".")
+            git("commit", "-qm", "base")
+            before = git("rev-parse", "HEAD")
+            git("mv", "kernel/old.asm", "notes.md")
+            git("commit", "-qm", "move")
+            Path("notes.md").write_text("ret\n")
+            git("commit", "-qam", "docs")
+            with patch.dict(os.environ, GITHUB_EVENT_NAME="push", PUSH_BEFORE=before):
+                self.assertCountEqual(changed_paths(), ["kernel/old.asm", "notes.md"])
+                self.assertTrue(classify(changed_paths())["boot"])
+            with patch.dict(os.environ, GITHUB_EVENT_NAME="pull_request"):
+                self.assertEqual(changed_paths(), ["notes.md"])
+            with patch.dict(os.environ, GITHUB_EVENT_NAME="push", PUSH_BEFORE="0" * 40):
+                self.assertIsNone(changed_paths())
 
 
 class CertificateInvalidationTests(unittest.TestCase):
@@ -74,6 +114,10 @@ class CertificateInvalidationTests(unittest.TestCase):
             invalidate(formal, build)
             self.assertFalse(stale.exists())
             self.assertTrue(other.exists())
+            # A missing embedded file must never leave an old proof usable.
+            (src / "B.hex").unlink()
+            invalidate(formal, build)
+            self.assertFalse(other.exists())
 
 
 if __name__ == "__main__":

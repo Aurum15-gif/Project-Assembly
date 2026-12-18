@@ -184,6 +184,20 @@ class ScopedOutcomeTests(unittest.TestCase):
             outcomes[name] = "success"
             self.assertFalse(evaluate_outcomes(outcomes, host_in_scope=False, boot_in_scope=False)[0])
 
+    def test_certificate_verifier_is_required_even_when_other_groups_skip(self):
+        outcomes = self._outcomes("skipped", "skipped")
+        for name in ("bootstrap", "doctor", "native-build"):
+            outcomes[name] = "success"
+        env = {"NATIVE_STEP_" + k.upper().replace("-", "_"): v for k, v in outcomes.items()}
+        env.update(NATIVE_SCOPE_HOST="true", NATIVE_SCOPE_BOOT="false", NATIVE_BINDING_ONLY="true")
+        for result in ("success", "failure", "skipped", ""):
+            env["NATIVE_HOST_RESULT"] = result
+            proc = subprocess.run([sys.executable, str(SCRIPT)], env=env, capture_output=True)
+            self.assertEqual(proc.returncode == 0, result == "success", proc.stderr)
+        env.update(NATIVE_HOST_RESULT="success", NATIVE_STEP_NATIVE_BUILD="failure")
+        self.assertNotEqual(subprocess.run([sys.executable, str(SCRIPT)], env=env,
+                                           capture_output=True).returncode, 0)
+
     def test_host_only_requires_build(self):
         outcomes = self._outcomes("success", "skipped")
         self.assertTrue(evaluate_outcomes(outcomes, boot_in_scope=False)[0])

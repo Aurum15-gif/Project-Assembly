@@ -32,3 +32,13 @@ certificate invalidator. Disable that second restore and version the
 explicit cache namespace so no such entry is reused. The first build
 per cache scope may therefore be cold. Include the QEMU init fixture
 sources and imported ELF generators among boot inputs.
+
+The host audit and boot groups both invoked the workflow, auto-merge and
+scope tests. Keep the boot invocations and count every group in the
+exactly-once check. A temporary Git fixture covers a rename into docs,
+a multi-commit push and unavailable history.
+
+For changes limited to certificates, verifier code and their proofs or
+documentation, run native binding and the artifact verifier suite directly.
+The gate checks the verifier result and requires unrelated groups to skip.
+Any additional native input selects the normal host groups.
