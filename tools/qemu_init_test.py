@@ -12,8 +12,13 @@ CPL3, prints PA_INIT_PROBE_OK and exits with status 6 + argc. The boots:
 - script (M472): /init is "#!/init-link -x  y", and /init-link is a symlink
   to the probe, which runs with argv {"/init-link", "-x  y", "/init"} and
   exits with status 9.
-- missing-interpreter (M472): /init names an interpreter that does not
+- missing-interpreter (M472): /init names a script interpreter that does not
   exist, which the kernel must refuse with ENOENT.
+- dynamic-interpreter (M600): a PIE /init names a PT_INTERP ET_DYN file; the
+  kernel resolves and validates it, then deliberately stops before mapping.
+- dynamic-missing-interpreter (M600): PT_INTERP namespace lookup must report
+  ENOENT.
+- dynamic-static-interpreter (M600): a static ET_EXEC cannot satisfy PT_INTERP.
 """
 from __future__ import annotations
 
@@ -21,6 +26,7 @@ import argparse
 import gzip
 import re
 import subprocess
+import struct
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -45,6 +51,10 @@ SCRIPT_EXIT_STATUS = 9
 NOT_EXECUTABLE_STATUS = 0x200 | 13
 # Stage 0xB (the #! interpreter) with ENOENT (2).
 MISSING_INTERPRETER_STATUS = 0xB00 | 2
+PT_INTERP_LOOKUP_MISSING_STATUS = 0x420 | 2
+PT_INTERP_INVALID_TARGET_STATUS = 0x450 | 3
+PT_INTERP_VALIDATED_STATUS = 0x460 | 3
+PT_INTERP_PATH = b"/lib64/ld-linux-x86-64.so.2\\x00"
 SCRIPT = b"#!/init-link -x  y \nthe probe ignores this line\n"
 MISSING_INTERPRETER_SCRIPT = b"#!/missing/sh\n"
 
@@ -56,6 +66,9 @@ class InitCase:
     exit_status: int | None
     failure_status: int | None
     script: bytes | None = None
+    dynamic: bool = False
+    interpreter: bool = True
+    static_interpreter: bool = False
 
 
 CASES = (
@@ -63,6 +76,9 @@ CASES = (
     InitCase("not-executable", 0o100644, None, NOT_EXECUTABLE_STATUS),
     InitCase("script", 0o100755, SCRIPT_EXIT_STATUS, None, SCRIPT),
     InitCase("missing-interpreter", 0o100755, None, MISSING_INTERPRETER_STATUS, MISSING_INTERPRETER_SCRIPT),
+    InitCase("dynamic-interpreter", 0o100755, None, PT_INTERP_VALIDATED_STATUS, dynamic=True),
+    InitCase("dynamic-missing-interpreter", 0o100755, None, PT_INTERP_LOOKUP_MISSING_STATUS, dynamic=True, interpreter=False),
+    InitCase("dynamic-static-interpreter", 0o100755, None, PT_INTERP_INVALID_TARGET_STATUS, dynamic=True, static_interpreter=True),
 )
 
 
@@ -75,14 +91,51 @@ def build_probe(directory: Path) -> Path:
     return probe
 
 
+def make_dynamic_elf(interpreter: bytes | None) -> bytes:
+    """Create a bounded PIE main or ld-linux-shaped ET_DYN validation fixture."""
+    rows = [
+        (1, 5, 0, 0, 0, 0x1000, 0x1000, 0x1000),
+        (1, 6, 0x2000, 0x2000, 0, 0x100, 0x100, 0x1000),
+    ]
+    if interpreter is not None:
+        rows.append((3, 4, 0x300, 0x300, 0, len(interpreter), len(interpreter), 1))
+    rows.append((2, 6, 0x2080, 0x2080, 0, 32, 32, 8))
+    image = bytearray(0x3000)
+    image[:16] = b"\\x7fELF" + bytes((2, 1, 1, 0, 0)) + bytes(7)
+    struct.pack_into(
+        "<HHIQQQIHHHHHH", image, 16,
+        3, 62, 1, 0x200, 64, 0, 0, 64, 56, len(rows), 64, 0, 0,
+    )
+    for index, row in enumerate(rows):
+        struct.pack_into("<IIQQQQQQ", image, 64 + index * 56, *row)
+    if interpreter is not None:
+        image[0x300:0x300 + len(interpreter)] = interpreter
+    return bytes(image)
+
+
 def make_image(directory: Path, probe: Path, case: InitCase) -> Path:
-    """Copy the boot fixture and store the case's /init, owned by root. A
-    script case stores the probe as /init-probe, behind the /init-link
-    symlink, and the script as /init."""
+    """Copy the boot fixture and store /init plus an optional PT_INTERP target."""
     image = directory / "nvme-ext4-init.img"
     image.write_bytes(gzip.decompress(NVME_EXT4_FIXTURE.read_bytes()))
     mode = case.mode
-    if case.script is None:
+    if case.dynamic:
+        main_image = directory / "init-dynamic"
+        main_image.write_bytes(make_dynamic_elf(PT_INTERP_PATH))
+        commands = [f"write {main_image} init"]
+        if case.interpreter:
+            commands.append("mkdir /lib64")
+            interpreter_image = directory / "interpreter"
+            if case.static_interpreter:
+                interpreter_image.write_bytes(probe.read_bytes())
+            else:
+                interpreter_image.write_bytes(make_dynamic_elf(None))
+            commands += [
+                f"write {interpreter_image} /lib64/ld-linux-x86-64.so.2",
+                "set_inode_field /lib64/ld-linux-x86-64.so.2 mode 0100755",
+                "set_inode_field /lib64/ld-linux-x86-64.so.2 uid 0",
+                "set_inode_field /lib64/ld-linux-x86-64.so.2 gid 0",
+            ]
+    elif case.script is None:
         commands = [f"write {probe} init"]
     else:
         script = directory / "init.sh"
