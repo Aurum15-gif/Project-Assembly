@@ -1,0 +1,18 @@
+# M619 — Shared x86 subset and the complete canonical-address check
+
+X86Subset.lean adds a shared decoder and executor for register-only
+instructions on the eight legacy registers (CMP/MOV/SUB/XOR, SHL/SAR by CL,
+forward rel8 Jcc and RET), with only ZF and CF modeled. Unmodeled byte
+patterns decode to a fault, so a proof that never faults never relies on an
+instruction outside the subset.
+
+PagingCanonical.lean certifies all 40 bytes of paging_smp_is_canonical
+(kernel/mm/paging_smp.asm), executes them with X86Subset and proves that every
+input halts within 13 instructions and returns 1 exactly when ESI is 48 or 57
+and RDI is canonical for that width (refines_spec, linked_refines_spec). The
+SHL/SAR round trip is proved equal to the two-halves definition of
+canonicality for both widths.
+
+Trusted: the X86Subset decoder and instruction effects, the assembler and
+post-link byte binding, and RET's control transfer. Callers are not covered.
+Validation: exact-head GitHub Actions (no local checks, per AGENTS.md).
