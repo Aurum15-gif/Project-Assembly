@@ -11,7 +11,7 @@ from inspect_debian_elf import inspect_debian_root
 from elf64_model import (
     ELF64_DYN_LOAD_BASE, ELF64_INTERP_LOAD_BASE, ELF64_PROCESS_HEAP_PAGE_COUNT,
     ELF64_PROCESS_MMAP_BASE, ELF64_PAGE_SIZE, ELF64_PT_DYNAMIC, ELF64_PT_INTERP,
-    copy_interpreter_path, place_interpreter_plan, validate_interpreter_pair,
+    copy_interpreter_path, combine_page_plans, place_interpreter_plan, validate_interpreter_pair,
     ELF64_PF_R, ELF64_PF_W, ELF64_PF_X,
 )
 
@@ -1309,6 +1309,54 @@ TWO_LOADS = [
     dict(DEFAULT_LOAD, p_offset=0, p_vaddr=0x402000, p_filesz=0, p_memsz=0x1800,
          p_flags=ELF64_PF_R | ELF64_PF_W),
 ]
+
+
+class Elf64CombinedPagePlanTests(unittest.TestCase):
+    def test_combines_disjoint_main_and_interpreter_page_ranges(self) -> None:
+        main = build_page_plan(build_load_plan(make_dynamic_pie()))
+        interpreter = build_page_plan(
+            place_interpreter_plan(
+                build_load_plan(make_dynamic_pie()),
+                build_load_plan(make_dynamic_pie(interpreter=None)),
+            )
+        )
+        combined = combine_page_plans(main, interpreter)
+        self.assertEqual(combined.entry_point, main.entry_point)
+        self.assertEqual(combined.image_size, max(main.image_size, interpreter.image_size))
+        self.assertEqual(combined.total_page_count, main.total_page_count + interpreter.total_page_count)
+        self.assertEqual(combined.segments, main.segments + interpreter.segments)
+
+    def test_rejects_cross_image_page_overlap(self) -> None:
+        main = build_page_plan(build_load_plan(make_dynamic_pie()))
+        interpreter = build_page_plan(
+            place_interpreter_plan(
+                build_load_plan(make_dynamic_pie()),
+                build_load_plan(make_dynamic_pie(interpreter=None)),
+            )
+        )
+        overlapping_segment = replace(
+            interpreter.segments[0],
+            virtual_page_base=main.segments[0].virtual_page_base,
+        )
+        overlapping = replace(interpreter, segments=(overlapping_segment,) + interpreter.segments[1:])
+        with self.assertRaisesRegex(ElfPlanError, "overlap"):
+            combine_page_plans(main, overlapping)
+
+    def test_rejects_capacity_and_invalid_main_entry(self) -> None:
+        main = build_page_plan(build_load_plan(make_dynamic_pie()))
+        interpreter = build_page_plan(
+            place_interpreter_plan(
+                build_load_plan(make_dynamic_pie()),
+                build_load_plan(make_dynamic_pie(interpreter=None)),
+            )
+        )
+        with self.assertRaises(ElfPlanError):
+            combine_page_plans(replace(main, entry_point=0x401000), interpreter)
+        with self.assertRaises(ElfPlanError):
+            combine_page_plans(
+                replace(main, total_page_count=ELF64_MAX_USER_PAGES),
+                interpreter,
+            )
 
 
 class ProcessStartTests(unittest.TestCase):
