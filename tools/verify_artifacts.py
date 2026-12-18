@@ -425,7 +425,7 @@ def validate_boot_context_init(kernel: bytes, map_text: str, text_start: int, te
         (51, 55, context), (56, 60, planner),
     ):
         if start + end + struct.unpack_from("<i", kernel, start + offset)[0] != target:
-            fail("boot-context initialization destination disagrees with linker symbol")
+            fail("boot-context initialization destination disagrees with linker symbol (certificate relocation)")
 
 
 
@@ -714,7 +714,7 @@ def validate_boot_planner_paging_validation(kernel: bytes, map_text: str, text_s
         target = start + offset + length + displacement
         expected_target = reject if symbol == "boot_map_plan_build.plan_paging" else _map_value(map_text, symbol)
         if target != expected_target or not text_start <= target < text_end:
-            fail("paging validation branch target disagrees with linker map")
+            fail("paging validation branch target disagrees with linker map (certificate relocation)")
 
     stores = (
         (0x0D, 10, 2, "boot_map_plan_helper_status"),
@@ -748,7 +748,7 @@ def validate_boot_planner_paging_validation(kernel: bytes, map_text: str, text_s
         displacement = struct.unpack_from("<i", kernel, start + offset + displacement_offset)[0]
         target = start + offset + length + displacement
         if target != _map_value(map_text, symbol):
-            fail("paging validation diagnostic store target disagrees with linker map")
+            fail("paging validation diagnostic store target disagrees with linker map (certificate relocation)")
 
 
 
@@ -784,13 +784,13 @@ def validate_boot_planner_cache_image(kernel: bytes, map_text: str, text_start: 
             fail("cache/image branch opcode is inconsistent")
         target = start + offset + 6 + struct.unpack_from("<i", kernel, start + offset + 2)[0]
         if target != _map_value(map_text, symbol) or not text_start <= target < text_end:
-            fail("cache/image branch target disagrees with linker map")
+            fail("cache/image branch target disagrees with linker map (certificate relocation)")
     for offset, modrm, symbol in lea_relocations:
         if kernel[start + offset:start + offset + 3] != bytes((0x48, 0x8D, modrm)):
             fail("cache/image LEA opcode is inconsistent")
         target = start + offset + 7 + struct.unpack_from("<i", kernel, start + offset + 3)[0]
         if target != _map_value(map_text, symbol):
-            fail("cache/image LEA target disagrees with linker map")
+            fail("cache/image LEA target disagrees with linker map (certificate relocation)")
     if _map_value(map_text, "__image_start") != 0:
         fail("cache/image base symbol must be image offset zero")
 def validate_boot_planner_output_init(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
@@ -831,7 +831,7 @@ def validate_boot_planner_section_calls(kernel: bytes, map_text: str, text_start
             relocations.append((offset + pos, 4))
             target = site + next_pc + struct.unpack_from("<i", kernel, site + pos)[0]
             if target != _map_value(map_text, symbol) or (is_text and not text_start <= target < text_end):
-                fail("planner section calls relative target disagrees with linker map")
+                fail("planner section calls relative target disagrees with linker map (certificate relocation)")
     _compare_linked_window(kernel, start, expected, relocations,
                             "linked planner section calls")
 
@@ -857,7 +857,7 @@ def validate_boot_planner_bootinfo_page(kernel: bytes, map_text: str, text_start
     for pos, next_pc, symbol, is_text in targets:
         target = start + next_pc + struct.unpack_from("<i", kernel, start + pos)[0]
         if target != _map_value(map_text, symbol) or (is_text and not text_start <= target < text_end):
-            fail("planner BootInfo page relative target disagrees with linker map")
+            fail("planner BootInfo page relative target disagrees with linker map (certificate relocation)")
 
 def validate_boot_planner_raw_map_page(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Bind raw-map rounding and emission stage, helper calls and rejection targets."""
@@ -884,7 +884,7 @@ def validate_boot_planner_raw_map_page(kernel: bytes, map_text: str, text_start:
     for pos, next_pc, symbol, is_text in targets:
         target = start + next_pc + struct.unpack_from("<i", kernel, start + pos)[0]
         if target != _map_value(map_text, symbol) or (is_text and not text_start <= target < text_end):
-            fail("planner raw-map page relative target disagrees with linker map")
+            fail("planner raw-map page relative target disagrees with linker map (certificate relocation)")
 
 def validate_boot_planner_ap_page(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Bind optional AP trampoline page guards and callback destinations."""
@@ -915,7 +915,7 @@ def validate_boot_planner_ap_page(kernel: bytes, map_text: str, text_start: int,
     for pos, width, next_pc, symbol in targets:
         target = start + next_pc + struct.unpack_from("<b" if width == 1 else "<i", kernel, start + pos)[0]
         if target != _map_value(map_text, symbol) or (symbol != "boot_map_plan_failure_stage" and not text_start <= target < text_end):
-            fail("planner AP page relative target disagrees with linker map")
+            fail("planner AP page relative target disagrees with linker map (certificate relocation)")
 
 def validate_boot_planner_acpi_loop(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Bind the ACPI descriptor enumeration, back edge and callback destinations."""
@@ -944,7 +944,7 @@ def validate_boot_planner_acpi_loop(kernel: bytes, map_text: str, text_start: in
     for pos, width, next_pc, symbol in targets:
         target = start + next_pc + struct.unpack_from("<b" if width == 1 else "<i", kernel, start + pos)[0]
         if target != _map_value(map_text, symbol) or (symbol != "boot_map_plan_failure_stage" and not text_start <= target < text_end):
-            fail("planner ACPI loop relative target disagrees with linker map")
+            fail("planner ACPI loop relative target disagrees with linker map (certificate relocation)")
 
 def validate_boot_planner_framebuffer(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Bind framebuffer rounding, overlap diagnostic, guards and callback destinations."""
@@ -972,7 +972,7 @@ def validate_boot_planner_framebuffer(kernel: bytes, map_text: str, text_start: 
     for pos, width, next_pc, symbol, is_text in targets:
         target = start + next_pc + struct.unpack_from("<b" if width == 1 else "<i", kernel, start + pos)[0]
         if target != _map_value(map_text, symbol) or (is_text and not text_start <= target < text_end):
-            fail("planner framebuffer relative target disagrees with linker map")
+            fail("planner framebuffer relative target disagrees with linker map (certificate relocation)")
 
 def validate_boot_planner_seal(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Bind planner normalization, estimation and final sealing destinations."""
@@ -1007,7 +1007,7 @@ def validate_boot_planner_seal(kernel: bytes, map_text: str, text_start: int, te
     for pos, width, next_pc, symbol, is_text in targets:
         target = start + next_pc + struct.unpack_from("<b" if width == 1 else "<i", kernel, start + pos)[0]
         if target != _map_value(map_text, symbol) or (is_text and not text_start <= target < text_end):
-            fail("planner sealing relative target disagrees with linker map")
+            fail("planner sealing relative target disagrees with linker map (certificate relocation)")
 def validate_boot_planner_return(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Bind planner error dispatcher and framed/frameless return."""
     planner = _map_value(map_text, "boot_map_plan_build")
@@ -1085,7 +1085,7 @@ def validate_boot_descriptor_preflight(kernel: bytes, map_text: str, text_start:
     for pos, width, next_pc, symbol, is_text in targets:
         target = start + next_pc + struct.unpack_from("<i", kernel, start + pos)[0]
         if target != _map_value(map_text, symbol) or (is_text and not text_start <= target < text_end):
-            fail("descriptor preflight relative target disagrees with linker map")
+            fail("descriptor preflight relative target disagrees with linker map (certificate relocation)")
     if start + 250 != _map_value(map_text, "boot_map_descriptor_find.descriptor_loop"):
         fail("descriptor preflight loop boundary disagrees with linker map")
 
@@ -1120,7 +1120,7 @@ def validate_boot_descriptor_scan(kernel: bytes, map_text: str, text_start: int,
     for pos, width, next_pc, symbol, is_text in targets:
         target = start + next_pc + struct.unpack_from("<b" if width == 1 else "<i", kernel, start + pos)[0]
         if target != _map_value(map_text, symbol) or (is_text and not text_start <= target < text_end):
-            fail("descriptor scan relative target disagrees with linker map")
+            fail("descriptor scan relative target disagrees with linker map (certificate relocation)")
     for offset, symbol in (
         (0, "boot_map_descriptor_find.descriptor_loop"),
         (136, "boot_map_descriptor_find.descriptor_next"),
