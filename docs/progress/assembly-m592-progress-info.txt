@@ -42,3 +42,19 @@ pending on the updated exact PR head:
 - Lean 4.37 build with warnings treated as errors.
 - Theorem axiom audit and unchecked-proof rejection fixture.
 - Native workflow rerun after the proof-only correction.
+
+## Follow-up validation
+
+The first exact-head Lean run at commit `6bc9661f` failed in
+`BootCacheCaptureVariableNormalize.lean`. The combined `simp_all` proof
+exceeded Lean's 200,000-heartbeat limit in `accepted_spec`; the WC
+delegation theorem also needed an explicit equality between
+`baseRaw % 2^32 % 256` and `baseRaw % 256`. The axiom audit and unchecked
+proof fixture were skipped because the build failed.
+
+The correction at `b6f2fb22` separates guard execution from normalization
+execution, keeps the first simplification scoped to the guard listing, and
+uses the accepted-path arithmetic predicates only for the normalization
+listing. The WC proof now states the nested-modulo identity explicitly.
+Revalidation on the new exact PR head is required; no formal check has yet
+passed for M592.
