@@ -685,31 +685,31 @@ kernel_elf64_test_dynamic_plan:
     lea rsi, [rel kernel_elf64_dynamic_test_interpreter_plan]
     call kernel_elf64_interpreter_plan_is_acceptable
     test eax, eax
-    jz .dynamic_test_fail
+    jz .dynamic_test_fail_pair
     lea rdi, [rel kernel_elf64_dynamic_test_plan]
     lea rsi, [rel kernel_elf64_dynamic_test_interpreter_plan]
     call kernel_elf64_place_interpreter_plan
     test eax, eax
-    jnz .dynamic_test_fail
+    jnz .dynamic_test_fail_place
     cmp qword [rel kernel_elf64_dynamic_test_interpreter_plan + ELF64_LOAD_PLAN.load_bias], ELF64_INTERP_LOAD_BASE
-    jne .dynamic_test_fail
+    jne .dynamic_test_fail_fields
     cmp qword [rel kernel_elf64_dynamic_test_interpreter_plan + ELF64_LOAD_PLAN.entry_point], (ELF64_INTERP_LOAD_BASE + 0x200)
-    jne .dynamic_test_fail
+    jne .dynamic_test_fail_fields
     cmp qword [rel kernel_elf64_dynamic_test_interpreter_plan + ELF64_LOAD_PLAN.dynamic_virtual_address], (ELF64_INTERP_LOAD_BASE + 0x400)
-    jne .dynamic_test_fail
+    jne .dynamic_test_fail_fields
     cmp qword [rel kernel_elf64_dynamic_test_interpreter_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.virtual_address], ELF64_INTERP_LOAD_BASE
-    jne .dynamic_test_fail
+    jne .dynamic_test_fail_fields
     lea rdi, [rel kernel_elf64_dynamic_test_interpreter_plan]
     lea rsi, [rel kernel_elf64_dynamic_test_interpreter_page_plan]
     call kernel_elf64_build_page_plan
     test eax, eax
-    jnz .dynamic_test_fail
+    jnz .dynamic_test_fail_page
     cmp dword [rel kernel_elf64_dynamic_test_interpreter_page_plan + ELF64_PAGE_PLAN.segment_count], 1
-    jne .dynamic_test_fail
+    jne .dynamic_test_fail_page
     cmp qword [rel kernel_elf64_dynamic_test_interpreter_page_plan + ELF64_PAGE_PLAN.entry_point], (ELF64_INTERP_LOAD_BASE + 0x200)
-    jne .dynamic_test_fail
+    jne .dynamic_test_fail_page
     cmp qword [rel kernel_elf64_dynamic_test_interpreter_page_plan + ELF64_PAGE_PLAN.segments + ELF64_PAGE_SEGMENT.virtual_page_base], ELF64_INTERP_LOAD_BASE
-    jne .dynamic_test_fail
+    jne .dynamic_test_fail_page
 
     ; The main image's fixed brk heap must fit before the interpreter arena.
     ; Rejection is atomic: the candidate interpreter plan remains unchanged.
@@ -725,13 +725,31 @@ kernel_elf64_test_dynamic_plan:
     lea rsi, [rel kernel_elf64_dynamic_test_interpreter_plan]
     call kernel_elf64_place_interpreter_plan
     test eax, eax
-    jz .dynamic_test_fail
+    jz .dynamic_test_fail_collision
     cmp qword [rel kernel_elf64_dynamic_test_interpreter_plan + ELF64_LOAD_PLAN.load_bias], ELF64_DYN_LOAD_BASE
-    jne .dynamic_test_fail
+    jne .dynamic_test_fail_atomic
     cmp qword [rel kernel_elf64_dynamic_test_interpreter_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.virtual_address], ELF64_DYN_LOAD_BASE
-    jne .dynamic_test_fail
+    jne .dynamic_test_fail_atomic
     mov qword [rel kernel_elf64_dynamic_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.virtual_address], ELF64_DYN_LOAD_BASE
     xor eax, eax
+    jmp .dynamic_test_return
+.dynamic_test_fail_pair:
+    mov eax, 2
+    jmp .dynamic_test_return
+.dynamic_test_fail_place:
+    mov eax, 3
+    jmp .dynamic_test_return
+.dynamic_test_fail_fields:
+    mov eax, 4
+    jmp .dynamic_test_return
+.dynamic_test_fail_page:
+    mov eax, 5
+    jmp .dynamic_test_return
+.dynamic_test_fail_collision:
+    mov eax, 6
+    jmp .dynamic_test_return
+.dynamic_test_fail_atomic:
+    mov eax, 7
     jmp .dynamic_test_return
 .dynamic_test_fail:
     mov eax, 1
