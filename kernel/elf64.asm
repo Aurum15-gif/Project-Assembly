@@ -48,6 +48,7 @@ extern paging_root_set_finalize_retired
 
 global kernel_elf64_build_plan
 global kernel_elf64_test_dynamic_plan
+global kernel_elf64_interpreter_plan_type_is_dyn
 global kernel_elf64_build_page_plan
 global kernel_elf64_materialize_backing
 global kernel_elf64_map_backing_smoke
@@ -661,6 +662,18 @@ kernel_elf64_test_dynamic_plan:
     mov eax, 1
 .dynamic_test_return:
     pop rbx
+    ret
+
+
+; System V AMD64 ABI:
+;   RDI = kernel-owned, successfully validated ELF64_LOAD_PLAN
+; Returns EAX = 1 when image_type is ET_DYN, otherwise 0.
+; The caller supplies a valid plan; the linked instruction certificate
+; covers the exact image_type comparison and boolean result.
+kernel_elf64_interpreter_plan_type_is_dyn:
+    cmp dword [rdi + ELF64_LOAD_PLAN.image_type], ELF64_ET_DYN
+    sete al
+    movzx eax, al
     ret
 
 
