@@ -10,6 +10,7 @@ from elf64_model import ELF64_ET_DYN, inspect_elf64_metadata
 from inspect_debian_elf import inspect_debian_root
 from elf64_model import (
     ELF64_DYN_LOAD_BASE, ELF64_PT_DYNAMIC, ELF64_PT_INTERP,
+    validate_interpreter_pair,
     ELF64_PF_R, ELF64_PF_W, ELF64_PF_X,
 )
 
@@ -499,6 +500,28 @@ class Elf64LoadPlanTests(unittest.TestCase):
         self.assertEqual(plan.load_bias, ELF64_DYN_LOAD_BASE - 0x200000)
         self.assertEqual(plan.entry_point, ELF64_DYN_LOAD_BASE + 0x200)
         self.assertEqual(plan.segments[0].virtual_address, ELF64_DYN_LOAD_BASE)
+
+    def test_pt_interp_pair_resolves_a_non_nested_dynamic_linker_image(self) -> None:
+        main_plan = build_load_plan(make_dynamic_pie())
+        interpreter = make_dynamic_pie(interpreter=None)
+        interpreter_plan = validate_interpreter_pair(main_plan, interpreter)
+        self.assertEqual(interpreter_plan.image_type, ELF64_ET_DYN)
+        self.assertIsNone(interpreter_plan.interpreter_path)
+        self.assertIsNotNone(interpreter_plan.dynamic_offset)
+
+    def test_pt_interp_pair_rejects_static_or_nested_interpreters(self) -> None:
+        main_plan = build_load_plan(make_dynamic_pie())
+        with self.assertRaises(ElfPlanError) as static:
+            validate_interpreter_pair(main_plan, make_elf())
+        self.assertEqual(static.exception.status, ELF64_STATUS_UNSUPPORTED)
+        with self.assertRaises(ElfPlanError) as nested:
+            validate_interpreter_pair(main_plan, make_dynamic_pie())
+        self.assertEqual(nested.exception.status, ELF64_STATUS_UNSUPPORTED)
+
+    def test_pt_interp_pair_requires_a_dynamic_main_image(self) -> None:
+        with self.assertRaises(ElfPlanError) as caught:
+            validate_interpreter_pair(build_load_plan(make_elf()), make_dynamic_pie(interpreter=None))
+        self.assertEqual(caught.exception.status, ELF64_STATUS_UNSUPPORTED)
 
     def test_dynamic_linker_pie_needs_dynamic_segment_but_no_nested_interpreter(self) -> None:
         plan = build_load_plan(make_dynamic_pie(interpreter=None))
