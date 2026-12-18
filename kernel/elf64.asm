@@ -1431,6 +1431,235 @@ kernel_elf64_build_page_plan:
 %define BACK_LOCAL_ACCESS_LOCKED 152
 %define BACK_LOCAL_ACCESS_RFLAGS 160
 
+; M603: combine two already-validated, disjoint image page plans. The
+; output preserves the main image entry and concatenates main then interpreter
+; descriptors. File offsets remain relative to their original source images;
+; M604 supplies the per-segment source table to the backing allocator.
+; RDI=main page plan, RSI=interpreter page plan, RDX=distinct output page plan.
+; Returns ELF64_STATUS_*; output is zeroed on every rejected input.
+kernel_elf64_combine_page_plans:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 88
+    cld
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+    test r12, r12
+    jz .combine_invalid
+    test r13, r13
+    jz .combine_invalid
+    test r14, r14
+    jz .combine_invalid
+    test r12, 15
+    jnz .combine_invalid
+    test r13, 15
+    jnz .combine_invalid
+    test r14, 15
+    jnz .combine_invalid
+    cmp dword [r12 + ELF64_PAGE_PLAN.flags], ELF64_PAGE_PLAN_FLAG_VALID
+    jne .combine_invalid
+    cmp dword [r13 + ELF64_PAGE_PLAN.flags], ELF64_PAGE_PLAN_FLAG_VALID
+    jne .combine_invalid
+    cmp qword [r12 + ELF64_PAGE_PLAN.reserved], 0
+    jne .combine_invalid
+    cmp qword [r12 + ELF64_PAGE_PLAN.reserved2], 0
+    jne .combine_invalid
+    cmp qword [r13 + ELF64_PAGE_PLAN.reserved], 0
+    jne .combine_invalid
+    cmp qword [r13 + ELF64_PAGE_PLAN.reserved2], 0
+    jne .combine_invalid
+    mov r15d, [r12 + ELF64_PAGE_PLAN.segment_count]
+    mov ebx, [r13 + ELF64_PAGE_PLAN.segment_count]
+    test r15d, r15d
+    jz .combine_invalid
+    test ebx, ebx
+    jz .combine_invalid
+    cmp r15d, ELF64_MAX_LOAD_SEGMENTS
+    ja .combine_capacity
+    cmp ebx, ELF64_MAX_LOAD_SEGMENTS
+    ja .combine_capacity
+    mov eax, r15d
+    add eax, ebx
+    jc .combine_capacity
+    cmp eax, ELF64_MAX_LOAD_SEGMENTS
+    ja .combine_capacity
+    mov [rsp + 32], eax
+    mov rax, [r12 + ELF64_PAGE_PLAN.total_page_count]
+    test rax, rax
+    jz .combine_invalid
+    mov rdx, [r13 + ELF64_PAGE_PLAN.total_page_count]
+    test rdx, rdx
+    jz .combine_invalid
+    add rax, rdx
+    jc .combine_capacity
+    cmp rax, ELF64_MAX_USER_PAGES
+    ja .combine_capacity
+    mov [rsp + 40], rax
+    mov rax, [r12 + ELF64_PAGE_PLAN.image_size]
+    cmp rax, ELF64_EHDR_SIZE
+    jb .combine_invalid
+    mov [rsp + 48], rax
+    mov rax, [r13 + ELF64_PAGE_PLAN.image_size]
+    cmp rax, ELF64_EHDR_SIZE
+    jb .combine_invalid
+    mov [rsp + 56], rax
+    mov rax, [r12 + ELF64_PAGE_PLAN.entry_point]
+    mov rdx, ELF64_USER_ADDRESS_LIMIT
+    cmp rax, rdx
+    jae .combine_invalid
+    cmp rax, ELF64_USER_MIN_ADDRESS
+    jb .combine_invalid
+
+    ; All three metadata objects must be pairwise disjoint.
+    mov rax, r12
+    add rax, ELF64_PAGE_PLAN_size
+    jc .combine_invalid
+    cmp r13, rax
+    jb .combine_invalid
+    mov rdx, r13
+    add rdx, ELF64_PAGE_PLAN_size
+    jc .combine_invalid
+    cmp r12, rdx
+    jb .combine_invalid
+    mov rdx, r14
+    add rdx, ELF64_PAGE_PLAN_size
+    jc .combine_invalid
+    mov [rsp + 64], rdx
+    cmp r14, rax
+    jb .combine_invalid
+    cmp r12, [rsp + 64]
+    jb .combine_invalid
+    cmp r14, rdx
+    jae .combine_output_disjoint
+    jmp .combine_invalid
+.combine_output_disjoint:
+    cmp r14, rdx
+    jae .combine_ranges
+    jmp .combine_invalid
+
+    ; Validate every cross-image page range. Each input's own page planner
+    ; already established internal non-overlap.
+.combine_ranges:
+    mov qword [rsp], 0
+.combine_main_loop:
+    mov rax, [rsp]
+    cmp rax, r15
+    jae .combine_copy
+    imul rdx, rax, ELF64_PAGE_SEGMENT_size
+    lea rdi, [r12 + ELF64_PAGE_PLAN.segments + rdx]
+    mov r8, [rdi + ELF64_PAGE_SEGMENT.virtual_page_base]
+    test r8, ELF64_PAGE_MASK
+    jnz .combine_invalid
+    mov r9, [rdi + ELF64_PAGE_SEGMENT.page_count]
+    test r9, r9
+    jz .combine_invalid
+    cmp r9, ELF64_MAX_USER_PAGES
+    ja .combine_capacity
+    mov r10, r9
+    shl r10, 12
+    jc .combine_bounds
+    add r10, r8
+    jc .combine_bounds
+    mov rdx, ELF64_USER_ADDRESS_LIMIT
+    cmp r10, rdx
+    ja .combine_bounds
+    mov [rsp + 16], r8
+    mov [rsp + 24], r10
+    mov qword [rsp + 8], 0
+.combine_interpreter_loop:
+    mov rax, [rsp + 8]
+    cmp rax, rbx
+    jae .combine_main_next
+    imul rdx, rax, ELF64_PAGE_SEGMENT_size
+    lea rdi, [r13 + ELF64_PAGE_PLAN.segments + rdx]
+    mov r8, [rdi + ELF64_PAGE_SEGMENT.virtual_page_base]
+    test r8, ELF64_PAGE_MASK
+    jnz .combine_invalid
+    mov r9, [rdi + ELF64_PAGE_SEGMENT.page_count]
+    test r9, r9
+    jz .combine_invalid
+    cmp r9, ELF64_MAX_USER_PAGES
+    ja .combine_capacity
+    mov r10, r9
+    shl r10, 12
+    jc .combine_bounds
+    add r10, r8
+    jc .combine_bounds
+    mov rdx, ELF64_USER_ADDRESS_LIMIT
+    cmp r10, rdx
+    ja .combine_bounds
+    cmp r8, [rsp + 24]
+    jae .combine_interpreter_next
+    cmp [rsp + 16], r10
+    jb .combine_invalid
+.combine_interpreter_next:
+    inc qword [rsp + 8]
+    jmp .combine_interpreter_loop
+.combine_main_next:
+    inc qword [rsp]
+    jmp .combine_main_loop
+
+.combine_copy:
+    mov rdi, r14
+    xor eax, eax
+    mov ecx, ELF64_PAGE_PLAN_size / 8
+    rep stosq
+    mov rax, [rsp + 48]
+    cmp rax, [rsp + 56]
+    jae .combine_image_size
+    mov rax, [rsp + 56]
+.combine_image_size:
+    mov [r14 + ELF64_PAGE_PLAN.image_size], rax
+    mov rax, [r12 + ELF64_PAGE_PLAN.entry_point]
+    mov [r14 + ELF64_PAGE_PLAN.entry_point], rax
+    mov rax, [rsp + 40]
+    mov [r14 + ELF64_PAGE_PLAN.total_page_count], rax
+    mov eax, [rsp + 32]
+    mov [r14 + ELF64_PAGE_PLAN.segment_count], eax
+    lea rdi, [r14 + ELF64_PAGE_PLAN.segments]
+    lea rsi, [r12 + ELF64_PAGE_PLAN.segments]
+    mov ecx, r15d
+    imul ecx, ELF64_PAGE_SEGMENT_size / 8
+    rep movsq
+    lea rsi, [r13 + ELF64_PAGE_PLAN.segments]
+    mov ecx, ebx
+    imul ecx, ELF64_PAGE_SEGMENT_size / 8
+    rep movsq
+    mov dword [r14 + ELF64_PAGE_PLAN.flags], ELF64_PAGE_PLAN_FLAG_VALID
+    xor eax, eax
+    jmp .combine_return
+.combine_bounds:
+    mov eax, ELF64_STATUS_BOUNDS
+    jmp .combine_clear
+.combine_capacity:
+    mov eax, ELF64_STATUS_CAPACITY
+    jmp .combine_clear
+.combine_invalid:
+    mov eax, ELF64_STATUS_INVALID
+.combine_clear:
+    test r14, r14
+    jz .combine_return
+    test r14, 15
+    jnz .combine_return
+    mov rdi, r14
+    xor edx, edx
+    mov ecx, ELF64_PAGE_PLAN_size / 8
+    rep stosq
+.combine_return:
+    add rsp, 88
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
 kernel_elf64_materialize_backing:
     push rbx
     push rbp
