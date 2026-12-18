@@ -179,6 +179,29 @@ def _map_value(map_text: str, symbol: str) -> int:
     return int(matches[0], 16)
 
 
+def _compare_linked_window(
+    kernel: bytes, start: int, expected: bytes,
+    relocations: tuple[tuple[int, int], ...] | list[tuple[int, int]],
+    label: str,
+) -> None:
+    """Compare certified opcodes/operands while resolving linker relocations separately.
+
+    Every masked field must have an independent symbol-target check in the
+    caller. This keeps instruction bytes exact without baking link-layout
+    dependent RIP-relative displacements into the Lean encoding certificate.
+    """
+    actual = bytearray(kernel[start:start + len(expected)])
+    if len(actual) != len(expected):
+        fail(f"{label} certificate window is truncated")
+    normalized = bytearray(expected)
+    for offset, width in relocations:
+        if offset < 0 or width <= 0 or offset + width > len(expected):
+            fail(f"{label} has an invalid relocation mask")
+        actual[offset:offset + width] = normalized[offset:offset + width]
+    if actual != normalized:
+        fail(f"{label} differs from its Lean instruction certificate")
+
+
 def validate_ext4_validator(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Bind the validator actually shipped in the ESP to Lean's encoding certificate."""
     start = _map_value(map_text, "ext4_validate_directory")
@@ -280,11 +303,16 @@ def validate_boot_section(kernel: bytes, map_text: str, text_start: int, text_en
     expected = bytes.fromhex(BOOT_SECTION_HEX.read_text(encoding="ascii"))
     if len(expected) != 66:
         fail("boot-section certificate must contain 66 bytes")
-    for start, encoded in ((rounded, expected[:33]), (setup, expected[33:])):
-        if not text_start <= start < start + 33 <= text_end:
-            fail("boot-section certificate window lies outside .text")
-        if kernel[start:start + 33] != encoded:
-            fail("linked boot-section instructions differ from their Lean certificate")
+    if not text_start <= rounded < rounded + 33 <= text_end:
+        fail("boot-section certificate window lies outside .text")
+    if kernel[rounded:rounded + 33] != expected[:33]:
+        fail("linked boot-section instructions differ from their Lean certificate")
+    if not text_start <= setup < setup + 33 <= text_end:
+        fail("boot-section certificate window lies outside .text")
+    _compare_linked_window(
+        kernel, setup, expected[33:], ((3, 4), (10, 4), (29, 4)),
+        "linked boot-section setup",
+    )
 
     # Decode signed RIP-relative displacements from the certified CALL setup.
     data = _map_value(map_text, "__kernel_data_start")
@@ -380,8 +408,11 @@ def validate_boot_context_init(kernel: bytes, map_text: str, text_start: int, te
     expected = bytes.fromhex(BOOT_CONTEXT_INIT_HEX.read_text(encoding="ascii"))
     if len(expected) != 60 or not text_start <= start < start + 60 <= text_end:
         fail("boot-context initialization certificate window is invalid")
-    if kernel[start:start + 60] != expected:
-        fail("linked boot-context initialization differs from its Lean certificate")
+    _compare_linked_window(
+        kernel, start, expected,
+        ((3, 4), (10, 4), (17, 4), (24, 4), (30, 4), (40, 4), (51, 4), (56, 4)),
+        "linked boot-context initialization",
+    )
     context = _map_value(map_text, "boot_map_context_record")
     plan = _map_value(map_text, "boot_map_plan_info_record")
     array = _map_value(map_text, "boot_map_ranges")
@@ -647,8 +678,6 @@ def validate_boot_planner_paging_validation(kernel: bytes, map_text: str, text_s
     expected = bytes.fromhex(BOOT_PLANNER_PAGING_VALIDATION_HEX.read_text(encoding="ascii"))
     if len(expected) != 316 or not text_start <= start < start + 316 <= text_end:
         fail("paging validation certificate window is invalid")
-    if kernel[start:start + 316] != expected:
-        fail("linked paging validation differs from certificate")
     branches = (
         (0x45, 2, "boot_map_plan_build.plan_paging_flags_nonzero"),
         (0x51, 5, "boot_map_plan_build.plan_paging"),
@@ -673,6 +702,10 @@ def validate_boot_planner_paging_validation(kernel: bytes, map_text: str, text_s
         (0x12B, 2, "boot_map_plan_build.plan_phys_width_valid"),
         (0x137, 5, "boot_map_plan_build.plan_paging"),
     )
+    relocation_fields = [
+        (offset + (1 if length == 2 else 1), 1 if length == 2 else 4)
+        for offset, length, _symbol in branches
+    ]
     for offset, length, symbol in branches:
         if length == 2:
             displacement = struct.unpack_from("<b", kernel, start + offset + 1)[0]
@@ -700,6 +733,12 @@ def validate_boot_planner_paging_validation(kernel: bytes, map_text: str, text_s
         (0x119, 10, 2, "boot_map_plan_paging_detail"),
         (0x12D, 10, 2, "boot_map_plan_paging_detail"),
     )
+    relocation_fields.extend(
+        (offset + displacement_offset, 4)
+        for offset, _length, displacement_offset, _symbol in stores
+    )
+    _compare_linked_window(kernel, start, expected, relocation_fields,
+                            "linked paging validation")
     for offset, length, displacement_offset, symbol in stores:
         if displacement_offset == 3:
             if kernel[start + offset:start + offset + 3] != b"\x48\xc7\x05":
