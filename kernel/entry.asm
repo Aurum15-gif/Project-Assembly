@@ -12445,6 +12445,30 @@ kernel_run_init:
     cmp rax, [rel page_access_info_record + PAGE_ACCESS_INFO.allocator_generation]
     jne .init_backing_invalid
 
+    ; M606: apply the supported RELA subset to both images while their
+    ; verified allocator aliases are current and before the stack is built.
+    mov ebx, 0x48C
+    mov rdi, [r14 + EXT4_NODE.data]
+    lea rsi, [rel kernel_elf64_test_plan]
+    lea rdx, [rel kernel_elf64_combined_page_plan]
+    lea rcx, [rel kernel_elf64_combined_backing_plan]
+    lea r8, [rel kernel_elf64_backing_context]
+    xor r9d, r9d
+    call kernel_elf64_apply_relative_relocations
+    test eax, eax
+    jnz .init_failed_status
+
+    mov ebx, 0x48D
+    mov rdi, [r12 + EXT4_NODE.data]
+    lea rsi, [rel kernel_elf64_interpreter_plan]
+    lea rdx, [rel kernel_elf64_combined_page_plan]
+    lea rcx, [rel kernel_elf64_combined_backing_plan]
+    lea r8, [rel kernel_elf64_backing_context]
+    mov r9d, 1
+    call kernel_elf64_apply_relative_relocations
+    test eax, eax
+    jnz .init_failed_status
+
     ; M605: construct the main executable's Linux entry stack over the
     ; combined backing, then map both images and all process reserves into
     ; one verified inactive root. The interpreter is not entered yet.
@@ -12524,9 +12548,9 @@ kernel_run_init:
     test eax, eax
     jnz .init_failed_status
 
-    ; M605 stops after the complete root mapping. Relocations and interpreter
-    ; entry must precede a nonzero AT_BASE and any CPL3 transition.
-    mov ebx, 0x48B
+    ; M606 stops after both images' RELATIVE relocations and the complete root
+    ; mapping. Interpreter entry and nonzero AT_BASE remain later work.
+    mov ebx, 0x48E
     mov eax, ELF64_STATUS_OK
     jmp .init_failed_status
 .init_stack_invalid:

@@ -26,6 +26,24 @@ ELF64_PT_LOAD = 1
 ELF64_PT_DYNAMIC = 2
 ELF64_PT_INTERP = 3
 ELF64_PT_TLS = 7
+ELF64_DT_NULL = 0
+ELF64_DT_PLTRELSZ = 2
+ELF64_DT_RELA = 7
+ELF64_DT_RELASZ = 8
+ELF64_DT_RELAENT = 9
+ELF64_DT_REL = 17
+ELF64_DT_RELSZ = 18
+ELF64_DT_RELENT = 19
+ELF64_DT_PLTREL = 20
+ELF64_DT_TEXTREL = 22
+ELF64_DT_JMPREL = 23
+ELF64_DT_RELRSZ = 35
+ELF64_DT_RELR = 36
+ELF64_DT_RELRENT = 37
+ELF64_DT_RELACOUNT = 0x6FFFFFF9
+ELF64_R_X86_64_RELATIVE = 8
+ELF64_RELA_ENTRY_SIZE = 24
+ELF64_MAX_RELATIVE_RELOCATIONS = 4096
 ELF64_PF_X = 1
 ELF64_PF_W = 2
 ELF64_PF_R = 4
@@ -457,6 +475,161 @@ def place_interpreter_plan(main_plan: LoadPlan, interpreter_plan: LoadPlan) -> L
         dynamic_virtual_address=new_dynamic,
         segments=tuple(rebased_segments),
     )
+
+
+def parse_relative_relocations(
+    image: bytes | bytearray | memoryview,
+    plan: LoadPlan,
+) -> tuple[tuple[int, int], ...]:
+    """Parse the bounded DT_RELA subset used before entering an ET_DYN image.
+
+    Only symbol-free R_X86_64_RELATIVE entries are accepted. REL, RELR and
+    PLT relocation tables are rejected rather than silently skipped.
+    Returned addresses and values are already rebased for the selected arena.
+    """
+    if not isinstance(plan, LoadPlan) or plan.image_type != ELF64_ET_DYN:
+        raise ElfPlanError(ELF64_STATUS_UNSUPPORTED, "relative relocations require an ET_DYN plan")
+    data = memoryview(image)
+    if (
+        len(data) != plan.image_size
+        or plan.dynamic_offset is None
+        or plan.dynamic_size <= 0
+        or plan.dynamic_size % 16
+        or plan.dynamic_offset < 0
+        or plan.dynamic_offset + plan.dynamic_size > len(data)
+    ):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "invalid PT_DYNAMIC relocation metadata")
+
+    values: dict[int, int] = {}
+    seen: set[int] = set()
+    terminated = False
+    unsupported_tags = {
+        ELF64_DT_PLTRELSZ, ELF64_DT_REL, ELF64_DT_RELSZ, ELF64_DT_RELENT,
+        ELF64_DT_PLTREL, ELF64_DT_TEXTREL, ELF64_DT_JMPREL,
+        ELF64_DT_RELRSZ, ELF64_DT_RELR, ELF64_DT_RELRENT,
+    }
+    for offset in range(plan.dynamic_offset, plan.dynamic_offset + plan.dynamic_size, 16):
+        tag, value = struct.unpack_from("<QQ", data, offset)
+        if tag == ELF64_DT_NULL:
+            terminated = True
+            break
+        if tag in unsupported_tags:
+            raise ElfPlanError(ELF64_STATUS_UNSUPPORTED, f"unsupported dynamic relocation tag {tag:#x}")
+        if tag in (ELF64_DT_RELA, ELF64_DT_RELASZ, ELF64_DT_RELAENT, ELF64_DT_RELACOUNT):
+            if tag in seen:
+                raise ElfPlanError(ELF64_STATUS_INVALID, f"duplicate dynamic relocation tag {tag:#x}")
+            seen.add(tag)
+            values[tag] = value
+    if not terminated:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "PT_DYNAMIC has no DT_NULL terminator")
+
+    required = {ELF64_DT_RELA, ELF64_DT_RELASZ, ELF64_DT_RELAENT}
+    if not seen.intersection(required):
+        return ()
+    if not required.issubset(seen) or values[ELF64_DT_RELAENT] != ELF64_RELA_ENTRY_SIZE:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "incomplete or invalid DT_RELA descriptor")
+    rela_size = values[ELF64_DT_RELASZ]
+    if rela_size == 0:
+        if values.get(ELF64_DT_RELACOUNT, 0) != 0:
+            raise ElfPlanError(ELF64_STATUS_INVALID, "DT_RELACOUNT exceeds an empty DT_RELA table")
+        return ()
+    if rela_size % ELF64_RELA_ENTRY_SIZE:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "DT_RELASZ is not a whole number of RELA entries")
+    relocation_count = rela_size // ELF64_RELA_ENTRY_SIZE
+    if relocation_count > ELF64_MAX_RELATIVE_RELOCATIONS:
+        raise ElfPlanError(ELF64_STATUS_CAPACITY, "DT_RELA exceeds the bounded relocation count")
+    if values.get(ELF64_DT_RELACOUNT, 0) > relocation_count:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "DT_RELACOUNT exceeds DT_RELASZ")
+
+    rela_runtime = values[ELF64_DT_RELA] + plan.load_bias
+    rela_end = rela_runtime + rela_size
+    if (
+        rela_runtime >= (1 << 64)
+        or rela_end >= (1 << 64)
+        or rela_runtime < ELF64_USER_MIN_ADDRESS
+        or rela_end > ELF64_USER_ADDRESS_LIMIT
+    ):
+        raise ElfPlanError(ELF64_STATUS_BOUNDS, "rebased DT_RELA range overflows user space")
+    file_offsets = []
+    for segment in plan.segments:
+        file_end_va = segment.virtual_address + segment.file_size
+        if rela_runtime >= segment.virtual_address and rela_end <= file_end_va and rela_end > rela_runtime:
+            file_offset = segment.file_offset + rela_runtime - segment.virtual_address
+            if file_offset + rela_size <= len(data):
+                file_offsets.append(file_offset)
+    if len(file_offsets) != 1:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "DT_RELA is not covered by exactly one file-backed PT_LOAD")
+
+    relocations: list[tuple[int, int]] = []
+    targets: set[int] = set()
+    table_offset = file_offsets[0]
+    for index in range(relocation_count):
+        entry_offset = table_offset + index * ELF64_RELA_ENTRY_SIZE
+        relocation_offset, info, addend = struct.unpack_from("<QQq", data, entry_offset)
+        if info != ELF64_R_X86_64_RELATIVE:
+            raise ElfPlanError(ELF64_STATUS_UNSUPPORTED, "only symbol-free R_X86_64_RELATIVE relocations are supported")
+        target = relocation_offset + plan.load_bias
+        target_end = target + 8
+        if (
+            target >= (1 << 64) or target_end >= (1 << 64) or target & 7
+            or target < ELF64_USER_MIN_ADDRESS or target_end > ELF64_USER_ADDRESS_LIMIT
+        ):
+            raise ElfPlanError(ELF64_STATUS_BOUNDS, "relative relocation target is unaligned or outside user space")
+        writable = [
+            segment for segment in plan.segments
+            if segment.flags & ELF64_PF_W
+            and target >= segment.virtual_address
+            and target_end <= segment.virtual_address + segment.memory_size
+        ]
+        if len(writable) != 1:
+            raise ElfPlanError(ELF64_STATUS_INVALID, "relative relocation target is not in exactly one writable PT_LOAD")
+        value = plan.load_bias + addend
+        if value < ELF64_USER_MIN_ADDRESS or value >= ELF64_USER_ADDRESS_LIMIT:
+            raise ElfPlanError(ELF64_STATUS_BOUNDS, "relative relocation result is outside user space")
+        if target in targets:
+            raise ElfPlanError(ELF64_STATUS_INVALID, "duplicate relative relocation target")
+        targets.add(target)
+        relocations.append((target, value))
+    return tuple(relocations)
+
+
+def apply_relative_relocations(
+    image: bytes | bytearray | memoryview,
+    plan: LoadPlan,
+    page_plan: PagePlan,
+    backing_extents: tuple[bytes, ...] | list[bytes],
+    *,
+    source_index: int = 0,
+) -> tuple[bytes, ...]:
+    """Apply parsed RELATIVE relocations to one image's materialized extents."""
+    if (
+        not isinstance(page_plan, PagePlan)
+        or not isinstance(backing_extents, (tuple, list))
+        or len(backing_extents) != len(page_plan.segments)
+        or source_index not in (0, 1)
+    ):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "invalid relocation backing plan")
+    mutable = [bytearray(extent) for extent in backing_extents]
+    for target, value in parse_relative_relocations(image, plan):
+        matches = [
+            (index, segment)
+            for index, segment in enumerate(page_plan.segments)
+            if segment.source_index == source_index
+            and segment.map_flags & ELF64_PAGE_MAP_WRITE
+            and target >= segment.virtual_address
+            and target + 8 <= segment.virtual_address + segment.memory_size
+        ]
+        if len(matches) != 1:
+            raise ElfPlanError(ELF64_STATUS_INVALID, "relocation target has no unique writable backing segment")
+        index, segment = matches[0]
+        offset = target - segment.virtual_page_base
+        if (
+            offset < 0 or offset + 8 > len(mutable[index])
+            or (offset & (ELF64_PAGE_SIZE - 1)) + 8 > ELF64_PAGE_SIZE
+        ):
+            raise ElfPlanError(ELF64_STATUS_BOUNDS, "relative relocation crosses its backed page")
+        struct.pack_into("<Q", mutable[index], offset, value)
+    return tuple(bytes(extent) for extent in mutable)
 
 
 def build_page_plan(plan: LoadPlan) -> PagePlan:

@@ -19,7 +19,7 @@ CPL3, prints PA_INIT_PROBE_OK and exits with status 6 + argc. The boots:
 - dynamic-interpreter-static (M601): the target exists but is ET_EXEC, so
   the kernel must reject it as an invalid dynamic linker.
 - dynamic-interpreter-valid (M601): the target is a non-nested ET_DYN image;
-  the kernel resolves and validates it, places it in a disjoint ET_DYN arena, builds both process page plans and combines them, then materializes both images, builds the main initial stack and maps the combined extents into a retained inactive process root. It stops before relocations, interpreter entry and nonzero AT_BASE.
+  the kernel resolves and validates it, places it in a disjoint ET_DYN arena, builds both process page plans and combines them, then materializes both images, applies bounded symbol-free R_X86_64_RELATIVE relocations to the main image and interpreter through verified page-access aliases, builds the main initial stack and maps the combined extents into a retained inactive process root. It stops before interpreter entry and nonzero AT_BASE.
 """
 from __future__ import annotations
 
@@ -55,7 +55,7 @@ MISSING_INTERPRETER_STATUS = 0xB00 | 2
 PT_INTERP_MISSING_STATUS = 0x420 | 2
 PT_INTERP_STATIC_STATUS = 0x450 | 3
 PT_INTERP_PERMISSION_STATUS = 0x430 | 13
-PT_INTERP_MAPPED_STATUS = 0x480 | 0x0B
+PT_INTERP_MAPPED_STATUS = 0x480 | 0x0E
 PT_INTERP_PATH = b"/lib64/ld-linux-x86-64.so.2\x00"
 SCRIPT = b"#!/init-link -x  y \nthe probe ignores this line\n"
 MISSING_INTERPRETER_SCRIPT = b"#!/missing/sh\n"
@@ -104,7 +104,7 @@ def make_image(directory: Path, probe: Path, case: InitCase) -> Path:
     mode = case.mode
     if case.dynamic_image:
         dynamic = directory / "init.dynamic"
-        dynamic.write_bytes(make_dynamic_pie(interpreter=PT_INTERP_PATH))
+        dynamic.write_bytes(make_dynamic_pie(interpreter=PT_INTERP_PATH, relative_relocation=True))
         commands = [f"write {dynamic} init"]
         if case.interpreter_present:
             commands.append("mkdir /lib64")
@@ -112,7 +112,7 @@ def make_image(directory: Path, probe: Path, case: InitCase) -> Path:
             if case.static_interpreter:
                 interpreter.write_bytes(make_elf())
             else:
-                interpreter.write_bytes(make_dynamic_pie(interpreter=None))
+                interpreter.write_bytes(make_dynamic_pie(interpreter=None, relative_relocation=True))
             commands += [
                 f"write {interpreter} /lib64/ld-linux-x86-64.so.2",
                 "set_inode_field /lib64/ld-linux-x86-64.so.2 mode " + ("0100755" if case.interpreter_executable else "0100644"),

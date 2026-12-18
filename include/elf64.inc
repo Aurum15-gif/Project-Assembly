@@ -200,6 +200,26 @@ endstruc
 %define ELF64_STATUS_UNSUPPORTED        3
 %define ELF64_STATUS_CAPACITY           4
 
+; M606: bounded x86-64 dynamic relocation subset.
+%define ELF64_DT_NULL       0
+%define ELF64_DT_PLTRELSZ   2
+%define ELF64_DT_RELA       7
+%define ELF64_DT_RELASZ     8
+%define ELF64_DT_RELAENT    9
+%define ELF64_DT_REL        17
+%define ELF64_DT_RELSZ      18
+%define ELF64_DT_RELENT     19
+%define ELF64_DT_PLTREL     20
+%define ELF64_DT_TEXTREL    22
+%define ELF64_DT_JMPREL     23
+%define ELF64_DT_RELRSZ     35
+%define ELF64_DT_RELR       36
+%define ELF64_DT_RELRENT    37
+%define ELF64_DT_RELACOUNT  0x6FFFFFF9
+%define ELF64_R_X86_64_RELATIVE 8
+%define ELF64_RELA_ENTRY_SIZE 24
+%define ELF64_MAX_RELATIVE_RELOCATIONS 4096
+
 %define ELF64_EHDR_TYPE                 16
 %define ELF64_EHDR_MACHINE              18
 %define ELF64_EHDR_VERSION              20

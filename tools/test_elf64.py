@@ -332,6 +332,11 @@ from elf64_model import (
     ELF64_PT_INTERP,
     ELF64_PT_LOAD,
     ELF64_PT_TLS,
+    ELF64_DT_RELA, ELF64_DT_RELAENT, ELF64_DT_REL, ELF64_DT_RELR, ELF64_DT_JMPREL,
+    ELF64_R_X86_64_RELATIVE, ELF64_RELA_ENTRY_SIZE, ELF64_DYN_LOAD_BASE,
+    ELF64_INTERP_LOAD_BASE, parse_relative_relocations, apply_relative_relocations,
+    combine_page_plans, materialize_page_backing_sources, place_interpreter_plan,
+
     ELF64_OSABI_GNU,
     ELF64_STATUS_BOUNDS,
     ELF64_STATUS_CAPACITY,
@@ -425,7 +430,7 @@ def make_elf(*, loads=None, entry=0x400000, phdr_types=None, phnum=None, image_s
     return image
 
 
-def make_dynamic_pie(*, interpreter=b"/lib64/ld-linux-x86-64.so.2\x00", include_dynamic=True, load_origin=0):
+def make_dynamic_pie(*, interpreter=b"/lib64/ld-linux-x86-64.so.2\x00", include_dynamic=True, load_origin=0, relative_relocation=True):
     text = dict(
         DEFAULT_LOAD, p_type=1, p_offset=0, p_vaddr=load_origin,
         p_filesz=0x1000, p_memsz=0x1000, p_align=0x1000,
@@ -444,16 +449,84 @@ def make_dynamic_pie(*, interpreter=b"/lib64/ld-linux-x86-64.so.2\x00", include_
             p_filesz=len(interpreter), p_memsz=len(interpreter), p_align=1,
         ))
     if include_dynamic:
+        dynamic_size = 64 if relative_relocation else 32
         rows.append(dict(
             DEFAULT_LOAD, p_type=ELF64_PT_DYNAMIC, p_flags=ELF64_PF_R | ELF64_PF_W,
             p_offset=0x2080, p_vaddr=load_origin + 0x2080,
-            p_filesz=32, p_memsz=32, p_align=8,
+            p_filesz=dynamic_size, p_memsz=dynamic_size, p_align=8,
         ))
     image = make_elf(loads=rows, entry=load_origin + 0x200, image_size=0x3000)
     struct.pack_into("<H", image, 16, ELF64_ET_DYN)
     if interpreter is not None:
         image[0x300:0x300 + len(interpreter)] = interpreter
+    if include_dynamic and relative_relocation:
+        struct.pack_into(
+            "<QQQQ", image, 0x2080,
+            ELF64_DT_RELA, load_origin + 0x20C0,
+            ELF64_DT_RELASZ, ELF64_RELA_ENTRY_SIZE,
+        )
+        struct.pack_into("<QQ", image, 0x20A0, ELF64_DT_RELAENT, ELF64_RELA_ENTRY_SIZE)
+        struct.pack_into("<QQ", image, 0x20B0, ELF64_DT_NULL, 0)
+        struct.pack_into(
+            "<QQq", image, 0x20C0,
+            load_origin + 0x2040, ELF64_R_X86_64_RELATIVE, 0x1234,
+        )
     return image
+
+
+class Elf64RelativeRelocationTests(unittest.TestCase):
+    def test_parses_and_applies_main_and_rebased_interpreter_relative_relocations(self) -> None:
+        main_image = make_dynamic_pie(interpreter=b"/ld.so\\x00")
+        interpreter_image = make_dynamic_pie(interpreter=None)
+        main_plan = build_load_plan(main_image)
+        interpreter_plan = place_interpreter_plan(main_plan, build_load_plan(interpreter_image))
+        main_full, _layout = append_process_reserves(main_plan)
+        combined = combine_page_plans(build_page_plan(main_full), build_page_plan(interpreter_plan))
+        backing = materialize_page_backing_sources((main_image, interpreter_image), combined)
+
+        self.assertEqual(
+            parse_relative_relocations(main_image, main_full),
+            ((ELF64_DYN_LOAD_BASE + 0x2040, ELF64_DYN_LOAD_BASE + 0x1234),),
+        )
+        self.assertEqual(
+            parse_relative_relocations(interpreter_image, interpreter_plan),
+            ((ELF64_INTERP_LOAD_BASE + 0x2040, ELF64_INTERP_LOAD_BASE + 0x1234),),
+        )
+        backing = apply_relative_relocations(main_image, main_full, combined, backing, source_index=0)
+        backing = apply_relative_relocations(interpreter_image, interpreter_plan, combined, backing, source_index=1)
+        main_index = next(i for i, segment in enumerate(combined.segments) if segment.source_index == 0 and segment.virtual_address == ELF64_DYN_LOAD_BASE + 0x2000)
+        interp_index = next(i for i, segment in enumerate(combined.segments) if segment.source_index == 1 and segment.virtual_address == ELF64_INTERP_LOAD_BASE + 0x2000)
+        self.assertEqual(struct.unpack_from("<Q", backing[main_index], 0x40)[0], ELF64_DYN_LOAD_BASE + 0x1234)
+        self.assertEqual(struct.unpack_from("<Q", backing[interp_index], 0x40)[0], ELF64_INTERP_LOAD_BASE + 0x1234)
+
+    def test_rejects_unsupported_relocation_types_and_duplicate_dynamic_tags(self) -> None:
+        image = make_dynamic_pie(interpreter=None)
+        plan = build_load_plan(image)
+        bad_type = bytearray(image)
+        struct.pack_into("<Q", bad_type, 0x20C8, 1)
+        with self.assertRaisesRegex(ElfPlanError, "only symbol-free"):
+            parse_relative_relocations(bad_type, plan)
+        duplicate = bytearray(image)
+        struct.pack_into("<QQ", duplicate, 0x20A0, ELF64_DT_RELA, 0x20C0)
+        with self.assertRaisesRegex(ElfPlanError, "duplicate dynamic"):
+            parse_relative_relocations(duplicate, plan)
+
+    def test_rejects_relocation_targets_outside_writable_load_segments(self) -> None:
+        image = make_dynamic_pie(interpreter=None)
+        plan = build_load_plan(image)
+        bad_target = bytearray(image)
+        struct.pack_into("<Q", bad_target, 0x20C0, 0x1000)
+        with self.assertRaises(ElfPlanError):
+            parse_relative_relocations(bad_target, plan)
+
+    def test_rejects_rel_relr_and_plt_relocation_tables(self) -> None:
+        image = make_dynamic_pie(interpreter=None)
+        plan = build_load_plan(image)
+        for tag in (ELF64_DT_REL, ELF64_DT_RELR, ELF64_DT_JMPREL):
+            bad = bytearray(image)
+            struct.pack_into("<QQ", bad, 0x20B0, tag, 0)
+            with self.subTest(tag=tag), self.assertRaisesRegex(ElfPlanError, "unsupported dynamic relocation"):
+                parse_relative_relocations(bad, plan)
 
 
 class Elf64LoadPlanTests(unittest.TestCase):
@@ -476,7 +549,7 @@ class Elf64LoadPlanTests(unittest.TestCase):
         self.assertEqual(plan.interpreter_offset, 0x300)
         self.assertEqual(plan.interpreter_size, len(plan.interpreter_path) + 1)
         self.assertEqual(plan.dynamic_offset, 0x2080)
-        self.assertEqual(plan.dynamic_size, 32)
+        self.assertEqual(plan.dynamic_size, 64)
         self.assertEqual(plan.dynamic_virtual_address, ELF64_DYN_LOAD_BASE + 0x2080)
         pages = build_page_plan(plan)
         self.assertEqual(pages.entry_point, ELF64_DYN_LOAD_BASE + 0x200)
