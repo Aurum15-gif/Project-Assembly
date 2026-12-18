@@ -354,7 +354,8 @@ kernel_elf64_build_plan:
     mov rcx, [r14 + ELF64_PHDR_MEMSZ]
     add r11, rcx
     jc .invalid
-    cmp r11, ELF64_USER_ADDRESS_LIMIT
+    mov rsi, ELF64_USER_ADDRESS_LIMIT
+    cmp r11, rsi
     ja .invalid
     mov r11, [r14 + ELF64_PHDR_VADDR]
     add r11, [r12 + ELF64_LOAD_PLAN.load_bias]
@@ -731,7 +732,8 @@ kernel_elf64_build_page_plan:
     mov rax, [rbx + ELF64_LOAD_PLAN.dynamic_virtual_address]
     cmp rax, ELF64_USER_MIN_ADDRESS
     jb .pg_invalid
-    cmp rax, ELF64_USER_ADDRESS_LIMIT
+    mov rcx, ELF64_USER_ADDRESS_LIMIT
+    cmp rax, rcx
     jae .pg_invalid
     cmp qword [rbx + ELF64_LOAD_PLAN.interpreter_size], 0
     jne .pg_interp_present
