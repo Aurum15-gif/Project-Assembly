@@ -183,11 +183,13 @@ Use `make doctor` to inspect prerequisites. On Debian/Ubuntu,
 `sudo tools/bootstrap_toolchain.sh --apply` applies it.
 
 **GitHub Actions is the authoritative validation for this repository.** Every
-workflow runs on the owner's self-hosted runner, which has NASM, OVMF and QEMU,
-and builds and boots every PR. If your own environment lacks these tools, push
-and rely on the PR's check result; never report the build or QEMU tests as
-passing unless that check (or a local run) actually passed. If the check stays
-queued, the owner's runner is offline: say so and stop rather than merging.
+workflow runs on a standard GitHub-hosted `ubuntu-24.04` runner. No self-hosted
+runner is used. The native job installs missing NASM, QEMU, OVMF, and filesystem
+tools with the guarded `tools/bootstrap_toolchain.sh` script. Native build/UEFI
+boot validation and Lean formal verification run as independent jobs. Never
+report the build, QEMU tests, or proofs as passing unless the exact PR-head
+checks passed. If a hosted job remains queued, inspect its Actions status and
+report the actual queue or service issue; do not assume a local runner is involved.
 
 ## Documentation
 

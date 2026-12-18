@@ -1,0 +1,24 @@
+M589: move all CI workflows to GitHub-hosted Ubuntu
+
+Purpose
+- Remove all dependence on the owner's computer for CI.
+- Use standard GitHub-hosted `ubuntu-24.04` runners for every workflow.
+- Keep native build, UEFI/QEMU validation, and Lean proof checks mandatory.
+
+Changes
+- Native build/UEFI/QEMU validation runs on a fresh hosted Ubuntu VM and
+  installs missing prerequisites with the guarded toolchain bootstrap.
+- Lean formal verification runs concurrently on a separate hosted Ubuntu VM.
+- Auto-merge, branch cleanup, and red-main recovery use hosted Ubuntu.
+- Auto-merge is restricted to PRs authored by `Aurum15-gif`.
+- Auto-merge independently requires successful native and Lean checks on the
+  exact PR head SHA.
+- Native diagnostic artifacts expire after one day to limit storage use.
+- A branch-scoped bootstrap auto-merge job is used only for this migration PR:
+  the existing `workflow_run` auto-merge workflow is read from `main` until
+  the migration PR lands.
+
+Validation
+- Pending GitHub Actions validation on the migration PR.
+- Do not claim native build, QEMU/UEFI boot, or Lean proof success until both
+  required checks pass on the exact migration PR head.
