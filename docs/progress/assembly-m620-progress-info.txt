@@ -1,0 +1,10 @@
+# M620 — Bind the direct-map overlap helper to the existing certificate
+
+direct_map_install_ranges_overlap (kernel/mm/direct_map_install.asm) is
+byte-identical to the certified boot_map_ranges_overlap. The artifact
+verifier binds its linked bytes to BootOverlap.hex, so the M539 theorems over
+BootOverlap.Linked apply at this entry as well. Tests cover the binding,
+byte changes, coverage counting, and that both sources assemble to the
+certified bytes. No Lean changes.
+
+Validation: exact-head GitHub Actions (no local checks, per AGENTS.md).

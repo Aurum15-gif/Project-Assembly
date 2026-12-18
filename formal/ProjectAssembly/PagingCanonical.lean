@@ -117,7 +117,7 @@ theorem run_add (code : List Nat) (m n : Nat) (s : State) :
 instructions return the round-trip comparison. -/
 theorem width_path (n : Nat) (s : State) (x c : Nat)
     (hx : x < 2 ^ 64) (hc : 0 < c) (hc64 : c < 64)
-    (hpc : s.pc = 20) (hhalt : s.halted = false)
+    (hpc : s.pc = 20) (hhalt : s.halted = false) (hfault : s.fault = false)
     (h0 : s.reg 0 = x) (h1 : s.reg 1 = c) (h7 : s.reg 7 = x) :
     (run image (6 + n) s).halted = true ∧ (run image (6 + n) s).fault = false ∧
       (run image (6 + n) s).reg 0 = if sar64 (x * 2 ^ c % 2 ^ 64) c = x then 1 else 0 := by
@@ -134,17 +134,17 @@ theorem width_path (n : Nat) (s : State) (x c : Nat)
   by_cases eq : sar64 (x * 2 ^ c % 2 ^ 64) c = x
   · have eqW : sar64 (x * 2 ^ c % W64) c = x := by rw [hW]; exact eq
     have hh : (run image 6 s).halted = true := by
-      simp [run, step, taken, setReg, hpc, hhalt, h0, h1, h7, decode_20, decode_23,
-        decode_26, decode_29, decode_31, decode_36, hxW, hcm, hc0, hmm, hsarMod, eqW]
+      simp [run, step, taken, setReg, hpc, hhalt, hfault, h0, h1, h7, decode_20, decode_23,
+        decode_26, decode_29, decode_31, decode_36, hxW, hcm, hc0, hmm, eqW]
     rw [run_halted _ _ _ hh]
-    simp [run, step, taken, setReg, hpc, hhalt, h0, h1, h7, decode_20, decode_23,
-      decode_26, decode_29, decode_31, decode_36, hxW, hcm, hc0, hmm, hsarMod, eqW, eq]
+    simp [run, step, taken, setReg, hpc, hhalt, hfault, h0, h1, h7, decode_20, decode_23,
+      decode_26, decode_29, decode_31, decode_36, hxW, hcm, hc0, hmm, eqW, eq]
   · have neW : ¬ sar64 (x * 2 ^ c % W64) c = x := by rw [hW]; exact eq
     have hh : (run image 6 s).halted = true := by
-      simp [run, step, taken, setReg, hpc, hhalt, h0, h1, h7, decode_20, decode_23,
+      simp [run, step, taken, setReg, hpc, hhalt, hfault, h0, h1, h7, decode_20, decode_23,
         decode_26, decode_29, decode_37, decode_39, hxW, hcm, hc0, hmm, hsarMod, neW]
     rw [run_halted _ _ _ hh]
-    simp [run, step, taken, setReg, hpc, hhalt, h0, h1, h7, decode_20, decode_23,
+    simp [run, step, taken, setReg, hpc, hhalt, hfault, h0, h1, h7, decode_20, decode_23,
       decode_26, decode_29, decode_37, decode_39, hxW, hcm, hc0, hmm, hsarMod, neW, eq]
 
 /-- Every path halts within 13 instructions without leaving the certified
@@ -160,13 +160,14 @@ theorem refines_spec (reg : Nat → Nat) (zf cf : Bool) (hrdi : reg 7 < 2 ^ 64) 
     have h48p : reg 6 % 2 ^ 32 = 48 := h48
     have pc5 : (run image 5 (entry reg zf cf)).pc = 20 ∧
         (run image 5 (entry reg zf cf)).halted = false ∧
+        (run image 5 (entry reg zf cf)).fault = false ∧
         (run image 5 (entry reg zf cf)).reg 0 = reg 7 ∧
         (run image 5 (entry reg zf cf)).reg 1 = 16 ∧
         (run image 5 (entry reg zf cf)).reg 7 = reg 7 := by
       simp [run, step, entry, taken, setReg, decode_00, decode_03, decode_10, decode_13,
-        decode_18, h48, h48n, h7, hW32]
+        decode_18, h48n, h7, hW32]
     have post := width_path 2 _ (reg 7) 16 hrdi (by decide) (by decide)
-      pc5.1 pc5.2.1 pc5.2.2.1 pc5.2.2.2.1 pc5.2.2.2.2
+      pc5.1 pc5.2.1 pc5.2.2.1 pc5.2.2.2.1 pc5.2.2.2.2.1 pc5.2.2.2.2.2
     rw [show (13 : Nat) = 5 + (6 + 2) from rfl, run_add]
     refine ⟨post.1, post.2.1, ?_⟩
     rw [post.2.2]
@@ -182,13 +183,14 @@ theorem refines_spec (reg : Nat → Nat) (zf cf : Bool) (hrdi : reg 7 < 2 ^ 64) 
       have h48n : ¬ reg 6 % 4294967296 = 48 := h48
       have pc6 : (run image 7 (entry reg zf cf)).pc = 20 ∧
           (run image 7 (entry reg zf cf)).halted = false ∧
+          (run image 7 (entry reg zf cf)).fault = false ∧
           (run image 7 (entry reg zf cf)).reg 0 = reg 7 ∧
           (run image 7 (entry reg zf cf)).reg 1 = 7 ∧
           (run image 7 (entry reg zf cf)).reg 7 = reg 7 := by
         simp [run, step, entry, taken, setReg, decode_00, decode_03, decode_05, decode_08,
-          decode_10, decode_13, decode_18, h48, h57, h57n, h48n, h7, hW32]
+          decode_10, decode_13, decode_18, h57n, h48n, h7, hW32]
       have post := width_path 0 _ (reg 7) 7 hrdi (by decide) (by decide)
-        pc6.1 pc6.2.1 pc6.2.2.1 pc6.2.2.2.1 pc6.2.2.2.2
+        pc6.1 pc6.2.1 pc6.2.2.1 pc6.2.2.2.1 pc6.2.2.2.2.1 pc6.2.2.2.2.2
       rw [show (13 : Nat) = 7 + (6 + 0) from rfl, run_add]
       refine ⟨post.1, post.2.1, ?_⟩
       rw [post.2.2]
