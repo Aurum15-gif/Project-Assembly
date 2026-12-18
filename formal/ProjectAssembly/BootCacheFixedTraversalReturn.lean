@@ -86,7 +86,7 @@ theorem fixed_selection_geometry (a : Nat) (inside : a < 1048576)
           exact h640
         have eq : chosen a = BootCacheFixedSelection.select640
             BootCacheFixedSelection.specOperands a := by
-          simp only [chosen, BootCacheFixedSelection.select, if_neg first,
+          simp only [chosen, BootCacheFixedSelection.select, ite_eq_right first,
             ite_eq_right second, ite_eq_left third]
         rw [eq]
         obtain ⟨reg, slot, lower, upper⟩ :=
@@ -97,8 +97,8 @@ theorem fixed_selection_geometry (a : Nat) (inside : a < 1048576)
           omega
         have eq : chosen a = BootCacheFixedSelection.select768
             BootCacheFixedSelection.specOperands a := by
-          simp only [chosen, BootCacheFixedSelection.select, if_neg first,
-            if_neg second, ite_eq_right third]
+          simp only [chosen, BootCacheFixedSelection.select, ite_eq_right first,
+            ite_eq_right second, ite_eq_right third]
         rw [eq]
         have index := BootCacheFixedSelection.fixed768_index a (by omega) inside
         have boundary := BootCacheFixedSelection.fixed768_boundary a inside aligned
