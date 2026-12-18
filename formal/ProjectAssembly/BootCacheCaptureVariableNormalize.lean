@@ -256,13 +256,11 @@ theorem wc_type_delegates (c : Context)
     hMask, hBase, hType]
 
 theorem reserved_mask_rejected (c : Context)
-    (hRaw : c.maskRaw < word64)
     (hBad : c.maskRaw &&& inv64 (c.physMask ||| 2048) ≠ 0) :
     (run c).route = .error := by
   simp [run, runGuard, guardListing, execute, initial, hBad]
 
 theorem reserved_base_rejected (c : Context)
-    (hRaw : c.baseRaw < word64)
     (hMask : c.maskRaw &&& inv64 (c.physMask ||| 2048) = 0)
     (hBad : c.baseRaw &&& inv64 (c.physMask ||| 255) ≠ 0) :
     (run c).route = .error := by
