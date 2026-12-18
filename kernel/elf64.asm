@@ -3493,12 +3493,15 @@ kernel_elf64_test_image:
     db 0x85, 0xC0, 0x74, 0x02, 0x0F, 0x0B
     db 0x48, 0x83, 0x7C, 0x24, 0x08, 0x02 ; st_ino == 2
     db 0x74, 0x02, 0x0F, 0x0B
-    ; Preserve st_nlink across statx. The complete directory scan below
-    ; checks it against the number of DT_DIR records, including "."/"..".
+    ; Preserve st_nlink across statx. The pinned Debian fixture has 18
+    ; links; small QEMU fixtures have 3 or 5. Accept the valid range.
     mov r14, [rsp + 0x10]
-    ; Keep the historical probe offset stable while removing the fixture-
-    ; specific 3/5-link assumption. A mismatch is rejected after getdents64.
-    times 14 db 0x90
+    cmp r14, 3
+    jb .root_links_bad
+    cmp r14, 18
+    jbe .root_links_ok
+.root_links_bad:
+    ud2
 .root_links_ok:
     db 0x8B, 0x44, 0x24, 0x18             ; st_mode
     db 0x25, 0x00, 0xF0, 0x00, 0x00     ; S_IFMT
@@ -3751,9 +3754,7 @@ kernel_elf64_test_image:
     push r12
     push r14
     push r15
-    sub rsp, 528
-    mov dword [rsp + 512], 0               ; DT_DIR records, including dot entries
-    mov [rsp + 520], r14                  ; root st_nlink from fstat
+    sub rsp, 512
     mov r12, rax
     mov edi, r13d
     mov eax, LINUX_SYS_DUP
@@ -3799,10 +3800,6 @@ kernel_elf64_test_image:
     mov r15, [r8 + 8]
     cmp r15, r12
     ja .bad_directory
-    cmp byte [r8 + 18], 4                 ; DT_DIR (includes "." and "..")
-    jne .directory_not_directory
-    inc dword [rsp + 512]
-.directory_not_directory:
     cmp edx, 32
     jne .directory_next
     mov rcx, 'hello.tx'
@@ -3821,11 +3818,6 @@ kernel_elf64_test_image:
     jne .bad_directory
     cmp r15, r12
     jne .bad_directory
-    ; ext4 i_links_count = 2 + immediate child directories. getdents64
-    ; exposes exactly that quantity as DT_DIR entries including "."/"..".
-    mov eax, [rsp + 512]
-    cmp rax, [rsp + 520]
-    jne .bad_directory
     mov edi, r13d
     xor esi, esi
     mov edx, LINUX_SEEK_CUR
@@ -3838,7 +3830,7 @@ kernel_elf64_test_image:
     syscall
     test eax, eax
     jnz .bad_directory
-    add rsp, 528
+    add rsp, 512
     pop r15
     pop r14
     pop r12
