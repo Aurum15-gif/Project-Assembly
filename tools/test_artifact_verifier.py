@@ -84,6 +84,7 @@ from verify_artifacts import (
     ELF_INTERPRETER_PATH_COPY_HEX,
     ELF_INTERPRETER_PAIR_HEX,
     PAGING_CANONICAL_HEX,
+    RANGES_DISJOINT_HEX,
     ELF_INTERPRETER_REBASE_HEX,
     KERNEL_MAGIC,
     main as verify_main,
@@ -181,6 +182,7 @@ ELF_INTERPRETER_PAIR_START = 0x48040
 ELF_INTERPRETER_REBASE_START = 0x48080
 ELF_RELATIVE_RELOCATION_STORE_START = 0x480A0
 PAGING_CANONICAL_START = 0x48300
+RANGES_DISJOINT_START = 0x48340
 ELF_INTERPRETER_BASE_PUBLISH_START = 0x1208
 ELF_INTERPRETER_ENTRY_STORE_START = 0x1210
 LINUX_TASK_IDENTITY_BASE_START = 0x1220
@@ -628,6 +630,7 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (0x480B0, "kernel_elf64_apply_relative_relocations.backing_reserved_instruction"),
         (ELF_RELATIVE_RELOCATION_STORE_START, "kernel_elf64_apply_relative_relocations.relative_relocation_store_instruction"),
         (PAGING_CANONICAL_START, "paging_smp_is_canonical"),
+        (RANGES_DISJOINT_START, "paging_space_ranges_disjoint"),
     )
     at_base_store = bytes.fromhex(ELF_STACK_AT_BASE_HEX.read_text(encoding="ascii"))
     image[ELF_STACK_AT_BASE_START:ELF_STACK_AT_BASE_START + len(at_base_store)] = at_base_store
@@ -635,6 +638,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     image[ELF_INTERPRETER_PATH_COPY_START:ELF_INTERPRETER_PATH_COPY_START + len(interpreter_path_copy)] = interpreter_path_copy
     paging_canonical = bytes.fromhex(PAGING_CANONICAL_HEX.read_text(encoding="ascii"))
     image[PAGING_CANONICAL_START:PAGING_CANONICAL_START + len(paging_canonical)] = paging_canonical
+    ranges_disjoint = bytes.fromhex(RANGES_DISJOINT_HEX.read_text(encoding="ascii"))
+    image[RANGES_DISJOINT_START:RANGES_DISJOINT_START + len(ranges_disjoint)] = ranges_disjoint
     interpreter_pair = bytes.fromhex(ELF_INTERPRETER_PAIR_HEX.read_text(encoding="ascii"))
     image[ELF_INTERPRETER_PAIR_START:ELF_INTERPRETER_PAIR_START + len(interpreter_pair)] = interpreter_pair
     interpreter_rebase = bytes.fromhex(ELF_INTERPRETER_REBASE_HEX.read_text(encoding="ascii"))
@@ -2425,6 +2430,36 @@ class PagingCanonicalCertificateTests(unittest.TestCase):
             asm.write_text(body, encoding="utf-8")
             subprocess.run([nasm, "-f", "bin", "-o", str(out), str(asm)], check=True)
             self.assertEqual(out.read_bytes(), bytes.fromhex(PAGING_CANONICAL_HEX.read_text(encoding="ascii")))
+
+
+class RangesDisjointCertificateTests(unittest.TestCase):
+    def test_any_changed_disjointness_byte_is_rejected(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        validate_kernel(kernel, map_text)
+        for offset in (0, 13, 26, 36, 44):
+            changed = bytearray(kernel)
+            changed[RANGES_DISJOINT_START + offset] ^= 0x01
+            with self.subTest(offset=offset):
+                with self.assertRaisesRegex(ValueError, "range-disjointness check differs"):
+                    validate_kernel(bytes(changed), map_text)
+
+    def test_disjointness_window_counts_as_certified(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        regions = {r["symbol"]: r for r in validate_kernel(kernel, map_text)["coverage"]["regions"]}
+        self.assertGreaterEqual(regions["paging_space_ranges_disjoint"]["certified"], 45)
+
+    def test_certificate_occurs_in_the_assembled_source(self) -> None:
+        import shutil
+        import subprocess
+        nasm = shutil.which("nasm")
+        if nasm is None:
+            self.skipTest("nasm is not installed")
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as temporary:
+            obj = Path(temporary) / "paging_space.o"
+            subprocess.run([nasm, "-f", "elf64", "-I", str(root) + "/", "-o", str(obj),
+                            str(root / "kernel/mm/paging_space.asm")], check=True)
+            self.assertIn(bytes.fromhex(RANGES_DISJOINT_HEX.read_text(encoding="ascii")), obj.read_bytes())
 
 
 if __name__ == "__main__":

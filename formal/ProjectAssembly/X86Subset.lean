@@ -1,7 +1,7 @@
 /-!
 # A small decoded x86-64 subset shared by whole-function proofs
 
-Register-only instructions on the eight legacy registers (no REX.R/REX.B),
+Register-only instructions (REX.W forms reach all sixteen registers),
 forward rel8 conditional branches and RET. A proof certifies a function's
 exact bytes, then runs `run` over those bytes: the decoder rejects every byte
 pattern it does not model, so an unmodeled instruction ends in `fault`.
@@ -30,6 +30,8 @@ inductive Instr where
   | xorR32R32 (dst src : Nat)     -- 31 /r, mod=11
   | shlR64Cl (r : Nat)            -- REX.W D3 /4, mod=11
   | sarR64Cl (r : Nat)            -- REX.W D3 /7, mod=11
+  | addR64R64 (dst src : Nat)     -- REX.W 01 /r, mod=11
+  | testR64R64 (dst src : Nat)    -- REX.W 85 /r, mod=11
   | jcc (c : Cond) (rel : Nat)    -- 7x rel8, forward only
   | ret                           -- C3
   deriving DecidableEq
@@ -41,15 +43,23 @@ def modrmReg (m : Nat) : Nat := (m / 8) % 8
 def modrmRm (m : Nat) : Nat := m % 8
 def isRegDirect (m : Nat) : Bool := decide (192 ≤ m ∧ m < 256)
 
-def decode : List Nat → Option (Instr × Nat)
-  | 0x48 :: 0x39 :: m :: _ =>
-      if isRegDirect m then some (.cmpR64R64 (modrmRm m) (modrmReg m), 3) else none
-  | 0x48 :: 0x89 :: m :: _ =>
-      if isRegDirect m then some (.movR64R64 (modrmRm m) (modrmReg m), 3) else none
-  | 0x48 :: 0xD3 :: m :: _ =>
-      if isRegDirect m ∧ modrmReg m = 4 then some (.shlR64Cl (modrmRm m), 3)
-      else if isRegDirect m ∧ modrmReg m = 7 then some (.sarR64Cl (modrmRm m), 3)
-      else none
+/-- REX.W-prefixed register-direct forms. REX.R extends the ModRM reg field
+and REX.B the r/m field, giving registers 0..15. -/
+def decodeRex (rex op m : Nat) : Option (Instr × Nat) :=
+  let r := modrmReg m + 8 * ((rex / 4) % 2)
+  let b := modrmRm m + 8 * (rex % 2)
+  if !(isRegDirect m) then none
+  else if (rex / 8) % 2 = 0 then none
+  else if op = 0x39 then some (.cmpR64R64 b r, 3)
+  else if op = 0x89 then some (.movR64R64 b r, 3)
+  else if op = 0x01 then some (.addR64R64 b r, 3)
+  else if op = 0x85 then some (.testR64R64 b r, 3)
+  else if op = 0xD3 ∧ modrmReg m = 4 then some (.shlR64Cl b, 3)
+  else if op = 0xD3 ∧ modrmReg m = 7 then some (.sarR64Cl b, 3)
+  else none
+
+/-- Instructions without a REX prefix, on the eight legacy registers. -/
+def decodeLegacy : List Nat → Option (Instr × Nat)
   | 0x83 :: m :: imm :: _ =>
       if isRegDirect m ∧ modrmReg m = 7 ∧ imm < 128 then some (.cmpR32Imm8 (modrmRm m) imm, 3)
       else none
@@ -66,6 +76,11 @@ def decode : List Nat → Option (Instr × Nat)
   | b :: i0 :: i1 :: i2 :: i3 :: _ =>
       if 0xB8 ≤ b ∧ b < 0xC0 then some (.movR32Imm (b - 0xB8) (le32 i0 i1 i2 i3), 5) else none
   | _ => none
+
+def decode (bytes : List Nat) : Option (Instr × Nat) :=
+  match bytes with
+  | p :: op :: m :: _ => if 0x48 ≤ p ∧ p < 0x50 then decodeRex p op m else decodeLegacy bytes
+  | _ => decodeLegacy bytes
 
 /-- Instruction fetch at a byte offset, kept as its own definition so proofs
 rewrite each fetch with a decoded-instruction lemma. -/
@@ -136,6 +151,13 @@ def step (code : List Nat) (s : State) : State :=
       let res := sar64 v c
       { s with reg := setReg s.reg r res, cf := decide ((v / 2 ^ (c - 1)) % 2 = 1),
                zf := decide (res = 0), pc := next }
+    | .addR64R64 dst src =>
+      let sum := s.reg dst % W64 + s.reg src % W64
+      { s with reg := setReg s.reg dst (sum % W64), cf := decide (W64 ≤ sum),
+               zf := decide (sum % W64 = 0), pc := next }
+    | .testR64R64 dst src =>
+      let res := if dst = src then s.reg dst % W64 else (s.reg dst % W64) &&& (s.reg src % W64)
+      { s with zf := decide (res = 0), cf := false, pc := next }
     | .jcc c d => { s with pc := if taken c s then next + d else next }
     | .ret => { s with halted := true }
 
