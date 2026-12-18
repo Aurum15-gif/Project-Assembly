@@ -12299,10 +12299,27 @@ kernel_run_init:
     ; M597 validates PIE and PT_INTERP metadata, but the second image is not
     ; mapped yet. Never enter a dynamic main image without its interpreter.
     cmp dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.image_type], ELF64_ET_EXEC
+    je .init_static_elf
+    cmp dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.image_type], ELF64_ET_DYN
     jne .init_dynamic_unsupported
     cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.interpreter_size], 0
+    je .init_dynamic_unsupported
+    ; M600: copy the validated PT_INTERP path before the separate image is
+    ; loaded. Mapping and execution of the interpreter remain a later step.
+    mov ebx, 0x411
+    mov rdi, [r12 + EXT4_NODE.data]
+    lea rsi, [rel kernel_elf64_test_plan]
+    lea rdx, [rel ext4_path_buffer]
+    mov ecx, LINUX_PATH_MAX
+    call kernel_elf64_copy_interpreter_path
+    test eax, eax
+    jnz .init_failed_status
+    mov eax, ELF64_STATUS_UNSUPPORTED
+    jmp .init_failed_status
+.init_static_elf:
+    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.interpreter_size], 0
     jne .init_dynamic_unsupported
-    mov r13d, [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segment_count]
+mov r13d, [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segment_count]
     mov rdi, [r12 + EXT4_NODE.data]
     lea rsi, [rel kernel_elf64_test_plan]
     mov edx, r13d
