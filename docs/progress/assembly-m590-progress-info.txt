@@ -33,18 +33,19 @@ actually passed.
 
 ## Validation
 
-The first exact-head hosted run passed source/ABI/artifact regression
-checks but failed NASM assembly because the initial implementation
-overran two fixed-address test-image padding windows. That implementation
-was replaced with the size-preserving range guard and fixture-time
-debugfs check.
+Exact-head validation passed on PR #522, head
+c5ead433b06ccab89f13090c81d302594234251e, hosted Actions run 50206030603
+(#3929). The Native build and UEFI boot job passed source/ABI/artifact
+audits, assembly and linking, QEMU/OVMF boot, CPL3 write-return and invalid
+exit rejection, NMI vector-2, machine-check vector-18 and double-fault
+vector-8/IST1 tests. The independent Lean job passed the pinned formal
+build with warnings treated as errors, theorem axiom audit, and unchecked
+proof rejection fixture.
 
-Pending exact-head GitHub Actions:
-- Native build and UEFI boot validation, including NASM/link and QEMU
-  regression tests.
-- Independent machine-checked Lean proof build, axiom audit and unchecked
-  proof rejection fixture.
+The optional Debian fixture step was skipped because the hosted runner
+does not provision the pinned image. Therefore the root-link fixture
+cross-check and unmodified Debian login-shell acceptance test still require
+make debian-fixture and make debian-test with the pinned image.
 
-The optional Debian fixture is not provisioned on the hosted runner.
-The owner-run make debian-fixture and make debian-test remain the required
-runtime confirmation for the Debian root and login-shell path.
+PR #522 was automatically merged after both exact-head required checks
+passed; merge commit f1ef0d21108463cc4199cfccbff309afc3355ffc.
