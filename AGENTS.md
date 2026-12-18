@@ -29,12 +29,15 @@ Read this file at the start of every task. Follow the owner's decisions in
 
 - The owner does not write code; do not ask him to write, edit or run it.
   Ask him to try something only when it needs his hardware.
-- Do not send status-only messages or end a reply early while actionable
-  work remains.
-- At the end of a run, give one consolidated summary: work completed, PRs
-  opened and their merge status, actual Actions results, and remaining
-  blockers or unfinished work. Say plainly what could not be verified, and
-  distinguish pending checks from completed ones.
+- Do not message the owner unless he asked a question or something needs
+  his attention: a decision only he can make, a blocker you cannot resolve,
+  or a request that needs his hardware. No progress updates, status reports,
+  or end-of-run summaries. Completion takes weeks; he does not want updates.
+- When you must message him, keep it short: what needs his attention and
+  what you need from him. Answer his questions directly.
+- Record progress in the repository instead: PR descriptions, milestone
+  progress notes and `README.md`. Never claim a check passed unless the
+  exact-head Actions check did.
 
 ## Efficient tool use
 
