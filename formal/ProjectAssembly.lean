@@ -97,3 +97,4 @@ import ProjectAssembly.X86Subset
 import ProjectAssembly.PagingCanonical
 import ProjectAssembly.RangesDisjoint
 import ProjectAssembly.BucketDelta
+import ProjectAssembly.ApCanonical

@@ -18,7 +18,7 @@ def W64 : Nat := 2 ^ 64
 def W32 : Nat := 2 ^ 32
 
 inductive Cond where
-  | z | nz | b | a | ae | be
+  | z | nz | b | a | ae | be | always
   deriving DecidableEq
 
 inductive Instr where
@@ -95,6 +95,7 @@ def decodeLegacy : List Nat → Option (Instr × Nat)
   | 0x77 :: d :: _ => if d < 128 then some (.jcc .a d, 2) else none
   | 0x73 :: d :: _ => if d < 128 then some (.jcc .ae d, 2) else none
   | 0x76 :: d :: _ => if d < 128 then some (.jcc .be d, 2) else none
+  | 0xEB :: d :: _ => if d < 128 then some (.jcc .always d, 2) else none
   | 0xC3 :: _ => some (.ret, 1)
   | b :: i0 :: i1 :: i2 :: i3 :: _ =>
       if 0xB8 ≤ b ∧ b < 0xC0 then some (.movR32Imm (b - 0xB8) (le32 i0 i1 i2 i3), 5) else none
@@ -128,6 +129,7 @@ def taken (c : Cond) (s : State) : Bool :=
   | .a => !s.cf && !s.zf
   | .ae => !s.cf
   | .be => s.cf || s.zf
+  | .always => true
 
 /-- Sign-extend an imm32 to 64 bits. -/
 def sext32 (imm : Nat) : Nat := if imm < 2 ^ 31 then imm else imm + (2 ^ 64 - 2 ^ 32)
