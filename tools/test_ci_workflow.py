@@ -138,7 +138,9 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         build_start = self.source.index("      - name: Assemble and link UEFI loader and kernel")
         host_start = self.source.index("      - name: Run bounded host validation groups in parallel")
         self.assertLess(build_start, host_start)
-        build_step = self.source[build_start:].split("      - name:", 1)[0]
+        build_step = self.source.split(
+            "      - name: Assemble and link UEFI loader and kernel", 1
+        )[1].split("      - name:", 1)[0]
         self.assertIn("if: ${{ !cancelled() }}", build_step)
         self.assertIn("continue-on-error: true", build_step)
 
