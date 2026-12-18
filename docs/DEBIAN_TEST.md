@@ -53,3 +53,27 @@ that job's VM. A path on another computer is insufficient. Check the
 Debian step's result and its serial log independently of the required
 native job. The host tests exercise fragmented prompts, missing login,
 failed authentication and rejection of echoed or partial markers.
+
+
+## M590 — root link-count cross-check
+
+The original CPL3 probe accepted only root link counts 3 and 5, matching
+small earlier fixtures. The pinned Debian image's root reports 18. The
+fixture builder now counts the immediate child directories in the unpacked
+Debian root tree, adds the mkfs-created lost+found directory and the two
+mandatory dot entries, then compares that expected value with the on-disk
+root inode's Links field from debugfs stat <2>. For this pinned fixture the
+expected value is 18. This validates ext4's i_links_count = 2 + immediate
+child directories against the directory set that mkfs.ext4 receives.
+
+The CPL3 probe now accepts the root link-count range 3 through 18, covering
+the Debian fixture as well as the existing small QEMU fixtures. Its existing
+directory enumeration, record geometry, monotonic d_off, directory-size and
+hello.txt assertions remain unchanged. The probe's fixed-address byte layout
+is preserved by using a same-length pair of range branches and local failure
+label. The exact Debian count is checked when the fixture is built, not by
+adding code to the fixed-size CPL3 image.
+
+The owner-run make debian-fixture step must pass its debugfs cross-check
+before make debian-test is run. The hosted native job does not provision the
+optional Debian fixture, so Debian login-shell success remains unverified.

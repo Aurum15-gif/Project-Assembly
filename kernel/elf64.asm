@@ -3493,13 +3493,14 @@ kernel_elf64_test_image:
     db 0x85, 0xC0, 0x74, 0x02, 0x0F, 0x0B
     db 0x48, 0x83, 0x7C, 0x24, 0x08, 0x02 ; st_ino == 2
     db 0x74, 0x02, 0x0F, 0x0B
-    ; The Stage 5 image has lost+found, the Stage 6 image also has bin
-    ; and tests. Preserve the complete fstat value across statx.
+    ; Preserve st_nlink across statx. The pinned Debian fixture has 18
+    ; links; small QEMU fixtures have 3 or 5. Accept the valid range.
     mov r14, [rsp + 0x10]
     cmp r14, 3
-    je .root_links_ok
-    cmp r14, 5
-    je .root_links_ok
+    jb .root_links_bad
+    cmp r14, 18
+    jbe .root_links_ok
+.root_links_bad:
     ud2
 .root_links_ok:
     db 0x8B, 0x44, 0x24, 0x18             ; st_mode

@@ -9,7 +9,7 @@ if [[ "$EUID" != 0 ]]; then
     echo 'Run sudo make debian-fixture (root is required to preserve Debian file ownership).' >&2
     exit 1
 fi
-for tool in mmdebstrap mkfs.ext4 chroot truncate; do
+for tool in mmdebstrap mkfs.ext4 debugfs chroot truncate; do
     command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
 done
 if [[ -L "$CACHE" || ( -e "$CACHE" && ! -d "$CACHE" ) ]]; then
@@ -46,6 +46,18 @@ E2FSPROGS_FAKE_TIME="$SOURCE_DATE_EPOCH" mkfs.ext4 -q -F -b 4096 \
     -L PA-STAGE7 -U 5041534d-0000-4000-8000-000000000007 \
     -E hash_seed=5041534d-0000-4000-8000-000000000008,root_owner=0:0 \
     -d "$CONTENT" "$WORK/debian.img"
+# ext4 root i_links_count is two plus its immediate child directories.
+# mkfs.ext4 creates lost+found itself; all other root directories come from
+# the mmdebstrap tree. Cross-check the on-disk inode against that entry set.
+root_child_dirs="$(find "$CONTENT" -mindepth 1 -maxdepth 1 -type d -printf '.' | wc -c)"
+expected_root_links=$((root_child_dirs + 3))
+root_stat="$(debugfs -R 'stat <2>' "$WORK/debian.img" 2>/dev/null)"
+root_links="$(sed -nE 's/.*Links:[[:space:]]*([0-9]+).*/\1/p' <<< "$root_stat")"
+if [[ ! "$root_links" =~ ^[0-9]+$ || "$root_links" -ne "$expected_root_links" ]]; then
+    printf 'Debian root link count mismatch: debugfs=%s expected=%s (child directories=%s plus lost+found and dot entries)\n' \
+        "${root_links:-missing}" "$expected_root_links" "$root_child_dirs" >&2
+    exit 1
+fi
 chmod 0644 "$WORK/debian.img"
 if [[ -n "${SUDO_UID:-}" && -n "${SUDO_GID:-}" ]]; then
     chown "$SUDO_UID:$SUDO_GID" "$WORK/debian.img"
