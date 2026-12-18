@@ -3194,3 +3194,15 @@ distinct alias targets and byte correspondence at the user address.
 The trace is supplied. These theorems do not derive it from NASM control
 flow or prove x86 execution, JNE, preflight, alias resolution, paging or
 absence of concurrent modification. No new axioms or test removals.
+
+## M616 — Backing descriptor width
+
+`ElfBackingReserved` binds the linked CMP DWORD [RDI+28],0. The ZF model
+accepts zero and rejects all nonzero 32-bit values under explicit field
+byte premises. The next descriptor's physical base can change without
+affecting ZF. The widened-read decomposition quantifies the former bug.
+The verifier also checks the adjacent JNE opcode, its actual rel32 target
+and the XOR/ADD/RET failure block. Given saved return bytes and readable
+memory, the branch and return model shows nonzero values reach that
+block and return zero. Register provenance, descriptor selection,
+memory faults, stack bounds and hardware semantics remain open. No new axioms or test removals.

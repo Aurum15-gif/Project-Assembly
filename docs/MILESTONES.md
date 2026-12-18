@@ -702,3 +702,4 @@ Notes:
 | M613 | Check both relocated words from user mode | [progress note](progress/assembly-m613-progress-info.txt) |
 | M614 | Decode bounded packed ELF relocations during inspection | [progress note](progress/assembly-m614-progress-info.txt) |
 | M615 | Compose linked relocation stores and comparisons | [progress note](progress/assembly-m615-progress-info.txt) |
+| M616 | Certify backing descriptor operand width | [progress note](progress/assembly-m616-progress-info.txt) |
