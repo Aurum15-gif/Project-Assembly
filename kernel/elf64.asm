@@ -1600,6 +1600,18 @@ kernel_elf64_combine_page_plans:
     mov r8, [rdi + ELF64_PAGE_SEGMENT.virtual_page_base]
     test r8, ELF64_PAGE_MASK
     jnz .combine_invalid
+    cmp r8, ELF64_USER_MIN_ADDRESS
+    jb .combine_bounds
+    mov eax, [rdi + ELF64_PAGE_SEGMENT.map_flags]
+    test eax, ELF64_PAGE_MAP_USER
+    jz .combine_invalid
+    test eax, ~(ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX)
+    jnz .combine_invalid
+    test eax, ELF64_PAGE_MAP_WRITE
+    jz .combine_main_permissions_valid
+    test eax, ELF64_PAGE_MAP_NX
+    jz .combine_invalid
+.combine_main_permissions_valid:
     mov r9, [rdi + ELF64_PAGE_SEGMENT.page_count]
     test r9, r9
     jz .combine_invalid
@@ -1638,6 +1650,18 @@ kernel_elf64_combine_page_plans:
     mov r8, [rdi + ELF64_PAGE_SEGMENT.virtual_page_base]
     test r8, ELF64_PAGE_MASK
     jnz .combine_invalid
+    cmp r8, ELF64_USER_MIN_ADDRESS
+    jb .combine_bounds
+    mov eax, [rdi + ELF64_PAGE_SEGMENT.map_flags]
+    test eax, ELF64_PAGE_MAP_USER
+    jz .combine_invalid
+    test eax, ~(ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX)
+    jnz .combine_invalid
+    test eax, ELF64_PAGE_MAP_WRITE
+    jz .combine_interp_permissions_valid
+    test eax, ELF64_PAGE_MAP_NX
+    jz .combine_invalid
+.combine_interp_permissions_valid:
     mov r9, [rdi + ELF64_PAGE_SEGMENT.page_count]
     test r9, r9
     jz .combine_invalid
