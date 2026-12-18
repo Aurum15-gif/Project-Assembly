@@ -332,7 +332,7 @@ from elf64_model import (
     ELF64_PT_INTERP,
     ELF64_PT_LOAD,
     ELF64_PT_TLS,
-    ELF64_DT_RELA, ELF64_DT_RELAENT, ELF64_DT_RELACOUNT, ELF64_DT_REL, ELF64_DT_RELR, ELF64_DT_JMPREL,
+    ELF64_DT_NULL, ELF64_DT_RELA, ELF64_DT_RELASZ, ELF64_DT_RELAENT, ELF64_DT_RELACOUNT, ELF64_DT_REL, ELF64_DT_RELR, ELF64_DT_JMPREL,
     ELF64_R_X86_64_RELATIVE, ELF64_RELA_ENTRY_SIZE, ELF64_DYN_LOAD_BASE,
     ELF64_INTERP_LOAD_BASE, parse_relative_relocations, apply_relative_relocations,
     combine_page_plans, materialize_page_backing_sources, place_interpreter_plan,
