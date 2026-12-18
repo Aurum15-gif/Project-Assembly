@@ -89,8 +89,10 @@ the test process image. User-stack setup and CPL3 entry remain later work.
   or, since M471, GNU (3), which static glibc sets on executables that use
   IFUNC symbols, the pinned BusyBox among them. Linux ignores the byte.
   `EI_ABIVERSION` must be 0.
-- Machine and type: x86-64 `ET_EXEC`; relocatable objects, shared objects,
-  dynamic executables, and other machine types are rejected.
+- Machine and type: x86-64 `ET_EXEC`, or bounded `ET_DYN` images with
+  `PT_DYNAMIC` metadata. Relocatable objects and other machine types are
+  rejected. `ET_DYN` is not yet entered; a main image with `PT_INTERP` is
+  accepted only after its interpreter target is resolved and validated.
 - Header sizes must match the ELF64 ABI. The program-header table must be
   present in the supplied image, use the 56-byte ELF64 entry layout, and
   contain no more than 32 entries.
