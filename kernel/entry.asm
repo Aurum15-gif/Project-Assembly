@@ -23262,6 +23262,9 @@ alignb 16
 kernel_elf64_interpreter_page_plan:
     resb ELF64_PAGE_PLAN_size
 alignb 16
+kernel_elf64_combined_page_plan:
+    resb ELF64_PAGE_PLAN_size
+alignb 16
 kernel_elf64_test_overlap_plan:
     resb ELF64_LOAD_PLAN_size
 alignb 16
