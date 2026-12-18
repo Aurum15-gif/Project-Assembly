@@ -147,7 +147,7 @@ jobs:
       # provisioning. M595 runs the fixture once to remeasure the post-M590 baseline.
       - name: Measure Debian login-shell baseline (opt-in)
         id: debian-test
-        if: ${{ !cancelled() && steps.qemu-boot.outcome == 'success' && (vars.PA_DEBIAN_IMAGE != '' || vars.PA_BUILD_DEBIAN_FIXTURE == 'true' || (github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'm595/debian-login-shell-baseline' || github.event.pull_request.head.ref == 'm596/certify-elf64-interpreter-rejection'))) }}
+        if: ${{ !cancelled() && steps.qemu-boot.outcome == 'success' && (vars.PA_DEBIAN_IMAGE != '' || vars.PA_BUILD_DEBIAN_FIXTURE == 'true' || (github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'm595/debian-login-shell-baseline' || github.event.pull_request.head.ref == 'm596/certify-elf64-interpreter-rejection' || github.event.pull_request.head.ref == 'm597/plan-pie-dynamic-images'))) }}
         continue-on-error: true
         env:
           PA_DEBIAN_IMAGE: ${{ vars.PA_DEBIAN_IMAGE }}

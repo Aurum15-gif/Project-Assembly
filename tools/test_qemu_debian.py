@@ -3,7 +3,10 @@
 import unittest
 from pathlib import Path
 
-from qemu_debian_test import COMMAND, LoginSession, MARKER
+from qemu_debian_test import (
+    COMMAND, DYNAMIC_EXECUTION_BLOCKED_STATUS, INIT_FAILED_MARKER,
+    LoginSession, MARKER, classify_debian_output,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -26,6 +29,30 @@ class DebianFixtureTrustTests(unittest.TestCase):
         self.assertIn("check-valid-until=no", source)
         self.assertNotIn("trusted=yes", source)
         self.assertNotIn("allow-unauthenticated", source)
+
+
+class DebianDiagnosticClassificationTest(unittest.TestCase):
+    def test_expected_dynamic_execution_guard_is_not_misreported_as_kernel_fatal(self):
+        output = (
+            "Project Assembly: kernel READY\n"
+            + INIT_FAILED_MARKER
+            + f" {DYNAMIC_EXECUTION_BLOCKED_STATUS:016X}\n"
+        )
+        self.assertEqual(classify_debian_output(output), "DYNAMIC_EXECUTION_BLOCKED")
+
+    def test_fragmented_dynamic_guard_status_is_not_misclassified(self):
+        prefix = "Project Assembly: kernel READY\n" + INIT_FAILED_MARKER
+        self.assertEqual(classify_debian_output(prefix), "INCOMPLETE")
+        suffix = f" {DYNAMIC_EXECUTION_BLOCKED_STATUS:016X}\n"
+        self.assertEqual(classify_debian_output(prefix + suffix), "DYNAMIC_EXECUTION_BLOCKED")
+
+    def test_other_init_failure_remains_a_kernel_fatal_diagnostic(self):
+        output = (
+            "Project Assembly: kernel READY\n"
+            + INIT_FAILED_MARKER
+            + " 000000000000020D\n"
+        )
+        self.assertEqual(classify_debian_output(output), "KERNEL_FATAL")
 
 
 class LoginSessionTest(unittest.TestCase):

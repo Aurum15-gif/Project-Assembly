@@ -734,6 +734,21 @@ class ArtifactVerifierTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exactly one page"):
             validate_kernel(kernel, bad)
 
+    def test_caller_accepts_relocated_scratch_lea_when_symbol_target_matches(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        changed = bytearray(kernel)
+        lea = ORIGINAL_SETUP_START + 44
+        relocated_scratch = SCRATCH_OFFSET + 0x2000
+        struct.pack_into("<i", changed, lea + 3, relocated_scratch - (lea + 7))
+        relocated_map = map_text.replace(
+            f"{SCRATCH_OFFSET:x} {SCRATCH_OFFSET:x} 0 1 ext4_range_scratch",
+            f"{relocated_scratch:x} {relocated_scratch:x} 0 1 ext4_range_scratch",
+        ).replace(
+            f"{SCRATCH_OFFSET + 4096:x} {SCRATCH_OFFSET + 4096:x} 0 1 ext4_range_scratch_end",
+            f"{relocated_scratch + 4096:x} {relocated_scratch + 4096:x} 0 1 ext4_range_scratch_end",
+        )
+        validate_kernel(bytes(changed), relocated_map)
+
     def test_caller_scratch_lea_must_resolve_to_linked_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map()
         bad = map_text.replace(

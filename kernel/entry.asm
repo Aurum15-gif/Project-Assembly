@@ -49,6 +49,7 @@ global kernel_stack_top
 global kernel_elf64_build_process_kernel_mappings
 global kernel_user_exit_handler
 EXTERN kernel_elf64_build_plan
+EXTERN kernel_elf64_test_dynamic_plan
 EXTERN ext4_map_extent_block
 EXTERN ext4_read_inode_record
 EXTERN ext4_read_original_range
@@ -12143,6 +12144,12 @@ kernel_run_init:
     push r14
     push r15
     sub rsp, 24                     ; [rsp]=lookup callback, [rsp+8]=row
+    ; Run the linked M597 ET_DYN/PT_INTERP/PT_DYNAMIC parser fixture on every
+    ; Stage 7 boot before inspecting the external init image.
+    mov ebx, 0x3F0
+    call kernel_elf64_test_dynamic_plan
+    test eax, eax
+    jnz .init_failed_status
     cmp dword [rel ext4_namespace + EXT4_NAMESPACE.count], 0
     je .init_absent
     ; The exited smoke's descriptors and credentials do not carry over.
@@ -12289,6 +12296,12 @@ kernel_run_init:
     call kernel_elf64_build_plan
     test eax, eax
     jnz .init_failed_status
+    ; M597 validates PIE and PT_INTERP metadata, but the second image is not
+    ; mapped yet. Never enter a dynamic main image without its interpreter.
+    cmp dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.image_type], ELF64_ET_EXEC
+    jne .init_dynamic_unsupported
+    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.interpreter_size], 0
+    jne .init_dynamic_unsupported
     mov r13d, [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segment_count]
     mov rdi, [r12 + EXT4_NODE.data]
     lea rsi, [rel kernel_elf64_test_plan]
@@ -12405,6 +12418,10 @@ kernel_run_init:
 .init_absent:
     mov eax, 1
     jmp .init_return
+.init_dynamic_unsupported:
+    mov ebx, 0x410
+    mov eax, ELF64_STATUS_UNSUPPORTED
+    jmp .init_failed_status
 .init_failed_status:
     movzx eax, al
     or eax, ebx

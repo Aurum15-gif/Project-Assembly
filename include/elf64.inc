@@ -1,6 +1,6 @@
-; Minimal, bounded ELF64 static-executable load-plan ABI.
-; Stage 4 initially validates PT_LOAD ranges; mapping and privilege transition
-; are separate milestones and must consume only a VALID plan.
+; Bounded ELF64 static and PIE load-plan ABI.
+; PT_LOAD ranges and dynamic metadata are validated separately from image
+; materialization, interpreter mapping, and privilege transition.
 
 %define ELF64_EHDR_SIZE                 64
 %define ELF64_PHDR_SIZE                 56
@@ -8,6 +8,10 @@
 %define ELF64_MAX_LOAD_SEGMENTS         16
 
 %define ELF64_ET_EXEC                   2
+%define ELF64_ET_DYN                    3
+%define ELF64_DYN_LOAD_BASE             0x0000000040000000
+%define ELF64_DYN_MAX_ALIGNMENT         0x40000000
+%define ELF64_MAX_INTERPRETER_BYTES     4096
 %define ELF64_EM_X86_64                 62
 %define ELF64_EV_CURRENT                1
 
@@ -219,12 +223,19 @@ struc ELF64_LOAD_SEGMENT
 endstruc
 
 struc ELF64_LOAD_PLAN
-    .image_size:        resq 1
-    .entry_point:       resq 1
-    .segment_count:     resd 1
-    .flags:             resd 1
-    .reserved:          resq 1
-    .segments:          resb ELF64_MAX_LOAD_SEGMENTS * ELF64_LOAD_SEGMENT_size
+    .image_size:            resq 1
+    .entry_point:           resq 1
+    .segment_count:         resd 1
+    .flags:                 resd 1
+    .image_type:            resd 1
+    .reserved:              resd 1
+    .load_bias:             resq 1
+    .interpreter_offset:    resq 1
+    .interpreter_size:      resq 1
+    .dynamic_offset:        resq 1
+    .dynamic_size:          resq 1
+    .dynamic_virtual_address: resq 1
+    .segments:              resb ELF64_MAX_LOAD_SEGMENTS * ELF64_LOAD_SEGMENT_size
 endstruc
 
 ; A page-granular translation of the byte-range plan. Each descriptor retains
@@ -254,7 +265,7 @@ endstruc
 %if ELF64_LOAD_SEGMENT_size != 48
     %error "ELF64 load-segment ABI changed"
 %endif
-%if ELF64_LOAD_PLAN.segments != 32 || ELF64_LOAD_PLAN_size != 800
+%if ELF64_LOAD_PLAN.segments != 80 || ELF64_LOAD_PLAN_size != 848
     %error "ELF64 load-plan ABI changed"
 %endif
 %if ELF64_PAGE_SEGMENT_size != 56

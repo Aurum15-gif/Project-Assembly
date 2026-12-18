@@ -14,9 +14,10 @@ import tempfile
 import time
 
 from ovmf_firmware import resolve_ovmf_pair
+from elf64_model import ELF64_STATUS_UNSUPPORTED
 from qemu_boot_test import (
-    NVME_IMAGE_SIGNATURE, build_qemu_command, nvme_image_path, _stop_process,
-    classify_serial_output,
+    INIT_FAILED_MARKER, NVME_IMAGE_SIGNATURE, build_qemu_command,
+    nvme_image_path, _stop_process, classify_serial_output,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,6 +26,28 @@ LOGIN = re.compile(rb"(?:^|\n)(?:[^\r\n]* )?login: *$", re.M)
 PASSWORD = re.compile(rb"(?:^|\n)Password: *$", re.M)
 SHELL = re.compile(rb"(?:^|\n)[^\r\n]*\$ *$", re.M)
 MARKER = b"PA_DEBIAN_LOGIN_OK"
+DYNAMIC_EXECUTION_BLOCKED_STATUS = 0x410 | ELF64_STATUS_UNSUPPORTED
+
+
+def reported_init_failure(output: str) -> int | None:
+    match = re.search(
+        re.escape(INIT_FAILED_MARKER) + r" ([0-9A-F]{16})\r?\n", output
+    )
+    return int(match.group(1), 16) if match else None
+
+
+def classify_debian_output(output: str) -> str:
+    """Distinguish M597's deliberate dynamic-execution guard from a kernel fatal."""
+    if INIT_FAILED_MARKER in output:
+        failure_status = reported_init_failure(output)
+        if failure_status is None:
+            return "INCOMPLETE"
+        if failure_status == DYNAMIC_EXECUTION_BLOCKED_STATUS:
+            return "DYNAMIC_EXECUTION_BLOCKED"
+        return "KERNEL_FATAL"
+    if classify_serial_output(output) == "FATAL":
+        return "KERNEL_FATAL"
+    return "INCOMPLETE"
 # Deliberately split the expected marker so echoing the command is not proof.
 COMMAND = b"printf 'PA_DEBIAN_%s\\n' 'LOGIN_OK'\n"
 
@@ -119,8 +142,9 @@ def run(args: argparse.Namespace) -> str:
                         serial.write(data)
                         serial.flush()
                         transcript.extend(data)
-                        if classify_serial_output(transcript.decode("utf-8", "replace")) == "FATAL":
-                            return "KERNEL_FATAL"
+                        status = classify_debian_output(transcript.decode("utf-8", "replace"))
+                        if status in ("KERNEL_FATAL", "DYNAMIC_EXECUTION_BLOCKED"):
+                            return status
                         reply = session.feed(data)
                         if reply is not None:
                             process.stdin.write(reply)

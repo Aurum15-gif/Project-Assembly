@@ -201,6 +201,7 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         self.assertIn("vars.PA_BUILD_DEBIAN_FIXTURE == 'true'", step)
         self.assertIn("m595/debian-login-shell-baseline", step)
         self.assertIn("m596/certify-elf64-interpreter-rejection", step)
+        self.assertIn("m597/plan-pie-dynamic-images", step)
         self.assertIn("BOOTSTRAP_INCLUDE_DEBIAN_FIXTURE=1 tools/bootstrap_toolchain.sh --apply", step)
         self.assertIn("sudo make debian-fixture", step)
         self.assertIn('python3 tools/qemu_debian_test.py --image "$PA_DEBIAN_IMAGE" --timeout 180', step)
