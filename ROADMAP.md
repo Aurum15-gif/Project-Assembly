@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M588)
+## Stage 7 status and next steps (M590)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -194,9 +194,11 @@ Debian userland needs much more, in roughly this order:
    `make debian-test` (see [Stage 7 fixture](docs/DEBIAN_TEST.md)).
    M474 keeps the image outside transactional native builds and adds
    an optional CI step for a prebuilt image. The first measured baseline
-   is `KERNEL_FATAL`. The CPL3 probe traps at `0x400280` on a valid root
-   link count of 18. First validate the count against the actual directory
-   entries, then rerun the gate before diagnosing later blockers. The
+   is `KERNEL_FATAL`: the CPL3 probe assumed root link counts of 3 or 5,
+   while the Debian root reports 18. M590 removes that fixture-specific
+   assumption and cross-checks fstat.st_nlink against every DT_DIR record
+   from the complete root getdents64 stream, including . and ... Rerun the
+   Debian gate before diagnosing later blockers. The
    harness requires an authenticated login and shell output.
 2. **Storage at Debian scale.** The ext4 snapshot is a 4 MiB arena with at
    most 128 nodes; a minimal Debian root has thousands of files. Replace it
@@ -406,8 +408,10 @@ Debian userland needs much more, in roughly this order:
    M586 certifies capture pointer extents and all six pairwise disjointness
    checks. M587 certifies the linked MSR/MTRR/PAT feature checks, paging-valid
    flag and CPU/paging physical-address-width agreement. M588 certifies the
-   live CR0 PG/CD/NW checks and initial cache-info/range-array writes. Next
-   prove variable-MTRR normalization, live re-walk, block-copy semantics,
+   live CR0 PG/CD/NW checks and initial cache-info/range-array writes.
+   M590 corrects the Debian CPL3 probe to validate root i_links_count
+   against the complete enumerated directory-entry types. Next prove
+   variable-MTRR normalization, live re-walk, block-copy semantics,
    alternate caller/direct-map arena provenance, reference updates, pinning
    and the reclamation loop.
 3. **Processes.** `fork`/`vfork`/`clone` with copied or copy-on-write address
