@@ -1,0 +1,56 @@
+# M597 — Plan bounded PIE images and dynamic ELF metadata
+
+## Scope
+
+M596 measured the pinned Debian init as PIE ET_DYN with four PT_LOAD
+segments, PT_DYNAMIC and PT_INTERP naming
+`/lib64/ld-linux-x86-64.so.2`. The interpreter is also ET_DYN and has
+PT_DYNAMIC but no nested PT_INTERP. M597 adds a bounded planning layer for
+those two ELF shapes without pretending that either image can yet execute.
+
+## Changes
+
+- Extend the ELF load-plan ABI with image type, load bias, PT_INTERP file
+  offset/size, and PT_DYNAMIC file/virtual extents.
+- Accept ET_EXEC only under the existing static-only contract. Continue to
+  reject dynamic/interpreter headers on ET_EXEC.
+- Accept bounded x86-64 ET_DYN images with one PT_DYNAMIC and optional single
+  PT_INTERP. Validate file bounds, NUL-terminated absolute interpreter path,
+  page and p_align congruence, dynamic-table containment in a matching
+  file-backed PT_LOAD, segment overlap, and executable entry coverage.
+- Choose a deterministic 1-GiB ET_DYN image base with a load bias aligned to
+  the maximum PT_LOAD alignment. Rebase the entry point and every PT_LOAD
+  virtual address with checked arithmetic.
+- Validate ET_DYN metadata again before page-plan derivation. Preserve the
+  existing static ET_EXEC behavior and reject inconsistent/tampered metadata.
+- Add host reference tests for nonzero link-time origins, dynamic-linker images
+  without nested interpreters, malformed/duplicate metadata, bounds, alignment,
+  and page-plan metadata integrity.
+- Add a linked synthetic ET_DYN/PT_INTERP/PT_DYNAMIC image and run the actual
+  NASM byte-plan and page-plan builders during every Stage 7 boot.
+- Keep `kernel_run_init` from entering an ET_DYN or interpreter-bearing main
+  image until the separate interpreter image is mapped and `AT_BASE` is
+  populated.
+
+## Deliberate boundary
+
+M597 does not load or map `ld-linux`, apply dynamic relocations, publish a
+nonzero `AT_BASE`, or implement dynamic-linker syscalls. The Debian login
+shell is therefore still expected to stop at an explicit dynamic-execution
+guard. The parser and page planner are runtime-tested by a linked QEMU fixture,
+but the ELF64 NASM implementation still has no Lean linked-image refinement
+proof. That gap is recorded in `docs/FORMAL_VERIFICATION.md`; M597 does not
+claim formal verification of the ELF loader.
+
+## Validation
+
+Pending exact-head GitHub Actions:
+- Host ELF64 model and malformed-input regression tests.
+- Native assembly/link and the linked ET_DYN byte/page-plan QEMU fixture.
+- Existing static ET_EXEC, CPL3, normal boot and fault-delivery regressions.
+- Lean warning-as-error build, theorem axiom audit and unchecked-proof
+  rejection fixture.
+
+The Debian login-shell diagnostic remains non-blocking and Stage 7 remains
+incomplete until the unmodified userland reaches an authenticated login and
+shell command output.
