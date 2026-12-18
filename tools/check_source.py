@@ -7,6 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BOOTINFO = (ROOT / "boot/uefi/bootinfo.inc").read_text()
 BOOT = (ROOT / "boot/uefi/bootloader.asm").read_text()
 KERNEL = (ROOT / "kernel/entry.asm").read_text()
+ELF64 = (ROOT / "kernel/elf64.asm").read_text()
 ARCH = (ROOT / "kernel/arch/x86_64/descriptors.asm").read_text()
 SCHEDULER = (ROOT / "kernel/scheduler.asm").read_text()
 DESCRIPTOR_ABI = (ROOT / "include/x86_64_descriptor.inc").read_text()
@@ -1428,6 +1429,34 @@ if not (
     < _m605_body.index("call paging_space_seal_for_activation")
 ):
     raise AssertionError("M605 must keep AT_BASE zero, prepare the main stack, map the combined root and then seal it")
+
+_reloc_start = ELF64.index("kernel_elf64_apply_relative_relocations:")
+_reloc_end = ELF64.index("kernel_elf64_map_backing_smoke:", _reloc_start)
+_reloc_body = ELF64[_reloc_start:_reloc_end]
+for _token in (
+    "ELF64_DT_RELA",
+    "ELF64_R_X86_64_RELATIVE",
+    "ELF64_MAX_RELATIVE_RELOCATIONS",
+    "page_access_owner_contains",
+    "PAGE_ACCESS_RANGE_REQUIRED",
+    "call paging_global_lock_try_acquire",
+    "call paging_global_lock_release",
+    ".relative_relocation_store_instruction:",
+):
+    if _token not in _reloc_body:
+        raise AssertionError(f"M606 relative-relocation guard is incomplete: {_token}")
+_reloc_calls = []
+_cursor = 0
+while True:
+    _position = _init_body.find("call kernel_elf64_apply_relative_relocations", _cursor)
+    if _position < 0:
+        break
+    _reloc_calls.append(_position)
+    _cursor = _position + 1
+if len(_reloc_calls) != 2 or not (
+    _reloc_calls[0] < _reloc_calls[1] < _m605_start
+):
+    raise AssertionError("M606 must relocate main and interpreter backing before stack construction")
 
 ap_startup_resource_mapping = KERNEL.split("; M204 maps and zero-initializes every retained AP", 1)[1].split(".ap_startup_map_gate:", 1)[0]
 for token in (

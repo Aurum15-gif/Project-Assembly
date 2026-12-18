@@ -1,10 +1,10 @@
 ; Project Assembly — bounded ELF64 ET_EXEC and PIE ET_DYN load planner.
 ;
 ; This module validates static ET_EXEC and interpreter-based ET_DYN metadata,
-; derives disjoint 4-KiB user extents, materializes allocator-owned backing
-; through a verified supervisor direct map, and qualifies private inactive-root
-; mappings. ET_DYN planning is not dynamic execution: interpreter mapping,
-; relocations, TLS, W+X, and ambiguous shared pages remain unavailable.
+; derives disjoint 4-KiB user extents, materializes allocator-owned backing,
+; applies the bounded symbol-free RELATIVE relocation subset through verified
+; page-access aliases, and qualifies private inactive-root mappings. Symbol
+; lookup, REL/RELR, PLT binding, TLS, W+X, and shared pages remain unavailable.
 
 BITS 64
 DEFAULT REL
@@ -20,6 +20,7 @@ DEFAULT REL
 
 extern paging_global_lock_try_acquire
 extern paging_global_lock_release
+extern arch_serial_write_hex64
 extern paging_global_mutation_lock
 extern direct_map_resolve_table
 extern page_allocator_allocate
@@ -59,6 +60,7 @@ global kernel_elf64_prepare_initial_stack
 global kernel_elf64_append_process_reserves
 global kernel_elf64_phdr_address
 global kernel_elf64_prepare_linux_stack
+global kernel_elf64_apply_relative_relocations
 global kernel_elf64_initial_stack_rsp
 global kernel_elf64_initial_stack_argv0
 global kernel_elf64_initial_stack_diag_stage
@@ -3329,6 +3331,712 @@ kernel_elf64_prepare_linux_stack:
 ; RDI=ELF64_PAGE_PLAN, RSI=ELF64_BACKING_PLAN, RDX=ELF64_PROCESS_MAP_CONTEXT.
 ; Returns ELF64_PROCESS_MAP_STATUS_*; never switches CR3 or publishes a user VA
 ; in the active kernel root.
+; M606: apply the supported dynamic RELA subset to materialized backing.
+; RDI=source image, RSI=rebased LOAD_PLAN, RDX=combined PAGE_PLAN,
+; RCX=matching BACKING_PLAN, R8=BACKING_CONTEXT, R9D=source index.
+; Only symbol-free R_X86_64_RELATIVE entries are accepted. Every entry and
+; target is preflighted under the allocator mutation lock before any write.
+kernel_elf64_apply_relative_relocations:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 168
+    mov r15, rsp
+    mov rbx, rdi
+    mov rbp, rsi
+    mov r12, rdx
+    mov r13, rcx
+    mov r14, r8
+    mov [r15 + 104], r9d
+    mov qword [r15 + 8], 0
+    mov qword [r15 + 152], 0
+
+    test rbx, rbx
+    jz .reloc_invalid
+    test rbp, rbp
+    jz .reloc_invalid
+    test rbp, 15
+    jnz .reloc_invalid
+    test r12, r12
+    jz .reloc_invalid
+    test r12, 15
+    jnz .reloc_invalid
+    test r13, r13
+    jz .reloc_invalid
+    test r13, 15
+    jnz .reloc_invalid
+    test r14, r14
+    jz .reloc_invalid
+    test r14, 7
+    jnz .reloc_invalid
+    cmp dword [r15 + 104], 1
+    ja .reloc_invalid
+    cmp dword [rbp + ELF64_LOAD_PLAN.flags], ELF64_PLAN_FLAG_VALID
+    jne .reloc_invalid
+    cmp dword [rbp + ELF64_LOAD_PLAN.image_type], ELF64_ET_DYN
+    jne .reloc_unsupported
+    cmp dword [r12 + ELF64_PAGE_PLAN.flags], ELF64_PAGE_PLAN_FLAG_VALID
+    jne .reloc_invalid
+    cmp dword [r13 + ELF64_BACKING_PLAN.flags], ELF64_BACKING_PLAN_FLAG_VALID
+    jne .reloc_invalid
+    mov eax, [r12 + ELF64_PAGE_PLAN.segment_count]
+    test eax, eax
+    jz .reloc_invalid
+    cmp eax, ELF64_MAX_LOAD_SEGMENTS
+    ja .reloc_invalid
+    cmp eax, [r13 + ELF64_BACKING_PLAN.segment_count]
+    jne .reloc_invalid
+    mov rax, [r12 + ELF64_PAGE_PLAN.total_page_count]
+    cmp rax, [r13 + ELF64_BACKING_PLAN.total_page_count]
+    jne .reloc_invalid
+    cmp dword [r14 + ELF64_BACKING_CONTEXT.flags], ELF64_BACKING_CONTEXT_VALID
+    jne .reloc_invalid
+    cmp qword [r14 + ELF64_BACKING_CONTEXT.reserved], 0
+    jne .reloc_invalid
+    mov rax, [r14 + ELF64_BACKING_CONTEXT.allocator_info]
+    test rax, rax
+    jz .reloc_invalid
+    test rax, 7
+    jnz .reloc_invalid
+    mov rax, [r14 + ELF64_BACKING_CONTEXT.page_access_info]
+    test rax, rax
+    jz .reloc_invalid
+    test rax, 7
+    jnz .reloc_invalid
+    mov rax, [r14 + ELF64_BACKING_CONTEXT.page_access_ranges]
+    test rax, rax
+    jz .reloc_invalid
+    test rax, 7
+    jnz .reloc_invalid
+
+    ; The main LOAD_PLAN includes three appended process reserves. Exclude
+    ; them when validating relocation targets; interpreter plans do not.
+    mov eax, [rbp + ELF64_LOAD_PLAN.segment_count]
+    cmp dword [r15 + 104], 0
+    jne .reloc_image_count_ready
+    cmp eax, ELF64_PROCESS_RESERVE_COUNT
+    jbe .reloc_invalid
+    sub eax, ELF64_PROCESS_RESERVE_COUNT
+.reloc_image_count_ready:
+    test eax, eax
+    jz .reloc_invalid
+    cmp eax, ELF64_MAX_LOAD_SEGMENTS
+    ja .reloc_invalid
+    mov [r15 + 112], eax
+
+    ; Validate and scan the bounded PT_DYNAMIC array. DT_NULL is mandatory.
+    mov rax, [rbp + ELF64_LOAD_PLAN.dynamic_size]
+    test rax, rax
+    jz .reloc_invalid
+    test rax, 15
+    jnz .reloc_invalid
+    mov rdx, [rbp + ELF64_LOAD_PLAN.dynamic_offset]
+    add rdx, rax
+    jc .reloc_bounds
+    cmp rdx, [rbp + ELF64_LOAD_PLAN.image_size]
+    ja .reloc_bounds
+    mov rdx, [rbp + ELF64_LOAD_PLAN.dynamic_offset]
+    add rdx, rbx
+    jc .reloc_bounds
+    mov [r15 + 16], rdx
+    shr rax, 4
+    cmp rax, ELF64_MAX_DYNAMIC_ENTRIES
+    ja .reloc_capacity
+    mov [r15 + 24], rax
+    mov qword [r15 + 32], 0
+    mov qword [r15 + 40], 0
+    mov qword [r15 + 48], 0
+    mov qword [r15 + 56], 0
+    mov qword [r15 + 120], 0
+    mov qword [r15 + 128], 0
+.reloc_dynamic_loop:
+    cmp qword [r15 + 24], 0
+    je .reloc_invalid
+    mov rdi, [r15 + 16]
+    mov rax, [rdi]
+    mov rdx, [rdi + 8]
+    add qword [r15 + 16], 16
+    dec qword [r15 + 24]
+    test rax, rax
+    jz .reloc_dynamic_done
+    cmp rax, ELF64_DT_RELA
+    je .reloc_tag_rela
+    cmp rax, ELF64_DT_RELASZ
+    je .reloc_tag_relasz
+    cmp rax, ELF64_DT_RELAENT
+    je .reloc_tag_relaent
+    cmp rax, ELF64_DT_RELACOUNT
+    je .reloc_tag_relacount
+    cmp rax, ELF64_DT_PLTRELSZ
+    je .reloc_unsupported
+    cmp rax, ELF64_DT_REL
+    je .reloc_unsupported
+    cmp rax, ELF64_DT_RELSZ
+    je .reloc_unsupported
+    cmp rax, ELF64_DT_RELENT
+    je .reloc_unsupported
+    cmp rax, ELF64_DT_PLTREL
+    je .reloc_unsupported
+    cmp rax, ELF64_DT_TEXTREL
+    je .reloc_unsupported
+    cmp rax, ELF64_DT_JMPREL
+    je .reloc_unsupported
+    cmp rax, ELF64_DT_RELRSZ
+    je .reloc_unsupported
+    cmp rax, ELF64_DT_RELR
+    je .reloc_unsupported
+    cmp rax, ELF64_DT_RELRENT
+    je .reloc_unsupported
+    jmp .reloc_dynamic_loop
+.reloc_tag_rela:
+    test qword [r15 + 128], 1
+    jnz .reloc_invalid
+    or qword [r15 + 128], 1
+    mov [r15 + 32], rdx
+    jmp .reloc_dynamic_loop
+.reloc_tag_relasz:
+    test qword [r15 + 128], 2
+    jnz .reloc_invalid
+    or qword [r15 + 128], 2
+    mov [r15 + 40], rdx
+    jmp .reloc_dynamic_loop
+.reloc_tag_relaent:
+    test qword [r15 + 128], 4
+    jnz .reloc_invalid
+    or qword [r15 + 128], 4
+    mov [r15 + 48], rdx
+    jmp .reloc_dynamic_loop
+.reloc_tag_relacount:
+    test qword [r15 + 128], 8
+    jnz .reloc_invalid
+    or qword [r15 + 128], 8
+    mov [r15 + 120], rdx
+    jmp .reloc_dynamic_loop
+
+.reloc_dynamic_done:
+    mov rax, [r15 + 128]
+    test rax, 7
+    jz .reloc_no_table
+    cmp rax, 7
+    je .reloc_descriptor_ready
+    cmp rax, 15
+    jne .reloc_invalid
+.reloc_descriptor_ready:
+    cmp qword [r15 + 48], ELF64_RELA_ENTRY_SIZE
+    jne .reloc_invalid
+    mov rax, [r15 + 40]
+    test rax, rax
+    jz .reloc_empty_table
+    xor edx, edx
+    mov ecx, ELF64_RELA_ENTRY_SIZE
+    div rcx
+    test rdx, rdx
+    jnz .reloc_invalid
+    cmp rax, ELF64_MAX_RELATIVE_RELOCATIONS
+    ja .reloc_capacity
+    mov [r15 + 56], rax
+    cmp [r15 + 120], rax
+    ja .reloc_invalid
+    mov rax, [r15 + 32]
+    add rax, [rbp + ELF64_LOAD_PLAN.load_bias]
+    jc .reloc_bounds
+    mov [r15 + 32], rax
+    mov rdx, rax
+    add rdx, [r15 + 40]
+    jc .reloc_bounds
+    cmp rax, ELF64_USER_MIN_ADDRESS
+    jb .reloc_bounds
+    mov rcx, ELF64_USER_ADDRESS_LIMIT
+    cmp rdx, rcx
+    ja .reloc_bounds
+
+    ; DT_RELA must be contained by exactly one file-backed PT_LOAD range.
+    mov dword [r15 + 128], 0
+    xor r10d, r10d
+.reloc_find_table:
+    cmp r10d, [r15 + 112]
+    jae .reloc_table_found
+    imul rax, r10, ELF64_LOAD_SEGMENT_size
+    lea rdi, [rbp + ELF64_LOAD_PLAN.segments + rax]
+    mov r8, [rdi + ELF64_LOAD_SEGMENT.virtual_address]
+    cmp [r15 + 32], r8
+    jb .reloc_find_table_next
+    mov r9, r8
+    add r9, [rdi + ELF64_LOAD_SEGMENT.file_size]
+    jc .reloc_bounds
+    mov rdx, [r15 + 32]
+    add rdx, [r15 + 40]
+    jc .reloc_bounds
+    cmp rdx, r9
+    ja .reloc_find_table_next
+    mov rax, [rdi + ELF64_LOAD_SEGMENT.file_offset]
+    sub r8, [r15 + 32]
+    neg r8
+    add rax, r8
+    jc .reloc_bounds
+    add rax, rbx
+    jc .reloc_bounds
+    mov rdx, rax
+    sub rdx, rbx
+    add rdx, [r15 + 40]
+    jc .reloc_bounds
+    cmp rdx, [rbp + ELF64_LOAD_PLAN.image_size]
+    ja .reloc_bounds
+    inc dword [r15 + 128]
+    cmp dword [r15 + 128], 1
+    jne .reloc_invalid
+    mov [r15 + 64], rax
+.reloc_find_table_next:
+    inc r10d
+    jmp .reloc_find_table
+.reloc_table_found:
+    cmp dword [r15 + 128], 1
+    jne .reloc_invalid
+
+    ; Serialize allocator ownership and page-access registry reads/writes.
+    pushfq
+    pop rax
+    mov [r15 + 0], rax
+    cli
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .reloc_lock_failed
+    mov dword [r15 + 8], 1
+    mov rdi, [r14 + ELF64_BACKING_CONTEXT.page_access_info]
+    cmp dword [rdi + PAGE_ACCESS_INFO.flags], PAGE_ACCESS_FLAG_VALID
+    jne .reloc_invalid
+    mov rax, [r14 + ELF64_BACKING_CONTEXT.allocator_info]
+    mov rdx, [rax + PAGE_ALLOCATOR_INFO.generation]
+    cmp rdx, [rdi + PAGE_ACCESS_INFO.allocator_generation]
+    jne .reloc_invalid
+
+    ; First pass validates every entry and writable owner-backed target.
+    mov qword [r15 + 24], 0
+.reloc_preflight_loop:
+    mov rax, [r15 + 24]
+    cmp rax, [r15 + 56]
+    jae .reloc_apply_begin
+    imul rax, ELF64_RELA_ENTRY_SIZE
+    add rax, [r15 + 64]
+    jc .reloc_bounds
+    mov [r15 + 72], rax
+    ; Reject duplicate destinations before the apply pass can mutate backing.
+    mov r10, [r15 + 24]
+    xor r11d, r11d
+.reloc_duplicate_scan:
+    cmp r11, r10
+    jae .reloc_duplicate_done
+    imul rax, r11, ELF64_RELA_ENTRY_SIZE
+    add rax, [r15 + 64]
+    jc .reloc_bounds
+    mov rdx, [rax]
+    mov rax, [r15 + 72]
+    cmp rdx, [rax]
+    je .reloc_invalid
+    inc r11
+    jmp .reloc_duplicate_scan
+.reloc_duplicate_done:
+    mov rax, [r15 + 72]
+    cmp qword [rax + 8], ELF64_R_X86_64_RELATIVE
+    jne .reloc_unsupported
+    mov rax, [r15 + 72]
+    mov rdx, [rax]
+    add rdx, [rbp + ELF64_LOAD_PLAN.load_bias]
+    jc .reloc_bounds
+    test rdx, 7
+    jnz .reloc_invalid
+    cmp rdx, ELF64_USER_MIN_ADDRESS
+    jb .reloc_bounds
+    mov rax, rdx
+    add rax, 8
+    jc .reloc_bounds
+    mov rcx, ELF64_USER_ADDRESS_LIMIT
+    cmp rax, rcx
+    ja .reloc_bounds
+    mov [r15 + 88], rdx
+    mov rax, [rbp + ELF64_LOAD_PLAN.load_bias]
+    mov rdx, [r15 + 72]
+    add rax, [rdx + 16]
+    jo .reloc_bounds
+    cmp rax, ELF64_USER_MIN_ADDRESS
+    jb .reloc_bounds
+    mov rcx, ELF64_USER_ADDRESS_LIMIT
+    cmp rax, rcx
+    jae .reloc_bounds
+    mov [r15 + 136], rax
+    call .reloc_resolve_target
+    test rax, rax
+    jz .reloc_resolve_diagnostic
+    inc qword [r15 + 24]
+    jmp .reloc_preflight_loop
+
+.reloc_apply_begin:
+    mov qword [r15 + 24], 0
+.reloc_apply_loop:
+    mov rax, [r15 + 24]
+    cmp rax, [r15 + 56]
+    jae .reloc_success
+    imul rax, ELF64_RELA_ENTRY_SIZE
+    add rax, [r15 + 64]
+    jc .reloc_bounds
+    mov [r15 + 72], rax
+    mov rax, [r15 + 72]
+    mov rdx, [rax]
+    add rdx, [rbp + ELF64_LOAD_PLAN.load_bias]
+    jc .reloc_bounds
+    mov [r15 + 88], rdx
+    mov rax, [rbp + ELF64_LOAD_PLAN.load_bias]
+    mov rdx, [r15 + 72]
+    add rax, [rdx + 16]
+    jo .reloc_bounds
+    mov [r15 + 136], rax
+    call .reloc_resolve_target
+    test rax, rax
+    jz .reloc_resolve_diagnostic
+    mov rdi, rax
+    mov rax, [r15 + 136]
+.relative_relocation_store_instruction:
+    mov [rdi], rax
+    cmp [rdi], rax
+    jne .reloc_invalid
+    inc qword [r15 + 24]
+    jmp .reloc_apply_loop
+
+.reloc_resolve_diagnostic:
+    ; Temporary serial diagnostics: marker, page-plan pointer, descriptor count.
+    mov rdi, [r15 + 152]
+    call arch_serial_write_hex64
+    mov rdi, r12
+    call arch_serial_write_hex64
+    mov edi, [r12 + ELF64_PAGE_PLAN.segment_count]
+    call arch_serial_write_hex64
+    mov rdi, [r15 + 112]
+    call arch_serial_write_hex64
+    mov rdi, r13
+    call arch_serial_write_hex64
+    mov rdi, [r15 + 160]
+    call arch_serial_write_hex64
+    mov rdi, [r15 + 144]
+    call arch_serial_write_hex64
+    mov rdi, [r15 + 128]
+    call arch_serial_write_hex64
+    mov qword [r15 + 40], 0
+.resolve_diagnostic_backing_dump:
+    mov rax, [r15 + 40]
+    cmp eax, [r13 + ELF64_BACKING_PLAN.segment_count]
+    jae .resolve_diagnostic_backing_done
+    imul rax, ELF64_BACKING_SEGMENT_size
+    lea rsi, [r13 + ELF64_BACKING_PLAN.segments + rax]
+    mov rdi, [rsi + ELF64_BACKING_SEGMENT.virtual_page_base]
+    call arch_serial_write_hex64
+    mov rax, [r15 + 40]
+    imul rax, ELF64_BACKING_SEGMENT_size
+    lea rsi, [r13 + ELF64_BACKING_PLAN.segments + rax]
+    mov rdi, [rsi + ELF64_BACKING_SEGMENT.page_count]
+    call arch_serial_write_hex64
+    mov rax, [r15 + 40]
+    imul rax, ELF64_BACKING_SEGMENT_size
+    lea rsi, [r13 + ELF64_BACKING_PLAN.segments + rax]
+    mov edi, [rsi + ELF64_BACKING_SEGMENT.flags]
+    call arch_serial_write_hex64
+    mov rax, [r15 + 40]
+    imul rax, ELF64_BACKING_SEGMENT_size
+    lea rsi, [r13 + ELF64_BACKING_PLAN.segments + rax]
+    mov edi, [rsi + ELF64_BACKING_SEGMENT.reserved]
+    call arch_serial_write_hex64
+    inc qword [r15 + 40]
+    jmp .resolve_diagnostic_backing_dump
+.resolve_diagnostic_backing_done:
+    mov eax, [r15 + 152]
+    add eax, 0x100
+    jmp .reloc_return
+.reloc_no_table:
+    test qword [r15 + 128], 8
+    jnz .reloc_invalid
+.reloc_empty_table:
+    cmp qword [r15 + 120], 0
+    jne .reloc_invalid
+    xor eax, eax
+    jmp .reloc_return
+.reloc_success:
+    xor eax, eax
+    jmp .reloc_return
+
+; Resolve the current target to one registered writable page-access alias.
+; R15 remains the stable local-frame base; returns RAX=target alias or zero.
+.reloc_resolve_target:
+    sub rsp, 8
+    mov qword [r15 + 152], 1
+    ; Recompute the image-only count on every target because local 112 is
+    ; reused by the page and access-range scans.
+    mov eax, [rbp + ELF64_LOAD_PLAN.segment_count]
+    cmp dword [r15 + 104], 0
+    jne .resolve_load_count_ready
+    cmp eax, ELF64_PROCESS_RESERVE_COUNT
+    jbe .resolve_fail
+    sub eax, ELF64_PROCESS_RESERVE_COUNT
+.resolve_load_count_ready:
+    mov [r15 + 112], eax
+    mov rax, [r15 + 88]
+    test rax, 7
+    jnz .resolve_fail
+    mov rdx, rax
+    add rdx, 8
+    jc .resolve_fail
+    mov r10d, 0
+.resolve_load_scan:
+    cmp r10d, [r15 + 112]
+    jae .resolve_fail
+    imul rax, r10, ELF64_LOAD_SEGMENT_size
+    lea rdi, [rbp + ELF64_LOAD_PLAN.segments + rax]
+    mov r8, [rdi + ELF64_LOAD_SEGMENT.virtual_address]
+    cmp [r15 + 88], r8
+    jb .resolve_load_next
+    mov r9, r8
+    add r9, [rdi + ELF64_LOAD_SEGMENT.memory_size]
+    jc .resolve_fail
+    cmp rdx, r9
+    ja .resolve_load_next
+    test dword [rdi + ELF64_LOAD_SEGMENT.flags], ELF64_PF_W
+    jz .resolve_fail
+    mov [r15 + 120], r8
+    mov rax, [rdi + ELF64_LOAD_SEGMENT.memory_size]
+    mov [r15 + 144], rax
+    jmp .resolve_load_found
+.resolve_load_next:
+    inc r10d
+    jmp .resolve_load_scan
+.resolve_load_found:
+    mov qword [r15 + 152], 0x20
+    mov r10d, [r12 + ELF64_PAGE_PLAN.segment_count]
+    xor r11d, r11d
+.resolve_page_scan:
+    cmp r11d, r10d
+    jae .resolve_fail
+    imul rax, r11, ELF64_PAGE_SEGMENT_size
+    lea rdi, [r12 + ELF64_PAGE_PLAN.segments + rax]
+    ; Select the descriptor from this image, not merely an equal VA/size
+    ; descriptor from the other image in the combined plan.
+    mov eax, [rdi + ELF64_PAGE_SEGMENT.source_index]
+    cmp eax, [r15 + 104]
+    jne .resolve_page_next
+    mov rax, [rdi + ELF64_PAGE_SEGMENT.virtual_address]
+    cmp rax, [r15 + 120]
+    jne .resolve_page_next
+    mov qword [r15 + 152], 0x12
+    mov rax, [rdi + ELF64_PAGE_SEGMENT.memory_size]
+    cmp rax, [r15 + 144]
+    jne .resolve_page_next
+    mov qword [r15 + 152], 0x13
+    mov rax, [rdi + ELF64_PAGE_SEGMENT.virtual_page_base]
+    mov [r15 + 160], rax
+    test dword [rdi + ELF64_PAGE_SEGMENT.map_flags], ELF64_PAGE_MAP_WRITE
+    jz .resolve_fail
+    mov rax, [rdi + ELF64_PAGE_SEGMENT.page_count]
+    mov [r15 + 144], rax
+    mov [r15 + 112], r11d
+    mov rax, [r15 + 88]
+    sub rax, [rdi + ELF64_PAGE_SEGMENT.virtual_page_base]
+    jc .resolve_fail
+    mov rdx, rax
+    and edx, ELF64_PAGE_MASK
+    cmp edx, ELF64_PAGE_SIZE - 8
+    ja .resolve_fail
+    mov [r15 + 80], rdx
+    shr rax, 12
+    cmp rax, [rdi + ELF64_PAGE_SEGMENT.page_count]
+    jae .resolve_fail
+    mov [r15 + 128], rax
+    jmp .resolve_page_found
+.resolve_page_next:
+    inc r11d
+    jmp .resolve_page_scan
+.resolve_page_found:
+    ; Bind the page descriptor to exactly one backing row by virtual extent.
+    ; Do not assume independently produced plan arrays have interchangeable
+    ; positional identities.
+    mov qword [r15 + 152], 3
+    mov dword [r15 + 112], 0
+    xor r11d, r11d
+.resolve_backing_scan:
+    cmp r11d, [r13 + ELF64_BACKING_PLAN.segment_count]
+    jae .resolve_backing_done
+    imul rax, r11, ELF64_BACKING_SEGMENT_size
+    lea rdi, [r13 + ELF64_BACKING_PLAN.segments + rax]
+    mov rax, [rdi + ELF64_BACKING_SEGMENT.virtual_page_base]
+    cmp rax, [r15 + 160]
+    jne .resolve_backing_next
+    cmp dword [rdi + ELF64_BACKING_SEGMENT.flags], ELF64_BACKING_SEGMENT_FLAG_VALID
+    jne .resolve_fail
+    cmp dword [rdi + ELF64_BACKING_SEGMENT.reserved], 0
+    jne .resolve_fail
+    mov rax, [rdi + ELF64_BACKING_SEGMENT.page_count]
+    cmp rax, [r15 + 144]
+    jne .resolve_fail
+    inc dword [r15 + 112]
+    cmp dword [r15 + 112], 1
+    jne .resolve_fail
+    mov qword [r15 + 152], 0x31
+    mov [r15 + 48], rdi
+.resolve_backing_next:
+    inc r11d
+    jmp .resolve_backing_scan
+.resolve_backing_done:
+    cmp dword [r15 + 112], 1
+    jne .resolve_fail
+    mov qword [r15 + 152], 0x32
+    mov rdi, [r15 + 48]
+    mov rax, [r15 + 128]
+    cmp [rdi + ELF64_BACKING_SEGMENT.page_count], rax
+    jbe .resolve_fail
+    shl rax, 12
+    add rax, [rdi + ELF64_BACKING_SEGMENT.physical_base]
+    jc .resolve_fail
+    mov [r15 + 96], rax
+    mov qword [r15 + 152], 0x33
+    mov rdi, [r14 + ELF64_BACKING_CONTEXT.allocator_info]
+    mov rsi, rax
+    mov rdx, rax
+    add rdx, ELF64_PAGE_SIZE
+    jc .resolve_fail
+    mov ecx, PAGE_OWNER_USER_IMAGE
+    call page_access_owner_contains
+    test eax, eax
+    jnz .resolve_fail
+    mov qword [r15 + 152], 0x34
+    mov qword [r15 + 152], 4
+
+    ; Find exactly one current PAGE_ACCESS_RANGE for this allocator-owned page.
+    mov rdi, [r14 + ELF64_BACKING_CONTEXT.page_access_info]
+    cmp dword [rdi + PAGE_ACCESS_INFO.flags], PAGE_ACCESS_FLAG_VALID
+    jne .resolve_fail
+    mov rax, [r14 + ELF64_BACKING_CONTEXT.allocator_info]
+    mov rdx, [rax + PAGE_ALLOCATOR_INFO.generation]
+    cmp rdx, [rdi + PAGE_ACCESS_INFO.allocator_generation]
+    jne .resolve_fail
+    mov ecx, [rdi + PAGE_ACCESS_INFO.mapping_count]
+    cmp ecx, [rdi + PAGE_ACCESS_INFO.mapping_capacity]
+    ja .resolve_fail
+    cmp ecx, PAGE_ACCESS_MAX_MAPPINGS
+    ja .resolve_fail
+    cmp dword [rdi + PAGE_ACCESS_INFO.mapping_capacity], PAGE_ACCESS_MAX_MAPPINGS
+    ja .resolve_fail
+    cmp dword [rdi + PAGE_ACCESS_INFO.reserved], 0
+    jne .resolve_fail
+    mov r11, [rdi + PAGE_ACCESS_INFO.mappings_pointer]
+    test r11, r11
+    jz .resolve_fail
+    test r11, 7
+    jnz .resolve_fail
+    mov rax, [r14 + ELF64_BACKING_CONTEXT.page_access_ranges]
+    cmp rax, r11
+    jne .resolve_fail
+    mov eax, [rdi + PAGE_ACCESS_INFO.mapping_capacity]
+    imul rax, PAGE_ACCESS_RANGE_size
+    add rax, r11
+    jc .resolve_fail
+    mov dword [r15 + 112], 0
+    mov qword [r15 + 152], 5
+    xor r10d, r10d
+.resolve_access_scan:
+    cmp r10d, ecx
+    jae .resolve_access_done
+    imul rax, r10, PAGE_ACCESS_RANGE_size
+    lea rdi, [r11 + rax]
+    cmp dword [rdi + PAGE_ACCESS_RANGE.owner_id], PAGE_OWNER_USER_IMAGE
+    jne .resolve_access_next
+    mov eax, [rdi + PAGE_ACCESS_RANGE.flags]
+    and eax, PAGE_ACCESS_RANGE_REQUIRED
+    cmp eax, PAGE_ACCESS_RANGE_REQUIRED
+    jne .resolve_access_next
+    mov r8, [rdi + PAGE_ACCESS_RANGE.physical_base]
+    test r8, (PAGE_ACCESS_PAGE_SIZE - 1)
+    jnz .resolve_fail
+    mov r9, [rdi + PAGE_ACCESS_RANGE.page_count]
+    test r9, r9
+    jz .resolve_fail
+    shl r9, PAGE_ACCESS_PAGE_SHIFT
+    jc .resolve_fail
+    add r9, r8
+    jc .resolve_fail
+    mov rax, [r15 + 96]
+    cmp rax, r8
+    jb .resolve_access_next
+    add rax, PAGE_ACCESS_PAGE_SIZE
+    jc .resolve_fail
+    cmp rax, r9
+    ja .resolve_access_next
+    inc dword [r15 + 112]
+    cmp dword [r15 + 112], 1
+    jne .resolve_fail
+    mov rax, [rdi + PAGE_ACCESS_RANGE.virtual_base]
+    mov rdx, [r15 + 96]
+    sub rdx, [rdi + PAGE_ACCESS_RANGE.physical_base]
+    add rax, rdx
+    jc .resolve_fail
+    add rax, [r15 + 80]
+    jc .resolve_fail
+    mov [r15 + 72], rax
+    mov qword [r15 + 152], 6
+.resolve_access_next:
+    inc r10d
+    jmp .resolve_access_scan
+.resolve_access_done:
+    cmp dword [r15 + 112], 1
+    jne .resolve_fail
+    mov rdi, [r14 + ELF64_BACKING_CONTEXT.page_access_info]
+    mov rax, [r14 + ELF64_BACKING_CONTEXT.allocator_info]
+    mov rdx, [rax + PAGE_ALLOCATOR_INFO.generation]
+    cmp rdx, [rdi + PAGE_ACCESS_INFO.allocator_generation]
+    jne .resolve_fail
+    mov rax, [r15 + 72]
+    mov qword [r15 + 152], 7
+    add rsp, 8
+    ret
+.resolve_fail:
+    xor eax, eax
+    add rsp, 8
+    ret
+
+.reloc_lock_failed:
+    push qword [r15 + 0]
+    popfq
+    mov eax, ELF64_STATUS_INVALID
+    jmp .reloc_epilogue
+.reloc_return:
+    cmp dword [r15 + 8], 0
+    je .reloc_epilogue
+    mov [r15 + 144], eax
+    call paging_global_lock_release
+    mov eax, [r15 + 144]
+    push qword [r15 + 0]
+    popfq
+    jmp .reloc_epilogue
+.reloc_unsupported:
+    mov eax, ELF64_STATUS_UNSUPPORTED
+    jmp .reloc_return
+.reloc_bounds:
+    mov eax, ELF64_STATUS_BOUNDS
+    jmp .reloc_return
+.reloc_capacity:
+    mov eax, ELF64_STATUS_CAPACITY
+    jmp .reloc_return
+.reloc_invalid:
+    mov eax, ELF64_STATUS_INVALID
+    jmp .reloc_return
+.reloc_epilogue:
+    add rsp, 168
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
 kernel_elf64_map_backing_smoke:
     test rdi, rdi
     jz .pmap_input_nostack

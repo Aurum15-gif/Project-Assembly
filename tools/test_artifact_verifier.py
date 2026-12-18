@@ -69,6 +69,7 @@ from verify_artifacts import (
     BOOT_CACHE_CAPTURE_VARIABLE_NORMALIZE_HEX,
     ELF_STACK_AT_BASE_HEX,
     ELF_DYNAMIC_AT_BASE_ZERO_HEX,
+    ELF_RELATIVE_RELOCATION_STORE_HEX,
     ELF_INTERPRETER_PATH_COPY_HEX,
     ELF_INTERPRETER_PAIR_HEX,
     ELF_INTERPRETER_REBASE_HEX,
@@ -118,6 +119,7 @@ from verify_artifacts import (
     validate_boot_cache_capture_variable_read,
     validate_boot_cache_capture_variable_normalize,
     validate_elf_interpreter_path_copy,
+    validate_elf_relative_relocation_store,
     validate_elf_interpreter_rebase,
     validate_kernel,
     validate_pe,
@@ -161,6 +163,7 @@ ELF_STACK_AT_BASE_START = 0x48000
 ELF_INTERPRETER_PATH_COPY_START = 0x48020
 ELF_INTERPRETER_PAIR_START = 0x48040
 ELF_INTERPRETER_REBASE_START = 0x48080
+ELF_RELATIVE_RELOCATION_STORE_START = 0x480A0
 SECTION_ENTRY = 0x3DDC9
 PLAN_ENTRY = 0x3E38C
 EMIT_ENTRY = 0x3DC3F
@@ -593,6 +596,7 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (ELF_INTERPRETER_PATH_COPY_START, "kernel_elf64_copy_interpreter_path.interpreter_path_copy_instruction"),
         (ELF_INTERPRETER_PAIR_START, "kernel_elf64_interpreter_plan_is_acceptable"),
         (ELF_INTERPRETER_REBASE_START, "kernel_elf64_place_interpreter_plan.interpreter_rebase_entry_add_instruction"),
+        (ELF_RELATIVE_RELOCATION_STORE_START, "kernel_elf64_apply_relative_relocations.relative_relocation_store_instruction"),
     )
     at_base_store = bytes.fromhex(ELF_STACK_AT_BASE_HEX.read_text(encoding="ascii"))
     image[ELF_STACK_AT_BASE_START:ELF_STACK_AT_BASE_START + len(at_base_store)] = at_base_store
@@ -602,6 +606,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     image[ELF_INTERPRETER_PAIR_START:ELF_INTERPRETER_PAIR_START + len(interpreter_pair)] = interpreter_pair
     interpreter_rebase = bytes.fromhex(ELF_INTERPRETER_REBASE_HEX.read_text(encoding="ascii"))
     image[ELF_INTERPRETER_REBASE_START:ELF_INTERPRETER_REBASE_START + len(interpreter_rebase)] = interpreter_rebase
+    relative_store = bytes.fromhex(ELF_RELATIVE_RELOCATION_STORE_HEX.read_text(encoding="ascii"))
+    image[ELF_RELATIVE_RELOCATION_STORE_START:ELF_RELATIVE_RELOCATION_STORE_START + len(relative_store)] = relative_store
     return bytes(image), map_text + "".join(
         f"{address:x} {address:x} 0 1 {name}\n" for address, name in symbols
     )
@@ -720,6 +726,17 @@ class ArtifactVerifierTests(unittest.TestCase):
         changed[0x1207] ^= 1
         with self.assertRaisesRegex(ValueError, "ELF dynamic-init AT_BASE zero"):
             validate_kernel(bytes(changed), map_text)
+
+    def test_linked_relative_relocation_store_matches_its_certificate(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        validate_elf_relative_relocation_store(kernel, map_text, 0x1000, 0x50000)
+
+    def test_linked_relative_relocation_store_rejects_modified_instruction(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        changed = bytearray(kernel)
+        changed[ELF_RELATIVE_RELOCATION_STORE_START + 1] ^= 1
+        with self.assertRaisesRegex(ValueError, "relative-relocation store"):
+            validate_elf_relative_relocation_store(bytes(changed), map_text, 0x1000, 0x50000)
 
     def test_linked_interpreter_path_copy_matches_its_certificate(self) -> None:
         kernel, map_text = make_kernel_and_map()

@@ -118,3 +118,14 @@ mapping ledger is sealed, but the process is not entered: relocations,
 interpreter entry and nonzero AT_BASE remain later work. This synthetic
 QEMU boundary is not a Debian login-shell result; the optional real-Debian
 measurement has not been rerun for M605.
+
+M606 advances the synthetic dynamic-interpreter init case to status 0x48E.
+Both source images now parse a bounded DT_RELA table, accept only
+symbol-free R_X86_64_RELATIVE entries, reject duplicate targets and
+unsupported REL/RELR/PLT formats, and apply the rebased qword through a
+writable owner-verified page-access alias. The relocation table and all
+targets are preflighted while allocator mutations are locked, before any
+backing is changed. This synthetic case exercises the actual linked caller
+and relocation routine for both main and interpreter images; it still stops
+before interpreter entry and nonzero AT_BASE. The optional Debian login-shell
+measurement has not been rerun for M606.

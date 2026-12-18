@@ -3077,3 +3077,31 @@ QEMU provides runtime evidence for the combined dynamic-image call path, not
 a mathematical proof of the mapper or the ELF loader. Relocations,
 interpreter entry and nonzero AT_BASE remain unimplemented. No claim is made
 that dynamic linking or the process-root mapper is formally verified.
+
+## M606: bounded symbol-free relative relocations
+
+M606 adds a bounded PT_DYNAMIC/DT_RELA reader for both ET_DYN source images.
+The supported entry is exactly R_X86_64_RELATIVE with symbol index zero and
+a 24-byte ELF64_RELA record. The kernel requires one complete DT_RELA,
+DT_RELASZ and DT_RELAENT descriptor, a DT_NULL terminator, a bounded entry
+count, a file-backed relocation table, unique aligned targets inside one
+writable PT_LOAD, and rebased values inside the lower user range. REL, RELR,
+PLT, text relocations and all other relocation types are rejected.
+
+All entries are preflighted before mutation while the global allocator
+mutation lock is held. Each target is resolved through the matching combined
+page-plan/backing-plan descriptor, checked against the allocator owner ledger,
+and resolved to exactly one current writable PAGE_ACCESS_RANGE. The store
+instruction is bound to the exact linked bytes 48 89 07 by the artifact
+verifier and ProjectAssembly.ElfRelativeRelocationStore.lean. Its theorem
+proves the modeled eight-byte write effect assuming RDI is already the
+verified target alias, RAX contains the rebased value and the instruction
+executes. It does not prove the assembly parser, page-plan search, lock
+discipline, alias provenance, x86 decoder/hardware semantics or allocator
+implementation. The QEMU synthetic case exercises one relocation in each
+image, not a full Debian dynamic-linker relocation set.
+
+Symbol lookup, GLOB_DAT/JUMP_SLOT, PLT binding, REL/RELR, TLS, interpreter
+entry, nonzero AT_BASE and the Debian login-shell acceptance test remain
+incomplete. No claim is made that dynamic linking or the ELF loader is
+formally verified.

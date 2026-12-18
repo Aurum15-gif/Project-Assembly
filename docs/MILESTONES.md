@@ -692,3 +692,4 @@ Notes:
 | M603 | Combine main and interpreter process page plans | [progress note](progress/assembly-m603-progress-info.txt) |
 | M604 | Materialize main and interpreter image backing from separate sources | [progress note](progress/assembly-m604-progress-info.txt) |
 | M605 | Map combined main and interpreter images into one process root | [progress note](progress/assembly-m605-progress-info.txt) |
+| M606 | Apply bounded symbol-free relative relocations to both images | [progress note](progress/assembly-m606-progress-info.txt) |

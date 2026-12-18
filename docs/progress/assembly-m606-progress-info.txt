@@ -1,0 +1,56 @@
+# M606 — Apply bounded relative relocations to both dynamic images
+
+## Scope
+
+M606 advances the dynamic /init path from M605's sealed combined process root
+to a relocated main image and interpreter backing. It deliberately stops
+before interpreter entry and nonzero AT_BASE.
+
+## Changes
+
+- Parse DT_RELA, DT_RELASZ, DT_RELAENT and optional DT_RELACOUNT from each
+  bounded PT_DYNAMIC array. Require DT_NULL, a file-backed relocation table,
+  exact 24-byte entries and a bounded count.
+- Accept only symbol-free R_X86_64_RELATIVE. Reject REL, RELR, PLT, text
+  relocations, duplicate relocation descriptors and unsupported relocation
+  types rather than skipping them.
+- Require unique aligned targets wholly inside one writable PT_LOAD and
+  rebased results within the lower user address range.
+- Preflight all relocation entries before writing. Hold the allocator
+  mutation lock, validate owner-ledger membership, resolve exactly one
+  writable PAGE_ACCESS_RANGE for each target, and write through its verified
+  alias. Verify each qword store by readback.
+- Exercise one main-image and one interpreter-image relocation in the linked
+  QEMU dynamic-init fixture. The synthetic boundary advances to 0x48E.
+- Extend the reference model for parsing and applying relocations to
+  multi-source backing, with malformed/unsupported-format regressions.
+- Bind the linked 48 89 07 store instruction to a Lean byte certificate.
+
+## Deliberate boundary
+
+M606 does not resolve symbol-based relocations, GLOB_DAT, JUMP_SLOT, PLT
+binding, REL/RELR, IFUNC or TLS. It does not enter the interpreter, publish a
+nonzero AT_BASE, map shared libraries or boot the Debian login shell. The
+synthetic QEMU case is a relocation integration test, not Stage 7's done-when
+test.
+
+## Formal scope
+
+The linked store certificate proves only the modeled eight-byte write effect
+assuming the target alias and value are supplied and the instruction
+executes. The dynamic-tag parser, table and target bounds checks, duplicate
+scan, owner ledger, lock protocol, page-access registry lookup, full relocation
+loop, and allocator/hardware semantics remain trusted/unproved components.
+
+## Validation
+
+Pending exact-head GitHub Actions:
+
+- ELF reference-model tests, including main/interpreter rebasing and malformed
+  relocation rejection.
+- QEMU /init integration cases, including one relocation in each image and
+  the 0x48E boundary.
+- NASM assembly, native link, artifact verification, OVMF/QEMU boot and
+  required fault-delivery regressions.
+- Lean warning-as-error build, theorem axiom audit and unchecked-proof
+  rejection fixture.
