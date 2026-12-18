@@ -5,7 +5,7 @@ import ProjectAssembly.X86Subset
 # Tail-call wrappers and interrupt entry stubs
 
 Each listing below is a complete linked function that sets up registers or
-pushes values and then jumps to another function. For each one, executing
+pushes values and then jumps to, or falls through into, another function. For each one, executing
 the certified bytes from any register file and stack transfers control out
 of the function (not a fault) at the stated offset, with exactly the stated
 register and stack effects; every other register is unchanged. The artifact
@@ -14,12 +14,6 @@ verifier checks that each jump's target is the named symbol.
 Trusted: the X86Subset decoder and effects, the assembler and post-link
 binding. The jump targets themselves are separate functions.
 -/
-
-
--- The case-split proofs share one simp set across branches, so some
--- arguments are unused on some branches. Only this style linter is off;
--- every proof is still checked and the axiom audit still applies.
-set_option linter.unusedSimpArgs false
 
 namespace ProjectAssembly.TailWrappers
 
@@ -1134,5 +1128,37 @@ theorem paging_guard_validate_registry_transfers (reg : Nat → Nat) (zf cf : Bo
     by simp [run, step, entry, setReg, taken, length_paging_guard_validate_registry, fetch_paging_guard_validate_registry_0],
     by simp [run, step, entry, setReg, taken, length_paging_guard_validate_registry, fetch_paging_guard_validate_registry_0],
     fun i => by simp [run, step, entry, setReg, taken, length_paging_guard_validate_registry, fetch_paging_guard_validate_registry_0]⟩
+
+/-- `ext4_namespace_build_demand_metadata`: mov    esi,0x1d -/
+def image_ext4_namespace_build_demand_metadata : List Nat := [190, 29, 0, 0, 0]
+theorem fetch_ext4_namespace_build_demand_metadata_0 : fetch image_ext4_namespace_build_demand_metadata 0 = some (.movR32Imm 6 29, 5) := by decide +kernel
+theorem length_ext4_namespace_build_demand_metadata : image_ext4_namespace_build_demand_metadata.length = 5 := by decide +kernel
+theorem ext4_namespace_build_demand_metadata_transfers (reg : Nat → Nat) (zf cf : Bool) (stack : Nat → Nat) :
+    (run image_ext4_namespace_build_demand_metadata 2 (entry reg zf cf stack)).exited = true ∧
+    (run image_ext4_namespace_build_demand_metadata 2 (entry reg zf cf stack)).fault = false ∧
+    (run image_ext4_namespace_build_demand_metadata 2 (entry reg zf cf stack)).pc = 5 ∧
+    (run image_ext4_namespace_build_demand_metadata 2 (entry reg zf cf stack)).reg 6 = 29 ∧
+    (∀ i, i ≠ 6 → (run image_ext4_namespace_build_demand_metadata 2 (entry reg zf cf stack)).reg i = reg i) := by
+  exact ⟨by simp [run, step, entry, setReg, taken, length_ext4_namespace_build_demand_metadata, fetch_ext4_namespace_build_demand_metadata_0],
+    by simp [run, step, entry, setReg, taken, length_ext4_namespace_build_demand_metadata, fetch_ext4_namespace_build_demand_metadata_0],
+    by simp [run, step, entry, setReg, taken, length_ext4_namespace_build_demand_metadata, fetch_ext4_namespace_build_demand_metadata_0],
+    by simp [run, step, entry, setReg, taken, length_ext4_namespace_build_demand_metadata, fetch_ext4_namespace_build_demand_metadata_0],
+    fun i h6 => by simp [run, step, entry, setReg, taken, length_ext4_namespace_build_demand_metadata, fetch_ext4_namespace_build_demand_metadata_0, h6]⟩
+
+/-- `ext4_discover_symlink_row`: mov    ecx,0x7 -/
+def image_ext4_discover_symlink_row : List Nat := [185, 7, 0, 0, 0]
+theorem fetch_ext4_discover_symlink_row_0 : fetch image_ext4_discover_symlink_row 0 = some (.movR32Imm 1 7, 5) := by decide +kernel
+theorem length_ext4_discover_symlink_row : image_ext4_discover_symlink_row.length = 5 := by decide +kernel
+theorem ext4_discover_symlink_row_transfers (reg : Nat → Nat) (zf cf : Bool) (stack : Nat → Nat) :
+    (run image_ext4_discover_symlink_row 2 (entry reg zf cf stack)).exited = true ∧
+    (run image_ext4_discover_symlink_row 2 (entry reg zf cf stack)).fault = false ∧
+    (run image_ext4_discover_symlink_row 2 (entry reg zf cf stack)).pc = 5 ∧
+    (run image_ext4_discover_symlink_row 2 (entry reg zf cf stack)).reg 1 = 7 ∧
+    (∀ i, i ≠ 1 → (run image_ext4_discover_symlink_row 2 (entry reg zf cf stack)).reg i = reg i) := by
+  exact ⟨by simp [run, step, entry, setReg, taken, length_ext4_discover_symlink_row, fetch_ext4_discover_symlink_row_0],
+    by simp [run, step, entry, setReg, taken, length_ext4_discover_symlink_row, fetch_ext4_discover_symlink_row_0],
+    by simp [run, step, entry, setReg, taken, length_ext4_discover_symlink_row, fetch_ext4_discover_symlink_row_0],
+    by simp [run, step, entry, setReg, taken, length_ext4_discover_symlink_row, fetch_ext4_discover_symlink_row_0],
+    fun i h1 => by simp [run, step, entry, setReg, taken, length_ext4_discover_symlink_row, fetch_ext4_discover_symlink_row_0, h1]⟩
 
 end ProjectAssembly.TailWrappers

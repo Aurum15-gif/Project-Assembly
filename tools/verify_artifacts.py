@@ -146,6 +146,8 @@ TAIL_WRAPPERS = (
     ("page_allocator_mapping_resolve_direct_alias_one", "page_allocator_mapping_resolve_direct_alias", "rel32"),
     ("paging_smp_mutations_allowed", "paging_smp_reclamation_allowed", "rel32"),
     ("paging_guard_validate_registry", "paging_guard_registry_validate_internal", "rel32"),
+    ("ext4_namespace_build_demand_metadata", "ext4_namespace_build_impl", "fall"),
+    ("ext4_discover_symlink_row", "ext4_discover_row_impl", "fall"),
 )
 ELF_INTERPRETER_REBASE_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfInterpreterPlacement.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
@@ -2203,7 +2205,9 @@ def validate_tail_wrappers(kernel: bytes, map_text: str, text_start: int, text_e
             fail(f"tail wrapper {name} certificate window is invalid")
         if kernel[start:end] != expected:
             fail(f"linked tail wrapper {name} differs from its Lean certificate")
-        if kind == "rel32":
+        if kind == "fall":
+            rel = 0
+        elif kind == "rel32":
             if expected[-5] != 0xE9:
                 fail(f"tail wrapper {name} does not end in JMP rel32")
             rel = struct.unpack_from("<i", expected, len(expected) - 4)[0]

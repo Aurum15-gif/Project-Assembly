@@ -201,6 +201,8 @@ FADT_CHECKSUM_START = 0x484E0
 PROCESS_ROOT_RELEASE_START = 0x4F000
 # Tail wrappers keep their object-relative distance to their jump targets.
 TAIL_WRAPPER_STARTS = {
+    "ext4_namespace_build_demand_metadata": 0x4A33E,
+    "ext4_discover_symlink_row": 0x4A800,
     "isr_0": 0x4A000,
     "isr_1": 0x4A009,
     "isr_2": 0x4A012,

@@ -4,10 +4,11 @@ X86Subset gains PUSH imm8/imm32 (sign-extended), JMP rel32, REX-prefixed
 MOV r32,imm32, and an explicit "exited" outcome: a jump that leaves the
 certified bytes ends execution as a transfer, not a fault.
 
-TailWrappers.lean certifies 56 complete linked functions that only set
-registers or push values and then jump to another function: the 35 interrupt
+TailWrappers.lean certifies 58 complete linked functions that only set
+registers or push values and then jump to, or fall through into, another
+function: the 35 interrupt
 entry stubs (isr_0..isr_31, isr_default, isr_tlb_ipi, isr_user_syscall,
-isr_timer_irq32) and 21 mode/argument wrappers in ext4, AP-trampoline
+isr_timer_irq32) and 23 mode/argument wrappers in ext4, AP-trampoline
 resources, cache policy, direct-map install, page allocator, paging SMP and
 paging space. For each, executing the bytes from any register file and stack
 transfers out at the stated offset with exactly the stated register and
