@@ -78,7 +78,7 @@ theorem widened_read_decomposition (mem : ByteMemory) (base : Nat) :
     readLE mem (base + 28) 8 =
       readLE mem (base + 28) 4 + 4294967296 * readLE mem (base + 32) 4 := by
   simp only [readLE, Nat.add_assoc]
-  omega
+  ring
 
 theorem widened_read_false_rejection (mem : ByteMemory) (base : Nat)
     (valid : readLE mem (base + 28) 4 = 0)
