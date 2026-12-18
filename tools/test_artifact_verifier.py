@@ -72,6 +72,9 @@ from verify_artifacts import (
     ELF_RELATIVE_RELOCATION_STORE_HEX,
     ELF_INTERPRETER_BASE_PUBLISH_HEX,
     ELF_INTERPRETER_ENTRY_STORE_HEX,
+    LINUX_TASK_IDENTITY_RECORD_HEX,
+    LINUX_TASK_IDENTITY_BASE_HEX,
+    LINUX_TASK_IDENTITY_READ_HEX,
     ELF_INTERPRETER_PATH_COPY_HEX,
     ELF_INTERPRETER_PAIR_HEX,
     ELF_INTERPRETER_REBASE_HEX,
@@ -124,6 +127,7 @@ from verify_artifacts import (
     validate_elf_relative_relocation_store,
     validate_elf_interpreter_base_publish,
     validate_elf_interpreter_entry_store,
+    validate_linux_task_identity,
     validate_elf_interpreter_rebase,
     validate_kernel,
     validate_pe,
@@ -170,6 +174,9 @@ ELF_INTERPRETER_REBASE_START = 0x48080
 ELF_RELATIVE_RELOCATION_STORE_START = 0x480A0
 ELF_INTERPRETER_BASE_PUBLISH_START = 0x1208
 ELF_INTERPRETER_ENTRY_STORE_START = 0x1210
+LINUX_TASK_IDENTITY_BASE_START = 0x1220
+LINUX_TASK_IDENTITY_READ_START = 0x1227
+LINUX_TASK_IDENTITY_RECORD_START = 0x50020
 SECTION_ENTRY = 0x3DDC9
 PLAN_ENTRY = 0x3E38C
 EMIT_ENTRY = 0x3DC3F
@@ -602,6 +609,9 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (ELF_INTERPRETER_BASE_PUBLISH_START, "kernel_run_init.dynamic_interp_base_publish_instruction"),
         (ELF_INTERPRETER_ENTRY_STORE_START, "kernel_run_init.dynamic_interp_entry_store_instruction"),
         (0x52000, "kernel_elf64_process_state"),
+        (LINUX_TASK_IDENTITY_BASE_START, "kernel_user_exit_handler.task_identity_base_instruction"),
+        (LINUX_TASK_IDENTITY_READ_START, "kernel_user_exit_handler.task_identity_read_instruction"),
+        (LINUX_TASK_IDENTITY_RECORD_START, "kernel_user_init_task_identity"),
         (ELF_INTERPRETER_PATH_COPY_START, "kernel_elf64_copy_interpreter_path.interpreter_path_copy_instruction"),
         (ELF_INTERPRETER_PAIR_START, "kernel_elf64_interpreter_plan_is_acceptable"),
         (ELF_INTERPRETER_REBASE_START, "kernel_elf64_place_interpreter_plan.interpreter_rebase_entry_add_instruction"),
@@ -653,6 +663,14 @@ def make_kernel_and_map(*, empty_data: bool = False, entry: int = 0x1000) -> tup
     entry_store = bytearray.fromhex(ELF_INTERPRETER_ENTRY_STORE_HEX.read_text(encoding="ascii"))
     struct.pack_into("<i", entry_store, 3, 0x52018 - (ELF_INTERPRETER_ENTRY_STORE_START + 7))
     image[ELF_INTERPRETER_ENTRY_STORE_START:ELF_INTERPRETER_ENTRY_STORE_START + 7] = entry_store
+    identity_base = bytearray.fromhex(LINUX_TASK_IDENTITY_BASE_HEX.read_text(encoding="ascii"))
+    struct.pack_into("<i", identity_base, 3, LINUX_TASK_IDENTITY_RECORD_START - (LINUX_TASK_IDENTITY_BASE_START + 7))
+    image[LINUX_TASK_IDENTITY_BASE_START:LINUX_TASK_IDENTITY_BASE_START + 7] = identity_base
+    image[LINUX_TASK_IDENTITY_READ_START:LINUX_TASK_IDENTITY_READ_START + 3] = bytes.fromhex(
+        LINUX_TASK_IDENTITY_READ_HEX.read_text(encoding="ascii")
+    )
+    identity_record = bytes.fromhex(LINUX_TASK_IDENTITY_RECORD_HEX.read_text(encoding="ascii"))
+    image[LINUX_TASK_IDENTITY_RECORD_START:LINUX_TASK_IDENTITY_RECORD_START + len(identity_record)] = identity_record
     return with_validator(image, "\n".join(map_lines) + "\n")
 
 
@@ -770,6 +788,31 @@ class ArtifactVerifierTests(unittest.TestCase):
         changed[ELF_INTERPRETER_ENTRY_STORE_START + 3] ^= 1
         with self.assertRaisesRegex(ValueError, "does not target process_state.entry_point"):
             validate_elf_interpreter_entry_store(bytes(changed), map_text, 0x1000, 0x50000)
+
+    def test_linked_linux_task_identity_matches_record_and_instruction_certificates(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        validate_linux_task_identity(kernel, map_text, 0x1000, 0x50000)
+
+    def test_linked_linux_task_identity_rejects_modified_record(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        changed = bytearray(kernel)
+        changed[LINUX_TASK_IDENTITY_RECORD_START] ^= 1
+        with self.assertRaisesRegex(ValueError, "identity record differs"):
+            validate_linux_task_identity(bytes(changed), map_text, 0x1000, 0x50000)
+
+    def test_linked_linux_task_identity_rejects_wrong_record_target(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        changed = bytearray(kernel)
+        changed[LINUX_TASK_IDENTITY_BASE_START + 3] ^= 1
+        with self.assertRaisesRegex(ValueError, "does not target the identity record"):
+            validate_linux_task_identity(bytes(changed), map_text, 0x1000, 0x50000)
+
+    def test_linked_linux_task_identity_rejects_modified_read_instruction(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        changed = bytearray(kernel)
+        changed[LINUX_TASK_IDENTITY_READ_START] ^= 1
+        with self.assertRaisesRegex(ValueError, "DWORD read differs"):
+            validate_linux_task_identity(bytes(changed), map_text, 0x1000, 0x50000)
 
     def test_linked_relative_relocation_store_matches_its_certificate(self) -> None:
         kernel, map_text = make_kernel_and_map()

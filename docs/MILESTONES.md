@@ -695,3 +695,4 @@ Notes:
 | M606 | Apply bounded symbol-free relative relocations to both images | [progress note](progress/assembly-m606-progress-info.txt) |
 | M607 | Enter relocated dynamic interpreter with nonzero AT_BASE | [progress note](progress/assembly-m607-progress-info.txt) |
 | M608 | Inventory pinned Debian dynamic-linking contract | [progress note](progress/assembly-m608-progress-info.txt) |
+| M610 | Route process identity syscalls through a task record | [progress note](progress/assembly-m610-progress-info.txt) |

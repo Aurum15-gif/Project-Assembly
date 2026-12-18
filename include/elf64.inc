@@ -970,6 +970,19 @@ endstruc
 %define LINUX_SYS_GETPPID      110
 %define LINUX_SYS_GETTID       186
 %define LINUX_INIT_PID         1
+
+; M610: immutable identity record for the bootstrap task. Future process
+; creation will allocate mutable per-task records from this layout.
+struc LINUX_TASK_IDENTITY
+    .pid:   resd 1
+    .tid:   resd 1
+    .ppid:  resd 1
+    .pgid:  resd 1
+    .sid:   resd 1
+endstruc
+%if LINUX_TASK_IDENTITY.pid != 0 || LINUX_TASK_IDENTITY.tid != 4 || LINUX_TASK_IDENTITY.ppid != 8 || LINUX_TASK_IDENTITY.pgid != 12 || LINUX_TASK_IDENTITY.sid != 16 || LINUX_TASK_IDENTITY_size != 20
+    %error "Linux task-identity ABI changed"
+%endif
 %define LINUX_SYS_PRLIMIT64    302
 %define LINUX_SYS_GETCWD       79
 %define LINUX_ENOENT           2
