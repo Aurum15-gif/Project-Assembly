@@ -3846,6 +3846,9 @@ kernel_elf64_apply_relative_relocations:
     jz .resolve_fail
     test r11, 7
     jnz .resolve_fail
+    mov rax, [r14 + ELF64_BACKING_CONTEXT.page_access_ranges]
+    cmp rax, r11
+    jne .resolve_fail
     mov eax, [rdi + PAGE_ACCESS_INFO.mapping_capacity]
     imul rax, PAGE_ACCESS_RANGE_size
     add rax, r11
