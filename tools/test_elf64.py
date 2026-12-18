@@ -479,6 +479,21 @@ class Elf64LoadPlanTests(unittest.TestCase):
         self.assertEqual(pages.entry_point, ELF64_DYN_LOAD_BASE + 0x200)
         self.assertEqual(pages.segments[0].virtual_page_base, ELF64_DYN_LOAD_BASE)
 
+    def test_page_plan_rejects_inconsistent_static_and_dynamic_metadata(self) -> None:
+        static_plan = build_load_plan(make_elf())
+        self.assert_status_for_plan(replace(static_plan, load_bias=ELF64_DYN_LOAD_BASE))
+        self.assert_status_for_plan(replace(static_plan, dynamic_size=16))
+
+        dynamic_plan = build_load_plan(make_dynamic_pie())
+        self.assert_status_for_plan(replace(dynamic_plan, load_bias=0))
+        self.assert_status_for_plan(replace(dynamic_plan, dynamic_size=0))
+        self.assert_status_for_plan(replace(dynamic_plan, interpreter_size=0))
+
+    def assert_status_for_plan(self, plan) -> None:
+        with self.assertRaises(ElfPlanError) as caught:
+            build_page_plan(plan)
+        self.assertEqual(caught.exception.status, ELF64_STATUS_INVALID)
+
     def test_dynamic_linker_pie_needs_dynamic_segment_but_no_nested_interpreter(self) -> None:
         plan = build_load_plan(make_dynamic_pie(interpreter=None))
         self.assertEqual(plan.image_type, ELF64_ET_DYN)
