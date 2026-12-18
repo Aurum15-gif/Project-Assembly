@@ -2831,3 +2831,26 @@ separation. The typed x86 semantics, link map and artifact verifier remain
 trusted. The error handler, variable-MTRR normalization, live re-walk,
 block copy and caller/direct-map provenance remain open. No production
 instructions or Python tests were removed.
+
+
+## Variable-MTRR raw slot capture and valid-bit routing (M591)
+
+`BootCacheCaptureVariableRead.lean` certifies the 69 linked bytes at
+`cache_policy_capture.capture_variable_loop`. The typed listing covers the
+slot index load and count exit, the PHYSBASE MSR index calculation, both
+RDMSR low/high-word reconstructions and frame-local stores, and the
+PHYSMASK.V test. Under the prior capacity bound (at most 32 slots) and an
+in-range index, it proves the reads use indices `0x200 + 2*i` and
+`0x201 + 2*i`. A clear V bit routes to the next slot; a set V bit enters
+normalization. The linked certificate normalizes only the two rel32 fields,
+and the artifact verifier checks both destinations against linker symbols.
+
+The MSR values are inputs to the instruction model; this slice does not
+prove hardware register contents. The preceding M588 slice supplies the
+frame and argument setup, but this theorem takes the current slot index and
+variable count as inputs rather than proving the loop initializer/backedge.
+Mask reserved-bit checks, memory-type legality, canonical contiguous-mask
+validation, size/alignment and physical-limit arithmetic, range publication,
+live re-walk, and caller/direct-map provenance remain open. No production
+instructions or Python tests were changed or retired. Exact-head CI is
+required before treating this proof slice as validated.

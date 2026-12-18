@@ -64,6 +64,7 @@ BOOT_CACHE_CAPTURE_GUARDS_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCache
 BOOT_CACHE_CAPTURE_EXTENTS_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheCaptureExtents.hex"
 BOOT_CACHE_CAPTURE_CPU_PAGING_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheCaptureCpuPaging.hex"
 BOOT_CACHE_CAPTURE_CR0_INIT_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheCaptureCr0Init.hex"
+BOOT_CACHE_CAPTURE_VARIABLE_READ_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheCaptureVariableRead.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -1669,6 +1670,26 @@ def validate_boot_cache_capture_cr0_init(kernel: bytes, map_text: str, text_star
         fail("linked cache capture CR0 initialization differs from certificate")
 
 
+
+def validate_boot_cache_capture_variable_read(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind variable-MTRR raw pair reads and the PHYSMASK.V branch."""
+    start = _map_value(map_text, "cache_policy_capture.capture_variable_loop")
+    expected = bytes.fromhex(BOOT_CACHE_CAPTURE_VARIABLE_READ_HEX.read_text(encoding="ascii"))
+    if len(expected) != 69 or not text_start <= start < start + 69 <= text_end:
+        fail("cache capture variable-read certificate window is invalid")
+    raw = bytearray(kernel[start:start + 69])
+    if len(raw) != 69:
+        fail("cache capture variable-read certificate window is truncated")
+    for pos, symbol in ((11, "capture_success"), (65, "capture_variable_next")):
+        target = start + pos + 4 + struct.unpack_from("<i", raw, pos)[0]
+        expected_target = _map_value(map_text, "cache_policy_capture." + symbol)
+        if target != expected_target or not text_start <= target < text_end:
+            fail("cache capture variable-read branch target disagrees with linker map")
+        raw[pos:pos + 4] = b"\0" * 4
+    if raw != expected:
+        fail("linked cache capture variable-read slice differs from certificate")
+
+
 def validate_boot_overlap_calls(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Certify the first three planner overlap CALL and TEST/JNE sites."""
     planner = _map_value(map_text, "boot_map_plan_build")
@@ -1812,6 +1833,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_cache_capture_extents(kernel, map_text, text_address, text_address + text_size)
     validate_boot_cache_capture_cpu_paging(kernel, map_text, text_address, text_address + text_size)
     validate_boot_cache_capture_cr0_init(kernel, map_text, text_address, text_address + text_size)
+    validate_boot_cache_capture_variable_read(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),

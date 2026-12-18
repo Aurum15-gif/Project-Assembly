@@ -80,3 +80,4 @@ import ProjectAssembly.BootCacheCaptureGuards
 import ProjectAssembly.BootCacheCaptureExtents
 import ProjectAssembly.BootCacheCaptureCpuPaging
 import ProjectAssembly.BootCacheCaptureCr0Init
+import ProjectAssembly.BootCacheCaptureVariableRead
