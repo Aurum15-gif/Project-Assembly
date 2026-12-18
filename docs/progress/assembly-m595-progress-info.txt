@@ -28,17 +28,27 @@ from the ordinary kernel READY marker.
 
 ## Validation
 
-Pending exact-head GitHub Actions:
-- Guarded bootstrap tests, including missing-package-candidate rejection.
-- Hosted workflow contract tests and native validation report tests.
-- Native build, all required QEMU/OVMF tests, Lean warning-as-error build,
-  theorem axiom audit and unchecked-proof rejection fixture.
-- The opt-in pinned Debian fixture construction and QEMU login-shell test.
-  The first attempt installed mmdebstrap but failed before unpacking Debian
-  because the hosted Ubuntu image lacked Debian archive signing keys. M595
-  now provisions `debian-archive-keyring`; the corrected exact-head run must
-  confirm signature verification, fixture creation and the QEMU login test.
-  The Debian test result is diagnostic; any failure must be diagnosed from
-  its serial and QEMU stderr logs before claiming Stage 7 acceptance.
+Exact-head GitHub Actions run 50244071243 on commit
+9a66bf921feaa9d24390250636faba7073be4b46 completed both required jobs:
+- All five host-validation groups passed.
+- Native build/link, normal QEMU/OVMF boot, both CPL3 negative tests,
+  NMI, machine-check and double-fault/IST1 delivery passed. The final
+  required native validation gate passed.
+- Lean build with warnings treated as errors, the ProjectAssembly theorem
+  axiom audit, and the unchecked-proof rejection fixture passed.
+- The opt-in fixture build passed. Explicit APT `signed-by` configuration
+  loaded the Debian archive keyring and authenticated the pinned snapshot.
+- The Debian login-shell diagnostic failed before reaching a login prompt.
+  Serial output was `init: /init could not be started; status 0x403`.
+  In `kernel_run_init`, stage `0x400` is
+  `kernel_elf64_build_plan`; status `0x3` is
+  `ELF64_STATUS_UNSUPPORTED`. The Debian filesystem and `/init` path were
+  reached, but the current static-only ELF loader rejected the dynamic init.
+  M596 inspects the exact PT_INTERP and PT_DYNAMIC contract.
 
-No production kernel instruction or existing behavior test is removed.
+PR #527 was automatically merged into `main` as
+`5958cbd55786aa929dd5ca3a8f346db9693990f8`. The required native and formal
+checks passed; Debian login-shell acceptance remains open. The Debian step
+remains diagnostic and non-blocking until Stage 7 is complete.
+
+No production kernel instruction or existing behavior test was removed.
