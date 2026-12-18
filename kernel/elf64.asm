@@ -1,10 +1,10 @@
-; Project Assembly — bounded ELF64 static-executable load-plan validator.
+; Project Assembly — bounded ELF64 ET_EXEC and PIE ET_DYN load planner.
 ;
-; This module validates bounded static ET_EXEC images, derives disjoint 4-KiB
-; user extents, materializes allocator-owned backing through a verified
-; supervisor direct map, and qualifies private inactive-root user mappings.
-; It never activates the test process root or enters CPL3.
-; Dynamic linking, interpreters, TLS, W+X, and ambiguous shared pages are denied.
+; This module validates static ET_EXEC and interpreter-based ET_DYN metadata,
+; derives disjoint 4-KiB user extents, materializes allocator-owned backing
+; through a verified supervisor direct map, and qualifies private inactive-root
+; mappings. ET_DYN planning is not dynamic execution: interpreter mapping,
+; relocations, TLS, W+X, and ambiguous shared pages remain unavailable.
 
 BITS 64
 DEFAULT REL
