@@ -217,6 +217,8 @@ jobs:
             build/init-test-dynamic-interpreter-missing.qemu.stderr.log
             build/init-test-dynamic-interpreter-static.serial.log
             build/init-test-dynamic-interpreter-static.qemu.stderr.log
+            build/init-test-dynamic-interpreter-not-executable.serial.log
+            build/init-test-dynamic-interpreter-not-executable.qemu.stderr.log
             build/init-test-dynamic-interpreter-valid.serial.log
             build/init-test-dynamic-interpreter-valid.qemu.stderr.log
             build/debian-test.serial.log
