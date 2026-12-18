@@ -83,6 +83,7 @@ from verify_artifacts import (
     LINUX_TASK_IDENTITY_READ_HEX,
     ELF_INTERPRETER_PATH_COPY_HEX,
     ELF_INTERPRETER_PAIR_HEX,
+    ECAM_WIDTH_HEX,
     PAGING_CANONICAL_HEX,
     ELF_INTERPRETER_REBASE_HEX,
     KERNEL_MAGIC,
@@ -180,6 +181,7 @@ ELF_INTERPRETER_PATH_COPY_START = 0x48020
 ELF_INTERPRETER_PAIR_START = 0x48040
 ELF_INTERPRETER_REBASE_START = 0x48080
 ELF_RELATIVE_RELOCATION_STORE_START = 0x480A0
+ECAM_WIDTH_START = 0x48200
 PAGING_CANONICAL_START = 0x48300
 ELF_INTERPRETER_BASE_PUBLISH_START = 0x1208
 ELF_INTERPRETER_ENTRY_STORE_START = 0x1210
@@ -630,12 +632,15 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (0x48100, "kernel_elf64_apply_relative_relocations.resolve_fail"),
         (0x480B0, "kernel_elf64_apply_relative_relocations.backing_reserved_instruction"),
         (ELF_RELATIVE_RELOCATION_STORE_START, "kernel_elf64_apply_relative_relocations.relative_relocation_store_instruction"),
+        (ECAM_WIDTH_START, "pcie_ecam_validate_physical_address"),
         (PAGING_CANONICAL_START, "paging_smp_is_canonical"),
     )
     at_base_store = bytes.fromhex(ELF_STACK_AT_BASE_HEX.read_text(encoding="ascii"))
     image[ELF_STACK_AT_BASE_START:ELF_STACK_AT_BASE_START + len(at_base_store)] = at_base_store
     interpreter_path_copy = bytes.fromhex(ELF_INTERPRETER_PATH_COPY_HEX.read_text(encoding="ascii"))
     image[ELF_INTERPRETER_PATH_COPY_START:ELF_INTERPRETER_PATH_COPY_START + len(interpreter_path_copy)] = interpreter_path_copy
+    ecam_width = bytes.fromhex(ECAM_WIDTH_HEX.read_text(encoding="ascii"))
+    image[ECAM_WIDTH_START:ECAM_WIDTH_START + len(ecam_width)] = ecam_width
     paging_canonical = bytes.fromhex(PAGING_CANONICAL_HEX.read_text(encoding="ascii"))
     image[PAGING_CANONICAL_START:PAGING_CANONICAL_START + len(paging_canonical)] = paging_canonical
     interpreter_pair = bytes.fromhex(ELF_INTERPRETER_PAIR_HEX.read_text(encoding="ascii"))
@@ -2425,6 +2430,41 @@ class DirectMapOverlapCertificateTests(unittest.TestCase):
         certificate = bytes.fromhex(BOOT_OVERLAP_HEX.read_text(encoding="ascii"))
         for data in outputs:
             self.assertIn(certificate, data)
+
+
+class EcamWidthCertificateTests(unittest.TestCase):
+    def test_linked_ecam_width_matches_its_certificate(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        validate_kernel(kernel, map_text)
+
+    def test_any_changed_ecam_width_byte_is_rejected(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for offset in (0, 9, 23, 35, 51):
+            changed = bytearray(kernel)
+            changed[ECAM_WIDTH_START + offset] ^= 0x01
+            with self.subTest(offset=offset):
+                with self.assertRaisesRegex(ValueError, "ECAM physical-width check differs"):
+                    validate_kernel(bytes(changed), map_text)
+
+    def test_ecam_width_window_counts_as_certified(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        regions = {r["symbol"]: r for r in validate_kernel(kernel, map_text)["coverage"]["regions"]}
+        self.assertGreaterEqual(regions["pcie_ecam_validate_physical_address"]["certified"], 52)
+
+    def test_certificate_matches_the_assembled_source(self) -> None:
+        import shutil
+        import subprocess
+        nasm = shutil.which("nasm")
+        if nasm is None:
+            self.skipTest("nasm is not installed")
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "width.bin"
+            source = (root / "kernel/bus/pcie_ecam_width.asm").read_text(encoding="utf-8")
+            flat = Path(temporary) / "width.asm"
+            flat.write_text(source.replace("GLOBAL pcie_ecam_validate_physical_address", ""), encoding="utf-8")
+            subprocess.run([nasm, "-f", "bin", "-I", str(root) + "/", "-o", str(output), str(flat)], check=True)
+            self.assertEqual(output.read_bytes(), bytes.fromhex(ECAM_WIDTH_HEX.read_text(encoding="ascii")))
 
 
 class PagingCanonicalCertificateTests(unittest.TestCase):

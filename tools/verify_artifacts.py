@@ -79,6 +79,7 @@ LINUX_TASK_IDENTITY_BASE_HEX = ROOT / "formal" / "ProjectAssembly" / "LinuxTaskI
 LINUX_TASK_IDENTITY_READ_HEX = ROOT / "formal" / "ProjectAssembly" / "LinuxTaskIdentityRead.hex"
 ELF_INTERPRETER_PATH_COPY_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfInterpreterPathCopy.hex"
 ELF_INTERPRETER_PAIR_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfInterpreterPair.hex"
+ECAM_WIDTH_HEX = ROOT / "formal" / "ProjectAssembly" / "EcamWidth.hex"
 PAGING_CANONICAL_HEX = ROOT / "formal" / "ProjectAssembly" / "PagingCanonical.hex"
 ELF_INTERPRETER_REBASE_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfInterpreterPlacement.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
@@ -2072,6 +2073,16 @@ def validate_paging_canonical(kernel: bytes, map_text: str, text_start: int, tex
         fail("linked paging canonical-address check differs from its Lean certificate")
 
 
+def validate_ecam_width(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind the complete linked ECAM physical-width check to EcamWidth.lean."""
+    start = _map_value(map_text, "pcie_ecam_validate_physical_address")
+    expected = bytes.fromhex(ECAM_WIDTH_HEX.read_text(encoding="ascii"))
+    if len(expected) != 52 or not text_start <= start < start + 52 <= text_end:
+        fail("ECAM physical-width certificate window is invalid")
+    if kernel[start:start + 52] != expected:
+        fail("linked ECAM physical-width check differs from its Lean certificate")
+
+
 def validate_elf_interpreter_rebase(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Bind the linked interpreter-address addition to its Lean certificate."""
     start = _map_value(
@@ -2224,6 +2235,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_elf_interpreter_path_copy(kernel, map_text, text_address, text_address + text_size)
     validate_elf_interpreter_pair(kernel, map_text, text_address, text_address + text_size)
     validate_elf_interpreter_rebase(kernel, map_text, text_address, text_address + text_size)
+    validate_ecam_width(kernel, map_text, text_address, text_address + text_size)
     validate_paging_canonical(kernel, map_text, text_address, text_address + text_size)
     coverage = certificate_coverage(kernel.read_ranges, map_text, text_address, text_address + text_size)
     kernel = plain_kernel
