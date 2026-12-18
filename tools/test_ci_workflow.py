@@ -44,9 +44,15 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         for target in ("check-audit", "check-boot", "check-build-transaction", "check-firmware", "check-memory"):
             with self.subTest(target=target):
                 self.assertIn(f"run_group {target} &", step)
-        for output in ("audit", "boot_tests", "build_transaction", "firmware", "memory"):
-            with self.subTest(output=output):
-                self.assertIn(f'"{output}=$outcome"', step)
+        for target, output in (
+            ("check-audit", "audit"),
+            ("check-boot", "boot_tests"),
+            ("check-build-transaction", "build_transaction"),
+            ("check-firmware", "firmware"),
+            ("check-memory", "memory"),
+        ):
+            with self.subTest(target=target):
+                self.assertIn(f"report_group {target} {output}", step)
         self.assertIn("wait \"$pids_audit\"", step)
         self.assertIn("wait \"$pids_memory\"", step)
         self.assertIn("exit \"$failed\"", step)
@@ -129,7 +135,10 @@ class NativeValidationWorkflowTests(unittest.TestCase):
             with self.subTest(step=step_name):
                 self.assertIn("continue-on-error: true", step)
 
-        build_step = self.source.split("      - name: Assemble and link UEFI loader and kernel", 1)[1].split("      - name:", 1)[0]
+        build_start = self.source.index("      - name: Assemble and link UEFI loader and kernel")
+        host_start = self.source.index("      - name: Run bounded host validation groups in parallel")
+        self.assertLess(build_start, host_start)
+        build_step = self.source[build_start:].split("      - name:", 1)[0]
         self.assertIn("if: ${{ !cancelled() }}", build_step)
         self.assertIn("continue-on-error: true", build_step)
 
