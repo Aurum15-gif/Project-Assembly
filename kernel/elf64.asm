@@ -49,6 +49,7 @@ extern paging_root_set_finalize_retired
 global kernel_elf64_build_plan
 global kernel_elf64_test_dynamic_plan
 global kernel_elf64_copy_interpreter_path
+global kernel_elf64_interpreter_plan_is_acceptable
 global kernel_elf64_build_page_plan
 global kernel_elf64_materialize_backing
 global kernel_elf64_map_backing_smoke
@@ -740,6 +741,29 @@ kernel_elf64_copy_interpreter_path:
 ; Convert byte extents to independent 4-KiB user mappings. Segments whose
 ; byte ranges are disjoint but whose rounded page extents overlap are rejected:
 ; the first mapper never guesses how to merge page-level permissions.
+; System V AMD64 ABI:
+;   RDI = validated main ET_DYN load plan
+;   RSI = validated candidate interpreter load plan
+; Returns EAX=1 only for a non-nested ET_DYN interpreter whose combined
+; PT_LOAD count leaves three slots for stack, heap and mmap. Each plan's
+; segment count is bounded by ELF64_MAX_LOAD_SEGMENTS by the parser.
+kernel_elf64_interpreter_plan_is_acceptable:
+    cmp dword [rsi + ELF64_LOAD_PLAN.image_type], ELF64_ET_DYN
+    jne .interpreter_pair_reject
+    cmp qword [rsi + ELF64_LOAD_PLAN.interpreter_size], 0
+    jne .interpreter_pair_reject
+    mov eax, [rdi + ELF64_LOAD_PLAN.segment_count]
+    add eax, [rsi + ELF64_LOAD_PLAN.segment_count]
+    jc .interpreter_pair_reject
+    cmp eax, ELF64_MAX_LOAD_SEGMENTS - 3
+    ja .interpreter_pair_reject
+    mov eax, 1
+    ret
+.interpreter_pair_reject:
+    xor eax, eax
+    ret
+
+
 kernel_elf64_build_page_plan:
     push rbx
     push rbp
