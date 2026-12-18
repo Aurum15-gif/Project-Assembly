@@ -165,9 +165,12 @@ theorem active_slot_spec (c : Context)
   · exact hMask
   constructor
   · rw [hBase]
+    rfl
   constructor
   · rw [hMask]
+    rfl
   · rw [hMask]
+    rfl
 
 /-- An invalid variable slot still has both raw MSRs read and stored, but
 its clear V bit branches around all normalization and publication work. -/
