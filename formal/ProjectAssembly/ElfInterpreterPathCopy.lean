@@ -17,9 +17,7 @@ theorem certificate_matches :
 theorem window_length : interpreterPathCopyImage.length = 3 := by
   decide +kernel
 
-/-- Snapshot model for the byte range written by REP MOVSB. The production
-caller supplies disjoint source/destination ranges in the ext4 image and
-kernel-owned path buffer. -/
+/-- Snapshot model for the byte range written by REP MOVSB. -/
 def copyRange (memory : ByteMemory) (source destination count : Nat) : ByteMemory :=
   fun address =>
     if destination ≤ address ∧ address < destination + count then
@@ -30,13 +28,15 @@ structure Linked (kernel : List Nat) (copyAt : Nat) : Prop where
   bytes : (kernel.drop copyAt).take 3 = interpreterPathCopyImage
 
 /-- Trusted x86 interpretation of the certified CLD/REP MOVSB window, given
-RSI=source, RDI=destination and RCX=count. -/
+RSI=source, RDI=destination and RCX=count. The caller supplies disjoint ranges. -/
 def executeCertifiedCopy (instruction : List Nat) (memory : ByteMemory)
-    (source destination count : Nat) : ByteMemory :=
-  if instruction = interpreterPathCopyImage then copyRange memory source destination count else memory
+    (source destination count : Nat)
+    (disjoint : destination + count ≤ source ∨ source + count ≤ destination) : ByteMemory :=
+  if instruction = interpreterPathCopyImage ∧ disjoint then
+    copyRange memory source destination count
+  else memory
 
 theorem copyRange_writes (memory : ByteMemory) (source destination count index : Nat)
-    (disjoint : destination + count ≤ source ∨ source + count ≤ destination)
     (inside : index < count) :
     copyRange memory source destination count (destination + index) =
       memory (source + index) := by
@@ -50,10 +50,10 @@ theorem linked_copy_writes {kernel : List Nat} {copyAt : Nat}
     (source destination count index : Nat)
     (disjoint : destination + count ≤ source ∨ source + count ≤ destination)
     (inside : index < count) :
-    executeCertifiedCopy ((kernel.drop copyAt).take 3) memory source destination count
+    executeCertifiedCopy ((kernel.drop copyAt).take 3) memory source destination count disjoint
       (destination + index) = memory (source + index) := by
   rw [linked.bytes]
-  simpa [executeCertifiedCopy, interpreterPathCopyImage] using
-    copyRange_writes memory source destination count index disjoint inside
+  simpa [executeCertifiedCopy, interpreterPathCopyImage, disjoint] using
+    copyRange_writes memory source destination count index inside
 
 end ProjectAssembly.ElfInterpreterPathCopy
