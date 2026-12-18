@@ -9879,7 +9879,7 @@ class Ext4DirectoryEntryTests(unittest.TestCase):
 
 class DynamicElfMetadataTests(unittest.TestCase):
     @staticmethod
-    def _dynamic_image(*, elf_type=ELF64_ET_EXEC, interpreter=b"/lib64/ld-linux-x86-64.so.2\\x00"):
+    def _dynamic_image(*, elf_type=ELF64_ET_EXEC, interpreter=b"/lib64/ld-linux-x86-64.so.2\x00"):
         loads = [DEFAULT_LOAD]
         if interpreter is not None:
             loads.append(dict(
@@ -9923,10 +9923,10 @@ class DynamicElfMetadataTests(unittest.TestCase):
 
     def test_rejects_relative_unterminated_and_embedded_nul_interpreter_paths(self):
         cases = (
-            ("relative", b"lib64/ld.so\\x00"),
+            ("relative", b"lib64/ld.so\x00"),
             ("unterminated", b"/lib64/ld.so"),
-            ("embedded NUL", b"/lib\\x00evil\\x00"),
-            ("dot component", b"/lib/../evil\\x00"),
+            ("embedded NUL", b"/lib\x00evil\x00"),
+            ("dot component", b"/lib/../evil\x00"),
         )
         for label, interpreter in cases:
             with self.subTest(label=label):
@@ -9946,8 +9946,8 @@ class DynamicElfMetadataTests(unittest.TestCase):
                  p_offset=0x1100, p_vaddr=0x401100, p_filesz=8, p_memsz=8, p_align=1),
             second,
         ], image_size=0x1300)
-        duplicate[0x1100:0x1108] = b"/ld.so\\x00"
-        duplicate[0x1140:0x1148] = b"/ld.so\\x00"
+        duplicate[0x1100:0x1108] = b"/ld.so2\x00"
+        duplicate[0x1140:0x1148] = b"/ld.so2\x00"
         with self.assertRaises(ElfPlanError):
             inspect_elf64_metadata(duplicate)
 
@@ -9957,7 +9957,7 @@ class DynamicElfMetadataTests(unittest.TestCase):
                  p_offset=0x1100, p_vaddr=0x401100,
                  p_filesz=8, p_memsz=8, p_align=1),
         ], image_size=0x1200)
-        without_dynamic[0x1100:0x1108] = b"/ld.so\\x00"
+        without_dynamic[0x1100:0x1108] = b"/ld.so2\x00"
         with self.assertRaises(ElfPlanError):
             inspect_elf64_metadata(without_dynamic)
 
