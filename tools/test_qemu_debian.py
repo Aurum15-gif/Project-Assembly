@@ -40,6 +40,12 @@ class DebianDiagnosticClassificationTest(unittest.TestCase):
         )
         self.assertEqual(classify_debian_output(output), "DYNAMIC_EXECUTION_BLOCKED")
 
+    def test_fragmented_dynamic_guard_status_is_not_misclassified(self):
+        prefix = "Project Assembly: kernel READY\\n" + INIT_FAILED_MARKER
+        self.assertEqual(classify_debian_output(prefix), "INCOMPLETE")
+        suffix = f" {DYNAMIC_EXECUTION_BLOCKED_STATUS:016X}\\n"
+        self.assertEqual(classify_debian_output(prefix + suffix), "DYNAMIC_EXECUTION_BLOCKED")
+
     def test_other_init_failure_remains_a_kernel_fatal_diagnostic(self):
         output = (
             "Project Assembly: kernel READY\n"
