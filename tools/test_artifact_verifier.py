@@ -92,6 +92,7 @@ from verify_artifacts import (
     TAIL_WRAPPERS,
     TAIL_WRAPPERS_HEX,
     CHECKSUM_HEX,
+    PROCESS_ROOT_RELEASE_HEX,
     ELF_INTERPRETER_REBASE_HEX,
     KERNEL_MAGIC,
     main as verify_main,
@@ -197,6 +198,7 @@ PAGE_ACCESS_CANONICAL_START = 0x48480
 EXT4_READ_USES_DISK_START = 0x484C0
 ACPI_CHECKSUM_START = 0x484D0
 FADT_CHECKSUM_START = 0x484E0
+PROCESS_ROOT_RELEASE_START = 0x4F000
 # Tail wrappers keep their object-relative distance to their jump targets.
 TAIL_WRAPPER_STARTS = {
     "isr_0": 0x4A000,
@@ -727,6 +729,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (EXT4_READ_USES_DISK_START, "ext4_read_uses_disk"),
         (ACPI_CHECKSUM_START, "acpi_checksum"),
         (FADT_CHECKSUM_START, "fadt_checksum"),
+        (PROCESS_ROOT_RELEASE_START, "page_allocator_process_root_release"),
+        (PROCESS_ROOT_RELEASE_START + 29 - 0x1C28, "page_allocator_release"),
         *((address, name) for name, address in TAIL_WRAPPER_STARTS.items()),
         *((address, name) for name, address in TAIL_WRAPPER_TARGETS.items()),
     )
@@ -750,6 +754,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     checksum = bytes.fromhex(CHECKSUM_HEX.read_text(encoding="ascii"))
     image[ACPI_CHECKSUM_START:ACPI_CHECKSUM_START + 12] = checksum
     image[FADT_CHECKSUM_START:FADT_CHECKSUM_START + 12] = checksum
+    image[PROCESS_ROOT_RELEASE_START:PROCESS_ROOT_RELEASE_START + 32] = bytes.fromhex(
+        PROCESS_ROOT_RELEASE_HEX.read_text(encoding="ascii"))
     for (name, _target, _kind), line in zip(TAIL_WRAPPERS, TAIL_WRAPPERS_HEX.read_text(encoding="ascii").split()):
         wrapper = bytes.fromhex(line)
         image[TAIL_WRAPPER_STARTS[name]:TAIL_WRAPPER_STARTS[name] + len(wrapper)] = wrapper
@@ -2795,6 +2801,31 @@ class ChecksumCertificateTests(unittest.TestCase):
                 subprocess.run([nasm, "-f", "elf64", "-I", str(root) + "/", "-o", str(obj),
                                 str(root / source)], check=True)
                 self.assertIn(bytes.fromhex(CHECKSUM_HEX.read_text(encoding="ascii")), obj.read_bytes())
+
+
+class ProcessRootReleaseCertificateTests(unittest.TestCase):
+    def test_changed_release_wrapper_byte_is_rejected(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        validate_kernel(kernel, map_text)
+        for offset in (0, 5, 24, 31):
+            changed = bytearray(kernel)
+            changed[PROCESS_ROOT_RELEASE_START + offset] ^= 0x01
+            with self.subTest(offset=offset):
+                with self.assertRaisesRegex(ValueError, "process-root release"):
+                    validate_kernel(bytes(changed), map_text)
+
+    def test_certificate_occurs_in_the_assembled_source(self) -> None:
+        import shutil
+        import subprocess
+        nasm = shutil.which("nasm")
+        if nasm is None:
+            self.skipTest("nasm is not installed")
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as temporary:
+            obj = Path(temporary) / "pa.o"
+            subprocess.run([nasm, "-f", "elf64", "-I", str(root) + "/", "-o", str(obj),
+                            str(root / "kernel/mm/page_allocator.asm")], check=True)
+            self.assertIn(bytes.fromhex(PROCESS_ROOT_RELEASE_HEX.read_text(encoding="ascii")), obj.read_bytes())
 
 
 if __name__ == "__main__":
