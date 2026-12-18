@@ -1581,6 +1581,8 @@ kernel_elf64_combine_page_plans:
     ; already established internal non-overlap.
 .combine_ranges:
     mov qword [rsp], 0
+    mov qword [rsp + 80], 0
+    xor ebp, ebp                 ; main entry found in an executable page
 .combine_main_loop:
     mov rax, [rsp]
     cmp rax, r15
@@ -1595,6 +1597,10 @@ kernel_elf64_combine_page_plans:
     jz .combine_invalid
     cmp r9, ELF64_MAX_USER_PAGES
     ja .combine_capacity
+    add [rsp + 80], r9
+    jc .combine_capacity
+    cmp qword [rsp + 80], ELF64_MAX_USER_PAGES
+    ja .combine_capacity
     mov r10, r9
     shl r10, 12
     jc .combine_bounds
@@ -1603,6 +1609,15 @@ kernel_elf64_combine_page_plans:
     mov rdx, ELF64_USER_ADDRESS_LIMIT
     cmp r10, rdx
     ja .combine_bounds
+    mov rdx, [r12 + ELF64_PAGE_PLAN.entry_point]
+    cmp rdx, r8
+    jb .combine_main_entry_next
+    cmp rdx, r10
+    jae .combine_main_entry_next
+    test dword [rdi + ELF64_PAGE_SEGMENT.map_flags], ELF64_PAGE_MAP_NX
+    jnz .combine_main_entry_next
+    mov ebp, 1
+.combine_main_entry_next:
     mov [rsp + 16], r8
     mov [rsp + 24], r10
     mov qword [rsp + 8], 0
@@ -1619,6 +1634,10 @@ kernel_elf64_combine_page_plans:
     test r9, r9
     jz .combine_invalid
     cmp r9, ELF64_MAX_USER_PAGES
+    ja .combine_capacity
+    add [rsp + 80], r9
+    jc .combine_capacity
+    cmp qword [rsp + 80], ELF64_MAX_USER_PAGES
     ja .combine_capacity
     mov r10, r9
     shl r10, 12
@@ -1640,6 +1659,11 @@ kernel_elf64_combine_page_plans:
     jmp .combine_main_loop
 
 .combine_copy:
+    test ebp, ebp
+    jz .combine_invalid
+    mov rax, [rsp + 80]
+    cmp rax, [rsp + 40]
+    jne .combine_invalid
     mov rdi, r14
     xor eax, eax
     mov ecx, ELF64_PAGE_PLAN_size / 8
