@@ -2937,7 +2937,7 @@ Exact-head CI validation is pending.
 `ProjectAssembly.ElfStackAtBase` records the NASM encoding of the eight-byte
 `mov qword [r14 + 104], 0` instruction that currently serializes the AT_BASE
 value in the initial Linux auxiliary vector. `verify_artifacts.py` resolves the
-exported `kernel_elf64_linux_at_base_store` linker symbol and compares the
+local `kernel_elf64_prepare_linux_stack.at_base_store` linker-map symbol and compares the
 production flat-kernel bytes at that exact address with the certificate. The
 artifact-verifier regression mutates a certificate byte and requires rejection.
 
