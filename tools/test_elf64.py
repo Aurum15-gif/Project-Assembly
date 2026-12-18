@@ -422,14 +422,14 @@ def make_elf(*, loads=None, entry=0x400000, phdr_types=None, phnum=None, image_s
     return image
 
 
-def make_dynamic_pie(*, interpreter=b"/lib64/ld-linux-x86-64.so.2\x00", include_dynamic=True):
+def make_dynamic_pie(*, interpreter=b"/lib64/ld-linux-x86-64.so.2\x00", include_dynamic=True, load_origin=0):
     text = dict(
-        DEFAULT_LOAD, p_type=1, p_offset=0, p_vaddr=0,
+        DEFAULT_LOAD, p_type=1, p_offset=0, p_vaddr=load_origin,
         p_filesz=0x1000, p_memsz=0x1000, p_align=0x1000,
         p_flags=ELF64_PF_R | ELF64_PF_X,
     )
     data = dict(
-        DEFAULT_LOAD, p_type=1, p_offset=0x2000, p_vaddr=0x2000,
+        DEFAULT_LOAD, p_type=1, p_offset=0x2000, p_vaddr=load_origin + 0x2000,
         p_filesz=0x100, p_memsz=0x100, p_align=0x1000,
         p_flags=ELF64_PF_R | ELF64_PF_W,
     )
@@ -437,16 +437,16 @@ def make_dynamic_pie(*, interpreter=b"/lib64/ld-linux-x86-64.so.2\x00", include_
     if interpreter is not None:
         rows.append(dict(
             DEFAULT_LOAD, p_type=ELF64_PT_INTERP, p_flags=ELF64_PF_R,
-            p_offset=0x300, p_vaddr=0x300,
+            p_offset=0x300, p_vaddr=load_origin + 0x300,
             p_filesz=len(interpreter), p_memsz=len(interpreter), p_align=1,
         ))
     if include_dynamic:
         rows.append(dict(
             DEFAULT_LOAD, p_type=ELF64_PT_DYNAMIC, p_flags=ELF64_PF_R | ELF64_PF_W,
-            p_offset=0x2080, p_vaddr=0x2080,
+            p_offset=0x2080, p_vaddr=load_origin + 0x2080,
             p_filesz=32, p_memsz=32, p_align=8,
         ))
-    image = make_elf(loads=rows, entry=0x200, image_size=0x3000)
+    image = make_elf(loads=rows, entry=load_origin + 0x200, image_size=0x3000)
     struct.pack_into("<H", image, 16, ELF64_ET_DYN)
     if interpreter is not None:
         image[0x300:0x300 + len(interpreter)] = interpreter
@@ -493,6 +493,12 @@ class Elf64LoadPlanTests(unittest.TestCase):
         with self.assertRaises(ElfPlanError) as caught:
             build_page_plan(plan)
         self.assertEqual(caught.exception.status, ELF64_STATUS_INVALID)
+
+    def test_pie_load_bias_rebases_nonzero_link_time_origin(self) -> None:
+        plan = build_load_plan(make_dynamic_pie(load_origin=0x200000))
+        self.assertEqual(plan.load_bias, ELF64_DYN_LOAD_BASE - 0x200000)
+        self.assertEqual(plan.entry_point, ELF64_DYN_LOAD_BASE + 0x200)
+        self.assertEqual(plan.segments[0].virtual_address, ELF64_DYN_LOAD_BASE)
 
     def test_dynamic_linker_pie_needs_dynamic_segment_but_no_nested_interpreter(self) -> None:
         plan = build_load_plan(make_dynamic_pie(interpreter=None))
