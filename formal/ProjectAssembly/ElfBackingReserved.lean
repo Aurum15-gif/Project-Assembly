@@ -72,13 +72,27 @@ theorem linked_next_physical_base_write {kernel : List Nat} {off : Nat}
   intro a _ hi
   exact writeLE_outside mem (base + 32) 8 physical a (Or.inl hi)
 
+/-- A little-endian read splits at any byte boundary. -/
+theorem readLE_split (m : ByteMemory) (a w1 w2 : Nat) :
+    readLE m a (w1 + w2) = readLE m a w1 + 256 ^ w1 * readLE m (a + w1) w2 := by
+  induction w1 generalizing a with
+  | zero => simp [readLE]
+  | succ n ih =>
+    have hw : n + 1 + w2 = (n + w2) + 1 := by omega
+    have ha : a + 1 + n = a + (n + 1) := by omega
+    rw [hw, readLE, readLE, ih (a + 1), ha, Nat.pow_succ]
+    generalize 256 ^ n = P
+    rw [Nat.mul_add, Nat.mul_comm P 256, Nat.mul_assoc, Nat.add_assoc]
+
 /-- The obsolete qword test mixes the next descriptor's first four bytes
 into the high half. This identity holds for every byte memory. -/
 theorem widened_read_decomposition (mem : ByteMemory) (base : Nat) :
     readLE mem (base + 28) 8 =
       readLE mem (base + 28) 4 + 4294967296 * readLE mem (base + 32) 4 := by
-  simp only [readLE, Nat.add_assoc]
-  ring
+  have h := readLE_split mem (base + 28) 4 4
+  have e : base + 28 + 4 = base + 32 := by omega
+  rw [e] at h
+  exact h
 
 theorem widened_read_false_rejection (mem : ByteMemory) (base : Nat)
     (valid : readLE mem (base + 28) 4 = 0)
