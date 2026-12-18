@@ -22,9 +22,9 @@ and deriving its page plan.
   collision, mmap collision and invalid alignment.
 - Exercise the linked assembly helper with a synthetic ET_DYN pair on every
   Stage 7 boot, including an atomic rejection case.
-- Extend the real Debian QEMU init path through interpreter placement and page
-  planning. The valid-target boundary advances from status `0x463` to
-  `0x473`.
+- Extend the synthetic PT_INTERP QEMU init case through interpreter placement
+  and page planning. Its expected valid-target boundary advances from status
+  `0x463` to `0x473`; the optional real-Debian measurement is not rerun.
 - Certify the linked `add rax,r12` rebase arithmetic in Lean and bind its
   exact instruction bytes through the post-link artifact verifier.
 - Update the ELF loader contract, formal proof scope, Debian baseline, roadmap,
