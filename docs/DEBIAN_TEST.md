@@ -141,6 +141,33 @@ zero only when they match. This is a synthetic handoff test, not a real
 ld-linux or Debian login-shell test. Symbol relocations and shared-library
 loading remain unsupported.
 
+## M609 — Measured pinned Debian dynamic-linking contract
+
+The M608 inspector was run against the pinned Debian snapshot dated
+2025-01-15. The fixture was built successfully. The exact dynamic metadata is:
+
+- `/sbin/init` needs `libselinux.so.1` and `libc.so.6`; its `DT_RELA` table
+  contains 4 `R_X86_64_COPY`, 5 `R_X86_64_GLOB_DAT` and 27
+  `R_X86_64_RELATIVE` entries. Its `DT_JMPREL` table contains 104
+  `R_X86_64_JUMP_SLOT` entries. It uses a 24-byte dynamic symbol table and
+  GNU hash; its largest relocation symbol index is 114. It has no REL, RELR,
+  TEXTREL or PT_TLS metadata.
+- `/lib64/ld-linux-x86-64.so.2` has no `DT_NEEDED` entries. Its `DT_RELA`
+  table contains one `R_X86_64_IRELATIVE`; its `DT_JMPREL` table contains
+  four `R_X86_64_JUMP_SLOT` entries. It uses a 24-byte dynamic symbol table,
+  SysV hash (`nchain=40`) and GNU hash; its largest relocation symbol index
+  is 35. It uses RELR, but not REL, TEXTREL or PT_TLS.
+
+The Debian QEMU login-shell diagnostic still reports `KERNEL_FATAL`; the
+serial log reports init startup status `0x58F`. The dynamic startup path marks
+main-image relocation stage `0x48C`, adds `0x100` for a relocation-helper
+failure, and `ELF64_STATUS_UNSUPPORTED` is `0x03`. The helper explicitly
+rejects `DT_PLTRELSZ`, so `0x58F` identifies rejection before the interpreter
+is entered. This establishes the next ABI correction: the kernel must hand
+unrelocated main and interpreter images to ld-linux, rather than applying
+`R_X86_64_RELATIVE` itself. The interpreter is responsible for dynamic
+relocation and shared-library loading.
+
 ## M608 — Dynamic relocation and dependency inventory
 
 The Debian ELF inspector now parses each image's bounded PT_DYNAMIC array and

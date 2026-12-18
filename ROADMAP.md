@@ -246,14 +246,19 @@ Debian userland needs much more, in roughly this order:
    bias as nonzero `AT_BASE`, retains the main executable's entry as
    `AT_ENTRY`, selects the validated interpreter entry for CPL3 and runs a
    synthetic interpreter that checks both auxv values before exiting.
-   M608 extends the pinned Debian ELF inspector to inventory DT_NEEDED,
-   DT_RELA and DT_JMPREL relocation types, dynamic symbol-table/hash metadata,
-   REL/RELR/TEXTREL use and PT_TLS for both /sbin/init and ld-linux. It adds
-   bounded malformed-table regressions and prints the measured contract when
-   the pinned fixture is built. This is inspection only: no new relocation or
-   shared-library execution is claimed. Symbol resolution, GLOB_DAT/JUMP_SLOT,
-   PLT binding and shared-library mapping remain unsupported. The optional
-   Debian login-shell acceptance test has not been rerun.
+   M608 adds a bounded inspector for DT_NEEDED, DT_RELA/DT_JMPREL relocation
+   types, dynamic symbol/hash metadata, REL/RELR/TEXTREL and PT_TLS. M609 runs
+   it against the pinned Debian 2025-01-15 image and records the actual
+   contract: /sbin/init needs libselinux.so.1 and libc.so.6 and uses four
+   R_X86_64_COPY, five GLOB_DAT, 27 RELATIVE and 104 JUMP_SLOT relocations;
+   ld-linux has one IRELATIVE, four JUMP_SLOT relocations and RELR. The
+   interpreter has no DT_NEEDED entries. The Debian fixture builds, but the
+   login-shell diagnostic reaches KERNEL_FATAL (0x58F): the kernel-side
+   relocation helper rejects DT_PLTRELSZ before interpreter entry. The next
+   implementation step must stop applying dynamic relocations in the kernel
+   and hand unrelocated images to ld-linux, which owns RELATIVE, GLOB_DAT,
+   JUMP_SLOT, COPY, IRELATIVE and RELR processing. Shared-library mapping and
+   the Debian login-shell acceptance test remain incomplete.
 2. **Storage at Debian scale.** The ext4 snapshot is a 4 MiB arena with at
    most 128 nodes; a minimal Debian root has thousands of files. Replace it
    with on-demand inode, directory and block reads behind a page cache.

@@ -26,11 +26,38 @@ acceptance test. No dynamic-linker support is inferred from the inspector.
 M609 does not change kernel execution, symbol resolution or shared-library
 mapping.
 
+## Measured contract
+
+Pinned Debian snapshot: 2025-01-15. Fixture construction succeeded.
+
+- `/sbin/init`: `DT_NEEDED` = `libselinux.so.1`, `libc.so.6`; `DT_RELA` =
+  4 `R_X86_64_COPY`, 5 `R_X86_64_GLOB_DAT`, 27 `R_X86_64_RELATIVE`;
+  `DT_JMPREL` = 104 `R_X86_64_JUMP_SLOT`; max symbol index 114;
+  `DT_SYMENT=24`; GNU hash; no REL/RELR/TEXTREL/PT_TLS.
+- `ld-linux`: no `DT_NEEDED`; `DT_RELA` = 1 `R_X86_64_IRELATIVE`;
+  `DT_JMPREL` = 4 `R_X86_64_JUMP_SLOT`; max symbol index 35;
+  `DT_SYMENT=24`; SysV hash (`nchain=40`) and GNU hash; RELR present;
+  no REL/TEXTREL/PT_TLS.
+- The Debian QEMU login-shell diagnostic reports `KERNEL_FATAL`, with
+  `/init` startup status `0x58F`. The dynamic path sets marker `0x48C`, adds
+  `0x100` on relocation-helper failure, and unsupported is `0x03`; the
+  helper rejects `DT_PLTRELSZ` before interpreter entry.
+
 ## Validation
 
-Pending exact-head GitHub Actions:
+PR #546 exact-head commit `93b760cb1cde804b97566288f8efb068da6df93d`,
+GitHub Actions run 4070:
 
-- Native build and UEFI/QEMU validation.
-- Debian fixture construction and actual dynamic-contract report.
-- Lean warning-as-error build, theorem axiom audit and unchecked-proof
-  rejection fixture.
+- Native assembly/link and OVMF/QEMU boot: passed.
+- All bounded host validation groups: passed.
+- CPL3 write-return and invalid-exit-status regressions: passed.
+- NMI, machine-check and double-fault delivery regressions: passed.
+- Debian fixture construction and dynamic-contract inspection: passed.
+- Debian QEMU login-shell diagnostic: failed with `KERNEL_FATAL` (expected
+  incomplete Stage 7 behavior; this step is diagnostic and non-blocking).
+- Lean warning-as-error build and theorem axiom audit: passed.
+- Unchecked-proof rejection fixture: passed.
+
+M609 closes the documented prerequisite of measuring the real Debian
+relocation/dependency contract. It does not implement dynamic relocation or
+shared-library mapping.
