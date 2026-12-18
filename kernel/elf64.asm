@@ -269,7 +269,7 @@ kernel_elf64_build_plan:
     cmp rax, 2
     jb .invalid
     cmp rax, ELF64_MAX_INTERPRETER_BYTES
-    ja .capacity
+    ja .invalid
     cmp rax, [r14 + ELF64_PHDR_MEMSZ]
     jne .invalid
     mov rdx, [r14 + ELF64_PHDR_OFFSET]
