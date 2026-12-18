@@ -580,7 +580,7 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (ORIGINAL_FRAME_START, "ext4_original_directory_lookup"),
         (SCRATCH_OFFSET, "ext4_range_scratch"),
         (SCRATCH_OFFSET + 4096, "ext4_range_scratch_end"),
-        (ELF_STACK_AT_BASE_START, "kernel_elf64_prepare_linux_stack.at_base_store"),
+        (ELF_STACK_AT_BASE_START, "kernel_elf64_prepare_linux_stack.at_base_load_store"),
     )
     at_base_store = bytes.fromhex(ELF_STACK_AT_BASE_HEX.read_text(encoding="ascii"))
     image[ELF_STACK_AT_BASE_START:ELF_STACK_AT_BASE_START + len(at_base_store)] = at_base_store
