@@ -3980,6 +3980,7 @@ kernel_idle:
     lea rsi, [rel kernel_elf64_test_page_plan]
     lea rdx, [rel kernel_elf64_test_backing_plan]
     lea rcx, [rel kernel_elf64_backing_context]
+    xor r8d, r8d
     call kernel_elf64_materialize_backing
     mov [rel kernel_elf64_backing_status], eax
     test eax, eax
