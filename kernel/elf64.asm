@@ -285,6 +285,8 @@ kernel_elf64_build_plan:
     jne .invalid
     cmp byte [rcx + rax - 1], 0
     jne .invalid
+    mov [r12 + ELF64_LOAD_PLAN.interpreter_offset], rdx
+    mov [r12 + ELF64_LOAD_PLAN.interpreter_size], rax
     mov r9, rax
     dec r9                           ; byte count excluding the final NUL
     mov rdi, 1                       ; first component starts after leading '/'
@@ -320,8 +322,6 @@ kernel_elf64_build_plan:
     lea rdi, [r8 + 1]
     jmp .interpreter_component_scan
 .interpreter_path_valid:
-    mov [r12 + ELF64_LOAD_PLAN.interpreter_offset], rdx
-    mov [r12 + ELF64_LOAD_PLAN.interpreter_size], rax
     jmp .next_program_header
 
 .dynamic_segment:
