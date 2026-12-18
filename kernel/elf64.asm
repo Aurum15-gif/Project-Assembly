@@ -3879,6 +3879,7 @@ kernel_elf64_apply_relative_relocations:
     inc dword [r15 + 112]
     cmp dword [r15 + 112], 1
     jne .resolve_fail
+    mov qword [r15 + 152], 0x31
     mov [r15 + 48], rdi
 .resolve_backing_next:
     inc r11d
@@ -3886,6 +3887,7 @@ kernel_elf64_apply_relative_relocations:
 .resolve_backing_done:
     cmp dword [r15 + 112], 1
     jne .resolve_fail
+    mov qword [r15 + 152], 0x32
     mov rdi, [r15 + 48]
     mov rax, [r15 + 128]
     cmp [rdi + ELF64_BACKING_SEGMENT.page_count], rax
@@ -3894,6 +3896,7 @@ kernel_elf64_apply_relative_relocations:
     add rax, [rdi + ELF64_BACKING_SEGMENT.physical_base]
     jc .resolve_fail
     mov [r15 + 96], rax
+    mov qword [r15 + 152], 0x33
     mov rdi, [r14 + ELF64_BACKING_CONTEXT.allocator_info]
     mov rsi, rax
     mov rdx, rax
@@ -3903,6 +3906,7 @@ kernel_elf64_apply_relative_relocations:
     call page_access_owner_contains
     test eax, eax
     jnz .resolve_fail
+    mov qword [r15 + 152], 0x34
     mov qword [r15 + 152], 4
 
     ; Find exactly one current PAGE_ACCESS_RANGE for this allocator-owned page.
