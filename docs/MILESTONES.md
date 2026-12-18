@@ -681,3 +681,5 @@ Notes:
 | M592 | Certify variable-MTRR mask normalization | [progress note](progress/assembly-m592-progress-info.txt) |
 | M593 | Parallelize hosted validation feedback | [progress note](progress/assembly-m593-progress-info.txt) |
 | M594 | Compose linked fixed-MTRR selection through the epilogue | [progress note](progress/assembly-m594-progress-info.txt) |
+| M595 | Rerun Stage 7 Debian login-shell gate on hosted CI | [progress note](progress/assembly-m595-progress-info.txt) |
+| M596 | Inspect the pinned Debian init ELF contract | [progress note](progress/assembly-m596-progress-info.txt) |
