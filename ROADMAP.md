@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M591)
+## Stage 7 status and next steps (M592)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -415,11 +415,13 @@ Debian userland needs much more, in roughly this order:
    immediate child-directory set at fixture construction, and broadens the
    CPL3 probe to accept that verified count alongside smaller QEMU fixtures.
    M591 certifies the linked variable-MTRR slot index, both RDMSR reads,
-   raw base/mask reconstruction and valid-bit skip/normalize branch. Next
-   prove mask legality, canonical contiguity, size/alignment arithmetic,
+   raw base/mask reconstruction and valid-bit skip/normalize branch.
+   M592 covers mask legality, direct memory-type dispatch, canonical
+   mask and size checks, base alignment and the exclusive physical limit.
+   WC capability handling, range publication, loop progression,
    live re-walk, block-copy semantics,
    alternate caller/direct-map arena provenance, reference updates, pinning
-   and the reclamation loop.
+   and the reclamation loop remain open.
 3. **Processes.** `fork`/`vfork`/`clone` with copied or copy-on-write address
    spaces and descriptor tables; `execve` from a running process, reusing
    `kernel_run_init`'s pipeline and `#!` handling; `wait4`/`waitid`,

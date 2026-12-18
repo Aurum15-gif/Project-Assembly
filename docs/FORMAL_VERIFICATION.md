@@ -2854,3 +2854,35 @@ validation, size/alignment and physical-limit arithmetic, range publication,
 live re-walk, and caller/direct-map provenance remain open. No production
 instructions or Python tests were changed or retired. Exact-head CI is
 required before treating this proof slice as validated.
+
+## Variable-MTRR mask legality and normalized extent arithmetic (M592)
+
+`BootCacheCaptureVariableNormalize.lean` covers the 229 bytes beginning
+69 bytes after `cache_policy_capture.capture_variable_loop`. The guard
+listing occupies 100 bytes. Its UC, WT and WP branches must land at the
+first arithmetic instruction, the WB fallthrough. Both `Linked.joinPoint`
+and the artifact verifier enforce this even if the symbol and jumps move
+together. The model derives the fourteen displacement fields from the typed
+listing. The verifier checks each target against the in-text linker symbol
+and compares all remaining bytes with the certificate.
+
+For word-sized PHYSBASE, PHYSMASK, physical mask and exclusive physical
+limit, `linked_accepts_iff` characterizes direct acceptance exactly. Both
+reserved-bit checks and one of the four direct memory types must pass.
+The computed size must fit a word, be nonzero and pass the power-of-two
+test. The reconstructed mask must match the masked raw input. The base must
+be aligned to the size and the sum must fit a word and be at most the
+physical limit. `accepted_spec` gives the size in RAX, base in R8 and
+exclusive end in RDX. The modeled JA uses the carry and zero flags from
+CMP, including the equal-end case. `rejected_spec` covers every non-WC
+failure. Reserved bits also reject WC. Otherwise `wc_type_delegates`
+stops at the capability handler.
+
+The caller supplies a valid slot and the four stable frame values. This
+proof does not derive MAXPHYADDR, establish hardware MSR contents, or
+connect the preceding raw reads to those inputs. The instruction semantics,
+link map and artifact verifier remain trusted. WC capability handling,
+range publication, the loop backedge, live re-walk, block copying and
+caller/direct-map provenance remain open. No kernel instructions or
+existing tests were removed. The new results use at most `propext`,
+`Classical.choice` and `Quot.sound`.
