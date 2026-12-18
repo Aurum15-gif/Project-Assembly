@@ -228,7 +228,9 @@ theorem linked_fixed_scan_restores {kernel : List Nat} {entry : Nat}
     · exact Or.inl h
     · exact Or.inr (by
         rw [fRsp]
-        exact le_trans (by omega : i.rsp - 56 + 8 ≤ i.rsp + 8) h)
+        calc
+          i.rsp - 56 + 8 ≤ i.rsp + 8 := by omega
+          _ ≤ word := h)
   have span0 : BootCacheSegmentReturn.SavedSpan
       (BootCacheSegmentEntry.saveFive m i.rsp i.regs) f.mem i.rsp := by
     simpa [f, initialFrame, BootCacheSegmentEntry.frame] using
@@ -262,6 +264,9 @@ theorem linked_fixed_scan_restores {kernel : List Nat} {entry : Nat}
       (BootCacheFixedSelection.select BootCacheFixedSelection.specOperands f.regs.r13) = sel.next
     rw [selEq]
     exact BootCacheFixedSelection.next_exact f sel nextWidth
+  have wordEq :
+      word = BootCacheFixedSelection.wordAddress BootCacheFixedSelection.specOperands f sel := by
+    simp [word, selectedWord, chosen, sel, f, initialFrame, BootCacheSegmentEntry.frame]
   have typeSnapshot := BootCacheFixedSelection.typeValue_snapshot f sel geometry.2.1
     separateLocal
   have raxExact :
@@ -269,9 +274,8 @@ theorem linked_fixed_scan_restores {kernel : List Nat} {entry : Nat}
         ((readLE f.mem word 8 >>> (8 * sel.slot)) % (2^32)) &&& 255 := by
     change BootCacheFixedSelection.typeValue BootCacheFixedSelection.specOperands f
       (BootCacheFixedSelection.select BootCacheFixedSelection.specOperands f.regs.r13) = _
-    rw [selEq]
-    simpa [word, selectedWord, chosen, f, initialFrame, BootCacheSegmentEntry.frame, selEq] using
-      typeSnapshot
+    rw [selEq, wordEq]
+    exact typeSnapshot
   have outMemEq : out.frame.mem = BootCacheFixedSelection.outputWrite f sel := by
     change BootCacheFixedSelection.outputWrite f
       (BootCacheFixedSelection.select BootCacheFixedSelection.specOperands f.regs.r13) =
@@ -336,7 +340,7 @@ theorem linked_fixed_scan_restores {kernel : List Nat} {entry : Nat}
   constructor
   · exact ⟨rcxExact, rdxExact⟩
   constructor
-  · simpa [f, word, selectedWord, chosen, initialFrame, BootCacheSegmentEntry.frame, selEq] using
+  · simpa [f, word, selectedWord, chosen, initialFrame, BootCacheSegmentEntry.frame, sel] using
       raxExact
   constructor
   · exact outR14
