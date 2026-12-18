@@ -51,6 +51,7 @@ global kernel_user_exit_handler
 EXTERN kernel_elf64_build_plan
 EXTERN kernel_elf64_test_dynamic_plan
 EXTERN kernel_elf64_copy_interpreter_path
+EXTERN kernel_elf64_interpreter_plan_is_acceptable
 EXTERN ext4_map_extent_block
 EXTERN ext4_read_inode_record
 EXTERN ext4_read_original_range
@@ -12359,16 +12360,11 @@ kernel_run_init:
     call kernel_elf64_build_plan
     test eax, eax
     jnz .init_failed_status
-    cmp dword [rel kernel_elf64_interpreter_plan + ELF64_LOAD_PLAN.image_type], ELF64_ET_DYN
-    jne .init_pt_interp_invalid
-    cmp qword [rel kernel_elf64_interpreter_plan + ELF64_LOAD_PLAN.interpreter_size], 0
-    jne .init_pt_interp_invalid
-    ; Both images and the three process reserves must fit the fixed plan.
-    mov eax, [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segment_count]
-    add eax, [rel kernel_elf64_interpreter_plan + ELF64_LOAD_PLAN.segment_count]
-    jc .init_pt_interp_invalid
-    cmp eax, ELF64_MAX_LOAD_SEGMENTS - 3
-    ja .init_pt_interp_invalid
+    lea rdi, [rel kernel_elf64_test_plan]
+    lea rsi, [rel kernel_elf64_interpreter_plan]
+    call kernel_elf64_interpreter_plan_is_acceptable
+    test eax, eax
+    jz .init_pt_interp_invalid
     mov ebx, 0x460                  ; valid target found; disjoint mapping pending
     mov eax, ELF64_STATUS_UNSUPPORTED
     jmp .init_failed_status
