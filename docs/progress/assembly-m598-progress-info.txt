@@ -1,0 +1,38 @@
+# M598 — Certify the ELF initial-stack AT_BASE store
+
+## Scope
+
+M597 deliberately leaves dynamic execution disabled until the interpreter is
+mapped separately and a nonzero AT_BASE is supplied. Before changing that
+stack ABI, M598 closes the narrow linked-image proof prerequisite for the
+existing AT_BASE auxiliary-vector value store.
+
+## Changes
+
+- Export a stable linker-map label at the AT_BASE value instruction in
+  kernel_elf64_prepare_linux_stack.
+- Add an exact eight-byte NASM instruction certificate for
+  `mov qword [r14 + 104], 0`.
+- Bind the certificate to the linked flat kernel image through
+  verify_artifacts.py and mutation-test the post-link check.
+- Add a Lean theorem for the byte-level zero-store effect and bind the
+  theorem's instruction listing to the committed certificate.
+- Record the proof boundary: the linked bytes are certified, while address
+  mapping, stack ownership, instruction reachability and the CPU's execution
+  semantics remain assumptions.
+
+## Deliberate boundary
+
+M598 does not change runtime behavior. AT_BASE remains zero for the existing
+static ET_EXEC path. No PIE image is entered and no interpreter is mapped.
+The next behavior milestone may extend ELF64_EXEC_ARGS with an interpreter
+base only after the new field's serialization and its producer are covered
+by linked-image refinement evidence.
+
+## Validation
+
+Pending exact-head GitHub Actions:
+- Artifact verifier regression tests, including one-byte mutation rejection.
+- Native assembly/link and OVMF/QEMU boot regressions.
+- Lean warning-as-error build, axiom audit and unchecked-proof rejection.
+
