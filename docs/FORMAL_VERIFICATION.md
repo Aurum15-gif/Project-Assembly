@@ -3252,3 +3252,11 @@ The freeze cannot end while any row is below its size, while the loader or
 trampoline are outside the ledger, or while a certified window lacks a
 recorded refinement proof.
 
+## Direct-map overlap helper (M620)
+
+`direct_map_install_ranges_overlap` assembles to the same 41 bytes as
+`boot_map_ranges_overlap`. The artifact verifier now binds it to
+`BootOverlap.hex`, so `BootOverlap.Linked` and every theorem stated over it
+hold at the direct-map entry too, with the same trusted components and
+premises. No Lean source changes.
+

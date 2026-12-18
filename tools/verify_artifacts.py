@@ -558,6 +558,17 @@ def validate_boot_overlap(kernel: bytes, map_text: str, text_start: int, text_en
         fail("linked boot-overlap helper differs from its Lean certificate")
 
 
+def validate_direct_map_overlap(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """direct_map_install_ranges_overlap is byte-identical to the certified
+    boot_map_ranges_overlap; BootOverlap.Linked holds at either entry."""
+    start = _map_value(map_text, "direct_map_install_ranges_overlap")
+    expected = bytes.fromhex(BOOT_OVERLAP_HEX.read_text(encoding="ascii"))
+    if len(expected) != 41 or not text_start <= start < start + 41 <= text_end:
+        fail("direct-map overlap certificate window is invalid")
+    if kernel[start:start + 41] != expected:
+        fail("linked direct-map overlap helper differs from its Lean certificate")
+
+
 
 def validate_boot_planner_entry(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Certify planner entry guards, frame setup, context loads and local store."""
@@ -2155,6 +2166,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_allocations(map_text, addresses[-1], memory_size)
     validate_boot_context_init(kernel, map_text, text_address, text_address + text_size)
     validate_boot_overlap(kernel, map_text, text_address, text_address + text_size)
+    validate_direct_map_overlap(kernel, map_text, text_address, text_address + text_size)
     validate_boot_overlap_calls(kernel, map_text, text_address, text_address + text_size)
     validate_boot_planner_entry(kernel, map_text, text_address, text_address + text_size)
     validate_boot_planner_preflight(kernel, map_text, text_address, text_address + text_size)

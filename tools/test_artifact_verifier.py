@@ -195,6 +195,7 @@ ROUND_START = SECTION_ENTRY + 0x26
 DATA_SETUP_START = PLAN_ENTRY + 0x7CB
 CONTEXT_SETUP_START = 0x1B9E
 OVERLAP_START = 0x3DA50
+DIRECT_MAP_OVERLAP_START = 0x48400
 OVERLAP_CALLS_START = PLAN_ENTRY + 0x144
 PLANNER_ENTRY_START = PLAN_ENTRY
 PLANNER_ENTRY_LENGTH = 120
@@ -330,6 +331,7 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     image[CONTEXT_SETUP_START:CONTEXT_SETUP_START + 60] = init
     overlap = bytes.fromhex(BOOT_OVERLAP_HEX.read_text(encoding="ascii"))
     image[OVERLAP_START:OVERLAP_START + 41] = overlap
+    image[DIRECT_MAP_OVERLAP_START:DIRECT_MAP_OVERLAP_START + 41] = overlap
     calls = bytes.fromhex(BOOT_OVERLAP_CALLS_HEX.read_text(encoding="ascii"))
     image[OVERLAP_CALLS_START:OVERLAP_CALLS_START + 105] = calls
     planner_entry = bytes.fromhex(BOOT_PLANNER_ENTRY_HEX.read_text(encoding="ascii"))
@@ -480,6 +482,7 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (CACHE_CAPTURE_MTRR_ERROR, "cache_policy_capture.capture_mtrr_error"),
         (CACHE_CAPTURE_OVERFLOW, "cache_policy_capture.capture_overflow"),
         (OVERLAP_START, "boot_map_ranges_overlap"),
+        (DIRECT_MAP_OVERLAP_START, "direct_map_install_ranges_overlap"),
         (0x1C2920, "boot_map_plan_info_record"),
         (0x1C2978, "boot_map_plan_info_record_end"),
         (0x1C29D0, "boot_map_context_record"),
@@ -2389,6 +2392,39 @@ class CertificateCoverageTests(unittest.TestCase):
         self.assertGreater(coverage["certified_bytes"], 0)
         self.assertLessEqual(coverage["certified_bytes"], coverage["text_bytes"])
         self.assertEqual(sum(r["size"] for r in coverage["regions"]), coverage["text_bytes"])
+
+
+class DirectMapOverlapCertificateTests(unittest.TestCase):
+    def test_direct_map_overlap_reuses_the_boot_overlap_certificate(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        regions = {r["symbol"]: r for r in validate_kernel(kernel, map_text)["coverage"]["regions"]}
+        self.assertGreaterEqual(regions["direct_map_install_ranges_overlap"]["certified"], 41)
+
+    def test_changed_direct_map_overlap_byte_is_rejected(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for offset in (0, 16, 40):
+            changed = bytearray(kernel)
+            changed[DIRECT_MAP_OVERLAP_START + offset] ^= 0x01
+            with self.subTest(offset=offset):
+                with self.assertRaisesRegex(ValueError, "direct-map overlap helper differs"):
+                    validate_kernel(bytes(changed), map_text)
+
+    def test_sources_assemble_to_identical_bytes(self) -> None:
+        import shutil
+        import subprocess
+        nasm = shutil.which("nasm")
+        if nasm is None:
+            self.skipTest("nasm is not installed")
+        root = Path(__file__).resolve().parents[1]
+        outputs = []
+        with tempfile.TemporaryDirectory() as temporary:
+            for source in ("kernel/mm/boot_map.asm", "kernel/mm/direct_map_install.asm"):
+                obj = Path(temporary) / (Path(source).stem + ".o")
+                subprocess.run([nasm, "-f", "elf64", "-I", str(root) + "/", "-o", str(obj), str(root / source)], check=True)
+                outputs.append(obj.read_bytes())
+        certificate = bytes.fromhex(BOOT_OVERLAP_HEX.read_text(encoding="ascii"))
+        for data in outputs:
+            self.assertIn(certificate, data)
 
 
 class EcamWidthCertificateTests(unittest.TestCase):
