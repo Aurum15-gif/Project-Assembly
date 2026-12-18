@@ -47,12 +47,22 @@ dynamic init, authentication or a shell can run.
 
 ## Interpreting CI
 
-The standard hosted CI jobs do not build this fixture. The optional
-`PA_DEBIAN_IMAGE` workflow step needs an image at a path accessible on
-that job's VM. A path on another computer is insufficient. Check the
-Debian step's result and its serial log independently of the required
-native job. The host tests exercise fragmented prompts, missing login,
-failed authentication and rejection of echoed or partial markers.
+The hosted native workflow supports two opt-in modes:
+
+- Set the repository variable `PA_DEBIAN_IMAGE` to a prebuilt image path
+  accessible on the runner.
+- Set `PA_BUILD_DEBIAN_FIXTURE=true` to install `mmdebstrap` through the
+  guarded toolchain bootstrap, run `sudo make debian-fixture`, and test the
+  resulting `.debian-fixture/nvme-ext4-debian.img`.
+
+The M595 pull request also exercises fixture construction once after the
+M590 root-link-count correction. The Debian step is diagnostic and uses
+`continue-on-error` while Stage 7 remains incomplete; its outcome is recorded
+in the native validation report and its serial/QEMU logs are uploaded. Only
+the complete login, shell-prompt and `PA_DEBIAN_LOGIN_OK` output sequence
+counts as success. A kernel READY marker alone is not Debian acceptance.
+The host protocol tests continue to exercise fragmented prompts, missing
+login, failed authentication and rejection of echoed or partial markers.
 
 
 ## M590 — root link-count cross-check
