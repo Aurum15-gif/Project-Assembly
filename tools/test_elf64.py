@@ -9,7 +9,7 @@ from dataclasses import replace
 from elf64_model import ELF64_ET_DYN, inspect_elf64_metadata
 from inspect_debian_elf import inspect_debian_root
 from elf64_model import (
-    ELF64_DYN_LOAD_BASE, ELF64_INTERP_LOAD_BASE, ELF64_PROCESS_HEAP_PAGE_COUNT,
+    ELF64_DYN_LOAD_BASE, ELF64_INTERP_LOAD_BASE, ELF64_PROCESS_HEAP_PAGE_COUNT, ELF64_MAX_USER_PAGES,
     ELF64_PROCESS_MMAP_BASE, ELF64_PAGE_SIZE, ELF64_PT_DYNAMIC, ELF64_PT_INTERP,
     copy_interpreter_path, combine_page_plans, place_interpreter_plan, validate_interpreter_pair,
     ELF64_PF_R, ELF64_PF_W, ELF64_PF_X,
@@ -1351,7 +1351,7 @@ class Elf64CombinedPagePlanTests(unittest.TestCase):
             )
         )
         with self.assertRaises(ElfPlanError):
-            combine_page_plans(replace(main, entry_point=0x401000), interpreter)
+            combine_page_plans(replace(main, entry_point=0x500000), interpreter)
         with self.assertRaises(ElfPlanError):
             combine_page_plans(
                 replace(main, total_page_count=ELF64_MAX_USER_PAGES),
