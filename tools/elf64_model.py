@@ -1133,6 +1133,69 @@ def map_page_backing(plan: PagePlan, physical_bases: tuple[int, ...] | list[int]
     return tuple(mapped)
 
 
+def combine_page_plans(main: PagePlan, interpreter: PagePlan) -> PagePlan:
+    """Combine disjoint main/interpreter page extents, retaining the main entry.
+
+    The resulting image_size is the maximum source-image bound. File bytes
+    still belong to their original image and are materialized by the later
+    multi-source backing path.
+    """
+    if not isinstance(main, PagePlan) or not isinstance(interpreter, PagePlan):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "missing main/interpreter page plan")
+    if (
+        main.image_size < ELF64_EHDR_SIZE
+        or interpreter.image_size < ELF64_EHDR_SIZE
+        or not (ELF64_USER_MIN_ADDRESS <= main.entry_point < ELF64_USER_ADDRESS_LIMIT)
+        or not (ELF64_USER_MIN_ADDRESS <= interpreter.entry_point < ELF64_USER_ADDRESS_LIMIT)
+        or not main.segments or not interpreter.segments
+        or len(main.segments) + len(interpreter.segments) > ELF64_MAX_LOAD_SEGMENTS
+    ):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "invalid combined page-plan metadata")
+    if (
+        main.total_page_count <= 0 or interpreter.total_page_count <= 0
+        or main.total_page_count + interpreter.total_page_count > ELF64_MAX_USER_PAGES
+    ):
+        raise ElfPlanError(ELF64_STATUS_CAPACITY, "combined page plan exceeds page budget")
+
+    all_segments = main.segments + interpreter.segments
+    page_sum = 0
+    ranges: list[tuple[int, int]] = []
+    for segment in all_segments:
+        if (
+            segment.virtual_page_base < ELF64_USER_MIN_ADDRESS
+            or segment.virtual_page_base & (ELF64_PAGE_SIZE - 1)
+            or segment.page_count <= 0
+            or segment.page_count > ELF64_MAX_USER_PAGES
+        ):
+            raise ElfPlanError(ELF64_STATUS_INVALID, "invalid combined page extent")
+        end = segment.virtual_page_base + segment.page_count * ELF64_PAGE_SIZE
+        if end >= (1 << 64) or end > ELF64_USER_ADDRESS_LIMIT:
+            raise ElfPlanError(ELF64_STATUS_BOUNDS, "combined page extent exceeds user space")
+        for low, high in ranges:
+            if segment.virtual_page_base < high and low < end:
+                raise ElfPlanError(ELF64_STATUS_INVALID, "main/interpreter page extents overlap")
+        ranges.append((segment.virtual_page_base, end))
+        page_sum += segment.page_count
+        if page_sum > ELF64_MAX_USER_PAGES:
+            raise ElfPlanError(ELF64_STATUS_CAPACITY, "combined page plan exceeds page budget")
+    if page_sum != main.total_page_count + interpreter.total_page_count:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "combined page count is inconsistent")
+    if not any(
+        segment.virtual_page_base <= main.entry_point
+        < segment.virtual_page_base + segment.page_count * ELF64_PAGE_SIZE
+        and not (segment.map_flags & ELF64_PAGE_MAP_NX)
+        for segment in main.segments
+    ):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "main entry is not executable")
+
+    return PagePlan(
+        max(main.image_size, interpreter.image_size),
+        main.entry_point,
+        page_sum,
+        all_segments,
+    )
+
+
 def materialize_page_backing(image: bytes | bytearray | memoryview, plan: PagePlan) -> tuple[bytes, ...]:
     """Create zero-filled page extents and copy each segment's exact file bytes.
 
