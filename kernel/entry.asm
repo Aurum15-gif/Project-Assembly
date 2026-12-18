@@ -82,6 +82,7 @@ EXTERN page_allocator_allocate
 EXTERN page_allocator_release
 EXTERN page_allocator_mapping_resolve_direct_alias
 EXTERN kernel_elf64_build_page_plan
+EXTERN kernel_elf64_combine_page_plans
 EXTERN kernel_elf64_materialize_backing
 EXTERN kernel_elf64_prepare_initial_stack
 EXTERN kernel_elf64_append_process_reserves
