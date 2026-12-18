@@ -30,7 +30,7 @@ from qemu_init_test import (
     PT_INTERP_MISSING_STATUS,
     PT_INTERP_PERMISSION_STATUS,
     PT_INTERP_STATIC_STATUS,
-    PT_INTERP_MAPPED_STATUS,
+    PT_INTERP_AT_BASE_STATUS,
     MISSING_INTERPRETER_SCRIPT,
     MISSING_INTERPRETER_STATUS,
     NOT_EXECUTABLE_STATUS,
@@ -81,13 +81,13 @@ class InitVerdictTests(unittest.TestCase):
         self.assertEqual(DYNAMIC_MISSING_CASE.failure_status, PT_INTERP_MISSING_STATUS)
         self.assertEqual(DYNAMIC_STATIC_CASE.failure_status, PT_INTERP_STATIC_STATUS)
         self.assertEqual(DYNAMIC_PERMISSION_CASE.failure_status, PT_INTERP_PERMISSION_STATUS)
-        self.assertEqual(DYNAMIC_VALID_CASE.failure_status, PT_INTERP_MAPPED_STATUS)
-        self.assertEqual((PT_INTERP_MISSING_STATUS, PT_INTERP_STATIC_STATUS, PT_INTERP_PERMISSION_STATUS, PT_INTERP_MAPPED_STATUS), (0x422, 0x453, 0x43D, 0x48E))
+        self.assertEqual(DYNAMIC_VALID_CASE.failure_status, PT_INTERP_AT_BASE_STATUS)
+        self.assertEqual((PT_INTERP_MISSING_STATUS, PT_INTERP_STATIC_STATUS, PT_INTERP_PERMISSION_STATUS, PT_INTERP_AT_BASE_STATUS), (0x422, 0x453, 0x43D, 0x48F))
         self.assertIsNone(check_case(DYNAMIC_MISSING_CASE, failed(0x422), "FATAL"))
         self.assertIsNone(check_case(DYNAMIC_STATIC_CASE, failed(0x453), "FATAL"))
         self.assertIsNone(check_case(DYNAMIC_PERMISSION_CASE, failed(0x43D), "FATAL"))
-        self.assertIsNone(check_case(DYNAMIC_VALID_CASE, failed(0x48E), "FATAL"))
-        self.assertIn("failure status", check_case(DYNAMIC_VALID_CASE, failed(0x48B), "FATAL"))
+        self.assertIsNone(check_case(DYNAMIC_VALID_CASE, failed(0x48F), "FATAL"))
+        self.assertIn("failure status", check_case(DYNAMIC_VALID_CASE, failed(0x48E), "FATAL"))
 
     def test_reported_value_reads_the_hex_word_after_a_marker(self) -> None:
         self.assertEqual(reported_value("x\r\n" + exited(7), INIT_EXITED_MARKER), 7)

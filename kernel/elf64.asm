@@ -3200,6 +3200,15 @@ kernel_elf64_prepare_linux_stack:
 %endif
     add r14, 2 * ELF64_EXEC_AUXV_PAIRS * 8
 
+    ; Read back the interpreter base and main-image entry from the serialized
+    ; auxiliary vector, not merely from the kernel-owned argument record.
+    mov rax, [r13 + ELF64_EXEC_ARGS.interp_base]
+    cmp [r14 - 200], rax
+    jne .lstack_verify
+    mov rax, [r13 + ELF64_EXEC_ARGS.entry]
+    cmp [r14 - 168], rax
+    jne .lstack_verify
+
     ; The table must end below the random bytes, and argc must read back.
     mov rax, [rsp + LSTACK_RANDOM]
     add rax, [rsp + LSTACK_ALIAS]

@@ -12507,15 +12507,23 @@ kernel_run_init:
     mov dword [rel kernel_init_exec_args + ELF64_EXEC_ARGS.reserved], 0
     mov rax, [rel kernel_elf64_combined_page_plan + ELF64_PAGE_PLAN.entry_point]
     mov [rel kernel_init_exec_args + ELF64_EXEC_ARGS.entry], rax
+    mov rax, [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.entry_point]
+    cmp [rel kernel_init_exec_args + ELF64_EXEC_ARGS.entry], rax
+    jne .init_stack_invalid
     mov eax, [rel cpu_info_record + CPU_INFO.leaf1_edx]
     mov [rel kernel_init_exec_args + ELF64_EXEC_ARGS.hwcap], rax
     mov dword [rel kernel_init_exec_args + ELF64_EXEC_ARGS.uid], 0
     mov dword [rel kernel_init_exec_args + ELF64_EXEC_ARGS.euid], 0
     mov dword [rel kernel_init_exec_args + ELF64_EXEC_ARGS.gid], 0
     mov dword [rel kernel_init_exec_args + ELF64_EXEC_ARGS.egid], 0
-    lea r13, [rel kernel_init_exec_args]
-.dynamic_interp_base_zero_instruction:
-    mov qword [r13 + ELF64_EXEC_ARGS.interp_base], 0
+    lea r13, [rel kernel_elf64_interpreter_plan]
+    lea r14, [rel kernel_init_exec_args]
+    mov rdx, ELF64_INTERP_LOAD_BASE
+    cmp qword [r13 + ELF64_LOAD_PLAN.load_bias], rdx
+    jne .init_interp_base_invalid
+.dynamic_interp_base_load_store_instruction:
+    mov rax, [r13 + ELF64_LOAD_PLAN.load_bias]
+    mov [r14 + ELF64_EXEC_ARGS.interp_base], rax
     call kernel_random_qword
     mov [rel kernel_init_exec_args + ELF64_EXEC_ARGS.random], rax
     call kernel_random_qword
@@ -12555,10 +12563,14 @@ kernel_run_init:
     test eax, eax
     jnz .init_failed_status
 
-    ; M606 stops after both images' RELATIVE relocations and the complete root
-    ; mapping. Interpreter entry and nonzero AT_BASE remain later work.
-    mov ebx, 0x48E
+    ; M607 publishes the interpreter load bias as AT_BASE while AT_ENTRY
+    ; remains the main executable's entry. Interpreter entry is still later.
+    mov ebx, 0x48F
     mov eax, ELF64_STATUS_OK
+    jmp .init_failed_status
+.init_interp_base_invalid:
+    mov ebx, 0x48E
+    mov eax, ELF64_STATUS_INVALID
     jmp .init_failed_status
 .init_stack_invalid:
     mov ebx, 0x486
@@ -12631,6 +12643,11 @@ mov r13d, [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segment_count]
     mov [rel kernel_init_exec_args + ELF64_EXEC_ARGS.hwcap], rax
     mov qword [rel kernel_init_exec_args + ELF64_EXEC_ARGS.uid], 0
     mov qword [rel kernel_init_exec_args + ELF64_EXEC_ARGS.gid], 0
+    push r13
+    lea r13, [rel kernel_init_exec_args]
+.static_interp_base_zero_instruction:
+    mov qword [r13 + ELF64_EXEC_ARGS.interp_base], 0
+    pop r13
     call kernel_random_qword
     mov [rel kernel_init_exec_args + ELF64_EXEC_ARGS.random], rax
     call kernel_random_qword

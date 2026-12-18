@@ -440,11 +440,19 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertLess(map_calls[0], seal_calls[0])
         self.assertLess(seal_calls[0], map_calls[1])
         self.assertLess(map_calls[1], seal_calls[1])
-        dynamic_start = init_body.index(".dynamic_interp_base_zero_instruction:")
+        dynamic_start = init_body.index(".dynamic_interp_base_load_store_instruction:")
         dynamic_body = init_body[dynamic_start:]
+        self.assertIn("ELF64_LOAD_PLAN.load_bias", dynamic_body)
+        self.assertIn("ELF64_EXEC_ARGS.interp_base", dynamic_body)
+        self.assertIn("ELF64_INTERP_LOAD_BASE", init_body)
         self.assertLess(
-            dynamic_body.index(".dynamic_interp_base_zero_instruction:"),
+            dynamic_body.index(".dynamic_interp_base_load_store_instruction:"),
             dynamic_body.index("call kernel_elf64_prepare_linux_stack"),
+        )
+        static_body = init_body.split(".init_static_elf:", 1)[1].split(".init_absent:", 1)[0]
+        self.assertLess(
+            static_body.index(".static_interp_base_zero_instruction:"),
+            static_body.index("call kernel_elf64_prepare_linux_stack"),
         )
         self.assertLess(
             dynamic_body.index("call kernel_elf64_prepare_linux_stack"),

@@ -18,8 +18,13 @@ CPL3, prints PA_INIT_PROBE_OK and exits with status 6 + argc. The boots:
   ext4 lookup must return ENOENT.
 - dynamic-interpreter-static (M601): the target exists but is ET_EXEC, so
   the kernel must reject it as an invalid dynamic linker.
-- dynamic-interpreter-valid (M601): the target is a non-nested ET_DYN image;
-  the kernel resolves and validates it, places it in a disjoint ET_DYN arena, builds both process page plans and combines them, then materializes both images, applies bounded symbol-free R_X86_64_RELATIVE relocations to the main image and interpreter through verified page-access aliases, builds the main initial stack and maps the combined extents into a retained inactive process root. It stops before interpreter entry and nonzero AT_BASE.
+- dynamic-interpreter-valid (M601/M607): the target is a non-nested ET_DYN
+  image; the kernel resolves and validates it, places it in a disjoint arena,
+  materializes both images, applies bounded symbol-free R_X86_64_RELATIVE
+  relocations through verified page-access aliases, publishes the interpreter
+  load bias as nonzero AT_BASE, verifies AT_ENTRY remains the main executable's
+  entry, and maps the combined extents into a retained inactive process root.
+  It stops before interpreter entry.
 """
 from __future__ import annotations
 
@@ -55,7 +60,7 @@ MISSING_INTERPRETER_STATUS = 0xB00 | 2
 PT_INTERP_MISSING_STATUS = 0x420 | 2
 PT_INTERP_STATIC_STATUS = 0x450 | 3
 PT_INTERP_PERMISSION_STATUS = 0x430 | 13
-PT_INTERP_MAPPED_STATUS = 0x480 | 0x0E
+PT_INTERP_AT_BASE_STATUS = 0x480 | 0x0F
 PT_INTERP_PATH = b"/lib64/ld-linux-x86-64.so.2\x00"
 SCRIPT = b"#!/init-link -x  y \nthe probe ignores this line\n"
 MISSING_INTERPRETER_SCRIPT = b"#!/missing/sh\n"
@@ -82,7 +87,7 @@ CASES = (
     InitCase("dynamic-interpreter-missing", 0o100755, None, PT_INTERP_MISSING_STATUS, dynamic_image=True, interpreter_present=False),
     InitCase("dynamic-interpreter-static", 0o100755, None, PT_INTERP_STATIC_STATUS, dynamic_image=True, static_interpreter=True),
     InitCase("dynamic-interpreter-not-executable", 0o100755, None, PT_INTERP_PERMISSION_STATUS, dynamic_image=True, interpreter_executable=False),
-    InitCase("dynamic-interpreter-valid", 0o100755, None, PT_INTERP_MAPPED_STATUS, dynamic_image=True),
+    InitCase("dynamic-interpreter-valid", 0o100755, None, PT_INTERP_AT_BASE_STATUS, dynamic_image=True),
 )
 
 

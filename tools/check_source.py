@@ -1415,7 +1415,10 @@ _m605_start = _init_body.index("; M605: construct the main executable's Linux en
 _m605_end = _init_body.index(".init_stack_invalid:", _m605_start)
 _m605_body = _init_body[_m605_start:_m605_end]
 for _token in (
-    ".dynamic_interp_base_zero_instruction:",
+    ".dynamic_interp_base_load_store_instruction:",
+    "ELF64_LOAD_PLAN.load_bias",
+    "ELF64_EXEC_ARGS.interp_base",
+    "ELF64_INTERP_LOAD_BASE",
     "call kernel_elf64_prepare_linux_stack",
     "call kernel_elf64_map_backing_smoke",
     "call paging_space_seal_for_activation",
@@ -1423,12 +1426,15 @@ for _token in (
     if _token not in _m605_body:
         raise AssertionError(f"M605 dynamic process-root sequence is incomplete: {_token}")
 if not (
-    _m605_body.index(".dynamic_interp_base_zero_instruction:")
+    _m605_body.index(".dynamic_interp_base_load_store_instruction:")
     < _m605_body.index("call kernel_elf64_prepare_linux_stack")
     < _m605_body.index("call kernel_elf64_map_backing_smoke")
     < _m605_body.index("call paging_space_seal_for_activation")
 ):
-    raise AssertionError("M605 must keep AT_BASE zero, prepare the main stack, map the combined root and then seal it")
+    raise AssertionError("M607 must publish the interpreter load bias before building and sealing the combined process root")
+_static_init_body = _init_body.split(".init_static_elf:", 1)[1].split(".init_absent:", 1)[0]
+if ".static_interp_base_zero_instruction:" not in _static_init_body:
+    raise AssertionError("Static /init must continue to publish AT_BASE=0")
 
 _reloc_start = ELF64.index("kernel_elf64_apply_relative_relocations:")
 _reloc_end = ELF64.index("kernel_elf64_map_backing_smoke:", _reloc_start)
