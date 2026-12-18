@@ -71,6 +71,9 @@ ELF_DYNAMIC_AT_BASE_ZERO_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfDynamic
 ELF_RELATIVE_RELOCATION_STORE_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfRelativeRelocationStore.hex"
 ELF_INTERPRETER_BASE_PUBLISH_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfInterpreterBasePublish.hex"
 ELF_INTERPRETER_ENTRY_STORE_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfInterpreterEntryStore.hex"
+LINUX_TASK_IDENTITY_RECORD_HEX = ROOT / "formal" / "ProjectAssembly" / "LinuxTaskIdentityRecord.hex"
+LINUX_TASK_IDENTITY_BASE_HEX = ROOT / "formal" / "ProjectAssembly" / "LinuxTaskIdentityBase.hex"
+LINUX_TASK_IDENTITY_READ_HEX = ROOT / "formal" / "ProjectAssembly" / "LinuxTaskIdentityRead.hex"
 ELF_INTERPRETER_PATH_COPY_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfInterpreterPathCopy.hex"
 ELF_INTERPRETER_PAIR_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfInterpreterPair.hex"
 ELF_INTERPRETER_REBASE_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfInterpreterPlacement.hex"
@@ -1854,6 +1857,32 @@ def validate_elf_interpreter_entry_store(kernel: bytes, map_text: str, text_star
         fail("ELF interpreter entry store does not target process_state.entry_point")
 
 
+def validate_linux_task_identity(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind the init-task identity bytes and the linked field-read sequence."""
+    record = _map_value(map_text, "kernel_user_init_task_identity")
+    record_expected = bytes.fromhex(LINUX_TASK_IDENTITY_RECORD_HEX.read_text(encoding="ascii"))
+    if len(record_expected) != 20 or not 0 <= record <= len(kernel) - len(record_expected):
+        fail("Linux task identity record range is invalid")
+    if kernel[record:record + len(record_expected)] != record_expected:
+        fail("Linux task identity record differs from its Lean certificate")
+
+    base_start = _map_value(map_text, "kernel_user_task_identity_base_instruction")
+    base_expected = bytes.fromhex(LINUX_TASK_IDENTITY_BASE_HEX.read_text(encoding="ascii"))
+    if len(base_expected) != 7 or not text_start <= base_start < base_start + 7 <= text_end:
+        fail("Linux task identity base certificate window is invalid")
+    _compare_linked_window(kernel, base_start, base_expected, [(3, 4)], "Linux task identity base")
+    displacement = struct.unpack_from("<i", kernel, base_start + 3)[0]
+    if base_start + 7 + displacement != record:
+        fail("Linux task identity base does not target the identity record")
+
+    read_start = _map_value(map_text, "kernel_user_task_identity_read_instruction")
+    read_expected = bytes.fromhex(LINUX_TASK_IDENTITY_READ_HEX.read_text(encoding="ascii"))
+    if len(read_expected) != 3 or not text_start <= read_start < read_start + 3 <= text_end:
+        fail("Linux task identity read certificate window is invalid")
+    if kernel[read_start:read_start + 3] != read_expected:
+        fail("Linux task identity DWORD read differs from its Lean certificate")
+
+
 def validate_elf_relative_relocation_store(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Bind the RELATIVE relocation's eight-byte publication store to Lean."""
     start = _map_value(
@@ -2032,6 +2061,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_elf_relative_relocation_store(kernel, map_text, text_address, text_address + text_size)
     validate_elf_interpreter_base_publish(kernel, map_text, text_address, text_address + text_size)
     validate_elf_interpreter_entry_store(kernel, map_text, text_address, text_address + text_size)
+    validate_linux_task_identity(kernel, map_text, text_address, text_address + text_size)
     validate_elf_interpreter_path_copy(kernel, map_text, text_address, text_address + text_size)
     validate_elf_interpreter_pair(kernel, map_text, text_address, text_address + text_size)
     validate_elf_interpreter_rebase(kernel, map_text, text_address, text_address + text_size)

@@ -22,7 +22,7 @@ CPL3, prints PA_INIT_PROBE_OK and exits with status 6 + argc. The boots:
   non-nested ET_DYN interpreter, materializes both images, applies bounded
   symbol-free R_X86_64_RELATIVE relocations, publishes AT_BASE, maps the
   combined root and enters a synthetic interpreter. The interpreter checks
-  AT_BASE and the main executable's AT_ENTRY before exiting.
+  AT_BASE, AT_ENTRY and initial process-identity syscalls before exiting.
 """
 from __future__ import annotations
 

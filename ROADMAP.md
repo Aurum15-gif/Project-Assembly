@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M606)
+## Stage 7 status and next steps (M608)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -476,6 +476,11 @@ Debian userland needs much more, in roughly this order:
    `kernel_run_init`'s pipeline and `#!` handling; `wait4`/`waitid`,
    `exit_group` reaping, real PIDs and `getppid`; user processes on the
    scheduler.
+
+M608 begins this work by introducing an explicit init-task identity record and
+routing getpid/gettid/getppid/getpgrp/getpgid/getsid through it. The record is
+still single-task and immutable; fork/clone, mutable PID allocation, wait/reap
+and scheduling remain the next process-model work.
 4. **Dynamic linking.** `PT_INTERP`: map `ld-linux-x86-64.so.2` and pass
    `AT_BASE`; file-backed `mmap` (`MAP_PRIVATE` and `MAP_SHARED`,
    `PROT_EXEC`), `mprotect`, and `munmap` that frees pages.

@@ -13782,11 +13782,11 @@ kernel_user_exit_handler:
     cmp rax, LINUX_SYS_KCMP
     je .sys_kcmp
     cmp rax, LINUX_SYS_GETPID
-    je .sys_ret_one
+    je .sys_getpid
     cmp rax, LINUX_SYS_GETTID
-    je .sys_ret_one
+    je .sys_gettid
     cmp rax, LINUX_SYS_GETPPID
-    je .sys_ret_zero
+    je .sys_getppid
     cmp rax, LINUX_SYS_GETUID           ; M295: IDs as setuid/setgid left them
     je .sys_getid
     cmp rax, LINUX_SYS_GETGID
@@ -14189,11 +14189,11 @@ kernel_user_exit_handler:
     cmp rax, LINUX_SYS_SETPRIORITY
     je .sys_priority
     cmp rax, LINUX_SYS_GETPGRP
-    je .sys_ret_init_pid
+    je .sys_getpgrp
     cmp rax, LINUX_SYS_GETPGID
-    je .sys_pid_query
+    je .sys_getpgid
     cmp rax, LINUX_SYS_GETSID
-    je .sys_pid_query
+    je .sys_getsid
     cmp rax, LINUX_SYS_UMASK
     je .sys_umask
     cmp rax, LINUX_SYS_SCHED_GETAFFINITY
@@ -17457,19 +17457,51 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
-.sys_pid_query:
-    ; M254: getpgid/getsid for the single process: it leads its own group
-    ; and session (pid 1).
-    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    test rax, rax
-    jz .sys_ret_init_pid
-    cmp rax, LINUX_INIT_PID
-    je .sys_ret_init_pid
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ESRCH
+.sys_getpid:
+    mov esi, LINUX_TASK_IDENTITY.pid
+    xor edx, edx
+    jmp .sys_task_identity_read
+.sys_gettid:
+    mov esi, LINUX_TASK_IDENTITY.tid
+    xor edx, edx
+    jmp .sys_task_identity_read
+.sys_getppid:
+    mov esi, LINUX_TASK_IDENTITY.ppid
+    xor edx, edx
+    jmp .sys_task_identity_read
+.sys_getpgrp:
+    mov esi, LINUX_TASK_IDENTITY.pgid
+    xor edx, edx
+    jmp .sys_task_identity_read
+.sys_getpgid:
+    mov esi, LINUX_TASK_IDENTITY.pgid
+    mov edx, 1
+    jmp .sys_task_identity_read
+.sys_getsid:
+    mov esi, LINUX_TASK_IDENTITY.sid
+    mov edx, 1
+    jmp .sys_task_identity_read
+
+; ESI selects a DWORD in the current task's identity record. EDX=1 requests
+; Linux getpgid/getsid PID validation; PID 0 means the current task.
+.sys_task_identity_read:
+kernel_user_task_identity_base_instruction:
+    lea rdi, [rel kernel_user_init_task_identity]
+    test edx, edx
+    jz .sys_task_identity_load
+    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    test eax, eax
+    jz .sys_task_identity_load
+    cmp eax, [rdi + LINUX_TASK_IDENTITY.pid]
+    jne .sys_task_identity_esrch
+.sys_task_identity_load:
+kernel_user_task_identity_read_instruction:
+    mov eax, [rdi + rsi]
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
-.sys_ret_init_pid:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_INIT_PID
+.sys_task_identity_esrch:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ESRCH
     xor eax, eax
     jmp .user_exit_return
 
@@ -21938,6 +21970,10 @@ kernel_user_exit_handler:
     ret
 
 section .rdata progbits alloc noexec nowrite align=8
+align 8, db 0
+kernel_user_init_task_identity:
+    dd LINUX_INIT_PID, LINUX_INIT_PID, 0, LINUX_INIT_PID, LINUX_INIT_PID
+    align 8, db 0
 kernel_user_termios_default:
     ; M283: sane serial-terminal termios (iflag, oflag, cflag, lflag, line, c_cc[19]).
     dd 0x500, 0x5, 0xBF, 0x8A3B
