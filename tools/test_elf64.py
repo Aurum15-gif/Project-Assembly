@@ -476,7 +476,7 @@ def make_dynamic_pie(*, interpreter=b"/lib64/ld-linux-x86-64.so.2\x00", include_
 
 class Elf64RelativeRelocationTests(unittest.TestCase):
     def test_parses_and_applies_main_and_rebased_interpreter_relative_relocations(self) -> None:
-        main_image = make_dynamic_pie(interpreter=b"/ld.so\\x00")
+        main_image = make_dynamic_pie(interpreter=b"/ld.so\x00")
         interpreter_image = make_dynamic_pie(interpreter=None)
         main_plan = build_load_plan(main_image)
         interpreter_plan = place_interpreter_plan(main_plan, build_load_plan(interpreter_image))
@@ -485,14 +485,14 @@ class Elf64RelativeRelocationTests(unittest.TestCase):
         backing = materialize_page_backing_sources((main_image, interpreter_image), combined)
 
         self.assertEqual(
-            parse_relative_relocations(main_image, main_full),
+            parse_relative_relocations(main_image, main_plan),
             ((ELF64_DYN_LOAD_BASE + 0x2040, ELF64_DYN_LOAD_BASE + 0x1234),),
         )
         self.assertEqual(
             parse_relative_relocations(interpreter_image, interpreter_plan),
             ((ELF64_INTERP_LOAD_BASE + 0x2040, ELF64_INTERP_LOAD_BASE + 0x1234),),
         )
-        backing = apply_relative_relocations(main_image, main_full, combined, backing, source_index=0)
+        backing = apply_relative_relocations(main_image, main_plan, combined, backing, source_index=0)
         backing = apply_relative_relocations(interpreter_image, interpreter_plan, combined, backing, source_index=1)
         main_index = next(i for i, segment in enumerate(combined.segments) if segment.source_index == 0 and segment.virtual_address == ELF64_DYN_LOAD_BASE + 0x2000)
         interp_index = next(i for i, segment in enumerate(combined.segments) if segment.source_index == 1 and segment.virtual_address == ELF64_INTERP_LOAD_BASE + 0x2000)

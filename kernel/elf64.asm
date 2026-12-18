@@ -3635,7 +3635,8 @@ kernel_elf64_apply_relative_relocations:
     inc r11
     jmp .reloc_duplicate_scan
 .reloc_duplicate_done:
-    cmp qword [r15 + 72 + 8], ELF64_R_X86_64_RELATIVE
+    mov rax, [r15 + 72]
+    cmp qword [rax + 8], ELF64_R_X86_64_RELATIVE
     jne .reloc_unsupported
     mov rax, [r15 + 72]
     mov rdx, [rax]
