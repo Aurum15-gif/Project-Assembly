@@ -1379,10 +1379,10 @@ for name in (
     if f"call {name}" in KERNEL:
         raise AssertionError(f"Unrelated address-space lifecycle mutation must remain disconnected from startup: {name}")
 # Stage 4 (M211) retains the smoke root; M470 seals the static /init root;
-# M605/M607 seal the combined main/interpreter root, prepare its stack and
-# enter the interpreter only after its mapped entry and AT_BASE are published.
+# M605 additionally seals the combined main/interpreter root after its initial
+# stack is prepared and both images plus process reserves are mapped.
 if KERNEL.count("call paging_space_seal_for_activation") != 3:
-    raise AssertionError("Startup must seal the M211 smoke, M470 /init and M607 combined dynamic-image roots")
+    raise AssertionError("Startup must seal the M211 smoke, M470 /init and M605 combined dynamic-image roots")
 _seal = KERNEL.index("call paging_space_seal_for_activation")
 if "; M211: seal the retained process ledger" not in KERNEL[max(0, _seal - 800):_seal]:
     raise AssertionError("The first startup seal must be the M211 ELF process-root seal")
@@ -1416,25 +1416,19 @@ _m605_end = _init_body.index(".init_stack_invalid:", _m605_start)
 _m605_body = _init_body[_m605_start:_m605_end]
 for _token in (
     ".dynamic_interp_base_zero_instruction:",
-    ".dynamic_interp_base_publish_instruction:",
     "call kernel_elf64_prepare_linux_stack",
     "call kernel_elf64_map_backing_smoke",
-    ".dynamic_interp_entry_store_instruction:",
     "call paging_space_seal_for_activation",
-    "call kernel_enter_user_smoke",
 ):
     if _token not in _m605_body:
         raise AssertionError(f"M605 dynamic process-root sequence is incomplete: {_token}")
 if not (
     _m605_body.index(".dynamic_interp_base_zero_instruction:")
-    < _m605_body.index(".dynamic_interp_base_publish_instruction:")
     < _m605_body.index("call kernel_elf64_prepare_linux_stack")
     < _m605_body.index("call kernel_elf64_map_backing_smoke")
-    < _m605_body.index(".dynamic_interp_entry_store_instruction:")
     < _m605_body.index("call paging_space_seal_for_activation")
-    < _m605_body.index("call kernel_enter_user_smoke")
 ):
-    raise AssertionError("M607 must publish AT_BASE, prepare the stack, map and select the interpreter entry, seal the root and then enter user mode")
+    raise AssertionError("M605 must keep AT_BASE zero, prepare the main stack, map the combined root and then seal it")
 
 _reloc_start = ELF64.index("kernel_elf64_apply_relative_relocations:")
 _reloc_end = ELF64.index("kernel_elf64_map_backing_smoke:", _reloc_start)

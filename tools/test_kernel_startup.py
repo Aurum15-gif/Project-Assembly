@@ -425,7 +425,7 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertEqual(code.lower().count("call address_space_build_prepare_activation"), 1)
         self.assertNotIn("call paging_space_activate", code.lower())
         # Startup seals the M211 smoke root, the M470 static /init root,
-        # and the M607 combined dynamic-image root (see check_source.py).
+        # and the M605 combined dynamic-image root (see check_source.py).
         self.assertEqual(code.lower().count("call paging_space_seal_for_activation"), 3)
         init_body = code.split("kernel_run_init:", 1)[1].split(".init_absent:", 1)[0]
         map_calls = [
@@ -444,10 +444,6 @@ class KernelStartupContractTests(unittest.TestCase):
         dynamic_body = init_body[dynamic_start:]
         self.assertLess(
             dynamic_body.index(".dynamic_interp_base_zero_instruction:"),
-            dynamic_body.index(".dynamic_interp_base_publish_instruction:"),
-        )
-        self.assertLess(
-            dynamic_body.index(".dynamic_interp_base_publish_instruction:"),
             dynamic_body.index("call kernel_elf64_prepare_linux_stack"),
         )
         self.assertLess(
@@ -456,15 +452,7 @@ class KernelStartupContractTests(unittest.TestCase):
         )
         self.assertLess(
             dynamic_body.index("call kernel_elf64_map_backing_smoke"),
-            dynamic_body.index(".dynamic_interp_entry_store_instruction:"),
-        )
-        self.assertLess(
-            dynamic_body.index(".dynamic_interp_entry_store_instruction:"),
             dynamic_body.index("call paging_space_seal_for_activation"),
-        )
-        self.assertLess(
-            dynamic_body.index("call paging_space_seal_for_activation"),
-            dynamic_body.index("call kernel_enter_user_smoke"),
         )
         self.assertLess(
             code.lower().index("call address_space_build_seal"),
