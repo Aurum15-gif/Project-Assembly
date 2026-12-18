@@ -342,8 +342,12 @@ value to `AT_BASE`. The post-link artifact verifier binds the exact instruction
 window to its certificate, and the Lean theorem proves the abstract
 read-then-write effect. The current static caller leaves the BSS-backed field
 zero. Argument-field readability, stack mapping, instruction reachability and
-CPU instruction semantics remain explicit assumptions. The interpreter
-producer and its mapping are not implemented yet.
+CPU instruction semantics remain explicit assumptions. M600 adds a bounded
+PT_INTERP path-copy helper. It copies the parser-validated path bytes, including
+the terminating NUL, from the main image into the kernel path buffer; the
+synthetic dynamic-PIE QEMU case exercises the `kernel_run_init` path through
+that copy and then deliberately returns unsupported. The interpreter file is
+not resolved or mapped yet.
 
 `/init` receives argv `{"/init"}`, envp `{"HOME=/", "TERM=linux"}` and
 `AT_EXECFN` `"/init"`. `tools/elf64_model.py` mirrors the reserves
