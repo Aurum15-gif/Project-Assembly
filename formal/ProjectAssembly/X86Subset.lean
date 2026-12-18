@@ -48,6 +48,11 @@ inductive Instr where
   | setzR8 (r : Nat)              -- 0F 94 /0, mod=11, r < 4 (AL/CL/DL/BL)
   | addR8Mem (r b : Nat)          -- 02 /r, mod=00: ADD r8, byte [b] (r < 4, b ∉ {4, 5})
   | decR32 (r : Nat)              -- FF /1, mod=11
+  | loadR64 (dst base disp : Nat)  -- REX.W 8B /r, memory: dst ← qword [base+disp]
+  | storeR64 (base disp src : Nat) -- REX.W 89 /r, memory: qword [base+disp] ← src
+  | leaR64 (dst base disp : Nat)   -- REX.W 8D /r: dst ← base+disp
+  | loadR32 (dst base disp : Nat)  -- 8B /r, memory, zero-extended
+  | storeR32 (base disp src : Nat) -- 89 /r, memory
   | pushImm (v : Nat)             -- 6A ib / 68 id, sign-extended
   | jmpRel32 (rel : Nat)          -- E9 cd; offsets are taken mod 2^32
   | push (r : Nat)                -- 50+r
@@ -55,6 +60,9 @@ inductive Instr where
   | jcc (c : Cond) (rel : Nat)    -- 7x rel8, forward only
   | ret                           -- C3
   deriving DecidableEq
+
+/-- Sign-extend an 8-bit displacement or immediate to 64 bits. -/
+def sext8 (d : Nat) : Nat := if d < 128 then d else d + (2 ^ 64 - 256)
 
 /-- Sign-extend an imm32 to 64 bits. -/
 def sext32 (imm : Nat) : Nat := if imm < 2 ^ 31 then imm else imm + (2 ^ 64 - 2 ^ 32)
@@ -66,6 +74,24 @@ def modrmReg (m : Nat) : Nat := (m / 8) % 8
 def modrmRm (m : Nat) : Nat := m % 8
 def isRegDirect (m : Nat) : Bool := decide (192 ≤ m ∧ m < 256)
 
+/-- A ModRM memory operand without SIB or RIP-relative addressing:
+[base], [base+disp8] or [base+disp32]. Returns the base register (with
+REX.B), the sign-extended displacement and the number of displacement bytes. -/
+def memOperand (m : Nat) (rest : List Nat) (bExt : Nat) : Option (Nat × Nat × Nat) :=
+  let md := m / 64
+  let rm := m % 8
+  if rm = 4 then none
+  else if md = 0 then (if rm = 5 then none else some (rm + bExt, 0, 0))
+  else if md = 1 then
+    match rest with
+    | d :: _ => some (rm + bExt, sext8 d, 1)
+    | _ => none
+  else if md = 2 then
+    match rest with
+    | d0 :: d1 :: d2 :: d3 :: _ => some (rm + bExt, sext32 (le32 d0 d1 d2 d3), 4)
+    | _ => none
+  else none
+
 /-- REX.W-prefixed register-direct forms. REX.R extends the ModRM reg field
 and REX.B the r/m field, giving registers 0..15. -/
 def decodeRex (rex op m : Nat) (rest : List Nat) : Option (Instr × Nat) :=
@@ -75,7 +101,15 @@ def decodeRex (rex op m : Nat) (rest : List Nat) : Option (Instr × Nat) :=
     match rest with
     | i1 :: i2 :: i3 :: _ => some (.movR32Imm (op - 0xB8 + 8 * (rex % 2)) (le32 m i1 i2 i3), 6)
     | _ => none
-  else if !(isRegDirect m) then none
+  else if !(isRegDirect m) then
+    if (rex / 8) % 2 = 1 ∧ (op = 0x8B ∨ op = 0x89 ∨ op = 0x8D) then
+      match memOperand m rest (8 * (rex % 2)) with
+      | some (base, disp, extra) =>
+        if op = 0x8B then some (.loadR64 r base disp, 3 + extra)
+        else if op = 0x89 then some (.storeR64 base disp r, 3 + extra)
+        else some (.leaR64 r base disp, 3 + extra)
+      | none => none
+    else none
   else if (rex / 8) % 2 = 0 then
     if op = 0x85 then some (.testR32R32 b r, 3) else none
   else if op = 0x39 then some (.cmpR64R64 b r, 3)
@@ -102,8 +136,16 @@ def decodeLegacy : List Nat → Option (Instr × Nat)
       else none
   | 0x29 :: m :: _ =>
       if isRegDirect m then some (.subR32R32 (modrmRm m) (modrmReg m), 2) else none
-  | 0x89 :: m :: _ =>
-      if isRegDirect m then some (.movR32R32 (modrmRm m) (modrmReg m), 2) else none
+  | 0x89 :: m :: rest =>
+      if isRegDirect m then some (.movR32R32 (modrmRm m) (modrmReg m), 2)
+      else match memOperand m rest 0 with
+        | some (base, disp, extra) => some (.storeR32 base disp (modrmReg m), 2 + extra)
+        | none => none
+  | 0x8B :: m :: rest =>
+      if isRegDirect m then some (.movR32R32 (modrmReg m) (modrmRm m), 2)
+      else match memOperand m rest 0 with
+        | some (base, disp, extra) => some (.loadR32 (modrmReg m) base disp, 2 + extra)
+        | none => none
   | 0x02 :: m :: _ =>
       if m < 64 ∧ modrmReg m < 4 ∧ modrmRm m ≠ 4 ∧ modrmRm m ≠ 5 then
         some (.addR8Mem (modrmReg m) (modrmRm m), 2) else none
@@ -271,6 +313,20 @@ def step (code : List Nat) (s : State) : State :=
     | .decR32 r =>
       let res := (s.reg r % W32 + W32 - 1) % W32
       { s with reg := setReg s.reg r res, zf := decide (res = 0), pc := next }
+    | .loadR64 dst base disp =>
+      let addr := (s.reg base % W64 + disp) % W64
+      { s with reg := setReg s.reg dst (readLE s.mem addr 8), pc := next }
+    | .storeR64 base disp src =>
+      let addr := (s.reg base % W64 + disp) % W64
+      { s with mem := writeLE s.mem addr 8 (s.reg src % W64), pc := next }
+    | .leaR64 dst base disp =>
+      { s with reg := setReg s.reg dst ((s.reg base % W64 + disp) % W64), pc := next }
+    | .loadR32 dst base disp =>
+      let addr := (s.reg base % W64 + disp) % W64
+      { s with reg := setReg s.reg dst (readLE s.mem addr 4), pc := next }
+    | .storeR32 base disp src =>
+      let addr := (s.reg base % W64 + disp) % W64
+      { s with mem := writeLE s.mem addr 4 (s.reg src % W32), pc := next }
     | .pushImm v =>
       let sp := (s.reg 4 % W64 + W64 - 8) % W64
       { s with mem := writeLE s.mem sp 8 v, reg := setReg s.reg 4 sp, pc := next }
