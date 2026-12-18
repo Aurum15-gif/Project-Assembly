@@ -1550,6 +1550,11 @@ kernel_elf64_combine_page_plans:
     jae .combine_invalid
     cmp rax, ELF64_USER_MIN_ADDRESS
     jb .combine_invalid
+    mov rax, [r13 + ELF64_PAGE_PLAN.entry_point]
+    cmp rax, rdx
+    jae .combine_invalid
+    cmp rax, ELF64_USER_MIN_ADDRESS
+    jb .combine_invalid
 
     ; All three metadata objects must be pairwise disjoint.
     mov rax, r12
@@ -1585,6 +1590,7 @@ kernel_elf64_combine_page_plans:
     mov qword [rsp], 0
     mov qword [rsp + 80], 0
     xor ebp, ebp                 ; main entry found in an executable page
+    xor r11d, r11d               ; interpreter entry found in an executable page
 .combine_main_loop:
     mov rax, [rsp]
     cmp rax, r15
@@ -1649,6 +1655,15 @@ kernel_elf64_combine_page_plans:
     mov rdx, ELF64_USER_ADDRESS_LIMIT
     cmp r10, rdx
     ja .combine_bounds
+    mov rdx, [r13 + ELF64_PAGE_PLAN.entry_point]
+    cmp rdx, r8
+    jb .combine_interp_entry_next
+    cmp rdx, r10
+    jae .combine_interp_entry_next
+    test dword [rdi + ELF64_PAGE_SEGMENT.map_flags], ELF64_PAGE_MAP_NX
+    jnz .combine_interp_entry_next
+    mov r11d, 1
+.combine_interp_entry_next:
     cmp r8, [rsp + 24]
     jae .combine_interpreter_next
     cmp [rsp + 16], r10
@@ -1662,6 +1677,8 @@ kernel_elf64_combine_page_plans:
 
 .combine_copy:
     test ebp, ebp
+    jz .combine_invalid
+    test r11d, r11d
     jz .combine_invalid
     mov rax, [rsp + 80]
     cmp rax, [rsp + 40]
