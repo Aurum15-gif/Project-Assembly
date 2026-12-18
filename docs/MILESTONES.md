@@ -676,4 +676,3 @@ Notes:
 | M587 | Certify cache capture CPU and paging metadata guards | [progress note](progress/assembly-m587-progress-info.txt) |
 | M588 | Certify live CR0 guards and cache-policy output initialization | [progress note](progress/assembly-m588-progress-info.txt) |
 | M589 | Move CI to GitHub-hosted Ubuntu | [progress note](progress/assembly-m589-progress-info.txt) |
-| M590 | Validate Debian root link count against directory entries | [progress note](progress/assembly-m590-progress-info.txt) |
