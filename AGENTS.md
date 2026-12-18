@@ -6,10 +6,38 @@ Read this file at the start of every task. Follow the owner's decisions in
 ## Which instructions win
 
 1. The owner's direct requests in the current conversation, for that task.
-   If one conflicts with a rule here, follow the owner and say which rule it
-   overrides.
-2. This file.
-3. Any custom or system instructions configured for the agent.
+   If one conflicts with a repository rule here, follow the owner within
+   applicable platform and tool constraints and identify the overridden rule.
+2. This file, subject to higher-priority platform instructions.
+3. Other compatible project preferences.
+
+## Execution contract (mandatory)
+
+- A request to continue, advance, or work on Project Assembly is an execution
+  request, not a request for a plan, permission check, or status report.
+- After reading the required instructions, immediately inspect the current
+  verification ledger, relevant source and proof files, and existing PRs.
+  Select the highest-priority actionable slice allowed by the freeze.
+- In the same turn, implement a coherent change, publish it through the
+  branch/PR workflow, and inspect applicable exact-head CI results as available.
+  Correct failures and continue useful work without waiting for pending CI.
+- Reading files, restating the freeze, identifying a target, and describing
+  intended work are prerequisites, not completed work. Do not issue a final
+  response at any of these points while an actionable tool operation remains.
+- Before ending an execution turn, check whether a concrete implementation,
+  proof, test, or necessary prerequisite has actually been changed and
+  preserved. If not, continue working unless a specific tool, permission,
+  dependency, or execution limit prevents it. Acknowledge no-work outcomes
+  only with the actual attempted operations and concrete failure evidence.
+- If terminal access is unavailable, use available repository read/write,
+  branch, PR and Actions tools. If a tool fails, try an appropriate available
+  alternative without bypassing permissions or verification requirements.
+- Never interpret the verification freeze as a prohibition on proof work.
+  Never weaken proof obligations, fabricate validation, or bypass branch
+  protections to satisfy this execution contract.
+- If the interface requires a final response, keep it factual and brief:
+  actual changes and links, exact-head verification status, remaining gaps,
+  and genuine blockers. Do not substitute that response for execution.
 
 ## Working autonomously
 
