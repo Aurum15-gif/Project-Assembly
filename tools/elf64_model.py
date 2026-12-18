@@ -6857,7 +6857,7 @@ def inspect_elf64_metadata(image: bytes | bytearray | memoryview) -> ElfImageMet
     data = memoryview(image)
     if len(data) < ELF64_EHDR_SIZE:
         raise ElfPlanError(ELF64_STATUS_BOUNDS, "truncated ELF64 header")
-    if bytes(data[:4]) != b"\\x7fELF":
+    if bytes(data[:4]) != b"\x7fELF":
         raise ElfPlanError(ELF64_STATUS_INVALID, "bad ELF magic")
     if (
         bytes(data[4:7]) != bytes((2, 1, 1))
@@ -6909,7 +6909,7 @@ def inspect_elf64_metadata(image: bytes | bytearray | memoryview) -> ElfImageMet
             if p_filesz < 2 or p_filesz > 4096 or p_memsz != p_filesz:
                 raise ElfPlanError(ELF64_STATUS_INVALID, "invalid PT_INTERP size")
             raw_path = bytes(data[p_offset:file_end])
-            if raw_path[-1] != 0 or b"\\x00" in raw_path[:-1]:
+            if raw_path[-1] != 0 or b"\x00" in raw_path[:-1]:
                 raise ElfPlanError(ELF64_STATUS_INVALID, "PT_INTERP is not one NUL-terminated path")
             interpreter = raw_path[:-1]
             if not interpreter.startswith(b"/"):
