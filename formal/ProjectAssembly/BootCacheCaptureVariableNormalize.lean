@@ -242,18 +242,22 @@ theorem accepted_spec (c : Context) (h : Accepted c) :
     (run c).r8 = normalizedBase c ∧ (run c).rdx = normalizedEnd c := by
   rcases h.typeValid with hUc | hWt | hWp | hWb
   all_goals
-    simp_all [run, runGuard, runNormalization, guardListing,
-      normalizationListing, execute, initial, normalizedSize,
-      normalizedBase, normalizedEnd, normalizedMask, inv64,
-      word64, word32, pageSize]
+    have hTypeMod : c.baseRaw % word32 % 256 = c.baseRaw % 256 := by omega
+    simp_all only [run, runGuard, guardListing, execute, initial, hTypeMod]
+    simp [runNormalization, normalizationListing, execute,
+      normalizedSize, normalizedBase, normalizedEnd,
+      h.sizeNoCarry, h.sizeNonzero, h.sizePowerOfTwo,
+      h.canonicalMask, h.baseAligned, h.endNoCarry,
+      h.endWithinLimit]
 
 theorem wc_type_delegates (c : Context)
     (hMask : c.maskRaw &&& inv64 (c.physMask ||| 2048) = 0)
     (hBase : c.baseRaw &&& inv64 (c.physMask ||| 255) = 0)
     (hType : c.baseRaw % 256 = 1) :
     (run c).route = .wc := by
+  have hTypeMod : c.baseRaw % word32 % 256 = c.baseRaw % 256 := by omega
   simp [run, runGuard, guardListing, execute, initial,
-    hMask, hBase, hType]
+    hMask, hBase, hTypeMod, hType]
 
 theorem reserved_mask_rejected (c : Context)
     (hBad : c.maskRaw &&& inv64 (c.physMask ||| 2048) ≠ 0) :
