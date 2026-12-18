@@ -18,7 +18,7 @@ def W64 : Nat := 2 ^ 64
 def W32 : Nat := 2 ^ 32
 
 inductive Cond where
-  | z | nz | b | a | ae
+  | z | nz | b | a | ae | be
   deriving DecidableEq
 
 inductive Instr where
@@ -32,6 +32,14 @@ inductive Instr where
   | sarR64Cl (r : Nat)            -- REX.W D3 /7, mod=11
   | addR64R64 (dst src : Nat)     -- REX.W 01 /r, mod=11
   | testR64R64 (dst src : Nat)    -- REX.W 85 /r, mod=11
+  | subR64R64 (dst src : Nat)     -- REX.W 29 /r, mod=11
+  | testR64Imm (dst imm : Nat)    -- REX.W F7 /0 id, mod=11, sign-extended
+  | movR64Imm (r imm : Nat)       -- REX.W C7 /0 id, mod=11, sign-extended
+  | incR64 (r : Nat)              -- REX.W FF /0, mod=11
+  | decR64 (r : Nat)              -- REX.W FF /1, mod=11
+  | shrR64Cl (r : Nat)            -- REX.W D3 /5, mod=11
+  | movR32R32 (dst src : Nat)     -- 89 /r, mod=11
+  | testR32R32 (dst src : Nat)    -- [REX] 85 /r, mod=11
   | jcc (c : Cond) (rel : Nat)    -- 7x rel8, forward only
   | ret                           -- C3
   deriving DecidableEq
@@ -45,18 +53,28 @@ def isRegDirect (m : Nat) : Bool := decide (192 ≤ m ∧ m < 256)
 
 /-- REX.W-prefixed register-direct forms. REX.R extends the ModRM reg field
 and REX.B the r/m field, giving registers 0..15. -/
-def decodeRex (rex op m : Nat) : Option (Instr × Nat) :=
+def decodeRex (rex op m : Nat) (rest : List Nat) : Option (Instr × Nat) :=
   let r := modrmReg m + 8 * ((rex / 4) % 2)
   let b := modrmRm m + 8 * (rex % 2)
   if !(isRegDirect m) then none
-  else if (rex / 8) % 2 = 0 then none
+  else if (rex / 8) % 2 = 0 then
+    if op = 0x85 then some (.testR32R32 b r, 3) else none
   else if op = 0x39 then some (.cmpR64R64 b r, 3)
   else if op = 0x89 then some (.movR64R64 b r, 3)
   else if op = 0x01 then some (.addR64R64 b r, 3)
+  else if op = 0x29 then some (.subR64R64 b r, 3)
   else if op = 0x85 then some (.testR64R64 b r, 3)
   else if op = 0xD3 ∧ modrmReg m = 4 then some (.shlR64Cl b, 3)
+  else if op = 0xD3 ∧ modrmReg m = 5 then some (.shrR64Cl b, 3)
   else if op = 0xD3 ∧ modrmReg m = 7 then some (.sarR64Cl b, 3)
-  else none
+  else if op = 0xFF ∧ modrmReg m = 0 then some (.incR64 b, 3)
+  else if op = 0xFF ∧ modrmReg m = 1 then some (.decR64 b, 3)
+  else match rest with
+    | i0 :: i1 :: i2 :: i3 :: _ =>
+      if op = 0xF7 ∧ modrmReg m = 0 then some (.testR64Imm b (le32 i0 i1 i2 i3), 7)
+      else if op = 0xC7 ∧ modrmReg m = 0 then some (.movR64Imm b (le32 i0 i1 i2 i3), 7)
+      else none
+    | _ => none
 
 /-- Instructions without a REX prefix, on the eight legacy registers. -/
 def decodeLegacy : List Nat → Option (Instr × Nat)
@@ -65,6 +83,10 @@ def decodeLegacy : List Nat → Option (Instr × Nat)
       else none
   | 0x29 :: m :: _ =>
       if isRegDirect m then some (.subR32R32 (modrmRm m) (modrmReg m), 2) else none
+  | 0x89 :: m :: _ =>
+      if isRegDirect m then some (.movR32R32 (modrmRm m) (modrmReg m), 2) else none
+  | 0x85 :: m :: _ =>
+      if isRegDirect m then some (.testR32R32 (modrmRm m) (modrmReg m), 2) else none
   | 0x31 :: m :: _ =>
       if isRegDirect m then some (.xorR32R32 (modrmRm m) (modrmReg m), 2) else none
   | 0x74 :: d :: _ => if d < 128 then some (.jcc .z d, 2) else none
@@ -72,6 +94,7 @@ def decodeLegacy : List Nat → Option (Instr × Nat)
   | 0x72 :: d :: _ => if d < 128 then some (.jcc .b d, 2) else none
   | 0x77 :: d :: _ => if d < 128 then some (.jcc .a d, 2) else none
   | 0x73 :: d :: _ => if d < 128 then some (.jcc .ae d, 2) else none
+  | 0x76 :: d :: _ => if d < 128 then some (.jcc .be d, 2) else none
   | 0xC3 :: _ => some (.ret, 1)
   | b :: i0 :: i1 :: i2 :: i3 :: _ =>
       if 0xB8 ≤ b ∧ b < 0xC0 then some (.movR32Imm (b - 0xB8) (le32 i0 i1 i2 i3), 5) else none
@@ -79,7 +102,7 @@ def decodeLegacy : List Nat → Option (Instr × Nat)
 
 def decode (bytes : List Nat) : Option (Instr × Nat) :=
   match bytes with
-  | p :: op :: m :: _ => if 0x48 ≤ p ∧ p < 0x50 then decodeRex p op m else decodeLegacy bytes
+  | p :: op :: m :: rest => if 0x40 ≤ p ∧ p < 0x50 then decodeRex p op m rest else decodeLegacy bytes
   | _ => decodeLegacy bytes
 
 /-- Instruction fetch at a byte offset, kept as its own definition so proofs
@@ -104,6 +127,10 @@ def taken (c : Cond) (s : State) : Bool :=
   | .b => s.cf
   | .a => !s.cf && !s.zf
   | .ae => !s.cf
+  | .be => s.cf || s.zf
+
+/-- Sign-extend an imm32 to 64 bits. -/
+def sext32 (imm : Nat) : Nat := if imm < 2 ^ 31 then imm else imm + (2 ^ 64 - 2 ^ 32)
 
 /-- Arithmetic right shift of a 64-bit value by 0 < c < 64. -/
 def sar64 (v c : Nat) : Nat :=
@@ -157,6 +184,33 @@ def step (code : List Nat) (s : State) : State :=
                zf := decide (sum % W64 = 0), pc := next }
     | .testR64R64 dst src =>
       let res := if dst = src then s.reg dst % W64 else (s.reg dst % W64) &&& (s.reg src % W64)
+      { s with zf := decide (res = 0), cf := false, pc := next }
+    | .subR64R64 dst src =>
+      let a := s.reg dst % W64
+      let b := s.reg src % W64
+      let res := (a + W64 - b) % W64
+      { s with reg := setReg s.reg dst res, zf := decide (res = 0), cf := decide (a < b), pc := next }
+    | .testR64Imm dst imm =>
+      let res := (s.reg dst % W64) &&& sext32 imm
+      { s with zf := decide (res = 0), cf := false, pc := next }
+    | .movR64Imm r imm => { s with reg := setReg s.reg r (sext32 imm), pc := next }
+    | .incR64 r =>
+      let res := (s.reg r % W64 + 1) % W64
+      { s with reg := setReg s.reg r res, zf := decide (res = 0), pc := next }
+    | .decR64 r =>
+      let res := (s.reg r % W64 + W64 - 1) % W64
+      { s with reg := setReg s.reg r res, zf := decide (res = 0), pc := next }
+    | .shrR64Cl r =>
+      -- A zero count leaves the value (v / 2^0 = v) and the flags unchanged.
+      let c := s.reg 1 % 64
+      let v := s.reg r % W64
+      let res := v / 2 ^ c
+      { s with reg := setReg s.reg r res,
+               cf := if c = 0 then s.cf else decide ((v / 2 ^ (c - 1)) % 2 = 1),
+               zf := if c = 0 then s.zf else decide (res = 0), pc := next }
+    | .movR32R32 dst src => { s with reg := setReg s.reg dst (s.reg src % W32), pc := next }
+    | .testR32R32 dst src =>
+      let res := if dst = src then s.reg dst % W32 else (s.reg dst % W32) &&& (s.reg src % W32)
       { s with zf := decide (res = 0), cf := false, pc := next }
     | .jcc c d => { s with pc := if taken c s then next + d else next }
     | .ret => { s with halted := true }

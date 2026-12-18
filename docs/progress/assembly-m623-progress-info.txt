@@ -1,0 +1,18 @@
+# M623 — Prove both bucket-delta helpers
+
+After the M622 fix, boot_map_bucket_delta and direct_map_install_bucket_delta
+assemble to the same 83 bytes. X86Subset gains the instructions they use:
+SUB/TEST r/m64,r64, TEST r/m64,imm32 and MOV r/m64,imm32 (sign-extended),
+INC/DEC r/m64 (CF unchanged), SHR by CL, MOV r32,r32, TEST r32,r32 (with or
+without a REX prefix) and JBE.
+
+BucketDelta.lean certifies the bytes and proves every input halts within 26
+instructions, and RAX/RDX equal the specification: all ones and zero for a
+misaligned start or an empty interval; otherwise the interval's last bucket
+in RDX and the number of buckets past the previous valid last bucket in RAX,
+with nothing added when that bucket is 2^64-1. The verifier binds both
+linked symbols to the one certificate.
+
+Trusted: the X86Subset decoder and effects, the assembler, post-link
+binding and RET. Callers are not covered.
+Validation: exact-head GitHub Actions (no local checks, per AGENTS.md).

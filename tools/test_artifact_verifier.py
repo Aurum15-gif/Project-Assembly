@@ -85,6 +85,7 @@ from verify_artifacts import (
     ELF_INTERPRETER_PAIR_HEX,
     PAGING_CANONICAL_HEX,
     RANGES_DISJOINT_HEX,
+    BUCKET_DELTA_HEX,
     ELF_INTERPRETER_REBASE_HEX,
     KERNEL_MAGIC,
     main as verify_main,
@@ -183,6 +184,8 @@ ELF_INTERPRETER_REBASE_START = 0x48080
 ELF_RELATIVE_RELOCATION_STORE_START = 0x480A0
 PAGING_CANONICAL_START = 0x48300
 RANGES_DISJOINT_START = 0x48340
+BOOT_BUCKET_DELTA_START = 0x48380
+DIRECT_BUCKET_DELTA_START = 0x483E0
 ELF_INTERPRETER_BASE_PUBLISH_START = 0x1208
 ELF_INTERPRETER_ENTRY_STORE_START = 0x1210
 LINUX_TASK_IDENTITY_BASE_START = 0x1220
@@ -631,6 +634,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (ELF_RELATIVE_RELOCATION_STORE_START, "kernel_elf64_apply_relative_relocations.relative_relocation_store_instruction"),
         (PAGING_CANONICAL_START, "paging_smp_is_canonical"),
         (RANGES_DISJOINT_START, "paging_space_ranges_disjoint"),
+        (BOOT_BUCKET_DELTA_START, "boot_map_bucket_delta"),
+        (DIRECT_BUCKET_DELTA_START, "direct_map_install_bucket_delta"),
     )
     at_base_store = bytes.fromhex(ELF_STACK_AT_BASE_HEX.read_text(encoding="ascii"))
     image[ELF_STACK_AT_BASE_START:ELF_STACK_AT_BASE_START + len(at_base_store)] = at_base_store
@@ -640,6 +645,9 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     image[PAGING_CANONICAL_START:PAGING_CANONICAL_START + len(paging_canonical)] = paging_canonical
     ranges_disjoint = bytes.fromhex(RANGES_DISJOINT_HEX.read_text(encoding="ascii"))
     image[RANGES_DISJOINT_START:RANGES_DISJOINT_START + len(ranges_disjoint)] = ranges_disjoint
+    bucket_delta = bytes.fromhex(BUCKET_DELTA_HEX.read_text(encoding="ascii"))
+    image[BOOT_BUCKET_DELTA_START:BOOT_BUCKET_DELTA_START + len(bucket_delta)] = bucket_delta
+    image[DIRECT_BUCKET_DELTA_START:DIRECT_BUCKET_DELTA_START + len(bucket_delta)] = bucket_delta
     interpreter_pair = bytes.fromhex(ELF_INTERPRETER_PAIR_HEX.read_text(encoding="ascii"))
     image[ELF_INTERPRETER_PAIR_START:ELF_INTERPRETER_PAIR_START + len(interpreter_pair)] = interpreter_pair
     interpreter_rebase = bytes.fromhex(ELF_INTERPRETER_REBASE_HEX.read_text(encoding="ascii"))
@@ -2454,6 +2462,41 @@ class RangesDisjointCertificateTests(unittest.TestCase):
             subprocess.run([nasm, "-f", "elf64", "-I", str(root) + "/", "-o", str(obj),
                             str(root / "kernel/mm/paging_space.asm")], check=True)
             self.assertIn(bytes.fromhex(RANGES_DISJOINT_HEX.read_text(encoding="ascii")), obj.read_bytes())
+
+
+class BucketDeltaCertificateTests(unittest.TestCase):
+    def test_changed_bucket_delta_bytes_are_rejected(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        validate_kernel(kernel, map_text)
+        for start, symbol in ((BOOT_BUCKET_DELTA_START, "boot_map_bucket_delta"),
+                              (DIRECT_BUCKET_DELTA_START, "direct_map_install_bucket_delta")):
+            for offset in (0, 45, 82):
+                changed = bytearray(kernel)
+                changed[start + offset] ^= 0x01
+                with self.subTest(symbol=symbol, offset=offset):
+                    with self.assertRaisesRegex(ValueError, f"linked {symbol} differs"):
+                        validate_kernel(bytes(changed), map_text)
+
+    def test_both_helpers_count_as_certified(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        regions = {r["symbol"]: r for r in validate_kernel(kernel, map_text)["coverage"]["regions"]}
+        for symbol in ("boot_map_bucket_delta", "direct_map_install_bucket_delta"):
+            self.assertGreaterEqual(regions[symbol]["certified"], 83)
+
+    def test_certificate_occurs_in_both_assembled_sources(self) -> None:
+        import shutil
+        import subprocess
+        nasm = shutil.which("nasm")
+        if nasm is None:
+            self.skipTest("nasm is not installed")
+        root = Path(__file__).resolve().parents[1]
+        certificate = bytes.fromhex(BUCKET_DELTA_HEX.read_text(encoding="ascii"))
+        with tempfile.TemporaryDirectory() as temporary:
+            for source in ("kernel/mm/boot_map.asm", "kernel/mm/direct_map_install.asm"):
+                obj = Path(temporary) / (Path(source).stem + ".o")
+                subprocess.run([nasm, "-f", "elf64", "-I", str(root) + "/", "-o", str(obj),
+                                str(root / source)], check=True)
+                self.assertIn(certificate, obj.read_bytes())
 
 
 if __name__ == "__main__":

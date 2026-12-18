@@ -81,6 +81,7 @@ ELF_INTERPRETER_PATH_COPY_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfInterp
 ELF_INTERPRETER_PAIR_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfInterpreterPair.hex"
 PAGING_CANONICAL_HEX = ROOT / "formal" / "ProjectAssembly" / "PagingCanonical.hex"
 RANGES_DISJOINT_HEX = ROOT / "formal" / "ProjectAssembly" / "RangesDisjoint.hex"
+BUCKET_DELTA_HEX = ROOT / "formal" / "ProjectAssembly" / "BucketDelta.hex"
 ELF_INTERPRETER_REBASE_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfInterpreterPlacement.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
@@ -2072,6 +2073,17 @@ def validate_ranges_disjoint(kernel: bytes, map_text: str, text_start: int, text
         fail("linked range-disjointness check differs from its Lean certificate")
 
 
+def validate_bucket_delta(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind both byte-identical bucket-delta helpers to BucketDelta.lean."""
+    expected = bytes.fromhex(BUCKET_DELTA_HEX.read_text(encoding="ascii"))
+    for symbol in ("boot_map_bucket_delta", "direct_map_install_bucket_delta"):
+        start = _map_value(map_text, symbol)
+        if len(expected) != 83 or not text_start <= start < start + 83 <= text_end:
+            fail(f"{symbol} certificate window is invalid")
+        if kernel[start:start + 83] != expected:
+            fail(f"linked {symbol} differs from its Lean certificate")
+
+
 def validate_elf_interpreter_rebase(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Bind the linked interpreter-address addition to its Lean certificate."""
     start = _map_value(
@@ -2225,6 +2237,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_elf_interpreter_rebase(kernel, map_text, text_address, text_address + text_size)
     validate_paging_canonical(kernel, map_text, text_address, text_address + text_size)
     validate_ranges_disjoint(kernel, map_text, text_address, text_address + text_size)
+    validate_bucket_delta(kernel, map_text, text_address, text_address + text_size)
     coverage = certificate_coverage(kernel.read_ranges, map_text, text_address, text_address + text_size)
     kernel = plain_kernel
 
