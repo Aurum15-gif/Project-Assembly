@@ -6,7 +6,7 @@ name: Revert red main
 
 on:
   workflow_run:
-    workflows: ["Native build and UEFI boot validation"]
+    workflows: ["Native build and UEFI boot validation (hosted)"]
     types: [completed]
 
 permissions:
