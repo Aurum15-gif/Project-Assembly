@@ -38,9 +38,26 @@ theorem at_base_store_writes_zero (memory : ByteMemory) (r14 i : Nat)
     (by omega) (by omega)]
   simp [digit]
 
+/-- Trusted x86 instruction interpretation for the one certified opcode:
+when the linked byte window is exactly the MOV-immediate encoding above,
+its memory effect is the eight-byte zero store at R14+104. The ISA decoder
+and hardware execution semantics are not proved by this project theorem. -/
+def executeCertifiedInstruction (instruction : List Nat)
+    (memory : ByteMemory) (r14 : Nat) : ByteMemory :=
+  if instruction = atBaseStoreImage then executeAtBaseStore memory r14 else memory
+
 theorem linked_instruction_matches {kernel : List Nat} {atBase : Nat}
     (linked : Linked kernel atBase) :
     (kernel.drop atBase).take 8 = atBaseStoreImage :=
   linked.storeBytes
+
+theorem linked_at_base_store_writes_zero {kernel : List Nat} {atBase : Nat}
+    (linked : Linked kernel atBase) (memory : ByteMemory) (r14 i : Nat)
+    (inside : i < 8) :
+    executeCertifiedInstruction ((kernel.drop atBase).take 8) memory r14
+      (r14 + 104 + i) = 0 := by
+  rw [linked.storeBytes]
+  simpa [executeCertifiedInstruction, atBaseStoreImage] using
+    at_base_store_writes_zero memory r14 i inside
 
 end ProjectAssembly.ElfStackAtBase
