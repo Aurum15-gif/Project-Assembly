@@ -310,15 +310,16 @@ def build_load_plan(image: bytes | bytearray | memoryview) -> LoadPlan:
         raise ElfPlanError(ELF64_STATUS_INVALID, "entry point is not in an executable PT_LOAD segment")
 
     if e_type == ELF64_ET_DYN:
-        if interpreter_offset is None or dynamic_offset is None or dynamic_virtual_address is None:
-            raise ElfPlanError(ELF64_STATUS_UNSUPPORTED, "ET_DYN execution requires one PT_INTERP and one PT_DYNAMIC")
-        interpreter_mapped = any(
-            interpreter_offset >= segment.file_offset
-            and interpreter_offset + interpreter_size <= segment.file_offset + segment.file_size
-            for segment in segments
-        )
-        if not interpreter_mapped:
-            raise ElfPlanError(ELF64_STATUS_INVALID, "PT_INTERP bytes are not covered by a file-backed PT_LOAD")
+        if dynamic_offset is None or dynamic_virtual_address is None:
+            raise ElfPlanError(ELF64_STATUS_UNSUPPORTED, "ET_DYN images require one PT_DYNAMIC")
+        if interpreter_offset is not None:
+            interpreter_mapped = any(
+                interpreter_offset >= segment.file_offset
+                and interpreter_offset + interpreter_size <= segment.file_offset + segment.file_size
+                for segment in segments
+            )
+            if not interpreter_mapped:
+                raise ElfPlanError(ELF64_STATUS_INVALID, "PT_INTERP bytes are not covered by a file-backed PT_LOAD")
         dynamic_mapped = any(
             dynamic_virtual_address >= segment.virtual_address
             and dynamic_virtual_address + dynamic_size <= segment.virtual_address + segment.memory_size
