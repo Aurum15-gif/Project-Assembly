@@ -54,6 +54,7 @@ NOT_EXECUTABLE_STATUS = 0x200 | 13
 MISSING_INTERPRETER_STATUS = 0xB00 | 2
 PT_INTERP_MISSING_STATUS = 0x420 | 2
 PT_INTERP_STATIC_STATUS = 0x450 | 3
+PT_INTERP_PERMISSION_STATUS = 0x430 | 13
 PT_INTERP_VALIDATED_STATUS = 0x460 | 3
 PT_INTERP_PATH = b"/lib64/ld-linux-x86-64.so.2\x00"
 SCRIPT = b"#!/init-link -x  y \nthe probe ignores this line\n"
@@ -70,6 +71,7 @@ class InitCase:
     dynamic_image: bool = False
     interpreter_present: bool = True
     static_interpreter: bool = False
+    interpreter_executable: bool = True
 
 
 CASES = (
@@ -79,6 +81,7 @@ CASES = (
     InitCase("missing-interpreter", 0o100755, None, MISSING_INTERPRETER_STATUS, MISSING_INTERPRETER_SCRIPT),
     InitCase("dynamic-interpreter-missing", 0o100755, None, PT_INTERP_MISSING_STATUS, dynamic_image=True, interpreter_present=False),
     InitCase("dynamic-interpreter-static", 0o100755, None, PT_INTERP_STATIC_STATUS, dynamic_image=True, static_interpreter=True),
+    InitCase("dynamic-interpreter-not-executable", 0o100755, None, PT_INTERP_PERMISSION_STATUS, dynamic_image=True, interpreter_executable=False),
     InitCase("dynamic-interpreter-valid", 0o100755, None, PT_INTERP_VALIDATED_STATUS, dynamic_image=True),
 )
 
@@ -112,7 +115,7 @@ def make_image(directory: Path, probe: Path, case: InitCase) -> Path:
                 interpreter.write_bytes(make_dynamic_pie(interpreter=None))
             commands += [
                 f"write {interpreter} /lib64/ld-linux-x86-64.so.2",
-                "set_inode_field /lib64/ld-linux-x86-64.so.2 mode 0100755",
+                "set_inode_field /lib64/ld-linux-x86-64.so.2 mode " + ("0100755" if case.interpreter_executable else "0100644"),
                 "set_inode_field /lib64/ld-linux-x86-64.so.2 uid 0",
                 "set_inode_field /lib64/ld-linux-x86-64.so.2 gid 0",
             ]
