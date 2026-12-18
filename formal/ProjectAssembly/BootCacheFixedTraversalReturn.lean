@@ -55,7 +55,11 @@ theorem fixed_selection_geometry (a : Nat) (inside : a < 1048576)
     (chosen a).reg < 11 ∧ (chosen a).slot < 8 ∧
       a < (chosen a).next ∧ (chosen a).next ≤ 1048576 := by
   by_cases h64 : a < 524288
-  · rw [BootCacheFixedSelection.low_selection a h64]
+  · change (BootCacheFixedSelection.select BootCacheFixedSelection.specOperands a).reg < 11 ∧
+        (BootCacheFixedSelection.select BootCacheFixedSelection.specOperands a).slot < 8 ∧
+        a < (BootCacheFixedSelection.select BootCacheFixedSelection.specOperands a).next ∧
+        (BootCacheFixedSelection.select BootCacheFixedSelection.specOperands a).next ≤ 1048576
+    rw [BootCacheFixedSelection.low_selection a h64]
     obtain ⟨reg, slot, lower, upper⟩ :=
       BootCacheFixedSelection.fixed64_geometry a h64
     exact ⟨by omega, slot, lower, by omega⟩
@@ -68,7 +72,7 @@ theorem fixed_selection_geometry (a : Nat) (inside : a < 1048576)
         exact h512
       have eq : chosen a = BootCacheFixedSelection.select512
           BootCacheFixedSelection.specOperands a := by
-        simp only [chosen, BootCacheFixedSelection.select, if_neg first, if_pos second]
+        simp only [chosen, BootCacheFixedSelection.select, ite_eq_right first, ite_eq_left second]
       rw [eq]
       obtain ⟨reg, slot, lower, upper⟩ :=
         BootCacheFixedSelection.fixed512_geometry a (by omega) h512
@@ -83,7 +87,7 @@ theorem fixed_selection_geometry (a : Nat) (inside : a < 1048576)
         have eq : chosen a = BootCacheFixedSelection.select640
             BootCacheFixedSelection.specOperands a := by
           simp only [chosen, BootCacheFixedSelection.select, if_neg first,
-            if_neg second, if_pos third]
+            ite_eq_right second, ite_eq_left third]
         rw [eq]
         obtain ⟨reg, slot, lower, upper⟩ :=
           BootCacheFixedSelection.fixed640_geometry a (by omega) h640
@@ -94,7 +98,7 @@ theorem fixed_selection_geometry (a : Nat) (inside : a < 1048576)
         have eq : chosen a = BootCacheFixedSelection.select768
             BootCacheFixedSelection.specOperands a := by
           simp only [chosen, BootCacheFixedSelection.select, if_neg first,
-            if_neg second, if_neg third]
+            if_neg second, ite_eq_right third]
         rw [eq]
         have index := BootCacheFixedSelection.fixed768_index a (by omega) inside
         have boundary := BootCacheFixedSelection.fixed768_boundary a inside aligned
@@ -109,8 +113,12 @@ theorem linked_entry_routes_fixed64 {kernel : List Nat} {entry : Nat}
   rw [BootCacheSegmentEntry.linked_refines linked.prologue m i]
   have route := BootCacheSegmentEntry.route_fixed64 (entryLayout entry) i
     (initialFrame m i).mem on below
-  simp [BootCacheSegmentEntry.run, entryLayout,
-    BootCacheTraversalReturn.entryLayout, route, initialFrame]
+  rw [BootCacheSegmentEntry.linked_refines linked.prologue m i]
+  simp only [BootCacheSegmentEntry.run, initialFrame,
+    Option.some.injEq, Prod.mk.injEq]
+  constructor
+  · simpa [entryLayout, BootCacheTraversalReturn.entryLayout] using route
+  · rfl
 
 theorem linked_entry_routes_fixed512 {kernel : List Nat} {entry : Nat}
     (linked : Linked kernel entry) (m : ByteMemory) (i : BootCacheSegmentEntry.Inputs)
@@ -121,8 +129,12 @@ theorem linked_entry_routes_fixed512 {kernel : List Nat} {entry : Nat}
   rw [BootCacheSegmentEntry.linked_refines linked.prologue m i]
   have route := BootCacheSegmentEntry.route_fixed512 (entryLayout entry) i
     (initialFrame m i).mem on lo inside
-  simp [BootCacheSegmentEntry.run, entryLayout,
-    BootCacheTraversalReturn.entryLayout, route, initialFrame]
+  rw [BootCacheSegmentEntry.linked_refines linked.prologue m i]
+  simp only [BootCacheSegmentEntry.run, initialFrame,
+    Option.some.injEq, Prod.mk.injEq]
+  constructor
+  · simpa [entryLayout, BootCacheTraversalReturn.entryLayout] using route
+  · rfl
 
 theorem linked_entry_routes_fixed {kernel : List Nat} {entry : Nat}
     (linked : Linked kernel entry) (m : ByteMemory) (i : BootCacheSegmentEntry.Inputs)
@@ -208,7 +220,7 @@ theorem linked_fixed_scan_restores {kernel : List Nat} {entry : Nat}
   have geometry := fixed_selection_geometry i.address inside aligned
   have nextWidth : sel.next < 2^64 := by
     have upper : sel.next ≤ 1048576 := geometry.2.2.2
-    have limit : 1048576 < 2^64 := by norm_num
+    have limit : 1048576 < 2^64 := by decide
     exact lt_of_le_of_lt upper limit
   have separateLocal :
       BootCacheFixedSelection.wordAddress BootCacheFixedSelection.specOperands f sel + 8 ≤ f.rsp ∨
