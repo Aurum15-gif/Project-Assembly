@@ -116,8 +116,8 @@ theorem linked_entry_routes_fixed64 {kernel : List Nat} {entry : Nat}
   simp only [BootCacheSegmentEntry.run, initialFrame,
     Option.some.injEq, Prod.mk.injEq]
   constructor
-  · simpa [entryLayout, BootCacheTraversalReturn.entryLayout] using route
-  · rfl
+  · simpa [initialFrame, BootCacheSegmentEntry.frame, entryLayout, BootCacheTraversalReturn.entryLayout] using route
+  · trivial
 
 theorem linked_entry_routes_fixed512 {kernel : List Nat} {entry : Nat}
     (linked : Linked kernel entry) (m : ByteMemory) (i : BootCacheSegmentEntry.Inputs)
@@ -131,8 +131,8 @@ theorem linked_entry_routes_fixed512 {kernel : List Nat} {entry : Nat}
   simp only [BootCacheSegmentEntry.run, initialFrame,
     Option.some.injEq, Prod.mk.injEq]
   constructor
-  · simpa [entryLayout, BootCacheTraversalReturn.entryLayout] using route
-  · rfl
+  · simpa [initialFrame, BootCacheSegmentEntry.frame, entryLayout, BootCacheTraversalReturn.entryLayout] using route
+  · trivial
 
 theorem linked_entry_routes_fixed {kernel : List Nat} {entry : Nat}
     (linked : Linked kernel entry) (m : ByteMemory) (i : BootCacheSegmentEntry.Inputs)
@@ -219,14 +219,16 @@ theorem linked_fixed_scan_restores {kernel : List Nat} {entry : Nat}
   have nextWidth : sel.next < 2^64 := by
     have upper : sel.next ≤ 1048576 := geometry.2.2.2
     have limit : 1048576 < 2^64 := by decide
-    exact lt_of_le_of_lt upper limit
+    omega
   have separateLocal :
       BootCacheFixedSelection.wordAddress BootCacheFixedSelection.specOperands f sel + 8 ≤ f.rsp ∨
         f.rsp + 8 ≤ BootCacheFixedSelection.wordAddress BootCacheFixedSelection.specOperands f sel := by
     change word + 8 ≤ f.rsp ∨ i.rsp + 8 ≤ word at fixedWordSeparate
     rcases fixedWordSeparate with h | h
     · exact Or.inl h
-    · exact Or.inr (by rw [fRsp]; omega)
+    · exact Or.inr (by
+        rw [fRsp]
+        exact le_trans (by omega : i.rsp - 56 + 8 ≤ i.rsp + 8) h)
   have span0 : BootCacheSegmentReturn.SavedSpan
       (BootCacheSegmentEntry.saveFive m i.rsp i.regs) f.mem i.rsp := by
     simpa [f, initialFrame, BootCacheSegmentEntry.frame] using
@@ -268,7 +270,7 @@ theorem linked_fixed_scan_restores {kernel : List Nat} {entry : Nat}
     change BootCacheFixedSelection.typeValue BootCacheFixedSelection.specOperands f
       (BootCacheFixedSelection.select BootCacheFixedSelection.specOperands f.regs.r13) = _
     rw [selEq]
-    simpa [word, selectedWord, chosen, f, initialFrame, BootCacheSegmentEntry.frame] using
+    simpa [word, selectedWord, chosen, f, initialFrame, BootCacheSegmentEntry.frame, selEq] using
       typeSnapshot
   have outMemEq : out.frame.mem = BootCacheFixedSelection.outputWrite f sel := by
     change BootCacheFixedSelection.outputWrite f
@@ -334,7 +336,7 @@ theorem linked_fixed_scan_restores {kernel : List Nat} {entry : Nat}
   constructor
   · exact ⟨rcxExact, rdxExact⟩
   constructor
-  · simpa [f, word, selectedWord, chosen, initialFrame, BootCacheSegmentEntry.frame] using
+  · simpa [f, word, selectedWord, chosen, initialFrame, BootCacheSegmentEntry.frame, selEq] using
       raxExact
   constructor
   · exact outR14
