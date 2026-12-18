@@ -243,7 +243,8 @@ theorem accepted_spec (c : Context) (h : Accepted c) :
   rcases h.typeValid with hUc | hWt | hWp | hWb
   all_goals
     have hTypeMod : c.baseRaw % word32 % 256 = c.baseRaw % 256 := by omega
-    simp_all only [run, runGuard, guardListing, execute, initial, hTypeMod]
+    simp_all only [run, runGuard, guardListing, execute, initial,
+      h.maskReserved, h.baseReserved, hTypeMod]
     simp [runNormalization, normalizationListing, execute,
       normalizedSize, normalizedBase, normalizedEnd,
       h.sizeNoCarry, h.sizeNonzero, h.sizePowerOfTwo,
