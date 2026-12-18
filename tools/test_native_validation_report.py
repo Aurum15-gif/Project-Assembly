@@ -133,6 +133,7 @@ class NativeValidationReportTests(unittest.TestCase):
         self.assertEqual(report["step_outcomes"]["qemu_mce_test"], "not_reported")
         self.assertEqual(report["step_outcomes"]["qemu_double_fault_test"], "not_reported")
         self.assertEqual(report["step_outcomes"]["qemu_user_write_return_test"], "not_reported")
+        self.assertEqual(report["step_outcomes"]["debian_login_shell_test"], "not_reported")
         self.assertFalse(report["nmi_delivery_verified"])
         self.assertFalse(report["mce_delivery_verified"])
         self.assertFalse(report["double_fault_delivery_verified"])
@@ -140,6 +141,21 @@ class NativeValidationReportTests(unittest.TestCase):
         self.assertFalse(report["native_build_verified"])
         self.assertFalse(report["virtual_boot_verified"])
 
+    def test_debian_login_shell_outcome_and_serial_log_are_recorded(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            build = Path(temporary) / "build"
+            build.mkdir(parents=True)
+            (build / "debian-test.serial.log").write_text(
+                "PA_DEBIAN_LOGIN_OK\\n", encoding="ascii"
+            )
+            report = report_module.collect_report(
+                build_dir=build, root=Path(temporary),
+                environ=self._empty_env(NATIVE_STEP_DEBIAN_TEST="success"),
+            )
+        self.assertEqual(report["step_outcomes"]["debian_login_shell_test"], "success")
+        artifact = next(item for item in report["artifacts"] if item["path"] == "debian-test.serial.log")
+        self.assertTrue(artifact["exists"])
+        self.assertEqual(artifact["status"], "present")
     def test_artifact_manifest_records_size_and_sha256(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             build = Path(temporary) / "build"
