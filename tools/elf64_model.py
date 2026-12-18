@@ -1,4 +1,4 @@
-"""Reference model for the bounded ELF64 static-executable load-plan validator."""
+"""Reference model for bounded ELF64 ET_EXEC and PIE ET_DYN load planning."""
 
 from __future__ import annotations
 
