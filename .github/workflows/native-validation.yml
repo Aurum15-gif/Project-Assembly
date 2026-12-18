@@ -291,9 +291,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .lake/build
-          key: lean-build-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ github.sha }}
+          key: lean-build-v2-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ github.sha }}
           restore-keys: |
-            lean-build-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-
+            lean-build-v2-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-
       # include_str certificates are not Lake inputs; drop the cached result of
       # every module that embeds a certificate different from the restored manifest.
       - name: Re-check modules whose certificates changed
@@ -309,6 +309,8 @@ jobs:
           axiom-audit: true
           axiom-audit-root: ProjectAssembly
           axiom-audit-allow: "propext,Classical.choice,Quot.sound"
+          # A second restore here would overwrite certificate invalidation.
+          use-github-cache: false
           use-mathlib-cache: false
       - name: Verify rejection of an unchecked proof fixture
         if: ${{ steps.scope.outputs.lean == 'true' }}
@@ -318,7 +320,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: .lake/build
-          key: lean-build-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ github.sha }}
+          key: lean-build-v2-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ github.sha }}
 
 
   # One-time bootstrap: the workflow_run listener on main still names the old

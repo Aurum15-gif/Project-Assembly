@@ -83,6 +83,7 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         self.assertLess(scope, restores[0])
         self.assertLess(restores[0], invalidate)
         self.assertLess(invalidate, build)
+        self.assertIs(steps[build]["with"]["use-github-cache"], False)
         # Save only after the proof build and the negative fixture succeed.
         self.assertGreater(saves[0], fixture)
         for index in (restores[0], invalidate, build, fixture, saves[0]):

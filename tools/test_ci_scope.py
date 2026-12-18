@@ -39,6 +39,11 @@ class CiScopeTests(unittest.TestCase):
                          {"host": True, "boot": True, "lean": True})
 
 
+    def test_init_boot_inputs_select_qemu(self):
+        for path in ("tools/test_elf64.py", "tools/elf64_model.py",
+                     "tools/fixtures/init_probe.asm", "tools/fixtures/dynamic_interpreter_entry.asm"):
+            self.assertTrue(classify([path])["boot"], path)
+
     def test_scope_and_cache_tools_require_lean(self):
         for name in ("ci_scope", "invalidate_certificate_modules"):
             self.assertTrue(classify([f"tools/{name}.py"])["lean"])

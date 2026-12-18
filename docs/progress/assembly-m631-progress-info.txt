@@ -26,3 +26,9 @@ manifest, including when the latest successful cache predates the parent.
 Validation: 20e0371 failed the obsolete QEMU condition assertion. The
 corrected workflow requires both build success and boot scope. Consult
 Actions for the new head. No local validation was run.
+
+Run 50407429091 restored lean-action's built-in Lake cache after the
+certificate invalidator. Disable that second restore and version the
+explicit cache namespace so no such entry is reused. The first build
+per cache scope may therefore be cold. Include the QEMU init fixture
+sources and imported ELF generators among boot inputs.
