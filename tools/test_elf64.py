@@ -1325,7 +1325,7 @@ class Elf64CombinedPagePlanTests(unittest.TestCase):
         self.assertEqual(combined.entry_point, main.entry_point)
         self.assertEqual(combined.image_size, max(main.image_size, interpreter.image_size))
         self.assertEqual(combined.total_page_count, main.total_page_count + interpreter.total_page_count)
-        self.assertEqual(combined.segments, main.segments + interpreter.segments)
+        self.assertEqual(combined.segments, main.segments + tuple(replace(segment, source_index=1) for segment in interpreter.segments))
 
     def test_rejects_cross_image_page_overlap(self) -> None:
         main = build_page_plan(build_load_plan(make_dynamic_pie()))
@@ -1415,7 +1415,7 @@ class Elf64MultiSourceBackingTests(unittest.TestCase):
         with self.assertRaises(ElfPlanError):
             materialize_page_backing_sources((main_image,), combined)
         with self.assertRaises(ElfPlanError):
-            materialize_page_backing_sources((main_image, interpreter_image[:-1]), combined)
+            materialize_page_backing_sources((main_image, interpreter_image[:0x20FF]), combined)
 
 
 class ProcessStartTests(unittest.TestCase):
