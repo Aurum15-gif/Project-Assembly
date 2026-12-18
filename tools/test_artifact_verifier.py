@@ -2013,8 +2013,8 @@ class ArtifactVerifierTests(unittest.TestCase):
             (CACHE_CAPTURE_VARIABLE_WC, "capture_variable_wc"),
             (CACHE_CAPTURE_MTRR_ERROR, "capture_mtrr_error"),
         ):
-            old = f"{target:x} {target:x} 0 1 cache_policy_capture.{symbol}\\n"
-            new = f"{target + 1:x} {target + 1:x} 0 1 cache_policy_capture.{symbol}\\n"
+            old = f"{target:x} {target:x} 0 1 cache_policy_capture.{symbol}\n"
+            new = f"{target + 1:x} {target + 1:x} 0 1 cache_policy_capture.{symbol}\n"
             bad = map_text.replace(old, new)
             self.assertNotEqual(bad, map_text)
             with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "branch target"):

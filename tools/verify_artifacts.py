@@ -1723,7 +1723,7 @@ def validate_boot_cache_capture_variable_normalize(kernel: bytes, map_text: str,
         expected_target = _map_value(map_text, "cache_policy_capture." + symbol)
         if target != expected_target or not text_start <= target < text_end:
             fail("cache capture variable-normalize branch target disagrees with linker map")
-        raw[pos:pos + width] = b"\\0" * width
+        raw[pos:pos + width] = b"\0" * width
     if raw != expected:
         fail("linked cache capture variable-normalize slice differs from certificate")
 
