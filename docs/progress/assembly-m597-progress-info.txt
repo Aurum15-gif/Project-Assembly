@@ -28,6 +28,9 @@ those two ELF shapes without pretending that either image can yet execute.
   and page-plan metadata integrity.
 - Add a linked synthetic ET_DYN/PT_INTERP/PT_DYNAMIC image and run the actual
   NASM byte-plan and page-plan builders during every Stage 7 boot.
+- Classify the explicit `kernel_run_init` dynamic-execution guard separately
+  from a kernel fatal: the expected status is `0x413` (`0x410` init stage plus
+  `ELF64_STATUS_UNSUPPORTED`), reported as `DYNAMIC_EXECUTION_BLOCKED`.
 - Keep `kernel_run_init` from entering an ET_DYN or interpreter-bearing main
   image until the separate interpreter image is mapped and `AT_BASE` is
   populated.
@@ -44,13 +47,23 @@ claim formal verification of the ELF loader.
 
 ## Validation
 
-Pending exact-head GitHub Actions:
-- Host ELF64 model and malformed-input regression tests.
-- Native assembly/link and the linked ET_DYN byte/page-plan QEMU fixture.
-- Existing static ET_EXEC, CPL3, normal boot and fault-delivery regressions.
-- Lean warning-as-error build, theorem axiom audit and unchecked-proof
-  rejection fixture.
+GitHub Actions run `50256839317` checked PR head
+`a57dc60c77d35b1b923638d170685c2f394a5bcf` (the hosted runner checked out
+merge commit `f14c35ac3b5f6c2268c77658f5866aef0055c684`). Both required jobs
+passed:
 
-The Debian login-shell diagnostic remains non-blocking and Stage 7 remains
-incomplete until the unmodified userland reaches an authenticated login and
-shell command output.
+- Native build, link, host audit/boot tests, build-transaction, firmware and
+  memory validation passed.
+- QEMU/OVMF boot and the linked ET_DYN byte/page-plan fixture passed.
+- CPL3 bad-write-return and invalid-exit-status tests passed.
+- NMI, machine-check and double-fault IST1 delivery tests passed.
+- Lean warning-as-error build, theorem axiom audit and unchecked-proof
+  rejection fixture passed.
+- The optional Debian diagnostic returned
+  `DYNAMIC_EXECUTION_BLOCKED` with status `0x413`. This is the expected
+  guard, not a successful login-shell test; Stage 7 remains incomplete.
+
+The Lean job validates the repository's existing proof suite. It does not
+provide a linked-image refinement proof for the new ELF64 NASM parser and
+page planner; that implementation gap remains open and no formal-verification
+claim is made for those paths.
