@@ -43,7 +43,7 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         step = self.source.split("      - name: Run bounded host validation groups in parallel", 1)[1].split("      - name:", 1)[0]
         for target in ("check-audit", "check-boot", "check-build-transaction", "check-firmware", "check-memory"):
             with self.subTest(target=target):
-                self.assertIn(f"make {target} &", step)
+                self.assertIn(f"run_group {target} &", step)
         for output in ("audit", "boot_tests", "build_transaction", "firmware", "memory"):
             with self.subTest(output=output):
                 self.assertIn(f'"{output}=$outcome"', step)
