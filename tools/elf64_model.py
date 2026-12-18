@@ -1195,8 +1195,8 @@ def combine_page_plans(main: PagePlan, interpreter: PagePlan) -> PagePlan:
     if not entry_is_executable(main) or not entry_is_executable(interpreter):
         raise ElfPlanError(ELF64_STATUS_INVALID, "main/interpreter entry is not executable")
 
-    if any(segment.source_index != 0 for segment in main.segments):
-        raise ElfPlanError(ELF64_STATUS_INVALID, "main image has a non-main source index")
+    if any(segment.source_index != 0 for segment in (*main.segments, *interpreter.segments)):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "input page plans already carry a source index")
     interpreter_segments = tuple(replace(segment, source_index=1) for segment in interpreter.segments)
     return PagePlan(
         max(main.image_size, interpreter.image_size),
@@ -1220,6 +1220,8 @@ def materialize_page_backing_sources(
     if not isinstance(sources, (tuple, list)) or not 1 <= len(sources) <= 2:
         raise ElfPlanError(ELF64_STATUS_INVALID, "invalid ELF64 backing source table")
     images = tuple(memoryview(source) for source in sources)
+    if any(len(image) < ELF64_EHDR_SIZE for image in images):
+        raise ElfPlanError(ELF64_STATUS_BOUNDS, "a backing source is shorter than an ELF header")
     if not plan.segments or len(plan.segments) > ELF64_MAX_LOAD_SEGMENTS:
         raise ElfPlanError(ELF64_STATUS_INVALID, "invalid ELF64 page-plan segment count")
     if plan.total_page_count <= 0 or plan.total_page_count > ELF64_MAX_USER_PAGES:
@@ -1269,6 +1271,8 @@ def materialize_page_backing_sources(
 
 def materialize_page_backing(image: bytes | bytearray | memoryview, plan: PagePlan) -> tuple[bytes, ...]:
     """Single-image compatibility wrapper for the multi-source materializer."""
+    if not isinstance(plan, PagePlan) or len(memoryview(image)) < plan.image_size:
+        raise ElfPlanError(ELF64_STATUS_BOUNDS, "source image is shorter than the validated plan")
     return materialize_page_backing_sources((image,), plan)
 
 
