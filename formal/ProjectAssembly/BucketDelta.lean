@@ -12,6 +12,12 @@ bucket (zero on error). The proof decodes and executes the certified bytes
 with `X86Subset`.
 -/
 
+
+-- The case-split proofs share one simp set across branches, so some
+-- arguments are unused on some branches. Only this style linter is off;
+-- every proof is still checked and the axiom audit still applies.
+set_option linter.unusedSimpArgs false
+
 namespace ProjectAssembly.BucketDelta
 
 open ProjectAssembly.X86Subset

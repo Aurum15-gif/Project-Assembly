@@ -10,6 +10,12 @@ info, RSI = root PA, EDX = 1 page and ECX = owner 2; for any other owner it
 returns 0. The verifier checks that the JMP lands on `page_allocator_release`.
 -/
 
+
+-- The case-split proofs share one simp set across branches, so some
+-- arguments are unused on some branches. Only this style linter is off;
+-- every proof is still checked and the axiom audit still applies.
+set_option linter.unusedSimpArgs false
+
 namespace ProjectAssembly.ProcessRootRelease
 
 open ProjectAssembly.X86Subset

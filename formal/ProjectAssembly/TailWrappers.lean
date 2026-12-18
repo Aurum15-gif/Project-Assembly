@@ -15,6 +15,12 @@ Trusted: the X86Subset decoder and effects, the assembler and post-link
 binding. The jump targets themselves are separate functions.
 -/
 
+
+-- The case-split proofs share one simp set across branches, so some
+-- arguments are unused on some branches. Only this style linter is off;
+-- every proof is still checked and the axiom audit still applies.
+set_option linter.unusedSimpArgs false
+
 namespace ProjectAssembly.TailWrappers
 
 open ProjectAssembly.X86Subset

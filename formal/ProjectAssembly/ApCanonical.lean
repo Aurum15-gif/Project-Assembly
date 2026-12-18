@@ -9,6 +9,12 @@ is canonical for that width. The specification and the SHL/SAR round-trip
 lemmas are shared with `PagingCanonical`.
 -/
 
+
+-- The case-split proofs share one simp set across branches, so some
+-- arguments are unused on some branches. Only this style linter is off;
+-- every proof is still checked and the axiom audit still applies.
+set_option linter.unusedSimpArgs false
+
 namespace ProjectAssembly.ApCanonical
 
 open ProjectAssembly.X86Subset

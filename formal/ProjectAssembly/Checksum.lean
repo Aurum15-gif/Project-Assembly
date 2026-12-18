@@ -11,6 +11,12 @@ length 1 ≤ n < 2^32 whose bytes do not wrap the address space, the loop runs
 exactly n iterations and returns the byte sum modulo 256.
 -/
 
+
+-- The case-split proofs share one simp set across branches, so some
+-- arguments are unused on some branches. Only this style linter is off;
+-- every proof is still checked and the axiom audit still applies.
+set_option linter.unusedSimpArgs false
+
 namespace ProjectAssembly.Checksum
 
 open ProjectAssembly.X86Subset
