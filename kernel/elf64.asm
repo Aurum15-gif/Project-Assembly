@@ -1871,8 +1871,8 @@ kernel_elf64_materialize_backing:
     jb .back_input
     add rdx, rsi
     jc .back_input
-    ; Source buffers may be equal only if the caller deliberately supplies
-    ; the same immutable image twice; partial overlap is never meaningful.
+    ; The two source images must be disjoint; partial or exact aliasing
+    ; would make per-image provenance ambiguous.
     mov rax, [rsp + BACK_LOCAL_SOURCE_BASE]
     add rax, [rsp + BACK_LOCAL_SOURCE_SIZE]
     jc .back_input
