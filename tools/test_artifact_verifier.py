@@ -85,6 +85,7 @@ from verify_artifacts import (
     ELF_INTERPRETER_PAIR_HEX,
     ECAM_WIDTH_HEX,
     PAGING_CANONICAL_HEX,
+    BUCKET_DELTA_TAIL_HEX,
     ELF_INTERPRETER_REBASE_HEX,
     KERNEL_MAGIC,
     main as verify_main,
@@ -183,6 +184,8 @@ ELF_INTERPRETER_REBASE_START = 0x48080
 ELF_RELATIVE_RELOCATION_STORE_START = 0x480A0
 ECAM_WIDTH_START = 0x48200
 PAGING_CANONICAL_START = 0x48300
+BOOT_BUCKET_START = 0x48280
+DIRECT_BUCKET_START = 0x48380
 ELF_INTERPRETER_BASE_PUBLISH_START = 0x1208
 ELF_INTERPRETER_ENTRY_STORE_START = 0x1210
 LINUX_TASK_IDENTITY_BASE_START = 0x1220
@@ -634,6 +637,10 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (ELF_RELATIVE_RELOCATION_STORE_START, "kernel_elf64_apply_relative_relocations.relative_relocation_store_instruction"),
         (ECAM_WIDTH_START, "pcie_ecam_validate_physical_address"),
         (PAGING_CANONICAL_START, "paging_smp_is_canonical"),
+        (BOOT_BUCKET_START, "boot_map_bucket_delta"),
+        (BOOT_BUCKET_START + 55, "boot_map_bucket_delta.bucket_first"),
+        (DIRECT_BUCKET_START, "direct_map_install_bucket_delta"),
+        (DIRECT_BUCKET_START + 55, "direct_map_install_bucket_delta.bucket_clamp_done"),
     )
     at_base_store = bytes.fromhex(ELF_STACK_AT_BASE_HEX.read_text(encoding="ascii"))
     image[ELF_STACK_AT_BASE_START:ELF_STACK_AT_BASE_START + len(at_base_store)] = at_base_store
@@ -641,6 +648,9 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     image[ELF_INTERPRETER_PATH_COPY_START:ELF_INTERPRETER_PATH_COPY_START + len(interpreter_path_copy)] = interpreter_path_copy
     ecam_width = bytes.fromhex(ECAM_WIDTH_HEX.read_text(encoding="ascii"))
     image[ECAM_WIDTH_START:ECAM_WIDTH_START + len(ecam_width)] = ecam_width
+    bucket_tail = bytes.fromhex(BUCKET_DELTA_TAIL_HEX.read_text(encoding="ascii"))
+    for start in (BOOT_BUCKET_START, DIRECT_BUCKET_START):
+        image[start + 37:start + 37 + len(bucket_tail)] = bucket_tail
     paging_canonical = bytes.fromhex(PAGING_CANONICAL_HEX.read_text(encoding="ascii"))
     image[PAGING_CANONICAL_START:PAGING_CANONICAL_START + len(paging_canonical)] = paging_canonical
     interpreter_pair = bytes.fromhex(ELF_INTERPRETER_PAIR_HEX.read_text(encoding="ascii"))
@@ -2495,6 +2505,24 @@ class PagingCanonicalCertificateTests(unittest.TestCase):
             subprocess.run([nasm, "-f", "elf64", "-I", str(root) + "/", "-o", str(obj),
                             str(root / "kernel/mm/paging_smp.asm")], check=True)
             self.assertIn(bytes.fromhex(PAGING_CANONICAL_HEX.read_text(encoding="ascii")), obj.read_bytes())
+
+
+class BucketDeltaTailCertificateTests(unittest.TestCase):
+    def test_both_tails_count_as_certified(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        regions = {r["symbol"]: r for r in validate_kernel(kernel, map_text)["coverage"]["regions"]}
+        for name in ("boot_map_bucket_delta", "direct_map_install_bucket_delta"):
+            self.assertEqual(regions[name]["certified"], 36)
+
+    def test_every_changed_tail_byte_is_rejected(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for start in (BOOT_BUCKET_START, DIRECT_BUCKET_START):
+            for offset in range(36):
+                with self.subTest(start=start, offset=offset):
+                    changed = bytearray(kernel)
+                    changed[start + 37 + offset] ^= 1
+                    with self.assertRaisesRegex(ValueError, "bucket-delta tail differs"):
+                        validate_kernel(bytes(changed), map_text)
 
 
 if __name__ == "__main__":

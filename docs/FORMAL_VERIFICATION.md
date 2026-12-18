@@ -3269,3 +3269,19 @@ uses it to prove all 40 bytes of `paging_smp_is_canonical`: it returns 1
 exactly for width 48 or 57 and an address canonical for that width. Trusted:
 the subset's decoder and effects, the assembler, post-link binding and RET.
 
+
+## Bucket-delta clamp and count tail (M632, validation pending)
+
+`BucketDeltaTail.lean` models the 36-byte common instruction window from
+TEST R8D,R8D through the two successful RET boundaries in both
+`boot_map_bucket_delta` and `direct_map_install_bucket_delta`. The post-link
+verifier checks the exact bytes at each entry plus 37 and confirms the
+clamp join label at window offset 18. The proof target is the natural-number
+count of buckets after a possible previous last bucket, including wrap of
+INC R10 with ZF set. Inputs are the incoming first/last/previous bucket
+numbers and the low-DWORD validity predicate. Previous must fit a word;
+last+1 must fit a word. The certificate is an instruction-boundary scalar
+model, not an independent general x86 decoder. Preceding interval guards,
+shifts, the RDX publication, caller provenance, RET stack transfer, hardware
+semantics and all unrelated production code remain unproved. No production
+instructions or existing tests are removed. Exact-head CI is pending.
