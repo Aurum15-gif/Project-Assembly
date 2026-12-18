@@ -12403,7 +12403,32 @@ kernel_run_init:
     call kernel_elf64_combine_page_plans
     test eax, eax
     jnz .init_failed_status
-    mov ebx, 0x483
+
+    ; M604: materialize the combined page plan from the original main and
+    ; interpreter buffers in one allocator/page-access generation operation.
+    mov dword [rel kernel_elf64_backing_sources + ELF64_BACKING_SOURCE_TABLE.source_count], ELF64_BACKING_SOURCE_COUNT
+    mov dword [rel kernel_elf64_backing_sources + ELF64_BACKING_SOURCE_TABLE.flags], ELF64_BACKING_SOURCE_TABLE_VALID
+    mov qword [rel kernel_elf64_backing_sources + ELF64_BACKING_SOURCE_TABLE.reserved], 0
+    mov rax, [r14 + EXT4_NODE.data]
+    mov [rel kernel_elf64_backing_sources + ELF64_BACKING_SOURCE_TABLE.sources + ELF64_BACKING_SOURCE.image_base], rax
+    mov eax, [r14 + EXT4_NODE.size]
+    mov [rel kernel_elf64_backing_sources + ELF64_BACKING_SOURCE_TABLE.sources + ELF64_BACKING_SOURCE.image_size], rax
+    mov rax, [r12 + EXT4_NODE.data]
+    mov [rel kernel_elf64_backing_sources + ELF64_BACKING_SOURCE_TABLE.sources + ELF64_BACKING_SOURCE_size + ELF64_BACKING_SOURCE.image_base], rax
+    mov eax, [r12 + EXT4_NODE.size]
+    mov [rel kernel_elf64_backing_sources + ELF64_BACKING_SOURCE_TABLE.sources + ELF64_BACKING_SOURCE_size + ELF64_BACKING_SOURCE.image_size], rax
+
+    mov ebx, 0x484
+    mov rdi, [r14 + EXT4_NODE.data]
+    lea rsi, [rel kernel_elf64_combined_page_plan]
+    lea rdx, [rel kernel_elf64_combined_backing_plan]
+    lea rcx, [rel kernel_elf64_backing_context]
+    lea r8, [rel kernel_elf64_backing_sources]
+    call kernel_elf64_materialize_backing
+    test eax, eax
+    jnz .init_failed_status
+    cmp dword [rel kernel_elf64_combined_backing_plan + ELF64_BACKING_PLAN.flags], ELF64_BACKING_PLAN_FLAG_VALID
+    jne .init_failed_status
     mov eax, ELF64_STATUS_UNSUPPORTED
     jmp .init_failed_status
 .init_pt_interp_invalid:
@@ -23288,6 +23313,12 @@ kernel_elf64_interpreter_page_plan:
 alignb 16
 kernel_elf64_combined_page_plan:
     resb ELF64_PAGE_PLAN_size
+alignb 16
+kernel_elf64_combined_backing_plan:
+    resb ELF64_BACKING_PLAN_size
+alignb 16
+kernel_elf64_backing_sources:
+    resb ELF64_BACKING_SOURCE_TABLE_size
 alignb 16
 kernel_elf64_test_overlap_plan:
     resb ELF64_LOAD_PLAN_size
