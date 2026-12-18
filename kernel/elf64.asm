@@ -1490,35 +1490,35 @@ kernel_elf64_combine_page_plans:
     mov r13, rsi
     mov r14, rdx
     test r12, r12
-    jz .combine_invalid_header
+    jz .combine_invalid
     test r13, r13
-    jz .combine_invalid_header
+    jz .combine_invalid
     test r14, r14
-    jz .combine_invalid_header
+    jz .combine_invalid
     test r12, 15
-    jnz .combine_invalid_header
+    jnz .combine_invalid
     test r13, 15
-    jnz .combine_invalid_header
+    jnz .combine_invalid
     test r14, 15
-    jnz .combine_invalid_header
+    jnz .combine_invalid
     cmp dword [r12 + ELF64_PAGE_PLAN.flags], ELF64_PAGE_PLAN_FLAG_VALID
-    jne .combine_invalid_header
+    jne .combine_invalid
     cmp dword [r13 + ELF64_PAGE_PLAN.flags], ELF64_PAGE_PLAN_FLAG_VALID
-    jne .combine_invalid_header
+    jne .combine_invalid
     cmp qword [r12 + ELF64_PAGE_PLAN.reserved], 0
-    jne .combine_invalid_header
+    jne .combine_invalid
     cmp qword [r12 + ELF64_PAGE_PLAN.reserved2], 0
-    jne .combine_invalid_header
+    jne .combine_invalid
     cmp qword [r13 + ELF64_PAGE_PLAN.reserved], 0
-    jne .combine_invalid_header
+    jne .combine_invalid
     cmp qword [r13 + ELF64_PAGE_PLAN.reserved2], 0
-    jne .combine_invalid_header
+    jne .combine_invalid
     mov r15d, [r12 + ELF64_PAGE_PLAN.segment_count]
     mov ebx, [r13 + ELF64_PAGE_PLAN.segment_count]
     test r15d, r15d
-    jz .combine_invalid_header
+    jz .combine_invalid
     test ebx, ebx
-    jz .combine_invalid_header
+    jz .combine_invalid
     cmp r15d, ELF64_MAX_LOAD_SEGMENTS
     ja .combine_capacity
     cmp ebx, ELF64_MAX_LOAD_SEGMENTS
@@ -1531,10 +1531,10 @@ kernel_elf64_combine_page_plans:
     mov [rsp + 32], eax
     mov rax, [r12 + ELF64_PAGE_PLAN.total_page_count]
     test rax, rax
-    jz .combine_invalid_header
+    jz .combine_invalid
     mov rdx, [r13 + ELF64_PAGE_PLAN.total_page_count]
     test rdx, rdx
-    jz .combine_invalid_header
+    jz .combine_invalid
     add rax, rdx
     jc .combine_capacity
     cmp rax, ELF64_MAX_USER_PAGES
@@ -1542,50 +1542,50 @@ kernel_elf64_combine_page_plans:
     mov [rsp + 40], rax
     mov rax, [r12 + ELF64_PAGE_PLAN.image_size]
     cmp rax, ELF64_EHDR_SIZE
-    jb .combine_invalid_header
+    jb .combine_invalid
     mov [rsp + 48], rax
     mov rax, [r13 + ELF64_PAGE_PLAN.image_size]
     cmp rax, ELF64_EHDR_SIZE
-    jb .combine_invalid_header
+    jb .combine_invalid
     mov [rsp + 56], rax
     mov rax, [r12 + ELF64_PAGE_PLAN.entry_point]
     mov rdx, ELF64_USER_ADDRESS_LIMIT
     cmp rax, rdx
-    jae .combine_invalid_header
+    jae .combine_invalid
     cmp rax, ELF64_USER_MIN_ADDRESS
-    jb .combine_invalid_header
+    jb .combine_invalid
     mov rax, [r13 + ELF64_PAGE_PLAN.entry_point]
     cmp rax, rdx
-    jae .combine_invalid_header
+    jae .combine_invalid
     cmp rax, ELF64_USER_MIN_ADDRESS
-    jb .combine_invalid_header
+    jb .combine_invalid
 
     ; All three metadata objects must be pairwise disjoint.
     mov rax, r12
     add rax, ELF64_PAGE_PLAN_size
-    jc .combine_invalid_header
+    jc .combine_invalid
     mov [rsp + 72], rax          ; main plan end
     mov rdx, r13
     add rdx, ELF64_PAGE_PLAN_size
-    jc .combine_invalid_header
+    jc .combine_invalid
     cmp r13, [rsp + 72]
     jae .combine_inputs_disjoint
     cmp r12, rdx
-    jb .combine_invalid_header
+    jb .combine_invalid
 .combine_inputs_disjoint:
     mov r8, r14
     add r8, ELF64_PAGE_PLAN_size
-    jc .combine_invalid_header
+    jc .combine_invalid
     mov [rsp + 64], r8           ; output plan end
     cmp r14, [rsp + 72]
     jae .combine_output_main_disjoint
     cmp r12, r8
-    jb .combine_invalid_header
+    jb .combine_invalid
 .combine_output_main_disjoint:
     cmp r14, rdx
     jae .combine_ranges
     cmp r13, r8
-    jb .combine_invalid_header
+    jb .combine_invalid
 
     ; Validate every cross-image page range. Each input's own page planner
     ; already established internal non-overlap.
@@ -1603,22 +1603,22 @@ kernel_elf64_combine_page_plans:
     lea rdi, [r12 + ELF64_PAGE_PLAN.segments + rdx]
     mov r8, [rdi + ELF64_PAGE_SEGMENT.virtual_page_base]
     test r8, ELF64_PAGE_MASK
-    jnz .combine_invalid_main
+    jnz .combine_invalid
     cmp r8, ELF64_USER_MIN_ADDRESS
     jb .combine_bounds
     mov eax, [rdi + ELF64_PAGE_SEGMENT.map_flags]
     test eax, ELF64_PAGE_MAP_USER
-    jz .combine_invalid_main
+    jz .combine_invalid
     test eax, ~(ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX)
-    jnz .combine_invalid_main
+    jnz .combine_invalid
     test eax, ELF64_PAGE_MAP_WRITE
     jz .combine_main_permissions_valid
     test eax, ELF64_PAGE_MAP_NX
-    jz .combine_invalid_main
+    jz .combine_invalid
 .combine_main_permissions_valid:
     mov r9, [rdi + ELF64_PAGE_SEGMENT.page_count]
     test r9, r9
-    jz .combine_invalid_main
+    jz .combine_invalid
     cmp r9, ELF64_MAX_USER_PAGES
     ja .combine_capacity
     add [rsp + 80], r9
@@ -1653,29 +1653,32 @@ kernel_elf64_combine_page_plans:
     lea rdi, [r13 + ELF64_PAGE_PLAN.segments + rdx]
     mov r8, [rdi + ELF64_PAGE_SEGMENT.virtual_page_base]
     test r8, ELF64_PAGE_MASK
-    jnz .combine_invalid_interp
+    jnz .combine_invalid
     cmp r8, ELF64_USER_MIN_ADDRESS
     jb .combine_bounds
     mov eax, [rdi + ELF64_PAGE_SEGMENT.map_flags]
     test eax, ELF64_PAGE_MAP_USER
-    jz .combine_invalid_interp
+    jz .combine_invalid
     test eax, ~(ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX)
-    jnz .combine_invalid_interp
+    jnz .combine_invalid
     test eax, ELF64_PAGE_MAP_WRITE
     jz .combine_interp_permissions_valid
     test eax, ELF64_PAGE_MAP_NX
-    jz .combine_invalid_interp
+    jz .combine_invalid
 .combine_interp_permissions_valid:
     mov r9, [rdi + ELF64_PAGE_SEGMENT.page_count]
     test r9, r9
-    jz .combine_invalid_interp
+    jz .combine_invalid
     cmp r9, ELF64_MAX_USER_PAGES
     ja .combine_capacity
+    cmp qword [rsp], 0
+    jne .combine_interpreter_page_counted
     add [rsp + 80], r9
     jc .combine_capacity
     cmp qword [rsp + 80], ELF64_MAX_USER_PAGES
     ja .combine_capacity
-    mov r10, r9
+.combine_interpreter_page_counted:
+
     shl r10, 12
     jc .combine_bounds
     add r10, r8
@@ -1695,7 +1698,7 @@ kernel_elf64_combine_page_plans:
     cmp r8, [rsp + 24]
     jae .combine_interpreter_next
     cmp [rsp + 16], r10
-    jb .combine_invalid_interp
+    jb .combine_invalid
 .combine_interpreter_next:
     inc qword [rsp + 8]
     jmp .combine_interpreter_loop
@@ -1705,21 +1708,12 @@ kernel_elf64_combine_page_plans:
 
 .combine_copy:
     test ebp, ebp
-    jnz .combine_main_entry_found
-    mov eax, 0x21
-    jmp .combine_clear
-.combine_main_entry_found:
+    jz .combine_invalid
     test r11d, r11d
-    jnz .combine_interpreter_entry_found
-    mov eax, 0x22
-    jmp .combine_clear
-.combine_interpreter_entry_found:
+    jz .combine_invalid
     mov rax, [rsp + 80]
     cmp rax, [rsp + 40]
-    je .combine_page_sum_valid
-    mov eax, 0x23
-    jmp .combine_clear
-.combine_page_sum_valid:
+    jne .combine_invalid
     mov rdi, r14
     xor eax, eax
     mov ecx, ELF64_PAGE_PLAN_size / 8
@@ -1778,18 +1772,8 @@ kernel_elf64_combine_page_plans:
     mov dword [r14 + ELF64_PAGE_PLAN.flags], ELF64_PAGE_PLAN_FLAG_VALID
     xor eax, eax
     jmp .combine_return
-.combine_invalid_header:
-    mov eax, 0x11
-    jmp .combine_clear
-.combine_invalid_main:
-    mov eax, 0x12
-    jmp .combine_clear
-.combine_invalid_interp:
-    mov eax, 0x13
-    jmp .combine_clear
-.combine_invalid_final:
-    mov eax, 0x14
-    jmp .combine_clear
+.combine_invalid:
+    mov eax, ELF64_STATUS_INVALID
 .combine_bounds:
     mov eax, ELF64_STATUS_BOUNDS
     jmp .combine_clear
