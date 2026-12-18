@@ -10085,7 +10085,7 @@ class DynamicElfMetadataTests(unittest.TestCase):
     def test_copies_validated_interpreter_path_with_nul_and_capacity(self):
         metadata = inspect_elf64_metadata(self._dynamic_image())
         copied = copy_interpreter_path(metadata, 4096)
-        self.assertEqual(copied, b"/lib64/ld-linux-x86-64.so.2\\0")
+        self.assertEqual(copied, b"/lib64/ld-linux-x86-64.so.2\0")
         with self.assertRaisesRegex(ValueError, "capacity"):
             copy_interpreter_path(metadata, len(copied) - 1)
 
