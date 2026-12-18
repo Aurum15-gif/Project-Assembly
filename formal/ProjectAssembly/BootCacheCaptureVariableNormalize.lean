@@ -242,7 +242,8 @@ theorem accepted_spec (c : Context) (h : Accepted c) :
     (run c).r8 = normalizedBase c ∧ (run c).rdx = normalizedEnd c := by
   rcases h.typeValid with hUc | hWt | hWp | hWb
   all_goals
-    have hTypeMod : c.baseRaw % word32 % 256 = c.baseRaw % 256 := by omega
+    have hTypeMod : c.baseRaw % word32 % 256 = c.baseRaw % 256 := by
+      exact Nat.mod_mod_of_dvd c.baseRaw (by norm_num [word32])
     simp_all only [run, runGuard, guardListing, execute, initial,
       h.maskReserved, h.baseReserved, hTypeMod]
     simp [runNormalization, normalizationListing, execute,
@@ -256,7 +257,8 @@ theorem wc_type_delegates (c : Context)
     (hBase : c.baseRaw &&& inv64 (c.physMask ||| 255) = 0)
     (hType : c.baseRaw % 256 = 1) :
     (run c).route = .wc := by
-  have hTypeMod : c.baseRaw % word32 % 256 = c.baseRaw % 256 := by omega
+  have hTypeMod : c.baseRaw % word32 % 256 = c.baseRaw % 256 := by
+      exact Nat.mod_mod_of_dvd c.baseRaw (by norm_num [word32])
   simp [run, runGuard, guardListing, execute, initial,
     hMask, hBase, hTypeMod, hType]
 
