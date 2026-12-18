@@ -67,7 +67,7 @@ theorem decode_49 : fetch image 49 = some (.ret, 1) := by decide +kernel
 round-trip comparison of RDI. -/
 theorem width_path (n : Nat) (s : State) (x c : Nat)
     (hx : x < 2 ^ 64) (hc : 0 < c) (hc64 : c < 64)
-    (hpc : s.pc = 24) (hhalt : s.halted = false) (h1 : s.reg 1 = c) (h7 : s.reg 7 = x) :
+    (hpc : s.pc = 24) (hhalt : s.halted = false) (hfault : s.fault = false) (h1 : s.reg 1 = c) (h7 : s.reg 7 = x) :
     (run image (8 + n) s).halted = true ∧ (run image (8 + n) s).fault = false ∧
       (run image (8 + n) s).reg 0 = if sar64 (x * 2 ^ c % 2 ^ 64) c = x then 1 else 0 := by
   have hxW : x % W64 = x := Nat.mod_eq_of_lt hx
@@ -83,17 +83,17 @@ theorem width_path (n : Nat) (s : State) (x c : Nat)
   by_cases eq : sar64 (x * 2 ^ c % 2 ^ 64) c = x
   · have eqW : sar64 (x * 2 ^ c % W64) c = x := by rw [hW]; exact eq
     have hh : (run image 8 s).halted = true := by
-      simp [run, step, taken, setReg, hpc, hhalt, h1, h7, decode_24, decode_27, decode_30,
+      simp [run, step, taken, setReg, hpc, hhalt, hfault, h1, h7, decode_24, decode_27, decode_30,
         decode_33, decode_36, decode_39, decode_41, decode_46, hxW, hcm, hc0, hmm, hsarMod, eqW]
     rw [run_halted _ _ _ hh]
-    simp [run, step, taken, setReg, hpc, hhalt, h1, h7, decode_24, decode_27, decode_30,
+    simp [run, step, taken, setReg, hpc, hhalt, hfault, h1, h7, decode_24, decode_27, decode_30,
       decode_33, decode_36, decode_39, decode_41, decode_46, hxW, hcm, hc0, hmm, hsarMod, eqW, eq]
   · have neW : ¬ sar64 (x * 2 ^ c % W64) c = x := by rw [hW]; exact eq
     have hh : (run image 8 s).halted = true := by
-      simp [run, step, taken, setReg, hpc, hhalt, h1, h7, decode_24, decode_27, decode_30,
+      simp [run, step, taken, setReg, hpc, hhalt, hfault, h1, h7, decode_24, decode_27, decode_30,
         decode_33, decode_36, decode_39, decode_47, decode_49, hxW, hcm, hc0, hmm, hsarMod, neW]
     rw [run_halted _ _ _ hh]
-    simp [run, step, taken, setReg, hpc, hhalt, h1, h7, decode_24, decode_27, decode_30,
+    simp [run, step, taken, setReg, hpc, hhalt, hfault, h1, h7, decode_24, decode_27, decode_30,
       decode_33, decode_36, decode_39, decode_47, decode_49, hxW, hcm, hc0, hmm, hsarMod, neW, eq]
 
 /-- Every path halts within 15 instructions without leaving the certified
@@ -108,12 +108,13 @@ theorem refines_spec (reg : Nat → Nat) (zf cf : Bool) (hrdi : reg 7 < 2 ^ 64) 
   · have h48p : reg 6 % 2 ^ 32 = 48 := h48
     have pre : (run image 4 (entry reg zf cf)).pc = 24 ∧
         (run image 4 (entry reg zf cf)).halted = false ∧
+        (run image 4 (entry reg zf cf)).fault = false ∧
         (run image 4 (entry reg zf cf)).reg 1 = 16 ∧
         (run image 4 (entry reg zf cf)).reg 7 = reg 7 := by
       simp [run, step, entry, taken, setReg, decode_00, decode_02, decode_05, decode_19,
         h6m, h48]
     have post := width_path 3 _ (reg 7) 16 hrdi (by decide) (by decide)
-      pre.1 pre.2.1 pre.2.2.1 pre.2.2.2
+      pre.1 pre.2.1 pre.2.2.1 pre.2.2.2.1 pre.2.2.2.2
     rw [show (15 : Nat) = 4 + (8 + 3) from rfl, run_add]
     refine ⟨post.1, post.2.1, ?_⟩
     rw [post.2.2]
@@ -127,12 +128,13 @@ theorem refines_spec (reg : Nat → Nat) (zf cf : Bool) (hrdi : reg 7 < 2 ^ 64) 
     · have h57p : reg 6 % 2 ^ 32 = 57 := h57
       have pre : (run image 7 (entry reg zf cf)).pc = 24 ∧
           (run image 7 (entry reg zf cf)).halted = false ∧
+          (run image 7 (entry reg zf cf)).fault = false ∧
           (run image 7 (entry reg zf cf)).reg 1 = 7 ∧
           (run image 7 (entry reg zf cf)).reg 7 = reg 7 := by
         simp [run, step, entry, taken, setReg, decode_00, decode_02, decode_05, decode_07,
           decode_10, decode_12, decode_17, h6m, h48, h57]
       have post := width_path 0 _ (reg 7) 7 hrdi (by decide) (by decide)
-        pre.1 pre.2.1 pre.2.2.1 pre.2.2.2
+        pre.1 pre.2.1 pre.2.2.1 pre.2.2.2.1 pre.2.2.2.2
       rw [show (15 : Nat) = 7 + (8 + 0) from rfl, run_add]
       refine ⟨post.1, post.2.1, ?_⟩
       rw [post.2.2]
