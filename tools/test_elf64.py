@@ -555,6 +555,31 @@ class Elf64LoadPlanTests(unittest.TestCase):
         struct.pack_into("<Q", unmapped, ELF64_EHDR_SIZE + (3 * ELF64_PHDR_SIZE) + 8, 0x2800)
         self.assert_status(unmapped, ELF64_STATUS_INVALID)
 
+        unmapped_interpreter = make_dynamic_pie()
+        struct.pack_into("<Q", unmapped_interpreter, ELF64_EHDR_SIZE + (2 * ELF64_PHDR_SIZE) + 8, 0x1800)
+        struct.pack_into("<Q", unmapped_interpreter, ELF64_EHDR_SIZE + (2 * ELF64_PHDR_SIZE) + 16, 0x1800)
+        unmapped_interpreter[0x1800:0x1800 + len(path)] = path
+        self.assert_status(unmapped_interpreter, ELF64_STATUS_INVALID)
+
+        duplicate_dynamic = make_elf(
+            loads=[
+                dict(DEFAULT_LOAD, p_offset=0, p_vaddr=0, p_filesz=0x1000,
+                     p_memsz=0x1000, p_align=0x1000, p_flags=ELF64_PF_R | ELF64_PF_X),
+                dict(DEFAULT_LOAD, p_offset=0x2000, p_vaddr=0x2000, p_filesz=0x100,
+                     p_memsz=0x100, p_align=0x1000, p_flags=ELF64_PF_R | ELF64_PF_W),
+                dict(DEFAULT_LOAD, p_type=ELF64_PT_INTERP, p_flags=ELF64_PF_R,
+                     p_offset=0x300, p_vaddr=0x300, p_filesz=len(path), p_memsz=len(path), p_align=1),
+                dict(DEFAULT_LOAD, p_type=ELF64_PT_DYNAMIC, p_flags=ELF64_PF_R | ELF64_PF_W,
+                     p_offset=0x2080, p_vaddr=0x2080, p_filesz=32, p_memsz=32, p_align=8),
+                dict(DEFAULT_LOAD, p_type=ELF64_PT_DYNAMIC, p_flags=ELF64_PF_R | ELF64_PF_W,
+                     p_offset=0x2080, p_vaddr=0x2080, p_filesz=32, p_memsz=32, p_align=8),
+            ],
+            entry=0x200, image_size=0x3000,
+        )
+        struct.pack_into("<H", duplicate_dynamic, 16, ELF64_ET_DYN)
+        duplicate_dynamic[0x300:0x300 + len(path)] = path
+        self.assert_status(duplicate_dynamic, ELF64_STATUS_INVALID)
+
     def test_pie_rejects_unaligned_load_bias_and_excessive_alignment(self) -> None:
         image = make_dynamic_pie()
         # The lowest PT_LOAD page must be aligned to the largest segment alignment.
