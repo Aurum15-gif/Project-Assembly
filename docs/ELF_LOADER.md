@@ -342,12 +342,16 @@ value to `AT_BASE`. The post-link artifact verifier binds the exact instruction
 window to its certificate, and the Lean theorem proves the abstract
 read-then-write effect. The current static caller leaves the BSS-backed field
 zero. Argument-field readability, stack mapping, instruction reachability and
-CPU instruction semantics remain explicit assumptions. M600 adds a bounded
-PT_INTERP path-copy helper. It copies the parser-validated path bytes, including
-the terminating NUL, from the main image into the kernel path buffer; the
-synthetic dynamic-PIE QEMU case exercises the `kernel_run_init` path through
-that copy and then deliberately returns unsupported. The interpreter file is
-not resolved or mapped yet.
+CPU instruction semantics remain explicit assumptions. M600 adds a bounded PT_INTERP path-copy helper. M601 resolves that absolute
+path through the live ext4 namespace, including symlink following and demand
+directory discovery. The target must be an executable regular file; its
+verified row is materialized and its ELF image is parsed into a separate load
+plan. The target must be ET_DYN with PT_DYNAMIC, must not request a nested
+PT_INTERP, and the combined main/interpreter PT_LOAD count must leave room for
+the three process reserves. The linked pair predicate is certified and
+mutation-checked. QEMU covers a missing target, a static target, a non-executable target and a
+valid non-nested dynamic linker. A valid target deliberately stops before disjoint
+rebasing, backing allocation, page-table mapping, entry or AT_BASE publication.
 
 `/init` receives argv `{"/init"}`, envp `{"HOME=/", "TERM=linux"}` and
 `AT_EXECFN` `"/init"`. `tools/elf64_model.py` mirrors the reserves
@@ -367,8 +371,8 @@ missing interpreter and requires failure status `0xB02`.
 Limits: there is one process at a time. Whether `/init` exits or fails,
 startup continues to the ready state; nothing reaps it or starts it again. The smoke's root is
 unregistered, but its frames and page tables are not reclaimed, a bounded
-one-time leak. Nested `#!` interpreters, `PT_INTERP`, the vDSO
-(`AT_SYSINFO_EHDR`) and `AT_MINSIGSTKSZ` are not supported yet.
+one-time leak. Nested `#!` interpreters, dynamic interpreter mapping and entry,
+the vDSO (`AT_SYSINFO_EHDR`) and `AT_MINSIGSTKSZ` are not supported yet.
 
 ## Remaining Stage 4 acceptance and later loader work
 

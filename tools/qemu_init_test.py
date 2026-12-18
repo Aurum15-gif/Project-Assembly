@@ -14,8 +14,12 @@ CPL3, prints PA_INIT_PROBE_OK and exits with status 6 + argc. The boots:
   exits with status 9.
 - missing-interpreter (M472): /init names an interpreter that does not
   exist, which the kernel must refuse with ENOENT.
-- dynamic-interpreter-path (M600): /init is PIE with PT_INTERP; the kernel
-  must copy the validated path before refusing execution pending mapping.
+- dynamic-interpreter-missing (M601): a PIE PT_INTERP target is absent and
+  ext4 lookup must return ENOENT.
+- dynamic-interpreter-static (M601): the target exists but is ET_EXEC, so
+  the kernel must reject it as an invalid dynamic linker.
+- dynamic-interpreter-valid (M601): the target is a non-nested ET_DYN image;
+  the kernel resolves and validates it, then stops before mapping.
 """
 from __future__ import annotations
 
@@ -28,7 +32,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ovmf_firmware import resolve_ovmf_pair
-from test_elf64 import make_dynamic_pie
+from test_elf64 import make_dynamic_pie, make_elf
 from qemu_boot_test import (
     INIT_EXITED_MARKER,
     INIT_FAILED_MARKER,
@@ -48,7 +52,11 @@ SCRIPT_EXIT_STATUS = 9
 NOT_EXECUTABLE_STATUS = 0x200 | 13
 # Stage 0xB (the #! interpreter) with ENOENT (2).
 MISSING_INTERPRETER_STATUS = 0xB00 | 2
-DYNAMIC_INTERPRETER_STATUS = 0x420 | 3
+PT_INTERP_MISSING_STATUS = 0x420 | 2
+PT_INTERP_STATIC_STATUS = 0x450 | 3
+PT_INTERP_PERMISSION_STATUS = 0x430 | 13
+PT_INTERP_VALIDATED_STATUS = 0x460 | 3
+PT_INTERP_PATH = b"/lib64/ld-linux-x86-64.so.2\x00"
 SCRIPT = b"#!/init-link -x  y \nthe probe ignores this line\n"
 MISSING_INTERPRETER_SCRIPT = b"#!/missing/sh\n"
 
@@ -61,6 +69,9 @@ class InitCase:
     failure_status: int | None
     script: bytes | None = None
     dynamic_image: bool = False
+    interpreter_present: bool = True
+    static_interpreter: bool = False
+    interpreter_executable: bool = True
 
 
 CASES = (
@@ -68,7 +79,10 @@ CASES = (
     InitCase("not-executable", 0o100644, None, NOT_EXECUTABLE_STATUS),
     InitCase("script", 0o100755, SCRIPT_EXIT_STATUS, None, SCRIPT),
     InitCase("missing-interpreter", 0o100755, None, MISSING_INTERPRETER_STATUS, MISSING_INTERPRETER_SCRIPT),
-    InitCase("dynamic-interpreter-path", 0o100755, None, DYNAMIC_INTERPRETER_STATUS, dynamic_image=True),
+    InitCase("dynamic-interpreter-missing", 0o100755, None, PT_INTERP_MISSING_STATUS, dynamic_image=True, interpreter_present=False),
+    InitCase("dynamic-interpreter-static", 0o100755, None, PT_INTERP_STATIC_STATUS, dynamic_image=True, static_interpreter=True),
+    InitCase("dynamic-interpreter-not-executable", 0o100755, None, PT_INTERP_PERMISSION_STATUS, dynamic_image=True, interpreter_executable=False),
+    InitCase("dynamic-interpreter-valid", 0o100755, None, PT_INTERP_VALIDATED_STATUS, dynamic_image=True),
 )
 
 
@@ -90,8 +104,21 @@ def make_image(directory: Path, probe: Path, case: InitCase) -> Path:
     mode = case.mode
     if case.dynamic_image:
         dynamic = directory / "init.dynamic"
-        dynamic.write_bytes(make_dynamic_pie())
+        dynamic.write_bytes(make_dynamic_pie(interpreter=PT_INTERP_PATH))
         commands = [f"write {dynamic} init"]
+        if case.interpreter_present:
+            commands.append("mkdir /lib64")
+            interpreter = directory / "interpreter"
+            if case.static_interpreter:
+                interpreter.write_bytes(make_elf())
+            else:
+                interpreter.write_bytes(make_dynamic_pie(interpreter=None))
+            commands += [
+                f"write {interpreter} /lib64/ld-linux-x86-64.so.2",
+                "set_inode_field /lib64/ld-linux-x86-64.so.2 mode " + ("0100755" if case.interpreter_executable else "0100644"),
+                "set_inode_field /lib64/ld-linux-x86-64.so.2 uid 0",
+                "set_inode_field /lib64/ld-linux-x86-64.so.2 gid 0",
+            ]
     elif case.script is None:
         commands = [f"write {probe} init"]
     else:

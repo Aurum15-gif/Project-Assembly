@@ -10,6 +10,7 @@ from elf64_model import ELF64_ET_DYN, inspect_elf64_metadata
 from inspect_debian_elf import inspect_debian_root
 from elf64_model import (
     ELF64_DYN_LOAD_BASE, ELF64_PT_DYNAMIC, ELF64_PT_INTERP, copy_interpreter_path,
+    validate_interpreter_pair,
     ELF64_PF_R, ELF64_PF_W, ELF64_PF_X,
 )
 
@@ -507,6 +508,25 @@ class Elf64LoadPlanTests(unittest.TestCase):
         self.assertIsNone(plan.interpreter_offset)
         self.assertIsNotNone(plan.dynamic_offset)
         self.assert_status(make_dynamic_pie(include_dynamic=False), ELF64_STATUS_UNSUPPORTED)
+
+    def test_resolved_interpreter_must_be_dynamic_non_nested_and_fit_combined_plan(self) -> None:
+        main_plan = build_load_plan(make_dynamic_pie())
+        valid = validate_interpreter_pair(main_plan, make_dynamic_pie(interpreter=None))
+        self.assertEqual(valid.image_type, ELF64_ET_DYN)
+        self.assertIsNone(valid.interpreter_path)
+        self.assertIsNotNone(valid.dynamic_offset)
+
+        with self.assertRaises(ElfPlanError) as static:
+            validate_interpreter_pair(main_plan, make_elf())
+        self.assertEqual(static.exception.status, ELF64_STATUS_UNSUPPORTED)
+
+        with self.assertRaises(ElfPlanError) as nested:
+            validate_interpreter_pair(main_plan, make_dynamic_pie())
+        self.assertEqual(nested.exception.status, ELF64_STATUS_UNSUPPORTED)
+
+        with self.assertRaises(ElfPlanError) as invalid_main:
+            validate_interpreter_pair(build_load_plan(make_elf()), make_dynamic_pie(interpreter=None))
+        self.assertEqual(invalid_main.exception.status, ELF64_STATUS_UNSUPPORTED)
 
     def test_pie_interpreter_path_is_bounded_absolute_and_terminated(self) -> None:
         for path in (

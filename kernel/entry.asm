@@ -51,6 +51,7 @@ global kernel_user_exit_handler
 EXTERN kernel_elf64_build_plan
 EXTERN kernel_elf64_test_dynamic_plan
 EXTERN kernel_elf64_copy_interpreter_path
+EXTERN kernel_elf64_interpreter_plan_is_acceptable
 EXTERN ext4_map_extent_block
 EXTERN ext4_read_inode_record
 EXTERN ext4_read_original_range
@@ -12305,16 +12306,70 @@ kernel_run_init:
     jne .init_dynamic_unsupported
     cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.interpreter_size], 0
     je .init_dynamic_unsupported
-    ; M600: copy the validated PT_INTERP path before the separate image is
-    ; loaded. Mapping and execution of the interpreter remain a later step.
+    ; M601: resolve the copied absolute PT_INTERP path against the live
+    ; ext4 namespace. Preserve the main executable row while the interpreter
+    ; is independently permission-checked, materialized and parsed.
     mov ebx, 0x420
-    mov rdi, [r12 + EXT4_NODE.data]
+    mov r14, r12
+    mov rdi, [r14 + EXT4_NODE.data]
     lea rsi, [rel kernel_elf64_test_plan]
     lea rdx, [rel ext4_path_buffer]
     mov ecx, LINUX_PATH_MAX
     call kernel_elf64_copy_interpreter_path
     test eax, eax
     jnz .init_failed_status
+
+    lea rax, [rel ext4_node_permission]
+    mov [rsp], rax
+    lea rdi, [rel ext4_namespace]
+    lea rsi, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
+    lea rdx, [rel ext4_path_buffer]
+    mov ecx, 165                    ; follow, search, mixed and demand discovery
+    lea r8, [rel ext4_path_scratch]
+    lea r9, [rsp + 8]
+    call ext4_namespace_lookup
+    test eax, eax
+    jnz .init_failed_status
+    mov r12, [rsp + 8]
+
+    mov ebx, 0x430                  ; interpreter must be executable regular file
+    mov eax, LINUX_EACCES
+    cmp dword [r12 + EXT4_NODE.kind], 1
+    jne .init_failed_status
+    mov rdi, r12
+    mov esi, 1
+    xor edx, edx
+    call ext4_node_permission
+    test rax, rax
+    jz .init_pt_interp_executable
+    neg eax
+    jmp .init_failed_status
+.init_pt_interp_executable:
+    mov ebx, 0x440                  ; materialize the verified interpreter row
+    mov rdi, r12
+    call ext4_materialize_row
+    test rax, rax
+    jz .init_pt_interp_backed
+    neg eax
+    jmp .init_failed_status
+.init_pt_interp_backed:
+    mov ebx, 0x450                  ; parse the actual interpreter ELF image
+    mov rdi, [r12 + EXT4_NODE.data]
+    mov esi, [r12 + EXT4_NODE.size]
+    lea rdx, [rel kernel_elf64_interpreter_plan]
+    call kernel_elf64_build_plan
+    test eax, eax
+    jnz .init_failed_status
+    lea rdi, [rel kernel_elf64_test_plan]
+    lea rsi, [rel kernel_elf64_interpreter_plan]
+    call kernel_elf64_interpreter_plan_is_acceptable
+    test eax, eax
+    jz .init_pt_interp_invalid
+    mov ebx, 0x460                  ; valid target found; disjoint mapping pending
+    mov eax, ELF64_STATUS_UNSUPPORTED
+    jmp .init_failed_status
+.init_pt_interp_invalid:
+    mov ebx, 0x450
     mov eax, ELF64_STATUS_UNSUPPORTED
     jmp .init_failed_status
 .init_static_elf:
@@ -23185,6 +23240,9 @@ boot_map_install_lock:
     resq 1
 alignb 16
 kernel_elf64_test_plan:
+    resb ELF64_LOAD_PLAN_size
+alignb 16
+kernel_elf64_interpreter_plan:
     resb ELF64_LOAD_PLAN_size
 alignb 16
 kernel_elf64_test_overlap_plan:

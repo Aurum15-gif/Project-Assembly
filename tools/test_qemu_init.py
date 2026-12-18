@@ -27,7 +27,10 @@ from elf64_model import (
 from qemu_boot_test import INIT_EXITED_MARKER, INIT_FAILED_MARKER, INIT_SKIPPED_MARKER
 from qemu_init_test import (
     CASES,
-    DYNAMIC_INTERPRETER_STATUS,
+    PT_INTERP_MISSING_STATUS,
+    PT_INTERP_PERMISSION_STATUS,
+    PT_INTERP_STATIC_STATUS,
+    PT_INTERP_VALIDATED_STATUS,
     MISSING_INTERPRETER_SCRIPT,
     MISSING_INTERPRETER_STATUS,
     NOT_EXECUTABLE_STATUS,
@@ -41,7 +44,7 @@ from qemu_init_test import (
     reported_value,
 )
 
-PROBE_CASE, REFUSED_CASE, SCRIPT_CASE, MISSING_CASE, DYNAMIC_CASE = CASES
+PROBE_CASE, REFUSED_CASE, SCRIPT_CASE, MISSING_CASE, DYNAMIC_MISSING_CASE, DYNAMIC_STATIC_CASE, DYNAMIC_PERMISSION_CASE, DYNAMIC_VALID_CASE = CASES
 
 
 def exited(status: int) -> str:
@@ -74,11 +77,17 @@ class InitVerdictTests(unittest.TestCase):
         self.assertIsNone(check_case(MISSING_CASE, failed(0xB02), "FATAL"))
         self.assertIn("failure status", check_case(MISSING_CASE, failed(0x102), "FATAL"))
 
-    def test_dynamic_interpreter_path_is_copied_before_mapping_is_rejected(self) -> None:
-        self.assertEqual(DYNAMIC_CASE.failure_status, DYNAMIC_INTERPRETER_STATUS)
-        self.assertEqual(DYNAMIC_INTERPRETER_STATUS, 0x423)
-        self.assertIsNone(check_case(DYNAMIC_CASE, failed(DYNAMIC_INTERPRETER_STATUS), "FATAL"))
-        self.assertIn("failure status", check_case(DYNAMIC_CASE, failed(0x413), "FATAL"))
+    def test_dynamic_interpreter_resolution_verdicts_cover_missing_static_and_valid_targets(self) -> None:
+        self.assertEqual(DYNAMIC_MISSING_CASE.failure_status, PT_INTERP_MISSING_STATUS)
+        self.assertEqual(DYNAMIC_STATIC_CASE.failure_status, PT_INTERP_STATIC_STATUS)
+        self.assertEqual(DYNAMIC_PERMISSION_CASE.failure_status, PT_INTERP_PERMISSION_STATUS)
+        self.assertEqual(DYNAMIC_VALID_CASE.failure_status, PT_INTERP_VALIDATED_STATUS)
+        self.assertEqual((PT_INTERP_MISSING_STATUS, PT_INTERP_STATIC_STATUS, PT_INTERP_PERMISSION_STATUS, PT_INTERP_VALIDATED_STATUS), (0x422, 0x453, 0x43D, 0x463))
+        self.assertIsNone(check_case(DYNAMIC_MISSING_CASE, failed(0x422), "FATAL"))
+        self.assertIsNone(check_case(DYNAMIC_STATIC_CASE, failed(0x453), "FATAL"))
+        self.assertIsNone(check_case(DYNAMIC_PERMISSION_CASE, failed(0x43D), "FATAL"))
+        self.assertIsNone(check_case(DYNAMIC_VALID_CASE, failed(0x463), "FATAL"))
+        self.assertIn("failure status", check_case(DYNAMIC_VALID_CASE, failed(0x423), "FATAL"))
 
     def test_reported_value_reads_the_hex_word_after_a_marker(self) -> None:
         self.assertEqual(reported_value("x\r\n" + exited(7), INIT_EXITED_MARKER), 7)

@@ -2975,5 +2975,22 @@ destination range, assuming RSI, RDI and RCX already contain the validated
 source, destination and path length. The helper's register setup, branch
 sequence, source/destination mapping and the x86 instruction semantics remain
 explicit assumptions/trusted components. The QEMU dynamic-PIE fixture exercises
-the real kernel path-copy helper through `kernel_run_init`; it intentionally
-stops before ext4 interpreter lookup or interpreter mapping.
+the real kernel path-copy helper through `kernel_run_init`.
+
+## M601: linked interpreter plan-pair acceptance predicate
+
+`ProjectAssembly.ElfInterpreterPair` certifies the exact 35-byte linked
+predicate `kernel_elf64_interpreter_plan_is_acceptable`. It checks that the
+candidate is ET_DYN, has no nested PT_INTERP, and that the combined PT_LOAD
+count is at most thirteen, leaving three slots for process reserves. The
+post-link verifier binds the function symbol to `ElfInterpreterPair.hex`;
+the mutation regression rejects changed bytes. The Lean theorem characterizes
+the accepted result under the parser preconditions that each individual
+segment count is at most sixteen, which also proves the 32-bit addition cannot
+carry.
+
+The theorem covers only this linked pair predicate. It does not prove ext4
+namespace traversal, permission decisions, row materialization, the ELF parser,
+or the caller's plan provenance and register setup. The QEMU fixture exercises
+those production paths for missing, static and valid interpreter targets.
+Interpreter rebasing, mapping, entry and AT_BASE publication remain open.

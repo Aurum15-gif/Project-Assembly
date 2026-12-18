@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M592)
+## Stage 7 status and next steps (M601)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -220,9 +220,11 @@ Debian userland needs much more, in roughly this order:
    load/store path that publishes it as AT_BASE; the current static caller
    still supplies zero. M600 copies the parser-validated PT_INTERP path into a
    bounded kernel-owned buffer and tests that path on the linked QEMU init
-   path. The interpreter file is not yet resolved or mapped. Next resolve the
-   path through the ext4 namespace, validate the interpreter ET_DYN image, then
-   map it into a separate range before entering its entry point. The Debian
+   path. M601 resolves it through ext4, checks executable regular-file
+   permissions, materializes and parses a separate ET_DYN/PT_DYNAMIC plan,
+   rejects nested interpreters, and verifies the combined segment capacity.
+   The next prerequisite is disjoint interpreter rebasing and backing/page
+   mapping before entering its entry point and publishing AT_BASE. The Debian
    harness still requires an authenticated login and shell output.
 2. **Storage at Debian scale.** The ext4 snapshot is a 4 MiB arena with at
    most 128 nodes; a minimal Debian root has thousands of files. Replace it
