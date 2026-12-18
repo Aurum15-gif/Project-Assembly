@@ -13,6 +13,7 @@ API_URL = "https://api.github.com"
 ALLOWED_PR_AUTHORS = frozenset({"Aurum15-gif"})
 REQUIRED_NATIVE_CHECK = "Assemble, link, and boot with OVMF"
 REQUIRED_FORMAL_CHECK = "Machine-checked Lean proofs and axiom audit"
+MAIN_VALIDATION_WORKFLOW = "native-validation.yml"
 
 
 def _request_json(
@@ -121,6 +122,31 @@ def merge_passing_pull_request(
     return "merged"
 
 
+def dispatch_main_validation(
+    repo: str,
+    token: str,
+    *,
+    api_url: str = API_URL,
+    opener=None,
+) -> None:
+    """Start a full validation run on main after a merge.
+
+    A squash merge made with the workflow token does not trigger push
+    workflows, so main would otherwise never be validated or rebuild the
+    proof cache that later pull requests restore. A workflow_dispatch run is
+    allowed from the workflow token, and Revert red main ignores it.
+    """
+    repo_path = quote(repo, safe="/")
+    _request_json(
+        f"{api_url}/repos/{repo_path}/actions/workflows/{MAIN_VALIDATION_WORKFLOW}/dispatches",
+        token,
+        method="POST",
+        body={"ref": "main"},
+        opener=opener,
+    )
+    print("Started full validation of main.")
+
+
 def main() -> int:
     repo = os.environ.get("REPO", "")
     head_sha = os.environ.get("HEAD_SHA", "")
@@ -129,7 +155,8 @@ def main() -> int:
         print("REPO, HEAD_SHA, and GITHUB_TOKEN are required.", file=sys.stderr)
         return 2
     try:
-        merge_passing_pull_request(repo, head_sha, token)
+        if merge_passing_pull_request(repo, head_sha, token) == "merged":
+            dispatch_main_validation(repo, token)
     except Exception as error:  # GitHub/API failures must fail the workflow visibly.
         print(f"Auto-merge failed: {error}", file=sys.stderr)
         return 1

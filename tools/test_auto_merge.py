@@ -10,7 +10,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / ".github" / "scripts"))
 
-from auto_merge import merge_passing_pull_request
+from auto_merge import dispatch_main_validation, merge_passing_pull_request
 
 
 class FakeResponse:
@@ -242,6 +242,59 @@ class AutoMergeTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(RuntimeError, "did not merge"):
             merge_passing_pull_request("owner/repo", "abc123", "token", opener=opener)
+
+
+
+
+class MainValidationDispatchTests(unittest.TestCase):
+    def test_dispatch_starts_native_validation_on_main(self):
+        opener = QueueOpener({})
+        dispatch_main_validation(
+            "owner/repo", "token-value",
+            api_url="https://api.example.test", opener=opener,
+        )
+        (request, _timeout), = opener.requests
+        self.assertEqual(request.get_method(), "POST")
+        self.assertEqual(
+            request.full_url,
+            "https://api.example.test/repos/owner/repo/actions/workflows/native-validation.yml/dispatches",
+        )
+        self.assertEqual(json.loads(request.data), {"ref": "main"})
+        self.assertEqual(request.get_header("Authorization"), "Bearer token-value")
+
+    def test_dispatched_workflow_exists_and_accepts_manual_runs(self):
+        import yaml
+        from auto_merge import MAIN_VALIDATION_WORKFLOW
+
+        workflow = Path(__file__).resolve().parents[1] / ".github" / "workflows" / MAIN_VALIDATION_WORKFLOW
+        triggers = yaml.safe_load(workflow.read_text(encoding="utf-8"))[True]
+        self.assertIn("workflow_dispatch", triggers)
+
+    def test_main_dispatches_only_after_a_merge(self):
+        import auto_merge
+
+        calls = []
+        original_merge = auto_merge.merge_passing_pull_request
+        original_dispatch = auto_merge.dispatch_main_validation
+        env = {"REPO": "owner/repo", "HEAD_SHA": "abc123", "GITHUB_TOKEN": "t"}
+        saved = {key: auto_merge.os.environ.get(key) for key in env}
+        try:
+            auto_merge.os.environ.update(env)
+            auto_merge.dispatch_main_validation = lambda repo, token: calls.append(repo)
+            for outcome, expected in (("merged", ["owner/repo"]), ("draft", []), ("stale-head", [])):
+                calls.clear()
+                auto_merge.merge_passing_pull_request = lambda *_a, _o=outcome: _o
+                with self.subTest(outcome=outcome):
+                    self.assertEqual(auto_merge.main(), 0)
+                    self.assertEqual(calls, expected)
+        finally:
+            auto_merge.merge_passing_pull_request = original_merge
+            auto_merge.dispatch_main_validation = original_dispatch
+            for key, value in saved.items():
+                if value is None:
+                    auto_merge.os.environ.pop(key, None)
+                else:
+                    auto_merge.os.environ[key] = value
 
 
 if __name__ == "__main__":
