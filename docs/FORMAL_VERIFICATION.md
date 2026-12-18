@@ -2931,3 +2931,19 @@ hardware MSR provenance, the full capture-to-normalization path, live
 re-walk, block-copy and direct-map arena provenance remain open. This is a
 proof-only slice; no production instructions or Python tests were removed.
 Exact-head CI validation is pending.
+
+## M598: linked ELF initial-stack AT_BASE store
+
+`ProjectAssembly.ElfStackAtBase` records the NASM encoding of the eight-byte
+`mov qword [r14 + 104], 0` instruction that currently serializes the AT_BASE
+value in the initial Linux auxiliary vector. `verify_artifacts.py` resolves the
+local `kernel_elf64_prepare_linux_stack.at_base_store` linker-map symbol and compares the
+production flat-kernel bytes at that exact address with the certificate. The
+artifact-verifier regression mutates a certificate byte and requires rejection.
+
+The Lean result proves the byte-level zero-store effect for the specified
+instruction and binds its listing to the committed hex certificate. It does
+not prove that the instruction is reached, that R14 names a mapped writable
+stack, or that the hardware executes the opcode according to the x86 ISA. Those
+remain assumptions/trusted semantics. AT_BASE remains zero; this milestone
+only closes a narrow linked-image prerequisite for later nonzero plumbing.

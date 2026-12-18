@@ -214,8 +214,9 @@ Debian userland needs much more, in roughly this order:
    the linked byte/page planner with a synthetic PIE fixture during Stage 7
    boot. The main ET_DYN image is still deliberately not entered: the
    interpreter must first be loaded into a separate range and AT_BASE
-   published. The Debian harness still requires an authenticated login and
-   shell output.
+   published. M598 certifies the existing linked instruction that writes the
+   zero AT_BASE value as a prerequisite for changing the stack ABI. The Debian
+   harness still requires an authenticated login and shell output.
 2. **Storage at Debian scale.** The ext4 snapshot is a 4 MiB arena with at
    most 128 nodes; a minimal Debian root has thousands of files. Replace it
    with on-demand inode, directory and block reads behind a page cache.

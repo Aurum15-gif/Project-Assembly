@@ -335,7 +335,13 @@ the CPU has it and a TSC mix otherwise. At most 64 argv and 64 envp strings
 are accepted, their bytes including NULs must fit in 64 KiB, and at least one
 free page must remain below RSP. The strings, platform, random bytes and
 table are written only through the verified direct-map alias of the stack
-backing, under the global paging lock.
+backing, under the global paging lock. M598 adds a stable linker symbol and an
+exact linked-byte certificate for the instruction that writes the current
+zero `AT_BASE` value. The post-link artifact verifier binds that symbol to the
+committed instruction bytes; the Lean theorem proves the abstract eight-byte
+zero-store effect. Stack mapping, store reachability and CPU instruction
+semantics remain explicit proof assumptions. This does not yet provide a
+nonzero interpreter base.
 
 `/init` receives argv `{"/init"}`, envp `{"HOME=/", "TERM=linux"}` and
 `AT_EXECFN` `"/init"`. `tools/elf64_model.py` mirrors the reserves

@@ -83,3 +83,4 @@ import ProjectAssembly.BootCacheCaptureCr0Init
 import ProjectAssembly.BootCacheCaptureVariableRead
 import ProjectAssembly.BootCacheCaptureVariableNormalize
 import ProjectAssembly.BootCacheFixedTraversalReturn
+import ProjectAssembly.ElfStackAtBase
