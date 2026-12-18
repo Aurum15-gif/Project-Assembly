@@ -1601,6 +1601,10 @@ kernel_elf64_combine_page_plans:
     jae .combine_copy
     imul rdx, rax, ELF64_PAGE_SEGMENT_size
     lea rdi, [r12 + ELF64_PAGE_PLAN.segments + rdx]
+    cmp dword [rdi + ELF64_PAGE_SEGMENT.source_index], 0
+    jne .combine_invalid
+    cmp dword [rdi + ELF64_PAGE_SEGMENT.reserved], 0
+    jne .combine_invalid
     mov r8, [rdi + ELF64_PAGE_SEGMENT.virtual_page_base]
     test r8, ELF64_PAGE_MASK
     jnz .combine_invalid
@@ -1651,6 +1655,10 @@ kernel_elf64_combine_page_plans:
     jae .combine_main_next
     imul rdx, rax, ELF64_PAGE_SEGMENT_size
     lea rdi, [r13 + ELF64_PAGE_PLAN.segments + rdx]
+    cmp dword [rdi + ELF64_PAGE_SEGMENT.source_index], 0
+    jne .combine_invalid
+    cmp dword [rdi + ELF64_PAGE_SEGMENT.reserved], 0
+    jne .combine_invalid
     mov r8, [rdi + ELF64_PAGE_SEGMENT.virtual_page_base]
     test r8, ELF64_PAGE_MASK
     jnz .combine_invalid
