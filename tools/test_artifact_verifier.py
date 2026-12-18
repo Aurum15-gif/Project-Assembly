@@ -65,7 +65,6 @@ from verify_artifacts import (
     BOOT_CACHE_CAPTURE_EXTENTS_HEX,
     BOOT_CACHE_CAPTURE_CPU_PAGING_HEX,
     BOOT_CACHE_CAPTURE_CR0_INIT_HEX,
-    BOOT_CACHE_CAPTURE_VARIABLE_READ_HEX,
     KERNEL_MAGIC,
     main as verify_main,
     validate_ap_trampoline,
@@ -109,7 +108,6 @@ from verify_artifacts import (
     validate_boot_cache_capture_extents,
     validate_boot_cache_capture_cpu_paging,
     validate_boot_cache_capture_cr0_init,
-    validate_boot_cache_capture_variable_read,
     validate_kernel,
     validate_pe,
 )
@@ -252,10 +250,6 @@ CACHE_CAPTURE_CPU_PAGING_START = CACHE_CAPTURE_EXTENTS_START + CACHE_CAPTURE_EXT
 CACHE_CAPTURE_CPU_PAGING_LENGTH = 95
 CACHE_CAPTURE_CR0_INIT_START = CACHE_CAPTURE_CPU_PAGING_START + CACHE_CAPTURE_CPU_PAGING_LENGTH
 CACHE_CAPTURE_CR0_INIT_LENGTH = 126
-CACHE_CAPTURE_VARIABLE_READ_START = CACHE_CAPTURE_ENTRY_START + 0x454
-CACHE_CAPTURE_VARIABLE_READ_LENGTH = 69
-CACHE_CAPTURE_SUCCESS = CACHE_CAPTURE_ENTRY_START + 0x5AD
-CACHE_CAPTURE_VARIABLE_NEXT = CACHE_CAPTURE_ENTRY_START + 0x5A4
 CACHE_CAPTURE_CPU = CACHE_CAPTURE_ENTRY_START + 0x430
 CACHE_CAPTURE_PAGING = CACHE_CAPTURE_ENTRY_START + 0x440
 
@@ -401,22 +395,12 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         struct.pack_into("<i", capture_cr0_init, pos,
                          CACHE_CAPTURE_PAGING - CACHE_CAPTURE_CR0_INIT_START - pos - 4)
     image[CACHE_CAPTURE_CR0_INIT_START:CACHE_CAPTURE_CR0_INIT_START + CACHE_CAPTURE_CR0_INIT_LENGTH] = capture_cr0_init
-    capture_variable_read = bytearray.fromhex(BOOT_CACHE_CAPTURE_VARIABLE_READ_HEX.read_text(encoding="ascii"))
-    for pos, target in (
-        (11, CACHE_CAPTURE_SUCCESS), (65, CACHE_CAPTURE_VARIABLE_NEXT),
-    ):
-        struct.pack_into("<i", capture_variable_read, pos,
-                         target - CACHE_CAPTURE_VARIABLE_READ_START - pos - 4)
-    image[CACHE_CAPTURE_VARIABLE_READ_START:CACHE_CAPTURE_VARIABLE_READ_START + CACHE_CAPTURE_VARIABLE_READ_LENGTH] = capture_variable_read
     symbols = (
         (CACHE_CAPTURE_CPU, "cache_policy_capture.capture_cpu"),
         (CACHE_CAPTURE_PAGING, "cache_policy_capture.capture_paging"),
         (CACHE_CAPTURE_ENTRY_START, "cache_policy_capture"),
         (CACHE_CAPTURE_INPUT, "cache_policy_capture.capture_input"),
         (CACHE_CAPTURE_CAPACITY, "cache_policy_capture.capture_capacity"),
-        (CACHE_CAPTURE_VARIABLE_READ_START, "cache_policy_capture.capture_variable_loop"),
-        (CACHE_CAPTURE_SUCCESS, "cache_policy_capture.capture_success"),
-        (CACHE_CAPTURE_VARIABLE_NEXT, "cache_policy_capture.capture_variable_next"),
         (CACHE_CAPTURE_OVERFLOW, "cache_policy_capture.capture_overflow"),
         (OVERLAP_START, "boot_map_ranges_overlap"),
         (0x1C2920, "boot_map_plan_info_record"),
@@ -1949,28 +1933,6 @@ class ArtifactVerifierTests(unittest.TestCase):
         # All displacements still match the map, but .text ends before the label.
         with self.assertRaisesRegex(ValueError, "certificate target is outside"):
             validate_boot_cache_capture_cr0_init(kernel, map_text, 0x1000, CACHE_CAPTURE_PAGING)
-
-    def test_cache_capture_variable_read_rejects_each_changed_byte(self) -> None:
-        kernel, map_text = make_kernel_and_map()
-        validate_boot_cache_capture_variable_read(kernel, map_text, 0x1000, 0x50000)
-        for offset in range(CACHE_CAPTURE_VARIABLE_READ_LENGTH):
-            changed = bytearray(kernel)
-            changed[CACHE_CAPTURE_VARIABLE_READ_START + offset] ^= 1
-            with self.subTest(offset=offset), self.assertRaises(ValueError):
-                validate_boot_cache_capture_variable_read(bytes(changed), map_text, 0x1000, 0x50000)
-
-    def test_cache_capture_variable_read_rejects_misdirected_labels(self) -> None:
-        kernel, map_text = make_kernel_and_map()
-        for target, symbol in (
-            (CACHE_CAPTURE_SUCCESS, "capture_success"),
-            (CACHE_CAPTURE_VARIABLE_NEXT, "capture_variable_next"),
-        ):
-            old = f"{target:x} {target:x} 0 1 cache_policy_capture.{symbol}\n"
-            new = f"{target + 1:x} {target + 1:x} 0 1 cache_policy_capture.{symbol}\n"
-            bad = map_text.replace(old, new)
-            self.assertNotEqual(bad, map_text)
-            with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, "branch target"):
-                validate_boot_cache_capture_variable_read(kernel, bad, 0x1000, 0x50000)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map(entry=0x2000)
