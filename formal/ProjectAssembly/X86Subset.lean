@@ -40,6 +40,8 @@ inductive Instr where
   | shrR64Cl (r : Nat)            -- REX.W D3 /5, mod=11
   | movR32R32 (dst src : Nat)     -- 89 /r, mod=11
   | testR32R32 (dst src : Nat)    -- [REX] 85 /r, mod=11
+  | push (r : Nat)                -- 50+r
+  | pop (r : Nat)                 -- 58+r
   | jcc (c : Cond) (rel : Nat)    -- 7x rel8, forward only
   | ret                           -- C3
   deriving DecidableEq
@@ -97,8 +99,13 @@ def decodeLegacy : List Nat → Option (Instr × Nat)
   | 0x76 :: d :: _ => if d < 128 then some (.jcc .be d, 2) else none
   | 0xEB :: d :: _ => if d < 128 then some (.jcc .always d, 2) else none
   | 0xC3 :: _ => some (.ret, 1)
-  | b :: i0 :: i1 :: i2 :: i3 :: _ =>
-      if 0xB8 ≤ b ∧ b < 0xC0 then some (.movR32Imm (b - 0xB8) (le32 i0 i1 i2 i3), 5) else none
+  | b :: rest =>
+      if 0x50 ≤ b ∧ b < 0x58 then some (.push (b - 0x50), 1)
+      else if 0x58 ≤ b ∧ b < 0x60 then some (.pop (b - 0x58), 1)
+      else match rest with
+        | i0 :: i1 :: i2 :: i3 :: _ =>
+          if 0xB8 ≤ b ∧ b < 0xC0 then some (.movR32Imm (b - 0xB8) (le32 i0 i1 i2 i3), 5) else none
+        | _ => none
   | _ => none
 
 def decode (bytes : List Nat) : Option (Instr × Nat) :=
@@ -110,8 +117,12 @@ def decode (bytes : List Nat) : Option (Instr × Nat) :=
 rewrite each fetch with a decoded-instruction lemma. -/
 def fetch (code : List Nat) (pc : Nat) : Option (Instr × Nat) := decode (code.drop pc)
 
+/-- The stack is modeled as 64-bit words at byte addresses, written only by
+PUSH and read only by POP. This is sound for functions that touch memory
+through no other instruction (the decoder has no other memory forms). -/
 structure State where
   reg : Nat → Nat
+  stack : Nat → Nat := fun _ => 0
   zf : Bool
   cf : Bool
   pc : Nat
@@ -214,6 +225,12 @@ def step (code : List Nat) (s : State) : State :=
     | .testR32R32 dst src =>
       let res := if dst = src then s.reg dst % W32 else (s.reg dst % W32) &&& (s.reg src % W32)
       { s with zf := decide (res = 0), cf := false, pc := next }
+    | .push r =>
+      let sp := (s.reg 4 % W64 + W64 - 8) % W64
+      { s with stack := setReg s.stack sp (s.reg r % W64), reg := setReg s.reg 4 sp, pc := next }
+    | .pop r =>
+      let sp := s.reg 4 % W64
+      { s with reg := setReg (setReg s.reg r (s.stack sp)) 4 ((sp + 8) % W64), pc := next }
     | .jcc c d => { s with pc := if taken c s then next + d else next }
     | .ret => { s with halted := true }
 
@@ -221,7 +238,7 @@ def run (code : List Nat) : Nat → State → State
   | 0, s => s
   | n + 1, s => run code n (step code s)
 
-def entry (reg : Nat → Nat) (zf cf : Bool) : State :=
-  { reg := reg, zf := zf, cf := cf, pc := 0, halted := false, fault := false }
+def entry (reg : Nat → Nat) (zf cf : Bool) (stack : Nat → Nat := fun _ => 0) : State :=
+  { reg := reg, stack := stack, zf := zf, cf := cf, pc := 0, halted := false, fault := false }
 
 end ProjectAssembly.X86Subset

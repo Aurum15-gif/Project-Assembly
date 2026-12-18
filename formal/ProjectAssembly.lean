@@ -98,3 +98,4 @@ import ProjectAssembly.PagingCanonical
 import ProjectAssembly.RangesDisjoint
 import ProjectAssembly.BucketDelta
 import ProjectAssembly.ApCanonical
+import ProjectAssembly.PageAccessCanonical

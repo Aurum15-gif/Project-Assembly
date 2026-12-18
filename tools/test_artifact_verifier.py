@@ -87,6 +87,7 @@ from verify_artifacts import (
     RANGES_DISJOINT_HEX,
     BUCKET_DELTA_HEX,
     AP_CANONICAL_HEX,
+    PAGE_ACCESS_CANONICAL_HEX,
     ELF_INTERPRETER_REBASE_HEX,
     KERNEL_MAGIC,
     main as verify_main,
@@ -188,6 +189,7 @@ RANGES_DISJOINT_START = 0x48340
 BOOT_BUCKET_DELTA_START = 0x48380
 DIRECT_BUCKET_DELTA_START = 0x483E0
 AP_CANONICAL_START = 0x48440
+PAGE_ACCESS_CANONICAL_START = 0x48480
 ELF_INTERPRETER_BASE_PUBLISH_START = 0x1208
 ELF_INTERPRETER_ENTRY_STORE_START = 0x1210
 LINUX_TASK_IDENTITY_BASE_START = 0x1220
@@ -639,6 +641,7 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (BOOT_BUCKET_DELTA_START, "boot_map_bucket_delta"),
         (DIRECT_BUCKET_DELTA_START, "direct_map_install_bucket_delta"),
         (AP_CANONICAL_START, "ap_trampoline_validate_canonical"),
+        (PAGE_ACCESS_CANONICAL_START, "page_access_is_canonical"),
     )
     at_base_store = bytes.fromhex(ELF_STACK_AT_BASE_HEX.read_text(encoding="ascii"))
     image[ELF_STACK_AT_BASE_START:ELF_STACK_AT_BASE_START + len(at_base_store)] = at_base_store
@@ -653,6 +656,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     image[DIRECT_BUCKET_DELTA_START:DIRECT_BUCKET_DELTA_START + len(bucket_delta)] = bucket_delta
     ap_canonical = bytes.fromhex(AP_CANONICAL_HEX.read_text(encoding="ascii"))
     image[AP_CANONICAL_START:AP_CANONICAL_START + len(ap_canonical)] = ap_canonical
+    page_access_canonical = bytes.fromhex(PAGE_ACCESS_CANONICAL_HEX.read_text(encoding="ascii"))
+    image[PAGE_ACCESS_CANONICAL_START:PAGE_ACCESS_CANONICAL_START + 46] = page_access_canonical
     interpreter_pair = bytes.fromhex(ELF_INTERPRETER_PAIR_HEX.read_text(encoding="ascii"))
     image[ELF_INTERPRETER_PAIR_START:ELF_INTERPRETER_PAIR_START + len(interpreter_pair)] = interpreter_pair
     interpreter_rebase = bytes.fromhex(ELF_INTERPRETER_REBASE_HEX.read_text(encoding="ascii"))
@@ -2532,6 +2537,36 @@ class ApCanonicalCertificateTests(unittest.TestCase):
             subprocess.run([nasm, "-f", "elf64", "-I", str(root) + "/", "-o", str(obj),
                             str(root / "kernel/cpu/ap_trampoline_validate.asm")], check=True)
             self.assertIn(bytes.fromhex(AP_CANONICAL_HEX.read_text(encoding="ascii")), obj.read_bytes())
+
+
+class PageAccessCanonicalCertificateTests(unittest.TestCase):
+    def test_changed_page_access_canonical_bytes_are_rejected(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        validate_kernel(kernel, map_text)
+        for offset in (0, 11, 28, 40, 45):
+            changed = bytearray(kernel)
+            changed[PAGE_ACCESS_CANONICAL_START + offset] ^= 0x01
+            with self.subTest(offset=offset):
+                with self.assertRaisesRegex(ValueError, "page-access canonical check differs"):
+                    validate_kernel(bytes(changed), map_text)
+
+    def test_page_access_canonical_counts_as_certified(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        regions = {r["symbol"]: r for r in validate_kernel(kernel, map_text)["coverage"]["regions"]}
+        self.assertGreaterEqual(regions["page_access_is_canonical"]["certified"], 46)
+
+    def test_certificate_occurs_in_the_assembled_source(self) -> None:
+        import shutil
+        import subprocess
+        nasm = shutil.which("nasm")
+        if nasm is None:
+            self.skipTest("nasm is not installed")
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as temporary:
+            obj = Path(temporary) / "page_access.o"
+            subprocess.run([nasm, "-f", "elf64", "-I", str(root) + "/", "-o", str(obj),
+                            str(root / "kernel/mm/page_access.asm")], check=True)
+            self.assertIn(bytes.fromhex(PAGE_ACCESS_CANONICAL_HEX.read_text(encoding="ascii")), obj.read_bytes())
 
 
 if __name__ == "__main__":
