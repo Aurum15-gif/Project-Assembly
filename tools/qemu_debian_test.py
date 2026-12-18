@@ -31,7 +31,7 @@ DYNAMIC_EXECUTION_BLOCKED_STATUS = 0x410 | ELF64_STATUS_UNSUPPORTED
 
 def reported_init_failure(output: str) -> int | None:
     match = re.search(
-        re.escape(INIT_FAILED_MARKER) + r" ([0-9A-F]{16})\\r?\\n", output
+        re.escape(INIT_FAILED_MARKER) + r" ([0-9A-F]{16})\r?\n", output
     )
     return int(match.group(1), 16) if match else None
 
