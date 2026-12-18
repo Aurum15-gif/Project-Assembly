@@ -1057,31 +1057,32 @@ def validate_boot_descriptor_preflight(kernel: bytes, map_text: str, text_start:
     expected = bytes.fromhex(BOOT_DESCRIPTOR_PREFLIGHT_HEX.read_text(encoding="ascii"))
     if len(expected) != 250 or not text_start <= start < start + 250 <= text_end:
         fail("descriptor preflight certificate window is invalid")
-    if kernel[start:start + 250] != expected:
-        fail("linked descriptor preflight differs from certificate")
-    for pos, next_pc, symbol, is_text in (
-        (5, 9, "boot_map_descriptor_find.descriptor_none", True),
-        (18, 22, "boot_map_descriptor_find.descriptor_none", True),
-        (31, 35, "boot_map_descriptor_find.descriptor_none", True),
-        (40, 44, "boot_map_descriptor_find.descriptor_none", True),
-        (151, 155, "boot_map_descriptor_find.descriptor_none_pop", True),
-        (160, 164, "boot_map_descriptor_find.descriptor_none_pop", True),
-        (172, 176, "boot_map_descriptor_find.descriptor_none_pop", True),
-        (184, 188, "boot_map_descriptor_find.descriptor_none_pop", True),
-        (196, 200, "boot_map_descriptor_find.descriptor_none_pop", True),
-        (205, 209, "boot_map_descriptor_find.descriptor_none_pop", True),
-        (217, 221, "boot_map_descriptor_find.descriptor_none_pop", True),
-        (230, 234, "boot_map_descriptor_find.descriptor_none_pop", True),
-        (243, 247, "boot_map_descriptor_find.descriptor_none_pop", True),
-        (73, 77, "boot_map_descriptor_diag_requested_base", False),
-        (80, 84, "boot_map_descriptor_diag_requested_length", False),
-        (87, 91, "boot_map_descriptor_diag_requested_type", False),
-        (93, 101, "boot_map_descriptor_diag_overlap_count", False),
-        (103, 111, "boot_map_descriptor_diag_type", False),
-        (114, 122, "boot_map_descriptor_diag_base", False),
-        (125, 133, "boot_map_descriptor_diag_length", False),
-        (135, 143, "boot_map_descriptor_diag_flags", False),
-    ):
+    targets = (
+        (5, 4, 9, "boot_map_descriptor_find.descriptor_none", True),
+        (18, 4, 22, "boot_map_descriptor_find.descriptor_none", True),
+        (31, 4, 35, "boot_map_descriptor_find.descriptor_none", True),
+        (40, 4, 44, "boot_map_descriptor_find.descriptor_none", True),
+        (151, 4, 155, "boot_map_descriptor_find.descriptor_none_pop", True),
+        (160, 4, 164, "boot_map_descriptor_find.descriptor_none_pop", True),
+        (172, 4, 176, "boot_map_descriptor_find.descriptor_none_pop", True),
+        (184, 4, 188, "boot_map_descriptor_find.descriptor_none_pop", True),
+        (196, 4, 200, "boot_map_descriptor_find.descriptor_none_pop", True),
+        (205, 4, 209, "boot_map_descriptor_find.descriptor_none_pop", True),
+        (217, 4, 221, "boot_map_descriptor_find.descriptor_none_pop", True),
+        (230, 4, 234, "boot_map_descriptor_find.descriptor_none_pop", True),
+        (243, 4, 247, "boot_map_descriptor_find.descriptor_none_pop", True),
+        (73, 4, 77, "boot_map_descriptor_diag_requested_base", False),
+        (80, 4, 84, "boot_map_descriptor_diag_requested_length", False),
+        (87, 4, 91, "boot_map_descriptor_diag_requested_type", False),
+        (93, 8, 101, "boot_map_descriptor_diag_overlap_count", False),
+        (103, 8, 111, "boot_map_descriptor_diag_type", False),
+        (114, 8, 122, "boot_map_descriptor_diag_base", False),
+        (125, 8, 133, "boot_map_descriptor_diag_length", False),
+        (135, 8, 143, "boot_map_descriptor_diag_flags", False),
+    )
+    _compare_linked_window(kernel, start, expected, tuple((pos, 4) for pos, _width, _next, _sym, _text in targets),
+                            "linked descriptor preflight")
+    for pos, width, next_pc, symbol, is_text in targets:
         target = start + next_pc + struct.unpack_from("<i", kernel, start + pos)[0]
         if target != _map_value(map_text, symbol) or (is_text and not text_start <= target < text_end):
             fail("descriptor preflight relative target disagrees with linker map")
@@ -1095,9 +1096,7 @@ def validate_boot_descriptor_scan(kernel: bytes, map_text: str, text_start: int,
     expected = bytes.fromhex(BOOT_DESCRIPTOR_SCAN_HEX.read_text(encoding="ascii"))
     if len(expected) != 164 or not text_start <= start < start + 164 <= text_end:
         fail("descriptor scan certificate window is invalid")
-    if kernel[start:start + 164] != expected:
-        fail("linked descriptor scan differs from certificate")
-    for pos, width, next_pc, symbol, is_text in (
+    targets = (
         (5, 4, 9, "boot_map_descriptor_find.descriptor_none_pop", True),
         (27, 1, 28, "boot_map_descriptor_find.descriptor_next", True),
         (40, 1, 41, "boot_map_descriptor_find.descriptor_next", True),
@@ -1115,7 +1114,10 @@ def validate_boot_descriptor_scan(kernel: bytes, map_text: str, text_start: int,
         (123, 1, 124, "boot_map_descriptor_find.descriptor_next", True),
         (135, 1, 136, "boot_map_descriptor_find.descriptor_return", True),
         (140, 4, 144, "boot_map_descriptor_find.descriptor_loop", True),
-    ):
+    )
+    _compare_linked_window(kernel, start, expected, tuple((pos, width) for pos, width, _next, _sym, _text in targets),
+                            "linked descriptor scan")
+    for pos, width, next_pc, symbol, is_text in targets:
         target = start + next_pc + struct.unpack_from("<b" if width == 1 else "<i", kernel, start + pos)[0]
         if target != _map_value(map_text, symbol) or (is_text and not text_start <= target < text_end):
             fail("descriptor scan relative target disagrees with linker map")
