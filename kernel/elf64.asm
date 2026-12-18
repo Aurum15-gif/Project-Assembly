@@ -45,6 +45,7 @@ extern paging_root_set_retire_inactive
 extern paging_root_set_finalize_retired
 
 global kernel_elf64_build_plan
+global kernel_elf64_test_dynamic_plan
 global kernel_elf64_build_page_plan
 global kernel_elf64_materialize_backing
 global kernel_elf64_map_backing_smoke
@@ -581,6 +582,43 @@ kernel_elf64_build_plan:
     pop r13
     pop r12
     pop rbp
+    pop rbx
+    ret
+
+; M597: exercise the linked ET_DYN/PT_INTERP/PT_DYNAMIC planner on a bounded
+; synthetic PIE image. This validates the production NASM parser, not only the
+; Python reference model. Returns zero only when every published field agrees.
+kernel_elf64_test_dynamic_plan:
+    push rbx
+    lea rdi, [rel kernel_elf64_dynamic_test_image]
+    mov esi, ELF64_DYNAMIC_TEST_IMAGE_SIZE
+    lea rdx, [rel kernel_elf64_dynamic_test_plan]
+    call kernel_elf64_build_plan
+    test eax, eax
+    jnz .dynamic_test_fail
+    cmp dword [rel kernel_elf64_dynamic_test_plan + ELF64_LOAD_PLAN.image_type], ELF64_ET_DYN
+    jne .dynamic_test_fail
+    cmp qword [rel kernel_elf64_dynamic_test_plan + ELF64_LOAD_PLAN.load_bias], ELF64_DYN_LOAD_BASE
+    jne .dynamic_test_fail
+    cmp qword [rel kernel_elf64_dynamic_test_plan + ELF64_LOAD_PLAN.entry_point], (ELF64_DYN_LOAD_BASE + 0x200)
+    jne .dynamic_test_fail
+    cmp dword [rel kernel_elf64_dynamic_test_plan + ELF64_LOAD_PLAN.segment_count], 1
+    jne .dynamic_test_fail
+    cmp qword [rel kernel_elf64_dynamic_test_plan + ELF64_LOAD_PLAN.interpreter_offset], 0x300
+    jne .dynamic_test_fail
+    cmp qword [rel kernel_elf64_dynamic_test_plan + ELF64_LOAD_PLAN.interpreter_size], (kernel_elf64_dynamic_test_interp_end - kernel_elf64_dynamic_test_interp)
+    jne .dynamic_test_fail
+    cmp qword [rel kernel_elf64_dynamic_test_plan + ELF64_LOAD_PLAN.dynamic_offset], 0x400
+    jne .dynamic_test_fail
+    cmp qword [rel kernel_elf64_dynamic_test_plan + ELF64_LOAD_PLAN.dynamic_size], 16
+    jne .dynamic_test_fail
+    cmp qword [rel kernel_elf64_dynamic_test_plan + ELF64_LOAD_PLAN.dynamic_virtual_address], (ELF64_DYN_LOAD_BASE + 0x400)
+    jne .dynamic_test_fail
+    xor eax, eax
+    jmp .dynamic_test_return
+.dynamic_test_fail:
+    mov eax, 1
+.dynamic_test_return:
     pop rbx
     ret
 
@@ -3409,6 +3447,61 @@ kernel_elf64_map_backing_smoke:
     ret
 
 section .rodata
+%define ELF64_DYNAMIC_TEST_IMAGE_SIZE 0x2000
+align 4096
+kernel_elf64_dynamic_test_image:
+    db 0x7F, 'E', 'L', 'F', 2, 1, 1, 0, 0
+    times 7 db 0
+    dw ELF64_ET_DYN
+    dw ELF64_EM_X86_64
+    dd ELF64_EV_CURRENT
+    dq 0x200
+    dq ELF64_EHDR_SIZE
+    dq 0
+    dd 0
+    dw ELF64_EHDR_SIZE
+    dw ELF64_PHDR_SIZE
+    dw 3
+    dw ELF64_EHDR_SIZE
+    dw 0
+    dw 0
+
+    dd ELF64_PT_LOAD
+    dd (ELF64_PF_R | ELF64_PF_X)
+    dq 0
+    dq 0
+    dq 0
+    dq ELF64_DYNAMIC_TEST_IMAGE_SIZE
+    dq ELF64_DYNAMIC_TEST_IMAGE_SIZE
+    dq ELF64_PAGE_SIZE
+
+    dd ELF64_PT_INTERP
+    dd ELF64_PF_R
+    dq 0x300
+    dq 0x300
+    dq 0
+    dq (kernel_elf64_dynamic_test_interp_end - kernel_elf64_dynamic_test_interp)
+    dq (kernel_elf64_dynamic_test_interp_end - kernel_elf64_dynamic_test_interp)
+    dq 1
+
+    dd ELF64_PT_DYNAMIC
+    dd (ELF64_PF_R | ELF64_PF_W)
+    dq 0x400
+    dq 0x400
+    dq 0
+    dq 16
+    dq 16
+    dq 8
+
+    times (0x300 - ($ - kernel_elf64_dynamic_test_image)) db 0
+kernel_elf64_dynamic_test_interp:
+    db '/lib64/ld-linux-x86-64.so.2', 0
+kernel_elf64_dynamic_test_interp_end:
+    times (0x400 - ($ - kernel_elf64_dynamic_test_image)) db 0
+    times 16 db 0
+    times (ELF64_DYNAMIC_TEST_IMAGE_SIZE - ($ - kernel_elf64_dynamic_test_image)) db 0
+kernel_elf64_dynamic_test_image_end:
+
 align 16
 kernel_elf64_test_image:
     db 0x7F, 'E', 'L', 'F', 2, 1, 1, 0, 0
@@ -4737,6 +4830,9 @@ section .bss nobits alloc noexec write align=16
 alignb 16
 kernel_elf64_process_state:
     resb ELF64_PROCESS_STATE_size
+alignb 16
+kernel_elf64_dynamic_test_plan:
+    resb ELF64_LOAD_PLAN_size
 alignb 8
 kernel_elf64_initial_stack_rsp:
     resq 1
