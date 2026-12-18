@@ -229,6 +229,12 @@ Read this file at the start of every task. Follow the owner's decisions in
   CI takes many minutes; keep doing real work the whole time.
 - After every push, immediately start the next piece of work. Check the
   exact-head CI status only between work steps, not in a waiting loop.
+- **Never block on CI.** Do not run sleep/poll loops, foreground waits, or
+  any command whose purpose is waiting for a check, merge or workflow run,
+  and do not stop to say you are waiting. Either check status once and move
+  on, or run the monitor in the background while you keep working. There is
+  always other work: the next proof target, the next independent PR, or
+  drafting proofs and tests in scratch space.
 - While a PR's checks run:
   - If the next roadmap slice does not depend on the pending PR, branch it
     from `main`, implement it and open its own PR. Several independent PRs
