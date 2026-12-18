@@ -27,7 +27,7 @@ export SOURCE_DATE_EPOCH=1736899200
 mmdebstrap --mode=root --architectures=amd64 --variant=minbase \
     --include=sysvinit-core,login,passwd,util-linux,libpam-modules \
     --aptopt='Acquire::Check-Valid-Until "false"' \
-    bookworm "$CONTENT" "deb [check-valid-until=no] $SNAPSHOT bookworm main"
+    bookworm "$CONTENT" "deb [check-valid-until=no signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] $SNAPSHOT bookworm main"
 # Configure stock init/getty/login; do not replace or patch Debian executables.
 printf 'assembly\n' > "$CONTENT/etc/hostname"
 cat > "$CONTENT/etc/inittab" <<'INITTAB'
