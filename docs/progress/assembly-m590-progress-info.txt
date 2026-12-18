@@ -39,12 +39,16 @@ overran two fixed-address test-image padding windows. That implementation
 was replaced with the size-preserving range guard and fixture-time
 debugfs check.
 
-Pending exact-head GitHub Actions:
-- Native build and UEFI boot validation, including NASM/link and QEMU
-  regression tests.
-- Independent machine-checked Lean proof build, axiom audit and unchecked
-  proof rejection fixture.
+Final exact-head hosted validation passed on commit
+c5ead433b06ccab89f13090c81d302594234251e (Actions run 50206030603):
+- Native build, UEFI/OVMF boot, CPL3 negative tests, NMI, machine-check and
+  double-fault delivery passed.
+- The independent Lean build, theorem axiom audit and unchecked-proof
+  rejection fixture passed.
+- The optional Debian fixture step was skipped because no prebuilt image was
+  provisioned. The root-link-count check in the fixture builder therefore
+  still requires an actual make debian-fixture run, followed by make debian-test.
 
-The optional Debian fixture is not provisioned on the hosted runner.
-The owner-run make debian-fixture and make debian-test remain the required
-runtime confirmation for the Debian root and login-shell path.
+PR #522 automatically merged as
+f1ef0d21108463cc4199cfccbff309afc3355ffc. Debian login-shell success was not
+claimed.
