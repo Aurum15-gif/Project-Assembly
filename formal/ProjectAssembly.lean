@@ -103,3 +103,4 @@ import ProjectAssembly.Ext4ReadUsesDisk
 import ProjectAssembly.TailWrappers
 import ProjectAssembly.Checksum
 import ProjectAssembly.ProcessRootRelease
+import ProjectAssembly.Ext4DirectoryUsesDisk

@@ -53,6 +53,11 @@ inductive Instr where
   | leaR64 (dst base disp : Nat)   -- REX.W 8D /r: dst ← base+disp
   | loadR32 (dst base disp : Nat)  -- 8B /r, memory, zero-extended
   | storeR32 (base disp src : Nat) -- 89 /r, memory
+  | addR64Imm (r v : Nat)          -- REX.W 83 /0 ib, mod=11, sign-extended
+  | subR64Imm (r v : Nat)          -- REX.W 83 /5 ib, mod=11, sign-extended
+  | cmpR64Imm (r v : Nat)          -- REX.W 83 /7 ib, mod=11, sign-extended
+  | jcc32 (c : Cond) (rel : Nat)   -- 0F 8x cd; offsets taken mod 2^32
+  | cmpMImm (base disp imm width : Nat) -- [REX.W] 83 /7 mem ib: width 4 or 8 bytes
   | pushImm (v : Nat)             -- 6A ib / 68 id, sign-extended
   | jmpRel32 (rel : Nat)          -- E9 cd; offsets are taken mod 2^32
   | push (r : Nat)                -- 50+r
@@ -97,12 +102,21 @@ and REX.B the r/m field, giving registers 0..15. -/
 def decodeRex (rex op m : Nat) (rest : List Nat) : Option (Instr × Nat) :=
   let r := modrmReg m + 8 * ((rex / 4) % 2)
   let b := modrmRm m + 8 * (rex % 2)
-  if 0xB8 ≤ op ∧ op < 0xC0 ∧ (rex / 8) % 2 = 0 then
+  if 0x50 ≤ op ∧ op < 0x58 ∧ rex = 0x41 then some (.push (op - 0x50 + 8), 2)
+  else if 0x58 ≤ op ∧ op < 0x60 ∧ rex = 0x41 then some (.pop (op - 0x58 + 8), 2)
+  else if 0xB8 ≤ op ∧ op < 0xC0 ∧ (rex / 8) % 2 = 0 then
     match rest with
     | i1 :: i2 :: i3 :: _ => some (.movR32Imm (op - 0xB8 + 8 * (rex % 2)) (le32 m i1 i2 i3), 6)
     | _ => none
   else if !(isRegDirect m) then
-    if (rex / 8) % 2 = 1 ∧ (op = 0x8B ∨ op = 0x89 ∨ op = 0x8D) then
+    if (rex / 8) % 2 = 1 ∧ op = 0x83 ∧ modrmReg m = 7 then
+      match memOperand m rest (8 * (rex % 2)) with
+      | some (base, disp, extra) =>
+        match rest.drop extra with
+        | v :: _ => some (.cmpMImm base disp (sext8 v) 8, 4 + extra)
+        | _ => none
+      | none => none
+    else if (rex / 8) % 2 = 1 ∧ (op = 0x8B ∨ op = 0x89 ∨ op = 0x8D) then
       match memOperand m rest (8 * (rex % 2)) with
       | some (base, disp, extra) =>
         if op = 0x8B then some (.loadR64 r base disp, 3 + extra)
@@ -122,6 +136,14 @@ def decodeRex (rex op m : Nat) (rest : List Nat) : Option (Instr × Nat) :=
   else if op = 0xD3 ∧ modrmReg m = 7 then some (.sarR64Cl b, 3)
   else if op = 0xFF ∧ modrmReg m = 0 then some (.incR64 b, 3)
   else if op = 0xFF ∧ modrmReg m = 1 then some (.decR64 b, 3)
+  else if op = 0x83 then
+    match rest with
+    | v :: _ =>
+      if modrmReg m = 0 then some (.addR64Imm b (sext8 v), 4)
+      else if modrmReg m = 5 then some (.subR64Imm b (sext8 v), 4)
+      else if modrmReg m = 7 then some (.cmpR64Imm b (sext8 v), 4)
+      else none
+    | _ => none
   else match rest with
     | i0 :: i1 :: i2 :: i3 :: _ =>
       if op = 0xF7 ∧ modrmReg m = 0 then some (.testR64Imm b (le32 i0 i1 i2 i3), 7)
@@ -131,8 +153,19 @@ def decodeRex (rex op m : Nat) (rest : List Nat) : Option (Instr × Nat) :=
 
 /-- Instructions without a REX prefix, on the eight legacy registers. -/
 def decodeLegacy : List Nat → Option (Instr × Nat)
-  | 0x83 :: m :: imm :: _ =>
-      if isRegDirect m ∧ modrmReg m = 7 ∧ imm < 128 then some (.cmpR32Imm8 (modrmRm m) imm, 3)
+  | 0x83 :: m :: rest =>
+      if isRegDirect m then
+        match rest with
+        | imm :: _ =>
+          if modrmReg m = 7 ∧ imm < 128 then some (.cmpR32Imm8 (modrmRm m) imm, 3) else none
+        | _ => none
+      else if modrmReg m = 7 then
+        match memOperand m rest 0 with
+        | some (base, disp, extra) =>
+          match rest.drop extra with
+          | v :: _ => some (.cmpMImm base disp (sext8 v) 4, 3 + extra)
+          | _ => none
+        | none => none
       else none
   | 0x29 :: m :: _ =>
       if isRegDirect m then some (.subR32R32 (modrmRm m) (modrmReg m), 2) else none
@@ -153,6 +186,17 @@ def decodeLegacy : List Nat → Option (Instr × Nat)
       if isRegDirect m ∧ modrmReg m = 1 then some (.decR32 (modrmRm m), 2) else none
   | 0x09 :: m :: _ =>
       if isRegDirect m then some (.orR32R32 (modrmRm m) (modrmReg m), 2) else none
+  | 0x0F :: op :: i0 :: i1 :: i2 :: i3 :: _ =>
+      let rel := le32 i0 i1 i2 i3
+      if op = 0x84 then some (.jcc32 .z rel, 6)
+      else if op = 0x85 then some (.jcc32 .nz rel, 6)
+      else if op = 0x82 then some (.jcc32 .b rel, 6)
+      else if op = 0x83 then some (.jcc32 .ae rel, 6)
+      else if op = 0x86 then some (.jcc32 .be rel, 6)
+      else if op = 0x87 then some (.jcc32 .a rel, 6)
+      else if op = 0x94 ∧ isRegDirect i0 ∧ modrmReg i0 = 0 ∧ modrmRm i0 < 4 then
+        some (.setzR8 (modrmRm i0), 3)
+      else none
   | 0x0F :: 0x94 :: m :: _ =>
       if isRegDirect m ∧ modrmReg m = 0 ∧ modrmRm m < 4 then some (.setzR8 (modrmRm m), 3) else none
   | 0x85 :: m :: _ =>
@@ -327,6 +371,26 @@ def step (code : List Nat) (s : State) : State :=
     | .storeR32 base disp src =>
       let addr := (s.reg base % W64 + disp) % W64
       { s with mem := writeLE s.mem addr 4 (s.reg src % W32), pc := next }
+    | .addR64Imm r v =>
+      let a := s.reg r % W64
+      let sum := a + v % W64
+      { s with reg := setReg s.reg r (sum % W64), cf := decide (W64 ≤ sum),
+               zf := decide (sum % W64 = 0), pc := next }
+    | .subR64Imm r v =>
+      let a := s.reg r % W64
+      let b := v % W64
+      let res := (a + W64 - b) % W64
+      { s with reg := setReg s.reg r res, cf := decide (a < b), zf := decide (res = 0), pc := next }
+    | .cmpR64Imm r v =>
+      let a := s.reg r % W64
+      let b := v % W64
+      { s with cf := decide (a < b), zf := decide (a = b), pc := next }
+    | .cmpMImm base disp imm width =>
+      let addr := (s.reg base % W64 + disp) % W64
+      let a := readLE s.mem addr width
+      let b := imm % 2 ^ (8 * width)
+      { s with zf := decide (a = b), cf := decide (a < b), pc := next }
+    | .jcc32 c rel => { s with pc := if taken c s then (next + rel) % 2 ^ 32 else next }
     | .pushImm v =>
       let sp := (s.reg 4 % W64 + W64 - 8) % W64
       { s with mem := writeLE s.mem sp 8 v, reg := setReg s.reg 4 sp, pc := next }

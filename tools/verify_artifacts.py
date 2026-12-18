@@ -87,6 +87,7 @@ PAGE_ACCESS_CANONICAL_HEX = ROOT / "formal" / "ProjectAssembly" / "PageAccessCan
 EXT4_READ_USES_DISK_HEX = ROOT / "formal" / "ProjectAssembly" / "Ext4ReadUsesDisk.hex"
 TAIL_WRAPPERS_HEX = ROOT / "formal" / "ProjectAssembly" / "TailWrappers.hex"
 CHECKSUM_HEX = ROOT / "formal" / "ProjectAssembly" / "Checksum.hex"
+EXT4_DIRECTORY_USES_DISK_HEX = ROOT / "formal" / "ProjectAssembly" / "Ext4DirectoryUsesDisk.hex"
 PROCESS_ROOT_RELEASE_HEX = ROOT / "formal" / "ProjectAssembly" / "ProcessRootRelease.hex"
 # Wrapper symbol, jump-target symbol and jump form, in TailWrappers.lean order.
 TAIL_WRAPPERS = (
@@ -2243,6 +2244,16 @@ def validate_process_root_release(kernel: bytes, map_text: str, text_start: int,
         fail("process-root release does not jump to page_allocator_release")
 
 
+def validate_ext4_directory_uses_disk(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind the complete ext4 directory read-source predicate to its Lean proof."""
+    start = _map_value(map_text, "ext4_directory_uses_disk")
+    expected = bytes.fromhex(EXT4_DIRECTORY_USES_DISK_HEX.read_text(encoding="ascii"))
+    if len(expected) != 32 or not text_start <= start < start + 32 <= text_end:
+        fail("ext4 directory read-source certificate window is invalid")
+    if kernel[start:start + 32] != expected:
+        fail("linked ext4 directory read-source predicate differs from its Lean certificate")
+
+
 def validate_elf_interpreter_rebase(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Bind the linked interpreter-address addition to its Lean certificate."""
     start = _map_value(
@@ -2403,6 +2414,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_ext4_read_uses_disk(kernel, map_text, text_address, text_address + text_size)
     validate_tail_wrappers(kernel, map_text, text_address, text_address + text_size)
     validate_checksums(kernel, map_text, text_address, text_address + text_size)
+    validate_ext4_directory_uses_disk(kernel, map_text, text_address, text_address + text_size)
     validate_process_root_release(kernel, map_text, text_address, text_address + text_size)
     coverage = certificate_coverage(kernel.read_ranges, map_text, text_address, text_address + text_size)
     kernel = plain_kernel
