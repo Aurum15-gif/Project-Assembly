@@ -51,8 +51,9 @@ The hosted native workflow supports two opt-in modes:
 
 - Set the repository variable `PA_DEBIAN_IMAGE` to a prebuilt image path
   accessible on the runner.
-- Set `PA_BUILD_DEBIAN_FIXTURE=true` to install `mmdebstrap` through the
-  guarded toolchain bootstrap, run `sudo make debian-fixture`, and test the
+- Set `PA_BUILD_DEBIAN_FIXTURE=true` to install `mmdebstrap` and the Debian
+  archive signing keyring through the guarded toolchain bootstrap, run
+  `sudo make debian-fixture`, and test the
   resulting `.debian-fixture/nvme-ext4-debian.img`.
 
 The M595 pull request also exercises fixture construction once after the
