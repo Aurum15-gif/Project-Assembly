@@ -1,4 +1,4 @@
-name: Native build and UEFI boot validation
+name: Native build and UEFI boot validation (hosted)
 
 on:
   push:
@@ -215,9 +215,9 @@ jobs:
         run: python3 tools/formal_audit_fixture.py
 
 
-  # One-time bootstrap: the workflow_run auto-merge job on main still uses the
-  # old runner until this PR lands. This branch-scoped job merges only this
-  # migration PR after both mandatory validation jobs pass on GitHub-hosted VMs.
+  # One-time bootstrap: the workflow_run listener on main still names the old
+  # workflow, so it will not process this renamed hosted run. This branch-scoped
+  # job merges only this migration PR after both mandatory jobs pass on hosted VMs.
   bootstrap-auto-merge:
     name: Bootstrap auto-merge for hosted-runner migration
     if: >-
