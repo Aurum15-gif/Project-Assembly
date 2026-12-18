@@ -69,6 +69,7 @@ from verify_artifacts import (
     BOOT_CACHE_CAPTURE_VARIABLE_NORMALIZE_HEX,
     ELF_STACK_AT_BASE_HEX,
     ELF_INTERPRETER_PATH_COPY_HEX,
+    ELF_INTERPRETER_PAIR_HEX,
     KERNEL_MAGIC,
     main as verify_main,
     validate_ap_trampoline,
@@ -155,6 +156,7 @@ SCRATCH_OFFSET = 0x1EC000
 BSS_END = 0x271810
 ELF_STACK_AT_BASE_START = 0x48000
 ELF_INTERPRETER_PATH_COPY_START = 0x48020
+ELF_INTERPRETER_PAIR_START = 0x48040
 SECTION_ENTRY = 0x3DDC9
 PLAN_ENTRY = 0x3E38C
 EMIT_ENTRY = 0x3DC3F
@@ -585,11 +587,14 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (SCRATCH_OFFSET + 4096, "ext4_range_scratch_end"),
         (ELF_STACK_AT_BASE_START, "kernel_elf64_prepare_linux_stack.at_base_load_store"),
         (ELF_INTERPRETER_PATH_COPY_START, "kernel_elf64_copy_interpreter_path.interpreter_path_copy_instruction"),
+        (ELF_INTERPRETER_PAIR_START, "kernel_elf64_interpreter_plan_is_acceptable"),
     )
     at_base_store = bytes.fromhex(ELF_STACK_AT_BASE_HEX.read_text(encoding="ascii"))
     image[ELF_STACK_AT_BASE_START:ELF_STACK_AT_BASE_START + len(at_base_store)] = at_base_store
     interpreter_path_copy = bytes.fromhex(ELF_INTERPRETER_PATH_COPY_HEX.read_text(encoding="ascii"))
     image[ELF_INTERPRETER_PATH_COPY_START:ELF_INTERPRETER_PATH_COPY_START + len(interpreter_path_copy)] = interpreter_path_copy
+    interpreter_pair = bytes.fromhex(ELF_INTERPRETER_PAIR_HEX.read_text(encoding="ascii"))
+    image[ELF_INTERPRETER_PAIR_START:ELF_INTERPRETER_PAIR_START + len(interpreter_pair)] = interpreter_pair
     return bytes(image), map_text + "".join(
         f"{address:x} {address:x} 0 1 {name}\n" for address, name in symbols
     )
@@ -706,6 +711,17 @@ class ArtifactVerifierTests(unittest.TestCase):
         changed[ELF_INTERPRETER_PATH_COPY_START + 1] ^= 1
         with self.assertRaisesRegex(ValueError, "ELF interpreter path copy"):
             validate_elf_interpreter_path_copy(bytes(changed), map_text, 0x1000, 0x50000)
+
+    def test_linked_elf_interpreter_pair_matches_its_certificate(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        validate_kernel(kernel, map_text)
+
+    def test_linked_elf_interpreter_pair_rejects_modified_instruction(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        changed = bytearray(kernel)
+        changed[ELF_INTERPRETER_PAIR_START + 8] ^= 1
+        with self.assertRaisesRegex(ValueError, "ELF interpreter pair"):
+            validate_kernel(bytes(changed), map_text)
 
     def test_validator_rejects_changes_anywhere_in_linked_code(self) -> None:
         kernel, map_text = make_kernel_and_map()
