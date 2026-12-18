@@ -72,7 +72,6 @@ global kernel_elf64_process_map_diag_va
 global kernel_elf64_process_map_diag_pa
 global kernel_elf64_test_image
 global kernel_elf64_test_image_end
-global kernel_elf64_linux_at_base_store
 
 section .text
 ; System V AMD64 ABI:
@@ -2251,7 +2250,7 @@ kernel_elf64_prepare_linux_stack:
     mov rax, [r13 + ELF64_EXEC_ARGS.phnum]
     mov [r14 + 88], rax
     mov qword [r14 + 96], ELF64_AT_BASE
-kernel_elf64_linux_at_base_store equ $
+    .at_base_store:
     mov qword [r14 + 104], 0
     mov qword [r14 + 112], ELF64_AT_FLAGS
     mov qword [r14 + 120], 0
