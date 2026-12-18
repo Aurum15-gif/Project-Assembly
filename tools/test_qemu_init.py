@@ -43,7 +43,7 @@ from qemu_init_test import (
     reported_value,
 )
 
-PROBE_CASE, REFUSED_CASE, SCRIPT_CASE, MISSING_CASE, DYNAMIC_MISSING_CASE, DYNAMIC_STATIC_CASE, DYNAMIC_PERMISSION_CASE, DYNAMIC_VALID_CASE = CASES
+PROBE_CASE, REFUSED_CASE, SCRIPT_CASE, MISSING_CASE, DYNAMIC_MISSING_CASE, DYNAMIC_STATIC_CASE, DYNAMIC_PERMISSION_CASE, DYNAMIC_VALID_CASE, MAIN_JMPREL_CASE = CASES
 
 
 def exited(status: int) -> str:
@@ -75,6 +75,11 @@ class InitVerdictTests(unittest.TestCase):
         self.assertIn("exit status", check_case(SCRIPT_CASE, f"{PROBE_OK}\n" + exited(7), "READY"))
         self.assertIsNone(check_case(MISSING_CASE, failed(0xB02), "FATAL"))
         self.assertIn("failure status", check_case(MISSING_CASE, failed(0x102), "FATAL"))
+
+    def test_main_jmprel_requires_exact_refusal(self) -> None:
+        self.assertIsNone(check_case(MAIN_JMPREL_CASE, failed(0x58F), "FATAL"))
+        self.assertIsNotNone(check_case(MAIN_JMPREL_CASE, failed(0x58E), "FATAL"))
+        self.assertIsNotNone(check_case(MAIN_JMPREL_CASE, exited(0), "READY"))
 
     def test_dynamic_interpreter_resolution_verdicts_cover_missing_static_and_valid_targets(self) -> None:
         self.assertEqual(DYNAMIC_MISSING_CASE.failure_status, PT_INTERP_MISSING_STATUS)

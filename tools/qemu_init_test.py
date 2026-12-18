@@ -23,6 +23,8 @@ CPL3, prints PA_INIT_PROBE_OK and exits with status 6 + argc. The boots:
   symbol-free R_X86_64_RELATIVE relocations, publishes AT_BASE, maps the
   combined root and enters a synthetic interpreter. The interpreter checks
   AT_BASE, AT_ENTRY and initial process-identity syscalls before exiting.
+- dynamic-main-jmprel (M612): add only DT_JMPREL to the main dynamic
+  table and require refusal before the valid interpreter exits.
 """
 from __future__ import annotations
 
@@ -75,6 +77,7 @@ class InitCase:
     static_interpreter: bool = False
     interpreter_executable: bool = True
     success_marker: str | None = PROBE_OK
+    main_jmprel: bool = False
 
 
 CASES = (
@@ -86,6 +89,7 @@ CASES = (
     InitCase("dynamic-interpreter-static", 0o100755, None, PT_INTERP_STATIC_STATUS, dynamic_image=True, static_interpreter=True),
     InitCase("dynamic-interpreter-not-executable", 0o100755, None, PT_INTERP_PERMISSION_STATUS, dynamic_image=True, interpreter_executable=False),
     InitCase("dynamic-interpreter-valid", 0o100755, 0, None, dynamic_image=True, success_marker=None),
+    InitCase("dynamic-main-jmprel", 0o100755, None, 0x58F, dynamic_image=True, main_jmprel=True),
 )
 
 
@@ -118,7 +122,7 @@ def make_image(directory: Path, probe: Path, case: InitCase) -> Path:
     mode = case.mode
     if case.dynamic_image:
         dynamic = directory / "init.dynamic"
-        dynamic.write_bytes(make_dynamic_pie(interpreter=PT_INTERP_PATH, relative_relocation=True))
+        dynamic.write_bytes(make_dynamic_pie(interpreter=PT_INTERP_PATH, relative_relocation=True, main_jmprel=case.main_jmprel))
         commands = [f"write {dynamic} init"]
         if case.interpreter_present:
             commands.append("mkdir /lib64")
