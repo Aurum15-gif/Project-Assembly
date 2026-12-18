@@ -93,6 +93,7 @@ check-memory:
 	python3 tools/test_page_access.py
 	python3 tools/test_direct_map.py
 	python3 tools/test_direct_map_install.py
+	python3 tools/test_bucket_delta_native.py
 	python3 tools/test_address_space_direct_map.py
 	python3 tools/test_cache_policy.py
 	python3 tools/test_paging.py
