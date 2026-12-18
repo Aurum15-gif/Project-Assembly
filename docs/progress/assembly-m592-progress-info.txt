@@ -32,7 +32,13 @@ instructions or Python tests are removed.
 
 ## Validation
 
-Pending exact-head GitHub Actions:
-- Native source/ABI/build audits, regression tests, assembly/link and QEMU/OVMF.
+Initial exact-head CI (commit 2e4dc067) passed native source/ABI/build audits,
+regression tests, assembly/link and QEMU/OVMF. The Lean build exposed two
+unsolved rejection theorems caused by unfolding `inv64` before simplifying
+their matching hypotheses, plus unused simp arguments in the WC/rejection
+proofs. The proofs now retain `inv64` as an opaque expression during guard
+simplification so the hypotheses match the execution model. Revalidation
+pending on the updated exact PR head:
 - Lean 4.37 build with warnings treated as errors.
 - Theorem axiom audit and unchecked-proof rejection fixture.
+- Native workflow rerun after the proof-only correction.
