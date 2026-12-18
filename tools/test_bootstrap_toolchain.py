@@ -137,13 +137,13 @@ class BootstrapToolchainTests(unittest.TestCase):
             self.assertIn("mmdebstrap", calls[1])
             self.assertIn("debian-archive-keyring", calls[1])
             self.assertEqual(cache_log.read_text(encoding="utf-8").splitlines(),
-                             ["policy " + " ".join((*packages, "debian-archive-keyring"))])
+                             ["policy " + " ".join(packages)])
 
     def test_optional_debian_fixture_dependency_fails_closed_without_candidate(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
             apt_log = self._fake_apt(directory)
-            packages = (*self.PACKAGES, "mmdebstrap")
+            packages = (*self.PACKAGES, "mmdebstrap", "debian-archive-keyring")
             cache_log = self._fake_apt_cache(
                 directory, missing={"debian-archive-keyring"}, packages=packages
             )
