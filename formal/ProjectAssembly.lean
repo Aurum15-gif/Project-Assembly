@@ -92,3 +92,4 @@ import ProjectAssembly.ElfInterpreterPlacement
 import ProjectAssembly.ElfInterpreterBasePublish
 import ProjectAssembly.ElfInterpreterEntryStore
 import ProjectAssembly.LinuxTaskIdentity
+import ProjectAssembly.EcamWidth
