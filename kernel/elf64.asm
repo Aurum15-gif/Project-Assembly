@@ -3705,6 +3705,13 @@ kernel_elf64_apply_relative_relocations:
     jmp .reloc_apply_loop
 
 .reloc_resolve_diagnostic:
+    ; Temporary serial diagnostics: marker, page-plan pointer, descriptor count.
+    mov rdi, [r15 + 152]
+    call arch_serial_write_hex64
+    mov rdi, r12
+    call arch_serial_write_hex64
+    mov edi, [r12 + ELF64_PAGE_PLAN.segment_count]
+    call arch_serial_write_hex64
     mov eax, [r15 + 152]
     add eax, 0x100
     jmp .reloc_return
