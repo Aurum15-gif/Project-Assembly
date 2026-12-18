@@ -105,14 +105,36 @@ the test process image. User-stack setup and CPL3 entry remain later work.
   the initial loader avoids ambiguous page-level permission merging.
 - Alignment must be zero, one, or a power of two, with file offset and virtual
   address congruent modulo the alignment.
-- `PT_INTERP` and `PT_DYNAMIC` are not supported in this static-executable
-  loader. Since M469, `PT_TLS` is accepted and ignored, like `PT_NOTE`,
+- `PT_INTERP` and `PT_DYNAMIC` are accepted only as bounded metadata on ET_DYN
+  images. The interpreter path is validated but its target is not mapped or
+  entered yet. ET_EXEC remains static-only. Since M469, `PT_TLS` is accepted
+  and ignored, like `PT_NOTE`,
   `PT_GNU_STACK`, `PT_GNU_RELRO` and `PT_GNU_PROPERTY`: it only describes the
   thread-local template inside a load segment, and static libc installs the
   thread pointer itself with `arch_prctl(ARCH_SET_FS)`. The embedded boot
   fixture carries a `PT_TLS` header so every boot exercises this path. Other
   non-loadable metadata headers are ignored after the global program-header
   table has been validated.
+
+## M600 PT_INTERP namespace resolution and image validation
+
+For an ET_DYN main image with a validated PT_INTERP path, `kernel_run_init`
+copies the bounded NUL-terminated path from the main image into the kernel path
+buffer and resolves it through the ext4 namespace with symlink and demand
+directory discovery enabled. The target must be a regular file executable by
+the process credentials. Its verified file row is materialized, then passed
+through the same ELF64 parser into a separate load plan.
+
+The interpreter must be ET_DYN, contain PT_DYNAMIC, and not request a nested
+PT_INTERP. The combined main/interpreter PT_LOAD count must leave three slots
+for the process stack, heap and mmap reserves. The linked
+`kernel_elf64_interpreter_plan_type_is_dyn` predicate is bound to its exact
+instruction certificate and Lean theorem.
+
+This milestone deliberately stops after validation. It does not yet rebase
+the interpreter into a disjoint virtual range, materialize its user backing,
+map either image into the process root, or publish a nonzero AT_BASE. The
+current static ET_EXEC path is unchanged.
 
 ## Status contract
 
@@ -363,8 +385,9 @@ missing interpreter and requires failure status `0xB02`.
 Limits: there is one process at a time. Whether `/init` exits or fails,
 startup continues to the ready state; nothing reaps it or starts it again. The smoke's root is
 unregistered, but its frames and page tables are not reclaimed, a bounded
-one-time leak. Nested `#!` interpreters, `PT_INTERP`, the vDSO
-(`AT_SYSINFO_EHDR`) and `AT_MINSIGSTKSZ` are not supported yet.
+one-time leak. Nested `#!` interpreters are unsupported. M600 resolves and
+validates a PT_INTERP target but does not map it; the vDSO (`AT_SYSINFO_EHDR`)
+and `AT_MINSIGSTKSZ` are not supported yet.
 
 ## Remaining Stage 4 acceptance and later loader work
 
