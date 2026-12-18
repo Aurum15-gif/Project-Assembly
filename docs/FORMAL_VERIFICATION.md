@@ -3134,3 +3134,25 @@ handoff and auxv values, not compatibility with the full glibc dynamic linker.
 Symbol-based relocations, GLOB_DAT/JUMP_SLOT, PLT binding, shared-library
 mapping and the Debian login-shell acceptance test remain incomplete. No
 claim is made that dynamic linking or the ELF loader is formally verified.
+
+
+## M609: linked bootstrap-task identity reads
+
+M609 defines a five-DWORD task-identity record for the bootstrap task and
+routes the Linux PID/TID/parent/process-group/session queries through a common
+`MOV EAX,[RDI+RSI]` field read. The Lean module
+`ProjectAssembly.LinuxTaskIdentity` certifies the record bytes, the RIP-relative
+record-base opcode form and the DWORD-read instruction. Under explicit
+byte-memory premises, `readLE_of_digits` proves the PID, TID, PPID, PGID and
+SID field values. The post-link artifact verifier checks the actual record
+bytes, verifies that the LEA displacement resolves to the record symbol, and
+checks the linked load opcode. Static and dynamic QEMU probes exercise the
+syscall behavior, including ESRCH for non-current PIDs passed to getpgid/getsid.
+
+This is an initial identity record, not a multi-process implementation. The
+record is immutable and describes only PID/TID 1 with PPID 0. The syscall
+dispatcher and its register/privilege plumbing, x86 decoding and hardware
+execution remain trusted or runtime-tested. fork/vfork/clone, PID allocation,
+mutable task records, copied/COW address spaces, per-task descriptor tables,
+execve, wait/reap and scheduling remain unimplemented. No claim is made that
+process lifecycle or the Stage 7 process model is formally verified.

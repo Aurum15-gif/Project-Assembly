@@ -31,10 +31,17 @@ as measurements of the pinned Debian binaries.
 
 ## Validation
 
-Pending exact-head GitHub Actions:
+Implementation commit `d98f98a0b3de13347bd924a19f41f95c7be62bba` passed GitHub
+Actions run 4067:
 
-- Dynamic-contract inspector host tests and existing ELF/debian-root tests.
-- Python compilation and all bounded host validation groups.
-- Native assembly/link, OVMF/QEMU boot and existing dynamic-interpreter handoff.
+- Dynamic-contract inspector tests, Python compilation, and existing ELF and
+  Debian-root regressions: passed.
+- All bounded host validation groups: passed.
+- Native assembly/link, OVMF/QEMU boot and synthetic dynamic-interpreter
+  handoff: passed.
 - Lean warning-as-error build, theorem axiom audit and unchecked-proof
-  rejection fixture.
+  rejection fixture: passed.
+- The Debian login-shell acceptance test was not run; Stage 7 remains
+  incomplete.
+
+The workflow completed successfully on the exact implementation commit.

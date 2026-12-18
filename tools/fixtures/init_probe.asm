@@ -15,6 +15,11 @@ org 0x400000
 %define SYS_MUNMAP       11
 %define SYS_BRK          12
 %define SYS_GETPID       39
+%define SYS_GETPPID      110
+%define SYS_GETPGRP      111
+%define SYS_GETPGID      121
+%define SYS_GETSID       124
+%define SYS_GETTID       186
 %define SYS_ARCH_PRCTL   158
 %define SYS_EXIT_GROUP   231
 %define SYS_PRLIMIT64    302
@@ -260,6 +265,58 @@ _start:
     syscall
     mov edi, 28
     cmp rax, 1
+    jne fail
+
+    mov eax, SYS_GETTID
+    syscall
+    mov edi, 29
+    cmp rax, 1
+    jne fail
+    mov eax, SYS_GETPPID
+    syscall
+    mov edi, 30
+    test rax, rax
+    jne fail
+    mov eax, SYS_GETPGRP
+    syscall
+    mov edi, 31
+    cmp rax, 1
+    jne fail
+    xor edi, edi
+    mov eax, SYS_GETPGID
+    syscall
+    mov edi, 32
+    cmp rax, 1
+    jne fail
+    mov edi, 1
+    mov eax, SYS_GETPGID
+    syscall
+    mov edi, 33
+    cmp rax, 1
+    jne fail
+    mov edi, 2
+    mov eax, SYS_GETPGID
+    syscall
+    mov edi, 34
+    cmp rax, -3
+    jne fail
+    xor edi, edi
+    mov eax, SYS_GETSID
+    syscall
+    mov edi, 35
+    cmp rax, 1
+    jne fail
+    mov edi, 1
+    mov eax, SYS_GETSID
+    syscall
+    mov edi, 36
+    cmp rax, 1
+    jne fail
+    mov edi, 2
+    mov eax, SYS_GETSID
+    syscall
+    mov edi, 37
+    cmp rax, -3
     jne fail
 
     mov edi, 1
