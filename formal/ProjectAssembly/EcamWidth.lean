@@ -18,6 +18,12 @@ so no other register can change. SF/OF/PF/AF are not modeled because no
 instruction in this function reads them.
 -/
 
+
+-- The case-split proofs share one simp set across branches, so some
+-- arguments are unused on some branches. Only this style linter is off;
+-- every proof is still checked and the axiom audit still applies.
+set_option linter.unusedSimpArgs false
+
 namespace ProjectAssembly.EcamWidth
 
 open ProjectAssembly.BootRangeBytes
