@@ -12430,7 +12430,7 @@ kernel_run_init:
     jnz .init_failed_status
     cmp dword [rel kernel_elf64_combined_backing_plan + ELF64_BACKING_PLAN.flags], ELF64_BACKING_PLAN_FLAG_VALID
     jne .init_failed_status
-    mov eax, ELF64_STATUS_UNSUPPORTED
+    mov eax, ELF64_STATUS_OK
     jmp .init_failed_status
 .init_pt_interp_invalid:
     mov ebx, 0x450
