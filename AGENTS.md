@@ -21,11 +21,10 @@ Read this file at the start of every task. Follow the owner's decisions in
 - Read `ROADMAP.md` and work on the earliest unfinished **stage**. Stage order,
   not milestone number, determines priority.
 - **Current stage: Stage 7 (dynamic linking, `/proc`, `/sys`, `/dev`).** The
-  latest merged milestone on `main` is M586; the next is M587. The done-when test is
-  that an unmodified Debian userland boots to a login shell under QEMU; that
-  test is implemented in M473 (`make debian-test`); its runtime baseline still needs to be measured. Read "Stage 7 status and next
-  steps" in `ROADMAP.md` before choosing work; it records the current
-  baseline, missing functionality, and implementation order.
+  done-when test is an unmodified Debian userland booting to a login shell
+  under QEMU (`make debian-test`, M473). Read "Stage 7 status and next
+  steps" in `ROADMAP.md` before choosing work. It records the measured
+  baseline, missing functionality and implementation order.
 - **Do not add more error-only syscall stubs.** Implement the real filesystem,
   process, signal, and thread behavior needed by the Stage 7 test.
 - Do not treat an open PR or a source-level stub as a completed milestone.

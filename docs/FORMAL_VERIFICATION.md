@@ -2790,3 +2790,44 @@ addresses and stability during these reads remain premises, as does the
 architectural interpretation of byte values. The linked certificate does
 not prove hardware feature truth, caller provenance, CR0, normalization or
 whole-function refinement. No production instructions or tests are removed.
+
+
+M587 exact-head validation: PR #518, head
+a1593e62ab954f003ad36dcdc2a876598c4f619b, Actions run 50180205157.
+The Lean build completed 211 jobs with warnings treated as errors; the
+axiom audit succeeded and the unchecked-proof fixture rejected sorryAx.
+The native job passed source/ABI/build audits, boot/artifact regression,
+build-transaction, firmware and memory tests, native assembly/link,
+QEMU/OVMF boot, CPL3 write-return and invalid-exit negative tests, NMI,
+machine-check and double-fault delivery. Optional Debian baseline skipped.
+Auto-merged as e0894a94fd190041fd552bf144f42bd51c839a40.
+
+## Cache-policy capture live CR0 guards and output initialization (M588)
+
+`BootCacheCaptureCr0Init.lean` encodes and executes 29 instructions in
+`cache_policy_capture` at offsets [513, 639). The encoder derives the
+three rel32 field positions from the listing. The post-link check validates
+all 126 bytes, including signed jump destinations against the in-text
+`capture_paging` symbol. Only the three displacements are normalized.
+
+`execution_spec` derives the ordered CMP and TEST exits, including CF and
+ZF at each rejection. `ready_iff_snapshot` requires agreement on CR0.PG,
+CD and NW, with PG set and both CD and NW clear. The live value is an
+input to MOV from CR0. The model executes both CLDs and REP STOSQs.
+`linked_accepts` derives the +639 continuation, all 152 output bytes
+(including the reloaded, unmasked CR0), the low-DWORD safe flag, a zero
+range array of 24 times the R15D capacity, and the final RAX, RCX, RDI
+and DF. `accepted_outside` preserves each byte outside those spans and
+the local CR0 save. `linked_rejects` allows exactly that save before
+transfer to the paging error handler. `rejected_output_unchanged`
+separates it from the output record.
+
+The caller supplies architectural register widths, a stable 64-bit CR0,
+mapped, nonwrapping memory and a valid stack. The save must miss the
+paging snapshot. Output bytes require separation from the two stack locals
+and range array. The range clear must miss the safe flag for the flag
+result. The M586 caller-object checks alone do not establish stack
+separation. The typed x86 semantics, link map and artifact verifier remain
+trusted. The error handler, variable-MTRR normalization, live re-walk,
+block copy and caller/direct-map provenance remain open. No production
+instructions or Python tests were removed.

@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M587)
+## Stage 7 status and next steps (M588)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -190,7 +190,14 @@ Debian userland needs much more, in roughly this order:
    Debian root filesystem image and a QEMU test that boots it, waits for a
    `login:` prompt on the serial console, logs in and checks a shell command's
    output. Record its baseline; like `make busybox-test`, it passes only when
-   the whole sequence works. M473 adds `make debian-fixture` and `make debian-test` (see [Stage 7 fixture](docs/DEBIAN_TEST.md)). M474 preserves the Debian fixture outside transactional native builds and adds an optional runner baseline step for an owner-provisioned image. The actual QEMU baseline is not yet measured; the known source-level blockers are the bounded ext4 snapshot and lack of dynamic ELF/process support. The harness requires an actual authenticated login and shell output, not kernel READY.
+   the whole sequence works. M473 adds `make debian-fixture` and
+   `make debian-test` (see [Stage 7 fixture](docs/DEBIAN_TEST.md)).
+   M474 keeps the image outside transactional native builds and adds
+   an optional CI step for a prebuilt image. The first measured baseline
+   is `KERNEL_FATAL`. The CPL3 probe traps at `0x400280` on a valid root
+   link count of 18. First validate the count against the actual directory
+   entries, then rerun the gate before diagnosing later blockers. The
+   harness requires an authenticated login and shell output.
 2. **Storage at Debian scale.** The ext4 snapshot is a 4 MiB arena with at
    most 128 nodes; a minimal Debian root has thousands of files. Replace it
    with on-demand inode, directory and block reads behind a page cache.
@@ -249,9 +256,8 @@ Debian userland needs much more, in roughly this order:
    descriptor classes, materialized/dirty rows and every live parent chain.
    Row addresses remain stable and the 128-entry table becomes a bounded
    working set rather than a mount-time filesystem-size limit. Materialized
-   data and the 4 MiB arena remain bounded; the Debian login-shell baseline
-   is still unmeasured. Next continue process/exec support and measure the
-   Debian fixture; Stage 7 is not complete.
+   data and the 4 MiB arena remain bounded. The Debian mount reached
+   the CPL3 probe with two inodes loaded. Stage 7 is not complete.
    M502 established the abstract reference/reclamation model and mandatory
    proof checks. M503 specifies directory validation. M504–M508 prove the
    component checks and compose them for one record. M509 connects those
@@ -399,10 +405,11 @@ Debian userland needs much more, in roughly this order:
    bounds and initial local zero store. Normalization remains open.
    M586 certifies capture pointer extents and all six pairwise disjointness
    checks. M587 certifies the linked MSR/MTRR/PAT feature checks, paging-valid
-   flag and CPU/paging physical-address-width agreement. Next certify live
-   CR0 checks and output initialization, then prove variable-MTRR normalization, live re-walk,
-   block-copy semantics, alternate caller/direct-map arena provenance,
-   reference updates, pinning and the reclamation loop.
+   flag and CPU/paging physical-address-width agreement. M588 certifies the
+   live CR0 PG/CD/NW checks and initial cache-info/range-array writes. Next
+   prove variable-MTRR normalization, live re-walk, block-copy semantics,
+   alternate caller/direct-map arena provenance, reference updates, pinning
+   and the reclamation loop.
 3. **Processes.** `fork`/`vfork`/`clone` with copied or copy-on-write address
    spaces and descriptor tables; `execve` from a running process, reusing
    `kernel_run_init`'s pipeline and `#!` handling; `wait4`/`waitid`,
