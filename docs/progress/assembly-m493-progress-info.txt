@@ -1,5 +1,0 @@
-M493: mixed-view directory reads
-
-Stage 7 storage: mixed path walks stream unbacked original directories while preserving materialized RAM edits; clean walks retain their original behavior. Directory enumeration/seek and canonical name resolution use the same backed/unbacked policy. Existing kernel-root transitions and private bounce pages isolate disk I/O from user memory. Model/native regression covers a renamed RAM parent, unbacked nested directory, regular discovery, clean/dirty/uncertain selection, and failed original reads at 1/2/4 KiB.
-
-Required native validation pending. Kernel mount remains backed until end-to-end deferred mount coverage. Debian login baseline unmeasured.

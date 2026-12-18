@@ -1,5 +1,0 @@
-M494: enable deferred directory backing at kernel mount
-
-Stage 7 storage: default complete-row mount defers original regular-file and directory bytes, with a typed sparse-regular fallback on capacity failure. Verify all original directories are unbacked before a required serial marker. Dirty complete-row walks authorize mixed directory I/O without absent-row discovery. Metadata-only directory writeback permits unbacked rows but data-dirty rows still require backing. Model/native tests cover typed and untyped complete-row mounts with zero data capacity, sparse fallback and mixed lookup authorization. The existing QEMU boot and mutation checks now exercise deferred directory backing.
-
-Required validation pending. Debian login baseline unmeasured. Pinned directory/symlink metadata and symlink backing remain bounded.

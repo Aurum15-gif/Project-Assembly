@@ -1,8 +1,0 @@
-M454 — Durable block-backed symlink ownership
-============================================
-
-Permit owner-only updates on ordinary single-block extent-backed symlinks.
-Check layout, sector count, size and unchanged target bytes before inode
-publication. Model regression covers full IDs, omitted UID, combined file
-writes and target mismatch rejection before publication. Native validation
-pending; no dedicated new QEMU block-backed symlink fixture.

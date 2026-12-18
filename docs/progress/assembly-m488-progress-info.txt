@@ -1,5 +1,0 @@
-M488: parent-relative canonical directory entry cookies
-
-Stage 7 storage: replace canonical raw dirent pointers with parent-relative byte offsets plus one. Preserve the null sentinel and stable 64-byte row layout. Mount/discovery, create, unlink and rename maintain the parent/cookie pair. Directory growth no longer rebases child pointers. getcwd resolves and checks the current RAM record. Model/native namespace tests compare cookies and exercise relocation, missing backing, invalid cookies and parent identity.
-
-Validation: required Native build and UEFI boot validation on self-hosted runner; result pending at submission. Debian login baseline remains unmeasured. Directory mount reservations remain eager pending streamed canonical-name and reference scans.

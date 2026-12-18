@@ -1,9 +1,0 @@
-M449 — Durable regular-file permissions
-=======================================
-
-Track ordinary chmod updates separately from dirty file data and persist them
-through the checked inode publication path. Permission-only synchronization
-writes no file data. Reject special mode bits and unsupported namespace changes.
-Reference-model tests exercise permission-only sync, combined data and mode
-sync, and unsupported special-mode changes. Native validation required;
-other metadata and crash atomicity remain open.

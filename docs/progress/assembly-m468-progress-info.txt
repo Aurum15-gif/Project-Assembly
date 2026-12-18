@@ -1,8 +1,0 @@
-M468 — Automatic access timestamps
-==================================
-
-Stamp volatile atime on positive-length read/pread, getdents64 and readlink.
-Preserve mtime/ctime, EOF and error behavior, descriptor offsets and existing
-writeback eligibility. Reference tests exercise shared fstat, successful and
-failed access, absent clock and later data sync preserving disk atime.
-Native validation pending; no dedicated new QEMU fixture.

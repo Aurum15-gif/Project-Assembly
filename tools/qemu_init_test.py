@@ -186,8 +186,8 @@ def check_case(case: InitCase, output: str, status: str) -> str | None:
         exited = reported_value(output, INIT_EXITED_MARKER)
         if exited != case.exit_status:
             return f"/init exit status {exited!r}, expected {case.exit_status}"
-        if output.index(PROBE_OK) > output.index(INIT_EXITED_MARKER):
-            return "the exit report preceded the probe's output"
+        if case.success_marker is not None and output.index(case.success_marker) > output.index(INIT_EXITED_MARKER):
+            return "the exit report preceded the init success marker"
         return None
     if status != "FATAL":
         return f"boot ended with {status}, expected the init failure marker"
