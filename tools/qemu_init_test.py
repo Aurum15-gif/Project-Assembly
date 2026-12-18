@@ -48,7 +48,7 @@ SCRIPT_EXIT_STATUS = 9
 NOT_EXECUTABLE_STATUS = 0x200 | 13
 # Stage 0xB (the #! interpreter) with ENOENT (2).
 MISSING_INTERPRETER_STATUS = 0xB00 | 2
-DYNAMIC_INTERPRETER_STATUS = 0x411 | 3
+DYNAMIC_INTERPRETER_STATUS = 0x420 | 3
 SCRIPT = b"#!/init-link -x  y \nthe probe ignores this line\n"
 MISSING_INTERPRETER_SCRIPT = b"#!/missing/sh\n"
 
