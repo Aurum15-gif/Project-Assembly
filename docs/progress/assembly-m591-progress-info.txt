@@ -31,10 +31,14 @@ proof, not a proof of the complete capture routine.
 
 ## Validation
 
-Pending exact-head GitHub Actions:
-- Native build, artifact checks, QEMU/OVMF boot and regression tests.
-- Lean 4.37.0 build with warnings treated as errors.
-- The theorem axiom audit and unchecked-proof rejection fixture.
+Exact-head GitHub Actions run 50219701585 on commit
+3893acddf6ab33b13e49499feeec69b18c71b1a8 passed both required jobs:
+- Native assembly/link, artifact checks and complete QEMU/OVMF regression
+  validation passed.
+- Lean 4.37.0 build with warnings treated as errors, theorem axiom audit and
+  unchecked-proof rejection fixture passed.
+- The optional Debian fixture was not provisioned; Debian login-shell
+  success remains a separate unverified Stage 7 acceptance gate.
 
-The optional Debian image is not provisioned on hosted CI; Debian login-shell
-success remains a separate unverified Stage 7 acceptance gate.
+PR #523 automatically merged as
+9e012054809e4826050c4c56f84fd65978630c2b.
