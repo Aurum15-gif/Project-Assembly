@@ -3,6 +3,52 @@
 Read this file at the start of every task. Follow the owner's decisions in
 [docs/VISION.md](docs/VISION.md) and the implementation order in [ROADMAP.md](ROADMAP.md).
 
+## Which instructions win
+
+1. The owner's direct requests in the current conversation, for that task.
+   If one conflicts with a rule here, follow the owner and say which rule it
+   overrides.
+2. This file.
+3. Any custom or system instructions configured for the agent.
+
+## Working autonomously
+
+- When asked to advance Project Assembly or work through its roadmap, keep
+  going through as many sequential milestones as execution limits allow.
+  Do not stop after one PR while authorized roadmap work remains.
+- After a PR passes all required checks and auto-merges, confirm `main` has
+  updated, branch from it and start the next milestone.
+- For a bounded request, such as fixing one bug or speeding up CI, finish
+  that scope and do not expand into unrelated roadmap work.
+- Choose what to build next and in what order yourself, from `ROADMAP.md`.
+  Do not ask the owner to pick between next steps.
+- While the verification freeze is in effect, "roadmap work" means proof
+  work under the freeze rules, not new functionality.
+- Stop only near execution limits, at a genuine blocker, or for a decision
+  these files cannot reasonably settle. Pending CI is none of these.
+
+## Communication with the owner
+
+- The owner does not write code; do not ask him to write, edit or run it.
+  Ask him to try something only when it needs his hardware.
+- Do not message the owner unless he asked a question or something needs
+  his attention: a decision only he can make, a blocker you cannot resolve,
+  or a request that needs his hardware. No progress updates, status reports,
+  or end-of-run summaries. Completion takes weeks; he does not want updates.
+- When you must message him, keep it short: what needs his attention and
+  what you need from him. Answer his questions directly.
+- Record progress in the repository instead: PR descriptions, milestone
+  progress notes and `README.md`. Never claim a check passed unless the
+  exact-head Actions check did.
+
+## Efficient tool use
+
+- Batch independent GitHub operations. Avoid re-reading unchanged files.
+- Poll a workflow run at sensible intervals and only for real status
+  changes; do not repeat identical rapid requests.
+- Fetch CI logs only to diagnose a failure or an unexpected result.
+- Prefer complete, coherent commits over many small ones.
+
 ## Project decisions and scope
 
 - Project Assembly targets only the exact HP Pavilion Gaming Desktop TG01-2260xt
@@ -20,6 +66,23 @@ Read this file at the start of every task. Follow the owner's decisions in
 
 - Read `ROADMAP.md` and work on the earliest unfinished **stage**. Stage order,
   not milestone number, determines priority.
+- **Verification freeze (owner decision, overrides stage order).** Make no
+  roadmap progress and add no new production assembly until every existing
+  production instruction is covered by machine-checked implementation
+  refinement proofs. Production means code in `boot/`, `kernel/` and
+  `include/` that is linked into the shipped UEFI loader or kernel image.
+  Python models and tests, `tools/`, CI, and test-only fixtures or probes are
+  out of scope and are not to be formally verified.
+  - Allowed while frozen: Lean proofs and proof infrastructure, certificate
+    and verifier work, behavior-preserving refactors of existing assembly
+    that make it provable, fixes for bugs the proofs or tests find, and the
+    tests those changes need.
+  - Not allowed while frozen: new features, new syscalls, new subsystems,
+    Stage 7 functionality, or any other new production assembly.
+  - Choose proof targets yourself, keep each PR a coherent slice, and record
+    covered and uncovered production code in `docs/FORMAL_VERIFICATION.md`.
+  - The freeze ends only when that record shows no uncovered production
+    code and exact-head CI passes. Then resume the current stage below.
 - **Current stage: Stage 7 (dynamic linking, `/proc`, `/sys`, `/dev`).** The
   done-when test is an unmodified Debian userland booting to a login shell
   under QEMU (`make debian-test`, M473). Read "Stage 7 status and next
@@ -42,11 +105,14 @@ Read this file at the start of every task. Follow the owner's decisions in
 - Do not add tests that merely search source text for expected lines. Test
   behavior through reference models, executable fixtures, or QEMU where
   appropriate.
-- Run the relevant checks yourself and state exactly what ran. Never claim a
-  build, test, or hardware behavior passed without evidence.
-- If a local prerequisite is unavailable, run the checks that are possible and
-  report the specific checks that could not be run. Do not invent a passing
-  result or add an empty commit just to trigger automation.
+- Do not build, test, or run proofs locally before pushing, and do not install
+  toolchains (NASM, QEMU, OVMF, Lean) to reproduce CI. GitHub Actions runs every
+  check on every PR head; pre-checking the same thing is redundant. Push and
+  let Actions validate. Reproduce a failure locally only when the Actions logs
+  do not explain it.
+- Never claim a build, test, proof, or hardware behavior passed unless the
+  exact-head Actions check passed. Do not invent a passing result or add an
+  empty commit just to trigger automation.
 - Never stop at a status report or end with an unperformed "next step".
   Choose a reasonable implementation when details are underspecified and
   continue, unless genuinely blocked.
@@ -158,37 +224,40 @@ Read this file at the start of every task. Follow the owner's decisions in
   squash-merges a ready, non-draft PR only when the Native build and UEFI boot
   validation workflow and the exact-head machine-checked Lean proof check both
   pass. Do not ask the owner whether to merge.
-- After every push, check validation on the exact PR head. Monitor CI in
-  the background at sensible intervals. Keep working while checks run.
-  Review the diff and proof assumptions, run independent local checks,
-  derive missing proof cases, and prepare tests or candidate Lean proofs
-  in scratch space. Prioritize useful implementation and proof work.
-  Do not block on a long polling loop while independent work is available.
-- On failure, prioritize the failing head immediately. Read the relevant
-  logs, diagnose the cause, push the correction and restart monitoring
-  on the new SHA. Never weaken checks or use empty commits.
-- Keep dependent work unpublished until required checks pass and auto-merge
-  completes. Verify the updated main, branch from it and reconcile scratch
-  work with the merged sources before publishing the next milestone.
+- **Never stop working or end your turn because CI is running.** A pending
+  check is never a reason to wait, idle, or hand control back to the owner.
+  CI takes many minutes; keep doing real work the whole time.
+- After every push, immediately start the next piece of work. Check the
+  exact-head CI status only between work steps, not in a waiting loop.
+- While a PR's checks run:
+  - If the next roadmap slice does not depend on the pending PR, branch it
+    from `main`, implement it and open its own PR. Several independent PRs
+    may be open at once; that is not stacking.
+  - If it depends on the pending PR, write it now on a local branch from the
+    pending PR's head (do not push it as a PR targeting that branch), then
+    rebase it onto `main` and publish it as soon as the pending PR merges.
+  - Otherwise review the diff and proof assumptions, derive missing proof
+    cases, and draft tests or Lean proofs for upcoming milestones.
+- On failure, switch to the failing PR immediately. Read the relevant logs,
+  diagnose the cause, push the correction and keep working while the new
+  head runs. Never weaken checks or use empty commits.
+- Before publishing dependent work after a merge, confirm `main` updated and
+  reconcile the local branch with the merged sources.
 
 ## Validation commands
 
-Run these before merging when the environment has the required tools. The standard `make check` target includes the pinned Lean `formal-check`:
+Agents do not run these before pushing; GitHub Actions runs them on every PR
+head. They are listed so a failure in the Actions logs can be traced to its
+make target, and for the owner's own use. The standard `make check` target
+includes the pinned Lean `formal-check`:
 
 ```sh
 make check
 make native-build
+make busybox-test   # Stage 6 shell milestone
 ```
 
-For the Stage 6 shell milestone, also run:
-
-```sh
-make busybox-test
-```
-
-Use `make doctor` to inspect prerequisites. On Debian/Ubuntu,
-`make bootstrap-toolchain` prints the guarded package-install command;
-`sudo tools/bootstrap_toolchain.sh --apply` applies it.
+`make doctor` reports missing prerequisites.
 
 **GitHub Actions is the authoritative validation for this repository.** Every
 workflow runs on a standard GitHub-hosted `ubuntu-24.04` runner. No self-hosted

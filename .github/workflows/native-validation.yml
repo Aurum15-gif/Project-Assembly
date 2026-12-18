@@ -192,6 +192,7 @@ jobs:
             build/mce-test.qemu.stderr.log
             build/double-fault-test.serial.log
             build/double-fault-test.qemu.stderr.log
+            build/certificate-coverage.txt
             build/esp/EFI/BOOT/BOOTX64.EFI
             build/esp/EFI/PROJECT/KERNEL.BIN
             build/esp/EFI/PROJECT/APTRAMP.BIN
@@ -262,6 +263,18 @@ jobs:
             ~/.elan/toolchains
             .lake/packages
           key: lean-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}
+      # Pull requests reuse checked proof modules from an earlier build. Lake
+      # re-checks every module whose source, input file or dependency changed.
+      # Pushes to main and manual runs never restore this cache: they rebuild
+      # every proof from scratch, then save the result for later pull requests.
+      - name: Restore checked Lean build outputs (pull requests only)
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@v4
+        with:
+          path: .lake/build
+          key: lean-build-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ github.sha }}
+          restore-keys: |
+            lean-build-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-
       - name: Build formal model and audit theorem axioms
         uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
         with:
@@ -274,6 +287,11 @@ jobs:
           use-mathlib-cache: false
       - name: Verify rejection of an unchecked proof fixture
         run: python3 tools/formal_audit_fixture.py
+      - name: Save checked Lean build outputs
+        uses: actions/cache/save@v4
+        with:
+          path: .lake/build
+          key: lean-build-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ github.sha }}
 
 
   # One-time bootstrap: the workflow_run listener on main still names the old

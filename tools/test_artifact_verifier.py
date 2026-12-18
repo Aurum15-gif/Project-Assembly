@@ -12,6 +12,11 @@ from unittest.mock import patch
 
 from test_relocations import _elf_fixture
 from verify_artifacts import (
+    CertifiedWindowRecorder,
+    certificate_coverage,
+    format_coverage,
+    merge_ranges,
+    text_symbol_regions,
     EXT4_VALIDATOR_HEX,
     EXT4_VALIDATOR_CALLER_HEX,
     BOOT_SECTION_HEX,
@@ -2321,12 +2326,64 @@ class ArtifactVerifierTests(unittest.TestCase):
             output = StringIO()
             with (
                 patch("verify_artifacts.validate_pe", return_value={"size": 7, "entry_rva": 1, "section_count": 1, "size_of_image": 1}),
-                patch("verify_artifacts.validate_kernel", return_value={"file_size": 7, "memory_size": 8, "entry_offset": 1, "file_end": 7, "bss_offset": 7}),
+                patch("verify_artifacts.validate_kernel", return_value={"file_size": 7, "memory_size": 8, "entry_offset": 1, "file_end": 7, "bss_offset": 7, "coverage": {"text_bytes": 16, "certified_bytes": 4, "regions": [{"symbol": "kernel_entry", "start": 0, "size": 16, "certified": 4}]}}),
                 patch("verify_artifacts.validate_ap_trampoline", return_value={"size": 4096, "entry_offset": 144, "mailbox_offset": 64, "mailbox_size": 80}),
                 redirect_stdout(output),
             ):
                 verify_main(["--build-dir", str(build_dir)])
             self.assertIn("Generated artifact checks passed", output.getvalue())
+            self.assertIn("4 of 16 (25.00%)", output.getvalue())
+            report = (build_dir / "certificate-coverage.txt").read_text(encoding="utf-8")
+            self.assertIn("kernel_entry", report)
+
+
+class CertificateCoverageTests(unittest.TestCase):
+    def test_recorder_tracks_slices_and_single_bytes(self) -> None:
+        view = CertifiedWindowRecorder(bytes(range(32)))
+        self.assertEqual(view[4:8], bytes([4, 5, 6, 7]))
+        self.assertEqual(view[10], 10)
+        self.assertEqual(view[-1], 31)
+        _ = view[20:20]
+        self.assertEqual(view.read_ranges, [(4, 8), (10, 11), (31, 32)])
+        self.assertEqual(bytes(view), bytes(range(32)))
+
+    def test_ranges_merge_overlaps_and_neighbours(self) -> None:
+        self.assertEqual(
+            merge_ranges([(8, 12), (0, 4), (3, 6), (6, 7), (20, 20)]),
+            [(0, 7), (8, 12)],
+        )
+
+    def test_coverage_splits_text_at_top_level_symbols_only(self) -> None:
+        map_text = "\n".join([
+            "            1000             1000      100  4096 .text",
+            "            1000             1000        0     1                 alpha",
+            "            1010             1010        0     1                 alpha.local_label",
+            "            1040             1040        0     1                 beta",
+            "            1080             1080        0     1         __marker = .",
+        ])
+        report = certificate_coverage([(0x1000, 0x1008), (0x1004, 0x1010), (0x1040, 0x1080), (0x2000, 0x2010)], map_text, 0x1000, 0x1100)
+        self.assertEqual(report["text_bytes"], 0x100)
+        self.assertEqual(report["certified_bytes"], 0x10 + 0x40)
+        self.assertEqual(
+            [(r["symbol"], r["start"], r["size"], r["certified"]) for r in report["regions"]],
+            [("alpha", 0x1000, 0x40, 0x10), ("beta", 0x1040, 0xC0, 0x40)],
+        )
+        text = format_coverage(report)
+        self.assertIn("80 of 256 (31.25%)", text)
+        self.assertIn("Symbols with any certified bytes: 2 of 2; fully certified: 0.", text)
+
+    def test_text_before_first_symbol_is_reported(self) -> None:
+        map_text = "            1020             1020        0     1                 gamma\n"
+        regions = text_symbol_regions(map_text, 0x1000, 0x1040)
+        self.assertEqual(regions, [("<.text start>", 0x1000, 0x1020), ("gamma", 0x1020, 0x1040)])
+
+    def test_valid_kernel_reports_its_certified_windows(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        info = validate_kernel(kernel, map_text)
+        coverage = info["coverage"]
+        self.assertGreater(coverage["certified_bytes"], 0)
+        self.assertLessEqual(coverage["certified_bytes"], coverage["text_bytes"])
+        self.assertEqual(sum(r["size"] for r in coverage["regions"]), coverage["text_bytes"])
 
 
 if __name__ == "__main__":
