@@ -661,6 +661,7 @@ class LinuxExecArgs:
     gid: int = 0
     egid: int = 0
     random: bytes = bytes(16)
+    interp_base: int = 0
 
 
 @dataclass(frozen=True)
@@ -749,7 +750,7 @@ def build_linux_initial_stack(
         (ELF64_AT_PHDR, args.phdr),
         (ELF64_AT_PHENT, ELF64_PHDR_SIZE),
         (ELF64_AT_PHNUM, args.phnum),
-        (ELF64_AT_BASE, 0),
+        (ELF64_AT_BASE, args.interp_base),
         (ELF64_AT_FLAGS, 0),
         (ELF64_AT_ENTRY, args.entry),
         (ELF64_AT_UID, args.uid & mask32),

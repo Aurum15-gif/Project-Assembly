@@ -135,6 +135,7 @@ struc ELF64_EXEC_ARGS
     .entry:               resq 1
     .phdr:                resq 1
     .phnum:               resq 1
+    .interp_base:         resq 1
     .hwcap:               resq 1
     .uid:                 resd 1
     .euid:                resd 1
@@ -142,7 +143,7 @@ struc ELF64_EXEC_ARGS
     .egid:                resd 1
     .random:              resb 16
 endstruc
-%if ELF64_EXEC_ARGS_size != 104
+%if ELF64_EXEC_ARGS_size != 112
     %error "ELF64 exec-argument ABI changed"
 %endif
 

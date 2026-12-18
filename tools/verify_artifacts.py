@@ -1805,7 +1805,7 @@ def validate_boot_overlap_calls(kernel: bytes, map_text: str, text_start: int, t
 
 def validate_elf_stack_at_base_store(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Bind the Linux AT_BASE value store to its linked instruction certificate."""
-    start = _map_value(map_text, "kernel_elf64_prepare_linux_stack.at_base_store")
+    start = _map_value(map_text, "kernel_elf64_prepare_linux_stack.at_base_load_store")
     expected = bytes.fromhex(ELF_STACK_AT_BASE_HEX.read_text(encoding="ascii"))
     if len(expected) != 8 or not text_start <= start < start + 8 <= text_end:
         fail("ELF AT_BASE store certificate window is invalid")

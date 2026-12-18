@@ -2934,16 +2934,30 @@ Exact-head CI validation is pending.
 
 ## M598: linked ELF initial-stack AT_BASE store
 
-`ProjectAssembly.ElfStackAtBase` records the NASM encoding of the eight-byte
-`mov qword [r14 + 104], 0` instruction that currently serializes the AT_BASE
-value in the initial Linux auxiliary vector. `verify_artifacts.py` resolves the
-local `kernel_elf64_prepare_linux_stack.at_base_store` linker-map symbol and compares the
-production flat-kernel bytes at that exact address with the certificate. The
-artifact-verifier regression mutates a certificate byte and requires rejection.
+At the M598 exact head, `ProjectAssembly.ElfStackAtBase` certified the NASM
+encoding of `mov qword [r14 + 104], 0`. The post-link verifier resolved the
+local `kernel_elf64_prepare_linux_stack.at_base_store` map symbol and compared
+the production flat-kernel bytes with the committed certificate. The
+artifact-verifier regression rejected a mutated instruction byte. M598 was a
+prerequisite-only proof; its exact-head validation and merge are recorded in
+`docs/progress/assembly-m598-progress-info.txt`.
 
-The Lean result proves the byte-level zero-store effect for the specified
-instruction and binds its listing to the committed hex certificate. It does
-not prove that the instruction is reached, that R14 names a mapped writable
-stack, or that the hardware executes the opcode according to the x86 ISA. Those
-remain assumptions/trusted semantics. AT_BASE remains zero; this milestone
-only closes a narrow linked-image prerequisite for later nonzero plumbing.
+## M599: linked interpreter-base argument to AT_BASE
+
+The current `ProjectAssembly.ElfStackAtBase` certificate covers the exact
+eight-byte window containing `mov rax, [r13 + 64]` followed by
+`mov [r14 + 104], rax`. The first instruction reads the qword
+`ELF64_EXEC_ARGS.interp_base`; the second writes that value into the AT_BASE
+auxiliary-vector slot. `verify_artifacts.py` resolves the local
+`kernel_elf64_prepare_linux_stack.at_base_load_store` map symbol and compares
+the production flat-kernel bytes at that address with the certificate.
+A mutation regression requires rejection when any certified byte changes.
+
+The Lean theorem proves that, when the argument field contains the supplied
+base value, the certified two-instruction effect writes its eight little-endian
+bytes to the AT_BASE slot. The theorem is conditional on readable argument
+memory and writable stack memory. It does not prove the field's producer,
+interpreter mapping, instruction reachability, or the x86 decoder/hardware
+execution semantics. Those remain explicit assumptions and trusted
+components. The current static caller leaves interp_base zero; no dynamic
+interpreter is loaded by M599.

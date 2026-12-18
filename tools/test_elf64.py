@@ -1373,6 +1373,20 @@ class ProcessStartTests(unittest.TestCase):
         self.assertEqual(stack[random:random + 16], self.RANDOM)
         self.assertEqual(stack[:initial.rsp - layout.stack_base], bytes(initial.rsp - layout.stack_base))
 
+    def test_linux_entry_stack_carries_nonzero_interpreter_base(self) -> None:
+        image, plan, layout, pages = self._process()
+        backing = materialize_page_backing(image, pages)
+        interpreter_base = 0x0000555555554000
+        prepared, initial = build_linux_initial_stack(
+            pages, backing, layout.stack_segment_index,
+            self._args(interp_base=interpreter_base),
+        )
+        walked = read_linux_initial_stack(prepared[2], layout.stack_base, initial.rsp)
+        auxv = dict(walked["auxv"])
+        self.assertEqual(auxv[ELF64_AT_BASE], interpreter_base)
+        self.assertEqual(auxv[ELF64_AT_ENTRY], 0x400000)
+        self.assertEqual(auxv[ELF64_AT_PHDR], phdr_address(image, plan, layout.image_segment_count))
+
     def test_linux_entry_stack_alignment_tracks_argc_and_string_sizes(self) -> None:
         image, _plan, layout, pages = self._process()
         backing = materialize_page_backing(image, pages)

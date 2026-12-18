@@ -114,6 +114,9 @@ _start:
     add rbx, 16
     jmp .aux
 .aux_done:
+    mov edi, 33
+    cmp qword [auxv_table + 7 * 8], 0    ; static ET_EXEC: AT_BASE stays zero
+    jne fail
     mov edi, 9
     cmp qword [auxv_table + 6 * 8], 4096          ; AT_PAGESZ
     jne fail
