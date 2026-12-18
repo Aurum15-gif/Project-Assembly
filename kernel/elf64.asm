@@ -222,9 +222,9 @@ kernel_elf64_build_plan:
     and rax, rcx                       ; aligned placement for lowest page
     sub rax, r8
     jc .invalid
-    test rax, r9
-    ; The alignment test above uses the full power-of-two value; clear its
-    ; low bits explicitly rather than accepting a wrapped bias.
+    mov rcx, r9
+    dec rcx
+    test rax, rcx
     jnz .invalid
     mov [r12 + ELF64_LOAD_PLAN.load_bias], rax
     mov r14, rbx
