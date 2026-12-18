@@ -1,0 +1,36 @@
+# M609 — Measure the pinned Debian dynamic-linking contract
+
+## Scope
+
+M608 adds a bounded PT_DYNAMIC inspector. M609 runs it against the pinned,
+unmodified Debian /sbin/init and its resolved ld-linux interpreter on the
+hosted runner, and records the actual dependencies, relocation types, symbol
+metadata and loader features before selecting the next runtime implementation.
+
+## Changes
+
+- Opt the M609 pull request into the existing non-blocking Debian fixture
+  build and QEMU login-shell diagnostic.
+- Capture the inspector output for both /sbin/init and ld-linux from the
+  actual pinned fixture; do not substitute synthetic fixture values.
+- Record the observed DT_NEEDED set, DT_RELA/DT_JMPREL relocation types,
+  symbol/hash metadata, REL/RELR/TEXTREL and PT_TLS requirements.
+- Use the measured contract to select a bounded runtime relocation/shared
+  object implementation slice for the next milestone.
+
+## Deliberate boundary
+
+The Debian QEMU login-shell test remains a diagnostic with continue-on-error;
+its result is reported accurately and is not treated as a passing Stage 7
+acceptance test. No dynamic-linker support is inferred from the inspector.
+M609 does not change kernel execution, symbol resolution or shared-library
+mapping.
+
+## Validation
+
+Pending exact-head GitHub Actions:
+
+- Native build and UEFI/QEMU validation.
+- Debian fixture construction and actual dynamic-contract report.
+- Lean warning-as-error build, theorem axiom audit and unchecked-proof
+  rejection fixture.

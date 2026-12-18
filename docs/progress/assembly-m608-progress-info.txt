@@ -31,10 +31,22 @@ as measurements of the pinned Debian binaries.
 
 ## Validation
 
-Pending exact-head GitHub Actions:
+PR #544 merged as `e1ea1cf8ab437021b9b746b8bd6638d8dce4e06c`.
 
-- Dynamic-contract inspector host tests and existing ELF/debian-root tests.
-- Python compilation and all bounded host validation groups.
-- Native assembly/link, OVMF/QEMU boot and existing dynamic-interpreter handoff.
-- Lean warning-as-error build, theorem axiom audit and unchecked-proof
-  rejection fixture.
+Exact-head GitHub Actions run 4067 passed:
+
+- Dynamic-contract inspector tests: 7/7 passed.
+- Existing ELF/debian-root tests: 333/333 passed.
+- Python compilation and all bounded host validation groups: passed.
+- Native assembly/link and OVMF/QEMU boot: passed.
+- CPL3 write-return and invalid-exit-status regressions: passed.
+- NMI, machine-check and double-fault delivery regressions: passed.
+- Lean warning-as-error build and theorem axiom audit: passed.
+- Unchecked-proof rejection fixture: passed.
+- Optional Debian login-shell measurement: skipped; no actual pinned-image
+  relocation counts were collected in this run.
+
+The first validation attempt exposed an invalid synthetic PT_DYNAMIC fixture.
+The fixture was corrected to place PT_DYNAMIC and PT_INTERP inside a
+file-backed PT_LOAD with matching file/virtual offsets; all exact-head checks
+then passed.
