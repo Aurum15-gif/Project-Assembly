@@ -114,8 +114,8 @@ kernel_elf64_build_plan:
     cld
     rep stosq
 
-    ; ELF identification and the executable ABI must be exactly ELF64,
-    ; little-endian, current-version x86-64 ET_EXEC.
+    ; ELF identification and executable ABI must be exactly ELF64,
+    ; little-endian, current-version x86-64 ET_EXEC or ET_DYN.
     cmp dword [rbx], 0x464C457F       ; 0x7F, 'E', 'L', 'F'
     jne .invalid
     cmp byte [rbx + 4], 2            ; ELFCLASS64
@@ -133,8 +133,13 @@ kernel_elf64_build_plan:
 .osabi_accepted:
     cmp byte [rbx + 8], 0            ; ABI version
     jne .invalid
-    cmp word [rbx + ELF64_EHDR_TYPE], ELF64_ET_EXEC
+    movzx eax, word [rbx + ELF64_EHDR_TYPE]
+    cmp eax, ELF64_ET_EXEC
+    je .image_type_accepted
+    cmp eax, ELF64_ET_DYN
     jne .unsupported
+.image_type_accepted:
+    mov [r12 + ELF64_LOAD_PLAN.image_type], eax
     cmp word [rbx + ELF64_EHDR_MACHINE], ELF64_EM_X86_64
     jne .unsupported
     cmp dword [rbx + ELF64_EHDR_VERSION], ELF64_EV_CURRENT
@@ -145,14 +150,6 @@ kernel_elf64_build_plan:
     jne .invalid
     cmp word [rbx + ELF64_EHDR_PHENTSIZE], ELF64_PHDR_SIZE
     jne .invalid
-
-    mov rax, [rbx + ELF64_EHDR_ENTRY]
-    cmp rax, ELF64_USER_MIN_ADDRESS
-    jb .invalid
-    mov rdx, ELF64_USER_ADDRESS_LIMIT
-    cmp rax, rdx
-    jae .invalid
-    mov [r12 + ELF64_LOAD_PLAN.entry_point], rax
 
     movzx r15d, word [rbx + ELF64_EHDR_PHNUM]
     test r15d, r15d
@@ -172,6 +169,78 @@ kernel_elf64_build_plan:
     add r14, [rbx + ELF64_EHDR_PHOFF]
     jc .bounds
 
+    ; ET_DYN images are placed at a deterministic, bounded base. The bias is
+    ; page- and p_align-aligned, and the lowest PT_LOAD page remains at or
+    ; above ELF64_DYN_LOAD_BASE. This pass derives the minimum page and the
+    ; maximum segment alignment before any relocated address is accepted.
+    cmp dword [r12 + ELF64_LOAD_PLAN.image_type], ELF64_ET_DYN
+    jne .load_bias_ready
+    mov r8, -1                        ; minimum PT_LOAD page
+    mov r9, ELF64_PAGE_SIZE           ; maximum effective alignment
+    mov r10d, r15d
+.dyn_scan:
+    test r10d, r10d
+    jz .dyn_scan_complete
+    cmp dword [r14 + ELF64_PHDR_TYPE], ELF64_PT_LOAD
+    jne .dyn_scan_next
+    mov rax, [r14 + ELF64_PHDR_VADDR]
+    and rax, ~ELF64_PAGE_MASK
+    cmp rax, r8
+    jae .dyn_min_ready
+    mov r8, rax
+.dyn_min_ready:
+    mov rax, [r14 + ELF64_PHDR_ALIGN]
+    cmp rax, 1
+    jbe .dyn_scan_next
+    mov rcx, rax
+    dec rcx
+    test rax, rcx
+    jnz .invalid
+    cmp rax, ELF64_DYN_MAX_ALIGNMENT
+    ja .capacity
+    cmp rax, r9
+    jbe .dyn_scan_next
+    mov r9, rax
+.dyn_scan_next:
+    add r14, ELF64_PHDR_SIZE
+    dec r10d
+    jmp .dyn_scan
+.dyn_scan_complete:
+    cmp r8, -1
+    je .invalid
+    mov rax, r9
+    dec rax
+    test r8, rax
+    jnz .invalid                       ; lowest page must satisfy max p_align
+    mov rax, ELF64_DYN_LOAD_BASE
+    add rax, r9
+    jc .capacity
+    dec rax
+    mov rcx, r9
+    dec rcx
+    not rcx
+    and rax, rcx                       ; aligned placement for lowest page
+    sub rax, r8
+    jc .invalid
+    test rax, r9
+    ; The alignment test above uses the full power-of-two value; clear its
+    ; low bits explicitly rather than accepting a wrapped bias.
+    jnz .invalid
+    mov [r12 + ELF64_LOAD_PLAN.load_bias], rax
+    mov r14, rbx
+    add r14, [rbx + ELF64_EHDR_PHOFF]
+    jc .bounds
+.load_bias_ready:
+    mov rax, [rbx + ELF64_EHDR_ENTRY]
+    add rax, [r12 + ELF64_LOAD_PLAN.load_bias]
+    jc .invalid
+    cmp rax, ELF64_USER_MIN_ADDRESS
+    jb .invalid
+    mov rdx, ELF64_USER_ADDRESS_LIMIT
+    cmp rax, rdx
+    jae .invalid
+    mov [r12 + ELF64_LOAD_PLAN.entry_point], rax
+
     xor r13d, r13d                   ; accepted PT_LOAD count
     xor r10d, r10d                   ; executable segment contains e_entry
 .phdr_loop:
@@ -182,12 +251,90 @@ kernel_elf64_build_plan:
     cmp eax, ELF64_PT_LOAD
     je .load_segment
     cmp eax, ELF64_PT_DYNAMIC
-    je .unsupported
+    je .dynamic_segment
     cmp eax, ELF64_PT_INTERP
-    je .unsupported
+    je .interpreter_segment
     ; M469: PT_TLS only describes the thread-local template inside a load
     ; segment. Static libc reads it from the program headers and installs
     ; the thread pointer itself, so the loader maps nothing extra for it.
+    jmp .next_program_header
+
+.interpreter_segment:
+    cmp dword [r12 + ELF64_LOAD_PLAN.image_type], ELF64_ET_DYN
+    jne .unsupported
+    cmp qword [r12 + ELF64_LOAD_PLAN.interpreter_size], 0
+    jne .invalid
+    mov rax, [r14 + ELF64_PHDR_FILESZ]
+    cmp rax, 2
+    jb .invalid
+    cmp rax, ELF64_MAX_INTERPRETER_BYTES
+    ja .capacity
+    cmp rax, [r14 + ELF64_PHDR_MEMSZ]
+    jne .invalid
+    mov rdx, [r14 + ELF64_PHDR_OFFSET]
+    cmp rdx, rbp
+    ja .bounds
+    mov r8, rdx
+    add r8, rax
+    jc .bounds
+    cmp r8, rbp
+    ja .bounds
+    lea rcx, [rbx + rdx]
+    cmp byte [rcx], '/'
+    jne .invalid
+    cmp byte [rcx + rax - 1], 0
+    jne .invalid
+    mov r9, rax
+    dec r9
+    mov r8d, 1
+.interpreter_path_scan:
+    cmp r8, r9
+    jae .interpreter_path_valid
+    cmp byte [rcx + r8], 0
+    je .invalid
+    inc r8
+    jmp .interpreter_path_scan
+.interpreter_path_valid:
+    mov [r12 + ELF64_LOAD_PLAN.interpreter_offset], rdx
+    mov [r12 + ELF64_LOAD_PLAN.interpreter_size], rax
+    jmp .next_program_header
+
+.dynamic_segment:
+    cmp dword [r12 + ELF64_LOAD_PLAN.image_type], ELF64_ET_DYN
+    jne .unsupported
+    cmp qword [r12 + ELF64_LOAD_PLAN.dynamic_size], 0
+    jne .invalid
+    mov rax, [r14 + ELF64_PHDR_FILESZ]
+    test rax, rax
+    jz .invalid
+    cmp rax, [r14 + ELF64_PHDR_MEMSZ]
+    ja .invalid
+    test rax, 15
+    jnz .invalid
+    mov rdx, [r14 + ELF64_PHDR_OFFSET]
+    cmp rdx, rbp
+    ja .bounds
+    mov r8, rdx
+    add r8, rax
+    jc .bounds
+    cmp r8, rbp
+    ja .bounds
+    mov r11, [r14 + ELF64_PHDR_VADDR]
+    add r11, [r12 + ELF64_LOAD_PLAN.load_bias]
+    jc .invalid
+    cmp r11, ELF64_USER_MIN_ADDRESS
+    jb .invalid
+    mov rcx, [r14 + ELF64_PHDR_MEMSZ]
+    add r11, rcx
+    jc .invalid
+    cmp r11, ELF64_USER_ADDRESS_LIMIT
+    ja .invalid
+    mov r11, [r14 + ELF64_PHDR_VADDR]
+    add r11, [r12 + ELF64_LOAD_PLAN.load_bias]
+    jc .invalid
+    mov [r12 + ELF64_LOAD_PLAN.dynamic_offset], rdx
+    mov [r12 + ELF64_LOAD_PLAN.dynamic_size], rax
+    mov [r12 + ELF64_LOAD_PLAN.dynamic_virtual_address], r11
     jmp .next_program_header
 
 .load_segment:
@@ -220,20 +367,9 @@ kernel_elf64_build_plan:
     cmp r8, rbp
     ja .bounds
 
-    ; Restrict every load extent to canonical lower-half user addresses.
+    ; ELF p_align is 0/1 or a power of two. Offset and the original VA
+    ; must be congruent before the ET_DYN load bias is applied.
     mov r11, [r14 + ELF64_PHDR_VADDR]
-    cmp r11, ELF64_USER_MIN_ADDRESS
-    jb .invalid
-    mov rdx, ELF64_USER_ADDRESS_LIMIT
-    cmp r11, rdx
-    jae .invalid
-    mov r9, r11
-    add r9, rcx
-    jc .invalid
-    cmp r9, rdx
-    ja .invalid
-
-    ; ELF p_align is 0/1 or a power of two. Offset and VA must be congruent.
     mov r8, [r14 + ELF64_PHDR_ALIGN]
     cmp r8, 1
     jbe .alignment_valid
@@ -248,6 +384,26 @@ kernel_elf64_build_plan:
     and rax, rdi
     jnz .invalid
 .alignment_valid:
+    cmp dword [r12 + ELF64_LOAD_PLAN.image_type], ELF64_ET_DYN
+    jne .page_congruence_done
+    mov rax, [r14 + ELF64_PHDR_OFFSET]
+    xor rax, r11
+    test rax, ELF64_PAGE_MASK
+    jnz .invalid
+.page_congruence_done:
+    add r11, [r12 + ELF64_LOAD_PLAN.load_bias]
+    jc .invalid
+    ; Restrict every relocated load extent to canonical lower-half user space.
+    cmp r11, ELF64_USER_MIN_ADDRESS
+    jb .invalid
+    mov rdx, ELF64_USER_ADDRESS_LIMIT
+    cmp r11, rdx
+    jae .invalid
+    mov r9, r11
+    add r9, rcx
+    jc .invalid
+    cmp r9, rdx
+    ja .invalid
 
     ; The first loader rejects overlapping PT_LOAD memory intervals rather
     ; than attempting ambiguous page-permission merging.
@@ -287,8 +443,7 @@ kernel_elf64_build_plan:
     lea rdi, [r12 + ELF64_LOAD_PLAN.segments + rax]
     mov rax, [r14 + ELF64_PHDR_OFFSET]
     mov [rdi + ELF64_LOAD_SEGMENT.file_offset], rax
-    mov rax, [r14 + ELF64_PHDR_VADDR]
-    mov [rdi + ELF64_LOAD_SEGMENT.virtual_address], rax
+    mov [rdi + ELF64_LOAD_SEGMENT.virtual_address], r11
     mov rax, [r14 + ELF64_PHDR_FILESZ]
     mov [rdi + ELF64_LOAD_SEGMENT.file_size], rax
     mov rax, [r14 + ELF64_PHDR_MEMSZ]
@@ -309,6 +464,78 @@ kernel_elf64_build_plan:
     jz .invalid
     test r10d, r10d
     jz .invalid
+    cmp dword [r12 + ELF64_LOAD_PLAN.image_type], ELF64_ET_DYN
+    jne .metadata_validated
+    cmp qword [r12 + ELF64_LOAD_PLAN.dynamic_size], 0
+    je .unsupported
+    ; PT_DYNAMIC must describe bytes that are both file-backed and mapped at
+    ; the corresponding rebased virtual offset by one PT_LOAD.
+    xor r8d, r8d                     ; dynamic segment covered
+    xor r9d, r9d                     ; interpreter segment covered
+    lea r14, [r12 + ELF64_LOAD_PLAN.segments]
+    mov r15d, r13d
+.dyn_cover_loop:
+    test r15d, r15d
+    jz .dyn_cover_complete
+    mov rax, [r12 + ELF64_LOAD_PLAN.dynamic_offset]
+    mov rcx, [r12 + ELF64_LOAD_PLAN.dynamic_size]
+    mov rdx, [r14 + ELF64_LOAD_SEGMENT.file_offset]
+    cmp rax, rdx
+    jb .dyn_cover_interp
+    add rax, rcx
+    jc .invalid
+    mov rsi, rdx
+    add rsi, [r14 + ELF64_LOAD_SEGMENT.file_size]
+    jc .invalid
+    cmp rax, rsi
+    ja .dyn_cover_interp
+    mov rax, [r12 + ELF64_LOAD_PLAN.dynamic_virtual_address]
+    mov rcx, [r12 + ELF64_LOAD_PLAN.dynamic_size]
+    mov rdx, [r14 + ELF64_LOAD_SEGMENT.virtual_address]
+    cmp rax, rdx
+    jb .dyn_cover_interp
+    mov rsi, rax
+    add rsi, rcx
+    jc .invalid
+    mov rdi, rdx
+    add rdi, [r14 + ELF64_LOAD_SEGMENT.memory_size]
+    jc .invalid
+    cmp rsi, rdi
+    ja .dyn_cover_interp
+    sub rax, rdx
+    mov rcx, [r12 + ELF64_LOAD_PLAN.dynamic_offset]
+    sub rcx, [r14 + ELF64_LOAD_SEGMENT.file_offset]
+    cmp rax, rcx
+    jne .dyn_cover_interp
+    mov r8d, 1
+.dyn_cover_interp:
+    cmp qword [r12 + ELF64_LOAD_PLAN.interpreter_size], 0
+    je .dyn_cover_next
+    mov rax, [r12 + ELF64_LOAD_PLAN.interpreter_offset]
+    mov rcx, [r12 + ELF64_LOAD_PLAN.interpreter_size]
+    mov rdx, [r14 + ELF64_LOAD_SEGMENT.file_offset]
+    cmp rax, rdx
+    jb .dyn_cover_next
+    add rax, rcx
+    jc .invalid
+    mov rsi, rdx
+    add rsi, [r14 + ELF64_LOAD_SEGMENT.file_size]
+    jc .invalid
+    cmp rax, rsi
+    ja .dyn_cover_next
+    mov r9d, 1
+.dyn_cover_next:
+    add r14, ELF64_LOAD_SEGMENT_size
+    dec r15d
+    jmp .dyn_cover_loop
+.dyn_cover_complete:
+    test r8d, r8d
+    jz .invalid
+    cmp qword [r12 + ELF64_LOAD_PLAN.interpreter_size], 0
+    je .metadata_validated
+    test r9d, r9d
+    jz .invalid
+.metadata_validated:
     mov [r12 + ELF64_LOAD_PLAN.image_size], rbp
     mov [r12 + ELF64_LOAD_PLAN.segment_count], r13d
     mov dword [r12 + ELF64_LOAD_PLAN.flags], ELF64_PLAN_FLAG_VALID
@@ -406,8 +633,13 @@ kernel_elf64_build_page_plan:
     ; trusting any segment count, extent, or permission.
     cmp dword [rbx + ELF64_LOAD_PLAN.flags], ELF64_PLAN_FLAG_VALID
     jne .pg_invalid
-    cmp qword [rbx + ELF64_LOAD_PLAN.reserved], 0
+    cmp dword [rbx + ELF64_LOAD_PLAN.reserved], 0
     jne .pg_invalid
+    cmp dword [rbx + ELF64_LOAD_PLAN.image_type], ELF64_ET_EXEC
+    je .pg_type_valid
+    cmp dword [rbx + ELF64_LOAD_PLAN.image_type], ELF64_ET_DYN
+    jne .pg_invalid
+.pg_type_valid:
     mov r15d, [rbx + ELF64_LOAD_PLAN.segment_count]
     test r15d, r15d
     jz .pg_invalid
