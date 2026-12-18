@@ -142,6 +142,9 @@ input_file bootCacheCaptureVariableNormalizeBytes where
 input_file elfStackAtBaseBytes where
   path := "formal/ProjectAssembly/ElfStackAtBase.hex"
 
+input_file elfInterpreterPathCopyBytes where
+  path := "formal/ProjectAssembly/ElfInterpreterPathCopy.hex"
+
 @[default_target]
 lean_lib ProjectAssembly where
   srcDir := "formal"
