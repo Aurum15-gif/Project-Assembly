@@ -54,7 +54,7 @@ MISSING_INTERPRETER_STATUS = 0xB00 | 2
 PT_INTERP_LOOKUP_MISSING_STATUS = 0x420 | 2
 PT_INTERP_INVALID_TARGET_STATUS = 0x450 | 3
 PT_INTERP_VALIDATED_STATUS = 0x460 | 3
-PT_INTERP_PATH = b"/lib64/ld-linux-x86-64.so.2\\x00"
+PT_INTERP_PATH = b"/lib64/ld-linux-x86-64.so.2\x00"
 SCRIPT = b"#!/init-link -x  y \nthe probe ignores this line\n"
 MISSING_INTERPRETER_SCRIPT = b"#!/missing/sh\n"
 
@@ -101,7 +101,7 @@ def make_dynamic_elf(interpreter: bytes | None) -> bytes:
         rows.append((3, 4, 0x300, 0x300, 0, len(interpreter), len(interpreter), 1))
     rows.append((2, 6, 0x2080, 0x2080, 0, 32, 32, 8))
     image = bytearray(0x3000)
-    image[:16] = b"\\x7fELF" + bytes((2, 1, 1, 0, 0)) + bytes(7)
+    image[:16] = b"\x7fELF" + bytes((2, 1, 1, 0, 0)) + bytes(7)
     struct.pack_into(
         "<HHIQQQIHHHHHH", image, 16,
         3, 62, 1, 0x200, 64, 0, 0, 64, 56, len(rows), 64, 0, 0,
