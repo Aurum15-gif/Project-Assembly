@@ -180,6 +180,11 @@ static ELF prints "hello" and exits.
 
 ## Stage 7 status and next steps (M610)
 
+> **Paused by the verification freeze.** The owner has stopped all roadmap
+> progress until every production instruction is covered by machine-checked
+> implementation proofs (see `docs/VISION.md` and `AGENTS.md`). The steps
+> below resume only after the freeze ends.
+
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
 process: the kernel starts `/init` (an ELF or a `#!` script) from a bounded

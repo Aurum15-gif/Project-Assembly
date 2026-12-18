@@ -22,6 +22,8 @@ Read this file at the start of every task. Follow the owner's decisions in
   that scope and do not expand into unrelated roadmap work.
 - Choose what to build next and in what order yourself, from `ROADMAP.md`.
   Do not ask the owner to pick between next steps.
+- While the verification freeze is in effect, "roadmap work" means proof
+  work under the freeze rules, not new functionality.
 - Stop only near execution limits, at a genuine blocker, or for a decision
   these files cannot reasonably settle. Pending CI is none of these.
 
@@ -64,6 +66,23 @@ Read this file at the start of every task. Follow the owner's decisions in
 
 - Read `ROADMAP.md` and work on the earliest unfinished **stage**. Stage order,
   not milestone number, determines priority.
+- **Verification freeze (owner decision, overrides stage order).** Make no
+  roadmap progress and add no new production assembly until every existing
+  production instruction is covered by machine-checked implementation
+  refinement proofs. Production means code in `boot/`, `kernel/` and
+  `include/` that is linked into the shipped UEFI loader or kernel image.
+  Python models and tests, `tools/`, CI, and test-only fixtures or probes are
+  out of scope and are not to be formally verified.
+  - Allowed while frozen: Lean proofs and proof infrastructure, certificate
+    and verifier work, behavior-preserving refactors of existing assembly
+    that make it provable, fixes for bugs the proofs or tests find, and the
+    tests those changes need.
+  - Not allowed while frozen: new features, new syscalls, new subsystems,
+    Stage 7 functionality, or any other new production assembly.
+  - Choose proof targets yourself, keep each PR a coherent slice, and record
+    covered and uncovered production code in `docs/FORMAL_VERIFICATION.md`.
+  - The freeze ends only when that record shows no uncovered production
+    code and exact-head CI passes. Then resume the current stage below.
 - **Current stage: Stage 7 (dynamic linking, `/proc`, `/sys`, `/dev`).** The
   done-when test is an unmodified Debian userland booting to a login shell
   under QEMU (`make debian-test`, M473). Read "Stage 7 status and next

@@ -118,3 +118,13 @@ macOS, but with a layout a Windows user understands immediately. Rules:
   everything sized for 1920×1080.
 - Any new screen or visual change must be described with a mockup or
   screenshot in its PR before it is merged.
+
+## Verification before progress
+
+All production assembly (code in `boot/`, `kernel/` and `include/` linked
+into the shipped UEFI loader or kernel image) must be covered by
+machine-checked implementation refinement proofs before any further roadmap
+progress or new production assembly. Python models and tests, tools, CI and
+test-only fixtures are not formally verified. Proof work, behavior-preserving
+refactors for provability and bug fixes continue during the freeze. See
+`AGENTS.md` for the working rules.
