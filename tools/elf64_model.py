@@ -168,7 +168,7 @@ def build_load_plan(image: bytes | bytearray | memoryview) -> LoadPlan:
     data = memoryview(image)
     if len(data) < ELF64_EHDR_SIZE:
         raise ElfPlanError(ELF64_STATUS_BOUNDS, "truncated ELF64 header")
-    if bytes(data[:4]) != b"\\x7fELF":
+    if bytes(data[:4]) != b"\x7fELF":
         raise ElfPlanError(ELF64_STATUS_INVALID, "bad ELF magic")
     if (
         bytes(data[4:7]) != bytes((2, 1, 1))
@@ -246,7 +246,7 @@ def build_load_plan(image: bytes | bytearray | memoryview) -> LoadPlan:
                 if p_filesz < 2 or p_filesz > ELF64_MAX_INTERPRETER_BYTES or p_memsz != p_filesz:
                     raise ElfPlanError(ELF64_STATUS_INVALID, "invalid PT_INTERP extent")
                 raw_path = bytes(data[p_offset:file_end])
-                if raw_path[-1] != 0 or b"\\x00" in raw_path[:-1] or not raw_path.startswith(b"/"):
+                if raw_path[-1] != 0 or b"\x00" in raw_path[:-1] or not raw_path.startswith(b"/"):
                     raise ElfPlanError(ELF64_STATUS_INVALID, "PT_INTERP must be one absolute NUL-terminated path")
                 path_parts = raw_path[:-1].split(b"/")
                 if any(part in (b".", b"..") for part in path_parts):
