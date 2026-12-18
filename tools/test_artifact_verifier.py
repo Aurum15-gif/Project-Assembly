@@ -246,7 +246,8 @@ TAIL_WRAPPER_STARTS = {
     "ext4_discover_regular_row": 0x4A7F2,
     "ext4_discover_directory_row": 0x4A7F9,
     "ext4_reclaim_regular_rows": 0x4AA45,
-    "cache_policy_range_is_mtrr_uc": 0x4AA80,
+    # Sits directly before the existing cache_policy_range_is_wb window, as linked.
+    "cache_policy_range_is_mtrr_uc": 0x30F6F,
     "direct_map_install_preflight": 0x4AAD0,
     "direct_map_install_preflight_locked": 0x4AAD4,
     "page_allocator_mapping_resolve_direct_alias_one": 0x4AD23,
@@ -260,7 +261,6 @@ TAIL_WRAPPER_TARGETS = {
     "ext4_namespace_build_impl": 0x4A343,
     "ext4_discover_row_impl": 0x4A805,
     "ext4_reclaim_metadata_rows": 0x4AA47,
-    "cache_policy_range_type_common": 0x4AA90,
     "direct_map_install_preflight_impl": 0x4AAD8,
     "page_allocator_mapping_resolve_direct_alias": 0x4AB10,
     "paging_smp_reclamation_allowed": 0x4AD70,
