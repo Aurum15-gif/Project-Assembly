@@ -1432,7 +1432,7 @@ if not (
 
 _reloc_start = ELF64.index("kernel_elf64_apply_relative_relocations:")
 _reloc_end = ELF64.index("kernel_elf64_map_backing_smoke:", _reloc_start)
-_reloc_body = KERNEL[_reloc_start:_reloc_end]
+_reloc_body = ELF64[_reloc_start:_reloc_end]
 for _token in (
     "ELF64_DT_RELA",
     "ELF64_R_X86_64_RELATIVE",
