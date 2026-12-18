@@ -440,7 +440,7 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertLess(map_calls[0], seal_calls[0])
         self.assertLess(seal_calls[0], map_calls[1])
         self.assertLess(map_calls[1], seal_calls[1])
-        dynamic_start = init_body.index("; M605: construct the main executable's Linux entry stack")
+        dynamic_start = init_body.index(".dynamic_interp_base_zero_instruction:")
         dynamic_body = init_body[dynamic_start:]
         self.assertLess(
             dynamic_body.index(".dynamic_interp_base_zero_instruction:"),
