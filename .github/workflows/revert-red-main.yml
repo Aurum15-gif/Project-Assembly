@@ -6,7 +6,7 @@ name: Revert red main
 
 on:
   workflow_run:
-    workflows: ["Native build and UEFI boot validation"]
+    workflows: ["Native build and UEFI boot validation (hosted)"]
     types: [completed]
 
 permissions:
@@ -24,7 +24,7 @@ jobs:
       github.event.workflow_run.conclusion == 'failure' &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_branch == 'main'
-    runs-on: self-hosted
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Check out main

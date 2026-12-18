@@ -16,8 +16,8 @@ case "${1:-}" in
     *) printf 'Unknown option: %s\n' "$1" >&2; exit 2 ;;
 esac
 
-# A host that already provides every prerequisite (on any distribution, such as
-# a self-hosted runner) needs no package changes and no root access.
+# A host that already provides every prerequisite (for example, a prepared
+# CI image) needs no package changes and no root access.
 # BOOTSTRAP_IGNORE_INSTALLED=1 forces the package path, for tests.
 if [[ "${BOOTSTRAP_IGNORE_INSTALLED:-0}" != 1 ]] \
     && command -v make >/dev/null 2>&1 \
