@@ -3016,3 +3016,19 @@ image plus brk heap collides with the interpreter arena. No existing tests or
 production instructions were removed. Backing allocation, page-table mapping,
 relocation, interpreter entry and AT_BASE publication remain unproved and
 unimplemented.
+
+
+## M603 combined interpreter page-plan boundary
+
+M603 adds the linked NASM helper `kernel_elf64_combine_page_plans`. The
+synthetic QEMU path exercises successful combination, preservation of the
+main entry point, exact segment/page totals, and fail-closed rejection of a
+cross-image page overlap. Python tests independently exercise the reference
+model's combination, bounds, capacity and entry invariants. These tests do not
+constitute a machine-checked refinement proof of the helper. The helper's
+register/control-flow behavior, input-pointer provenance and full range-scan
+implementation remain outside Lean coverage. M603 closes the documented
+prerequisite of constructing one disjoint page plan for both images and the
+main process reserves; M604 must still materialize both images' backing in a
+single allocator-generation/page-access registry operation. No claim is made
+that dynamic linking or the ELF loader is formally verified.

@@ -82,6 +82,7 @@ EXTERN page_allocator_allocate
 EXTERN page_allocator_release
 EXTERN page_allocator_mapping_resolve_direct_alias
 EXTERN kernel_elf64_build_page_plan
+EXTERN kernel_elf64_combine_page_plans
 EXTERN kernel_elf64_materialize_backing
 EXTERN kernel_elf64_prepare_initial_stack
 EXTERN kernel_elf64_append_process_reserves
@@ -12380,6 +12381,29 @@ kernel_run_init:
     call kernel_elf64_build_page_plan
     test eax, eax
     jnz .init_failed_status
+
+    ; M603: append the main process reserves, build its page plan, and
+    ; combine the main and interpreter descriptors without overlapping pages.
+    mov ebx, 0x480
+    lea rdi, [rel kernel_elf64_test_plan]
+    lea rsi, [rel kernel_init_layout]
+    call kernel_elf64_append_process_reserves
+    test eax, eax
+    jnz .init_failed_status
+    mov ebx, 0x481
+    lea rdi, [rel kernel_elf64_test_plan]
+    lea rsi, [rel kernel_elf64_test_page_plan]
+    call kernel_elf64_build_page_plan
+    test eax, eax
+    jnz .init_failed_status
+    mov ebx, 0x482
+    lea rdi, [rel kernel_elf64_test_page_plan]
+    lea rsi, [rel kernel_elf64_interpreter_page_plan]
+    lea rdx, [rel kernel_elf64_combined_page_plan]
+    call kernel_elf64_combine_page_plans
+    test eax, eax
+    jnz .init_failed_status
+    mov ebx, 0x483
     mov eax, ELF64_STATUS_UNSUPPORTED
     jmp .init_failed_status
 .init_pt_interp_invalid:
@@ -23260,6 +23284,9 @@ kernel_elf64_interpreter_plan:
     resb ELF64_LOAD_PLAN_size
 alignb 16
 kernel_elf64_interpreter_page_plan:
+    resb ELF64_PAGE_PLAN_size
+alignb 16
+kernel_elf64_combined_page_plan:
     resb ELF64_PAGE_PLAN_size
 alignb 16
 kernel_elf64_test_overlap_plan:

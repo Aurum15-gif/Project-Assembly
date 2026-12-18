@@ -101,3 +101,11 @@ status `0x473`; the optional real-Debian measurement has not been rerun on
 M602. The loader does not yet allocate/populate or map either image as one
 process, apply relocations, enter the interpreter, or publish `AT_BASE`.
 Those dynamic-execution steps remain open Stage 7 work.
+
+
+M603 advances the synthetic dynamic-interpreter init case to status `0x483`:
+the main process reserves and page plan are built and combined with the
+separately placed interpreter page plan. This is a page-planning boundary,
+not a Debian login-shell result; physical backing, mapping, relocations and
+interpreter entry remain unimplemented. The optional real-Debian measurement
+has not been rerun for M603.

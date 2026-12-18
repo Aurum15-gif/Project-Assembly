@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M601)
+## Stage 7 status and next steps (M603)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -225,11 +225,13 @@ Debian userland needs much more, in roughly this order:
    rejects nested interpreters, and verifies the combined segment capacity.
    M602 places the validated interpreter at a fixed, max-alignment-compatible
    arena above the main PIE and its 256-page brk heap, below the mmap arena.
-   Its synthetic PT_INTERP QEMU case is expected to reach status `0x473`
-   after validating the interpreter's rebased byte ranges and page plan.
-   The optional Debian login-shell measurement has not been rerun on M602;
-   login remains blocked pending allocator-backed population and mapping of
-   both images into one process root, interpreter entry and AT_BASE publication.
+   M603 appends the main process heap/stack/mmap reserves, builds its page
+   plan, and combines it with the separately rebased interpreter page plan.
+   The linked synthetic QEMU case rejects cross-image page overlap and the
+   real dynamic-init path reaches combined-plan status `0x483`. Physical
+   backing allocation/population and mapping both images into one process
+   root remain next, followed by relocations, interpreter entry and AT_BASE.
+   The optional Debian login-shell measurement has not been rerun on M603.
 2. **Storage at Debian scale.** The ext4 snapshot is a 4 MiB arena with at
    most 128 nodes; a minimal Debian root has thousands of files. Replace it
    with on-demand inode, directory and block reads behind a page cache.

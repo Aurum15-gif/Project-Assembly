@@ -413,3 +413,23 @@ file, performs this placement, and builds its page plan. It deliberately stops b
 backing allocation, page-table mapping, relocations, interpreter entry or
 nonzero AT_BASE publication. Serial status `0x473` means placement and page
 planning succeeded; it is not a Debian login-shell pass.
+
+
+## M603 combined main/interpreter page plan
+
+`kernel_elf64_combine_page_plans(main, interpreter, output)` validates two
+individually valid page plans, checks every main/interpreter page range for
+canonical bounds and cross-image overlap, and emits one bounded plan. The
+output preserves the main executable's entry point and concatenates the main
+descriptors before the interpreter descriptors. Its image-size field is the
+maximum of the two source image sizes; file offsets remain relative to their
+own source image and must not yet be passed to the single-source backing
+routine. M604 will add explicit per-segment source identity before allocating
+and populating both image sets.
+
+The dynamic-init path now appends the main image's fixed heap, stack and mmap
+reserves, builds the main page plan, and combines it with the placed
+interpreter page plan. The synthetic linked QEMU fixture also verifies the
+combined segment/page totals, main entry preservation and rejection of a
+cross-image page collision. Status `0x483` means only that combined planning
+succeeded. No physical backing is allocated and no process root is mapped.

@@ -1,0 +1,50 @@
+# M603 — Combine main and interpreter process page plans
+
+## Scope
+
+M603 closes the next Stage 7 prerequisite after interpreter placement:
+construct one page plan covering the main PIE, its process reserves, and the
+separately rebased dynamic interpreter.
+
+## Changes
+
+- Add `kernel_elf64_combine_page_plans`, validating input plan headers,
+  metadata object disjointness, page-range arithmetic, canonical user bounds,
+  aggregate segment/page capacity, and every cross-image page overlap.
+- Preserve the main executable entry point and concatenate main descriptors
+  before interpreter descriptors in the combined output.
+- Extend the synthetic linked QEMU interpreter fixture to check combined
+  segment/page totals, main entry preservation, and rejection/clearing on a
+  cross-image page collision.
+- Extend the real dynamic `/init` path to append the main heap, stack and mmap
+  reserves, build its page plan, and combine it with the placed interpreter
+  page plan. The valid dynamic-init boundary advances from `0x473` to
+  `0x483`.
+- Add Python reference-model coverage for successful combination, cross-image
+  overlap, invalid main entry and aggregate page capacity.
+- Update the ELF loader contract, Debian boundary description, roadmap,
+  README and formal verification scope.
+
+## Deliberate boundary
+
+M603 does not allocate or populate physical backing, install user mappings,
+apply relocations, enter the interpreter, or publish `AT_BASE`. The combined
+plan retains per-image file offsets; M604 must introduce per-segment source
+identity before using the existing single-source backing allocator. The
+optional real-Debian login-shell measurement was not rerun.
+
+## Formal scope
+
+The linked QEMU fixture exercises the actual helper, but there is no Lean
+refinement proof of its instruction path. The helper's pointer provenance,
+range scan and control-flow remain documented gaps. Existing ELF loader code
+is not claimed to be formally verified.
+
+## Validation
+
+Pending exact-head GitHub Actions:
+- Python ELF page-plan combination and existing ELF regressions.
+- Native build, linked artifact checks, OVMF/QEMU boot and synthetic/real
+  dynamic-interpreter combined-plan boundary.
+- Lean warning-as-error build, theorem axiom audit and unchecked-proof
+  rejection.
