@@ -23,8 +23,17 @@ REQUIRED_STEPS = (
 VALID_OUTCOMES = {"success", "failure", "cancelled", "skipped"}
 
 
-def evaluate_outcomes(outcomes: Mapping[str, str]) -> tuple[bool, list[str]]:
-    """Return whether all gates passed and actionable failure descriptions."""
+HOST_STEPS = ("audit", "boot-tests", "build-transaction", "firmware", "memory")
+
+
+def evaluate_outcomes(
+    outcomes: Mapping[str, str], *, host_in_scope: bool = True, boot_in_scope: bool = True,
+) -> tuple[bool, list[str]]:
+    """Return whether all gates passed and actionable failure descriptions.
+
+    tools/ci_scope.py may leave the host groups or the QEMU boot out of scope
+    for a commit that cannot affect them; those steps must then be skipped.
+    """
     problems: list[str] = []
     normalized: dict[str, str] = {}
 
@@ -48,12 +57,21 @@ def evaluate_outcomes(outcomes: Mapping[str, str]) -> tuple[bool, list[str]]:
 
     for step in REQUIRED_STEPS:
         outcome = normalized.get(step)
+        if step in HOST_STEPS and not host_in_scope:
+            if outcome not in (None, "skipped"):
+                problems.append(f"{step}: expected skipped because no host-tested path changed, got {outcome}")
+            continue
         if outcome is not None and outcome != "success":
             problems.append(f"{step}: expected success, got {outcome}")
 
     build_outcome = normalized.get("native-build")
     qemu_outcome = normalized.get("qemu-boot")
-    if build_outcome == "success":
+    if build_outcome == "success" and not boot_in_scope:
+        for step in ("qemu-boot", *post_boot_test_steps):
+            outcome = normalized.get(step)
+            if outcome not in (None, "skipped"):
+                problems.append(f"{step}: expected skipped because no boot-affecting path changed, got {outcome}")
+    elif build_outcome == "success":
         if qemu_outcome is not None and qemu_outcome != "success":
             problems.append(f"qemu-boot: expected success after a successful native build, got {qemu_outcome}")
         for step in post_boot_test_steps:
@@ -97,7 +115,11 @@ def main() -> int:
         name: os.environ.get(f"NATIVE_STEP_{name.upper().replace('-', '_')}", "")
         for name in names
     }
-    passed, problems = evaluate_outcomes(outcomes)
+    passed, problems = evaluate_outcomes(
+        outcomes,
+        host_in_scope=os.environ.get("NATIVE_SCOPE_HOST", "true") != "false",
+        boot_in_scope=os.environ.get("NATIVE_SCOPE_BOOT", "true") != "false",
+    )
     if passed:
         print("All required native-validation workflow gates succeeded.")
         return 0

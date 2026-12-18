@@ -162,5 +162,33 @@ class CiOutcomeTests(unittest.TestCase):
         self.assertIn("native-build: expected success", result.stderr)
 
 
+class ScopedOutcomeTests(unittest.TestCase):
+    def _outcomes(self, host, boot):
+        result = {step: "success" for step in ("bootstrap", "doctor", "native-build")}
+        for step in ("audit", "boot-tests", "build-transaction", "firmware", "memory"):
+            result[step] = host
+        for step in ("qemu-boot", "qemu-user-write-return-test", "qemu-user-exit-status-test",
+                     "qemu-nmi-test", "qemu-mce-test", "qemu-double-fault-test"):
+            result[step] = boot
+        return result
+
+    def test_out_of_scope_steps_may_be_skipped(self):
+        from check_ci_outcomes import evaluate_outcomes
+        passed, problems = evaluate_outcomes(self._outcomes("skipped", "skipped"),
+                                             host_in_scope=False, boot_in_scope=False)
+        self.assertTrue(passed, problems)
+
+    def test_in_scope_steps_may_not_be_skipped(self):
+        from check_ci_outcomes import evaluate_outcomes
+        passed, _ = evaluate_outcomes(self._outcomes("skipped", "skipped"))
+        self.assertFalse(passed)
+
+    def test_out_of_scope_failure_is_still_reported(self):
+        from check_ci_outcomes import evaluate_outcomes
+        passed, _ = evaluate_outcomes(self._outcomes("failure", "skipped"),
+                                      host_in_scope=False, boot_in_scope=False)
+        self.assertFalse(passed)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

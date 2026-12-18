@@ -65,11 +65,13 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         self.assertIn("hashFiles('lean-toolchain')", cache)
         self.assertIn("hashFiles('lake-manifest.json')", cache)
 
-    def test_only_pull_requests_reuse_checked_lean_modules(self) -> None:
+    def test_every_run_reuses_checked_lean_modules_within_scope(self) -> None:
         import yaml
 
         steps = yaml.safe_load(self.source)["jobs"]["formal-verification"]["steps"]
         names = [step.get("name", "") for step in steps]
+        scope = names.index("Select checks for this change")
+        invalidate = names.index("Re-check modules whose certificates changed")
         build = names.index("Build formal model and audit theorem axioms")
         fixture = names.index("Verify rejection of an unchecked proof fixture")
         restores = [i for i, step in enumerate(steps) if str(step.get("uses", "")).startswith("actions/cache/restore@")]
@@ -77,20 +79,34 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         self.assertEqual(len(restores), 1)
         self.assertEqual(len(saves), 1)
         restore, save = steps[restores[0]], steps[saves[0]]
-        # main pushes and manual runs must rebuild every proof from scratch.
-        self.assertEqual(restore.get("if"), "github.event_name == 'pull_request'")
-        self.assertLess(restores[0], build)
+        # Scope first; restore, then drop modules whose certificates changed, then build.
+        self.assertLess(scope, restores[0])
+        self.assertLess(restores[0], invalidate)
+        self.assertLess(invalidate, build)
         # Save only after the proof build and the negative fixture succeed.
         self.assertGreater(saves[0], fixture)
-        self.assertNotIn("if", save)
+        for index in (restores[0], invalidate, build, fixture, saves[0]):
+            self.assertEqual(steps[index].get("if"), "${{ steps.scope.outputs.lean == 'true' }}")
         for step in (restore, save):
             self.assertEqual(step["with"]["path"], ".lake/build")
             self.assertIn("${{ github.sha }}", step["with"]["key"])
         self.assertTrue(restore["with"]["key"].startswith(restore["with"]["restore-keys"].strip()))
-        # No other cache step may carry proof build outputs.
         for step in steps:
             if step.get("uses") == "actions/cache@v4":
                 self.assertNotIn(".lake/build", step["with"]["path"])
+
+    def test_native_checks_follow_the_change_scope(self) -> None:
+        import yaml
+
+        job = yaml.safe_load(self.source)["jobs"]["native-build-and-boot"]
+        steps = {step.get("id"): step for step in job["steps"] if step.get("id")}
+        self.assertEqual(job["steps"][0]["with"]["fetch-depth"], 2)
+        self.assertIn("ci_scope.py", steps["scope"]["run"])
+        self.assertEqual(steps["host-validation"]["if"], "${{ steps.scope.outputs.host == 'true' }}")
+        self.assertIn("steps.scope.outputs.boot == 'true'", steps["qemu-boot"]["if"])
+        enforce = [step for step in job["steps"] if step.get("name") == "Enforce required native validation outcomes"][0]
+        self.assertEqual(enforce["env"]["NATIVE_SCOPE_HOST"], "${{ steps.scope.outputs.host }}")
+        self.assertEqual(enforce["env"]["NATIVE_SCOPE_BOOT"], "${{ steps.scope.outputs.boot }}")
 
     def test_newer_pushes_cancel_obsolete_native_validation(self) -> None:
         self.assertIn("group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}", self.source)

@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""Decide which CI checks a commit can affect.
+
+Both pull-request runs (merge commit) and main runs (squash commit) are
+compared with their first parent. Unaffected checks are skipped; when the
+changed paths cannot be listed, everything runs.
+"""
+from __future__ import annotations
+
+import argparse
+import subprocess
+import sys
+
+CHECKS = ("host", "boot", "lean")
+
+# Paths whose change can alter what the QEMU boot tests observe.
+BOOT_PREFIXES = ("kernel/", "boot/", "include/", ".github/workflows/")
+BOOT_FILES = {"build.sh", "Makefile"}
+BOOT_TOOL_PREFIXES = ("tools/qemu_", "tools/run_qemu", "tools/ovmf_", "tools/make_",
+                      "tools/bootstrap_toolchain", "tools/check_ci_outcomes",
+                      "tools/native_validation_report", "tools/ci_scope")
+# Paths whose change can alter the Lean proof build.
+LEAN_FILES = {"lakefile.lean", "lean-toolchain", "lake-manifest.json", "tools/formal_audit_fixture.py"}
+
+
+def _documentation(path: str) -> bool:
+    return path.startswith("docs/") or path.endswith(".md")
+
+
+def _lean_only(path: str) -> bool:
+    return (path.startswith("formal/") and path.endswith(".lean")) or path in LEAN_FILES
+
+
+def classify(paths: list[str]) -> dict[str, bool]:
+    """Return which checks the changed paths can affect."""
+    host = any(not _documentation(p) and not _lean_only(p) for p in paths)
+    boot = any(p.startswith(BOOT_PREFIXES) or p in BOOT_FILES or p.startswith(BOOT_TOOL_PREFIXES)
+               for p in paths)
+    lean = any(p.startswith("formal/") or p in LEAN_FILES or p.startswith(".github/workflows/")
+               for p in paths)
+    return {"host": host, "boot": boot, "lean": lean}
+
+
+def changed_paths() -> list[str] | None:
+    try:
+        out = subprocess.run(["git", "diff", "--name-only", "HEAD^1", "HEAD"],
+                             capture_output=True, text=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return [line.strip() for line in out.splitlines() if line.strip()]
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--github-output", help="append name=true/false lines to this file")
+    args = parser.parse_args(argv)
+    paths = changed_paths()
+    scope = {name: True for name in CHECKS} if paths is None else classify(paths)
+    print("changed paths:" if paths is not None else "changed paths unavailable; running every check")
+    for path in paths or []:
+        print(f"  {path}")
+    lines = [f"{name}={'true' if scope[name] else 'false'}" for name in CHECKS]
+    print("\n".join(lines))
+    if args.github_output:
+        with open(args.github_output, "a", encoding="utf-8") as handle:
+            handle.write("\n".join(lines) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
