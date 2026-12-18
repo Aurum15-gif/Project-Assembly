@@ -94,10 +94,10 @@ M596 records the exact `PT_INTERP` and `PT_DYNAMIC` metadata of `/sbin/init`
 and its `ET_DYN` interpreter. M597 adds bounded ET_DYN load-bias planning and linked parser/page-plan QEMU
 coverage. M600 copies the validated PT_INTERP path; M601 resolves the path
 through ext4, checks executable-file permissions, materializes and validates
-the non-nested ET_DYN/PT_DYNAMIC interpreter image. The M601 hosted-CI run
-reaches status `0x473` after validating and placing Debian's actual
-interpreter in a disjoint user-space arena and building its page plan; the
-serial log still has no `login:` prompt or shell command. The loader does not
-yet allocate/populate or map either image as one process, apply relocations,
-enter the interpreter, or publish `AT_BASE`. Those dynamic-execution steps
-remain open Stage 7 work.
+the non-nested ET_DYN/PT_DYNAMIC interpreter image. The M601 optional Debian measurement reached status `0x463` after validating
+the actual Debian interpreter. M602 adds a synthetic PT_INTERP QEMU case that
+exercises disjoint placement and interpreter page-plan construction, expecting
+status `0x473`; the optional real-Debian measurement has not been rerun on
+M602. The loader does not yet allocate/populate or map either image as one
+process, apply relocations, enter the interpreter, or publish `AT_BASE`.
+Those dynamic-execution steps remain open Stage 7 work.
