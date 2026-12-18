@@ -228,10 +228,14 @@ Debian userland needs much more, in roughly this order:
    M603 appends the main process heap/stack/mmap reserves, builds its page
    plan, and combines it with the separately rebased interpreter page plan.
    The linked synthetic QEMU case rejects cross-image page overlap and the
-   real dynamic-init path reaches combined-plan status `0x483`. Physical
-   backing allocation/population and mapping both images into one process
-   root remain next, followed by relocations, interpreter entry and AT_BASE.
-   The optional Debian login-shell measurement has not been rerun on M603.
+   real dynamic-init path reaches combined-plan status `0x483`. M604 adds a
+   source-image index to each page descriptor and materializes both images'
+   backing in one allocator-generation/page-access registry operation. It
+   validates each source's independent file bounds, exact copied bytes, BSS,
+   prefix and page padding; the real dynamic-init path reaches status
+   `0x484` after successful population. Mapping both images into one process
+   root remains next, followed by relocations, interpreter entry and AT_BASE.
+   The optional Debian login-shell measurement has not been rerun on M604.
 2. **Storage at Debian scale.** The ext4 snapshot is a 4 MiB arena with at
    most 128 nodes; a minimal Debian root has thousands of files. Replace it
    with on-demand inode, directory and block reads behind a page cache.
