@@ -218,7 +218,18 @@ def validate_ext4_validator_caller(
         end = start + length
         if not text_start <= start < end <= text_end:
             fail(f"invalid linked validator-caller range: {label}")
-        if kernel[start:end] != expected[cursor:cursor + length]:
+        actual_window = kernel[start:end]
+        expected_window = expected[cursor:cursor + length]
+        if label == "original lookup stream setup":
+            # The RIP-relative LEA displacement is a link-layout relocation.
+            # Its opcode remains certified byte-for-byte and the resolved
+            # effective address is checked against ext4_range_scratch below.
+            actual_compare = bytearray(actual_window)
+            expected_compare = bytearray(expected_window)
+            actual_compare[47:51] = expected_compare[47:51]
+            if actual_compare != expected_compare:
+                fail(f"linked validator caller {label} differs from its Lean certificate")
+        elif actual_window != expected_window:
             fail(f"linked validator caller {label} differs from its Lean certificate")
         resolved.append((label, start, end))
         cursor += length
