@@ -674,3 +674,5 @@ Notes:
 | M585 | Certify cache-policy capture pointer and capacity guards | [progress note](progress/assembly-m585-progress-info.txt) |
 | M586 | Certify cache capture extents and pairwise disjointness | [progress note](progress/assembly-m586-progress-info.txt) |
 | M587 | Certify cache capture CPU and paging metadata guards | [progress note](progress/assembly-m587-progress-info.txt) |
+| M588 | Certify live CR0 guards and cache-policy output initialization | [progress note](progress/assembly-m588-progress-info.txt) |
+| M589 | Move CI to GitHub-hosted Ubuntu | [progress note](progress/assembly-m589-progress-info.txt) |

@@ -19,6 +19,10 @@ Changes
   the migration PR lands.
 
 Validation
-- Pending GitHub Actions validation on the migration PR.
-- Do not claim native build, QEMU/UEFI boot, or Lean proof success until both
-  required checks pass on the exact migration PR head.
+- PR #521, head 79051225a789683e30767aeba6788a8d33995927, hosted Actions
+  run 50196320857. Both required jobs succeeded. The Lean build ran 211
+  jobs, audited 11617 declarations within the allowlist and rejected the
+  unchecked fixture. All required native and OVMF checks passed. The
+  optional Debian step was skipped.
+- The migration job merged the validated head as
+  446bd7e58a8cf95b77db19b9f56b8bbffd8b2cd4.

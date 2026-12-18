@@ -1657,9 +1657,12 @@ def validate_boot_cache_capture_cr0_init(kernel: bytes, map_text: str, text_star
     raw = bytearray(kernel[start:start + 126])
     if len(raw) != 126:
         fail("cache capture CR0 initialization certificate window is truncated")
+    paging_error = _map_value(map_text, "cache_policy_capture.capture_paging")
+    if not text_start <= paging_error < text_end:
+        fail("cache capture CR0 initialization certificate target is outside .text")
     for pos in (31, 42, 54):
         target = start + pos + 4 + struct.unpack_from("<i", raw, pos)[0]
-        if target != _map_value(map_text, "cache_policy_capture.capture_paging") or not text_start <= target < text_end:
+        if target != paging_error:
             fail("cache capture CR0 initialization certificate branch target disagrees with linker map")
         raw[pos:pos + 4] = b"\0" * 4
     if raw != expected:

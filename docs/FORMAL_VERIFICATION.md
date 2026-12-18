@@ -2804,24 +2804,30 @@ Auto-merged as e0894a94fd190041fd552bf144f42bd51c839a40.
 
 ## Cache-policy capture live CR0 guards and output initialization (M588)
 
-BootCacheCaptureCr0Init.lean binds the 126 linked bytes at
-cache_policy_capture +513 to a typed 29-instruction listing. The three
-rel32 rejection branches are decoded and checked against the linked
-capture_paging label. The interpreter models the live CR0 read and local
-save, masked comparison with PAGING_INFO.cr0, PG-required and CD/NW-clear
-tests, then the accepted-path output and range-array initialization.
-The acceptance predicate requires equality of the masked PG/CD/NW bits,
-PG set, and CD/NW clear. The accepted memory result clears the 152-byte
-CACHE_POLICY_INFO record, stores the ranges pointer, capacity, physical
-width and CR0 snapshot, sets CAP_INFO_SAFE, and clears 24*capacity bytes
-of caller range storage. The rejected result contains only the local
-CAP_CR0 save; caller output preservation follows with an explicit
-stack/output non-overlap premise.
+`BootCacheCaptureCr0Init.lean` encodes and executes 29 instructions in
+`cache_policy_capture` at offsets [513, 639). The encoder derives the
+three rel32 field positions from the listing. The post-link check validates
+all 126 bytes, including signed jump destinations against the in-text
+`capture_paging` symbol. Only the three displacements are normalized.
 
-Mapped, stable, nonwrapping byte memory, architectural CR0 width, and
-stack separation from the paging record and caller output remain premises.
-M586's linked extent/disjointness certificate covers caller object ranges;
-this slice does not prove stack mapping or physical provenance. Variable
-MTRR normalization, live re-walk, block copy, and caller/direct-map arena
-provenance remain open. No production instructions change and no tests
-are retired. Exact-head validation pending.
+`execution_spec` derives the ordered CMP and TEST exits, including CF and
+ZF at each rejection. `ready_iff_snapshot` requires agreement on CR0.PG,
+CD and NW, with PG set and both CD and NW clear. The live value is an
+input to MOV from CR0. The model executes both CLDs and REP STOSQs.
+`linked_accepts` derives the +639 continuation, all 152 output bytes
+(including the reloaded, unmasked CR0), the low-DWORD safe flag, a zero
+range array of 24 times the R15D capacity, and the final RAX, RCX, RDI
+and DF. `accepted_outside` preserves each byte outside those spans and
+the local CR0 save. `linked_rejects` allows exactly that save before
+transfer to the paging error handler. `rejected_output_unchanged`
+separates it from the output record.
+
+The caller supplies architectural register widths, a stable 64-bit CR0,
+mapped, nonwrapping memory and a valid stack. The save must miss the
+paging snapshot. Output bytes require separation from the two stack locals
+and range array. The range clear must miss the safe flag for the flag
+result. The M586 caller-object checks alone do not establish stack
+separation. The typed x86 semantics, link map and artifact verifier remain
+trusted. The error handler, variable-MTRR normalization, live re-walk,
+block copy and caller/direct-map provenance remain open. No production
+instructions or Python tests were removed.

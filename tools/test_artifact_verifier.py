@@ -393,7 +393,7 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     capture_cr0_init = bytearray.fromhex(BOOT_CACHE_CAPTURE_CR0_INIT_HEX.read_text(encoding="ascii"))
     for pos in (31, 42, 54):
         struct.pack_into("<i", capture_cr0_init, pos,
-            CACHE_CAPTURE_PAGING - CACHE_CAPTURE_CR0_INIT_START - pos - 4)
+                         CACHE_CAPTURE_PAGING - CACHE_CAPTURE_CR0_INIT_START - pos - 4)
     image[CACHE_CAPTURE_CR0_INIT_START:CACHE_CAPTURE_CR0_INIT_START + CACHE_CAPTURE_CR0_INIT_LENGTH] = capture_cr0_init
     symbols = (
         (CACHE_CAPTURE_CPU, "cache_policy_capture.capture_cpu"),
@@ -1922,6 +1922,17 @@ class ArtifactVerifierTests(unittest.TestCase):
         self.assertNotEqual(bad, map_text)
         with self.assertRaisesRegex(ValueError, "cache capture CR0 initialization.*certificate"):
             validate_boot_cache_capture_cr0_init(kernel, bad, 0x1000, 0x50000)
+
+    def test_cache_capture_cr0_init_rejects_truncation_and_out_of_text_edges(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        end = CACHE_CAPTURE_CR0_INIT_START + CACHE_CAPTURE_CR0_INIT_LENGTH
+        with self.assertRaisesRegex(ValueError, "certificate window is truncated"):
+            validate_boot_cache_capture_cr0_init(kernel[:end - 1], map_text, 0x1000, 0x50000)
+        with self.assertRaisesRegex(ValueError, "certificate window is invalid"):
+            validate_boot_cache_capture_cr0_init(kernel, map_text, 0x1000, end - 1)
+        # All displacements still match the map, but .text ends before the label.
+        with self.assertRaisesRegex(ValueError, "certificate target is outside"):
+            validate_boot_cache_capture_cr0_init(kernel, map_text, 0x1000, CACHE_CAPTURE_PAGING)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map(entry=0x2000)

@@ -30,16 +30,26 @@ PA_DEBIAN_LOGIN_OK output line following those transitions passes.
 Kernel READY alone, a timeout, a failed login, or a missing fixture fails.
 Serial and QEMU stderr are retained in build/debian-test.*.log.
 
-Baseline: **not measured yet**. M472 supports only a 4 MiB snapshot and 128
-nodes and static ELF execution. A Debian-size image and dynamic /sbin/init
-are outside that contract; the first actual failure must be determined
-from a real serial log. The normal CI boot suite does not build Debian
-or claim Stage 7 success. To run the actual baseline on the self-hosted runner,
-provision the image once outside the checkout and set the repository Actions
-variable `PA_DEBIAN_IMAGE` to its absolute path. Native validation then runs
-the Debian test after the normal boot checks, without installing packages or
-using sudo. It retains serial/stderr artifacts; this optional diagnostic is
-not a required native gate while Stage 7 is unfinished. Check its actual exit
-status and serial log, not the overall native workflow result. Its host checks exercise the serial state machine,
-including fragmented prompts, missing login, failed authentication, and
-echoed/partial marker rejection.
+## First measured baseline
+
+On 2026-12-18, `make debian-test` returned **KERNEL_FATAL** with the
+M589 kernel (unchanged in M588), QEMU 10.0.13, OVMF 2025.02 and the
+pinned bookworm image. The kernel mounted `PA-STAGE7`, read and rewrote
+`/hello.txt`, loaded two inodes and entered the CPL3 smoke test. It printed
+`hello` and halted before starting `/init`.
+
+A second boot of a fresh copy retained the complete exception frame.
+Vector 6 at CS `0x23`, RIP `0x400280` was the deliberate `UD2` after
+the root `fstat` check in `kernel/elf64.asm`. R14 held 18, matching
+`debugfs -R 'stat /'` on the image. The probe accepted only 3 or 5.
+The fault establishes the first blocker. It says nothing about whether
+dynamic init, authentication or a shell can run.
+
+## Interpreting CI
+
+The standard hosted CI jobs do not build this fixture. The optional
+`PA_DEBIAN_IMAGE` workflow step needs an image at a path accessible on
+that job's VM. A path on another computer is insufficient. Check the
+Debian step's result and its serial log independently of the required
+native job. The host tests exercise fragmented prompts, missing login,
+failed authentication and rejection of echoed or partial markers.

@@ -1,24 +1,37 @@
 M588 — Certify live CR0 guards and cache output initialization
 
-The 126 linked bytes at cache_policy_capture +513 contain the live CR0
-snapshot, comparison against PAGING_INFO.cr0 under mask 0xE0000000,
-PG-required and CD/NW-clear tests, then the first output initialization.
-Three near conditional branches must target capture_paging. The typed
-Lean interpreter models CMP/JNE, TEST/JE/JNE, MOV, CLD and both REP STOSQ
-footprints. Acceptance requires the masked live and captured CR0 bits to
-agree, PG=1, and CD=NW=0. The accepted path clears all 152 bytes of
-CACHE_POLICY_INFO, writes ranges_pointer, variable_capacity,
-physical_address_bits and cr0_snapshot, sets CAP_INFO_SAFE, and clears
-24*capacity bytes of range storage. The rejected path has only the local
-CAP_CR0 save before returning to capture_paging; an explicit stack/output
-separation premise proves caller output bytes are unchanged.
+The linked certificate covers the 29 instructions at cache_policy_capture
+offsets [513, 639). The typed interpreter executes the listing, including
+the three rejection branches and the direction and count of each REP STOSQ.
+The comparison and both TESTs leave distinct flags on their error edges.
+A rejection preserves all memory except the CAP_CR0 save. Acceptance
+publishes the four fields in the otherwise zero 152-byte record, sets the
+CAP_INFO_SAFE DWORD, clears 24 * R15D range bytes and advances RDI. The
+proof also preserves every byte outside the combined footprint.
 
-The linked certificate normalizes only the three rel32 fields and binds
-each to the linker-map capture_paging symbol. The model assumes mapped,
-stable, nonwrapping byte memory, architectural 64-bit CR0 values, and
-stack/paging and stack/output separation; the previous M586 certificate
-covers caller-object extent and pairwise disjointness. This is a slice
-proof, not whole-function refinement. Variable-MTRR normalization,
-live re-walk, block copy and real caller/direct-map provenance remain open.
-No production instructions change and no existing tests are removed.
-Exact-head validation pending.
+The model relies on the architectural CR0 input, register widths, valid
+nonwrapping mappings and explicit byte-span separation. The linked
+certificate checks the rel32 targets against capture_paging. No production
+instructions change. Hardware reads, stack provenance, error dispatch,
+normalization and whole-function refinement remain open.
+
+Local validation used NASM 2.16.03, LLD 19.1.7, QEMU 10.0.13 and OVMF
+2025.02. All five host check groups completed. The five root-only bootstrap
+cases skipped on the host passed in a rootless Debian container with LLD.
+On a bare container the mock package list lacks the optional lld candidate.
+All 128 artifact tests passed, including every byte mutation,
+truncated and out-of-text windows and incorrect branch targets. The native
+image passed the normal boot, ext4 writeback, four init cases, CPL3 negative
+tests and NMI, machine-check and double-fault delivery. The separate Debian
+gate exposed the root-link-count trap recorded in docs/DEBIAN_TEST.md.
+
+Lean 4.37.0 built 214 jobs with warnings as errors. The pinned axiom-audit
+v0.1.2 checked 11987 declarations against propext, Classical.choice and
+Quot.sound. The unchecked-proof fixture rejected sorryAx. A separate
+local Unicorn 2.1.4 run executed the linked window over all 8 x 8 live
+and saved PG/CD/NW patterns, all widths 32 to 52, capacities 1 to 32
+and both initial DF values. All 86016 cases matched the expected branch,
+registers, CF/ZF/DF and memory, including 1344 accepted cases. This
+bounded check uses fixed mapped buffers and simulated CR0.
+
+The hosted workflow for PR #520 remains the required merge gate.
