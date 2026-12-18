@@ -129,3 +129,21 @@ backing is changed. This synthetic case exercises the actual linked caller
 and relocation routine for both main and interpreter images; it still stops
 before interpreter entry and nonzero AT_BASE. The optional Debian login-shell
 measurement has not been rerun for M606.
+
+
+## M608 — Dynamic relocation and dependency inventory
+
+The Debian ELF inspector now parses each image's bounded PT_DYNAMIC array and
+reports DT_NEEDED names, DT_RELA and DT_JMPREL relocation-type counts, the
+largest referenced dynamic-symbol index, DT_SYMTAB/DT_SYMENT, SysV/GNU hash
+metadata, REL/RELR/TEXTREL presence and PT_TLS. Dynamic strings and relocation
+tables must resolve through exactly one file-backed PT_LOAD; duplicate tags,
+unterminated strings, malformed table sizes, and out-of-range pointers fail
+the inspection. The report covers both the unmodified /sbin/init and its
+resolved ld-linux interpreter.
+
+This is diagnostic inventory, not loader support. The inspector does not
+resolve symbols, apply GLOB_DAT/JUMP_SLOT, load DT_NEEDED objects or claim
+that the Debian login-shell test passes. The pinned fixture build prints the
+actual metadata when run; ordinary CI unit tests use bounded synthetic ELF
+images and do not substitute synthetic counts for the Debian binaries.
