@@ -35,8 +35,8 @@ def inspect_debian_root(root_path: Path) -> tuple[str, str]:
         raise ValueError("Debian root is not a directory")
     init_path, init_bytes = _read_inside(root, b"/sbin/init")
     init = inspect_elf64_metadata(init_bytes)
-    if init.elf_type != ELF64_ET_EXEC:
-        raise ValueError("/sbin/init is not an ET_EXEC image")
+    if init.elf_type not in (ELF64_ET_EXEC, ELF64_ET_DYN):
+        raise ValueError("/sbin/init is neither ET_EXEC nor ET_DYN")
     if init.interpreter_path is None or not init.has_dynamic_segment:
         raise ValueError("/sbin/init does not declare a dynamic interpreter")
     loader_path, loader_bytes = _read_inside(root, init.interpreter_path)
@@ -46,8 +46,9 @@ def inspect_debian_root(root_path: Path) -> tuple[str, str]:
     if loader.interpreter_path is not None:
         raise ValueError("the dynamic linker unexpectedly declares another interpreter")
 
+    init_kind = "ET_EXEC" if init.elf_type == ELF64_ET_EXEC else "ET_DYN"
     init_report = (
-        f"/sbin/init: ET_EXEC entry=0x{init.entry_point:x} "
+        f"/sbin/init: {init_kind} entry=0x{init.entry_point:x} "
         f"PT_LOAD={init.load_segment_count} PT_DYNAMIC=yes "
         f"PT_INTERP={init.interpreter_path.decode('ascii')}"
     )
