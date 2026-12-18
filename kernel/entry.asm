@@ -12309,7 +12309,7 @@ kernel_run_init:
     mov r14, r12                    ; retain the main executable row
     mov rsi, [r14 + EXT4_NODE.data]
     add rsi, [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.interpreter_offset]
-    jc .init_interpreter_invalid
+    jc .init_pt_interp_invalid
     lea rdi, [rel ext4_path_buffer]
     mov ecx, [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.interpreter_size]
     cld
@@ -12338,18 +12338,18 @@ kernel_run_init:
     xor edx, edx
     call ext4_node_permission
     test rax, rax
-    jz .init_interpreter_executable
+    jz .init_pt_interp_executable
     neg eax
     jmp .init_failed_status
-.init_interpreter_executable:
+.init_pt_interp_executable:
     mov ebx, 0x440                  ; materialize the verified interpreter row
     mov rdi, r12
     call ext4_materialize_row
     test rax, rax
-    jz .init_interpreter_backed
+    jz .init_pt_interp_backed
     neg eax
     jmp .init_failed_status
-.init_interpreter_backed:
+.init_pt_interp_backed:
     mov ebx, 0x450                  ; parse the actual interpreter ELF image
     mov rdi, [r12 + EXT4_NODE.data]
     mov esi, [r12 + EXT4_NODE.size]
@@ -12360,19 +12360,19 @@ kernel_run_init:
     lea rdi, [rel kernel_elf64_interpreter_plan]
     call kernel_elf64_interpreter_plan_type_is_dyn
     test eax, eax
-    jz .init_interpreter_invalid
+    jz .init_pt_interp_invalid
     cmp qword [rel kernel_elf64_interpreter_plan + ELF64_LOAD_PLAN.interpreter_size], 0
-    jne .init_interpreter_invalid
+    jne .init_pt_interp_invalid
     ; The combined image plus stack/heap/mmap reserves must fit the fixed plan.
     mov eax, [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segment_count]
     add eax, [rel kernel_elf64_interpreter_plan + ELF64_LOAD_PLAN.segment_count]
-    jc .init_interpreter_invalid
+    jc .init_pt_interp_invalid
     cmp eax, ELF64_MAX_LOAD_SEGMENTS - 3
-    ja .init_interpreter_invalid
+    ja .init_pt_interp_invalid
     mov ebx, 0x460                  ; valid PT_INTERP found; mapping is pending
     mov eax, ELF64_STATUS_UNSUPPORTED
     jmp .init_failed_status
-.init_interpreter_invalid:
+.init_pt_interp_invalid:
     mov ebx, 0x450
     mov eax, ELF64_STATUS_UNSUPPORTED
     jmp .init_failed_status
