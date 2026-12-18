@@ -3753,7 +3753,7 @@ kernel_elf64_test_image:
     push r15
     sub rsp, 528
     mov dword [rsp + 512], 0               ; DT_DIR records, including dot entries
-    mov [rsp + 520], r14d                 ; root st_nlink from fstat
+    mov [rsp + 520], r14                  ; root st_nlink from fstat
     mov r12, rax
     mov edi, r13d
     mov eax, LINUX_SYS_DUP
@@ -3824,7 +3824,7 @@ kernel_elf64_test_image:
     ; ext4 i_links_count = 2 + immediate child directories. getdents64
     ; exposes exactly that quantity as DT_DIR entries including "."/"..".
     mov eax, [rsp + 512]
-    cmp eax, [rsp + 520]
+    cmp rax, [rsp + 520]
     jne .bad_directory
     mov edi, r13d
     xor esi, esi
