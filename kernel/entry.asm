@@ -12458,6 +12458,7 @@ kernel_run_init:
     call kernel_elf64_apply_relative_relocations
     test eax, eax
     jz .init_main_relocation_ok
+    add ebx, 0x100
     add ebx, eax
     jmp .init_failed_status
 .init_main_relocation_ok:
@@ -12471,6 +12472,7 @@ kernel_run_init:
     call kernel_elf64_apply_relative_relocations
     test eax, eax
     jz .init_interpreter_relocation_ok
+    add ebx, 0x100
     add ebx, eax
     jmp .init_failed_status
 .init_interpreter_relocation_ok:
