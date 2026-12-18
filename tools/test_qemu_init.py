@@ -85,9 +85,8 @@ class InitVerdictTests(unittest.TestCase):
         self.assertIsNone(check_case(DYNAMIC_MISSING_CASE, failed(0x422), "FATAL"))
         self.assertIsNone(check_case(DYNAMIC_STATIC_CASE, failed(0x453), "FATAL"))
         self.assertIsNone(check_case(DYNAMIC_PERMISSION_CASE, failed(0x43D), "FATAL"))
-        self.assertIsNone(check_case(DYNAMIC_VALID_CASE, f"{PROBE_OK}\n" + exited(0), "READY"))
-        self.assertIn("did not report", check_case(DYNAMIC_VALID_CASE, exited(0), "READY"))
-        self.assertIn("exit status", check_case(DYNAMIC_VALID_CASE, f"{PROBE_OK}\n" + exited(42), "READY"))
+        self.assertIsNone(check_case(DYNAMIC_VALID_CASE, exited(0), "READY"))
+        self.assertIn("exit status", check_case(DYNAMIC_VALID_CASE, exited(42), "READY"))
 
     def test_reported_value_reads_the_hex_word_after_a_marker(self) -> None:
         self.assertEqual(reported_value("x\r\n" + exited(7), INIT_EXITED_MARKER), 7)

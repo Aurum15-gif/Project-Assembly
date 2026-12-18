@@ -3114,7 +3114,7 @@ load bias in `ELF64_EXEC_ARGS.interp_base`, preserve the main executable's
 entry in `AT_ENTRY`, select the interpreter's validated page-plan entry as
 the process entry, seal the combined root and enter user mode. The synthetic
 interpreter checks `AT_BASE` and `AT_ENTRY` from its initial stack before
-printing its success marker and exiting.
+exiting successfully.
 
 `ProjectAssembly.ElfInterpreterBasePublish` certifies the linked
 `mov [r13+64],rax` store into the exec-argument record.

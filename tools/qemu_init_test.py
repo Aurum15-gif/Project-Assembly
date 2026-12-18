@@ -74,6 +74,7 @@ class InitCase:
     interpreter_present: bool = True
     static_interpreter: bool = False
     interpreter_executable: bool = True
+    success_marker: str | None = PROBE_OK
 
 
 CASES = (
@@ -84,7 +85,7 @@ CASES = (
     InitCase("dynamic-interpreter-missing", 0o100755, None, PT_INTERP_MISSING_STATUS, dynamic_image=True, interpreter_present=False),
     InitCase("dynamic-interpreter-static", 0o100755, None, PT_INTERP_STATIC_STATUS, dynamic_image=True, static_interpreter=True),
     InitCase("dynamic-interpreter-not-executable", 0o100755, None, PT_INTERP_PERMISSION_STATUS, dynamic_image=True, interpreter_executable=False),
-    InitCase("dynamic-interpreter-valid", 0o100755, 0, None, dynamic_image=True),
+    InitCase("dynamic-interpreter-valid", 0o100755, 0, None, dynamic_image=True, success_marker=None),
 )
 
 
@@ -180,8 +181,8 @@ def check_case(case: InitCase, output: str, status: str) -> str | None:
             return f"boot ended with {status}"
         if PROBE_FAIL in output:
             return "the probe reported a failed check (its exit status names it)"
-        if PROBE_OK not in output:
-            return "the probe did not report success"
+        if case.success_marker is not None and case.success_marker not in output:
+            return "the init image did not report success"
         exited = reported_value(output, INIT_EXITED_MARKER)
         if exited != case.exit_status:
             return f"/init exit status {exited!r}, expected {case.exit_status}"
