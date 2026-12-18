@@ -91,5 +91,9 @@ archive keyring. The fixture build succeeds, but the unmodified Debian
 `/init` currently fails in the kernel's static-only ELF loader with
 `ELF64_STATUS_UNSUPPORTED` (serial status `0x403`) before a login prompt.
 M596 records the exact `PT_INTERP` and `PT_DYNAMIC` metadata of `/sbin/init`
-and its `ET_DYN` interpreter. Dynamic interpreter loading and the subsequent
-dynamic-linker runtime remain open Stage 7 requirements.
+and its `ET_DYN` interpreter. M597 adds bounded ET_DYN load-bias planning,
+rebased PT_LOAD ranges, and linked parser/page-plan QEMU coverage. It still
+does not map the interpreter, apply relocations, or publish `AT_BASE`, so
+the Debian login-shell test remains expected to stop at the dynamic-execution
+guard. Dynamic interpreter mapping and the subsequent dynamic-linker runtime
+remain open Stage 7 requirements.
