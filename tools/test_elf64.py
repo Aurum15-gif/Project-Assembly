@@ -1420,6 +1420,36 @@ class Elf64MultiSourceBackingTests(unittest.TestCase):
             materialize_page_backing_sources((main_image, interpreter_image[:0x20FF]), combined)
 
 
+class Elf64CombinedProcessStackTests(unittest.TestCase):
+    def test_combined_images_build_main_entry_stack_before_interpreter_entry(self) -> None:
+        main_image = make_dynamic_pie()
+        interpreter_image = make_dynamic_pie(interpreter=None)
+        main_plan = build_load_plan(main_image)
+        interpreter_plan = place_interpreter_plan(main_plan, build_load_plan(interpreter_image))
+        full_main, layout = append_process_reserves(main_plan)
+        main_pages = build_page_plan(full_main)
+        interpreter_pages = build_page_plan(interpreter_plan)
+        combined = combine_page_plans(main_pages, interpreter_pages)
+        backing = materialize_page_backing_sources((main_image, interpreter_image), combined)
+        phdr = phdr_address(main_image, full_main, layout.image_segment_count)
+        phnum = struct.unpack_from("<H", main_image, 56)[0]
+        args = LinuxExecArgs(
+            argv=(b"/init",), envp=(b"HOME=/", b"TERM=linux"), execfn=b"/init",
+            entry=main_plan.entry_point, phdr=phdr, phnum=phnum,
+            random=bytes(range(1, 17)), interp_base=0,
+        )
+        prepared, initial = build_linux_initial_stack(
+            combined, backing, layout.stack_segment_index, args,
+        )
+        auxv = dict(initial.auxv)
+        self.assertEqual(auxv[ELF64_AT_ENTRY], main_plan.entry_point)
+        self.assertEqual(auxv[ELF64_AT_PHDR], phdr)
+        self.assertEqual(auxv[ELF64_AT_BASE], 0)
+        self.assertEqual(len(prepared), len(combined.segments))
+        self.assertNotEqual(prepared[layout.stack_segment_index], backing[layout.stack_segment_index])
+        self.assertTrue(any(segment.virtual_page_base >= ELF64_INTERP_LOAD_BASE for segment in combined.segments))
+
+
 class ProcessStartTests(unittest.TestCase):
     """M470: the layout and entry stack of a process started from a file."""
 

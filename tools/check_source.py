@@ -1377,22 +1377,57 @@ for name in (
 ):
     if f"call {name}" in KERNEL:
         raise AssertionError(f"Unrelated address-space lifecycle mutation must remain disconnected from startup: {name}")
-# Stage 4 (M211): startup seals only retained ELF process roots, immediately
-# before their BSP CPL3 transition and after their mappings were rewalked:
-# the smoke fixture's root, then (M470) the root of /init from the snapshot.
-if KERNEL.count("call paging_space_seal_for_activation") != 2:
-    raise AssertionError("Startup must seal exactly two address spaces: the M211 smoke and M470 /init process roots")
+# Stage 4 (M211) retains the smoke root; M470 seals the static /init root;
+# M605 additionally seals the combined main/interpreter root after its initial
+# stack is prepared and both images plus process reserves are mapped.
+if KERNEL.count("call paging_space_seal_for_activation") != 3:
+    raise AssertionError("Startup must seal the M211 smoke, M470 /init and M605 combined dynamic-image roots")
 _seal = KERNEL.index("call paging_space_seal_for_activation")
 if "; M211: seal the retained process ledger" not in KERNEL[max(0, _seal - 800):_seal]:
     raise AssertionError("The first startup seal must be the M211 ELF process-root seal")
 if KERNEL.index("serial_kernel_elf64_process_map_ready") > _seal:
     raise AssertionError("The ELF process root must be mapped and rewalked before it is sealed")
-_init_seal = KERNEL.index("call paging_space_seal_for_activation", _seal + 1)
-_init_body = KERNEL.split("\nkernel_run_init:\n", 1)[1].split("\n.init_absent:\n", 1)[0]
-if "call paging_space_seal_for_activation" not in _init_body or KERNEL.index("\nkernel_run_init:\n") > _init_seal:
-    raise AssertionError("The second startup seal must be the M470 /init process-root seal")
-if _init_body.index("call kernel_elf64_map_backing_smoke") > _init_body.index("call paging_space_seal_for_activation"):
-    raise AssertionError("The /init process root must be mapped and rewalked before it is sealed")
+_init_body_start = KERNEL.index("kernel_run_init:")
+_init_body_end = KERNEL.index(".init_absent:", _init_body_start)
+_init_body = KERNEL[_init_body_start:_init_body_end]
+_init_seals = []
+_cursor = 0
+while True:
+    _position = _init_body.find("call paging_space_seal_for_activation", _cursor)
+    if _position < 0:
+        break
+    _init_seals.append(_position)
+    _cursor = _position + 1
+_init_maps = []
+_cursor = 0
+while True:
+    _position = _init_body.find("call kernel_elf64_map_backing_smoke", _cursor)
+    if _position < 0:
+        break
+    _init_maps.append(_position)
+    _cursor = _position + 1
+if len(_init_seals) != 2 or len(_init_maps) != 2 or not (
+    _init_maps[0] < _init_seals[0] < _init_maps[1] < _init_seals[1]
+):
+    raise AssertionError("Static and dynamic /init roots must each be mapped before their own seal")
+_m605_start = _init_body.index("; M605: construct the main executable's Linux entry stack")
+_m605_end = _init_body.index(".init_stack_invalid:", _m605_start)
+_m605_body = _init_body[_m605_start:_m605_end]
+for _token in (
+    ".dynamic_interp_base_zero_instruction:",
+    "call kernel_elf64_prepare_linux_stack",
+    "call kernel_elf64_map_backing_smoke",
+    "call paging_space_seal_for_activation",
+):
+    if _token not in _m605_body:
+        raise AssertionError(f"M605 dynamic process-root sequence is incomplete: {_token}")
+if not (
+    _m605_body.index(".dynamic_interp_base_zero_instruction:")
+    < _m605_body.index("call kernel_elf64_prepare_linux_stack")
+    < _m605_body.index("call kernel_elf64_map_backing_smoke")
+    < _m605_body.index("call paging_space_seal_for_activation")
+):
+    raise AssertionError("M605 must keep AT_BASE zero, prepare the main stack, map the combined root and then seal it")
 
 ap_startup_resource_mapping = KERNEL.split("; M204 maps and zero-initializes every retained AP", 1)[1].split(".ap_startup_map_gate:", 1)[0]
 for token in (

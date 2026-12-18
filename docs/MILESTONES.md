@@ -691,3 +691,4 @@ Notes:
 | M602 | Place the dynamic interpreter in a disjoint user arena | [progress note](progress/assembly-m602-progress-info.txt) |
 | M603 | Combine main and interpreter process page plans | [progress note](progress/assembly-m603-progress-info.txt) |
 | M604 | Materialize main and interpreter image backing from separate sources | [progress note](progress/assembly-m604-progress-info.txt) |
+| M605 | Map combined main and interpreter images into one process root | [progress note](progress/assembly-m605-progress-info.txt) |

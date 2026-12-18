@@ -3052,3 +3052,28 @@ generation transitions, direct-map resolution, memory writes and hardware
 semantics remain trusted/unproved components. The QEMU regression is runtime
 evidence, not a formal proof. No claim is made that ELF backing or dynamic
 linking is formally verified.
+
+## M605: combined dynamic-image process-root mapping
+
+M605 extends the dynamic /init path to prepare the main executable's Linux
+entry stack over the combined main/interpreter backing, invoke the existing
+inactive-root mapper for every combined segment, retain the verified root,
+and seal its mapping ledger. The QEMU dynamic-interpreter case exercises the
+actual linked caller and mapper with separate main/interpreter sources.
+
+ProjectAssembly.ElfDynamicAtBaseZero certifies the exact eight-byte linked
+instruction mov qword [r13+64], 0 in kernel_run_init. Its theorem proves that
+the certified store clears all eight bytes of the interp_base field. The
+artifact verifier binds the certificate to the linked image and rejects
+instruction mutation. The theorem assumes R13 already points to
+kernel_init_exec_args and that the instruction executes; pointer setup,
+caller control flow and the x86 decoder/hardware semantics remain trusted.
+
+The existing kernel_elf64_map_backing_smoke implementation, including
+allocator ownership, page-table transactions, mapping-ledger publication,
+permission walks, kernel continuity mappings, page-access generation refresh
+and root sealing, remains outside Lean implementation-refinement coverage.
+QEMU provides runtime evidence for the combined dynamic-image call path, not
+a mathematical proof of the mapper or the ELF loader. Relocations,
+interpreter entry and nonzero AT_BASE remain unimplemented. No claim is made
+that dynamic linking or the process-root mapper is formally verified.
