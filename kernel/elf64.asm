@@ -2057,6 +2057,42 @@ kernel_elf64_materialize_backing:
     cmp rbx, [rsp + BACK_LOCAL_STATUS]
     jb .back_input
 .back_page_plan_disjoint:
+    ; The optional source table is immutable input and must not alias output.
+    mov rdx, [rsp + BACK_LOCAL_SOURCE_TABLE]
+    test rdx, rdx
+    jz .back_source_table_disjoint
+    mov rax, rdx
+    add rax, ELF64_BACKING_SOURCE_TABLE_size
+    jc .back_input
+    cmp rbp, rax
+    jae .back_source_table_disjoint
+    cmp rdx, [rsp + BACK_LOCAL_STATUS]
+    jb .back_input
+.back_source_table_disjoint:
+    mov rdx, [rsp + BACK_LOCAL_SOURCE_TABLE]
+    test rdx, rdx
+    jz .back_single_image_disjoint
+    ; Both exact source buffers must be disjoint from the writable backing
+    ; output. Never use the combined plan's max image_size for either source.
+    mov rax, [rdx + ELF64_BACKING_SOURCE_TABLE.sources + ELF64_BACKING_SOURCE.image_base]
+    mov rcx, [rdx + ELF64_BACKING_SOURCE_TABLE.sources + ELF64_BACKING_SOURCE.image_size]
+    add rcx, rax
+    jc .back_input
+    cmp rbp, rcx
+    jae .back_multi_main_disjoint
+    cmp rax, [rsp + BACK_LOCAL_STATUS]
+    jb .back_input
+.back_multi_main_disjoint:
+    mov rax, [rdx + ELF64_BACKING_SOURCE_TABLE.sources + ELF64_BACKING_SOURCE_size + ELF64_BACKING_SOURCE.image_base]
+    mov rcx, [rdx + ELF64_BACKING_SOURCE_TABLE.sources + ELF64_BACKING_SOURCE_size + ELF64_BACKING_SOURCE.image_size]
+    add rcx, rax
+    jc .back_input
+    cmp rbp, rcx
+    jae .back_image_disjoint
+    cmp rax, [rsp + BACK_LOCAL_STATUS]
+    jb .back_input
+    jmp .back_image_disjoint
+.back_single_image_disjoint:
     mov rdx, r13
     add rdx, [rbx + ELF64_PAGE_PLAN.image_size]
     jc .back_input
