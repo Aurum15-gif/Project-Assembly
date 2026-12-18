@@ -82,7 +82,7 @@ CASES = (
     InitCase("dynamic-interpreter-missing", 0o100755, None, PT_INTERP_MISSING_STATUS, dynamic_image=True, interpreter_present=False),
     InitCase("dynamic-interpreter-static", 0o100755, None, PT_INTERP_STATIC_STATUS, dynamic_image=True, static_interpreter=True),
     InitCase("dynamic-interpreter-not-executable", 0o100755, None, PT_INTERP_PERMISSION_STATUS, dynamic_image=True, interpreter_executable=False),
-    InitCase("dynamic-interpreter-valid", 0o100755, None, PT_INTERP_VALIDATED_STATUS, dynamic_image=True),
+    InitCase("dynamic-interpreter-valid", 0o100755, None, PT_INTERP_PLACED_STATUS, dynamic_image=True),
 )
 
 
