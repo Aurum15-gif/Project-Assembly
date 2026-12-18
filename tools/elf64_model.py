@@ -7079,7 +7079,7 @@ def copy_interpreter_path(metadata: ElfImageMetadata, capacity: int) -> bytes:
     """Return the parser-validated PT_INTERP string as a bounded NUL path."""
     if metadata.interpreter_path is None:
         raise ValueError("ELF image has no PT_INTERP path")
-    path = metadata.interpreter_path + b"\\0"
+    path = metadata.interpreter_path + b"\0"
     if len(path) > capacity:
         raise ValueError("PT_INTERP path exceeds destination capacity")
     return path
