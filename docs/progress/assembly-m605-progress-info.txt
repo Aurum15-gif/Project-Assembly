@@ -1,0 +1,59 @@
+# M605 — Map combined main and interpreter images into one process root
+
+## Scope
+
+M605 advances the Stage 7 dynamic /init path from M604's populated
+multi-source backing to one verified inactive process root containing both
+images and the main process reserves.
+
+## Changes
+
+- Build the main executable's Linux initial stack over the combined page and
+  backing plans. Preserve the main executable's AT_ENTRY, AT_PHDR and
+  AT_PHNUM; keep AT_BASE explicitly zero until relocation and interpreter
+  entry work is implemented.
+- Reuse the existing process-root mapper with the combined page/backing plans.
+  It maps the main image, interpreter, heap, stack and mmap reserve, validates
+  page permissions and ownership rows, checks the unmapped stack guard and
+  kernel continuity mappings, retains the inactive root and refreshes the
+  page-access registry after page-table allocation.
+- Seal the retained process mapping ledger and stop before any CPL3 entry.
+- Advance the synthetic dynamic-interpreter QEMU boundary from 0x484 to
+  0x48B. Missing, static and non-executable interpreter rejection cases
+  remain unchanged.
+- Extend the ELF reference tests to build the initial stack over combined
+  multi-source backing and check main AT_ENTRY/AT_PHDR, zero AT_BASE
+  and stack writes.
+- Add a linked instruction certificate and Lean theorem for the dynamic-init
+  caller's explicit zero store to ELF64_EXEC_ARGS.interp_base.
+
+## Deliberate boundary
+
+M605 does not apply dynamic relocations, enter the interpreter, publish a
+nonzero AT_BASE, or transition the process to CPL3. It does not rerun the
+optional real-Debian login-shell measurement. The synthetic QEMU case is a
+mapping integration test, not the Stage 7 done-when test.
+
+## Formal scope
+
+The eight-byte mov qword [r13+64], 0 instruction is bound to
+ElfDynamicAtBaseZero.hex by the post-link artifact verifier. The Lean
+theorem proves its modeled byte-store effect, assuming R13 points to the
+kernel-owned exec-argument record and the instruction executes. Register
+setup, caller control flow, x86 instruction semantics, the existing process
+root mapper, allocator and page-table behavior, hardware translation and
+full ELF-loader refinement remain trusted/unproved components. No complete
+implementation-verification claim is made.
+
+## Validation
+
+Pending exact-head GitHub Actions:
+
+- ELF reference-model tests, including combined multi-source initial-stack
+  construction.
+- QEMU /init integration cases, including the dynamic main/interpreter
+  mapping boundary at 0x48B.
+- NASM assembly, native link, artifact verification, OVMF/QEMU boot and
+  required fault-delivery regressions.
+- Lean warning-as-error build, theorem axiom audit and unchecked-proof
+  rejection fixture.

@@ -12444,7 +12444,94 @@ kernel_run_init:
     mov rax, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.generation]
     cmp rax, [rel page_access_info_record + PAGE_ACCESS_INFO.allocator_generation]
     jne .init_backing_invalid
+
+    ; M605: construct the main executable's Linux entry stack over the
+    ; combined backing, then map both images and all process reserves into
+    ; one verified inactive root. The interpreter is not entered yet.
+    mov ebx, 0x486
+    mov rdi, [r14 + EXT4_NODE.data]
+    lea rsi, [rel kernel_elf64_test_plan]
+    mov edx, [rel kernel_init_layout + ELF64_PROCESS_LAYOUT.image_segment_count]
+    call kernel_elf64_phdr_address
+    test rax, rax
+    jz .init_stack_invalid
+    mov [rel kernel_init_exec_args + ELF64_EXEC_ARGS.phdr], rax
+    mov rdi, [r14 + EXT4_NODE.data]
+    movzx eax, word [rdi + ELF64_EHDR_PHNUM]
+    mov [rel kernel_init_exec_args + ELF64_EXEC_ARGS.phnum], rax
+
+    lea rax, [rel kernel_init_path]
+    mov [rel kernel_init_exec_args + ELF64_EXEC_ARGS.execfn], rax
+    lea rax, [rel kernel_init_env_home]
+    mov [rel kernel_init_envp], rax
+    lea rax, [rel kernel_init_env_term]
+    mov [rel kernel_init_envp + 8], rax
+    lea rax, [rel kernel_init_argv]
+    mov [rel kernel_init_exec_args + ELF64_EXEC_ARGS.argv], rax
+    lea rax, [rel kernel_init_envp]
+    mov [rel kernel_init_exec_args + ELF64_EXEC_ARGS.envp], rax
+    mov eax, [rel kernel_init_layout + ELF64_PROCESS_LAYOUT.stack_segment_index]
+    mov [rel kernel_init_exec_args + ELF64_EXEC_ARGS.stack_segment_index], eax
+    mov dword [rel kernel_init_exec_args + ELF64_EXEC_ARGS.envc], 2
+    mov dword [rel kernel_init_exec_args + ELF64_EXEC_ARGS.reserved], 0
+    mov rax, [rel kernel_elf64_combined_page_plan + ELF64_PAGE_PLAN.entry_point]
+    mov [rel kernel_init_exec_args + ELF64_EXEC_ARGS.entry], rax
+    mov eax, [rel cpu_info_record + CPU_INFO.leaf1_edx]
+    mov [rel kernel_init_exec_args + ELF64_EXEC_ARGS.hwcap], rax
+    mov dword [rel kernel_init_exec_args + ELF64_EXEC_ARGS.uid], 0
+    mov dword [rel kernel_init_exec_args + ELF64_EXEC_ARGS.euid], 0
+    mov dword [rel kernel_init_exec_args + ELF64_EXEC_ARGS.gid], 0
+    mov dword [rel kernel_init_exec_args + ELF64_EXEC_ARGS.egid], 0
+    lea r13, [rel kernel_init_exec_args]
+.dynamic_interp_base_zero_instruction:
+    mov qword [r13 + ELF64_EXEC_ARGS.interp_base], 0
+    call kernel_random_qword
+    mov [rel kernel_init_exec_args + ELF64_EXEC_ARGS.random], rax
+    call kernel_random_qword
+    mov [rel kernel_init_exec_args + ELF64_EXEC_ARGS.random + 8], rax
+
+    lea rdi, [rel kernel_elf64_combined_page_plan]
+    lea rsi, [rel kernel_elf64_combined_backing_plan]
+    lea rdx, [rel kernel_elf64_backing_context]
+    lea rcx, [rel kernel_init_exec_args]
+    call kernel_elf64_prepare_linux_stack
+    test eax, eax
+    jnz .init_failed_status
+
+    mov ebx, 0x487
+    mov eax, [rel kernel_init_layout + ELF64_PROCESS_LAYOUT.stack_segment_index]
+    mov [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.stack_segment_index], eax
+    lea rdi, [rel kernel_elf64_combined_page_plan]
+    lea rsi, [rel kernel_elf64_combined_backing_plan]
+    lea rdx, [rel kernel_elf64_process_map_context]
+    call kernel_elf64_map_backing_smoke
+    test eax, eax
+    jnz .init_failed_status
+    mov eax, 0xFF
+    cmp dword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.flags], ELF64_PROCESS_STATE_RETAINED_FLAGS
+    jne .init_failed_status
+
+    mov ebx, 0x488
+    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
+    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_context]
+    mov eax, 0xFF
+    test rdi, rdi
+    jz .init_failed_status
+    test rsi, rsi
+    jz .init_failed_status
+    mov rdx, [rdi + PAGING_SPACE_INFO.generation]
+    call paging_space_seal_for_activation
+    test eax, eax
+    jnz .init_failed_status
+
+    ; M605 stops after the complete root mapping. Relocations and interpreter
+    ; entry must precede a nonzero AT_BASE and any CPL3 transition.
+    mov ebx, 0x48B
     mov eax, ELF64_STATUS_OK
+    jmp .init_failed_status
+.init_stack_invalid:
+    mov ebx, 0x486
+    mov eax, ELF64_STATUS_INVALID
     jmp .init_failed_status
 .init_backing_invalid:
     mov ebx, 0x485

@@ -67,6 +67,7 @@ BOOT_CACHE_CAPTURE_CR0_INIT_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCac
 BOOT_CACHE_CAPTURE_VARIABLE_READ_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheCaptureVariableRead.hex"
 BOOT_CACHE_CAPTURE_VARIABLE_NORMALIZE_HEX = ROOT / "formal" / "ProjectAssembly" / "BootCacheCaptureVariableNormalize.hex"
 ELF_STACK_AT_BASE_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfStackAtBase.hex"
+ELF_DYNAMIC_AT_BASE_ZERO_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfDynamicAtBaseZero.hex"
 ELF_INTERPRETER_PATH_COPY_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfInterpreterPathCopy.hex"
 ELF_INTERPRETER_PAIR_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfInterpreterPair.hex"
 ELF_INTERPRETER_REBASE_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfInterpreterPlacement.hex"
@@ -1816,6 +1817,16 @@ def validate_elf_stack_at_base_store(kernel: bytes, map_text: str, text_start: i
         fail("linked ELF AT_BASE store differs from its certificate")
 
 
+def validate_elf_dynamic_at_base_zero(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind the dynamic-init caller's zero AT_BASE argument to its certificate."""
+    start = _map_value(map_text, "kernel_run_init.dynamic_interp_base_zero_instruction")
+    expected = bytes.fromhex(ELF_DYNAMIC_AT_BASE_ZERO_HEX.read_text(encoding="ascii"))
+    if len(expected) != 8 or not text_start <= start < start + 8 <= text_end:
+        fail("ELF dynamic-init AT_BASE zero certificate window is invalid")
+    if kernel[start:start + 8] != expected:
+        fail("linked ELF dynamic-init AT_BASE zero differs from its certificate")
+
+
 def validate_elf_interpreter_path_copy(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Bind CLD/REP MOVSB used by the validated PT_INTERP path-copy helper."""
     start = _map_value(map_text, "kernel_elf64_copy_interpreter_path.interpreter_path_copy_instruction")
@@ -1977,6 +1988,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_boot_cache_capture_variable_read(kernel, map_text, text_address, text_address + text_size)
     validate_boot_cache_capture_variable_normalize(kernel, map_text, text_address, text_address + text_size)
     validate_elf_stack_at_base_store(kernel, map_text, text_address, text_address + text_size)
+    validate_elf_dynamic_at_base_zero(kernel, map_text, text_address, text_address + text_size)
     validate_elf_interpreter_path_copy(kernel, map_text, text_address, text_address + text_size)
     validate_elf_interpreter_pair(kernel, map_text, text_address, text_address + text_size)
     validate_elf_interpreter_rebase(kernel, map_text, text_address, text_address + text_size)

@@ -19,7 +19,7 @@ CPL3, prints PA_INIT_PROBE_OK and exits with status 6 + argc. The boots:
 - dynamic-interpreter-static (M601): the target exists but is ET_EXEC, so
   the kernel must reject it as an invalid dynamic linker.
 - dynamic-interpreter-valid (M601): the target is a non-nested ET_DYN image;
-  the kernel resolves and validates it, places it in a disjoint ET_DYN arena, builds both process page plans and combines them, then stops before physical backing or mapping.
+  the kernel resolves and validates it, places it in a disjoint ET_DYN arena, builds both process page plans and combines them, then materializes both images, builds the main initial stack and maps the combined extents into a retained inactive process root. It stops before relocations, interpreter entry and nonzero AT_BASE.
 """
 from __future__ import annotations
 
@@ -55,7 +55,7 @@ MISSING_INTERPRETER_STATUS = 0xB00 | 2
 PT_INTERP_MISSING_STATUS = 0x420 | 2
 PT_INTERP_STATIC_STATUS = 0x450 | 3
 PT_INTERP_PERMISSION_STATUS = 0x430 | 13
-PT_INTERP_COMBINED_STATUS = 0x480 | 4
+PT_INTERP_MAPPED_STATUS = 0x480 | 0x0B
 PT_INTERP_PATH = b"/lib64/ld-linux-x86-64.so.2\x00"
 SCRIPT = b"#!/init-link -x  y \nthe probe ignores this line\n"
 MISSING_INTERPRETER_SCRIPT = b"#!/missing/sh\n"
@@ -82,7 +82,7 @@ CASES = (
     InitCase("dynamic-interpreter-missing", 0o100755, None, PT_INTERP_MISSING_STATUS, dynamic_image=True, interpreter_present=False),
     InitCase("dynamic-interpreter-static", 0o100755, None, PT_INTERP_STATIC_STATUS, dynamic_image=True, static_interpreter=True),
     InitCase("dynamic-interpreter-not-executable", 0o100755, None, PT_INTERP_PERMISSION_STATUS, dynamic_image=True, interpreter_executable=False),
-    InitCase("dynamic-interpreter-valid", 0o100755, None, PT_INTERP_COMBINED_STATUS, dynamic_image=True),
+    InitCase("dynamic-interpreter-valid", 0o100755, None, PT_INTERP_MAPPED_STATUS, dynamic_image=True),
 )
 
 

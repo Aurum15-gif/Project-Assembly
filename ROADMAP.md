@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M604)
+## Stage 7 status and next steps (M605)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -233,9 +233,14 @@ Debian userland needs much more, in roughly this order:
    backing in one allocator-generation/page-access registry operation. It
    validates each source's independent file bounds, exact copied bytes, BSS,
    prefix and page padding; the real dynamic-init path reaches status
-   `0x484` after successful population. Mapping both images into one process
-   root remains next, followed by relocations, interpreter entry and AT_BASE.
-   The optional Debian login-shell measurement has not been rerun on M604.
+   `0x484` after successful population. M605 builds the main executable's
+   Linux initial stack over the combined backing and maps the main image,
+   interpreter, heap, stack and mmap reserve into one verified inactive
+   process root, then seals its mapping ledger. The synthetic dynamic-init
+   path reaches `0x48B`; it still stops before relocations, interpreter entry
+   and nonzero AT_BASE. M605 certifies the linked instruction that keeps
+   AT_BASE zero until those later stages. The optional Debian login-shell
+   measurement has not been rerun on M605.
 2. **Storage at Debian scale.** The ext4 snapshot is a 4 MiB arena with at
    most 128 nodes; a minimal Debian root has thousands of files. Replace it
    with on-demand inode, directory and block reads behind a page cache.
