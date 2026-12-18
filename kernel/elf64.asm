@@ -1466,6 +1466,9 @@ kernel_elf64_build_page_plan:
 %define BACK_LOCAL_PLAN_PAGE_SUM 144
 %define BACK_LOCAL_ACCESS_LOCKED 152
 %define BACK_LOCAL_ACCESS_RFLAGS 160
+%define BACK_LOCAL_SOURCE_TABLE  168
+%define BACK_LOCAL_SOURCE_BASE   176
+%define BACK_LOCAL_SOURCE_SIZE  184
 
 ; M603: combine two already-validated, disjoint image page plans. The
 ; output preserves the main image entry and concatenates main then interpreter
@@ -1733,6 +1736,23 @@ kernel_elf64_combine_page_plans:
     mov ecx, ebx
     imul ecx, ELF64_PAGE_SEGMENT_size / 8
     rep movsq
+    ; Tag every interpreter descriptor with source image 1. Main descriptors
+    ; remain source 0 from the zero-initialized output plan.
+    mov ecx, ebx
+    mov rdi, r14
+    mov eax, r15d
+    imul rax, ELF64_PAGE_SEGMENT_size
+    add rdi, ELF64_PAGE_PLAN.segments
+    add rdi, rax
+.combine_tag_interpreter:
+    test ecx, ecx
+    jz .combine_sources_tagged
+    mov dword [rdi + ELF64_PAGE_SEGMENT.source_index], 1
+    mov dword [rdi + ELF64_PAGE_SEGMENT.reserved], 0
+    add rdi, ELF64_PAGE_SEGMENT_size
+    dec ecx
+    jmp .combine_tag_interpreter
+.combine_sources_tagged:
     mov dword [r14 + ELF64_PAGE_PLAN.flags], ELF64_PAGE_PLAN_FLAG_VALID
     xor eax, eax
     jmp .combine_return
@@ -1774,16 +1794,20 @@ kernel_elf64_materialize_backing:
     push r13
     push r14
     push r15
-    sub rsp, 168
+    sub rsp, 200
     cld
-    mov r13, rdi                    ; source image
+    mov r13, rdi                    ; source image (legacy single-source form)
     mov rbx, rsi                    ; page plan
     mov rbp, rdx                    ; backing plan output
     mov r12, rcx                    ; backing context
+    mov [rsp + BACK_LOCAL_SOURCE_TABLE], r8
 
     ; Validate input objects and the exact page-plan ABI before clearing output.
     test r13, r13
-    jz .back_input
+    jnz .back_source_pointer_valid
+    cmp qword [rsp + BACK_LOCAL_SOURCE_TABLE], 0
+    je .back_input
+.back_source_pointer_valid:
     test rbx, rbx
     jz .back_input
     test rbp, rbp
@@ -1805,8 +1829,38 @@ kernel_elf64_materialize_backing:
     jne .back_plan
     cmp rax, -1
     je .back_plan
+    cmp qword [rsp + BACK_LOCAL_SOURCE_TABLE], 0
+    jne .back_source_table_validate
     add rax, r13
     jc .back_plan
+    jmp .back_source_table_valid
+.back_source_table_validate:
+    mov rdi, [rsp + BACK_LOCAL_SOURCE_TABLE]
+    test rdi, 7
+    jnz .back_input
+    cmp dword [rdi + ELF64_BACKING_SOURCE_TABLE.source_count], ELF64_BACKING_SOURCE_COUNT
+    jne .back_input
+    cmp dword [rdi + ELF64_BACKING_SOURCE_TABLE.flags], ELF64_BACKING_SOURCE_TABLE_VALID
+    jne .back_input
+    cmp qword [rdi + ELF64_BACKING_SOURCE_TABLE.reserved], 0
+    jne .back_input
+    mov rsi, [rdi + ELF64_BACKING_SOURCE_TABLE.sources + ELF64_BACKING_SOURCE.image_base]
+    test rsi, rsi
+    jz .back_input
+    mov rdx, [rdi + ELF64_BACKING_SOURCE_TABLE.sources + ELF64_BACKING_SOURCE.image_size]
+    cmp rdx, ELF64_EHDR_SIZE
+    jb .back_input
+    add rdx, rsi
+    jc .back_input
+    mov rsi, [rdi + ELF64_BACKING_SOURCE_TABLE.sources + ELF64_BACKING_SOURCE_size + ELF64_BACKING_SOURCE.image_base]
+    test rsi, rsi
+    jz .back_input
+    mov rdx, [rdi + ELF64_BACKING_SOURCE_TABLE.sources + ELF64_BACKING_SOURCE_size + ELF64_BACKING_SOURCE.image_size]
+    cmp rdx, ELF64_EHDR_SIZE
+    jb .back_input
+    add rdx, rsi
+    jc .back_input
+.back_source_table_valid:
     mov ecx, [rbx + ELF64_PAGE_PLAN.segment_count]
     test ecx, ecx
     jz .back_plan
@@ -1902,10 +1956,35 @@ kernel_elf64_materialize_backing:
     ja .back_plan
     mov rdx, [rdi + ELF64_PAGE_SEGMENT.file_offset]
     mov [rsp + BACK_LOCAL_FILE_OFFSET], rdx
-    mov rax, rdx
+    ; Resolve the exact source image before checking the file extent. A
+    ; combined plan's image_size is only the maximum bound, not either source's
+    ; individual length.
+    mov eax, [rdi + ELF64_PAGE_SEGMENT.source_index]
+    cmp dword [rdi + ELF64_PAGE_SEGMENT.reserved], 0
+    jne .back_plan
+    mov rdx, [rsp + BACK_LOCAL_SOURCE_TABLE]
+    test rdx, rdx
+    jz .back_single_source_validate
+    cmp eax, ELF64_BACKING_SOURCE_COUNT
+    jae .back_plan
+    imul rax, ELF64_BACKING_SOURCE_size
+    add rdx, ELF64_BACKING_SOURCE_TABLE.sources
+    add rdx, rax
+    mov rsi, [rdx + ELF64_BACKING_SOURCE.image_base]
+    mov rdx, [rdx + ELF64_BACKING_SOURCE.image_size]
+    jmp .back_source_extent_validate
+.back_single_source_validate:
+    test eax, eax
+    jnz .back_plan
+    mov rsi, r13
+    mov rdx, [rbx + ELF64_PAGE_PLAN.image_size]
+.back_source_extent_validate:
+    mov [rsp + BACK_LOCAL_SOURCE_BASE], rsi
+    mov [rsp + BACK_LOCAL_SOURCE_SIZE], rdx
+    mov rax, [rsp + BACK_LOCAL_FILE_OFFSET]
     add rax, [rsp + BACK_LOCAL_FILE_SIZE]
     jc .back_plan
-    cmp rax, [rbx + ELF64_PAGE_PLAN.image_size]
+    cmp rax, [rsp + BACK_LOCAL_SOURCE_SIZE]
     ja .back_plan
     mov eax, [rdi + ELF64_PAGE_SEGMENT.map_flags]
     test eax, ELF64_PAGE_MAP_USER
@@ -2240,7 +2319,19 @@ kernel_elf64_materialize_backing:
     add rdi, [rsp + BACK_LOCAL_FIRST_OFFSET]
     jc .back_populate_failed
     mov [rsp + BACK_LOCAL_DEST], rdi
+    mov rdi, [rsp + BACK_LOCAL_PAGE_SEG]
+    mov eax, [rdi + ELF64_PAGE_SEGMENT.source_index]
+    mov rdx, [rsp + BACK_LOCAL_SOURCE_TABLE]
+    test rdx, rdx
+    jz .back_populate_single_source
+    imul rax, ELF64_BACKING_SOURCE_size
+    add rdx, ELF64_BACKING_SOURCE_TABLE.sources
+    add rdx, rax
+    mov rsi, [rdx + ELF64_BACKING_SOURCE.image_base]
+    jmp .back_populate_source_ready
+.back_populate_single_source:
     mov rsi, r13
+.back_populate_source_ready:
     add rsi, [rsp + BACK_LOCAL_FILE_OFFSET]
     jc .back_populate_failed
     mov [rsp + BACK_LOCAL_SOURCE], rsi
@@ -2343,7 +2434,7 @@ kernel_elf64_materialize_backing:
     ; failure. The caller must halt rather than expose or retry this backing set.
     jmp .back_return
 .back_return:
-    add rsp, 168
+    add rsp, 200
     pop r15
     pop r14
     pop r13
