@@ -703,3 +703,7 @@ Notes:
 | M614 | Decode bounded packed ELF relocations during inspection | [progress note](progress/assembly-m614-progress-info.txt) |
 | M615 | Compose linked relocation stores and comparisons | [progress note](progress/assembly-m615-progress-info.txt) |
 | M616 | Certify backing descriptor operand width | [progress note](progress/assembly-m616-progress-info.txt) |
+| M617 | Generate the per-symbol production certificate coverage ledger | [progress note](progress/assembly-m617-progress-info.txt) |
+| M618 | Prove the ECAM physical-width check | [progress note](progress/assembly-m618-progress-info.txt) |
+| M619 | Prove the linked paging canonical-address check | [progress note](progress/assembly-m619-progress-info.txt) |
+| M620 | Bind the direct-map overlap helper to its certificate | [progress note](progress/assembly-m620-progress-info.txt) |
