@@ -1820,8 +1820,8 @@ def validate_elf_stack_at_base_store(kernel: bytes, map_text: str, text_start: i
 
 
 def validate_elf_dynamic_at_base_zero(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
-    """Bind the dynamic-init caller's zero AT_BASE argument to its certificate."""
-    start = _map_value(map_text, "kernel_run_init.dynamic_interp_base_zero_instruction")
+    """Bind the static-init caller's zero AT_BASE argument to its certificate."""
+    start = _map_value(map_text, "kernel_run_init.static_interp_base_zero_instruction")
     expected = bytes.fromhex(ELF_DYNAMIC_AT_BASE_ZERO_HEX.read_text(encoding="ascii"))
     if len(expected) != 8 or not text_start <= start < start + 8 <= text_end:
         fail("ELF dynamic-init AT_BASE zero certificate window is invalid")

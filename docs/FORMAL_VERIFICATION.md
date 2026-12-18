@@ -3062,8 +3062,9 @@ and seal its mapping ledger. The QEMU dynamic-interpreter case exercises the
 actual linked caller and mapper with separate main/interpreter sources.
 
 ProjectAssembly.ElfDynamicAtBaseZero certifies the exact eight-byte linked
-instruction mov qword [r13+64], 0 in kernel_run_init. Its theorem proves that
-the certified store clears all eight bytes of the interp_base field. The
+instruction mov qword [r13+64], 0 in the static /init path of kernel_run_init.
+Its theorem proves that the certified store clears all eight bytes of the
+interp_base field. The
 artifact verifier binds the certificate to the linked image and rejects
 instruction mutation. The theorem assumes R13 already points to
 kernel_init_exec_args and that the instruction executes; pointer setup,

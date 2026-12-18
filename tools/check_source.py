@@ -1424,7 +1424,7 @@ for _token in (
     "call paging_space_seal_for_activation",
 ):
     if _token not in _m605_body:
-        raise AssertionError(f"M605 dynamic process-root sequence is incomplete: {_token}")
+        raise AssertionError(f"M607 dynamic process-root sequence is incomplete: {_token}")
 if not (
     _m605_body.index(".dynamic_interp_base_load_store_instruction:")
     < _m605_body.index("call kernel_elf64_prepare_linux_stack")

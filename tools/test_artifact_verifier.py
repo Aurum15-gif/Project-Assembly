@@ -650,7 +650,7 @@ class ArtifactVerifierTests(unittest.TestCase):
         image = bytearray(0x2000)
         expected = bytes.fromhex(ELF_DYNAMIC_AT_BASE_LOAD_STORE_HEX.read_text(encoding="ascii"))
         image[0x1210:0x1218] = expected
-        map_text = "1210 1210 0 1 kernel_run_init.dynamic_interp_base_load_store_instruction\\n"
+        map_text = "1210 1210 0 1 kernel_run_init.dynamic_interp_base_load_store_instruction\n"
         validate_elf_dynamic_at_base_load_store(bytes(image), map_text, 0x1000, 0x2000)
         image[0x1210] ^= 1
         with self.assertRaisesRegex(ValueError, "linked ELF dynamic-init AT_BASE load/store differs"):
