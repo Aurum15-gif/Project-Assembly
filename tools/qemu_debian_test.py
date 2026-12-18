@@ -38,8 +38,13 @@ def reported_init_failure(output: str) -> int | None:
 
 def classify_debian_output(output: str) -> str:
     """Distinguish M597's deliberate dynamic-execution guard from a kernel fatal."""
-    if reported_init_failure(output) == DYNAMIC_EXECUTION_BLOCKED_STATUS:
-        return "DYNAMIC_EXECUTION_BLOCKED"
+    if INIT_FAILED_MARKER in output:
+        failure_status = reported_init_failure(output)
+        if failure_status is None:
+            return "INCOMPLETE"
+        if failure_status == DYNAMIC_EXECUTION_BLOCKED_STATUS:
+            return "DYNAMIC_EXECUTION_BLOCKED"
+        return "KERNEL_FATAL"
     if classify_serial_output(output) == "FATAL":
         return "KERNEL_FATAL"
     return "INCOMPLETE"
