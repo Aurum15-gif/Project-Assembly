@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unittest
 
-from ci_scope import binding_only, changed_paths, classify
+from ci_scope import binding_only, changed_paths, classify, main
 from contextlib import chdir
 from unittest.mock import patch
 import os
@@ -42,6 +42,24 @@ class CiScopeTests(unittest.TestCase):
         self.assertEqual(classify([".github/workflows/native-validation.yml"]),
                          {"host": True, "boot": True, "lean": True})
 
+
+    def test_job_outputs_include_the_binding_decision(self):
+        with TemporaryDirectory() as root:
+            for paths, expected in [
+                (["formal/Foo.hex"], "true"),
+                (["formal/Foo.hex", "kernel/foo.asm"], "false"),
+                (["README.md"], "false"),
+                (None, "false"),
+            ]:
+                out = Path(root) / "output"
+                out.write_text("")
+                with patch("ci_scope.changed_paths", return_value=paths):
+                    self.assertEqual(main(["--github-output", str(out)]), 0)
+                values = dict(line.split("=") for line in out.read_text().splitlines())
+                self.assertEqual(set(values), {"host", "boot", "lean", "binding_only"})
+                self.assertEqual(values["binding_only"], expected)
+                if paths is None:
+                    self.assertEqual([values[k] for k in ("host", "boot", "lean")], ["true"] * 3)
 
     def test_binding_scope_excludes_mixed_native_changes(self):
         paths = ["formal/Foo.lean", "formal/Foo.hex", "docs/status.md",

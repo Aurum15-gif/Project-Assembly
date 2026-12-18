@@ -86,7 +86,7 @@ def main(argv: list[str] | None = None) -> int:
     print("changed paths:" if paths is not None else "changed paths unavailable; running every check")
     for path in paths or []:
         print(f"  {path!r}")
-    lines = [f"{name}={'true' if scope[name] else 'false'}" for name in CHECKS]
+    lines = [f"{name}={'true' if scope[name] else 'false'}" for name in (*CHECKS, "binding_only")]
     print("\n".join(lines))
     if args.github_output:
         with open(args.github_output, "a", encoding="utf-8") as handle:
