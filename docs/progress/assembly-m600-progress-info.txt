@@ -1,0 +1,39 @@
+# M600 — Resolve and validate PT_INTERP target images
+
+## Scope
+
+M600 advances Stage 7's first dynamic-linking prerequisite: resolve the
+validated PT_INTERP path from the ext4 namespace and validate the actual
+interpreter file as a non-nested ET_DYN image.
+
+## Changes
+
+- Resolve the main ET_DYN image's bounded PT_INTERP string through the live
+  ext4 namespace with symlink and demand-directory discovery enabled.
+- Require a regular executable file, materialize its verified ext4 row, and
+  parse the interpreter into a separate ELF64_LOAD_PLAN.
+- Require ET_DYN, PT_DYNAMIC, no nested PT_INTERP, and enough fixed plan slots
+  for both images plus stack/heap/mmap reserves.
+- Add host reference-model tests for valid, static, nested and missing-dynamic
+  interpreter plans.
+- Extend the real QEMU /init fixture with valid, missing and static PT_INTERP
+  targets; valid resolution deliberately stops before mapping.
+- Certify the linked ET_DYN type predicate, add a Lean theorem and a
+  post-link certificate mutation regression.
+- Update ELF loader, formal verification, roadmap, milestone index and
+  current-status documentation.
+
+## Deliberate boundary
+
+M600 does not yet rebase the interpreter to a disjoint virtual range, combine
+the two page/backing plans, map either image into the process root, or publish
+a nonzero AT_BASE. The valid dynamic case is expected to stop with the
+explicit "interpreter validated; mapping pending" status. M600 is not a
+Debian login-shell pass.
+
+## Validation
+
+Pending exact-head GitHub Actions:
+- Python ELF model and artifact-verifier regressions.
+- Native assembly/link, post-link certificate check and full QEMU init matrix.
+- Lean warning-as-error build, axiom audit and unchecked-proof rejection.
