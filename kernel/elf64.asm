@@ -717,6 +717,32 @@ kernel_elf64_test_dynamic_plan:
     cmp qword [rel kernel_elf64_dynamic_test_interpreter_page_plan + ELF64_PAGE_PLAN.segments + ELF64_PAGE_SEGMENT.virtual_page_base], rax
     jne .dynamic_test_fail_page
 
+    ; Combine both disjoint page sets while retaining the main entry point.
+    lea rdi, [rel kernel_elf64_dynamic_test_page_plan]
+    lea rsi, [rel kernel_elf64_dynamic_test_interpreter_page_plan]
+    lea rdx, [rel kernel_elf64_dynamic_test_combined_page_plan]
+    call kernel_elf64_combine_page_plans
+    test eax, eax
+    jnz .dynamic_test_fail_combine
+    cmp dword [rel kernel_elf64_dynamic_test_combined_page_plan + ELF64_PAGE_PLAN.segment_count], 2
+    jne .dynamic_test_fail_combine_fields
+    cmp qword [rel kernel_elf64_dynamic_test_combined_page_plan + ELF64_PAGE_PLAN.total_page_count], 3
+    jne .dynamic_test_fail_combine_fields
+    mov rax, (ELF64_DYN_LOAD_BASE + 0x200)
+    cmp qword [rel kernel_elf64_dynamic_test_combined_page_plan + ELF64_PAGE_PLAN.entry_point], rax
+    jne .dynamic_test_fail_combine_fields
+    ; A cross-image page collision is rejected and clears the output.
+    mov qword [rel kernel_elf64_dynamic_test_interpreter_page_plan + ELF64_PAGE_PLAN.segments + ELF64_PAGE_SEGMENT.virtual_page_base], ELF64_DYN_LOAD_BASE
+    lea rdi, [rel kernel_elf64_dynamic_test_page_plan]
+    lea rsi, [rel kernel_elf64_dynamic_test_interpreter_page_plan]
+    lea rdx, [rel kernel_elf64_dynamic_test_combined_page_plan]
+    call kernel_elf64_combine_page_plans
+    test eax, eax
+    jz .dynamic_test_fail_combine_overlap
+    cmp dword [rel kernel_elf64_dynamic_test_combined_page_plan + ELF64_PAGE_PLAN.flags], 0
+    jne .dynamic_test_fail_combine_overlap
+    mov qword [rel kernel_elf64_dynamic_test_interpreter_page_plan + ELF64_PAGE_PLAN.segments + ELF64_PAGE_SEGMENT.virtual_page_base], ELF64_INTERP_LOAD_BASE
+
     ; The main image's fixed brk heap must fit before the interpreter arena.
     ; Rejection is atomic: the candidate interpreter plan remains unchanged.
     lea rsi, [rel kernel_elf64_dynamic_test_plan]
@@ -739,6 +765,15 @@ kernel_elf64_test_dynamic_plan:
     jne .dynamic_test_fail_atomic
     mov qword [rel kernel_elf64_dynamic_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.virtual_address], ELF64_DYN_LOAD_BASE
     xor eax, eax
+    jmp .dynamic_test_return
+.dynamic_test_fail_combine:
+    mov eax, 8
+    jmp .dynamic_test_return
+.dynamic_test_fail_combine_fields:
+    mov eax, 9
+    jmp .dynamic_test_return
+.dynamic_test_fail_combine_overlap:
+    mov eax, 10
     jmp .dynamic_test_return
 .dynamic_test_fail_pair:
     mov eax, 2
@@ -1519,28 +1554,28 @@ kernel_elf64_combine_page_plans:
     mov rax, r12
     add rax, ELF64_PAGE_PLAN_size
     jc .combine_invalid
-    cmp r13, rax
-    jb .combine_invalid
+    mov [rsp + 72], rax          ; main plan end
     mov rdx, r13
     add rdx, ELF64_PAGE_PLAN_size
     jc .combine_invalid
+    cmp r13, [rsp + 72]
+    jae .combine_inputs_disjoint
     cmp r12, rdx
     jb .combine_invalid
-    mov rdx, r14
-    add rdx, ELF64_PAGE_PLAN_size
+.combine_inputs_disjoint:
+    mov r8, r14
+    add r8, ELF64_PAGE_PLAN_size
     jc .combine_invalid
-    mov [rsp + 64], rdx
-    cmp r14, rax
+    mov [rsp + 64], r8           ; output plan end
+    cmp r14, [rsp + 72]
+    jae .combine_output_main_disjoint
+    cmp r12, r8
     jb .combine_invalid
-    cmp r12, [rsp + 64]
-    jb .combine_invalid
-    cmp r14, rdx
-    jae .combine_output_disjoint
-    jmp .combine_invalid
-.combine_output_disjoint:
+.combine_output_main_disjoint:
     cmp r14, rdx
     jae .combine_ranges
-    jmp .combine_invalid
+    cmp r13, r8
+    jb .combine_invalid
 
     ; Validate every cross-image page range. Each input's own page planner
     ; already established internal non-overlap.
@@ -5569,6 +5604,9 @@ kernel_elf64_dynamic_test_interpreter_plan:
     resb ELF64_LOAD_PLAN_size
 alignb 16
 kernel_elf64_dynamic_test_interpreter_page_plan:
+    resb ELF64_PAGE_PLAN_size
+alignb 16
+kernel_elf64_dynamic_test_combined_page_plan:
     resb ELF64_PAGE_PLAN_size
 alignb 8
 kernel_elf64_initial_stack_rsp:
