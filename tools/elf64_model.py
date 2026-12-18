@@ -433,7 +433,6 @@ def place_interpreter_plan(main_plan: LoadPlan, interpreter_plan: LoadPlan) -> L
         raise ElfPlanError(ELF64_STATUS_INVALID, "rebased interpreter metadata exceeds user space")
 
     rebased_segments: list[LoadSegment] = []
-    interpreter_end = 0
     for segment in interpreter_plan.segments:
         address = segment.virtual_address + delta
         end = address + segment.memory_size
@@ -448,7 +447,6 @@ def place_interpreter_plan(main_plan: LoadPlan, interpreter_plan: LoadPlan) -> L
         page_end = (end + page_mask) & ~page_mask
         if page_end >= (1 << 64) or page_end > ELF64_PROCESS_MMAP_BASE:
             raise ElfPlanError(ELF64_STATUS_INVALID, "interpreter image collides with mmap arena")
-        interpreter_end = max(interpreter_end, page_end)
         rebased_segments.append(replace(segment, virtual_address=address))
 
     return replace(
