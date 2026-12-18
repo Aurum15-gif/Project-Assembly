@@ -1,0 +1,39 @@
+# M590 — Validate Debian root link count against directory entries
+
+## Change
+
+The embedded CPL3 ext4 probe previously accepted only root st_nlink
+values 3 and 5, inherited from small test fixtures. The pinned Debian
+bookworm fixture reports 18. The probe now retains the fstat value and
+cross-checks it against the number of DT_DIR records returned by a complete
+root getdents64 scan. Since . and .. are included, the count equals
+ext4's i_links_count: two plus the number of immediate child directories.
+
+The scan retains its existing record-size/alignment, monotonic cookie,
+directory-size and hello.txt assertions. Its scratch allocation grows
+from 512 to 528 bytes to keep the count and expected link value outside the
+512-byte getdents buffer. The removed fixture-specific guard is replaced
+with equal-length NOP padding, preserving the historical probe offset and
+subsequent fixed layout.
+
+## Scope and assumptions
+
+This changes the embedded user-mode smoke test in kernel/elf64.asm, not
+the ext4 kernel implementation. It depends on ext4 populating d_type
+(DT_DIR) for directory entries, as the current ext4 fixture does. Unknown
+entry types are not counted as directories. The test is intended to validate
+the exact Debian fixture before diagnosing any later Stage 7 blocker.
+
+No Python reference tests were retired. No claims are made about Debian
+login-shell success until the exact PR-head QEMU run passes.
+
+## Validation
+
+Pending exact-head GitHub Actions:
+- Native build and UEFI boot validation, including artifact/source audits.
+- Independent machine-checked Lean proof build, axiom audit and unchecked
+  proof rejection fixture.
+
+The optional Debian fixture is not automatically present on the hosted
+runner. The owner-run make debian-test with the pinned image remains the
+required runtime confirmation for this specific root-directory path.
