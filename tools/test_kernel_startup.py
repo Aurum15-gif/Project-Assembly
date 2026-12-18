@@ -424,9 +424,36 @@ class KernelStartupContractTests(unittest.TestCase):
         code = "\n".join(line.split(";", 1)[0] for line in SOURCE.splitlines())
         self.assertEqual(code.lower().count("call address_space_build_prepare_activation"), 1)
         self.assertNotIn("call paging_space_activate", code.lower())
-        # Startup seals only ELF process roots: the M211 smoke and, since M470,
-        # /init from the ext4 snapshot (see check_source.py).
-        self.assertEqual(code.lower().count("call paging_space_seal_for_activation"), 2)
+        # Startup seals the M211 smoke root, the M470 static /init root,
+        # and the M605 combined dynamic-image root (see check_source.py).
+        self.assertEqual(code.lower().count("call paging_space_seal_for_activation"), 3)
+        init_body = code.split("kernel_run_init:", 1)[1].split(".init_absent:", 1)[0]
+        map_calls = [
+            index for index in range(len(init_body))
+            if init_body.startswith("call kernel_elf64_map_backing_smoke", index)
+        ]
+        seal_calls = [
+            index for index in range(len(init_body))
+            if init_body.startswith("call paging_space_seal_for_activation", index)
+        ]
+        self.assertEqual((len(map_calls), len(seal_calls)), (2, 2))
+        self.assertLess(map_calls[0], seal_calls[0])
+        self.assertLess(seal_calls[0], map_calls[1])
+        self.assertLess(map_calls[1], seal_calls[1])
+        dynamic_start = init_body.index("; M605: construct the main executable's Linux entry stack")
+        dynamic_body = init_body[dynamic_start:]
+        self.assertLess(
+            dynamic_body.index(".dynamic_interp_base_zero_instruction:"),
+            dynamic_body.index("call kernel_elf64_prepare_linux_stack"),
+        )
+        self.assertLess(
+            dynamic_body.index("call kernel_elf64_prepare_linux_stack"),
+            dynamic_body.index("call kernel_elf64_map_backing_smoke"),
+        )
+        self.assertLess(
+            dynamic_body.index("call kernel_elf64_map_backing_smoke"),
+            dynamic_body.index("call paging_space_seal_for_activation"),
+        )
         self.assertLess(
             code.lower().index("call address_space_build_seal"),
             code.lower().index("call address_space_build_prepare_activation"),
