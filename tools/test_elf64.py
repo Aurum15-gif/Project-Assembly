@@ -8,6 +8,10 @@ from dataclasses import replace
 
 from elf64_model import ELF64_ET_DYN, inspect_elf64_metadata
 from inspect_debian_elf import inspect_debian_root
+from elf64_model import (
+    ELF64_DYN_LOAD_BASE, ELF64_PT_DYNAMIC, ELF64_PT_INTERP,
+    ELF64_PF_R, ELF64_PF_W, ELF64_PF_X,
+)
 
 from elf64_model import (
     LINUX_SYS_READ,
@@ -418,11 +422,120 @@ def make_elf(*, loads=None, entry=0x400000, phdr_types=None, phnum=None, image_s
     return image
 
 
+def make_dynamic_pie(*, interpreter=b"/lib64/ld-linux-x86-64.so.2\\x00", include_dynamic=True):
+    text = dict(
+        DEFAULT_LOAD, p_type=1, p_offset=0, p_vaddr=0,
+        p_filesz=0x1000, p_memsz=0x1000, p_align=0x1000,
+        p_flags=ELF64_PF_R | ELF64_PF_X,
+    )
+    data = dict(
+        DEFAULT_LOAD, p_type=1, p_offset=0x2000, p_vaddr=0x2000,
+        p_filesz=0x100, p_memsz=0x100, p_align=0x1000,
+        p_flags=ELF64_PF_R | ELF64_PF_W,
+    )
+    rows = [text, data]
+    if interpreter is not None:
+        rows.append(dict(
+            DEFAULT_LOAD, p_type=ELF64_PT_INTERP, p_flags=ELF64_PF_R,
+            p_offset=0x300, p_vaddr=0x300,
+            p_filesz=len(interpreter), p_memsz=len(interpreter), p_align=1,
+        ))
+    if include_dynamic:
+        rows.append(dict(
+            DEFAULT_LOAD, p_type=ELF64_PT_DYNAMIC, p_flags=ELF64_PF_R | ELF64_PF_W,
+            p_offset=0x2080, p_vaddr=0x2080,
+            p_filesz=32, p_memsz=32, p_align=8,
+        ))
+    image = make_elf(loads=rows, entry=0x200, image_size=0x3000)
+    struct.pack_into("<H", image, 16, ELF64_ET_DYN)
+    if interpreter is not None:
+        image[0x300:0x300 + len(interpreter)] = interpreter
+    return image
+
+
 class Elf64LoadPlanTests(unittest.TestCase):
     def assert_status(self, image, status: int) -> None:
         with self.assertRaises(ElfPlanError) as caught:
             build_load_plan(image)
         self.assertEqual(caught.exception.status, status)
+
+    def test_pie_dynamic_image_gets_aligned_load_bias_and_rebased_segments(self) -> None:
+        image = make_dynamic_pie()
+        plan = build_load_plan(image)
+        self.assertEqual(plan.image_type, ELF64_ET_DYN)
+        self.assertEqual(plan.load_bias, ELF64_DYN_LOAD_BASE)
+        self.assertEqual(plan.entry_point, ELF64_DYN_LOAD_BASE + 0x200)
+        self.assertEqual(
+            [segment.virtual_address for segment in plan.segments],
+            [ELF64_DYN_LOAD_BASE, ELF64_DYN_LOAD_BASE + 0x2000],
+        )
+        self.assertEqual(plan.interpreter_path, b"/lib64/ld-linux-x86-64.so.2")
+        self.assertEqual(plan.interpreter_offset, 0x300)
+        self.assertEqual(plan.interpreter_size, len(plan.interpreter_path) + 1)
+        self.assertEqual(plan.dynamic_offset, 0x2080)
+        self.assertEqual(plan.dynamic_size, 32)
+        self.assertEqual(plan.dynamic_virtual_address, ELF64_DYN_LOAD_BASE + 0x2080)
+        pages = build_page_plan(plan)
+        self.assertEqual(pages.entry_point, ELF64_DYN_LOAD_BASE + 0x200)
+        self.assertEqual(pages.segments[0].virtual_page_base, ELF64_DYN_LOAD_BASE)
+
+    def test_pie_requires_interpreter_and_dynamic_segment(self) -> None:
+        self.assert_status(make_dynamic_pie(interpreter=None), ELF64_STATUS_UNSUPPORTED)
+        self.assert_status(make_dynamic_pie(include_dynamic=False), ELF64_STATUS_UNSUPPORTED)
+
+    def test_pie_interpreter_path_is_bounded_absolute_and_terminated(self) -> None:
+        for path in (
+            b"lib64/ld.so\\x00",
+            b"/lib64/ld.so",
+            b"/lib/../ld.so\\x00",
+            b"/lib\\x00evil\\x00",
+            b"/" + (b"x" * 4096) + b"\\x00",
+        ):
+            with self.subTest(path=path[:40]):
+                self.assert_status(make_dynamic_pie(interpreter=path), ELF64_STATUS_INVALID)
+
+    def test_pie_rejects_duplicate_or_unmapped_interpreter_and_dynamic_headers(self) -> None:
+        image = make_dynamic_pie()
+        path = b"/lib64/ld-linux-x86-64.so.2\\x00"
+        duplicate = dict(
+            DEFAULT_LOAD, p_type=ELF64_PT_INTERP, p_flags=ELF64_PF_R,
+            p_offset=0x380, p_vaddr=0x380,
+            p_filesz=len(path), p_memsz=len(path), p_align=1,
+        )
+        image2 = make_elf(
+            loads=[
+                dict(DEFAULT_LOAD, p_offset=0, p_vaddr=0, p_filesz=0x1000,
+                     p_memsz=0x1000, p_align=0x1000, p_flags=ELF64_PF_R | ELF64_PF_X),
+                dict(DEFAULT_LOAD, p_offset=0x2000, p_vaddr=0x2000, p_filesz=0x100,
+                     p_memsz=0x100, p_align=0x1000, p_flags=ELF64_PF_R | ELF64_PF_W),
+                dict(DEFAULT_LOAD, p_type=ELF64_PT_INTERP, p_flags=ELF64_PF_R,
+                     p_offset=0x300, p_vaddr=0x300, p_filesz=len(path), p_memsz=len(path), p_align=1),
+                duplicate,
+                dict(DEFAULT_LOAD, p_type=ELF64_PT_DYNAMIC, p_flags=ELF64_PF_R | ELF64_PF_W,
+                     p_offset=0x2080, p_vaddr=0x2080, p_filesz=32, p_memsz=32, p_align=8),
+            ],
+            entry=0x200, image_size=0x3000,
+        )
+        struct.pack_into("<H", image2, 16, ELF64_ET_DYN)
+        image2[0x300:0x300 + len(path)] = path
+        image2[0x380:0x380 + len(path)] = path
+        self.assert_status(image2, ELF64_STATUS_INVALID)
+
+        unmapped = make_dynamic_pie()
+        struct.pack_into("<Q", unmapped, ELF64_EHDR_SIZE + (3 * ELF64_PHDR_SIZE) + 8, 0x2800)
+        self.assert_status(unmapped, ELF64_STATUS_INVALID)
+
+    def test_pie_rejects_unaligned_load_bias_and_excessive_alignment(self) -> None:
+        image = make_dynamic_pie()
+        # The lowest PT_LOAD page must be aligned to the largest segment alignment.
+        struct.pack_into("<Q", image, ELF64_EHDR_SIZE + 16, 0x1000)
+        struct.pack_into("<Q", image, ELF64_EHDR_SIZE + 24, 0x1000)
+        struct.pack_into("<Q", image, ELF64_EHDR_SIZE + 48, 0x200000)
+        self.assert_status(image, ELF64_STATUS_INVALID)
+
+        image = make_dynamic_pie()
+        struct.pack_into("<Q", image, ELF64_EHDR_SIZE + 48, 0x80000000)
+        self.assert_status(image, ELF64_STATUS_CAPACITY)
 
     def test_valid_static_executable_builds_one_load_segment_plan(self) -> None:
         plan = build_load_plan(make_elf())
