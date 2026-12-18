@@ -151,15 +151,23 @@ theorem active_slot_spec (c : Context)
           c.index * 2 + 0x200 :=
         Nat.mod_eq_of_lt (by dsimp [word32]; omega)
       _ = 0x200 + 2 * c.index := by omega
-  have hMask : (0x200 + 2 * c.index + 1) % word32 =
+  have hMask : (c.index * 2 + 0x200 + 1) % word32 =
       0x201 + 2 * c.index := by
     calc
-      (0x200 + 2 * c.index + 1) % word32 =
-          0x200 + 2 * c.index + 1 :=
+      (c.index * 2 + 0x200 + 1) % word32 =
+          c.index * 2 + 0x200 + 1 :=
         Nat.mod_eq_of_lt (by dsimp [word32]; omega)
       _ = 0x201 + 2 * c.index := by omega
   simp [run, listing, initial, execute, hBound]
-  simp [word32, fullWord, hBase, hMask]
+  constructor
+  · exact hIndex32
+  constructor
+  · exact hMask
+  constructor
+  · rw [hBase]
+  constructor
+  · rw [hMask]
+  · rw [hMask]
 
 /-- An invalid variable slot still has both raw MSRs read and stored, but
 its clear V bit branches around all normalization and publication work. -/
