@@ -1372,6 +1372,7 @@ class Elf64CombinedPagePlanTests(unittest.TestCase):
 class Elf64MultiSourceBackingTests(unittest.TestCase):
     def test_combined_plan_copies_each_image_from_its_own_source(self) -> None:
         main_image = make_dynamic_pie()
+        main_image.extend(bytes(0x300))
         interpreter_image = make_dynamic_pie(interpreter=None)
         main = build_page_plan(build_load_plan(main_image))
         interpreter = build_page_plan(
