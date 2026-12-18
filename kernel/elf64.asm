@@ -910,7 +910,8 @@ kernel_elf64_place_interpreter_plan:
     mov rax, [rsp]
     add rax, (ELF64_PROCESS_HEAP_PAGE_COUNT * ELF64_PAGE_SIZE)
     jc .place_invalid
-    cmp rax, ELF64_INTERP_LOAD_BASE
+    mov r11, ELF64_INTERP_LOAD_BASE
+    cmp rax, r11
     ja .place_invalid             ; main image + brk heap would overlap linker
 
     ; Determine the interpreter's lowest linked page and maximum p_align.
@@ -954,7 +955,8 @@ kernel_elf64_place_interpreter_plan:
     mov rax, ELF64_INTERP_LOAD_BASE
     test rax, rcx
     jnz .place_invalid           ; fixed arena satisfies every p_align
-    cmp r15, ELF64_INTERP_LOAD_BASE
+    mov r11, ELF64_INTERP_LOAD_BASE
+    cmp r15, r11
     jae .place_invalid
     sub rax, r15
     jc .place_invalid
@@ -970,7 +972,8 @@ kernel_elf64_place_interpreter_plan:
     jc .place_invalid
     cmp rax, ELF64_USER_MIN_ADDRESS
     jb .place_invalid
-    cmp rax, ELF64_USER_ADDRESS_LIMIT
+    mov r11, ELF64_USER_ADDRESS_LIMIT
+    cmp rax, r11
     jae .place_invalid
     mov rax, [rbp + ELF64_LOAD_PLAN.dynamic_virtual_address]
     add rax, r12
@@ -982,7 +985,8 @@ kernel_elf64_place_interpreter_plan:
     jz .place_invalid
     add rax, rcx
     jc .place_invalid
-    cmp rax, ELF64_USER_ADDRESS_LIMIT
+    mov r11, ELF64_USER_ADDRESS_LIMIT
+    cmp rax, r11
     ja .place_invalid
 
     ; Validate every rebased PT_LOAD and its rounded end against mmap.
@@ -995,7 +999,8 @@ kernel_elf64_place_interpreter_plan:
     mov rax, [r14 + ELF64_LOAD_SEGMENT.virtual_address]
     add rax, r12
     jc .place_invalid
-    cmp rax, ELF64_INTERP_LOAD_BASE
+    mov r11, ELF64_INTERP_LOAD_BASE
+    cmp rax, r11
     jb .place_invalid
     mov rcx, [r14 + ELF64_LOAD_SEGMENT.memory_size]
     test rcx, rcx
@@ -1003,12 +1008,14 @@ kernel_elf64_place_interpreter_plan:
     mov rdx, rax
     add rdx, rcx
     jc .place_invalid
-    cmp rdx, ELF64_USER_ADDRESS_LIMIT
+    mov r11, ELF64_USER_ADDRESS_LIMIT
+    cmp rdx, r11
     ja .place_invalid
     add rdx, ELF64_PAGE_MASK
     jc .place_invalid
     and rdx, ~ELF64_PAGE_MASK
-    cmp rdx, ELF64_PROCESS_MMAP_BASE
+    mov r11, ELF64_PROCESS_MMAP_BASE
+    cmp rdx, r11
     ja .place_invalid
     cmp rdx, [rsp + 8]
     jbe .place_interp_extent_next
