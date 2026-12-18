@@ -3797,9 +3797,11 @@ kernel_elf64_apply_relative_relocations:
     jae .resolve_fail
     imul rax, r11, ELF64_PAGE_SEGMENT_size
     lea rdi, [r12 + ELF64_PAGE_PLAN.segments + rax]
-    ; The combined plan has globally disjoint page extents. Match the
-    ; exact rebased PT_LOAD byte interval; the corresponding backing row is
-    ; independently bound below by its virtual page base and page count.
+    ; Select the descriptor from this image, not merely an equal VA/size
+    ; descriptor from the other image in the combined plan.
+    mov eax, [rdi + ELF64_PAGE_SEGMENT.source_index]
+    cmp eax, [r15 + 104]
+    jne .resolve_page_next
     mov rax, [rdi + ELF64_PAGE_SEGMENT.virtual_address]
     cmp rax, [r15 + 120]
     jne .resolve_page_next
@@ -3832,20 +3834,38 @@ kernel_elf64_apply_relative_relocations:
     inc r11d
     jmp .resolve_page_scan
 .resolve_page_found:
+    ; Bind the page descriptor to exactly one backing row by virtual extent.
+    ; Do not assume independently produced plan arrays have interchangeable
+    ; positional identities.
     mov qword [r15 + 152], 3
-    mov rax, [r15 + 112]
-    imul rax, ELF64_BACKING_SEGMENT_size
+    mov dword [r15 + 112], 0
+    xor r11d, r11d
+.resolve_backing_scan:
+    cmp r11d, [r13 + ELF64_BACKING_PLAN.segment_count]
+    jae .resolve_backing_done
+    imul rax, r11, ELF64_BACKING_SEGMENT_size
     lea rdi, [r13 + ELF64_BACKING_PLAN.segments + rax]
+    mov rax, [rdi + ELF64_BACKING_SEGMENT.virtual_page_base]
+    cmp rax, [r15 + 160]
+    jne .resolve_backing_next
     cmp dword [rdi + ELF64_BACKING_SEGMENT.flags], ELF64_BACKING_SEGMENT_FLAG_VALID
     jne .resolve_fail
     cmp qword [rdi + ELF64_BACKING_SEGMENT.reserved], 0
     jne .resolve_fail
-    mov rax, [rdi + ELF64_BACKING_SEGMENT.virtual_page_base]
-    cmp rax, [r15 + 160]
-    jne .resolve_fail
     mov rax, [rdi + ELF64_BACKING_SEGMENT.page_count]
     cmp rax, [r15 + 144]
     jne .resolve_fail
+    inc dword [r15 + 112]
+    cmp dword [r15 + 112], 1
+    jne .resolve_fail
+    mov [r15 + 48], rdi
+.resolve_backing_next:
+    inc r11d
+    jmp .resolve_backing_scan
+.resolve_backing_done:
+    cmp dword [r15 + 112], 1
+    jne .resolve_fail
+    mov rdi, [r15 + 48]
     mov rax, [r15 + 128]
     cmp [rdi + ELF64_BACKING_SEGMENT.page_count], rax
     jbe .resolve_fail
