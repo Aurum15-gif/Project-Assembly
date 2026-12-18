@@ -5,7 +5,9 @@ from __future__ import annotations
 import unittest
 
 from ci_scope import classify
-from invalidate_certificate_modules import modules_embedding
+from invalidate_certificate_modules import invalidate
+from tempfile import TemporaryDirectory
+from pathlib import Path
 
 
 class CiScopeTests(unittest.TestCase):
@@ -37,13 +39,36 @@ class CiScopeTests(unittest.TestCase):
                          {"host": True, "boot": True, "lean": True})
 
 
-class CertificateInvalidationTests(unittest.TestCase):
-    def test_changed_certificate_selects_the_module_that_embeds_it(self):
-        self.assertEqual(modules_embedding(["ElfInterpreterPair.hex"]),
-                         ["ProjectAssembly.ElfInterpreterPair"])
+    def test_scope_and_cache_tools_require_lean(self):
+        for name in ("ci_scope", "invalidate_certificate_modules"):
+            self.assertTrue(classify([f"tools/{name}.py"])["lean"])
 
-    def test_unrelated_names_select_nothing(self):
-        self.assertEqual(modules_embedding(["NoSuchCertificate.hex"]), [])
+
+class CertificateInvalidationTests(unittest.TestCase):
+    def test_restored_cache_tracks_actual_certificate_bytes(self):
+        with TemporaryDirectory() as root:
+            formal, build = Path(root) / "formal", Path(root) / "build"
+            src = formal / "ProjectAssembly"
+            out = build / "lib/lean/ProjectAssembly"
+            src.mkdir(parents=True)
+            out.mkdir(parents=True)
+            for name in ("A", "B"):
+                (src / f"{name}.lean").write_text(f'def code := include_str "{name}.hex"')
+                (src / f"{name}.hex").write_text("00")
+            stale = out / "A.olean"
+            stale.touch()
+            invalidate(formal, build)
+            self.assertFalse(stale.exists())
+            out.mkdir(parents=True, exist_ok=True)
+            other = out / "B.olean"
+            stale.touch()
+            other.touch()
+            invalidate(formal, build)
+            self.assertTrue(stale.exists())
+            (src / "A.hex").write_text("01")
+            invalidate(formal, build)
+            self.assertFalse(stale.exists())
+            self.assertTrue(other.exists())
 
 
 if __name__ == "__main__":

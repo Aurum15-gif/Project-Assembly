@@ -8,8 +8,10 @@ changed paths cannot be listed, everything runs.
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import sys
+import re
 
 CHECKS = ("host", "boot", "lean")
 
@@ -36,18 +38,23 @@ def classify(paths: list[str]) -> dict[str, bool]:
     host = any(not _documentation(p) and not _lean_only(p) for p in paths)
     boot = any(p.startswith(BOOT_PREFIXES) or p in BOOT_FILES or p.startswith(BOOT_TOOL_PREFIXES)
                for p in paths)
-    lean = any(p.startswith("formal/") or p in LEAN_FILES or p.startswith(".github/workflows/")
+    lean = any(p in {"tools/ci_scope.py", "tools/invalidate_certificate_modules.py"} or p.startswith("formal/") or p in LEAN_FILES or p.startswith(".github/workflows/")
                for p in paths)
     return {"host": host, "boot": boot, "lean": lean}
 
 
 def changed_paths() -> list[str] | None:
+    base = "HEAD^1"
+    if os.getenv("GITHUB_EVENT_NAME") == "push":
+        base = os.getenv("PUSH_BEFORE", "")
+        if not re.fullmatch("[0-9a-f]{40}", base):
+            return None
     try:
-        out = subprocess.run(["git", "diff", "--name-only", "HEAD^1", "HEAD"],
-                             capture_output=True, text=True, check=True).stdout
+        out = subprocess.run(["git", "diff", "--no-renames", "--name-only", "-z", base, "HEAD", "--"],
+                             capture_output=True, check=True).stdout
     except (OSError, subprocess.CalledProcessError):
         return None
-    return [line.strip() for line in out.splitlines() if line.strip()]
+    return [os.fsdecode(path) for path in out.split(b"\0") if path]
 
 
 def main(argv: list[str] | None = None) -> int:

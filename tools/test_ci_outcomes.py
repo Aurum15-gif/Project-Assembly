@@ -164,7 +164,7 @@ class CiOutcomeTests(unittest.TestCase):
 
 class ScopedOutcomeTests(unittest.TestCase):
     def _outcomes(self, host, boot):
-        result = {step: "success" for step in ("bootstrap", "doctor", "native-build")}
+        result = {step: ("skipped" if boot == "skipped" and host != "success" else "success") for step in ("bootstrap", "doctor", "native-build")}
         for step in ("audit", "boot-tests", "build-transaction", "firmware", "memory"):
             result[step] = host
         for step in ("qemu-boot", "qemu-user-write-return-test", "qemu-user-exit-status-test",
@@ -177,6 +177,18 @@ class ScopedOutcomeTests(unittest.TestCase):
         passed, problems = evaluate_outcomes(self._outcomes("skipped", "skipped"),
                                              host_in_scope=False, boot_in_scope=False)
         self.assertTrue(passed, problems)
+
+    def test_proof_only_rejects_any_native_execution(self):
+        for name in all_success():
+            outcomes = dict.fromkeys(all_success(), "skipped")
+            outcomes[name] = "success"
+            self.assertFalse(evaluate_outcomes(outcomes, host_in_scope=False, boot_in_scope=False)[0])
+
+    def test_host_only_requires_build(self):
+        outcomes = self._outcomes("success", "skipped")
+        self.assertTrue(evaluate_outcomes(outcomes, boot_in_scope=False)[0])
+        outcomes["native-build"] = "skipped"
+        self.assertFalse(evaluate_outcomes(outcomes, boot_in_scope=False)[0])
 
     def test_in_scope_steps_may_not_be_skipped(self):
         from check_ci_outcomes import evaluate_outcomes

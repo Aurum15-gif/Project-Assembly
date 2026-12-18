@@ -57,7 +57,7 @@ def evaluate_outcomes(
 
     for step in REQUIRED_STEPS:
         outcome = normalized.get(step)
-        if step in HOST_STEPS and not host_in_scope:
+        if not host_in_scope and (step in HOST_STEPS or not boot_in_scope):
             if outcome not in (None, "skipped"):
                 problems.append(f"{step}: expected skipped because no host-tested path changed, got {outcome}")
             continue
@@ -66,7 +66,7 @@ def evaluate_outcomes(
 
     build_outcome = normalized.get("native-build")
     qemu_outcome = normalized.get("qemu-boot")
-    if build_outcome == "success" and not boot_in_scope:
+    if not boot_in_scope:
         for step in ("qemu-boot", *post_boot_test_steps):
             outcome = normalized.get(step)
             if outcome not in (None, "skipped"):

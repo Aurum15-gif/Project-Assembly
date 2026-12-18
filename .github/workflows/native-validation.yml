@@ -3,9 +3,7 @@ name: Native build and UEFI boot validation (hosted)
 on:
   push:
     branches: [main]
-    paths-ignore: ['docs/**']
   pull_request:
-    paths-ignore: ['docs/**']
   workflow_dispatch:
 
 # A newer push to the same branch or PR cancels the older, now-stale run.
@@ -31,16 +29,20 @@ jobs:
       # parent and run only the checks the changed paths can affect.
       - name: Select checks for this change
         id: scope
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
         run: python3 tools/ci_scope.py --github-output "$GITHUB_OUTPUT"
 
       - name: Install native toolchain and VM firmware
         id: bootstrap
+        if: ${{ !cancelled() && (steps.scope.outputs.host == 'true' || steps.scope.outputs.boot == 'true') }}
         continue-on-error: true
         # Install any missing build, QEMU, and OVMF prerequisites on the fresh hosted VM.
         run: sudo env APT_ACQUIRE_TIMEOUT=30 tools/bootstrap_toolchain.sh --apply
 
       - name: Report toolchain readiness
         id: doctor
+        if: ${{ !cancelled() && (steps.scope.outputs.host == 'true' || steps.scope.outputs.boot == 'true') }}
         continue-on-error: true
         run: make doctor
 
@@ -49,7 +51,7 @@ jobs:
       # retains an individual outcome for the final required-gate aggregator.
       - name: Assemble and link UEFI loader and kernel
         id: native-build
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (steps.scope.outputs.host == 'true' || steps.scope.outputs.boot == 'true') }}
         continue-on-error: true
         run: make native-build
 
@@ -170,7 +172,7 @@ jobs:
           python3 tools/qemu_debian_test.py --image "$PA_DEBIAN_IMAGE" --timeout 180
 
       - name: Collect native validation report
-        if: always()
+        if: always() && (steps.scope.outputs.host == 'true' || steps.scope.outputs.boot == 'true')
         env:
           NATIVE_STEP_BOOTSTRAP: ${{ steps.bootstrap.outcome }}
           NATIVE_STEP_DOCTOR: ${{ steps.doctor.outcome }}
@@ -190,7 +192,7 @@ jobs:
         run: python3 tools/native_validation_report.py --build-dir build --output build/native-validation-report.json
 
       - name: Upload build and boot diagnostics
-        if: always()
+        if: always() && (steps.scope.outputs.host == 'true' || steps.scope.outputs.boot == 'true')
         uses: actions/upload-artifact@v4
         with:
           name: project-assembly-native-validation
@@ -271,6 +273,8 @@ jobs:
           fetch-depth: 2
       - name: Select checks for this change
         id: scope
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
         run: python3 tools/ci_scope.py --github-output "$GITHUB_OUTPUT"
       - name: Cache Lean toolchain and Lake dependencies
         if: ${{ steps.scope.outputs.lean == 'true' }}
@@ -291,7 +295,7 @@ jobs:
           restore-keys: |
             lean-build-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-
       # include_str certificates are not Lake inputs; drop the cached result of
-      # every module that embeds a certificate this commit changed.
+      # every module that embeds a certificate different from the restored manifest.
       - name: Re-check modules whose certificates changed
         if: ${{ steps.scope.outputs.lean == 'true' }}
         run: python3 tools/invalidate_certificate_modules.py

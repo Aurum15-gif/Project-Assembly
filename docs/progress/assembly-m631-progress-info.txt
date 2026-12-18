@@ -3,8 +3,8 @@
 Owner direction: CI must not re-run tests for code a commit did not touch,
 on pull requests or on main.
 
-- tools/ci_scope.py compares the commit with its first parent (the PR merge
-  commit's base, or main's previous commit) and selects host tests, QEMU
+- tools/ci_scope.py compares the commit with its base (the PR merge
+  commit's base, or the pre-push SHA) and selects host tests, QEMU
   boot tests and the Lean proof job. Documentation-only changes run none of
   them; proof-only changes run only Lean; kernel changes run host and boot
   tests but not Lean; workflow changes run everything. If the changed paths
@@ -17,7 +17,12 @@ on pull requests or on main.
 - tools/check_ci_outcomes.py requires out-of-scope steps to be skipped and
   still requires every in-scope step to succeed.
 
-The assembler/link and certificate binding (make native-build) still run on
-every commit; they take seconds and tie the certificates to the kernel.
-This PR changes the workflow, so its own run is necessarily full scope.
-Validation: exact-head GitHub Actions (no local checks, per AGENTS.md).
+Native setup, assembly, linking and certificate binding run for host or
+boot changes, including .hex changes. Proof-only and documentation-only
+runs retain named scope checks without running native commands. Missing
+history triggers full validation. Cache comparisons use the restored
+manifest, including when the latest successful cache predates the parent.
+
+Validation: 20e0371 failed the obsolete QEMU condition assertion. The
+corrected workflow requires both build success and boot scope. Consult
+Actions for the new head. No local validation was run.

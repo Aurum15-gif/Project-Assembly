@@ -145,7 +145,7 @@ class NativeValidationWorkflowTests(unittest.TestCase):
 
     def test_always_run_report_captures_every_gate_outcome(self) -> None:
         report_step = self.source.split("      - name: Collect native validation report", 1)[1].split("      - name:", 1)[0]
-        self.assertIn("if: always()", report_step)
+        self.assertIn("if: always() && (steps.scope.outputs.host == 'true' || steps.scope.outputs.boot == 'true')", report_step)
         for step_id in ("bootstrap", "doctor", "native-build", "qemu-boot",
                          "qemu-user-write-return-test", "qemu-user-exit-status-test",
                          "qemu-nmi-test", "qemu-mce-test", "qemu-double-fault-test", "debian-test"):
@@ -168,7 +168,7 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         ):
             with self.subTest(artifact=artifact):
                 self.assertIn(artifact, upload_step)
-        self.assertIn("if: always()", upload_step)
+        self.assertIn("if: always() && (steps.scope.outputs.host == 'true' || steps.scope.outputs.boot == 'true')", upload_step)
 
     def test_native_build_is_attempted_even_when_host_validation_fails(self) -> None:
         for step_name in (
@@ -186,12 +186,14 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         build_step = self.source.split(
             "      - name: Assemble and link UEFI loader and kernel", 1
         )[1].split("      - name:", 1)[0]
-        self.assertIn("if: ${{ !cancelled() }}", build_step)
+        for name in ("bootstrap", "doctor", "native-build"):
+            step_body = self.source.split(f"        id: {name}\n", 1)[1].split("      - name:", 1)[0]
+            self.assertIn("if: ${{ !cancelled() && (steps.scope.outputs.host == 'true' || steps.scope.outputs.boot == 'true') }}", step_body)
         self.assertIn("continue-on-error: true", build_step)
 
     def test_qemu_runs_only_after_a_successful_native_build(self) -> None:
         qemu_step = self.source.split("      - name: Boot the generated image in QEMU with OVMF", 1)[1].split("      - name:", 1)[0]
-        self.assertIn("if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}", qemu_step)
+        self.assertIn("if: ${{ !cancelled() && steps.native-build.outcome == 'success' && steps.scope.outputs.boot == 'true' }}", qemu_step)
         self.assertIn("continue-on-error: true", qemu_step)
         # M470: the boot step also starts a probe executable as /init.
         self.assertIn("python3 tools/qemu_init_test.py --timeout 90", qemu_step)
