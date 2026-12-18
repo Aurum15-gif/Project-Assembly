@@ -252,23 +252,21 @@ theorem wc_type_delegates (c : Context)
     (hBase : c.baseRaw &&& inv64 (c.physMask ||| 255) = 0)
     (hType : c.baseRaw % 256 = 1) :
     (run c).route = .wc := by
-  simp [run, runGuard, guardListing, execute, initial, inv64,
-    word64, word32, hMask, hBase, hType]
+  simp [run, runGuard, guardListing, execute, initial,
+    hMask, hBase, hType]
 
 theorem reserved_mask_rejected (c : Context)
     (hRaw : c.maskRaw < word64)
     (hBad : c.maskRaw &&& inv64 (c.physMask ||| 2048) ≠ 0) :
     (run c).route = .error := by
-  simp [run, runGuard, guardListing, execute, initial, inv64,
-    word64, hRaw, hBad]
+  simp [run, runGuard, guardListing, execute, initial, hBad]
 
 theorem reserved_base_rejected (c : Context)
     (hRaw : c.baseRaw < word64)
     (hMask : c.maskRaw &&& inv64 (c.physMask ||| 2048) = 0)
     (hBad : c.baseRaw &&& inv64 (c.physMask ||| 255) ≠ 0) :
     (run c).route = .error := by
-  simp [run, runGuard, guardListing, execute, initial, inv64,
-    word64, hRaw, hMask, hBad]
+  simp [run, runGuard, guardListing, execute, initial, hMask, hBad]
 
 inductive Target where
   | error | typeOk | wc
