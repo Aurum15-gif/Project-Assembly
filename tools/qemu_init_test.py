@@ -19,7 +19,7 @@ CPL3, prints PA_INIT_PROBE_OK and exits with status 6 + argc. The boots:
 - dynamic-interpreter-static (M601): the target exists but is ET_EXEC, so
   the kernel must reject it as an invalid dynamic linker.
 - dynamic-interpreter-valid (M601): the target is a non-nested ET_DYN image;
-  the kernel resolves, validates and places it in a disjoint ET_DYN arena, then stops before mapping.
+  the kernel resolves and validates it, places it in a disjoint ET_DYN arena, builds both process page plans and combines them, then stops before physical backing or mapping.
 """
 from __future__ import annotations
 
