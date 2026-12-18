@@ -135,10 +135,10 @@ theorem width_path (n : Nat) (s : State) (x c : Nat)
   · have eqW : sar64 (x * 2 ^ c % W64) c = x := by rw [hW]; exact eq
     have hh : (run image 6 s).halted = true := by
       simp [run, step, taken, setReg, hpc, hhalt, hfault, h0, h1, h7, decode_20, decode_23,
-        decode_26, decode_29, decode_31, decode_36, hxW, hcm, hc0, hmm, hsarMod, eqW]
+        decode_26, decode_29, decode_31, decode_36, hxW, hcm, hc0, hmm, eqW]
     rw [run_halted _ _ _ hh]
     simp [run, step, taken, setReg, hpc, hhalt, hfault, h0, h1, h7, decode_20, decode_23,
-      decode_26, decode_29, decode_31, decode_36, hxW, hcm, hc0, hmm, hsarMod, eqW, eq]
+      decode_26, decode_29, decode_31, decode_36, hxW, hcm, hc0, hmm, eqW, eq]
   · have neW : ¬ sar64 (x * 2 ^ c % W64) c = x := by rw [hW]; exact eq
     have hh : (run image 6 s).halted = true := by
       simp [run, step, taken, setReg, hpc, hhalt, hfault, h0, h1, h7, decode_20, decode_23,
@@ -165,7 +165,7 @@ theorem refines_spec (reg : Nat → Nat) (zf cf : Bool) (hrdi : reg 7 < 2 ^ 64) 
         (run image 5 (entry reg zf cf)).reg 1 = 16 ∧
         (run image 5 (entry reg zf cf)).reg 7 = reg 7 := by
       simp [run, step, entry, taken, setReg, decode_00, decode_03, decode_10, decode_13,
-        decode_18, h48, h48n, h7, hW32]
+        decode_18, h48n, h7, hW32]
     have post := width_path 2 _ (reg 7) 16 hrdi (by decide) (by decide)
       pc5.1 pc5.2.1 pc5.2.2.1 pc5.2.2.2.1 pc5.2.2.2.2.1 pc5.2.2.2.2.2
     rw [show (13 : Nat) = 5 + (6 + 2) from rfl, run_add]
@@ -188,7 +188,7 @@ theorem refines_spec (reg : Nat → Nat) (zf cf : Bool) (hrdi : reg 7 < 2 ^ 64) 
           (run image 7 (entry reg zf cf)).reg 1 = 7 ∧
           (run image 7 (entry reg zf cf)).reg 7 = reg 7 := by
         simp [run, step, entry, taken, setReg, decode_00, decode_03, decode_05, decode_08,
-          decode_10, decode_13, decode_18, h48, h57, h57n, h48n, h7, hW32]
+          decode_10, decode_13, decode_18, h57n, h48n, h7, hW32]
       have post := width_path 0 _ (reg 7) 7 hrdi (by decide) (by decide)
         pc6.1 pc6.2.1 pc6.2.2.1 pc6.2.2.2.1 pc6.2.2.2.2.1 pc6.2.2.2.2.2
       rw [show (13 : Nat) = 7 + (6 + 0) from rfl, run_add]
