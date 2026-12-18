@@ -3029,9 +3029,10 @@ constitute a machine-checked refinement proof of the helper. The helper's
 register/control-flow behavior, input-pointer provenance and full range-scan
 implementation remain outside Lean coverage. M603 closes the documented
 prerequisite of constructing one disjoint page plan for both images and the
-main process reserves; M604 must still materialize both images' backing in a
-single allocator-generation/page-access registry operation. No claim is made
-that dynamic linking or the ELF loader is formally verified.
+main process reserves. M604 now materializes both images' backing in one
+allocator-generation/page-access registry operation; process-root mapping,
+relocations and interpreter entry remain outside this milestone. No claim is
+made that dynamic linking or the ELF loader is formally verified.
 
 
 ## M604 multi-image ELF backing
