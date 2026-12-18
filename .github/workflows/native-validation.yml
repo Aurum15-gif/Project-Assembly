@@ -173,7 +173,7 @@ jobs:
             build/native-validation-report.json
             build/native-validation-report.md
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 1
       - name: Enforce required native validation outcomes
         if: always()
         env:
