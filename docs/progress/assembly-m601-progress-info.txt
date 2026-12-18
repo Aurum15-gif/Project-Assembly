@@ -18,8 +18,8 @@ interpreter file as a separate non-nested ET_DYN image.
   slots for stack, heap and mmap reserves.
 - Add a linked 35-byte predicate certificate, Lean theorem and mutation
   regression for interpreter type, nesting and combined segment capacity.
-- Add Python reference-model validation and QEMU cases for missing, static
-  and valid dynamic interpreter targets.
+- Add Python reference-model validation and QEMU cases for missing, static,
+  non-executable and valid dynamic interpreter targets.
 - Update the ELF loader contract, formal proof scope, Debian status, roadmap,
   milestone index and current project snapshot.
 
@@ -33,8 +33,15 @@ The Debian login-shell acceptance test is not claimed to pass.
 
 ## Validation
 
-Pending exact-head GitHub Actions:
-- Python ELF model and artifact-verifier regressions.
-- Native build, linked certificate verification, OVMF/QEMU boot and all
-  interpreter-resolution cases.
-- Lean warning-as-error build, axiom audit and unchecked-proof rejection.
+GitHub Actions on PR head `820e66b37bc0d6eef36107ab5782ac670f4625da`:
+- Native build, linking, linked-certificate verification, host validation,
+  OVMF/QEMU boot, CPL3 negative tests, NMI, MCE and double-fault delivery:
+  **passed**.
+- All four PT_INTERP QEMU cases passed with observed statuses: missing target
+  `0x422`, static target `0x453`, non-executable target `0x43D`, and valid
+  non-nested ET_DYN target `0x463`.
+- Lean warning-as-error build, theorem axiom audit and unchecked-proof
+  rejection: **passed**.
+- Optional Debian login-shell acceptance: **not passed**. The real Debian
+  `/init` and its dynamic linker now resolve and validate; serial output ends
+  at `0x463` (interpreter mapping pending), before a login prompt.
