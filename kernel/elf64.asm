@@ -286,15 +286,39 @@ kernel_elf64_build_plan:
     cmp byte [rcx + rax - 1], 0
     jne .invalid
     mov r9, rax
-    dec r9
-    mov r8d, 1
+    dec r9                           ; byte count excluding the final NUL
+    mov rdi, 1                       ; first component starts after leading '/'
+.interpreter_component_scan:
+    mov r8, rdi
 .interpreter_path_scan:
     cmp r8, r9
-    jae .interpreter_path_valid
+    jae .interpreter_component_end
     cmp byte [rcx + r8], 0
     je .invalid
+    cmp byte [rcx + r8], '/'
+    je .interpreter_component_end
     inc r8
     jmp .interpreter_path_scan
+.interpreter_component_end:
+    mov rax, r8
+    sub rax, rdi
+    cmp rax, 1
+    jne .interpreter_check_dotdot
+    cmp byte [rcx + rdi], '.'
+    je .invalid
+    jmp .interpreter_component_next
+.interpreter_check_dotdot:
+    cmp rax, 2
+    jne .interpreter_component_next
+    cmp byte [rcx + rdi], '.'
+    jne .interpreter_component_next
+    cmp byte [rcx + rdi + 1], '.'
+    je .invalid
+.interpreter_component_next:
+    cmp r8, r9
+    jae .interpreter_path_valid
+    lea rdi, [r8 + 1]
+    jmp .interpreter_component_scan
 .interpreter_path_valid:
     mov [r12 + ELF64_LOAD_PLAN.interpreter_offset], rdx
     mov [r12 + ELF64_LOAD_PLAN.interpreter_size], rax
