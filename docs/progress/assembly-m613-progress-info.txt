@@ -1,0 +1,16 @@
+# M613 — Check both relocated words from user mode
+
+The synthetic interpreter reads each image's word at offset 0x2040.
+It checks main bias + 0x1234 and interpreter bias + 0x234 independently.
+Exit 43 identifies a main mismatch and 44 an interpreter mismatch.
+The host model exercises the same distinct addends.
+
+The linked store readback theorem composes the certified eight-byte
+write with a little-endian user read. Correct target selection, value
+calculation, paging, mapping stability and hardware execution remain
+outside the proof. No new relocation types are supported.
+
+Local test_elf64 and test_qemu_init ran 343 tests. 341 passed and two
+NASM-dependent tests skipped. QEMU and Lean require Actions.
+M612 head ffd766b passed native validation and Lean including the
+axiom audit and rejection fixture in run 4074.

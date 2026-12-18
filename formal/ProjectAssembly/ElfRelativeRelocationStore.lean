@@ -1,4 +1,4 @@
-import ProjectAssembly.BootRangeBytes
+import ProjectAssembly.BootRangeByteStack
 
 namespace ProjectAssembly.ElfRelativeRelocationStore
 
@@ -54,5 +54,20 @@ theorem linked_relative_store_writes_value {kernel : List Nat}
   rw [linked.storeBytes]
   simpa [executeCertifiedInstruction, storeImage] using
     relative_store_writes_value memory target value i inside
+
+/-- A user mapping that preserves the eight stored bytes exposes the entire
+rebased word. The alias correspondence itself remains a paging premise. -/
+theorem linked_relative_store_user_read {kernel : List Nat}
+    {storeOffset : Nat} (linked : Linked kernel storeOffset)
+    (memory user : ByteMemory) (target address value : Nat)
+    (fits : value < 256 ^ 8)
+    (mapped : ∀ i, i < 8 → user (address + i) =
+      executeCertifiedInstruction ((kernel.drop storeOffset).take 3)
+        memory target value (target + i)) :
+    readLE user address 8 = value := by
+  apply ProjectAssembly.BootRangeByteStack.readLE_of_digits user address 8 value fits
+  intro i inside
+  exact (mapped i inside).trans
+    (linked_relative_store_writes_value linked memory target value i inside)
 
 end ProjectAssembly.ElfRelativeRelocationStore

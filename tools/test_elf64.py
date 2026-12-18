@@ -430,7 +430,7 @@ def make_elf(*, loads=None, entry=0x400000, phdr_types=None, phnum=None, image_s
     return image
 
 
-def make_dynamic_pie(*, interpreter=b"/lib64/ld-linux-x86-64.so.2\x00", include_dynamic=True, load_origin=0, relative_relocation=True, main_jmprel=False):
+def make_dynamic_pie(*, interpreter=b"/lib64/ld-linux-x86-64.so.2\x00", include_dynamic=True, load_origin=0, relative_relocation=True, main_jmprel=False, addend=0x1234):
     text = dict(
         DEFAULT_LOAD, p_type=1, p_offset=0, p_vaddr=load_origin,
         p_filesz=0x1000, p_memsz=0x1000, p_align=0x1000,
@@ -478,7 +478,7 @@ def make_dynamic_pie(*, interpreter=b"/lib64/ld-linux-x86-64.so.2\x00", include_
         struct.pack_into("<QQ", image, 0x20B0, ELF64_DT_NULL, 0)
         struct.pack_into(
             "<QQq", image, 0x20C0,
-            load_origin + 0x2040, ELF64_R_X86_64_RELATIVE, 0x1234,
+            load_origin + 0x2040, ELF64_R_X86_64_RELATIVE, addend,
         )
     return image
 
@@ -492,7 +492,7 @@ class Elf64RelativeRelocationTests(unittest.TestCase):
 
     def test_parses_and_applies_main_and_rebased_interpreter_relative_relocations(self) -> None:
         main_image = make_dynamic_pie(interpreter=b"/ld.so\x00")
-        interpreter_image = make_dynamic_pie(interpreter=None)
+        interpreter_image = make_dynamic_pie(interpreter=None, addend=0x234)
         main_plan = build_load_plan(main_image)
         interpreter_plan = place_interpreter_plan(main_plan, build_load_plan(interpreter_image))
         main_full, _layout = append_process_reserves(main_plan)
@@ -505,14 +505,14 @@ class Elf64RelativeRelocationTests(unittest.TestCase):
         )
         self.assertEqual(
             parse_relative_relocations(interpreter_image, interpreter_plan),
-            ((ELF64_INTERP_LOAD_BASE + 0x2040, ELF64_INTERP_LOAD_BASE + 0x1234),),
+            ((ELF64_INTERP_LOAD_BASE + 0x2040, ELF64_INTERP_LOAD_BASE + 0x234),),
         )
         backing = apply_relative_relocations(main_image, main_plan, combined, backing, source_index=0)
         backing = apply_relative_relocations(interpreter_image, interpreter_plan, combined, backing, source_index=1)
         main_index = next(i for i, segment in enumerate(combined.segments) if segment.source_index == 0 and segment.virtual_address == ELF64_DYN_LOAD_BASE + 0x2000)
         interp_index = next(i for i, segment in enumerate(combined.segments) if segment.source_index == 1 and segment.virtual_address == ELF64_INTERP_LOAD_BASE + 0x2000)
         self.assertEqual(struct.unpack_from("<Q", backing[main_index], 0x40)[0], ELF64_DYN_LOAD_BASE + 0x1234)
-        self.assertEqual(struct.unpack_from("<Q", backing[interp_index], 0x40)[0], ELF64_INTERP_LOAD_BASE + 0x1234)
+        self.assertEqual(struct.unpack_from("<Q", backing[interp_index], 0x40)[0], ELF64_INTERP_LOAD_BASE + 0x234)
 
     def test_rejects_unsupported_relocation_types_and_duplicate_dynamic_tags(self) -> None:
         image = make_dynamic_pie(interpreter=None)

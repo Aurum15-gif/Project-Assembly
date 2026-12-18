@@ -26,6 +26,18 @@ _start:
     cmp qword [rsp + 184], rax
     jne .fail
 
+    ; Each writable PT_LOAD starts at image offset 0x2000. Read the
+    ; relocated words through the actual CPL3 mappings, not kernel aliases.
+    mov rdx, [rsp + 184]           ; main entry = load bias + 0x200
+    sub rdx, 0x200
+    lea rcx, [rdx + 0x1234]
+    cmp [rdx + 0x2040], rcx
+    jne .bad_main_relocation
+    mov rdx, [rsp + 152]           ; interpreter bias from AT_BASE
+    lea rcx, [rdx + 0x234]
+    cmp [rdx + 0x2040], rcx
+    jne .bad_interpreter_relocation
+
     mov eax, SYS_GETPID
     syscall
     cmp rax, 1
@@ -78,8 +90,15 @@ _start:
     syscall
     ud2
 
+.bad_main_relocation:
+    mov edi, 43
+    jmp .exit_failure
+.bad_interpreter_relocation:
+    mov edi, 44
+    jmp .exit_failure
 .fail:
     mov edi, 42
+.exit_failure:
     mov eax, SYS_EXIT_GROUP
     syscall
     ud2

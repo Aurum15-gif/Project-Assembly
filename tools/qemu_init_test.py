@@ -22,7 +22,7 @@ CPL3, prints PA_INIT_PROBE_OK and exits with status 6 + argc. The boots:
   non-nested ET_DYN interpreter, materializes both images, applies bounded
   symbol-free R_X86_64_RELATIVE relocations, publishes AT_BASE, maps the
   combined root and enters a synthetic interpreter. The interpreter checks
-  AT_BASE, AT_ENTRY and initial process-identity syscalls before exiting.
+  AT_BASE, AT_ENTRY, both relocated words and initial process-identity syscalls before exiting.
 - dynamic-main-jmprel (M612): add only DT_JMPREL to the main dynamic
   table and require refusal before the valid interpreter exits.
 """
@@ -130,7 +130,7 @@ def make_image(directory: Path, probe: Path, case: InitCase) -> Path:
             if case.static_interpreter:
                 interpreter.write_bytes(make_elf())
             else:
-                interpreter_image = bytearray(make_dynamic_pie(interpreter=None, relative_relocation=True))
+                interpreter_image = bytearray(make_dynamic_pie(interpreter=None, relative_relocation=True, addend=0x234))
                 entry_code = build_dynamic_interpreter(directory)
                 if len(entry_code) > 0x1000 - 0x200:
                     raise ValueError("synthetic interpreter entry fixture exceeds its first load page")
