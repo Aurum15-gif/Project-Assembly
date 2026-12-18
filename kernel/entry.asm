@@ -12516,6 +12516,14 @@ kernel_run_init:
     lea r13, [rel kernel_init_exec_args]
 .dynamic_interp_base_zero_instruction:
     mov qword [r13 + ELF64_EXEC_ARGS.interp_base], 0
+    ; M607 publishes the validated interpreter load bias as AT_BASE.
+    mov rax, [rel kernel_elf64_interpreter_plan + ELF64_LOAD_PLAN.load_bias]
+    test rax, rax
+    jz .init_stack_invalid
+    test rax, (ELF64_DYN_MAX_ALIGNMENT - 1)
+    jnz .init_stack_invalid
+.dynamic_interp_base_publish_instruction:
+    mov [r13 + ELF64_EXEC_ARGS.interp_base], rax
     call kernel_random_qword
     mov [rel kernel_init_exec_args + ELF64_EXEC_ARGS.random], rax
     call kernel_random_qword
@@ -12542,6 +12550,15 @@ kernel_run_init:
     cmp dword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.flags], ELF64_PROCESS_STATE_RETAINED_FLAGS
     jne .init_failed_status
 
+    ; The combined page plan carries the main entry. Start the dynamic image
+    ; at the separately validated interpreter entry instead; AT_ENTRY on the
+    ; Linux stack remains the main executable's entry point.
+    mov rax, [rel kernel_elf64_interpreter_page_plan + ELF64_PAGE_PLAN.entry_point]
+    test rax, rax
+    jz .init_stack_invalid
+.dynamic_interp_entry_store_instruction:
+    mov [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.entry_point], rax
+
     mov ebx, 0x488
     mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
     mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_context]
@@ -12555,11 +12572,28 @@ kernel_run_init:
     test eax, eax
     jnz .init_failed_status
 
-    ; M606 stops after both images' RELATIVE relocations and the complete root
-    ; mapping. Interpreter entry and nonzero AT_BASE remain later work.
-    mov ebx, 0x48E
-    mov eax, ELF64_STATUS_OK
-    jmp .init_failed_status
+    ; M607: configure the process reserves and enter the relocated dynamic
+    ; interpreter. Its initial stack carries AT_BASE while AT_ENTRY still
+    ; identifies the main executable.
+    mov eax, [rel kernel_init_layout + ELF64_PROCESS_LAYOUT.image_segment_count]
+    mov [rel kernel_user_image_segments], eax
+    mov rax, [rel kernel_init_layout + ELF64_PROCESS_LAYOUT.heap_base]
+    mov [rel kernel_user_heap_base], rax
+    mov rax, [rel kernel_init_layout + ELF64_PROCESS_LAYOUT.heap_limit]
+    mov [rel kernel_user_heap_limit], rax
+    mov rax, [rel kernel_init_layout + ELF64_PROCESS_LAYOUT.mmap_base]
+    mov [rel kernel_user_mmap_base], rax
+    mov rax, [rel kernel_init_layout + ELF64_PROCESS_LAYOUT.mmap_limit]
+    mov [rel kernel_user_mmap_limit], rax
+    mov rax, [rel kernel_init_layout + ELF64_PROCESS_LAYOUT.stack_top]
+    sub rax, [rel kernel_init_layout + ELF64_PROCESS_LAYOUT.stack_base]
+    mov [rel kernel_user_stack_bytes], rax
+
+    mov ebx, 0x48F
+    call kernel_enter_user_smoke
+    mov edx, eax
+    xor eax, eax
+    jmp .init_return
 .init_stack_invalid:
     mov ebx, 0x486
     mov eax, ELF64_STATUS_INVALID
