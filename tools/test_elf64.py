@@ -422,7 +422,7 @@ def make_elf(*, loads=None, entry=0x400000, phdr_types=None, phnum=None, image_s
     return image
 
 
-def make_dynamic_pie(*, interpreter=b"/lib64/ld-linux-x86-64.so.2\\x00", include_dynamic=True):
+def make_dynamic_pie(*, interpreter=b"/lib64/ld-linux-x86-64.so.2\x00", include_dynamic=True):
     text = dict(
         DEFAULT_LOAD, p_type=1, p_offset=0, p_vaddr=0,
         p_filesz=0x1000, p_memsz=0x1000, p_align=0x1000,
@@ -485,18 +485,18 @@ class Elf64LoadPlanTests(unittest.TestCase):
 
     def test_pie_interpreter_path_is_bounded_absolute_and_terminated(self) -> None:
         for path in (
-            b"lib64/ld.so\\x00",
+            b"lib64/ld.so\x00",
             b"/lib64/ld.so",
-            b"/lib/../ld.so\\x00",
-            b"/lib\\x00evil\\x00",
-            b"/" + (b"x" * 4096) + b"\\x00",
+            b"/lib/../ld.so\x00",
+            b"/lib\x00evil\x00",
+            b"/" + (b"x" * 4096) + b"\x00",
         ):
             with self.subTest(path=path[:40]):
                 self.assert_status(make_dynamic_pie(interpreter=path), ELF64_STATUS_INVALID)
 
     def test_pie_rejects_duplicate_or_unmapped_interpreter_and_dynamic_headers(self) -> None:
         image = make_dynamic_pie()
-        path = b"/lib64/ld-linux-x86-64.so.2\\x00"
+        path = b"/lib64/ld-linux-x86-64.so.2\x00"
         duplicate = dict(
             DEFAULT_LOAD, p_type=ELF64_PT_INTERP, p_flags=ELF64_PF_R,
             p_offset=0x380, p_vaddr=0x380,
