@@ -26,7 +26,7 @@ LOGIN = re.compile(rb"(?:^|\n)(?:[^\r\n]* )?login: *$", re.M)
 PASSWORD = re.compile(rb"(?:^|\n)Password: *$", re.M)
 SHELL = re.compile(rb"(?:^|\n)[^\r\n]*\$ *$", re.M)
 MARKER = b"PA_DEBIAN_LOGIN_OK"
-DYNAMIC_EXECUTION_BLOCKED_STATUS = 0x410 | ELF64_STATUS_UNSUPPORTED
+DYNAMIC_EXECUTION_BLOCKED_STATUS = 0x420 | ELF64_STATUS_UNSUPPORTED
 
 
 def reported_init_failure(output: str) -> int | None:
