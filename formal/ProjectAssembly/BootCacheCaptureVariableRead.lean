@@ -148,6 +148,9 @@ theorem active_slot_spec (c : Context)
   have hBoundIndex : c.index % word32 < c.variableCount % word32 := by
     rw [hIndexMod, hCountMod]
     exact hIndex
+  have hBoundBool :
+      decide (c.index % word32 < c.variableCount % word32) = true := by
+    simp [hBoundIndex]
   have hBase : (c.index * 2 + 0x200) % word32 =
       0x200 + 2 * c.index := by
     calc
@@ -163,7 +166,7 @@ theorem active_slot_spec (c : Context)
         Nat.mod_eq_of_lt (by dsimp [word32]; omega)
       _ = 0x201 + 2 * c.index := by omega
   simp [run, listing, initial, execute, hIndexMod, hCountMod,
-    hBoundIndex, hBase, hMask, fullWord, word32]
+    hBoundIndex, hBoundBool, hBase, hMask, fullWord, word32]
 
 /-- An invalid variable slot still has both raw MSRs read and stored, but
 its clear V bit branches around all normalization and publication work. -/
