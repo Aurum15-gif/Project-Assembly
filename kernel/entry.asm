@@ -12307,7 +12307,7 @@ kernel_run_init:
     je .init_dynamic_unsupported
     ; M600: copy the validated PT_INTERP path before the separate image is
     ; loaded. Mapping and execution of the interpreter remain a later step.
-    mov ebx, 0x411
+    mov ebx, 0x420
     mov rdi, [r12 + EXT4_NODE.data]
     lea rsi, [rel kernel_elf64_test_plan]
     lea rdx, [rel ext4_path_buffer]
