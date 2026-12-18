@@ -1605,7 +1605,7 @@ kernel_elf64_combine_page_plans:
     test r8, ELF64_PAGE_MASK
     jnz .combine_invalid
     cmp r8, ELF64_USER_MIN_ADDRESS
-    jb .combine_bounds
+    jb .combine_bounds_main
     mov eax, [rdi + ELF64_PAGE_SEGMENT.map_flags]
     test eax, ELF64_PAGE_MAP_USER
     jz .combine_invalid
@@ -1627,12 +1627,12 @@ kernel_elf64_combine_page_plans:
     ja .combine_capacity
     mov r10, r9
     shl r10, 12
-    jc .combine_bounds
+    jc .combine_bounds_main
     add r10, r8
-    jc .combine_bounds
+    jc .combine_bounds_main
     mov rdx, ELF64_USER_ADDRESS_LIMIT
     cmp r10, rdx
-    ja .combine_bounds
+    ja .combine_bounds_main
     mov rdx, [r12 + ELF64_PAGE_PLAN.entry_point]
     cmp rdx, r8
     jb .combine_main_entry_next
@@ -1655,7 +1655,7 @@ kernel_elf64_combine_page_plans:
     test r8, ELF64_PAGE_MASK
     jnz .combine_invalid
     cmp r8, ELF64_USER_MIN_ADDRESS
-    jb .combine_bounds
+    jb .combine_bounds_interp
     mov eax, [rdi + ELF64_PAGE_SEGMENT.map_flags]
     test eax, ELF64_PAGE_MAP_USER
     jz .combine_invalid
@@ -1680,12 +1680,12 @@ kernel_elf64_combine_page_plans:
 .combine_interpreter_page_counted:
 
     shl r10, 12
-    jc .combine_bounds
+    jc .combine_bounds_interp
     add r10, r8
-    jc .combine_bounds
+    jc .combine_bounds_interp
     mov rdx, ELF64_USER_ADDRESS_LIMIT
     cmp r10, rdx
-    ja .combine_bounds
+    ja .combine_bounds_interp
     mov rdx, [r13 + ELF64_PAGE_PLAN.entry_point]
     cmp rdx, r8
     jb .combine_interp_entry_next
@@ -1772,6 +1772,12 @@ kernel_elf64_combine_page_plans:
     mov dword [r14 + ELF64_PAGE_PLAN.flags], ELF64_PAGE_PLAN_FLAG_VALID
     xor eax, eax
     jmp .combine_return
+.combine_bounds_main:
+    mov eax, 0x31
+    jmp .combine_clear
+.combine_bounds_interp:
+    mov eax, 0x32
+    jmp .combine_clear
 .combine_bounds:
     mov eax, ELF64_STATUS_BOUNDS
     jmp .combine_clear
