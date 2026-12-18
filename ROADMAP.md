@@ -225,12 +225,11 @@ Debian userland needs much more, in roughly this order:
    rejects nested interpreters, and verifies the combined segment capacity.
    M602 places the validated interpreter at a fixed, max-alignment-compatible
    arena above the main PIE and its 256-page brk heap, below the mmap arena.
-   It validates the interpreter's rebased byte ranges and page plan; the
-   Debian run now reaches status `0x473`, but still does not reach `login:`.
-   The next prerequisite is allocator-backed population and mapping of both
-   images into one process root, followed by interpreter entry and AT_BASE
-   publication. The Debian harness still requires an authenticated login and
-   shell output.
+   Its synthetic PT_INTERP QEMU case is expected to reach status `0x473`
+   after validating the interpreter's rebased byte ranges and page plan.
+   The optional Debian login-shell measurement has not been rerun on M602;
+   login remains blocked pending allocator-backed population and mapping of
+   both images into one process root, interpreter entry and AT_BASE publication.
 2. **Storage at Debian scale.** The ext4 snapshot is a 4 MiB arena with at
    most 128 nodes; a minimal Debian root has thousands of files. Replace it
    with on-demand inode, directory and block reads behind a page cache.
