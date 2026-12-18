@@ -95,8 +95,9 @@ and its `ET_DYN` interpreter. M597 adds bounded ET_DYN load-bias planning and li
 coverage. M600 copies the validated PT_INTERP path; M601 resolves the path
 through ext4, checks executable-file permissions, materializes and validates
 the non-nested ET_DYN/PT_DYNAMIC interpreter image. The M601 hosted-CI run
-reaches status `0x463` after validating Debian's actual interpreter; the
+reaches status `0x473` after validating and placing Debian's actual
+interpreter in a disjoint user-space arena and building its page plan; the
 serial log still has no `login:` prompt or shell command. The loader does not
-yet rebase or map the interpreter, apply relocations, or publish `AT_BASE`.
-Interpreter mapping and the subsequent dynamic-linker runtime remain open
-Stage 7 work.
+yet allocate/populate or map either image as one process, apply relocations,
+enter the interpreter, or publish `AT_BASE`. Those dynamic-execution steps
+remain open Stage 7 work.
