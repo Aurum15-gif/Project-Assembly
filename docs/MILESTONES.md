@@ -683,3 +683,4 @@ Notes:
 | M594 | Compose linked fixed-MTRR selection through the epilogue | [progress note](progress/assembly-m594-progress-info.txt) |
 | M595 | Rerun Stage 7 Debian login-shell gate on hosted CI | [progress note](progress/assembly-m595-progress-info.txt) |
 | M596 | Inspect the pinned Debian init ELF contract | [progress note](progress/assembly-m596-progress-info.txt) |
+| M597 | Plan bounded PIE images and dynamic ELF metadata | [progress note](progress/assembly-m597-progress-info.txt) |
