@@ -1,0 +1,18 @@
+# M617 — Generate the production certificate coverage ledger
+
+The verification freeze needs a measurable exit criterion. The artifact
+verifier now records every linked kernel byte that a certificate validator
+compares with a Lean certificate and writes build/certificate-coverage.txt:
+total certified .text bytes and a per-symbol table split at top-level
+symbols. CI prints the summary and uploads the report.
+
+The count is an upper bound on verified code: certificate windows prove the
+exact encoding, and only the milestone records say where a refinement proof
+of behavior exists. The UEFI loader, AP trampoline and non-certified data are
+listed as uncovered. No kernel code or proofs change.
+
+Validation: exact-head GitHub Actions (no local checks, per AGENTS.md).
+New tests cover the recording view, range merging, symbol splitting that
+keeps NASM local labels inside their parent, the formatted report, the
+verifier entry point writing the report, and a valid synthetic kernel
+reporting nonzero certified bytes.

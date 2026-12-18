@@ -3212,3 +3212,31 @@ proves the outcome equal to a separate specification for every input
 effects, the assembler and post-link binding, RET's control transfer and
 fault-free CPU_INFO reads. Its callers in `pcie_ecam_uc.asm` are not covered.
 
+## Production coverage ledger (verification freeze)
+
+The owner's verification freeze (`docs/VISION.md`) ends only when no
+production code is uncovered. The ledger of what is covered is generated, not
+hand-maintained:
+
+- `tools/verify_artifacts.py` passes the linked kernel to every certificate
+  validator through a recording view and records each byte those validators
+  compare against a Lean certificate (including relocation-masked fields,
+  which are checked against their symbol targets separately).
+- It writes `build/certificate-coverage.txt`: certified bytes out of all
+  kernel `.text` bytes, then one row per top-level symbol (NASM local labels
+  stay inside their parent) with its size and certified byte count. The CI
+  run uploads it with the native validation diagnostics and prints the two
+  summary lines in the build log.
+- The number is an upper bound on verified code. A byte inside a certificate
+  window has an exact encoding certificate; it is verified only where the
+  milestone record for that window states a refinement proof of its
+  behavior. A row with zero certified bytes is definitely unverified.
+- Not yet in the ledger, and entirely uncovered: the UEFI loader
+  (`BOOTX64.EFI`, built from `boot/`), the standalone AP trampoline
+  (`APTRAMP.BIN`) and kernel `.rodata`/`.data` contents other than the
+  certified task-identity record.
+
+The freeze cannot end while any row is below its size, while the loader or
+trampoline are outside the ledger, or while a certified window lacks a
+recorded refinement proof.
+

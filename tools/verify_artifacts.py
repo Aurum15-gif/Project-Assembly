@@ -215,6 +215,110 @@ def _compare_linked_window(
         fail(f"{label} differs from its Lean instruction certificate")
 
 
+class CertifiedWindowRecorder(bytes):
+    """Kernel bytes that remember every offset a certificate check reads.
+
+    Only the linked-certificate validators receive this view, so the recorded
+    offsets are exactly the kernel bytes compared against Lean certificates
+    (including masked relocation fields that callers check separately).
+    """
+
+    def __new__(cls, data: bytes):
+        view = super().__new__(cls, data)
+        view.read_ranges = []
+        return view
+
+    def __getitem__(self, key):
+        if isinstance(key, slice):
+            start, stop, step = key.indices(len(self))
+            if step == 1 and stop > start:
+                self.read_ranges.append((start, stop))
+        elif isinstance(key, int):
+            index = key + len(self) if key < 0 else key
+            if 0 <= index < len(self):
+                self.read_ranges.append((index, index + 1))
+        return super().__getitem__(key)
+
+
+def merge_ranges(ranges) -> list[tuple[int, int]]:
+    merged: list[list[int]] = []
+    for start, end in sorted(ranges):
+        if end <= start:
+            continue
+        if merged and start <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    return [(start, end) for start, end in merged]
+
+
+_SYMBOL_LINE = re.compile(
+    r"(?m)^\s*([0-9A-Fa-f]+)\s+[0-9A-Fa-f]+\s+0\s+\d+\s+([A-Za-z_][A-Za-z0-9_]*)\s*$"
+)
+
+
+def text_symbol_regions(map_text: str, text_start: int, text_end: int) -> list[tuple[str, int, int]]:
+    """Split .text at top-level symbols; NASM local labels (parent.local) stay inside."""
+    starts: dict[int, str] = {}
+    for address, name in _SYMBOL_LINE.findall(map_text):
+        value = int(address, 16)
+        if text_start <= value < text_end:
+            starts.setdefault(value, name)
+    ordered = sorted(starts.items())
+    if not ordered or ordered[0][0] != text_start:
+        ordered.insert(0, (text_start, "<.text start>"))
+    regions = []
+    for index, (start, name) in enumerate(ordered):
+        end = ordered[index + 1][0] if index + 1 < len(ordered) else text_end
+        regions.append((name, start, end))
+    return regions
+
+
+def certificate_coverage(
+    ranges, map_text: str, text_start: int, text_end: int,
+) -> dict:
+    covered = [
+        (max(start, text_start), min(end, text_end))
+        for start, end in merge_ranges(ranges)
+        if end > text_start and start < text_end
+    ]
+    regions = []
+    for name, start, end in text_symbol_regions(map_text, text_start, text_end):
+        certified = sum(
+            max(0, min(end, high) - max(start, low)) for low, high in covered
+        )
+        regions.append({"symbol": name, "start": start, "size": end - start, "certified": certified})
+    total = text_end - text_start
+    certified_total = sum(high - low for low, high in covered)
+    return {
+        "text_bytes": total,
+        "certified_bytes": certified_total,
+        "regions": regions,
+    }
+
+
+def format_coverage(report: dict) -> str:
+    regions = report["regions"]
+    touched = sum(1 for region in regions if region["certified"])
+    complete = sum(1 for region in regions if region["size"] and region["certified"] == region["size"])
+    total = report["text_bytes"]
+    lines = [
+        "Kernel .text bytes bound to Lean certificates: "
+        f"{report['certified_bytes']} of {total} "
+        f"({100.0 * report['certified_bytes'] / total if total else 0.0:.2f}%).",
+        f"Symbols with any certified bytes: {touched} of {len(regions)}; fully certified: {complete}.",
+        "This is an upper bound on verified code: a certified window has an",
+        "encoding certificate, not necessarily a complete refinement proof.",
+        "",
+        f"{'symbol':<56} {'start':>8} {'size':>7} {'cert':>7}",
+    ]
+    for region in regions:
+        lines.append(
+            f"{region['symbol']:<56} {region['start']:8X} {region['size']:7d} {region['certified']:7d}"
+        )
+    return "\n".join(lines) + "\n"
+
+
 def validate_ext4_validator(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Bind the validator actually shipped in the ESP to Lean's encoding certificate."""
     start = _map_value(map_text, "ext4_validate_directory")
@@ -2015,6 +2119,8 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
         fail("BSS starts outside the declared runtime image footprint")
     if map_file_end > addresses[-1]:
         fail("file-backed kernel bytes extend into the BSS output section")
+    plain_kernel = kernel
+    kernel = CertifiedWindowRecorder(plain_kernel)
     validate_ext4_validator(kernel, map_text, text_address, text_address + text_size)
     validate_ext4_validator_caller(kernel, map_text, text_address, text_address + text_size)
     validate_boot_section(kernel, map_text, text_address, text_address + text_size)
@@ -2083,8 +2189,11 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_elf_interpreter_pair(kernel, map_text, text_address, text_address + text_size)
     validate_elf_interpreter_rebase(kernel, map_text, text_address, text_address + text_size)
     validate_ecam_width(kernel, map_text, text_address, text_address + text_size)
+    coverage = certificate_coverage(kernel.read_ranges, map_text, text_address, text_address + text_size)
+    kernel = plain_kernel
 
     return {
+        "coverage": coverage,
         "file_size": len(kernel),
         "memory_size": memory_size,
         "entry_offset": entry_offset,
@@ -2168,6 +2277,10 @@ def main(argv: list[str] | None = None) -> None:
         relocation_elf_path.read_bytes(),
     )
     print("Generated artifact checks passed.")
+    coverage_text = format_coverage(kernel_info["coverage"])
+    (build_dir / "certificate-coverage.txt").write_text(coverage_text, encoding="utf-8")
+    print("\n".join(coverage_text.splitlines()[:2]))
+    print(f"Per-symbol certificate coverage: {build_dir / 'certificate-coverage.txt'}")
     print(
         f"UEFI application: {pe_info['size']} bytes, AMD64 PE32+, "
         f"EFI subsystem, {pe_info['section_count']} sections, entry RVA 0x{pe_info['entry_rva']:X}"
