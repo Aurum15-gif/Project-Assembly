@@ -3342,7 +3342,7 @@ kernel_elf64_apply_relative_relocations:
     push r13
     push r14
     push r15
-    sub rsp, 152
+    sub rsp, 168
     mov r15, rsp
     mov rbx, rdi
     mov rbp, rsi
@@ -3351,6 +3351,7 @@ kernel_elf64_apply_relative_relocations:
     mov r14, r8
     mov [r15 + 104], r9d
     mov qword [r15 + 8], 0
+    mov qword [r15 + 152], 0
 
     test rbx, rbx
     jz .reloc_invalid
@@ -3667,7 +3668,7 @@ kernel_elf64_apply_relative_relocations:
     mov [r15 + 136], rax
     call .reloc_resolve_target
     test rax, rax
-    jz .reloc_invalid
+    jz .reloc_resolve_diagnostic
     inc qword [r15 + 24]
     jmp .reloc_preflight_loop
 
@@ -3693,7 +3694,7 @@ kernel_elf64_apply_relative_relocations:
     mov [r15 + 136], rax
     call .reloc_resolve_target
     test rax, rax
-    jz .reloc_invalid
+    jz .reloc_resolve_diagnostic
     mov rdi, rax
     mov rax, [r15 + 136]
 .relative_relocation_store_instruction:
@@ -3703,6 +3704,10 @@ kernel_elf64_apply_relative_relocations:
     inc qword [r15 + 24]
     jmp .reloc_apply_loop
 
+.reloc_resolve_diagnostic:
+    mov eax, [r15 + 152]
+    add eax, 0x100
+    jmp .reloc_return
 .reloc_no_table:
     test qword [r15 + 128], 8
     jnz .reloc_invalid
@@ -3719,6 +3724,7 @@ kernel_elf64_apply_relative_relocations:
 ; R15 remains the stable local-frame base; returns RAX=target alias or zero.
 .reloc_resolve_target:
     sub rsp, 8
+    mov qword [r15 + 152], 1
     ; Recompute the image-only count on every target because local 112 is
     ; reused by the page and access-range scans.
     mov eax, [rbp + ELF64_LOAD_PLAN.segment_count]
@@ -3759,6 +3765,7 @@ kernel_elf64_apply_relative_relocations:
     inc r10d
     jmp .resolve_load_scan
 .resolve_load_found:
+    mov qword [r15 + 152], 2
     mov r10d, [r12 + ELF64_PAGE_PLAN.segment_count]
     xor r11d, r11d
 .resolve_page_scan:
@@ -3797,6 +3804,7 @@ kernel_elf64_apply_relative_relocations:
     inc r11d
     jmp .resolve_page_scan
 .resolve_page_found:
+    mov qword [r15 + 152], 3
     mov rax, [r15 + 112]
     imul rax, ELF64_BACKING_SEGMENT_size
     lea rdi, [r13 + ELF64_BACKING_PLAN.segments + rax]
@@ -3823,6 +3831,7 @@ kernel_elf64_apply_relative_relocations:
     call page_access_owner_contains
     test eax, eax
     jnz .resolve_fail
+    mov qword [r15 + 152], 4
 
     ; Find exactly one current PAGE_ACCESS_RANGE for this allocator-owned page.
     mov rdi, [r14 + ELF64_BACKING_CONTEXT.page_access_info]
@@ -3854,6 +3863,7 @@ kernel_elf64_apply_relative_relocations:
     add rax, r11
     jc .resolve_fail
     mov dword [r15 + 112], 0
+    mov qword [r15 + 152], 5
     xor r10d, r10d
 .resolve_access_scan:
     cmp r10d, ecx
@@ -3894,6 +3904,7 @@ kernel_elf64_apply_relative_relocations:
     add rax, [r15 + 80]
     jc .resolve_fail
     mov [r15 + 72], rax
+    mov qword [r15 + 152], 6
 .resolve_access_next:
     inc r10d
     jmp .resolve_access_scan
@@ -3906,6 +3917,7 @@ kernel_elf64_apply_relative_relocations:
     cmp rdx, [rdi + PAGE_ACCESS_INFO.allocator_generation]
     jne .resolve_fail
     mov rax, [r15 + 72]
+    mov qword [r15 + 152], 7
     add rsp, 8
     ret
 .resolve_fail:
@@ -3940,7 +3952,7 @@ kernel_elf64_apply_relative_relocations:
     mov eax, ELF64_STATUS_INVALID
     jmp .reloc_return
 .reloc_epilogue:
-    add rsp, 152
+    add rsp, 168
     pop r15
     pop r14
     pop r13
