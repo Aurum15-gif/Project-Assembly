@@ -1387,7 +1387,9 @@ if "; M211: seal the retained process ledger" not in KERNEL[max(0, _seal - 800):
     raise AssertionError("The first startup seal must be the M211 ELF process-root seal")
 if KERNEL.index("serial_kernel_elf64_process_map_ready") > _seal:
     raise AssertionError("The ELF process root must be mapped and rewalked before it is sealed")
-_init_body = KERNEL.split("\\nkernel_run_init:\\n", 1)[1].split("\\n.init_absent:\\n", 1)[0]
+_init_body_start = KERNEL.index("kernel_run_init:")
+_init_body_end = KERNEL.index(".init_absent:", _init_body_start)
+_init_body = KERNEL[_init_body_start:_init_body_end]
 _init_seals = []
 _cursor = 0
 while True:
