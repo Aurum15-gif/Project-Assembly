@@ -50,6 +50,7 @@ global kernel_elf64_build_process_kernel_mappings
 global kernel_user_exit_handler
 EXTERN kernel_elf64_build_plan
 EXTERN kernel_elf64_test_dynamic_plan
+EXTERN kernel_elf64_copy_interpreter_path
 EXTERN ext4_map_extent_block
 EXTERN ext4_read_inode_record
 EXTERN ext4_read_original_range
