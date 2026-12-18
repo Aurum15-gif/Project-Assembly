@@ -408,8 +408,8 @@ heap, interpreter, mmap and stack ranges without guessing page-permission
 merges. The interpreter's own page planner then rejects any internal
 same-page PT_LOAD overlap.
 
-The M602 QEMU init case parses the real second ELF image, performs this
-placement, and builds its page plan. It deliberately stops before physical
+The M602 synthetic PT_INTERP QEMU init case parses a separate interpreter ELF
+file, performs this placement, and builds its page plan. It deliberately stops before physical
 backing allocation, page-table mapping, relocations, interpreter entry or
 nonzero AT_BASE publication. Serial status `0x473` means placement and page
 planning succeeded; it is not a Debian login-shell pass.
