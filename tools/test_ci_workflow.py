@@ -65,6 +65,33 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         self.assertIn("hashFiles('lean-toolchain')", cache)
         self.assertIn("hashFiles('lake-manifest.json')", cache)
 
+    def test_only_pull_requests_reuse_checked_lean_modules(self) -> None:
+        import yaml
+
+        steps = yaml.safe_load(self.source)["jobs"]["formal-verification"]["steps"]
+        names = [step.get("name", "") for step in steps]
+        build = names.index("Build formal model and audit theorem axioms")
+        fixture = names.index("Verify rejection of an unchecked proof fixture")
+        restores = [i for i, step in enumerate(steps) if str(step.get("uses", "")).startswith("actions/cache/restore@")]
+        saves = [i for i, step in enumerate(steps) if str(step.get("uses", "")).startswith("actions/cache/save@")]
+        self.assertEqual(len(restores), 1)
+        self.assertEqual(len(saves), 1)
+        restore, save = steps[restores[0]], steps[saves[0]]
+        # main pushes and manual runs must rebuild every proof from scratch.
+        self.assertEqual(restore.get("if"), "github.event_name == 'pull_request'")
+        self.assertLess(restores[0], build)
+        # Save only after the proof build and the negative fixture succeed.
+        self.assertGreater(saves[0], fixture)
+        self.assertNotIn("if", save)
+        for step in (restore, save):
+            self.assertEqual(step["with"]["path"], ".lake/build")
+            self.assertIn("${{ github.sha }}", step["with"]["key"])
+        self.assertTrue(restore["with"]["key"].startswith(restore["with"]["restore-keys"].strip()))
+        # No other cache step may carry proof build outputs.
+        for step in steps:
+            if step.get("uses") == "actions/cache@v4":
+                self.assertNotIn(".lake/build", step["with"]["path"])
+
     def test_newer_pushes_cancel_obsolete_native_validation(self) -> None:
         self.assertIn("group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}", self.source)
         self.assertIn("cancel-in-progress: true", self.source)
