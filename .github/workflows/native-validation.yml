@@ -36,36 +36,72 @@ jobs:
         continue-on-error: true
         run: make doctor
 
-      - name: Run source, ABI, and build-manifest audits
-        id: audit
-        continue-on-error: true
-        run: make check-audit
-
-      - name: Run boot and artifact regression tests
-        id: boot-tests
-        continue-on-error: true
-        run: make check-boot
-
-      - name: Test transactional build preservation and promotion
-        id: build-transaction
-        continue-on-error: true
-        run: make check-build-transaction
-
-      - name: Run ACPI, PCIe, AML, and UEFI inventory reference tests
-        id: firmware
-        continue-on-error: true
-        run: make check-firmware
-
-      - name: Run allocator, paging, and address-space reference tests
-        id: memory
-        continue-on-error: true
-        run: make check-memory
-
+      # Start the native build before host regressions so both workloads run
+      # concurrently on this runner. Host groups are independent and each
+      # retains an individual outcome for the final required-gate aggregator.
       - name: Assemble and link UEFI loader and kernel
         id: native-build
         if: ${{ !cancelled() }}
         continue-on-error: true
         run: make native-build
+
+      - name: Run bounded host validation groups in parallel
+        id: host-validation
+        continue-on-error: true
+        shell: bash
+        run: |
+          set +e
+          log_dir="${RUNNER_TEMP}/project-assembly-host-validation"
+          mkdir -p "$log_dir"
+
+          run_group() {
+            local target="$1"
+            make "$target" > "$log_dir/$target.log" 2>&1
+            printf '%s\\n' "$?" > "$log_dir/$target.status"
+          }
+
+          make check-audit &
+          pids_audit=$!
+          make check-boot &
+          pids_boot=$!
+          make check-build-transaction &
+          pids_transaction=$!
+          make check-firmware &
+          pids_firmware=$!
+          make check-memory &
+          pids_memory=$!
+
+          # Each make process writes to a separate log and reports its own
+          # status; wait for all groups even when one fails.
+          wait "$pids_audit"
+          wait "$pids_boot"
+          wait "$pids_transaction"
+          wait "$pids_firmware"
+          wait "$pids_memory"
+
+          failed=0
+          report_group() {
+            local target="$1"
+            local output="$2"
+            local status
+            status="$(cat "$log_dir/$target.status")"
+            if [[ "$status" == "0" ]]; then
+              outcome=success
+            else
+              outcome=failure
+              failed=1
+            fi
+            printf '%s=%s\\n' "$output" "$outcome" >> "$GITHUB_OUTPUT"
+            printf '\\n===== %s (%s) =====\\n' "$target" "$outcome"
+            cat "$log_dir/$target.log"
+          }
+
+          report_group check-audit audit
+          report_group check-boot boot_tests
+          report_group check-build-transaction build_transaction
+          report_group check-firmware firmware
+          report_group check-memory memory
+          exit "$failed"
 
       - name: Boot the generated image in QEMU with OVMF
         id: qemu-boot
@@ -120,11 +156,11 @@ jobs:
         env:
           NATIVE_STEP_BOOTSTRAP: ${{ steps.bootstrap.outcome }}
           NATIVE_STEP_DOCTOR: ${{ steps.doctor.outcome }}
-          NATIVE_STEP_AUDIT: ${{ steps.audit.outcome }}
-          NATIVE_STEP_BOOT_TESTS: ${{ steps.boot-tests.outcome }}
-          NATIVE_STEP_BUILD_TRANSACTION: ${{ steps.build-transaction.outcome }}
-          NATIVE_STEP_FIRMWARE: ${{ steps.firmware.outcome }}
-          NATIVE_STEP_MEMORY: ${{ steps.memory.outcome }}
+          NATIVE_STEP_AUDIT: ${{ steps.host-validation.outputs.audit }}
+          NATIVE_STEP_BOOT_TESTS: ${{ steps.host-validation.outputs.boot_tests }}
+          NATIVE_STEP_BUILD_TRANSACTION: ${{ steps.host-validation.outputs.build_transaction }}
+          NATIVE_STEP_FIRMWARE: ${{ steps.host-validation.outputs.firmware }}
+          NATIVE_STEP_MEMORY: ${{ steps.host-validation.outputs.memory }}
           NATIVE_STEP_NATIVE_BUILD: ${{ steps.native-build.outcome }}
           NATIVE_STEP_QEMU_BOOT: ${{ steps.qemu-boot.outcome }}
           NATIVE_STEP_QEMU_USER_WRITE_RETURN_TEST: ${{ steps.qemu-user-write-return-test.outcome }}
@@ -179,11 +215,11 @@ jobs:
         env:
           NATIVE_STEP_BOOTSTRAP: ${{ steps.bootstrap.outcome }}
           NATIVE_STEP_DOCTOR: ${{ steps.doctor.outcome }}
-          NATIVE_STEP_AUDIT: ${{ steps.audit.outcome }}
-          NATIVE_STEP_BOOT_TESTS: ${{ steps.boot-tests.outcome }}
-          NATIVE_STEP_BUILD_TRANSACTION: ${{ steps.build-transaction.outcome }}
-          NATIVE_STEP_FIRMWARE: ${{ steps.firmware.outcome }}
-          NATIVE_STEP_MEMORY: ${{ steps.memory.outcome }}
+          NATIVE_STEP_AUDIT: ${{ steps.host-validation.outputs.audit }}
+          NATIVE_STEP_BOOT_TESTS: ${{ steps.host-validation.outputs.boot_tests }}
+          NATIVE_STEP_BUILD_TRANSACTION: ${{ steps.host-validation.outputs.build_transaction }}
+          NATIVE_STEP_FIRMWARE: ${{ steps.host-validation.outputs.firmware }}
+          NATIVE_STEP_MEMORY: ${{ steps.host-validation.outputs.memory }}
           NATIVE_STEP_NATIVE_BUILD: ${{ steps.native-build.outcome }}
           NATIVE_STEP_QEMU_BOOT: ${{ steps.qemu-boot.outcome }}
           NATIVE_STEP_QEMU_USER_WRITE_RETURN_TEST: ${{ steps.qemu-user-write-return-test.outcome }}
@@ -201,6 +237,13 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+      - name: Cache Lean toolchain and Lake dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.elan/toolchains
+            .lake/packages
+          key: lean-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}
       - name: Build formal model and audit theorem axioms
         uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
         with:
