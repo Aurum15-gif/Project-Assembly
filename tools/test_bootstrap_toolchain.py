@@ -152,6 +152,7 @@ class BootstrapToolchainTests(unittest.TestCase):
             self.assertIn("No install candidate is available for mmdebstrap", result.stderr)
             self.assertEqual(cache_log.read_text(encoding="utf-8").splitlines(),
                              ["policy " + " ".join(packages)])
+
     def test_failed_package_refresh_does_not_query_or_install(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
