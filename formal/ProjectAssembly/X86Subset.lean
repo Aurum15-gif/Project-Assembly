@@ -40,6 +40,8 @@ inductive Instr where
   | shrR64Cl (r : Nat)            -- REX.W D3 /5, mod=11
   | movR32R32 (dst src : Nat)     -- 89 /r, mod=11
   | testR32R32 (dst src : Nat)    -- [REX] 85 /r, mod=11
+  | orR32R32 (dst src : Nat)      -- 09 /r, mod=11
+  | setzR8 (r : Nat)              -- 0F 94 /0, mod=11, r < 4 (AL/CL/DL/BL)
   | push (r : Nat)                -- 50+r
   | pop (r : Nat)                 -- 58+r
   | jcc (c : Cond) (rel : Nat)    -- 7x rel8, forward only
@@ -87,6 +89,10 @@ def decodeLegacy : List Nat → Option (Instr × Nat)
       if isRegDirect m then some (.subR32R32 (modrmRm m) (modrmReg m), 2) else none
   | 0x89 :: m :: _ =>
       if isRegDirect m then some (.movR32R32 (modrmRm m) (modrmReg m), 2) else none
+  | 0x09 :: m :: _ =>
+      if isRegDirect m then some (.orR32R32 (modrmRm m) (modrmReg m), 2) else none
+  | 0x0F :: 0x94 :: m :: _ =>
+      if isRegDirect m ∧ modrmReg m = 0 ∧ modrmRm m < 4 then some (.setzR8 (modrmRm m), 3) else none
   | 0x85 :: m :: _ =>
       if isRegDirect m then some (.testR32R32 (modrmRm m) (modrmReg m), 2) else none
   | 0x31 :: m :: _ =>
@@ -225,6 +231,12 @@ def step (code : List Nat) (s : State) : State :=
     | .testR32R32 dst src =>
       let res := if dst = src then s.reg dst % W32 else (s.reg dst % W32) &&& (s.reg src % W32)
       { s with zf := decide (res = 0), cf := false, pc := next }
+    | .orR32R32 dst src =>
+      let res := (s.reg dst % W32) ||| (s.reg src % W32)
+      { s with reg := setReg s.reg dst res, zf := decide (res = 0), cf := false, pc := next }
+    | .setzR8 r =>
+      let v := s.reg r % W64
+      { s with reg := setReg s.reg r (v - v % 256 + (if s.zf then 1 else 0)), pc := next }
     | .push r =>
       let sp := (s.reg 4 % W64 + W64 - 8) % W64
       { s with stack := setReg s.stack sp (s.reg r % W64), reg := setReg s.reg 4 sp, pc := next }

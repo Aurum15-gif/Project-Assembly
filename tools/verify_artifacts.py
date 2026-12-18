@@ -84,6 +84,7 @@ RANGES_DISJOINT_HEX = ROOT / "formal" / "ProjectAssembly" / "RangesDisjoint.hex"
 BUCKET_DELTA_HEX = ROOT / "formal" / "ProjectAssembly" / "BucketDelta.hex"
 AP_CANONICAL_HEX = ROOT / "formal" / "ProjectAssembly" / "ApCanonical.hex"
 PAGE_ACCESS_CANONICAL_HEX = ROOT / "formal" / "ProjectAssembly" / "PageAccessCanonical.hex"
+EXT4_READ_USES_DISK_HEX = ROOT / "formal" / "ProjectAssembly" / "Ext4ReadUsesDisk.hex"
 ELF_INTERPRETER_REBASE_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfInterpreterPlacement.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
@@ -2106,6 +2107,16 @@ def validate_page_access_canonical(kernel: bytes, map_text: str, text_start: int
         fail("linked page-access canonical check differs from its Lean certificate")
 
 
+def validate_ext4_read_uses_disk(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind the complete ext4 read-source predicate to Ext4ReadUsesDisk.lean."""
+    start = _map_value(map_text, "ext4_read_uses_disk")
+    expected = bytes.fromhex(EXT4_READ_USES_DISK_HEX.read_text(encoding="ascii"))
+    if len(expected) != 8 or not text_start <= start < start + 8 <= text_end:
+        fail("ext4 read-source certificate window is invalid")
+    if kernel[start:start + 8] != expected:
+        fail("linked ext4 read-source predicate differs from its Lean certificate")
+
+
 def validate_elf_interpreter_rebase(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Bind the linked interpreter-address addition to its Lean certificate."""
     start = _map_value(
@@ -2262,6 +2273,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_bucket_delta(kernel, map_text, text_address, text_address + text_size)
     validate_ap_canonical(kernel, map_text, text_address, text_address + text_size)
     validate_page_access_canonical(kernel, map_text, text_address, text_address + text_size)
+    validate_ext4_read_uses_disk(kernel, map_text, text_address, text_address + text_size)
     coverage = certificate_coverage(kernel.read_ranges, map_text, text_address, text_address + text_size)
     kernel = plain_kernel
 
