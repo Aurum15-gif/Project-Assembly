@@ -2959,5 +2959,24 @@ bytes to the AT_BASE slot. The theorem is conditional on readable argument
 memory and writable stack memory. It does not prove the field's producer,
 interpreter mapping, instruction reachability, or the x86 decoder/hardware
 execution semantics. Those remain explicit assumptions and trusted
-components. The current static caller leaves interp_base zero; no dynamic
-interpreter is loaded by M599.
+components. The current static caller leaves interp_base zero; no dynamic interpreter is
+loaded by M599.
+
+## M600: linked interpreter ET_DYN type predicate
+
+`ProjectAssembly.ElfInterpreterPlanType` certifies the exact eleven-byte
+sequence at `kernel_elf64_interpreter_plan_type_is_dyn`: CMP compares the
+validated plan's `image_type` field at offset 24 with ET_DYN, SETE produces
+the boolean result, MOVZX normalizes it to EAX, and RET returns it.
+`verify_artifacts.py` resolves the linked symbol and compares the production
+flat-kernel bytes with `ElfInterpreterPlanType.hex`; a mutation regression
+requires rejection of any changed byte.
+
+The Lean theorem proves the predicate returns one exactly when the modeled
+four-byte field equals ET_DYN, and zero otherwise. It assumes the caller passes
+a successfully validated, readable plan. It does not prove the ELF parser,
+filesystem path resolution, permission checks, materialization, or x86
+condition-code/hardware execution semantics. Those are existing trusted
+components or separately tested paths. M600's QEMU fixture exercises a real
+ext4 PT_INTERP lookup, interpreter file materialization and parser call, but
+intentionally stops before mapping or entry.
