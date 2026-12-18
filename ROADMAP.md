@@ -200,7 +200,10 @@ Debian userland needs much more, in roughly this order:
    two dot entries, and compares that value with debugfs' on-disk root
    inode link count. The CPL3 probe accepts 3 through 18 so both the Debian
    and small QEMU fixtures remain supported. Rerun the Debian gate before
-   diagnosing later blockers. The
+   diagnosing later blockers. M595 adds an opt-in hosted fixture build using
+   the guarded bootstrap path and records the login-shell test outcome and
+   serial diagnostics. This remains a diagnostic until the complete
+   authenticated login and shell-output sequence reaches READY. The
    harness requires an authenticated login and shell output.
 2. **Storage at Debian scale.** The ext4 snapshot is a 4 MiB arena with at
    most 128 nodes; a minimal Debian root has thousands of files. Replace it
