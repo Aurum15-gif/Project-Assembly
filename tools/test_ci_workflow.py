@@ -65,11 +65,13 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         self.assertIn("hashFiles('lean-toolchain')", cache)
         self.assertIn("hashFiles('lake-manifest.json')", cache)
 
-    def test_only_pull_requests_reuse_checked_lean_modules(self) -> None:
+    def test_every_run_reuses_checked_lean_modules_within_scope(self) -> None:
         import yaml
 
         steps = yaml.safe_load(self.source)["jobs"]["formal-verification"]["steps"]
         names = [step.get("name", "") for step in steps]
+        scope = names.index("Select checks for this change")
+        invalidate = names.index("Re-check modules whose certificates changed")
         build = names.index("Build formal model and audit theorem axioms")
         fixture = names.index("Verify rejection of an unchecked proof fixture")
         restores = [i for i, step in enumerate(steps) if str(step.get("uses", "")).startswith("actions/cache/restore@")]
@@ -77,20 +79,57 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         self.assertEqual(len(restores), 1)
         self.assertEqual(len(saves), 1)
         restore, save = steps[restores[0]], steps[saves[0]]
-        # main pushes and manual runs must rebuild every proof from scratch.
-        self.assertEqual(restore.get("if"), "github.event_name == 'pull_request'")
-        self.assertLess(restores[0], build)
+        # Scope first; restore, then drop modules whose certificates changed, then build.
+        self.assertLess(scope, restores[0])
+        self.assertLess(restores[0], invalidate)
+        self.assertLess(invalidate, build)
+        self.assertIs(steps[build]["with"]["use-github-cache"], False)
         # Save only after the proof build and the negative fixture succeed.
         self.assertGreater(saves[0], fixture)
-        self.assertNotIn("if", save)
+        for index in (restores[0], invalidate, build, fixture, saves[0]):
+            self.assertEqual(steps[index].get("if"), "${{ steps.scope.outputs.lean == 'true' }}")
         for step in (restore, save):
             self.assertEqual(step["with"]["path"], ".lake/build")
             self.assertIn("${{ github.sha }}", step["with"]["key"])
         self.assertTrue(restore["with"]["key"].startswith(restore["with"]["restore-keys"].strip()))
-        # No other cache step may carry proof build outputs.
         for step in steps:
             if step.get("uses") == "actions/cache@v4":
                 self.assertNotIn(".lake/build", step["with"]["path"])
+
+    def test_native_checks_follow_the_change_scope(self) -> None:
+        import yaml
+
+        job = yaml.safe_load(self.source)["jobs"]["native-build-and-boot"]
+        steps = {step.get("id"): step for step in job["steps"] if step.get("id")}
+        self.assertEqual(job["steps"][0]["with"]["fetch-depth"], 2)
+        self.assertIn("ci_scope.py", steps["scope"]["run"])
+        self.assertEqual(steps["host-validation"]["if"], "${{ steps.scope.outputs.host == 'true' }}")
+        self.assertIn("steps.scope.outputs.boot == 'true'", steps["qemu-boot"]["if"])
+        enforce = [step for step in job["steps"] if step.get("name") == "Enforce required native validation outcomes"][0]
+        self.assertEqual(enforce["env"]["NATIVE_SCOPE_HOST"], "${{ steps.scope.outputs.host }}")
+        self.assertEqual(enforce["env"]["NATIVE_SCOPE_BOOT"], "${{ steps.scope.outputs.boot }}")
+
+    def test_binding_only_host_step_propagates_verifier_status(self):
+        import yaml
+
+        steps = yaml.safe_load(self.source)["jobs"]["native-build-and-boot"]["steps"]
+        host = next(step for step in steps if step.get("id") == "host-validation")
+        self.assertEqual(host["env"]["BINDING_ONLY"], "${{ steps.scope.outputs.binding_only }}")
+        with tempfile.TemporaryDirectory() as root:
+            tools = Path(root) / "tools"
+            tools.mkdir()
+            output = Path(root) / "outputs"
+            env = dict(os.environ, RUNNER_TEMP=root, BINDING_ONLY="true", GITHUB_OUTPUT=str(output))
+            for code in (0, 17):
+                output.write_text("")
+                (tools / "test_artifact_verifier.py").write_text(f"raise SystemExit({code})")
+                result = subprocess.run(["bash", "-eo", "pipefail", "-c", host["run"]],
+                                        env=env, cwd=root, capture_output=True)
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertCountEqual(output.read_text().splitlines(), [
+                    f"{name}=skipped" for name in
+                    ("audit", "boot_tests", "build_transaction", "firmware", "memory")
+                ])
 
     def test_newer_pushes_cancel_obsolete_native_validation(self) -> None:
         self.assertIn("group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}", self.source)
@@ -129,7 +168,7 @@ class NativeValidationWorkflowTests(unittest.TestCase):
 
     def test_always_run_report_captures_every_gate_outcome(self) -> None:
         report_step = self.source.split("      - name: Collect native validation report", 1)[1].split("      - name:", 1)[0]
-        self.assertIn("if: always()", report_step)
+        self.assertIn("if: always() && (steps.scope.outputs.host == 'true' || steps.scope.outputs.boot == 'true')", report_step)
         for step_id in ("bootstrap", "doctor", "native-build", "qemu-boot",
                          "qemu-user-write-return-test", "qemu-user-exit-status-test",
                          "qemu-nmi-test", "qemu-mce-test", "qemu-double-fault-test", "debian-test"):
@@ -152,7 +191,7 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         ):
             with self.subTest(artifact=artifact):
                 self.assertIn(artifact, upload_step)
-        self.assertIn("if: always()", upload_step)
+        self.assertIn("if: always() && (steps.scope.outputs.host == 'true' || steps.scope.outputs.boot == 'true')", upload_step)
 
     def test_native_build_is_attempted_even_when_host_validation_fails(self) -> None:
         for step_name in (
@@ -170,12 +209,14 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         build_step = self.source.split(
             "      - name: Assemble and link UEFI loader and kernel", 1
         )[1].split("      - name:", 1)[0]
-        self.assertIn("if: ${{ !cancelled() }}", build_step)
+        for name in ("bootstrap", "doctor", "native-build"):
+            step_body = self.source.split(f"        id: {name}\n", 1)[1].split("      - name:", 1)[0]
+            self.assertIn("if: ${{ !cancelled() && (steps.scope.outputs.host == 'true' || steps.scope.outputs.boot == 'true') }}", step_body)
         self.assertIn("continue-on-error: true", build_step)
 
     def test_qemu_runs_only_after_a_successful_native_build(self) -> None:
         qemu_step = self.source.split("      - name: Boot the generated image in QEMU with OVMF", 1)[1].split("      - name:", 1)[0]
-        self.assertIn("if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}", qemu_step)
+        self.assertIn("if: ${{ !cancelled() && steps.native-build.outcome == 'success' && steps.scope.outputs.boot == 'true' }}", qemu_step)
         self.assertIn("continue-on-error: true", qemu_step)
         # M470: the boot step also starts a probe executable as /init.
         self.assertIn("python3 tools/qemu_init_test.py --timeout 90", qemu_step)

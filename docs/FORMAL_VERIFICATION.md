@@ -30,13 +30,13 @@ are not machine-checked proofs and do not prove the kernel correct.
    workflow. Auto-merge independently requires the named proof check to be
    completed successfully on the exact PR head SHA; a missing, stale, skipped,
    queued, or failed proof check blocks merging.
-   On pull requests the proof job restores previously checked modules from
-   `.lake/build` and Lake re-checks every module whose source, input file or
-   dependency changed. Runs on `main` never restore that cache: they re-check
-   every proof from scratch, so a stale or bad cached result cannot survive on
-   `main`. Auto-merge's squash merge does not trigger push workflows, so after
-   each merge it starts that full `main` run with a workflow dispatch. The cache is saved only after the build,
-   axiom audit and unchecked-proof fixture all pass.
+   Both named jobs run scope selection on the PR diff or the main push.
+   A successful scope-only job provides no new proof evidence. When proof
+   inputs change, Lake rebuilds changed modules and their dependents.
+   Before that build, `tools/invalidate_certificate_modules.py` compares
+   the restored manifest with the current embedded certificate bytes.
+   Missing manifests cause a clean build. Only the explicit workflow
+   cache is enabled, saved after the build, audit and rejection fixture.
 5. Each proof record names the exact implementation fields/labels it models,
    all assumptions, and every missing refinement obligation.
 6. Native tests and QEMU remain separate evidence. A passing proof does not

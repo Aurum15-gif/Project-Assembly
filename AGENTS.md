@@ -106,8 +106,8 @@ Read this file at the start of every task. Follow the owner's decisions in
   behavior through reference models, executable fixtures, or QEMU where
   appropriate.
 - Do not build, test, or run proofs locally before pushing, and do not install
-  toolchains (NASM, QEMU, OVMF, Lean) to reproduce CI. GitHub Actions runs every
-  check on every PR head; pre-checking the same thing is redundant. Push and
+  toolchains (NASM, QEMU, OVMF, Lean) to reproduce CI. GitHub Actions selects affected
+  checks for each PR head; pre-checking the same thing is redundant. Push and
   let Actions validate. Reproduce a failure locally only when the Actions logs
   do not explain it.
 - Never claim a build, test, proof, or hardware behavior passed unless the
@@ -267,7 +267,9 @@ make busybox-test   # Stage 6 shell milestone
 
 **GitHub Actions is the authoritative validation for this repository.** Every
 workflow runs on a standard GitHub-hosted `ubuntu-24.04` runner. No self-hosted
-runner is used. The native job installs missing NASM, QEMU, OVMF, and filesystem
+runner is used. Both jobs select affected steps from the full PR diff or
+pre-push tree. Report skipped steps as skipped, even if the enclosing job
+succeeds. When selected, the native job installs missing NASM, QEMU, OVMF, and filesystem
 tools with the guarded `tools/bootstrap_toolchain.sh` script. Native build/UEFI
 boot validation and Lean formal verification run as independent jobs. Never
 report the build, QEMU tests, or proofs as passing unless the exact PR-head

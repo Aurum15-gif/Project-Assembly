@@ -1,0 +1,44 @@
+# M631 — Run only the checks a commit can affect
+
+Owner direction: CI must not re-run tests for code a commit did not touch,
+on pull requests or on main.
+
+- tools/ci_scope.py compares the commit with its base (the PR merge
+  commit's base, or the pre-push SHA) and selects host tests, QEMU
+  boot tests and the Lean proof job. Documentation-only changes run none of
+  them; proof-only changes run only Lean; kernel changes run host and boot
+  tests but not Lean; workflow changes run everything. If the changed paths
+  cannot be listed, everything runs.
+- The proof job always restores the latest checked .lake/build (no more
+  from-scratch rebuilds on main). The lakefile no longer lists every
+  certificate as a library-wide input, so adding a certificate no longer
+  invalidates every module; tools/invalidate_certificate_modules.py instead
+  drops the cached result of exactly the modules that embed a changed .hex.
+- tools/check_ci_outcomes.py requires out-of-scope steps to be skipped and
+  still requires every in-scope step to succeed.
+
+Native setup, assembly, linking and certificate binding run for host or
+boot changes, including .hex changes. Proof-only and documentation-only
+runs retain named scope checks without running native commands. Missing
+history triggers full validation. Cache comparisons use the restored
+manifest, including when the latest successful cache predates the parent.
+
+Validation: 20e0371 failed the obsolete QEMU condition assertion. The
+corrected workflow requires both build success and boot scope. Consult
+Actions for the new head. No local validation was run.
+
+Run 50407429091 restored lean-action's built-in Lake cache after the
+certificate invalidator. Disable that second restore and version the
+explicit cache namespace so no such entry is reused. The first build
+per cache scope may therefore be cold. Include the QEMU init fixture
+sources and imported ELF generators among boot inputs.
+
+The host audit and boot groups both invoked the workflow, auto-merge and
+scope tests. Keep the boot invocations and count every group in the
+exactly-once check. A temporary Git fixture covers a rename into docs,
+a multi-commit push and unavailable history.
+
+For changes limited to certificates, verifier code and their proofs or
+documentation, run native binding and the artifact verifier suite directly.
+The gate checks the verifier result and requires unrelated groups to skip.
+Any additional native input selects the normal host groups.

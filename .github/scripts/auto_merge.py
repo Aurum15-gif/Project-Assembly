@@ -129,7 +129,7 @@ def dispatch_main_validation(
     api_url: str = API_URL,
     opener=None,
 ) -> None:
-    """Start a full validation run on main after a merge.
+    """Select validation for the squash commit on main after a merge.
 
     A squash merge made with the workflow token does not trigger push
     workflows, so main would otherwise never be validated or rebuild the
@@ -144,7 +144,7 @@ def dispatch_main_validation(
         body={"ref": "main"},
         opener=opener,
     )
-    print("Started full validation of main.")
+    print("Started change-scoped validation of main.")
 
 
 def main() -> int:
