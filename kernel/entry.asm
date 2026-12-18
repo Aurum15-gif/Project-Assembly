@@ -12457,8 +12457,10 @@ kernel_run_init:
     xor r9d, r9d
     call kernel_elf64_apply_relative_relocations
     test eax, eax
-    jnz .init_failed_status
-
+    jz .init_main_relocation_ok
+    add ebx, eax
+    jmp .init_failed_status
+.init_main_relocation_ok:
     mov ebx, 0x48D
     mov rdi, [r12 + EXT4_NODE.data]
     lea rsi, [rel kernel_elf64_interpreter_plan]
@@ -12468,8 +12470,10 @@ kernel_run_init:
     mov r9d, 1
     call kernel_elf64_apply_relative_relocations
     test eax, eax
-    jnz .init_failed_status
-
+    jz .init_interpreter_relocation_ok
+    add ebx, eax
+    jmp .init_failed_status
+.init_interpreter_relocation_ok:
     ; M605: construct the main executable's Linux entry stack over the
     ; combined backing, then map both images and all process reserves into
     ; one verified inactive root. The interpreter is not entered yet.
