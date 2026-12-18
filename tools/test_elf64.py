@@ -9,7 +9,7 @@ from dataclasses import replace
 from elf64_model import ELF64_ET_DYN, inspect_elf64_metadata
 from inspect_debian_elf import inspect_debian_root
 from elf64_model import (
-    ELF64_DYN_LOAD_BASE, ELF64_PT_DYNAMIC, ELF64_PT_INTERP,
+    ELF64_DYN_LOAD_BASE, ELF64_PT_DYNAMIC, ELF64_PT_INTERP, copy_interpreter_path,
     ELF64_PF_R, ELF64_PF_W, ELF64_PF_X,
 )
 
@@ -10081,6 +10081,13 @@ class DynamicElfMetadataTests(unittest.TestCase):
             image[0x1100:0x1100 + len(interpreter)] = interpreter
         image[0x1200:0x1210] = bytes(16)
         return image
+
+    def test_copies_validated_interpreter_path_with_nul_and_capacity(self):
+        metadata = inspect_elf64_metadata(self._dynamic_image())
+        copied = copy_interpreter_path(metadata, 4096)
+        self.assertEqual(copied, b"/lib64/ld-linux-x86-64.so.2\\0")
+        with self.assertRaisesRegex(ValueError, "capacity"):
+            copy_interpreter_path(metadata, len(copied) - 1)
 
     def test_inspects_debian_style_et_exec_interpreter_and_dynamic_segment(self):
         metadata = inspect_elf64_metadata(self._dynamic_image())
