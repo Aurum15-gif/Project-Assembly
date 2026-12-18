@@ -19,7 +19,7 @@ CPL3, prints PA_INIT_PROBE_OK and exits with status 6 + argc. The boots:
 - dynamic-interpreter-static (M601): the target exists but is ET_EXEC, so
   the kernel must reject it as an invalid dynamic linker.
 - dynamic-interpreter-valid (M601): the target is a non-nested ET_DYN image;
-  the kernel resolves and validates it, then stops before mapping.
+  the kernel resolves, validates and places it in a disjoint ET_DYN arena, then stops before mapping.
 """
 from __future__ import annotations
 
@@ -55,7 +55,7 @@ MISSING_INTERPRETER_STATUS = 0xB00 | 2
 PT_INTERP_MISSING_STATUS = 0x420 | 2
 PT_INTERP_STATIC_STATUS = 0x450 | 3
 PT_INTERP_PERMISSION_STATUS = 0x430 | 13
-PT_INTERP_VALIDATED_STATUS = 0x460 | 3
+PT_INTERP_PLACED_STATUS = 0x470 | 3
 PT_INTERP_PATH = b"/lib64/ld-linux-x86-64.so.2\x00"
 SCRIPT = b"#!/init-link -x  y \nthe probe ignores this line\n"
 MISSING_INTERPRETER_SCRIPT = b"#!/missing/sh\n"
