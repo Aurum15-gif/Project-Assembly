@@ -120,6 +120,7 @@ class PageSegment:
     memory_size: int
     first_page_offset: int
     map_flags: int
+    source_index: int = 0
 
 
 @dataclass(frozen=True)
@@ -1194,27 +1195,33 @@ def combine_page_plans(main: PagePlan, interpreter: PagePlan) -> PagePlan:
     if not entry_is_executable(main) or not entry_is_executable(interpreter):
         raise ElfPlanError(ELF64_STATUS_INVALID, "main/interpreter entry is not executable")
 
+    if any(segment.source_index != 0 for segment in (*main.segments, *interpreter.segments)):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "input page plans already carry a source index")
+    interpreter_segments = tuple(replace(segment, source_index=1) for segment in interpreter.segments)
     return PagePlan(
         max(main.image_size, interpreter.image_size),
         main.entry_point,
         page_sum,
-        all_segments,
+        main.segments + interpreter_segments,
     )
 
 
-def materialize_page_backing(image: bytes | bytearray | memoryview, plan: PagePlan) -> tuple[bytes, ...]:
-    """Create zero-filled page extents and copy each segment's exact file bytes.
+def materialize_page_backing_sources(
+    sources: tuple[bytes | bytearray | memoryview, ...] | list[bytes | bytearray | memoryview],
+    plan: PagePlan,
+) -> tuple[bytes, ...]:
+    """Materialize a combined plan from its per-segment source image.
 
-    This reference model mirrors the kernel's physical-backing population
-    order: every allocated page starts zero, then only p_filesz bytes are
-    copied at p_vaddr's offset in the first page. File/BSS padding therefore
-    remains zero. Physical allocation and alias proof remain kernel duties.
+    Every extent starts zero-filled. Only the segment's exact file bytes are
+    copied at its first-page offset; BSS, prefix and page padding remain zero.
     """
-    data = memoryview(image)
     if not isinstance(plan, PagePlan) or plan.image_size < ELF64_EHDR_SIZE:
         raise ElfPlanError(ELF64_STATUS_INVALID, "invalid ELF64 page plan")
-    if len(data) < plan.image_size:
-        raise ElfPlanError(ELF64_STATUS_BOUNDS, "source image is shorter than the validated plan")
+    if not isinstance(sources, (tuple, list)) or not 1 <= len(sources) <= 2:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "invalid ELF64 backing source table")
+    images = tuple(memoryview(source) for source in sources)
+    if any(len(image) < ELF64_EHDR_SIZE for image in images):
+        raise ElfPlanError(ELF64_STATUS_BOUNDS, "a backing source is shorter than an ELF header")
     if not plan.segments or len(plan.segments) > ELF64_MAX_LOAD_SEGMENTS:
         raise ElfPlanError(ELF64_STATUS_INVALID, "invalid ELF64 page-plan segment count")
     if plan.total_page_count <= 0 or plan.total_page_count > ELF64_MAX_USER_PAGES:
@@ -1226,17 +1233,20 @@ def materialize_page_backing(image: bytes | bytearray | memoryview, plan: PagePl
         if not isinstance(segment, PageSegment):
             raise ElfPlanError(ELF64_STATUS_INVALID, "invalid ELF64 page-plan segment")
         if (
-            segment.page_count <= 0
+            segment.source_index < 0 or segment.source_index >= len(images)
+            or segment.page_count <= 0
             or segment.first_page_offset < 0
             or segment.first_page_offset >= ELF64_PAGE_SIZE
+            or segment.file_offset < 0
             or segment.file_size < 0
             or segment.memory_size <= 0
             or segment.file_size > segment.memory_size
         ):
             raise ElfPlanError(ELF64_STATUS_INVALID, "invalid ELF64 backing extent")
+        source = images[segment.source_index]
         file_end = segment.file_offset + segment.file_size
-        if segment.file_offset < 0 or file_end > plan.image_size or file_end < segment.file_offset:
-            raise ElfPlanError(ELF64_STATUS_BOUNDS, "ELF64 backing file extent exceeds image")
+        if file_end >= (1 << 64) or file_end > len(source):
+            raise ElfPlanError(ELF64_STATUS_BOUNDS, "ELF64 backing file extent exceeds source image")
         page_bytes = segment.page_count * ELF64_PAGE_SIZE
         memory_end = segment.first_page_offset + segment.memory_size
         if memory_end > page_bytes or memory_end <= segment.first_page_offset:
@@ -1247,7 +1257,7 @@ def materialize_page_backing(image: bytes | bytearray | memoryview, plan: PagePl
 
         extent = bytearray(page_bytes)
         if segment.file_size:
-            file_bytes = data[segment.file_offset:file_end]
+            file_bytes = source[segment.file_offset:file_end]
             if len(file_bytes) != segment.file_size:
                 raise ElfPlanError(ELF64_STATUS_BOUNDS, "short ELF64 file-backed segment")
             start = segment.first_page_offset
@@ -1257,6 +1267,13 @@ def materialize_page_backing(image: bytes | bytearray | memoryview, plan: PagePl
     if total_pages != plan.total_page_count:
         raise ElfPlanError(ELF64_STATUS_INVALID, "ELF64 total page count disagrees with segments")
     return tuple(extents)
+
+
+def materialize_page_backing(image: bytes | bytearray | memoryview, plan: PagePlan) -> tuple[bytes, ...]:
+    """Single-image compatibility wrapper for the multi-source materializer."""
+    if not isinstance(plan, PagePlan) or len(memoryview(image)) < plan.image_size:
+        raise ElfPlanError(ELF64_STATUS_BOUNDS, "source image is shorter than the validated plan")
+    return materialize_page_backing_sources((image,), plan)
 
 
 @dataclass(frozen=True)

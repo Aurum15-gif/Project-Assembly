@@ -10,8 +10,10 @@ from elf64_model import ELF64_ET_DYN, inspect_elf64_metadata
 from inspect_debian_elf import inspect_debian_root
 from elf64_model import (
     ELF64_DYN_LOAD_BASE, ELF64_INTERP_LOAD_BASE, ELF64_PROCESS_HEAP_PAGE_COUNT, ELF64_MAX_USER_PAGES,
-    ELF64_PROCESS_MMAP_BASE, ELF64_PAGE_SIZE, ELF64_PT_DYNAMIC, ELF64_PT_INTERP,
+    ELF64_PROCESS_MMAP_BASE, ELF64_PAGE_SIZE, ELF64_EHDR_SIZE, ELF64_PHDR_SIZE,
+    ELF64_PT_DYNAMIC, ELF64_PT_INTERP,
     copy_interpreter_path, combine_page_plans, place_interpreter_plan, validate_interpreter_pair,
+    materialize_page_backing_sources,
     ELF64_PF_R, ELF64_PF_W, ELF64_PF_X,
 )
 
@@ -1324,7 +1326,7 @@ class Elf64CombinedPagePlanTests(unittest.TestCase):
         self.assertEqual(combined.entry_point, main.entry_point)
         self.assertEqual(combined.image_size, max(main.image_size, interpreter.image_size))
         self.assertEqual(combined.total_page_count, main.total_page_count + interpreter.total_page_count)
-        self.assertEqual(combined.segments, main.segments + interpreter.segments)
+        self.assertEqual(combined.segments, main.segments + tuple(replace(segment, source_index=1) for segment in interpreter.segments))
 
     def test_rejects_cross_image_page_overlap(self) -> None:
         main = build_page_plan(build_load_plan(make_dynamic_pie()))
@@ -1366,6 +1368,56 @@ class Elf64CombinedPagePlanTests(unittest.TestCase):
                 replace(main, total_page_count=ELF64_MAX_USER_PAGES),
                 interpreter,
             )
+
+
+class Elf64MultiSourceBackingTests(unittest.TestCase):
+    def test_combined_plan_copies_each_image_from_its_own_source(self) -> None:
+        main_image = make_dynamic_pie()
+        main_image.extend(bytes(0x300))
+        interpreter_image = make_dynamic_pie(interpreter=None)
+        struct.pack_into("<Q", interpreter_image, ELF64_EHDR_SIZE + ELF64_PHDR_SIZE + 40, 0x180)
+        main = build_page_plan(build_load_plan(main_image))
+        interpreter = build_page_plan(
+            place_interpreter_plan(
+                build_load_plan(main_image),
+                build_load_plan(interpreter_image),
+            )
+        )
+        combined = combine_page_plans(main, interpreter)
+        self.assertEqual([segment.source_index for segment in combined.segments], [0, 0, 1, 1])
+        backing = materialize_page_backing_sources((main_image, interpreter_image), combined)
+        for segment, extent in zip(combined.segments, backing, strict=True):
+            source = (main_image, interpreter_image)[segment.source_index]
+            start = segment.first_page_offset
+            self.assertEqual(
+                extent[start:start + segment.file_size],
+                source[segment.file_offset:segment.file_offset + segment.file_size],
+            )
+            self.assertEqual(
+                extent[start + segment.file_size:start + segment.memory_size],
+                bytes(segment.memory_size - segment.file_size),
+            )
+            self.assertEqual(extent[:start], bytes(start))
+            self.assertEqual(
+                extent[start + segment.memory_size:],
+                bytes(len(extent) - start - segment.memory_size),
+            )
+
+    def test_multi_source_backing_rejects_missing_or_short_source(self) -> None:
+        main_image = make_dynamic_pie()
+        interpreter_image = make_dynamic_pie(interpreter=None)
+        main = build_page_plan(build_load_plan(main_image))
+        interpreter = build_page_plan(
+            place_interpreter_plan(
+                build_load_plan(main_image),
+                build_load_plan(interpreter_image),
+            )
+        )
+        combined = combine_page_plans(main, interpreter)
+        with self.assertRaises(ElfPlanError):
+            materialize_page_backing_sources((main_image,), combined)
+        with self.assertRaises(ElfPlanError):
+            materialize_page_backing_sources((main_image, interpreter_image[:0x20FF]), combined)
 
 
 class ProcessStartTests(unittest.TestCase):

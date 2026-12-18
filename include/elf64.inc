@@ -259,6 +259,9 @@ struc ELF64_PAGE_SEGMENT
     .memory_size:       resq 1
     .first_page_offset: resd 1
     .map_flags:         resd 1
+    ; Index into ELF64_BACKING_SOURCE_TABLE; zero is the main executable.
+    .source_index:      resd 1
+    .reserved:          resd 1
 endstruc
 
 struc ELF64_PAGE_PLAN
@@ -278,10 +281,10 @@ endstruc
 %if ELF64_LOAD_PLAN.segments != 80 || ELF64_LOAD_PLAN_size != 848
     %error "ELF64 load-plan ABI changed"
 %endif
-%if ELF64_PAGE_SEGMENT_size != 56
+%if ELF64_PAGE_SEGMENT_size != 64
     %error "ELF64 page-segment ABI changed"
 %endif
-%if ELF64_PAGE_PLAN.segments != 48 || ELF64_PAGE_PLAN_size != 944
+%if ELF64_PAGE_PLAN.segments != 48 || ELF64_PAGE_PLAN_size != 1072
     %error "ELF64 page-plan ABI changed"
 %endif
 
@@ -348,6 +351,27 @@ endstruc
 
 %if ELF64_BACKING_CONTEXT_size != 48
     %error "ELF64 backing-context ABI changed"
+%endif
+
+; Optional two-image source table for a combined main/interpreter page plan.
+; Source index 0 is the main executable; index 1 is the dynamic interpreter.
+%define ELF64_BACKING_SOURCE_TABLE_VALID 1
+%define ELF64_BACKING_SOURCE_COUNT 2
+
+struc ELF64_BACKING_SOURCE
+    .image_base: resq 1
+    .image_size: resq 1
+endstruc
+
+struc ELF64_BACKING_SOURCE_TABLE
+    .source_count: resd 1
+    .flags:        resd 1
+    .reserved:     resq 1
+    .sources:      resb ELF64_BACKING_SOURCE_COUNT * ELF64_BACKING_SOURCE_size
+endstruc
+
+%if ELF64_BACKING_SOURCE_size != 16 || ELF64_BACKING_SOURCE_TABLE_size != 48
+    %error "ELF64 backing-source ABI changed"
 %endif
 
 ; M209 process-root mapping smoke inputs. All pointers refer to kernel-owned

@@ -82,11 +82,11 @@ class InitVerdictTests(unittest.TestCase):
         self.assertEqual(DYNAMIC_STATIC_CASE.failure_status, PT_INTERP_STATIC_STATUS)
         self.assertEqual(DYNAMIC_PERMISSION_CASE.failure_status, PT_INTERP_PERMISSION_STATUS)
         self.assertEqual(DYNAMIC_VALID_CASE.failure_status, PT_INTERP_COMBINED_STATUS)
-        self.assertEqual((PT_INTERP_MISSING_STATUS, PT_INTERP_STATIC_STATUS, PT_INTERP_PERMISSION_STATUS, PT_INTERP_COMBINED_STATUS), (0x422, 0x453, 0x43D, 0x483))
+        self.assertEqual((PT_INTERP_MISSING_STATUS, PT_INTERP_STATIC_STATUS, PT_INTERP_PERMISSION_STATUS, PT_INTERP_COMBINED_STATUS), (0x422, 0x453, 0x43D, 0x484))
         self.assertIsNone(check_case(DYNAMIC_MISSING_CASE, failed(0x422), "FATAL"))
         self.assertIsNone(check_case(DYNAMIC_STATIC_CASE, failed(0x453), "FATAL"))
         self.assertIsNone(check_case(DYNAMIC_PERMISSION_CASE, failed(0x43D), "FATAL"))
-        self.assertIsNone(check_case(DYNAMIC_VALID_CASE, failed(0x483), "FATAL"))
+        self.assertIsNone(check_case(DYNAMIC_VALID_CASE, failed(0x484), "FATAL"))
         self.assertIn("failure status", check_case(DYNAMIC_VALID_CASE, failed(0x423), "FATAL"))
 
     def test_reported_value_reads_the_hex_word_after_a_marker(self) -> None:

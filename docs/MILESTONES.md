@@ -687,5 +687,7 @@ Notes:
 | M598 | Certify linked ELF initial-stack AT_BASE store | [progress note](progress/assembly-m598-progress-info.txt) |
 | M599 | Carry interpreter base through the initial-stack AT_BASE field | [progress note](progress/assembly-m599-progress-info.txt) |
 | M600 | Copy the validated PT_INTERP path into kernel memory | [progress note](progress/assembly-m600-progress-info.txt) |
-| M601 | Resolve and validate PT_INTERP target through ext4 | [progress note](progress/assembly-m601-progress-info.txt) |\n| M602 | Place the dynamic interpreter in a disjoint user arena | [progress note](progress/assembly-m602-progress-info.txt) |
+| M601 | Resolve and validate PT_INTERP target through ext4 | [progress note](progress/assembly-m601-progress-info.txt) |
+| M602 | Place the dynamic interpreter in a disjoint user arena | [progress note](progress/assembly-m602-progress-info.txt) |
 | M603 | Combine main and interpreter process page plans | [progress note](progress/assembly-m603-progress-info.txt) |
+| M604 | Materialize main and interpreter image backing from separate sources | [progress note](progress/assembly-m604-progress-info.txt) |

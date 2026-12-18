@@ -3029,6 +3029,26 @@ constitute a machine-checked refinement proof of the helper. The helper's
 register/control-flow behavior, input-pointer provenance and full range-scan
 implementation remain outside Lean coverage. M603 closes the documented
 prerequisite of constructing one disjoint page plan for both images and the
-main process reserves; M604 must still materialize both images' backing in a
-single allocator-generation/page-access registry operation. No claim is made
-that dynamic linking or the ELF loader is formally verified.
+main process reserves. M604 now materializes both images' backing in one
+allocator-generation/page-access registry operation; process-root mapping,
+relocations and interpreter entry remain outside this milestone. No claim is
+made that dynamic linking or the ELF loader is formally verified.
+
+
+## M604 multi-image ELF backing
+
+M604 adds a per-page-segment source index and a bounded two-entry source table.
+The linked NASM materializer is exercised by the real dynamic init path
+against the main executable and its separately resolved interpreter. The
+path verifies one combined allocation/page-access generation, exact source
+bounds for each segment, direct-map alias registration, zero initialization,
+file-byte equality, BSS zeroes and page padding. Python reference tests check
+the same source selection and short-source rejection.
+
+There is not yet a Lean implementation-refinement theorem for the multi-source
+materializer or its allocator/page-access interactions. The NASM register
+setup, source-table provenance, loop/control-flow, allocator ownership,
+generation transitions, direct-map resolution, memory writes and hardware
+semantics remain trusted/unproved components. The QEMU regression is runtime
+evidence, not a formal proof. No claim is made that ELF backing or dynamic
+linking is formally verified.
