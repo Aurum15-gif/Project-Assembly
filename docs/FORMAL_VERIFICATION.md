@@ -3260,3 +3260,12 @@ recorded refinement proof.
 hold at the direct-map entry too, with the same trusted components and
 premises. No Lean source changes.
 
+## Shared x86 subset and canonical-address check (M619)
+
+`X86Subset.lean` is a shared decoder and executor for register-only
+instructions on RAX–RDI, CMP/MOV/SUB/XOR, SHL/SAR by CL, forward rel8 Jcc and
+RET, modeling ZF and CF only; unmodeled bytes fault. `PagingCanonical.lean`
+uses it to prove all 40 bytes of `paging_smp_is_canonical`: it returns 1
+exactly for width 48 or 57 and an address canonical for that width. Trusted:
+the subset's decoder and effects, the assembler, post-link binding and RET.
+

@@ -1,0 +1,149 @@
+/-!
+# A small decoded x86-64 subset shared by whole-function proofs
+
+Register-only instructions on the eight legacy registers (no REX.R/REX.B),
+forward rel8 conditional branches and RET. A proof certifies a function's
+exact bytes, then runs `run` over those bytes: the decoder rejects every byte
+pattern it does not model, so an unmodeled instruction ends in `fault`.
+
+Trusted: the decoder and the instruction effects below, checked by hand
+against the Intel SDM. Only ZF and CF are modeled; SF/OF/PF/AF are not, so a
+function whose branches read them cannot be proved with this module.
+Register numbers: 0 RAX, 1 RCX, 2 RDX, 3 RBX, 4 RSP, 5 RBP, 6 RSI, 7 RDI.
+-/
+
+namespace ProjectAssembly.X86Subset
+
+def W64 : Nat := 2 ^ 64
+def W32 : Nat := 2 ^ 32
+
+inductive Cond where
+  | z | nz | b | a | ae
+  deriving DecidableEq
+
+inductive Instr where
+  | cmpR32Imm8 (r imm : Nat)      -- 83 /7 ib, mod=11, imm < 128
+  | cmpR64R64 (dst src : Nat)     -- REX.W 39 /r, mod=11
+  | movR64R64 (dst src : Nat)     -- REX.W 89 /r, mod=11
+  | movR32Imm (r imm : Nat)       -- B8+r id
+  | subR32R32 (dst src : Nat)     -- 29 /r, mod=11
+  | xorR32R32 (dst src : Nat)     -- 31 /r, mod=11
+  | shlR64Cl (r : Nat)            -- REX.W D3 /4, mod=11
+  | sarR64Cl (r : Nat)            -- REX.W D3 /7, mod=11
+  | jcc (c : Cond) (rel : Nat)    -- 7x rel8, forward only
+  | ret                           -- C3
+  deriving DecidableEq
+
+def le32 (b0 b1 b2 b3 : Nat) : Nat := b0 + 256 * (b1 + 256 * (b2 + 256 * b3))
+
+/-- ModRM fields for a register-direct operand (mod = 11). -/
+def modrmReg (m : Nat) : Nat := (m / 8) % 8
+def modrmRm (m : Nat) : Nat := m % 8
+def isRegDirect (m : Nat) : Bool := decide (192 ≤ m ∧ m < 256)
+
+def decode : List Nat → Option (Instr × Nat)
+  | 0x48 :: 0x39 :: m :: _ =>
+      if isRegDirect m then some (.cmpR64R64 (modrmRm m) (modrmReg m), 3) else none
+  | 0x48 :: 0x89 :: m :: _ =>
+      if isRegDirect m then some (.movR64R64 (modrmRm m) (modrmReg m), 3) else none
+  | 0x48 :: 0xD3 :: m :: _ =>
+      if isRegDirect m ∧ modrmReg m = 4 then some (.shlR64Cl (modrmRm m), 3)
+      else if isRegDirect m ∧ modrmReg m = 7 then some (.sarR64Cl (modrmRm m), 3)
+      else none
+  | 0x83 :: m :: imm :: _ =>
+      if isRegDirect m ∧ modrmReg m = 7 ∧ imm < 128 then some (.cmpR32Imm8 (modrmRm m) imm, 3)
+      else none
+  | 0x29 :: m :: _ =>
+      if isRegDirect m then some (.subR32R32 (modrmRm m) (modrmReg m), 2) else none
+  | 0x31 :: m :: _ =>
+      if isRegDirect m then some (.xorR32R32 (modrmRm m) (modrmReg m), 2) else none
+  | 0x74 :: d :: _ => if d < 128 then some (.jcc .z d, 2) else none
+  | 0x75 :: d :: _ => if d < 128 then some (.jcc .nz d, 2) else none
+  | 0x72 :: d :: _ => if d < 128 then some (.jcc .b d, 2) else none
+  | 0x77 :: d :: _ => if d < 128 then some (.jcc .a d, 2) else none
+  | 0x73 :: d :: _ => if d < 128 then some (.jcc .ae d, 2) else none
+  | 0xC3 :: _ => some (.ret, 1)
+  | b :: i0 :: i1 :: i2 :: i3 :: _ =>
+      if 0xB8 ≤ b ∧ b < 0xC0 then some (.movR32Imm (b - 0xB8) (le32 i0 i1 i2 i3), 5) else none
+  | _ => none
+
+/-- Instruction fetch at a byte offset, kept as its own definition so proofs
+rewrite each fetch with a decoded-instruction lemma. -/
+def fetch (code : List Nat) (pc : Nat) : Option (Instr × Nat) := decode (code.drop pc)
+
+structure State where
+  reg : Nat → Nat
+  zf : Bool
+  cf : Bool
+  pc : Nat
+  halted : Bool
+  fault : Bool
+
+def setReg (f : Nat → Nat) (r v : Nat) : Nat → Nat :=
+  fun i => if i = r then v else f i
+
+def taken (c : Cond) (s : State) : Bool :=
+  match c with
+  | .z => s.zf
+  | .nz => !s.zf
+  | .b => s.cf
+  | .a => !s.cf && !s.zf
+  | .ae => !s.cf
+
+/-- Arithmetic right shift of a 64-bit value by 0 < c < 64. -/
+def sar64 (v c : Nat) : Nat :=
+  if v < 2 ^ 63 then v / 2 ^ c else v / 2 ^ c + (2 ^ 64 - 2 ^ (64 - c))
+
+/-- One instruction. 32-bit destinations zero-extend. CMP and SUB set ZF/CF
+from the unsigned comparison of the masked operands. Shifts by CL mask the
+count to six bits and leave flags unchanged for a zero count; otherwise CF is
+the last bit shifted out and ZF reflects the result. -/
+def step (code : List Nat) (s : State) : State :=
+  if s.halted then s else
+  match fetch code s.pc with
+  | none => { s with halted := true, fault := true }
+  | some (i, len) =>
+    let next := s.pc + len
+    match i with
+    | .cmpR32Imm8 r imm =>
+      let a := s.reg r % W32
+      { s with zf := decide (a = imm), cf := decide (a < imm), pc := next }
+    | .cmpR64R64 dst src =>
+      let a := s.reg dst % W64
+      let b := s.reg src % W64
+      { s with zf := decide (a = b), cf := decide (a < b), pc := next }
+    | .movR64R64 dst src => { s with reg := setReg s.reg dst (s.reg src % W64), pc := next }
+    | .movR32Imm r imm => { s with reg := setReg s.reg r imm, pc := next }
+    | .subR32R32 dst src =>
+      let a := s.reg dst % W32
+      let b := s.reg src % W32
+      let res := (a + W32 - b) % W32
+      { s with reg := setReg s.reg dst res, zf := decide (res = 0), cf := decide (a < b), pc := next }
+    | .xorR32R32 dst src =>
+      let res := if dst = src then 0 else (s.reg dst % W32) ^^^ (s.reg src % W32)
+      { s with reg := setReg s.reg dst res, zf := decide (res = 0), cf := false, pc := next }
+    | .shlR64Cl r =>
+      let c := s.reg 1 % 64
+      if c = 0 then { s with pc := next } else
+      let full := (s.reg r % W64) * 2 ^ c
+      let res := full % W64
+      { s with reg := setReg s.reg r res, cf := decide ((full / W64) % 2 = 1),
+               zf := decide (res = 0), pc := next }
+    | .sarR64Cl r =>
+      let c := s.reg 1 % 64
+      if c = 0 then { s with pc := next } else
+      let v := s.reg r % W64
+      let res := sar64 v c
+      { s with reg := setReg s.reg r res, cf := decide ((v / 2 ^ (c - 1)) % 2 = 1),
+               zf := decide (res = 0), pc := next }
+    | .jcc c d => { s with pc := if taken c s then next + d else next }
+    | .ret => { s with halted := true }
+
+def run (code : List Nat) : Nat → State → State
+  | 0, s => s
+  | n + 1, s => run code n (step code s)
+
+def entry (reg : Nat → Nat) (zf cf : Bool) : State :=
+  { reg := reg, zf := zf, cf := cf, pc := 0, halted := false, fault := false }
+
+end ProjectAssembly.X86Subset
