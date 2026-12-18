@@ -90,7 +90,7 @@ direct_map_install_bucket_delta:
     test r8d, r8d
     jz .bucket_clamp_done
     inc r10
-    jc .bucket_none
+    jz .bucket_none                    ; INC leaves CF unchanged; ZF marks the wrap to zero
     cmp r11, r10
     jae .bucket_clamp_done
     mov r11, r10

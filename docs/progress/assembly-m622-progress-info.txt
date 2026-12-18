@@ -1,0 +1,21 @@
+# M622 — Fix the previous-bucket wrap check in both bucket-delta helpers
+
+Found while preparing proofs for the verification freeze. In
+boot_map_bucket_delta and direct_map_install_bucket_delta, the
+previous-bucket clamp did `inc r10; jc ...`. INC does not update CF, and the
+preceding `test r8d, r8d` clears it, so the wrap branch could never be taken:
+a previous last bucket of 2^64-1 wrapped to zero and the helper counted the
+whole interval again instead of adding nothing, contrary to the reference
+model in tools/test_direct_map_install.py.
+
+The fix keeps INC and branches on ZF (`jz`), which INC does set when the
+result wraps to zero. It changes exactly one byte in each function (0x72 to
+0x74) and no instruction lengths, so no other code or certificate moves.
+The wrap case is not reachable from current callers (a last bucket is at
+most (2^64-2) >> shift), so boot behaviour is unchanged.
+
+tools/test_bucket_delta_native.py extracts both helpers from source,
+assembles them, calls them natively and compares RAX with the model across
+shifts, interval positions and previous buckets, including 2^64-1.
+
+Validation: exact-head GitHub Actions (no local checks, per AGENTS.md).

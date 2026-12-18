@@ -693,7 +693,7 @@ boot_map_bucket_delta:
     test r8d, r8d
     jz .bucket_first
     inc r10
-    jc .bucket_zero
+    jz .bucket_zero                    ; INC leaves CF unchanged; ZF marks the wrap to zero
     cmp r11, r10
     jae .bucket_first
     mov r11, r10
