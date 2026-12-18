@@ -257,7 +257,7 @@ def build_load_plan(image: bytes | bytearray | memoryview) -> LoadPlan:
             else:
                 if dynamic_offset is not None:
                     raise ElfPlanError(ELF64_STATUS_INVALID, "duplicate PT_DYNAMIC")
-                if p_filesz == 0 or p_filesz > p_memsz or (p_filesz % 16) != 0:
+                if p_filesz == 0 or p_filesz != p_memsz or (p_filesz % 16) != 0:
                     raise ElfPlanError(ELF64_STATUS_INVALID, "invalid PT_DYNAMIC extent")
                 dynamic_vaddr = p_vaddr + load_bias
                 if dynamic_vaddr < p_vaddr or dynamic_vaddr + p_memsz > ELF64_USER_ADDRESS_LIMIT:
