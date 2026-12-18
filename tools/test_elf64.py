@@ -10355,7 +10355,13 @@ class Ext4DirectoryEntryTests(unittest.TestCase):
 class DynamicElfMetadataTests(unittest.TestCase):
     @staticmethod
     def _dynamic_image(*, elf_type=ELF64_ET_EXEC, interpreter=b"/lib64/ld-linux-x86-64.so.2\x00"):
-        loads = [DEFAULT_LOAD]
+        # Keep PT_DYNAMIC and PT_INTERP inside the file-backed PT_LOAD range,
+        # with matching file/virtual offsets as required by ELF program headers.
+        loads = [dict(
+            DEFAULT_LOAD, p_type=ELF64_PT_LOAD, p_flags=ELF64_PF_R | ELF64_PF_X,
+            p_offset=0, p_vaddr=0x400000, p_filesz=0x1300, p_memsz=0x1300,
+            p_align=0x1000,
+        )]
         if interpreter is not None:
             loads.append(dict(
                 DEFAULT_LOAD, p_type=ELF64_PT_INTERP, p_flags=ELF64_PF_R,

@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from elf64_model import ELF64_ET_DYN, ELF64_ET_EXEC, ElfPlanError, inspect_elf64_metadata
+from dynamic_elf_inspector import inspect_dynamic_contract
 
 
 MAX_IMAGE_BYTES = 64 * 1024 * 1024
@@ -79,16 +80,19 @@ def inspect_debian_root(root_path: Path) -> tuple[str, str]:
     if loader.interpreter_path is not None:
         raise ValueError("the dynamic linker unexpectedly declares another interpreter")
 
+    init_contract = inspect_dynamic_contract(init_bytes)
+    loader_contract = inspect_dynamic_contract(loader_bytes)
     init_kind = "ET_EXEC" if init.elf_type == ELF64_ET_EXEC else "ET_DYN"
     init_report = (
         f"/sbin/init: {init_kind} entry=0x{init.entry_point:x} "
         f"PT_LOAD={init.load_segment_count} PT_DYNAMIC=yes "
-        f"PT_INTERP={init.interpreter_path.decode('ascii')}"
+        f"PT_INTERP={init.interpreter_path.decode('ascii')} "
+        f"{init_contract.report()}"
     )
     loader_report = (
         f"{init.interpreter_path.decode('ascii')}: ET_DYN "
         f"entry=0x{loader.entry_point:x} PT_LOAD={loader.load_segment_count} "
-        "PT_DYNAMIC=yes PT_INTERP=none"
+        f"PT_DYNAMIC=yes PT_INTERP=none {loader_contract.report()}"
     )
     return init_report, loader_report
 
