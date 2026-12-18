@@ -679,14 +679,6 @@ kernel_elf64_test_dynamic_plan:
     ret
 
 
-; System V AMD64 ABI:
-;   RDI = kernel-owned, previously validated ELF64_LOAD_PLAN
-;   RSI = writable, 16-byte-aligned ELF64_PAGE_PLAN
-; Returns EAX = ELF64_STATUS_*.
-;
-; Convert byte extents to independent 4-KiB user mappings. Segments whose
-; byte ranges are disjoint but whose rounded page extents overlap are rejected:
-; the first mapper never guesses how to merge page-level permissions.
 ; Copy the validated PT_INTERP byte range into a bounded kernel-owned path
 ; buffer. The caller must pass a load plan returned by kernel_elf64_build_plan.
 ; RDI = image bytes, RSI = ELF64_LOAD_PLAN, RDX = destination, RCX = capacity.
@@ -714,10 +706,10 @@ kernel_elf64_copy_interpreter_path:
     jc .copy_interp_bounds
     cmp rax, r10
     ja .copy_interp_bounds
-    cmp byte [rdi + rax - 1], 0
-    jne .copy_interp_invalid
     add rdi, r9
     jc .copy_interp_bounds
+    cmp byte [rdi + r8 - 1], 0
+    jne .copy_interp_invalid
     mov rsi, rdi
     mov rdi, rdx
     mov rcx, r8
@@ -740,6 +732,14 @@ kernel_elf64_copy_interpreter_path:
     ret
 
 
+; System V AMD64 ABI:
+;   RDI = kernel-owned, previously validated ELF64_LOAD_PLAN
+;   RSI = writable, 16-byte-aligned ELF64_PAGE_PLAN
+; Returns EAX = ELF64_STATUS_*.
+;
+; Convert byte extents to independent 4-KiB user mappings. Segments whose
+; byte ranges are disjoint but whose rounded page extents overlap are rejected:
+; the first mapper never guesses how to merge page-level permissions.
 kernel_elf64_build_page_plan:
     push rbx
     push rbp
