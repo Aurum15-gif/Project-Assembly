@@ -146,7 +146,9 @@ validates the request. Successful flushes finish with MFENCE before the
 handler publishes its acknowledgement. Unsupported global flushes fail
 without substituting a single-context reload.
 
-The caller holds the owner-verified global lock with IF=0 and has already made
+The Rust shootdown initiator shares its target scan, IPI callback and
+completion logic with the retry path. The caller holds the owner-verified
+global lock with IF=0 and has already made
 the PTE changes under that same lock. A monotonic 64-bit generation is written
 to the shared request record and to every target CPU mailbox before dispatch.
 The target set is derived from the online CPU inventory:
