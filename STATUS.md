@@ -58,7 +58,8 @@ write-once BSP installation of the TLB IPI sender; page-table alias guard and fi
 PCI enumeration and NVMe PCI helpers; every PCIe
 ECAM helper (address, width, UC aperture, ownership, authorization, checked
 reads and probes); LAPIC ownership; mapping publication policy; page-table
-commits (4-KiB, missing-path and 2-MiB, guarded); single-page unmap; local TLB invalidation for page, root and global shootdowns; address-space teardown; ext4 directory
+commits (4-KiB, missing-path and 2-MiB, guarded); single-page unmap; local TLB invalidation for page, root and global shootdowns;
+bounded shootdown polling and late acknowledgement collection; address-space teardown; ext4 directory
 validation and lookup; ext4 extent lookup, inode
 reader and block cache; exclusive MMIO claim registry and mapping authorization;
 PAT and MTRR capture, live snapshot validation and WB and UC range checks;
