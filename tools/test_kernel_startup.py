@@ -75,7 +75,7 @@ class KernelStartupContractTests(unittest.TestCase):
                 self.assertRegex(bss, r"(?m)^\s*alignb\s+\d+")
 
     def test_resolver_diagnostic_records_requested_and_covering_descriptors(self) -> None:
-        paging = (ROOT / "kernel" / "mm" / "paging.asm").read_text(encoding="utf-8")
+        paging = (ROOT / "kernel" / "rust" / "src" / "mm" / "uefi_resolver.rs").read_text(encoding="utf-8")
         for token in (
             "paging_uefi_resolver_diag_stage",
             "paging_uefi_resolver_diag_page",

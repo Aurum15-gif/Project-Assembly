@@ -513,16 +513,15 @@ if "tools/test_page_access.py" not in (ROOT / "Makefile").read_text().split("py_
 
 print("Physical page access: owner-checked verified mapping registry, allocator-epoch invalidation, and guarded page zeroing.")
 
-# Read-only paging context capture, page-table walking, and the UEFI identity
-# resolver. The callback is limited to complete WB-capable descriptor pages and
-# remains read-only; UEFI identity mapping is valid until SetVirtualAddressMap.
+# Read-only paging context capture and page-table walking. The UEFI identity
+# resolver is Rust (kernel/rust/src/mm/uefi_resolver.rs) with unit tests.
 for token in (
     "GLOBAL paging_capture_context", "GLOBAL paging_walk_virtual",
-    "GLOBAL paging_resolve_uefi_identity", "mov rax, cr0", "mov rax, cr3",
+    "mov rax, cr0", "mov rax, cr3",
     "mov rax, cr4", "rdmsr", "PAGING_FLAG_LA57", "PAGING_FLAG_NXE",
     "PAGING_FLAG_PAGE_1G", "PAGING_INFO.root_physical", "PAGING_INFO.level_count", "call r14",
     "PAGING_ERROR_NOT_PRESENT", "PAGING_ERROR_RESERVED", ".walk_huge_leaf",
-    ".walk_finish_leaf", ".walk_noncanonical", ".resolve_descriptor_loop",
+    ".walk_finish_leaf", ".walk_noncanonical",
     "GLOBAL paging_plan_map", "GLOBAL paging_plan_map_4k",
     "PAGING_EDIT_CONTEXT.target_validator", "PAGING_EDIT_CONTEXT.table_resolver",
     "PAGING_MAP_FLAG_WRITE", "PAGING_MAP_FLAG_USER", "PAGING_MAP_FLAG_NX",
@@ -531,11 +530,6 @@ for token in (
     ".plan_check_parent_permissions", "PAGING_PLAN_FLAG_MISSING",
     "PAGING_ERROR_MAP_CONFLICT", "PAGING_ERROR_MAP_PERMISSION",
     "PAGING_INFO.cr3_raw", "PAGING_INFO.reserved", "PAGING_EDIT_PLAN.cr3_raw",
-    "EFI_MEMORY_WB", "EFI_MEMORY_RP", "EFI_MEMORY_NV", "EFI_MEMORY_SP",
-    "EFI_MEMORY_CPU_CRYPTO", "EFI_MEMORY_HOT_PLUGGABLE",
-    "EFI_MEMORY_ISA_VALID", "EFI_ACPI_RECLAIM_MEMORY",
-    "EFI_ACPI_MEMORY_NVS", "BI_MEMORY_MAP", "BI_MEMORY_DESCRIPTOR_SIZE",
-    ".resolve_identity",
 ):
     if token not in (PAGING + MEMORY_INFO):
         raise AssertionError(f"Paging/resolver source is missing: {token}")
