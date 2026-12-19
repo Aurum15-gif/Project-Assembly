@@ -44,6 +44,10 @@ fn plan(
     }
 }
 
+fn supports_invpcid(max_leaf: u32, leaf7_ebx: impl FnOnce() -> u32) -> bool {
+    max_leaf >= 7 && leaf7_ebx() & (1 << 10) != 0
+}
+
 #[cfg(not(test))]
 mod kernel {
     use super::*;
@@ -53,7 +57,7 @@ mod kernel {
         // SAFETY: CPUID is available on x86-64. Check the basic leaf bound first.
         #[allow(unused_unsafe)]
         unsafe {
-            __cpuid_count(0, 0).eax >= 7 && __cpuid_count(7, 0).ebx & (1 << 10) != 0
+            supports_invpcid(__cpuid_count(0, 0).eax, || __cpuid_count(7, 0).ebx)
         }
     }
 
@@ -147,6 +151,14 @@ mod tests {
         assert_eq!(plan(GLOBAL, 0, root, || 0x20, unexpected), Ok(Flush::Reload(0x4000)));
         assert_eq!(plan(GLOBAL, 0, root, || PGE | 0x20, unexpected),
                    Ok(Flush::ToggleGlobals { cr4: PGE | 0x20, cr3: 0x4000 }));
+    }
+
+    #[test]
+    fn invpcid_requires_a_supported_leaf_and_the_exact_feature_bit() {
+        assert!(!supports_invpcid(6, unexpected));
+        assert!(!supports_invpcid(7, || !(1 << 10)));
+        assert!(supports_invpcid(7, || 1 << 10));
+        assert!(supports_invpcid(0x1f, || u32::MAX));
     }
 
     #[test]
