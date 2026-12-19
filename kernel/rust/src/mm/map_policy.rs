@@ -219,9 +219,6 @@ mod kernel {
         fn paging_global_lock_is_owned() -> u32;
         fn paging_smp_mutations_allowed() -> u32;
         fn paging_root_set_validate_locked(info: *const PagingRootSetInfo) -> u32;
-        fn mmio_registry_authorize_mapping(
-            registry: u64, handle: u64, physical: u64, length: u64, flags: u32, cache: u64,
-        ) -> u32;
         fn cache_policy_range_is_uc(cache: u64, physical: u64, length: u64) -> u32;
         fn cache_policy_range_is_wb(cache: u64, physical: u64, length: u64) -> u32;
     }
@@ -285,7 +282,7 @@ mod kernel {
 
         fn authorize(&mut self, registry: u64, handle: u64, physical: u64, length: u64, flags: u32, cache: u64) -> u32 {
             // SAFETY: a read-only registry query under the global lock.
-            unsafe { mmio_registry_authorize_mapping(registry, handle, physical, length, flags, cache) }
+            unsafe { crate::mm::mmio_registry::mmio_registry_authorize_mapping(registry, handle, physical, length, flags, cache) }
         }
 
         fn range_is(&mut self, uc: bool, cache: u64, physical: u64, length: u64) -> u32 {

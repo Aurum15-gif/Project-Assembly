@@ -139,13 +139,6 @@ fn finish(
     ReadResult { status, value: 0 }
 }
 
-#[cfg(not(test))]
-extern "sysv64" {
-    fn mmio_registry_authorize_mapping(
-        registry: u64, handle: u64, base: u64, len: u64, flags: u32, cache: u64,
-    ) -> u32;
-}
-
 /// # Safety
 /// Registry, handle and cache must be live and stable under the paging lock.
 #[cfg(not(test))]
@@ -156,8 +149,7 @@ pub(super) unsafe fn authorize_mapping(
     const FLAGS: u32 = PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX
         | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD;
     // SAFETY: the caller maintains the live claim and cache snapshot.
-    unsafe { crate::nasm::nasm_call!(mmio_registry_authorize_mapping, registry,
-                                    handle, base, len, FLAGS, cache) as u32 == 0 }
+    unsafe { crate::mm::mmio_registry::mmio_registry_authorize_mapping(registry, handle, base, len, FLAGS, cache) == 0 }
 }
 
 /// # Safety
