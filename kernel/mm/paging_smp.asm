@@ -37,10 +37,10 @@ EXTERN paging_space_ranges_disjoint
 
 SECTION .text
 GLOBAL paging_smp_current_apic_id
-GLOBAL paging_global_lock_try_acquire
-GLOBAL paging_global_lock_is_owned
-GLOBAL paging_global_lock_is_held_by
-GLOBAL paging_global_lock_release
+EXTERN paging_global_lock_try_acquire
+EXTERN paging_global_lock_is_owned
+EXTERN paging_global_lock_is_held_by
+EXTERN paging_global_lock_release
 GLOBAL paging_smp_init
 GLOBAL paging_smp_init_failure_stage
 GLOBAL paging_smp_init_failure_status
@@ -117,157 +117,7 @@ paging_smp_current_apic_id:
 ; aligned qword 0/1; the owner sidecar is APIC_ID+1 (zero means unpublished or
 ; released). The owner store follows successful cmpxchg before this routine
 ; returns, and is cleared before the lock's release store.
-paging_global_lock_try_acquire:
-    push rbx
-    push rcx
-    push rdx
-    push rsi
-    push rdi
-    push r8
-    push r9
-    push r10
-    push r11
-    pushfq
-    pop rax
-    test rax, 0x200
-    jnz .lock_busy
-    call paging_smp_current_apic_id
-    cmp eax, 0xFFFFFFFF
-    je .lock_busy
-    mov r10, rax
-    inc r10
-    xor eax, eax
-    mov edx, 1
-    lock cmpxchg qword [rel paging_global_mutation_lock], rdx
-    jne .lock_busy
-    mov [rel paging_global_mutation_lock_owner], r10
-    mfence
-    mov eax, 1
-    jmp .lock_done
-.lock_busy:
-    xor eax, eax
-.lock_done:
-    pop r11
-    pop r10
-    pop r9
-    pop r8
-    pop rdi
-    pop rsi
-    pop rdx
-    pop rcx
-    pop rbx
-    ret
-
-paging_global_lock_is_owned:
-    push rbx
-    push rcx
-    push rdx
-    push rsi
-    push rdi
-    push r8
-    push r9
-    push r10
-    push r11
-    pushfq
-    pop rax
-    test rax, 0x200
-    jnz .not_owned
-    cmp qword [rel paging_global_mutation_lock], 1
-    jne .not_owned
-    call paging_smp_current_apic_id
-    cmp eax, 0xFFFFFFFF
-    je .not_owned
-    inc rax
-    cmp [rel paging_global_mutation_lock_owner], rax
-    jne .not_owned
-    mov eax, 1
-    jmp .owned_done
-.not_owned:
-    xor eax, eax
-.owned_done:
-    pop r11
-    pop r10
-    pop r9
-    pop r8
-    pop rdi
-    pop rsi
-    pop rdx
-    pop rcx
-    pop rbx
-    ret
-
-; Read-only cross-CPU lock query for protocols where the BSP deliberately
-; retains the mutation lock while another CPU performs a bounded read-only
-; validation. RDI is the expected owner APIC ID. IF must be clear on the
-; querying CPU; EAX=1 only while the lock and owner sidecar identify that owner.
-paging_global_lock_is_held_by:
-    push r12
-    mov r12, rdi
-    pushfq
-    pop rax
-    test rax, 0x200
-    jnz .held_by_no
-    mov r11d, 0xFFFFFFFE
-    cmp r12, r11
-    ja .held_by_no
-    cmp qword [rel paging_global_mutation_lock], 1
-    jne .held_by_no
-    inc r12                         ; sidecar stores APIC ID plus one
-    cmp [rel paging_global_mutation_lock_owner], r12
-    jne .held_by_no
-    mov eax, 1
-    jmp .held_by_done
-.held_by_no:
-    xor eax, eax
-.held_by_done:
-    pop r12
-    ret
-
-paging_global_lock_release:
-    ; Preserve the caller's RAX/EAX status while still meeting call alignment.
-    push rax
-    push r12
-    push rbx
-    push rcx
-    push rdx
-    push rsi
-    push rdi
-    push r8
-    push r9
-    push r10
-    push r11
-    pushfq
-    pop r12
-    test r12, 0x200
-    jnz .release_not_owner
-    cmp qword [rel paging_global_mutation_lock], 1
-    jne .release_not_owner
-    call paging_smp_current_apic_id
-    cmp eax, 0xFFFFFFFF
-    je .release_not_owner
-    inc rax
-    cmp [rel paging_global_mutation_lock_owner], rax
-    jne .release_not_owner
-    mov qword [rel paging_global_mutation_lock_owner], 0
-    mfence
-    mov qword [rel paging_global_mutation_lock], 0
-    mov eax, 1
-    jmp .release_done
-.release_not_owner:
-    xor eax, eax
-.release_done:
-    pop r11
-    pop r10
-    pop r9
-    pop r8
-    pop rdi
-    pop rsi
-    pop rdx
-    pop rcx
-    pop rbx
-    pop r12
-    pop rax
-    ret
+; Owner-aware mutation-lock entry points and owner sidecar are implemented in Rust (kernel/rust/src/mm/paging_smp_lock.rs).
 
 ; Init caller-owned CPU array and SMP header from validated MADT inventory.
 ; RDI=PAGING_SMP_INIT_CONTEXT *. The BSS/output records must still be zero.
@@ -2185,9 +2035,7 @@ paging_smp_init_failure_stage:
     resd 1
 paging_smp_init_failure_status:
     resd 1
-align 8
-paging_global_mutation_lock_owner:
-    resq 1
+; Mutation-lock owner sidecar is Rust-owned.
 align 8
 paging_smp_global_info_pointer:
     resq 1
