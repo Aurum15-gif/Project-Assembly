@@ -72,14 +72,14 @@ fn overlap(a: u64, a_len: u64, b: u64, b_len: u64) -> Option<bool> {
 
 /// # Safety
 /// `address` names a readable, aligned `T`.
-unsafe fn load<T: Copy>(address: u64) -> T {
+pub(super) unsafe fn load<T: Copy>(address: u64) -> T {
     // SAFETY: caller contract.
     unsafe { core::ptr::read(address as *const T) }
 }
 
 /// Run `body` with interrupts off under the global lock, on a valid set
 /// while mutations are allowed; `state` is the status for an invalid set.
-fn locked<P: LifecyclePlatform>(p: &mut P, set: u64, state: u32, body: impl FnOnce(&mut P) -> Result<(), u32>) -> u32 {
+pub(super) fn locked<P: LifecyclePlatform>(p: &mut P, set: u64, state: u32, body: impl FnOnce(&mut P) -> Result<(), u32>) -> u32 {
     if p.interrupts_enabled() || !p.lock_try_acquire() {
         return STATUS_LOCKED;
     }
@@ -95,7 +95,7 @@ fn locked<P: LifecyclePlatform>(p: &mut P, set: u64, state: u32, body: impl FnOn
     status
 }
 
-fn descriptor_address(roots: u64, index: u32) -> u64 {
+pub(super) fn descriptor_address(roots: u64, index: u32) -> u64 {
     roots + u64::from(index) * DESCRIPTOR_SIZE
 }
 

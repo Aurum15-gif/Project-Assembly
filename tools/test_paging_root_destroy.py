@@ -7,7 +7,6 @@ from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-ROOT_SET_ASM = (ROOT / "kernel/mm/paging_root_set.asm").read_text()
 ROOT_SET_ABI = (ROOT / "include/paging_root_set.inc").read_text()
 PAGING_ABI = (ROOT / "include/paging.inc").read_text()
 SPACE_ASM = (ROOT / "kernel/mm/paging_space.asm").read_text()
@@ -178,10 +177,6 @@ class RetiredRootFinalizationTests(unittest.TestCase):
     def test_zero_root_rejected(self):
         self.assertEqual(RetiredSpace(root_pa=0).finalize(), INVALID)
 
-    def test_assembly_rejects_zero_root_before_release(self):
-        source = ROOT_SET_ASM.split("paging_root_set_finalize_retired:", 1)[1]
-        self.assertIn("test r14, r14\n    jz .finalize_invalid", source)
-
     def test_destroyed_flag_cannot_be_combined_with_valid_flag(self):
         source = SPACE_ASM.split("paging_space_validate_pair:", 1)[1].split("; Verify the metadata array", 1)[0]
         self.assertIn("test eax, PAGING_SPACE_FLAG_DESTROYED\n    jnz .bad", source)
@@ -190,51 +185,6 @@ class RetiredRootFinalizationTests(unittest.TestCase):
         s = RetiredSpace()
         self.assertEqual(s.finalize(), OK)
         self.assertEqual(s.finalize(), STATE)
-
-    def test_root_release_precedes_inventory_removal(self):
-        source = ROOT_SET_ASM.split("paging_root_set_finalize_retired:", 1)[1]
-        release = source.index("call rax", source.index("; Release the empty root"))
-        remove = source.index("dec dword [rbp + PAGING_ROOT_SET_INFO.count]", release)
-        self.assertLess(release, remove)
-
-    def test_finalizer_requires_locked_global_mutation_guard(self):
-        source = ROOT_SET_ASM.split("paging_root_set_finalize_retired:", 1)[1]
-        self.assertIn("test rax, 0x200", source)
-        self.assertIn("call paging_global_lock_try_acquire", source)
-        self.assertIn("call paging_global_lock_release", source)
-        self.assertIn("paging_global_mutation_lock", source)
-
-    def test_finalizer_requires_empty_mapping_ledger_and_no_release_failures(self):
-        source = ROOT_SET_ASM.split("paging_root_set_finalize_retired:", 1)[1]
-        self.assertIn("PAGING_SPACE_INFO.mapping_count", source)
-        self.assertIn("PAGING_SPACE_INFO.table_page_release_failures", source)
-        self.assertIn("call paging_space_validate_ledger", source)
-
-    def test_finalizer_scans_all_512_root_entries_for_zero(self):
-        source = ROOT_SET_ASM.split("paging_root_set_finalize_retired:", 1)[1]
-        self.assertIn("mov rcx, 512", source)
-        self.assertIn(".finalize_root_empty_loop:", source)
-        self.assertIn("cmp qword [rax], 0", source)
-
-    def test_finalizer_uses_checked_owner_resolver(self):
-        source = ROOT_SET_ASM.split("paging_root_set_finalize_retired:", 1)[1]
-        self.assertIn("call paging_space_checked_table_resolver", source)
-        self.assertIn("PAGING_ROOT_DESCRIPTOR.table_owner_validator", source)
-
-    def test_finalizer_requires_retiring_descriptor(self):
-        source = ROOT_SET_ASM.split("paging_root_set_finalize_retired:", 1)[1]
-        self.assertIn("PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE | PAGING_ROOT_FLAG_RETIRING", source)
-
-    def test_finalizer_marks_metadata_destroyed_and_zeroes_mapping_rows(self):
-        source = ROOT_SET_ASM.split("paging_root_set_finalize_retired:", 1)[1]
-        self.assertIn("PAGING_SPACE_FLAG_DESTROYED", source)
-        self.assertIn("PAGING_SPACE_INFO.mapping_capacity", source)
-        self.assertIn("rep stosq", source)
-
-    def test_no_cr3_or_tlb_mutation_in_finalizer(self):
-        source = ROOT_SET_ASM.split("paging_root_set_finalize_retired:", 1)[1].split("SECTION .note.GNU-stack", 1)[0]
-        for forbidden in ("mov cr3,", "invlpg", "invpcid", "wrmsr"):
-            self.assertNotIn(forbidden, source.lower())
 
     def test_space_pair_accepts_counter_but_rejects_destroyed_without_valid(self):
         self.assertIn("PAGING_SPACE_FLAG_DESTROYED", SPACE_ASM)

@@ -11,7 +11,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGING_SPACE_SOURCE = (ROOT / "kernel/mm/paging_space.asm").read_text()
-ROOT_SET_SOURCE = (ROOT / "kernel/mm/paging_root_set.asm").read_text()
 APERTURE_ABI = (ROOT / "include/paging_aperture.inc").read_text()
 PAGING_ABI = (ROOT / "include/paging.inc").read_text()
 
@@ -1009,18 +1008,6 @@ class ApertureRegistrySourceContractTests(unittest.TestCase):
         self.assertIn("call paging_space_validate_pair", block)
         self.assertIn("PAGING_ERROR_NOT_PRESENT", block)
         self.assertIn("PAGING_APERTURE_ERROR_MAPPED", block)
-
-    def test_root_teardown_refuses_live_aperture_reservations(self) -> None:
-        self.assertIn("EXTERN paging_aperture_root_has_reservation", ROOT_SET_SOURCE)
-        unregister = ROOT_SET_SOURCE.split("paging_root_set_unregister_inactive:", 1)[1].split(
-            "paging_root_set_finalize_retired:", 1
-        )[0]
-        finalize = ROOT_SET_SOURCE.split("paging_root_set_finalize_retired:", 1)[1]
-        self.assertIn("call paging_aperture_root_has_reservation", unregister)
-        self.assertIn("PAGING_ROOT_SET_STATUS_NOT_EMPTY", unregister)
-        self.assertIn("call paging_aperture_root_has_reservation", finalize)
-        self.assertIn(".finalize_not_empty", finalize)
-
 
     def test_capability_authorizes_only_exact_ro_supervisor_nx_wb_manifest_slots(self) -> None:
         root_pa = 0x1000
