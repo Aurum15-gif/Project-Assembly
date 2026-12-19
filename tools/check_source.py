@@ -2157,7 +2157,7 @@ if BUILD.count('"$BUILD/obj/kernel-apic.o"') != 3:
     raise AssertionError("BSP APIC module must be linked into both kernel outputs")
 for token in (
     "GLOBAL apic_probe_bsp",
-    "GLOBAL apic_prepare_startup_sequence",
+    "EXTERN apic_prepare_startup_sequence",
     "GLOBAL apic_send_fixed_ipi",
     "GLOBAL apic_send_init_sequence",
     "GLOBAL apic_send_tlb_ipi",

@@ -72,6 +72,8 @@ M656 moves UEFI descriptor classification, range storage and byte totals to Rust
 M658 ports AML package lengths and NameStrings, keeping the carry-flag adapters.
 M660 ports both walkers and the DSDT/SSDT inventory, retiring `aml.asm`.
 
+M662 ports the read-only APIC INIT/SIPI command planner.
+
 ## Stage 3 implementation sequence
 
 M188 establishes bounded BSP TLB-IPI delivery and verifies real self-delivery.
