@@ -508,7 +508,6 @@ unsafe fn reserve_locked(
     }
 
     if super::guard_canonical::paging_guard_canonical_range(
-        space.root_physical,
         virtual_base,
         APERTURE_SIZE,
         target.virtual_address_bits,
