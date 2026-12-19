@@ -87,6 +87,9 @@ validates idle CPU membership before mapping changes or physical reuse.
 The BSP two-thread demonstration scheduler and the per-AP scheduler (frame
 setup, idle-thread admission, vector-33 worker dispatch) are Rust.
 
+The AP trampoline mailbox preparer (request, image, APIC, SIPI sequence and
+MADT revalidation, provenance callbacks, READY publication) is Rust.
+
 **Still assembly**, in the order to port them (leaf modules first, so each
 step links against callers that are still NASM):
 
@@ -95,7 +98,6 @@ step links against callers that are still NASM):
 | 3 | `kernel/mm/page_allocator.asm` | 4,363 |
 | 4 | `kernel/mm/boot_map.asm` | 2,200 |
 | 5 | `kernel/mm/address_space_build.asm` | 3,859 |
-| 6 | `kernel/cpu/ap_trampoline_prepare.asm` | 577 |
 | 7 | `kernel/cpu/ap_trampoline_validate.asm` | 1,479 |
 | 8 | `kernel/cpu/ap_trampoline_resources.asm` | 6,525 |
 | 9 | `kernel/cpu/apic.asm` | 1,336 |

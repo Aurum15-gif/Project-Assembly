@@ -9,7 +9,6 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 ABI = (ROOT / "include/ap_trampoline.inc").read_text()
 VALIDATOR = (ROOT / "kernel/cpu/ap_trampoline_validate.asm").read_text()
-PREPARE = (ROOT / "kernel/cpu/ap_trampoline_prepare.asm").read_text()
 BUILD = (ROOT / "build.sh").read_text()
 MAKE = (ROOT / "Makefile").read_text()
 ENTRY = (ROOT / "kernel/entry.asm").read_text()
