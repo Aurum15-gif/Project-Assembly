@@ -80,7 +80,9 @@ not itself write CR3. The Rust offline transaction requires the caller to have s
 scheduling work on the AP and requires that AP already to be running the
 permanent firmware root.
 
-The inventory validator checks CPU count/capacity bounds, array alignment and
+Rust module `mm::smp_gate` checks the locked root inventory once and compares
+each online CPU against the unique active physical root. It validates
+CPU count/capacity bounds, array alignment and
 non-wrapping extent, unique APIC IDs, exactly one online BSP, online-count
 agreement, request/acknowledgement equality while idle, root membership, and
 zeroed unused CPU slots. It also checks callback/flag consistency and refuses

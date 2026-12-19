@@ -762,37 +762,12 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("mutation_lock_owner().load(Ordering::Acquire)", LOCK_RUST)
 
 
-    def test_idle_registry_requires_ipi_flag_pointer_consistency(self):
-        fn = ASM.split("paging_smp_reclamation_allowed:", 1)[1].split(
-            "paging_smp_mutations_allowed:", 1)[0]
-        self.assertIn("PAGING_SMP_FLAG_HAS_IPI", fn)
-        self.assertIn("PAGING_SMP_INFO.send_ipi", fn)
-        self.assertIn("PAGING_SMP_INFO.send_cookie", fn)
-
-    def test_reclamation_checks_current_root_by_exact_inventory_membership(self):
-        fn = ASM.split("paging_smp_reclamation_allowed:", 1)[1].split(
-            "paging_smp_mutations_allowed:", 1)[0]
-        self.assertIn("call paging_smp_find_root_info_locked", fn)
-        self.assertNotIn("[r13 + PAGING_ROOT_DESCRIPTOR.paging_info]", fn)
-
     def test_bsp_root_handoff_precedes_sender_installation(self):
         handoff = ENTRY.index("call paging_root_set_activate_kernel_root")
         rebase = ENTRY.index("call paging_smp_bsp_root_handoff")
         sender = ENTRY.index("call paging_smp_set_ipi_sender")
         self.assertLess(handoff, rebase)
         self.assertLess(rebase, sender)
-
-    def test_reclamation_checks_full_inventory_integrity(self):
-        gate = ASM.split("paging_smp_reclamation_allowed:", 1)[1].split(
-            "paging_smp_mutations_allowed:", 1)[0]
-        self.assertIn("PAGING_SMP_CPU.reserved", gate)
-        self.assertIn("PAGING_SMP_CPU.request_generation", gate)
-        self.assertIn("cmp r11d, PAGING_SMP_MAX_CPUS", gate)
-        self.assertIn("imul rcx, PAGING_SMP_CPU_size", gate)
-        self.assertIn(".reclaim_unused_cpu_loop:", gate)
-        self.assertIn(".reclaim_unused_cpu_words:", gate)
-        self.assertIn("PAGING_SMP_CPU.acknowledge_generation", gate)
-        self.assertIn("PAGING_SMP_CPU.apic_id", gate)
 
     def test_all_protected_modules_use_owner_aware_helpers(self):
         for rel in (
@@ -827,7 +802,7 @@ class SourceContractTests(unittest.TestCase):
 
     def test_ipi_handler_never_acquires_global_mutation_lock(self):
         handler = ASM.split("paging_smp_handle_tlb_ipi:", 1)[1].split(
-            "paging_smp_reclamation_allowed:", 1)[0]
+            "SECTION .bss", 1)[0]
         self.assertNotIn("paging_global_lock_try_acquire", handler)
         self.assertNotIn("paging_global_lock_release", handler)
         self.assertIn("paging_smp_current_apic_id", handler)
@@ -835,7 +810,7 @@ class SourceContractTests(unittest.TestCase):
 
     def test_ipi_poison_publication_is_atomic_and_pending_clear_is_atomic(self):
         handler = ASM.split("paging_smp_handle_tlb_ipi:", 1)[1].split(
-            "paging_smp_reclamation_allowed:", 1)[0]
+            "SECTION .bss", 1)[0]
         self.assertEqual(handler.count(
             "lock or dword [r13 + PAGING_SMP_INFO.flags], PAGING_SMP_FLAG_POISONED"), 4)
         self.assertEqual(ASM.count(
@@ -843,7 +818,7 @@ class SourceContractTests(unittest.TestCase):
 
     def test_pending_global_shootdown_also_validates_rootset_epoch(self):
         handler = ASM.split("paging_smp_handle_tlb_ipi:", 1)[1].split(
-            "paging_smp_reclamation_allowed:", 1)[0]
+            "SECTION .bss", 1)[0]
         generation_check = handler.index("PAGING_ROOT_SET_INFO.generation")
         global_branch = handler.index("cmp eax, PAGING_SMP_SCOPE_GLOBAL")
         self.assertLess(generation_check, global_branch)

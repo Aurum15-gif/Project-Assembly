@@ -92,6 +92,16 @@ pub unsafe fn validate(p: &impl ValidatePlatform, set: u64) -> bool {
     unsafe { validated_root(p, set) }.is_some()
 }
 
+/// Return the unique live physical root after validating the entire set.
+///
+/// # Safety
+/// Same resident inventory and owner-lock contract as [`validate`].
+#[cfg(target_os = "none")]
+pub(super) unsafe fn active_physical(p: &impl ValidatePlatform, set: u64) -> Option<u64> {
+    // SAFETY: forwarded root inventory contract.
+    unsafe { validated_root(p, set) }.map(|root| root.physical)
+}
+
 struct ActiveRoot {
     generation: u64,
     physical: u64,
