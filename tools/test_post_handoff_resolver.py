@@ -10,7 +10,7 @@ from test_paging_alias_guard import Root, ScanError, _scan_root, minimal_root
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PAGING_SPACE_SOURCE = (ROOT / "kernel/mm/paging_space.asm").read_text()
+APERTURE_REGISTRY_RUST = (ROOT / "kernel/rust/src/mm/aperture_registry.rs").read_text(encoding="utf-8")
 APERTURE_ABI = (ROOT / "include/paging_aperture.inc").read_text()
 PAGING_ABI = (ROOT / "include/paging.inc").read_text()
 
@@ -966,38 +966,49 @@ class ApertureRegistrySourceContractTests(unittest.TestCase):
         self.assertIn("%define PAGING_APERTURE_MAX_RESERVATIONS 16", APERTURE_ABI)
         self.assertIn("struc PAGING_APERTURE_ROW", APERTURE_ABI)
         self.assertIn("PAGING_APERTURE_ROW_size != 96", APERTURE_ABI)
-        self.assertIn("PAGING_APERTURE_ROW.root_generation", PAGING_SPACE_SOURCE)
-        self.assertIn("PAGING_APERTURE_ROW.manifest_fingerprint", PAGING_SPACE_SOURCE)
-        self.assertIn("paging_aperture_registry_validate_internal", PAGING_SPACE_SOURCE)
-        self.assertIn("PAGING_APERTURE_ERROR_REGISTRY", PAGING_SPACE_SOURCE)
+        self.assertIn("pub root_generation: u64", APERTURE_REGISTRY_RUST)
+        self.assertIn("pub manifest_fingerprint: u64", APERTURE_REGISTRY_RUST)
+        self.assertIn("fn paging_aperture_registry_validate_internal(", APERTURE_REGISTRY_RUST)
+        self.assertIn("const ERROR_REGISTRY: u32", APERTURE_REGISTRY_RUST)
 
     def test_reservation_requires_locked_inactive_root_and_sealed_manifest(self) -> None:
-        block = PAGING_SPACE_SOURCE.split("paging_aperture_reserve:", 1)[1].split("paging_aperture_release:", 1)[0]
-        self.assertIn("test rax, 0x200", block)
-        self.assertIn("call paging_global_lock_try_acquire", block)
-        self.assertIn("call paging_root_set_validate_locked", block)
-        self.assertIn("call paging_space_validate_pair", block)
-        self.assertIn("call paging_alias_manifest_validate", block)
-        self.assertIn("PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE", block)
-        self.assertIn("PAGING_APERTURE_SIZE", block)
-        self.assertIn("PAGING_ALIAS_MANIFEST_HASH_SLOTS", block)
-        self.assertIn("PAGING_ERROR_NOT_PRESENT", block)
-        self.assertIn("mov dword [rel paging_aperture_registry_state], 2", block)
-        self.assertIn("mov dword [rel paging_aperture_registry_state], PAGING_APERTURE_REGISTRY_VALID", block)
-        self.assertIn("PAGING_APERTURE_ROW.root_set_pointer", block)
+        entry_start = APERTURE_REGISTRY_RUST.index("pub unsafe extern \"sysv64\" fn paging_aperture_reserve")
+        entry = APERTURE_REGISTRY_RUST[entry_start:]
+        locked_start = APERTURE_REGISTRY_RUST.index("unsafe fn reserve_locked")
+        locked_end = APERTURE_REGISTRY_RUST.index("/// Atomically reserve", locked_start)
+        block = APERTURE_REGISTRY_RUST[locked_start:locked_end]
+        self.assertIn("interrupts_enabled()", entry)
+        self.assertIn("paging_global_lock_try_acquire()", entry)
+        self.assertIn("paging_root_set_validate_locked(root_set_info)", block)
+        self.assertIn("paging_space_validate_pair(space_info, context)", block)
+        self.assertIn("paging_alias_manifest_validate()", block)
+        self.assertIn("ROOT_DESCRIPTOR_VALID_INACTIVE", block)
+        self.assertIn("APERTURE_SIZE", block)
+        self.assertIn("for slot in 0..(APERTURE_SIZE / PAGE_SIZE)", block)
+        self.assertIn("ERROR_NOT_PRESENT", block)
+        self.assertIn("core::ptr::write_volatile(state_ptr, 2)", block)
+        self.assertIn("REGISTRY_VALID", block)
+        self.assertIn("root_set_pointer", block)
 
     def test_planner_and_ledger_reject_full_reserved_interval(self) -> None:
-        self.assertIn("GLOBAL paging_aperture_check_range", PAGING_SPACE_SOURCE)
-        self.assertIn("call paging_aperture_check_range", PAGING_SPACE_SOURCE)
-        self.assertIn("PAGING_APERTURE_ERROR_RESERVED", PAGING_SPACE_SOURCE)
+        self.assertIn("fn paging_aperture_check_range(", APERTURE_REGISTRY_RUST)
+        self.assertIn("fn paging_aperture_check_range(", APERTURE_REGISTRY_RUST)
+        reserve_start = APERTURE_REGISTRY_RUST.index("unsafe fn reserve_locked")
+        reserve_end = APERTURE_REGISTRY_RUST.index("/// Atomically reserve", reserve_start)
+        self.assertIn("paging_aperture_check_range(", APERTURE_REGISTRY_RUST[reserve_start:reserve_end])
+        self.assertIn("ERROR_RESERVED", APERTURE_REGISTRY_RUST)
 
     def test_release_requires_exact_capability_and_absent_translations(self) -> None:
-        block = PAGING_SPACE_SOURCE.split("paging_aperture_release:", 1)[1].split("SECTION .bss", 1)[0]
-        self.assertIn("PAGING_APERTURE_ROW.capability", block)
-        self.assertIn("PAGING_APERTURE_ROW.root_generation", block)
-        self.assertIn("call paging_space_validate_pair", block)
-        self.assertIn("PAGING_ERROR_NOT_PRESENT", block)
-        self.assertIn("PAGING_APERTURE_ERROR_MAPPED", block)
+        release_start = APERTURE_REGISTRY_RUST.index("unsafe fn release_locked")
+        release_end = APERTURE_REGISTRY_RUST.index("/// Query whether any sparse aperture", release_start)
+        block = APERTURE_REGISTRY_RUST[release_start:release_end]
+        self.assertIn("row.capability == capability", block)
+        self.assertIn("row.root_generation == space.generation", block)
+        self.assertIn("paging_space_validate_pair(space_info, context)", block)
+        self.assertIn("for slot in 0..(APERTURE_SIZE / PAGE_SIZE)", block)
+        self.assertIn("paging_walk_virtual(", block)
+        self.assertIn("ERROR_NOT_PRESENT", block)
+        self.assertIn("return 52;", block)
 
     def test_capability_authorizes_only_exact_ro_supervisor_nx_wb_manifest_slots(self) -> None:
         root_pa = 0x1000
@@ -1047,54 +1058,53 @@ class ApertureRegistrySourceContractTests(unittest.TestCase):
         )
 
     def test_planner_and_both_commit_backends_revalidate_capability(self) -> None:
-        plan = PAGING_SPACE_SOURCE.split("paging_aperture_authorize_plan:", 1)[1].split(
-            "paging_aperture_authorize_commit:", 1
-        )[0]
-        commit = PAGING_SPACE_SOURCE.split("paging_aperture_authorize_commit:", 1)[1]
-        self.assertIn("PAGING_MAP_FLAG_NX", plan)
-        self.assertIn("PAGING_APERTURE_ROW_BUILDING", commit)
-        self.assertIn("PAGING_SPACE_INFO.generation", commit)
-        self.assertIn("PAGING_ROOT_SET_INFO.generation", commit)
-        self.assertIn("call paging_alias_manifest_validate", commit)
-        self.assertIn("PAGING_APERTURE_ROW.manifest_fingerprint", commit)
+        plan_start = APERTURE_REGISTRY_RUST.index("pub unsafe extern \"sysv64\" fn paging_aperture_authorize_plan")
+        plan_end = APERTURE_REGISTRY_RUST.index("/// Revalidate an aperture capability", plan_start)
+        plan = APERTURE_REGISTRY_RUST[plan_start:plan_end]
+        commit_start = APERTURE_REGISTRY_RUST.index("pub unsafe extern \"sysv64\" fn paging_aperture_authorize_commit")
+        commit = APERTURE_REGISTRY_RUST[commit_start:]
+        self.assertIn("MAP_FLAG_NX", plan)
+        self.assertIn("ROW_BUILDING", commit)
+        self.assertIn("space.generation", commit)
+        self.assertIn("root_set.generation", commit)
+        self.assertIn("paging_alias_manifest_validate()", commit)
+        self.assertIn("row.manifest_fingerprint", commit)
+        self.assertIn("paging_aperture_authorize_plan(", commit)
 
 
     def test_production_verifier_scans_all_slots_and_publishes_verified_state(self) -> None:
-        block = PAGING_SPACE_SOURCE.split("paging_aperture_verify:", 1)[1]
-        self.assertIn("PAGING_ALIAS_MANIFEST_HASH_SLOTS", block)
-        self.assertIn("PAGING_ERROR_NOT_PRESENT", block)
+        block = APERTURE_REGISTRY_RUST.split("pub unsafe extern \"sysv64\" fn paging_aperture_verify", 1)[1]
+        self.assertIn("MANIFEST_HASH_SLOTS", block)
+        self.assertIn("ERROR_NOT_PRESENT", block)
         self.assertIn("PAGING_RESULT_PRESENT | PAGING_RESULT_NO_EXECUTE", block)
-        self.assertIn("PAGING_RESULT.page_size", block)
-        self.assertIn("PAGING_RESULT.leaf_entry", block)
-        self.assertIn("test rax, 0x19E", block)
-        self.assertIn("bt rax, 63", block)
+        self.assertIn("result.page_size", block)
+        self.assertIn("result.leaf_entry", block)
+        self.assertIn("0x19E", block)
+        self.assertIn("1u64 << 63", block)
         self.assertIn("PAGING_RESULT_WRITE_THROUGH", PAGING_ABI)
         self.assertIn("PAGING_RESULT_CACHE_DISABLE", PAGING_ABI)
         self.assertIn("PAGING_RESULT_PAT", PAGING_ABI)
-        self.assertIn("call paging_alias_manifest_validate", block)
-        self.assertIn("PAGING_APERTURE_ROW_VERIFIED", block)
-        self.assertIn("PAGING_APERTURE_ERROR_VERIFY", block)
+        self.assertIn("paging_alias_manifest_validate()", block)
+        self.assertIn("ROW_VERIFIED", block)
+        self.assertIn("ERROR_VERIFY", block)
 
 
     def test_aperture_table_resolver_requires_verified_token_and_exact_manifest_slot(self) -> None:
         self.assertIn("PAGING_APERTURE_RESOLVER_CONTEXT_size != 56", APERTURE_ABI)
-        block = PAGING_SPACE_SOURCE.split("paging_aperture_table_resolver:", 1)[1]
-        self.assertIn("PAGING_APERTURE_RESOLVER_VERIFYING", block)
-        self.assertIn("PAGING_APERTURE_RESOLVER_BOUND", block)
-        self.assertIn("call paging_global_lock_is_owned", block)
-        self.assertIn("call paging_global_lock_try_acquire", block)
-        self.assertIn("call paging_global_lock_release", block)
-        self.assertIn("mov qword [rsp], 1", block)
-        self.assertIn("pushfq", block)
-        self.assertIn("test rax, 0x200", block)
-        self.assertIn("sub rsp, 24", block)
-        self.assertIn("add rsp, 24", block)
-        self.assertIn("call paging_aperture_registry_validate_internal", block)
-        self.assertIn("PAGING_APERTURE_ROW_VERIFIED", block)
-        self.assertIn("call paging_alias_manifest_find", block)
-        self.assertIn("PAGING_APERTURE_ROW.virtual_base", block)
-        self.assertIn("PAGING_APERTURE_ROW.virtual_end", block)
-        self.assertIn(".apresolver_recheck:", block)
+        self.assertIn("fn paging_aperture_table_resolver(", APERTURE_REGISTRY_RUST)
+        block = APERTURE_REGISTRY_RUST.split("pub unsafe extern \"sysv64\" fn paging_aperture_table_resolver", 1)[1]
+        self.assertIn("RESOLVER_VERIFYING", block)
+        self.assertIn("RESOLVER_BOUND", block)
+        self.assertIn("paging_global_lock_is_owned()", block)
+        self.assertIn("paging_global_lock_try_acquire()", block)
+        self.assertIn("paging_global_lock_release()", block)
+        self.assertIn("interrupts_enabled()", block)
+        self.assertIn("paging_aperture_registry_validate_internal()", block)
+        self.assertIn("ROW_VERIFIED", block)
+        self.assertIn("paging_alias_manifest_find(table_page_physical)", block)
+        self.assertIn("row.virtual_base", block)
+        self.assertIn("row.virtual_end", block)
+        self.assertIn("current_manifest_generation", block)
 
 
 if __name__ == "__main__":

@@ -14,13 +14,204 @@ pub mod ext4_extents;
 #[path = "../../src/mm/bucket_delta.rs"]
 pub mod bucket_delta;
 
+#[path = "../../src/mm/records.rs"]
+pub mod records;
+
 #[path = "../../src/mm/guard_canonical.rs"]
 pub mod guard_canonical;
 
 #[path = "../../src/mm/guard_ledger.rs"]
 pub mod guard_ledger;
 
+#[path = "../../src/mm/guard_registry.rs"]
+pub mod guard_registry;
+
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo) -> ! {
     loop {}
+}
+
+
+// Host-harness substitute for the assembly lock-ownership query used by
+// paging_guard_forget_root. Tests explicitly control this flag; production
+// kernel code resolves the same symbol from kernel/mm/paging_smp.asm.
+#[no_mangle]
+pub static mut paging_guard_host_lock_owned: u32 = 0;
+
+#[no_mangle]
+pub extern "sysv64" fn paging_global_lock_is_owned() -> u32 {
+    // SAFETY: tests serialize access to this host-only lock-state word.
+    unsafe {
+        core::ptr::read_volatile(core::ptr::addr_of!(paging_guard_host_lock_owned))
+    }
+}
+
+
+// Deterministic host substitutes for the assembly/platform calls used by the
+// AP guard reservation and release entry points. These symbols exist only in
+// this harness; the kernel resolves them from the paging and aperture modules.
+#[no_mangle]
+pub static mut paging_guard_host_lock_available: u32 = 1;
+#[no_mangle]
+pub static mut paging_guard_host_pair_status: u32 = 0;
+#[no_mangle]
+pub static mut paging_guard_host_ledger_status: u32 = 0;
+#[no_mangle]
+pub static mut paging_guard_host_walk_present_va: u64 = 0;
+
+#[no_mangle]
+pub extern "sysv64" fn paging_global_lock_try_acquire() -> u32 {
+    // SAFETY: host tests serialize calls and explicitly control both words.
+    unsafe {
+        let available = core::ptr::read_volatile(core::ptr::addr_of!(paging_guard_host_lock_available));
+        let owned = core::ptr::read_volatile(core::ptr::addr_of!(paging_guard_host_lock_owned));
+        if available == 0 || owned != 0 {
+            return 0;
+        }
+        core::ptr::write_volatile(core::ptr::addr_of_mut!(paging_guard_host_lock_owned), 1);
+    }
+    1
+}
+
+#[no_mangle]
+pub extern "sysv64" fn paging_global_lock_release() {
+    // SAFETY: the host shim only clears its own serialized test lock word.
+    unsafe {
+        core::ptr::write_volatile(core::ptr::addr_of_mut!(paging_guard_host_lock_owned), 0);
+    }
+}
+
+#[no_mangle]
+pub extern "sysv64" fn paging_space_validate_pair(_space_info: u64, _context: u64) -> u32 {
+    // SAFETY: host tests serialize access to the configurable status word.
+    unsafe {
+        core::ptr::read_volatile(core::ptr::addr_of!(paging_guard_host_pair_status))
+    }
+}
+
+#[no_mangle]
+pub extern "sysv64" fn paging_space_validate_ledger(_space_info: u64, _context: u64) -> u32 {
+    // SAFETY: host tests serialize access to the configurable status word.
+    unsafe {
+        core::ptr::read_volatile(core::ptr::addr_of!(paging_guard_host_ledger_status))
+    }
+}
+
+
+#[no_mangle]
+pub static mut paging_guard_host_walk_present_pa: u64 = 0x9000;
+
+#[no_mangle]
+pub extern "sysv64" fn paging_walk_virtual(
+    _paging_info: u64,
+    virtual_address: u64,
+    _resolver: u64,
+    _resolver_cookie: u64,
+    result: *mut crate::records::PagingResult,
+) -> u32 {
+    // SAFETY: host tests serialize access to the configured present leaf and
+    // pass a live output record for this synchronous page-table walk.
+    let present = unsafe {
+        core::ptr::read_volatile(core::ptr::addr_of!(paging_guard_host_walk_present_va))
+    };
+    if present == 0 || present != virtual_address || result.is_null() {
+        return 7;
+    }
+    let physical = unsafe {
+        core::ptr::read_volatile(core::ptr::addr_of!(paging_guard_host_walk_present_pa))
+    };
+    let value = crate::records::PagingResult {
+        physical_address: physical,
+        page_size: 4096,
+        leaf_entry: (1u64 << 63) | 1,
+        effective_flags: 1 | 8,
+    };
+    unsafe { core::ptr::write_volatile(result, value) };
+    0
+}
+
+#[no_mangle]
+pub extern "sysv64" fn paging_space_checked_table_resolver(_table: u64, _context: u64) -> u64 {
+    0x100000
+}
+
+
+// The aperture-registry host fixture supplies the manifest-hash identity
+// symbol that production receives from the Rust mm::manifest module.
+#[repr(C, align(64))]
+pub struct HostApertureManifestHash(pub [u64; 65_536]);
+
+#[no_mangle]
+pub static mut paging_alias_manifest_hash: HostApertureManifestHash =
+    HostApertureManifestHash([0; 65_536]);
+
+#[path = "../../src/mm/aperture_registry.rs"]
+pub mod aperture_registry;
+
+
+// Host controls for the Rust sparse-aperture reservation transaction.
+#[no_mangle]
+pub static mut paging_aperture_host_if_enabled: u32 = 0;
+#[no_mangle]
+pub static mut paging_aperture_host_root_set_status: u32 = 1;
+#[no_mangle]
+pub static mut paging_aperture_host_manifest_success: u64 = 1;
+#[no_mangle]
+pub static mut paging_aperture_host_manifest_fingerprint: u64 = 0x1234_5678;
+#[no_mangle]
+pub static mut paging_alias_manifest_generation: u64 = 7;
+#[no_mangle]
+pub static mut paging_alias_manifest_count: u32 = 8;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct HostApertureManifestResult {
+    pub success: u64,
+    pub value: u64,
+}
+
+#[no_mangle]
+pub extern "sysv64" fn paging_aperture_host_interrupts_enabled() -> u32 {
+    // SAFETY: deterministic host-test input.
+    unsafe { core::ptr::read_volatile(core::ptr::addr_of!(paging_aperture_host_if_enabled)) }
+}
+
+#[no_mangle]
+pub extern "sysv64" fn paging_root_set_validate_locked(_root_set: u64) -> u32 {
+    // SAFETY: deterministic host-test input.
+    unsafe { core::ptr::read_volatile(core::ptr::addr_of!(paging_aperture_host_root_set_status)) }
+}
+
+#[no_mangle]
+pub extern "sysv64" fn paging_alias_manifest_validate() -> HostApertureManifestResult {
+    // SAFETY: deterministic host-test inputs; ABI returns status in RAX and
+    // manifest fingerprint in RDX as two integer eightbytes.
+    unsafe {
+        HostApertureManifestResult {
+            success: core::ptr::read_volatile(core::ptr::addr_of!(paging_aperture_host_manifest_success)),
+            value: core::ptr::read_volatile(core::ptr::addr_of!(paging_aperture_host_manifest_fingerprint)),
+        }
+    }
+}
+
+
+#[no_mangle]
+pub static mut paging_aperture_host_manifest_find_success: u64 = 1;
+#[no_mangle]
+pub static mut paging_aperture_host_manifest_find_slot: u64 = 5;
+
+#[no_mangle]
+pub extern "sysv64" fn paging_alias_manifest_find(_page: u64) -> HostApertureManifestResult {
+    // SAFETY: deterministic host-test inputs; two integer eightbytes return
+    // the success and slot values in RAX and RDX as required by the ABI.
+    unsafe {
+        HostApertureManifestResult {
+            success: core::ptr::read_volatile(
+                core::ptr::addr_of!(paging_aperture_host_manifest_find_success)
+            ),
+            value: core::ptr::read_volatile(
+                core::ptr::addr_of!(paging_aperture_host_manifest_find_slot)
+            ),
+        }
+    }
 }

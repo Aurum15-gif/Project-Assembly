@@ -6,7 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGE_ALLOCATOR_ASM = (ROOT / "kernel/mm/page_allocator.asm").read_text(encoding="utf-8")
-PAGING_SPACE_ASM = (ROOT / "kernel/mm/paging_space.asm").read_text(encoding="utf-8")
+APERTURE_REGISTRY_RUST = (ROOT / "kernel/rust/src/mm/aperture_registry.rs").read_text(encoding="utf-8")
 
 PAGE_SIZE = 4096
 U64_MAX = (1 << 64) - 1
@@ -405,8 +405,25 @@ def test_checked_table_walk_call_abi() -> None:
             count += 1
         return count
 
-    assert checked_calls(PAGING_SPACE_ASM, "r13") == 4  # ledger register/unregister walks are Rust
-    assert checked_calls(PAGING_SPACE_ASM, "r12") == 3
+    # AP guard reserve/release walks now use the typed Rust System V ABI.
+
+    guard_registry = (ROOT / "kernel/rust/src/mm/guard_registry.rs").read_text(encoding="utf-8")
+    leaf_walk = guard_registry[
+        guard_registry.index("unsafe fn leaf_is_absent"):
+        guard_registry.index("unsafe fn ledger_interval_is_absent")
+    ]
+    assert "let resolver = checked_table_resolver_address()" in leaf_walk
+    assert "paging_walk_virtual(" in leaf_walk
+
+    for start_marker, end_marker in (
+        ("unsafe fn reserve_locked", "/// Atomically reserve"),
+        ("unsafe fn release_locked", "/// Query whether any sparse aperture"),
+    ):
+        start = APERTURE_REGISTRY_RUST.index(start_marker)
+        end = APERTURE_REGISTRY_RUST.index(end_marker, start)
+        aperture_walk = APERTURE_REGISTRY_RUST[start:end]
+        assert "for slot in 0..(APERTURE_SIZE / PAGE_SIZE)" in aperture_walk
+        assert "paging_walk_virtual(" in aperture_walk
 
 
 def test_inactive_mapping_smoke_contract() -> None:

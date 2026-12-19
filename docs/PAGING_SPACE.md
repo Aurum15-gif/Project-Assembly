@@ -2,11 +2,14 @@
 
 ## Scope
 
-`kernel/mm/paging_space.asm` provides bookkeeping for a private, inactive
-address space. It is layered above the read-only page-table walker and the
-mapping-commit backends. It does not make an address space active, switch CR3,
-clear a PTE, reclaim intermediate tables, release the mapped data pages, or
-perform TLB invalidation.
+The paging-space lifecycle is implemented in Rust under
+`kernel/rust/src/mm/space_checks.rs`, `space_ledger.rs`, and `space_ops.rs`,
+with root inventory and retirement in `root_set_lifecycle.rs` and
+`root_set_finalize.rs`. Guard and sparse-aperture reservations live in
+`guard_registry.rs` and `aperture_registry.rs`. These modules are layered
+above the read-only page-table walker and mapping-commit backends. They do not
+make an address space active, switch CR3, clear a PTE, reclaim intermediate
+tables, release mapped data pages, or perform TLB invalidation.
 
 The current implementation is a bootstrap/BSP facility. The caller must keep
 all address-space metadata operations serialized through the shared lock and

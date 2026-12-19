@@ -135,9 +135,6 @@ nasm -f elf64 -I "$ROOT/" \
 nasm -f elf64 -I "$ROOT/" \
     "$ROOT/kernel/mm/paging_smp.asm" \
     -o "$BUILD/obj/kernel-paging-smp.o"
-nasm -f elf64 -I "$ROOT/" \
-    "$ROOT/kernel/mm/paging_space.asm" \
-    -o "$BUILD/obj/kernel-paging-space.o"
 nasm -f elf64 -I "$ROOT/" -I "$ROOT/boot/uefi/" \
     "$ROOT/kernel/mm/boot_map.asm" \
     -o "$BUILD/obj/kernel-boot-map.o"
@@ -163,7 +160,7 @@ ld.lld -T "$ROOT/kernel/linker.ld" --oformat=binary \
     "$BUILD/obj/kernel-entry.o" "$BUILD/obj/kernel-descriptors.o" "$BUILD/obj/kernel-scheduler.o" "$BUILD/obj/kernel-elf64.o" "$BUILD/obj/kernel-ext4-namespace.o" \
     "$BUILD/obj/kernel-apic.o" "$BUILD/obj/kernel-ap-trampoline-prepare.o" "$BUILD/obj/kernel-ap-trampoline-validate.o" "$BUILD/obj/kernel-ap-trampoline-resources.o" \
     "$BUILD/obj/kernel-page-allocator.o" "$BUILD/obj/kernel-paging-smp.o" \
-    "$BUILD/obj/kernel-paging-space.o" "$BUILD/obj/kernel-boot-map.o" "$BUILD/obj/kernel-address-space-build.o" \
+    "$BUILD/obj/kernel-boot-map.o" "$BUILD/obj/kernel-address-space-build.o" \
     \
     "$BUILD/obj/kernel-rust.a"
 
@@ -174,7 +171,7 @@ ld.lld -T "$ROOT/kernel/linker.ld" --emit-relocs \
     "$BUILD/obj/kernel-entry.o" "$BUILD/obj/kernel-descriptors.o" "$BUILD/obj/kernel-scheduler.o" "$BUILD/obj/kernel-elf64.o" "$BUILD/obj/kernel-ext4-namespace.o" \
     "$BUILD/obj/kernel-apic.o" "$BUILD/obj/kernel-ap-trampoline-prepare.o" "$BUILD/obj/kernel-ap-trampoline-validate.o" "$BUILD/obj/kernel-ap-trampoline-resources.o" \
     "$BUILD/obj/kernel-page-allocator.o" "$BUILD/obj/kernel-paging-smp.o" \
-    "$BUILD/obj/kernel-paging-space.o" "$BUILD/obj/kernel-boot-map.o" "$BUILD/obj/kernel-address-space-build.o" \
+    "$BUILD/obj/kernel-boot-map.o" "$BUILD/obj/kernel-address-space-build.o" \
     \
     "$BUILD/obj/kernel-rust.a"
 python3 "$ROOT/tools/check_relocations.py" "$BUILD/kernel-reloc.elf"

@@ -12,7 +12,7 @@ ENTRY = (ROOT / "kernel/entry.asm").read_text()
 SPACE = (ROOT / "kernel/mm/address_space_build.asm").read_text()
 SPACE_ABI = (ROOT / "include/address_space_build.inc").read_text()
 ROOT_ABI = (ROOT / "include/paging_root_set.inc").read_text()
-SPACE_IMPL = (ROOT / "kernel/mm/paging_space.asm").read_text()
+SPACE_OPS_RUST = (ROOT / "kernel/rust/src/mm/space_ops.rs").read_text(encoding="utf-8")
 ALIAS_ABI = (ROOT / "include/paging_alias_guard.inc").read_text()
 BUILD = (ROOT / "build.sh").read_text()
 MAKE = (ROOT / "Makefile").read_text()
@@ -721,7 +721,8 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("PAGING_SPACE_ERROR_RETIRING", (ROOT / "include/paging.inc").read_text())
 
     def test_space_lifecycle_requires_the_shared_global_mutation_lock(self):
-        self.assertIn("EXTERN paging_global_mutation_lock", SPACE_IMPL)
+        self.assertIn("paging_global_lock_try_acquire()", SPACE_OPS_RUST)
+        self.assertIn("paging_global_lock_release()", SPACE_OPS_RUST)
 
     def test_test_suite_is_wired_to_exactly_one_group(self):
         self.assertEqual(MAKE.count("python3 tools/test_paging_root_set.py"), 1)

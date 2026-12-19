@@ -9,7 +9,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 ROOT_SET_ABI = (ROOT / "include/paging_root_set.inc").read_text()
 PAGING_ABI = (ROOT / "include/paging.inc").read_text()
-SPACE_ASM = (ROOT / "kernel/mm/paging_space.asm").read_text()
+SPACE_FINALIZER_RUST = (ROOT / "kernel/rust/src/mm/root_set_finalize.rs").read_text(encoding="utf-8")
+SPACE_RECORDS_RUST = (ROOT / "kernel/rust/src/mm/records.rs").read_text(encoding="utf-8")
 ENTRY = (ROOT / "kernel/entry.asm").read_text()
 MAKEFILE = (ROOT / "Makefile").read_text()
 
@@ -182,9 +183,11 @@ class RetiredRootFinalizationTests(unittest.TestCase):
         self.assertEqual(s.finalize(), OK)
         self.assertEqual(s.finalize(), STATE)
 
-    def test_space_pair_accepts_counter_but_rejects_destroyed_without_valid(self):
-        self.assertIn("PAGING_SPACE_FLAG_DESTROYED", SPACE_ASM)
-        self.assertNotIn("cmp dword [rbx + PAGING_SPACE_INFO.reserved], 0", SPACE_ASM)
+    def test_finalizer_uses_explicit_destroyed_flag_and_release_failure_counter(self):
+        self.assertIn("const SPACE_FLAG_DESTROYED: u32 = 1 << 5", SPACE_FINALIZER_RUST)
+        self.assertIn("(*space).flags = SPACE_FLAG_DESTROYED", SPACE_FINALIZER_RUST)
+        self.assertIn("table_page_release_failures", SPACE_RECORDS_RUST)
+        self.assertIn("s.table_page_release_failures != 0", SPACE_FINALIZER_RUST)
 
     def test_finalizer_is_not_called_from_startup(self):
         self.assertNotIn("call paging_root_set_finalize_retired", ENTRY)
