@@ -57,7 +57,8 @@ ECAM helper (address, width, UC aperture, ownership, authorization, checked
 reads and probes); LAPIC ownership; mapping publication policy; page-table
 commits (4-KiB, missing-path and 2-MiB, guarded); single-page unmap; address-space teardown; ext4 directory
 validation and lookup; ext4 extent lookup, inode
-reader and block cache; exclusive MMIO claim registry and mapping authorization.
+reader and block cache; exclusive MMIO claim registry and mapping authorization;
+fixed and variable MTRR segment resolution.
 
 **Still assembly**, in the order to port them (leaf modules first, so each
 step links against callers that are still NASM):
@@ -65,7 +66,7 @@ step links against callers that are still NASM):
 | # | File | Lines |
 |---|---|---|
 | 1 | `kernel/mm/page_access.asm` | 1,187 |
-| 2 | `kernel/mm/cache_policy.asm` | 1,537 |
+| 2 | `kernel/mm/cache_policy.asm` | 1,371 |
 | 3 | `kernel/mm/paging_alias_guard.asm` | 1,471 |
 | 4 | `kernel/mm/paging.asm` | 1,242 |
 | 5 | `kernel/mm/direct_map.asm` | 1,254 |
