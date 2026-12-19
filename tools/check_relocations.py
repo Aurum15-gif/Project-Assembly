@@ -360,7 +360,7 @@ def audit_elf(data: bytes) -> RelocationSummary:
                 11: "R_X86_64_32S",
             }.get(relocation_type, f"R_X86_64_{relocation_type}")
             raise RelocationAuditError(
-                f"unsupported relocation type {name} in allocated section {target.name} at 0x{relocation_offset:X}"
+                f"unsupported relocation type {name} in allocated section {target.name} at 0x{relocation_offset:X} for {symbol.name!r}"
             )
 
     missing = EXPECTED_HEADER_ABSOLUTE - found_absolute

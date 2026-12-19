@@ -197,7 +197,7 @@ pub unsafe extern "sysv64" fn cache_policy_range_is_uc(
 }
 
 #[cfg(not(test))]
-fn live_cr0() -> u64 {
+pub(crate) fn live_cr0() -> u64 {
     let value: u64;
     // SAFETY: CPL0 read of CR0 with no control state changes.
     unsafe { core::arch::asm!("mov {}, cr0", out(reg) value, options(nostack, preserves_flags)) };
@@ -205,7 +205,7 @@ fn live_cr0() -> u64 {
 }
 
 #[cfg(not(test))]
-fn live_pat() -> u64 {
+pub(crate) fn live_pat() -> u64 {
     // SAFETY: IA32_PAT is available on the target.
     unsafe { read_msr(0x277) }
 }

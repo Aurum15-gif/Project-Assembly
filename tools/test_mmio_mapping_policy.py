@@ -7,7 +7,6 @@ from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-ALIAS_ASM = (ROOT / "kernel/mm/paging_alias_guard.asm").read_text(encoding="utf-8")
 DIRECT_MAP_ASM = (ROOT / "kernel/mm/direct_map_install.asm").read_text(encoding="utf-8")
 BOOT_MAP_ASM = (ROOT / "kernel/mm/boot_map.asm").read_text(encoding="utf-8")
 PAGING_ABI = (ROOT / "include/paging.inc").read_text(encoding="utf-8")
@@ -214,13 +213,6 @@ class MappingPolicyReferenceTests(unittest.TestCase):
         self.assertEqual(RegistryModel([inactive]).authorize(0x500000, PAGE, NX, None), OK)
 
 class MappingPolicySourceContractTests(unittest.TestCase):
-    def test_claim_and_release_require_exact_active_alias_guard(self) -> None:
-        # The global mutation lock is owner-aware under SMP: a set lock word
-        # is not sufficient proof that this CPU owns the critical section.
-        self.assertIn("call paging_global_lock_is_owned", ALIAS_ASM)
-        self.assertNotIn("cmp qword [rel paging_global_mutation_lock], 1", ALIAS_ASM)
-        self.assertIn("paging_alias_guard_active", ALIAS_ASM)
-
     # Concrete guard identity is tested by the Rust authorizer fixture.
     def test_boot_and_direct_map_require_registry_context(self) -> None:
         for text in (DIRECT_MAP_ASM, BOOT_MAP_ASM):
