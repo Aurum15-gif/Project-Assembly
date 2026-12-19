@@ -76,7 +76,7 @@ The online API accepts only a registered `ACTIVE | FIRMWARE_COVERED` or
 still registered and protected by the alias guard, but the kernel has no CR3
 activation/context-switch path yet. `paging_smp_cpu_set_root` is a
 serialized membership primitive for a future CR3-switch transaction; it does
-not itself write CR3. CPU-offline requires the caller to have stopped
+not itself write CR3. The Rust offline transaction requires the caller to have stopped
 scheduling work on the AP and requires that AP already to be running the
 permanent firmware root.
 

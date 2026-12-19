@@ -48,7 +48,6 @@ EXTERN paging_smp_find_cpu
 GLOBAL paging_smp_bsp_root_handoff
 GLOBAL paging_smp_cpu_online
 GLOBAL paging_smp_cpu_set_root
-GLOBAL paging_smp_cpu_offline
 EXTERN paging_smp_invalidate_local
 GLOBAL paging_smp_tlb_shootdown
 GLOBAL paging_smp_tlb_shootdown_poll
@@ -821,99 +820,6 @@ paging_smp_cpu_set_root:
 .setroot_done:
     pop r14
     pop r13
-    pop r12
-    pop rbp
-    pop rbx
-    ret
-
-; Offline only a non-BSP CPU that has no request in flight. The caller promises
-; it has stopped scheduling work on the CPU. RDI=info, RSI=APIC ID.
-paging_smp_cpu_offline:
-    push rbx
-    push rbp
-    push r12
-    mov rbx, rdi
-    mov ebp, esi
-    pushfq
-    pop rax
-    test rax, 0x200
-    jnz .offline_busy
-    call paging_smp_current_apic_id
-    cmp eax, ebp
-    jne .offline_owner
-    call paging_global_lock_try_acquire
-    test eax, eax
-    jz .offline_busy
-    cmp [rel paging_smp_global_info_pointer], rbx
-    jne .offline_state
-    call paging_smp_reclamation_allowed
-    test eax, eax
-    jz .offline_state
-    mov eax, [rbx + PAGING_SMP_INFO.flags]
-    and eax, (PAGING_SMP_FLAG_VALID | PAGING_SMP_FLAG_READY)
-    cmp eax, (PAGING_SMP_FLAG_VALID | PAGING_SMP_FLAG_READY)
-    jne .offline_state
-    test dword [rbx + PAGING_SMP_INFO.flags], PAGING_SMP_FLAG_SHOOTDOWN_PENDING
-    jnz .offline_pending
-    mov rdi, rbx
-    mov esi, ebp
-    call paging_smp_find_cpu
-    test rax, rax
-    jz .offline_missing
-    mov r12, rax
-    mov eax, [r12 + PAGING_SMP_CPU.flags]
-    test eax, PAGING_SMP_CPU_FLAG_BSP
-    jnz .offline_state
-    test eax, PAGING_SMP_CPU_FLAG_ONLINE
-    jz .offline_state
-    ; An online CPU may only leave membership after moving to the permanent
-    ; firmware root (descriptor zero). This prevents clearing the last record
-    ; of a root that the processor is still executing.
-    mov rax, [rbx + PAGING_SMP_INFO.root_set]
-    mov rax, [rax + PAGING_ROOT_SET_INFO.roots_pointer]
-    mov rax, [rax + PAGING_ROOT_DESCRIPTOR.paging_info]
-    mov rax, [rax + PAGING_INFO.root_physical]
-    cmp [r12 + PAGING_SMP_CPU.active_root_physical], rax
-    jne .offline_state
-    mov rdx, cr3
-    and rdx, -4096
-    cmp rdx, rax
-    jne .offline_state
-    mov rax, [r12 + PAGING_SMP_CPU.request_generation]
-    cmp rax, [r12 + PAGING_SMP_CPU.acknowledge_generation]
-    jne .offline_pending
-    cmp qword [rbx + PAGING_SMP_INFO.generation], -1
-    je .offline_generation
-    and dword [r12 + PAGING_SMP_CPU.flags], ~PAGING_SMP_CPU_FLAG_ONLINE
-    mov qword [r12 + PAGING_SMP_CPU.active_root_physical], 0
-    mov qword [r12 + PAGING_SMP_CPU.active_root_generation], 0
-    mov dword [r12 + PAGING_SMP_CPU.virtual_address_bits], 0
-    mov dword [r12 + PAGING_SMP_CPU.level_count], 0
-    mov dword [r12 + PAGING_SMP_CPU.paging_flags], 0
-    dec dword [rbx + PAGING_SMP_INFO.online_count]
-    inc qword [rbx + PAGING_SMP_INFO.generation]
-    xor eax, eax
-    jmp .offline_release
-.offline_pending:
-    mov eax, PAGING_SMP_STATUS_PENDING
-    jmp .offline_release
-.offline_state:
-    mov eax, PAGING_SMP_STATUS_STATE
-    jmp .offline_release
-.offline_generation:
-    mov eax, PAGING_SMP_STATUS_GENERATION
-    jmp .offline_release
-.offline_missing:
-    mov eax, PAGING_SMP_STATUS_NOT_FOUND
-.offline_release:
-    call paging_global_lock_release
-    jmp .offline_done
-.offline_busy:
-    mov eax, PAGING_SMP_STATUS_BUSY
-    jmp .offline_done
-.offline_owner:
-    mov eax, PAGING_SMP_STATUS_OWNER
-.offline_done:
     pop r12
     pop rbp
     pop rbx

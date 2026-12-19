@@ -876,8 +876,6 @@ class SourceContractTests(unittest.TestCase):
             "online": ASM.split("paging_smp_cpu_online:", 1)[1].split(
                 "paging_smp_cpu_set_root:", 1)[0],
             "set_root": ASM.split("paging_smp_cpu_set_root:", 1)[1].split(
-                "paging_smp_cpu_offline:", 1)[0],
-            "offline": ASM.split("paging_smp_cpu_offline:", 1)[1].split(
                 "; Initiate a bounded shootdown", 1)[0],
             "shootdown": ASM.split("paging_smp_tlb_shootdown:", 1)[1].split(
                 "paging_smp_tlb_shootdown_poll:", 1)[0],
