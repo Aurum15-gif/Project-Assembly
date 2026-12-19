@@ -87,6 +87,7 @@ M666 ports `ext4_extents` (extent lookup, inode record reader, block read
 cache); naked entry shims pass the caller's RBX through to read callbacks.
 M667 ports `paging_teardown` (the bounded retired-address-space teardown
 controller) to `kernel/rust/src/mm/teardown.rs`.
+M668 ports the `pcie_ecam_read` entry shims to `kernel/rust/src/bus/pcie_ecam_read.rs`.
 
 ## Stage 3 implementation sequence
 

@@ -1,0 +1,24 @@
+# M668 — Port the PCIe ECAM read entry shims to Rust
+
+Rust port, bus step (ROADMAP.md, "Rust port").
+
+- kernel/bus/pcie_ecam_read.asm is replaced by
+  kernel/rust/src/bus/pcie_ecam_read.rs exporting pcie_ecam_read32,
+  pcie_ecam_read_function_header and pcie_ecam_scan_device_functions with
+  the unchanged register ABIs (read32: EAX status, EDX dword; header: EAX,
+  EDX vendor/device, ECX class/revision, R8D header dword; scan: EAX, EDX
+  presence bitmap; INVALID with zeroed outputs on any refusal).
+- Unchanged checks: an aligned, non-wrapping context; five aligned fixed
+  records; a nonzero resolver cookie and table resolver; registry capacity
+  1..64 with an aligned, non-wrapping entry array; none of them in the entry's
+  stack scratch window (216 bytes under the six saved registers for read32,
+  40 bytes for the wrappers). read32 also requires zero reserved fields, a
+  valid segment/bus/device/function, a dword-aligned offset <= 4092 and a
+  page-aligned mapping base, then pcie_ecam_records_disjoint before
+  pcie_ecam_read_checked. Naked shims pass the entry stack pointer in and
+  reshape the probe results into the original registers.
+- NASM source-text checks were removed from test_ecam_read.py and
+  check_source.py; the Python reference model is unchanged, and Rust unit
+  tests cover the window, record, cookie, array and request checks.
+
+Validation: exact-head GitHub Actions (no local checks, per AGENTS.md).

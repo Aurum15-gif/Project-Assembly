@@ -1892,30 +1892,10 @@ print("PCIe ECAM authorization: CPU/UC and UEFI ownership gates precede alias-gu
 
 # M70: a callable ECAM read must prove the live claim, current translation,
 # and PAT[3]=UC before its sole volatile dword load. It remains opt-in.
-PCIE_ECAM_READ = (ROOT / "kernel/bus/pcie_ecam_read.asm").read_text()
+# M668: the entry points are Rust (kernel/rust/src/bus/pcie_ecam_read.rs).
 PCIE_ECAM_READ_ABI = (ROOT / "include/pcie_ecam_auth.inc").read_text()
-if "kernel/bus/pcie_ecam_read.asm" not in BUILD or "kernel-pcie-ecam-read.o" not in BUILD:
-    raise AssertionError("Verified read-only PCIe ECAM access is not assembled and linked")
-if BUILD.count('"$BUILD/obj/kernel-pcie-ecam-read.o"') != 3:
-    raise AssertionError("PCIe ECAM read backend must be linked into both kernel outputs")
-for token in (
-    "GLOBAL pcie_ecam_read32",
-    "call pcie_ecam_records_disjoint",
-    "call pcie_ecam_read_checked",
-):
-    if token not in PCIE_ECAM_READ:
-        raise AssertionError(f"ECAM read backend is missing validation: {token}")
 if "PCIE_ECAM_READ_CONTEXT_size != 80" not in PCIE_ECAM_READ_ABI:
     raise AssertionError("ECAM read-context ABI size changed")
-READ_CODE = "\n".join(line.split(";", 1)[0] for line in PCIE_ECAM_READ.splitlines())
-for forbidden in (
-    r"\bin\s+", r"\bout\s+", r"\bwrmsr\b", r"\bmov\s+cr[0-4]\s*,",
-    r"\binvlpg\b", r"\bpaging_commit_map", r"\bpci_config_write",
-):
-    if re.search(forbidden, READ_CODE, re.IGNORECASE):
-        raise AssertionError(f"ECAM read backend must not configure hardware or mutate paging: {forbidden}")
-if re.search(r"mov\s+(?:byte\s+|dword\s+|qword\s+)?\[(?!rsp\b)[^]]*\]\s*,", READ_CODE, re.IGNORECASE):
-    raise AssertionError("ECAM read backend must not store through a non-stack memory address")
 if "call pcie_ecam_read32" in KERNEL or "call pcie_ecam_authorize_resource" in KERNEL:
     raise AssertionError("PCIe ECAM authorization/access must remain disconnected from startup")
 if "tools/test_ecam_read.py" not in MAKEFILE:

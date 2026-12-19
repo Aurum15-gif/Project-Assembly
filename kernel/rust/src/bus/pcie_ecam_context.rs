@@ -10,17 +10,17 @@ use core::mem::{offset_of, size_of};
 #[repr(C)]
 #[derive(Default)]
 pub struct ReadContext {
-    mcfg: u64,
-    cpu: u64,
-    cache: u64,
-    registry: u64,
-    handle: u64,
-    resolver: u64,
-    cookie: u64,
-    virtual_base: u64,
-    index: u32,
-    reserved0: u32,
-    reserved1: u64,
+    pub(crate) mcfg: u64,
+    pub(crate) cpu: u64,
+    pub(crate) cache: u64,
+    pub(crate) registry: u64,
+    pub(crate) handle: u64,
+    pub(crate) resolver: u64,
+    pub(crate) cookie: u64,
+    pub(crate) virtual_base: u64,
+    pub(crate) index: u32,
+    pub(crate) reserved0: u32,
+    pub(crate) reserved1: u64,
 }
 
 const _: () = {
@@ -113,11 +113,11 @@ mod tests {
 #[repr(C)]
 #[derive(Default)]
 pub struct Request {
-    segment: u32,
-    bus: u32,
-    device: u32,
-    function: u32,
-    offset: u32,
+    pub(crate) segment: u32,
+    pub(crate) bus: u32,
+    pub(crate) device: u32,
+    pub(crate) function: u32,
+    pub(crate) offset: u32,
 }
 
 const _: () = assert!(size_of::<Request>() == 20);

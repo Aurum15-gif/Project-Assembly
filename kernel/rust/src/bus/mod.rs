@@ -11,3 +11,4 @@ pub mod pcie_ecam_ownership;
 pub mod pcie_ecam_uc;
 pub mod pcie_ecam_width;
 pub mod pcie_ecam_probe;
+pub mod pcie_ecam_read;

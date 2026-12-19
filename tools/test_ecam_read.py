@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Reference and source-contract tests for the verified PCIe ECAM dword reader."""
+"""Reference-model tests for the verified PCIe ECAM dword reader."""
 from __future__ import annotations
 
 from dataclasses import dataclass
-import re
 import unittest
 from pathlib import Path
 
@@ -11,9 +10,7 @@ from test_ecam_address import calculate_address
 from test_mcfg import Allocation, FLAG_HAS_ALLOCATIONS, FLAG_TABLE_VALID, Inventory
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = (ROOT / "kernel/bus/pcie_ecam_read.asm").read_text(encoding="utf-8")
 ABI = (ROOT / "include/pcie_ecam_auth.inc").read_text(encoding="utf-8")
-BUILD = (ROOT / "build.sh").read_text(encoding="utf-8")
 ENTRY = (ROOT / "kernel/entry.asm").read_text(encoding="utf-8")
 MAKEFILE = (ROOT / "Makefile").read_text(encoding="utf-8")
 
@@ -339,38 +336,6 @@ class EcamReadReferenceTests(unittest.TestCase):
         self.assertEqual(self.call(resolver_cookie_pointer=0x7000D7)[0], INVALID)
         self.assertEqual(self.call(resolver_cookie_pointer=0x7000D8)[0], OK)
 
-    def test_bdf_inputs_survive_validation_until_scratch_copy(self) -> None:
-        self.assertIn("mov edi, edx                    ; preserve bus while validation macros use RDX", SOURCE)
-        self.assertIn("mov [rsp + 200], edi            ; bus", SOURCE)
-        self.assertIn("mov edx, [r15 + MMIO_REGISTRY_INFO.capacity]", SOURCE)
-
-    def test_caller_records_are_separated_from_the_writable_stack_frame_before_stores(self) -> None:
-        context_guard = SOURCE.index("ECAM_READ_DISJOINT rbx, PCIE_ECAM_READ_CONTEXT_size, rsp, 216")
-        first_stack_store = SOURCE.index("mov [rsp + 196], esi")
-        self.assertLess(context_guard, first_stack_store)
-        for token in (
-            "ECAM_READ_DISJOINT r12, MCFG_INFO_size, rsp, 216",
-            "ECAM_READ_DISJOINT r13, CPU_INFO_size, rsp, 216",
-            "ECAM_READ_DISJOINT r14, CACHE_POLICY_INFO_size, rsp, 216",
-            "ECAM_READ_DISJOINT r15, MMIO_REGISTRY_INFO_size, rsp, 216",
-            "ECAM_READ_DISJOINT rbp, MMIO_REGISTRY_HANDLE_size, rsp, 216",
-            "ECAM_READ_ARRAY_DISJOINT r10, r11, rsp, 216",
-            ".resolver_cookie_stack_disjoint:",
-        ):
-            self.assertIn(token, SOURCE)
-
-    def test_registry_entry_storage_is_checked_before_mapping_authorization(self) -> None:
-        capacity = SOURCE.index("mov edx, [r15 + MMIO_REGISTRY_INFO.capacity]")
-        pointer = SOURCE.index("mov r10, [r15 + MMIO_REGISTRY_INFO.entries_pointer]")
-        extent = SOURCE.index("imul r11, MMIO_REGISTRY_ENTRY_size")
-        separation = SOURCE.index("call pcie_ecam_records_disjoint")
-        authorization = SOURCE.index("call pcie_ecam_read_checked")
-        self.assertLess(capacity, pointer)
-        self.assertLess(pointer, extent)
-        self.assertLess(extent, separation)
-        self.assertLess(separation, authorization)
-        # Rust fixtures exercise every record boundary, including adjacency.
-
     def test_registry_entry_array_extent_and_capacity_are_bounded(self) -> None:
         self.assertEqual(self.call(registry_capacity=65)[0], INVALID)
         self.assertEqual(self.call(registry_entries_pointer=(1 << 64) - 200)[0], INVALID)
@@ -432,43 +397,15 @@ class EcamReadReferenceTests(unittest.TestCase):
         self.assertEqual(self.call(mapping=Mapping(0xE0000000, page_size=1 << 30))[0], LEAF)
 
 
-class EcamReadAssemblyContractTests(unittest.TestCase):
-    def test_read_context_and_backend_are_built_and_linked(self) -> None:
+class EcamReadContractTests(unittest.TestCase):
+    """The entry points are Rust (kernel/rust/src/bus/pcie_ecam_read.rs, M668);
+    their stack-window and record checks run as Rust unit tests."""
+
+    def test_read_context_abi_and_suite_are_wired(self) -> None:
         self.assertIn("PCIE_ECAM_READ_CONTEXT_size != 80", ABI)
-        self.assertIn('"$ROOT/kernel/bus/pcie_ecam_read.asm"', BUILD)
-        self.assertEqual(BUILD.count('"$BUILD/obj/kernel-pcie-ecam-read.o"'), 3)
         self.assertIn("tools/test_ecam_read.py", MAKEFILE)
 
-    def test_function_probe_validates_all_caller_storage_before_frame_reservation(self) -> None:
-        helper = SOURCE[SOURCE.index("pcie_ecam_read_function_header:"):]
-        prepush = helper.index("ECAM_FUNCTION_PREPUSH_RECORD PCIE_ECAM_READ_CONTEXT.mcfg_info")
-        pushes = helper.index("sub rsp, 40")
-        self.assertLess(prepush, pushes)
-        for token in (
-            "lea r10, [rsp - 40]",
-            "mov rax, [rdi + PCIE_ECAM_READ_CONTEXT.resolver_cookie]",
-            "mov r11, [rax + MMIO_REGISTRY_INFO.entries_pointer]",
-            "cmp r11, rsp",
-            ".function_pre_invalid:",
-        ):
-            self.assertIn(token, helper)
-
-    def test_device_scan_validates_inputs_before_frame_reservation(self) -> None:
-        helper = SOURCE[SOURCE.index("pcie_ecam_scan_device_functions:"):]
-        self.assertLess(helper.index("ECAM_FUNCTION_PREPUSH_RECORD PCIE_ECAM_READ_CONTEXT.mcfg_info"), helper.index("sub rsp, 40"))
-        self.assertIn("mov r11, [rax + MMIO_REGISTRY_INFO.entries_pointer]", helper)
-        self.assertIn(".device_pre_invalid:", helper)
-
-    # Header offsets, register packing and scan order run in Rust tests.
-    def test_no_pci_writes_or_paging_mutations_are_present(self) -> None:
-        code = "\n".join(line.split(";", 1)[0] for line in SOURCE.lower().splitlines())
-        for pattern in (
-            r"\bin\s+", r"\bout\s+", r"\bwrmsr\b", r"\bmov\s+cr[0-4]\s*,",
-            r"\binvlpg\b", r"\bpaging_commit_map", r"\bpci_config_write",
-        ):
-            with self.subTest(pattern=pattern):
-                self.assertIsNone(re.search(pattern, code))
-        self.assertIsNone(re.search(r"mov\s+(?:byte\s+|dword\s+|qword\s+)?\[(?!rsp\b)[^]]*\]\s*,", code))
+    def test_ecam_access_stays_disconnected_from_startup(self) -> None:
         self.assertNotIn("call pcie_ecam_read32", ENTRY)
         self.assertNotIn("call pcie_ecam_authorize_resource", ENTRY)
 
