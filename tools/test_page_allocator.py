@@ -405,8 +405,17 @@ def test_checked_table_walk_call_abi() -> None:
             count += 1
         return count
 
-    assert checked_calls(PAGING_SPACE_ASM, "r13") == 4  # ledger register/unregister walks are Rust
+    # AP guard reserve/release walks now use the typed Rust System V ABI.
+    assert checked_calls(PAGING_SPACE_ASM, "r13") == 0
     assert checked_calls(PAGING_SPACE_ASM, "r12") == 3
+
+    guard_registry = (ROOT / "kernel/rust/src/mm/guard_registry.rs").read_text(encoding="utf-8")
+    leaf_walk = guard_registry[
+        guard_registry.index("unsafe fn leaf_is_absent"):
+        guard_registry.index("unsafe fn ledger_interval_is_absent")
+    ]
+    assert "paging_space_checked_table_resolver as" in leaf_walk
+    assert "paging_walk_virtual(" in leaf_walk
 
 
 def test_inactive_mapping_smoke_contract() -> None:
