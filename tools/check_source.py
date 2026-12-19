@@ -48,7 +48,6 @@ BOOT_MAP_INFO = (ROOT / "include/boot_map.inc").read_text()
 BOOT_MAP = (ROOT / "kernel/mm/boot_map.asm").read_text()
 LINKER = (ROOT / "kernel/linker.ld").read_text()
 PCI = (ROOT / "kernel/bus/pci.asm").read_text()
-MADT = (ROOT / "kernel/firmware/madt.asm").read_text()
 AML = (ROOT / "kernel/firmware/aml.asm").read_text()
 AML_INFO = (ROOT / "include/aml_info.inc").read_text()
 BUILD = (ROOT / "build.sh").read_text()
@@ -400,38 +399,7 @@ for token in ("MADT_MAX_ENTRIES            4096", "MADT_MAX_PROCESSORS         6
 
     if token not in MADT_INFO:
         raise AssertionError(f"MADT inventory layout or bounds are missing: {token}")
-for token in ("0x43495041", "cmp eax, 44", "cmp eax, 0x00100000",
-              "add r13, r15", "add r10, rax", "jc .invalid",
-              "MADT_INFO.local_apic_address", "MADT_INFO.processor_count",
-              "MADT_INFO.ioapic_count", "MADT_INFO.iso_count", "MADT_INFO.nmi_count",
-              "MADT_FLAG_LAPIC_OVERRIDE", "MADT_FLAG_TRUNCATED",
-              "MADT_MAX_ENTRIES", "MADT_MAX_PROCESSORS", "MADT_MAX_IOAPICS", "MADT_MAX_ISO", "MADT_MAX_NMI"):
-
-    if token not in MADT:
-        raise AssertionError(f"MADT parser is missing bounds or topology field: {token}")
-for entry_type in (".local_apic:", ".io_apic:", ".interrupt_override:",
-                   ".local_apic_override:", ".local_x2apic:", ".nmi_source:",
-                   ".local_apic_nmi:", ".local_x2apic_nmi:"):
-
-    if entry_type not in MADT:
-        raise AssertionError(f"MADT parser does not handle {entry_type}")
-for entry_length in ("cmp byte [rbx + 1], 8", "cmp byte [rbx + 1], 12",
-                     "cmp byte [rbx + 1], 10", "cmp byte [rbx + 1], 6",
-                     "cmp byte [rbx + 1], 16"):
-    if entry_length not in MADT:
-        raise AssertionError(f"MADT parser is missing a record-length check: {entry_length}")
-for token in ("MADT_INFO_NMI_OFFSET", "mov dword [r8 + 0], 3",
-              "mov dword [r8 + 0], 4", "mov dword [r8 + 0], 10",
-              "mov dword [r8 + 8], 0xFFFFFFFF",
-              "mov edx, 0xFFFFFFFF           ; normalize broadcast target sentinel",
-              "MADT_MAX_NMI"):
-    if token not in MADT:
-        raise AssertionError(f"MADT NMI normalization or capacity handling is missing: {token}")
-for forbidden in ("out dx", "wrmsr", "mov [rax],", "mov [r8 + 0x10]"):
-    if forbidden in MADT:
-        raise AssertionError(f"MADT discovery unexpectedly configures hardware: {forbidden}")
-if "kernel/firmware/madt.asm" not in BUILD or "kernel-madt.o" not in BUILD:
-    raise AssertionError("MADT parser is not included in the kernel build")
+# The parser itself is Rust (kernel/rust/src/firmware/madt.rs, M644).
 if "madt_info_record:" not in KERNEL or "resb MADT_INFO_size" not in KERNEL:
     raise AssertionError("MADT summary record is not reserved in kernel BSS")
 

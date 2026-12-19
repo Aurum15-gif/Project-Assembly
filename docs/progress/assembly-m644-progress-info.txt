@@ -1,0 +1,24 @@
+# M644 — Port the MADT parser to Rust
+
+Rust port step 9 (ROADMAP.md, "Rust port").
+
+- kernel/firmware/madt.asm is replaced by kernel/rust/src/firmware/madt.rs:
+  same symbol (madt_parse), System V ABI and result (RAX = 0 on success,
+  1 on failure or a null output; the output is zeroed first). Same rules:
+  "APIC", 44..1 MiB, non-wrapping, full checksum, only PCAT_COMPAT in the
+  fixed flags; every subtable at least 2 bytes and inside the table; the
+  4096-entry cap ends parsing with TRUNCATED|VALID; per-type minimum
+  lengths and reserved-field/flag checks (processor flags bits 0-1 only,
+  MPS INTI encodings, LINT 0/1, nonzero LAPIC override); unknown types
+  counted as ignored; per-array capacities set TRUNCATED. A malformed
+  subtable fails the parse and, as before, leaves earlier records in place
+  without VALID. Output records keep the exact 16-byte NASM layouts,
+  including the NMI sentinels (all-processors UID and no-GSI 0xFFFFFFFF,
+  LINT 0xFF for type 3).
+- Tests: Rust unit tests check every record layout, each malformed-subtable
+  rule, the envelope rules, both capacity truncations and all 16 interrupt
+  flag encodings. NASM source-text checks were removed from
+  check_source.py and test_madt.py; the Python reference model stays. The
+  caller in entry.asm and the LAPIC ownership check are unchanged.
+
+Validation: exact-head GitHub Actions (no local checks, per AGENTS.md).
