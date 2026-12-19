@@ -11,3 +11,4 @@ pub mod full;
 pub mod mmio_registry;
 pub mod alias_guard;
 pub mod alias_scan;
+pub mod uefi_resolver;

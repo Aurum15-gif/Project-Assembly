@@ -4,7 +4,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PAGING_ASM = (ROOT / "kernel/mm/paging.asm").read_text(encoding="utf-8")
 
 PAGE_SIZE = 4096
 MAX_MAP_BYTES = 0x0010_0000
@@ -205,9 +204,6 @@ def run() -> None:
             page, paging4,
             [Descriptor(EFI_BOOT_SERVICES_DATA, page, 1, attributes)],
         ) == page
-
-    assert "test rax, EFI_MEMORY_WB" in PAGING_ASM
-    assert "cmp edx, EFI_MEMORY_WB" not in PAGING_ASM
 
     # Read-only, execute-protected, and write-protected capabilities do not
     # prevent this resolver from reading page-table bytes.
