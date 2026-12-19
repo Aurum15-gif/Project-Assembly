@@ -1710,9 +1710,6 @@ print("PCIe MCFG: checksum/range-validated 1 MiB-aligned ECAM window inventory; 
 # MAXPHYADDR and PAT[3]=UC proof. It still does not install page tables.
 # The preflight itself moved to Rust (kernel/rust/src/bus/pcie_ecam_uc.rs,
 # M638); its behavior is covered by cargo test.
-CACHE_POLICY = (ROOT / "kernel/mm/cache_policy.asm").read_text()
-if "GLOBAL cache_policy_range_is_uc" not in CACHE_POLICY or "CACHE_POLICY_ERROR_NOT_UC" not in CACHE_POLICY:
-    raise AssertionError("Cache policy does not expose a fail-closed PAT[3]=UC range proof")
 if "CACHE_POLICY_ERROR_NOT_UC" not in (ROOT / "include/cache_policy.inc").read_text():
     raise AssertionError("Cache-policy UC error code is not declared in the ABI")
 if "tools/test_ecam_uc_aperture.py" not in MAKEFILE:

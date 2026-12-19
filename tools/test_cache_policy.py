@@ -371,7 +371,7 @@ def main() -> None:
     assert "test edx, (1 << 31)" in cache_source
     assert "test rax, (1 << 31)" not in cache_source
     assert "test rdx, (1 << 31)" not in cache_source
-    wb_source = cache_source[cache_source.index("cache_policy_range_is_wb:"):cache_source.index("; ---------------------------------------------------------------------------\n; Prove that a complete page-aligned physical interval")]
+    wb_source = cache_source[cache_source.index("cache_policy_range_is_wb:"):]
     assert "mov ecx, 0x277\n    rdmsr" in wb_source
     assert "cmp rax, [rbx + CACHE_POLICY_INFO.pat_msr]" in wb_source
     print("Cache-policy reference checks passed: PAT[0], live IA32_PAT revalidation, PAT legality, MTRR capture normalization, fixed/variable/default memory types, overlap rules, range segmentation, direct-map coverage, address-width and corruption guards.")
