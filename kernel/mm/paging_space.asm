@@ -52,6 +52,7 @@ EXTERN paging_aperture_check_range
 EXTERN paging_aperture_reserve
 EXTERN paging_aperture_release
 EXTERN paging_aperture_root_has_reservation
+EXTERN paging_aperture_authorize_plan
 EXTERN paging_aperture_registry_state
 EXTERN paging_aperture_registry_count
 EXTERN paging_aperture_token_counter
@@ -78,7 +79,6 @@ EXTERN paging_space_ranges_disjoint
 EXTERN paging_space_init
 EXTERN paging_space_validate_ledger
 SECTION .text
-GLOBAL paging_aperture_authorize_plan
 GLOBAL paging_aperture_authorize_commit
 GLOBAL paging_aperture_verify
 GLOBAL paging_aperture_table_resolver
@@ -147,119 +147,8 @@ SECTION .text
 ; Root-set teardown calls this while holding the shared mutation lock.
 ; paging_aperture_root_has_reservation is implemented in Rust (kernel/rust/src/mm/aperture_registry.rs).
 
-paging_aperture_authorize_plan:
-    test rdi, rdi
-    jz .applan_bad
-    test rdi, 7
-    jnz .applan_bad
-    cmp r8, PAGE_ALLOCATOR_PAGE_SIZE
-    jne .applan_bad
-    cmp ecx, PAGING_MAP_FLAG_NX
-    jne .applan_bad
-    cmp dword [rdi + PAGING_EDIT_CONTEXT.target_owner_id], PAGE_OWNER_PAGE_TABLE
-    jne .applan_bad
-    test rsi, 0xFFF
-    jnz .applan_bad
-    test rdx, 0xFFF
-    jnz .applan_bad
-    push rbx
-    push rbp
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 56
-    mov rbx, rdi
-    mov rbp, rsi
-    mov r12, rdx
-    mov r13d, ecx
-    mov rax, [rbx + PAGING_EDIT_CONTEXT.reserved]
-    test rax, rax
-    jz .applan_bad_frame
-    mov [rsp + 0], rax
-    mov rax, [rbx + PAGING_EDIT_CONTEXT.paging_info]
-    test rax, rax
-    jz .applan_bad_frame
-    mov r14, [rax + PAGING_INFO.root_physical]
-    test r14, r14
-    jz .applan_bad_frame
-    call paging_aperture_registry_validate_internal
-    test eax, eax
-    jz .applan_bad_frame
-    mov r15d, [rel paging_aperture_registry_count]
-    xor r9d, r9d
-.applan_find:
-    cmp r9d, r15d
-    jae .applan_bad_frame
-    mov eax, r9d
-    imul rax, PAGING_APERTURE_ROW_size
-    lea r10, [rel paging_aperture_registry_rows]
-    add r10, rax
-    cmp [r10 + PAGING_APERTURE_ROW.root_physical], r14
-    jne .applan_next
-    mov rax, [r10 + PAGING_APERTURE_ROW.capability]
-    cmp rax, [rsp + 0]
-    je .applan_row_found
-.applan_next:
-    inc r9d
-    jmp .applan_find
-.applan_row_found:
-    mov eax, [r10 + PAGING_APERTURE_ROW.flags]
-    cmp eax, PAGING_APERTURE_ROW_RESERVED
-    je .applan_state_ok
-    cmp eax, PAGING_APERTURE_ROW_BUILDING
-    jne .applan_bad_frame
-.applan_state_ok:
-    mov rax, [rbx + PAGING_EDIT_CONTEXT.paging_info]
-    mov eax, [rax + PAGING_INFO.virtual_address_bits]
-    cmp eax, [r10 + PAGING_APERTURE_ROW.virtual_address_bits]
-    jne .applan_bad_frame
-    mov rax, [r10 + PAGING_APERTURE_ROW.manifest_generation]
-    cmp rax, [rel paging_alias_manifest_generation]
-    jne .applan_bad_frame
-    lea rax, [rel paging_alias_manifest_hash]
-    cmp rax, [r10 + PAGING_APERTURE_ROW.manifest_hash]
-    jne .applan_bad_frame
-    mov eax, [rel paging_alias_manifest_count]
-    cmp eax, [r10 + PAGING_APERTURE_ROW.manifest_count]
-    jne .applan_bad_frame
-    mov rax, [r10 + PAGING_APERTURE_ROW.virtual_base]
-    cmp rbp, rax
-    jb .applan_bad_frame
-    mov rdx, [r10 + PAGING_APERTURE_ROW.virtual_end]
-    cmp rbp, rdx
-    jae .applan_bad_frame
-    mov rdx, rbp
-    sub rdx, rax
-    shr rdx, 12
-    cmp rdx, PAGING_ALIAS_MANIFEST_HASH_SLOTS
-    jae .applan_bad_frame
-    mov [rsp + 8], rdx
-    mov rdi, r12
-    call paging_alias_manifest_find
-    cmp eax, 1
-    jne .applan_bad_frame
-    cmp edx, [rsp + 8]
-    jne .applan_bad_frame
-    xor eax, eax
-    jmp .applan_done
-.applan_bad_frame:
-    mov eax, PAGING_APERTURE_ERROR_RESERVED
-.applan_done:
-    add rsp, 56
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbp
-    pop rbx
-    ret
-.applan_bad:
-    mov eax, PAGING_APERTURE_ERROR_RESERVED
-    ret
+; paging_aperture_authorize_plan is implemented in Rust (kernel/rust/src/mm/aperture_registry.rs).
 
-; RDI=PAGING_COMMIT_CONTEXT*, RSI=immutable plan. Called under IF=0/shared lock
-; after all callbacks and immediately before the first PTE/link store.
 paging_aperture_authorize_commit:
     test rdi, rdi
     jz .apcommit_bad_nostack

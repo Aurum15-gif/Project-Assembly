@@ -143,7 +143,7 @@ pub mod aperture_registry;
 
 // Host controls for the Rust sparse-aperture reservation transaction.
 #[no_mangle]
-pub static mut paging_aperture_host_interrupts_enabled: u32 = 0;
+pub static mut paging_aperture_host_if_enabled: u32 = 0;
 #[no_mangle]
 pub static mut paging_aperture_host_root_set_status: u32 = 1;
 #[no_mangle]
@@ -165,7 +165,7 @@ pub struct HostApertureManifestResult {
 #[no_mangle]
 pub extern "sysv64" fn paging_aperture_host_interrupts_enabled() -> u32 {
     // SAFETY: deterministic host-test input.
-    unsafe { core::ptr::read_volatile(core::ptr::addr_of!(paging_aperture_host_interrupts_enabled)) }
+    unsafe { core::ptr::read_volatile(core::ptr::addr_of!(paging_aperture_host_if_enabled)) }
 }
 
 #[no_mangle]
@@ -182,6 +182,28 @@ pub extern "sysv64" fn paging_alias_manifest_validate() -> HostApertureManifestR
         HostApertureManifestResult {
             success: core::ptr::read_volatile(core::ptr::addr_of!(paging_aperture_host_manifest_success)),
             value: core::ptr::read_volatile(core::ptr::addr_of!(paging_aperture_host_manifest_fingerprint)),
+        }
+    }
+}
+
+
+#[no_mangle]
+pub static mut paging_aperture_host_manifest_find_success: u64 = 1;
+#[no_mangle]
+pub static mut paging_aperture_host_manifest_find_slot: u64 = 5;
+
+#[no_mangle]
+pub extern "sysv64" fn paging_alias_manifest_find(_page: u64) -> HostApertureManifestResult {
+    // SAFETY: deterministic host-test inputs; two integer eightbytes return
+    // the success and slot values in RAX and RDX as required by the ABI.
+    unsafe {
+        HostApertureManifestResult {
+            success: core::ptr::read_volatile(
+                core::ptr::addr_of!(paging_aperture_host_manifest_find_success)
+            ),
+            value: core::ptr::read_volatile(
+                core::ptr::addr_of!(paging_aperture_host_manifest_find_slot)
+            ),
         }
     }
 }

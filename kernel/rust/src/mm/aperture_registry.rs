@@ -6,7 +6,7 @@
 
 use core::mem::{offset_of, size_of};
 use core::ptr::read_volatile;
-use super::records::{PagingInfo, PagingResult, PagingRootDescriptor, PagingRootSetInfo, PagingSpaceContext, PagingSpaceInfo};
+use super::records::{PagingEditContext, PagingInfo, PagingResult, PagingRootDescriptor, PagingRootSetInfo, PagingSpaceContext, PagingSpaceInfo};
 
 const MAX_RESERVATIONS: u32 = 16;
 const APERTURE_SIZE: u64 = 0x1000_0000;
@@ -80,6 +80,7 @@ extern "sysv64" {
     fn paging_space_validate_pair(space_info: u64, context: u64) -> u32;
     fn paging_space_validate_ledger(space_info: u64, context: u64) -> u32;
     fn paging_alias_manifest_validate() -> ApertureManifestResult;
+    fn paging_alias_manifest_find(page: u64) -> ApertureManifestResult;
     fn paging_walk_virtual(
         paging_info: u64,
         virtual_address: u64,
@@ -904,6 +905,106 @@ pub extern "sysv64" fn paging_aperture_root_has_reservation(root_physical: u64) 
         if row.root_physical == root_physical {
             return 1;
         }
+    }
+    0
+}
+
+
+const MAP_FLAG_NX: u32 = 1 << 2;
+const PAGE_OWNER_PAGE_TABLE: u32 = 2;
+const MANIFEST_HASH_SLOTS: u64 = 65_536;
+
+/// Authorize one page-table-owned 4-KiB leaf inside a reserved sparse aperture.
+///
+/// RDI=PAGING_EDIT_CONTEXT *, RSI=virtual address, RDX=physical address,
+/// ECX=map flags, R8=byte length. EAX=0 only for the exact authorized
+/// manifest page at its deterministic sparse slot, otherwise 53.
+///
+/// # Safety
+/// The edit context must reference a live validated PAGING_INFO for the
+/// duration of the call. The registry and manifest are stable under the
+/// caller's existing shared page-table mutation lock.
+#[no_mangle]
+pub unsafe extern "sysv64" fn paging_aperture_authorize_plan(
+    edit_context: u64,
+    virtual_address: u64,
+    physical_address: u64,
+    map_flags: u32,
+    byte_length: u64,
+) -> u32 {
+    if !aligned_record(edit_context, size_of::<PagingEditContext>())
+        || byte_length != PAGE_SIZE
+        || map_flags != MAP_FLAG_NX
+        || virtual_address & (PAGE_SIZE - 1) != 0
+        || physical_address == 0
+        || physical_address & (PAGE_SIZE - 1) != 0
+    {
+        return ERROR_RESERVED;
+    }
+
+    // SAFETY: the caller provides a live aligned edit context.
+    let edit = unsafe { core::ptr::read(edit_context as *const PagingEditContext) };
+    if edit.target_owner_id != PAGE_OWNER_PAGE_TABLE
+        || edit.reserved == 0
+        || !aligned_record(edit.paging_info, size_of::<PagingInfo>())
+    {
+        return ERROR_RESERVED;
+    }
+    // SAFETY: the caller keeps the paging-info snapshot live through this check.
+    let paging = unsafe { core::ptr::read(edit.paging_info as *const PagingInfo) };
+    let root_physical = paging.root_physical;
+    if root_physical == 0 || root_physical & (PAGE_SIZE - 1) != 0 {
+        return ERROR_RESERVED;
+    }
+
+    if paging_aperture_registry_validate_internal() == 0 {
+        return ERROR_RESERVED;
+    }
+    let (_, count_ptr, _, rows_ptr) = registry_storage();
+    // SAFETY: validation bounds count and the caller holds the shared mutation
+    // lock, so registry compaction cannot race this lookup.
+    let count = unsafe { read_volatile(count_ptr) };
+    let rows = rows_ptr as *const PagingApertureRow;
+    let mut matched = None;
+    for index in 0..count {
+        // SAFETY: index is within the validated fixed-capacity registry.
+        let row = unsafe { read_volatile(rows.add(index as usize)) };
+        if row.root_physical == root_physical && row.capability == edit.reserved {
+            matched = Some(row);
+            break;
+        }
+    }
+    let Some(row) = matched else {
+        return ERROR_RESERVED;
+    };
+    if !matches!(row.flags, ROW_RESERVED | ROW_BUILDING)
+        || row.virtual_address_bits != paging.virtual_address_bits
+    {
+        return ERROR_RESERVED;
+    }
+
+    let (manifest_generation, manifest_count) = manifest_metadata();
+    if row.manifest_generation != manifest_generation
+        || row.manifest_hash != manifest_hash_address()
+        || row.manifest_count != manifest_count
+    {
+        return ERROR_RESERVED;
+    }
+    if virtual_address < row.virtual_base || virtual_address >= row.virtual_end {
+        return ERROR_RESERVED;
+    }
+    let Some(offset) = virtual_address.checked_sub(row.virtual_base) else {
+        return ERROR_RESERVED;
+    };
+    let slot = offset / PAGE_SIZE;
+    if slot >= MANIFEST_HASH_SLOTS {
+        return ERROR_RESERVED;
+    }
+
+    // SAFETY: caller serializes access to the immutable published manifest.
+    let manifest = unsafe { paging_alias_manifest_find(physical_address) };
+    if manifest.success != 1 || manifest.value != slot {
+        return ERROR_RESERVED;
     }
     0
 }
