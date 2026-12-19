@@ -4,4 +4,6 @@ Replaced the NASM authorizer with the same SysV entry and 80-byte context.
 The concrete paging guard brackets the registry claim. No mapping or startup
 change. Rust tests cover transaction order, error precedence, guard identity,
 interval boundaries and the 256-bus aperture. Python reference cases remain.
-Validation pending GitHub Actions on the PR head.
+PR #588 head 8c8d65dbd56a2c3af60ce5c63109902d7b66ba2f passed Actions run
+50444840992 including assembly/link, host groups, OVMF boot and fault tests.
+The optional Debian login-shell baseline was skipped.

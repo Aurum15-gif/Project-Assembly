@@ -2015,7 +2015,7 @@ for token in (
     "call pcie_ecam_validate_uc_aperture",
     "call pcie_ecam_calculate_address",
     "call mmio_registry_authorize_mapping",
-    "MMIO_RESOURCE_KIND_ECAM",
+    "call pcie_ecam_matches_claim",
     "call paging_walk_virtual",
     "PAGING_RESULT.physical_address",
     "PAGING_RESULT.effective_flags",

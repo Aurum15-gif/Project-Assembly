@@ -454,6 +454,7 @@ class EcamReadAssemblyContractTests(unittest.TestCase):
             "call pcie_ecam_validate_uc_aperture",
             "call pcie_ecam_calculate_address",
             "call mmio_registry_authorize_mapping",
+            "call pcie_ecam_matches_claim",
             "call paging_walk_virtual",
             "call cache_policy_range_is_uc",
             "mov edx, [rax]",
@@ -503,7 +504,6 @@ class EcamReadAssemblyContractTests(unittest.TestCase):
     def test_complete_leaf_and_pat_bits_are_checked(self) -> None:
         self.assertIn("(1 << 12)             ; large-page PAT bit", SOURCE)
         self.assertIn("(1 << 7)              ; 4-KiB PAT bit", SOURCE)
-        self.assertIn("MMIO_RESOURCE_KIND_ECAM", SOURCE)
         self.assertIn("PAGING_RESULT.page_size", SOURCE)
 
     def test_no_pci_writes_or_paging_mutations_are_present(self) -> None:
