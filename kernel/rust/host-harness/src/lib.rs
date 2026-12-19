@@ -26,6 +26,9 @@ pub mod guard_ledger;
 #[path = "../../src/mm/guard_registry.rs"]
 pub mod guard_registry;
 
+#[path = "../../src/mm/paging_smp_lock.rs"]
+pub mod paging_smp_lock;
+
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo) -> ! {
     loop {}
@@ -40,7 +43,15 @@ pub static mut paging_guard_host_lock_owned: u32 = 0;
 
 #[no_mangle]
 pub extern "sysv64" fn paging_global_lock_is_owned() -> u32 {
-    // SAFETY: tests serialize access to this host-only lock-state word.
+    // SAFETY: the real AtomicU64 is the production synchronization word. The
+    // compatibility flag models callers which enter with a pre-owned lock in
+    // legacy host tests that do not exercise acquisition.
+    let real_lock = paging_smp_lock::paging_smp_host_mutation_lock
+        .0
+        .load(core::sync::atomic::Ordering::Acquire);
+    if real_lock == 1 {
+        return paging_smp_lock::paging_global_lock_is_owned_inner();
+    }
     unsafe {
         core::ptr::read_volatile(core::ptr::addr_of!(paging_guard_host_lock_owned))
     }
@@ -61,24 +72,41 @@ pub static mut paging_guard_host_walk_present_va: u64 = 0;
 
 #[no_mangle]
 pub extern "sysv64" fn paging_global_lock_try_acquire() -> u32 {
-    // SAFETY: host tests serialize calls and explicitly control both words.
+    // SAFETY: host tests serialize these compatibility controls. The actual
+    // ownership decision and publication still use the Rust AtomicU64 lock.
     unsafe {
         let available = core::ptr::read_volatile(core::ptr::addr_of!(paging_guard_host_lock_available));
         let owned = core::ptr::read_volatile(core::ptr::addr_of!(paging_guard_host_lock_owned));
         if available == 0 || owned != 0 {
             return 0;
         }
-        core::ptr::write_volatile(core::ptr::addr_of_mut!(paging_guard_host_lock_owned), 1);
     }
-    1
+    let acquired = paging_smp_lock::paging_global_lock_try_acquire_inner();
+    if acquired == 1 {
+        // SAFETY: only the successful lock owner publishes this compatibility
+        // flag, and host tests serialize its reads and writes.
+        unsafe {
+            core::ptr::write_volatile(core::ptr::addr_of_mut!(paging_guard_host_lock_owned), 1);
+        }
+    }
+    acquired
 }
 
 #[no_mangle]
 pub extern "sysv64" fn paging_global_lock_release() {
-    // SAFETY: the host shim only clears its own serialized test lock word.
+    if paging_smp_lock::paging_global_lock_is_owned_inner() != 1 {
+        return;
+    }
+    paging_smp_lock::paging_global_lock_release_inner();
+    // SAFETY: the real owner released the AtomicU64 lock immediately above.
     unsafe {
         core::ptr::write_volatile(core::ptr::addr_of_mut!(paging_guard_host_lock_owned), 0);
     }
+}
+
+#[no_mangle]
+pub extern "sysv64" fn paging_global_lock_is_held_by(apic_id: u64) -> u32 {
+    paging_smp_lock::paging_global_lock_is_held_by_inner(apic_id)
 }
 
 #[no_mangle]
