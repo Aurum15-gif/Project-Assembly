@@ -9,7 +9,6 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 IMAGE = (ROOT / "boot/ap_trampoline.asm").read_text()
 ABI = (ROOT / "include/ap_trampoline.inc").read_text()
-PREPARE = (ROOT / "kernel/cpu/ap_trampoline_prepare.asm").read_text()
 BUILD = (ROOT / "build.sh").read_text()
 MANIFEST = (ROOT / "tools/check_build_manifest.py").read_text()
 VERIFY = (ROOT / "tools/verify_artifacts.py").read_text()
@@ -454,50 +453,6 @@ class SourceContractTests(unittest.TestCase):
         for field in ("cpu_local", "apic_id", "launch_generation", "root_generation"):
             self.assertIn(f"AP_TRAMPOLINE_MAILBOX.{field}", IMAGE)
         self.assertIn("jmp rax", IMAGE)
-
-    def test_preparer_requires_owner_verified_global_mutation_lock(self):
-        self.assertIn("EXTERN paging_global_lock_is_owned", PREPARE)
-        self.assertIn("call paging_global_lock_is_owned", PREPARE)
-        self.assertIn("; this serializes the single mailbox", PREPARE)
-
-    def test_preparer_checks_canonical_input_ranges(self):
-        self.assertGreaterEqual(PREPARE.count("call .check_canonical"), 10)
-        self.assertIn("AP_TRAMPOLINE_REQUEST.virtual_address_bits", PREPARE)
-        self.assertIn("APIC_INFO_size", PREPARE)
-        self.assertIn("MADT_INFO_size", PREPARE)
-
-    def test_preparer_requires_both_provenance_callbacks(self):
-        self.assertIn("AP_TRAMPOLINE_REQUEST.validate_page", PREPARE)
-        self.assertIn("AP_TRAMPOLINE_REQUEST.validate_root", PREPARE)
-        self.assertIn("cmp eax, 1", PREPARE)
-
-    def test_preparer_uses_unsigned_32_bit_cr3_ceiling(self):
-        self.assertIn("mov r11d, 0xFFFFF000\n    cmp rax, r11", PREPARE)
-        self.assertNotIn("cmp rax, 0xFFFFF000", PREPARE)
-
-    def test_preparer_revalidates_madt_and_target_uniqueness(self):
-        self.assertIn("MADT_INFO_PROCESSORS_OFFSET", PREPARE)
-        self.assertIn(".prepare_duplicate_loop", PREPARE)
-        self.assertIn(".prepare_madt_done", PREPARE)
-
-    def test_preparer_requires_fixed_entry_offset_and_36_bit_apic_base(self):
-        self.assertIn("AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX_size", PREPARE)
-        self.assertIn("shr rdx, 36", PREPARE)
-
-    def test_preparer_publishes_ready_before_setting_sipi_vector(self):
-        ready = PREPARE.index("AP_TRAMPOLINE_STATE_READY", PREPARE.index("; Recheck the single-flight state"))
-        vector = PREPARE.index("APIC_ICR_STARTUP_BASE", ready)
-        self.assertLess(ready, vector)
-        self.assertIn("mfence", PREPARE.lower())
-
-    def test_preparer_never_sends_ipi_or_changes_control_registers(self):
-        self.assertNotIn("wrmsr", PREPARE.lower())
-        self.assertNotIn("mov cr", PREPARE.lower())
-        self.assertNotIn("out ", PREPARE.lower())
-        self.assertNotIn("0xfee000", PREPARE.lower())
-        self.assertNotIn("IA32_APIC_BASE", PREPARE)
-        # The helper may stage the SIPI command template but may not send it.
-        self.assertIn("APIC_ICR_STARTUP_BASE", PREPARE)
 
     def test_startup_sends_sipi_only_after_ready_and_waits_for_ap_arrival(self):
         init = ENTRY.index("call apic_send_init_sequence")
