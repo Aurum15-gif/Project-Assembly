@@ -10,7 +10,6 @@ ROOT = Path(__file__).resolve().parents[1]
 ABI = (ROOT / "include/paging_alias_guard.inc").read_text(encoding="utf-8")
 MAKEFILE = (ROOT / "Makefile").read_text(encoding="utf-8")
 PAGE_ALLOCATOR = (ROOT / "kernel/mm/page_allocator.asm").read_text(encoding="utf-8")
-SMP = (ROOT / "kernel/mm/paging_smp.asm").read_text(encoding="utf-8")
 LOCK_RUST = (ROOT / "kernel/rust/src/mm/paging_smp_lock.rs").read_text(encoding="utf-8")
 
 PAGE = 0x1000

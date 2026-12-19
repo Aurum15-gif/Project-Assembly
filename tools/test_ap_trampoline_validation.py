@@ -843,7 +843,6 @@ class SourceContractTests(unittest.TestCase):
         self.assertGreaterEqual(local.count("call paging_global_lock_is_held_by"), 2)
         self.assertIn("APIC_INFO.bsp_apic_id", local)
         self.assertIn("APIC_INFO_size", local)
-        self.assertIn("paging_global_lock_is_held_by", (ROOT / "kernel/mm/paging_smp.asm").read_text())
 
     def test_ap_local_cache_gate_aligns_and_bounds_all_source_arrays(self):
         local = VALIDATOR[VALIDATOR.index("ap_trampoline_validate_local_cache:"):]

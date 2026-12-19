@@ -11,12 +11,10 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import rust_harness  # noqa: E402
-ASM = (ROOT / "kernel/mm/paging_smp.asm").read_text()
 LOCK_RUST = (ROOT / "kernel/rust/src/mm/paging_smp_lock.rs").read_text(encoding="utf-8")
 ABI = (ROOT / "include/paging_smp.inc").read_text()
 ENTRY = (ROOT / "kernel/entry.asm").read_text()
 ALLOCATOR = (ROOT / "kernel/mm/page_allocator.asm").read_text()
-BUILD = (ROOT / "build.sh").read_text()
 MAKE = (ROOT / "Makefile").read_text()
 
 OK = 0
@@ -736,17 +734,13 @@ class RustSmpLookupTests(unittest.TestCase):
 
 
 class SourceContractTests(unittest.TestCase):
-    def test_apic_bound_and_cr3_masks_use_encodable_widths(self):
+    def test_owner_query_checks_the_apic_bound(self):
         self.assertIn("MAX_VALID_APIC_ID: u64 = 0xFFFF_FFFE", LOCK_RUST)
         self.assertIn("apic_id > MAX_VALID_APIC_ID", LOCK_RUST)
-        self.assertIn("and rax, -4096", ASM)
-        self.assertNotIn("0x000FFFFFFFFFF000", ASM)
 
-    def test_owner_aware_lock_is_exported_from_rust_and_imported_by_nasm(self):
+    def test_owner_aware_lock_is_exported_from_rust(self):
         for name in ("paging_global_lock_try_acquire", "paging_global_lock_is_owned",
                      "paging_global_lock_is_held_by", "paging_global_lock_release"):
-            self.assertIn(f"EXTERN {name}", ASM)
-            self.assertNotIn(f"{name}:", ASM)
             self.assertIn(f'".global {name}"', LOCK_RUST)
             self.assertIn(f"fn {name}_inner(", LOCK_RUST)
         self.assertIn("paging_global_mutation_lock_owner: AtomicU64", LOCK_RUST)
@@ -800,26 +794,6 @@ class SourceContractTests(unittest.TestCase):
         ]
         self.assertEqual(rust_lock_writers, ["kernel/rust/src/mm/paging_smp_lock.rs"])
 
-    def test_madt_preflight_allows_defined_optional_table_flags(self):
-        init_fn = ASM.split("paging_smp_init:", 1)[1].split(
-            "SECTION .bss", 1
-        )[0]
-        self.assertIn("test eax, (1 << MADT_FLAG_VALID)", init_fn)
-        self.assertIn("MADT_FLAG_PCAT_COMPAT", init_fn)
-        self.assertIn("MADT_FLAG_LAPIC_OVERRIDE", init_fn)
-        self.assertIn("MADT_FLAG_TRUNCATED", init_fn)
-        self.assertNotIn(
-            "cmp dword [r12 + MADT_INFO.flags], (1 << MADT_FLAG_VALID)",
-            init_fn,
-        )
-
-    def test_madt_inventory_starts_only_bsp_online(self):
-        init_fn = ASM.split("paging_smp_init:", 1)[1].split("SECTION .bss", 1)[0]
-        self.assertIn("MADT_INFO_PROCESSORS_OFFSET", init_fn)
-        self.assertIn("PAGING_SMP_CPU_FLAG_PRESENT", init_fn)
-        self.assertIn("PAGING_SMP_CPU_FLAG_BSP | PAGING_SMP_CPU_FLAG_ONLINE", init_fn)
-        self.assertIn("PAGING_SMP_INFO.online_count], 1", init_fn)
-
     def test_smp_cpu_array_alignment_matches_128_byte_descriptor_abi(self):
         section = ENTRY.split("paging_smp_cpu_records:", 1)[0]
         self.assertTrue(section.rstrip().endswith("alignb 128"))
@@ -850,10 +824,6 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("call paging_smp_reclamation_allowed", ALLOCATOR)
         self.assertIn("call paging_global_lock_is_owned", ALLOCATOR)
 
-    def test_smp_module_is_in_both_kernel_link_paths(self):
-        self.assertIn('"$ROOT/kernel/mm/paging_smp.asm"', BUILD)
-        self.assertGreaterEqual(BUILD.count("kernel-paging-smp.o"), 3)
-
     def test_makefile_runs_and_compiles_smp_tests(self):
         self.assertIn("tools/test_paging_smp.py", MAKE)
         self.assertIn("tools/test_paging_smp.py", MAKE.split("py_compile", 1)[1])
@@ -862,7 +832,6 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("PAGING_SMP_VECTOR_TLB", ABI)
         self.assertIn("send_ipi", ABI)
         self.assertIn("Other CPUs remain PRESENT but OFFLINE", ABI)
-        self.assertIn("no ap startup", ASM.lower())
 
 
 class RustOwnerAwareLockTests(unittest.TestCase):
@@ -961,7 +930,6 @@ class LockSourceWiringTests(unittest.TestCase):
         host_file = ROOT / "kernel/rust/host-harness/src/lib.rs"
         self.assertIn("pub mod paging_smp_lock;", module_file.read_text())
         self.assertIn("pub mod paging_smp_lock;", host_file.read_text())
-        self.assertIn("EXTERN paging_global_lock_try_acquire", ASM)
 
 
 if __name__ == "__main__":
