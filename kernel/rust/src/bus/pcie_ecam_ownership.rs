@@ -7,33 +7,8 @@
 use crate::mcfg_info::{
     McfgInfo, MCFG_FLAG_HAS_ALLOCATIONS, MCFG_FLAG_TABLE_VALID, MCFG_MAX_ALLOCATIONS,
 };
-use crate::memory_info::*;
-use core::mem::size_of;
-
-/// Half-open byte interval `[start, end)` in the kernel's address space.
-#[derive(Clone, Copy)]
-struct Extent {
-    start: usize,
-    end: usize,
-}
-
-impl Extent {
-    fn new(start: usize, bytes: usize) -> Option<Self> {
-        Some(Self { start, end: start.checked_add(bytes)? })
-    }
-
-    fn disjoint(self, other: Self) -> bool {
-        self.start >= other.end || other.start >= self.end
-    }
-}
-
-fn aligned_record<T>(pointer: *const T) -> Option<Extent> {
-    let address = pointer as usize;
-    if address == 0 || address % 8 != 0 {
-        return None;
-    }
-    Extent::new(address, size_of::<T>())
-}
+use crate::memory_info::{MemoryMapInfo};
+use crate::memory_ownership::{aligned_record, inventory_arrays, mmio_owner_count, reservations_clear};
 
 /// The ECAM window `[base, end)` of allocation `index` of a complete MCFG
 /// inventory, or `None` if the inventory or the record is not usable.
@@ -60,88 +35,6 @@ fn complete_mcfg_window(mcfg: &McfgInfo, index: u32) -> Option<(u64, u64)> {
     Some((base, base.checked_add(length)?))
 }
 
-/// Whether the inventory counters describe a complete map whose stored
-/// range count fits both the fixed limit and the caller's capacity.
-fn complete_memory_map(map: &MemoryMapInfo) -> Option<u32> {
-    let count = map.descriptor_count;
-    let complete = map.flags == MEMORY_MAP_FLAG_VALID
-        && count != 0
-        && count == map.valid_count
-        && count == map.stored_count
-        && map.rejected_count == 0
-        && map.truncated_count == 0
-        && map.reserved0 == 0
-        && count <= MEMORY_MAP_MAX_RANGES
-        && count <= map.ranges_capacity
-        && map.ranges_capacity <= MEMORY_MAP_MAX_RANGES
-        && map.reservations_capacity == MEMORY_MAP_MAX_RESERVATIONS
-        && map.reservation_count == MEMORY_MAP_MAX_RESERVATIONS;
-    complete.then_some(count)
-}
-
-/// Exactly one stored descriptor may intersect `[base, end)`: a single
-/// valid EFI_MEMORY_MAPPED_IO descriptor that contains the whole window,
-/// is classified as reserved, map-ineligible MMIO and carries the UC
-/// cacheability attribute alone. Every descriptor must also be well formed.
-fn single_mmio_owner(ranges: &[MemoryRange], base: u64, end: u64) -> bool {
-    let mut owners = 0u32;
-    for range in ranges {
-        if range.flags & MEMORY_RANGE_FLAG_VALID == 0 || range.flags & !MEMORY_RANGE_KNOWN_FLAGS != 0 {
-            return false;
-        }
-        if range.kind > EFI_UNACCEPTED_MEMORY {
-            return false;
-        }
-        if range.length == 0 || range.base & 0xFFF != 0 || range.length & 0xFFF != 0 {
-            return false;
-        }
-        let Some(range_end) = range.base.checked_add(range.length) else { return false };
-        if range.base >= end || range_end <= base {
-            continue;
-        }
-        let flags = range.flags;
-        let classified = range.kind == EFI_MEMORY_MAPPED_IO
-            && flags & MEMORY_RANGE_FLAG_MMIO != 0
-            && flags & MEMORY_RANGE_FLAG_RESERVED != 0
-            && flags & MEMORY_RANGE_FLAG_CONVENTIONAL == 0
-            && flags & MEMORY_RANGE_FLAG_MAP_INELIGIBLE != 0
-            && flags
-                & (MEMORY_RANGE_FLAG_UNUSABLE
-                    | MEMORY_RANGE_FLAG_ACPI
-                    | MEMORY_RANGE_FLAG_PERSISTENT
-                    | MEMORY_RANGE_FLAG_UNACCEPTED)
-                == 0;
-        let contains = range.base <= base && range_end >= end;
-        let uc_only = range.attributes & EFI_MEMORY_CACHE_TYPES == EFI_MEMORY_UC;
-        if !classified || !contains || !uc_only {
-            return false;
-        }
-        owners += 1;
-        if owners > 1 {
-            return false;
-        }
-    }
-    owners == 1
-}
-
-/// All five boot reservations (kernel, boot info, memory map, framebuffer,
-/// AP trampoline, in that kind order) must be valid, nonempty, non-wrapping
-/// and disjoint from `[base, end)`.
-fn reservations_clear(reservations: &[MemoryReservation], base: u64, end: u64) -> bool {
-    reservations.iter().zip(1u32..).all(|(reservation, kind)| {
-        if reservation.flags != MEMORY_RESERVATION_FLAG_VALID || reservation.kind != kind {
-            return false;
-        }
-        if reservation.base == 0 || reservation.length == 0 {
-            return false;
-        }
-        match reservation.base.checked_add(reservation.length) {
-            Some(reservation_end) => reservation.base >= end || reservation_end <= base,
-            None => false,
-        }
-    })
-}
-
 /// The ownership check behind the kernel ABI.
 ///
 /// # Safety
@@ -164,43 +57,11 @@ pub unsafe fn validate_resource_ownership(
     let (mcfg, map) = unsafe { (&*mcfg, &*map) };
 
     let Some((base, end)) = complete_mcfg_window(mcfg, index) else { return false };
-    let Some(count) = complete_memory_map(map) else { return false };
-
-    let ranges_pointer = map.ranges_pointer as usize as *const MemoryRange;
-    let reservations_pointer = map.reservations_pointer as usize as *const MemoryReservation;
-    let ranges_address = ranges_pointer as usize;
-    let reservations_address = reservations_pointer as usize;
-    if ranges_address == 0 || ranges_address % 8 != 0 {
-        return false;
-    }
-    if reservations_address == 0 || reservations_address % 8 != 0 {
-        return false;
-    }
-    let reservation_bytes = MEMORY_MAP_MAX_RESERVATIONS as usize * size_of::<MemoryReservation>();
-    let (Some(ranges_extent), Some(reservations_extent)) = (
-        Extent::new(ranges_address, count as usize * size_of::<MemoryRange>()),
-        Extent::new(reservations_address, reservation_bytes),
-    ) else {
+    // SAFETY: forwarded caller contract for the map's arrays.
+    let Some((ranges, reservations)) = (unsafe { inventory_arrays(map, &[mcfg_extent, map_extent]) }) else {
         return false;
     };
-    // The two ledgers and the two control records must not alias each other.
-    if !ranges_extent.disjoint(reservations_extent)
-        || !ranges_extent.disjoint(mcfg_extent)
-        || !ranges_extent.disjoint(map_extent)
-        || !reservations_extent.disjoint(mcfg_extent)
-        || !reservations_extent.disjoint(map_extent)
-    {
-        return false;
-    }
-    // SAFETY: both arrays are non-null, aligned and non-wrapping, and the
-    // caller guarantees the memory map's arrays are readable at these lengths.
-    let (ranges, reservations) = unsafe {
-        (
-            core::slice::from_raw_parts(ranges_pointer, count as usize),
-            core::slice::from_raw_parts(reservations_pointer, MEMORY_MAP_MAX_RESERVATIONS as usize),
-        )
-    };
-    single_mmio_owner(ranges, base, end) && reservations_clear(reservations, base, end)
+    mmio_owner_count(ranges, base, end) == Some(1) && reservations_clear(reservations, base, end)
 }
 
 /// Kernel ABI (unchanged from the NASM routine):
@@ -226,6 +87,7 @@ pub unsafe extern "sysv64" fn pcie_ecam_validate_resource_ownership(
 mod tests {
     use super::*;
     use crate::mcfg_info::{McfgAllocation, MCFG_FLAG_PARTIAL};
+    use crate::memory_info::*;
 
     const ECAM: u64 = 0xE000_0000;
     const OWNER_FLAGS: u32 = MEMORY_RANGE_FLAG_VALID

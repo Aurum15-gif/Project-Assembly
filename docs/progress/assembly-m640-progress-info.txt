@@ -1,0 +1,26 @@
+# M640 — Port lapic_ownership to Rust
+
+Rust port step 5 (ROADMAP.md, "Rust port").
+
+- kernel/bus/lapic_ownership.asm is replaced by
+  kernel/rust/src/bus/lapic_ownership.rs with the same two symbols and
+  System V ABIs: lapic_validate_resource_ownership (MADT and memory-map
+  preflight: at most one containing, reserved, map-ineligible, UC-only
+  EFI_MEMORY_MAPPED_IO descriptor, or none, and no boot reservation on the
+  LAPIC page) and lapic_mapping_target_validate (the planner callback that
+  allows only the exact claimed LAPIC page for owner "LAPI" with
+  RW|NX|PWT|PCD and a valid owner context).
+- The memory-inventory rules shared with the ECAM ownership check moved to
+  kernel/rust/src/memory_ownership.rs; pcie_ecam_ownership.rs now uses it
+  (exactly one owner) with unchanged behavior.
+- New layout-asserted mirrors: madt_info.rs (MADT_INFO),
+  address_space.rs (ADDRESS_SPACE_MAPPING_OWNER_CONTEXT) and
+  paging_flags.rs (generic mapping flags).
+- Tests: Rust unit tests cover the unlisted page, one vs two owners, RAM
+  and ambiguous-cache owners, adjacent descriptors, every MADT rule,
+  reservation overlap, aliasing records and every callback condition.
+  NASM source-text checks were removed from check_source.py,
+  test_lapic_resource_ownership.py and test_kernel_startup.py; the Python
+  reference model stays. Callers in entry.asm are unchanged.
+
+Validation: exact-head GitHub Actions (no local checks, per AGENTS.md).

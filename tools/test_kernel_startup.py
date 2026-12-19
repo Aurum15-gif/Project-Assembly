@@ -17,7 +17,6 @@ DIRECT_MAP = (ROOT / "kernel" / "mm" / "direct_map.asm").read_text(encoding="utf
 ALLOCATOR = (ROOT / "kernel" / "mm" / "page_allocator.asm").read_text(encoding="utf-8")
 PAGING_COMMIT = (ROOT / "kernel" / "mm" / "paging_commit.asm").read_text(encoding="utf-8")
 PAGING_FULL_COMMIT = (ROOT / "kernel" / "mm" / "paging_commit_full.asm").read_text(encoding="utf-8")
-LAPIC_OWNERSHIP = (ROOT / "kernel" / "bus" / "lapic_ownership.asm").read_text(encoding="utf-8")
 
 
 class KernelStartupContractTests(unittest.TestCase):
@@ -533,13 +532,6 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING", wrapper)
         self.assertIn("call paging_alias_guard_held_for_range", wrapper)
         self.assertIn("PAGING_EDIT_PLAN.physical_address", wrapper)
-
-    def test_lapic_target_callback_checks_exact_uc_plan_and_owner_context(self) -> None:
-        self.assertIn("GLOBAL lapic_mapping_target_validate", LAPIC_OWNERSHIP)
-        body = LAPIC_OWNERSHIP.split("lapic_mapping_target_validate:", 1)[1]
-        self.assertIn("cmp esi, 0x4C415049", body)
-        self.assertIn("PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD", body)
-        self.assertIn("ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.lapic_physical_base", body)
 
     def test_ring3_descriptor_slots_and_bsp_rsp0_are_verified_before_cpu_discovery(self) -> None:
         descriptors = DESCRIPTORS.split("arch_verify_user_descriptors:", 1)[1].split(
