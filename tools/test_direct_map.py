@@ -218,7 +218,6 @@ def expect_error(code: int, fn, *args, **kwargs) -> None:
 
 
 def main() -> None:
-    assert "EXTERN cache_policy_range_is_wb" in DIRECT_MAP_ASM
     for trace_symbol in (
         "serial_dm_builder_entered",
         "serial_dm_inputs_validated",
@@ -248,8 +247,6 @@ def main() -> None:
     assert "mov ecx, [rbx + DIRECT_MAP_INFO.range_count]" in _copy_loop
     assert "cmp rax, rcx" in _copy_loop
     assert "cmp rax, [rbx + DIRECT_MAP_INFO.range_count]" not in _copy_loop
-    for symbol in ("DMC_LOCAL_RANGE_BASE", "DMC_LOCAL_RANGE_VA", "DMC_LOCAL_RANGE_PAGES"):
-        assert DIRECT_MAP_ASM.index(f"%define {symbol}") < DIRECT_MAP_ASM.index(f"[rsp + {symbol}]")
     paging4 = Paging(root=0x1000, physical_bits=46, virtual_bits=48, levels=4)
     usable = make_usable([(0x100000, 0x4000), (0x200000, 0x3000)])
     plan = build_plan(paging4, usable)

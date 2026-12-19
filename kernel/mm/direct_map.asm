@@ -5,7 +5,8 @@
 ;                       R8D=capacity)
 ;   EAX=0 on success, DIRECT_MAP_ERROR_* otherwise.
 ;
-;   (direct_map_plan_address is Rust: kernel/rust/src/mm/direct_map_address.rs.)
+;   (direct_map_plan_address and direct_map_validate_cache are Rust:
+;   kernel/rust/src/mm/direct_map_address.rs, direct_map_cache.rs.)
 ;
 ; The plan covers allocator-managed WB-eligible RAM only. It never maps,
 ; dereferences, or zeroes physical memory. Returned VAs are prospective offsets;
@@ -23,11 +24,6 @@ DEFAULT REL
 
 SECTION .text
 GLOBAL direct_map_plan_build
-GLOBAL direct_map_validate_cache
-GLOBAL direct_map_cache_failure_stage
-GLOBAL direct_map_cache_inner_error
-EXTERN cache_policy_range_is_wb
-EXTERN direct_map_plan_address
 EXTERN arch_serial_write
 EXTERN arch_serial_write_hex64
 
@@ -43,34 +39,10 @@ EXTERN arch_serial_write_hex64
 %endmacro
 
 
-%macro DM_CACHE_DISJOINT 4
-    mov rax, [rsp + %1]
-    cmp rax, [rsp + %4]
-    jae %%disjoint
-    mov rax, [rsp + %3]
-    cmp rax, [rsp + %2]
-    jae %%disjoint
-    jmp .cache_alias
-%%disjoint:
-%endmacro
 
 ; Create a complete prospective layout from MEMORY_USABLE_INFO. All source
 ; ranges are validated twice only in the sense that they are fully checked
 ; before any output range is written, then copied without further callbacks.
-%define DMC_LOCAL_INFO_START  0
-%define DMC_LOCAL_INFO_END    8
-%define DMC_LOCAL_RANGES_START 16
-%define DMC_LOCAL_RANGES_END  24
-%define DMC_LOCAL_COUNT       32
-%define DMC_LOCAL_INDEX       40
-%define DMC_LOCAL_PAGES       48
-%define DMC_LOCAL_BYTES       56
-%define DMC_LOCAL_HIGHEST     64
-%define DMC_LOCAL_PHYS_END    72
-%define DMC_LOCAL_VA          80
-%define DMC_LOCAL_RANGE_BASE   88
-%define DMC_LOCAL_RANGE_VA     96
-%define DMC_LOCAL_RANGE_PAGES 104
 
 direct_map_plan_build:
     push rbx
@@ -595,248 +567,7 @@ direct_map_plan_build:
 ; direct_map_plan_address is Rust (kernel/rust/src/mm/direct_map_address.rs).
 
 
-direct_map_validate_cache:
-    push rbx
-    push rbp
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 200                ; locals and 16-byte alignment for nested calls
-    mov dword [rel direct_map_cache_failure_stage], 1
-    mov dword [rel direct_map_cache_inner_error], 0
-    mov qword [rsp + 160], 0        ; output record is not safe to mutate yet
-
-    mov rbx, rdi                    ; DIRECT_MAP_INFO
-    mov r12, rsi                    ; CACHE_POLICY_INFO
-    test rbx, rbx
-    jz .cache_input
-    test rbx, 7
-    jnz .cache_input
-    test r12, r12
-    jz .cache_input
-    test r12, 7
-    jnz .cache_input
-    mov eax, [rbx + DIRECT_MAP_INFO.flags]
-    mov ecx, eax
-    and ecx, (DIRECT_MAP_FLAG_VALID | DIRECT_MAP_FLAG_PLAN_ONLY)
-    cmp ecx, (DIRECT_MAP_FLAG_VALID | DIRECT_MAP_FLAG_PLAN_ONLY)
-    jne .cache_ledger
-    test eax, ~(DIRECT_MAP_FLAG_VALID | DIRECT_MAP_FLAG_PLAN_ONLY | DIRECT_MAP_FLAG_LA57 | DIRECT_MAP_FLAG_CACHE_WB_VERIFIED)
-    jnz .cache_ledger
-    cmp dword [rbx + DIRECT_MAP_INFO.reserved], 0
-    jne .cache_ledger
-    mov eax, [r12 + CACHE_POLICY_INFO.flags]
-    mov ecx, eax
-    and ecx, (CACHE_POLICY_FLAG_VALID | CACHE_POLICY_FLAG_MTRR_ENABLED | CACHE_POLICY_FLAG_PAT0_WB)
-    cmp ecx, (CACHE_POLICY_FLAG_VALID | CACHE_POLICY_FLAG_MTRR_ENABLED | CACHE_POLICY_FLAG_PAT0_WB)
-    jne .cache_policy
-    test eax, ~(CACHE_POLICY_FLAG_VALID | CACHE_POLICY_FLAG_MTRR_ENABLED | CACHE_POLICY_FLAG_FIXED_ENABLED | CACHE_POLICY_FLAG_PAT0_WB | CACHE_POLICY_FLAG_WC_SUPPORTED)
-    jnz .cache_policy
-    ; The cache snapshot must describe the same physical address width as the
-    ; direct-map plan, and all metadata extents must be mutually disjoint.
-    mov eax, [r12 + CACHE_POLICY_INFO.physical_address_bits]
-    cmp eax, [rbx + DIRECT_MAP_INFO.physical_address_bits]
-    jne .cache_policy
-    mov [rsp + 112], r12
-    mov rax, r12
-    add rax, CACHE_POLICY_INFO_size
-    jc .cache_overflow
-    mov [rsp + 120], rax
-    mov r14, [r12 + CACHE_POLICY_INFO.ranges_pointer]
-    test r14, r14
-    jz .cache_policy
-    test r14, 7
-    jnz .cache_policy
-    mov [rsp + 128], r14
-    mov eax, [r12 + CACHE_POLICY_INFO.variable_capacity]
-    cmp eax, CACHE_POLICY_MAX_VARIABLE_MTRRS
-    ja .cache_policy
-    imul rax, CACHE_MTRR_RANGE_size
-    add rax, r14
-    jc .cache_overflow
-    mov [rsp + 136], rax
-
-    mov eax, [rbx + DIRECT_MAP_INFO.range_capacity]
-    cmp eax, DIRECT_MAP_MAX_RANGES
-    ja .cache_ledger
-    mov eax, [rbx + DIRECT_MAP_INFO.range_count]
-    cmp eax, [rbx + DIRECT_MAP_INFO.range_capacity]
-    ja .cache_ledger
-    cmp eax, DIRECT_MAP_MAX_RANGES
-    ja .cache_ledger
-    mov [rsp + DMC_LOCAL_COUNT], rax
-    mov r14, [rbx + DIRECT_MAP_INFO.ranges_pointer]
-    test r14, r14
-    jz .cache_ledger
-    test r14, 7
-    jnz .cache_ledger
-    mov [rsp + DMC_LOCAL_RANGES_START], r14
-    mov eax, [rbx + DIRECT_MAP_INFO.range_capacity]
-    imul rax, DIRECT_MAP_RANGE_size
-    add rax, r14
-    jc .cache_overflow
-    mov [rsp + DMC_LOCAL_RANGES_END], rax
-    mov [rsp + DMC_LOCAL_INFO_START], rbx
-    mov rax, rbx
-    add rax, DIRECT_MAP_INFO_size
-    jc .cache_overflow
-    mov [rsp + DMC_LOCAL_INFO_END], rax
-    cmp rbx, [rsp + DMC_LOCAL_RANGES_END]
-    jae .cache_storage_disjoint
-    cmp r14, rax
-    jae .cache_storage_disjoint
-    jmp .cache_alias
-.cache_storage_disjoint:
-    DM_CACHE_DISJOINT 0, 8, 112, 120
-    DM_CACHE_DISJOINT 0, 8, 128, 136
-    DM_CACHE_DISJOINT 16, 24, 112, 120
-    DM_CACHE_DISJOINT 16, 24, 128, 136
-    mov qword [rsp + 160], 1        ; disjoint writable output record is safe
-    mov dword [rel direct_map_cache_failure_stage], 2
-
-    mov qword [rsp + DMC_LOCAL_PAGES], 0
-    mov qword [rsp + DMC_LOCAL_BYTES], 0
-    mov qword [rsp + DMC_LOCAL_HIGHEST], 0
-    mov qword [rsp + DMC_LOCAL_INDEX], 0
-.cache_validate_loop:
-    mov dword [rel direct_map_cache_failure_stage], 3
-    mov rax, [rsp + DMC_LOCAL_INDEX]
-    cmp rax, [rsp + DMC_LOCAL_COUNT]
-    jae .cache_ranges_done
-    mov rdi, rax
-    shl rdi, 5
-    add rdi, r14
-    cmp dword [rdi + DIRECT_MAP_RANGE.flags], DIRECT_MAP_RANGE_FLAG_VALID
-    jne .cache_ledger
-    cmp dword [rdi + DIRECT_MAP_RANGE.reserved], 0
-    jne .cache_ledger
-    mov r8, [rdi + DIRECT_MAP_RANGE.physical_base]
-    mov r9, [rdi + DIRECT_MAP_RANGE.virtual_base]
-    mov r10, [rdi + DIRECT_MAP_RANGE.page_count]
-    mov [rsp + DMC_LOCAL_RANGE_BASE], r8
-    mov [rsp + DMC_LOCAL_RANGE_VA], r9
-    mov [rsp + DMC_LOCAL_RANGE_PAGES], r10
-    test r10, r10
-    jz .cache_ledger
-    test r8, (DIRECT_MAP_PAGE_SIZE - 1)
-    jnz .cache_ledger
-    mov rax, r10
-    shr rax, 52
-    test rax, rax
-    jnz .cache_overflow
-    mov rax, r10
-    shl rax, DIRECT_MAP_PAGE_SHIFT
-    mov r11, r8
-    add r11, rax
-    jc .cache_overflow
-    mov [rsp + DMC_LOCAL_PHYS_END], r11
-    cmp qword [rsp + DMC_LOCAL_INDEX], 0
-    je .cache_first_range
-    mov rax, [rsp + DMC_LOCAL_HIGHEST]
-    cmp r8, rax
-    jbe .cache_ledger
-.cache_first_range:
-    mov [rsp + DMC_LOCAL_HIGHEST], r11
-    mov rax, [rbx + DIRECT_MAP_INFO.virtual_base]
-    add rax, r8
-    jc .cache_overflow
-    cmp rax, r9
-    jne .cache_ledger
-    ; direct_map_plan_address revalidates the complete bounded ledger and
-    ; confirms this entire physical interval has exactly one prospective VA.
-    mov rdi, rbx
-    mov rsi, r8
-    mov rdx, [rsp + DMC_LOCAL_PHYS_END]
-    sub rdx, r8
-    lea rcx, [rsp + DMC_LOCAL_VA]
-    mov dword [rel direct_map_cache_failure_stage], 4
-    call direct_map_plan_address
-    test eax, eax
-    jz .cache_plan_address_ok
-    mov [rel direct_map_cache_inner_error], eax
-    jmp .cache_ledger
-.cache_plan_address_ok:
-    mov dword [rel direct_map_cache_failure_stage], 5
-    mov rax, [rsp + DMC_LOCAL_VA]
-    cmp rax, [rsp + DMC_LOCAL_RANGE_VA]
-    jne .cache_ledger
-
-    ; The cache verifier segments the interval at every MTRR boundary.
-    mov rdi, r12
-    mov rsi, [rsp + DMC_LOCAL_RANGE_BASE]
-    mov rdx, [rsp + DMC_LOCAL_PHYS_END]
-    sub rdx, [rsp + DMC_LOCAL_RANGE_BASE]
-    mov dword [rel direct_map_cache_failure_stage], 6
-    call cache_policy_range_is_wb
-    test eax, eax
-    jz .cache_range_wb_ok
-    mov [rel direct_map_cache_inner_error], eax
-    jmp .cache_policy
-.cache_range_wb_ok:
-    mov dword [rel direct_map_cache_failure_stage], 7
-
-    mov rax, [rsp + DMC_LOCAL_RANGE_PAGES]
-    add [rsp + DMC_LOCAL_PAGES], rax
-    jc .cache_overflow
-    mov rax, [rsp + DMC_LOCAL_RANGE_PAGES]
-    shl rax, DIRECT_MAP_PAGE_SHIFT
-    add [rsp + DMC_LOCAL_BYTES], rax
-    jc .cache_overflow
-    inc qword [rsp + DMC_LOCAL_INDEX]
-    jmp .cache_validate_loop
-
-.cache_ranges_done:
-    mov dword [rel direct_map_cache_failure_stage], 8
-    mov rax, [rsp + DMC_LOCAL_PAGES]
-    cmp rax, [rbx + DIRECT_MAP_INFO.total_pages]
-    jne .cache_ledger
-    mov rax, [rsp + DMC_LOCAL_BYTES]
-    cmp rax, [rbx + DIRECT_MAP_INFO.total_bytes]
-    jne .cache_ledger
-    mov rax, [rsp + DMC_LOCAL_HIGHEST]
-    cmp rax, [rbx + DIRECT_MAP_INFO.highest_physical_end]
-    jne .cache_ledger
-    or dword [rbx + DIRECT_MAP_INFO.flags], DIRECT_MAP_FLAG_CACHE_WB_VERIFIED
-    mov dword [rbx + DIRECT_MAP_INFO.last_error], DIRECT_MAP_ERROR_NONE
-    xor eax, eax
-    jmp .cache_return
-
-.cache_policy:
-    mov eax, DIRECT_MAP_ERROR_CACHE_POLICY
-    jmp .cache_fail
-.cache_alias:
-    mov eax, DIRECT_MAP_ERROR_ALIAS
-    jmp .cache_fail
-.cache_overflow:
-    mov eax, DIRECT_MAP_ERROR_OVERFLOW
-    jmp .cache_fail
-.cache_ledger:
-    mov eax, DIRECT_MAP_ERROR_LEDGER
-.cache_fail:
-    cmp qword [rsp + 160], 1
-    jne .cache_return              ; overlapping/untrusted output must not be mutated
-    and dword [rbx + DIRECT_MAP_INFO.flags], ~DIRECT_MAP_FLAG_CACHE_WB_VERIFIED
-    mov [rbx + DIRECT_MAP_INFO.last_error], eax
-    jmp .cache_return
-.cache_input:
-    mov eax, DIRECT_MAP_ERROR_INPUT
-.cache_return:
-    add rsp, 200
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbp
-    pop rbx
-    ret
-
-SECTION .bss nobits alloc noexec write align=8
-alignb 8
-direct_map_cache_failure_stage:
-    resd 1
-direct_map_cache_inner_error:
-    resd 1
+; direct_map_validate_cache is Rust (kernel/rust/src/mm/direct_map_cache.rs).
 
 SECTION .rdata progbits alloc noexec nowrite align=1
 serial_dm_builder_entered:

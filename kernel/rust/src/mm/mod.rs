@@ -16,3 +16,4 @@ pub mod walk;
 pub mod plan;
 pub mod direct_map_resolver;
 pub mod direct_map_address;
+pub mod direct_map_cache;
