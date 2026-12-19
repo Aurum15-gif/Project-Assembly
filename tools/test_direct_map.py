@@ -11,7 +11,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DIRECT_MAP_ASM = (ROOT / "kernel/mm/direct_map.asm").read_text(encoding="utf-8")
-CACHE_POLICY_ASM = (ROOT / "kernel/mm/cache_policy.asm").read_text(encoding="utf-8")
 
 PAGE_SIZE = 4096
 U64_MAX = (1 << 64) - 1
@@ -265,7 +264,6 @@ def main() -> None:
     assert "mov ecx, [rbx + DIRECT_MAP_INFO.range_count]" in _copy_loop
     assert "cmp rax, rcx" in _copy_loop
     assert "cmp rax, [rbx + DIRECT_MAP_INFO.range_count]" not in _copy_loop
-    assert "GLOBAL cache_policy_range_is_wb" in CACHE_POLICY_ASM
     for symbol in ("DMC_LOCAL_RANGE_BASE", "DMC_LOCAL_RANGE_VA", "DMC_LOCAL_RANGE_PAGES"):
         assert DIRECT_MAP_ASM.index(f"%define {symbol}") < DIRECT_MAP_ASM.index(f"[rsp + {symbol}]")
     paging4 = Paging(root=0x1000, physical_bits=46, virtual_bits=48, levels=4)

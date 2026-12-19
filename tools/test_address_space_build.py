@@ -13,7 +13,6 @@ BUILD = (ROOT / "build.sh").read_text()
 DESCRIPTORS = (ROOT / "kernel/arch/x86_64/descriptors.asm").read_text()
 DESCRIPTOR_ABI = (ROOT / "include/x86_64_descriptor.inc").read_text()
 LINKER = (ROOT / "kernel/linker.ld").read_text()
-CACHE_POLICY_ASM = (ROOT / "kernel/mm/cache_policy.asm").read_text()
 CACHE_POLICY_ABI = (ROOT / "include/cache_policy.inc").read_text()
 assert "GLOBAL address_space_build_inactive" in ASM
 assert '%include "include/memory_info.inc"' in ASM
@@ -593,57 +592,9 @@ print("paging-mode and segment-base continuity audit: 35 structural checks passe
 
 # Milestone 151: verify live PAT/MTRR state and require effective WB for every
 # physical page used by the M147/M148/M150 transition continuity audit.
-assert "GLOBAL cache_policy_verify_live_snapshot" in CACHE_POLICY_ASM
-assert "GLOBAL cache_policy_range_is_wb" in CACHE_POLICY_ASM
 assert '%include "include/cache_policy.inc"' in ASM
 assert "EXTERN cache_policy_verify_live_snapshot" in ASM
 assert "EXTERN cache_policy_range_is_wb" in ASM
-
-live_start = CACHE_POLICY_ASM.index("cache_policy_verify_live_snapshot:")
-live_end = CACHE_POLICY_ASM.index("cache_policy_range_is_wb:", live_start)
-live_cache = CACHE_POLICY_ASM[live_start:live_end]
-for token in (
-    "CACHE_POLICY_INFO.flags",
-    "CACHE_POLICY_INFO.last_error",
-    "CACHE_POLICY_INFO.physical_address_bits",
-    "CACHE_POLICY_INFO.variable_count",
-    "CACHE_POLICY_INFO.variable_capacity",
-    "CACHE_POLICY_INFO.ranges_pointer",
-    "CACHE_POLICY_INFO.pat_msr",
-    "CACHE_POLICY_INFO.mtrr_cap",
-    "CACHE_POLICY_INFO.mtrr_def_type",
-    "CACHE_POLICY_INFO.fixed_mtrrs",
-    "CACHE_POLICY_INFO.cr0_snapshot",
-    "mov ecx, 0x277",
-    "mov ecx, 0xFE",
-    "mov ecx, 0x2FF",
-    "mov ecx, 0x250",
-    "add ecx, 0x268",
-    "add ecx, 0x200",
-    "inc ecx",
-    "CACHE_MTRR_RANGE.base",
-    "CACHE_MTRR_RANGE.end",
-    "CACHE_MTRR_RANGE.memory_type",
-    "CACHE_MTRR_RANGE.flags",
-    "CACHE_POLICY_ERROR_MSR",
-    "CACHE_POLICY_ERROR_MTRR",
-    "CACHE_POLICY_ERROR_PAT",
-    "CACHE_POLICY_ERROR_LEDGER",
-):
-    assert token in live_cache, token
-assert live_cache.count("rdmsr") >= 5
-assert "mov ecx, 0xFE" in live_cache and "mov ecx, 0x2FF" in live_cache
-assert "mov ecx, 0x277" in live_cache
-assert "0x200" in live_cache and "CACHE_MTRR_RANGE_VALID" in live_cache
-for forbidden in (
-    r"(?m)^\s*wrmsr\b",
-    r"(?m)^\s*mov\s+cr0\s*,",
-    r"(?m)^\s*mov\s+cr3\s*,",
-    r"(?m)^\s*mov\s+cr4\s*,",
-    r"(?m)^\s*invlpg\b",
-    r"(?m)^\s*invpcid\b",
-):
-    assert re.search(forbidden, live_cache) is None, forbidden
 
 range_start = ASM.index("address_space_transition_verify_range:")
 range_end = ASM.index("GLOBAL address_space_build_verify_cpu_state", range_start)

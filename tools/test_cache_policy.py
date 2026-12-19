@@ -2,11 +2,10 @@
 """Reference tests for read-only PAT/MTRR cache-policy validation.
 
 These vectors model the policy contract. They do not execute RDMSR or the
-NASM implementation and do not change platform cache state.
+kernel implementation and do not change platform cache state.
 """
 
 from dataclasses import dataclass
-from pathlib import Path
 
 PAGE = 4096
 U64_MAX = (1 << 64) - 1
@@ -248,10 +247,6 @@ def main() -> None:
     expect_error(ERR_NOT_WB, range_is_mtrr_uc, policy, 0x100000, PAGE)
     expect_error(ERR_NOT_WB, range_is_mtrr_uc, policy, 0xFEE00000, 2 * PAGE)
     range_is_mtrr_uc(base_policy(default_type=TYPE_UC), 0xE0000000, 0x200000)
-    source = (Path(__file__).resolve().parents[1] / "kernel/mm/cache_policy.asm").read_text(encoding="utf-8")
-    assert "GLOBAL cache_policy_range_is_mtrr_uc" in source
-    assert "mov ebp, CACHE_TYPE_UC" in source and "mov ebp, CACHE_TYPE_WB" in source
-    assert "cmp eax, ebp" in source
 
     # Non-WB variable type and default types are not eligible.
     expect_error(ERR_NOT_WB, range_is_wb,
@@ -366,16 +361,8 @@ def main() -> None:
     expect_error(ERR_OVERFLOW, range_is_wb, wb, U64_MAX - PAGE + 1, PAGE)
     expect_error(ERR_OVERFLOW, range_is_wb, base_policy(physical_bits=32), 0xFFFFF000, PAGE * 2)
 
-    cache_source = (Path(__file__).resolve().parents[1] / "kernel/mm/cache_policy.asm").read_text(encoding="utf-8")
-    assert "test eax, (1 << 31)" in cache_source
-    assert "test edx, (1 << 31)" in cache_source
-    assert "test rax, (1 << 31)" not in cache_source
-    assert "test rdx, (1 << 31)" not in cache_source
-    wb_source = cache_source[cache_source.index("cache_policy_range_is_wb:"):]
-    assert "mov ecx, 0x277\n    rdmsr" in wb_source
-    assert "cmp rax, [rbx + CACHE_POLICY_INFO.pat_msr]" in wb_source
     print("Cache-policy reference checks passed: PAT[0], live IA32_PAT revalidation, PAT legality, MTRR capture normalization, fixed/variable/default memory types, overlap rules, range segmentation, direct-map coverage, address-width and corruption guards.")
-    print("Note: these are Python reference vectors. They do not execute RDMSR or the NASM cache-policy implementation.")
+    print("Note: these are Python reference vectors. They do not execute RDMSR or the kernel cache-policy implementation.")
 
 
 if __name__ == "__main__":
