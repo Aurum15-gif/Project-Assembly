@@ -364,7 +364,7 @@ mod walk_tests {
             (&[0x14, 2, 0][..], 4, MALFORMED),
             (&[][..], 3, COMPLETE),
         ] {
-            let mut bytes = vec![0x10, 2, 0];
+            let mut bytes = vec![0x10u8, 2, 0];
             bytes.extend_from_slice(tail);
             let p = bytes.as_ptr() as usize;
             let mut out = Terms::default();
