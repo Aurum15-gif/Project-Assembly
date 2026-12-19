@@ -38,7 +38,7 @@ pub struct InstallHead {
     pub root_physical: u64,
 }
 
-/// `DIRECT_MAP_INFO` (80 bytes).
+/// `DIRECT_MAP_INFO` (72 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DirectMapInfo {
@@ -70,7 +70,7 @@ pub struct DirectMapRange {
 
 const _: () = {
     assert!(core::mem::size_of::<ResolverContext>() == 24);
-    assert!(core::mem::size_of::<DirectMapInfo>() == 80);
+    assert!(core::mem::size_of::<DirectMapInfo>() == 72);
     assert!(core::mem::size_of::<DirectMapRange>() == 32);
 };
 
