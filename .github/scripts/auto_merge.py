@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Merge only an authorized, ready PR whose exact head passed native and formal CI."""
+"""Merge only an authorized, ready PR whose exact head passed native CI."""
 from __future__ import annotations
 
 import json
@@ -12,7 +12,6 @@ from urllib.request import Request, urlopen
 API_URL = "https://api.github.com"
 ALLOWED_PR_AUTHORS = frozenset({"Aurum15-gif"})
 REQUIRED_NATIVE_CHECK = "Assemble, link, and boot with OVMF"
-REQUIRED_FORMAL_CHECK = "Machine-checked Lean proofs and axiom audit"
 MAIN_VALIDATION_WORKFLOW = "native-validation.yml"
 
 
@@ -50,7 +49,7 @@ def merge_passing_pull_request(
     api_url: str = API_URL,
     opener=None,
 ) -> str:
-    """Merge only an open, ready, owner-authored PR whose exact head passed both required checks."""
+    """Merge only an open, ready, owner-authored PR whose exact head passed the required check."""
     repo_path = quote(repo, safe="/")
     sha_path = quote(head_sha, safe="")
     pulls = _request_json(
@@ -94,7 +93,6 @@ def merge_passing_pull_request(
     )
     required_checks = (
         (REQUIRED_NATIVE_CHECK, "missing-native-check", "native-check-not-success"),
-        (REQUIRED_FORMAL_CHECK, "missing-formal-check", "formal-check-not-success"),
     )
     for check_name, missing_result, failed_result in required_checks:
         matching_checks = [
@@ -132,8 +130,7 @@ def dispatch_main_validation(
     """Select validation for the squash commit on main after a merge.
 
     A squash merge made with the workflow token does not trigger push
-    workflows, so main would otherwise never be validated or rebuild the
-    proof cache that later pull requests restore. A workflow_dispatch run is
+    workflows, so main would otherwise never be validated. A workflow_dispatch run is
     allowed from the workflow token, and Revert red main ignores it.
     """
     repo_path = quote(repo, safe="/")

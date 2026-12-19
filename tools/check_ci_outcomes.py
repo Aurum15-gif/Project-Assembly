@@ -28,7 +28,6 @@ HOST_STEPS = ("audit", "boot-tests", "build-transaction", "firmware", "memory")
 
 def evaluate_outcomes(
     outcomes: Mapping[str, str], *, host_in_scope: bool = True, boot_in_scope: bool = True,
-    binding_only: bool = False,
 ) -> tuple[bool, list[str]]:
     """Return whether all gates passed and actionable failure descriptions.
 
@@ -58,7 +57,7 @@ def evaluate_outcomes(
 
     for step in REQUIRED_STEPS:
         outcome = normalized.get(step)
-        skip_group = step in HOST_STEPS and (binding_only or not host_in_scope)
+        skip_group = step in HOST_STEPS and not host_in_scope
         if skip_group or not (host_in_scope or boot_in_scope):
             if outcome not in (None, "skipped"):
                 problems.append(f"{step}: expected skipped outside selected host groups, got {outcome}")
@@ -117,15 +116,8 @@ def main() -> int:
         name: os.environ.get(f"NATIVE_STEP_{name.upper().replace('-', '_')}", "")
         for name in names
     }
-    binding = os.environ.get("NATIVE_BINDING_ONLY") == "true"
-    if binding and (os.environ.get("NATIVE_HOST_RESULT") != "success"
-                    or os.environ.get("NATIVE_SCOPE_HOST") != "true"
-                    or os.environ.get("NATIVE_SCOPE_BOOT") != "false"):
-        print("Missing, failed or inconsistent certificate verification", file=sys.stderr)
-        return 1
     passed, problems = evaluate_outcomes(
         outcomes,
-        binding_only=binding,
         host_in_scope=os.environ.get("NATIVE_SCOPE_HOST", "true") != "false",
         boot_in_scope=os.environ.get("NATIVE_SCOPE_BOOT", "true") != "false",
     )

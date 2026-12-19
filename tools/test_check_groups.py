@@ -40,7 +40,7 @@ class CheckGroupTests(unittest.TestCase):
         cls.lines = MAKEFILE.read_text().splitlines()
 
     def test_aggregate_check_runs_all_bounded_groups(self) -> None:
-        self.assertEqual(target_prerequisites(self.lines, "check"), ["formal-check", *GROUPS])
+        self.assertEqual(target_prerequisites(self.lines, "check"), list(GROUPS))
 
     def test_every_test_script_is_run_exactly_once(self) -> None:
         commands = [

@@ -89,9 +89,20 @@ framebuffer provides the display.
 
 ## Languages
 
-Assembly remains the core language, but **C is allowed** where it makes the
-goal reachable: the Linux ABI layer, ported drivers (NVIDIA open kernel
-modules), and other large reused components.
+**Rust is the core language** (owner decision, December 2026). All existing
+NASM kernel code is being ported to Rust, one module at a time, while the
+kernel keeps booting and passing its tests. Assembly remains only where the
+hardware requires it: the UEFI entry and kernel entry stubs, the AP startup
+trampoline, interrupt/exception/syscall entry and context switching, and
+single privileged instructions wrapped by Rust `asm!`. C is allowed only for
+large reused components that are written in C (for example NVIDIA's open
+kernel modules and their OS-interface layer).
+
+**Formal verification is no longer required** (owner decision, December
+2026). The Lean proofs checked exact NASM bytes and do not carry over to
+Rust; they were retired. Correctness rests on Rust's type and memory-safety
+guarantees, the Python reference models and behavior tests, and the QEMU
+tests.
 
 ## Installation
 

@@ -14,6 +14,41 @@ Discord, Steam, Proton) runs on it unmodified. FreeBSD runs Steam the same way
 with its Linux compatibility layer. Hardware GPU support reuses Linux DRM
 drivers through a compatibility shim, as FreeBSD's LinuxKPI does.
 
+## Rust port (current priority, M635)
+
+The owner moved Project Assembly to Rust in December 2026 (see the Languages
+section of [docs/VISION.md](docs/VISION.md)). Every NASM kernel module is
+rewritten in Rust before Stage 7 work continues. The kernel must keep booting
+and every existing behavior, reference-model and QEMU test must keep passing
+after each step. Lean proofs are no longer required and were removed in M635.
+
+**Done when:** no `.asm` file remains under `kernel/` except the hardware
+entry stubs (kernel entry, interrupt/exception/syscall entry, context
+switch), `boot/` contains only the UEFI loader and AP trampoline, every
+existing test passes, and `make busybox-test` passes on the Rust kernel.
+
+Port order (leaf modules first, so every step links against callers that are
+still NASM):
+
+1. M636: Rust toolchain in CI, the `kernel/rust` crate linked into the flat
+   kernel image, and the first port (`kernel/bus/pcie_ecam_width.asm`).
+2. PCIe ECAM helpers: `pcie_ecam_address`, `pcie_ecam_uc`,
+   `pcie_ecam_ownership`, `lapic_ownership`, `pcie_ecam_auth`,
+   `pcie_ecam_read`, `pci`.
+3. Firmware parsers: `acpi`, `mcfg`, `fadt`, `madt`, `memory_map`, `aml`.
+4. Serial and CPU discovery: `serial`, `cpuid`, `apic`.
+5. Memory management: `page_allocator`, `page_access`, `cache_policy`,
+   `direct_map`, `direct_map_install`, the `paging*` modules, `mmio_registry`,
+   `boot_map`, `address_space_build`.
+6. AP startup: `ap_trampoline_prepare`, `ap_trampoline_validate`,
+   `ap_trampoline_resources` (the 16-bit trampoline stays assembly).
+7. Storage and executables: `ext4_extents`, `ext4_directory`,
+   `ext4_namespace`, `elf64`.
+8. Scheduler, descriptors and `entry.asm` (syscall layer, processes, startup),
+   leaving only the hardware entry stubs in assembly.
+
+Record each step's status here and in its progress note.
+
 ## Stage 3 implementation sequence
 
 M188 establishes bounded BSP TLB-IPI delivery and verifies real self-delivery.
@@ -180,7 +215,7 @@ static ELF prints "hello" and exits.
 
 ## Stage 7 status and next steps (M610)
 
-Stage 7 is the current stage. Its done-when test is **an unmodified Debian
+Stage 7 is the current stage after the Rust port. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
 process: the kernel starts `/init` (an ELF or a `#!` script) from a bounded
 ext4 snapshot, and BusyBox `sh` runs a script made of shell builtins. A
@@ -734,11 +769,9 @@ not a passing BusyBox shell test.
 | 15 | Target PC: HP Pavilion TG01-2260xt (see docs/VISION.md), installer | Installs from USB and boots to the desktop on that PC | |
 | 16 | **1.0** | Aim Lab runs on the target PC | |
 
-## Stage 7 verification obligations
+## Stage 7 open issues
 
-The [formal contract](docs/FORMAL_VERIFICATION.md) tracks assumptions and
-proof gaps. Execution semantics still need to connect the instruction
-models to the linked validator. Also address path-depth-aware metadata reservation
-before discovery. Syscall-entry reclamation provides only a small fixed
-reserve, so a deep path or multi-path operation can exhaust the 128-row
-table before the next clean boundary.
+Address path-depth-aware metadata reservation before discovery.
+Syscall-entry reclamation provides only a small fixed reserve, so a deep path
+or multi-path operation can exhaust the 128-row table before the next clean
+boundary.

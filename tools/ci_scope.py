@@ -13,7 +13,7 @@ import re
 import subprocess
 import sys
 
-CHECKS = ("host", "boot", "lean")
+CHECKS = ("host", "boot")
 
 # Paths whose change can alter what the QEMU boot tests observe.
 BOOT_PREFIXES = ("kernel/", "boot/", "include/", ".github/workflows/")
@@ -27,39 +27,18 @@ BOOT_FILES = {
 BOOT_TOOL_PREFIXES = ("tools/qemu_", "tools/run_qemu", "tools/ovmf_", "tools/make_",
                       "tools/bootstrap_toolchain", "tools/check_ci_outcomes",
                       "tools/native_validation_report", "tools/ci_scope")
-# Paths whose change can alter the Lean proof build.
-LEAN_FILES = {"lakefile.lean", "lean-toolchain", "lake-manifest.json", "tools/formal_audit_fixture.py"}
 
 
 def _documentation(path: str) -> bool:
     return path.startswith("docs/") or path.endswith(".md")
 
 
-def _lean_only(path: str) -> bool:
-    return (path.startswith("formal/") and path.endswith(".lean")) or path in LEAN_FILES
-
-
 def classify(paths: list[str]) -> dict[str, bool]:
     """Return which checks the changed paths can affect."""
-    host = any(not _documentation(p) and not _lean_only(p) for p in paths)
+    host = any(not _documentation(p) for p in paths)
     boot = any(p.startswith(BOOT_PREFIXES) or p in BOOT_FILES or p.startswith(BOOT_TOOL_PREFIXES)
                for p in paths)
-    lean = any(
-        p in LEAN_FILES or p.startswith(("formal/", ".github/workflows/"))
-        or p in {"tools/ci_scope.py", "tools/invalidate_certificate_modules.py"}
-        for p in paths
-    )
-    return {"host": host, "boot": boot, "lean": lean}
-
-
-def binding_only(paths: list[str]) -> bool:
-    """A certificate PR needs the linked verifier, without unrelated host suites."""
-    native = [p for p in paths if not _documentation(p) and not _lean_only(p)]
-    return bool(native) and all(
-        (p.startswith("formal/") and p.endswith(".hex"))
-        or p in {"tools/verify_artifacts.py", "tools/test_artifact_verifier.py"}
-        for p in native
-    )
+    return {"host": host, "boot": boot}
 
 
 def changed_paths() -> list[str] | None:
@@ -82,11 +61,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     paths = changed_paths()
     scope = {name: True for name in CHECKS} if paths is None else classify(paths)
-    scope["binding_only"] = paths is not None and binding_only(paths)
     print("changed paths:" if paths is not None else "changed paths unavailable; running every check")
     for path in paths or []:
         print(f"  {path!r}")
-    lines = [f"{name}={'true' if scope[name] else 'false'}" for name in (*CHECKS, "binding_only")]
+    lines = [f"{name}={'true' if scope[name] else 'false'}" for name in CHECKS]
     print("\n".join(lines))
     if args.github_output:
         with open(args.github_output, "a", encoding="utf-8") as handle:

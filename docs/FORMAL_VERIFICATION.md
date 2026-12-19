@@ -1,4 +1,12 @@
-# Formal verification contract
+# Formal verification contract (retired)
+
+> **Retired in M635.** The owner moved Project Assembly to Rust and dropped
+> the formal-verification requirement (December 2026). The Lean sources,
+> linked-byte certificates, `make formal-check` and the CI proof job were
+> removed. This document is kept as a historical record of what the proofs
+> covered; none of it describes current requirements, and no part of
+> Project Assembly may be described as formally verified.
+
 
 This document defines what Project Assembly may claim and what evidence is
 required. It exists to prevent tests, bounded exploration, and model proofs

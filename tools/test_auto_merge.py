@@ -52,10 +52,7 @@ def validation_checks(
     *,
     native_status="completed",
     native_conclusion="success",
-    formal_status="completed",
-    formal_conclusion="success",
     native_id=1,
-    formal_id=2,
 ):
     return {
         "check_runs": [
@@ -64,12 +61,6 @@ def validation_checks(
                 status=native_status,
                 conclusion=native_conclusion,
                 check_id=native_id,
-            ),
-            check_run(
-                "Machine-checked Lean proofs and axiom audit",
-                status=formal_status,
-                conclusion=formal_conclusion,
-                check_id=formal_id,
             ),
         ]
     }
@@ -159,7 +150,7 @@ class AutoMergeTests(unittest.TestCase):
         self.assertEqual(len(opener.requests), 1)
 
     def test_missing_native_check_blocks_merge(self):
-        checks = {"check_runs": [check_run("Machine-checked Lean proofs and axiom audit")]}
+        checks = {"check_runs": [check_run("Some other check")]}
         opener = QueueOpener([pull_request()], checks)
         self.assertEqual(
             merge_passing_pull_request("owner/repo", "abc123", "token", opener=opener),
@@ -189,48 +180,17 @@ class AutoMergeTests(unittest.TestCase):
         )
         self.assertEqual(len(opener.requests), 2)
 
-    def test_missing_formal_check_blocks_merge(self):
-        checks = {"check_runs": [check_run("Assemble, link, and boot with OVMF")]}
-        opener = QueueOpener([pull_request()], checks)
-        self.assertEqual(
-            merge_passing_pull_request("owner/repo", "abc123", "token", opener=opener),
-            "missing-formal-check",
-        )
-        self.assertEqual(len(opener.requests), 2)
-
-    def test_failed_formal_check_blocks_merge(self):
-        opener = QueueOpener(
-            [pull_request()],
-            validation_checks(formal_conclusion="failure"),
-        )
-        self.assertEqual(
-            merge_passing_pull_request("owner/repo", "abc123", "token", opener=opener),
-            "formal-check-not-success",
-        )
-        self.assertEqual(len(opener.requests), 2)
-
-    def test_pending_formal_check_blocks_merge(self):
-        opener = QueueOpener(
-            [pull_request()],
-            validation_checks(formal_status="in_progress", formal_conclusion=None),
-        )
-        self.assertEqual(
-            merge_passing_pull_request("owner/repo", "abc123", "token", opener=opener),
-            "formal-check-not-success",
-        )
-        self.assertEqual(len(opener.requests), 2)
-
-    def test_latest_formal_check_result_wins(self):
+    def test_latest_native_check_result_wins(self):
         checks = validation_checks()["check_runs"]
         checks.append(check_run(
-            "Machine-checked Lean proofs and axiom audit",
+            "Assemble, link, and boot with OVMF",
             conclusion="failure",
             check_id=3,
         ))
         opener = QueueOpener([pull_request()], {"check_runs": checks})
         self.assertEqual(
             merge_passing_pull_request("owner/repo", "abc123", "token", opener=opener),
-            "formal-check-not-success",
+            "native-check-not-success",
         )
         self.assertEqual(len(opener.requests), 2)
 
