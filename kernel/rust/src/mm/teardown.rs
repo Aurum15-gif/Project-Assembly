@@ -79,8 +79,9 @@ pub trait TeardownPlatform {
     fn interrupts_enabled(&self) -> bool;
     fn try_acquire(&mut self) -> bool;
     fn release(&mut self);
-    /// `paging_space_ranges_disjoint` (32-bit lengths, as the NASM passed).
-    fn disjoint(&mut self, a: u64, a_len: u32, b: u64, b_len: u32) -> bool;
+    /// `paging_space_ranges_disjoint` (lengths zero-extended from 32 bits,
+    /// as the NASM passed them).
+    fn disjoint(&mut self, a: u64, a_len: u64, b: u64, b_len: u64) -> bool;
     fn validate_pair(&mut self, info: u64, space: u64) -> u32;
     fn validate_ledger(&mut self, info: u64, space: u64) -> u32;
     fn root_set_valid(&mut self, root_set: u64) -> bool;
@@ -228,7 +229,7 @@ unsafe fn run<P: TeardownPlatform>(
             (unmap, UNMAP_BYTES, fin, FINALIZE_BYTES),
         ];
         for (a, a_len, b, b_len) in pairs {
-            if !platform.disjoint(a, a_len, b, b_len) {
+            if !platform.disjoint(a, u64::from(a_len), b, u64::from(b_len)) {
                 return s.fail(platform, STATUS_METADATA);
             }
         }
@@ -276,7 +277,7 @@ unsafe fn run<P: TeardownPlatform>(
             (roots, root_len, unmap, UNMAP_BYTES),
         ];
         for (a, a_len, b, b_len) in arrays {
-            if !platform.disjoint(a, a_len, b, b_len) {
+            if !platform.disjoint(a, u64::from(a_len), b, u64::from(b_len)) {
                 return s.fail(platform, STATUS_METADATA);
             }
         }
@@ -375,7 +376,7 @@ mod kernel {
         static paging_global_mutation_lock: u64;
         fn paging_global_lock_try_acquire() -> u32;
         fn paging_global_lock_release();
-        fn paging_space_ranges_disjoint(a: u64, a_len: u32, b: u64, b_len: u32) -> u32;
+        fn paging_space_ranges_disjoint(a: u64, a_len: u64, b: u64, b_len: u64) -> u32;
         fn paging_space_validate_pair(info: u64, space: u64) -> u32;
         fn paging_space_validate_ledger(info: u64, space: u64) -> u32;
         fn paging_root_set_validate_locked(info: *const PagingRootSetInfo) -> u32;
@@ -413,7 +414,7 @@ mod kernel {
             unsafe { paging_global_lock_release() }
         }
 
-        fn disjoint(&mut self, a: u64, a_len: u32, b: u64, b_len: u32) -> bool {
+        fn disjoint(&mut self, a: u64, a_len: u64, b: u64, b_len: u64) -> bool {
             // SAFETY: pure range arithmetic.
             unsafe { paging_space_ranges_disjoint(a, a_len, b, b_len) != 0 }
         }
@@ -510,8 +511,8 @@ mod tests {
             assert!(self.held);
             self.held = false;
         }
-        fn disjoint(&mut self, x: u64, xl: u32, y: u64, yl: u32) -> bool {
-            x + u64::from(xl) <= y || y + u64::from(yl) <= x
+        fn disjoint(&mut self, x: u64, xl: u64, y: u64, yl: u64) -> bool {
+            x + xl <= y || y + yl <= x
         }
         fn validate_pair(&mut self, _: u64, _: u64) -> u32 {
             assert!(self.held);

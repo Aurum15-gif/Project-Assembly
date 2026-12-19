@@ -14,8 +14,9 @@ use core::mem::size_of;
 use core::ptr;
 
 use super::records::{
-    PagingCommitContext, PagingEditContext, PagingEditPlan, PagingInfo, PagingSpaceInfo,
-    PAGING_COMMIT_CONTEXT_VALID, PAGING_ERROR_COMMIT_CONTEXT, PAGING_FLAG_VALID,
+    PagingCommitContext, PagingEditContext, PagingEditPlan, PagingInfo, PagingResult, PagingSpaceInfo,
+    PAGING_COMMIT_CONTEXT_VALID, PAGING_ERROR_COMMIT_CONTEXT, PAGING_FLAG_VALID, PAGING_RESULT_PRESENT,
+    PAGING_RESULT_USER, PAGING_RESULT_WRITABLE,
 };
 
 pub const PAGING_ERROR_NONE: u32 = 0;
@@ -34,21 +35,9 @@ const PLAN_FLAG_VALID: u32 = 1 << 0;
 const PLAN_FLAG_MISSING: u32 = 1 << 1;
 pub const PLAN_FLAG_COMMITTED: u32 = 1 << 2;
 const MAP_FLAG_LARGE_2M: u32 = 1 << 3;
-const RESULT_PRESENT: u64 = 1 << 0;
-const RESULT_WRITABLE: u64 = 1 << 1;
-const RESULT_USER: u64 = 1 << 2;
-
-/// `PAGING_RESULT` (32 bytes), filled by `paging_walk_virtual`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PagingResult {
-    pub physical_address: u64,
-    pub page_size: u64,
-    pub leaf_entry: u64,
-    pub effective_flags: u64,
-}
-
-const _: () = assert!(size_of::<PagingResult>() == 32);
+const RESULT_PRESENT: u64 = PAGING_RESULT_PRESENT;
+const RESULT_WRITABLE: u64 = PAGING_RESULT_WRITABLE;
+const RESULT_USER: u64 = PAGING_RESULT_USER;
 
 /// Live paging control state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

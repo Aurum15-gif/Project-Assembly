@@ -11,7 +11,6 @@ ROOT_SET_ASM = (ROOT / "kernel/mm/paging_root_set.asm").read_text()
 ROOT_SET_ABI = (ROOT / "include/paging_root_set.inc").read_text()
 PAGING_ABI = (ROOT / "include/paging.inc").read_text()
 SPACE_ASM = (ROOT / "kernel/mm/paging_space.asm").read_text()
-UNMAP_ASM = (ROOT / "kernel/mm/paging_unmap.asm").read_text()
 ENTRY = (ROOT / "kernel/entry.asm").read_text()
 MAKEFILE = (ROOT / "Makefile").read_text()
 
@@ -236,10 +235,6 @@ class RetiredRootFinalizationTests(unittest.TestCase):
         source = ROOT_SET_ASM.split("paging_root_set_finalize_retired:", 1)[1].split("SECTION .note.GNU-stack", 1)[0]
         for forbidden in ("mov cr3,", "invlpg", "invpcid", "wrmsr"):
             self.assertNotIn(forbidden, source.lower())
-
-    def test_unmap_saturatingly_records_failed_detached_table_release(self):
-        self.assertIn("PAGING_SPACE_INFO.table_page_release_failures", UNMAP_ASM)
-        self.assertIn("cmp dword [r12 + PAGING_SPACE_INFO.table_page_release_failures], -1", UNMAP_ASM)
 
     def test_space_pair_accepts_counter_but_rejects_destroyed_without_valid(self):
         self.assertIn("PAGING_SPACE_FLAG_DESTROYED", SPACE_ASM)

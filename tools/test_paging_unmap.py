@@ -14,7 +14,6 @@ import unittest
 
 PAGE = 4096
 ROOT = Path(__file__).resolve().parents[1]
-UNMAP_ASM = (ROOT / "kernel/mm/paging_unmap.asm").read_text(encoding="utf-8")
 ENTRIES = 512
 WRITE = 1 << 0
 USER = 1 << 1
@@ -263,27 +262,6 @@ def mapped_space(*, levels: int = 4, pages: int = 1, flags: int = WRITE | NX,
         space.map_page(va + offset * PAGE, pa + offset * PAGE, flags)
     space.mappings = [Mapping(va, pa, pages, 7, flags)]
     return space
-
-
-class UnmapAssemblyContractTests(unittest.TestCase):
-    def test_path_depth_is_zero_extended_before_stack_array_indexing(self):
-        self.assertIn("mov r9d, [rsp + UNMAP_LOCAL_DEPTH]", UNMAP_ASM)
-        self.assertNotIn("mov r9, [rsp + UNMAP_LOCAL_DEPTH]", UNMAP_ASM)
-
-    def test_writable_alias_accepts_supported_large_active_root_leaves(self):
-        block = UNMAP_ASM.split("paging_unmap_verify_writable_alias:", 1)[1].split("paging_space_unmap_page:", 1)[0]
-        self.assertIn("cmp rax, PAGE_ALLOCATOR_PAGE_SIZE", block)
-        self.assertIn("cmp rax, 0x200000", block)
-        self.assertIn("cmp rax, 0x40000000", block)
-        self.assertIn("PAGING_RESULT.physical_address", block)
-        self.assertIn("PAGING_RESULT_WRITABLE", block)
-        self.assertIn("PAGING_RESULT_USER", block)
-
-    def test_read_only_alias_has_a_reserved_frame_slot_and_encodable_mask(self):
-        self.assertIn("%define UNMAP_LOCAL_RO_ALIAS    496", UNMAP_ASM)
-        self.assertIn("mov [rsp + UNMAP_LOCAL_RO_ALIAS], rax", UNMAP_ASM)
-        self.assertIn("and rdx, -4096", UNMAP_ASM)
-        self.assertNotIn("and rdx, 0x000FFFFFFFFFF000", UNMAP_ASM)
 
 
 class PagingUnmapTests(unittest.TestCase):

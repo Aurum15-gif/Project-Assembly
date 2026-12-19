@@ -8,7 +8,6 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 ABI = (ROOT / "include/paging_teardown.inc").read_text()
-UNMAP = (ROOT / "kernel/mm/paging_unmap.asm").read_text()
 FINALIZER = (ROOT / "kernel/mm/paging_root_set.asm").read_text()
 MAKE = (ROOT / "Makefile").read_text()
 KERNEL = (ROOT / "kernel/entry.asm").read_text()
@@ -300,7 +299,6 @@ class TeardownSourceContractTests(unittest.TestCase):
         self.assertIn("4-KiB", body)
 
     def test_existing_unmap_and_root_finalizer_remain_the_authorities(self):
-        self.assertIn("GLOBAL paging_space_unmap_page", UNMAP)
         self.assertIn("GLOBAL paging_root_set_finalize_retired", FINALIZER)
 
     def test_orchestrator_is_not_called_from_startup(self):

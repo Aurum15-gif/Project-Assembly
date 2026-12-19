@@ -12,7 +12,6 @@ ABI = (ROOT / "include/paging_alias_guard.inc").read_text(encoding="utf-8")
 BUILD = (ROOT / "build.sh").read_text(encoding="utf-8")
 MAKEFILE = (ROOT / "Makefile").read_text(encoding="utf-8")
 FULL_COMMIT = (ROOT / "kernel/mm/paging_commit_full.asm").read_text(encoding="utf-8")
-UNMAP = (ROOT / "kernel/mm/paging_unmap.asm").read_text(encoding="utf-8")
 SPACE = (ROOT / "kernel/mm/paging_space.asm").read_text(encoding="utf-8")
 PAGE_ACCESS = (ROOT / "kernel/mm/page_access.asm").read_text(encoding="utf-8")
 PAGE_ALLOCATOR = (ROOT / "kernel/mm/page_allocator.asm").read_text(encoding="utf-8")
@@ -724,8 +723,8 @@ class AliasGuardSourceContractTests(unittest.TestCase):
         self.assertIn("mov ecx, r14d\n    inc ecx\n.scan_ancestor_loop", SOURCE)
 
     def test_every_hardware_mapping_writer_uses_the_global_lock(self) -> None:
-        # The Rust 4-KiB commit checks the lock address in its unit tests.
-        for source in (FULL_COMMIT, UNMAP):
+        # The Rust 4-KiB commit and unmap check the lock address in unit tests.
+        for source in (FULL_COMMIT,):
             self.assertIn("EXTERN paging_global_mutation_lock", source)
             self.assertIn("lea rax, [rel paging_global_mutation_lock]", source)
             self.assertIn("cmp r", source)

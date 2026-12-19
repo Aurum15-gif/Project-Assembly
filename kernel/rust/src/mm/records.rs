@@ -230,3 +230,20 @@ const _: () = {
     assert!(size_of::<PagingRootSetFinalizeContext>() == 56);
     assert!(offset_of!(PagingRootSetFinalizeContext, flags) == 48);
 };
+
+/// `PAGING_RESULT` (32 bytes), filled by `paging_walk_virtual`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PagingResult {
+    pub physical_address: u64,
+    pub page_size: u64,
+    pub leaf_entry: u64,
+    pub effective_flags: u64,
+}
+
+pub const PAGING_RESULT_PRESENT: u64 = 1 << 0;
+pub const PAGING_RESULT_WRITABLE: u64 = 1 << 1;
+pub const PAGING_RESULT_USER: u64 = 1 << 2;
+pub const PAGING_RESULT_NO_EXECUTE: u64 = 1 << 3;
+
+const _: () = assert!(size_of::<PagingResult>() == 32);
