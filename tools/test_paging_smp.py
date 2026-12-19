@@ -800,32 +800,13 @@ class SourceContractTests(unittest.TestCase):
         ]
         self.assertEqual(rust_lock_writers, ["kernel/rust/src/mm/paging_smp_lock.rs"])
 
-    def test_ipi_handler_never_acquires_global_mutation_lock(self):
-        handler = ASM.split("paging_smp_handle_tlb_ipi:", 1)[1].split(
-            "SECTION .bss", 1)[0]
-        self.assertNotIn("paging_global_lock_try_acquire", handler)
-        self.assertNotIn("paging_global_lock_release", handler)
-        self.assertIn("paging_smp_current_apic_id", handler)
-        self.assertIn("PAGING_SMP_CPU.acknowledge_generation", handler)
-
-    def test_ipi_poison_publication_is_atomic_and_pending_clear_is_atomic(self):
-        handler = ASM.split("paging_smp_handle_tlb_ipi:", 1)[1].split(
-            "SECTION .bss", 1)[0]
-        self.assertEqual(handler.count(
-            "lock or dword [r13 + PAGING_SMP_INFO.flags], PAGING_SMP_FLAG_POISONED"), 4)
+    def test_initiator_clears_only_the_pending_bit(self):
         self.assertEqual(ASM.count(
             "lock btr dword [rbx + PAGING_SMP_INFO.flags], 2"), 1)
 
-    def test_pending_global_shootdown_also_validates_rootset_epoch(self):
-        handler = ASM.split("paging_smp_handle_tlb_ipi:", 1)[1].split(
-            "SECTION .bss", 1)[0]
-        generation_check = handler.index("PAGING_ROOT_SET_INFO.generation")
-        global_branch = handler.index("cmp eax, PAGING_SMP_SCOPE_GLOBAL")
-        self.assertLess(generation_check, global_branch)
-
     def test_shootdown_mailboxes_are_fenced_before_ipi_transport(self):
         shoot = ASM.split("paging_smp_tlb_shootdown:", 1)[1].split(
-            "; IPI-side handler", 1)[0]
+            "SECTION .bss", 1)[0]
         publish_done = shoot.split(".shoot_publish_done:", 1)[1].split(
             ".shoot_send_loop:", 1)[0]
         self.assertIn("mfence", publish_done)
@@ -835,7 +816,7 @@ class SourceContractTests(unittest.TestCase):
     def test_public_mutators_require_the_published_singleton_info_record(self):
         functions = {
             "shootdown": ASM.split("paging_smp_tlb_shootdown:", 1)[1].split(
-                "; IPI-side handler", 1)[0],
+                "SECTION .bss", 1)[0],
         }
         for name, fn in functions.items():
             self.assertIn("paging_smp_global_info_pointer", fn, name)

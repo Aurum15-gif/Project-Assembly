@@ -137,6 +137,10 @@ is not part of this fixed-vector transport.
 
 ## Shootdown protocol
 
+The Rust TLB IPI handler checks the target CPU, pending generation and
+root-set epoch without taking the sender's mutation lock. It publishes an
+acknowledgement only after successful local invalidation.
+
 Rust module `mm::smp_invalidate` executes the local flush after the handler
 validates the request. Successful flushes finish with MFENCE before the
 handler publishes its acknowledgement. Unsupported global flushes fail
