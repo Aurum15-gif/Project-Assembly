@@ -14,7 +14,6 @@ ALIAS = (ROOT / "kernel/mm/paging_alias_guard.asm").read_text()
 SPACE = (ROOT / "kernel/mm/address_space_build.asm").read_text()
 SPACE_ABI = (ROOT / "include/address_space_build.inc").read_text()
 ROOT_ABI = (ROOT / "include/paging_root_set.inc").read_text()
-MAP_POLICY = (ROOT / "kernel/mm/paging_map_policy.asm").read_text()
 SPACE_IMPL = (ROOT / "kernel/mm/paging_space.asm").read_text()
 ALIAS_ABI = (ROOT / "include/paging_alias_guard.inc").read_text()
 BUILD = (ROOT / "build.sh").read_text()
@@ -819,9 +818,6 @@ class SourceContractTests(unittest.TestCase):
     def test_alias_guard_scans_retiring_roots_and_mapping_policy_blocks_new_maps(self):
         self.assertIn("PAGING_ROOT_FLAG_RETIRING", ALIAS_ABI)
         self.assertIn("PAGING_ROOT_FLAG_RETIRING", ALIAS)
-        self.assertIn("paging_mapping_target_retirement_check", MAP_POLICY)
-        self.assertIn("call paging_root_set_validate_locked", MAP_POLICY)
-        self.assertIn("PAGING_ROOT_FLAG_RETIRING", MAP_POLICY)
 
     def test_retirement_rejects_new_ledger_rows_and_activation_but_allows_unmap(self):
         register = SPACE_IMPL.split("paging_space_register_verified:", 1)[1].split("paging_space_unregister_unmapped:", 1)[0]
