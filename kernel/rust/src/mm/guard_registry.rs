@@ -63,6 +63,11 @@ pub static mut paging_guard_registry_rows: [PagingGuardRange; MAX_RANGES as usiz
 /// Compute permanent registry addresses with RIP-relative LEA instructions.
 /// Direct Rust references to these exported globals can emit GOTPCREL
 /// relocations, which are not valid in the flat kernel image.
+// The freestanding kernel is PIE with a deliberately strict relocation
+// audit: exported registry globals must be addressed with RIP-relative LEA.
+// The Linux host harness is a shared library, where those same PC32 references
+// are not linkable against preemptible exported symbols, so it uses PIC globals.
+#[cfg(target_os = "none")]
 #[inline(always)]
 fn registry_storage() -> (
     *mut u32,
@@ -90,6 +95,22 @@ fn registry_storage() -> (
         );
     }
     (state, count, generation, rows)
+}
+
+#[cfg(not(target_os = "none"))]
+#[inline(always)]
+fn registry_storage() -> (
+    *mut u32,
+    *mut u32,
+    *mut u64,
+    *mut PagingGuardRange,
+) {
+    (
+        core::ptr::addr_of_mut!(paging_guard_registry_state),
+        core::ptr::addr_of_mut!(paging_guard_registry_count),
+        core::ptr::addr_of_mut!(paging_guard_registry_generation),
+        core::ptr::addr_of_mut!(paging_guard_registry_rows) as *mut PagingGuardRange,
+    )
 }
 
 extern "sysv64" {
