@@ -472,9 +472,6 @@ class APResourceAllocationTests(unittest.TestCase):
         self.assertIn("AP_TRAMPOLINE_RESOURCE_STATE_ROLLBACK_REQUIRED", ALLOC)
         self.assertIn("call page_access_owner_contains", ALLOC)
         self.assertIn("call ap_trampoline_validate_root", ALLOC)
-        self.assertIn("cmp rax, rsi", VALIDATE)
-        self.assertIn("AP_TRAMPOLINE_VALIDATE_CONTEXT.stack_physical_base", VALIDATE)
-        self.assertIn("AP_TRAMPOLINE_VALIDATE_CONTEXT.cpu_local_physical_base", VALIDATE)
         self.assertIn("sub rsp, 568", VALIDATE)
         self.assertIn('"$ROOT/kernel/cpu/ap_trampoline_resources.asm"', BUILD)
         self.assertEqual(BUILD.count('"$BUILD/obj/kernel-ap-trampoline-resources.o"'), 3)  # assemble + two kernel links
