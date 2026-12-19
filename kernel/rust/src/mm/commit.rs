@@ -264,7 +264,7 @@ unsafe fn run<P: CommitPlatform>(p: &mut P, state: &mut State, context: u64, pla
 }
 
 #[cfg(not(test))]
-mod kernel {
+pub(super) mod kernel {
     use super::*;
 
     extern "sysv64" {
@@ -281,7 +281,8 @@ mod kernel {
     type Validator = unsafe extern "sysv64" fn(u64, u32, u64) -> u32;
     type Resolver = unsafe extern "sysv64" fn(u64, u64) -> u64;
 
-    struct Kernel;
+    /// The kernel platform, shared with the full commit.
+    pub(in crate::mm) struct Kernel;
 
     impl CommitPlatform for Kernel {
         fn lock_address(&self) -> u64 {

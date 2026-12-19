@@ -12,7 +12,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PAGING_SPACE_SOURCE = (ROOT / "kernel/mm/paging_space.asm").read_text()
 PAGING_SOURCE = (ROOT / "kernel/mm/paging.asm").read_text()
-PAGING_COMMIT_FULL_SOURCE = (ROOT / "kernel/mm/paging_commit_full.asm").read_text()
 ROOT_SET_SOURCE = (ROOT / "kernel/mm/paging_root_set.asm").read_text()
 APERTURE_ABI = (ROOT / "include/paging_aperture.inc").read_text()
 PAGING_ABI = (ROOT / "include/paging.inc").read_text()
@@ -1075,7 +1074,6 @@ class ApertureRegistrySourceContractTests(unittest.TestCase):
 
     def test_planner_and_both_commit_backends_revalidate_capability(self) -> None:
         self.assertIn("call paging_aperture_authorize_plan", PAGING_SOURCE)
-        self.assertIn("call paging_aperture_authorize_commit", PAGING_COMMIT_FULL_SOURCE)
         plan = PAGING_SPACE_SOURCE.split("paging_aperture_authorize_plan:", 1)[1].split(
             "paging_aperture_authorize_commit:", 1
         )[0]
@@ -1090,10 +1088,6 @@ class ApertureRegistrySourceContractTests(unittest.TestCase):
 
     def test_capability_is_revalidated_at_commit_after_callbacks(self) -> None:
         self.assertIn("PAGING_EDIT_CONTEXT.reserved", PAGING_SOURCE)
-        self.assertIn("PAGING_COMMIT_CONTEXT.reserved", PAGING_COMMIT_FULL_SOURCE)
-        full = PAGING_COMMIT_FULL_SOURCE.split("call paging_aperture_authorize_commit", 1)[0]
-        self.assertIn("call paging_mapping_policy_validate", full)
-        self.assertIn("call paging_aperture_authorize_commit", PAGING_COMMIT_FULL_SOURCE)
 
 
     def test_production_verifier_scans_all_slots_and_publishes_verified_state(self) -> None:

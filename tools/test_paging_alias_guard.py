@@ -11,7 +11,6 @@ SOURCE = (ROOT / "kernel/mm/paging_alias_guard.asm").read_text(encoding="utf-8")
 ABI = (ROOT / "include/paging_alias_guard.inc").read_text(encoding="utf-8")
 BUILD = (ROOT / "build.sh").read_text(encoding="utf-8")
 MAKEFILE = (ROOT / "Makefile").read_text(encoding="utf-8")
-FULL_COMMIT = (ROOT / "kernel/mm/paging_commit_full.asm").read_text(encoding="utf-8")
 SPACE = (ROOT / "kernel/mm/paging_space.asm").read_text(encoding="utf-8")
 PAGE_ACCESS = (ROOT / "kernel/mm/page_access.asm").read_text(encoding="utf-8")
 PAGE_ALLOCATOR = (ROOT / "kernel/mm/page_allocator.asm").read_text(encoding="utf-8")
@@ -722,13 +721,6 @@ class AliasGuardSourceContractTests(unittest.TestCase):
     def test_cycle_detection_checks_only_ancestors_not_stale_siblings(self) -> None:
         self.assertIn("mov ecx, r14d\n    inc ecx\n.scan_ancestor_loop", SOURCE)
 
-    def test_every_hardware_mapping_writer_uses_the_global_lock(self) -> None:
-        # The Rust 4-KiB commit and unmap check the lock address in unit tests.
-        for source in (FULL_COMMIT,):
-            self.assertIn("EXTERN paging_global_mutation_lock", source)
-            self.assertIn("lea rax, [rel paging_global_mutation_lock]", source)
-            self.assertIn("cmp r", source)
-
     def test_new_module_is_linked_into_both_kernel_outputs(self) -> None:
         obj = '"$BUILD/obj/kernel-paging-alias-guard.o"'
         self.assertIn('"$ROOT/kernel/mm/paging_alias_guard.asm"', BUILD)
@@ -799,35 +791,6 @@ class AliasGuardSourceContractTests(unittest.TestCase):
         self.assertIn("mov qword [rel paging_alias_manifest_generation], 0", invalidate)
         self.assertIn("Operation 5 refreshes the manifest", ABI)
         self.assertIn("paging_alias_guard_refresh_locked", ABI)
-
-    def test_guarded_full_commit_borrows_only_exact_guard_and_retains_lock_on_success(self) -> None:
-        self.assertIn("GLOBAL paging_commit_map_4k_guarded", FULL_COMMIT)
-        wrapper = FULL_COMMIT.split("paging_commit_map_4k_guarded:", 1)[1].split(
-            "\npaging_commit_map_full:", 1
-        )[0]
-        self.assertIn("(PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING)", wrapper)
-        self.assertIn("PAGING_MAP_FLAG_LARGE_2M", wrapper)
-        self.assertIn("call paging_alias_guard_held_for_range", wrapper)
-        self.assertIn("PAGING_EDIT_PLAN.physical_address", wrapper)
-        self.assertIn("mov esi, 4096", wrapper)
-        self.assertIn("PAGING_ERROR_COMMIT_LOCKED", wrapper)
-        lock_path = FULL_COMMIT.split("; Acquire the shared writer lock", 1)[1].split(
-            "; Regenerate and compare", 1
-        )[0]
-        self.assertIn("call paging_global_lock_try_acquire", lock_path)
-        self.assertIn("call paging_global_lock_is_owned", lock_path)
-        self.assertIn("call paging_alias_guard_held_for_range", lock_path)
-        self.assertIn("mov esi, 4096", lock_path)
-        success = FULL_COMMIT.split(".full_success_lock_borrowed:", 1)[1].split(
-            ".full_active_root:", 1
-        )[0]
-        self.assertNotIn("call paging_global_lock_release", success)
-        self.assertIn("cmp dword [rsp + FULL_LOCAL_LOCK_HELD], 1", FULL_COMMIT)
-        failure = FULL_COMMIT.split(".full_unlock_failure:", 1)[1].split(
-            ".full_record_error:", 1
-        )[0]
-        self.assertIn("cmp dword [rsp + FULL_LOCAL_LOCK_HELD], 0", failure)
-        self.assertIn("call paging_global_lock_release", failure)
 
     def test_verified_ledger_registration_borrows_only_an_exact_guarded_lock(self) -> None:
         self.assertIn("EXTERN paging_global_lock_is_owned", SPACE)
