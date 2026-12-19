@@ -796,7 +796,11 @@ class SourceContractTests(unittest.TestCase):
         rust_lock_writers = [
             path.relative_to(ROOT).as_posix()
             for path in (ROOT / "kernel/rust/src/mm").glob("*.rs")
-            if "mutation_lock_word().compare_exchange(0, 1" in path.read_text(encoding="utf-8")
+            if (
+                "mutation_lock_word()" in path.read_text(encoding="utf-8")
+                and "compare_exchange(0, 1, Ordering::Acquire, Ordering::Relaxed)"
+                in path.read_text(encoding="utf-8")
+            )
         ]
         self.assertEqual(rust_lock_writers, ["kernel/rust/src/mm/paging_smp_lock.rs"])
 
