@@ -88,8 +88,21 @@ pub(super) fn same_mode(a: &PagingInfo, b: &PagingInfo) -> bool {
 /// A non-null, aligned `set` names a readable `PAGING_ROOT_SET_INFO` whose
 /// descriptors and their paging records, once validated, are readable.
 pub unsafe fn validate(p: &impl ValidatePlatform, set: u64) -> bool {
+    // SAFETY: same inventory contract as the caller.
+    unsafe { validated_root(p, set) }.is_some()
+}
+
+struct ActiveRoot {
+    generation: u64,
+    physical: u64,
+    info: u64,
+}
+
+// Retain the live descriptor during validation so SMP admission needs no
+// second walk. Do not expose it until the entire set and CR3 agree.
+unsafe fn validated_root(p: &impl ValidatePlatform, set: u64) -> Option<ActiveRoot> {
     if !p.lock_owned() || set == 0 || set & 7 != 0 {
-        return false;
+        return None;
     }
     // SAFETY: aligned header (caller contract).
     let header: PagingRootSetInfo = unsafe { core::ptr::read(set as *const PagingRootSetInfo) };
@@ -105,15 +118,15 @@ pub unsafe fn validate(p: &impl ValidatePlatform, set: u64) -> bool {
         || roots == 0
         || roots & 7 != 0
     {
-        return false;
+        return None;
     }
     let descriptor_size = size_of::<PagingRootDescriptor>() as u64;
-    let Some(array_end) = (u64::from(capacity) * descriptor_size).checked_add(roots) else { return false };
-    let Some(header_end) = set.checked_add(size_of::<PagingRootSetInfo>() as u64) else { return false };
+    let Some(array_end) = (u64::from(capacity) * descriptor_size).checked_add(roots) else { return None };
+    let Some(header_end) = set.checked_add(size_of::<PagingRootSetInfo>() as u64) else { return None };
     let header_extent = (set, header_end);
     let array_extent = (roots, array_end);
     if overlaps(header_extent, array_extent) {
-        return false;
+        return None;
     }
     let descriptor = |index: u32| -> PagingRootDescriptor {
         // SAFETY: index < capacity rows of the validated array.
@@ -124,63 +137,80 @@ pub unsafe fn validate(p: &impl ValidatePlatform, set: u64) -> bool {
         unsafe { core::ptr::read(address as *const PagingInfo) }
     };
     let info_size = size_of::<PagingInfo>() as u64;
-    let mut live = 0u32;
+    let mut active = 0u64;
     for index in 0..count {
         let d = descriptor(index);
         let pointer = d.paging_info;
         if d.reserved != 0 || !matches!(d.flags, ACTIVE_FIRMWARE | ACTIVE_KERNEL | INACTIVE | INACTIVE_RETIRING) {
-            return false;
+            return None;
         }
         if pointer == 0 || pointer & 7 != 0 {
-            return false;
+            return None;
         }
-        let Some(info_end) = pointer.checked_add(info_size) else { return false };
+        let Some(info_end) = pointer.checked_add(info_size) else { return None };
         let info_extent = (pointer, info_end);
         if overlaps(info_extent, header_extent) || overlaps(info_extent, array_extent) {
-            return false;
+            return None;
         }
         let info = info_at(pointer);
         let uefi = info.flags & PAGING_FLAG_UEFI_IDENTITY_VALIDATED != 0;
         match d.flags {
-            ACTIVE_FIRMWARE if index != 0 || !uefi => return false,
-            ACTIVE_KERNEL if uefi => return false,
-            ACTIVE_FIRMWARE | ACTIVE_KERNEL => live += 1,
+            ACTIVE_FIRMWARE if index != 0 || !uefi => return None,
+            ACTIVE_KERNEL if uefi => return None,
+            ACTIVE_FIRMWARE | ACTIVE_KERNEL if active != 0 => return None,
+            ACTIVE_FIRMWARE | ACTIVE_KERNEL => active = pointer,
             _ => {}
         }
         if d.table_resolver == 0 || d.resolver_cookie == 0 || d.table_owner_validator == 0 || d.owner_cookie == 0 {
-            return false;
+            return None;
         }
         if !mode_valid(&info) {
-            return false;
+            return None;
         }
         let first = descriptor(0).paging_info;
         if pointer != first && !same_mode(&info, &info_at(first)) {
-            return false;
+            return None;
         }
         let root = info.root_physical;
         let bits = info.physical_address_bits;
         if root & 0xFFF != 0 || !(32..=52).contains(&bits) || root >= 1u64 << bits || info.cr3_raw & cr3_mask(bits) != root {
-            return false;
+            return None;
         }
         for previous in 0..index {
             let other = descriptor(previous).paging_info;
-            let Some(other_end) = other.checked_add(info_size) else { return false };
+            let Some(other_end) = other.checked_add(info_size) else { return None };
             if other == pointer || overlaps(info_extent, (other, other_end)) || info_at(other).root_physical == root {
-                return false;
+                return None;
             }
         }
     }
-    if live != 1 {
-        return false;
+    if active == 0 {
+        return None;
     }
     if (count..capacity).any(|index| descriptor(index) != PagingRootDescriptor::default()) {
-        return false;
+        return None;
     }
-    let Some(active) = (0..count).map(descriptor).find(|d| matches!(d.flags, ACTIVE_FIRMWARE | ACTIVE_KERNEL)) else {
-        return false;
-    };
-    let info = info_at(active.paging_info);
-    p.cr3() & cr3_mask(info.physical_address_bits) == info.root_physical
+    let info = info_at(active);
+    if p.cr3() & cr3_mask(info.physical_address_bits) != info.root_physical {
+        return None;
+    }
+    Some(ActiveRoot { generation: header.generation, physical: info.root_physical, info: active })
+}
+
+// PAGING_SMP_INFO.root_set follows four dwords and the CPU array pointer.
+const SMP_ROOT_SET_OFFSET: u64 = 24;
+
+unsafe fn smp_root(p: &impl ValidatePlatform, smp: u64, physical: u64, generation: u64) -> u64 {
+    if !p.lock_owned() || smp == 0 || smp & 7 != 0 || smp.checked_add(32).is_none() {
+        return 0;
+    }
+    // SAFETY: the caller supplies a resident SMP header protected by the lock.
+    let set = unsafe { ((smp + SMP_ROOT_SET_OFFSET) as *const u64).read() };
+    // SAFETY: the locked inventory and its allocated records remain resident.
+    match unsafe { validated_root(p, set) } {
+        Some(root) if root.generation == generation && root.physical == physical => root.info,
+        _ => 0,
+    }
 }
 
 #[cfg(not(test))]
@@ -205,6 +235,19 @@ pub(crate) mod kernel {
             unsafe { core::arch::asm!("mov {}, cr3", out(reg) cr3, options(nomem, nostack, preserves_flags)) };
             cr3
         }
+    }
+
+    /// Return the live paging record for this SMP root and generation.
+    ///
+    /// # Safety
+    /// The aligned SMP header and its root inventory must remain readable
+    /// under the mutation lock, as required by [`super::validate`].
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn paging_smp_find_root_info_locked(
+        smp: u64, physical: u64, generation: u64,
+    ) -> u64 {
+        // SAFETY: forwarded SMP header and root inventory contract.
+        unsafe { super::smp_root(&Kernel, smp, physical, generation) }
     }
 
     /// Kernel ABI (unchanged): RDI = `PAGING_ROOT_SET_INFO*`; EAX = 1 when the
@@ -302,6 +345,31 @@ mod tests {
         assert!(!unsafe { validate(&Fake { owned: false, cr3: 0x1000 }, &*w.set as *const _ as u64) });
         let kernel = World::new(&[(0x1000, true, INACTIVE), (0x9000, false, ACTIVE_KERNEL)]);
         assert!(kernel.valid(0x9018), "CR3 low bits are ignored");
+    }
+
+    #[test]
+    fn smp_lookup_requires_the_locked_live_generation() {
+        fn lookup(w: &World, cpu: &Fake, physical: u64, generation: u64) -> u64 {
+            let header = [0u64, 0, 0, &*w.set as *const _ as u64];
+            // SAFETY: the fixture owns the SMP prefix and every referenced record.
+            unsafe { smp_root(cpu, header.as_ptr() as u64, physical, generation) }
+        }
+
+        let mut cpu = Fake { owned: true, cr3: 0x1018 };
+        let firmware = World::new(&[(0x1000, true, ACTIVE_FIRMWARE)]);
+        assert_eq!(lookup(&firmware, &cpu, 0x1000, 3), firmware.roots[0].paging_info);
+        let mut kernel = World::new(&[(0x1000, true, INACTIVE), (0x9000, false, ACTIVE_KERNEL)]);
+        assert_eq!(lookup(&kernel, &cpu, 0x9000, 3), 0);
+        cpu.cr3 = 0x9018;
+        assert_eq!(lookup(&kernel, &cpu, 0x9000, 3), kernel.roots[1].paging_info);
+        assert_eq!(lookup(&kernel, &cpu, 0x1000, 3), 0);
+        assert_eq!(lookup(&kernel, &cpu, 0x9000, 2), 0);
+        assert_eq!(lookup(&kernel, &cpu, 0x5000, 3), 0);
+        cpu.owned = false;
+        assert_eq!(lookup(&kernel, &cpu, 0x9000, 3), 0);
+        cpu.owned = true;
+        kernel.roots[2].reserved = 1;
+        assert_eq!(lookup(&kernel, &cpu, 0x9000, 3), 0);
     }
 
     #[test]

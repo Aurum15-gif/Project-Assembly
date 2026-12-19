@@ -76,13 +76,15 @@ validator, lifecycle-ledger overlap validator, range-conflict reader, root-retir
 
 The SMP CPU inventory lookup and shootdown address canonicality check are Rust.
 
+Rust also resolves the active SMP paging record under the mutation lock.
+
 **Still assembly**, in the order to port them (leaf modules first, so each
 step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
 
-| 2 | `kernel/mm/paging_smp.asm` | 2,149 |
+| 2 | `kernel/mm/paging_smp.asm` | < 2,150 |
 | 3 | `kernel/mm/page_allocator.asm` | 4,363 |
 | 4 | `kernel/mm/boot_map.asm` | 2,200 |
 | 5 | `kernel/mm/address_space_build.asm` | 3,859 |

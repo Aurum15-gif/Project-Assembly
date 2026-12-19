@@ -755,13 +755,6 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("mov eax, edx                 ; CPUID.1F.0: x2APIC ID is EDX", fn)
         self.assertIn("mov eax, edx                 ; CPUID.0B.0: x2APIC ID is EDX", fn)
 
-    def test_cpu_root_membership_requires_active_root_descriptor(self):
-        fn = ASM.split("paging_smp_find_root_info_locked:", 1)[1].split(
-            "paging_smp_init:", 1)[0]
-        self.assertIn("PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_FIRMWARE_COVERED", fn)
-        self.assertIn("PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_KERNEL_COVERED", fn)
-        self.assertNotIn("PAGING_ROOT_FLAG_INACTIVE", fn)
-
     def test_ipi_sender_is_write_once_before_ap_admission(self):
         fn = ASM.split("paging_smp_set_ipi_sender:", 1)[1].split(
             "paging_smp_cpu_online:", 1)[0]

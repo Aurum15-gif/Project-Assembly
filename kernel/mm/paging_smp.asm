@@ -32,6 +32,7 @@ DEFAULT REL
 
 EXTERN paging_global_mutation_lock
 EXTERN paging_root_set_validate_locked
+EXTERN paging_smp_find_root_info_locked
 EXTERN paging_space_ranges_disjoint
 
 SECTION .text
@@ -117,115 +118,6 @@ paging_smp_current_apic_id:
 ; released). The owner store follows successful cmpxchg before this routine
 ; returns, and is cleared before the lock's release store.
 ; Owner-aware mutation-lock entry points and owner sidecar are implemented in Rust (kernel/rust/src/mm/paging_smp_lock.rs).
-
-; Validate that a physical root and generation name one live descriptor in the
-; trusted root set. Returns EAX=1 or zero. Caller owns global lock.
-; RDI=SMP_INFO, RSI=root physical, RDX=root-set generation.
-paging_smp_root_registered_locked:
-    push rbx
-    push r12
-    push r13
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rdx
-    call paging_global_lock_is_owned
-    test eax, eax
-    jz .root_reg_bad
-    mov rdi, [rbx + PAGING_SMP_INFO.root_set]
-    call paging_root_set_validate_locked
-    test eax, eax
-    jz .root_reg_bad
-    mov rdi, [rbx + PAGING_SMP_INFO.root_set]
-    cmp [rdi + PAGING_ROOT_SET_INFO.generation], r13
-    jne .root_reg_bad
-    mov rax, [rdi + PAGING_ROOT_SET_INFO.roots_pointer]
-    mov ecx, [rdi + PAGING_ROOT_SET_INFO.count]
-    xor r8d, r8d
-.root_reg_loop:
-    cmp r8d, ecx
-    jae .root_reg_bad
-    mov r9, r8
-    imul r9, PAGING_ROOT_DESCRIPTOR_size
-    lea rdx, [rax + r9]
-    mov rsi, [rdx + PAGING_ROOT_DESCRIPTOR.paging_info]
-    test rsi, rsi
-    jz .root_reg_bad
-    cmp [rsi + PAGING_INFO.root_physical], r12
-    jne .root_reg_next
-    mov eax, [rdx + PAGING_ROOT_DESCRIPTOR.flags]
-    cmp eax, (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_FIRMWARE_COVERED)
-    je .root_reg_good
-    cmp eax, (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_KERNEL_COVERED)
-    je .root_reg_good
-    jmp .root_reg_bad
-.root_reg_next:
-    inc r8d
-    jmp .root_reg_loop
-.root_reg_good:
-    mov eax, 1
-    jmp .root_reg_done
-.root_reg_bad:
-    xor eax, eax
-.root_reg_done:
-    pop r13
-    pop r12
-    pop rbx
-    ret
-
-
-; RDI=SMP info, RSI=root PA, RDX=root-set generation.
-; Caller must own the global mutation lock. Returns RAX=PAGING_INFO* or zero.
-paging_smp_find_root_info_locked:
-    push rbx
-    push r12
-    push r13
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rdx
-    mov rdi, rbx
-    call paging_global_lock_is_owned
-    test eax, eax
-    jz .find_root_info_no
-    mov rdi, [rbx + PAGING_SMP_INFO.root_set]
-    call paging_root_set_validate_locked
-    test eax, eax
-    jz .find_root_info_no
-    mov rdi, [rbx + PAGING_SMP_INFO.root_set]
-    cmp [rdi + PAGING_ROOT_SET_INFO.generation], r13
-    jne .find_root_info_no
-    mov rdx, [rdi + PAGING_ROOT_SET_INFO.roots_pointer]
-    mov ecx, [rdi + PAGING_ROOT_SET_INFO.count]
-    xor r8d, r8d
-.find_root_info_loop:
-    cmp r8d, ecx
-    jae .find_root_info_no
-    mov r9, r8
-    imul r9, PAGING_ROOT_DESCRIPTOR_size
-    lea rax, [rdx + r9]
-    mov rsi, [rax + PAGING_ROOT_DESCRIPTOR.paging_info]
-    test rsi, rsi
-    jz .find_root_info_no
-    cmp [rsi + PAGING_INFO.root_physical], r12
-    jne .find_root_info_next
-    mov ecx, [rax + PAGING_ROOT_DESCRIPTOR.flags]
-    cmp ecx, (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_FIRMWARE_COVERED)
-    je .find_root_info_yes
-    cmp ecx, (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_KERNEL_COVERED)
-    je .find_root_info_yes
-    jmp .find_root_info_no
-.find_root_info_yes:
-    mov rax, rsi
-    jmp .find_root_info_done
-.find_root_info_next:
-    inc r8d
-    jmp .find_root_info_loop
-.find_root_info_no:
-    xor eax, eax
-.find_root_info_done:
-    pop r13
-    pop r12
-    pop rbx
-    ret
 
 ; Init caller-owned CPU array and SMP header from validated MADT inventory.
 ; RDI=PAGING_SMP_INIT_CONTEXT *. The BSS/output records must still be zero.
