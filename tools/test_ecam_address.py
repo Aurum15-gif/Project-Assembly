@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Reference-model and source-contract tests for PCIe ECAM address calculation.
+"""Reference-model tests for PCIe ECAM address calculation.
 
-These tests verify checked address arithmetic only. They do not assemble the
-NASM routine, establish page tables, map ECAM, or access PCI configuration.
+The kernel implementation is Rust (kernel/rust/src/bus/pcie_ecam_address.rs,
+M637), tested against the same cases under cargo test. These tests verify
+checked address arithmetic only; nothing maps ECAM or accesses PCI
+configuration space.
 """
 from __future__ import annotations
 
@@ -20,8 +22,6 @@ from test_mcfg import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = (ROOT / "kernel/bus/pcie_ecam_address.asm").read_text(encoding="utf-8")
-BUILD = (ROOT / "build.sh").read_text(encoding="utf-8")
 UINT64_MAX = (1 << 64) - 1
 BUS_WINDOW_BYTES = 1 << 20
 
@@ -34,7 +34,7 @@ def calculate_address(
     function: int,
     register_offset: int,
 ) -> int | None:
-    """Pure reference implementation of the assembly routine's contract."""
+    """Pure reference implementation of the kernel routine's contract."""
     expected_flags = FLAG_TABLE_VALID | FLAG_HAS_ALLOCATIONS
     if inventory.flags != expected_flags or inventory.rejected_count != 0:
         return None
@@ -166,33 +166,6 @@ class EcamAddressReferenceTests(unittest.TestCase):
             allocations=[Allocation(0xFFFFFFFFFFF00000, 0, 0, 0)],
         )
         self.assertIsNone(calculate_address(overflowing, 0, 0, 0, 0, 0))
-
-
-class EcamAddressAssemblyContractTests(unittest.TestCase):
-    def test_calculator_is_built_and_linked_in_both_kernel_outputs(self) -> None:
-        self.assertIn('"$ROOT/kernel/bus/pcie_ecam_address.asm"', BUILD)
-        self.assertIn('"$BUILD/obj/kernel-pcie-ecam-address.o"', BUILD)
-        self.assertEqual(BUILD.count('"$BUILD/obj/kernel-pcie-ecam-address.o"'), 3)
-
-    def test_assembly_exposes_expected_abi_and_checks_bounds(self) -> None:
-        for token in (
-            "GLOBAL pcie_ecam_calculate_address",
-            "pcie_ecam_calculate_address:",
-            "MCFG_FLAG_TABLE_VALID", "MCFG_FLAG_HAS_ALLOCATIONS",
-            "MCFG_MAX_ALLOCATIONS", "MCFG_INFO_size", "test rbx, 7",
-            "MCFG_INFO.source_count", "MCFG_INFO.rejected_count",
-            "cmp r14d, 31", "cmp r15d, 7",
-            "cmp ebp, 4092", "test ebp, 3", "jc .return",
-            "MCFG_ALLOCATION.segment_group", "MCFG_ALLOCATION.start_bus",
-            "MCFG_ALLOCATION.end_bus", "MCFG_ALLOCATION.base_address",
-        ):
-            self.assertIn(token, SOURCE)
-
-    def test_calculator_never_maps_or_accesses_mmio_or_pci_ports(self) -> None:
-        source = "\n".join(line.split(";", 1)[0] for line in SOURCE.lower().splitlines())
-        for forbidden in ("in eax", "out dx", "wrmsr", "mov cr3", "invlpg", "movnti"):
-            self.assertNotIn(forbidden, source)
-        self.assertIn("does not map, dereference, or", SOURCE)
 
 
 if __name__ == "__main__":

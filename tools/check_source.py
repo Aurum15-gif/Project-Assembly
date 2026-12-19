@@ -2067,31 +2067,8 @@ for forbidden in ("out dx", "wrmsr", "mov cr3", "invlpg"):
 print("PCIe MCFG: checksum/range-validated 1 MiB-aligned ECAM window inventory; MMIO remains unmapped and untouched.")
 
 
-# PCIe ECAM address derivation is bounded arithmetic only; it must not perform MMIO.
-PCIE_ECAM_ADDRESS = (ROOT / "kernel/bus/pcie_ecam_address.asm").read_text()
-if "kernel/bus/pcie_ecam_address.asm" not in BUILD or "kernel-pcie-ecam-address.o" not in BUILD:
-    raise AssertionError("PCIe ECAM address calculator is not assembled and linked")
-if BUILD.count('"$BUILD/obj/kernel-pcie-ecam-address.o"') != 3:
-    raise AssertionError("PCIe ECAM address calculator must be linked into both kernel outputs")
-for token in (
-    "GLOBAL pcie_ecam_calculate_address", "MCFG_FLAG_TABLE_VALID",
-    "MCFG_FLAG_HAS_ALLOCATIONS", "MCFG_MAX_ALLOCATIONS",
-    "cmp r14d, 31", "cmp r15d, 7", "cmp ebp, 4092",
-    "test ebp, 3", "MCFG_ALLOCATION.segment_group",
-    "MCFG_ALLOCATION.start_bus", "MCFG_ALLOCATION.end_bus",
-    "MCFG_ALLOCATION.base_address",
-):
-    if token not in PCIE_ECAM_ADDRESS:
-        raise AssertionError(f"PCIe ECAM address calculation is missing bound: {token}")
-pcie_ecam_code = "\n".join(line.split(";", 1)[0] for line in PCIE_ECAM_ADDRESS.splitlines())
-for forbidden in (r"\bin\s+", r"\bout\s+", r"\bmov\s+cr[0-4]\s*,", r"\binvlpg\b", r"\bwrmsr\b"):
-    if re.search(forbidden, pcie_ecam_code, re.IGNORECASE):
-        raise AssertionError(f"PCIe ECAM address calculator must not access MMIO/ports/CPU state: {forbidden}")
-print("PCIe ECAM: bounded physical-address derivation only; ECAM mapping and MMIO access remain disabled.")
-
-
-# ECAM MAXPHYADDR validation moved to Rust (kernel/rust/src/bus/
-# pcie_ecam_width.rs, M636); its behavior is covered by cargo test.
+# ECAM address calculation (M637) and MAXPHYADDR validation (M636) moved to
+# Rust under kernel/rust/src/bus/; their behavior is covered by cargo test.
 
 
 # PCIe ECAM UC aperture preflight binds a retained MCFG range to the live
