@@ -1,0 +1,6 @@
+M653 — ECAM reader record separation
+
+Keep pre-write stack exclusions in the entry shim. After the arguments are
+saved, Rust compares all six record extents to one another and the checked
+registry array. Tests cover adjacency and both overlap directions for each
+record, fixed-record collisions and address wrap. Exact-head Actions pending.

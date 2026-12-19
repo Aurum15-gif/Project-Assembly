@@ -49,6 +49,8 @@ still NASM):
 8. Scheduler, descriptors and `entry.asm` (syscall layer, processes, startup),
    leaving only the hardware entry stubs in assembly.
 
+M653 ports the ECAM reader's fixed-record and ledger overlap checks.
+
 Record each step's status here and in its progress note.
 
 M649 moves ECAM page-walk result and PAT selector checks to Rust.
