@@ -311,6 +311,7 @@ class DeleteMergedBranchesTests(unittest.TestCase):
             {"name": "squashed", "protected": False},
             {"name": "open-pr"},
             {"name": "unmerged-work"},
+            {"name": "closed-unmerged"},
             {"name": "no-new-commits"},
         ]
         opener = QueueOpener(
@@ -318,13 +319,15 @@ class DeleteMergedBranchesTests(unittest.TestCase):
             [{"state": "closed", "merged_at": "2026-12-18T00:00:00Z"}], {},
             [{"state": "open", "merged_at": None}],
             [], {"ahead_by": 3},
-            [{"state": "closed", "merged_at": None}], {"ahead_by": 0}, {},
+            [{"state": "closed", "merged_at": None}], {},
+            [], {"ahead_by": 0}, {},
         )
         deleted = delete_merged_branches("owner/repo", "token", opener=opener)
-        self.assertEqual(deleted, ["squashed", "no-new-commits"])
+        self.assertEqual(deleted, ["squashed", "closed-unmerged", "no-new-commits"])
         deletes = [r.full_url for r, _ in opener.requests if r.get_method() == "DELETE"]
         self.assertEqual(deletes, [
             "https://api.github.com/repos/owner/repo/git/refs/heads/squashed",
+            "https://api.github.com/repos/owner/repo/git/refs/heads/closed-unmerged",
             "https://api.github.com/repos/owner/repo/git/refs/heads/no-new-commits",
         ])
         self.assertEqual(opener.payloads, [])

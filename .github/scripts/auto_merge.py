@@ -156,10 +156,12 @@ def delete_merged_branches(
 ) -> list[str]:
     """Delete every branch whose work is already on main.
 
-    A branch is deleted when no open pull request uses it and either its pull
-    request was merged (squash merges leave the branch's own commits off
-    main) or it has no commits that main lacks. Branches with unmerged work
-    and no merged pull request are kept.
+    A branch is deleted when no open pull request uses it and either it had a
+    pull request that is now merged or closed (squash merges leave the
+    branch's own commits off main; a closed pull request means its work was
+    abandoned or superseded) or it has no commits that main lacks. A branch
+    with unmerged commits that never had a pull request is kept, because an
+    agent may still be preparing one.
     """
     repo_path = quote(repo, safe="/")
     owner = repo.split("/", 1)[0]
@@ -189,8 +191,7 @@ def delete_merged_branches(
         )
         if any(item.get("state") == "open" for item in pulls):
             continue
-        merged = any(item.get("merged_at") for item in pulls)
-        if not merged:
+        if not pulls:
             comparison = _request_json(
                 f"{api_url}/repos/{repo_path}/compare/main...{name_path}",
                 token,

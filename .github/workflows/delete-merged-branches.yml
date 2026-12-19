@@ -2,7 +2,8 @@ name: Delete merged branches
 
 # Auto-merge deletes merged branches right after it merges. This workflow
 # also covers pull requests merged by hand, and sweeps every 5 minutes (GitHub's shortest schedule) as a backstop.
-# Only branches with no open pull request whose work is on main are deleted.
+# Deleted: branches with no open pull request whose PR merged or closed, or
+# that have no commits main lacks. A PR-less branch with new commits is kept.
 
 on:
   pull_request:
