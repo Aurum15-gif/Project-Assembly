@@ -90,7 +90,8 @@ setup, idle-thread admission, vector-33 worker dispatch) are Rust.
 The AP trampoline mailbox preparer (request, image, APIC, SIPI sequence and
 MADT revalidation, provenance callbacks, READY publication) is Rust, and so
 are the AP trampoline page and target-root validators (boot-owned SIPI page
-proof, stack, CPU-local and entry-code mapping, ownership and WB checks).
+proof, stack, CPU-local and entry-code mapping, ownership and WB checks) and the AP-local cache gate that installs the
+BSP's PAT/MTRR state on each AP and reruns the root proof there.
 
 **Still assembly**, in the order to port them (leaf modules first, so each
 step links against callers that are still NASM):
@@ -100,7 +101,6 @@ step links against callers that are still NASM):
 | 3 | `kernel/mm/page_allocator.asm` | 4,363 |
 | 4 | `kernel/mm/boot_map.asm` | 2,200 |
 | 5 | `kernel/mm/address_space_build.asm` | 3,859 |
-| 7 | `kernel/cpu/ap_trampoline_validate.asm` (AP-local cache gate) | 517 |
 | 8 | `kernel/cpu/ap_trampoline_resources.asm` | 6,525 |
 | 9 | `kernel/cpu/apic.asm` | 1,336 |
 | 10 | `kernel/fs/ext4_namespace.asm` | 2,583 |
