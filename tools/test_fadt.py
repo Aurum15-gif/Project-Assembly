@@ -7,7 +7,6 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = (ROOT / "kernel/firmware/fadt.asm").read_text(encoding="utf-8")
 INFO = (ROOT / "include/fadt_info.inc").read_text(encoding="utf-8")
 MAKEFILE = (ROOT / "Makefile").read_text(encoding="utf-8")
 
@@ -69,14 +68,9 @@ class FadtGasReferenceTests(unittest.TestCase):
         self.assertEqual(struct.unpack_from("<BBBBQ", table, 208),
                          (1, 32, 0, 3, 0xFED00000))
 
-    def test_assembly_enforces_each_pm_timer_gas_constraint(self):
-        for token in (
-            "cmp al, 0", "cmp al, 1", "cmp byte [r13 + FADT_INFO.pm_timer_gas_bit_width], 32",
-            "cmp byte [r13 + FADT_INFO.pm_timer_gas_bit_offset], 0",
-            "cmp al, 3", "FADT_FLAG_PM_TIMER_GAS_INVALID",
-            "FADT_FLAG_PM_TIMER_GAS",
-        ):
-            self.assertIn(token, SOURCE)
+    def test_gas_flags_and_suite_are_wired(self):
+        # The parser is Rust (kernel/rust/src/firmware/fadt.rs, M642); cargo
+        # test checks each GAS constraint against the kernel code.
         self.assertIn("FADT_FLAG_PM_TIMER_GAS_INVALID 4", INFO)
         self.assertIn("tools/test_fadt.py", MAKEFILE)
 

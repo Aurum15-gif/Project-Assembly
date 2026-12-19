@@ -21,7 +21,6 @@ MADT_INFO = (ROOT / "include/madt_info.inc").read_text()
 APIC_INFO = (ROOT / "include/apic_info.inc").read_text()
 APIC = (ROOT / "kernel/cpu/apic.asm").read_text()
 ACPI = (ROOT / "kernel/firmware/acpi.asm").read_text()
-FADT = (ROOT / "kernel/firmware/fadt.asm").read_text()
 MEMORY_MAP = (ROOT / "kernel/firmware/memory_map.asm").read_text()
 MEMORY_INFO = (ROOT / "include/memory_info.inc").read_text()
 PAGE_ALLOCATOR_INFO = (ROOT / "include/page_allocator.inc").read_text()
@@ -328,8 +327,8 @@ for token in ("EFI_ACPI_RECLAIM_MEMORY", "EFI_ACPI_MEMORY_NVS",
         raise AssertionError(f"UEFI memory-map validator is missing: {token}")
 if "kernel/firmware/memory_map.asm" not in BUILD or "kernel-memory-map.o" not in BUILD:
     raise AssertionError("UEFI memory-map validator is not included in the build")
-if "uefi_acpi_range_valid" not in ACPI or "uefi_acpi_range_valid" not in FADT:
-    raise AssertionError("ACPI/FADT consumers do not use the range validator")
+if "uefi_acpi_range_valid" not in ACPI:
+    raise AssertionError("ACPI discovery does not use the range validator")
 if "mov rdx, [r12 + BI_MEMORY_MAP]" not in KERNEL or "mov rcx, [r12 + BI_MEMORY_MAP_SIZE]" not in KERNEL or "mov r8, [r12 + BI_MEMORY_DESCRIPTOR_SIZE]" not in KERNEL:
     raise AssertionError("Kernel does not pass the UEFI memory map to ACPI discovery")
 if "add rax, 20" not in ACPI or "jc .return" not in ACPI:
@@ -401,22 +400,7 @@ expected_fadt_layout = {
 }
 if fadt_offset != 88 or any(fadt_layout.get(k) != v for k, v in expected_fadt_layout.items()):
     raise AssertionError(f"Unexpected FADT_INFO binary layout: size={fadt_offset}, fields={fadt_layout}")
-for token in ("0x50434146", "cmp r14d, 116", "cmp r14d, 0x00100000",
-              "fadt_checksum", "fadt_validate_dsdt", "0x54445344",
-              "mov [r13 + FADT_INFO.dsdt_length], ecx",
-              "lea rax, [r15 + 36]", "sub ecx, 36",
-              "FADT_FLAG_HW_REDUCED", "FADT_FLAG_DSDT_VALID",
-              "FADT_FLAG_PM_TIMER_GAS", "[r12 + 112]", "[r12 + 208]",
-              "[r12 + 212]", "[r12 + 140]", "[r12 + 132]",
-              "FADT_INFO.dsdt_length", "FADT_INFO.dsdt_aml_length",
-              "FADT_INFO.dsdt_aml_address", "mov ecx, [rsp + 40]", "call uefi_acpi_range_valid"):
-    if token not in FADT:
-        raise AssertionError(f"FADT parser is missing validation or metadata extraction: {token}")
-for forbidden in ("out dx", "out dx,", "wrmsr", "in al,", "in eax,"):
-    if forbidden in FADT.lower():
-        raise AssertionError(f"FADT metadata parser unexpectedly accesses hardware: {forbidden}")
-if "kernel/firmware/fadt.asm" not in BUILD or "kernel-fadt.o" not in BUILD:
-    raise AssertionError("FADT parser is not included in the build")
+# The parser itself is Rust (kernel/rust/src/firmware/fadt.rs, M642).
 if "fadt_info_record:" not in KERNEL or "resb FADT_INFO_size" not in KERNEL:
     raise AssertionError("FADT summary record is not reserved in kernel BSS")
 if "pci_info_record:" not in KERNEL or "resb PCI_INFO_size" not in KERNEL:
@@ -950,7 +934,7 @@ for token in (
 ):
     if token not in MEMORY_MAP and token not in MEMORY_INFO:
         raise AssertionError(f"UEFI memory-map validator is missing a required guard: {token}")
-for source, label in ((ACPI, "ACPI"), (FADT, "FADT")):
+for source, label in ((ACPI, "ACPI"),):
     if "EXTERN uefi_acpi_range_valid" not in source or "call uefi_acpi_range_valid" not in source:
         raise AssertionError(f"{label} parser does not validate firmware table ranges")
 for token in (
