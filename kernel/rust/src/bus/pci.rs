@@ -1,7 +1,7 @@
 //! Early PCI inventory through Configuration Mechanism #1, plus the NVMe
 //! discovery, BAR0 mapping-target callback and DMA enable used by storage.
 //!
-//! Replaces kernel/bus/pci.asm (M646). Enumeration is read-only; only
+//! Replaces kernel/bus/pci.asm. Enumeration is read-only; only
 //! `pci_nvme_enable_dma` writes configuration space (the command register).
 
 use crate::address_space::{MappingOwnerContext, ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_VALID};

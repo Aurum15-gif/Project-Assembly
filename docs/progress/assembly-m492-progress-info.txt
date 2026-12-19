@@ -1,5 +1,0 @@
-M492: on-demand directory mutation backing
-
-Stage 7 storage: extend the existing original-row materialization allocator to directory rows. A unified transactional fill converts directory mount statuses to Linux errno, with allocation rollback and pointer publication only on complete success. Create, unlink, link, rename and rmdir materialize the required mutable directory records; moved or replaced directories are also backed. Model/native tests exercise the unified fill on valid, undersized, corrupt and unreadable directory reservations, and retry after failure.
-
-Required native validation pending. Kernel mount remains backed until mixed-view syscall reads are integrated. Debian login baseline unmeasured.

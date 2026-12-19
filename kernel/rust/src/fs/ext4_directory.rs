@@ -1,6 +1,6 @@
 //! ext4 directory block validation and streaming name lookup.
 //!
-//! Replaces kernel/fs/ext4_directory.asm (M665). Self-contained (no `crate::`
+//! Replaces kernel/fs/ext4_directory.asm. Self-contained (no `crate::`
 //! paths) so tools/rust_harness.py can also build it into the host library
 //! that the Python reference-model tests drive.
 //!

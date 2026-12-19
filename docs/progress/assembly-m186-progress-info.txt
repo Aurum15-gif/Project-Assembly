@@ -1,9 +1,0 @@
-Milestone 186 — GitHub CLI-free hourly auto-merge
-=================================================
-
-Backfilled from the legacy milestone archive during documentation consolidation. The original summary is preserved below; this migration does not add new implementation or validation claims.
-
-The self-hosted hourly checker uses GitHub's REST API through Python's standard
-library instead of relying on the GitHub CLI being installed on the runner.
-The helper validates the target branch and exact tested head SHA, respects
-draft and do-not-merge opt-outs, and fails closed when GitHub rejects a merge.

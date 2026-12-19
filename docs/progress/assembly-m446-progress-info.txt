@@ -1,9 +1,0 @@
-M446 — Multiple-parent tail release
-===================================
-
-Release mapped tails and empty leaves in the rightmost external parent
-while retaining that parent and all earlier parents. Include every original
-metadata address in alias checks and sector accounting. The reference model
-exercises successful leaf removal and rejection of whole-parent removal
-without publication. Native validation is required on the self-hosted runner.
-Full-parent removal, splitting, crash atomicity and BusyBox execution remain open.

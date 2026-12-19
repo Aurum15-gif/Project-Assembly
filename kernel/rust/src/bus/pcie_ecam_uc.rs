@@ -1,6 +1,6 @@
 //! Read-only UC mapping-policy preflight for one MCFG ECAM window.
 //!
-//! Replaces kernel/bus/pcie_ecam_uc.asm (M638). It installs no mapping,
+//! Replaces kernel/bus/pcie_ecam_uc.asm. It installs no mapping,
 //! walks or changes no page tables, reserves no resource and never touches
 //! ECAM or PCI configuration space. A mapping transaction still needs
 //! resource-ownership validation and a verified resulting page-table entry.

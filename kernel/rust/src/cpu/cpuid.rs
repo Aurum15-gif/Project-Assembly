@@ -1,6 +1,6 @@
 //! x86-64 CPU feature discovery.
 //!
-//! Replaces kernel/cpu/cpuid.asm (M645). Reads CPUID only: no XGETBV, no
+//! Replaces kernel/cpu/cpuid.asm. Reads CPUID only: no XGETBV, no
 //! control-register changes and no optional instructions.
 
 use crate::cpu_info::CpuInfo;

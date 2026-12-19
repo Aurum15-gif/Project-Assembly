@@ -1,6 +1,6 @@
 //! Bounded ACPI root-table discovery.
 //!
-//! Replaces kernel/firmware/acpi.asm (M643). Validates the RSDP, the RSDT or
+//! Replaces kernel/firmware/acpi.asm. Validates the RSDP, the RSDT or
 //! XSDT and each referenced SDT (each must lie in ACPI memory, as judged by
 //! `range_valid`, before any byte past the checked range is read, and must
 //! checksum to zero), then records the MADT, MCFG, HPET and FADT pointers and

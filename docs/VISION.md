@@ -76,7 +76,7 @@ Project Assembly runs on exactly one PC. Support nothing else.
 ## 1.0 definition
 
 Installable on the target machine and usable as a daily desktop: Firefox,
-Discord, Steam, and Aim Lab work. See [ROADMAP.md](../ROADMAP.md).
+Discord, Steam, and Aim Lab work. See [STATUS.md](../STATUS.md).
 
 ## Graphics path
 

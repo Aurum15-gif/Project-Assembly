@@ -1,0 +1,183 @@
+# Project Assembly status
+
+This file is the single list of what exists in Project Assembly, what is
+being built now, and what still has to be made. Work items have names, not
+numbers. When something is added, finished or found missing, update this file
+in the same pull request. Git history and pull requests record when and how
+each change happened.
+
+An item counts as **done** only when its test passes in GitHub Actions (or on
+the target PC, where the item says so). An open pull request or a stub does
+not count.
+
+## The 1.0 goal
+
+Install Project Assembly on the HP Pavilion Gaming Desktop TG01-2260xt and use
+it as a normal desktop. Firefox, Discord, Steam and Aim Lab must work. The
+kernel implements the Linux system-call ABI, so stock Linux programs run
+unmodified. Hardware scope, exclusions and priorities are in
+[docs/VISION.md](docs/VISION.md).
+
+## What exists
+
+Each area lists what works today and the test that shows it.
+
+| Area | What works | Proven by |
+|---|---|---|
+| Boot | UEFI loader reads the kernel, exits boot services and hands over a validated boot information block; the kernel builds its own page tables | `make boot-test` (QEMU + OVMF) |
+| Firmware discovery | ACPI (RSDP/XSDT), MADT, FADT, MCFG and a bounded AML inventory; UEFI memory map inventory and usable-memory plan | host reference-model tests, boot test |
+| CPU and interrupts | GDT, IDT, TSS with IST stacks, exception handling, CPUID discovery, local APIC and timer | boot test counts timer ticks; fault-delivery QEMU tests |
+| Memory management | Physical page allocator, cache/PAT policy, direct map, page-table commit and unmap, MMIO registry, address-space build and teardown | host model tests, boot test |
+| Scheduler | Kernel threads that take turns on each CPU | boot test (two threads alternate output) |
+| Multicore | AP startup through the real-mode trampoline, per-CPU state, TLB shootdown | boot test (all QEMU vCPUs come online) |
+| User mode | Ring 3 entry, `syscall`/`sysret`, static ELF loading | `make qemu-user-write-return-test`, `make qemu-user-exit-status-test` |
+| Storage | NVMe and PCI discovery; ext4 reading and in-place overwrite with on-demand inode, directory, extent and symlink reads | `make qemu-ext4-test` |
+| Linux syscalls | Files, directories, paths, symlinks, `stat` family, memory mapping, process identity, enough to run a BusyBox shell script | `make busybox-test` |
+| Dynamic executables (partial) | Loads a PIE main program and its `PT_INTERP` interpreter, builds the initial stack with `AT_BASE`/`AT_ENTRY`, applies `R_X86_64_RELATIVE` relocations | boot test (synthetic interpreter fixture) |
+| Rust | Kernel crate `kernel/rust` linked into the kernel image alongside the remaining assembly (see the Rust port below) | `cargo test` in `make check-boot`, boot test |
+| CI | Path-selected host checks, native build and QEMU boot tests on every PR; auto-merge on a green exact-head run | GitHub Actions |
+
+## Being built now: the Rust port
+
+All kernel code moves from NASM to Rust before other new work resumes (owner
+decision). The kernel must keep booting and every existing test must keep
+passing after each step.
+
+**Done when:** no `.asm` file remains (the user-space test programs under
+`tools/fixtures/` may stay), NASM is not needed to build the kernel, every
+existing test passes and `make busybox-test` passes. Instructions Rust cannot
+express (port I/O, control registers, interrupt and syscall entry, context
+switch, the real-mode AP trampoline) live in Rust files as `asm!`,
+`global_asm!` or naked functions.
+
+**Already Rust:** ACPI, MCFG, FADT and MADT parsers; AML inventory; UEFI memory
+inventory and usable-memory planner; COM1 serial output; CPUID discovery; APIC
+startup command planning; PCI enumeration and NVMe PCI helpers; every PCIe
+ECAM helper (address, width, UC aperture, ownership, authorization, checked
+reads and probes); LAPIC ownership; mapping publication policy; address-space
+teardown; ext4 directory validation and lookup; ext4 extent lookup, inode
+reader and block cache.
+
+**Still assembly**, in the order to port them (leaf modules first, so each
+step links against callers that are still NASM):
+
+| # | File | Lines |
+|---|---|---|
+| 1 | `kernel/mm/paging_commit.asm` | 437 |
+| 2 | `kernel/mm/paging_unmap.asm` | 938 |
+| 3 | `kernel/mm/paging_commit_full.asm` | 953 |
+| 4 | `kernel/mm/mmio_registry.asm` | 1,001 |
+| 5 | `kernel/mm/page_access.asm` | 1,187 |
+| 6 | `kernel/mm/cache_policy.asm` | 1,537 |
+| 7 | `kernel/mm/paging_alias_guard.asm` | 1,471 |
+| 8 | `kernel/mm/paging.asm` | 1,242 |
+| 9 | `kernel/mm/direct_map.asm` | 1,254 |
+| 10 | `kernel/mm/direct_map_install.asm` | 1,651 |
+| 11 | `kernel/mm/paging_root_set.asm` | 2,418 |
+| 12 | `kernel/mm/paging_space.asm` | 4,164 |
+| 13 | `kernel/mm/paging_smp.asm` | 2,370 |
+| 14 | `kernel/mm/page_allocator.asm` | 4,363 |
+| 15 | `kernel/mm/boot_map.asm` | 2,200 |
+| 16 | `kernel/mm/address_space_build.asm` | 3,859 |
+| 17 | `kernel/cpu/ap_trampoline_prepare.asm` | 577 |
+| 18 | `kernel/cpu/ap_trampoline_validate.asm` | 1,479 |
+| 19 | `kernel/cpu/ap_trampoline_resources.asm` | 6,525 |
+| 20 | `kernel/cpu/apic.asm` | 1,336 |
+| 21 | `kernel/fs/ext4_namespace.asm` | 2,583 |
+| 22 | `kernel/elf64.asm` | 6,631 |
+| 23 | `kernel/scheduler.asm` | 468 |
+| 24 | `kernel/arch/x86_64/descriptors.asm` | 1,189 |
+| 25 | `kernel/entry.asm` (syscalls, processes, startup) | 23,565 |
+| 26 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
+| 27 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
+
+Large files are ported in pieces, one coherent group of functions per pull
+request. Remove a row when its file is deleted.
+
+## Still to build, in order
+
+Each item starts when the one before it is done. Where an item needs
+something from a later item, build that piece as part of the current item.
+
+### 1. Debian userland boots to a login shell
+
+**Test:** `make debian-test` boots a pinned, unmodified Debian root filesystem
+under QEMU, logs in on the serial console and checks a shell command's output
+([docs/DEBIAN_TEST.md](docs/DEBIAN_TEST.md)). Today the run stops while
+starting `/sbin/init` (serial status `0x58F`), before any login prompt.
+
+Already in place: the test and its pinned image; on-demand ext4 metadata and
+data reads at Debian scale; PIE and interpreter loading with `AT_BASE`;
+`R_X86_64_RELATIVE` relocations; a single init-task identity record.
+
+Still missing:
+
+- **Dynamic linking:** symbol lookup, `GLOB_DAT`, `JUMP_SLOT`, `IRELATIVE`
+  and `RELR` relocations, thread-local storage, and mapping shared libraries
+  (Debian's init needs `libselinux.so.1` and `libc.so.6`); file-backed
+  `mmap` (`MAP_PRIVATE`, `MAP_SHARED`, `PROT_EXEC`), `mprotect`, and `munmap`
+  that frees pages.
+- **Processes:** `fork`/`vfork`/`clone` with copied or copy-on-write address
+  spaces and descriptor tables; `execve` from a running process; `wait4`,
+  `waitid` and `exit_group` reaping; real PIDs and `getppid`; user processes
+  on the scheduler.
+- **Signals and terminals:** signal frames and `rt_sigreturn`, `SIGCHLD`,
+  `SIGINT`/`SIGTSTP` from the console, process groups, sessions and a
+  controlling terminal.
+- **`/dev`, `/proc`, `/sys`:** console, tty, `null`, `zero`, `urandom` and
+  `ptmx`; `/proc/self`, per-PID directories, `mounts`, `cpuinfo`, `meminfo`
+  and `stat`; a minimal `/sys`; `mount` for all three.
+- **Threads and futex:** `clone` with `CLONE_VM`/`CLONE_THREAD`/
+  `CLONE_SETTLS`, real futex wait and wake, `set_tid_address` clearing on
+  exit.
+- **ext4 writes that change size:** create, extend and truncate files on disk
+  (only in-place overwrite exists).
+
+### 2. Input and display
+
+xHCI and USB HID for the SK-8165 keyboard and AW720M mouse, `/dev/input`, DRM
+dumb buffers. **Test:** a Wayland compositor (cage or weston) shows a window.
+
+### 3. Networking
+
+virtio-net, then the target PC's Realtek RTL8111/8168 (`10ec:8168`); TCP/IP,
+sockets, DNS, TLS-capable. No Wi-Fi or Bluetooth. **Test:**
+`curl https://example.com` succeeds.
+
+### 4. Firefox
+
+**Test:** Firefox loads a page in QEMU (virtio-gpu, software rendering).
+
+### 5. Audio
+
+USB Audio Class for the ROG Pelta dongle, PipeWire-compatible. **Test:** a
+test tone plays through virtio-sound, then on the Pelta.
+
+### 6. Discord
+
+**Test:** Discord (Electron) reaches its login screen.
+
+### 7. GPU acceleration
+
+virtio-gpu Venus in QEMU, then NVIDIA's open kernel modules ported for the GTX
+1660 SUPER. **Test:** `vkcube` renders and Mesa reports a hardware device.
+
+### 8. Steam and Proton
+
+**Test:** Steam starts and a Proton test game reaches its menu.
+
+### 9. Target PC and installer
+
+**Test:** Project Assembly installs from USB and boots to the desktop on the
+HP Pavilion TG01-2260xt.
+
+### 10. 1.0
+
+**Test:** Aim Lab runs on the target PC.
+
+## Known problems
+
+- ext4 metadata reservation does not account for path depth. Syscall-entry
+  reclamation keeps only a small fixed reserve, so a deep path or a
+  multi-path operation can fill the 128-row table before the next clean
+  boundary.

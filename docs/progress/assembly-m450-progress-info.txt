@@ -1,9 +1,0 @@
-M450 — Durable regular-file ownership
-====================================
-
-Persist original ordinary regular-file UID/GID changes through checksummed
-inode publication with a separate dirty bit. Preserve all 32 bits of both
-IDs, skip data writes for owner-only sync, and compose with mode/data updates.
-Reject xattrs and special modes before publication. Model tests cover full
-IDs, omitted UID, combined updates and rejection before unrelated writes.
-Native validation pending; no dedicated QEMU ownership fixture added.

@@ -1,6 +1,6 @@
 //! Bounded ext4 logical-to-physical block lookup, the inode record reader and
 //! the four-slot block read cache for the bootstrap reader (ported from
-//! `kernel/fs/ext4_extents.asm`, M666).
+//! `kernel/fs/ext4_extents.asm`).
 //!
 //! The module is self-contained (no `crate::` paths) so the host test harness
 //! can build the same source.

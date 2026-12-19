@@ -1,6 +1,6 @@
 //! Validate a PCIe ECAM physical address against the CPU's MAXPHYADDR.
 //!
-//! Replaces kernel/bus/pcie_ecam_width.asm (M636). This only checks the
+//! Replaces kernel/bus/pcie_ecam_width.asm. This only checks the
 //! numeric range: it creates no mapping, reads no page tables and never
 //! touches ECAM MMIO or PCI configuration space.
 

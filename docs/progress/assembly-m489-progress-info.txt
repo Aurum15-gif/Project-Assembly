@@ -1,5 +1,0 @@
-M489: streamed canonical directory names
-
-Stage 7 storage: clean getcwd resolves each canonical parent-relative cookie from one validated original directory block. The helper checks the record boundary and matching inode; an aligned bounce page is consumed only after restoring the process root. Dirty or uncertain writeback state retains the RAM view. Model and native tests cover unbacked parents, stale RAM, later blocks, incorrect inode, non-boundary and deleted cookies, corruption, holes and I/O failures at 1/2/4 KiB block sizes.
-
-Validation: required self-hosted Native build and UEFI boot validation pending. Debian login-shell baseline remains unmeasured. Directory reference scans and mount allocation deferral remain next.

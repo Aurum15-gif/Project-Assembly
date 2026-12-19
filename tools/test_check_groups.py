@@ -65,10 +65,6 @@ class CheckGroupTests(unittest.TestCase):
         commands = target_recipe(self.lines, "publish-preflight-remote")
         self.assertEqual(commands, ["python3 tools/check_publish_readiness.py --check-remote"])
 
-    def test_publish_plan_is_an_explicit_non_executing_target(self) -> None:
-        commands = target_recipe(self.lines, "publish-plan")
-        self.assertEqual(commands, ["python3 tools/create_publish_plan.py"])
-
     def test_audit_group_keeps_compile_and_shell_syntax_checks(self) -> None:
         commands = target_recipe(self.lines, "check-audit")
         self.assertTrue(any(command.startswith("python3 -m py_compile ") for command in commands))

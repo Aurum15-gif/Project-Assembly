@@ -1,9 +1,0 @@
-M457 — Setgid directory inheritance
-===================================
-
-New files, directories and symlinks inherit the group of a setgid parent;
-subdirectories additionally inherit setgid. Preserve filesystem UID, ordinary
-umask rules, symlink mode and ordinary-parent behavior. Behavioral tests
-exercise a nonmember unprivileged creator, full-width GID, nested inheritance
-and ordinary parents. Creation remains volatile. Native validation pending;
-no dedicated new QEMU fixture.

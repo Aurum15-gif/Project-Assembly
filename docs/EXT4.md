@@ -1731,8 +1731,7 @@ format a nonzero high byte fails decoding except for the exact deleted
 checksum tail. An active legacy entry that reaches the type comparison
 therefore has raw byte 7 equal to zero.
 
-The [one-record proof](FORMAL_VERIFICATION.md#one-record-from-header-to-advance)
-covers all these branches together. The native test calls the production
+The native test calls the production
 validator in both layouts over every high byte, including signed-boundary
 inode numbers, empty names, forbidden characters and fake checksum tails.
 
@@ -1748,18 +1747,3 @@ it compares the zero-extended offset with the full 64-bit cookie. A match
 sets status 0. The scan continues to EOF, so malformed input always returns
 1, including a truncated header following a matched record. Deleted records
 still define boundaries. Zero is the sole valid cookie for an empty directory.
-
-The [Lean proof](FORMAL_VERIFICATION.md#complete-directory-scan-m509)
-derives a maximum of 524,289 loop visits including the final check. This is
-a proof bound. The production loop has no fuel counter.
-
-## Linked validator layout (M510)
-
-The interval from `ext4_validate_directory` (also
-`ext4_validate_directory_impl`) to `ext4_directory_stream_lookup` contains
-83 instructions and occupies exactly 278 bytes. The artifact verifier
-compares that interval in the flat kernel with the [Lean encoding
-certificate](FORMAL_VERIFICATION.md#linked-validator-layout-m510) before
-publishing a build. A changed instruction sequence requires rechecking the
-listing, its byte certificate and the corresponding proofs. The offset
-within the image can change freely.

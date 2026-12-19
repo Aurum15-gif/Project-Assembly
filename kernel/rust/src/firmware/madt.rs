@@ -1,6 +1,6 @@
 //! Bounded ACPI MADT topology parser.
 //!
-//! Replaces kernel/firmware/madt.asm (M644). Records Local APIC and x2APIC
+//! Replaces kernel/firmware/madt.asm. Records Local APIC and x2APIC
 //! processors, I/O APICs, interrupt-source overrides, NMI records and the
 //! optional 64-bit Local APIC address override. Discovery only: no MMIO is
 //! mapped and no APIC is touched.

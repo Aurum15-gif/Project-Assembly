@@ -1,5 +1,0 @@
-M490: streamed directory reference accounting
-
-Stage 7 storage: regular-row discovery and volatile inode-number exclusion share a validated block scanner. Materialized directories retain their RAM view; unbacked directories read original blocks into bounded scratch under the kernel root. Discovery retains the first parent-relative cookie and counts aliases, failing before publication on any invalid record or I/O. Inode exclusion fails closed. Tests cover mixed backed/unbacked directories, late-block aliases, 1/2/4 KiB blocks, holes and corruption, with native parity.
-
-Required self-hosted validation pending. Debian login baseline unmeasured. Mount queueing and sparse validation still require RAM backing.

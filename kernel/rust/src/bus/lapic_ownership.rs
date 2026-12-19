@@ -1,7 +1,7 @@
 //! Fail-closed BSP Local APIC MMIO ownership preflight and mapping-target
 //! callback.
 //!
-//! Replaces kernel/bus/lapic_ownership.asm (M640). Metadata only: no registry
+//! Replaces kernel/bus/lapic_ownership.asm. Metadata only: no registry
 //! claim, mapping, APIC register access or APIC mode change.
 
 use crate::address_space::{MappingOwnerContext, ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_VALID};

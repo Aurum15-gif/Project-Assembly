@@ -1,6 +1,6 @@
 //! Mapping publication policy gate.
 //!
-//! Replaces kernel/mm/paging_map_policy.asm (M664). Runs with the global
+//! Replaces kernel/mm/paging_map_policy.asm. Runs with the global
 //! page-table mutation lock held and IF=0. Every new mapping consults the
 //! MMIO registry: a claimed resource needs its matching live handle and is
 //! mapped supervisor/NX with PAT index 3 after a fresh PAT[3]=UC proof;

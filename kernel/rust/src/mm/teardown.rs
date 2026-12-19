@@ -1,5 +1,5 @@
 //! Bounded teardown of a retired, never-activated address space (ported from
-//! `kernel/mm/paging_teardown.asm`, M667).
+//! `kernel/mm/paging_teardown.asm`).
 //!
 //! Each step removes at most `page_budget` ledger-backed 4-KiB leaves by
 //! calling `paging_space_unmap_page` for the first ledger row, then invokes

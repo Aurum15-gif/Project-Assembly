@@ -1,9 +1,0 @@
-M451 — Durable directory permissions
-====================================
-
-Allow checked mode-only inode publication for original ordinary directories
-with unchanged size and no xattrs. Preserve directory bytes and allocations;
-compose with regular-file writes. Reject xattrs for regular-file chmod too.
-Behavioral regression covers directory fsync, mixed file data and directory
-mode changes, and xattr rejection. Native validation pending; no dedicated
-new QEMU directory-mode fixture.

@@ -1,5 +1,0 @@
-M497: bounded exhaustive verification of demand directory discovery
-
-Stage 7 storage verification: enumerate all rooted trees on four fixed directory inode identities and every parent-first discovery sequence for 1/2/4 KiB blocks. The generated tree supplies an independent oracle for each discovered inode's parent, name, cookie, kind, size and link count. Native execution additionally checks stable published row addresses, bytes and timestamps, row count and zero arena use. The finite domain contains 16 trees and 36 traces per block size (108 traces, 324 transitions total). Scope: well-formed typed single-block directories and sequential transitions only. This is bounded model checking and differential testing, not an unbounded machine-code proof. No production-path or latency change.
-
-The identical test implementation passed Native build and UEFI boot validation on the earlier M495-based PR #415 (run 49890058871). This milestone integrates it on top of merged M496; required validation for this new commit is pending. Next defer symlink backing and discover absent symlink rows, then bounded demand mounts and reclamation. Debian baseline unmeasured.
