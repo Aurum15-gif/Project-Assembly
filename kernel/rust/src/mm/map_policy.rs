@@ -20,7 +20,7 @@ pub const BOOT_MAP_OWNER_FRAMEBUFFER: u32 = 0x4652_4246;
 const FRAMEBUFFER_FLAGS: u32 =
     PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD;
 
-/// The kernel state the gate consults, all still owned by NASM modules.
+/// The kernel state consulted by the mapping gate.
 pub trait PolicyPlatform {
     /// Address of `paging_global_mutation_lock`.
     fn global_lock_address(&self) -> u64;
@@ -219,7 +219,6 @@ mod kernel {
         fn paging_global_lock_is_owned() -> u32;
         fn paging_smp_mutations_allowed() -> u32;
         fn paging_root_set_validate_locked(info: *const PagingRootSetInfo) -> u32;
-        fn cache_policy_range_is_uc(cache: u64, physical: u64, length: u64) -> u32;
         fn cache_policy_range_is_wb(cache: u64, physical: u64, length: u64) -> u32;
     }
 
@@ -289,7 +288,7 @@ mod kernel {
             // SAFETY: read-only proofs over the captured policy and live PAT.
             unsafe {
                 if uc {
-                    cache_policy_range_is_uc(cache, physical, length)
+                    crate::cache_policy::cache_policy_range_is_uc(cache as *const _, physical, length)
                 } else {
                     cache_policy_range_is_wb(cache, physical, length)
                 }

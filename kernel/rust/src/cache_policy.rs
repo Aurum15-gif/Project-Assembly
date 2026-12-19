@@ -32,14 +32,6 @@ const _: () = {
     assert!(offset_of!(CachePolicyInfo, cr0_snapshot) == 144);
 };
 
-#[cfg(not(test))]
-extern "sysv64" {
-    /// Read-only proof that `[base, base + length)` is effectively UC through
-    /// PAT entry 3 under the captured policy and the live PAT/CR0 state.
-    /// Returns 0 on proof, otherwise a `CACHE_POLICY_ERROR_*` code.
-    pub fn cache_policy_range_is_uc(info: *const CachePolicyInfo, base: u64, length: u64) -> u32;
-}
-
 const FIXED_ENABLED: u32 = 1 << 2;
 const UC: u32 = 0;
 const WT: u32 = 4;
@@ -192,5 +184,132 @@ mod tests {
         // SAFETY: the input table and separate output remain live.
         let kind = unsafe { cache_policy_type_at_segment(&policy, 0, &mut boundary) };
         assert_eq!((kind, boundary), (u32::MAX, 123));
+    }
+}
+
+// Error values and policy flags from include/cache_policy.inc.
+const INPUT: u32 = 1;
+const OVERFLOW: u32 = 5;
+const MTRR: u32 = 8;
+const LEDGER: u32 = 10;
+const NOT_UC: u32 = 11;
+const REQUIRED: u32 = 1 | (1 << 1) | (1 << 3);
+const KNOWN: u32 = REQUIRED | FIXED_ENABLED | (1 << 4);
+const PAGING: u64 = 1 << 31;
+const CACHE_MODE: u64 = PAGING | (1 << 30) | (1 << 29);
+
+fn prove_uc(
+    policy: &CachePolicyInfo, base: u64, len: u64,
+    read_cr0: impl FnOnce() -> u64, read_pat: impl FnOnce() -> u64,
+) -> u32 {
+    if len == 0 || (base | len) & 4095 != 0 {
+        return INPUT;
+    }
+    if policy.flags & REQUIRED != REQUIRED {
+        return MTRR;
+    }
+    if policy.flags & !KNOWN != 0 || policy.reserved0 != 0 {
+        return LEDGER;
+    }
+    let live = read_cr0() & CACHE_MODE;
+    if live != PAGING || live != policy.cr0_snapshot & CACHE_MODE {
+        return LEDGER;
+    }
+    let bits = policy.physical_address_bits;
+    if !(32..=52).contains(&bits) {
+        return LEDGER;
+    }
+    let Some(end) = base.checked_add(len) else { return OVERFLOW };
+    if end > 1u64 << bits {
+        return OVERFLOW;
+    }
+    // Compare the full PAT before trusting the PCD|PWT selection at index 3.
+    let pat = read_pat();
+    if pat != policy.pat_msr || pat & 0xff != u64::from(WB) {
+        return LEDGER;
+    }
+    if (pat >> 24) & 0xff != u64::from(UC) {
+        return NOT_UC;
+    }
+    0
+}
+
+/// Check an aligned MMIO range against the captured and live PAT/CR0 state.
+/// No memory in the physical interval is accessed.
+///
+/// # Safety
+/// Caller runs at CPL0 on the PAT-capable target with a stable readable policy.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn cache_policy_range_is_uc(
+    info: *const CachePolicyInfo, base: u64, len: u64,
+) -> u32 {
+    if info.is_null() || !info.is_aligned() || len == 0 || (base | len) & 4095 != 0 {
+        return INPUT;
+    }
+    // SAFETY: the caller keeps the aligned snapshot live throughout the proof.
+    let policy = unsafe { &*info };
+    prove_uc(policy, base, len, || {
+        let value: u64;
+        // SAFETY: CPL0 read of CR0 with no control state changes.
+        unsafe { core::arch::asm!("mov {}, cr0", out(reg) value, options(nostack, preserves_flags)) };
+        value
+    }, || {
+        let (low, high): (u32, u32);
+        // SAFETY: IA32_PAT is available on the target. RDMSR only reads it.
+        unsafe {
+            core::arch::asm!("rdmsr", in("ecx") 0x277u32, out("eax") low, out("edx") high,
+                             options(nostack, preserves_flags));
+        }
+        (u64::from(high) << 32) | u64::from(low)
+    })
+}
+
+#[cfg(test)]
+mod uc_tests {
+    use super::*;
+
+    fn snapshot() -> CachePolicyInfo {
+        CachePolicyInfo {
+            flags: REQUIRED, cr0_snapshot: PAGING, physical_address_bits: 36,
+            pat_msr: 0x0007_0406_0007_0406, ..CachePolicyInfo::default()
+        }
+    }
+
+    #[test]
+    fn require_the_full_snapshot_and_strict_uc_at_index_three() {
+        let mut p = snapshot();
+        let check = |p: &CachePolicyInfo| prove_uc(p, 0, 4096, || PAGING, || p.pat_msr);
+        assert_eq!(check(&p), 0);
+        assert_eq!(prove_uc(&p, 0, 4096, || PAGING, || p.pat_msr ^ (1 << 56)), LEDGER);
+        p.pat_msr |= 7 << 24; // UC- is not strict UC.
+        assert_eq!(check(&p), NOT_UC);
+        p.pat_msr &= !0xff;
+        assert_eq!(check(&p), LEDGER);
+    }
+
+    #[test]
+    fn reject_stale_control_state_before_reading_the_msr() {
+        let mut p = snapshot();
+        for value in [0, PAGING | (1 << 29), PAGING | (1 << 30)] {
+            assert_eq!(prove_uc(&p, 0, 4096, || value, || unreachable!()), LEDGER);
+        }
+        p.cr0_snapshot = 0;
+        assert_eq!(prove_uc(&p, 0, 4096, || PAGING, || unreachable!()), LEDGER);
+        p.flags = 0;
+        assert_eq!(prove_uc(&p, 0, 4096, || unreachable!(), || unreachable!()), MTRR);
+    }
+
+    #[test]
+    fn entire_nonempty_leaf_must_fit_the_physical_width() {
+        let p = snapshot();
+        let limit = 1u64 << 36;
+        let check = |base, len| prove_uc(&p, base, len, || PAGING, || p.pat_msr);
+        assert_eq!(check(limit - 4096, 4096), 0);
+        assert_eq!(check(limit - 4096, 8192), OVERFLOW);
+        assert_eq!(check(u64::MAX - 4095, 4096), OVERFLOW);
+        assert_eq!(check(1, 4096), INPUT);
+        assert_eq!(check(0, 0), INPUT);
+        assert_eq!(check(0, 4095), INPUT);
     }
 }
