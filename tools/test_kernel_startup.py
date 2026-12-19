@@ -326,17 +326,6 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("serial_ap_init_skipped", code)
         self.assertIn("serial_ap_init_complete", code)
 
-        scheduler = (ROOT / "kernel" / "scheduler.asm").read_text(encoding="utf-8")
-        ap_idle = scheduler.split("kernel_scheduler_ap_idle:", 1)[1].split(
-            ".ap_scheduler_idle_fault:", 1
-        )[0]
-        online_call = ap_idle.index("call paging_smp_cpu_online")
-        online_flag = ap_idle.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ONLINE")
-        sti = ap_idle.index("\n    sti\n")
-        interrupt_ready = ap_idle.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_INTERRUPTS_ENABLED")
-        self.assertLess(online_call, online_flag)
-        self.assertLess(online_flag, sti)
-        self.assertLess(sti, interrupt_ready)
         no_ap = code.split(".apic_init_have_madt:", 1)[1].split(
             ".apic_init_have_candidate:", 1
         )[0]
@@ -382,11 +371,6 @@ class KernelStartupContractTests(unittest.TestCase):
         )[0]
         self.assertIn("mov rax, 0xFFFFC00000010120", allocation)
         self.assertNotIn("mov rax, 0xFFFFC00000010123", allocation)
-        scheduler = (ROOT / "kernel" / "scheduler.asm").read_text(encoding="utf-8")
-        initializer = scheduler.split("kernel_scheduler_ap_init:", 1)[1].split(
-            ".ap_scheduler_invalid:", 1
-        )[0]
-        self.assertIn("test rdi, 15", initializer)
 
     def test_ap_arrival_failure_reports_scheduler_and_stack_state(self) -> None:
         failure = SOURCE.split(

@@ -9,7 +9,6 @@ BOOT = (ROOT / "boot/uefi/bootloader.asm").read_text()
 KERNEL = (ROOT / "kernel/entry.asm").read_text()
 ELF64 = (ROOT / "kernel/elf64.asm").read_text()
 ARCH = (ROOT / "kernel/arch/x86_64/descriptors.asm").read_text()
-SCHEDULER = (ROOT / "kernel/scheduler.asm").read_text()
 DESCRIPTOR_ABI = (ROOT / "include/x86_64_descriptor.inc").read_text()
 CPU_INFO = (ROOT / "include/cpu_info.inc").read_text()
 ACPI_INFO = (ROOT / "include/acpi_info.inc").read_text()
@@ -226,8 +225,6 @@ for token in ("last_exception_cs", "last_exception_rflags", "last_exception_cr2"
         raise AssertionError(f"Exception diagnostics missing field: {token}")
 
 # Rust UART fixtures cover the initialization sequence and per-byte timeout.
-if "kernel/scheduler.asm" not in BUILD or BUILD.count("kernel-scheduler.o") != 3:
-    raise AssertionError("The scheduler must be assembled and linked into both kernel outputs")
 if "call arch_serial_init" not in KERNEL or "call arch_serial_write" not in KERNEL:
     raise AssertionError("Kernel startup does not initialize and use optional serial diagnostics")
 if "extern arch_serial_write" not in ARCH or "call arch_serial_write" not in ARCH:
@@ -1196,25 +1193,6 @@ if ("call paging_smp_set_ipi_sender" not in KERNEL or
         "call apic_send_fixed_ipi" not in KERNEL or
         "serial_tlb_ipi_ready" not in KERNEL):
     raise AssertionError("BSP fixed TLB IPI transport and self-delivery smoke are not connected")
-ap_idle = SCHEDULER.split("kernel_scheduler_ap_idle:", 1)[1].split(
-    ".ap_scheduler_idle_fault:", 1
-)[0]
-for token in (
-    "AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ADMIT_REQUEST",
-    "call paging_smp_cpu_online",
-    "AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ONLINE",
-    "sti",
-    "AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_INTERRUPTS_ENABLED",
-):
-    if token not in ap_idle:
-        raise AssertionError(f"M199 AP online admission is missing: {token}")
-if not (ap_idle.index("call apic_enable_local") <
-        ap_idle.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_RUNNING") <
-        ap_idle.index("call paging_smp_cpu_online") <
-        ap_idle.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ONLINE") <
-        ap_idle.index("\n    sti\n") <
-        ap_idle.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_INTERRUPTS_ENABLED")):
-    raise AssertionError("M199 AP must publish online state before enabling interrupt delivery")
 if not (KERNEL.index("call paging_smp_set_ipi_sender") <
         KERNEL.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ADMIT_REQUEST") <
         KERNEL.index("serial_ap_online")):
@@ -1275,9 +1253,6 @@ if "call kernel_scheduler_init" not in KERNEL or "call kernel_scheduler_tick" no
     raise AssertionError("Stage 2 scheduler is not connected to startup and vector-32 dispatch")
 if "mov rsp, rax" not in ARCH or "kernel_scheduler_switch_frame" not in ARCH:
     raise AssertionError("The timer ISR does not restore the selected thread frame")
-for token in ("kernel_scheduler_init:", "kernel_scheduler_tick:", "kernel_scheduler_thread_a:", "kernel_scheduler_thread_b:"):
-    if token not in SCHEDULER:
-        raise AssertionError(f"Stage 2 scheduler implementation is missing {token}")
 if "Project Assembly: two kernel threads alternated output A-B-A-B" not in KERNEL:
     raise AssertionError("Stage 2 scheduler completion marker is missing")
 print("BSP APIC: Stage 1 timer gate remains active as the Stage 2 preemptive scheduler clock; two kernel threads run on private stacks.")
@@ -1297,22 +1272,12 @@ if ("lea rdi, [rel idt_table + (33 * BSP_IDT_GATE_BYTES)]" not in ARCH or
 ap_timer_isr = ARCH.split("isr_ap_timer_irq33:", 1)[1].split("; Common stack at entry", 1)[0]
 if "kernel_scheduler_switch_frame" in ap_timer_isr:
     raise AssertionError("M201 AP timer ISR must not touch the BSP scheduler switch frame")
-if "kernel_scheduler_ap_timer_tick:" not in SCHEDULER:
-    raise AssertionError("M201 AP-local timer tick callback is missing")
 ap_timer_callback = KERNEL.split("kernel_irq_smoke_handler:", 1)[1].split(
     ".apic_timer_interrupt:", 1
 )[0]
 if ("IRQ_FRAME_VECTOR_OFFSET], 33" not in ap_timer_callback or
         "IRQ_FRAME_RFLAGS_OFFSET], 0x200" not in ap_timer_callback):
     raise AssertionError("M201 registered timer callback must accept vector 33 with IF set")
-for token in ("paging_smp_current_apic_id", "IRQ_FRAME_R12_OFFSET",
-              "AP_TRAMPOLINE_CPU_LOCAL.scheduler_tick_count", "apic_tlb_ipi_eoi"):
-    if token not in SCHEDULER:
-        raise AssertionError(f"M201 AP timer callback is missing {token}")
-ap_idle_timer = SCHEDULER.split(".ap_scheduler_admission_requested:", 1)[1].split(".ap_scheduler_idle_loop:", 1)[0]
-if not (ap_idle_timer.index("call paging_smp_cpu_online") <
-        ap_idle_timer.index("call apic_start_local_timer")):
-    raise AssertionError("M201 AP timer must start only after online admission")
 ap_timer_wait = KERNEL.split(".ap_timer_wait_for_tick:", 1)[1].split(
     ".ap_timer_delivery_complete:", 1
 )[0]
@@ -1334,11 +1299,6 @@ if ("AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count], 6" not in KERNEL or
         "PAGE_OWNER_RANGE.page_count], 6" not in KERNEL or
         "add rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_bytes]" not in KERNEL):
     raise AssertionError("M202 AP stack reservation and mapped stack-top calculation must agree")
-for token in ("scheduler_thread_a_frame", "scheduler_thread_b_frame",
-              "scheduler_thread_a_runs", "scheduler_thread_b_runs",
-              "scheduler_switch_count", "scheduler_dispatch_started"):
-    if token not in SCHEDULER:
-        raise AssertionError(f"M202 AP-local scheduler state is missing {token}")
 ap_timer_isr = ARCH.split("isr_ap_timer_irq33:", 1)[1].split("; Common stack at entry", 1)[0]
 for token in ("IRQ_FRAME_R12_OFFSET",
               "AP_TRAMPOLINE_CPU_LOCAL.scheduler_current_thread", "mov rsp, rbx"):
@@ -1346,19 +1306,6 @@ for token in ("IRQ_FRAME_R12_OFFSET",
         raise AssertionError(f"M202 AP timer ISR does not restore from its CPU-local frame: {token}")
 if "kernel_scheduler_switch_frame" in ap_timer_isr:
     raise AssertionError("M202 AP timer dispatch must never touch the BSP switch-frame slot")
-ap_dispatch = SCHEDULER.split("kernel_scheduler_ap_timer_tick:", 1)[1].split(
-    "; These two AP-only threads", 1
-)[0]
-for token in ("scheduler_thread_a_frame", "scheduler_thread_b_frame",
-              "scheduler_current_index", "scheduler_switch_count",
-              "scheduler_dispatch_enabled", "paging_smp_current_apic_id",
-              "apic_tlb_ipi_eoi"):
-    if token not in ap_dispatch:
-        raise AssertionError(f"M202 AP timer callback is missing per-CPU dispatch operation {token}")
-for token in ("kernel_scheduler_ap_thread_a:", "kernel_scheduler_ap_thread_b:",
-              "scheduler_thread_a_runs", "scheduler_thread_b_runs"):
-    if token not in SCHEDULER:
-        raise AssertionError(f"M202 AP worker thread behavior is missing {token}")
 ap_scheduler_wait = KERNEL.split(".ap_timer_tick_poll:", 1)[1].split(
     ".ap_timer_delivery_complete:", 1
 )[0]

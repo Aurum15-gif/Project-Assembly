@@ -84,6 +84,9 @@ canonicality checks.
 Rust also resolves the active SMP paging record under the mutation lock and
 validates idle CPU membership before mapping changes or physical reuse.
 
+The BSP two-thread demonstration scheduler and the per-AP scheduler (frame
+setup, idle-thread admission, vector-33 worker dispatch) are Rust.
+
 **Still assembly**, in the order to port them (leaf modules first, so each
 step links against callers that are still NASM):
 
@@ -98,7 +101,6 @@ step links against callers that are still NASM):
 | 9 | `kernel/cpu/apic.asm` | 1,336 |
 | 10 | `kernel/fs/ext4_namespace.asm` | 2,583 |
 | 11 | `kernel/elf64.asm` | 6,631 |
-| 12 | `kernel/scheduler.asm` | 468 |
 | 13 | `kernel/arch/x86_64/descriptors.asm` | 1,189 |
 | 14 | `kernel/entry.asm` (syscalls, processes, startup) | 23,565 |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |

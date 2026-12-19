@@ -596,12 +596,6 @@ class ApicSourceContractTests(unittest.TestCase):
             ".local_apic_state",
         ):
             self.assertIn(token, helper)
-        scheduler = (ROOT / "kernel" / "scheduler.asm").read_text()
-        idle = scheduler.split("kernel_scheduler_ap_idle:", 1)[1].split(
-            ".ap_scheduler_admission_wait:", 1
-        )[0]
-        self.assertLess(idle.index("call apic_enable_local"),
-                        idle.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_RUNNING"))
 
     def test_probe_requires_apic_msr_x2apic_and_madt_state(self) -> None:
         for token in ("CPU_FEAT_APIC", "CPU_FEAT_MSR", "CPU_FEAT_X2APIC",
