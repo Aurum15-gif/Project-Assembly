@@ -10,7 +10,6 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 ASM = (ROOT / "kernel/mm/paging_root_set.asm").read_text()
 ENTRY = (ROOT / "kernel/entry.asm").read_text()
-ALIAS = (ROOT / "kernel/mm/paging_alias_guard.asm").read_text()
 SPACE = (ROOT / "kernel/mm/address_space_build.asm").read_text()
 SPACE_ABI = (ROOT / "include/address_space_build.inc").read_text()
 ROOT_ABI = (ROOT / "include/paging_root_set.inc").read_text()
@@ -759,10 +758,6 @@ class SourceContractTests(unittest.TestCase):
     def test_root_inventory_is_scanned_before_it_is_sealed(self):
         self.assertIn("mov edi, 3", ENTRY)
         self.assertIn("call paging_alias_guard_callback", ENTRY)
-        self.assertIn("PAGING_ROOT_SET_FLAG_READY", ALIAS)
-        self.assertIn("PAGING_ROOT_SET_FLAGS_REQUIRED", ALIAS)
-        self.assertIn(".inventory_validation_success:", ALIAS)
-        self.assertLess(ALIAS.index("call paging_alias_scan_table"), ALIAS.index(".inventory_validation_success:"))
 
     def test_mmio_registry_is_initialized_only_after_full_root_scan(self):
         self.assertLess(ENTRY.index("call paging_alias_guard_callback"), ENTRY.index("call mmio_registry_init"))
@@ -817,7 +812,6 @@ class SourceContractTests(unittest.TestCase):
 
     def test_alias_guard_scans_retiring_roots_and_mapping_policy_blocks_new_maps(self):
         self.assertIn("PAGING_ROOT_FLAG_RETIRING", ALIAS_ABI)
-        self.assertIn("PAGING_ROOT_FLAG_RETIRING", ALIAS)
 
     def test_retirement_rejects_new_ledger_rows_and_activation_but_allows_unmap(self):
         register = SPACE_IMPL.split("paging_space_register_verified:", 1)[1].split("paging_space_unregister_unmapped:", 1)[0]
@@ -848,7 +842,6 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("%define PAGING_ROOT_FLAG_MASK              0x3F", ALIAS_ABI)
         self.assertIn(".validate_active_kernel:", ASM)
         self.assertIn("PAGING_ROOT_FLAG_KERNEL_COVERED", ASM)
-        self.assertIn("PAGING_ROOT_FLAG_KERNEL_COVERED", ALIAS)
         body = ASM.split("paging_root_set_prepare_kernel_activation:", 1)[1].split("paging_root_set_activate_kernel_root:", 1)[0]
         self.assertIn("call paging_root_set_validate_locked", body)
         self.assertIn("call paging_smp_mutations_allowed", body)

@@ -774,7 +774,7 @@ class SourceContractTests(unittest.TestCase):
     def test_all_protected_modules_use_owner_aware_helpers(self):
         for rel in (
             "kernel/mm/paging_root_set.asm",
-            "kernel/mm/paging_space.asm", "kernel/mm/paging_alias_guard.asm",
+            "kernel/mm/paging_space.asm", "kernel/rust/src/mm/alias_guard.rs",
             "kernel/rust/src/mm/mmio_registry.rs",
             "kernel/mm/page_allocator.asm",
         ):

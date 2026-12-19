@@ -7,9 +7,7 @@ from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = (ROOT / "kernel/mm/paging_alias_guard.asm").read_text(encoding="utf-8")
 ABI = (ROOT / "include/paging_alias_guard.inc").read_text(encoding="utf-8")
-BUILD = (ROOT / "build.sh").read_text(encoding="utf-8")
 MAKEFILE = (ROOT / "Makefile").read_text(encoding="utf-8")
 SPACE = (ROOT / "kernel/mm/paging_space.asm").read_text(encoding="utf-8")
 PAGE_ALLOCATOR = (ROOT / "kernel/mm/page_allocator.asm").read_text(encoding="utf-8")
@@ -461,21 +459,6 @@ class AliasGuardReferenceTests(unittest.TestCase):
         ))
         self.assertIn("alias", self.guard.last_error)
 
-    def test_source_tolerates_only_firmware_root_mtrr_uc_aliases(self) -> None:
-        self.assertIn("call cache_policy_range_is_mtrr_uc", SOURCE)
-        setup = SOURCE.split("mov dword [rsp + AG_LOCAL_STATE + AG_STATE_TOLERATE], 0", 1)[1]
-        setup = setup.split(".scan_tolerance_ready:", 1)[0]
-        self.assertIn(
-            "(PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_FIRMWARE_COVERED)", setup,
-        )
-        self.assertIn("cmp dword [r12 + AG_STATE_TOLERATE], 1", SOURCE)
-
-    def test_source_reads_root_count_as_dword(self) -> None:
-        # AG_LOCAL_INDEX is the next dword; a qword load made every root after
-        # index 0 appear to overlap the descriptor array.
-        self.assertNotIn("mov rsi, [rsp + AG_LOCAL_COUNT]", SOURCE)
-        self.assertIn("mov esi, [rsp + AG_LOCAL_COUNT]", SOURCE)
-
     def test_alias_in_any_inactive_root_is_rejected(self) -> None:
         inactive = minimal_root(active=False, root_pa=0x5000)
         inactive.tables[0x8000] = table({3: 0xE0000000 | PRESENT})
@@ -619,140 +602,16 @@ class AliasGuardReferenceTests(unittest.TestCase):
 
 class AliasGuardSourceContractTests(unittest.TestCase):
 
-    def test_manifest_generation_is_invalidated_and_published_before_ready(self) -> None:
-        self.assertIn("GLOBAL paging_alias_manifest_generation", SOURCE)
-        self.assertIn("paging_alias_manifest_generation:\n    resq 1", SOURCE)
-        invalidate = SOURCE[SOURCE.index(".begin_common:") : SOURCE.index(".begin_manifest_invalidate_done:")]
-        self.assertIn("mov qword [rel paging_alias_manifest_generation], 0", invalidate)
-        reset = SOURCE[SOURCE.index(".root_header_cache_disjoint:") : SOURCE.index(".manifest_reset_done:")]
-        self.assertIn("mov qword [rel paging_alias_manifest_generation], 0", reset)
-        publish = SOURCE[SOURCE.index(".inventory_validation_success:") : SOURCE.index(".scan_failed:")]
-        self.assertLess(
-            publish.index("mov [rel paging_alias_manifest_generation], rdx"),
-            publish.index("mov dword [rel paging_alias_manifest_ready], 1"),
-        )
-        self.assertIn("PAGING_ROOT_SET_INFO.generation", publish)
-
-    def test_physical_address_masks_avoid_oversized_immediates(self) -> None:
-        self.assertIn("and rdx, -4096", SOURCE)
-        self.assertIn("mov r11, 0x000FFFFFFFFFF000", SOURCE)
-        self.assertNotIn("and rax, 0x000FFFFFFFFFF000", SOURCE)
-        self.assertNotIn("and rdx, 0x000FFFFFFFFFF000", SOURCE)
-
     def test_public_abi_and_closed_world_root_flags(self) -> None:
         self.assertIn("struc PAGING_ROOT_SET_INFO", ABI)
         self.assertIn("PAGING_ROOT_SET_FLAGS_REQUIRED", ABI)
         self.assertIn("PAGING_ROOT_FLAG_FIRMWARE_COVERED", ABI)
         self.assertIn("PAGING_ALIAS_GUARD_CONTEXT_size != 40", ABI)
 
-    def test_guard_scans_every_root_and_all_leaf_sizes(self) -> None:
-        self.assertIn("paging_alias_scan_table", SOURCE)
-        self.assertIn("call paging_alias_scan_table", SOURCE)
-        self.assertIn("cmp dword [r12 + PAGING_INFO.level_count], 5", SOURCE)
-        self.assertIn("PAGING_FLAG_PAGE_1G", SOURCE)
-        self.assertIn("AG_STATE_BASE", SOURCE)
-        self.assertIn("AG_STATE_END", SOURCE)
-        self.assertIn("scan_ancestor_loop", SOURCE)
-        self.assertIn("PAGING_ALIAS_GUARD_MAX_TABLES", SOURCE)
-
-    def test_callback_holds_one_global_lock_across_begin_end(self) -> None:
-        self.assertIn("cmp rdi, 2", SOURCE)
-        self.assertIn("cmp rdi, 1", SOURCE)
-        self.assertIn("GLOBAL paging_global_mutation_lock", SOURCE)
-        self.assertIn("EXTERN paging_global_lock_try_acquire", SOURCE)
-        self.assertIn("EXTERN paging_global_lock_release", SOURCE)
-        self.assertIn("call paging_global_lock_try_acquire", SOURCE)
-        self.assertIn("call paging_global_lock_release", SOURCE)
         self.assertIn("lock cmpxchg qword [rel paging_global_mutation_lock]", SMP)
-        self.assertIn("paging_alias_guard_active", SOURCE)
-        self.assertIn("paging_alias_guard_end", SOURCE)
-
-    def test_begin_returns_exact_success_value_and_rechecks_root_generation(self) -> None:
-        self.assertIn("mov eax, 1                    ; callback success is exactly one", SOURCE)
-        self.assertIn("AG_LOCAL_ROOT_GEN", SOURCE)
-        self.assertIn("cmp rdx, [rsp + AG_LOCAL_ROOT_GEN]", SOURCE)
-        self.assertIn("paging_alias_guard_roots_pointer", SOURCE)
-        self.assertIn("paging_alias_guard_root_count", SOURCE)
-        self.assertIn("paging_alias_guard_root_capacity", SOURCE)
-
-    def test_root_format_is_checked_against_live_long_mode_controls(self) -> None:
-        self.assertIn("PAGING_INFO.cr4], 12", SOURCE)
-        self.assertIn("PAGING_INFO.cr4], 5", SOURCE)
-        self.assertIn("PAGING_INFO.efer], 10", SOURCE)
-        self.assertIn("PAGING_INFO.efer], 11", SOURCE)
-
-    def test_callback_reports_distinct_owner_and_resolver_failures(self) -> None:
-        self.assertIn("mov dword [rsp + AG_LOCAL_STATUS], PAGING_ALIAS_ERROR_OWNER", SOURCE)
-        self.assertIn("mov dword [rsp + AG_LOCAL_STATUS], PAGING_ALIAS_ERROR_RESOLVER", SOURCE)
-        self.assertIn("mov eax, 4\n    jmp .scan_return", SOURCE)
-        self.assertIn("mov eax, 5\n    jmp .scan_return", SOURCE)
-
-    def test_cycle_detection_checks_only_ancestors_not_stale_siblings(self) -> None:
-        self.assertIn("mov ecx, r14d\n    inc ecx\n.scan_ancestor_loop", SOURCE)
-
-    def test_new_module_is_linked_into_both_kernel_outputs(self) -> None:
-        obj = '"$BUILD/obj/kernel-paging-alias-guard.o"'
-        self.assertIn('"$ROOT/kernel/mm/paging_alias_guard.asm"', BUILD)
-        self.assertIn(obj, BUILD)
-        self.assertEqual(BUILD.count(obj), 3)  # assemble once, link into both kernels
-
-    def test_initial_inventory_scan_publishes_bounded_deduplicated_manifest(self) -> None:
         self.assertIn("PAGING_ALIAS_MANIFEST_MAX_TABLES", ABI)
         self.assertIn("PAGING_ALIAS_MANIFEST_HASH_SLOTS", ABI)
         self.assertIn("PAGING_ALIAS_MANIFEST_MAX_TABLES    32768", ABI)
-        self.assertNotIn("paging_alias_manifest_pages", SOURCE)
-        self.assertIn("GLOBAL paging_alias_manifest_hash", SOURCE)
-        self.assertIn("paging_alias_manifest_add", SOURCE)
-        self.assertIn("AG_STATE_MANIFEST", SOURCE)
-        self.assertIn("rep stosq", SOURCE)
-        self.assertIn(".begin_manifest_invalidate_done:", SOURCE)
-        self.assertIn("mov dword [rel paging_alias_manifest_ready], 1", SOURCE)
-        self.assertIn("PAGING_ALIAS_ERROR_MANIFEST", SOURCE)
-    def test_locked_manifest_refresh_borrows_exact_active_guard_and_keeps_lock(self) -> None:
-        self.assertIn("GLOBAL paging_alias_guard_refresh_locked", SOURCE)
-        self.assertIn("paging_alias_guard_refresh_locked:\npaging_alias_guard_callback:", SOURCE)
-        self.assertIn("cmp rdi, 5\n    je .begin_refresh_locked", SOURCE)
-        refresh_input = SOURCE.split(".begin_refresh_locked:", 1)[1].split(".begin_common:", 1)[0]
-        self.assertIn("test rsi, rsi", refresh_input)
-        self.assertIn("test rdx, rdx", refresh_input)
-        lock_gate = SOURCE.split("; The guard is non-blocking", 1)[1].split(".guard_state_valid:", 1)[0]
-        self.assertIn("cmp dword [rsp + AG_LOCAL_MODE], 3", lock_gate)
-        self.assertIn("call paging_global_lock_is_owned", lock_gate)
-        self.assertIn("je .begin_borrowed_lock", lock_gate)
-        self.assertIn("call paging_alias_guard_held_for_range", lock_gate)
-        for token in (
-            "paging_alias_guard_cache",
-            "paging_alias_guard_context",
-            "paging_alias_guard_root_set",
-            "paging_alias_guard_generation",
-            "paging_alias_guard_roots_pointer",
-            "paging_alias_guard_root_count",
-            "paging_alias_guard_root_capacity",
-        ):
-            self.assertIn(token, lock_gate)
-        refresh_success = SOURCE.split(".manifest_refresh_success:", 1)[1].split(
-            ".manifest_verify_fail:", 1
-        )[0]
-        self.assertIn("PAGING_ROOT_SET_FLAGS_REQUIRED", refresh_success)
-        self.assertIn("call paging_alias_manifest_validate", refresh_success)
-        self.assertIn("cmp eax, 1", refresh_success)
-        self.assertLess(
-            refresh_success.index("mov [rel paging_alias_manifest_generation], rdx"),
-            refresh_success.index("call paging_alias_manifest_validate"),
-        )
-        self.assertLess(
-            refresh_success.index("call paging_alias_manifest_validate"),
-            refresh_success.index("mov dword [rel paging_alias_manifest_ready], 1"),
-        )
-        self.assertIn(".manifest_refresh_invalid:", SOURCE)
-        self.assertIn("mov qword [rel paging_alias_manifest_generation], 0", SOURCE)
-        self.assertNotIn("call paging_global_lock_release", refresh_success)
-        self.assertIn("mov eax, 1", refresh_success)
-        self.assertIn("refresh scans rebuild, not verify, the manifest", SOURCE)
-        invalidate = SOURCE.split(".begin_common:", 1)[1].split(".begin_manifest_invalidate_done:", 1)[0]
-        self.assertIn("cmp dword [rsp + AG_LOCAL_MODE], 3", invalidate)
-        self.assertIn("mov dword [rel paging_alias_manifest_ready], 0", invalidate)
-        self.assertIn("mov qword [rel paging_alias_manifest_generation], 0", invalidate)
         self.assertIn("Operation 5 refreshes the manifest", ABI)
         self.assertIn("paging_alias_guard_refresh_locked", ABI)
 
@@ -808,26 +667,6 @@ class AliasGuardSourceContractTests(unittest.TestCase):
     def test_firmware_group_runs_reference_and_source_contract_suite(self) -> None:
         self.assertIn("python3 tools/test_paging_alias_guard.py", MAKEFILE)
         self.assertIn("tools/test_paging_alias_guard.py", MAKEFILE)
-
-
-    def test_existing_manifest_scan_verifies_without_rebuilding(self) -> None:
-        self.assertIn("cmp rdi, 4\n    je .begin_verify_manifest", SOURCE)
-        mode = SOURCE.split(".begin_verify_manifest:", 1)[1].split(".begin_common:", 1)[0]
-        self.assertIn("mov r11d, 2", mode)
-        scan = SOURCE.split("paging_alias_scan_table:", 1)[1].split(".scan_manifest:", 1)[0]
-        self.assertIn("call paging_alias_manifest_find", scan)
-        verify = SOURCE.split(".manifest_verify_success:", 1)[1].split(
-            ".inventory_validation_success:", 1
-        )[0]
-        self.assertIn("call paging_alias_manifest_validate", verify)
-        self.assertNotIn("rep stosq", verify)
-        self.assertIn("cmp dword [rsp + AG_LOCAL_MODE], 2", SOURCE)
-        self.assertIn("operation 4 (VERIFY MANIFEST)", SOURCE)
-        self.assertIn("cmp dword [rsp + AG_LOCAL_MODE], 1", SOURCE)
-        self.assertIn("mov dword [rel paging_alias_manifest_ready], 0", SOURCE)
-        self.assertIn("AG_LOCAL_LOCK_ACQUIRED", SOURCE)
-        self.assertIn("call paging_global_lock_is_owned", SOURCE)
-        self.assertIn(".manifest_verify_no_release:", SOURCE)
 
 
 

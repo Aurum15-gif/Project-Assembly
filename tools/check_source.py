@@ -1722,33 +1722,11 @@ if "tools/test_ecam_read.py" not in MAKEFILE:
     raise AssertionError("PCIe ECAM read reference/source tests are not in make check")
 print("PCIe ECAM read: exact ECAM claim, live translation, supervisor/RW/NX, PAT[3]=UC, and complete leaf coverage are required before one read-only dword load.")
 
-# Global page-table alias guard: its inventory is caller-supplied and closed
-# world; the primitive itself must remain detached from startup/hardware access.
-PAGING_ALIAS_GUARD = (ROOT / "kernel/mm/paging_alias_guard.asm").read_text()
 PAGING_ALIAS_GUARD_ABI = (ROOT / "include/paging_alias_guard.inc").read_text()
 PAGING_SMP = (ROOT / "kernel/mm/paging_smp.asm").read_text()
-if "kernel/mm/paging_alias_guard.asm" not in BUILD or "kernel-paging-alias-guard.o" not in BUILD:
-    raise AssertionError("Global page-table alias guard is not assembled and linked")
-if BUILD.count('"$BUILD/obj/kernel-paging-alias-guard.o"') != 3:
-    raise AssertionError("Page-table alias guard must be linked into both kernel outputs")
-for token in (
-    "GLOBAL paging_alias_guard_callback",
-    "GLOBAL paging_alias_guard_refresh_locked",
-    "GLOBAL paging_global_mutation_lock",
-    "cmp rdi, 5",
-    ".manifest_refresh_success:",
-    "call paging_alias_guard_held_for_range",
-    "refresh scans rebuild, not verify, the manifest",
-    "call paging_global_lock_try_acquire",
-    "PAGING_ROOT_SET_FLAGS_REQUIRED",
-    "PAGING_ROOT_FLAG_FIRMWARE_COVERED",
-    "call paging_alias_scan_table",
-    "PAGING_ALIAS_GUARD_MAX_TABLES",
-    "PAGING_INFO.level_count",
-    "PAGING_INFO.physical_address_bits",
-):
-    if token not in PAGING_ALIAS_GUARD and token not in PAGING_ALIAS_GUARD_ABI and token not in PAGING_SMP:
-        raise AssertionError(f"Page-table alias guard is missing {token}")
+for token in ("PAGING_ROOT_SET_FLAGS_REQUIRED", "PAGING_ROOT_FLAG_FIRMWARE_COVERED", "PAGING_ALIAS_GUARD_MAX_TABLES"):
+    if token not in PAGING_ALIAS_GUARD_ABI:
+        raise AssertionError(f"Page-table alias guard ABI is missing {token}")
 if "call paging_alias_guard_callback" not in KERNEL or "mov edi, 3" not in KERNEL:
     raise AssertionError("Startup must use only the validate-and-seal root-inventory alias-guard operation")
 if KERNEL.index("call paging_alias_guard_callback") > KERNEL.index("call mmio_registry_init"):

@@ -1,4 +1,4 @@
-//! Lookup and integrity checks for the firmware page-table manifest.
+//! Insertion, lookup and integrity checks for the firmware page-table manifest.
 //! The alias guard builds the table under the global mutation lock. A published
 //! table is immutable until invalidation. Only its lock owner may inspect a rebuild.
 
@@ -18,6 +18,106 @@ fn available(ready: u32, owned: impl FnOnce() -> u32) -> bool {
     ready == 1 || owned() == 1
 }
 
+// Return the first matching or empty slot. A full probe cycle fails closed.
+fn probe(slots: &[u64; SLOTS], page: u64) -> Option<(usize, bool)> {
+    if page & 4095 != 0 {
+        return None;
+    }
+    let mut index = ((page >> 12) as usize).wrapping_mul(0x7f4a7c15) & MASK;
+    for _ in 0..SLOTS {
+        let entry = *slots.get(index)?;
+        if entry == 0 || entry == (page | 1) {
+            return Some((index, entry != 0));
+        }
+        index = (index + 1) & MASK;
+    }
+    None
+}
+
+fn add(slots: &mut [u64; SLOTS], count: &mut u32, page: u64) -> bool {
+    let Some((index, existing)) = probe(slots, page) else { return false };
+    if existing {
+        return true;
+    }
+    if *count >= MAX_TABLES {
+        return false;
+    }
+    let Some(entry) = slots.get_mut(index) else { return false };
+    *entry = page | 1;
+    *count += 1;
+    true
+}
+
+#[cfg(not(test))]
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+
+#[cfg(not(test))]
+#[repr(C, align(64))]
+struct HashStorage([u64; SLOTS]);
+
+#[cfg(not(test))]
+#[no_mangle]
+static mut paging_alias_manifest_hash: HashStorage = HashStorage([0; SLOTS]);
+#[cfg(not(test))]
+#[no_mangle]
+static mut paging_alias_manifest_count: u32 = 0;
+#[cfg(not(test))]
+#[no_mangle]
+static paging_alias_manifest_ready: AtomicU32 = AtomicU32::new(0);
+#[cfg(not(test))]
+#[no_mangle]
+static paging_alias_manifest_generation: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(not(test))]
+pub(super) fn invalidate() {
+    paging_alias_manifest_ready.store(0, Ordering::Release);
+    paging_alias_manifest_generation.store(0, Ordering::Release);
+}
+
+#[cfg(not(test))]
+pub(super) fn generation() -> u64 {
+    paging_alias_manifest_generation.load(Ordering::Acquire)
+}
+
+#[cfg(not(test))]
+pub(super) fn set_generation(value: u64) {
+    paging_alias_manifest_generation.store(value, Ordering::Release);
+}
+
+#[cfg(not(test))]
+pub(super) fn publish() {
+    paging_alias_manifest_ready.store(1, Ordering::Release);
+}
+
+#[cfg(not(test))]
+fn storage() -> (*mut [u64; SLOTS], *mut u32) {
+    (core::ptr::addr_of_mut!(paging_alias_manifest_hash).cast(),
+     core::ptr::addr_of_mut!(paging_alias_manifest_count))
+}
+
+#[cfg(not(test))]
+pub(super) unsafe fn reset() {
+    invalidate();
+    let (slots, count) = storage();
+    // SAFETY: the builder holds the mutation lock and owns unpublished storage.
+    unsafe {
+        count.write(0);
+        slots.write_bytes(0, 1);
+    }
+}
+
+/// # Safety
+/// Only the alias scan holding the global mutation lock may add pages while
+/// building an unpublished table. Zero means success, including duplicates.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn paging_alias_manifest_add(page: u64) -> u32 {
+    let (slots, count) = storage();
+    // SAFETY: the builder exclusively owns both disjoint BSS objects.
+    let inserted = unsafe { add(&mut *slots, &mut *count, page) };
+    u32::from(!inserted)
+}
+
 struct Manifest<'a> {
     slots: &'a [u64; SLOTS],
     count: u32,
@@ -32,21 +132,11 @@ impl<'a> Manifest<'a> {
     }
 
     fn find(&self, page: u64) -> Option<u64> {
-        if page == 0 || page & 4095 != 0 {
+        if page == 0 {
             return None;
         }
-        let mut index = ((page >> 12) as usize).wrapping_mul(0x7f4a7c15) & MASK;
-        for _ in 0..SLOTS {
-            let entry = *self.slots.get(index)?;
-            if entry == 0 {
-                return None;
-            }
-            if entry == (page | 1) {
-                return Some(index as u64);
-            }
-            index = (index + 1) & MASK;
-        }
-        None
+        let (index, hit) = probe(self.slots, page)?;
+        hit.then_some(index as u64)
     }
 
     fn validate(&self) -> Option<u64> {
@@ -72,38 +162,17 @@ impl<'a> Manifest<'a> {
 #[cfg(not(test))]
 unsafe fn inspect(read: impl FnOnce(Manifest<'_>) -> Option<u64>) -> ManifestResult {
     extern "sysv64" {
-        static paging_alias_manifest_ready: core::sync::atomic::AtomicU32;
-        static mut paging_alias_manifest_generation: u64;
-        static mut paging_alias_manifest_count: u32;
-        static mut paging_alias_manifest_hash: [u64; SLOTS];
         fn paging_global_lock_is_owned() -> u32;
     }
-    // External BSS references must be RIP-relative in the flat image.
-    let ready: *const core::sync::atomic::AtomicU32;
-    let generation: *const u64;
-    let count: *const u32;
-    let slots: *const [u64; SLOTS];
-    // SAFETY: compute addresses only. The assembly symbols are aligned BSS objects.
-    unsafe {
-        core::arch::asm!(
-            "lea {}, [rip + {}]", "lea {}, [rip + {}]",
-            "lea {}, [rip + {}]", "lea {}, [rip + {}]",
-            out(reg) ready, sym paging_alias_manifest_ready,
-            out(reg) generation, sym paging_alias_manifest_generation,
-            out(reg) count, sym paging_alias_manifest_count,
-            out(reg) slots, sym paging_alias_manifest_hash,
-            options(nomem, nostack, preserves_flags),
-        );
-    }
-    // SAFETY: the ready word is aligned and published with a single x86 store.
-    let state = unsafe { (*ready).load(core::sync::atomic::Ordering::Acquire) };
+    let (slots, count) = storage();
+    let state = paging_alias_manifest_ready.load(Ordering::Acquire);
     // SAFETY: the ownership helper only reads the calling CPU's lock state.
     if !available(state, || unsafe { paging_global_lock_is_owned() }) {
         return ManifestResult::default();
     }
     // SAFETY: the caller guarantees stability of published storage, or owns the
     // lock during a private rebuild. The table is a fixed, aligned BSS array.
-    let manifest = unsafe { Manifest::new(&*slots, *count, *generation) };
+    let manifest = unsafe { Manifest::new(&*slots, *count, generation()) };
     match manifest.and_then(read) {
         Some(value) => ManifestResult { success: 1, value },
         None => ManifestResult::default(),
@@ -179,5 +248,25 @@ mod tests {
         let m = Manifest::new(&slots, 1, 1).unwrap();
         assert_eq!(m.find(4096), None);
         assert_eq!(m.validate(), None);
+    }
+
+    #[test]
+    fn duplicate_at_capacity_and_failed_insertions_leave_the_table_intact() {
+        let mut slots = table();
+        let mut count = 0;
+        let first = 4096;
+        let second = first + (SLOTS as u64 * 4096);
+        assert!(add(&mut slots, &mut count, first));
+        assert!(add(&mut slots, &mut count, second));
+        assert!(add(&mut slots, &mut count, second));
+        assert_eq!(count, 2);
+        let before = Manifest::new(&slots, count, 1).unwrap().validate().unwrap();
+        assert!(!add(&mut slots, &mut count, first + 1));
+        assert_eq!(count, 2);
+        count = MAX_TABLES;
+        assert!(add(&mut slots, &mut count, first));
+        assert!(!add(&mut slots, &mut count, 8192));
+        assert_eq!(count, MAX_TABLES);
+        assert_eq!(Manifest::new(&slots, 2, 1).unwrap().validate(), Some(before));
     }
 }
