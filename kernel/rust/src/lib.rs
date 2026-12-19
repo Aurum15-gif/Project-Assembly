@@ -13,6 +13,7 @@ pub mod address_space;
 pub mod bus;
 pub mod cache_policy;
 pub mod cpu_info;
+pub mod firmware;
 pub mod madt_info;
 pub mod mcfg_info;
 pub mod memory_info;
