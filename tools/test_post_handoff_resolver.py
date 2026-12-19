@@ -1092,23 +1092,20 @@ class ApertureRegistrySourceContractTests(unittest.TestCase):
 
     def test_aperture_table_resolver_requires_verified_token_and_exact_manifest_slot(self) -> None:
         self.assertIn("PAGING_APERTURE_RESOLVER_CONTEXT_size != 56", APERTURE_ABI)
-        block = PAGING_SPACE_SOURCE.split("paging_aperture_table_resolver:", 1)[1]
-        self.assertIn("PAGING_APERTURE_RESOLVER_VERIFYING", block)
-        self.assertIn("PAGING_APERTURE_RESOLVER_BOUND", block)
-        self.assertIn("call paging_global_lock_is_owned", block)
-        self.assertIn("call paging_global_lock_try_acquire", block)
-        self.assertIn("call paging_global_lock_release", block)
-        self.assertIn("mov qword [rsp], 1", block)
-        self.assertIn("pushfq", block)
-        self.assertIn("test rax, 0x200", block)
-        self.assertIn("sub rsp, 24", block)
-        self.assertIn("add rsp, 24", block)
-        self.assertIn("call paging_aperture_registry_validate_internal", block)
-        self.assertIn("PAGING_APERTURE_ROW_VERIFIED", block)
-        self.assertIn("call paging_alias_manifest_find", block)
-        self.assertIn("PAGING_APERTURE_ROW.virtual_base", block)
-        self.assertIn("PAGING_APERTURE_ROW.virtual_end", block)
-        self.assertIn(".apresolver_recheck:", block)
+        self.assertIn("EXTERN paging_aperture_table_resolver", PAGING_SPACE_SOURCE)
+        block = APERTURE_REGISTRY_RUST.split("pub unsafe extern \"sysv64\" fn paging_aperture_table_resolver", 1)[1]
+        self.assertIn("RESOLVER_VERIFYING", block)
+        self.assertIn("RESOLVER_BOUND", block)
+        self.assertIn("paging_global_lock_is_owned()", block)
+        self.assertIn("paging_global_lock_try_acquire()", block)
+        self.assertIn("paging_global_lock_release()", block)
+        self.assertIn("interrupts_enabled()", block)
+        self.assertIn("paging_aperture_registry_validate_internal()", block)
+        self.assertIn("ROW_VERIFIED", block)
+        self.assertIn("paging_alias_manifest_find(table_page_physical)", block)
+        self.assertIn("row.virtual_base", block)
+        self.assertIn("row.virtual_end", block)
+        self.assertIn("current_manifest_generation", block)
 
 
 if __name__ == "__main__":

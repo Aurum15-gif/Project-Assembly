@@ -408,7 +408,7 @@ def test_checked_table_walk_call_abi() -> None:
 
     # AP guard reserve/release walks now use the typed Rust System V ABI.
     assert checked_calls(PAGING_SPACE_ASM, "r13") == 0
-    assert checked_calls(PAGING_SPACE_ASM, "r12") == 1
+    assert checked_calls(PAGING_SPACE_ASM, "r12") == 0
 
     guard_registry = (ROOT / "kernel/rust/src/mm/guard_registry.rs").read_text(encoding="utf-8")
     leaf_walk = guard_registry[
