@@ -109,9 +109,6 @@ nasm -f elf64 -I "$ROOT/" \
     "$ROOT/kernel/arch/x86_64/descriptors.asm" \
     -o "$BUILD/obj/kernel-descriptors.o"
 nasm -f elf64 -I "$ROOT/" \
-    "$ROOT/kernel/scheduler.asm" \
-    -o "$BUILD/obj/kernel-scheduler.o"
-nasm -f elf64 -I "$ROOT/" \
     "$ROOT/kernel/elf64.asm" \
     -o "$BUILD/obj/kernel-elf64.o"
 nasm -f elf64 -I "$ROOT/" \
@@ -154,7 +151,7 @@ printf '[6/7] Linking flat kernel image...\n'
 ld.lld -T "$ROOT/kernel/linker.ld" --oformat=binary \
     -Map "$BUILD/kernel.map" \
     -o "$ESP/EFI/PROJECT/KERNEL.BIN" \
-    "$BUILD/obj/kernel-entry.o" "$BUILD/obj/kernel-descriptors.o" "$BUILD/obj/kernel-scheduler.o" "$BUILD/obj/kernel-elf64.o" "$BUILD/obj/kernel-ext4-namespace.o" \
+    "$BUILD/obj/kernel-entry.o" "$BUILD/obj/kernel-descriptors.o" "$BUILD/obj/kernel-elf64.o" "$BUILD/obj/kernel-ext4-namespace.o" \
     "$BUILD/obj/kernel-apic.o" "$BUILD/obj/kernel-ap-trampoline-prepare.o" "$BUILD/obj/kernel-ap-trampoline-validate.o" "$BUILD/obj/kernel-ap-trampoline-resources.o" \
     "$BUILD/obj/kernel-page-allocator.o" \
     "$BUILD/obj/kernel-boot-map.o" "$BUILD/obj/kernel-address-space-build.o" \
@@ -165,7 +162,7 @@ printf '[7/7] Linking relocation-preserving kernel ELF...\n'
 ld.lld -T "$ROOT/kernel/linker.ld" --emit-relocs \
     -Map "$BUILD/kernel-reloc.map" \
     -o "$BUILD/kernel-reloc.elf" \
-    "$BUILD/obj/kernel-entry.o" "$BUILD/obj/kernel-descriptors.o" "$BUILD/obj/kernel-scheduler.o" "$BUILD/obj/kernel-elf64.o" "$BUILD/obj/kernel-ext4-namespace.o" \
+    "$BUILD/obj/kernel-entry.o" "$BUILD/obj/kernel-descriptors.o" "$BUILD/obj/kernel-elf64.o" "$BUILD/obj/kernel-ext4-namespace.o" \
     "$BUILD/obj/kernel-apic.o" "$BUILD/obj/kernel-ap-trampoline-prepare.o" "$BUILD/obj/kernel-ap-trampoline-validate.o" "$BUILD/obj/kernel-ap-trampoline-resources.o" \
     "$BUILD/obj/kernel-page-allocator.o" \
     "$BUILD/obj/kernel-boot-map.o" "$BUILD/obj/kernel-address-space-build.o" \

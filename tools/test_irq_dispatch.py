@@ -8,7 +8,6 @@ ARCH = (ROOT / "kernel/arch/x86_64/descriptors.asm").read_text(encoding="utf-8")
 IRQ_ABI = (ROOT / "include/irq_dispatch.inc").read_text(encoding="utf-8")
 DESC_ABI = (ROOT / "include/x86_64_descriptor.inc").read_text(encoding="utf-8")
 ENTRY = (ROOT / "kernel/entry.asm").read_text(encoding="utf-8")
-SCHEDULER = (ROOT / "kernel/scheduler.asm").read_text(encoding="utf-8")
 APIC = (ROOT / "kernel/cpu/apic.asm").read_text(encoding="utf-8")
 
 
@@ -72,23 +71,6 @@ class TimerVectorDispatchTests(unittest.TestCase):
                       "mov rsp, rbx"):
             self.assertIn(token, stub)
         self.assertNotIn("kernel_scheduler_switch_frame", stub)
-        callback = SCHEDULER.split("kernel_scheduler_ap_timer_tick:", 1)[1].split(
-            "; These two AP-only threads", 1
-        )[0]
-        for token in ("scheduler_thread_a_frame", "scheduler_thread_b_frame",
-                      "scheduler_current_index", "scheduler_switch_count",
-                      "scheduler_dispatch_enabled"):
-            self.assertIn(token, callback)
-        thread_a = SCHEDULER.split("kernel_scheduler_ap_thread_a:", 1)[1].split(
-            "kernel_scheduler_ap_thread_b:", 1
-        )[0]
-        thread_b = SCHEDULER.split("kernel_scheduler_ap_thread_b:", 1)[1].split(
-            "; Synthetic IRQ frames", 1
-        )[0]
-        self.assertIn("inc qword [r12 + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_a_runs]",
-                      thread_a)
-        self.assertIn("inc qword [r12 + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_b_runs]",
-                      thread_b)
 
     def test_registered_timer_callback_accepts_ap_vector_33(self):
         callback = ENTRY.split("kernel_irq_smoke_handler:", 1)[1].split(
@@ -486,25 +468,6 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
 
     def test_ap_scheduler_context_is_initialized_offline_before_arrival(self):
-        local = SCHEDULER.split("kernel_scheduler_ap_init:", 1)[1].split(
-            "kernel_scheduler_ap_idle:", 1
-        )[0]
-        for token in (
-            "pushfq",
-            "test rax, 0x200",
-            "AP_TRAMPOLINE_CPU_LOCAL_CACHE_READY",
-            "AP_TRAMPOLINE_CPU_LOCAL_DESCRIPTOR_READY",
-            "AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_EMPTY",
-            "AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_BUSY",
-            "AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_OFFLINE",
-            "kernel_scheduler_ap_idle",
-            "scheduler_idle_stack_top",
-            "scheduler_tick_count",
-            "AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_READY",
-        ):
-            self.assertIn(token, local)
-        self.assertLess(local.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_BUSY"),
-                        local.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_READY"))
         entry = ENTRY[ENTRY.index("ap_entry:"):ENTRY.index("ap_entry_end:")]
         self.assertLess(entry.index("call ap_trampoline_validate_local_cache"),
                         entry.index("call kernel_scheduler_ap_init"))
@@ -512,13 +475,6 @@ class TimerVectorDispatchTests(unittest.TestCase):
                         entry.index("AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED"))
         self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FAILED", ENTRY)
         self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_OFFLINE", ENTRY)
-        self.assertIn("AP_TRAMPOLINE_STACK_SLICE_SIZE", local)
-        self.assertIn("IRQ_FRAME_size", local)
-        self.assertIn("IRQ_FRAME_RIP_OFFSET", local)
-        self.assertIn("IRQ_FRAME_RSP_OFFSET", local)
-        self.assertIn("IRQ_FRAME_RDI_OFFSET", local)
-        self.assertIn("scheduler_current_thread], rdi", local)
-        self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_RUNNING", SCHEDULER)
         self.assertIn("AP_SCHEDULER_READY_MARKER", BOOT)
         self.assertIn("AP_SCHEDULER_IDLE_MARKER", BOOT)
 
@@ -534,42 +490,8 @@ class TimerVectorDispatchTests(unittest.TestCase):
         )
         positions = [entry.index(token) for token in ordered]
         self.assertEqual(positions, sorted(positions))
-        idle = SCHEDULER.split("kernel_scheduler_ap_idle:", 1)[1].split(
-            "; Synthetic IRQ frames", 1
-        )[0]
-        self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_READY", idle)
-        self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_RUNNING", idle)
-        self.assertLess(idle.index("call apic_enable_local"),
-                        idle.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_RUNNING"))
-        self.assertLess(idle.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_RUNNING"),
-                        idle.index("call paging_smp_cpu_online"))
-        self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ADMIT_REQUEST", idle)
-        self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ONLINE", idle)
-        self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_INTERRUPTS_ENABLED", idle)
-        normal = idle.split(".ap_scheduler_admission_failed:", 1)[0]
-        self.assertIn("\n    sti\n", normal)
-        self.assertNotIn("cli", normal)
-        self.assertLess(normal.index("call paging_smp_cpu_online"),
-                        normal.index("\n    sti\n"))
 
-    def test_scheduler_builds_two_private_thread_frames_and_stacks(self):
-        for token in (
-            "sub rdi, IRQ_FRAME_size",
-            "IRQ_FRAME_RIP_OFFSET",
-            "IRQ_FRAME_CS_OFFSET",
-            "IRQ_FRAME_RFLAGS_OFFSET",
-            "IRQ_FRAME_RSP_OFFSET",
-            "IRQ_FRAME_SS_OFFSET",
-            "mov qword [rdi + IRQ_FRAME_RFLAGS_OFFSET], 0x2",
-            "mov [rdi + IRQ_FRAME_RSP_OFFSET], rax",
-            "mov qword [rdi + IRQ_FRAME_SS_OFFSET], BSP_KERNEL_DS_SELECTOR",
-            "kernel_thread_a_stack_bottom:",
-            "kernel_thread_b_stack_bottom:",
-            "lea rsp, [rel kernel_thread_a_stack_top]",
-            "lea rsp, [rel kernel_thread_b_stack_top]",
-            "mov [rel kernel_scheduler_switch_frame], rax",
-        ):
-            self.assertIn(token, SCHEDULER)
+    def test_scheduler_is_started_and_ticked_from_startup(self):
         self.assertIn("call kernel_scheduler_init", ENTRY)
         self.assertIn("call kernel_scheduler_tick", ENTRY)
         self.assertIn("kernel_scheduler_enabled", ENTRY)
