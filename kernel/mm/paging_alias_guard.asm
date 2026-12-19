@@ -42,7 +42,9 @@ GLOBAL paging_alias_guard_callback
 GLOBAL paging_alias_guard_refresh_locked
 GLOBAL paging_global_mutation_lock
 GLOBAL paging_alias_scan_table
-GLOBAL paging_alias_guard_held_for_range
+GLOBAL paging_alias_guard_active
+EXTERN paging_alias_guard_held_for_range
+EXTERN paging_alias_guard_end
 GLOBAL paging_alias_manifest_ready
 GLOBAL paging_alias_manifest_count
 GLOBAL paging_alias_manifest_generation
@@ -901,133 +903,6 @@ paging_alias_guard_callback:
     pop rbx
     ret
 
-; Read-only proof for registry claim/release callers. Returns EAX=1 only when
-; interrupts are disabled, the global mutation lock is held, and the active
-; BEGIN transaction covers this exact physical half-open interval.
-; RDI=physical base, RSI=byte length.
-paging_alias_guard_held_for_range:
-    push rbx
-    test rdi, rdi
-    jz .held_no
-    test rsi, rsi
-    jz .held_no
-    test rdi, 0xFFF
-    jnz .held_no
-    test rsi, 0xFFF
-    jnz .held_no
-    mov rax, rdi
-    add rax, rsi
-    jc .held_no
-    mov rbx, rax
-    pushfq
-    pop rcx
-    test rcx, 0x200
-    jnz .held_no
-    call paging_global_lock_is_owned
-    test eax, eax
-    jz .held_no
-    cmp qword [rel paging_alias_guard_active], 1
-    jne .held_no
-    cmp rdi, [rel paging_alias_guard_base]
-    jne .held_no
-    cmp rbx, [rel paging_alias_guard_end_value]
-    jne .held_no
-    mov eax, 1
-    jmp .held_return
-.held_no:
-    xor eax, eax
-.held_return:
-    pop rbx
-    ret
-
-; END is intentionally conservative: a mismatched release request leaves the
-; lock held for explicit recovery rather than accidentally exposing a gap.
-paging_alias_guard_end:
-    push rbx
-    push r12
-    push r13
-    push r14
-    sub rsp, 8                   ; aligned before no calls (keeps frame simple)
-    mov r12, rsi
-    mov r13, rdx
-    mov r14, rcx
-    mov rbx, r8
-    test r12, r12
-    jz .end_fail
-    test r13, r13
-    jz .end_fail
-    add r13, r12
-    jc .end_fail
-    pushfq
-    pop rax
-    test rax, 0x200
-    jnz .end_fail
-    call paging_global_lock_is_owned
-    test eax, eax
-    jz .end_fail
-    cmp qword [rel paging_alias_guard_active], 1
-    jne .end_fail
-    cmp r12, [rel paging_alias_guard_base]
-    jne .end_fail
-    cmp r13, [rel paging_alias_guard_end_value]
-    jne .end_fail
-    cmp r14, [rel paging_alias_guard_cache]
-    jne .end_fail
-    cmp rbx, [rel paging_alias_guard_context]
-    jne .end_fail
-    test rbx, rbx
-    jz .end_fail
-    cmp dword [rbx + PAGING_ALIAS_GUARD_CONTEXT.flags], PAGING_ALIAS_GUARD_CONTEXT_VALID
-    jne .end_fail
-    cmp qword [rbx + PAGING_ALIAS_GUARD_CONTEXT.reserved], 0
-    jne .end_fail
-    mov rax, [rbx + PAGING_ALIAS_GUARD_CONTEXT.root_set]
-    cmp rax, [rel paging_alias_guard_root_set]
-    jne .end_fail
-    cmp dword [rax + PAGING_ROOT_SET_INFO.flags], PAGING_ROOT_SET_FLAGS_REQUIRED
-    jne .end_fail
-    cmp dword [rax + PAGING_ROOT_SET_INFO.reserved0], 0
-    jne .end_fail
-    cmp qword [rax + PAGING_ROOT_SET_INFO.reserved1], 0
-    jne .end_fail
-    mov edx, [rax + PAGING_ROOT_SET_INFO.count]
-    cmp edx, [rel paging_alias_guard_root_count]
-    jne .end_fail
-    mov edx, [rax + PAGING_ROOT_SET_INFO.capacity]
-    cmp edx, [rel paging_alias_guard_root_capacity]
-    jne .end_fail
-    mov rdx, [rax + PAGING_ROOT_SET_INFO.roots_pointer]
-    cmp rdx, [rel paging_alias_guard_roots_pointer]
-    jne .end_fail
-    cmp qword [rax + PAGING_ROOT_SET_INFO.generation], 0
-    je .end_fail
-    mov rdx, [rel paging_alias_guard_generation]
-    cmp [rax + PAGING_ROOT_SET_INFO.generation], rdx
-    jne .end_fail
-
-    mov qword [rel paging_alias_guard_active], 0
-    mov qword [rel paging_alias_guard_base], 0
-    mov qword [rel paging_alias_guard_end_value], 0
-    mov qword [rel paging_alias_guard_cache], 0
-    mov qword [rel paging_alias_guard_context], 0
-    mov qword [rel paging_alias_guard_root_set], 0
-    mov qword [rel paging_alias_guard_generation], 0
-    mov qword [rel paging_alias_guard_roots_pointer], 0
-    mov dword [rel paging_alias_guard_root_count], 0
-    mov dword [rel paging_alias_guard_root_capacity], 0
-    call paging_global_lock_release
-    mov eax, 1
-    jmp .end_return
-.end_fail:
-    xor eax, eax
-.end_return:
-    add rsp, 8
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
-
 ; Recursive exhaustive walker. RDI=private scan state, RSI=table physical,
 ; EDX=level (top level is 4 or 5). EAX: 0 clean, 1 alias found, 2 malformed,
 ; 3 visit budget exceeded. The recursion depth is bounded by x86 paging (5).
@@ -1319,7 +1194,8 @@ SECTION .bss
 alignb 64
 paging_global_mutation_lock:
     resq 1
-paging_alias_guard_active:   resq 1
+paging_alias_guard_active:
+    resq 1
 paging_alias_guard_base:     resq 1
 paging_alias_guard_end_value: resq 1
 paging_alias_guard_cache:    resq 1

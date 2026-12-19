@@ -139,7 +139,6 @@ fn valid(entries: &[Entry], active: u32, next: u64) -> bool {
 mod paging {
     extern "sysv64" {
         fn paging_global_lock_is_owned() -> u32;
-        fn paging_alias_guard_held_for_range(base: u64, length: u64) -> u32;
     }
 
     pub fn owned() -> bool {
@@ -152,7 +151,7 @@ mod paging {
 
     pub fn guarded(base: u64, length: u64) -> bool {
         // SAFETY: only called with the global mutation lock and a checked interval.
-        unsafe { paging_alias_guard_held_for_range(base, length) == 1 }
+        unsafe { crate::mm::alias_guard::paging_alias_guard_held_for_range(base, length) == 1 }
     }
 }
 

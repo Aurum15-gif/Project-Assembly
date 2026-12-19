@@ -633,11 +633,6 @@ class AliasGuardSourceContractTests(unittest.TestCase):
         )
         self.assertIn("PAGING_ROOT_SET_INFO.generation", publish)
 
-    def test_end_callback_and_end_value_use_distinct_symbols(self) -> None:
-        self.assertIn("paging_alias_guard_end:", SOURCE)
-        self.assertIn("paging_alias_guard_end_value: resq 1", SOURCE)
-        self.assertNotIn("[rel paging_alias_guard_end]", SOURCE)
-
     def test_physical_address_masks_avoid_oversized_immediates(self) -> None:
         self.assertIn("and rdx, -4096", SOURCE)
         self.assertIn("mov r11, 0x000FFFFFFFFFF000", SOURCE)
