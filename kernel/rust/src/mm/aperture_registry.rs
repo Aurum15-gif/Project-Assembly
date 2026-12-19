@@ -6,7 +6,7 @@
 
 use core::mem::{offset_of, size_of};
 use core::ptr::read_volatile;
-use super::records::{PagingCommitContext, PagingEditContext, PagingEditPlan, PagingInfo, PagingResult, PagingRootDescriptor, PagingRootSetInfo, PagingSpaceContext, PagingSpaceInfo};
+use super::records::{PagingCommitContext, PagingEditContext, PagingEditPlan, PagingInfo, PagingResult, PagingRootDescriptor, PagingRootSetInfo, PagingSpaceContext, PagingSpaceInfo, PAGING_RESULT_PRESENT, PAGING_RESULT_NO_EXECUTE};
 
 const MAX_RESERVATIONS: u32 = 16;
 const APERTURE_SIZE: u64 = 0x1000_0000;
@@ -1182,6 +1182,258 @@ pub unsafe extern "sysv64" fn paging_aperture_authorize_commit(
         unsafe {
             core::ptr::write_volatile(rows_mut.add(index as usize), updated);
         }
+        core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+        unsafe { core::ptr::write_volatile(state_ptr, REGISTRY_VALID) };
+    }
+    0
+}
+
+
+const ERROR_IF_ENABLED: u32 = 46;
+const ERROR_LOCKED: u32 = 47;
+const ERROR_CONTEXT: u32 = 48;
+const ERROR_ROOT_SET: u32 = 49;
+const ERROR_MANIFEST: u32 = 50;
+const ERROR_VERIFY: u32 = 57;
+
+/// Validate every manifest slot against an inactive page-table root and
+/// atomically transition BUILDING to VERIFIED.
+///
+/// RDI=root-set info, RSI=space info, RDX=space context, RCX=capability.
+/// Returns the PAGING_APERTURE_ERROR_* status used by the existing NASM ABI.
+///
+/// # Safety
+/// All three pointers must refer to live, aligned records and remain stable
+/// while the function owns the shared page-table mutation lock.
+#[no_mangle]
+pub unsafe extern "sysv64" fn paging_aperture_verify(
+    root_set_info: u64,
+    space_info: u64,
+    context: u64,
+    capability: u64,
+) -> u32 {
+    if !aligned_record(root_set_info, size_of::<PagingRootSetInfo>())
+        || !aligned_record(space_info, size_of::<PagingSpaceInfo>())
+        || !aligned_record(context, size_of::<PagingSpaceContext>())
+        || capability == 0
+    {
+        return ERROR_INPUT;
+    }
+    if interrupts_enabled() {
+        return ERROR_IF_ENABLED;
+    }
+    // SAFETY: the shared page-table lock enforces IF=0 and owner-aware exclusion.
+    if unsafe { paging_global_lock_try_acquire() } == 0 {
+        return ERROR_LOCKED;
+    }
+
+    // SAFETY: all input records remain live until the lock is released below.
+    let status = unsafe { verify_locked(root_set_info, space_info, context, capability) };
+    // SAFETY: the successful try-acquire above is released exactly once.
+    unsafe { paging_global_lock_release() };
+    status
+}
+
+unsafe fn verify_locked(
+    root_set_info: u64,
+    space_info: u64,
+    context: u64,
+    capability: u64,
+) -> u32 {
+    // SAFETY: exported entry validated the root-set, space, and context spans.
+    if unsafe { paging_root_set_validate_locked(root_set_info) } != 1 {
+        return ERROR_ROOT_SET;
+    }
+    if unsafe { paging_space_validate_pair(space_info, context) } != 0
+        || unsafe { paging_space_validate_ledger(space_info, context) } != 0
+    {
+        return ERROR_CONTEXT;
+    }
+
+    let space = unsafe { core::ptr::read(space_info as *const PagingSpaceInfo) };
+    if space.flags & SPACE_VALID == 0
+        || space.flags & SPACE_SEALED == 0
+        || space.flags & SPACE_REJECTED != 0
+        || space.root_physical == 0
+        || space.root_physical & (PAGE_SIZE - 1) != 0
+    {
+        return ERROR_CONTEXT;
+    }
+    let space_generation = space.generation;
+    let root_set = unsafe { core::ptr::read(root_set_info as *const PagingRootSetInfo) };
+    let root_set_generation = root_set.generation;
+
+    if paging_aperture_registry_validate_internal() == 0 {
+        return ERROR_REGISTRY;
+    }
+    let (_, count_ptr, _, rows_ptr) = registry_storage();
+    // SAFETY: registry validator bounded the initialized static prefix.
+    let count = unsafe { read_volatile(count_ptr) };
+    let rows = rows_ptr as *const PagingApertureRow;
+    let mut matched_index = None;
+    let mut matched_row = None;
+    for index in 0..count {
+        // SAFETY: index lies within the validated fixed-capacity registry.
+        let row = unsafe { read_volatile(rows.add(index as usize)) };
+        if row.root_physical == space.root_physical
+            && row.root_set_pointer == root_set_info
+            && row.capability == capability
+        {
+            matched_index = Some(index);
+            matched_row = Some(row);
+            break;
+        }
+    }
+    let Some(index) = matched_index else {
+        return ERROR_STALE;
+    };
+    let Some(row) = matched_row else {
+        return ERROR_STALE;
+    };
+    if row.root_generation != space_generation
+        || row.root_set_generation != root_set_generation
+        || row.manifest_generation != root_set_generation
+    {
+        return ERROR_STALE;
+    }
+
+    let (manifest_generation, manifest_count) = manifest_metadata();
+    if manifest_generation != row.manifest_generation
+        || row.manifest_hash != manifest_hash_address()
+        || row.manifest_count != manifest_count
+    {
+        return ERROR_MANIFEST;
+    }
+    if row.flags != ROW_BUILDING && row.flags != ROW_VERIFIED {
+        return ERROR_STALE;
+    }
+    // Validate the full hash table and its fingerprint before inspecting slots.
+    // SAFETY: manifest table is immutable under the held shared mutation lock.
+    let manifest = unsafe { paging_alias_manifest_validate() };
+    if manifest.success != 1 || manifest.value != row.manifest_fingerprint {
+        return ERROR_MANIFEST;
+    }
+
+    // Confirm that the exact target PAGING_INFO is still a valid inactive
+    // member of this sealed root set.
+    let space_context = unsafe { core::ptr::read(context as *const PagingSpaceContext) };
+    let target_info = space_context.target_paging_info;
+    if !aligned_record(target_info, size_of::<PagingInfo>()) {
+        return ERROR_STALE;
+    }
+    let target = unsafe { core::ptr::read(target_info as *const PagingInfo) };
+    if target.virtual_address_bits != row.virtual_address_bits {
+        return ERROR_STALE;
+    }
+    if root_set.count == 0
+        || root_set.count > root_set.capacity
+        || root_set.capacity > 64
+        || !aligned_record(
+            root_set.roots_pointer,
+            (root_set.capacity as usize).saturating_mul(size_of::<PagingRootDescriptor>()),
+        )
+    {
+        return ERROR_ROOT_SET;
+    }
+    let descriptors = root_set.roots_pointer as *const PagingRootDescriptor;
+    let mut target_is_inactive_member = false;
+    for descriptor_index in 0..root_set.count {
+        // SAFETY: root-set validator bounded and aligned this descriptor array.
+        let descriptor = unsafe { core::ptr::read(descriptors.add(descriptor_index as usize)) };
+        if descriptor.paging_info == target_info {
+            target_is_inactive_member = descriptor.flags == ROOT_DESCRIPTOR_VALID_INACTIVE;
+            break;
+        }
+    }
+    if !target_is_inactive_member {
+        return ERROR_ROOT_SET;
+    }
+
+    let manifest_slots = row.manifest_hash as *const u64;
+    let resolver = checked_table_resolver_address();
+    for slot in 0..MANIFEST_HASH_SLOTS {
+        // SAFETY: manifest validation proved this is the live 65,536-entry
+        // hash table, immutable while the mutation lock is held.
+        let entry = unsafe { read_volatile(manifest_slots.add(slot as usize)) };
+        let expected_physical = if entry == 0 {
+            None
+        } else {
+            if entry <= 1 {
+                return ERROR_VERIFY;
+            }
+            let physical = entry - 1;
+            if physical & (PAGE_SIZE - 1) != 0 {
+                return ERROR_VERIFY;
+            }
+            Some(physical)
+        };
+
+        let Some(offset) = slot.checked_mul(PAGE_SIZE) else {
+            return ERROR_VERIFY;
+        };
+        let Some(virtual_address) = row.virtual_base.checked_add(offset) else {
+            return ERROR_VERIFY;
+        };
+        let mut result = PagingResult::default();
+        // SAFETY: target paging info, resolver context, and output record stay
+        // live for this synchronous read-only checked page-table walk.
+        let walk_status = unsafe {
+            paging_walk_virtual(
+                target_info,
+                virtual_address,
+                resolver,
+                context,
+                &mut result,
+            )
+        };
+
+        match expected_physical {
+            Some(physical) => {
+                if walk_status != 0
+                    || result.physical_address != physical
+                    || result.page_size != PAGE_SIZE
+                    || result.effective_flags != (PAGING_RESULT_PRESENT | PAGING_RESULT_NO_EXECUTE)
+                    || result.leaf_entry & 0x19E != 0
+                    || result.leaf_entry & (1u64 << 63) == 0
+                {
+                    return ERROR_VERIFY;
+                }
+            }
+            None => {
+                if walk_status != ERROR_NOT_PRESENT {
+                    return ERROR_VERIFY;
+                }
+            }
+        }
+    }
+
+    // Revalidate root, space generation and complete manifest after all walks.
+    if unsafe { paging_root_set_validate_locked(root_set_info) } != 1 {
+        return ERROR_ROOT_SET;
+    }
+    let current_root_set = unsafe { core::ptr::read(root_set_info as *const PagingRootSetInfo) };
+    if current_root_set.generation != root_set_generation
+        || unsafe { paging_space_validate_pair(space_info, context) } != 0
+    {
+        return ERROR_STALE;
+    }
+    let current_space = unsafe { core::ptr::read(space_info as *const PagingSpaceInfo) };
+    if current_space.generation != space_generation {
+        return ERROR_STALE;
+    }
+    let final_manifest = unsafe { paging_alias_manifest_validate() };
+    if final_manifest.success != 1 || final_manifest.value != row.manifest_fingerprint {
+        return ERROR_MANIFEST;
+    }
+
+    if row.flags == ROW_BUILDING {
+        let state_ptr = registry_storage().0;
+        let rows_mut = rows_ptr as *mut PagingApertureRow;
+        unsafe { core::ptr::write_volatile(state_ptr, 2) };
+        core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+        let mut updated = row;
+        updated.flags = ROW_VERIFIED;
+        unsafe { core::ptr::write_volatile(rows_mut.add(index as usize), updated) };
         core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
         unsafe { core::ptr::write_volatile(state_ptr, REGISTRY_VALID) };
     }

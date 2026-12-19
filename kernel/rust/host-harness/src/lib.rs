@@ -108,18 +108,35 @@ pub extern "sysv64" fn paging_aperture_check_range(_root: u64, _base: u64, _leng
 }
 
 #[no_mangle]
+pub static mut paging_guard_host_walk_present_pa: u64 = 0x9000;
+
+#[no_mangle]
 pub extern "sysv64" fn paging_walk_virtual(
     _paging_info: u64,
     virtual_address: u64,
     _resolver: u64,
     _resolver_cookie: u64,
-    _result: u64,
+    result: *mut crate::records::PagingResult,
 ) -> u32 {
-    // SAFETY: host tests serialize access to the configured present leaf.
+    // SAFETY: host tests serialize access to the configured present leaf and
+    // pass a live output record for this synchronous page-table walk.
     let present = unsafe {
         core::ptr::read_volatile(core::ptr::addr_of!(paging_guard_host_walk_present_va))
     };
-    if present != 0 && present == virtual_address { 0 } else { 7 }
+    if present == 0 || present != virtual_address || result.is_null() {
+        return 7;
+    }
+    let physical = unsafe {
+        core::ptr::read_volatile(core::ptr::addr_of!(paging_guard_host_walk_present_pa))
+    };
+    let value = crate::records::PagingResult {
+        physical_address: physical,
+        page_size: 4096,
+        leaf_entry: (1u64 << 63) | 1,
+        effective_flags: 1 | 8,
+    };
+    unsafe { core::ptr::write_volatile(result, value) };
+    0
 }
 
 #[no_mangle]
