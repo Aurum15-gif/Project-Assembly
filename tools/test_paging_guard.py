@@ -1120,7 +1120,8 @@ class GuardSourceContractTests(unittest.TestCase):
         self.assertIn(".map_recover_rollback", block)
 
     def test_reserve_and_release_use_the_rust_ledger_predicate(self) -> None:
-        self.assertEqual(GUARD_REGISTRY_RUST.count("paging_guard_ledger_range_absent("), 2)
+        self.assertEqual(GUARD_REGISTRY_RUST.count("paging_guard_ledger_range_absent("), 1)
+        self.assertEqual(GUARD_REGISTRY_RUST.count("ledger_interval_is_absent("), 3)
         self.assertIn("EXTERN paging_guard_ledger_range_absent", PAGING_SPACE)
         self.assertNotIn("paging_guard_ledger_range_absent:", PAGING_SPACE)
 
