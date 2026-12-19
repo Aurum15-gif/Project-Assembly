@@ -15,8 +15,9 @@ if (( TRAMPOLINE_BYTES != 4096 )); then exit 1; fi
 cp "$BUILD/obj/ap-trampoline.bin" "$ESP/EFI/PROJECT/APTRAMP.BIN"
 nasm -f elf64 -I "$ROOT/" "$ROOT/kernel/entry.asm" -o "$BUILD/obj/kernel-entry.o"
 lld-link /subsystem:efi_application /out:"$ESP/EFI/BOOT/BOOTX64.EFI" "$BUILD/obj/bootloader.obj"
-ld.lld -T "$ROOT/kernel/linker.ld" --oformat=binary -Map "$BUILD/kernel.map" -o "$ESP/EFI/PROJECT/KERNEL.BIN" "$BUILD/obj/kernel-entry.o"
-ld.lld -T "$ROOT/kernel/linker.ld" --emit-relocs -Map "$BUILD/kernel-reloc.map" -o "$BUILD/kernel-reloc.elf" "$BUILD/obj/kernel-entry.o"
+(cd "$ROOT/kernel/rust" && CARGO_TARGET_DIR="$BUILD/rust-target" cargo build --release --locked --target x86_64-unknown-none)
+ld.lld -T "$ROOT/kernel/linker.ld" --oformat=binary -Map "$BUILD/kernel.map" -o "$ESP/EFI/PROJECT/KERNEL.BIN" "$BUILD/obj/kernel-entry.o" "$BUILD/obj/kernel-rust.a"
+ld.lld -T "$ROOT/kernel/linker.ld" --emit-relocs -Map "$BUILD/kernel-reloc.map" -o "$BUILD/kernel-reloc.elf" "$BUILD/obj/kernel-entry.o" "$BUILD/obj/kernel-rust.a"
 python3 "$ROOT/tools/check_relocations.py" "$BUILD/kernel-reloc.elf"
 python3 "$ROOT/tools/verify_artifacts.py"
 '''
@@ -32,7 +33,9 @@ class BuildManifestTests(unittest.TestCase):
         (root / "kernel").mkdir()
         (root / "include").mkdir()
         (root / "tools").mkdir()
-        for path in ("boot/uefi/bootloader.asm", "kernel/entry.asm", "kernel/linker.ld"):
+        (root / "kernel/rust").mkdir()
+        for path in ("boot/uefi/bootloader.asm", "kernel/entry.asm", "kernel/linker.ld",
+                     "kernel/rust/Cargo.toml", "kernel/rust/rust-toolchain.toml"):
             (root / path).write_text("; fixture\n")
         return root
 
@@ -55,6 +58,25 @@ class BuildManifestTests(unittest.TestCase):
         errors = audit_build_manifest(root, script)
         self.assertTrue(any("not linked" in item for item in errors))
 
+    def test_kernel_links_must_include_the_rust_archive(self) -> None:
+        root = self.make_root()
+        script = VALID_BUILD.replace(
+            '"$BUILD/obj/kernel-entry.o" "$BUILD/obj/kernel-rust.a"\npython3',
+            '"$BUILD/obj/kernel-entry.o"\npython3',
+        )
+        self.assertNotEqual(script, VALID_BUILD)
+        errors = audit_build_manifest(root, script)
+        self.assertTrue(any("Rust kernel archive" in item for item in errors))
+
+    def test_missing_rust_build_is_reported(self) -> None:
+        root = self.make_root()
+        script = "\n".join(line for line in VALID_BUILD.splitlines() if "cargo build" not in line)
+        errors = audit_build_manifest(root, script)
+        self.assertTrue(any("Rust kernel crate" in item for item in errors))
+        (root / "kernel/rust/rust-toolchain.toml").unlink()
+        errors = audit_build_manifest(root, VALID_BUILD)
+        self.assertTrue(any("rust-toolchain.toml" in item for item in errors))
+
     def test_unfinished_shell_continuation_is_reported(self) -> None:
         root = self.make_root()
         errors = audit_build_manifest(root, VALID_BUILD + "\nnasm -f elf64 " + chr(92))
@@ -63,8 +85,8 @@ class BuildManifestTests(unittest.TestCase):
     def test_unproduced_linker_object_is_reported(self) -> None:
         root = self.make_root()
         script = VALID_BUILD.replace(
-            '"$BUILD/obj/kernel-entry.o"\npython3 "$ROOT/tools/check_relocations.py"',
-            '"$BUILD/obj/kernel-entry.o" "$BUILD/obj/missing.o"\npython3 "$ROOT/tools/check_relocations.py"',
+            '"$BUILD/obj/kernel-entry.o" "$BUILD/obj/kernel-rust.a"\npython3 "$ROOT/tools/check_relocations.py"',
+            '"$BUILD/obj/kernel-entry.o" "$BUILD/obj/kernel-rust.a" "$BUILD/obj/missing.o"\npython3 "$ROOT/tools/check_relocations.py"',
         )
         errors = audit_build_manifest(root, script)
         self.assertTrue(any("not produced by NASM" in item for item in errors))

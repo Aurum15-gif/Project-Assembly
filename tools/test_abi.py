@@ -5,7 +5,9 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
-from check_abi import ROOT, _first_call_site, _labels, _macro_callers, _defines, audit
+import tempfile
+
+from check_abi import ROOT, _first_call_site, _labels, _macro_callers, _defines, audit, rust_exports
 
 
 class AbiAuditTests(unittest.TestCase):
@@ -14,6 +16,19 @@ class AbiAuditTests(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertGreaterEqual(global_count, 50)
         self.assertGreaterEqual(checked_calls, 40)
+
+    def test_rust_sysv_exports_resolve_nasm_externs(self) -> None:
+        self.assertIn("pcie_ecam_validate_physical_address", rust_exports())
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "lib.rs"
+            source.write_text(
+                '#[no_mangle]\npub unsafe extern "sysv64" fn exported_one(x: u64) -> u64 { x }\n'
+                '#[no_mangle]\n#[inline(never)]\npub extern "sysv64" fn exported_two() {}\n'
+                'pub extern "sysv64" fn not_exported() {}\n'
+                '#[no_mangle]\npub extern "C" fn other_abi() {}\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(set(rust_exports(Path(directory))), {"exported_one", "exported_two"})
 
     def test_misaligned_sysv_call_is_detected(self) -> None:
         lines = ["bad_entry:", "    call target", "target:", "    ret"]

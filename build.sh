@@ -50,6 +50,7 @@ python3 "$ROOT/tools/check_environment.py" --require-build
 require_tool nasm
 require_tool lld-link
 require_tool ld.lld
+require_tool cargo
 
 # Refuse ambiguous output paths and serialize builds. The existing build tree
 # is not touched until the complete staged build passes post-link validation.
@@ -79,12 +80,12 @@ BUILD="$STAGING_DIR"
 ESP="$BUILD/esp"
 mkdir -p "$BUILD/obj" "$ESP/EFI/BOOT" "$ESP/EFI/PROJECT"
 
-printf '[1/6] Assembling UEFI bootloader...\n'
+printf '[1/7] Assembling UEFI bootloader...\n'
 nasm -f win64 -I "$ROOT/boot/uefi/" -I "$ROOT/" \
     "$ROOT/boot/uefi/bootloader.asm" \
     -o "$BUILD/obj/bootloader.obj"
 
-printf '[2/6] Assembling the standalone AP trampoline image...\n'
+printf '[2/7] Assembling the standalone AP trampoline image...\n'
 nasm -f bin -I "$ROOT/" \
     "$ROOT/boot/ap_trampoline.asm" \
     -o "$BUILD/obj/ap-trampoline.bin"
@@ -95,12 +96,12 @@ if (( TRAMPOLINE_BYTES != 4096 )); then
 fi
 cp "$BUILD/obj/ap-trampoline.bin" "$ESP/EFI/PROJECT/APTRAMP.BIN"
 
-printf '[3/6] Linking UEFI application...\n'
+printf '[3/7] Linking UEFI application...\n'
 lld-link /nologo /subsystem:efi_application /entry:efi_main \
     /machine:x64 /nodefaultlib /fixed:no \
     /out:"$ESP/EFI/BOOT/BOOTX64.EFI" "$BUILD/obj/bootloader.obj"
 
-printf '[4/6] Assembling kernel...\n'
+printf '[4/7] Assembling kernel...\n'
 nasm -f elf64 -I "$ROOT/" -I "$ROOT/boot/uefi/" \
     "$ROOT/kernel/entry.asm" \
     -o "$BUILD/obj/kernel-entry.o"
@@ -207,9 +208,6 @@ nasm -f elf64 -I "$ROOT/" \
     "$ROOT/kernel/bus/pcie_ecam_address.asm" \
     -o "$BUILD/obj/kernel-pcie-ecam-address.o"
 nasm -f elf64 -I "$ROOT/" \
-    "$ROOT/kernel/bus/pcie_ecam_width.asm" \
-    -o "$BUILD/obj/kernel-pcie-ecam-width.o"
-nasm -f elf64 -I "$ROOT/" \
     "$ROOT/kernel/bus/pcie_ecam_uc.asm" \
     -o "$BUILD/obj/kernel-pcie-ecam-uc.o"
 nasm -f elf64 -I "$ROOT/" \
@@ -237,7 +235,18 @@ nasm -f elf64 -I "$ROOT/" \
     "$ROOT/kernel/firmware/aml.asm" \
     -o "$BUILD/obj/kernel-aml.o"
 
-printf '[5/6] Linking flat kernel image...\n'
+printf '[5/7] Building the Rust kernel crate...\n'
+# rust-toolchain.toml in kernel/rust pins the compiler; rustup selects it from
+# the working directory, so build from there.
+(
+    cd "$ROOT/kernel/rust"
+    CARGO_TARGET_DIR="$BUILD/rust-target" cargo build --release --locked \
+        --target x86_64-unknown-none
+)
+cp "$BUILD/rust-target/x86_64-unknown-none/release/libproject_assembly_kernel.a" \
+    "$BUILD/obj/kernel-rust.a"
+
+printf '[6/7] Linking flat kernel image...\n'
 ld.lld -T "$ROOT/kernel/linker.ld" --oformat=binary \
     -Map "$BUILD/kernel.map" \
     -o "$ESP/EFI/PROJECT/KERNEL.BIN" \
@@ -247,9 +256,10 @@ ld.lld -T "$ROOT/kernel/linker.ld" --oformat=binary \
     "$BUILD/obj/kernel-paging-commit.o" "$BUILD/obj/kernel-paging-commit-full.o" \
     "$BUILD/obj/kernel-paging-space.o" "$BUILD/obj/kernel-paging-unmap.o" "$BUILD/obj/kernel-paging-teardown.o" "$BUILD/obj/kernel-boot-map.o" "$BUILD/obj/kernel-address-space-build.o" \
     "$BUILD/obj/kernel-acpi.o" "$BUILD/obj/kernel-fadt.o" \
-    "$BUILD/obj/kernel-pci.o" "$BUILD/obj/kernel-pcie-ecam-address.o" "$BUILD/obj/kernel-pcie-ecam-width.o" "$BUILD/obj/kernel-pcie-ecam-uc.o" "$BUILD/obj/kernel-pcie-ecam-ownership.o" "$BUILD/obj/kernel-lapic-ownership.o" "$BUILD/obj/kernel-mmio-registry.o" "$BUILD/obj/kernel-pcie-ecam-auth.o" "$BUILD/obj/kernel-pcie-ecam-read.o" "$BUILD/obj/kernel-madt.o" "$BUILD/obj/kernel-mcfg.o" "$BUILD/obj/kernel-aml.o"
+    "$BUILD/obj/kernel-pci.o" "$BUILD/obj/kernel-pcie-ecam-address.o" "$BUILD/obj/kernel-pcie-ecam-uc.o" "$BUILD/obj/kernel-pcie-ecam-ownership.o" "$BUILD/obj/kernel-lapic-ownership.o" "$BUILD/obj/kernel-mmio-registry.o" "$BUILD/obj/kernel-pcie-ecam-auth.o" "$BUILD/obj/kernel-pcie-ecam-read.o" "$BUILD/obj/kernel-madt.o" "$BUILD/obj/kernel-mcfg.o" "$BUILD/obj/kernel-aml.o" \
+    "$BUILD/obj/kernel-rust.a"
 
-printf '[6/6] Linking relocation-preserving kernel ELF...\n'
+printf '[7/7] Linking relocation-preserving kernel ELF...\n'
 ld.lld -T "$ROOT/kernel/linker.ld" --emit-relocs \
     -Map "$BUILD/kernel-reloc.map" \
     -o "$BUILD/kernel-reloc.elf" \
@@ -259,7 +269,8 @@ ld.lld -T "$ROOT/kernel/linker.ld" --emit-relocs \
     "$BUILD/obj/kernel-paging-commit.o" "$BUILD/obj/kernel-paging-commit-full.o" \
     "$BUILD/obj/kernel-paging-space.o" "$BUILD/obj/kernel-paging-unmap.o" "$BUILD/obj/kernel-paging-teardown.o" "$BUILD/obj/kernel-boot-map.o" "$BUILD/obj/kernel-address-space-build.o" \
     "$BUILD/obj/kernel-acpi.o" "$BUILD/obj/kernel-fadt.o" \
-    "$BUILD/obj/kernel-pci.o" "$BUILD/obj/kernel-pcie-ecam-address.o" "$BUILD/obj/kernel-pcie-ecam-width.o" "$BUILD/obj/kernel-pcie-ecam-uc.o" "$BUILD/obj/kernel-pcie-ecam-ownership.o" "$BUILD/obj/kernel-lapic-ownership.o" "$BUILD/obj/kernel-mmio-registry.o" "$BUILD/obj/kernel-pcie-ecam-auth.o" "$BUILD/obj/kernel-pcie-ecam-read.o" "$BUILD/obj/kernel-madt.o" "$BUILD/obj/kernel-mcfg.o" "$BUILD/obj/kernel-aml.o"
+    "$BUILD/obj/kernel-pci.o" "$BUILD/obj/kernel-pcie-ecam-address.o" "$BUILD/obj/kernel-pcie-ecam-uc.o" "$BUILD/obj/kernel-pcie-ecam-ownership.o" "$BUILD/obj/kernel-lapic-ownership.o" "$BUILD/obj/kernel-mmio-registry.o" "$BUILD/obj/kernel-pcie-ecam-auth.o" "$BUILD/obj/kernel-pcie-ecam-read.o" "$BUILD/obj/kernel-madt.o" "$BUILD/obj/kernel-mcfg.o" "$BUILD/obj/kernel-aml.o" \
+    "$BUILD/obj/kernel-rust.a"
 python3 "$ROOT/tools/check_relocations.py" "$BUILD/kernel-reloc.elf"
 
 KERNEL_BYTES="$(wc -c < "$ESP/EFI/PROJECT/KERNEL.BIN")"

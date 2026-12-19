@@ -13,6 +13,7 @@ from collections.abc import Mapping
 REQUIRED_STEPS = (
     "bootstrap",
     "doctor",
+    "rust-toolchain",
     "audit",
     "boot-tests",
     "build-transaction",

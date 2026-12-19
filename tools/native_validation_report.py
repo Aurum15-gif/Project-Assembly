@@ -27,6 +27,7 @@ DEFAULT_BUILD_DIR = ROOT / "build"
 STEP_ENV = {
     "toolchain_bootstrap": "NATIVE_STEP_BOOTSTRAP",
     "environment_doctor": "NATIVE_STEP_DOCTOR",
+    "rust_toolchain": "NATIVE_STEP_RUST_TOOLCHAIN",
     "audit": "NATIVE_STEP_AUDIT",
     "boot_tests": "NATIVE_STEP_BOOT_TESTS",
     "build_transaction": "NATIVE_STEP_BUILD_TRANSACTION",
@@ -44,6 +45,7 @@ STEP_ENV = {
 
 TOOL_COMMANDS = {
     "nasm": ("nasm", ("-v",)),
+    "cargo": ("cargo", ("--version",)),
     "make": ("make", ("--version",)),
     "python3": ("python3", ("--version",)),
     "ld.lld": ("ld.lld", ("--version",)),

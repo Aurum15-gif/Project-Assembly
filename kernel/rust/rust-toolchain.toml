@@ -1,0 +1,6 @@
+# Pinned toolchain for the Project Assembly kernel crate. CI installs exactly
+# this channel and target with tools/install_rust_toolchain.sh.
+[toolchain]
+channel = "1.88.0"
+profile = "minimal"
+targets = ["x86_64-unknown-none"]

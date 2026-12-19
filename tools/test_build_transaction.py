@@ -76,6 +76,15 @@ class TransactionalBuildTests(unittest.TestCase):
             "else printf 'fake object' > \"$out\"; fi\n",
         )
         self._write_tool(
+            "cargo",
+            "#!/bin/sh\n"
+            "printf 'cargo %s\\n' \"$*\" >> \"$FAKE_TOOL_LOG\"\n"
+            "if [ \"${FAKE_CARGO_FAIL:-0}\" = 1 ]; then echo 'simulated cargo failure' >&2; exit 46; fi\n"
+            "archive=\"$CARGO_TARGET_DIR/x86_64-unknown-none/release/libproject_assembly_kernel.a\"\n"
+            "mkdir -p \"$(dirname \"$archive\")\"\n"
+            "printf 'fake rust archive' > \"$archive\"\n",
+        )
+        self._write_tool(
             "lld-link",
             "#!/bin/sh\n"
             "out=''\n"
@@ -145,6 +154,20 @@ class TransactionalBuildTests(unittest.TestCase):
         result = self._run_build(FAKE_NASM_FAIL_SOURCE="bootloader.asm")
 
         self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(sentinel.read_text(encoding="utf-8"), "known-good")
+        self._assert_no_temporary_build_paths()
+
+    def test_rust_build_failure_preserves_previous_build(self) -> None:
+        build = self.project / "build"
+        build.mkdir()
+        sentinel = build / "previous-build.txt"
+        sentinel.write_text("known-good", encoding="utf-8")
+
+        result = self._run_build(FAKE_CARGO_FAIL="1")
+
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("Building the Rust kernel crate", result.stdout)
+        self.assertNotIn("Linking flat kernel image", result.stdout)
         self.assertEqual(sentinel.read_text(encoding="utf-8"), "known-good")
         self._assert_no_temporary_build_paths()
 

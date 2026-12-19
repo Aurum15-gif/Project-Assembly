@@ -49,6 +49,9 @@ still NASM):
 
 Record each step's status here and in its progress note.
 
+Status: M636 adds the crate, toolchain and link step and ports
+`pcie_ecam_width`.
+
 ## Stage 3 implementation sequence
 
 M188 establishes bounded BSP TLB-IPI delivery and verifies real self-delivery.

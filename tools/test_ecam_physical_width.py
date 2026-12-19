@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Reference-model and source-contract tests for ECAM MAXPHYADDR validation."""
+"""Reference-model tests for ECAM MAXPHYADDR validation.
+
+The kernel implementation is Rust (kernel/rust/src/bus/pcie_ecam_width.rs,
+M636); its unit tests compare it with this model's rules under cargo test.
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -7,8 +11,6 @@ from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = (ROOT / "kernel/bus/pcie_ecam_width.asm").read_text(encoding="utf-8")
-BUILD = (ROOT / "build.sh").read_text(encoding="utf-8")
 UINT64_MAX = (1 << 64) - 1
 MAXPHYADDR_LEAF = 0x80000008
 MIN_PHYSICAL_ADDRESS_BITS = 36
@@ -76,32 +78,6 @@ class EcamPhysicalWidthReferenceTests(unittest.TestCase):
             with self.subTest(width=width):
                 cpu = CpuAddressCapabilities(MAXPHYADDR_LEAF, width)
                 self.assertTrue(address_fits_physical_width(cpu, 0xE0000000))
-
-
-class EcamPhysicalWidthAssemblyContractTests(unittest.TestCase):
-    def test_validator_is_linked_into_both_kernel_outputs(self) -> None:
-        self.assertIn('"$ROOT/kernel/bus/pcie_ecam_width.asm"', BUILD)
-        self.assertIn('"$BUILD/obj/kernel-pcie-ecam-width.o"', BUILD)
-        self.assertEqual(BUILD.count('"$BUILD/obj/kernel-pcie-ecam-width.o"'), 3)
-
-    def test_validator_uses_the_cpu_info_physical_width_field(self) -> None:
-        self.assertIn('%include "include/cpu_info.inc"', SOURCE)
-        self.assertIn('CPU_INFO.max_extended_leaf', SOURCE)
-        self.assertIn('CPU_INFO.physical_address_bits', SOURCE)
-        self.assertIn('cmp ecx, 36', SOURCE)
-        self.assertIn('cmp ecx, 52', SOURCE)
-
-    def test_validator_checks_half_open_address_range(self) -> None:
-        self.assertIn('shl rax, cl', SOURCE)
-        self.assertIn('cmp rsi, rax', SOURCE)
-        self.assertIn('jae .invalid', SOURCE)
-        self.assertIn('mov eax, 1', SOURCE)
-
-    def test_validator_never_maps_or_accesses_hardware(self) -> None:
-        code = "\n".join(line.split(";", 1)[0] for line in SOURCE.lower().splitlines())
-        for forbidden in ("in eax", "out dx", "wrmsr", "mov cr3", "invlpg", "movnti"):
-            self.assertNotIn(forbidden, code)
-        self.assertIn("does not create a", SOURCE)
 
 
 if __name__ == "__main__":

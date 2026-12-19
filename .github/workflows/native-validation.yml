@@ -40,6 +40,12 @@ jobs:
         # Install any missing build, QEMU, and OVMF prerequisites on the fresh hosted VM.
         run: sudo env APT_ACQUIRE_TIMEOUT=30 tools/bootstrap_toolchain.sh --apply
 
+      - name: Install pinned Rust toolchain
+        id: rust-toolchain
+        if: ${{ !cancelled() && (steps.scope.outputs.host == 'true' || steps.scope.outputs.boot == 'true') }}
+        continue-on-error: true
+        run: tools/install_rust_toolchain.sh
+
       - name: Report toolchain readiness
         id: doctor
         if: ${{ !cancelled() && (steps.scope.outputs.host == 'true' || steps.scope.outputs.boot == 'true') }}
@@ -176,6 +182,7 @@ jobs:
         env:
           NATIVE_STEP_BOOTSTRAP: ${{ steps.bootstrap.outcome }}
           NATIVE_STEP_DOCTOR: ${{ steps.doctor.outcome }}
+          NATIVE_STEP_RUST_TOOLCHAIN: ${{ steps.rust-toolchain.outcome }}
           NATIVE_STEP_AUDIT: ${{ steps.host-validation.outputs.audit || steps.host-validation.outcome }}
           NATIVE_STEP_BOOT_TESTS: ${{ steps.host-validation.outputs.boot_tests || steps.host-validation.outcome }}
           NATIVE_STEP_BUILD_TRANSACTION: ${{ steps.host-validation.outputs.build_transaction || steps.host-validation.outcome }}
@@ -244,6 +251,7 @@ jobs:
         env:
           NATIVE_STEP_BOOTSTRAP: ${{ steps.bootstrap.outcome }}
           NATIVE_STEP_DOCTOR: ${{ steps.doctor.outcome }}
+          NATIVE_STEP_RUST_TOOLCHAIN: ${{ steps.rust-toolchain.outcome }}
           NATIVE_STEP_AUDIT: ${{ steps.host-validation.outputs.audit || steps.host-validation.outcome }}
           NATIVE_STEP_BOOT_TESTS: ${{ steps.host-validation.outputs.boot_tests || steps.host-validation.outcome }}
           NATIVE_STEP_BUILD_TRANSACTION: ${{ steps.host-validation.outputs.build_transaction || steps.host-validation.outcome }}
@@ -260,16 +268,3 @@ jobs:
           NATIVE_SCOPE_HOST: ${{ steps.scope.outputs.host }}
           NATIVE_SCOPE_BOOT: ${{ steps.scope.outputs.boot }}
         run: python3 tools/check_ci_outcomes.py
-
-
-  # Transitional: main's Auto-merge script still requires a successful check
-  # with this name on the exact PR head. Lean proofs were retired when the
-  # owner moved Project Assembly to Rust (M635); remove this job once the
-  # updated Auto-merge script that no longer requires it is on main.
-  formal-verification:
-    name: Machine-checked Lean proofs and axiom audit
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - name: Record retired proof requirement
-        run: echo "Lean proofs were retired by owner decision (M635); nothing to check."

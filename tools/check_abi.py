@@ -31,6 +31,21 @@ _BINARY_OPS = {
 _UNARY_OPS = {ast.USub: operator.neg, ast.UAdd: operator.pos, ast.Invert: operator.invert}
 
 
+RUST_SOURCES = ROOT / "kernel" / "rust" / "src"
+_RUST_EXPORT = re.compile(
+    r'#\[no_mangle\]\s*(?:#\[[^\]]*\]\s*)*pub\s+(?:unsafe\s+)?extern\s+"sysv64"\s+fn\s+([A-Za-z_][A-Za-z0-9_]*)'
+)
+
+
+def rust_exports(root: Path = RUST_SOURCES) -> dict[str, list[Path]]:
+    """Symbols the Rust kernel crate exports to NASM callers (System V ABI)."""
+    exports: dict[str, list[Path]] = defaultdict(list)
+    for source in sorted(root.rglob("*.rs")) if root.is_dir() else ():
+        for name in _RUST_EXPORT.findall(source.read_text(encoding="utf-8")):
+            exports[name].append(source)
+    return exports
+
+
 @dataclass(frozen=True)
 class CallSite:
     source: Path
@@ -249,6 +264,9 @@ def audit() -> tuple[list[str], int, int]:
                 errors.append(f"{source.relative_to(ROOT)}: GLOBAL {symbol} has no matching label")
         for symbol in externs_found:
             all_externs[symbol].append(source)
+
+    for symbol, owners in sorted(rust_exports().items()):
+        all_globals[symbol].extend(owners)
 
     for symbol, owners in sorted(all_globals.items()):
         if len(owners) > 1:
