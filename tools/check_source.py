@@ -30,7 +30,6 @@ DIRECT_MAP_INSTALL = (ROOT / "kernel/mm/direct_map_install.asm").read_text()
 ADDRESS_SPACE_BUILD = (ROOT / "kernel/mm/address_space_build.asm").read_text()
 ADDRESS_SPACE_BUILD_ABI = (ROOT / "include/address_space_build.inc").read_text()
 CACHE_POLICY_INFO = (ROOT / "include/cache_policy.inc").read_text()
-CACHE_POLICY = (ROOT / "kernel/mm/cache_policy.asm").read_text()
 PAGING_INFO = (ROOT / "include/paging.inc").read_text()
 PAGING = (ROOT / "kernel/mm/paging.asm").read_text()
 PAGING_SPACE = (ROOT / "kernel/mm/paging_space.asm").read_text()
@@ -1495,47 +1494,8 @@ if "(1 << 8)" not in DIRECT_MAP_INSTALL:
 print("Direct-map installer: preflights exact 4-KiB/2-MiB leaf mix and table budget; builds and independently verifies only an inactive kernel-owned root; startup installs only into the inactive root; active CPU/TLB state remains untouched.")
 
 
-# Read-only PAT/MTRR capture and effective-WB proof gate the prospective
-# direct-map plan. The cache snapshot is never used to write cache state.
-for token in (
-    "GLOBAL cache_policy_capture", "GLOBAL cache_policy_verify_live_snapshot", "GLOBAL cache_policy_range_is_wb",
-    "rdmsr", "0x277", "0xFE", "0x2FF", "CACHE_POLICY_INFO.cr0_snapshot",
-    "CACHE_TYPE_UC_MINUS", "CACHE_POLICY_FLAG_PAT0_WB",
-    ".capture_variable_loop", ".wb_segment_loop",
-):
-    if token not in CACHE_POLICY:
-        raise AssertionError(f"Cache-policy verifier is missing: {token}")
-cache_policy_code = "\n".join(line.split(";", 1)[0] for line in CACHE_POLICY.splitlines())
-for forbidden in (r"\bwrmsr\b", r"\bmov\s+cr[0-4]\s*,", r"\binvlpg\b", r"\binvpcid\b"):
-    if re.search(forbidden, cache_policy_code, re.IGNORECASE):
-        raise AssertionError(f"Cache-policy verifier must be read-only: {forbidden}")
-cache_policy_live_code = CACHE_POLICY.split("cache_policy_verify_live_snapshot:", 1)[1].split("cache_policy_range_is_wb:", 1)[0]
-for token in (
-    "mov ecx, 0x277", "mov ecx, 0xFE", "mov ecx, 0x2FF",
-    "mov ecx, 0x250", "add ecx, 0x268", "add ecx, 0x200",
-    "CACHE_POLICY_INFO.fixed_mtrrs", "CACHE_MTRR_RANGE.base",
-    "CACHE_MTRR_RANGE.end", "CACHE_MTRR_RANGE.memory_type",
-    "CACHE_MTRR_RANGE.flags", "CACHE_POLICY_ERROR_MSR",
-):
-    if token not in cache_policy_live_code:
-        raise AssertionError(f"Live PAT/MTRR freshness verifier is missing: {token}")
-for forbidden in (r"\bwrmsr\b", r"\bmov\s+cr[0-4]\s*,", r"\binvlpg\b", r"\binvpcid\b"):
-    if re.search(forbidden, cache_policy_live_code, re.IGNORECASE):
-        raise AssertionError(f"Live PAT/MTRR freshness verifier must be read-only: {forbidden}")
 if "call cache_policy_range_is_wb" not in (ROOT / "kernel/mm/address_space_build.asm").read_text():
     raise AssertionError("Transition range walk does not require effective WB cache proof")
-if "test rax, ((1 << 29) | (1 << 30))" not in CACHE_POLICY or "test eax, (1 << 31)" not in CACHE_POLICY:
-    raise AssertionError("Cache policy must require CR0.PG and clear CR0.CD/NW")
-if ".wb_pat_wc:\n    ; PAT has its own WC encoding; MTRR_CAP.WC is unrelated to PAT entries.\n    jmp .wb_pat_type_ok" not in CACHE_POLICY:
-    raise AssertionError("PAT WC validation must not depend on MTRR WC capability")
-for label, end_label in (
-    (".capture_default_ok:", ".capture_fixed_done:"),
-    (".capture_fixed_type_loop:", ".capture_fixed_done:"),
-    (".capture_variable_type_ok:", ".capture_variable_next:"),
-):
-    body = CACHE_POLICY.split(label, 1)[1].split(end_label, 1)[0]
-    if "CACHE_TYPE_UC_MINUS" in body:
-        raise AssertionError(f"UC- is reserved in MTRRs and must not be accepted in {label}")
 cache_structs = {
     "CACHE_MTRR_RANGE": (24, {"base": 0, "end": 8, "memory_type": 16, "flags": 20}),
     "CACHE_POLICY_INFO": (152, {
@@ -1558,8 +1518,6 @@ for struct_name, (expected_size, expected_fields) in cache_structs.items():
         raise AssertionError(f"Unexpected {struct_name} layout: size={offset}, fields={actual}")
 if "CPU_FEAT_MTRR             18" not in CPU_INFO or "CPU_FEAT_PAT              19" not in CPU_INFO:
     raise AssertionError("CPU capability ABI lacks MTRR/PAT feature bits")
-if "kernel/mm/cache_policy.asm" not in BUILD or "kernel-cache-policy.o" not in BUILD:
-    raise AssertionError("Cache-policy module is not assembled and linked")
 if "tools/test_cache_policy.py" not in MAKEFILE or "tools/test_cache_policy.py" not in MAKEFILE.split("py_compile", 1)[1]:
     raise AssertionError("Cache-policy reference tests are not in make check/py_compile")
 if "DIRECT_MAP_FLAG_CACHE_WB_VERIFIED" not in DIRECT_MAP_INFO:

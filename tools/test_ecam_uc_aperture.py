@@ -10,7 +10,6 @@ from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-CACHE_SOURCE = (ROOT / "kernel/mm/cache_policy.asm").read_text(encoding="utf-8")
 CACHE_ABI = (ROOT / "include/cache_policy.inc").read_text(encoding="utf-8")
 MCFG_ABI = (ROOT / "include/mcfg_info.inc").read_text(encoding="utf-8")
 PAGING_ABI = (ROOT / "include/paging.inc").read_text(encoding="utf-8")
@@ -242,11 +241,6 @@ class EcamUcApertureAssemblyContractTests(unittest.TestCase):
     def test_tests_are_part_of_firmware_validation(self) -> None:
         self.assertIn('tools/test_ecam_uc_aperture.py', MAKEFILE)
         self.assertIn('python3 tools/test_ecam_uc_aperture.py', MAKEFILE)
-
-    def test_uc_range_verifier_has_no_page_table_activation(self) -> None:
-        cache_code = "\n".join(line.split(";", 1)[0] for line in CACHE_SOURCE.lower().splitlines())
-        for forbidden in ("wrmsr", "mov cr3", "invlpg"):
-            self.assertNotIn(forbidden, cache_code)
 
 
 if __name__ == "__main__":

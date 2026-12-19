@@ -219,7 +219,6 @@ mod kernel {
         fn paging_global_lock_is_owned() -> u32;
         fn paging_smp_mutations_allowed() -> u32;
         fn paging_root_set_validate_locked(info: *const PagingRootSetInfo) -> u32;
-        fn cache_policy_range_is_wb(cache: u64, physical: u64, length: u64) -> u32;
     }
 
     struct Kernel;
@@ -290,7 +289,7 @@ mod kernel {
                 if uc {
                     crate::cache_policy::cache_policy_range_is_uc(cache as *const _, physical, length)
                 } else {
-                    cache_policy_range_is_wb(cache, physical, length)
+                    crate::cache_policy::cache_policy_range_is_wb(cache as *const _, physical, length)
                 }
             }
         }
