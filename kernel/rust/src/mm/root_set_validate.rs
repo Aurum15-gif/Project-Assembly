@@ -54,7 +54,7 @@ pub fn cr3_mask(bits: u32) -> u64 {
 }
 
 /// Whether the paging record's flags agree with its captured control state.
-fn mode_valid(info: &PagingInfo) -> bool {
+pub(super) fn mode_valid(info: &PagingInfo) -> bool {
     if info.flags & PAGING_FLAG_VALID == 0 || info.reserved != 0 || info.flags & !KNOWN_FLAGS != 0 {
         return false;
     }
@@ -72,7 +72,7 @@ fn mode_valid(info: &PagingInfo) -> bool {
         && agrees(FLAG_GLOBAL_PAGES, info.cr4, CR4_PGE)
 }
 
-fn same_mode(a: &PagingInfo, b: &PagingInfo) -> bool {
+pub(super) fn same_mode(a: &PagingInfo, b: &PagingInfo) -> bool {
     a.cr0 == b.cr0
         && a.cr4 == b.cr4
         && a.efer == b.efer

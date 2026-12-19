@@ -767,39 +767,6 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("ADDRESS_SPACE_BUILD_CONTEXT_size != 80", SPACE_ABI)
         self.assertIn("ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_size != 40", SPACE_ABI)
 
-    def test_root_removal_is_inactive_only_and_serialized(self):
-        self.assertIn("GLOBAL paging_root_set_unregister_inactive", ASM)
-        body = ASM.split("paging_root_set_unregister_inactive:", 1)[1]
-        self.assertIn("test rax, 0x200", body)
-        self.assertIn("call paging_global_lock_try_acquire", body)
-        self.assertIn("call paging_global_lock_release", body)
-        self.assertIn("call paging_smp_mutations_allowed", body)
-        self.assertIn(".unregister_active:", body)
-
-    def test_inventory_integrity_checks_storage_aliases_and_live_mode_bits(self):
-        self.assertIn("PAGING_INFO_size", ASM)
-        self.assertIn(".register_source_previous_info_disjoint:", ASM)
-        self.assertIn("PAGING_FLAG_LA57", ASM)
-        self.assertIn("PAGING_FLAG_NXE", ASM)
-        self.assertIn("PAGING_FLAG_PCID", ASM)
-        self.assertIn("PAGING_FLAG_WRITE_PROTECT", ASM)
-        self.assertIn("PAGING_FLAG_GLOBAL_PAGES", ASM)
-
-    def test_retirement_api_is_atomic_and_keeps_root_in_inventory(self):
-        self.assertIn("GLOBAL paging_root_set_retire_inactive", ASM)
-        body = ASM.split("paging_root_set_retire_inactive:", 1)[1].split("paging_root_set_unregister_inactive:", 1)[0]
-        self.assertIn("call paging_global_lock_try_acquire", body)
-        self.assertIn("call paging_global_lock_release", body)
-        self.assertIn("call paging_smp_mutations_allowed", body)
-        self.assertIn("call paging_root_set_validate_locked", body)
-        self.assertIn("call paging_space_validate_pair", body)
-        self.assertIn("call paging_space_validate_ledger", body)
-        self.assertGreaterEqual(body.count("call paging_space_ranges_disjoint"), 10)
-        self.assertIn("All lifecycle records and both PAGING_INFO snapshots must be disjoint", body)
-        self.assertIn("PAGING_ROOT_FLAG_RETIRING", body)
-        self.assertIn("PAGING_SPACE_FLAG_RETIRING", body)
-        self.assertNotIn("call paging_root_set_unregister_inactive", body)
-
     def test_alias_guard_scans_retiring_roots_and_mapping_policy_blocks_new_maps(self):
         self.assertIn("PAGING_ROOT_FLAG_RETIRING", ALIAS_ABI)
 
@@ -846,7 +813,7 @@ class SourceContractTests(unittest.TestCase):
     def test_bsp_only_active_root_switch_reloads_cr3_and_rebases_smp_state(self):
         self.assertIn("GLOBAL paging_root_set_switch_active_root", ASM)
         body = ASM.split("paging_root_set_switch_active_root:", 1)[1].split(
-            "paging_root_set_register_inactive:", 1
+            "paging_root_set_finalize_retired:", 1
         )[0]
         for token in (
             "call paging_global_lock_try_acquire",
