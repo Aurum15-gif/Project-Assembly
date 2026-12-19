@@ -7,11 +7,9 @@ from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-ASM = (ROOT / "kernel/mm/paging_teardown.asm").read_text()
 ABI = (ROOT / "include/paging_teardown.inc").read_text()
 UNMAP = (ROOT / "kernel/mm/paging_unmap.asm").read_text()
 FINALIZER = (ROOT / "kernel/mm/paging_root_set.asm").read_text()
-BUILD = (ROOT / "build.sh").read_text()
 MAKE = (ROOT / "Makefile").read_text()
 KERNEL = (ROOT / "kernel/entry.asm").read_text()
 DOC_PATH = ROOT / "docs/PAGING_TEARDOWN.md"
@@ -282,19 +280,13 @@ class TeardownReferenceTests(unittest.TestCase):
 
 
 class TeardownSourceContractTests(unittest.TestCase):
-    def test_export_and_dependencies_are_present(self):
-        for token in ("GLOBAL paging_space_teardown_step", "EXTERN paging_space_unmap_page",
-                      "EXTERN paging_root_set_finalize_retired"):
-            self.assertIn(token, ASM)
+    """The controller is Rust (kernel/rust/src/mm/teardown.rs, M667); its
+    behavior is covered by the Rust unit tests and the model above."""
 
     def test_bounded_budget_and_progress_states_are_declared(self):
         self.assertIn("PAGING_SPACE_TEARDOWN_MAX_PAGES_PER_STEP 256", ABI)
         self.assertIn("PAGING_TEARDOWN_STATE_IN_PROGRESS", ABI)
         self.assertIn("PAGING_TEARDOWN_STATE_BLOCKED", ABI)
-
-    def test_build_manifest_links_teardown_object_into_both_kernels(self):
-        self.assertIn("kernel/mm/paging_teardown.asm", BUILD)
-        self.assertEqual(BUILD.count('"$BUILD/obj/kernel-paging-teardown.o"'), 3)
 
     def test_makefile_runs_suite_once_and_compiles_it(self):
         self.assertIn("tools/test_paging_teardown.py", MAKE)
@@ -308,51 +300,13 @@ class TeardownSourceContractTests(unittest.TestCase):
         self.assertIn("4-KiB", body)
 
     def test_existing_unmap_and_root_finalizer_remain_the_authorities(self):
-        self.assertIn("call paging_space_unmap_page", ASM)
-        self.assertIn("call paging_root_set_finalize_retired", ASM)
         self.assertIn("GLOBAL paging_space_unmap_page", UNMAP)
         self.assertIn("GLOBAL paging_root_set_finalize_retired", FINALIZER)
-
-    def test_finalizer_only_runs_after_empty_ledger(self):
-        empty = ASM.index(".ledger_empty:")
-        finalize = ASM.index("call paging_root_set_finalize_retired")
-        self.assertGreater(finalize, empty)
-        before = ASM[:finalize]
-        self.assertIn("cmp dword [r13 + PAGING_SPACE_INFO.mapping_count], 0", before)
-
-    def test_release_failure_prevents_finalization(self):
-        self.assertIn("PAGING_SPACE_INFO.table_page_release_failures", ASM)
-        self.assertIn("PAGING_TEARDOWN_STATUS_LEAKED", ASM)
-
-    def test_huge_or_untracked_leaves_are_not_claimed_as_complete(self):
-        self.assertIn("PAGING_TEARDOWN_STATUS_RESIDUAL", ASM)
-        self.assertIn("PAGING_TEARDOWN_STATUS_UNSUPPORTED", ASM)
-        self.assertIn("root stays registered and allocated", ASM)
-
-    def test_root_descriptor_array_cannot_overlap_unmap_context(self):
-        self.assertIn(
-            "TD_DISJOINT [rsp + TD_LOCAL_ROOTS], [rsp + TD_LOCAL_ROOT_BYTES], r15, PAGING_SPACE_UNMAP_CONTEXT_size",
-            ASM,
-        )
-
-    def test_root_inventory_is_revalidated_between_unmap_steps(self):
-        snapshot = ASM.split(".snapshot_next:", 1)[1].split(".snapshot_ready:", 1)[0]
-        self.assertIn("call paging_root_set_validate_locked", snapshot)
-
-    def test_table_release_failure_sets_a_specific_detail(self):
-        leak = ASM.split(".leaked_error_nolock:", 1)[1].split(".finalize_error:", 1)[0]
-        self.assertIn("PAGING_SPACE_ERROR_UNMAP_TABLE", leak)
-
-    def test_mapping_lookup_errors_are_not_misclassified_as_unsupported(self):
-        unmap_error = ASM.split(".unmap_error:", 1)[1].split(".unmap_unsupported:", 1)[0]
-        self.assertNotIn("PAGING_SPACE_ERROR_MAPPING", unmap_error)
-        self.assertIn("PAGING_SPACE_ERROR_UNMAP_POLICY", unmap_error)
 
     def test_orchestrator_is_not_called_from_startup(self):
         self.assertNotIn("call paging_space_teardown_step", KERNEL)
 
     def test_data_and_caller_metadata_are_not_released(self):
-        self.assertNotIn("page_allocator_release", ASM)
         self.assertIn("never releases mapped data pages", ABI)
 
 

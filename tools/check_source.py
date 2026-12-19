@@ -40,7 +40,6 @@ PAGING_SPACE = (ROOT / "kernel/mm/paging_space.asm").read_text()
 PAGING_UNMAP = (ROOT / "kernel/mm/paging_unmap.asm").read_text()
 PAGING_ROOT_SET = (ROOT / "kernel/mm/paging_root_set.asm").read_text()
 PAGING_ROOT_SET_ABI = (ROOT / "include/paging_root_set.inc").read_text()
-PAGING_TEARDOWN = (ROOT / "kernel/mm/paging_teardown.asm").read_text()
 PAGING_TEARDOWN_ABI = (ROOT / "include/paging_teardown.inc").read_text()
 BOOT_MAP_INFO = (ROOT / "include/boot_map.inc").read_text()
 BOOT_MAP = (ROOT / "kernel/mm/boot_map.asm").read_text()
@@ -2087,23 +2086,11 @@ print("Paging root inventory: inherited root is validated and sealed before empt
 # Bounded address-space teardown is an opt-in coordinator around the existing
 # one-page unmap and retired-root finalizer. It must never replace either
 # subsystem's ownership/validation contract or be activated during startup.
-if "kernel/mm/paging_teardown.asm" not in BUILD or "kernel-paging-teardown.o" not in BUILD:
-    raise AssertionError("Address-space teardown coordinator is not assembled and linked")
-if BUILD.count('"$BUILD/obj/kernel-paging-teardown.o"') != 3:
-    raise AssertionError("Address-space teardown coordinator must be linked into both kernel outputs")
-for token in (
-    "GLOBAL paging_space_teardown_step",
-    "call paging_space_unmap_page",
-    "call paging_root_set_finalize_retired",
-    "PAGING_SPACE_FLAG_RETIRING",
-    "PAGING_SPACE_TEARDOWN_MAX_PAGES_PER_STEP",
-    "PAGING_TEARDOWN_STATUS_RESIDUAL",
-    "PAGING_TEARDOWN_STATUS_UNSUPPORTED",
-    "PAGING_SPACE_INFO.table_page_release_failures",
-    "TD_DISJOINT [rsp + TD_LOCAL_ROOTS], [rsp + TD_LOCAL_ROOT_BYTES], r15, PAGING_SPACE_UNMAP_CONTEXT_size",
-):
-    if token not in PAGING_TEARDOWN and token not in PAGING_TEARDOWN_ABI:
-        raise AssertionError(f"Address-space teardown is missing safety contract {token}")
+# M667: the coordinator is Rust (kernel/rust/src/mm/teardown.rs).
+for token in ("PAGING_SPACE_TEARDOWN_MAX_PAGES_PER_STEP", "PAGING_TEARDOWN_STATUS_RESIDUAL",
+              "PAGING_TEARDOWN_STATUS_UNSUPPORTED"):
+    if token not in PAGING_TEARDOWN_ABI:
+        raise AssertionError(f"Address-space teardown ABI is missing {token}")
 if "call paging_space_teardown_step" in KERNEL:
     raise AssertionError("Address-space teardown must remain opt-in and disconnected from startup")
 if "tools/test_paging_teardown.py" not in MAKEFILE:

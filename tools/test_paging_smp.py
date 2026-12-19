@@ -777,7 +777,7 @@ class SourceContractTests(unittest.TestCase):
             "kernel/mm/paging_unmap.asm", "kernel/mm/paging_root_set.asm",
             "kernel/mm/paging_space.asm", "kernel/mm/paging_alias_guard.asm",
             "kernel/mm/mmio_registry.asm",
-            "kernel/mm/page_allocator.asm", "kernel/mm/paging_teardown.asm",
+            "kernel/mm/page_allocator.asm",
         ):
             text = (ROOT / rel).read_text()
             self.assertTrue(
