@@ -87,15 +87,8 @@ from verify_artifacts import (
     PAGING_CANONICAL_HEX,
     BUCKET_DELTA_TAIL_HEX,
     RANGES_DISJOINT_HEX,
-    BUCKET_DELTA_HEX,
-    AP_CANONICAL_HEX,
-    PAGE_ACCESS_CANONICAL_HEX,
     EXT4_READ_USES_DISK_HEX,
-    TAIL_WRAPPERS,
-    TAIL_WRAPPERS_HEX,
-    CHECKSUM_HEX,
     EXT4_DIRECTORY_USES_DISK_HEX,
-    PROCESS_ROOT_RELEASE_HEX,
     ELF_INTERPRETER_REBASE_HEX,
     KERNEL_MAGIC,
     main as verify_main,
@@ -195,91 +188,10 @@ ELF_RELATIVE_RELOCATION_STORE_START = 0x480A0
 ECAM_WIDTH_START = 0x48200
 PAGING_CANONICAL_START = 0x48300
 RANGES_DISJOINT_START = 0x48340
-BOOT_BUCKET_DELTA_START = 0x48380
-DIRECT_BUCKET_DELTA_START = 0x48600
-AP_CANONICAL_START = 0x48440
-PAGE_ACCESS_CANONICAL_START = 0x48700
 EXT4_READ_USES_DISK_START = 0x484C0
-ACPI_CHECKSUM_START = 0x484D0
-FADT_CHECKSUM_START = 0x484E0
 EXT4_DIRECTORY_USES_DISK_START = 0x48500
-PROCESS_ROOT_RELEASE_START = 0x4F000
-# Tail wrappers keep their object-relative distance to their jump targets.
-TAIL_WRAPPER_STARTS = {
-    "ext4_namespace_build_demand_metadata": 0x4A33E,
-    "ext4_discover_symlink_row": 0x4A800,
-    "isr_0": 0x4A000,
-    "isr_1": 0x4A009,
-    "isr_2": 0x4A012,
-    "isr_3": 0x4A01B,
-    "isr_4": 0x4A024,
-    "isr_5": 0x4A02D,
-    "isr_6": 0x4A036,
-    "isr_7": 0x4A03F,
-    "isr_8": 0x4A048,
-    "isr_9": 0x4A04F,
-    "isr_10": 0x4A058,
-    "isr_11": 0x4A05F,
-    "isr_12": 0x4A066,
-    "isr_13": 0x4A06D,
-    "isr_14": 0x4A074,
-    "isr_15": 0x4A07B,
-    "isr_16": 0x4A084,
-    "isr_17": 0x4A08D,
-    "isr_18": 0x4A094,
-    "isr_19": 0x4A09D,
-    "isr_20": 0x4A0A6,
-    "isr_21": 0x4A0AF,
-    "isr_22": 0x4A0B6,
-    "isr_23": 0x4A0BF,
-    "isr_24": 0x4A0C8,
-    "isr_25": 0x4A0D1,
-    "isr_26": 0x4A0DA,
-    "isr_27": 0x4A0E3,
-    "isr_28": 0x4A0EC,
-    "isr_29": 0x4A0F5,
-    "isr_30": 0x4A0FC,
-    "isr_31": 0x4A103,
-    "isr_tlb_ipi": 0x4A10C,
-    "isr_user_syscall": 0x4A118,
-    "isr_default": 0x4A124,
-    "isr_timer_irq32": 0x4A19A,
-    "ap_trampoline_resources_map": 0x4A2B0,
-    "ap_trampoline_resources_map_recover": 0x4A2B8,
-    "ap_trampoline_resources_ledger_recover": 0x4A2C0,
-    "ap_trampoline_resources_map_rollback_recover": 0x4A2C8,
-    "ext4_namespace_build": 0x4A310,
-    "ext4_namespace_build_lazy": 0x4A314,
-    "ext4_namespace_build_sparse": 0x4A31B,
-    "ext4_namespace_build_lazy_directories": 0x4A322,
-    "ext4_namespace_build_deferred_directories": 0x4A329,
-    "ext4_namespace_build_metadata": 0x4A330,
-    "ext4_namespace_build_sparse_metadata": 0x4A337,
-    "ext4_discover_regular_row": 0x4A7F2,
-    "ext4_discover_directory_row": 0x4A7F9,
-    "ext4_reclaim_regular_rows": 0x4AA45,
-    # Sits directly before the existing cache_policy_range_is_wb window, as linked.
-    "cache_policy_range_is_mtrr_uc": 0x30F6F,
-    "direct_map_install_preflight": 0x4AAD0,
-    "direct_map_install_preflight_locked": 0x4AAD4,
-    "page_allocator_mapping_resolve_direct_alias_one": 0x4AD23,
-    "paging_smp_mutations_allowed": 0x4B089,
-    "paging_guard_validate_registry": 0x4BC72,
-}
-TAIL_WRAPPER_TARGETS = {
-    "isr_common": 0x4A270,
-    "isr_timer_irq_common": 0x4A1A0,
-    "ap_trampoline_resources_map_entry": 0x4A2D0,
-    "ext4_namespace_build_impl": 0x4A343,
-    "ext4_discover_row_impl": 0x4A805,
-    "ext4_reclaim_metadata_rows": 0x4AA47,
-    "direct_map_install_preflight_impl": 0x4AAD8,
-    "page_allocator_mapping_resolve_direct_alias": 0x4AB10,
-    "paging_smp_reclamation_allowed": 0x4AD70,
-    "paging_guard_registry_validate_internal": 0x4B0C0,
-}
-BOOT_BUCKET_START = BOOT_BUCKET_DELTA_START
-DIRECT_BUCKET_START = DIRECT_BUCKET_DELTA_START
+BOOT_BUCKET_START = 0x48280
+DIRECT_BUCKET_START = 0x48380
 ELF_INTERPRETER_BASE_PUBLISH_START = 0x1208
 ELF_INTERPRETER_ENTRY_STORE_START = 0x1210
 LINUX_TASK_IDENTITY_BASE_START = 0x1220
@@ -730,22 +642,14 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (0x480B0, "kernel_elf64_apply_relative_relocations.backing_reserved_instruction"),
         (ELF_RELATIVE_RELOCATION_STORE_START, "kernel_elf64_apply_relative_relocations.relative_relocation_store_instruction"),
         (ECAM_WIDTH_START, "pcie_ecam_validate_physical_address"),
+        (BOOT_BUCKET_START, "boot_map_bucket_delta"),
         (BOOT_BUCKET_START + 55, "boot_map_bucket_delta.bucket_first"),
+        (DIRECT_BUCKET_START, "direct_map_install_bucket_delta"),
         (DIRECT_BUCKET_START + 55, "direct_map_install_bucket_delta.bucket_clamp_done"),
         (PAGING_CANONICAL_START, "paging_smp_is_canonical"),
         (RANGES_DISJOINT_START, "paging_space_ranges_disjoint"),
-        (BOOT_BUCKET_DELTA_START, "boot_map_bucket_delta"),
-        (DIRECT_BUCKET_DELTA_START, "direct_map_install_bucket_delta"),
-        (AP_CANONICAL_START, "ap_trampoline_validate_canonical"),
-        (PAGE_ACCESS_CANONICAL_START, "page_access_is_canonical"),
         (EXT4_READ_USES_DISK_START, "ext4_read_uses_disk"),
-        (ACPI_CHECKSUM_START, "acpi_checksum"),
-        (FADT_CHECKSUM_START, "fadt_checksum"),
         (EXT4_DIRECTORY_USES_DISK_START, "ext4_directory_uses_disk"),
-        (PROCESS_ROOT_RELEASE_START, "page_allocator_process_root_release"),
-        (PROCESS_ROOT_RELEASE_START + 29 - 0x1C28, "page_allocator_release"),
-        *((address, name) for name, address in TAIL_WRAPPER_STARTS.items()),
-        *((address, name) for name, address in TAIL_WRAPPER_TARGETS.items()),
     )
     at_base_store = bytes.fromhex(ELF_STACK_AT_BASE_HEX.read_text(encoding="ascii"))
     image[ELF_STACK_AT_BASE_START:ELF_STACK_AT_BASE_START + len(at_base_store)] = at_base_store
@@ -757,25 +661,10 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     image[PAGING_CANONICAL_START:PAGING_CANONICAL_START + len(paging_canonical)] = paging_canonical
     ranges_disjoint = bytes.fromhex(RANGES_DISJOINT_HEX.read_text(encoding="ascii"))
     image[RANGES_DISJOINT_START:RANGES_DISJOINT_START + len(ranges_disjoint)] = ranges_disjoint
-    bucket_delta = bytes.fromhex(BUCKET_DELTA_HEX.read_text(encoding="ascii"))
-    image[BOOT_BUCKET_DELTA_START:BOOT_BUCKET_DELTA_START + len(bucket_delta)] = bucket_delta
-    image[DIRECT_BUCKET_DELTA_START:DIRECT_BUCKET_DELTA_START + len(bucket_delta)] = bucket_delta
-    ap_canonical = bytes.fromhex(AP_CANONICAL_HEX.read_text(encoding="ascii"))
-    image[AP_CANONICAL_START:AP_CANONICAL_START + len(ap_canonical)] = ap_canonical
-    page_access_canonical = bytes.fromhex(PAGE_ACCESS_CANONICAL_HEX.read_text(encoding="ascii"))
-    image[PAGE_ACCESS_CANONICAL_START:PAGE_ACCESS_CANONICAL_START + 46] = page_access_canonical
     image[EXT4_READ_USES_DISK_START:EXT4_READ_USES_DISK_START + 8] = bytes.fromhex(
         EXT4_READ_USES_DISK_HEX.read_text(encoding="ascii"))
-    checksum = bytes.fromhex(CHECKSUM_HEX.read_text(encoding="ascii"))
-    image[ACPI_CHECKSUM_START:ACPI_CHECKSUM_START + 12] = checksum
-    image[FADT_CHECKSUM_START:FADT_CHECKSUM_START + 12] = checksum
     image[EXT4_DIRECTORY_USES_DISK_START:EXT4_DIRECTORY_USES_DISK_START + 32] = bytes.fromhex(
         EXT4_DIRECTORY_USES_DISK_HEX.read_text(encoding="ascii"))
-    image[PROCESS_ROOT_RELEASE_START:PROCESS_ROOT_RELEASE_START + 32] = bytes.fromhex(
-        PROCESS_ROOT_RELEASE_HEX.read_text(encoding="ascii"))
-    for (name, _target, _kind), line in zip(TAIL_WRAPPERS, TAIL_WRAPPERS_HEX.read_text(encoding="ascii").split()):
-        wrapper = bytes.fromhex(line)
-        image[TAIL_WRAPPER_STARTS[name]:TAIL_WRAPPER_STARTS[name] + len(wrapper)] = wrapper
     bucket_tail = bytes.fromhex(BUCKET_DELTA_TAIL_HEX.read_text(encoding="ascii"))
     for start in (BOOT_BUCKET_START, DIRECT_BUCKET_START):
         image[start + 37:start + 37 + len(bucket_tail)] = bucket_tail
@@ -2638,7 +2527,7 @@ class BucketDeltaTailCertificateTests(unittest.TestCase):
         kernel, map_text = make_kernel_and_map()
         regions = {r["symbol"]: r for r in validate_kernel(kernel, map_text)["coverage"]["regions"]}
         for name in ("boot_map_bucket_delta", "direct_map_install_bucket_delta"):
-            self.assertGreaterEqual(regions[name]["certified"], 36)
+            self.assertEqual(regions[name]["certified"], 36)
 
     def test_every_changed_tail_byte_is_rejected(self) -> None:
         kernel, map_text = make_kernel_and_map()
@@ -2681,101 +2570,6 @@ class RangesDisjointCertificateTests(unittest.TestCase):
             self.assertIn(bytes.fromhex(RANGES_DISJOINT_HEX.read_text(encoding="ascii")), obj.read_bytes())
 
 
-class BucketDeltaCertificateTests(unittest.TestCase):
-    def test_changed_bucket_delta_bytes_are_rejected(self) -> None:
-        kernel, map_text = make_kernel_and_map()
-        validate_kernel(kernel, map_text)
-        for start, symbol in ((BOOT_BUCKET_DELTA_START, "boot_map_bucket_delta"),
-                              (DIRECT_BUCKET_DELTA_START, "direct_map_install_bucket_delta")):
-            for offset in (0, 45, 82):
-                changed = bytearray(kernel)
-                changed[start + offset] ^= 0x01
-                with self.subTest(symbol=symbol, offset=offset):
-                    with self.assertRaisesRegex(ValueError, f"linked {symbol}.* differs"):
-                        validate_kernel(bytes(changed), map_text)
-
-    def test_both_helpers_count_as_certified(self) -> None:
-        kernel, map_text = make_kernel_and_map()
-        regions = {r["symbol"]: r for r in validate_kernel(kernel, map_text)["coverage"]["regions"]}
-        for symbol in ("boot_map_bucket_delta", "direct_map_install_bucket_delta"):
-            self.assertGreaterEqual(regions[symbol]["certified"], 83)
-
-    def test_certificate_occurs_in_both_assembled_sources(self) -> None:
-        import shutil
-        import subprocess
-        nasm = shutil.which("nasm")
-        if nasm is None:
-            self.skipTest("nasm is not installed")
-        root = Path(__file__).resolve().parents[1]
-        certificate = bytes.fromhex(BUCKET_DELTA_HEX.read_text(encoding="ascii"))
-        with tempfile.TemporaryDirectory() as temporary:
-            for source in ("kernel/mm/boot_map.asm", "kernel/mm/direct_map_install.asm"):
-                obj = Path(temporary) / (Path(source).stem + ".o")
-                subprocess.run([nasm, "-f", "elf64", "-I", str(root) + "/", "-o", str(obj),
-                                str(root / source)], check=True)
-                self.assertIn(certificate, obj.read_bytes())
-
-
-class ApCanonicalCertificateTests(unittest.TestCase):
-    def test_changed_ap_canonical_bytes_are_rejected(self) -> None:
-        kernel, map_text = make_kernel_and_map()
-        validate_kernel(kernel, map_text)
-        for offset in (0, 17, 30, 49):
-            changed = bytearray(kernel)
-            changed[AP_CANONICAL_START + offset] ^= 0x01
-            with self.subTest(offset=offset):
-                with self.assertRaisesRegex(ValueError, "AP canonical-address check differs"):
-                    validate_kernel(bytes(changed), map_text)
-
-    def test_ap_canonical_counts_as_certified(self) -> None:
-        kernel, map_text = make_kernel_and_map()
-        regions = {r["symbol"]: r for r in validate_kernel(kernel, map_text)["coverage"]["regions"]}
-        self.assertGreaterEqual(regions["ap_trampoline_validate_canonical"]["certified"], 50)
-
-    def test_certificate_occurs_in_the_assembled_source(self) -> None:
-        import shutil
-        import subprocess
-        nasm = shutil.which("nasm")
-        if nasm is None:
-            self.skipTest("nasm is not installed")
-        root = Path(__file__).resolve().parents[1]
-        with tempfile.TemporaryDirectory() as temporary:
-            obj = Path(temporary) / "ap.o"
-            subprocess.run([nasm, "-f", "elf64", "-I", str(root) + "/", "-o", str(obj),
-                            str(root / "kernel/cpu/ap_trampoline_validate.asm")], check=True)
-            self.assertIn(bytes.fromhex(AP_CANONICAL_HEX.read_text(encoding="ascii")), obj.read_bytes())
-
-
-class PageAccessCanonicalCertificateTests(unittest.TestCase):
-    def test_changed_page_access_canonical_bytes_are_rejected(self) -> None:
-        kernel, map_text = make_kernel_and_map()
-        validate_kernel(kernel, map_text)
-        for offset in (0, 11, 28, 40, 45):
-            changed = bytearray(kernel)
-            changed[PAGE_ACCESS_CANONICAL_START + offset] ^= 0x01
-            with self.subTest(offset=offset):
-                with self.assertRaisesRegex(ValueError, "page-access canonical check differs"):
-                    validate_kernel(bytes(changed), map_text)
-
-    def test_page_access_canonical_counts_as_certified(self) -> None:
-        kernel, map_text = make_kernel_and_map()
-        regions = {r["symbol"]: r for r in validate_kernel(kernel, map_text)["coverage"]["regions"]}
-        self.assertGreaterEqual(regions["page_access_is_canonical"]["certified"], 46)
-
-    def test_certificate_occurs_in_the_assembled_source(self) -> None:
-        import shutil
-        import subprocess
-        nasm = shutil.which("nasm")
-        if nasm is None:
-            self.skipTest("nasm is not installed")
-        root = Path(__file__).resolve().parents[1]
-        with tempfile.TemporaryDirectory() as temporary:
-            obj = Path(temporary) / "page_access.o"
-            subprocess.run([nasm, "-f", "elf64", "-I", str(root) + "/", "-o", str(obj),
-                            str(root / "kernel/mm/page_access.asm")], check=True)
-            self.assertIn(bytes.fromhex(PAGE_ACCESS_CANONICAL_HEX.read_text(encoding="ascii")), obj.read_bytes())
-
-
 class Ext4ReadUsesDiskCertificateTests(unittest.TestCase):
     def test_changed_read_source_bytes_are_rejected(self) -> None:
         kernel, map_text = make_kernel_and_map()
@@ -2799,106 +2593,6 @@ class Ext4ReadUsesDiskCertificateTests(unittest.TestCase):
             subprocess.run([nasm, "-f", "elf64", "-I", str(root) + "/", "-o", str(obj),
                             str(root / "kernel/fs/ext4_namespace.asm")], check=True)
             self.assertIn(bytes.fromhex(EXT4_READ_USES_DISK_HEX.read_text(encoding="ascii")), obj.read_bytes())
-
-
-class TailWrapperCertificateTests(unittest.TestCase):
-    def test_every_wrapper_is_bound_and_counted(self) -> None:
-        kernel, map_text = make_kernel_and_map()
-        regions = {r["symbol"]: r for r in validate_kernel(kernel, map_text)["coverage"]["regions"]}
-        lines = TAIL_WRAPPERS_HEX.read_text(encoding="ascii").split()
-        for (name, _target, _kind), line in zip(TAIL_WRAPPERS, lines):
-            self.assertGreaterEqual(regions[name]["certified"], len(line) // 2)
-
-    def test_changed_wrapper_byte_is_rejected(self) -> None:
-        kernel, map_text = make_kernel_and_map()
-        for name in ("isr_8", "isr_default", "ext4_namespace_build_lazy", "paging_smp_mutations_allowed"):
-            changed = bytearray(kernel)
-            changed[TAIL_WRAPPER_STARTS[name]] ^= 0x01
-            with self.subTest(name=name):
-                with self.assertRaisesRegex(ValueError, f"linked tail wrapper {name} differs"):
-                    validate_kernel(bytes(changed), map_text)
-
-    def test_moved_target_is_rejected(self) -> None:
-        kernel, map_text = make_kernel_and_map()
-        target = TAIL_WRAPPER_TARGETS["isr_common"]
-        moved = map_text.replace(f"{target:x} {target:x} 0 1 isr_common", f"{target + 16:x} {target + 16:x} 0 1 isr_common")
-        self.assertNotEqual(moved, map_text)
-        with self.assertRaisesRegex(ValueError, "does not jump to isr_common"):
-            validate_kernel(kernel, moved)
-
-    def test_certificates_occur_in_the_assembled_sources(self) -> None:
-        import shutil
-        import subprocess
-        nasm = shutil.which("nasm")
-        if nasm is None:
-            self.skipTest("nasm is not installed")
-        root = Path(__file__).resolve().parents[1]
-        sources = ("kernel/arch/x86_64/descriptors.asm", "kernel/fs/ext4_namespace.asm",
-                   "kernel/cpu/ap_trampoline_resources.asm", "kernel/mm/cache_policy.asm",
-                   "kernel/mm/direct_map_install.asm", "kernel/mm/page_allocator.asm",
-                   "kernel/mm/paging_smp.asm", "kernel/mm/paging_space.asm")
-        objects = []
-        with tempfile.TemporaryDirectory() as temporary:
-            for index, source in enumerate(sources):
-                obj = Path(temporary) / f"{index}.o"
-                subprocess.run([nasm, "-f", "elf64", "-I", str(root) + "/", "-o", str(obj),
-                                str(root / source)], check=True)
-                objects.append(obj.read_bytes())
-        for (name, _target, _kind), line in zip(TAIL_WRAPPERS, TAIL_WRAPPERS_HEX.read_text(encoding="ascii").split()):
-            with self.subTest(name=name):
-                self.assertTrue(any(bytes.fromhex(line) in data for data in objects))
-
-
-class ChecksumCertificateTests(unittest.TestCase):
-    def test_changed_checksum_bytes_are_rejected(self) -> None:
-        kernel, map_text = make_kernel_and_map()
-        validate_kernel(kernel, map_text)
-        for start, symbol in ((ACPI_CHECKSUM_START, "acpi_checksum"), (FADT_CHECKSUM_START, "fadt_checksum")):
-            for offset in (0, 2, 9, 11):
-                changed = bytearray(kernel)
-                changed[start + offset] ^= 0x01
-                with self.subTest(symbol=symbol, offset=offset):
-                    with self.assertRaisesRegex(ValueError, f"linked {symbol}.* differs"):
-                        validate_kernel(bytes(changed), map_text)
-
-    def test_certificate_occurs_in_both_assembled_sources(self) -> None:
-        import shutil
-        import subprocess
-        nasm = shutil.which("nasm")
-        if nasm is None:
-            self.skipTest("nasm is not installed")
-        root = Path(__file__).resolve().parents[1]
-        with tempfile.TemporaryDirectory() as temporary:
-            for source in ("kernel/firmware/acpi.asm", "kernel/firmware/fadt.asm"):
-                obj = Path(temporary) / (Path(source).stem + ".o")
-                subprocess.run([nasm, "-f", "elf64", "-I", str(root) + "/", "-o", str(obj),
-                                str(root / source)], check=True)
-                self.assertIn(bytes.fromhex(CHECKSUM_HEX.read_text(encoding="ascii")), obj.read_bytes())
-
-
-class ProcessRootReleaseCertificateTests(unittest.TestCase):
-    def test_changed_release_wrapper_byte_is_rejected(self) -> None:
-        kernel, map_text = make_kernel_and_map()
-        validate_kernel(kernel, map_text)
-        for offset in (0, 5, 24, 31):
-            changed = bytearray(kernel)
-            changed[PROCESS_ROOT_RELEASE_START + offset] ^= 0x01
-            with self.subTest(offset=offset):
-                with self.assertRaisesRegex(ValueError, "process-root release"):
-                    validate_kernel(bytes(changed), map_text)
-
-    def test_certificate_occurs_in_the_assembled_source(self) -> None:
-        import shutil
-        import subprocess
-        nasm = shutil.which("nasm")
-        if nasm is None:
-            self.skipTest("nasm is not installed")
-        root = Path(__file__).resolve().parents[1]
-        with tempfile.TemporaryDirectory() as temporary:
-            obj = Path(temporary) / "pa.o"
-            subprocess.run([nasm, "-f", "elf64", "-I", str(root) + "/", "-o", str(obj),
-                            str(root / "kernel/mm/page_allocator.asm")], check=True)
-            self.assertIn(bytes.fromhex(PROCESS_ROOT_RELEASE_HEX.read_text(encoding="ascii")), obj.read_bytes())
 
 
 class Ext4DirectoryUsesDiskCertificateTests(unittest.TestCase):

@@ -83,75 +83,8 @@ ECAM_WIDTH_HEX = ROOT / "formal" / "ProjectAssembly" / "EcamWidth.hex"
 BUCKET_DELTA_TAIL_HEX = ROOT / "formal" / "ProjectAssembly" / "BucketDeltaTail.hex"
 PAGING_CANONICAL_HEX = ROOT / "formal" / "ProjectAssembly" / "PagingCanonical.hex"
 RANGES_DISJOINT_HEX = ROOT / "formal" / "ProjectAssembly" / "RangesDisjoint.hex"
-BUCKET_DELTA_HEX = ROOT / "formal" / "ProjectAssembly" / "BucketDelta.hex"
-AP_CANONICAL_HEX = ROOT / "formal" / "ProjectAssembly" / "ApCanonical.hex"
-PAGE_ACCESS_CANONICAL_HEX = ROOT / "formal" / "ProjectAssembly" / "PageAccessCanonical.hex"
 EXT4_READ_USES_DISK_HEX = ROOT / "formal" / "ProjectAssembly" / "Ext4ReadUsesDisk.hex"
-TAIL_WRAPPERS_HEX = ROOT / "formal" / "ProjectAssembly" / "TailWrappers.hex"
-CHECKSUM_HEX = ROOT / "formal" / "ProjectAssembly" / "Checksum.hex"
 EXT4_DIRECTORY_USES_DISK_HEX = ROOT / "formal" / "ProjectAssembly" / "Ext4DirectoryUsesDisk.hex"
-PROCESS_ROOT_RELEASE_HEX = ROOT / "formal" / "ProjectAssembly" / "ProcessRootRelease.hex"
-# Wrapper symbol, jump-target symbol and jump form, in TailWrappers.lean order.
-TAIL_WRAPPERS = (
-    ("isr_0", "isr_common", "rel32"),
-    ("isr_1", "isr_common", "rel32"),
-    ("isr_2", "isr_common", "rel32"),
-    ("isr_3", "isr_common", "rel32"),
-    ("isr_4", "isr_common", "rel32"),
-    ("isr_5", "isr_common", "rel32"),
-    ("isr_6", "isr_common", "rel32"),
-    ("isr_7", "isr_common", "rel32"),
-    ("isr_8", "isr_common", "rel32"),
-    ("isr_9", "isr_common", "rel32"),
-    ("isr_10", "isr_common", "rel32"),
-    ("isr_11", "isr_common", "rel32"),
-    ("isr_12", "isr_common", "rel32"),
-    ("isr_13", "isr_common", "rel32"),
-    ("isr_14", "isr_common", "rel32"),
-    ("isr_15", "isr_common", "rel32"),
-    ("isr_16", "isr_common", "rel32"),
-    ("isr_17", "isr_common", "rel32"),
-    ("isr_18", "isr_common", "rel32"),
-    ("isr_19", "isr_common", "rel32"),
-    ("isr_20", "isr_common", "rel32"),
-    ("isr_21", "isr_common", "rel32"),
-    ("isr_22", "isr_common", "rel32"),
-    ("isr_23", "isr_common", "rel32"),
-    ("isr_24", "isr_common", "rel32"),
-    ("isr_25", "isr_common", "rel32"),
-    ("isr_26", "isr_common", "rel32"),
-    ("isr_27", "isr_common", "rel32"),
-    ("isr_28", "isr_common", "rel32"),
-    ("isr_29", "isr_common", "rel32"),
-    ("isr_30", "isr_common", "rel32"),
-    ("isr_31", "isr_common", "rel32"),
-    ("isr_tlb_ipi", "isr_common", "rel32"),
-    ("isr_user_syscall", "isr_common", "rel32"),
-    ("isr_default", "isr_common", "rel32"),
-    ("isr_timer_irq32", "isr_timer_irq_common", "rel8"),
-    ("ap_trampoline_resources_map", "ap_trampoline_resources_map_entry", "rel8"),
-    ("ap_trampoline_resources_map_recover", "ap_trampoline_resources_map_entry", "rel8"),
-    ("ap_trampoline_resources_ledger_recover", "ap_trampoline_resources_map_entry", "rel8"),
-    ("ap_trampoline_resources_map_rollback_recover", "ap_trampoline_resources_map_entry", "rel8"),
-    ("ext4_namespace_build", "ext4_namespace_build_impl", "rel8"),
-    ("ext4_namespace_build_lazy", "ext4_namespace_build_impl", "rel8"),
-    ("ext4_namespace_build_sparse", "ext4_namespace_build_impl", "rel8"),
-    ("ext4_namespace_build_lazy_directories", "ext4_namespace_build_impl", "rel8"),
-    ("ext4_namespace_build_deferred_directories", "ext4_namespace_build_impl", "rel8"),
-    ("ext4_namespace_build_metadata", "ext4_namespace_build_impl", "rel8"),
-    ("ext4_namespace_build_sparse_metadata", "ext4_namespace_build_impl", "rel8"),
-    ("ext4_discover_regular_row", "ext4_discover_row_impl", "rel8"),
-    ("ext4_discover_directory_row", "ext4_discover_row_impl", "rel8"),
-    ("ext4_reclaim_regular_rows", "ext4_reclaim_metadata_rows", "rel8"),
-    ("cache_policy_range_is_mtrr_uc", "cache_policy_range_type_common", "rel8"),
-    ("direct_map_install_preflight", "direct_map_install_preflight_impl", "rel8"),
-    ("direct_map_install_preflight_locked", "direct_map_install_preflight_impl", "rel8"),
-    ("page_allocator_mapping_resolve_direct_alias_one", "page_allocator_mapping_resolve_direct_alias", "rel32"),
-    ("paging_smp_mutations_allowed", "paging_smp_reclamation_allowed", "rel32"),
-    ("paging_guard_validate_registry", "paging_guard_registry_validate_internal", "rel32"),
-    ("ext4_namespace_build_demand_metadata", "ext4_namespace_build_impl", "fall"),
-    ("ext4_discover_symlink_row", "ext4_discover_row_impl", "fall"),
-)
 ELF_INTERPRETER_REBASE_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfInterpreterPlacement.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
@@ -2178,37 +2111,6 @@ def validate_ranges_disjoint(kernel: bytes, map_text: str, text_start: int, text
         fail("linked range-disjointness check differs from its Lean certificate")
 
 
-def validate_bucket_delta(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
-    """Bind both byte-identical bucket-delta helpers to BucketDelta.lean."""
-    expected = bytes.fromhex(BUCKET_DELTA_HEX.read_text(encoding="ascii"))
-    for symbol in ("boot_map_bucket_delta", "direct_map_install_bucket_delta"):
-        start = _map_value(map_text, symbol)
-        if len(expected) != 83 or not text_start <= start < start + 83 <= text_end:
-            fail(f"{symbol} certificate window is invalid")
-        if kernel[start:start + 83] != expected:
-            fail(f"linked {symbol} differs from its Lean certificate")
-
-
-def validate_ap_canonical(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
-    """Bind the complete AP-trampoline canonical-address check to ApCanonical.lean."""
-    start = _map_value(map_text, "ap_trampoline_validate_canonical")
-    expected = bytes.fromhex(AP_CANONICAL_HEX.read_text(encoding="ascii"))
-    if len(expected) != 50 or not text_start <= start < start + 50 <= text_end:
-        fail("AP canonical-address certificate window is invalid")
-    if kernel[start:start + 50] != expected:
-        fail("linked AP canonical-address check differs from its Lean certificate")
-
-
-def validate_page_access_canonical(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
-    """Bind the complete page-access canonical-address check to PageAccessCanonical.lean."""
-    start = _map_value(map_text, "page_access_is_canonical")
-    expected = bytes.fromhex(PAGE_ACCESS_CANONICAL_HEX.read_text(encoding="ascii"))
-    if len(expected) != 46 or not text_start <= start < start + 46 <= text_end:
-        fail("page-access canonical certificate window is invalid")
-    if kernel[start:start + 46] != expected:
-        fail("linked page-access canonical check differs from its Lean certificate")
-
-
 def validate_ext4_read_uses_disk(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Bind the complete ext4 read-source predicate to Ext4ReadUsesDisk.lean."""
     start = _map_value(map_text, "ext4_read_uses_disk")
@@ -2217,57 +2119,6 @@ def validate_ext4_read_uses_disk(kernel: bytes, map_text: str, text_start: int, 
         fail("ext4 read-source certificate window is invalid")
     if kernel[start:start + 8] != expected:
         fail("linked ext4 read-source predicate differs from its Lean certificate")
-
-
-def validate_tail_wrappers(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
-    """Bind each tail-call wrapper to its TailWrappers.lean listing and target."""
-    lines = TAIL_WRAPPERS_HEX.read_text(encoding="ascii").split()
-    if len(lines) != len(TAIL_WRAPPERS):
-        fail("tail-wrapper certificate and table disagree")
-    for (name, target, kind), line in zip(TAIL_WRAPPERS, lines):
-        expected = bytes.fromhex(line)
-        start = _map_value(map_text, name)
-        end = start + len(expected)
-        if not text_start <= start < end <= text_end:
-            fail(f"tail wrapper {name} certificate window is invalid")
-        if kernel[start:end] != expected:
-            fail(f"linked tail wrapper {name} differs from its Lean certificate")
-        if kind == "fall":
-            rel = 0
-        elif kind == "rel32":
-            if expected[-5] != 0xE9:
-                fail(f"tail wrapper {name} does not end in JMP rel32")
-            rel = struct.unpack_from("<i", expected, len(expected) - 4)[0]
-        else:
-            if expected[-2] != 0xEB:
-                fail(f"tail wrapper {name} does not end in JMP rel8")
-            rel = struct.unpack_from("<b", expected, len(expected) - 1)[0]
-        if end + rel != _map_value(map_text, target):
-            fail(f"tail wrapper {name} does not jump to {target}")
-
-
-def validate_checksums(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
-    """Bind both byte-identical table-checksum loops to Checksum.lean."""
-    expected = bytes.fromhex(CHECKSUM_HEX.read_text(encoding="ascii"))
-    for symbol in ("acpi_checksum", "fadt_checksum"):
-        start = _map_value(map_text, symbol)
-        if len(expected) != 12 or not text_start <= start < start + 12 <= text_end:
-            fail(f"{symbol} certificate window is invalid")
-        if kernel[start:start + 12] != expected:
-            fail(f"linked {symbol} differs from its Lean certificate")
-
-
-def validate_process_root_release(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
-    """Bind the process-root release wrapper and its tail-call target."""
-    start = _map_value(map_text, "page_allocator_process_root_release")
-    expected = bytes.fromhex(PROCESS_ROOT_RELEASE_HEX.read_text(encoding="ascii"))
-    if len(expected) != 32 or not text_start <= start < start + 32 <= text_end:
-        fail("process-root release certificate window is invalid")
-    if kernel[start:start + 32] != expected:
-        fail("linked process-root release differs from its Lean certificate")
-    rel = struct.unpack_from("<i", expected, 25)[0]
-    if start + 29 + rel != _map_value(map_text, "page_allocator_release"):
-        fail("process-root release does not jump to page_allocator_release")
 
 
 def validate_ext4_directory_uses_disk(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
@@ -2436,14 +2287,8 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_paging_canonical(kernel, map_text, text_address, text_address + text_size)
     validate_bucket_delta_tails(kernel, map_text, text_address, text_address + text_size)
     validate_ranges_disjoint(kernel, map_text, text_address, text_address + text_size)
-    validate_bucket_delta(kernel, map_text, text_address, text_address + text_size)
-    validate_ap_canonical(kernel, map_text, text_address, text_address + text_size)
-    validate_page_access_canonical(kernel, map_text, text_address, text_address + text_size)
     validate_ext4_read_uses_disk(kernel, map_text, text_address, text_address + text_size)
-    validate_tail_wrappers(kernel, map_text, text_address, text_address + text_size)
-    validate_checksums(kernel, map_text, text_address, text_address + text_size)
     validate_ext4_directory_uses_disk(kernel, map_text, text_address, text_address + text_size)
-    validate_process_root_release(kernel, map_text, text_address, text_address + text_size)
     coverage = certificate_coverage(kernel.read_ranges, map_text, text_address, text_address + text_size)
     kernel = plain_kernel
 

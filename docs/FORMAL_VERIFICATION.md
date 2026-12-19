@@ -3286,7 +3286,7 @@ shifts, the RDX publication, caller provenance, RET stack transfer, hardware
 semantics and all unrelated production code remain unproved. No production
 instructions or existing tests are removed. Exact-head CI is pending.
 
-## Decoded whole-function proofs with the shared x86 subset (M621–M629, M634)
+## Decoded whole-function proofs with the shared x86 subset (M621, M626, M634)
 
 `X86Subset.lean` grows to REX register forms (all sixteen registers),
 ADD/SUB/TEST/INC/DEC/SHR on 64-bit registers, TEST/MOV with sign-extended
@@ -3297,16 +3297,9 @@ certified byte-for-byte, decoded and executed, and proved against a separate
 specification for every input; the verifier binds every listed symbol:
 
 - `paging_space_ranges_disjoint` — nonempty, non-wrapping, disjoint ranges.
-- `boot_map_bucket_delta`, `direct_map_install_bucket_delta` — new bucket
-  count and last bucket, after the M622 wrap fix.
-- `ap_trampoline_validate_canonical`, `page_access_is_canonical` — same
-  contract as `paging_smp_is_canonical`; the latter also restores RCX/RSP.
 - `ext4_read_uses_disk` — disk read exactly when dirty and failure are zero.
-- 58 tail-call/fall-through wrappers and interrupt entry stubs — exact
-  register and stack effects before the transfer, and the transfer target.
-- `acpi_checksum`, `fadt_checksum` — byte sum modulo 256 for 1 ≤ ECX < 2^32,
-  proved by induction over the loop.
-- `page_allocator_process_root_release` — owner check and tail call.
+- `ext4_directory_uses_disk` — directory read from disk exactly under its
+  dirty/failure conditions.
 
 Trusted: the subset's decoder and effects (pushes are 8-byte little-endian
 stores into the same byte memory that loads read, so stack and data alias as

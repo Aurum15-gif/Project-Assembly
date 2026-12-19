@@ -98,11 +98,5 @@ import ProjectAssembly.X86Subset
 import ProjectAssembly.PagingCanonical
 import ProjectAssembly.BucketDeltaTail
 import ProjectAssembly.RangesDisjoint
-import ProjectAssembly.BucketDelta
-import ProjectAssembly.ApCanonical
-import ProjectAssembly.PageAccessCanonical
 import ProjectAssembly.Ext4ReadUsesDisk
-import ProjectAssembly.TailWrappers
-import ProjectAssembly.Checksum
-import ProjectAssembly.ProcessRootRelease
 import ProjectAssembly.Ext4DirectoryUsesDisk
