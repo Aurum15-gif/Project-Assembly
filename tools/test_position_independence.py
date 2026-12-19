@@ -3,15 +3,25 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
 from check_position_independence import ROOT, audit, scan_sources
 
 
 class PositionIndependenceTests(unittest.TestCase):
     def test_repository_kernel_modules_use_relative_addressing(self) -> None:
-        result = audit()
+        # The NASM inventory shrinks with each Rust port. Check every input
+        # passed to the real scanner, including nested architecture modules.
+        expected = {
+            str(path.relative_to(ROOT)): path.read_text(encoding="utf-8")
+            for path in (ROOT / "kernel").glob("**/*.asm")
+        }
+        self.assertIn("kernel/entry.asm", expected)
+        with patch("check_position_independence.scan_sources", wraps=scan_sources) as scan:
+            result = audit()
+        scan.assert_called_once_with(expected)
         self.assertEqual(result.errors, ())
-        self.assertGreaterEqual(result.source_count, 20)
+        self.assertEqual(result.source_count, len(expected))
         self.assertEqual(result.header_offset_fields, 2)
         self.assertGreaterEqual(result.checked_symbol_operands, 2)
 
