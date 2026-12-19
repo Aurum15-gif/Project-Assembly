@@ -52,13 +52,13 @@ switch, the real-mode AP trampoline) live in Rust files as `asm!`,
 
 **Already Rust:** page-access ledger checks, verified mappings and owned-page zeroing,
 ACPI, MCFG, FADT and MADT parsers; AML inventory; UEFI memory
-inventory and usable-memory planner; COM1 serial output; CPUID discovery; APIC
+inventory and usable-memory planner; COM1 serial output; CPUID discovery and current-CPU APIC ID selection; APIC
 startup command planning; owner-aware SMP global page-table mutation lock;
 write-once BSP installation of the TLB IPI sender; page-table alias guard and firmware manifest;
 PCI enumeration and NVMe PCI helpers; every PCIe
 ECAM helper (address, width, UC aperture, ownership, authorization, checked
 reads and probes); LAPIC ownership; mapping publication policy; page-table
-commits (4-KiB, missing-path and 2-MiB, guarded); single-page unmap; address-space teardown; ext4 directory
+commits (4-KiB, missing-path and 2-MiB, guarded); single-page unmap; local TLB invalidation for page, root and global shootdowns; address-space teardown; ext4 directory
 validation and lookup; ext4 extent lookup, inode
 reader and block cache; exclusive MMIO claim registry and mapping authorization;
 PAT and MTRR capture, live snapshot validation and WB and UC range checks;
@@ -75,7 +75,10 @@ and the paging-space lifecycle (initialization, ledger validation, verified
 registration, absent-page removal and sealing). The NASM paging-space source is retired. The AP stack guard registry storage, integrity validator and public entry point, canonical-range
 validator, lifecycle-ledger overlap validator, range-conflict reader, root-retirement pruning operation, and AP guard reserve/release transactions, plus the sparse firmware page-table aperture registry validator, storage, range-conflict reader, root query, reserve/release transactions, and manifest-leaf plan/commit authorization, full-aperture verifier, and verified table resolver are also Rust.
 
-The SMP CPU inventory lookup and shootdown address canonicality check are Rust.
+The SMP CPU inventory lookup, root quiescence check and shootdown address
+canonicality check are Rust.
+
+Rust also resolves the active SMP paging record under the mutation lock.
 
 **Still assembly**, in the order to port them (leaf modules first, so each
 step links against callers that are still NASM):

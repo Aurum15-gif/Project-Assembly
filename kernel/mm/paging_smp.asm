@@ -32,10 +32,11 @@ DEFAULT REL
 
 EXTERN paging_global_mutation_lock
 EXTERN paging_root_set_validate_locked
+EXTERN paging_smp_find_root_info_locked
 EXTERN paging_space_ranges_disjoint
 
 SECTION .text
-GLOBAL paging_smp_current_apic_id
+EXTERN paging_smp_current_apic_id
 EXTERN paging_global_lock_try_acquire
 EXTERN paging_global_lock_is_owned
 EXTERN paging_global_lock_is_held_by
@@ -48,184 +49,20 @@ GLOBAL paging_smp_bsp_root_handoff
 GLOBAL paging_smp_cpu_online
 GLOBAL paging_smp_cpu_set_root
 GLOBAL paging_smp_cpu_offline
+EXTERN paging_smp_invalidate_local
 GLOBAL paging_smp_tlb_shootdown
 GLOBAL paging_smp_tlb_shootdown_poll
 GLOBAL paging_smp_handle_tlb_ipi
 GLOBAL paging_smp_reclamation_allowed
 GLOBAL paging_smp_mutations_allowed
-GLOBAL paging_smp_root_quiescent
 GLOBAL paging_smp_global_info_pointer
 EXTERN paging_smp_is_canonical
-
-; Current full APIC ID. Prefer architectural topology leaves (0x1F, then
-; 0x0B); use the legacy 8-bit leaf-1 ID only when neither is available. AMD
-; extended topology leaf 0x8000001E is a final fallback.
-paging_smp_current_apic_id:
-    push rbx
-    push rcx
-    push rdx
-    xor eax, eax
-    cpuid
-    cmp eax, 0x1F
-    jb .try_leaf_b
-    mov eax, 0x1F
-    xor ecx, ecx
-    cpuid
-    test ebx, ebx
-    jz .try_leaf_b
-    mov eax, edx                 ; CPUID.1F.0: x2APIC ID is EDX
-    jmp .id_ready
-.try_leaf_b:
-    xor eax, eax
-    cpuid
-    cmp eax, 0x0B
-    jb .legacy_id
-    mov eax, 0x0B
-    xor ecx, ecx
-    cpuid
-    test ebx, ebx
-    jz .legacy_id
-    mov eax, edx                 ; CPUID.0B.0: x2APIC ID is EDX
-    jmp .id_ready
-.legacy_id:
-    mov eax, 1
-    xor ecx, ecx
-    cpuid
-    mov eax, ebx
-    shr eax, 24
-    ; A hypervisor may expose only a legacy APIC ID. Try the architectural
-    ; extended topology leaf before accepting the 8-bit value.
-    mov r10d, eax
-    mov eax, 0x80000000
-    cpuid
-    cmp eax, 0x8000001E
-    jb .legacy_ready
-    mov eax, 0x8000001E
-    xor ecx, ecx
-    cpuid
-    jmp .id_ready
-.legacy_ready:
-    mov eax, r10d
-.id_ready:
-    pop rdx
-    pop rcx
-    pop rbx
-    ret
 
 ; Lock helpers preserve every GPR except RAX. Lock state remains the legacy
 ; aligned qword 0/1; the owner sidecar is APIC_ID+1 (zero means unpublished or
 ; released). The owner store follows successful cmpxchg before this routine
 ; returns, and is cleared before the lock's release store.
 ; Owner-aware mutation-lock entry points and owner sidecar are implemented in Rust (kernel/rust/src/mm/paging_smp_lock.rs).
-
-; Validate that a physical root and generation name one live descriptor in the
-; trusted root set. Returns EAX=1 or zero. Caller owns global lock.
-; RDI=SMP_INFO, RSI=root physical, RDX=root-set generation.
-paging_smp_root_registered_locked:
-    push rbx
-    push r12
-    push r13
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rdx
-    call paging_global_lock_is_owned
-    test eax, eax
-    jz .root_reg_bad
-    mov rdi, [rbx + PAGING_SMP_INFO.root_set]
-    call paging_root_set_validate_locked
-    test eax, eax
-    jz .root_reg_bad
-    mov rdi, [rbx + PAGING_SMP_INFO.root_set]
-    cmp [rdi + PAGING_ROOT_SET_INFO.generation], r13
-    jne .root_reg_bad
-    mov rax, [rdi + PAGING_ROOT_SET_INFO.roots_pointer]
-    mov ecx, [rdi + PAGING_ROOT_SET_INFO.count]
-    xor r8d, r8d
-.root_reg_loop:
-    cmp r8d, ecx
-    jae .root_reg_bad
-    mov r9, r8
-    imul r9, PAGING_ROOT_DESCRIPTOR_size
-    lea rdx, [rax + r9]
-    mov rsi, [rdx + PAGING_ROOT_DESCRIPTOR.paging_info]
-    test rsi, rsi
-    jz .root_reg_bad
-    cmp [rsi + PAGING_INFO.root_physical], r12
-    jne .root_reg_next
-    mov eax, [rdx + PAGING_ROOT_DESCRIPTOR.flags]
-    cmp eax, (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_FIRMWARE_COVERED)
-    je .root_reg_good
-    cmp eax, (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_KERNEL_COVERED)
-    je .root_reg_good
-    jmp .root_reg_bad
-.root_reg_next:
-    inc r8d
-    jmp .root_reg_loop
-.root_reg_good:
-    mov eax, 1
-    jmp .root_reg_done
-.root_reg_bad:
-    xor eax, eax
-.root_reg_done:
-    pop r13
-    pop r12
-    pop rbx
-    ret
-
-
-; RDI=SMP info, RSI=root PA, RDX=root-set generation.
-; Caller must own the global mutation lock. Returns RAX=PAGING_INFO* or zero.
-paging_smp_find_root_info_locked:
-    push rbx
-    push r12
-    push r13
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rdx
-    mov rdi, rbx
-    call paging_global_lock_is_owned
-    test eax, eax
-    jz .find_root_info_no
-    mov rdi, [rbx + PAGING_SMP_INFO.root_set]
-    call paging_root_set_validate_locked
-    test eax, eax
-    jz .find_root_info_no
-    mov rdi, [rbx + PAGING_SMP_INFO.root_set]
-    cmp [rdi + PAGING_ROOT_SET_INFO.generation], r13
-    jne .find_root_info_no
-    mov rdx, [rdi + PAGING_ROOT_SET_INFO.roots_pointer]
-    mov ecx, [rdi + PAGING_ROOT_SET_INFO.count]
-    xor r8d, r8d
-.find_root_info_loop:
-    cmp r8d, ecx
-    jae .find_root_info_no
-    mov r9, r8
-    imul r9, PAGING_ROOT_DESCRIPTOR_size
-    lea rax, [rdx + r9]
-    mov rsi, [rax + PAGING_ROOT_DESCRIPTOR.paging_info]
-    test rsi, rsi
-    jz .find_root_info_no
-    cmp [rsi + PAGING_INFO.root_physical], r12
-    jne .find_root_info_next
-    mov ecx, [rax + PAGING_ROOT_DESCRIPTOR.flags]
-    cmp ecx, (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_FIRMWARE_COVERED)
-    je .find_root_info_yes
-    cmp ecx, (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_KERNEL_COVERED)
-    je .find_root_info_yes
-    jmp .find_root_info_no
-.find_root_info_yes:
-    mov rax, rsi
-    jmp .find_root_info_done
-.find_root_info_next:
-    inc r8d
-    jmp .find_root_info_loop
-.find_root_info_no:
-    xor eax, eax
-.find_root_info_done:
-    pop r13
-    pop r12
-    pop rbx
-    ret
 
 ; Init caller-owned CPU array and SMP header from validated MADT inventory.
 ; RDI=PAGING_SMP_INIT_CONTEXT *. The BSS/output records must still be zero.
@@ -1080,82 +917,6 @@ paging_smp_cpu_offline:
     pop r12
     pop rbp
     pop rbx
-    ret
-
-; Invalidate translations on the current CPU. RDI=scope, RSI=VA.
-paging_smp_invalidate_local:
-    cmp edi, PAGING_SMP_SCOPE_PAGE
-    je .invalidate_page
-    cmp edi, PAGING_SMP_SCOPE_ROOT
-    je .invalidate_root
-    cmp edi, PAGING_SMP_SCOPE_GLOBAL
-    je .invalidate_global
-    mov eax, PAGING_SMP_STATUS_INVALID
-    ret
-.invalidate_page:
-    invlpg [rsi]
-    mfence
-    xor eax, eax
-    ret
-.invalidate_root:
-    mov rax, cr3
-    btr rax, 63                   ; force a flush even if CR3.NOFLUSH was set
-    mov cr3, rax                  ; reload current PCID/root context
-    mfence
-    xor eax, eax
-    ret
-.invalidate_global:
-    ; With PCID disabled there is only one non-global context: toggle PGE to
-    ; invalidate global translations, then reload CR3 for the non-global set.
-    ; With PCID enabled, a CR3 reload cannot invalidate other PCID contexts;
-    ; require INVPCID type 2 rather than silently providing a partial flush.
-    push rbx
-    mov rax, cr4
-    test rax, (1 << 17)          ; CR4.PCIDE
-    jnz .invalidate_global_pcid
-    mov rbx, rax
-    test rax, (1 << 7)           ; CR4.PGE
-    jz .invalidate_global_reload
-    and rax, ~(1 << 7)
-    mov cr4, rax                 ; transition PGE 1 -> 0 invalidates globals
-.invalidate_global_reload:
-    mov rax, cr3
-    btr rax, 63                  ; bit 63 is reserved when PCIDE=0, harmlessly clear it
-    mov cr3, rax                 ; with PCID disabled, flush all non-global
-    mov rax, rbx
-    test rbx, (1 << 7)
-    jz .invalidate_global_done
-    mov cr4, rax                 ; restore original PGE state
-.invalidate_global_done:
-    mfence
-    pop rbx
-    xor eax, eax
-    ret
-.invalidate_global_pcid:
-    ; CPUID.(EAX=7,ECX=0):EBX[10] advertises INVPCID. Type 2 invalidates
-    ; every context, including global translations. Fail closed otherwise.
-    xor eax, eax
-    cpuid
-    cmp eax, 7
-    jb .invalidate_global_unsupported
-    mov eax, 7
-    xor ecx, ecx
-    cpuid
-    test ebx, (1 << 10)
-    jz .invalidate_global_unsupported
-    sub rsp, 16
-    mov qword [rsp], 0           ; descriptor ignored for type 2
-    mov qword [rsp + 8], 0
-    mov ecx, 2
-    invpcid rcx, [rsp]
-    add rsp, 16
-    mfence
-    pop rbx
-    xor eax, eax
-    ret
-.invalidate_global_unsupported:
-    pop rbx
-    mov eax, PAGING_SMP_STATUS_UNSUPPORTED
     ret
 
 ; Initiate a bounded shootdown. The caller has changed PTE(s) under the
@@ -2023,46 +1784,6 @@ paging_smp_reclamation_allowed:
 
 paging_smp_mutations_allowed:
     jmp paging_smp_reclamation_allowed
-
-; Root finalization gate: returns EAX=1 only if the initialized CPU registry
-; proves that no online CPU currently advertises the target root.
-; RSI=root physical. It is read-only and should be called while global lock held.
-paging_smp_root_quiescent:
-    ; Reuse the full locked CPU/root inventory integrity check, including active
-    ; root-set membership, duplicate APIC IDs, callback consistency, mailbox
-    ; equality, BSP uniqueness, and IF=0.
-    push r12
-    mov r12, rsi
-    test r12, r12
-    jz .quiescent_no
-    call paging_smp_reclamation_allowed
-    test eax, eax
-    jz .quiescent_no
-    mov rax, [rel paging_smp_global_info_pointer]
-    mov rdx, [rax + PAGING_SMP_INFO.cpus_pointer]
-    mov ecx, [rax + PAGING_SMP_INFO.cpu_count]
-    xor r8d, r8d
-.quiescent_loop:
-    cmp r8d, ecx
-    jae .quiescent_yes
-    mov r9, r8
-    imul r9, PAGING_SMP_CPU_size
-    lea rax, [rdx + r9]
-    test dword [rax + PAGING_SMP_CPU.flags], PAGING_SMP_CPU_FLAG_ONLINE
-    jz .quiescent_next
-    cmp [rax + PAGING_SMP_CPU.active_root_physical], r12
-    je .quiescent_no
-.quiescent_next:
-    inc r8d
-    jmp .quiescent_loop
-.quiescent_yes:
-    mov eax, 1
-    pop r12
-    ret
-.quiescent_no:
-    xor eax, eax
-    pop r12
-    ret
 
 SECTION .bss
 align 4

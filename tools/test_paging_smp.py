@@ -749,18 +749,6 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("mutation_lock_word().load(Ordering::Acquire)", LOCK_RUST)
         self.assertIn("mutation_lock_owner().load(Ordering::Acquire)", LOCK_RUST)
 
-    def test_intel_topology_apic_id_is_read_from_edx(self):
-        fn = ASM.split("paging_smp_current_apic_id:", 1)[1].split(
-            ".id_ready:", 1)[0]
-        self.assertIn("mov eax, edx                 ; CPUID.1F.0: x2APIC ID is EDX", fn)
-        self.assertIn("mov eax, edx                 ; CPUID.0B.0: x2APIC ID is EDX", fn)
-
-    def test_cpu_root_membership_requires_active_root_descriptor(self):
-        fn = ASM.split("paging_smp_find_root_info_locked:", 1)[1].split(
-            "paging_smp_init:", 1)[0]
-        self.assertIn("PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_FIRMWARE_COVERED", fn)
-        self.assertIn("PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_KERNEL_COVERED", fn)
-        self.assertNotIn("PAGING_ROOT_FLAG_INACTIVE", fn)
 
     def test_idle_registry_requires_ipi_flag_pointer_consistency(self):
         fn = ASM.split("paging_smp_reclamation_allowed:", 1)[1].split(
@@ -793,11 +781,9 @@ class SourceContractTests(unittest.TestCase):
         self.assertLess(handoff, rebase)
         self.assertLess(rebase, sender)
 
-    def test_root_quiescence_reuses_full_inventory_integrity_gate(self):
-        fn = ASM.split("paging_smp_root_quiescent:", 1)[1].split("SECTION .bss", 1)[0]
+    def test_reclamation_checks_full_inventory_integrity(self):
         gate = ASM.split("paging_smp_reclamation_allowed:", 1)[1].split(
             "paging_smp_mutations_allowed:", 1)[0]
-        self.assertIn("call paging_smp_reclamation_allowed", fn)
         self.assertIn("PAGING_SMP_CPU.reserved", gate)
         self.assertIn("PAGING_SMP_CPU.request_generation", gate)
         self.assertIn("cmp r11d, PAGING_SMP_MAX_CPUS", gate)
@@ -847,15 +833,6 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("bts qword [rbx + PAGING_SMP_INFO.pending_ack_mask]", poll)
         self.assertIn("call .poll_collect_acks", poll)
 
-    def test_global_scope_does_not_claim_full_flush_without_support(self):
-        invalidator = ASM.split("paging_smp_invalidate_local:", 1)[1].split(
-            "; Initiate a bounded shootdown", 1)[0]
-        self.assertIn("CR4.PCIDE", invalidator)
-        self.assertIn("invpcid rcx, [rsp]", invalidator)
-        self.assertIn("PAGING_SMP_STATUS_UNSUPPORTED", invalidator)
-        self.assertIn("mov cr3, rax", invalidator)
-        self.assertIn("mov cr4, rax", invalidator)
-
     def test_ipi_handler_never_acquires_global_mutation_lock(self):
         handler = ASM.split("paging_smp_handle_tlb_ipi:", 1)[1].split(
             "paging_smp_reclamation_allowed:", 1)[0]
@@ -894,11 +871,6 @@ class SourceContractTests(unittest.TestCase):
         self.assertLess(publish_done.index("mfence"),
                         publish_done.index("pending_target_mask"))
 
-    def test_cr3_root_reload_clears_noflush_bit(self):
-        invalidator = ASM.split("paging_smp_invalidate_local:", 1)[1].split(
-            "; Initiate a bounded shootdown", 1)[0]
-        self.assertIn("btr rax, 63", invalidator)
-
     def test_public_mutators_require_the_published_singleton_info_record(self):
         functions = {
             "online": ASM.split("paging_smp_cpu_online:", 1)[1].split(
@@ -906,7 +878,7 @@ class SourceContractTests(unittest.TestCase):
             "set_root": ASM.split("paging_smp_cpu_set_root:", 1)[1].split(
                 "paging_smp_cpu_offline:", 1)[0],
             "offline": ASM.split("paging_smp_cpu_offline:", 1)[1].split(
-                "paging_smp_invalidate_local:", 1)[0],
+                "; Initiate a bounded shootdown", 1)[0],
             "shootdown": ASM.split("paging_smp_tlb_shootdown:", 1)[1].split(
                 "paging_smp_tlb_shootdown_poll:", 1)[0],
             "poll": ASM.split("paging_smp_tlb_shootdown_poll:", 1)[1].split(

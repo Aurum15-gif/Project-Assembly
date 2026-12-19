@@ -1,7 +1,7 @@
 //! Write-once publication of the TLB IPI transport before AP admission.
 
-use core::sync::atomic::{AtomicU32, Ordering};
-use super::smp_lookup::paging_smp_find_cpu;
+use core::sync::atomic::Ordering;
+use super::smp_lookup::{paging_smp_find_cpu, Info};
 
 const INVALID: u32 = 1;
 const STATE: u32 = 2;
@@ -10,32 +10,6 @@ const GENERATION: u32 = 8;
 const VALID_READY: u32 = 3;
 const HAS_IPI: u32 = 1 << 4;
 const ONLINE_BSP: u32 = (1 << 2) | (1 << 3);
-
-/// PAGING_SMP_INFO from include/paging_smp.inc.
-#[repr(C)]
-#[derive(Default)]
-struct Info {
-    flags: AtomicU32,
-    cpu_count: u32,
-    capacity: u32,
-    online_count: u32,
-    cpus_pointer: u64,
-    root_set: u64,
-    generation: u64,
-    next_shootdown_generation: u64,
-    pending_generation: u64,
-    pending_root_physical: u64,
-    pending_root_generation: u64,
-    pending_virtual_address: u64,
-    pending_target_mask: u64,
-    pending_ack_mask: u64,
-    pending_scope: u32,
-    pending_count: u32,
-    send_ipi: u64,
-    send_cookie: u64,
-}
-
-const _: [(); 120] = [(); core::mem::size_of::<Info>()];
 
 trait Platform {
     fn published(&self) -> u64;
@@ -90,12 +64,11 @@ unsafe fn install(p: &impl Platform, info: u64, sender: u64, cookie: u64) -> u32
     0
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 mod kernel {
     use super::*;
 
     extern "sysv64" {
-        static paging_smp_global_info_pointer: u64;
         fn paging_global_lock_is_owned() -> u32;
         fn paging_smp_current_apic_id() -> u32;
         fn paging_smp_reclamation_allowed() -> u32;
@@ -105,16 +78,7 @@ mod kernel {
 
     impl Platform for Kernel {
         fn published(&self) -> u64 {
-            let value: u64;
-            // SAFETY: the resident singleton pointer is set once during startup.
-            unsafe {
-                core::arch::asm!(
-                    "mov {}, qword ptr [rip + {}]",
-                    out(reg) value, sym paging_smp_global_info_pointer,
-                    options(readonly, nostack, preserves_flags),
-                );
-            }
-            value
+            crate::mm::smp_lookup::published()
         }
         fn owns_lock(&self) -> bool {
             // SAFETY: this read-only query checks both IF=0 and local ownership.
@@ -142,6 +106,7 @@ mod kernel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use core::sync::atomic::AtomicU32;
 
     #[repr(C, align(128))]
     struct Cpu {

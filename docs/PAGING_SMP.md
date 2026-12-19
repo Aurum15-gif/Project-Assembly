@@ -15,6 +15,10 @@ not send SIPI or change the online inventory.
 
 ## Owner-aware global mutation lock
 
+`paging_smp_current_apic_id` in Rust reads the executing CPU on each call.
+It prefers EDX from a populated topology leaf (1Fh, then 0Bh), then EAX
+from extended leaf 8000001Eh, then the legacy leaf-1 EBX high byte.
+
 The shared aligned `paging_global_mutation_lock` qword is defined by
 `kernel/rust/src/mm/alias_guard.rs`. The owner sidecar and the four lock
 entry points are implemented in `kernel/rust/src/mm/paging_smp_lock.rs`.
@@ -82,6 +86,10 @@ agreement, request/acknowledgement equality while idle, root membership, and
 zeroed unused CPU slots. It also checks callback/flag consistency and refuses
 all changes while a shootdown is pending or poisoned.
 
+The Rust root-set validator retains the active record during validation.
+`paging_smp_find_root_info_locked` returns it only after the full inventory,
+current CR3, mutation-lock ownership, physical root and generation agree.
+
 ## BSP kernel-root metadata handoff
 
 Kernel-root activation changes the active root-set descriptor from the
@@ -99,6 +107,10 @@ address width. It intentionally does not call the general reclamation gate:
 that gate correctly rejects the stale firmware-root record until this
 one-time transition completes. The ordinary root-change API retains its
 stronger post-handoff checks.
+
+Before root finalization, Rust rejects a zero physical root, requires the
+locked reclamation check to succeed and then checks every online CPU for
+the target root. An offline CPU cannot hold the root in use.
 
 ## IPI transport callback
 
@@ -122,6 +134,11 @@ bounded; x2APIC preserves the full 32-bit destination ID. INIT/SIPI delivery
 is not part of this fixed-vector transport.
 
 ## Shootdown protocol
+
+Rust module `mm::smp_invalidate` executes the local flush after the handler
+validates the request. Successful flushes finish with MFENCE before the
+handler publishes its acknowledgement. Unsupported global flushes fail
+without substituting a single-context reload.
 
 The caller holds the owner-verified global lock with IF=0 and has already made
 the PTE changes under that same lock. A monotonic 64-bit generation is written
