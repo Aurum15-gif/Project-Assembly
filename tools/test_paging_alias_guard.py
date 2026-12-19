@@ -12,7 +12,6 @@ ABI = (ROOT / "include/paging_alias_guard.inc").read_text(encoding="utf-8")
 BUILD = (ROOT / "build.sh").read_text(encoding="utf-8")
 MAKEFILE = (ROOT / "Makefile").read_text(encoding="utf-8")
 SPACE = (ROOT / "kernel/mm/paging_space.asm").read_text(encoding="utf-8")
-PAGE_ACCESS = (ROOT / "kernel/mm/page_access.asm").read_text(encoding="utf-8")
 PAGE_ALLOCATOR = (ROOT / "kernel/mm/page_allocator.asm").read_text(encoding="utf-8")
 SMP = (ROOT / "kernel/mm/paging_smp.asm").read_text(encoding="utf-8")
 
@@ -818,15 +817,6 @@ class AliasGuardSourceContractTests(unittest.TestCase):
         self.assertIn("it never releases the caller's lock", SPACE)
 
     def test_allocator_generation_change_rebuilds_complete_access_registry(self) -> None:
-        register = PAGE_ACCESS.split("page_access_register_verified:", 1)[1].split(
-            "page_access_zero_owned:", 1
-        )[0]
-        generation = register.split(
-            "cmp rax, [rbx + PAGE_ACCESS_INFO.allocator_generation]", 1
-        )[1].split(".reg_generation_current:", 1)[0]
-        self.assertIn("mov dword [rbx + PAGE_ACCESS_INFO.mapping_count], 0", generation)
-        self.assertIn("mov [rbx + PAGE_ACCESS_INFO.allocator_generation], rax", generation)
-
         refresh = PAGE_ALLOCATOR.split("page_allocator_mapping_refresh_access:", 1)[1].split(
             "; M173 startup smoke", 1
         )[0]

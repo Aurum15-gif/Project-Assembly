@@ -9,7 +9,6 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 ABI = (ROOT / "include/ap_trampoline.inc").read_text()
 ALLOC = (ROOT / "kernel/cpu/ap_trampoline_resources.asm").read_text()
-PAGE_ACCESS = (ROOT / "kernel/mm/page_access.asm").read_text()
 KERNEL = (ROOT / "kernel/entry.asm").read_text()
 MAKE = (ROOT / "Makefile").read_text()
 
