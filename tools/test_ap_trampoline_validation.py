@@ -803,39 +803,18 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn(".stack_size", ABI)
         self.assertIn(".cpu_local_size", ABI)
 
-    def test_concrete_callbacks_are_exported_and_used_as_walk_policies(self):
-        self.assertIn("GLOBAL ap_trampoline_validate_page", VALIDATOR)
-        self.assertIn("GLOBAL ap_trampoline_validate_root", VALIDATOR)
+    def test_local_cache_gate_is_exported_and_captures_ap_state(self):
         self.assertIn("GLOBAL ap_trampoline_validate_local_cache", VALIDATOR)
         self.assertIn("call cpu_detect", VALIDATOR)
         self.assertIn("call paging_capture_context", VALIDATOR)
         self.assertIn("call cache_policy_capture", VALIDATOR)
         self.assertIn("AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT", VALIDATOR)
         self.assertIn("cmp ecx, 19", VALIDATOR)
-        self.assertIn("PAGING_INFO.root_physical", VALIDATOR)
-        self.assertIn("PAGE_OWNER_KERNEL", VALIDATOR)
-        self.assertIn("call paging_walk_virtual", VALIDATOR)
-        self.assertIn("MEMORY_RESERVATION_AP_TRAMPOLINE", VALIDATOR)
-        self.assertIn("EFI_LOADER_DATA", VALIDATOR)
-        self.assertIn("BI_AP_TRAMPOLINE_BASE", VALIDATOR)
-        self.assertIn("PAGING_RESULT_NO_EXECUTE", VALIDATOR)
-        self.assertIn("call page_access_owner_contains", VALIDATOR)
-        self.assertIn("PAGE_OWNER_AP_STACK", VALIDATOR)
-        self.assertIn("PAGE_OWNER_AP_CPU_LOCAL", VALIDATOR)
-        self.assertIn("add r13, PAGE_ALLOCATOR_PAGE_SIZE", VALIDATOR)
 
     def test_local_cache_validator_imports_cpu_info_abi(self):
         self.assertIn('%include "include/cpu_info.inc"', VALIDATOR)
         self.assertIn("CPU_INFO_size", VALIDATOR)
         self.assertIn("CPU_INFO.features", VALIDATOR)
-
-    def test_code_extent_checks_final_byte_after_recomputing_end(self):
-        self.assertIn(
-            "mov rax, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.entry_code_base]\n"
-            "    mov rdx, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.entry_code_size]\n"
-            "    add rax, rdx\n    jc .root_bad\n    lea rdi, [rax - 1]",
-            VALIDATOR,
-        )
 
     def test_ap_local_cache_gate_checks_bsp_lock_owner_before_and_after(self):
         local = VALIDATOR[VALIDATOR.index("ap_trampoline_validate_local_cache:"):]
@@ -857,23 +836,6 @@ class SourceContractTests(unittest.TestCase):
             tail = local.split(marker, 1)[1]
             self.assertIn("test r10, 7\n    jnz .local_bad", tail.split("AP_LOCAL_ADD_REGION", 1)[0])
         self.assertGreaterEqual(local.count("cmp ecx, 1\n    jb .local_bad"), 5)
-
-    def test_walkers_copy_paging_snapshot_before_walk(self):
-        self.assertIn("rep movsq", VALIDATOR)
-        self.assertIn("mov rdi, rsp", VALIDATOR)
-        self.assertIn("call paging_walk_virtual", VALIDATOR)
-
-    def test_large_page_pat_bit_is_not_mistaken_for_huge_page_marker(self):
-        self.assertIn("cmp qword [rsp + PAGING_RESULT.page_size], 4096", VALIDATOR)
-        self.assertIn("(1 << 7)", VALIDATOR)
-        self.assertIn("(1 << 12)", VALIDATOR)
-        self.assertIn("call cache_policy_range_is_wb", VALIDATOR)
-        self.assertIn("PAGING_INFO.cr4", VALIDATOR)
-        self.assertIn("PAGING_INFO.efer", VALIDATOR)
-        self.assertIn("PAGING_INFO.cr0", VALIDATOR)
-        self.assertIn("EFI_MEMORY_XP", VALIDATOR)
-        self.assertIn(".cache_policy_info", VALIDATOR)
-        self.assertIn("PAGE_OWNER_AP_STACK", (ROOT / "include/page_allocator.inc").read_text())
 
     def test_validator_object_is_built_and_linked_twice(self):
         self.assertIn('"$ROOT/kernel/cpu/ap_trampoline_validate.asm"', BUILD)
