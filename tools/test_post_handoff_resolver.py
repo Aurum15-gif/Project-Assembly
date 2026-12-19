@@ -1000,7 +1000,7 @@ class ApertureRegistrySourceContractTests(unittest.TestCase):
 
     def test_release_requires_exact_capability_and_absent_translations(self) -> None:
         release_start = APERTURE_REGISTRY_RUST.index("unsafe fn release_locked")
-        release_end = APERTURE_REGISTRY_RUST.index("/// Release a sparse aperture", release_start)
+        release_end = APERTURE_REGISTRY_RUST.index("/// Query whether any sparse aperture", release_start)
         block = APERTURE_REGISTRY_RUST[release_start:release_end]
         self.assertIn("row.capability == capability", block)
         self.assertIn("row.root_generation == space.generation", block)

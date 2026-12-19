@@ -412,7 +412,7 @@ def test_checked_table_walk_call_abi() -> None:
         guard_registry.index("unsafe fn leaf_is_absent"):
         guard_registry.index("unsafe fn ledger_interval_is_absent")
     ]
-    assert "paging_space_checked_table_resolver as" in leaf_walk
+    assert "let resolver = checked_table_resolver_address()" in leaf_walk
     assert "paging_walk_virtual(" in leaf_walk
 
     for start_marker, end_marker in (
