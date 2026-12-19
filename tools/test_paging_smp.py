@@ -749,11 +749,6 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("mutation_lock_word().load(Ordering::Acquire)", LOCK_RUST)
         self.assertIn("mutation_lock_owner().load(Ordering::Acquire)", LOCK_RUST)
 
-    def test_intel_topology_apic_id_is_read_from_edx(self):
-        fn = ASM.split("paging_smp_current_apic_id:", 1)[1].split(
-            ".id_ready:", 1)[0]
-        self.assertIn("mov eax, edx                 ; CPUID.1F.0: x2APIC ID is EDX", fn)
-        self.assertIn("mov eax, edx                 ; CPUID.0B.0: x2APIC ID is EDX", fn)
 
     def test_ipi_sender_is_write_once_before_ap_admission(self):
         fn = ASM.split("paging_smp_set_ipi_sender:", 1)[1].split(

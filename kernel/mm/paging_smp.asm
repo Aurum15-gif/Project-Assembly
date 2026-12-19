@@ -36,7 +36,7 @@ EXTERN paging_smp_find_root_info_locked
 EXTERN paging_space_ranges_disjoint
 
 SECTION .text
-GLOBAL paging_smp_current_apic_id
+EXTERN paging_smp_current_apic_id
 EXTERN paging_global_lock_try_acquire
 EXTERN paging_global_lock_is_owned
 EXTERN paging_global_lock_is_held_by
@@ -57,61 +57,6 @@ GLOBAL paging_smp_reclamation_allowed
 GLOBAL paging_smp_mutations_allowed
 GLOBAL paging_smp_global_info_pointer
 EXTERN paging_smp_is_canonical
-
-; Current full APIC ID. Prefer architectural topology leaves (0x1F, then
-; 0x0B); use the legacy 8-bit leaf-1 ID only when neither is available. AMD
-; extended topology leaf 0x8000001E is a final fallback.
-paging_smp_current_apic_id:
-    push rbx
-    push rcx
-    push rdx
-    xor eax, eax
-    cpuid
-    cmp eax, 0x1F
-    jb .try_leaf_b
-    mov eax, 0x1F
-    xor ecx, ecx
-    cpuid
-    test ebx, ebx
-    jz .try_leaf_b
-    mov eax, edx                 ; CPUID.1F.0: x2APIC ID is EDX
-    jmp .id_ready
-.try_leaf_b:
-    xor eax, eax
-    cpuid
-    cmp eax, 0x0B
-    jb .legacy_id
-    mov eax, 0x0B
-    xor ecx, ecx
-    cpuid
-    test ebx, ebx
-    jz .legacy_id
-    mov eax, edx                 ; CPUID.0B.0: x2APIC ID is EDX
-    jmp .id_ready
-.legacy_id:
-    mov eax, 1
-    xor ecx, ecx
-    cpuid
-    mov eax, ebx
-    shr eax, 24
-    ; A hypervisor may expose only a legacy APIC ID. Try the architectural
-    ; extended topology leaf before accepting the 8-bit value.
-    mov r10d, eax
-    mov eax, 0x80000000
-    cpuid
-    cmp eax, 0x8000001E
-    jb .legacy_ready
-    mov eax, 0x8000001E
-    xor ecx, ecx
-    cpuid
-    jmp .id_ready
-.legacy_ready:
-    mov eax, r10d
-.id_ready:
-    pop rdx
-    pop rcx
-    pop rbx
-    ret
 
 ; Lock helpers preserve every GPR except RAX. Lock state remains the legacy
 ; aligned qword 0/1; the owner sidecar is APIC_ID+1 (zero means unpublished or

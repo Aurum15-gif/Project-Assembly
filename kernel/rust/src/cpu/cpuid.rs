@@ -112,6 +112,38 @@ pub fn detect(mut cpuid: impl FnMut(u32, u32) -> Leaf) -> CpuInfo {
     info
 }
 
+#[inline]
+fn native_leaf(leaf: u32, subleaf: u32) -> Leaf {
+    // SAFETY: CPUID is available on every x86-64 processor.
+    #[allow(unused_unsafe)]
+    let result = unsafe { core::arch::x86_64::__cpuid_count(leaf, subleaf) };
+    (result.eax, result.ebx, result.ecx, result.edx)
+}
+
+fn current_id(mut cpuid: impl FnMut(u32, u32) -> Leaf) -> u32 {
+    let maximum = cpuid(0, 0).0;
+    for leaf in [0x1f, 0x0b] {
+        if maximum >= leaf {
+            let (_, count, _, id) = cpuid(leaf, 0);
+            if count != 0 {
+                return id;
+            }
+        }
+    }
+    if cpuid(0x8000_0000, 0).0 >= 0x8000_001e {
+        cpuid(0x8000_001e, 0).0
+    } else {
+        cpuid(1, 0).1 >> 24
+    }
+}
+
+/// Read the executing processor's full APIC ID on each call. The owner
+/// lock and interrupt handlers must never use a cached BSP identity.
+#[no_mangle]
+pub extern "sysv64" fn paging_smp_current_apic_id() -> u32 {
+    current_id(native_leaf)
+}
+
 /// Kernel ABI (unchanged): RDI = writable 64-byte `CPU_INFO` record (any
 /// alignment); returns RAX = 0. A null record is left untouched.
 ///
@@ -122,13 +154,7 @@ pub unsafe extern "sysv64" fn cpu_detect(info: *mut CpuInfo) -> u64 {
     if info.is_null() {
         return 0;
     }
-    let record = detect(|leaf, subleaf| {
-        // SAFETY: CPUID is available on every x86-64 processor and only
-        // reads processor identification state.
-        #[allow(unused_unsafe)]
-        let result = unsafe { core::arch::x86_64::__cpuid_count(leaf, subleaf) };
-        (result.eax, result.ebx, result.ecx, result.edx)
-    });
+    let record = detect(native_leaf);
     // SAFETY: the caller guarantees 64 writable bytes; no alignment assumed.
     unsafe { info.write_unaligned(record) };
     0
@@ -148,6 +174,44 @@ mod tests {
             log.borrow_mut().push(leaf);
             table.get(&leaf).copied().unwrap_or((0, 0, 0, 0))
         }, calls)
+    }
+
+    #[test]
+    fn topology_prefers_full_edx_and_skips_empty_levels() {
+        let (read, calls) = oracle(&[
+            (0, (0x1f, 0, 0, 0)),
+            (0x1f, (1, 2, 3, 0xffff_fffe)),
+            (0x0b, (4, 5, 6, 7)),
+        ]);
+        assert_eq!(current_id(read), 0xffff_fffe);
+        assert_eq!(*calls.borrow(), [0, 0x1f]);
+
+        let (read, calls) = oracle(&[
+            (0, (0x1f, 0, 0, 0)),
+            (0x1f, (1, 0, 3, 0xffff_ffff)),
+            (0x0b, (1, 2, 3, 0x1234_5678)),
+        ]);
+        assert_eq!(current_id(read), 0x1234_5678);
+        assert_eq!(*calls.borrow(), [0, 0x1f, 0x0b]);
+    }
+
+    #[test]
+    fn topology_fallback_respects_leaf_limits_and_registers() {
+        let (read, calls) = oracle(&[
+            (0, (0x0b, 0, 0, 0)),
+            (0x8000_0000, (0x8000_001e, 0, 0, 0)),
+            (0x8000_001e, (0xaaaa_5555, 1, 2, 3)),
+        ]);
+        assert_eq!(current_id(read), 0xaaaa_5555);
+        assert_eq!(*calls.borrow(), [0, 0x0b, 0x8000_0000, 0x8000_001e]);
+
+        let (read, calls) = oracle(&[
+            (0, (1, 0, 0, 0)),
+            (0x8000_0000, (0x8000_001d, 0, 0, 0)),
+            (1, (1, 0xab12_3456, 2, 3)),
+        ]);
+        assert_eq!(current_id(read), 0xab);
+        assert_eq!(*calls.borrow(), [0, 0x8000_0000, 1]);
     }
 
     #[test]
