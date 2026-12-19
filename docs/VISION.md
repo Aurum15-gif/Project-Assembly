@@ -90,13 +90,16 @@ framebuffer provides the display.
 ## Languages
 
 **Rust is the core language** (owner decision, December 2026). All existing
-NASM kernel code is being ported to Rust, one module at a time, while the
-kernel keeps booting and passing its tests. Assembly remains only where the
-hardware requires it: the UEFI entry and kernel entry stubs, the AP startup
-trampoline, interrupt/exception/syscall entry and context switching, and
-single privileged instructions wrapped by Rust `asm!`. C is allowed only for
-large reused components that are written in C (for example NVIDIA's open
-kernel modules and their OS-interface layer).
+NASM code is being ported to Rust, one module at a time, while the kernel
+keeps booting and passing its tests. **The end state is 100% Rust source:
+no `.asm` files anywhere** (owner direction, December 2026), including the
+UEFI loader (built for the `x86_64-unknown-uefi` target) and the 16-bit AP
+startup trampoline. The few instructions Rust cannot express as ordinary
+code (port I/O, control registers, `iretq`/`sysretq`, interrupt and syscall
+entry, context switching, real-mode AP startup) live inside Rust files as
+`asm!`, `global_asm!` or naked functions, as in every other Rust kernel. C is
+allowed only for large reused components that are written in C (for example
+NVIDIA's open kernel modules and their OS-interface layer).
 
 **Formal verification is no longer required** (owner decision, December
 2026). The Lean proofs checked exact NASM bytes and do not carry over to
