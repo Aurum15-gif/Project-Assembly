@@ -81,6 +81,8 @@ M660 ports both walkers and the DSDT/SSDT inventory, retiring `aml.asm`.
 M662 ports the read-only APIC INIT/SIPI command planner.
 
 M664 ports the mapping publication policy gate (`paging_map_policy`).
+M665 ports `ext4_directory` and adds the host Rust harness used by native
+Python tests (`kernel/rust/host-harness`, `tools/rust_harness.py`).
 
 ## Stage 3 implementation sequence
 

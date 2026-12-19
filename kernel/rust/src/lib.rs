@@ -17,6 +17,7 @@ pub mod cpu;
 pub mod cpu_info;
 pub mod fadt_info;
 pub mod firmware;
+pub mod fs;
 pub mod madt_info;
 pub mod mcfg_info;
 pub mod memory_info;

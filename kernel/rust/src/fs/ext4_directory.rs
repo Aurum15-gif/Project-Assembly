@@ -1,0 +1,304 @@
+//! ext4 directory block validation and streaming name lookup.
+//!
+//! Replaces kernel/fs/ext4_directory.asm (M665). Self-contained (no `crate::`
+//! paths) so tools/rust_harness.py can also build it into the host library
+//! that the Python reference-model tests drive.
+
+/// Largest directory buffer the validator accepts (the 4-MiB ext4 cache).
+pub const EXT4_CACHE_BYTES: u64 = 1024 * 4096;
+const INODE_MODE: usize = 0x00;
+const INODE_SIZE_LO: usize = 0x04;
+const INODE_SIZE_HI: usize = 0x6C;
+const S_IFMT: u16 = 0xF000;
+const S_IFDIR: u16 = 0x4000;
+/// Legacy (no FILETYPE feature) checksum-tail record: inode 0, rec_len 12,
+/// name_len 0, file-type byte 0xDE.
+const CHECKSUM_TAIL_WORD: u32 = 0xDE00_000C;
+
+pub const DIRECTORY_VALID: u32 = 0;
+pub const DIRECTORY_MALFORMED: u32 = 1;
+pub const DIRECTORY_BAD_COOKIE: u32 = 2;
+
+fn u16_at(bytes: &[u8], offset: usize) -> u16 {
+    match bytes.get(offset..offset.wrapping_add(2)) {
+        Some(&[a, b]) => u16::from_le_bytes([a, b]),
+        _ => 0,
+    }
+}
+
+fn u32_at(bytes: &[u8], offset: usize) -> u32 {
+    match bytes.get(offset..offset.wrapping_add(4)) {
+        Some(&[a, b, c, d]) => u32::from_le_bytes([a, b, c, d]),
+        _ => 0,
+    }
+}
+
+fn block_size_valid(block_size: u32) -> bool {
+    (1024..=4096).contains(&block_size) && block_size.is_power_of_two()
+}
+
+/// Validate every record chain in `cache` (one chain per block) and whether
+/// `cookie` is a record offset or the end offset. Returns 0 (valid),
+/// 1 (malformed) or 2 (valid directory, invalid cookie).
+pub fn validate(cache: &[u8], block_size: u32, inode_count: u32, has_filetype: bool, cookie: u64) -> u32 {
+    let mut status = DIRECTORY_BAD_COOKIE;
+    let valid_bytes = cache.len();
+    let mut offset = 0usize;
+    loop {
+        if offset as u64 == cookie {
+            status = DIRECTORY_VALID;
+        }
+        if offset == valid_bytes {
+            return status;
+        }
+        // Each block has its own record chain.
+        let block_left = block_size as usize - (offset & (block_size as usize - 1));
+        let available = block_left.min(valid_bytes - offset);
+        if available < 8 {
+            return DIRECTORY_MALFORMED;
+        }
+        let Some(record) = cache.get(offset..offset + available) else { return DIRECTORY_MALFORMED };
+        let inode = u32_at(record, 0);
+        let record_length = usize::from(u16_at(record, 4));
+        let name_length = usize::from(record.get(6).copied().unwrap_or(0));
+        let high = record.get(7).copied().unwrap_or(0);
+        if !has_filetype && high != 0 {
+            // Without FILETYPE the high name-length byte must be zero, except
+            // in the exact legacy checksum tail.
+            if inode != 0 || u32_at(record, 4) != CHECKSUM_TAIL_WORD || available != 12 {
+                return DIRECTORY_MALFORMED;
+            }
+        }
+        if record_length < 8 || record_length % 4 != 0 || record_length > available {
+            return DIRECTORY_MALFORMED;
+        }
+        if name_length + 8 > record_length {
+            return DIRECTORY_MALFORMED;
+        }
+        if inode != 0 {
+            if inode > inode_count || high > 7 || name_length == 0 {
+                return DIRECTORY_MALFORMED;
+            }
+            let name = record.get(8..8 + name_length).unwrap_or(&[0]);
+            if name.iter().any(|&byte| byte == 0 || byte == b'/') {
+                return DIRECTORY_MALFORMED;
+            }
+        }
+        offset += record_length;
+    }
+}
+
+/// The inode of the first active record named `name` in an already
+/// validated directory block, if any.
+fn find_in_block(block: &[u8], name: &[u8]) -> Option<u32> {
+    let mut offset = 0usize;
+    while offset < block.len() {
+        let inode = u32_at(block, offset);
+        let name_length = usize::from(block.get(offset + 6).copied().unwrap_or(0));
+        if inode != 0 && name_length == name.len() && block.get(offset + 8..offset + 8 + name_length) == Some(name) {
+            return Some(inode);
+        }
+        let record_length = usize::from(u16_at(block, offset + 4));
+        if record_length == 0 {
+            return None;
+        }
+        offset += record_length;
+    }
+    None
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct DirectoryStream {
+    pub block_size: u32,
+    pub inode_count: u32,
+    pub has_filetype: u32,
+    pub reserved: u32,
+    /// `read_block(inode, logical_block, scratch)`: 0 on success, negative
+    /// for a transfer error, positive for a mapping error.
+    pub read_block: Option<unsafe extern "sysv64" fn(*const u8, u32, *mut u8) -> i32>,
+    pub scratch: *mut u8,
+}
+
+const _: () = assert!(core::mem::size_of::<DirectoryStream>() == 32);
+
+pub const LOOKUP_MAPPING: i64 = -1;
+pub const LOOKUP_TRANSFER: i64 = -2;
+pub const LOOKUP_MALFORMED: i64 = -3;
+
+/// Look `name` up in the directory `inode` by reading and validating every
+/// block through `stream.read_block` into the stream's scratch page.
+/// Returns the first match's inode, 0 for a miss, or a negative LOOKUP_*.
+/// No partial result is published: all blocks are read and validated.
+///
+/// # Safety
+/// `inode` must be a readable 128-byte inode, `stream.scratch` a writable
+/// page, and `read_block` must honor its contract.
+pub unsafe fn stream_lookup(inode: &[u8], name: &[u8], stream: &DirectoryStream) -> i64 {
+    if name.is_empty() || name.len() > 255 {
+        return LOOKUP_MAPPING;
+    }
+    let (Some(read_block), scratch) = (stream.read_block, stream.scratch) else { return LOOKUP_MAPPING };
+    if scratch.is_null() || scratch as usize % 4096 != 0 || stream.has_filetype > 1 {
+        return LOOKUP_MAPPING;
+    }
+    let block_size = stream.block_size;
+    if !block_size_valid(block_size) {
+        return LOOKUP_MAPPING;
+    }
+    if u16_at(inode, INODE_MODE) & S_IFMT != S_IFDIR || u32_at(inode, INODE_SIZE_HI) != 0 {
+        return LOOKUP_MAPPING;
+    }
+    let size = u32_at(inode, INODE_SIZE_LO);
+    if size == 0 || size & (block_size - 1) != 0 {
+        return LOOKUP_MAPPING;
+    }
+    let mut found = 0u32;
+    for logical in 0..size / block_size {
+        // SAFETY: the caller's contract for `read_block` and `scratch`.
+        let status = unsafe { read_block(inode.as_ptr(), logical, scratch) };
+        if status < 0 {
+            return LOOKUP_TRANSFER;
+        }
+        if status > 0 {
+            return LOOKUP_MAPPING;
+        }
+        // SAFETY: `scratch` is a page the transfer just filled.
+        let block = unsafe { core::slice::from_raw_parts(scratch, block_size as usize) };
+        if validate(block, block_size, stream.inode_count, stream.has_filetype != 0, 0) != DIRECTORY_VALID {
+            return LOOKUP_MALFORMED;
+        }
+        if found == 0 {
+            found = find_in_block(block, name).unwrap_or(0);
+        }
+    }
+    i64::from(found)
+}
+
+/// Kernel ABI (unchanged): RDI = cache, RSI = valid bytes, EDX = block size,
+/// ECX = inode count, R8D = FILETYPE flag, R9 = requested byte cookie;
+/// EAX = 0 valid, 1 malformed, 2 valid directory with an invalid cookie.
+///
+/// # Safety
+/// A non-null `cache` must be readable for `valid_bytes` bytes.
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_validate_directory(
+    cache: *const u8,
+    valid_bytes: u64,
+    block_size: u32,
+    inode_count: u32,
+    has_filetype: u32,
+    cookie: u64,
+) -> u32 {
+    if cache.is_null() || !block_size_valid(block_size) || valid_bytes > EXT4_CACHE_BYTES || has_filetype > 1 {
+        return DIRECTORY_MALFORMED;
+    }
+    if (cache as usize).checked_add(valid_bytes as usize).is_none() {
+        return DIRECTORY_MALFORMED;
+    }
+    // SAFETY: non-null, non-wrapping and readable per the caller.
+    let cache = unsafe { core::slice::from_raw_parts(cache, valid_bytes as usize) };
+    validate(cache, block_size, inode_count, has_filetype != 0, cookie)
+}
+
+/// Kernel ABI (unchanged): RDI = directory inode, RSI = name, EDX = name
+/// length, RCX = `EXT4_DIRECTORY_STREAM*`; RAX = inode of the first match,
+/// 0 for a miss, -1 geometry/mapping, -2 transfer, -3 malformed records.
+///
+/// # Safety
+/// Non-null pointers must be valid as described for [`stream_lookup`].
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_directory_stream_lookup(
+    inode: *const u8,
+    name: *const u8,
+    name_length: u32,
+    stream: *const DirectoryStream,
+) -> i64 {
+    if inode.is_null() || name.is_null() || stream.is_null() || name_length == 0 || name_length > 255 {
+        return LOOKUP_MAPPING;
+    }
+    // SAFETY: non-null pointers to a 128-byte inode, the name and the stream.
+    unsafe {
+        let inode = core::slice::from_raw_parts(inode, 128);
+        let name = core::slice::from_raw_parts(name, name_length as usize);
+        stream_lookup(inode, name, &*stream)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(inode: u32, length: u16, name: &[u8], kind: u8) -> Vec<u8> {
+        let mut r = Vec::new();
+        r.extend_from_slice(&inode.to_le_bytes());
+        r.extend_from_slice(&length.to_le_bytes());
+        r.push(name.len() as u8);
+        r.push(kind);
+        r.extend_from_slice(name);
+        r.resize(usize::from(length), 0);
+        r
+    }
+
+    #[test]
+    fn block_chain_with_checksum_tail() {
+        let mut block = record(42, 1012, b"x", 0);
+        block.extend(record(0, 12, b"", 0xDE));
+        for typed in [false, true] {
+            assert_eq!(validate(&block, 1024, 42, typed, 0), 0);
+            assert_eq!(validate(&block, 1024, 42, typed, 1012), 0);
+            assert_eq!(validate(&block, 1024, 42, typed, 1024), 0);
+            assert_eq!(validate(&block, 1024, 42, typed, 1), 2);
+        }
+        assert_eq!(validate(&block, 1024, 41, true, 0), 1, "inode above count");
+    }
+
+    #[test]
+    fn malformed_records() {
+        for bad in [
+            record(1, 7, b"", 0),
+            record(1, 10, b"x", 0),
+            record(1, 12, b"", 1),
+            record(1, 12, b"/", 1),
+            record(1, 12, b"\0", 1),
+            record(1, 12, b"x", 8),
+        ] {
+            let mut block = bad.clone();
+            block.resize(1024, 0);
+            if bad.len() >= 8 {
+                // Keep the rest of the block a single deleted record.
+                let length = bad.len();
+                block[length..length + 2].copy_from_slice(&0u32.to_le_bytes()[..2]);
+            }
+            assert_eq!(validate(&block, 1024, 42, true, 0), 1, "{bad:?}");
+        }
+        // A record may not run past its block, even into the next one.
+        let mut two = record(1, 1028, b"x", 1);
+        two.resize(2048, 0);
+        assert_eq!(validate(&two, 1024, 42, true, 0), 1);
+    }
+
+    #[test]
+    fn ffi_entry_guards() {
+        // SAFETY: null and empty inputs are rejected or read nothing.
+        unsafe {
+            assert_eq!(ext4_validate_directory(core::ptr::null(), 0, 1024, 0, 0, 0), 1);
+            let empty = [0u8; 1];
+            for (block, expected) in [(1024, 0), (2048, 0), (4096, 0), (512, 1), (1536, 1), (8192, 1)] {
+                assert_eq!(ext4_validate_directory(empty.as_ptr(), 0, block, 0, 1, 0), expected);
+            }
+            assert_eq!(ext4_validate_directory(empty.as_ptr(), 0, 4096, 0, 2, 0), 1);
+            assert_eq!(ext4_validate_directory(empty.as_ptr(), EXT4_CACHE_BYTES + 1, 4096, 0, 1, 0), 1);
+            assert_eq!(ext4_validate_directory(empty.as_ptr(), 0, 4096, 0, 1, 1 << 32), 2);
+        }
+    }
+
+    #[test]
+    fn find_first_active_match() {
+        let mut block = record(0, 12, b"x", 1);
+        block.extend(record(7, 12, b"x", 1));
+        block.extend(record(9, 1000, b"x", 1));
+        assert_eq!(find_in_block(&block, b"x"), Some(7));
+        assert_eq!(find_in_block(&block, b"y"), None);
+    }
+}

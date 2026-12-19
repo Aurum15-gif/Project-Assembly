@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import unittest
 
+import rust_harness
 from ext4_model import (Ext4MountError, ext4_build_namespace, ext4_read_file_range,
                         ext4_read_original_range, ext4_read_uses_disk,
                         ext4_materialize_original, ext4_namespace_inode_referenced,
@@ -62,17 +63,22 @@ class NamespaceTests(unittest.TestCase):
         if (platform.system() != "Linux" or platform.machine() != "x86_64"
                 or not shutil.which("nasm") or not shutil.which("ld.lld")):
             return
+        # The directory validator is Rust (M665): link the NASM namespace
+        # object with the host harness archive built from the kernel source.
+        archive = rust_harness.static_archive()
+        if archive is None:
+            return
         temp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temp.cleanup)
         library = Path(temp.name) / "namespace.so"
         objects = []
-        for unit in ("ext4_directory", "ext4_namespace"):
+        for unit in ("ext4_namespace",):
             obj = library.with_name(unit + ".o")
             subprocess.run(["nasm", "-f", "elf64", "-I", str(ROOT) + "/",
                             str(ROOT / "kernel/fs" / (unit + ".asm")), "-o", str(obj)], check=True)
             objects.append(str(obj))
         subprocess.run(["ld.lld", "-shared", "-Bsymbolic", "-z", "noexecstack",
-                        *objects, "-o", str(library)], check=True)
+                        *objects, str(archive), "-o", str(library)], check=True)
         cls.library = c.CDLL(str(library))
         cls.native = cls.library.ext4_namespace_build
         cls.native.argtypes = [c.c_void_p]
