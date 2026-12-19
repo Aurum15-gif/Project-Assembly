@@ -9,3 +9,4 @@ pub mod commit;
 pub mod unmap;
 pub mod full;
 pub mod mmio_registry;
+pub mod alias_guard;

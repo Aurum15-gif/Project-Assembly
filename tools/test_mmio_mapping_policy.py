@@ -218,7 +218,6 @@ class MappingPolicySourceContractTests(unittest.TestCase):
         self.assertIn("Re-read IA32_PAT at commit time", (ROOT / "kernel/mm/cache_policy.asm").read_text(encoding="utf-8"))
 
     def test_claim_and_release_require_exact_active_alias_guard(self) -> None:
-        self.assertIn("GLOBAL paging_alias_guard_held_for_range", ALIAS_ASM)
         # The global mutation lock is owner-aware under SMP: a set lock word
         # is not sufficient proof that this CPU owns the critical section.
         self.assertIn("call paging_global_lock_is_owned", ALIAS_ASM)

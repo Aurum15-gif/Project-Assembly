@@ -271,7 +271,6 @@ pub(super) mod kernel {
         static paging_global_mutation_lock: u64;
         fn paging_global_lock_try_acquire() -> u32;
         fn paging_global_lock_release();
-        fn paging_alias_guard_held_for_range(physical: u64, length: u64) -> u32;
         fn paging_plan_map_4k(edit: u64, virtual_address: u64, physical: u64, flags: u32, out: *mut PagingEditPlan) -> u32;
         fn paging_walk_virtual(info: u64, virtual_address: u64, resolver: u64, cookie: u64, out: *mut PagingResult) -> u32;
         fn paging_mapping_policy_validate(context: u64, plan: u64) -> u32;
@@ -327,7 +326,7 @@ pub(super) mod kernel {
 
         fn alias_guard_held(&mut self, physical: u64, length: u64) -> bool {
             // SAFETY: read-only guard query.
-            unsafe { paging_alias_guard_held_for_range(physical, length) == 1 }
+            unsafe { crate::mm::alias_guard::paging_alias_guard_held_for_range(physical, length) == 1 }
         }
 
         fn plan_map_4k(&mut self, edit: u64, virtual_address: u64, physical: u64, flags: u32, out: *mut PagingEditPlan) -> u32 {
