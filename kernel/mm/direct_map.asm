@@ -27,6 +27,7 @@ GLOBAL direct_map_validate_cache
 GLOBAL direct_map_cache_failure_stage
 GLOBAL direct_map_cache_inner_error
 EXTERN cache_policy_range_is_wb
+EXTERN direct_map_plan_address
 EXTERN arch_serial_write
 EXTERN arch_serial_write_hex64
 
