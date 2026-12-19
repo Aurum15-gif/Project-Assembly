@@ -15,6 +15,10 @@ not send SIPI or change the online inventory.
 
 ## Owner-aware global mutation lock
 
+`paging_smp_current_apic_id` in Rust reads the executing CPU on each call.
+It prefers EDX from a populated topology leaf (1Fh, then 0Bh), then EAX
+from extended leaf 8000001Eh, then the legacy leaf-1 EBX high byte.
+
 The existing `paging_global_mutation_lock` remains the shared aligned qword
 lock word. Milestone 73 adds a sidecar owner record containing the current
 full APIC ID plus one; zero means no owner is published.

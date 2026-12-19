@@ -689,12 +689,6 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("mov r11d, 0xFFFFFFFE", fn)
         self.assertIn("cmp r12, r11", fn)
 
-    def test_intel_topology_apic_id_is_read_from_edx(self):
-        fn = ASM.split("paging_smp_current_apic_id:", 1)[1].split(
-            "paging_global_lock_try_acquire:", 1)[0]
-        self.assertIn("mov eax, edx                 ; CPUID.1F.0: x2APIC ID is EDX", fn)
-        self.assertIn("mov eax, edx                 ; CPUID.0B.0: x2APIC ID is EDX", fn)
-
     def test_cpu_lookup_returns_null_for_absent_or_malformed_inventory(self):
         fn = ASM.split("paging_smp_find_cpu:", 1)[1].split(
             "; Validate that a physical root", 1)[0]
