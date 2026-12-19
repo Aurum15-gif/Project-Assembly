@@ -51,6 +51,7 @@ still NASM):
 Record each step's status here and in its progress note.
 
 M649 moves ECAM page-walk result and PAT selector checks to Rust.
+M652 ports complete-leaf authorization, live UC validation and the volatile read.
 
 Status: M636 adds the crate, toolchain and link step and ports
 `pcie_ecam_width`. M637 ports `pcie_ecam_address`; M638 ports `pcie_ecam_uc`; M639 ports

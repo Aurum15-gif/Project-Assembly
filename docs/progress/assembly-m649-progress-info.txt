@@ -5,4 +5,6 @@ to Rust. The helper checks translation and effective permissions, accepts
 only 4 KiB and 2 MiB leaves with PAT index 3, and returns the aligned base.
 Full-leaf registry and live UC checks still precede the volatile read.
 Tests cover every PAT index, normalized permission combination, bad sizes
-and translation mismatches. Exact-head Actions results pending.
+and translation mismatches. PR #590 head c709746de90aaeb89f55e192b09ca223ab607e18 passed Actions run
+50445117826 including assembly/link, host groups, OVMF boot and fault tests.
+The optional Debian login-shell baseline was skipped.
