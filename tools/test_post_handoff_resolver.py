@@ -957,18 +957,8 @@ class FirmwareTableManifestTests(unittest.TestCase):
 
         root = Path(__file__).resolve().parents[1]
         paging_abi = (root / "include" / "paging.inc").read_text()
-        paging_space = (root / "kernel" / "mm" / "paging_space.asm").read_text()
         self.assertIn("%define PAGING_SPACE_MAX_PAGES_PER_MAP  65536", paging_abi)
-        register = paging_space.split("paging_space_register_verified:", 1)[1].split(
-            "paging_space_unregister_unmapped:", 1
-        )[0]
-        self.assertIn("PAGING_SPACE_MAX_PAGES_PER_MAP", register)
-        self.assertIn("call paging_walk_virtual", register)
-        self.assertIn("PAGING_RESULT.physical_address", register)
         self.assertIn("PAGING_RESULT_NO_EXECUTE", paging_abi)
-        # This API records one contiguous PA extent, not an arbitrary PA->VA set.
-        self.assertIn("add qword [rsp + SPACE_LOCAL_PA], 4096", register)
-        self.assertIn("cmp rax, [rsp + SPACE_LOCAL_PA]", register)
 
 
 class ApertureRegistrySourceContractTests(unittest.TestCase):

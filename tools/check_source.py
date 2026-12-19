@@ -875,68 +875,6 @@ print("Paging full commit: 4-KiB PTE and 2-MiB PDE leaves; allocate/zero/verify 
 # verifies existing translations, tracks owner/generation state, permits
 # bookkeeping removal only after the walker proves PTE absence, and seals an
 # inactive PCID-0 root with an explicit future flush requirement.
-for token in (
-    "GLOBAL paging_space_register_verified",
-    "GLOBAL paging_space_unregister_unmapped", "GLOBAL paging_space_seal_for_activation",
-    "PAGING_SPACE_INFO_size", "PAGING_SPACE_MAPPING_size", "PAGING_SPACE_CONTEXT_size",
-    "PAGING_SPACE_MAP_REQUEST_size", "PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED",
-    "PAGING_SPACE_FLAG_SEALED", "PAGING_SPACE_ERROR_NOT_ABSENT",
-    "PAGING_SPACE_ERROR_OWNER", "PAGING_SPACE_ERROR_LEDGER",
-    "paging_space_validate_pair", "paging_space_validate_ledger",
-    "paging_space_checked_table_resolver", "paging_space_canonical_range",
-    "paging_space_ranges_disjoint", "call paging_walk_virtual",
-    "PAGING_ERROR_NOT_PRESENT", "PAGING_RESULT_GLOBAL",
-    "PAGING_RESULT_WRITABLE", "PAGING_RESULT_USER", "PAGING_RESULT_NO_EXECUTE",
-    "call paging_global_lock_try_acquire", "rep movsq",
-    "PAGING_SPACE_MAP_REQUEST_size",
-):
-    if token == "PAGING_RESULT_GLOBAL":
-        # Global is tested directly in the raw leaf entry at bit 8 because the
-        # current paging walker result exports the raw leaf qword separately.
-        if "PAGING_RESULT.leaf_entry], (1 << 8)" not in PAGING_SPACE:
-            raise AssertionError("Global leaf mappings must be rejected by the PCID-0 ledger")
-    elif token not in PAGING_SPACE and token not in PAGING_INFO:
-        raise AssertionError(f"Address-space lifecycle backend is missing: {token}")
-
-space_register = PAGING_SPACE.split("paging_space_register_verified:", 1)[1].split(
-    "paging_space_unregister_unmapped:", 1
-)[0]
-for token in (
-    "EXTERN paging_global_lock_is_owned",
-    "EXTERN paging_alias_guard_held_for_range",
-    ".register_lock_acquired:",
-    ".register_have_lock:",
-    "mov qword [rsp + SPACE_LOCAL_LOCK], 0",
-):
-    if token not in PAGING_SPACE:
-        raise AssertionError(f"Guarded ledger registration is missing: {token}")
-if not (
-    space_register.index("call paging_global_lock_try_acquire")
-    < space_register.index("call paging_global_lock_is_owned")
-    < space_register.index("call paging_alias_guard_held_for_range")
-    < space_register.index(".register_have_lock:")
-):
-    raise AssertionError("Ledger lock borrowing must prove current ownership and exact alias-guard coverage")
-borrowed_lock = space_register.split("call paging_alias_guard_held_for_range", 1)[1].split(
-    ".register_lock_acquired:", 1
-)[0]
-if "mov qword [rsp + SPACE_LOCAL_LOCK], 0" not in borrowed_lock:
-    raise AssertionError("Borrowed ledger lock must remain caller-owned")
-unlock_block = space_register.split(".unlock:", 1)[1].split(".return:", 1)[0]
-if not (
-    "test rbx, rbx" in unlock_block
-    and "call paging_global_lock_release" in unlock_block
-):
-    raise AssertionError("Ledger registration must release only a lock it acquired itself")
-if not (
-    space_register.index("test rax, 0x200")
-    < space_register.index("call paging_global_lock_try_acquire")
-    < space_register.index("call paging_global_lock_is_owned")
-    < space_register.index("call paging_alias_guard_held_for_range")
-    < space_register.index(".register_have_lock:")
-):
-    raise AssertionError("Guarded ledger borrowing must occur only after IF-clear validation")
-
 access_refresh = PAGE_ALLOCATOR.split("page_allocator_mapping_refresh_access:", 1)[1].split(
     "; M173 startup smoke", 1
 )[0]

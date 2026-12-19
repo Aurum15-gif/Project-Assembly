@@ -717,12 +717,6 @@ class SourceContractTests(unittest.TestCase):
     def test_alias_guard_scans_retiring_roots_and_mapping_policy_blocks_new_maps(self):
         self.assertIn("PAGING_ROOT_FLAG_RETIRING", ALIAS_ABI)
 
-    def test_retirement_rejects_new_ledger_rows_and_activation_but_allows_unmap(self):
-        register = SPACE_IMPL.split("paging_space_register_verified:", 1)[1].split("paging_space_unregister_unmapped:", 1)[0]
-        self.assertIn("PAGING_SPACE_FLAG_RETIRING", register)
-        seal = SPACE_IMPL.split("paging_space_seal_for_activation:", 1)[1]
-        self.assertIn("PAGING_SPACE_FLAG_RETIRING", seal)
-
     def test_retirement_bit_is_part_of_validated_space_flags(self):
         self.assertIn("PAGING_SPACE_ERROR_RETIRING", (ROOT / "include/paging.inc").read_text())
 

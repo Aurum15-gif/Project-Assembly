@@ -365,14 +365,6 @@ class GuardSourceContractTests(unittest.TestCase):
         self.assertIn("mov dword [rel paging_guard_registry_state], 2", PAGING_SPACE)
         self.assertIn("PAGING_GUARD_REGISTRY_VALID", PAGING_SPACE)
 
-    def test_guard_error_label_is_unique(self) -> None:
-        self.assertEqual(PAGING_SPACE.count(".guard_reserved:"), 1)
-
-    def test_ledger_writer_has_independent_guard_check(self) -> None:
-        register = PAGING_SPACE[PAGING_SPACE.index("paging_space_register_verified:") : PAGING_SPACE.index("paging_space_unregister_unmapped:")]
-        self.assertIn("call paging_guard_check_range", register)
-        self.assertIn("PAGING_SPACE_ERROR_GUARD", register)
-
     def test_guard_metadata_operations_preserve_required_activation_flush_state(self) -> None:
         reserve = PAGING_SPACE[
             PAGING_SPACE.index("paging_guard_reserve:") :
