@@ -258,7 +258,6 @@ mod kernel {
         static paging_global_mutation_lock: u64;
         fn paging_space_check_active_snapshot(active: u64) -> u32;
         fn paging_resolve_uefi_identity(page: u64, context: u64) -> u64;
-        fn paging_validate_uefi_table_owner(table: u64, owner: u32, map: u64) -> u32;
     }
 
     macro_rules! address_of {
