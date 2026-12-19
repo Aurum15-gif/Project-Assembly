@@ -69,10 +69,11 @@ space ABIs are unchanged. Constants and field offsets are defined in
 `tools/test_paging_guard.py` contains reference-policy and source-contract
 tests for canonicality, overflow, root scoping, idempotent recovery, mapping
 planner and ledger enforcement, registry corruption, safe release, rollback
-retry, and root retirement. The canonical-range predicate is also called
-through the native host harness, exercising the same Rust ABI function used
-by the kernel. The remaining registry operations are covered by the Python
-reference policy and assembly wiring checks rather than native execution.
+retry, and root retirement. The canonical-range and lifecycle-ledger overlap
+predicates are called through the native host harness, exercising the same
+Rust ABI functions used by the kernel. The remaining registry operations are
+covered by the Python reference policy and assembly wiring checks rather than
+native execution.
 Native assembly/link, QEMU/OVMF boot, and hardware validation remain required.
 The feature is not called by startup and does not activate an AP or a target
 root.

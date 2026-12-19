@@ -17,6 +17,9 @@ pub mod bucket_delta;
 #[path = "../../src/mm/guard_canonical.rs"]
 pub mod guard_canonical;
 
+#[path = "../../src/mm/guard_ledger.rs"]
+pub mod guard_ledger;
+
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo) -> ! {
     loop {}
