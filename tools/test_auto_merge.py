@@ -276,12 +276,16 @@ class MainValidationDispatchTests(unittest.TestCase):
         calls = []
         original_merge = auto_merge.merge_passing_pull_request
         original_dispatch = auto_merge.dispatch_main_validation
+        original_delete = auto_merge.delete_merged_branches
         env = {"REPO": "owner/repo", "HEAD_SHA": "abc123", "GITHUB_TOKEN": "t"}
         saved = {key: auto_merge.os.environ.get(key) for key in env}
         try:
             auto_merge.os.environ.update(env)
             auto_merge.dispatch_main_validation = lambda repo, token: calls.append(repo)
-            for outcome, expected in (("merged", ["owner/repo"]), ("draft", []), ("stale-head", [])):
+            auto_merge.delete_merged_branches = lambda repo, token: calls.append("delete")
+            for outcome, expected in (
+                ("merged", ["owner/repo", "delete"]), ("draft", []), ("stale-head", []),
+            ):
                 calls.clear()
                 auto_merge.merge_passing_pull_request = lambda *_a, _o=outcome: _o
                 with self.subTest(outcome=outcome):
@@ -290,11 +294,61 @@ class MainValidationDispatchTests(unittest.TestCase):
         finally:
             auto_merge.merge_passing_pull_request = original_merge
             auto_merge.dispatch_main_validation = original_dispatch
+            auto_merge.delete_merged_branches = original_delete
             for key, value in saved.items():
                 if value is None:
                     auto_merge.os.environ.pop(key, None)
                 else:
                     auto_merge.os.environ[key] = value
+
+
+class DeleteMergedBranchesTests(unittest.TestCase):
+    def test_only_branches_whose_work_is_on_main_are_deleted(self):
+        from auto_merge import delete_merged_branches
+
+        branches = [
+            {"name": "main"},
+            {"name": "squashed", "protected": False},
+            {"name": "open-pr"},
+            {"name": "unmerged-work"},
+            {"name": "no-new-commits"},
+        ]
+        opener = QueueOpener(
+            branches,
+            [{"state": "closed", "merged_at": "2026-12-18T00:00:00Z"}], {},
+            [{"state": "open", "merged_at": None}],
+            [], {"ahead_by": 3},
+            [{"state": "closed", "merged_at": None}], {"ahead_by": 0}, {},
+        )
+        deleted = delete_merged_branches("owner/repo", "token", opener=opener)
+        self.assertEqual(deleted, ["squashed", "no-new-commits"])
+        deletes = [r.full_url for r, _ in opener.requests if r.get_method() == "DELETE"]
+        self.assertEqual(deletes, [
+            "https://api.github.com/repos/owner/repo/git/refs/heads/squashed",
+            "https://api.github.com/repos/owner/repo/git/refs/heads/no-new-commits",
+        ])
+        self.assertEqual(opener.payloads, [])
+
+    def test_slash_branch_names_keep_their_path(self):
+        from auto_merge import delete_merged_branches
+
+        opener = QueueOpener(
+            [{"name": "m635/x"}],
+            [{"state": "closed", "merged_at": "2026-12-18T00:00:00Z"}], {},
+        )
+        self.assertEqual(delete_merged_branches("owner/repo", "token", opener=opener), ["m635/x"])
+        self.assertTrue(opener.requests[1][0].full_url.endswith("head=owner:m635%2Fx"))
+        self.assertTrue(opener.requests[2][0].full_url.endswith("/git/refs/heads/m635/x"))
+
+    def test_cleanup_workflow_runs_after_merges_and_on_a_schedule(self):
+        import yaml
+
+        workflow = ROOT / ".github" / "workflows" / "delete-merged-branches.yml"
+        data = yaml.safe_load(workflow.read_text(encoding="utf-8"))
+        triggers = data[True]
+        for trigger in ("pull_request", "schedule", "workflow_dispatch"):
+            self.assertIn(trigger, triggers)
+        self.assertEqual(data["permissions"]["contents"], "write")
 
 
 if __name__ == "__main__":
