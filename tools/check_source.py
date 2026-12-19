@@ -2179,19 +2179,7 @@ if _misplaced_code:
     raise AssertionError("Exported code must be assembled into .text (it would be mapped NX): " + "; ".join(_misplaced_code))
 
 
-_direct_map_source = (ROOT / "kernel/mm/direct_map.asm").read_text(encoding="utf-8")
-_resolver = _direct_map_source.split("direct_map_resolve_table:", 1)[1].split(".dmr_bad:", 1)[0]
-_resolver_code = "\n".join(line.split(";", 1)[0] for line in _resolver.splitlines())
-if re.search(r"^\s*(mov|add|sub|inc|dec|and|or|xor)\s+(byte |word |dword |qword )?\[", _resolver_code, re.M):
-    raise AssertionError("direct_map_resolve_table must not write memory")
-if re.search(r"\bmov\s+cr\d\s*,", _resolver_code):
-    raise AssertionError("direct_map_resolve_table must not write control registers")
-if not (_resolver_code.index("mov rax, cr3") < _resolver_code.index(".dmr_scan:")
-        and "DIRECT_MAP_INSTALL_INFO.root_physical" in _resolver_code
-        and "DIRECT_MAP_INSTALL_FLAG_BUILT_INACTIVE" in _resolver_code
-        and "(DIRECT_MAP_INSTALL_FLAG_FAILED | DIRECT_MAP_INSTALL_FLAG_PARTIAL)" in _resolver_code
-        and "DIRECT_MAP_FLAG_CACHE_WB_VERIFIED" in _resolver_code):
-    raise AssertionError("direct_map_resolve_table must prove the installed direct map is live before translating")
+# direct_map_resolve_table is Rust (kernel/rust/src/mm/direct_map_resolver.rs).
 _entry_idle = KERNEL.split("kernel_idle:", 1)[1].split("kernel_halt:", 1)[0]
 if not (_entry_idle.index("call paging_root_set_activate_kernel_root")
         < _entry_idle.index("lea rdx, [rel direct_map_resolve_table]")

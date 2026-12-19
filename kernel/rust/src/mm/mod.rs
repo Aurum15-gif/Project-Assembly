@@ -14,3 +14,4 @@ pub mod alias_scan;
 pub mod uefi_resolver;
 pub mod walk;
 pub mod plan;
+pub mod direct_map_resolver;
