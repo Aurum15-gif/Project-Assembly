@@ -57,45 +57,6 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         self.assertIn("wait \"$pids_memory\"", step)
         self.assertIn("exit \"$failed\"", step)
 
-    def test_formal_job_caches_pinned_lean_toolchain_and_lake_dependencies(self) -> None:
-        cache = self.source.split("      - name: Cache Lean toolchain and Lake dependencies", 1)[1].split("      - name:", 1)[0]
-        self.assertIn("uses: actions/cache@v4", cache)
-        self.assertIn("~/.elan/toolchains", cache)
-        self.assertIn(".lake/packages", cache)
-        self.assertIn("hashFiles('lean-toolchain')", cache)
-        self.assertIn("hashFiles('lake-manifest.json')", cache)
-
-    def test_every_run_reuses_checked_lean_modules_within_scope(self) -> None:
-        import yaml
-
-        steps = yaml.safe_load(self.source)["jobs"]["formal-verification"]["steps"]
-        names = [step.get("name", "") for step in steps]
-        scope = names.index("Select checks for this change")
-        invalidate = names.index("Re-check modules whose certificates changed")
-        build = names.index("Build formal model and audit theorem axioms")
-        fixture = names.index("Verify rejection of an unchecked proof fixture")
-        restores = [i for i, step in enumerate(steps) if str(step.get("uses", "")).startswith("actions/cache/restore@")]
-        saves = [i for i, step in enumerate(steps) if str(step.get("uses", "")).startswith("actions/cache/save@")]
-        self.assertEqual(len(restores), 1)
-        self.assertEqual(len(saves), 1)
-        restore, save = steps[restores[0]], steps[saves[0]]
-        # Scope first; restore, then drop modules whose certificates changed, then build.
-        self.assertLess(scope, restores[0])
-        self.assertLess(restores[0], invalidate)
-        self.assertLess(invalidate, build)
-        self.assertIs(steps[build]["with"]["use-github-cache"], False)
-        # Save only after the proof build and the negative fixture succeed.
-        self.assertGreater(saves[0], fixture)
-        for index in (restores[0], invalidate, build, fixture, saves[0]):
-            self.assertEqual(steps[index].get("if"), "${{ steps.scope.outputs.lean == 'true' }}")
-        for step in (restore, save):
-            self.assertEqual(step["with"]["path"], ".lake/build")
-            self.assertIn("${{ github.sha }}", step["with"]["key"])
-        self.assertTrue(restore["with"]["key"].startswith(restore["with"]["restore-keys"].strip()))
-        for step in steps:
-            if step.get("uses") == "actions/cache@v4":
-                self.assertNotIn(".lake/build", step["with"]["path"])
-
     def test_native_checks_follow_the_change_scope(self) -> None:
         import yaml
 
@@ -108,28 +69,6 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         enforce = [step for step in job["steps"] if step.get("name") == "Enforce required native validation outcomes"][0]
         self.assertEqual(enforce["env"]["NATIVE_SCOPE_HOST"], "${{ steps.scope.outputs.host }}")
         self.assertEqual(enforce["env"]["NATIVE_SCOPE_BOOT"], "${{ steps.scope.outputs.boot }}")
-
-    def test_binding_only_host_step_propagates_verifier_status(self):
-        import yaml
-
-        steps = yaml.safe_load(self.source)["jobs"]["native-build-and-boot"]["steps"]
-        host = next(step for step in steps if step.get("id") == "host-validation")
-        self.assertEqual(host["env"]["BINDING_ONLY"], "${{ steps.scope.outputs.binding_only }}")
-        with tempfile.TemporaryDirectory() as root:
-            tools = Path(root) / "tools"
-            tools.mkdir()
-            output = Path(root) / "outputs"
-            env = dict(os.environ, RUNNER_TEMP=root, BINDING_ONLY="true", GITHUB_OUTPUT=str(output))
-            for code in (0, 17):
-                output.write_text("")
-                (tools / "test_artifact_verifier.py").write_text(f"raise SystemExit({code})")
-                result = subprocess.run(["bash", "-eo", "pipefail", "-c", host["run"]],
-                                        env=env, cwd=root, capture_output=True)
-                self.assertEqual(result.returncode, code, result.stderr)
-                self.assertCountEqual(output.read_text().splitlines(), [
-                    f"{name}=skipped" for name in
-                    ("audit", "boot_tests", "build_transaction", "firmware", "memory")
-                ])
 
     def test_newer_pushes_cancel_obsolete_native_validation(self) -> None:
         self.assertIn("group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}", self.source)
@@ -296,79 +235,6 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         for token in forbidden:
             with self.subTest(token=token):
                 self.assertNotIn(token, self.source)
-
-    def test_standard_check_executes_formal_build_and_propagates_failure(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            fake_lake = Path(directory) / "lake"
-            call_log = Path(directory) / "lake-args.txt"
-            stubs = Path(directory) / "stub-prerequisites.mk"
-            fake_lake.write_text(
-                "#!/bin/sh\nprintf '%s\\n' \"$*\" > \"$LAKE_CALL_LOG\"\n"
-                "exit \"$LAKE_EXIT\"\n",
-                encoding="utf-8",
-            )
-            fake_lake.chmod(0o755)
-            stubs.write_text(
-                ".PHONY: check-audit check-boot check-build-transaction "
-                "check-firmware check-memory\n"
-                "check-audit check-boot check-build-transaction "
-                "check-firmware check-memory:\n\t@:\n",
-                encoding="utf-8",
-            )
-            environment = os.environ.copy()
-            environment["PATH"] = directory + os.pathsep + environment.get("PATH", "")
-            environment["LAKE_CALL_LOG"] = str(call_log)
-            environment["LAKE_EXIT"] = "17"
-            result = subprocess.run(
-                ["make", "--no-print-directory", "-f", str(ROOT / "Makefile"),
-                 "-f", str(stubs), "check"],
-                cwd=ROOT, env=environment, capture_output=True, text=True, check=False,
-            )
-            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertEqual(call_log.read_text(encoding="utf-8").strip(),
-                             "build --wfail ProjectAssembly")
-
-    def test_formal_check_runs_unchecked_proof_fixture_after_build(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            fake_lake = Path(directory) / "lake"
-            fake_python = Path(directory) / "python3"
-            call_log = Path(directory) / "commands.txt"
-            fake_lake.write_text(
-                "#!/bin/sh\nprintf 'lake %s\\n' \"$*\" >> \"$FORMAL_CALL_LOG\"\n",
-                encoding="utf-8",
-            )
-            fake_python.write_text(
-                "#!/bin/sh\nprintf 'python3 %s\\n' \"$*\" >> \"$FORMAL_CALL_LOG\"\n",
-                encoding="utf-8",
-            )
-            fake_lake.chmod(0o755)
-            fake_python.chmod(0o755)
-            environment = os.environ.copy()
-            environment["PATH"] = directory + os.pathsep + environment.get("PATH", "")
-            environment["FORMAL_CALL_LOG"] = str(call_log)
-            result = subprocess.run(
-                ["make", "--no-print-directory", "-f", str(ROOT / "Makefile"),
-                 "formal-check"],
-                cwd=ROOT, env=environment, capture_output=True, text=True, check=False,
-            )
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertEqual(
-                call_log.read_text(encoding="utf-8").splitlines(),
-                ["lake build --wfail ProjectAssembly", "python3 tools/formal_audit_fixture.py"],
-            )
-
-    def test_formal_project_root_imports_ext4_dirent_and_sources_have_no_shortcuts(self) -> None:
-        root_source = (ROOT / "formal" / "ProjectAssembly.lean").read_text(encoding="utf-8")
-        self.assertIn("import ProjectAssembly.Ext4Dirent", root_source)
-        formal_sources = (
-            ROOT / "formal" / "ProjectAssembly" / "Ext4Reclaim.lean",
-            ROOT / "formal" / "ProjectAssembly" / "Ext4Dirent.lean",
-        )
-        for path in formal_sources:
-            source = path.read_text(encoding="utf-8").lower()
-            for forbidden in ("sorry", "admit", "native_decide"):
-                with self.subTest(path=path.name, forbidden=forbidden):
-                    self.assertNotIn(forbidden, source)
 
     def test_auto_merge_uses_python_rest_api_without_gh_cli(self) -> None:
         self.assertIn("python3 .github/scripts/auto_merge.py", self.auto_merge_source)

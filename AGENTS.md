@@ -11,11 +11,10 @@ and it is the wrong one.
 
 - When the owner asks you to work on, continue, or advance Project
   Assembly, your turn is not finished until you have pushed at least one
-  commit containing a real change (code, a proof, a test, or a fix) to a
+  commit containing a real change (code, a test, or a fix) to a
   branch with an open PR.
 - Do not reply until that push has happened. Your first tool calls must
-  read the files you need for the next step in "Stage 7 status and next
-  steps" in `ROADMAP.md`, and your next tool calls must write and push the
+  read the files you need for the next step in "Rust port" in `ROADMAP.md`, and your next tool calls must write and push the
   change. Do not stop between them.
 - If one item is too large for the turn, push a smaller real part of it
   (for example one function and its test) and leave the rest for the
@@ -47,8 +46,8 @@ and it is the wrong one.
 
 - A request to continue, advance, or work on Project Assembly is an execution
   request, not a request for a plan, permission check, or status report.
-- After reading the required instructions, immediately inspect the current
-  verification ledger, relevant source and proof files, and existing PRs.
+- After reading the required instructions, immediately inspect the relevant
+  source files, the Rust port status in `ROADMAP.md`, and existing PRs.
   Select the highest-priority actionable slice.
 - In the same turn, implement a coherent change, publish it through the
   branch/PR workflow, and inspect applicable exact-head CI results as available.
@@ -57,15 +56,15 @@ and it is the wrong one.
   intended work are prerequisites, not completed work. Do not issue a final
   response at any of these points while an actionable tool operation remains.
 - Before ending an execution turn, check whether a concrete implementation,
-  proof, test, or necessary prerequisite has actually been changed and
+  test, or necessary prerequisite has actually been changed and
   preserved. If not, continue working unless a specific tool, permission,
   dependency, or execution limit prevents it. Acknowledge no-work outcomes
   only with the actual attempted operations and concrete failure evidence.
 - If terminal access is unavailable, use available repository read/write,
   branch, PR and Actions tools. If a tool fails, try an appropriate available
   alternative without bypassing permissions or verification requirements.
-- Never weaken proof obligations, fabricate validation, or bypass branch
-  protections to satisfy this execution contract.
+- Never weaken tests, fabricate validation, or bypass branch protections to
+  satisfy this execution contract.
 - If the interface requires a final response, keep it factual and brief:
   actual changes and links, exact-head verification status, remaining gaps,
   and genuine blockers. Do not substitute that response for execution.
@@ -121,19 +120,46 @@ and it is the wrong one.
 
 ## What to work on
 
-- Read `ROADMAP.md` and work on the earliest unfinished **stage**. Stage order,
-  not milestone number, determines priority.
-- **Current stage: Stage 7 (dynamic linking, `/proc`, `/sys`, `/dev`).** The
-  done-when test is an unmodified Debian userland booting to a login shell
-  under QEMU (`make debian-test`, M473). Read "Stage 7 status and next
-  steps" in `ROADMAP.md` before choosing work. It records the measured
-  baseline, missing functionality and implementation order.
+- **Current priority: the Rust port** (owner decision, December 2026). The
+  owner moved Project Assembly to Rust: all NASM kernel code is rewritten in
+  Rust before Stage 7 work continues. Read "Rust port" in `ROADMAP.md` for
+  the port order and status, and the Languages section of `docs/VISION.md`.
+- Do not write new kernel features in NASM. New code is Rust. Stage 7 work
+  resumes once the port is complete, unless the port needs a Stage 7 piece.
+- After the port, work on the earliest unfinished **stage** in `ROADMAP.md`.
+  Stage order, not milestone number, determines priority. Stage 7
+  (dynamic linking, `/proc`, `/sys`, `/dev`) is next; its done-when test is
+  an unmodified Debian userland booting to a login shell under QEMU
+  (`make debian-test`, M473).
 - **Do not add more error-only syscall stubs.** Implement the real filesystem,
   process, signal, and thread behavior needed by the Stage 7 test.
 - Do not treat an open PR or a source-level stub as a completed milestone.
   A stage is complete only when its stated done-when test passes.
 - If the current stage needs an earlier missing capability, implement it as
   part of the current stage instead of opening an unrelated side project.
+
+## Rust port rules
+
+- The kernel crate lives in `kernel/rust/`: `#![no_std]`, target
+  `x86_64-unknown-none`, toolchain pinned in `rust-toolchain.toml`. It builds
+  as a static library that `build.sh` links into the same flat kernel image
+  as the remaining NASM objects.
+- Port one module (or one coherent group of functions) per PR. The Rust
+  replacement exports the same symbols with `extern "sysv64"` and the same
+  behavior, so remaining NASM callers keep working; delete the NASM source in
+  the same PR. Never leave two live implementations of one function.
+- **No regressions.** Every existing behavior test, Python reference-model
+  test and QEMU test must keep passing unchanged unless it only inspected
+  NASM source text. Tests that drive a NASM object through a native harness
+  are retargeted at the Rust implementation, not deleted.
+- Keep `unsafe` to the smallest blocks that need it (MMIO, port I/O, page
+  tables, raw firmware data) and give each one a `// SAFETY:` comment.
+  Firmware and user data remain untrusted: no panics on malformed input;
+  return the existing status codes.
+- Assembly stays only where the hardware requires it (see `docs/VISION.md`).
+  Prefer `core::arch::asm!` inside Rust over separate `.asm` files.
+- No heap allocator until a ported module truly needs one; no external crates
+  unless they are `no_std`, small, and pinned in `Cargo.lock`.
 
 ## How to make changes
 
@@ -145,71 +171,32 @@ and it is the wrong one.
 - Do not add tests that merely search source text for expected lines. Test
   behavior through reference models, executable fixtures, or QEMU where
   appropriate.
-- Do not build, test, or run proofs locally before pushing, and do not install
-  toolchains (NASM, QEMU, OVMF, Lean) to reproduce CI. GitHub Actions selects affected
+- Do not build or test locally before pushing, and do not install
+  toolchains (NASM, Rust, QEMU, OVMF) to reproduce CI. GitHub Actions selects affected
   checks for each PR head; pre-checking the same thing is redundant. Push and
   let Actions validate. Reproduce a failure locally only when the Actions logs
   do not explain it.
-- Never claim a build, test, proof, or hardware behavior passed unless the
+- Never claim a build, test, or hardware behavior passed unless the
   exact-head Actions check passed. Do not invent a passing result or add an
   empty commit just to trigger automation.
 - Never stop at a status report or end with an unperformed "next step".
   Choose a reasonable implementation when details are underspecified and
   continue, unless genuinely blocked.
 
-## Formal verification claim discipline
+## Formal verification
 
-- Keep regression tests, bounded exhaustive testing, model checking,
-  machine-checked model proofs, and implementation refinement proofs distinct.
-  M497/M499 are bounded exhaustive tests, not mathematical proofs.
-- A machine-checked proof claim requires proof-assistant source, a pinned
-  toolchain, a successful proof build with warnings treated as errors, and an
-  axiom audit. Do not use project axioms, sorry, admit, native_decide, or
-  other unchecked proof shortcuts.
-- A theorem about an abstract model proves only that model. Do not describe
-  the NASM kernel or Project Assembly as formally verified until a
-  machine-checked refinement argument connects the actual implementation to
-  the specification and states all assumptions and trusted components.
-- Owner requirement: all implementation code must be formally verified.
-  Every milestone must extend machine-checked implementation proofs or close
-  a documented prerequisite. Model-only theorems and runtime tests do not
-  satisfy this requirement; record uncovered code and trusted components, and
-  never claim complete verification while any implementation remains open.
-- The Lean proof job is mandatory in the Native build and UEFI boot validation
-  workflow. Auto-merge independently requires the named proof check to be
-  completed successfully on the exact PR head SHA; missing, skipped, stale,
-  queued, or failed proof checks block merging.
-- Update docs/FORMAL_VERIFICATION.md and the milestone progress note whenever
-  theorem scope, assumptions, axiom dependencies, or refinement gaps change.
-
-
-## Formal verification replacing redundant Python tests
-
-- Python reference models and tests remain valuable for behavior not yet covered
-  by implementation proofs. Do not remove them merely because a similar abstract
-  Lean model has been proved.
-- A Python test may be retired only when a machine-checked implementation-refinement
-  theorem covers the same production instruction path, its complete tested input
-  domain and preconditions, accepted and rejected cases, and observable outputs.
-  The actual linked instruction bytes must be connected to the theorem through
-  the repository's linked-image certificate.
-- The pinned Lean proof build with warnings treated as errors, theorem axiom audit,
-  and unchecked-proof rejection fixture must all pass on the exact PR head before
-  the deletion can merge.
-- Record each removed test's path and name, the replacement theorem, and the exact
-  validation evidence in docs/FORMAL_VERIFICATION.md and the milestone progress
-  note. Remove test-only assembly wrappers and Python bindings only when no other
-  test or tool uses them.
-- Retain tests for uncovered code, hardware behavior, memory mapping and faults,
-  integration, QEMU boot, build and binary integrity, and proof-pipeline integrity.
-  Keep Python reference models while other tests or tools still depend on them;
-  retire unused functions incrementally rather than deleting a whole model module.
+- Formal verification is not required (owner decision, December 2026). The
+  Lean proofs and linked-byte certificates were retired with the move to
+  Rust. Do not reintroduce a proof gate. `docs/FORMAL_VERIFICATION.md` is a
+  historical record.
+- Never describe any part of Project Assembly as formally verified.
 
 ## Repository map
 
 - `boot/` — UEFI bootloader and boot information block.
 - `kernel/` — kernel entry, memory management, firmware discovery, bus,
-  processor, syscall, and other kernel subsystems.
+  processor, syscall, and other kernel subsystems (NASM being ported).
+- `kernel/rust/` — the Rust kernel crate that replaces the NASM modules.
 - `include/` — shared assembly structures and constants.
 - `tools/` — source audits, Python reference models/tests, and QEMU tests.
 - `docs/` — subsystem contracts and design records.
@@ -221,9 +208,7 @@ and it is the wrong one.
 - A `struc` in `include/` → update its size assertion and every assembly
   consumer.
 - A kernel algorithm → update the matching reference model and add a real-behavior
-  test for new behavior, unless a machine-checked implementation-refinement proof
-  over the linked production instructions already subsumes that test; in that case,
-  document the replacement theorem and retire the redundant test.
+  test for new behavior.
 - A new or reordered boot serial message → update the markers in the QEMU boot
   test.
 - A subsystem contract or externally visible behavior → update its relevant
@@ -262,8 +247,8 @@ and it is the wrong one.
   (for example, `M388: validate ext4 directory entries`).
 - Do not merge PRs yourself. The repository's Auto-merge workflow
   squash-merges a ready, non-draft PR only when the Native build and UEFI boot
-  validation workflow and the exact-head machine-checked Lean proof check both
-  pass. Do not ask the owner whether to merge.
+  validation check passes on the exact PR head. Do not ask the owner whether
+  to merge.
 - **Never stop working or end your turn because CI is running.** A pending
   check is never a reason to wait, idle, or hand control back to the owner.
   CI takes many minutes; keep doing real work the whole time.
@@ -273,8 +258,8 @@ and it is the wrong one.
   any command whose purpose is waiting for a check, merge or workflow run,
   and do not stop to say you are waiting. Either check status once and move
   on, or run the monitor in the background while you keep working. There is
-  always other work: the next proof target, the next independent PR, or
-  drafting proofs and tests in scratch space.
+  always other work: the next independent PR, or drafting the next ported
+  module and its tests in scratch space.
 - While a PR's checks run:
   - If the next roadmap slice does not depend on the pending PR, branch it
     from `main`, implement it and open its own PR. Several independent PRs
@@ -282,8 +267,7 @@ and it is the wrong one.
   - If it depends on the pending PR, write it now on a local branch from the
     pending PR's head (do not push it as a PR targeting that branch), then
     rebase it onto `main` and publish it as soon as the pending PR merges.
-  - Otherwise review the diff and proof assumptions, derive missing proof
-    cases, and draft tests or Lean proofs for upcoming milestones.
+  - Otherwise review the diff, and draft the next Rust module and its tests.
 - On failure, switch to the failing PR immediately. Read the relevant logs,
   diagnose the cause, push the correction and keep working while the new
   head runs. Never weaken checks or use empty commits.
@@ -294,8 +278,7 @@ and it is the wrong one.
 
 Agents do not run these before pushing; GitHub Actions runs them on every PR
 head. They are listed so a failure in the Actions logs can be traced to its
-make target, and for the owner's own use. The standard `make check` target
-includes the pinned Lean `formal-check`:
+make target, and for the owner's own use:
 
 ```sh
 make check
@@ -309,11 +292,10 @@ make busybox-test   # Stage 6 shell milestone
 workflow runs on a standard GitHub-hosted `ubuntu-24.04` runner. No self-hosted
 runner is used. Both jobs select affected steps from the full PR diff or
 pre-push tree. Report skipped steps as skipped, even if the enclosing job
-succeeds. When selected, the native job installs missing NASM, QEMU, OVMF, and filesystem
-tools with the guarded `tools/bootstrap_toolchain.sh` script. Native build/UEFI
-boot validation and Lean formal verification run as independent jobs. Never
-report the build, QEMU tests, or proofs as passing unless the exact PR-head
-checks passed. If a hosted job remains queued, inspect its Actions status and
+succeeds. When selected, the native job installs missing NASM, Rust, QEMU, OVMF, and
+filesystem tools with the guarded `tools/bootstrap_toolchain.sh` script. Never
+report the build or QEMU tests as passing unless the exact PR-head checks
+passed. If a hosted job remains queued, inspect its Actions status and
 report the actual queue or service issue; do not assume a local runner is involved.
 
 ## Documentation
