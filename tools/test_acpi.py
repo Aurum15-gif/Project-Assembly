@@ -7,7 +7,6 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = (ROOT / "kernel/firmware/acpi.asm").read_text(encoding="utf-8")
 MAKEFILE = (ROOT / "Makefile").read_text(encoding="utf-8")
 DOC = (ROOT / "docs/ACPI_DISCOVERY.md").read_text(encoding="utf-8")
 
@@ -73,13 +72,9 @@ class AcpiRootSelectionTests(unittest.TestCase):
         self.assertEqual(select_root(bytes(legacy)), (None, 0))
         self.assertEqual(select_root(bytes(extended)), (None, 0))
 
-    def test_assembly_prefers_xsdt_and_falls_back_to_rsdt(self):
-        self.assertIn("mov r14, [r12 + 24]             ; XSDT address", SOURCE)
-        self.assertIn("test r14, r14\n    jz .extended_rsdt_fallback", SOURCE)
-        fallback = SOURCE.split(".extended_rsdt_fallback:", 1)[1].split(".root_selected:", 1)[0]
-        self.assertIn("mov eax, [r12 + 16]", fallback)
-        self.assertIn("mov byte [r13 + ACPI_INFO.root_entry_width], 4", fallback)
-        self.assertIn("xor r15d, r15d", fallback)
+    def test_suite_is_wired(self):
+        # Discovery is Rust (kernel/rust/src/firmware/acpi.rs, M643); cargo
+        # test covers root selection against the kernel code.
         self.assertIn("tools/test_acpi.py", MAKEFILE)
         self.assertIn("tools/test_acpi.py", DOC)
 

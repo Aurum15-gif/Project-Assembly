@@ -52,7 +52,7 @@ Record each step's status here and in its progress note.
 Status: M636 adds the crate, toolchain and link step and ports
 `pcie_ecam_width`. M637 ports `pcie_ecam_address`; M638 ports `pcie_ecam_uc`; M639 ports
 `pcie_ecam_ownership`; M640 ports `lapic_ownership`; M641 ports the MCFG parser; M642 ports the
-FADT parser.
+FADT parser; M643 ports ACPI discovery.
 
 ## Stage 3 implementation sequence
 

@@ -9,6 +9,7 @@
 #![cfg_attr(not(test), no_std)]
 #![deny(unsafe_op_in_unsafe_fn)]
 
+pub mod acpi_info;
 pub mod address_space;
 pub mod bus;
 pub mod cache_policy;
