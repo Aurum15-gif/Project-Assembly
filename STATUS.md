@@ -53,7 +53,8 @@ switch, the real-mode AP trampoline) live in Rust files as `asm!`,
 **Already Rust:** page-access ledger checks, verified mappings and owned-page zeroing,
 ACPI, MCFG, FADT and MADT parsers; AML inventory; UEFI memory
 inventory and usable-memory planner; COM1 serial output; CPUID discovery and current-CPU APIC ID selection; APIC
-startup command planning; owner-aware SMP global page-table mutation lock; page-table alias guard and firmware manifest;
+startup command planning; owner-aware SMP global page-table mutation lock;
+write-once BSP installation of the TLB IPI sender; page-table alias guard and firmware manifest;
 PCI enumeration and NVMe PCI helpers; every PCIe
 ECAM helper (address, width, UC aperture, ownership, authorization, checked
 reads and probes); LAPIC ownership; mapping publication policy; page-table

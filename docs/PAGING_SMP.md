@@ -114,7 +114,7 @@ the target root. An offline CPU cannot hold the root in use.
 
 ## IPI transport callback
 
-`paging_smp_set_ipi_sender` installs one write-once callback while exactly one
+Rust entry point `paging_smp_set_ipi_sender` installs one write-once callback while exactly one
 CPU is online, and verifies that the caller is that online BSP. The callback
 ABI is documented in `include/paging_smp.inc`:
 
