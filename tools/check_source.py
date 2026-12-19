@@ -1227,14 +1227,13 @@ print("Paging unmap: verified single-page PTE clear, empty-table pruning, ledger
 # WB-eligible RAM only. Its addresses remain prospective until a later backend
 # installs and independently verifies all page-table entries.
 for token in (
-    "GLOBAL direct_map_plan_build", "GLOBAL direct_map_plan_address",
+    "GLOBAL direct_map_plan_build",
     "DIRECT_MAP_FLAG_VALID", "DIRECT_MAP_FLAG_PLAN_ONLY", "DIRECT_MAP_FLAG_LA57",
     "MEMORY_USABLE_INFO.output_count", "MEMORY_USABLE_INFO.usable_bytes",
     "MEMORY_USABLE_INFO.reserved0", "PAGING_INFO.physical_address_bits",
     "PAGING_INFO.virtual_address_bits",
     "DIRECT_MAP_RANGE_FLAG_VALID", "DIRECT_MAP_ERROR_NOT_COVERED",
-    "DM_BUILD_DISJOINT", "DM_ADDRESS_DISJOINT",
-    ".build_validate_range:", ".address_range_loop:",
+    "DM_BUILD_DISJOINT", ".build_validate_range:",
 ):
     if token not in DIRECT_MAP:
         raise AssertionError(f"Direct-map layout planner is missing: {token}")

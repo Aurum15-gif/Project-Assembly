@@ -5,9 +5,7 @@
 ;                       R8D=capacity)
 ;   EAX=0 on success, DIRECT_MAP_ERROR_* otherwise.
 ;
-; direct_map_plan_address(RDI=DIRECT_MAP_INFO *, RSI=physical address,
-;                         RDX=nonzero byte length, RCX=output u64 *)
-;   EAX=0 on success, DIRECT_MAP_ERROR_* otherwise.
+;   (direct_map_plan_address is Rust: kernel/rust/src/mm/direct_map_address.rs.)
 ;
 ; The plan covers allocator-managed WB-eligible RAM only. It never maps,
 ; dereferences, or zeroes physical memory. Returned VAs are prospective offsets;
@@ -25,7 +23,6 @@ DEFAULT REL
 
 SECTION .text
 GLOBAL direct_map_plan_build
-GLOBAL direct_map_plan_address
 GLOBAL direct_map_validate_cache
 GLOBAL direct_map_cache_failure_stage
 GLOBAL direct_map_cache_inner_error
@@ -44,16 +41,6 @@ EXTERN arch_serial_write_hex64
 %%disjoint:
 %endmacro
 
-%macro DM_ADDRESS_DISJOINT 4
-    mov rax, [rsp + %1]
-    cmp rax, [rsp + %4]
-    jae %%disjoint
-    mov rax, [rsp + %3]
-    cmp rax, [rsp + %2]
-    jae %%disjoint
-    jmp .address_alias
-%%disjoint:
-%endmacro
 
 %macro DM_CACHE_DISJOINT 4
     mov rax, [rsp + %1]
@@ -604,269 +591,8 @@ direct_map_plan_build:
     mov eax, DIRECT_MAP_ERROR_INPUT
     jmp .build_return
 
-; Translate an interval using the plan, after revalidating the entire bounded
-; extent ledger and aggregate totals. The result is prospective, not dereferenceable.
-direct_map_plan_address:
-    push rbx
-    push rbp
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 144
+; direct_map_plan_address is Rust (kernel/rust/src/mm/direct_map_address.rs).
 
-    mov rbx, rdi                    ; DIRECT_MAP_INFO
-    mov r12, rsi                    ; physical start
-    mov r13, rdx                    ; byte length
-    mov r14, rcx                    ; output pointer
-
-    test rbx, rbx
-    jz .address_input
-    test rbx, 7
-    jnz .address_input
-    test r14, r14
-    jz .address_input
-    test r14, 7
-    jnz .address_input
-    mov [rsp + 0], rbx
-    mov rax, rbx
-    add rax, DIRECT_MAP_INFO_size
-    jc .address_overflow
-    mov [rsp + 8], rax
-    mov [rsp + 32], r14
-    mov rax, r14
-    add rax, 8
-    jc .address_overflow
-    mov [rsp + 40], rax
-
-    mov eax, [rbx + DIRECT_MAP_INFO.flags]
-    mov ecx, eax
-    and ecx, (DIRECT_MAP_FLAG_VALID | DIRECT_MAP_FLAG_PLAN_ONLY)
-    cmp ecx, (DIRECT_MAP_FLAG_VALID | DIRECT_MAP_FLAG_PLAN_ONLY)
-    jne .address_ledger
-    test eax, ~(DIRECT_MAP_FLAG_VALID | DIRECT_MAP_FLAG_PLAN_ONLY | DIRECT_MAP_FLAG_LA57 | DIRECT_MAP_FLAG_CACHE_WB_VERIFIED)
-    jnz .address_ledger
-    cmp dword [rbx + DIRECT_MAP_INFO.reserved], 0
-    jne .address_ledger
-    mov eax, [rbx + DIRECT_MAP_INFO.range_count]
-    test eax, eax
-    jz .address_ledger
-    cmp eax, [rbx + DIRECT_MAP_INFO.range_capacity]
-    ja .address_ledger
-    cmp dword [rbx + DIRECT_MAP_INFO.range_capacity], DIRECT_MAP_MAX_RANGES
-    ja .address_ledger
-    mov [rsp + 64], rax
-    mov eax, [rbx + DIRECT_MAP_INFO.range_capacity]
-    test eax, eax
-    jz .address_ledger
-    mov r15, [rbx + DIRECT_MAP_INFO.ranges_pointer]
-    test r15, r15
-    jz .address_ledger
-    test r15, 7
-    jnz .address_ledger
-    mov [rsp + 16], r15
-    mov eax, [rbx + DIRECT_MAP_INFO.range_capacity]
-    imul rax, DIRECT_MAP_RANGE_size
-    add rax, r15
-    jc .address_overflow
-    mov [rsp + 24], rax
-    DM_ADDRESS_DISJOINT 0, 8, 16, 24
-    DM_ADDRESS_DISJOINT 0, 8, 32, 40
-    DM_ADDRESS_DISJOINT 16, 24, 32, 40
-
-    mov eax, [rbx + DIRECT_MAP_INFO.physical_address_bits]
-    cmp eax, 32
-    jb .address_ledger
-    cmp eax, 52
-    ja .address_ledger
-    mov ecx, eax
-    mov rax, 1
-    shl rax, cl
-    mov [rsp + 136], rax             ; physical limit
-    mov eax, [rbx + DIRECT_MAP_INFO.virtual_address_bits]
-    cmp eax, 48
-    je .address_four
-    cmp eax, 57
-    jne .address_ledger
-    cmp dword [rbx + DIRECT_MAP_INFO.level_count], 5
-    jne .address_ledger
-    test dword [rbx + DIRECT_MAP_INFO.flags], DIRECT_MAP_FLAG_LA57
-    jz .address_ledger
-    mov rax, 0xFF00000000000000
-    cmp rax, [rbx + DIRECT_MAP_INFO.virtual_base]
-    jne .address_ledger
-    mov ecx, 56
-    mov rax, 1
-    shl rax, cl
-    mov [rsp + 128], rax             ; lower canonical exclusive limit
-    jmp .address_mode_done
-.address_four:
-    cmp dword [rbx + DIRECT_MAP_INFO.level_count], 4
-    jne .address_ledger
-    test dword [rbx + DIRECT_MAP_INFO.flags], DIRECT_MAP_FLAG_LA57
-    jnz .address_ledger
-    mov rax, 0xFFFF800000000000
-    cmp rax, [rbx + DIRECT_MAP_INFO.virtual_base]
-    jne .address_ledger
-    mov ecx, 47
-    mov rax, 1
-    shl rax, cl
-    mov [rsp + 128], rax
-.address_mode_done:
-    mov rax, [rbx + DIRECT_MAP_INFO.total_pages]
-    shr rax, 52
-    test rax, rax
-    jnz .address_ledger
-    mov rax, [rbx + DIRECT_MAP_INFO.total_pages]
-    shl rax, DIRECT_MAP_PAGE_SHIFT
-    cmp rax, [rbx + DIRECT_MAP_INFO.total_bytes]
-    jne .address_ledger
-    mov rax, [rbx + DIRECT_MAP_INFO.highest_physical_end]
-    cmp rax, [rsp + 136]
-    ja .address_ledger
-    cmp rax, [rsp + 128]
-    ja .address_ledger
-
-    test r13, r13
-    jz .address_input
-    mov rax, r12
-    add rax, r13
-    jc .address_overflow
-    mov [rsp + 56], rax             ; request end
-    cmp rax, [rsp + 136]
-    ja .address_width
-    cmp rax, [rsp + 128]
-    ja .address_width
-
-    mov qword [rsp + 72], 0         ; page sum
-    mov qword [rsp + 80], 0         ; byte sum
-    mov qword [rsp + 88], 0         ; previous end
-    mov qword [rsp + 96], 0         ; highest end
-    mov qword [rsp + 104], 0        ; match count
-    mov qword [rsp + 112], 0        ; matched VA
-    mov qword [rsp + 120], 0        ; range index
-.address_range_loop:
-    mov rax, [rsp + 120]
-    cmp rax, [rsp + 64]
-    jae .address_ranges_done
-    mov rdi, rax
-    shl rdi, 5
-    add rdi, r15
-    cmp dword [rdi + DIRECT_MAP_RANGE.flags], DIRECT_MAP_RANGE_FLAG_VALID
-    jne .address_ledger
-    cmp dword [rdi + DIRECT_MAP_RANGE.reserved], 0
-    jne .address_ledger
-    mov r8, [rdi + DIRECT_MAP_RANGE.physical_base]
-    mov r9, [rdi + DIRECT_MAP_RANGE.virtual_base]
-    mov r10, [rdi + DIRECT_MAP_RANGE.page_count]
-    test r10, r10
-    jz .address_ledger
-    test r8, (DIRECT_MAP_PAGE_SIZE - 1)
-    jnz .address_ledger
-    mov rax, r10
-    shr rax, 52
-    test rax, rax
-    jnz .address_ledger
-    mov rax, r10
-    shl rax, DIRECT_MAP_PAGE_SHIFT
-    mov r11, r8
-    add r11, rax
-    jc .address_overflow
-    cmp r11, [rsp + 136]
-    ja .address_ledger
-    cmp r11, [rsp + 128]
-    ja .address_ledger
-    cmp qword [rsp + 120], 0
-    je .address_order_valid
-    cmp r8, [rsp + 88]
-    jbe .address_ledger
-.address_order_valid:
-    mov rax, [rbx + DIRECT_MAP_INFO.virtual_base]
-    add rax, r8
-    jc .address_overflow
-    cmp rax, r9
-    jne .address_ledger
-    cmp r12, r8
-    jb .address_no_match
-    cmp [rsp + 56], r11
-    ja .address_no_match
-    inc qword [rsp + 104]
-    mov rax, [rbx + DIRECT_MAP_INFO.virtual_base]
-    add rax, r12
-    jc .address_overflow
-    mov [rsp + 112], rax
-.address_no_match:
-    mov [rsp + 88], r11
-    mov [rsp + 96], r11
-    add [rsp + 72], r10
-    jc .address_overflow
-    shl r10, DIRECT_MAP_PAGE_SHIFT
-    add [rsp + 80], r10
-    jc .address_overflow
-    inc qword [rsp + 120]
-    jmp .address_range_loop
-
-.address_ranges_done:
-    mov rax, [rsp + 72]
-    cmp rax, [rbx + DIRECT_MAP_INFO.total_pages]
-    jne .address_ledger
-    mov rax, [rsp + 80]
-    cmp rax, [rbx + DIRECT_MAP_INFO.total_bytes]
-    jne .address_ledger
-    mov rax, [rsp + 96]
-    cmp rax, [rbx + DIRECT_MAP_INFO.highest_physical_end]
-    jne .address_ledger
-    cmp qword [rsp + 104], 1
-    jne .address_not_covered
-    mov rax, [rsp + 112]
-    test rax, rax
-    jz .address_ledger
-    ; The physical exclusive end is below the lower canonical limit, and the
-    ; direct-map base is exactly the corresponding upper-half start.
-    mov rdx, [rsp + 56]
-    dec rdx
-    mov rcx, [rbx + DIRECT_MAP_INFO.virtual_base]
-    add rcx, rdx
-    jc .address_overflow
-    mov [r14], rax
-    xor eax, eax
-    jmp .address_return
-
-.address_alias:
-    mov eax, DIRECT_MAP_ERROR_ALIAS
-    jmp .address_return
-.address_not_covered:
-    mov eax, DIRECT_MAP_ERROR_NOT_COVERED
-    jmp .address_return
-.address_width:
-    mov eax, DIRECT_MAP_ERROR_ADDRESS_WIDTH
-    jmp .address_return
-.address_overflow:
-    mov eax, DIRECT_MAP_ERROR_OVERFLOW
-    jmp .address_return
-.address_ledger:
-    mov eax, DIRECT_MAP_ERROR_LEDGER
-    jmp .address_return
-.address_input:
-    mov eax, DIRECT_MAP_ERROR_INPUT
-.address_return:
-    add rsp, 144
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbp
-    pop rbx
-    ret
-
-
-; Validate the effective cache type of every planned allocator-RAM interval.
-; direct_map_plan_build only applies UEFI WB eligibility filters. This second
-; pass proves that the current PAT[0] is WB and that the captured MTRR rules
-; resolve every byte in every extent to WB. It still does not install PTEs.
-;
-; ABI: direct_map_validate_cache(RDI=DIRECT_MAP_INFO *, RSI=CACHE_POLICY_INFO *)
-; EAX=0 on success. CACHE_WB_VERIFIED is added only after all ranges pass.
 
 direct_map_validate_cache:
     push rbx

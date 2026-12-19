@@ -217,21 +217,6 @@ def expect_error(code: int, fn, *args, **kwargs) -> None:
         raise AssertionError(f"expected direct-map error {code}")
 
 
-def test_plan_address_does_not_overwrite_ledger_accumulators() -> None:
-    start = DIRECT_MAP_ASM.index("direct_map_plan_address:")
-    end = DIRECT_MAP_ASM.index("; Validate the effective cache type", start)
-    address_fn = DIRECT_MAP_ASM[start:end]
-    # These DMC_LOCAL slots alias previous_end, highest_end, and match_count
-    # in direct_map_plan_address. They remain valid scratch slots in the separate
-    # direct_map_validate_cache frame, but must not be written by this helper.
-    for token in (
-        "mov [rsp + DMC_LOCAL_RANGE_BASE], r8",
-        "mov [rsp + DMC_LOCAL_RANGE_VA], r9",
-        "mov [rsp + DMC_LOCAL_RANGE_PAGES], r10",
-    ):
-        assert token not in address_fn
-
-
 def main() -> None:
     assert "EXTERN cache_policy_range_is_wb" in DIRECT_MAP_ASM
     for trace_symbol in (
@@ -257,7 +242,6 @@ def main() -> None:
     _saved_count = _range_count_publish.find("mov eax, [rsp + 80]")
     _publish_count = _range_count_publish.find("mov [rbx + DIRECT_MAP_INFO.range_count], eax")
     assert _saved_count >= 0 and _publish_count > _saved_count
-    test_plan_address_does_not_overwrite_ledger_accumulators()
     _copy_loop = DIRECT_MAP_ASM.split(".build_copy_range:", 1)[1].split(
         ".build_publish_empty:", 1
     )[0]
