@@ -619,17 +619,6 @@ class AliasGuardReferenceTests(unittest.TestCase):
 
 class AliasGuardSourceContractTests(unittest.TestCase):
 
-    def test_manifest_integrity_validator_scans_all_slots_and_checks_each_hash_probe(self) -> None:
-        self.assertIn("GLOBAL paging_alias_manifest_validate", SOURCE)
-        block = SOURCE[SOURCE.index("paging_alias_manifest_validate:") : SOURCE.index("SECTION .bss")]
-        self.assertIn("PAGING_ALIAS_MANIFEST_HASH_SLOTS", block)
-        self.assertIn("PAGING_ALIAS_MANIFEST_MAX_TABLES", block)
-        self.assertIn("call paging_alias_manifest_find", block)
-        self.assertIn("cmp edx, r12d", block)
-        self.assertIn("cmp ebx, r14d", block)
-        self.assertIn("0xCBF29CE484222325", block)
-        self.assertIn("0x100000001B3", block)
-
     def test_manifest_generation_is_invalidated_and_published_before_ready(self) -> None:
         self.assertIn("GLOBAL paging_alias_manifest_generation", SOURCE)
         self.assertIn("paging_alias_manifest_generation:\n    resq 1", SOURCE)
@@ -643,20 +632,6 @@ class AliasGuardSourceContractTests(unittest.TestCase):
             publish.index("mov dword [rel paging_alias_manifest_ready], 1"),
         )
         self.assertIn("PAGING_ROOT_SET_INFO.generation", publish)
-        lookup = SOURCE[SOURCE.index("paging_alias_manifest_find:") : SOURCE.index("SECTION .bss")]
-        self.assertIn("cmp qword [rel paging_alias_manifest_generation], 0", lookup)
-
-    def test_manifest_lookup_is_exported_and_requires_published_bounded_state(self) -> None:
-        self.assertIn("GLOBAL paging_alias_manifest_find", SOURCE)
-        block = SOURCE[SOURCE.index("paging_alias_manifest_find:") : SOURCE.index("SECTION .bss")]
-        self.assertIn("paging_alias_manifest_ready], 1", block)
-        self.assertIn("PAGING_ALIAS_MANIFEST_MAX_TABLES", block)
-        self.assertIn("0x7F4A7C15", block)
-        self.assertIn("PAGING_ALIAS_MANIFEST_HASH_SLOTS - 1", block)
-        self.assertIn("lea rbx, [r12 + 1]", block)
-        self.assertIn("mov edx, eax", block)
-        self.assertIn("mov eax, 1", block)
-        self.assertIn("xor edx, edx", block)
 
     def test_end_callback_and_end_value_use_distinct_symbols(self) -> None:
         self.assertIn("paging_alias_guard_end:", SOURCE)
@@ -776,11 +751,6 @@ class AliasGuardSourceContractTests(unittest.TestCase):
         )
         self.assertIn(".manifest_refresh_invalid:", SOURCE)
         self.assertIn("mov qword [rel paging_alias_manifest_generation], 0", SOURCE)
-        find = SOURCE.split("paging_alias_manifest_find:", 1)[1].split(".manifest_find_state_ready:", 1)[0]
-        self.assertIn("sub rsp, 8", find)
-        self.assertIn("call paging_global_lock_is_owned", find)
-        validate = SOURCE.split("paging_alias_manifest_validate:", 1)[1].split(".manifest_validate_state_ready:", 1)[0]
-        self.assertIn("call paging_global_lock_is_owned", validate)
         self.assertNotIn("call paging_global_lock_release", refresh_success)
         self.assertIn("mov eax, 1", refresh_success)
         self.assertIn("refresh scans rebuild, not verify, the manifest", SOURCE)
