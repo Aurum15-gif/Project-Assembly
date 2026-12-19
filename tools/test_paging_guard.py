@@ -1068,6 +1068,255 @@ class RustGuardReservationTests(unittest.TestCase):
 
 
 
+
+class RustApertureReserveTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        cls.reserve = cls.library.paging_aperture_reserve
+        cls.reserve.argtypes = [ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64]
+
+        class Result(ctypes.Structure):
+            _fields_ = [("status", ctypes.c_uint64), ("capability", ctypes.c_uint64)]
+        cls.Result = Result
+        cls.reserve.restype = Result
+
+        class PagingInfo(ctypes.Structure):
+            _fields_ = [
+                ("flags", ctypes.c_uint32), ("last_error", ctypes.c_uint32),
+                ("cr0", ctypes.c_uint64), ("cr3_raw", ctypes.c_uint64),
+                ("root_physical", ctypes.c_uint64), ("cr4", ctypes.c_uint64),
+                ("efer", ctypes.c_uint64), ("physical_address_bits", ctypes.c_uint32),
+                ("virtual_address_bits", ctypes.c_uint32), ("level_count", ctypes.c_uint32),
+                ("reserved", ctypes.c_uint32),
+            ]
+        class RootSetInfo(ctypes.Structure):
+            _fields_ = [
+                ("flags", ctypes.c_uint32), ("count", ctypes.c_uint32),
+                ("capacity", ctypes.c_uint32), ("reserved0", ctypes.c_uint32),
+                ("generation", ctypes.c_uint64), ("roots_pointer", ctypes.c_uint64),
+                ("reserved1", ctypes.c_uint64),
+            ]
+        class RootDescriptor(ctypes.Structure):
+            _fields_ = [
+                ("paging_info", ctypes.c_uint64), ("table_resolver", ctypes.c_uint64),
+                ("resolver_cookie", ctypes.c_uint64), ("table_owner_validator", ctypes.c_uint64),
+                ("owner_cookie", ctypes.c_uint64), ("flags", ctypes.c_uint32),
+                ("reserved", ctypes.c_uint32),
+            ]
+        class SpaceInfo(ctypes.Structure):
+            _fields_ = [
+                ("flags", ctypes.c_uint32), ("last_error", ctypes.c_uint32),
+                ("root_physical", ctypes.c_uint64), ("generation", ctypes.c_uint64),
+                ("mapping_count", ctypes.c_uint32), ("mapping_capacity", ctypes.c_uint32),
+                ("mappings_pointer", ctypes.c_uint64), ("pcid", ctypes.c_uint32),
+                ("level_count", ctypes.c_uint32), ("activation_generation", ctypes.c_uint64),
+                ("table_page_release_failures", ctypes.c_uint32), ("physical_address_bits", ctypes.c_uint32),
+            ]
+        class SpaceContext(ctypes.Structure):
+            _fields_ = [
+                ("target_paging_info", ctypes.c_uint64), ("active_paging_info", ctypes.c_uint64),
+                ("table_resolver", ctypes.c_uint64), ("resolver_cookie", ctypes.c_uint64),
+                ("table_owner_validator", ctypes.c_uint64), ("table_owner_cookie", ctypes.c_uint64),
+                ("target_validator", ctypes.c_uint64), ("target_cookie", ctypes.c_uint64),
+                ("serialization_lock", ctypes.c_uint64), ("flags", ctypes.c_uint32),
+                ("reserved", ctypes.c_uint32),
+            ]
+        class Mapping(ctypes.Structure):
+            _fields_ = [
+                ("virtual_base", ctypes.c_uint64), ("physical_base", ctypes.c_uint64),
+                ("page_count", ctypes.c_uint64), ("owner_id", ctypes.c_uint32),
+                ("map_flags", ctypes.c_uint32), ("flags", ctypes.c_uint32),
+                ("reserved", ctypes.c_uint32),
+            ]
+        cls.PagingInfo = PagingInfo
+        cls.RootSetInfo = RootSetInfo
+        cls.RootDescriptor = RootDescriptor
+        cls.SpaceInfo = SpaceInfo
+        cls.SpaceContext = SpaceContext
+        cls.Mapping = Mapping
+
+        lib = cls.library
+        symbols = {
+            "interrupts": ("paging_aperture_host_interrupts_enabled", ctypes.c_uint32),
+            "root_set": ("paging_aperture_host_root_set_status", ctypes.c_uint32),
+            "manifest_success": ("paging_aperture_host_manifest_success", ctypes.c_uint64),
+            "manifest_fingerprint": ("paging_aperture_host_manifest_fingerprint", ctypes.c_uint64),
+            "manifest_generation": ("paging_alias_manifest_generation", ctypes.c_uint64),
+            "manifest_count": ("paging_alias_manifest_count", ctypes.c_uint32),
+            "walk_present": ("paging_guard_host_walk_present_va", ctypes.c_uint64),
+            "pair_status": ("paging_guard_host_pair_status", ctypes.c_uint32),
+            "ledger_status": ("paging_guard_host_ledger_status", ctypes.c_uint32),
+            "lock_owned": ("paging_guard_host_lock_owned", ctypes.c_uint32),
+            "lock_available": ("paging_guard_host_lock_available", ctypes.c_uint32),
+        }
+        for attr, (name, kind) in symbols.items():
+            setattr(cls, attr + "_word", kind.in_dll(lib, name))
+        cls.ap_state = ctypes.c_uint32.in_dll(lib, "paging_aperture_registry_state")
+        cls.ap_count = ctypes.c_uint32.in_dll(lib, "paging_aperture_registry_count")
+        cls.ap_token = ctypes.c_uint64.in_dll(lib, "paging_aperture_token_counter")
+        cls.ap_rows = (RustApertureRegistryValidationTests.Row * 16).in_dll(
+            lib, "paging_aperture_registry_rows"
+        )
+
+    def setUp(self):
+        self.interrupts_word.value = 0
+        self.root_set_word.value = 1
+        self.manifest_success_word.value = 1
+        self.manifest_fingerprint_word.value = 0x12345678
+        self.manifest_generation_word.value = 7
+        self.manifest_count_word.value = 8
+        self.walk_present_word.value = 0
+        self.pair_status_word.value = 0
+        self.ledger_status_word.value = 0
+        self.lock_owned_word.value = 0
+        self.lock_available_word.value = 1
+        self.ap_state.value = 0
+        self.ap_count.value = 0
+        self.ap_token.value = 0
+        for index in range(16):
+            self.ap_rows[index] = RustApertureRegistryValidationTests.Row()
+
+        self.target = self.PagingInfo()
+        self.target.flags = 1
+        self.target.root_physical = 0x3000
+        self.target.physical_address_bits = 48
+        self.target.virtual_address_bits = 48
+        self.target.level_count = 4
+        self.descriptors = (self.RootDescriptor * 1)()
+        self.descriptors[0] = self.RootDescriptor(
+            ctypes.addressof(self.target), 1, 0, 2, 0,
+            1 | 4, 0,
+        )
+        self.root_set = self.RootSetInfo(
+            7, 1, 1, 0, 7, ctypes.addressof(self.descriptors), 0,
+        )
+        self.space = self.SpaceInfo()
+        self.space.flags = 1 | 2 | 8
+        self.space.root_physical = 0x3000
+        self.space.generation = 4
+        self.space.mapping_capacity = 1
+        self.space.level_count = 4
+        self.space.physical_address_bits = 48
+        self.context = self.SpaceContext()
+        self.context.target_paging_info = ctypes.addressof(self.target)
+        self.context.table_resolver = 1
+        self.context.table_owner_validator = 2
+        self.context.target_validator = 3
+        self.context.serialization_lock = 0x8000
+        self.context.flags = 1
+        self.mapping = None
+
+    def call_reserve(self, base=0x40000000):
+        result = self.reserve(
+            ctypes.addressof(self.root_set),
+            ctypes.addressof(self.space),
+            ctypes.addressof(self.context),
+            base,
+        )
+        return int(result.status), int(result.capability)
+
+    def test_reserve_publishes_capability_and_root_scoped_row(self):
+        status, capability = self.call_reserve()
+        self.assertEqual((status, capability), (0, 1))
+        self.assertEqual((self.ap_state.value, self.ap_count.value, self.ap_token.value), (1, 1, 1))
+        row = self.ap_rows[0]
+        self.assertEqual((row.root_physical, row.root_set_pointer, row.root_generation,
+                          row.root_set_generation, row.manifest_generation,
+                          row.virtual_base, row.virtual_end, row.capability,
+                          row.manifest_count, row.virtual_address_bits, row.flags),
+                         (0x3000, ctypes.addressof(self.root_set), 4, 7, 7,
+                          0x40000000, 0x50000000, 1, 8, 48, 1))
+        self.assertEqual(self.lock_owned_word.value, 0)
+
+    def test_input_range_interrupt_and_lock_failures_preserve_empty_registry(self):
+        self.assertEqual(self.call_reserve(0x40001000), (51, 0))
+        self.interrupts_word.value = 1
+        self.assertEqual(self.call_reserve(), (46, 0))
+        self.interrupts_word.value = 0
+        self.lock_available_word.value = 0
+        self.assertEqual(self.call_reserve(), (47, 0))
+        self.assertEqual(self.ap_count.value, 0)
+
+    def test_root_set_space_and_ledger_validation_errors(self):
+        self.root_set_word.value = 0
+        self.assertEqual(self.call_reserve(), (49, 0))
+        self.root_set_word.value = 1
+        self.pair_status_word.value = 1
+        self.assertEqual(self.call_reserve(), (48, 0))
+        self.pair_status_word.value = 0
+        self.space.flags = 1 | 8
+        self.assertEqual(self.call_reserve(), (48, 0))
+        self.space.flags = 1 | 2 | 8
+        self.ledger_status_word.value = 1
+        self.assertEqual(self.call_reserve(), (48, 0))
+
+    def test_manifest_generation_validation_and_capacity_errors(self):
+        self.manifest_generation_word.value = 8
+        self.assertEqual(self.call_reserve(), (50, 0))
+        self.manifest_generation_word.value = 7
+        self.manifest_success_word.value = 0
+        self.assertEqual(self.call_reserve(), (50, 0))
+        self.manifest_success_word.value = 1
+        self.manifest_count_word.value = 0
+        self.assertEqual(self.call_reserve(), (50, 0))
+
+    def test_mapped_page_and_lifecycle_ledger_overlap_are_rejected(self):
+        self.walk_present_word.value = 0x40000000 + 9 * PAGE
+        self.assertEqual(self.call_reserve(), (52, 0))
+        self.walk_present_word.value = 0
+        self.mapping = (self.Mapping * 1)()
+        self.mapping[0] = self.Mapping(0x41000000, 0x8000, 1, 2, 0x1f, 1, 0)
+        self.space.mapping_count = 1
+        self.space.mappings_pointer = ctypes.addressof(self.mapping)
+        self.assertEqual(self.call_reserve(), (53, 0))
+
+    def test_guard_conflict_and_existing_aperture_conflict_are_rejected(self):
+        guard_rows = RustRegistryValidationTests.rows
+        guard_state = RustRegistryValidationTests.state
+        guard_count = RustRegistryValidationTests.count
+        guard_generation = RustRegistryValidationTests.generation
+        guard_state.value = 1
+        guard_count.value = 1
+        guard_generation.value = 1
+        guard_rows[0] = RustRegistryValidationTests.Range(
+            0x3000, 0x40000000, 0x40001000, 1, 1, 1, 1, 48, 1, 0, 0
+        )
+        self.assertEqual(self.call_reserve(), (53, 0))
+
+        guard_state.value = 0
+        guard_count.value = 0
+        guard_generation.value = 0
+        self.ap_state.value = 1
+        self.ap_count.value = 1
+        self.ap_token.value = 1
+        manifest_hash = (ctypes.c_uint64 * 65_536).in_dll(self.library, "paging_alias_manifest_hash")
+        self.ap_rows[0] = RustApertureRegistryValidationTests.Row(
+            0x3000, 0x8000, 4, 7, 7, 0x1234, ctypes.addressof(manifest_hash),
+            0x40000000, 0x50000000, 1, 8, 48, 1, 0
+        )
+        self.assertEqual(self.call_reserve(), (53, 0))
+
+    def test_capacity_and_token_exhaustion_are_rejected(self):
+        self.ap_state.value = 1
+        self.ap_count.value = 16
+        self.ap_token.value = 16
+        manifest_hash = (ctypes.c_uint64 * 65_536).in_dll(self.library, "paging_alias_manifest_hash")
+        for index in range(16):
+            base = 0x10000000 + index * 0x10000000
+            self.ap_rows[index] = RustApertureRegistryValidationTests.Row(
+                0x1000 + index * 0x1000, 0x8000, 1, 7, 7, 0x1000 + index,
+                ctypes.addressof(manifest_hash), base, base + 0x10000000,
+                index + 1, 8, 48, 1, 0,
+            )
+        self.assertEqual(self.call_reserve(), (54, 0))
+        self.ap_state.value = 0
+        self.ap_count.value = 0
+        self.ap_token.value = U64_MAX
+        self.assertEqual(self.call_reserve(), (54, 0))
+
+
+
 class RustApertureRegistryValidationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

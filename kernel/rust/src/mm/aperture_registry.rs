@@ -68,6 +68,39 @@ pub static mut paging_aperture_registry_rows: PagingApertureRows =
 
 extern "C" {
     static mut paging_alias_manifest_hash: u8;
+    static paging_alias_manifest_generation: u64;
+    static paging_alias_manifest_count: u32;
+}
+
+extern "sysv64" {
+    fn paging_global_lock_try_acquire() -> u32;
+    fn paging_global_lock_release();
+    fn paging_root_set_validate_locked(root_set_info: u64) -> u32;
+    fn paging_space_validate_pair(space_info: u64, context: u64) -> u32;
+    fn paging_space_validate_ledger(space_info: u64, context: u64) -> u32;
+    fn paging_alias_manifest_validate() -> ApertureManifestResult;
+    fn paging_walk_virtual(
+        paging_info: u64,
+        virtual_address: u64,
+        resolver: u64,
+        resolver_cookie: u64,
+        result: *mut PagingResult,
+    ) -> u32;
+    fn paging_space_checked_table_resolver(table: u64, context: u64) -> u64;
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ApertureManifestResult {
+    success: u64,
+    value: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct PagingApertureReserveResult {
+    pub status: u64,
+    pub capability: u64,
 }
 
 const _: () = {
@@ -121,6 +154,83 @@ fn registry_storage() -> (*mut u32, *mut u32, *mut u64, *mut PagingApertureRows)
         core::ptr::addr_of_mut!(paging_aperture_token_counter),
         core::ptr::addr_of_mut!(paging_aperture_registry_rows),
     )
+}
+
+#[cfg(target_os = "none")]
+#[inline(always)]
+fn manifest_metadata() -> (u64, u32) {
+    let generation: *const u64;
+    let count: *const u32;
+    // SAFETY: LEA obtains the fixed manifest metadata addresses as PC-relative
+    // references; volatile reads below observe their current published values.
+    unsafe {
+        core::arch::asm!(
+            "lea {}, [rip + {}]",
+            "lea {}, [rip + {}]",
+            out(reg) generation, sym paging_alias_manifest_generation,
+            out(reg) count, sym paging_alias_manifest_count,
+            options(nomem, nostack, preserves_flags),
+        );
+        (read_volatile(generation), read_volatile(count))
+    }
+}
+
+#[cfg(not(target_os = "none"))]
+#[inline(always)]
+fn manifest_metadata() -> (u64, u32) {
+    // SAFETY: the host fixture exposes these ABI-compatible metadata symbols.
+    unsafe {
+        (
+            read_volatile(core::ptr::addr_of!(paging_alias_manifest_generation)),
+            read_volatile(core::ptr::addr_of!(paging_alias_manifest_count)),
+        )
+    }
+}
+
+#[cfg(target_os = "none")]
+#[inline(always)]
+fn checked_table_resolver_address() -> u64 {
+    let address: u64;
+    // SAFETY: LEA takes the address of the external resolver using a supported
+    // image-relative relocation and does not invoke the function.
+    unsafe {
+        core::arch::asm!(
+            "lea {}, [rip + {}]",
+            out(reg) address,
+            sym paging_space_checked_table_resolver,
+            options(nomem, nostack, preserves_flags),
+        );
+    }
+    address
+}
+
+#[cfg(not(target_os = "none"))]
+#[inline(always)]
+fn checked_table_resolver_address() -> u64 {
+    paging_space_checked_table_resolver as *const () as usize as u64
+}
+
+#[cfg(target_os = "none")]
+#[inline(always)]
+fn interrupts_enabled() -> bool {
+    let flags: u64;
+    // SAFETY: PUSHFQ/POP reads RFLAGS without changing interrupt state.
+    unsafe {
+        core::arch::asm!("pushfq", "pop {}", out(reg) flags, options(nomem));
+    }
+    flags & (1 << 9) != 0
+}
+
+#[cfg(not(target_os = "none"))]
+extern "sysv64" {
+    fn paging_aperture_host_interrupts_enabled() -> u32;
+}
+
+#[cfg(not(target_os = "none"))]
+#[inline(always)]
+fn interrupts_enabled() -> bool {
+    // SAFETY: the host fixture supplies a deterministic IF-state query.
+    unsafe { paging_aperture_host_interrupts_enabled() != 0 }
 }
 
 #[cfg(target_os = "none")]
@@ -273,4 +383,303 @@ pub extern "sysv64" fn paging_aperture_check_range(
         }
     }
     0
+}
+
+
+const PAGE_SIZE: u64 = 4096;
+const ERROR_NOT_PRESENT: u32 = 7;
+const SPACE_VALID: u32 = 1;
+const SPACE_SEALED: u32 = 1 << 1;
+const SPACE_EVER_ACTIVATED: u32 = 1 << 2;
+const SPACE_TLB_FLUSH_REQUIRED: u32 = 1 << 3;
+const SPACE_RETIRING: u32 = 1 << 4;
+const SPACE_DESTROYED: u32 = 1 << 5;
+const SPACE_REJECTED: u32 = SPACE_EVER_ACTIVATED | SPACE_RETIRING | SPACE_DESTROYED;
+const ROOT_DESCRIPTOR_VALID_INACTIVE: u32 = 1 | 4;
+
+/// A lifecycle-ledger mapping row, matching PAGING_SPACE_MAPPING.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ApertureSpaceMapping {
+    virtual_base: u64,
+    physical_base: u64,
+    page_count: u64,
+    owner_id: u32,
+    map_flags: u32,
+    flags: u32,
+    reserved: u32,
+}
+
+const _: () = assert!(size_of::<ApertureSpaceMapping>() == 40);
+
+fn reserve_result(status: u32, capability: u64) -> PagingApertureReserveResult {
+    PagingApertureReserveResult {
+        status: u64::from(status),
+        capability,
+    }
+}
+
+fn aligned_record(address: u64, bytes: usize) -> bool {
+    address != 0 && address & 7 == 0 && address.checked_add(bytes as u64).is_some()
+}
+
+unsafe fn reserve_locked(
+    root_set_info: u64,
+    space_info: u64,
+    context: u64,
+    virtual_base: u64,
+) -> PagingApertureReserveResult {
+    // SAFETY: exported entry validated these aligned records; the global lock
+    // serializes root inventory, mappings, page tables, and registry mutations.
+    if unsafe { paging_root_set_validate_locked(root_set_info) } != 1 {
+        return reserve_result(49, 0);
+    }
+    if unsafe { paging_space_validate_pair(space_info, context) } != 0 {
+        return reserve_result(48, 0);
+    }
+    let space = unsafe { core::ptr::read(space_info as *const PagingSpaceInfo) };
+    if space.flags & SPACE_SEALED == 0 || space.flags & SPACE_REJECTED != 0 {
+        return reserve_result(48, 0);
+    }
+    if unsafe { paging_space_validate_ledger(space_info, context) } != 0 {
+        return reserve_result(48, 0);
+    }
+    if unsafe { paging_root_set_validate_locked(root_set_info) } != 1 {
+        return reserve_result(49, 0);
+    }
+
+    // SAFETY: the root-set validator establishes a readable sealed descriptor
+    // table; all subsequent reads occur while its mutation lock is held.
+    let root_set = unsafe { core::ptr::read(root_set_info as *const PagingRootSetInfo) };
+    let (manifest_generation, manifest_count) = manifest_metadata();
+    if root_set.generation != manifest_generation || root_set.generation == 0 {
+        return reserve_result(50, 0);
+    }
+    // SAFETY: the alias-manifest validator returns the established RAX/RDX
+    // two-register result and the mutation lock prevents concurrent changes.
+    let manifest = unsafe { paging_alias_manifest_validate() };
+    if manifest.success != 1 || !(1..=MAX_MANIFEST_TABLES).contains(&manifest_count) {
+        return reserve_result(50, 0);
+    }
+
+    // SAFETY: paging_space_validate_pair established this context and its
+    // target PAGING_INFO are readable for the duration of the locked call.
+    let space_context = unsafe { core::ptr::read(context as *const PagingSpaceContext) };
+    let target_info_address = space_context.target_paging_info;
+    if !aligned_record(target_info_address, size_of::<PagingInfo>()) {
+        return reserve_result(48, 0);
+    }
+    let target = unsafe { core::ptr::read(target_info_address as *const PagingInfo) };
+    if target.root_physical != space.root_physical
+        || !matches!(target.virtual_address_bits, 48 | 57)
+        || space.root_physical == 0
+        || space.root_physical & (PAGE_SIZE - 1) != 0
+    {
+        return reserve_result(48, 0);
+    }
+
+    // The candidate must be a valid inactive descriptor in this sealed set.
+    if root_set.count == 0
+        || root_set.count > root_set.capacity
+        || root_set.capacity > 64
+        || !aligned_record(
+            root_set.roots_pointer,
+            usize::try_from(root_set.capacity)
+                .ok()
+                .and_then(|n| n.checked_mul(size_of::<PagingRootDescriptor>()))
+                .unwrap_or(usize::MAX),
+        )
+    {
+        return reserve_result(49, 0);
+    }
+    let descriptors = root_set.roots_pointer as *const PagingRootDescriptor;
+    let mut target_found = false;
+    for index in 0..root_set.count {
+        let descriptor = unsafe { core::ptr::read(descriptors.add(index as usize)) };
+        if descriptor.paging_info == target_info_address {
+            target_found = descriptor.flags == ROOT_DESCRIPTOR_VALID_INACTIVE;
+            break;
+        }
+    }
+    if !target_found {
+        return reserve_result(49, 0);
+    }
+
+    if super::guard_canonical::paging_guard_canonical_range(
+        space.root_physical,
+        virtual_base,
+        APERTURE_SIZE,
+        target.virtual_address_bits,
+    ) == 0
+    {
+        return reserve_result(51, 0);
+    }
+    if super::guard_registry::paging_guard_check_range(
+        space.root_physical,
+        virtual_base,
+        APERTURE_SIZE,
+    ) != 0
+        || paging_aperture_check_range(space.root_physical, virtual_base, APERTURE_SIZE) != 0
+    {
+        return reserve_result(53, 0);
+    }
+
+    // Existing lifecycle-ledger rows may not intersect any aperture byte,
+    // including sparse holes. Ledger validation above bounds the initialized
+    // prefix and mapping table; arithmetic here remains checked as a second line.
+    if space.mapping_count > space.mapping_capacity
+        || space.mapping_capacity > 256
+        || (space.mapping_count != 0 && !aligned_record(
+            space.mappings_pointer,
+            (space.mapping_count as usize).saturating_mul(size_of::<ApertureSpaceMapping>()),
+        ))
+    {
+        return reserve_result(48, 0);
+    }
+    let mappings = space.mappings_pointer as *const ApertureSpaceMapping;
+    for index in 0..space.mapping_count {
+        let mapping = unsafe { core::ptr::read(mappings.add(index as usize)) };
+        let Some(mapping_length) = mapping.page_count.checked_mul(PAGE_SIZE) else {
+            return reserve_result(48, 0);
+        };
+        let Some(mapping_end) = mapping.virtual_base.checked_add(mapping_length) else {
+            return reserve_result(48, 0);
+        };
+        let Some(aperture_end) = virtual_base.checked_add(APERTURE_SIZE) else {
+            return reserve_result(51, 0);
+        };
+        if virtual_base < mapping_end && mapping.virtual_base < aperture_end {
+            return reserve_result(53, 0);
+        }
+    }
+
+    // Every one of the 65,536 4-KiB slots, including holes, must be absent
+    // before the sparse 256-MiB aperture is published.
+    let resolver = checked_table_resolver_address();
+    for slot in 0..(APERTURE_SIZE / PAGE_SIZE) {
+        let Some(offset) = slot.checked_mul(PAGE_SIZE) else {
+            return reserve_result(51, 0);
+        };
+        let Some(virtual_address) = virtual_base.checked_add(offset) else {
+            return reserve_result(51, 0);
+        };
+        let mut result = PagingResult::default();
+        // SAFETY: target paging info, resolver context and output record are
+        // valid for this synchronous read-only checked page-table walk.
+        let status = unsafe {
+            paging_walk_virtual(
+                target_info_address,
+                virtual_address,
+                resolver,
+                context,
+                &mut result,
+            )
+        };
+        if status != ERROR_NOT_PRESENT {
+            return reserve_result(52, 0);
+        }
+    }
+
+    // Revalidate sealed identities after all page-table walks.
+    if unsafe { paging_root_set_validate_locked(root_set_info) } != 1 {
+        return reserve_result(56, 0);
+    }
+    let current_root_set = unsafe { core::ptr::read(root_set_info as *const PagingRootSetInfo) };
+    if current_root_set.generation != root_set.generation
+        || unsafe { paging_space_validate_pair(space_info, context) } != 0
+    {
+        return reserve_result(56, 0);
+    }
+    let current_space = unsafe { core::ptr::read(space_info as *const PagingSpaceInfo) };
+    if current_space.generation != space.generation {
+        return reserve_result(56, 0);
+    }
+
+    let (state_ptr, count_ptr, token_ptr, rows_ptr) = registry_storage();
+    let count = unsafe { read_volatile(count_ptr) };
+    let token = unsafe { read_volatile(token_ptr) };
+    if count >= MAX_RESERVATIONS || token == u64::MAX {
+        return reserve_result(54, 0);
+    }
+    let Some(capability) = token.checked_add(1) else {
+        return reserve_result(54, 0);
+    };
+    if capability == 0 {
+        return reserve_result(54, 0);
+    }
+
+    let row = PagingApertureRow {
+        root_physical: space.root_physical,
+        root_set_pointer: root_set_info,
+        root_generation: space.generation,
+        root_set_generation: root_set.generation,
+        manifest_generation: root_set.generation,
+        manifest_fingerprint: manifest.value,
+        manifest_hash: manifest_hash_address(),
+        virtual_base,
+        virtual_end: virtual_base + APERTURE_SIZE,
+        capability,
+        manifest_count,
+        virtual_address_bits: target.virtual_address_bits,
+        flags: ROW_RESERVED,
+        reserved: 0,
+    };
+    let rows = rows_ptr as *mut PagingApertureRow;
+    // Publish the token before the busy marker as the original NASM writer
+    // did; no reader can accept new rows until the final valid-state store.
+    unsafe {
+        core::ptr::write_volatile(token_ptr, capability);
+        core::ptr::write_volatile(state_ptr, 2);
+    }
+    core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+    unsafe {
+        core::ptr::write_volatile(rows.add(count as usize), row);
+        core::ptr::write_volatile(count_ptr, count + 1);
+    }
+    core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+    unsafe {
+        core::ptr::write_volatile(state_ptr, REGISTRY_VALID);
+    }
+    reserve_result(0, capability)
+}
+
+/// Atomically reserve a 256-MiB sparse firmware page-table aperture.
+///
+/// RDI=root-set info, RSI=space info, RDX=space context, RCX=aligned VA.
+/// Returns RAX=status and RDX=opaque capability under the SysV AMD64 ABI.
+///
+/// # Safety
+/// The three pointers must remain readable, aligned ABI records throughout
+/// the call. The root set, space, target page tables and ledgers must satisfy
+/// their respective validators before and during the serialized operation.
+#[no_mangle]
+pub unsafe extern "sysv64" fn paging_aperture_reserve(
+    root_set_info: u64,
+    space_info: u64,
+    context: u64,
+    virtual_base: u64,
+) -> PagingApertureReserveResult {
+    if !aligned_record(root_set_info, size_of::<PagingRootSetInfo>())
+        || !aligned_record(space_info, size_of::<PagingSpaceInfo>())
+        || !aligned_record(context, size_of::<PagingSpaceContext>())
+    {
+        return reserve_result(45, 0);
+    }
+    if virtual_base & (APERTURE_SIZE - 1) != 0 {
+        return reserve_result(51, 0);
+    }
+    if interrupts_enabled() {
+        return reserve_result(46, 0);
+    }
+    // SAFETY: the kernel lock API enforces current-CPU ownership and IF=0.
+    if unsafe { paging_global_lock_try_acquire() } == 0 {
+        return reserve_result(47, 0);
+    }
+    // SAFETY: the lock remains owned until the status/capability tuple is final.
+    let result = unsafe {
+        reserve_locked(root_set_info, space_info, context, virtual_base)
+    };
+    // SAFETY: the successful try-acquire above is released exactly once.
+    unsafe { paging_global_lock_release() };
+    result
 }
