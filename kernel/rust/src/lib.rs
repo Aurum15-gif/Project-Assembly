@@ -21,6 +21,7 @@ pub mod madt_info;
 pub mod mcfg_info;
 pub mod memory_info;
 pub mod memory_ownership;
+pub mod mm;
 mod nasm;
 pub mod paging_flags;
 pub mod pci_info;

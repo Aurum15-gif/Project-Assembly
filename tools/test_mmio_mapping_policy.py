@@ -8,7 +8,6 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 REGISTRY_ASM = (ROOT / "kernel/mm/mmio_registry.asm").read_text(encoding="utf-8")
-POLICY_ASM = (ROOT / "kernel/mm/paging_map_policy.asm").read_text(encoding="utf-8")
 COMMIT_ASM = (ROOT / "kernel/mm/paging_commit.asm").read_text(encoding="utf-8")
 FULL_ASM = (ROOT / "kernel/mm/paging_commit_full.asm").read_text(encoding="utf-8")
 ALIAS_ASM = (ROOT / "kernel/mm/paging_alias_guard.asm").read_text(encoding="utf-8")
@@ -218,14 +217,6 @@ class MappingPolicyReferenceTests(unittest.TestCase):
         inactive = Resource(0x500000, PAGE, 3, 4, active=False)
         self.assertEqual(RegistryModel([inactive]).authorize(0x500000, PAGE, NX, None), OK)
 
-    def test_cache_policy_verification_selects_uc_or_wb_by_path(self) -> None:
-        source = POLICY_ASM
-        self.assertIn("test r13, r13", source)
-        self.assertIn("call cache_policy_range_is_uc", source)
-        self.assertIn("call cache_policy_range_is_wb", source)
-        self.assertIn("cmp dword [rsp + 32], 1\n    jne .verify_write_back", source)
-
-
 class MappingPolicySourceContractTests(unittest.TestCase):
     def test_claim_and_release_check_interrupt_state_before_spinning(self) -> None:
         claim = REGISTRY_ASM[REGISTRY_ASM.index("mmio_registry_claim:"):REGISTRY_ASM.index("; Release requires")]
@@ -244,13 +235,6 @@ class MappingPolicySourceContractTests(unittest.TestCase):
         self.assertIn("CACHE_POLICY_INFO_size", REGISTRY_ASM)
         self.assertIn("cmp qword [rsp + 16], 0", REGISTRY_ASM)
         self.assertIn("Re-read IA32_PAT at commit time", (ROOT / "kernel/mm/cache_policy.asm").read_text(encoding="utf-8"))
-
-    def test_map_policy_checks_maxphyaddr_and_live_uc(self) -> None:
-        for token in ("physical_address_bits", "PAGING_FLAG_VALID", "call mmio_registry_authorize_mapping",
-                      "call cache_policy_range_is_uc", "call cache_policy_range_is_wb",
-                      "PAGING_ERROR_COMMIT_POLICY"):
-            self.assertIn(token, POLICY_ASM)
-        self.assertIn("cmp [rsp + 8], rax", POLICY_ASM)
 
     def test_simple_commit_calls_policy_before_leaf_store(self) -> None:
         self.assertIn("call paging_mapping_policy_validate", COMMIT_ASM)
@@ -283,25 +267,12 @@ class MappingPolicySourceContractTests(unittest.TestCase):
         for token in (".mmio_registry:", ".mmio_handle:", ".cache_policy:", ".reserved2:"):
             self.assertIn(token, PAGING_ABI)
 
-    def test_inherited_framebuffer_uc_exception_is_narrowly_bound(self) -> None:
-        for token in (
-            "PAGING_POLICY_BOOT_MAP_OWNER_FRAMEBUFFER 0x46524246",
-            "boot_map_target_validate",
-            "PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD",
-            "PAGING_EDIT_CONTEXT.target_cookie",
-            "call cache_policy_range_is_uc",
-        ):
-            self.assertIn(token, POLICY_ASM)
+    # The policy gate itself is Rust (kernel/rust/src/mm/map_policy.rs, M664);
+    # cargo test covers its UC/WB selection, framebuffer exception, MAXPHYADDR
+    # and record-overlap rules.
+    def test_registry_keeps_the_no_handle_mapping_path(self) -> None:
         self.assertIn(".map_without_handle:", REGISTRY_ASM)
         self.assertIn("cmp qword [rsp + 16], 0", REGISTRY_ASM)
-
-    def test_handle_and_cache_records_are_checked_for_overlap(self) -> None:
-        self.assertIn("cmp r14, rdx\n    jae .cache_handle_disjoint", POLICY_ASM)
-        self.assertIn("cmp rax, r13\n    jbe .cache_handle_disjoint", POLICY_ASM)
-
-    def test_module_is_linked_into_both_kernel_outputs(self) -> None:
-        self.assertIn("kernel/mm/paging_map_policy.asm", BUILD)
-        self.assertEqual(BUILD.count('"$BUILD/obj/kernel-paging-map-policy.o"'), 3)  # assemble output + two kernel links
 
     def test_test_is_part_of_repository_validation(self) -> None:
         self.assertIn("tools/test_mmio_mapping_policy.py", MAKEFILE)

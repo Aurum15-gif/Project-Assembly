@@ -11,7 +11,6 @@ ASM = (ROOT / "kernel/mm/paging_smp.asm").read_text()
 ABI = (ROOT / "include/paging_smp.inc").read_text()
 ENTRY = (ROOT / "kernel/entry.asm").read_text()
 ALLOCATOR = (ROOT / "kernel/mm/page_allocator.asm").read_text()
-MAP_POLICY = (ROOT / "kernel/mm/paging_map_policy.asm").read_text()
 ROOT_SET = (ROOT / "kernel/mm/paging_root_set.asm").read_text()
 BUILD = (ROOT / "build.sh").read_text()
 MAKE = (ROOT / "Makefile").read_text()
@@ -777,7 +776,7 @@ class SourceContractTests(unittest.TestCase):
             "kernel/mm/paging_commit.asm", "kernel/mm/paging_commit_full.asm",
             "kernel/mm/paging_unmap.asm", "kernel/mm/paging_root_set.asm",
             "kernel/mm/paging_space.asm", "kernel/mm/paging_alias_guard.asm",
-            "kernel/mm/mmio_registry.asm", "kernel/mm/paging_map_policy.asm",
+            "kernel/mm/mmio_registry.asm",
             "kernel/mm/page_allocator.asm", "kernel/mm/paging_teardown.asm",
         ):
             text = (ROOT / rel).read_text()
@@ -938,8 +937,6 @@ class SourceContractTests(unittest.TestCase):
     def test_allocator_and_map_policy_are_gated_by_smp_barriers(self):
         self.assertIn("call paging_smp_reclamation_allowed", ALLOCATOR)
         self.assertIn("call paging_global_lock_is_owned", ALLOCATOR)
-        self.assertIn("call paging_smp_mutations_allowed", MAP_POLICY)
-        self.assertIn("call paging_global_lock_is_owned", MAP_POLICY)
 
     def test_root_finalization_requires_all_cpu_quiescence(self):
         self.assertIn("call paging_smp_root_quiescent", ROOT_SET)
