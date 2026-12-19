@@ -10,7 +10,6 @@ from test_paging_alias_guard import Root, ScanError, _scan_root, minimal_root
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PAGING_SPACE_SOURCE = (ROOT / "kernel/mm/paging_space.asm").read_text()
 APERTURE_REGISTRY_RUST = (ROOT / "kernel/rust/src/mm/aperture_registry.rs").read_text(encoding="utf-8")
 APERTURE_ABI = (ROOT / "include/paging_aperture.inc").read_text()
 PAGING_ABI = (ROOT / "include/paging.inc").read_text()
@@ -967,10 +966,10 @@ class ApertureRegistrySourceContractTests(unittest.TestCase):
         self.assertIn("%define PAGING_APERTURE_MAX_RESERVATIONS 16", APERTURE_ABI)
         self.assertIn("struc PAGING_APERTURE_ROW", APERTURE_ABI)
         self.assertIn("PAGING_APERTURE_ROW_size != 96", APERTURE_ABI)
-        self.assertIn("PAGING_APERTURE_ROW.root_generation", PAGING_SPACE_SOURCE)
-        self.assertIn("PAGING_APERTURE_ROW.manifest_fingerprint", PAGING_SPACE_SOURCE)
-        self.assertIn("paging_aperture_registry_validate_internal", PAGING_SPACE_SOURCE)
-        self.assertIn("PAGING_APERTURE_ERROR_REGISTRY", PAGING_SPACE_SOURCE)
+        self.assertIn("pub root_generation: u64", APERTURE_REGISTRY_RUST)
+        self.assertIn("pub manifest_fingerprint: u64", APERTURE_REGISTRY_RUST)
+        self.assertIn("fn paging_aperture_registry_validate_internal(", APERTURE_REGISTRY_RUST)
+        self.assertIn("const ERROR_REGISTRY: u32", APERTURE_REGISTRY_RUST)
 
     def test_reservation_requires_locked_inactive_root_and_sealed_manifest(self) -> None:
         entry_start = APERTURE_REGISTRY_RUST.index("pub unsafe extern \"sysv64\" fn paging_aperture_reserve")
@@ -992,7 +991,7 @@ class ApertureRegistrySourceContractTests(unittest.TestCase):
         self.assertIn("root_set_pointer", block)
 
     def test_planner_and_ledger_reject_full_reserved_interval(self) -> None:
-        self.assertIn("EXTERN paging_aperture_check_range", PAGING_SPACE_SOURCE)
+        self.assertIn("fn paging_aperture_check_range(", APERTURE_REGISTRY_RUST)
         self.assertIn("fn paging_aperture_check_range(", APERTURE_REGISTRY_RUST)
         reserve_start = APERTURE_REGISTRY_RUST.index("unsafe fn reserve_locked")
         reserve_end = APERTURE_REGISTRY_RUST.index("/// Atomically reserve", reserve_start)
@@ -1092,7 +1091,7 @@ class ApertureRegistrySourceContractTests(unittest.TestCase):
 
     def test_aperture_table_resolver_requires_verified_token_and_exact_manifest_slot(self) -> None:
         self.assertIn("PAGING_APERTURE_RESOLVER_CONTEXT_size != 56", APERTURE_ABI)
-        self.assertIn("EXTERN paging_aperture_table_resolver", PAGING_SPACE_SOURCE)
+        self.assertIn("fn paging_aperture_table_resolver(", APERTURE_REGISTRY_RUST)
         block = APERTURE_REGISTRY_RUST.split("pub unsafe extern \"sysv64\" fn paging_aperture_table_resolver", 1)[1]
         self.assertIn("RESOLVER_VERIFYING", block)
         self.assertIn("RESOLVER_BOUND", block)

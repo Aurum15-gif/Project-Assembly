@@ -6,7 +6,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGE_ALLOCATOR_ASM = (ROOT / "kernel/mm/page_allocator.asm").read_text(encoding="utf-8")
-PAGING_SPACE_ASM = (ROOT / "kernel/mm/paging_space.asm").read_text(encoding="utf-8")
 APERTURE_REGISTRY_RUST = (ROOT / "kernel/rust/src/mm/aperture_registry.rs").read_text(encoding="utf-8")
 
 PAGE_SIZE = 4096
@@ -407,8 +406,6 @@ def test_checked_table_walk_call_abi() -> None:
         return count
 
     # AP guard reserve/release walks now use the typed Rust System V ABI.
-    assert checked_calls(PAGING_SPACE_ASM, "r13") == 0
-    assert checked_calls(PAGING_SPACE_ASM, "r12") == 0
 
     guard_registry = (ROOT / "kernel/rust/src/mm/guard_registry.rs").read_text(encoding="utf-8")
     leaf_walk = guard_registry[
