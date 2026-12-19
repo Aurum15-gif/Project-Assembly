@@ -6,7 +6,7 @@ An x86-64 operating-system project targeting the HP Pavilion Gaming Desktop TG01
 
 **Rust port (current priority).** The owner moved Project Assembly to Rust (December 2026). Every NASM kernel module is being rewritten in Rust while the kernel keeps booting and passing its tests; see "Rust port" in [ROADMAP.md](ROADMAP.md). M635 records the decision and retires the Lean proofs, certificates and proof CI gate; formal verification is no longer a requirement, and the older proof notes below are historical.
 
-Rust now handles ECAM resource authorization and exact claim matching. Startup still leaves ECAM disconnected.
+Rust now handles ECAM authorization, checked configuration reads and function probes. Startup still leaves ECAM disconnected.
 
 **Validation.** [CI selects checks by changed paths](docs/progress/assembly-m631-progress-info.txt) on pull requests and on `main`. A green job can mean no build was needed. Check the individual steps before citing a build, boot or proof result.
 

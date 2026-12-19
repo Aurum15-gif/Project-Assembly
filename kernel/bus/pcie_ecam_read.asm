@@ -15,17 +15,8 @@ DEFAULT REL
 %include "include/mmio_registry.inc"
 %include "include/pcie_ecam_auth.inc"
 
-EXTERN pcie_ecam_aperture
-EXTERN pcie_ecam_calculate_address
-EXTERN pcie_ecam_validate_uc_aperture
-EXTERN paging_capture_context
-EXTERN paging_walk_virtual
-EXTERN pcie_ecam_finish_read
-EXTERN paging_global_lock_is_owned
-EXTERN mmio_registry_authorize_mapping
-EXTERN pcie_ecam_matches_claim
-
 EXTERN pcie_ecam_records_disjoint
+EXTERN pcie_ecam_read_checked
 GLOBAL pcie_ecam_read32
 
 ; Reject overlapping fixed records before using them as independent inputs.
@@ -62,23 +53,8 @@ GLOBAL pcie_ecam_read32
 
 SECTION .text
 
-; Stack-local layout (216 bytes):
-;   0..63   freshly captured PAGING_INFO
-;   64..95  PAGING_RESULT
-;   96      current physical page/leaf base
-;   104     current aperture/page length
-;   112     requested physical ECAM address
-;   120     requested virtual alias
-;   128     table resolver
-;   136     resolver cookie
-;   144     MCFG_INFO
-;   152     CPU_INFO
-;   160     CACHE_POLICY_INFO
-;   168     MMIO_REGISTRY_INFO
-;   176     MMIO_REGISTRY_HANDLE
-;   184     virtual alias corresponding to MCFG base
-;   192     allocation index
-;   196..212 BDF and register inputs
+; Preserve the original 216-byte exclusion interval. Only the last 20
+; bytes store the five dword request fields consumed by Rust.
 pcie_ecam_read32:
     push rbx
     push rbp
@@ -202,15 +178,6 @@ pcie_ecam_read32:
     mov [rsp + 204], ecx            ; device
     mov [rsp + 208], r8d            ; function
     mov [rsp + 212], r9d            ; register offset
-    mov rax, [rbx + PCIE_ECAM_READ_CONTEXT.table_resolver]
-    mov [rsp + 128], rax
-    mov rax, [rbx + PCIE_ECAM_READ_CONTEXT.resolver_cookie]
-    mov [rsp + 136], rax
-    mov rax, [rbx + PCIE_ECAM_READ_CONTEXT.mapping_virtual_base]
-    mov [rsp + 184], rax
-    mov eax, [rbx + PCIE_ECAM_READ_CONTEXT.allocation_index]
-    mov [rsp + 192], eax
-
     ; R10/R11 still hold the checked registry storage interval. The frame
     ; is disjoint from all inputs, and the BDF arguments are now saved.
     mov rdi, rbx
@@ -220,138 +187,14 @@ pcie_ecam_read32:
     test eax, eax
     jz .invalid
 
-    ; Reads are serialized against claim/release, mapping publication, and
-    ; root mutation. Never spin or proceed with interrupts enabled.
-    pushfq
-    pop rax
-    test rax, 0x200
-    jnz .busy
-    call paging_global_lock_is_owned
-    test eax, eax
-    jz .busy
-
-    ; Capture the live CR0/CR3/CR4/EFER snapshot into a private local record.
-    lea rdi, [rsp]
-    mov rsi, r13
-    call paging_capture_context
-    test eax, eax
-    jnz .paging_error
-
-    ; Recheck the selected complete MCFG aperture against MAXPHYADDR and the
-    ; current PAT[3]=UC snapshot before trusting either the claim or the map.
-    mov rdi, r12
-    mov rsi, r13
-    mov rdx, r14
-    mov ecx, [rsp + 192]
-    call pcie_ecam_validate_uc_aperture
-    cmp eax, 1
-    jne .aperture_error
-
-    ; Require a non-wrapping, half-open aperture before resolving the BDF.
-    mov rdi, r12
-    mov esi, [rsp + 192]
-    call pcie_ecam_aperture
-    test rax, rax
-    jz .invalid
-    mov [rsp + 96], rax
-    mov [rsp + 104], rdx
-
-    ; Resolve the requested BDF/register dword using the validated MCFG row.
-    mov rdi, r12
-    mov esi, [rsp + 196]
-    mov edx, [rsp + 200]
-    mov ecx, [rsp + 204]
-    mov r8d, [rsp + 208]
-    mov r9d, [rsp + 212]
-    call pcie_ecam_calculate_address
-    test rax, rax
-    jz .invalid
-    mov [rsp + 112], rax
-    mov rcx, [rsp + 96]
-    cmp rax, rcx
-    jb .invalid
-    add rcx, [rsp + 104]
-    jc .invalid
-    cmp rax, rcx
-    jae .invalid
-
-    ; First prove that the caller's live handle covers this entire MCFG
-    ; allocation with the required supervisor/RW/NX/PAT[3] mapping policy.
-    mov rdi, r15
-    mov rsi, rbp
-    mov rdx, [rsp + 96]
-    mov rcx, [rsp + 104]
-    mov r8d, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD)
-    mov r9, r14
-    call mmio_registry_authorize_mapping
-    test eax, eax
-    jnz .handle_error
-
-    ; A generic resource claim is not an ECAM authorization. Require that the
-    ; exact live token names this exact MCFG aperture and ECAM resource kind.
-    mov rdi, [r15 + MMIO_REGISTRY_INFO.entries_pointer]
-    mov esi, [r15 + MMIO_REGISTRY_INFO.capacity]
-    mov rdx, rbp
-    mov rcx, [rsp + 96]
-    mov r8, [rsp + 104]
-    call pcie_ecam_matches_claim
-    test eax, eax
-    jz .handle_error
-
-    ; The supplied VA is a base for the selected MCFG physical base. The
-    ; per-function offset is applied only after checking the physical extent.
-    mov rax, [rsp + 112]
-    sub rax, [rsp + 96]
-    cmp rax, [rsp + 104]
-    jae .invalid
-    add rax, [rsp + 184]
-    jc .invalid
-    mov [rsp + 120], rax
-
-    ; Walk the live root, not a caller-supplied stale paging snapshot. The
-    ; translation must identify the exact ECAM dword and be supervisor/RW/NX.
-    lea rdi, [rsp]
-    mov rsi, [rsp + 120]
-    mov rdx, [rsp + 128]
-    mov rcx, [rsp + 136]
-    lea r8, [rsp + 64]
-    call paging_walk_virtual
-    test eax, eax
-    jnz .mapping_error
-    ; Rust validates the walk and complete leaf before the sole MMIO read.
-    lea rdi, [rsp + 64]
-    mov rsi, [rsp + 112]
-    mov rdx, [rsp + 120]
-    mov rcx, r15
-    mov r8, rbp
-    mov r9, r14
-    call pcie_ecam_finish_read
+    mov rdi, rbx
+    lea rsi, [rsp + 196]
+    call pcie_ecam_read_checked
     jmp .return
 
 .invalid:
     mov eax, PCIE_ECAM_READ_STATUS_INVALID
     xor edx, edx
-    jmp .return
-.busy:
-    mov eax, PCIE_ECAM_READ_STATUS_BUSY
-    xor edx, edx
-    jmp .return
-.paging_error:
-    mov eax, PCIE_ECAM_READ_STATUS_PAGING
-    xor edx, edx
-    jmp .return
-.aperture_error:
-    mov eax, PCIE_ECAM_READ_STATUS_APERTURE
-    xor edx, edx
-    jmp .return
-.handle_error:
-    mov eax, PCIE_ECAM_READ_STATUS_HANDLE
-    xor edx, edx
-    jmp .return
-.mapping_error:
-    mov eax, PCIE_ECAM_READ_STATUS_MAPPING
-    xor edx, edx
-    jmp .return
 .return:
     add rsp, 216
     pop r15

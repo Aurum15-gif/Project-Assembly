@@ -27,12 +27,12 @@ pub struct AuthContext {
 
 #[repr(C)]
 #[derive(Default)]
-struct Registry {
+pub(super) struct Registry {
     flags: u32,
-    capacity: u32,
+    pub(super) capacity: u32,
     active: u32,
     lock: u32,
-    entries: u64,
+    pub(super) entries: u64,
     generation: u64,
     reserved: u64,
 }

@@ -76,7 +76,7 @@ def read_preflight(
     registry_capacity: int = 8,
     resolver_cookie_pointer: int = 0x800000,
 ) -> tuple[int, int | None]:
-    """Model the fail-closed checks before the assembly routine's sole load."""
+    """Model the fail-closed checks before the reader's sole load."""
     if not lock_held or not interrupts_disabled:
         return BUSY, None
     if not (0 <= segment <= 0xFFFF and 0 <= bus <= 0xFF):
@@ -364,7 +364,7 @@ class EcamReadReferenceTests(unittest.TestCase):
         pointer = SOURCE.index("mov r10, [r15 + MMIO_REGISTRY_INFO.entries_pointer]")
         extent = SOURCE.index("imul r11, MMIO_REGISTRY_ENTRY_size")
         separation = SOURCE.index("call pcie_ecam_records_disjoint")
-        authorization = SOURCE.index("call mmio_registry_authorize_mapping")
+        authorization = SOURCE.index("call pcie_ecam_read_checked")
         self.assertLess(capacity, pointer)
         self.assertLess(pointer, extent)
         self.assertLess(extent, separation)
@@ -438,22 +438,6 @@ class EcamReadAssemblyContractTests(unittest.TestCase):
         self.assertIn('"$ROOT/kernel/bus/pcie_ecam_read.asm"', BUILD)
         self.assertEqual(BUILD.count('"$BUILD/obj/kernel-pcie-ecam-read.o"'), 3)
         self.assertIn("tools/test_ecam_read.py", MAKEFILE)
-
-    def test_checks_precede_the_rust_read(self) -> None:
-        code = "\n".join(line.split(";", 1)[0] for line in SOURCE.splitlines())
-        ordered = (
-            "call paging_global_lock_is_owned",
-            "call paging_capture_context",
-            "call pcie_ecam_validate_uc_aperture",
-            "call pcie_ecam_calculate_address",
-            "call mmio_registry_authorize_mapping",
-            "call pcie_ecam_matches_claim",
-            "call paging_walk_virtual",
-            "call pcie_ecam_finish_read",
-        )
-        positions = [code.index(token) for token in ordered]
-        self.assertEqual(positions, sorted(positions))
-        self.assertEqual(code.count("call pcie_ecam_finish_read"), 1)
 
     def test_function_probe_validates_all_caller_storage_before_frame_reservation(self) -> None:
         helper = SOURCE[SOURCE.index("pcie_ecam_read_function_header:"):]
