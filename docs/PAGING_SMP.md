@@ -62,11 +62,13 @@ Rust module `mm::smp_lookup` checks the ready inventory and its bounded,
 offline processors and leaves admission checks to callers. The same module
 checks shootdown addresses using the AP guard canonical-range predicate.
 
-`paging_smp_init` consumes the already validated MADT processor inventory and
+Rust entry point `paging_smp_init` consumes the already validated MADT processor inventory and
 requires the executing APIC ID to appear exactly once. It rejects duplicate
 APIC IDs, truncated or malformed processor records, capacity overflow, and
-caller-storage overlap before publishing the SMP record. Initialization starts with only the BSP ONLINE and naming the active kernel
-root. Other included MADT processors remain PRESENT/OFFLINE with zero active-
+caller-storage overlap before publishing the SMP record. The BSP starts ONLINE on the current firmware root. The initializer checks
+the sealed inventory again under the mutation lock before clearing the CPU
+slots and publishing the singleton. The failure stage and status remain
+available to startup diagnostics. Other included MADT processors remain PRESENT/OFFLINE with zero active-
 root and mailbox fields. Rust module `mm::smp_membership` admits the first SIPI-launched AP only after the
 IPI callback is immutable and the AP proves its own current CR3/root generation
 under the mutation lock.
@@ -248,15 +250,13 @@ skipped and allocator claims/releases remain disabled by the SMP gate.
 `tools/test_paging_smp.py`, `tools/test_apic_discovery.py`,
 `tools/test_irq_dispatch.py`, and `tools/test_qemu_boot.py` cover the
 reference model, sender/callback contracts, vector installation, EOI behavior,
-the required self-IPI serial marker, and the M189 AP INIT target-ID marker. These
-source/host tests do not execute the NASM routines or deliver a hardware IPI.
-Native assembly/link and QEMU/OVMF validation remain required. M194–M199 now
-execute the first AP through SIPI, install its per-CPU descriptors, qualify its
-cache state, enter its idle thread, and admit it ONLINE with interrupts enabled.
-M200 exercises a real remote GLOBAL TLB invalidation and verifies the AP's
-acknowledgement before the BSP scheduler starts. M201 then starts a periodic
-AP-local timer on vector 33 and requires a nonzero CPU-local tick before BSP
-scheduler startup. M202 now exercises per-CPU preemptive dispatch on the first AP. PTE-mutation-
+the self-IPI marker and the AP INIT target ID. Rust fixtures exercise MADT
+admission, overlap rejection, lock failure, generation revalidation and
+BSP-only publication. Native linking and QEMU/OVMF tests cover boot, SIPI,
+AP descriptor setup, cache qualification and admission. The first AP must
+acknowledge a remote global invalidation and receive a local timer tick
+before BSP scheduler startup. The boot test also exercises preemptive AP
+dispatch. PTE-mutation-
 triggered reclamation and admission of processors beyond the two-vCPU QEMU
 test remain future work.
 CR3 activation for user address spaces, ECAM/device MMIO, USB writes, and

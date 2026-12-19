@@ -37,9 +37,9 @@ fn panic(_info: &core::panic::PanicInfo) -> ! {
 }
 
 
-// Host-harness substitute for the assembly lock-ownership query used by
+// Host-harness substitute for the lock-ownership query used by
 // paging_guard_forget_root. Tests explicitly control this flag; production
-// kernel code resolves the same symbol from kernel/mm/paging_smp.asm.
+// kernel code resolves the same symbol from mm::paging_smp_lock.
 #[no_mangle]
 pub static mut paging_guard_host_lock_owned: u32 = 0;
 

@@ -149,7 +149,7 @@ class KernelStartupContractTests(unittest.TestCase):
             "boot_map_plan_status",
             "serial_boot_map_plan_status",
         ):
-            self.assertIn(token, SOURCE + (ROOT / "kernel" / "mm" / "paging_smp.asm").read_text(encoding="utf-8"))
+            self.assertIn(token, SOURCE)
 
     def test_startup_reports_progress_before_later_planning_gates(self) -> None:
         for token in (
