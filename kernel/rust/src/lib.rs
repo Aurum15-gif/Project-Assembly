@@ -13,6 +13,7 @@ pub mod bus;
 pub mod cache_policy;
 pub mod cpu_info;
 pub mod mcfg_info;
+pub mod memory_info;
 
 /// The kernel never unwinds. A panic is a kernel bug: stop this CPU.
 #[cfg(not(test))]

@@ -2085,23 +2085,8 @@ if "tools/test_ecam_uc_aperture.py" not in MAKEFILE:
 print("PCIe ECAM: full MCFG aperture checked against MAXPHYADDR and current PAT[3]=UC; mapping, ownership assignment, and MMIO access remain disabled.")
 # PCIe ECAM resource-ownership gate: requires one complete EFI MMIO descriptor
 # and rejects conflicting descriptor aliases and boot-owned reservations.
-PCIE_ECAM_OWNERSHIP = (ROOT / "kernel/bus/pcie_ecam_ownership.asm").read_text()
-if "kernel/bus/pcie_ecam_ownership.asm" not in BUILD or "kernel-pcie-ecam-ownership.o" not in BUILD:
-    raise AssertionError("PCIe ECAM resource-ownership validator is not assembled and linked")
-if BUILD.count('"$BUILD/obj/kernel-pcie-ecam-ownership.o"') != 3:
-    raise AssertionError("PCIe ECAM resource-ownership validator must be linked into both kernel outputs")
-for token in (
-    "GLOBAL pcie_ecam_validate_resource_ownership", "MCFG_FLAG_TABLE_VALID",
-    "MEMORY_MAP_FLAG_VALID", "MEMORY_MAP_INFO.stored_count",
-    "EFI_MEMORY_MAPPED_IO", "MEMORY_RANGE_FLAG_MMIO", "EFI_MEMORY_UC",
-    "EFI_MEMORY_WB", "MEMORY_MAP_MAX_RESERVATIONS",
-):
-    if token not in PCIE_ECAM_OWNERSHIP:
-        raise AssertionError(f"PCIe ECAM resource-ownership validator is missing {token}")
-PCIE_ECAM_OWNERSHIP_CODE = "\n".join(line.split(";", 1)[0] for line in PCIE_ECAM_OWNERSHIP.splitlines())
-for forbidden in (r"\bin\s+", r"\bout\s+", r"\brdmsr\b", r"\bwrmsr\b", r"\bmov\s+cr[0-4]\s*,", r"\binvlpg\b", r"\bmovnti\b"):
-    if re.search(forbidden, PCIE_ECAM_OWNERSHIP_CODE, re.IGNORECASE):
-        raise AssertionError(f"PCIe ECAM ownership preflight must not access hardware: {forbidden}")
+# The check itself moved to Rust (kernel/rust/src/bus/pcie_ecam_ownership.rs,
+# M639); its behavior is covered by cargo test.
 if "tools/test_ecam_resource_ownership.py" not in MAKEFILE:
     raise AssertionError("PCIe ECAM resource-ownership reference tests are not in make check")
 print("PCIe ECAM: exactly one UC-capable EFI MMIO owner required; overlapping memory descriptors and boot reservations rejected; mapping and hardware access remain disabled.")

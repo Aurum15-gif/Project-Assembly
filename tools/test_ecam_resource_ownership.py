@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Reference and source-contract tests for ECAM MMIO resource ownership."""
+"""Reference tests for ECAM MMIO resource ownership.
+
+The kernel check is Rust (kernel/rust/src/bus/pcie_ecam_ownership.rs, M639)
+and is tested under cargo test.
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
@@ -8,10 +12,7 @@ import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = (ROOT / "kernel/bus/pcie_ecam_ownership.asm").read_text(encoding="utf-8")
-BUILD = (ROOT / "build.sh").read_text(encoding="utf-8")
 MAKEFILE = (ROOT / "Makefile").read_text(encoding="utf-8")
-CHECK_SOURCE = (ROOT / "tools/check_source.py").read_text(encoding="utf-8")
 
 U64_MAX = (1 << 64) - 1
 PAGE = 0x1000
@@ -512,49 +513,9 @@ class EcamResourceOwnershipReferenceTests(unittest.TestCase):
         self.assertFalse(validate_resource_ownership(Mcfg(), None, 0))
 
 
-class EcamResourceOwnershipAssemblyContractTests(unittest.TestCase):
-    def test_validator_is_assembled_and_linked_into_both_kernel_outputs(self) -> None:
-        self.assertIn('"$ROOT/kernel/bus/pcie_ecam_ownership.asm"', BUILD)
-        self.assertIn('"$BUILD/obj/kernel-pcie-ecam-ownership.o"', BUILD)
-        self.assertEqual(BUILD.count('"$BUILD/obj/kernel-pcie-ecam-ownership.o"'), 3)
-
-    def test_validator_requires_complete_memory_and_mcfg_ledgers(self) -> None:
-        for token in (
-            "GLOBAL pcie_ecam_validate_resource_ownership",
-            "MCFG_FLAG_TABLE_VALID", "MCFG_FLAG_HAS_ALLOCATIONS",
-            "MEMORY_MAP_FLAG_VALID", "MEMORY_MAP_INFO.descriptor_count",
-            "MEMORY_MAP_INFO.stored_count", "MEMORY_MAP_INFO.rejected_count",
-            "MEMORY_RANGE.type", "EFI_MEMORY_MAPPED_IO", "MEMORY_MAP_MAX_RESERVATIONS",
-            "exclusive end of range-array storage", "inventory_storage_disjoint",
-            "fixed_records_disjoint", "ranges_mcfg_disjoint", "ranges_map_disjoint",
-            "reservations_mcfg_disjoint",
-        ):
-            self.assertIn(token, SOURCE)
-
-    def test_validator_requires_one_uc_mmio_owner_without_alias(self) -> None:
-        for token in (
-            "MEMORY_RANGE_FLAG_MMIO", "MEMORY_RANGE_FLAG_CONVENTIONAL",
-            "MEMORY_RANGE_FLAG_MAP_INELIGIBLE", "EFI_MEMORY_UC", "EFI_MEMORY_WC", "EFI_MEMORY_WT", "EFI_MEMORY_WB", "EFI_MEMORY_UCE", "EFI_MEMORY_WP",
-            "owner descriptor count",
-            "reservation overlaps ECAM",
-        ):
-            self.assertIn(token, SOURCE)
-
-    def test_validator_is_read_only_and_has_no_hardware_access(self) -> None:
-        code = "\n".join(line.split(";", 1)[0] for line in SOURCE.splitlines())
-        forbidden = (
-            r"\bin\s+", r"\bout\s+", r"\brdmsr\b", r"\bwrmsr\b",
-            r"\bmov\s+cr[0-4]\s*,", r"\binvlpg\b", r"\bmovnti\b",
-            r"\bmov\s+\[[^]]+\]\s*,",
-        )
-        for pattern in forbidden:
-            self.assertIsNone(re.search(pattern, code, re.IGNORECASE), pattern)
-
+class EcamResourceOwnershipGateTests(unittest.TestCase):
     def test_reference_suite_is_in_firmware_gate_and_compile_gate(self) -> None:
         self.assertGreaterEqual(MAKEFILE.count("tools/test_ecam_resource_ownership.py"), 2)
-
-    def test_source_audit_knows_about_ownership_gate(self) -> None:
-        self.assertIn("pcie_ecam_validate_resource_ownership", CHECK_SOURCE)
 
 
 if __name__ == "__main__":

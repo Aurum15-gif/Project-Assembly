@@ -50,7 +50,8 @@ still NASM):
 Record each step's status here and in its progress note.
 
 Status: M636 adds the crate, toolchain and link step and ports
-`pcie_ecam_width`. M637 ports `pcie_ecam_address`; M638 ports `pcie_ecam_uc`.
+`pcie_ecam_width`. M637 ports `pcie_ecam_address`; M638 ports `pcie_ecam_uc`; M639 ports
+`pcie_ecam_ownership`.
 
 ## Stage 3 implementation sequence
 
