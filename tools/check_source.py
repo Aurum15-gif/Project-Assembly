@@ -34,7 +34,6 @@ CACHE_POLICY_INFO = (ROOT / "include/cache_policy.inc").read_text()
 CACHE_POLICY = (ROOT / "kernel/mm/cache_policy.asm").read_text()
 PAGING_INFO = (ROOT / "include/paging.inc").read_text()
 PAGING = (ROOT / "kernel/mm/paging.asm").read_text()
-PAGING_FULL_COMMIT = (ROOT / "kernel/mm/paging_commit_full.asm").read_text()
 PAGING_SPACE = (ROOT / "kernel/mm/paging_space.asm").read_text()
 PAGING_ROOT_SET = (ROOT / "kernel/mm/paging_root_set.asm").read_text()
 PAGING_ROOT_SET_ABI = (ROOT / "include/paging_root_set.inc").read_text()
@@ -904,38 +903,6 @@ print("Note: these checks do not assemble, link, emulate, or validate firmware b
 # Full page-table commit is opt-in and constructs missing 4-KiB or 2-MiB leaf
 # hierarchies beneath an exclusive inactive root. It allocates/zeros first, then
 # publishes all links with no callback or failure path after the first store.
-for token in (
-    "GLOBAL paging_commit_map_full", "GLOBAL paging_commit_map_4k_full",
-    "PAGING_TABLE_ALLOC_CONTEXT_VALID",
-    "PAGING_TABLE_ALLOC_CONTEXT.allocate_page", "PAGING_TABLE_ALLOC_CONTEXT.release_page",
-    "PAGING_ERROR_COMMIT_ALLOC", "PAGING_ERROR_COMMIT_ROLLBACK",
-    "PAGING_ERROR_COMMIT_TABLE", "paging_full_verify_writable_alias",
-    "paging_full_check_active_snapshot", "call paging_plan_map_4k",
-    "call paging_walk_virtual", "rep stosq",
-    "FULL_LOCAL_TABLE_COUNT", "FULL_LOCAL_PHYS_ARRAY", "FULL_LOCAL_ALIAS_ARRAY",
-    "FULL_LOCAL_ROLLBACK_FAIL", "call rax", "call paging_global_lock_try_acquire", "mfence",
-    "FULL_LOCAL_START_INDEX", "FULL_LOCAL_LEAF_LEVEL",
-    "mov r11d, (1 | 2 | 4)",
-    "Non-leaf entries must remain permissive",
-    "PAGING_MAP_FLAG_LARGE_2M", ".full_leaf_slot_parent_alias",
-    ".full_publish_leaf_parent_alias", "mov [r8 + rdx * 8], rax",
-    "PAGING_PLAN_FLAG_COMMITTED", "PAGING_ERROR_COMMIT_ACTIVE_ROOT",
-):
-    if token not in PAGING_FULL_COMMIT:
-        raise AssertionError(f"Full paging commit backend is missing: {token}")
-full_commit_code = "\n".join(line.split(";", 1)[0] for line in PAGING_FULL_COMMIT.splitlines())
-for forbidden in (r"\bmov\s+cr[0-4]\s*,", r"\bwrmsr\b", r"\binvlpg\b"):
-    if re.search(forbidden, full_commit_code, re.IGNORECASE):
-        raise AssertionError(f"Full inactive-root commit changes machine/TLB state: {forbidden}")
-publish_start = PAGING_FULL_COMMIT.index(".full_publish_links:")
-publish_end = PAGING_FULL_COMMIT.index(".full_active_root:")
-publish_code = PAGING_FULL_COMMIT[publish_start:publish_end]
-if re.search(r"\bcall\b", "\n".join(line.split(";", 1)[0] for line in publish_code), re.IGNORECASE):
-    raise AssertionError("Full commit must not call callbacks after the first table-link store")
-if "kernel/mm/paging_commit_full.asm" not in BUILD or "kernel-paging-commit-full.o" not in BUILD:
-    raise AssertionError("Full paging commit module is not included in the kernel build")
-if "kernel-paging-commit-full.o" not in (ROOT / "build.sh").read_text():
-    raise AssertionError("Full paging commit object is not linked into the kernel")
 # Startup may use the full commit backend only through the bounded AP
 # one-page mapping adapter. It must not expose the backend to other startup
 # paths or bypass the resource mapper's page-by-page verifier/ledger.
@@ -1858,24 +1825,6 @@ for token in (
 ):
     if token not in PAGING_ALIAS_GUARD and token not in PAGING_ALIAS_GUARD_ABI and token not in PAGING_SMP:
         raise AssertionError(f"Page-table alias guard is missing {token}")
-FULL_PAGING_COMMIT = (ROOT / "kernel/mm/paging_commit_full.asm").read_text()
-if "GLOBAL paging_commit_map_4k_guarded" not in FULL_PAGING_COMMIT:
-    raise AssertionError("Full paging commit lacks the guarded 4-KiB publication entry")
-if "call paging_alias_guard_held_for_range" not in FULL_PAGING_COMMIT:
-    raise AssertionError("Guarded full commit must borrow only an exact active range guard")
-guarded_entry = FULL_PAGING_COMMIT.split("paging_commit_map_4k_guarded:", 1)[1].split("paging_commit_map_full:", 1)[0]
-for token in ("call paging_alias_guard_held_for_range", "PAGING_EDIT_PLAN.physical_address", "mov esi, 4096", "PAGING_ERROR_COMMIT_LOCKED"):
-    if token not in guarded_entry:
-        raise AssertionError(f"Guarded commit entry does not enforce its exact BEGIN tuple: {token}")
-if ".full_success_lock_borrowed:" not in FULL_PAGING_COMMIT:
-    raise AssertionError("Guarded full commit must retain the borrowed lock after PTE publication")
-if "call paging_global_lock_release" in FULL_PAGING_COMMIT.split(".full_success_lock_borrowed:", 1)[1].split(".full_active_root:", 1)[0]:
-    raise AssertionError("Guarded full commit must leave the lock held for manifest refresh")
-for writer_name, writer_text in (
-    ("full commit", (ROOT / "kernel/mm/paging_commit_full.asm").read_text()),
-):
-    if "EXTERN paging_global_mutation_lock" not in writer_text or "cmp r" not in writer_text or "paging_global_mutation_lock]" not in writer_text:
-        raise AssertionError(f"{writer_name} does not enforce the shared page-table mutation lock")
 if "call paging_alias_guard_callback" not in KERNEL or "mov edi, 3" not in KERNEL:
     raise AssertionError("Startup must use only the validate-and-seal root-inventory alias-guard operation")
 if KERNEL.index("call paging_alias_guard_callback") > KERNEL.index("call mmio_registry_init"):

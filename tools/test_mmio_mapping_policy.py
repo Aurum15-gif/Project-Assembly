@@ -8,7 +8,6 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 REGISTRY_ASM = (ROOT / "kernel/mm/mmio_registry.asm").read_text(encoding="utf-8")
-FULL_ASM = (ROOT / "kernel/mm/paging_commit_full.asm").read_text(encoding="utf-8")
 ALIAS_ASM = (ROOT / "kernel/mm/paging_alias_guard.asm").read_text(encoding="utf-8")
 DIRECT_MAP_ASM = (ROOT / "kernel/mm/direct_map_install.asm").read_text(encoding="utf-8")
 BOOT_MAP_ASM = (ROOT / "kernel/mm/boot_map.asm").read_text(encoding="utf-8")
@@ -234,11 +233,6 @@ class MappingPolicySourceContractTests(unittest.TestCase):
         self.assertIn("CACHE_POLICY_INFO_size", REGISTRY_ASM)
         self.assertIn("cmp qword [rsp + 16], 0", REGISTRY_ASM)
         self.assertIn("Re-read IA32_PAT at commit time", (ROOT / "kernel/mm/cache_policy.asm").read_text(encoding="utf-8"))
-
-    def test_full_commit_calls_policy_before_publishing_links(self) -> None:
-        self.assertIn("call paging_mapping_policy_validate", FULL_ASM)
-        self.assertLess(FULL_ASM.index("call paging_mapping_policy_validate"),
-                        FULL_ASM.index(".full_publish_links:"))
 
     def test_claim_and_release_require_exact_active_alias_guard(self) -> None:
         self.assertIn("call paging_alias_guard_held_for_range", REGISTRY_ASM)

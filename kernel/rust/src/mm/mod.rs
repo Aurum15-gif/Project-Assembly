@@ -5,3 +5,4 @@ pub mod records;
 pub mod teardown;
 pub mod commit;
 pub mod unmap;
+pub mod full;
