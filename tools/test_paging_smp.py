@@ -825,30 +825,9 @@ class SourceContractTests(unittest.TestCase):
         ]
         self.assertEqual(rust_lock_writers, ["kernel/rust/src/mm/paging_smp_lock.rs"])
 
-    def test_initiator_clears_only_the_pending_bit(self):
-        self.assertEqual(ASM.count(
-            "lock btr dword [rbx + PAGING_SMP_INFO.flags], 2"), 1)
-
-    def test_shootdown_mailboxes_are_fenced_before_ipi_transport(self):
-        shoot = ASM.split("paging_smp_tlb_shootdown:", 1)[1].split(
-            "; These gates are called", 1)[0]
-        publish_done = shoot.split(".shoot_publish_done:", 1)[1].split(
-            ".shoot_send_loop:", 1)[0]
-        self.assertIn("mfence", publish_done)
-        self.assertLess(publish_done.index("mfence"),
-                        publish_done.index("pending_target_mask"))
-
-    def test_public_mutators_require_the_published_singleton_info_record(self):
-        functions = {
-            "shootdown": ASM.split("paging_smp_tlb_shootdown:", 1)[1].split(
-                "; These gates are called", 1)[0],
-        }
-        for name, fn in functions.items():
-            self.assertIn("paging_smp_global_info_pointer", fn, name)
-
     def test_madt_preflight_allows_defined_optional_table_flags(self):
         init_fn = ASM.split("paging_smp_init:", 1)[1].split(
-            "; Initiate a bounded shootdown", 1
+            "SECTION .bss", 1
         )[0]
         self.assertIn("test eax, (1 << MADT_FLAG_VALID)", init_fn)
         self.assertIn("MADT_FLAG_PCAT_COMPAT", init_fn)
@@ -860,7 +839,7 @@ class SourceContractTests(unittest.TestCase):
         )
 
     def test_madt_inventory_starts_only_bsp_online(self):
-        init_fn = ASM.split("paging_smp_init:", 1)[1].split("; Initiate a bounded shootdown", 1)[0]
+        init_fn = ASM.split("paging_smp_init:", 1)[1].split("SECTION .bss", 1)[0]
         self.assertIn("MADT_INFO_PROCESSORS_OFFSET", init_fn)
         self.assertIn("PAGING_SMP_CPU_FLAG_PRESENT", init_fn)
         self.assertIn("PAGING_SMP_CPU_FLAG_BSP | PAGING_SMP_CPU_FLAG_ONLINE", init_fn)

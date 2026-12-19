@@ -15,15 +15,15 @@ const HAS_IPI: u32 = 16;
 const ONLINE_PRESENT_VALID: u32 = 11;
 const CPU_BYTES: u64 = 128;
 
-struct Targets {
-    base: u64,
-    count: u32,
-    generation: u64,
-    mask: u64,
+pub(super) struct Targets {
+    pub(super) base: u64,
+    pub(super) count: u32,
+    pub(super) generation: u64,
+    pub(super) mask: u64,
 }
 
 impl Targets {
-    fn missing(&self, acknowledged: u64) -> impl Iterator<Item = (u64, u64)> + '_ {
+    pub(super) fn missing(&self, acknowledged: u64) -> impl Iterator<Item = (u64, u64)> + '_ {
         let missing = self.mask & !acknowledged;
         (0..self.count).filter_map(move |index| {
             let bit = 1u64.wrapping_shl(index);
@@ -32,7 +32,7 @@ impl Targets {
     }
 
     // The sender owns the mask. Each target publishes its own acknowledgement.
-    unsafe fn collect(&self, mut acknowledged: u64) -> u64 {
+    pub(super) unsafe fn collect(&self, mut acknowledged: u64) -> u64 {
         fence(Ordering::SeqCst);
         for (bit, row) in self.missing(acknowledged) {
             // SAFETY: the bounded, resident CPU rows remain stable under the
@@ -47,6 +47,33 @@ impl Targets {
             }
         }
         acknowledged
+    }
+}
+
+pub(super) unsafe fn finish(header: *mut Info) {
+    // SAFETY: only the lock holder clears the request. Atomic AND
+    // preserves a poison bit concurrently set by an IPI handler.
+    unsafe {
+        (*header).flags.fetch_and(!PENDING, Ordering::SeqCst);
+        (*header).pending_generation = 0;
+        (*header).pending_root_physical = 0;
+        (*header).pending_root_generation = 0;
+        (*header).pending_virtual_address = 0;
+        (*header).pending_target_mask = 0;
+        (*header).pending_ack_mask = 0;
+        (*header).pending_scope = 0;
+        (*header).pending_count = 0;
+    }
+}
+
+#[cfg(target_os = "none")]
+pub(super) unsafe fn dispatch(address: u64, id: u32, epoch: u64, row: u64, cookie: u64) -> u32 {
+    type Sender = unsafe extern "sysv64" fn(u64, u64, u64, u64, u64) -> u32;
+    // SAFETY: the BSP installed this permanent callback with the documented
+    // SysV ABI before any remote processor came online.
+    unsafe {
+        let callback: Sender = core::mem::transmute(address);
+        callback(u64::from(id), 0xf1, epoch, row, cookie)
     }
 }
 
@@ -100,19 +127,8 @@ unsafe fn retry(
         // SAFETY: CPU membership cannot change while this barrier is pending.
         ack = unsafe { targets.collect(ack) };
         if ack == targets.mask {
-            // SAFETY: only the lock holder clears the request. Atomic AND
-            // preserves a poison bit concurrently set by an IPI handler.
-            unsafe {
-                (*header).flags.fetch_and(!PENDING, Ordering::SeqCst);
-                (*header).pending_generation = 0;
-                (*header).pending_root_physical = 0;
-                (*header).pending_root_generation = 0;
-                (*header).pending_virtual_address = 0;
-                (*header).pending_target_mask = 0;
-                (*header).pending_ack_mask = 0;
-                (*header).pending_scope = 0;
-                (*header).pending_count = 0;
-            }
+            // SAFETY: the locked target mask is fully acknowledged.
+            unsafe { finish(header) };
             return 0;
         }
     }
@@ -130,8 +146,6 @@ mod kernel {
         fn paging_smp_current_apic_id() -> u32;
     }
 
-    type Sender = unsafe extern "sysv64" fn(u64, u64, u64, u64, u64) -> u32;
-
     /// # Safety
     /// The published inventory, mailbox storage and installed transport
     /// must remain valid until the pending operation completes.
@@ -144,12 +158,8 @@ mod kernel {
         // SAFETY: read-only CPUID query on the polling processor.
         let current = || unsafe { paging_smp_current_apic_id() };
         let send = |address: u64, id: u32, epoch: u64, row: u64, cookie: u64| {
-            // SAFETY: the BSP installed this permanent callback with the
-            // documented SysV ABI before any remote CPU could come online.
-            unsafe {
-                let callback: Sender = core::mem::transmute(address);
-                callback(u64::from(id), 0xf1, epoch, row, cookie)
-            }
+            // SAFETY: the installed transport and descriptor remain pinned.
+            unsafe { dispatch(address, id, epoch, row, cookie) }
         };
         // SAFETY: retry checks ownership and singleton identity before access.
         unsafe {
