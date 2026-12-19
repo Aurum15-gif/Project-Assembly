@@ -23,6 +23,7 @@ pub mod memory_info;
 pub mod memory_ownership;
 mod nasm;
 pub mod paging_flags;
+pub mod pci_info;
 
 /// The kernel never unwinds. A panic is a kernel bug: stop this CPU.
 #[cfg(not(test))]

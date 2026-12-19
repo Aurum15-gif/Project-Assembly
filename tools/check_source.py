@@ -46,7 +46,6 @@ PAGING_TEARDOWN_ABI = (ROOT / "include/paging_teardown.inc").read_text()
 BOOT_MAP_INFO = (ROOT / "include/boot_map.inc").read_text()
 BOOT_MAP = (ROOT / "kernel/mm/boot_map.asm").read_text()
 LINKER = (ROOT / "kernel/linker.ld").read_text()
-PCI = (ROOT / "kernel/bus/pci.asm").read_text()
 AML = (ROOT / "kernel/firmware/aml.asm").read_text()
 AML_INFO = (ROOT / "include/aml_info.inc").read_text()
 BUILD = (ROOT / "build.sh").read_text()
@@ -317,17 +316,7 @@ if "%include \"include/pci_info.inc\"" not in KERNEL:
     raise AssertionError("Kernel does not include the PCI_INFO record layout")
 if "extern pci_enumerate" not in KERNEL or "call pci_enumerate" not in KERNEL:
     raise AssertionError("PCI enumeration is not integrated into kernel startup")
-for token in ("PCI_MAX_FUNCTIONS         65536", "PCI_DEVICE_RECORD_SIZE    16",
-              "mov dx, 0x0CF8", "mov dx, 0x0CFC", "cmp ax, 0xFFFF",
-              "test r15b, 0x80", "cmp r12d, 256", "cmp r13d, 32",
-              "mov dword [rbx + PCI_INFO.truncated], 1"):
-    if token not in PCI and token not in PCI_INFO:
-        raise AssertionError(f"PCI inventory is missing bounded scan behavior: {token}")
-for forbidden in ("out dx, eax ; BAR", "mov dword [r8 + 0x04]", "bus_master_enable"):
-    if forbidden in PCI:
-        raise AssertionError(f"PCI inventory unexpectedly modifies configuration: {forbidden}")
-if "kernel/bus/pci.asm" not in BUILD or "kernel-pci.o" not in BUILD:
-    raise AssertionError("PCI inventory module is not included in the build")
+# Enumeration itself is Rust (kernel/rust/src/bus/pci.rs, M646).
 if "acpi_info_record:" not in KERNEL or "resb ACPI_INFO_size" not in KERNEL:
     raise AssertionError("ACPI discovery record is not reserved in kernel BSS")
 
@@ -2654,21 +2643,11 @@ for _token in (
         raise AssertionError(f"User exit must return to a CPL0 code and stack frame: {_token}")
 
 # M218: NVMe discovery is read-only and requires a 64-bit memory BAR0.
-_pci = (ROOT / "kernel" / "bus" / "pci.asm").read_text(encoding="utf-8") if "ROOT" in globals() else open("kernel/bus/pci.asm", encoding="utf-8").read()
-_nvme = _pci.split("pci_find_nvme:", 1)[1]
-for _token in ("cmp eax, PCI_CLASS_NVME", "cmp eax, 0x4", "mov ecx, 0x10", "mov ecx, 0x14"):
-    if _token not in _nvme:
-        raise AssertionError(f"NVMe discovery contract is missing: {_token}")
-for _forbidden in ("out dx, eax\n    mov dx, 0x0CFC\n    out", "mov dword [rax", "mov qword [rax"):
-    if _forbidden in _nvme:
-        raise AssertionError(f"NVMe discovery must not write configuration space or MMIO: {_forbidden}")
+# NVMe discovery is Rust (kernel/rust/src/bus/pci.rs, M646).
 if KERNEL.index("lea rdi, [rel serial_pci_discovery]") > KERNEL.index("call pci_find_nvme"):
     raise AssertionError("NVMe discovery must follow the PCI inventory")
 
 # M221: NVMe admin bring-up is bounded and DMA enable must not clear RW1C status bits.
-_nvme_dma = _pci.split("pci_nvme_enable_dma:", 1)[1]
-if "and eax, 0x0000FFFF" not in _nvme_dma or "or eax, 0x00000006" not in _nvme_dma:
-    raise AssertionError("NVMe DMA enable must set only MSE/BME and write a zero status half")
 _nvme_admin = KERNEL.split("; M221: reset the controller", 1)[1].split(".nvme_registers_done:", 1)[0]
 for _token in ("call pci_nvme_enable_dma", "NVME_CSTS_CFS", "NVME_ADMIN_IDENTIFY", "mov dword [rbx + 0x1000], 1", "mov dword [rbx + 0x1004], 1"):
     if _token not in _nvme_admin:

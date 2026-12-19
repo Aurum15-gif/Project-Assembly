@@ -1,0 +1,366 @@
+//! Early PCI inventory through Configuration Mechanism #1, plus the NVMe
+//! discovery, BAR0 mapping-target callback and DMA enable used by storage.
+//!
+//! Replaces kernel/bus/pci.asm (M646). Enumeration is read-only; only
+//! `pci_nvme_enable_dma` writes configuration space (the command register).
+
+use crate::address_space::{MappingOwnerContext, ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_VALID};
+use crate::paging_flags::*;
+use crate::pci_info::*;
+
+/// Value read for an absent function (vendor ID 0xFFFF).
+const NO_FUNCTION: u32 = 0xFFFF_FFFF;
+/// Stable "NVME" lifecycle owner ID of the BAR0 register pages.
+pub const NVME_OWNER_ID: u32 = 0x454D_564E;
+pub const NVME_MAP_FLAGS: u32 =
+    PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD;
+const COMMAND_STATUS: u32 = 0x04;
+const COMMAND_MEMORY_SPACE_AND_BUS_MASTER: u32 = 0x6;
+
+/// PCI configuration-space access.
+pub trait ConfigSpace {
+    /// The dword at a valid `(bus, device, function, offset)` address.
+    fn read(&mut self, address: u32) -> u32;
+    fn write(&mut self, address: u32, value: u32);
+}
+
+/// The Mechanism #1 address of a dword register, or `None` for bus > 255,
+/// device > 31, function > 7, or an offset that is not an aligned dword
+/// below 0x100. Invalid requests perform no access.
+pub fn config_address(bus: u32, device: u32, function: u32, offset: u32) -> Option<u32> {
+    if bus > 0xFF || device > 31 || function > 7 || offset > 0xFC || offset & 3 != 0 {
+        return None;
+    }
+    Some(0x8000_0000 | bus << 16 | device << 11 | function << 8 | offset)
+}
+
+fn read32(config: &mut impl ConfigSpace, bus: u32, device: u32, function: u32, offset: u32) -> u32 {
+    config_address(bus, device, function, offset).map_or(NO_FUNCTION, |address| config.read(address))
+}
+
+/// Inventory every present function on buses 0..=255 into `info` (zeroed
+/// first, then mechanism and record size set). Function zero is probed
+/// first and functions 1..=7 only on multifunction devices. Stops with
+/// `truncated = 1` when the record array is full. Returns the record count.
+pub fn enumerate(config: &mut impl ConfigSpace, info: &mut PciInfo) -> u32 {
+    info.device_count = 0;
+    info.truncated = 0;
+    info.config_mechanism = PCI_CONFIG_MECHANISM_1;
+    info.record_size = PCI_DEVICE_RECORD_SIZE;
+    for bus in 0..=0xFF {
+        for device in 0..32 {
+            if read32(config, bus, device, 0, 0) & 0xFFFF == 0xFFFF {
+                continue;
+            }
+            let multifunction = (read32(config, bus, device, 0, 0x0C) >> 16) & 0x80 != 0;
+            let last_function = if multifunction { 7 } else { 0 };
+            for function in 0..=last_function {
+                let vendor_device = read32(config, bus, device, function, 0);
+                if vendor_device & 0xFFFF == 0xFFFF {
+                    continue;
+                }
+                let class_revision = read32(config, bus, device, function, 0x08);
+                let header_type = (read32(config, bus, device, function, 0x0C) >> 16) as u8;
+                let Some(slot) = info.records.get_mut(info.device_count as usize) else {
+                    info.truncated = 1;
+                    return info.device_count;
+                };
+                *slot = PciDeviceRecord {
+                    vendor_device,
+                    class_revision,
+                    bus: bus as u8,
+                    device: device as u8,
+                    function: function as u8,
+                    header_type,
+                    segment: 0,
+                    flags: PCI_DEVICE_FLAG_PRESENT,
+                };
+                info.device_count += 1;
+            }
+        }
+    }
+    info.device_count
+}
+
+/// The first inventoried NVMe controller whose BAR0 is a nonzero 64-bit
+/// memory BAR. Read-only: BARs are not sized and decoding is not changed.
+pub fn find_nvme(config: &mut impl ConfigSpace, info: &PciInfo) -> Option<PciNvmeInfo> {
+    if info.device_count > PCI_MAX_FUNCTIONS {
+        return None;
+    }
+    let records = info.records.get(..info.device_count as usize)?;
+    let record = records.iter().find(|record| record.class_revision >> 8 == PCI_CLASS_NVME)?;
+    let (bus, device, function) = (u32::from(record.bus), u32::from(record.device), u32::from(record.function));
+    let bar0 = read32(config, bus, device, function, 0x10);
+    if bar0 & 0x7 != 0x4 {
+        return None;
+    }
+    let bar1 = read32(config, bus, device, function, 0x14);
+    let base = u64::from(bar1) << 32 | u64::from(bar0 & 0xFFFF_FFF0);
+    (base != 0).then_some(PciNvmeInfo {
+        bar0_physical: base,
+        vendor_device: record.vendor_device,
+        bus: record.bus,
+        device: record.device,
+        function: record.function,
+        reserved: 0,
+    })
+}
+
+/// Whether the planner may map `physical` for `owner` with `flags`: a page
+/// inside the claimed NVMe BAR0 window, owned by "NVME", supervisor RW/NX
+/// with PAT index 3 (UC), under a valid owner context.
+pub fn mapping_target_valid(
+    physical: u64,
+    owner: u32,
+    flags: u32,
+    context: Option<&MappingOwnerContext>,
+) -> bool {
+    if physical & 0xFFF != 0 || owner != NVME_OWNER_ID || flags != NVME_MAP_FLAGS {
+        return false;
+    }
+    let Some(context) = context else { return false };
+    let base = context.nvme_physical_base;
+    context.flags == ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_VALID
+        && base != 0
+        && physical >= base
+        && base.checked_add(NVME_CLAIM_BYTES).is_some_and(|end| physical < end)
+}
+
+/// Set Memory Space and Bus Master in the controller's command register,
+/// writing zero to the status half so no RW1C status bit is cleared.
+/// Returns the command/status dword read back.
+pub fn enable_dma(config: &mut impl ConfigSpace, nvme: &PciNvmeInfo) -> u32 {
+    let (bus, device, function) = (u32::from(nvme.bus), u32::from(nvme.device), u32::from(nvme.function));
+    let command = read32(config, bus, device, function, COMMAND_STATUS) & 0xFFFF | COMMAND_MEMORY_SPACE_AND_BUS_MASTER;
+    if let Some(address) = config_address(bus, device, function, COMMAND_STATUS) {
+        config.write(address, command);
+    }
+    read32(config, bus, device, function, COMMAND_STATUS)
+}
+
+/// Mechanism #1 through I/O ports 0xCF8 (address) and 0xCFC (data).
+#[cfg(not(test))]
+struct Mechanism1;
+
+#[cfg(not(test))]
+impl ConfigSpace for Mechanism1 {
+    fn read(&mut self, address: u32) -> u32 {
+        let value: u32;
+        // SAFETY: legacy PCI configuration ports; ring 0 only.
+        unsafe {
+            core::arch::asm!("out dx, eax", in("dx") 0x0CF8u16, in("eax") address, options(nomem, nostack, preserves_flags));
+            core::arch::asm!("in eax, dx", in("dx") 0x0CFCu16, out("eax") value, options(nomem, nostack, preserves_flags));
+        }
+        value
+    }
+
+    fn write(&mut self, address: u32, value: u32) {
+        // SAFETY: legacy PCI configuration ports; ring 0 only.
+        unsafe {
+            core::arch::asm!("out dx, eax", in("dx") 0x0CF8u16, in("eax") address, options(nomem, nostack, preserves_flags));
+            core::arch::asm!("out dx, eax", in("dx") 0x0CFCu16, in("eax") value, options(nomem, nostack, preserves_flags));
+        }
+    }
+}
+
+/// Kernel ABI (unchanged): RDI = `PCI_INFO*`; returns RAX = record count.
+/// A null, misaligned or address-wrapping record is left untouched (0).
+///
+/// # Safety
+/// A non-null, 8-byte-aligned, non-wrapping `info` must be writable.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn pci_enumerate(info: *mut PciInfo) -> u64 {
+    let address = info as usize;
+    if address == 0 || address % 8 != 0 || address.checked_add(core::mem::size_of::<PciInfo>()).is_none() {
+        return 0;
+    }
+    // SAFETY: valid per the caller's contract; zero the whole 1-MiB record in
+    // place (never through a stack temporary) as the NASM routine did.
+    let info = unsafe {
+        core::ptr::write_bytes(info, 0, 1);
+        &mut *info
+    };
+    u64::from(enumerate(&mut Mechanism1, info))
+}
+
+/// Kernel ABI (unchanged): RDI = `PCI_INFO*`, RSI = `PCI_NVME_INFO*`;
+/// returns RAX = 1 with the output filled, or 0 with the output zeroed.
+/// With a null output nothing is written.
+///
+/// # Safety
+/// A non-null `info` must be a readable PCI_INFO; a non-null `nvme` writable.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn pci_find_nvme(info: *const PciInfo, nvme: *mut PciNvmeInfo) -> u64 {
+    // SAFETY: caller contract.
+    let Some(nvme) = (unsafe { nvme.as_mut() }) else { return 0 };
+    // SAFETY: caller contract.
+    let found = unsafe { info.as_ref() }.and_then(|info| find_nvme(&mut Mechanism1, info));
+    *nvme = found.unwrap_or_default();
+    u64::from(found.is_some())
+}
+
+/// Planner target callback ABI (unchanged): RDI = physical page,
+/// ESI = owner ID, EDX = complete map flags,
+/// RCX = `ADDRESS_SPACE_MAPPING_OWNER_CONTEXT*`; returns RAX = 1 to allow.
+///
+/// # Safety
+/// A non-null, 8-byte-aligned `context` must point to a readable record.
+#[no_mangle]
+pub unsafe extern "sysv64" fn nvme_mapping_target_validate(
+    physical: u64,
+    owner: u32,
+    flags: u32,
+    context: *const MappingOwnerContext,
+) -> u64 {
+    let address = context as usize;
+    let context = if address == 0 || address % 8 != 0 {
+        None
+    } else {
+        // SAFETY: non-null and aligned; the caller guarantees it is readable.
+        Some(unsafe { &*context })
+    };
+    u64::from(mapping_target_valid(physical, owner, flags, context))
+}
+
+/// Kernel ABI (unchanged): RDI = `PCI_NVME_INFO*`; returns the command/status
+/// dword read back after enabling Memory Space and Bus Master.
+///
+/// # Safety
+/// `nvme` must point to a readable PCI_NVME_INFO from `pci_find_nvme`.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn pci_nvme_enable_dma(nvme: *const PciNvmeInfo) -> u64 {
+    // SAFETY: caller contract.
+    match unsafe { nvme.as_ref() } {
+        Some(nvme) => u64::from(enable_dma(&mut Mechanism1, nvme)),
+        None => u64::from(NO_FUNCTION),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    /// A fake configuration space: absent registers read as all ones.
+    #[derive(Default)]
+    struct Fake {
+        registers: BTreeMap<u32, u32>,
+        writes: Vec<(u32, u32)>,
+        reads: usize,
+    }
+
+    impl Fake {
+        fn set(&mut self, bus: u32, device: u32, function: u32, offset: u32, value: u32) {
+            self.registers.insert(config_address(bus, device, function, offset).unwrap(), value);
+        }
+        fn function(&mut self, bus: u32, device: u32, function: u32, id: u32, class: u32, header: u32) {
+            self.set(bus, device, function, 0, id);
+            self.set(bus, device, function, 8, class);
+            self.set(bus, device, function, 0x0C, header << 16);
+        }
+    }
+
+    impl ConfigSpace for Fake {
+        fn read(&mut self, address: u32) -> u32 {
+            self.reads += 1;
+            self.registers.get(&address).copied().unwrap_or(NO_FUNCTION)
+        }
+        fn write(&mut self, address: u32, value: u32) {
+            self.writes.push((address, value));
+            self.registers.insert(address, value);
+        }
+    }
+
+    fn zeroed_info() -> Box<PciInfo> {
+        // SAFETY: all-zero is a valid PciInfo.
+        unsafe { Box::new_zeroed().assume_init() }
+    }
+
+    #[test]
+    fn config_addresses_and_invalid_requests() {
+        assert_eq!(config_address(0, 0, 0, 0), Some(0x8000_0000));
+        assert_eq!(config_address(0xFF, 31, 7, 0xFC), Some(0x80FF_FFFC));
+        for (b, d, f, o) in [(0x100, 0, 0, 0), (0, 32, 0, 0), (0, 0, 8, 0), (0, 0, 0, 0x100), (0, 0, 0, 2)] {
+            assert_eq!(config_address(b, d, f, o), None);
+        }
+        let mut fake = Fake::default();
+        assert_eq!(read32(&mut fake, 0, 0, 0, 2), NO_FUNCTION);
+        assert_eq!(fake.reads, 0, "invalid requests perform no access");
+    }
+
+    #[test]
+    fn enumeration_respects_multifunction_and_records_fields() {
+        let mut fake = Fake::default();
+        fake.function(0, 0, 0, 0x1237_8086, 0x0600_0002, 0x00);
+        fake.function(0, 1, 0, 0x7000_8086, 0x0601_0000, 0x80);
+        fake.function(0, 1, 3, 0x7113_8086, 0x0680_0003, 0x00);
+        fake.function(0, 2, 1, 0xDEAD_BEEF, 0, 0); // ignored: function 0 absent
+        fake.function(0, 3, 0, 0x1111_2222, 0, 0x00);
+        fake.function(0, 3, 1, 0x3333_4444, 0, 0); // ignored: not multifunction
+        fake.function(5, 4, 0, 0x0001_8086, 0x0108_0200, 0x00);
+        let mut info = zeroed_info();
+        assert_eq!(enumerate(&mut fake, &mut info), 5);
+        assert_eq!((info.truncated, info.config_mechanism, info.record_size), (0, 1, 16));
+        let ids: Vec<_> = info.records[..5].iter().map(|r| (r.bus, r.device, r.function, r.vendor_device)).collect();
+        assert_eq!(ids, vec![(0, 0, 0, 0x1237_8086), (0, 1, 0, 0x7000_8086), (0, 1, 3, 0x7113_8086),
+                             (0, 3, 0, 0x1111_2222), (5, 4, 0, 0x0001_8086)]);
+        assert_eq!(info.records[1].header_type, 0x80);
+        assert_eq!((info.records[4].class_revision, info.records[4].flags), (0x0108_0200, PCI_DEVICE_FLAG_PRESENT));
+    }
+
+    #[test]
+    fn nvme_bar0_must_be_nonzero_64bit_memory() {
+        let mut fake = Fake::default();
+        fake.function(0, 0, 0, 0x1237_8086, 0x0600_0000, 0);
+        fake.function(1, 0, 0, 0x5007_144D, 0x0108_0200, 0);
+        let mut info = zeroed_info();
+        enumerate(&mut fake, &mut info);
+        fake.set(1, 0, 0, 0x10, 0xFEB0_0004);
+        fake.set(1, 0, 0, 0x14, 0x0000_0001);
+        let found = find_nvme(&mut fake, &info).unwrap();
+        assert_eq!(found, PciNvmeInfo { bar0_physical: 0x1_FEB0_0000, vendor_device: 0x5007_144D, bus: 1, device: 0, function: 0, reserved: 0 });
+        fake.set(1, 0, 0, 0x10, 0xFEB0_0000); // 32-bit BAR
+        assert_eq!(find_nvme(&mut fake, &info), None);
+        fake.set(1, 0, 0, 0x10, 0x0000_0004);
+        fake.set(1, 0, 0, 0x14, 0);
+        assert_eq!(find_nvme(&mut fake, &info), None, "zero base");
+        info.device_count = PCI_MAX_FUNCTIONS + 1;
+        assert_eq!(find_nvme(&mut fake, &info), None);
+    }
+
+    #[test]
+    fn dma_enable_preserves_command_bits_and_zeroes_status() {
+        let mut fake = Fake::default();
+        fake.set(1, 0, 0, 4, 0x0010_0400);
+        let nvme = PciNvmeInfo { bus: 1, ..PciNvmeInfo::default() };
+        assert_eq!(enable_dma(&mut fake, &nvme), 0x0406);
+        assert_eq!(fake.writes, vec![(config_address(1, 0, 0, 4).unwrap(), 0x0406)]);
+    }
+
+    #[test]
+    fn nvme_mapping_target_rules() {
+        let context = MappingOwnerContext {
+            nvme_physical_base: 0xFEB0_0000,
+            flags: ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_VALID,
+            ..MappingOwnerContext::default()
+        };
+        let ok = |p, o, f, c: Option<&MappingOwnerContext>| mapping_target_valid(p, o, f, c);
+        assert!(ok(0xFEB0_0000, NVME_OWNER_ID, NVME_MAP_FLAGS, Some(&context)));
+        assert!(ok(0xFEB0_1000, NVME_OWNER_ID, NVME_MAP_FLAGS, Some(&context)));
+        assert!(!ok(0xFEB0_2000, NVME_OWNER_ID, NVME_MAP_FLAGS, Some(&context)));
+        assert!(!ok(0xFEAF_F000, NVME_OWNER_ID, NVME_MAP_FLAGS, Some(&context)));
+        assert!(!ok(0xFEB0_0800, NVME_OWNER_ID, NVME_MAP_FLAGS, Some(&context)));
+        assert!(!ok(0xFEB0_0000, NVME_OWNER_ID + 1, NVME_MAP_FLAGS, Some(&context)));
+        assert!(!ok(0xFEB0_0000, NVME_OWNER_ID, PAGING_MAP_FLAG_WRITE, Some(&context)));
+        assert!(!ok(0xFEB0_0000, NVME_OWNER_ID, NVME_MAP_FLAGS, None));
+        assert!(!ok(0xFEB0_0000, NVME_OWNER_ID, NVME_MAP_FLAGS, Some(&MappingOwnerContext { flags: 0, ..context })));
+        let top = MappingOwnerContext { nvme_physical_base: 0xFFFF_FFFF_FFFF_F000, ..context };
+        assert!(!ok(0xFFFF_FFFF_FFFF_F000, NVME_OWNER_ID, NVME_MAP_FLAGS, Some(&top)), "wrapping window");
+        // SAFETY: a misaligned context is rejected unread.
+        assert_eq!(unsafe { nvme_mapping_target_validate(0xFEB0_0000, NVME_OWNER_ID, NVME_MAP_FLAGS, 4 as *const _) }, 0);
+    }
+}
