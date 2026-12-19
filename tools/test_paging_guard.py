@@ -479,12 +479,6 @@ class RustRegistryValidationTests(unittest.TestCase):
         cls.validate = cls.library.paging_guard_registry_validate_internal
         cls.validate.argtypes = []
         cls.validate.restype = ctypes.c_uint32
-        cls.root_has_reservation = cls.library.paging_aperture_root_has_reservation
-        cls.root_has_reservation.argtypes = [ctypes.c_uint64]
-        cls.root_has_reservation.restype = ctypes.c_uint32
-        cls.check = cls.library.paging_aperture_check_range
-        cls.check.argtypes = [ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64]
-        cls.check.restype = ctypes.c_uint32
         cls.forget_root = cls.library.paging_guard_forget_root
         cls.forget_root.argtypes = [ctypes.c_uint64]
         cls.forget_root.restype = ctypes.c_uint32
@@ -892,7 +886,13 @@ class RustGuardReservationTests(unittest.TestCase):
         cls.lock_available = ctypes.c_uint32.in_dll(lib, "paging_guard_host_lock_available")
         cls.pair_status = ctypes.c_uint32.in_dll(lib, "paging_guard_host_pair_status")
         cls.ledger_status = ctypes.c_uint32.in_dll(lib, "paging_guard_host_ledger_status")
-        cls.aperture_status = ctypes.c_uint32.in_dll(lib, "paging_guard_host_aperture_status")
+        cls.ap_state = ctypes.c_uint32.in_dll(lib, "paging_aperture_registry_state")
+        cls.ap_count = ctypes.c_uint32.in_dll(lib, "paging_aperture_registry_count")
+        cls.ap_token = ctypes.c_uint64.in_dll(lib, "paging_aperture_token_counter")
+        cls.ap_rows = (ApertureRow * 16).in_dll(lib, "paging_aperture_registry_rows")
+        cls.ap_manifest_hash = (ctypes.c_uint64 * 65_536).in_dll(
+            lib, "paging_alias_manifest_hash"
+        )
         cls.walk_present = ctypes.c_uint64.in_dll(lib, "paging_guard_host_walk_present_va")
 
     def setUp(self):
@@ -907,7 +907,12 @@ class RustGuardReservationTests(unittest.TestCase):
         self.lock_available.value = 1
         self.pair_status.value = 0
         self.ledger_status.value = 0
-        self.aperture_status.value = 0
+        self.ap_state.value = 0
+        self.ap_count.value = 0
+        self.ap_token.value = 0
+        ctypes.memset(ctypes.addressof(self.ap_manifest_hash), 0, ctypes.sizeof(self.ap_manifest_hash))
+        for index in range(16):
+            self.ap_rows[index] = self.ApertureRow()
         self.walk_present.value = 0
         self.mapping = None
         self.make_world()
@@ -1020,9 +1025,20 @@ class RustGuardReservationTests(unittest.TestCase):
         self.assertEqual(self.reserve_call(), 6)
 
     def test_reserve_maps_preflight_lock_state_ledger_and_registry_errors(self):
-        self.aperture_status.value = 1
+        # Exercise the real aperture conflict reader with a valid same-root
+        # reservation covering this AP stack's guard and stack pages.
+        self.ap_rows[0] = self.ApertureRow(
+            0x3000, 0x8000, 1, 1, 1, 0x1234,
+            ctypes.addressof(self.ap_manifest_hash),
+            0, 0x10000000, 1, 1, 48, 1, 0,
+        )
+        self.ap_state.value = 1
+        self.ap_count.value = 1
+        self.ap_token.value = 1
         self.assertEqual(self.reserve_call(), 4)
-        self.aperture_status.value = 0
+        self.ap_state.value = 0
+        self.ap_count.value = 0
+        self.ap_token.value = 0
         self.pair_status.value = 1
         self.assertEqual(self.reserve_call(), 9)
         self.pair_status.value = 0
@@ -1228,6 +1244,20 @@ class RustApertureReserveTests(unittest.TestCase):
                 ("flags", ctypes.c_uint32),
                 ("reserved", ctypes.c_uint32),
             ]
+        class GuardRange(ctypes.Structure):
+            _fields_ = [
+                ("root_physical", ctypes.c_uint64),
+                ("guard_virtual_base", ctypes.c_uint64),
+                ("stack_virtual_base", ctypes.c_uint64),
+                ("stack_page_count", ctypes.c_uint64),
+                ("launch_generation", ctypes.c_uint64),
+                ("apic_id", ctypes.c_uint32),
+                ("owner_id", ctypes.c_uint32),
+                ("virtual_address_bits", ctypes.c_uint32),
+                ("flags", ctypes.c_uint32),
+                ("reserved", ctypes.c_uint32),
+                ("reserved2", ctypes.c_uint32),
+            ]
         class Mapping(ctypes.Structure):
             _fields_ = [
                 ("virtual_base", ctypes.c_uint64), ("physical_base", ctypes.c_uint64),
@@ -1237,6 +1267,7 @@ class RustApertureReserveTests(unittest.TestCase):
             ]
         cls.ResolverContext = ResolverContext
         cls.ApertureRow = ApertureRow
+        cls.GuardRange = GuardRange
         cls.EditContext = EditContext
         cls.CommitContext = CommitContext
         cls.EditPlan = EditPlan
@@ -1270,6 +1301,10 @@ class RustApertureReserveTests(unittest.TestCase):
         cls.ap_count = ctypes.c_uint32.in_dll(lib, "paging_aperture_registry_count")
         cls.ap_token = ctypes.c_uint64.in_dll(lib, "paging_aperture_token_counter")
         cls.ap_rows = (ApertureRow * 16).in_dll(lib, "paging_aperture_registry_rows")
+        cls.guard_state = ctypes.c_uint32.in_dll(lib, "paging_guard_registry_state")
+        cls.guard_count = ctypes.c_uint32.in_dll(lib, "paging_guard_registry_count")
+        cls.guard_generation = ctypes.c_uint64.in_dll(lib, "paging_guard_registry_generation")
+        cls.guard_rows = (GuardRange * MAX_RANGES).in_dll(lib, "paging_guard_registry_rows")
         cls.manifest_hash = (ctypes.c_uint64 * 65_536).in_dll(lib, "paging_alias_manifest_hash")
 
     def setUp(self):
@@ -1293,6 +1328,11 @@ class RustApertureReserveTests(unittest.TestCase):
         self.ap_token.value = 0
         for index in range(16):
             self.ap_rows[index] = self.ApertureRow()
+        self.guard_state.value = 0
+        self.guard_count.value = 0
+        self.guard_generation.value = 0
+        for index in range(MAX_RANGES):
+            self.guard_rows[index] = self.GuardRange()
 
         self.target = self.PagingInfo()
         self.target.flags = 1
@@ -1726,21 +1766,17 @@ class RustApertureReserveTests(unittest.TestCase):
         self.assertEqual(self.call_reserve(), (53, 0))
 
     def test_guard_conflict_and_existing_aperture_conflict_are_rejected(self):
-        guard_rows = RustRegistryValidationTests.rows
-        guard_state = RustRegistryValidationTests.state
-        guard_count = RustRegistryValidationTests.count
-        guard_generation = RustRegistryValidationTests.generation
-        guard_state.value = 1
-        guard_count.value = 1
-        guard_generation.value = 1
-        guard_rows[0] = RustRegistryValidationTests.Range(
+        self.guard_state.value = 1
+        self.guard_count.value = 1
+        self.guard_generation.value = 1
+        self.guard_rows[0] = self.GuardRange(
             0x3000, 0x40000000, 0x40001000, 1, 1, 1, 1, 48, 1, 0, 0
         )
         self.assertEqual(self.call_reserve(), (53, 0))
 
-        guard_state.value = 0
-        guard_count.value = 0
-        guard_generation.value = 0
+        self.guard_state.value = 0
+        self.guard_count.value = 0
+        self.guard_generation.value = 0
         self.ap_state.value = 1
         self.ap_count.value = 1
         self.ap_token.value = 1
@@ -1781,6 +1817,12 @@ class RustApertureRegistryValidationTests(unittest.TestCase):
         cls.validate = cls.library.paging_aperture_registry_validate_internal
         cls.validate.argtypes = []
         cls.validate.restype = ctypes.c_uint32
+        cls.root_has_reservation = cls.library.paging_aperture_root_has_reservation
+        cls.root_has_reservation.argtypes = [ctypes.c_uint64]
+        cls.root_has_reservation.restype = ctypes.c_uint32
+        cls.check = cls.library.paging_aperture_check_range
+        cls.check.argtypes = [ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64]
+        cls.check.restype = ctypes.c_uint32
         cls.check = cls.library.paging_aperture_check_range
         cls.check.argtypes = [ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64]
         cls.check.restype = ctypes.c_uint32

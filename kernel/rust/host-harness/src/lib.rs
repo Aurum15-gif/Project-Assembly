@@ -57,8 +57,6 @@ pub static mut paging_guard_host_pair_status: u32 = 0;
 #[no_mangle]
 pub static mut paging_guard_host_ledger_status: u32 = 0;
 #[no_mangle]
-pub static mut paging_guard_host_aperture_status: u32 = 0;
-#[no_mangle]
 pub static mut paging_guard_host_walk_present_va: u64 = 0;
 
 #[no_mangle]
