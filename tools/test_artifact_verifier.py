@@ -196,9 +196,9 @@ ECAM_WIDTH_START = 0x48200
 PAGING_CANONICAL_START = 0x48300
 RANGES_DISJOINT_START = 0x48340
 BOOT_BUCKET_DELTA_START = 0x48380
-DIRECT_BUCKET_DELTA_START = 0x483E0
+DIRECT_BUCKET_DELTA_START = 0x48600
 AP_CANONICAL_START = 0x48440
-PAGE_ACCESS_CANONICAL_START = 0x48480
+PAGE_ACCESS_CANONICAL_START = 0x48700
 EXT4_READ_USES_DISK_START = 0x484C0
 ACPI_CHECKSUM_START = 0x484D0
 FADT_CHECKSUM_START = 0x484E0
@@ -2691,7 +2691,7 @@ class BucketDeltaCertificateTests(unittest.TestCase):
                 changed = bytearray(kernel)
                 changed[start + offset] ^= 0x01
                 with self.subTest(symbol=symbol, offset=offset):
-                    with self.assertRaisesRegex(ValueError, f"linked {symbol} differs"):
+                    with self.assertRaisesRegex(ValueError, f"linked {symbol}.* differs"):
                         validate_kernel(bytes(changed), map_text)
 
     def test_both_helpers_count_as_certified(self) -> None:
@@ -2858,7 +2858,7 @@ class ChecksumCertificateTests(unittest.TestCase):
                 changed = bytearray(kernel)
                 changed[start + offset] ^= 0x01
                 with self.subTest(symbol=symbol, offset=offset):
-                    with self.assertRaisesRegex(ValueError, f"linked {symbol} differs"):
+                    with self.assertRaisesRegex(ValueError, f"linked {symbol}.* differs"):
                         validate_kernel(bytes(changed), map_text)
 
     def test_certificate_occurs_in_both_assembled_sources(self) -> None:
