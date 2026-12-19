@@ -3,6 +3,35 @@
 Read this file at the start of every task. Follow the owner's decisions in
 [docs/VISION.md](docs/VISION.md) and the implementation order in [ROADMAP.md](ROADMAP.md).
 
+## Every turn ends with a pushed commit
+
+This rule applies to every model and mode, including fast or "Instant"
+modes. Long turns are possible in those modes; ending early is a choice,
+and it is the wrong one.
+
+- When the owner asks you to work on, continue, or advance Project
+  Assembly, your turn is not finished until you have pushed at least one
+  commit containing a real change (a proof, a certificate, a verifier
+  binding, a test, or a fix) to a branch with an open PR.
+- Do not reply until that push has happened. Your first tool calls must
+  read the files you need for the next item in
+  [docs/VERIFICATION_QUEUE.md](docs/VERIFICATION_QUEUE.md), and your next
+  tool calls must write and push the change. Do not stop between them.
+- If one item is too large for the turn, push a smaller real part of it
+  (for example the `.hex` certificate and its decode lemmas, or one
+  path lemma) and leave the rest for the next turn.
+- After pushing, keep going with the next item until you reach an
+  execution limit. Do not end the turn to report what you pushed.
+- These replies are forbidden, because each one ends a turn with no
+  change: a status report or summary of the repository; a plan or list of
+  what you will do next ("Next I will...", "I'll proceed with..."); a
+  restatement of the freeze, these rules or the roadmap; "waiting for CI";
+  asking whether to continue. If you notice you are about to send one,
+  make a tool call instead.
+- The only acceptable reply without a pushed commit names the exact tool
+  call that failed and its error output, and only after you tried an
+  alternative tool.
+
 ## Which instructions win
 
 1. The owner's direct requests in the current conversation, for that task.
