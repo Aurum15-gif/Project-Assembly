@@ -10,6 +10,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 pub mod bus;
+pub mod cache_policy;
 pub mod cpu_info;
 pub mod mcfg_info;
 

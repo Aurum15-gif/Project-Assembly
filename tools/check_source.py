@@ -2073,25 +2073,8 @@ print("PCIe MCFG: checksum/range-validated 1 MiB-aligned ECAM window inventory; 
 
 # PCIe ECAM UC aperture preflight binds a retained MCFG range to the live
 # MAXPHYADDR and PAT[3]=UC proof. It still does not install page tables.
-PCIE_ECAM_UC = (ROOT / "kernel/bus/pcie_ecam_uc.asm").read_text()
-if "kernel/bus/pcie_ecam_uc.asm" not in BUILD or "kernel-pcie-ecam-uc.o" not in BUILD:
-    raise AssertionError("PCIe ECAM UC aperture preflight is not assembled and linked")
-if BUILD.count('"$BUILD/obj/kernel-pcie-ecam-uc.o"') != 3:
-    raise AssertionError("PCIe ECAM UC aperture preflight must be linked into both kernel outputs")
-for token in (
-    "GLOBAL pcie_ecam_validate_uc_aperture", "MCFG_FLAG_TABLE_VALID",
-    "MCFG_FLAG_HAS_ALLOCATIONS", "MCFG_FLAG_MALFORMED",
-    "MCFG_MAX_ALLOCATIONS", "MCFG_ALLOCATION.base_address",
-    "MCFG_ALLOCATION.start_bus", "MCFG_ALLOCATION.end_bus",
-    "CPU_INFO.physical_address_bits", "pcie_ecam_validate_physical_address",
-    "cache_policy_range_is_uc",
-):
-    if token not in PCIE_ECAM_UC:
-        raise AssertionError(f"PCIe ECAM UC aperture preflight is missing {token}")
-PCIE_ECAM_UC_CODE = "\n".join(line.split(";", 1)[0] for line in PCIE_ECAM_UC.splitlines())
-for forbidden in (r"\bin\s+", r"\bout\s+", r"\bmov\s+cr[0-4]\s*,", r"\binvlpg\b", r"\bwrmsr\b", r"\bmovnti\b"):
-    if re.search(forbidden, PCIE_ECAM_UC_CODE, re.IGNORECASE):
-        raise AssertionError(f"PCIe ECAM UC preflight must not access hardware or memory: {forbidden}")
+# The preflight itself moved to Rust (kernel/rust/src/bus/pcie_ecam_uc.rs,
+# M638); its behavior is covered by cargo test.
 CACHE_POLICY = (ROOT / "kernel/mm/cache_policy.asm").read_text()
 if "GLOBAL cache_policy_range_is_uc" not in CACHE_POLICY or "CACHE_POLICY_ERROR_NOT_UC" not in CACHE_POLICY:
     raise AssertionError("Cache policy does not expose a fail-closed PAT[3]=UC range proof")
