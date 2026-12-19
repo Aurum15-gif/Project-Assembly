@@ -44,7 +44,6 @@ GLOBAL paging_smp_init
 GLOBAL paging_smp_init_failure_stage
 GLOBAL paging_smp_init_failure_status
 EXTERN paging_smp_find_cpu
-GLOBAL paging_smp_set_ipi_sender
 GLOBAL paging_smp_bsp_root_handoff
 GLOBAL paging_smp_cpu_online
 GLOBAL paging_smp_cpu_set_root
@@ -55,6 +54,7 @@ GLOBAL paging_smp_handle_tlb_ipi
 GLOBAL paging_smp_reclamation_allowed
 GLOBAL paging_smp_mutations_allowed
 GLOBAL paging_smp_root_quiescent
+GLOBAL paging_smp_global_info_pointer
 EXTERN paging_smp_is_canonical
 
 ; Current full APIC ID. Prefer architectural topology leaves (0x1F, then
@@ -672,79 +672,6 @@ paging_smp_init:
 .smp_init_invalid_nostack:
     mov dword [rel paging_smp_init_failure_stage], 0
     mov dword [rel paging_smp_init_failure_status], PAGING_SMP_STATUS_INVALID
-    mov eax, PAGING_SMP_STATUS_INVALID
-    ret
-
-; Install the architecture IPI sender once the local APIC and vector are ready.
-; RDI=info, RSI=callback, RDX=cookie. This is write-once and requires exactly
-; one online CPU (the BSP); the callback cannot be replaced after AP admission.
-paging_smp_set_ipi_sender:
-    test rdi, rdi
-    jz .sender_invalid
-    test rsi, rsi
-    jz .sender_invalid
-    push rbx
-    push r12
-    sub rsp, 8
-    mov rbx, rdi
-    mov r12, rsi
-    mov [rsp], rdx
-    cmp [rel paging_smp_global_info_pointer], rbx
-    jne .sender_state
-    pushfq
-    pop rax
-    test rax, 0x200
-    jnz .sender_busy
-    call paging_global_lock_is_owned
-    test eax, eax
-    jz .sender_busy
-    cmp dword [rbx + PAGING_SMP_INFO.flags], (PAGING_SMP_FLAG_VALID | PAGING_SMP_FLAG_READY)
-    jne .sender_state
-    cmp dword [rbx + PAGING_SMP_INFO.online_count], 1
-    jne .sender_state
-    cmp qword [rbx + PAGING_SMP_INFO.send_ipi], 0
-    jne .sender_state
-    cmp qword [rbx + PAGING_SMP_INFO.send_cookie], 0
-    jne .sender_state
-    call paging_smp_current_apic_id
-    mov rdi, rbx
-    mov esi, eax
-    call paging_smp_find_cpu
-    test rax, rax
-    jz .sender_state
-    mov edx, [rax + PAGING_SMP_CPU.flags]
-    and edx, (PAGING_SMP_CPU_FLAG_BSP | PAGING_SMP_CPU_FLAG_ONLINE)
-    cmp edx, (PAGING_SMP_CPU_FLAG_BSP | PAGING_SMP_CPU_FLAG_ONLINE)
-    jne .sender_state
-    test dword [rbx + PAGING_SMP_INFO.flags], (PAGING_SMP_FLAG_HAS_IPI | PAGING_SMP_FLAG_SHOOTDOWN_PENDING)
-    jnz .sender_state
-    call paging_smp_reclamation_allowed
-    test eax, eax
-    jz .sender_state
-    cmp qword [rbx + PAGING_SMP_INFO.generation], -1
-    je .sender_generation
-.sender_publish:
-    mov [rbx + PAGING_SMP_INFO.send_ipi], r12
-    mov rax, [rsp]
-    mov [rbx + PAGING_SMP_INFO.send_cookie], rax
-    or dword [rbx + PAGING_SMP_INFO.flags], PAGING_SMP_FLAG_HAS_IPI
-    inc qword [rbx + PAGING_SMP_INFO.generation]
-    xor eax, eax
-    jmp .sender_done
-.sender_generation:
-    mov eax, PAGING_SMP_STATUS_GENERATION
-    jmp .sender_done
-.sender_busy:
-    mov eax, PAGING_SMP_STATUS_BUSY
-    jmp .sender_done
-.sender_state:
-    mov eax, PAGING_SMP_STATUS_STATE
-.sender_done:
-    add rsp, 8
-    pop r12
-    pop rbx
-    ret
-.sender_invalid:
     mov eax, PAGING_SMP_STATUS_INVALID
     ret
 
