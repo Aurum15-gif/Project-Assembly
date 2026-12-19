@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Reference and source-contract tests for AP stack guard reservations.
 
-These tests do not execute NASM or alter real page tables. They specify the
-virtual-range policy and verify the assembly wiring that enforces it.
+These tests do not alter real page tables. They specify virtual-range policy
+and exercise the Rust ABI implementations through the native host harness.
 """
 from __future__ import annotations
 
@@ -22,7 +22,8 @@ MAX_STACK_PAGES = 16
 U64_MAX = (1 << 64) - 1
 OWNER_AP_STACK = 1
 
-PAGING_SPACE = (ROOT / "kernel/mm/paging_space.asm").read_text(encoding="utf-8")
+GUARD_CANONICAL_RUST = (ROOT / "kernel/rust/src/mm/guard_canonical.rs").read_text(encoding="utf-8")
+GUARD_LEDGER_RUST = (ROOT / "kernel/rust/src/mm/guard_ledger.rs").read_text(encoding="utf-8")
 GUARD_REGISTRY_RUST = (ROOT / "kernel/rust/src/mm/guard_registry.rs").read_text(encoding="utf-8")
 APERTURE_REGISTRY_RUST = (ROOT / "kernel/rust/src/mm/aperture_registry.rs").read_text(encoding="utf-8")
 AP_RESOURCES = (ROOT / "kernel/cpu/ap_trampoline_resources.asm").read_text(encoding="utf-8")
@@ -1959,8 +1960,7 @@ class RustApertureRegistryValidationTests(unittest.TestCase):
 
 class GuardSourceContractTests(unittest.TestCase):
     def test_guard_request_and_registry_abis_are_fixed(self) -> None:
-        self.assertIn("EXTERN paging_guard_canonical_range", PAGING_SPACE)
-        self.assertNotIn("paging_guard_canonical_range:", PAGING_SPACE)
+        self.assertIn("fn paging_guard_canonical_range(", GUARD_CANONICAL_RUST)
         self.assertIn("PAGING_GUARD_RESERVATION_size != 56", PAGING_ABI)
         self.assertIn("PAGING_GUARD_RANGE_size != 64", PAGING_ABI)
         for symbol in (
@@ -1971,51 +1971,48 @@ class GuardSourceContractTests(unittest.TestCase):
             "paging_guard_release",
             "paging_guard_check_range",
         ):
-            self.assertIn(f"EXTERN {symbol}", PAGING_SPACE)
-            self.assertNotIn(f"{symbol}:", PAGING_SPACE)
-        for symbol in ("paging_guard_registry_state", "paging_guard_registry_count",
-                       "paging_guard_registry_generation", "paging_guard_registry_rows"):
-            self.assertIn(f"EXTERN {symbol}", PAGING_SPACE)
-            self.assertNotIn(f"{symbol}:", PAGING_SPACE)
+            self.assertIn(f"fn {symbol}(", GUARD_REGISTRY_RUST)
+        for symbol in (
+            "paging_guard_registry_state",
+            "paging_guard_registry_count",
+            "paging_guard_registry_generation",
+            "paging_guard_registry_rows",
+        ):
+            self.assertIn(f"pub static mut {symbol}", GUARD_REGISTRY_RUST)
         self.assertIn("PAGING_ERROR_GUARD_RESERVED 27", PAGING_INC)
         self.assertIn("PAGING_ERROR_GUARD_REGISTRY 28", PAGING_INC)
         self.assertIn("AP_TRAMPOLINE_RESOURCE_STATUS_GUARD       15", AP_ABI)
 
-    def test_aperture_registry_validation_is_a_rust_export(self) -> None:
-        self.assertIn("EXTERN paging_aperture_registry_validate_internal", PAGING_SPACE)
-        self.assertIn("EXTERN paging_aperture_check_range", PAGING_SPACE)
-        self.assertNotIn("paging_aperture_check_range:", PAGING_SPACE)
-        self.assertIn("fn paging_aperture_check_range(", APERTURE_REGISTRY_RUST)
-        self.assertIn("EXTERN paging_aperture_root_has_reservation", PAGING_SPACE)
-        self.assertIn("EXTERN paging_aperture_authorize_plan", PAGING_SPACE)
-        self.assertNotIn("paging_aperture_authorize_plan:", PAGING_SPACE)
-        self.assertIn("fn paging_aperture_authorize_plan(", APERTURE_REGISTRY_RUST)
-        self.assertIn("EXTERN paging_aperture_authorize_commit", PAGING_SPACE)
-        self.assertNotIn("paging_aperture_authorize_commit:", PAGING_SPACE)
-        self.assertIn("fn paging_aperture_authorize_commit(", APERTURE_REGISTRY_RUST)
-        self.assertIn("EXTERN paging_aperture_verify", PAGING_SPACE)
-        self.assertNotIn("paging_aperture_verify:", PAGING_SPACE)
-        self.assertIn("fn paging_aperture_verify(", APERTURE_REGISTRY_RUST)
-        self.assertIn("EXTERN paging_aperture_table_resolver", PAGING_SPACE)
-        self.assertNotIn("paging_aperture_table_resolver:", PAGING_SPACE)
-        self.assertIn("fn paging_aperture_table_resolver(", APERTURE_REGISTRY_RUST)
-        self.assertIn("EXTERN paging_aperture_verify", PAGING_SPACE)
-        self.assertNotIn("paging_aperture_verify:", PAGING_SPACE)
-        self.assertIn("fn paging_aperture_verify(", APERTURE_REGISTRY_RUST)
-        self.assertNotIn("paging_aperture_root_has_reservation:", PAGING_SPACE)
-        self.assertIn("fn paging_aperture_root_has_reservation(", APERTURE_REGISTRY_RUST)
-        self.assertIn("EXTERN paging_aperture_release", PAGING_SPACE)
-        self.assertNotIn("paging_aperture_release:", PAGING_SPACE)
-        self.assertIn("fn paging_aperture_release(", APERTURE_REGISTRY_RUST)
-        self.assertNotIn("paging_aperture_registry_validate_internal:", PAGING_SPACE)
-        self.assertIn("fn paging_aperture_registry_validate_internal(", APERTURE_REGISTRY_RUST)
+    def test_aperture_registry_operations_are_rust_exports(self) -> None:
+        for symbol in (
+            "paging_aperture_registry_validate_internal",
+            "paging_aperture_check_range",
+            "paging_aperture_root_has_reservation",
+            "paging_aperture_reserve",
+            "paging_aperture_release",
+            "paging_aperture_authorize_plan",
+            "paging_aperture_authorize_commit",
+            "paging_aperture_verify",
+            "paging_aperture_table_resolver",
+        ):
+            self.assertIn(f"fn {symbol}(", APERTURE_REGISTRY_RUST)
+        for symbol in (
+            "paging_aperture_registry_state",
+            "paging_aperture_registry_count",
+            "paging_aperture_token_counter",
+            "paging_aperture_registry_rows",
+        ):
+            self.assertIn(f"pub static mut {symbol}", APERTURE_REGISTRY_RUST)
+        self.assertIn("size_of::<PagingApertureRow>() == 96", APERTURE_REGISTRY_RUST)
 
     def test_reserve_release_and_fail_closed_reader_are_rust_exports(self) -> None:
-        for symbol in ("paging_guard_reserve", "paging_guard_release"):
+        for symbol in (
+            "paging_guard_reserve",
+            "paging_guard_release",
+            "paging_guard_check_range",
+            "paging_guard_forget_root",
+        ):
             self.assertIn(f"fn {symbol}(", GUARD_REGISTRY_RUST)
-        self.assertIn("EXTERN paging_guard_check_range", PAGING_SPACE)
-        self.assertIn("EXTERN paging_guard_reserve", PAGING_SPACE)
-        self.assertIn("EXTERN paging_guard_release", PAGING_SPACE)
 
     def test_guard_metadata_operations_preserve_required_activation_flush_state(self) -> None:
         reserve_start = GUARD_REGISTRY_RUST.index("pub unsafe extern \"sysv64\" fn paging_guard_reserve")
@@ -2044,8 +2041,7 @@ class GuardSourceContractTests(unittest.TestCase):
     def test_reserve_and_release_use_the_rust_ledger_predicate(self) -> None:
         self.assertEqual(GUARD_REGISTRY_RUST.count("paging_guard_ledger_range_absent("), 1)
         self.assertEqual(GUARD_REGISTRY_RUST.count("ledger_interval_is_absent("), 3)
-        self.assertIn("EXTERN paging_guard_ledger_range_absent", PAGING_SPACE)
-        self.assertNotIn("paging_guard_ledger_range_absent:", PAGING_SPACE)
+        self.assertIn("fn paging_guard_ledger_range_absent(", GUARD_LEDGER_RUST)
 
     def test_test_is_wired_into_memory_group(self) -> None:
         self.assertEqual(MAKEFILE.count("python3 tools/test_paging_guard.py"), 1)
