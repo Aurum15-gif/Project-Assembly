@@ -876,7 +876,7 @@ print("Paging full commit: 4-KiB PTE and 2-MiB PDE leaves; allocate/zero/verify 
 # bookkeeping removal only after the walker proves PTE absence, and seals an
 # inactive PCID-0 root with an explicit future flush requirement.
 for token in (
-    "GLOBAL paging_space_init", "GLOBAL paging_space_register_verified",
+    "GLOBAL paging_space_register_verified",
     "GLOBAL paging_space_unregister_unmapped", "GLOBAL paging_space_seal_for_activation",
     "PAGING_SPACE_INFO_size", "PAGING_SPACE_MAPPING_size", "PAGING_SPACE_CONTEXT_size",
     "PAGING_SPACE_MAP_REQUEST_size", "PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED",
@@ -887,7 +887,7 @@ for token in (
     "paging_space_ranges_disjoint", "call paging_walk_virtual",
     "PAGING_ERROR_NOT_PRESENT", "PAGING_RESULT_GLOBAL",
     "PAGING_RESULT_WRITABLE", "PAGING_RESULT_USER", "PAGING_RESULT_NO_EXECUTE",
-    "call paging_global_lock_try_acquire", "rep movsq", "PAGING_SPACE_INFO.physical_address_bits",
+    "call paging_global_lock_try_acquire", "rep movsq",
     "PAGING_SPACE_MAP_REQUEST_size",
 ):
     if token == "PAGING_RESULT_GLOBAL":

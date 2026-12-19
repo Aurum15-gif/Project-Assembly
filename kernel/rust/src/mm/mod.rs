@@ -27,3 +27,4 @@ pub mod root_set_lifecycle;
 pub mod root_set_activation;
 pub mod root_set_finalize;
 pub mod space_checks;
+pub mod space_ledger;

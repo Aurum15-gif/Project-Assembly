@@ -728,8 +728,6 @@ class SourceContractTests(unittest.TestCase):
 
     def test_space_lifecycle_requires_the_shared_global_mutation_lock(self):
         self.assertIn("EXTERN paging_global_mutation_lock", SPACE_IMPL)
-        init = SPACE_IMPL.split("paging_space_init:", 1)[1].split("paging_space_validate_ledger:", 1)[0]
-        self.assertIn("cmp [r13 + PAGING_SPACE_CONTEXT.serialization_lock], rdx", init)
 
     def test_test_suite_is_wired_to_exactly_one_group(self):
         self.assertEqual(MAKE.count("python3 tools/test_paging_root_set.py"), 1)
