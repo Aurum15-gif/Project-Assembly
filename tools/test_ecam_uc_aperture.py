@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Reference and source-contract tests for read-only ECAM UC aperture preflight.
 
-The preflight is Rust (kernel/rust/src/bus/pcie_ecam_uc.rs, M638) and is
-tested under cargo test; cache_policy_range_is_uc is still NASM.
+Rust unit tests exercise the preflight and live UC policy decisions.
 """
 from __future__ import annotations
 
@@ -232,14 +231,7 @@ class EcamUcApertureReferenceTests(unittest.TestCase):
 
 
 class EcamUcApertureAssemblyContractTests(unittest.TestCase):
-    def test_uc_range_verifier_checks_pat_index_three_and_live_cr0(self) -> None:
-        self.assertIn('GLOBAL cache_policy_range_is_uc', CACHE_SOURCE)
-        self.assertIn('shr rax, 24', CACHE_SOURCE)
-        self.assertIn('mov rdx, cr0', CACHE_SOURCE)
-        self.assertIn('mov ecx, 0x277', CACHE_SOURCE)
-        self.assertIn('rdmsr', CACHE_SOURCE)
-        self.assertIn('cmp rax, [rbx + CACHE_POLICY_INFO.pat_msr]', CACHE_SOURCE)
-        self.assertIn('CACHE_POLICY_ERROR_NOT_UC', CACHE_SOURCE)
+    def test_uc_status_is_part_of_the_cache_abi(self) -> None:
         self.assertIn('%define CACHE_POLICY_ERROR_NOT_UC', CACHE_ABI)
 
     def test_generic_mapping_flags_select_pat_index_three(self) -> None:

@@ -163,7 +163,6 @@ pub unsafe extern "sysv64" fn pcie_ecam_finish_read(
     walk: *const Walk, expected: u64, address: u64, registry: u64, handle: u64, cache: u64,
 ) -> ReadResult {
     use crate::cache_policy::cache_policy_range_is_uc;
-    use crate::nasm::nasm_call;
     if address == 0 || address & 3 != 0 || crate::memory_ownership::aligned_record(walk).is_none() {
         return ReadResult { status: 1, value: 0 };
     }
@@ -178,7 +177,7 @@ pub unsafe extern "sysv64" fn pcie_ecam_finish_read(
         },
         |base, len| {
             // SAFETY: the cache snapshot is resident for this entire call.
-            unsafe { nasm_call!(cache_policy_range_is_uc, cache, base, len) as u32 == 0 }
+            unsafe { cache_policy_range_is_uc(cache as *const _, base, len) == 0 }
         },
         || {
             // SAFETY: aligned device dword, exact translation, supervisor RW/NX,

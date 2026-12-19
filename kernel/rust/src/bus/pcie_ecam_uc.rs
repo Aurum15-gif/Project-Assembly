@@ -88,12 +88,8 @@ pub unsafe extern "sysv64" fn pcie_ecam_validate_uc_aperture(
     let (mcfg_ref, cpu_ref, cache_ref) = unsafe { (&*mcfg, &*cpu, &*cache) };
     let proven = validate_uc_aperture(mcfg_ref, cpu_ref, cache_ref, index, |base, length| {
         // SAFETY: `cache` is a valid CACHE_POLICY_INFO record (checked above);
-        // the routine only reads it and the live PAT/CR0 state. It returns
-        // EAX = 0 on proof; only the low 32 bits of RAX are defined.
-        let status = unsafe {
-            crate::nasm::nasm_call!(crate::cache_policy::cache_policy_range_is_uc, cache, base, length)
-        };
-        status as u32 == 0
+        // the proof reads only the snapshot and the live PAT and CR0.
+        unsafe { crate::cache_policy::cache_policy_range_is_uc(cache, base, length) == 0 }
     });
     u64::from(proven)
 }
