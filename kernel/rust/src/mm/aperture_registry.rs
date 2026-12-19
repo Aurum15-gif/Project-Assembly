@@ -1439,3 +1439,199 @@ unsafe fn verify_locked(
     }
     0
 }
+
+
+const RESOLVER_VERIFYING: u32 = 1;
+const RESOLVER_BOUND: u32 = 2;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PagingApertureResolverContext {
+    pub root_set_info: u64,
+    pub root_physical: u64,
+    pub root_generation: u64,
+    pub root_set_generation: u64,
+    pub manifest_generation: u64,
+    pub capability: u64,
+    pub flags: u32,
+    pub reserved: u32,
+}
+const _: () = assert!(size_of::<PagingApertureResolverContext>() == 56);
+
+/// Resolve one page-table page into the exact verified sparse aperture slot.
+///
+/// RDI=aligned page-table PA, RSI=PAGING_APERTURE_RESOLVER_CONTEXT *.
+/// Returns the virtual alias or zero on any stale/unverified state.
+///
+/// BOUND lookups may borrow a lock already owned by this CPU or acquire it;
+/// VERIFYING is valid only while the caller already owns that lock.
+///
+/// # Safety
+/// The context pointer must be readable and remain live for the duration of
+/// this call. Its root and manifest identities are revalidated around lookup.
+#[no_mangle]
+pub unsafe extern "sysv64" fn paging_aperture_table_resolver(
+    table_page_physical: u64,
+    context_address: u64,
+) -> u64 {
+    if table_page_physical == 0
+        || table_page_physical & (PAGE_SIZE - 1) != 0
+        || !aligned_record(context_address, size_of::<PagingApertureResolverContext>())
+        || interrupts_enabled()
+    {
+        return 0;
+    }
+    // SAFETY: the caller provides an aligned readable resolver context.
+    let context = unsafe {
+        core::ptr::read(context_address as *const PagingApertureResolverContext)
+    };
+    if context.reserved != 0
+        || !aligned_record(context.root_set_info, size_of::<PagingRootSetInfo>())
+        || context.root_physical == 0
+        || context.root_physical & (PAGE_SIZE - 1) != 0
+        || context.root_generation == 0
+        || context.root_set_generation == 0
+        || context.manifest_generation == 0
+        || context.capability == 0
+    {
+        return 0;
+    }
+
+    let acquired = match context.flags {
+        RESOLVER_BOUND => {
+            // BOUND lookups borrow a lock already owned by this CPU; otherwise
+            // acquire one so registry compaction cannot race the returned alias.
+            if unsafe { paging_global_lock_is_owned() } == 1 {
+                false
+            } else {
+                if unsafe { paging_global_lock_try_acquire() } == 0 {
+                    return 0;
+                }
+                true
+            }
+        }
+        RESOLVER_VERIFYING => {
+            // VERIFYING is legal only inside the caller's atomic bind/scan transaction.
+            if unsafe { paging_global_lock_is_owned() } != 1 {
+                return 0;
+            }
+            false
+        }
+        _ => return 0,
+    };
+
+    let result = unsafe {
+        resolve_aperture_table_locked(table_page_physical, &context)
+    };
+    if acquired {
+        // SAFETY: this invocation acquired the lock above and is the sole releaser.
+        unsafe { paging_global_lock_release() };
+    }
+    result
+}
+
+unsafe fn resolve_aperture_table_locked(
+    table_page_physical: u64,
+    context: &PagingApertureResolverContext,
+) -> u64 {
+    if paging_aperture_registry_validate_internal() == 0 {
+        return 0;
+    }
+    // SAFETY: fixed root-set pointer was aligned/range-checked before entry.
+    let root_set = unsafe {
+        core::ptr::read(context.root_set_info as *const PagingRootSetInfo)
+    };
+    let (manifest_generation, manifest_count) = manifest_metadata();
+    if root_set.generation != context.root_set_generation
+        || root_set.generation != context.manifest_generation
+        || root_set.generation != manifest_generation
+    {
+        return 0;
+    }
+
+    let (_, count_ptr, _, rows_ptr) = registry_storage();
+    let count = unsafe { read_volatile(count_ptr) };
+    let rows = rows_ptr as *const PagingApertureRow;
+    let mut match_row = None;
+    for index in 0..count {
+        // SAFETY: registry validator bounded count; caller serializes compaction.
+        let row = unsafe { read_volatile(rows.add(index as usize)) };
+        if row.root_physical == context.root_physical
+            && row.root_set_pointer == context.root_set_info
+            && row.capability == context.capability
+        {
+            match_row = Some(row);
+            break;
+        }
+    }
+    let Some(row) = match_row else {
+        return 0;
+    };
+    if row.flags != ROW_VERIFIED
+        || row.root_generation != context.root_generation
+        || row.root_set_generation != context.root_set_generation
+        || row.manifest_generation != context.manifest_generation
+        || row.manifest_hash != manifest_hash_address()
+        || row.manifest_count != manifest_count
+    {
+        return 0;
+    }
+
+    // SAFETY: manifest is immutable under the held/borrowed global mutation lock.
+    let found = unsafe { paging_alias_manifest_find(table_page_physical) };
+    if found.success != 1 || found.value >= MANIFEST_HASH_SLOTS {
+        return 0;
+    }
+    let Some(offset) = found.value.checked_mul(PAGE_SIZE) else {
+        return 0;
+    };
+    let Some(virtual_address) = row.virtual_base.checked_add(offset) else {
+        return 0;
+    };
+    if virtual_address >= row.virtual_end {
+        return 0;
+    }
+
+    // Revalidate the registry and row after the manifest lookup before returning
+    // the borrowed alias; another writer must never have compacted this entry.
+    if paging_aperture_registry_validate_internal() == 0 {
+        return 0;
+    }
+    let (_, current_count_ptr, _, current_rows_ptr) = registry_storage();
+    let current_count = unsafe { read_volatile(current_count_ptr) };
+    let current_rows = current_rows_ptr as *const PagingApertureRow;
+    let mut current_row = None;
+    for index in 0..current_count {
+        // SAFETY: the second validator call bounded the current initialized prefix.
+        let candidate = unsafe { read_volatile(current_rows.add(index as usize)) };
+        if candidate.root_physical == context.root_physical
+            && candidate.root_set_pointer == context.root_set_info
+            && candidate.capability == context.capability
+        {
+            current_row = Some(candidate);
+            break;
+        }
+    }
+    let Some(current) = current_row else {
+        return 0;
+    };
+    let (current_manifest_generation, current_manifest_count) = manifest_metadata();
+    if current.flags != ROW_VERIFIED
+        || current.root_generation != context.root_generation
+        || current.root_set_generation != context.root_set_generation
+        || current.manifest_generation != context.manifest_generation
+        || current_manifest_generation != context.manifest_generation
+        || current_manifest_count != current.manifest_count
+        || current.manifest_hash != manifest_hash_address()
+    {
+        return 0;
+    }
+    // Recheck the root-set generation after the second registry read.
+    let latest_root_set = unsafe {
+        core::ptr::read(context.root_set_info as *const PagingRootSetInfo)
+    };
+    if latest_root_set.generation != context.root_set_generation {
+        return 0;
+    }
+    virtual_address
+}
