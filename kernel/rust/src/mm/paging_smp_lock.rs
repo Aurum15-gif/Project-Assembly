@@ -47,8 +47,15 @@ fn mutation_lock_word() -> &'static AtomicU64 {
     {
         // SAFETY: the production lock is an aligned AtomicU64-compatible qword
         // exported by alias_guard.rs and remains resident for the kernel lifetime.
+        let address: *const AtomicU64;
         unsafe {
-            &*(core::ptr::addr_of!(paging_global_mutation_lock) as *const AtomicU64)
+            core::arch::asm!(
+                "lea {}, [rip + {}]",
+                out(reg) address,
+                sym paging_global_mutation_lock,
+                options(nomem, nostack, preserves_flags),
+            );
+            &*address
         }
     }
     #[cfg(not(target_os = "none"))]
