@@ -24,6 +24,7 @@ OWNER_AP_STACK = 1
 
 PAGING_SPACE = (ROOT / "kernel/mm/paging_space.asm").read_text(encoding="utf-8")
 GUARD_REGISTRY_RUST = (ROOT / "kernel/rust/src/mm/guard_registry.rs").read_text(encoding="utf-8")
+APERTURE_REGISTRY_RUST = (ROOT / "kernel/rust/src/mm/aperture_registry.rs").read_text(encoding="utf-8")
 AP_RESOURCES = (ROOT / "kernel/cpu/ap_trampoline_resources.asm").read_text(encoding="utf-8")
 PAGING_ABI = (ROOT / "include/paging_guard.inc").read_text(encoding="utf-8")
 PAGING_INC = (ROOT / "include/paging.inc").read_text(encoding="utf-8")
@@ -1064,6 +1065,155 @@ class RustGuardReservationTests(unittest.TestCase):
 
 
 
+class RustApertureRegistryValidationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        cls.validate = None
+        if cls.library is None:
+            return
+        cls.validate = cls.library.paging_aperture_registry_validate_internal
+        cls.validate.argtypes = []
+        cls.validate.restype = ctypes.c_uint32
+
+        class Row(ctypes.Structure):
+            _fields_ = [
+                ("root_physical", ctypes.c_uint64),
+                ("root_set_pointer", ctypes.c_uint64),
+                ("root_generation", ctypes.c_uint64),
+                ("root_set_generation", ctypes.c_uint64),
+                ("manifest_generation", ctypes.c_uint64),
+                ("manifest_fingerprint", ctypes.c_uint64),
+                ("manifest_hash", ctypes.c_uint64),
+                ("virtual_base", ctypes.c_uint64),
+                ("virtual_end", ctypes.c_uint64),
+                ("capability", ctypes.c_uint64),
+                ("manifest_count", ctypes.c_uint32),
+                ("virtual_address_bits", ctypes.c_uint32),
+                ("flags", ctypes.c_uint32),
+                ("reserved", ctypes.c_uint32),
+            ]
+        cls.Row = Row
+        cls.state = ctypes.c_uint32.in_dll(cls.library, "paging_aperture_registry_state")
+        cls.count = ctypes.c_uint32.in_dll(cls.library, "paging_aperture_registry_count")
+        cls.token = ctypes.c_uint64.in_dll(cls.library, "paging_aperture_token_counter")
+        cls.rows = (Row * 16).in_dll(cls.library, "paging_aperture_registry_rows")
+        cls.manifest_hash = (ctypes.c_uint64 * 65_536).in_dll(
+            cls.library, "paging_alias_manifest_hash"
+        )
+        cls.manifest_address = ctypes.addressof(cls.manifest_hash)
+
+    def setUp(self):
+        if self.validate is None:
+            self.skipTest("native x86-64 Linux Rust host harness is required")
+        self.state.value = 0
+        self.count.value = 0
+        self.token.value = 0
+        for index in range(16):
+            self.rows[index] = self.Row()
+
+    def valid_row(self, **changes):
+        values = dict(
+            root_physical=0x1000,
+            root_set_pointer=0x8000,
+            root_generation=4,
+            root_set_generation=7,
+            manifest_generation=7,
+            manifest_fingerprint=0x12345678,
+            manifest_hash=self.manifest_address,
+            virtual_base=0x40000000,
+            virtual_end=0x50000000,
+            capability=1,
+            manifest_count=8,
+            virtual_address_bits=48,
+            flags=1,
+            reserved=0,
+        )
+        values.update(changes)
+        return self.Row(**values)
+
+    def publish(self, rows, token=8):
+        self.state.value = 1
+        self.count.value = len(rows)
+        self.token.value = token
+        for index, row in enumerate(rows):
+            self.rows[index] = row
+
+    def test_empty_registry_requires_zero_count(self):
+        self.assertEqual(self.validate(), 1)
+        self.count.value = 1
+        self.assertEqual(self.validate(), 0)
+
+    def test_valid_row_and_all_supported_row_states(self):
+        for state in (1, 2, 3):
+            with self.subTest(state=state):
+                self.publish([self.valid_row(flags=state)])
+                self.assertEqual(self.validate(), 1)
+
+    def test_same_root_ranges_must_be_disjoint_but_roots_are_scoped(self):
+        first = self.valid_row()
+        adjacent = self.valid_row(
+            virtual_base=0x50000000, virtual_end=0x60000000, capability=2
+        )
+        self.publish([first, adjacent], token=2)
+        self.assertEqual(self.validate(), 1)
+
+        overlap = self.valid_row(
+            virtual_base=0x48000000, virtual_end=0x58000000, capability=2
+        )
+        self.publish([first, overlap], token=2)
+        self.assertEqual(self.validate(), 0)
+
+        other_root = self.valid_row(root_physical=0x2000, capability=2)
+        self.publish([first, other_root], token=2)
+        self.assertEqual(self.validate(), 1)
+
+    def test_duplicate_capabilities_are_rejected_across_roots(self):
+        self.publish([
+            self.valid_row(),
+            self.valid_row(root_physical=0x2000, virtual_base=0x60000000,
+                           virtual_end=0x70000000),
+        ])
+        self.assertEqual(self.validate(), 0)
+
+    def test_invalid_state_count_and_corrupt_rows_fail_closed(self):
+        self.state.value = 2
+        self.assertEqual(self.validate(), 0)
+        self.state.value = 1
+        self.count.value = 17
+        self.assertEqual(self.validate(), 0)
+
+        invalid_rows = (
+            {"root_set_pointer": 0},
+            {"root_set_pointer": 0x8001},
+            {"root_physical": 0},
+            {"root_physical": 0x1001},
+            {"root_generation": 0},
+            {"root_set_generation": 0},
+            {"root_set_generation": 8},
+            {"manifest_generation": 6},
+            {"manifest_hash": self.manifest_address + 64},
+            {"virtual_base": 0x40001000},
+            {"virtual_end": 0x50001000},
+            {"capability": 0},
+            {"capability": 9},
+            {"manifest_count": 0},
+            {"manifest_count": 32769},
+            {"virtual_address_bits": 49},
+            {"flags": 0},
+            {"flags": 4},
+            {"reserved": 1},
+            {"virtual_base": 0x0000800000000000,
+             "virtual_end": 0x0000800010000000},
+            {"virtual_base": U64_MAX - 0x7ffffff,
+             "virtual_end": 0},
+        )
+        for changes in invalid_rows:
+            with self.subTest(changes=changes):
+                self.publish([self.valid_row(**changes)])
+                self.assertEqual(self.validate(), 0)
+
+
 class GuardSourceContractTests(unittest.TestCase):
     def test_guard_request_and_registry_abis_are_fixed(self) -> None:
         self.assertIn("EXTERN paging_guard_canonical_range", PAGING_SPACE)
@@ -1087,6 +1237,11 @@ class GuardSourceContractTests(unittest.TestCase):
         self.assertIn("PAGING_ERROR_GUARD_RESERVED 27", PAGING_INC)
         self.assertIn("PAGING_ERROR_GUARD_REGISTRY 28", PAGING_INC)
         self.assertIn("AP_TRAMPOLINE_RESOURCE_STATUS_GUARD       15", AP_ABI)
+
+    def test_aperture_registry_validation_is_a_rust_export(self) -> None:
+        self.assertIn("EXTERN paging_aperture_registry_validate_internal", PAGING_SPACE)
+        self.assertNotIn("paging_aperture_registry_validate_internal:", PAGING_SPACE)
+        self.assertIn("fn paging_aperture_registry_validate_internal(", APERTURE_REGISTRY_RUST)
 
     def test_reserve_release_and_fail_closed_reader_are_rust_exports(self) -> None:
         for symbol in ("paging_guard_reserve", "paging_guard_release"):

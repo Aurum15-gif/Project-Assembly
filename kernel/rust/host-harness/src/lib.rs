@@ -126,3 +126,16 @@ pub extern "sysv64" fn paging_walk_virtual(
 pub extern "sysv64" fn paging_space_checked_table_resolver(_table: u64, _context: u64) -> u64 {
     0x100000
 }
+
+
+// The aperture-registry host fixture supplies the manifest-hash identity
+// symbol that production receives from the Rust mm::manifest module.
+#[repr(C, align(64))]
+pub struct HostApertureManifestHash(pub [u64; 65_536]);
+
+#[no_mangle]
+pub static mut paging_alias_manifest_hash: HostApertureManifestHash =
+    HostApertureManifestHash([0; 65_536]);
+
+#[path = "../../src/mm/aperture_registry.rs"]
+pub mod aperture_registry;

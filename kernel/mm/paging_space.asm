@@ -47,6 +47,11 @@ EXTERN paging_guard_registry_validate_internal
 EXTERN paging_guard_check_range
 EXTERN paging_guard_validate_registry
 EXTERN paging_guard_forget_root
+EXTERN paging_aperture_registry_validate_internal
+EXTERN paging_aperture_registry_state
+EXTERN paging_aperture_registry_count
+EXTERN paging_aperture_token_counter
+EXTERN paging_aperture_registry_rows
 EXTERN paging_guard_release
 EXTERN paging_guard_reserve
 EXTERN paging_walk_virtual
@@ -124,138 +129,8 @@ SECTION .text
 ; ---------------------------------------------------------------------------
 
 ; EAX=1 only for a structurally valid registry.
-paging_aperture_registry_validate_internal:
-    push rbx
-    push rbp
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 8
-    mov eax, [rel paging_aperture_registry_state]
-    test eax, eax
-    jnz .apreg_initialized
-    cmp dword [rel paging_aperture_registry_count], 0
-    jne .apreg_invalid
-    mov eax, 1
-    jmp .apreg_done
-.apreg_initialized:
-    cmp eax, PAGING_APERTURE_REGISTRY_VALID
-    jne .apreg_invalid
-    mov ebx, [rel paging_aperture_registry_count]
-    cmp ebx, PAGING_APERTURE_MAX_RESERVATIONS
-    ja .apreg_invalid
-    xor r12d, r12d
-.apreg_row:
-    cmp r12d, ebx
-    jae .apreg_valid
-    mov eax, r12d
-    imul rax, PAGING_APERTURE_ROW_size
-    lea r13, [rel paging_aperture_registry_rows]
-    add r13, rax
-    mov rax, [r13 + PAGING_APERTURE_ROW.root_set_pointer]
-    test rax, rax
-    jz .apreg_invalid
-    test rax, 7
-    jnz .apreg_invalid
-    mov rax, [r13 + PAGING_APERTURE_ROW.root_physical]
-    test rax, rax
-    jz .apreg_invalid
-    test rax, 0xFFF
-    jnz .apreg_invalid
-    cmp qword [r13 + PAGING_APERTURE_ROW.root_generation], 0
-    je .apreg_invalid
-    mov rax, [r13 + PAGING_APERTURE_ROW.root_set_generation]
-    test rax, rax
-    jz .apreg_invalid
-    cmp rax, [r13 + PAGING_APERTURE_ROW.manifest_generation]
-    jne .apreg_invalid
-    lea rax, [rel paging_alias_manifest_hash]
-    cmp rax, [r13 + PAGING_APERTURE_ROW.manifest_hash]
-    jne .apreg_invalid
-    mov rax, [r13 + PAGING_APERTURE_ROW.virtual_base]
-    test rax, (PAGING_APERTURE_SIZE - 1)
-    jnz .apreg_invalid
-    mov rdx, rax
-    add rdx, PAGING_APERTURE_SIZE
-    jc .apreg_invalid
-    cmp rdx, [r13 + PAGING_APERTURE_ROW.virtual_end]
-    jne .apreg_invalid
-    mov eax, [r13 + PAGING_APERTURE_ROW.virtual_address_bits]
-    cmp eax, 48
-    je .apreg_canonical_width
-    cmp eax, 57
-    jne .apreg_invalid
-.apreg_canonical_width:
-    mov edx, eax
-    mov rdi, [r13 + PAGING_APERTURE_ROW.virtual_base]
-    mov esi, PAGING_APERTURE_SIZE
-    call paging_guard_canonical_range
-    test eax, eax
-    jz .apreg_invalid
-    mov rax, [r13 + PAGING_APERTURE_ROW.capability]
-    test rax, rax
-    jz .apreg_invalid
-    cmp rax, [rel paging_aperture_token_counter]
-    ja .apreg_invalid
-    mov eax, [r13 + PAGING_APERTURE_ROW.manifest_count]
-    test eax, eax
-    jz .apreg_invalid
-    cmp eax, PAGING_ALIAS_MANIFEST_MAX_TABLES
-    ja .apreg_invalid
-    mov eax, [r13 + PAGING_APERTURE_ROW.flags]
-    cmp eax, PAGING_APERTURE_ROW_RESERVED
-    je .apreg_row_state_valid
-    cmp eax, PAGING_APERTURE_ROW_BUILDING
-    je .apreg_row_state_valid
-    cmp eax, PAGING_APERTURE_ROW_VERIFIED
-    jne .apreg_invalid
-.apreg_row_state_valid:
-    cmp dword [r13 + PAGING_APERTURE_ROW.reserved], 0
-    jne .apreg_invalid
-    ; A stale row still reserves its interval. Never allow same-root overlap.
-    xor r14d, r14d
-.apreg_prior:
-    cmp r14d, r12d
-    jae .apreg_next
-    mov eax, r14d
-    imul rax, PAGING_APERTURE_ROW_size
-    lea r15, [rel paging_aperture_registry_rows]
-    add r15, rax
-    mov rax, [r15 + PAGING_APERTURE_ROW.capability]
-    cmp rax, [r13 + PAGING_APERTURE_ROW.capability]
-    je .apreg_invalid
-    mov rax, [r15 + PAGING_APERTURE_ROW.root_physical]
-    cmp rax, [r13 + PAGING_APERTURE_ROW.root_physical]
-    jne .apreg_prior_next
-    mov rax, [r13 + PAGING_APERTURE_ROW.virtual_base]
-    cmp rax, [r15 + PAGING_APERTURE_ROW.virtual_end]
-    jae .apreg_prior_next
-    mov rax, [r15 + PAGING_APERTURE_ROW.virtual_base]
-    cmp rax, [r13 + PAGING_APERTURE_ROW.virtual_end]
-    jb .apreg_invalid
-.apreg_prior_next:
-    inc r14d
-    jmp .apreg_prior
-.apreg_next:
-    inc r12d
-    jmp .apreg_row
-.apreg_valid:
-    mov eax, 1
-    jmp .apreg_done
-.apreg_invalid:
-    xor eax, eax
-.apreg_done:
-    add rsp, 8
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbp
-    pop rbx
-    ret
+; paging_aperture_registry_validate_internal is implemented in Rust (kernel/rust/src/mm/aperture_registry.rs).
 
-; RDI=root PA, RSI=VA, RDX=nonzero byte length. EAX=0 only when clear.
 paging_aperture_check_range:
     test rdi, rdi
     jz .apcheck_bad
@@ -804,13 +679,7 @@ paging_aperture_release:
     ret
 
 SECTION .bss
-alignb 64
-paging_aperture_registry_state: resd 1 ; 0=empty, 1=valid, 2=mutation in progress
-paging_aperture_registry_count: resd 1
-paging_aperture_token_counter: resq 1
-alignb 64
-paging_aperture_registry_rows:
-    resb (PAGING_APERTURE_MAX_RESERVATIONS * PAGING_APERTURE_ROW_size)
+; Aperture registry storage is owned by the Rust mm::aperture_registry module.
 
 
 SECTION .text

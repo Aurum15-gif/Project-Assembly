@@ -32,3 +32,6 @@ pub mod space_ops;
 pub mod guard_canonical;
 pub mod guard_ledger;
 pub mod guard_registry;
+
+#[cfg(not(test))]
+pub mod aperture_registry;
