@@ -707,4 +707,3 @@ Notes:
 | M618 | Prove the ECAM physical-width check | [progress note](progress/assembly-m618-progress-info.txt) |
 | M619 | Prove the linked paging canonical-address check | [progress note](progress/assembly-m619-progress-info.txt) |
 | M620 | Bind the direct-map overlap helper to its certificate | [progress note](progress/assembly-m620-progress-info.txt) |
-| M647 | Port PCIe ECAM resource authorization to Rust | [progress note](progress/assembly-m647-progress-info.txt) |
