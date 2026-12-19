@@ -22,3 +22,4 @@ pub mod bucket_delta;
 pub mod direct_map_estimate;
 pub mod direct_map_install;
 pub mod root_set_init;
+pub mod root_set_validate;

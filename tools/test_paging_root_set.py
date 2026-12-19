@@ -778,10 +778,7 @@ class SourceContractTests(unittest.TestCase):
 
     def test_inventory_integrity_checks_storage_aliases_and_live_mode_bits(self):
         self.assertIn("PAGING_INFO_size", ASM)
-        self.assertIn(".validate_previous_info_disjoint:", ASM)
         self.assertIn(".register_source_previous_info_disjoint:", ASM)
-        self.assertIn("the inherited firmware root remains slot 0", ASM)
-        self.assertIn(".validate_free_slots_zero:", ASM)
         self.assertIn("PAGING_FLAG_LA57", ASM)
         self.assertIn("PAGING_FLAG_NXE", ASM)
         self.assertIn("PAGING_FLAG_PCID", ASM)
@@ -833,7 +830,6 @@ class SourceContractTests(unittest.TestCase):
     def test_kernel_active_root_inventory_state_and_handoff_preflight(self):
         self.assertIn("PAGING_ROOT_FLAG_KERNEL_COVERED", ALIAS_ABI)
         self.assertIn("%define PAGING_ROOT_FLAG_MASK              0x3F", ALIAS_ABI)
-        self.assertIn(".validate_active_kernel:", ASM)
         self.assertIn("PAGING_ROOT_FLAG_KERNEL_COVERED", ASM)
         body = ASM.split("paging_root_set_prepare_kernel_activation:", 1)[1].split("paging_root_set_activate_kernel_root:", 1)[0]
         self.assertIn("call paging_root_set_validate_locked", body)
