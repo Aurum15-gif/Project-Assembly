@@ -32,10 +32,19 @@ example the `.hex` file plus decode lemmas) and continue next turn.
    `rdi+0x38`, return the address of the first row whose first 32-bit
    field equals ESI, or 0 when ESI is 0, the count exceeds 128, or no row
    matches.
-2. Any `global` function in `kernel/` whose symbol has no binding in
+2. Finish the draft proofs from PR #575 that did not yet check in Lean.
+   They are in that PR's history (`git fetch origin pull/575/head`, in the
+   commit before "Land only the proofs that check"): `BucketDelta.lean`
+   (both bucket_delta helpers), `ApCanonical.lean`,
+   `PageAccessCanonical.lean`, `TailWrappers.lean` (58 wrappers and ISR
+   stubs), `Checksum.lean` (acpi_checksum, fadt_checksum) and
+   `ProcessRootRelease.lean`, each with its `.hex`, verifier binding and
+   tests. Restore one at a time, fix what the exact-head Lean job reports,
+   and land it.
+3. Any `global` function in `kernel/` whose symbol has no binding in
    `tools/verify_artifacts.py`. To find them, compare the `global` labels
    in `kernel/**/*.asm` with the symbol names that verifier binds, and
    choose the shortest leaf function first (no `call`, no `rep`).
-3. Earlier certificates that use "trusted interpretation" semantics
+4. Earlier certificates that use "trusted interpretation" semantics
    rather than decoded execution: re-prove them over `X86Subset.lean`,
    keeping the existing `.hex` bytes.
