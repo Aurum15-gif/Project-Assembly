@@ -19,6 +19,8 @@ pub mod records;
 
 #[path = "../../src/mm/guard_canonical.rs"]
 pub mod guard_canonical;
+#[path = "../../src/mm/smp_lookup.rs"]
+pub mod smp_lookup;
 
 #[path = "../../src/mm/guard_ledger.rs"]
 pub mod guard_ledger;

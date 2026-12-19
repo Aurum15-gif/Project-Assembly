@@ -666,6 +666,63 @@ class InvalidationModelTests(unittest.TestCase):
         self.assertEqual(self.global_invalidation(False, False, False), "cr3-reload")
 
 
+class RustSmpLookupTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import rust_harness
+
+        cls.lib = rust_harness.load()
+        if cls.lib is None:
+            raise unittest.SkipTest("Rust host harness unavailable")
+        cls.find = cls.lib.paging_smp_find_cpu
+        cls.find.argtypes = [ctypes.c_uint64, ctypes.c_uint32]
+        cls.find.restype = ctypes.c_uint64
+        cls.canonical = cls.lib.paging_smp_is_canonical
+        cls.canonical.argtypes = [ctypes.c_uint64, ctypes.c_uint32]
+        cls.canonical.restype = ctypes.c_uint32
+
+    def test_lookup_checks_the_entire_published_prefix(self):
+        storage = ctypes.create_string_buffer(64 * 128 + 127)
+        base = (ctypes.addressof(storage) + 127) & ~127
+        header = (ctypes.c_uint64 * 15)()
+        info = ctypes.addressof(header)
+        header[0], header[1], header[2] = (64 << 32) | 0x1f, 64, base
+        last = base + 63 * 128
+        ctypes.c_uint32.from_address(last).value = 0xfffffffe
+        self.assertEqual(self.find(info, 0xfffffffe), last)
+        self.assertEqual(self.find(info, 0), base)
+        self.assertEqual(self.find(info, 0xfe), 0)
+        header[0] = (63 << 32) | 3
+        self.assertEqual(self.find(info, 0xfffffffe), 0)
+
+    def test_lookup_rejects_malformed_inventory(self):
+        header = (ctypes.c_uint64 * 15)()
+        info = ctypes.addressof(header)
+        storage = ctypes.create_string_buffer(255)
+        base = (ctypes.addressof(storage) + 127) & ~127
+        for invalid in (0, info + 1, (1 << 64) - 8):
+            self.assertEqual(self.find(invalid, 0), 0)
+        for flags, count, capacity, pointer in (
+            (1, 1, 1, base), (2, 1, 1, base), (3, 0, 1, base),
+            (3, 2, 1, base), (3, 1, 65, base), (3, 65, 65, base),
+            (3, 1, 1, 0), (3, 1, 1, base + 8), (3, 1, 1, (1 << 64) - 128),
+        ):
+            with self.subTest(flags=flags, count=count, capacity=capacity, pointer=pointer):
+                header[0], header[1], header[2] = (count << 32) | flags, capacity, pointer
+                self.assertEqual(self.find(info, 0), 0)
+
+    def test_shootdown_address_boundaries(self):
+        for bits in (48, 57):
+            half = 1 << (bits - 1)
+            upper = (1 << 64) - half
+            for address in (0, half - 1, upper, (1 << 64) - 1):
+                self.assertEqual(self.canonical(address, bits), 1)
+            for address in (half, upper - 1):
+                self.assertEqual(self.canonical(address, bits), 0)
+        for bits in (0, 47, 49, 56, 58, 64, 0xffffffff):
+            self.assertEqual(self.canonical(0, bits), 0)
+
+
 class SourceContractTests(unittest.TestCase):
     def test_apic_bound_and_cr3_masks_use_encodable_widths(self):
         self.assertIn("MAX_VALID_APIC_ID: u64 = 0xFFFF_FFFE", LOCK_RUST)
@@ -694,26 +751,13 @@ class SourceContractTests(unittest.TestCase):
 
     def test_intel_topology_apic_id_is_read_from_edx(self):
         fn = ASM.split("paging_smp_current_apic_id:", 1)[1].split(
-            "paging_smp_find_cpu:", 1)[0]
+            ".id_ready:", 1)[0]
         self.assertIn("mov eax, edx                 ; CPUID.1F.0: x2APIC ID is EDX", fn)
         self.assertIn("mov eax, edx                 ; CPUID.0B.0: x2APIC ID is EDX", fn)
 
-    def test_cpu_lookup_returns_null_for_absent_or_malformed_inventory(self):
-        fn = ASM.split("paging_smp_find_cpu:", 1)[1].split(
-            "; Validate that a physical root", 1)[0]
-        self.assertIn("cmp edx, PAGING_SMP_MAX_CPUS", fn)
-        self.assertIn("cmp r8d, PAGING_SMP_MAX_CPUS", fn)
-        self.assertIn("cmp edx, r8d", fn)
-        self.assertIn("test rcx, (PAGING_SMP_CPU_size - 1)", fn)
-        self.assertIn("add rax, rcx\n    jc .find_done", fn)
-        self.assertIn("je .find_found", fn)
-        self.assertIn(".find_found:\n    ret", fn)
-        self.assertIn(".find_done:\n    xor eax, eax\n    ret", fn)
-        self.assertNotIn("je .find_done", fn)
-
     def test_cpu_root_membership_requires_active_root_descriptor(self):
         fn = ASM.split("paging_smp_find_root_info_locked:", 1)[1].split(
-            "paging_smp_is_canonical:", 1)[0]
+            "paging_smp_init:", 1)[0]
         self.assertIn("PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_FIRMWARE_COVERED", fn)
         self.assertIn("PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_KERNEL_COVERED", fn)
         self.assertNotIn("PAGING_ROOT_FLAG_INACTIVE", fn)

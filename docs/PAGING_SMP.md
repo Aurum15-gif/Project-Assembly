@@ -53,6 +53,11 @@ interrupts disabled and must not call back into a lock-taking path.
 
 ## CPU inventory and root membership
 
+Rust module `mm::smp_lookup` checks the ready inventory and its bounded,
+128-byte-aligned array before matching the full APIC ID. Lookup includes
+offline processors and leaves admission checks to callers. The same module
+checks shootdown addresses using the AP guard canonical-range predicate.
+
 `paging_smp_init` consumes the already validated MADT processor inventory and
 requires the executing APIC ID to appear exactly once. It rejects duplicate
 APIC IDs, truncated or malformed processor records, capacity overflow, and
