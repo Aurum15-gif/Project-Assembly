@@ -63,15 +63,15 @@ reader and block cache; exclusive MMIO claim registry and mapping authorization;
 PAT and MTRR capture, live snapshot validation and WB and UC range checks;
 the UEFI identity-map page-table resolver; paging-mode capture, the
 page-table walker and the 4-KiB/2-MiB mapping planner; the direct-map
-layout planner, page-table resolver, plan address translation and write-back
-cache validation.
+layout planner, page-table resolver, plan address translation, write-back
+cache validation, installation budget estimate and leaf target validator.
 
 **Still assembly**, in the order to port them (leaf modules first, so each
 step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 1 | `kernel/mm/direct_map_install.asm` | 1,651 |
+| 1 | `kernel/mm/direct_map_install.asm` | 1,221 |
 | 2 | `kernel/mm/paging_root_set.asm` | 2,418 |
 | 3 | `kernel/mm/paging_space.asm` | 4,164 |
 | 4 | `kernel/mm/paging_smp.asm` | 2,370 |

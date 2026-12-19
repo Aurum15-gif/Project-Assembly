@@ -193,7 +193,6 @@ class DirectMapInstallAssemblyContractTests(unittest.TestCase):
         self.assertIn("DIRECT_MAP_INSTALL_INFO_size != 88", INSTALL_ABI)
         self.assertIn("GLOBAL direct_map_install_preflight", INSTALL_ASM)
         self.assertIn("GLOBAL direct_map_install", INSTALL_ASM)
-        self.assertIn("GLOBAL direct_map_install_estimate", INSTALL_ASM)
 
     def test_installer_preflights_before_marking_target_built(self):
         install = INSTALL_ASM.split("direct_map_install:", 1)[1]
@@ -225,15 +224,6 @@ class DirectMapInstallAssemblyContractTests(unittest.TestCase):
         self.assertNotRegex(code, r"(?im)^\s*mov\s+cr3\b")
         self.assertNotRegex(code, r"(?im)^\s*invlpg\b")
         self.assertNotRegex(code, r"(?im)^\s*wrmsr\b")
-
-    def test_target_validator_restricts_owner_and_direct_map_window(self):
-        validator = INSTALL_ASM.split("direct_map_install_target_validate:", 1)[1].split(
-            "; Compute leaf counts", 1
-        )[0]
-        self.assertIn("DIRECT_MAP_OWNER_RAM", validator)
-        self.assertIn("PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX", validator)
-        self.assertIn("call direct_map_plan_address", validator)
-        self.assertIn("DIRECT_MAP_FLAG_PLAN_ONLY", validator)
 
     def test_preflight_requires_distinct_inactive_root_and_matching_cpu_mode(self):
         preflight = INSTALL_ASM.split("direct_map_install_preflight_impl:", 1)[1]

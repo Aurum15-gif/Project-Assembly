@@ -1263,8 +1263,6 @@ print("Direct map: validated WB-eligible allocator-RAM layout and prospective ad
 # checks cache policy and ownership, estimates the entire intermediate-table
 # budget, commits 2-MiB interiors plus 4-KiB boundaries, and verifies each leaf.
 for token in (
-    "GLOBAL direct_map_install_target_validate",
-    "GLOBAL direct_map_install_estimate",
     "GLOBAL direct_map_install_preflight",
     "GLOBAL direct_map_install",
     "direct_map_validate_cache",
@@ -1272,7 +1270,6 @@ for token in (
     "paging_plan_map_4k",
     "paging_commit_map_full",
     "paging_walk_virtual",
-    "direct_map_install_bucket_delta",
     "PAGING_MAP_FLAG_LARGE_2M",
     "DIRECT_MAP_INSTALL_FLAG_PARTIAL",
     "DIRECT_MAP_INSTALL_INFO.expected_4k_leaves",
@@ -1285,8 +1282,6 @@ for token in (
     "PAGING_FLAG_GLOBAL_PAGES",
     "PAGING_FLAG_PAGE_1G",
     "DIRECT_MAP_INFO.total_bytes",
-    "DIRECT_MAP_RANGE_FLAG_VALID",
-    ".estimate_canonical_width_ok:",
 ):
     if token not in DIRECT_MAP_INSTALL:
         raise AssertionError(f"Direct-map installer is missing: {token}")
