@@ -61,12 +61,11 @@ tables are ignored while later root entries remain eligible for validation.
 
 `tools/test_memory_map.py` exercises a Python reference model for accepted
 ACPI Reclaim/NVS ranges, descriptor strides, cross-descriptor rejection,
-malformed maps, and arithmetic overflow. `tools/check_source.py` verifies the
-Assembly helper's guards, parser call sites, kernel argument wiring, and build
-inclusion. These tests do not execute the NASM routine.
-
-NASM assembly, synthetic memory-map fixtures executed against the assembly
-routine, UEFI VM boot, and physical hardware testing remain outstanding.
+malformed maps, and arithmetic overflow. Rust tests in
+`kernel/rust/src/firmware/uefi.rs` call the exported validator with synthetic
+descriptor arrays, including unaligned map storage and padded strides. ACPI
+discovery and FADT parsing call this same implementation. The remaining NASM
+inventory and usable-range planner stay in `kernel/firmware/memory_map.asm`.
 
 ## Specification references
 

@@ -38,6 +38,7 @@ still NASM):
    `pcie_ecam_read`. Its checked dword reader remains in NASM.
    M651 shares the selected MCFG aperture calculation across ECAM checks.
 3. Firmware parsers: `acpi`, `mcfg`, `fadt`, `madt`, `memory_map`, `aml`.
+   M654 ports UEFI ACPI range validation from `memory_map` to Rust.
 4. Serial and CPU discovery: `serial`, `cpuid`, `apic`.
 5. Memory management: `page_allocator`, `page_access`, `cache_policy`,
    `direct_map`, `direct_map_install`, the `paging*` modules, `mmio_registry`,

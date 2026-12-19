@@ -111,11 +111,7 @@ pub unsafe fn validate_dsdt_at(address: u64, range_valid: impl Fn(u64, u64) -> b
 }
 
 #[cfg(not(test))]
-extern "sysv64" {
-    /// Whether `[address, address + bytes)` lies in ACPI-readable memory of
-    /// the UEFI map (kernel/firmware/memory_map.asm). Returns EAX != 0.
-    fn uefi_acpi_range_valid(map: u64, map_bytes: u64, descriptor_size: u64, address: u64, bytes: u64) -> u32;
-}
+use super::uefi::uefi_acpi_range_valid;
 
 /// Kernel ABI (unchanged): RDI = FADT physical address (range-checked by
 /// ACPI discovery), RSI = `FADT_INFO*`, RDX = UEFI memory map, RCX = map
@@ -123,6 +119,7 @@ extern "sysv64" {
 /// FADT or a null output.
 ///
 /// # Safety
+/// The saved map must be resident and stable with initialized descriptor fields.
 /// A non-null `info` must be writable; a non-null `table` must be readable
 /// for 8 bytes and, when those name a plausible FADT, for its full length.
 #[cfg(not(test))]

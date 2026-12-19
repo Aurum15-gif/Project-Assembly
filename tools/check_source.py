@@ -279,17 +279,9 @@ if "extern acpi_discover" not in KERNEL or "call acpi_discover" not in KERNEL:
 if "mov rdi, [r12 + BI_ACPI_RSDP]" not in KERNEL:
     raise AssertionError("Kernel does not pass the bootloader's ACPI RSDP pointer")
 # Discovery itself is Rust (kernel/rust/src/firmware/acpi.rs, M643).
-if "add r9, r8" not in MEMORY_MAP or "jc .invalid" not in MEMORY_MAP:
-    raise AssertionError("ACPI range validation lacks end-pointer checks")
-for token in ("EFI_ACPI_RECLAIM_MEMORY", "EFI_ACPI_MEMORY_NVS",
-              "MEMORY_MAP_DESCRIPTOR_MIN", "MEMORY_MAP_DESCRIPTOR_MAX",
-              "MEMORY_MAP_MAX_BYTES", "test rdx, 7", "mov rax, [rdi + 8]",
-              "mov rdx, [rdi + 24]", "test rax, 0xFFF",
-              "MEMORY_MAP_PAGE_SHIFT", "add rdx, rax", "div r10"):
-    if token not in MEMORY_MAP and token not in MEMORY_INFO:
-        raise AssertionError(f"UEFI memory-map validator is missing: {token}")
+# The Rust UEFI range fixtures exercise both end-pointer overflow checks.
 if "kernel/firmware/memory_map.asm" not in BUILD or "kernel-memory-map.o" not in BUILD:
-    raise AssertionError("UEFI memory-map validator is not included in the build")
+    raise AssertionError("UEFI memory inventory is not included in the build")
 if "mov rdx, [r12 + BI_MEMORY_MAP]" not in KERNEL or "mov rcx, [r12 + BI_MEMORY_MAP_SIZE]" not in KERNEL or "mov r8, [r12 + BI_MEMORY_DESCRIPTOR_SIZE]" not in KERNEL:
     raise AssertionError("Kernel does not pass the UEFI memory map to ACPI discovery")
 if "%if ACPI_INFO_size != 336" not in ACPI_INFO:
@@ -839,15 +831,7 @@ print("AML foundation: bounded package parsing, namespace and whole-system inven
 # Firmware table pointers are checked against the UEFI memory map before their
 # headers or payloads are consumed. ACPI tables are boot-time data in ACPI
 # Reclaim or ACPI NVS memory, not arbitrary physical addresses.
-for token in (
-    "GLOBAL uefi_acpi_range_valid", "EFI_ACPI_RECLAIM_MEMORY",
-    "EFI_ACPI_MEMORY_NVS", "MEMORY_MAP_DESCRIPTOR_MIN",
-    "MEMORY_MAP_DESCRIPTOR_MAX", "MEMORY_MAP_MAX_BYTES",
-    "[rdi + 8]", "[rdi + 24]", "div r10", "shr rax, 52",
-    "add r9, r8", "MEMORY_MAP_PAGE_SHIFT", ".descriptor_loop:",
-):
-    if token not in MEMORY_MAP and token not in MEMORY_INFO:
-        raise AssertionError(f"UEFI memory-map validator is missing a required guard: {token}")
+# Rust ABI fixtures cover descriptor strides, containment and malformed maps.
 for token in (
     "mov rdx, [r12 + BI_MEMORY_MAP]",
     "mov rcx, [r12 + BI_MEMORY_MAP_SIZE]",
@@ -856,9 +840,9 @@ for token in (
     if KERNEL.count(token) < 2:
         raise AssertionError(f"Kernel does not pass UEFI memory-map metadata to both ACPI parsers: {token}")
 if "kernel/firmware/memory_map.asm" not in BUILD or "kernel-memory-map.o" not in BUILD:
-    raise AssertionError("UEFI memory-map validator is missing from the build")
+    raise AssertionError("UEFI memory inventory is missing from the build")
 if '"$BUILD/obj/kernel-memory-map.o"' not in BUILD:
-    raise AssertionError("UEFI memory-map validator object is not linked into the kernel")
+    raise AssertionError("UEFI memory inventory object is not linked into the kernel")
 if "tools/test_memory_map.py" not in (ROOT / "Makefile").read_text():
     raise AssertionError("UEFI memory-map reference tests are not part of make check")
 
