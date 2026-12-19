@@ -54,8 +54,8 @@ switch, the real-mode AP trampoline) live in Rust files as `asm!`,
 inventory and usable-memory planner; COM1 serial output; CPUID discovery; APIC
 startup command planning; PCI enumeration and NVMe PCI helpers; every PCIe
 ECAM helper (address, width, UC aperture, ownership, authorization, checked
-reads and probes); LAPIC ownership; mapping publication policy; address-space
-teardown; ext4 directory validation and lookup; ext4 extent lookup, inode
+reads and probes); LAPIC ownership; mapping publication policy; 4-KiB
+page-table commit; address-space teardown; ext4 directory validation and lookup; ext4 extent lookup, inode
 reader and block cache.
 
 **Still assembly**, in the order to port them (leaf modules first, so each
@@ -63,33 +63,32 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 1 | `kernel/mm/paging_commit.asm` | 437 |
-| 2 | `kernel/mm/paging_unmap.asm` | 938 |
-| 3 | `kernel/mm/paging_commit_full.asm` | 953 |
-| 4 | `kernel/mm/mmio_registry.asm` | 1,001 |
-| 5 | `kernel/mm/page_access.asm` | 1,187 |
-| 6 | `kernel/mm/cache_policy.asm` | 1,537 |
-| 7 | `kernel/mm/paging_alias_guard.asm` | 1,471 |
-| 8 | `kernel/mm/paging.asm` | 1,242 |
-| 9 | `kernel/mm/direct_map.asm` | 1,254 |
-| 10 | `kernel/mm/direct_map_install.asm` | 1,651 |
-| 11 | `kernel/mm/paging_root_set.asm` | 2,418 |
-| 12 | `kernel/mm/paging_space.asm` | 4,164 |
-| 13 | `kernel/mm/paging_smp.asm` | 2,370 |
-| 14 | `kernel/mm/page_allocator.asm` | 4,363 |
-| 15 | `kernel/mm/boot_map.asm` | 2,200 |
-| 16 | `kernel/mm/address_space_build.asm` | 3,859 |
-| 17 | `kernel/cpu/ap_trampoline_prepare.asm` | 577 |
-| 18 | `kernel/cpu/ap_trampoline_validate.asm` | 1,479 |
-| 19 | `kernel/cpu/ap_trampoline_resources.asm` | 6,525 |
-| 20 | `kernel/cpu/apic.asm` | 1,336 |
-| 21 | `kernel/fs/ext4_namespace.asm` | 2,583 |
-| 22 | `kernel/elf64.asm` | 6,631 |
-| 23 | `kernel/scheduler.asm` | 468 |
-| 24 | `kernel/arch/x86_64/descriptors.asm` | 1,189 |
-| 25 | `kernel/entry.asm` (syscalls, processes, startup) | 23,565 |
-| 26 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
-| 27 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
+| 1 | `kernel/mm/paging_unmap.asm` | 938 |
+| 2 | `kernel/mm/paging_commit_full.asm` | 953 |
+| 3 | `kernel/mm/mmio_registry.asm` | 1,001 |
+| 4 | `kernel/mm/page_access.asm` | 1,187 |
+| 5 | `kernel/mm/cache_policy.asm` | 1,537 |
+| 6 | `kernel/mm/paging_alias_guard.asm` | 1,471 |
+| 7 | `kernel/mm/paging.asm` | 1,242 |
+| 8 | `kernel/mm/direct_map.asm` | 1,254 |
+| 9 | `kernel/mm/direct_map_install.asm` | 1,651 |
+| 10 | `kernel/mm/paging_root_set.asm` | 2,418 |
+| 11 | `kernel/mm/paging_space.asm` | 4,164 |
+| 12 | `kernel/mm/paging_smp.asm` | 2,370 |
+| 13 | `kernel/mm/page_allocator.asm` | 4,363 |
+| 14 | `kernel/mm/boot_map.asm` | 2,200 |
+| 15 | `kernel/mm/address_space_build.asm` | 3,859 |
+| 16 | `kernel/cpu/ap_trampoline_prepare.asm` | 577 |
+| 17 | `kernel/cpu/ap_trampoline_validate.asm` | 1,479 |
+| 18 | `kernel/cpu/ap_trampoline_resources.asm` | 6,525 |
+| 19 | `kernel/cpu/apic.asm` | 1,336 |
+| 20 | `kernel/fs/ext4_namespace.asm` | 2,583 |
+| 21 | `kernel/elf64.asm` | 6,631 |
+| 22 | `kernel/scheduler.asm` | 468 |
+| 23 | `kernel/arch/x86_64/descriptors.asm` | 1,189 |
+| 24 | `kernel/entry.asm` (syscalls, processes, startup) | 23,565 |
+| 25 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
+| 26 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 
 Large files are ported in pieces, one coherent group of functions per pull
 request. Remove a row when its file is deleted.

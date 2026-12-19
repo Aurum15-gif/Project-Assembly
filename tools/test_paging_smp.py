@@ -773,7 +773,7 @@ class SourceContractTests(unittest.TestCase):
 
     def test_all_protected_modules_use_owner_aware_helpers(self):
         for rel in (
-            "kernel/mm/paging_commit.asm", "kernel/mm/paging_commit_full.asm",
+            "kernel/mm/paging_commit_full.asm",
             "kernel/mm/paging_unmap.asm", "kernel/mm/paging_root_set.asm",
             "kernel/mm/paging_space.asm", "kernel/mm/paging_alias_guard.asm",
             "kernel/mm/mmio_registry.asm",

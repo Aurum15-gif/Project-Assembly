@@ -157,9 +157,6 @@ nasm -f elf64 -I "$ROOT/" \
     "$ROOT/kernel/mm/paging_smp.asm" \
     -o "$BUILD/obj/kernel-paging-smp.o"
 nasm -f elf64 -I "$ROOT/" \
-    "$ROOT/kernel/mm/paging_commit.asm" \
-    -o "$BUILD/obj/kernel-paging-commit.o"
-nasm -f elf64 -I "$ROOT/" \
     "$ROOT/kernel/mm/paging_commit_full.asm" \
     -o "$BUILD/obj/kernel-paging-commit-full.o"
 nasm -f elf64 -I "$ROOT/" \
@@ -196,7 +193,7 @@ ld.lld -T "$ROOT/kernel/linker.ld" --oformat=binary \
     "$BUILD/obj/kernel-entry.o" "$BUILD/obj/kernel-descriptors.o" "$BUILD/obj/kernel-scheduler.o" "$BUILD/obj/kernel-elf64.o" "$BUILD/obj/kernel-ext4-namespace.o" \
     "$BUILD/obj/kernel-apic.o" "$BUILD/obj/kernel-ap-trampoline-prepare.o" "$BUILD/obj/kernel-ap-trampoline-validate.o" "$BUILD/obj/kernel-ap-trampoline-resources.o" \
     "$BUILD/obj/kernel-page-allocator.o" "$BUILD/obj/kernel-page-access.o" "$BUILD/obj/kernel-direct-map.o" "$BUILD/obj/kernel-direct-map-install.o" "$BUILD/obj/kernel-cache-policy.o" "$BUILD/obj/kernel-paging.o" "$BUILD/obj/kernel-paging-alias-guard.o" "$BUILD/obj/kernel-paging-root-set.o" "$BUILD/obj/kernel-paging-smp.o" \
-    "$BUILD/obj/kernel-paging-commit.o" "$BUILD/obj/kernel-paging-commit-full.o" \
+    "$BUILD/obj/kernel-paging-commit-full.o" \
     "$BUILD/obj/kernel-paging-space.o" "$BUILD/obj/kernel-paging-unmap.o" "$BUILD/obj/kernel-boot-map.o" "$BUILD/obj/kernel-address-space-build.o" \
     \
     "$BUILD/obj/kernel-mmio-registry.o" \
@@ -209,7 +206,7 @@ ld.lld -T "$ROOT/kernel/linker.ld" --emit-relocs \
     "$BUILD/obj/kernel-entry.o" "$BUILD/obj/kernel-descriptors.o" "$BUILD/obj/kernel-scheduler.o" "$BUILD/obj/kernel-elf64.o" "$BUILD/obj/kernel-ext4-namespace.o" \
     "$BUILD/obj/kernel-apic.o" "$BUILD/obj/kernel-ap-trampoline-prepare.o" "$BUILD/obj/kernel-ap-trampoline-validate.o" "$BUILD/obj/kernel-ap-trampoline-resources.o" \
     "$BUILD/obj/kernel-page-allocator.o" "$BUILD/obj/kernel-page-access.o" "$BUILD/obj/kernel-direct-map.o" "$BUILD/obj/kernel-direct-map-install.o" "$BUILD/obj/kernel-cache-policy.o" "$BUILD/obj/kernel-paging.o" "$BUILD/obj/kernel-paging-alias-guard.o" "$BUILD/obj/kernel-paging-root-set.o" "$BUILD/obj/kernel-paging-smp.o" \
-    "$BUILD/obj/kernel-paging-commit.o" "$BUILD/obj/kernel-paging-commit-full.o" \
+    "$BUILD/obj/kernel-paging-commit-full.o" \
     "$BUILD/obj/kernel-paging-space.o" "$BUILD/obj/kernel-paging-unmap.o" "$BUILD/obj/kernel-boot-map.o" "$BUILD/obj/kernel-address-space-build.o" \
     \
     "$BUILD/obj/kernel-mmio-registry.o" \

@@ -34,7 +34,6 @@ CACHE_POLICY_INFO = (ROOT / "include/cache_policy.inc").read_text()
 CACHE_POLICY = (ROOT / "kernel/mm/cache_policy.asm").read_text()
 PAGING_INFO = (ROOT / "include/paging.inc").read_text()
 PAGING = (ROOT / "kernel/mm/paging.asm").read_text()
-PAGING_COMMIT = (ROOT / "kernel/mm/paging_commit.asm").read_text()
 PAGING_FULL_COMMIT = (ROOT / "kernel/mm/paging_commit_full.asm").read_text()
 PAGING_SPACE = (ROOT / "kernel/mm/paging_space.asm").read_text()
 PAGING_UNMAP = (ROOT / "kernel/mm/paging_unmap.asm").read_text()
@@ -646,38 +645,8 @@ for struct_name, (expected_size, expected_fields) in paging_structs.items():
     if actual != expected_fields or offset != expected_size:
         raise AssertionError(f"Unexpected {struct_name} layout: size={offset}, fields={actual}")
 
-# Controlled paging commit support is intentionally restricted to a private,
-# inactive root with an existing empty PT slot. It performs one leaf store only.
-for token in (
-    "GLOBAL paging_commit_map_4k", "PAGING_COMMIT_CONTEXT_VALID",
-    "PAGING_COMMIT_CONTEXT.table_owner_validator",
-    "PAGING_COMMIT_CONTEXT.writable_alias_resolver",
-    "PAGING_COMMIT_CONTEXT.serialization_lock",
-    "PAGING_PLAN_FLAG_COMMITTED", "PAGING_ERROR_COMMIT_ACTIVE_ROOT",
-    "PAGING_ERROR_COMMIT_IF_ENABLED", "PAGING_ERROR_COMMIT_LOCKED",
-    "PAGING_ERROR_COMMIT_STALE", "PAGING_ERROR_COMMIT_OWNER",
-    "PAGING_ERROR_COMMIT_ALIAS", "PAGING_ERROR_COMMIT_UNSUPPORTED",
-    "PAGING_PLAN_FLAG_MISSING", "call paging_plan_map_4k",
-    "repe cmpsq", "mov rax, cr3", "mov rax, cr0", "mov rax, cr4", "rdmsr", "pushfq", "call paging_global_lock_try_acquire",
-    "call paging_walk_virtual", "PAGING_RESULT_WRITABLE",
-    "PAGING_RESULT_USER", "cmp qword [rdx], 0", "mov [rdx], rax", "mfence",
-):
-    if token not in PAGING_COMMIT:
-        raise AssertionError(f"Paging commit backend is missing a required guard/action: {token}")
-commit_code = "\n".join(line.split(";", 1)[0] for line in PAGING_COMMIT.splitlines())
-for forbidden in (r"\bmov\s+cr[0-4]\s*,", r"\bwrmsr\b", r"\binvlpg\b"):
-    if re.search(forbidden, commit_code, re.IGNORECASE):
-        raise AssertionError(f"Inactive-root page commit unexpectedly changes machine/TLB state: {forbidden}")
-if len(re.findall(r"\bmov\s+\[rdx\],\s*rax\b", commit_code, re.IGNORECASE)) != 1:
-    raise AssertionError("Inactive-root commit must have exactly one page-table qword store")
-if PAGING_COMMIT.index("call paging_global_lock_try_acquire") > PAGING_COMMIT.index("call paging_plan_map_4k"):
-    raise AssertionError("Mapping plan must be revalidated while the owner-aware page-table lock is held")
-if PAGING_COMMIT.index("cmp qword [rdx], 0") > PAGING_COMMIT.index("mov [rdx], rax"):
-    raise AssertionError("The selected PTE must be rechecked empty before the commit store")
-if "kernel/mm/paging_commit.asm" not in BUILD or "kernel-paging-commit.o" not in BUILD:
-    raise AssertionError("Paging commit module is not included in the kernel build")
-if "kernel-paging-commit.o" not in (ROOT / "build.sh").read_text():
-    raise AssertionError("Paging commit object is not linked into the kernel")
+# The 4-KiB inactive-root commit is Rust (kernel/rust/src/mm/commit.rs); its
+# guard order and single leaf store are covered by the Rust unit tests.
 if "call paging_commit_map_4k_guarded" not in KERNEL:
     raise AssertionError("The BSP xAPIC LAPIC mapping must use the exact-guarded commit path")
 if re.search(r"call\s+paging_commit_map_4k(?:\s|$)", KERNEL):
@@ -1943,7 +1912,6 @@ if ".full_success_lock_borrowed:" not in FULL_PAGING_COMMIT:
 if "call paging_global_lock_release" in FULL_PAGING_COMMIT.split(".full_success_lock_borrowed:", 1)[1].split(".full_active_root:", 1)[0]:
     raise AssertionError("Guarded full commit must leave the lock held for manifest refresh")
 for writer_name, writer_text in (
-    ("4-KiB commit", (ROOT / "kernel/mm/paging_commit.asm").read_text()),
     ("full commit", (ROOT / "kernel/mm/paging_commit_full.asm").read_text()),
     ("unmap", (ROOT / "kernel/mm/paging_unmap.asm").read_text()),
 ):
