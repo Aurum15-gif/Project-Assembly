@@ -197,6 +197,7 @@ use super::uefi::uefi_acpi_range_valid;
 /// summary flags carry the outcome). Nothing is written for a null output.
 ///
 /// # Safety
+/// The saved map must be resident and stable with initialized descriptor fields.
 /// A non-null `info` must be writable, and memory that uefi_acpi_range_valid
 /// accepts must be readable.
 #[cfg(not(test))]

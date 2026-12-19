@@ -119,6 +119,7 @@ use super::uefi::uefi_acpi_range_valid;
 /// FADT or a null output.
 ///
 /// # Safety
+/// The saved map must be resident and stable with initialized descriptor fields.
 /// A non-null `info` must be writable; a non-null `table` must be readable
 /// for 8 bytes and, when those name a plausible FADT, for its full length.
 #[cfg(not(test))]
