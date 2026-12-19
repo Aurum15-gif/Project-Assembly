@@ -1146,6 +1146,23 @@ class RustApertureReserveTests(unittest.TestCase):
                 ("serialization_lock", ctypes.c_uint64), ("flags", ctypes.c_uint32),
                 ("reserved", ctypes.c_uint32),
             ]
+        class ApertureRow(ctypes.Structure):
+            _fields_ = [
+                ("root_physical", ctypes.c_uint64),
+                ("root_set_pointer", ctypes.c_uint64),
+                ("root_generation", ctypes.c_uint64),
+                ("root_set_generation", ctypes.c_uint64),
+                ("manifest_generation", ctypes.c_uint64),
+                ("manifest_fingerprint", ctypes.c_uint64),
+                ("manifest_hash", ctypes.c_uint64),
+                ("virtual_base", ctypes.c_uint64),
+                ("virtual_end", ctypes.c_uint64),
+                ("capability", ctypes.c_uint64),
+                ("manifest_count", ctypes.c_uint32),
+                ("virtual_address_bits", ctypes.c_uint32),
+                ("flags", ctypes.c_uint32),
+                ("reserved", ctypes.c_uint32),
+            ]
         class Mapping(ctypes.Structure):
             _fields_ = [
                 ("virtual_base", ctypes.c_uint64), ("physical_base", ctypes.c_uint64),
