@@ -419,7 +419,8 @@ mod tests {
         assert!(!canonical_range(0x7FFF_FFFF_F000, 0x2000, 48));
         assert!(!canonical_range(0x1000, 0, 48));
         assert!(!canonical_range(0x1000, 0x1000, 39));
-        assert!(canonical_range(0x0100_0000_0000_0000, 0x1000, 57));
+        assert!(canonical_range(0x00FF_0000_0000_0000, 0x1000, 57));
+        assert!(!canonical_range(0x00FF_0000_0000_0000, 0x1000, 48));
     }
 
     struct World {
