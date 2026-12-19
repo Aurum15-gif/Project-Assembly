@@ -37,11 +37,71 @@ _RUST_EXPORT = re.compile(
 )
 
 
+def rust_global_asm_blocks(
+    root: Path = RUST_SOURCES,
+) -> list[tuple[Path, list[str], list[str]]]:
+    """Extract exported labels and instruction lines from Rust global_asm! blocks."""
+    blocks: list[tuple[Path, list[str], list[str]]] = []
+    invocation = re.compile(r"\b(?:core::arch::)?global_asm!\s*\(")
+    string_pattern = re.compile(r'"(?:\\.|[^"\\])*"')
+    export_pattern = re.compile(r"^\s*\.(?:global|globl)\s+([A-Za-z_][A-Za-z0-9_]*)\s*$")
+
+    for source in sorted(root.rglob("*.rs")) if root.is_dir() else ():
+        contents = source.read_text(encoding="utf-8")
+        search_from = 0
+        while match := invocation.search(contents, search_from):
+            body_start = match.end()
+            depth = 1
+            in_string = False
+            escaped = False
+            cursor = body_start
+            while cursor < len(contents) and depth:
+                char = contents[cursor]
+                if in_string:
+                    if escaped:
+                        escaped = False
+                    elif char == "\\":
+                        escaped = True
+                    elif char == '"':
+                        in_string = False
+                elif char == '"':
+                    in_string = True
+                elif char == "(":
+                    depth += 1
+                elif char == ")":
+                    depth -= 1
+                cursor += 1
+            search_from = cursor
+            if depth:
+                continue
+
+            body = contents[body_start:cursor - 1]
+            lines: list[str] = []
+            for literal in string_pattern.findall(body):
+                try:
+                    value = ast.literal_eval(literal)
+                except (SyntaxError, ValueError):
+                    continue
+                if isinstance(value, str):
+                    lines.extend(value.splitlines() or [""])
+            exports = [
+                export.group(1)
+                for line in lines
+                if (export := export_pattern.match(line))
+            ]
+            if exports:
+                blocks.append((source, lines, exports))
+    return blocks
+
+
 def rust_exports(root: Path = RUST_SOURCES) -> dict[str, list[Path]]:
     """Symbols the Rust kernel crate exports to NASM callers (System V ABI)."""
     exports: dict[str, list[Path]] = defaultdict(list)
     for source in sorted(root.rglob("*.rs")) if root.is_dir() else ():
         for name in _RUST_EXPORT.findall(source.read_text(encoding="utf-8")):
+            exports[name].append(source)
+    for source, _lines, names in rust_global_asm_blocks(root):
+        for name in names:
             exports[name].append(source)
     return exports
 
@@ -354,6 +414,26 @@ def audit() -> tuple[list[str], int, int]:
                 errors.append(f"{source.relative_to(ROOT)}:{call.line}: helper {target} has RSP % 16 = {call.rsp_mod16} before {call.instruction}")
             if helper_abi == "win64" and (call.stack_depth is None or call.stack_depth < 32):
                 errors.append(f"{source.relative_to(ROOT)}:{call.line}: Win64 helper {target} lacks 32-byte shadow space")
+
+    # Rust's global_asm! blocks are real kernel entry points too. Check
+    # their exported labels and first call sites with the same stack-alignment
+    # analysis used for NASM-defined public routines.
+    for source, lines, symbols in rust_global_asm_blocks():
+        top_level, _local = _labels(lines)
+        for symbol in symbols:
+            start = top_level.get(symbol)
+            if start is None:
+                errors.append(f"{source.relative_to(ROOT)}: global_asm! export {symbol} has no matching label")
+                continue
+            call = _first_call_site(source, lines, start, {}, {}, "sysv", symbol)
+            if call is None:
+                continue
+            checked_calls += 1
+            checked_routines += 1
+            if call.rsp_mod16 is None:
+                errors.append(f"{source.relative_to(ROOT)}:global_asm!:{call.line}: cannot prove stack alignment in {symbol} before {call.instruction}")
+            elif call.rsp_mod16 != 0:
+                errors.append(f"{source.relative_to(ROOT)}:global_asm!:{call.line}: {symbol} has RSP % 16 = {call.rsp_mod16} before {call.instruction}")
 
     return errors, len(all_globals), checked_calls
 

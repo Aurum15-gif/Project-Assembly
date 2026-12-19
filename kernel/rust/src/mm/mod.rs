@@ -29,6 +29,7 @@ pub mod root_set_finalize;
 pub mod space_checks;
 pub mod space_ledger;
 pub mod space_ops;
+pub mod paging_smp_lock;
 pub mod guard_canonical;
 pub mod smp_lookup;
 pub mod guard_ledger;

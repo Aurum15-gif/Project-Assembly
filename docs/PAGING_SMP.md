@@ -19,9 +19,11 @@ not send SIPI or change the online inventory.
 It prefers EDX from a populated topology leaf (1Fh, then 0Bh), then EAX
 from extended leaf 8000001Eh, then the legacy leaf-1 EBX high byte.
 
-The existing `paging_global_mutation_lock` remains the shared aligned qword
-lock word. Milestone 73 adds a sidecar owner record containing the current
-full APIC ID plus one; zero means no owner is published.
+The shared aligned `paging_global_mutation_lock` qword is defined by
+`kernel/rust/src/mm/alias_guard.rs`. The owner sidecar and the four lock
+entry points are implemented in `kernel/rust/src/mm/paging_smp_lock.rs`.
+The sidecar stores the full current APIC ID plus one; zero means no owner is
+published.
 
 - `paging_global_lock_try_acquire` requires IF=0, uses a non-blocking atomic
   compare/exchange, and returns success only after publishing the APIC owner.
@@ -33,7 +35,8 @@ full APIC ID plus one; zero means no owner is published.
   APIC-ID+1 owner sidecar. It is intended for a BSP-held lock surrounding a
   remote AP's bounded read-only validation; it never transfers ownership.
 - `paging_global_lock_release` clears the owner sidecar before publishing the
-  unlocked word, and only the owning CPU can release it.
+  unlocked word, and only the owning CPU can release it. Its small Rust-file
+  assembly wrapper preserves RAX and the legacy caller-saved register contract.
 
 Protected mapping, unmapping, root-inventory, MMIO-registry, and page-allocator
 mutations use these helpers. A set lock word alone is not proof of ownership.
@@ -41,17 +44,16 @@ The allocator's claim/release operations also consult the SMP gate, so they
 fail closed until the SMP coordinator is READY and while any shootdown is
 pending or poisoned.
 
-The lock is non-reentrant. M199 admits the first AP only after the
-write-once TLB-IPI sender is installed. The AP calls the online API itself
-with IF clear, and enables interrupts only after its CPU record and active
-root are published ONLINE. M201 adds periodic AP-local timer delivery on
-vector 33; M202 uses that timer for preemptive dispatch between two AP-local
-threads without touching the BSP scheduler state. BSP opens the AP's
-CPU-local dispatch gate only after the remote GLOBAL TLB acknowledgement and
-pending-barrier checks complete. Further MADT processors beyond the current
-two-vCPU QEMU topology remain future work.
-Interrupt/NMI reentrancy is not supported. All current protected callers must
-enter with interrupts disabled and must not call back into a lock-taking path.
+The lock is non-reentrant. The first AP is admitted only after the write-once
+TLB-IPI sender is installed. The AP calls the online API itself with IF clear,
+and enables interrupts only after its CPU record and active root are published
+ONLINE. AP-local timer delivery on vector 33 supports preemptive dispatch
+between AP-local threads without touching the BSP scheduler state. The BSP
+opens the AP's CPU-local dispatch gate only after the remote GLOBAL TLB
+acknowledgement and pending-barrier checks complete. Further MADT processors
+beyond the current two-vCPU QEMU topology remain future work. Interrupt/NMI
+reentrancy is not supported. All current protected callers must enter with
+interrupts disabled and must not call back into a lock-taking path.
 
 ## CPU inventory and root membership
 

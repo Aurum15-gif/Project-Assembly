@@ -11,6 +11,7 @@ ABI = (ROOT / "include/paging_alias_guard.inc").read_text(encoding="utf-8")
 MAKEFILE = (ROOT / "Makefile").read_text(encoding="utf-8")
 PAGE_ALLOCATOR = (ROOT / "kernel/mm/page_allocator.asm").read_text(encoding="utf-8")
 SMP = (ROOT / "kernel/mm/paging_smp.asm").read_text(encoding="utf-8")
+LOCK_RUST = (ROOT / "kernel/rust/src/mm/paging_smp_lock.rs").read_text(encoding="utf-8")
 
 PAGE = 0x1000
 U64_MAX = (1 << 64) - 1
@@ -607,7 +608,7 @@ class AliasGuardSourceContractTests(unittest.TestCase):
         self.assertIn("PAGING_ROOT_FLAG_FIRMWARE_COVERED", ABI)
         self.assertIn("PAGING_ALIAS_GUARD_CONTEXT_size != 40", ABI)
 
-        self.assertIn("lock cmpxchg qword [rel paging_global_mutation_lock]", SMP)
+        self.assertIn(".compare_exchange(0, 1, Ordering::Acquire, Ordering::Relaxed)", LOCK_RUST)
         self.assertIn("PAGING_ALIAS_MANIFEST_MAX_TABLES", ABI)
         self.assertIn("PAGING_ALIAS_MANIFEST_HASH_SLOTS", ABI)
         self.assertIn("PAGING_ALIAS_MANIFEST_MAX_TABLES    32768", ABI)
