@@ -1107,7 +1107,24 @@ class RustApertureReserveTests(unittest.TestCase):
         cls.release = cls.library.paging_aperture_release
         cls.release.argtypes = [ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64]
         cls.release.restype = ctypes.c_uint32
+        cls.verify = cls.library.paging_aperture_verify
+        cls.verify.argtypes = [ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64]
+        cls.verify.restype = ctypes.c_uint32
+        cls.table_resolver = cls.library.paging_aperture_table_resolver
+        cls.table_resolver.argtypes = [ctypes.c_uint64, ctypes.c_uint64]
+        cls.table_resolver.restype = ctypes.c_uint64
 
+        class ResolverContext(ctypes.Structure):
+            _fields_ = [
+                ("root_set_info", ctypes.c_uint64),
+                ("root_physical", ctypes.c_uint64),
+                ("root_generation", ctypes.c_uint64),
+                ("root_set_generation", ctypes.c_uint64),
+                ("manifest_generation", ctypes.c_uint64),
+                ("capability", ctypes.c_uint64),
+                ("flags", ctypes.c_uint32),
+                ("reserved", ctypes.c_uint32),
+            ]
         class EditContext(ctypes.Structure):
             _fields_ = [
                 ("paging_info", ctypes.c_uint64),
@@ -1217,6 +1234,7 @@ class RustApertureReserveTests(unittest.TestCase):
                 ("map_flags", ctypes.c_uint32), ("flags", ctypes.c_uint32),
                 ("reserved", ctypes.c_uint32),
             ]
+        cls.ResolverContext = ResolverContext
         cls.EditContext = EditContext
         cls.CommitContext = CommitContext
         cls.EditPlan = EditPlan
@@ -1238,6 +1256,7 @@ class RustApertureReserveTests(unittest.TestCase):
             "manifest_find_success": ("paging_aperture_host_manifest_find_success", ctypes.c_uint64),
             "manifest_find_slot": ("paging_aperture_host_manifest_find_slot", ctypes.c_uint64),
             "walk_present": ("paging_guard_host_walk_present_va", ctypes.c_uint64),
+            "walk_present_pa": ("paging_guard_host_walk_present_pa", ctypes.c_uint64),
             "pair_status": ("paging_guard_host_pair_status", ctypes.c_uint32),
             "ledger_status": ("paging_guard_host_ledger_status", ctypes.c_uint32),
             "lock_owned": ("paging_guard_host_lock_owned", ctypes.c_uint32),
@@ -1249,6 +1268,7 @@ class RustApertureReserveTests(unittest.TestCase):
         cls.ap_count = ctypes.c_uint32.in_dll(lib, "paging_aperture_registry_count")
         cls.ap_token = ctypes.c_uint64.in_dll(lib, "paging_aperture_token_counter")
         cls.ap_rows = (ApertureRow * 16).in_dll(lib, "paging_aperture_registry_rows")
+        cls.manifest_hash = (ctypes.c_uint64 * 65_536).in_dll(lib, "paging_alias_manifest_hash")
 
     def setUp(self):
         self.interrupts_word.value = 0
@@ -1260,6 +1280,8 @@ class RustApertureReserveTests(unittest.TestCase):
         self.manifest_find_success_word.value = 1
         self.manifest_find_slot_word.value = 5
         self.walk_present_word.value = 0
+        self.walk_present_pa_word.value = 0x9000
+        ctypes.memset(ctypes.addressof(self.manifest_hash), 0, ctypes.sizeof(self.manifest_hash))
         self.pair_status_word.value = 0
         self.ledger_status_word.value = 0
         self.lock_owned_word.value = 0
@@ -1355,6 +1377,31 @@ class RustApertureReserveTests(unittest.TestCase):
         self.edit_plan.owner_id = 2
         self.edit_plan.root_physical = self.space.root_physical
 
+    def call_verify(self, capability=1):
+        return int(self.verify(
+            ctypes.addressof(self.root_set),
+            ctypes.addressof(self.space),
+            ctypes.addressof(self.context),
+            capability,
+        ))
+
+    def make_resolver_context(self, flags=2, **changes):
+        values = dict(
+            root_set_info=ctypes.addressof(self.root_set),
+            root_physical=0x3000,
+            root_generation=4,
+            root_set_generation=7,
+            manifest_generation=7,
+            capability=1,
+            flags=flags,
+            reserved=0,
+        )
+        values.update(changes)
+        self.resolver_context = self.ResolverContext(**values)
+
+    def call_table_resolver(self, table_page=0x9000):
+        return int(self.table_resolver(table_page, ctypes.addressof(self.resolver_context)))
+
     def call_authorize_commit(self):
         return int(self.authorize_commit(
             ctypes.addressof(self.commit_context),
@@ -1368,6 +1415,96 @@ class RustApertureReserveTests(unittest.TestCase):
             ctypes.addressof(self.context),
             capability,
         ))
+
+    def test_verify_scans_manifest_slots_and_promotes_building_to_verified(self):
+        self.manifest_hash[0] = 0x9001
+        self.publish_aperture_rows([self.aperture_row(flags=2)], token=1)
+        self.walk_present_word.value = 0x40000000
+        self.walk_present_pa_word.value = 0x9000
+        self.assertEqual(self.call_verify(), 0)
+        self.assertEqual(self.ap_rows[0].flags, 3)
+        self.assertEqual(self.ap_state.value, 1)
+        self.assertEqual(self.lock_owned_word.value, 0)
+        self.assertEqual(self.call_verify(), 0)
+        self.assertEqual(self.ap_rows[0].flags, 3)
+
+    def test_verify_rejects_wrong_leaf_mapping_and_invalid_manifest_entry(self):
+        self.manifest_hash[0] = 0x9001
+        self.publish_aperture_rows([self.aperture_row(flags=2)], token=1)
+        self.walk_present_word.value = 0x40000000
+        self.walk_present_pa_word.value = 0xA000
+        self.assertEqual(self.call_verify(), 57)
+
+        self.ap_state.value = 0
+        self.ap_count.value = 0
+        self.ap_token.value = 0
+        self.ap_rows[0] = self.ApertureRow()
+        ctypes.memset(ctypes.addressof(self.manifest_hash), 0, ctypes.sizeof(self.manifest_hash))
+        self.manifest_hash[0] = 1
+        self.walk_present_word.value = 0
+        self.walk_present_pa_word.value = 0x9000
+        self.publish_aperture_rows([self.aperture_row(flags=2)], token=1)
+        self.assertEqual(self.call_verify(), 57)
+
+    def test_verify_requires_disabled_interrupts_lock_and_valid_root_context(self):
+        self.publish_aperture_rows([self.aperture_row(flags=2)], token=1)
+        self.interrupts_word.value = 1
+        self.assertEqual(self.call_verify(), 46)
+        self.interrupts_word.value = 0
+        self.lock_available_word.value = 0
+        self.assertEqual(self.call_verify(), 47)
+        self.lock_available_word.value = 1
+        self.root_set_word.value = 0
+        self.assertEqual(self.call_verify(), 49)
+        self.root_set_word.value = 1
+        self.pair_status_word.value = 1
+        self.assertEqual(self.call_verify(), 48)
+        self.pair_status_word.value = 0
+        self.ledger_status_word.value = 1
+        self.assertEqual(self.call_verify(), 48)
+        self.assertEqual(self.lock_owned_word.value, 0)
+
+    def test_verify_requires_building_or_verified_exact_capability(self):
+        self.publish_aperture_rows([self.aperture_row(flags=1)], token=1)
+        self.assertEqual(self.call_verify(), 56)
+        self.ap_rows[0].flags = 2
+        self.assertEqual(self.call_verify(capability=2), 56)
+
+    def test_table_resolver_returns_exact_verified_alias_and_releases_acquired_lock(self):
+        self.publish_aperture_rows([self.aperture_row(flags=3)], token=1)
+        self.make_resolver_context(flags=2)
+        self.manifest_find_slot_word.value = 5
+        self.lock_owned_word.value = 0
+        self.assertEqual(self.call_table_resolver(), 0x40000000 + 5 * PAGE)
+        self.assertEqual(self.lock_owned_word.value, 0)
+
+    def test_table_resolver_borrows_bound_lock_and_requires_owned_verifying_lock(self):
+        self.publish_aperture_rows([self.aperture_row(flags=3)], token=1)
+        self.make_resolver_context(flags=2)
+        self.lock_owned_word.value = 1
+        self.assertEqual(self.call_table_resolver(), 0x40000000 + 5 * PAGE)
+        self.assertEqual(self.lock_owned_word.value, 1)
+        self.make_resolver_context(flags=1)
+        self.lock_owned_word.value = 0
+        self.assertEqual(self.call_table_resolver(), 0)
+        self.lock_owned_word.value = 1
+        self.assertEqual(self.call_table_resolver(), 0x40000000 + 5 * PAGE)
+        self.assertEqual(self.lock_owned_word.value, 1)
+
+    def test_table_resolver_rejects_stale_identity_unverified_rows_and_bad_slots(self):
+        self.publish_aperture_rows([self.aperture_row(flags=3)], token=1)
+        self.make_resolver_context(flags=2)
+        self.ap_rows[0].flags = 2
+        self.assertEqual(self.call_table_resolver(), 0)
+        self.ap_rows[0].flags = 3
+        self.resolver_context.root_generation = 5
+        self.assertEqual(self.call_table_resolver(), 0)
+        self.resolver_context.root_generation = 4
+        self.manifest_find_success_word.value = 0
+        self.assertEqual(self.call_table_resolver(), 0)
+        self.manifest_find_success_word.value = 1
+        self.manifest_find_slot_word.value = 65_536
+        self.assertEqual(self.call_table_resolver(), 0)
 
     def test_commit_promotes_reserved_capability_to_building_and_is_idempotent(self):
         self.assertEqual(self.call_reserve(), (0, 1))
@@ -1856,6 +1993,12 @@ class GuardSourceContractTests(unittest.TestCase):
         self.assertIn("EXTERN paging_aperture_authorize_commit", PAGING_SPACE)
         self.assertNotIn("paging_aperture_authorize_commit:", PAGING_SPACE)
         self.assertIn("fn paging_aperture_authorize_commit(", APERTURE_REGISTRY_RUST)
+        self.assertIn("EXTERN paging_aperture_verify", PAGING_SPACE)
+        self.assertNotIn("paging_aperture_verify:", PAGING_SPACE)
+        self.assertIn("fn paging_aperture_verify(", APERTURE_REGISTRY_RUST)
+        self.assertIn("EXTERN paging_aperture_table_resolver", PAGING_SPACE)
+        self.assertNotIn("paging_aperture_table_resolver:", PAGING_SPACE)
+        self.assertIn("fn paging_aperture_table_resolver(", APERTURE_REGISTRY_RUST)
         self.assertIn("EXTERN paging_aperture_verify", PAGING_SPACE)
         self.assertNotIn("paging_aperture_verify:", PAGING_SPACE)
         self.assertIn("fn paging_aperture_verify(", APERTURE_REGISTRY_RUST)
