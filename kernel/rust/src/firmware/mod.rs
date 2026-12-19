@@ -7,6 +7,7 @@ pub mod inventory;
 pub mod madt;
 pub mod mcfg;
 pub mod uefi;
+pub mod usable;
 
 /// The bytes of an ACPI table at `table`: empty for null, the 8-byte header
 /// when it does not name a plausible `signature` table of `minimum..=1 MiB`
