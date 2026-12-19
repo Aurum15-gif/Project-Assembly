@@ -72,6 +72,19 @@ mod hardware {
     #[link_section = ".bss.serial_ready"]
     static serial_ready: AtomicU8 = AtomicU8::new(0);
 
+    // Address this exported byte directly. A GOT entry would be outside
+    // the verified exception-path ranges in the flat kernel image.
+    #[inline(always)]
+    fn ready_flag() -> &'static AtomicU8 {
+        let ptr: *const AtomicU8;
+        // SAFETY: RIP-relative address of our permanent aligned static.
+        unsafe {
+            core::arch::asm!("lea {}, [rip + {}]", out(reg) ptr, sym serial_ready,
+                             options(nomem, nostack, preserves_flags));
+            &*ptr
+        }
+    }
+
     struct Com1;
 
     impl Uart for Com1 {
@@ -100,8 +113,8 @@ mod hardware {
     /// Called during kernel startup with exclusive COM1 port access.
     #[no_mangle]
     pub unsafe extern "sysv64" fn arch_serial_init() {
-        serial_ready.store(0, Ordering::Release);
-        serial_ready.store(u8::from(initialize(&mut Com1)), Ordering::Release);
+        ready_flag().store(0, Ordering::Release);
+        ready_flag().store(u8::from(initialize(&mut Com1)), Ordering::Release);
     }
 
     /// # Safety
@@ -109,7 +122,7 @@ mod hardware {
     #[no_mangle]
     #[link_section = ".serial_write"]
     pub unsafe extern "sysv64" fn arch_serial_write(data: *const u8) {
-        if serial_ready.load(Ordering::Acquire) == 1 {
+        if ready_flag().load(Ordering::Acquire) == 1 {
             // SAFETY: caller provides readable storage through the terminator.
             unsafe { emit(&mut Com1, data, None) };
         }
@@ -119,7 +132,7 @@ mod hardware {
     /// Kernel port access and a readable buffer of exactly count bytes.
     #[no_mangle]
     pub unsafe extern "sysv64" fn arch_serial_write_bytes(data: *const u8, count: usize) {
-        if serial_ready.load(Ordering::Acquire) == 1 {
+        if ready_flag().load(Ordering::Acquire) == 1 {
             // SAFETY: caller guarantees the counted range is readable.
             unsafe { emit(&mut Com1, data, Some(count)) };
         }
@@ -129,7 +142,7 @@ mod hardware {
     /// Called only in kernel mode with COM1 port access.
     #[no_mangle]
     pub unsafe extern "sysv64" fn arch_serial_write_hex64(value: u64) {
-        if serial_ready.load(Ordering::Acquire) == 1 {
+        if ready_flag().load(Ordering::Acquire) == 1 {
             hex_line(&mut Com1, value);
         }
     }
