@@ -1,0 +1,8 @@
+M649 — ECAM page-walk validation in Rust
+
+The checked dword reader passes the requested address and page-walk fields
+to Rust. The helper checks translation and effective permissions, accepts
+only 4 KiB and 2 MiB leaves with PAT index 3, and returns the aligned base.
+Full-leaf registry and live UC checks still precede the volatile read.
+Tests cover every PAT index, normalized permission combination, bad sizes
+and translation mismatches. Exact-head Actions results pending.

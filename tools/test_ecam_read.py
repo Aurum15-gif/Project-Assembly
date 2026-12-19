@@ -501,8 +501,7 @@ class EcamReadAssemblyContractTests(unittest.TestCase):
         self.assertIn("test eax, eax\n    jnz .function_error", helper)
 
     def test_complete_leaf_and_pat_bits_are_checked(self) -> None:
-        self.assertIn("(1 << 12)             ; large-page PAT bit", SOURCE)
-        self.assertIn("(1 << 7)              ; 4-KiB PAT bit", SOURCE)
+        # Rust tests cover all eight PAT selectors for each supported leaf size.
         self.assertIn("MMIO_RESOURCE_KIND_ECAM", SOURCE)
         self.assertIn("PAGING_RESULT.page_size", SOURCE)
 
