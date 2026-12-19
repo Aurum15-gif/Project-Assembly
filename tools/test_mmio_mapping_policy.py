@@ -12,7 +12,6 @@ POLICY_ASM = (ROOT / "kernel/mm/paging_map_policy.asm").read_text(encoding="utf-
 COMMIT_ASM = (ROOT / "kernel/mm/paging_commit.asm").read_text(encoding="utf-8")
 FULL_ASM = (ROOT / "kernel/mm/paging_commit_full.asm").read_text(encoding="utf-8")
 ALIAS_ASM = (ROOT / "kernel/mm/paging_alias_guard.asm").read_text(encoding="utf-8")
-AUTH_ASM = (ROOT / "kernel/bus/pcie_ecam_auth.asm").read_text(encoding="utf-8")
 DIRECT_MAP_ASM = (ROOT / "kernel/mm/direct_map_install.asm").read_text(encoding="utf-8")
 BOOT_MAP_ASM = (ROOT / "kernel/mm/boot_map.asm").read_text(encoding="utf-8")
 PAGING_ABI = (ROOT / "include/paging.inc").read_text(encoding="utf-8")
@@ -272,10 +271,7 @@ class MappingPolicySourceContractTests(unittest.TestCase):
         self.assertNotIn("cmp qword [rel paging_global_mutation_lock], 1", ALIAS_ASM)
         self.assertIn("paging_alias_guard_active", ALIAS_ASM)
 
-    def test_ecam_authorizer_uses_the_concrete_alias_guard(self) -> None:
-        self.assertIn("EXTERN paging_alias_guard_callback", AUTH_ASM)
-        self.assertIn("lea rax, [rel paging_alias_guard_callback]", AUTH_ASM)
-
+    # Concrete guard identity is tested by the Rust authorizer fixture.
     def test_boot_and_direct_map_require_registry_context(self) -> None:
         for text in (DIRECT_MAP_ASM, BOOT_MAP_ASM):
             self.assertIn("PAGING_COMMIT_CONTEXT.mmio_registry", text)
