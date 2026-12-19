@@ -83,6 +83,8 @@ M662 ports the read-only APIC INIT/SIPI command planner.
 M664 ports the mapping publication policy gate (`paging_map_policy`).
 M665 ports `ext4_directory` and adds the host Rust harness used by native
 Python tests (`kernel/rust/host-harness`, `tools/rust_harness.py`).
+M666 ports `ext4_extents` (extent lookup, inode record reader, block read
+cache); naked entry shims pass the caller's RBX through to read callbacks.
 
 ## Stage 3 implementation sequence
 

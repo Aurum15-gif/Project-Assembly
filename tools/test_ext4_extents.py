@@ -1,17 +1,14 @@
-"""Run the same ext4 block lookups against the model and the NASM object."""
+"""Run the same ext4 block lookups against the model and the Rust kernel code."""
 
 from __future__ import annotations
 
 import ctypes
 from pathlib import Path
-import platform
 import random
-import shutil
 import struct
-import subprocess
-import tempfile
 import unittest
 
+import rust_harness
 from elf64_model import LINUX_EIO, ext4_map_extent_block, linux_ext4_first_extent_block
 from ext4_model import Ext4InodeReader, Ext4ReadCache
 
@@ -43,18 +40,10 @@ class ExtentLookupTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.native = None
-        if (platform.system() != "Linux" or platform.machine() != "x86_64"
-                or not shutil.which("nasm") or not shutil.which("ld.lld")):
+        # M666: the lookups are Rust; the host harness builds the kernel source.
+        cls.library = rust_harness.load()
+        if cls.library is None:
             return
-        temp = tempfile.TemporaryDirectory()
-        cls.addClassCleanup(temp.cleanup)
-        obj = Path(temp.name) / "extents.o"
-        lib = obj.with_suffix(".so")
-        subprocess.run(["nasm", "-f", "elf64", "-I", str(ROOT) + "/",
-                        str(ROOT / "kernel/fs/ext4_extents.asm"), "-o", str(obj)], check=True)
-        subprocess.run(["ld.lld", "-shared", "-z", "noexecstack", str(obj), "-o", str(lib)],
-                       check=True)
-        cls.library = ctypes.CDLL(str(lib))
         cls.native = cls.library.ext4_map_extent_block
         cls.native.restype = ctypes.c_int64
         cls.native.argtypes = [ctypes.c_void_p, ctypes.c_uint64, ctypes.c_uint64,
@@ -239,7 +228,7 @@ class ExtentLookupTests(unittest.TestCase):
 
     def test_native_rejects_missing_inode_flag_and_callback(self):
         if self.native is None:
-            self.skipTest("native comparisons require x86-64 Linux, NASM and ld.lld")
+            self.skipTest("native comparisons require x86-64 Linux and a Rust toolchain")
         inode = bytearray(128)
         inode[40:100] = node(0, (0, 1, 3))
         self.assertEqual(self.native(None, 0, 40, 4096, READ()), -1)

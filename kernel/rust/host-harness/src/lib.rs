@@ -8,6 +8,9 @@
 #[path = "../../src/fs/ext4_directory.rs"]
 pub mod ext4_directory;
 
+#[path = "../../src/fs/ext4_extents.rs"]
+pub mod ext4_extents;
+
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo) -> ! {
     loop {}
