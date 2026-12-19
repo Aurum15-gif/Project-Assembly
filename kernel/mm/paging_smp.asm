@@ -49,6 +49,7 @@ GLOBAL paging_smp_bsp_root_handoff
 GLOBAL paging_smp_cpu_online
 GLOBAL paging_smp_cpu_set_root
 GLOBAL paging_smp_cpu_offline
+EXTERN paging_smp_invalidate_local
 GLOBAL paging_smp_tlb_shootdown
 GLOBAL paging_smp_tlb_shootdown_poll
 GLOBAL paging_smp_handle_tlb_ipi
@@ -1153,82 +1154,6 @@ paging_smp_cpu_offline:
     pop r12
     pop rbp
     pop rbx
-    ret
-
-; Invalidate translations on the current CPU. RDI=scope, RSI=VA.
-paging_smp_invalidate_local:
-    cmp edi, PAGING_SMP_SCOPE_PAGE
-    je .invalidate_page
-    cmp edi, PAGING_SMP_SCOPE_ROOT
-    je .invalidate_root
-    cmp edi, PAGING_SMP_SCOPE_GLOBAL
-    je .invalidate_global
-    mov eax, PAGING_SMP_STATUS_INVALID
-    ret
-.invalidate_page:
-    invlpg [rsi]
-    mfence
-    xor eax, eax
-    ret
-.invalidate_root:
-    mov rax, cr3
-    btr rax, 63                   ; force a flush even if CR3.NOFLUSH was set
-    mov cr3, rax                  ; reload current PCID/root context
-    mfence
-    xor eax, eax
-    ret
-.invalidate_global:
-    ; With PCID disabled there is only one non-global context: toggle PGE to
-    ; invalidate global translations, then reload CR3 for the non-global set.
-    ; With PCID enabled, a CR3 reload cannot invalidate other PCID contexts;
-    ; require INVPCID type 2 rather than silently providing a partial flush.
-    push rbx
-    mov rax, cr4
-    test rax, (1 << 17)          ; CR4.PCIDE
-    jnz .invalidate_global_pcid
-    mov rbx, rax
-    test rax, (1 << 7)           ; CR4.PGE
-    jz .invalidate_global_reload
-    and rax, ~(1 << 7)
-    mov cr4, rax                 ; transition PGE 1 -> 0 invalidates globals
-.invalidate_global_reload:
-    mov rax, cr3
-    btr rax, 63                  ; bit 63 is reserved when PCIDE=0, harmlessly clear it
-    mov cr3, rax                 ; with PCID disabled, flush all non-global
-    mov rax, rbx
-    test rbx, (1 << 7)
-    jz .invalidate_global_done
-    mov cr4, rax                 ; restore original PGE state
-.invalidate_global_done:
-    mfence
-    pop rbx
-    xor eax, eax
-    ret
-.invalidate_global_pcid:
-    ; CPUID.(EAX=7,ECX=0):EBX[10] advertises INVPCID. Type 2 invalidates
-    ; every context, including global translations. Fail closed otherwise.
-    xor eax, eax
-    cpuid
-    cmp eax, 7
-    jb .invalidate_global_unsupported
-    mov eax, 7
-    xor ecx, ecx
-    cpuid
-    test ebx, (1 << 10)
-    jz .invalidate_global_unsupported
-    sub rsp, 16
-    mov qword [rsp], 0           ; descriptor ignored for type 2
-    mov qword [rsp + 8], 0
-    mov ecx, 2
-    invpcid rcx, [rsp]
-    add rsp, 16
-    mfence
-    pop rbx
-    xor eax, eax
-    ret
-.invalidate_global_unsupported:
-    pop rbx
-    mov eax, PAGING_SMP_STATUS_UNSUPPORTED
     ret
 
 ; Initiate a bounded shootdown. The caller has changed PTE(s) under the

@@ -7,6 +7,7 @@ pub mod manifest;
 pub mod teardown;
 pub mod commit;
 pub mod unmap;
+pub mod smp_invalidate;
 pub mod full;
 pub mod mmio_registry;
 pub mod alias_guard;
