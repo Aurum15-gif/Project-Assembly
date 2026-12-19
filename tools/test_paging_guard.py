@@ -401,6 +401,71 @@ class RustCanonicalRangeTests(unittest.TestCase):
                 self.check_range(base, length, bits, 0)
 
 
+class RustLedgerRangeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        cls.function = None
+        if cls.library is None:
+            return
+        cls.function = cls.library.paging_guard_ledger_range_absent
+        cls.function.argtypes = [ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64]
+        cls.function.restype = ctypes.c_uint32
+
+    def call(self, rows, base, length):
+        if self.function is None:
+            self.skipTest("native x86-64 Linux Rust host harness is required")
+        class Mapping(ctypes.Structure):
+            _fields_ = [
+                ("virtual_base", ctypes.c_uint64),
+                ("physical_base", ctypes.c_uint64),
+                ("page_count", ctypes.c_uint64),
+                ("owner_id", ctypes.c_uint32),
+                ("map_flags", ctypes.c_uint32),
+                ("flags", ctypes.c_uint32),
+                ("reserved", ctypes.c_uint32),
+            ]
+        class SpaceInfo(ctypes.Structure):
+            _fields_ = [
+                ("flags", ctypes.c_uint32),
+                ("last_error", ctypes.c_uint32),
+                ("root_physical", ctypes.c_uint64),
+                ("generation", ctypes.c_uint64),
+                ("mapping_count", ctypes.c_uint32),
+                ("mapping_capacity", ctypes.c_uint32),
+                ("mappings_pointer", ctypes.c_uint64),
+                ("pcid", ctypes.c_uint32),
+                ("level_count", ctypes.c_uint32),
+                ("activation_generation", ctypes.c_uint64),
+                ("table_page_release_failures", ctypes.c_uint32),
+                ("physical_address_bits", ctypes.c_uint32),
+            ]
+        table = (Mapping * max(1, len(rows)))()
+        for index, (virtual_base, page_count) in enumerate(rows):
+            table[index] = Mapping(virtual_base, 0x8000, page_count, 2, 0x1f, 1, 0)
+        info = SpaceInfo(
+            1, 0, 0x1000, 1, len(rows), max(1, len(rows)),
+            ctypes.addressof(table) if rows else 0, 0, 4, 0, 0, 48,
+        )
+        return self.function(ctypes.addressof(info), base, length)
+
+    def test_detects_overlap_but_accepts_adjacent_ranges(self) -> None:
+        rows = [(0x4000, 2)]
+        self.assertEqual(self.call(rows, 0x5000, PAGE), 0)
+        self.assertEqual(self.call(rows, 0x3000, PAGE), 1)
+        self.assertEqual(self.call(rows, 0x6000, PAGE), 1)
+
+    def test_empty_ledger_and_invalid_query_handling(self) -> None:
+        self.assertEqual(self.call([], 0x4000, PAGE), 1)
+        self.assertEqual(self.call([], 0x4000, 0), 0)
+        self.assertEqual(self.call([], U64_MAX - 0x7ff, PAGE), 0)
+
+    def test_corrupt_mapping_rows_fail_closed(self) -> None:
+        self.assertEqual(self.call([(0x4000, 0)], 0x8000, PAGE), 0)
+        self.assertEqual(self.call([(U64_MAX - PAGE + 1, 1)], 0x8000, PAGE), 0)
+        self.assertEqual(self.call([(0x4000, U64_MAX // PAGE + 1)], 0x8000, PAGE), 0)
+
+
 class GuardSourceContractTests(unittest.TestCase):
     def test_guard_request_and_registry_abis_are_fixed(self) -> None:
         self.assertIn("EXTERN paging_guard_canonical_range", PAGING_SPACE)
@@ -451,12 +516,10 @@ class GuardSourceContractTests(unittest.TestCase):
         self.assertIn("cmp dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.rollback_error], AP_TRAMPOLINE_RESOURCE_STATUS_GUARD", block)
         self.assertIn(".map_recover_rollback", block)
 
-    def test_reserve_and_release_reject_any_overlapping_ledger_row(self) -> None:
+    def test_reserve_and_release_use_the_rust_ledger_predicate(self) -> None:
         self.assertGreaterEqual(PAGING_SPACE.count("call paging_guard_ledger_range_absent"), 2)
-        helper = PAGING_SPACE[PAGING_SPACE.index("paging_guard_ledger_range_absent:") : PAGING_SPACE.index("paging_guard_reserve:")]
-        self.assertIn("PAGING_SPACE_MAPPING.virtual_base", helper)
-        self.assertIn("PAGING_SPACE_MAPPING.page_count", helper)
-        self.assertIn(".ledger_range_bad:", helper)
+        self.assertIn("EXTERN paging_guard_ledger_range_absent", PAGING_SPACE)
+        self.assertNotIn("paging_guard_ledger_range_absent:", PAGING_SPACE)
 
     def test_test_is_wired_into_memory_group(self) -> None:
         self.assertEqual(MAKEFILE.count("python3 tools/test_paging_guard.py"), 1)

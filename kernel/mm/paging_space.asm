@@ -38,6 +38,7 @@ DEFAULT REL
 %include "include/page_allocator.inc"
 
 EXTERN paging_guard_canonical_range
+EXTERN paging_guard_ledger_range_absent
 EXTERN paging_walk_virtual
 EXTERN paging_global_mutation_lock
 EXTERN paging_global_lock_try_acquire
@@ -290,45 +291,7 @@ paging_guard_check_range:
     mov eax, PAGING_ERROR_GUARD_REGISTRY
     ret
 
-; RDI=PAGING_SPACE_INFO *, RSI=virtual base, RDX=byte length.
-; EAX=1 only when no lifecycle-ledger row overlaps the complete interval.
-; Caller has already structurally validated the ledger and serializes mutation.
-paging_guard_ledger_range_absent:
-    test rdi, rdi
-    jz .ledger_range_bad
-    test rdx, rdx
-    jz .ledger_range_bad
-    mov r8, rsi
-    mov r9, rdx
-    add r9, r8
-    jc .ledger_range_bad
-    mov r10d, [rdi + PAGING_SPACE_INFO.mapping_count]
-    mov r11, [rdi + PAGING_SPACE_INFO.mappings_pointer]
-    xor esi, esi
-.ledger_range_loop:
-    cmp esi, r10d
-    jae .ledger_range_clear
-    mov eax, esi
-    imul rax, PAGING_SPACE_MAPPING_size
-    add rax, r11
-    mov rcx, [rax + PAGING_SPACE_MAPPING.virtual_base]
-    mov rdx, [rax + PAGING_SPACE_MAPPING.page_count]
-    shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT
-    add rdx, rcx
-    jc .ledger_range_bad
-    cmp rcx, r9
-    jae .ledger_range_next
-    cmp r8, rdx
-    jb .ledger_range_bad
-.ledger_range_next:
-    inc esi
-    jmp .ledger_range_loop
-.ledger_range_clear:
-    mov eax, 1
-    ret
-.ledger_range_bad:
-    xor eax, eax
-    ret
+; paging_guard_ledger_range_absent is implemented in Rust (kernel/rust/src/mm/guard_ledger.rs).
 
 ; RDI=PAGING_SPACE_INFO *, RSI=PAGING_SPACE_CONTEXT *,
 ; RDX=PAGING_GUARD_RESERVATION *. Reserves one absent guard page and binds it
