@@ -135,6 +135,11 @@ is not part of this fixed-vector transport.
 
 ## Shootdown protocol
 
+Rust module `mm::smp_invalidate` executes the local flush after the handler
+validates the request. Successful flushes finish with MFENCE before the
+handler publishes its acknowledgement. Unsupported global flushes fail
+without substituting a single-context reload.
+
 The caller holds the owner-verified global lock with IF=0 and has already made
 the PTE changes under that same lock. A monotonic 64-bit generation is written
 to the shared request record and to every target CPU mailbox before dispatch.

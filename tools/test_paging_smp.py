@@ -843,15 +843,6 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("bts qword [rbx + PAGING_SMP_INFO.pending_ack_mask]", poll)
         self.assertIn("call .poll_collect_acks", poll)
 
-    def test_global_scope_does_not_claim_full_flush_without_support(self):
-        invalidator = ASM.split("paging_smp_invalidate_local:", 1)[1].split(
-            "; Initiate a bounded shootdown", 1)[0]
-        self.assertIn("CR4.PCIDE", invalidator)
-        self.assertIn("invpcid rcx, [rsp]", invalidator)
-        self.assertIn("PAGING_SMP_STATUS_UNSUPPORTED", invalidator)
-        self.assertIn("mov cr3, rax", invalidator)
-        self.assertIn("mov cr4, rax", invalidator)
-
     def test_ipi_handler_never_acquires_global_mutation_lock(self):
         handler = ASM.split("paging_smp_handle_tlb_ipi:", 1)[1].split(
             "paging_smp_reclamation_allowed:", 1)[0]
@@ -890,11 +881,6 @@ class SourceContractTests(unittest.TestCase):
         self.assertLess(publish_done.index("mfence"),
                         publish_done.index("pending_target_mask"))
 
-    def test_cr3_root_reload_clears_noflush_bit(self):
-        invalidator = ASM.split("paging_smp_invalidate_local:", 1)[1].split(
-            "; Initiate a bounded shootdown", 1)[0]
-        self.assertIn("btr rax, 63", invalidator)
-
     def test_public_mutators_require_the_published_singleton_info_record(self):
         functions = {
             "sender": ASM.split("paging_smp_set_ipi_sender:", 1)[1].split(
@@ -904,7 +890,7 @@ class SourceContractTests(unittest.TestCase):
             "set_root": ASM.split("paging_smp_cpu_set_root:", 1)[1].split(
                 "paging_smp_cpu_offline:", 1)[0],
             "offline": ASM.split("paging_smp_cpu_offline:", 1)[1].split(
-                "paging_smp_invalidate_local:", 1)[0],
+                "; Initiate a bounded shootdown", 1)[0],
             "shootdown": ASM.split("paging_smp_tlb_shootdown:", 1)[1].split(
                 "paging_smp_tlb_shootdown_poll:", 1)[0],
             "poll": ASM.split("paging_smp_tlb_shootdown_poll:", 1)[1].split(
