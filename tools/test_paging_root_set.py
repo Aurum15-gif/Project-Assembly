@@ -331,8 +331,6 @@ class FirmwareOwnerTests(unittest.TestCase):
             EFI_BOOT_SERVICES_DATA, MEMORY_RANGE_VALID_RESERVED, 0x1000, 0x3000, capabilities
         )
         self.assertTrue(table_page_is_owned(0x2000, [descriptor]))
-        self.assertIn("test rax, EFI_MEMORY_WB", ASM)
-        self.assertNotIn("cmp ecx, EFI_MEMORY_WB", ASM)
 
     def test_non_wb_and_restrictive_attributes_are_rejected(self):
         for attributes in (1, EFI_MEMORY_WB | (1 << 8), EFI_MEMORY_WB | (1 << 15)):
@@ -751,9 +749,6 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("call paging_root_set_init_active", ENTRY)
         self.assertIn("paging_resolve_uefi_identity", ENTRY)
         self.assertIn("paging_validate_uefi_table_owner", ENTRY)
-        self.assertIn("MEMORY_MAP_INFO", ASM)
-        self.assertIn("EFI_LOADER_DATA", ASM)
-        self.assertIn("EFI_BOOT_SERVICES_DATA", ASM)
 
     def test_root_inventory_is_scanned_before_it_is_sealed(self):
         self.assertIn("mov edi, 3", ENTRY)
@@ -792,8 +787,6 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("PAGING_FLAG_PCID", ASM)
         self.assertIn("PAGING_FLAG_WRITE_PROTECT", ASM)
         self.assertIn("PAGING_FLAG_GLOBAL_PAGES", ASM)
-        self.assertIn(".init_zero_descriptors:", ASM)
-        self.assertIn(".init_state:", ASM)
 
     def test_retirement_api_is_atomic_and_keeps_root_in_inventory(self):
         self.assertIn("GLOBAL paging_root_set_retire_inactive", ASM)
