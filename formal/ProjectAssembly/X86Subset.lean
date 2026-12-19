@@ -58,6 +58,8 @@ inductive Instr where
   | cmpR64Imm (r v : Nat)          -- REX.W 83 /7 ib, mod=11, sign-extended
   | jcc32 (c : Cond) (rel : Nat)   -- 0F 8x cd; offsets taken mod 2^32
   | cmpMImm (base disp imm width : Nat) -- [REX.W] 83 /7 mem ib: width 4 or 8 bytes
+  | cmpR32Imm32 (r imm : Nat)            -- 81 /7 id, mod=11
+  | cmpM32R32 (base disp src : Nat)      -- 39 /r, memory: cmp dword [base+disp], r32
   | pushImm (v : Nat)             -- 6A ib / 68 id, sign-extended
   | jmpRel32 (rel : Nat)          -- E9 cd; offsets are taken mod 2^32
   | push (r : Nat)                -- 50+r
@@ -169,6 +171,14 @@ def decodeLegacy : List Nat → Option (Instr × Nat)
       else none
   | 0x29 :: m :: _ =>
       if isRegDirect m then some (.subR32R32 (modrmRm m) (modrmReg m), 2) else none
+  | 0x39 :: m :: rest =>
+      if isRegDirect m then none
+      else match memOperand m rest 0 with
+        | some (base, disp, extra) => some (.cmpM32R32 base disp (modrmReg m), 2 + extra)
+        | none => none
+  | 0x81 :: m :: i0 :: i1 :: i2 :: i3 :: _ =>
+      if isRegDirect m ∧ modrmReg m = 7 then some (.cmpR32Imm32 (modrmRm m) (le32 i0 i1 i2 i3), 6)
+      else none
   | 0x89 :: m :: rest =>
       if isRegDirect m then some (.movR32R32 (modrmRm m) (modrmReg m), 2)
       else match memOperand m rest 0 with
@@ -390,6 +400,13 @@ def step (code : List Nat) (s : State) : State :=
       let a := readLE s.mem addr width
       let b := imm % 2 ^ (8 * width)
       { s with zf := decide (a = b), cf := decide (a < b), pc := next }
+    | .cmpR32Imm32 r imm =>
+      let a := s.reg r % W32
+      { s with zf := decide (a = imm), cf := decide (a < imm), pc := next }
+    | .cmpM32R32 base disp src =>
+      let a := readLE s.mem ((s.reg base % W64 + disp) % W64) 4
+      let b := s.reg src % W32
+      { s with zf := decide (a = b), cf := decide (a < b), pc := next }
     | .jcc32 c rel => { s with pc := if taken c s then (next + rel) % 2 ^ 32 else next }
     | .pushImm v =>
       let sp := (s.reg 4 % W64 + W64 - 8) % W64
@@ -415,6 +432,17 @@ def entry (reg : Nat → Nat) (zf cf : Bool) (mem : ByteMemory := fun _ => 0) : 
 
 @[simp] theorem mod_W64_lt (x : Nat) : x % W64 < 18446744073709551616 :=
   Nat.mod_lt _ (by decide)
+
+/-- Little-endian reads of byte-valued memory stay within their width. -/
+theorem readLE_lt (m : ByteMemory) (h : ∀ a, m a < 256) :
+    ∀ (w a : Nat), readLE m a w < 256 ^ w
+  | 0, a => by simp [readLE]
+  | w + 1, a => by
+    simp only [readLE]
+    rw [Nat.pow_succ]
+    have h1 := readLE_lt m h w (a + 1)
+    have h2 := h a
+    omega
 
 /-- An 8-byte push followed by an 8-byte load of the same slot. -/
 theorem read_pushed (m : ByteMemory) (sp v : Nat) (hv : v < 18446744073709551616) :
