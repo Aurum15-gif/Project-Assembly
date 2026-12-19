@@ -414,9 +414,19 @@ fn record_mismatch(expected: u32, actual: u32, index: u32) {
     }
     // SAFETY: serialized AP initialization owns the three diagnostic words.
     unsafe {
-        ap_trampoline_resources_init_debug_zero_expected = expected;
-        ap_trampoline_resources_init_debug_zero_actual = actual;
-        ap_trampoline_resources_init_debug_zero_index = index;
+        // Direct RIP-relative stores keep external data out of the flat image's GOT.
+        core::arch::asm!(
+            "mov [rip + {want}], {expected:e}",
+            "mov [rip + {got}], {actual:e}",
+            "mov [rip + {slot}], {index:e}",
+            want = sym ap_trampoline_resources_init_debug_zero_expected,
+            got = sym ap_trampoline_resources_init_debug_zero_actual,
+            slot = sym ap_trampoline_resources_init_debug_zero_index,
+            expected = in(reg) expected,
+            actual = in(reg) actual,
+            index = in(reg) index,
+            options(nostack, preserves_flags),
+        );
     }
 }
 
