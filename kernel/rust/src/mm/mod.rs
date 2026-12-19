@@ -18,3 +18,6 @@ pub mod direct_map_resolver;
 pub mod direct_map_address;
 pub mod direct_map_cache;
 pub mod direct_map_build;
+pub mod bucket_delta;
+pub mod direct_map_estimate;
+pub mod direct_map_install;

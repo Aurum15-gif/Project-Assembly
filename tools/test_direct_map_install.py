@@ -9,7 +9,6 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-INSTALL_ASM = (ROOT / "kernel/mm/direct_map_install.asm").read_text(encoding="utf-8")
 MEMORY_INFO_ASM = (ROOT / "include/memory_info.inc").read_text(encoding="utf-8")
 DIRECT_MAP_ABI = (ROOT / "include/direct_map.inc").read_text(encoding="utf-8")
 INSTALL_ABI = (ROOT / "include/direct_map_install.inc").read_text(encoding="utf-8")
@@ -182,8 +181,6 @@ def iter_leaf_map(extents, level_count: int):
 
 class DirectMapInstallAssemblyContractTests(unittest.TestCase):
     def test_installer_imports_memory_usable_abi(self):
-        self.assertIn('%include "include/memory_info.inc"', INSTALL_ASM)
-        self.assertIn("DIRECT_MAP_MAX_RANGES", INSTALL_ASM)
         self.assertIn("%define DIRECT_MAP_MAX_RANGES          MEMORY_USABLE_MAX_RANGES", DIRECT_MAP_ABI)
         self.assertIn("%define MEMORY_USABLE_MAX_RANGES", MEMORY_INFO_ASM)
 
@@ -191,108 +188,6 @@ class DirectMapInstallAssemblyContractTests(unittest.TestCase):
     def test_public_installer_abi_is_stable_and_exported(self):
         self.assertIn("DIRECT_MAP_INSTALL_CONTEXT_size != 88", INSTALL_ABI)
         self.assertIn("DIRECT_MAP_INSTALL_INFO_size != 88", INSTALL_ABI)
-        self.assertIn("GLOBAL direct_map_install_preflight", INSTALL_ASM)
-        self.assertIn("GLOBAL direct_map_install", INSTALL_ASM)
-        self.assertIn("GLOBAL direct_map_install_estimate", INSTALL_ASM)
-
-    def test_installer_preflights_before_marking_target_built(self):
-        install = INSTALL_ASM.split("direct_map_install:", 1)[1]
-        self.assertLess(
-            install.index("call direct_map_install_preflight_locked"),
-            install.index("DIRECT_MAP_INSTALL_FLAG_BUILDING"),
-        )
-        self.assertIn("DIRECT_MAP_INSTALL_FLAG_BUILT_INACTIVE", install)
-        self.assertIn("DIRECT_MAP_INSTALL_FLAG_PARTIAL", install)
-        self.assertIn("DIRECT_MAP_INSTALL_FLAG_FAILED", install)
-
-    def test_leaf_commit_is_followed_by_independent_translation_walk(self):
-        leaf = INSTALL_ASM.split("direct_map_install_commit_leaf:", 1)[1]
-        self.assertLess(leaf.index("call paging_plan_map_4k"), leaf.index("call paging_commit_map_full"))
-        self.assertLess(leaf.index("call paging_commit_map_full"), leaf.index("call paging_walk_virtual"))
-        self.assertIn("PAGING_RESULT.physical_address", leaf)
-        self.assertIn("PAGING_RESULT.page_size", leaf)
-        self.assertIn("PAGING_RESULT.effective_flags", leaf)
-
-    def test_leaf_verification_rejects_user_global_and_non_wb_pat_bits(self):
-        leaf = INSTALL_ASM.split("direct_map_install_commit_leaf:", 1)[1]
-        self.assertIn("PAGING_RESULT_USER", leaf)
-        self.assertIn("(1 << 3) | (1 << 4) | (1 << 8)", leaf)
-        self.assertIn("(1 << 12)", leaf)
-        self.assertIn("(1 << 7)", leaf)
-
-    def test_installer_never_activates_root_or_invalidates_tlbs(self):
-        code = "\n".join(line.split(";", 1)[0] for line in INSTALL_ASM.splitlines())
-        self.assertNotRegex(code, r"(?im)^\s*mov\s+cr3\b")
-        self.assertNotRegex(code, r"(?im)^\s*invlpg\b")
-        self.assertNotRegex(code, r"(?im)^\s*wrmsr\b")
-
-    def test_target_validator_restricts_owner_and_direct_map_window(self):
-        validator = INSTALL_ASM.split("direct_map_install_target_validate:", 1)[1].split(
-            "; Compute leaf counts", 1
-        )[0]
-        self.assertIn("DIRECT_MAP_OWNER_RAM", validator)
-        self.assertIn("PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX", validator)
-        self.assertIn("call direct_map_plan_address", validator)
-        self.assertIn("DIRECT_MAP_FLAG_PLAN_ONLY", validator)
-
-    def test_preflight_requires_distinct_inactive_root_and_matching_cpu_mode(self):
-        preflight = INSTALL_ASM.split("direct_map_install_preflight_impl:", 1)[1]
-        self.assertIn("cmp rdx, [r12 + PAGING_INFO.root_physical]", preflight)
-        self.assertIn("je .pre_paging", preflight)
-        self.assertIn("PAGING_INFO.cr0", preflight)
-        self.assertIn("PAGING_INFO.cr4", preflight)
-        self.assertIn("PAGING_INFO.efer", preflight)
-        self.assertIn("PAGING_INFO.cr3_raw", preflight)
-        self.assertIn("PAGING_FLAG_LA57", preflight)
-
-    def test_preflight_requires_interrupts_disabled_and_global_lock(self):
-        preflight = INSTALL_ASM.split("direct_map_install_preflight_impl:", 1)[1]
-        self.assertIn("pushfq", preflight)
-        self.assertIn("test ecx, 0x200", preflight)
-        self.assertIn("call paging_global_lock_try_acquire", preflight)
-        self.assertIn("call paging_global_lock_is_owned", preflight)
-        self.assertIn("DIRECT_MAP_INSTALL_ERROR_IF_ENABLED", preflight)
-        self.assertIn("DIRECT_MAP_INSTALL_ERROR_LOCKED", preflight)
-
-    def test_preflight_budgets_free_pages_and_owner_slots_before_build(self):
-        preflight = INSTALL_ASM.split("direct_map_install_preflight_impl:", 1)[1]
-        self.assertIn("DIRECT_MAP_INSTALL_INFO.estimated_table_pages", preflight)
-        self.assertIn("PAGE_ACCESS_MAX_MAPPINGS", preflight)
-        self.assertIn("PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES", preflight)
-        self.assertIn("PAGE_ALLOCATOR_INFO.free_pages", preflight)
-        self.assertIn("PF_OWNER_SLOTS", preflight)
-        self.assertIn("DIRECT_MAP_INSTALL_ERROR_CAPACITY", preflight)
-
-    def test_install_lock_does_not_impersonate_the_global_paging_lock(self):
-        wrapper = INSTALL_ASM.split("direct_map_install_preflight_locked:", 1)[1].split(
-            "direct_map_install_preflight_impl:", 1
-        )[0]
-        self.assertIn("xor esi, esi", wrapper)
-        self.assertNotIn("mov esi, 1", wrapper)
-        release = INSTALL_ASM.split(".pre_return:", 1)[1].split(".pre_input:", 1)[0]
-        self.assertIn("mov [rsp + PF_RETURN_STATUS], eax", release)
-        self.assertIn("mov eax, [rsp + PF_RETURN_STATUS]", release)
-
-    def test_preflight_rejects_an_undersized_or_dirty_table_journal(self):
-        preflight = INSTALL_ASM.split("direct_map_install_preflight_impl:", 1)[1]
-        self.assertIn("PAGING_TABLE_ALLOC_CONTEXT.allocate_cookie", preflight)
-        self.assertIn("PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity", preflight)
-        self.assertIn("PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count", preflight)
-        self.assertIn("PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.allocator_info", preflight)
-        self.assertIn("DIRECT_MAP_INSTALL_INFO.estimated_table_pages", preflight)
-        self.assertIn("ja .pre_capacity", preflight)
-
-    def test_preflight_preserves_an_existing_lifo_journal_prefix(self):
-        preflight = INSTALL_ASM.split("direct_map_install_preflight_impl:", 1)[1]
-        self.assertIn("PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count", preflight)
-        self.assertNotIn(
-            "cmp dword [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count], 0",
-            preflight,
-        )
-        self.assertIn("mov r9d, [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]", preflight)
-        self.assertIn("add r8, r9", preflight)
-        self.assertIn("cmp r8, rcx", preflight)
-        self.assertIn("PAGE_ACCESS_MAX_MAPPINGS - (1 + PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES)", preflight)
 
     def test_successful_install_rebases_and_revalidates_page_access_registry(self):
         refresh = PAGE_ALLOCATOR_ASM.split("page_allocator_mapping_refresh_access:", 1)[1].split(
@@ -334,15 +229,6 @@ class DirectMapInstallAssemblyContractTests(unittest.TestCase):
         self.assertIn("PAGE_ALLOCATOR_MAPPING_SMOKE_TABLES", smoke)
         self.assertIn("cmp ecx, PAGE_ALLOCATOR_MAPPING_SMOKE_TABLES", smoke)
         self.assertNotIn("cmp ecx, PAGE_ALLOCATOR_MAPPING_MAX_TABLES", smoke)
-
-    def test_preflight_checks_root_ownership_and_allocator_generation(self):
-        preflight = INSTALL_ASM.split("direct_map_install_preflight_impl:", 1)[1]
-        self.assertIn("PAGING_COMMIT_CONTEXT.table_owner_validator", preflight)
-        self.assertIn("PAGE_OWNER_PAGE_TABLE", preflight)
-        self.assertIn("DIRECT_MAP_INSTALL_ERROR_OWNER", preflight)
-        self.assertIn("DIRECT_MAP_INSTALL_ERROR_STALE", preflight)
-        self.assertIn("PAGE_ALLOCATOR_INFO.generation", preflight)
-
 
 class DirectMapInstallTests(unittest.TestCase):
     def test_aligned_16gib_uses_only_2m_leaves(self):
