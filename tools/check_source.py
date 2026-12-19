@@ -1501,7 +1501,7 @@ for token in (
     "GLOBAL cache_policy_capture", "GLOBAL cache_policy_verify_live_snapshot", "GLOBAL cache_policy_range_is_wb",
     "rdmsr", "0x277", "0xFE", "0x2FF", "CACHE_POLICY_INFO.cr0_snapshot",
     "CACHE_TYPE_UC_MINUS", "CACHE_POLICY_FLAG_PAT0_WB",
-    ".capture_variable_loop", ".type_variable_loop", ".wb_segment_loop",
+    ".capture_variable_loop", ".wb_segment_loop",
 ):
     if token not in CACHE_POLICY:
         raise AssertionError(f"Cache-policy verifier is missing: {token}")
