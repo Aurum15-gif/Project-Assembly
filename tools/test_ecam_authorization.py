@@ -7,7 +7,7 @@ from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = (ROOT / "kernel/bus/pcie_ecam_auth.asm").read_text(encoding="utf-8")
+SOURCE = (ROOT / "kernel/rust/src/bus/pcie_ecam_auth.rs").read_text(encoding="utf-8")
 ABI = (ROOT / "include/pcie_ecam_auth.inc").read_text(encoding="utf-8")
 BUILD = (ROOT / "build.sh").read_text(encoding="utf-8")
 MAKEFILE = (ROOT / "Makefile").read_text(encoding="utf-8")
@@ -200,21 +200,7 @@ class EcamAuthorizationReferenceTests(unittest.TestCase):
         status, claimed = authorize_resource(registry=registry)
         self.assertEqual((status, claimed), (CLAIM_BASE + 2, False))
 
-    def test_guard_order_is_begin_claim_end(self) -> None:
-        source = SOURCE
-        begin = source.index("mov rdi, PCIE_ECAM_ALIAS_GUARD_BEGIN")
-        claim = source.index("call mmio_registry_claim")
-        end = source.index("mov rdi, PCIE_ECAM_ALIAS_GUARD_END")
-        self.assertLess(begin, claim)
-        self.assertLess(claim, end)
-
-    def test_preflights_precede_guard_and_claim(self) -> None:
-        uc = SOURCE.index("call pcie_ecam_validate_uc_aperture")
-        ownership = SOURCE.index("call pcie_ecam_validate_resource_ownership")
-        begin = SOURCE.index("mov rdi, PCIE_ECAM_ALIAS_GUARD_BEGIN")
-        self.assertLess(uc, ownership)
-        self.assertLess(ownership, begin)
-
+    # Rust transaction tests exercise preflight order and guard release.
     def test_auth_context_abi_size_and_callback_contract_are_documented(self) -> None:
         self.assertIn("struc PCIE_ECAM_AUTH_CONTEXT", ABI)
         self.assertIn("PCIE_ECAM_AUTH_CONTEXT_size != 80", ABI)
@@ -231,9 +217,7 @@ class EcamAuthorizationReferenceTests(unittest.TestCase):
         self.assertNotIn("pcie_ecam_authorize_resource", STARTUP)
 
     def test_build_manifest_links_authorizer_in_both_kernel_outputs(self) -> None:
-        self.assertIn('"$ROOT/kernel/bus/pcie_ecam_auth.asm"', BUILD)
-        self.assertIn('"$BUILD/obj/kernel-pcie-ecam-auth.o"', BUILD)
-        self.assertGreaterEqual(BUILD.count('"$BUILD/obj/kernel-pcie-ecam-auth.o"'), 2)
+        self.assertEqual(BUILD.count('"$BUILD/obj/kernel-rust.a"'), 3)
 
     def test_firmware_validation_runs_this_suite(self) -> None:
         self.assertIn("python3 tools/test_ecam_authorization.py", MAKEFILE)

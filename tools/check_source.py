@@ -1983,35 +1983,17 @@ print("BSP Local APIC: exact UC MMIO ownership and xAPIC mapping target are vali
 
 # PCIe ECAM authorization composes every earlier preflight with the exclusive
 # resource registry under a caller-provided global alias/map-mutation guard.
-PCIE_ECAM_AUTH = (ROOT / "kernel/bus/pcie_ecam_auth.asm").read_text()
+PCIE_ECAM_AUTH = (ROOT / "kernel/rust/src/bus/pcie_ecam_auth.rs").read_text()
 PCIE_ECAM_AUTH_ABI = (ROOT / "include/pcie_ecam_auth.inc").read_text()
-if "kernel/bus/pcie_ecam_auth.asm" not in BUILD or "kernel-pcie-ecam-auth.o" not in BUILD:
-    raise AssertionError("PCIe ECAM authorization transaction is not assembled and linked")
-if BUILD.count('"$BUILD/obj/kernel-pcie-ecam-auth.o"') != 3:
-    raise AssertionError("PCIe ECAM authorization transaction must be linked into both kernel outputs")
-for token in (
-    "GLOBAL pcie_ecam_authorize_resource",
-    "call pcie_ecam_validate_uc_aperture",
-    "call pcie_ecam_validate_resource_ownership",
-    "PCIE_ECAM_ALIAS_GUARD_BEGIN",
-    "call mmio_registry_claim",
-    "PCIE_ECAM_ALIAS_GUARD_END",
-):
-    if token not in PCIE_ECAM_AUTH:
-        raise AssertionError(f"PCIe ECAM authorization is missing transaction step: {token}")
-_auth_uc = PCIE_ECAM_AUTH.index("call pcie_ecam_validate_uc_aperture")
-_auth_ownership = PCIE_ECAM_AUTH.index("call pcie_ecam_validate_resource_ownership")
-_auth_begin = PCIE_ECAM_AUTH.index("mov rdi, PCIE_ECAM_ALIAS_GUARD_BEGIN")
-_auth_claim = PCIE_ECAM_AUTH.index("call mmio_registry_claim")
-_auth_end = PCIE_ECAM_AUTH.index("mov rdi, PCIE_ECAM_ALIAS_GUARD_END")
-if not (_auth_uc < _auth_ownership < _auth_begin < _auth_claim < _auth_end):
-    raise AssertionError("PCIe ECAM authorization checks/claim/guard are not ordered")
+# Transaction order and guard identity are exercised by Rust unit tests.
+if BUILD.count('"$BUILD/obj/kernel-rust.a"') != 3:
+    raise AssertionError("Rust kernel archive must be linked into both outputs")
 if "PCIE_ECAM_AUTH_CONTEXT_size != 80" not in PCIE_ECAM_AUTH_ABI:
     raise AssertionError("PCIe ECAM authorization context ABI size changed")
 if "pcie_ecam_authorize_resource" in KERNEL:
     raise AssertionError("PCIe ECAM authorization must remain disconnected from startup")
-PCIE_ECAM_AUTH_CODE = "\n".join(line.split(";", 1)[0] for line in PCIE_ECAM_AUTH.splitlines())
-for forbidden in (r"\bin\s+", r"\bout\s+", r"\brdmsr\b", r"\bwrmsr\b", r"\bmov\s+cr[0-4]\s*,", r"\binvlpg\b", r"\bpaging_commit_map", r"\bpci_(?:read|write)"):
+PCIE_ECAM_AUTH_CODE = "\n".join(line.split("//", 1)[0] for line in PCIE_ECAM_AUTH.splitlines())
+for forbidden in (r'"\s*(?:in|out)\s+', r"\brdmsr\b", r"\bwrmsr\b", r"\bmov\s+cr[0-4]\s*,", r"\binvlpg\b", r"\bpaging_commit_map", r"\bpci_(?:read|write)"):
     if re.search(forbidden, PCIE_ECAM_AUTH_CODE, re.IGNORECASE):
         raise AssertionError(f"PCIe ECAM authorization must not map or access hardware: {forbidden}")
 if "tools/test_ecam_authorization.py" not in MAKEFILE:

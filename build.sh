@@ -196,9 +196,6 @@ nasm -f elf64 -I "$ROOT/" \
     "$ROOT/kernel/mm/mmio_registry.asm" \
     -o "$BUILD/obj/kernel-mmio-registry.o"
 nasm -f elf64 -I "$ROOT/" \
-    "$ROOT/kernel/bus/pcie_ecam_auth.asm" \
-    -o "$BUILD/obj/kernel-pcie-ecam-auth.o"
-nasm -f elf64 -I "$ROOT/" \
     "$ROOT/kernel/bus/pcie_ecam_read.asm" \
     -o "$BUILD/obj/kernel-pcie-ecam-read.o"
 nasm -f elf64 -I "$ROOT/" \
@@ -226,7 +223,7 @@ ld.lld -T "$ROOT/kernel/linker.ld" --oformat=binary \
     "$BUILD/obj/kernel-paging-commit.o" "$BUILD/obj/kernel-paging-commit-full.o" \
     "$BUILD/obj/kernel-paging-space.o" "$BUILD/obj/kernel-paging-unmap.o" "$BUILD/obj/kernel-paging-teardown.o" "$BUILD/obj/kernel-boot-map.o" "$BUILD/obj/kernel-address-space-build.o" \
     \
-    "$BUILD/obj/kernel-mmio-registry.o" "$BUILD/obj/kernel-pcie-ecam-auth.o" "$BUILD/obj/kernel-pcie-ecam-read.o" "$BUILD/obj/kernel-aml.o" \
+    "$BUILD/obj/kernel-mmio-registry.o" "$BUILD/obj/kernel-pcie-ecam-read.o" "$BUILD/obj/kernel-aml.o" \
     "$BUILD/obj/kernel-rust.a"
 
 printf '[7/7] Linking relocation-preserving kernel ELF...\n'
@@ -239,7 +236,7 @@ ld.lld -T "$ROOT/kernel/linker.ld" --emit-relocs \
     "$BUILD/obj/kernel-paging-commit.o" "$BUILD/obj/kernel-paging-commit-full.o" \
     "$BUILD/obj/kernel-paging-space.o" "$BUILD/obj/kernel-paging-unmap.o" "$BUILD/obj/kernel-paging-teardown.o" "$BUILD/obj/kernel-boot-map.o" "$BUILD/obj/kernel-address-space-build.o" \
     \
-    "$BUILD/obj/kernel-mmio-registry.o" "$BUILD/obj/kernel-pcie-ecam-auth.o" "$BUILD/obj/kernel-pcie-ecam-read.o" "$BUILD/obj/kernel-aml.o" \
+    "$BUILD/obj/kernel-mmio-registry.o" "$BUILD/obj/kernel-pcie-ecam-read.o" "$BUILD/obj/kernel-aml.o" \
     "$BUILD/obj/kernel-rust.a"
 python3 "$ROOT/tools/check_relocations.py" "$BUILD/kernel-reloc.elf"
 
