@@ -25,11 +25,6 @@ class PositionIndependenceTests(unittest.TestCase):
         self.assertEqual(result.header_offset_fields, 2)
         self.assertGreaterEqual(result.checked_symbol_operands, 2)
 
-    def test_direct_map_callback_is_materialized_as_runtime_address(self) -> None:
-        source = (ROOT / "kernel/mm/direct_map_install.asm").read_text(encoding="utf-8")
-        self.assertIn("lea rdx, [rel direct_map_install_target_validate]", source)
-        self.assertNotIn("mov rdx, direct_map_install_target_validate", source)
-
     def test_missing_default_rel_is_rejected(self) -> None:
         result = scan_sources({"kernel/test.asm": "bits 64\nsection .text\nentry:\n    ret\n"})
         self.assertTrue(any("missing DEFAULT REL" in error for error in result.errors))

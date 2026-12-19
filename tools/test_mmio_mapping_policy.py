@@ -7,7 +7,6 @@ from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-DIRECT_MAP_ASM = (ROOT / "kernel/mm/direct_map_install.asm").read_text(encoding="utf-8")
 BOOT_MAP_ASM = (ROOT / "kernel/mm/boot_map.asm").read_text(encoding="utf-8")
 PAGING_ABI = (ROOT / "include/paging.inc").read_text(encoding="utf-8")
 BUILD = (ROOT / "build.sh").read_text(encoding="utf-8")
@@ -214,8 +213,8 @@ class MappingPolicyReferenceTests(unittest.TestCase):
 
 class MappingPolicySourceContractTests(unittest.TestCase):
     # Concrete guard identity is tested by the Rust authorizer fixture.
-    def test_boot_and_direct_map_require_registry_context(self) -> None:
-        for text in (DIRECT_MAP_ASM, BOOT_MAP_ASM):
+    def test_boot_map_requires_registry_context(self) -> None:
+        for text in (BOOT_MAP_ASM,):
             self.assertIn("PAGING_COMMIT_CONTEXT.mmio_registry", text)
             self.assertIn("PAGING_COMMIT_CONTEXT.mmio_handle", text)
             self.assertIn("PAGING_COMMIT_CONTEXT.cache_policy", text)

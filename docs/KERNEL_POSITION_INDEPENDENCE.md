@@ -47,17 +47,12 @@ register memory expressions. It also checks the zero-origin linker script and
 the loader's base-plus-entry-offset handoff. `tools/test_position_independence.py`
 contains regression tests for accepted and rejected forms.
 
-Milestone 50 found and corrected a runtime-pointer construction defect in
-`kernel/mm/direct_map_install.asm`. The target-validator callback was loaded
-with `mov rdx, direct_map_install_target_validate`, which embeds the link-time
-image offset. It now uses:
-
-```nasm
-lea rdx, [rel direct_map_install_target_validate]
-```
-
-This opt-in installer path is not invoked during startup, but the old value
-would fail its callback identity check when the kernel load base was nonzero.
+Runtime callback addresses must be computed RIP-relatively, never embedded as
+link-time image offsets. The direct-map installer (now Rust,
+`kernel/rust/src/mm/direct_map_install.rs`) compares the edit context's target
+validator against the address of `direct_map_install_target_validate`, which it
+takes with a `lea ..., [rip + ...]`, so the identity check holds at any kernel
+load base.
 
 ## Validation boundary
 
