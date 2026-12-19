@@ -78,18 +78,32 @@ unsafe fn inspect(read: impl FnOnce(Manifest<'_>) -> Option<u64>) -> ManifestRes
         static mut paging_alias_manifest_hash: [u64; SLOTS];
         fn paging_global_lock_is_owned() -> u32;
     }
+    // External BSS references must be RIP-relative in the flat image.
+    let ready: *const core::sync::atomic::AtomicU32;
+    let generation: *const u64;
+    let count: *const u32;
+    let slots: *const [u64; SLOTS];
+    // SAFETY: compute addresses only. The assembly symbols are aligned BSS objects.
+    unsafe {
+        core::arch::asm!(
+            "lea {}, [rip + {}]", "lea {}, [rip + {}]",
+            "lea {}, [rip + {}]", "lea {}, [rip + {}]",
+            out(reg) ready, sym paging_alias_manifest_ready,
+            out(reg) generation, sym paging_alias_manifest_generation,
+            out(reg) count, sym paging_alias_manifest_count,
+            out(reg) slots, sym paging_alias_manifest_hash,
+            options(nomem, nostack, preserves_flags),
+        );
+    }
     // SAFETY: the ready word is aligned and published with a single x86 store.
-    let ready = unsafe { paging_alias_manifest_ready.load(core::sync::atomic::Ordering::Acquire) };
+    let state = unsafe { (*ready).load(core::sync::atomic::Ordering::Acquire) };
     // SAFETY: the ownership helper only reads the calling CPU's lock state.
-    if !available(ready, || unsafe { paging_global_lock_is_owned() }) {
+    if !available(state, || unsafe { paging_global_lock_is_owned() }) {
         return ManifestResult::default();
     }
     // SAFETY: the caller guarantees stability of published storage, or owns the
     // lock during a private rebuild. The table is a fixed, aligned BSS array.
-    let manifest = unsafe {
-        Manifest::new(&*core::ptr::addr_of!(paging_alias_manifest_hash),
-                      paging_alias_manifest_count, paging_alias_manifest_generation)
-    };
+    let manifest = unsafe { Manifest::new(&*slots, *count, *generation) };
     match manifest.and_then(read) {
         Some(value) => ManifestResult { success: 1, value },
         None => ManifestResult::default(),
