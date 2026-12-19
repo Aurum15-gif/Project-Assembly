@@ -9,9 +9,9 @@ file tells you where to start without a survey.
 ## How to do one item
 
 1. Read the function's source in `kernel/` and one finished proof of the
-   same shape (for a loop, `formal/ProjectAssembly/Checksum.lean`; for
-   straight-line code, `PagingCanonical.lean`; for a tail call,
-   `TailWrappers.lean`).
+   same shape (`PagingCanonical.lean` or `RangesDisjoint.lean` for
+   straight-line code with branches, `Ext4DirectoryUsesDisk.lean` for memory
+   operands).
 2. Write `formal/ProjectAssembly/<Name>.hex` with the function's exact
    bytes and `<Name>.lean` with the decoded whole-function proof over
    `X86Subset.lean`. Add instruction forms to `X86Subset.lean` when needed.
