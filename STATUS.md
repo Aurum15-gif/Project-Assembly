@@ -65,14 +65,16 @@ the UEFI identity-map page-table resolver; paging-mode capture, the
 page-table walker and the 4-KiB/2-MiB mapping planner; the direct-map
 layout planner, page-table resolver, plan address translation, write-back
 cache validation, and the direct-map installer (preflight, budget estimate,
-leaf target validator and verified leaf commits into an inactive root).
+leaf target validator and verified leaf commits into an inactive root); the
+firmware page-table owner check, the initial sealed root inventory and its
+locked structural validation.
 
 **Still assembly**, in the order to port them (leaf modules first, so each
 step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 1 | `kernel/mm/paging_root_set.asm` | 2,418 |
+| 1 | `kernel/mm/paging_root_set.asm` | 1,771 |
 | 2 | `kernel/mm/paging_space.asm` | 4,164 |
 | 3 | `kernel/mm/paging_smp.asm` | 2,370 |
 | 4 | `kernel/mm/page_allocator.asm` | 4,363 |

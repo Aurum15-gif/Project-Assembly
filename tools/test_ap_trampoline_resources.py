@@ -486,9 +486,7 @@ class APResourceAllocationTests(unittest.TestCase):
         self.assertIn("tools/test_ap_trampoline_resources.py", MAKE)
 
     def test_lifecycle_declares_root_set_validation_external(self) -> None:
-        root_set = (ROOT / "kernel/mm/paging_root_set.asm").read_text()
         self.assertIn("EXTERN paging_root_set_validate_locked", ALLOC)
-        self.assertIn("GLOBAL paging_root_set_validate_locked", root_set)
         self.assertIn("call paging_root_set_validate_locked", ALLOC)
 
     def test_resource_stack_limit_uses_unsigned_32_bit_compare(self) -> None:
