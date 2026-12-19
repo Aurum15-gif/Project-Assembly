@@ -128,7 +128,8 @@ pub unsafe fn map_extent_block(
     read: Option<ReadFn>,
     rbx: u64,
 ) -> i64 {
-    walk(inode, logical, block_count, block_size, read, rbx).unwrap_or(MAP_INVALID)
+    // SAFETY: forwarded caller contract.
+    unsafe { walk(inode, logical, block_count, block_size, read, rbx) }.unwrap_or(MAP_INVALID)
 }
 
 unsafe fn walk(inode: &[u8], logical: u64, blocks: u64, block_size: u32, read: Option<ReadFn>, rbx: u64) -> Option<i64> {
