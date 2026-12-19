@@ -2017,11 +2017,7 @@ for token in (
     "call mmio_registry_authorize_mapping",
     "MMIO_RESOURCE_KIND_ECAM",
     "call paging_walk_virtual",
-    "PAGING_RESULT.physical_address",
-    "PAGING_RESULT.effective_flags",
-    "PAGING_RESULT.leaf_entry",
-    "cache_policy_range_is_uc",
-    "PAGING_RESULT.page_size",
+    "call pcie_ecam_finish_read",
 ):
     if token not in PCIE_ECAM_READ:
         raise AssertionError(f"ECAM read backend is missing validation: {token}")

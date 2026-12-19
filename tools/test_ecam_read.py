@@ -446,7 +446,7 @@ class EcamReadAssemblyContractTests(unittest.TestCase):
         self.assertEqual(BUILD.count('"$BUILD/obj/kernel-pcie-ecam-read.o"'), 3)
         self.assertIn("tools/test_ecam_read.py", MAKEFILE)
 
-    def test_checks_precede_the_only_volatile_dword_load(self) -> None:
+    def test_checks_precede_the_rust_read(self) -> None:
         code = "\n".join(line.split(";", 1)[0] for line in SOURCE.splitlines())
         ordered = (
             "call paging_global_lock_is_owned",
@@ -455,12 +455,11 @@ class EcamReadAssemblyContractTests(unittest.TestCase):
             "call pcie_ecam_calculate_address",
             "call mmio_registry_authorize_mapping",
             "call paging_walk_virtual",
-            "call cache_policy_range_is_uc",
-            "mov edx, [rax]",
+            "call pcie_ecam_finish_read",
         )
         positions = [code.index(token) for token in ordered]
         self.assertEqual(positions, sorted(positions))
-        self.assertEqual(code.count("mov edx, [rax]"), 1)
+        self.assertEqual(code.count("call pcie_ecam_finish_read"), 1)
 
     def test_function_probe_validates_all_caller_storage_before_frame_reservation(self) -> None:
         helper = SOURCE[SOURCE.index("pcie_ecam_read_function_header:"):]
@@ -486,7 +485,7 @@ class EcamReadAssemblyContractTests(unittest.TestCase):
     def test_complete_leaf_and_pat_bits_are_checked(self) -> None:
         # Rust tests cover all eight PAT selectors for each supported leaf size.
         self.assertIn("MMIO_RESOURCE_KIND_ECAM", SOURCE)
-        self.assertIn("PAGING_RESULT.page_size", SOURCE)
+        self.assertIn("call pcie_ecam_finish_read", SOURCE)
 
     def test_no_pci_writes_or_paging_mutations_are_present(self) -> None:
         code = "\n".join(line.split(";", 1)[0] for line in SOURCE.lower().splitlines())
