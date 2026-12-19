@@ -70,6 +70,8 @@ M650 checks the live ECAM claim against the exact requested aperture in Rust.
 M656 moves UEFI descriptor classification, range storage and byte totals to Rust.
 M658 ports AML package lengths and NameStrings, keeping the carry-flag adapters.
 
+M662 ports the read-only APIC INIT/SIPI command planner.
+
 ## Stage 3 implementation sequence
 
 M188 establishes bounded BSP TLB-IPI delivery and verifies real self-delivery.

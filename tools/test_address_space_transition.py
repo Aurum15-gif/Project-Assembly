@@ -94,7 +94,7 @@ class AddressSpaceTransitionContinuityTests(unittest.TestCase):
 
     def test_apic_probe_is_read_only_and_does_not_require_lapic_mmio_mapping(self) -> None:
         probe = code_only(APIC.split("apic_probe_bsp:", 1)[1].split(
-            "apic_prepare_startup_sequence:", 1
+            "apic_send_fixed_ipi:", 1
         )[0])
         self.assertIn("rdmsr", probe)
         self.assertNotIn("wrmsr", probe)

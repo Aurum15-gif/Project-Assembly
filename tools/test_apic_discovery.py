@@ -500,8 +500,8 @@ class ApicSourceContractTests(unittest.TestCase):
         self.assertGreaterEqual(ASM.lower().count("rdmsr"), 2)
 
     def test_discovery_and_startup_planning_remain_read_only(self) -> None:
-        probe = ASM.split("apic_probe_bsp:", 1)[1].split("apic_prepare_startup_sequence:", 1)[0]
-        sequence = ASM.split("apic_prepare_startup_sequence:", 1)[1].split("apic_send_fixed_ipi:", 1)[0]
+        probe = ASM.split("apic_probe_bsp:", 1)[1].split("apic_send_fixed_ipi:", 1)[0]
+        sequence = (ROOT / "kernel/rust/src/cpu/apic.rs").read_text(encoding="utf-8")
         for function in (probe, sequence):
             self.assertNotRegex(function.lower(), r"(?m)^\s*wrmsr\b")
             self.assertNotRegex(function.lower(), r"(?m)^\s*out\b")
@@ -611,25 +611,7 @@ class ApicSourceContractTests(unittest.TestCase):
             with self.subTest(token=token):
                 self.assertIn(token, ASM)
 
-    def test_sequence_builder_revalidates_topology_and_duplicate_ids(self) -> None:
-        self.assertIn(".sequence_duplicate_loop:", ASM)
-        self.assertIn(".sequence_id_mismatch:", ASM)
-        self.assertIn("APIC_INFO.ap_candidate_count", ASM)
-        self.assertIn(".sequence_record_type_ok:", ASM)
-        self.assertIn("APIC_INFO.reserved1", ASM)
-
-    def test_startup_sequence_builder_remains_hardware_read_only(self) -> None:
-        self.assertIn("GLOBAL apic_prepare_startup_sequence", ASM)
-        self.assertIn("APIC_ICR_INIT_ASSERT", ASM)
-        self.assertIn("APIC_ICR_INIT_DEASSERT", ASM)
-        self.assertIn("APIC_ICR_STARTUP_BASE", ASM)
-        self.assertIn("SIPI vector bits remain zero", ASM)
-        builder = ASM.split("apic_prepare_startup_sequence:", 1)[1].split(
-            "apic_send_fixed_ipi:", 1
-        )[0]
-        self.assertNotIn("wrmsr", builder.lower())
-        self.assertNotIn("out ", builder.lower())
-
+    # Rust ABI fixtures exercise validation, destination encoding and unchanged output.
     def test_init_transport_is_bounded_and_requires_owned_lock(self) -> None:
         self.assertIn("GLOBAL apic_send_init_sequence", ASM)
         sender = ASM.split("apic_send_init_sequence:", 1)[1].split(

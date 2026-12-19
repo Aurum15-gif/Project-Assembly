@@ -1,0 +1,7 @@
+M662 — APIC startup command planner in Rust
+
+Revalidate the MADT snapshot, BSP and target, uniqueness, processor counts
+and mode before publishing command words. Validate both directions of every
+record overlap. No IPI is sent here. Rust tests exercise both destination
+encodings, damaged topology and untouched output on failure.
+Exact-head Actions pending.
