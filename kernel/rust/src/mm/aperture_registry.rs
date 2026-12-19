@@ -6,6 +6,7 @@
 
 use core::mem::{offset_of, size_of};
 use core::ptr::read_volatile;
+use super::records::{PagingInfo, PagingResult, PagingRootDescriptor, PagingRootSetInfo, PagingSpaceContext, PagingSpaceInfo};
 
 const MAX_RESERVATIONS: u32 = 16;
 const APERTURE_SIZE: u64 = 0x1000_0000;
@@ -682,4 +683,199 @@ pub unsafe extern "sysv64" fn paging_aperture_reserve(
     // SAFETY: the successful try-acquire above is released exactly once.
     unsafe { paging_global_lock_release() };
     result
+}
+
+
+/// Release a sparse aperture only after its complete virtual extent is empty.
+///
+/// RDI=root-set info, RSI=space info, RDX=space context, RCX=exact capability.
+/// Returns the existing PAGING_APERTURE_ERROR_* status in EAX.
+///
+/// # Safety
+/// All three pointers must reference live aligned ABI records and the target
+/// page tables and ledger must remain stable for the duration of the call.
+#[no_mangle]
+pub unsafe extern "sysv64" fn paging_aperture_release(
+    root_set_info: u64,
+    space_info: u64,
+    context: u64,
+    capability: u64,
+) -> u32 {
+    if !aligned_record(root_set_info, size_of::<PagingRootSetInfo>())
+        || !aligned_record(space_info, size_of::<PagingSpaceInfo>())
+        || !aligned_record(context, size_of::<PagingSpaceContext>())
+        || capability == 0
+    {
+        return 45;
+    }
+    if interrupts_enabled() {
+        return 46;
+    }
+    // SAFETY: the kernel lock enforces current-CPU ownership and IF=0.
+    if unsafe { paging_global_lock_try_acquire() } == 0 {
+        return 47;
+    }
+
+    // SAFETY: all referenced records stay live while this CPU owns the
+    // mutation lock; release the lock after every status path.
+    let status = unsafe {
+        release_locked(root_set_info, space_info, context, capability)
+    };
+    // SAFETY: successful lock acquisition above is released exactly once.
+    unsafe { paging_global_lock_release() };
+    status
+}
+
+unsafe fn release_locked(
+    root_set_info: u64,
+    space_info: u64,
+    context: u64,
+    capability: u64,
+) -> u32 {
+    if unsafe { paging_root_set_validate_locked(root_set_info) } != 1 {
+        return 49;
+    }
+    if unsafe { paging_space_validate_pair(space_info, context) } != 0
+        || unsafe { paging_space_validate_ledger(space_info, context) } != 0
+    {
+        return 48;
+    }
+
+    // SAFETY: pair validation establishes the target record is readable.
+    let space = unsafe { core::ptr::read(space_info as *const PagingSpaceInfo) };
+    let space_context = unsafe { core::ptr::read(context as *const PagingSpaceContext) };
+    if !aligned_record(space_context.target_paging_info, size_of::<PagingInfo>()) {
+        return 48;
+    }
+
+    // The target root must still be a valid inactive member of this root set.
+    let root_set = unsafe { core::ptr::read(root_set_info as *const PagingRootSetInfo) };
+    if root_set.count == 0
+        || root_set.count > root_set.capacity
+        || root_set.capacity > 64
+        || !aligned_record(
+            root_set.roots_pointer,
+            (root_set.capacity as usize).saturating_mul(size_of::<PagingRootDescriptor>()),
+        )
+    {
+        return 49;
+    }
+    let descriptors = root_set.roots_pointer as *const PagingRootDescriptor;
+    let mut target_found = false;
+    for index in 0..root_set.count {
+        let descriptor = unsafe { core::ptr::read(descriptors.add(index as usize)) };
+        if descriptor.paging_info == space_context.target_paging_info {
+            target_found = descriptor.flags == ROOT_DESCRIPTOR_VALID_INACTIVE;
+            break;
+        }
+    }
+    if !target_found {
+        return 49;
+    }
+
+    if paging_aperture_registry_validate_internal() == 0 {
+        return 55;
+    }
+    let (state_ptr, count_ptr, _, rows_ptr) = registry_storage();
+    let count = unsafe { read_volatile(count_ptr) };
+    let rows = rows_ptr as *const PagingApertureRow;
+    let mut found_index = None;
+    for index in 0..count {
+        // SAFETY: the validator bounded count and verified every initialized row.
+        let row = unsafe { read_volatile(rows.add(index as usize)) };
+        if row.root_physical == space.root_physical
+            && row.root_set_pointer == root_set_info
+            && row.root_generation == space.generation
+            && row.capability == capability
+        {
+            found_index = Some(index);
+            break;
+        }
+    }
+    let Some(index) = found_index else {
+        return 56;
+    };
+    let row = unsafe { read_volatile(rows.add(index as usize)) };
+    let virtual_base = row.virtual_base;
+
+    // A stale ledger row still reserves the aperture; it must be explicitly
+    // removed before the capability can be released.
+    if space.mapping_count > space.mapping_capacity
+        || space.mapping_capacity > 256
+        || (space.mapping_count != 0 && !aligned_record(
+            space.mappings_pointer,
+            (space.mapping_count as usize).saturating_mul(size_of::<ApertureSpaceMapping>()),
+        ))
+    {
+        return 48;
+    }
+    let mappings = space.mappings_pointer as *const ApertureSpaceMapping;
+    let Some(aperture_end) = virtual_base.checked_add(APERTURE_SIZE) else {
+        return 55;
+    };
+    for mapping_index in 0..space.mapping_count {
+        let mapping = unsafe { core::ptr::read(mappings.add(mapping_index as usize)) };
+        let Some(mapping_length) = mapping.page_count.checked_mul(PAGE_SIZE) else {
+            return 48;
+        };
+        let Some(mapping_end) = mapping.virtual_base.checked_add(mapping_length) else {
+            return 48;
+        };
+        if virtual_base < mapping_end && mapping.virtual_base < aperture_end {
+            return 53;
+        }
+    }
+
+    // Release only after all 65,536 leaves, including holes, are absent.
+    let resolver = checked_table_resolver_address();
+    for slot in 0..(APERTURE_SIZE / PAGE_SIZE) {
+        let Some(offset) = slot.checked_mul(PAGE_SIZE) else {
+            return 55;
+        };
+        let Some(virtual_address) = virtual_base.checked_add(offset) else {
+            return 55;
+        };
+        let mut result = PagingResult::default();
+        // SAFETY: the checked resolver and validated target remain live under
+        // the global mutation lock for this read-only page-table walk.
+        let status = unsafe {
+            paging_walk_virtual(
+                space_context.target_paging_info,
+                virtual_address,
+                resolver,
+                context,
+                &mut result,
+            )
+        };
+        if status != ERROR_NOT_PRESENT {
+            return 52;
+        }
+    }
+
+    let (state_ptr, count_ptr, _, rows_mut_ptr) = registry_storage();
+    unsafe { core::ptr::write_volatile(state_ptr, 2) };
+    core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+
+    let current_count = count;
+    let last_index = current_count - 1;
+    let rows_mut = rows_mut_ptr as *mut PagingApertureRow;
+    if index != last_index {
+        let replacement = unsafe { read_volatile(rows_mut.add(last_index as usize)) };
+        unsafe {
+            core::ptr::write_volatile(rows_mut.add(index as usize), replacement);
+        }
+    }
+    let new_count = current_count - 1;
+    unsafe {
+        core::ptr::write_volatile(count_ptr, new_count);
+        core::ptr::write_volatile(rows_mut.add(new_count as usize), PagingApertureRow::EMPTY);
+    }
+    core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+    unsafe {
+        core::ptr::write_volatile(
+            state_ptr,
+            if new_count == 0 { 0 } else { REGISTRY_VALID },
+        );
+    }
+    0
 }

@@ -1080,6 +1080,9 @@ class RustApertureReserveTests(unittest.TestCase):
             _fields_ = [("status", ctypes.c_uint64), ("capability", ctypes.c_uint64)]
         cls.Result = Result
         cls.reserve.restype = Result
+        cls.release = cls.library.paging_aperture_release
+        cls.release.argtypes = [ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64]
+        cls.release.restype = ctypes.c_uint32
 
         class PagingInfo(ctypes.Structure):
             _fields_ = [
@@ -1215,6 +1218,83 @@ class RustApertureReserveTests(unittest.TestCase):
             base,
         )
         return int(result.status), int(result.capability)
+
+    def publish_aperture_rows(self, rows, token=8):
+        self.ap_state.value = 1
+        self.ap_count.value = len(rows)
+        self.ap_token.value = token
+        for index, row in enumerate(rows):
+            self.ap_rows[index] = row
+
+    def aperture_row(self, **changes):
+        manifest_hash = (ctypes.c_uint64 * 65_536).in_dll(
+            self.library, "paging_alias_manifest_hash"
+        )
+        values = dict(
+            root_physical=0x3000,
+            root_set_pointer=ctypes.addressof(self.root_set),
+            root_generation=4,
+            root_set_generation=7,
+            manifest_generation=7,
+            manifest_fingerprint=0x12345678,
+            manifest_hash=ctypes.addressof(manifest_hash),
+            virtual_base=0x40000000,
+            virtual_end=0x50000000,
+            capability=1,
+            manifest_count=8,
+            virtual_address_bits=48,
+            flags=1,
+            reserved=0,
+        )
+        values.update(changes)
+        return RustApertureRegistryValidationTests.Row(**values)
+
+    def call_release(self, capability=1):
+        return int(self.release(
+            ctypes.addressof(self.root_set),
+            ctypes.addressof(self.space),
+            ctypes.addressof(self.context),
+            capability,
+        ))
+
+    def test_release_removes_matching_row_and_clears_empty_registry(self):
+        self.publish_aperture_rows([self.aperture_row()], token=1)
+        self.assertEqual(self.call_release(), 0)
+        self.assertEqual((self.ap_state.value, self.ap_count.value, self.ap_token.value), (0, 0, 1))
+        self.assertEqual(self.ap_rows[0].capability, 0)
+        self.assertEqual(self.lock_owned_word.value, 0)
+
+    def test_release_compacts_other_root_rows_and_preserves_registry(self):
+        first = self.aperture_row()
+        second = self.aperture_row(root_physical=0x4000, capability=2,
+                                   virtual_base=0x60000000, virtual_end=0x70000000)
+        self.publish_aperture_rows([first, second], token=2)
+        self.assertEqual(self.call_release(1), 0)
+        self.assertEqual(self.ap_count.value, 1)
+        self.assertEqual(self.ap_state.value, 1)
+        self.assertEqual(self.ap_rows[0].root_physical, 0x4000)
+        self.assertEqual(self.ap_rows[0].capability, 2)
+
+    def test_release_requires_exact_capability_and_active_inactive_root(self):
+        self.publish_aperture_rows([self.aperture_row()], token=1)
+        self.assertEqual(self.call_release(2), 56)
+        self.descriptors[0].flags = 1 | 2
+        self.assertEqual(self.call_release(1), 49)
+        self.assertEqual(self.ap_count.value, 1)
+
+    def test_release_refuses_ledger_overlap_and_present_page(self):
+        self.publish_aperture_rows([self.aperture_row()], token=1)
+        self.mapping = (self.Mapping * 1)()
+        self.mapping[0] = self.Mapping(0x41000000, 0x8000, 1, 2, 0x1f, 1, 0)
+        self.space.mapping_count = 1
+        self.space.mappings_pointer = ctypes.addressof(self.mapping)
+        self.assertEqual(self.call_release(), 53)
+
+        self.space.mapping_count = 0
+        self.space.mappings_pointer = 0
+        self.walk_present_word.value = 0x40000000 + 5 * PAGE
+        self.assertEqual(self.call_release(), 52)
+        self.assertEqual(self.ap_count.value, 1)
 
     def test_reserve_publishes_capability_and_root_scoped_row(self):
         status, capability = self.call_reserve()
@@ -1524,6 +1604,9 @@ class GuardSourceContractTests(unittest.TestCase):
         self.assertIn("EXTERN paging_aperture_check_range", PAGING_SPACE)
         self.assertNotIn("paging_aperture_check_range:", PAGING_SPACE)
         self.assertIn("fn paging_aperture_check_range(", APERTURE_REGISTRY_RUST)
+        self.assertIn("EXTERN paging_aperture_release", PAGING_SPACE)
+        self.assertNotIn("paging_aperture_release:", PAGING_SPACE)
+        self.assertIn("fn paging_aperture_release(", APERTURE_REGISTRY_RUST)
         self.assertNotIn("paging_aperture_registry_validate_internal:", PAGING_SPACE)
         self.assertIn("fn paging_aperture_registry_validate_internal(", APERTURE_REGISTRY_RUST)
 
