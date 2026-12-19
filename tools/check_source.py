@@ -19,7 +19,7 @@ PCI_INFO = (ROOT / "include/pci_info.inc").read_text()
 MADT_INFO = (ROOT / "include/madt_info.inc").read_text()
 APIC_INFO = (ROOT / "include/apic_info.inc").read_text()
 APIC = (ROOT / "kernel/cpu/apic.asm").read_text()
-MEMORY_MAP = (ROOT / "kernel/firmware/memory_map.asm").read_text()
+MEMORY_MAP = (ROOT / "kernel/rust/src/firmware/inventory.rs").read_text()
 MEMORY_INFO = (ROOT / "include/memory_info.inc").read_text()
 PAGE_ALLOCATOR_INFO = (ROOT / "include/page_allocator.inc").read_text()
 PAGE_ALLOCATOR = (ROOT / "kernel/mm/page_allocator.asm").read_text()
@@ -280,8 +280,6 @@ if "mov rdi, [r12 + BI_ACPI_RSDP]" not in KERNEL:
     raise AssertionError("Kernel does not pass the bootloader's ACPI RSDP pointer")
 # Discovery itself is Rust (kernel/rust/src/firmware/acpi.rs, M643).
 # The Rust UEFI range fixtures exercise both end-pointer overflow checks.
-if "kernel/firmware/memory_map.asm" not in BUILD or "kernel-memory-map.o" not in BUILD:
-    raise AssertionError("UEFI memory inventory is not included in the build")
 if "mov rdx, [r12 + BI_MEMORY_MAP]" not in KERNEL or "mov rcx, [r12 + BI_MEMORY_MAP_SIZE]" not in KERNEL or "mov r8, [r12 + BI_MEMORY_DESCRIPTOR_SIZE]" not in KERNEL:
     raise AssertionError("Kernel does not pass the UEFI memory map to ACPI discovery")
 if "%if ACPI_INFO_size != 336" not in ACPI_INFO:
@@ -839,28 +837,12 @@ for token in (
 ):
     if KERNEL.count(token) < 2:
         raise AssertionError(f"Kernel does not pass UEFI memory-map metadata to both ACPI parsers: {token}")
-if "kernel/firmware/memory_map.asm" not in BUILD or "kernel-memory-map.o" not in BUILD:
-    raise AssertionError("UEFI memory inventory is missing from the build")
-if '"$BUILD/obj/kernel-memory-map.o"' not in BUILD:
-    raise AssertionError("UEFI memory inventory object is not linked into the kernel")
 if "tools/test_memory_map.py" not in (ROOT / "Makefile").read_text():
     raise AssertionError("UEFI memory-map reference tests are not part of make check")
 
 
 # Physical-memory inventory preserves typed UEFI ranges and records explicit
 # boot-owned overlays. It is observational only: no page allocation or mapping.
-for token in (
-    "GLOBAL memory_map_inventory", "call memory_map_collect",
-    "MEMORY_MAP_INFO.ranges_pointer", "MEMORY_MAP_INFO.reservations_pointer",
-    "BI_MEMORY_DESCRIPTOR_VERSION", "cmp dword [r12 + BI_MEMORY_DESCRIPTOR_VERSION], MEMORY_MAP_DESCRIPTOR_VERSION",
-    "MEMORY_MAP_FLAG_PARTIAL", "MEMORY_MAP_FLAG_TRUNCATED",
-    "ADD_MEMORY_RESERVATION MEMORY_RESERVATION_KERNEL",
-    "ADD_MEMORY_RESERVATION MEMORY_RESERVATION_BOOTINFO",
-    "ADD_MEMORY_RESERVATION MEMORY_RESERVATION_MEMORY_MAP",
-    "ADD_MEMORY_RESERVATION MEMORY_RESERVATION_FRAMEBUFFER",
-):
-    if token not in MEMORY_MAP:
-        raise AssertionError(f"Physical-memory inventory is missing: {token}")
 # Rust inventory fixtures exercise raw field preservation and cache eligibility.
 if "%if MEMORY_MAP_INFO_size != 104" not in MEMORY_INFO:
     raise AssertionError("MEMORY_MAP_INFO ABI is not compile-time constrained")
@@ -874,10 +856,7 @@ if "%define MEMORY_MAP_BUFFER_CAPACITY     0x00100000" not in MEMORY_INFO:
     raise AssertionError("Explicit memory-map reservation no longer covers its full allocation")
 if not re.search(r"^%define MEMORY_MAP_CAPACITY\s+\(1024 \* 1024\)$", BOOT, re.M):
     raise AssertionError("Bootloader map-buffer allocation changed without updating its reservation")
-if "MEMORY_MAP_BUFFER_CAPACITY" not in MEMORY_MAP:
-    raise AssertionError("Memory-map allocation is not explicitly reserved")
-if "MEMORY_RESERVATION_AP_TRAMPOLINE" not in MEMORY_MAP:
-    raise AssertionError("Low AP trampoline page is not explicitly reserved from the usable-memory plan")
+# Rust ABI fixtures check all five overlays, including the full map allocation.
 if "cmp dword [r12 + BI_SIZE], BOOTINFO_SIZE\n    jne kernel_halt" not in KERNEL:
     raise AssertionError("Version-2 boot information size must match its fixed ABI exactly")
 if "BI_AP_TRAMPOLINE_BASE" not in BOOTINFO or "BI_AP_TRAMPOLINE_BASE" not in BOOT:

@@ -53,7 +53,8 @@ still NASM):
 
 M653 ports the ECAM reader's fixed-record and ledger overlap checks.
 
-M657 ports the usable physical-memory planner to Rust.
+M657 ports the usable physical-memory planner to Rust. M659 completes the
+UEFI inventory entry and reservations, retiring `memory_map.asm`.
 
 Record each step's status here and in its progress note.
 

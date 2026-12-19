@@ -14,7 +14,6 @@ BOOT = (ROOT / "boot/uefi/bootloader.asm").read_text(encoding="utf-8")
 BOOTINFO = (ROOT / "boot/uefi/bootinfo.inc").read_text(encoding="utf-8")
 KERNEL = (ROOT / "kernel/entry.asm").read_text(encoding="utf-8")
 MEMORY_INFO = (ROOT / "include/memory_info.inc").read_text(encoding="utf-8")
-MEMORY_MAP = (ROOT / "kernel/firmware/memory_map.asm").read_text(encoding="utf-8")
 BUILD = (ROOT / "build.sh").read_text(encoding="utf-8")
 TRAMPOLINE = (ROOT / "boot/ap_trampoline.asm").read_text(encoding="utf-8")
 
@@ -109,7 +108,7 @@ class BootloaderApTrampolineTests(unittest.TestCase):
     def test_low_page_is_an_explicit_memory_reservation(self) -> None:
         self.assertRegex(MEMORY_INFO, r"(?m)^%define MEMORY_MAP_MAX_RESERVATIONS\s+5$")
         self.assertIn("MEMORY_RESERVATION_AP_TRAMPOLINE", MEMORY_INFO)
-        self.assertIn("ADD_MEMORY_RESERVATION MEMORY_RESERVATION_AP_TRAMPOLINE", MEMORY_MAP)
+        # The Rust inventory test checks the fifth overlay and its physical extent.
 
     def test_loader_does_not_send_sipi_or_write_apic_registers(self) -> None:
         code = "\n".join(line.split(";", 1)[0].lower() for line in BOOT.splitlines())
