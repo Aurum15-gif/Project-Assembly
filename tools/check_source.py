@@ -866,16 +866,10 @@ if "tools/test_memory_map.py" not in (ROOT / "Makefile").read_text():
 # Physical-memory inventory preserves typed UEFI ranges and records explicit
 # boot-owned overlays. It is observational only: no page allocation or mapping.
 for token in (
-    "GLOBAL memory_map_inventory", "EFI_CONVENTIONAL_MEMORY",
+    "GLOBAL memory_map_inventory", "call memory_map_collect",
     "MEMORY_MAP_INFO.ranges_pointer", "MEMORY_MAP_INFO.reservations_pointer",
-    "MEMORY_MAP_INFO.conventional_bytes", "MEMORY_MAP_INFO.reserved_bytes",
     "BI_MEMORY_DESCRIPTOR_VERSION", "cmp dword [r12 + BI_MEMORY_DESCRIPTOR_VERSION], MEMORY_MAP_DESCRIPTOR_VERSION",
     "MEMORY_MAP_FLAG_PARTIAL", "MEMORY_MAP_FLAG_TRUNCATED",
-    "MEMORY_MAP_FLAG_ENTRY_REJECTED", "MEMORY_MAP_FLAG_COUNTER_OVERFLOW",
-    "MEMORY_RANGE_FLAG_RUNTIME", "MEMORY_RANGE_FLAG_UNUSABLE",
-    "MEMORY_RANGE_FLAG_MMIO", "MEMORY_RANGE_FLAG_ACPI",
-    "MEMORY_RANGE_FLAG_MAP_INELIGIBLE", "EFI_MEMORY_WB",
-    "EFI_MEMORY_RP", "EFI_MEMORY_WP", "EFI_MEMORY_RO",
     "ADD_MEMORY_RESERVATION MEMORY_RESERVATION_KERNEL",
     "ADD_MEMORY_RESERVATION MEMORY_RESERVATION_BOOTINFO",
     "ADD_MEMORY_RESERVATION MEMORY_RESERVATION_MEMORY_MAP",
@@ -883,19 +877,7 @@ for token in (
 ):
     if token not in MEMORY_MAP:
         raise AssertionError(f"Physical-memory inventory is missing: {token}")
-# PhysicalStart is preserved before the range is stored. WB capability is
-# tested directly in RSI so cache-attribute filtering does not clobber RAX.
-# The Python model alone cannot catch register loss or operand changes.
-_inventory_filter = MEMORY_MAP.split(".inventory_not_runtime:", 1)[1].split(
-    "; Store the accepted descriptor", 1
-)[0]
-if (_inventory_filter.find("mov r9, rax") < 0
-        or _inventory_filter.find("mov r9, rax") > _inventory_filter.find("test rsi, EFI_MEMORY_WB")):
-    raise AssertionError("PhysicalStart is not preserved before WB-capability filtering")
-if "mov [rdx + MEMORY_RANGE.base], r9" not in MEMORY_MAP:
-    raise AssertionError("Physical-memory inventory does not store the preserved PhysicalStart")
-if "mov [rdx + MEMORY_RANGE.attributes], rsi" not in MEMORY_MAP:
-    raise AssertionError("Physical-memory inventory does not preserve raw UEFI attributes")
+# Rust inventory fixtures exercise raw field preservation and cache eligibility.
 if "%if MEMORY_MAP_INFO_size != 104" not in MEMORY_INFO:
     raise AssertionError("MEMORY_MAP_INFO ABI is not compile-time constrained")
 if "%if MEMORY_RANGE_size != 32" not in MEMORY_INFO or "%if MEMORY_RESERVATION_size != 24" not in MEMORY_INFO:

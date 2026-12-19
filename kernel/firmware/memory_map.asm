@@ -24,6 +24,7 @@ DEFAULT REL
 
 GLOBAL uefi_acpi_range_valid
 GLOBAL memory_map_inventory
+EXTERN memory_map_collect
 
 SECTION .text
 
@@ -259,163 +260,17 @@ memory_map_inventory:
     mov [rbx + MEMORY_MAP_INFO.ranges_capacity], r11d
     mov [rbx + MEMORY_MAP_INFO.reservations_capacity], r9d
 
-.inventory_descriptor_loop:
-    cmp r13, r14
-    jae .inventory_descriptors_done
-    inc dword [rbx + MEMORY_MAP_INFO.descriptor_count]
+    ; Preserve the reservation pointer and align RSP for the SysV call.
+    push r10
+    mov rdi, rbx
+    mov rsi, r13
+    mov rdx, r14
+    mov rcx, r15
+    call memory_map_collect
+    pop r10
+    test eax, eax
+    jz .inventory_fatal
 
-    mov r8d, [r13]                  ; EFI_MEMORY_TYPE
-    mov rax, [r13 + 8]              ; PhysicalStart
-    mov rdx, [r13 + 24]             ; NumberOfPages
-    mov rsi, [r13 + 32]             ; Attributes
-
-    test rdx, rdx
-    jz .inventory_reject_descriptor
-    mov rcx, rdx
-    shr rcx, 52                     ; page count must fit before << 12
-    test rcx, rcx
-    jnz .inventory_reject_descriptor
-    test rax, 0xFFF                 ; physical starts are page-aligned
-    jnz .inventory_reject_descriptor
-
-    mov rdi, rdx
-    shl rdi, MEMORY_MAP_PAGE_SHIFT  ; descriptor byte length
-    mov rcx, rax
-    add rcx, rdi                    ; exclusive physical end
-    jc .inventory_reject_descriptor
-
-    mov r11d, MEMORY_RANGE_FLAG_VALID
-    cmp r8d, EFI_CONVENTIONAL_MEMORY
-    jne .inventory_nonconventional
-    or r11d, MEMORY_RANGE_FLAG_CONVENTIONAL
-    jmp .inventory_classified
-
-.inventory_nonconventional:
-    or r11d, MEMORY_RANGE_FLAG_RESERVED
-    cmp r8d, EFI_UNUSABLE_MEMORY
-    jne .inventory_not_unusable
-    or r11d, MEMORY_RANGE_FLAG_UNUSABLE
-.inventory_not_unusable:
-    cmp r8d, EFI_MEMORY_MAPPED_IO
-    je .inventory_is_mmio
-    cmp r8d, EFI_MEMORY_MAPPED_IO_PORT_SPACE
-    jne .inventory_not_mmio
-.inventory_is_mmio:
-    or r11d, MEMORY_RANGE_FLAG_MMIO
-.inventory_not_mmio:
-    cmp r8d, EFI_ACPI_RECLAIM_MEMORY
-    je .inventory_is_acpi
-    cmp r8d, EFI_ACPI_MEMORY_NVS
-    jne .inventory_not_acpi
-.inventory_is_acpi:
-    or r11d, MEMORY_RANGE_FLAG_ACPI
-.inventory_not_acpi:
-    cmp r8d, EFI_PERSISTENT_MEMORY
-    jne .inventory_not_persistent
-    or r11d, MEMORY_RANGE_FLAG_PERSISTENT
-.inventory_not_persistent:
-    cmp r8d, EFI_UNACCEPTED_MEMORY
-    jne .inventory_classified
-    or r11d, MEMORY_RANGE_FLAG_UNACCEPTED
-
-.inventory_classified:
-    bt rsi, 63                      ; EFI_MEMORY_RUNTIME attribute
-    jnc .inventory_not_runtime
-    or r11d, MEMORY_RANGE_FLAG_RUNTIME
-.inventory_not_runtime:
-
-    ; Preserve PhysicalStart before using RAX as scratch for cache attributes.
-    ; R9 is free throughout this loop (reservation capacity was already copied
-    ; into MEMORY_MAP_INFO before descriptor traversal).
-    mov r9, rax
-
-    ; General page allocation and a future direct-map alias require a WB-capable
-    ; descriptor with no platform-specific, read-protected, or write-protected
-    ; memory semantics. This is only an eligibility filter; it does not prove
-    ; the effective PAT/MTRR/PTE cache mode of a future mapping.
-    ; Cacheability bits are capability flags and may be ORed together.
-    ; A WB-capable range can be considered by later policy; this does not prove
-    ; the effective cache type of any mapping.
-    test rsi, EFI_MEMORY_WB
-    jz .inventory_map_ineligible
-    test rsi, (EFI_MEMORY_RP | EFI_MEMORY_WP | EFI_MEMORY_RO | EFI_MEMORY_NV | EFI_MEMORY_SP | EFI_MEMORY_CPU_CRYPTO | EFI_MEMORY_HOT_PLUGGABLE)
-    jnz .inventory_map_ineligible
-    bt rsi, 62                     ; ISA-specific memory semantics are unsupported.
-    jnc .inventory_map_eligible
-.inventory_map_ineligible:
-    or r11d, MEMORY_RANGE_FLAG_MAP_INELIGIBLE
-.inventory_map_eligible:
-
-    ; Store the accepted descriptor when capacity permits. The summary counts
-    ; every valid descriptor even when the bounded detail array fills.
-    mov edx, [rbx + MEMORY_MAP_INFO.stored_count]
-    cmp edx, [rbx + MEMORY_MAP_INFO.ranges_capacity]
-    jae .inventory_range_truncated
-    shl rdx, 5
-    add rdx, rbp
-    mov [rdx + MEMORY_RANGE.type], r8d
-    mov [rdx + MEMORY_RANGE.flags], r11d
-    mov [rdx + MEMORY_RANGE.base], r9
-    mov [rdx + MEMORY_RANGE.length], rdi
-    mov [rdx + MEMORY_RANGE.attributes], rsi
-    inc dword [rbx + MEMORY_MAP_INFO.stored_count]
-    jmp .inventory_range_stored
-
-.inventory_range_truncated:
-    inc dword [rbx + MEMORY_MAP_INFO.truncated_count]
-    or dword [rbx + MEMORY_MAP_INFO.flags], (MEMORY_MAP_FLAG_PARTIAL | MEMORY_MAP_FLAG_TRUNCATED)
-
-.inventory_range_stored:
-    inc dword [rbx + MEMORY_MAP_INFO.valid_count]
-    cmp rcx, [rbx + MEMORY_MAP_INFO.highest_physical_end]
-    jbe .inventory_highest_done
-    mov [rbx + MEMORY_MAP_INFO.highest_physical_end], rcx
-.inventory_highest_done:
-
-    cmp r8d, EFI_CONVENTIONAL_MEMORY
-    jne .inventory_count_reserved
-    inc dword [rbx + MEMORY_MAP_INFO.conventional_count]
-    add qword [rbx + MEMORY_MAP_INFO.conventional_bytes], rdi
-    jnc .inventory_next_descriptor
-    mov qword [rbx + MEMORY_MAP_INFO.conventional_bytes], -1
-    or dword [rbx + MEMORY_MAP_INFO.flags], (MEMORY_MAP_FLAG_PARTIAL | MEMORY_MAP_FLAG_COUNTER_OVERFLOW)
-    jmp .inventory_next_descriptor
-
-.inventory_count_reserved:
-    inc dword [rbx + MEMORY_MAP_INFO.reserved_count]
-    add qword [rbx + MEMORY_MAP_INFO.reserved_bytes], rdi
-    jnc .inventory_reserved_subtypes
-    mov qword [rbx + MEMORY_MAP_INFO.reserved_bytes], -1
-    or dword [rbx + MEMORY_MAP_INFO.flags], (MEMORY_MAP_FLAG_PARTIAL | MEMORY_MAP_FLAG_COUNTER_OVERFLOW)
-
-.inventory_reserved_subtypes:
-    cmp r8d, EFI_UNUSABLE_MEMORY
-    jne .inventory_not_unusable_total
-    add qword [rbx + MEMORY_MAP_INFO.unusable_bytes], rdi
-    jnc .inventory_not_unusable_total
-    mov qword [rbx + MEMORY_MAP_INFO.unusable_bytes], -1
-    or dword [rbx + MEMORY_MAP_INFO.flags], (MEMORY_MAP_FLAG_PARTIAL | MEMORY_MAP_FLAG_COUNTER_OVERFLOW)
-.inventory_not_unusable_total:
-    cmp r8d, EFI_MEMORY_MAPPED_IO
-    je .inventory_add_mmio
-    cmp r8d, EFI_MEMORY_MAPPED_IO_PORT_SPACE
-    jne .inventory_next_descriptor
-.inventory_add_mmio:
-    add qword [rbx + MEMORY_MAP_INFO.mmio_bytes], rdi
-    jnc .inventory_next_descriptor
-    mov qword [rbx + MEMORY_MAP_INFO.mmio_bytes], -1
-    or dword [rbx + MEMORY_MAP_INFO.flags], (MEMORY_MAP_FLAG_PARTIAL | MEMORY_MAP_FLAG_COUNTER_OVERFLOW)
-    jmp .inventory_next_descriptor
-
-.inventory_reject_descriptor:
-    inc dword [rbx + MEMORY_MAP_INFO.rejected_count]
-    or dword [rbx + MEMORY_MAP_INFO.flags], (MEMORY_MAP_FLAG_PARTIAL | MEMORY_MAP_FLAG_ENTRY_REJECTED)
-
-.inventory_next_descriptor:
-    add r13, r15
-    jmp .inventory_descriptor_loop
-
-.inventory_descriptors_done:
     ; Explicit ranges that must remain unavailable even if a future firmware
     ; map or allocator policy classifies their containing pages differently.
     ; Entries are overlays: consumers must subtract page-rounded reservations

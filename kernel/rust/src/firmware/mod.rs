@@ -3,6 +3,7 @@
 pub mod acpi;
 pub mod bytes;
 pub mod fadt;
+pub mod inventory;
 pub mod madt;
 pub mod mcfg;
 
