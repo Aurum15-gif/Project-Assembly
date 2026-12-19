@@ -801,11 +801,9 @@ class SourceContractTests(unittest.TestCase):
         self.assertLess(handoff, rebase)
         self.assertLess(rebase, sender)
 
-    def test_root_quiescence_reuses_full_inventory_integrity_gate(self):
-        fn = ASM.split("paging_smp_root_quiescent:", 1)[1].split("SECTION .bss", 1)[0]
+    def test_reclamation_checks_full_inventory_integrity(self):
         gate = ASM.split("paging_smp_reclamation_allowed:", 1)[1].split(
             "paging_smp_mutations_allowed:", 1)[0]
-        self.assertIn("call paging_smp_reclamation_allowed", fn)
         self.assertIn("PAGING_SMP_CPU.reserved", gate)
         self.assertIn("PAGING_SMP_CPU.request_generation", gate)
         self.assertIn("cmp r11d, PAGING_SMP_MAX_CPUS", gate)

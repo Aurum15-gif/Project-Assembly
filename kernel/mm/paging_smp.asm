@@ -54,7 +54,7 @@ GLOBAL paging_smp_tlb_shootdown_poll
 GLOBAL paging_smp_handle_tlb_ipi
 GLOBAL paging_smp_reclamation_allowed
 GLOBAL paging_smp_mutations_allowed
-GLOBAL paging_smp_root_quiescent
+GLOBAL paging_smp_global_info_pointer
 EXTERN paging_smp_is_canonical
 
 ; Current full APIC ID. Prefer architectural topology leaves (0x1F, then
@@ -2246,46 +2246,6 @@ paging_smp_reclamation_allowed:
 
 paging_smp_mutations_allowed:
     jmp paging_smp_reclamation_allowed
-
-; Root finalization gate: returns EAX=1 only if the initialized CPU registry
-; proves that no online CPU currently advertises the target root.
-; RSI=root physical. It is read-only and should be called while global lock held.
-paging_smp_root_quiescent:
-    ; Reuse the full locked CPU/root inventory integrity check, including active
-    ; root-set membership, duplicate APIC IDs, callback consistency, mailbox
-    ; equality, BSP uniqueness, and IF=0.
-    push r12
-    mov r12, rsi
-    test r12, r12
-    jz .quiescent_no
-    call paging_smp_reclamation_allowed
-    test eax, eax
-    jz .quiescent_no
-    mov rax, [rel paging_smp_global_info_pointer]
-    mov rdx, [rax + PAGING_SMP_INFO.cpus_pointer]
-    mov ecx, [rax + PAGING_SMP_INFO.cpu_count]
-    xor r8d, r8d
-.quiescent_loop:
-    cmp r8d, ecx
-    jae .quiescent_yes
-    mov r9, r8
-    imul r9, PAGING_SMP_CPU_size
-    lea rax, [rdx + r9]
-    test dword [rax + PAGING_SMP_CPU.flags], PAGING_SMP_CPU_FLAG_ONLINE
-    jz .quiescent_next
-    cmp [rax + PAGING_SMP_CPU.active_root_physical], r12
-    je .quiescent_no
-.quiescent_next:
-    inc r8d
-    jmp .quiescent_loop
-.quiescent_yes:
-    mov eax, 1
-    pop r12
-    ret
-.quiescent_no:
-    xor eax, eax
-    pop r12
-    ret
 
 SECTION .bss
 align 4
