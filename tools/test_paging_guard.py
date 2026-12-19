@@ -18,7 +18,6 @@ U64_MAX = (1 << 64) - 1
 OWNER_AP_STACK = 1
 
 PAGING_SPACE = (ROOT / "kernel/mm/paging_space.asm").read_text(encoding="utf-8")
-ROOT_SET = (ROOT / "kernel/mm/paging_root_set.asm").read_text(encoding="utf-8")
 AP_RESOURCES = (ROOT / "kernel/cpu/ap_trampoline_resources.asm").read_text(encoding="utf-8")
 PAGING_ABI = (ROOT / "include/paging_guard.inc").read_text(encoding="utf-8")
 PAGING_INC = (ROOT / "include/paging.inc").read_text(encoding="utf-8")
@@ -408,11 +407,6 @@ class GuardSourceContractTests(unittest.TestCase):
         self.assertIn("PAGING_SPACE_MAPPING.virtual_base", helper)
         self.assertIn("PAGING_SPACE_MAPPING.page_count", helper)
         self.assertIn(".ledger_range_bad:", helper)
-
-    def test_root_finalize_forgets_guard_only_after_empty_quiescent_proof(self) -> None:
-        finalizer = ROOT_SET[ROOT_SET.index("paging_root_set_finalize_retired:") :]
-        self.assertLess(finalizer.index("call paging_smp_root_quiescent"), finalizer.index("call paging_guard_forget_root"))
-        self.assertLess(finalizer.index("call paging_guard_forget_root"), finalizer.index("call rax"))
 
     def test_test_is_wired_into_memory_group(self) -> None:
         self.assertEqual(MAKEFILE.count("python3 tools/test_paging_guard.py"), 1)

@@ -8,7 +8,6 @@ import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-ASM = (ROOT / "kernel/mm/paging_root_set.asm").read_text()
 ENTRY = (ROOT / "kernel/entry.asm").read_text()
 SPACE = (ROOT / "kernel/mm/address_space_build.asm").read_text()
 SPACE_ABI = (ROOT / "include/address_space_build.inc").read_text()
@@ -516,51 +515,6 @@ class RootSetLifecycleTests(unittest.TestCase):
         self.assertEqual(unchanged_cr3, cr3)
         self.assertEqual((self.roots.generation, [r.flags for r in self.roots.roots]), before)
 
-    def test_activation_backend_ordering_contract(self):
-        body = ASM.split("paging_root_set_activate_kernel_root:", 1)[1].split("paging_root_set_switch_active_root:", 1)[0]
-        code = "\n".join(line.split(";", 1)[0] for line in body.splitlines())
-        order = [
-            "call paging_root_set_prepare_kernel_activation",
-            "test rax, 0x200",
-            "call paging_global_lock_try_acquire",
-            "call paging_root_set_validate_locked",
-            "call paging_smp_mutations_allowed",
-            "cmp rax, r13",
-            "(PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED)",
-            "mfence",
-            "mov cr3, rax",
-            "mov rax, cr4",
-            "test rax, (1 << 7)",
-            "jz .act_pge_flush_done",
-            "xor rcx, (1 << 7)",
-            "mov cr4, rcx",
-            "mov cr4, rax",
-            ".act_pge_flush_done:",
-            "mov rax, cr3",
-            "bt rax, 63",
-            "(PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE)\n",
-            "(PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_KERNEL_COVERED)",
-            "inc qword [rbx + PAGING_ROOT_SET_INFO.generation]",
-            "PAGING_SPACE_FLAG_EVER_ACTIVATED",
-            "inc qword [r14 + PAGING_SPACE_INFO.activation_generation]",
-        ]
-        position = 0
-        for token in order:
-            index = code.find(token, position)
-            self.assertGreaterEqual(index, 0, token)
-            position = index + len(token)
-        # Post-switch validation precedes the lock release on the success path.
-        tail = code[code.index("inc qword [r14 + PAGING_SPACE_INFO.activation_generation]"):]
-        self.assertLess(tail.index("call paging_root_set_validate_locked"), tail.index("call paging_global_lock_release"))
-        self.assertLess(code.index("jz .act_pge_flush_done"), code.index("mov cr4, rcx"))
-        self.assertLess(code.index("mov cr3, rax"), code.index("test rax, (1 << 7)"))
-        # Exactly one CR3 write; CR3 is loaded with the bare root PA (PCID 0).
-        self.assertEqual(len(re.findall(r"\bmov\s+cr3\s*,", code)), 1)
-        self.assertIn("mov rax, r12", code.split("mov cr3, rax")[0].rsplit("mfence", 1)[1])
-        self.assertNotIn("invlpg", code.lower())
-        self.assertNotIn("invpcid", code.lower())
-        self.assertNotIn("sti", re.findall(r"\b\w+\b", code))
-
     def test_inventory_accepts_kernel_active_root_after_handoff(self):
         self.assertTrue(self.roots.register(Root(pa=0x5000, info_identity=2, cr3=0x5000)))
         self.assertTrue(self.roots.prepare_kernel_activation(0x5000, self.roots.generation, 0x1000))
@@ -738,13 +692,6 @@ class RootRetirementTests(unittest.TestCase):
 
 
 class SourceContractTests(unittest.TestCase):
-    def test_checked_table_resolver_and_mask_encodings_are_declared(self):
-        self.assertIn("EXTERN paging_space_checked_table_resolver", ASM)
-        self.assertIn("GLOBAL paging_space_checked_table_resolver", SPACE_IMPL)
-        self.assertNotIn("and rdx, 0x000FFFFFFFFFF000", ASM)
-        self.assertEqual(ASM.count("%macro FINALIZE_DISJOINT 4"), 2)
-        self.assertEqual(ASM.count("%unmacro FINALIZE_DISJOINT 4"), 2)
-
     def test_startup_uses_a_trusted_uefi_root_descriptor_and_owner_callback(self):
         self.assertIn("call paging_root_set_init_active", ENTRY)
         self.assertIn("paging_resolve_uefi_identity", ENTRY)
@@ -767,39 +714,6 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("ADDRESS_SPACE_BUILD_CONTEXT_size != 80", SPACE_ABI)
         self.assertIn("ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_size != 40", SPACE_ABI)
 
-    def test_root_removal_is_inactive_only_and_serialized(self):
-        self.assertIn("GLOBAL paging_root_set_unregister_inactive", ASM)
-        body = ASM.split("paging_root_set_unregister_inactive:", 1)[1]
-        self.assertIn("test rax, 0x200", body)
-        self.assertIn("call paging_global_lock_try_acquire", body)
-        self.assertIn("call paging_global_lock_release", body)
-        self.assertIn("call paging_smp_mutations_allowed", body)
-        self.assertIn(".unregister_active:", body)
-
-    def test_inventory_integrity_checks_storage_aliases_and_live_mode_bits(self):
-        self.assertIn("PAGING_INFO_size", ASM)
-        self.assertIn(".register_source_previous_info_disjoint:", ASM)
-        self.assertIn("PAGING_FLAG_LA57", ASM)
-        self.assertIn("PAGING_FLAG_NXE", ASM)
-        self.assertIn("PAGING_FLAG_PCID", ASM)
-        self.assertIn("PAGING_FLAG_WRITE_PROTECT", ASM)
-        self.assertIn("PAGING_FLAG_GLOBAL_PAGES", ASM)
-
-    def test_retirement_api_is_atomic_and_keeps_root_in_inventory(self):
-        self.assertIn("GLOBAL paging_root_set_retire_inactive", ASM)
-        body = ASM.split("paging_root_set_retire_inactive:", 1)[1].split("paging_root_set_unregister_inactive:", 1)[0]
-        self.assertIn("call paging_global_lock_try_acquire", body)
-        self.assertIn("call paging_global_lock_release", body)
-        self.assertIn("call paging_smp_mutations_allowed", body)
-        self.assertIn("call paging_root_set_validate_locked", body)
-        self.assertIn("call paging_space_validate_pair", body)
-        self.assertIn("call paging_space_validate_ledger", body)
-        self.assertGreaterEqual(body.count("call paging_space_ranges_disjoint"), 10)
-        self.assertIn("All lifecycle records and both PAGING_INFO snapshots must be disjoint", body)
-        self.assertIn("PAGING_ROOT_FLAG_RETIRING", body)
-        self.assertIn("PAGING_SPACE_FLAG_RETIRING", body)
-        self.assertNotIn("call paging_root_set_unregister_inactive", body)
-
     def test_alias_guard_scans_retiring_roots_and_mapping_policy_blocks_new_maps(self):
         self.assertIn("PAGING_ROOT_FLAG_RETIRING", ALIAS_ABI)
 
@@ -821,53 +735,6 @@ class SourceContractTests(unittest.TestCase):
         pair = SPACE_IMPL.split("paging_space_validate_pair:", 1)[1].split("paging_space_checked_table_resolver:", 1)[0]
         self.assertIn("cmp [r13 + PAGING_SPACE_CONTEXT.serialization_lock], rdx", init)
         self.assertIn("cmp [rbp + PAGING_SPACE_CONTEXT.serialization_lock], rax", pair)
-
-    def test_new_module_is_assembled_and_linked_into_both_kernels(self):
-        self.assertIn('"$ROOT/kernel/mm/paging_root_set.asm"', BUILD)
-        self.assertEqual(BUILD.count('"$BUILD/obj/kernel-paging-root-set.o"'), 3)
-
-
-    def test_kernel_active_root_inventory_state_and_handoff_preflight(self):
-        self.assertIn("PAGING_ROOT_FLAG_KERNEL_COVERED", ALIAS_ABI)
-        self.assertIn("%define PAGING_ROOT_FLAG_MASK              0x3F", ALIAS_ABI)
-        self.assertIn("PAGING_ROOT_FLAG_KERNEL_COVERED", ASM)
-        body = ASM.split("paging_root_set_prepare_kernel_activation:", 1)[1].split("paging_root_set_activate_kernel_root:", 1)[0]
-        self.assertIn("call paging_root_set_validate_locked", body)
-        self.assertIn("call paging_smp_mutations_allowed", body)
-        self.assertIn("call paging_global_lock_try_acquire", body)
-        self.assertIn("call paging_global_lock_release", body)
-        self.assertIn("PAGING_FLAG_UEFI_IDENTITY_VALIDATED", body)
-        self.assertIn("PAGING_FLAG_UEFI_IDENTITY_VALIDATED", ASM)
-        self.assertIn("paging_validate_uefi_table_owner", body)
-        self.assertIn("PAGING_FLAG_PCID", body)
-        self.assertNotRegex(body.lower(), r"\bmov\s+cr3\s*,")
-        self.assertNotIn("invlpg", body.lower())
-
-    def test_bsp_only_active_root_switch_reloads_cr3_and_rebases_smp_state(self):
-        self.assertIn("GLOBAL paging_root_set_switch_active_root", ASM)
-        body = ASM.split("paging_root_set_switch_active_root:", 1)[1].split(
-            "paging_root_set_register_inactive:", 1
-        )[0]
-        for token in (
-            "call paging_global_lock_try_acquire",
-            "call paging_root_set_validate_locked",
-            "call paging_smp_mutations_allowed",
-            "PAGING_SMP_INFO.online_count], 1",
-            "PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_KERNEL_COVERED",
-            "PAGING_SPACE_FLAG_EVER_ACTIVATED",
-            "PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED",
-            "mfence",
-            "mov cr3, rax",
-            "mov cr4, rcx",
-            "call paging_smp_bsp_root_handoff",
-            "call paging_global_lock_release",
-        ):
-            with self.subTest(token=token):
-                self.assertIn(token, body)
-        self.assertEqual(len(re.findall(r"\bmov\s+cr3\s*,", body)), 1)
-        self.assertLess(body.index("mov cr3, rax"), body.index("call paging_smp_bsp_root_handoff"))
-        self.assertLess(body.index("call paging_smp_bsp_root_handoff"), body.index("call paging_root_set_validate_locked", body.index("call paging_smp_bsp_root_handoff")))
-        self.assertIn("jnz .switch_post_state", body)
 
     def test_test_suite_is_wired_to_exactly_one_group(self):
         self.assertEqual(MAKE.count("python3 tools/test_paging_root_set.py"), 1)

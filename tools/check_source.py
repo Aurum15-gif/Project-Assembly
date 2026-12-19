@@ -30,7 +30,6 @@ ADDRESS_SPACE_BUILD_ABI = (ROOT / "include/address_space_build.inc").read_text()
 CACHE_POLICY_INFO = (ROOT / "include/cache_policy.inc").read_text()
 PAGING_INFO = (ROOT / "include/paging.inc").read_text()
 PAGING_SPACE = (ROOT / "kernel/mm/paging_space.asm").read_text()
-PAGING_ROOT_SET = (ROOT / "kernel/mm/paging_root_set.asm").read_text()
 PAGING_ROOT_SET_ABI = (ROOT / "include/paging_root_set.inc").read_text()
 PAGING_TEARDOWN_ABI = (ROOT / "include/paging_teardown.inc").read_text()
 BOOT_MAP_INFO = (ROOT / "include/boot_map.inc").read_text()
@@ -1707,8 +1706,6 @@ if "call pcie_ecam_authorize_resource" in KERNEL:
     raise AssertionError("Startup must not authorize ECAM resources")
 if "call paging_root_set_init_active" not in KERNEL:
     raise AssertionError("Startup must initialize the inherited active-root inventory")
-if "GLOBAL paging_root_set_finalize_retired" not in PAGING_ROOT_SET:
-    raise AssertionError("Retired-root finalization API is missing")
 for token in (
     "PAGING_ROOT_SET_FINALIZE_CONTEXT_size != 56",
     "release_root_page",
@@ -1717,16 +1714,6 @@ for token in (
 ):
     if token not in PAGING_ROOT_SET_ABI:
         raise AssertionError(f"Retired-root finalization ABI is missing {token}")
-for token in (
-    "PAGING_SPACE_INFO.table_page_release_failures",
-    "PAGING_SPACE_FLAG_DESTROYED",
-    "call paging_space_validate_ledger",
-    "call paging_space_checked_table_resolver",
-    "mov rcx, 512",
-    "PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE | PAGING_ROOT_FLAG_RETIRING",
-):
-    if token not in PAGING_ROOT_SET:
-        raise AssertionError(f"Retired-root finalization is missing safety check {token}")
 if "call paging_root_set_finalize_retired" in KERNEL:
     raise AssertionError("Retired-root finalization must remain opt-in, not startup-activated")
 if "tools/test_paging_alias_guard.py" not in MAKEFILE or "tools/test_paging_root_set.py" not in MAKEFILE:

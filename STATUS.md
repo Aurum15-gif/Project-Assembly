@@ -66,31 +66,31 @@ page-table walker and the 4-KiB/2-MiB mapping planner; the direct-map
 layout planner, page-table resolver, plan address translation, write-back
 cache validation, and the direct-map installer (preflight, budget estimate,
 leaf target validator and verified leaf commits into an inactive root); the
-firmware page-table owner check, the initial sealed root inventory and its
-locked structural validation.
+whole page-table root inventory (firmware owner check, initialization,
+locked validation, inactive-root registration, retirement, removal and
+finalization, and the BSP CR3 handoffs to and between kernel roots).
 
 **Still assembly**, in the order to port them (leaf modules first, so each
 step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 1 | `kernel/mm/paging_root_set.asm` | 1,771 |
-| 2 | `kernel/mm/paging_space.asm` | 4,164 |
-| 3 | `kernel/mm/paging_smp.asm` | 2,370 |
-| 4 | `kernel/mm/page_allocator.asm` | 4,363 |
-| 5 | `kernel/mm/boot_map.asm` | 2,200 |
-| 6 | `kernel/mm/address_space_build.asm` | 3,859 |
-| 7 | `kernel/cpu/ap_trampoline_prepare.asm` | 577 |
-| 8 | `kernel/cpu/ap_trampoline_validate.asm` | 1,479 |
-| 9 | `kernel/cpu/ap_trampoline_resources.asm` | 6,525 |
-| 10 | `kernel/cpu/apic.asm` | 1,336 |
-| 11 | `kernel/fs/ext4_namespace.asm` | 2,583 |
-| 12 | `kernel/elf64.asm` | 6,631 |
-| 13 | `kernel/scheduler.asm` | 468 |
-| 14 | `kernel/arch/x86_64/descriptors.asm` | 1,189 |
-| 15 | `kernel/entry.asm` (syscalls, processes, startup) | 23,565 |
-| 16 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
-| 17 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
+| 1 | `kernel/mm/paging_space.asm` | 4,164 |
+| 2 | `kernel/mm/paging_smp.asm` | 2,370 |
+| 3 | `kernel/mm/page_allocator.asm` | 4,363 |
+| 4 | `kernel/mm/boot_map.asm` | 2,200 |
+| 5 | `kernel/mm/address_space_build.asm` | 3,859 |
+| 6 | `kernel/cpu/ap_trampoline_prepare.asm` | 577 |
+| 7 | `kernel/cpu/ap_trampoline_validate.asm` | 1,479 |
+| 8 | `kernel/cpu/ap_trampoline_resources.asm` | 6,525 |
+| 9 | `kernel/cpu/apic.asm` | 1,336 |
+| 10 | `kernel/fs/ext4_namespace.asm` | 2,583 |
+| 11 | `kernel/elf64.asm` | 6,631 |
+| 12 | `kernel/scheduler.asm` | 468 |
+| 13 | `kernel/arch/x86_64/descriptors.asm` | 1,189 |
+| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 23,565 |
+| 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
+| 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 
 Large files are ported in pieces, one coherent group of functions per pull
 request. Remove a row when its file is deleted.
