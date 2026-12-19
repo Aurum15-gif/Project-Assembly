@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Reference tests for generation-bound, verified physical page access."""
 from dataclasses import dataclass, field
-from pathlib import Path
 from test_page_allocator import (
     PAGE_SIZE, U64_MAX, Plan, Allocator, _consistent, init_allocator, claim,
     release, ERR_NONE, ERR_INPUT, ERR_CAPACITY, ERR_OVERFLOW, ERR_NOT_OWNED,
@@ -237,22 +236,7 @@ def zero_owned(registry: AccessRegistry, allocator: Allocator,
 
 
 
-def test_assembly_registry_stack_frame() -> None:
-    """Keep registry locals disjoint from the physical-end qword."""
-    root = Path(__file__).resolve().parent.parent
-    source = (root / "kernel/mm/page_access.asm").read_text(encoding="utf-8")
-    routine = source.split("page_access_register_verified:", 1)[1].split(
-        "; Zero allocator-owned", 1
-    )[0]
-    assert "sub rsp, 104" in routine
-    assert "add rsp, 104" in routine
-    assert "mov [rsp + 64], rax             ; existing physical end" in routine
-    assert "mov dword [rsp + 80], 0         ; exact existing row found" in routine
-    assert "[rsp + 68]" not in routine
-
-
 def main() -> None:
-    test_assembly_registry_stack_frame()
     plan = Plan(True, [(0x300000, 16 * PAGE_SIZE)], 16 * PAGE_SIZE, 16)
     allocator = init_allocator(plan)
     assert allocator is not None
