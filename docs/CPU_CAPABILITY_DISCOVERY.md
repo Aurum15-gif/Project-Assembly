@@ -2,7 +2,7 @@
 
 ## Milestone 5 scope
 
-`kernel/cpu/cpuid.asm` provides a read-only CPUID probe. It is called by the
+`kernel/rust/src/cpu/cpuid.rs` (Rust since M645; formerly `kernel/cpu/cpuid.asm`) provides a read-only CPUID probe. It is called by the
 kernel after the BSS area has been cleared, the private GDT/IDT/TSS have been
 installed, and the optional serial console has been initialized.
 
