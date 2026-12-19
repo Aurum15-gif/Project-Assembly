@@ -80,7 +80,8 @@ The SMP CPU inventory lookup, AP admission and removal, BSP root handoff,
 online CPU root changes, root quiescence check and shootdown address
 canonicality check are Rust.
 
-Rust also resolves the active SMP paging record under the mutation lock.
+Rust also resolves the active SMP paging record under the mutation lock and
+validates idle CPU membership before mapping changes or physical reuse.
 
 **Still assembly**, in the order to port them (leaf modules first, so each
 step links against callers that are still NASM):
@@ -88,7 +89,7 @@ step links against callers that are still NASM):
 | # | File | Lines |
 |---|---|---|
 
-| 2 | `kernel/mm/paging_smp.asm` | 748 |
+| 2 | `kernel/mm/paging_smp.asm` | 511 |
 | 3 | `kernel/mm/page_allocator.asm` | 4,363 |
 | 4 | `kernel/mm/boot_map.asm` | 2,200 |
 | 5 | `kernel/mm/address_space_build.asm` | 3,859 |
