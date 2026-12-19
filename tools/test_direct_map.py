@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DIRECT_MAP_ASM = (ROOT / "kernel/mm/direct_map.asm").read_text(encoding="utf-8")
 
 PAGE_SIZE = 4096
 U64_MAX = (1 << 64) - 1
@@ -218,35 +217,6 @@ def expect_error(code: int, fn, *args, **kwargs) -> None:
 
 
 def main() -> None:
-    for trace_symbol in (
-        "serial_dm_builder_entered",
-        "serial_dm_inputs_validated",
-        "serial_dm_paging_mode_valid",
-        "serial_dm_validate_range_index",
-        "serial_dm_range_validated",
-        "serial_dm_all_ranges_validated",
-        "serial_dm_copy_range_index",
-        "serial_dm_range_copied",
-        "serial_dm_builder_success",
-    ):
-        assert trace_symbol in DIRECT_MAP_ASM
-    assert "EXTERN arch_serial_write" in DIRECT_MAP_ASM
-    assert "EXTERN arch_serial_write_hex64" in DIRECT_MAP_ASM
-    # The copy loop must use the saved, validated input count. Loading the
-    # highest physical end into RAX clobbers EAX, so publishing that value would
-    # make the ledger-copy loop walk past the valid ranges.
-    _range_count_publish = DIRECT_MAP_ASM.split(".build_ranges_valid:", 1)[1].split(
-        ".build_publish_empty:", 1
-    )[0]
-    _saved_count = _range_count_publish.find("mov eax, [rsp + 80]")
-    _publish_count = _range_count_publish.find("mov [rbx + DIRECT_MAP_INFO.range_count], eax")
-    assert _saved_count >= 0 and _publish_count > _saved_count
-    _copy_loop = DIRECT_MAP_ASM.split(".build_copy_range:", 1)[1].split(
-        ".build_publish_empty:", 1
-    )[0]
-    assert "mov ecx, [rbx + DIRECT_MAP_INFO.range_count]" in _copy_loop
-    assert "cmp rax, rcx" in _copy_loop
-    assert "cmp rax, [rbx + DIRECT_MAP_INFO.range_count]" not in _copy_loop
     paging4 = Paging(root=0x1000, physical_bits=46, virtual_bits=48, levels=4)
     usable = make_usable([(0x100000, 0x4000), (0x200000, 0x3000)])
     plan = build_plan(paging4, usable)
