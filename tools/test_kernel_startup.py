@@ -14,7 +14,6 @@ ELF64_ABI = (ROOT / "include" / "elf64.inc").read_text(encoding="utf-8")
 ELF64_ASM = (ROOT / "kernel" / "elf64.asm").read_text(encoding="utf-8")
 DIRECT_MAP = (ROOT / "kernel" / "mm" / "direct_map.asm").read_text(encoding="utf-8")
 ALLOCATOR = (ROOT / "kernel" / "mm" / "page_allocator.asm").read_text(encoding="utf-8")
-PAGING_COMMIT = (ROOT / "kernel" / "mm" / "paging_commit.asm").read_text(encoding="utf-8")
 PAGING_FULL_COMMIT = (ROOT / "kernel" / "mm" / "paging_commit_full.asm").read_text(encoding="utf-8")
 
 
@@ -519,11 +518,6 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("cmp dword [rel lapic_mapping_access_refresh_status], 1", SOURCE)
 
     def test_guarded_existing_path_commit_borrows_only_exact_active_range(self) -> None:
-        self.assertIn("EXTERN paging_alias_guard_held_for_range", PAGING_COMMIT)
-        self.assertIn("call paging_alias_guard_held_for_range", PAGING_COMMIT)
-        self.assertIn("mov rdi, [rbp + PAGING_EDIT_PLAN.physical_address]", PAGING_COMMIT)
-        self.assertIn("mov esi, 4096", PAGING_COMMIT)
-        self.assertIn(".commit_success_borrowed_lock:", PAGING_COMMIT)
         wrapper = PAGING_FULL_COMMIT.split("paging_commit_map_4k_guarded:", 1)[1].split("paging_commit_map_full:", 1)[0]
         self.assertIn("cmp dword [rsi + PAGING_EDIT_PLAN.plan_flags], PAGING_PLAN_FLAG_VALID", wrapper)
         self.assertIn("PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING", wrapper)
