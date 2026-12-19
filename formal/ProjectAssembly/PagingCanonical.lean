@@ -10,6 +10,12 @@ address and ESI a virtual-address width; EAX is 1 exactly when the width is
 The proof decodes and executes the certified bytes with `X86Subset`.
 -/
 
+
+-- The case-split proofs share one simp set across branches, so some
+-- arguments are unused on some branches. Only this style linter is off;
+-- every proof is still checked and the axiom audit still applies.
+set_option linter.unusedSimpArgs false
+
 namespace ProjectAssembly.PagingCanonical
 
 open ProjectAssembly.X86Subset
@@ -180,6 +186,7 @@ theorem refines_spec (reg : Nat → Nat) (zf cf : Bool) (hrdi : reg 7 < 2 ^ 64) 
   · by_cases h57 : reg 6 % W32 = 57
     · have h57n : reg 6 % 4294967296 = 57 := h57
       have h57p : reg 6 % 2 ^ 32 = 57 := h57
+      have h48n : ¬ reg 6 % 4294967296 = 48 := h48
       have pc6 : (run image 7 (entry reg zf cf)).pc = 20 ∧
           (run image 7 (entry reg zf cf)).halted = false ∧
           (run image 7 (entry reg zf cf)).fault = false ∧
@@ -187,7 +194,7 @@ theorem refines_spec (reg : Nat → Nat) (zf cf : Bool) (hrdi : reg 7 < 2 ^ 64) 
           (run image 7 (entry reg zf cf)).reg 1 = 7 ∧
           (run image 7 (entry reg zf cf)).reg 7 = reg 7 := by
         simp [run, step, entry, taken, setReg, decode_00, decode_03, decode_05, decode_08,
-          decode_10, decode_13, decode_18, h57n, h7, hW32]
+          decode_10, decode_13, decode_18, h57n, h48n, h7, hW32]
       have post := width_path 0 _ (reg 7) 7 hrdi (by decide) (by decide)
         pc6.1 pc6.2.1 pc6.2.2.1 pc6.2.2.2.1 pc6.2.2.2.2.1 pc6.2.2.2.2.2
       rw [show (13 : Nat) = 7 + (6 + 0) from rfl, run_add]

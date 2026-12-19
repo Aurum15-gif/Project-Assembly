@@ -82,6 +82,9 @@ ELF_INTERPRETER_PAIR_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfInterpreter
 ECAM_WIDTH_HEX = ROOT / "formal" / "ProjectAssembly" / "EcamWidth.hex"
 BUCKET_DELTA_TAIL_HEX = ROOT / "formal" / "ProjectAssembly" / "BucketDeltaTail.hex"
 PAGING_CANONICAL_HEX = ROOT / "formal" / "ProjectAssembly" / "PagingCanonical.hex"
+RANGES_DISJOINT_HEX = ROOT / "formal" / "ProjectAssembly" / "RangesDisjoint.hex"
+EXT4_READ_USES_DISK_HEX = ROOT / "formal" / "ProjectAssembly" / "Ext4ReadUsesDisk.hex"
+EXT4_DIRECTORY_USES_DISK_HEX = ROOT / "formal" / "ProjectAssembly" / "Ext4DirectoryUsesDisk.hex"
 ELF_INTERPRETER_REBASE_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfInterpreterPlacement.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
@@ -2098,6 +2101,35 @@ def validate_ecam_width(kernel: bytes, map_text: str, text_start: int, text_end:
     if kernel[start:start + 52] != expected:
         fail("linked ECAM physical-width check differs from its Lean certificate")
 
+def validate_ranges_disjoint(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind the complete linked range-disjointness check to RangesDisjoint.lean."""
+    start = _map_value(map_text, "paging_space_ranges_disjoint")
+    expected = bytes.fromhex(RANGES_DISJOINT_HEX.read_text(encoding="ascii"))
+    if len(expected) != 45 or not text_start <= start < start + 45 <= text_end:
+        fail("range-disjointness certificate window is invalid")
+    if kernel[start:start + 45] != expected:
+        fail("linked range-disjointness check differs from its Lean certificate")
+
+
+def validate_ext4_read_uses_disk(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind the complete ext4 read-source predicate to Ext4ReadUsesDisk.lean."""
+    start = _map_value(map_text, "ext4_read_uses_disk")
+    expected = bytes.fromhex(EXT4_READ_USES_DISK_HEX.read_text(encoding="ascii"))
+    if len(expected) != 8 or not text_start <= start < start + 8 <= text_end:
+        fail("ext4 read-source certificate window is invalid")
+    if kernel[start:start + 8] != expected:
+        fail("linked ext4 read-source predicate differs from its Lean certificate")
+
+
+def validate_ext4_directory_uses_disk(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind the complete ext4 directory read-source predicate to its Lean proof."""
+    start = _map_value(map_text, "ext4_directory_uses_disk")
+    expected = bytes.fromhex(EXT4_DIRECTORY_USES_DISK_HEX.read_text(encoding="ascii"))
+    if len(expected) != 32 or not text_start <= start < start + 32 <= text_end:
+        fail("ext4 directory read-source certificate window is invalid")
+    if kernel[start:start + 32] != expected:
+        fail("linked ext4 directory read-source predicate differs from its Lean certificate")
+
 
 def validate_elf_interpreter_rebase(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Bind the linked interpreter-address addition to its Lean certificate."""
@@ -2254,6 +2286,9 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_ecam_width(kernel, map_text, text_address, text_address + text_size)
     validate_paging_canonical(kernel, map_text, text_address, text_address + text_size)
     validate_bucket_delta_tails(kernel, map_text, text_address, text_address + text_size)
+    validate_ranges_disjoint(kernel, map_text, text_address, text_address + text_size)
+    validate_ext4_read_uses_disk(kernel, map_text, text_address, text_address + text_size)
+    validate_ext4_directory_uses_disk(kernel, map_text, text_address, text_address + text_size)
     coverage = certificate_coverage(kernel.read_ranges, map_text, text_address, text_address + text_size)
     kernel = plain_kernel
 

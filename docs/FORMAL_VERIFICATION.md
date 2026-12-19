@@ -3284,3 +3284,25 @@ model, not an independent general x86 decoder. Preceding interval guards,
 shifts, the RDX publication, caller provenance, RET stack transfer, hardware
 semantics and all unrelated production code remain unproved. No production
 instructions or existing tests are removed. Exact-head CI is pending.
+
+## Decoded whole-function proofs with the shared x86 subset (M621, M626, M634)
+
+`X86Subset.lean` grows to REX register forms (all sixteen registers),
+ADD/SUB/TEST/INC/DEC/SHR on 64-bit registers, TEST/MOV with sign-extended
+imm32, MOV/TEST/OR on 32-bit registers, SETZ, JBE, signed rel8 and JMP rel32,
+PUSH/POP and ADD r8 over one little-endian byte memory, and an explicit "exited"
+outcome for jumps that leave the certified bytes. Each function below is
+certified byte-for-byte, decoded and executed, and proved against a separate
+specification for every input; the verifier binds every listed symbol:
+
+- `paging_space_ranges_disjoint` — nonempty, non-wrapping, disjoint ranges.
+- `ext4_read_uses_disk` — disk read exactly when dirty and failure are zero.
+- `ext4_directory_uses_disk` — directory read from disk exactly under its
+  dirty/failure conditions.
+
+Trusted: the subset's decoder and effects (pushes are 8-byte little-endian
+stores into the same byte memory that loads read, so stack and data alias as
+on the CPU), the assembler, post-link binding and RET. Callers and jump targets are separate
+functions. These files disable only the unused-simp-argument linter, because
+their case splits share one simp set; all proofs are checked and audited.
+

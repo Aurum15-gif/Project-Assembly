@@ -86,6 +86,9 @@ from verify_artifacts import (
     ECAM_WIDTH_HEX,
     PAGING_CANONICAL_HEX,
     BUCKET_DELTA_TAIL_HEX,
+    RANGES_DISJOINT_HEX,
+    EXT4_READ_USES_DISK_HEX,
+    EXT4_DIRECTORY_USES_DISK_HEX,
     ELF_INTERPRETER_REBASE_HEX,
     KERNEL_MAGIC,
     main as verify_main,
@@ -184,6 +187,9 @@ ELF_INTERPRETER_REBASE_START = 0x48080
 ELF_RELATIVE_RELOCATION_STORE_START = 0x480A0
 ECAM_WIDTH_START = 0x48200
 PAGING_CANONICAL_START = 0x48300
+RANGES_DISJOINT_START = 0x48340
+EXT4_READ_USES_DISK_START = 0x484C0
+EXT4_DIRECTORY_USES_DISK_START = 0x48500
 BOOT_BUCKET_START = 0x48280
 DIRECT_BUCKET_START = 0x48380
 ELF_INTERPRETER_BASE_PUBLISH_START = 0x1208
@@ -636,11 +642,14 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (0x480B0, "kernel_elf64_apply_relative_relocations.backing_reserved_instruction"),
         (ELF_RELATIVE_RELOCATION_STORE_START, "kernel_elf64_apply_relative_relocations.relative_relocation_store_instruction"),
         (ECAM_WIDTH_START, "pcie_ecam_validate_physical_address"),
-        (PAGING_CANONICAL_START, "paging_smp_is_canonical"),
         (BOOT_BUCKET_START, "boot_map_bucket_delta"),
         (BOOT_BUCKET_START + 55, "boot_map_bucket_delta.bucket_first"),
         (DIRECT_BUCKET_START, "direct_map_install_bucket_delta"),
         (DIRECT_BUCKET_START + 55, "direct_map_install_bucket_delta.bucket_clamp_done"),
+        (PAGING_CANONICAL_START, "paging_smp_is_canonical"),
+        (RANGES_DISJOINT_START, "paging_space_ranges_disjoint"),
+        (EXT4_READ_USES_DISK_START, "ext4_read_uses_disk"),
+        (EXT4_DIRECTORY_USES_DISK_START, "ext4_directory_uses_disk"),
     )
     at_base_store = bytes.fromhex(ELF_STACK_AT_BASE_HEX.read_text(encoding="ascii"))
     image[ELF_STACK_AT_BASE_START:ELF_STACK_AT_BASE_START + len(at_base_store)] = at_base_store
@@ -648,11 +657,17 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     image[ELF_INTERPRETER_PATH_COPY_START:ELF_INTERPRETER_PATH_COPY_START + len(interpreter_path_copy)] = interpreter_path_copy
     ecam_width = bytes.fromhex(ECAM_WIDTH_HEX.read_text(encoding="ascii"))
     image[ECAM_WIDTH_START:ECAM_WIDTH_START + len(ecam_width)] = ecam_width
+    paging_canonical = bytes.fromhex(PAGING_CANONICAL_HEX.read_text(encoding="ascii"))
+    image[PAGING_CANONICAL_START:PAGING_CANONICAL_START + len(paging_canonical)] = paging_canonical
+    ranges_disjoint = bytes.fromhex(RANGES_DISJOINT_HEX.read_text(encoding="ascii"))
+    image[RANGES_DISJOINT_START:RANGES_DISJOINT_START + len(ranges_disjoint)] = ranges_disjoint
+    image[EXT4_READ_USES_DISK_START:EXT4_READ_USES_DISK_START + 8] = bytes.fromhex(
+        EXT4_READ_USES_DISK_HEX.read_text(encoding="ascii"))
+    image[EXT4_DIRECTORY_USES_DISK_START:EXT4_DIRECTORY_USES_DISK_START + 32] = bytes.fromhex(
+        EXT4_DIRECTORY_USES_DISK_HEX.read_text(encoding="ascii"))
     bucket_tail = bytes.fromhex(BUCKET_DELTA_TAIL_HEX.read_text(encoding="ascii"))
     for start in (BOOT_BUCKET_START, DIRECT_BUCKET_START):
         image[start + 37:start + 37 + len(bucket_tail)] = bucket_tail
-    paging_canonical = bytes.fromhex(PAGING_CANONICAL_HEX.read_text(encoding="ascii"))
-    image[PAGING_CANONICAL_START:PAGING_CANONICAL_START + len(paging_canonical)] = paging_canonical
     interpreter_pair = bytes.fromhex(ELF_INTERPRETER_PAIR_HEX.read_text(encoding="ascii"))
     image[ELF_INTERPRETER_PAIR_START:ELF_INTERPRETER_PAIR_START + len(interpreter_pair)] = interpreter_pair
     interpreter_rebase = bytes.fromhex(ELF_INTERPRETER_REBASE_HEX.read_text(encoding="ascii"))
@@ -2523,6 +2538,86 @@ class BucketDeltaTailCertificateTests(unittest.TestCase):
                     changed[start + 37 + offset] ^= 1
                     with self.assertRaisesRegex(ValueError, "bucket-delta tail differs"):
                         validate_kernel(bytes(changed), map_text)
+
+
+class RangesDisjointCertificateTests(unittest.TestCase):
+    def test_any_changed_disjointness_byte_is_rejected(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        validate_kernel(kernel, map_text)
+        for offset in (0, 13, 26, 36, 44):
+            changed = bytearray(kernel)
+            changed[RANGES_DISJOINT_START + offset] ^= 0x01
+            with self.subTest(offset=offset):
+                with self.assertRaisesRegex(ValueError, "range-disjointness check differs"):
+                    validate_kernel(bytes(changed), map_text)
+
+    def test_disjointness_window_counts_as_certified(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        regions = {r["symbol"]: r for r in validate_kernel(kernel, map_text)["coverage"]["regions"]}
+        self.assertGreaterEqual(regions["paging_space_ranges_disjoint"]["certified"], 45)
+
+    def test_certificate_occurs_in_the_assembled_source(self) -> None:
+        import shutil
+        import subprocess
+        nasm = shutil.which("nasm")
+        if nasm is None:
+            self.skipTest("nasm is not installed")
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as temporary:
+            obj = Path(temporary) / "paging_space.o"
+            subprocess.run([nasm, "-f", "elf64", "-I", str(root) + "/", "-o", str(obj),
+                            str(root / "kernel/mm/paging_space.asm")], check=True)
+            self.assertIn(bytes.fromhex(RANGES_DISJOINT_HEX.read_text(encoding="ascii")), obj.read_bytes())
+
+
+class Ext4ReadUsesDiskCertificateTests(unittest.TestCase):
+    def test_changed_read_source_bytes_are_rejected(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        validate_kernel(kernel, map_text)
+        for offset in range(8):
+            changed = bytearray(kernel)
+            changed[EXT4_READ_USES_DISK_START + offset] ^= 0x01
+            with self.subTest(offset=offset):
+                with self.assertRaisesRegex(ValueError, "ext4 read-source predicate differs"):
+                    validate_kernel(bytes(changed), map_text)
+
+    def test_certificate_occurs_in_the_assembled_source(self) -> None:
+        import shutil
+        import subprocess
+        nasm = shutil.which("nasm")
+        if nasm is None:
+            self.skipTest("nasm is not installed")
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as temporary:
+            obj = Path(temporary) / "ns.o"
+            subprocess.run([nasm, "-f", "elf64", "-I", str(root) + "/", "-o", str(obj),
+                            str(root / "kernel/fs/ext4_namespace.asm")], check=True)
+            self.assertIn(bytes.fromhex(EXT4_READ_USES_DISK_HEX.read_text(encoding="ascii")), obj.read_bytes())
+
+
+class Ext4DirectoryUsesDiskCertificateTests(unittest.TestCase):
+    def test_changed_directory_predicate_bytes_are_rejected(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        validate_kernel(kernel, map_text)
+        for offset in (0, 9, 16, 22, 31):
+            changed = bytearray(kernel)
+            changed[EXT4_DIRECTORY_USES_DISK_START + offset] ^= 0x01
+            with self.subTest(offset=offset):
+                with self.assertRaisesRegex(ValueError, "directory read-source predicate differs"):
+                    validate_kernel(bytes(changed), map_text)
+
+    def test_certificate_occurs_in_the_assembled_source(self) -> None:
+        import shutil
+        import subprocess
+        nasm = shutil.which("nasm")
+        if nasm is None:
+            self.skipTest("nasm is not installed")
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as temporary:
+            obj = Path(temporary) / "ns.o"
+            subprocess.run([nasm, "-f", "elf64", "-I", str(root) + "/", "-o", str(obj),
+                            str(root / "kernel/fs/ext4_namespace.asm")], check=True)
+            self.assertIn(bytes.fromhex(EXT4_DIRECTORY_USES_DISK_HEX.read_text(encoding="ascii")), obj.read_bytes())
 
 
 if __name__ == "__main__":

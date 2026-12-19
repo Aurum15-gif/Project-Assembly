@@ -97,3 +97,6 @@ import ProjectAssembly.EcamWidth
 import ProjectAssembly.X86Subset
 import ProjectAssembly.PagingCanonical
 import ProjectAssembly.BucketDeltaTail
+import ProjectAssembly.RangesDisjoint
+import ProjectAssembly.Ext4ReadUsesDisk
+import ProjectAssembly.Ext4DirectoryUsesDisk
