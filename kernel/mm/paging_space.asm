@@ -53,6 +53,7 @@ EXTERN paging_aperture_reserve
 EXTERN paging_aperture_release
 EXTERN paging_aperture_root_has_reservation
 EXTERN paging_aperture_authorize_plan
+EXTERN paging_aperture_authorize_commit
 EXTERN paging_aperture_registry_state
 EXTERN paging_aperture_registry_count
 EXTERN paging_aperture_token_counter
@@ -79,7 +80,6 @@ EXTERN paging_space_ranges_disjoint
 EXTERN paging_space_init
 EXTERN paging_space_validate_ledger
 SECTION .text
-GLOBAL paging_aperture_authorize_commit
 GLOBAL paging_aperture_verify
 GLOBAL paging_aperture_table_resolver
 
@@ -149,203 +149,8 @@ SECTION .text
 
 ; paging_aperture_authorize_plan is implemented in Rust (kernel/rust/src/mm/aperture_registry.rs).
 
-paging_aperture_authorize_commit:
-    test rdi, rdi
-    jz .apcommit_bad_nostack
-    test rsi, rsi
-    jz .apcommit_bad_nostack
-    test rdi, 7
-    jnz .apcommit_bad_nostack
-    test rsi, 7
-    jnz .apcommit_bad_nostack
-    push rbx
-    push rbp
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 88
-    mov rbx, rdi
-    mov rbp, rsi
-    mov r12, [rbx + PAGING_COMMIT_CONTEXT.edit_context]
-    test r12, r12
-    jz .apcommit_bad
-    mov r13, [r12 + PAGING_EDIT_CONTEXT.reserved]
-    mov r14, [rbx + PAGING_COMMIT_CONTEXT.reserved]
-    test r13, r13
-    jnz .apcommit_has_capability
-    test r14, r14
-    jnz .apcommit_bad
-    xor eax, eax
-    jmp .apcommit_done
-.apcommit_has_capability:
-    test r14, r14
-    jz .apcommit_bad
-    test r14, 7
-    jnz .apcommit_bad
-    mov rax, r14
-    add rax, PAGING_SPACE_INFO_size
-    jc .apcommit_bad
-    pushfq
-    pop rax
-    test rax, 0x200
-    jnz .apcommit_bad
-    call paging_global_lock_is_owned
-    cmp eax, 1
-    jne .apcommit_bad
-    mov rdi, [rbp + PAGING_EDIT_PLAN.root_physical]
-    test rdi, rdi
-    jz .apcommit_bad
-    mov [rsp + 0], rdi
-    mov rax, [r14 + PAGING_SPACE_INFO.root_physical]
-    cmp rax, rdi
-    jne .apcommit_bad
-    mov eax, [r14 + PAGING_SPACE_INFO.flags]
-    test eax, PAGING_SPACE_FLAG_VALID
-    jz .apcommit_bad
-    test eax, PAGING_SPACE_FLAG_SEALED
-    jz .apcommit_bad
-    test eax, (PAGING_SPACE_FLAG_EVER_ACTIVATED | PAGING_SPACE_FLAG_RETIRING | PAGING_SPACE_FLAG_DESTROYED)
-    jnz .apcommit_bad
-    mov rax, [r14 + PAGING_SPACE_INFO.generation]
-    mov [rsp + 8], rax
-    ; Find the exact root/token row and retain its address across validation.
-    call paging_aperture_registry_validate_internal
-    test eax, eax
-    jz .apcommit_bad
-    mov rdi, [rsp + 0]
-    mov r15d, [rel paging_aperture_registry_count]
-    xor r9d, r9d
-.apcommit_find:
-    cmp r9d, r15d
-    jae .apcommit_bad
-    mov eax, r9d
-    imul rax, PAGING_APERTURE_ROW_size
-    lea r10, [rel paging_aperture_registry_rows]
-    add r10, rax
-    cmp [r10 + PAGING_APERTURE_ROW.root_physical], rdi
-    jne .apcommit_next
-    cmp [r10 + PAGING_APERTURE_ROW.capability], r13
-    je .apcommit_row_found
-.apcommit_next:
-    inc r9d
-    jmp .apcommit_find
-.apcommit_row_found:
-    mov [rsp + 16], r10
-    ; Compare the row against the current space generation.
-    mov rax, [rsp + 8]
-    cmp [r10 + PAGING_APERTURE_ROW.root_generation], rax
-    jne .apcommit_bad
-    cmp qword [r10 + PAGING_APERTURE_ROW.root_set_pointer], 0
-    je .apcommit_bad
-    mov rdi, [r10 + PAGING_APERTURE_ROW.root_set_pointer]
-    mov [rsp + 24], rdi
-    call paging_root_set_validate_locked
-    cmp eax, 1
-    jne .apcommit_bad
-    mov r10, [rsp + 16]
-    mov rax, [rsp + 24]
-    cmp [r10 + PAGING_APERTURE_ROW.root_set_pointer], rax
-    jne .apcommit_bad
-    mov rax, [rax + PAGING_ROOT_SET_INFO.generation]
-    cmp rax, [r10 + PAGING_APERTURE_ROW.root_set_generation]
-    jne .apcommit_bad
-    cmp rax, [r10 + PAGING_APERTURE_ROW.manifest_generation]
-    jne .apcommit_bad
-    ; The sealed descriptor must still identify this exact inactive paging info.
-    mov rax, [r12 + PAGING_EDIT_CONTEXT.paging_info]
-    mov [rsp + 32], rax
-    mov rdi, [rsp + 24]
-    mov r15d, [rdi + PAGING_ROOT_SET_INFO.count]
-    mov rdi, [rdi + PAGING_ROOT_SET_INFO.roots_pointer]
-    xor ecx, ecx
-.apcommit_root_loop:
-    cmp ecx, r15d
-    jae .apcommit_bad
-    mov eax, ecx
-    imul rax, PAGING_ROOT_DESCRIPTOR_size
-    lea rdx, [rdi + rax]
-    mov rax, [rdx + PAGING_ROOT_DESCRIPTOR.paging_info]
-    cmp rax, [rsp + 32]
-    jne .apcommit_root_next
-    cmp dword [rdx + PAGING_ROOT_DESCRIPTOR.flags], (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE)
-    jne .apcommit_bad
-    jmp .apcommit_root_found
-.apcommit_root_next:
-    inc ecx
-    jmp .apcommit_root_loop
-.apcommit_root_found:
-    ; Full manifest integrity is rechecked once, before RESERVED -> BUILDING.
-    ; Subsequent slots use the immutable generation/hash identity plus exact
-    ; PA->slot lookup; the complete aperture verifier rechecks the fingerprint.
-    mov r10, [rsp + 16]
-    mov eax, [r10 + PAGING_APERTURE_ROW.flags]
-    cmp eax, PAGING_APERTURE_ROW_RESERVED
-    jne .apcommit_manifest_identity
-    call paging_alias_manifest_validate
-    cmp eax, 1
-    jne .apcommit_bad
-    mov r10, [rsp + 16]
-    cmp rdx, [r10 + PAGING_APERTURE_ROW.manifest_fingerprint]
-    jne .apcommit_bad
-.apcommit_manifest_identity:
-    mov r10, [rsp + 16]
-    mov rax, [rel paging_alias_manifest_generation]
-    cmp rax, [r10 + PAGING_APERTURE_ROW.manifest_generation]
-    jne .apcommit_bad
-    lea rax, [rel paging_alias_manifest_hash]
-    cmp rax, [r10 + PAGING_APERTURE_ROW.manifest_hash]
-    jne .apcommit_bad
-    mov eax, [rel paging_alias_manifest_count]
-    cmp eax, [r10 + PAGING_APERTURE_ROW.manifest_count]
-    jne .apcommit_bad
-    ; Recheck exact PA->slot mapping and strict RO/supervisor/NX/WB policy.
-    mov rdi, r12
-    mov rsi, [rbp + PAGING_EDIT_PLAN.virtual_address]
-    mov rdx, [rbp + PAGING_EDIT_PLAN.physical_address]
-    mov ecx, [rbp + PAGING_EDIT_PLAN.map_flags]
-    mov r8d, PAGE_ALLOCATOR_PAGE_SIZE
-    call paging_aperture_authorize_plan
-    test eax, eax
-    jnz .apcommit_bad
-    ; First authorized PTE commit moves RESERVED -> BUILDING. VERIFIED is
-    ; terminal for further mapping and cannot be reopened with this token.
-    mov r10, [rsp + 16]
-    mov eax, [r10 + PAGING_APERTURE_ROW.flags]
-    cmp eax, PAGING_APERTURE_ROW_RESERVED
-    je .apcommit_begin_build
-    cmp eax, PAGING_APERTURE_ROW_BUILDING
-    jne .apcommit_bad
-    xor eax, eax
-    jmp .apcommit_done
-.apcommit_begin_build:
-    mov dword [rel paging_aperture_registry_state], 2
-    mfence
-    mov dword [r10 + PAGING_APERTURE_ROW.flags], PAGING_APERTURE_ROW_BUILDING
-    mfence
-    mov dword [rel paging_aperture_registry_state], PAGING_APERTURE_REGISTRY_VALID
-    xor eax, eax
-    jmp .apcommit_done
-.apcommit_bad:
-    mov eax, PAGING_APERTURE_ERROR_STALE
-.apcommit_done:
-    add rsp, 88
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbp
-    pop rbx
-    ret
-.apcommit_bad_nostack:
-    mov eax, PAGING_APERTURE_ERROR_INPUT
-    ret
+; paging_aperture_authorize_commit is implemented in Rust (kernel/rust/src/mm/aperture_registry.rs).
 
-SECTION .text
-
-
-; RDI=root-set info, RSI=space info, RDX=space context, RCX=exact token.
-; Verify all 65,536 slots and transition BUILDING -> VERIFIED. Read-only walk.
 paging_aperture_verify:
     test rdi, rdi
     jz .apverify_input_nostack
