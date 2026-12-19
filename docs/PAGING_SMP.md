@@ -104,6 +104,10 @@ that gate correctly rejects the stale firmware-root record until this
 one-time transition completes. The ordinary root-change API retains its
 stronger post-handoff checks.
 
+Before root finalization, Rust rejects a zero physical root, requires the
+locked reclamation check to succeed and then checks every online CPU for
+the target root. An offline CPU cannot hold the root in use.
+
 ## IPI transport callback
 
 `paging_smp_set_ipi_sender` installs one write-once callback while exactly one
