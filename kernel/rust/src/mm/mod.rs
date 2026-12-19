@@ -1,5 +1,6 @@
 //! Memory management.
 
+pub mod page_access;
 pub mod map_policy;
 pub mod records;
 pub mod teardown;
