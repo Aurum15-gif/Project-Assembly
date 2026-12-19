@@ -1,6 +1,0 @@
-Milestone 71 — retired-root finalization gate
-=============================================
-
-Backfilled from the legacy milestone archive during documentation consolidation. The original summary is preserved below; this migration does not add new implementation or validation claims.
-
-Added `paging_root_set_finalize_retired` for empty, retired, inactive roots. It requires an empty mapping ledger, zero known detached-table release failures, and exactly zero in all 512 root entries. The root remains registered while its allocator release callback runs; a failed release preserves the root, while success removes its descriptor and marks the address space DESTROYED. Caller-owned metadata is not freed.

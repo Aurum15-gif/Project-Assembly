@@ -2502,11 +2502,3 @@ if _fixture.count("db 0x0F, 0x05") != 35 or "db 0xCD, 0x80" in _fixture:
     raise AssertionError("The user fixture must issue its 35 syscalls (including the M385-M388 ext4 file and directory calls) with SYSCALL, never int 0x80")
 
 
-def validate_milestone_index(index: str) -> None:
-    """Preserve the M0–M613 history and require ordered, unique additions."""
-    numbers = [int(value) for value in re.findall(r"^\|\s*M(\d+)\s*\|", index, re.MULTILINE)]
-    if len(numbers) < 614 or numbers != list(range(len(numbers))):
-        raise AssertionError("Milestone index must retain M0–M613 and continue in order without gaps")
-
-
-validate_milestone_index((ROOT / "docs/MILESTONES.md").read_text(encoding="utf-8"))

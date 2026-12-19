@@ -1,7 +1,0 @@
-M455 — Durable sticky directory permissions
-===========================================
-
-Allow sticky-bit directory mode and owner changes through the metadata-only
-writeback path. Continue rejecting set-ID modes and xattrs. Model regression
-checks setting/clearing sticky, ownership change, unchanged directory blocks
-and set-ID rejection. Native validation pending; no dedicated new QEMU fixture.

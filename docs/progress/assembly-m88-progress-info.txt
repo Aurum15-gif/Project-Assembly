@@ -1,7 +1,0 @@
-Milestone 88 — AP stack guard-page reservations
-===============================================
-
-Backfilled from the legacy milestone archive during documentation consolidation. The original summary is preserved below; this migration does not add new implementation or validation claims.
-
-- Added a root-scoped guard reservation registry. Each AP stack reserves one unmapped 4-KiB virtual page immediately below the stack, keyed by root, APIC ID, launch generation, and canonical-address width. The 4-KiB/2-MiB mapping planner and independent mapping-ledger registration both reject guard overlap.
-- Guard reservations persist through successful mapping and recovery. Release requires stack PTE and lifecycle-ledger absence; retired-root finalization removes the reservation only after the root is empty, RETIRING, and SMP-quiescent. The 28-case guard suite and all five bounded host groups passed at that checkpoint.

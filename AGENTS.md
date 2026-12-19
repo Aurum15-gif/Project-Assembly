@@ -1,7 +1,7 @@
 # Rules for AI agents
 
 Read this file at the start of every task. Follow the owner's decisions in
-[docs/VISION.md](docs/VISION.md) and the implementation order in [ROADMAP.md](ROADMAP.md).
+[docs/VISION.md](docs/VISION.md) and the work list in [STATUS.md](STATUS.md).
 
 ## Every turn ends with a pushed commit
 
@@ -14,7 +14,7 @@ and it is the wrong one.
   commit containing a real change (code, a test, or a fix) to a
   branch with an open PR.
 - Do not reply until that push has happened. Your first tool calls must
-  read the files you need for the next step in "Rust port" in `ROADMAP.md`, and your next tool calls must write and push the
+  read the files you need for the next item in [STATUS.md](STATUS.md), and your next tool calls must write and push the
   change. Do not stop between them.
 - If one item is too large for the turn, push a smaller real part of it
   (for example one function and its test) and leave the rest for the
@@ -24,7 +24,7 @@ and it is the wrong one.
 - These replies are forbidden, because each one ends a turn with no
   change: a status report or summary of the repository; a plan or list of
   what you will do next ("Next I will...", "I'll proceed with..."); a
-  restatement of these rules or the roadmap; "waiting for CI";
+  restatement of these rules or of `STATUS.md`; "waiting for CI";
   asking whether to continue. If you notice you are about to send one,
   make a tool call instead.
 - A failed file fetch (for example 404 Not Found) is not a blocker: the
@@ -47,8 +47,8 @@ and it is the wrong one.
 - A request to continue, advance, or work on Project Assembly is an execution
   request, not a request for a plan, permission check, or status report.
 - After reading the required instructions, immediately inspect the relevant
-  source files, the Rust port status in `ROADMAP.md`, and existing PRs.
-  Select the highest-priority actionable slice.
+  source files, `STATUS.md` and existing PRs. Select the highest-priority
+  actionable slice.
 - In the same turn, implement a coherent change, publish it through the
   branch/PR workflow, and inspect applicable exact-head CI results as available.
   Correct failures and continue useful work without waiting for pending CI.
@@ -71,14 +71,14 @@ and it is the wrong one.
 
 ## Working autonomously
 
-- When asked to advance Project Assembly or work through its roadmap, keep
-  going through as many sequential milestones as execution limits allow.
-  Do not stop after one PR while authorized roadmap work remains.
+- When asked to advance Project Assembly, keep going through as many items
+  in `STATUS.md` as execution limits allow. Do not stop after one PR while
+  work remains.
 - After a PR passes all required checks and auto-merges, confirm `main` has
-  updated, branch from it and start the next milestone.
+  updated, branch from it and start the next item.
 - For a bounded request, such as fixing one bug or speeding up CI, finish
-  that scope and do not expand into unrelated roadmap work.
-- Choose what to build next and in what order yourself, from `ROADMAP.md`.
+  that scope and do not expand into unrelated work.
+- Choose what to build next and in what order yourself, from `STATUS.md`.
   Do not ask the owner to pick between next steps.
 - Stop only near execution limits, at a genuine blocker, or for a decision
   these files cannot reasonably settle. Pending CI is none of these.
@@ -93,9 +93,9 @@ and it is the wrong one.
   or end-of-run summaries. Completion takes weeks; he does not want updates.
 - When you must message him, keep it short: what needs his attention and
   what you need from him. Answer his questions directly.
-- Record progress in the repository instead: PR descriptions, milestone
-  progress notes and `README.md`. Never claim a check passed unless the
-  exact-head Actions check did.
+- Record progress in the repository instead: PR descriptions and
+  `STATUS.md`. Never claim a check passed unless the exact-head Actions
+  check did.
 
 ## Efficient tool use
 
@@ -120,23 +120,24 @@ and it is the wrong one.
 
 ## What to work on
 
-- **Current priority: the Rust port** (owner decision, December 2026). The
-  owner moved Project Assembly to Rust: all NASM kernel code is rewritten in
-  Rust before Stage 7 work continues. Read "Rust port" in `ROADMAP.md` for
-  the port order and status, and the Languages section of `docs/VISION.md`.
-- Do not write new kernel features in NASM. New code is Rust. Stage 7 work
-  resumes once the port is complete, unless the port needs a Stage 7 piece.
-- After the port, work on the earliest unfinished **stage** in `ROADMAP.md`.
-  Stage order, not milestone number, determines priority. Stage 7
-  (dynamic linking, `/proc`, `/sys`, `/dev`) is next; its done-when test is
-  an unmodified Debian userland booting to a login shell under QEMU
-  (`make debian-test`, M473).
+- `STATUS.md` is the only work list: what exists, what is being built now
+  and what still needs to be built, in order, each with the test that
+  decides it. There are no milestone numbers.
+- **Current priority: the Rust port** (owner decision, December 2026). All
+  NASM code is rewritten in Rust, in the order of the "Still assembly" table
+  in `STATUS.md`, before other new work. See also the Languages section of
+  `docs/VISION.md`.
+- Do not write new kernel features in NASM. New code is Rust.
+- After the port, work on the first unfinished item under "Still to build"
+  in `STATUS.md` (next: a Debian userland booting to a login shell,
+  `make debian-test`).
 - **Do not add more error-only syscall stubs.** Implement the real filesystem,
-  process, signal, and thread behavior needed by the Stage 7 test.
-- Do not treat an open PR or a source-level stub as a completed milestone.
-  A stage is complete only when its stated done-when test passes.
-- If the current stage needs an earlier missing capability, implement it as
-  part of the current stage instead of opening an unrelated side project.
+  process, signal, and thread behavior needed by the Debian login test.
+- Do not treat an open PR or a source-level stub as finished work. An item
+  is done only when its stated test passes.
+- If the current item needs a missing capability from a later item, build
+  that piece as part of the current item instead of opening an unrelated
+  side project.
 
 ## Rust port rules
 
@@ -175,7 +176,7 @@ and it is the wrong one.
 ## How to make changes
 
 - Keep each PR to one small, coherent slice. Prefer the smallest implementation
-  that advances the stage and preserves existing behavior.
+  that advances the current item and preserves existing behavior.
 - For code work, make a real behavior change or add a test of real behavior.
   Documentation-only work is valid when documentation is the requested task
   or when behavior/contract changes require it.
@@ -198,8 +199,7 @@ and it is the wrong one.
 
 - Formal verification is not required (owner decision, December 2026). The
   Lean proofs and linked-byte certificates were retired with the move to
-  Rust. Do not reintroduce a proof gate. `docs/FORMAL_VERIFICATION.md` is a
-  historical record.
+  Rust; they remain only in Git history. Do not reintroduce a proof gate.
 - Never describe any part of Project Assembly as formally verified.
 
 ## Repository map
@@ -211,8 +211,7 @@ and it is the wrong one.
 - `include/` — shared assembly structures and constants.
 - `tools/` — source audits, Python reference models/tests, and QEMU tests.
 - `docs/` — subsystem contracts and design records.
-- `docs/progress/` — per-milestone implementation and validation notes, including backfilled older records.
-- `docs/MILESTONES.md` — the canonical milestone index.
+- `STATUS.md` — what exists, what is being built, what still needs building.
 
 ## When changing one area, update its contract and tests
 
@@ -224,12 +223,13 @@ and it is the wrong one.
   test.
 - A subsystem contract or externally visible behavior → update its relevant
   document in `docs/`.
-- A started milestone → create or update its progress note at
-  `docs/progress/assembly-m<N>-progress-info.txt`. Add its row to
-  `docs/MILESTONES.md` when it merges to `main`; update the note with the
-  exact validation results before or at merge.
-- The current project snapshot → update the current-status section at the top
-  of `README.md`; put completed milestone detail in its `docs/progress/` note.
+- Something added, finished or found missing → update `STATUS.md` in the
+  same PR (for a port, remove the file's row from the "Still assembly"
+  table and add it to "Already Rust"). Keep it a list of facts, not a
+  history: no dates, PR numbers or per-change notes.
+- Do not use milestone numbers (`M123`) anywhere: not in branch names, PR
+  titles, commit messages, docs or code comments. When you edit text that
+  still cites one, reword it so it stands on its own.
 
 ## Known implementation pitfalls
 
@@ -247,15 +247,15 @@ and it is the wrong one.
 
 - Branch from the latest `main`. Never push directly to `main`.
 - Use one branch and one PR per coherent change. Name branches
-  `m<milestone>/<short-kebab-description>`; do not use tool or agent prefixes
-  such as `chatgpt/`, `claude/`, `codex/`, or `work/`.
+  `<short-kebab-description>` (for example `port-paging-commit`); do not use
+  tool or agent prefixes such as `chatgpt/`, `claude/`, `codex/`, or `work/`.
 - Target `main`; do not stack a PR on another unmerged PR. Finish and merge
   prerequisite work before building on it.
 - Open completed, validated PRs as ready for review, not draft. Use a draft
   only when the change is knowingly incomplete or temporarily broken.
 - Fill in the PR template. Describe the behavior change, tests actually run,
-  and any validation limitations. PR titles should identify the milestone
-  (for example, `M388: validate ext4 directory entries`).
+  and any validation limitations. Title PRs with a plain description of
+  the change (for example, `Port paging_commit to Rust`).
 - Do not merge PRs yourself. The repository's Auto-merge workflow
   squash-merges a ready, non-draft PR only when the Native build and UEFI boot
   validation check passes on the exact PR head. Do not ask the owner whether
@@ -272,7 +272,7 @@ and it is the wrong one.
   always other work: the next independent PR, or drafting the next ported
   module and its tests in scratch space.
 - While a PR's checks run:
-  - If the next roadmap slice does not depend on the pending PR, branch it
+  - If the next item does not depend on the pending PR, branch it
     from `main`, implement it and open its own PR. Several independent PRs
     may be open at once; that is not stacking.
   - If it depends on the pending PR, write it now on a local branch from the
@@ -294,7 +294,7 @@ make target, and for the owner's own use:
 ```sh
 make check
 make native-build
-make busybox-test   # Stage 6 shell milestone
+make busybox-test   # BusyBox shell test
 ```
 
 `make doctor` reports missing prerequisites.
@@ -311,8 +311,7 @@ report the actual queue or service issue; do not assume a local runner is involv
 
 ## Documentation
 
-- Keep owner decisions in `docs/VISION.md`, implementation order and done-when
-  tests in `ROADMAP.md`, and concise current status in `README.md`.
+- Keep owner decisions in `docs/VISION.md`; what exists, what is in
+  progress, what is missing and each item's test in `STATUS.md`; and a short
+  overview in `README.md` that points to `STATUS.md`.
 - Keep subsystem invariants in their focused `docs/*.md` contracts.
-- Treat old status snapshots as historical records, not as the current source
-  of truth. Use `ROADMAP.md` for the current stage and implementation order.

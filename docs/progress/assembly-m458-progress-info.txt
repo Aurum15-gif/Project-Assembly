@@ -1,8 +1,0 @@
-M458 — Durable setgid directory permissions
-===========================================
-
-Permit metadata-only directory chmod and chown with setgid and sticky bits.
-Keep setuid, xattr, data and size restrictions. Behavioral regressions cover
-setting/clearing setgid, owner changes, full-width GID, CAP_FSETID/group
-authorization, unchanged allocation/data and xattr rejection. Native
-validation pending; no dedicated new QEMU fixture.

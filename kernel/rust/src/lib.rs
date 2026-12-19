@@ -4,7 +4,7 @@
 //! as a static library into the same flat kernel image as the remaining
 //! NASM objects, so every exported function keeps the symbol name, System V
 //! AMD64 calling convention and observable behavior of the routine it
-//! replaces. See "Rust port" in ROADMAP.md.
+//! replaces. See "Being built now: the Rust port" in STATUS.md.
 
 #![cfg_attr(not(test), no_std)]
 #![deny(unsafe_op_in_unsafe_fn)]

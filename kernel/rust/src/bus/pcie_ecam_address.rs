@@ -1,6 +1,6 @@
 //! Checked PCIe ECAM physical-address calculation.
 //!
-//! Replaces kernel/bus/pcie_ecam_address.asm (M637). Arithmetic only: the
+//! Replaces kernel/bus/pcie_ecam_address.asm. Arithmetic only: the
 //! returned physical address is never mapped, dereferenced or accessed.
 //! A caller must still establish a UC mapping and check the CPU's physical
 //! address width before touching configuration space.

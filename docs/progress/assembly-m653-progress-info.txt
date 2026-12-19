@@ -1,8 +1,0 @@
-M653 — ECAM reader record separation
-
-Keep pre-write stack exclusions in the entry shim. After the arguments are
-saved, Rust compares all six record extents to one another and the checked
-registry array. Tests cover adjacency and both overlap directions for each
-record, fixed-record collisions and address wrap. PR #594 head c7e1c87c0dca870dbbd7bd083b68bc738479afb3 passed Actions run
-50445683072 including assembly/link, host groups, OVMF boot and fault tests.
-The optional Debian login-shell baseline was skipped.

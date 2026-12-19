@@ -1,8 +1,0 @@
-M650 — Exact ECAM claim matching in Rust
-
-After generic authorization, the reader requires an active ECAM entry whose
-owner, generation and entire aperture match. Rust tests cover stale tokens,
-invalid slot indices, wrong resource kinds and mismatched extents.
-PR #591 head 0cf540e166faf36836eddb5ff822adcf702a6ef5 passed Actions run
-50445854021 including assembly/link, host groups, OVMF boot and fault tests.
-The optional Debian login-shell baseline was skipped.

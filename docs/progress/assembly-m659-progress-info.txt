@@ -1,8 +1,0 @@
-M659 — Complete the UEFI inventory entry and boot reservations in Rust
-
-Retire memory_map.asm. Preserve the 176-byte boot record, 32-bit size field,
-full map allocation and five reservation kinds in order. Rust ABI fixtures
-exercise unchanged outputs on fatal metadata errors and partial results on
-overflowing or excess reservations. PR #600 head b0a86dcc07808321211c2e27e95f1681d375f45a passed Actions run
-50446853414 including assembly/link, host groups, OVMF boot and fault tests.
-The optional Debian login-shell baseline was skipped.

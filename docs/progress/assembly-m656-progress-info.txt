@@ -1,9 +1,0 @@
-M656 — UEFI memory inventory descriptor loop in Rust
-
-Rust normalizes valid descriptors, records damage and truncation, preserves
-raw fields and saturates byte totals on overflow. The existing entry still
-validates boot metadata and adds explicit reservation overlays. Rust ABI
-fixtures cover padded strides, mixed attributes, malformed descriptors,
-capacity exhaustion and saturated totals. PR #597 head 47022a5122e0af1947967439b9ce4a0af095fcae passed Actions run
-50446283099 including assembly/link, host groups, OVMF boot and fault tests.
-The optional Debian login-shell baseline was skipped.

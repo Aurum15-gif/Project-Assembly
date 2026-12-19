@@ -1,6 +1,6 @@
 //! Fail-closed ownership check for one ECAM physical aperture.
 //!
-//! Replaces kernel/bus/pcie_ecam_ownership.asm (M639). Both inventories
+//! Replaces kernel/bus/pcie_ecam_ownership.asm. Both inventories
 //! must be complete. Nothing is mapped, reserved or dereferenced in ECAM;
 //! no page table or PCI state is touched.
 

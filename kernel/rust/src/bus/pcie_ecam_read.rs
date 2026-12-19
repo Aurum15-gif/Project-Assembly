@@ -1,5 +1,5 @@
 //! Entry points for verified, read-only PCIe ECAM configuration access
-//! (ported from `kernel/bus/pcie_ecam_read.asm`, M668).
+//! (ported from `kernel/bus/pcie_ecam_read.asm`).
 //!
 //! These are access primitives, not a mapper or an enumerator: the selected
 //! MCFG aperture must already have a live MMIO registry claim and a mapping.
