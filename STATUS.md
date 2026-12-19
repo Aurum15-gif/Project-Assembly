@@ -76,7 +76,7 @@ and the paging-space lifecycle (initialization, ledger validation, verified
 registration, absent-page removal and sealing). The NASM paging-space source is retired. The AP stack guard registry storage, integrity validator and public entry point, canonical-range
 validator, lifecycle-ledger overlap validator, range-conflict reader, root-retirement pruning operation, and AP guard reserve/release transactions, plus the sparse firmware page-table aperture registry validator, storage, range-conflict reader, root query, reserve/release transactions, and manifest-leaf plan/commit authorization, full-aperture verifier, and verified table resolver are also Rust.
 
-The SMP CPU inventory lookup, root quiescence check and shootdown address
+The SMP CPU inventory lookup, AP offline transaction, root quiescence check and shootdown address
 canonicality check are Rust.
 
 Rust also resolves the active SMP paging record under the mutation lock.
