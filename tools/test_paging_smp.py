@@ -4,11 +4,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-import ctypes
 import unittest
+import ctypes
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+import rust_harness  # noqa: E402
 ASM = (ROOT / "kernel/mm/paging_smp.asm").read_text()
+LOCK_RUST = (ROOT / "kernel/rust/src/mm/paging_smp_lock.rs").read_text(encoding="utf-8")
 ABI = (ROOT / "include/paging_smp.inc").read_text()
 ENTRY = (ROOT / "kernel/entry.asm").read_text()
 ALLOCATOR = (ROOT / "kernel/mm/page_allocator.asm").read_text()
@@ -721,35 +725,33 @@ class RustSmpLookupTests(unittest.TestCase):
 
 class SourceContractTests(unittest.TestCase):
     def test_apic_bound_and_cr3_masks_use_encodable_widths(self):
-        self.assertIn("mov r11d, 0xFFFFFFFE\n    cmp r12, r11", ASM)
-        self.assertNotIn("cmp r12, 0xFFFFFFFE", ASM)
+        self.assertIn("MAX_VALID_APIC_ID: u64 = 0xFFFF_FFFE", LOCK_RUST)
+        self.assertIn("apic_id > MAX_VALID_APIC_ID", LOCK_RUST)
         self.assertIn("and rax, -4096", ASM)
         self.assertNotIn("0x000FFFFFFFFFF000", ASM)
 
-    def test_owner_aware_lock_is_exported_and_uses_apic_owner_sidecar(self):
+    def test_owner_aware_lock_is_exported_from_rust_and_imported_by_nasm(self):
         for name in ("paging_global_lock_try_acquire", "paging_global_lock_is_owned",
                      "paging_global_lock_is_held_by", "paging_global_lock_release"):
-            self.assertIn(f"GLOBAL {name}", ASM)
-        self.assertIn("paging_global_mutation_lock_owner", ASM)
-        self.assertIn("cmp [rel paging_global_mutation_lock_owner], rax", ASM)
-        lock_fn = ASM.split("paging_global_lock_try_acquire:", 1)[1].split(
-            "paging_global_lock_is_owned:", 1)[0]
-        self.assertIn("pushfq", lock_fn)
-        self.assertIn("test rax, 0x200", lock_fn)
+            self.assertIn(f"EXTERN {name}", ASM)
+            self.assertNotIn(f"{name}:", ASM)
+            self.assertIn(f'".global {name}"', LOCK_RUST)
+            self.assertIn(f"fn {name}_inner(", LOCK_RUST)
+        self.assertIn("paging_global_mutation_lock_owner: AtomicU64", LOCK_RUST)
+        self.assertIn("compare_exchange(0, 1", LOCK_RUST)
+        self.assertIn("global_asm!", LOCK_RUST)
+        self.assertIn("push rax", LOCK_RUST)
+        self.assertIn("paging_global_lock_release_inner", LOCK_RUST)
 
     def test_cross_cpu_lock_query_checks_if_state_and_expected_owner(self):
-        fn = ASM.split("paging_global_lock_is_held_by:", 1)[1].split(
-            "paging_global_lock_release:", 1)[0]
-        self.assertIn("pushfq", fn)
-        self.assertIn("test rax, 0x200", fn)
-        self.assertIn("cmp qword [rel paging_global_mutation_lock], 1", fn)
-        self.assertIn("cmp [rel paging_global_mutation_lock_owner], r12", fn)
-        self.assertIn("mov r11d, 0xFFFFFFFE", fn)
-        self.assertIn("cmp r12, r11", fn)
+        self.assertIn("flags & INTERRUPT_FLAG", LOCK_RUST)
+        self.assertIn("apic_id > MAX_VALID_APIC_ID", LOCK_RUST)
+        self.assertIn("mutation_lock_word().load(Ordering::Acquire)", LOCK_RUST)
+        self.assertIn("mutation_lock_owner().load(Ordering::Acquire)", LOCK_RUST)
 
     def test_intel_topology_apic_id_is_read_from_edx(self):
         fn = ASM.split("paging_smp_current_apic_id:", 1)[1].split(
-            "paging_global_lock_try_acquire:", 1)[0]
+            ".id_ready:", 1)[0]
         self.assertIn("mov eax, edx                 ; CPUID.1F.0: x2APIC ID is EDX", fn)
         self.assertIn("mov eax, edx                 ; CPUID.0B.0: x2APIC ID is EDX", fn)
 
@@ -826,13 +828,23 @@ class SourceContractTests(unittest.TestCase):
                 "paging_global_lock_try_acquire" in text,
                 rel,
             )
-        global_lock_writers = []
+        nasm_lock_writers = []
         for path in (ROOT / "kernel/mm").glob("*.asm"):
             source = path.read_text()
             for line in source.splitlines():
                 if "lock cmpxchg qword [rel paging_global_mutation_lock]" in line:
-                    global_lock_writers.append(path.name)
-        self.assertEqual(global_lock_writers, ["paging_smp.asm"])
+                    nasm_lock_writers.append(path.name)
+        self.assertEqual(nasm_lock_writers, [])
+        rust_lock_writers = [
+            path.relative_to(ROOT).as_posix()
+            for path in (ROOT / "kernel/rust/src/mm").glob("*.rs")
+            if (
+                "mutation_lock_word()" in path.read_text(encoding="utf-8")
+                and "compare_exchange(0, 1, Ordering::Acquire, Ordering::Relaxed)"
+                in path.read_text(encoding="utf-8")
+            )
+        ]
+        self.assertEqual(rust_lock_writers, ["kernel/rust/src/mm/paging_smp_lock.rs"])
 
     def test_poll_folds_late_acknowledgements_into_ack_mask(self):
         poll = ASM.split("paging_smp_tlb_shootdown_poll:", 1)[1].split(
@@ -980,6 +992,105 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("send_ipi", ABI)
         self.assertIn("Other CPUs remain PRESENT but OFFLINE", ABI)
         self.assertIn("no ap startup", ASM.lower())
+
+
+class RustOwnerAwareLockTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        cls.acquire = None
+        if cls.library is None:
+            return
+        cls.acquire = cls.library.paging_global_lock_try_acquire
+        cls.acquire.argtypes = []
+        cls.acquire.restype = ctypes.c_uint32
+        cls.is_owned = cls.library.paging_global_lock_is_owned
+        cls.is_owned.argtypes = []
+        cls.is_owned.restype = ctypes.c_uint32
+        cls.is_held_by = cls.library.paging_global_lock_is_held_by
+        cls.is_held_by.argtypes = [ctypes.c_uint64]
+        cls.is_held_by.restype = ctypes.c_uint32
+        cls.release = cls.library.paging_global_lock_release
+        cls.release.argtypes = []
+        cls.lock_word = ctypes.c_uint64.in_dll(cls.library, "paging_smp_host_mutation_lock")
+        cls.owner = ctypes.c_uint64.in_dll(cls.library, "paging_global_mutation_lock_owner")
+        cls.apic_id = ctypes.c_uint32.in_dll(cls.library, "paging_smp_host_apic_id")
+        cls.if_enabled = ctypes.c_uint32.in_dll(
+            cls.library, "paging_smp_host_interrupts_enabled"
+        )
+
+    def setUp(self):
+        if self.acquire is None:
+            self.skipTest("native x86-64 Linux Rust host harness is required")
+        self.lock_word.value = 0
+        self.owner.value = 0
+        self.apic_id.value = 0
+        self.if_enabled.value = 0
+
+    def test_acquire_publishes_full_apic_owner_and_only_owner_releases(self):
+        self.apic_id.value = 0x12345678
+        self.assertEqual(self.acquire(), 1)
+        self.assertEqual((self.lock_word.value, self.owner.value), (1, 0x12345679))
+        self.assertEqual(self.is_owned(), 1)
+        self.assertEqual(self.is_held_by(0x12345678), 1)
+
+        self.apic_id.value = 0x12345679
+        self.assertEqual(self.is_owned(), 0)
+        self.assertEqual(self.is_held_by(0x12345679), 0)
+        self.release()
+        self.assertEqual((self.lock_word.value, self.owner.value), (1, 0x12345679))
+
+        self.apic_id.value = 0x12345678
+        self.release()
+        self.assertEqual((self.lock_word.value, self.owner.value), (0, 0))
+
+    def test_interrupt_enabled_calls_fail_closed_without_mutating_lock(self):
+        self.apic_id.value = 0x55
+        self.if_enabled.value = 1
+        self.assertEqual(self.acquire(), 0)
+        self.assertEqual(self.is_owned(), 0)
+        self.assertEqual(self.is_held_by(0x55), 0)
+        self.assertEqual((self.lock_word.value, self.owner.value), (0, 0))
+
+        self.lock_word.value = 1
+        self.owner.value = 0x56
+        self.release()
+        self.assertEqual((self.lock_word.value, self.owner.value), (1, 0x56))
+
+    def test_contenders_and_invalid_current_apic_id_cannot_acquire(self):
+        self.apic_id.value = 0x77
+        self.lock_word.value = 1
+        self.owner.value = 0x78
+        self.assertEqual(self.acquire(), 0)
+        self.assertEqual((self.lock_word.value, self.owner.value), (1, 0x78))
+
+        self.lock_word.value = 0
+        self.owner.value = 0
+        self.apic_id.value = 0xFFFFFFFF
+        self.assertEqual(self.acquire(), 0)
+        self.assertEqual((self.lock_word.value, self.owner.value), (0, 0))
+
+    def test_cross_cpu_query_checks_full_id_bounds_lock_state_and_if(self):
+        self.lock_word.value = 1
+        self.owner.value = 0xFFFFFFFF
+        self.assertEqual(self.is_held_by(0xFFFFFFFE), 1)
+        self.assertEqual(self.is_held_by(0xFFFFFFFF), 0)
+        self.assertEqual(self.is_held_by(0xFFFFFFFE + 1), 0)
+
+        self.if_enabled.value = 1
+        self.assertEqual(self.is_held_by(0xFFFFFFFE), 0)
+        self.if_enabled.value = 0
+        self.lock_word.value = 0
+        self.assertEqual(self.is_held_by(0xFFFFFFFE), 0)
+
+
+class LockSourceWiringTests(unittest.TestCase):
+    def test_rust_lock_module_is_linked_into_kernel_and_host_harness(self):
+        module_file = ROOT / "kernel/rust/src/mm/mod.rs"
+        host_file = ROOT / "kernel/rust/host-harness/src/lib.rs"
+        self.assertIn("pub mod paging_smp_lock;", module_file.read_text())
+        self.assertIn("pub mod paging_smp_lock;", host_file.read_text())
+        self.assertIn("EXTERN paging_global_lock_try_acquire", ASM)
 
 
 if __name__ == "__main__":

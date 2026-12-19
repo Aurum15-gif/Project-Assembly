@@ -7,7 +7,7 @@ from pathlib import Path
 
 import tempfile
 
-from check_abi import ROOT, _first_call_site, _labels, _macro_callers, _defines, audit, rust_exports
+from check_abi import ROOT, _first_call_site, _labels, _macro_callers, _defines, audit, rust_exports, rust_global_asm_blocks
 
 
 class AbiAuditTests(unittest.TestCase):
@@ -31,6 +31,34 @@ class AbiAuditTests(unittest.TestCase):
                 encoding="utf-8",
             )
             self.assertEqual(set(rust_exports(Path(directory))), {"exported_one", "exported_two", "ready"})
+
+    def test_rust_global_asm_exports_are_linked_and_stack_checked(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "lib.rs"
+            source.write_text(
+                'core::arch::global_asm!(\n'
+                '    ".text",\n'
+                '    ".global wrapped_export",\n'
+                '    "wrapped_export:",\n'
+                '    "push rbx",\n'
+                '    "call inner",\n'
+                '    "pop rbx",\n'
+                '    "ret",\n'
+                ');\n',
+                encoding="utf-8",
+            )
+            self.assertIn("wrapped_export", rust_exports(Path(directory)))
+            blocks = rust_global_asm_blocks(Path(directory))
+            self.assertEqual(len(blocks), 1)
+            _path, lines, exports = blocks[0]
+            self.assertEqual(exports, ["wrapped_export"])
+            top_level, _ = _labels(lines)
+            call = _first_call_site(
+                source, lines, top_level["wrapped_export"], {}, {}, "sysv", "wrapped_export"
+            )
+            self.assertIsNotNone(call)
+            assert call is not None
+            self.assertEqual(call.rsp_mod16, 0)
 
     def test_misaligned_sysv_call_is_detected(self) -> None:
         lines = ["bad_entry:", "    call target", "target:", "    ret"]
