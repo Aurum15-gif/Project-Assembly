@@ -165,9 +165,6 @@ nasm -f elf64 -I "$ROOT/" -I "$ROOT/boot/uefi/" \
 nasm -f elf64 -I "$ROOT/" -I "$ROOT/boot/uefi/" \
     "$ROOT/kernel/mm/address_space_build.asm" \
     -o "$BUILD/obj/kernel-address-space-build.o"
-nasm -f elf64 -I "$ROOT/" \
-    "$ROOT/kernel/mm/mmio_registry.asm" \
-    -o "$BUILD/obj/kernel-mmio-registry.o"
 
 printf '[5/7] Building the Rust kernel crate...\n'
 # rust-toolchain.toml in kernel/rust pins the compiler; rustup selects it from
@@ -189,7 +186,6 @@ ld.lld -T "$ROOT/kernel/linker.ld" --oformat=binary \
     "$BUILD/obj/kernel-page-allocator.o" "$BUILD/obj/kernel-page-access.o" "$BUILD/obj/kernel-direct-map.o" "$BUILD/obj/kernel-direct-map-install.o" "$BUILD/obj/kernel-cache-policy.o" "$BUILD/obj/kernel-paging.o" "$BUILD/obj/kernel-paging-alias-guard.o" "$BUILD/obj/kernel-paging-root-set.o" "$BUILD/obj/kernel-paging-smp.o" \
     "$BUILD/obj/kernel-paging-space.o" "$BUILD/obj/kernel-boot-map.o" "$BUILD/obj/kernel-address-space-build.o" \
     \
-    "$BUILD/obj/kernel-mmio-registry.o" \
     "$BUILD/obj/kernel-rust.a"
 
 printf '[7/7] Linking relocation-preserving kernel ELF...\n'
@@ -201,7 +197,6 @@ ld.lld -T "$ROOT/kernel/linker.ld" --emit-relocs \
     "$BUILD/obj/kernel-page-allocator.o" "$BUILD/obj/kernel-page-access.o" "$BUILD/obj/kernel-direct-map.o" "$BUILD/obj/kernel-direct-map-install.o" "$BUILD/obj/kernel-cache-policy.o" "$BUILD/obj/kernel-paging.o" "$BUILD/obj/kernel-paging-alias-guard.o" "$BUILD/obj/kernel-paging-root-set.o" "$BUILD/obj/kernel-paging-smp.o" \
     "$BUILD/obj/kernel-paging-space.o" "$BUILD/obj/kernel-boot-map.o" "$BUILD/obj/kernel-address-space-build.o" \
     \
-    "$BUILD/obj/kernel-mmio-registry.o" \
     "$BUILD/obj/kernel-rust.a"
 python3 "$ROOT/tools/check_relocations.py" "$BUILD/kernel-reloc.elf"
 

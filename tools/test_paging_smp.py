@@ -775,7 +775,7 @@ class SourceContractTests(unittest.TestCase):
         for rel in (
             "kernel/mm/paging_root_set.asm",
             "kernel/mm/paging_space.asm", "kernel/mm/paging_alias_guard.asm",
-            "kernel/mm/mmio_registry.asm",
+            "kernel/rust/src/mm/mmio_registry.rs",
             "kernel/mm/page_allocator.asm",
         ):
             text = (ROOT / rel).read_text()
