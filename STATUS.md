@@ -71,14 +71,14 @@ locked validation, inactive-root registration, retirement, removal and
 finalization, and the BSP CR3 handoffs to and between kernel roots); the
 paging-space pair, live-snapshot, owned-table resolver and disjointness checks,
 and the paging-space lifecycle (initialization, ledger validation, verified
-registration, absent-page removal and sealing).
+registration, absent-page removal and sealing). The AP stack guard canonical-range validator is also Rust.
 
 **Still assembly**, in the order to port them (leaf modules first, so each
 step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 1 | `kernel/mm/paging_space.asm` | 2,594 |
+| 1 | `kernel/mm/paging_space.asm` | 2,543 |
 | 2 | `kernel/mm/paging_smp.asm` | 2,370 |
 | 3 | `kernel/mm/page_allocator.asm` | 4,363 |
 | 4 | `kernel/mm/boot_map.asm` | 2,200 |

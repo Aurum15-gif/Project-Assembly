@@ -14,6 +14,9 @@ pub mod ext4_extents;
 #[path = "../../src/mm/bucket_delta.rs"]
 pub mod bucket_delta;
 
+#[path = "../../src/mm/guard_canonical.rs"]
+pub mod guard_canonical;
+
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo) -> ! {
     loop {}
