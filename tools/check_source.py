@@ -961,23 +961,7 @@ for struct_name, expected_size, expected in (
 # candidate list. It subtracts all reserved descriptors and page-rounded
 # explicit overlays, rejects overlapping conventional descriptors, and does
 # not allocate or map pages.
-for token in (
-    "GLOBAL memory_map_plan_usable", "APPLY_USABLE_BLOCK",
-    "MEMORY_USABLE_INFO.output_count", "MEMORY_USABLE_INFO.usable_bytes",
-    "MEMORY_USABLE_FLAG_CAPACITY", "MEMORY_USABLE_FLAG_OVERLAP",
-    "MEMORY_USABLE_FLAG_INPUT_INVALID", "MEMORY_USABLE_FLAG_OVERFLOW",
-    "MEMORY_MAP_FLAG_PARTIAL", "MEMORY_RANGE_FLAG_CONVENTIONAL",
-    "MEMORY_RANGE_FLAG_RESERVED", "MEMORY_RANGE_FLAG_RUNTIME",
-    "MEMORY_RANGE_FLAG_MAP_INELIGIBLE",
-    "test dword [rdi + MEMORY_RANGE.flags], MEMORY_RANGE_FLAG_RUNTIME",
-    "test dword [rdi + MEMORY_RANGE.flags], MEMORY_RANGE_FLAG_MAP_INELIGIBLE",
-    "test dword [rsi + MEMORY_RANGE.flags], MEMORY_RANGE_FLAG_RUNTIME",
-    "add r9, 0xFFF",
-    "and r8, -4096", "and r9, -4096", ".plan_check_conventional_overlaps_start",
-    ".plan_sort_start", ".plan_merge_start",
-):
-    if token not in MEMORY_MAP:
-        raise AssertionError(f"Usable physical-range planner is missing: {token}")
+# The Rust planner has ABI tests for rejection, splitting and normalization.
 if "%if MEMORY_USABLE_RANGE_size != 16" not in MEMORY_INFO or "%if MEMORY_USABLE_INFO_size != 48" not in MEMORY_INFO:
     raise AssertionError("Usable-range planner ABI sizes changed without review")
 if "%define MEMORY_USABLE_MAX_RANGES          1024" not in MEMORY_INFO:
@@ -996,7 +980,8 @@ if KERNEL.index("call memory_map_plan_usable") > KERNEL.index("call acpi_discove
     raise AssertionError("Usable-range planning must complete before ACPI startup consumers")
 if "test eax, eax\n    jz .memory_usable_unavailable" not in KERNEL:
     raise AssertionError("Kernel does not reject an invalid usable-range plan")
-if any(token in MEMORY_MAP.lower() for token in ("mov cr3", "invlpg", "alloc_page", "free_page")):
+USABLE_PLAN = (ROOT / "kernel/rust/src/firmware/usable.rs").read_text()
+if any(token in USABLE_PLAN.lower() for token in ("mov cr3", "invlpg", "alloc_page", "free_page")):
     raise AssertionError("Read-only usable-range planning must not allocate or change mappings")
 makefile = (ROOT / "Makefile").read_text()
 if "tools/test_memory_planner.py" not in makefile:

@@ -15,7 +15,7 @@ The planner accepts only a complete inventory:
 - Partial, truncated, rejected-entry, counter-overflow, or rejected-reservation
   flags cause the plan to be rejected.
 - Every descriptor must have a stored detail record, with no missing entries.
-- All four boot reservation overlays must be present and valid.
+- All five boot reservation overlays must be present and valid.
 - Descriptor ranges must be nonempty, page-aligned, and non-wrapping.
 - The output array must be valid, nonempty, and no larger than 1024 entries.
 
@@ -39,12 +39,13 @@ other conventional ranges `MEMORY_RANGE_FLAG_MAP_INELIGIBLE`; those pages are
 not handed to the allocator. This is a capability filter, not proof of the
 effective PAT/MTRR/PTE cache mode. The planner subtracts every other typed
 firmware descriptor, because all non-conventional types are reserved from
-general allocation. It then subtracts all four boot-owned overlays:
+general allocation. It then subtracts all five boot-owned overlays:
 
 1. Kernel image including its in-memory BSS footprint.
 2. Boot information block.
 3. Full 1 MiB UEFI memory-map allocation.
 4. GOP framebuffer.
+5. AP trampoline.
 
 Explicit overlay starts are rounded down to the containing 4 KiB page and their
 exclusive ends are rounded up to the next page. This prevents partial pages
@@ -91,5 +92,6 @@ left/right trims, splitting, sorting, adjacent-range merging, conventional-range
 overlap rejection, runtime-attributed range exclusion, partial inventory
 rejection, and output-capacity failure.
 `tools/check_source.py` checks the ABI, startup call ordering, bounds, and
-read-only contract. These checks do not execute the NASM planner. NASM assembly,
-linking, QEMU/OVMF boot, and physical hardware validation remain outstanding.
+read-only contract. Rust tests call the exported planner with synthetic
+inventories to check page-zero exclusion, overlapping and adjacent inputs,
+runtime blockers, rounded overlays, capacity errors and overflow.

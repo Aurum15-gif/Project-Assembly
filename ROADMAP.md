@@ -53,6 +53,8 @@ still NASM):
 
 M653 ports the ECAM reader's fixed-record and ledger overlap checks.
 
+M657 ports the usable physical-memory planner to Rust.
+
 Record each step's status here and in its progress note.
 
 M649 moves ECAM page-walk result and PAT selector checks to Rust.

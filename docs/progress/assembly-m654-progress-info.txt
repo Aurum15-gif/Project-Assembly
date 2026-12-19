@@ -5,4 +5,6 @@ SysV range query. It respects descriptor strides, reads only initialized
 fields, skips damaged rows and requires a single ACPI reclaim or NVS record
 to contain the entire nonempty request. Inventory and planning remain NASM.
 Rust ABI fixtures supplement the unchanged Python reference model.
-Exact-head Actions pending.
+PR #595 head 1cdd968ec5d426f5a96c258aaa50df12f9531cbf passed Actions run
+50446072645 including assembly/link, host groups, OVMF boot and fault tests.
+The optional Debian login-shell baseline was skipped.

@@ -3,4 +3,6 @@ M655 — Checked ECAM read transaction in Rust
 Move the lock, snapshot, aperture, address, exact claim and live walk sequence
 to Rust. Retain the entry stack exclusion checks and saved request ABI.
 Rust tests exercise failure order, virtual wrap, wrong allocation, full
-aperture authorization and the final dword. Exact-head Actions pending.
+aperture authorization and the final dword. PR #596 head 95deb7a9338c2062a2a23a8cfae483fb2998ce1a passed Actions run
+50446149910 including assembly/link, host groups, OVMF boot and fault tests.
+The optional Debian login-shell baseline was skipped.
