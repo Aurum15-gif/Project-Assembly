@@ -1,0 +1,16 @@
+# M663 — Make 100% Rust source the Rust-port end state
+
+Owner direction (December 2026): the port ends with no `.asm` files at all,
+not with assembly entry stubs and a NASM boot path.
+
+- docs/VISION.md (Languages), AGENTS.md (Rust port rules) and ROADMAP.md
+  ("Rust port" done-when and order) now require 100% Rust source. The
+  UEFI loader becomes an x86_64-unknown-uefi Rust program and the 16-bit AP
+  trampoline becomes global_asm! inside a Rust file (new step 9).
+  Instructions Rust cannot express as ordinary code (port I/O, control
+  registers, iretq/sysretq, interrupt and syscall entry, context switch,
+  real-mode startup) stay as asm!, global_asm! or naked functions inside
+  Rust files. User-space test fixtures under tools/fixtures may stay.
+
+Documentation only; no behavior change.
+Validation: exact-head GitHub Actions (no local checks, per AGENTS.md).

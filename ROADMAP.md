@@ -22,10 +22,13 @@ rewritten in Rust before Stage 7 work continues. The kernel must keep booting
 and every existing behavior, reference-model and QEMU test must keep passing
 after each step. Lean proofs are no longer required and were removed in M635.
 
-**Done when:** no `.asm` file remains under `kernel/` except the hardware
-entry stubs (kernel entry, interrupt/exception/syscall entry, context
-switch), `boot/` contains only the UEFI loader and AP trampoline, every
-existing test passes, and `make busybox-test` passes on the Rust kernel.
+**Done when:** no `.asm` file remains in the repository (kernel, UEFI loader
+and AP trampoline included; the test fixtures under `tools/fixtures/` are
+user-space test programs and may stay), NASM is no longer needed to build the
+kernel, every existing test passes, and `make busybox-test` passes on the
+Rust kernel. Hardware-only instructions (port I/O, control registers,
+interrupt/syscall entry, context switch, the real-mode AP trampoline) live in
+Rust files as `asm!`, `global_asm!` or naked functions.
 
 Port order (leaf modules first, so every step links against callers that are
 still NASM):
@@ -46,11 +49,14 @@ still NASM):
    `direct_map`, `direct_map_install`, the `paging*` modules, `mmio_registry`,
    `boot_map`, `address_space_build`.
 6. AP startup: `ap_trampoline_prepare`, `ap_trampoline_validate`,
-   `ap_trampoline_resources` (the 16-bit trampoline stays assembly).
+   `ap_trampoline_resources` (the 16-bit trampoline moves in step 9).
 7. Storage and executables: `ext4_extents`, `ext4_directory`,
    `ext4_namespace`, `elf64`.
 8. Scheduler, descriptors and `entry.asm` (syscall layer, processes, startup),
-   leaving only the hardware entry stubs in assembly.
+   with the hardware entry stubs as naked functions or `global_asm!` in Rust.
+9. Boot: the UEFI loader as a Rust `x86_64-unknown-uefi` program and the
+   16-bit AP trampoline as `global_asm!` in a Rust file; NASM leaves the
+   kernel build.
 
 M653 ports the ECAM reader's fixed-record and ledger overlap checks.
 

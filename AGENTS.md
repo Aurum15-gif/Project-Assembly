@@ -164,8 +164,9 @@ and it is the wrong one.
   called directly; `-C relro-level=off` (kernel/rust/.cargo/config.toml)
   keeps those calls and LLVM's memset/memcpy calls PC-relative instead of
   GOT-indirect. Do not remove it.
-- Assembly stays only where the hardware requires it (see `docs/VISION.md`).
-  Prefer `core::arch::asm!` inside Rust over separate `.asm` files.
+- The goal is 100% Rust source: no `.asm` files remain, including `boot/`.
+  Instructions Rust cannot express go in `core::arch::asm!`, `global_asm!`
+  or naked functions inside Rust files, kept as small as possible.
 - No heap allocator until a ported module truly needs one; no external crates
   unless they are `no_std`, small, and pinned in `Cargo.lock`.
 
