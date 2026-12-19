@@ -490,9 +490,32 @@ unsafe fn space_is_inactive(space_info: u64) -> bool {
     space.flags & SPACE_FLAGS_REJECTED == 0
 }
 
+#[cfg(target_os = "none")]
+#[inline(always)]
+fn checked_table_resolver_address() -> u64 {
+    let address: u64;
+    // SAFETY: LEA takes the address of the kernel's assembly resolver using
+    // a supported image-relative relocation, without invoking or dereferencing it.
+    unsafe {
+        core::arch::asm!(
+            "lea {}, [rip + {}]",
+            out(reg) address,
+            sym paging_space_checked_table_resolver,
+            options(nomem, nostack, preserves_flags),
+        );
+    }
+    address
+}
+
+#[cfg(not(target_os = "none"))]
+#[inline(always)]
+fn checked_table_resolver_address() -> u64 {
+    paging_space_checked_table_resolver as *const () as usize as u64
+}
+
 unsafe fn leaf_is_absent(target_info: u64, context: u64, virtual_address: u64) -> bool {
     let mut result = PagingResult::default();
-    let resolver = paging_space_checked_table_resolver as usize as u64;
+    let resolver = checked_table_resolver_address();
     // SAFETY: the target record, context, resolver, and result are live for
     // this synchronous read-only page-table walk.
     unsafe {
