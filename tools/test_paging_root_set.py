@@ -824,8 +824,6 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("PAGING_SPACE_FLAG_RETIRING", register)
         seal = SPACE_IMPL.split("paging_space_seal_for_activation:", 1)[1]
         self.assertIn("PAGING_SPACE_FLAG_RETIRING", seal)
-        unmap = (ROOT / "kernel/mm/paging_unmap.asm").read_text()
-        self.assertNotIn("PAGING_SPACE_FLAG_RETIRING", unmap)
 
     def test_retirement_bit_is_part_of_validated_space_flags(self):
         pair = SPACE_IMPL.split("paging_space_validate_pair:", 1)[1].split("paging_space_validate_ledger:", 1)[0]

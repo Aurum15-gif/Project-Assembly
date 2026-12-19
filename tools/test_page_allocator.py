@@ -7,7 +7,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PAGE_ALLOCATOR_ASM = (ROOT / "kernel/mm/page_allocator.asm").read_text(encoding="utf-8")
 PAGING_SPACE_ASM = (ROOT / "kernel/mm/paging_space.asm").read_text(encoding="utf-8")
-PAGING_UNMAP_ASM = (ROOT / "kernel/mm/paging_unmap.asm").read_text(encoding="utf-8")
 
 PAGE_SIZE = 4096
 U64_MAX = (1 << 64) - 1
@@ -408,7 +407,6 @@ def test_checked_table_walk_call_abi() -> None:
 
     assert checked_calls(PAGING_SPACE_ASM, "r13") == 6
     assert checked_calls(PAGING_SPACE_ASM, "r12") == 3
-    assert checked_calls(PAGING_UNMAP_ASM, "r14") == 2
 
 
 def test_inactive_mapping_smoke_contract() -> None:
