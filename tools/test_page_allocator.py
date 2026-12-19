@@ -405,7 +405,7 @@ def test_checked_table_walk_call_abi() -> None:
             count += 1
         return count
 
-    assert checked_calls(PAGING_SPACE_ASM, "r13") == 6
+    assert checked_calls(PAGING_SPACE_ASM, "r13") == 4  # ledger register/unregister walks are Rust
     assert checked_calls(PAGING_SPACE_ASM, "r12") == 3
 
 

@@ -615,31 +615,6 @@ class AliasGuardSourceContractTests(unittest.TestCase):
         self.assertIn("Operation 5 refreshes the manifest", ABI)
         self.assertIn("paging_alias_guard_refresh_locked", ABI)
 
-    def test_verified_ledger_registration_borrows_only_an_exact_guarded_lock(self) -> None:
-        self.assertIn("EXTERN paging_global_lock_is_owned", SPACE)
-        self.assertIn("EXTERN paging_alias_guard_held_for_range", SPACE)
-        register = SPACE.split("paging_space_register_verified:", 1)[1].split(
-            "paging_space_unregister_unmapped:", 1
-        )[0]
-        lock_path = register.split("mov rbx, [r13 + PAGING_SPACE_CONTEXT.serialization_lock]", 1)[1].split(
-            "mov rdi, r12", 1
-        )[0]
-        self.assertIn("call paging_global_lock_try_acquire", lock_path)
-        self.assertIn("jnz .register_lock_acquired", lock_path)
-        self.assertIn("call paging_global_lock_is_owned", lock_path)
-        self.assertIn("cmp eax, 1", lock_path)
-        self.assertIn("PAGING_SPACE_MAP_REQUEST.physical_base", lock_path)
-        self.assertIn("PAGING_SPACE_MAP_REQUEST.page_count", lock_path)
-        self.assertIn("call paging_alias_guard_held_for_range", lock_path)
-        self.assertIn("mov qword [rsp + SPACE_LOCAL_LOCK], 0", lock_path)
-        self.assertIn(".register_lock_acquired:", lock_path)
-        self.assertIn("mov [rsp + SPACE_LOCAL_LOCK], rbx", lock_path)
-        unlock = register.split(".unlock:", 1)[1].split(".return:", 1)[0]
-        self.assertIn("test rbx, rbx", unlock)
-        self.assertIn("call paging_global_lock_release", unlock)
-        self.assertIn("If the current BSP already owns the global lock", SPACE)
-        self.assertIn("it never releases the caller's lock", SPACE)
-
     def test_allocator_generation_change_rebuilds_complete_access_registry(self) -> None:
         refresh = PAGE_ALLOCATOR.split("page_allocator_mapping_refresh_access:", 1)[1].split(
             "; M173 startup smoke", 1
