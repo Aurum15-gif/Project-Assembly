@@ -879,3 +879,31 @@ unsafe fn release_locked(
     }
     0
 }
+
+
+/// Query whether any sparse aperture capability belongs to a root.
+///
+/// RDI=root physical; EAX=0 clear, 1 reserved, 2 invalid/corrupt registry.
+/// The caller holds the shared page-table mutation lock during teardown.
+#[no_mangle]
+pub extern "sysv64" fn paging_aperture_root_has_reservation(root_physical: u64) -> u32 {
+    if root_physical == 0 || root_physical & 0xFFF != 0 {
+        return 2;
+    }
+    if paging_aperture_registry_validate_internal() == 0 {
+        return 2;
+    }
+    let (_, count_ptr, _, rows_ptr) = registry_storage();
+    // SAFETY: validation bounded the count and the static row array remains
+    // resident; callers serialize compaction with the shared mutation lock.
+    let count = unsafe { read_volatile(count_ptr) };
+    let rows = rows_ptr as *const PagingApertureRow;
+    for index in 0..count {
+        // SAFETY: index is within the bounded, validated registry prefix.
+        let row = unsafe { read_volatile(rows.add(index as usize)) };
+        if row.root_physical == root_physical {
+            return 1;
+        }
+    }
+    0
+}

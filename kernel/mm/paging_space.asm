@@ -51,6 +51,7 @@ EXTERN paging_aperture_registry_validate_internal
 EXTERN paging_aperture_check_range
 EXTERN paging_aperture_reserve
 EXTERN paging_aperture_release
+EXTERN paging_aperture_root_has_reservation
 EXTERN paging_aperture_registry_state
 EXTERN paging_aperture_registry_count
 EXTERN paging_aperture_token_counter
@@ -77,7 +78,6 @@ EXTERN paging_space_ranges_disjoint
 EXTERN paging_space_init
 EXTERN paging_space_validate_ledger
 SECTION .text
-GLOBAL paging_aperture_root_has_reservation
 GLOBAL paging_aperture_authorize_plan
 GLOBAL paging_aperture_authorize_commit
 GLOBAL paging_aperture_verify
@@ -145,52 +145,8 @@ SECTION .text
 
 ; RDI=root PA. EAX=0 if clear, 1 if reserved, 2 if registry corrupt/busy.
 ; Root-set teardown calls this while holding the shared mutation lock.
-paging_aperture_root_has_reservation:
-    test rdi, rdi
-    jz .aproot_bad
-    test rdi, 0xFFF
-    jnz .aproot_bad
-    push rbx
-    push r12
-    sub rsp, 8
-    mov rbx, rdi
-    call paging_aperture_registry_validate_internal
-    test eax, eax
-    jz .aproot_corrupt
-    xor r12d, r12d
-.aproot_loop:
-    cmp r12d, [rel paging_aperture_registry_count]
-    jae .aproot_clear
-    mov eax, r12d
-    imul rax, PAGING_APERTURE_ROW_size
-    lea rdx, [rel paging_aperture_registry_rows]
-    add rdx, rax
-    cmp [rdx + PAGING_APERTURE_ROW.root_physical], rbx
-    je .aproot_reserved
-    inc r12d
-    jmp .aproot_loop
-.aproot_clear:
-    xor eax, eax
-    jmp .aproot_done
-.aproot_reserved:
-    mov eax, 1
-    jmp .aproot_done
-.aproot_corrupt:
-    mov eax, 2
-.aproot_done:
-    add rsp, 8
-    pop r12
-    pop rbx
-    ret
-.aproot_bad:
-    mov eax, 2
-    ret
+; paging_aperture_root_has_reservation is implemented in Rust (kernel/rust/src/mm/aperture_registry.rs).
 
-SECTION .text
-
-
-; RDI=PAGING_EDIT_CONTEXT*, RSI=VA, RDX=PA, ECX=map flags, R8=byte length.
-; Only the exact manifest PA at its deterministic sparse slot is authorized.
 paging_aperture_authorize_plan:
     test rdi, rdi
     jz .applan_bad

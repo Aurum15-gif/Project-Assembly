@@ -478,6 +478,9 @@ class RustRegistryValidationTests(unittest.TestCase):
         cls.validate = cls.library.paging_guard_registry_validate_internal
         cls.validate.argtypes = []
         cls.validate.restype = ctypes.c_uint32
+        cls.root_has_reservation = cls.library.paging_aperture_root_has_reservation
+        cls.root_has_reservation.argtypes = [ctypes.c_uint64]
+        cls.root_has_reservation.restype = ctypes.c_uint32
         cls.check = cls.library.paging_aperture_check_range
         cls.check.argtypes = [ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64]
         cls.check.restype = ctypes.c_uint32
@@ -1500,6 +1503,16 @@ class RustApertureRegistryValidationTests(unittest.TestCase):
         self.publish([self.valid_row(manifest_hash=self.manifest_address + 8)])
         self.assertEqual(self.check(0x1000, 0x40000000, 0x1000), 55)
 
+    def test_root_query_distinguishes_clear_reserved_and_corrupt(self):
+        self.assertEqual(self.root_has_reservation(0), 2)
+        self.assertEqual(self.root_has_reservation(0x1001), 2)
+        self.assertEqual(self.root_has_reservation(0x1000), 0)
+        self.publish([self.valid_row(root_physical=0x2000)])
+        self.assertEqual(self.root_has_reservation(0x1000), 0)
+        self.assertEqual(self.root_has_reservation(0x2000), 1)
+        self.state.value = 2
+        self.assertEqual(self.root_has_reservation(0x2000), 2)
+
     def test_empty_registry_requires_zero_count(self):
         self.assertEqual(self.validate(), 1)
         self.count.value = 1
@@ -1604,6 +1617,9 @@ class GuardSourceContractTests(unittest.TestCase):
         self.assertIn("EXTERN paging_aperture_check_range", PAGING_SPACE)
         self.assertNotIn("paging_aperture_check_range:", PAGING_SPACE)
         self.assertIn("fn paging_aperture_check_range(", APERTURE_REGISTRY_RUST)
+        self.assertIn("EXTERN paging_aperture_root_has_reservation", PAGING_SPACE)
+        self.assertNotIn("paging_aperture_root_has_reservation:", PAGING_SPACE)
+        self.assertIn("fn paging_aperture_root_has_reservation(", APERTURE_REGISTRY_RUST)
         self.assertIn("EXTERN paging_aperture_release", PAGING_SPACE)
         self.assertNotIn("paging_aperture_release:", PAGING_SPACE)
         self.assertIn("fn paging_aperture_release(", APERTURE_REGISTRY_RUST)
