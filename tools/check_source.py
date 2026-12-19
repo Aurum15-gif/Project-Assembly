@@ -11,7 +11,6 @@ ELF64 = (ROOT / "kernel/elf64.asm").read_text()
 ARCH = (ROOT / "kernel/arch/x86_64/descriptors.asm").read_text()
 SCHEDULER = (ROOT / "kernel/scheduler.asm").read_text()
 DESCRIPTOR_ABI = (ROOT / "include/x86_64_descriptor.inc").read_text()
-SERIAL = (ROOT / "kernel/arch/x86_64/serial.asm").read_text()
 CPU_INFO = (ROOT / "include/cpu_info.inc").read_text()
 ACPI_INFO = (ROOT / "include/acpi_info.inc").read_text()
 FADT_INFO = (ROOT / "include/fadt_info.inc").read_text()
@@ -225,13 +224,7 @@ for token in ("last_exception_cs", "last_exception_rflags", "last_exception_cr2"
     if token not in ARCH:
         raise AssertionError(f"Exception diagnostics missing field: {token}")
 
-# Optional polling UART diagnostics must be bounded and included in the build.
-for token in ("arch_serial_init", "arch_serial_write", "UART_POLL_LIMIT", "loop .wait",
-              "cmp al, 0xFF", "UART_LSR_THRE"):
-    if token not in SERIAL:
-        raise AssertionError(f"Serial diagnostics are missing required behavior: {token}")
-if "kernel/arch/x86_64/serial.asm" not in BUILD or "kernel-serial.o" not in BUILD:
-    raise AssertionError("Serial diagnostics object is not part of the kernel build")
+# Rust UART fixtures cover the initialization sequence and per-byte timeout.
 if "kernel/scheduler.asm" not in BUILD or BUILD.count("kernel-scheduler.o") != 3:
     raise AssertionError("The scheduler must be assembled and linked into both kernel outputs")
 if "call arch_serial_init" not in KERNEL or "call arch_serial_write" not in KERNEL:

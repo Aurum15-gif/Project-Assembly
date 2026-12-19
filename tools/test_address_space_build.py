@@ -12,7 +12,6 @@ ENTRY = (ROOT / "kernel/entry.asm").read_text()
 BUILD = (ROOT / "build.sh").read_text()
 DESCRIPTORS = (ROOT / "kernel/arch/x86_64/descriptors.asm").read_text()
 DESCRIPTOR_ABI = (ROOT / "include/x86_64_descriptor.inc").read_text()
-SERIAL_ASM = (ROOT / "kernel/arch/x86_64/serial.asm").read_text()
 LINKER = (ROOT / "kernel/linker.ld").read_text()
 CACHE_POLICY_ASM = (ROOT / "kernel/mm/cache_policy.asm").read_text()
 CACHE_POLICY_ABI = (ROOT / "include/cache_policy.inc").read_text()
@@ -966,24 +965,7 @@ assert "0x17a" not in dispatch.lower() and "0x179" not in dispatch.lower()
 
 # Bounded COM1 output is the only external device interaction in the fatal
 # dispatcher. It is port I/O, not an MMIO dereference or page-table mapping.
-serial_start = SERIAL_ASM.index("arch_serial_write:")
-serial_end = SERIAL_ASM.index("arch_serial_write_end:", serial_start)
-serial_write = SERIAL_ASM[serial_start:serial_end]
-for token in (
-    "cmp byte [rel serial_ready], 1",
-    "mov ecx, UART_POLL_LIMIT",
-    ".wait:",
-    "in al, dx",
-    "loop .wait",
-    "jmp .advance",
-    "out dx, al",
-):
-    assert token in serial_write, token
-assert "UART_POLL_LIMIT 0x10000" in SERIAL_ASM
-assert "COM1_BASE       0x3F8" in SERIAL_ASM
-serial_init = SERIAL_ASM[SERIAL_ASM.index("arch_serial_init:"):SERIAL_ASM.index("arch_serial_write_hex64:")]
-assert "mov dx, UART_IER" in serial_init and "xor al, al" in serial_init
-assert "global serial_ready" in SERIAL_ASM and "serial_ready_end:" in SERIAL_ASM
+# Rust UART tests exercise the port sequence and timeout boundary.
 assert "exception_halt_message_end:" in DESCRIPTORS
 assert "exception_cs_diagnostic_end:" in DESCRIPTORS
 assert "nmi_exception_message_end:" in DESCRIPTORS

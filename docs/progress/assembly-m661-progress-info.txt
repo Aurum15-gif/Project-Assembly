@@ -1,0 +1,7 @@
+M661 — Bounded polling COM1 diagnostics in Rust
+
+Replace serial.asm with a Rust UART writer. The linker supplies end markers
+for the fatal write path and its one-byte readiness flag. Hardware access
+uses inline port instructions. Mock tests cover initialization, absent UART,
+last-poll success, timeout recovery, embedded NULs and fixed-width hex.
+Exact-head Actions pending.

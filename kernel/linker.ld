@@ -22,6 +22,9 @@ SECTIONS
     {
         __kernel_text_start = .;
         *(.text*)
+        /* The transition verifier checks the complete fatal UART path. */
+        KEEP(*(.serial_write))
+        arch_serial_write_end = .;
         __kernel_text_end = .;
     }
 
@@ -48,6 +51,8 @@ SECTIONS
     .bss ALIGN(4096) (NOLOAD) :
     {
         __bss_start = .;
+        KEEP(*(.bss.serial_ready))
+        serial_ready_end = .;
         *(.bss*) *(COMMON)
         __bss_end = .;
     }
@@ -57,6 +62,10 @@ SECTIONS
 
     /* Fail the link if the boot protocol's flat-image and protection layout
        assumptions stop matching the actual output-section addresses. */
+    ASSERT(arch_serial_write_end > arch_serial_write,
+           "fatal UART routine must have a nonempty verified extent")
+    ASSERT(serial_ready_end - serial_ready == 1,
+           "serial readiness must occupy one BSS byte")
     ASSERT(__kernel_header_start == 0,
            "kernel transport header must begin at image offset zero")
     ASSERT(__kernel_header_end - __kernel_header_start == 32,
