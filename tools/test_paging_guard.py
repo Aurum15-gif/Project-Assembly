@@ -1236,6 +1236,7 @@ class RustApertureReserveTests(unittest.TestCase):
                 ("reserved", ctypes.c_uint32),
             ]
         cls.ResolverContext = ResolverContext
+        cls.ApertureRow = ApertureRow
         cls.EditContext = EditContext
         cls.CommitContext = CommitContext
         cls.EditPlan = EditPlan
@@ -1780,6 +1781,9 @@ class RustApertureRegistryValidationTests(unittest.TestCase):
         cls.validate = cls.library.paging_aperture_registry_validate_internal
         cls.validate.argtypes = []
         cls.validate.restype = ctypes.c_uint32
+        cls.check = cls.library.paging_aperture_check_range
+        cls.check.argtypes = [ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64]
+        cls.check.restype = ctypes.c_uint32
 
         class Row(ctypes.Structure):
             _fields_ = [
