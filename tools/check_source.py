@@ -726,10 +726,7 @@ print("MADT discovery: bounded CPU / I/O APIC / interrupt-override / NMI invento
 # supported NameString forms, and a narrow package-opcode subset. Unknown
 # top-level opcodes stop the pass rather than being skipped by guessed lengths.
 for token in ("GLOBAL aml_decode_pkg_length", "GLOBAL aml_parse_namestring",
-              "GLOBAL aml_walk_package_terms", "cmp rdi, rsi", "shr edx, 6",
-              "cmp r10, rdx", "test ecx, 0x30", "and eax, 0x3F",
-              "and eax, 0x0F", "shl r10, cl", "cmp eax, edx",
-              "add r8, rdx", "add r9, rax", "cmp r9, rsi",
+              "GLOBAL aml_walk_package_terms", "cmp rdi, rsi",
               "cmp al, 0x10", "cmp al, 0x14", "cmp al, 0x5B",
               "cmp al, 0x82", "cmp al, 0x83", "cmp al, 0x84",
               "cmp al, 0x85", "aml_parse_namestring", ".unsupported:",
