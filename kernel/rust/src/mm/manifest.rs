@@ -69,30 +69,64 @@ static paging_alias_manifest_ready: AtomicU32 = AtomicU32::new(0);
 static paging_alias_manifest_generation: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(not(test))]
+fn ready_word() -> &'static AtomicU32 {
+    let ptr: *mut AtomicU32;
+    // SAFETY: compute the address of permanent kernel storage without a GOT entry.
+    unsafe {
+        core::arch::asm!("lea {}, [rip + {}]", out(reg) ptr, sym paging_alias_manifest_ready,
+            options(nomem, nostack, preserves_flags));
+    }
+    // SAFETY: the static is initialized and accessed exclusively through atomics.
+    unsafe { &*ptr }
+}
+
+#[cfg(not(test))]
+fn generation_word() -> &'static AtomicU64 {
+    let ptr: *mut AtomicU64;
+    // SAFETY: compute the address of permanent kernel storage without a GOT entry.
+    unsafe {
+        core::arch::asm!("lea {}, [rip + {}]", out(reg) ptr, sym paging_alias_manifest_generation,
+            options(nomem, nostack, preserves_flags));
+    }
+    // SAFETY: the static is initialized and accessed exclusively through atomics.
+    unsafe { &*ptr }
+}
+
+#[cfg(not(test))]
 pub(super) fn invalidate() {
-    paging_alias_manifest_ready.store(0, Ordering::Release);
-    paging_alias_manifest_generation.store(0, Ordering::Release);
+    ready_word().store(0, Ordering::Release);
+    generation_word().store(0, Ordering::Release);
 }
 
 #[cfg(not(test))]
 pub(super) fn generation() -> u64 {
-    paging_alias_manifest_generation.load(Ordering::Acquire)
+    generation_word().load(Ordering::Acquire)
 }
 
 #[cfg(not(test))]
 pub(super) fn set_generation(value: u64) {
-    paging_alias_manifest_generation.store(value, Ordering::Release);
+    generation_word().store(value, Ordering::Release);
 }
 
 #[cfg(not(test))]
 pub(super) fn publish() {
-    paging_alias_manifest_ready.store(1, Ordering::Release);
+    ready_word().store(1, Ordering::Release);
 }
 
 #[cfg(not(test))]
 fn storage() -> (*mut [u64; SLOTS], *mut u32) {
-    (core::ptr::addr_of_mut!(paging_alias_manifest_hash).cast(),
-     core::ptr::addr_of_mut!(paging_alias_manifest_count))
+    let slots: *mut [u64; SLOTS];
+    let count: *mut u32;
+    // SAFETY: HashStorage starts with its slot array. Neither address is dereferenced here.
+    unsafe {
+        core::arch::asm!(
+            "lea {}, [rip + {}]", "lea {}, [rip + {}]",
+            out(reg) slots, sym paging_alias_manifest_hash,
+            out(reg) count, sym paging_alias_manifest_count,
+            options(nomem, nostack, preserves_flags),
+        );
+    }
+    (slots, count)
 }
 
 #[cfg(not(test))]
@@ -165,7 +199,7 @@ unsafe fn inspect(read: impl FnOnce(Manifest<'_>) -> Option<u64>) -> ManifestRes
         fn paging_global_lock_is_owned() -> u32;
     }
     let (slots, count) = storage();
-    let state = paging_alias_manifest_ready.load(Ordering::Acquire);
+    let state = ready_word().load(Ordering::Acquire);
     // SAFETY: the ownership helper only reads the calling CPU's lock state.
     if !available(state, || unsafe { paging_global_lock_is_owned() }) {
         return ManifestResult::default();

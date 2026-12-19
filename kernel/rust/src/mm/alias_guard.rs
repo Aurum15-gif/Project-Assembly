@@ -332,10 +332,10 @@ impl Backend for Kernel {
 
     fn active(&self, info: &PagingInfo) -> bool {
         extern "sysv64" {
-            fn paging_space_check_active_snapshot(info: *const PagingInfo) -> u32;
+            fn paging_space_check_active_snapshot(active: u64) -> u32;
         }
         // SAFETY: the locked descriptor has a live checked snapshot.
-        unsafe { paging_space_check_active_snapshot(info) == 0 }
+        unsafe { paging_space_check_active_snapshot(info as *const _ as u64) == 0 }
     }
 
     fn uncached(&self, cache: &CachePolicyInfo, base: u64, length: u64) -> bool {
@@ -388,7 +388,7 @@ fn interrupts_disabled() -> bool {
 fn owned_transaction() -> Option<*mut Transaction> {
     // SAFETY: check this CPU's lock ownership with interrupts disabled.
     if interrupts_disabled() && unsafe { paging_global_lock_is_owned() } != 0 {
-        Some(core::ptr::addr_of_mut!(paging_alias_guard_active))
+        Some(transaction_ptr())
     } else {
         None
     }
@@ -402,6 +402,17 @@ fn transaction(req: &Request, cache: u64, context: u64, root_set: u64, set: &Pag
 }
 
 #[cfg(not(test))]
+fn transaction_ptr() -> *mut Transaction {
+    let ptr: *mut Transaction;
+    // SAFETY: compute the address of permanent kernel storage without a GOT entry.
+    unsafe {
+        core::arch::asm!("lea {}, [rip + {}]", out(reg) ptr, sym paging_alias_guard_active,
+            options(nomem, nostack, preserves_flags));
+    }
+    ptr
+}
+
+#[cfg(not(test))]
 unsafe fn locked_walk(
     req: &Request, cache: Region, context: Region, header: Region,
 ) -> Result<(), u32> {
@@ -409,9 +420,13 @@ unsafe fn locked_walk(
     // SAFETY: the caller holds the mutation lock and keeps the header resident.
     let set = unsafe { ptr.read() };
     // SAFETY: this CPU owns the global mutation lock.
-    let saved = unsafe { core::ptr::addr_of!(paging_alias_guard_active).read() };
+    let saved = unsafe { transaction_ptr().read() };
     if req.op == Operation::Refresh {
-        if saved != transaction(req, cache.0, context.0, header.0, &set) {
+        if saved.active != 1 || saved.base != req.base || saved.end != req.end
+            || saved.cache != cache.0 || saved.context != context.0 || saved.root_set != header.0
+            || saved.generation != set.generation || saved.roots != set.roots_pointer
+            || saved.count != set.count || saved.capacity != set.capacity
+        {
             return Err(ROOT_SET);
         }
     } else if saved.active != 0 {
@@ -443,7 +458,7 @@ unsafe fn locked_walk(
         Operation::Begin => {
             let tx = transaction(req, cache.0, context.0, header.0, &after);
             // SAFETY: this CPU will retain the lock until matching END.
-            unsafe { core::ptr::addr_of_mut!(paging_alias_guard_active).write(tx) };
+            unsafe { transaction_ptr().write(tx) };
         }
         Operation::Seal => {
             manifest::set_generation(after.generation);
