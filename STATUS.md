@@ -53,7 +53,7 @@ switch, the real-mode AP trampoline) live in Rust files as `asm!`,
 **Already Rust:** page-access ledger checks, verified mappings and owned-page zeroing,
 ACPI, MCFG, FADT and MADT parsers; AML inventory; UEFI memory
 inventory and usable-memory planner; COM1 serial output; CPUID discovery; APIC
-startup command planning; PCI enumeration and NVMe PCI helpers; every PCIe
+startup command planning; page-table manifest lookup and validation; PCI enumeration and NVMe PCI helpers; every PCIe
 ECAM helper (address, width, UC aperture, ownership, authorization, checked
 reads and probes); LAPIC ownership; mapping publication policy; page-table
 commits (4-KiB, missing-path and 2-MiB, guarded); single-page unmap; address-space teardown; ext4 directory
@@ -67,7 +67,7 @@ step links against callers that are still NASM):
 | # | File | Lines |
 |---|---|---|
 | 1 | `kernel/mm/cache_policy.asm` | 1,371 |
-| 2 | `kernel/mm/paging_alias_guard.asm` | 1,471 |
+| 2 | `kernel/mm/paging_alias_guard.asm` | 1,342 |
 | 3 | `kernel/mm/paging.asm` | 1,242 |
 | 4 | `kernel/mm/direct_map.asm` | 1,254 |
 | 5 | `kernel/mm/direct_map_install.asm` | 1,651 |

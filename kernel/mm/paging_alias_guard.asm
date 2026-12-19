@@ -47,8 +47,8 @@ GLOBAL paging_alias_manifest_ready
 GLOBAL paging_alias_manifest_count
 GLOBAL paging_alias_manifest_generation
 GLOBAL paging_alias_manifest_hash
-GLOBAL paging_alias_manifest_find
-GLOBAL paging_alias_manifest_validate
+EXTERN paging_alias_manifest_find
+EXTERN paging_alias_manifest_validate
 
 %define AG_LOCAL_BASE       0
 %define AG_LOCAL_END        8
@@ -1314,135 +1314,6 @@ paging_alias_manifest_add:
     pop rbx
     ret
 
-
-; Read-only lookup in the sealed firmware table manifest.
-; RDI=aligned physical table page -> EAX=1 and EDX=exact hash slot on hit;
-; EAX=0 and EDX=0 on miss, malformed state, or unpublished manifest.
-; The manifest is immutable while ready; callers that use the result for a
-; mapping transaction must also hold paging_global_mutation_lock.
-paging_alias_manifest_find:
-    push rbx
-    push r12
-    mov r12, rdi
-    sub rsp, 8                    ; align the borrowed-lock state check call
-    cmp dword [rel paging_alias_manifest_ready], 1
-    je .manifest_find_state_ready
-    ; During an unpublished rebuild, only the current global-lock owner may
-    ; inspect the table. Other callers still observe an unavailable manifest.
-    call paging_global_lock_is_owned
-    cmp eax, 1
-    jne .manifest_find_fail
-.manifest_find_state_ready:
-    cmp qword [rel paging_alias_manifest_generation], 0
-    je .manifest_find_fail
-    mov ebx, [rel paging_alias_manifest_count]
-    cmp ebx, 1
-    jb .manifest_find_fail
-    cmp ebx, PAGING_ALIAS_MANIFEST_MAX_TABLES
-    ja .manifest_find_fail
-    test r12, 0xFFF
-    jnz .manifest_find_fail
-    test r12, r12
-    jz .manifest_find_fail
-    mov rax, r12
-    shr rax, 12
-    imul rax, rax, 0x7F4A7C15
-    and eax, (PAGING_ALIAS_MANIFEST_HASH_SLOTS - 1)
-    lea r8, [rel paging_alias_manifest_hash]
-    xor ecx, ecx
-.manifest_find_probe:
-    mov rdx, [r8 + rax * 8]
-    test rdx, rdx
-    jz .manifest_find_fail
-    lea rbx, [r12 + 1]
-    cmp rdx, rbx
-    je .manifest_find_hit
-    inc eax
-    and eax, (PAGING_ALIAS_MANIFEST_HASH_SLOTS - 1)
-    inc ecx
-    cmp ecx, PAGING_ALIAS_MANIFEST_HASH_SLOTS
-    jb .manifest_find_probe
-.manifest_find_fail:
-    xor eax, eax
-    xor edx, edx
-    jmp .manifest_find_return
-.manifest_find_hit:
-    mov edx, eax
-    mov eax, 1
-.manifest_find_return:
-    add rsp, 8
-    pop r12
-    pop rbx
-    ret
-
-
-; Validate the complete immutable manifest and return its deterministic
-; FNV-1a fingerprint. RAX=1/RDX=fingerprint on success; RAX=0/RDX=0 on
-; corruption or unpublished state. Caller must hold the global mutation lock.
-paging_alias_manifest_validate:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    cmp dword [rel paging_alias_manifest_ready], 1
-    je .manifest_validate_state_ready
-    ; A freshly rebuilt manifest remains unpublished until its full integrity
-    ; pass succeeds. Only the current global-lock owner may validate that state.
-    call paging_global_lock_is_owned
-    cmp eax, 1
-    jne .manifest_validate_fail
-.manifest_validate_state_ready:
-    cmp qword [rel paging_alias_manifest_generation], 0
-    je .manifest_validate_fail
-    mov r14d, [rel paging_alias_manifest_count]
-    cmp r14d, 1
-    jb .manifest_validate_fail
-    cmp r14d, PAGING_ALIAS_MANIFEST_MAX_TABLES
-    ja .manifest_validate_fail
-    lea r13, [rel paging_alias_manifest_hash]
-    xor r12d, r12d
-    xor ebx, ebx
-    mov r15, 0xCBF29CE484222325
-.manifest_validate_loop:
-    mov r10, [r13 + r12 * 8]
-    mov rax, r12
-    xor r15, rax
-    xor r15, r10
-    mov rax, 0x100000001B3
-    imul r15, rax
-    test r10, r10
-    jz .manifest_validate_next
-    cmp r10, 1
-    jbe .manifest_validate_fail
-    lea rdi, [r10 - 1]
-    call paging_alias_manifest_find
-    test eax, eax
-    jz .manifest_validate_fail
-    cmp edx, r12d
-    jne .manifest_validate_fail
-    inc ebx
-    cmp ebx, PAGING_ALIAS_MANIFEST_MAX_TABLES
-    ja .manifest_validate_fail
-.manifest_validate_next:
-    inc r12d
-    cmp r12d, PAGING_ALIAS_MANIFEST_HASH_SLOTS
-    jb .manifest_validate_loop
-    cmp ebx, r14d
-    jne .manifest_validate_fail
-    mov eax, 1
-    mov rdx, r15
-    jmp .manifest_validate_return
-.manifest_validate_fail:
-    xor eax, eax
-    xor edx, edx
-.manifest_validate_return:
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
 
 SECTION .bss
 alignb 64
