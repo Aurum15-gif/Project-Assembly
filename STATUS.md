@@ -68,7 +68,7 @@ step links against callers that are still NASM):
 | # | File | Lines |
 |---|---|---|
 | 1 | `kernel/mm/cache_policy.asm` | 1,254 |
-| 2 | `kernel/mm/paging_alias_guard.asm` | 1,217 |
+| 2 | `kernel/mm/paging_alias_guard.asm` | 1,218 |
 | 3 | `kernel/mm/paging.asm` | 1,242 |
 | 4 | `kernel/mm/direct_map.asm` | 1,254 |
 | 5 | `kernel/mm/direct_map_install.asm` | 1,651 |

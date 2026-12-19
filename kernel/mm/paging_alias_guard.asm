@@ -1194,7 +1194,8 @@ SECTION .bss
 alignb 64
 paging_global_mutation_lock:
     resq 1
-paging_alias_guard_active:   resq 1
+paging_alias_guard_active:
+    resq 1
 paging_alias_guard_base:     resq 1
 paging_alias_guard_end_value: resq 1
 paging_alias_guard_cache:    resq 1
