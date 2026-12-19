@@ -37,6 +37,7 @@ DEFAULT REL
 %include "include/paging_aperture.inc"
 %include "include/page_allocator.inc"
 
+EXTERN paging_guard_canonical_range
 EXTERN paging_walk_virtual
 EXTERN paging_global_mutation_lock
 EXTERN paging_global_lock_try_acquire
@@ -90,59 +91,7 @@ paging_guard_registry_generation: resq 1
 paging_guard_registry_rows:       resb (PAGING_GUARD_MAX_RANGES * PAGING_GUARD_RANGE_size)
 SECTION .text
 
-; RDI=base, RSI=nonzero byte length, EDX=48/57 canonical width.
-; EAX=1 only when both endpoints are canonical and remain in one half.
-paging_guard_canonical_range:
-    push rbx
-    push rcx
-    push rdx
-    push r8
-    push r9
-    push r10
-    mov r10d, edx
-    test rsi, rsi
-    jz .canonical_bad
-    cmp r10d, 48
-    je .canonical_width_ok
-    cmp r10d, 57
-    jne .canonical_bad
-.canonical_width_ok:
-    mov rax, rsi
-    dec rax
-    add rax, rdi
-    jc .canonical_bad
-    mov r8, rax
-    mov r9, rdi
-    mov ecx, 64
-    sub ecx, r10d
-    mov rax, r9
-    mov rdx, rax
-    shl rdx, cl
-    sar rdx, cl
-    cmp rdx, rax
-    jne .canonical_bad
-    mov rax, r8
-    mov rdx, rax
-    shl rdx, cl
-    sar rdx, cl
-    cmp rdx, rax
-    jne .canonical_bad
-    shr r9, 63
-    shr r8, 63
-    cmp r9, r8
-    jne .canonical_bad
-    mov eax, 1
-    jmp .canonical_done
-.canonical_bad:
-    xor eax, eax
-.canonical_done:
-    pop r10
-    pop r9
-    pop r8
-    pop rdx
-    pop rcx
-    pop rbx
-    ret
+; paging_guard_canonical_range is implemented in Rust (kernel/rust/src/mm/guard_canonical.rs).
 
 ; EAX=1 for a structurally valid registry, zero for corruption/busy state.
 ; This helper preserves all callee-saved registers and does not take the lock.

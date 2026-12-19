@@ -8,7 +8,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import ctypes
+import sys
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rust_harness  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGE = 4096
@@ -345,8 +350,61 @@ class GuardReferenceTests(unittest.TestCase):
             self.registry.forget_root(self.request.root, lock_held=True, root_empty=False)
 
 
+class RustCanonicalRangeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        cls.function = None
+        if cls.library is None:
+            return
+        cls.function = cls.library.paging_guard_canonical_range
+        cls.function.argtypes = [ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint32]
+        cls.function.restype = ctypes.c_uint32
+
+    def check_range(self, base: int, length: int, bits: int, expected: int) -> None:
+        if self.function is None:
+            self.skipTest("native x86-64 Linux Rust host harness is required")
+        self.assertEqual(self.function(base, length, bits), expected)
+
+    def test_rust_abi_accepts_canonical_ranges(self) -> None:
+        for base, length, bits in (
+            (0x400000, PAGE, 48),
+            (0x00007FFFFFFFF000, PAGE, 48),
+            (0xFFFF800000000000, PAGE, 48),
+            (0x00FFFFFFFFFFF000, PAGE, 57),
+            (0xFF00000000000000, PAGE, 57),
+            (U64_MAX, 1, 48),
+        ):
+            with self.subTest(base=base, length=length, bits=bits):
+                self.check_range(base, length, bits, 1)
+
+    def test_rust_abi_rejects_noncanonical_and_cross_half_ranges(self) -> None:
+        cases = (
+            (0x0000800000000000, PAGE, 48),
+            (0x00007FFFFFFFF000, 2 * PAGE, 48),
+            (0x00FFFFFFFFFFF000, 2 * PAGE, 57),
+            (0x0100000000000000, PAGE, 57),
+            (0x00007FFFFFFFF000,
+             0xFFFF800000000000 - 0x00007FFFFFFFF000 + 1, 48),
+        )
+        for base, length, bits in cases:
+            with self.subTest(base=base, length=length, bits=bits):
+                self.check_range(base, length, bits, 0)
+
+    def test_rust_abi_rejects_empty_invalid_width_and_overflow(self) -> None:
+        for base, length, bits in (
+            (0x1000, 0, 48),
+            (0x1000, PAGE, 39),
+            (U64_MAX - PAGE + 1, 2 * PAGE, 57),
+        ):
+            with self.subTest(base=base, length=length, bits=bits):
+                self.check_range(base, length, bits, 0)
+
+
 class GuardSourceContractTests(unittest.TestCase):
     def test_guard_request_and_registry_abis_are_fixed(self) -> None:
+        self.assertIn("EXTERN paging_guard_canonical_range", PAGING_SPACE)
+        self.assertNotIn("paging_guard_canonical_range:", PAGING_SPACE)
         self.assertIn("PAGING_GUARD_RESERVATION_size != 56", PAGING_ABI)
         self.assertIn("PAGING_GUARD_RANGE_size != 64", PAGING_ABI)
         self.assertIn("PAGING_ERROR_GUARD_RESERVED 27", PAGING_INC)
