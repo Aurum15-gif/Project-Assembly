@@ -1,0 +1,26 @@
+# M667 — Port the bounded address-space teardown controller to Rust
+
+Rust port, memory-management step (ROADMAP.md, "Rust port").
+
+- kernel/mm/paging_teardown.asm is replaced by kernel/rust/src/mm/teardown.rs
+  exporting paging_space_teardown_step with the unchanged ABI and statuses.
+  Unchanged behavior: context/budget/state validation (COMPLETE short-
+  circuits), the unmap and finalize child contexts must name the same space
+  and root, caller records must be disjoint (same 32-bit length arguments to
+  paging_space_ranges_disjoint), IF=0 and a non-blocking lock, pair/ledger/
+  root-set validation under the lock, RETIRING flags, release-failure leak
+  barrier, array extents, then up to page_budget unmaps of the first ledger
+  row (lock dropped around each child call, all state rechecked between
+  steps), and the finalizer only once the ledger is empty (RESIDUAL /
+  LEAKED / FINALIZE mapping of its status). Recorded status, detail and
+  state values match each NASM exit path.
+- The address-space lifecycle records (PAGING_SPACE_INFO, _CONTEXT,
+  _MAPPING, _UNMAP_CONTEXT, PAGING_ROOT_SET_FINALIZE_CONTEXT) are mirrored in
+  kernel/rust/src/mm/records.rs with compile-time layout checks.
+- NASM source-text checks for the controller were removed from
+  test_paging_teardown.py, test_paging_smp.py and check_source.py; the Python
+  reference model stays, and Rust unit tests now drive the real controller
+  (bounded steps then finalize, residual roots, unsupported unmaps, leaks,
+  a busy lock after progress, metadata/overflow/state errors, lock balance).
+
+Validation: exact-head GitHub Actions (no local checks, per AGENTS.md).
