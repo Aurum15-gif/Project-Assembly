@@ -12,7 +12,6 @@ DESCRIPTORS = (ROOT / "kernel" / "arch" / "x86_64" / "descriptors.asm").read_tex
 TRANSITION_ABI = (ROOT / "include" / "transition_state.inc").read_text(encoding="utf-8")
 ELF64_ABI = (ROOT / "include" / "elf64.inc").read_text(encoding="utf-8")
 ELF64_ASM = (ROOT / "kernel" / "elf64.asm").read_text(encoding="utf-8")
-DIRECT_MAP = (ROOT / "kernel" / "mm" / "direct_map.asm").read_text(encoding="utf-8")
 ALLOCATOR = (ROOT / "kernel" / "mm" / "page_allocator.asm").read_text(encoding="utf-8")
 
 
@@ -87,13 +86,6 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("arch_serial_write_hex64", SOURCE)
 
     def test_direct_map_cache_gate_exposes_failure_stage_and_nested_status(self) -> None:
-        for token in (
-            "direct_map_cache_failure_stage",
-            "direct_map_cache_inner_error",
-            ".cache_plan_address_ok:",
-            ".cache_range_wb_ok:",
-        ):
-            self.assertIn(token, DIRECT_MAP)
         self.assertIn("serial_direct_map_cache_failure_stage", SOURCE)
         self.assertIn("serial_direct_map_cache_inner_error", SOURCE)
 

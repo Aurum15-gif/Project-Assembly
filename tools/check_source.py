@@ -1487,12 +1487,6 @@ if "tools/test_cache_policy.py" not in MAKEFILE or "tools/test_cache_policy.py" 
     raise AssertionError("Cache-policy reference tests are not in make check/py_compile")
 if "DIRECT_MAP_FLAG_CACHE_WB_VERIFIED" not in DIRECT_MAP_INFO:
     raise AssertionError("Direct-map ABI is missing its effective-WB proof marker")
-if "GLOBAL direct_map_validate_cache" not in DIRECT_MAP or "cache_policy_range_is_wb" not in DIRECT_MAP:
-    raise AssertionError("Direct-map cache-policy validation is missing")
-for token in ("DM_CACHE_DISJOINT 0, 8, 112, 120", "DM_CACHE_DISJOINT 16, 24, 128, 136",
-              "CACHE_POLICY_INFO.physical_address_bits", "DIRECT_MAP_FLAG_CACHE_WB_VERIFIED"):
-    if token not in DIRECT_MAP:
-        raise AssertionError(f"Direct-map/cache-policy metadata validation missing: {token}")
 for token in ("extern cache_policy_capture", "call cache_policy_capture",
               "extern direct_map_validate_cache", "call direct_map_validate_cache",
               "cache_policy_info_record:", "cache_mtrr_ranges:",
