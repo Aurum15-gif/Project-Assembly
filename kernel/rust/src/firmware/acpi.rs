@@ -349,7 +349,7 @@ mod tests {
     }
 
     #[test]
-    fssdt_capacity_is_bounded() {
+    fn ssdt_capacity_is_bounded() {
         let mut m = Memory::new();
         let mut children = Vec::new();
         for i in 0..33 {
