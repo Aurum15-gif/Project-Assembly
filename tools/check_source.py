@@ -31,7 +31,6 @@ ADDRESS_SPACE_BUILD = (ROOT / "kernel/mm/address_space_build.asm").read_text()
 ADDRESS_SPACE_BUILD_ABI = (ROOT / "include/address_space_build.inc").read_text()
 CACHE_POLICY_INFO = (ROOT / "include/cache_policy.inc").read_text()
 PAGING_INFO = (ROOT / "include/paging.inc").read_text()
-PAGING = (ROOT / "kernel/mm/paging.asm").read_text()
 PAGING_SPACE = (ROOT / "kernel/mm/paging_space.asm").read_text()
 PAGING_ROOT_SET = (ROOT / "kernel/mm/paging_root_set.asm").read_text()
 PAGING_ROOT_SET_ABI = (ROOT / "include/paging_root_set.inc").read_text()
@@ -513,30 +512,9 @@ if "tools/test_page_access.py" not in (ROOT / "Makefile").read_text().split("py_
 
 print("Physical page access: owner-checked verified mapping registry, allocator-epoch invalidation, and guarded page zeroing.")
 
-# Read-only paging context capture and page-table walking. The UEFI identity
-# resolver is Rust (kernel/rust/src/mm/uefi_resolver.rs) with unit tests.
-for token in (
-    "GLOBAL paging_plan_map", "GLOBAL paging_plan_map_4k",
-    "PAGING_EDIT_CONTEXT.target_validator", "PAGING_EDIT_CONTEXT.table_resolver",
-    "PAGING_MAP_FLAG_WRITE", "PAGING_MAP_FLAG_USER", "PAGING_MAP_FLAG_NX",
-    "PAGING_MAP_FLAG_LARGE_2M", "mov dword [rsp + 88], 2",
-    "sub rsp, 104", "or rax, 0x80", ".plan_precompute_indices",
-    ".plan_check_parent_permissions", "PAGING_PLAN_FLAG_MISSING",
-    "PAGING_ERROR_MAP_CONFLICT", "PAGING_ERROR_MAP_PERMISSION",
-    "PAGING_INFO.cr3_raw", "PAGING_INFO.reserved", "PAGING_EDIT_PLAN.cr3_raw",
-):
-    if token not in (PAGING + MEMORY_INFO):
-        raise AssertionError(f"Paging/resolver source is missing: {token}")
+# Paging capture, walker, planner and UEFI resolver are Rust (kernel/rust/src/mm/).
 if "PAGING_FLAG_UEFI_IDENTITY_VALIDATED" not in PAGING_INFO:
     raise AssertionError("Paging ABI is missing its UEFI resolver validation flag")
-paging_code = "\n".join(line.split(";", 1)[0] for line in PAGING.splitlines())
-for forbidden in (r"\bmov\s+cr[0-4]\s*,", r"\bwrmsr\b", r"\binvlpg\b"):
-    if re.search(forbidden, paging_code, re.IGNORECASE):
-        raise AssertionError(f"Read-only paging module unexpectedly changes machine state: {forbidden}")
-if "[rsp + 68]" in PAGING:
-    raise AssertionError("Paging leaf-level local overlaps the 64-bit entry scratch slot")
-if "kernel/mm/paging.asm" not in BUILD or "kernel-paging.o" not in BUILD:
-    raise AssertionError("Paging inspection/resolver module is not in the kernel build")
 if 'extern paging_capture_context' not in KERNEL or 'call paging_capture_context' not in KERNEL:
     raise AssertionError("Kernel does not capture its active paging context")
 if 'extern paging_walk_virtual' not in KERNEL or 'call paging_walk_virtual' not in KERNEL:

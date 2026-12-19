@@ -139,9 +139,6 @@ nasm -f elf64 -I "$ROOT/" \
     "$ROOT/kernel/mm/direct_map_install.asm" \
     -o "$BUILD/obj/kernel-direct-map-install.o"
 nasm -f elf64 -I "$ROOT/" \
-    "$ROOT/kernel/mm/paging.asm" \
-    -o "$BUILD/obj/kernel-paging.o"
-nasm -f elf64 -I "$ROOT/" \
     "$ROOT/kernel/mm/paging_root_set.asm" \
     -o "$BUILD/obj/kernel-paging-root-set.o"
 nasm -f elf64 -I "$ROOT/" \
@@ -174,7 +171,7 @@ ld.lld -T "$ROOT/kernel/linker.ld" --oformat=binary \
     -o "$ESP/EFI/PROJECT/KERNEL.BIN" \
     "$BUILD/obj/kernel-entry.o" "$BUILD/obj/kernel-descriptors.o" "$BUILD/obj/kernel-scheduler.o" "$BUILD/obj/kernel-elf64.o" "$BUILD/obj/kernel-ext4-namespace.o" \
     "$BUILD/obj/kernel-apic.o" "$BUILD/obj/kernel-ap-trampoline-prepare.o" "$BUILD/obj/kernel-ap-trampoline-validate.o" "$BUILD/obj/kernel-ap-trampoline-resources.o" \
-    "$BUILD/obj/kernel-page-allocator.o" "$BUILD/obj/kernel-direct-map.o" "$BUILD/obj/kernel-direct-map-install.o" "$BUILD/obj/kernel-paging.o" "$BUILD/obj/kernel-paging-root-set.o" "$BUILD/obj/kernel-paging-smp.o" \
+    "$BUILD/obj/kernel-page-allocator.o" "$BUILD/obj/kernel-direct-map.o" "$BUILD/obj/kernel-direct-map-install.o" "$BUILD/obj/kernel-paging-root-set.o" "$BUILD/obj/kernel-paging-smp.o" \
     "$BUILD/obj/kernel-paging-space.o" "$BUILD/obj/kernel-boot-map.o" "$BUILD/obj/kernel-address-space-build.o" \
     \
     "$BUILD/obj/kernel-rust.a"
@@ -185,7 +182,7 @@ ld.lld -T "$ROOT/kernel/linker.ld" --emit-relocs \
     -o "$BUILD/kernel-reloc.elf" \
     "$BUILD/obj/kernel-entry.o" "$BUILD/obj/kernel-descriptors.o" "$BUILD/obj/kernel-scheduler.o" "$BUILD/obj/kernel-elf64.o" "$BUILD/obj/kernel-ext4-namespace.o" \
     "$BUILD/obj/kernel-apic.o" "$BUILD/obj/kernel-ap-trampoline-prepare.o" "$BUILD/obj/kernel-ap-trampoline-validate.o" "$BUILD/obj/kernel-ap-trampoline-resources.o" \
-    "$BUILD/obj/kernel-page-allocator.o" "$BUILD/obj/kernel-direct-map.o" "$BUILD/obj/kernel-direct-map-install.o" "$BUILD/obj/kernel-paging.o" "$BUILD/obj/kernel-paging-root-set.o" "$BUILD/obj/kernel-paging-smp.o" \
+    "$BUILD/obj/kernel-page-allocator.o" "$BUILD/obj/kernel-direct-map.o" "$BUILD/obj/kernel-direct-map-install.o" "$BUILD/obj/kernel-paging-root-set.o" "$BUILD/obj/kernel-paging-smp.o" \
     "$BUILD/obj/kernel-paging-space.o" "$BUILD/obj/kernel-boot-map.o" "$BUILD/obj/kernel-address-space-build.o" \
     \
     "$BUILD/obj/kernel-rust.a"

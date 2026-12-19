@@ -4,7 +4,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PAGING_ASM = (ROOT / "kernel/mm/paging.asm").read_text(encoding="utf-8")
 
 PRESENT = 1 << 0
 WRITABLE = 1 << 1
@@ -161,10 +160,6 @@ def setup_path(virtual: int, levels: int = 4, first_phys: int = 0x1000):
 
 
 def run() -> None:
-    assert "and rax, -4096" in PAGING_ASM
-    assert "mov r11, 0x000FFFFFFFFFF000" in PAGING_ASM
-    assert "and rax, 0x000FFFFFFFFFF000" not in PAGING_ASM
-    assert "and rdx, 0x000FFFFFFFFFF000" not in PAGING_ASM
     # Four-level 4 KiB translation and effective permission accumulation.
     virtual = 0x0000_1234_5678_9ABC
     root, tables, aliases, leaf_table, leaf_index, _levels = setup_path(virtual)

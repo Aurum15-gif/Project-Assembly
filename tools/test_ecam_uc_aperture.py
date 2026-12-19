@@ -236,7 +236,6 @@ class EcamUcApertureAssemblyContractTests(unittest.TestCase):
     def test_generic_mapping_flags_select_pat_index_three(self) -> None:
         self.assertIn('PAGING_MAP_FLAG_PWT', PAGING_ABI)
         self.assertIn('PAGING_MAP_FLAG_PCD', PAGING_ABI)
-        self.assertIn('cmp eax, PAGING_MAP_FLAG_CACHE_MASK', (ROOT / 'kernel/mm/paging.asm').read_text())
 
     def test_tests_are_part_of_firmware_validation(self) -> None:
         self.assertIn('tools/test_ecam_uc_aperture.py', MAKEFILE)
