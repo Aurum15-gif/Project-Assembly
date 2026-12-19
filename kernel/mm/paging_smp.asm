@@ -43,7 +43,7 @@ GLOBAL paging_global_lock_release
 GLOBAL paging_smp_init
 GLOBAL paging_smp_init_failure_stage
 GLOBAL paging_smp_init_failure_status
-GLOBAL paging_smp_find_cpu
+EXTERN paging_smp_find_cpu
 GLOBAL paging_smp_set_ipi_sender
 GLOBAL paging_smp_bsp_root_handoff
 GLOBAL paging_smp_cpu_online
@@ -55,7 +55,7 @@ GLOBAL paging_smp_handle_tlb_ipi
 GLOBAL paging_smp_reclamation_allowed
 GLOBAL paging_smp_mutations_allowed
 GLOBAL paging_smp_root_quiescent
-GLOBAL paging_smp_is_canonical
+EXTERN paging_smp_is_canonical
 
 ; Lock helpers preserve every GPR except RAX. Lock state remains the legacy
 ; aligned qword 0/1; the owner sidecar is APIC_ID+1 (zero means unpublished or
@@ -213,54 +213,6 @@ paging_global_lock_release:
     pop rax
     ret
 
-; RDI=initialized SMP info, RSI=APIC ID -> RAX=descriptor or zero.
-; Read-only lookup; callers modifying a descriptor must own the global lock.
-paging_smp_find_cpu:
-    xor eax, eax
-    test rdi, rdi
-    jz .find_done
-    test rdi, 7
-    jnz .find_done
-    mov eax, [rdi + PAGING_SMP_INFO.flags]
-    and eax, (PAGING_SMP_FLAG_VALID | PAGING_SMP_FLAG_READY)
-    cmp eax, (PAGING_SMP_FLAG_VALID | PAGING_SMP_FLAG_READY)
-    jne .find_done
-    mov rcx, [rdi + PAGING_SMP_INFO.cpus_pointer]
-    test rcx, rcx
-    jz .find_done
-    test rcx, (PAGING_SMP_CPU_size - 1)
-    jnz .find_done
-    mov edx, [rdi + PAGING_SMP_INFO.cpu_count]
-    test edx, edx
-    jz .find_done
-    cmp edx, PAGING_SMP_MAX_CPUS
-    ja .find_done
-    mov r8d, [rdi + PAGING_SMP_INFO.capacity]
-    cmp r8d, PAGING_SMP_MAX_CPUS
-    ja .find_done
-    cmp edx, r8d
-    ja .find_done
-    mov rax, rdx
-    imul rax, PAGING_SMP_CPU_size
-    add rax, rcx
-    jc .find_done
-    xor r8d, r8d
-.find_loop:
-    cmp r8d, edx
-    jae .find_done
-    mov r9, r8
-    imul r9, PAGING_SMP_CPU_size
-    lea rax, [rcx + r9]
-    cmp [rax + PAGING_SMP_CPU.apic_id], esi
-    je .find_found
-    inc r8d
-    jmp .find_loop
-.find_found:
-    ret
-.find_done:
-    xor eax, eax
-    ret
-
 ; Validate that a physical root and generation name one live descriptor in the
 ; trusted root set. Returns EAX=1 or zero. Caller owns global lock.
 ; RDI=SMP_INFO, RSI=root physical, RDX=root-set generation.
@@ -315,27 +267,6 @@ paging_smp_root_registered_locked:
     pop rbx
     ret
 
-
-; Test canonicality for a 48-bit or 57-bit virtual address.
-; RDI=virtual address, ESI=virtual address width -> EAX=1/0.
-paging_smp_is_canonical:
-    cmp esi, 48
-    je .canonical_width_ok
-    cmp esi, 57
-    jne .canonical_no
-.canonical_width_ok:
-    mov rax, rdi
-    mov ecx, 64
-    sub ecx, esi
-    shl rax, cl
-    sar rax, cl
-    cmp rax, rdi
-    jne .canonical_no
-    mov eax, 1
-    ret
-.canonical_no:
-    xor eax, eax
-    ret
 
 ; RDI=SMP info, RSI=root PA, RDX=root-set generation.
 ; Caller must own the global mutation lock. Returns RAX=PAGING_INFO* or zero.
