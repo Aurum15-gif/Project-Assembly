@@ -12,7 +12,6 @@ ARCH = (ROOT / "kernel/arch/x86_64/descriptors.asm").read_text()
 SCHEDULER = (ROOT / "kernel/scheduler.asm").read_text()
 DESCRIPTOR_ABI = (ROOT / "include/x86_64_descriptor.inc").read_text()
 SERIAL = (ROOT / "kernel/arch/x86_64/serial.asm").read_text()
-CPUID = (ROOT / "kernel/cpu/cpuid.asm").read_text()
 CPU_INFO = (ROOT / "include/cpu_info.inc").read_text()
 ACPI_INFO = (ROOT / "include/acpi_info.inc").read_text()
 FADT_INFO = (ROOT / "include/fadt_info.inc").read_text()
@@ -47,7 +46,6 @@ PAGING_TEARDOWN_ABI = (ROOT / "include/paging_teardown.inc").read_text()
 BOOT_MAP_INFO = (ROOT / "include/boot_map.inc").read_text()
 BOOT_MAP = (ROOT / "kernel/mm/boot_map.asm").read_text()
 LINKER = (ROOT / "kernel/linker.ld").read_text()
-PCI = (ROOT / "kernel/bus/pci.asm").read_text()
 AML = (ROOT / "kernel/firmware/aml.asm").read_text()
 AML_INFO = (ROOT / "include/aml_info.inc").read_text()
 BUILD = (ROOT / "build.sh").read_text()
@@ -266,28 +264,10 @@ if "extern cpu_detect" not in KERNEL or "call cpu_detect" not in KERNEL:
     raise AssertionError("Kernel startup does not call CPU capability discovery")
 if "cpu_info_record:" not in KERNEL or "resb CPU_INFO_size" not in KERNEL:
     raise AssertionError("Kernel does not reserve a CPU_INFO record")
-if "kernel/cpu/cpuid.asm" not in BUILD or "kernel-cpuid.o" not in BUILD:
-    raise AssertionError("CPU discovery module is not included in the kernel build")
 if "%if CPU_INFO_size != 64" not in CPU_INFO:
     raise AssertionError("CPU_INFO binary layout is not compile-time constrained")
-for token in ("CPU_INFO.vendor", "CPU_INFO.max_basic_leaf", "CPU_INFO.max_extended_leaf",
-              "CPU_INFO.leaf1_ecx", "CPU_INFO.leaf1_edx", "CPU_INFO.leaf7_ebx",
-              "CPU_INFO.ext1_edx", "CPU_INFO.ext7_edx", "CPU_INFO.features"):
-    if token not in CPUID:
-        raise AssertionError(f"CPU discovery does not populate {token}")
-for token in ("cmp  dword [r8 + CPU_INFO.max_basic_leaf], 1",
-              "cmp  dword [r8 + CPU_INFO.max_basic_leaf], 7",
-              "cmp  eax, 0x80000001",
-              "cmp  dword [r8 + CPU_INFO.max_extended_leaf], 0x80000007",
-              "cmp  dword [r8 + CPU_INFO.max_extended_leaf], 0x80000008"):
-    if token not in CPUID:
-        raise AssertionError(f"CPUID leaf is not guarded by a maximum-leaf check: {token}")
-cpuid_code = "\n".join(line.split(";", 1)[0] for line in CPUID.splitlines())
-for forbidden in (r"\bxgetbv\b", r"\bwrmsr\b", r"\bmov\s+cr[0-4]\b"):
-    if re.search(forbidden, cpuid_code, re.IGNORECASE):
-        raise AssertionError(f"CPU discovery performs forbidden CPU-state modification: {forbidden}")
-if "push rbx" not in CPUID or "pop  rbx" not in CPUID or "rep  stosq" not in CPUID:
-    raise AssertionError("CPU discovery does not preserve RBX or initialize its output record")
+# Discovery itself is Rust (kernel/rust/src/cpu/cpuid.rs, M645); cargo test
+# checks each guarded leaf and feature bit.
 
 
 # ACPI discovery must validate both RSDP checksums and bounded SDT checksums,
@@ -336,17 +316,7 @@ if "%include \"include/pci_info.inc\"" not in KERNEL:
     raise AssertionError("Kernel does not include the PCI_INFO record layout")
 if "extern pci_enumerate" not in KERNEL or "call pci_enumerate" not in KERNEL:
     raise AssertionError("PCI enumeration is not integrated into kernel startup")
-for token in ("PCI_MAX_FUNCTIONS         65536", "PCI_DEVICE_RECORD_SIZE    16",
-              "mov dx, 0x0CF8", "mov dx, 0x0CFC", "cmp ax, 0xFFFF",
-              "test r15b, 0x80", "cmp r12d, 256", "cmp r13d, 32",
-              "mov dword [rbx + PCI_INFO.truncated], 1"):
-    if token not in PCI and token not in PCI_INFO:
-        raise AssertionError(f"PCI inventory is missing bounded scan behavior: {token}")
-for forbidden in ("out dx, eax ; BAR", "mov dword [r8 + 0x04]", "bus_master_enable"):
-    if forbidden in PCI:
-        raise AssertionError(f"PCI inventory unexpectedly modifies configuration: {forbidden}")
-if "kernel/bus/pci.asm" not in BUILD or "kernel-pci.o" not in BUILD:
-    raise AssertionError("PCI inventory module is not included in the build")
+# Enumeration itself is Rust (kernel/rust/src/bus/pci.rs, M646).
 if "acpi_info_record:" not in KERNEL or "resb ACPI_INFO_size" not in KERNEL:
     raise AssertionError("ACPI discovery record is not reserved in kernel BSS")
 
@@ -1833,8 +1803,6 @@ for struct_name, (expected_size, expected_fields) in cache_structs.items():
         raise AssertionError(f"Unexpected {struct_name} layout: size={offset}, fields={actual}")
 if "CPU_FEAT_MTRR             18" not in CPU_INFO or "CPU_FEAT_PAT              19" not in CPU_INFO:
     raise AssertionError("CPU capability ABI lacks MTRR/PAT feature bits")
-if "test edx, (1 << 12)" not in CPUID or "test edx, (1 << 16)" not in CPUID:
-    raise AssertionError("CPUID leaf 1 does not detect MTRR/PAT support")
 if "kernel/mm/cache_policy.asm" not in BUILD or "kernel-cache-policy.o" not in BUILD:
     raise AssertionError("Cache-policy module is not assembled and linked")
 if "tools/test_cache_policy.py" not in MAKEFILE or "tools/test_cache_policy.py" not in MAKEFILE.split("py_compile", 1)[1]:
@@ -2675,21 +2643,11 @@ for _token in (
         raise AssertionError(f"User exit must return to a CPL0 code and stack frame: {_token}")
 
 # M218: NVMe discovery is read-only and requires a 64-bit memory BAR0.
-_pci = (ROOT / "kernel" / "bus" / "pci.asm").read_text(encoding="utf-8") if "ROOT" in globals() else open("kernel/bus/pci.asm", encoding="utf-8").read()
-_nvme = _pci.split("pci_find_nvme:", 1)[1]
-for _token in ("cmp eax, PCI_CLASS_NVME", "cmp eax, 0x4", "mov ecx, 0x10", "mov ecx, 0x14"):
-    if _token not in _nvme:
-        raise AssertionError(f"NVMe discovery contract is missing: {_token}")
-for _forbidden in ("out dx, eax\n    mov dx, 0x0CFC\n    out", "mov dword [rax", "mov qword [rax"):
-    if _forbidden in _nvme:
-        raise AssertionError(f"NVMe discovery must not write configuration space or MMIO: {_forbidden}")
+# NVMe discovery is Rust (kernel/rust/src/bus/pci.rs, M646).
 if KERNEL.index("lea rdi, [rel serial_pci_discovery]") > KERNEL.index("call pci_find_nvme"):
     raise AssertionError("NVMe discovery must follow the PCI inventory")
 
 # M221: NVMe admin bring-up is bounded and DMA enable must not clear RW1C status bits.
-_nvme_dma = _pci.split("pci_nvme_enable_dma:", 1)[1]
-if "and eax, 0x0000FFFF" not in _nvme_dma or "or eax, 0x00000006" not in _nvme_dma:
-    raise AssertionError("NVMe DMA enable must set only MSE/BME and write a zero status half")
 _nvme_admin = KERNEL.split("; M221: reset the controller", 1)[1].split(".nvme_registers_done:", 1)[0]
 for _token in ("call pci_nvme_enable_dma", "NVME_CSTS_CFS", "NVME_ADMIN_IDENTIFY", "mov dword [rbx + 0x1000], 1", "mov dword [rbx + 0x1004], 1"):
     if _token not in _nvme_admin:

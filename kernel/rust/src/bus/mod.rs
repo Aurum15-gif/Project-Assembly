@@ -1,6 +1,7 @@
 //! PCI and PCIe bus support.
 
 pub mod lapic_ownership;
+pub mod pci;
 pub mod pcie_ecam_address;
 pub mod pcie_ecam_ownership;
 pub mod pcie_ecam_uc;
