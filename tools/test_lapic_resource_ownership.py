@@ -8,10 +8,7 @@ import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = (ROOT / "kernel/bus/lapic_ownership.asm").read_text(encoding="utf-8")
-BUILD = (ROOT / "build.sh").read_text(encoding="utf-8")
 MAKEFILE = (ROOT / "Makefile").read_text(encoding="utf-8")
-CHECK_SOURCE = (ROOT / "tools/check_source.py").read_text(encoding="utf-8")
 
 U64_MAX = (1 << 64) - 1
 PAGE = 0x1000
@@ -269,46 +266,11 @@ class LapicOwnershipReferenceTests(unittest.TestCase):
         self.assertFalse(validate_lapic_ownership(Madt(), None))
 
 
-class LapicOwnershipAssemblyContractTests(unittest.TestCase):
-    def test_validator_is_assembled_and_linked_into_both_kernel_outputs(self) -> None:
-        self.assertIn('"$ROOT/kernel/bus/lapic_ownership.asm"', BUILD)
-        self.assertIn('"$BUILD/obj/kernel-lapic-ownership.o"', BUILD)
-        self.assertEqual(BUILD.count('"$BUILD/obj/kernel-lapic-ownership.o"'), 3)
+class LapicOwnershipGateTests(unittest.TestCase):
+    """The kernel check is Rust (kernel/rust/src/bus/lapic_ownership.rs, M640)."""
 
-    def test_validator_checks_complete_madt_inventory_and_exclusive_uc_owner(self) -> None:
-        for token in ("GLOBAL lapic_validate_resource_ownership", "MADT_FLAG_VALID",
-                      "MADT_FLAG_TRUNCATED", "MADT_INFO.local_apic_address",
-                      "MEMORY_MAP_FLAG_VALID", "MEMORY_MAP_INFO.stored_count",
-                      "EFI_MEMORY_MAPPED_IO", "MEMORY_RANGE_FLAG_MMIO",
-                      "MEMORY_RANGE_FLAG_MAP_INELIGIBLE", "EFI_MEMORY_UC",
-                      "MEMORY_MAP_MAX_RESERVATIONS", "fixed_records_disjoint",
-                      "range_reservation_disjoint", "inventory_storage_disjoint"):
-            self.assertIn(token, SOURCE)
-
-    def test_validator_is_metadata_only(self) -> None:
-        code = "\n".join(line.split(";", 1)[0] for line in SOURCE.splitlines())
-        for pattern in (r"\bin\s+", r"\bout\s+", r"\brdmsr\b", r"\bwrmsr\b",
-                        r"\bmov\s+cr[0-4]\s*,", r"\binvlpg\b",
-                        r"\bmov\s+\[[^]]+\]\s*,"):
-            self.assertIsNone(re.search(pattern, code, re.IGNORECASE), pattern)
-
-    def test_mapping_target_callback_requires_exact_lapi_page_and_uc_selector(self) -> None:
-        self.assertIn("GLOBAL lapic_mapping_target_validate", SOURCE)
-        body = SOURCE.split("lapic_mapping_target_validate:", 1)[1]
-        for token in (
-            "cmp esi, 0x4C415049",
-            "PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD",
-            "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.flags",
-            "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.lapic_physical_base",
-            "cmp rdi, rax",
-        ):
-            self.assertIn(token, body)
-        self.assertIn('%include "include/address_space_build.inc"', SOURCE)
-        self.assertIn('%include "include/paging.inc"', SOURCE)
-
-    def test_reference_suite_is_in_make_check_and_source_audit(self) -> None:
+    def test_reference_suite_is_in_make_check(self) -> None:
         self.assertGreaterEqual(MAKEFILE.count("tools/test_lapic_resource_ownership.py"), 2)
-        self.assertIn("lapic_validate_resource_ownership", CHECK_SOURCE)
 
 
 if __name__ == "__main__":

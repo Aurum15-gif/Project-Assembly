@@ -9,12 +9,16 @@
 #![cfg_attr(not(test), no_std)]
 #![deny(unsafe_op_in_unsafe_fn)]
 
+pub mod address_space;
 pub mod bus;
 pub mod cache_policy;
 pub mod cpu_info;
+pub mod madt_info;
 pub mod mcfg_info;
 pub mod memory_info;
+pub mod memory_ownership;
 mod nasm;
+pub mod paging_flags;
 
 /// The kernel never unwinds. A panic is a kernel bug: stop this CPU.
 #[cfg(not(test))]
