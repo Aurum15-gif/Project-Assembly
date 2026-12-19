@@ -16,7 +16,10 @@ First step of the Rust port (ROADMAP.md, "Rust port").
   kernel/rust/src/bus/pcie_ecam_width.rs. Same symbol
   (pcie_ecam_validate_physical_address), System V ABI and behavior; it
   returns 0/1 in all of RAX. CpuInfo mirrors include/cpu_info.inc with
-  compile-time size and offset assertions.
+  compile-time size and offset assertions; its unaligned 64-bit feature
+  bitmap (offset 52) is stored as two dwords and the record is read
+  unaligned. tools/check_abi.py resolves NASM EXTERNs against Rust
+  `#[no_mangle] extern "sysv64"` exports.
 - Tests: Rust unit tests cover the old reference-model cases and compare
   the implementation with the reference rules for every CPUID leaf class,
   every 8-bit width and each power-of-two address edge. The NASM

@@ -39,9 +39,13 @@ pub unsafe extern "sysv64" fn pcie_ecam_validate_physical_address(
     cpu: *const CpuInfo,
     address: u64,
 ) -> u64 {
-    // SAFETY: the caller guarantees `cpu` is null or a valid CPU_INFO record.
-    let cpu = unsafe { cpu.as_ref() };
-    u64::from(address_fits_physical_width(cpu, address))
+    if cpu.is_null() {
+        return 0;
+    }
+    // SAFETY: the caller guarantees a non-null `cpu` is a readable CPU_INFO
+    // record. NASM does not promise 4-byte alignment, so copy it unaligned.
+    let cpu = unsafe { cpu.read_unaligned() };
+    u64::from(address_fits_physical_width(Some(&cpu), address))
 }
 
 #[cfg(test)]

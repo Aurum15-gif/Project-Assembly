@@ -24,17 +24,27 @@ pub struct CpuInfo {
     pub physical_address_bits: u8,
     pub virtual_address_bits: u8,
     pub reserved: u16,
-    pub features: u64,
+    /// 64-bit feature bitmap at byte offset 52. NASM `struc` does not align
+    /// it, so it is stored as two little-endian dwords; see [`Self::features`].
+    pub features_words: [u32; 2],
     pub padding: u32,
+}
+
+impl CpuInfo {
+    /// The `CPU_FEAT_*` feature bitmap.
+    pub fn features(&self) -> u64 {
+        u64::from(self.features_words[0]) | (u64::from(self.features_words[1]) << 32)
+    }
 }
 
 const _: () = {
     assert!(size_of::<CpuInfo>() == 64);
+    assert!(core::mem::align_of::<CpuInfo>() == 4);
     assert!(offset_of!(CpuInfo, max_basic_leaf) == 12);
     assert!(offset_of!(CpuInfo, max_extended_leaf) == 16);
     assert!(offset_of!(CpuInfo, logical_processors) == 44);
     assert!(offset_of!(CpuInfo, physical_address_bits) == 48);
     assert!(offset_of!(CpuInfo, virtual_address_bits) == 49);
-    assert!(offset_of!(CpuInfo, features) == 52);
+    assert!(offset_of!(CpuInfo, features_words) == 52);
     assert!(offset_of!(CpuInfo, padding) == 60);
 };
