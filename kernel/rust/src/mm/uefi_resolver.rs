@@ -223,16 +223,28 @@ mod kernel {
         let mut diag = Diagnostics::default();
         // SAFETY: forwarded caller contract.
         let alias = unsafe { resolve(page, context, &mut diag) };
-        // SAFETY: BSP-only boot diagnostics, read only by the failure path.
-        unsafe {
-            ptr::write_volatile(ptr::addr_of_mut!(paging_uefi_resolver_diag_stage), diag.stage);
-            ptr::write_volatile(ptr::addr_of_mut!(paging_uefi_resolver_diag_page), diag.page);
-            ptr::write_volatile(ptr::addr_of_mut!(paging_uefi_resolver_diag_descriptor_type), diag.descriptor_type);
-            ptr::write_volatile(ptr::addr_of_mut!(paging_uefi_resolver_diag_descriptor_attributes), diag.descriptor_attributes);
-            ptr::write_volatile(ptr::addr_of_mut!(paging_uefi_resolver_diag_cover_found), diag.cover_found);
-            ptr::write_volatile(ptr::addr_of_mut!(paging_uefi_resolver_diag_cover_type), diag.cover_type);
-            ptr::write_volatile(ptr::addr_of_mut!(paging_uefi_resolver_diag_cover_attributes), diag.cover_attributes);
+        // Exported statics are addressed RIP-relatively: a plain access to a
+        // `#[no_mangle]` static compiles to a GOT load, which the flat kernel
+        // image does not allow.
+        macro_rules! store {
+            ($symbol:ident, $kind:ty, $value:expr) => {{
+                let address: *mut $kind;
+                // SAFETY: computes a RIP-relative address; no memory access.
+                unsafe {
+                    core::arch::asm!("lea {}, [rip + {}]", out(reg) address, sym $symbol,
+                        options(nomem, nostack, preserves_flags));
+                }
+                // SAFETY: BSP-only boot diagnostics, read only by the failure path.
+                unsafe { ptr::write_volatile(address, $value) };
+            }};
         }
+        store!(paging_uefi_resolver_diag_stage, u32, diag.stage);
+        store!(paging_uefi_resolver_diag_page, u64, diag.page);
+        store!(paging_uefi_resolver_diag_descriptor_type, u32, diag.descriptor_type);
+        store!(paging_uefi_resolver_diag_descriptor_attributes, u64, diag.descriptor_attributes);
+        store!(paging_uefi_resolver_diag_cover_found, u32, diag.cover_found);
+        store!(paging_uefi_resolver_diag_cover_type, u32, diag.cover_type);
+        store!(paging_uefi_resolver_diag_cover_attributes, u64, diag.cover_attributes);
         alias
     }
 }
