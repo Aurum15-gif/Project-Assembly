@@ -1,8 +1,8 @@
-//! AP stack guard reservation registry storage and structural validation.
+//! AP stack guard registry storage, validation, reservation, and release.
 //!
-//! The reservation and release operations remain in the existing assembly
-//! module. Its callers share these exact statics and call the validator before
-//! using the registry. The static layouts match include/paging_guard.inc.
+//! The NASM paging module retains its existing callers and resolves these
+//! stable System V exports and registry statics. The static layouts match
+//! include/paging_guard.inc.
 
 use core::mem::size_of;
 use core::ptr::{read, read_volatile, write_volatile};
@@ -109,7 +109,7 @@ extern "sysv64" {
 pub extern "sysv64" fn paging_guard_registry_validate_internal() -> u32 {
     let (state_ptr, count_ptr, generation_ptr, rows_ptr) = registry_storage();
     // SAFETY: these are fixed kernel statics. Volatile reads observe the
-    // assembly writer's state marker and the same ABI-compatible storage.
+    // published writer state marker and the same ABI-compatible storage.
     let state = unsafe { read_volatile(state_ptr) };
     let count = unsafe { read_volatile(count_ptr) };
     let generation = unsafe { read_volatile(generation_ptr) };
@@ -157,7 +157,7 @@ pub extern "sysv64" fn paging_guard_registry_validate_internal() -> u32 {
         };
 
         // SAFETY: width was restricted to 48 or 57; this is the same
-        // side-effect-free predicate called by the assembly registry before.
+        // side-effect-free predicate used by registry validation and reserve.
         let canonical = unsafe {
             paging_guard_canonical_range(
                 row.guard_virtual_base,
