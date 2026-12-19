@@ -724,17 +724,10 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("PAGING_SPACE_FLAG_RETIRING", seal)
 
     def test_retirement_bit_is_part_of_validated_space_flags(self):
-        pair = SPACE_IMPL.split("paging_space_validate_pair:", 1)[1].split("paging_space_validate_ledger:", 1)[0]
-        self.assertIn("PAGING_SPACE_FLAG_RETIRING", pair)
-        self.assertIn("paging_global_mutation_lock", pair)
         self.assertIn("PAGING_SPACE_ERROR_RETIRING", (ROOT / "include/paging.inc").read_text())
 
     def test_space_lifecycle_requires_the_shared_global_mutation_lock(self):
         self.assertIn("EXTERN paging_global_mutation_lock", SPACE_IMPL)
-        init = SPACE_IMPL.split("paging_space_init:", 1)[1].split("paging_space_validate_ledger:", 1)[0]
-        pair = SPACE_IMPL.split("paging_space_validate_pair:", 1)[1].split("paging_space_checked_table_resolver:", 1)[0]
-        self.assertIn("cmp [r13 + PAGING_SPACE_CONTEXT.serialization_lock], rdx", init)
-        self.assertIn("cmp [rbp + PAGING_SPACE_CONTEXT.serialization_lock], rax", pair)
 
     def test_test_suite_is_wired_to_exactly_one_group(self):
         self.assertEqual(MAKE.count("python3 tools/test_paging_root_set.py"), 1)

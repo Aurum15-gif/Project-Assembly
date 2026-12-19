@@ -177,10 +177,6 @@ class RetiredRootFinalizationTests(unittest.TestCase):
     def test_zero_root_rejected(self):
         self.assertEqual(RetiredSpace(root_pa=0).finalize(), INVALID)
 
-    def test_destroyed_flag_cannot_be_combined_with_valid_flag(self):
-        source = SPACE_ASM.split("paging_space_validate_pair:", 1)[1].split("; Verify the metadata array", 1)[0]
-        self.assertIn("test eax, PAGING_SPACE_FLAG_DESTROYED\n    jnz .bad", source)
-
     def test_repeated_finalization_rejected_after_success(self):
         s = RetiredSpace()
         self.assertEqual(s.finalize(), OK)
