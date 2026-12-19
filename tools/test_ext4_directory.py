@@ -1,4 +1,8 @@
-"""Exercise block boundaries and malformed tails in the native ext4 validator."""
+"""Exercise block boundaries and malformed tails in the native ext4 validator.
+
+The native validator is the Rust kernel module (kernel/rust/src/fs/
+ext4_directory.rs, M665), loaded through tools/rust_harness.py.
+"""
 
 import ctypes
 from pathlib import Path
@@ -11,6 +15,7 @@ import unittest
 
 from elf64_model import ext4_directory_records, linux_ext4_root_lookup, LINUX_EIO
 from ext4_model import ext4_stream_directory_lookup
+import rust_harness
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,18 +25,9 @@ class DirectoryTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.native = None
-        if (platform.system() != "Linux" or platform.machine() != "x86_64"
-                or not shutil.which("nasm") or not shutil.which("ld.lld")):
+        cls.library = rust_harness.load()
+        if cls.library is None:
             return
-        temp = tempfile.TemporaryDirectory()
-        cls.addClassCleanup(temp.cleanup)
-        obj = Path(temp.name) / "directory.o"
-        lib = obj.with_suffix(".so")
-        subprocess.run(["nasm", "-f", "elf64", "-I", str(ROOT) + "/",
-                        str(ROOT / "kernel/fs/ext4_directory.asm"), "-o", str(obj)], check=True)
-        subprocess.run(["ld.lld", "-shared", "-z", "noexecstack", str(obj), "-o", str(lib)],
-                       check=True)
-        cls.library = ctypes.CDLL(str(lib))
         cls.native = cls.library.ext4_validate_directory
         cls.native.restype = ctypes.c_int
         cls.native.argtypes = [ctypes.c_char_p, ctypes.c_uint64, ctypes.c_uint32,
@@ -77,7 +73,7 @@ class DirectoryTests(unittest.TestCase):
 
     def test_validator_entry_guards_and_full_width_cookies(self):
         if self.native is None:
-            self.skipTest("NASM/LLD x86-64 native fixture is unavailable")
+            self.skipTest("the host Rust harness is unavailable")
         self.assertEqual(self.native(None, 0, 1024, 0, 0, 0), 1)
         # Zero size isolates the input guards from the record checks.
         for block in range(4098):
@@ -94,7 +90,7 @@ class DirectoryTests(unittest.TestCase):
 
     def test_maximum_record_count_and_last_record_rejection(self):
         if self.native is None:
-            self.skipTest("NASM/LLD x86-64 native fixture is unavailable")
+            self.skipTest("the host Rust harness is unavailable")
         # 524,288 minimum-size records require one more iteration to see EOF.
         size = 4 * 1024 * 1024
         valid = struct.pack("<IHBB", 0, 8, 0, 0) * (size // 8)

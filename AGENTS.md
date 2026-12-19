@@ -151,7 +151,9 @@ and it is the wrong one.
 - **No regressions.** Every existing behavior test, Python reference-model
   test and QEMU test must keep passing unchanged unless it only inspected
   NASM source text. Tests that drive a NASM object through a native harness
-  are retargeted at the Rust implementation, not deleted.
+  are retargeted at the Rust implementation, not deleted: add the module to
+  `kernel/rust/host-harness` (self-contained modules only) and load it with
+  `tools/rust_harness.py`.
 - Keep `unsafe` to the smallest blocks that need it (MMIO, port I/O, page
   tables, raw firmware data) and give each one a `// SAFETY:` comment.
   Firmware and user data remain untrusted: no panics on malformed input;
