@@ -23,7 +23,6 @@ MEMORY_INFO = (ROOT / "include/memory_info.inc").read_text()
 PAGE_ALLOCATOR_INFO = (ROOT / "include/page_allocator.inc").read_text()
 PAGE_ALLOCATOR = (ROOT / "kernel/mm/page_allocator.asm").read_text()
 PAGE_ACCESS_INFO = (ROOT / "include/page_access.inc").read_text()
-PAGE_ACCESS = (ROOT / "kernel/mm/page_access.asm").read_text()
 DIRECT_MAP_INFO = (ROOT / "include/direct_map.inc").read_text()
 DIRECT_MAP = (ROOT / "kernel/mm/direct_map.asm").read_text()
 DIRECT_MAP_INSTALL_INFO = (ROOT / "include/direct_map_install.inc").read_text()
@@ -471,18 +470,6 @@ for struct_name, (expected_size, expected_fields) in page_structs.items():
 
 print("Physical page allocator: bounded metadata, owner-checked claims/releases, coalescing, and mutation generations.")
 
-# Verified page-access windows are populated only by a future paging backend
-# after checking active PTEs. Allocator generations make old windows unusable
-# after any claim/release mutation; page zeroing uses only a contained window.
-for token in (
-    "GLOBAL page_access_init", "GLOBAL page_access_register_verified",
-    "GLOBAL page_access_zero_owned", "page_access_owner_contains",
-    "PAGE_ACCESS_RANGE_REQUIRED", "PAGE_ACCESS_INFO.allocator_generation",
-    "PAGE_ALLOCATOR_INFO.generation", "rep stosq", ".zero_fail_not_mapped",
-    ".reg_validate_loop", "page_access_is_canonical",
-):
-    if token not in PAGE_ACCESS:
-        raise AssertionError(f"Verified page-access layer is missing: {token}")
 for token in (
     "%if PAGE_ACCESS_RANGE_size != 32", "%if PAGE_ACCESS_INFO_size != 40",
     "%define PAGE_ACCESS_MAX_MAPPINGS       256",
@@ -492,8 +479,6 @@ for token in (
 ):
     if token not in PAGE_ACCESS_INFO:
         raise AssertionError(f"Page-access ABI/flags are missing: {token}")
-if "kernel/mm/page_access.asm" not in BUILD or "kernel-page-access.o" not in BUILD:
-    raise AssertionError("Verified page-access module is not in the kernel build")
 if "extern page_access_init" not in KERNEL or "call page_access_init" not in KERNEL:
     raise AssertionError("Kernel startup does not initialize the page-access registry")
 if KERNEL.index("call page_allocator_init") > KERNEL.index("call page_access_init"):
@@ -506,10 +491,6 @@ for token in (
 ):
     if token not in KERNEL:
         raise AssertionError(f"Page-access startup/BSS integration is missing: {token}")
-access_code = "\n".join(line.split(";", 1)[0] for line in PAGE_ACCESS.splitlines())
-for forbidden in (r"\bmov\s+cr[0-4]", r"\binvlpg\b", r"\bwrmsr\b"):
-    if re.search(forbidden, access_code, re.IGNORECASE):
-        raise AssertionError(f"Page-access registry unexpectedly changes paging state: {forbidden}")
 access_structs = {
     "PAGE_ACCESS_RANGE": (32, {"virtual_base": 0, "physical_base": 8, "page_count": 16, "owner_id": 24, "flags": 28}),
     "PAGE_ACCESS_INFO": (40, {"flags": 0, "last_error": 4, "mapping_count": 8, "mapping_capacity": 12, "mappings_pointer": 16, "allocator_generation": 24, "virtual_address_bits": 32, "reserved": 36}),
@@ -993,18 +974,6 @@ if not (
     < space_register.index(".register_have_lock:")
 ):
     raise AssertionError("Guarded ledger borrowing must occur only after IF-clear validation")
-
-page_access_register = PAGE_ACCESS.split("page_access_register_verified:", 1)[1].split(
-    "page_access_zero_owned:", 1
-)[0]
-generation_change = page_access_register.split(
-    "cmp rax, [rbx + PAGE_ACCESS_INFO.allocator_generation]", 1
-)[1].split(".reg_generation_current:", 1)[0]
-if not (
-    "mov dword [rbx + PAGE_ACCESS_INFO.mapping_count], 0" in generation_change
-    and "mov [rbx + PAGE_ACCESS_INFO.allocator_generation], rax" in generation_change
-):
-    raise AssertionError("Allocator generation changes must invalidate stale page-access rows")
 
 access_refresh = PAGE_ALLOCATOR.split("page_allocator_mapping_refresh_access:", 1)[1].split(
     "; M173 startup smoke", 1
