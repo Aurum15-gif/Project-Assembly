@@ -19,6 +19,30 @@ extern "C" {
     static mut paging_global_mutation_lock: u64;
 }
 
+#[inline(always)]
+fn mutation_lock_owner() -> &'static AtomicU64 {
+    #[cfg(target_os = "none")]
+    {
+        // SAFETY: this exported sidecar is resident and naturally aligned.
+        // LEA keeps its address PC-relative for the flat image.
+        let address: *const AtomicU64;
+        unsafe {
+            core::arch::asm!(
+                "lea {}, [rip + {}]",
+                out(reg) address,
+                sym paging_global_mutation_lock_owner,
+                options(nomem, nostack, preserves_flags),
+            );
+            &*address
+        }
+    }
+    #[cfg(not(target_os = "none"))]
+    {
+        &paging_global_mutation_lock_owner
+    }
+}
+
+
 #[cfg(target_os = "none")]
 extern "sysv64" {
     fn paging_smp_current_apic_id() -> u32;
@@ -127,7 +151,7 @@ pub extern "sysv64" fn paging_global_lock_try_acquire_inner() -> u32 {
         return 0;
     }
 
-    paging_global_mutation_lock_owner.store(owner, Ordering::Release);
+    mutation_lock_owner().store(owner, Ordering::Release);
     fence(Ordering::SeqCst);
     1
 }
@@ -143,7 +167,7 @@ pub extern "sysv64" fn paging_global_lock_is_owned_inner() -> u32 {
         return 0;
     }
     let expected_owner = apic_id as u64 + 1;
-    u32::from(paging_global_mutation_lock_owner.load(Ordering::Acquire) == expected_owner)
+    u32::from(mutation_lock_owner().load(Ordering::Acquire) == expected_owner)
 }
 
 /// Read-only cross-CPU owner query.
@@ -158,7 +182,7 @@ pub extern "sysv64" fn paging_global_lock_is_held_by_inner(apic_id: u64) -> u32 
     {
         return 0;
     }
-    u32::from(paging_global_mutation_lock_owner.load(Ordering::Acquire) == apic_id + 1)
+    u32::from(mutation_lock_owner().load(Ordering::Acquire) == apic_id + 1)
 }
 
 /// Release the lock only when called by its owner with IF clear.
@@ -173,12 +197,12 @@ pub extern "sysv64" fn paging_global_lock_release_inner() {
     let apic_id = current_apic_id();
     if apic_id == INVALID_APIC_ID
         || mutation_lock_word().load(Ordering::Acquire) != 1
-        || paging_global_mutation_lock_owner.load(Ordering::Acquire) != apic_id as u64 + 1
+        || mutation_lock_owner().load(Ordering::Acquire) != apic_id as u64 + 1
     {
         return;
     }
 
-    paging_global_mutation_lock_owner.store(0, Ordering::Release);
+    mutation_lock_owner().store(0, Ordering::Release);
     fence(Ordering::SeqCst);
     mutation_lock_word().store(0, Ordering::Release);
 }
