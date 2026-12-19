@@ -690,7 +690,7 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("flags & INTERRUPT_FLAG", LOCK_RUST)
         self.assertIn("apic_id > MAX_VALID_APIC_ID", LOCK_RUST)
         self.assertIn("mutation_lock_word().load(Ordering::Acquire)", LOCK_RUST)
-        self.assertIn("paging_global_mutation_lock_owner.load(Ordering::Acquire)", LOCK_RUST)
+        self.assertIn("mutation_lock_owner().load(Ordering::Acquire)", LOCK_RUST)
 
     def test_intel_topology_apic_id_is_read_from_edx(self):
         fn = ASM.split("paging_smp_current_apic_id:", 1)[1].split(
