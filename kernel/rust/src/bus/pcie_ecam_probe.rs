@@ -54,7 +54,7 @@ pub struct Registers {
 }
 
 impl Registers {
-    fn error(status: u32) -> Self {
+    pub(crate) fn error(status: u32) -> Self {
         Self { ax: status.into(), dx: 0 }
     }
 
