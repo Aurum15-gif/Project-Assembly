@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Reference and source-contract tests for read-only ECAM UC aperture preflight."""
+"""Reference and source-contract tests for read-only ECAM UC aperture preflight.
+
+The preflight is Rust (kernel/rust/src/bus/pcie_ecam_uc.rs, M638) and is
+tested under cargo test; cache_policy_range_is_uc is still NASM.
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -7,12 +11,10 @@ from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-UC_SOURCE = (ROOT / "kernel/bus/pcie_ecam_uc.asm").read_text(encoding="utf-8")
 CACHE_SOURCE = (ROOT / "kernel/mm/cache_policy.asm").read_text(encoding="utf-8")
 CACHE_ABI = (ROOT / "include/cache_policy.inc").read_text(encoding="utf-8")
 MCFG_ABI = (ROOT / "include/mcfg_info.inc").read_text(encoding="utf-8")
 PAGING_ABI = (ROOT / "include/paging.inc").read_text(encoding="utf-8")
-BUILD = (ROOT / "build.sh").read_text(encoding="utf-8")
 MAKEFILE = (ROOT / "Makefile").read_text(encoding="utf-8")
 
 MCFG_VALID = 1 << 0
@@ -230,27 +232,6 @@ class EcamUcApertureReferenceTests(unittest.TestCase):
 
 
 class EcamUcApertureAssemblyContractTests(unittest.TestCase):
-    def test_uc_preflight_object_is_built_and_linked_into_both_kernels(self) -> None:
-        self.assertIn('"$ROOT/kernel/bus/pcie_ecam_uc.asm"', BUILD)
-        self.assertIn('"$BUILD/obj/kernel-pcie-ecam-uc.o"', BUILD)
-        self.assertEqual(BUILD.count('"$BUILD/obj/kernel-pcie-ecam-uc.o"'), 3)
-
-    def test_cpu_and_cache_policy_fixed_record_extents_are_checked(self) -> None:
-        self.assertIn("add rax, CPU_INFO_size", UC_SOURCE)
-        self.assertIn("add rax, CACHE_POLICY_INFO_size", UC_SOURCE)
-        self.assertIn("jc .invalid", UC_SOURCE)
-
-    def test_uc_preflight_binds_mcfg_cpu_and_cache_policy(self) -> None:
-        for token in (
-            'GLOBAL pcie_ecam_validate_uc_aperture',
-            'MCFG_INFO.entry_count',
-            'MCFG_ALLOCATION.base_address',
-            'CPU_INFO.physical_address_bits',
-            'pcie_ecam_validate_physical_address',
-            'cache_policy_range_is_uc',
-        ):
-            self.assertIn(token, UC_SOURCE)
-
     def test_uc_range_verifier_checks_pat_index_three_and_live_cr0(self) -> None:
         self.assertIn('GLOBAL cache_policy_range_is_uc', CACHE_SOURCE)
         self.assertIn('shr rax, 24', CACHE_SOURCE)
@@ -270,10 +251,7 @@ class EcamUcApertureAssemblyContractTests(unittest.TestCase):
         self.assertIn('tools/test_ecam_uc_aperture.py', MAKEFILE)
         self.assertIn('python3 tools/test_ecam_uc_aperture.py', MAKEFILE)
 
-    def test_uc_preflight_has_no_device_io_or_page_table_activation(self) -> None:
-        code = "\n".join(line.split(";", 1)[0] for line in UC_SOURCE.lower().splitlines())
-        for forbidden in ("in eax", "out dx", "wrmsr", "mov cr3", "invlpg", "movnti"):
-            self.assertNotIn(forbidden, code)
+    def test_uc_range_verifier_has_no_page_table_activation(self) -> None:
         cache_code = "\n".join(line.split(";", 1)[0] for line in CACHE_SOURCE.lower().splitlines())
         for forbidden in ("wrmsr", "mov cr3", "invlpg"):
             self.assertNotIn(forbidden, cache_code)

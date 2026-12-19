@@ -2067,54 +2067,14 @@ for forbidden in ("out dx", "wrmsr", "mov cr3", "invlpg"):
 print("PCIe MCFG: checksum/range-validated 1 MiB-aligned ECAM window inventory; MMIO remains unmapped and untouched.")
 
 
-# PCIe ECAM address derivation is bounded arithmetic only; it must not perform MMIO.
-PCIE_ECAM_ADDRESS = (ROOT / "kernel/bus/pcie_ecam_address.asm").read_text()
-if "kernel/bus/pcie_ecam_address.asm" not in BUILD or "kernel-pcie-ecam-address.o" not in BUILD:
-    raise AssertionError("PCIe ECAM address calculator is not assembled and linked")
-if BUILD.count('"$BUILD/obj/kernel-pcie-ecam-address.o"') != 3:
-    raise AssertionError("PCIe ECAM address calculator must be linked into both kernel outputs")
-for token in (
-    "GLOBAL pcie_ecam_calculate_address", "MCFG_FLAG_TABLE_VALID",
-    "MCFG_FLAG_HAS_ALLOCATIONS", "MCFG_MAX_ALLOCATIONS",
-    "cmp r14d, 31", "cmp r15d, 7", "cmp ebp, 4092",
-    "test ebp, 3", "MCFG_ALLOCATION.segment_group",
-    "MCFG_ALLOCATION.start_bus", "MCFG_ALLOCATION.end_bus",
-    "MCFG_ALLOCATION.base_address",
-):
-    if token not in PCIE_ECAM_ADDRESS:
-        raise AssertionError(f"PCIe ECAM address calculation is missing bound: {token}")
-pcie_ecam_code = "\n".join(line.split(";", 1)[0] for line in PCIE_ECAM_ADDRESS.splitlines())
-for forbidden in (r"\bin\s+", r"\bout\s+", r"\bmov\s+cr[0-4]\s*,", r"\binvlpg\b", r"\bwrmsr\b"):
-    if re.search(forbidden, pcie_ecam_code, re.IGNORECASE):
-        raise AssertionError(f"PCIe ECAM address calculator must not access MMIO/ports/CPU state: {forbidden}")
-print("PCIe ECAM: bounded physical-address derivation only; ECAM mapping and MMIO access remain disabled.")
-
-
-# ECAM MAXPHYADDR validation moved to Rust (kernel/rust/src/bus/
-# pcie_ecam_width.rs, M636); its behavior is covered by cargo test.
+# ECAM address calculation (M637) and MAXPHYADDR validation (M636) moved to
+# Rust under kernel/rust/src/bus/; their behavior is covered by cargo test.
 
 
 # PCIe ECAM UC aperture preflight binds a retained MCFG range to the live
 # MAXPHYADDR and PAT[3]=UC proof. It still does not install page tables.
-PCIE_ECAM_UC = (ROOT / "kernel/bus/pcie_ecam_uc.asm").read_text()
-if "kernel/bus/pcie_ecam_uc.asm" not in BUILD or "kernel-pcie-ecam-uc.o" not in BUILD:
-    raise AssertionError("PCIe ECAM UC aperture preflight is not assembled and linked")
-if BUILD.count('"$BUILD/obj/kernel-pcie-ecam-uc.o"') != 3:
-    raise AssertionError("PCIe ECAM UC aperture preflight must be linked into both kernel outputs")
-for token in (
-    "GLOBAL pcie_ecam_validate_uc_aperture", "MCFG_FLAG_TABLE_VALID",
-    "MCFG_FLAG_HAS_ALLOCATIONS", "MCFG_FLAG_MALFORMED",
-    "MCFG_MAX_ALLOCATIONS", "MCFG_ALLOCATION.base_address",
-    "MCFG_ALLOCATION.start_bus", "MCFG_ALLOCATION.end_bus",
-    "CPU_INFO.physical_address_bits", "pcie_ecam_validate_physical_address",
-    "cache_policy_range_is_uc",
-):
-    if token not in PCIE_ECAM_UC:
-        raise AssertionError(f"PCIe ECAM UC aperture preflight is missing {token}")
-PCIE_ECAM_UC_CODE = "\n".join(line.split(";", 1)[0] for line in PCIE_ECAM_UC.splitlines())
-for forbidden in (r"\bin\s+", r"\bout\s+", r"\bmov\s+cr[0-4]\s*,", r"\binvlpg\b", r"\bwrmsr\b", r"\bmovnti\b"):
-    if re.search(forbidden, PCIE_ECAM_UC_CODE, re.IGNORECASE):
-        raise AssertionError(f"PCIe ECAM UC preflight must not access hardware or memory: {forbidden}")
+# The preflight itself moved to Rust (kernel/rust/src/bus/pcie_ecam_uc.rs,
+# M638); its behavior is covered by cargo test.
 CACHE_POLICY = (ROOT / "kernel/mm/cache_policy.asm").read_text()
 if "GLOBAL cache_policy_range_is_uc" not in CACHE_POLICY or "CACHE_POLICY_ERROR_NOT_UC" not in CACHE_POLICY:
     raise AssertionError("Cache policy does not expose a fail-closed PAT[3]=UC range proof")
@@ -2125,23 +2085,8 @@ if "tools/test_ecam_uc_aperture.py" not in MAKEFILE:
 print("PCIe ECAM: full MCFG aperture checked against MAXPHYADDR and current PAT[3]=UC; mapping, ownership assignment, and MMIO access remain disabled.")
 # PCIe ECAM resource-ownership gate: requires one complete EFI MMIO descriptor
 # and rejects conflicting descriptor aliases and boot-owned reservations.
-PCIE_ECAM_OWNERSHIP = (ROOT / "kernel/bus/pcie_ecam_ownership.asm").read_text()
-if "kernel/bus/pcie_ecam_ownership.asm" not in BUILD or "kernel-pcie-ecam-ownership.o" not in BUILD:
-    raise AssertionError("PCIe ECAM resource-ownership validator is not assembled and linked")
-if BUILD.count('"$BUILD/obj/kernel-pcie-ecam-ownership.o"') != 3:
-    raise AssertionError("PCIe ECAM resource-ownership validator must be linked into both kernel outputs")
-for token in (
-    "GLOBAL pcie_ecam_validate_resource_ownership", "MCFG_FLAG_TABLE_VALID",
-    "MEMORY_MAP_FLAG_VALID", "MEMORY_MAP_INFO.stored_count",
-    "EFI_MEMORY_MAPPED_IO", "MEMORY_RANGE_FLAG_MMIO", "EFI_MEMORY_UC",
-    "EFI_MEMORY_WB", "MEMORY_MAP_MAX_RESERVATIONS",
-):
-    if token not in PCIE_ECAM_OWNERSHIP:
-        raise AssertionError(f"PCIe ECAM resource-ownership validator is missing {token}")
-PCIE_ECAM_OWNERSHIP_CODE = "\n".join(line.split(";", 1)[0] for line in PCIE_ECAM_OWNERSHIP.splitlines())
-for forbidden in (r"\bin\s+", r"\bout\s+", r"\brdmsr\b", r"\bwrmsr\b", r"\bmov\s+cr[0-4]\s*,", r"\binvlpg\b", r"\bmovnti\b"):
-    if re.search(forbidden, PCIE_ECAM_OWNERSHIP_CODE, re.IGNORECASE):
-        raise AssertionError(f"PCIe ECAM ownership preflight must not access hardware: {forbidden}")
+# The check itself moved to Rust (kernel/rust/src/bus/pcie_ecam_ownership.rs,
+# M639); its behavior is covered by cargo test.
 if "tools/test_ecam_resource_ownership.py" not in MAKEFILE:
     raise AssertionError("PCIe ECAM resource-ownership reference tests are not in make check")
 print("PCIe ECAM: exactly one UC-capable EFI MMIO owner required; overlapping memory descriptors and boot reservations rejected; mapping and hardware access remain disabled.")

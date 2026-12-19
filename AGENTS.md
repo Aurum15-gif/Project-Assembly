@@ -156,6 +156,12 @@ and it is the wrong one.
   tables, raw firmware data) and give each one a `// SAFETY:` comment.
   Firmware and user data remain untrusted: no panics on malformed input;
   return the existing status codes.
+- Kernel Rust must be panic-free: use `get()`, `checked_*` and early returns
+  instead of indexing or arithmetic that can panic. A panic path calls
+  `core::panicking` through the GOT and adds absolute-relocated location
+  data, which the flat image's relocation audit rejects.
+- Call remaining NASM routines with `nasm_call!` (kernel/rust/src/nasm.rs),
+  never as plain Rust calls: rustc calls external functions through the GOT.
 - Assembly stays only where the hardware requires it (see `docs/VISION.md`).
   Prefer `core::arch::asm!` inside Rust over separate `.asm` files.
 - No heap allocator until a ported module truly needs one; no external crates
