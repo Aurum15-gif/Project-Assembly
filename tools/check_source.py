@@ -29,7 +29,18 @@ ADDRESS_SPACE_BUILD = (ROOT / "kernel/mm/address_space_build.asm").read_text()
 ADDRESS_SPACE_BUILD_ABI = (ROOT / "include/address_space_build.inc").read_text()
 CACHE_POLICY_INFO = (ROOT / "include/cache_policy.inc").read_text()
 PAGING_INFO = (ROOT / "include/paging.inc").read_text()
-PAGING_SPACE = (ROOT / "kernel/mm/paging_space.asm").read_text()
+PAGING_SPACE_RUST = "\n".join(
+    (ROOT / path).read_text()
+    for path in (
+        "kernel/rust/src/mm/space_checks.rs",
+        "kernel/rust/src/mm/space_ledger.rs",
+        "kernel/rust/src/mm/space_ops.rs",
+        "kernel/rust/src/mm/root_set_lifecycle.rs",
+        "kernel/rust/src/mm/root_set_finalize.rs",
+        "kernel/rust/src/mm/guard_registry.rs",
+        "kernel/rust/src/mm/aperture_registry.rs",
+    )
+)
 PAGING_ROOT_SET_ABI = (ROOT / "include/paging_root_set.inc").read_text()
 PAGING_TEARDOWN_ABI = (ROOT / "include/paging_teardown.inc").read_text()
 BOOT_MAP_INFO = (ROOT / "include/boot_map.inc").read_text()
@@ -918,12 +929,12 @@ for struct_name, (expected_size, expected_offsets) in space_structs.items():
     if cursor != expected_size or offsets != expected_offsets:
         raise AssertionError(f"Unexpected {struct_name} layout: size={cursor}, fields={offsets}")
 
-space_code = "\n".join(line.split(";", 1)[0] for line in PAGING_SPACE.splitlines())
+space_code = PAGING_SPACE_RUST
 for forbidden in (r"\bmov\s+cr[0-4]\s*,", r"\bwrmsr\b", r"\binvlpg\b", r"\binvpcid\b"):
     if re.search(forbidden, space_code, re.IGNORECASE):
         raise AssertionError(f"Address-space lifecycle bookkeeping must not modify active paging/TLB state: {forbidden}")
-if "kernel/mm/paging_space.asm" not in BUILD or "kernel-paging-space.o" not in BUILD:
-    raise AssertionError("Address-space lifecycle module is not assembled and linked")
+if "kernel/mm/paging_space.asm" in BUILD or "kernel-paging-space.o" in BUILD:
+    raise AssertionError("Rust paging-space lifecycle must not retain a NASM object")
 # Startup has one deliberately negative paging_space_init probe: two
 # distinct metadata records describe the same live CR3 root, so the API must
 # return PAGING_SPACE_ERROR_ACTIVE_ROOT before taking the lock or clearing the
