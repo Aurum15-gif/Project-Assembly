@@ -516,12 +516,6 @@ print("Physical page access: owner-checked verified mapping registry, allocator-
 # Read-only paging context capture and page-table walking. The UEFI identity
 # resolver is Rust (kernel/rust/src/mm/uefi_resolver.rs) with unit tests.
 for token in (
-    "GLOBAL paging_capture_context", "GLOBAL paging_walk_virtual",
-    "mov rax, cr0", "mov rax, cr3",
-    "mov rax, cr4", "rdmsr", "PAGING_FLAG_LA57", "PAGING_FLAG_NXE",
-    "PAGING_FLAG_PAGE_1G", "PAGING_INFO.root_physical", "PAGING_INFO.level_count", "call r14",
-    "PAGING_ERROR_NOT_PRESENT", "PAGING_ERROR_RESERVED", ".walk_huge_leaf",
-    ".walk_finish_leaf", ".walk_noncanonical",
     "GLOBAL paging_plan_map", "GLOBAL paging_plan_map_4k",
     "PAGING_EDIT_CONTEXT.target_validator", "PAGING_EDIT_CONTEXT.table_resolver",
     "PAGING_MAP_FLAG_WRITE", "PAGING_MAP_FLAG_USER", "PAGING_MAP_FLAG_NX",

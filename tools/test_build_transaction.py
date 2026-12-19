@@ -30,6 +30,8 @@ class TransactionalBuildTests(unittest.TestCase):
             ignore=shutil.ignore_patterns(
                 ".git", "build", ".build.lock", ".build-staging.*", ".build-backup.*",
                 "__pycache__", "*.pyc", ".debian-fixture",
+                # Cargo output may be written concurrently by other check groups.
+                "target",
             ),
         )
         self.fake_bin = self.temp_root / "fake-bin"

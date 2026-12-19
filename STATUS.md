@@ -61,7 +61,8 @@ commits (4-KiB, missing-path and 2-MiB, guarded); single-page unmap; address-spa
 validation and lookup; ext4 extent lookup, inode
 reader and block cache; exclusive MMIO claim registry and mapping authorization;
 PAT and MTRR capture, live snapshot validation and WB and UC range checks;
-the UEFI identity-map page-table resolver.
+the UEFI identity-map page-table resolver; paging-mode capture and the
+page-table walker.
 
 **Still assembly**, in the order to port them (leaf modules first, so each
 step links against callers that are still NASM):
