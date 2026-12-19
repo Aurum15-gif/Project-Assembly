@@ -64,7 +64,7 @@ fn hex_line(io: &mut impl Uart, mut value: u64) {
 }
 
 #[cfg(not(test))]
-mod hardware {
+pub(crate) mod hardware {
     use super::*;
     use core::sync::atomic::{AtomicU8, Ordering};
 

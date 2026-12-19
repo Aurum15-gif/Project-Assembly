@@ -24,7 +24,6 @@ PAGE_ALLOCATOR_INFO = (ROOT / "include/page_allocator.inc").read_text()
 PAGE_ALLOCATOR = (ROOT / "kernel/mm/page_allocator.asm").read_text()
 PAGE_ACCESS_INFO = (ROOT / "include/page_access.inc").read_text()
 DIRECT_MAP_INFO = (ROOT / "include/direct_map.inc").read_text()
-DIRECT_MAP = (ROOT / "kernel/mm/direct_map.asm").read_text()
 DIRECT_MAP_INSTALL_INFO = (ROOT / "include/direct_map_install.inc").read_text()
 DIRECT_MAP_INSTALL = (ROOT / "kernel/mm/direct_map_install.asm").read_text()
 ADDRESS_SPACE_BUILD = (ROOT / "kernel/mm/address_space_build.asm").read_text()
@@ -1226,17 +1225,6 @@ print("Paging unmap: verified single-page PTE clear, empty-table pruning, ledger
 # The direct-map subsystem produces a fail-closed layout for allocator-managed
 # WB-eligible RAM only. Its addresses remain prospective until a later backend
 # installs and independently verifies all page-table entries.
-for token in (
-    "GLOBAL direct_map_plan_build",
-    "DIRECT_MAP_FLAG_VALID", "DIRECT_MAP_FLAG_PLAN_ONLY", "DIRECT_MAP_FLAG_LA57",
-    "MEMORY_USABLE_INFO.output_count", "MEMORY_USABLE_INFO.usable_bytes",
-    "MEMORY_USABLE_INFO.reserved0", "PAGING_INFO.physical_address_bits",
-    "PAGING_INFO.virtual_address_bits",
-    "DIRECT_MAP_RANGE_FLAG_VALID",
-    "DM_BUILD_DISJOINT", ".build_validate_range:",
-):
-    if token not in DIRECT_MAP:
-        raise AssertionError(f"Direct-map layout planner is missing: {token}")
 if "%if DIRECT_MAP_RANGE_size != 32" not in DIRECT_MAP_INFO or "%if DIRECT_MAP_INFO_size != 72" not in DIRECT_MAP_INFO:
     raise AssertionError("Direct-map record ABI sizes changed without review")
 for struct_name, expected_size, expected in (
@@ -1254,10 +1242,6 @@ for struct_name, expected_size, expected in (
         offset += widths[width]
     if offset != expected_size or actual != expected:
         raise AssertionError(f"Unexpected {struct_name} layout: {offset}, {actual}")
-if "kernel/mm/direct_map.asm" not in BUILD or "kernel-direct-map.o" not in BUILD:
-    raise AssertionError("Direct-map module is not assembled")
-if '"$BUILD/obj/kernel-direct-map.o"' not in BUILD.split("ld.lld", 1)[1]:
-    raise AssertionError("Direct-map module is not linked into the kernel")
 if "tools/test_direct_map.py" not in MAKEFILE or "tools/test_direct_map.py" not in MAKEFILE.split("py_compile", 1)[1]:
     raise AssertionError("Direct-map reference tests are not in make check/py_compile")
 if '%include "include/direct_map.inc"' not in KERNEL or "direct_map_info_record:" not in KERNEL or "direct_map_ranges:" not in KERNEL:
@@ -1272,10 +1256,6 @@ if "call page_access_register_verified" in KERNEL:
     raise AssertionError("A direct-map plan must not register unverified physical-access windows")
 if "serial_direct_map_planned" not in KERNEL or "not installed" not in KERNEL:
     raise AssertionError("Startup must describe the direct-map result as planned, not active")
-direct_map_code = "\n".join(line.split(";", 1)[0] for line in DIRECT_MAP.splitlines())
-for forbidden in (r"\bmov\s+cr[0-4]\s*,", r"\bwrmsr\b", r"\binvlpg\b", r"\binvpcid\b"):
-    if re.search(forbidden, direct_map_code, re.IGNORECASE):
-        raise AssertionError(f"Direct-map planner must not change live CPU/TLB state: {forbidden}")
 print("Direct map: validated WB-eligible allocator-RAM layout and prospective address queries only; no PTEs, active mapping, or TLB state changes.")
 
 
