@@ -1095,6 +1095,9 @@ class RustApertureReserveTests(unittest.TestCase):
     def setUpClass(cls):
         cls.library = rust_harness.load()
         cls.reserve = cls.library.paging_aperture_reserve
+        cls.authorize_commit = cls.library.paging_aperture_authorize_commit
+        cls.authorize_commit.argtypes = [ctypes.c_uint64, ctypes.c_uint64]
+        cls.authorize_commit.restype = ctypes.c_uint32
         cls.reserve.argtypes = [ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64]
 
         class Result(ctypes.Structure):
@@ -1105,6 +1108,50 @@ class RustApertureReserveTests(unittest.TestCase):
         cls.release.argtypes = [ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64]
         cls.release.restype = ctypes.c_uint32
 
+        class EditContext(ctypes.Structure):
+            _fields_ = [
+                ("paging_info", ctypes.c_uint64),
+                ("table_resolver", ctypes.c_uint64),
+                ("resolver_cookie", ctypes.c_uint64),
+                ("target_validator", ctypes.c_uint64),
+                ("target_cookie", ctypes.c_uint64),
+                ("target_owner_id", ctypes.c_uint32),
+                ("flags", ctypes.c_uint32),
+                ("reserved", ctypes.c_uint64),
+            ]
+        class CommitContext(ctypes.Structure):
+            _fields_ = [
+                ("edit_context", ctypes.c_uint64),
+                ("active_paging_info", ctypes.c_uint64),
+                ("table_owner_validator", ctypes.c_uint64),
+                ("table_owner_cookie", ctypes.c_uint64),
+                ("writable_alias_resolver", ctypes.c_uint64),
+                ("writable_cookie", ctypes.c_uint64),
+                ("serialization_lock", ctypes.c_uint64),
+                ("flags", ctypes.c_uint32),
+                ("table_owner_id", ctypes.c_uint32),
+                ("reserved", ctypes.c_uint64),
+                ("mmio_registry", ctypes.c_uint64),
+                ("mmio_handle", ctypes.c_uint64),
+                ("cache_policy", ctypes.c_uint64),
+                ("reserved2", ctypes.c_uint64),
+            ]
+        class EditPlan(ctypes.Structure):
+            _fields_ = [
+                ("virtual_address", ctypes.c_uint64),
+                ("physical_address", ctypes.c_uint64),
+                ("leaf_entry", ctypes.c_uint64),
+                ("parent_table_physical", ctypes.c_uint64),
+                ("indices", ctypes.c_uint64 * 5),
+                ("level_count", ctypes.c_uint32),
+                ("missing_level", ctypes.c_uint32),
+                ("map_flags", ctypes.c_uint32),
+                ("owner_id", ctypes.c_uint32),
+                ("plan_flags", ctypes.c_uint32),
+                ("reserved", ctypes.c_uint32),
+                ("root_physical", ctypes.c_uint64),
+                ("cr3_raw", ctypes.c_uint64),
+            ]
         class PagingInfo(ctypes.Structure):
             _fields_ = [
                 ("flags", ctypes.c_uint32), ("last_error", ctypes.c_uint32),
@@ -1170,6 +1217,9 @@ class RustApertureReserveTests(unittest.TestCase):
                 ("map_flags", ctypes.c_uint32), ("flags", ctypes.c_uint32),
                 ("reserved", ctypes.c_uint32),
             ]
+        cls.EditContext = EditContext
+        cls.CommitContext = CommitContext
+        cls.EditPlan = EditPlan
         cls.PagingInfo = PagingInfo
         cls.RootSetInfo = RootSetInfo
         cls.RootDescriptor = RootDescriptor
@@ -1289,6 +1339,28 @@ class RustApertureReserveTests(unittest.TestCase):
         values.update(changes)
         return self.ApertureRow(**values)
 
+    def make_commit_context(self, capability=1, space_pointer=None):
+        self.edit_context = self.EditContext(
+            ctypes.addressof(self.target), 1, 2, 3, 4, 2, 1, capability
+        )
+        self.commit_context = self.CommitContext(
+            ctypes.addressof(self.edit_context), 0, 1, 2, 3, 4, 0x8000,
+            1, 2, ctypes.addressof(self.space) if space_pointer is None else space_pointer,
+            0, 0, 0, 0,
+        )
+        self.edit_plan = self.EditPlan()
+        self.edit_plan.virtual_address = 0x40000000 + 5 * PAGE
+        self.edit_plan.physical_address = 0x9000
+        self.edit_plan.map_flags = 4
+        self.edit_plan.owner_id = 2
+        self.edit_plan.root_physical = self.space.root_physical
+
+    def call_authorize_commit(self):
+        return int(self.authorize_commit(
+            ctypes.addressof(self.commit_context),
+            ctypes.addressof(self.edit_plan),
+        ))
+
     def call_release(self, capability=1):
         return int(self.release(
             ctypes.addressof(self.root_set),
@@ -1296,6 +1368,63 @@ class RustApertureReserveTests(unittest.TestCase):
             ctypes.addressof(self.context),
             capability,
         ))
+
+    def test_commit_promotes_reserved_capability_to_building_and_is_idempotent(self):
+        self.assertEqual(self.call_reserve(), (0, 1))
+        self.make_commit_context()
+        self.lock_owned_word.value = 1
+        self.assertEqual(self.call_authorize_commit(), 0)
+        self.assertEqual(self.ap_rows[0].flags, 2)
+        self.assertEqual(self.ap_state.value, 1)
+        self.assertEqual(self.lock_owned_word.value, 1)
+        self.assertEqual(self.call_authorize_commit(), 0)
+        self.assertEqual(self.ap_rows[0].flags, 2)
+
+    def test_ordinary_commit_without_aperture_token_is_unrestricted(self):
+        self.make_commit_context(capability=0, space_pointer=0)
+        self.assertEqual(self.call_authorize_commit(), 0)
+        self.commit_context.reserved = ctypes.addressof(self.space)
+        self.assertEqual(self.call_authorize_commit(), 56)
+
+    def test_commit_requires_owned_lock_inactive_space_and_root_binding(self):
+        self.assertEqual(self.call_reserve(), (0, 1))
+        self.make_commit_context()
+        self.assertEqual(self.call_authorize_commit(), 56)
+        self.lock_owned_word.value = 1
+        self.edit_plan.root_physical = 0x4000
+        self.assertEqual(self.call_authorize_commit(), 56)
+        self.edit_plan.root_physical = 0x3000
+        self.space.flags = 1 | 8
+        self.assertEqual(self.call_authorize_commit(), 56)
+        self.space.flags = 1 | 2 | 8
+        self.interrupts_word.value = 1
+        self.assertEqual(self.call_authorize_commit(), 56)
+
+    def test_commit_revalidates_row_generation_root_membership_and_manifest(self):
+        self.assertEqual(self.call_reserve(), (0, 1))
+        self.make_commit_context()
+        self.lock_owned_word.value = 1
+        self.ap_rows[0].root_generation = 5
+        self.assertEqual(self.call_authorize_commit(), 56)
+        self.ap_rows[0].root_generation = 4
+        self.manifest_fingerprint_word.value = 0x87654321
+        self.assertEqual(self.call_authorize_commit(), 56)
+        self.manifest_fingerprint_word.value = 0x12345678
+        self.manifest_generation_word.value = 8
+        self.assertEqual(self.call_authorize_commit(), 56)
+        self.manifest_generation_word.value = 7
+        self.descriptors[0].flags = 1 | 2
+        self.assertEqual(self.call_authorize_commit(), 56)
+
+    def test_commit_rejects_nonmatching_manifest_slot_and_nonbuildable_row_state(self):
+        self.assertEqual(self.call_reserve(), (0, 1))
+        self.make_commit_context()
+        self.lock_owned_word.value = 1
+        self.manifest_find_slot_word.value = 4
+        self.assertEqual(self.call_authorize_commit(), 56)
+        self.manifest_find_slot_word.value = 5
+        self.ap_rows[0].flags = 3
+        self.assertEqual(self.call_authorize_commit(), 56)
 
     def test_release_removes_matching_row_and_clears_empty_registry(self):
         self.publish_aperture_rows([self.aperture_row()], token=1)
@@ -1724,6 +1853,9 @@ class GuardSourceContractTests(unittest.TestCase):
         self.assertIn("EXTERN paging_aperture_authorize_plan", PAGING_SPACE)
         self.assertNotIn("paging_aperture_authorize_plan:", PAGING_SPACE)
         self.assertIn("fn paging_aperture_authorize_plan(", APERTURE_REGISTRY_RUST)
+        self.assertIn("EXTERN paging_aperture_authorize_commit", PAGING_SPACE)
+        self.assertNotIn("paging_aperture_authorize_commit:", PAGING_SPACE)
+        self.assertIn("fn paging_aperture_authorize_commit(", APERTURE_REGISTRY_RUST)
         self.assertNotIn("paging_aperture_root_has_reservation:", PAGING_SPACE)
         self.assertIn("fn paging_aperture_root_has_reservation(", APERTURE_REGISTRY_RUST)
         self.assertIn("EXTERN paging_aperture_release", PAGING_SPACE)

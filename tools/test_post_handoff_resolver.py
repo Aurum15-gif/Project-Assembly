@@ -1059,16 +1059,18 @@ class ApertureRegistrySourceContractTests(unittest.TestCase):
         )
 
     def test_planner_and_both_commit_backends_revalidate_capability(self) -> None:
-        plan = PAGING_SPACE_SOURCE.split("paging_aperture_authorize_plan:", 1)[1].split(
-            "paging_aperture_authorize_commit:", 1
-        )[0]
-        commit = PAGING_SPACE_SOURCE.split("paging_aperture_authorize_commit:", 1)[1]
-        self.assertIn("PAGING_MAP_FLAG_NX", plan)
-        self.assertIn("PAGING_APERTURE_ROW_BUILDING", commit)
-        self.assertIn("PAGING_SPACE_INFO.generation", commit)
-        self.assertIn("PAGING_ROOT_SET_INFO.generation", commit)
-        self.assertIn("call paging_alias_manifest_validate", commit)
-        self.assertIn("PAGING_APERTURE_ROW.manifest_fingerprint", commit)
+        plan_start = APERTURE_REGISTRY_RUST.index("pub unsafe extern \"sysv64\" fn paging_aperture_authorize_plan")
+        plan_end = APERTURE_REGISTRY_RUST.index("/// Revalidate an aperture capability", plan_start)
+        plan = APERTURE_REGISTRY_RUST[plan_start:plan_end]
+        commit_start = APERTURE_REGISTRY_RUST.index("pub unsafe extern \"sysv64\" fn paging_aperture_authorize_commit")
+        commit = APERTURE_REGISTRY_RUST[commit_start:]
+        self.assertIn("MAP_FLAG_NX", plan)
+        self.assertIn("ROW_BUILDING", commit)
+        self.assertIn("space.generation", commit)
+        self.assertIn("root_set.generation", commit)
+        self.assertIn("paging_alias_manifest_validate()", commit)
+        self.assertIn("row.manifest_fingerprint", commit)
+        self.assertIn("paging_aperture_authorize_plan(", commit)
 
 
     def test_production_verifier_scans_all_slots_and_publishes_verified_state(self) -> None:
