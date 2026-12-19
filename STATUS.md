@@ -50,7 +50,8 @@ express (port I/O, control registers, interrupt and syscall entry, context
 switch, the real-mode AP trampoline) live in Rust files as `asm!`,
 `global_asm!` or naked functions.
 
-**Already Rust:** ACPI, MCFG, FADT and MADT parsers; AML inventory; UEFI memory
+**Already Rust:** page-access owner and free range predicates,
+ACPI, MCFG, FADT and MADT parsers; AML inventory; UEFI memory
 inventory and usable-memory planner; COM1 serial output; CPUID discovery; APIC
 startup command planning; PCI enumeration and NVMe PCI helpers; every PCIe
 ECAM helper (address, width, UC aperture, ownership, authorization, checked
@@ -64,7 +65,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 1 | `kernel/mm/page_access.asm` | 1,187 |
+| 1 | `kernel/mm/page_access.asm` | 780 |
 | 2 | `kernel/mm/cache_policy.asm` | 1,537 |
 | 3 | `kernel/mm/paging_alias_guard.asm` | 1,471 |
 | 4 | `kernel/mm/paging.asm` | 1,242 |

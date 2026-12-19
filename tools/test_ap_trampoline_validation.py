@@ -876,7 +876,6 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("EFI_MEMORY_XP", VALIDATOR)
         self.assertIn(".cache_policy_info", VALIDATOR)
         self.assertIn("PAGE_OWNER_AP_STACK", (ROOT / "include/page_allocator.inc").read_text())
-        self.assertIn("GLOBAL page_access_owner_contains", (ROOT / "kernel/mm/page_access.asm").read_text())
 
     def test_validator_object_is_built_and_linked_twice(self):
         self.assertIn('"$ROOT/kernel/cpu/ap_trampoline_validate.asm"', BUILD)
