@@ -48,7 +48,7 @@ fn complete_mcfg_window(mcfg: &McfgInfo, index: u32) -> Option<(u64, u64)> {
     if count != mcfg.source_count || mcfg.rejected_count != 0 || index >= count {
         return None;
     }
-    let allocation = &mcfg.allocations[index as usize];
+    let allocation = mcfg.allocations.get(index as usize)?;
     let base = allocation.base_address;
     if base == 0 || base & 0xF_FFFF != 0 {
         return None;

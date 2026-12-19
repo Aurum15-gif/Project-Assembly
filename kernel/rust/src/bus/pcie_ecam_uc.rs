@@ -44,7 +44,9 @@ pub fn validate_uc_aperture(
         return false;
     }
 
-    let allocation = &mcfg.allocations[index as usize];
+    let Some(allocation) = mcfg.allocations.get(index as usize) else {
+        return false;
+    };
     let base = allocation.base_address;
     if base == 0 || base & 0xF_FFFF != 0 {
         return false;

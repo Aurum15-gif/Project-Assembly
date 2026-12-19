@@ -44,7 +44,7 @@ pub fn calculate_address(
     }
 
     // The first allocation covering segment/bus decides the result.
-    let allocation = info.allocations[..count as usize].iter().find(|a| {
+    let allocation = info.allocations.get(..count as usize)?.iter().find(|a| {
         u32::from(a.segment_group) == segment
             && u32::from(a.start_bus) <= bus
             && bus <= u32::from(a.end_bus)
