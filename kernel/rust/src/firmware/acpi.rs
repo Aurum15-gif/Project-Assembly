@@ -190,11 +190,7 @@ pub unsafe fn discover(rsdp: u64, info: &mut AcpiInfo, range_valid: impl Fn(u64,
 }
 
 #[cfg(not(test))]
-extern "sysv64" {
-    /// Whether `[address, address + bytes)` lies within one ACPI Reclaim or
-    /// ACPI NVS descriptor of the UEFI map (kernel/firmware/memory_map.asm).
-    fn uefi_acpi_range_valid(map: u64, map_bytes: u64, descriptor_size: u64, address: u64, bytes: u64) -> u32;
-}
+use super::uefi::uefi_acpi_range_valid;
 
 /// Kernel ABI (unchanged): RDI = RSDP, RSI = `ACPI_INFO*`, RDX = UEFI memory
 /// map, RCX = map bytes, R8 = descriptor size; always returns RAX = 0 (the

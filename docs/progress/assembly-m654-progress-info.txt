@@ -1,0 +1,8 @@
+M654 — UEFI ACPI range validation in Rust
+
+The ACPI and FADT parsers use a shared Rust implementation of the existing
+SysV range query. It respects descriptor strides, reads only initialized
+fields, skips damaged rows and requires a single ACPI reclaim or NVS record
+to contain the entire nonempty request. Inventory and planning remain NASM.
+Rust ABI fixtures supplement the unchanged Python reference model.
+Exact-head Actions pending.
