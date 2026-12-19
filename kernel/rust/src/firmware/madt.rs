@@ -209,7 +209,12 @@ mod tests {
     fn parsed(table: &[u8]) -> (bool, MadtInfo) {
         let mut info = MadtInfo::default();
         info.flags = 0xFF;
-        // SAFETY: live buffers.
+        if table.len() < 8 {
+            // The FFI reads an 8-byte header; slices shorter than that go
+            // straight to the parser.
+            return (parse(table, &mut info), info);
+        }
+        // SAFETY: `table` holds at least the 8-byte header and the full table.
         let failed = unsafe { madt_parse(table.as_ptr(), &mut info) };
         (failed == 0, info)
     }
