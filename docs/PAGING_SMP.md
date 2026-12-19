@@ -75,6 +75,10 @@ agreement, request/acknowledgement equality while idle, root membership, and
 zeroed unused CPU slots. It also checks callback/flag consistency and refuses
 all changes while a shootdown is pending or poisoned.
 
+The Rust root-set validator retains the active record during validation.
+`paging_smp_find_root_info_locked` returns it only after the full inventory,
+current CR3, mutation-lock ownership, physical root and generation agree.
+
 ## BSP kernel-root metadata handoff
 
 Kernel-root activation changes the active root-set descriptor from the
