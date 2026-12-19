@@ -57,3 +57,87 @@ const _: () = {
     assert!(offset_of!(McfgInfo, allocations) == 16);
     assert!(size_of::<McfgInfo>() == 16 + MCFG_MAX_ALLOCATIONS * 16);
 };
+
+impl McfgInfo {
+    /// Return the selected base and byte length. Each consumer separately
+    /// decides which inventory flags and completeness guarantees it needs.
+    /// The UC proof checks the inclusive last byte, whereas claim and read
+    /// callers also require a representable exclusive end.
+    pub fn aperture(&self, index: u32) -> Option<(u64, u64)> {
+        if self.entry_count as usize > MCFG_MAX_ALLOCATIONS || index >= self.entry_count {
+            return None;
+        }
+        let row = self.allocations.get(index as usize)?;
+        let base = row.base_address;
+        if base == 0 || base & 0xf_ffff != 0 || row.reserved != 0 {
+            return None;
+        }
+        let buses = u64::from(row.end_bus.checked_sub(row.start_bus)?) + 1;
+        Some((base, buses << 20))
+    }
+
+    pub fn bounded_aperture(&self, index: u32) -> Option<(u64, u64)> {
+        let (base, length) = self.aperture(index)?;
+        base.checked_add(length)?;
+        Some((base, length))
+    }
+}
+
+#[repr(C)]
+#[derive(Default, Debug, PartialEq, Eq)]
+pub struct Aperture {
+    base: u64,
+    length: u64,
+}
+
+/// SysV pair in RAX/RDX. A zero base signals an invalid allocation.
+///
+/// # Safety
+/// The checked MCFG pointer must reference a stable, readable inventory.
+#[no_mangle]
+pub unsafe extern "sysv64" fn pcie_ecam_aperture(info: *const McfgInfo, index: u32) -> Aperture {
+    if crate::memory_ownership::aligned_record(info).is_none() {
+        return Aperture::default();
+    }
+    // SAFETY: caller guarantees the aligned, non-wrapping inventory is live.
+    let info = unsafe { &*info };
+    match info.bounded_aperture(index) {
+        Some((base, length)) => Aperture { base, length },
+        None => Aperture::default(),
+    }
+}
+
+#[cfg(test)]
+mod aperture_tests {
+    use super::*;
+
+    fn read(info: &McfgInfo, index: u32) -> Aperture {
+        // SAFETY: the reference is live throughout the synchronous call.
+        unsafe { pcie_ecam_aperture(info, index) }
+    }
+
+    #[test]
+    fn use_the_selected_row_and_count_both_bus_endpoints() {
+        let mut info = McfgInfo { entry_count: 2, ..Default::default() };
+        info.allocations[1] = McfgAllocation {
+            base_address: 0xe000_0000, start_bus: 128, end_bus: 255, ..Default::default()
+        };
+        assert_eq!(read(&info, 1), Aperture { base: 0xe000_0000, length: 128 << 20 });
+        info.allocations[1].start_bus = 255;
+        assert_eq!(read(&info, 1).length, 1 << 20);
+        assert_eq!(read(&info, 2), Aperture::default());
+        info.entry_count = 33;
+        assert_eq!(read(&info, 1), Aperture::default());
+    }
+
+    #[test]
+    fn reject_wrapping_end_and_reversed_bus_range() {
+        let mut info = McfgInfo { entry_count: 1, ..Default::default() };
+        info.allocations[0].base_address = u64::MAX - 0xf_ffff;
+        assert!(info.aperture(0).is_some());
+        assert_eq!(read(&info, 0), Aperture::default());
+        info.allocations[0].base_address = 0xe000_0000;
+        info.allocations[0].start_bus = 1;
+        assert_eq!(read(&info, 0), Aperture::default());
+    }
+}

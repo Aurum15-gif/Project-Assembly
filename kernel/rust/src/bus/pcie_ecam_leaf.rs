@@ -88,3 +88,133 @@ mod tests {
         }
     }
 }
+
+/// PAGING_RESULT returned by the live root walk.
+#[repr(C)]
+pub struct Walk {
+    physical: u64,
+    size: u64,
+    entry: u64,
+    flags: u64,
+}
+
+const _: () = {
+    assert!(core::mem::size_of::<Walk>() == 32);
+    assert!(core::mem::offset_of!(Walk, flags) == 24);
+};
+
+/// Dword reader result in EAX/EDX. Every failure clears the payload.
+#[repr(C)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct ReadResult {
+    status: u64,
+    value: u64,
+}
+
+fn finish(
+    walk: &Walk,
+    expected: u64,
+    authorize: impl FnOnce(u64, u64) -> bool,
+    uncached: impl FnOnce(u64, u64) -> bool,
+    load: impl FnOnce() -> u32,
+) -> ReadResult {
+    let leaf = pcie_ecam_check_leaf(expected, walk.physical, walk.flags, walk.size, walk.entry);
+    let status = if leaf.status != 0 {
+        leaf.status
+    } else if !authorize(leaf.base, walk.size) {
+        5 // HANDLE
+    } else if !uncached(leaf.base, walk.size) {
+        7 // CACHE
+    } else {
+        return ReadResult { status: 0, value: load().into() };
+    };
+    ReadResult { status, value: 0 }
+}
+
+#[cfg(not(test))]
+extern "sysv64" {
+    fn mmio_registry_authorize_mapping(
+        registry: u64, handle: u64, base: u64, len: u64, flags: u32, cache: u64,
+    ) -> u32;
+}
+
+/// # Safety
+/// The caller holds the paging lock with interrupts disabled and keeps the
+/// exact ECAM claim and registry, handle and cache records live. The supplied
+/// walk must describe the aligned virtual dword in the current address space.
+/// After all checks succeed that address must support a non-trapping MMIO read.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn pcie_ecam_finish_read(
+    walk: *const Walk, expected: u64, address: u64, registry: u64, handle: u64, cache: u64,
+) -> ReadResult {
+    use crate::cache_policy::cache_policy_range_is_uc;
+    use crate::nasm::nasm_call;
+    use crate::paging_flags::*;
+
+    const FLAGS: u32 = PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX
+        | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD;
+    if address == 0 || address & 3 != 0 || crate::memory_ownership::aligned_record(walk).is_none() {
+        return ReadResult { status: 1, value: 0 };
+    }
+    // SAFETY: the checked pointer is the caller's initialized walk result.
+    let walk = unsafe { &*walk };
+    finish(
+        walk,
+        expected,
+        |base, len| {
+            // SAFETY: the live registry and token remain stable under the lock.
+            unsafe { nasm_call!(mmio_registry_authorize_mapping, registry, handle,
+                                base, len, FLAGS, cache) as u32 == 0 }
+        },
+        |base, len| {
+            // SAFETY: the cache snapshot is resident for this entire call.
+            unsafe { nasm_call!(cache_policy_range_is_uc, cache, base, len) as u32 == 0 }
+        },
+        || {
+            // SAFETY: aligned device dword, exact translation, supervisor RW/NX,
+            // complete leaf claim and live UC policy checked under the lock.
+            unsafe { core::ptr::read_volatile(address as *const u32) }
+        },
+    )
+}
+
+#[cfg(test)]
+mod read_tests {
+    use super::*;
+    use core::cell::Cell;
+
+    #[test]
+    fn complete_leaf_checks_precede_one_dword_read() {
+        let walk = Walk { physical: 0xe01f_fffc, size: 1 << 21, flags: REQUIRED, entry: PWT | PCD };
+        for (expected, claimed, uc, status, calls) in [
+            (0xe01f_fff8, true, true, 6, 0),
+            (walk.physical, false, true, 5, 1),
+            (walk.physical, true, false, 7, 2),
+            (walk.physical, true, true, 0, 3),
+        ] {
+            let stage = Cell::new(0);
+            let result = finish(
+                &walk,
+                expected,
+                |base, len| {
+                    assert_eq!(stage.replace(1), 0);
+                    assert_eq!((base, len), (0xe000_0000, 1 << 21));
+                    claimed
+                },
+                |base, len| {
+                    assert_eq!(stage.replace(2), 1);
+                    assert_eq!((base, len), (0xe000_0000, 1 << 21));
+                    uc
+                },
+                || {
+                    assert_eq!(stage.replace(3), 2);
+                    0xffff_1234
+                },
+            );
+            assert_eq!(stage.get(), calls);
+            assert_eq!(result.status, status);
+            assert_eq!(result.value, if status == 0 { 0xffff_1234 } else { 0 });
+        }
+    }
+}

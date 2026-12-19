@@ -10,7 +10,7 @@ use crate::cache_policy::CachePolicyInfo;
 use crate::cpu_info::CpuInfo;
 use crate::mcfg_info::{
     McfgInfo, MCFG_FLAG_HAS_ALLOCATIONS, MCFG_FLAG_MALFORMED, MCFG_FLAG_PARTIAL,
-    MCFG_FLAG_TABLE_VALID, MCFG_FLAG_TRUNCATED, MCFG_MAX_ALLOCATIONS,
+    MCFG_FLAG_TABLE_VALID, MCFG_FLAG_TRUNCATED,
 };
 
 const MCFG_KNOWN_FLAGS: u32 = MCFG_FLAG_TABLE_VALID
@@ -39,22 +39,9 @@ pub fn validate_uc_aperture(
     {
         return false;
     }
-    let count = mcfg.entry_count;
-    if count == 0 || count as usize > MCFG_MAX_ALLOCATIONS || index >= count {
-        return false;
-    }
-
-    let Some(allocation) = mcfg.allocations.get(index as usize) else {
+    let Some((base, length)) = mcfg.aperture(index) else {
         return false;
     };
-    let base = allocation.base_address;
-    if base == 0 || base & 0xF_FFFF != 0 {
-        return false;
-    }
-    if allocation.start_bus > allocation.end_bus || allocation.reserved != 0 {
-        return false;
-    }
-    let length = (u64::from(allocation.end_bus - allocation.start_bus) + 1) << 20;
     let Some(last) = base.checked_add(length).map(|end| end - 1) else {
         return false;
     };

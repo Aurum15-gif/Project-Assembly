@@ -15,15 +15,15 @@ DEFAULT REL
 %include "include/mmio_registry.inc"
 %include "include/pcie_ecam_auth.inc"
 
+EXTERN pcie_ecam_aperture
 EXTERN pcie_ecam_calculate_address
 EXTERN pcie_ecam_validate_uc_aperture
 EXTERN paging_capture_context
 EXTERN paging_walk_virtual
-EXTERN pcie_ecam_check_leaf
+EXTERN pcie_ecam_finish_read
 EXTERN paging_global_lock_is_owned
 EXTERN mmio_registry_authorize_mapping
 EXTERN pcie_ecam_matches_claim
-EXTERN cache_policy_range_is_uc
 
 GLOBAL pcie_ecam_read32
 
@@ -260,32 +260,14 @@ pcie_ecam_read32:
     cmp eax, 1
     jne .aperture_error
 
-    ; Derive and retain the exact half-open allocation interval.
-    mov eax, [rsp + 192]
-    shl rax, 4
-    lea r10, [r12 + MCFG_INFO.allocations]
-    add r10, rax
-    jc .invalid
-    mov rax, [r10 + MCFG_ALLOCATION.base_address]
+    ; Require a non-wrapping, half-open aperture before resolving the BDF.
+    mov rdi, r12
+    mov esi, [rsp + 192]
+    call pcie_ecam_aperture
     test rax, rax
     jz .invalid
-    test rax, 0xFFFFF
-    jnz .invalid
-    cmp dword [r10 + MCFG_ALLOCATION.reserved], 0
-    jne .invalid
-    mov [rsp + 96], rax             ; aperture physical base
-    movzx ecx, byte [r10 + MCFG_ALLOCATION.start_bus]
-    movzx edx, byte [r10 + MCFG_ALLOCATION.end_bus]
-    cmp ecx, edx
-    ja .invalid
-    sub edx, ecx
-    inc edx
-    shl rdx, 20
-    test rdx, rdx
-    jz .invalid
-    mov [rsp + 104], rdx            ; aperture byte length
-    add rax, rdx
-    jc .invalid
+    mov [rsp + 96], rax
+    mov [rsp + 104], rdx
 
     ; Resolve the requested BDF/register dword using the validated MCFG row.
     mov rdi, r12
@@ -349,41 +331,14 @@ pcie_ecam_read32:
     call paging_walk_virtual
     test eax, eax
     jnz .mapping_error
-    mov rdi, [rsp + 112]
-    mov rsi, [rsp + 64 + PAGING_RESULT.physical_address]
-    mov rdx, [rsp + 64 + PAGING_RESULT.effective_flags]
-    mov rcx, [rsp + 64 + PAGING_RESULT.page_size]
-    mov r8, [rsp + 64 + PAGING_RESULT.leaf_entry]
-    call pcie_ecam_check_leaf
-    test eax, eax
-    jnz .return                     ; error always clears RDX
-
-    ; Authorize the entire leaf, even when only one dword is requested.
-    mov rcx, [rsp + 64 + PAGING_RESULT.page_size]
-    mov [rsp + 96], rdx
-    mov [rsp + 104], rcx
-    mov rdi, r15
-    mov rsi, rbp
-    mov r8d, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD)
+    ; Rust validates the walk and complete leaf before the sole MMIO read.
+    lea rdi, [rsp + 64]
+    mov rsi, [rsp + 112]
+    mov rdx, [rsp + 120]
+    mov rcx, r15
+    mov r8, rbp
     mov r9, r14
-    call mmio_registry_authorize_mapping
-    test eax, eax
-    jnz .handle_error
-
-    ; Re-read live PAT[3] and validate the effective UC policy over the whole
-    ; mapped leaf, including bytes outside the requested dword.
-    mov rdi, r14
-    mov rsi, [rsp + 96]
-    mov rdx, [rsp + 104]
-    call cache_policy_range_is_uc
-    test eax, eax
-    jnz .cache_error
-
-    ; The only ECAM dereference in this module. It is a naturally aligned
-    ; 32-bit load; no PCI configuration write or command/BAR mutation occurs.
-    mov rax, [rsp + 120]
-    mov edx, [rax]
-    xor eax, eax
+    call pcie_ecam_finish_read
     jmp .return
 
 .invalid:
@@ -408,10 +363,6 @@ pcie_ecam_read32:
     jmp .return
 .mapping_error:
     mov eax, PCIE_ECAM_READ_STATUS_MAPPING
-    xor edx, edx
-    jmp .return
-.cache_error:
-    mov eax, PCIE_ECAM_READ_STATUS_CACHE
     xor edx, edx
     jmp .return
 .return:

@@ -36,6 +36,7 @@ still NASM):
    `pcie_ecam_ownership`, `lapic_ownership`, `pcie_ecam_auth`,
    `pcie_ecam_read`, `pci`. M648 ports the header and device probes of
    `pcie_ecam_read`. Its checked dword reader remains in NASM.
+   M651 shares the selected MCFG aperture calculation across ECAM checks.
 3. Firmware parsers: `acpi`, `mcfg`, `fadt`, `madt`, `memory_map`, `aml`.
 4. Serial and CPU discovery: `serial`, `cpuid`, `apic`.
 5. Memory management: `page_allocator`, `page_access`, `cache_policy`,
@@ -51,6 +52,7 @@ still NASM):
 Record each step's status here and in its progress note.
 
 M649 moves ECAM page-walk result and PAT selector checks to Rust.
+M652 ports complete-leaf authorization, live UC validation and the volatile read.
 
 Status: M636 adds the crate, toolchain and link step and ports
 `pcie_ecam_width`. M637 ports `pcie_ecam_address`; M638 ports `pcie_ecam_uc`; M639 ports

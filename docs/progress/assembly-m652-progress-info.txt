@@ -1,0 +1,8 @@
+M652 — Complete-leaf authorization and ECAM dword load in Rust
+
+The walk result feeds the translation and PAT checks, registry authorization
+and live UC check before one aligned volatile load. The fixture records the
+sequence, complete physical range and failure payloads without device access.
+PR #593 head 2c35711b2b9e8997560fb61571f586aa437f1dca passed Actions run
+50445579532 including assembly/link, host groups, OVMF boot and fault tests.
+The optional Debian login-shell baseline was skipped. The caller still supplies the lock and live claim.

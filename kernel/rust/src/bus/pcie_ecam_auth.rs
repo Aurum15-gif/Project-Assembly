@@ -1,7 +1,7 @@
 //! ECAM authorization only. No mapping or device access.
 use crate::cache_policy::CachePolicyInfo;
 use crate::cpu_info::CpuInfo;
-use crate::mcfg_info::{McfgInfo, MCFG_MAX_ALLOCATIONS};
+use crate::mcfg_info::McfgInfo;
 use crate::memory_info::{
     MemoryMapInfo, MemoryRange, MemoryReservation, MEMORY_MAP_MAX_RANGES,
     MEMORY_MAP_MAX_RESERVATIONS,
@@ -108,16 +108,7 @@ unsafe fn preflight(ctx: *const AuthContext, guard: u64) -> Option<(AuthContext,
 
     // SAFETY: caller guarantees the checked MCFG record is readable.
     let info = unsafe { &*mcfg };
-    if info.entry_count as usize > MCFG_MAX_ALLOCATIONS || c.index >= info.entry_count {
-        return None;
-    }
-    let window = info.allocations.get(c.index as usize)?;
-    let base = window.base_address;
-    if base == 0 || base & 0xfffff != 0 || window.reserved != 0 {
-        return None;
-    }
-    let length = (u64::from(window.end_bus.checked_sub(window.start_bus)?) + 1) << 20;
-    base.checked_add(length)?;
+    let (base, length) = info.bounded_aperture(c.index)?;
     Some((c, base, length))
 }
 
