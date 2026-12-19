@@ -19,6 +19,7 @@ EXTERN pcie_ecam_calculate_address
 EXTERN pcie_ecam_validate_uc_aperture
 EXTERN paging_capture_context
 EXTERN paging_walk_virtual
+EXTERN pcie_ecam_check_leaf
 EXTERN paging_global_lock_is_owned
 EXTERN mmio_registry_authorize_mapping
 EXTERN pcie_ecam_matches_claim
@@ -348,57 +349,21 @@ pcie_ecam_read32:
     call paging_walk_virtual
     test eax, eax
     jnz .mapping_error
-    mov rax, [rsp + 64 + PAGING_RESULT.physical_address]
-    cmp rax, [rsp + 112]
-    jne .mapping_error
-    mov rax, [rsp + 64 + PAGING_RESULT.effective_flags]
-    and eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE | PAGING_RESULT_USER | PAGING_RESULT_NO_EXECUTE)
-    cmp eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE | PAGING_RESULT_NO_EXECUTE)
-    jne .mapping_error
-
-    ; Only 4-KiB and 2-MiB leaves are accepted. The PAT selector is
-    ; PWT=1, PCD=1, PAT=0 (index 3) for each supported leaf size.
+    mov rdi, [rsp + 112]
+    mov rsi, [rsp + 64 + PAGING_RESULT.physical_address]
+    mov rdx, [rsp + 64 + PAGING_RESULT.effective_flags]
     mov rcx, [rsp + 64 + PAGING_RESULT.page_size]
-    cmp rcx, 4096
-    je .leaf_4k
-    cmp rcx, 2097152
-    jne .leaf_error
-    mov rdx, [rsp + 64 + PAGING_RESULT.leaf_entry]
-    test rdx, ((1 << 3) | (1 << 4))
-    jz .cache_error
-    mov rax, rdx
-    and eax, ((1 << 3) | (1 << 4))
-    cmp eax, ((1 << 3) | (1 << 4))
-    jne .cache_error
-    test rdx, (1 << 12)             ; large-page PAT bit
-    jnz .cache_error
-    jmp .leaf_selector_valid
+    mov r8, [rsp + 64 + PAGING_RESULT.leaf_entry]
+    call pcie_ecam_check_leaf
+    test eax, eax
+    jnz .return                     ; error always clears RDX
 
-.leaf_4k:
-    mov rdx, [rsp + 64 + PAGING_RESULT.leaf_entry]
-    mov rax, rdx
-    and eax, ((1 << 3) | (1 << 4))
-    cmp eax, ((1 << 3) | (1 << 4))
-    jne .cache_error
-    test rdx, (1 << 7)              ; 4-KiB PAT bit
-    jnz .cache_error
-
-.leaf_selector_valid:
-    ; A large leaf may straddle the MCFG boundary even when the requested
-    ; dword is inside it. Require the complete physical leaf to be in the
-    ; authorized claim before permitting the volatile access.
-    mov rax, [rsp + 112]
+    ; Authorize the entire leaf, even when only one dword is requested.
     mov rcx, [rsp + 64 + PAGING_RESULT.page_size]
-    mov rdx, rcx
-    dec rdx
-    not rdx
-    and rax, rdx
-    mov [rsp + 96], rax             ; complete leaf physical base
-    mov [rsp + 104], rcx            ; complete leaf length
+    mov [rsp + 96], rdx
+    mov [rsp + 104], rcx
     mov rdi, r15
     mov rsi, rbp
-    mov rdx, rax
-    mov rcx, [rsp + 104]
     mov r8d, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD)
     mov r9, r14
     call mmio_registry_authorize_mapping
@@ -449,9 +414,6 @@ pcie_ecam_read32:
     mov eax, PCIE_ECAM_READ_STATUS_CACHE
     xor edx, edx
     jmp .return
-.leaf_error:
-    mov eax, PCIE_ECAM_READ_STATUS_LEAF
-    xor edx, edx
 .return:
     add rsp, 216
     pop r15
@@ -470,19 +432,8 @@ pcie_ecam_read32:
 ; helper never acquires locks, maps memory, writes configuration, or scans buses.
 GLOBAL pcie_ecam_read_function_header
 
-%macro ECAM_FUNCTION_READ_BDF 0
-    mov rdi, rbx
-    mov esi, r12d
-    and esi, 0xFFFF
-    mov edx, r12d
-    shr edx, 16
-    and edx, 0xFF
-    mov ecx, r12d
-    shr ecx, 24
-    and ecx, 0x1F
-    mov r8d, r12d
-    shr r8d, 29
-%endmacro
+EXTERN ecam_probe_header
+EXTERN ecam_probe_device
 
 %macro ECAM_FUNCTION_PREPUSH_RECORD 2
     mov rax, [rdi + %1]
@@ -493,7 +444,7 @@ GLOBAL pcie_ecam_read_function_header
     mov rdx, rax
     add rdx, %2
     jc .function_pre_invalid
-    lea r10, [rsp - 40]             ; five callee-saved pushes below entry RSP
+    lea r10, [rsp - 40]             ; reserved shim frame below entry RSP
     cmp rax, rsp
     jae %%safe
     cmp r10, rdx
@@ -520,7 +471,7 @@ pcie_ecam_read_function_header:
     jmp .function_pre_invalid
 .function_context_stack_disjoint:
 
-    ; All fixed records must survive the wrapper's callee-saved pushes.
+    ; All fixed records must survive the wrapper's frame reservation.
     ECAM_FUNCTION_PREPUSH_RECORD PCIE_ECAM_READ_CONTEXT.mcfg_info, MCFG_INFO_size
     ECAM_FUNCTION_PREPUSH_RECORD PCIE_ECAM_READ_CONTEXT.cpu_info, CPU_INFO_size
     ECAM_FUNCTION_PREPUSH_RECORD PCIE_ECAM_READ_CONTEXT.cache_policy_info, CACHE_POLICY_INFO_size
@@ -562,80 +513,16 @@ pcie_ecam_read_function_header:
     jae .function_entries_stack_disjoint
     jmp .function_pre_invalid
 .function_entries_stack_disjoint:
-
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-
-    mov rbx, rdi                    ; read context
-    cmp esi, 0xFFFF
-    ja .function_invalid
-    cmp r9d, 0xFF
-    ja .function_invalid
-    cmp ecx, 31
-    ja .function_invalid
-    cmp r8d, 7
-    ja .function_invalid
-    mov r12d, esi
-    mov eax, r9d
-    shl eax, 16
-    or r12d, eax
-    mov eax, ecx
-    shl eax, 24
-    or r12d, eax
-    mov eax, r8d
-    shl eax, 29
-    or r12d, eax
-
-    ECAM_FUNCTION_READ_BDF
-    xor r9d, r9d
-    call pcie_ecam_read32
-    test eax, eax
-    jnz .function_error
-    mov r13d, edx
-    cmp dx, 0xFFFF
-    je .function_absent
-
-    ECAM_FUNCTION_READ_BDF
-    mov r9d, 0x08
-    call pcie_ecam_read32
-    test eax, eax
-    jnz .function_error
-    mov r14d, edx
-
-    ECAM_FUNCTION_READ_BDF
-    mov r9d, 0x0C
-    call pcie_ecam_read32
-    test eax, eax
-    jnz .function_error
-    mov r15d, edx
-
-    xor eax, eax
-    mov edx, r13d
-    mov ecx, r14d
-    mov r8d, r15d
-    jmp .function_exit
-
-.function_absent:
-    mov eax, PCIE_ECAM_READ_STATUS_NOT_PRESENT
-    jmp .function_clear_outputs
-.function_invalid:
-    mov eax, PCIE_ECAM_READ_STATUS_INVALID
-    jmp .function_clear_outputs
-.function_error:
-    ; Preserve the failing read status returned by pcie_ecam_read32.
-.function_clear_outputs:
-    xor edx, edx
-    xor ecx, ecx
-    xor r8d, r8d
-.function_exit:
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
+    mov edx, r9d
+    sub rsp, 40                     ; checked frame, 16-byte aligned call
+    call ecam_probe_header
+    add rsp, 40
+    mov ecx, edx                    ; class/revision
+    mov r8, rdx
+    shr r8, 32                      ; header dword
+    mov rdx, rax
+    shr rdx, 32                     ; vendor/device
+    mov eax, eax                    ; status only
     ret
 
 .function_pre_invalid:
@@ -710,94 +597,10 @@ pcie_ecam_scan_device_functions:
     jae .device_entries_stack_disjoint
     jmp .device_pre_invalid
 .device_entries_stack_disjoint:
-
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-
-    mov rbx, rdi
-    cmp esi, 0xFFFF
-    ja .device_invalid
-    cmp r9d, 0xFF
-    ja .device_invalid
-    cmp ecx, 31
-    ja .device_invalid
-
-    ; Pack segment:bus:device; the function index is supplied separately.
-    mov r12d, esi
-    mov eax, r9d
-    shl eax, 16
-    or r12d, eax
-    mov eax, ecx
-    shl eax, 24
-    or r12d, eax
-
-    ; Function zero provides presence and the multifunction capability bit.
-    mov rdi, rbx
-    mov esi, r12d
-    and esi, 0xFFFF
-    mov edx, r12d
-    shr edx, 16
-    and edx, 0xFF
-    mov ecx, r12d
-    shr ecx, 24
-    and ecx, 0x1F
-    xor r8d, r8d
-    call pcie_ecam_read_function_header
-    cmp eax, PCIE_ECAM_READ_STATUS_NOT_PRESENT
-    je .device_absent
-    test eax, eax
-    jnz .device_error
-
-    mov r15d, r8d
-    mov r14d, 1
-    test r15d, 0x00800000       ; header type byte bit 7 = multifunction
-    jz .device_success
-
-    mov r13d, 1
-.device_function_loop:
-    mov rdi, rbx
-    mov esi, r12d
-    and esi, 0xFFFF
-    mov edx, r12d
-    shr edx, 16
-    and edx, 0xFF
-    mov ecx, r12d
-    shr ecx, 24
-    and ecx, 0x1F
-    mov r8d, r13d
-    xor r9d, r9d                ; vendor/device dword at offset zero
-    call pcie_ecam_read32
-    test eax, eax
-    jnz .device_error
-    cmp dx, 0xFFFF
-    je .device_next_function
-    bts r14d, r13d
-.device_next_function:
-    inc r13d
-    cmp r13d, 8
-    jb .device_function_loop
-
-.device_success:
-    xor eax, eax
-    mov edx, r14d
-    jmp .device_exit
-.device_absent:
-    xor eax, eax
-    xor edx, edx
-    jmp .device_exit
-.device_invalid:
-    mov eax, PCIE_ECAM_READ_STATUS_INVALID
-.device_error:
-    xor edx, edx               ; never publish a partial function bitmap
-.device_exit:
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
+    mov edx, r9d
+    sub rsp, 40
+    call ecam_probe_device          ; SysV pair already in RAX/RDX
+    add rsp, 40
     ret
 
 .function_pre_invalid:
@@ -807,4 +610,3 @@ pcie_ecam_scan_device_functions:
     ret
 
 %unmacro ECAM_FUNCTION_PREPUSH_RECORD 2
-%unmacro ECAM_FUNCTION_READ_BDF 0

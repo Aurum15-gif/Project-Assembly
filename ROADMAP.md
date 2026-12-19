@@ -34,7 +34,8 @@ still NASM):
    kernel image, and the first port (`kernel/bus/pcie_ecam_width.asm`).
 2. PCIe ECAM helpers: `pcie_ecam_address`, `pcie_ecam_uc`,
    `pcie_ecam_ownership`, `lapic_ownership`, `pcie_ecam_auth`,
-   `pcie_ecam_read`, `pci`.
+   `pcie_ecam_read`, `pci`. M648 ports the header and device probes of
+   `pcie_ecam_read`. Its checked dword reader remains in NASM.
 3. Firmware parsers: `acpi`, `mcfg`, `fadt`, `madt`, `memory_map`, `aml`.
 4. Serial and CPU discovery: `serial`, `cpuid`, `apic`.
 5. Memory management: `page_allocator`, `page_access`, `cache_policy`,
@@ -48,6 +49,8 @@ still NASM):
    leaving only the hardware entry stubs in assembly.
 
 Record each step's status here and in its progress note.
+
+M649 moves ECAM page-walk result and PAT selector checks to Rust.
 
 Status: M636 adds the crate, toolchain and link step and ports
 `pcie_ecam_width`. M637 ports `pcie_ecam_address`; M638 ports `pcie_ecam_uc`; M639 ports

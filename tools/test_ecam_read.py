@@ -463,10 +463,10 @@ class EcamReadAssemblyContractTests(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
         self.assertEqual(code.count("mov edx, [rax]"), 1)
 
-    def test_function_probe_validates_all_caller_storage_before_pushes(self) -> None:
+    def test_function_probe_validates_all_caller_storage_before_frame_reservation(self) -> None:
         helper = SOURCE[SOURCE.index("pcie_ecam_read_function_header:"):]
         prepush = helper.index("ECAM_FUNCTION_PREPUSH_RECORD PCIE_ECAM_READ_CONTEXT.mcfg_info")
-        pushes = helper.index("push rbx")
+        pushes = helper.index("sub rsp, 40")
         self.assertLess(prepush, pushes)
         for token in (
             "lea r10, [rsp - 40]",
@@ -477,33 +477,15 @@ class EcamReadAssemblyContractTests(unittest.TestCase):
         ):
             self.assertIn(token, helper)
 
-    def test_device_scan_uses_header_multifunction_bit_and_vendor_presence(self) -> None:
+    def test_device_scan_validates_inputs_before_frame_reservation(self) -> None:
         helper = SOURCE[SOURCE.index("pcie_ecam_scan_device_functions:"):]
-        self.assertEqual(helper.count("call pcie_ecam_read_function_header"), 1)
-        self.assertEqual(helper.count("call pcie_ecam_read32"), 1)
-        for token in ("test r15d, 0x00800000", "bts r14d, r13d", "cmp r13d, 8", "PCIE_ECAM_READ_STATUS_NOT_PRESENT"):
-            self.assertIn(token, helper)
-        self.assertIn("GLOBAL pcie_ecam_scan_device_functions", SOURCE)
-
-    def test_device_scan_validates_inputs_before_stack_saves(self) -> None:
-        helper = SOURCE[SOURCE.index("pcie_ecam_scan_device_functions:"):]
-        self.assertLess(helper.index("ECAM_FUNCTION_PREPUSH_RECORD PCIE_ECAM_READ_CONTEXT.mcfg_info"), helper.index("push rbx"))
+        self.assertLess(helper.index("ECAM_FUNCTION_PREPUSH_RECORD PCIE_ECAM_READ_CONTEXT.mcfg_info"), helper.index("sub rsp, 40"))
         self.assertIn("mov r11, [rax + MMIO_REGISTRY_INFO.entries_pointer]", helper)
         self.assertIn(".device_pre_invalid:", helper)
 
-    def test_function_header_probe_reads_only_standard_header_dwords(self) -> None:
-        start = SOURCE.index("pcie_ecam_read_function_header:")
-        end = SOURCE.index("GLOBAL pcie_ecam_scan_device_functions", start)
-        helper = SOURCE[start:end]
-        self.assertEqual(helper.count("call pcie_ecam_read32"), 3)
-        for token in ("mov r9d, 0x08", "mov r9d, 0x0C", "PCIE_ECAM_READ_STATUS_NOT_PRESENT"):
-            self.assertIn(token, helper)
-        self.assertIn("GLOBAL pcie_ecam_read_function_header", SOURCE)
-        self.assertIn("test eax, eax\n    jnz .function_error", helper)
-
+    # Header offsets, register packing and scan order run in Rust tests.
     def test_complete_leaf_and_pat_bits_are_checked(self) -> None:
-        self.assertIn("(1 << 12)             ; large-page PAT bit", SOURCE)
-        self.assertIn("(1 << 7)              ; 4-KiB PAT bit", SOURCE)
+        # Rust tests cover all eight PAT selectors for each supported leaf size.
         self.assertIn("PAGING_RESULT.page_size", SOURCE)
 
     def test_no_pci_writes_or_paging_mutations_are_present(self) -> None:
