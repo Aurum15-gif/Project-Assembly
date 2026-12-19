@@ -23,5 +23,7 @@ First step of the Rust port (ROADMAP.md, "Rust port").
   source-text checks for this module were removed from check_source.py and
   test_ecam_physical_width.py; the Python reference model stays. The
   caller (pcie_ecam_uc.asm) and the QEMU boot tests are unchanged.
+- Removed the transitional no-op "Machine-checked Lean proofs and axiom
+  audit" job left by M635; main's Auto-merge script no longer requires it.
 
 Validation: exact-head GitHub Actions (no local checks, per AGENTS.md).

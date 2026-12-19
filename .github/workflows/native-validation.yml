@@ -268,16 +268,3 @@ jobs:
           NATIVE_SCOPE_HOST: ${{ steps.scope.outputs.host }}
           NATIVE_SCOPE_BOOT: ${{ steps.scope.outputs.boot }}
         run: python3 tools/check_ci_outcomes.py
-
-
-  # Transitional: main's Auto-merge script still requires a successful check
-  # with this name on the exact PR head. Lean proofs were retired when the
-  # owner moved Project Assembly to Rust (M635); remove this job once the
-  # updated Auto-merge script that no longer requires it is on main.
-  formal-verification:
-    name: Machine-checked Lean proofs and axiom audit
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - name: Record retired proof requirement
-        run: echo "Lean proofs were retired by owner decision (M635); nothing to check."
