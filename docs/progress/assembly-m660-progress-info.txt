@@ -1,0 +1,7 @@
+M660 — AML package and namespace walkers in Rust
+
+Share checked package headers between shallow and nested walks. Preserve
+stop positions, status classes, summary counters, depth and term budgets.
+Never descend into methods. Fixtures exercise scalar truncation, unsupported
+terms, exact stopping cursors and partial counts. System inventory tests cover mixed table results and the aggregate budget.
+Only the register and carry adapters use inline assembly. Exact-head Actions pending.
