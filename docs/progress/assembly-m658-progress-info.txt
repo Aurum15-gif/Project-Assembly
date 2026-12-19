@@ -3,4 +3,6 @@ M658 — AML package lengths and NameStrings in Rust
 Bound all four length encodings and validate root, parent, dual and multi-name
 forms. The NASM walkers retain thin carry and register adapters. Tests cover
 reserved lead bits, truncation, width, segment characters and exact end offsets.
-Exact-head Actions pending. No AML methods are evaluated.
+PR #599 head 400bfe2865547b9f8e8bb87a6b58cd2d7233879b passed Actions run
+50446755119 including assembly/link, host groups, OVMF boot and fault tests.
+The optional Debian login-shell baseline was skipped. No AML methods are evaluated.

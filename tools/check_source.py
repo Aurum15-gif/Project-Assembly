@@ -46,7 +46,7 @@ PAGING_TEARDOWN_ABI = (ROOT / "include/paging_teardown.inc").read_text()
 BOOT_MAP_INFO = (ROOT / "include/boot_map.inc").read_text()
 BOOT_MAP = (ROOT / "kernel/mm/boot_map.asm").read_text()
 LINKER = (ROOT / "kernel/linker.ld").read_text()
-AML = (ROOT / "kernel/firmware/aml.asm").read_text()
+AML_RUST = (ROOT / "kernel/rust/src/firmware/aml.rs").read_text()
 AML_INFO = (ROOT / "include/aml_info.inc").read_text()
 BUILD = (ROOT / "build.sh").read_text()
 MAKEFILE = (ROOT / "Makefile").read_text()
@@ -725,37 +725,18 @@ print("MADT discovery: bounded CPU / I/O APIC / interrupt-override / NMI invento
 # AML parsing is deliberately non-executing. It validates PkgLength fields,
 # supported NameString forms, and a narrow package-opcode subset. Unknown
 # top-level opcodes stop the pass rather than being skipped by guessed lengths.
-for token in ("GLOBAL aml_decode_pkg_length", "GLOBAL aml_parse_namestring",
-              "GLOBAL aml_walk_package_terms", "cmp rdi, rsi",
-              "cmp al, 0x10", "cmp al, 0x14", "cmp al, 0x5B",
-              "cmp al, 0x82", "cmp al, 0x83", "cmp al, 0x84",
-              "cmp al, 0x85", "aml_parse_namestring", ".unsupported:",
-              "AML_WALK_MAX_TERMS", "AML_WALK_STATUS_MALFORMED"):
-    if token not in AML:
-        raise AssertionError(f"AML parser is missing a required bound/structure check: {token}")
+# Rust ABI tests exercise package widths, headers, name forms and stop positions.
 if "%define AML_WALK_MAX_TERMS             256" not in AML_INFO or "AML_WALK_INFO_size != 32" not in AML_INFO:
     raise AssertionError("AML walker ABI or term-count bound changed without review")
 for forbidden in ("wrmsr", "out dx", "in al", "in eax", "eval_method", "aml_execute", "method_dispatch"):
-    if forbidden in AML.lower():
+    if forbidden in AML_RUST.lower():
         raise AssertionError(f"AML parser contains forbidden execution/hardware operation: {forbidden}")
-if "kernel/firmware/aml.asm" not in BUILD or "kernel-aml.o" not in BUILD:
-    raise AssertionError("AML parser is not assembled into the kernel")
-if '"$BUILD/obj/kernel-aml.o"' not in BUILD:
-    raise AssertionError("AML parser object is not linked into the kernel")
 if "tools/test_aml_walker.py" not in (ROOT / "Makefile").read_text():
     raise AssertionError("AML walker reference tests are not part of make check")
 
 # The namespace inventory descends only into explicitly recognized namespace
 # containers, skips method bodies, and supports a narrow scalar Name initializer.
-for token in ("GLOBAL aml_walk_namespace_terms", "aml_walk_list_internal",
-              "aml_skip_scalar_data_object", "AML_NAMESPACE_MAX_DEPTH",
-              "AML_NAMESPACE_INFO.term_count", "AML_NAMESPACE_INFO.alias_count",
-              "AML_NAMESPACE_INFO.name_count", "AML_NAMESPACE_INFO.external_count",
-              "cmp al, 0x06", "cmp al, 0x08", "cmp al, 0x15",
-              "call aml_walk_list_internal", "call aml_skip_scalar_data_object",
-              ".package_skip:", ".list_unsupported:"):
-    if token not in AML:
-        raise AssertionError(f"AML namespace inventory is missing required logic: {token}")
+# Rust fixtures exercise nested containers, method skipping and scalar bounds.
 if "AML_NAMESPACE_INFO_size != 64" not in AML_INFO or "%define AML_NAMESPACE_MAX_DEPTH       16" not in AML_INFO:
     raise AssertionError("AML namespace inventory ABI or recursion limit changed without review")
 namespace_match = re.search(r"struc AML_NAMESPACE_INFO\n(.*?)endstruc", AML_INFO, re.S)
@@ -777,17 +758,7 @@ if "tools/test_aml_namespace.py" not in (ROOT / "Makefile").read_text():
 
 # Whole-system inventory scans validated DSDT/SSDT payloads at startup. It
 # aggregates bounded per-table namespace results without evaluating AML.
-for token in (
-    "GLOBAL aml_inventory_system_tables", "AML_SYSTEM_MAX_BYTES",
-    "AML_SYSTEM_MAX_TABLE_LENGTH", "ACPI_MAX_SSDT",
-    "call aml_walk_namespace_terms", ".system_scan_table:",
-    "AML_SYSTEM_INFO.total_bytes", "AML_SYSTEM_FLAG_BYTE_BUDGET",
-    "AML_SYSTEM_FLAG_TABLES_TRUNCATED", "AML_SYSTEM_FLAG_PARTIAL",
-    "AML_WALK_STATUS_UNSUPPORTED", "AML_WALK_STATUS_MALFORMED",
-    "AML_WALK_STATUS_LIMIT", "add rax, rcx", "jc .system_table_malformed",
-):
-    if token not in AML:
-        raise AssertionError(f"AML system inventory is missing a required bound/status check: {token}")
+# Executable Rust fixtures cover malformed tables and aggregate byte limits.
 if "%define AML_SYSTEM_MAX_BYTES           0x00400000" not in AML_INFO:
     raise AssertionError("AML aggregate byte budget changed without review")
 if "%define AML_SYSTEM_MAX_TABLE_LENGTH    0x00100000" not in AML_INFO:
