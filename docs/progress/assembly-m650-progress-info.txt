@@ -1,0 +1,6 @@
+M650 — Exact ECAM claim matching in Rust
+
+After generic authorization, the reader requires an active ECAM entry whose
+owner, generation and entire aperture match. Rust tests cover stale tokens,
+invalid slot indices, wrong resource kinds and mismatched extents.
+Validation pending exact-head Actions.

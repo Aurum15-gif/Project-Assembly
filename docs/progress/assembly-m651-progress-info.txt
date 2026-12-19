@@ -4,4 +4,6 @@ The reader obtains the checked base and byte length from Rust. Authorization,
 ownership and UC validation share the same row and bus span checks, retaining
 their own inventory requirements and inclusive or exclusive end checks.
 Host tests cover nonzero row selection, reversed and single-bus ranges, excess
-count and an exclusive end that would wrap. Exact-head Actions pending.
+count and an exclusive end that would wrap. PR #592 head 969298603ab8e65128bb7fb7e4caf9b12a4c41e5 passed Actions run
+50445417936 including assembly/link, host groups, OVMF boot and fault tests.
+The optional Debian login-shell baseline was skipped.

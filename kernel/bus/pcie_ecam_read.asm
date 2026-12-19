@@ -23,6 +23,7 @@ EXTERN paging_walk_virtual
 EXTERN pcie_ecam_finish_read
 EXTERN paging_global_lock_is_owned
 EXTERN mmio_registry_authorize_mapping
+EXTERN pcie_ecam_matches_claim
 
 EXTERN pcie_ecam_records_disjoint
 GLOBAL pcie_ecam_read32
@@ -288,33 +289,14 @@ pcie_ecam_read32:
 
     ; A generic resource claim is not an ECAM authorization. Require that the
     ; exact live token names this exact MCFG aperture and ECAM resource kind.
-    mov eax, [rbp + MMIO_REGISTRY_HANDLE.slot_index]
-    cmp dword [rbp + MMIO_REGISTRY_HANDLE.reserved0], 0
-    jne .handle_error
-    cmp eax, [r15 + MMIO_REGISTRY_INFO.capacity]
-    jae .handle_error
-    mov r10, [r15 + MMIO_REGISTRY_INFO.entries_pointer]
-    imul rdx, rax, MMIO_REGISTRY_ENTRY_size
-    add r10, rdx
-    jc .handle_error
-    cmp dword [r10 + MMIO_REGISTRY_ENTRY.flags], MMIO_REGISTRY_ENTRY_ACTIVE
-    jne .handle_error
-    cmp dword [r10 + MMIO_REGISTRY_ENTRY.kind], MMIO_RESOURCE_KIND_ECAM
-    jne .handle_error
-    mov rax, [rbp + MMIO_REGISTRY_HANDLE.generation]
-    cmp [r10 + MMIO_REGISTRY_ENTRY.generation], rax
-    jne .handle_error
-    mov rax, [rbp + MMIO_REGISTRY_HANDLE.owner]
-    test rax, rax
+    mov rdi, [r15 + MMIO_REGISTRY_INFO.entries_pointer]
+    mov esi, [r15 + MMIO_REGISTRY_INFO.capacity]
+    mov rdx, rbp
+    mov rcx, [rsp + 96]
+    mov r8, [rsp + 104]
+    call pcie_ecam_matches_claim
+    test eax, eax
     jz .handle_error
-    cmp [r10 + MMIO_REGISTRY_ENTRY.owner], rax
-    jne .handle_error
-    mov rax, [rsp + 96]
-    cmp [r10 + MMIO_REGISTRY_ENTRY.base], rax
-    jne .handle_error
-    mov rax, [rsp + 104]
-    cmp [r10 + MMIO_REGISTRY_ENTRY.length], rax
-    jne .handle_error
 
     ; The supplied VA is a base for the selected MCFG physical base. The
     ; per-function offset is applied only after checking the physical extent.

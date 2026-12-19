@@ -447,6 +447,7 @@ class EcamReadAssemblyContractTests(unittest.TestCase):
             "call pcie_ecam_validate_uc_aperture",
             "call pcie_ecam_calculate_address",
             "call mmio_registry_authorize_mapping",
+            "call pcie_ecam_matches_claim",
             "call paging_walk_virtual",
             "call pcie_ecam_finish_read",
         )
@@ -475,11 +476,6 @@ class EcamReadAssemblyContractTests(unittest.TestCase):
         self.assertIn(".device_pre_invalid:", helper)
 
     # Header offsets, register packing and scan order run in Rust tests.
-    def test_complete_leaf_and_pat_bits_are_checked(self) -> None:
-        # Rust tests cover all eight PAT selectors for each supported leaf size.
-        self.assertIn("MMIO_RESOURCE_KIND_ECAM", SOURCE)
-        self.assertIn("call pcie_ecam_finish_read", SOURCE)
-
     def test_no_pci_writes_or_paging_mutations_are_present(self) -> None:
         code = "\n".join(line.split(";", 1)[0] for line in SOURCE.lower().splitlines())
         for pattern in (
