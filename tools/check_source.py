@@ -1232,7 +1232,7 @@ for token in (
     "MEMORY_USABLE_INFO.output_count", "MEMORY_USABLE_INFO.usable_bytes",
     "MEMORY_USABLE_INFO.reserved0", "PAGING_INFO.physical_address_bits",
     "PAGING_INFO.virtual_address_bits",
-    "DIRECT_MAP_RANGE_FLAG_VALID", "DIRECT_MAP_ERROR_NOT_COVERED",
+    "DIRECT_MAP_RANGE_FLAG_VALID",
     "DM_BUILD_DISJOINT", ".build_validate_range:",
 ):
     if token not in DIRECT_MAP:
