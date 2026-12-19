@@ -3224,11 +3224,10 @@ proves the outcome equal to a separate specification for every input
 effects, the assembler and post-link binding, RET's control transfer and
 fault-free CPU_INFO reads. Its callers in `pcie_ecam_uc.asm` are not covered.
 
-## Production coverage ledger (verification freeze)
+## Production coverage ledger
 
-The owner's verification freeze (`docs/VISION.md`) ends only when no
-production code is uncovered. The ledger of what is covered is generated, not
-hand-maintained:
+The ledger of which production code is covered by certificates is
+generated, not hand-maintained:
 
 - `tools/verify_artifacts.py` passes the linked kernel to every certificate
   validator through a recording view and records each byte those validators
@@ -3248,8 +3247,8 @@ hand-maintained:
   (`APTRAMP.BIN`) and kernel `.rodata`/`.data` contents other than the
   certified task-identity record.
 
-The freeze cannot end while any row is below its size, while the loader or
-trampoline are outside the ledger, or while a certified window lacks a
+Production code is fully covered only when no row is below its size, the
+loader and trampoline are in the ledger, and every certified window has a
 recorded refinement proof.
 
 ## Direct-map overlap helper (M620)

@@ -4,8 +4,6 @@ An x86-64 operating-system project targeting the HP Pavilion Gaming Desktop TG01
 
 ## Current status
 
-**Verification freeze (owner decision).** Roadmap progress is paused. No new production assembly is added until every existing production instruction in the shipped UEFI loader and kernel is covered by machine-checked implementation refinement proofs; agents work only on those proofs, refactors that make code provable, and bug fixes. Stage 7 resumes afterward. See [docs/VISION.md](docs/VISION.md) and [AGENTS.md](AGENTS.md).
-
 **Validation.** [CI selects checks by changed paths](docs/progress/assembly-m631-progress-info.txt) on pull requests and on `main`. A green job can mean no build was needed. Check the individual steps before citing a build, boot or proof result.
 
 **Proof coverage.** The [coverage ledger](docs/FORMAL_VERIFICATION.md) tracks certified kernel bytes by symbol. A byte match alone does not prove instruction behavior. Whole-function examples include the [ECAM width check](docs/progress/assembly-m618-progress-info.txt) and the [paging canonical-address check](docs/progress/assembly-m619-progress-info.txt). Caller behavior and execution on physical hardware remain outside those proofs. M632 proposes the linked bucket-delta clamp/count tail proof for both range planners; exact-head validation is pending.
