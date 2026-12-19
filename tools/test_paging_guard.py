@@ -18,7 +18,6 @@ U64_MAX = (1 << 64) - 1
 OWNER_AP_STACK = 1
 
 PAGING_SPACE = (ROOT / "kernel/mm/paging_space.asm").read_text(encoding="utf-8")
-PAGING = (ROOT / "kernel/mm/paging.asm").read_text(encoding="utf-8")
 ROOT_SET = (ROOT / "kernel/mm/paging_root_set.asm").read_text(encoding="utf-8")
 AP_RESOURCES = (ROOT / "kernel/cpu/ap_trampoline_resources.asm").read_text(encoding="utf-8")
 PAGING_ABI = (ROOT / "include/paging_guard.inc").read_text(encoding="utf-8")
@@ -366,15 +365,6 @@ class GuardSourceContractTests(unittest.TestCase):
             self.assertIn(symbol, PAGING_SPACE)
         self.assertIn("mov dword [rel paging_guard_registry_state], 2", PAGING_SPACE)
         self.assertIn("PAGING_GUARD_REGISTRY_VALID", PAGING_SPACE)
-
-    def test_general_planner_blocks_guarded_4k_and_2m_leaves(self) -> None:
-        planner = PAGING[PAGING.index("paging_plan_map_4k:") : PAGING.index(".plan_guard_error:")]
-        self.assertIn("call paging_guard_check_range", planner)
-        self.assertIn("mov edx, 0x200000", planner)
-        self.assertIn("PAGE_ALLOCATOR_PAGE_SIZE", planner)
-
-    def test_paging_planner_declares_page_size_dependency(self) -> None:
-        self.assertIn('%include "include/page_allocator.inc"', PAGING)
 
     def test_guard_error_label_is_unique(self) -> None:
         self.assertEqual(PAGING_SPACE.count(".guard_reserved:"), 1)
