@@ -33,7 +33,7 @@ _UNARY_OPS = {ast.USub: operator.neg, ast.UAdd: operator.pos, ast.Invert: operat
 
 RUST_SOURCES = ROOT / "kernel" / "rust" / "src"
 _RUST_EXPORT = re.compile(
-    r'#\[no_mangle\]\s*(?:#\[[^\]]*\]\s*)*pub\s+(?:unsafe\s+)?extern\s+"sysv64"\s+fn\s+([A-Za-z_][A-Za-z0-9_]*)'
+    r'#\[no_mangle\]\s*(?:#\[[^\]]*\]\s*)*(?:pub\s+(?:unsafe\s+)?extern\s+"sysv64"\s+fn|(?:pub\s+)?static(?:\s+mut)?)\s+([A-Za-z_][A-Za-z0-9_]*)'
 )
 
 
@@ -274,7 +274,7 @@ def audit() -> tuple[list[str], int, int]:
             errors.append(f"duplicate GLOBAL symbol {symbol}: {names}")
 
     linker_text = LINKER_SCRIPT.read_text(encoding="utf-8")
-    linker_symbols = set(re.findall(r"^\s*(__[A-Za-z0-9_]+)\s*=", linker_text, re.MULTILINE))
+    linker_symbols = set(re.findall(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)", linker_text, re.MULTILINE))
     for symbol, owners in sorted(all_externs.items()):
         if symbol not in all_globals and symbol not in linker_symbols:
             names = ", ".join(str(item.relative_to(ROOT)) for item in owners)

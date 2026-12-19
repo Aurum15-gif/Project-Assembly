@@ -24,11 +24,13 @@ class AbiAuditTests(unittest.TestCase):
             source.write_text(
                 '#[no_mangle]\npub unsafe extern "sysv64" fn exported_one(x: u64) -> u64 { x }\n'
                 '#[no_mangle]\n#[inline(never)]\npub extern "sysv64" fn exported_two() {}\n'
+                '#[no_mangle]\n#[link_section = ".bss.ready"]\nstatic ready: u8 = 0;\n'
+                'static hidden: u8 = 0;\n'
                 'pub extern "sysv64" fn not_exported() {}\n'
                 '#[no_mangle]\npub extern "C" fn other_abi() {}\n',
                 encoding="utf-8",
             )
-            self.assertEqual(set(rust_exports(Path(directory))), {"exported_one", "exported_two"})
+            self.assertEqual(set(rust_exports(Path(directory))), {"exported_one", "exported_two", "ready"})
 
     def test_misaligned_sysv_call_is_detected(self) -> None:
         lines = ["bad_entry:", "    call target", "target:", "    ret"]
