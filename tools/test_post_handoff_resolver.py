@@ -1074,20 +1074,20 @@ class ApertureRegistrySourceContractTests(unittest.TestCase):
 
 
     def test_production_verifier_scans_all_slots_and_publishes_verified_state(self) -> None:
-        block = PAGING_SPACE_SOURCE.split("paging_aperture_verify:", 1)[1]
-        self.assertIn("PAGING_ALIAS_MANIFEST_HASH_SLOTS", block)
-        self.assertIn("PAGING_ERROR_NOT_PRESENT", block)
+        block = APERTURE_REGISTRY_RUST.split("pub unsafe extern \"sysv64\" fn paging_aperture_verify", 1)[1]
+        self.assertIn("MANIFEST_HASH_SLOTS", block)
+        self.assertIn("ERROR_NOT_PRESENT", block)
         self.assertIn("PAGING_RESULT_PRESENT | PAGING_RESULT_NO_EXECUTE", block)
-        self.assertIn("PAGING_RESULT.page_size", block)
-        self.assertIn("PAGING_RESULT.leaf_entry", block)
-        self.assertIn("test rax, 0x19E", block)
-        self.assertIn("bt rax, 63", block)
+        self.assertIn("result.page_size", block)
+        self.assertIn("result.leaf_entry", block)
+        self.assertIn("0x19E", block)
+        self.assertIn("1u64 << 63", block)
         self.assertIn("PAGING_RESULT_WRITE_THROUGH", PAGING_ABI)
         self.assertIn("PAGING_RESULT_CACHE_DISABLE", PAGING_ABI)
         self.assertIn("PAGING_RESULT_PAT", PAGING_ABI)
-        self.assertIn("call paging_alias_manifest_validate", block)
-        self.assertIn("PAGING_APERTURE_ROW_VERIFIED", block)
-        self.assertIn("PAGING_APERTURE_ERROR_VERIFY", block)
+        self.assertIn("paging_alias_manifest_validate()", block)
+        self.assertIn("ROW_VERIFIED", block)
+        self.assertIn("ERROR_VERIFY", block)
 
 
     def test_aperture_table_resolver_requires_verified_token_and_exact_manifest_slot(self) -> None:
