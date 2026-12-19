@@ -91,6 +91,7 @@ mod tests {
 
 /// PAGING_RESULT returned by the live root walk.
 #[repr(C)]
+#[derive(Default)]
 pub struct Walk {
     physical: u64,
     size: u64,
@@ -109,6 +110,13 @@ const _: () = {
 pub struct ReadResult {
     status: u64,
     value: u64,
+}
+
+#[cfg(not(test))]
+impl ReadResult {
+    pub(super) fn error(status: u64) -> Self {
+        Self { status, value: 0 }
+    }
 }
 
 fn finish(
@@ -139,6 +147,20 @@ extern "sysv64" {
 }
 
 /// # Safety
+/// Registry, handle and cache must be live and stable under the paging lock.
+#[cfg(not(test))]
+pub(super) unsafe fn authorize_mapping(
+    registry: u64, handle: u64, base: u64, len: u64, cache: u64,
+) -> bool {
+    use crate::paging_flags::*;
+    const FLAGS: u32 = PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX
+        | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD;
+    // SAFETY: the caller maintains the live claim and cache snapshot.
+    unsafe { crate::nasm::nasm_call!(mmio_registry_authorize_mapping, registry,
+                                    handle, base, len, FLAGS, cache) as u32 == 0 }
+}
+
+/// # Safety
 /// The caller holds the paging lock with interrupts disabled and keeps the
 /// exact ECAM claim and registry, handle and cache records live. The supplied
 /// walk must describe the aligned virtual dword in the current address space.
@@ -150,10 +172,6 @@ pub unsafe extern "sysv64" fn pcie_ecam_finish_read(
 ) -> ReadResult {
     use crate::cache_policy::cache_policy_range_is_uc;
     use crate::nasm::nasm_call;
-    use crate::paging_flags::*;
-
-    const FLAGS: u32 = PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX
-        | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD;
     if address == 0 || address & 3 != 0 || crate::memory_ownership::aligned_record(walk).is_none() {
         return ReadResult { status: 1, value: 0 };
     }
@@ -164,8 +182,7 @@ pub unsafe extern "sysv64" fn pcie_ecam_finish_read(
         expected,
         |base, len| {
             // SAFETY: the live registry and token remain stable under the lock.
-            unsafe { nasm_call!(mmio_registry_authorize_mapping, registry, handle,
-                                base, len, FLAGS, cache) as u32 == 0 }
+            unsafe { authorize_mapping(registry, handle, base, len, cache) }
         },
         |base, len| {
             // SAFETY: the cache snapshot is resident for this entire call.

@@ -35,7 +35,8 @@ still NASM):
 2. PCIe ECAM helpers: `pcie_ecam_address`, `pcie_ecam_uc`,
    `pcie_ecam_ownership`, `lapic_ownership`, `pcie_ecam_auth`,
    `pcie_ecam_read`, `pci`. M648 ports the header and device probes of
-   `pcie_ecam_read`. Its checked dword reader remains in NASM.
+   `pcie_ecam_read`. M655 moves the dword read transaction to Rust, leaving
+   stack exclusions and register adaptation in the entry shim.
    M651 shares the selected MCFG aperture calculation across ECAM checks.
 3. Firmware parsers: `acpi`, `mcfg`, `fadt`, `madt`, `memory_map`, `aml`.
 4. Serial and CPU discovery: `serial`, `cpuid`, `apic`.

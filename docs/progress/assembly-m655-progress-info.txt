@@ -1,0 +1,6 @@
+M655 — Checked ECAM read transaction in Rust
+
+Move the lock, snapshot, aperture, address, exact claim and live walk sequence
+to Rust. Retain the entry stack exclusion checks and saved request ABI.
+Rust tests exercise failure order, virtual wrap, wrong allocation, full
+aperture authorization and the final dword. Exact-head Actions pending.

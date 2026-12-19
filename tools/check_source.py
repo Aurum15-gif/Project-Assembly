@@ -2010,14 +2010,8 @@ if BUILD.count('"$BUILD/obj/kernel-pcie-ecam-read.o"') != 3:
     raise AssertionError("PCIe ECAM read backend must be linked into both kernel outputs")
 for token in (
     "GLOBAL pcie_ecam_read32",
-    "call paging_global_lock_is_owned",
-    "call paging_capture_context",
-    "call pcie_ecam_validate_uc_aperture",
-    "call pcie_ecam_calculate_address",
-    "call mmio_registry_authorize_mapping",
-    "call pcie_ecam_matches_claim",
-    "call paging_walk_virtual",
-    "call pcie_ecam_finish_read",
+    "call pcie_ecam_records_disjoint",
+    "call pcie_ecam_read_checked",
 ):
     if token not in PCIE_ECAM_READ:
         raise AssertionError(f"ECAM read backend is missing validation: {token}")
