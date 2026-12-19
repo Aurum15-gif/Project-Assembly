@@ -196,9 +196,6 @@ nasm -f elf64 -I "$ROOT/" -I "$ROOT/boot/uefi/" \
     "$ROOT/kernel/mm/address_space_build.asm" \
     -o "$BUILD/obj/kernel-address-space-build.o"
 nasm -f elf64 -I "$ROOT/" \
-    "$ROOT/kernel/firmware/acpi.asm" \
-    -o "$BUILD/obj/kernel-acpi.o"
-nasm -f elf64 -I "$ROOT/" \
     "$ROOT/kernel/bus/pci.asm" \
     -o "$BUILD/obj/kernel-pci.o"
 nasm -f elf64 -I "$ROOT/" \
@@ -210,9 +207,6 @@ nasm -f elf64 -I "$ROOT/" \
 nasm -f elf64 -I "$ROOT/" \
     "$ROOT/kernel/bus/pcie_ecam_read.asm" \
     -o "$BUILD/obj/kernel-pcie-ecam-read.o"
-nasm -f elf64 -I "$ROOT/" \
-    "$ROOT/kernel/firmware/madt.asm" \
-    -o "$BUILD/obj/kernel-madt.o"
 nasm -f elf64 -I "$ROOT/" \
     "$ROOT/kernel/firmware/aml.asm" \
     -o "$BUILD/obj/kernel-aml.o"
@@ -237,8 +231,8 @@ ld.lld -T "$ROOT/kernel/linker.ld" --oformat=binary \
     "$BUILD/obj/kernel-page-allocator.o" "$BUILD/obj/kernel-page-access.o" "$BUILD/obj/kernel-direct-map.o" "$BUILD/obj/kernel-direct-map-install.o" "$BUILD/obj/kernel-cache-policy.o" "$BUILD/obj/kernel-paging.o" "$BUILD/obj/kernel-paging-alias-guard.o" "$BUILD/obj/kernel-paging-root-set.o" "$BUILD/obj/kernel-paging-smp.o" "$BUILD/obj/kernel-paging-map-policy.o" \
     "$BUILD/obj/kernel-paging-commit.o" "$BUILD/obj/kernel-paging-commit-full.o" \
     "$BUILD/obj/kernel-paging-space.o" "$BUILD/obj/kernel-paging-unmap.o" "$BUILD/obj/kernel-paging-teardown.o" "$BUILD/obj/kernel-boot-map.o" "$BUILD/obj/kernel-address-space-build.o" \
-    "$BUILD/obj/kernel-acpi.o" \
-    "$BUILD/obj/kernel-pci.o" "$BUILD/obj/kernel-mmio-registry.o" "$BUILD/obj/kernel-pcie-ecam-auth.o" "$BUILD/obj/kernel-pcie-ecam-read.o" "$BUILD/obj/kernel-madt.o" "$BUILD/obj/kernel-aml.o" \
+    \
+    "$BUILD/obj/kernel-pci.o" "$BUILD/obj/kernel-mmio-registry.o" "$BUILD/obj/kernel-pcie-ecam-auth.o" "$BUILD/obj/kernel-pcie-ecam-read.o" "$BUILD/obj/kernel-aml.o" \
     "$BUILD/obj/kernel-rust.a"
 
 printf '[7/7] Linking relocation-preserving kernel ELF...\n'
@@ -250,8 +244,8 @@ ld.lld -T "$ROOT/kernel/linker.ld" --emit-relocs \
     "$BUILD/obj/kernel-page-allocator.o" "$BUILD/obj/kernel-page-access.o" "$BUILD/obj/kernel-direct-map.o" "$BUILD/obj/kernel-direct-map-install.o" "$BUILD/obj/kernel-cache-policy.o" "$BUILD/obj/kernel-paging.o" "$BUILD/obj/kernel-paging-alias-guard.o" "$BUILD/obj/kernel-paging-root-set.o" "$BUILD/obj/kernel-paging-smp.o" "$BUILD/obj/kernel-paging-map-policy.o" \
     "$BUILD/obj/kernel-paging-commit.o" "$BUILD/obj/kernel-paging-commit-full.o" \
     "$BUILD/obj/kernel-paging-space.o" "$BUILD/obj/kernel-paging-unmap.o" "$BUILD/obj/kernel-paging-teardown.o" "$BUILD/obj/kernel-boot-map.o" "$BUILD/obj/kernel-address-space-build.o" \
-    "$BUILD/obj/kernel-acpi.o" \
-    "$BUILD/obj/kernel-pci.o" "$BUILD/obj/kernel-mmio-registry.o" "$BUILD/obj/kernel-pcie-ecam-auth.o" "$BUILD/obj/kernel-pcie-ecam-read.o" "$BUILD/obj/kernel-madt.o" "$BUILD/obj/kernel-aml.o" \
+    \
+    "$BUILD/obj/kernel-pci.o" "$BUILD/obj/kernel-mmio-registry.o" "$BUILD/obj/kernel-pcie-ecam-auth.o" "$BUILD/obj/kernel-pcie-ecam-read.o" "$BUILD/obj/kernel-aml.o" \
     "$BUILD/obj/kernel-rust.a"
 python3 "$ROOT/tools/check_relocations.py" "$BUILD/kernel-reloc.elf"
 

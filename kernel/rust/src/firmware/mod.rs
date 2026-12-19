@@ -1,7 +1,9 @@
 //! ACPI and UEFI firmware table parsers.
 
+pub mod acpi;
 pub mod bytes;
 pub mod fadt;
+pub mod madt;
 pub mod mcfg;
 
 /// The bytes of an ACPI table at `table`: empty for null, the 8-byte header

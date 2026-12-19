@@ -1,0 +1,27 @@
+# M643 — Port ACPI root-table discovery to Rust
+
+Rust port step 8 (ROADMAP.md, "Rust port").
+
+- kernel/firmware/acpi.asm is replaced by kernel/rust/src/firmware/acpi.rs:
+  same symbol (acpi_discover), System V ABI and result (always RAX = 0;
+  the ACPI_INFO flags carry the outcome; nothing is written for a null
+  output). Unchanged rules: every RSDP, root and child read is preceded by
+  uefi_acpi_range_valid (still NASM) on exactly that range (RSDP 20, then
+  36 and the declared 36..4096 extended length; each SDT 36, then its
+  declared 36..1 MiB length); legacy and extended RSDP checksums; nonzero
+  XSDT preferred, else the RSDT; root signature must match its type;
+  ROOT_VALID and the root address/length are recorded before the payload
+  shape check; payload a whole number of 4- or 8-byte entries, at most
+  256; zero entries skipped; invalid children flagged TABLE_REJECTED and
+  skipped; APIC/MCFG/HPET/FACP recorded (last wins); up to 32 distinct
+  SSDTs, then SSDT_TRUNCATED.
+- kernel/rust/src/acpi_info.rs mirrors ACPI_INFO with layout assertions.
+- Tests: Rust unit tests build RSDP, XSDT/RSDT and child tables in memory
+  and check recorded pointers, SSDT dedup and capacity, invalid children,
+  RSDT fallback and signature matching, malformed roots and RSDPs, the
+  RSDP range rejection, and the exact order and extent of every range
+  check. NASM source-text checks were removed from check_source.py and
+  test_acpi.py; the Python reference model stays. The caller in entry.asm
+  is unchanged.
+
+Validation: exact-head GitHub Actions (no local checks, per AGENTS.md).

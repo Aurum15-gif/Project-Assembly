@@ -20,7 +20,6 @@ PCI_INFO = (ROOT / "include/pci_info.inc").read_text()
 MADT_INFO = (ROOT / "include/madt_info.inc").read_text()
 APIC_INFO = (ROOT / "include/apic_info.inc").read_text()
 APIC = (ROOT / "kernel/cpu/apic.asm").read_text()
-ACPI = (ROOT / "kernel/firmware/acpi.asm").read_text()
 MEMORY_MAP = (ROOT / "kernel/firmware/memory_map.asm").read_text()
 MEMORY_INFO = (ROOT / "include/memory_info.inc").read_text()
 PAGE_ALLOCATOR_INFO = (ROOT / "include/page_allocator.inc").read_text()
@@ -49,7 +48,6 @@ BOOT_MAP_INFO = (ROOT / "include/boot_map.inc").read_text()
 BOOT_MAP = (ROOT / "kernel/mm/boot_map.asm").read_text()
 LINKER = (ROOT / "kernel/linker.ld").read_text()
 PCI = (ROOT / "kernel/bus/pci.asm").read_text()
-MADT = (ROOT / "kernel/firmware/madt.asm").read_text()
 AML = (ROOT / "kernel/firmware/aml.asm").read_text()
 AML_INFO = (ROOT / "include/aml_info.inc").read_text()
 BUILD = (ROOT / "build.sh").read_text()
@@ -300,24 +298,9 @@ if "extern acpi_discover" not in KERNEL or "call acpi_discover" not in KERNEL:
     raise AssertionError("ACPI discovery is not integrated into kernel startup")
 if "mov rdi, [r12 + BI_ACPI_RSDP]" not in KERNEL:
     raise AssertionError("Kernel does not pass the bootloader's ACPI RSDP pointer")
-for token in ("acpi_checksum", "acpi_validate_sdt", "cmp ecx, 36", "cmp ecx, 0x00100000",
-              "0x20445352", "0x20525450", "0x54445358", "0x54445352",
-              "ACPI_FLAG_MADT_FOUND", "ACPI_FLAG_MCFG_FOUND", "ACPI_FLAG_HPET_FOUND",
-              "ACPI_FLAG_FADT_FOUND", "ACPI_MAX_ROOT_ENTRIES",
-              "ACPI_FLAG_SSDT_FOUND", "ACPI_FLAG_SSDT_TRUNCATED", "ACPI_MAX_SSDT",
-              "ACPI_INFO.ssdt_addresses", "ACPI_INFO.ssdt_truncated"):
-    if token not in ACPI and token not in ACPI_INFO:
-        raise AssertionError(f"ACPI validation/discovery is missing: {token}")
-if "cmp eax, ACPI_MAX_ROOT_ENTRIES" not in ACPI:
-    raise AssertionError("ACPI root-table traversal is not bounded by the configured limit")
-if "cmp eax, 0x54445353" not in ACPI or "jne .check_ssdt" not in ACPI:
-    raise AssertionError("ACPI root traversal does not route SSDT signatures to inventory")
-if "cmp ecx, ACPI_MAX_SSDT" not in ACPI or "cmp [rdx + rax * 8], r10" not in ACPI:
-    raise AssertionError("SSDT inventory is not bounded and duplicate-free")
-if "ACPI_FLAG_SSDT_TRUNCATED" not in ACPI or "mov dword [r13 + ACPI_INFO.ssdt_truncated], 1" not in ACPI:
-    raise AssertionError("SSDT inventory does not report capacity exhaustion")
-if "call uefi_acpi_range_valid" not in ACPI or "add r9, r8" not in MEMORY_MAP or "jc .invalid" not in MEMORY_MAP:
-    raise AssertionError("Generic ACPI SDT validation lacks mapped-range/end-pointer checks")
+# Discovery itself is Rust (kernel/rust/src/firmware/acpi.rs, M643).
+if "add r9, r8" not in MEMORY_MAP or "jc .invalid" not in MEMORY_MAP:
+    raise AssertionError("ACPI range validation lacks end-pointer checks")
 for token in ("EFI_ACPI_RECLAIM_MEMORY", "EFI_ACPI_MEMORY_NVS",
               "MEMORY_MAP_DESCRIPTOR_MIN", "MEMORY_MAP_DESCRIPTOR_MAX",
               "MEMORY_MAP_MAX_BYTES", "test rdx, 7", "mov rax, [rdi + 8]",
@@ -327,14 +310,8 @@ for token in ("EFI_ACPI_RECLAIM_MEMORY", "EFI_ACPI_MEMORY_NVS",
         raise AssertionError(f"UEFI memory-map validator is missing: {token}")
 if "kernel/firmware/memory_map.asm" not in BUILD or "kernel-memory-map.o" not in BUILD:
     raise AssertionError("UEFI memory-map validator is not included in the build")
-if "uefi_acpi_range_valid" not in ACPI:
-    raise AssertionError("ACPI discovery does not use the range validator")
 if "mov rdx, [r12 + BI_MEMORY_MAP]" not in KERNEL or "mov rcx, [r12 + BI_MEMORY_MAP_SIZE]" not in KERNEL or "mov r8, [r12 + BI_MEMORY_DESCRIPTOR_SIZE]" not in KERNEL:
     raise AssertionError("Kernel does not pass the UEFI memory map to ACPI discovery")
-if "add rax, 20" not in ACPI or "jc .return" not in ACPI:
-    raise AssertionError("Legacy RSDP checksum range lacks an end-pointer overflow check")
-if "mov r8d, eax" not in ACPI or "call uefi_acpi_range_valid" not in ACPI:
-    raise AssertionError("Extended RSDP validation lacks full-range containment validation")
 if "%if ACPI_INFO_size != 336" not in ACPI_INFO:
     raise AssertionError("ACPI_INFO layout is not compile-time constrained")
 acpi_widths = {"b": 1, "w": 2, "d": 4, "q": 8}
@@ -352,8 +329,6 @@ expected_acpi_layout = {
 }
 if acpi_offset != 336 or any(acpi_layout.get(k) != v for k, v in expected_acpi_layout.items()):
     raise AssertionError(f"Unexpected ACPI_INFO binary layout: size={acpi_offset}, fields={acpi_layout}")
-if "kernel/firmware/acpi.asm" not in BUILD or "kernel-acpi.o" not in BUILD:
-    raise AssertionError("ACPI discovery module is not included in the build")
 
 # PCI enumeration is read-only and bounded. No BAR programming, bus mastering,
 # or interrupt routing is allowed in this first inventory-only stage.
@@ -424,38 +399,7 @@ for token in ("MADT_MAX_ENTRIES            4096", "MADT_MAX_PROCESSORS         6
 
     if token not in MADT_INFO:
         raise AssertionError(f"MADT inventory layout or bounds are missing: {token}")
-for token in ("0x43495041", "cmp eax, 44", "cmp eax, 0x00100000",
-              "add r13, r15", "add r10, rax", "jc .invalid",
-              "MADT_INFO.local_apic_address", "MADT_INFO.processor_count",
-              "MADT_INFO.ioapic_count", "MADT_INFO.iso_count", "MADT_INFO.nmi_count",
-              "MADT_FLAG_LAPIC_OVERRIDE", "MADT_FLAG_TRUNCATED",
-              "MADT_MAX_ENTRIES", "MADT_MAX_PROCESSORS", "MADT_MAX_IOAPICS", "MADT_MAX_ISO", "MADT_MAX_NMI"):
-
-    if token not in MADT:
-        raise AssertionError(f"MADT parser is missing bounds or topology field: {token}")
-for entry_type in (".local_apic:", ".io_apic:", ".interrupt_override:",
-                   ".local_apic_override:", ".local_x2apic:", ".nmi_source:",
-                   ".local_apic_nmi:", ".local_x2apic_nmi:"):
-
-    if entry_type not in MADT:
-        raise AssertionError(f"MADT parser does not handle {entry_type}")
-for entry_length in ("cmp byte [rbx + 1], 8", "cmp byte [rbx + 1], 12",
-                     "cmp byte [rbx + 1], 10", "cmp byte [rbx + 1], 6",
-                     "cmp byte [rbx + 1], 16"):
-    if entry_length not in MADT:
-        raise AssertionError(f"MADT parser is missing a record-length check: {entry_length}")
-for token in ("MADT_INFO_NMI_OFFSET", "mov dword [r8 + 0], 3",
-              "mov dword [r8 + 0], 4", "mov dword [r8 + 0], 10",
-              "mov dword [r8 + 8], 0xFFFFFFFF",
-              "mov edx, 0xFFFFFFFF           ; normalize broadcast target sentinel",
-              "MADT_MAX_NMI"):
-    if token not in MADT:
-        raise AssertionError(f"MADT NMI normalization or capacity handling is missing: {token}")
-for forbidden in ("out dx", "wrmsr", "mov [rax],", "mov [r8 + 0x10]"):
-    if forbidden in MADT:
-        raise AssertionError(f"MADT discovery unexpectedly configures hardware: {forbidden}")
-if "kernel/firmware/madt.asm" not in BUILD or "kernel-madt.o" not in BUILD:
-    raise AssertionError("MADT parser is not included in the kernel build")
+# The parser itself is Rust (kernel/rust/src/firmware/madt.rs, M644).
 if "madt_info_record:" not in KERNEL or "resb MADT_INFO_size" not in KERNEL:
     raise AssertionError("MADT summary record is not reserved in kernel BSS")
 
@@ -934,9 +878,6 @@ for token in (
 ):
     if token not in MEMORY_MAP and token not in MEMORY_INFO:
         raise AssertionError(f"UEFI memory-map validator is missing a required guard: {token}")
-for source, label in ((ACPI, "ACPI"),):
-    if "EXTERN uefi_acpi_range_valid" not in source or "call uefi_acpi_range_valid" not in source:
-        raise AssertionError(f"{label} parser does not validate firmware table ranges")
 for token in (
     "mov rdx, [r12 + BI_MEMORY_MAP]",
     "mov rcx, [r12 + BI_MEMORY_MAP_SIZE]",

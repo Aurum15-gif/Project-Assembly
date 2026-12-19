@@ -5,7 +5,6 @@ import struct
 import unittest
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = (ROOT / "kernel/firmware/madt.asm").read_text(encoding="utf-8")
 
 def valid_flags(value: int) -> bool:
     return not (value & 0xFFF0) and (value & 3) != 2 and ((value >> 2) & 3) != 2
@@ -72,11 +71,5 @@ class MadtReservedTests(unittest.TestCase):
         self.assertTrue(valid_table(make_table(bytes([0, 8, 0, 0]) + struct.pack("<I", 3))))
         self.assertTrue(valid_table(make_table(bytes([2, 10]) + bytes(6) + bytes([5, 0]))))
 
-    def test_assembly_contains_matching_validation(self):
-        for token in ("test dword [r12 + 40], 0xFFFFFFFE", "test edx, 0xFFFFFFFC",
-                      "cmp byte [rbx + 3], 0", "cmp word [rbx + 2], 0",
-                      "call .validate_interrupt_flags", "cmp byte [rbx + 5], 1",
-                      "cmp byte [rbx + 8], 1", "cmp word [rbx + 9], 0"):
-            self.assertIn(token, SOURCE)
 
 if __name__ == "__main__": unittest.main(verbosity=2)
