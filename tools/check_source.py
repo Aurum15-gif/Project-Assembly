@@ -2041,7 +2041,6 @@ print("Boot continuity: page-separated W^X kernel sections, read-only boot metad
 
 
 # ACPI MCFG parsing inventories PCIe ECAM windows without accessing device MMIO.
-MCFG = (ROOT / "kernel/firmware/mcfg.asm").read_text()
 MCFG_INFO = (ROOT / "include/mcfg_info.inc").read_text()
 if "%include \"include/mcfg_info.inc\"" not in KERNEL:
     raise AssertionError("Kernel does not include the MCFG_INFO layout")
@@ -2049,21 +2048,9 @@ if "extern mcfg_parse" not in KERNEL or "call mcfg_parse" not in KERNEL:
     raise AssertionError("MCFG parser is not integrated into kernel startup")
 if "MCFG_INFO_size != (MCFG_INFO_ALLOCATIONS_OFFSET + MCFG_MAX_ALLOCATIONS * MCFG_ALLOCATION_SIZE)" not in MCFG_INFO:
     raise AssertionError("MCFG_INFO layout is not compile-time constrained")
-for token in (
-    'cmp dword [r12], 0x4746434D', "cmp r15d, 44", "cmp r15d, 0x00100000",
-    "cmp qword [r12 + 36], 0", "test r8, 0xFFFFF", "cmp r11d, ebp",
-    "cmp dword [r14 + MCFG_ALLOCATION.reserved], 0", "add r9, rax",
-    "MCFG_MAX_ALLOCATIONS", "MCFG_FLAG_PARTIAL", "MCFG_FLAG_TRUNCATED",
-):
-    if token not in MCFG:
-        raise AssertionError(f"MCFG parser is missing bounded ECAM validation: {token}")
-if "kernel/firmware/mcfg.asm" not in BUILD or "kernel-mcfg.o" not in BUILD:
-    raise AssertionError("MCFG parser is not assembled and linked")
+# The parser itself is Rust (kernel/rust/src/firmware/mcfg.rs, M641).
 if "mcfg_info_record:" not in KERNEL or "resb MCFG_INFO_size" not in KERNEL:
     raise AssertionError("MCFG summary record is not reserved in kernel BSS")
-for forbidden in ("out dx", "wrmsr", "mov cr3", "invlpg"):
-    if forbidden in MCFG.lower():
-        raise AssertionError(f"MCFG metadata parser unexpectedly accesses hardware: {forbidden}")
 print("PCIe MCFG: checksum/range-validated 1 MiB-aligned ECAM window inventory; MMIO remains unmapped and untouched.")
 
 

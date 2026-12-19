@@ -1,0 +1,25 @@
+# M641 — Port the MCFG parser to Rust
+
+Rust port step 6 (ROADMAP.md, "Rust port").
+
+- kernel/firmware/mcfg.asm is replaced by kernel/rust/src/firmware/mcfg.rs:
+  same symbol (mcfg_parse), System V ABI and result (RAX = 0 on success,
+  1 on failure; nothing is written for a null output). Unchanged rules:
+  signature, 44..1 MiB length, non-wrapping extent, zero reserved field and
+  full checksum; MALFORMED-only summary on failure; per-record rejection of
+  zero, unaligned, inverted, reserved-nonzero or wrapping windows;
+  rejection of physical overlap and same-segment bus overlap; explicit
+  TRUNCATED|PARTIAL past 32 windows. All table reads are bounds-checked
+  little-endian reads, with no panic paths.
+- Toolchain: pinned Rust 1.97.0, and `-C relro-level=off` so external calls
+  (remaining NASM routines and LLVM's memset/memcpy for whole-record
+  stores) are direct PC-relative calls instead of GOT-indirect ones that
+  the relocation audit rejects. AGENTS.md records the rule.
+- Tests: Rust unit tests cover a single window, an empty list, every
+  malformed envelope (signature, checksum, short and ragged lengths,
+  reserved field, null input and output), rejected records followed by a
+  valid one, overlap rules and truncation. NASM source-text checks were
+  removed from check_source.py and test_mcfg.py; the Python reference
+  model stays. The caller in entry.asm is unchanged.
+
+Validation: exact-head GitHub Actions (no local checks, per AGENTS.md).

@@ -12,7 +12,6 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MCFG_SOURCE = (ROOT / "kernel/firmware/mcfg.asm").read_text(encoding="utf-8")
 MCFG_INFO = (ROOT / "include/mcfg_info.inc").read_text(encoding="utf-8")
 KERNEL_SOURCE = (ROOT / "kernel/entry.asm").read_text(encoding="utf-8")
 MAX_TABLE_LENGTH = 0x00100000
@@ -226,33 +225,13 @@ class McfgReferenceTests(unittest.TestCase):
         self.assertEqual(result.source_count, 0)
 
 
-class McfgAssemblyContractTests(unittest.TestCase):
+class McfgKernelContractTests(unittest.TestCase):
     def test_parser_is_integrated_into_kernel_startup_and_build(self) -> None:
         self.assertIn('%include "include/mcfg_info.inc"', KERNEL_SOURCE)
         self.assertIn("extern mcfg_parse", KERNEL_SOURCE)
         self.assertIn("call mcfg_parse", KERNEL_SOURCE)
         self.assertIn("MCFG_FLAG_PARTIAL", KERNEL_SOURCE)
         self.assertIn("serial_mcfg_partial", KERNEL_SOURCE)
-        build = (ROOT / "build.sh").read_text(encoding="utf-8")
-        self.assertIn("kernel/firmware/mcfg.asm", build)
-        self.assertIn('"$BUILD/obj/kernel-mcfg.o"', build)
-
-    def test_parser_enforces_mcfg_envelope_and_ecam_window_contract(self) -> None:
-        for token in (
-            'cmp dword [r12], 0x4746434D', "cmp r15d, 44",
-            "cmp r15d, 0x00100000", "cmp qword [r12 + 36], 0",
-            "test eax, MCFG_ALLOCATION_SIZE - 1", "test r8, 0xFFFFF",
-            "cmp r11d, ebp", "cmp dword [r14 + MCFG_ALLOCATION.reserved], 0",
-            "add r9, rax", "jc .reject_entry", "jb .reject_entry",
-            "MCFG_MAX_ALLOCATIONS", "MCFG_FLAG_TRUNCATED", "MCFG_FLAG_PARTIAL",
-        ):
-            self.assertIn(token, MCFG_SOURCE)
-
-    def test_parser_does_not_access_ecam_or_program_pci_hardware(self) -> None:
-        lower = MCFG_SOURCE.lower()
-        for forbidden in ("out dx", "out dx,", "wrmsr", "mov cr3", "invlpg"):
-            self.assertNotIn(forbidden, lower)
-        self.assertNotIn("PCI config mechanism", MCFG_SOURCE)
 
     def test_mcfg_info_layout_is_fixed_and_bounded(self) -> None:
         self.assertIn("MCFG_MAX_ALLOCATIONS       32", MCFG_INFO)

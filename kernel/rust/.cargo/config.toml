@@ -2,10 +2,15 @@
 # physical address, so every reference must be RIP-relative: tools/
 # check_relocations.py accepts only PC-relative relocations outside the
 # image header. PIE code generation treats every definition as local, so
-# no GOT or absolute relocations are needed.
+# no GOT or absolute relocations are needed. relro-level=off makes rustc
+# call external functions directly (PLT32) instead of through the GOT,
+# including the memset/memcpy calls LLVM emits for large copies; the kernel
+# is statically linked, so lld resolves them to direct calls and RELRO has
+# no meaning here.
 [target.x86_64-unknown-none]
 rustflags = [
     "-C", "relocation-model=pie",
+    "-C", "relro-level=off",
     "-C", "code-model=small",
     "-C", "force-frame-pointers=no",
 ]
