@@ -1,0 +1,27 @@
+# M636 — Rust kernel crate in the build; port pcie_ecam_width
+
+First step of the Rust port (ROADMAP.md, "Rust port").
+
+- kernel/rust: no_std crate `project-assembly-kernel`, toolchain pinned to
+  Rust 1.88.0 with the x86_64-unknown-none target (rust-toolchain.toml),
+  PIE code generation so every reference is RIP-relative, panic=abort,
+  LTO, no dependencies (Cargo.lock committed, builds use --locked).
+- build.sh builds the crate as a static library and links
+  $BUILD/obj/kernel-rust.a into both kernel links (flat image and the
+  relocation-preserving ELF); tools/check_build_manifest.py requires this.
+- CI installs the pinned toolchain with tools/install_rust_toolchain.sh as
+  its own gated step (rust-toolchain), reported and enforced like the
+  other required steps. `make check-boot` runs `cargo test` on the host.
+- Ported kernel/bus/pcie_ecam_width.asm to
+  kernel/rust/src/bus/pcie_ecam_width.rs. Same symbol
+  (pcie_ecam_validate_physical_address), System V ABI and behavior; it
+  returns 0/1 in all of RAX. CpuInfo mirrors include/cpu_info.inc with
+  compile-time size and offset assertions.
+- Tests: Rust unit tests cover the old reference-model cases and compare
+  the implementation with the reference rules for every CPUID leaf class,
+  every 8-bit width and each power-of-two address edge. The NASM
+  source-text checks for this module were removed from check_source.py and
+  test_ecam_physical_width.py; the Python reference model stays. The
+  caller (pcie_ecam_uc.asm) and the QEMU boot tests are unchanged.
+
+Validation: exact-head GitHub Actions (no local checks, per AGENTS.md).

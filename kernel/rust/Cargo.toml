@@ -1,0 +1,29 @@
+[package]
+name = "project-assembly-kernel"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Project Assembly kernel (Rust port of the NASM kernel modules)"
+
+[lib]
+name = "project_assembly_kernel"
+path = "src/lib.rs"
+# staticlib is linked into the flat kernel image by build.sh; rlib lets the
+# host unit tests (cargo test) link against the same code.
+crate-type = ["staticlib", "rlib"]
+# The crate is no_std outside unit tests; doctests would build it for the
+# host with an unwinding panic strategy, which a no_std staticlib cannot use.
+doctest = false
+
+[dependencies]
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+opt-level = 3
+lto = true
+codegen-units = 1
+debug = false
+overflow-checks = false

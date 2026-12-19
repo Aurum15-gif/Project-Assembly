@@ -1,0 +1,23 @@
+//! Project Assembly kernel, Rust port.
+//!
+//! This crate replaces the NASM kernel modules one at a time. It is linked
+//! as a static library into the same flat kernel image as the remaining
+//! NASM objects, so every exported function keeps the symbol name, System V
+//! AMD64 calling convention and observable behavior of the routine it
+//! replaces. See "Rust port" in ROADMAP.md.
+
+#![cfg_attr(not(test), no_std)]
+#![deny(unsafe_op_in_unsafe_fn)]
+
+pub mod bus;
+pub mod cpu_info;
+
+/// The kernel never unwinds. A panic is a kernel bug: stop this CPU.
+#[cfg(not(test))]
+#[panic_handler]
+fn panic(_info: &core::panic::PanicInfo) -> ! {
+    loop {
+        // SAFETY: `cli; hlt` only stops this processor; it touches no memory.
+        unsafe { core::arch::asm!("cli", "hlt", options(nomem, nostack)) };
+    }
+}

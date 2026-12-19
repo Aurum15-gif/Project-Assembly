@@ -164,7 +164,7 @@ class CiOutcomeTests(unittest.TestCase):
 
 class ScopedOutcomeTests(unittest.TestCase):
     def _outcomes(self, host, boot):
-        result = {step: ("skipped" if boot == "skipped" and host != "success" else "success") for step in ("bootstrap", "doctor", "native-build")}
+        result = {step: ("skipped" if boot == "skipped" and host != "success" else "success") for step in ("bootstrap", "doctor", "rust-toolchain", "native-build")}
         for step in ("audit", "boot-tests", "build-transaction", "firmware", "memory"):
             result[step] = host
         for step in ("qemu-boot", "qemu-user-write-return-test", "qemu-user-exit-status-test",

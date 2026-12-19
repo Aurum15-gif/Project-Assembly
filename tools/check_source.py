@@ -2090,26 +2090,8 @@ for forbidden in (r"\bin\s+", r"\bout\s+", r"\bmov\s+cr[0-4]\s*,", r"\binvlpg\b"
 print("PCIe ECAM: bounded physical-address derivation only; ECAM mapping and MMIO access remain disabled.")
 
 
-# ECAM address validation must reject addresses outside CPUID MAXPHYADDR.
-PCIE_ECAM_WIDTH = (ROOT / "kernel/bus/pcie_ecam_width.asm").read_text()
-if "kernel/bus/pcie_ecam_width.asm" not in BUILD or "kernel-pcie-ecam-width.o" not in BUILD:
-    raise AssertionError("PCIe ECAM physical-width validator is not assembled and linked")
-if BUILD.count('"$BUILD/obj/kernel-pcie-ecam-width.o"') != 3:
-    raise AssertionError("PCIe ECAM physical-width validator must be linked into both kernel outputs")
-for token in (
-    'GLOBAL pcie_ecam_validate_physical_address',
-    'pcie_ecam_validate_physical_address:',
-    'CPU_INFO.max_extended_leaf', '0x80000008',
-    'CPU_INFO.physical_address_bits', 'cmp ecx, 36', 'cmp ecx, 52',
-    'shl rax, cl', 'cmp rsi, rax', 'jae .invalid',
-):
-    if token not in PCIE_ECAM_WIDTH:
-        raise AssertionError(f"PCIe ECAM physical-width validation is missing bound: {token}")
-pcie_ecam_width_code = "\n".join(line.split(";", 1)[0] for line in PCIE_ECAM_WIDTH.splitlines())
-for forbidden in (r"\bin\s+", r"\bout\s+", r"\bmov\s+cr[0-4]\s*,", r"\binvlpg\b", r"\bwrmsr\b"):
-    if re.search(forbidden, pcie_ecam_width_code, re.IGNORECASE):
-        raise AssertionError(f"PCIe ECAM physical-width validator must not access hardware state: {forbidden}")
-print("PCIe ECAM: candidate address checked against CPUID MAXPHYADDR; MMIO remains unmapped and untouched.")
+# ECAM MAXPHYADDR validation moved to Rust (kernel/rust/src/bus/
+# pcie_ecam_width.rs, M636); its behavior is covered by cargo test.
 
 
 # PCIe ECAM UC aperture preflight binds a retained MCFG range to the live

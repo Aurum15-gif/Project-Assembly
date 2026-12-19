@@ -193,6 +193,15 @@ def audit_build_manifest(root: Path, build_text: str) -> list[str]:
         if unexpected:
             errors.append(f"linker references objects not produced by NASM for {tokens[0]}: " + ", ".join(unexpected))
 
+    rust_archive = "$BUILD/obj/kernel-rust.a"
+    if "cargo build --release --locked" not in build_text or "--target x86_64-unknown-none" not in build_text:
+        errors.append("build.sh does not build the pinned Rust kernel crate for x86_64-unknown-none")
+    if not (root / "kernel/rust/Cargo.toml").is_file() or not (root / "kernel/rust/rust-toolchain.toml").is_file():
+        errors.append("kernel/rust crate or its pinned rust-toolchain.toml is missing")
+    for tokens in elf_links:
+        if tokens.count(rust_archive) != 1:
+            errors.append(f"kernel link must include the Rust kernel archive exactly once: {' '.join(tokens)}")
+
     if not (root / "kernel/linker.ld").is_file():
         errors.append("kernel/linker.ld is missing")
     if 'python3 "$ROOT/tools/verify_artifacts.py"' not in build_text:

@@ -1,0 +1,11 @@
+# Kernel code generation. The flat kernel image is loaded at an arbitrary
+# physical address, so every reference must be RIP-relative: tools/
+# check_relocations.py accepts only PC-relative relocations outside the
+# image header. PIE code generation treats every definition as local, so
+# no GOT or absolute relocations are needed.
+[target.x86_64-unknown-none]
+rustflags = [
+    "-C", "relocation-model=pie",
+    "-C", "code-model=small",
+    "-C", "force-frame-pointers=no",
+]
