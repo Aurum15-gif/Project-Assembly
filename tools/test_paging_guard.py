@@ -478,6 +478,9 @@ class RustRegistryValidationTests(unittest.TestCase):
         cls.validate = cls.library.paging_guard_registry_validate_internal
         cls.validate.argtypes = []
         cls.validate.restype = ctypes.c_uint32
+        cls.check = cls.library.paging_aperture_check_range
+        cls.check.argtypes = [ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64]
+        cls.check.restype = ctypes.c_uint32
         cls.forget_root = cls.library.paging_guard_forget_root
         cls.forget_root.argtypes = [ctypes.c_uint64]
         cls.forget_root.restype = ctypes.c_uint32
@@ -1139,6 +1142,35 @@ class RustApertureRegistryValidationTests(unittest.TestCase):
         for index, row in enumerate(rows):
             self.rows[index] = row
 
+    def test_empty_registry_and_nonmatching_root_are_clear(self):
+        self.assertEqual(self.check(0x1000, 0x40000000, 0x1000), 0)
+        self.publish([self.valid_row()])
+        self.assertEqual(self.check(0x2000, 0x40000000, 0x1000), 0)
+
+    def test_partial_and_full_overlap_are_rejected_but_adjacent_ranges_are_clear(self):
+        self.publish([self.valid_row()])
+        self.assertEqual(self.check(0x1000, 0x40000000, 0x1000), 53)
+        self.assertEqual(self.check(0x1000, 0x3FFFF000, 0x2000), 53)
+        self.assertEqual(self.check(0x1000, 0x4FFFF000, 0x2000), 53)
+        self.assertEqual(self.check(0x1000, 0x3FFF0000, 0x10000), 0)
+        self.assertEqual(self.check(0x1000, 0x50000000, 0x1000), 0)
+
+    def test_invalid_query_and_wrapping_interval_return_input_error(self):
+        for root, base, length in (
+            (0, 0x40000000, 0x1000),
+            (0x1001, 0x40000000, 0x1000),
+            (0x1000, 0x40000000, 0),
+            (0x1000, U64_MAX - 0x7ff, 0x1000),
+        ):
+            with self.subTest(root=root, base=base, length=length):
+                self.assertEqual(self.check(root, base, length), 45)
+
+    def test_busy_and_corrupt_registries_return_registry_error(self):
+        self.state.value = 2
+        self.assertEqual(self.check(0x1000, 0x40000000, 0x1000), 55)
+        self.publish([self.valid_row(manifest_hash=self.manifest_address + 8)])
+        self.assertEqual(self.check(0x1000, 0x40000000, 0x1000), 55)
+
     def test_empty_registry_requires_zero_count(self):
         self.assertEqual(self.validate(), 1)
         self.count.value = 1
@@ -1240,6 +1272,9 @@ class GuardSourceContractTests(unittest.TestCase):
 
     def test_aperture_registry_validation_is_a_rust_export(self) -> None:
         self.assertIn("EXTERN paging_aperture_registry_validate_internal", PAGING_SPACE)
+        self.assertIn("EXTERN paging_aperture_check_range", PAGING_SPACE)
+        self.assertNotIn("paging_aperture_check_range:", PAGING_SPACE)
+        self.assertIn("fn paging_aperture_check_range(", APERTURE_REGISTRY_RUST)
         self.assertNotIn("paging_aperture_registry_validate_internal:", PAGING_SPACE)
         self.assertIn("fn paging_aperture_registry_validate_internal(", APERTURE_REGISTRY_RUST)
 

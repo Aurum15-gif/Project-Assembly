@@ -217,3 +217,60 @@ pub extern "sysv64" fn paging_aperture_registry_validate_internal() -> u32 {
     }
     1
 }
+
+
+const ERROR_INPUT: u32 = 45;
+const ERROR_RESERVED: u32 = 53;
+const ERROR_REGISTRY: u32 = 55;
+
+/// Check whether a root-scoped virtual interval intersects a reserved aperture.
+///
+/// RDI = root physical, RSI = virtual base, RDX = nonzero byte length.
+/// EAX = 0 when clear, 53 when reserved, 55 for corrupt registry, or 45
+/// for malformed input.
+#[no_mangle]
+pub extern "sysv64" fn paging_aperture_check_range(
+    root_physical: u64,
+    virtual_base: u64,
+    byte_length: u64,
+) -> u32 {
+    if root_physical == 0
+        || root_physical & 0xFFF != 0
+        || byte_length == 0
+    {
+        return ERROR_INPUT;
+    }
+    let Some(range_end) = virtual_base.checked_add(byte_length) else {
+        return ERROR_INPUT;
+    };
+
+    let (state_ptr, count_ptr, _, rows_ptr) = registry_storage();
+    // SAFETY: registry addresses refer to permanent, aligned statics. The
+    // state marker and count are read with volatile semantics like the NASM
+    // reader this function replaces.
+    let state = unsafe { read_volatile(state_ptr) };
+    if state == 0 {
+        return if unsafe { read_volatile(count_ptr) } == 0 {
+            0
+        } else {
+            ERROR_REGISTRY
+        };
+    }
+    if paging_aperture_registry_validate_internal() == 0 {
+        return ERROR_REGISTRY;
+    }
+
+    let count = unsafe { read_volatile(count_ptr) };
+    let rows = rows_ptr as *const PagingApertureRow;
+    for index in 0..count {
+        // SAFETY: the registry validator bounded count and verified each row.
+        let row = unsafe { read_volatile(rows.add(index as usize)) };
+        if row.root_physical != root_physical {
+            continue;
+        }
+        if range_end > row.virtual_base && virtual_base < row.virtual_end {
+            return ERROR_RESERVED;
+        }
+    }
+    0
+}

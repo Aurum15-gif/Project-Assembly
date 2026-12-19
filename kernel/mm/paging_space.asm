@@ -48,6 +48,7 @@ EXTERN paging_guard_check_range
 EXTERN paging_guard_validate_registry
 EXTERN paging_guard_forget_root
 EXTERN paging_aperture_registry_validate_internal
+EXTERN paging_aperture_check_range
 EXTERN paging_aperture_registry_state
 EXTERN paging_aperture_registry_count
 EXTERN paging_aperture_token_counter
@@ -76,7 +77,6 @@ EXTERN paging_space_validate_ledger
 SECTION .text
 GLOBAL paging_aperture_reserve
 GLOBAL paging_aperture_release
-GLOBAL paging_aperture_check_range
 GLOBAL paging_aperture_root_has_reservation
 GLOBAL paging_aperture_authorize_plan
 GLOBAL paging_aperture_authorize_commit
@@ -131,70 +131,8 @@ SECTION .text
 ; EAX=1 only for a structurally valid registry.
 ; paging_aperture_registry_validate_internal is implemented in Rust (kernel/rust/src/mm/aperture_registry.rs).
 
-paging_aperture_check_range:
-    test rdi, rdi
-    jz .apcheck_bad
-    test rdi, 0xFFF
-    jnz .apcheck_bad
-    test rdx, rdx
-    jz .apcheck_bad
-    mov rax, rsi
-    add rax, rdx
-    jc .apcheck_bad
-    push rbx
-    push r12
-    push r13
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rax
-    mov eax, [rel paging_aperture_registry_state]
-    test eax, eax
-    jnz .apcheck_initialized
-    cmp dword [rel paging_aperture_registry_count], 0
-    jne .apcheck_registry_error
-    xor eax, eax
-    jmp .apcheck_done
-.apcheck_initialized:
-    call paging_aperture_registry_validate_internal
-    test eax, eax
-    jz .apcheck_registry_error
-    xor ecx, ecx
-.apcheck_loop:
-    cmp ecx, [rel paging_aperture_registry_count]
-    jae .apcheck_clear
-    mov eax, ecx
-    imul rax, PAGING_APERTURE_ROW_size
-    lea rdx, [rel paging_aperture_registry_rows]
-    add rdx, rax
-    cmp [rdx + PAGING_APERTURE_ROW.root_physical], rbx
-    jne .apcheck_next
-    mov rax, [rdx + PAGING_APERTURE_ROW.virtual_base]
-    cmp r13, rax
-    jbe .apcheck_next
-    mov rax, [rdx + PAGING_APERTURE_ROW.virtual_end]
-    cmp r12, rax
-    jae .apcheck_next
-    mov eax, PAGING_APERTURE_ERROR_RESERVED
-    jmp .apcheck_done
-.apcheck_next:
-    inc ecx
-    jmp .apcheck_loop
-.apcheck_clear:
-    xor eax, eax
-    jmp .apcheck_done
-.apcheck_registry_error:
-    mov eax, PAGING_APERTURE_ERROR_REGISTRY
-.apcheck_done:
-    pop r13
-    pop r12
-    pop rbx
-    ret
-.apcheck_bad:
-    mov eax, PAGING_APERTURE_ERROR_INPUT
-    ret
+; paging_aperture_check_range is implemented in Rust (kernel/rust/src/mm/aperture_registry.rs).
 
-; RDI=root set, RSI=space info, RDX=space context, RCX=aperture base.
-; Returns EAX=status, RDX=opaque token on success.
 paging_aperture_reserve:
     test rdi, rdi
     jz .apreserve_input_nostack
