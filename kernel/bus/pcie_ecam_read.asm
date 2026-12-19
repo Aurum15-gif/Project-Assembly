@@ -15,6 +15,7 @@ DEFAULT REL
 %include "include/mmio_registry.inc"
 %include "include/pcie_ecam_auth.inc"
 
+EXTERN pcie_ecam_aperture
 EXTERN pcie_ecam_calculate_address
 EXTERN pcie_ecam_validate_uc_aperture
 EXTERN paging_capture_context
@@ -259,32 +260,14 @@ pcie_ecam_read32:
     cmp eax, 1
     jne .aperture_error
 
-    ; Derive and retain the exact half-open allocation interval.
-    mov eax, [rsp + 192]
-    shl rax, 4
-    lea r10, [r12 + MCFG_INFO.allocations]
-    add r10, rax
-    jc .invalid
-    mov rax, [r10 + MCFG_ALLOCATION.base_address]
+    ; Require a non-wrapping, half-open aperture before resolving the BDF.
+    mov rdi, r12
+    mov esi, [rsp + 192]
+    call pcie_ecam_aperture
     test rax, rax
     jz .invalid
-    test rax, 0xFFFFF
-    jnz .invalid
-    cmp dword [r10 + MCFG_ALLOCATION.reserved], 0
-    jne .invalid
-    mov [rsp + 96], rax             ; aperture physical base
-    movzx ecx, byte [r10 + MCFG_ALLOCATION.start_bus]
-    movzx edx, byte [r10 + MCFG_ALLOCATION.end_bus]
-    cmp ecx, edx
-    ja .invalid
-    sub edx, ecx
-    inc edx
-    shl rdx, 20
-    test rdx, rdx
-    jz .invalid
-    mov [rsp + 104], rdx            ; aperture byte length
-    add rax, rdx
-    jc .invalid
+    mov [rsp + 96], rax
+    mov [rsp + 104], rdx
 
     ; Resolve the requested BDF/register dword using the validated MCFG row.
     mov rdi, r12

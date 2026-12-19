@@ -5,7 +5,7 @@
 //! no page table or PCI state is touched.
 
 use crate::mcfg_info::{
-    McfgInfo, MCFG_FLAG_HAS_ALLOCATIONS, MCFG_FLAG_TABLE_VALID, MCFG_MAX_ALLOCATIONS,
+    McfgInfo, MCFG_FLAG_HAS_ALLOCATIONS, MCFG_FLAG_TABLE_VALID,
 };
 use crate::memory_info::{MemoryMapInfo};
 use crate::memory_ownership::{aligned_record, inventory_arrays, mmio_owner_count, reservations_clear};
@@ -16,22 +16,10 @@ fn complete_mcfg_window(mcfg: &McfgInfo, index: u32) -> Option<(u64, u64)> {
     if mcfg.flags != MCFG_FLAG_TABLE_VALID | MCFG_FLAG_HAS_ALLOCATIONS {
         return None;
     }
-    let count = mcfg.entry_count;
-    if count == 0 || count as usize > MCFG_MAX_ALLOCATIONS {
+    if mcfg.entry_count != mcfg.source_count || mcfg.rejected_count != 0 {
         return None;
     }
-    if count != mcfg.source_count || mcfg.rejected_count != 0 || index >= count {
-        return None;
-    }
-    let allocation = mcfg.allocations.get(index as usize)?;
-    let base = allocation.base_address;
-    if base == 0 || base & 0xF_FFFF != 0 {
-        return None;
-    }
-    if allocation.start_bus > allocation.end_bus || allocation.reserved != 0 {
-        return None;
-    }
-    let length = (u64::from(allocation.end_bus - allocation.start_bus) + 1) << 20;
+    let (base, length) = mcfg.aperture(index)?;
     Some((base, base.checked_add(length)?))
 }
 

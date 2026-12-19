@@ -1,0 +1,7 @@
+M651 — Common ECAM aperture calculation
+
+The reader obtains the checked base and byte length from Rust. Authorization,
+ownership and UC validation share the same row and bus span checks, retaining
+their own inventory requirements and inclusive or exclusive end checks.
+Host tests cover nonzero row selection, reversed and single-bus ranges, excess
+count and an exclusive end that would wrap. Exact-head Actions pending.
