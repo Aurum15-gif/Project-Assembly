@@ -167,8 +167,10 @@ the initiating CPU retains that lock while collecting acknowledgements.
 
 Completion requires every target generation to match its acknowledgement.
 A transport failure or timeout leaves the exact generation and target mask
-pending. `paging_smp_tlb_shootdown_poll` can retry delivery and collect late
-acknowledgements. A malformed mailbox, ownership/root mismatch, or invalidation
+pending. Rust entry point `paging_smp_tlb_shootdown_poll` collects late
+acknowledgements before retrying remote targets. Only matching request and
+acknowledgement generations on valid, present, online CPUs count. A timeout
+or failed resend retains the barrier and partial acknowledgement mask. A malformed mailbox, ownership/root mismatch, or invalidation
 failure poisons the coordinator. Pending or poisoned state blocks further
 mapping publication, root-inventory mutation, allocator claim, and page release.
 There is deliberately no automatic timeout recovery that assumes a CPU has
