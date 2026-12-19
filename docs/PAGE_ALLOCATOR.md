@@ -253,6 +253,11 @@ still uses the shared path. The second unmap removes the final leaf and
 reclaims the complete empty child-table chain through
 `page_allocator_mapping_table_release`.
 
+The Rust callbacks in `mm::allocator_tables` check the 32-byte cookie,
+capacity, count and slot-array extent before allocation or rollback. A
+failed allocator call leaves the journal unchanged. Process-root teardown
+releases one page directly without consuming a journal slot.
+
 The table callback releases only `PAGE_OWNER_PAGE_TABLE` pages and updates
 the mapping smoke's LIFO table journal. On success the journal count and every
 journal slot are zero, the address-space ledger count is zero, the release

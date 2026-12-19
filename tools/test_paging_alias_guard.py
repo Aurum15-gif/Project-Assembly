@@ -627,18 +627,6 @@ class AliasGuardSourceContractTests(unittest.TestCase):
         self.assertIn("cmp [r15 + PAGE_ACCESS_INFO.mapping_count], ecx", refresh)
         self.assertIn("PAGE_ACCESS_INFO.allocator_generation", refresh)
 
-        allocate = PAGE_ALLOCATOR.split("page_allocator_mapping_table_allocate:", 1)[1].split(
-            "page_allocator_mapping_table_release:", 1
-        )[0]
-        release = PAGE_ALLOCATOR.split("page_allocator_mapping_table_release:", 1)[1].split(
-            "page_allocator_mapping_refresh_access:", 1
-        )[0]
-        self.assertIn("mov [rdx + rcx * 8], rax", allocate)
-        self.assertIn("inc dword [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]", allocate)
-        self.assertIn("dec ecx", release)
-        self.assertIn("cmp [rdx + rcx * 8], rbp", release)
-        self.assertIn("mov qword [rdx + rcx * 8], 0", release)
-
     def test_firmware_group_runs_reference_and_source_contract_suite(self) -> None:
         self.assertIn("python3 tools/test_paging_alias_guard.py", MAKEFILE)
         self.assertIn("tools/test_paging_alias_guard.py", MAKEFILE)

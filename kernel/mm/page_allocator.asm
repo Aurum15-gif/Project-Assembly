@@ -70,10 +70,9 @@ GLOBAL page_allocator_validate_table_owner_claim
 GLOBAL page_allocator_validate_mapping_owner
 GLOBAL page_allocator_mapping_resolve_writable_alias
 GLOBAL page_allocator_mapping_resolve_direct_alias
-GLOBAL page_allocator_mapping_table_allocate
-GLOBAL page_allocator_mapping_table_release
+EXTERN page_allocator_mapping_table_allocate
+EXTERN page_allocator_mapping_table_release
 GLOBAL page_allocator_mapping_resolve_direct_alias_one
-GLOBAL page_allocator_process_root_release
 GLOBAL page_allocator_validate_mapping_owner_claim
 GLOBAL page_allocator_mapping_refresh_access
 GLOBAL page_allocator_inactive_mapping_data_base
@@ -3129,131 +3128,6 @@ page_allocator_validate_mapping_owner_claim:
     pop r12
     pop rbp
     pop rbx
-    ret
-
-; Root-set finalizer callback. It is called with IF=0 and the global mutation
-; lock held; release the exact empty PAGE_OWNER_PAGE_TABLE root page directly.
-; RDI=root PA, RSI=owner, RDX=allocator info -> EAX=1/0.
-page_allocator_process_root_release:
-    cmp esi, PAGE_OWNER_PAGE_TABLE
-    jne .process_root_release_bad
-    mov r8, rdi
-    mov rdi, rdx
-    mov rsi, r8
-    mov edx, 1
-    mov ecx, PAGE_OWNER_PAGE_TABLE
-    jmp page_allocator_release
-.process_root_release_bad:
-    xor eax, eax
-    ret
-
-; Table-page callbacks used by paging_commit_map_full. The backend holds the
-; shared mutation lock throughout both callbacks.
-page_allocator_mapping_table_allocate:
-    cmp edi, PAGE_OWNER_PAGE_TABLE
-    jne .table_alloc_bad_nostack
-    test rsi, rsi
-    jz .table_alloc_bad_nostack
-    test rsi, 7
-    jnz .table_alloc_bad_nostack
-    push rbx
-    sub rsp, 16
-    mov rbx, rsi
-    cmp dword [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.flags], PAGE_ALLOCATOR_TABLE_COOKIE_VALID
-    jne .table_alloc_bad
-    cmp dword [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.reserved], 0
-    jne .table_alloc_bad
-    mov eax, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity]
-    test eax, eax
-    jz .table_alloc_bad
-    cmp eax, PAGE_ALLOCATOR_MAPPING_MAX_TABLES
-    ja .table_alloc_bad
-    mov edx, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]
-    cmp edx, eax
-    jae .table_alloc_bad
-    mov rax, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_pages_pointer]
-    test rax, rax
-    jz .table_alloc_bad
-    test rax, 7
-    jnz .table_alloc_bad
-    cmp qword [rax + rdx * 8], 0
-    jne .table_alloc_bad
-    mov rdi, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.allocator_info]
-    mov esi, 1
-    mov edx, 1
-    mov ecx, PAGE_OWNER_PAGE_TABLE
-    lea r8, [rsp]
-    call page_allocator_allocate
-    cmp eax, 1
-    jne .table_alloc_bad
-    mov rax, [rsp]
-    mov ecx, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]
-    mov rdx, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_pages_pointer]
-    mov [rdx + rcx * 8], rax
-    inc dword [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]
-    mov rdx, rax
-    mov eax, 1
-    jmp .table_alloc_return
-.table_alloc_bad:
-    xor eax, eax
-    xor edx, edx
-.table_alloc_return:
-    add rsp, 16
-    pop rbx
-    ret
-.table_alloc_bad_nostack:
-    xor eax, eax
-    xor edx, edx
-    ret
-
-page_allocator_mapping_table_release:
-    cmp esi, PAGE_OWNER_PAGE_TABLE
-    jne .table_release_bad_nostack
-    test rdx, rdx
-    jz .table_release_bad_nostack
-    test rdx, 7
-    jnz .table_release_bad_nostack
-    push rbx
-    push rbp
-    sub rsp, 8
-    mov rbp, rdi
-    mov rbx, rdx
-    cmp dword [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.flags], PAGE_ALLOCATOR_TABLE_COOKIE_VALID
-    jne .table_release_bad
-    cmp dword [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.reserved], 0
-    jne .table_release_bad
-    mov ecx, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]
-    test ecx, ecx
-    jz .table_release_bad
-    dec ecx
-    mov rdx, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_pages_pointer]
-    test rdx, rdx
-    jz .table_release_bad
-    cmp [rdx + rcx * 8], rbp
-    jne .table_release_bad
-    mov rdi, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.allocator_info]
-    mov rsi, rbp
-    mov edx, 1
-    mov ecx, PAGE_OWNER_PAGE_TABLE
-    call page_allocator_release
-    cmp eax, 1
-    jne .table_release_bad
-    mov ecx, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]
-    dec ecx
-    mov [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count], ecx
-    mov rdx, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_pages_pointer]
-    mov qword [rdx + rcx * 8], 0
-    mov eax, 1
-    jmp .table_release_return
-.table_release_bad:
-    xor eax, eax
-.table_release_return:
-    add rsp, 8
-    pop rbp
-    pop rbx
-    ret
-.table_release_bad_nostack:
-    xor eax, eax
     ret
 
 ; Rebase PAGE_ACCESS_INFO and register every still-owned page whose active-root

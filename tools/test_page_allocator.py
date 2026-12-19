@@ -437,8 +437,6 @@ def test_inactive_mapping_smoke_contract() -> None:
     assert "%if PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT_size != 32" in abi
     for token in (
         "page_allocator_mapping_resolve_writable_alias:",
-        "page_allocator_mapping_table_allocate:",
-        "page_allocator_mapping_table_release:",
         "page_allocator_mapping_refresh_access:",
     ):
         assert token in source, token
