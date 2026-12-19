@@ -65,6 +65,7 @@ FADT parser; M643 ports ACPI discovery; M644 ports the MADT parser; M645 ports C
 enumeration and the NVMe PCI helpers. M647 ports ECAM resource authorization.
 M650 checks the live ECAM claim against the exact requested aperture in Rust.
 M656 moves UEFI descriptor classification, range storage and byte totals to Rust.
+M658 ports AML package lengths and NameStrings, keeping the carry-flag adapters.
 
 ## Stage 3 implementation sequence
 

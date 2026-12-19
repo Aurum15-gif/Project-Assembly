@@ -77,15 +77,15 @@ class AbiAuditTests(unittest.TestCase):
         )
         self.assertIsNone(call)
 
-    def test_aml_namestring_unwinds_without_clobbering_carry(self) -> None:
+    def test_aml_namestring_unwinds_before_setting_carry(self) -> None:
         source = (ROOT / "kernel/firmware/aml.asm").read_text(encoding="utf-8")
         start = source.index("aml_parse_namestring:")
         end = source.index("; aml_walk_package_terms", start)
         body = source[start:end]
-        self.assertIn("sub rsp, 8", body)
-        self.assertEqual(body.count("call .validate_name_char"), 3)
-        self.assertEqual(body.count("lea rsp, [rsp + 8]"), 3)
-        self.assertNotIn("add rsp, 8", body)
+        self.assertLess(body.index("sub rsp, 8"), body.index("call aml_name_end"))
+        self.assertLess(body.index("call aml_name_end"), body.index("add rsp, 8"))
+        self.assertIn("cmp rax, 1\n    ret", body)
+        self.assertLess(body.index("add rsp, 8"), body.index("cmp rax, 1"))
 
 
 if __name__ == "__main__":

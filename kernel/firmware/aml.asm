@@ -10,6 +10,9 @@ DEFAULT REL
 %include "include/acpi_info.inc"
 %include "include/fadt_info.inc"
 
+EXTERN aml_package_fields
+EXTERN aml_name_end
+
 GLOBAL aml_decode_pkg_length
 GLOBAL aml_parse_namestring
 GLOBAL aml_walk_package_terms
@@ -25,73 +28,21 @@ SECTION .text
 ; Caller supplies an already validated and mapped enclosing byte range.
 
 aml_decode_pkg_length:
-    xor eax, eax
-    xor edx, edx
-    xor r8d, r8d
-    xor r9d, r9d
-
-    test rdi, rdi
+    ; Preserve the base and adapt Rust's SysV pair to the walker registers.
+    push rdi
+    call aml_package_fields
+    pop rdi
+    test eax, eax
     jz .invalid
-    test rsi, rsi
-    jz .invalid
-    cmp rdi, rsi
-    jae .invalid
-
-    mov r10, rsi
-    sub r10, rdi
-    movzx ecx, byte [rdi]
-    mov edx, ecx
-    shr edx, 6
-    inc edx
-    cmp r10, rdx
-    jb .invalid
-
-    mov eax, ecx
-    cmp edx, 1
-    jne .multi_byte
-    and eax, 0x3F
-    jmp .length_ready
-
-.multi_byte:
-    test ecx, 0x30                  ; reserved PkgLength lead bits must be zero
-    jnz .invalid
-    and eax, 0x0F
-    mov r8d, 1
-.decode_more:
-    cmp r8d, edx
-    jae .length_ready
-    movzx r10d, byte [rdi + r8]
-    mov ecx, r8d
-    dec ecx
-    shl ecx, 3
-    add ecx, 4
-    shl r10, cl
-    or eax, r10d
-    inc r8d
-    jmp .decode_more
-
-.length_ready:
-    cmp eax, edx
-    jb .invalid
-    mov r8, rdi
-    add r8, rdx
-    jc .invalid
-    mov r9, rdi
-    add r9, rax
-    jc .invalid
-    cmp r9, rsi
-    ja .invalid
+    lea r8, [rdi + rdx]
+    lea r9, [rdi + rax]
     clc
     ret
-
 .invalid:
-    xor eax, eax
-    xor edx, edx
     xor r8d, r8d
     xor r9d, r9d
     stc
     ret
-
 
 ; aml_parse_namestring(RDI=start, RSI=exclusive end)
 ;   CF=0: RAX=first byte after a valid AML NameString.
@@ -100,128 +51,12 @@ aml_decode_pkg_length:
 ; MultiNamePrefix. It validates NameSeg characters and all byte ranges.
 
 aml_parse_namestring:
-    ; Entry RSP is 8 mod 16 under the System V AMD64 ABI. This routine
-    ; calls a local validator, so align the call site and unwind with LEA
-    ; (not ADD) to preserve the returned carry flag.
     sub rsp, 8
-    mov r8, rdi
-    test r8, r8
-    jz .invalid
-    test rsi, rsi
-    jz .invalid
-    cmp r8, rsi
-    jae .invalid
-
-    movzx eax, byte [r8]
-    cmp al, 0x5C                    ; RootChar
-    je .root_prefix
-    cmp al, 0x5E                    ; ParentPrefixChar
-    jne .name_form
-.parent_prefixes:
-    cmp r8, rsi
-    jae .invalid
-    cmp byte [r8], 0x5E
-    jne .name_form
-    inc r8
-    jmp .parent_prefixes
-.root_prefix:
-    inc r8
-
-.name_form:
-    cmp r8, rsi
-    jae .invalid
-    movzx eax, byte [r8]
-    test al, al                     ; NullName
-    jz .null_name
-    cmp al, 0x2E                    ; DualNamePrefix
-    je .dual_name
-    cmp al, 0x2F                    ; MultiNamePrefix
-    je .multi_name
-    mov r9d, 1                      ; single NameSeg
-    jmp .segments
-
-.dual_name:
-    inc r8
-    mov r9d, 2
-    jmp .segments
-
-.multi_name:
-    inc r8
-    cmp r8, rsi
-    jae .invalid
-    movzx r9d, byte [r8]
-    test r9d, r9d
-    jz .invalid
-    inc r8
-    jmp .segments
-
-.segments:
-    ; AML NameSeg uses uppercase ASCII A-Z or underscore as its lead, then
-    ; uppercase A-Z, digits, or underscore for the remaining three bytes.
-.segment_loop:
-    mov rcx, rsi
-    sub rcx, r8
-    cmp rcx, 4
-    jb .invalid
-
-    movzx eax, byte [r8]
-    cmp al, '_'
-    je .lead_valid
-    cmp al, 'A'
-    jb .invalid
-    cmp al, 'Z'
-    ja .invalid
-.lead_valid:
-    movzx eax, byte [r8 + 1]
-    call .validate_name_char
-    jc .invalid
-    movzx eax, byte [r8 + 2]
-    call .validate_name_char
-    jc .invalid
-    movzx eax, byte [r8 + 3]
-    call .validate_name_char
-    jc .invalid
-
-    add r8, 4
-    dec r9d
-    jnz .segment_loop
-    mov rax, r8
-    clc
-    lea rsp, [rsp + 8]
+    call aml_name_end
+    add rsp, 8
+    ; Convert the null sentinel to carry after unwinding the stack.
+    cmp rax, 1
     ret
-
-.null_name:
-    inc r8
-    mov rax, r8
-    clc
-    lea rsp, [rsp + 8]
-    ret
-
-.validate_name_char:
-    cmp al, '_'
-    je .char_valid
-    cmp al, '0'
-    jb .char_upper
-    cmp al, '9'
-    jbe .char_valid
-.char_upper:
-    cmp al, 'A'
-    jb .char_invalid
-    cmp al, 'Z'
-    ja .char_invalid
-.char_valid:
-    clc
-    ret
-.char_invalid:
-    stc
-    ret
-
-.invalid:
-    xor eax, eax
-    stc
-    lea rsp, [rsp + 8]
-    ret
-
 
 ; aml_walk_package_terms(RDI=TermList start, RSI=exclusive end, RDX=AML_WALK_INFO*)
 ;   CF=0: ABI accepted; inspect AML_WALK_INFO.status for completion state.

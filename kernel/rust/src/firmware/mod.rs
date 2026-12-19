@@ -1,6 +1,7 @@
 //! ACPI and UEFI firmware table parsers.
 
 pub mod acpi;
+pub mod aml;
 pub mod bytes;
 pub mod fadt;
 pub mod inventory;
