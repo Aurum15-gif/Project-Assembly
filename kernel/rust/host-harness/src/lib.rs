@@ -14,13 +14,115 @@ pub mod ext4_extents;
 #[path = "../../src/mm/bucket_delta.rs"]
 pub mod bucket_delta;
 
+#[path = "../../src/mm/records.rs"]
+pub mod records;
+
 #[path = "../../src/mm/guard_canonical.rs"]
 pub mod guard_canonical;
 
 #[path = "../../src/mm/guard_ledger.rs"]
 pub mod guard_ledger;
 
+#[path = "../../src/mm/guard_registry.rs"]
+pub mod guard_registry;
+
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo) -> ! {
     loop {}
+}
+
+
+// Host-harness substitute for the assembly lock-ownership query used by
+// paging_guard_forget_root. Tests explicitly control this flag; production
+// kernel code resolves the same symbol from kernel/mm/paging_smp.asm.
+#[no_mangle]
+pub static mut paging_guard_host_lock_owned: u32 = 0;
+
+#[no_mangle]
+pub extern "sysv64" fn paging_global_lock_is_owned() -> u32 {
+    // SAFETY: tests serialize access to this host-only lock-state word.
+    unsafe {
+        core::ptr::read_volatile(core::ptr::addr_of!(paging_guard_host_lock_owned))
+    }
+}
+
+
+// Deterministic host substitutes for the assembly/platform calls used by the
+// AP guard reservation and release entry points. These symbols exist only in
+// this harness; the kernel resolves them from the paging and aperture modules.
+#[no_mangle]
+pub static mut paging_guard_host_lock_available: u32 = 1;
+#[no_mangle]
+pub static mut paging_guard_host_pair_status: u32 = 0;
+#[no_mangle]
+pub static mut paging_guard_host_ledger_status: u32 = 0;
+#[no_mangle]
+pub static mut paging_guard_host_aperture_status: u32 = 0;
+#[no_mangle]
+pub static mut paging_guard_host_walk_present_va: u64 = 0;
+
+#[no_mangle]
+pub extern "sysv64" fn paging_global_lock_try_acquire() -> u32 {
+    // SAFETY: host tests serialize calls and explicitly control both words.
+    unsafe {
+        let available = core::ptr::read_volatile(core::ptr::addr_of!(paging_guard_host_lock_available));
+        let owned = core::ptr::read_volatile(core::ptr::addr_of!(paging_guard_host_lock_owned));
+        if available == 0 || owned != 0 {
+            return 0;
+        }
+        core::ptr::write_volatile(core::ptr::addr_of_mut!(paging_guard_host_lock_owned), 1);
+    }
+    1
+}
+
+#[no_mangle]
+pub extern "sysv64" fn paging_global_lock_release() {
+    // SAFETY: the host shim only clears its own serialized test lock word.
+    unsafe {
+        core::ptr::write_volatile(core::ptr::addr_of_mut!(paging_guard_host_lock_owned), 0);
+    }
+}
+
+#[no_mangle]
+pub extern "sysv64" fn paging_space_validate_pair(_space_info: u64, _context: u64) -> u32 {
+    // SAFETY: host tests serialize access to the configurable status word.
+    unsafe {
+        core::ptr::read_volatile(core::ptr::addr_of!(paging_guard_host_pair_status))
+    }
+}
+
+#[no_mangle]
+pub extern "sysv64" fn paging_space_validate_ledger(_space_info: u64, _context: u64) -> u32 {
+    // SAFETY: host tests serialize access to the configurable status word.
+    unsafe {
+        core::ptr::read_volatile(core::ptr::addr_of!(paging_guard_host_ledger_status))
+    }
+}
+
+#[no_mangle]
+pub extern "sysv64" fn paging_aperture_check_range(_root: u64, _base: u64, _length: u64) -> u32 {
+    // SAFETY: host tests serialize access to the configurable status word.
+    unsafe {
+        core::ptr::read_volatile(core::ptr::addr_of!(paging_guard_host_aperture_status))
+    }
+}
+
+#[no_mangle]
+pub extern "sysv64" fn paging_walk_virtual(
+    _paging_info: u64,
+    virtual_address: u64,
+    _resolver: u64,
+    _resolver_cookie: u64,
+    _result: u64,
+) -> u32 {
+    // SAFETY: host tests serialize access to the configured present leaf.
+    let present = unsafe {
+        core::ptr::read_volatile(core::ptr::addr_of!(paging_guard_host_walk_present_va))
+    };
+    if present != 0 && present == virtual_address { 0 } else { 7 }
+}
+
+#[no_mangle]
+pub extern "sysv64" fn paging_space_checked_table_resolver(_table: u64, _context: u64) -> u64 {
+    0x100000
 }

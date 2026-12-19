@@ -23,6 +23,7 @@ U64_MAX = (1 << 64) - 1
 OWNER_AP_STACK = 1
 
 PAGING_SPACE = (ROOT / "kernel/mm/paging_space.asm").read_text(encoding="utf-8")
+GUARD_REGISTRY_RUST = (ROOT / "kernel/rust/src/mm/guard_registry.rs").read_text(encoding="utf-8")
 AP_RESOURCES = (ROOT / "kernel/cpu/ap_trampoline_resources.asm").read_text(encoding="utf-8")
 PAGING_ABI = (ROOT / "include/paging_guard.inc").read_text(encoding="utf-8")
 PAGING_INC = (ROOT / "include/paging.inc").read_text(encoding="utf-8")
@@ -466,42 +467,644 @@ class RustLedgerRangeTests(unittest.TestCase):
         self.assertEqual(self.call([(0x4000, U64_MAX // PAGE + 1)], 0x8000, PAGE), 0)
 
 
+class RustRegistryValidationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        cls.validate = None
+        if cls.library is None:
+            return
+        cls.validate = cls.library.paging_guard_registry_validate_internal
+        cls.validate.argtypes = []
+        cls.validate.restype = ctypes.c_uint32
+        cls.forget_root = cls.library.paging_guard_forget_root
+        cls.forget_root.argtypes = [ctypes.c_uint64]
+        cls.forget_root.restype = ctypes.c_uint32
+        cls.lock_owned = ctypes.c_uint32.in_dll(cls.library, "paging_guard_host_lock_owned")
+        cls.public_validate = cls.library.paging_guard_validate_registry
+        cls.public_validate.argtypes = []
+        cls.public_validate.restype = ctypes.c_uint32
+
+        class Range(ctypes.Structure):
+            _fields_ = [
+                ("root_physical", ctypes.c_uint64),
+                ("guard_virtual_base", ctypes.c_uint64),
+                ("stack_virtual_base", ctypes.c_uint64),
+                ("stack_page_count", ctypes.c_uint64),
+                ("launch_generation", ctypes.c_uint64),
+                ("apic_id", ctypes.c_uint32),
+                ("owner_id", ctypes.c_uint32),
+                ("virtual_address_bits", ctypes.c_uint32),
+                ("flags", ctypes.c_uint32),
+                ("reserved", ctypes.c_uint32),
+                ("reserved2", ctypes.c_uint32),
+            ]
+        cls.Range = Range
+        cls.state = ctypes.c_uint32.in_dll(cls.library, "paging_guard_registry_state")
+        cls.count = ctypes.c_uint32.in_dll(cls.library, "paging_guard_registry_count")
+        cls.generation = ctypes.c_uint64.in_dll(cls.library, "paging_guard_registry_generation")
+        cls.rows = (Range * MAX_RANGES).in_dll(cls.library, "paging_guard_registry_rows")
+
+    def setUp(self):
+        if self.validate is None:
+            self.skipTest("native x86-64 Linux Rust host harness is required")
+        self.state.value = 0
+        self.count.value = 0
+        self.generation.value = 0
+        self.lock_owned.value = 0
+        for index in range(MAX_RANGES):
+            self.rows[index] = self.Range()
+
+    def valid_row(self, **changes):
+        values = dict(
+            root_physical=0x1000,
+            guard_virtual_base=0x400000,
+            stack_virtual_base=0x401000,
+            stack_page_count=2,
+            launch_generation=9,
+            apic_id=2,
+            owner_id=OWNER_AP_STACK,
+            virtual_address_bits=48,
+            flags=1,
+            reserved=0,
+            reserved2=0,
+        )
+        values.update(changes)
+        return self.Range(**values)
+
+    def publish(self, rows):
+        self.state.value = 1
+        self.count.value = len(rows)
+        self.generation.value = 1
+        for index, row in enumerate(rows):
+            self.rows[index] = row
+
+    def test_public_validation_entry_matches_internal_validator(self):
+        self.assertEqual(self.public_validate(), self.validate())
+        self.state.value = 2
+        self.assertEqual(self.public_validate(), self.validate())
+
+    def test_empty_registry_requires_zero_count_and_generation(self):
+        self.assertEqual(self.validate(), 1)
+        self.count.value = 1
+        self.assertEqual(self.validate(), 0)
+        self.count.value = 0
+        self.generation.value = 1
+        self.assertEqual(self.validate(), 0)
+
+    def test_valid_rows_and_root_scoped_disjointness(self):
+        first = self.valid_row()
+        self.publish([first])
+        self.assertEqual(self.validate(), 1)
+
+        adjacent = self.valid_row(
+            guard_virtual_base=0x403000,
+            stack_virtual_base=0x404000,
+            stack_page_count=1,
+        )
+        self.publish([first, adjacent])
+        self.assertEqual(self.validate(), 1)
+
+        overlap = self.valid_row(
+            guard_virtual_base=0x402000,
+            stack_virtual_base=0x403000,
+            stack_page_count=1,
+        )
+        self.publish([first, overlap])
+        self.assertEqual(self.validate(), 0)
+
+        other_root = self.valid_row(root_physical=0x2000)
+        self.publish([first, other_root])
+        self.assertEqual(self.validate(), 1)
+
+    def test_valid_five_level_upper_half_range(self):
+        high = 0xFF00000000000000
+        self.publish([self.valid_row(
+            guard_virtual_base=high,
+            stack_virtual_base=high + PAGE,
+            stack_page_count=2,
+            virtual_address_bits=57,
+        )])
+        self.assertEqual(self.validate(), 1)
+
+    def test_invalid_registry_state_and_capacity_fail_closed(self):
+        self.state.value = 2
+        self.assertEqual(self.validate(), 0)
+        self.state.value = 3
+        self.assertEqual(self.validate(), 0)
+        self.state.value = 1
+        self.count.value = MAX_RANGES + 1
+        self.generation.value = 1
+        self.assertEqual(self.validate(), 0)
+        self.count.value = 0
+        self.generation.value = 0
+        self.assertEqual(self.validate(), 0)
+
+    def test_forget_root_requires_owned_lock_and_aligned_root(self):
+        self.publish([self.valid_row()])
+        self.assertEqual(self.forget_root(0x1000), 0)
+        self.assertEqual(self.forget_root(0x1001), 0)
+        self.assertEqual(self.count.value, 1)
+        self.lock_owned.value = 1
+        self.assertEqual(self.forget_root(0x1000), 1)
+        self.assertEqual(self.count.value, 0)
+        self.assertEqual(self.generation.value, 2)
+        self.assertEqual(self.state.value, 1)
+
+    def test_forget_root_compacts_rows_and_preserves_other_roots(self):
+        first = self.valid_row()
+        second = self.valid_row(
+            guard_virtual_base=0x403000,
+            stack_virtual_base=0x404000,
+            stack_page_count=1,
+            launch_generation=10,
+        )
+        other = self.valid_row(root_physical=0x2000)
+        self.publish([first, second, other])
+        self.lock_owned.value = 1
+        self.assertEqual(self.forget_root(0x1000), 1)
+        self.assertEqual(self.count.value, 1)
+        self.assertEqual(self.rows[0].root_physical, 0x2000)
+        self.assertEqual(self.generation.value, 3)
+        self.assertEqual(self.validate(), 1)
+
+    def test_forget_root_generation_overflow_is_atomic(self):
+        self.publish([self.valid_row()])
+        self.generation.value = U64_MAX
+        self.lock_owned.value = 1
+        self.assertEqual(self.forget_root(0x1000), 0)
+        self.assertEqual(self.state.value, 1)
+        self.assertEqual(self.count.value, 1)
+        self.assertEqual(self.generation.value, U64_MAX)
+        self.assertEqual(self.rows[0].root_physical, 0x1000)
+
+    def test_forget_root_without_matching_rows_is_idempotent(self):
+        self.publish([self.valid_row(root_physical=0x2000)])
+        self.lock_owned.value = 1
+        self.assertEqual(self.forget_root(0x1000), 1)
+        self.assertEqual(self.count.value, 1)
+        self.assertEqual(self.generation.value, 1)
+
+    def test_malformed_rows_fail_closed(self):
+        invalid = (
+            {"root_physical": 0},
+            {"root_physical": 0x1001},
+            {"guard_virtual_base": 0x400001},
+            {"stack_virtual_base": 0x402000},
+            {"stack_page_count": 0},
+            {"stack_page_count": 17},
+            {"launch_generation": 0},
+            {"owner_id": OWNER_AP_STACK + 1},
+            {"virtual_address_bits": 49},
+            {"flags": 0},
+            {"reserved": 1},
+            {"reserved2": 1},
+            {"guard_virtual_base": 0x0000800000000000,
+             "stack_virtual_base": 0x0000800000001000},
+            {"guard_virtual_base": 0x00007FFFFFFFF000,
+             "stack_virtual_base": 0x0000800000000000,
+             "stack_page_count": 1},
+            {"guard_virtual_base": U64_MAX - PAGE + 1},
+        )
+        for changes in invalid:
+            with self.subTest(changes=changes):
+                self.publish([self.valid_row(**changes)])
+                self.assertEqual(self.validate(), 0)
+
+
+class RustGuardRangeCheckTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        cls.check = None
+        if cls.library is None:
+            return
+        cls.check = cls.library.paging_guard_check_range
+        cls.check.argtypes = [ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64]
+        cls.check.restype = ctypes.c_uint32
+
+        class Range(ctypes.Structure):
+            _fields_ = [
+                ("root_physical", ctypes.c_uint64),
+                ("guard_virtual_base", ctypes.c_uint64),
+                ("stack_virtual_base", ctypes.c_uint64),
+                ("stack_page_count", ctypes.c_uint64),
+                ("launch_generation", ctypes.c_uint64),
+                ("apic_id", ctypes.c_uint32),
+                ("owner_id", ctypes.c_uint32),
+                ("virtual_address_bits", ctypes.c_uint32),
+                ("flags", ctypes.c_uint32),
+                ("reserved", ctypes.c_uint32),
+                ("reserved2", ctypes.c_uint32),
+            ]
+        cls.Range = Range
+        cls.state = ctypes.c_uint32.in_dll(cls.library, "paging_guard_registry_state")
+        cls.count = ctypes.c_uint32.in_dll(cls.library, "paging_guard_registry_count")
+        cls.generation = ctypes.c_uint64.in_dll(cls.library, "paging_guard_registry_generation")
+        cls.rows = (Range * MAX_RANGES).in_dll(cls.library, "paging_guard_registry_rows")
+
+    def setUp(self):
+        if self.check is None:
+            self.skipTest("native x86-64 Linux Rust host harness is required")
+        self.state.value = 0
+        self.count.value = 0
+        self.generation.value = 0
+        for index in range(MAX_RANGES):
+            self.rows[index] = self.Range()
+
+    def valid_row(self, **changes):
+        values = dict(
+            root_physical=0x1000,
+            guard_virtual_base=0x400000,
+            stack_virtual_base=0x401000,
+            stack_page_count=2,
+            launch_generation=9,
+            apic_id=2,
+            owner_id=OWNER_AP_STACK,
+            virtual_address_bits=48,
+            flags=1,
+            reserved=0,
+            reserved2=0,
+        )
+        values.update(changes)
+        return self.Range(**values)
+
+    def publish(self, rows):
+        self.state.value = 1
+        self.count.value = len(rows)
+        self.generation.value = 1
+        for index, row in enumerate(rows):
+            self.rows[index] = row
+
+    def call_check(self, root, base, length):
+        return self.check(root, base, length)
+
+    def test_empty_registry_and_nonmatching_root_are_clear(self):
+        self.assertEqual(self.call_check(0x1000, 0x400000, PAGE), 0)
+        self.publish([self.valid_row(root_physical=0x2000)])
+        self.assertEqual(self.call_check(0x1000, 0x400000, PAGE), 0)
+
+    def test_rejects_overlap_with_guard_page_but_not_adjacent_stack_range(self):
+        self.publish([self.valid_row()])
+        self.assertEqual(self.call_check(0x1000, 0x400000, PAGE), 27)
+        self.assertEqual(self.call_check(0x1000, 0x3FF000, 2 * PAGE), 27)
+        self.assertEqual(self.call_check(0x1000, 0x401000, PAGE), 0)
+        self.assertEqual(self.call_check(0x1000, 0x400000 + PAGE, PAGE), 0)
+        self.assertEqual(self.call_check(0x2000, 0x400000, PAGE), 0)
+
+    def test_wide_query_detects_guard_and_other_roots_remain_isolated(self):
+        self.publish([
+            self.valid_row(),
+            self.valid_row(root_physical=0x2000),
+        ])
+        self.assertEqual(self.call_check(0x1000, 0x3F0000, 0x20000), 27)
+        self.assertEqual(self.call_check(0x3000, 0x3F0000, 0x20000), 0)
+
+    def test_invalid_inputs_and_wrapping_ranges_fail_closed(self):
+        for root, base, length in (
+            (0, 0x400000, PAGE),
+            (0x1001, 0x400000, PAGE),
+            (0x1000, 0x400001, PAGE),
+            (0x1000, 0x400000, 0),
+            (0x1000, U64_MAX - PAGE + 1, 2 * PAGE),
+        ):
+            with self.subTest(root=root, base=base, length=length):
+                self.assertEqual(self.call_check(root, base, length), 28)
+
+    def test_registry_corruption_or_busy_state_fails_closed(self):
+        self.state.value = 2
+        self.assertEqual(self.call_check(0x1000, 0x400000, PAGE), 28)
+        self.state.value = 1
+        self.count.value = MAX_RANGES + 1
+        self.generation.value = 1
+        self.assertEqual(self.call_check(0x1000, 0x400000, PAGE), 28)
+        self.count.value = 0
+        self.generation.value = 0
+        self.assertEqual(self.call_check(0x1000, 0x400000, PAGE), 28)
+
+    def test_corrupt_row_fails_closed(self):
+        self.publish([self.valid_row(guard_virtual_base=0x0000800000000000,
+                                     stack_virtual_base=0x0000800000001000)])
+        self.assertEqual(self.call_check(0x1000, 0x400000, PAGE), 28)
+
+
+class RustGuardReservationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        cls.reserve = cls.release = None
+        if cls.library is None:
+            return
+        cls.reserve = cls.library.paging_guard_reserve
+        cls.release = cls.library.paging_guard_release
+        for function in (cls.reserve, cls.release):
+            function.argtypes = [ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64]
+            function.restype = ctypes.c_uint32
+
+        class PagingInfo(ctypes.Structure):
+            _fields_ = [
+                ("flags", ctypes.c_uint32), ("last_error", ctypes.c_uint32),
+                ("cr0", ctypes.c_uint64), ("cr3_raw", ctypes.c_uint64),
+                ("root_physical", ctypes.c_uint64), ("cr4", ctypes.c_uint64),
+                ("efer", ctypes.c_uint64), ("physical_address_bits", ctypes.c_uint32),
+                ("virtual_address_bits", ctypes.c_uint32), ("level_count", ctypes.c_uint32),
+                ("reserved", ctypes.c_uint32),
+            ]
+        class SpaceInfo(ctypes.Structure):
+            _fields_ = [
+                ("flags", ctypes.c_uint32), ("last_error", ctypes.c_uint32),
+                ("root_physical", ctypes.c_uint64), ("generation", ctypes.c_uint64),
+                ("mapping_count", ctypes.c_uint32), ("mapping_capacity", ctypes.c_uint32),
+                ("mappings_pointer", ctypes.c_uint64), ("pcid", ctypes.c_uint32),
+                ("level_count", ctypes.c_uint32), ("activation_generation", ctypes.c_uint64),
+                ("table_page_release_failures", ctypes.c_uint32), ("physical_address_bits", ctypes.c_uint32),
+            ]
+        class SpaceContext(ctypes.Structure):
+            _fields_ = [
+                ("target_paging_info", ctypes.c_uint64), ("active_paging_info", ctypes.c_uint64),
+                ("table_resolver", ctypes.c_uint64), ("resolver_cookie", ctypes.c_uint64),
+                ("table_owner_validator", ctypes.c_uint64), ("table_owner_cookie", ctypes.c_uint64),
+                ("target_validator", ctypes.c_uint64), ("target_cookie", ctypes.c_uint64),
+                ("serialization_lock", ctypes.c_uint64), ("flags", ctypes.c_uint32),
+                ("reserved", ctypes.c_uint32),
+            ]
+        class Reservation(ctypes.Structure):
+            _fields_ = [
+                ("guard_virtual_base", ctypes.c_uint64), ("stack_virtual_base", ctypes.c_uint64),
+                ("stack_page_count", ctypes.c_uint64), ("launch_generation", ctypes.c_uint64),
+                ("apic_id", ctypes.c_uint32), ("owner_id", ctypes.c_uint32),
+                ("virtual_address_bits", ctypes.c_uint32), ("flags", ctypes.c_uint32),
+                ("reserved", ctypes.c_uint32), ("reserved2", ctypes.c_uint32),
+            ]
+        class Mapping(ctypes.Structure):
+            _fields_ = [
+                ("virtual_base", ctypes.c_uint64), ("physical_base", ctypes.c_uint64),
+                ("page_count", ctypes.c_uint64), ("owner_id", ctypes.c_uint32),
+                ("map_flags", ctypes.c_uint32), ("flags", ctypes.c_uint32),
+                ("reserved", ctypes.c_uint32),
+            ]
+        class Range(ctypes.Structure):
+            _fields_ = [
+                ("root_physical", ctypes.c_uint64), ("guard_virtual_base", ctypes.c_uint64),
+                ("stack_virtual_base", ctypes.c_uint64), ("stack_page_count", ctypes.c_uint64),
+                ("launch_generation", ctypes.c_uint64), ("apic_id", ctypes.c_uint32),
+                ("owner_id", ctypes.c_uint32), ("virtual_address_bits", ctypes.c_uint32),
+                ("flags", ctypes.c_uint32), ("reserved", ctypes.c_uint32), ("reserved2", ctypes.c_uint32),
+            ]
+        cls.PagingInfo = PagingInfo
+        cls.SpaceInfo = SpaceInfo
+        cls.SpaceContext = SpaceContext
+        cls.Reservation = Reservation
+        cls.Mapping = Mapping
+        cls.Range = Range
+        lib = cls.library
+        cls.registry_state = ctypes.c_uint32.in_dll(lib, "paging_guard_registry_state")
+        cls.registry_count = ctypes.c_uint32.in_dll(lib, "paging_guard_registry_count")
+        cls.registry_generation = ctypes.c_uint64.in_dll(lib, "paging_guard_registry_generation")
+        cls.registry_rows = (Range * MAX_RANGES).in_dll(lib, "paging_guard_registry_rows")
+        cls.lock_owned = ctypes.c_uint32.in_dll(lib, "paging_guard_host_lock_owned")
+        cls.lock_available = ctypes.c_uint32.in_dll(lib, "paging_guard_host_lock_available")
+        cls.pair_status = ctypes.c_uint32.in_dll(lib, "paging_guard_host_pair_status")
+        cls.ledger_status = ctypes.c_uint32.in_dll(lib, "paging_guard_host_ledger_status")
+        cls.aperture_status = ctypes.c_uint32.in_dll(lib, "paging_guard_host_aperture_status")
+        cls.walk_present = ctypes.c_uint64.in_dll(lib, "paging_guard_host_walk_present_va")
+
+    def setUp(self):
+        if self.reserve is None:
+            self.skipTest("native x86-64 Linux Rust host harness is required")
+        self.registry_state.value = 0
+        self.registry_count.value = 0
+        self.registry_generation.value = 0
+        for index in range(MAX_RANGES):
+            self.registry_rows[index] = self.Range()
+        self.lock_owned.value = 0
+        self.lock_available.value = 1
+        self.pair_status.value = 0
+        self.ledger_status.value = 0
+        self.aperture_status.value = 0
+        self.walk_present.value = 0
+        self.mapping = None
+        self.make_world()
+
+    def make_world(self, root=0x3000, guard=0x400000, pages=2, width=48):
+        self.target = self.PagingInfo()
+        self.target.flags = 1
+        self.target.root_physical = root
+        self.target.physical_address_bits = 48
+        self.target.virtual_address_bits = width
+        self.target.level_count = 4 if width == 48 else 5
+        self.active = self.PagingInfo()
+        self.active.flags = 1
+        self.active.root_physical = 0x1000
+        self.active.physical_address_bits = 48
+        self.active.virtual_address_bits = width
+        self.active.level_count = self.target.level_count
+        self.space = self.SpaceInfo()
+        self.space.flags = 1 | 8  # VALID | TLB_FLUSH_REQUIRED (allowed before first activation)
+        self.space.root_physical = root
+        self.space.generation = 1
+        self.space.mapping_count = 0
+        self.space.mapping_capacity = 1
+        self.space.mappings_pointer = 0
+        self.space.pcid = 0
+        self.space.level_count = self.target.level_count
+        self.space.physical_address_bits = 48
+        self.context = self.SpaceContext()
+        self.context.target_paging_info = ctypes.addressof(self.target)
+        self.context.active_paging_info = ctypes.addressof(self.active)
+        self.context.table_resolver = 1
+        self.context.table_owner_validator = 2
+        self.context.target_validator = 3
+        self.context.serialization_lock = 0x8000
+        self.context.flags = 1
+        self.request = self.Reservation(
+            guard, guard + PAGE, pages, 9, 2, OWNER_AP_STACK, width, 1, 0, 0,
+        )
+
+    def reserve_call(self):
+        return self.reserve(
+            ctypes.addressof(self.space), ctypes.addressof(self.context),
+            ctypes.addressof(self.request),
+        )
+
+    def release_call(self):
+        return self.release(
+            ctypes.addressof(self.space), ctypes.addressof(self.context),
+            ctypes.addressof(self.request),
+        )
+
+    def publish_rows(self, rows, generation=1):
+        self.registry_state.value = 1
+        self.registry_count.value = len(rows)
+        self.registry_generation.value = generation
+        for index, row in enumerate(rows):
+            self.registry_rows[index] = row
+
+    def row(self, index, root=0x3000):
+        guard = 0x10000000 + index * 0x20000
+        return self.Range(root, guard, guard + PAGE, 1, index + 1, index,
+                          OWNER_AP_STACK, 48, 1, 0, 0)
+
+    def test_reserve_publishes_one_guard_row_and_advances_generation(self):
+        self.assertEqual(self.reserve_call(), 0)
+        self.assertEqual((self.registry_state.value, self.registry_count.value,
+                          self.registry_generation.value), (1, 1, 1))
+        row = self.registry_rows[0]
+        self.assertEqual((row.root_physical, row.guard_virtual_base,
+                          row.stack_virtual_base, row.stack_page_count,
+                          row.launch_generation, row.apic_id), (0x3000, 0x400000,
+                          0x401000, 2, 9, 2))
+        self.assertEqual(self.lock_owned.value, 0)
+
+    def test_exact_reregistration_is_idempotent_even_with_a_live_stack_leaf(self):
+        self.assertEqual(self.reserve_call(), 0)
+        self.walk_present.value = self.request.stack_virtual_base
+        self.assertEqual(self.reserve_call(), 0)
+        self.assertEqual((self.registry_count.value, self.registry_generation.value), (1, 1))
+
+    def test_reserve_rejects_identity_conflicts_and_same_root_overlap(self):
+        self.assertEqual(self.reserve_call(), 0)
+        self.request.launch_generation += 1
+        self.assertEqual(self.reserve_call(), 4)
+        self.request.launch_generation = 9
+        self.request.guard_virtual_base = 0x402000
+        self.request.stack_virtual_base = 0x403000
+        self.request.stack_page_count = 1
+        self.assertEqual(self.reserve_call(), 4)
+
+    def test_different_roots_may_reserve_the_same_virtual_extent(self):
+        self.assertEqual(self.reserve_call(), 0)
+        self.make_world(root=0x4000)
+        self.assertEqual(self.reserve_call(), 0)
+        self.assertEqual(self.registry_count.value, 2)
+
+    def test_new_reservation_rejects_present_guard_or_stack_pages(self):
+        self.walk_present.value = self.request.guard_virtual_base
+        self.assertEqual(self.reserve_call(), 5)
+        self.walk_present.value = self.request.stack_virtual_base + PAGE
+        self.assertEqual(self.reserve_call(), 5)
+
+    def test_new_reservation_rejects_lifecycle_ledger_overlap(self):
+        self.mapping = (self.Mapping * 1)()
+        self.mapping[0] = self.Mapping(
+            self.request.stack_virtual_base, 0x8000, 1, 2, 0x1f, 1, 0
+        )
+        self.space.mapping_count = 1
+        self.space.mappings_pointer = ctypes.addressof(self.mapping)
+        self.assertEqual(self.reserve_call(), 6)
+
+    def test_reserve_maps_preflight_lock_state_ledger_and_registry_errors(self):
+        self.aperture_status.value = 1
+        self.assertEqual(self.reserve_call(), 4)
+        self.aperture_status.value = 0
+        self.pair_status.value = 1
+        self.assertEqual(self.reserve_call(), 9)
+        self.pair_status.value = 0
+        self.lock_available.value = 0
+        self.assertEqual(self.reserve_call(), 2)
+        self.lock_available.value = 1
+        self.ledger_status.value = 1
+        self.assertEqual(self.reserve_call(), 6)
+        self.ledger_status.value = 0
+        self.registry_state.value = 2
+        self.assertEqual(self.reserve_call(), 8)
+        self.assertEqual(self.lock_owned.value, 0)
+
+    def test_reserve_rejects_invalid_requests_inactive_roots_and_full_registry(self):
+        self.request.owner_id = 9
+        self.assertEqual(self.reserve_call(), 1)
+        self.request.owner_id = OWNER_AP_STACK
+        self.space.flags |= 2  # SEALED
+        self.assertEqual(self.reserve_call(), 9)
+        self.space.flags = 1 | 8
+        self.publish_rows([self.row(i) for i in range(MAX_RANGES)])
+        self.assertEqual(self.reserve_call(), 3)
+
+    def test_reserve_rejects_generation_exhaustion(self):
+        self.publish_rows([], generation=U64_MAX)
+        self.assertEqual(self.reserve_call(), 7)
+
+    def test_release_removes_reservation_only_after_all_pages_are_absent(self):
+        self.assertEqual(self.reserve_call(), 0)
+        self.assertEqual(self.release_call(), 0)
+        self.assertEqual((self.registry_state.value, self.registry_count.value,
+                          self.registry_generation.value), (1, 0, 2))
+        self.assertEqual(self.lock_owned.value, 0)
+
+    def test_release_requires_exact_identity_and_absent_guard_and_stack(self):
+        self.assertEqual(self.reserve_call(), 0)
+        self.request.launch_generation += 1
+        self.assertEqual(self.release_call(), 4)
+        self.request.launch_generation -= 1
+        self.walk_present.value = self.request.stack_virtual_base + PAGE
+        self.assertEqual(self.release_call(), 5)
+        self.walk_present.value = self.request.guard_virtual_base
+        self.assertEqual(self.release_call(), 5)
+
+    def test_release_refuses_ledger_overlap_and_generation_overflow(self):
+        self.assertEqual(self.reserve_call(), 0)
+        self.mapping = (self.Mapping * 1)()
+        self.mapping[0] = self.Mapping(
+            self.request.stack_virtual_base, 0x8000, 1, 2, 0x1f, 1, 0
+        )
+        self.space.mapping_count = 1
+        self.space.mappings_pointer = ctypes.addressof(self.mapping)
+        self.assertEqual(self.release_call(), 6)
+        self.space.mapping_count = 0
+        self.space.mappings_pointer = 0
+        self.registry_generation.value = U64_MAX
+        self.assertEqual(self.release_call(), 8)
+        self.assertEqual(self.registry_count.value, 1)
+
+    def test_release_rejects_missing_row_and_busy_lock(self):
+        self.lock_available.value = 0
+        self.assertEqual(self.release_call(), 2)
+        self.lock_available.value = 1
+        self.assertEqual(self.release_call(), 4)
+
+
+
 class GuardSourceContractTests(unittest.TestCase):
     def test_guard_request_and_registry_abis_are_fixed(self) -> None:
         self.assertIn("EXTERN paging_guard_canonical_range", PAGING_SPACE)
         self.assertNotIn("paging_guard_canonical_range:", PAGING_SPACE)
         self.assertIn("PAGING_GUARD_RESERVATION_size != 56", PAGING_ABI)
         self.assertIn("PAGING_GUARD_RANGE_size != 64", PAGING_ABI)
+        for symbol in (
+            "paging_guard_registry_validate_internal",
+            "paging_guard_validate_registry",
+            "paging_guard_forget_root",
+            "paging_guard_reserve",
+            "paging_guard_release",
+            "paging_guard_check_range",
+        ):
+            self.assertIn(f"EXTERN {symbol}", PAGING_SPACE)
+            self.assertNotIn(f"{symbol}:", PAGING_SPACE)
+        for symbol in ("paging_guard_registry_state", "paging_guard_registry_count",
+                       "paging_guard_registry_generation", "paging_guard_registry_rows"):
+            self.assertIn(f"EXTERN {symbol}", PAGING_SPACE)
+            self.assertNotIn(f"{symbol}:", PAGING_SPACE)
         self.assertIn("PAGING_ERROR_GUARD_RESERVED 27", PAGING_INC)
         self.assertIn("PAGING_ERROR_GUARD_REGISTRY 28", PAGING_INC)
         self.assertIn("AP_TRAMPOLINE_RESOURCE_STATUS_GUARD       15", AP_ABI)
 
-    def test_reserve_release_and_fail_closed_reader_exist(self) -> None:
-        for symbol in (
-            "paging_guard_reserve:",
-            "paging_guard_release:",
-            "paging_guard_check_range:",
-            "paging_guard_registry_validate_internal:",
-            "paging_guard_forget_root:",
-        ):
-            self.assertIn(symbol, PAGING_SPACE)
-        self.assertIn("mov dword [rel paging_guard_registry_state], 2", PAGING_SPACE)
-        self.assertIn("PAGING_GUARD_REGISTRY_VALID", PAGING_SPACE)
+    def test_reserve_release_and_fail_closed_reader_are_rust_exports(self) -> None:
+        for symbol in ("paging_guard_reserve", "paging_guard_release"):
+            self.assertIn(f"fn {symbol}(", GUARD_REGISTRY_RUST)
+        self.assertIn("EXTERN paging_guard_check_range", PAGING_SPACE)
+        self.assertIn("EXTERN paging_guard_reserve", PAGING_SPACE)
+        self.assertIn("EXTERN paging_guard_release", PAGING_SPACE)
 
     def test_guard_metadata_operations_preserve_required_activation_flush_state(self) -> None:
-        reserve = PAGING_SPACE[
-            PAGING_SPACE.index("paging_guard_reserve:") :
-            PAGING_SPACE.index("paging_guard_release:")
+        reserve_start = GUARD_REGISTRY_RUST.index("pub unsafe extern \"sysv64\" fn paging_guard_reserve")
+        release_start = GUARD_REGISTRY_RUST.index("pub unsafe extern \"sysv64\" fn paging_guard_release")
+        self.assertLess(reserve_start, release_start)
+        self.assertIn("const SPACE_FLAGS_REJECTED", GUARD_REGISTRY_RUST)
+        rejected_mask = GUARD_REGISTRY_RUST[
+            GUARD_REGISTRY_RUST.index("const SPACE_FLAGS_REJECTED") :
+            GUARD_REGISTRY_RUST.index("fn aligned_record")
         ]
-        release_start = PAGING_SPACE.index("paging_guard_release:")
-        release_end = PAGING_SPACE.index("paging_guard_validate_registry:", release_start)
-        release = PAGING_SPACE[release_start:release_end]
-        reserve_state_masks = [line for line in reserve.splitlines() if "test eax, (" in line]
-        release_state_masks = [line for line in release.splitlines() if "test eax, (" in line]
-        self.assertTrue(reserve_state_masks)
-        self.assertTrue(release_state_masks)
-        self.assertTrue(all("PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED" not in line for line in reserve_state_masks))
-        self.assertTrue(all("PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED" not in line for line in release_state_masks))
+        self.assertNotIn("PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED", rejected_mask)
 
     def test_ap_mapper_reserves_before_callbacks_and_releases_after_unmap(self) -> None:
         mapper = AP_RESOURCES[AP_RESOURCES.index("ap_trampoline_resources_map_entry:") : AP_RESOURCES.index("; Validate and zero both AP resource extents")]
@@ -517,7 +1120,7 @@ class GuardSourceContractTests(unittest.TestCase):
         self.assertIn(".map_recover_rollback", block)
 
     def test_reserve_and_release_use_the_rust_ledger_predicate(self) -> None:
-        self.assertGreaterEqual(PAGING_SPACE.count("call paging_guard_ledger_range_absent"), 2)
+        self.assertEqual(GUARD_REGISTRY_RUST.count("paging_guard_ledger_range_absent("), 2)
         self.assertIn("EXTERN paging_guard_ledger_range_absent", PAGING_SPACE)
         self.assertNotIn("paging_guard_ledger_range_absent:", PAGING_SPACE)
 
