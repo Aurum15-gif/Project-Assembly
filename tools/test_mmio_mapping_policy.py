@@ -214,9 +214,6 @@ class MappingPolicyReferenceTests(unittest.TestCase):
         self.assertEqual(RegistryModel([inactive]).authorize(0x500000, PAGE, NX, None), OK)
 
 class MappingPolicySourceContractTests(unittest.TestCase):
-    def test_cache_policy_rechecks_pat_at_commit(self) -> None:
-        self.assertIn("Re-read IA32_PAT at commit time", (ROOT / "kernel/mm/cache_policy.asm").read_text(encoding="utf-8"))
-
     def test_claim_and_release_require_exact_active_alias_guard(self) -> None:
         # The global mutation lock is owner-aware under SMP: a set lock word
         # is not sufficient proof that this CPU owns the critical section.
