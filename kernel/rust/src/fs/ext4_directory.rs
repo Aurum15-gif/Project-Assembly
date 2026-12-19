@@ -3,6 +3,15 @@
 //! Replaces kernel/fs/ext4_directory.asm (M665). Self-contained (no `crate::`
 //! paths) so tools/rust_harness.py can also build it into the host library
 //! that the Python reference-model tests drive.
+//!
+//! The kernel's stream callback (`ext4_stream_directory_block`) expects the
+//! caller's RBX (NVMe BAR0) unchanged, so the export is a naked shim that
+//! hands RBX to the Rust code and [`call_read_block`] restores it.
+
+use core::arch::naked_asm;
+
+/// `read_block(RDI = inode, ESI = logical block, RDX = scratch) -> EAX`.
+pub type ReadBlockFn = unsafe extern "sysv64" fn(*const u8, u32, *mut u8) -> i32;
 
 /// Largest directory buffer the validator accepts (the 4-MiB ext4 cache).
 pub const EXT4_CACHE_BYTES: u64 = 1024 * 4096;
@@ -116,7 +125,7 @@ pub struct DirectoryStream {
     pub reserved: u32,
     /// `read_block(inode, logical_block, scratch)`: 0 on success, negative
     /// for a transfer error, positive for a mapping error.
-    pub read_block: Option<unsafe extern "sysv64" fn(*const u8, u32, *mut u8) -> i32>,
+    pub read_block: Option<ReadBlockFn>,
     pub scratch: *mut u8,
 }
 
@@ -126,6 +135,21 @@ pub const LOOKUP_MAPPING: i64 = -1;
 pub const LOOKUP_TRANSFER: i64 = -2;
 pub const LOOKUP_MALFORMED: i64 = -3;
 
+/// Call `read` with the caller's RBX restored, as the NASM callbacks expect.
+///
+/// # Safety
+/// `read` must honor the stream callback contract for its arguments.
+#[unsafe(naked)]
+pub unsafe extern "sysv64" fn call_read_block(
+    inode: *const u8,
+    logical: u32,
+    scratch: *mut u8,
+    read: ReadBlockFn,
+    rbx: u64,
+) -> i32 {
+    naked_asm!("push rbx", "mov rbx, r8", "call rcx", "pop rbx", "ret")
+}
+
 /// Look `name` up in the directory `inode` by reading and validating every
 /// block through `stream.read_block` into the stream's scratch page.
 /// Returns the first match's inode, 0 for a miss, or a negative LOOKUP_*.
@@ -134,7 +158,7 @@ pub const LOOKUP_MALFORMED: i64 = -3;
 /// # Safety
 /// `inode` must be a readable 128-byte inode, `stream.scratch` a writable
 /// page, and `read_block` must honor its contract.
-pub unsafe fn stream_lookup(inode: &[u8], name: &[u8], stream: &DirectoryStream) -> i64 {
+pub unsafe fn stream_lookup(inode: &[u8], name: &[u8], stream: &DirectoryStream, rbx: u64) -> i64 {
     if name.is_empty() || name.len() > 255 {
         return LOOKUP_MAPPING;
     }
@@ -156,7 +180,7 @@ pub unsafe fn stream_lookup(inode: &[u8], name: &[u8], stream: &DirectoryStream)
     let mut found = 0u32;
     for logical in 0..size / block_size {
         // SAFETY: the caller's contract for `read_block` and `scratch`.
-        let status = unsafe { read_block(inode.as_ptr(), logical, scratch) };
+        let status = unsafe { call_read_block(inode.as_ptr(), logical, scratch, read_block, rbx) };
         if status < 0 {
             return LOOKUP_TRANSFER;
         }
@@ -208,11 +232,22 @@ pub unsafe extern "sysv64" fn ext4_validate_directory(
 /// # Safety
 /// Non-null pointers must be valid as described for [`stream_lookup`].
 #[no_mangle]
+#[unsafe(naked)]
 pub unsafe extern "sysv64" fn ext4_directory_stream_lookup(
     inode: *const u8,
     name: *const u8,
     name_length: u32,
     stream: *const DirectoryStream,
+) -> i64 {
+    naked_asm!("mov r8, rbx", "jmp {entry}", entry = sym stream_lookup_entry)
+}
+
+unsafe extern "sysv64" fn stream_lookup_entry(
+    inode: *const u8,
+    name: *const u8,
+    name_length: u32,
+    stream: *const DirectoryStream,
+    rbx: u64,
 ) -> i64 {
     if inode.is_null() || name.is_null() || stream.is_null() || name_length == 0 || name_length > 255 {
         return LOOKUP_MAPPING;
@@ -221,7 +256,7 @@ pub unsafe extern "sysv64" fn ext4_directory_stream_lookup(
     unsafe {
         let inode = core::slice::from_raw_parts(inode, 128);
         let name = core::slice::from_raw_parts(name, name_length as usize);
-        stream_lookup(inode, name, &*stream)
+        stream_lookup(inode, name, &*stream, rbx)
     }
 }
 

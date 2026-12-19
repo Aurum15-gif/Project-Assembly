@@ -25,3 +25,9 @@ Rust port, storage step (ROADMAP.md, "Rust port", item 7).
   records, the entry guards and first-match lookup.
 
 Validation: exact-head GitHub Actions (no local checks, per AGENTS.md).
+
+Boot fix: the kernel's stream callback (ext4_stream_directory_block) relies on
+the caller's RBX (NVMe BAR0), which compiled Rust need not preserve at a call.
+ext4_directory_stream_lookup is now a naked shim that passes RBX to the Rust
+lookup, and each callback runs through the naked call_read_block, which
+loads it back into RBX.
