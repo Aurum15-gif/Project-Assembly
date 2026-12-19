@@ -363,20 +363,13 @@ class EcamReadReferenceTests(unittest.TestCase):
         capacity = SOURCE.index("mov edx, [r15 + MMIO_REGISTRY_INFO.capacity]")
         pointer = SOURCE.index("mov r10, [r15 + MMIO_REGISTRY_INFO.entries_pointer]")
         extent = SOURCE.index("imul r11, MMIO_REGISTRY_ENTRY_size")
-        separation = SOURCE.index("ECAM_READ_ARRAY_DISJOINT r10, r11, r12, MCFG_INFO_size")
+        separation = SOURCE.index("call pcie_ecam_records_disjoint")
         authorization = SOURCE.index("call mmio_registry_authorize_mapping")
         self.assertLess(capacity, pointer)
         self.assertLess(pointer, extent)
         self.assertLess(extent, separation)
         self.assertLess(separation, authorization)
-        for token in (
-            "ECAM_READ_ARRAY_DISJOINT r10, r11, rbx, PCIE_ECAM_READ_CONTEXT_size",
-            "ECAM_READ_ARRAY_DISJOINT r10, r11, r13, CPU_INFO_size",
-            "ECAM_READ_ARRAY_DISJOINT r10, r11, r14, CACHE_POLICY_INFO_size",
-            "ECAM_READ_ARRAY_DISJOINT r10, r11, r15, MMIO_REGISTRY_INFO_size",
-            "ECAM_READ_ARRAY_DISJOINT r10, r11, rbp, MMIO_REGISTRY_HANDLE_size",
-        ):
-            self.assertIn(token, SOURCE)
+        # Rust fixtures exercise every record boundary, including adjacency.
 
     def test_registry_entry_array_extent_and_capacity_are_bounded(self) -> None:
         self.assertEqual(self.call(registry_capacity=65)[0], INVALID)

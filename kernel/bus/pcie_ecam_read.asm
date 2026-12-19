@@ -24,6 +24,7 @@ EXTERN paging_global_lock_is_owned
 EXTERN mmio_registry_authorize_mapping
 EXTERN cache_policy_range_is_uc
 
+EXTERN pcie_ecam_records_disjoint
 GLOBAL pcie_ecam_read32
 
 ; Reject overlapping fixed records before using them as independent inputs.
@@ -153,23 +154,6 @@ pcie_ecam_read32:
     ECAM_READ_DISJOINT r15, MMIO_REGISTRY_INFO_size, rsp, 216
     ECAM_READ_DISJOINT rbp, MMIO_REGISTRY_HANDLE_size, rsp, 216
 
-    ; Fixed caller records must also be distinct from each other.
-    ECAM_READ_DISJOINT rbx, PCIE_ECAM_READ_CONTEXT_size, r12, MCFG_INFO_size
-    ECAM_READ_DISJOINT rbx, PCIE_ECAM_READ_CONTEXT_size, r13, CPU_INFO_size
-    ECAM_READ_DISJOINT rbx, PCIE_ECAM_READ_CONTEXT_size, r14, CACHE_POLICY_INFO_size
-    ECAM_READ_DISJOINT rbx, PCIE_ECAM_READ_CONTEXT_size, r15, MMIO_REGISTRY_INFO_size
-    ECAM_READ_DISJOINT rbx, PCIE_ECAM_READ_CONTEXT_size, rbp, MMIO_REGISTRY_HANDLE_size
-    ECAM_READ_DISJOINT r12, MCFG_INFO_size, r13, CPU_INFO_size
-    ECAM_READ_DISJOINT r12, MCFG_INFO_size, r14, CACHE_POLICY_INFO_size
-    ECAM_READ_DISJOINT r12, MCFG_INFO_size, r15, MMIO_REGISTRY_INFO_size
-    ECAM_READ_DISJOINT r12, MCFG_INFO_size, rbp, MMIO_REGISTRY_HANDLE_size
-    ECAM_READ_DISJOINT r13, CPU_INFO_size, r14, CACHE_POLICY_INFO_size
-    ECAM_READ_DISJOINT r13, CPU_INFO_size, r15, MMIO_REGISTRY_INFO_size
-    ECAM_READ_DISJOINT r13, CPU_INFO_size, rbp, MMIO_REGISTRY_HANDLE_size
-    ECAM_READ_DISJOINT r14, CACHE_POLICY_INFO_size, r15, MMIO_REGISTRY_INFO_size
-    ECAM_READ_DISJOINT r14, CACHE_POLICY_INFO_size, rbp, MMIO_REGISTRY_HANDLE_size
-    ECAM_READ_DISJOINT r15, MMIO_REGISTRY_INFO_size, rbp, MMIO_REGISTRY_HANDLE_size
-
     ; Resolver cookie is opaque, but it must not point into the local scratch
     ; frame that subsequent paging snapshots and translations overwrite.
     mov rax, [rbx + PCIE_ECAM_READ_CONTEXT.resolver_cookie]
@@ -208,12 +192,6 @@ pcie_ecam_read32:
     add r11, r10
     jc .invalid
     ECAM_READ_ARRAY_DISJOINT r10, r11, rsp, 216
-    ECAM_READ_ARRAY_DISJOINT r10, r11, rbx, PCIE_ECAM_READ_CONTEXT_size
-    ECAM_READ_ARRAY_DISJOINT r10, r11, r12, MCFG_INFO_size
-    ECAM_READ_ARRAY_DISJOINT r10, r11, r13, CPU_INFO_size
-    ECAM_READ_ARRAY_DISJOINT r10, r11, r14, CACHE_POLICY_INFO_size
-    ECAM_READ_ARRAY_DISJOINT r10, r11, r15, MMIO_REGISTRY_INFO_size
-    ECAM_READ_ARRAY_DISJOINT r10, r11, rbp, MMIO_REGISTRY_HANDLE_size
 %unmacro ECAM_READ_ARRAY_DISJOINT 4
 %unmacro ECAM_READ_DISJOINT 4
 
@@ -231,6 +209,15 @@ pcie_ecam_read32:
     mov [rsp + 184], rax
     mov eax, [rbx + PCIE_ECAM_READ_CONTEXT.allocation_index]
     mov [rsp + 192], eax
+
+    ; R10/R11 still hold the checked registry storage interval. The frame
+    ; is disjoint from all inputs, and the BDF arguments are now saved.
+    mov rdi, rbx
+    mov rsi, r10
+    mov rdx, r11
+    call pcie_ecam_records_disjoint
+    test eax, eax
+    jz .invalid
 
     ; Reads are serialized against claim/release, mapping publication, and
     ; root mutation. Never spin or proceed with interrupts enabled.
