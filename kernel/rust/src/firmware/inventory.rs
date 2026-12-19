@@ -193,3 +193,163 @@ mod tests {
         }
     }
 }
+
+const RESERVATION_REJECTED: u32 = 1 << 5;
+const MAP_CAPACITY: u64 = 1 << 20;
+
+// Offsets from boot/uefi/bootinfo.inc. Only fields used by inventory are read.
+#[repr(C)]
+pub struct BootInfo {
+    prefix: [u32; 3],
+    size: u32,
+    flags: u64,
+    map: u64,
+    bytes: u64,
+    stride: u64,
+    version: u32,
+    reserved: u32,
+    framebuffer: u64,
+    framebuffer_bytes: u64,
+    display_and_rsdp: [u64; 3],
+    kernel: u64,
+    kernel_bytes: u64,
+    processor_and_totals: [u64; 6],
+    trampoline: u64,
+    trampoline_bytes: u64,
+}
+
+const _: () = {
+    use core::mem::{size_of, offset_of};
+    assert!(size_of::<BootInfo>() == 176);
+    assert!(offset_of!(BootInfo, size) == 12);
+    assert!(offset_of!(BootInfo, map) == 24);
+    assert!(offset_of!(BootInfo, version) == 48);
+    assert!(offset_of!(BootInfo, framebuffer) == 56);
+    assert!(offset_of!(BootInfo, kernel) == 96);
+    assert!(offset_of!(BootInfo, trampoline) == 160);
+};
+
+/// # Safety
+/// Valid pointers must designate a live boot record, resident saved map,
+/// writable summary and writable arrays of the stated capacities. The output
+/// regions must be mutually disjoint and separate from all firmware inputs.
+#[no_mangle]
+pub unsafe extern "sysv64" fn memory_map_inventory(
+    boot: *const BootInfo, summary: *mut MemoryMapInfo,
+    ranges: *mut MemoryRange, capacity: u32,
+    reservations: *mut MemoryReservation, reservation_capacity: u32,
+) -> u32 {
+    use crate::memory_ownership::aligned_record;
+    if aligned_record(boot).is_none() || aligned_record(summary).is_none()
+        || aligned_record(ranges).is_none() || aligned_record(reservations).is_none()
+        || capacity == 0 || capacity > MEMORY_MAP_MAX_RANGES
+        || reservation_capacity == 0 || reservation_capacity > MEMORY_MAP_MAX_RESERVATIONS
+        || (ranges as usize).checked_add(capacity as usize * core::mem::size_of::<MemoryRange>()).is_none()
+        || (reservations as usize).checked_add(reservation_capacity as usize
+                                              * core::mem::size_of::<MemoryReservation>()).is_none()
+    {
+        return 0;
+    }
+    // SAFETY: caller supplies the checked boot record. Read fields individually
+    // so no reference spans any unused firmware padding.
+    let (map, bytes, stride, version) = unsafe {
+        ((*boot).map, (*boot).bytes, (*boot).stride, (*boot).version)
+    };
+    if version < 1 || map == 0 || map & 7 != 0 || bytes == 0 || bytes > MAP_CAPACITY
+        || !(40..=4096).contains(&stride) || stride & 7 != 0 || bytes % stride != 0
+    {
+        return 0;
+    }
+    let Some(end) = map.checked_add(bytes) else { return 0 };
+    let mut info = MemoryMapInfo {
+        ranges_pointer: ranges as u64,
+        ranges_capacity: capacity,
+        reservations_pointer: reservations as u64,
+        reservations_capacity: reservation_capacity,
+        ..Default::default()
+    };
+    // SAFETY: checked map extent and resident, disjoint range storage.
+    if unsafe { memory_map_collect(&mut info, map, end, stride) } != 1 {
+        return 0;
+    }
+    // SAFETY: checked boot record remains resident. BI_SIZE is a u32.
+    let overlays = unsafe {
+        [
+            (1, (*boot).kernel, (*boot).kernel_bytes),
+            (2, boot as u64, u64::from((*boot).size)),
+            (3, map, MAP_CAPACITY),
+            (4, (*boot).framebuffer, (*boot).framebuffer_bytes),
+            (5, (*boot).trampoline, (*boot).trampoline_bytes),
+        ]
+    };
+    for (kind, base, length) in overlays {
+        if base == 0 || length == 0 || base.checked_add(length).is_none() {
+            info.flags |= PARTIAL | RESERVATION_REJECTED;
+        } else if info.reservation_count == reservation_capacity {
+            info.flags |= PARTIAL | TRUNCATED;
+        } else {
+            let record = MemoryReservation { kind, flags: MEMORY_RESERVATION_FLAG_VALID, base, length };
+            // SAFETY: count starts at zero and advances only within capacity.
+            unsafe { reservations.add(info.reservation_count as usize).write(record) };
+            info.reservation_count += 1;
+        }
+    }
+    info.flags |= MEMORY_MAP_FLAG_VALID;
+    // SAFETY: validated summary output is writable by caller contract.
+    unsafe { summary.write(info) };
+    1
+}
+
+#[cfg(test)]
+mod boot_tests {
+    use super::*;
+
+    fn boot(row: &[u64; 5]) -> BootInfo {
+        BootInfo {
+            prefix: [0; 3], size: 176, flags: u64::MAX,
+            map: row.as_ptr() as u64, bytes: 40, stride: 40, version: 1, reserved: 0,
+            framebuffer: 0xd000_0000, framebuffer_bytes: 8192, display_and_rsdp: [0; 3],
+            kernel: 0x100000, kernel_bytes: 0x6000, processor_and_totals: [0; 6],
+            trampoline: 0x8000, trampoline_bytes: 4096,
+        }
+    }
+
+    #[test]
+    fn preserve_boot_size_full_map_allocation_and_trampoline() {
+        let row = [7, 0x1000, 0, 16, EFI_MEMORY_WB];
+        let b = boot(&row);
+        let mut info = MemoryMapInfo::default();
+        let mut range = MemoryRange::default();
+        let mut overlays = [MemoryReservation::default(); 5];
+        // SAFETY: all records and backing arrays are live and separate.
+        let ok = unsafe { memory_map_inventory(&b, &mut info, &mut range, 1, overlays.as_mut_ptr(), 5) };
+        assert_eq!(ok, 1);
+        assert_eq!(info.flags, MEMORY_MAP_FLAG_VALID);
+        assert_eq!(info.reservation_count, 5);
+        assert_eq!(range.length, 16 * 4096);
+        assert_eq!(overlays.map(|r| r.kind), [1, 2, 3, 4, 5]);
+        assert_eq!(overlays[1].length, 176);
+        assert_eq!((overlays[2].base, overlays[2].length), (b.map, 1 << 20));
+        assert_eq!((overlays[4].base, overlays[4].length), (0x8000, 4096));
+    }
+
+    #[test]
+    fn distinguish_bad_map_metadata_from_partial_reservations() {
+        let row = [7, 0x1000, 0, 16, EFI_MEMORY_WB];
+        let mut b = boot(&row);
+        let mut info = MemoryMapInfo { flags: 77, ..Default::default() };
+        let mut range = MemoryRange::default();
+        let mut overlay = MemoryReservation::default();
+        b.version = 0;
+        // SAFETY: resident input and independent single-record outputs.
+        assert_eq!(unsafe { memory_map_inventory(&b, &mut info, &mut range, 1, &mut overlay, 1) }, 0);
+        assert_eq!(info.flags, 77);
+        b.version = 1;
+        b.kernel = u64::MAX;
+        // SAFETY: same live buffers. Overflowing reservation is never dereferenced.
+        assert_eq!(unsafe { memory_map_inventory(&b, &mut info, &mut range, 1, &mut overlay, 1) }, 1);
+        assert_eq!(overlay.kind, 2);
+        assert_eq!(info.reservation_count, 1);
+        assert_eq!(info.flags, MEMORY_MAP_FLAG_VALID | PARTIAL | TRUNCATED | RESERVATION_REJECTED);
+    }
+}

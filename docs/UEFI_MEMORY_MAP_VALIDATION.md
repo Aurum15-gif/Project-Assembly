@@ -64,8 +64,8 @@ ACPI Reclaim/NVS ranges, descriptor strides, cross-descriptor rejection,
 malformed maps, and arithmetic overflow. Rust tests in
 `kernel/rust/src/firmware/uefi.rs` call the exported validator with synthetic
 descriptor arrays, including unaligned map storage and padded strides. ACPI
-discovery and FADT parsing call this same implementation. The remaining NASM
-inventory and usable-range planner stay in `kernel/firmware/memory_map.asm`.
+discovery and FADT parsing call this same implementation. The inventory and usable-range planner are implemented in
+`kernel/rust/src/firmware/inventory.rs` and `kernel/rust/src/firmware/usable.rs`.
 
 ## Specification references
 

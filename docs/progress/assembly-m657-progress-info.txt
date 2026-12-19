@@ -3,4 +3,6 @@ M657 — Usable physical-memory planner in Rust
 Port validation, conventional overlap detection, blocker subtraction and
 in-place sort/merge to a bounded caller buffer. Preserve the five boot
 overlays, page zero exclusion, error flags and partial output counters.
-Rust ABI tests supplement the unchanged Python model. Exact-head Actions pending.
+Rust ABI tests supplement the unchanged Python model. PR #598 head b53ad535dd3460aff3202d8e38df8fae6a2d99b8 passed Actions run
+50446509986 including assembly/link, host groups, OVMF boot and fault tests.
+The optional Debian login-shell baseline was skipped.

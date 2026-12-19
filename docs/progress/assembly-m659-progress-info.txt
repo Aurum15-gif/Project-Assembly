@@ -1,0 +1,6 @@
+M659 — Complete the UEFI inventory entry and boot reservations in Rust
+
+Retire memory_map.asm. Preserve the 176-byte boot record, 32-bit size field,
+full map allocation and five reservation kinds in order. Rust ABI fixtures
+exercise unchanged outputs on fatal metadata errors and partial results on
+overflowing or excess reservations. Exact-head Actions pending.
