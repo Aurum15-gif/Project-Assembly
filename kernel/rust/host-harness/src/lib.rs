@@ -57,8 +57,6 @@ pub static mut paging_guard_host_pair_status: u32 = 0;
 #[no_mangle]
 pub static mut paging_guard_host_ledger_status: u32 = 0;
 #[no_mangle]
-pub static mut paging_guard_host_aperture_status: u32 = 0;
-#[no_mangle]
 pub static mut paging_guard_host_walk_present_va: u64 = 0;
 
 #[no_mangle]
@@ -99,13 +97,6 @@ pub extern "sysv64" fn paging_space_validate_ledger(_space_info: u64, _context: 
     }
 }
 
-#[no_mangle]
-pub extern "sysv64" fn paging_aperture_check_range(_root: u64, _base: u64, _length: u64) -> u32 {
-    // SAFETY: host tests serialize access to the configurable status word.
-    unsafe {
-        core::ptr::read_volatile(core::ptr::addr_of!(paging_guard_host_aperture_status))
-    }
-}
 
 #[no_mangle]
 pub static mut paging_guard_host_walk_present_pa: u64 = 0x9000;

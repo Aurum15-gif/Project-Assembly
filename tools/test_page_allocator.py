@@ -417,7 +417,7 @@ def test_checked_table_walk_call_abi() -> None:
 
     for start_marker, end_marker in (
         ("unsafe fn reserve_locked", "/// Atomically reserve"),
-        ("unsafe fn release_locked", "/// Release a sparse aperture"),
+        ("unsafe fn release_locked", "/// Query whether any sparse aperture"),
     ):
         start = APERTURE_REGISTRY_RUST.index(start_marker)
         end = APERTURE_REGISTRY_RUST.index(end_marker, start)
