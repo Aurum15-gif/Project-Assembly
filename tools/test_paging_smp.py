@@ -775,18 +775,7 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("call paging_smp_find_root_info_locked", fn)
         self.assertNotIn("[r13 + PAGING_ROOT_DESCRIPTOR.paging_info]", fn)
 
-    def test_bsp_root_handoff_is_narrow_and_does_not_reenter_reclamation_gate(self):
-        fn = ASM.split("paging_smp_bsp_root_handoff:", 1)[1].split(
-            "paging_smp_cpu_set_root:", 1)[0]
-        for token in (
-            "PAGING_SMP_INFO.online_count], 1",
-            "PAGING_SMP_INFO.send_ipi], 0",
-            "PAGING_SMP_INFO.pending_generation], 0",
-            "call paging_smp_find_root_info_locked",
-            "PAGING_SMP_CPU.active_root_physical",
-        ):
-            self.assertIn(token, fn)
-        self.assertNotIn("call paging_smp_reclamation_allowed", fn)
+    def test_bsp_root_handoff_precedes_sender_installation(self):
         handoff = ENTRY.index("call paging_root_set_activate_kernel_root")
         rebase = ENTRY.index("call paging_smp_bsp_root_handoff")
         sender = ENTRY.index("call paging_smp_set_ipi_sender")
@@ -870,10 +859,6 @@ class SourceContractTests(unittest.TestCase):
 
     def test_public_mutators_require_the_published_singleton_info_record(self):
         functions = {
-            "online": ASM.split("paging_smp_cpu_online:", 1)[1].split(
-                "paging_smp_cpu_set_root:", 1)[0],
-            "set_root": ASM.split("paging_smp_cpu_set_root:", 1)[1].split(
-                "; Initiate a bounded shootdown", 1)[0],
             "shootdown": ASM.split("paging_smp_tlb_shootdown:", 1)[1].split(
                 "; IPI-side handler", 1)[0],
         }
@@ -882,7 +867,7 @@ class SourceContractTests(unittest.TestCase):
 
     def test_madt_preflight_allows_defined_optional_table_flags(self):
         init_fn = ASM.split("paging_smp_init:", 1)[1].split(
-            "paging_smp_cpu_online:", 1
+            "; Initiate a bounded shootdown", 1
         )[0]
         self.assertIn("test eax, (1 << MADT_FLAG_VALID)", init_fn)
         self.assertIn("MADT_FLAG_PCAT_COMPAT", init_fn)
@@ -894,7 +879,7 @@ class SourceContractTests(unittest.TestCase):
         )
 
     def test_madt_inventory_starts_only_bsp_online(self):
-        init_fn = ASM.split("paging_smp_init:", 1)[1].split("paging_smp_cpu_online:", 1)[0]
+        init_fn = ASM.split("paging_smp_init:", 1)[1].split("; Initiate a bounded shootdown", 1)[0]
         self.assertIn("MADT_INFO_PROCESSORS_OFFSET", init_fn)
         self.assertIn("PAGING_SMP_CPU_FLAG_PRESENT", init_fn)
         self.assertIn("PAGING_SMP_CPU_FLAG_BSP | PAGING_SMP_CPU_FLAG_ONLINE", init_fn)

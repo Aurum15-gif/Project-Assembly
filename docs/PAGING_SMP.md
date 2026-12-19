@@ -67,7 +67,7 @@ requires the executing APIC ID to appear exactly once. It rejects duplicate
 APIC IDs, truncated or malformed processor records, capacity overflow, and
 caller-storage overlap before publishing the SMP record. Initialization starts with only the BSP ONLINE and naming the active kernel
 root. Other included MADT processors remain PRESENT/OFFLINE with zero active-
-root and mailbox fields. M199 admits the first SIPI-launched AP only after the
+root and mailbox fields. Rust module `mm::smp_membership` admits the first SIPI-launched AP only after the
 IPI callback is immutable and the AP proves its own current CR3/root generation
 under the mutation lock.
 
@@ -95,7 +95,7 @@ current CR3, mutation-lock ownership, physical root and generation agree.
 Kernel-root activation changes the active root-set descriptor from the
 firmware-covered root to a kernel-covered root. The BSP CPU record is created
 earlier by `paging_smp_init`, while the firmware root is still active, so its
-`active_root_physical` field must be rebased after CR3 changes. M188 calls
+`active_root_physical` field must be rebased after CR3 changes. Startup calls
 `paging_smp_bsp_root_handoff` immediately after successful kernel-root
 activation, under the owner-verified mutation lock with IF clear.
 
