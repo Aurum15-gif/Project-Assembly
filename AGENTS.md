@@ -11,23 +11,26 @@ and it is the wrong one.
 
 - When the owner asks you to work on, continue, or advance Project
   Assembly, your turn is not finished until you have pushed at least one
-  commit containing a real change (a proof, a certificate, a verifier
-  binding, a test, or a fix) to a branch with an open PR.
+  commit containing a real change (code, a proof, a test, or a fix) to a
+  branch with an open PR.
 - Do not reply until that push has happened. Your first tool calls must
-  read the files you need for the next item in
-  [docs/VERIFICATION_QUEUE.md](docs/VERIFICATION_QUEUE.md), and your next
-  tool calls must write and push the change. Do not stop between them.
+  read the files you need for the next step in "Stage 7 status and next
+  steps" in `ROADMAP.md`, and your next tool calls must write and push the
+  change. Do not stop between them.
 - If one item is too large for the turn, push a smaller real part of it
-  (for example the `.hex` certificate and its decode lemmas, or one
-  path lemma) and leave the rest for the next turn.
+  (for example one function and its test) and leave the rest for the
+  next turn.
 - After pushing, keep going with the next item until you reach an
   execution limit. Do not end the turn to report what you pushed.
 - These replies are forbidden, because each one ends a turn with no
   change: a status report or summary of the repository; a plan or list of
   what you will do next ("Next I will...", "I'll proceed with..."); a
-  restatement of the freeze, these rules or the roadmap; "waiting for CI";
+  restatement of these rules or the roadmap; "waiting for CI";
   asking whether to continue. If you notice you are about to send one,
   make a tool call instead.
+- A failed file fetch (for example 404 Not Found) is not a blocker: the
+  path is probably wrong. List the directory or search the repository for
+  the file name, then continue.
 - The only acceptable reply without a pushed commit names the exact tool
   call that failed and its error output, and only after you tried an
   alternative tool.
@@ -46,11 +49,11 @@ and it is the wrong one.
   request, not a request for a plan, permission check, or status report.
 - After reading the required instructions, immediately inspect the current
   verification ledger, relevant source and proof files, and existing PRs.
-  Select the highest-priority actionable slice allowed by the freeze.
+  Select the highest-priority actionable slice.
 - In the same turn, implement a coherent change, publish it through the
   branch/PR workflow, and inspect applicable exact-head CI results as available.
   Correct failures and continue useful work without waiting for pending CI.
-- Reading files, restating the freeze, identifying a target, and describing
+- Reading files, identifying a target, and describing
   intended work are prerequisites, not completed work. Do not issue a final
   response at any of these points while an actionable tool operation remains.
 - Before ending an execution turn, check whether a concrete implementation,
@@ -61,8 +64,7 @@ and it is the wrong one.
 - If terminal access is unavailable, use available repository read/write,
   branch, PR and Actions tools. If a tool fails, try an appropriate available
   alternative without bypassing permissions or verification requirements.
-- Never interpret the verification freeze as a prohibition on proof work.
-  Never weaken proof obligations, fabricate validation, or bypass branch
+- Never weaken proof obligations, fabricate validation, or bypass branch
   protections to satisfy this execution contract.
 - If the interface requires a final response, keep it factual and brief:
   actual changes and links, exact-head verification status, remaining gaps,
@@ -79,8 +81,6 @@ and it is the wrong one.
   that scope and do not expand into unrelated roadmap work.
 - Choose what to build next and in what order yourself, from `ROADMAP.md`.
   Do not ask the owner to pick between next steps.
-- While the verification freeze is in effect, "roadmap work" means proof
-  work under the freeze rules, not new functionality.
 - Stop only near execution limits, at a genuine blocker, or for a decision
   these files cannot reasonably settle. Pending CI is none of these.
 
@@ -123,23 +123,6 @@ and it is the wrong one.
 
 - Read `ROADMAP.md` and work on the earliest unfinished **stage**. Stage order,
   not milestone number, determines priority.
-- **Verification freeze (owner decision, overrides stage order).** Make no
-  roadmap progress and add no new production assembly until every existing
-  production instruction is covered by machine-checked implementation
-  refinement proofs. Production means code in `boot/`, `kernel/` and
-  `include/` that is linked into the shipped UEFI loader or kernel image.
-  Python models and tests, `tools/`, CI, and test-only fixtures or probes are
-  out of scope and are not to be formally verified.
-  - Allowed while frozen: Lean proofs and proof infrastructure, certificate
-    and verifier work, behavior-preserving refactors of existing assembly
-    that make it provable, fixes for bugs the proofs or tests find, and the
-    tests those changes need.
-  - Not allowed while frozen: new features, new syscalls, new subsystems,
-    Stage 7 functionality, or any other new production assembly.
-  - Choose proof targets yourself, keep each PR a coherent slice, and record
-    covered and uncovered production code in `docs/FORMAL_VERIFICATION.md`.
-  - The freeze ends only when that record shows no uncovered production
-    code and exact-head CI passes. Then resume the current stage below.
 - **Current stage: Stage 7 (dynamic linking, `/proc`, `/sys`, `/dev`).** The
   done-when test is an unmodified Debian userland booting to a login shell
   under QEMU (`make debian-test`, M473). Read "Stage 7 status and next
