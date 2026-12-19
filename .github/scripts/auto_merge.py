@@ -147,8 +147,82 @@ def dispatch_main_validation(
     print("Started change-scoped validation of main.")
 
 
+def delete_merged_branches(
+    repo: str,
+    token: str,
+    *,
+    api_url: str = API_URL,
+    opener=None,
+) -> list[str]:
+    """Delete every branch whose work is already on main.
+
+    A branch is deleted when no open pull request uses it and either it had a
+    pull request that is now merged or closed (squash merges leave the
+    branch's own commits off main; a closed pull request means its work was
+    abandoned or superseded) or it has no commits that main lacks. A branch
+    with unmerged commits that never had a pull request is kept, because an
+    agent may still be preparing one.
+    """
+    repo_path = quote(repo, safe="/")
+    owner = repo.split("/", 1)[0]
+    deleted = []
+    page = 1
+    branches = []
+    while True:
+        batch = _request_json(
+            f"{api_url}/repos/{repo_path}/branches?per_page=100&page={page}",
+            token,
+            opener=opener,
+        )
+        branches.extend(batch)
+        if len(batch) < 100:
+            break
+        page += 1
+    for branch in branches:
+        name = branch.get("name", "")
+        if not name or name == "main" or branch.get("protected"):
+            continue
+        name_path = quote(name, safe="")
+        pulls = _request_json(
+            f"{api_url}/repos/{repo_path}/pulls?state=all&per_page=100"
+            f"&head={quote(owner, safe='')}:{name_path}",
+            token,
+            opener=opener,
+        )
+        if any(item.get("state") == "open" for item in pulls):
+            continue
+        if not pulls:
+            comparison = _request_json(
+                f"{api_url}/repos/{repo_path}/compare/main...{name_path}",
+                token,
+                opener=opener,
+            )
+            if comparison.get("ahead_by") != 0:
+                continue
+        _request_json(
+            f"{api_url}/repos/{repo_path}/git/refs/heads/{quote(name, safe='/')}",
+            token,
+            method="DELETE",
+            opener=opener,
+        )
+        print(f"Deleted merged branch {name}.")
+        deleted.append(name)
+    return deleted
+
+
 def main() -> int:
     repo = os.environ.get("REPO", "")
+    if os.environ.get("MODE") == "delete-merged-branches":
+        token = os.environ.get("GITHUB_TOKEN", "")
+        if not repo or not token:
+            print("REPO and GITHUB_TOKEN are required.", file=sys.stderr)
+            return 2
+        try:
+            delete_merged_branches(repo, token)
+        except Exception as error:
+            print(f"Branch cleanup failed: {error}", file=sys.stderr)
+            return 1
+        return 0
     head_sha = os.environ.get("HEAD_SHA", "")
     token = os.environ.get("GITHUB_TOKEN", "")
     if not repo or not head_sha or not token:
@@ -157,6 +231,7 @@ def main() -> int:
     try:
         if merge_passing_pull_request(repo, head_sha, token) == "merged":
             dispatch_main_validation(repo, token)
+            delete_merged_branches(repo, token)
     except Exception as error:  # GitHub/API failures must fail the workflow visibly.
         print(f"Auto-merge failed: {error}", file=sys.stderr)
         return 1
