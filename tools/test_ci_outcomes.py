@@ -162,5 +162,59 @@ class CiOutcomeTests(unittest.TestCase):
         self.assertIn("native-build: expected success", result.stderr)
 
 
+class ScopedOutcomeTests(unittest.TestCase):
+    def _outcomes(self, host, boot):
+        result = {step: ("skipped" if boot == "skipped" and host != "success" else "success") for step in ("bootstrap", "doctor", "native-build")}
+        for step in ("audit", "boot-tests", "build-transaction", "firmware", "memory"):
+            result[step] = host
+        for step in ("qemu-boot", "qemu-user-write-return-test", "qemu-user-exit-status-test",
+                     "qemu-nmi-test", "qemu-mce-test", "qemu-double-fault-test"):
+            result[step] = boot
+        return result
+
+    def test_out_of_scope_steps_may_be_skipped(self):
+        from check_ci_outcomes import evaluate_outcomes
+        passed, problems = evaluate_outcomes(self._outcomes("skipped", "skipped"),
+                                             host_in_scope=False, boot_in_scope=False)
+        self.assertTrue(passed, problems)
+
+    def test_proof_only_rejects_any_native_execution(self):
+        for name in all_success():
+            outcomes = dict.fromkeys(all_success(), "skipped")
+            outcomes[name] = "success"
+            self.assertFalse(evaluate_outcomes(outcomes, host_in_scope=False, boot_in_scope=False)[0])
+
+    def test_certificate_verifier_is_required_even_when_other_groups_skip(self):
+        outcomes = self._outcomes("skipped", "skipped")
+        for name in ("bootstrap", "doctor", "native-build"):
+            outcomes[name] = "success"
+        env = {"NATIVE_STEP_" + k.upper().replace("-", "_"): v for k, v in outcomes.items()}
+        env.update(NATIVE_SCOPE_HOST="true", NATIVE_SCOPE_BOOT="false", NATIVE_BINDING_ONLY="true")
+        for result in ("success", "failure", "skipped", ""):
+            env["NATIVE_HOST_RESULT"] = result
+            proc = subprocess.run([sys.executable, str(SCRIPT)], env=env, capture_output=True)
+            self.assertEqual(proc.returncode == 0, result == "success", proc.stderr)
+        env.update(NATIVE_HOST_RESULT="success", NATIVE_STEP_NATIVE_BUILD="failure")
+        self.assertNotEqual(subprocess.run([sys.executable, str(SCRIPT)], env=env,
+                                           capture_output=True).returncode, 0)
+
+    def test_host_only_requires_build(self):
+        outcomes = self._outcomes("success", "skipped")
+        self.assertTrue(evaluate_outcomes(outcomes, boot_in_scope=False)[0])
+        outcomes["native-build"] = "skipped"
+        self.assertFalse(evaluate_outcomes(outcomes, boot_in_scope=False)[0])
+
+    def test_in_scope_steps_may_not_be_skipped(self):
+        from check_ci_outcomes import evaluate_outcomes
+        passed, _ = evaluate_outcomes(self._outcomes("skipped", "skipped"))
+        self.assertFalse(passed)
+
+    def test_out_of_scope_failure_is_still_reported(self):
+        from check_ci_outcomes import evaluate_outcomes
+        passed, _ = evaluate_outcomes(self._outcomes("failure", "skipped"),
+                                      host_in_scope=False, boot_in_scope=False)
+        self.assertFalse(passed)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -83,7 +83,9 @@ from verify_artifacts import (
     LINUX_TASK_IDENTITY_READ_HEX,
     ELF_INTERPRETER_PATH_COPY_HEX,
     ELF_INTERPRETER_PAIR_HEX,
+    ECAM_WIDTH_HEX,
     PAGING_CANONICAL_HEX,
+    BUCKET_DELTA_TAIL_HEX,
     RANGES_DISJOINT_HEX,
     BUCKET_DELTA_HEX,
     AP_CANONICAL_HEX,
@@ -190,6 +192,7 @@ ELF_INTERPRETER_PATH_COPY_START = 0x48020
 ELF_INTERPRETER_PAIR_START = 0x48040
 ELF_INTERPRETER_REBASE_START = 0x48080
 ELF_RELATIVE_RELOCATION_STORE_START = 0x480A0
+ECAM_WIDTH_START = 0x48200
 PAGING_CANONICAL_START = 0x48300
 RANGES_DISJOINT_START = 0x48340
 BOOT_BUCKET_DELTA_START = 0x48380
@@ -275,6 +278,8 @@ TAIL_WRAPPER_TARGETS = {
     "paging_smp_reclamation_allowed": 0x4AD70,
     "paging_guard_registry_validate_internal": 0x4B0C0,
 }
+BOOT_BUCKET_START = BOOT_BUCKET_DELTA_START
+DIRECT_BUCKET_START = DIRECT_BUCKET_DELTA_START
 ELF_INTERPRETER_BASE_PUBLISH_START = 0x1208
 ELF_INTERPRETER_ENTRY_STORE_START = 0x1210
 LINUX_TASK_IDENTITY_BASE_START = 0x1220
@@ -724,6 +729,9 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
         (0x48100, "kernel_elf64_apply_relative_relocations.resolve_fail"),
         (0x480B0, "kernel_elf64_apply_relative_relocations.backing_reserved_instruction"),
         (ELF_RELATIVE_RELOCATION_STORE_START, "kernel_elf64_apply_relative_relocations.relative_relocation_store_instruction"),
+        (ECAM_WIDTH_START, "pcie_ecam_validate_physical_address"),
+        (BOOT_BUCKET_START + 55, "boot_map_bucket_delta.bucket_first"),
+        (DIRECT_BUCKET_START + 55, "direct_map_install_bucket_delta.bucket_clamp_done"),
         (PAGING_CANONICAL_START, "paging_smp_is_canonical"),
         (RANGES_DISJOINT_START, "paging_space_ranges_disjoint"),
         (BOOT_BUCKET_DELTA_START, "boot_map_bucket_delta"),
@@ -743,6 +751,8 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     image[ELF_STACK_AT_BASE_START:ELF_STACK_AT_BASE_START + len(at_base_store)] = at_base_store
     interpreter_path_copy = bytes.fromhex(ELF_INTERPRETER_PATH_COPY_HEX.read_text(encoding="ascii"))
     image[ELF_INTERPRETER_PATH_COPY_START:ELF_INTERPRETER_PATH_COPY_START + len(interpreter_path_copy)] = interpreter_path_copy
+    ecam_width = bytes.fromhex(ECAM_WIDTH_HEX.read_text(encoding="ascii"))
+    image[ECAM_WIDTH_START:ECAM_WIDTH_START + len(ecam_width)] = ecam_width
     paging_canonical = bytes.fromhex(PAGING_CANONICAL_HEX.read_text(encoding="ascii"))
     image[PAGING_CANONICAL_START:PAGING_CANONICAL_START + len(paging_canonical)] = paging_canonical
     ranges_disjoint = bytes.fromhex(RANGES_DISJOINT_HEX.read_text(encoding="ascii"))
@@ -766,6 +776,9 @@ def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
     for (name, _target, _kind), line in zip(TAIL_WRAPPERS, TAIL_WRAPPERS_HEX.read_text(encoding="ascii").split()):
         wrapper = bytes.fromhex(line)
         image[TAIL_WRAPPER_STARTS[name]:TAIL_WRAPPER_STARTS[name] + len(wrapper)] = wrapper
+    bucket_tail = bytes.fromhex(BUCKET_DELTA_TAIL_HEX.read_text(encoding="ascii"))
+    for start in (BOOT_BUCKET_START, DIRECT_BUCKET_START):
+        image[start + 37:start + 37 + len(bucket_tail)] = bucket_tail
     interpreter_pair = bytes.fromhex(ELF_INTERPRETER_PAIR_HEX.read_text(encoding="ascii"))
     image[ELF_INTERPRETER_PAIR_START:ELF_INTERPRETER_PAIR_START + len(interpreter_pair)] = interpreter_pair
     interpreter_rebase = bytes.fromhex(ELF_INTERPRETER_REBASE_HEX.read_text(encoding="ascii"))
@@ -2555,6 +2568,41 @@ class DirectMapOverlapCertificateTests(unittest.TestCase):
             self.assertIn(certificate, data)
 
 
+class EcamWidthCertificateTests(unittest.TestCase):
+    def test_linked_ecam_width_matches_its_certificate(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        validate_kernel(kernel, map_text)
+
+    def test_any_changed_ecam_width_byte_is_rejected(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for offset in (0, 9, 23, 35, 51):
+            changed = bytearray(kernel)
+            changed[ECAM_WIDTH_START + offset] ^= 0x01
+            with self.subTest(offset=offset):
+                with self.assertRaisesRegex(ValueError, "ECAM physical-width check differs"):
+                    validate_kernel(bytes(changed), map_text)
+
+    def test_ecam_width_window_counts_as_certified(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        regions = {r["symbol"]: r for r in validate_kernel(kernel, map_text)["coverage"]["regions"]}
+        self.assertGreaterEqual(regions["pcie_ecam_validate_physical_address"]["certified"], 52)
+
+    def test_certificate_matches_the_assembled_source(self) -> None:
+        import shutil
+        import subprocess
+        nasm = shutil.which("nasm")
+        if nasm is None:
+            self.skipTest("nasm is not installed")
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "width.bin"
+            source = (root / "kernel/bus/pcie_ecam_width.asm").read_text(encoding="utf-8")
+            flat = Path(temporary) / "width.asm"
+            flat.write_text(source.replace("GLOBAL pcie_ecam_validate_physical_address", ""), encoding="utf-8")
+            subprocess.run([nasm, "-f", "bin", "-I", str(root) + "/", "-o", str(output), str(flat)], check=True)
+            self.assertEqual(output.read_bytes(), bytes.fromhex(ECAM_WIDTH_HEX.read_text(encoding="ascii")))
+
+
 class PagingCanonicalCertificateTests(unittest.TestCase):
     def test_any_changed_canonical_check_byte_is_rejected(self) -> None:
         kernel, map_text = make_kernel_and_map()
@@ -2583,6 +2631,24 @@ class PagingCanonicalCertificateTests(unittest.TestCase):
             subprocess.run([nasm, "-f", "elf64", "-I", str(root) + "/", "-o", str(obj),
                             str(root / "kernel/mm/paging_smp.asm")], check=True)
             self.assertIn(bytes.fromhex(PAGING_CANONICAL_HEX.read_text(encoding="ascii")), obj.read_bytes())
+
+
+class BucketDeltaTailCertificateTests(unittest.TestCase):
+    def test_both_tails_count_as_certified(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        regions = {r["symbol"]: r for r in validate_kernel(kernel, map_text)["coverage"]["regions"]}
+        for name in ("boot_map_bucket_delta", "direct_map_install_bucket_delta"):
+            self.assertGreaterEqual(regions[name]["certified"], 36)
+
+    def test_every_changed_tail_byte_is_rejected(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for start in (BOOT_BUCKET_START, DIRECT_BUCKET_START):
+            for offset in range(36):
+                with self.subTest(start=start, offset=offset):
+                    changed = bytearray(kernel)
+                    changed[start + 37 + offset] ^= 1
+                    with self.assertRaisesRegex(ValueError, "bucket-delta tail differs"):
+                        validate_kernel(bytes(changed), map_text)
 
 
 class RangesDisjointCertificateTests(unittest.TestCase):

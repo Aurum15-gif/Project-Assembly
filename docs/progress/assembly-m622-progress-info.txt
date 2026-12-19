@@ -18,4 +18,8 @@ tools/test_bucket_delta_native.py extracts both helpers from source,
 assembles them, calls them natively and compares RAX with the model across
 shifts, interval positions and previous buckets, including 2^64-1.
 
-Validation: exact-head GitHub Actions (no local checks, per AGENTS.md).
+Merged via PR #569 at 7b6876f1e142b98b9f019d7f746ee62088d565b4.
+PR head f4b52373ed0d289efcaf5c27b67c99493f80d856 passed both jobs.
+Native build, host groups and QEMU: https://github.com/Aurum15-gif/Project-Assembly/actions/runs/50398909078/job/155495949985
+Lean, axiom audit and rejection fixture: https://github.com/Aurum15-gif/Project-Assembly/actions/runs/50398909078/job/155495950411
+The opt-in Debian login test did not run.

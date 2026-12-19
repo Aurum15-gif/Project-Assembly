@@ -79,6 +79,8 @@ LINUX_TASK_IDENTITY_BASE_HEX = ROOT / "formal" / "ProjectAssembly" / "LinuxTaskI
 LINUX_TASK_IDENTITY_READ_HEX = ROOT / "formal" / "ProjectAssembly" / "LinuxTaskIdentityRead.hex"
 ELF_INTERPRETER_PATH_COPY_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfInterpreterPathCopy.hex"
 ELF_INTERPRETER_PAIR_HEX = ROOT / "formal" / "ProjectAssembly" / "ElfInterpreterPair.hex"
+ECAM_WIDTH_HEX = ROOT / "formal" / "ProjectAssembly" / "EcamWidth.hex"
+BUCKET_DELTA_TAIL_HEX = ROOT / "formal" / "ProjectAssembly" / "BucketDeltaTail.hex"
 PAGING_CANONICAL_HEX = ROOT / "formal" / "ProjectAssembly" / "PagingCanonical.hex"
 RANGES_DISJOINT_HEX = ROOT / "formal" / "ProjectAssembly" / "RangesDisjoint.hex"
 BUCKET_DELTA_HEX = ROOT / "formal" / "ProjectAssembly" / "BucketDelta.hex"
@@ -2132,6 +2134,21 @@ def validate_elf_interpreter_pair(kernel: bytes, map_text: str, text_start: int,
 
 
 
+def validate_bucket_delta_tails(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind the shared bucket-delta clamp/count tail at both production entries."""
+    expected = bytes.fromhex(BUCKET_DELTA_TAIL_HEX.read_text(encoding="ascii"))
+    for function, clamp in (
+        ("boot_map_bucket_delta", "bucket_first"),
+        ("direct_map_install_bucket_delta", "bucket_clamp_done"),
+    ):
+        start = _map_value(map_text, function) + 37
+        join = _map_value(map_text, f"{function}.{clamp}")
+        if len(expected) != 36 or join != start + 18 or not text_start <= start < start + 36 <= text_end:
+            fail(f"{function} bucket-delta tail certificate window is invalid")
+        if kernel[start:start + 36] != expected:
+            fail(f"linked {function} bucket-delta tail differs from its Lean certificate")
+
+
 def validate_paging_canonical(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Bind the complete linked canonical-address check to PagingCanonical.lean."""
     start = _map_value(map_text, "paging_smp_is_canonical")
@@ -2141,6 +2158,15 @@ def validate_paging_canonical(kernel: bytes, map_text: str, text_start: int, tex
     if kernel[start:start + 40] != expected:
         fail("linked paging canonical-address check differs from its Lean certificate")
 
+
+def validate_ecam_width(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind the complete linked ECAM physical-width check to EcamWidth.lean."""
+    start = _map_value(map_text, "pcie_ecam_validate_physical_address")
+    expected = bytes.fromhex(ECAM_WIDTH_HEX.read_text(encoding="ascii"))
+    if len(expected) != 52 or not text_start <= start < start + 52 <= text_end:
+        fail("ECAM physical-width certificate window is invalid")
+    if kernel[start:start + 52] != expected:
+        fail("linked ECAM physical-width check differs from its Lean certificate")
 
 def validate_ranges_disjoint(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
     """Bind the complete linked range-disjointness check to RangesDisjoint.lean."""
@@ -2406,7 +2432,9 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     validate_elf_interpreter_path_copy(kernel, map_text, text_address, text_address + text_size)
     validate_elf_interpreter_pair(kernel, map_text, text_address, text_address + text_size)
     validate_elf_interpreter_rebase(kernel, map_text, text_address, text_address + text_size)
+    validate_ecam_width(kernel, map_text, text_address, text_address + text_size)
     validate_paging_canonical(kernel, map_text, text_address, text_address + text_size)
+    validate_bucket_delta_tails(kernel, map_text, text_address, text_address + text_size)
     validate_ranges_disjoint(kernel, map_text, text_address, text_address + text_size)
     validate_bucket_delta(kernel, map_text, text_address, text_address + text_size)
     validate_ap_canonical(kernel, map_text, text_address, text_address + text_size)

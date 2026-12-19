@@ -1,0 +1,15 @@
+# M634 — Memory operands in the x86 subset and ext4_directory_uses_disk
+
+X86Subset gains [base], [base+disp8] and [base+disp32] memory operands
+(no SIB or RIP-relative forms): 64/32-bit loads and stores, LEA, CMP of a
+DWORD/QWORD in memory with a sign-extended imm8, 64-bit ADD/SUB/CMP with
+imm8, PUSH/POP of R8–R15 and rel32 conditional branches.
+
+Ext4DirectoryUsesDisk.lean certifies all 32 bytes of ext4_directory_uses_disk
+and proves EAX is 0 for a null row or a row whose kind is not 2, 1 when the
+row has no RAM backing, and otherwise 1 exactly when the dirty state and
+writeback failure OR to zero.
+
+Trusted: the X86Subset decoder and effects, fault-free reads of the row,
+the assembler, post-link binding and RET.
+Validation: exact-head GitHub Actions (no local checks, per AGENTS.md).

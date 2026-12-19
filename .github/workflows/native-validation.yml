@@ -3,9 +3,7 @@ name: Native build and UEFI boot validation (hosted)
 on:
   push:
     branches: [main]
-    paths-ignore: ['docs/**']
   pull_request:
-    paths-ignore: ['docs/**']
   workflow_dispatch:
 
 # A newer push to the same branch or PR cancels the older, now-stale run.
@@ -24,15 +22,27 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      # Compare this commit (PR merge commit or main squash commit) with its
+      # parent and run only the checks the changed paths can affect.
+      - name: Select checks for this change
+        id: scope
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: python3 tools/ci_scope.py --github-output "$GITHUB_OUTPUT"
 
       - name: Install native toolchain and VM firmware
         id: bootstrap
+        if: ${{ !cancelled() && (steps.scope.outputs.host == 'true' || steps.scope.outputs.boot == 'true') }}
         continue-on-error: true
         # Install any missing build, QEMU, and OVMF prerequisites on the fresh hosted VM.
         run: sudo env APT_ACQUIRE_TIMEOUT=30 tools/bootstrap_toolchain.sh --apply
 
       - name: Report toolchain readiness
         id: doctor
+        if: ${{ !cancelled() && (steps.scope.outputs.host == 'true' || steps.scope.outputs.boot == 'true') }}
         continue-on-error: true
         run: make doctor
 
@@ -41,13 +51,16 @@ jobs:
       # retains an individual outcome for the final required-gate aggregator.
       - name: Assemble and link UEFI loader and kernel
         id: native-build
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (steps.scope.outputs.host == 'true' || steps.scope.outputs.boot == 'true') }}
         continue-on-error: true
         run: make native-build
 
       - name: Run bounded host validation groups in parallel
         id: host-validation
+        if: ${{ steps.scope.outputs.host == 'true' }}
         continue-on-error: true
+        env:
+          BINDING_ONLY: ${{ steps.scope.outputs.binding_only }}
         shell: bash
         run: |
           set +e
@@ -59,6 +72,17 @@ jobs:
             make "$target" > "$log_dir/$target.log" 2>&1
             printf '%s\n' "$?" > "$log_dir/$target.status"
           }
+
+          if [[ "$BINDING_ONLY" == true ]]; then
+            # make native-build checks the real linked image. Exercise the
+            # verifier's positive and negative fixtures as a separate gate.
+            python3 tools/test_artifact_verifier.py
+            rc=$?
+            for group in audit boot_tests build_transaction firmware memory; do
+              echo "$group=skipped" >> "$GITHUB_OUTPUT"
+            done
+            exit "$rc"
+          fi
 
           run_group check-audit &
           pids_audit=$!
@@ -105,7 +129,7 @@ jobs:
 
       - name: Boot the generated image in QEMU with OVMF
         id: qemu-boot
-        if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.native-build.outcome == 'success' && steps.scope.outputs.boot == 'true' }}
         continue-on-error: true
         run: |
           python3 tools/qemu_boot_test.py --timeout 90
@@ -161,15 +185,15 @@ jobs:
           python3 tools/qemu_debian_test.py --image "$PA_DEBIAN_IMAGE" --timeout 180
 
       - name: Collect native validation report
-        if: always()
+        if: always() && (steps.scope.outputs.host == 'true' || steps.scope.outputs.boot == 'true')
         env:
           NATIVE_STEP_BOOTSTRAP: ${{ steps.bootstrap.outcome }}
           NATIVE_STEP_DOCTOR: ${{ steps.doctor.outcome }}
-          NATIVE_STEP_AUDIT: ${{ steps.host-validation.outputs.audit }}
-          NATIVE_STEP_BOOT_TESTS: ${{ steps.host-validation.outputs.boot_tests }}
-          NATIVE_STEP_BUILD_TRANSACTION: ${{ steps.host-validation.outputs.build_transaction }}
-          NATIVE_STEP_FIRMWARE: ${{ steps.host-validation.outputs.firmware }}
-          NATIVE_STEP_MEMORY: ${{ steps.host-validation.outputs.memory }}
+          NATIVE_STEP_AUDIT: ${{ steps.host-validation.outputs.audit || steps.host-validation.outcome }}
+          NATIVE_STEP_BOOT_TESTS: ${{ steps.host-validation.outputs.boot_tests || steps.host-validation.outcome }}
+          NATIVE_STEP_BUILD_TRANSACTION: ${{ steps.host-validation.outputs.build_transaction || steps.host-validation.outcome }}
+          NATIVE_STEP_FIRMWARE: ${{ steps.host-validation.outputs.firmware || steps.host-validation.outcome }}
+          NATIVE_STEP_MEMORY: ${{ steps.host-validation.outputs.memory || steps.host-validation.outcome }}
           NATIVE_STEP_NATIVE_BUILD: ${{ steps.native-build.outcome }}
           NATIVE_STEP_QEMU_BOOT: ${{ steps.qemu-boot.outcome }}
           NATIVE_STEP_QEMU_USER_WRITE_RETURN_TEST: ${{ steps.qemu-user-write-return-test.outcome }}
@@ -181,7 +205,7 @@ jobs:
         run: python3 tools/native_validation_report.py --build-dir build --output build/native-validation-report.json
 
       - name: Upload build and boot diagnostics
-        if: always()
+        if: always() && (steps.scope.outputs.host == 'true' || steps.scope.outputs.boot == 'true')
         uses: actions/upload-artifact@v4
         with:
           name: project-assembly-native-validation
@@ -234,11 +258,11 @@ jobs:
         env:
           NATIVE_STEP_BOOTSTRAP: ${{ steps.bootstrap.outcome }}
           NATIVE_STEP_DOCTOR: ${{ steps.doctor.outcome }}
-          NATIVE_STEP_AUDIT: ${{ steps.host-validation.outputs.audit }}
-          NATIVE_STEP_BOOT_TESTS: ${{ steps.host-validation.outputs.boot_tests }}
-          NATIVE_STEP_BUILD_TRANSACTION: ${{ steps.host-validation.outputs.build_transaction }}
-          NATIVE_STEP_FIRMWARE: ${{ steps.host-validation.outputs.firmware }}
-          NATIVE_STEP_MEMORY: ${{ steps.host-validation.outputs.memory }}
+          NATIVE_STEP_AUDIT: ${{ steps.host-validation.outputs.audit || steps.host-validation.outcome }}
+          NATIVE_STEP_BOOT_TESTS: ${{ steps.host-validation.outputs.boot_tests || steps.host-validation.outcome }}
+          NATIVE_STEP_BUILD_TRANSACTION: ${{ steps.host-validation.outputs.build_transaction || steps.host-validation.outcome }}
+          NATIVE_STEP_FIRMWARE: ${{ steps.host-validation.outputs.firmware || steps.host-validation.outcome }}
+          NATIVE_STEP_MEMORY: ${{ steps.host-validation.outputs.memory || steps.host-validation.outcome }}
           NATIVE_STEP_NATIVE_BUILD: ${{ steps.native-build.outcome }}
           NATIVE_STEP_QEMU_BOOT: ${{ steps.qemu-boot.outcome }}
           NATIVE_STEP_QEMU_USER_WRITE_RETURN_TEST: ${{ steps.qemu-user-write-return-test.outcome }}
@@ -246,6 +270,10 @@ jobs:
           NATIVE_STEP_QEMU_NMI_TEST: ${{ steps.qemu-nmi-test.outcome }}
           NATIVE_STEP_QEMU_MCE_TEST: ${{ steps.qemu-mce-test.outcome }}
           NATIVE_STEP_QEMU_DOUBLE_FAULT_TEST: ${{ steps.qemu-double-fault-test.outcome }}
+          NATIVE_BINDING_ONLY: ${{ steps.scope.outputs.binding_only }}
+          NATIVE_HOST_RESULT: ${{ steps.host-validation.outcome }}
+          NATIVE_SCOPE_HOST: ${{ steps.scope.outputs.host }}
+          NATIVE_SCOPE_BOOT: ${{ steps.scope.outputs.boot }}
         run: python3 tools/check_ci_outcomes.py
 
 
@@ -256,26 +284,38 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Select checks for this change
+        id: scope
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: python3 tools/ci_scope.py --github-output "$GITHUB_OUTPUT"
       - name: Cache Lean toolchain and Lake dependencies
+        if: ${{ steps.scope.outputs.lean == 'true' }}
         uses: actions/cache@v4
         with:
           path: |
             ~/.elan/toolchains
             .lake/packages
           key: lean-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}
-      # Pull requests reuse checked proof modules from an earlier build. Lake
-      # re-checks every module whose source, input file or dependency changed.
-      # Pushes to main and manual runs never restore this cache: they rebuild
-      # every proof from scratch, then save the result for later pull requests.
-      - name: Restore checked Lean build outputs (pull requests only)
-        if: github.event_name == 'pull_request'
+      # Reuse checked proof modules from the latest saved build on every run.
+      # Lake re-checks every module whose source or imports changed.
+      - name: Restore checked Lean build outputs
+        if: ${{ steps.scope.outputs.lean == 'true' }}
         uses: actions/cache/restore@v4
         with:
           path: .lake/build
-          key: lean-build-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ github.sha }}
+          key: lean-build-v2-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ github.sha }}
           restore-keys: |
-            lean-build-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-
+            lean-build-v2-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-
+      # include_str certificates are not Lake inputs; drop the cached result of
+      # every module that embeds a certificate different from the restored manifest.
+      - name: Re-check modules whose certificates changed
+        if: ${{ steps.scope.outputs.lean == 'true' }}
+        run: python3 tools/invalidate_certificate_modules.py
       - name: Build formal model and audit theorem axioms
+        if: ${{ steps.scope.outputs.lean == 'true' }}
         uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
         with:
           auto-config: false
@@ -284,14 +324,18 @@ jobs:
           axiom-audit: true
           axiom-audit-root: ProjectAssembly
           axiom-audit-allow: "propext,Classical.choice,Quot.sound"
+          # A second restore here would overwrite certificate invalidation.
+          use-github-cache: false
           use-mathlib-cache: false
       - name: Verify rejection of an unchecked proof fixture
+        if: ${{ steps.scope.outputs.lean == 'true' }}
         run: python3 tools/formal_audit_fixture.py
       - name: Save checked Lean build outputs
+        if: ${{ steps.scope.outputs.lean == 'true' }}
         uses: actions/cache/save@v4
         with:
           path: .lake/build
-          key: lean-build-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ github.sha }}
+          key: lean-build-v2-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ github.sha }}
 
 
   # One-time bootstrap: the workflow_run listener on main still names the old

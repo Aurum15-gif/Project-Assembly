@@ -45,8 +45,9 @@ class CheckGroupTests(unittest.TestCase):
     def test_every_test_script_is_run_exactly_once(self) -> None:
         commands = [
             command
-            for group in GROUPS[1:]
+            for group in GROUPS
             for command in target_recipe(self.lines, group)
+            if not command.startswith("python3 -m py_compile ")
         ]
         invoked = Counter(
             match
@@ -56,7 +57,6 @@ class CheckGroupTests(unittest.TestCase):
         expected = {
             path.name
             for path in (ROOT / "tools").glob("test_*.py")
-            if path.name != "test_check_groups.py"
         }
         self.assertEqual(set(invoked), expected)
         self.assertTrue(all(count == 1 for count in invoked.values()), invoked)

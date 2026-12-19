@@ -30,13 +30,13 @@ are not machine-checked proofs and do not prove the kernel correct.
    workflow. Auto-merge independently requires the named proof check to be
    completed successfully on the exact PR head SHA; a missing, stale, skipped,
    queued, or failed proof check blocks merging.
-   On pull requests the proof job restores previously checked modules from
-   `.lake/build` and Lake re-checks every module whose source, input file or
-   dependency changed. Runs on `main` never restore that cache: they re-check
-   every proof from scratch, so a stale or bad cached result cannot survive on
-   `main`. Auto-merge's squash merge does not trigger push workflows, so after
-   each merge it starts that full `main` run with a workflow dispatch. The cache is saved only after the build,
-   axiom audit and unchecked-proof fixture all pass.
+   Both named jobs run scope selection on the PR diff or the main push.
+   A successful scope-only job provides no new proof evidence. When proof
+   inputs change, Lake rebuilds changed modules and their dependents.
+   Before that build, `tools/invalidate_certificate_modules.py` compares
+   the restored manifest with the current embedded certificate bytes.
+   Missing manifests cause a clean build. Only the explicit workflow
+   cache is enabled, saved after the build, audit and rejection fixture.
 5. Each proof record names the exact implementation fields/labels it models,
    all assumptions, and every missing refinement obligation.
 6. Native tests and QEMU remain separate evidence. A passing proof does not
@@ -3214,6 +3214,16 @@ memory, the branch and return model shows nonzero values reach that
 block and return zero. Register provenance, descriptor selection,
 memory faults, stack bounds and hardware semantics remain open. No new axioms or test removals.
 
+## Complete ECAM physical-width function (M618)
+
+`EcamWidth.lean` covers all 52 bytes of `pcie_ecam_validate_physical_address`.
+Unlike earlier windows whose semantics were stated directly as the intended
+result, it decodes the certified bytes, executes the decoded instructions and
+proves the outcome equal to a separate specification for every input
+(`refines_spec`, `linked_refines_spec`). Trusted: the decoder and instruction
+effects, the assembler and post-link binding, RET's control transfer and
+fault-free CPU_INFO reads. Its callers in `pcie_ecam_uc.asm` are not covered.
+
 ## Production coverage ledger (verification freeze)
 
 The owner's verification freeze (`docs/VISION.md`) ends only when no
@@ -3259,7 +3269,24 @@ uses it to prove all 40 bytes of `paging_smp_is_canonical`: it returns 1
 exactly for width 48 or 57 and an address canonical for that width. Trusted:
 the subset's decoder and effects, the assembler, post-link binding and RET.
 
-## Decoded whole-function proofs with the shared x86 subset (M621–M629)
+
+## Bucket-delta clamp and count tail (M632, validation pending)
+
+`BucketDeltaTail.lean` models the 36-byte common instruction window from
+TEST R8D,R8D through the two successful RET boundaries in both
+`boot_map_bucket_delta` and `direct_map_install_bucket_delta`. The post-link
+verifier checks the exact bytes at each entry plus 37 and confirms the
+clamp join label at window offset 18. The proof target is the natural-number
+count of buckets after a possible previous last bucket, including wrap of
+INC R10 with ZF set. Inputs are the incoming first/last/previous bucket
+numbers and the low-DWORD validity predicate. Previous must fit a word;
+last+1 must fit a word. The certificate is an instruction-boundary scalar
+model, not an independent general x86 decoder. Preceding interval guards,
+shifts, the RDX publication, caller provenance, RET stack transfer, hardware
+semantics and all unrelated production code remain unproved. No production
+instructions or existing tests are removed. Exact-head CI is pending.
+
+## Decoded whole-function proofs with the shared x86 subset (M621–M629, M634)
 
 `X86Subset.lean` grows to REX register forms (all sixteen registers),
 ADD/SUB/TEST/INC/DEC/SHR on 64-bit registers, TEST/MOV with sign-extended
