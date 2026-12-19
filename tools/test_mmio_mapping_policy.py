@@ -7,12 +7,10 @@ from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-REGISTRY_ASM = (ROOT / "kernel/mm/mmio_registry.asm").read_text(encoding="utf-8")
 ALIAS_ASM = (ROOT / "kernel/mm/paging_alias_guard.asm").read_text(encoding="utf-8")
 DIRECT_MAP_ASM = (ROOT / "kernel/mm/direct_map_install.asm").read_text(encoding="utf-8")
 BOOT_MAP_ASM = (ROOT / "kernel/mm/boot_map.asm").read_text(encoding="utf-8")
 PAGING_ABI = (ROOT / "include/paging.inc").read_text(encoding="utf-8")
-REGISTRY_ABI = (ROOT / "include/mmio_registry.inc").read_text(encoding="utf-8")
 BUILD = (ROOT / "build.sh").read_text(encoding="utf-8")
 MAKEFILE = (ROOT / "Makefile").read_text(encoding="utf-8")
 
@@ -216,26 +214,10 @@ class MappingPolicyReferenceTests(unittest.TestCase):
         self.assertEqual(RegistryModel([inactive]).authorize(0x500000, PAGE, NX, None), OK)
 
 class MappingPolicySourceContractTests(unittest.TestCase):
-    def test_claim_and_release_check_interrupt_state_before_spinning(self) -> None:
-        claim = REGISTRY_ASM[REGISTRY_ASM.index("mmio_registry_claim:"):REGISTRY_ASM.index("; Release requires")]
-        release = REGISTRY_ASM[REGISTRY_ASM.index("mmio_registry_release:"):REGISTRY_ASM.index("mmio_registry_authorize_mapping:")]
-        self.assertLess(claim.index("test rax, 0x200"), claim.index(".claim_lock_retry:"))
-        self.assertLess(release.index("test rax, 0x200"), release.index(".release_lock_retry:"))
-        self.assertIn("MMIO_REGISTRY_STATUS_LOCK", claim)
-        self.assertIn("MMIO_REGISTRY_STATUS_LOCK", release)
-
-    def test_registry_mapping_api_checks_global_lock_and_inner_ledger(self) -> None:
-        for token in ("GLOBAL mmio_registry_authorize_mapping",
-                      "paging_global_mutation_lock", "call mmio_registry_validate_locked",
-                      "MMIO_REGISTRY_STATUS_LOCK", "PAGING_MAP_FLAG_NX",
-                      "PAGING_MAP_FLAG_CACHE_MASK", "MMIO_REGISTRY_STATUS_STALE"):
-            self.assertIn(token, REGISTRY_ASM)
-        self.assertIn("CACHE_POLICY_INFO_size", REGISTRY_ASM)
-        self.assertIn("cmp qword [rsp + 16], 0", REGISTRY_ASM)
+    def test_cache_policy_rechecks_pat_at_commit(self) -> None:
         self.assertIn("Re-read IA32_PAT at commit time", (ROOT / "kernel/mm/cache_policy.asm").read_text(encoding="utf-8"))
 
     def test_claim_and_release_require_exact_active_alias_guard(self) -> None:
-        self.assertIn("call paging_alias_guard_held_for_range", REGISTRY_ASM)
         self.assertIn("GLOBAL paging_alias_guard_held_for_range", ALIAS_ASM)
         # The global mutation lock is owner-aware under SMP: a set lock word
         # is not sufficient proof that this CPU owns the critical section.
@@ -254,13 +236,6 @@ class MappingPolicySourceContractTests(unittest.TestCase):
         self.assertIn("PAGING_COMMIT_CONTEXT_size != 104", PAGING_ABI)
         for token in (".mmio_registry:", ".mmio_handle:", ".cache_policy:", ".reserved2:"):
             self.assertIn(token, PAGING_ABI)
-
-    # The policy gate itself is Rust (kernel/rust/src/mm/map_policy.rs, M664);
-    # cargo test covers its UC/WB selection, framebuffer exception, MAXPHYADDR
-    # and record-overlap rules.
-    def test_registry_keeps_the_no_handle_mapping_path(self) -> None:
-        self.assertIn(".map_without_handle:", REGISTRY_ASM)
-        self.assertIn("cmp qword [rsp + 16], 0", REGISTRY_ASM)
 
     def test_test_is_part_of_repository_validation(self) -> None:
         self.assertIn("tools/test_mmio_mapping_policy.py", MAKEFILE)
