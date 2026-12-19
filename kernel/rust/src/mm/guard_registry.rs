@@ -5,7 +5,7 @@
 //! using the registry. The static layouts match include/paging_guard.inc.
 
 use core::mem::size_of;
-use core::ptr::{addr_of, addr_of_mut, read_volatile, read, write_volatile};
+use core::ptr::{read, read_volatile, write_volatile};
 use core::sync::atomic::{fence, Ordering};
 
 use super::records::{PagingInfo, PagingResult, PagingSpaceContext, PagingSpaceInfo, PAGING_FLAG_VALID};
@@ -60,6 +60,38 @@ pub static mut paging_guard_registry_generation: u64 = 0;
 pub static mut paging_guard_registry_rows: [PagingGuardRange; MAX_RANGES as usize] =
     [PagingGuardRange::EMPTY; MAX_RANGES as usize];
 
+/// Compute permanent registry addresses with RIP-relative LEA instructions.
+/// Direct Rust references to these exported globals can emit GOTPCREL
+/// relocations, which are not valid in the flat kernel image.
+#[inline(always)]
+fn registry_storage() -> (
+    *mut u32,
+    *mut u32,
+    *mut u64,
+    *mut PagingGuardRange,
+) {
+    let state: *mut u32;
+    let count: *mut u32;
+    let generation: *mut u64;
+    let rows: *mut PagingGuardRange;
+    // SAFETY: LEA computes symbol addresses without dereferencing memory.
+    // These operands produce supported image-relative PC32 relocations.
+    unsafe {
+        core::arch::asm!(
+            "lea {}, [rip + {}]",
+            "lea {}, [rip + {}]",
+            "lea {}, [rip + {}]",
+            "lea {}, [rip + {}]",
+            out(reg) state, sym paging_guard_registry_state,
+            out(reg) count, sym paging_guard_registry_count,
+            out(reg) generation, sym paging_guard_registry_generation,
+            out(reg) rows, sym paging_guard_registry_rows,
+            options(nomem, nostack, preserves_flags),
+        );
+    }
+    (state, count, generation, rows)
+}
+
 extern "sysv64" {
     fn paging_guard_canonical_range(base: u64, length: u64, virtual_address_bits: u32) -> u32;
 }
@@ -75,11 +107,12 @@ extern "sysv64" {
 /// marker. The registry statics must remain resident for the kernel lifetime.
 #[no_mangle]
 pub extern "sysv64" fn paging_guard_registry_validate_internal() -> u32 {
+    let (state_ptr, count_ptr, generation_ptr, rows_ptr) = registry_storage();
     // SAFETY: these are fixed kernel statics. Volatile reads observe the
     // assembly writer's state marker and the same ABI-compatible storage.
-    let state = unsafe { read_volatile(addr_of!(paging_guard_registry_state)) };
-    let count = unsafe { read_volatile(addr_of!(paging_guard_registry_count)) };
-    let generation = unsafe { read_volatile(addr_of!(paging_guard_registry_generation)) };
+    let state = unsafe { read_volatile(state_ptr) };
+    let count = unsafe { read_volatile(count_ptr) };
+    let generation = unsafe { read_volatile(generation_ptr) };
 
     if state == 0 {
         return u32::from(count == 0 && generation == 0);
@@ -88,7 +121,7 @@ pub extern "sysv64" fn paging_guard_registry_validate_internal() -> u32 {
         return 0;
     }
 
-    let rows = addr_of!(paging_guard_registry_rows) as *const PagingGuardRange;
+    let rows = rows_ptr as *const PagingGuardRange;
     for index in 0..count {
         // SAFETY: count is bounded by the static 256-row table.
         let row = unsafe { read_volatile(rows.add(index as usize)) };
@@ -193,14 +226,15 @@ pub extern "sysv64" fn paging_guard_check_range(
         return ERROR_GUARD_REGISTRY;
     }
 
+    let (state_ptr, count_ptr, _, rows_ptr) = registry_storage();
     // SAFETY: these fixed statics remain resident; volatile access preserves
     // the busy marker/count observation used by the assembly reader.
-    let state = unsafe { read_volatile(addr_of!(paging_guard_registry_state)) };
+    let state = unsafe { read_volatile(state_ptr) };
     if state == 0 {
         return 0;
     }
-    let count = unsafe { read_volatile(addr_of!(paging_guard_registry_count)) };
-    let rows = addr_of!(paging_guard_registry_rows) as *const PagingGuardRange;
+    let count = unsafe { read_volatile(count_ptr) };
+    let rows = rows_ptr as *const PagingGuardRange;
     for index in 0..count {
         // SAFETY: the validator just bounded count to the 256-row static array.
         let row = unsafe { read_volatile(rows.add(index as usize)) };
@@ -266,11 +300,12 @@ pub extern "sysv64" fn paging_guard_forget_root(root_physical: u64) -> u32 {
         return 0;
     }
 
+    let (state_ptr, count_ptr, generation_ptr, rows_ptr) = registry_storage();
     // SAFETY: these are fixed registry statics. Mutation is serialized by the
     // ownership check above; volatile accesses preserve the assembly ABI.
-    let count = unsafe { read_volatile(addr_of!(paging_guard_registry_count)) };
-    let generation = unsafe { read_volatile(addr_of!(paging_guard_registry_generation)) };
-    let rows = addr_of_mut!(paging_guard_registry_rows) as *mut PagingGuardRange;
+    let count = unsafe { read_volatile(count_ptr) };
+    let generation = unsafe { read_volatile(generation_ptr) };
+    let rows = rows_ptr;
 
     let mut removed = 0u32;
     for index in 0..count {
@@ -293,7 +328,7 @@ pub extern "sysv64" fn paging_guard_forget_root(root_physical: u64) -> u32 {
     // Publish the busy marker before changing any row, then fence the marker
     // ahead of the compacted data just as the former NASM implementation did.
     unsafe {
-        write_volatile(addr_of_mut!(paging_guard_registry_state), 2);
+        write_volatile(state_ptr, 2);
     }
     fence(Ordering::SeqCst);
 
@@ -319,8 +354,8 @@ pub extern "sysv64" fn paging_guard_forget_root(root_physical: u64) -> u32 {
         current_count -= 1;
         current_generation = current_generation.wrapping_add(1);
         unsafe {
-            write_volatile(addr_of_mut!(paging_guard_registry_count), current_count);
-            write_volatile(addr_of_mut!(paging_guard_registry_generation), current_generation);
+            write_volatile(count_ptr, current_count);
+            write_volatile(generation_ptr, current_generation);
             write_volatile(rows.add(current_count as usize), PagingGuardRange::EMPTY);
         }
     }
@@ -330,7 +365,7 @@ pub extern "sysv64" fn paging_guard_forget_root(root_physical: u64) -> u32 {
     fence(Ordering::SeqCst);
     unsafe {
         write_volatile(
-            addr_of_mut!(paging_guard_registry_state),
+            state_ptr,
             REGISTRY_VALID,
         );
     }
@@ -492,6 +527,7 @@ unsafe fn reserve_locked(
     if paging_guard_registry_validate_internal() == 0 {
         return STATUS_REGISTRY;
     }
+    let (state_ptr, count_ptr, generation_ptr, rows_ptr) = registry_storage();
     // The first aperture check is only a preflight; repeat it while serialized.
     // SAFETY: the validated target root and checked request extent are scalar values.
     if unsafe {
@@ -507,8 +543,8 @@ unsafe fn reserve_locked(
 
     // Scan root-scoped reservations. An exact tuple is the only idempotent
     // re-registration; every other same-root interval must be disjoint.
-    let count = unsafe { read_volatile(addr_of!(paging_guard_registry_count)) };
-    let rows = addr_of!(paging_guard_registry_rows) as *const PagingGuardRange;
+    let count = unsafe { read_volatile(count_ptr) };
+    let rows = rows_ptr as *const PagingGuardRange;
     let mut exact = false;
     for index in 0..count {
         // SAFETY: the registry validator bounded the row count and the lock
@@ -575,8 +611,8 @@ unsafe fn reserve_locked(
         }
     }
 
-    let count = unsafe { read_volatile(addr_of!(paging_guard_registry_count)) };
-    let generation = unsafe { read_volatile(addr_of!(paging_guard_registry_generation)) };
+    let count = unsafe { read_volatile(count_ptr) };
+    let generation = unsafe { read_volatile(generation_ptr) };
     if count >= MAX_RANGES {
         return STATUS_CAPACITY;
     }
@@ -597,11 +633,11 @@ unsafe fn reserve_locked(
         reserved: 0,
         reserved2: 0,
     };
-    let rows = addr_of_mut!(paging_guard_registry_rows) as *mut PagingGuardRange;
+    let rows = rows_ptr;
     // SAFETY: the shared lock is held, count is bounded, and the registry is
     // marked busy before the first row write becomes visible.
     unsafe {
-        write_volatile(addr_of_mut!(paging_guard_registry_state), 2);
+        write_volatile(state_ptr, 2);
     }
     fence(Ordering::SeqCst);
     unsafe {
@@ -609,13 +645,13 @@ unsafe fn reserve_locked(
     }
     fence(Ordering::SeqCst);
     unsafe {
-        write_volatile(addr_of_mut!(paging_guard_registry_count), count + 1);
+        write_volatile(count_ptr, count + 1);
         write_volatile(
-            addr_of_mut!(paging_guard_registry_generation),
+            generation_ptr,
             generation + 1,
         );
         write_volatile(
-            addr_of_mut!(paging_guard_registry_state),
+            state_ptr,
             REGISTRY_VALID,
         );
     }
@@ -717,8 +753,9 @@ unsafe fn release_locked(
         return STATUS_REGISTRY;
     }
 
-    let count = unsafe { read_volatile(addr_of!(paging_guard_registry_count)) };
-    let rows = addr_of!(paging_guard_registry_rows) as *const PagingGuardRange;
+    let (state_ptr, count_ptr, generation_ptr, rows_ptr) = registry_storage();
+    let count = unsafe { read_volatile(count_ptr) };
+    let rows = rows_ptr as *const PagingGuardRange;
     let mut found = None;
     for index in 0..count {
         // SAFETY: validated row count and lock-held stable storage.
@@ -769,16 +806,16 @@ unsafe fn release_locked(
         }
     }
 
-    let generation = unsafe { read_volatile(addr_of!(paging_guard_registry_generation)) };
+    let generation = unsafe { read_volatile(generation_ptr) };
     if generation == u64::MAX {
         return STATUS_REGISTRY;
     }
     let current_count = count - 1;
-    let rows = addr_of_mut!(paging_guard_registry_rows) as *mut PagingGuardRange;
+    let rows = rows_ptr;
     // SAFETY: the lock is held, the row index is bounded, and state is
     // published busy before the table is compacted.
     unsafe {
-        write_volatile(addr_of_mut!(paging_guard_registry_state), 2);
+        write_volatile(state_ptr, 2);
     }
     fence(Ordering::SeqCst);
     if index != current_count {
@@ -788,9 +825,9 @@ unsafe fn release_locked(
         }
     }
     unsafe {
-        write_volatile(addr_of_mut!(paging_guard_registry_count), current_count);
+        write_volatile(count_ptr, current_count);
         write_volatile(
-            addr_of_mut!(paging_guard_registry_generation),
+            generation_ptr,
             generation + 1,
         );
         write_volatile(rows.add(current_count as usize), PagingGuardRange::EMPTY);
@@ -798,7 +835,7 @@ unsafe fn release_locked(
     fence(Ordering::SeqCst);
     unsafe {
         write_volatile(
-            addr_of_mut!(paging_guard_registry_state),
+            state_ptr,
             REGISTRY_VALID,
         );
     }
