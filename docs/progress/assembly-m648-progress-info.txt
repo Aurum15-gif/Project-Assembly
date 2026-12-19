@@ -1,0 +1,9 @@
+M648 — Rust ECAM header and device probes
+
+Rust reads the three header dwords in order, probes other functions only
+when function zero advertises multifunction, and discards partial results
+on errors. NASM retains pre-stack validation, register ABI conversion and
+the checked dword reader. Startup remains disconnected.
+Rust tests cover offsets, register packing, missing devices, sparse masks,
+bounds and failed reads. Python model tests are unchanged.
+Validation pending exact-head Actions.
