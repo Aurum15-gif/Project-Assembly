@@ -62,7 +62,8 @@ validation and lookup; ext4 extent lookup, inode
 reader and block cache; exclusive MMIO claim registry and mapping authorization;
 PAT and MTRR capture, live snapshot validation and WB and UC range checks;
 the UEFI identity-map page-table resolver; paging-mode capture, the
-page-table walker and the 4-KiB/2-MiB mapping planner.
+page-table walker and the 4-KiB/2-MiB mapping planner; the direct-map
+page-table resolver.
 
 **Still assembly**, in the order to port them (leaf modules first, so each
 step links against callers that are still NASM):

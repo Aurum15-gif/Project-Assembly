@@ -26,7 +26,6 @@ DEFAULT REL
 SECTION .text
 GLOBAL direct_map_plan_build
 GLOBAL direct_map_plan_address
-GLOBAL direct_map_resolve_table
 GLOBAL direct_map_validate_cache
 GLOBAL direct_map_cache_failure_stage
 GLOBAL direct_map_cache_inner_error
@@ -1138,117 +1137,5 @@ serial_dm_builder_success:
 
 SECTION .text
 
-; ---------------------------------------------------------------------------
-; direct_map_resolve_table (M180 page-table resolver)
-;   RDI = physical page-table page (4-KiB aligned)
-;   RSI = DIRECT_MAP_RESOLVER_CONTEXT *
-; -> RAX = high-half direct-map alias of that page, or 0 on refusal.
-;
-; Same ABI as paging_resolve_uefi_identity, for walking the kernel root after
-; the CR3 handoff. It refuses unless: the context is valid; the install record
-; is VALID|BUILT_INACTIVE without FAILED/PARTIAL; the plan record is VALID and
-; WB-verified with matching address width; and the live CR3 (PCID bits and bit
-; 63 masked) equals the install root, i.e. the direct map is the live
-; translation. The page must lie wholly inside exactly one planned range.
-; Read-only: no memory writes, no control-register writes.
-; ---------------------------------------------------------------------------
-direct_map_resolve_table:
-    test rdi, 0xFFF
-    jnz .dmr_bad
-    test rsi, rsi
-    jz .dmr_bad
-    test rsi, 7
-    jnz .dmr_bad
-    cmp dword [rsi + DIRECT_MAP_RESOLVER_CONTEXT.flags], DIRECT_MAP_RESOLVER_CONTEXT_VALID
-    jne .dmr_bad
-    cmp dword [rsi + DIRECT_MAP_RESOLVER_CONTEXT.reserved], 0
-    jne .dmr_bad
-    mov r8, [rsi + DIRECT_MAP_RESOLVER_CONTEXT.install_info]
-    test r8, r8
-    jz .dmr_bad
-    test r8, 7
-    jnz .dmr_bad
-    mov eax, [r8 + DIRECT_MAP_INSTALL_INFO.flags]
-    test eax, DIRECT_MAP_INSTALL_FLAG_VALID
-    jz .dmr_bad
-    test eax, DIRECT_MAP_INSTALL_FLAG_BUILT_INACTIVE
-    jz .dmr_bad
-    test eax, (DIRECT_MAP_INSTALL_FLAG_FAILED | DIRECT_MAP_INSTALL_FLAG_PARTIAL)
-    jnz .dmr_bad
-    mov r9, [rsi + DIRECT_MAP_RESOLVER_CONTEXT.plan_info]
-    test r9, r9
-    jz .dmr_bad
-    test r9, 7
-    jnz .dmr_bad
-    mov eax, [r9 + DIRECT_MAP_INFO.flags]
-    test eax, DIRECT_MAP_FLAG_VALID
-    jz .dmr_bad
-    test eax, DIRECT_MAP_FLAG_CACHE_WB_VERIFIED
-    jz .dmr_bad
-    mov ecx, [r9 + DIRECT_MAP_INFO.physical_address_bits]
-    cmp ecx, 32
-    jb .dmr_bad
-    cmp ecx, 52
-    ja .dmr_bad
-    ; The live root must be the root the direct map was installed into.
-    mov rdx, 1
-    shl rdx, cl
-    dec rdx
-    and rdx, -4096
-    mov rax, cr3
-    and rax, rdx
-    cmp rax, [r8 + DIRECT_MAP_INSTALL_INFO.root_physical]
-    jne .dmr_bad
-    ; The table page must lie below the physical width.
-    cmp rdi, rdx
-    ja .dmr_bad
-    ; Locate the unique planned range containing [PA, PA+4K).
-    mov ecx, [r9 + DIRECT_MAP_INFO.range_count]
-    cmp ecx, [r9 + DIRECT_MAP_INFO.range_capacity]
-    ja .dmr_bad
-    cmp ecx, DIRECT_MAP_MAX_RANGES
-    ja .dmr_bad
-    mov r10, [r9 + DIRECT_MAP_INFO.ranges_pointer]
-    test r10, r10
-    jz .dmr_bad
-    test r10, 7
-    jnz .dmr_bad
-.dmr_scan:
-    test ecx, ecx
-    jz .dmr_bad
-    mov rax, [r10 + DIRECT_MAP_RANGE.physical_base]
-    cmp rdi, rax
-    jb .dmr_next
-    mov rdx, [r10 + DIRECT_MAP_RANGE.page_count]
-    mov r11, rdx
-    shr r11, 52
-    jnz .dmr_bad
-    shl rdx, 12
-    add rdx, rax
-    jc .dmr_bad
-    cmp rdi, rdx
-    jae .dmr_next
-    ; The resolver ABI promises a complete readable 4-KiB page, not just an
-    ; in-range first byte. Reject a page that straddles the planned extent.
-    mov r11, rdi
-    add r11, 4096
-    jc .dmr_bad
-    cmp r11, rdx
-    ja .dmr_bad
-    ; Found: alias = range.virtual_base + (PA - range.physical_base).
-    mov rdx, rdi
-    sub rdx, rax
-    mov rax, [r10 + DIRECT_MAP_RANGE.virtual_base]
-    add rax, rdx
-    jc .dmr_bad
-    test rax, rax
-    jz .dmr_bad
-    ret
-.dmr_next:
-    add r10, DIRECT_MAP_RANGE_size
-    dec ecx
-    jmp .dmr_scan
-.dmr_bad:
-    xor eax, eax
-    ret
+; direct_map_resolve_table is Rust (kernel/rust/src/mm/direct_map_resolver.rs).
 
