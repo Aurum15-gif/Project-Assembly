@@ -149,7 +149,6 @@ EXTERN kernel_elf64_process_map_diag_tables
 EXTERN kernel_elf64_test_image
 EXTERN kernel_elf64_test_image_end
 EXTERN page_access_owner_contains
-global kernel_scheduler_report_ready
 EXTERN kernel_halt
 global ap_entry
 global ap_startup_resource_request
@@ -10828,15 +10827,6 @@ ext4_snapshot_resize:
 
 ; Emitted only after a thread observes the real A-B-A-B serial sequence.
 
-kernel_scheduler_report_ready:
-    sub rsp, 8
-    lea rdi, [rel serial_scheduler_ready]
-    call arch_serial_write
-    lea rdi, [rel serial_kernel_idle]
-    call arch_serial_write
-    add rsp, 8
-    ret
-
 ; Final long-mode landing point supplied to the SIPI trampoline. The BSP
 ; pre-populates the AP stack top in the CPU-local record. Install this AP's
 ; private GDT/TSS/IST state and load the shared immutable IDT before publishing
@@ -20790,14 +20780,10 @@ serial_tlb_ipi_ready:
     db 'Project Assembly: BSP TLB IPI vector delivered, validated, and EOI completed', 13, 10, 0
 serial_tlb_ipi_failed:
     db 'Project Assembly: BSP TLB IPI transport or self-delivery failed', 13, 10, 0
-serial_scheduler_ready:
-    db 'Project Assembly: two kernel threads alternated output A-B-A-B', 13, 10, 0
 serial_scheduler_failed:
     db 'Project Assembly: kernel scheduler initialization failed', 13, 10, 0
 serial_irq_dispatch_smoke_failed:
     db 'Project Assembly: software interrupt vector 32 dispatch smoke failed', 13, 10, 0
-serial_kernel_idle:
-    db 'Project Assembly: kernel reached idle loop', 13, 10, 0
 serial_cpu_discovery:
     db 'Project Assembly: CPU capability discovery complete', 13, 10, 0
 serial_acpi_discovery:
