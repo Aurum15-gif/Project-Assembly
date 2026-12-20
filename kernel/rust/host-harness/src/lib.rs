@@ -434,8 +434,9 @@ pub static mut page_allocator_host_space_init_status: u32 = 0;
 pub extern "sysv64" fn paging_root_set_register_inactive(
     set_address:u64, descriptor_address:u64,
 )->u32 {
-    // SAFETY: the smoke test provides live aligned root-set and scratch records.
-    unsafe {
+    // Root lifecycle updates serialize under the same mutation lock as paging.
+    if unsafe { paging_global_lock_try_acquire() } != 1 { return 3; }
+    let result = unsafe { (|| -> u32 {
         let injected=core::ptr::read_volatile(core::ptr::addr_of!(page_allocator_host_root_register_status));
         if injected!=0 { return injected; }
         if set_address==0 || descriptor_address==0 || set_address&7!=0 || descriptor_address&7!=0 { return 1; }
@@ -445,31 +446,42 @@ pub extern "sysv64" fn paging_root_set_register_inactive(
             || set.count==0 || set.count>=set.capacity || set.capacity>64
             || set.generation==0 || set.generation==u64::MAX
             || descriptor.flags!=5 || descriptor.reserved!=0 || descriptor.paging==0
-            || descriptor.owner_cookie==0 || set.roots==0 || set.roots&7!=0
+            || descriptor.resolver==0 || descriptor.resolver_cookie==0
+            || descriptor.owner_validator==0 || descriptor.owner_cookie==0
+            || set.roots==0 || set.roots&7!=0
+            || set.roots.checked_add(u64::from(set.capacity)*48).is_none()
         { return 2; }
         let rows=set.roots as *mut HostRootDescriptor;
         for index in 0..set.count {
             let existing=core::ptr::read(rows.add(index as usize));
             if existing.paging==descriptor.paging { return 5; }
+            if existing.paging==0 || existing.flags==0 || existing.reserved!=0 { return 2; }
+            let existing_info=core::ptr::read(existing.paging as *const HostPagingInfo);
+            let new_info=core::ptr::read(descriptor.paging as *const HostPagingInfo);
+            if existing_info.root==new_info.root { return 5; }
         }
         core::ptr::write(rows.add(set.count as usize),descriptor);
         set.count+=1;
         set.generation+=1;
         0
-    }
+    })() };
+    unsafe { paging_global_lock_release(); }
+    result
 }
 
 #[no_mangle]
 pub extern "sysv64" fn paging_root_set_unregister_inactive(
     set_address:u64, root_physical:u64,
 )->u32 {
-    // SAFETY: root-set rows are caller-owned and stable for the smoke call.
-    unsafe {
+    if unsafe { paging_global_lock_try_acquire() } != 1 { return 3; }
+    let result = unsafe { (|| -> u32 {
         let injected=core::ptr::read_volatile(core::ptr::addr_of!(page_allocator_host_root_unregister_status));
         if injected!=0 { return injected; }
         if set_address==0 || set_address&7!=0 || root_physical==0 { return 1; }
         let set=&mut *(set_address as *mut HostRootSetInfo);
-        if set.flags!=7 || set.count==0 || set.count>set.capacity || set.generation==u64::MAX { return 2; }
+        if set.flags!=7 || set.count==0 || set.count>set.capacity
+            || set.capacity>64 || set.generation==u64::MAX
+        { return 2; }
         let rows=set.roots as *mut HostRootDescriptor;
         for index in 0..set.count {
             let row=core::ptr::read(rows.add(index as usize));
@@ -477,7 +489,11 @@ pub extern "sysv64" fn paging_root_set_unregister_inactive(
                 let paging=core::ptr::read(row.paging as *const HostPagingInfo);
                 if paging.root==root_physical {
                     if row.flags!=5 { return 7; }
-                    core::ptr::copy(rows.add(index as usize+1),rows.add(index as usize),(set.count-index-1) as usize);
+                    core::ptr::copy(
+                        rows.add(index as usize+1),
+                        rows.add(index as usize),
+                        (set.count-index-1) as usize
+                    );
                     set.count-=1;
                     set.generation+=1;
                     core::ptr::write(rows.add(set.count as usize),HostRootDescriptor::default());
@@ -486,12 +502,14 @@ pub extern "sysv64" fn paging_root_set_unregister_inactive(
             }
         }
         6
-    }
+    })() };
+    unsafe { paging_global_lock_release(); }
+    result
 }
 
 #[no_mangle]
 pub extern "sysv64" fn paging_root_set_validate_locked(set_address:u64)->u32 {
-    // SAFETY: the caller has acquired the host mutation lock and supplied a live set.
+    // SAFETY: validate only while the modeled global mutation lock is owned.
     unsafe {
         if paging_global_lock_is_owned()!=1 || set_address==0 || set_address&7!=0 { return 0; }
         let set=&*(set_address as *const HostRootSetInfo);
@@ -499,7 +517,20 @@ pub extern "sysv64" fn paging_root_set_validate_locked(set_address:u64)->u32 {
         if injected!=1 || set.flags!=7 || set.reserved0!=0 || set.reserved1!=0
             || set.count==0 || set.count>set.capacity || set.capacity>64
             || set.generation==0 || set.roots==0 || set.roots&7!=0
+            || set.roots.checked_add(u64::from(set.capacity)*48).is_none()
         { return 0; }
+        let rows=set.roots as *const HostRootDescriptor;
+        for index in 0..set.count {
+            let row=core::ptr::read(rows.add(index as usize));
+            if row.paging==0 || row.flags==0 || row.reserved!=0 { return 0; }
+            let paging=core::ptr::read(row.paging as *const HostPagingInfo);
+            if paging.flags&1==0 || paging.root&0xFFF!=0 { return 0; }
+            for prior in 0..index {
+                let other=core::ptr::read(rows.add(prior as usize));
+                let prior_paging=core::ptr::read(other.paging as *const HostPagingInfo);
+                if prior_paging.root==paging.root { return 0; }
+            }
+        }
         1
     }
 }
@@ -508,12 +539,13 @@ pub extern "sysv64" fn paging_root_set_validate_locked(set_address:u64)->u32 {
 pub extern "sysv64" fn paging_space_init(
     info_address:u64, rows:u64, capacity:u32, context_address:u64,
 )->u32 {
-    // SAFETY: host smoke records and their backing arrays are caller-owned.
-    unsafe {
+    if unsafe { paging_global_lock_try_acquire() } != 1 { return 30; }
+    let result = unsafe { (|| -> u32 {
         let injected=core::ptr::read_volatile(core::ptr::addr_of!(page_allocator_host_space_init_status));
         if injected!=0 { return injected; }
         if info_address==0 || info_address&7!=0 || rows==0 || rows&7!=0
             || context_address==0 || context_address&7!=0 || capacity==0 || capacity>256
+            || u64::from(capacity).checked_mul(40).and_then(|bytes| rows.checked_add(bytes)).is_none()
         { return 26; }
         let context=core::ptr::read(context_address as *const HostSpaceContext);
         if context.flags!=1 || context.reserved!=0
@@ -523,6 +555,7 @@ pub extern "sysv64" fn paging_space_init(
         let target=core::ptr::read(context.target as *const HostPagingInfo);
         if target.flags&1==0 || target.root&0xFFF!=0 || target.physical_bits<32 || target.physical_bits>52
         { return 27; }
+        core::ptr::write_bytes(rows as *mut u8,0,capacity as usize*40);
         let output=HostSpaceInfo {
             flags:9, error:0, root:target.root, generation:1,
             count:0, capacity, rows, pcid:0, levels:target.levels,
@@ -530,5 +563,7 @@ pub extern "sysv64" fn paging_space_init(
         };
         core::ptr::write(info_address as *mut HostSpaceInfo,output);
         0
-    }
+    })() };
+    unsafe { paging_global_lock_release(); }
+    result
 }
