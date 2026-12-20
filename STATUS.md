@@ -51,8 +51,7 @@ switch, the real-mode AP trampoline) live in Rust files as `asm!`,
 `global_asm!` or naked functions.
 
 **Already Rust:** physical page allocator initialization, transactional claims, aligned first-fit allocation, release, allocator owner validation, lock-checked table and user-mapping claims, writable identity and installed direct-map alias verification, access-registry refresh, allocator runtime smoke, inactive-root bootstrap smoke, and the four-page inactive-mapping smoke (RX/RW+NX, two ledger ranges, verified unmapping, and page-table reclamation); page-access ledger checks, verified mappings, page-table allocation, rollback and process-root release callbacks.
-page-access ledger checks, verified mappings and owned-page zeroing,
-ACPI, MCFG, FADT and MADT parsers; AML inventory; UEFI memory
+owned-page zeroing, ACPI, MCFG, FADT and MADT parsers; AML inventory; UEFI memory
 inventory and usable-memory planner; COM1 serial output; CPUID discovery and current-CPU APIC ID selection; APIC
 startup command planning; owner-aware SMP global page-table mutation lock;
 write-once BSP installation of the TLB IPI sender; page-table alias guard and firmware manifest;
