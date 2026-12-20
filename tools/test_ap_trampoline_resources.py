@@ -8,7 +8,6 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 ABI = (ROOT / "include/ap_trampoline.inc").read_text()
-ALLOC = (ROOT / "kernel/cpu/ap_trampoline_resources.asm").read_text()
 ALLOC_RUST = (ROOT / "kernel/rust/src/cpu/ap_resources_allocate.rs").read_text()
 INIT_RUST = (ROOT / "kernel/rust/src/cpu/ap_resources_initialize.rs").read_text()
 RUNTIME_RUST = (ROOT / "kernel/rust/src/cpu/ap_resources_runtime_smoke.rs").read_text()
@@ -466,13 +465,15 @@ class APResourceAllocationTests(unittest.TestCase):
         self.assertIn("let cpu_end = cpu_local.checked_add(cpu_bytes).ok_or(STATUS_INVALID)?;", ALLOC_RUST)
         self.assertIn("check(cpu_end != 0 && canonical(cpu_end - 1, bits), STATUS_INVALID)?;", ALLOC_RUST)
         self.assertIn("page_allocator_release(", ALLOC_RUST)
-        self.assertIn("RESOURCE_STATE_ROLLBACK_REQUIRED", ALLOC_RUST)
+        self.assertIn("STATE_ROLLBACK_REQUIRED", ALLOC_RUST)
         self.assertIn("ap_trampoline_resources_init_validate_resource_owners", INIT_RUST)
         self.assertIn("page_access_owner_contains(", INIT_RUST)
         self.assertIn("validate_resource_owner_extents(", INIT_RUST)
-                self.assertIn("let leftovers = r64(rec + record::ALLOCATOR_GENERATION)", ALLOC_RUST)
+        self.assertIn("let leftovers = r64(rec + record::ALLOCATOR_GENERATION)", ALLOC_RUST)
         self.assertIn("check(leftovers == 0, STATUS_INVALID)", ALLOC_RUST)
         self.assertIn("all_disjoint(", RUNTIME_RUST)
+        self.assertNotIn("kernel/cpu/ap_trampoline_resources.asm", BUILD)
+        self.assertNotIn("kernel-ap-trampoline-resources.o", BUILD)
         self.assertIn("AP_TRAMPOLINE_RESOURCE_STATUS_ALLOCATOR", ABI)
         self.assertIn("tools/test_ap_trampoline_resources.py", MAKE)
 
