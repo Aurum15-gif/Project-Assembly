@@ -5873,6 +5873,28 @@ mod tests {
         assert_eq!(platform.calls, [1]);
         assert_eq!(build_info.last_error, ADDRESS_SPACE_BUILD_ERROR_ROOT);
         assert_ne!(build_info.flags & ADDRESS_SPACE_BUILD_FLAG_FAILED, 0);
+
+        build_info.flags = ADDRESS_SPACE_BUILD_FLAG_VALID | ADDRESS_SPACE_BUILD_FLAG_STARTED;
+        build_info.last_error = 0;
+        let mut generic_preflight = FakeInactiveBuildPlatform {
+            preflight_status: ADDRESS_SPACE_BUILD_ERROR_INPUT,
+            ..FakeInactiveBuildPlatform::default()
+        };
+        assert_eq!(
+            unsafe {
+                inactive_build_inner(
+                    &mut generic_preflight,
+                    &root_failure.0 as *const AddressSpaceBuildContext as u64,
+                )
+            },
+            ADDRESS_SPACE_BUILD_ERROR_INPUT
+        );
+        assert_eq!(generic_preflight.calls, [1]);
+        assert_eq!(build_info.last_error, 0);
+        assert_eq!(
+            build_info.flags,
+            ADDRESS_SPACE_BUILD_FLAG_VALID | ADDRESS_SPACE_BUILD_FLAG_STARTED
+        );
     }
 
     #[test]
@@ -5987,6 +6009,18 @@ mod tests {
         assert_eq!(build_info.direct_error, 37);
         assert_eq!(platform.calls, [1, 2]);
         assert_ne!(build_info.flags & ADDRESS_SPACE_BUILD_FLAG_FAILED, 0);
+
+        reset(&mut build_info);
+        direct_install.root_physical = 0x2000;
+        platform = FakeInactiveBuildPlatform::default();
+        assert_eq!(
+            unsafe { inactive_build_inner(&mut platform, context_address) },
+            ADDRESS_SPACE_BUILD_ERROR_PARTIAL
+        );
+        assert_eq!(platform.calls, [1, 2]);
+        assert_eq!(build_info.last_error, ADDRESS_SPACE_BUILD_ERROR_PARTIAL);
+        assert_ne!(build_info.flags & ADDRESS_SPACE_BUILD_FLAG_FAILED, 0);
+        direct_install.root_physical = paging.root_physical;
 
         reset(&mut build_info);
         platform = FakeInactiveBuildPlatform {
