@@ -27,6 +27,8 @@ const BOOT_MAP_ERROR_PAGING: u32 = 11;
 const BOOT_MAP_CR0_CACHE_DISABLE: u64 = 1 << 30;
 const BOOT_MAP_CR0_NOT_WRITE_THROUGH: u64 = 1 << 29;
 const EFI_LOADER_DATA_TYPE: u32 = 2;
+const EFI_ACPI_RECLAIM_MEMORY_TYPE: u32 = 9;
+const EFI_ACPI_MEMORY_NVS_TYPE: u32 = 10;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -586,6 +588,7 @@ pub unsafe extern "sysv64" fn boot_map_plan_validate_target(
 }
 
 const BOOT_MAP_ERROR_INPUT: u32 = 1;
+const BOOT_MAP_ERROR_MEMORY_MAP: u32 = 3;
 const BOOT_MAP_ERROR_KERNEL_LAYOUT: u32 = 4;
 const BOOT_MAP_ERROR_DESCRIPTOR: u32 = 5;
 const BOOT_MAP_ERROR_CACHE: u32 = 6;
@@ -833,6 +836,106 @@ pub unsafe extern "sysv64" fn boot_map_emit_ap_trampoline(context: u64) -> u32 {
             BOOT_MAP_OWNER_LOADER_DATA,
         )
     }
+}
+
+
+/// Emit every valid ACPI Reclaim or ACPI NVS range as a read-only/NX WB mapping.
+///
+/// The physical inventory must be a complete, bounded snapshot. ACPI
+/// descriptors are mapped only when their extents are nonempty, page-aligned,
+/// non-overflowing, and accepted by the captured WB cache-policy gate.
+///
+/// # Safety
+/// context must point to an aligned, readable BootMapContext. The referenced
+/// memory map, cache-policy snapshot and range output storage must remain
+/// resident and stable for the duration of the call.
+#[no_mangle]
+pub unsafe extern "sysv64" fn boot_map_emit_acpi_ranges(context: u64) -> u32 {
+    if context == 0 || context & 7 != 0 {
+        return BOOT_MAP_ERROR_INPUT;
+    }
+
+    // SAFETY: The caller guarantees a readable, aligned context record.
+    let context_ref = unsafe { &*(context as *const BootMapContext) };
+    let memory_map = context_ref.memory_map_info;
+    if memory_map == 0 || memory_map & 7 != 0 {
+        return BOOT_MAP_ERROR_MEMORY_MAP;
+    }
+
+    // SAFETY: The caller guarantees the aligned memory-map header remains readable.
+    let info = unsafe { &*(memory_map as *const MemoryMapInfo) };
+    if info.flags == 0
+        || info.flags & MEMORY_MAP_FLAG_VALID == 0
+        || info.flags & INVALID_MAP_FLAGS != 0
+    {
+        return BOOT_MAP_ERROR_MEMORY_MAP;
+    }
+
+    let count = info.stored_count;
+    if count != info.descriptor_count
+        || count > info.ranges_capacity
+        || count > MEMORY_MAP_MAX_RANGES
+    {
+        return BOOT_MAP_ERROR_MEMORY_MAP;
+    }
+
+    let ranges_address = info.ranges_pointer;
+    if ranges_address == 0 || ranges_address & 7 != 0 {
+        return BOOT_MAP_ERROR_MEMORY_MAP;
+    }
+    let Some(ranges_bytes) = u64::from(count).checked_mul(size_of::<MemoryRange>() as u64) else {
+        return BOOT_MAP_ERROR_OVERFLOW;
+    };
+    if ranges_address.checked_add(ranges_bytes).is_none() {
+        return BOOT_MAP_ERROR_OVERFLOW;
+    }
+
+    let ranges = ranges_address as *const MemoryRange;
+    let mut index = 0u32;
+    while index < count {
+        // SAFETY: index is below the validated stored_count and the caller
+        // keeps the complete descriptor prefix readable and stable.
+        let row = unsafe { ranges.add(index as usize).read() };
+        index += 1;
+
+        if row.flags & MEMORY_RANGE_FLAG_VALID == 0
+            || (row.kind != EFI_ACPI_RECLAIM_MEMORY_TYPE && row.kind != EFI_ACPI_MEMORY_NVS_TYPE)
+        {
+            continue;
+        }
+
+        if row.length == 0
+            || row.base & (PAGE_SIZE - 1) != 0
+            || row.length & (PAGE_SIZE - 1) != 0
+        {
+            return BOOT_MAP_ERROR_DESCRIPTOR;
+        }
+        if row.base.checked_add(row.length).is_none() {
+            return BOOT_MAP_ERROR_OVERFLOW;
+        }
+
+        // SAFETY: The context's captured cache-policy snapshot remains stable.
+        if unsafe { boot_map_require_wb(context_ref.cache_policy_info, row.base, row.length) } != 0 {
+            return BOOT_MAP_ERROR_CACHE;
+        }
+
+        // SAFETY: The caller guarantees the output plan and range array remain
+        // writable and resident throughout planning.
+        let status = unsafe {
+            boot_map_emit_range(
+                context,
+                row.base,
+                row.length,
+                PAGING_MAP_FLAG_NX,
+                BOOT_MAP_OWNER_ACPI,
+            )
+        };
+        if status != 0 {
+            return status;
+        }
+    }
+
+    0
 }
 
 const CACHE_POLICY_ERROR_NOT_WB: u32 = 9;
@@ -1576,6 +1679,114 @@ mod tests {
             validate_target_policy(&paging, &policy, BOOT_MAP_CR0_NOT_WRITE_THROUGH),
             (BOOT_MAP_ERROR_CACHE, 0, 0)
         );
+    }
+
+    #[test]
+    fn acpi_range_emission_maps_only_valid_reclaim_and_nvs_descriptors() {
+        let _guard = TEST_BOOT_MAP_LOCK.lock().unwrap();
+        let mut memory_ranges = [
+            MemoryRange {
+                kind: EFI_ACPI_RECLAIM_MEMORY_TYPE,
+                flags: MEMORY_RANGE_FLAG_VALID,
+                base: 0xA000,
+                length: 2 * PAGE_SIZE,
+                ..MemoryRange::default()
+            },
+            MemoryRange {
+                kind: EFI_MEMORY_MAPPED_IO,
+                flags: MEMORY_RANGE_FLAG_VALID,
+                base: 0xD000,
+                length: PAGE_SIZE,
+                ..MemoryRange::default()
+            },
+            MemoryRange {
+                kind: EFI_ACPI_MEMORY_NVS_TYPE,
+                flags: MEMORY_RANGE_FLAG_VALID,
+                base: 0xC000,
+                length: PAGE_SIZE,
+                ..MemoryRange::default()
+            },
+            MemoryRange {
+                kind: EFI_ACPI_RECLAIM_MEMORY_TYPE,
+                flags: 0,
+                base: 0xE000,
+                length: PAGE_SIZE,
+                ..MemoryRange::default()
+            },
+        ];
+        let memory_map = MemoryMapInfo {
+            flags: MEMORY_MAP_FLAG_VALID,
+            descriptor_count: memory_ranges.len() as u32,
+            stored_count: memory_ranges.len() as u32,
+            ranges_pointer: memory_ranges.as_mut_ptr() as u64,
+            ranges_capacity: memory_ranges.len() as u32,
+            ..MemoryMapInfo::default()
+        };
+        let cache_policy = CachePolicyInfo {
+            flags: CACHE_POLICY_FLAGS_REQUIRED,
+            ..CachePolicyInfo::default()
+        };
+        let paging = PagingInfo {
+            physical_address_bits: 48,
+            virtual_address_bits: 48,
+            ..PagingInfo::default()
+        };
+        let mut plan = BootMapPlanInfo::default();
+        let mut output = [BootMapRange::default(); 4];
+        let mut context = BootMapContext {
+            memory_map_info: &memory_map as *const MemoryMapInfo as u64,
+            cache_policy_info: &cache_policy as *const CachePolicyInfo as u64,
+            target_paging_info: &paging as *const PagingInfo as u64,
+            plan_info: &mut plan as *mut BootMapPlanInfo as u64,
+            ranges_pointer: output.as_mut_ptr() as u64,
+            ranges_capacity: output.len() as u32,
+            ..BootMapContext::default()
+        };
+        let context_address = &mut context as *mut BootMapContext as u64;
+
+        TEST_CACHE_WB_STATUS.store(0, core::sync::atomic::Ordering::Relaxed);
+        assert_eq!(unsafe { boot_map_emit_acpi_ranges(context_address) }, 0);
+        assert_eq!(plan.range_count, 2);
+        assert_eq!(output[0].base, 0xA000);
+        assert_eq!(output[0].length, 2 * PAGE_SIZE);
+        assert_eq!(output[1].base, 0xC000);
+        assert_eq!(output[1].length, PAGE_SIZE);
+        for row in &output[..2] {
+            assert_eq!(row.map_flags, PAGING_MAP_FLAG_NX);
+            assert_eq!(row.owner_id, BOOT_MAP_OWNER_ACPI);
+        }
+
+        plan.range_count = 0;
+        memory_ranges[0].base += 1;
+        assert_eq!(
+            unsafe { boot_map_emit_acpi_ranges(context_address) },
+            BOOT_MAP_ERROR_DESCRIPTOR
+        );
+        assert_eq!(plan.range_count, 0);
+        memory_ranges[0].base -= 1;
+
+        TEST_CACHE_WB_STATUS.store(CACHE_POLICY_ERROR_NOT_WB, core::sync::atomic::Ordering::Relaxed);
+        assert_eq!(
+            unsafe { boot_map_emit_acpi_ranges(context_address) },
+            BOOT_MAP_ERROR_CACHE
+        );
+        TEST_CACHE_WB_STATUS.store(0, core::sync::atomic::Ordering::Relaxed);
+
+        plan.range_count = 0;
+        memory_ranges[0].base = u64::MAX - 0x0FFF;
+        memory_ranges[0].length = 2 * PAGE_SIZE;
+        assert_eq!(
+            unsafe { boot_map_emit_acpi_ranges(context_address) },
+            BOOT_MAP_ERROR_OVERFLOW
+        );
+
+        plan.range_count = 0;
+        memory_map.flags |= MEMORY_MAP_FLAG_PARTIAL;
+        assert_eq!(
+            unsafe { boot_map_emit_acpi_ranges(context_address) },
+            BOOT_MAP_ERROR_MEMORY_MAP
+        );
+        assert_eq!(plan.range_count, 0);
     }
 
     #[test]
