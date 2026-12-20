@@ -23,6 +23,7 @@ pub mod idt_gate;
 #[cfg(any(target_os = "none", test))]
 mod interrupt_entry;
 mod pit;
+mod timekeeping;
 pub mod syscall_msr;
 pub mod timer_irq;
 pub mod transition_capture;
