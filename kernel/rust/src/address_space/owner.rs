@@ -153,10 +153,11 @@ unsafe fn validate(
 mod kernel {
     use super::*;
     use core::arch::asm;
+    use crate::mm::allocator_owner_validation::{
+        page_allocator_validate_mapping_owner, page_allocator_validate_mapping_owner_claim,
+    };
 
     extern "sysv64" {
-        fn page_allocator_validate_mapping_owner(page: u64, owner: u32, flags: u64, info: u64) -> u32;
-        fn page_allocator_validate_mapping_owner_claim(page: u64, owner: u32, flags: u32, info: u64) -> u32;
         fn boot_map_target_validate(page: u64, owner: u32, flags: u32, row: u64) -> u32;
         static mut address_space_build_stage: u32;
         static mut address_space_build_owner_detail: u32;
@@ -258,6 +259,25 @@ mod tests {
         }
         assert!(!run(&c, 4096, 0, 2, |_| panic!()));
         assert!(!run(&c, 4097, 7, 2, |_| panic!()));
+    }
+
+    #[test]
+    fn invalid_context_is_rejected_before_dispatch() {
+        let boot = BootContext::default();
+        let valid = context(&boot);
+        for bad in [
+            MappingOwnerContext { flags: 0, ..valid },
+            MappingOwnerContext { reserved: 1, ..valid },
+            MappingOwnerContext { allocator_info: 1, ..valid },
+            MappingOwnerContext { boot_map_context: 0, ..valid },
+            MappingOwnerContext { boot_map_context: u64::MAX - 7, ..valid },
+        ] {
+            assert!(!run(&bad, 4096, USER_IMAGE, 2, |_| panic!()));
+        }
+        for ptr in [0, 1, u64::MAX - 7] {
+            // SAFETY: invalid spans must be rejected without reading a byte.
+            assert!(!unsafe { validate(4096, 1, 0, ptr, |_| panic!(), |_| {}) });
+        }
     }
 
     #[test]

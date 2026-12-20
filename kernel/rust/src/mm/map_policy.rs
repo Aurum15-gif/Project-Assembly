@@ -215,7 +215,7 @@ mod kernel {
     extern "sysv64" {
         static paging_global_mutation_lock: u64;
         static paging_root_set_info_record: PagingRootSetInfo;
-        fn boot_map_target_validate();
+        fn boot_map_target_validate(page: u64, owner: u32, flags: u32, row: u64) -> u32;
         fn paging_global_lock_is_owned() -> u32;
         fn paging_smp_mutations_allowed() -> u32;
         fn paging_root_set_validate_locked(info: *const PagingRootSetInfo) -> u32;
