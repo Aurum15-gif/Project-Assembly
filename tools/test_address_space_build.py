@@ -30,6 +30,7 @@ for symbol in (
 assert "EXTERN address_space_build_inactive" in ENTRY
 assert "call address_space_build_inactive" in ENTRY
 assert "address_space_build.asm" not in BUILD
+assert "kernel-address-space-build.o" not in BUILD
 
 # Cargo executes these behavior tests. Keep the native source contract tied
 # to their names so a refactor cannot silently drop the exercised scenarios.
