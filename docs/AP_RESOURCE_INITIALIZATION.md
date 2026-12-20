@@ -69,6 +69,18 @@ nonzero generation no older than the resource record's claim epoch, and be
 disjoint from the record, request, map transaction, initialization context,
 scratch frame and declared BSP caller stack.
 
+## Target paging-space validation
+
+Rust validates the target `PAGING_SPACE_INFO`, `PAGING_SPACE_CONTEXT` and
+`PAGING_INFO` records before consuming the target mapping ledger. The records
+and mapping array must have complete aligned, non-wrapping extents that remain
+disjoint from control records, metadata, the caller stack and scratch frame.
+The target root must match both the launch request and target paging record,
+remain distinct from the active root, and have no sealed, previously activated,
+retiring or destroyed state. Resolver and cookie identity must agree with the
+paging-space context. Rust invokes the existing paging-space pair and ledger
+validators before resource initialization continues.
+
 ## Alias proof and initialization order
 
 Rust captures the active paging context again and validates its root and

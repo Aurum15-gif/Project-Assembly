@@ -6,7 +6,7 @@
 use crate::cache_policy::CachePolicyInfo;
 use crate::cpu_info::CpuInfo;
 use crate::mm::records::{
-    PagingInfo, PagingResult, PagingSpaceContext, PagingSpaceInfo,
+    PagingInfo, PagingResult, PagingSpaceContext, PagingSpaceInfo, PagingSpaceMapping,
     PAGING_FLAG_VALID, PAGING_RESULT_PRESENT, PAGING_RESULT_USER, PAGING_RESULT_WRITABLE,
     PAGING_SPACE_FLAG_EVER_ACTIVATED, PAGING_SPACE_FLAG_RETIRING,
     PAGING_SPACE_FLAG_SEALED, PAGING_SPACE_FLAG_VALID,
@@ -192,6 +192,8 @@ unsafe extern "sysv64" {
         physical_end: u64,
         owner: u32,
     ) -> u32;
+    fn paging_space_validate_pair(info: u64, context: u64) -> u32;
+    fn paging_space_validate_ledger(info: u64, context: u64) -> u32;
     fn paging_walk_virtual(
         info: *mut PagingInfo,
         address: u64,
@@ -907,6 +909,267 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_capture_input_bundle(
     }
     ap_trampoline_resources_init_debug_set_stage(10);
     STATUS_OK
+}
+
+const SPACE_INIT_STATUS_OK: u32 = 0;
+const SPACE_INIT_STATUS_INVALID: u32 = 1;
+const SPACE_INIT_STATUS_STATE: u32 = 2;
+const SPACE_INIT_CONTEXT_VALID: u32 = 1;
+const SPACE_INIT_FLAG_DESTROYED: u32 = 1 << 5;
+const SPACE_INIT_MAPPING_MAX: u32 = 256;
+const SPACE_INIT_MAPPING_ROW_BYTES: u64 =
+    core::mem::size_of::<PagingSpaceMapping>() as u64;
+
+const SPACE_INFO_SIZE: u64 = 64;
+const SPACE_CONTEXT_SIZE: u64 = 80;
+const SPACE_MAPPING_COUNT: u64 = 24;
+const SPACE_MAPPING_CAPACITY: u64 = 28;
+const SPACE_MAPPINGS_POINTER: u64 = 32;
+const SPACE_CONTEXT_TARGET_INFO: u64 = 0;
+const SPACE_CONTEXT_ACTIVE_INFO: u64 = 8;
+const SPACE_CONTEXT_RESOLVER: u64 = 16;
+const SPACE_CONTEXT_COOKIE: u64 = 24;
+const REQUEST_ROOT_PHYSICAL: u64 = 32;
+
+#[derive(Clone, Copy)]
+struct SpaceContextSnapshotValidation {
+    space: PagingSpaceInfo,
+    context: PagingSpaceContext,
+    target: PagingInfo,
+    active_info_address: u64,
+    target_info_address: u64,
+    resolver: u64,
+    resolver_cookie: u64,
+    request_root: u64,
+}
+
+/// Require one exact inactive target root and the resolver identity captured
+/// in its paging-space context. The allocator and ledger validators run only
+/// after the fixed-record and mapping-array extents have been checked.
+fn validate_space_context_snapshot(input: &SpaceContextSnapshotValidation) -> u32 {
+    if input.context.flags != SPACE_INIT_CONTEXT_VALID
+        || input.context.reserved != 0
+        || input.context.target_paging_info != input.target_info_address
+        || input.context.active_paging_info != input.active_info_address
+        || input.context.table_resolver != input.resolver
+        || input.context.resolver_cookie != input.resolver_cookie
+        || input.resolver == 0
+        || input.request_root == 0
+        || input.request_root & (PAGE_SIZE - 1) != 0
+        || input.space.flags & PAGING_SPACE_FLAG_VALID == 0
+        || input.space.root_physical == 0
+        || input.space.root_physical & (PAGE_SIZE - 1) != 0
+        || input.target.root_physical == 0
+        || input.target.root_physical & (PAGE_SIZE - 1) != 0
+    {
+        return SPACE_INIT_STATUS_INVALID;
+    }
+
+    let terminal = PAGING_SPACE_FLAG_SEALED
+        | PAGING_SPACE_FLAG_EVER_ACTIVATED
+        | PAGING_SPACE_FLAG_RETIRING
+        | SPACE_INIT_FLAG_DESTROYED;
+    if input.space.flags & terminal != 0 {
+        return SPACE_INIT_STATUS_STATE;
+    }
+
+    if input.space.root_physical != input.request_root
+        || input.target.root_physical != input.request_root
+        || input.active_info_address == 0
+        || input.active_info_address == input.target_info_address
+    {
+        return SPACE_INIT_STATUS_INVALID;
+    }
+    SPACE_INIT_STATUS_OK
+}
+
+/// Validate target-space records, resolver identity and the full mapping-ledger
+/// backing-array extent before allowing later initializer code to inspect rows.
+///
+/// # Safety
+/// The records and scratch frame remain resident and stable throughout this
+/// bounded operation. The caller holds the global paging mutation lock and
+/// interrupts are disabled.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_space_context(
+    frame: u64,
+    record: u64,
+    request: u64,
+    transaction: u64,
+    init_context: u64,
+) -> u32 {
+    if !valid_extent(frame, ALIAS_INIT_FRAME_SIZE, 16)
+        || !valid_extent(record, ALIAS_RESOURCE_RECORD_SIZE, 16)
+        || !valid_extent(request, ALIAS_REQUEST_SIZE, 16)
+        || !valid_extent(transaction, ALIAS_MAP_TRANSACTION_SIZE, 16)
+        || !valid_extent(init_context, INIT_CONTEXT_SIZE, 16)
+    {
+        return SPACE_INIT_STATUS_INVALID;
+    }
+
+    // SAFETY: all five top-level records have complete aligned extents.
+    let (
+        space_info,
+        space_context,
+        active_info,
+        cpu_info,
+        cache_info,
+        access_info,
+        resolver,
+        resolver_cookie,
+        caller_stack,
+        caller_stack_bytes,
+    ) = unsafe {
+        (
+            read_u64(transaction + 24),
+            read_u64(transaction + 32),
+            read_u64(frame + alias_frame::ACTIVE_INFO),
+            read_u64(frame + alias_frame::CPU_INFO),
+            read_u64(frame + alias_frame::CACHE_INFO),
+            read_u64(frame + alias_frame::ACCESS_INFO),
+            read_u64(frame + 136),
+            read_u64(frame + 144),
+            read_u64(frame + alias_frame::CALL_STACK_BASE),
+            read_u64(frame + alias_frame::CALL_STACK_BYTES),
+        )
+    };
+    if !valid_extent(space_info, SPACE_INFO_SIZE, 8)
+        || !valid_extent(space_context, SPACE_CONTEXT_SIZE, 8)
+    {
+        return SPACE_INIT_STATUS_INVALID;
+    }
+    ap_trampoline_resources_init_debug_set_stage(31);
+
+    // SAFETY: the complete aligned paging-space context was validated above.
+    let (target_info, original_active_info) = unsafe {
+        (
+            read_u64(space_context + SPACE_CONTEXT_TARGET_INFO),
+            read_u64(space_context + SPACE_CONTEXT_ACTIVE_INFO),
+        )
+    };
+    if !valid_extent(target_info, INIT_PAGING_INFO_SIZE, 8)
+        || !valid_extent(original_active_info, INIT_PAGING_INFO_SIZE, 8)
+        || !valid_extent(active_info, INIT_PAGING_INFO_SIZE, 8)
+        || !valid_extent(cpu_info, ALIAS_CPU_INFO_SIZE, 8)
+        || !valid_extent(cache_info, INIT_CACHE_POLICY_INFO_SIZE, 8)
+        || !valid_extent(access_info, ALIAS_PAGE_ACCESS_INFO_SIZE, 8)
+        || !valid_extent(caller_stack, caller_stack_bytes, 16)
+    {
+        return SPACE_INIT_STATUS_INVALID;
+    }
+    ap_trampoline_resources_init_debug_set_stage(33);
+
+    let controls = [
+        (record, ALIAS_RESOURCE_RECORD_SIZE),
+        (request, ALIAS_REQUEST_SIZE),
+        (transaction, ALIAS_MAP_TRANSACTION_SIZE),
+        (init_context, INIT_CONTEXT_SIZE),
+        (frame, ALIAS_INIT_FRAME_SIZE),
+        (active_info, INIT_PAGING_INFO_SIZE),
+        (cpu_info, ALIAS_CPU_INFO_SIZE),
+        (cache_info, INIT_CACHE_POLICY_INFO_SIZE),
+        (access_info, ALIAS_PAGE_ACCESS_INFO_SIZE),
+        (target_info, INIT_PAGING_INFO_SIZE),
+        (original_active_info, INIT_PAGING_INFO_SIZE),
+    ];
+    for (base, length) in controls.iter() {
+        if !extents_disjoint(*base, *length, space_info, SPACE_INFO_SIZE)
+            || !extents_disjoint(*base, *length, space_context, SPACE_CONTEXT_SIZE)
+            || !extents_disjoint(*base, *length, caller_stack, caller_stack_bytes)
+        {
+            return SPACE_INIT_STATUS_INVALID;
+        }
+    }
+    for (left_index, (left_base, left_length)) in controls.iter().enumerate() {
+        for (right_base, right_length) in controls.iter().skip(left_index + 1) {
+            if !extents_disjoint(*left_base, *left_length, *right_base, *right_length) {
+                return SPACE_INIT_STATUS_INVALID;
+            }
+        }
+    }
+    if !extents_disjoint(space_info, SPACE_INFO_SIZE, space_context, SPACE_CONTEXT_SIZE)
+        || !extents_disjoint(space_info, SPACE_INFO_SIZE, caller_stack, caller_stack_bytes)
+        || !extents_disjoint(space_context, SPACE_CONTEXT_SIZE, caller_stack, caller_stack_bytes)
+    {
+        return SPACE_INIT_STATUS_INVALID;
+    }
+    ap_trampoline_resources_init_debug_set_stage(34);
+
+    // SAFETY: all record and backing-object addresses have checked complete
+    // extents and are stable while the caller holds the paging lock.
+    let (space, context, target, request_root, mapping_count, mapping_capacity, mappings_pointer) =
+        unsafe {
+            (
+                core::ptr::read_volatile(space_info as *const PagingSpaceInfo),
+                core::ptr::read_volatile(space_context as *const PagingSpaceContext),
+                core::ptr::read_volatile(target_info as *const PagingInfo),
+                read_u64(request + REQUEST_ROOT_PHYSICAL),
+                read_u32(space_info + SPACE_MAPPING_COUNT),
+                read_u32(space_info + SPACE_MAPPING_CAPACITY),
+                read_u64(space_info + SPACE_MAPPINGS_POINTER),
+            )
+        };
+    let Some(mapping_bytes) = backing_array_bytes(
+        mapping_count,
+        mapping_capacity,
+        mappings_pointer,
+        SPACE_INIT_MAPPING_MAX,
+        SPACE_INIT_MAPPING_ROW_BYTES,
+        false,
+    ) else {
+        return SPACE_INIT_STATUS_INVALID;
+    };
+
+    for (base, length) in controls.iter() {
+        if !extents_disjoint(*base, *length, mappings_pointer, mapping_bytes) {
+            return SPACE_INIT_STATUS_INVALID;
+        }
+    }
+    if !extents_disjoint(space_info, SPACE_INFO_SIZE, mappings_pointer, mapping_bytes)
+        || !extents_disjoint(space_context, SPACE_CONTEXT_SIZE, mappings_pointer, mapping_bytes)
+        || !extents_disjoint(caller_stack, caller_stack_bytes, mappings_pointer, mapping_bytes)
+    {
+        return SPACE_INIT_STATUS_INVALID;
+    }
+    ap_trampoline_resources_init_debug_set_stage(35);
+
+    if unsafe { paging_space_validate_pair(space_info, space_context) } != 0
+        || unsafe { paging_space_validate_ledger(space_info, space_context) } != 0
+    {
+        return SPACE_INIT_STATUS_INVALID;
+    }
+
+    let status = validate_space_context_snapshot(&SpaceContextSnapshotValidation {
+        space,
+        context,
+        target,
+        active_info_address: original_active_info,
+        target_info_address: target_info,
+        resolver,
+        resolver_cookie,
+        request_root,
+    });
+    if status == SPACE_INIT_STATUS_STATE {
+        return SPACE_INIT_STATUS_STATE;
+    }
+    if status != SPACE_INIT_STATUS_OK {
+        return SPACE_INIT_STATUS_INVALID;
+    }
+    ap_trampoline_resources_init_debug_set_stage(39);
+
+    // SAFETY: the 448-byte frame is aligned and writable; all pointers and
+    // mapping-array extents stored here were validated above.
+    unsafe {
+        write_u64(frame + alias_frame::SPACE_INFO, space_info);
+        write_u64(frame + alias_frame::SPACE_CONTEXT, space_context);
+        write_u64(frame + alias_frame::TARGET_INFO, target_info);
+        write_u64(frame + alias_frame::ORIGINAL_ACTIVE, original_active_info);
+        write_u64(frame + alias_frame::SPACE_MAPPINGS, mappings_pointer);
+        write_u64(frame + alias_frame::SPACE_MAP_BYTES, mapping_bytes);
+    }
+    ap_trampoline_resources_init_debug_set_stage(40);
+    SPACE_INIT_STATUS_OK
 }
 
 const STATUS_OK: u32 = 0;
@@ -3299,6 +3562,112 @@ mod tests {
         }
     }
 
+    fn space_context_validation_fixture() -> SpaceContextSnapshotValidation {
+        let target = PagingInfo {
+            root_physical: 0x2000,
+            ..PagingInfo::default()
+        };
+        SpaceContextSnapshotValidation {
+            space: PagingSpaceInfo {
+                flags: PAGING_SPACE_FLAG_VALID,
+                root_physical: 0x2000,
+                ..PagingSpaceInfo::default()
+            },
+            context: PagingSpaceContext {
+                target_paging_info: 0x5000,
+                active_paging_info: 0x6000,
+                table_resolver: 0x7000,
+                resolver_cookie: 0x8000,
+                flags: SPACE_INIT_CONTEXT_VALID,
+                ..PagingSpaceContext::default()
+            },
+            target,
+            active_info_address: 0x6000,
+            target_info_address: 0x5000,
+            resolver: 0x7000,
+            resolver_cookie: 0x8000,
+            request_root: 0x2000,
+        }
+    }
+
+    #[test]
+    fn space_context_snapshot_accepts_matching_inactive_root_and_resolver() {
+        assert_eq!(
+            validate_space_context_snapshot(&space_context_validation_fixture()),
+            SPACE_INIT_STATUS_OK
+        );
+    }
+
+    #[test]
+    fn space_context_snapshot_rejects_invalid_terminal_or_active_target_roots() {
+        let mut bad_flags = space_context_validation_fixture();
+        bad_flags.space.flags = 0;
+        assert_eq!(
+            validate_space_context_snapshot(&bad_flags),
+            SPACE_INIT_STATUS_INVALID
+        );
+
+        for flag in [
+            PAGING_SPACE_FLAG_SEALED,
+            PAGING_SPACE_FLAG_EVER_ACTIVATED,
+            PAGING_SPACE_FLAG_RETIRING,
+            SPACE_INIT_FLAG_DESTROYED,
+        ] {
+            let mut terminal = space_context_validation_fixture();
+            terminal.space.flags |= flag;
+            assert_eq!(
+                validate_space_context_snapshot(&terminal),
+                SPACE_INIT_STATUS_STATE
+            );
+        }
+
+        let mut active_target = space_context_validation_fixture();
+        active_target.active_info_address = 0x5000;
+        active_target.context.active_paging_info = 0x5000;
+        assert_eq!(
+            validate_space_context_snapshot(&active_target),
+            SPACE_INIT_STATUS_INVALID
+        );
+    }
+
+    #[test]
+    fn space_context_snapshot_rejects_root_or_resolver_mismatches() {
+        let mut request_mismatch = space_context_validation_fixture();
+        request_mismatch.request_root = 0x3000;
+        assert_eq!(
+            validate_space_context_snapshot(&request_mismatch),
+            SPACE_INIT_STATUS_INVALID
+        );
+
+        let mut target_mismatch = space_context_validation_fixture();
+        target_mismatch.target.root_physical = 0x3000;
+        assert_eq!(
+            validate_space_context_snapshot(&target_mismatch),
+            SPACE_INIT_STATUS_INVALID
+        );
+
+        let mut resolver_mismatch = space_context_validation_fixture();
+        resolver_mismatch.context.table_resolver = 0x9000;
+        assert_eq!(
+            validate_space_context_snapshot(&resolver_mismatch),
+            SPACE_INIT_STATUS_INVALID
+        );
+
+        let mut cookie_mismatch = space_context_validation_fixture();
+        cookie_mismatch.context.resolver_cookie = 0x9000;
+        assert_eq!(
+            validate_space_context_snapshot(&cookie_mismatch),
+            SPACE_INIT_STATUS_INVALID
+        );
+
+        let mut target_pointer_mismatch = space_context_validation_fixture();
+        target_pointer_mismatch.context.target_paging_info = 0xA000;
+        assert_eq!(
+            validate_space_context_snapshot(&target_pointer_mismatch),
+            SPACE_INIT_STATUS_INVALID
+        );
+    }
+
     #[test]
     fn backing_array_descriptors_validate_counts_capacity_alignment_and_overflow() {
         assert_eq!(
@@ -3322,7 +3691,7 @@ mod tests {
             None
         );
         assert_eq!(
-            backing_array_bytes(1, 1, 0x5000, 1, CACHE_MTRR_RANGE_BYTES, true),
+            backing_array_bytes(1, 2, 0x5000, 1, CACHE_MTRR_RANGE_BYTES, true),
             None
         );
         assert_eq!(
@@ -4018,7 +4387,7 @@ mod tests {
             validate_caller_stack_extent(
                 0x0000_7FFF_FFFF_F000,
                 0x4000,
-                0x0000_7FFF_FFFF_F800,
+                0x0000_7FFF_FFFF_E000,
                 0x100,
                 48,
             ),

@@ -400,6 +400,26 @@ class APResourceInitializeSourceTests(unittest.TestCase):
         self.assertIn(".bsp_stack_bytes:       resq 1", block)
         self.assertIn("AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_size != 88", ABI)
 
+    def test_target_space_and_mapping_ledger_preflight_is_owned_by_rust(self) -> None:
+        body = ALLOC.split("ap_trampoline_resources_initialize:", 1)[1]
+        self.assertIn("call ap_trampoline_resources_init_validate_space_context", body)
+        self.assertNotIn("call paging_space_validate_pair", body)
+        self.assertNotIn("call paging_space_validate_ledger", body)
+        self.assertIn(
+            'pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_space_context',
+            INIT_RUST,
+        )
+        self.assertIn("SPACE_INIT_MAPPING_MAX", INIT_RUST)
+        self.assertIn("backing_array_bytes(", INIT_RUST)
+        self.assertIn("paging_space_validate_pair(space_info, space_context)", INIT_RUST)
+        self.assertIn("paging_space_validate_ledger(space_info, space_context)", INIT_RUST)
+        for test_name in (
+            "space_context_snapshot_accepts_matching_inactive_root_and_resolver",
+            "space_context_snapshot_rejects_invalid_terminal_or_active_target_roots",
+            "space_context_snapshot_rejects_root_or_resolver_mismatches",
+        ):
+            self.assertIn(test_name, INIT_RUST)
+
     def test_live_alias_walk_and_wb_proof_precede_registry_and_zeroing(self) -> None:
         body = ALLOC.split("ap_trampoline_resources_initialize:", 1)[1]
         self.assertIn("call ap_trampoline_resources_init_derive_resource_extents", body)

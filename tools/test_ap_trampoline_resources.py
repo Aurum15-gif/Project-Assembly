@@ -466,7 +466,9 @@ class APResourceAllocationTests(unittest.TestCase):
         self.assertIn("check(cpu_end != 0 && canonical(cpu_end - 1, bits), STATUS_INVALID)?;", ALLOC_RUST)
         self.assertIn("call page_allocator_release", ALLOC)
         self.assertIn("AP_TRAMPOLINE_RESOURCE_STATE_ROLLBACK_REQUIRED", ALLOC)
-        self.assertIn("call page_access_owner_contains", ALLOC)
+        self.assertIn("call ap_trampoline_resources_init_validate_resource_owners", ALLOC)
+        self.assertIn("page_access_owner_contains(", INIT_RUST)
+        self.assertIn("validate_resource_owner_extents(", INIT_RUST)
         self.assertIn('"$ROOT/kernel/cpu/ap_trampoline_resources.asm"', BUILD)
         self.assertEqual(BUILD.count('"$BUILD/obj/kernel-ap-trampoline-resources.o"'), 3)  # assemble + two kernel links
         self.assertIn("let leftovers = r64(rec + record::ALLOCATOR_GENERATION)", ALLOC_RUST)

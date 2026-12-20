@@ -93,6 +93,7 @@ EXTERN paging_root_set_finalize_retired
 EXTERN paging_root_set_validate_locked
 EXTERN paging_space_teardown_step
 EXTERN ap_trampoline_resources_init_validate_active_root
+EXTERN ap_trampoline_resources_init_validate_space_context
 EXTERN ap_trampoline_resources_init_scan_registry_rows
 EXTERN ap_trampoline_resources_init_registry_rows_fit
 EXTERN ap_trampoline_resources_init_derive_resource_extents
@@ -101,6 +102,7 @@ EXTERN ap_trampoline_resources_init_capture_input_bundle
 EXTERN ap_trampoline_resources_init_validate_allocator_context
 EXTERN ap_trampoline_resources_init_validate_resource_owners
 EXTERN ap_trampoline_resources_init_validate_allocator_arrays
+EXTERN ap_trampoline_resources_init_validate_backing_arrays
 EXTERN ap_trampoline_resources_init_validate_alias_disjoint
 EXTERN ap_trampoline_resources_init_validate_buffer_disjoint
 EXTERN page_access_init
@@ -340,113 +342,20 @@ ap_trampoline_resources_initialize:
     mov [rsp + RI_LOCAL_LOCAL_EXTENT_BYTES], rax
     mov dword [rel ap_trampoline_resources_init_debug_stage], 30
 
-    ; Validate the inactive target root and the page-space ledger.
-    mov rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.space_info]
-    test rax, rax
-    jz .init_invalid
-    test rax, 7
-    jnz .init_invalid
-    mov [rsp + RI_LOCAL_SPACE_INFO], rax
-    mov dword [rel ap_trampoline_resources_init_debug_stage], 31
-    mov rdx, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.space_context]
-    test rdx, rdx
-    jz .init_invalid
-    test rdx, 7
-    jnz .init_invalid
-    mov [rsp + RI_LOCAL_SPACE_CONTEXT], rdx
-    mov dword [rel ap_trampoline_resources_init_debug_stage], 32
-    mov rcx, [rdx + PAGING_SPACE_CONTEXT.target_paging_info]
-    test rcx, rcx
-    jz .init_invalid
-    test rcx, 7
-    jnz .init_invalid
-    mov [rsp + RI_LOCAL_TARGET_INFO], rcx
-    mov rax, rcx
-    add rax, PAGING_INFO_size
-    jc .init_invalid
-    mov dword [rel ap_trampoline_resources_init_debug_stage], 33
-    RI_BUFFER_DISJOINT_MAIN RI_LOCAL_TARGET_INFO, PAGING_INFO_size
-    RI_REQUIRE_DISJOINT rbx, AP_TRAMPOLINE_RESOURCE_RECORD_size, [rsp + RI_LOCAL_SPACE_INFO], PAGING_SPACE_INFO_size, .init_invalid
-    RI_REQUIRE_DISJOINT rbp, AP_TRAMPOLINE_REQUEST_size, [rsp + RI_LOCAL_SPACE_INFO], PAGING_SPACE_INFO_size, .init_invalid
-    RI_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_MAP_TRANSACTION_size, [rsp + RI_LOCAL_SPACE_INFO], PAGING_SPACE_INFO_size, .init_invalid
-    RI_REQUIRE_DISJOINT r13, AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_size, [rsp + RI_LOCAL_SPACE_INFO], PAGING_SPACE_INFO_size, .init_invalid
-    RI_REQUIRE_DISJOINT rbx, AP_TRAMPOLINE_RESOURCE_RECORD_size, [rsp + RI_LOCAL_SPACE_CONTEXT], PAGING_SPACE_CONTEXT_size, .init_invalid
-    RI_REQUIRE_DISJOINT rbp, AP_TRAMPOLINE_REQUEST_size, [rsp + RI_LOCAL_SPACE_CONTEXT], PAGING_SPACE_CONTEXT_size, .init_invalid
-    RI_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_MAP_TRANSACTION_size, [rsp + RI_LOCAL_SPACE_CONTEXT], PAGING_SPACE_CONTEXT_size, .init_invalid
-    RI_REQUIRE_DISJOINT r13, AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_size, [rsp + RI_LOCAL_SPACE_CONTEXT], PAGING_SPACE_CONTEXT_size, .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_SPACE_INFO], PAGING_SPACE_INFO_size, [rsp + RI_LOCAL_SPACE_CONTEXT], PAGING_SPACE_CONTEXT_size, .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ACTIVE_INFO], PAGING_INFO_size, [rsp + RI_LOCAL_SPACE_INFO], PAGING_SPACE_INFO_size, .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ACTIVE_INFO], PAGING_INFO_size, [rsp + RI_LOCAL_SPACE_CONTEXT], PAGING_SPACE_CONTEXT_size, .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ACTIVE_INFO], PAGING_INFO_size, [rsp + RI_LOCAL_TARGET_INFO], PAGING_INFO_size, .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_CPU_INFO], CPU_INFO_size, [rsp + RI_LOCAL_SPACE_INFO], PAGING_SPACE_INFO_size, .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_CPU_INFO], CPU_INFO_size, [rsp + RI_LOCAL_SPACE_CONTEXT], PAGING_SPACE_CONTEXT_size, .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_CPU_INFO], CPU_INFO_size, [rsp + RI_LOCAL_TARGET_INFO], PAGING_INFO_size, .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_CACHE_INFO], CACHE_POLICY_INFO_size, [rsp + RI_LOCAL_SPACE_INFO], PAGING_SPACE_INFO_size, .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_CACHE_INFO], CACHE_POLICY_INFO_size, [rsp + RI_LOCAL_SPACE_CONTEXT], PAGING_SPACE_CONTEXT_size, .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_CACHE_INFO], CACHE_POLICY_INFO_size, [rsp + RI_LOCAL_TARGET_INFO], PAGING_INFO_size, .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ACCESS_INFO], PAGE_ACCESS_INFO_size, [rsp + RI_LOCAL_SPACE_INFO], PAGING_SPACE_INFO_size, .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ACCESS_INFO], PAGE_ACCESS_INFO_size, [rsp + RI_LOCAL_SPACE_CONTEXT], PAGING_SPACE_CONTEXT_size, .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_SPACE_INFO], PAGING_SPACE_INFO_size, [rsp + RI_LOCAL_TARGET_INFO], PAGING_INFO_size, .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_SPACE_CONTEXT], PAGING_SPACE_CONTEXT_size, [rsp + RI_LOCAL_TARGET_INFO], PAGING_INFO_size, .init_invalid
-    mov dword [rel ap_trampoline_resources_init_debug_stage], 34
-
-    mov rdi, [rsp + RI_LOCAL_SPACE_INFO]
-    mov rsi, [rsp + RI_LOCAL_SPACE_CONTEXT]
-    call paging_space_validate_pair
-    test eax, eax
-    jnz .init_invalid
-    mov rdi, [rsp + RI_LOCAL_SPACE_INFO]
-    mov rsi, [rsp + RI_LOCAL_SPACE_CONTEXT]
-    call paging_space_validate_ledger
-    test eax, eax
-    jnz .init_invalid
-    mov dword [rel ap_trampoline_resources_init_debug_stage], 35
-    mov rax, [rsp + RI_LOCAL_SPACE_INFO]
-    mov edx, [rax + PAGING_SPACE_INFO.mapping_capacity]
-    imul rdx, PAGING_SPACE_MAPPING_size
-    mov [rsp + RI_LOCAL_SPACE_MAP_BYTES], rdx
-    mov rdx, [rax + PAGING_SPACE_INFO.mappings_pointer]
-    mov [rsp + RI_LOCAL_SPACE_MAPPINGS], rdx
-    mov rax, rdx
-    add rax, [rsp + RI_LOCAL_SPACE_MAP_BYTES]
-    jc .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_SPACE_INFO], PAGING_SPACE_INFO_size, rsp, (RI_LOCAL_FRAME_SIZE + 56), .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_SPACE_CONTEXT], PAGING_SPACE_CONTEXT_size, rsp, (RI_LOCAL_FRAME_SIZE + 56), .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_SPACE_INFO], PAGING_SPACE_INFO_size, [rsp + RI_LOCAL_CALL_STACK_BASE], [rsp + RI_LOCAL_CALL_STACK_BYTES], .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_SPACE_CONTEXT], PAGING_SPACE_CONTEXT_size, [rsp + RI_LOCAL_CALL_STACK_BASE], [rsp + RI_LOCAL_CALL_STACK_BYTES], .init_invalid
-    mov rax, [rsp + RI_LOCAL_SPACE_INFO]
-    mov edx, [rax + PAGING_SPACE_INFO.flags]
-    test edx, PAGING_SPACE_FLAG_VALID
-    jz .init_invalid
-    test edx, (PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED | PAGING_SPACE_FLAG_RETIRING | PAGING_SPACE_FLAG_DESTROYED)
-    jnz .init_state
-
-    mov rax, [rbp + AP_TRAMPOLINE_REQUEST.root_physical]
-    test rax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
-    jnz .init_invalid
-    mov rdx, [rsp + RI_LOCAL_SPACE_INFO]
-    cmp rax, [rdx + PAGING_SPACE_INFO.root_physical]
-    jne .init_invalid
-    mov rcx, [rsp + RI_LOCAL_TARGET_INFO]
-    cmp rax, [rcx + PAGING_INFO.root_physical]
-    jne .init_invalid
-    mov dword [rel ap_trampoline_resources_init_debug_stage], 36
-    ; active_paging_info belongs to the validated context, not space_info.
-    mov rdx, [rsp + RI_LOCAL_SPACE_CONTEXT]
-    mov rcx, [rdx + PAGING_SPACE_CONTEXT.active_paging_info]
-    test rcx, rcx
-    jz .init_invalid
-    test rcx, 7
-    jnz .init_invalid
-    mov [rsp + RI_LOCAL_ORIGINAL_ACTIVE], rcx
-    mov rax, rcx
-    add rax, PAGING_INFO_size
-    jc .init_invalid
-    mov dword [rel ap_trampoline_resources_init_debug_stage], 37
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, rsp, (RI_LOCAL_FRAME_SIZE + 56), .init_invalid
-    mov dword [rel ap_trampoline_resources_init_debug_stage], 58
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, [rsp + RI_LOCAL_CALL_STACK_BASE], [rsp + RI_LOCAL_CALL_STACK_BYTES], .init_invalid
-    mov dword [rel ap_trampoline_resources_init_debug_stage], 59
+    ; Rust validates target-space records, the inactive root, resolver
+    ; identity, the mapping ledger backing array, and all related disjointness.
+    mov rdi, rsp
+    mov rsi, rbx
+    mov rdx, rbp
+    mov rcx, r12
+    mov r8, r13
+    call ap_trampoline_resources_init_validate_space_context
+    cmp eax, 0
+    je .init_space_context_valid
+    cmp eax, 2
+    je .init_state
+    jmp .init_invalid
+.init_space_context_valid:
     ; Rust validates size, frame containment, canonical endpoints and half.
     mov rdi, [rsp + RI_LOCAL_CALL_STACK_BASE]
     mov rsi, [rsp + RI_LOCAL_CALL_STACK_BYTES]
@@ -457,14 +366,6 @@ ap_trampoline_resources_initialize:
     call ap_trampoline_resources_init_validate_caller_stack
     test eax, eax
     jnz .init_invalid
-    mov rdx, [rsp + RI_LOCAL_SPACE_CONTEXT]
-    mov rax, [rdx + PAGING_SPACE_CONTEXT.table_resolver]
-    cmp rax, [rsp + RI_LOCAL_RESOLVER]
-    jne .init_invalid
-    mov rax, [rdx + PAGING_SPACE_CONTEXT.resolver_cookie]
-    cmp rax, [rsp + RI_LOCAL_RESOLVER_COOKIE]
-    jne .init_invalid
-    mov dword [rel ap_trampoline_resources_init_debug_stage], 39
     RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ACTIVE_INFO], PAGING_INFO_size, [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, .init_invalid
     RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, rbx, AP_TRAMPOLINE_RESOURCE_RECORD_size, .init_invalid
     RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, rbp, AP_TRAMPOLINE_REQUEST_size, .init_invalid
