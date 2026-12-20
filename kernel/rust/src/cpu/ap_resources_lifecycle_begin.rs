@@ -2308,6 +2308,27 @@ pub unsafe fn release_ap_owned_extent(
     }
 }
 
+fn release_dispatch_outcome(
+    before_status: u32,
+    release_status: u32,
+    after_status: u32,
+    lock_released: u32,
+) -> u32 {
+    if lock_released != 1 {
+        return CALLBACK_FATAL;
+    }
+    match before_status {
+        RELEASE_EXTENT_FREE => CALLBACK_ALREADY,
+        RELEASE_EXTENT_OWNED if release_status != 0 => CALLBACK_DONE,
+        RELEASE_EXTENT_OWNED => match after_status {
+            RELEASE_EXTENT_FREE => CALLBACK_ALREADY,
+            RELEASE_EXTENT_OWNED => CALLBACK_RETRY,
+            _ => CALLBACK_FATAL,
+        },
+        _ => CALLBACK_FATAL,
+    }
+}
+
 fn release_extent_decision(owner_status: u32, free_status: u32, after_release: u32) -> u32 {
     match after_release {
         0 => {
@@ -3837,6 +3858,261 @@ mod kernel {
     /// The lifecycle, adapter, resource record, allocator header and output slot
     /// must remain resident and stable throughout this bounded read-only call.
     #[no_mangle]
+    /// Execute one AP physical-extent release under the shared mutation lock.
+    ///
+    /// RELEASE_STACK first proves the entire CPU-local extent is free, then
+    /// repeats that proof while locked. Both operations revalidate the terminal
+    /// space and absent-root inventory before changing allocator ownership.
+    ///
+    /// # Safety
+    /// lifecycle, adapter, resource record, allocator and root inventory must
+    /// remain resident and stable during this synchronous operation.
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_release_operation(
+        lifecycle: u64,
+        adapter: u64,
+        owner: u32,
+    ) -> u32 {
+        let extent_valid = |address: u64, size: u64, alignment: u64| {
+            address != 0
+                && alignment.is_power_of_two()
+                && address & (alignment - 1) == 0
+                && address.checked_add(size).is_some()
+        };
+        if !extent_valid(lifecycle, super::LIFE_SIZE, 16)
+            || !extent_valid(adapter, super::DISPATCH_ADAPTER_SIZE, 16)
+            || !super::ranges_disjoint(lifecycle, super::LIFE_SIZE, adapter, super::DISPATCH_ADAPTER_SIZE)
+        {
+            return super::CALLBACK_FATAL;
+        }
+
+        // SAFETY: lifecycle and adapter have complete aligned extents.
+        let (record, root_set, space_info, space_context, operation) = unsafe {
+            (
+                super::r64(adapter + super::dispatch_adapter::RESOURCE_RECORD),
+                super::r64(adapter + super::dispatch_adapter::ROOT_SET),
+                super::r64(adapter + super::dispatch_adapter::SPACE_INFO),
+                super::r64(adapter + super::dispatch_adapter::SPACE_CONTEXT),
+                super::r32(lifecycle + super::life::STATE),
+            )
+        };
+        if !extent_valid(record, super::RECORD_SIZE, 16)
+            || !extent_valid(root_set, super::DISPATCH_ROOT_SET_INFO_SIZE, 8)
+            || !extent_valid(space_info, super::SPACE_SIZE, 8)
+            || !extent_valid(space_context, super::DISPATCH_SPACE_CONTEXT_SIZE, 8)
+            || !super::dispatch_space_pair_extents_valid(space_info, space_context)
+            || super::pairwise_disjoint(
+                &[
+                    (lifecycle, super::LIFE_SIZE),
+                    (adapter, super::DISPATCH_ADAPTER_SIZE),
+                    (record, super::RECORD_SIZE),
+                    (root_set, super::DISPATCH_ROOT_SET_INFO_SIZE),
+                    (space_info, super::SPACE_SIZE),
+                    (space_context, super::DISPATCH_SPACE_CONTEXT_SIZE),
+                ],
+                super::STATUS_INVALID,
+            )
+            .is_err()
+        {
+            return super::CALLBACK_FATAL;
+        }
+
+        let owner_matches_operation = match operation {
+            super::LIFE_RELEASE_CPU_LOCAL => owner == super::DISPATCH_PAGE_OWNER_AP_CPU_LOCAL,
+            super::LIFE_RELEASE_STACK => owner == super::DISPATCH_PAGE_OWNER_AP_STACK,
+            _ => false,
+        };
+        if !owner_matches_operation
+            || unsafe { super::r32(lifecycle + super::life::PENDING_OPERATION) } != operation
+        {
+            return super::CALLBACK_FATAL;
+        }
+
+        // SAFETY: the allocator pointer and resource fields are contained in
+        // the complete resource record validated above.
+        let (allocator, target_base, target_pages, lifecycle_pages) = unsafe {
+            match owner {
+                super::DISPATCH_PAGE_OWNER_AP_STACK => (
+                    super::r64(record + super::record::ALLOCATOR_INFO),
+                    super::r64(record + super::record::STACK_BASE),
+                    super::r64(record + super::record::STACK_PAGE_COUNT),
+                    super::r64(lifecycle + super::life::STACK_PAGE_COUNT),
+                ),
+                super::DISPATCH_PAGE_OWNER_AP_CPU_LOCAL => (
+                    super::r64(record + super::record::ALLOCATOR_INFO),
+                    super::r64(record + super::record::CPU_LOCAL_BASE),
+                    super::r64(record + super::record::CPU_LOCAL_PAGE_COUNT),
+                    super::r64(lifecycle + super::life::CPU_LOCAL_PAGE_COUNT),
+                ),
+                _ => return super::CALLBACK_FATAL,
+            }
+        };
+        if !extent_valid(allocator, 72, 8)
+            || !super::ranges_disjoint(allocator, 72, lifecycle, super::LIFE_SIZE)
+            || !super::ranges_disjoint(allocator, 72, adapter, super::DISPATCH_ADAPTER_SIZE)
+            || !super::ranges_disjoint(allocator, 72, record, super::RECORD_SIZE)
+            || !super::ranges_disjoint(allocator, 72, root_set, super::DISPATCH_ROOT_SET_INFO_SIZE)
+            || !super::ranges_disjoint(allocator, 72, space_info, super::SPACE_SIZE)
+            || !super::ranges_disjoint(allocator, 72, space_context, super::DISPATCH_SPACE_CONTEXT_SIZE)
+            || target_pages != lifecycle_pages
+        {
+            return super::CALLBACK_FATAL;
+        }
+        let Some(target) = super::derive_dispatch_release_extent(
+            allocator,
+            target_base,
+            target_pages,
+            owner,
+        ) else {
+            return super::CALLBACK_FATAL;
+        };
+
+        // The CPU-local range must be fully free before the stack can be
+        // reclaimed. This first read is an optimistic preflight.
+        let local_extent = if operation == super::LIFE_RELEASE_STACK {
+            let (local_base, local_pages, lifecycle_local_pages) = unsafe {
+                (
+                    super::r64(record + super::record::CPU_LOCAL_BASE),
+                    super::r64(record + super::record::CPU_LOCAL_PAGE_COUNT),
+                    super::r64(lifecycle + super::life::CPU_LOCAL_PAGE_COUNT),
+                )
+            };
+            if local_pages != lifecycle_local_pages {
+                return super::CALLBACK_FATAL;
+            }
+            let Some(local) = super::derive_dispatch_release_extent(
+                allocator,
+                local_base,
+                local_pages,
+                super::DISPATCH_PAGE_OWNER_AP_CPU_LOCAL,
+            ) else {
+                return super::CALLBACK_FATAL;
+            };
+            // SAFETY: allocator and full local extent passed pointer/size checks.
+            if unsafe {
+                super::classify_release_extent(
+                    allocator,
+                    local.base,
+                    local.end,
+                    super::DISPATCH_PAGE_OWNER_AP_CPU_LOCAL,
+                    1,
+                )
+            } != super::RELEASE_EXTENT_FREE
+            {
+                return super::CALLBACK_FATAL;
+            }
+            Some(local)
+        } else {
+            None
+        };
+
+        // SAFETY: full space_info extent was validated.
+        if unsafe { super::verify_destroyed_space_state(space_info) } != 1 {
+            return super::CALLBACK_FATAL;
+        }
+        // SAFETY: the trusted launch proof has already been validated in adapter preflight.
+        if unsafe { super::invoke_launch_state_proof(lifecycle, adapter) } != 1 {
+            return super::CALLBACK_FATAL;
+        }
+
+        let mut lock_flag = 0u64;
+        let lock_flag_address = &mut lock_flag as *mut u64 as u64;
+        // SAFETY: this local slot is live, writable, aligned and eight bytes.
+        if unsafe { super::dispatch_try_acquire_lock(lock_flag_address) } == 0 {
+            return super::CALLBACK_RETRY;
+        }
+
+        // Recheck RELEASE_STACK's CPU-local free precondition under the same
+        // allocator lock that protects the subsequent stack release.
+        if let Some(local) = local_extent {
+            let local_free = unsafe {
+                super::classify_release_extent(
+                    allocator,
+                    local.base,
+                    local.end,
+                    super::DISPATCH_PAGE_OWNER_AP_CPU_LOCAL,
+                    1,
+                )
+            };
+            if local_free != super::RELEASE_EXTENT_FREE {
+                let released = unsafe { super::dispatch_release_lock(lock_flag_address) };
+                return if released == 1 {
+                    super::CALLBACK_FATAL
+                } else {
+                    super::CALLBACK_FATAL
+                };
+            }
+        }
+
+        // SAFETY: root_set is a complete aligned root-set descriptor.
+        unsafe extern "sysv64" {
+            fn paging_root_set_validate_locked(root_set: u64) -> u32;
+        }
+        let root_set_valid = unsafe { paging_root_set_validate_locked(root_set) };
+        // SAFETY: inventory verification checks the full root set and all descriptors.
+        let root_absent = if root_set_valid != 0 {
+            unsafe { super::verify_root_absent_from_inventory(lifecycle, adapter) }
+        } else {
+            0
+        };
+        if root_absent != 1 {
+            let released = unsafe { super::dispatch_release_lock(lock_flag_address) };
+            return if released == 1 {
+                super::CALLBACK_FATAL
+            } else {
+                super::CALLBACK_FATAL
+            };
+        }
+
+        // Exact owner state wins before release; a free extent is idempotent.
+        let before_status = unsafe {
+            super::classify_release_extent(
+                allocator,
+                target.base,
+                target.end,
+                owner,
+                0,
+            )
+        };
+        let mut release_status = 0u32;
+        let after_status;
+        if before_status == super::RELEASE_EXTENT_OWNED {
+            // SAFETY: full owner extent has been revalidated under the lock.
+            release_status = unsafe {
+                super::release_ap_owned_extent(
+                    allocator,
+                    target.base,
+                    target.pages,
+                    owner,
+                )
+            };
+            after_status = if release_status != 0 {
+                super::RELEASE_EXTENT_FREE
+            } else {
+                // SAFETY: still hold the mutation lock while classifying the retry.
+                unsafe {
+                    super::classify_release_extent(
+                        allocator,
+                        target.base,
+                        target.end,
+                        owner,
+                        1,
+                    )
+                }
+            };
+        } else {
+            after_status = before_status;
+        }
+        // SAFETY: release precisely the lock represented by the live local flag.
+        let lock_released = unsafe { super::dispatch_release_lock(lock_flag_address) };
+        super::release_dispatch_outcome(
+            before_status,
+            release_status,
+            after_status,
+            lock_released,
+        )
+    }
+
     pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_derive_release_extent(
         lifecycle: u64,
         adapter: u64,
@@ -5515,6 +5791,73 @@ mod tests {
         assert!(!destroyed_space_state_valid(SPACE_FLAG_VALID, 0, 0, 0));
     }
 
+
+    #[test]
+    fn release_dispatch_outcome_preserves_done_already_retry_and_fatal_paths() {
+        assert_eq!(
+            release_dispatch_outcome(
+                RELEASE_EXTENT_OWNED,
+                1,
+                RELEASE_EXTENT_CONFLICT,
+                1,
+            ),
+            CALLBACK_DONE
+        );
+        assert_eq!(
+            release_dispatch_outcome(
+                RELEASE_EXTENT_FREE,
+                0,
+                RELEASE_EXTENT_FREE,
+                1,
+            ),
+            CALLBACK_ALREADY
+        );
+        assert_eq!(
+            release_dispatch_outcome(
+                RELEASE_EXTENT_OWNED,
+                0,
+                RELEASE_EXTENT_FREE,
+                1,
+            ),
+            CALLBACK_ALREADY
+        );
+        assert_eq!(
+            release_dispatch_outcome(
+                RELEASE_EXTENT_OWNED,
+                0,
+                RELEASE_EXTENT_OWNED,
+                1,
+            ),
+            CALLBACK_RETRY
+        );
+        assert_eq!(
+            release_dispatch_outcome(
+                RELEASE_EXTENT_OWNED,
+                0,
+                RELEASE_EXTENT_CONFLICT,
+                1,
+            ),
+            CALLBACK_FATAL
+        );
+        assert_eq!(
+            release_dispatch_outcome(
+                RELEASE_EXTENT_CONFLICT,
+                0,
+                RELEASE_EXTENT_FREE,
+                1,
+            ),
+            CALLBACK_FATAL
+        );
+        assert_eq!(
+            release_dispatch_outcome(
+                RELEASE_EXTENT_FREE,
+                0,
+                RELEASE_EXTENT_FREE,
+                0,
+            ),
+            CALLBACK_FATAL
+        );
+    }
 
     #[test]
     fn release_extent_derivation_accepts_exact_stack_and_cpu_local_records() {

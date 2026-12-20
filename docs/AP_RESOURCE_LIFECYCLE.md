@@ -192,6 +192,14 @@ DONE/ALREADY only after the root-set finalizer has marked the space DESTROYED
 and the mapping count is zero. Physical AP pages are never released before
 that condition.
 
+The allocator generation may advance after page-table installation, but it
+must never regress below the generation recorded when the AP extents were
+claimed. Rust owns both release operations: it verifies the exact DESTROYED
+space and absent-root inventory under the mutation lock, derives checked
+physical extents, requires the CPU-local extent to be free before releasing
+the stack, classifies exact owner/free states, and invokes the allocator
+release API. The stack path repeats the CPU-local-free proof while locked.
+
 ## Callback ABI and retry contract
 
 `AP_TRAMPOLINE_RESOURCE_LIFECYCLE` is a fixed 128-byte journal. Its 24-byte

@@ -39,7 +39,6 @@ EXTERN ap_trampoline_resources_init_debug_row_address
 EXTERN ap_trampoline_resources_init_debug_ranges_pointer
 EXTERN page_allocator_release
 EXTERN page_access_owner_contains
-EXTERN page_access_free_contains
 EXTERN ap_trampoline_validate_root
 EXTERN ap_trampoline_resources_allocate
 EXTERN ap_trampoline_resources_bind
@@ -56,17 +55,15 @@ EXTERN ap_trampoline_resources_init_validate_lock
 EXTERN ap_trampoline_resources_lifecycle_validate_dispatch_adapter
 EXTERN ap_trampoline_resources_lifecycle_retire_root
 EXTERN ap_trampoline_resources_lifecycle_finalize_root
+EXTERN ap_trampoline_resources_lifecycle_release_operation
 EXTERN ap_trampoline_resources_lifecycle_validate_space_pair_ledger
 EXTERN ap_trampoline_resources_lifecycle_validate_interrupts_disabled
 EXTERN ap_trampoline_resources_lifecycle_verify_map_completion_pages
 EXTERN ap_trampoline_resources_lifecycle_invoke_launch_state_proof
 EXTERN ap_trampoline_resources_lifecycle_verify_unmap_page_state
 EXTERN ap_trampoline_resources_lifecycle_derive_unmap_page_target
-EXTERN ap_trampoline_resources_lifecycle_derive_release_extent
 EXTERN ap_trampoline_resources_lifecycle_classify_unmap_page_transition
 EXTERN ap_trampoline_resources_lifecycle_invoke_map_verify_page
-EXTERN ap_trampoline_resources_lifecycle_verify_root_absent_inventory
-EXTERN ap_trampoline_resources_lifecycle_verify_destroyed_space_state
 EXTERN ap_trampoline_resources_lifecycle_classify_resource_operation_status
 EXTERN ap_trampoline_resources_lifecycle_classify_map_transaction_result
 EXTERN ap_trampoline_resources_lifecycle_classify_bind_result
@@ -75,8 +72,6 @@ EXTERN ap_trampoline_resources_runtime_smoke_try_acquire_lock
 EXTERN ap_trampoline_resources_runtime_smoke_release_lock
 EXTERN ap_trampoline_resources_lifecycle_dispatch_release_lock
 EXTERN ap_trampoline_resources_lifecycle_verify_allocated_resource_ownership
-EXTERN ap_trampoline_resources_lifecycle_classify_release_extent
-EXTERN ap_trampoline_resources_lifecycle_release_ap_owned_extent
 EXTERN ap_trampoline_resources_lifecycle_advance
 EXTERN ap_trampoline_resources_lifecycle_validate_step
 EXTERN ap_trampoline_resources_lifecycle_validate_map_transaction
@@ -89,7 +84,6 @@ EXTERN ap_trampoline_resources_lifecycle_verify_step_post_identity
 EXTERN ap_trampoline_resources_lifecycle_verify_step_success_postconditions
 EXTERN paging_space_unmap_page
 EXTERN paging_root_set_finalize_retired
-EXTERN paging_root_set_validate_locked
 EXTERN ap_trampoline_resources_init_validate_active_root
 EXTERN ap_trampoline_resources_init_validate_space_context
 EXTERN ap_trampoline_resources_init_scan_registry_rows
@@ -1001,120 +995,26 @@ ap_trampoline_resources_lifecycle_dispatch:
     jmp .life_dispatch_fatal
 
 .life_dispatch_release_local:
-    call .life_dispatch_launch_proof
-    test eax, eax
-    jz .life_dispatch_fatal
-    jmp .life_dispatch_release_common_local
-.life_dispatch_release_stack:
-    call .life_dispatch_launch_proof
-    test eax, eax
-    jz .life_dispatch_fatal
-    ; Stack release is last: the complete CPU-local extent must already be
-    ; present in the allocator free ledger with no owner overlap.
-    ; Rust derives the CPU-local interval before the allocator free-ledger check.
-    mov rdi, rbx
-    mov rsi, r12
     mov edx, PAGE_OWNER_AP_CPU_LOCAL
-    lea rcx, [rsp + 40]
-    call ap_trampoline_resources_lifecycle_derive_release_extent
-    test eax, eax
-    jnz .life_dispatch_fatal
-    mov rdi, [rsp + 40]
-    mov rsi, [rsp + 48]
-    mov rdx, [rsp + 64]
-    call page_access_free_contains
-    test eax, eax
-    jnz .life_dispatch_fatal
-    call .life_dispatch_acquire
-    test eax, eax
-    jz .life_dispatch_retry
-    ; The preflight check above is optimistic; repeat it with the allocator
-    ; mutation lock held immediately before allowing stack reclamation.
-    mov rdi, [rsp + 40]
-    mov rsi, [rsp + 48]
-    mov rdx, [rsp + 64]
-    call page_access_free_contains
-    test eax, eax
-    jnz .life_dispatch_release_bad
-    call .life_dispatch_release_lock
-    mov r14d, PAGE_OWNER_AP_STACK
-    jmp .life_dispatch_release_common
-.life_dispatch_release_common_local:
-    mov r14d, PAGE_OWNER_AP_CPU_LOCAL
-.life_dispatch_release_common:
-    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
-    call ap_trampoline_resources_lifecycle_verify_destroyed_space_state
-    cmp eax, 1
-    jne .life_dispatch_fatal
-    call .life_dispatch_acquire
-    test eax, eax
-    jz .life_dispatch_retry
-    ; Revalidate the entire root inventory under its mutation lock for every
-    ; physical release. A previously finalized root must not have been
-    ; reinserted or replaced between FINALIZE_ROOT and either extent release.
-    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.root_set]
-    call paging_root_set_validate_locked
-    test eax, eax
-    jz .life_dispatch_release_bad
+    jmp .life_dispatch_release_run
+.life_dispatch_release_stack:
+    mov edx, PAGE_OWNER_AP_STACK
+.life_dispatch_release_run:
+    ; Rust validates the terminal root state and owns the complete allocator
+    ; release/reconciliation sequence under the shared mutation lock.
     mov rdi, rbx
     mov rsi, r12
-    call ap_trampoline_resources_lifecycle_verify_root_absent_inventory
-    cmp eax, 1
-    jne .life_dispatch_release_bad
-.life_dispatch_release_root_absent:
-    ; Rust derives the selected physical base, page count and checked end.
-    mov rdi, rbx
-    mov rsi, r12
-    mov edx, r14d
-    lea rcx, [rsp + 40]
-    call ap_trampoline_resources_lifecycle_derive_release_extent
-    test eax, eax
-    jnz .life_dispatch_release_bad
-    mov rdi, [rsp + 40]
-    mov rsi, [rsp + 48]
-    mov rdx, [rsp + 64]
-.life_dispatch_release_classify_before:
-    mov ecx, r14d
-    xor r8d, r8d                  ; before release: exact owner match wins
-    call ap_trampoline_resources_lifecycle_classify_release_extent
-    cmp eax, 1
-    je .life_dispatch_release_owned
-    cmp eax, 0
-    je .life_dispatch_release_already_locked
-    jmp .life_dispatch_release_bad
-.life_dispatch_release_owned:
-    mov rdi, [rsp + 40]
-    mov rsi, [rsp + 48]
-    mov rdx, [rsp + 56]
-    mov ecx, r14d
-    call ap_trampoline_resources_lifecycle_release_ap_owned_extent
-    test eax, eax
-    jz .life_dispatch_release_reconcile
-    call .life_dispatch_release_lock
-    jmp .life_dispatch_done
-.life_dispatch_release_reconcile:
-    ; A failed release is ALREADY only when the full interval is free; a
-    ; full owner match is retryable. All partial states remain fatal.
-    mov rdi, [rsp + 40]
-    mov rsi, [rsp + 48]
-    mov rdx, [rsp + 64]
-    mov ecx, r14d
-    mov r8d, 1                  ; after release: exact free match wins
-    call ap_trampoline_resources_lifecycle_classify_release_extent
-    cmp eax, 0
-    je .life_dispatch_release_reconcile_free
-    mov [rsp + 16], eax
-    call .life_dispatch_release_lock
-    cmp dword [rsp + 16], 1
+    call ap_trampoline_resources_lifecycle_release_operation
+    cmp eax, AP_TRAMPOLINE_LIFECYCLE_CALLBACK_DONE
+    je .life_dispatch_done
+    cmp eax, AP_TRAMPOLINE_LIFECYCLE_CALLBACK_ALREADY
+    je .life_dispatch_already
+    cmp eax, AP_TRAMPOLINE_LIFECYCLE_CALLBACK_RETRY
     je .life_dispatch_retry
     jmp .life_dispatch_fatal
-.life_dispatch_release_reconcile_free:
-    call .life_dispatch_release_lock
-    jmp .life_dispatch_already
-.life_dispatch_release_already_locked:
-    call .life_dispatch_release_lock
-    jmp .life_dispatch_already
 .life_dispatch_release_bad:
+    jmp .life_dispatch_fatal
+
     call .life_dispatch_release_lock
     jmp .life_dispatch_fatal
 

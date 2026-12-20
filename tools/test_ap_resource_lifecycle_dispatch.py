@@ -271,8 +271,8 @@ class LifecycleDispatcherContracts(unittest.TestCase):
 
     def test_destroyed_space_release_gate_is_owned_by_rust(self):
         self.assertIn("call ap_trampoline_resources_lifecycle_finalize_root", FINALIZE)
-        self.assertIn("call ap_trampoline_resources_lifecycle_verify_destroyed_space_state", RELEASE)
-        self.assertNotIn("test dword [rdi + PAGING_SPACE_INFO.flags], PAGING_SPACE_FLAG_DESTROYED", FINALIZE)
+        self.assertIn("call ap_trampoline_resources_lifecycle_release_operation", RELEASE)
+        self.assertNotIn("call ap_trampoline_resources_lifecycle_verify_destroyed_space_state", DISPATCH)
         self.assertIn("pub unsafe fn verify_destroyed_space_state", LIFECYCLE_RUST)
         self.assertIn("destroyed_space_state_accepts_only_exact_terminal_record", LIFECYCLE_RUST)
         self.assertIn("verify_destroyed_space_state(space_info)", LIFECYCLE_RUST)
@@ -280,48 +280,43 @@ class LifecycleDispatcherContracts(unittest.TestCase):
     def test_root_is_removed_from_inventory_before_any_data_page_release(self):
         self.assertLess(DISPATCH.index(".life_dispatch_finalize:"), DISPATCH.index(".life_dispatch_release_local:"))
         self.assertIn("call ap_trampoline_resources_lifecycle_finalize_root", FINALIZE)
-        self.assertNotIn("call ap_trampoline_resources_lifecycle_verify_root_absent_inventory", FINALIZE)
-        self.assertIn("call ap_trampoline_resources_lifecycle_verify_root_absent_inventory", RELEASE)
+        self.assertIn("call ap_trampoline_resources_lifecycle_release_operation", RELEASE)
+        self.assertNotIn("call ap_trampoline_resources_lifecycle_verify_root_absent_inventory", DISPATCH)
+        self.assertNotIn("call paging_root_set_validate_locked", DISPATCH)
         self.assertNotIn(".life_dispatch_root_absent_scan:", FINALIZE)
         self.assertNotIn(".life_dispatch_release_root_scan:", RELEASE)
-        self.assertIn("call paging_root_set_validate_locked", RELEASE)
         self.assertIn("verify_root_absent_from_inventory(lifecycle, adapter)", LIFECYCLE_RUST)
         self.assertIn("root_absence_check_accepts_inventory_without_target_root", LIFECYCLE_RUST)
         self.assertIn("root_absence_check_rejects_bad_header_storage_and_descriptor_pointers", LIFECYCLE_RUST)
 
-    def test_release_extent_page_math_is_owned_by_rust(self):
-        stack_precheck = DISPATCH[DISPATCH.index(".life_dispatch_release_stack:"):DISPATCH.index(".life_dispatch_release_common_local:")]
-        release_common = DISPATCH[DISPATCH.index(".life_dispatch_release_root_absent:"):DISPATCH.index(".life_dispatch_release_owned:")]
-        self.assertIn("call ap_trampoline_resources_lifecycle_derive_release_extent", stack_precheck)
-        self.assertIn("call ap_trampoline_resources_lifecycle_derive_release_extent", release_common)
-        self.assertEqual(stack_precheck.count("call page_access_free_contains"), 2)
-        self.assertLess(
-            stack_precheck.index("call .life_dispatch_acquire"),
-            stack_precheck.rindex("call page_access_free_contains"),
-        )
-        self.assertNotIn("shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT", stack_precheck)
-        self.assertNotIn("shl rax, PAGE_ALLOCATOR_PAGE_SHIFT", release_common)
+    def test_release_extent_derivation_and_mutation_are_owned_by_rust(self):
+        release = DISPATCH[DISPATCH.index(".life_dispatch_release_local:"):DISPATCH.index(".life_dispatch_release_bad:")]
+        self.assertIn("call ap_trampoline_resources_lifecycle_release_operation", release)
+        self.assertNotIn("shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT", release)
+        self.assertNotIn("call page_access_free_contains", DISPATCH)
+        self.assertNotIn("call paging_root_set_validate_locked", DISPATCH)
         self.assertIn(
-            'pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_derive_release_extent',
+            'pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_release_operation',
             LIFECYCLE_RUST,
         )
+        self.assertIn("derive_dispatch_release_extent(", LIFECYCLE_RUST)
+        self.assertIn("classify_release_extent(", LIFECYCLE_RUST)
+        self.assertIn("release_dispatch_outcome_preserves_done_already_retry_and_fatal_paths", LIFECYCLE_RUST)
         self.assertIn("release_extent_derivation_accepts_exact_stack_and_cpu_local_records", LIFECYCLE_RUST)
         self.assertIn("release_extent_derivation_rejects_bad_owner_alignment_limits_and_overflow", LIFECYCLE_RUST)
 
-    def test_release_reconciliation_distinguishes_free_owned_and_conflicted(self):
-        self.assertIn("call ap_trampoline_resources_lifecycle_classify_release_extent", RELEASE)
-        self.assertNotIn("call page_access_owner_contains", RELEASE)
-        self.assertNotIn("call page_access_free_contains", RELEASE)
-        self.assertIn("call ap_trampoline_resources_lifecycle_release_ap_owned_extent", RELEASE)
-        self.assertNotIn("call page_allocator_release", RELEASE)
-        self.assertIn("fn page_access_owner_contains", LIFECYCLE_RUST)
-        self.assertIn("fn page_access_free_contains", LIFECYCLE_RUST)
+    def test_release_reconciliation_precedence_is_owned_by_rust(self):
+        release = DISPATCH[DISPATCH.index(".life_dispatch_release_local:"):DISPATCH.index(".life_dispatch_release_bad:")]
+        self.assertIn("call ap_trampoline_resources_lifecycle_release_operation", release)
+        self.assertNotIn("call ap_trampoline_resources_lifecycle_classify_release_extent", DISPATCH)
+        self.assertNotIn("call ap_trampoline_resources_lifecycle_release_ap_owned_extent", DISPATCH)
+        self.assertIn("fn release_extent_decision(owner_status, free_status, after_release)", LIFECYCLE_RUST)
+        self.assertIn("fn release_dispatch_outcome(", LIFECYCLE_RUST)
         self.assertIn("release_extent_decision_preserves_pre_release_owner_precedence", LIFECYCLE_RUST)
         self.assertIn("release_extent_decision_preserves_post_release_free_precedence", LIFECYCLE_RUST)
-        self.assertIn("release_ap_extent_validation_accepts_stack_and_cpu_local_ranges", LIFECYCLE_RUST)
-        self.assertIn("release_ap_extent_validation_rejects_bad_allocator_owner_and_overflow", LIFECYCLE_RUST)
-        self.assertIn("cmp eax, 1", RELEASE)
-        self.assertIn("cmp eax, 0", RELEASE)
+        self.assertIn("release_dispatch_outcome_preserves_done_already_retry_and_fatal_paths", LIFECYCLE_RUST)
+        self.assertIn("page_access_owner_contains(", LIFECYCLE_RUST)
+        self.assertIn("page_access_free_contains(", LIFECYCLE_RUST)
         self.assertIn("je .life_dispatch_retry", RELEASE)
         self.assertIn("jmp .life_dispatch_fatal", RELEASE)
         self.assertIn("PAGE_ACCESS_ERROR_NOT_FREE", PAGE_ACCESS_INC)
