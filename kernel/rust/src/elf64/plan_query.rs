@@ -11,7 +11,7 @@
 //!   when one image `PT_LOAD` maps all of its file bytes, else 0.
 
 use super::plan::{
-    LoadPlan, LoadSegment, EHDR_PHNUM, EHDR_PHOFF, ET_DYN, MAX_LOAD_SEGMENTS, PHDR_SIZE,
+    LoadPlan, LoadSegment, EHDR_PHNUM, EHDR_PHOFF, ET_DYN, MAX_LOAD_SEGMENTS, PAGE_MASK, PHDR_SIZE,
     PLAN_FLAG_VALID, STATUS_BOUNDS, STATUS_CAPACITY, STATUS_INVALID, STATUS_OK,
     STATUS_UNSUPPORTED,
 };
@@ -90,6 +90,54 @@ pub fn phdr_address(phoff: u64, phnum: u16, segments: &[LoadSegment]) -> u64 {
         return (phoff - segment.file_offset).wrapping_add(segment.virtual_address);
     }
     0
+}
+
+/// Compute the initial `brk` from only the leading executable PT_LOADs.
+/// The appended stack, heap and mmap reserve segments are not part of the image.
+fn initial_break_for_plan(plan: &LoadPlan, image_segments: u32) -> u64 {
+    if plan.flags != PLAN_FLAG_VALID
+        || plan.segment_count as usize > MAX_LOAD_SEGMENTS
+        || image_segments > plan.segment_count
+    {
+        return 0;
+    }
+    let Some(segments) = plan.segments.get(..image_segments as usize) else {
+        return 0;
+    };
+    let mut highest = 0u64;
+    for segment in segments {
+        let Some(end) = segment.virtual_address.checked_add(segment.memory_size) else {
+            return 0;
+        };
+        let Some(rounded) = end.checked_add(PAGE_MASK) else {
+            return 0;
+        };
+        highest = highest.max(rounded & !PAGE_MASK);
+    }
+    highest
+}
+
+extern "C" {
+    static kernel_elf64_test_plan: LoadPlan;
+    static kernel_user_image_segments: u32;
+}
+
+/// Preserve the zero-argument System V ABI used by the syscall path.
+///
+/// The BSP publishes the validated plan and leading image-segment count before
+/// entering ring 3. They remain stable for the lifetime of this initial task.
+#[no_mangle]
+pub extern "sysv64" fn kernel_user_initial_break() -> u64 {
+    // SAFETY: the BSP-owned BSS plan is initialized before user entry and is
+    // not mutated while the initial process is running.
+    let plan = unsafe {
+        core::ptr::read_volatile(core::ptr::addr_of!(kernel_elf64_test_plan))
+    };
+    // SAFETY: this BSP-owned count is published with the plan and then read-only.
+    let image_segments = unsafe {
+        core::ptr::read_volatile(core::ptr::addr_of!(kernel_user_image_segments))
+    };
+    initial_break_for_plan(&plan, image_segments)
 }
 
 /// See [`copy_interpreter_path`].
@@ -260,4 +308,58 @@ mod tests {
         assert_eq!(unsafe { kernel_elf64_phdr_address(image.as_ptr(), &plan, u32::MAX) }, 0x40_0040);
         assert_eq!(unsafe { kernel_elf64_phdr_address(core::ptr::null(), &plan, 2) }, 0);
     }
+    #[test]
+    fn initial_break_uses_only_leading_image_segments_and_rounds_up() {
+        let mut plan = LoadPlan::default();
+        plan.flags = PLAN_FLAG_VALID;
+        plan.segment_count = 3;
+        plan.segments[0] = LoadSegment {
+            virtual_address: 0x400123,
+            memory_size: 0x1a00,
+            ..LoadSegment::default()
+        };
+        plan.segments[1] = LoadSegment {
+            virtual_address: 0x200000,
+            memory_size: 0x234,
+            ..LoadSegment::default()
+        };
+        // A high reserve segment must not move the initial break.
+        plan.segments[2] = LoadSegment {
+            virtual_address: 0x7fff_0000_0000,
+            memory_size: 0x1000,
+            ..LoadSegment::default()
+        };
+        assert_eq!(initial_break_for_plan(&plan, 2), 0x402000);
+        assert_eq!(initial_break_for_plan(&plan, 1), 0x402000);
+        assert_eq!(initial_break_for_plan(&plan, 0), 0);
+    }
+
+    #[test]
+    fn initial_break_rejects_invalid_plan_and_inconsistent_counts() {
+        let mut plan = LoadPlan::default();
+        plan.flags = PLAN_FLAG_VALID;
+        plan.segment_count = 1;
+        assert_eq!(initial_break_for_plan(&plan, 1), 0);
+        assert_eq!(initial_break_for_plan(&plan, 2), 0);
+
+        plan.segment_count = MAX_LOAD_SEGMENTS as u32 + 1;
+        assert_eq!(initial_break_for_plan(&plan, 0), 0);
+        plan.segment_count = 1;
+        plan.flags = 0;
+        assert_eq!(initial_break_for_plan(&plan, 1), 0);
+    }
+
+    #[test]
+    fn initial_break_rejects_address_overflow() {
+        let mut plan = LoadPlan::default();
+        plan.flags = PLAN_FLAG_VALID;
+        plan.segment_count = 1;
+        plan.segments[0] = LoadSegment {
+            virtual_address: u64::MAX - 100,
+            memory_size: 200,
+            ..LoadSegment::default()
+        };
+        assert_eq!(initial_break_for_plan(&plan, 1), 0);
+    }
+
 }
