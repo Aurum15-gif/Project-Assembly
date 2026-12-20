@@ -155,6 +155,10 @@ pub unsafe extern "sysv64" fn ext4_inode_map_block(inode: *const u8, logical: u6
 }
 
 // Host-only bridge for the historical RAX-input ext4_inode_first_block ABI.
+///
+/// # Safety
+/// A non-null inode pointer must reference a readable materialized ext4 inode
+/// record whose extent-root fields are valid for the currently mounted cache.
 #[no_mangle]
 #[unsafe(naked)]
 pub unsafe extern "sysv64" fn rust_test_ext4_inode_first_block(inode: *const u8) -> u64 {
