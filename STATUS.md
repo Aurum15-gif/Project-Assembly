@@ -50,7 +50,7 @@ express (port I/O, control registers, interrupt and syscall entry, context
 switch, the real-mode AP trampoline) live in Rust files as `asm!`,
 `global_asm!` or naked functions.
 
-**Already Rust:** page allocator initialization, exact owner predicates, page-table allocation, rollback and process-root release callbacks,
+**Already Rust:** page allocator initialization, exact owner predicates and lock-checked table claims, page-table allocation, rollback and process-root release callbacks,
 page-access ledger checks, verified mappings and owned-page zeroing,
 ACPI, MCFG, FADT and MADT parsers; AML inventory; UEFI memory
 inventory and usable-memory planner; COM1 serial output; CPUID discovery and current-CPU APIC ID selection; APIC
