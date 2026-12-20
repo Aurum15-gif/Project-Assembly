@@ -11436,7 +11436,7 @@ kernel_run_init:
     jmp .init_failed_status
 .init_backed:
 
-    ; M472: argv is {"/init"}, unless /init is a #! script. Then its
+    ; argv is {"/init"}, unless /init is a #! script. Then its
     ; interpreter, which must be an ELF executable, runs with argv
     ; {interpreter, [argument], "/init"}, as Linux's binfmt_script starts it.
     lea rax, [rel kernel_init_path]
