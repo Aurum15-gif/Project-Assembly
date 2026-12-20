@@ -824,6 +824,21 @@ const ADDRESS_SPACE_BUILD_FLAGS_COMPLETE: u32 =
         | ADDRESS_SPACE_BUILD_FLAG_LEDGER_OK;
 const ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE: u32 = 6;
 const ADDRESS_SPACE_BUILD_ERROR_ACTIVE_ROOT: u32 = 12;
+const ACTIVATION_REPORT_VALID: u32 = 1 << 0;
+const ACTIVATION_REPORT_READY: u32 = 1 << 1;
+const ACTIVATION_REPORT_LEDGER_SEALED: u32 = 1 << 2;
+const ACTIVATION_REPORT_ALLOCATOR_STABLE: u32 = 1 << 3;
+const ACTIVATION_REPORT_ROOT_INACTIVE: u32 = 1 << 4;
+const ACTIVATION_REPORT_TLB_FLUSH_REQUIRED: u32 = 1 << 5;
+const ACTIVATION_REPORT_BOOT_VERIFIED: u32 = 1 << 6;
+const ACTIVATION_REPORT_READY_FLAGS: u32 = ACTIVATION_REPORT_VALID
+    | ACTIVATION_REPORT_READY
+    | ACTIVATION_REPORT_LEDGER_SEALED
+    | ACTIVATION_REPORT_ALLOCATOR_STABLE
+    | ACTIVATION_REPORT_ROOT_INACTIVE
+    | ACTIVATION_REPORT_TLB_FLUSH_REQUIRED
+    | ACTIVATION_REPORT_BOOT_VERIFIED;
+const ACTIVATION_REPORT_PREPARE_ERROR: u32 = u32::MAX;
 const BSP_TRANSITION_STATE_FLAG_VALID: u32 = 1;
 const BSP_GDT_BYTE_SIZE: u64 = 56;
 const BSP_IDT_BYTE_SIZE: u64 = 4096;
@@ -858,6 +873,22 @@ struct AddressSpaceBuildInfo {
     sealed_generation: u64,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct ActivationReportView {
+    flags: u32,
+    last_error: u32,
+    root_physical: u64,
+    space_generation: u64,
+    allocator_generation: u64,
+    activation_generation: u64,
+    required_cr3_flush: u32,
+    pcid: u32,
+}
+
+const _: () = {
+    assert!(core::mem::size_of::<ActivationReportView>() == 48);
+};
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 #[allow(dead_code)]
@@ -1126,6 +1157,46 @@ pub unsafe extern "sysv64" fn address_space_build_validate_boot_table_capacity(
     unsafe { validate_boot_table_capacity_inner(build_context) }
 }
 
+/// Reset a stale activation report or identify an exact previously-ready report.
+///
+/// # Safety
+/// The report pointer must name a writable 48-byte kernel record and remain
+/// stable for the duration of the call.
+unsafe fn prepare_activation_report_inner(report_address: u64) -> u32 {
+    if !transition_record_valid(
+        report_address,
+        core::mem::size_of::<ActivationReportView>(),
+    ) {
+        return ACTIVATION_REPORT_PREPARE_ERROR;
+    }
+    // SAFETY: the complete aligned report extent passed validation above.
+    let report = unsafe { precondition_read::<ActivationReportView>(report_address) };
+    if report.flags == ACTIVATION_REPORT_READY_FLAGS {
+        return 1;
+    }
+    // SAFETY: caller contract guarantees the validated report is writable.
+    unsafe {
+        core::ptr::write(
+            report_address as *mut ActivationReportView,
+            ActivationReportView {
+                flags: ACTIVATION_REPORT_VALID,
+                ..ActivationReportView::default()
+            },
+        );
+    }
+    0
+}
+
+/// SysV64 report-preparation helper used by activation orchestration.
+///
+/// # Safety
+/// `report` must point to a writable activation-report record.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn address_space_activation_report_prepare(report: u64) -> u32 {
+    // SAFETY: inner routine validates the pointer and complete extent.
+    unsafe { prepare_activation_report_inner(report) }
+}
 fn transition_bytes_are_zero(bytes: [u8; 6]) -> bool {
     bytes.iter().all(|byte| *byte == 0)
 }
@@ -4266,6 +4337,55 @@ mod tests {
     use std::sync::Mutex;
 
     static TEST_TRANSITION_RANGE_LOCK: Mutex<()> = Mutex::new(());
+    #[test]
+    fn activation_report_preparation_resets_non_ready_state() {
+        let mut report = ActivationReportView {
+            flags: ACTIVATION_REPORT_VALID | ACTIVATION_REPORT_READY,
+            last_error: ADDRESS_SPACE_BUILD_ERROR_STALE,
+            root_physical: 0x1000,
+            space_generation: 3,
+            allocator_generation: 4,
+            activation_generation: 5,
+            required_cr3_flush: 1,
+            pcid: 7,
+        };
+        assert_eq!(
+            unsafe { prepare_activation_report_inner(&mut report as *mut ActivationReportView as u64) },
+            0
+        );
+        assert_eq!(report, ActivationReportView {
+            flags: ACTIVATION_REPORT_VALID,
+            ..ActivationReportView::default()
+        });
+    }
+
+    #[test]
+    fn activation_report_preparation_preserves_ready_state_and_rejects_bad_extent() {
+        let mut report = ActivationReportView {
+            flags: ACTIVATION_REPORT_READY_FLAGS,
+            last_error: 0,
+            root_physical: 0x2000,
+            space_generation: 6,
+            allocator_generation: 7,
+            activation_generation: 8,
+            required_cr3_flush: 1,
+            pcid: 0,
+        };
+        let original = report;
+        assert_eq!(
+            unsafe { prepare_activation_report_inner(&mut report as *mut ActivationReportView as u64) },
+            1
+        );
+        assert_eq!(report, original);
+        assert_eq!(
+            unsafe { prepare_activation_report_inner((&mut report as *mut ActivationReportView as u64) + 1) },
+            ACTIVATION_REPORT_PREPARE_ERROR
+        );
+        assert_eq!(
+            unsafe { prepare_activation_report_inner(u64::MAX - 7) },
+            ACTIVATION_REPORT_PREPARE_ERROR
+        );
+    }
 
     #[derive(Clone, Copy)]
     struct FakeTransitionRangePlatform {

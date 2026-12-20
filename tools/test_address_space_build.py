@@ -296,6 +296,16 @@ for label in (
     block = ASM[ASM.index(label, prepare_start):]
     assert "jmp .activation_record" in block[:180], label
 
+# Reset non-ready activation reports in Rust; retain exact READY snapshots.
+assert "EXTERN address_space_activation_report_prepare" in ASM
+assert "call address_space_activation_report_prepare" in ASM
+report_prepare = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn prepare_activation_report_inner", 1)[1].split(
+    "/// SysV64 report-preparation helper", 1
+)[0]
+assert "report.flags == ACTIVATION_REPORT_READY_FLAGS" in report_prepare
+assert "flags: ACTIVATION_REPORT_VALID" in report_prepare
+assert "activation_report_preparation_resets_non_ready_state" in ADDRESS_SPACE_BUILD_RUST
+assert "activation_report_preparation_preserves_ready_state_and_rejects_bad_extent" in ADDRESS_SPACE_BUILD_RUST
 # Idempotent READY is revalidated against both live generations and the
 # current inactive-root relationship before returning success.
 idempotent = ASM[ASM.index(".activation_idempotent:", prepare_start):prepare_end]

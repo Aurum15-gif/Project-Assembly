@@ -20,6 +20,7 @@ EXTERN address_space_build_preflight
 EXTERN direct_map_install
 EXTERN boot_map_install
 EXTERN address_space_build_verify_transition_state
+EXTERN address_space_activation_report_prepare
 EXTERN address_space_transition_verify_range
 EXTERN address_space_build_verify_cpu_state
 EXTERN address_space_build_verify_descriptor_state
@@ -372,21 +373,13 @@ address_space_build_prepare_activation:
     add rax, ADDRESS_SPACE_ACTIVATION_REPORT_size
     jc .activation_no_record
 
-    ; A previous successful call is idempotent only while all snapshots remain
-    ; unchanged and the paging-space seal is still present.
-    mov eax, [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.flags]
-    cmp eax, (ADDRESS_SPACE_ACTIVATION_REPORT_VALID | ADDRESS_SPACE_ACTIVATION_REPORT_READY | ADDRESS_SPACE_ACTIVATION_REPORT_LEDGER_SEALED | ADDRESS_SPACE_ACTIVATION_REPORT_ALLOCATOR_STABLE | ADDRESS_SPACE_ACTIVATION_REPORT_ROOT_INACTIVE | ADDRESS_SPACE_ACTIVATION_REPORT_TLB_FLUSH_REQUIRED | ADDRESS_SPACE_ACTIVATION_REPORT_BOOT_VERIFIED)
+    ; Rust preserves an exact READY snapshot or resets stale report contents.
+    mov rdi, r12
+    call address_space_activation_report_prepare
+    cmp eax, 1
     je .activation_idempotent
-
-    ; Reset report before evaluating this attempt.
-    mov dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.flags], ADDRESS_SPACE_ACTIVATION_REPORT_VALID
-    mov dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.last_error], ADDRESS_SPACE_BUILD_ERROR_NONE
-    mov qword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.root_physical], 0
-    mov qword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.space_generation], 0
-    mov qword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.allocator_generation], 0
-    mov qword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.activation_generation], 0
-    mov dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.required_cr3_flush], 0
-    mov dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.pcid], 0
+    test eax, eax
+    jnz .activation_no_record
     mov dword [rel address_space_activation_stage_record], 1
 
     ; The build seal, not a mere successful installer return, is required.
