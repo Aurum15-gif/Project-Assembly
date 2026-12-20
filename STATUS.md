@@ -112,7 +112,7 @@ reads are Rust.
 The address-space ledger owner callback is Rust. It checks allocator and
 user-image claims, LAPIC and NVMe pages, and boot-continuity ranges.
 
-Boot-map descriptor lookup, kernel-section, AP trampoline, ACPI and framebuffer range emission, plan-output clearing, target paging/cache validation, range normalization, table estimation, WB cache gating, mapping-target validation, range-overlap policy and diagnostic storage/accessors are Rust.
+The boot-continuity plan builder and its descriptor lookup, kernel-section, AP trampoline, ACPI and framebuffer range emission, plan-output clearing, target paging/cache validation, range normalization, table estimation, WB cache gating, mapping-target validation, range-overlap policy and diagnostics are Rust. The inactive-root installer remains in NASM.
 
 **Still assembly**, in the order to port them (leaf modules first, so each
 step links against callers that are still NASM):
