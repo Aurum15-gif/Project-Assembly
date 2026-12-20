@@ -1,316 +1,178 @@
-# Physical page allocator metadata
+# Physical page allocator
 
-## Purpose
+## Purpose and ownership model
 
-The kernel now initializes a bounded physical-page allocator metadata layer
-from the complete, validated usable-range plan. It copies each candidate into a
-kernel-owned free-extent table and initializes an empty ownership ledger. The
-metadata is stored in statically reserved kernel BSS, so bootstrapping the
-allocator does not require allocating the metadata from the memory it is meant
-to manage.
+The kernel initializes a bounded physical-page allocator from the validated
+usable-memory plan. It copies free extents into kernel-owned BSS tables and
+starts with an empty owner ledger. It uses extent records rather than a bitmap:
+each free or owned row describes a contiguous run of pages.
 
-This first allocator layer is extent-based rather than bitmap-based. A free
-record describes a contiguous run of pages; an owner record describes a
-contiguous run assigned to one nonzero owner tag. A query for an individual
-page can be answered by testing whether its address falls inside an owner
-record. It does not maintain one metadata byte or bit for every physical page.
+The implementation is Rust in `kernel/rust/src/mm/allocator_init.rs`,
+`allocator_claim.rs`, `allocator_owner_validation.rs`,
+`allocator_mapping.rs` and `allocator_tables.rs`. The shared record and
+constant ABI remains in `include/page_allocator.inc`. The retired
+`kernel/mm/page_allocator.asm` module is no longer assembled or linked.
 
 ## Bounded ABI
 
-`include/page_allocator.inc` defines:
-
-| Record | Size | Maximum | Purpose |
+| Record | Size | Limit | Contents |
 |---|---:|---:|---|
-| `PAGE_ALLOCATOR_INFO` | 72 bytes | 1 | Counters, status, metadata pointers, and mutation generation |
-| `PAGE_FREE_RANGE` | 16 bytes | 1,024 | Base address and page count |
-| `PAGE_OWNER_RANGE` | 24 bytes | 256 | Base, page count, owner ID, and validity |
+| `PAGE_ALLOCATOR_INFO` | 72 bytes | 1 | State, free/owned counters, table pointers and generation |
+| `PAGE_FREE_RANGE` | 16 bytes | 1,024 | Physical base and page count |
+| `PAGE_OWNER_RANGE` | 24 bytes | 256 | Physical base, page count, owner tag and validity |
 
-The initial owner tags distinguish kernel pages, page-table pages, boot
-metadata, drivers, and generic callers. They are tags only, not pointers or
-process identifiers. The 64-bit generation starts at 1 and increments after
-every successful allocation, claim, or release. It never wraps: mutations fail with an
-overflow error at `UINT64_MAX`. The generation allows the physical-access
-registry to reject mappings that may have become stale after ownership changed.
+Owner tags identify kernel pages, page-table pages, boot metadata, drivers,
+generic callers, AP resources and user images. They are nonzero identifiers,
+not pointers or process IDs.
+
+The allocator generation begins at one and advances after every successful
+claim or release. Mutations reject generation overflow rather than wrapping,
+so users of the page-access registry can detect stale ownership snapshots.
 
 ## Initialization
 
-`page_allocator_init` accepts only a valid `MEMORY_USABLE_INFO` plan. It checks
-that the supplied range table fits its declared capacity, the metadata arrays
-fit their capacities without pointer overflow, every range is page-aligned and
-nonempty, ranges are sorted and disjoint, adjacent ranges have already been
-coalesced, and calculated page/byte totals match the planner summary. It then
-copies ranges into the free table, zeroes the owner table, and sets the
-initialized flag. An empty but valid usable-range plan produces an initialized
-allocator with zero free pages.
+`page_allocator_init` accepts only a complete, valid usable-memory plan. It
+checks the descriptor table extent and capacity, aligned nonempty ranges,
+sorted non-overlapping and already-coalesced intervals, pointer arithmetic and
+the planner's page totals. It then copies the free ranges, clears the owner
+table and publishes the initialized flag. An empty but valid plan produces an
+initialized allocator with no free pages.
 
-The Rust kernel calls this initializer immediately after successful usable-range
-planning. Initialization is skipped when the inventory or planner is partial,
-invalid, or unavailable.
+Kernel startup calls the initializer after usable-range planning. The normal
+page-access registry is initialized later, after allocator startup smoke tests
+have completed and the allocator generation is stable.
 
-## Metadata-only page claims
+## Mutation contract
 
-`page_allocator_claim` registers one contiguous page extent under a nonzero
-owner ID. The requested address and count must be page-aligned/nonzero and the
-entire extent must fit inside one current free range. The routine validates
-free/owned counters and current table records before changing metadata.
+`page_allocator_claim` moves a wholly free extent into the owner ledger. It
+removes, trims or splits the matching free row and checks both table capacities
+before changing either ledger.
 
-A successful claim removes pages from the free table and appends an owner
-record, then increments the allocator generation. The matching free range is removed, trimmed at either edge, or split
-for an interior claim. An interior split checks free-table capacity before
-mutating either table. Owner-ledger exhaustion, free-table exhaustion,
-non-free pages, malformed metadata, and arithmetic overflow leave the free and
-owner records unchanged; only `last_error` is updated.
+`page_allocator_allocate` selects the first free extent that fits a
+nonzero contiguous page count at a power-of-two alignment expressed in pages.
+It does not combine separate extents. Its output address is written only after
+the claim succeeds, and the output slot must not overlap allocator metadata.
 
-Mutations require ownership of the shared paging mutation lock with interrupts
-disabled and a clear SMP reclamation barrier. Claim, allocation and release
-require that lock to remain held through validation and commit; they do not
-acquire or release it on behalf of the caller.
+`page_allocator_release` accepts an extent wholly contained in one owner row
+and requires the expected owner tag. It can remove, trim or split the owner
+record, then inserts the released pages into the sorted free list and merges
+previous and/or next adjacent ranges. A release that crosses owner rows, frees
+unowned pages or supplies the wrong owner is rejected.
 
-## Aligned contiguous allocation
+Every mutation validates the ledgers, counters, capacities and checked
+arithmetic before committing changes. A failed operation updates the error
+field but leaves both tables and the accounting counters unchanged.
 
-`page_allocator_allocate` selects the first free extent that can satisfy a
-nonzero contiguous page count at a requested power-of-two alignment (expressed
-in pages). It scans the allocator's canonical sorted free-range table and uses
-page-number arithmetic to round each candidate start upward. The chosen extent
-must fit wholly inside one free row; it does not join disjoint ranges.
+The caller must own the shared paging mutation lock with interrupts disabled
+and pass the current SMP reclamation barrier. The allocator does not acquire
+or release this lock on behalf of callers. Allocation, claim and release only
+change numeric ownership metadata: they do not access or initialize the
+physical pages, alter page tables, write control registers or invalidate TLBs.
 
-The calling convention is:
+## Owner validation and page access
 
-- `RDI`: initialized `PAGE_ALLOCATOR_INFO *`.
-- `RSI`: requested contiguous page count.
-- `RDX`: power-of-two alignment in pages (for example, 1 for a single-page
-  alignment, 512 for a 2-MiB alignment).
-- `ECX`: nonzero owner ID.
-- `R8`: caller-owned, 8-byte-aligned output slot for the physical base.
-- `EAX`: 1 on success, 0 on failure.
+The owner-validation callbacks prove that a physical extent is covered by the
+expected owner record. The table-owner callback is used by paging operations
+for exclusive page-table claims; the mapping-owner callback is used to verify
+the caller-owned target pages and their mapping permissions.
 
-The caller must enter with IF clear and own the global paging mutation lock.
-The routine checks the SMP reclamation barrier, validates free-range bounds and
-accounting, and keeps the lock held from search through its call to
-`page_allocator_claim`. The claim path revalidates both ledgers and commits the
-free-list/owner-table update. Only after that succeeds is the selected physical
-base written to the caller's output slot. The output slot is checked not to
-overlap the allocator info, free-range array, or owner array.
+Page contents may be accessed only through the separate generation-bound
+page-access registry. The allocator mapping adapters first walk the active
+root to prove an identity or installed direct-map alias, check supervisor
+writable permissions and the live WB cache policy, then register the verified
+alias. The page-access zero operation uses that registry; an allocator claim
+alone never grants permission to dereference the physical address.
 
-This is first-fit allocation, not a general-purpose best-fit/NUMA/zone policy.
-It does not split allocations across free extents. Allocation changes only the
-allocator's numeric ownership metadata and generation. It does not zero or map
-pages, inspect their contents, build page tables, change CR3, or invalidate TLB
-state. Callers that need to initialize or access allocated pages must separately
-satisfy the verified page-access contract.
+## Allocator runtime smoke
 
-## Live runtime smoke
+Startup calls the Rust `page_allocator_runtime_smoke` after allocator
+initialization with interrupts disabled. It takes the shared mutation lock and
+exercises the real allocator APIs against the initialized free list:
 
-After the BSP page-table root inventory and SMP mutation-lock coordinator are
-initialized, startup calls the Rust `page_allocator_runtime_smoke` immediately
-after `page_allocator_init` and before `page_access_init`. It takes the shared
-mutation lock with IF already clear and performs a real call through the
-Rust allocator APIs against the initialized firmware-derived free list.
+1. An invalid non-power-of-two alignment is rejected without changing the
+   caller's output sentinel or allocator counters.
+2. A two-page, 2-MiB-aligned extent is allocated, and the output address,
+   owner row, counters and generation are checked.
+3. A release with the wrong owner is rejected without changing the live claim.
+4. The correct owner releases the extent. A second first-fit allocation must
+   reuse the same physical base, proving the free extent was coalesced; it is
+   then released as well.
 
-The Rust smoke first submits a two-page request with alignment 3 and verifies that
-the API rejects it, leaves the caller's output sentinel untouched, and changes
-no allocator accounting. It then allocates two contiguous pages with a
-512-page (2-MiB) alignment, checks the returned address and final owner record,
-and verifies the free/owned counters and generation. A release using the
-wrong owner must fail with `PAGE_ALLOCATOR_ERROR_OWNER_MISMATCH` without
-changing the claim. The exact owner then releases the pages. A second
-allocation must return the same first-fit physical base, proving that release
-coalesced the free extents back into their original canonical form; the second
-claim is then released and all original counters/range counts must be restored.
+The smoke verifies that the original free/owned accounting and range counts
+are restored before the page-access registry captures the new generation.
 
-The page-access registry is initialized only after this smoke completes, so it
-captures the allocator's post-smoke generation. The routine returns an
-internal stage code on failure; startup prints that code, and the QEMU READY
-gate requires the explicit success marker.
+## Empty inactive-root bootstrap
 
-This test is metadata-only. It does not read, write, zero, map, or otherwise
-dereference the allocated physical pages. It does not build page tables or
-change CR0/CR3/CR4/EFER, descriptors, or TLB state. It tests the allocator API
-on the BSP only; it is not SMP allocation stress or physical-hardware
-validation.
+The separate `page_allocator_inactive_root_smoke` composes the allocator with
+the trusted page-table walker and verified-access services. It allocates one
+page as `PAGE_OWNER_PAGE_TABLE`, verifies its active identity translation,
+supervisor RW permissions and effective WB cache policy, registers the alias,
+and zeroes the page through the page-access registry.
 
-## First verified inactive-root mapping
+It then prepares a distinct paging record for the empty root, registers the
+root as inactive in the root inventory and initializes an empty
+`PAGING_SPACE_INFO` ledger. The root remains inactive and is not activation
+ready. On failure after allocation, cleanup unregisters the inactive
+descriptor before releasing the root page, then refreshes the page-access
+registry to the allocator's current generation.
 
-The allocator itself remains metadata-only. The first inactive-root mapping composes it with the existing
-paging commit and address-space ledger APIs. One data page is claimed as
-PAGE_OWNER_GENERIC; missing page-table levels are claimed as
-PAGE_OWNER_PAGE_TABLE through the full-commit allocator callbacks. The
-callback journal enforces LIFO release on pre-publication rollback.
+## Four-page inactive mapping and unmap smoke
 
-Every new table gets an independently checked writable active-root identity
-alias and live WB proof before the commit backend zeros it. The backend
-re-plans and revalidates the active context, owner claims, aliases, empty PTE
-slots, and MMIO/cache policy under the shared lock before publishing the
-intermediate links and leaf. No callback or fallible operation follows the
-first link store.
+The Rust `page_allocator_inactive_mapping_smoke` exercises the existing
+planner, full commit, address-space ledger and checked unmap APIs against that
+empty inactive root. It claims one contiguous four-page
+`PAGE_OWNER_GENERIC` data extent. It maps the first two pages as user
+read-only executable leaves, then maps the next two as user writable NX
+leaves. The two extents are recorded as separate two-page ledger rows with a
+one-page virtual hole between them.
 
-The mapping ledger is updated only after paging_space_register_verified
-walks the inactive root and checks target ownership, exact translation, and
-supervisor-RW/NX permissions. Startup separately checks the PTE and refreshes
-the generation-bound page-access registry with root/data/table aliases after
-fresh active-root and WB validation.
+Each leaf is planned immediately before commit. The first plan must identify
+the absent intermediate-table path; subsequent plans must observe the path
+created by the earlier commit. The full commit uses allocator-backed
+page-table callbacks. Each new table is checked against its
+`PAGE_OWNER_PAGE_TABLE` claim and verified through a writable active-root
+identity alias before the commit backend initializes and publishes it.
 
-The root remains inactive and not activation-ready. Only one 4-KiB mapping
-is installed; no full kernel address space, direct map, build/seal, CR3/TLB
-transition, or AP mapping is performed. If a failure occurs after PTE
-publication, reachable pages remain allocated; the smoke does not claim a
-rollback that could free live page-table or mapped-data pages.
+After both ledger rows are registered, the smoke independently walks all four
+translations, checks physical addresses and effective user/RW/NX permissions,
+and verifies that the virtual hole remains absent. It also revalidates every
+child-table owner claim and writable identity alias before unmapping.
 
-## Previous empty inactive-root bootstrap
+The smoke removes the four leaves individually. It checks the mapping ledger
+after each removal, confirms that surviving leaves remain mapped and removed
+leaves become absent, and ensures no table is released while another mapping
+still uses it. The last unmap must empty the ledger and reclaim the complete
+shared child-table chain through the LIFO table-release callback. The inactive
+root itself and all four generic data pages remain allocated; unmapping does
+not release caller-owned data.
 
+On success, the table journal is empty, no detached table was leaked, the
+space retains its valid-but-flush-required inactive state, and the page-access
+registry is rebuilt at the final allocator generation with verified identity
+aliases for the root, four data pages and no remaining child tables.
 
+Failure handling is deliberately conservative. Before any page-table
+publication, an allocation failure may return the temporary data extent under
+the shared lock. Once a commit has published a mapping, a later failure must
+not free pages that may still be reachable. The smoke preserves their ownership
+and refreshes the access registry to describe the remaining root, data and
+table pages. It never claims rollback after publication when that rollback
+could leave a live page-table entry pointing at freed memory.
 
-The allocator's claim/allocate/release APIs remain metadata-only: their
-physical addresses are numeric values, and they never inspect or initialize
-page contents. The empty-root bootstrap adds a separate `page_allocator_inactive_root_smoke`
-that composes the allocator with the trusted paging and verified-access
-backends. It allocates exactly one page as `PAGE_OWNER_PAGE_TABLE`, verifies
-that the active root maps the physical identity alias with effective
-supervisor-RW permissions and PAT index zero, and proves effective WB using
-the live cache-policy snapshot.
+The mapping smoke does not activate the target root, load CR3, issue TLB
+invalidations or build a complete process/kernel address space. The map/unmap
+APIs remain responsible for their own validation and serialization.
 
-The smoke rebases the page-access registry after allocation, registers the
-verified one-page alias, zeroes the page through `page_access_zero_owned`,
-and checks that all 512 qwords are zero. It then constructs a distinct
-`PAGING_INFO` snapshot for the empty root, inserts an inactive descriptor
-into the already sealed root inventory using allocator-backed owner validation,
-and initializes an empty `PAGING_SPACE_INFO` mapping ledger. The expected
-postconditions are one additional root descriptor, one root-set generation
-increment, an unsealed space with `TLB_FLUSH_REQUIRED`, space generation 1,
-and no mapping ledger rows.
+## Validation coverage
 
-The separate root smoke is the only code here that reads/writes the allocated
-root page, and it does so only after a verified writable WB alias is registered.
-It does not claim that all kernel page-table pages have a direct map. The
-registered root is empty, has no child tables or kernel mappings, is not
-activation-ready, and is not an AP resource root. Failure handling removes the
-inactive descriptor before attempting to release the root page and refreshes
-the access registry to the allocator's current generation; the success path
-leaves the root allocated and registered.
+`tools/test_page_allocator.py` contains the allocator reference-model tests,
+Rust ABI behavior tests and the host-harness tests for both startup smokes.
+The inactive-mapping behavior case checks the RX and RW+NX mappings, the
+unmapped virtual hole, all four unmaps, table reclamation, allocator
+accounting, page-access generation refresh, and both pre-commit and
+post-commit failure ownership.
 
-GitHub Actions run #645 (run ID 48906668501) passed on commit
-`aa97e6fcd127e1220229fbd1dd274abc96497b0d`. Native NASM assembly/link,
-OVMF/QEMU boot with the required empty-root marker, all host-validation
-groups, and NMI/MCE/double-fault/IST1 delivery passed. Final CI outcome
-enforcement passed. The test is QEMU/BSP-side only, not physical-hardware or
-SMP allocator validation.
-
-## Owner-checked page release
-
-`page_allocator_release` accepts an initialized allocator, page-aligned base,
-nonzero page count, and expected nonzero owner ID. The complete interval must be
-contained within one owner record. The owner tag must match exactly; a request
-that crosses two owner records, targets an unowned/free range, or supplies the
-wrong owner tag is rejected. This deliberately keeps the release ABI narrow:
-callers release one claimed extent or a subrange of one claim at a time.
-
-A successful release updates the owner ledger using one of four operations:
-remove an exact record, trim its left edge, trim its right edge, or split an
-interior release into the two remaining owned extents. An interior split
-requires one spare owner slot. The returned pages are inserted into the sorted
-free-range list. The insertion coalesces with the previous range, the next
-range, or both; a disjoint insertion requires one spare free-range slot.
-Adjacent free records are never intentionally left unmerged. A successful
-release also increments the allocator generation.
-
-Before mutation, release validates the aggregate page counters, every free
-record, every owner record, owner-owner overlap, owner-free overlap, and the
-requested containment/owner tag. It computes all capacity and arithmetic
-requirements before changing either table. Failed requests update only the
-`last_error` field; both ledgers and page counters remain unchanged. Double
-release is reported as not-owned, and owner-tag mismatch has its own error
-code.
-
-`page_allocator_allocate`, `page_allocator_claim`, and
-`page_allocator_release` remain metadata-only. They never touch page contents,
-page tables, CR3, or TLB state. Mutations require the global paging lock, IF=0,
-and the current SMP reclamation barrier to permit them; the allocator does not
-implement an independent lock or online-CPU protocol.
-
-## Multi-page inactive-root consumer
-
-The the Rust implementation startup smoke uses `page_allocator_allocate` to claim a contiguous
-two-page `PAGE_OWNER_GENERIC` extent. Each physical page is independently
-validated and mapped as a 4-KiB leaf; the address-space ledger represents the
-extent as one range with `page_count=2`. The final page-access registry
-contains separate verified identity-alias records for both data pages, in
-addition to the inactive root and intermediate tables.
-
-The allocator ABI and its metadata-only contract are unchanged. Before the
-first leaf is committed, a failed attempt may release the entire two-page
-extent under the normal allocator lock and owner checks. Once a leaf has been
-published, the pages remain owned so no reachable mapping can reference
-released memory. The the Rust implementation runtime smoke passed the native OVMF/QEMU and
-exception-delivery gates in GitHub Actions run #674
-(run ID `48912240051`), implementation commit
-`19321e219884a49f338a16aad416d2b7bcc932d9`.
-
-## Two-page unmap consumer
-
-the Rust implementation drives the checked unmap API with the same allocator-owned two-page
-extent introduced in the Rust implementation. The first 4-KiB unmap trims the address-space ledger
-to its surviving sibling and must not release any table because that sibling
-still uses the shared path. The second unmap removes the final leaf and
-reclaims the complete empty child-table chain through
-`page_allocator_mapping_table_release`.
-
-The Rust callbacks in `mm::allocator_tables` check the 32-byte cookie,
-capacity, count and slot-array extent before allocation or rollback. A
-failed allocator call leaves the journal unchanged. Process-root teardown
-releases one page directly without consuming a journal slot.
-
-The table callback releases only `PAGE_OWNER_PAGE_TABLE` pages and updates
-the mapping smoke's LIFO table journal. On success the journal count and every
-journal slot are zero, the address-space ledger count is zero, the release
-failure/leak counters are zero, and the inactive root remains owned. Both
-`PAGE_OWNER_GENERIC` data pages remain allocator-owned and are not freed by
-unmap. The page-access registry is rebased to the final allocator generation.
-
-This is runtime-tested in OVMF/QEMU as part of the Rust implementation; it does not change the
-metadata-only contract of the allocator's ordinary claim/release interface.
-The unmap consumer explicitly supplies a checked active-root alias resolver
-and allocator-backed table release callback. It neither activates the target
-root nor performs CR3/TLB operations.
-
-## Safety boundary
-
-Allocation, claim, and release modify only kernel-owned BSS metadata. They do not:
-
-- Read from or write to the physical pages represented by a claim.
-- Zero page contents or initialize page-table contents.
-- Verify that arbitrary physical ranges are mapped in the active address space.
-- Create, alter, or reclaim page tables; modify CR0/CR3/CR4/EFER; or invalidate
-  TLB entries.
-- Reclaim ACPI, boot-services, runtime, MMIO, persistent, unaccepted, or other
-  non-conventional firmware ranges.
-- Enable interrupts, start additional processors, or provide synchronization.
-
-Consequently, the allocator's three core APIs are ownership/accounting operations only. `docs/PAGE_ACCESS.md` defines the generation-bound verified mapping contract and guarded zero routine. the Rust implementation composes these APIs with the separate page-access, walker, and cache-policy backends to initialize one empty inactive root page; it does not change the contract of claim/allocate/release themselves. SMP synchronization and a complete firmware-bootstrap mapping model remain future work.
-
-## Validation
-
-`tools/test_page_allocator.py` is a Python reference model covering
-initialization, total/capacity mismatches, canonical-range validation, empty
-plans, claim trimming/splitting/removal, exact owner-matched release, partial
-release trimming/splitting, previous/next/both-neighbor coalescing, disjoint
-insertion, wrong-owner and double-release rejection, crossing-owner rejection,
-metadata capacity failures, arithmetic overflow, and transactional failure
-behavior. `tools/check_source.py` checks the ABI layouts, build integration,
-startup ordering, all three mutation APIs, backward shifts with direction-flag restoration,
-and the absence of control-register/TLB changes.
-
-the Rust implementation CI validation: GitHub Actions run #563 (run ID 48898102540)
-passed all 18 workflow steps for implementation commit
-`828d3350339a14d8c9505cdcf2f4bd3d7db0d41d`. The pipeline passed source/ABI
-audits, all host reference suites, native NASM assembly/link, ordinary
-OVMF/QEMU boot, and NMI/MCE/double-fault QEMU delivery gates.
-
-the Rust implementation connects a bounded live metadata-only smoke to normal startup.
-GitHub Actions run #586 (run ID 48902002836) passed all host-validation groups,
-native NASM assembly/link, normal OVMF/QEMU boot with the explicit smoke
-success marker, and the isolated NMI, machine-check, and double-fault/IST1
-delivery tests. Final outcome enforcement passed on commit
-`a06625a238b8d87006cee43343f9f571cbe4285c`. The QEMU gate requires the smoke
-marker, and the exception-delivery runs inherit that same startup gate. This
-does not construct an inactive root, zero allocated pages, or perform a CR3
-transition. Physical-hardware validation remains outstanding.
+`tools/check_source.py` checks record layouts, Rust ABI exports, startup
+ordering, build integration and the absence of the retired NASM allocator
+object. GitHub Actions on the exact PR head is the authoritative build and
+QEMU validation gate.
