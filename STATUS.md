@@ -154,7 +154,7 @@ step links against callers that are still NASM):
 | # | File | Lines |
 |---|---|---|
 | 11 | `kernel/elf64.asm` | 2,598 |
-| 13 | `kernel/arch/x86_64/descriptors.asm` | 680 |
+| 13 | `kernel/arch/x86_64/descriptors.asm` | 709 |
 | 14 | `kernel/entry.asm` (syscalls, processes, startup) | 23,565 |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |

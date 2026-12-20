@@ -14,6 +14,38 @@ default rel
 %include "include/transition_state.inc"
 %include "include/ap_trampoline.inc"
 
+global isr_0
+global isr_1
+global isr_2
+global isr_3
+global isr_4
+global isr_5
+global isr_6
+global isr_7
+global isr_8
+global isr_9
+global isr_10
+global isr_11
+global isr_12
+global isr_13
+global isr_14
+global isr_15
+global isr_16
+global isr_17
+global isr_18
+global isr_19
+global isr_20
+global isr_21
+global isr_22
+global isr_23
+global isr_24
+global isr_25
+global isr_26
+global isr_27
+global isr_28
+global isr_29
+global isr_30
+global isr_31
 global gdtr
 global idtr
 global gdt_tss_descriptor
@@ -22,7 +54,6 @@ global nmi_stack_top
 global machine_check_stack_top
 global isr_default
 global isr_timer_irq32
-global isr_user_syscall
 global isr_tlb_ipi
 global gdt64
 global idt_table
@@ -84,7 +115,6 @@ section .text progbits alloc exec nowrite align=16
 
 ; The processor pushes an error code for these exception vectors.
 %macro ISR_ERROR_CODE 1
-global isr_%1
 isr_%1:
     push qword %1
     jmp isr_common
@@ -92,7 +122,6 @@ isr_%1:
 
 ; The processor does not push an error code for these vectors.
 %macro ISR_NO_ERROR_CODE 1
-global isr_%1
 isr_%1:
     push qword 0
     push qword %1
