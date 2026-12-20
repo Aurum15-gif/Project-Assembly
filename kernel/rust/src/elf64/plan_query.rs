@@ -124,7 +124,7 @@ extern "C" {
     static kernel_user_image_segments: u32;
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 #[inline]
 fn shared_plan_pointer() -> *const LoadPlan {
     let address: u64;
@@ -141,7 +141,7 @@ fn shared_plan_pointer() -> *const LoadPlan {
     address as *const LoadPlan
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 #[inline]
 fn image_segment_count_pointer() -> *const u32 {
     let address: u64;
@@ -158,13 +158,13 @@ fn image_segment_count_pointer() -> *const u32 {
     address as *const u32
 }
 
-#[cfg(test)]
+#[cfg(not(target_os = "none"))]
 #[inline]
 fn shared_plan_pointer() -> *const LoadPlan {
     core::ptr::addr_of!(kernel_elf64_test_plan)
 }
 
-#[cfg(test)]
+#[cfg(not(target_os = "none"))]
 #[inline]
 fn image_segment_count_pointer() -> *const u32 {
     core::ptr::addr_of!(kernel_user_image_segments)
@@ -236,7 +236,7 @@ pub extern "sysv64" fn kernel_user_range_readable(address: u64, length: u64) -> 
 pub extern "sysv64" fn kernel_user_range_writable(address: u64, length: u64) -> u32 {
     // SAFETY: the BSP-owned load plan is initialized before user entry and
     // remains immutable while the syscall path validates user buffers.
-    let plan = unsafe { &*core::ptr::addr_of!(kernel_elf64_test_plan) };
+    let plan = unsafe { &*shared_plan_pointer() };
     u32::from(user_range_has_permission(plan, address, length, PF_W))
 }
 
