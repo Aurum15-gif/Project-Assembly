@@ -548,6 +548,31 @@ pub unsafe extern "sysv64" fn ext4_reclaim_regular_rows(
 
 
 
+#[cfg(target_os = "none")]
+macro_rules! kernel_symbol_pointer {
+    ($symbol:ident, $pointer:ty) => {{
+        let address: u64;
+        // SAFETY: RIP-relative LEA forms a flat-image symbol address without a GOT relocation.
+        unsafe {
+            core::arch::asm!(
+                "lea {}, [rip + {}]",
+                out(reg) address,
+                sym $symbol,
+                options(nomem, nostack, preserves_flags)
+            );
+        }
+        address as $pointer
+    }};
+}
+
+#[cfg(not(target_os = "none"))]
+macro_rules! kernel_symbol_pointer {
+    ($symbol:ident, $pointer:ty) => {{
+        // SAFETY: the host harness exports the matching fixed-size test record.
+        unsafe { core::ptr::addr_of_mut!($symbol) as $pointer }
+    }};
+}
+
 const RECLAIM_DIR_FD_COUNT: u64 = 4;
 const RECLAIM_FILE_FD_BASE: u64 = 4;
 const RECLAIM_FILE_FD_COUNT: u64 = 4;
@@ -602,17 +627,17 @@ unsafe fn pin_reclamation_pointer(nodes: u64, protected: *mut u8, pointer: u64) 
 #[no_mangle]
 pub unsafe extern "sysv64" fn ext4_reclaim_at_syscall_boundary() {
     // SAFETY: these are fixed, kernel-owned BSS gate bytes.
-    let sparse = unsafe { core::ptr::addr_of!(ext4_namespace_sparse).read_volatile() };
+    let sparse = unsafe { kernel_symbol_pointer!(ext4_namespace_sparse, *const u8).read_volatile() };
     // SAFETY: the snapshot dirty-state byte is a fixed kernel BSS symbol.
-    let dirty = unsafe { core::ptr::addr_of!(kernel_user_snapshot_dirty).read_volatile() };
+    let dirty = unsafe { kernel_symbol_pointer!(kernel_user_snapshot_dirty, *const u8).read_volatile() };
     // SAFETY: writeback status is a fixed kernel BSS symbol.
-    let writeback_failed = unsafe { core::ptr::addr_of!(ext4_writeback_failed).read_volatile() };
+    let writeback_failed = unsafe { kernel_symbol_pointer!(ext4_writeback_failed, *const u8).read_volatile() };
     if sparse != 1 || dirty != 0 || writeback_failed != 0 {
         return;
     }
 
     // SAFETY: the namespace is the fixed EXT4_NAMESPACE BSS record.
-    let namespace_pointer = unsafe { core::ptr::addr_of_mut!(ext4_namespace).cast::<u8>() };
+    let namespace_pointer = unsafe { kernel_symbol_pointer!(ext4_namespace, *mut u8) };
     let namespace = namespace_pointer as u64;
     // SAFETY: the count word lies in the fixed namespace header.
     let count = unsafe { r32(namespace + NAMESPACE_COUNT) };
@@ -624,12 +649,12 @@ pub unsafe extern "sysv64" fn ext4_reclaim_at_syscall_boundary() {
         return;
     };
     // SAFETY: these arrays are each exactly MAX_NODES entries in kernel BSS.
-    let protected = unsafe { core::ptr::addr_of_mut!(ext4_reclaim_protected).cast::<u8>() };
+    let protected = unsafe { kernel_symbol_pointer!(ext4_reclaim_protected, *mut u8) };
     // SAFETY: the parallel dirty-row array is a fixed MAX_NODES-byte table.
-    let dirty_rows = unsafe { core::ptr::addr_of!(ext4_snapshot_dirty_rows).cast::<u8>() };
+    let dirty_rows = unsafe { kernel_symbol_pointer!(ext4_snapshot_dirty_rows, *const u8) };
     // SAFETY: the parallel capacity table is a fixed MAX_NODES-word table.
     let capacities = unsafe {
-        core::ptr::addr_of!(ext4_snapshot_capacities).cast::<u32>()
+        kernel_symbol_pointer!(ext4_snapshot_capacities, *const u32)
     };
 
     let mut index = 0usize;
@@ -647,13 +672,13 @@ pub unsafe extern "sysv64" fn ext4_reclaim_at_syscall_boundary() {
     // The current directory and both descriptor partitions hold stable row
     // pointers; pin only aligned pointers that name a fixed namespace slot.
     // SAFETY: the current-working-directory pointer is a fixed BSS word.
-    let cwd = unsafe { core::ptr::addr_of!(kernel_user_cwd_node).read_volatile() };
+    let cwd = unsafe { kernel_symbol_pointer!(kernel_user_cwd_node, *const u64).read_volatile() };
     // SAFETY: protected and nodes refer to the validated fixed-size tables.
     unsafe { pin_reclamation_pointer(nodes, protected, cwd) };
 
     // SAFETY: the ext4 descriptor table has 8 fixed 32-byte records.
     let descriptors = unsafe {
-        core::ptr::addr_of!(kernel_user_ext4_files).cast::<u8>()
+        kernel_symbol_pointer!(kernel_user_ext4_files, *const u8)
     };
     let mut slot = 0u64;
     while slot < RECLAIM_DIR_FD_COUNT {
