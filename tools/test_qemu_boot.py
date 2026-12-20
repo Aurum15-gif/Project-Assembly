@@ -325,7 +325,9 @@ class QemuBootHarnessTests(unittest.TestCase):
         self.assertEqual(missing_ap_trampoline_progress(skipped), ())
 
     def test_boot_progress_markers_match_kernel_serial_call_order(self):
-        entry = (Path(__file__).resolve().parents[1] / "kernel" / "entry.asm").read_text(encoding="utf-8")
+        root = Path(__file__).resolve().parents[1]
+        entry = (root / "kernel" / "entry.asm").read_text(encoding="utf-8")
+        scheduler = (root / "kernel" / "rust" / "src" / "scheduler.rs").read_text(encoding="utf-8")
         serial_labels = (
             "serial_user_descriptors_ready",
             "serial_syscall_ready",
@@ -394,7 +396,6 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_remote_tlb_ready",
             "serial_ap_timer_ready",
             "serial_ap_dispatch_ready",
-            "serial_scheduler_ready",
         )
         # The user program, not the kernel, prints ELF64_USER_HELLO_OUTPUT and
         # ELF64_USER_EXT4_READ_MARKER (M385).
@@ -402,7 +403,7 @@ class QemuBootHarnessTests(unittest.TestCase):
         # the kernel itself prints only the prefix.
         kernel_markers = tuple(
             {NVME_LBA0_MARKER: NVME_LBA0_PREFIX, EXT4_SUPERBLOCK_MARKER: EXT4_SUPERBLOCK_PREFIX, EXT4_FILE_MARKER: EXT4_FILE_PREFIX, EXT4_WRITE_MARKER: EXT4_WRITE_PREFIX}.get(m, m)
-            for m in BOOT_PROGRESS_MARKERS if m not in (ELF64_USER_HELLO_OUTPUT, ELF64_USER_EXT4_READ_MARKER)
+            for m in BOOT_PROGRESS_MARKERS if m not in (ELF64_USER_HELLO_OUTPUT, ELF64_USER_EXT4_READ_MARKER, "Project Assembly: two kernel threads alternated output A-B-A-B")
         )
         self.assertEqual(len(serial_labels), len(kernel_markers))
         call_positions = []
@@ -415,8 +416,12 @@ class QemuBootHarnessTests(unittest.TestCase):
                 self.assertIn("call arch_serial_write", entry[position:position + 160])
                 call_positions.append(position)
         self.assertEqual(call_positions, sorted(call_positions))
-        idle_call = entry.index("lea rdi, [rel serial_kernel_idle]")
-        self.assertGreater(idle_call, call_positions[-1])
+        self.assertIn("Project Assembly: two kernel threads alternated output A-B-A-B", scheduler)
+        report = scheduler.split("fn report_ready()", 1)[1].split("\n    }", 1)[0]
+        self.assertIn("BSP_SCHEDULER_READY_MESSAGE.as_ptr()", report)
+        self.assertIn("BSP_KERNEL_IDLE_MESSAGE.as_ptr()", report)
+        self.assertNotIn("serial_scheduler_ready:", entry)
+        self.assertNotIn("serial_kernel_idle:", entry)
 
     def test_inactive_space_smoke_rejects_the_active_root_before_mapping(self):
         entry = (Path(__file__).resolve().parents[1] / "kernel" / "entry.asm").read_text(encoding="utf-8")
@@ -630,17 +635,20 @@ class QemuBootHarnessTests(unittest.TestCase):
     def test_kernel_prints_tick_count_immediately_after_timer_marker_before_ready(self):
         root = Path(__file__).resolve().parents[1]
         entry = (root / "kernel" / "entry.asm").read_text(encoding="utf-8")
+        scheduler = (root / "kernel" / "rust" / "src" / "scheduler.rs").read_text(encoding="utf-8")
         self.assertIn("db 'Project Assembly: APIC timer ticks counted on serial for 1 s: ', 0", entry)
         marker = entry.index("lea rdi, [rel serial_apic_timer_ready]")
         marker_write = entry.index("call arch_serial_write", marker)
         count_load = entry.index("mov rdi, [rel kernel_apic_timer_ticks]", marker_write)
         count_write = entry.index("call arch_serial_write_hex64", count_load)
-        ready = entry.index("lea rdi, [rel serial_kernel_idle]", count_write)
+        scheduler_start = entry.index("call kernel_scheduler_init", count_write)
+        report = scheduler.split("fn report_ready()", 1)[1].split("\n    }", 1)[0]
+        self.assertIn("BSP_KERNEL_IDLE_MESSAGE.as_ptr()", report)
         self.assertLess(marker, marker_write)
         self.assertEqual(entry[marker_write:count_load].count("call arch_serial_write"), 1)
         self.assertLess(marker_write, count_load)
         self.assertLess(count_load, count_write)
-        self.assertLess(count_write, ready)
+        self.assertLess(count_write, scheduler_start)
 
     def test_timer_tick_parser_requires_exact_sixteen_digit_hex_and_line_end(self):
         self.assertEqual(apic_timer_tick_count(APIC_TIMER_MARKER + " 00000000000000AF\r\n"), 0xAF)
