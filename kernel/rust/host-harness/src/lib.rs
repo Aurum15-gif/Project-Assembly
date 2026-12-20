@@ -968,11 +968,6 @@ pub extern "sysv64" fn paging_space_register_verified(
                 if request.virtual_base < old_end { return 33; }
             }
             let offset = match u64::from(insert).checked_mul(40) { Some(v) => v, None => return 36 };
-            core::ptr::copy(
-                rows.add(insert as usize),
-                rows.add(insert as usize + 1),
-                (info.mapping_count - insert) as usize,
-            );
             for index in 0..request.page_count {
                 let va = request.virtual_base + index * 4096;
                 let pa = request.physical_base + index * 4096;
@@ -990,6 +985,11 @@ pub extern "sysv64" fn paging_space_register_verified(
                     || (flags & 8 != 0) != (request.map_flags & 4 != 0)
                 { return 33; }
             }
+            core::ptr::copy(
+                rows.add(insert as usize),
+                rows.add(insert as usize + 1),
+                (info.mapping_count - insert) as usize,
+            );
             core::ptr::write(rows.add(insert as usize), crate::records::PagingSpaceMapping {
                 virtual_base: request.virtual_base,
                 physical_base: request.physical_base,
