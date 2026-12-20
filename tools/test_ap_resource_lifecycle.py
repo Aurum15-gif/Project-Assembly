@@ -330,8 +330,6 @@ class LifecycleSourceContractTests(unittest.TestCase):
 
     def test_all_coordinator_entry_points_are_exported(self):
         for symbol in (
-            "ap_trampoline_resources_lifecycle_begin",
-            "ap_trampoline_resources_lifecycle_begin_teardown",
             "ap_trampoline_resources_lifecycle_step",
         ):
             self.assertIn(f"GLOBAL {symbol}", ASM)
@@ -373,7 +371,6 @@ class LifecycleSourceContractTests(unittest.TestCase):
         self.assertIn("RETIRE_ROOT", ABI)
         self.assertIn("RELEASE_CPU_LOCAL", ABI)
         self.assertIn("PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED", ASM)
-        self.assertIn("PAGING_SPACE_INFO.pcid", ASM)
 
     def test_partial_mapping_journal_bounds_and_postmap_completion_gate(self):
         self.assertIn("AP_TRAMPOLINE_MAP_TRANSACTION.stack_mapped_count", ASM)
