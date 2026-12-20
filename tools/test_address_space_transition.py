@@ -74,12 +74,17 @@ class AddressSpaceTransitionContinuityTests(unittest.TestCase):
         planner = BOOT_MAP.split("boot_map_plan_build:", 1)[1].split(".plan_normalize_ok:", 1)[0]
         for token in (
             "BI_MEMORY_MAP", "BI_MEMORY_MAP_SIZE", "BOOT_MAP_OWNER_LOADER_DATA",
-            "EFI_LOADER_DATA", "EFI_ACPI_RECLAIM_MEMORY", "EFI_ACPI_MEMORY_NVS",
-            "BOOT_MAP_OWNER_ACPI", "boot_map_require_wb",
+            "EFI_LOADER_DATA", "BOOT_MAP_OWNER_LOADER_DATA",
         ):
             self.assertIn(token, planner)
         self.assertIn("mov rdx, 0x1000", planner)
         self.assertIn("call boot_map_descriptor_find", planner)
+        self.assertIn("call boot_map_emit_acpi_ranges", planner)
+        self.assertIn("EFI_ACPI_RECLAIM_MEMORY_TYPE", BOOT_MAP_RUST)
+        self.assertIn("EFI_ACPI_MEMORY_NVS_TYPE", BOOT_MAP_RUST)
+        self.assertIn("BOOT_MAP_OWNER_ACPI", BOOT_MAP_RUST)
+        self.assertIn("PAGING_MAP_FLAG_NX", BOOT_MAP_RUST)
+        self.assertIn("fn acpi_range_emission_maps_only_valid_reclaim_and_nvs_descriptors", BOOT_MAP_RUST)
 
     def test_framebuffer_is_covered_only_by_explicit_uc_mapping_policy(self) -> None:
         planner = BOOT_MAP.split(".plan_framebuffer:", 1)[1].split(".plan_normalize_ok:", 1)[0]
