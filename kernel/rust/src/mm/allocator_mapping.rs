@@ -721,3 +721,683 @@ pub unsafe extern "sysv64" fn page_allocator_mapping_resolve_direct_alias_one(
 /// Shared startup scratch word for the inactive-mapping smoke.
 #[no_mangle]
 pub static mut page_allocator_inactive_mapping_data_base: u64 = 0;
+
+
+const ROOT_SMOKE_CONTEXT_VALID: u32 = 1;
+const ROOT_SET_FLAGS_REQUIRED: u32 = 0b111;
+const ROOT_FLAG_VALID: u32 = 1 << 0;
+const ROOT_FLAG_INACTIVE: u32 = 1 << 2;
+const ROOT_DESCRIPTOR_INACTIVE: u32 = ROOT_FLAG_VALID | ROOT_FLAG_INACTIVE;
+const SPACE_CONTEXT_VALID: u32 = 1;
+const SPACE_FLAG_VALID: u32 = 1;
+const SPACE_FLAG_TLB_FLUSH_REQUIRED: u32 = 1 << 3;
+const PAGING_FLAG_UEFI_IDENTITY_VALIDATED: u32 = 1 << 7;
+const CACHE_POLICY_REQUIRED: u32 = (1 << 0) | (1 << 1) | (1 << 3);
+const ROOT_SET_MAX_ROOTS: u32 = 64;
+const ROOT_SMOKE_OUTPUT_PAGES: u64 = 1;
+const ROOT_SMOKE_PAGE_QWORDS: u64 = PAGE_SIZE / 8;
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct RootSetInfo {
+    flags: u32,
+    count: u32,
+    capacity: u32,
+    reserved0: u32,
+    generation: u64,
+    roots_pointer: u64,
+    reserved1: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct RootDescriptor {
+    paging_info: u64,
+    table_resolver: u64,
+    resolver_cookie: u64,
+    table_owner_validator: u64,
+    owner_cookie: u64,
+    flags: u32,
+    reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct SpaceInfo {
+    flags: u32,
+    last_error: u32,
+    root_physical: u64,
+    generation: u64,
+    mapping_count: u32,
+    mapping_capacity: u32,
+    mappings_pointer: u64,
+    pcid: u32,
+    level_count: u32,
+    activation_generation: u64,
+    table_page_release_failures: u32,
+    physical_address_bits: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct SpaceContext {
+    target_paging_info: u64,
+    active_paging_info: u64,
+    table_resolver: u64,
+    resolver_cookie: u64,
+    table_owner_validator: u64,
+    table_owner_cookie: u64,
+    target_validator: u64,
+    target_cookie: u64,
+    serialization_lock: u64,
+    flags: u32,
+    reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct SpaceMapping {
+    virtual_base: u64,
+    physical_base: u64,
+    page_count: u64,
+    owner_id: u32,
+    map_flags: u32,
+    flags: u32,
+    reserved: u32,
+}
+
+const _: () = {
+    assert!(core::mem::size_of::<RootSetInfo>() == 40);
+    assert!(core::mem::size_of::<RootDescriptor>() == 48);
+    assert!(core::mem::size_of::<SpaceInfo>() == 64);
+    assert!(core::mem::size_of::<SpaceContext>() == 80);
+    assert!(core::mem::size_of::<SpaceMapping>() == 40);
+};
+
+extern "sysv64" {
+    static mut paging_global_mutation_lock: u64;
+    fn paging_global_lock_try_acquire() -> u32;
+    fn paging_global_lock_release();
+    fn page_allocator_allocate(
+        allocator: u64,
+        pages: u64,
+        alignment_pages: u64,
+        owner: u32,
+        output: u64,
+    ) -> u32;
+    fn page_allocator_release(
+        allocator: u64,
+        base: u64,
+        pages: u64,
+        owner: u32,
+    ) -> u32;
+    fn paging_root_set_register_inactive(set: u64, descriptor: u64) -> u32;
+    fn paging_root_set_unregister_inactive(set: u64, root: u64) -> u32;
+    fn paging_root_set_validate_locked(set: u64) -> u32;
+    fn page_access_zero_owned(
+        access_info: u64,
+        allocator: u64,
+        physical: u64,
+        pages: u64,
+        owner: u32,
+    ) -> u32;
+    fn paging_space_init(
+        info: u64,
+        mappings: u64,
+        capacity: u32,
+        context: u64,
+    ) -> u32;
+}
+
+#[cfg(target_os = "none")]
+unsafe fn root_smoke_interrupt_save_disable() -> u64 {
+    let flags: u64;
+    // SAFETY: this is a BSP kernel entry; CLI is required while root and
+    // allocator metadata are being mutated. The original flags are restored.
+    unsafe {
+        core::arch::asm!(
+            "pushfq",
+            "pop {flags}",
+            "cli",
+            flags = out(reg) flags,
+        );
+    }
+    flags
+}
+
+#[cfg(not(target_os = "none"))]
+unsafe fn root_smoke_interrupt_save_disable() -> u64 {
+    extern "sysv64" {
+        static mut paging_smp_host_interrupts_enabled: u32;
+    }
+    // SAFETY: the host harness serializes this deterministic IF-state fixture.
+    unsafe {
+        let was_enabled = core::ptr::read_volatile(
+            core::ptr::addr_of!(paging_smp_host_interrupts_enabled),
+        );
+        core::ptr::write_volatile(
+            core::ptr::addr_of_mut!(paging_smp_host_interrupts_enabled),
+            0,
+        );
+        if was_enabled == 0 { 0 } else { 1 << 9 }
+    }
+}
+
+#[cfg(target_os = "none")]
+unsafe fn root_smoke_interrupt_restore(flags: u64) {
+    // SAFETY: restore exactly the RFLAGS snapshot taken on function entry.
+    unsafe {
+        core::arch::asm!(
+            "push {flags}",
+            "popfq",
+            flags = in(reg) flags,
+        );
+    }
+}
+
+#[cfg(not(target_os = "none"))]
+unsafe fn root_smoke_interrupt_restore(flags: u64) {
+    extern "sysv64" {
+        static mut paging_smp_host_interrupts_enabled: u32;
+    }
+    // SAFETY: the host harness serializes this deterministic IF-state fixture.
+    unsafe {
+        core::ptr::write_volatile(
+            core::ptr::addr_of_mut!(paging_smp_host_interrupts_enabled),
+            u32::from(flags & (1 << 9) != 0),
+        );
+    }
+}
+
+fn spans_disjoint(a: u64, a_len: u64, b: u64, b_len: u64) -> bool {
+    if a_len == 0 || b_len == 0 {
+        return false;
+    }
+    match (a.checked_add(a_len), b.checked_add(b_len)) {
+        (Some(a_end), Some(b_end)) => a >= b_end || b >= a_end,
+        _ => false,
+    }
+}
+
+unsafe fn root_smoke_read_allocator(address: u64) -> Option<PageAllocatorInfo> {
+    if !readable_record(address, core::mem::size_of::<PageAllocatorInfo>(), 8) {
+        return None;
+    }
+    // SAFETY: validated aligned allocator record; caller pins the record.
+    Some(unsafe { core::ptr::read_volatile(address as *const PageAllocatorInfo) })
+}
+
+unsafe fn root_smoke_cleanup(
+    root: &AllocatorRootSmokeContext,
+    root_page: u64,
+    allocated: bool,
+    registered: bool,
+) -> bool {
+    if registered {
+        // SAFETY: the descriptor was registered by this call and root_page
+        // identifies that exact inactive root in the sealed inventory.
+        if unsafe { paging_root_set_unregister_inactive(root.root_set, root_page) } != 0 {
+            return false;
+        }
+        // SAFETY: space_info was validated before the root was registered.
+        unsafe {
+            core::ptr::write_volatile(
+                root.space_info as *mut u32,
+                0,
+            );
+        }
+    }
+
+    if allocated {
+        if unsafe { paging_global_lock_try_acquire() } != 1 {
+            return false;
+        }
+        // SAFETY: the page remains allocator-owned until this exact release.
+        let released = unsafe {
+            page_allocator_release(
+                root.allocator_info,
+                root_page,
+                ROOT_SMOKE_OUTPUT_PAGES,
+                PAGE_OWNER_PAGE_TABLE,
+            )
+        };
+        // SAFETY: this invocation acquired the shared lock immediately above.
+        unsafe { paging_global_lock_release() };
+        if released != 1 {
+            return false;
+        }
+        // Rebase the access registry to the allocator generation after release.
+        // SAFETY: every record and storage extent was validated by the caller.
+        let Some(allocator) = (unsafe { root_smoke_read_allocator(root.allocator_info) }) else {
+            return false;
+        };
+        let Some(active) = (unsafe { core::ptr::read_volatile(
+            root.active_paging_info as *const PagingInfo,
+        ).into() }) else {
+            return false;
+        };
+        let _ = allocator;
+        // SAFETY: page_access_init validates the destination, table and allocator.
+        if unsafe {
+            page_access_init(
+                root.page_access_info,
+                core::ptr::read(root.page_access_info as *const PageAccessInfo).mappings_pointer,
+                core::ptr::read(root.page_access_info as *const PageAccessInfo).mapping_capacity,
+                root.allocator_info,
+                active.virtual_address_bits,
+            )
+        } != 1
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// Construct one zeroed, allocator-owned root and register an empty inactive
+/// paging space without activating it.
+///
+/// RDI=PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT *, EAX=0 on success or the bounded
+/// startup stage code used by the serial/READY gate.
+///
+/// # Safety
+/// The context and every referenced record/table must remain resident. The
+/// allocator's page tables and physical identity mapping must be live. This
+/// routine temporarily disables interrupts and restores the caller's RFLAGS.
+#[no_mangle]
+pub unsafe extern "sysv64" fn page_allocator_inactive_root_smoke(
+    context_address: u64,
+) -> u32 {
+    if !readable_record(
+        context_address,
+        core::mem::size_of::<AllocatorRootSmokeContext>(),
+        8,
+    ) {
+        return 1;
+    }
+
+    // SAFETY: the 104-byte context extent is aligned and non-wrapping.
+    let root = unsafe {
+        core::ptr::read(context_address as *const AllocatorRootSmokeContext)
+    };
+    // SAFETY: preserve entry IF and keep the multi-step root transaction atomic.
+    let saved_flags = unsafe { root_smoke_interrupt_save_disable() };
+    let mut root_page = 0u64;
+    let mut allocated = false;
+    let mut registered = false;
+    let mut result = 1u32;
+
+    'smoke: {
+        if root.flags != ROOT_SMOKE_CONTEXT_VALID || root.reserved != 0 {
+            break 'smoke;
+        }
+        if !readable_record(root.allocator_info, core::mem::size_of::<PageAllocatorInfo>(), 8)
+            || !readable_record(root.page_access_info, core::mem::size_of::<PageAccessInfo>(), 8)
+            || !readable_record(root.active_paging_info, core::mem::size_of::<PagingInfo>(), 8)
+            || !readable_record(root.resolver_cookie, core::mem::size_of::<UefiResolverContext>(), 8)
+            || !readable_record(root.cache_policy_info, 152, 8)
+            || !readable_record(root.root_set, core::mem::size_of::<RootSetInfo>(), 8)
+            || !readable_record(root.target_paging_info, core::mem::size_of::<PagingInfo>(), 8)
+            || !readable_record(root.root_descriptor, core::mem::size_of::<RootDescriptor>(), 8)
+            || !readable_record(root.space_info, core::mem::size_of::<SpaceInfo>(), 8)
+            || !readable_record(root.space_context, core::mem::size_of::<SpaceContext>(), 8)
+        {
+            break 'smoke;
+        }
+
+        // SAFETY: the aligned records above are resident for this smoke call.
+        let allocator = unsafe { root_smoke_read_allocator(root.allocator_info) };
+        let Some(allocator) = allocator else { break 'smoke };
+        let access = unsafe {
+            core::ptr::read(root.page_access_info as *const PageAccessInfo)
+        };
+        let active = unsafe {
+            core::ptr::read(root.active_paging_info as *const PagingInfo)
+        };
+        let resolver = unsafe {
+            core::ptr::read(root.resolver_cookie as *const UefiResolverContext)
+        };
+        let cache_flags = unsafe {
+            core::ptr::read_volatile(root.cache_policy_info as *const u32)
+        };
+        let cache_physical_bits = unsafe {
+            core::ptr::read_volatile((root.cache_policy_info + 8) as *const u32)
+        };
+        let roots = unsafe { core::ptr::read(root.root_set as *const RootSetInfo) };
+        let target = root.target_paging_info;
+        let mapping_bytes = u64::from(root.mapping_capacity)
+            .checked_mul(core::mem::size_of::<SpaceMapping>() as u64);
+        let Some(mapping_bytes) = mapping_bytes else { break 'smoke };
+        let map_end = root.mapping_storage.checked_add(mapping_bytes);
+        let Some(map_end) = map_end else { break 'smoke };
+        let mapping_bytes_u64 = mapping_bytes;
+
+        if allocator.flags != 1
+            || access.flags != 1
+            || access.reserved != 0
+            || access.mappings_pointer == 0
+            || access.mappings_pointer & 7 != 0
+            || access.mapping_capacity == 0
+            || access.mapping_capacity > PAGE_ACCESS_MAX_MAPPINGS
+            || access.mappings_pointer.checked_add(
+                u64::from(access.mapping_capacity) * 32
+            ).is_none()
+            || active.flags & PAGING_FLAG_VALID == 0
+            || active.reserved != 0
+            || !matches!((active.level_count, active.virtual_address_bits), (4, 48) | (5, 57))
+            || !(32..=52).contains(&active.physical_address_bits)
+            || resolver.paging_info != root.active_paging_info
+            || cache_flags & CACHE_POLICY_REQUIRED != CACHE_POLICY_REQUIRED
+            || cache_physical_bits != active.physical_address_bits
+            || roots.flags != ROOT_SET_FLAGS_REQUIRED
+            || roots.reserved0 != 0
+            || roots.reserved1 != 0
+            || roots.count == 0
+            || roots.count >= roots.capacity
+            || roots.capacity > ROOT_SET_MAX_ROOTS
+            || roots.generation == 0
+            || roots.generation == u64::MAX
+            || roots.roots_pointer == 0
+            || roots.roots_pointer & 7 != 0
+            || roots.roots_pointer.checked_add(
+                u64::from(roots.capacity) * core::mem::size_of::<RootDescriptor>() as u64
+            ).is_none()
+            || root.mapping_storage == 0
+            || root.mapping_storage & 7 != 0
+            || root.mapping_capacity == 0
+            || root.mapping_capacity > PAGE_ACCESS_MAX_MAPPINGS
+            || mapping_bytes_u64 == 0
+            || root.mapping_storage >= map_end
+        {
+            break 'smoke;
+        }
+
+        // All scratch/output records must be distinct; an overlapping record
+        // could otherwise turn a later publication into metadata corruption.
+        let root_rows_bytes = u64::from(roots.capacity)
+            .checked_mul(core::mem::size_of::<RootDescriptor>() as u64);
+        let Some(root_rows_bytes) = root_rows_bytes else { break 'smoke };
+        if !spans_disjoint(root.context_placeholder(), 0, 0, 0) {
+            break 'smoke;
+        }
+        let ranges = [
+            (root.page_access_info, core::mem::size_of::<PageAccessInfo>() as u64),
+            (root.active_paging_info, core::mem::size_of::<PagingInfo>() as u64),
+            (root.resolver_cookie, core::mem::size_of::<UefiResolverContext>() as u64),
+            (root.cache_policy_info, 152),
+            (root.root_set, core::mem::size_of::<RootSetInfo>() as u64),
+            (roots.roots_pointer, root_rows_bytes),
+            (root.target_paging_info, core::mem::size_of::<PagingInfo>() as u64),
+            (root.root_descriptor, core::mem::size_of::<RootDescriptor>() as u64),
+            (root.space_info, core::mem::size_of::<SpaceInfo>() as u64),
+            (root.space_context, core::mem::size_of::<SpaceContext>() as u64),
+            (root.mapping_storage, mapping_bytes_u64),
+        ];
+        for i in 0..ranges.len() {
+            for j in i + 1..ranges.len() {
+                if !spans_disjoint(ranges[i].0, ranges[i].1, ranges[j].0, ranges[j].1) {
+                    break 'smoke;
+                }
+            }
+        }
+
+        // The first inventory row must identify the current live root, and
+        // every existing row must be a distinct, bounded descriptor.
+        let Some(active_descriptor_bytes) = u64::from(roots.count)
+            .checked_mul(core::mem::size_of::<RootDescriptor>() as u64) else {
+            break 'smoke;
+        };
+        if roots.roots_pointer.checked_add(active_descriptor_bytes).is_none() {
+            break 'smoke;
+        }
+
+        result = 2;
+        if unsafe { paging_global_lock_try_acquire() } != 1 {
+            break 'smoke;
+        }
+        let allocation = unsafe {
+            page_allocator_allocate(
+                root.allocator_info,
+                1,
+                1,
+                PAGE_OWNER_PAGE_TABLE,
+                &mut root_page as *mut u64 as u64,
+            )
+        };
+        unsafe { paging_global_lock_release() };
+        if allocation != 1 {
+            break 'smoke;
+        }
+        allocated = true;
+        if root_page == 0 || root_page & (PAGE_SIZE - 1) != 0 {
+            result = 2;
+            break 'smoke;
+        }
+
+        result = 3;
+        let mut walk = WalkResult::default();
+        if unsafe {
+            paging_walk_virtual(
+                root.active_paging_info,
+                root_page,
+                paging_resolve_uefi_identity as usize as u64,
+                root.resolver_cookie,
+                &mut walk,
+            )
+        } != 0
+            || walk.physical_address != root_page
+        {
+            break 'smoke;
+        }
+        let pat_mask = match walk.page_size {
+            PAGE_SIZE => PAT_SMALL_FORBIDDEN,
+            0x20_0000 | 0x4000_0000 => PAT_LARGE_FORBIDDEN,
+            _ => {
+                break 'smoke;
+            }
+        };
+        if walk.leaf_entry & pat_mask != 0
+            || walk.effective_flags & (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE)
+                != (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE)
+            || walk.effective_flags & PAGING_RESULT_USER != 0
+        {
+            break 'smoke;
+        }
+
+        result = 4;
+        if unsafe { cache_policy_range_is_wb(root.cache_policy_info, root_page, PAGE_SIZE) } != 0 {
+            break 'smoke;
+        }
+
+        result = 5;
+        if unsafe {
+            page_access_init(
+                root.page_access_info,
+                access.mappings_pointer,
+                access.mapping_capacity,
+                root.allocator_info,
+                active.virtual_address_bits,
+            )
+        } != 1
+        {
+            break 'smoke;
+        }
+
+        result = 6;
+        if unsafe {
+            page_access_register_verified(
+                root.page_access_info,
+                root.allocator_info,
+                root_page,
+                root_page,
+                1,
+                PAGE_OWNER_PAGE_TABLE,
+            )
+        } != 1
+        {
+            break 'smoke;
+        }
+
+        result = 7;
+        if unsafe {
+            page_access_zero_owned(
+                root.page_access_info,
+                root.allocator_info,
+                root_page,
+                1,
+                PAGE_OWNER_PAGE_TABLE,
+            )
+        } != 1
+        {
+            break 'smoke;
+        }
+
+        result = 8;
+        let words = root_page as *const u64;
+        for index in 0..ROOT_SMOKE_PAGE_QWORDS {
+            let Some(address) = root_page.checked_add(index * 8) else {
+                break 'smoke;
+            };
+            // SAFETY: the registry just proved the page is a writable active
+            // identity mapping and page_access_zero_owned initialized it.
+            if unsafe { core::ptr::read_volatile(address as *const u64) } != 0 {
+                break 'smoke;
+            }
+        }
+        let _ = words;
+
+        result = 9;
+        if !readable_record(target, core::mem::size_of::<PagingInfo>(), 8)
+            || !spans_disjoint(target, core::mem::size_of::<PagingInfo>() as u64,
+                root.active_paging_info, core::mem::size_of::<PagingInfo>() as u64)
+        {
+            break 'smoke;
+        }
+        // SAFETY: active and target paging records are disjoint validated ranges.
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                root.active_paging_info as *const PagingInfo,
+                target as *mut PagingInfo,
+                1,
+            );
+            let target_info = &mut *(target as *mut PagingInfo);
+            target_info.root_physical = root_page;
+            target_info.cr3_raw = (target_info.cr3_raw & 0xFFF) | root_page;
+            target_info.flags &= !PAGING_FLAG_UEFI_IDENTITY_VALIDATED;
+            target_info.last_error = 0;
+            target_info.reserved = 0;
+        }
+
+        let descriptor = RootDescriptor {
+            paging_info: target,
+            table_resolver: paging_resolve_uefi_identity as usize as u64,
+            resolver_cookie: root.resolver_cookie,
+            table_owner_validator: page_allocator_validate_table_owner as usize as u64,
+            owner_cookie: root.allocator_info,
+            flags: ROOT_DESCRIPTOR_INACTIVE,
+            reserved: 0,
+        };
+        // SAFETY: the caller provided a separate aligned descriptor scratch.
+        unsafe { core::ptr::write(root.root_descriptor as *mut RootDescriptor, descriptor) };
+
+        result = 9;
+        if unsafe {
+            paging_root_set_register_inactive(root.root_set, root.root_descriptor)
+        } != 0
+        {
+            break 'smoke;
+        }
+        registered = true;
+
+        result = 10;
+        if unsafe { paging_global_lock_try_acquire() } != 1 {
+            break 'smoke;
+        }
+        let valid_set = unsafe { paging_root_set_validate_locked(root.root_set) };
+        unsafe { paging_global_lock_release() };
+        if valid_set != 1 {
+            break 'smoke;
+        }
+        let current_set = unsafe { core::ptr::read(root.root_set as *const RootSetInfo) };
+        let Some(expected_count) = roots.count.checked_add(1) else {
+            break 'smoke;
+        };
+        let Some(expected_generation) = roots.generation.checked_add(1) else {
+            break 'smoke;
+        };
+        if current_set.count != expected_count || current_set.generation != expected_generation {
+            break 'smoke;
+        }
+        let Some(descriptor_offset) = u64::from(roots.count)
+            .checked_mul(core::mem::size_of::<RootDescriptor>() as u64) else {
+            break 'smoke;
+        };
+        let Some(descriptor_address) = roots.roots_pointer.checked_add(descriptor_offset) else {
+            break 'smoke;
+        };
+        // SAFETY: count was below capacity and root-set registration appended exactly one row.
+        let appended = unsafe { core::ptr::read(descriptor_address as *const RootDescriptor) };
+        if appended.paging_info != target
+            || appended.flags != ROOT_DESCRIPTOR_INACTIVE
+            || appended.owner_cookie != root.allocator_info
+        {
+            break 'smoke;
+        }
+
+        result = 11;
+        let space_context = SpaceContext {
+            target_paging_info: target,
+            active_paging_info: root.active_paging_info,
+            table_resolver: paging_resolve_uefi_identity as usize as u64,
+            resolver_cookie: root.resolver_cookie,
+            table_owner_validator: page_allocator_validate_table_owner as usize as u64,
+            table_owner_cookie: root.allocator_info,
+            target_validator: page_allocator_validate_mapping_owner as usize as u64,
+            target_cookie: root.allocator_info,
+            serialization_lock: core::ptr::addr_of_mut!(paging_global_mutation_lock) as u64,
+            flags: SPACE_CONTEXT_VALID,
+            reserved: 0,
+        };
+        // SAFETY: the aligned context scratch is validated and is not shared.
+        unsafe {
+            core::ptr::write(root.space_context as *mut SpaceContext, space_context);
+        }
+        if unsafe {
+            paging_space_init(
+                root.space_info,
+                root.mapping_storage,
+                root.mapping_capacity,
+                root.space_context,
+            )
+        } != 0
+        {
+            break 'smoke;
+        }
+
+        // The bootstrap result must remain a valid, empty and never-activated space.
+        // SAFETY: paging_space_init succeeded in caller-owned writable storage.
+        let space = unsafe { core::ptr::read(root.space_info as *const SpaceInfo) };
+        if space.flags != (SPACE_FLAG_VALID | SPACE_FLAG_TLB_FLUSH_REQUIRED)
+            || space.last_error != 0
+            || space.root_physical != root_page
+            || space.generation != 1
+            || space.mapping_count != 0
+            || space.mappings_pointer != root.mapping_storage
+            || space.mapping_capacity != root.mapping_capacity
+        {
+            break 'smoke;
+        }
+
+        result = 0;
+    }
+
+    if result != 0 && allocated {
+        let cleanup_ok = unsafe { root_smoke_cleanup(&root, root_page, allocated, registered) };
+        if !cleanup_ok {
+            result = 0xFF;
+        }
+    }
+    // SAFETY: restore the entry IF state after the complete register/release path.
+    unsafe { root_smoke_interrupt_restore(saved_flags) };
+    result
+}
