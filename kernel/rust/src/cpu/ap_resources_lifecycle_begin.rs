@@ -108,6 +108,7 @@ mod request {
 }
 
 const TXN_SIZE: u64 = 136;
+const TXN_EMPTY: u32 = 0;
 const TXN_LEDGERED: u32 = 7;
 const TXN_ROLLBACK_REQUIRED: u32 = 8;
 const TXN_PENDING_CPU_LOCAL: u32 = 2;
@@ -1062,7 +1063,7 @@ mod tests {
 
         set32(&mut world.txn, txn::STATE, TXN_ROLLBACK_REQUIRED);
         set64(&mut world.txn, txn::STACK_LEDGERED, 1);
-        set64(&mut world.txn, txn::ROLLBACK_ERROR, 27);
+        set64(&mut world.txn, (txn::ERRORS + 4), 27);
         assert_eq!(
             unsafe { validate_step_map_transaction(life, rec, req, txn_address, space, LIFE_MAP) },
             STATUS_OK
@@ -1073,7 +1074,7 @@ mod tests {
         set64(&mut world.txn, txn::STACK_LEDGERED, 2);
         set64(&mut world.txn, txn::CPU_LOCAL_MAPPED, 2);
         set64(&mut world.txn, txn::CPU_LOCAL_LEDGERED, 2);
-        set64(&mut world.txn, txn::ROLLBACK_ERROR, 0);
+        set64(&mut world.txn, (txn::ERRORS + 4), 0);
         assert_eq!(
             unsafe { validate_step_map_transaction(life, rec, req, txn_address, space, LIFE_MAP) },
             STATUS_OK
@@ -1126,7 +1127,7 @@ mod tests {
         set64(&mut world.txn, txn::CPU_LOCAL_PAGE_COUNT, 2);
         set64(&mut world.txn, txn::STACK_MAPPED, 1);
         set64(&mut world.txn, txn::STACK_LEDGERED, 0);
-        set64(&mut world.txn, txn::ROLLBACK_ERROR, 1);
+        set64(&mut world.txn, (txn::ERRORS + 4), 1);
         assert_eq!(
             unsafe { validate_step_map_transaction(life, rec, req, txn_address, space, LIFE_MAP) },
             STATUS_STATE
