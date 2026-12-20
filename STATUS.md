@@ -112,7 +112,8 @@ journal snapshots, post-callback identity and success postconditions, concrete
 dispatcher adapter/APIC/teardown-child preflight, map completion, per-page
 unmap PTE/ledger checks, root retirement/finalization and allocator release
 reconciliation are Rust. Assembly retains callback invocation and operation
-routing into the existing low-level resource APIs.
+routing into the existing low-level resource APIs; the dispatcher IF preflight
+and lock-acquisition policy are Rust.
 
 BSP APIC discovery (`apic_probe_bsp`) and local
 APIC enable and timer programming are Rust, as is the APIC transport (TLB

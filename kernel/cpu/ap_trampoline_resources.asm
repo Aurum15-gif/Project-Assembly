@@ -56,6 +56,7 @@ EXTERN ap_trampoline_resources_init_publish_zero_aliases
 EXTERN ap_trampoline_resources_init_validate_caller_stack
 EXTERN ap_trampoline_resources_init_validate_lock
 EXTERN ap_trampoline_resources_lifecycle_validate_dispatch_adapter
+EXTERN ap_trampoline_resources_lifecycle_validate_interrupts_disabled
 EXTERN ap_trampoline_resources_lifecycle_verify_map_completion_pages
 EXTERN ap_trampoline_resources_lifecycle_invoke_launch_state_proof
 EXTERN ap_trampoline_resources_lifecycle_verify_unmap_page_state
@@ -778,10 +779,9 @@ ap_trampoline_resources_lifecycle_dispatch:
     jmp .life_dispatch_invalid
 .life_dispatch_preflight_ok:
 
-    ; All callbacks and the paging backends are BSP/IF=0 interfaces.
-    pushfq
-    pop rax
-    test rax, 0x200
+    ; Rust checks the live IF state before any callback or paging backend.
+    call ap_trampoline_resources_lifecycle_validate_interrupts_disabled
+    test eax, eax
     jnz .life_dispatch_retry
 
     cmp r13d, AP_TRAMPOLINE_LIFECYCLE_STATE_ALLOCATE

@@ -191,7 +191,7 @@ AMD64 ABI:
 - `R8`: opaque cookie
 - `EAX`: callback outcome; `EDX` returns an optional implementation error
 
-The callback must not modify the coordinator journal or callback context. It
+Rust verifies that interrupts remain disabled before routing into the callback. The dispatcher’s lock-acquisition helper repeats the IF check before taking the shared mutation lock. The callback must not modify the coordinator journal or callback context. It
 may modify only the operation-specific resource, map, paging-space, guard, and
 allocator state. The coordinator snapshots and verifies its persistent fields
 around every callback.

@@ -69,6 +69,12 @@ class LifecycleDispatcherContracts(unittest.TestCase):
         self.assertIn("lifecycle_dispatch_adapter_preflight_rejects_cookie_phase_apic_and_child_mismatches", LIFECYCLE_RUST)
 
     def test_dispatcher_lock_helpers_are_owned_by_rust(self):
+        self.assertEqual(DISPATCH.count("call ap_trampoline_resources_lifecycle_validate_interrupts_disabled"), 1)
+        self.assertNotIn("pushfq", DISPATCH)
+        self.assertIn(
+            'pub extern "sysv64" fn ap_trampoline_resources_lifecycle_validate_interrupts_disabled()',
+            LIFECYCLE_RUST,
+        )
         self.assertIn("call ap_trampoline_resources_lifecycle_dispatch_try_acquire_lock", DISPATCH)
         self.assertIn("call ap_trampoline_resources_lifecycle_dispatch_release_lock", DISPATCH)
         self.assertNotIn("call paging_global_lock_try_acquire", DISPATCH)
