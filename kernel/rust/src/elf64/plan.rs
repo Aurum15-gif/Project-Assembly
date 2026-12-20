@@ -28,8 +28,8 @@ pub struct LoadSegment {
     pub alignment: u64,
 }
 
-/// `ELF64_LOAD_PLAN`.
-#[repr(C)]
+/// `ELF64_LOAD_PLAN`. Kernel plans are 16-byte aligned.
+#[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LoadPlan {
     pub image_size: u64,
@@ -50,3 +50,25 @@ pub struct LoadPlan {
 const _: () = assert!(core::mem::size_of::<LoadSegment>() == 48);
 const _: () = assert!(core::mem::offset_of!(LoadPlan, segments) == 80);
 const _: () = assert!(core::mem::size_of::<LoadPlan>() == 848);
+
+pub const PAGE_SIZE: u64 = 4096;
+pub const PAGE_MASK: u64 = PAGE_SIZE - 1;
+pub const USER_MIN_ADDRESS: u64 = 0x0000_0000_0001_0000;
+pub const USER_ADDRESS_LIMIT: u64 = 0x0000_8000_0000_0000;
+/// Fixed arena for a dynamic program's interpreter.
+pub const INTERP_LOAD_BASE: u64 = 0x0000_0010_0000_0000;
+pub const DYN_MAX_ALIGNMENT: u64 = 0x4000_0000;
+/// Stack, brk heap and mmap arena follow the image segments in a plan.
+pub const PROCESS_RESERVE_COUNT: u32 = 3;
+pub const PROCESS_HEAP_PAGE_COUNT: u64 = 256;
+pub const PROCESS_MMAP_LIMIT: u64 = 0x0000_7FFF_0000_0000;
+pub const PROCESS_MMAP_PAGE_COUNT: u64 = 256;
+pub const PROCESS_MMAP_BASE: u64 = PROCESS_MMAP_LIMIT - PROCESS_MMAP_PAGE_COUNT * PAGE_SIZE;
+
+const _: () = assert!(INTERP_LOAD_BASE & (DYN_MAX_ALIGNMENT - 1) == 0);
+const _: () = assert!(INTERP_LOAD_BASE + PROCESS_HEAP_PAGE_COUNT * PAGE_SIZE < PROCESS_MMAP_BASE);
+
+/// Round `value` up to a page, or `None` on overflow.
+pub fn page_round_up(value: u64) -> Option<u64> {
+    value.checked_add(PAGE_MASK).map(|end| end & !PAGE_MASK)
+}
