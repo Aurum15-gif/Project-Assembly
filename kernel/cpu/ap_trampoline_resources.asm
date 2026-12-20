@@ -63,6 +63,7 @@ EXTERN ap_trampoline_resources_lifecycle_invoke_map_verify_page
 EXTERN ap_trampoline_resources_lifecycle_verify_retiring_root_inventory
 EXTERN ap_trampoline_resources_lifecycle_verify_root_absent_inventory
 EXTERN ap_trampoline_resources_lifecycle_verify_destroyed_space_state
+EXTERN ap_trampoline_resources_lifecycle_classify_teardown_status
 EXTERN ap_trampoline_resources_lifecycle_classify_release_extent
 EXTERN ap_trampoline_resources_lifecycle_advance
 EXTERN ap_trampoline_resources_lifecycle_validate_step
@@ -2040,24 +2041,13 @@ ap_trampoline_resources_lifecycle_dispatch:
     mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.teardown_context]
     call paging_space_teardown_step
     mov [rsp + 16], rax
-    cmp eax, PAGING_TEARDOWN_STATUS_COMPLETE
+    mov edi, [rsp + 16]
+    call ap_trampoline_resources_lifecycle_classify_teardown_status
+    cmp eax, 0
     je .life_dispatch_finalize_verify
-    cmp eax, PAGING_TEARDOWN_STATUS_IN_PROGRESS
+    cmp eax, 1
     je .life_dispatch_retry_saved
-    cmp eax, PAGING_TEARDOWN_STATUS_LOCKED
-    je .life_dispatch_retry_saved
-    cmp eax, PAGING_TEARDOWN_STATUS_UNMAP
-    je .life_dispatch_retry_saved
-    cmp eax, PAGING_TEARDOWN_STATUS_LEAKED
-    je .life_dispatch_retry_saved
-    cmp eax, PAGING_TEARDOWN_STATUS_FINALIZE
-    je .life_dispatch_retry_saved
-    cmp eax, PAGING_TEARDOWN_STATUS_RESIDUAL
-    je .life_dispatch_fatal_saved
-    cmp eax, PAGING_TEARDOWN_STATUS_UNSUPPORTED
-    je .life_dispatch_fatal_saved
-    ; Malformed controller state is a hard barrier. Keep resources owned; do
-    ; not report a false teardown success.
+    ; Fatal or malformed controller state keeps all resources owned.
     jmp .life_dispatch_fatal_saved
 .life_dispatch_finalize_verify:
     mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]

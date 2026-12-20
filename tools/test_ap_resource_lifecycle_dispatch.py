@@ -178,11 +178,26 @@ class LifecycleDispatcherContracts(unittest.TestCase):
 
     def test_finalization_uses_bounded_teardown_executor_not_direct_finalizer(self):
         self.assertIn("call paging_space_teardown_step", FINALIZE)
-        self.assertIn("PAGING_TEARDOWN_STATUS_IN_PROGRESS", FINALIZE)
+        self.assertIn("call ap_trampoline_resources_lifecycle_classify_teardown_status", FINALIZE)
+        self.assertNotIn("cmp eax, PAGING_TEARDOWN_STATUS_", FINALIZE)
         self.assertIn("PAGING_TEARDOWN_STATUS_UNSUPPORTED", TEARDOWN_INC)
-        self.assertIn("PAGING_TEARDOWN_STATUS_RESIDUAL", FINALIZE)
         self.assertNotIn("call paging_root_set_finalize_retired", DISPATCH)
         self.assertIn("PAGING_SPACE_FLAG_DESTROYED", FINALIZE)
+        policy = LIFECYCLE_RUST.split("fn classify_teardown_status", 1)[1].split(
+            "fn destroyed_space_state_valid", 1
+        )[0]
+        for token in (
+            "DISPATCH_TEARDOWN_STATUS_COMPLETE",
+            "DISPATCH_TEARDOWN_STATUS_IN_PROGRESS",
+            "DISPATCH_TEARDOWN_STATUS_LOCKED",
+            "DISPATCH_TEARDOWN_STATUS_UNMAP",
+            "DISPATCH_TEARDOWN_STATUS_LEAKED",
+            "DISPATCH_TEARDOWN_STATUS_FINALIZE",
+            "DISPATCH_TEARDOWN_STATUS_RESIDUAL",
+            "DISPATCH_TEARDOWN_STATUS_UNSUPPORTED",
+        ):
+            self.assertIn(token, policy)
+        self.assertIn("teardown_status_classifier_maps_complete_retry_and_fatal_states", LIFECYCLE_RUST)
 
     def test_destroyed_space_release_gate_is_owned_by_rust(self):
         self.assertIn("call ap_trampoline_resources_lifecycle_verify_destroyed_space_state", FINALIZE)

@@ -193,6 +193,47 @@ const DISPATCH_UNMAP_CONTEXT_VALID: u32 = 1;
 const DISPATCH_TEARDOWN_CONTEXT_VALID: u32 = 1;
 const DISPATCH_FINALIZE_CONTEXT_VALID: u32 = 1;
 const DISPATCH_TEARDOWN_STATE_COMPLETE: u32 = 3;
+
+const DISPATCH_TEARDOWN_STATUS_COMPLETE: u32 = 0;
+const DISPATCH_TEARDOWN_STATUS_IN_PROGRESS: u32 = 1;
+const DISPATCH_TEARDOWN_STATUS_INVALID: u32 = 2;
+const DISPATCH_TEARDOWN_STATUS_STATE: u32 = 3;
+const DISPATCH_TEARDOWN_STATUS_LOCKED: u32 = 4;
+const DISPATCH_TEARDOWN_STATUS_UNMAP: u32 = 5;
+const DISPATCH_TEARDOWN_STATUS_LEAKED: u32 = 6;
+const DISPATCH_TEARDOWN_STATUS_RESIDUAL: u32 = 7;
+const DISPATCH_TEARDOWN_STATUS_FINALIZE: u32 = 8;
+const DISPATCH_TEARDOWN_STATUS_OVERFLOW: u32 = 9;
+const DISPATCH_TEARDOWN_STATUS_METADATA: u32 = 10;
+const DISPATCH_TEARDOWN_STATUS_UNSUPPORTED: u32 = 11;
+
+const DISPATCH_TEARDOWN_ACTION_COMPLETE: u32 = 0;
+const DISPATCH_TEARDOWN_ACTION_RETRY: u32 = 1;
+const DISPATCH_TEARDOWN_ACTION_FATAL: u32 = 2;
+
+/// Classify a bounded paging-space teardown result for the lifecycle dispatcher.
+///
+/// COMPLETE advances to the destroyed-space proof. Resumable progress and
+/// transient lock/unmap/leak/finalize failures return RETRY. Residual,
+/// unsupported, malformed, overflow and metadata failures are fatal.
+fn classify_teardown_status(status: u32) -> u32 {
+    match status {
+        DISPATCH_TEARDOWN_STATUS_COMPLETE => DISPATCH_TEARDOWN_ACTION_COMPLETE,
+        DISPATCH_TEARDOWN_STATUS_IN_PROGRESS
+        | DISPATCH_TEARDOWN_STATUS_LOCKED
+        | DISPATCH_TEARDOWN_STATUS_UNMAP
+        | DISPATCH_TEARDOWN_STATUS_LEAKED
+        | DISPATCH_TEARDOWN_STATUS_FINALIZE => DISPATCH_TEARDOWN_ACTION_RETRY,
+        DISPATCH_TEARDOWN_STATUS_INVALID
+        | DISPATCH_TEARDOWN_STATUS_STATE
+        | DISPATCH_TEARDOWN_STATUS_RESIDUAL
+        | DISPATCH_TEARDOWN_STATUS_OVERFLOW
+        | DISPATCH_TEARDOWN_STATUS_METADATA
+        | DISPATCH_TEARDOWN_STATUS_UNSUPPORTED
+        | _ => DISPATCH_TEARDOWN_ACTION_FATAL,
+    }
+}
+
 const DISPATCH_TEARDOWN_MAX_PAGES: u32 = 256;
 const DISPATCH_APIC_FLAGS_MASK: u32 = 0x1F;
 
@@ -2492,7 +2533,7 @@ unsafe fn teardown_checked(lifecycle: u64, context: u64) -> Result<(), u32> {
 
 #[cfg(not(test))]
 mod kernel {
-    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_mapping_ledger_page, classify_release_extent, verify_destroyed_space_state, verify_retiring_root_inventory, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions};
+    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_mapping_ledger_page, classify_release_extent, verify_destroyed_space_state, classify_teardown_status, verify_retiring_root_inventory, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions};
 
     /// Validate the concrete AP resource lifecycle dispatcher adapter bundle.
     ///
@@ -2697,6 +2738,14 @@ mod kernel {
     ) -> u32 {
         // SAFETY: helper validates the full record extent before reading fields.
         unsafe { verify_destroyed_space_state(space_info) }
+    }
+
+    /// Classify a paging-space teardown status for the AP lifecycle coordinator.
+    #[no_mangle]
+    pub extern "sysv64" fn ap_trampoline_resources_lifecycle_classify_teardown_status(
+        status: u32,
+    ) -> u32 {
+        classify_teardown_status(status)
     }
 
     /// Verify the unique retiring root descriptor against its target space.
@@ -3548,6 +3597,35 @@ mod tests {
 
 
 
+
+
+    #[test]
+    fn teardown_status_classifier_maps_complete_retry_and_fatal_states() {
+        assert_eq!(
+            classify_teardown_status(DISPATCH_TEARDOWN_STATUS_COMPLETE),
+            DISPATCH_TEARDOWN_ACTION_COMPLETE
+        );
+        for status in [
+            DISPATCH_TEARDOWN_STATUS_IN_PROGRESS,
+            DISPATCH_TEARDOWN_STATUS_LOCKED,
+            DISPATCH_TEARDOWN_STATUS_UNMAP,
+            DISPATCH_TEARDOWN_STATUS_LEAKED,
+            DISPATCH_TEARDOWN_STATUS_FINALIZE,
+        ] {
+            assert_eq!(classify_teardown_status(status), DISPATCH_TEARDOWN_ACTION_RETRY);
+        }
+        for status in [
+            DISPATCH_TEARDOWN_STATUS_INVALID,
+            DISPATCH_TEARDOWN_STATUS_STATE,
+            DISPATCH_TEARDOWN_STATUS_RESIDUAL,
+            DISPATCH_TEARDOWN_STATUS_OVERFLOW,
+            DISPATCH_TEARDOWN_STATUS_METADATA,
+            DISPATCH_TEARDOWN_STATUS_UNSUPPORTED,
+            u32::MAX,
+        ] {
+            assert_eq!(classify_teardown_status(status), DISPATCH_TEARDOWN_ACTION_FATAL);
+        }
+    }
 
     #[test]
     fn destroyed_space_state_accepts_only_exact_terminal_record() {
