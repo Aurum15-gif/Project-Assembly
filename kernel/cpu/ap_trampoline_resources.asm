@@ -51,16 +51,12 @@ EXTERN ap_trampoline_resources_lifecycle_validate_dispatch_adapter
 EXTERN ap_trampoline_resources_lifecycle_retire_root
 EXTERN ap_trampoline_resources_lifecycle_finalize_root
 EXTERN ap_trampoline_resources_lifecycle_release_operation
-EXTERN ap_trampoline_resources_lifecycle_validate_space_pair_ledger
 EXTERN ap_trampoline_resources_lifecycle_validate_interrupts_disabled
-EXTERN ap_trampoline_resources_lifecycle_verify_map_completion_pages
 EXTERN ap_trampoline_resources_lifecycle_invoke_map_verify_page
-EXTERN ap_trampoline_resources_lifecycle_classify_map_transaction_result
-EXTERN ap_trampoline_resources_lifecycle_select_map_action
-EXTERN ap_trampoline_resources_lifecycle_invoke_map_action
 EXTERN ap_trampoline_resources_lifecycle_invoke_allocate_action
 EXTERN ap_trampoline_resources_lifecycle_invoke_locked_resource_action
 EXTERN ap_trampoline_resources_lifecycle_execute_unmap_page
+EXTERN ap_trampoline_resources_lifecycle_execute_map_operation
 EXTERN ap_trampoline_resources_runtime_smoke_try_acquire_lock
 EXTERN ap_trampoline_resources_runtime_smoke_release_lock
 EXTERN paging_root_set_finalize_retired
@@ -572,53 +568,23 @@ ap_trampoline_resources_lifecycle_dispatch:
     je .life_dispatch_retry_saved
     jmp .life_dispatch_fatal_saved
 
-; MAP routes the durable map-journal state to its only legal recovery entry.
-; LEDGERED is ALREADY only after every PTE is independently verified PRESENT.
+; Rust selects the durable recovery path, invokes the mapper and proves every
+; resulting PTE/ledger row before the lifecycle coordinator may advance.
 .life_dispatch_map:
-    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_transaction]
-    mov edi, [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.state]
-    call ap_trampoline_resources_lifecycle_select_map_action
-    mov r10d, eax
-    cmp r10d, AP_TRAMPOLINE_MAP_MODE_INITIAL
-    je .life_dispatch_map_invoke
-    cmp r10d, AP_TRAMPOLINE_MAP_MODE_MAPPING_RECOVERY
-    je .life_dispatch_map_invoke
-    cmp r10d, AP_TRAMPOLINE_MAP_MODE_LEDGER_RECOVERY
-    je .life_dispatch_map_invoke
-    cmp r10d, AP_TRAMPOLINE_MAP_MODE_ROLLBACK
-    je .life_dispatch_map_invoke
-    cmp r10d, 4
-    je .life_dispatch_map_verify
-    jmp .life_dispatch_fatal
-.life_dispatch_map_invoke:
-    mov edi, r10d
+    mov rdi, rbx
     mov rsi, r12
-    call ap_trampoline_resources_lifecycle_invoke_map_action
-.life_dispatch_map_result:
+    call ap_trampoline_resources_lifecycle_execute_map_operation
     mov [rsp + 16], rax
-    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_transaction]
-    call ap_trampoline_resources_lifecycle_classify_map_transaction_result
-    cmp eax, 0
-    je .life_dispatch_map_verify
-    cmp eax, 1
+    mov eax, [rsp + 16]
+    mov edx, [rsp + 20]
+    mov [rsp + 16], rdx
+    cmp eax, AP_TRAMPOLINE_LIFECYCLE_CALLBACK_ALREADY
+    je .life_dispatch_already
+    cmp eax, AP_TRAMPOLINE_LIFECYCLE_CALLBACK_UNCERTAIN
     je .life_dispatch_uncertain
-    cmp eax, 2
+    cmp eax, AP_TRAMPOLINE_LIFECYCLE_CALLBACK_RETRY
     je .life_dispatch_retry_saved
     jmp .life_dispatch_fatal_saved
-
-.life_dispatch_map_verify:
-    ; Rebind the target root/space and ledger before Rust trusts any page row.
-    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
-    mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
-    call ap_trampoline_resources_lifecycle_validate_space_pair_ledger
-    test eax, eax
-    jnz .life_dispatch_fatal
-    mov rdi, r12
-    mov rsi, rbx
-    call ap_trampoline_resources_lifecycle_verify_map_completion_pages
-    cmp eax, 1
-    je .life_dispatch_already
-    jmp .life_dispatch_fatal
 
 .life_dispatch_bind:
     mov edi, AP_TRAMPOLINE_LIFECYCLE_STATE_BIND

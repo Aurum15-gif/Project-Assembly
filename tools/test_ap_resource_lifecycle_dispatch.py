@@ -157,14 +157,20 @@ class LifecycleDispatcherContracts(unittest.TestCase):
         self.assertNotIn("call ap_trampoline_resources_lifecycle_classify_bind_result", DISPATCH)
         self.assertNotIn("call ap_trampoline_resources_lifecycle_classify_resource_operation_status", DISPATCH)
 
-    def test_map_dispatch_routes_each_durable_recovery_state(self):
-        self.assertIn("call ap_trampoline_resources_lifecycle_select_map_action", DISPATCH)
-        map_select = DISPATCH[DISPATCH.index(".life_dispatch_map:"):DISPATCH.index(".life_dispatch_map_invoke:")]
-        self.assertNotIn("AP_TRAMPOLINE_MAP_TXN_STATE_", map_select)
+    def test_map_dispatch_routes_every_durable_state_through_rust(self):
+        self.assertIn("call ap_trampoline_resources_lifecycle_execute_map_operation", DISPATCH)
+        self.assertNotIn("call ap_trampoline_resources_lifecycle_select_map_action", DISPATCH)
+        self.assertNotIn("call ap_trampoline_resources_lifecycle_invoke_map_action", DISPATCH)
         self.assertIn(
-            'pub extern "sysv64" fn ap_trampoline_resources_lifecycle_select_map_action',
+            'pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_execute_map_operation',
             LIFECYCLE_RUST,
         )
+        for test_name in (
+            "map_dispatch_action_routes_every_durable_state_to_one_entry_point",
+            "map_dispatch_action_rejects_unknown_transaction_states",
+            "map_dispatch_callback_result_preserves_verify_uncertain_retry_and_fatal_outcomes",
+        ):
+            self.assertIn(test_name, LIFECYCLE_RUST)
         for test_name in (
             "map_dispatch_action_routes_every_durable_state_to_one_entry_point",
             "map_dispatch_action_rejects_unknown_transaction_states",
@@ -195,9 +201,15 @@ class LifecycleDispatcherContracts(unittest.TestCase):
             self.assertIn(api, LIFECYCLE_RUST)
 
     def test_map_completion_revalidates_pair_then_runs_rust_page_and_ledger_audit(self):
-        self.assertIn("call ap_trampoline_resources_lifecycle_validate_space_pair_ledger", MAP_VERIFY)
-        self.assertNotIn("call paging_space_validate_pair", DISPATCH)
-        self.assertNotIn("call paging_space_validate_ledger", DISPATCH)
+        self.assertIn("call ap_trampoline_resources_lifecycle_execute_map_operation", DISPATCH)
+        self.assertNotIn("call ap_trampoline_resources_lifecycle_validate_space_pair_ledger", DISPATCH)
+        self.assertNotIn("call ap_trampoline_resources_lifecycle_verify_map_completion_pages", DISPATCH)
+        map_operation = LIFECYCLE_RUST.split(
+            'pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_execute_map_operation',
+            1,
+        )[1].split("/// Report whether the lifecycle dispatcher", 1)[0]
+        self.assertIn("ap_trampoline_resources_lifecycle_validate_space_pair_ledger(", map_operation)
+        self.assertIn("ap_trampoline_resources_lifecycle_verify_map_completion_pages(", map_operation)
         self.assertIn(
             'pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_validate_space_pair_ledger',
             LIFECYCLE_RUST,

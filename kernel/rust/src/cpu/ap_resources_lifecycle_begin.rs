@@ -2584,6 +2584,31 @@ const DISPATCH_MAP_ACTION_ROLLBACK: u32 = 3;
 const DISPATCH_MAP_ACTION_VERIFY: u32 = 4;
 const DISPATCH_MAP_ACTION_FATAL: u32 = u32::MAX;
 
+/// Convert a durable map transaction result into the lifecycle callback ABI.
+fn map_dispatch_callback_result(
+    action: u32,
+    verification_succeeded: bool,
+    raw_result: u32,
+) -> u64 {
+    match action {
+        TXN_ACTION_VERIFY if verification_succeeded => {
+            packed_resource_callback_result(CALLBACK_ALREADY, 0)
+        }
+        TXN_ACTION_VERIFY => {
+            packed_resource_callback_result(CALLBACK_FATAL, STATUS_INVALID)
+        }
+        TXN_ACTION_UNCERTAIN => packed_resource_callback_result(
+            CALLBACK_UNCERTAIN,
+            if raw_result == 0 { STATUS_MAP_UNCERTAIN } else { raw_result },
+        ),
+        TXN_ACTION_RETRY => packed_resource_callback_result(CALLBACK_RETRY, raw_result),
+        _ => packed_resource_callback_result(
+            CALLBACK_FATAL,
+            if raw_result == 0 { STATUS_INVALID } else { raw_result },
+        ),
+    }
+}
+
 /// Select the only legal map/recovery entry point for a durable transaction
 /// state. The dispatcher consumes this result rather than reinterpreting the
 /// journal tags in assembly.
@@ -3732,7 +3757,7 @@ pub unsafe fn lifecycle_step(lifecycle: u64, context: u64) -> u32 {
 
 #[cfg(not(test))]
 mod kernel {
-    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, classify_bind_result, classify_resource_operation_status, classify_locked_resource_callback_result, classify_allocate_dispatch_result, dispatch_try_acquire_lock, dispatch_release_lock, lifecycle_step, select_map_dispatch_action, verify_allocated_resource_ownership, invoke_launch_state_proof, verify_unmap_page_state, classify_unmap_page_transition, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_map_completion_pages, classify_release_extent, verify_destroyed_space_state, classify_teardown_status, verify_allocated_resource_ownership, dispatch_interrupts_disabled, dispatch_try_acquire_lock, dispatch_release_lock, classify_bind_result, classify_resource_operation_status, classify_map_transaction_result, classify_root_retire_failure, release_ap_owned_extent, verify_retiring_root_inventory, classify_unmap_page_transition, verify_mapping_ledger_page, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions, verify_root_absent_from_inventory, verify_step_context_snapshot, invoke_launch_state_proof};
+    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, classify_bind_result, classify_resource_operation_status, classify_locked_resource_callback_result, classify_allocate_dispatch_result, dispatch_try_acquire_lock, dispatch_release_lock, lifecycle_step, select_map_dispatch_action, classify_map_transaction_result_state, map_dispatch_callback_result, verify_allocated_resource_ownership, invoke_launch_state_proof, verify_unmap_page_state, classify_unmap_page_transition, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_map_completion_pages, classify_release_extent, verify_destroyed_space_state, classify_teardown_status, verify_allocated_resource_ownership, dispatch_interrupts_disabled, dispatch_try_acquire_lock, dispatch_release_lock, classify_bind_result, classify_resource_operation_status, classify_map_transaction_result, classify_root_retire_failure, release_ap_owned_extent, verify_retiring_root_inventory, classify_unmap_page_transition, verify_mapping_ledger_page, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions, verify_root_absent_from_inventory, verify_step_context_snapshot, invoke_launch_state_proof};
 
     /// Execute one durable lifecycle step through the Rust coordinator.
     ///
@@ -4196,6 +4221,112 @@ mod kernel {
             table_release_failures,
         );
         unmap_callback_result(action, api_status)
+    }
+
+    /// Run MAP/recovery selection, invocation, durable-result classification,
+    /// and full PTE/ledger verification as one Rust-owned dispatcher operation.
+    ///
+    /// # Safety
+    /// The adapter and every child record remain live and stable. The complete
+    /// dispatcher adapter preflight must have passed before entry.
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_execute_map_operation(
+        lifecycle: u64,
+        adapter: u64,
+    ) -> u64 {
+        if lifecycle == 0
+            || lifecycle & 15 != 0
+            || lifecycle.checked_add(super::LIFE_SIZE).is_none()
+            || adapter == 0
+            || adapter & 15 != 0
+            || adapter.checked_add(super::DISPATCH_ADAPTER_SIZE).is_none()
+            || !super::ranges_disjoint(
+                lifecycle,
+                super::LIFE_SIZE,
+                adapter,
+                super::DISPATCH_ADAPTER_SIZE,
+            )
+        {
+            return super::packed_resource_callback_result(super::CALLBACK_FATAL, super::STATUS_INVALID);
+        }
+
+        // SAFETY: the complete adapter was validated by the dispatch preflight.
+        let (transaction, space_info, space_context) = unsafe {
+            (
+                super::r64(adapter + super::dispatch_adapter::MAP_TRANSACTION),
+                super::r64(adapter + super::dispatch_adapter::SPACE_INFO),
+                super::r64(adapter + super::dispatch_adapter::SPACE_CONTEXT),
+            )
+        };
+        if transaction == 0
+            || transaction & 15 != 0
+            || transaction.checked_add(super::TXN_SIZE).is_none()
+            || space_info == 0
+            || space_info & 7 != 0
+            || space_info.checked_add(super::SPACE_SIZE).is_none()
+            || space_context == 0
+            || space_context & 7 != 0
+            || space_context.checked_add(super::DISPATCH_SPACE_CONTEXT_SIZE).is_none()
+        {
+            return super::packed_resource_callback_result(super::CALLBACK_FATAL, super::STATUS_INVALID);
+        }
+
+        // SAFETY: the transaction has a complete aligned extent.
+        let state = unsafe { super::r32(transaction + super::txn::STATE) };
+        let dispatch_action = super::select_map_dispatch_action(state);
+        if dispatch_action == super::DISPATCH_MAP_ACTION_FATAL {
+            return super::packed_resource_callback_result(super::CALLBACK_FATAL, super::STATUS_STATE);
+        }
+
+        let mut raw_result = 0u32;
+        let mut result_action = super::TXN_ACTION_VERIFY;
+        if dispatch_action != super::DISPATCH_MAP_ACTION_VERIFY {
+            // SAFETY: this action came from the checked journal state and the
+            // adapter bundle remains stable for the synchronous map invocation.
+            raw_result = unsafe {
+                ap_trampoline_resources_lifecycle_invoke_map_action(
+                    dispatch_action,
+                    adapter,
+                )
+            } as u32;
+
+            // SAFETY: the map transaction remains a validated aligned record.
+            let after_state = unsafe { super::r32(transaction + super::txn::STATE) };
+            result_action = super::classify_map_transaction_result_state(after_state);
+        }
+
+        if result_action == super::TXN_ACTION_VERIFY {
+            // SAFETY: the two space records are complete child objects of the
+            // validated adapter and the pair/ledger gate is read-only.
+            if unsafe {
+                ap_trampoline_resources_lifecycle_validate_space_pair_ledger(
+                    space_info,
+                    space_context,
+                )
+            } != super::STATUS_OK
+            {
+                return map_dispatch_callback_result(
+                    super::TXN_ACTION_FATAL,
+                    false,
+                    super::STATUS_INVALID,
+                );
+            }
+            // SAFETY: this routine independently proves every stack/local PTE
+            // and exact ledger row after the pair/ledger gate has succeeded.
+            let verified = unsafe {
+                ap_trampoline_resources_lifecycle_verify_map_completion_pages(
+                    adapter,
+                    lifecycle,
+                )
+            } == 1;
+            return map_dispatch_callback_result(
+                super::TXN_ACTION_VERIFY,
+                verified,
+                raw_result,
+            );
+        }
+
+        map_dispatch_callback_result(result_action, false, raw_result)
     }
 
     /// Report whether the lifecycle dispatcher is executing with IF clear.
@@ -6488,6 +6619,32 @@ mod tests {
         );
         assert_eq!(unlock_failed as u32, CALLBACK_FATAL);
         assert_eq!((unlock_failed >> 32) as u32, STATUS_LOCK);
+    }
+
+    #[test]
+    fn map_dispatch_callback_result_preserves_verify_uncertain_retry_and_fatal_outcomes() {
+        let verified = map_dispatch_callback_result(TXN_ACTION_VERIFY, true, 0);
+        assert_eq!(verified as u32, CALLBACK_ALREADY);
+        assert_eq!((verified >> 32) as u32, 0);
+
+        let failed_verify = map_dispatch_callback_result(TXN_ACTION_VERIFY, false, 0);
+        assert_eq!(failed_verify as u32, CALLBACK_FATAL);
+        assert_eq!((failed_verify >> 32) as u32, STATUS_INVALID);
+
+        let uncertain = map_dispatch_callback_result(TXN_ACTION_UNCERTAIN, false, 27);
+        assert_eq!(uncertain as u32, CALLBACK_UNCERTAIN);
+        assert_eq!((uncertain >> 32) as u32, 27);
+
+        let uncertain_default = map_dispatch_callback_result(TXN_ACTION_UNCERTAIN, false, 0);
+        assert_eq!((uncertain_default >> 32) as u32, STATUS_MAP_UNCERTAIN);
+
+        let retry = map_dispatch_callback_result(TXN_ACTION_RETRY, false, 31);
+        assert_eq!(retry as u32, CALLBACK_RETRY);
+        assert_eq!((retry >> 32) as u32, 31);
+
+        let fatal = map_dispatch_callback_result(TXN_ACTION_FATAL, false, 0);
+        assert_eq!(fatal as u32, CALLBACK_FATAL);
+        assert_eq!((fatal >> 32) as u32, STATUS_INVALID);
     }
 
     #[test]

@@ -143,7 +143,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 8 | `kernel/cpu/ap_trampoline_resources.asm` | 1,378 |
+| 8 | `kernel/cpu/ap_trampoline_resources.asm` | 1,344 |
 | 10 | `kernel/fs/ext4_namespace.asm` | 2,056 |
 | 11 | `kernel/elf64.asm` | 6,631 |
 | 13 | `kernel/arch/x86_64/descriptors.asm` | 1,189 |

@@ -165,6 +165,13 @@ checks the remaining record pairs.
 
 The Rust dispatcher selects exactly one map action from the durable journal: EMPTY/PREPARED start mapping, an in-progress page phase uses mapping recovery, committed-but-unledgered or partially ledgered states use ledger recovery, ROLLBACK_REQUIRED invokes rollback, and LEDGERED triggers independent page verification. The Rust invocation adapter forwards the selected six-record argument bundle to the corresponding low-level mapping/recovery API; NASM no longer chooses among those callees. Unknown tags fail closed.
 
+The Rust map executor owns this complete sequence: it selects exactly one
+action from the durable journal, invokes the corresponding initial/recovery
+mapper, classifies the resulting journal state, revalidates the target
+paging-space pair and ledger, and verifies every stack/local PTE and mapping
+row before returning ALREADY. Unknown journal states and failed verification
+are fatal; UNCERTAIN and RETRY preserve their original diagnostic.
+
 `MAP` may be retried while the mapping transaction is EMPTY, PREPARED, mapping,
 recovery, committed-but-unledgered, partially ledgered, rollback-required, or
 already fully LEDGERED. The callback chooses the corresponding existing
