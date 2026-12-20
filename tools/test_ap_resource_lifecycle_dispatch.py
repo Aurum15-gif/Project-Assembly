@@ -184,6 +184,15 @@ class LifecycleDispatcherContracts(unittest.TestCase):
         self.assertNotIn("call paging_root_set_finalize_retired", DISPATCH)
         self.assertIn("PAGING_SPACE_FLAG_DESTROYED", FINALIZE)
 
+    def test_destroyed_space_release_gate_is_owned_by_rust(self):
+        self.assertIn("call ap_trampoline_resources_lifecycle_verify_destroyed_space_state", FINALIZE)
+        self.assertIn("call ap_trampoline_resources_lifecycle_verify_destroyed_space_state", RELEASE)
+        self.assertNotIn("PAGING_SPACE_INFO.flags], PAGING_SPACE_FLAG_DESTROYED", FINALIZE)
+        self.assertNotIn("PAGING_SPACE_INFO.mapping_count], 0", FINALIZE)
+        self.assertNotIn("PAGING_SPACE_INFO.table_page_release_failures], 0", FINALIZE)
+        self.assertIn("pub unsafe fn verify_destroyed_space_state", LIFECYCLE_RUST)
+        self.assertIn("destroyed_space_state_accepts_only_exact_terminal_record", LIFECYCLE_RUST)
+
     def test_root_is_removed_from_inventory_before_any_data_page_release(self):
         self.assertLess(DISPATCH.index(".life_dispatch_finalize:"), DISPATCH.index(".life_dispatch_release_local:"))
         self.assertIn("call ap_trampoline_resources_lifecycle_verify_root_absent_inventory", FINALIZE)

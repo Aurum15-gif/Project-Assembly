@@ -62,6 +62,7 @@ EXTERN ap_trampoline_resources_lifecycle_verify_map_ledger_page
 EXTERN ap_trampoline_resources_lifecycle_invoke_map_verify_page
 EXTERN ap_trampoline_resources_lifecycle_verify_retiring_root_inventory
 EXTERN ap_trampoline_resources_lifecycle_verify_root_absent_inventory
+EXTERN ap_trampoline_resources_lifecycle_verify_destroyed_space_state
 EXTERN ap_trampoline_resources_lifecycle_classify_release_extent
 EXTERN ap_trampoline_resources_lifecycle_advance
 EXTERN ap_trampoline_resources_lifecycle_validate_step
@@ -2060,13 +2061,8 @@ ap_trampoline_resources_lifecycle_dispatch:
     jmp .life_dispatch_fatal_saved
 .life_dispatch_finalize_verify:
     mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
-    cmp dword [rdi + PAGING_SPACE_INFO.flags], PAGING_SPACE_FLAG_DESTROYED
-    jne .life_dispatch_fatal
-    cmp qword [rdi + PAGING_SPACE_INFO.root_physical], 0
-    jne .life_dispatch_fatal
-    cmp dword [rdi + PAGING_SPACE_INFO.mapping_count], 0
-    jne .life_dispatch_fatal
-    cmp dword [rdi + PAGING_SPACE_INFO.table_page_release_failures], 0
+    call ap_trampoline_resources_lifecycle_verify_destroyed_space_state
+    cmp eax, 1
     jne .life_dispatch_fatal
 .life_dispatch_finalized_root_absent:
     ; Require the exact terminal space state even when this callback is being
@@ -2130,11 +2126,8 @@ ap_trampoline_resources_lifecycle_dispatch:
     mov r14d, PAGE_OWNER_AP_CPU_LOCAL
 .life_dispatch_release_common:
     mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
-    cmp dword [rdi + PAGING_SPACE_INFO.flags], PAGING_SPACE_FLAG_DESTROYED
-    jne .life_dispatch_fatal
-    cmp dword [rdi + PAGING_SPACE_INFO.mapping_count], 0
-    jne .life_dispatch_fatal
-    cmp dword [rdi + PAGING_SPACE_INFO.table_page_release_failures], 0
+    call ap_trampoline_resources_lifecycle_verify_destroyed_space_state
+    cmp eax, 1
     jne .life_dispatch_fatal
     call .life_dispatch_acquire
     test eax, eax

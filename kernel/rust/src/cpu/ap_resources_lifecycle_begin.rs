@@ -1837,6 +1837,44 @@ pub unsafe fn classify_release_extent(
     }
 }
 
+
+/// Decide whether a paging space is in the exact terminal destroyed state.
+fn destroyed_space_state_valid(
+    flags: u32,
+    root_physical: u64,
+    mapping_count: u32,
+    table_release_failures: u32,
+) -> bool {
+    flags == SPACE_FLAG_DESTROYED
+        && root_physical == 0
+        && mapping_count == 0
+        && table_release_failures == 0
+}
+
+/// Verify the terminal paging-space state before or after AP resource release.
+///
+/// # Safety
+/// The space-info pointer must refer to a live, resident PAGING_SPACE_INFO record.
+#[cfg(not(test))]
+pub unsafe fn verify_destroyed_space_state(space_info: u64) -> u32 {
+    if space_info == 0
+        || space_info & 7 != 0
+        || space_info.checked_add(SPACE_SIZE).is_none()
+    {
+        return 0;
+    }
+
+    // SAFETY: caller supplies a live aligned paging-space record with full extent.
+    unsafe {
+        u32::from(destroyed_space_state_valid(
+            r32(space_info + SPACE_FLAGS),
+            r64(space_info + SPACE_ROOT_PHYSICAL),
+            r32(space_info + SPACE_MAPPING_COUNT),
+            r32(space_info + SPACE_TABLE_RELEASE_FAILURES),
+        ))
+    }
+}
+
 pub unsafe fn verify_root_absent_from_inventory(lifecycle: u64, adapter: u64) -> u32 {
     let extent_valid = |address: u64, size: u64, alignment: u64| {
         address != 0
@@ -2454,7 +2492,7 @@ unsafe fn teardown_checked(lifecycle: u64, context: u64) -> Result<(), u32> {
 
 #[cfg(not(test))]
 mod kernel {
-    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_mapping_ledger_page, classify_release_extent, verify_retiring_root_inventory, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions};
+    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_mapping_ledger_page, classify_release_extent, verify_destroyed_space_state, verify_retiring_root_inventory, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions};
 
     /// Validate the concrete AP resource lifecycle dispatcher adapter bundle.
     ///
@@ -2647,6 +2685,18 @@ mod kernel {
     ) -> u32 {
         // SAFETY: helper validates the allocator header/range then checks the ledgers.
         unsafe { classify_release_extent(allocator, start, end, owner, after_release) }
+    }
+
+    /// Verify the exact DESTROYED paging-space terminal state.
+    ///
+    /// # Safety
+    /// The paging-space record must remain live and resident.
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_verify_destroyed_space_state(
+        space_info: u64,
+    ) -> u32 {
+        // SAFETY: helper validates the full record extent before reading fields.
+        unsafe { verify_destroyed_space_state(space_info) }
     }
 
     /// Verify the unique retiring root descriptor against its target space.
@@ -3497,6 +3547,17 @@ mod tests {
     }
 
 
+
+
+    #[test]
+    fn destroyed_space_state_accepts_only_exact_terminal_record() {
+        assert!(destroyed_space_state_valid(SPACE_FLAG_DESTROYED, 0, 0, 0));
+        assert!(!destroyed_space_state_valid(SPACE_FLAG_DESTROYED | SPACE_FLAG_VALID, 0, 0, 0));
+        assert!(!destroyed_space_state_valid(SPACE_FLAG_DESTROYED, PAGE, 0, 0));
+        assert!(!destroyed_space_state_valid(SPACE_FLAG_DESTROYED, 0, 1, 0));
+        assert!(!destroyed_space_state_valid(SPACE_FLAG_DESTROYED, 0, 0, 1));
+        assert!(!destroyed_space_state_valid(SPACE_FLAG_VALID, 0, 0, 0));
+    }
 
     #[test]
     fn release_extent_decision_preserves_pre_release_owner_precedence() {
