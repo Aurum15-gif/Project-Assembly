@@ -9,6 +9,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 ENTRY = (ROOT / "kernel/entry.asm").read_text()
 SPACE = (ROOT / "kernel/mm/address_space_build.asm").read_text()
+SPACE_RUST = (ROOT / "kernel/rust/src/address_space_build.rs").read_text(encoding="utf-8")
 SPACE_ABI = (ROOT / "include/address_space_build.inc").read_text()
 ROOT_ABI = (ROOT / "include/paging_root_set.inc").read_text()
 SPACE_OPS_RUST = (ROOT / "kernel/rust/src/mm/space_ops.rs").read_text(encoding="utf-8")
@@ -706,9 +707,12 @@ class SourceContractTests(unittest.TestCase):
         self.assertNotIn("pcie_ecam_authorize_resource", ENTRY)
 
     def test_inactive_address_space_is_registered_before_build_seal(self):
-        self.assertIn("EXTERN paging_root_set_register_inactive", SPACE)
-        self.assertIn("call paging_root_set_register_inactive", SPACE)
-        self.assertLess(SPACE.index("call paging_root_set_register_inactive"), SPACE.index("ADDRESS_SPACE_BUILD_FLAG_SEALED", SPACE.index("address_space_build_seal:")))
+        self.assertIn('pub unsafe extern "sysv64" fn address_space_build_seal', SPACE_RUST)
+        self.assertIn("platform.register_inactive_root(", SPACE_RUST)
+        seal_start = SPACE_RUST.index("unsafe fn seal_address_space_inner")
+        registration = SPACE_RUST.index("platform.register_inactive_root(", seal_start)
+        sealed = SPACE_RUST.index("info.flags |= ADDRESS_SPACE_BUILD_FLAG_SEALED", seal_start)
+        self.assertLess(registration, sealed)
         self.assertIn("ADDRESS_SPACE_BUILD_ERROR_ROOT_REGISTRY", SPACE_ABI)
         self.assertIn("ADDRESS_SPACE_BUILD_CONTEXT_size != 80", SPACE_ABI)
         self.assertIn("ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_size != 40", SPACE_ABI)
