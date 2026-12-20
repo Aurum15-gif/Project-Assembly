@@ -390,8 +390,8 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_runtime_smoke(
                     width, lock_owned, &mut ownership, &mut result)
             };
         };
-        if current.free_pages != free_pages.saturating_sub(3)
-            || current.owned_pages != owned_pages.saturating_add(3)
+        if free_pages.checked_sub(3) != Some(current.free_pages)
+            || owned_pages.checked_add(3) != Some(current.owned_pages)
             || current.total_pages != total_pages
             || current.generation != expected_generation
             || rec.allocator_generation != expected_generation
