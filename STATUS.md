@@ -160,6 +160,10 @@ NVMe command submission, bounded completion polling, queue-1 reads and
 writes including Force Unit Access, ext4 block-to-LBA conversion and cache
 invalidation are Rust.
 
+The zero-default Linux descriptor table, including state decoding, stores,
+lowest-free descriptor selection and reference-counted pipe, eventfd and ext4
+resource acquisition and release, is Rust.
+
 GOP framebuffer validation, the boot screen clear and the fixed startup
 banner rasterizer are Rust.
 
@@ -176,7 +180,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 22,614 |
+| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 22,451 |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 
