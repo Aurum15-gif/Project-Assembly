@@ -124,6 +124,7 @@ extern "C" {
     static kernel_user_image_segments: u32;
 }
 
+#[cfg(not(test))]
 #[inline]
 fn shared_plan_pointer() -> *const LoadPlan {
     let address: u64;
@@ -140,6 +141,7 @@ fn shared_plan_pointer() -> *const LoadPlan {
     address as *const LoadPlan
 }
 
+#[cfg(not(test))]
 #[inline]
 fn image_segment_count_pointer() -> *const u32 {
     let address: u64;
