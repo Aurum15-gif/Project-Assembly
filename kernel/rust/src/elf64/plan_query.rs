@@ -507,7 +507,7 @@ mod tests {
         // globals; the plan and image count are published before each read.
         unsafe {
             core::ptr::addr_of_mut!(kernel_elf64_test_plan).write(plan);
-            core::ptr::addr_of_mut!(kernel_user_image_segments).write(2);
+            core::ptr::addr_of_mut!(kernel_user_image_segments).write(1);
         }
         assert_eq!(kernel_user_initial_break(), 0x402000);
         assert_eq!(kernel_user_range_readable(0x400100, 0x20), 1);
