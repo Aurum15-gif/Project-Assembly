@@ -555,6 +555,140 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_active_root(
     status
 }
 
+const RESOURCE_STATE_READY: u32 = 2;
+const RESOURCE_FLAG_VALID: u32 = 1;
+const MAP_TRANSACTION_STATE_LEDGERED: u32 = 7;
+const MAP_TRANSACTION_FLAG_VALID: u32 = 1;
+const MAP_TRANSACTION_PENDING_NONE: u32 = 0;
+
+const READY_BUNDLE_STATUS_OK: u32 = 0;
+const READY_BUNDLE_STATUS_INVALID: u32 = 1;
+const READY_BUNDLE_STATUS_STATE: u32 = 2;
+const READY_BUNDLE_STATUS_GENERATION: u32 = 3;
+
+const RESOURCE_LAST_ERROR: u64 = 12;
+const RESOURCE_LAUNCH_GENERATION: u64 = 16;
+const RESOURCE_ROLLBACK_ERROR: u64 = 88;
+const RESOURCE_RESERVED: u64 = 92;
+const REQUEST_LAUNCH_GENERATION: u64 = 64;
+const MAP_LAST_ERROR: u64 = 8;
+const MAP_ROLLBACK_ERROR: u64 = 12;
+const MAP_RESOURCE_RECORD: u64 = 16;
+const MAP_PENDING_VIRTUAL: u64 = 104;
+const MAP_PENDING_PHYSICAL: u64 = 112;
+const MAP_GENERATION: u64 = 120;
+const MAP_PENDING_KIND: u64 = 128;
+const MAP_RESERVED: u64 = 132;
+
+#[derive(Clone, Copy)]
+struct ReadyResourceStateSnapshot {
+    record_address: u64,
+    resource_state: u32,
+    resource_flags: u32,
+    resource_last_error: u32,
+    resource_rollback_error: u32,
+    resource_reserved: u32,
+    resource_generation: u64,
+    request_generation: u64,
+    transaction_state: u32,
+    transaction_flags: u32,
+    transaction_last_error: u32,
+    transaction_rollback_error: u32,
+    transaction_record: u64,
+    pending_virtual: u64,
+    pending_physical: u64,
+    transaction_generation: u64,
+    pending_kind: u32,
+    transaction_reserved: u32,
+}
+
+/// Require the exact READY allocation and fully LEDGERED map transaction
+/// before active-root aliases can be used to mutate either resource extent.
+fn validate_ready_resource_state(snapshot: &ReadyResourceStateSnapshot) -> u32 {
+    if snapshot.resource_state != RESOURCE_STATE_READY
+        || snapshot.transaction_state != MAP_TRANSACTION_STATE_LEDGERED
+        || snapshot.resource_last_error != 0
+        || snapshot.resource_rollback_error != 0
+        || snapshot.transaction_last_error != 0
+        || snapshot.transaction_rollback_error != 0
+        || snapshot.pending_kind != MAP_TRANSACTION_PENDING_NONE
+        || snapshot.pending_virtual != 0
+        || snapshot.pending_physical != 0
+    {
+        return READY_BUNDLE_STATUS_STATE;
+    }
+
+    if snapshot.resource_flags != RESOURCE_FLAG_VALID
+        || snapshot.resource_reserved != 0
+        || snapshot.transaction_flags != MAP_TRANSACTION_FLAG_VALID
+        || snapshot.transaction_reserved != 0
+        || snapshot.transaction_record != snapshot.record_address
+    {
+        return READY_BUNDLE_STATUS_INVALID;
+    }
+
+    if snapshot.resource_generation == 0 {
+        return READY_BUNDLE_STATUS_INVALID;
+    }
+    if snapshot.resource_generation != snapshot.request_generation
+        || snapshot.resource_generation != snapshot.transaction_generation
+    {
+        return READY_BUNDLE_STATUS_GENERATION;
+    }
+
+    READY_BUNDLE_STATUS_OK
+}
+
+/// Validate the READY resource record, request generation and complete map
+/// transaction before trusting resource physical extents or active-root aliases.
+///
+/// # Safety
+/// The three records must be resident and stable for the duration of the
+/// bounded read-only snapshot. Their complete extents must not overlap.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_ready_state(
+    record: u64,
+    request: u64,
+    transaction: u64,
+) -> u32 {
+    if !valid_extent(record, RECORD_SIZE, 16)
+        || !valid_extent(request, REQUEST_SIZE, 16)
+        || !valid_extent(transaction, MAP_TRANSACTION_SIZE, 16)
+        || !extents_disjoint(record, RECORD_SIZE, request, REQUEST_SIZE)
+        || !extents_disjoint(record, RECORD_SIZE, transaction, MAP_TRANSACTION_SIZE)
+        || !extents_disjoint(request, REQUEST_SIZE, transaction, MAP_TRANSACTION_SIZE)
+    {
+        return READY_BUNDLE_STATUS_INVALID;
+    }
+
+    // SAFETY: each pointer has a complete aligned extent and the three records
+    // are pairwise disjoint, so these fixed-offset volatile reads are in-bounds.
+    let snapshot = unsafe {
+        ReadyResourceStateSnapshot {
+            record_address: record,
+            resource_state: read_u32(record),
+            resource_flags: read_u32(record + 4),
+            resource_last_error: read_u32(record + RESOURCE_LAST_ERROR),
+            resource_rollback_error: read_u32(record + RESOURCE_ROLLBACK_ERROR),
+            resource_reserved: read_u32(record + RESOURCE_RESERVED),
+            resource_generation: read_u64(record + RESOURCE_LAUNCH_GENERATION),
+            request_generation: read_u64(request + REQUEST_LAUNCH_GENERATION),
+            transaction_state: read_u32(transaction),
+            transaction_flags: read_u32(transaction + 4),
+            transaction_last_error: read_u32(transaction + MAP_LAST_ERROR),
+            transaction_rollback_error: read_u32(transaction + MAP_ROLLBACK_ERROR),
+            transaction_record: read_u64(transaction + MAP_RESOURCE_RECORD),
+            pending_virtual: read_u64(transaction + MAP_PENDING_VIRTUAL),
+            pending_physical: read_u64(transaction + MAP_PENDING_PHYSICAL),
+            transaction_generation: read_u64(transaction + MAP_GENERATION),
+            pending_kind: read_u32(transaction + MAP_PENDING_KIND),
+            transaction_reserved: read_u32(transaction + MAP_RESERVED),
+        }
+    };
+    validate_ready_resource_state(&snapshot)
+}
+
 const STATUS_OK: u32 = 0;
 const STATUS_INVALID: u32 = 1;
 const STATUS_STATE: u32 = 2;
@@ -2432,6 +2566,106 @@ mod tests {
             assert_eq!(platform.zero_count, 0);
             assert_eq!(platform.owner_count, 0);
         }
+    }
+
+    fn ready_resource_state_fixture() -> ReadyResourceStateSnapshot {
+        ReadyResourceStateSnapshot {
+            record_address: 0x1000,
+            resource_state: RESOURCE_STATE_READY,
+            resource_flags: RESOURCE_FLAG_VALID,
+            resource_last_error: 0,
+            resource_rollback_error: 0,
+            resource_reserved: 0,
+            resource_generation: 7,
+            request_generation: 7,
+            transaction_state: MAP_TRANSACTION_STATE_LEDGERED,
+            transaction_flags: MAP_TRANSACTION_FLAG_VALID,
+            transaction_last_error: 0,
+            transaction_rollback_error: 0,
+            transaction_record: 0x1000,
+            pending_virtual: 0,
+            pending_physical: 0,
+            transaction_generation: 7,
+            pending_kind: MAP_TRANSACTION_PENDING_NONE,
+            transaction_reserved: 0,
+        }
+    }
+
+    #[test]
+    fn ready_resource_state_accepts_only_a_clean_ledgered_generation() {
+        assert_eq!(
+            validate_ready_resource_state(&ready_resource_state_fixture()),
+            READY_BUNDLE_STATUS_OK
+        );
+    }
+
+    #[test]
+    fn ready_resource_state_distinguishes_recoverable_state_from_bad_identity() {
+        let mut not_ready = ready_resource_state_fixture();
+        not_ready.resource_state = 3;
+        assert_eq!(
+            validate_ready_resource_state(&not_ready),
+            READY_BUNDLE_STATUS_STATE
+        );
+
+        let mut transaction_pending = ready_resource_state_fixture();
+        transaction_pending.pending_kind = 1;
+        assert_eq!(
+            validate_ready_resource_state(&transaction_pending),
+            READY_BUNDLE_STATUS_STATE
+        );
+
+        let mut pending_virtual = ready_resource_state_fixture();
+        pending_virtual.pending_virtual = 0xFFFF_8000_0000_1000;
+        assert_eq!(
+            validate_ready_resource_state(&pending_virtual),
+            READY_BUNDLE_STATUS_STATE
+        );
+
+        let mut bad_resource_flags = ready_resource_state_fixture();
+        bad_resource_flags.resource_flags = 0;
+        assert_eq!(
+            validate_ready_resource_state(&bad_resource_flags),
+            READY_BUNDLE_STATUS_INVALID
+        );
+
+        let mut bad_transaction_record = ready_resource_state_fixture();
+        bad_transaction_record.transaction_record = 0x2000;
+        assert_eq!(
+            validate_ready_resource_state(&bad_transaction_record),
+            READY_BUNDLE_STATUS_INVALID
+        );
+
+        let mut dirty_rollback = ready_resource_state_fixture();
+        dirty_rollback.transaction_rollback_error = 1;
+        assert_eq!(
+            validate_ready_resource_state(&dirty_rollback),
+            READY_BUNDLE_STATUS_STATE
+        );
+    }
+
+    #[test]
+    fn ready_resource_state_rejects_zero_or_mismatched_generations() {
+        let mut zero_generation = ready_resource_state_fixture();
+        zero_generation.resource_generation = 0;
+        assert_eq!(
+            validate_ready_resource_state(&zero_generation),
+            READY_BUNDLE_STATUS_INVALID
+        );
+
+        let mut request_generation = ready_resource_state_fixture();
+        request_generation.request_generation = 8;
+        assert_eq!(
+            validate_ready_resource_state(&request_generation),
+            READY_BUNDLE_STATUS_GENERATION
+        );
+
+        let mut map_generation = ready_resource_state_fixture();
+        map_generation.transaction_generation = 6;
+        assert_eq!(
+            validate_ready_resource_state(&map_generation),
+            READY_BUNDLE_STATUS_GENERATION
+        );
     }
 
     #[test]

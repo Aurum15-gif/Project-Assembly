@@ -96,6 +96,7 @@ EXTERN ap_trampoline_resources_init_validate_active_root
 EXTERN ap_trampoline_resources_init_scan_registry_rows
 EXTERN ap_trampoline_resources_init_registry_rows_fit
 EXTERN ap_trampoline_resources_init_derive_resource_extents
+EXTERN ap_trampoline_resources_init_validate_ready_state
 EXTERN ap_trampoline_resources_init_validate_alias_disjoint
 EXTERN ap_trampoline_resources_init_validate_buffer_disjoint
 EXTERN page_access_init
@@ -365,42 +366,19 @@ ap_trampoline_resources_initialize:
     RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_CPU_INFO], CPU_INFO_size, [rsp + RI_LOCAL_ACCESS_INFO], PAGE_ACCESS_INFO_size, .init_invalid
     RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_CACHE_INFO], CACHE_POLICY_INFO_size, [rsp + RI_LOCAL_ACCESS_INFO], PAGE_ACCESS_INFO_size, .init_invalid
 
-    ; Validate the resource and transaction states before consulting aliases.
-    cmp dword [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_READY
-    jne .init_state
-    cmp dword [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.flags], AP_TRAMPOLINE_RESOURCE_FLAG_VALID
-    jne .init_invalid
-    cmp dword [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.last_error], 0
-    jne .init_state
-    cmp dword [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.rollback_error], 0
-    jne .init_state
-    cmp dword [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.reserved], 0
-    jne .init_invalid
-    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.launch_generation]
-    test rax, rax
-    jz .init_invalid
-    cmp rax, [rbp + AP_TRAMPOLINE_REQUEST.launch_generation]
-    jne .init_generation
-    cmp [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.generation], rax
-    jne .init_generation
-    cmp dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_LEDGERED
-    jne .init_state
-    cmp dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.flags], AP_TRAMPOLINE_MAP_TXN_FLAG_VALID
-    jne .init_invalid
-    cmp dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.last_error], 0
-    jne .init_state
-    cmp dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.rollback_error], 0
-    jne .init_state
-    cmp dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_kind], AP_TRAMPOLINE_MAP_TXN_PENDING_NONE
-    jne .init_state
-    cmp qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_virtual_address], 0
-    jne .init_state
-    cmp qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_physical_address], 0
-    jne .init_state
-    cmp dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.reserved], 0
-    jne .init_invalid
-    cmp [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.resource_record], rbx
-    jne .init_invalid
+    ; Rust validates the exact READY allocation and clean LEDGERED journal.
+    mov rdi, rbx
+    mov rsi, rbp
+    mov rdx, r12
+    call ap_trampoline_resources_init_validate_ready_state
+    cmp eax, 0
+    je .init_ready_state_valid
+    cmp eax, 2
+    je .init_state
+    cmp eax, 3
+    je .init_generation
+    jmp .init_invalid
+.init_ready_state_valid:
     mov dword [rel ap_trampoline_resources_init_debug_stage], 20
 
     mov r14, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_info]

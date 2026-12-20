@@ -38,6 +38,15 @@ mutation lock as the BSP, and have no pending SMP reclamation barrier. The
 allocator generation and AP owner records must remain stable throughout the
 operation. The target paging root must differ from the captured active root.
 
+## Resource-state preflight
+
+Rust validates the AP resource record as READY with its exact valid
+flags, clear errors/reserved fields and a nonzero launch generation. The
+request and map transaction must carry that same generation. The map
+transaction must be LEDGERED, name the same resource-record pointer, and have
+no pending page, last error, rollback error or reserved data. State, generation
+and malformed-identity failures retain distinct initializer status paths.
+
 ## Alias proof and initialization order
 
 Rust captures the active paging context again and validates its root and

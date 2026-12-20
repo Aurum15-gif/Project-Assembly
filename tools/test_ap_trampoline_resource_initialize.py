@@ -547,6 +547,32 @@ class APResourceInitializeSourceTests(unittest.TestCase):
         self.assertNotIn("DIRECT_MAP_FLAG_PLAN_ONLY", body)
 
 
+    def test_ready_resource_and_map_journal_preflight_is_owned_by_rust(self) -> None:
+        body = ALLOC.split("ap_trampoline_resources_initialize:", 1)[1]
+        self.assertIn("call ap_trampoline_resources_init_validate_ready_state", body)
+        self.assertNotIn("cmp dword [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.state]", body)
+        self.assertIn(
+            'pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_ready_state',
+            INIT_RUST,
+        )
+        policy = INIT_RUST.split("fn validate_ready_resource_state", 1)[1].split(
+            "/// Validate the READY resource record", 1
+        )[0]
+        for token in (
+            "RESOURCE_STATE_READY", "MAP_TRANSACTION_STATE_LEDGERED",
+            "pending_kind", "pending_virtual", "pending_physical",
+            "transaction_record != snapshot.record_address",
+            "resource_generation != snapshot.request_generation",
+            "resource_generation != snapshot.transaction_generation",
+        ):
+            self.assertIn(token, policy)
+        for test_name in (
+            "ready_resource_state_accepts_only_a_clean_ledgered_generation",
+            "ready_resource_state_distinguishes_recoverable_state_from_bad_identity",
+            "ready_resource_state_rejects_zero_or_mismatched_generations",
+        ):
+            self.assertIn(test_name, INIT_RUST)
+
     def test_caller_stack_extent_and_canonicality_are_validated_by_rust(self) -> None:
         body = ALLOC.split("ap_trampoline_resources_initialize:", 1)[1]
         self.assertIn("call ap_trampoline_resources_init_validate_caller_stack", body)
