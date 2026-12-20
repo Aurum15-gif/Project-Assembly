@@ -87,11 +87,15 @@ class AddressSpaceTransitionContinuityTests(unittest.TestCase):
         self.assertIn("fn acpi_range_emission_maps_only_valid_reclaim_and_nvs_descriptors", BOOT_MAP_RUST)
 
     def test_framebuffer_is_covered_only_by_explicit_uc_mapping_policy(self) -> None:
-        planner = BOOT_MAP.split(".plan_framebuffer:", 1)[1].split(".plan_normalize_ok:", 1)[0]
-        self.assertIn("EFI_MEMORY_MAPPED_IO", planner)
-        self.assertIn("CACHE_TYPE_UC", planner)
-        self.assertIn("PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD", planner)
-        self.assertIn("BOOT_MAP_OWNER_FRAMEBUFFER", planner)
+        planner = BOOT_MAP.split("boot_map_plan_build:", 1)[1].split(".plan_normalize_ok:", 1)[0]
+        self.assertIn("call boot_map_emit_framebuffer", planner)
+        framebuffer = BOOT_MAP_RUST.split('pub unsafe extern "sysv64" fn boot_map_emit_framebuffer', 1)[1]
+        framebuffer = framebuffer.split("\n#[no_mangle]", 1)[0]
+        self.assertIn("EFI_MEMORY_MAPPED_IO", framebuffer)
+        self.assertIn("BOOT_MAP_CACHE_TYPE_UC", framebuffer)
+        self.assertIn("PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD", framebuffer)
+        self.assertIn("BOOT_MAP_OWNER_FRAMEBUFFER", framebuffer)
+        self.assertIn("fn framebuffer_emission_enforces_mmio_overlap_pat_and_undocumented_provenance", BOOT_MAP_RUST)
 
     def test_serial_diagnostics_use_port_io_not_a_missing_memory_mapping(self) -> None:
         self.assertIn("in al, dx", SERIAL.lower())
