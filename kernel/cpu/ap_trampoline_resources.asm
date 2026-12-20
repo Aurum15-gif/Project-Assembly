@@ -64,10 +64,8 @@ EXTERN ap_trampoline_resources_lifecycle_select_map_action
 EXTERN ap_trampoline_resources_lifecycle_invoke_map_action
 EXTERN ap_trampoline_resources_lifecycle_invoke_allocate_action
 EXTERN ap_trampoline_resources_lifecycle_invoke_locked_resource_action
-EXTERN ap_trampoline_resources_lifecycle_dispatch_try_acquire_lock
 EXTERN ap_trampoline_resources_runtime_smoke_try_acquire_lock
 EXTERN ap_trampoline_resources_runtime_smoke_release_lock
-EXTERN ap_trampoline_resources_lifecycle_dispatch_release_lock
 EXTERN paging_space_unmap_page
 EXTERN paging_root_set_finalize_retired
 EXTERN ap_trampoline_resources_init_validate_active_root
@@ -731,27 +729,9 @@ ap_trampoline_resources_lifecycle_dispatch:
     cmp eax, AP_TRAMPOLINE_LIFECYCLE_CALLBACK_RETRY
     je .life_dispatch_retry
     jmp .life_dispatch_fatal
-.life_dispatch_release_bad:
-    jmp .life_dispatch_fatal
-
-    call .life_dispatch_release_lock
-    jmp .life_dispatch_fatal
 
 ; Helpers ------------------------------------------------------------------
 ; Local helpers are called with IF=0 and the dispatcher frame aligned.
-.life_dispatch_acquire:
-    sub rsp, 8
-    lea rdi, [rsp + 40]          ; same outer [rsp + 24] ownership flag
-    call ap_trampoline_resources_lifecycle_dispatch_try_acquire_lock
-    add rsp, 8
-    ret
-.life_dispatch_release_lock:
-    sub rsp, 8
-    lea rdi, [rsp + 40]          ; same outer [rsp + 24] ownership flag
-    call ap_trampoline_resources_lifecycle_dispatch_release_lock
-    add rsp, 8
-    ret
-
 .life_dispatch_launch_proof:
     sub rsp, 8
     mov rdi, rbx

@@ -107,8 +107,14 @@ class LifecycleDispatcherContracts(unittest.TestCase):
             'pub extern "sysv64" fn ap_trampoline_resources_lifecycle_validate_interrupts_disabled()',
             LIFECYCLE_RUST,
         )
-        self.assertIn("call ap_trampoline_resources_lifecycle_dispatch_try_acquire_lock", DISPATCH)
-        self.assertIn("call ap_trampoline_resources_lifecycle_dispatch_release_lock", DISPATCH)
+        self.assertNotIn("call ap_trampoline_resources_lifecycle_dispatch_try_acquire_lock", DISPATCH)
+        self.assertNotIn("call ap_trampoline_resources_lifecycle_dispatch_release_lock", DISPATCH)
+        self.assertNotIn(".life_dispatch_acquire:", DISPATCH)
+        self.assertNotIn(".life_dispatch_release_lock:", DISPATCH)
+        self.assertIn("dispatch_try_acquire_lock(lock_flag_address)", LIFECYCLE_RUST)
+        self.assertIn("dispatch_release_lock(lock_flag_address)", LIFECYCLE_RUST)
+        self.assertIn("ap_trampoline_resources_lifecycle_invoke_allocate_action", LIFECYCLE_RUST)
+        self.assertIn("ap_trampoline_resources_lifecycle_invoke_locked_resource_action", LIFECYCLE_RUST)
         self.assertNotIn("call paging_global_lock_try_acquire", DISPATCH)
         self.assertNotIn("call paging_global_lock_release", DISPATCH)
         self.assertIn("pushfq", LIFECYCLE_RUST)

@@ -4879,30 +4879,6 @@ mod kernel {
         unsafe { verify_allocated_resource_ownership(lifecycle, record) }
     }
 
-    /// Acquire the dispatcher mutation lock with IF clear and publish its flag.
-    ///
-    /// # Safety
-    /// lock_flag_address must point to the live dispatcher stack lock slot.
-    #[no_mangle]
-    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_dispatch_try_acquire_lock(
-        lock_flag_address: u64,
-    ) -> u32 {
-        // SAFETY: caller supplies the live dispatcher stack slot.
-        unsafe { dispatch_try_acquire_lock(lock_flag_address) }
-    }
-
-    /// Release the dispatcher mutation lock if this invocation owns it.
-    ///
-    /// # Safety
-    /// lock_flag_address must be the same live slot used for acquisition.
-    #[no_mangle]
-    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_dispatch_release_lock(
-        lock_flag_address: u64,
-    ) -> u32 {
-        // SAFETY: caller supplies the live dispatcher stack slot.
-        unsafe { dispatch_release_lock(lock_flag_address) }
-    }
-
     /// Classify ALLOCATE/INITIALIZE status codes after their mutation lock is released.
     #[no_mangle]
     pub extern "sysv64" fn ap_trampoline_resources_lifecycle_classify_resource_operation_status(
