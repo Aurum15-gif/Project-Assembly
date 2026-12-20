@@ -1838,6 +1838,124 @@ class Ext4PermissionRegisterContractTests(unittest.TestCase):
         )
 
 
+class SnapshotReusableRowTests(unittest.TestCase):
+    NAMESPACE_BYTES = CONTEXT_SIZE
+
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("x86-64 Linux Rust host harness is unavailable")
+        cls.reusable = cls.library.ext4_snapshot_reusable_row
+        cls.reusable.argtypes = []
+        cls.reusable.restype = c.c_void_p
+        cls.namespace = (c.c_uint8 * cls.NAMESPACE_BYTES).in_dll(
+            cls.library, "ext4_namespace"
+        )
+        cls.cwd = c.c_uint64.in_dll(cls.library, "kernel_user_cwd_node")
+        cls.descriptors = (c.c_uint8 * 256).in_dll(
+            cls.library, "kernel_user_ext4_files"
+        )
+
+    def setUp(self):
+        c.memset(c.addressof(self.namespace), 0, self.NAMESPACE_BYTES)
+        c.memset(c.addressof(self.descriptors), 0, 256)
+        self.cwd.value = 0
+        self.nodes = c.addressof(self.namespace) + 56
+        c.c_uint32.from_address(c.addressof(self.namespace) + 48).value = 128
+        for index in range(128):
+            row = self.nodes + index * 64
+            inode_number = 2 if index == 0 else 10 + index
+            kind = 2 if index == 0 else 1
+            links = 2 if index == 0 else 1
+            c.c_uint32.from_address(row).value = inode_number
+            c.c_uint32.from_address(row + 16).value = links
+            c.c_uint32.from_address(row + 56).value = kind
+            c.c_uint64.from_address(row + 40).value = self.nodes
+
+    def row(self, index):
+        return self.nodes + index * 64
+
+    def set_row(self, index, *, inode=None, links=None, kind=None, parent=None):
+        row = self.row(index)
+        if inode is not None:
+            c.c_uint32.from_address(row).value = inode
+        if links is not None:
+            c.c_uint32.from_address(row + 16).value = links
+        if kind is not None:
+            c.c_uint32.from_address(row + 56).value = kind
+        if parent is not None:
+            c.c_uint64.from_address(row + 40).value = parent
+
+    def set_fd(self, slot, row, *, in_use=True, directory=False):
+        base = c.addressof(self.descriptors) + slot * 32
+        c.c_uint32.from_address(base + 12).value = int(in_use)
+        pointer_offset = 0 if directory else 24
+        c.c_uint64.from_address(base + pointer_offset).value = row
+
+    def test_reclaimed_empty_slot_is_reused_before_later_detached_rows(self):
+        self.set_row(1, inode=11, links=1)
+        self.set_row(2, inode=0, links=0)
+        self.set_row(3, inode=13, links=0)
+        self.assertEqual(self.reusable(), self.row(2))
+
+    def test_detached_rows_held_by_cwd_directory_fd_or_file_fd_are_skipped(self):
+        for index in range(1, 6):
+            self.set_row(index, inode=10 + index, links=0)
+        self.set_row(1, inode=10, links=0)  # Reserved low inode.
+        self.set_row(2, links=1)            # Still linked.
+        self.cwd.value = self.row(3)
+        self.set_fd(0, self.row(4), directory=True)
+        self.set_fd(4, self.row(5), directory=False)
+        self.set_row(6, links=0)
+        self.assertEqual(self.reusable(), self.row(6))
+
+    def test_detached_directory_ancestors_are_retained_for_descendant_dotdot(self):
+        self.set_row(1, inode=11, links=0, kind=2, parent=self.nodes)
+        self.set_row(2, inode=12, links=0, kind=2, parent=self.row(1))
+        self.set_row(3, inode=13, links=0, kind=2, parent=self.row(2))
+        self.set_row(4, inode=14, links=1, parent=self.nodes)
+        self.assertEqual(self.reusable(), self.row(3))
+
+    def test_first_candidate_is_returned_without_writing_any_state(self):
+        self.set_row(1, links=0)
+        self.set_row(2, inode=0, links=0)
+        self.set_fd(3, self.row(1), in_use=False, directory=True)
+        self.set_fd(7, self.row(1), in_use=False)
+        before = bytes(self.namespace), bytes(self.descriptors), self.cwd.value
+        self.assertEqual(self.reusable(), self.row(1))
+        self.assertEqual(before, (bytes(self.namespace), bytes(self.descriptors), self.cwd.value))
+
+    def test_last_slots_use_their_own_descriptor_partitions(self):
+        self.set_row(1, links=0, kind=2, parent=self.row(1))
+        self.set_row(2, links=0)
+        self.set_fd(3, self.row(1), directory=True)
+        self.set_fd(7, self.row(2))
+        self.assertIsNone(self.reusable())
+        self.set_fd(3, self.row(1), in_use=False, directory=True)
+        self.assertEqual(self.reusable(), self.row(1))
+
+    def test_only_published_directory_children_retain_a_parent(self):
+        self.set_row(1, links=0, kind=2)
+        self.set_row(2, kind=1, parent=self.row(1))
+        self.set_row(3, kind=2, parent=self.row(1))
+        count = c.c_uint32.from_address(c.addressof(self.namespace) + 48)
+        count.value = 3
+        self.assertEqual(self.reusable(), self.row(1))
+        count.value = 4
+        self.assertIsNone(self.reusable())
+
+    def test_no_candidate_and_corrupt_namespace_count_fail_closed(self):
+        self.assertIsNone(self.reusable())
+        self.set_row(127, links=0)
+        count = c.c_uint32.from_address(c.addressof(self.namespace) + 48)
+        self.assertEqual(self.reusable(), self.row(127))
+        for length in (0, 127, 129, 0xFFFFFFFF):
+            with self.subTest(count=length):
+                count.value = length
+                self.assertIsNone(self.reusable())
+
+
 class SyscallBoundaryReclaimTests(unittest.TestCase):
     NAMESPACE_BYTES = 56 + 128 * (64 + 48)
 

@@ -574,7 +574,6 @@ macro_rules! kernel_symbol_pointer {
 }
 
 const RECLAIM_DIR_FD_COUNT: u64 = 4;
-const RECLAIM_FILE_FD_BASE: u64 = 4;
 const RECLAIM_FILE_FD_COUNT: u64 = 4;
 const RECLAIM_FD_SIZE: u64 = 32;
 const RECLAIM_FD_IN_USE: u64 = 12;
@@ -616,6 +615,79 @@ unsafe fn pin_reclamation_pointer(nodes: u64, protected: *mut u8, pointer: u64) 
     }
     // SAFETY: the checked index is inside the fixed 128-byte protected map.
     unsafe { protected.add(index).write_volatile(1) };
+}
+
+/// Yield only live row pointers. Directory and regular-file descriptions
+/// share one table, with the pointer in a different field in each partition.
+///
+/// # Safety
+/// The caller must serialize access to the descriptor table during iteration.
+#[cfg(not(test))]
+unsafe fn open_ext4_rows() -> impl Iterator<Item = u64> {
+    let descriptors = kernel_symbol_pointer!(kernel_user_ext4_files, *const u8) as u64;
+    (0..RECLAIM_DIR_FD_COUNT + RECLAIM_FILE_FD_COUNT).filter_map(move |slot| {
+        let descriptor = descriptors + slot * RECLAIM_FD_SIZE;
+        // SAFETY: slot lies in the fixed eight-record table. Both pointer
+        // offsets and the in-use word fit entirely in their 32-byte record.
+        unsafe {
+            if r32(descriptor + RECLAIM_FD_IN_USE) == 0 {
+                return None;
+            }
+            let offset = if slot < RECLAIM_DIR_FD_COUNT {
+                RECLAIM_FD_DIR_NODE
+            } else {
+                RECLAIM_FD_NODE
+            };
+            Some(r64(descriptor + offset))
+        }
+    })
+}
+
+/// Select a stable slot without clearing its metadata or moving its backing.
+/// Creation publishes the replacement only after all reservations succeed.
+///
+/// # Safety
+/// The caller must serialize namespace, cwd and descriptor access until it
+/// commits the selected row or abandons the operation.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_snapshot_reusable_row() -> u64 {
+    let namespace = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
+    // SAFETY: count and cwd are fixed BSS fields. Reject an invalid high-water
+    // mark before inspecting even the first candidate in the namespace.
+    let count = unsafe { r32(namespace + NAMESPACE_COUNT) };
+    if count == 0 || count > MAX_NODES {
+        return 0;
+    }
+    let nodes = namespace + NAMESPACE_NODES;
+    // SAFETY: the cwd record is a kernel-owned, aligned pointer.
+    let cwd = unsafe { kernel_symbol_pointer!(kernel_user_cwd_node, *const u64).read_volatile() };
+    let rows = (0..u64::from(count)).map(|index| nodes + index * NODE_SIZE);
+    for row in rows.clone() {
+        // SAFETY: every address comes from the checked prefix of the fixed
+        // row table. Pointers read from descriptors and parents are compared
+        // for equality only. The syscall owns all three tables.
+        unsafe {
+            let inode = r32(row + node::INODE);
+            if inode == 0 {
+                return row;
+            }
+            if inode < 11 || r32(row + node::NLINK) != 0 || row == cwd
+                || open_ext4_rows().any(|held| held == row)
+            {
+                continue;
+            }
+            // A detached directory can still reach its ancestors via "..".
+            if r32(row + node::KIND) == KIND_DIRECTORY && rows.clone().any(|child| {
+                child != row && r32(child + node::KIND) == KIND_DIRECTORY
+                    && r64(child + node::PARENT) == row
+            }) {
+                continue;
+            }
+        }
+        return row;
+    }
+    0
 }
 
 /// Reclaim clean, unbacked metadata rows at a syscall boundary.
@@ -676,36 +748,10 @@ pub unsafe extern "sysv64" fn ext4_reclaim_at_syscall_boundary() {
     // SAFETY: protected and nodes refer to the validated fixed-size tables.
     unsafe { pin_reclamation_pointer(nodes, protected, cwd) };
 
-    // SAFETY: the ext4 descriptor table has 8 fixed 32-byte records.
-    let descriptors = unsafe {
-        kernel_symbol_pointer!(kernel_user_ext4_files, *const u8)
-    };
-    let mut slot = 0u64;
-    while slot < RECLAIM_DIR_FD_COUNT {
-        let offset = slot * RECLAIM_FD_SIZE;
-        let descriptor = descriptors as u64 + offset;
-        // SAFETY: each directory descriptor record lies inside the 256-byte table.
-        if unsafe { r32(descriptor + RECLAIM_FD_IN_USE) } != 0 {
-            // SAFETY: the directory row pointer is at byte offset zero.
-            let row = unsafe { r64(descriptor + RECLAIM_FD_DIR_NODE) };
-            // SAFETY: the destination pin map and node table are fixed-size.
-            unsafe { pin_reclamation_pointer(nodes, protected, row) };
-        }
-        slot += 1;
-    }
-
-    slot = 0;
-    while slot < RECLAIM_FILE_FD_COUNT {
-        let offset = (RECLAIM_FILE_FD_BASE + slot) * RECLAIM_FD_SIZE;
-        let descriptor = descriptors as u64 + offset;
-        // SAFETY: each file descriptor record lies inside the 256-byte table.
-        if unsafe { r32(descriptor + RECLAIM_FD_IN_USE) } != 0 {
-            // SAFETY: regular-file row pointers are at byte offset 24.
-            let row = unsafe { r64(descriptor + RECLAIM_FD_NODE) };
-            // SAFETY: the destination pin map and node table are fixed-size.
-            unsafe { pin_reclamation_pointer(nodes, protected, row) };
-        }
-        slot += 1;
+    // SAFETY: descriptors are stable while the syscall builds its pin map.
+    for row in unsafe { open_ext4_rows() } {
+        // SAFETY: the destination pin map and node table are fixed-size.
+        unsafe { pin_reclamation_pointer(nodes, protected, row) };
     }
 
     // SAFETY: the namespace, 128-byte pin map and desired free-row count

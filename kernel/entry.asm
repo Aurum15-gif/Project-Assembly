@@ -123,6 +123,7 @@ EXTERN ext4_discover_directory_row
 EXTERN ext4_discover_symlink_row
 EXTERN ext4_reclaim_metadata_rows
 EXTERN ext4_reclaim_at_syscall_boundary
+EXTERN ext4_snapshot_reusable_row
 EXTERN ext4_original_directory_block
 EXTERN ext4_original_symlink_target
 EXTERN ext4_symlink_metadata_target_valid
@@ -10073,77 +10074,7 @@ ext4_snapshot_rmdir:
     pop r12
     ret
 
-; M408: locate the first detached inode that no descriptor, cwd, or
-; directory's parent pointer can still reach. Return its stable row or zero.
-; The caller overwrites it only after all creation checks pass. No movement
-; of other rows or early mutation; the original backing remains reserved.
-ext4_snapshot_reusable_row:
-    lea rdi, [rel ext4_namespace]
-    mov r9d, [rdi + EXT4_NAMESPACE.count]
-    lea r8, [rdi + EXT4_NAMESPACE.nodes]
-.row:
-    test r9d, r9d
-    jz .none
-    cmp dword [r8 + EXT4_NODE.inode], 0
-    je .found                         ; reclaimed unbacked slot
-    cmp dword [r8 + EXT4_NODE.inode], 11
-    jb .next
-    cmp dword [r8 + EXT4_NODE.nlink], 0
-    jne .next
-    cmp [rel kernel_user_cwd_node], r8
-    je .next
-    ; Fixed directory and regular-file description partitions have
-    ; different node pointer offsets.
-    lea r10, [rel kernel_user_ext4_files]
-    mov ecx, LINUX_EXT4_DIR_FD_COUNT
-.dir_fd:
-    cmp dword [r10 + LINUX_EXT4_FD_IN_USE], 0
-    je .dir_next
-    cmp [r10 + LINUX_EXT4_FD_DIR_NODE], r8
-    je .next
-.dir_next:
-    add r10, LINUX_EXT4_FD_SIZE
-    dec ecx
-    jnz .dir_fd
-    mov ecx, LINUX_EXT4_FILE_FD_COUNT
-.file_fd:
-    cmp dword [r10 + LINUX_EXT4_FD_IN_USE], 0
-    je .file_next
-    cmp [r10 + LINUX_EXT4_FD_NODE], r8
-    je .next
-.file_next:
-    add r10, LINUX_EXT4_FD_SIZE
-    dec ecx
-    jnz .file_fd
-    ; A detached descendant can still walk "..". Keep its ancestors
-    ; until the descendant itself has been reused.
-    cmp dword [r8 + EXT4_NODE.kind], 2
-    jne .found
-    mov ecx, [rdi + EXT4_NAMESPACE.count]
-    lea r10, [rdi + EXT4_NAMESPACE.nodes]
-.child:
-    cmp r10, r8
-    je .child_next
-    cmp dword [r10 + EXT4_NODE.kind], 2
-    jne .child_next
-    cmp [r10 + EXT4_NODE.parent], r8
-    je .next
-.child_next:
-    add r10, EXT4_NODE_size
-    dec ecx
-    jnz .child
-.found:
-    mov rax, r8
-    ret
-.next:
-    add r8, EXT4_NODE_size
-    dec r9d
-    jmp .row
-.none:
-    xor eax, eax
-    ret
-
-; M403/M406: RDI=parent directory, ESI=creation mode, EDX=kind (1/2).
+; RDI=parent directory, ESI=creation mode, EDX=kind (1/2).
 ; Basename in private buffer. Return a pinned new row or negative errno.
 ; Reuse record slack first; expansion preserves rows and byte cookies.
 ext4_snapshot_create:
