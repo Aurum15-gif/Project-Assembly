@@ -153,6 +153,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
+| 10 | `kernel/fs/ext4_namespace.asm` | 488 |
 | 11 | `kernel/elf64.asm` | 6,631 |
 | 13 | `kernel/arch/x86_64/descriptors.asm` | 1,189 |
 | 14 | `kernel/entry.asm` (syscalls, processes, startup) | 23,565 |

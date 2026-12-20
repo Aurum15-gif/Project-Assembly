@@ -1986,19 +1986,10 @@ pub unsafe extern "sysv64" fn ext4_namespace_builder_host_link_anchor(
     selector: u32,
 ) -> u32 {
     match selector {
-        0 => unsafe { super::ext4_namespace::ext4_namespace_build(namespace) },
-        1 => unsafe { super::ext4_namespace::ext4_namespace_build_lazy(namespace) },
-        2 => unsafe { super::ext4_namespace::ext4_namespace_build_sparse(namespace) },
-        3 => unsafe { super::ext4_namespace::ext4_namespace_build_lazy_directories(namespace) },
-        4 => unsafe { super::ext4_namespace::ext4_namespace_build_deferred_directories(namespace) },
-        5 => unsafe { super::ext4_namespace::ext4_namespace_build_metadata(namespace) },
-        6 => unsafe { super::ext4_namespace::ext4_namespace_build_sparse_metadata(namespace) },
-        7 => unsafe { super::ext4_namespace::ext4_namespace_build_demand_metadata(namespace) },
-        8 => unsafe { super::ext4_lookup::ext4_namespace_lookup(0, 0, 0, 0, 0, 0, 0) },
+        0 => unsafe { super::ext4_lookup::ext4_namespace_lookup(namespace, 0, 0, 0, 0, 0, 0) },
         _ => 1,
     }
 }
-
 /// The first published row for `inode`, or zero.
 ///
 /// # Safety

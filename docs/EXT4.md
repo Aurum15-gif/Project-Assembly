@@ -1844,17 +1844,15 @@ and complete 32-bit size to match the stable row before exposing bytes.
 
 ## Namespace mount builders
 
-The eight namespace mount-builder entry points are Rust-owned. They share a
-single checked builder that validates the caller's arena and ext4 geometry,
-clears the fixed row/timestamp tables, publishes the root, decodes and processes
-rows in queue order, reserves block-rounded backing where required, and invokes
-the Rust row materializers and directory queue. Mount flags preserve eager,
-lazy-regular, sparse-regular, deferred-directory, metadata-only, sparse-metadata
-and root-only demand policies. Sparse modes run a final directory-to-row
-reconciliation pass. Non-directory hard-link counts are sealed to the inode's
-global link count only after every row and directory has succeeded; any failure
-resets the published count and arena usage.
-
+The high-level namespace mount builders remain in
+`kernel/fs/ext4_namespace.asm`. They retain the public eager, lazy-regular,
+sparse-regular, deferred-directory, metadata-only and root-only demand entry
+points. Their row operations are delegated to Rust: row metadata decoding,
+directory validation and child-row queueing, sparse-row reconciliation,
+demand discovery, inode data copying, range reads, path lookup and the shared
+original-data scratch buffer. The remaining assembly wrappers reserve and
+publish namespace backing and coordinate these Rust helpers; this orchestration
+is the next portion of the namespace source to port.
 ## Shared original-data scratch page
 
 The page used by serialized BSP original-directory, symlink and path-lookup
