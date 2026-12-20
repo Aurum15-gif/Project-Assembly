@@ -3111,7 +3111,7 @@ mod tests {
         };
         let cache_policy = CachePolicyInfo::default();
         let mmio_registry = [0u64; 4];
-        let commit = PagingCommitContext {
+        let mut commit = PagingCommitContext {
             edit_context: &edit as *const PagingEditContext as u64,
             active_paging_info: &paging as *const PagingInfo as u64,
             table_owner_validator: 0x3000,
@@ -3222,6 +3222,31 @@ mod tests {
         );
         assert_eq!(install_info.last_error, BOOT_MAP_ERROR_IF_ENABLED);
         assert_eq!(lock.load(Ordering::Acquire), 0);
+
+        platform.interrupts = false;
+        commit.mmio_registry = 0;
+        assert_eq!(
+            unsafe { boot_map_install_inner(&mut platform, context_address) },
+            BOOT_MAP_ERROR_CONTEXT
+        );
+        assert_eq!(install_info.last_error, BOOT_MAP_ERROR_CONTEXT);
+        assert_eq!(install_info.committed_pages, 0);
+
+        commit.mmio_registry = mmio_registry.as_ptr() as u64;
+        commit.mmio_handle = 1;
+        assert_eq!(
+            unsafe { boot_map_install_inner(&mut platform, context_address) },
+            BOOT_MAP_ERROR_CONTEXT
+        );
+        assert_eq!(install_info.last_error, BOOT_MAP_ERROR_CONTEXT);
+
+        commit.mmio_handle = 0;
+        commit.cache_policy = 0;
+        assert_eq!(
+            unsafe { boot_map_install_inner(&mut platform, context_address) },
+            BOOT_MAP_ERROR_CONTEXT
+        );
+        assert_eq!(install_info.last_error, BOOT_MAP_ERROR_CONTEXT);
     }
 
     #[test]
