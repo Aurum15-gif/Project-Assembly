@@ -405,6 +405,9 @@ pub unsafe fn commit_guarded<P: FullPlatform>(p: &mut P, context: u64, plan: u64
     unsafe { commit_full(p, context, plan, alloc) }
 }
 
+#[cfg(target_os = "none")]
+pub(crate) use kernel::paging_commit_map_full;
+
 #[cfg(not(test))]
 mod kernel {
     use super::*;

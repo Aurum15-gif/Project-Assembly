@@ -468,6 +468,9 @@ unsafe fn update_ledger(info: u64, index: u64, row_address: u64, row: &PagingSpa
     }
 }
 
+#[cfg(target_os = "none")]
+pub(crate) use kernel::paging_space_unmap_page;
+
 #[cfg(not(test))]
 mod kernel {
     use super::*;

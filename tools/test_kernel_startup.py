@@ -41,16 +41,6 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertNotRegex(helper, r"\bmov\s+cr3\s*,")
         self.assertIn("PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED", helper)
 
-    def test_elf64_backing_verification_zero_extends_32_bit_segment_index(self) -> None:
-        verify = ELF64_ASM.split(".pmap_verify_segment:", 1)[1].split(
-            ".pmap_verify_no_user:", 1
-        )[0]
-        self.assertRegex(
-            verify,
-            r"mov eax, \[rsp \+ 24\]\s+imul rdx, rax, ELF64_BACKING_SEGMENT_size",
-        )
-        self.assertNotIn("imul rdx, qword [rsp + 24]", verify)
-
     def test_private_stack_is_aligned_before_first_call(self) -> None:
         entry = SOURCE.split("kernel_entry:", 1)[1]
         self.assertRegex(entry, r"lea\s+rsp,\s*\[rel\s+kernel_stack_top\]")

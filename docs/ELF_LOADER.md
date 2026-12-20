@@ -124,24 +124,28 @@ segments. Invalid or unsupported input clears the published plan validity and
 segment count. The validator is a pure parser: it does not retain the source
 image pointer or mutate it.
 
-## M209 private inactive process-root mapping
+## Private inactive process-root mapping
 
-M209 consumes the published page and backing plans, maps each segment at its
-ELF virtual-page base with user RX or user RW+NX permissions in a distinct
-inactive root, verifies the page walks and ledger, and then retires and
-reclaims that root without a CR3 switch. The mapping smoke also rebases the
-page-access registry to the new allocator generation while retaining the
-populated ELF frames.
+`kernel_elf64_map_backing_smoke` pairs the page and backing plans by segment
+index. It checks the aggregate page count, translates the ELF permission
+bits and maps each extent in a fresh inactive root. It finds ledger rows by
+virtual base because ledger order can differ from plan order. It checks every
+4-KiB leaf and its effective permissions, the absent guard page below the
+stack, and the active CR3 identity.
 
-## M210 retained bootstrap process-root foundation
+Without `ELF64_PROCESS_MAP_CONTEXT_KEEP_ROOT`, the mapper retires the root,
+unmaps in reverse commit order, checks that the journal is empty and verifies
+that every image frame remains owned before finalization. The active root
+must have no translations for these pages. Both paths rebuild the access
+registry at the current allocator generation using only the image extents.
+A partial failure leaves the process unpublished and requires the BSP to halt.
 
-M210 adds a four-page (16-KiB) zero-fill stack reservation at
-`0x70000000` to the static boot fixture. Its lower guard page is
-`0x6ffff000`; the exclusive initial stack top is `0x70004000`. Existing
-M208 allocation/population and M209 private-root mapping code materialize and
-map the extent as user RW+NX. The process-root walker verifies every stack leaf
-and requires the guard translation to be non-present. The computed stack top
-and initial RSP are 16-byte aligned.
+## Retained bootstrap process root
+
+The static boot fixture includes a four-page (16-KiB) zero-fill stack
+reservation at `0x70000000`. Its lower guard page is `0x6ffff000` and
+the exclusive stack top is `0x70004000`. The loader materializes and maps
+this extent as user RW+NX. The stack top and initial RSP are 16-byte aligned.
 
 This fixture reservation is a zero-fill PT_LOAD and still uses
 PAGE_OWNER_USER_IMAGE; it is not a reusable process-stack allocator or runtime
