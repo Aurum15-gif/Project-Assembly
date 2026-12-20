@@ -9,6 +9,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 ABI = (ROOT / "include/ap_trampoline.inc").read_text()
 ALLOC = (ROOT / "kernel/cpu/ap_trampoline_resources.asm").read_text()
+ALLOC_RUST = (ROOT / "kernel/rust/src/cpu/ap_resources_allocate.rs").read_text()
 BUILD = (ROOT / "build.sh").read_text()
 MAKE = (ROOT / "Makefile").read_text()
 
@@ -465,7 +466,8 @@ class APResourceAllocationTests(unittest.TestCase):
         self.assertIn("call page_access_owner_contains", ALLOC)
         self.assertIn('"$ROOT/kernel/cpu/ap_trampoline_resources.asm"', BUILD)
         self.assertEqual(BUILD.count('"$BUILD/obj/kernel-ap-trampoline-resources.o"'), 3)  # assemble + two kernel links
-        self.assertIn("cmp qword [r12 + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_generation], 0", ALLOC)
+        self.assertIn("let leftovers = r64(rec + record::ALLOCATOR_GENERATION)", ALLOC_RUST)
+        self.assertIn("check(leftovers == 0, STATUS_INVALID)", ALLOC_RUST)
         self.assertIn("mov rax, %1", ALLOC)  # memory-safe pairwise range checks
         self.assertIn("AP_TRAMPOLINE_RESOURCE_STATUS_ALLOCATOR", ABI)
         self.assertIn("tools/test_ap_trampoline_resources.py", MAKE)

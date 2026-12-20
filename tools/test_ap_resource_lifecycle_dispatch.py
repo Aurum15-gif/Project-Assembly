@@ -49,11 +49,11 @@ class LifecycleDispatcherContracts(unittest.TestCase):
 
     def test_adapter_range_is_disjoint_from_every_referenced_control_block(self):
         for field in (
-            "resource_record", "request", "map_transaction", "space_info",
-            "space_context", "validate_context", "map_adapter_context",
-            "initialize_context", "unmap_context", "root_set", "teardown_context",
+            "RESOURCE_RECORD", "REQUEST", "MAP_TRANSACTION", "SPACE_INFO",
+            "SPACE_CONTEXT", "VALIDATE_CONTEXT", "MAP_ADAPTER_CONTEXT",
+            "INITIALIZE_CONTEXT", "UNMAP_CONTEXT", "ROOT_SET", "TEARDOWN_CONTEXT",
         ):
-            self.assertIn(f"AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.{field}", DISPATCH)
+            self.assertIn(f"dispatch_adapter::{field}", LIFECYCLE_RUST)
         gate = LIFECYCLE_RUST.split("pub unsafe fn validate_dispatch_adapter", 1)[1].split(
             "/// Verify callback-side object identity", 1
         )[0]
@@ -116,6 +116,8 @@ class LifecycleDispatcherContracts(unittest.TestCase):
         self.assertIn("DISPATCH_APIC_FLAGS_MASK", gate)
         self.assertIn("DISPATCH_APIC_FLAGS_REQUIRED", gate)
         self.assertIn("r32(apic_info + 16)", gate)
+        self.assertIn("DISPATCH_CONTEXT_VALID_QUIESCED", gate)
+        self.assertIn("DISPATCH_CONTEXT_RESERVED", gate)
 
     def test_launch_quiescence_proof_is_required_for_every_teardown_path(self):
         for label in (
@@ -205,6 +207,12 @@ class LifecycleDispatcherContracts(unittest.TestCase):
         self.assertIn("AP_TRAMPOLINE_MAP_TXN_STATE_PREPARED", result)
         self.assertIn(".life_dispatch_retry_saved", result)
 
+
+    def test_dispatcher_context_mode_is_checked_by_rust(self):
+        self.assertIn("DISPATCH_CONTEXT_FLAGS", LIFECYCLE_RUST)
+        self.assertIn("DISPATCH_CONTEXT_VALID_QUIESCED", LIFECYCLE_RUST)
+        self.assertIn("DISPATCH_CONTEXT_RESERVED", LIFECYCLE_RUST)
+        self.assertIn("lifecycle_dispatch_adapter_requires_creation_or_quiesced_context_mode", LIFECYCLE_RUST)
 
     def test_concrete_adapter_preflight_is_owned_by_rust(self):
         self.assertIn("EXTERN ap_trampoline_resources_lifecycle_validate_dispatch_adapter", ASM)

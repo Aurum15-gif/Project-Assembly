@@ -180,6 +180,10 @@ const SPACE_FLAGS_LIVE: u32 = (1 << 1) | (1 << 2) | (1 << 4) | (1 << 5);
 const DISPATCH_ADAPTER_SIZE: u64 = 112;
 const DISPATCH_APIC_INFO_SIZE: u64 = 48;
 const DISPATCH_CONTEXT_CALLBACK: u64 = 0;
+const DISPATCH_CONTEXT_FLAGS: u64 = 16;
+const DISPATCH_CONTEXT_RESERVED: u64 = 20;
+const DISPATCH_CONTEXT_VALID: u32 = 1;
+const DISPATCH_CONTEXT_VALID_QUIESCED: u32 = 3;
 const DISPATCH_CONTEXT_COOKIE: u64 = 8;
 const DISPATCH_ADAPTER_VALID: u32 = 1;
 const DISPATCH_MAP_ADAPTER_VALID: u32 = 1;
@@ -1063,6 +1067,19 @@ pub unsafe fn validate_dispatch_adapter(
     unsafe {
         if r64(context + DISPATCH_CONTEXT_COOKIE) != adapter
             || r64(context + DISPATCH_CONTEXT_CALLBACK) != dispatcher_address
+        {
+            return STATUS_INVALID;
+        }
+        let expected_context_flags = match operation {
+            LIFE_ALLOCATE | LIFE_MAP | LIFE_BIND | LIFE_INITIALIZE => DISPATCH_CONTEXT_VALID,
+            LIFE_RETIRE_ROOT | LIFE_UNMAP_CPU_LOCAL | LIFE_UNMAP_STACK
+            | LIFE_FINALIZE_ROOT | LIFE_RELEASE_CPU_LOCAL | LIFE_RELEASE_STACK => {
+                DISPATCH_CONTEXT_VALID_QUIESCED
+            }
+            _ => return STATUS_STATE,
+        };
+        if r32(context + DISPATCH_CONTEXT_FLAGS) != expected_context_flags
+            || r32(context + DISPATCH_CONTEXT_RESERVED) != 0
         {
             return STATUS_INVALID;
         }
@@ -2000,6 +2017,7 @@ mod tests {
             set64(&mut fixture.lifecycle.0, life::SPACE_INFO, space);
             set64(&mut fixture.context.0, DISPATCH_CONTEXT_CALLBACK, 0x1234_5678);
             set64(&mut fixture.context.0, DISPATCH_CONTEXT_COOKIE, adapter);
+            set32(&mut fixture.context.0, DISPATCH_CONTEXT_FLAGS, DISPATCH_CONTEXT_VALID);
 
             set64(&mut fixture.adapter.0, dispatch_adapter::RESOURCE_RECORD, record);
             set64(&mut fixture.adapter.0, dispatch_adapter::REQUEST, request);
@@ -2049,17 +2067,21 @@ mod tests {
             fixture
         }
 
-        fn validate(&self) -> u32 {
+        fn validate_operation(&self, operation: u32, page_index: u64) -> u32 {
             unsafe {
                 validate_dispatch_adapter(
                     addr(&self.lifecycle.0),
                     addr(&self.context.0),
                     addr(&self.adapter.0),
-                    LIFE_ALLOCATE,
-                    0,
+                    operation,
+                    page_index,
                     0x1234_5678,
                 )
             }
+        }
+
+        fn validate(&self) -> u32 {
+            self.validate_operation(LIFE_ALLOCATE, 0)
         }
     }
 
@@ -2067,6 +2089,33 @@ mod tests {
     fn lifecycle_dispatch_adapter_preflight_accepts_exact_callback_bundle() {
         let fixture = DispatchFixture::good();
         assert_eq!(fixture.validate(), STATUS_OK);
+    }
+
+
+    #[test]
+    fn lifecycle_dispatch_adapter_requires_creation_or_quiesced_context_mode() {
+        let mut fixture = DispatchFixture::good();
+        assert_eq!(fixture.validate(), STATUS_OK);
+        set32(&mut fixture.context.0, DISPATCH_CONTEXT_FLAGS, DISPATCH_CONTEXT_VALID_QUIESCED);
+        assert_eq!(fixture.validate(), STATUS_INVALID);
+
+        set32(&mut fixture.lifecycle.0, life::STATE, LIFE_RETIRE_ROOT);
+        set32(&mut fixture.lifecycle.0, life::PENDING_OPERATION, LIFE_RETIRE_ROOT);
+        assert_eq!(
+            fixture.validate_operation(LIFE_RETIRE_ROOT, 0),
+            STATUS_OK
+        );
+        set32(&mut fixture.context.0, DISPATCH_CONTEXT_FLAGS, DISPATCH_CONTEXT_VALID);
+        assert_eq!(
+            fixture.validate_operation(LIFE_RETIRE_ROOT, 0),
+            STATUS_INVALID
+        );
+        set32(&mut fixture.context.0, DISPATCH_CONTEXT_FLAGS, DISPATCH_CONTEXT_VALID_QUIESCED);
+        set32(&mut fixture.context.0, DISPATCH_CONTEXT_RESERVED, 1);
+        assert_eq!(
+            fixture.validate_operation(LIFE_RETIRE_ROOT, 0),
+            STATUS_INVALID
+        );
     }
 
     #[test]
@@ -2195,6 +2244,8 @@ mod tests {
             addr(&world.txn), addr(&world.space),
         );
         set32(&mut world.record, record::STATE, RECORD_READY);
+        set64(&mut world.record, record::STACK_PAGE_COUNT, get64(&world.lifecycle, life::STACK_PAGE_COUNT));
+        set64(&mut world.record, record::CPU_LOCAL_PAGE_COUNT, get64(&world.lifecycle, life::CPU_LOCAL_PAGE_COUNT));
         set64(&mut world.record, record::ALLOCATOR_GENERATION, 9);
         set64(&mut world.record, record::STACK_BASE, 0x8000);
         set64(&mut world.record, record::CPU_LOCAL_BASE, 0x9000);
@@ -2654,7 +2705,7 @@ mod tests {
 
         set32(&mut world.txn, txn::STATE, TXN_ROLLBACK_REQUIRED);
         set64(&mut world.txn, txn::STACK_LEDGERED, 1);
-        set64(&mut world.txn, (txn::ERRORS + 4), 27);
+        set32(&mut world.txn, txn::ERRORS + 4, 27);
         assert_eq!(
             unsafe { validate_step_map_transaction(life, rec, req, txn_address, space, LIFE_MAP) },
             STATUS_OK
