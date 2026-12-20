@@ -500,16 +500,6 @@ ap_trampoline_resources_initialize:
 ; attest AP_QUIESCED; the operation callback must independently confirm it.
 ; step(RDI=journal, RSI=lifecycle context) -> status. One callback is invoked.
 ;
-%macro LIFE_REQUIRE_DISJOINT 5
-    mov rdi, %1
-    mov esi, %2
-    mov rdx, %3
-    mov ecx, %4
-    call paging_space_ranges_disjoint
-    test eax, eax
-    jz %5
-%endmacro
-
 
 ; Execute one operation. A completed operation advances exactly one durable
 ; phase; a retryable/uncertain outcome leaves state, operation, and cursor intact.
@@ -568,37 +558,6 @@ ap_trampoline_resources_lifecycle_step:
     mov [rsp + 32], eax           ; callback context flags
     mov eax, [rbp + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_CONTEXT.reserved]
     mov [rsp + 152], eax         ; callback context reserved field
-    test r12, r12
-    jz .life_step_state
-    test r13, r13
-    jz .life_step_state
-    test r14, r14
-    jz .life_step_state
-    test r15, r15
-    jz .life_step_state
-    test r12, 15
-    jnz .life_step_state
-    test r13, 15
-    jnz .life_step_state
-    test r14, 15
-    jnz .life_step_state
-    test r15, 7
-    jnz .life_step_state
-    LIFE_REQUIRE_DISJOINT rbx, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_size, r12, AP_TRAMPOLINE_RESOURCE_RECORD_size, .life_step_state
-    LIFE_REQUIRE_DISJOINT rbx, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_size, r13, AP_TRAMPOLINE_REQUEST_size, .life_step_state
-    LIFE_REQUIRE_DISJOINT rbx, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_size, r14, AP_TRAMPOLINE_MAP_TRANSACTION_size, .life_step_state
-    LIFE_REQUIRE_DISJOINT rbx, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_size, r15, PAGING_SPACE_INFO_size, .life_step_state
-    LIFE_REQUIRE_DISJOINT rbp, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_CONTEXT_size, r12, AP_TRAMPOLINE_RESOURCE_RECORD_size, .life_step_state
-    LIFE_REQUIRE_DISJOINT rbp, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_CONTEXT_size, r13, AP_TRAMPOLINE_REQUEST_size, .life_step_state
-    LIFE_REQUIRE_DISJOINT rbp, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_CONTEXT_size, r14, AP_TRAMPOLINE_MAP_TRANSACTION_size, .life_step_state
-    LIFE_REQUIRE_DISJOINT rbp, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_CONTEXT_size, r15, PAGING_SPACE_INFO_size, .life_step_state
-    LIFE_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_RESOURCE_RECORD_size, r13, AP_TRAMPOLINE_REQUEST_size, .life_step_state
-    LIFE_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_RESOURCE_RECORD_size, r14, AP_TRAMPOLINE_MAP_TRANSACTION_size, .life_step_state
-    LIFE_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_RESOURCE_RECORD_size, r15, PAGING_SPACE_INFO_size, .life_step_state
-    LIFE_REQUIRE_DISJOINT r13, AP_TRAMPOLINE_REQUEST_size, r14, AP_TRAMPOLINE_MAP_TRANSACTION_size, .life_step_state
-    LIFE_REQUIRE_DISJOINT r13, AP_TRAMPOLINE_REQUEST_size, r15, PAGING_SPACE_INFO_size, .life_step_state
-    LIFE_REQUIRE_DISJOINT r14, AP_TRAMPOLINE_MAP_TRANSACTION_size, r15, PAGING_SPACE_INFO_size, .life_step_state
-
     ; Rust validates the launch bindings and map transaction state machine.
     mov rdi, rbx
     mov rsi, r12
@@ -756,7 +715,6 @@ ap_trampoline_resources_lifecycle_step:
     mov eax, AP_TRAMPOLINE_LIFECYCLE_STATUS_INVALID
     ret
 
-%undef LIFE_REQUIRE_DISJOINT
 
 %macro LIFE_DISPATCH_REQUIRE_DISJOINT 5
     mov rdi, %1

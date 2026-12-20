@@ -621,6 +621,23 @@ pub unsafe fn validate_step_entry(lifecycle: u64, context: u64) -> u32 {
         {
             return STATUS_CONTEXT;
         }
+
+        // The coordinator owns these control pointers. Reject any callback
+        // context that aliases one before the assembly caller reads or passes
+        // the referenced records to the transaction validator.
+        let (record_address, request_address, transaction, space) = (
+            r64(lifecycle + life::RESOURCE_RECORD),
+            r64(lifecycle + life::REQUEST),
+            r64(lifecycle + life::MAP_TRANSACTION),
+            r64(lifecycle + life::SPACE_INFO),
+        );
+        if !ranges_disjoint(context, CONTEXT_SIZE, record_address, RECORD_SIZE)
+            || !ranges_disjoint(context, CONTEXT_SIZE, request_address, REQUEST_SIZE)
+            || !ranges_disjoint(context, CONTEXT_SIZE, transaction, TXN_SIZE)
+            || !ranges_disjoint(context, CONTEXT_SIZE, space, SPACE_SIZE)
+        {
+            return STATUS_STATE;
+        }
         if r32(lifecycle + life::RESERVED) != 0
             || r32(lifecycle + life::STATE) >= LIFE_FAILED
         {
@@ -5590,6 +5607,23 @@ mod tests {
         teardown.make_ready();
         assert_eq!(teardown.teardown(), STATUS_OK);
         assert_eq!(teardown.validate_step(), STATUS_OK);
+    }
+
+    #[test]
+    fn lifecycle_step_entry_rejects_callback_context_aliases_with_control_records() {
+        for offset in [
+            life::RESOURCE_RECORD,
+            life::REQUEST,
+            life::MAP_TRANSACTION,
+            life::SPACE_INFO,
+        ] {
+            let mut world = World::new();
+            set32(&mut world.context, CONTEXT_FLAGS, LIFE_FLAG_VALID);
+            assert_eq!(world.begin(), STATUS_OK);
+            let context_address = addr(&world.context);
+            set64(&mut world.lifecycle, offset, context_address);
+            assert_eq!(world.validate_step(), STATUS_STATE);
+        }
     }
 
     #[test]
