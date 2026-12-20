@@ -69,7 +69,7 @@ row reclamation, demand row discovery, directory validation and child-row
 queueing, sparse-row reconciliation, row-data materialization, transactional
 mutation fills, byte-range reads, namespace mount builders, namespace path
 lookup and aligned shared original-data scratch storage; ext4 extent lookup,
-inode reader and block cache; exclusive MMIO claim registry and mapping authorization;
+inode reader and block cache; ELF64 interpreter-path copy, interpreter-plan acceptance and `AT_PHDR` lookup; exclusive MMIO claim registry and mapping authorization;
 PAT and MTRR capture, live snapshot validation and WB and UC range checks;
 the UEFI identity-map page-table resolver; paging-mode capture, the
 page-table walker and the 4-KiB/2-MiB mapping planner; the direct-map
@@ -154,7 +154,7 @@ step links against callers that are still NASM):
 | # | File | Lines |
 |---|---|---|
 | 10 | `kernel/fs/ext4_namespace.asm` | 274 |
-| 11 | `kernel/elf64.asm` | 6,631 |
+| 11 | `kernel/elf64.asm` | 6,519 |
 | 13 | `kernel/arch/x86_64/descriptors.asm` | 1,189 |
 | 14 | `kernel/entry.asm` (syscalls, processes, startup) | 23,565 |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
