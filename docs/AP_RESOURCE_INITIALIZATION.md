@@ -81,6 +81,12 @@ retiring or destroyed state. Resolver and cookie identity must agree with the
 paging-space context. Rust invokes the existing paging-space pair and ledger
 validators before resource initialization continues.
 
+Rust validates active paging, CPU, cache-policy and page-access metadata
+buffers against control records, the caller stack, target-space records and
+all backing arrays, and checks the four metadata buffers pairwise. It also
+proves that allocator free-range, owner and paging-space mapping arrays are
+pairwise disjoint before any registry row is read or changed.
+
 ## Alias proof and initialization order
 
 Rust captures the active paging context again and validates its root and

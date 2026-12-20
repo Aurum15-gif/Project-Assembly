@@ -278,22 +278,8 @@ ap_trampoline_resources_initialize:
     test eax, eax
     jnz .init_invalid
 
-    ; Every metadata object is separate from the control records and from the
-    ; other metadata objects. The active paging record is output scratch.
-    RI_BUFFER_DISJOINT_MAIN RI_LOCAL_ACTIVE_INFO, PAGING_INFO_size
-    RI_BUFFER_DISJOINT_MAIN RI_LOCAL_CPU_INFO, CPU_INFO_size
-    RI_BUFFER_DISJOINT_MAIN RI_LOCAL_CACHE_INFO, CACHE_POLICY_INFO_size
-    RI_BUFFER_DISJOINT_MAIN RI_LOCAL_ACCESS_INFO, PAGE_ACCESS_INFO_size
-    RI_REQUIRE_DISJOINT rbx, AP_TRAMPOLINE_RESOURCE_RECORD_size, [rsp + RI_LOCAL_CALL_STACK_BASE], [rsp + RI_LOCAL_CALL_STACK_BYTES], .init_invalid
-    RI_REQUIRE_DISJOINT rbp, AP_TRAMPOLINE_REQUEST_size, [rsp + RI_LOCAL_CALL_STACK_BASE], [rsp + RI_LOCAL_CALL_STACK_BYTES], .init_invalid
-    RI_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_MAP_TRANSACTION_size, [rsp + RI_LOCAL_CALL_STACK_BASE], [rsp + RI_LOCAL_CALL_STACK_BYTES], .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ACTIVE_INFO], PAGING_INFO_size, [rsp + RI_LOCAL_CPU_INFO], CPU_INFO_size, .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ACTIVE_INFO], PAGING_INFO_size, [rsp + RI_LOCAL_CACHE_INFO], CACHE_POLICY_INFO_size, .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ACTIVE_INFO], PAGING_INFO_size, [rsp + RI_LOCAL_ACCESS_INFO], PAGE_ACCESS_INFO_size, .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_CPU_INFO], CPU_INFO_size, [rsp + RI_LOCAL_CACHE_INFO], CACHE_POLICY_INFO_size, .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_CPU_INFO], CPU_INFO_size, [rsp + RI_LOCAL_ACCESS_INFO], PAGE_ACCESS_INFO_size, .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_CACHE_INFO], CACHE_POLICY_INFO_size, [rsp + RI_LOCAL_ACCESS_INFO], PAGE_ACCESS_INFO_size, .init_invalid
-
+    ; Rust checks metadata/control/stack overlap and metadata pairwise
+    ; separation once the target-space and backing-array spans are validated.
     ; Rust validates the exact READY allocation and clean LEDGERED journal.
     mov rdi, rbx
     mov rsi, rbp
@@ -441,9 +427,7 @@ ap_trampoline_resources_initialize:
 
     ; Resolve planner aliases, then prove every 4-KiB translation in the live
     ; active root. Planner membership alone is never accepted as a mapping.
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_FRAME_FREE_RANGES], [rsp + RI_LOCAL_FRAME_FREE_BYTES], [rsp + RI_LOCAL_FRAME_OWNERS], [rsp + RI_LOCAL_FRAME_OWNER_BYTES], .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_FRAME_FREE_RANGES], [rsp + RI_LOCAL_FRAME_FREE_BYTES], [rsp + RI_LOCAL_SPACE_MAPPINGS], [rsp + RI_LOCAL_SPACE_MAP_BYTES], .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_FRAME_OWNERS], [rsp + RI_LOCAL_FRAME_OWNER_BYTES], [rsp + RI_LOCAL_SPACE_MAPPINGS], [rsp + RI_LOCAL_SPACE_MAP_BYTES], .init_invalid
+    ; Rust already checked free/owner/space-mapping array disjointness.
     mov dword [rel ap_trampoline_resources_init_debug_stage], 70
 
     ; Caller-supplied aliases are checked against every protected range above.

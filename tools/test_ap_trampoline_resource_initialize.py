@@ -666,12 +666,18 @@ class APResourceInitializeSourceTests(unittest.TestCase):
         )
         self.assertIn("resource_owner_validation_checks_both_exclusive_physical_extents", INIT_RUST)
         self.assertIn("resource_owner_validation_rejects_mismatched_owner_ranges_and_bad_geometry", INIT_RUST)
-        for token in (
-            "RI_LOCAL_CALL_STACK_BASE", "RI_LOCAL_FRAME_FREE_RANGES",
-            "RI_LOCAL_FRAME_OWNERS", "RI_LOCAL_SPACE_MAPPINGS",
-            "RI_ALIAS_DISJOINT_MAIN", "RI_LOCAL_LOCAL_EXTENT_BYTES",
-        ):
-            self.assertIn(token, body)
+        self.assertIn("call ap_trampoline_resources_init_validate_space_context", body)
+        self.assertIn("call ap_trampoline_resources_init_validate_backing_arrays", body)
+        self.assertNotIn("RI_BUFFER_DISJOINT_MAIN", body)
+        self.assertNotIn("RI_REQUIRE_DISJOINT", body)
+        self.assertIn("let stack_controls = [", INIT_RUST)
+        self.assertIn("let controls = [", INIT_RUST)
+        self.assertIn("fn metadata_ranges_are_disjoint(", INIT_RUST)
+        self.assertIn("ranges_disjoint(free_ranges, free_bytes, owners, owner_bytes)", INIT_RUST)
+        self.assertIn("ranges_disjoint(free_ranges, free_bytes, space_mappings", INIT_RUST)
+        self.assertIn("ranges_disjoint(owners, owner_bytes, space_mappings", INIT_RUST)
+        self.assertIn("metadata_range_validation_rejects_control_stack_and_pairwise_overlaps", INIT_RUST)
+        self.assertIn("backing_array_disjointness_rejects_aliasing_free_owner_and_space_ledgers", INIT_RUST)
         for token in (
             "call ap_trampoline_resources_init_validate_alias_disjoint",
             "call ap_trampoline_resources_init_validate_buffer_disjoint",

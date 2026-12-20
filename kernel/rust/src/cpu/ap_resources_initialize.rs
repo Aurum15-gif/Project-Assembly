@@ -1780,8 +1780,29 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_backing_arra
     }
 
     // SAFETY: both metadata records have checked, aligned complete extents.
-    let (cache_count, cache_capacity, cache_ranges, access_flags, access_count,
-         access_capacity, access_ranges, access_reserved) = unsafe {
+    let (
+        cache_count,
+        cache_capacity,
+        cache_ranges,
+        access_flags,
+        access_count,
+        access_capacity,
+        access_ranges,
+        access_reserved,
+        active_info,
+        cpu_info,
+        space_info,
+        space_context,
+        target_info,
+        original_active,
+        space_mappings,
+        free_ranges,
+        free_bytes,
+        owners,
+        owner_bytes,
+        call_stack,
+        call_stack_bytes,
+    ) = unsafe {
         (
             read_u32(cache_info + CACHE_POLICY_INFO_VARIABLE_COUNT),
             read_u32(cache_info + CACHE_POLICY_INFO_VARIABLE_CAPACITY),
@@ -1791,8 +1812,72 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_backing_arra
             read_u32(access_info + PAGE_ACCESS_INFO_MAPPING_CAPACITY),
             read_u64(access_info + PAGE_ACCESS_INFO_MAPPINGS_POINTER),
             read_u32(access_info + PAGE_ACCESS_INFO_RESERVED),
+            read_u64(frame + alias_frame::ACTIVE_INFO),
+            read_u64(frame + alias_frame::CPU_INFO),
+            read_u64(frame + alias_frame::SPACE_INFO),
+            read_u64(frame + alias_frame::SPACE_CONTEXT),
+            read_u64(frame + alias_frame::TARGET_INFO),
+            read_u64(frame + alias_frame::ORIGINAL_ACTIVE),
+            read_u64(frame + alias_frame::SPACE_MAPPINGS),
+            read_u64(frame + alias_frame::FREE_RANGES),
+            read_u64(frame + alias_frame::FREE_BYTES),
+            read_u64(frame + alias_frame::OWNERS),
+            read_u64(frame + alias_frame::OWNER_BYTES),
+            read_u64(frame + alias_frame::CALL_STACK_BASE),
+            read_u64(frame + alias_frame::CALL_STACK_BYTES),
         )
     };
+
+    // The target-space and allocator preflights have populated every backing
+    // span by this point. Validate metadata/control/stack separation and the
+    // pairwise mutable-array relationship before touching either registry.
+    let metadata_buffers = [
+        (active_info, INIT_PAGING_INFO_SIZE),
+        (cpu_info, ALIAS_CPU_INFO_SIZE),
+        (cache_info, INIT_CACHE_POLICY_INFO_SIZE),
+        (access_info, ALIAS_PAGE_ACCESS_INFO_SIZE),
+    ];
+    let protected_metadata = [
+        (record, ALIAS_RESOURCE_RECORD_SIZE),
+        (request, ALIAS_REQUEST_SIZE),
+        (transaction, ALIAS_MAP_TRANSACTION_SIZE),
+        (context, INIT_CONTEXT_SIZE),
+        (allocator, ALIAS_PAGE_ALLOCATOR_INFO_SIZE),
+        (space_info, SPACE_INFO_SIZE),
+        (space_context, SPACE_CONTEXT_SIZE),
+        (target_info, INIT_PAGING_INFO_SIZE),
+        (original_active, INIT_PAGING_INFO_SIZE),
+        (call_stack, call_stack_bytes),
+        (frame, ALIAS_INIT_FRAME_SIZE),
+    ];
+    let existing_arrays = [
+        (free_ranges, free_bytes),
+        (owners, owner_bytes),
+        (space_mappings, read_u64(frame + alias_frame::SPACE_MAP_BYTES)),
+    ];
+    if !metadata_ranges_are_disjoint(
+        &metadata_buffers,
+        &protected_metadata,
+        &existing_arrays,
+    ) {
+        return 0;
+    }
+    if !ranges_disjoint(free_ranges, free_bytes, owners, owner_bytes)
+        || !ranges_disjoint(
+            free_ranges,
+            free_bytes,
+            space_mappings,
+            read_u64(frame + alias_frame::SPACE_MAP_BYTES),
+        )
+        || !ranges_disjoint(
+            owners,
+            owner_bytes,
+            space_mappings,
+            read_u64(frame + alias_frame::SPACE_MAP_BYTES),
+        )
+    {
+        return 0;
+    }
 
     let Some(cache_bytes) = backing_array_bytes(
         cache_count,
@@ -1869,6 +1954,31 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_backing_arra
         write_u64(frame + alias_frame::ACCESS_BYTES, access_bytes);
     }
     1
+}
+
+/// Validate four metadata buffers against controls and backing arrays, and
+/// against each other. Fixed-size slices avoid allocation and heap use.
+fn metadata_ranges_are_disjoint(
+    metadata: &[(u64, u64)],
+    protected: &[(u64, u64)],
+    backing_arrays: &[(u64, u64)],
+) -> bool {
+    for (index, &(base, bytes)) in metadata.iter().enumerate() {
+        if !alias_range_disjoint_from_protected(base, bytes, protected) {
+            return false;
+        }
+        for &(array_base, array_bytes) in backing_arrays.iter() {
+            if !ranges_disjoint(base, bytes, array_base, array_bytes) {
+                return false;
+            }
+        }
+        for &(other_base, other_bytes) in metadata.iter().skip(index + 1) {
+            if !ranges_disjoint(base, bytes, other_base, other_bytes) {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// Return true only for nonempty, non-wrapping, half-open disjoint ranges.
@@ -3703,6 +3813,75 @@ mod tests {
             validate_space_context_snapshot(&target_pointer_mismatch),
             SPACE_INIT_STATUS_INVALID
         );
+    }
+
+    #[test]
+    fn metadata_range_validation_accepts_disjoint_buffers_and_controls() {
+        let metadata = [
+            (0x1000, 64),
+            (0x2000, 64),
+            (0x3000, 152),
+            (0x4000, 40),
+        ];
+        let protected = [
+            (0x5000, 96),
+            (0x6000, 128),
+            (0x7000, 136),
+            (0x8000, 88),
+            (0x9000, 448),
+        ];
+        let backing = [
+            (0xA000, 64),
+            (0xB000, 96),
+            (0xC000, 128),
+        ];
+        assert!(metadata_ranges_are_disjoint(&metadata, &protected, &backing));
+    }
+
+    #[test]
+    fn metadata_range_validation_rejects_control_stack_and_pairwise_overlaps() {
+        let metadata = [
+            (0x1000, 64),
+            (0x2000, 64),
+            (0x3000, 152),
+            (0x4000, 40),
+        ];
+        let protected = [(0x5000, 96), (0x6000, 4096)];
+        let backing = [(0x7000, 64)];
+
+        let mut duplicate_metadata = metadata;
+        duplicate_metadata[2] = (0x2000 + 32, 152);
+        assert!(!metadata_ranges_are_disjoint(&duplicate_metadata, &protected, &backing));
+
+        let mut overlaps_control = metadata;
+        overlaps_control[1] = (0x5000 + 16, 64);
+        assert!(!metadata_ranges_are_disjoint(&overlaps_control, &protected, &backing));
+
+        let mut overlaps_stack = metadata;
+        overlaps_stack[3] = (0x6000 + 8, 40);
+        assert!(!metadata_ranges_are_disjoint(&overlaps_stack, &protected, &backing));
+
+        let mut overlaps_backing = metadata;
+        overlaps_backing[0] = (0x7000 + 8, 64);
+        assert!(!metadata_ranges_are_disjoint(&overlaps_backing, &protected, &backing));
+
+        let mut wraps = metadata;
+        wraps[0] = (u64::MAX - 15, 64);
+        assert!(!metadata_ranges_are_disjoint(&wraps, &protected, &backing));
+    }
+
+    #[test]
+    fn backing_array_disjointness_rejects_aliasing_free_owner_and_space_ledgers() {
+        let free = (0x1000, 64);
+        let owners = (0x2000, 96);
+        let mappings = (0x3000, 120);
+        assert!(ranges_disjoint(free.0, free.1, owners.0, owners.1));
+        assert!(ranges_disjoint(free.0, free.1, mappings.0, mappings.1));
+        assert!(ranges_disjoint(owners.0, owners.1, mappings.0, mappings.1));
+        assert!(!ranges_disjoint(free.0, free.1, (0x1030), 64));
+        assert!(!ranges_disjoint(owners.0, owners.1, owners.0 + 8, 24));
+        assert!(!ranges_disjoint(mappings.0, mappings.1, 0x3000, 0));
+        assert!(!ranges_disjoint(u64::MAX - 15, 64, mappings.0, mappings.1));
     }
 
     #[test]
