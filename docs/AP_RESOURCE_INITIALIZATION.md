@@ -2,7 +2,7 @@
 
 ## Scope and activation boundary
 
-`ap_trampoline_resources_initialize` is the Rust-owned BSP post-mapping operation. Startup invokes it for each reserved AP resource set after mapping and before any AP launch operation. It accepts only a READY resource record whose mapping transaction is in the
+`ap_trampoline_resources_initialize` is the Rust-owned BSP post-mapping operation. Current startup invokes it for the first AP's resource set after mapping and before any AP launch operation. It accepts only a READY resource record whose mapping transaction is in the
 LEDGERED state. The target address space must remain inactive, unsealed, and
 not previously activated. The function does not modify that target root; it
 uses a separately proven alias in the currently active BSP root to initialize
@@ -201,7 +201,7 @@ local-label scope checker over direct branch targets in 40 kernel/boot assembly
 sources (macro bodies are excluded); this caught
 and corrected two pre-existing cross-function local-label branches. The extent
 walker source contract explicitly checks that its loop bound loads the stored
-page count rather than treating the frame offset as an immediate bound. Startup invokes the API for each reserved AP resource set but still does not enable AP execution.
+page count rather than treating the frame offset as an immediate bound. Startup invokes the API for the first AP's mapped resource set but still does not enable AP execution.
 
 
 ## Startup integration after page-table allocation
