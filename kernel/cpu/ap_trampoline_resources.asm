@@ -62,6 +62,8 @@ EXTERN ap_trampoline_resources_lifecycle_verify_retiring_root_inventory
 EXTERN ap_trampoline_resources_lifecycle_verify_root_absent_inventory
 EXTERN ap_trampoline_resources_lifecycle_verify_destroyed_space_state
 EXTERN ap_trampoline_resources_lifecycle_classify_teardown_status
+EXTERN ap_trampoline_resources_lifecycle_classify_resource_operation_status
+EXTERN ap_trampoline_resources_lifecycle_classify_bind_result
 EXTERN ap_trampoline_resources_lifecycle_dispatch_try_acquire_lock
 EXTERN ap_trampoline_resources_runtime_smoke_try_acquire_lock
 EXTERN ap_trampoline_resources_runtime_smoke_release_lock
@@ -1633,11 +1635,12 @@ ap_trampoline_resources_lifecycle_dispatch:
     call ap_trampoline_resources_allocate
     mov [rsp + 16], rax
     call .life_dispatch_release_lock
-    cmp dword [rsp + 16], AP_TRAMPOLINE_RESOURCE_STATUS_OK
+    mov edi, [rsp + 16]
+    mov esi, 1                    ; NO_SPACE is retryable for ALLOCATE
+    call ap_trampoline_resources_lifecycle_classify_resource_operation_status
+    cmp eax, 0
     je .life_dispatch_done
-    cmp dword [rsp + 16], AP_TRAMPOLINE_RESOURCE_STATUS_NO_SPACE
-    je .life_dispatch_retry
-    cmp dword [rsp + 16], AP_TRAMPOLINE_RESOURCE_STATUS_LOCK
+    cmp eax, 1
     je .life_dispatch_retry
     jmp .life_dispatch_fatal_saved
 .life_dispatch_alloc_owner_fail_locked:
@@ -1830,7 +1833,9 @@ ap_trampoline_resources_lifecycle_dispatch:
     call ap_trampoline_resources_bind
     mov [rsp + 16], rax
     call .life_dispatch_release_lock
-    cmp dword [rsp + 16], 1
+    mov edi, [rsp + 16]
+    call ap_trampoline_resources_lifecycle_classify_bind_result
+    cmp eax, 0
     jne .life_dispatch_fatal_saved
     jmp .life_dispatch_done
 
@@ -1845,9 +1850,12 @@ ap_trampoline_resources_lifecycle_dispatch:
     call ap_trampoline_resources_initialize
     mov [rsp + 16], rax
     call .life_dispatch_release_lock
-    cmp dword [rsp + 16], AP_TRAMPOLINE_RESOURCE_STATUS_OK
+    mov edi, [rsp + 16]
+    xor esi, esi                  ; NO_SPACE is not retryable for INITIALIZE
+    call ap_trampoline_resources_lifecycle_classify_resource_operation_status
+    cmp eax, 0
     je .life_dispatch_done
-    cmp dword [rsp + 16], AP_TRAMPOLINE_RESOURCE_STATUS_LOCK
+    cmp eax, 1
     je .life_dispatch_retry_saved
     jmp .life_dispatch_fatal_saved
 

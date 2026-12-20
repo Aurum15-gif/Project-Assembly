@@ -211,6 +211,37 @@ const DISPATCH_TEARDOWN_ACTION_COMPLETE: u32 = 0;
 const DISPATCH_TEARDOWN_ACTION_RETRY: u32 = 1;
 const DISPATCH_TEARDOWN_ACTION_FATAL: u32 = 2;
 
+const DISPATCH_RESOURCE_ACTION_COMPLETE: u32 = 0;
+const DISPATCH_RESOURCE_ACTION_RETRY: u32 = 1;
+const DISPATCH_RESOURCE_ACTION_FATAL: u32 = 2;
+const DISPATCH_RESOURCE_STATUS_OK: u32 = 0;
+const DISPATCH_RESOURCE_STATUS_LOCK: u32 = 3;
+const DISPATCH_RESOURCE_STATUS_NO_SPACE: u32 = 5;
+
+/// Classify ALLOCATE/INITIALIZE result codes after the mutation lock is released.
+///
+/// NO_SPACE is retryable only for ALLOCATE. INITIALIZE can retry on LOCK only.
+fn classify_resource_operation_status(status: u32, no_space_retryable: u32) -> u32 {
+    match status {
+        DISPATCH_RESOURCE_STATUS_OK => DISPATCH_RESOURCE_ACTION_COMPLETE,
+        DISPATCH_RESOURCE_STATUS_LOCK => DISPATCH_RESOURCE_ACTION_RETRY,
+        DISPATCH_RESOURCE_STATUS_NO_SPACE if no_space_retryable == 1 => {
+            DISPATCH_RESOURCE_ACTION_RETRY
+        }
+        _ => DISPATCH_RESOURCE_ACTION_FATAL,
+    }
+}
+
+/// BIND is a predicate-style API: exactly one denotes success.
+fn classify_bind_result(result: u32) -> u32 {
+    if result == 1 {
+        DISPATCH_RESOURCE_ACTION_COMPLETE
+    } else {
+        DISPATCH_RESOURCE_ACTION_FATAL
+    }
+}
+
+
 /// Classify a bounded paging-space teardown result for the lifecycle dispatcher.
 ///
 /// COMPLETE advances to the destroyed-space proof. Resumable progress and
@@ -2788,7 +2819,7 @@ unsafe fn teardown_checked(lifecycle: u64, context: u64) -> Result<(), u32> {
 
 #[cfg(not(test))]
 mod kernel {
-    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_mapping_ledger_page, classify_release_extent, verify_destroyed_space_state, classify_teardown_status, verify_allocated_resource_ownership, dispatch_try_acquire_lock, dispatch_release_lock, verify_retiring_root_inventory, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions};
+    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_mapping_ledger_page, classify_release_extent, verify_destroyed_space_state, classify_teardown_status, verify_allocated_resource_ownership, dispatch_try_acquire_lock, dispatch_release_lock, classify_bind_result, classify_resource_operation_status, verify_retiring_root_inventory, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions};
 
     /// Validate the concrete AP resource lifecycle dispatcher adapter bundle.
     ///
@@ -3038,6 +3069,23 @@ mod kernel {
     ) -> u32 {
         // SAFETY: caller supplies the live dispatcher stack slot.
         unsafe { dispatch_release_lock(lock_flag_address) }
+    }
+
+    /// Classify ALLOCATE/INITIALIZE status codes after their mutation lock is released.
+    #[no_mangle]
+    pub extern "sysv64" fn ap_trampoline_resources_lifecycle_classify_resource_operation_status(
+        status: u32,
+        no_space_retryable: u32,
+    ) -> u32 {
+        classify_resource_operation_status(status, no_space_retryable)
+    }
+
+    /// Classify the predicate-style BIND result (exactly one is success).
+    #[no_mangle]
+    pub extern "sysv64" fn ap_trampoline_resources_lifecycle_classify_bind_result(
+        result: u32,
+    ) -> u32 {
+        classify_bind_result(result)
     }
 
     /// Verify the unique retiring root descriptor against its target space.
@@ -3920,6 +3968,45 @@ mod tests {
     }
 
 
+
+
+    #[test]
+    fn resource_operation_status_classifier_preserves_allocate_and_initialize_retries() {
+        assert_eq!(
+            classify_resource_operation_status(DISPATCH_RESOURCE_STATUS_OK, 1),
+            DISPATCH_RESOURCE_ACTION_COMPLETE
+        );
+        assert_eq!(
+            classify_resource_operation_status(DISPATCH_RESOURCE_STATUS_LOCK, 1),
+            DISPATCH_RESOURCE_ACTION_RETRY
+        );
+        assert_eq!(
+            classify_resource_operation_status(DISPATCH_RESOURCE_STATUS_NO_SPACE, 1),
+            DISPATCH_RESOURCE_ACTION_RETRY
+        );
+        assert_eq!(
+            classify_resource_operation_status(DISPATCH_RESOURCE_STATUS_NO_SPACE, 0),
+            DISPATCH_RESOURCE_ACTION_FATAL
+        );
+        for status in [1, 2, 4, 6, 7, 8, u32::MAX] {
+            assert_eq!(
+                classify_resource_operation_status(status, 1),
+                DISPATCH_RESOURCE_ACTION_FATAL
+            );
+            assert_eq!(
+                classify_resource_operation_status(status, 0),
+                DISPATCH_RESOURCE_ACTION_FATAL
+            );
+        }
+    }
+
+    #[test]
+    fn bind_result_classifier_accepts_only_the_success_sentinel() {
+        assert_eq!(classify_bind_result(1), DISPATCH_RESOURCE_ACTION_COMPLETE);
+        for result in [0, 2, 3, u32::MAX] {
+            assert_eq!(classify_bind_result(result), DISPATCH_RESOURCE_ACTION_FATAL);
+        }
+    }
 
     #[test]
     fn dispatcher_lock_policy_requires_interrupts_disabled_and_tracks_ownership() {
