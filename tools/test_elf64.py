@@ -10942,5 +10942,97 @@ class RustExt4PinnedDirectoryValidatorTests(unittest.TestCase):
         malformed = struct.pack("<IHBB", 4, 0, 1, 1) + b"x" + bytes(1013)
         self.assertEqual(self._validate_block(malformed, 0), 1)
 
+class RustExt4AutomaticTimestampTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.namespace_size = 56 + 128 * (64 + 48)
+        cls.namespace = (ctypes.c_uint8 * cls.namespace_size).in_dll(
+            cls.library, "ext4_namespace"
+        )
+        cls.dirty_rows = (ctypes.c_uint8 * 128).in_dll(
+            cls.library, "ext4_snapshot_dirty_rows"
+        )
+        cls.snapshot_dirty = ctypes.c_uint8.in_dll(
+            cls.library, "kernel_user_snapshot_dirty"
+        )
+        cls.tsc_hz = ctypes.c_uint64.in_dll(cls.library, "kernel_tsc_hz")
+        cls.tsc_base = ctypes.c_uint64.in_dll(cls.library, "kernel_tsc_base")
+        cls.boot_epoch = ctypes.c_uint64.in_dll(
+            cls.library, "kernel_boot_epoch_seconds"
+        )
+        for name in (
+            "ext4_snapshot_touch_ctime",
+            "ext4_snapshot_touch_data_times",
+            "ext4_snapshot_touch_new_times",
+            "ext4_snapshot_touch_atime",
+        ):
+            function = getattr(cls.library, name)
+            function.argtypes = [ctypes.c_void_p]
+            function.restype = None
+            setattr(cls, name, function)
+
+    def setUp(self):
+        ctypes.memset(ctypes.addressof(self.namespace), 0, self.namespace_size)
+        ctypes.memset(ctypes.addressof(self.dirty_rows), 0, 128)
+        self.snapshot_dirty.value = 2
+        self.boot_epoch.value = 1_700_000_000
+        self.tsc_base.value = 0
+        self.tsc_hz.value = 1_000_000_000
+        self.row = ctypes.addressof(self.namespace) + 56
+        self.times = self.row + 128 * 64
+        self.original = (11, 12, 21, 22, 31, 32)
+        ctypes.memmove(self.times, struct.pack("<QQQQQQ", *self.original), 48)
+
+    def read_times(self):
+        return struct.unpack("<QQQQQQ", ctypes.string_at(self.times, 48))
+
+    def assert_sample(self, seconds, nanoseconds):
+        self.assertGreaterEqual(seconds, self.boot_epoch.value)
+        self.assertLess(nanoseconds, 1_000_000_000)
+
+    def test_ctime_only_updates_change_time_and_marks_only_ctime(self):
+        self.ext4_snapshot_touch_ctime(self.row)
+        atime_s, atime_ns, mtime_s, mtime_ns, ctime_s, ctime_ns = self.read_times()
+        self.assertEqual((atime_s, atime_ns, mtime_s, mtime_ns), self.original[:4])
+        self.assert_sample(ctime_s, ctime_ns)
+        self.assertEqual(self.dirty_rows[0], 0x10)
+
+    def test_data_changes_update_mtime_and_ctime_with_both_dirty_bits(self):
+        self.ext4_snapshot_touch_data_times(self.row)
+        atime_s, atime_ns, mtime_s, mtime_ns, ctime_s, ctime_ns = self.read_times()
+        self.assertEqual((atime_s, atime_ns), self.original[:2])
+        self.assert_sample(mtime_s, mtime_ns)
+        self.assert_sample(ctime_s, ctime_ns)
+        self.assertEqual(self.dirty_rows[0], 0x30)
+
+    def test_new_rows_receive_all_three_times(self):
+        self.ext4_snapshot_touch_new_times(self.row)
+        values = self.read_times()
+        for index in (0, 2, 4):
+            self.assert_sample(values[index], values[index + 1])
+        self.assertEqual(self.dirty_rows[0], 0x30)
+
+    def test_access_only_updates_atime_without_dirtying_snapshot(self):
+        self.ext4_snapshot_touch_atime(self.row)
+        atime_s, atime_ns, mtime_s, mtime_ns, ctime_s, ctime_ns = self.read_times()
+        self.assert_sample(atime_s, atime_ns)
+        self.assertEqual((mtime_s, mtime_ns, ctime_s, ctime_ns), self.original[2:])
+        self.assertEqual(self.dirty_rows[0], 0)
+
+    def test_unavailable_clock_and_invalid_row_leave_state_unchanged(self):
+        self.tsc_hz.value = 0
+        before = self.read_times()
+        self.ext4_snapshot_touch_new_times(self.row)
+        self.assertEqual(self.read_times(), before)
+        self.assertEqual(self.dirty_rows[0], 0)
+        self.tsc_hz.value = 1_000_000_000
+        self.ext4_snapshot_touch_ctime(self.row + 1)
+        self.assertEqual(self.read_times(), before)
+        self.assertEqual(self.dirty_rows[0], 0)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
