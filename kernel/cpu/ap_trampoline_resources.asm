@@ -59,6 +59,7 @@ EXTERN ap_trampoline_resources_lifecycle_validate_dispatch_adapter
 EXTERN ap_trampoline_resources_lifecycle_invoke_launch_state_proof
 EXTERN ap_trampoline_resources_lifecycle_verify_unmap_page_state
 EXTERN ap_trampoline_resources_lifecycle_verify_map_ledger_page
+EXTERN ap_trampoline_resources_lifecycle_invoke_map_verify_page
 EXTERN ap_trampoline_resources_lifecycle_verify_retiring_root_inventory
 EXTERN ap_trampoline_resources_lifecycle_advance
 EXTERN ap_trampoline_resources_lifecycle_validate_step
@@ -1787,20 +1788,20 @@ ap_trampoline_resources_lifecycle_dispatch:
     add rdx, rax
     jc .life_dispatch_fatal
     mov r11, rdx
+    mov [rsp + 8], rsi
     mov rdi, rsi
     mov rsi, r11
     mov edx, PAGE_OWNER_AP_STACK
     call .life_dispatch_verify_ledger_page
     cmp eax, 1
     jne .life_dispatch_fatal
-    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
-    mov rdi, [rdx + PAGING_SPACE_CONTEXT.target_paging_info]
-    mov rdx, r11
-    mov ecx, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
-    mov r8, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_adapter_context]
-    mov r8, [r8 + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.cookie]
-    mov r9, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_adapter_context]
-    call qword [r9 + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.verify_page]
+    mov rdi, r12
+    mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
+    mov rsi, [rsi + PAGING_SPACE_CONTEXT.target_paging_info]
+    mov rdx, [rsp + 8]          ; exact virtual page
+    mov rcx, r11                ; exact physical page
+    mov r8d, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
+    call ap_trampoline_resources_lifecycle_invoke_map_verify_page
     cmp eax, AP_TRAMPOLINE_MAP_ADAPTER_VERIFY_PRESENT
     jne .life_dispatch_fatal
     inc qword [rsp + 0]
@@ -1824,19 +1825,20 @@ ap_trampoline_resources_lifecycle_dispatch:
     add rdx, rax
     jc .life_dispatch_fatal
     mov r11, rdx
+    mov [rsp + 8], rsi
     mov rdi, rsi
     mov rsi, r11
     mov edx, PAGE_OWNER_AP_CPU_LOCAL
     call .life_dispatch_verify_ledger_page
     cmp eax, 1
     jne .life_dispatch_fatal
-    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
-    mov rdi, [rdx + PAGING_SPACE_CONTEXT.target_paging_info]
-    mov rdx, r11
-    mov ecx, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
-    mov r9, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_adapter_context]
-    mov r8, [r9 + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.cookie]
-    call qword [r9 + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.verify_page]
+    mov rdi, r12
+    mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
+    mov rsi, [rsi + PAGING_SPACE_CONTEXT.target_paging_info]
+    mov rdx, [rsp + 8]          ; exact virtual page
+    mov rcx, r11                ; exact physical page
+    mov r8d, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
+    call ap_trampoline_resources_lifecycle_invoke_map_verify_page
     cmp eax, AP_TRAMPOLINE_MAP_ADAPTER_VERIFY_PRESENT
     jne .life_dispatch_fatal
     inc qword [rsp + 0]

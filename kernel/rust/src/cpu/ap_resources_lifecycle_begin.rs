@@ -268,6 +268,7 @@ mod dispatch_adapter {
 mod dispatch_map_adapter {
     pub const MAP_PAGE: u64 = 0;
     pub const VERIFY_PAGE: u64 = 8;
+    pub const COOKIE: u64 = 16;
     pub const UNMAP_CONTEXT: u64 = 24;
     pub const FLAGS: u64 = 32;
     pub const RESERVED: u64 = 36;
@@ -1220,6 +1221,7 @@ pub unsafe fn validate_dispatch_adapter(
             || r32(map_adapter + dispatch_map_adapter::RESERVED) != 0
             || r64(map_adapter + dispatch_map_adapter::MAP_PAGE) == 0
             || r64(map_adapter + dispatch_map_adapter::VERIFY_PAGE) == 0
+            || r64(map_adapter + dispatch_map_adapter::COOKIE) == 0
             || r64(map_adapter + dispatch_map_adapter::UNMAP_CONTEXT) != unmap_context
         {
             return STATUS_INVALID;
@@ -1289,6 +1291,78 @@ pub unsafe fn validate_dispatch_adapter(
 /// # Safety
 /// The space-info record and its mapping storage must be resident and stable.
 /// The caller must have validated the paging-space pair and mapping ledger.
+
+
+/// Invoke the adapter's independent post-commit page verifier.
+///
+/// The callback ABI is (target PAGING_INFO, VA, PA, map flags, cookie).
+///
+/// # Safety
+/// The adapter callback must be a valid executable kernel function with the
+/// documented SysV64 ABI and must remain resident throughout this call.
+#[cfg(not(test))]
+pub unsafe fn invoke_map_verify_page(
+    adapter: u64,
+    target: u64,
+    virtual_address: u64,
+    physical_address: u64,
+    map_flags: u32,
+) -> u32 {
+    const REQUIRED_MAP_FLAGS: u32 = 5; // WRITE | NX
+    if adapter == 0
+        || adapter & 15 != 0
+        || adapter.checked_add(DISPATCH_ADAPTER_SIZE).is_none()
+        || target == 0
+        || target & 7 != 0
+        || target.checked_add(64).is_none()
+        || virtual_address & (PAGE - 1) != 0
+        || physical_address == 0
+        || physical_address & (PAGE - 1) != 0
+        || map_flags != REQUIRED_MAP_FLAGS
+    {
+        return 2;
+    }
+
+    // SAFETY: the adapter is a trusted live record. Validate its map callback
+    // context and confirm that the target is the same root bound by space_context.
+    unsafe {
+        let map_adapter = r64(adapter + dispatch_adapter::MAP_ADAPTER_CONTEXT);
+        let space_info = r64(adapter + dispatch_adapter::SPACE_INFO);
+        let space_context = r64(adapter + dispatch_adapter::SPACE_CONTEXT);
+        if map_adapter == 0
+            || map_adapter & 7 != 0
+            || map_adapter.checked_add(40).is_none()
+            || space_info == 0
+            || space_info & 7 != 0
+            || space_info.checked_add(SPACE_SIZE).is_none()
+            || space_context == 0
+            || space_context & 7 != 0
+            || space_context.checked_add(DISPATCH_SPACE_CONTEXT_SIZE).is_none()
+            || !ranges_disjoint(adapter, DISPATCH_ADAPTER_SIZE, map_adapter, 40)
+            || !ranges_disjoint(adapter, DISPATCH_ADAPTER_SIZE, target, 64)
+            || !ranges_disjoint(adapter, DISPATCH_ADAPTER_SIZE, space_info, SPACE_SIZE)
+            || !ranges_disjoint(adapter, DISPATCH_ADAPTER_SIZE, space_context, DISPATCH_SPACE_CONTEXT_SIZE)
+            || !ranges_disjoint(target, 64, map_adapter, 40)
+            || !ranges_disjoint(target, 64, space_info, SPACE_SIZE)
+            || !ranges_disjoint(target, 64, space_context, DISPATCH_SPACE_CONTEXT_SIZE)
+            || !ranges_disjoint(space_info, SPACE_SIZE, space_context, DISPATCH_SPACE_CONTEXT_SIZE)
+            || r64(space_context + DISPATCH_SPACE_CONTEXT_TARGET_PAGING_INFO) != target
+        {
+            return 2;
+        }
+
+        let callback_address = r64(map_adapter + dispatch_map_adapter::VERIFY_PAGE);
+        let cookie = r64(map_adapter + dispatch_map_adapter::COOKIE);
+        if callback_address == 0 || cookie == 0 {
+            return 2;
+        }
+
+        // SAFETY: dispatch preflight binds this callback to the trusted adapter.
+        let callback: unsafe extern "sysv64" fn(u64, u64, u64, u32, u64) -> u32 =
+            core::mem::transmute(callback_address as usize);
+        callback(target, virtual_address, physical_address, map_flags, cookie)
+    }
+}
 
 /// Prove one exact single-page AP mapping row in a previously validated ledger.
 ///
@@ -2204,7 +2278,7 @@ unsafe fn teardown_checked(lifecycle: u64, context: u64) -> Result<(), u32> {
 
 #[cfg(not(test))]
 mod kernel {
-    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, verify_mapping_ledger_page, verify_retiring_root_inventory, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions};
+    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_mapping_ledger_page, verify_retiring_root_inventory, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions};
 
     /// Validate the concrete AP resource lifecycle dispatcher adapter bundle.
     ///
@@ -2322,6 +2396,22 @@ mod kernel {
                 lifecycle, record, request, transaction, space, operation,
             )
         }
+    }
+
+    /// Invoke the trusted AP map adapter's independent page verifier.
+    ///
+    /// # Safety
+    /// The callback must be a valid executable SysV64 kernel function.
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_invoke_map_verify_page(
+        adapter: u64,
+        target: u64,
+        virtual_address: u64,
+        physical_address: u64,
+        map_flags: u32,
+    ) -> u32 {
+        // SAFETY: the helper validates the adapter, context and target records.
+        unsafe { invoke_map_verify_page(adapter, target, virtual_address, physical_address, map_flags) }
     }
 
     /// Verify exactly one AP resource page in the already-validated mapping ledger.
@@ -2650,6 +2740,7 @@ mod tests {
             let teardown_context = addr(&fixture.teardown_context.0);
             let finalize_context = addr(&fixture.finalize_context.0);
             let apic_info = addr(&fixture.apic_info.0);
+            set64(&mut fixture.space_context.0, DISPATCH_SPACE_CONTEXT_TARGET_PAGING_INFO, 0x9000);
             let root_descriptors = addr(&fixture.root_descriptors.0);
             let paging_info = addr(&fixture.paging_info.0);
 
@@ -2704,6 +2795,7 @@ mod tests {
             set64(&mut fixture.map_adapter.0, dispatch_map_adapter::VERIFY_PAGE, 0x2220);
             set64(&mut fixture.map_adapter.0, dispatch_map_adapter::UNMAP_CONTEXT, unmap_context);
             set32(&mut fixture.map_adapter.0, dispatch_map_adapter::FLAGS, DISPATCH_MAP_ADAPTER_VALID);
+            set64(&mut fixture.map_adapter.0, dispatch_map_adapter::COOKIE, 0xCAFE_BABE);
             set32(&mut fixture.unmap_context.0, dispatch_unmap_context::SPACE_CONTEXT, 0);
             set64(&mut fixture.unmap_context.0, dispatch_unmap_context::SPACE_CONTEXT, space_context);
             set32(&mut fixture.unmap_context.0, dispatch_unmap_context::FLAGS, DISPATCH_UNMAP_CONTEXT_VALID);
@@ -3002,6 +3094,74 @@ mod tests {
             },
             2
         );
+    }
+
+
+    unsafe extern "sysv64" fn map_verify_callback_receives_expected(
+        target: u64,
+        virtual_address: u64,
+        physical_address: u64,
+        flags: u32,
+        cookie: u64,
+    ) -> u32 {
+        u32::from(
+            target == 0x9000
+                && virtual_address == 0xFFFF_C000_0000_1000
+                && physical_address == 0xA000
+                && flags == 5
+                && cookie == 0xCAFE_BABE,
+        )
+    }
+
+    unsafe extern "sysv64" fn map_verify_callback_conflict(
+        _target: u64,
+        _virtual_address: u64,
+        _physical_address: u64,
+        _flags: u32,
+        _cookie: u64,
+    ) -> u32 {
+        2
+    }
+
+    #[test]
+    fn map_verify_callback_receives_exact_target_virtual_physical_flags_and_cookie() {
+        let mut fixture=DispatchFixture::good();
+        let adapter=addr(&fixture.adapter.0);
+        let target=0x9000;
+        set64(&mut fixture.map_adapter.0,
+            dispatch_map_adapter::VERIFY_PAGE,
+            map_verify_callback_receives_expected as usize as u64);
+        assert_eq!(
+            unsafe {
+                invoke_map_verify_page(adapter, target, 0xFFFF_C000_0000_1000, 0xA000, 5)
+            },
+            1
+        );
+        set64(&mut fixture.map_adapter.0,
+            dispatch_map_adapter::VERIFY_PAGE,
+            map_verify_callback_conflict as usize as u64);
+        assert_eq!(
+            unsafe {
+                invoke_map_verify_page(adapter, target, 0xFFFF_C000_0000_1000, 0xA000, 5)
+            },
+            2
+        );
+    }
+
+    #[test]
+    fn map_verify_callback_rejects_missing_context_callback_cookie_and_bad_extents() {
+        let mut fixture=DispatchFixture::good();
+        let adapter=addr(&fixture.adapter.0);
+        set64(&mut fixture.map_adapter.0, dispatch_map_adapter::VERIFY_PAGE, 0);
+        assert_eq!(unsafe { invoke_map_verify_page(adapter, 0x9000, 0x4000, 0xA000, 5) }, 2);
+        set64(&mut fixture.map_adapter.0,
+            dispatch_map_adapter::VERIFY_PAGE,
+            map_verify_callback_receives_expected as usize as u64);
+        set64(&mut fixture.map_adapter.0, dispatch_map_adapter::COOKIE, 0);
+        assert_eq!(unsafe { invoke_map_verify_page(adapter, 0x9000, 0x4000, 0xA000, 5) }, 2);
+        set64(&mut fixture.map_adapter.0, dispatch_map_adapter::COOKIE, 0xCAFE_BABE);
+        assert_eq!(unsafe { invoke_map_verify_page(adapter, 0, 0x4000, 0xA000, 5) }, 2);
+        assert_eq!(unsafe { invoke_map_verify_page(adapter, 0x9000, 0x4000, 0xA000, 1) }, 2);
     }
 
     #[test]
