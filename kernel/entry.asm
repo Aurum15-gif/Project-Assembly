@@ -91,6 +91,7 @@ EXTERN kernel_user_fd_acquire
 EXTERN kernel_user_fd_release
 EXTERN kernel_user_caps_load
 EXTERN ext4_node_permission
+EXTERN ext4_mutation_permission
 EXTERN time_calibrate_tsc
 EXTERN time_read_rtc
 EXTERN kernel_tsc_hz
@@ -11961,40 +11962,7 @@ kernel_enter_user_smoke:
 ; and store the rate. Leaves kernel_tsc_hz zero when the PIT never fires.
 ; Check parent write/search access and sticky-directory ownership before
 ; ext4 namespace mutations. The effective capability snapshot is Rust-owned.
-ext4_mutation_permission:
-    push rdi
-    push rsi
-    sub rsp, 8
-    mov esi, 3
-    xor edx, edx
-    call ext4_node_permission
-    add rsp, 8
-    pop rsi
-    pop rdi
-    test rax, rax
-    jnz .done
-    test rsi, rsi
-    jz .done
-    test dword [rdi + EXT4_NODE.mode], 0o1000
-    jz .done
-    mov ecx, [rel kernel_user_fsids]
-    cmp ecx, [rdi + EXT4_NODE.uid]
-    je .done
-    cmp ecx, [rsi + EXT4_NODE.uid]
-    je .done
-    sub rsp, 8
-    call kernel_user_caps_load
-    add rsp, 8
-    bt rax, LINUX_CAP_FOWNER
-    jc .allowed
-    mov rax, -LINUX_EPERM
-    ret
-.allowed:
-    xor eax, eax
-.done:
-    ret
-
-; ext4_node_permission is provided by kernel/rust/src/fs/ext4_permissions.rs.
+; ext4_mutation_permission and ext4_node_permission are Rust-owned.
 
 ; Reclaim at the boundary, never during a multi-row syscall. No I/O.
 ; Keep two slots available for source/destination lookup or creation.
