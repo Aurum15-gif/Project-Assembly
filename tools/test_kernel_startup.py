@@ -12,7 +12,6 @@ DESCRIPTORS = (ROOT / "kernel" / "arch" / "x86_64" / "descriptors.asm").read_tex
 TRANSITION_ABI = (ROOT / "include" / "transition_state.inc").read_text(encoding="utf-8")
 ELF64_ABI = (ROOT / "include" / "elf64.inc").read_text(encoding="utf-8")
 ELF64_ASM = (ROOT / "kernel" / "elf64.asm").read_text(encoding="utf-8")
-ALLOCATOR = (ROOT / "kernel" / "mm" / "page_allocator.asm").read_text(encoding="utf-8")
 
 
 class KernelStartupContractTests(unittest.TestCase):
@@ -204,7 +203,7 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("serial_page_allocator_runtime_smoke_failed", entry[smoke:access])
 
     def test_allocator_runtime_smoke_is_owned_by_rust_and_keeps_its_boot_gate(self) -> None:
-        self.assertIn("EXTERN page_allocator_runtime_smoke", ALLOCATOR)
+        self.assertIn('pub unsafe extern "sysv64" fn page_allocator_runtime_smoke', (ROOT / "kernel/rust/src/mm/allocator_claim.rs").read_text(encoding="utf-8"))
         allocator_rust = (ROOT / "kernel/rust/src/mm/allocator_claim.rs").read_text(encoding="utf-8")
         for token in (
             'pub unsafe extern "sysv64" fn page_allocator_runtime_smoke',
