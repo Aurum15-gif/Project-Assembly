@@ -717,7 +717,13 @@ struct HostMappingAllocation {
 type HostTableAllocate = unsafe extern "sysv64" fn(u32, u64) -> HostMappingAllocation;
 type HostTableRelease = unsafe extern "sysv64" fn(u64, u32, u64) -> u32;
 type HostTargetValidator = unsafe extern "sysv64" fn(u64, u32, u64) -> u32;
-type HostMappingTargetValidator = unsafe extern "sysv64" fn(u64, u32, u32, u64) -> u32;
+type HostMappingTargetValidator = unsafe extern "sysv64" fn(u64, u32, u64, u64) -> u32;
+
+fn host_mapping_canonical(address: u64, bits: u32) -> bool {
+    if bits != 48 && bits != 57 { return false; }
+    let shift = 64 - bits;
+    (((address << shift) as i64) >> shift) as u64 == address
+}
 type HostWritableAlias = unsafe extern "sysv64" fn(u64, u64) -> u64;
 
 unsafe fn host_mapping_leaf_find(virtual_address: u64) -> Option<usize> {
@@ -948,6 +954,9 @@ pub extern "sysv64" fn paging_space_register_verified(
             let target = core::ptr::read(context.target_paging_info as *const crate::records::PagingInfo);
             if target.flags & 1 == 0 || !((target.virtual_address_bits == 48 && target.level_count == 4)
                 || (target.virtual_address_bits == 57 && target.level_count == 5))
+                || !host_mapping_canonical(request.virtual_base, target.virtual_address_bits)
+                || !host_mapping_canonical(end - 1, target.virtual_address_bits)
+                || (pa_end - 1) >> target.physical_address_bits != 0
             { return 27; }
             let validate: HostMappingTargetValidator = core::mem::transmute(context.target_validator);
             let mut insert = info.mapping_count;
@@ -967,7 +976,7 @@ pub extern "sysv64" fn paging_space_register_verified(
             for index in 0..request.page_count {
                 let va = request.virtual_base + index * 4096;
                 let pa = request.physical_base + index * 4096;
-                if validate(pa, request.owner_id, request.map_flags, context.target_cookie) != 1 {
+                if validate(pa, request.owner_id, u64::from(request.map_flags), context.target_cookie) != 1 {
                     return 32;
                 }
                 let mut walk = crate::records::PagingResult::default();
@@ -1052,7 +1061,7 @@ pub extern "sysv64" fn paging_space_unmap_page(
                 Some(v) => v, None => return 36,
             };
             let target_validate: HostMappingTargetValidator = core::mem::transmute(context.target_validator);
-            if target_validate(physical, owner, row.map_flags, context.target_cookie) != 1 { return 32; }
+            if target_validate(physical, owner, u64::from(row.map_flags), context.target_cookie) != 1 { return 32; }
             let mut walk = crate::records::PagingResult::default();
             if paging_walk_virtual(context.target_paging_info, virtual_address,
                 paging_space_checked_table_resolver as usize as u64, unmap.space_context,
