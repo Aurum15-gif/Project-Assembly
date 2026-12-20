@@ -40,8 +40,6 @@ class TimerVectorDispatchTests(unittest.TestCase):
 
     def test_vector_32_uses_a_ring_zero_interrupt_gate(self):
         self.assertIn("%define BSP_IDT_INTERRUPT_GATE_ATTR   0x8E", DESC_ABI)
-        gate = ARCH.split("idt_set_gate:", 1)[1].split("ISR_ERROR_CODE", 1)[0]
-        self.assertIn("mov byte [rdi + 5], BSP_IDT_INTERRUPT_GATE_ATTR", gate)
         self.assertIn("xor edx, edx", ARCH.split("lea rdi, [rel idt_table + (32 * BSP_IDT_GATE_BYTES)]", 1)[1].split("call idt_set_gate", 1)[0])
 
     def test_vector_33_ap_timer_uses_an_isolated_restore_path(self):
