@@ -1714,7 +1714,7 @@ mod tests {
                 ..MemoryRange::default()
             },
         ];
-        let memory_map = MemoryMapInfo {
+        let mut memory_map = MemoryMapInfo {
             flags: MEMORY_MAP_FLAG_VALID,
             descriptor_count: memory_ranges.len() as u32,
             stored_count: memory_ranges.len() as u32,
