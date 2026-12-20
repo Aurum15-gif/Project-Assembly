@@ -22,6 +22,8 @@ pub const STATUS_INVALID: u32 = 1;
 pub const STATUS_STATE: u32 = 2;
 pub const STATUS_CONTEXT: u32 = 3;
 pub const STATUS_GENERATION: u32 = 7;
+pub const STATUS_LOCK: u32 = 3;
+pub const STATUS_MAP_UNCERTAIN: u32 = 11;
 pub const STATUS_RETRY: u32 = 4;
 pub const STATUS_UNCERTAIN: u32 = 5;
 pub const STATUS_FATAL: u32 = 6;
@@ -3790,7 +3792,7 @@ fn callback_registers_from_simple_status(
 
 #[cfg(not(test))]
 mod kernel {
-    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, classify_bind_result, classify_resource_operation_status, classify_locked_resource_callback_result, classify_allocate_dispatch_result, dispatch_try_acquire_lock, dispatch_release_lock, lifecycle_step, select_map_dispatch_action, classify_map_transaction_result_state, map_dispatch_callback_result, verify_allocated_resource_ownership, invoke_launch_state_proof, verify_unmap_page_state, classify_unmap_page_transition, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_map_completion_pages, classify_release_extent, verify_destroyed_space_state, classify_teardown_status, verify_allocated_resource_ownership, dispatch_interrupts_disabled, dispatch_try_acquire_lock, dispatch_release_lock, classify_bind_result, classify_resource_operation_status, classify_map_transaction_result, classify_root_retire_failure, release_ap_owned_extent, verify_retiring_root_inventory, classify_unmap_page_transition, verify_mapping_ledger_page, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions, verify_root_absent_from_inventory, verify_step_context_snapshot, invoke_launch_state_proof};
+    use super::*
 
     /// Concrete lifecycle callback for the durable coordinator.
     ///
