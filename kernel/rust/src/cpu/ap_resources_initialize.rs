@@ -608,6 +608,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_allocator_co
         || !extents_disjoint(request, ALIAS_REQUEST_SIZE, context, INIT_CONTEXT_SIZE)
         || !extents_disjoint(transaction, ALIAS_MAP_TRANSACTION_SIZE, context, INIT_CONTEXT_SIZE)
     {
+        ap_trampoline_resources_init_debug_set_stage(21);
         return ALLOCATOR_CONTEXT_STATUS_INVALID;
     }
 
@@ -620,15 +621,25 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_allocator_co
             read_u64(frame + alias_frame::CALL_STACK_BYTES),
         )
     };
-    if !valid_extent(allocator, ALIAS_PAGE_ALLOCATOR_INFO_SIZE, 8)
-        || !valid_extent(caller_stack_base, caller_stack_bytes, 16)
-        || !extents_disjoint(allocator, ALIAS_PAGE_ALLOCATOR_INFO_SIZE, record, ALIAS_RESOURCE_RECORD_SIZE)
+    if !valid_extent(allocator, ALIAS_PAGE_ALLOCATOR_INFO_SIZE, 8) {
+        ap_trampoline_resources_init_debug_set_stage(22);
+        return ALLOCATOR_CONTEXT_STATUS_INVALID;
+    }
+    if !valid_extent(caller_stack_base, caller_stack_bytes, 16) {
+        ap_trampoline_resources_init_debug_set_stage(23);
+        return ALLOCATOR_CONTEXT_STATUS_INVALID;
+    }
+    if !extents_disjoint(allocator, ALIAS_PAGE_ALLOCATOR_INFO_SIZE, record, ALIAS_RESOURCE_RECORD_SIZE)
         || !extents_disjoint(allocator, ALIAS_PAGE_ALLOCATOR_INFO_SIZE, request, ALIAS_REQUEST_SIZE)
         || !extents_disjoint(allocator, ALIAS_PAGE_ALLOCATOR_INFO_SIZE, transaction, ALIAS_MAP_TRANSACTION_SIZE)
         || !extents_disjoint(allocator, ALIAS_PAGE_ALLOCATOR_INFO_SIZE, context, INIT_CONTEXT_SIZE)
         || !extents_disjoint(allocator, ALIAS_PAGE_ALLOCATOR_INFO_SIZE, frame, ALIAS_INIT_FRAME_SIZE)
-        || !extents_disjoint(allocator, ALIAS_PAGE_ALLOCATOR_INFO_SIZE, caller_stack_base, caller_stack_bytes)
     {
+        ap_trampoline_resources_init_debug_set_stage(24);
+        return ALLOCATOR_CONTEXT_STATUS_INVALID;
+    }
+    if !extents_disjoint(allocator, ALIAS_PAGE_ALLOCATOR_INFO_SIZE, caller_stack_base, caller_stack_bytes) {
+        ap_trampoline_resources_init_debug_set_stage(25);
         return ALLOCATOR_CONTEXT_STATUS_INVALID;
     }
 
@@ -639,7 +650,13 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_allocator_co
             read_u64(allocator + PAGE_ALLOCATOR_INFO_GENERATION),
         )
     };
-    validate_allocator_snapshot(flags, generation, claimed_generation)
+    let status = validate_allocator_snapshot(flags, generation, claimed_generation);
+    if status == ALLOCATOR_CONTEXT_STATUS_INVALID {
+        ap_trampoline_resources_init_debug_set_stage(26);
+    } else if status == ALLOCATOR_CONTEXT_STATUS_GENERATION {
+        ap_trampoline_resources_init_debug_set_stage(27);
+    }
+    status
 }
 
 const RESOURCE_STATE_READY: u32 = 2;
