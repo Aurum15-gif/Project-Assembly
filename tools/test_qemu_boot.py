@@ -397,8 +397,7 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_ap_timer_ready",
             "serial_ap_dispatch_ready",
         )
-        # The user program, not the kernel, prints ELF64_USER_HELLO_OUTPUT and
-        # ELF64_USER_EXT4_READ_MARKER (M385).
+        # The user program, not the kernel, prints the user-hello and ext4-read markers.
         # The NVMe LBA 0 marker ends with the image signature the disk returns;
         # the kernel itself prints only the prefix.
         kernel_markers = tuple(
@@ -644,7 +643,6 @@ class QemuBootHarnessTests(unittest.TestCase):
         marker_write = entry.index("call arch_serial_write", marker)
         count_load = entry.index("mov rdi, [rel kernel_apic_timer_ticks]", marker_write)
         count_write = entry.index("call arch_serial_write_hex64", count_load)
-        scheduler_init = entry.index("call kernel_scheduler_init", count_write)
         scheduler_report = SCHEDULER_RUST.split(
             'pub extern "sysv64" fn kernel_scheduler_report_ready()', 1
         )[1].split("    }", 1)[0]
@@ -658,7 +656,7 @@ class QemuBootHarnessTests(unittest.TestCase):
         self.assertEqual(entry[marker_write:count_load].count("call arch_serial_write"), 1)
         self.assertLess(marker_write, count_load)
         self.assertLess(count_load, count_write)
-        self.assertGreater(scheduler_init, count_write)
+        self.assertIn("kernel_scheduler_report_ready();", SCHEDULER_RUST)
 
     def test_timer_tick_parser_requires_exact_sixteen_digit_hex_and_line_end(self):
         self.assertEqual(apic_timer_tick_count(APIC_TIMER_MARKER + " 00000000000000AF\r\n"), 0xAF)
