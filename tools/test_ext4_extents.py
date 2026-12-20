@@ -364,6 +364,9 @@ class Ext4InodeMapAdapterTests(unittest.TestCase):
         cls.map_block = cls.library.ext4_inode_map_block
         cls.map_block.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
         cls.map_block.restype = ctypes.c_int64
+        cls.first_block_legacy = cls.library.rust_test_ext4_inode_first_block
+        cls.first_block_legacy.argtypes = [ctypes.c_void_p]
+        cls.first_block_legacy.restype = ctypes.c_uint64
         cls.block_count = ctypes.c_uint64.in_dll(cls.library, "ext4_block_count")
         cls.block_size = ctypes.c_uint32.in_dll(cls.library, "ext4_block_size")
         cls.child = (ctypes.c_uint8 * 4096).in_dll(
@@ -386,6 +389,10 @@ class Ext4InodeMapAdapterTests(unittest.TestCase):
         inode = self.inode_for(root)
         return self.map_block(ctypes.addressof(inode), logical)
 
+    def first_block(self, root: bytes) -> int:
+        inode = self.inode_for(root)
+        return self.first_block_legacy(ctypes.addressof(inode))
+
     def test_leaf_mapping_hole_and_filesystem_geometry(self):
         root = node(0, (3, 2, 100))
         self.assertEqual(self.lookup(root, 3), 100)
@@ -397,6 +404,37 @@ class Ext4InodeMapAdapterTests(unittest.TestCase):
         self.block_count.value = MAX_BLOCKS
         self.block_size.value = 512
         self.assertEqual(self.lookup(root, 3), -1)
+
+    def test_legacy_rax_entry_maps_logical_zero_and_fails_closed(self):
+        mapped = node(0, (0, 2, 100))
+        self.assertEqual(
+            self.first_block(mapped),
+            linux_ext4_first_extent_block(mapped, block_count=MAX_BLOCKS, block_size=4096),
+        )
+
+        hole = node(0, (1, 2, 101))
+        self.assertLess(
+            linux_ext4_first_extent_block(hole, block_count=MAX_BLOCKS, block_size=4096),
+            0,
+        )
+        self.assertEqual(self.first_block(hole), 0)
+        self.assertEqual(self.first_block(node(0)), 0)
+        self.assertEqual(self.first_block_legacy(None), 0)
+
+        self.block_count.value = 100
+        self.assertEqual(self.first_block(mapped), 0)
+
+    def test_legacy_rax_entry_uses_the_cached_index_callback(self):
+        child = node(0, (0, 2, 111), size=4096)
+        ctypes.memmove(self.child, child, len(child))
+        root = node(1, (0, 20))
+        expected = linux_ext4_first_extent_block(
+            root,
+            block_count=MAX_BLOCKS,
+            block_size=4096,
+            read_block={20: child}.__getitem__,
+        )
+        self.assertEqual(self.first_block(root), expected)
 
     def test_index_read_uses_the_cached_callback(self):
         child = node(0, (3, 2, 100), size=4096)
