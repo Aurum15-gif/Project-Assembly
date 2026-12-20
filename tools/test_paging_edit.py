@@ -370,7 +370,6 @@ def run() -> None:
     assert large_plan.indices[2] == ((large_virtual >> 21) & 0x1FF)
 
     # If the PD itself is missing, exactly one PD page must be constructed.
-    missing_pd_entries = table()
     missing_pdpt_entries = table()
     missing_pdpt_entries[(large_virtual >> 30) & 0x1FF] = 0
     missing_pdpt_tables = {root_alias: root_entries, pdpt_alias: missing_pdpt_entries}

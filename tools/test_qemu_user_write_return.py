@@ -9,7 +9,6 @@ from pathlib import Path
 from qemu_boot_test import (
     ELF64_CPL3_READY_MARKER,
     ELF64_USER_HELLO_OUTPUT,
-    ELF64_USER_HELLO_READY_MARKER,
     ELF64_USER_STACK_READY_MARKER,
     FATAL_MARKERS,
 )

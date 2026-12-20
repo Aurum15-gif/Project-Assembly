@@ -157,12 +157,12 @@ def claim(state: Allocator, base: int, pages: int, owner_id: int) -> bool:
         return fail(ERR_NOT_FREE)
 
     index = -1
-    old_base = old_end = old_pages = 0
+    old_base = old_end = 0
     for i, (free_base, free_pages) in enumerate(state.free):
         free_end = free_base + free_pages * PAGE_SIZE
         if base >= free_base and end <= free_end:
             index = i
-            old_base, old_end, old_pages = free_base, free_end, free_pages
+            old_base, old_end = free_base, free_end
             break
     if index < 0:
         return fail(ERR_NOT_FREE)

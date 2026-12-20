@@ -6,16 +6,13 @@ import argparse
 import os
 from pathlib import Path
 import shutil
-import signal
 import socket
 import subprocess
-import sys
 import tempfile
 import time
 
 from ovmf_firmware import are_distinct_files, resolve_ovmf_pair
 from qemu_boot_test import (
-    BOOT_PROGRESS_MARKERS,
     FATAL_MARKERS,
     READY_MARKER,
     _read_log,

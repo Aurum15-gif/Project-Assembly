@@ -4,9 +4,8 @@ from dataclasses import dataclass, replace
 from typing import Callable
 
 from test_paging_edit import (
-    Context, Plan, PlanError, plan_map_4k, build_path, table, canonical,
-    MAP_WRITE, MAP_NX, PRESENT, WRITABLE, USER, NX,
-    PLAN_VALID, PLAN_MISSING,
+    Context, Plan, plan_map_4k, build_path, table, canonical,
+    MAP_WRITE, MAP_NX, PRESENT, WRITABLE, USER, PLAN_VALID,
 )
 
 PLAN_COMMITTED = 1 << 2

@@ -13,8 +13,6 @@ from ap_resource_lifecycle import (
     Outcome,
     Phase,
     Status,
-    TEARDOWN,
-    VALID,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
