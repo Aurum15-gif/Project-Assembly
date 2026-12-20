@@ -974,3 +974,332 @@ pub unsafe extern "sysv64" fn page_allocator_release(
     unsafe { core::ptr::write(info_address as *mut AllocatorInfo, info) };
     1
 }
+
+
+const OWNER_GENERIC: u32 = 5;
+const OWNER_DRIVER: u32 = 4;
+const ERROR_OWNER_MISMATCH: u32 = 8;
+const SMOKE_OUTPUT_SENTINEL: u64 = 0xA55A_3CC3_F00D_BAAD;
+
+#[derive(Clone, Copy)]
+struct AllocatorSmokeSnapshot {
+    free_pages: u64,
+    owned_pages: u64,
+    total_pages: u64,
+    generation: u64,
+    free_range_count: u32,
+    owner_count: u32,
+}
+
+unsafe fn smoke_read_info(info_address: u64) -> Option<AllocatorInfo> {
+    if !readable_span(info_address, size_of::<AllocatorInfo>() as u64, 8) {
+        return None;
+    }
+    // SAFETY: the smoke caller pins the allocator header for its full call.
+    Some(unsafe { core::ptr::read_volatile(info_address as *const AllocatorInfo) })
+}
+
+unsafe fn smoke_snapshot_matches(
+    info_address: u64,
+    snapshot: AllocatorSmokeSnapshot,
+) -> bool {
+    // SAFETY: this helper is called only while the allocator remains pinned.
+    let Some(info) = (unsafe { smoke_read_info(info_address) }) else {
+        return false;
+    };
+    info.free_pages == snapshot.free_pages
+        && info.owned_pages == snapshot.owned_pages
+        && info.total_pages == snapshot.total_pages
+        && info.generation == snapshot.generation
+        && info.free_range_count == snapshot.free_range_count
+        && info.owner_count == snapshot.owner_count
+}
+
+unsafe fn smoke_allocated_state_matches(
+    info_address: u64,
+    snapshot: AllocatorSmokeSnapshot,
+) -> bool {
+    // SAFETY: the allocator header remains pinned under the mutation lock.
+    let Some(info) = (unsafe { smoke_read_info(info_address) }) else {
+        return false;
+    };
+    let Some(expected_free) = snapshot.free_pages.checked_sub(2) else {
+        return false;
+    };
+    let Some(expected_owned) = snapshot.owned_pages.checked_add(2) else {
+        return false;
+    };
+    let Some(expected_generation) = snapshot.generation.checked_add(1) else {
+        return false;
+    };
+    let Some(expected_owners) = snapshot.owner_count.checked_add(1) else {
+        return false;
+    };
+    info.flags == FLAG_VALID
+        && info.last_error == ERROR_NONE
+        && info.free_pages == expected_free
+        && info.owned_pages == expected_owned
+        && info.total_pages == snapshot.total_pages
+        && info.generation == expected_generation
+        && info.owner_count == expected_owners
+}
+
+unsafe fn smoke_released_state_matches(
+    info_address: u64,
+    snapshot: AllocatorSmokeSnapshot,
+) -> bool {
+    // SAFETY: the allocator header remains pinned under the mutation lock.
+    let Some(info) = (unsafe { smoke_read_info(info_address) }) else {
+        return false;
+    };
+    let Some(expected_generation) = snapshot.generation.checked_add(2) else {
+        return false;
+    };
+    info.flags == FLAG_VALID
+        && info.last_error == ERROR_NONE
+        && info.free_pages == snapshot.free_pages
+        && info.owned_pages == snapshot.owned_pages
+        && info.total_pages == snapshot.total_pages
+        && info.generation == expected_generation
+        && info.free_range_count == snapshot.free_range_count
+        && info.owner_count == snapshot.owner_count
+}
+
+unsafe fn smoke_last_owner_matches(info_address: u64, base: u64) -> bool {
+    // SAFETY: the allocator header is pinned by the smoke's mutation lock.
+    let Some(info) = (unsafe { smoke_read_info(info_address) }) else {
+        return false;
+    };
+    if info.owner_count == 0
+        || info.owner_count > info.owner_capacity
+        || info.owner_count > MAX_OWNERS
+        || info.owners_pointer == 0
+        || info.owners_pointer & 7 != 0
+    {
+        return false;
+    }
+    let Some(offset) = u64::from(info.owner_count - 1)
+        .checked_mul(size_of::<OwnerRange>() as u64) else {
+        return false;
+    };
+    let Some(address) = info.owners_pointer.checked_add(offset) else {
+        return false;
+    };
+    if !readable_span(address, size_of::<OwnerRange>() as u64, 8) {
+        return false;
+    }
+    // SAFETY: the last owner row is inside the validated owner-table prefix.
+    let owner = unsafe { core::ptr::read_volatile(address as *const OwnerRange) };
+    owner.base == base
+        && owner.page_count == 2
+        && owner.owner_id == OWNER_GENERIC
+        && owner.flags == OWNER_VALID
+}
+
+unsafe fn allocator_runtime_smoke_locked(
+    info_address: u64,
+    snapshot: &mut AllocatorSmokeSnapshot,
+    allocated_base: &mut u64,
+    allocation_live: &mut bool,
+) -> u32 {
+    let mut output = SMOKE_OUTPUT_SENTINEL;
+    // SAFETY: the smoke holds the allocator mutation lock and passes a local
+    // aligned output slot which is disjoint from allocator metadata.
+    let invalid = unsafe {
+        page_allocator_allocate(
+            info_address,
+            2,
+            3,
+            OWNER_GENERIC,
+            &mut output as *mut u64 as u64,
+        )
+    };
+    if invalid == 1 {
+        *allocated_base = output;
+        *allocation_live = output != SMOKE_OUTPUT_SENTINEL;
+        return 3;
+    }
+    if output != SMOKE_OUTPUT_SENTINEL {
+        return 4;
+    }
+    // SAFETY: only the allocator's validated error field is read here.
+    let Some(after_invalid) = (unsafe { smoke_read_info(info_address) }) else {
+        return 6;
+    };
+    if after_invalid.last_error != ERROR_INPUT {
+        return 5;
+    }
+    // SAFETY: the invalid-alignment call must leave the ledger counters unchanged.
+    if !unsafe { smoke_snapshot_matches(info_address, *snapshot) } {
+        return 6;
+    }
+
+    output = 0;
+    // SAFETY: the caller lock remains held throughout first-fit selection and claim.
+    if unsafe {
+        page_allocator_allocate(
+            info_address,
+            2,
+            512,
+            OWNER_GENERIC,
+            &mut output as *mut u64 as u64,
+        )
+    } != 1
+    {
+        return 7;
+    }
+    *allocated_base = output;
+    *allocation_live = true;
+    if output == 0 || output & 0x1F_FFFF != 0 {
+        return 8;
+    }
+    // SAFETY: allocator header is stable while the mutation lock is held.
+    let Some(after_allocate) = (unsafe { smoke_read_info(info_address) }) else {
+        return 9;
+    };
+    if after_allocate.last_error != ERROR_NONE
+        || !unsafe { smoke_allocated_state_matches(info_address, *snapshot) }
+    {
+        return 9;
+    }
+    if !unsafe { smoke_last_owner_matches(info_address, output) } {
+        return 10;
+    }
+
+    // A wrong owner tag must fail without changing the live allocation.
+    // SAFETY: the exact interval is still owned by this smoke transaction.
+    if unsafe { page_allocator_release(info_address, output, 2, OWNER_DRIVER) } == 1 {
+        *allocation_live = false;
+        return 11;
+    }
+    // SAFETY: the allocator error field is readable under the held lock.
+    let Some(after_wrong_owner) = (unsafe { smoke_read_info(info_address) }) else {
+        return 12;
+    };
+    if after_wrong_owner.last_error != ERROR_OWNER_MISMATCH {
+        return 12;
+    }
+    if !unsafe { smoke_allocated_state_matches(info_address, *snapshot) } {
+        return 13;
+    }
+    if !unsafe { smoke_last_owner_matches(info_address, output) } {
+        return 14;
+    }
+
+    // SAFETY: release the complete extent using the owner that claimed it.
+    if unsafe { page_allocator_release(info_address, output, 2, OWNER_GENERIC) } != 1 {
+        return 15;
+    }
+    *allocation_live = false;
+    if !unsafe { smoke_released_state_matches(info_address, *snapshot) } {
+        return 16;
+    }
+    // Rebase the generation after the first successful allocate/release pair.
+    // SAFETY: the allocator is still locked and the header remains pinned.
+    let Some(released) = (unsafe { smoke_read_info(info_address) }) else {
+        return 16;
+    };
+    snapshot.generation = released.generation;
+
+    output = 0;
+    // SAFETY: the same free extent is searched again under the same lock.
+    if unsafe {
+        page_allocator_allocate(
+            info_address,
+            2,
+            512,
+            OWNER_GENERIC,
+            &mut output as *mut u64 as u64,
+        )
+    } != 1
+    {
+        return 17;
+    }
+    let first_base = output;
+    *allocated_base = output;
+    *allocation_live = true;
+    if output != first_base || output & 0x1F_FFFF != 0 {
+        return 18;
+    }
+    // SAFETY: read only the stable allocator header while locked.
+    let Some(after_reallocate) = (unsafe { smoke_read_info(info_address) }) else {
+        return 19;
+    };
+    if after_reallocate.last_error != ERROR_NONE
+        || !unsafe { smoke_allocated_state_matches(info_address, *snapshot) }
+    {
+        return 19;
+    }
+    if !unsafe { smoke_last_owner_matches(info_address, output) } {
+        return 20;
+    }
+
+    // SAFETY: return the second allocation to its exact owner.
+    if unsafe { page_allocator_release(info_address, output, 2, OWNER_GENERIC) } != 1 {
+        return 21;
+    }
+    *allocation_live = false;
+    if !unsafe { smoke_released_state_matches(info_address, *snapshot) } {
+        return 22;
+    }
+    0
+}
+
+/// Exercise allocation, owner rejection, release coalescing and first-fit reuse.
+///
+/// RDI=initialized PAGE_ALLOCATOR_INFO *. Returns zero on success or the
+/// same bounded diagnostic stage codes used by the startup serial gate.
+///
+/// # Safety
+/// The allocator and its complete metadata tables must remain resident. The
+/// caller must enter with interrupts disabled; this routine acquires the shared
+/// mutation lock and releases it before returning.
+#[no_mangle]
+pub unsafe extern "sysv64" fn page_allocator_runtime_smoke(
+    info_address: u64,
+) -> u32 {
+    if !readable_span(info_address, size_of::<AllocatorInfo>() as u64, 8) {
+        return 1;
+    }
+    // SAFETY: the ABI header span was checked and the caller pins the record.
+    let Some(initial) = (unsafe { smoke_read_info(info_address) }) else {
+        return 1;
+    };
+    if initial.flags != FLAG_VALID {
+        return 1;
+    }
+    // The lock helper enforces IF=0 as well as single-owner acquisition.
+    if unsafe { paging_global_lock_try_acquire() } != 1 {
+        return 2;
+    }
+
+    let mut snapshot = AllocatorSmokeSnapshot {
+        free_pages: initial.free_pages,
+        owned_pages: initial.owned_pages,
+        total_pages: initial.total_pages,
+        generation: initial.generation,
+        free_range_count: initial.free_range_count,
+        owner_count: initial.owner_count,
+    };
+    let mut allocated_base = 0u64;
+    let mut allocation_live = false;
+    // SAFETY: this routine owns the lock and the input allocator storage.
+    let stage = unsafe {
+        allocator_runtime_smoke_locked(
+            info_address,
+            &mut snapshot,
+            &mut allocated_base,
+            &mut allocation_live,
+        )
+    };
+
+    if allocation_live {
+        // SAFETY: cleanup returns any still-live test extent before unlock.
+        let _ = unsafe {
+            page_allocator_release(info_address, allocated_base, 2, OWNER_GENERIC)
+        };
+    }
+    // SAFETY: this invocation acquired the lock above and still owns it.
+    unsafe { paging_global_lock_release() };
+    stage
+}
