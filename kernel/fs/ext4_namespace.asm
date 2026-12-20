@@ -22,7 +22,6 @@ global ext4_discover_directory_row
 global ext4_discover_symlink_row
 global ext4_reclaim_regular_rows
 global ext4_reclaim_metadata_rows
-global ext4_namespace_inode_referenced
 global ext4_materialize_original
 global ext4_materialize_directory
 global ext4_materialize_snapshot_row
@@ -33,6 +32,7 @@ extern ext4_read_uses_disk
 extern ext4_directory_uses_disk
 extern ext4_original_directory_block
 extern ext4_original_symlink_target
+extern ext4_directory_reference_scan
 extern ext4_symlink_metadata_target_valid
 extern ext4_original_directory_validate
 extern ext4_original_directory_lookup
@@ -1420,165 +1420,6 @@ ext4_namespace_queue:
     ret
 
 
-; RDI=namespace, RSI=directory, EDX=target inode, ECX=expected type
-; (0 any, 1 regular/unknown, 2 directory/unknown excluding dot entries,
-; 7 symlink/unknown).
-; RAX=count or -1, RDX=first offset+1.
-; RAM is authoritative when present; otherwise stream validated original
-; blocks under the kernel root. Never publish a partial count on error.
-ext4_directory_reference_scan:
-    push rbx
-    push rbp
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 24
-    mov r12, rdi
-    mov r13, rsi
-    mov r14d, edx
-    mov [rsp + 8], ecx
-    mov qword [rsp], 0
-    xor ebx, ebx
-    xor r15d, r15d
-    mov ebp, [r12 + EXT4_NAMESPACE.block_size]
-    cmp ebp, 1024
-    jb .bad
-    cmp ebp, 4096
-    ja .bad
-    lea eax, [rbp - 1]
-    test ebp, eax
-    jnz .bad
-    mov edx, [r13 + EXT4_NODE.size]
-    test edx, eax
-    jnz .bad
-    test edx, edx
-    jz .bad
-.block:
-    cmp r15d, [r13 + EXT4_NODE.size]
-    jae .success
-    mov rdi, r12
-    mov rsi, r13
-    mov edx, r15d
-    call ext4_namespace_directory_block
-    test rax, rax
-    jz .bad
-    mov r8, rax
-    xor r9d, r9d
-.record:
-    cmp r9d, ebp
-    jae .advance_block
-    lea r10, [r8 + r9]
-    cmp [r10], r14d
-    jne .advance
-    mov eax, [rsp + 8]
-    test eax, eax
-    jz .match
-    cmp eax, 2
-    jne .check_type
-    cmp byte [r10 + 8], '.'
-    jne .check_type
-    cmp byte [r10 + 6], 1
-    je .advance
-    cmp byte [r10 + 6], 2
-    jne .check_type
-    cmp byte [r10 + 9], '.'
-    je .advance
-.check_type:
-    cmp byte [r10 + 7], 0
-    je .match
-    cmp byte [r10 + 7], al
-    jne .bad
-.match:
-    inc ebx
-    cmp qword [rsp], 0
-    jne .advance
-    lea eax, [r15 + r9 + 1]
-    mov [rsp], rax
-.advance:
-    movzx eax, word [r10 + 4]
-    add r9d, eax
-    jmp .record
-.advance_block:
-    add r15d, ebp
-    jc .bad
-    jmp .block
-.success:
-    mov eax, ebx
-    mov rdx, [rsp]
-    jmp .done
-.bad:
-    mov rax, -1
-    xor edx, edx
-.done:
-    add rsp, 24
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbp
-    pop rbx
-    ret
-
-; RDI=namespace, ESI=inode. EAX=1 if referenced or uncertain, 0 if free.
-; Scan pinned RAM/original directories first, then use global i_links_count
-; so references in evicted directory rows remain visible.
-; Caller must permit original-directory I/O under the kernel root.
-ext4_namespace_inode_referenced:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    mov r12, rdi
-    mov r13d, esi
-    test r13d, r13d
-    jz .occupied
-    cmp r13d, [r12 + EXT4_NAMESPACE.inode_count]
-    ja .occupied
-    mov ebx, [r12 + EXT4_NAMESPACE.count]
-    cmp ebx, EXT4_CACHE_MAX_NODES
-    ja .occupied
-    lea r14, [r12 + EXT4_NAMESPACE.nodes]
-.row:
-    test ebx, ebx
-    jz .inode_links
-    cmp dword [r14 + EXT4_NODE.kind], 2
-    jne .next_row
-    mov rdi, r12
-    mov rsi, r14
-    mov edx, r13d
-    xor ecx, ecx
-    call ext4_directory_reference_scan
-    test rax, rax
-    jnz .occupied
-.next_row:
-    add r14, EXT4_NODE_size
-    dec ebx
-    jmp .row
-.inode_links:
-    cmp qword [r12 + EXT4_NAMESPACE.read_inode], 0
-    je .occupied
-    mov edi, r13d
-    call [r12 + EXT4_NAMESPACE.read_inode]
-    test rax, rax
-    jz .occupied
-    cmp word [rax + EXT4_INODE_LINKS], 0
-    jne .occupied
-    xor eax, eax
-    jmp .done
-.occupied:
-    mov eax, 1
-.done:
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
-
-; Verify that no deferred typed regular dirent aliases a nonregular row.
-; Only absent type-1 references are permitted in the sparse mount.
 ext4_validate_sparse_rows:
     push rbx
     push rbp

@@ -17,6 +17,9 @@ pub mod ext4_rows;
 #[path = "../../src/fs/ext4_original.rs"]
 pub mod ext4_original;
 
+#[path = "../../src/fs/ext4_reference.rs"]
+pub mod ext4_reference;
+
 #[path = "../../src/mm/allocator_init.rs"]
 pub mod allocator_init;
 
