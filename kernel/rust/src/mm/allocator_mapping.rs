@@ -841,6 +841,17 @@ extern "sysv64" {
         pages: u64,
         owner: u32,
     ) -> u32;
+    fn page_allocator_validate_table_owner(
+        physical: u64,
+        required_owner: u32,
+        allocator_info: u64,
+    ) -> u32;
+    fn page_allocator_validate_mapping_owner(
+        physical: u64,
+        owner: u32,
+        map_flags: u64,
+        allocator_info: u64,
+    ) -> u32;
     fn paging_space_init(
         info: u64,
         mappings: u64,
@@ -968,21 +979,20 @@ unsafe fn root_smoke_cleanup(
         }
         // Rebase the access registry to the allocator generation after release.
         // SAFETY: every record and storage extent was validated by the caller.
-        let Some(allocator) = (unsafe { root_smoke_read_allocator(root.allocator_info) }) else {
-            return false;
+        // SAFETY: the released allocator record and existing access header
+        // remain resident; the active paging record supplied the width.
+        let active = unsafe {
+            core::ptr::read_volatile(root.active_paging_info as *const PagingInfo)
         };
-        let Some(active) = (unsafe { core::ptr::read_volatile(
-            root.active_paging_info as *const PagingInfo,
-        ).into() }) else {
-            return false;
+        let access = unsafe {
+            core::ptr::read_volatile(root.page_access_info as *const PageAccessInfo)
         };
-        let _ = allocator;
         // SAFETY: page_access_init validates the destination, table and allocator.
         if unsafe {
             page_access_init(
                 root.page_access_info,
-                core::ptr::read(root.page_access_info as *const PageAccessInfo).mappings_pointer,
-                core::ptr::read(root.page_access_info as *const PageAccessInfo).mapping_capacity,
+                access.mappings_pointer,
+                access.mapping_capacity,
                 root.allocator_info,
                 active.virtual_address_bits,
             )
@@ -1117,9 +1127,6 @@ pub unsafe extern "sysv64" fn page_allocator_inactive_root_smoke(
         let root_rows_bytes = u64::from(roots.capacity)
             .checked_mul(core::mem::size_of::<RootDescriptor>() as u64);
         let Some(root_rows_bytes) = root_rows_bytes else { break 'smoke };
-        if !spans_disjoint(root.context_placeholder(), 0, 0, 0) {
-            break 'smoke;
-        }
         let ranges = [
             (root.page_access_info, core::mem::size_of::<PageAccessInfo>() as u64),
             (root.active_paging_info, core::mem::size_of::<PagingInfo>() as u64),
@@ -1253,7 +1260,6 @@ pub unsafe extern "sysv64" fn page_allocator_inactive_root_smoke(
         }
 
         result = 8;
-        let words = root_page as *const u64;
         for index in 0..ROOT_SMOKE_PAGE_QWORDS {
             let Some(address) = root_page.checked_add(index * 8) else {
                 break 'smoke;
@@ -1264,8 +1270,6 @@ pub unsafe extern "sysv64" fn page_allocator_inactive_root_smoke(
                 break 'smoke;
             }
         }
-        let _ = words;
-
         result = 9;
         if !readable_record(target, core::mem::size_of::<PagingInfo>(), 8)
             || !spans_disjoint(target, core::mem::size_of::<PagingInfo>() as u64,
