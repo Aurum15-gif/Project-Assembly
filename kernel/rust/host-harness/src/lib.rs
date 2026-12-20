@@ -102,6 +102,8 @@ mod ext4_roots;
 pub mod ext4_stream;
 #[path = "../../src/fs/ext4_user.rs"]
 pub mod ext4_user;
+#[path = "../../src/fs/ext4_mutation.rs"]
+pub mod ext4_mutation;
 
 #[path = "../../src/fs/ext4_growth.rs"]
 pub mod ext4_growth;

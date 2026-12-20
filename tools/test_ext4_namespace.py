@@ -1886,6 +1886,160 @@ class SnapshotNamesFixture(SnapshotIOFixture):
         c.memset(self.row, 0, ROW.size)
 
 
+class SnapshotMutationFixture(SnapshotNamesFixture):
+    def setUp(self):
+        super().setUp()
+        self.record(c.c_uint32, "ext4_block_size").value = 1024
+        self.record(c.c_uint32, "ext4_inode_count").value = 128
+        self.record(c.c_uint32, "ext4_dirent_has_filetype").value = 1
+        self.name = self.record(c.c_char * 256, "ext4_create_name")
+        self.length = self.record(c.c_uint32, "ext4_create_name_length")
+        self.record(c.c_uint8, "ext4_create_trailing")
+        self.fsids = self.record(c.c_uint32 * 2, "kernel_user_fsids")
+        self.caps = self.record(c.c_uint64, "kernel_user_test_effective_caps")
+        self.record(c.c_uint32, "kernel_user_group_count")
+        self.hz.value, self.epoch.value = 1 << 40, 100
+        self.times = HEADER.size + 128 * ROW.size
+        self.root_links = c.c_uint32.from_address(self.root + 16)
+        self.links = c.c_uint32.from_address(self.row + 16)
+        self.refs = c.c_uint32.from_address(self.row + 60)
+        self.cookie = c.c_uint64.from_address(self.row + 48)
+        self.cookie.value = 25
+        self.basename(b"child")
+
+    def basename(self, value):
+        self.name.value = value
+        self.length.value = len(value)
+
+    def child_directory(self, *names, deferred=False):
+        data = directory(11, 2, *names, size=1024)
+        self.entries((11, b"child", 2))
+        self.root_links.value = 3
+        ROW.pack_into(self.ns, HEADER.size + ROW.size, 11, 0o040755, 0, 0, 2, 1024, 2,
+                      0 if deferred else self.base + 1024, self.root, 25, 2, 1)
+        self.disk_inode = c.create_string_buffer(inode(0o040755, 1024))
+        self.blocks[0] = data
+        if not deferred:
+            c.memmove(self.base + 1024, data, 1024)
+            self.used.value = 2048
+
+    def snapshot(self):
+        return (bytes(self.ns), bytes(self.arena[:8192]), self.state.value,
+                bytes(self.saved), bytes(self.free), bytes(self.dirty))
+
+
+class SnapshotRemovalTests(SnapshotMutationFixture):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.find_name = cls.lib.ext4_snapshot_rename_find
+        cls.rmdir = cls.lib.ext4_snapshot_rmdir
+        cls.unlink = cls.lib.ext4_snapshot_unlink
+        for entry in (cls.find_name, cls.rmdir, cls.unlink):
+            entry.argtypes = [c.c_void_p]
+            entry.restype = c.c_int64
+        cls.unlink.argtypes = [c.c_void_p, c.c_void_p, c.c_uint32]
+
+    def test_unlink_alias_keeps_the_other_record_and_pinned_data(self):
+        self.entries((11, b"child", 1), (11, b"second", 1))
+        self.links.value = self.refs.value = 2
+        self.data.value = self.base + 1024
+        self.used.value = 2048
+        c.memmove(self.data.value, b"hello", 5)
+        self.basename(b"second")
+        self.assertEqual(self.find_name(self.root), self.base + 40)
+        before = bytes(self.arena[:1024])
+        self.assertEqual(self.unlink(self.root, self.row, 0), 0)
+        self.assertEqual(self.find_name(self.root), 0)
+        self.assertEqual(bytes(self.arena[:40]), before[:40])
+        self.assertEqual(bytes(self.arena[40:48]), bytes(4) + before[44:46] + bytes(2))
+        self.assertEqual(bytes(self.arena[48:1024]), before[48:])
+        self.assertEqual((self.links.value, self.refs.value, self.cookie.value), (1, 1, 25))
+        self.basename(b"child")
+        self.assertEqual(self.unlink(self.root, self.row, 0), 0)
+        self.assertEqual((self.links.value, self.refs.value, self.cookie.value), (0, 0, 0))
+        self.assertEqual(c.string_at(self.data.value, 5), b"hello")
+        self.assertEqual(self.state.value, 1)
+        self.assertEqual(sum(self.dirty), 0)
+        parent = TIMES.unpack_from(self.ns, self.times)
+        target = TIMES.unpack_from(self.ns, self.times + TIMES.size)
+        self.assertEqual(parent[:2] + target[:4], (0,) * 6)
+        self.assertGreaterEqual(parent[2], 100)
+        self.assertEqual(parent[2:4], parent[4:])
+        self.assertGreaterEqual(target[4], 100)
+        self.assert_root_pairs(0)
+
+    def test_denial_wrong_type_wrong_inode_and_invalid_rows_are_read_only(self):
+        self.fsids[0] = 123
+        before = self.snapshot()
+        self.assertEqual(self.unlink(self.root, self.row, 0), -13)
+        self.assertEqual(self.unlink(self.root, self.row, 2), -20)
+        self.assertEqual(self.unlink(self.root, self.root, 0), -21)
+        self.assertEqual(self.unlink(self.root, self.row + 1, 0), -5)
+        self.assertEqual(self.rmdir(self.root), -20)
+        self.assertEqual(self.find_name(self.row), -20)
+        self.assertEqual(before, self.snapshot())
+        c.c_uint32.from_address(self.root + 4).value = 0o041777
+        self.assertEqual(self.unlink(self.root, self.row, 0), -1)
+        self.fsids[0] = 0
+        self.entries((12, b"child", 1))
+        before = self.snapshot()
+        self.assertEqual(self.unlink(self.root, self.row, 0), -2)
+        self.assertEqual(before, self.snapshot())
+
+    def test_late_corruption_and_released_backing_cannot_mutate_a_prefix(self):
+        self.entries((11, b"child", 1), (12, b"bad", 1))
+        c.c_uint16.from_address(self.base + 44).value = 0
+        before = self.snapshot()
+        self.assertEqual(self.find_name(self.root), -5)
+        self.assertEqual(self.unlink(self.root, self.row, 0), -5)
+        self.assertEqual(before, self.snapshot())
+        self.entries((11, b"child", 1))
+        self.free[0] = 1
+        self.assertEqual(self.find_name(self.root), -5)
+        self.free[0] = 0
+        self.root_links.value = 0
+        self.assertEqual(self.find_name(self.root), -2)
+
+    def test_rmdir_preserves_detached_directory_and_does_not_remove_root_or_dots(self):
+        self.child_directory(deferred=True)
+        self.basename(b".")
+        self.assertEqual(self.rmdir(self.root), -22)
+        self.basename(b"..")
+        self.assertEqual(self.rmdir(self.root), -39)
+        self.basename(b"root")
+        self.entries((2, b"root", 2))
+        self.assertEqual(self.rmdir(self.root), -16)
+        self.entries((11, b"child", 2))
+        self.basename(b"missing")
+        self.assertEqual(self.rmdir(self.root), -2)
+        self.basename(b"child")
+        self.assert_root_pairs(0)
+        self.assertEqual(self.rmdir(self.root), 0)
+        self.assert_root_pairs(1)
+        self.assertEqual((self.links.value, self.refs.value, self.cookie.value), (0, 0, 0))
+        self.assertEqual((self.root_links.value, self.parent.value), (2, self.root))
+        self.assertEqual(c.string_at(self.data.value, 1024), self.blocks[0])
+        self.assertEqual(self.state.value, 1)
+        self.assertEqual(self.find_name(self.root), 0)
+        self.assertEqual(self.find_name(self.row), -2)
+
+    def test_rmdir_rejects_live_children_bad_records_and_failed_fills(self):
+        self.child_directory((12, b"live", 1))
+        before = self.snapshot()
+        self.assertEqual(self.rmdir(self.root), -39)
+        self.assertEqual(before, self.snapshot())
+        c.c_uint16.from_address(self.data.value + 28).value = 0
+        self.assertEqual(self.rmdir(self.root), -5)
+        self.data.value = 0
+        self.missing.add(0)
+        self.assertEqual(self.rmdir(self.root), -5)
+        self.assertEqual(self.data.value, 0)
+        self.assertEqual(self.state.value, 0)
+        self.assertEqual((self.root_links.value, self.links.value, self.refs.value), (3, 2, 1))
+        self.assert_root_pairs(1)
+
+
 class SnapshotPrivateLookupTests(SnapshotNamesFixture):
     @classmethod
     def setUpClass(cls):
