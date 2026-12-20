@@ -29,6 +29,15 @@ DEFAULT REL
 %include "include/direct_map_install.inc"
 %include "include/boot_map.inc"
 
+EXTERN boot_map_descriptor_find
+EXTERN boot_map_descriptor_diag_requested_base
+EXTERN boot_map_descriptor_diag_requested_length
+EXTERN boot_map_descriptor_diag_requested_type
+EXTERN boot_map_descriptor_diag_overlap_count
+EXTERN boot_map_descriptor_diag_type
+EXTERN boot_map_descriptor_diag_base
+EXTERN boot_map_descriptor_diag_length
+EXTERN boot_map_descriptor_diag_flags
 EXTERN cache_policy_range_is_wb
 EXTERN paging_plan_map_4k
 EXTERN paging_commit_map_full
@@ -46,7 +55,6 @@ EXTERN __kernel_data_start
 EXTERN __kernel_memory_end
 
 SECTION .text
-GLOBAL boot_map_descriptor_find
 GLOBAL boot_map_target_validate
 GLOBAL boot_map_plan_build
 GLOBAL boot_map_plan_failure_stage
@@ -55,14 +63,6 @@ GLOBAL boot_map_plan_helper_status
 GLOBAL boot_map_plan_pages_diag
 GLOBAL boot_map_plan_ranges_diag
 GLOBAL boot_map_plan_tables_diag
-GLOBAL boot_map_descriptor_diag_requested_base
-GLOBAL boot_map_descriptor_diag_requested_length
-GLOBAL boot_map_descriptor_diag_requested_type
-GLOBAL boot_map_descriptor_diag_overlap_count
-GLOBAL boot_map_descriptor_diag_type
-GLOBAL boot_map_descriptor_diag_base
-GLOBAL boot_map_descriptor_diag_length
-GLOBAL boot_map_descriptor_diag_flags
 GLOBAL boot_map_install
 
 ; Generic half-open range overlap check.
@@ -85,117 +85,6 @@ boot_map_ranges_overlap:
     ret
 .overlap_overflow:
     mov eax, 2
-    ret
-
-; Find one memory descriptor that wholly contains [RSI, RSI+RDX).
-; RDI=MEMORY_MAP_INFO *, ECX=required EFI type. Returns RAX=descriptor pointer
-; or zero. The inventory must be complete and the descriptor record valid.
-boot_map_descriptor_find:
-    test rdi, rdi
-    jz .descriptor_none
-    test rdi, 7
-    jnz .descriptor_none
-    test rsi, 0xFFF
-    jnz .descriptor_none
-    test rdx, rdx
-    jz .descriptor_none
-    push rbx
-    push rbp
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 8
-    mov rbx, rdi
-    mov r12, rsi                    ; requested start
-    mov r13, rdx                    ; requested length
-    mov r14d, ecx                   ; required descriptor type
-    mov [rel boot_map_descriptor_diag_requested_base], r12
-    mov [rel boot_map_descriptor_diag_requested_length], r13
-    mov [rel boot_map_descriptor_diag_requested_type], r14d
-    mov dword [rel boot_map_descriptor_diag_overlap_count], 0
-    mov dword [rel boot_map_descriptor_diag_type], 0
-    mov qword [rel boot_map_descriptor_diag_base], 0
-    mov qword [rel boot_map_descriptor_diag_length], 0
-    mov dword [rel boot_map_descriptor_diag_flags], 0
-    mov r15, rsi
-    add r15, rdx                    ; requested exclusive end
-    jc .descriptor_none_pop
-    cmp dword [rbx + MEMORY_MAP_INFO.flags], 0
-    je .descriptor_none_pop
-    test dword [rbx + MEMORY_MAP_INFO.flags], MEMORY_MAP_FLAG_VALID
-    jz .descriptor_none_pop
-    test dword [rbx + MEMORY_MAP_INFO.flags], (MEMORY_MAP_FLAG_PARTIAL | MEMORY_MAP_FLAG_TRUNCATED | MEMORY_MAP_FLAG_ENTRY_REJECTED | MEMORY_MAP_FLAG_COUNTER_OVERFLOW | MEMORY_MAP_FLAG_RESERVATION_REJECTED)
-    jnz .descriptor_none_pop
-    mov ecx, [rbx + MEMORY_MAP_INFO.stored_count]
-    cmp ecx, [rbx + MEMORY_MAP_INFO.descriptor_count]
-    jne .descriptor_none_pop
-    cmp ecx, [rbx + MEMORY_MAP_INFO.ranges_capacity]
-    ja .descriptor_none_pop
-    cmp ecx, MEMORY_MAP_MAX_RANGES
-    ja .descriptor_none_pop
-    mov r10, [rbx + MEMORY_MAP_INFO.ranges_pointer]
-    test r10, r10
-    jz .descriptor_none_pop
-    test r10, 7
-    jnz .descriptor_none_pop
-    xor r11d, r11d
-.descriptor_loop:
-    cmp r11d, ecx
-    jae .descriptor_none_pop
-    mov rax, r11
-    imul rax, MEMORY_RANGE_size
-    add rax, r10
-    test dword [rax + MEMORY_RANGE.flags], MEMORY_RANGE_FLAG_VALID
-    jz .descriptor_next
-    mov rdx, [rax + MEMORY_RANGE.base]
-    mov rsi, [rax + MEMORY_RANGE.length]
-    test rsi, rsi
-    jz .descriptor_next
-    mov r8, rdx
-    add r8, rsi                     ; descriptor exclusive end
-    jc .descriptor_next
-    ; Preserve the last overlapping descriptor even when its type does not
-    ; match. This is diagnostic only; a mapping still requires exact ownership.
-    cmp r12, r8
-    jae .descriptor_next
-    cmp r15, rdx
-    jbe .descriptor_next
-    inc dword [rel boot_map_descriptor_diag_overlap_count]
-    mov r9d, [rax + MEMORY_RANGE.type]
-    mov [rel boot_map_descriptor_diag_type], r9d
-    mov [rel boot_map_descriptor_diag_base], rdx
-    mov [rel boot_map_descriptor_diag_length], rsi
-    mov r9d, [rax + MEMORY_RANGE.flags]
-    mov [rel boot_map_descriptor_diag_flags], r9d
-    cmp [rax + MEMORY_RANGE.type], r14d
-    jne .descriptor_next
-    test rdx, 0xFFF
-    jnz .descriptor_next
-    cmp r12, rdx
-    jb .descriptor_next
-    cmp r15, r8
-    ja .descriptor_next
-    mov rax, r11
-    imul rax, MEMORY_RANGE_size
-    add rax, r10
-    jmp .descriptor_return
-.descriptor_next:
-    inc r11d
-    jmp .descriptor_loop
-.descriptor_none_pop:
-    xor eax, eax
-.descriptor_return:
-    add rsp, 8
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbp
-    pop rbx
-    ret
-.descriptor_none:
-    xor eax, eax
     ret
 
 ; Validate a WB RAM interval after descriptor membership was established.
@@ -2179,22 +2068,4 @@ alignb 8
 boot_map_plan_pages_diag:
     resq 1
 boot_map_plan_tables_diag:
-    resq 1
-alignb 8
-boot_map_descriptor_diag_requested_base:
-    resq 1
-boot_map_descriptor_diag_requested_length:
-    resq 1
-boot_map_descriptor_diag_requested_type:
-    resd 1
-boot_map_descriptor_diag_overlap_count:
-    resd 1
-boot_map_descriptor_diag_type:
-    resd 1
-boot_map_descriptor_diag_flags:
-    resd 1
-alignb 8
-boot_map_descriptor_diag_base:
-    resq 1
-boot_map_descriptor_diag_length:
     resq 1
