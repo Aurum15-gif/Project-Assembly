@@ -1,4 +1,4 @@
-"""Load raw inode records using the model and the kernel's NASM builder."""
+"""Exercise the ext4 namespace model and its mixed Rust/NASM implementation."""
 
 import ctypes as c
 from dataclasses import replace
@@ -63,8 +63,8 @@ class NamespaceTests(unittest.TestCase):
         if (platform.system() != "Linux" or platform.machine() != "x86_64"
                 or not shutil.which("nasm") or not shutil.which("ld.lld")):
             return
-        # The directory validator is Rust (M665): link the NASM namespace
-        # object with the host harness archive built from the kernel source.
+        # The directory validator and both inode-reference paths are Rust:
+        # link the remaining NASM namespace callers with the exact host archive.
         archive = rust_harness.static_archive()
         if archive is None:
             return

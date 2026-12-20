@@ -1747,3 +1747,14 @@ it compares the zero-extended offset with the full 64-bit cookie. A match
 sets status 0. The scan continues to EOF, so malformed input always returns
 1, including a truncated header following a matched record. Deleted records
 still define boundaries. Zero is the sole valid cookie for an empty directory.
+
+## Conservative inode-reference checks
+
+The namespace inode-liveness query is Rust-owned. It scans every cached
+RAM-backed directory and re-reads every block of each unbacked directory,
+validating complete ext4 record chains before trusting a negative result. A
+malformed block or I/O failure is treated as referenced. If no cached directory
+contains the inode, the query falls back to the on-disk inode global link count,
+preserving references in directories whose rows were evicted. The BSP serializes
+this read path because the query uses a private 4-KiB scratch page for original-
+directory I/O.
