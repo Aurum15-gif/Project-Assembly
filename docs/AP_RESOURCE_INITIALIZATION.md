@@ -2,16 +2,17 @@
 
 ## Scope and activation boundary
 
-`ap_trampoline_resources_initialize` is an opt-in post-mapping operation. It
-accepts only a READY resource record whose mapping transaction is in the
+`ap_trampoline_resources_initialize` is the Rust-owned BSP post-mapping operation. Startup invokes it for each reserved AP resource set after mapping and before any AP launch operation. It accepts only a READY resource record whose mapping transaction is in the
 LEDGERED state. The target address space must remain inactive, unsealed, and
 not previously activated. The function does not modify that target root; it
 uses a separately proven alias in the currently active BSP root to initialize
 the already allocated AP stack and CPU-local physical extents.
 
-The API is not called from kernel startup or AP startup. INIT/SIPI delivery,
+The API is called from BSP kernel startup, not from AP startup. INIT/SIPI delivery,
 AP admission, CR3 activation, TLB invalidation, and multicore execution remain
-disabled. Guard pages are not yet implemented.
+disabled during initialization. The initializer orchestration is Rust; the BSP
+runtime smoke in `kernel/cpu/ap_trampoline_resources.asm` remains NASM. Guard
+pages are not yet implemented.
 
 ## ABI and preconditions
 
@@ -187,18 +188,19 @@ behavior.
 ## Validation
 
 The focused reference/source-contract suite is
-`tools/test_ap_trampoline_resource_initialize.py` (15 tests); page-access registry
-coverage remains in `tools/test_page_access.py`. Tests cover caller-supplied
-aliases distinct from any prospective direct-map VA, four-/five-level
-canonicality, exact page translation, permissions, PAT/MTRR WB, protected
-ranges, registry conflict/capacity preflight, and no mutation on a failed
-second extent. These tests model the contract and inspect source ordering;
-they do not execute NASM machine code. The audit also runs a conservative
+`tools/test_ap_trampoline_resource_initialize.py`; page-access registry
+coverage remains in `tools/test_page_access.py`. These tests cover
+caller-supplied aliases distinct from any prospective direct-map VA,
+four-/five-level canonicality, exact page translation, permissions, PAT/MTRR
+WB, protected ranges, registry conflict/capacity preflight, and no mutation on
+a failed second extent. Rust unit tests exercise the orchestration through a
+deterministic adapter; the Python suite models the contract and checks source
+ownership and startup ordering. The audit also runs a conservative
 local-label scope checker over direct branch targets in 40 kernel/boot assembly
 sources (macro bodies are excluded); this caught
 and corrected two pre-existing cross-function local-label branches. The extent
 walker source contract explicitly checks that its loop bound loads the stored
-page count rather than treating the frame offset as an immediate bound. Startup invokes the API for the first AP's resources but still does not enable AP execution.
+page count rather than treating the frame offset as an immediate bound. Startup invokes the API for each reserved AP resource set but still does not enable AP execution.
 
 
 ## Startup integration after page-table allocation
