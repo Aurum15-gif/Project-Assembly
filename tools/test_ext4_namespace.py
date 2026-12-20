@@ -1849,6 +1849,7 @@ class SnapshotReusableRowTests(unittest.TestCase):
         self.cwd.value = self.row(3)
         self.set_fd(0, self.row(4), directory=True)
         self.set_fd(4, self.row(5), directory=False)
+        self.set_row(6, links=0)
         self.assertEqual(self.reusable(), self.row(6))
 
     def test_detached_directory_ancestors_are_retained_for_descendant_dotdot(self):
