@@ -58,6 +58,7 @@ GLOBAL boot_map_install
 
 EXTERN boot_map_ranges_overlap
 EXTERN boot_map_plan_clear_outputs
+EXTERN boot_map_plan_validate_target
 
 EXTERN boot_map_require_wb
 
@@ -396,89 +397,17 @@ boot_map_plan_build:
     mov dword [rel boot_map_plan_ranges_diag], 0
     mov qword [rel boot_map_plan_tables_diag], 0       ; set only for a GOP framebuffer absent from all UEFI descriptors
 
-    mov dword [rel boot_map_plan_paging_detail], 0
-    cmp dword [r15 + PAGING_INFO.flags], 0
-    jne .plan_paging_flags_nonzero
-    mov dword [rel boot_map_plan_paging_detail], 1
-    jmp .plan_paging
-.plan_paging_flags_nonzero:
-    mov eax, [r15 + PAGING_INFO.flags]
-    test eax, PAGING_FLAG_VALID
-    jnz .plan_paging_valid_flag
-    mov dword [rel boot_map_plan_paging_detail], 2
-    jmp .plan_paging
-.plan_paging_valid_flag:
-    ; The target may be a private kernel-created inactive root. It must describe
-    ; a supported paging mode, but it need not carry the firmware-root-only
-    ; UEFI_IDENTITY_VALIDATED provenance bit.
-    test eax, ~(PAGING_FLAG_VALID | PAGING_FLAG_NXE | PAGING_FLAG_LA57 | PAGING_FLAG_PCID | PAGING_FLAG_WRITE_PROTECT | PAGING_FLAG_GLOBAL_PAGES | PAGING_FLAG_PAGE_1G | PAGING_FLAG_UEFI_IDENTITY_VALIDATED)
-    jz .plan_paging_flags_supported
-    mov dword [rel boot_map_plan_paging_detail], 3
-    jmp .plan_paging
-.plan_paging_flags_supported:
-    mov eax, [r15 + PAGING_INFO.level_count]
-    cmp eax, 4
-    je .plan_four_level
-    cmp eax, 5
-    je .plan_five_level
-    mov dword [rel boot_map_plan_paging_detail], 4
-    jmp .plan_paging
-.plan_five_level:
-    cmp dword [r15 + PAGING_INFO.virtual_address_bits], 57
-    je .plan_five_width
-    mov dword [rel boot_map_plan_paging_detail], 5
-    jmp .plan_paging
-.plan_five_width:
-    test dword [r15 + PAGING_INFO.flags], PAGING_FLAG_LA57
-    jnz .plan_five_la57
-    mov dword [rel boot_map_plan_paging_detail], 6
-    jmp .plan_paging
-.plan_five_la57:
-    mov dword [rsp + 32], 5
-    jmp .plan_paging_valid
-.plan_four_level:
-    cmp dword [r15 + PAGING_INFO.virtual_address_bits], 48
-    je .plan_four_width
-    mov dword [rel boot_map_plan_paging_detail], 7
-    jmp .plan_paging
-.plan_four_width:
-    test dword [r15 + PAGING_INFO.flags], PAGING_FLAG_LA57
-    jz .plan_four_la57
-    mov dword [rel boot_map_plan_paging_detail], 8
-    jmp .plan_paging
-.plan_four_la57:
-    mov dword [rsp + 32], 4
-.plan_paging_valid:
-    mov ecx, [r15 + PAGING_INFO.physical_address_bits]
-    cmp ecx, 32
-    jae .plan_phys_width_low
-    mov dword [rel boot_map_plan_paging_detail], 9
-    jmp .plan_paging
-.plan_phys_width_low:
-    cmp ecx, 52
-    jbe .plan_phys_width_valid
-    mov dword [rel boot_map_plan_paging_detail], 10
-    jmp .plan_paging
-.plan_phys_width_valid:
-
-    ; WB and PAT state must match the captured active CR0. PAT[3] must be UC
-    ; for the PWT|PCD framebuffer leaf selector (index three).
-    cmp dword [r14 + CACHE_POLICY_INFO.flags], 0
+    ; Rust validates paging mode, depth and live PAT/MTRR state.
+    mov rdi, rbx
+    lea rsi, [rsp + 32]
+    lea rdx, [rel boot_map_plan_paging_detail]
+    call boot_map_plan_validate_target
+    cmp eax, BOOT_MAP_ERROR_PAGING
+    je .plan_paging
+    cmp eax, BOOT_MAP_ERROR_CACHE
     je .plan_cache
-    mov eax, [r14 + CACHE_POLICY_INFO.flags]
-    and eax, (CACHE_POLICY_FLAG_VALID | CACHE_POLICY_FLAG_PAT0_WB | CACHE_POLICY_FLAG_MTRR_ENABLED)
-    cmp eax, (CACHE_POLICY_FLAG_VALID | CACHE_POLICY_FLAG_PAT0_WB | CACHE_POLICY_FLAG_MTRR_ENABLED)
-    jne .plan_cache
-    mov rax, [r14 + CACHE_POLICY_INFO.pat_msr]
-    shr rax, 24
-    and eax, 0xFF
-    cmp eax, CACHE_TYPE_UC
-    jne .plan_cache
-    mov rax, cr0
-    cmp rax, [r14 + CACHE_POLICY_INFO.cr0_snapshot]
-    jne .plan_cache
-    test rax, ((1 << 30) | (1 << 29))
-    jnz .plan_cache
+    test eax, eax
+    jnz .plan_context
 
     ; Kernel image must be the image currently executing, with a full footprint
     ; that fits in one loader-data descriptor.
