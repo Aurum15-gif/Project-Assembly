@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Exercise Rust bucket-delta helpers through the host harness.
+"""Exercise the direct-map bucket-delta helper through the host harness.
 
-Both entry points are compiled from the same Rust source used by the kernel.
-This keeps the native ABI regression coverage active after the boot-map helper
-moves out of NASM.
+The boot-map bucket helper is covered by kernel/rust/src/boot_map.rs unit tests;
+this native test retains the direct-map ABI and arithmetic regression coverage.
 """
 from __future__ import annotations
 
@@ -18,7 +17,7 @@ import rust_harness  # noqa: E402
 
 PAGE = 4096
 MASK64 = (1 << 64) - 1
-RUST_FUNCTIONS = ("direct_map_install_bucket_delta", "boot_map_bucket_delta_host")
+RUST_FUNCTIONS = ("direct_map_install_bucket_delta",)
 
 
 def model(start: int, end: int, shift: int, previous_last: int, previous_valid: bool):
