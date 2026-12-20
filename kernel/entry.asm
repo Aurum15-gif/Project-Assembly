@@ -10839,7 +10839,9 @@ ext4_snapshot_resize:
 kernel_halt:
     cli
     lea rdi, [rel serial_kernel_halt]
+    sub rsp, 8
     call arch_serial_write
+    add rsp, 8
 .halt:
     hlt
     jmp .halt
