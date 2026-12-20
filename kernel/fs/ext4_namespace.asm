@@ -6,8 +6,8 @@ default rel
 
 extern ext4_validate_directory
 extern ext4_directory_stream_lookup
-global ext4_namespace_find
-global ext4_canonical_entry
+extern ext4_namespace_find
+extern ext4_canonical_entry
 global ext4_original_canonical_entry
 global ext4_namespace_build
 global ext4_namespace_build_lazy
@@ -29,86 +29,17 @@ global ext4_materialize_snapshot_row
 global ext4_namespace_lookup
 global ext4_read_file_range
 global ext4_read_original_range
-global ext4_read_uses_disk
-global ext4_directory_uses_disk
+extern ext4_read_uses_disk
+extern ext4_directory_uses_disk
 global ext4_original_directory_block
 global ext4_original_symlink_target
-global ext4_symlink_metadata_target_valid
+extern ext4_symlink_metadata_target_valid
 global ext4_original_directory_validate
 global ext4_original_directory_lookup
 global ext4_range_scratch
 global ext4_range_scratch_end
 
 section .text progbits alloc exec nowrite align=16
-
-; RDI=namespace, ESI=inode. RAX=stable row address or zero.
-ext4_namespace_find:
-    test esi, esi
-    jz .miss
-    mov ecx, [rdi + EXT4_NAMESPACE.count]
-    cmp ecx, EXT4_CACHE_MAX_NODES
-    ja .miss
-    lea rax, [rdi + EXT4_NAMESPACE.nodes]
-.scan:
-    test ecx, ecx
-    jz .miss
-    cmp [rax + EXT4_NODE.inode], esi
-    je .found
-    add rax, EXT4_NODE_size
-    dec ecx
-    jmp .scan
-.miss:
-    xor eax, eax
-.found:
-    ret
-
-; RDI=row. Resolve its canonical entry against the current parent backing.
-; RAX=record address or zero. The cookie is independent of the arena address;
-; only this RAM consumer needs backing. Root and detached names have no cookie.
-ext4_canonical_entry:
-    mov rax, [rdi + EXT4_NODE.entry_cookie]
-    test rax, rax
-    jz .bad
-    dec rax
-    test eax, 3
-    jnz .bad
-    mov rdx, [rdi + EXT4_NODE.parent]
-    test rdx, rdx
-    jz .bad
-    cmp dword [rdx + EXT4_NODE.kind], 2
-    jne .bad
-    mov ecx, [rdx + EXT4_NODE.size]
-    sub rcx, rax
-    jc .bad
-    cmp rcx, 8
-    jb .bad
-    mov rdx, [rdx + EXT4_NODE.data]
-    test rdx, rdx
-    jz .bad
-    add rax, rdx
-    jc .bad
-    mov edx, [rdi + EXT4_NODE.inode]
-    test edx, edx
-    jz .bad
-    cmp [rax], edx
-    jne .bad
-    movzx edx, word [rax + 4]
-    cmp edx, 8
-    jb .bad
-    test edx, 3
-    jnz .bad
-    cmp rdx, rcx
-    ja .bad
-    sub edx, 8
-    movzx ecx, byte [rax + 6]
-    test ecx, ecx
-    jz .bad
-    cmp ecx, edx
-    ja .bad
-    ret
-.bad:
-    xor eax, eax
-    ret
 
 ; Resolve a NUL-terminated path against a published namespace.
 ; RDI=namespace, RSI=start directory row (relative paths), RDX=path,
@@ -1849,33 +1780,6 @@ ext4_read_file_range:
     mov rax, -5
     ret
 
-; EDI=snapshot dirty state, ESI=latched writeback failure.
-; Any unsynchronized mutation or uncertain writeback forces the RAM view.
-ext4_read_uses_disk:
-    xor eax, eax
-    or edi, esi
-    setz al
-    ret
-
-; RDI=directory row, ESI=dirty state, EDX=writeback failure.
-; Unbacked original directories have no unsynchronized record edits:
-; mutations must materialize first. Backed rows retain the clean/dirty policy.
-ext4_directory_uses_disk:
-    xor eax, eax
-    test rdi, rdi
-    jz .done
-    cmp dword [rdi + EXT4_NODE.kind], 2
-    jne .done
-    cmp qword [rdi + EXT4_NODE.data], 0
-    je .original
-    or esi, edx
-    setz al
-.done:
-    ret
-.original:
-    mov eax, 1
-    ret
-
 ; RDI=namespace, RSI=stable regular-file row, RDX=offset,
 ; RCX=count, R8=kernel destination. Resolve the original disk inode
 ; and check its type and full size before issuing range reads.
@@ -2183,42 +2087,6 @@ ext4_materialize_directory:
     pop r13
     pop r12
     pop rbx
-    ret
-
-; RDI=symlink row, RSI=original target bytes (size already checked by
-; writeback preflight against the raw inode). EAX=1 if valid, else 0.
-; Original target bytes must be nonempty, bounded and NUL-free. A backed
-; row must also match exactly; unbacked rows have no private target edits.
-ext4_symlink_metadata_target_valid:
-    xor eax, eax
-    test rdi, rdi
-    jz .done
-    test rsi, rsi
-    jz .done
-    cmp dword [rdi + EXT4_NODE.kind], 7
-    jne .done
-    mov ecx, [rdi + EXT4_NODE.size]
-    test ecx, ecx
-    jz .done
-    cmp ecx, 4096
-    jae .done
-    mov r8, [rdi + EXT4_NODE.data]
-    mov r9, rsi
-    mov rdi, rsi
-    cld
-    repne scasb
-    je .done
-    test r8, r8
-    jz .valid
-    mov ecx, edi
-    sub ecx, r9d
-    mov rdi, r8
-    mov rsi, r9
-    repe cmpsb
-    jne .done
-.valid:
-    mov eax, 1
-.done:
     ret
 
 ; RDI=namespace, RSI=original symlink row, RDX=aligned 4 KiB private page.
