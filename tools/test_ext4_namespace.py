@@ -1863,6 +1863,121 @@ class SnapshotIOFixture(unittest.TestCase):
         self.size = c.c_uint32.from_address(self.row + 20)
 
 
+class SnapshotNamesFixture(SnapshotIOFixture):
+    def setUp(self):
+        super().setUp()
+        self.install_roots()
+        self.sparse = self.record(c.c_uint8, "ext4_namespace_sparse")
+        self.original(5)
+        self.root = self.row - ROW.size
+        self.count = c.c_uint32.from_buffer(self.ns, 48)
+        ROW.pack_into(self.ns, HEADER.size, 2, 0o040755, 0, 0, 2, 1024, 2,
+                      self.base, self.root, 0, 2, 1)
+        self.used.value = 1024
+        self.parent = c.c_uint64.from_address(self.row + 40)
+        self.parent.value = self.root
+        self.entries((11, b"child", 1))
+
+    def entries(self, *names):
+        c.memmove(self.base, directory(2, 2, *names, size=1024), 1024)
+
+    def evict(self):
+        self.count.value = 1
+        c.memset(self.row, 0, ROW.size)
+
+
+class SnapshotPrivateLookupTests(SnapshotNamesFixture):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.find = cls.lib.ext4_user_find_row
+        cls.find.argtypes = [c.c_void_p, c.c_uint32]
+        cls.find.restype = c.c_uint64
+        cls.referenced = cls.lib.ext4_user_inode_referenced
+        cls.referenced.argtypes = [c.c_void_p, c.c_uint32]
+        cls.referenced.restype = c.c_uint32
+        cls.lookup = cls.lib.ext4_user_private_lookup
+        cls.lookup.argtypes = [c.c_void_p, c.c_void_p, c.c_char_p, c.c_uint32,
+                               c.c_void_p, c.POINTER(c.c_uint64)]
+        cls.lookup.restype = c.c_uint32
+
+    def resolve(self, name):
+        scratch, result = c.create_string_buffer(8192), c.c_uint64()
+        status = self.lookup(self.ns, self.root, name, 0, scratch, c.byref(result))
+        return status, result.value
+
+    def test_cached_directories_require_their_parent_but_files_can_alias(self):
+        self.sparse.value = 1
+        self.assertEqual(self.find(self.root, 2), self.root)
+        self.assertEqual(self.find(self.row, 2), 0)
+        self.assertEqual(self.find(self.row, 11), self.row)
+        self.assertEqual(self.reads, [])
+        self.assert_root_pairs(0)
+
+    def test_eager_miss_distinguishes_a_missing_name_from_a_missing_row(self):
+        self.assertEqual(self.resolve(b"child"), (0, self.row))
+        self.evict()
+        self.assertEqual(self.find(self.root, 11), 0)
+        self.assertEqual(self.resolve(b"child")[0], 5)
+        self.assertEqual(self.resolve(b"other")[0], 2)
+        self.assertEqual(self.reads, [])
+        self.assert_root_pairs(0)
+
+    def test_sparse_lookup_restores_on_discovery_miss_and_io_error(self):
+        self.sparse.value = 1
+        self.state.value = 1
+        self.evict()
+        self.assertEqual(self.resolve(b"child"), (0, self.row))
+        self.assertEqual(self.count.value, 2)
+        self.assertEqual(self.reads, [("inode", 11, 1)])
+        self.assertEqual(self.find(self.root, 11), self.row)
+        self.assert_root_pairs(1)
+        self.assertEqual(self.resolve(b"other")[0], 2)
+        self.entries((12, b"lost", 1))
+        self.assertEqual(self.resolve(b"lost")[0], 5)
+        self.assertEqual(self.count.value, 2)
+        self.assertEqual(self.reads[-1], ("inode", 12, 5))
+        self.assert_root_pairs(3)
+
+    def test_directory_discovery_checks_dot_entries_under_one_root_switch(self):
+        self.sparse.value = 1
+        self.evict()
+        self.entries((11, b"child", 2))
+        self.disk_inode = c.create_string_buffer(inode(0o040755, 1024))
+        self.blocks[0] = directory(11, 12, size=1024)
+        self.assertEqual(self.find(self.root, 11), 0)
+        self.assertEqual(self.count.value, 1)
+        self.blocks[0] = directory(11, 2, size=1024)
+        self.assertEqual(self.find(self.root, 11), self.row)
+        self.assertEqual(self.parent.value, self.root)
+        self.assertEqual({e[2] for e in self.reads}, {1, 3})
+        self.assert_root_pairs(2)
+
+    def test_private_basename_does_not_follow_a_discovered_symlink(self):
+        self.sparse.value = 1
+        self.evict()
+        self.entries((11, b"alias", 7))
+        self.disk_inode = c.create_string_buffer(
+            inode(0o120777, 4, link=b"gone", blocks=0, flags=0))
+        self.assertEqual(self.resolve(b"alias"), (0, self.row))
+        self.assertEqual(c.c_uint32.from_address(self.row + 56).value, 7)
+        self.assertEqual(self.data.value, 0)
+        self.assert_root_pairs(1)
+
+    def test_references_fail_closed_including_read_and_directory_errors(self):
+        self.assertEqual(self.referenced(self.ns, 11), 1)
+        self.assertEqual(self.reads, [])
+        self.entries()
+        self.assertEqual(self.referenced(self.ns, 12), 1)
+        self.assertEqual(self.referenced(self.ns, 11), 1)
+        self.disk_inode = c.create_string_buffer(inode(0o100644, 0, nlink=0))
+        self.assertEqual(self.referenced(self.ns, 11), 0)
+        c.c_uint16.from_address(self.base + 4).value = 0
+        self.assertEqual(self.referenced(self.ns, 11), 1)
+        self.assertEqual([entry[2] for entry in self.reads], [3, 5, 7])
+        self.assert_root_pairs(5)
+
+
 class SnapshotDirectoryStreamTests(SnapshotIOFixture):
     @classmethod
     def setUpClass(cls):

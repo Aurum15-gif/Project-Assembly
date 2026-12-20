@@ -257,7 +257,19 @@ is fatal. Empty regular files use the arena base without consuming a block.
 An unchanged file size needs no fill. A real shrink loads the original
 before resizing, just as growth does.
 
-## Mixed-view directory reads (M493)
+## Private mutation lookups
+
+Create and rmdir look up a kernel-owned basename without following a final
+symlink. A missing name returns ENOENT. A present name whose row cannot be
+recovered returns EIO. Eager mounts use the published rows directly. Sparse
+mounts allow mixed directory reads and discovery under one kernel-root
+handoff. Rename accepts an already cached directory only under its recorded
+parent. A missing participant on a sparse mount tries regular, directory
+and symlink metadata before restoring the process root. Inode reuse always
+checks cached references and the original link count under the kernel root.
+Uncertain records keep the inode occupied.
+
+## Mixed-view directory reads
 
 Clean namespaces continue to stream original directory records. In a dirty
 or uncertain namespace, backed directories use current RAM records, whereas
