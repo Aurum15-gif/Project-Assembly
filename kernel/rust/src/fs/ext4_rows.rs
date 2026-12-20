@@ -43,6 +43,18 @@ const NODE_TIMES_BYTES: u64 = 48;
 const NAMESPACE_TIMES: u64 = NAMESPACE_NODES + MAX_NODES as u64 * NODE_SIZE;
 const NAMESPACE_BYTES: u64 = NAMESPACE_TIMES + MAX_NODES as u64 * NODE_TIMES_BYTES;
 
+/// Return a complete block pointer only when both its start and end are
+/// representable. Directory backing pointers are persistent namespace data.
+fn checked_directory_block_pointer(base: u64, offset: u64, block_size: u32) -> Option<u64> {
+    if base == 0 || block_size == 0 {
+        return None;
+    }
+    let page = base.checked_add(offset)?;
+    page.checked_add(u64::from(block_size))?;
+    Some(page)
+}
+
+
 // SAFETY (all helpers): callers pass addresses inside live rows.
 unsafe fn r8(address: u64) -> u8 {
     // SAFETY: see above.
@@ -575,7 +587,9 @@ pub unsafe extern "sysv64" fn ext4_validate_sparse_rows(namespace: u64) -> u32 {
 
     let mut platform = super::ext4_reference::NamespacePlatform;
     let scratch = super::ext4_original::Platform::scratch(&mut platform);
-    if scratch == 0 || scratch & 4095 != 0 {
+    if scratch == 0 || scratch & 4095 != 0
+        || checked_directory_block_pointer(scratch, 0, block_size).is_none()
+    {
         return 5;
     }
 
@@ -606,7 +620,11 @@ pub unsafe extern "sysv64" fn ext4_validate_sparse_rows(namespace: u64) -> u32 {
         let mut directory_offset = 0u32;
         while directory_offset < size {
             let page = if data != 0 {
-                let Some(page) = data.checked_add(u64::from(directory_offset)) else {
+                let Some(page) = checked_directory_block_pointer(
+                    data,
+                    u64::from(directory_offset),
+                    block_size,
+                ) else {
                     return 5;
                 };
                 page
@@ -770,7 +788,11 @@ unsafe fn namespace_queue_inner(namespace: u64, row: u64, flags: u32) -> u32 {
     let mut directory_offset = 0u32;
     while directory_offset < directory_size {
         let page = if data != 0 {
-            let Some(page) = data.checked_add(u64::from(directory_offset)) else {
+            let Some(page) = checked_directory_block_pointer(
+                data,
+                u64::from(directory_offset),
+                block_size,
+            ) else {
                 return 5;
             };
             page
@@ -1467,6 +1489,24 @@ mod tests {
         put32(&mut record, INODE_MTIME_EXTRA as usize, (12_345_678u32 << 2) | 1);
         put32(&mut record, INODE_CTIME_EXTRA as usize, (500_000_000u32 << 2) | 3);
         (namespace, record)
+    }
+
+    #[test]
+    fn directory_block_pointer_requires_a_complete_nonwrapping_extent() {
+        assert_eq!(
+            checked_directory_block_pointer(0x1000, 0x2000, 4096),
+            Some(0x3000),
+        );
+        assert_eq!(checked_directory_block_pointer(0, 0, 4096), None);
+        assert_eq!(checked_directory_block_pointer(0x1000, 0, 0), None);
+        assert_eq!(
+            checked_directory_block_pointer(u64::MAX - 1023, 0, 4096),
+            None,
+        );
+        assert_eq!(
+            checked_directory_block_pointer(u64::MAX - 4095, 4096, 1024),
+            None,
+        );
     }
 
     #[test]
