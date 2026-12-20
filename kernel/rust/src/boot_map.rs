@@ -60,6 +60,142 @@ const _: () = {
 };
 
 const BOOT_MAP_MAX_RANGES: u32 = MEMORY_MAP_MAX_RANGES + 8;
+
+const BOOT_MAP_ERROR_OVERLAP: u32 = 10;
+const BOOT_MAP_ERROR_PLAN: u32 = 17;
+
+const BOOT_MAP_OWNER_KERNEL_HEADER: u32 = 0x4B48_4452;
+const BOOT_MAP_OWNER_KERNEL_TEXT: u32 = 0x4B54_4558;
+const BOOT_MAP_OWNER_KERNEL_RODATA: u32 = 0x4B52_4F44;
+const BOOT_MAP_OWNER_KERNEL_DATA: u32 = 0x4B44_4154;
+const BOOT_MAP_OWNER_LOADER_DATA: u32 = 0x4C44_5441;
+const BOOT_MAP_OWNER_ACPI: u32 = 0x4143_5049;
+const BOOT_MAP_OWNER_FRAMEBUFFER: u32 = 0x4652_4246;
+
+/// Sort and merge a boot-map range array, then rebuild its page/byte totals.
+///
+/// Equal-policy overlap and adjacency are coalesced. Conflicting overlap is
+/// rejected; holes and adjacent ranges with different owners are preserved.
+///
+/// # Safety
+/// plan and ranges must be nonzero, aligned, readable and writable. The range
+/// array must contain at least plan.range_count records. The plan record and
+/// range array must be disjoint and remain resident for the complete call.
+#[no_mangle]
+pub unsafe extern "sysv64" fn boot_map_normalize_ranges(
+    plan: u64,
+    ranges: u64,
+) -> u32 {
+    if plan == 0 || ranges == 0 || plan & 7 != 0 || ranges & 7 != 0 {
+        return BOOT_MAP_ERROR_INPUT;
+    }
+
+    // SAFETY: The caller guarantees a live, aligned, writable plan record.
+    let plan = unsafe { &mut *(plan as *mut BootMapPlanInfo) };
+    let mut count = plan.range_count;
+    if count > BOOT_MAP_MAX_RANGES {
+        return BOOT_MAP_ERROR_CAPACITY;
+    }
+
+    let bytes = u64::from(count) * size_of::<BootMapRange>() as u64;
+    if ranges.checked_add(bytes).is_none() {
+        return BOOT_MAP_ERROR_OVERFLOW;
+    }
+    // SAFETY: The caller guarantees at least count writable, initialized
+    // records in a storage region disjoint from the plan record.
+    let rows = unsafe {
+        core::slice::from_raw_parts_mut(ranges as *mut BootMapRange, count as usize)
+    };
+
+    // Stable insertion sort by identity-mapped base address.
+    for index in 1..rows.len() {
+        let current = rows[index];
+        let mut insert = index;
+        while insert > 0 && rows[insert - 1].base > current.base {
+            rows[insert] = rows[insert - 1];
+            insert -= 1;
+        }
+        rows[insert] = current;
+    }
+
+    // Merge overlaps and same-policy adjacency in-place.
+    let mut output = 0usize;
+    let mut input = 1usize;
+    while input < count as usize {
+        let previous = rows[output];
+        let current = rows[input];
+        let Some(previous_end) = previous.base.checked_add(previous.length) else {
+            return BOOT_MAP_ERROR_OVERFLOW;
+        };
+        let Some(current_end) = current.base.checked_add(current.length) else {
+            return BOOT_MAP_ERROR_OVERFLOW;
+        };
+
+        if current.base < previous_end {
+            if previous.map_flags != current.map_flags || previous.owner_id != current.owner_id {
+                return BOOT_MAP_ERROR_OVERLAP;
+            }
+            if current_end > previous_end {
+                rows[output].length = current_end - previous.base;
+            }
+        } else if current.base == previous_end
+            && previous.map_flags == current.map_flags
+            && previous.owner_id == current.owner_id
+        {
+            rows[output].length = current_end - previous.base;
+        } else {
+            output = input;
+            input += 1;
+            continue;
+        }
+
+        // Delete the merged input row while keeping the next input at input.
+        for index in input..(count as usize - 1) {
+            rows[index] = rows[index + 1];
+        }
+        count -= 1;
+    }
+
+    plan.range_count = count;
+    plan.total_pages = 0;
+    plan.total_bytes = 0;
+    plan.kernel_pages = 0;
+    plan.loader_pages = 0;
+    plan.acpi_pages = 0;
+    plan.framebuffer_pages = 0;
+
+    for row in rows.iter().take(count as usize) {
+        if row.length == 0 || row.length & (PAGE_SIZE - 1) != 0 {
+            return BOOT_MAP_ERROR_PLAN;
+        }
+        let pages = row.length >> 12;
+        let Some(total_pages) = plan.total_pages.checked_add(pages) else {
+            return BOOT_MAP_ERROR_OVERFLOW;
+        };
+        plan.total_pages = total_pages;
+        let Some(total_bytes) = plan.total_bytes.checked_add(row.length) else {
+            return BOOT_MAP_ERROR_OVERFLOW;
+        };
+        plan.total_bytes = total_bytes;
+
+        let counter = match row.owner_id {
+            BOOT_MAP_OWNER_KERNEL_HEADER
+            | BOOT_MAP_OWNER_KERNEL_TEXT
+            | BOOT_MAP_OWNER_KERNEL_RODATA
+            | BOOT_MAP_OWNER_KERNEL_DATA => &mut plan.kernel_pages,
+            BOOT_MAP_OWNER_LOADER_DATA => &mut plan.loader_pages,
+            BOOT_MAP_OWNER_ACPI => &mut plan.acpi_pages,
+            BOOT_MAP_OWNER_FRAMEBUFFER => &mut plan.framebuffer_pages,
+            _ => return BOOT_MAP_ERROR_PLAN,
+        };
+        let Some(total) = counter.checked_add(pages) else {
+            return BOOT_MAP_ERROR_OVERFLOW;
+        };
+        *counter = total;
+    }
+
+    0
+}
 const BOOT_MAP_ERROR_INPUT: u32 = 1;
 const BOOT_MAP_ERROR_CONTEXT: u32 = 2;
 const BOOT_MAP_ERROR_CANONICAL: u32 = 7;
@@ -476,6 +612,98 @@ mod tests {
         // SAFETY: This test is the only caller of the exported lookup and
         // serializes all reads and writes of its diagnostic cells.
         unsafe { address.read_volatile() }
+    }
+
+    fn normalize_for_test(rows: &mut [BootMapRange]) -> (BootMapPlanInfo, u32) {
+        let mut plan = BootMapPlanInfo {
+            range_count: rows.len() as u32,
+            ..BootMapPlanInfo::default()
+        };
+        let status = unsafe {
+            boot_map_normalize_ranges(
+                &mut plan as *mut BootMapPlanInfo as u64,
+                rows.as_mut_ptr() as u64,
+            )
+        };
+        (plan, status)
+    }
+
+    #[test]
+    fn normalization_sorts_merges_and_recounts_by_owner() {
+        let nx = PAGING_MAP_FLAG_NX;
+        let mut rows = [
+            BootMapRange { base: 0x5000, length: PAGE_SIZE, map_flags: nx, owner_id: BOOT_MAP_OWNER_KERNEL_TEXT },
+            BootMapRange { base: 0x3000, length: PAGE_SIZE, map_flags: nx, owner_id: BOOT_MAP_OWNER_ACPI },
+            BootMapRange { base: 0x1000, length: 2 * PAGE_SIZE, map_flags: nx, owner_id: BOOT_MAP_OWNER_ACPI },
+            BootMapRange { base: 0x4000, length: PAGE_SIZE, map_flags: nx, owner_id: BOOT_MAP_OWNER_LOADER_DATA },
+        ];
+        let (plan, status) = normalize_for_test(&mut rows);
+        assert_eq!(status, 0);
+        assert_eq!(plan.range_count, 3);
+        assert_eq!(rows[0].base, 0x1000);
+        assert_eq!(rows[0].length, 3 * PAGE_SIZE);
+        assert_eq!(rows[0].owner_id, BOOT_MAP_OWNER_ACPI);
+        assert_eq!(rows[1].base, 0x4000);
+        assert_eq!(rows[1].owner_id, BOOT_MAP_OWNER_LOADER_DATA);
+        assert_eq!(rows[2].base, 0x5000);
+        assert_eq!(rows[2].owner_id, BOOT_MAP_OWNER_KERNEL_TEXT);
+        assert_eq!(plan.total_pages, 5);
+        assert_eq!(plan.total_bytes, 5 * PAGE_SIZE);
+        assert_eq!(plan.kernel_pages, 1);
+        assert_eq!(plan.loader_pages, 1);
+        assert_eq!(plan.acpi_pages, 3);
+        assert_eq!(plan.framebuffer_pages, 0);
+    }
+
+    #[test]
+    fn normalization_rejects_conflicting_overlap_and_preserves_holes() {
+        let mut conflict = [
+            BootMapRange { base: 0x1000, length: 2 * PAGE_SIZE, map_flags: 0, owner_id: BOOT_MAP_OWNER_ACPI },
+            BootMapRange { base: 0x2000, length: PAGE_SIZE, map_flags: PAGING_MAP_FLAG_WRITE, owner_id: BOOT_MAP_OWNER_ACPI },
+        ];
+        let (_, status) = normalize_for_test(&mut conflict);
+        assert_eq!(status, BOOT_MAP_ERROR_OVERLAP);
+
+        let mut holes = [
+            BootMapRange { base: 0x5000, length: PAGE_SIZE, map_flags: 0, owner_id: BOOT_MAP_OWNER_ACPI },
+            BootMapRange { base: 0x1000, length: PAGE_SIZE, map_flags: 0, owner_id: BOOT_MAP_OWNER_ACPI },
+        ];
+        let (plan, status) = normalize_for_test(&mut holes);
+        assert_eq!(status, 0);
+        assert_eq!(plan.range_count, 2);
+        assert_eq!(holes[0].base, 0x1000);
+        assert_eq!(holes[1].base, 0x5000);
+    }
+
+    #[test]
+    fn normalization_reports_overflow_invalid_ranges_unknown_owners_and_capacity() {
+        let mut overflowing = [
+            BootMapRange { base: 0x1000, length: PAGE_SIZE, map_flags: 0, owner_id: BOOT_MAP_OWNER_ACPI },
+            BootMapRange { base: u64::MAX - 0xFFF, length: 2 * PAGE_SIZE, map_flags: 0, owner_id: BOOT_MAP_OWNER_ACPI },
+        ];
+        let (_, status) = normalize_for_test(&mut overflowing);
+        assert_eq!(status, BOOT_MAP_ERROR_OVERFLOW);
+
+        let mut invalid = [
+            BootMapRange { base: 0x1000, length: PAGE_SIZE + 1, map_flags: 0, owner_id: BOOT_MAP_OWNER_ACPI },
+        ];
+        let (_, status) = normalize_for_test(&mut invalid);
+        assert_eq!(status, BOOT_MAP_ERROR_PLAN);
+
+        let mut unknown_owner = [
+            BootMapRange { base: 0x1000, length: PAGE_SIZE, map_flags: 0, owner_id: 0xBAD0 },
+        ];
+        let (_, status) = normalize_for_test(&mut unknown_owner);
+        assert_eq!(status, BOOT_MAP_ERROR_PLAN);
+
+        let mut too_many = std::vec![BootMapRange {
+            base: 0x1000,
+            length: PAGE_SIZE,
+            map_flags: 0,
+            owner_id: BOOT_MAP_OWNER_ACPI,
+        }; (BOOT_MAP_MAX_RANGES + 1) as usize];
+        let (_, status) = normalize_for_test(&mut too_many);
+        assert_eq!(status, BOOT_MAP_ERROR_CAPACITY);
     }
 
     #[test]
