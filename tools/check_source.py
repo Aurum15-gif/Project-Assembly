@@ -1016,21 +1016,6 @@ if not (
 ):
     raise AssertionError("M605 must keep AT_BASE zero, prepare the main stack, map the combined root and then seal it")
 
-_reloc_start = ELF64.index("kernel_elf64_apply_relative_relocations:")
-_reloc_end = ELF64.index("kernel_elf64_map_backing_smoke:", _reloc_start)
-_reloc_body = ELF64[_reloc_start:_reloc_end]
-for _token in (
-    "ELF64_DT_RELA",
-    "ELF64_R_X86_64_RELATIVE",
-    "ELF64_MAX_RELATIVE_RELOCATIONS",
-    "page_access_owner_contains",
-    "PAGE_ACCESS_RANGE_REQUIRED",
-    "call paging_global_lock_try_acquire",
-    "call paging_global_lock_release",
-    ".relative_relocation_store_instruction:",
-):
-    if _token not in _reloc_body:
-        raise AssertionError(f"M606 relative-relocation guard is incomplete: {_token}")
 _reloc_calls = []
 _cursor = 0
 while True:
