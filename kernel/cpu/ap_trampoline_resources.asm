@@ -97,7 +97,6 @@ EXTERN ap_trampoline_resources_init_registry_rows_fit
 EXTERN ap_trampoline_resources_init_derive_resource_extents
 EXTERN ap_trampoline_resources_init_validate_alias_disjoint
 EXTERN ap_trampoline_resources_init_validate_buffer_disjoint
-EXTERN ap_trampoline_resources_init_validate_array_disjoint
 EXTERN page_access_init
 EXTERN page_access_register_verified
 EXTERN page_access_zero_owned
@@ -200,22 +199,6 @@ SECTION .text
     sub rsp, 16
     mov [rsp], r13
     call ap_trampoline_resources_init_validate_buffer_disjoint
-    add rsp, 16
-    test eax, eax
-    jz .init_invalid
-%endmacro
-
-%macro RI_ARRAY_DISJOINT_MAIN 2
-    mov rdi, [rsp + %1]
-    mov rsi, [rsp + %2]
-    mov rdx, rsp
-    mov rcx, rbx
-    mov r8, rbp
-    mov r9, r12
-    sub rsp, 16
-    mov [rsp], r13
-    mov [rsp + 8], r14
-    call ap_trampoline_resources_init_validate_array_disjoint
     add rsp, 16
     test eax, eax
     jz .init_invalid
@@ -740,68 +723,21 @@ ap_trampoline_resources_initialize:
     test eax, eax
     jz .init_invalid
 
-    ; Validate cache/access backing arrays before either helper dereferences them.
-    mov rax, [rsp + RI_LOCAL_CACHE_INFO]
-    mov ecx, [rax + CACHE_POLICY_INFO.variable_count]
-    cmp ecx, [rax + CACHE_POLICY_INFO.variable_capacity]
-    ja .init_invalid
-    mov ecx, [rax + CACHE_POLICY_INFO.variable_capacity]
-    cmp ecx, CACHE_POLICY_MAX_VARIABLE_MTRRS
-    ja .init_invalid
-    mov rdx, [rax + CACHE_POLICY_INFO.ranges_pointer]
-    test rdx, rdx
-    jz .init_invalid
-    test rdx, 7
-    jnz .init_invalid
-    mov [rsp + RI_LOCAL_CACHE_RANGES], rdx
-    mov eax, ecx
-    imul rax, CACHE_MTRR_RANGE_size
-    mov [rsp + RI_LOCAL_CACHE_BYTES], rax
-    add rax, rdx
-    jc .init_invalid
-    cmp qword [rsp + RI_LOCAL_CACHE_BYTES], 0
-    je .init_cache_array_empty
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_CACHE_INFO], CACHE_POLICY_INFO_size, [rsp + RI_LOCAL_CACHE_RANGES], [rsp + RI_LOCAL_CACHE_BYTES], .init_invalid
-.init_cache_array_empty:
-
-    mov rax, [rsp + RI_LOCAL_ACCESS_INFO]
-    cmp dword [rax + PAGE_ACCESS_INFO.flags], PAGE_ACCESS_FLAG_VALID
-    jne .init_invalid
-    cmp dword [rax + PAGE_ACCESS_INFO.reserved], 0
-    jne .init_invalid
-    mov ecx, [rax + PAGE_ACCESS_INFO.mapping_capacity]
-    test ecx, ecx
-    jz .init_capacity
-    cmp ecx, PAGE_ACCESS_MAX_MAPPINGS
-    ja .init_invalid
-    mov edx, [rax + PAGE_ACCESS_INFO.mapping_count]
-    cmp edx, ecx
-    ja .init_invalid
-    mov rdx, [rax + PAGE_ACCESS_INFO.mappings_pointer]
-    test rdx, rdx
-    jz .init_invalid
-    test rdx, 7
-    jnz .init_invalid
-    mov [rsp + RI_LOCAL_ACCESS_RANGES], rdx
-    mov eax, ecx
-    imul rax, PAGE_ACCESS_RANGE_size
-    mov [rsp + RI_LOCAL_ACCESS_BYTES], rax
-    add rax, rdx
-    jc .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ACCESS_INFO], PAGE_ACCESS_INFO_size, [rsp + RI_LOCAL_ACCESS_RANGES], [rsp + RI_LOCAL_ACCESS_BYTES], .init_invalid
-
-    ; All three backing arrays are disjoint from control structures and one
-    ; another. This prevents page zeroing or registry insertion from corrupting
-    ; metadata used by this same transaction.
-    cmp qword [rsp + RI_LOCAL_CACHE_BYTES], 0
-    je .init_skip_cache_array_disjoint
-    RI_ARRAY_DISJOINT_MAIN RI_LOCAL_CACHE_RANGES, RI_LOCAL_CACHE_BYTES
-.init_skip_cache_array_disjoint:
-    RI_ARRAY_DISJOINT_MAIN RI_LOCAL_ACCESS_RANGES, RI_LOCAL_ACCESS_BYTES
-    cmp qword [rsp + RI_LOCAL_CACHE_BYTES], 0
-    je .init_skip_cache_array_pairwise
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ACCESS_RANGES], [rsp + RI_LOCAL_ACCESS_BYTES], [rsp + RI_LOCAL_CACHE_RANGES], [rsp + RI_LOCAL_CACHE_BYTES], .init_invalid
-.init_skip_cache_array_pairwise:
+    ; Rust validates cache/access descriptor counts, capacities, extents and
+    ; pairwise backing-array disjointness before either table is dereferenced.
+    mov rdi, rsp
+    mov rsi, rbx
+    mov rdx, rbp
+    mov rcx, r12
+    mov r8, r13
+    mov r9, r14
+    call ap_trampoline_resources_init_validate_backing_arrays
+    cmp eax, 1
+    je .init_backing_arrays_valid
+    cmp eax, 2
+    je .init_capacity
+    jmp .init_invalid
+.init_backing_arrays_valid:
 
     ; Resolve planner aliases, then prove every 4-KiB translation in the live
     ; active root. Planner membership alone is never accepted as a mapping.

@@ -99,7 +99,7 @@ PAT/MTRR cache gate are Rust. The AP stack and CPU-local physical reservation
 transaction (first-fit claims, rollback and recovery) and the bind step that
 installs a READY allocation are Rust.
 
-The AP resource initializer validates caller-stack extent, full-frame containment and canonical address bounds in Rust, as well as resource geometry and map-journal progress. It checks metadata and alias disjointness, scans the access registry
+The AP resource initializer validates caller-stack extent, full-frame containment and canonical address bounds in Rust, as well as resource geometry and map-journal progress. It validates cache/access backing-array counts, capacities, pointers and extents before checking metadata and alias disjointness, and scans the access registry
 and checks its capacity, and walks every page of both caller-supplied aliases
 through the active root. Exact physical translation, supervisor writable
 permissions, supported leaf size, PAT index zero and effective-WB cache
@@ -134,7 +134,7 @@ step links against callers that are still NASM):
 | # | File | Lines |
 |---|---|---|
 | 5 | `kernel/mm/address_space_build.asm` | 3,652 |
-| 8 | `kernel/cpu/ap_trampoline_resources.asm` | 2,544 |
+| 8 | `kernel/cpu/ap_trampoline_resources.asm` | 2,480 |
 | 10 | `kernel/fs/ext4_namespace.asm` | 2,056 |
 | 11 | `kernel/elf64.asm` | 6,631 |
 | 13 | `kernel/arch/x86_64/descriptors.asm` | 1,189 |

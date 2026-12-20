@@ -535,9 +535,14 @@ class APResourceInitializeSourceTests(unittest.TestCase):
         for token in (
             "call ap_trampoline_resources_init_validate_alias_disjoint",
             "call ap_trampoline_resources_init_validate_buffer_disjoint",
-            "call ap_trampoline_resources_init_validate_array_disjoint",
+            "call ap_trampoline_resources_init_validate_backing_arrays",
         ):
             self.assertIn(token, ALLOC)
+        self.assertIn(
+            'pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_backing_arrays',
+            INIT_RUST,
+        )
+        self.assertIn("ap_trampoline_resources_init_validate_array_disjoint(", INIT_RUST)
         self.assertIn("RI_ALIAS_DISJOINT_MAIN RI_LOCAL_LOCAL_ALIAS, RI_LOCAL_LOCAL_EXTENT_BYTES", body)
 
     def test_initializer_is_called_before_kernel_root_seal_without_activation(self) -> None:

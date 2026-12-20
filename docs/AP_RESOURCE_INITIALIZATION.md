@@ -78,9 +78,11 @@ rechecked by the access registry path. The stack allocation is page-granular;
 the CPU-local object may span up to five backing pages when its requested
 virtual start is not page-aligned.
 
-Control records, active and target paging metadata, allocator ledgers, paging
-space ledger, cache/access backing arrays, and the declared BSP call-stack
-interval are checked for virtual-range overlap with the candidate aliases. The
+Rust validates cache/access backing-array counts, capacities, aligned pointers
+and non-wrapping extents before either array is dereferenced. Control records,
+active and target paging metadata, allocator ledgers, paging-space ledger,
+cache/access backing arrays, and the declared BSP call-stack interval are
+checked for virtual-range overlap with the candidate aliases. The
 context and metadata pointers are a trusted kernel-internal contract; their
 backing storage must remain in kernel-owned frames, distinct from the AP-owned
 resource extents. The initializer rejects malformed endpoints and stale

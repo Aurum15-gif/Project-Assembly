@@ -713,6 +713,170 @@ mod alias_frame {
     pub const TARGET_INFO: u64 = 376;
 }
 
+const CACHE_MTRR_RANGE_BYTES: u64 = 24;
+const MAX_CACHE_MTRR_RANGES: u32 = 32;
+const PAGE_ACCESS_RANGE_BYTES: u64 = 32;
+const MAX_PAGE_ACCESS_RANGES: u32 = 256;
+const PAGE_ACCESS_INFO_FLAGS: u64 = 0;
+const PAGE_ACCESS_INFO_MAPPING_COUNT: u64 = 8;
+const PAGE_ACCESS_INFO_MAPPING_CAPACITY: u64 = 12;
+const PAGE_ACCESS_INFO_MAPPINGS_POINTER: u64 = 16;
+const PAGE_ACCESS_INFO_RESERVED: u64 = 36;
+const CACHE_POLICY_INFO_VARIABLE_COUNT: u64 = 12;
+const CACHE_POLICY_INFO_VARIABLE_CAPACITY: u64 = 16;
+const CACHE_POLICY_INFO_RANGES_POINTER: u64 = 24;
+
+/// Validate a backing-array descriptor before any row is dereferenced.
+fn backing_array_bytes(
+    count: u32,
+    capacity: u32,
+    base: u64,
+    maximum_capacity: u32,
+    row_bytes: u64,
+    allow_empty: bool,
+) -> Option<u64> {
+    if count > capacity
+        || capacity > maximum_capacity
+        || (!allow_empty && capacity == 0)
+        || base == 0
+        || base & 7 != 0
+    {
+        return None;
+    }
+    let bytes = u64::from(capacity).checked_mul(row_bytes)?;
+    base.checked_add(bytes)?;
+    Some(bytes)
+}
+
+/// Validate both metadata backing arrays before the initializer scans or
+/// mutates either registry. The access registry must have usable capacity;
+/// an empty cache-MTRR array remains valid but still requires an aligned base.
+///
+/// Returns 1 on success, 2 when the access registry has no capacity, and 0
+/// for malformed descriptors or overlapping backing storage.
+///
+/// # Safety
+/// The frame, control records, allocator, metadata records and backing arrays
+/// must remain resident and stable for this synchronous read-only validation.
+#[no_mangle]
+pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_backing_arrays(
+    frame: u64,
+    record: u64,
+    request: u64,
+    transaction: u64,
+    context: u64,
+    allocator: u64,
+) -> u32 {
+    if !valid_extent(frame, ALIAS_INIT_FRAME_SIZE, 16) {
+        return 0;
+    }
+
+    // SAFETY: the complete scratch frame is validated above; these pointers
+    // are fixed fields within that frame and name the metadata objects checked below.
+    let (cache_info, access_info) = unsafe {
+        (
+            read_u64(frame + alias_frame::CACHE_INFO),
+            read_u64(frame + alias_frame::ACCESS_INFO),
+        )
+    };
+    if !valid_extent(cache_info, ALIAS_CACHE_INFO_SIZE, 8)
+        || !valid_extent(access_info, ALIAS_PAGE_ACCESS_INFO_SIZE, 8)
+    {
+        return 0;
+    }
+
+    // SAFETY: both metadata records have checked, aligned complete extents.
+    let (cache_count, cache_capacity, cache_ranges, access_flags, access_count,
+         access_capacity, access_ranges, access_reserved) = unsafe {
+        (
+            read_u32(cache_info + CACHE_POLICY_INFO_VARIABLE_COUNT),
+            read_u32(cache_info + CACHE_POLICY_INFO_VARIABLE_CAPACITY),
+            read_u64(cache_info + CACHE_POLICY_INFO_RANGES_POINTER),
+            read_u32(access_info + PAGE_ACCESS_INFO_FLAGS),
+            read_u32(access_info + PAGE_ACCESS_INFO_MAPPING_COUNT),
+            read_u32(access_info + PAGE_ACCESS_INFO_MAPPING_CAPACITY),
+            read_u64(access_info + PAGE_ACCESS_INFO_MAPPINGS_POINTER),
+            read_u32(access_info + PAGE_ACCESS_INFO_RESERVED),
+        )
+    };
+
+    let Some(cache_bytes) = backing_array_bytes(
+        cache_count,
+        cache_capacity,
+        cache_ranges,
+        MAX_CACHE_MTRR_RANGES,
+        CACHE_MTRR_RANGE_BYTES,
+        true,
+    ) else {
+        return 0;
+    };
+
+    if access_flags != 1 || access_reserved != 0 {
+        return 0;
+    }
+    if access_capacity == 0 {
+        return 2;
+    }
+    let Some(access_bytes) = backing_array_bytes(
+        access_count,
+        access_capacity,
+        access_ranges,
+        MAX_PAGE_ACCESS_RANGES,
+        PAGE_ACCESS_RANGE_BYTES,
+        false,
+    ) else {
+        return 0;
+    };
+
+    // The existing Rust range validator includes every control/metadata object,
+    // allocator ledger, paging-space mapping table, caller stack and scratch frame.
+    if cache_bytes != 0
+        && unsafe {
+            ap_trampoline_resources_init_validate_array_disjoint(
+                cache_ranges,
+                cache_bytes,
+                frame,
+                record,
+                request,
+                transaction,
+                context,
+                allocator,
+            )
+        } == 0
+    {
+        return 0;
+    }
+    if unsafe {
+        ap_trampoline_resources_init_validate_array_disjoint(
+            access_ranges,
+            access_bytes,
+            frame,
+            record,
+            request,
+            transaction,
+            context,
+            allocator,
+        )
+    } == 0
+    {
+        return 0;
+    }
+    if cache_bytes != 0
+        && !ranges_disjoint(access_ranges, access_bytes, cache_ranges, cache_bytes)
+    {
+        return 0;
+    }
+
+    // SAFETY: the output slots are within the validated writable frame.
+    unsafe {
+        write_u64(frame + alias_frame::CACHE_RANGES, cache_ranges);
+        write_u64(frame + alias_frame::CACHE_BYTES, cache_bytes);
+        write_u64(frame + alias_frame::ACCESS_RANGES, access_ranges);
+        write_u64(frame + alias_frame::ACCESS_BYTES, access_bytes);
+    }
+    1
+}
+
 /// Return true only for nonempty, non-wrapping, half-open disjoint ranges.
 fn ranges_disjoint(a: u64, a_bytes: u64, b: u64, b_bytes: u64) -> bool {
     if a_bytes == 0 || b_bytes == 0 {
@@ -1395,6 +1559,50 @@ pub extern "sysv64" fn ap_trampoline_resources_init_registry_rows_fit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn backing_array_descriptors_validate_counts_capacity_alignment_and_overflow() {
+        assert_eq!(
+            backing_array_bytes(2, 2, 0x3000, MAX_CACHE_MTRR_RANGES, CACHE_MTRR_RANGE_BYTES, true),
+            Some(48)
+        );
+        assert_eq!(
+            backing_array_bytes(0, 0, 0x3000, MAX_CACHE_MTRR_RANGES, CACHE_MTRR_RANGE_BYTES, true),
+            Some(0)
+        );
+        assert_eq!(
+            backing_array_bytes(1, 0, 0x3000, MAX_CACHE_MTRR_RANGES, CACHE_MTRR_RANGE_BYTES, true),
+            None
+        );
+        assert_eq!(
+            backing_array_bytes(0, 1, 0x4000, MAX_PAGE_ACCESS_RANGES, PAGE_ACCESS_RANGE_BYTES, false),
+            Some(32)
+        );
+        assert_eq!(
+            backing_array_bytes(0, 0, 0x4000, MAX_PAGE_ACCESS_RANGES, PAGE_ACCESS_RANGE_BYTES, false),
+            None
+        );
+        assert_eq!(
+            backing_array_bytes(1, 1, 0x5000, 1, CACHE_MTRR_RANGE_BYTES, true),
+            None
+        );
+        assert_eq!(
+            backing_array_bytes(0, 33, 0x5000, MAX_CACHE_MTRR_RANGES, CACHE_MTRR_RANGE_BYTES, true),
+            None
+        );
+        assert_eq!(
+            backing_array_bytes(0, 1, 0, MAX_PAGE_ACCESS_RANGES, PAGE_ACCESS_RANGE_BYTES, false),
+            None
+        );
+        assert_eq!(
+            backing_array_bytes(0, 1, 0x4004, MAX_PAGE_ACCESS_RANGES, PAGE_ACCESS_RANGE_BYTES, false),
+            None
+        );
+        assert_eq!(
+            backing_array_bytes(0, 1, u64::MAX - 7, MAX_PAGE_ACCESS_RANGES, PAGE_ACCESS_RANGE_BYTES, false),
+            None
+        );
+    }
 
     #[test]
     fn alias_range_disjointness_accepts_only_nonempty_nonwrapping_separated_ranges() {
