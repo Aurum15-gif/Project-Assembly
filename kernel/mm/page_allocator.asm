@@ -66,7 +66,7 @@ EXTERN page_allocator_init
 GLOBAL page_allocator_claim
 GLOBAL page_allocator_allocate
 EXTERN page_allocator_validate_table_owner
-GLOBAL page_allocator_validate_table_owner_claim
+EXTERN page_allocator_validate_table_owner_claim
 EXTERN page_allocator_validate_mapping_owner
 GLOBAL page_allocator_mapping_resolve_writable_alias
 GLOBAL page_allocator_mapping_resolve_direct_alias
@@ -1821,128 +1821,6 @@ page_allocator_runtime_smoke:
     mov eax, 1
     ret
 
-
-page_allocator_validate_table_owner_claim:
-    ; Newly allocated table pages are not yet in PAGE_ACCESS_INFO. Validate
-    ; their exclusive allocator owner claim directly; the commit backend
-    ; independently proves a writable WB alias before touching page contents.
-    push rbx
-    push rbp
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 8
-    mov dword [rsp], 0             ; lock acquired here (0 means borrowed)
-    mov rbx, rdi
-    mov ebp, esi
-    mov r12, rdx
-
-    cmp ebp, PAGE_OWNER_PAGE_TABLE
-    jne .table_owner_claim_invalid
-    test r12, r12
-    jz .table_owner_claim_invalid
-    test r12, 7
-    jnz .table_owner_claim_invalid
-    test rbx, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
-    jnz .table_owner_claim_invalid
-    mov rax, rbx
-    add rax, PAGE_ALLOCATOR_PAGE_SIZE
-    jc .table_owner_claim_invalid
-
-    cmp dword [r12 + PAGE_ALLOCATOR_INFO.flags], PAGE_ALLOCATOR_FLAG_VALID
-    jne .table_owner_claim_invalid
-    pushfq
-    pop rax
-    test rax, 0x200
-    jnz .table_owner_claim_invalid
-    call paging_global_lock_is_owned
-    test eax, eax
-    jnz .table_owner_claim_lock_ready
-    call paging_global_lock_try_acquire
-    test eax, eax
-    jz .table_owner_claim_invalid
-    mov dword [rsp], 1             ; this callback owns the lock
-.table_owner_claim_lock_ready:
-
-    mov ecx, [r12 + PAGE_ALLOCATOR_INFO.owner_count]
-    cmp ecx, [r12 + PAGE_ALLOCATOR_INFO.owner_capacity]
-    ja .table_owner_claim_invalid
-    cmp dword [r12 + PAGE_ALLOCATOR_INFO.owner_capacity], PAGE_ALLOCATOR_MAX_OWNERS
-    ja .table_owner_claim_invalid
-    cmp ecx, PAGE_ALLOCATOR_MAX_OWNERS
-    ja .table_owner_claim_invalid
-    test ecx, ecx
-    jz .table_owner_claim_invalid
-    mov r13, [r12 + PAGE_ALLOCATOR_INFO.owners_pointer]
-    test r13, r13
-    jz .table_owner_claim_invalid
-    test r13, 7
-    jnz .table_owner_claim_invalid
-
-    xor r14d, r14d
-    xor r15d, r15d
-.table_owner_claim_scan:
-    cmp r14d, [r12 + PAGE_ALLOCATOR_INFO.owner_count]
-    jae .table_owner_claim_scan_done
-    mov rdx, r14
-    imul rdx, PAGE_OWNER_RANGE_size
-    add rdx, r13
-    jc .table_owner_claim_invalid
-    cmp dword [rdx + PAGE_OWNER_RANGE.flags], PAGE_OWNER_FLAG_VALID
-    jne .table_owner_claim_invalid
-    cmp dword [rdx + PAGE_OWNER_RANGE.owner_id], 0
-    je .table_owner_claim_invalid
-    mov rcx, [rdx + PAGE_OWNER_RANGE.page_count]
-    test rcx, rcx
-    jz .table_owner_claim_invalid
-    mov rax, rcx
-    shr rax, (64 - PAGE_ALLOCATOR_PAGE_SHIFT)
-    test rax, rax
-    jnz .table_owner_claim_invalid
-    shl rcx, PAGE_ALLOCATOR_PAGE_SHIFT
-    mov rdi, [rdx + PAGE_OWNER_RANGE.base]
-    test rdi, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
-    jnz .table_owner_claim_invalid
-    mov rax, rcx
-    add rax, rdi
-    jc .table_owner_claim_invalid
-
-    cmp dword [rdx + PAGE_OWNER_RANGE.owner_id], PAGE_OWNER_PAGE_TABLE
-    jne .table_owner_claim_next
-    cmp rbx, rdi
-    jb .table_owner_claim_next
-    lea rdx, [rbx + PAGE_ALLOCATOR_PAGE_SIZE]
-    cmp rdx, rax
-    ja .table_owner_claim_next
-    inc r15d
-    cmp r15d, 1
-    ja .table_owner_claim_invalid
-.table_owner_claim_next:
-    inc r14d
-    jmp .table_owner_claim_scan
-.table_owner_claim_scan_done:
-    cmp r15d, 1
-    jne .table_owner_claim_invalid
-    mov eax, 1
-    jmp .table_owner_claim_return
-.table_owner_claim_invalid:
-    xor eax, eax
-.table_owner_claim_return:
-    mov [rsp + 4], eax
-    cmp dword [rsp], 0
-    je .table_owner_claim_return_value
-    call paging_global_lock_release
-.table_owner_claim_return_value:
-    mov eax, [rsp + 4]
-    add rsp, 8
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbp
-    pop rbx
-    ret
 
 ; Runtime bootstrap for one empty, allocator-owned inactive address-space root.
 ; RDI=PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT *, EAX=0 on success or a bounded stage.
