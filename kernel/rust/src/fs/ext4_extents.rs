@@ -58,7 +58,13 @@ const _: () = assert!(core::mem::size_of::<InodeReader>() == 56);
 #[repr(C, align(4096))]
 struct Scratch([u8; 4096]);
 
+#[cfg(not(test))]
 static mut EXTENT_SCRATCH: Scratch = Scratch([0; 4096]);
+
+// The kernel has a single BSP caller. Parallel unit tests have separate
+// mock disks but must still serialize access to the one transfer page.
+#[cfg(test)]
+static EXTENT_SCRATCH: std::sync::Mutex<Scratch> = std::sync::Mutex::new(Scratch([0; 4096]));
 
 fn block_size_valid(size: u32) -> bool {
     (1024..=4096).contains(&size) && size.is_power_of_two()
@@ -150,6 +156,9 @@ unsafe fn walk(inode: &[u8], logical: u64, blocks: u64, block_size: u32, read: O
     let mut start: u64 = 0; // inclusive subtree start
     let mut end: u64 = 1 << 32; // exclusive subtree end
     let mut capacity = ROOT_MAX;
+    #[cfg(test)]
+    let mut scratch = EXTENT_SCRATCH.lock().expect("extent scratch lock poisoned");
+    #[cfg(not(test))]
     // SAFETY: the scratch page is only touched here, serialized by the caller.
     let scratch = unsafe { &mut *core::ptr::addr_of_mut!(EXTENT_SCRATCH) };
     let mut in_root = true;
