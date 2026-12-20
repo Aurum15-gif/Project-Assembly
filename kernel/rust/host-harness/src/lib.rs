@@ -73,6 +73,66 @@ pub mod cache_policy {
 pub mod boot_map;
 
 #[no_mangle]
+pub static mut boot_map_descriptor_diag_requested_base: u64 = 0;
+#[no_mangle]
+pub static mut boot_map_descriptor_diag_requested_length: u64 = 0;
+#[no_mangle]
+pub static mut boot_map_descriptor_diag_requested_type: u32 = 0;
+#[no_mangle]
+pub static mut boot_map_descriptor_diag_overlap_count: u32 = 0;
+#[no_mangle]
+pub static mut boot_map_descriptor_diag_type: u32 = 0;
+#[no_mangle]
+pub static mut boot_map_descriptor_diag_base: u64 = 0;
+#[no_mangle]
+pub static mut boot_map_descriptor_diag_length: u64 = 0;
+#[no_mangle]
+pub static mut boot_map_descriptor_diag_flags: u32 = 0;
+
+#[no_mangle]
+pub extern "sysv64" fn boot_map_descriptor_diag_reset(
+    requested_base: u64,
+    requested_length: u64,
+    requested_type: u32,
+) {
+    // SAFETY: Host tests serialize access to this diagnostic snapshot.
+    unsafe {
+        core::ptr::addr_of_mut!(boot_map_descriptor_diag_requested_base)
+            .write_volatile(requested_base);
+        core::ptr::addr_of_mut!(boot_map_descriptor_diag_requested_length)
+            .write_volatile(requested_length);
+        core::ptr::addr_of_mut!(boot_map_descriptor_diag_requested_type)
+            .write_volatile(requested_type);
+        core::ptr::addr_of_mut!(boot_map_descriptor_diag_overlap_count).write_volatile(0);
+        core::ptr::addr_of_mut!(boot_map_descriptor_diag_type).write_volatile(0);
+        core::ptr::addr_of_mut!(boot_map_descriptor_diag_base).write_volatile(0);
+        core::ptr::addr_of_mut!(boot_map_descriptor_diag_length).write_volatile(0);
+        core::ptr::addr_of_mut!(boot_map_descriptor_diag_flags).write_volatile(0);
+    }
+}
+
+#[no_mangle]
+pub extern "sysv64" fn boot_map_descriptor_diag_record(
+    range: *const crate::memory_info::MemoryRange,
+    overlap_count: u32,
+) {
+    if range.is_null() {
+        return;
+    }
+    // SAFETY: The calling Rust helper passes a readable stack copy and host
+    // tests serialize access to the exported diagnostic snapshot.
+    let range = unsafe { range.read_volatile() };
+    unsafe {
+        core::ptr::addr_of_mut!(boot_map_descriptor_diag_overlap_count)
+            .write_volatile(overlap_count);
+        core::ptr::addr_of_mut!(boot_map_descriptor_diag_type).write_volatile(range.kind);
+        core::ptr::addr_of_mut!(boot_map_descriptor_diag_base).write_volatile(range.base);
+        core::ptr::addr_of_mut!(boot_map_descriptor_diag_length).write_volatile(range.length);
+        core::ptr::addr_of_mut!(boot_map_descriptor_diag_flags).write_volatile(range.flags);
+    }
+}
+
+#[no_mangle]
 pub extern "sysv64" fn boot_map_bucket_delta_host(
     start: u64,
     end: u64,
