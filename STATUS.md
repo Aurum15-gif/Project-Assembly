@@ -98,7 +98,9 @@ allocation in the validation context behind the root proof are Rust too, as
 is the journaled stack/CPU-local mapping transaction with its mapping, ledger
 and rollback recovery entry points, and the lifecycle begin and
 begin-teardown transitions. BSP APIC discovery (`apic_probe_bsp`) and local
-APIC enable and timer programming are Rust.
+APIC enable and timer programming are Rust, as is the APIC transport (TLB
+shootdown IPI and its EOI, INIT and SIPI sequences); `kernel/cpu/apic.asm`
+is retired.
 
 **Still assembly**, in the order to port them (leaf modules first, so each
 step links against callers that are still NASM):
@@ -109,7 +111,6 @@ step links against callers that are still NASM):
 | 4 | `kernel/mm/boot_map.asm` | 2,200 |
 | 5 | `kernel/mm/address_space_build.asm` | 3,859 |
 | 8 | `kernel/cpu/ap_trampoline_resources.asm` | 3,946 |
-| 9 | `kernel/cpu/apic.asm` | 912 |
 | 10 | `kernel/fs/ext4_namespace.asm` | 2,583 |
 | 11 | `kernel/elf64.asm` | 6,631 |
 | 13 | `kernel/arch/x86_64/descriptors.asm` | 1,189 |

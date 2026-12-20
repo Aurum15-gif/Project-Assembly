@@ -8,7 +8,6 @@ ARCH = (ROOT / "kernel/arch/x86_64/descriptors.asm").read_text(encoding="utf-8")
 IRQ_ABI = (ROOT / "include/irq_dispatch.inc").read_text(encoding="utf-8")
 DESC_ABI = (ROOT / "include/x86_64_descriptor.inc").read_text(encoding="utf-8")
 ENTRY = (ROOT / "kernel/entry.asm").read_text(encoding="utf-8")
-APIC = (ROOT / "kernel/cpu/apic.asm").read_text(encoding="utf-8")
 
 
 def _code(text: str) -> str:
@@ -132,12 +131,6 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertNotIn("wrmsr", dispatch)
         self.assertLess(dispatch.index("paging_smp_handle_tlb_ipi"),
                         dispatch.index(".exception_tlb_ipi_eoi:"))
-        eoi = APIC.split("apic_tlb_ipi_eoi:", 1)[1].split(
-            "; paging_smp send_ipi callback:", 1
-        )[0]
-        self.assertIn("APIC_MSR_X2APIC_EOI", eoi)
-        self.assertIn("wrmsr", eoi)
-        self.assertIn("APIC_XAPIC_EOI_OFFSET", eoi)
 
     def test_user_syscall_vector_is_the_only_dpl3_interrupt_gate(self):
         self.assertIn("%define BSP_USER_SYSCALL_VECTOR        0x80", DESC_ABI)

@@ -16,7 +16,6 @@ FADT_INFO = (ROOT / "include/fadt_info.inc").read_text()
 PCI_INFO = (ROOT / "include/pci_info.inc").read_text()
 MADT_INFO = (ROOT / "include/madt_info.inc").read_text()
 APIC_INFO = (ROOT / "include/apic_info.inc").read_text()
-APIC = (ROOT / "kernel/cpu/apic.asm").read_text()
 MEMORY_MAP = (ROOT / "kernel/rust/src/firmware/inventory.rs").read_text()
 MEMORY_INFO = (ROOT / "include/memory_info.inc").read_text()
 PAGE_ALLOCATOR_INFO = (ROOT / "include/page_allocator.inc").read_text()
@@ -1089,32 +1088,6 @@ if (KERNEL.count("call paging_space_register_verified") != 2 or "call paging_spa
     raise AssertionError("Startup may publish only the exact guarded BSP LAPIC and NVMe BAR0 mappings in the lifecycle ledger")
 if "tools/test_paging_space.py" not in makefile or "tools/test_paging_space.py" not in makefile.split("py_compile", 1)[1]:
     raise AssertionError("Address-space lifecycle reference tests are missing from make check/py_compile")
-if BUILD.count('"$BUILD/obj/kernel-apic.o"') != 3:
-    raise AssertionError("BSP APIC module must be linked into both kernel outputs")
-for token in (
-    "EXTERN apic_prepare_startup_sequence",
-    "GLOBAL apic_send_fixed_ipi",
-    "GLOBAL apic_send_init_sequence",
-    "GLOBAL apic_send_tlb_ipi",
-    "rdmsr",
-    "APIC_INFO_FLAG_TOPOLOGY_COMPLETE",
-    "APIC_ICR_INIT_ASSERT",
-    "APIC_ICR_INIT_DEASSERT",
-    "APIC_ICR_STARTUP_BASE",
-    "APIC_MSR_X2APIC_ICR",
-    "APIC_ICR_POLL_BUDGET",
-    "apic_info_record",
-    "lapic_mapping_status",
-):
-    if token not in APIC:
-        raise AssertionError(f"BSP APIC discovery/transport is missing {token}")
-fixed_sender = APIC.split("apic_send_fixed_ipi:", 1)[1].split("apic_send_init_sequence:", 1)[0]
-for token in ("paging_global_lock_is_owned", "PAGING_SMP_VECTOR_TLB",
-              "APIC_ICR_DELIVERY_STATUS", "pause", "wrmsr"):
-    if token not in fixed_sender:
-        raise AssertionError(f"Fixed TLB IPI sender is missing {token}")
-if any(token in fixed_sender for token in ("APIC_ICR_INIT_ASSERT", "APIC_ICR_INIT_DEASSERT", "APIC_ICR_STARTUP_BASE")):
-    raise AssertionError("Fixed TLB IPI sender must not emit INIT/SIPI commands")
 if "APIC_INFO_size != 48" not in APIC_INFO or "APIC_IPI_SEQUENCE_size != 24" not in APIC_INFO:
     raise AssertionError("BSP APIC discovery ABI sizes changed without review")
 if "tools/test_apic_discovery.py" not in MAKEFILE:
