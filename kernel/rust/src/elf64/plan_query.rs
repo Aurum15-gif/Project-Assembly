@@ -11,7 +11,8 @@
 //!   when one image `PT_LOAD` maps all of its file bytes, else 0.
 
 use super::plan::{
-    LoadPlan, LoadSegment, EHDR_PHNUM, EHDR_PHOFF, ET_DYN, MAX_LOAD_SEGMENTS, PAGE_MASK, PF_R, PF_W, PHDR_SIZE,
+    LoadPlan, LoadSegment, EHDR_PHNUM, EHDR_PHOFF, ET_DYN, MAX_LOAD_SEGMENTS,
+    PAGE_MASK, PF_R, PF_W, PHDR_SIZE,
     PLAN_FLAG_VALID, STATUS_BOUNDS, STATUS_CAPACITY, STATUS_INVALID, STATUS_OK,
     STATUS_UNSUPPORTED,
 };
@@ -162,7 +163,7 @@ fn user_range_has_permission(
             continue;
         }
         let Some(segment_end) = segment.virtual_address.checked_add(segment.memory_size) else {
-            continue;
+            return false;
         };
         if range_end <= segment_end {
             return true;
@@ -461,6 +462,14 @@ mod tests {
         plan.flags = PLAN_FLAG_VALID;
         plan.segment_count = MAX_LOAD_SEGMENTS as u32 + 1;
         assert!(!user_range_has_permission(&plan, 0x400000, 1, PF_R));
+        plan.segment_count = 1;
+        plan.segments[0] = LoadSegment {
+            virtual_address: u64::MAX - 8,
+            memory_size: 16,
+            flags: PF_R,
+            ..LoadSegment::default()
+        };
+        assert!(!user_range_has_permission(&plan, u64::MAX - 4, 0, PF_R));
     }
 
 }
