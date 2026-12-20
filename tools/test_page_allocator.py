@@ -439,10 +439,11 @@ def test_inactive_mapping_smoke_contract() -> None:
     assert "%if PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE_size != 32" in abi
     assert "%if PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT_size != 32" in abi
     assert "EXTERN page_allocator_mapping_resolve_writable_alias" in source
+    assert "EXTERN page_allocator_mapping_resolve_direct_alias" in source
     assert "page_allocator_mapping_refresh_access:" in source
     resolver = PAGE_ALLOCATOR_MAPPING_RUST.split(
         "fn page_allocator_mapping_resolve_writable_alias", 1
-    )[1].split("fn page_allocator_mapping_resolve_direct_alias_one", 1)[0]
+    )[1].split("fn page_allocator_mapping_resolve_direct_alias(", 1)[0]
     for token in (
         "PAGING_FLAG_VALID",
         "physical_address_bits",
@@ -457,6 +458,24 @@ def test_inactive_mapping_smoke_contract() -> None:
         "cache_policy_range_is_wb",
     ):
         assert token in resolver, token
+
+    direct_resolver = PAGE_ALLOCATOR_MAPPING_RUST.split(
+        "fn page_allocator_mapping_resolve_direct_alias(", 1
+    )[1].split("fn page_allocator_mapping_resolve_direct_alias_one", 1)[0]
+    for token in (
+        "page_count >> 52",
+        "checked_mul(PAGE_SIZE)",
+        "DIRECT_RESOLVER_CONTEXT_VALID",
+        "INSTALL_FLAG_BUILT_INACTIVE",
+        "INSTALL_FLAG_FAILED",
+        "INSTALL_FLAG_PARTIAL",
+        "install.root_physical != paging.root_physical",
+        "direct_map_plan_address",
+        "direct_map_resolve_table",
+        "PAGING_RESULT_NO_EXECUTE",
+        "cache_policy_range_is_wb",
+    ):
+        assert token in direct_resolver, token
     refresh = source[source.index("page_allocator_mapping_refresh_access:"):source.index("; M173 startup smoke")]
     paging_abi = (ROOT / "include/paging.inc").read_text(encoding="utf-8")
     assert "PAGING_SPACE_UNMAP_CONTEXT_size != 56" in paging_abi
@@ -953,30 +972,251 @@ def test_rust_allocator_mapping_owner_claim() -> None:
 
 
 def test_rust_direct_alias_one_adapter() -> None:
-    """Check the one-page adapter preserves its two-argument ABI and forwards one page."""
+    """The one-page adapter reaches the Rust direct-map verifier with count one."""
     library = load_rust_harness()
     assert library is not None, "the Rust host harness requires the pinned Rust toolchain"
-    callback = library.page_allocator_mapping_resolve_direct_alias_one
-    callback.argtypes = [ctypes.c_uint64, ctypes.c_uint64]
-    callback.restype = ctypes.c_uint64
 
-    result = ctypes.c_uint64.in_dll(library, "page_allocator_host_direct_alias_result")
-    seen_page = ctypes.c_uint64.in_dll(library, "page_allocator_host_direct_alias_page")
-    seen_count = ctypes.c_uint64.in_dll(library, "page_allocator_host_direct_alias_count")
-    seen_context = ctypes.c_uint64.in_dll(library, "page_allocator_host_direct_alias_context")
+    class PagingInfo(ctypes.Structure):
+        _fields_ = [
+            ("flags", ctypes.c_uint32), ("last_error", ctypes.c_uint32),
+            ("cr0", ctypes.c_uint64), ("cr3_raw", ctypes.c_uint64),
+            ("root_physical", ctypes.c_uint64), ("cr4", ctypes.c_uint64),
+            ("efer", ctypes.c_uint64), ("physical_address_bits", ctypes.c_uint32),
+            ("virtual_address_bits", ctypes.c_uint32), ("level_count", ctypes.c_uint32),
+            ("reserved", ctypes.c_uint32),
+        ]
+
+    class ResolverContext(ctypes.Structure):
+        _fields_ = [
+            ("plan_info", ctypes.c_uint64), ("install_info", ctypes.c_uint64),
+            ("flags", ctypes.c_uint32), ("reserved", ctypes.c_uint32),
+        ]
+
+    class InstallInfo(ctypes.Structure):
+        _fields_ = [
+            ("flags", ctypes.c_uint32), ("last_error", ctypes.c_uint32),
+            ("root_physical", ctypes.c_uint64), ("tail", ctypes.c_uint8 * 72),
+        ]
+
+    class AliasContext(ctypes.Structure):
+        _fields_ = [
+            ("active_paging_info", ctypes.c_uint64), ("direct_map_context", ctypes.c_uint64),
+            ("cache_policy_info", ctypes.c_uint64), ("flags", ctypes.c_uint32),
+            ("reserved", ctypes.c_uint32),
+        ]
+
+    one = library.page_allocator_mapping_resolve_direct_alias_one
+    one.argtypes = [ctypes.c_uint64, ctypes.c_uint64]
+    one.restype = ctypes.c_uint64
+    plan_status = ctypes.c_uint32.in_dll(library, "page_allocator_host_direct_plan_status")
+    plan_alias = ctypes.c_uint64.in_dll(library, "page_allocator_host_direct_plan_alias")
+    plan_info_seen = ctypes.c_uint64.in_dll(library, "page_allocator_host_direct_plan_info")
+    plan_physical = ctypes.c_uint64.in_dll(library, "page_allocator_host_direct_plan_physical")
+    plan_length = ctypes.c_uint64.in_dll(library, "page_allocator_host_direct_plan_length")
+    walk_va = ctypes.c_uint64.in_dll(library, "page_allocator_host_walk_virtual_address")
+    walk_pa = ctypes.c_uint64.in_dll(library, "paging_guard_host_walk_present_pa")
+    walk_present_va = ctypes.c_uint64.in_dll(library, "paging_guard_host_walk_present_va")
+    walk_flags = ctypes.c_uint64.in_dll(library, "page_allocator_host_walk_effective_flags")
+    cache_info_seen = ctypes.c_uint64.in_dll(library, "page_allocator_host_cache_policy_info")
+    cache_base_seen = ctypes.c_uint64.in_dll(library, "page_allocator_host_cache_policy_base")
+    cache_length_seen = ctypes.c_uint64.in_dll(library, "page_allocator_host_cache_policy_length")
     data_base = ctypes.c_uint64.in_dll(library, "page_allocator_inactive_mapping_data_base")
 
-    result.value = 0xFFFF800000123000
-    seen_page.value = seen_count.value = seen_context.value = 0
-    data_base.value = 0
-    assert callback(0x4000, 0x12345678) == result.value
-    assert (seen_page.value, seen_count.value, seen_context.value) == (0x4000, 1, 0x12345678)
-    assert data_base.value == 0
-
+    physical = 0x9000
+    direct_alias = 0xFFFF800000009000
+    paging = PagingInfo(flags=1, root_physical=0x100000, physical_address_bits=52,
+                        virtual_address_bits=48, level_count=4)
+    paging_address = ctypes.addressof(paging)
+    plan = (ctypes.c_uint64 * 9)()
+    install = InstallInfo(flags=1 | 8, root_physical=0x100000)
+    direct_context = ResolverContext(
+        plan_info=ctypes.addressof(plan), install_info=ctypes.addressof(install),
+        flags=1, reserved=0,
+    )
+    cache = (ctypes.c_uint64 * 19)()
+    context = AliasContext(
+        active_paging_info=paging_address,
+        direct_map_context=ctypes.addressof(direct_context),
+        cache_policy_info=ctypes.addressof(cache), flags=1, reserved=0,
+    )
+    plan_status.value = 0
+    plan_alias.value = direct_alias
+    walk_present_va.value = direct_alias
+    walk_pa.value = physical
+    walk_flags.value = 0xB
     data_base.value = 0xABCDEF
-    assert data_base.value == 0xABCDEF  # the exported BSS-backed ABI word is Rust-owned
-    print("Rust one-page direct-alias adapter: delegated extent and returned alias checks passed.")
 
+    assert one(physical, ctypes.addressof(context)) == direct_alias
+    assert plan_info_seen.value == ctypes.addressof(plan)
+    assert (plan_physical.value, plan_length.value) == (physical, PAGE_SIZE)
+    assert walk_va.value == direct_alias
+    assert (cache_info_seen.value, cache_base_seen.value, cache_length_seen.value) == (
+        ctypes.addressof(cache), physical, PAGE_SIZE,
+    )
+    assert data_base.value == 0xABCDEF
+    print("Rust one-page direct-alias adapter: one-page plan, live translation and WB proof passed.")
+
+
+def test_rust_direct_alias_range_resolver() -> None:
+    """Check direct-map install state, full-range planning, live walk and WB policy."""
+    library = load_rust_harness()
+
+    class PagingInfo(ctypes.Structure):
+        _fields_ = [
+            ("flags", ctypes.c_uint32), ("last_error", ctypes.c_uint32),
+            ("cr0", ctypes.c_uint64), ("cr3_raw", ctypes.c_uint64),
+            ("root_physical", ctypes.c_uint64), ("cr4", ctypes.c_uint64),
+            ("efer", ctypes.c_uint64), ("physical_address_bits", ctypes.c_uint32),
+            ("virtual_address_bits", ctypes.c_uint32), ("level_count", ctypes.c_uint32),
+            ("reserved", ctypes.c_uint32),
+        ]
+
+    class ResolverContext(ctypes.Structure):
+        _fields_ = [
+            ("plan_info", ctypes.c_uint64), ("install_info", ctypes.c_uint64),
+            ("flags", ctypes.c_uint32), ("reserved", ctypes.c_uint32),
+        ]
+
+    class InstallInfo(ctypes.Structure):
+        _fields_ = [
+            ("flags", ctypes.c_uint32), ("last_error", ctypes.c_uint32),
+            ("root_physical", ctypes.c_uint64), ("tail", ctypes.c_uint8 * 72),
+        ]
+
+    class AliasContext(ctypes.Structure):
+        _fields_ = [
+            ("active_paging_info", ctypes.c_uint64), ("direct_map_context", ctypes.c_uint64),
+            ("cache_policy_info", ctypes.c_uint64), ("flags", ctypes.c_uint32),
+            ("reserved", ctypes.c_uint32),
+        ]
+
+    resolve = library.page_allocator_mapping_resolve_direct_alias
+    resolve.argtypes = [ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64]
+    resolve.restype = ctypes.c_uint64
+
+    def ctrl(name, kind):
+        return kind.in_dll(library, name)
+
+    plan_status = ctrl("page_allocator_host_direct_plan_status", ctypes.c_uint32)
+    plan_alias = ctrl("page_allocator_host_direct_plan_alias", ctypes.c_uint64)
+    plan_physical = ctrl("page_allocator_host_direct_plan_physical", ctypes.c_uint64)
+    plan_length = ctrl("page_allocator_host_direct_plan_length", ctypes.c_uint64)
+    walk_status = ctrl("page_allocator_host_walk_status", ctypes.c_uint32)
+    walk_present_va = ctrl("paging_guard_host_walk_present_va", ctypes.c_uint64)
+    walk_present_pa = ctrl("paging_guard_host_walk_present_pa", ctypes.c_uint64)
+    walk_flags = ctrl("page_allocator_host_walk_effective_flags", ctypes.c_uint64)
+    cache_status = ctrl("page_allocator_host_cache_policy_status", ctypes.c_uint32)
+    cache_info_seen = ctrl("page_allocator_host_cache_policy_info", ctypes.c_uint64)
+    cache_base_seen = ctrl("page_allocator_host_cache_policy_base", ctypes.c_uint64)
+    cache_length_seen = ctrl("page_allocator_host_cache_policy_length", ctypes.c_uint64)
+
+    physical = 0x120000
+    direct_alias = 0xFFFF800000120000
+    paging = PagingInfo(flags=1, root_physical=0x200000, physical_address_bits=52,
+                        virtual_address_bits=48, level_count=4)
+    paging_address = ctypes.addressof(paging)
+    plan = (ctypes.c_uint64 * 9)()
+    install = InstallInfo(flags=1 | 8, root_physical=0x200000)
+    direct_context = ResolverContext(
+        plan_info=ctypes.addressof(plan), install_info=ctypes.addressof(install),
+        flags=1, reserved=0,
+    )
+    cache = (ctypes.c_uint64 * 19)()
+    context = AliasContext(
+        active_paging_info=paging_address,
+        direct_map_context=ctypes.addressof(direct_context),
+        cache_policy_info=ctypes.addressof(cache), flags=1, reserved=0,
+    )
+    address = ctypes.addressof(context)
+
+    def configure(*, plan_result=0, alias=direct_alias, walk_result=0,
+                  resolved=physical, flags=0xB, cache_result=0):
+        plan_status.value = plan_result
+        plan_alias.value = alias
+        walk_status.value = walk_result
+        walk_present_va.value = direct_alias
+        walk_present_pa.value = resolved
+        walk_flags.value = flags
+        cache_status.value = cache_result
+
+    configure()
+    assert resolve(physical, 3, address) == direct_alias
+    assert (plan_physical.value, plan_length.value) == (physical, 3 * PAGE_SIZE)
+    assert (cache_info_seen.value, cache_base_seen.value, cache_length_seen.value) == (
+        ctypes.addressof(cache), physical, 3 * PAGE_SIZE,
+    )
+    assert resolve(physical, 0, address) == 0
+    assert resolve(physical + 1, 3, address) == 0
+    assert resolve(physical, 1 << 52, address) == 0
+    assert resolve(U64_MAX - 0xFFF, 2, address) == 0
+    assert resolve(physical, 3, 0) == 0
+    assert resolve(physical, 3, address + 1) == 0
+
+    context.flags = 0
+    assert resolve(physical, 3, address) == 0
+    context.flags = 1
+    context.reserved = 1
+    assert resolve(physical, 3, address) == 0
+    context.reserved = 0
+    context.active_paging_info = 0
+    assert resolve(physical, 3, address) == 0
+    context.active_paging_info = paging_address
+
+    paging.flags = 0
+    assert resolve(physical, 3, address) == 0
+    paging.flags = 1
+    paging.virtual_address_bits = 32
+    assert resolve(physical, 3, address) == 0
+    paging.virtual_address_bits = 57
+
+    context.direct_map_context = 0
+    assert resolve(physical, 3, address) == 0
+    context.direct_map_context = ctypes.addressof(direct_context)
+    direct_context.flags = 0
+    assert resolve(physical, 3, address) == 0
+    direct_context.flags = 1
+    direct_context.reserved = 1
+    assert resolve(physical, 3, address) == 0
+    direct_context.reserved = 0
+    direct_context.plan_info = 0
+    assert resolve(physical, 3, address) == 0
+    direct_context.plan_info = ctypes.addressof(plan)
+    direct_context.install_info = 0
+    assert resolve(physical, 3, address) == 0
+    direct_context.install_info = ctypes.addressof(install)
+
+    install.flags = 1
+    assert resolve(physical, 3, address) == 0
+    install.flags = 1 | 8 | 16
+    assert resolve(physical, 3, address) == 0
+    install.flags = 1 | 8 | 32
+    assert resolve(physical, 3, address) == 0
+    install.flags = 1 | 8
+    install.root_physical = 0x300000
+    assert resolve(physical, 3, address) == 0
+    install.root_physical = paging.root_physical
+
+    configure(plan_result=5)
+    assert resolve(physical, 3, address) == 0
+    configure(alias=0)
+    assert resolve(physical, 3, address) == 0
+    configure(alias=direct_alias + 1)
+    assert resolve(physical, 3, address) == 0
+    configure(walk_result=7)
+    assert resolve(physical, 3, address) == 0
+    configure(resolved=physical + PAGE_SIZE)
+    assert resolve(physical, 3, address) == 0
+    configure(flags=0x3)  # missing NX
+    assert resolve(physical, 3, address) == 0
+    configure(flags=0x7)  # user mapping
+    assert resolve(physical, 3, address) == 0
+    configure(cache_result=26)
+    assert resolve(physical, 3, address) == 0
+    configure()
+    context.cache_policy_info = 0
+    assert resolve(physical, 3, address) == 0
+
+    print("Rust direct-alias resolver: installation epoch, whole-range plan, translation and WB policy passed.")
 
 
 def test_rust_writable_identity_alias_resolver() -> None:
@@ -1140,6 +1380,7 @@ def main() -> None:
     test_rust_allocator_table_owner_claim()
     test_rust_allocator_mapping_owner_claim()
     test_rust_direct_alias_one_adapter()
+    test_rust_direct_alias_range_resolver()
     test_rust_writable_identity_alias_resolver()
     assert "GLOBAL page_allocator_allocate" in PAGE_ALLOCATOR_ASM
     allocate_start = PAGE_ALLOCATOR_ASM.index("page_allocator_allocate:")
