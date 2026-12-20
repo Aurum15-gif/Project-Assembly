@@ -1531,19 +1531,42 @@ mod tests {
     }
 
     #[test]
-    fn metadata_decoder_rejects_bad_nanoseconds_and_row_identity() {
+    fn metadata_decoder_rejects_bad_nanoseconds_and_row_identity_without_partial_writes() {
         let (mut namespace, mut record) = metadata_fixture();
         let ns = namespace.as_mut_ptr() as u64;
         let row = ns + NAMESPACE_NODES;
+        let row_offset = NAMESPACE_NODES as usize;
+        let times_offset = NAMESPACE_TIMES as usize;
         let record_address = record.as_mut_ptr() as u64;
+
+        // Fill the unpublished row and its parallel timestamp slot with sentinels,
+        // while retaining the row kind/reference inputs required for decoding.
+        namespace[row_offset..row_offset + NODE_SIZE as usize].fill(0xA5);
+        put32(&mut namespace, row_offset + node::KIND as usize, 1);
+        put32(&mut namespace, row_offset + node::REFERENCES as usize, 2);
+        namespace[times_offset..times_offset + NODE_TIMES_BYTES as usize].fill(0x5A);
+        let row_before = namespace[row_offset..row_offset + NODE_SIZE as usize].to_vec();
+        let times_before =
+            namespace[times_offset..times_offset + NODE_TIMES_BYTES as usize].to_vec();
+
         put32(&mut record, INODE_ATIME_EXTRA as usize, (1_000_000_000u32 << 2) | 1);
         // SAFETY: test buffers satisfy the full namespace and inode extents.
         assert_eq!(unsafe { ext4_decode_row_metadata(ns, row, record_address) }, 2);
+        assert_eq!(&namespace[row_offset..row_offset + NODE_SIZE as usize], row_before);
+        assert_eq!(
+            &namespace[times_offset..times_offset + NODE_TIMES_BYTES as usize],
+            times_before
+        );
 
         put32(&mut record, INODE_ATIME_EXTRA as usize, 0);
-        put32(&mut namespace, (NAMESPACE_NODES + node::KIND) as usize, KIND_SYMLINK);
+        put32(&mut namespace, row_offset + node::KIND as usize, KIND_SYMLINK);
         // SAFETY: the row's requested kind deliberately conflicts with i_mode.
         assert_eq!(unsafe { ext4_decode_row_metadata(ns, row, record_address) }, 2);
+        assert_eq!(&namespace[row_offset..row_offset + NODE_SIZE as usize][..4], &row_before[..4]);
+        assert_eq!(
+            &namespace[times_offset..times_offset + NODE_TIMES_BYTES as usize],
+            times_before
+        );
     }
 
     fn put64(bytes: &mut [u8], offset: usize, value: u64) {
