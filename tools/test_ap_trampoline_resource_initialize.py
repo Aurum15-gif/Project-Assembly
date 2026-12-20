@@ -390,8 +390,12 @@ class APResourceInitializeSourceTests(unittest.TestCase):
         self.assertLess(first_verify, first_register)
         self.assertLess(second_verify, first_register)
         self.assertLess(first_register, first_zero)
-        registry_check = ALLOC.split("%macro RI_REGISTRY_ROW_CHECK 5", 1)[1].split("%endmacro", 1)[0]
-        self.assertIn("call ap_trampoline_resources_init_classify_registry_row", registry_check)
+        self.assertIn("call ap_trampoline_resources_init_scan_registry_rows", body)
+        self.assertNotIn("RI_REGISTRY_ROW_CHECK", ALLOC)
+        self.assertIn('pub unsafe extern "sysv64" fn ap_trampoline_resources_init_scan_registry_rows', INIT_RUST)
+        self.assertIn("accumulate_registry_row_matches", INIT_RUST)
+        self.assertIn("registry_row_scan_collects_exact_stack_and_cpu_local_reuse", INIT_RUST)
+        self.assertIn("registry_row_scan_rejects_partial_virtual_or_physical_overlap", INIT_RUST)
         policy = INIT_RUST.split("pub fn classify_existing_registry_row", 1)[1].split(
             "/// SysV64 adapter for one PAGE_ACCESS_RANGE row", 1
         )[0]
@@ -465,8 +469,7 @@ class APResourceInitializeSourceTests(unittest.TestCase):
         self.assertIn("alias_range_disjoint_from_protected", buffer_policy)
         self.assertIn("buffer_range_disjointness_rejects_control_record_stack_and_frame_aliases", INIT_RUST)
         self.assertIn("buffer_range_disjointness_rejects_empty_and_wrapping_candidates", INIT_RUST)
-        self.assertEqual(body.count("RI_REGISTRY_ROW_CHECK RI_LOCAL_"), 2)
-        self.assertLess(body.index("RI_REGISTRY_ROW_CHECK RI_LOCAL_STACK_COUNT"), first_register)
+        self.assertLess(body.index("call ap_trampoline_resources_init_scan_registry_rows"), first_register)
         verify_macro = ALLOC.split("%macro RI_VERIFY_EXTENT 4", 1)[1].split("%endmacro", 1)[0]
         self.assertIn("call ap_trampoline_resources_init_verify_active_alias_page", verify_macro)
         self.assertIn("cache_policy_range_is_wb", verify_macro)

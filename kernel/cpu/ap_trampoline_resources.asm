@@ -93,7 +93,7 @@ EXTERN paging_capture_context
 EXTERN paging_walk_virtual
 EXTERN cache_policy_range_is_wb
 EXTERN ap_trampoline_resources_init_verify_active_alias_page
-EXTERN ap_trampoline_resources_init_classify_registry_row
+EXTERN ap_trampoline_resources_init_scan_registry_rows
 EXTERN ap_trampoline_resources_init_registry_rows_fit
 EXTERN ap_trampoline_resources_init_derive_resource_extents
 EXTERN ap_trampoline_resources_init_validate_alias_disjoint
@@ -102,6 +102,25 @@ EXTERN ap_trampoline_resources_init_validate_array_disjoint
 EXTERN page_access_init
 EXTERN page_access_register_verified
 EXTERN page_access_zero_owned
+
+GLOBAL ap_trampoline_resources_init_debug_record_registry_row
+ap_trampoline_resources_init_debug_record_registry_row:
+    mov [rel ap_trampoline_resources_init_debug_row_index], edi
+    mov [rel ap_trampoline_resources_init_debug_row_address], rsi
+    mov [rel ap_trampoline_resources_init_debug_row_virtual], rdx
+    mov [rel ap_trampoline_resources_init_debug_row_physical], rcx
+    mov [rel ap_trampoline_resources_init_debug_row_pages], r8
+    mov [rel ap_trampoline_resources_init_debug_row_owner], r9d
+    mov eax, [rsp + 8]
+    mov [rel ap_trampoline_resources_init_debug_row_flags], eax
+    lea eax, [rdi + 0x100]
+    mov [rel ap_trampoline_resources_init_debug_stage], eax
+    ret
+
+GLOBAL ap_trampoline_resources_init_debug_set_stage
+ap_trampoline_resources_init_debug_set_stage:
+    mov [rel ap_trampoline_resources_init_debug_stage], edi
+    ret
 
 GLOBAL ap_trampoline_resources_initialize
 GLOBAL ap_trampoline_resources_lifecycle_step
@@ -243,23 +262,7 @@ SECTION .text
 ; A row may overlap a candidate in virtual OR physical space only when it is
 ; the exact same mapping/owner tuple. This prevents publishing the first row
 ; only to discover a conflict in the second registration.
-%macro RI_REGISTRY_ROW_CHECK 5
-    mov rdi, [rsp + RI_LOCAL_INDEX]
-    shl rdi, 5
-    add rdi, [rsp + RI_LOCAL_ACCESS_RANGES]
-    jc .init_invalid
-    mov rsi, [rsp + %2]
-    mov rdx, %3
-    mov rcx, [rsp + %1]
-    mov r8d, %4
-    call ap_trampoline_resources_init_classify_registry_row
-    test eax, eax
-    jz .init_alias
-    cmp eax, 2
-    jne %%done
-    mov dword [rsp + %5], 1
-%%done:
-%endmacro
+
 
 %macro RI_VERIFY_EXTENT 4
     mov dword [rel ap_trampoline_resources_init_debug_stage], %4
@@ -963,36 +966,12 @@ ap_trampoline_resources_initialize:
     mov dword [rsp + RI_LOCAL_LOCAL_EXISTING], 0
     mov qword [rsp + RI_LOCAL_INDEX], 0
 .init_registry_loop:
-    mov rax, [rsp + RI_LOCAL_INDEX]
-    mov ecx, [rsp + RI_LOCAL_REGISTRY_COUNT]
-    cmp rax, rcx
-    jae .init_registry_current_done
-    shl rax, 5
-    add rax, [rsp + RI_LOCAL_ACCESS_RANGES]
-    mov [rel ap_trampoline_resources_init_debug_row_address], rax
-    mov rdx, [rsp + RI_LOCAL_ACCESS_RANGES]
-    mov [rel ap_trampoline_resources_init_debug_ranges_pointer], rdx
-    mov ecx, [rsp + RI_LOCAL_INDEX]
-    mov [rel ap_trampoline_resources_init_debug_row_index], ecx
-    add ecx, 0x100
-    mov [rel ap_trampoline_resources_init_debug_stage], ecx
-    mov rdx, [rax + PAGE_ACCESS_RANGE.virtual_base]
-    mov [rel ap_trampoline_resources_init_debug_row_virtual], rdx
-    mov rdx, [rax + PAGE_ACCESS_RANGE.physical_base]
-    mov [rel ap_trampoline_resources_init_debug_row_physical], rdx
-    mov rdx, [rax + PAGE_ACCESS_RANGE.page_count]
-    mov [rel ap_trampoline_resources_init_debug_row_pages], rdx
-    mov ecx, [rax + PAGE_ACCESS_RANGE.owner_id]
-    mov [rel ap_trampoline_resources_init_debug_row_owner], ecx
-    mov ecx, [rax + PAGE_ACCESS_RANGE.flags]
-    mov [rel ap_trampoline_resources_init_debug_row_flags], ecx
-    mov dword [rel ap_trampoline_resources_init_debug_stage], 82
-    RI_REGISTRY_ROW_CHECK RI_LOCAL_STACK_COUNT, RI_LOCAL_STACK_ALIAS, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base], PAGE_OWNER_AP_STACK, RI_LOCAL_STACK_EXISTING
-    mov dword [rel ap_trampoline_resources_init_debug_stage], 83
-    RI_REGISTRY_ROW_CHECK RI_LOCAL_LOCAL_COUNT, RI_LOCAL_LOCAL_ALIAS, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base], PAGE_OWNER_AP_CPU_LOCAL, RI_LOCAL_LOCAL_EXISTING
-    mov dword [rel ap_trampoline_resources_init_debug_stage], 84
-    inc qword [rsp + RI_LOCAL_INDEX]
-    jmp .init_registry_loop
+    mov rdi, rsp
+    mov rsi, rbx
+    call ap_trampoline_resources_init_scan_registry_rows
+    test eax, eax
+    jnz .init_registry_current_done
+    jmp .init_alias
 .init_registry_current_done:
     mov rax, [rsp + RI_LOCAL_ACCESS_INFO]
     mov edi, [rax + PAGE_ACCESS_INFO.mapping_count]

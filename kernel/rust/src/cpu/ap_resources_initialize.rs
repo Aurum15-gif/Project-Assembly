@@ -239,6 +239,16 @@ unsafe fn read_u64(address: u64) -> u64 {
     unsafe { core::ptr::read_volatile(address as *const u64) }
 }
 
+unsafe fn write_u32(address: u64, value: u32) {
+    // SAFETY: callers validate the writable containing record first.
+    unsafe { core::ptr::write_volatile(address as *mut u32, value) }
+}
+
+unsafe fn write_u64(address: u64, value: u64) {
+    // SAFETY: callers validate the writable containing record first.
+    unsafe { core::ptr::write_volatile(address as *mut u64, value) }
+}
+
 fn valid_extent(address: u64, size: u64, alignment: u64) -> bool {
     address != 0
         && alignment.is_power_of_two()
@@ -729,54 +739,226 @@ pub fn classify_existing_registry_row(
     }
 }
 
-/// SysV64 adapter for one PAGE_ACCESS_RANGE row and one candidate alias.
-///
-/// # Safety
-/// row_address must reference a live, readable, aligned 32-byte registry row.
-#[no_mangle]
-pub unsafe extern "sysv64" fn ap_trampoline_resources_init_classify_registry_row(
-    row_address: u64,
-    candidate_virtual_base: u64,
-    candidate_physical_base: u64,
-    candidate_pages: u64,
-    candidate_owner: u32,
-) -> u32 {
-    if row_address == 0
-        || row_address & 7 != 0
-        || row_address.checked_add(PAGE_ACCESS_RANGE_SIZE).is_none()
-    {
-        return REGISTRY_ROW_INVALID;
-    }
 
-    // SAFETY: the caller supplies a live row in the previously bounded
-    // registry array; this adapter checks its complete extent before reads.
-    let row_virtual_base = unsafe { core::ptr::read_volatile(row_address as *const u64) };
-    let row_physical_base = unsafe {
-        core::ptr::read_volatile((row_address + 8) as *const u64)
-    };
-    let row_pages = unsafe {
-        core::ptr::read_volatile((row_address + 16) as *const u64)
-    };
-    let row_owner = unsafe {
-        core::ptr::read_volatile((row_address + 24) as *const u32)
-    };
-    let row_flags = unsafe {
-        core::ptr::read_volatile((row_address + 28) as *const u32)
-    };
 
-    classify_existing_registry_row(
-        candidate_virtual_base,
-        candidate_physical_base,
-        candidate_pages,
-        candidate_owner,
-        row_virtual_base,
-        row_physical_base,
-        row_pages,
-        row_owner,
-        row_flags,
-    )
+const REGISTRY_MAX_ROWS: u32 = 256;
+
+mod registry_frame {
+    pub const STACK_COUNT: u64 = 32;
+    pub const LOCAL_COUNT: u64 = 40;
+    pub const STACK_ALIAS: u64 = 64;
+    pub const LOCAL_ALIAS: u64 = 72;
+    pub const STACK_EXISTING: u64 = 208;
+    pub const LOCAL_EXISTING: u64 = 212;
+    pub const REGISTRY_COUNT: u64 = 220;
+    pub const ACCESS_RANGES: u64 = 224;
+    pub const ACCESS_BYTES: u64 = 232;
+    pub const INDEX: u64 = 152;
 }
 
+mod registry_record {
+    pub const STACK_BASE: u64 = 40;
+    pub const CPU_LOCAL_BASE: u64 = 56;
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct ExistingRegistryRows {
+    stack: bool,
+    cpu_local: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct RegistryCandidate {
+    virtual_base: u64,
+    physical_base: u64,
+    pages: u64,
+    owner: u32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct RegistryRowSnapshot {
+    virtual_base: u64,
+    physical_base: u64,
+    pages: u64,
+    owner: u32,
+    flags: u32,
+}
+
+/// Add one existing row to the exact-idempotent stack/local registry summary.
+/// A conflicting virtual or physical overlap rejects the entire scan.
+pub fn accumulate_registry_row_matches(
+    stack: RegistryCandidate,
+    cpu_local: RegistryCandidate,
+    row: RegistryRowSnapshot,
+    existing: ExistingRegistryRows,
+) -> Option<ExistingRegistryRows> {
+    let stack_match = classify_existing_registry_row(
+        stack.virtual_base,
+        stack.physical_base,
+        stack.pages,
+        stack.owner,
+        row.virtual_base,
+        row.physical_base,
+        row.pages,
+        row.owner,
+        row.flags,
+    );
+    if stack_match == REGISTRY_ROW_INVALID {
+        return None;
+    }
+
+    let local_match = classify_existing_registry_row(
+        cpu_local.virtual_base,
+        cpu_local.physical_base,
+        cpu_local.pages,
+        cpu_local.owner,
+        row.virtual_base,
+        row.physical_base,
+        row.pages,
+        row.owner,
+        row.flags,
+    );
+    if local_match == REGISTRY_ROW_INVALID {
+        return None;
+    }
+
+    Some(ExistingRegistryRows {
+        stack: existing.stack || stack_match == REGISTRY_ROW_EXACT,
+        cpu_local: existing.cpu_local || local_match == REGISTRY_ROW_EXACT,
+    })
+}
+
+#[cfg(not(test))]
+unsafe extern "sysv64" {
+    fn ap_trampoline_resources_init_debug_record_registry_row(
+        index: u32,
+        row_address: u64,
+        virtual_base: u64,
+        physical_base: u64,
+        pages: u64,
+        owner: u32,
+        flags: u32,
+    );
+    fn ap_trampoline_resources_init_debug_set_stage(stage: u32);
+}
+
+/// Scan all currently published registry rows for exact stack/local reuse or
+/// any conflicting virtual/physical overlap. Outputs two 0/1 flags in frame.
+///
+/// # Safety
+/// frame and record must be live; the access registry and rows must remain
+/// stable until this read-only scan returns.
+#[no_mangle]
+pub unsafe extern "sysv64" fn ap_trampoline_resources_init_scan_registry_rows(
+    frame: u64,
+    record: u64,
+) -> u32 {
+    if !valid_extent(frame, ALIAS_INIT_FRAME_SIZE, 16)
+        || !valid_extent(record, ALIAS_RESOURCE_RECORD_SIZE, 16)
+    {
+        return 0;
+    }
+
+    // SAFETY: both top-level records passed complete extent/alignment checks.
+    let (row_count, rows, row_bytes, stack_candidate, local_candidate) = unsafe {
+        let row_count = read_u32(frame + registry_frame::REGISTRY_COUNT);
+        let rows = read_u64(frame + registry_frame::ACCESS_RANGES);
+        let row_bytes = read_u64(frame + registry_frame::ACCESS_BYTES);
+        let stack_candidate = RegistryCandidate {
+            virtual_base: read_u64(frame + registry_frame::STACK_ALIAS),
+            physical_base: read_u64(record + registry_record::STACK_BASE),
+            pages: read_u64(frame + registry_frame::STACK_COUNT),
+            owner: 6,
+        };
+        let local_candidate = RegistryCandidate {
+            virtual_base: read_u64(frame + registry_frame::LOCAL_ALIAS),
+            physical_base: read_u64(record + registry_record::CPU_LOCAL_BASE),
+            pages: read_u64(frame + registry_frame::LOCAL_COUNT),
+            owner: 7,
+        };
+        (row_count, rows, row_bytes, stack_candidate, local_candidate)
+    };
+    let Some(used_bytes) = u64::from(row_count).checked_mul(PAGE_ACCESS_RANGE_SIZE) else {
+        return 0;
+    };
+    if row_count > REGISTRY_MAX_ROWS
+        || used_bytes > row_bytes
+        || !valid_extent(rows, row_bytes, 8)
+        || !ranges_disjoint(rows, row_bytes, frame, ALIAS_INIT_FRAME_SIZE)
+        || !ranges_disjoint(rows, row_bytes, record, ALIAS_RESOURCE_RECORD_SIZE)
+        || stack_candidate.pages == 0
+        || local_candidate.pages == 0
+    {
+        return 0;
+    }
+
+    // Initialize outputs before processing any row; a rejected scan never
+    // leaves stale exact-row indicators for capacity admission.
+    unsafe {
+        write_u32(frame + registry_frame::STACK_EXISTING, 0);
+        write_u32(frame + registry_frame::LOCAL_EXISTING, 0);
+    }
+    let mut existing = ExistingRegistryRows::default();
+    let mut index = 0u64;
+    while index < u64::from(row_count) {
+        let Some(offset) = index.checked_mul(PAGE_ACCESS_RANGE_SIZE) else {
+            return 0;
+        };
+        let Some(row_address) = rows.checked_add(offset) else {
+            return 0;
+        };
+
+        // SAFETY: the full-capacity registry extent was validated and the
+        // bounded index selects one complete 32-byte row within it.
+        let row = unsafe {
+            RegistryRowSnapshot {
+                virtual_base: read_u64(row_address),
+                physical_base: read_u64(row_address + 8),
+                pages: read_u64(row_address + 16),
+                owner: read_u32(row_address + 24),
+                flags: read_u32(row_address + 28),
+            }
+        };
+
+        #[cfg(not(test))]
+        unsafe {
+            ap_trampoline_resources_init_debug_record_registry_row(
+                index as u32,
+                row_address,
+                row.virtual_base,
+                row.physical_base,
+                row.pages,
+                row.owner,
+                row.flags,
+            );
+            ap_trampoline_resources_init_debug_set_stage(82);
+        }
+
+        let Some(updated) = accumulate_registry_row_matches(
+            stack_candidate,
+            local_candidate,
+            row,
+            existing,
+        ) else {
+            return 0;
+        };
+        existing = updated;
+
+        #[cfg(not(test))]
+        unsafe {
+            ap_trampoline_resources_init_debug_set_stage(84);
+        }
+
+        index += 1;
+    }
+
+    unsafe {
+        write_u32(frame + registry_frame::STACK_EXISTING, u32::from(existing.stack));
+        write_u32(frame + registry_frame::LOCAL_EXISTING, u32::from(existing.cpu_local));
+        write_u64(frame + registry_frame::INDEX, index);
+    }
+    1
+}
 
 #[cfg(test)]
 mod tests {
@@ -871,6 +1053,88 @@ mod tests {
         assert!(!array_range_disjoint_from_protected(
             0x3000, 0x100, &[(u64::MAX - 7, 16)], &[], 0x5000, 0x100
         ));
+    }
+
+    #[test]
+    fn registry_row_scan_collects_exact_stack_and_cpu_local_reuse() {
+        let stack = RegistryCandidate {
+            virtual_base: 0xFFFF_9000_0000_0000,
+            physical_base: 0x300000,
+            pages: 2,
+            owner: 6,
+        };
+        let local = RegistryCandidate {
+            virtual_base: 0xFFFF_A000_0000_0000,
+            physical_base: 0x500000,
+            pages: 2,
+            owner: 7,
+        };
+        let unrelated = RegistryRowSnapshot {
+            virtual_base: 0xFFFF_B000_0000_0000,
+            physical_base: 0x700000,
+            pages: 1,
+            owner: 9,
+            flags: PAGE_ACCESS_RANGE_FLAGS_REQUIRED,
+        };
+        let stack_row = RegistryRowSnapshot {
+            virtual_base: stack.virtual_base,
+            physical_base: stack.physical_base,
+            pages: stack.pages,
+            owner: stack.owner,
+            flags: PAGE_ACCESS_RANGE_FLAGS_REQUIRED,
+        };
+        let local_row = RegistryRowSnapshot {
+            virtual_base: local.virtual_base,
+            physical_base: local.physical_base,
+            pages: local.pages,
+            owner: local.owner,
+            flags: PAGE_ACCESS_RANGE_FLAGS_REQUIRED,
+        };
+
+        let initial = ExistingRegistryRows::default();
+        let after_unrelated =
+            accumulate_registry_row_matches(stack, local, unrelated, initial).unwrap();
+        assert_eq!(after_unrelated, initial);
+        let after_stack =
+            accumulate_registry_row_matches(stack, local, stack_row, after_unrelated).unwrap();
+        assert_eq!(after_stack, ExistingRegistryRows { stack: true, cpu_local: false });
+        let after_local =
+            accumulate_registry_row_matches(stack, local, local_row, after_stack).unwrap();
+        assert_eq!(after_local, ExistingRegistryRows { stack: true, cpu_local: true });
+    }
+
+    #[test]
+    fn registry_row_scan_rejects_partial_virtual_or_physical_overlap() {
+        let stack = RegistryCandidate {
+            virtual_base: 0xFFFF_9000_0000_0000,
+            physical_base: 0x300000,
+            pages: 2,
+            owner: 6,
+        };
+        let local = RegistryCandidate {
+            virtual_base: 0xFFFF_A000_0000_0000,
+            physical_base: 0x500000,
+            pages: 2,
+            owner: 7,
+        };
+        let initial = ExistingRegistryRows::default();
+        let virtual_conflict = RegistryRowSnapshot {
+            virtual_base: stack.virtual_base + PAGE_SIZE,
+            physical_base: 0x900000,
+            pages: 1,
+            owner: 6,
+            flags: PAGE_ACCESS_RANGE_FLAGS_REQUIRED,
+        };
+        assert!(accumulate_registry_row_matches(stack, local, virtual_conflict, initial).is_none());
+
+        let physical_conflict = RegistryRowSnapshot {
+            virtual_base: 0xFFFF_B000_0000_0000,
+            physical_base: local.physical_base + PAGE_SIZE,
+            pages: 1,
+            owner: 7,
+            flags: PAGE_ACCESS_RANGE_FLAGS_REQUIRED,
+        };
+        assert!(accumulate_registry_row_matches(stack, local, physical_conflict, initial).is_none());
     }
 
     fn valid_extent_inputs() -> ResourceExtentInputs {
