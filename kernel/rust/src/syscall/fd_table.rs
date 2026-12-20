@@ -1,0 +1,648 @@
+//! The single-process Linux descriptor-number table.
+//!
+//! Entries store the descriptor state XOR its initial state. A zero-filled
+//! table therefore starts descriptors 0-2 open on the console and all other
+//! descriptors closed, matching the NASM process-state representation.
+
+pub const NOFILE_LIMIT: usize = 1024;
+pub const FD_CONSOLE: u8 = 1;
+
+/// Byte storage with an alignment suitable for descriptor resource u32 fields.
+#[repr(align(16))]
+pub struct AlignedBytes<const N: usize>(pub [u8; N]);
+pub const FD_EXT4_READ: u32 = 0x08;
+pub const FD_EXT4_DIR: u32 = 0x04;
+pub const FD_PIPE_READ: u32 = 0x10;
+pub const FD_PIPE_WRITE: u32 = 0x20;
+pub const FD_PIPE_INDEX_MASK: u32 = 7;
+pub const FD_EXT4_DIR_INDEX_MASK: u32 = 3;
+pub const FD_EVENTFD: u32 = 0x40;
+
+pub const EXT4_FD_COUNT: usize = 8;
+pub const EXT4_FD_SIZE: usize = 32;
+pub const EXT4_FD_REFS_OFFSET: usize = 8;
+pub const EXT4_FD_IN_USE_OFFSET: usize = 12;
+
+pub const PIPE_COUNT: usize = 8;
+pub const PIPE_SIZE: usize = 4112;
+pub const PIPE_READERS_OFFSET: usize = 4104;
+pub const PIPE_WRITERS_OFFSET: usize = 4105;
+pub const PIPE_IN_USE_OFFSET: usize = 4107;
+
+pub const EVENTFD_COUNT: usize = 8;
+pub const EVENTFD_SIZE: usize = 16;
+pub const EVENTFD_REFS_OFFSET: usize = 8;
+pub const EVENTFD_IN_USE_OFFSET: usize = 13;
+
+const fn initial_state(fd: u64) -> u8 {
+    if fd < 3 { FD_CONSOLE } else { 0 }
+}
+
+/// Decode one stored byte into the Linux descriptor state.
+pub const fn decode_state(fd: u64, stored: u8) -> u8 {
+    stored ^ initial_state(fd)
+}
+
+/// Encode one Linux descriptor state into its zero-default table byte.
+pub const fn encode_state(fd: u64, state: u32) -> u8 {
+    (state as u8) ^ initial_state(fd)
+}
+
+/// Return the lowest free descriptor at or above `first`, or `u64::MAX`.
+pub fn lowest_free(first: u64, table: &[u8; NOFILE_LIMIT]) -> u64 {
+    let mut fd = first;
+    while fd < NOFILE_LIMIT as u64 {
+        let Some(stored) = table.get(fd as usize).copied() else {
+            return u64::MAX;
+        };
+        if decode_state(fd, stored) == 0 {
+            return fd;
+        }
+        fd += 1;
+    }
+    u64::MAX
+}
+
+#[cfg(not(test))]
+extern "C" {
+    static mut kernel_user_fd_xor: AlignedBytes<NOFILE_LIMIT>;
+    static mut kernel_user_pipes: AlignedBytes<{ PIPE_COUNT * PIPE_SIZE }>;
+    static mut kernel_user_eventfds: AlignedBytes<{ EVENTFD_COUNT * EVENTFD_SIZE }>;
+    static mut kernel_user_ext4_files: AlignedBytes<{ EXT4_FD_COUNT * EXT4_FD_SIZE }>;
+}
+
+#[cfg(test)]
+#[allow(non_upper_case_globals)]
+static mut kernel_user_fd_xor: AlignedBytes<NOFILE_LIMIT> = AlignedBytes([0; NOFILE_LIMIT]);
+#[cfg(test)]
+#[allow(non_upper_case_globals)]
+static mut kernel_user_pipes: AlignedBytes<{ PIPE_COUNT * PIPE_SIZE }> =
+    AlignedBytes([0; PIPE_COUNT * PIPE_SIZE]);
+#[cfg(test)]
+#[allow(non_upper_case_globals)]
+static mut kernel_user_eventfds: AlignedBytes<{ EVENTFD_COUNT * EVENTFD_SIZE }> =
+    AlignedBytes([0; EVENTFD_COUNT * EVENTFD_SIZE]);
+#[cfg(test)]
+#[allow(non_upper_case_globals)]
+static mut kernel_user_ext4_files: AlignedBytes<{ EXT4_FD_COUNT * EXT4_FD_SIZE }> =
+    AlignedBytes([0; EXT4_FD_COUNT * EXT4_FD_SIZE]);
+
+#[cfg(target_os = "none")]
+macro_rules! kernel_symbol_pointer {
+    ($symbol:ident) => {{
+        let address: u64;
+        // SAFETY: RIP-relative LEA obtains a flat-image symbol address without
+        // introducing a GOT relocation into the kernel text section.
+        unsafe {
+            core::arch::asm!(
+                "lea {}, [rip + {}]",
+                out(reg) address,
+                sym $symbol,
+                options(nomem, nostack, preserves_flags)
+            );
+        }
+        address as *mut u8
+    }};
+}
+
+#[cfg(target_os = "none")]
+#[inline]
+fn fd_table_pointer() -> *mut u8 {
+    kernel_symbol_pointer!(kernel_user_fd_xor)
+}
+#[cfg(not(target_os = "none"))]
+#[inline]
+fn fd_table_pointer() -> *mut u8 {
+    // SAFETY: the host harness exports this fixed, 16-byte-aligned backing table.
+    unsafe { core::ptr::addr_of_mut!(kernel_user_fd_xor.0).cast::<u8>() }
+}
+
+#[cfg(target_os = "none")]
+#[inline]
+fn pipes_pointer() -> *mut u8 {
+    kernel_symbol_pointer!(kernel_user_pipes)
+}
+#[cfg(not(target_os = "none"))]
+#[inline]
+fn pipes_pointer() -> *mut u8 {
+    // SAFETY: the host harness exports this fixed, 16-byte-aligned backing table.
+    unsafe { core::ptr::addr_of_mut!(kernel_user_pipes.0).cast::<u8>() }
+}
+
+#[cfg(target_os = "none")]
+#[inline]
+fn eventfds_pointer() -> *mut u8 {
+    kernel_symbol_pointer!(kernel_user_eventfds)
+}
+#[cfg(not(target_os = "none"))]
+#[inline]
+fn eventfds_pointer() -> *mut u8 {
+    // SAFETY: the host harness exports this fixed, 16-byte-aligned backing table.
+    unsafe { core::ptr::addr_of_mut!(kernel_user_eventfds.0).cast::<u8>() }
+}
+
+#[cfg(target_os = "none")]
+#[inline]
+fn ext4_files_pointer() -> *mut u8 {
+    kernel_symbol_pointer!(kernel_user_ext4_files)
+}
+#[cfg(not(target_os = "none"))]
+#[inline]
+fn ext4_files_pointer() -> *mut u8 {
+    // SAFETY: the host harness exports this fixed, 16-byte-aligned backing table.
+    unsafe { core::ptr::addr_of_mut!(kernel_user_ext4_files.0).cast::<u8>() }
+}
+
+#[inline]
+unsafe fn read_encoded(fd: usize) -> u8 {
+    // SAFETY: callers prove fd is below NOFILE_LIMIT and the assembly-owned
+    // table has exactly NOFILE_LIMIT bytes.
+    unsafe {
+        core::ptr::read_volatile(
+            fd_table_pointer().add(fd)
+        )
+    }
+}
+
+#[inline]
+unsafe fn write_encoded(fd: usize, value: u8) {
+    // SAFETY: callers prove fd is below NOFILE_LIMIT and the assembly-owned
+    // table has exactly NOFILE_LIMIT bytes.
+    unsafe {
+        core::ptr::write_volatile(
+            fd_table_pointer().add(fd),
+            value,
+        )
+    }
+}
+
+/// `kernel_user_fd_state(RDI=fd) -> EAX=state`; out-of-range fds are closed.
+#[no_mangle]
+pub extern "sysv64" fn kernel_user_fd_state_impl(fd: u64) -> u32 {
+    if fd >= NOFILE_LIMIT as u64 {
+        return 0;
+    }
+    // SAFETY: the bound check above proves the table index is in range.
+    let stored = unsafe { read_encoded(fd as usize) };
+    u32::from(decode_state(fd, stored))
+}
+
+/// `kernel_user_fd_store(RDI=fd, ESI=state)`; out-of-range stores are ignored.
+#[no_mangle]
+pub extern "sysv64" fn kernel_user_fd_store_impl(fd: u64, state: u32) {
+    if fd >= NOFILE_LIMIT as u64 {
+        return;
+    }
+    let encoded = encode_state(fd, state);
+    // SAFETY: the bound check above proves the table index is in range.
+    unsafe { write_encoded(fd as usize, encoded) };
+}
+
+#[inline]
+unsafe fn read_u32(base: *mut u8, offset: usize) -> u32 {
+    // SAFETY: the caller passes an aligned field inside one of the fixed-size
+    // descriptor resource arrays.
+    unsafe { core::ptr::read_volatile(base.add(offset).cast::<u32>()) }
+}
+
+#[inline]
+unsafe fn write_u32(base: *mut u8, offset: usize, value: u32) {
+    // SAFETY: the caller passes an aligned field inside one of the fixed-size
+    // descriptor resource arrays.
+    unsafe { core::ptr::write_volatile(base.add(offset).cast::<u32>(), value) }
+}
+
+#[inline]
+unsafe fn read_u8(base: *mut u8, offset: usize) -> u8 {
+    // SAFETY: the caller passes a byte inside one of the fixed-size resource arrays.
+    unsafe { core::ptr::read_volatile(base.add(offset)) }
+}
+
+#[inline]
+unsafe fn write_u8(base: *mut u8, offset: usize, value: u8) {
+    // SAFETY: the caller passes a byte inside one of the fixed-size resource arrays.
+    unsafe { core::ptr::write_volatile(base.add(offset), value) }
+}
+
+/// Take a reference on the resource described by a descriptor state.
+///
+/// The first argument is retained for the original assembly call ABI; resource
+/// selection is encoded in the second argument, just as in the old helper.
+#[no_mangle]
+pub extern "sysv64" fn kernel_user_fd_acquire_impl(_fd: u64, state: u32) {
+    // Classify resource kinds before interpreting index bits: the ext4
+    // directory marker overlaps low index bits used by other descriptor kinds.
+    if state & FD_EXT4_READ != 0 {
+        let index = (state & FD_PIPE_INDEX_MASK) as usize;
+        let offset = index * EXT4_FD_SIZE;
+        // SAFETY: the masked index is in 0..EXT4_FD_COUNT and the reference
+        // field is aligned and contained in the exported ext4 descriptor array.
+        unsafe {
+            let base = ext4_files_pointer();
+            let refs = read_u32(base, offset + EXT4_FD_REFS_OFFSET);
+            write_u32(base, offset + EXT4_FD_REFS_OFFSET, refs.wrapping_add(1));
+        }
+        return;
+    }
+
+    if state & FD_EVENTFD != 0 {
+        let index = (state & FD_PIPE_INDEX_MASK) as usize;
+        let offset = index * EVENTFD_SIZE;
+        // SAFETY: the masked index is in 0..EVENTFD_COUNT and the reference
+        // field lies within the eventfd array.
+        unsafe {
+            let base = eventfds_pointer();
+            let refs = read_u32(base, offset + EVENTFD_REFS_OFFSET);
+            write_u32(base, offset + EVENTFD_REFS_OFFSET, refs.wrapping_add(1));
+        }
+        return;
+    }
+
+    if state & (FD_PIPE_READ | FD_PIPE_WRITE) != 0 {
+        let index = (state & FD_PIPE_INDEX_MASK) as usize;
+        let base_offset = index * PIPE_SIZE;
+        // SAFETY: the masked index is in 0..PIPE_COUNT and both byte counters
+        // lie inside the selected pipe record.
+        unsafe {
+            let base = pipes_pointer();
+            let counter = if state & FD_PIPE_READ != 0 {
+                PIPE_READERS_OFFSET
+            } else {
+                PIPE_WRITERS_OFFSET
+            };
+            let refs = read_u8(base, base_offset + counter);
+            write_u8(base, base_offset + counter, refs.wrapping_add(1));
+        }
+        return;
+    }
+
+    if state & FD_EXT4_DIR != 0 {
+        let index = (state & FD_EXT4_DIR_INDEX_MASK) as usize;
+        let offset = index * EXT4_FD_SIZE;
+        // SAFETY: the masked index is in 0..4, within the eight ext4 records.
+        unsafe {
+            let base = ext4_files_pointer();
+            let refs = read_u32(base, offset + EXT4_FD_REFS_OFFSET);
+            write_u32(base, offset + EXT4_FD_REFS_OFFSET, refs.wrapping_add(1));
+        }
+    }
+}
+
+/// Close one descriptor, drop its resource reference, and free the last-use
+/// backing slot. The descriptor is marked closed before resource bookkeeping.
+#[no_mangle]
+pub extern "sysv64" fn kernel_user_fd_release_impl(fd: u64) {
+    if fd >= NOFILE_LIMIT as u64 {
+        return;
+    }
+    let state = kernel_user_fd_state_impl(fd);
+    if state == 0 {
+        return;
+    }
+    kernel_user_fd_store_impl(fd, 0);
+
+    if state & FD_EXT4_READ != 0 {
+        let index = (state & FD_PIPE_INDEX_MASK) as usize;
+        let offset = index * EXT4_FD_SIZE;
+        // SAFETY: the masked index selects an ext4 file record; fields are
+        // aligned and contained in the exported resource table.
+        unsafe {
+            let base = ext4_files_pointer();
+            let refs = read_u32(base, offset + EXT4_FD_REFS_OFFSET).wrapping_sub(1);
+            write_u32(base, offset + EXT4_FD_REFS_OFFSET, refs);
+            if refs == 0 {
+                write_u32(base, offset + EXT4_FD_IN_USE_OFFSET, 0);
+            }
+        }
+        return;
+    }
+
+    if state & FD_EVENTFD != 0 {
+        let index = (state & FD_PIPE_INDEX_MASK) as usize;
+        let offset = index * EVENTFD_SIZE;
+        // SAFETY: the masked index selects a valid eventfd and its reference
+        // and in-use fields lie inside the record.
+        unsafe {
+            let base = eventfds_pointer();
+            let refs = read_u32(base, offset + EVENTFD_REFS_OFFSET).wrapping_sub(1);
+            write_u32(base, offset + EVENTFD_REFS_OFFSET, refs);
+            if refs == 0 {
+                write_u8(base, offset + EVENTFD_IN_USE_OFFSET, 0);
+            }
+        }
+        return;
+    }
+
+    if state & (FD_PIPE_READ | FD_PIPE_WRITE) != 0 {
+        let index = (state & FD_PIPE_INDEX_MASK) as usize;
+        let offset = index * PIPE_SIZE;
+        // SAFETY: the masked index selects one pipe; all fields are within it.
+        unsafe {
+            let base = pipes_pointer();
+            let counter = if state & FD_PIPE_READ != 0 {
+                PIPE_READERS_OFFSET
+            } else {
+                PIPE_WRITERS_OFFSET
+            };
+            let refs = read_u8(base, offset + counter).wrapping_sub(1);
+            write_u8(base, offset + counter, refs);
+            let readers = read_u8(base, offset + PIPE_READERS_OFFSET);
+            let writers = read_u8(base, offset + PIPE_WRITERS_OFFSET);
+            if readers == 0 && writers == 0 {
+                write_u8(base, offset + PIPE_IN_USE_OFFSET, 0);
+            }
+        }
+        return;
+    }
+
+    if state & FD_EXT4_DIR != 0 {
+        let index = (state & FD_EXT4_DIR_INDEX_MASK) as usize;
+        let offset = index * EXT4_FD_SIZE;
+        // SAFETY: the masked index selects one of the four directory records.
+        unsafe {
+            let base = ext4_files_pointer();
+            let refs = read_u32(base, offset + EXT4_FD_REFS_OFFSET).wrapping_sub(1);
+            write_u32(base, offset + EXT4_FD_REFS_OFFSET, refs);
+            if refs == 0 {
+                write_u32(base, offset + EXT4_FD_IN_USE_OFFSET, 0);
+            }
+        }
+    }
+}
+
+/// `kernel_user_fd_lowest_free(RDI=first) -> RAX=fd|-1`.
+#[no_mangle]
+pub extern "sysv64" fn kernel_user_fd_lowest_free_impl(first: u64) -> u64 {
+    let mut fd = first;
+    while fd < NOFILE_LIMIT as u64 {
+        // SAFETY: the loop invariant bounds fd by NOFILE_LIMIT.
+        let stored = unsafe { read_encoded(fd as usize) };
+        if decode_state(fd, stored) == 0 {
+            return fd;
+        }
+        fd += 1;
+    }
+    u64::MAX
+}
+
+
+// Kernel wrappers preserve the exact assembly helper clobber sets. The old
+// NASM functions intentionally kept several SysV caller-saved argument
+// registers live for their caller, so a normal Rust ABI function is not a
+// drop-in replacement without these save/restore shims.
+#[cfg(target_os = "none")]
+core::arch::global_asm!(
+    ".global kernel_user_fd_state",
+    "kernel_user_fd_state:",
+    "push rdi",
+    "push rsi",
+    "push rdx",
+    "push r8",
+    "push r9",
+    "push r10",
+    "push r11",
+    "call kernel_user_fd_state_impl",
+    "pop r11",
+    "pop r10",
+    "pop r9",
+    "pop r8",
+    "pop rdx",
+    "pop rsi",
+    "pop rdi",
+    "ret",
+
+    ".global kernel_user_fd_store",
+    "kernel_user_fd_store:",
+    "push rdi",
+    "push rsi",
+    "push rdx",
+    "push r8",
+    "push r9",
+    "push r10",
+    "push r11",
+    "call kernel_user_fd_store_impl",
+    "pop r11",
+    "pop r10",
+    "pop r9",
+    "pop r8",
+    "pop rdx",
+    "pop rsi",
+    "pop rdi",
+    "ret",
+
+    ".global kernel_user_fd_lowest_free",
+    "kernel_user_fd_lowest_free:",
+    "push rsi",
+    "push r8",
+    "push r9",
+    "push r10",
+    "push r11",
+    "call kernel_user_fd_lowest_free_impl",
+    "pop r11",
+    "pop r10",
+    "pop r9",
+    "pop r8",
+    "pop rsi",
+    "ret",
+
+    ".global kernel_user_fd_acquire",
+    "kernel_user_fd_acquire:",
+    "push rdi",
+    "push rsi",
+    "push r8",
+    "push r9",
+    "push r10",
+    "push r11",
+    "sub rsp, 8",
+    "call kernel_user_fd_acquire_impl",
+    "add rsp, 8",
+    "pop r11",
+    "pop r10",
+    "pop r9",
+    "pop r8",
+    "pop rsi",
+    "pop rdi",
+    "ret",
+
+    ".global kernel_user_fd_release",
+    "kernel_user_fd_release:",
+    "push rdi",
+    "push rsi",
+    "push r8",
+    "push r9",
+    "push r10",
+    "push r11",
+    "sub rsp, 8",
+    "call kernel_user_fd_release_impl",
+    "add rsp, 8",
+    "pop r11",
+    "pop r10",
+    "pop r9",
+    "pop r8",
+    "pop rsi",
+    "pop rdi",
+    "ret",
+);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reset_table() {
+        // SAFETY: this test module is the only user of the test table.
+        unsafe {
+            core::ptr::write_bytes(
+                core::ptr::addr_of_mut!(kernel_user_fd_xor.0).cast::<u8>(),
+                0,
+                NOFILE_LIMIT,
+            );
+            core::ptr::write_bytes(
+                core::ptr::addr_of_mut!(kernel_user_pipes.0).cast::<u8>(),
+                0,
+                PIPE_COUNT * PIPE_SIZE,
+            );
+            core::ptr::write_bytes(
+                core::ptr::addr_of_mut!(kernel_user_eventfds.0).cast::<u8>(),
+                0,
+                EVENTFD_COUNT * EVENTFD_SIZE,
+            );
+            core::ptr::write_bytes(
+                core::ptr::addr_of_mut!(kernel_user_ext4_files.0).cast::<u8>(),
+                0,
+                EXT4_FD_COUNT * EXT4_FD_SIZE,
+            );
+        }
+    }
+
+    #[test]
+    fn zero_filled_table_preserves_console_defaults() {
+        let table = [0u8; NOFILE_LIMIT];
+        assert_eq!(decode_state(0, table[0]), FD_CONSOLE);
+        assert_eq!(decode_state(1, table[1]), FD_CONSOLE);
+        assert_eq!(decode_state(2, table[2]), FD_CONSOLE);
+        assert_eq!(decode_state(3, table[3]), 0);
+        assert_eq!(lowest_free(0, &table), 3);
+    }
+
+    #[test]
+    fn encoding_round_trips_console_and_general_descriptors() {
+        for fd in [0, 1, 2, 3, 17, 1023] {
+            for state in [0, 1, 0x80, 0x81, 0xff] {
+                assert_eq!(decode_state(fd, encode_state(fd, state)), state as u8);
+            }
+        }
+    }
+
+    #[test]
+    fn lowest_free_honors_start_and_exhaustion() {
+        let mut table = [0u8; NOFILE_LIMIT];
+        for (fd, value) in table.iter_mut().enumerate() {
+            *value = encode_state(fd as u64, 1);
+        }
+        assert_eq!(lowest_free(0, &table), u64::MAX);
+        table[1021] = encode_state(1021, 0);
+        assert_eq!(lowest_free(1000, &table), 1021);
+        assert_eq!(lowest_free(1024, &table), u64::MAX);
+    }
+
+    #[test]
+    fn exported_sysv64_entries_share_the_zero_default_table() {
+        reset_table();
+        assert_eq!(kernel_user_fd_state_impl(0), 1);
+        assert_eq!(kernel_user_fd_state_impl(1), 1);
+        assert_eq!(kernel_user_fd_state_impl(2), 1);
+        assert_eq!(kernel_user_fd_state_impl(3), 0);
+        assert_eq!(kernel_user_fd_lowest_free_impl(0), 3);
+
+        kernel_user_fd_store_impl(0, 0);
+        kernel_user_fd_store_impl(3, 0x81);
+        assert_eq!(kernel_user_fd_state_impl(0), 0);
+        assert_eq!(kernel_user_fd_state_impl(3), 0x81);
+        assert_eq!(kernel_user_fd_lowest_free_impl(0), 0);
+
+        kernel_user_fd_store_impl(1024, 1);
+        assert_eq!(kernel_user_fd_state_impl(1024), 0);
+        assert_eq!(kernel_user_fd_lowest_free_impl(1024), u64::MAX);
+
+        // ext4 file duplicates retain their slot until the final close.
+        unsafe {
+            let files = core::ptr::addr_of_mut!(kernel_user_ext4_files.0).cast::<u8>();
+            write_u32(files, 2 * EXT4_FD_SIZE + EXT4_FD_IN_USE_OFFSET, 1);
+        }
+        kernel_user_fd_store_impl(20, FD_EXT4_READ | 2);
+        kernel_user_fd_store_impl(21, FD_EXT4_READ | 2);
+        kernel_user_fd_acquire_impl(20, FD_EXT4_READ | 2);
+        kernel_user_fd_acquire_impl(21, FD_EXT4_READ | 2);
+        unsafe {
+            let files = core::ptr::addr_of_mut!(kernel_user_ext4_files.0).cast::<u8>();
+            assert_eq!(read_u32(files, 2 * EXT4_FD_SIZE + EXT4_FD_REFS_OFFSET), 2);
+        }
+        kernel_user_fd_release_impl(20);
+        unsafe {
+            let files = core::ptr::addr_of_mut!(kernel_user_ext4_files.0).cast::<u8>();
+            assert_eq!(read_u32(files, 2 * EXT4_FD_SIZE + EXT4_FD_REFS_OFFSET), 1);
+            assert_eq!(read_u32(files, 2 * EXT4_FD_SIZE + EXT4_FD_IN_USE_OFFSET), 1);
+        }
+        kernel_user_fd_release_impl(21);
+        unsafe {
+            let files = core::ptr::addr_of_mut!(kernel_user_ext4_files.0).cast::<u8>();
+            assert_eq!(read_u32(files, 2 * EXT4_FD_SIZE + EXT4_FD_REFS_OFFSET), 0);
+            assert_eq!(read_u32(files, 2 * EXT4_FD_SIZE + EXT4_FD_IN_USE_OFFSET), 0);
+        }
+
+        // Directory descriptors use their smaller index mask.
+        unsafe {
+            let files = core::ptr::addr_of_mut!(kernel_user_ext4_files.0).cast::<u8>();
+            write_u32(files, 3 * EXT4_FD_SIZE + EXT4_FD_IN_USE_OFFSET, 1);
+        }
+        kernel_user_fd_store_impl(22, FD_EXT4_DIR | 3);
+        kernel_user_fd_acquire_impl(22, FD_EXT4_DIR | 3);
+        kernel_user_fd_release_impl(22);
+        unsafe {
+            let files = core::ptr::addr_of_mut!(kernel_user_ext4_files.0).cast::<u8>();
+            assert_eq!(read_u32(files, 3 * EXT4_FD_SIZE + EXT4_FD_REFS_OFFSET), 0);
+            assert_eq!(read_u32(files, 3 * EXT4_FD_SIZE + EXT4_FD_IN_USE_OFFSET), 0);
+        }
+
+        // eventfd and pipe slots are freed only after their last references.
+        unsafe {
+            let eventfds = core::ptr::addr_of_mut!(kernel_user_eventfds.0).cast::<u8>();
+            write_u8(eventfds, 5 * EVENTFD_SIZE + EVENTFD_IN_USE_OFFSET, 1);
+            let pipes = core::ptr::addr_of_mut!(kernel_user_pipes.0).cast::<u8>();
+            write_u8(pipes, 6 * PIPE_SIZE + PIPE_IN_USE_OFFSET, 1);
+        }
+        kernel_user_fd_store_impl(23, FD_EVENTFD | 5);
+        kernel_user_fd_acquire_impl(23, FD_EVENTFD | 5);
+        kernel_user_fd_release_impl(23);
+        unsafe {
+            let eventfds = core::ptr::addr_of_mut!(kernel_user_eventfds.0).cast::<u8>();
+            assert_eq!(read_u32(eventfds, 5 * EVENTFD_SIZE + EVENTFD_REFS_OFFSET), 0);
+            assert_eq!(read_u8(eventfds, 5 * EVENTFD_SIZE + EVENTFD_IN_USE_OFFSET), 0);
+        }
+
+        kernel_user_fd_store_impl(24, FD_PIPE_READ | 6);
+        kernel_user_fd_store_impl(25, FD_PIPE_WRITE | 6);
+        kernel_user_fd_acquire_impl(24, FD_PIPE_READ | 6);
+        kernel_user_fd_acquire_impl(25, FD_PIPE_WRITE | 6);
+        unsafe {
+            let pipes = core::ptr::addr_of_mut!(kernel_user_pipes.0).cast::<u8>();
+            assert_eq!(read_u8(pipes, 6 * PIPE_SIZE + PIPE_READERS_OFFSET), 1);
+            assert_eq!(read_u8(pipes, 6 * PIPE_SIZE + PIPE_WRITERS_OFFSET), 1);
+            assert_eq!(read_u8(pipes, 6 * PIPE_SIZE + PIPE_IN_USE_OFFSET), 1);
+        }
+        kernel_user_fd_release_impl(24);
+        unsafe {
+            let pipes = core::ptr::addr_of_mut!(kernel_user_pipes.0).cast::<u8>();
+            assert_eq!(read_u8(pipes, 6 * PIPE_SIZE + PIPE_READERS_OFFSET), 0);
+            assert_eq!(read_u8(pipes, 6 * PIPE_SIZE + PIPE_WRITERS_OFFSET), 1);
+            assert_eq!(read_u8(pipes, 6 * PIPE_SIZE + PIPE_IN_USE_OFFSET), 1);
+        }
+        kernel_user_fd_release_impl(25);
+        unsafe {
+            let pipes = core::ptr::addr_of_mut!(kernel_user_pipes.0).cast::<u8>();
+            assert_eq!(read_u8(pipes, 6 * PIPE_SIZE + PIPE_READERS_OFFSET), 0);
+            assert_eq!(read_u8(pipes, 6 * PIPE_SIZE + PIPE_WRITERS_OFFSET), 0);
+            assert_eq!(read_u8(pipes, 6 * PIPE_SIZE + PIPE_IN_USE_OFFSET), 0);
+        }
+    }
+}
