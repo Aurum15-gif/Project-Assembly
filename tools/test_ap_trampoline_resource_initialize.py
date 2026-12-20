@@ -658,6 +658,11 @@ class APResourceInitializeSourceTests(unittest.TestCase):
     def test_stack_and_backing_storage_alias_checks_are_present(self) -> None:
         body = ALLOC.split("ap_trampoline_resources_initialize:", 1)[1]
         self.assertIn("call ap_trampoline_resources_init_validate_resource_owners", body)
+        self.assertNotIn("call paging_space_ranges_disjoint", body)
+        self.assertIn(
+            "ranges_disjoint(stack_physical, stack_bytes, local_physical, local_bytes)",
+            INIT_RUST,
+        )
         self.assertIn("call ap_trampoline_resources_init_validate_allocator_arrays", body)
         self.assertIn(
             'pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_allocator_arrays',

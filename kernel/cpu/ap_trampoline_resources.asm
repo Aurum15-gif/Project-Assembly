@@ -369,14 +369,8 @@ ap_trampoline_resources_initialize:
     test eax, eax
     jnz .init_invalid
 
-    mov rdi, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
-    mov rsi, [rsp + RI_LOCAL_STACK_BYTES]
-    mov rdx, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
-    mov rcx, [rsp + RI_LOCAL_LOCAL_COUNT]
-    shl rcx, PAGE_ALLOCATOR_PAGE_SHIFT
-    call paging_space_ranges_disjoint
-    test eax, eax
-    jz .init_invalid
+    ; Rust's resource-owner preflight also proves the complete physical
+    ; stack and CPU-local extents are non-overlapping before alias admission.
 
     ; Rust validates cache/access descriptor counts, capacities, extents and
     ; pairwise backing-array disjointness before either table is dereferenced.
