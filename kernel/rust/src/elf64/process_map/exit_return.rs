@@ -74,7 +74,9 @@ core::arch::global_asm!(
     "mov r8, qword ptr [rip + {process_state} + {space_info_offset}]",
     "test r8, r8",
     "jz {kernel_halt}",
+    "sub rsp, 8",
     "call {switch_active_root}",
+    "add rsp, 8",
     "test eax, eax",
     "jnz {kernel_halt}",
 
