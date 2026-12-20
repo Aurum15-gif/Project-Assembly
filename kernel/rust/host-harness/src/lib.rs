@@ -14,6 +14,12 @@ pub mod ext4_extents;
 #[path = "../../src/mm/allocator_init.rs"]
 pub mod allocator_init;
 
+#[path = "../../src/mm/allocator_owner_validation.rs"]
+pub mod allocator_owner_validation;
+
+#[path = "../../src/mm/page_access.rs"]
+pub mod page_access;
+
 #[path = "../../src/mm/bucket_delta.rs"]
 pub mod bucket_delta;
 
