@@ -11,6 +11,7 @@
 
 pub mod acpi_info;
 pub mod address_space;
+pub mod address_space_build;
 pub mod bus;
 pub mod boot_map;
 pub mod cache_policy;
