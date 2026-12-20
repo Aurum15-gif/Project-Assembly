@@ -794,7 +794,7 @@ pub extern "sysv64" fn paging_plan_map_4k(
         );
         if count > 8 { return 14; }
         if host_mapping_leaf_find(virtual_address).is_some() { return 11; }
-        let missing = if count == 0 { target.level_count - 1 } else { 0 };
+        let missing = if count == 0 { target.level_count } else { 0 };
         core::ptr::write(output, crate::records::PagingEditPlan {
             virtual_address,
             physical_address,
@@ -846,8 +846,6 @@ pub extern "sysv64" fn paging_commit_map_full(
             || plan.plan_flags & 1 == 0 || plan.virtual_address == 0 || plan.physical_address == 0
             || plan.owner_id != 5
         { return 22; }
-        let target_info = crate::records::PagingInfo::default();
-        let _ = target_info;
 
         if plan.plan_flags & 2 != 0 {
             if paging_global_lock_try_acquire() != 1 { return 17; }
