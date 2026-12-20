@@ -1114,8 +1114,8 @@ if "Project Assembly: APIC timer ticks counted on serial for 1 s:" not in KERNEL
     raise AssertionError("Stage 1 timer completion must be reported on serial")
 if "call kernel_scheduler_init" not in KERNEL:
     raise AssertionError("BSP scheduler is not connected to startup")
-if "Project Assembly: two kernel threads alternated output A-B-A-B" not in KERNEL:
-    raise AssertionError("Stage 2 scheduler completion marker is missing")
+if "Project Assembly: two kernel threads alternated output A-B-A-B" not in SCHEDULER_RUST:
+    raise AssertionError("Stage 2 scheduler completion marker is missing from Rust")
 print("BSP APIC: Stage 1 timer gate remains active as the Stage 2 preemptive scheduler clock; two kernel threads run on private stacks.")
 
 ap_timer_wait = KERNEL.split(".ap_timer_wait_for_tick:", 1)[1].split(
