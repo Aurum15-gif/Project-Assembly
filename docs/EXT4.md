@@ -1810,25 +1810,3 @@ block. A nonzero entry with an unknown inode is allowed only for a regular-file
 dirent (which may have been omitted by lazy materialization); directories,
 symlinks and other types must have a published row, and known nonzero dirent
 types must match that row. Malformed blocks and I/O errors fail closed.
-
-## Row data materialization
-
-The shared row-data materializer is Rust-owned. Regular files use the existing
-byte-range reader and receive deterministic zero padding through the end of
-the final allocated block. Inline symlinks are copied from the inode's inline
-block field; block-backed symlinks and directories use the mount's validated
-block-copy callback. Symlink sizes and NUL-free targets are checked before the
-materialized row is accepted. Short reads and callback errors retain the
-existing I/O status, while malformed symlink content returns its dedicated
-status.
-
-## Transactional row materialization
-
-The regular-file, directory and unified snapshot-row materialization entry points
-are Rust-owned. Regular-file fills use the existing bounded original-range reader,
-require a complete read and zero the full unused reservation before publishing
-the backing pointer. Directory fills re-read and type/size-check the inode, copy
-every block through the trusted namespace callback, validate every ext4 dirent
-chain, zero the unused tail, and publish only after validation. The unified
-entry preserves the existing Linux errno mapping for reservation exhaustion
-and I/O or metadata failures.
