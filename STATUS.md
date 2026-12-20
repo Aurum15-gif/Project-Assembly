@@ -66,7 +66,7 @@ ECAM helper (address, width, UC aperture, ownership, authorization, checked
 reads and probes); LAPIC ownership; mapping publication policy; page-table
 commits (4-KiB, missing-path and 2-MiB, guarded); single-page unmap; local TLB invalidation for page, root and global shootdowns;
 shootdown initiation, bounded polling, late acknowledgement collection and the TLB IPI handler; address-space teardown; ext4 directory validation and streaming lookup,
-inode-reference scanning, snapshot-row metadata decoding, protected metadata-
+inode-reference scanning, snapshot-row metadata decoding and detached-row reuse selection, protected metadata-
 row reclamation, demand row discovery, directory validation and child-row
 queueing, sparse-row reconciliation, row-data materialization, transactional
 mutation fills, byte-range reads, namespace mount builders, namespace path
@@ -191,7 +191,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 22,119 |
+| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 22,058 |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 
