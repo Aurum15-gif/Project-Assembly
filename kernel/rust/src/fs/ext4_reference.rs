@@ -136,7 +136,7 @@ fn block_reference_scan(
     if offset == block.len() { Ok((count, first)) } else { Err(()) }
 }
 
-unsafe fn directory_reference_scan(
+pub(crate) unsafe fn directory_reference_scan(
     namespace: u64,
     row: u64,
     target: u32,
@@ -259,7 +259,7 @@ pub unsafe extern "sysv64" fn ext4_directory_reference_scan(
 }
 
 
-struct NamespacePlatform;
+pub(crate) struct NamespacePlatform;
 
 impl super::ext4_original::Platform for NamespacePlatform {
     fn read_inode(&mut self, callback: u64, inode: u32) -> u64 {

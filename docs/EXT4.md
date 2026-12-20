@@ -1758,3 +1758,66 @@ contains the inode, the query falls back to the on-disk inode global link count,
 preserving references in directories whose rows were evicted. The BSP serializes
 this read path because the query uses a private 4-KiB scratch page for original-
 directory I/O.
+
+## Snapshot-row metadata decoding
+
+The ext4 inode-to-row decoder is Rust-owned. It checks the inode type against
+the requested row kind, link-count requirements, high UID/GID words, the
+optional huge-file block-count encoding, and the 32-bit snapshot size limit.
+It also decodes signed epoch-extended atime/mtime/ctime seconds and nanoseconds
+into the namespace's parallel fixed-slot timestamp table. Invalid extra
+nanoseconds or unsupported huge-file metadata fail without publishing the row.
+
+## Snapshot metadata-row reclamation
+
+The high-water metadata-row reclaimer is Rust-owned. It first clears unbacked
+regular-file and symlink rows whose global link count agrees with the observed
+reference count, respecting the caller's per-slot protection map. It then
+walks leaf directories in reverse slot order and repeats while progress is
+possible, retaining every directory that still has a live child row. Clearing a
+row also clears its parallel timestamp slot; published row addresses and the
+namespace high-water count remain stable.
+
+## Demand metadata-row discovery
+
+Discovery of absent regular files, directories and symlinks is Rust-owned. It
+scans each pinned RAM-backed or original directory, validates the complete
+record stream, retains the first canonical parent/cookie, checks the requested
+parent and inode type, and rejects mismatched or excessive observed references.
+Regular-file and symlink rows store the inode's global link count so evicted
+directory references remain represented. Directory rows require exactly one
+ordinary parent reference and pass the existing validate-only directory queue
+for dot/dotdot and descendant checks. Symlink targets are validated before a
+row is published. Reused holes retain stable addresses; the high-water count
+advances only when a new tail slot is committed.
+
+## Directory validation and child-row queueing
+
+Directory validation and child-row queueing are Rust-owned. The queue checks
+every directory block, the leading dot/dotdot entries and all ordinary record
+boundaries. It rejects invalid self-links, duplicate directory aliases and
+conflicting file types. Normal mounting publishes each previously unseen child
+in record order and increments counts for regular-file/symlink aliases; lazy
+mounting skips regular files and fails closed on unknown entry types. The
+validate-only flag used by demand discovery verifies the full directory without
+publishing child rows or changing reference counts.
+
+## Sparse metadata reconciliation
+
+The sparse/deferred-row reconciliation pass is Rust-owned. It walks every
+published directory and validates each backed block or re-reads each original
+block. A nonzero entry with an unknown inode is allowed only for a regular-file
+dirent (which may have been omitted by lazy materialization); directories,
+symlinks and other types must have a published row, and known nonzero dirent
+types must match that row. Malformed blocks and I/O errors fail closed.
+
+## Row data materialization
+
+The shared row-data materializer is Rust-owned. Regular files use the existing
+byte-range reader and receive deterministic zero padding through the end of
+the final allocated block. Inline symlinks are copied from the inode's inline
+block field; block-backed symlinks and directories use the mount's validated
+block-copy callback. Symlink sizes and NUL-free targets are checked before the
+materialized row is accepted. Short reads and callback errors retain the
+existing I/O status, while malformed symlink content returns its dedicated
+status.
