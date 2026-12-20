@@ -281,6 +281,20 @@ class LifecycleDispatcherContracts(unittest.TestCase):
         self.assertIn("root_absence_check_accepts_inventory_without_target_root", LIFECYCLE_RUST)
         self.assertIn("root_absence_check_rejects_bad_header_storage_and_descriptor_pointers", LIFECYCLE_RUST)
 
+    def test_release_extent_page_math_is_owned_by_rust(self):
+        stack_precheck = DISPATCH[DISPATCH.index(".life_dispatch_release_stack:"):DISPATCH.index(".life_dispatch_release_common_local:")]
+        release_common = DISPATCH[DISPATCH.index(".life_dispatch_release_root_absent:"):DISPATCH.index(".life_dispatch_release_owned:")]
+        self.assertIn("call ap_trampoline_resources_lifecycle_derive_release_extent", stack_precheck)
+        self.assertIn("call ap_trampoline_resources_lifecycle_derive_release_extent", release_common)
+        self.assertNotIn("shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT", stack_precheck)
+        self.assertNotIn("shl rax, PAGE_ALLOCATOR_PAGE_SHIFT", release_common)
+        self.assertIn(
+            'pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_derive_release_extent',
+            LIFECYCLE_RUST,
+        )
+        self.assertIn("release_extent_derivation_accepts_exact_stack_and_cpu_local_records", LIFECYCLE_RUST)
+        self.assertIn("release_extent_derivation_rejects_bad_owner_alignment_limits_and_overflow", LIFECYCLE_RUST)
+
     def test_release_reconciliation_distinguishes_free_owned_and_conflicted(self):
         self.assertIn("call ap_trampoline_resources_lifecycle_classify_release_extent", RELEASE)
         self.assertNotIn("call page_access_owner_contains", RELEASE)

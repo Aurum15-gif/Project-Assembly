@@ -256,8 +256,10 @@ arithmetic. The dispatcher then confirms exact PTE/ledger agreement before
 each unmap, runs the bounded
 root teardown controller, verifies the target root is DESTROYED and absent
 from the root inventory, and only then releases CPU-local pages followed by
-stack pages. It reconciles release retries by inspecting the full owner and
-free ledgers; a partial or conflicting allocator state is fatal. The
+stack pages. Rust derives the complete release base, page count and checked exclusive end
+from the resource record before ledger classification or release. It
+reconciles release retries by inspecting the full owner and free ledgers; a
+partial or conflicting allocator state is fatal. The
 caller-supplied `launch_state_validate` remains a trust boundary: this code
 cannot independently infer whether an AP executed on a root.
 

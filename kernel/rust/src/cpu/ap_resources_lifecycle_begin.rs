@@ -2158,6 +2158,45 @@ const RELEASE_EXTENT_CONFLICT: u32 = 2;
 /// release, a full free-range match takes precedence.
 
 /// Validate the allocator release arguments for one AP-owned physical extent.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct DispatchReleaseExtent {
+    allocator: u64,
+    base: u64,
+    pages: u64,
+    end: u64,
+}
+
+/// Derive a complete physical release extent using checked page arithmetic.
+fn derive_dispatch_release_extent(
+    allocator: u64,
+    base: u64,
+    pages: u64,
+    owner: u32,
+) -> Option<DispatchReleaseExtent> {
+    let maximum = match owner {
+        DISPATCH_PAGE_OWNER_AP_STACK => DISPATCH_MAX_STACK_PAGES,
+        DISPATCH_PAGE_OWNER_AP_CPU_LOCAL => MAX_CPU_LOCAL_PAGES,
+        _ => return None,
+    };
+    if allocator == 0
+        || allocator & 7 != 0
+        || allocator.checked_add(72).is_none()
+        || base == 0
+        || base & (PAGE - 1) != 0
+        || pages == 0
+        || pages > maximum
+    {
+        return None;
+    }
+    let bytes = pages.checked_mul(PAGE)?;
+    let end = base.checked_add(bytes)?;
+    if end <= base || end & (PAGE - 1) != 0 {
+        return None;
+    }
+    Some(DispatchReleaseExtent { allocator, base, pages, end })
+}
+
 fn release_ap_extent_is_valid(
     allocator: u64,
     base: u64,
@@ -3609,6 +3648,102 @@ mod kernel {
         unsafe { verify_root_absent_from_inventory(lifecycle, adapter) }
     }
 
+    /// Derive the selected AP resource's exact allocator release extent.
+    ///
+    /// # Safety
+    /// The lifecycle, adapter, resource record, allocator header and output slot
+    /// must remain resident and stable throughout this bounded read-only call.
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_derive_release_extent(
+        lifecycle: u64,
+        adapter: u64,
+        owner: u32,
+        output: u64,
+    ) -> u32 {
+        let extent_valid = |address: u64, size: u64, alignment: u64| {
+            address != 0
+                && alignment.is_power_of_two()
+                && address & (alignment - 1) == 0
+                && address.checked_add(size).is_some()
+        };
+        let output_bytes = core::mem::size_of::<super::DispatchReleaseExtent>() as u64;
+        if !extent_valid(lifecycle, super::LIFE_SIZE, 16)
+            || !extent_valid(adapter, super::DISPATCH_ADAPTER_SIZE, 16)
+            || !extent_valid(output, output_bytes, 8)
+            || !super::ranges_disjoint(lifecycle, super::LIFE_SIZE, adapter, super::DISPATCH_ADAPTER_SIZE)
+            || !super::ranges_disjoint(lifecycle, super::LIFE_SIZE, output, output_bytes)
+            || !super::ranges_disjoint(adapter, super::DISPATCH_ADAPTER_SIZE, output, output_bytes)
+        {
+            return super::STATUS_INVALID;
+        }
+
+        // SAFETY: lifecycle and adapter have complete validated aligned extents.
+        let (record, operation) = unsafe {
+            (
+                super::r64(adapter + super::dispatch_adapter::RESOURCE_RECORD),
+                super::r32(lifecycle + super::life::STATE),
+            )
+        };
+        if !extent_valid(record, super::RECORD_SIZE, 16)
+            || !super::ranges_disjoint(lifecycle, super::LIFE_SIZE, record, super::RECORD_SIZE)
+            || !super::ranges_disjoint(adapter, super::DISPATCH_ADAPTER_SIZE, record, super::RECORD_SIZE)
+            || !super::ranges_disjoint(output, output_bytes, record, super::RECORD_SIZE)
+        {
+            return super::STATUS_INVALID;
+        }
+
+        let owner_allowed = match operation {
+            super::LIFE_RELEASE_CPU_LOCAL => owner == super::DISPATCH_PAGE_OWNER_AP_CPU_LOCAL,
+            // RELEASE_STACK first derives the CPU-local interval to prove it is
+            // free, then derives the stack interval for the actual release.
+            super::LIFE_RELEASE_STACK => owner == super::DISPATCH_PAGE_OWNER_AP_STACK
+                || owner == super::DISPATCH_PAGE_OWNER_AP_CPU_LOCAL,
+            _ => false,
+        };
+        if !owner_allowed {
+            return super::STATUS_STATE;
+        }
+
+        // SAFETY: selected fields are contained in the validated resource record.
+        let (allocator, base, pages, lifecycle_pages) = unsafe {
+            match owner {
+                super::DISPATCH_PAGE_OWNER_AP_STACK => (
+                    super::r64(record + super::record::ALLOCATOR_INFO),
+                    super::r64(record + super::record::STACK_BASE),
+                    super::r64(record + super::record::STACK_PAGE_COUNT),
+                    super::r64(lifecycle + super::life::STACK_PAGE_COUNT),
+                ),
+                super::DISPATCH_PAGE_OWNER_AP_CPU_LOCAL => (
+                    super::r64(record + super::record::ALLOCATOR_INFO),
+                    super::r64(record + super::record::CPU_LOCAL_BASE),
+                    super::r64(record + super::record::CPU_LOCAL_PAGE_COUNT),
+                    super::r64(lifecycle + super::life::CPU_LOCAL_PAGE_COUNT),
+                ),
+                _ => return super::STATUS_INVALID,
+            }
+        };
+        if pages != lifecycle_pages {
+            return super::STATUS_STATE;
+        }
+        if !extent_valid(allocator, 72, 8)
+            || !super::ranges_disjoint(allocator, 72, lifecycle, super::LIFE_SIZE)
+            || !super::ranges_disjoint(allocator, 72, adapter, super::DISPATCH_ADAPTER_SIZE)
+            || !super::ranges_disjoint(allocator, 72, record, super::RECORD_SIZE)
+            || !super::ranges_disjoint(allocator, 72, output, output_bytes)
+        {
+            return super::STATUS_INVALID;
+        }
+
+        let Some(extent) = super::derive_dispatch_release_extent(allocator, base, pages, owner) else {
+            return super::STATUS_STATE;
+        };
+        // SAFETY: output is a complete aligned 32-byte record, disjoint from all inputs.
+        unsafe {
+            core::ptr::write_volatile(output as *mut super::DispatchReleaseExtent, extent);
+        }
+        super::STATUS_OK
+    }
+
     /// Classify an AP data extent as owned, free, or conflicted in the allocator.
     ///
     /// # Safety
@@ -4976,6 +5111,55 @@ mod tests {
         assert!(!destroyed_space_state_valid(SPACE_FLAG_VALID, 0, 0, 0));
     }
 
+
+    #[test]
+    fn release_extent_derivation_accepts_exact_stack_and_cpu_local_records() {
+        assert_eq!(
+            derive_dispatch_release_extent(
+                0x1000,
+                0x20_0000,
+                16,
+                DISPATCH_PAGE_OWNER_AP_STACK,
+            ),
+            Some(DispatchReleaseExtent {
+                allocator: 0x1000,
+                base: 0x20_0000,
+                pages: 16,
+                end: 0x21_0000,
+            })
+        );
+        assert_eq!(
+            derive_dispatch_release_extent(
+                0x3000,
+                0x30_0000,
+                5,
+                DISPATCH_PAGE_OWNER_AP_CPU_LOCAL,
+            ),
+            Some(DispatchReleaseExtent {
+                allocator: 0x3000,
+                base: 0x30_0000,
+                pages: 5,
+                end: 0x30_5000,
+            })
+        );
+    }
+
+    #[test]
+    fn release_extent_derivation_rejects_bad_owner_alignment_limits_and_overflow() {
+        for (allocator, base, pages, owner) in [
+            (0, 0x20_0000, 1, DISPATCH_PAGE_OWNER_AP_STACK),
+            (0x1001, 0x20_0000, 1, DISPATCH_PAGE_OWNER_AP_STACK),
+            (0x1000, 0, 1, DISPATCH_PAGE_OWNER_AP_STACK),
+            (0x1000, 0x20_0001, 1, DISPATCH_PAGE_OWNER_AP_STACK),
+            (0x1000, 0x20_0000, 0, DISPATCH_PAGE_OWNER_AP_STACK),
+            (0x1000, 0x20_0000, DISPATCH_MAX_STACK_PAGES + 1, DISPATCH_PAGE_OWNER_AP_STACK),
+            (0x1000, 0x20_0000, MAX_CPU_LOCAL_PAGES + 1, DISPATCH_PAGE_OWNER_AP_CPU_LOCAL),
+            (0x1000, u64::MAX - PAGE + 1, 1, DISPATCH_PAGE_OWNER_AP_STACK),
+            (0x1000, 0x20_0000, 1, 0),
+        ] {
+            assert_eq!(derive_dispatch_release_extent(allocator, base, pages, owner), None);
+        }
+    }
 
     #[test]
     fn release_ap_extent_validation_accepts_stack_and_cpu_local_ranges() {
