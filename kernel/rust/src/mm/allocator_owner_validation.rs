@@ -211,3 +211,129 @@ pub unsafe extern "sysv64" fn page_allocator_validate_table_owner_claim(
     }
     u32::from(valid)
 }
+
+
+const OWNER_USER_IMAGE: u32 = 8;
+const MAP_FLAG_WRITE: u32 = 1 << 0;
+const MAP_FLAG_USER: u32 = 1 << 1;
+const MAP_FLAG_NX: u32 = 1 << 2;
+const SPACE_MAP_MASK: u32 = 0x7;
+
+unsafe fn mapping_claim_is_valid(
+    allocator_address: u64,
+    physical: u64,
+    page_end: u64,
+    map_flags: u32,
+) -> bool {
+    // SAFETY: the caller owns or borrows the mutation lock and provides the
+    // readable allocator record for the duration of this check.
+    let allocator = unsafe { core::ptr::read(allocator_address as *const PageAllocatorInfo) };
+    if allocator.flags != 1 || allocator.generation == 0 {
+        return false;
+    }
+
+    let count = allocator.owner_count;
+    if count == 0
+        || count > allocator.owner_capacity
+        || count > MAX_OWNERS
+        || allocator.owners_pointer == 0
+        || allocator.owners_pointer & 7 != 0
+    {
+        return false;
+    }
+    let Some(owner_bytes) = u64::from(count).checked_mul(
+        core::mem::size_of::<PageOwnerRange>() as u64,
+    ) else {
+        return false;
+    };
+    if allocator.owners_pointer.checked_add(owner_bytes).is_none() {
+        return false;
+    }
+    let generation = allocator.generation;
+    let mut intersections = 0u32;
+
+    for index in 0..count {
+        let Some(offset) = u64::from(index).checked_mul(
+            core::mem::size_of::<PageOwnerRange>() as u64,
+        ) else {
+            return false;
+        };
+        let Some(address) = allocator.owners_pointer.checked_add(offset) else {
+            return false;
+        };
+        // SAFETY: the owner-table extent and index are bounded above; the lock
+        // keeps the initialized prefix stable during this read.
+        let row = unsafe { core::ptr::read(address as *const PageOwnerRange) };
+        if row.flags != OWNER_VALID
+            || row.owner_id == 0
+            || row.page_count == 0
+            || row.page_count >> 52 != 0
+            || row.base & (PAGE_SIZE - 1) != 0
+        {
+            return false;
+        }
+        let Some(bytes) = row.page_count.checked_mul(PAGE_SIZE) else {
+            return false;
+        };
+        let Some(row_end) = row.base.checked_add(bytes) else {
+            return false;
+        };
+
+        if physical < row_end && page_end > row.base {
+            intersections += 1;
+            if intersections != 1
+                || row.owner_id != OWNER_USER_IMAGE
+                || physical < row.base
+                || page_end > row_end
+            {
+                return false;
+            }
+        }
+    }
+
+    intersections == 1 && generation == allocator.generation
+}
+
+/// Validate a user-image target against the exclusive owner ledger and mapping policy.
+///
+/// RDI=physical page, RSI=owner ID, RDX=map flags, RCX=PAGE_ALLOCATOR_INFO *.
+///
+/// A writable user page must also be NX. Other paging flags and large leaves
+/// are not tracked by the 4-KiB address-space ledger.
+///
+/// # Safety
+/// The allocator record and owner table must remain resident. This routine
+/// serializes its snapshot with the global page-table mutation lock.
+#[no_mangle]
+pub unsafe extern "sysv64" fn page_allocator_validate_mapping_owner_claim(
+    physical: u64,
+    owner: u32,
+    map_flags: u32,
+    allocator_info: u64,
+) -> u32 {
+    if owner != OWNER_USER_IMAGE
+        || map_flags & MAP_FLAG_USER == 0
+        || map_flags & !SPACE_MAP_MASK != 0
+        || (map_flags & MAP_FLAG_WRITE != 0 && map_flags & MAP_FLAG_NX == 0)
+        || allocator_info == 0
+        || allocator_info & 7 != 0
+        || physical & (PAGE_SIZE - 1) != 0
+    {
+        return 0;
+    }
+    let Some(page_end) = physical.checked_add(PAGE_SIZE) else {
+        return 0;
+    };
+
+    let borrowed = unsafe { paging_global_lock_is_owned() == 1 };
+    if !borrowed && unsafe { paging_global_lock_try_acquire() } != 1 {
+        return 0;
+    }
+    // SAFETY: the lock is held or borrowed, pinning the allocator owner prefix.
+    let valid = unsafe { mapping_claim_is_valid(allocator_info, physical, page_end, map_flags) };
+    if !borrowed {
+        // SAFETY: this invocation acquired the lock immediately above.
+        unsafe { paging_global_lock_release() };
+    }
+    u32::from(valid)
+}
