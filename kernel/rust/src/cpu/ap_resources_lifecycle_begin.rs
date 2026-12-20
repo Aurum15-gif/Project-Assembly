@@ -1,0 +1,598 @@
+//! Open an AP resource lifecycle, and switch a READY one to teardown.
+//!
+//! * `ap_trampoline_resources_lifecycle_begin(RDI=lifecycle,
+//!   RSI=resource record, RDX=request, RCX=map transaction, R8=paging space)`
+//!   checks that the five records are pairwise disjoint, that the record and
+//!   map transaction are untouched, and that the request describes canonical
+//!   stack and CPU-local extents in an inactive paging space whose root is the
+//!   request's root. It then initializes the lifecycle in ALLOCATE with
+//!   generation 1.
+//! * `ap_trampoline_resources_lifecycle_begin_teardown(RDI=lifecycle,
+//!   RSI=lifecycle context)` requires a quiesced AP context and a READY
+//!   lifecycle whose record, request, fully ledgered map transaction and
+//!   paging space still agree with it, then moves it to RETIRE_ROOT.
+//!
+//! Both return `AP_TRAMPOLINE_LIFECYCLE_STATUS_*` in EAX.
+
+use crate::mm::space_checks::ranges_disjoint;
+
+pub const STATUS_OK: u32 = 0;
+pub const STATUS_INVALID: u32 = 1;
+pub const STATUS_STATE: u32 = 2;
+pub const STATUS_CONTEXT: u32 = 3;
+pub const STATUS_GENERATION: u32 = 7;
+
+pub const LIFE_EMPTY: u32 = 0;
+pub const LIFE_ALLOCATE: u32 = 1;
+pub const LIFE_READY: u32 = 5;
+pub const LIFE_RETIRE_ROOT: u32 = 6;
+pub const LIFE_FLAG_VALID: u32 = 1;
+pub const LIFE_FLAG_TEARDOWN: u32 = 2;
+const CONTEXT_VALID_QUIESCED: u32 = 1 | 2;
+const ALL_STEPS_DONE: u32 = 0x0F;
+
+const LIFE_SIZE: u64 = 128;
+pub mod life {
+    pub const STATE: u64 = 0;
+    pub const FLAGS: u64 = 4;
+    pub const LAST_STATUS: u64 = 8;
+    pub const LAST_ERROR: u64 = 12;
+    pub const APIC_ID: u64 = 16;
+    pub const RESERVED: u64 = 20;
+    pub const LAUNCH_GENERATION: u64 = 24;
+    pub const ROOT_PHYSICAL: u64 = 32;
+    pub const RESOURCE_RECORD: u64 = 40;
+    pub const REQUEST: u64 = 48;
+    pub const MAP_TRANSACTION: u64 = 56;
+    pub const SPACE_INFO: u64 = 64;
+    pub const STACK_PAGE_COUNT: u64 = 72;
+    pub const CPU_LOCAL_PAGE_COUNT: u64 = 80;
+    pub const CPU_LOCAL_UNMAP_INDEX: u64 = 88;
+    pub const STACK_UNMAP_INDEX: u64 = 96;
+    pub const PENDING_INDEX: u64 = 104;
+    pub const COMPLETED_MASK: u64 = 112;
+    pub const PENDING_OPERATION: u64 = 116;
+    pub const GENERATION: u64 = 120;
+}
+
+const CONTEXT_SIZE: u64 = 24;
+const CONTEXT_STEP_CALLBACK: u64 = 0;
+const CONTEXT_COOKIE: u64 = 8;
+const CONTEXT_FLAGS: u64 = 16;
+const CONTEXT_RESERVED: u64 = 20;
+
+const RECORD_SIZE: u64 = 96;
+const RECORD_EMPTY: u32 = 0;
+const RECORD_READY: u32 = 2;
+const RECORD_FLAG_VALID: u32 = 1;
+mod record {
+    pub const STATE: u64 = 0;
+    pub const FLAGS: u64 = 4;
+    pub const APIC_ID: u64 = 8;
+    pub const LAST_ERROR: u64 = 12;
+    pub const LAUNCH_GENERATION: u64 = 16;
+    pub const ALLOCATOR_INFO: u64 = 24;
+    pub const ALLOCATOR_GENERATION: u64 = 32;
+    pub const STACK_BASE: u64 = 40;
+    pub const STACK_PAGE_COUNT: u64 = 48;
+    pub const CPU_LOCAL_BASE: u64 = 56;
+    pub const CPU_LOCAL_PAGE_COUNT: u64 = 64;
+    pub const STACK_BYTES: u64 = 72;
+    pub const CPU_LOCAL_BYTES: u64 = 80;
+    pub const ROLLBACK_ERROR: u64 = 88;
+    pub const RESERVED: u64 = 92;
+}
+
+const REQUEST_SIZE: u64 = 128;
+mod request {
+    pub const ROOT_PHYSICAL: u64 = 32;
+    pub const STACK_TOP: u64 = 40;
+    pub const CPU_LOCAL: u64 = 56;
+    pub const LAUNCH_GENERATION: u64 = 64;
+    pub const ROOT_GENERATION: u64 = 72;
+    pub const VIRTUAL_ADDRESS_BITS: u64 = 104;
+    pub const FLAGS: u64 = 108;
+    pub const RESERVED: u64 = 112;
+    pub const RESERVED2: u64 = 120;
+}
+
+const TXN_SIZE: u64 = 136;
+const TXN_LEDGERED: u32 = 7;
+const TXN_FLAG_VALID: u32 = 1;
+mod txn {
+    pub const STATE: u64 = 0;
+    pub const FLAGS: u64 = 4;
+    /// `last_error` and `rollback_error` read as one quadword.
+    pub const ERRORS: u64 = 8;
+    pub const RESOURCE_RECORD: u64 = 16;
+    pub const SPACE_INFO: u64 = 24;
+    pub const STACK_PAGE_COUNT: u64 = 56;
+    pub const CPU_LOCAL_PAGE_COUNT: u64 = 64;
+    pub const STACK_MAPPED: u64 = 72;
+    pub const CPU_LOCAL_MAPPED: u64 = 80;
+    pub const STACK_LEDGERED: u64 = 88;
+    pub const CPU_LOCAL_LEDGERED: u64 = 96;
+    pub const PENDING_VIRTUAL: u64 = 104;
+    pub const PENDING_PHYSICAL: u64 = 112;
+    pub const GENERATION: u64 = 120;
+    pub const PENDING_KIND: u64 = 128;
+    pub const RESERVED: u64 = 132;
+}
+
+const SPACE_SIZE: u64 = 64;
+const SPACE_FLAGS: u64 = 0;
+const SPACE_ROOT_PHYSICAL: u64 = 8;
+const SPACE_PCID: u64 = 40;
+const SPACE_FLAG_VALID: u32 = 1 << 0;
+const SPACE_FLAG_TLB_FLUSH_REQUIRED: u32 = 1 << 3;
+/// SEALED | EVER_ACTIVATED | RETIRING | DESTROYED.
+const SPACE_FLAGS_LIVE: u32 = (1 << 1) | (1 << 2) | (1 << 4) | (1 << 5);
+
+const PAGE: u64 = 4096;
+const PAGE_SHIFT: u32 = 12;
+const MIN_STACK_BYTES: u64 = 4096;
+const MAX_STACK_BYTES: u64 = 65536;
+const MAX_CPU_LOCAL_BYTES: u64 = 16384;
+const MAX_CPU_LOCAL_PAGES: u64 = 5;
+
+// SAFETY (all helpers): callers pass addresses inside live records.
+unsafe fn r32(address: u64) -> u32 {
+    // SAFETY: see above.
+    unsafe { core::ptr::read_volatile(address as *const u32) }
+}
+unsafe fn r64(address: u64) -> u64 {
+    // SAFETY: see above.
+    unsafe { core::ptr::read_volatile(address as *const u64) }
+}
+unsafe fn w32(address: u64, value: u32) {
+    // SAFETY: see above.
+    unsafe { core::ptr::write_volatile(address as *mut u32, value) }
+}
+unsafe fn w64(address: u64, value: u64) {
+    // SAFETY: see above.
+    unsafe { core::ptr::write_volatile(address as *mut u64, value) }
+}
+
+/// Canonical-form check for a 48- or 57-bit virtual address space.
+pub fn canonical(address: u64, bits: u32) -> bool {
+    let shift = match bits {
+        48 => 16,
+        57 => 7,
+        _ => return false,
+    };
+    (((address << shift) as i64) >> shift) as u64 == address
+}
+
+fn check(condition: bool, status: u32) -> Result<(), u32> {
+    if condition {
+        Ok(())
+    } else {
+        Err(status)
+    }
+}
+
+fn pairwise_disjoint(spans: &[(u64, u64)], status: u32) -> Result<(), u32> {
+    for (index, &(a, a_len)) in spans.iter().enumerate() {
+        for &(b, b_len) in spans.iter().skip(index + 1) {
+            check(ranges_disjoint(a, a_len, b, b_len), status)?;
+        }
+    }
+    Ok(())
+}
+
+/// The paging space must be valid, never activated and still awaiting its
+/// first TLB flush, with no PCID.
+unsafe fn space_is_inactive(space: u64) -> Result<(), (u32, u32)> {
+    // SAFETY: live paging-space record.
+    let flags = unsafe { r32(space + SPACE_FLAGS) };
+    if flags & SPACE_FLAG_VALID == 0 {
+        return Err((STATUS_INVALID, STATUS_STATE));
+    }
+    if flags & SPACE_FLAGS_LIVE != 0 {
+        return Err((STATUS_STATE, STATUS_STATE));
+    }
+    // SAFETY: live paging-space record.
+    if flags & SPACE_FLAG_TLB_FLUSH_REQUIRED == 0 || unsafe { r32(space + SPACE_PCID) } != 0 {
+        return Err((STATUS_INVALID, STATUS_STATE));
+    }
+    Ok(())
+}
+
+/// `ap_trampoline_resources_lifecycle_begin`. See the module documentation.
+///
+/// # Safety
+/// Nonzero pointers with the documented alignment are live records.
+pub unsafe fn begin(lifecycle: u64, rec: u64, req: u64, txn: u64, space: u64) -> u32 {
+    if [lifecycle, rec, req, txn, space].contains(&0)
+        || lifecycle & 15 != 0
+        || rec & 15 != 0
+        || req & 15 != 0
+        || txn & 15 != 0
+        || space & 7 != 0
+    {
+        return STATUS_INVALID;
+    }
+    // SAFETY: forwarded caller contract.
+    match unsafe { begin_checked(lifecycle, rec, req, txn, space) } {
+        Ok(()) => STATUS_OK,
+        Err(status) => status,
+    }
+}
+
+unsafe fn begin_checked(lifecycle: u64, rec: u64, req: u64, txn: u64, space: u64) -> Result<(), u32> {
+    // SAFETY: the five records are live.
+    unsafe {
+        check(r32(lifecycle + life::STATE) == LIFE_EMPTY, STATUS_STATE)?;
+        check(r32(lifecycle + life::FLAGS) == 0, STATUS_STATE)?;
+        check(r64(lifecycle + life::GENERATION) == 0, STATUS_STATE)?;
+        pairwise_disjoint(
+            &[(lifecycle, LIFE_SIZE), (rec, RECORD_SIZE), (req, REQUEST_SIZE), (txn, TXN_SIZE), (space, SPACE_SIZE)],
+            STATUS_INVALID,
+        )?;
+
+        check(r32(rec + record::STATE) == RECORD_EMPTY, STATUS_STATE)?;
+        check(r32(rec + record::FLAGS) == RECORD_FLAG_VALID, STATUS_INVALID)?;
+        check(r32(rec + record::LAST_ERROR) == 0 && r32(rec + record::ROLLBACK_ERROR) == 0, STATUS_INVALID)?;
+        check(r32(rec + record::RESERVED) == 0, STATUS_INVALID)?;
+        let launch = r64(rec + record::LAUNCH_GENERATION);
+        check(launch != 0, STATUS_INVALID)?;
+        let allocator = r64(rec + record::ALLOCATOR_INFO);
+        check(allocator != 0 && allocator & 7 == 0, STATUS_INVALID)?;
+        let claimed = r64(rec + record::ALLOCATOR_GENERATION)
+            | r64(rec + record::STACK_BASE)
+            | r64(rec + record::STACK_PAGE_COUNT)
+            | r64(rec + record::CPU_LOCAL_BASE)
+            | r64(rec + record::CPU_LOCAL_PAGE_COUNT);
+        check(claimed == 0, STATUS_STATE)?;
+
+        check(r32(txn + txn::STATE) == 0 && r32(txn + txn::FLAGS) == 0, STATUS_STATE)?;
+        check(r64(txn + txn::GENERATION) == 0, STATUS_STATE)?;
+        check((1..TXN_SIZE / 8).all(|word| r64(txn + word * 8) == 0), STATUS_STATE)?;
+
+        let request_launch = r64(req + request::LAUNCH_GENERATION);
+        check(request_launch != 0 && request_launch == launch, STATUS_INVALID)?;
+        check(r64(req + request::ROOT_GENERATION) != 0, STATUS_INVALID)?;
+        check(r32(req + request::FLAGS) == 0, STATUS_INVALID)?;
+        check(r64(req + request::RESERVED) == 0 && r64(req + request::RESERVED2) == 0, STATUS_INVALID)?;
+        let bits = r32(req + request::VIRTUAL_ADDRESS_BITS);
+        check(bits == 48 || bits == 57, STATUS_INVALID)?;
+
+        let stack_bytes = r64(rec + record::STACK_BYTES);
+        check(
+            (MIN_STACK_BYTES..=MAX_STACK_BYTES).contains(&stack_bytes) && stack_bytes & (PAGE - 1) == 0,
+            STATUS_INVALID,
+        )?;
+        let stack_pages = stack_bytes >> PAGE_SHIFT;
+        let stack_top = r64(req + request::STACK_TOP);
+        check(stack_top & (PAGE - 1) == 0 && canonical(stack_top, bits), STATUS_INVALID)?;
+        let stack_base = stack_top.checked_sub(stack_bytes).ok_or(STATUS_INVALID)?;
+        check(canonical(stack_base, bits), STATUS_INVALID)?;
+
+        let cpu_local = r64(req + request::CPU_LOCAL);
+        check(cpu_local != 0 && canonical(cpu_local, bits), STATUS_INVALID)?;
+        let cpu_bytes = r64(rec + record::CPU_LOCAL_BYTES);
+        check(cpu_bytes != 0 && cpu_bytes <= MAX_CPU_LOCAL_BYTES, STATUS_INVALID)?;
+        let cpu_pages = (cpu_bytes + (cpu_local & (PAGE - 1)) + (PAGE - 1)) >> PAGE_SHIFT;
+        check((1..=MAX_CPU_LOCAL_PAGES).contains(&cpu_pages), STATUS_INVALID)?;
+        let cpu_end = cpu_local.checked_add(cpu_bytes).ok_or(STATUS_INVALID)?;
+        check(canonical(cpu_end - 1, bits), STATUS_INVALID)?;
+
+        space_is_inactive(space).map_err(|(begin_status, _)| begin_status)?;
+        let root = r64(space + SPACE_ROOT_PHYSICAL);
+        check(root != 0 && root & (PAGE - 1) == 0, STATUS_INVALID)?;
+        check(root == r64(req + request::ROOT_PHYSICAL), STATUS_INVALID)?;
+
+        for word in 0..LIFE_SIZE / 8 {
+            w64(lifecycle + word * 8, 0);
+        }
+        w32(lifecycle + life::STATE, LIFE_ALLOCATE);
+        w32(lifecycle + life::FLAGS, LIFE_FLAG_VALID);
+        w32(lifecycle + life::APIC_ID, r32(rec + record::APIC_ID));
+        w64(lifecycle + life::LAUNCH_GENERATION, launch);
+        w64(lifecycle + life::ROOT_PHYSICAL, root);
+        w64(lifecycle + life::RESOURCE_RECORD, rec);
+        w64(lifecycle + life::REQUEST, req);
+        w64(lifecycle + life::MAP_TRANSACTION, txn);
+        w64(lifecycle + life::SPACE_INFO, space);
+        w64(lifecycle + life::STACK_PAGE_COUNT, stack_pages);
+        w64(lifecycle + life::CPU_LOCAL_PAGE_COUNT, cpu_pages);
+        w64(lifecycle + life::CPU_LOCAL_UNMAP_INDEX, cpu_pages - 1);
+        w64(lifecycle + life::STACK_UNMAP_INDEX, stack_pages - 1);
+        w32(lifecycle + life::PENDING_OPERATION, LIFE_ALLOCATE);
+        w64(lifecycle + life::GENERATION, 1);
+    }
+    Ok(())
+}
+
+/// `ap_trampoline_resources_lifecycle_begin_teardown`. See the module
+/// documentation.
+///
+/// # Safety
+/// A nonzero 16-byte-aligned `lifecycle` and 8-byte-aligned `context` are
+/// live; the record pointers a READY lifecycle holds are live.
+pub unsafe fn begin_teardown(lifecycle: u64, context: u64) -> u32 {
+    if lifecycle == 0 || context == 0 || lifecycle & 15 != 0 || context & 7 != 0 {
+        return STATUS_INVALID;
+    }
+    // SAFETY: forwarded caller contract.
+    match unsafe { teardown_checked(lifecycle, context) } {
+        Ok(()) => STATUS_OK,
+        Err(status) => status,
+    }
+}
+
+unsafe fn teardown_checked(lifecycle: u64, context: u64) -> Result<(), u32> {
+    // SAFETY: the lifecycle and context are live; the records it names are
+    // read only after their alignment and disjointness are checked.
+    unsafe {
+        check(ranges_disjoint(lifecycle, LIFE_SIZE, context, CONTEXT_SIZE), STATUS_CONTEXT)?;
+        check(r32(context + CONTEXT_FLAGS) == CONTEXT_VALID_QUIESCED, STATUS_CONTEXT)?;
+        check(r32(context + CONTEXT_RESERVED) == 0, STATUS_CONTEXT)?;
+        check(r64(context + CONTEXT_STEP_CALLBACK) != 0 && r64(context + CONTEXT_COOKIE) != 0, STATUS_CONTEXT)?;
+
+        check(r32(lifecycle + life::STATE) == LIFE_READY, STATUS_STATE)?;
+        check(r32(lifecycle + life::FLAGS) == LIFE_FLAG_VALID, STATUS_STATE)?;
+        check(r32(lifecycle + life::COMPLETED_MASK) == ALL_STEPS_DONE, STATUS_STATE)?;
+        check(r32(lifecycle + life::PENDING_OPERATION) == 0, STATUS_STATE)?;
+        let stack_pages = r64(lifecycle + life::STACK_PAGE_COUNT);
+        let cpu_pages = r64(lifecycle + life::CPU_LOCAL_PAGE_COUNT);
+        check(stack_pages != 0 && cpu_pages != 0, STATUS_STATE)?;
+        let rec = r64(lifecycle + life::RESOURCE_RECORD);
+        let req = r64(lifecycle + life::REQUEST);
+        let txn = r64(lifecycle + life::MAP_TRANSACTION);
+        let space = r64(lifecycle + life::SPACE_INFO);
+        check(![rec, req, txn, space].contains(&0), STATUS_STATE)?;
+        check(rec & 15 == 0 && req & 15 == 0 && txn & 15 == 0 && space & 7 == 0, STATUS_STATE)?;
+        pairwise_disjoint(
+            &[(lifecycle, LIFE_SIZE), (context, CONTEXT_SIZE), (rec, RECORD_SIZE), (req, REQUEST_SIZE), (txn, TXN_SIZE), (space, SPACE_SIZE)],
+            STATUS_STATE,
+        )?;
+
+        check(r32(lifecycle + life::RESERVED) == 0, STATUS_STATE)?;
+        let generation = r64(lifecycle + life::GENERATION);
+        check(generation != 0, STATUS_GENERATION)?;
+        check(r32(lifecycle + life::APIC_ID) == r32(rec + record::APIC_ID), STATUS_STATE)?;
+        check(r32(rec + record::STATE) == RECORD_READY, STATUS_STATE)?;
+        check(r32(txn + txn::STATE) == TXN_LEDGERED, STATUS_STATE)?;
+        check(r32(txn + txn::FLAGS) == TXN_FLAG_VALID && r32(txn + txn::RESERVED) == 0, STATUS_STATE)?;
+        let launch = r64(lifecycle + life::LAUNCH_GENERATION);
+        check(launch == r64(rec + record::LAUNCH_GENERATION), STATUS_STATE)?;
+        check(launch == r64(req + request::LAUNCH_GENERATION), STATUS_STATE)?;
+        check(r32(rec + record::FLAGS) == RECORD_FLAG_VALID, STATUS_STATE)?;
+        check(r64(req + request::ROOT_GENERATION) != 0, STATUS_STATE)?;
+        let root = r64(lifecycle + life::ROOT_PHYSICAL);
+        check(r64(req + request::ROOT_PHYSICAL) == root, STATUS_STATE)?;
+        check(r64(txn + txn::GENERATION) == launch, STATUS_STATE)?;
+        check(r64(txn + txn::RESOURCE_RECORD) == rec && r64(txn + txn::SPACE_INFO) == space, STATUS_STATE)?;
+        check(r64(txn + txn::STACK_PAGE_COUNT) == stack_pages, STATUS_STATE)?;
+        check(r64(txn + txn::CPU_LOCAL_PAGE_COUNT) == cpu_pages, STATUS_STATE)?;
+        check(r64(txn + txn::STACK_MAPPED) == stack_pages && r64(txn + txn::STACK_LEDGERED) == stack_pages, STATUS_STATE)?;
+        check(r64(txn + txn::CPU_LOCAL_MAPPED) == cpu_pages && r64(txn + txn::CPU_LOCAL_LEDGERED) == cpu_pages, STATUS_STATE)?;
+        check(r32(txn + txn::PENDING_KIND) == 0, STATUS_STATE)?;
+        check(r64(txn + txn::PENDING_VIRTUAL) == 0 && r64(txn + txn::PENDING_PHYSICAL) == 0, STATUS_STATE)?;
+        check(r64(txn + txn::ERRORS) == 0, STATUS_STATE)?;
+        let space_root = r64(space + SPACE_ROOT_PHYSICAL);
+        check(space_root != 0 && space_root == root, STATUS_STATE)?;
+        space_is_inactive(space).map_err(|(_, teardown_status)| teardown_status)?;
+        // Leave room for every teardown step's generation bump.
+        check(generation < u64::MAX - 63, STATUS_GENERATION)?;
+
+        w32(lifecycle + life::FLAGS, r32(lifecycle + life::FLAGS) | LIFE_FLAG_TEARDOWN);
+        w32(lifecycle + life::STATE, LIFE_RETIRE_ROOT);
+        w32(lifecycle + life::PENDING_OPERATION, LIFE_RETIRE_ROOT);
+        w64(lifecycle + life::PENDING_INDEX, 0);
+        w64(lifecycle + life::GENERATION, generation + 1);
+        w32(lifecycle + life::LAST_STATUS, 0);
+        w32(lifecycle + life::LAST_ERROR, 0);
+    }
+    Ok(())
+}
+
+#[cfg(not(test))]
+mod kernel {
+    use super::{begin, begin_teardown};
+
+    /// See [`begin`].
+    ///
+    /// # Safety
+    /// See [`begin`].
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_begin(
+        lifecycle: u64, record: u64, request: u64, transaction: u64, space: u64,
+    ) -> u32 {
+        // SAFETY: forwarded caller contract.
+        unsafe { begin(lifecycle, record, request, transaction, space) }
+    }
+
+    /// See [`begin_teardown`].
+    ///
+    /// # Safety
+    /// See [`begin_teardown`].
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_begin_teardown(lifecycle: u64, context: u64) -> u32 {
+        // SAFETY: forwarded caller contract.
+        unsafe { begin_teardown(lifecycle, context) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[repr(C, align(16))]
+    struct World {
+        lifecycle: [u64; 16],
+        record: [u64; 12],
+        _pad: [u64; 4],
+        request: [u64; 16],
+        txn: [u64; 18],
+        space: [u64; 8],
+        context: [u64; 3],
+    }
+
+    fn set32(slot: &mut [u64], offset: u64, value: u32) {
+        let word = &mut slot[(offset / 8) as usize];
+        let shift = (offset % 8) * 8;
+        *word = (*word & !(0xFFFF_FFFF << shift)) | (u64::from(value) << shift);
+    }
+    fn get32(slot: &[u64], offset: u64) -> u32 {
+        (slot[(offset / 8) as usize] >> ((offset % 8) * 8)) as u32
+    }
+    fn set64(slot: &mut [u64], offset: u64, value: u64) {
+        slot[(offset / 8) as usize] = value;
+    }
+    fn get64(slot: &[u64], offset: u64) -> u64 {
+        slot[(offset / 8) as usize]
+    }
+    fn addr(slot: &[u64]) -> u64 {
+        slot.as_ptr() as u64
+    }
+
+    const ROOT: u64 = 0x0020_0000;
+
+    impl World {
+        fn new() -> Box<Self> {
+            let mut w = Box::new(World {
+                lifecycle: [0; 16],
+                record: [0; 12],
+                _pad: [0; 4],
+                request: [0; 16],
+                txn: [0; 18],
+                space: [0; 8],
+                context: [0; 3],
+            });
+            let r = &mut w.record;
+            set32(r, record::FLAGS, RECORD_FLAG_VALID);
+            set32(r, record::APIC_ID, 3);
+            set64(r, record::LAUNCH_GENERATION, 9);
+            set64(r, record::ALLOCATOR_INFO, 0x1000);
+            set64(r, record::STACK_BYTES, 0x2000);
+            set64(r, record::CPU_LOCAL_BYTES, 0x200);
+            let q = &mut w.request;
+            set64(q, request::ROOT_PHYSICAL, ROOT);
+            set64(q, request::STACK_TOP, 0xFFFF_9000_0001_0000);
+            set64(q, request::CPU_LOCAL, 0xFFFF_9100_0000_0F00);
+            set64(q, request::LAUNCH_GENERATION, 9);
+            set64(q, request::ROOT_GENERATION, 4);
+            set32(q, request::VIRTUAL_ADDRESS_BITS, 48);
+            set32(&mut w.space, SPACE_FLAGS, SPACE_FLAG_VALID | SPACE_FLAG_TLB_FLUSH_REQUIRED);
+            set64(&mut w.space, SPACE_ROOT_PHYSICAL, ROOT);
+            set64(&mut w.context, CONTEXT_STEP_CALLBACK, 0x10);
+            set64(&mut w.context, CONTEXT_COOKIE, 0x20);
+            set32(&mut w.context, CONTEXT_FLAGS, CONTEXT_VALID_QUIESCED);
+            w
+        }
+        fn begin(&self) -> u32 {
+            // SAFETY: live test records.
+            unsafe { begin(addr(&self.lifecycle), addr(&self.record), addr(&self.request), addr(&self.txn), addr(&self.space)) }
+        }
+        fn teardown(&self) -> u32 {
+            // SAFETY: live test records.
+            unsafe { begin_teardown(addr(&self.lifecycle), addr(&self.context)) }
+        }
+        /// Make the world look like a finished allocate/map/bind/initialize.
+        fn make_ready(&mut self) {
+            assert_eq!(self.begin(), STATUS_OK);
+            set32(&mut self.lifecycle, life::STATE, LIFE_READY);
+            set32(&mut self.lifecycle, life::COMPLETED_MASK, ALL_STEPS_DONE);
+            set32(&mut self.lifecycle, life::PENDING_OPERATION, 0);
+            set32(&mut self.record, record::STATE, RECORD_READY);
+            let (rec, space) = (addr(&self.record), addr(&self.space));
+            let t = &mut self.txn;
+            set32(t, txn::STATE, TXN_LEDGERED);
+            set32(t, txn::FLAGS, TXN_FLAG_VALID);
+            set64(t, txn::RESOURCE_RECORD, rec);
+            set64(t, txn::SPACE_INFO, space);
+            set64(t, txn::GENERATION, 9);
+            for (field, value) in [
+                (txn::STACK_PAGE_COUNT, 2),
+                (txn::STACK_MAPPED, 2),
+                (txn::STACK_LEDGERED, 2),
+                (txn::CPU_LOCAL_PAGE_COUNT, 2),
+                (txn::CPU_LOCAL_MAPPED, 2),
+                (txn::CPU_LOCAL_LEDGERED, 2),
+            ] {
+                set64(t, field, value);
+            }
+        }
+    }
+
+    #[test]
+    fn begin_initializes_allocate_state() {
+        let world = World::new();
+        assert_eq!(world.begin(), STATUS_OK);
+        let l = &world.lifecycle;
+        assert_eq!(get32(l, life::STATE), LIFE_ALLOCATE);
+        assert_eq!(get32(l, life::FLAGS), LIFE_FLAG_VALID);
+        assert_eq!(get32(l, life::APIC_ID), 3);
+        assert_eq!(get64(l, life::LAUNCH_GENERATION), 9);
+        assert_eq!(get64(l, life::ROOT_PHYSICAL), ROOT);
+        assert_eq!(get64(l, life::REQUEST), addr(&world.request));
+        assert_eq!((get64(l, life::STACK_PAGE_COUNT), get64(l, life::CPU_LOCAL_PAGE_COUNT)), (2, 2));
+        assert_eq!((get64(l, life::STACK_UNMAP_INDEX), get64(l, life::CPU_LOCAL_UNMAP_INDEX)), (1, 1));
+        assert_eq!(get32(l, life::PENDING_OPERATION), LIFE_ALLOCATE);
+        assert_eq!(get64(l, life::GENERATION), 1);
+        // A second begin is refused.
+        assert_eq!(world.begin(), STATUS_STATE);
+    }
+
+    #[test]
+    fn begin_rejections() {
+        let cases: [(fn(&mut World), u32); 11] = [
+            (|w| set64(&mut w.record, record::STACK_BASE, 0x5000), STATUS_STATE),
+            (|w| set32(&mut w.record, record::STATE, RECORD_READY), STATUS_STATE),
+            (|w| set64(&mut w.txn, 13 * 8, 1), STATUS_STATE),
+            (|w| set64(&mut w.request, request::LAUNCH_GENERATION, 8), STATUS_INVALID),
+            (|w| set64(&mut w.request, request::ROOT_GENERATION, 0), STATUS_INVALID),
+            (|w| set64(&mut w.request, request::STACK_TOP, 0x1000), STATUS_INVALID),
+            (|w| set64(&mut w.record, record::CPU_LOCAL_BYTES, 0x4F01), STATUS_INVALID),
+            (|w| set32(&mut w.space, SPACE_FLAGS, SPACE_FLAG_VALID | SPACE_FLAG_TLB_FLUSH_REQUIRED | (1 << 2)), STATUS_STATE),
+            (|w| set32(&mut w.space, SPACE_FLAGS, SPACE_FLAG_VALID), STATUS_INVALID),
+            (|w| set64(&mut w.space, SPACE_ROOT_PHYSICAL, ROOT + PAGE), STATUS_INVALID),
+            (|w| set64(&mut w.record, record::ALLOCATOR_INFO, 0), STATUS_INVALID),
+        ];
+        for (index, (edit, status)) in cases.iter().enumerate() {
+            let mut world = World::new();
+            edit(&mut world);
+            assert_eq!(world.begin(), *status, "case {index}");
+            assert_eq!(get32(&world.lifecycle, life::STATE), LIFE_EMPTY, "case {index}");
+        }
+        // SAFETY: rejected before any access.
+        assert_eq!(unsafe { begin(16, 32, 48, 0, 8) }, STATUS_INVALID);
+    }
+
+    #[test]
+    fn teardown_moves_ready_lifecycle_to_retire_root() {
+        let mut world = World::new();
+        world.make_ready();
+        assert_eq!(world.teardown(), STATUS_OK);
+        let l = &world.lifecycle;
+        assert_eq!(get32(l, life::STATE), LIFE_RETIRE_ROOT);
+        assert_eq!(get32(l, life::FLAGS), LIFE_FLAG_VALID | LIFE_FLAG_TEARDOWN);
+        assert_eq!(get32(l, life::PENDING_OPERATION), LIFE_RETIRE_ROOT);
+        assert_eq!(get64(l, life::GENERATION), 2);
+        assert_eq!(world.teardown(), STATUS_STATE);
+    }
+
+    #[test]
+    fn teardown_rejections() {
+        let cases: [(fn(&mut World), u32); 9] = [
+            (|w| set32(&mut w.context, CONTEXT_FLAGS, 1), STATUS_CONTEXT),
+            (|w| set64(&mut w.context, CONTEXT_COOKIE, 0), STATUS_CONTEXT),
+            (|w| set32(&mut w.lifecycle, life::COMPLETED_MASK, 7), STATUS_STATE),
+            (|w| set64(&mut w.txn, txn::CPU_LOCAL_LEDGERED, 1), STATUS_STATE),
+            (|w| set32(&mut w.txn, txn::ERRORS + 4, 1), STATUS_STATE),
+            (|w| set32(&mut w.record, record::APIC_ID, 4), STATUS_STATE),
+            (|w| set32(&mut w.space, SPACE_FLAGS, SPACE_FLAG_VALID | SPACE_FLAG_TLB_FLUSH_REQUIRED | (1 << 1)), STATUS_STATE),
+            (|w| set64(&mut w.lifecycle, life::GENERATION, u64::MAX - 63), STATUS_GENERATION),
+            (|w| set64(&mut w.lifecycle, life::GENERATION, 0), STATUS_GENERATION),
+        ];
+        for (index, (edit, status)) in cases.iter().enumerate() {
+            let mut world = World::new();
+            world.make_ready();
+            edit(&mut world);
+            assert_eq!(world.teardown(), *status, "case {index}");
+            assert_eq!(get32(&world.lifecycle, life::STATE), LIFE_READY, "case {index}");
+        }
+    }
+}
