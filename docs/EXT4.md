@@ -1821,3 +1821,14 @@ block-copy callback. Symlink sizes and NUL-free targets are checked before the
 materialized row is accepted. Short reads and callback errors retain the
 existing I/O status, while malformed symlink content returns its dedicated
 status.
+
+## Transactional row materialization
+
+The regular-file, directory and unified snapshot-row materialization entry points
+are Rust-owned. Regular-file fills use the existing bounded original-range reader,
+require a complete read and zero the full unused reservation before publishing
+the backing pointer. Directory fills re-read and type/size-check the inode, copy
+every block through the trusted namespace callback, validate every ext4 dirent
+chain, zero the unused tail, and publish only after validation. The unified
+entry preserves the existing Linux errno mapping for reservation exhaustion
+and I/O or metadata failures.
