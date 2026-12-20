@@ -59,6 +59,7 @@ GLOBAL boot_map_install
 EXTERN boot_map_ranges_overlap
 EXTERN boot_map_plan_clear_outputs
 EXTERN boot_map_plan_validate_target
+EXTERN boot_map_emit_ap_trampoline
 
 EXTERN boot_map_require_wb
 
@@ -547,49 +548,14 @@ boot_map_plan_build:
     test eax, eax
     jnz .plan_helper_error
 
-    ; The SIPI page is a special executable loader-data reservation. Map
-    ; exactly that page identity RW/X/WB; ordinary loader-data continuity
-    ; mappings above remain read-only/NX.
+    ; Rust validates and emits the optional executable SIPI page.
     mov dword [rel boot_map_plan_failure_stage], 16
-    mov r12, [rbx + BOOT_MAP_CONTEXT.boot_info]
-    test qword [r12 + BI_FLAGS], BOOTINFO_FLAG_AP_TRAMPOLINE
-    jz .plan_ap_trampoline_absent
-    mov rsi, [r12 + BI_AP_TRAMPOLINE_BASE]
-    mov rdx, [r12 + BI_AP_TRAMPOLINE_SIZE]
-    cmp rdx, 4096
-    jne .plan_descriptor
-    cmp rsi, 0x1000
-    jb .plan_descriptor
-    cmp rsi, 0xFF000
-    ja .plan_descriptor
-    test rsi, 0xFFF
-    jnz .plan_descriptor
-    mov rdi, [rbx + BOOT_MAP_CONTEXT.memory_map_info]
-    mov ecx, EFI_LOADER_DATA
-    call boot_map_descriptor_find
-    test rax, rax
-    jz .plan_descriptor
-    mov rdi, [rbx + BOOT_MAP_CONTEXT.cache_policy_info]
-    mov rsi, [r12 + BI_AP_TRAMPOLINE_BASE]
-    mov edx, 4096
-    call boot_map_require_wb
-    test eax, eax
-    jnz .plan_cache
     mov rdi, rbx
-    mov rsi, [r12 + BI_AP_TRAMPOLINE_BASE]
-    mov edx, 4096
-    mov ecx, PAGING_MAP_FLAG_WRITE
-    mov r8d, BOOT_MAP_OWNER_LOADER_DATA
-    call boot_map_emit_range
+    call boot_map_emit_ap_trampoline
     test eax, eax
     jnz .plan_helper_error
-    jmp .plan_ap_trampoline_done
-.plan_ap_trampoline_absent:
-    cmp qword [r12 + BI_AP_TRAMPOLINE_BASE], 0
-    jne .plan_descriptor
-    cmp qword [r12 + BI_AP_TRAMPOLINE_SIZE], 0
-    jne .plan_descriptor
-.plan_ap_trampoline_done:
+
+
 
     ; Map complete ACPI Reclaim/NVS descriptor ranges read-only/NX so RSDP,
     ; root tables, FADT/DSDT/SSDT, MADT, and FACS bytes remain addressable.
