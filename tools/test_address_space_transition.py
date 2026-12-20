@@ -17,7 +17,6 @@ LINKER = (ROOT / "kernel" / "linker.ld").read_text(encoding="utf-8")
 BOOT_MAP = (ROOT / "kernel" / "mm" / "boot_map.asm").read_text(encoding="utf-8")
 DESCRIPTORS = (ROOT / "kernel" / "arch" / "x86_64" / "descriptors.asm").read_text(encoding="utf-8")
 SERIAL = (ROOT / "kernel" / "rust" / "src" / "serial.rs").read_text(encoding="utf-8")
-APIC = (ROOT / "kernel" / "cpu" / "apic.asm").read_text(encoding="utf-8")
 ACTIVATION_DOC = (ROOT / "docs" / "ADDRESS_SPACE_ACTIVATION.md").read_text(encoding="utf-8")
 TRANSITION_DOC = (ROOT / "docs" / "ADDRESS_SPACE_TRANSITION_AUDIT.md").read_text(encoding="utf-8")
 
