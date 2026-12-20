@@ -863,57 +863,60 @@ pub unsafe fn verify_step_success_postconditions(
 
         let stack_pages = r64(lifecycle + life::STACK_PAGE_COUNT);
         let local_pages = r64(lifecycle + life::CPU_LOCAL_PAGE_COUNT);
+        if operation == LIFE_ALLOCATE {
+            if r32(transaction + txn::STATE) != TXN_EMPTY
+                || r32(transaction + txn::FLAGS) != 0
+                || r64(transaction + txn::GENERATION) != 0
+            {
+                return STATUS_STATE;
+            }
+            let mut word = 1;
+            while word < TXN_SIZE / 8 {
+                if r64(transaction + word * 8) != 0 {
+                    return STATUS_STATE;
+                }
+                word += 1;
+            }
+            if r32(record_address + record::STATE) != RECORD_READY
+                || r64(record_address + record::STACK_PAGE_COUNT) != stack_pages
+                || r64(record_address + record::CPU_LOCAL_PAGE_COUNT) != local_pages
+                || r64(record_address + record::ALLOCATOR_GENERATION) == 0
+                || r64(record_address + record::STACK_BASE) == 0
+                || r64(record_address + record::CPU_LOCAL_BASE) == 0
+            {
+                return STATUS_STATE;
+            }
+            return STATUS_OK;
+        }
+
+        // Every successful operation after ALLOCATE must preserve the entire
+        // ledgered mapping journal, not just its state tag.
+        let launch = r64(lifecycle + life::LAUNCH_GENERATION);
+        if r32(transaction + txn::STATE) != TXN_LEDGERED
+            || r32(transaction + txn::FLAGS) != TXN_FLAG_VALID
+            || r32(transaction + txn::RESERVED) != 0
+            || r64(transaction + txn::RESOURCE_RECORD) != record_address
+            || r64(transaction + txn::SPACE_INFO) != space
+            || launch == 0
+            || r64(transaction + txn::GENERATION) != launch
+            || r64(transaction + txn::STACK_PAGE_COUNT) != stack_pages
+            || r64(transaction + txn::STACK_MAPPED) != stack_pages
+            || r64(transaction + txn::STACK_LEDGERED) != stack_pages
+            || r64(transaction + txn::CPU_LOCAL_PAGE_COUNT) != local_pages
+            || r64(transaction + txn::CPU_LOCAL_MAPPED) != local_pages
+            || r64(transaction + txn::CPU_LOCAL_LEDGERED) != local_pages
+            || r32(transaction + txn::PENDING_KIND) != 0
+            || r64(transaction + txn::PENDING_VIRTUAL) != 0
+            || r64(transaction + txn::PENDING_PHYSICAL) != 0
+            || r64(transaction + txn::ERRORS) != 0
+        {
+            return STATUS_STATE;
+        }
+
         match operation {
-            LIFE_ALLOCATE => {
-                if r32(transaction + txn::STATE) != TXN_EMPTY
-                    || r32(transaction + txn::FLAGS) != 0
-                    || r64(transaction + txn::GENERATION) != 0
-                {
-                    return STATUS_STATE;
-                }
-                let mut word = 1;
-                while word < TXN_SIZE / 8 {
-                    if r64(transaction + word * 8) != 0 {
-                        return STATUS_STATE;
-                    }
-                    word += 1;
-                }
-                if r32(record_address + record::STATE) != RECORD_READY
-                    || r64(record_address + record::STACK_PAGE_COUNT) != stack_pages
-                    || r64(record_address + record::CPU_LOCAL_PAGE_COUNT) != local_pages
-                    || r64(record_address + record::ALLOCATOR_GENERATION) == 0
-                    || r64(record_address + record::STACK_BASE) == 0
-                    || r64(record_address + record::CPU_LOCAL_BASE) == 0
-                {
-                    return STATUS_STATE;
-                }
-            }
-            LIFE_MAP => {
-                if r32(transaction + txn::STATE) != TXN_LEDGERED
-                    || r32(transaction + txn::FLAGS) != TXN_FLAG_VALID
-                    || r32(transaction + txn::RESERVED) != 0
-                    || r64(transaction + txn::RESOURCE_RECORD) != record_address
-                    || r64(transaction + txn::SPACE_INFO) != space
-                    || r64(transaction + txn::GENERATION)
-                        != r64(lifecycle + life::LAUNCH_GENERATION)
-                    || r64(transaction + txn::STACK_PAGE_COUNT) != stack_pages
-                    || r64(transaction + txn::STACK_MAPPED) != stack_pages
-                    || r64(transaction + txn::STACK_LEDGERED) != stack_pages
-                    || r64(transaction + txn::CPU_LOCAL_PAGE_COUNT) != local_pages
-                    || r64(transaction + txn::CPU_LOCAL_MAPPED) != local_pages
-                    || r64(transaction + txn::CPU_LOCAL_LEDGERED) != local_pages
-                    || r32(transaction + txn::PENDING_KIND) != 0
-                    || r64(transaction + txn::PENDING_VIRTUAL) != 0
-                    || r64(transaction + txn::PENDING_PHYSICAL) != 0
-                    || r64(transaction + txn::ERRORS) != 0
-                {
-                    return STATUS_STATE;
-                }
-            }
+            LIFE_MAP => {}
             LIFE_BIND | LIFE_INITIALIZE => {
-                if r32(record_address + record::STATE) != RECORD_READY
-                    || r32(transaction + txn::STATE) != TXN_LEDGERED
-                {
+                if r32(record_address + record::STATE) != RECORD_READY {
                     return STATUS_STATE;
                 }
             }
@@ -1820,6 +1823,16 @@ mod tests {
             STATUS_STATE
         );
         set32(&mut world.space, SPACE_FLAGS, SPACE_FLAG_VALID | SPACE_FLAG_RETIRING);
+        set64(&mut world.txn, txn::STACK_LEDGERED, 1);
+        assert_eq!(
+            unsafe {
+                verify_step_success_postconditions(
+                    args.0, args.1, args.2, args.3, args.4, LIFE_RETIRE_ROOT,
+                )
+            },
+            STATUS_STATE
+        );
+        set64(&mut world.txn, txn::STACK_LEDGERED, 2);
         assert_eq!(
             unsafe {
                 verify_step_success_postconditions(
