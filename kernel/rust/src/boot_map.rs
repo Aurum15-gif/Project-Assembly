@@ -629,10 +629,84 @@ static mut TEST_BOOT_MAP_DIAG_LENGTH: u64 = 0;
 static mut TEST_BOOT_MAP_DIAG_FLAGS: u32 = 0;
 
 #[cfg(not(test))]
-unsafe extern "sysv64" {
-    fn boot_map_descriptor_diag_reset(requested_base: u64, requested_length: u64, requested_type: u32);
-    fn boot_map_descriptor_diag_record(range: *const MemoryRange, overlap_count: u32);
-}
+core::arch::global_asm!(
+    r#"
+    .intel_syntax noprefix
+    .section .text,"ax",@progbits
+    .global boot_map_descriptor_diag_reset
+    .type boot_map_descriptor_diag_reset,@function
+boot_map_descriptor_diag_reset:
+    mov qword ptr [rip + boot_map_descriptor_diag_requested_base], rdi
+    mov qword ptr [rip + boot_map_descriptor_diag_requested_length], rsi
+    mov dword ptr [rip + boot_map_descriptor_diag_requested_type], edx
+    mov dword ptr [rip + boot_map_descriptor_diag_overlap_count], 0
+    mov dword ptr [rip + boot_map_descriptor_diag_type], 0
+    mov qword ptr [rip + boot_map_descriptor_diag_base], 0
+    mov qword ptr [rip + boot_map_descriptor_diag_length], 0
+    mov dword ptr [rip + boot_map_descriptor_diag_flags], 0
+    ret
+    .size boot_map_descriptor_diag_reset, .-boot_map_descriptor_diag_reset
+
+    .global boot_map_descriptor_diag_record
+    .type boot_map_descriptor_diag_record,@function
+boot_map_descriptor_diag_record:
+    mov dword ptr [rip + boot_map_descriptor_diag_overlap_count], esi
+    mov eax, dword ptr [rdi]
+    mov dword ptr [rip + boot_map_descriptor_diag_type], eax
+    mov eax, dword ptr [rdi + 4]
+    mov dword ptr [rip + boot_map_descriptor_diag_flags], eax
+    mov rax, qword ptr [rdi + 8]
+    mov qword ptr [rip + boot_map_descriptor_diag_base], rax
+    mov rax, qword ptr [rdi + 16]
+    mov qword ptr [rip + boot_map_descriptor_diag_length], rax
+    ret
+    .size boot_map_descriptor_diag_record, .-boot_map_descriptor_diag_record
+
+    .section .bss,"aw",@nobits
+    .p2align 3
+    .global boot_map_descriptor_diag_requested_base
+    .type boot_map_descriptor_diag_requested_base,@object
+boot_map_descriptor_diag_requested_base:
+    .zero 8
+    .size boot_map_descriptor_diag_requested_base, 8
+    .global boot_map_descriptor_diag_requested_length
+    .type boot_map_descriptor_diag_requested_length,@object
+boot_map_descriptor_diag_requested_length:
+    .zero 8
+    .size boot_map_descriptor_diag_requested_length, 8
+    .global boot_map_descriptor_diag_requested_type
+    .type boot_map_descriptor_diag_requested_type,@object
+boot_map_descriptor_diag_requested_type:
+    .zero 4
+    .size boot_map_descriptor_diag_requested_type, 4
+    .global boot_map_descriptor_diag_overlap_count
+    .type boot_map_descriptor_diag_overlap_count,@object
+boot_map_descriptor_diag_overlap_count:
+    .zero 4
+    .size boot_map_descriptor_diag_overlap_count, 4
+    .global boot_map_descriptor_diag_type
+    .type boot_map_descriptor_diag_type,@object
+boot_map_descriptor_diag_type:
+    .zero 4
+    .size boot_map_descriptor_diag_type, 4
+    .global boot_map_descriptor_diag_flags
+    .type boot_map_descriptor_diag_flags,@object
+boot_map_descriptor_diag_flags:
+    .zero 4
+    .size boot_map_descriptor_diag_flags, 4
+    .p2align 3
+    .global boot_map_descriptor_diag_base
+    .type boot_map_descriptor_diag_base,@object
+boot_map_descriptor_diag_base:
+    .zero 8
+    .size boot_map_descriptor_diag_base, 8
+    .global boot_map_descriptor_diag_length
+    .type boot_map_descriptor_diag_length,@object
+boot_map_descriptor_diag_length:
+    .zero 8
+    .size boot_map_descriptor_diag_length, 8
+"#
+);
 
 #[cfg(test)]
 fn reset_diagnostics(requested_base: u64, requested_length: u64, requested_type: u32) {
