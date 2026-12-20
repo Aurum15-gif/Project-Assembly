@@ -124,6 +124,50 @@ extern "C" {
     static kernel_user_image_segments: u32;
 }
 
+#[inline]
+fn shared_plan_pointer() -> *const LoadPlan {
+    let address: u64;
+    // SAFETY: LEA materializes the flat kernel image address without a GOT
+    // reference, preserving the kernel's relocation model.
+    unsafe {
+        core::arch::asm!(
+            "lea {}, [rip + {}]",
+            out(reg) address,
+            sym kernel_elf64_test_plan,
+            options(nomem, nostack, preserves_flags)
+        );
+    }
+    address as *const LoadPlan
+}
+
+#[inline]
+fn image_segment_count_pointer() -> *const u32 {
+    let address: u64;
+    // SAFETY: LEA materializes the flat kernel image address without a GOT
+    // reference, preserving the kernel's relocation model.
+    unsafe {
+        core::arch::asm!(
+            "lea {}, [rip + {}]",
+            out(reg) address,
+            sym kernel_user_image_segments,
+            options(nomem, nostack, preserves_flags)
+        );
+    }
+    address as *const u32
+}
+
+#[cfg(test)]
+#[inline]
+fn shared_plan_pointer() -> *const LoadPlan {
+    core::ptr::addr_of!(kernel_elf64_test_plan)
+}
+
+#[cfg(test)]
+#[inline]
+fn image_segment_count_pointer() -> *const u32 {
+    core::ptr::addr_of!(kernel_user_image_segments)
+}
+
 #[cfg(test)]
 #[allow(non_upper_case_globals)]
 static mut kernel_elf64_test_plan: LoadPlan = LoadPlan::ZERO;
@@ -139,13 +183,9 @@ static mut kernel_user_image_segments: u32 = 0;
 pub extern "sysv64" fn kernel_user_initial_break() -> u64 {
     // SAFETY: the BSP-owned BSS plan is initialized before user entry and is
     // not mutated while the initial process is running.
-    let plan = unsafe {
-        core::ptr::read_volatile(core::ptr::addr_of!(kernel_elf64_test_plan))
-    };
+    let plan = unsafe { core::ptr::read_volatile(shared_plan_pointer()) };
     // SAFETY: this BSP-owned count is published with the plan and then read-only.
-    let image_segments = unsafe {
-        core::ptr::read_volatile(core::ptr::addr_of!(kernel_user_image_segments))
-    };
+    let image_segments = unsafe { core::ptr::read_volatile(image_segment_count_pointer()) };
     initial_break_for_plan(&plan, image_segments)
 }
 
@@ -185,7 +225,7 @@ fn user_range_has_permission(
 pub extern "sysv64" fn kernel_user_range_readable(address: u64, length: u64) -> u32 {
     // SAFETY: the BSP-owned load plan is initialized before user entry and
     // remains immutable while the syscall path validates user buffers.
-    let plan = unsafe { &*core::ptr::addr_of!(kernel_elf64_test_plan) };
+    let plan = unsafe { &*shared_plan_pointer() };
     u32::from(user_range_has_permission(plan, address, length, PF_R))
 }
 
