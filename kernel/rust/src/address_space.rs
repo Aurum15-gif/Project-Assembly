@@ -1,5 +1,7 @@
 //! Address-space build records shared with kernel/mm/address_space_build.asm
-//! (still NASM). Mirrors include/address_space_build.inc.
+//! and its Rust owner callback. Mirrors include/address_space_build.inc.
+
+mod owner;
 
 use core::mem::{offset_of, size_of};
 
@@ -15,7 +17,7 @@ pub struct MappingOwnerContext {
     pub lapic_physical_base: u64,
     pub flags: u32,
     pub reserved: u32,
-    /// Exact claimed NVMe BAR0 register page; zero when unavailable.
+    /// Exact claimed NVMe BAR0 register and doorbell window; zero when unavailable.
     pub nvme_physical_base: u64,
 }
 

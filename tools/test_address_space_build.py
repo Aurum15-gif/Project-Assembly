@@ -35,28 +35,8 @@ assert "ADDRESS_SPACE_BUILD_FLAG_DIRECT_OK" in ABI
 assert "ADDRESS_SPACE_BUILD_FLAG_BOOT_OK" in ABI
 print("address-space build orchestration: 12 structural checks passed")
 
-# M175: owner validation is installed in the persistent ledger context and
-# both the first and last page of the first immutable boot range are probed
-# before any ledger record is published.
-owner_callback = ASM[ASM.index("address_space_build_validate_mapping_owner:"):ASM.index("address_space_build_inactive:")]
-for token in (
-    "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.flags",
-    "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.allocator_info",
-    "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.boot_map_context",
-    "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.lapic_physical_base",
-    "cmp r13d, 0x4C415049",
-    "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.lapic_physical_base",
-    "test rax, rax",
-    "cmp r12, rax",
-    "PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX",
-    "BOOT_MAP_PLAN_INFO.ranges_pointer",
-    "BOOT_MAP_RANGE.owner_id",
-    "BOOT_MAP_RANGE.map_flags",
-    "and ecx, PAGING_SPACE_MAP_MASK",
-    "call boot_map_target_validate",
-    "call page_allocator_validate_mapping_owner",
-):
-    assert token in owner_callback, token
+# Probe both ends of the first boot range before ledger publication.
+# Rust unit tests exercise ownership routing, bounds and cache selectors.
 ledger = ASM[ASM.index("address_space_build_inactive:"):ASM.index("GLOBAL address_space_build_verify_transition_state")]
 for token in (
     "PAGING_SPACE_CONTEXT.target_validator",
@@ -71,7 +51,6 @@ assert ledger.index("call address_space_build_validate_mapping_owner") < ledger.
 assert " .ledger_boot_fail_recorded:\n    add rsp, 80\n    jmp .ledger_error" .strip() in ASM
 assert "Re-check the persistent validator/cookie pair at the exact API" in ASM
 assert "address_space_ledger_validator_seen" in ASM
-assert "mov cr3" not in owner_callback.lower() and "invlpg" not in owner_callback.lower()
 seal = ASM[ASM.index("address_space_build_seal:"):ASM.index("address_space_build_prepare_activation:")]
 assert "PAGING_ROOT_DESCRIPTOR.table_owner_validator" in seal
 assert "PAGING_ROOT_DESCRIPTOR.owner_cookie" in seal
@@ -79,7 +58,7 @@ post_refresh = ENTRY[ENTRY.index("call page_allocator_mapping_refresh_access"):E
 assert "page_allocator_validate_table_owner" in post_refresh
 assert "PAGING_SPACE_CONTEXT.table_owner_validator" in post_refresh
 assert "PAGING_SPACE_CONTEXT.table_owner_cookie" in post_refresh
-print("M175 composite ledger owner validation and probes: 18 checks passed")
+print("Composite ledger owner probes passed")
 
 # M175 keeps the original lock-independent table-owner callback in the
 # persistent space context so the initial root-pair validation succeeds before
@@ -113,15 +92,6 @@ print("address-space seal: 10 structural checks passed")
 # verified paging-space ledger, and sealing requires ledger completion.
 assert "EXTERN paging_space_register_verified" in ASM
 assert "call paging_space_register_verified" in ASM
-# The lifecycle ledger keeps only W/U/NX; owner verification must recover
-# the original cache policy from the immutable boot range (notably UC framebuffer).
-owner_start = ASM.index("address_space_build_validate_mapping_owner:")
-owner_end = ASM.index(".mapping_owner_done_no:", owner_start)
-owner_code = ASM[owner_start:owner_end]
-assert "and ecx, PAGING_SPACE_MAP_MASK" in owner_code
-assert "BOOT_MAP_RANGE.map_flags" in owner_code
-assert "mov edx, [rax + BOOT_MAP_RANGE.map_flags]" in owner_code
-assert "call boot_map_target_validate" in owner_code
 assert "BOOT_MAP_CONTEXT.ranges_pointer" in ASM
 assert "BOOT_MAP_CONTEXT.ranges_capacity" in ASM
 assert "BOOT_MAP_PLAN_INFO.ranges_pointer" in ASM
@@ -130,8 +100,6 @@ assert "DIRECT_MAP_INSTALL_INFO.expected_2m_leaves" in ASM
 assert "PAGING_SPACE_MAP_REQUEST" in ASM
 assert "ADDRESS_SPACE_BUILD_FLAG_LEDGER_OK" in ASM
 assert "PAGING_SPACE_INFO.mapping_count" in ASM
-assert "PAGE_OWNER_USER_IMAGE" in owner_code
-assert "call page_allocator_validate_mapping_owner_claim" in owner_code
 assert "call paging_space_validate_ledger" in ledger
 assert ledger.index("call paging_space_validate_ledger") < ledger.index("call direct_map_install")
 assert "cmp dword [r14 + PAGING_SPACE_INFO.mapping_count], 0" not in ledger
@@ -990,18 +958,8 @@ assert "call address_space_build_verify_fault_path" not in ENTRY.lower()
 assert "call address_space_build_verify_fault_path" not in ASM[ASM.index("address_space_build_prepare_activation:"):]
 print("NMI/double-fault/MCE fatal-path continuity: 48 structural checks passed")
 
-# M175: the inactive build installs boot-continuity mappings after the direct
-# map, budgets their combined table journal/access-registry footprint, and
-# keeps the custom boot owner classes valid in the persistent mapping ledger.
-assert "GLOBAL address_space_build_validate_mapping_owner" in ASM
-owner = ASM[ASM.index("address_space_build_validate_mapping_owner:"):ASM.index("address_space_build_inactive:")]
-for token in ("ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.flags",
-              "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.allocator_info",
-              "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.boot_map_context",
-              "call page_allocator_validate_mapping_owner",
-              "call boot_map_target_validate",
-              "BOOT_MAP_PLAN_INFO.ranges_pointer"):
-    assert token in owner, token
+# The inactive build wires the Rust validator into the persistent ledger.
+assert "EXTERN address_space_build_validate_mapping_owner" in ASM
 build = ASM[ASM.index("address_space_build_inactive:"):ASM.index("address_space_build_seal:")]
 assert "call direct_map_install" in build
 assert "call boot_map_plan_build" not in build

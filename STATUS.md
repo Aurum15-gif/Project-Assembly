@@ -109,13 +109,16 @@ resolution, disk-read policies, symlink target check) and its on-disk directory 
 canonical-entry, full-directory validation, name lookup and symlink-target
 reads are Rust.
 
+The address-space ledger owner callback is Rust. It checks allocator and
+user-image claims, LAPIC and NVMe pages, and boot-continuity ranges.
+
 **Still assembly**, in the order to port them (leaf modules first, so each
 step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
 | 4 | `kernel/mm/boot_map.asm` | 2,200 |
-| 5 | `kernel/mm/address_space_build.asm` | 3,859 |
+| 5 | `kernel/mm/address_space_build.asm` | 3,652 |
 | 8 | `kernel/cpu/ap_trampoline_resources.asm` | 3,946 |
 | 10 | `kernel/fs/ext4_namespace.asm` | 2,056 |
 | 11 | `kernel/elf64.asm` | 6,631 |
