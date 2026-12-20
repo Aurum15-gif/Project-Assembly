@@ -74,8 +74,8 @@ The pinned-file-descriptor adapter for ext4 directory validation is Rust.
 Automatic ext4 snapshot atime, mtime and ctime updates (including the data/timestamp dirty-row policy) are Rust.
 
 
-lookup and aligned shared original-data scratch storage; ext4 extent lookup,
-inode reader, block cache and inode logical-block adapter; the ELF64 image parser and load-plan builder,
+lookup and aligned shared original-data scratch storage; ext4 extent lookup, inode reader, block cache, inode logical-block adapter
+and first-block helper; the ELF64 image parser and load-plan builder,
 interpreter-path copy, interpreter-line script parsing, interpreter-plan
 acceptance and placement, kernel-root restoration after CPL3 exit, fresh-
 process descriptor and syscall-state reset, process
@@ -191,7 +191,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 22,148 |
+| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 22,133 |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 
