@@ -109,7 +109,7 @@ stack and CPU-local extents.
 AP resource lifecycle state advancement, reverse unmap cursors, completion
 bits, context/resource/journal validation and control-range disjointness, callback-result policy, coordinator
 journal snapshots, post-callback identity and success postconditions, concrete
-dispatcher adapter/APIC/teardown-child preflight, map completion, per-page
+dispatcher adapter entry-extent, APIC and teardown-child preflight, map completion, per-page
 unmap PTE/ledger checks, root retirement/finalization and allocator release
 reconciliation are Rust. Assembly retains callback invocation and operation
 routing into the existing low-level resource APIs; the dispatcher IF preflight

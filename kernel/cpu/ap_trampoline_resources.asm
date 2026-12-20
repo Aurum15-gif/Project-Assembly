@@ -735,19 +735,8 @@ ap_trampoline_resources_lifecycle_step:
 ; RDI=journal, RSI=lifecycle context, EDX=phase, RCX=page index, R8=adapter.
 ; EAX=AP_TRAMPOLINE_LIFECYCLE_CALLBACK_*, EDX=diagnostic status.
 ap_trampoline_resources_lifecycle_dispatch:
-    test rdi, rdi
-    jz .life_dispatch_invalid_nostack
-    test rsi, rsi
-    jz .life_dispatch_invalid_nostack
-    test r8, r8
-    jz .life_dispatch_invalid_nostack
-    test rdi, 15
-    jnz .life_dispatch_invalid_nostack
-    test rsi, 7
-    jnz .life_dispatch_invalid_nostack
-    test r8, 15
-    jnz .life_dispatch_invalid_nostack
-
+    ; Rust validates null, alignment and overflow before dereferencing any
+    ; caller-owned record. Establish the stack before invoking that gate.
     push rbx
     push rbp
     push r12
@@ -1368,11 +1357,6 @@ ap_trampoline_resources_lifecycle_dispatch:
     pop rbp
     pop rbx
     ret
-.life_dispatch_invalid_nostack:
-    mov eax, AP_TRAMPOLINE_LIFECYCLE_CALLBACK_FATAL
-    mov edx, AP_TRAMPOLINE_LIFECYCLE_STATUS_INVALID
-    ret
-
 %undef LIFE_DISPATCH_REQUIRE_DISJOINT
 
 

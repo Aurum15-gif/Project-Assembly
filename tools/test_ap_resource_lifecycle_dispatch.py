@@ -47,6 +47,10 @@ class LifecycleDispatcherContracts(unittest.TestCase):
         self.assertIn("dispatch_adapter::FLAGS", LIFECYCLE_RUST)
 
     def test_adapter_range_is_disjoint_from_every_referenced_control_block(self):
+        dispatch_body = DISPATCH.split("ap_trampoline_resources_lifecycle_dispatch:", 1)[1]
+        self.assertNotIn("test rdi, rdi", dispatch_body[:220])
+        self.assertNotIn("life_dispatch_invalid_nostack", DISPATCH)
+        self.assertIn("call ap_trampoline_resources_lifecycle_validate_dispatch_adapter", DISPATCH)
         for field in (
             "RESOURCE_RECORD", "REQUEST", "MAP_TRANSACTION", "SPACE_INFO",
             "SPACE_CONTEXT", "VALIDATE_CONTEXT", "MAP_ADAPTER_CONTEXT",

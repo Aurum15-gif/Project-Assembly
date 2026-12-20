@@ -119,9 +119,11 @@ stack size and derives the CPU-local page count including its virtual start
 offset. It validates 48-/57-bit canonical bounds, the request/root physical
 identity, PCID-0 inactive/unsealed space, generation and record identity, and
 pairwise non-overlap among the journal, callback context, resource record,
-request, mapping journal, and paging-space record. The callback context's
-disjointness from the four referenced control records is checked in Rust
-before the transaction validator checks the remaining record pairs.
+request, mapping journal, and paging-space record. The Rust preflight also
+rejects null, misaligned and overflowing entry extents before reading any
+caller-owned record. The callback context's disjointness from the four
+referenced control records is checked in Rust before the transaction validator
+checks the remaining record pairs.
 
 `MAP` may be retried while the mapping transaction is EMPTY, PREPARED, mapping,
 recovery, committed-but-unledgered, partially ledgered, rollback-required, or
