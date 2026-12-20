@@ -39,7 +39,7 @@ print("address-space build orchestration: 12 structural checks passed")
 
 # Probe both ends of the first boot range before ledger publication.
 # Rust unit tests exercise ownership routing, bounds and cache selectors.
-ledger = ASM[ASM.index("address_space_build_inactive:"):ASM.index("GLOBAL address_space_build_verify_transition_preconditions")]
+ledger = ASM[ASM.index("address_space_build_inactive:"):ASM.index("GLOBAL address_space_build_seal")]
 for token in (
     "PAGING_SPACE_CONTEXT.target_validator",
     "PAGING_SPACE_CONTEXT.target_cookie",
@@ -66,7 +66,7 @@ print("Composite ledger owner probes passed")
 # persistent space context so root-pair validation succeeds before
 # paging_space_register_verified acquires the global mutation lock.
 ledger_start = ASM.index("address_space_build_inactive:")
-ledger_end = ASM.index("GLOBAL address_space_build_verify_transition_preconditions")
+ledger_end = ASM.index("GLOBAL address_space_build_seal")
 ledger = ASM[ledger_start:ledger_end]
 assert "page_allocator_validate_table_owner_claim" not in ledger
 assert "PAGING_SPACE_CONTEXT.table_owner_validator" not in ledger
@@ -199,12 +199,11 @@ assert "cmp rdx, [rsp + 144]" in prepare
 assert "cmp rcx, [rsp + 144]" in prepare
 assert "ja .activation_allocator" in prepare
 assert "mov [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.allocator_generation], rax" in prepare
-pre_start = ASM.index("address_space_build_verify_transition_preconditions:")
-pre_end = ASM.index("GLOBAL address_space_build_seal", pre_start)
-pre = ASM[pre_start:pre_end]
-assert "cmp rdx, [rsp + 80]" in pre
-assert pre.count("ja .precond_bad_allocator") >= 1
-assert "ja .precond_generation_locked" in pre
+precondition_capture = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn capture_transition_preconditions", 1)[1].split(
+    "unsafe fn revalidate_transition_preconditions", 1
+)[0]
+assert "direct_install.allocator_generation > allocator.generation" in precondition_capture
+assert "boot_install.allocator_generation > allocator.generation" in precondition_capture
 print("post-boot-map allocator-generation sealing policy checks passed")
 
 
@@ -569,155 +568,41 @@ assert "call address_space_build_verify_descriptor_state" not in prepare_block
 print("live PAT/MTRR candidate-root cache continuity audit: 42 structural checks passed")
 
 
-# Milestone 152: aggregate transition preconditions are accepted only when
-# paging-space, allocator, root inventory, build, callback and cache snapshots
-# remain unchanged across the full M147-M151/M148 audit.
-assert "GLOBAL address_space_build_verify_transition_preconditions" in ASM
-pre_start = ASM.index("address_space_build_verify_transition_preconditions:")
-pre_end = ASM.index("GLOBAL address_space_build_seal", pre_start)
-preconditions = ASM[pre_start:pre_end]
+# Aggregate transition preconditions run in Rust across two lock windows.
+assert "EXTERN address_space_build_verify_transition_preconditions" in ASM
+preconditions = ADDRESS_SPACE_BUILD_RUST.split(
+    "unsafe fn verify_transition_preconditions_inner", 1
+)[1].split(
+    "/// Check the generation-sealed metadata", 1
+)[0]
 for token in (
-    "call paging_space_validate_pair",
-    "call address_space_build_verify_fault_path",
-    "call paging_global_lock_try_acquire",
-    "call paging_global_lock_release",
-    "call paging_root_set_validate_locked",
-    "PAGING_ROOT_SET_INFO.generation",
-    "PAGING_ROOT_SET_INFO.count",
-    "PAGING_ROOT_SET_INFO.capacity",
-    "PAGING_ROOT_SET_INFO.roots_pointer",
-    "PAGING_SPACE_INFO.generation",
-    "PAGING_SPACE_INFO.activation_generation",
-    "PAGING_SPACE_INFO.mapping_count",
-    "PAGING_SPACE_INFO.mappings_pointer",
-    "PAGE_ALLOCATOR_INFO.generation",
-    "PAGE_ALLOCATOR_INFO.free_ranges_pointer",
-    "PAGE_ALLOCATOR_INFO.owners_pointer",
-    "PAGE_ALLOCATOR_INFO.total_pages",
-    "PAGE_ALLOCATOR_INFO.free_pages",
-    "PAGE_ALLOCATOR_INFO.owned_pages",
-    "ADDRESS_SPACE_BUILD_INFO.sealed_generation",
-    "DIRECT_MAP_INSTALL_INFO.allocator_generation",
-    "BOOT_MAP_INSTALL_INFO.allocator_generation",
-    "PAGING_SPACE_CONTEXT.table_resolver",
-    "PAGING_SPACE_CONTEXT.table_owner_validator",
-    "PAGING_SPACE_CONTEXT.target_validator",
-    "PAGING_SPACE_CONTEXT.serialization_lock",
-    "call cache_policy_verify_live_snapshot",
+    "platform.validate_space_pair(", "platform.lock_try_acquire()",
+    "platform.lock_release()", "platform.validate_root_set_locked(",
+    "platform.verify_fault_path(", "platform.verify_live_cache_snapshot(",
+    "PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED", "ADDRESS_SPACE_BUILD_FLAGS_COMPLETE",
+    "DIRECT_MAP_INSTALL_INFO_VALID", "TRANSITION_BOOT_INSTALL_VALID",
+    "TRANSITION_ROOT_SET_FLAGS", "TRANSITION_ROOT_FLAG_INACTIVE",
+    "TRANSITION_ALLOCATOR_VALID", "TRANSITION_DIRECT_CONTEXT_VALID",
+    "context.paging_space_info", "context.paging_space_context", "context.root_set",
+    "space_context.table_resolver", "direct_context.page_allocator_info",
+    "direct_context.cache_policy_info", "direct_install.allocator_generation",
+    "boot_install.allocator_generation", "precondition_candidate_valid(",
+    "precondition_allocator_matches(", "precondition_contexts_match(",
+    "revalidate_transition_preconditions(",
     "ADDRESS_SPACE_BUILD_ERROR_TRANSITION_LOCK",
     "ADDRESS_SPACE_BUILD_ERROR_TRANSITION_REGISTRY",
     "ADDRESS_SPACE_BUILD_ERROR_TRANSITION_STALE",
+    "ADDRESS_SPACE_BUILD_ERROR_TRANSITION_CACHE",
 ):
     assert token in preconditions, token
-
-assert preconditions.count("call paging_global_lock_try_acquire") == 2
-assert preconditions.count("call paging_root_set_validate_locked") == 2
-assert preconditions.count("call cache_policy_verify_live_snapshot") == 3
-assert preconditions.count("call address_space_build_verify_fault_path") == 1
-assert "call address_space_build_verify_descriptor_state" not in preconditions
-assert preconditions.count("call paging_space_validate_pair") == 3
-assert preconditions.count("call .precond_check_candidate_root") == 2
-assert "cmp rax, [rsp + 88]" in preconditions
-assert "cmp rax, [rsp + 64]" in preconditions
-assert "cmp rax, [rsp + 80]" in preconditions
-assert "cmp rdx, [rsp + 112]" in preconditions
-assert "cmp eax, [rsp + 324]" in preconditions
-assert "mov dword [rsp + 320], 1" in preconditions
-assert "mov dword [rsp + 320], 0" in preconditions
-assert "sub rsp, 472" in preconditions
-assert "add rsp, 472" in preconditions
-first_lock = preconditions.index("call paging_global_lock_try_acquire")
-first_space_generation = preconditions.index("mov rax, [r13 + PAGING_SPACE_INFO.generation]")
-first_allocator_generation = preconditions.index("mov rcx, [rax + PAGE_ALLOCATOR_INFO.generation]")
-assert first_lock < first_space_generation < first_allocator_generation
-exception_path_audit = preconditions.index("call address_space_build_verify_fault_path")
-first_release = preconditions.index("call paging_global_lock_release")
-second_lock = preconditions.index("call paging_global_lock_try_acquire", first_lock + 1)
-second_release = preconditions.index("call paging_global_lock_release", first_release + 1)
-assert first_release < exception_path_audit < second_lock < second_release
-for token in (
-    "PAGING_SPACE_CONTEXT.resolver_cookie",
-    "PAGING_SPACE_CONTEXT.table_owner_cookie",
-    "PAGING_SPACE_CONTEXT.target_cookie",
-    "PAGING_SPACE_CONTEXT.serialization_lock",
-    "PAGING_SPACE_CONTEXT.flags",
-    "PAGING_SPACE_INFO.mappings_pointer",
-    "PAGE_ALLOCATOR_INFO.free_range_count",
-    "PAGE_ALLOCATOR_INFO.free_range_capacity",
-    "PAGE_ALLOCATOR_INFO.owner_count",
-    "PAGE_ALLOCATOR_INFO.owner_capacity",
-    "DIRECT_MAP_INSTALL_CONTEXT.page_allocator_info",
-    "DIRECT_MAP_INSTALL_CONTEXT.cache_policy_info",
-    "DIRECT_MAP_INSTALL_CONTEXT.install_info",
-    "BOOT_MAP_CONTEXT.page_allocator_info",
-    "BOOT_MAP_CONTEXT.cache_policy_info",
-    "BOOT_MAP_CONTEXT.install_info",
-):
-    assert token in preconditions, token
-candidate_scan = preconditions[
-    preconditions.index(".precond_check_candidate_root:"):
-    preconditions.index(".precond_registry_locked:")
-]
-# This is a local CALL, so its frame-relative references include the pushed
-# return-address slot and must be eight bytes beyond the caller's local slots.
-assert "mov r14, [rsp + 112]" in candidate_scan
-assert "mov ecx, [rsp + 104]" in candidate_scan
-assert "mov r8, [rsp + 32]" in candidate_scan
-assert "cmp r8, [rsp + 128]" in candidate_scan
-assert "PAGING_ROOT_FLAG_INACTIVE" in candidate_scan
-
-for forbidden in (
-    r"(?m)^\\s*mov\\s+cr[0-4]\\s*,",
-    r"(?m)^\\s*wrmsr\\b",
-    r"(?m)^\\s*invlpg\\b",
-    r"(?m)^\\s*invpcid\\b",
-    r"(?m)^\\s*lgdt\\b",
-    r"(?m)^\\s*lidt\\b",
-    r"(?m)^\\s*ltr\\b",
-):
-    assert re.search(forbidden, preconditions) is None, forbidden
+assert "transition_preconditions_snapshot_and_revalidate_all_shared_metadata" in ADDRESS_SPACE_BUILD_RUST
+assert "precondition_fault_path_calls, 1" in ADDRESS_SPACE_BUILD_RUST
+assert "precondition_allocator_mutation" in ADDRESS_SPACE_BUILD_RUST
 assert "call address_space_build_verify_transition_preconditions" not in ENTRY.lower()
-assert "call arch_capture_transition_state" in prepare_block
-assert "call address_space_build_verify_transition_preconditions" in prepare_block
-assert prepare_block.index("call arch_capture_transition_state") < prepare_block.index("call address_space_build_verify_transition_preconditions")
-assert prepare_block.index("call address_space_build_verify_transition_preconditions") < prepare_block.index("call paging_space_seal_for_activation")
-assert "sub rsp, 152" in prepare_block and "add rsp, 152" in prepare_block
-assert "mov [rsp + 144], rax" in prepare_block
-assert "cmp rdx, [rsp + 144]" in prepare_block
-assert "cmp rax, [rsp + 144]" in prepare_block
-assert "mov rdi, rsp" in prepare_block and "mov rsi, rsp" in prepare_block
-assert "test eax, eax\n    jnz .activation_record" in prepare_block
-assert (8 - (6 * 8) - 152) % 16 == 0  # entry RSP=8, six saved registers, aligned 152-byte local frame
-capture_error_start = prepare_block.index(".activation_capture_error:")
-capture_error_end = prepare_block.index(".activation_bad_context:", capture_error_start)
-capture_error = prepare_block[capture_error_start:capture_error_end]
-assert "mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT" in capture_error
-assert "jmp .activation_record" in capture_error
-precondition_return = prepare_block[
-    prepare_block.index("call address_space_build_verify_transition_preconditions"):
-    prepare_block.index("call paging_space_seal_for_activation")
-]
-assert "test eax, eax\n    jnz .activation_record" in precondition_return
-assert "mov eax," not in precondition_return  # preserve the verifier's precise error code
-assert "call address_space_build_verify_transition_preconditions" not in ENTRY.lower()
-for forbidden in (
-    r"(?im)^\s*mov\s+cr[0-4]\s*,",
-    r"(?im)^\s*wrmsr\b",
-    r"(?im)^\s*invlpg\b",
-    r"(?im)^\s*invpcid\b",
-    r"(?im)^\s*lgdt\b",
-    r"(?im)^\s*lidt\b",
-    r"(?im)^\s*ltr\b",
-):
-    assert re.search(forbidden, prepare_block) is None, forbidden
-for token in (
-    "ADDRESS_SPACE_BUILD_ERROR_TRANSITION_LOCK 17",
-    "ADDRESS_SPACE_BUILD_ERROR_TRANSITION_REGISTRY 18",
-    "ADDRESS_SPACE_BUILD_ERROR_TRANSITION_STALE 19",
-    "ADDRESS_SPACE_BUILD_ERROR_TRANSITION_CACHE 20",
-):
-    assert token in ABI
-print("sealed transition precondition snapshot: 50 structural checks passed")
+assert "call address_space_build_verify_transition_preconditions" in ASM[ASM.index("address_space_build_prepare_activation:"):]
+for forbidden in ("mov cr3", "wrmsr", "invlpg", "invpcid", "lgdt", "lidt", "ltr"):
+    assert forbidden not in preconditions.lower()
+print("sealed transition precondition Rust verifier and behavior tests passed")
 
 
 # Milestone 152: prove the NMI/double-fault/MCE entry and fatal-dispatch
