@@ -1832,6 +1832,7 @@ class SnapshotIOFixture(unittest.TestCase):
     def original(self, size, *, kind=1, block=1024, capacity=8192):
         self.reads = []
         self.missing = set()
+        self.holes = set()
         self.blocks = {}
         mode = 0o040755 if kind == 2 else 0o100644
         self.disk_inode = c.create_string_buffer(inode(mode, size))
@@ -1846,6 +1847,8 @@ class SnapshotIOFixture(unittest.TestCase):
             self.reads.append(("block", logical, self.switches.value))
             if logical in self.missing:
                 return -1
+            if logical in self.holes:
+                return 1
             data = self.blocks.get(logical, bytes([65 + logical]) * block)
             c.memmove(dest, data, block)
             return 0
@@ -1858,6 +1861,81 @@ class SnapshotIOFixture(unittest.TestCase):
                       8, 0, self.row, 21, kind, 1)
         self.data = c.c_uint64.from_address(self.row + 32)
         self.size = c.c_uint32.from_address(self.row + 20)
+
+
+class SnapshotUserReadTests(SnapshotIOFixture):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.read = cls.lib.ext4_user_read_range
+        cls.read.argtypes = [c.c_void_p, c.c_uint64, c.c_uint64, c.c_void_p]
+        cls.read.restype = c.c_int64
+
+    def setUp(self):
+        super().setUp()
+        self.install_roots()
+        self.failed = self.record(c.c_uint8, "ext4_writeback_failed")
+        self.original(3 * 4096, block=4096)
+        self.output = (c.c_uint8 * (3 * 4096 + 2))()
+        c.memset(c.addressof(self.output), 0xA5, len(self.output))
+        self.dest = c.addressof(self.output) + 1
+
+    def assert_output(self, expected):
+        self.assertEqual(bytes(self.output), b"\xa5" + expected
+                         + b"\xa5" * (len(self.output) - 1 - len(expected)))
+
+    def test_unbacked_file_uses_the_disk_even_in_a_dirty_snapshot(self):
+        self.state.value = 1
+        self.failed.value = 1
+        self.holes.add(1)
+        self.assertEqual(self.read(self.row, 9, 8195, self.dest), 8195)
+        self.assert_output(b"A" * 4087 + bytes(4096) + b"C" * 12)
+        self.assert_root_pairs(3)
+        self.assertEqual([n for op, _, n in self.reads if op == "inode"], [1, 3, 5])
+        self.assertEqual(self.data.value, 0)
+
+    def test_dirty_or_failed_materialized_file_reads_ram_without_switching(self):
+        self.data.value = self.base
+        c.memmove(self.base, b"pinned content", 14)
+        for state, failed in ((1, 0), (2, 0), (0, 1)):
+            self.state.value, self.failed.value = state, failed
+            self.assertEqual(self.read(self.row, 7, 7, self.dest), 7)
+            self.assert_output(b"content")
+        self.assertEqual(self.reads, [])
+        self.assert_root_pairs(0)
+        self.state.value = self.failed.value = 0
+        self.assertEqual(self.read(self.row, 7, 7, self.dest), 7)
+        self.assert_output(b"A" * 7)
+        self.assert_root_pairs(1)
+
+    def test_failed_first_and_later_reads_restore_the_root_and_stop(self):
+        self.missing.add(0)
+        self.assertEqual(self.read(self.row, 0, 8192, self.dest), -5)
+        self.assert_root_pairs(1)
+        self.assert_output(b"")
+        self.missing = {1}
+        self.assertEqual(self.read(self.row, 0, 8192, self.dest), 4096)
+        self.assert_root_pairs(3)
+        self.assert_output(b"A" * 4096)
+
+    def test_short_read_inside_a_chunk_copies_only_the_valid_prefix(self):
+        self.original(8192, block=1024)
+        self.missing.add(2)
+        self.assertEqual(self.read(self.row, 1020, 6000, self.dest), 1028)
+        self.assert_root_pairs(1)
+        self.assert_output(b"A" * 4 + b"B" * 1024)
+
+    def test_zero_eof_invalid_and_clipped_ranges(self):
+        self.assertEqual(self.read(None, 0, 0, None), 0)
+        self.assertEqual(self.read(self.row, 12288, 8, self.dest), 0)
+        self.assertEqual(self.read(self.row, (1 << 64) - 1, 8, self.dest), 0)
+        self.assertEqual(self.read(self.row + 1, 0, 8, self.dest), -5)
+        self.assertEqual(self.read(self.row, 0, 8, None), -5)
+        self.assertEqual(self.read(self.row, 0, 8, (1 << 64) - 2), -5)
+        self.assert_root_pairs(0)
+        self.assertEqual(self.read(self.row, 12285, 8, self.dest), 3)
+        self.assert_output(b"CCC")
+        self.assert_root_pairs(1)
 
 
 class SnapshotMaterializationTests(SnapshotIOFixture):

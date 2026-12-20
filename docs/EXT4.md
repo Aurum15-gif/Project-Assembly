@@ -98,7 +98,7 @@ entire file to be read successfully before publishing the mount. It
 zeroes the final block's unused tail. This is a step toward direct
 syscall reads; it does not yet remove the snapshot's arena or row limits.
 
-## Clean-file syscall reads (M479)
+## Regular-file syscall reads
 
 The regular-file `read` and `pread64` paths use the same inode-backed
 range reader when the snapshot has no unsynchronized changes and no
@@ -114,12 +114,12 @@ process root excludes NVMe MMIO, so each at-most-4-KiB chunk switches
 to the kernel root through the tracked root inventory, reads into a
 supervisor bounce page, restores the process root, and only then copies
 to the user buffer. No user address is dereferenced under the kernel
-root. A failed first read returns EIO without advancing the descriptor;
-later failure returns the completed byte count. Only sequential reads
+root. A failed first read returns EIO without advancing the descriptor.
+A later failure returns the completed byte count. Only sequential reads
 advance the shared offset, and only positive reads update volatile
-atime. These syscalls still require eagerly populated namespace metadata. M480
-allows original regular files with no RAM backing to use inode-backed
-reads even when unrelated rows are dirty.
+atime. Original regular files with no RAM backing use inode-backed reads
+even when unrelated rows are dirty. Short disk reads copy only their valid
+prefix and stop without a speculative next chunk.
 
 ## Read-only namespace
 
