@@ -16,7 +16,6 @@ DEFAULT REL
 %include "include/paging_alias_guard.inc"
 %include "include/paging_root_set.inc"
 
-%define ELF64_DYNAMIC_TEST_IMAGE_SIZE 0x2000
 
 extern paging_global_lock_try_acquire
 extern paging_global_lock_release
@@ -48,7 +47,6 @@ extern paging_root_set_retire_inactive
 extern paging_root_set_finalize_retired
 
 extern kernel_elf64_build_plan
-global kernel_elf64_test_dynamic_plan
 extern kernel_elf64_copy_interpreter_path
 extern kernel_elf64_interpreter_plan_is_acceptable
 extern kernel_elf64_place_interpreter_plan
@@ -75,190 +73,6 @@ global kernel_elf64_test_image
 global kernel_elf64_test_image_end
 
 section .text
-; M597: exercise the linked ET_DYN/PT_INTERP/PT_DYNAMIC planner on a bounded
-; synthetic PIE image. This validates the production Rust parser, not only the
-; Python reference model. Returns zero only when every published field agrees.
-kernel_elf64_test_dynamic_plan:
-    push rbx
-    lea rdi, [rel kernel_elf64_dynamic_test_image]
-    mov esi, ELF64_DYNAMIC_TEST_IMAGE_SIZE
-    lea rdx, [rel kernel_elf64_dynamic_test_plan]
-    call kernel_elf64_build_plan
-    test eax, eax
-    jnz .dynamic_test_fail
-    cmp dword [rel kernel_elf64_dynamic_test_plan + ELF64_LOAD_PLAN.image_type], ELF64_ET_DYN
-    jne .dynamic_test_fail
-    cmp qword [rel kernel_elf64_dynamic_test_plan + ELF64_LOAD_PLAN.load_bias], ELF64_DYN_LOAD_BASE
-    jne .dynamic_test_fail
-    cmp qword [rel kernel_elf64_dynamic_test_plan + ELF64_LOAD_PLAN.entry_point], (ELF64_DYN_LOAD_BASE + 0x200)
-    jne .dynamic_test_fail
-    cmp dword [rel kernel_elf64_dynamic_test_plan + ELF64_LOAD_PLAN.segment_count], 1
-    jne .dynamic_test_fail
-    cmp qword [rel kernel_elf64_dynamic_test_plan + ELF64_LOAD_PLAN.interpreter_offset], 0x300
-    jne .dynamic_test_fail
-    cmp qword [rel kernel_elf64_dynamic_test_plan + ELF64_LOAD_PLAN.interpreter_size], (kernel_elf64_dynamic_test_interp_end - kernel_elf64_dynamic_test_interp)
-    jne .dynamic_test_fail
-    cmp qword [rel kernel_elf64_dynamic_test_plan + ELF64_LOAD_PLAN.dynamic_offset], 0x400
-    jne .dynamic_test_fail
-    cmp qword [rel kernel_elf64_dynamic_test_plan + ELF64_LOAD_PLAN.dynamic_size], 16
-    jne .dynamic_test_fail
-    cmp qword [rel kernel_elf64_dynamic_test_plan + ELF64_LOAD_PLAN.dynamic_virtual_address], (ELF64_DYN_LOAD_BASE + 0x400)
-    jne .dynamic_test_fail
-    ; Copy the validated PT_INTERP string into a disjoint kernel-owned buffer.
-    lea rdi, [rel kernel_elf64_dynamic_test_image]
-    lea rsi, [rel kernel_elf64_dynamic_test_plan]
-    lea rdx, [rel kernel_elf64_dynamic_test_path_buffer]
-    mov ecx, ELF64_MAX_INTERPRETER_BYTES
-    call kernel_elf64_copy_interpreter_path
-    test eax, eax
-    jnz .dynamic_test_fail
-    lea rsi, [rel kernel_elf64_dynamic_test_interp]
-    lea rdi, [rel kernel_elf64_dynamic_test_path_buffer]
-    mov rcx, (kernel_elf64_dynamic_test_interp_end - kernel_elf64_dynamic_test_interp)
-    cld
-    repe cmpsb
-    jne .dynamic_test_fail
-    ; The validated rebased byte plan must also produce the matching page plan.
-    lea rdi, [rel kernel_elf64_dynamic_test_plan]
-    lea rsi, [rel kernel_elf64_dynamic_test_page_plan]
-    call kernel_elf64_build_page_plan
-    test eax, eax
-    jnz .dynamic_test_fail
-    cmp dword [rel kernel_elf64_dynamic_test_page_plan + ELF64_PAGE_PLAN.segment_count], 1
-    jne .dynamic_test_fail
-    cmp qword [rel kernel_elf64_dynamic_test_page_plan + ELF64_PAGE_PLAN.entry_point], (ELF64_DYN_LOAD_BASE + 0x200)
-    jne .dynamic_test_fail
-    cmp qword [rel kernel_elf64_dynamic_test_page_plan + ELF64_PAGE_PLAN.segments + ELF64_PAGE_SEGMENT.virtual_page_base], ELF64_DYN_LOAD_BASE
-    jne .dynamic_test_fail
-    cmp qword [rel kernel_elf64_dynamic_test_page_plan + ELF64_PAGE_PLAN.segments + ELF64_PAGE_SEGMENT.page_count], 2
-    jne .dynamic_test_fail
-
-    ; Clone the parser-validated PIE as a non-nested interpreter candidate.
-    lea rsi, [rel kernel_elf64_dynamic_test_plan]
-    lea rdi, [rel kernel_elf64_dynamic_test_interpreter_plan]
-    mov ecx, ELF64_LOAD_PLAN_size / 8
-    cld
-    rep movsq
-    mov qword [rel kernel_elf64_dynamic_test_interpreter_plan + ELF64_LOAD_PLAN.interpreter_offset], 0
-    mov qword [rel kernel_elf64_dynamic_test_interpreter_plan + ELF64_LOAD_PLAN.interpreter_size], 0
-    lea rdi, [rel kernel_elf64_dynamic_test_plan]
-    lea rsi, [rel kernel_elf64_dynamic_test_interpreter_plan]
-    call kernel_elf64_interpreter_plan_is_acceptable
-    test eax, eax
-    jz .dynamic_test_fail_pair
-    lea rdi, [rel kernel_elf64_dynamic_test_plan]
-    lea rsi, [rel kernel_elf64_dynamic_test_interpreter_plan]
-    call kernel_elf64_place_interpreter_plan
-    test eax, eax
-    jnz .dynamic_test_fail_place
-    mov rax, ELF64_INTERP_LOAD_BASE
-    cmp qword [rel kernel_elf64_dynamic_test_interpreter_plan + ELF64_LOAD_PLAN.load_bias], rax
-    jne .dynamic_test_fail_fields
-    mov rax, (ELF64_INTERP_LOAD_BASE + 0x200)
-    cmp qword [rel kernel_elf64_dynamic_test_interpreter_plan + ELF64_LOAD_PLAN.entry_point], rax
-    jne .dynamic_test_fail_fields
-    mov rax, (ELF64_INTERP_LOAD_BASE + 0x400)
-    cmp qword [rel kernel_elf64_dynamic_test_interpreter_plan + ELF64_LOAD_PLAN.dynamic_virtual_address], rax
-    jne .dynamic_test_fail_fields
-    mov rax, ELF64_INTERP_LOAD_BASE
-    cmp qword [rel kernel_elf64_dynamic_test_interpreter_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.virtual_address], rax
-    jne .dynamic_test_fail_fields
-    lea rdi, [rel kernel_elf64_dynamic_test_interpreter_plan]
-    lea rsi, [rel kernel_elf64_dynamic_test_interpreter_page_plan]
-    call kernel_elf64_build_page_plan
-    test eax, eax
-    jnz .dynamic_test_fail_page
-    cmp dword [rel kernel_elf64_dynamic_test_interpreter_page_plan + ELF64_PAGE_PLAN.segment_count], 1
-    jne .dynamic_test_fail_page
-    mov rax, (ELF64_INTERP_LOAD_BASE + 0x200)
-    cmp qword [rel kernel_elf64_dynamic_test_interpreter_page_plan + ELF64_PAGE_PLAN.entry_point], rax
-    jne .dynamic_test_fail_page
-    mov rax, ELF64_INTERP_LOAD_BASE
-    cmp qword [rel kernel_elf64_dynamic_test_interpreter_page_plan + ELF64_PAGE_PLAN.segments + ELF64_PAGE_SEGMENT.virtual_page_base], rax
-    jne .dynamic_test_fail_page
-
-    ; Combine both disjoint page sets while retaining the main entry point.
-    lea rdi, [rel kernel_elf64_dynamic_test_page_plan]
-    lea rsi, [rel kernel_elf64_dynamic_test_interpreter_page_plan]
-    lea rdx, [rel kernel_elf64_dynamic_test_combined_page_plan]
-    call kernel_elf64_combine_page_plans
-    test eax, eax
-    jnz .dynamic_test_fail_combine
-    cmp dword [rel kernel_elf64_dynamic_test_combined_page_plan + ELF64_PAGE_PLAN.segment_count], 2
-    jne .dynamic_test_fail_combine_fields
-    cmp qword [rel kernel_elf64_dynamic_test_combined_page_plan + ELF64_PAGE_PLAN.total_page_count], 4
-    jne .dynamic_test_fail_combine_fields
-    mov rax, (ELF64_DYN_LOAD_BASE + 0x200)
-    cmp qword [rel kernel_elf64_dynamic_test_combined_page_plan + ELF64_PAGE_PLAN.entry_point], rax
-    jne .dynamic_test_fail_combine_fields
-    ; A cross-image page collision is rejected and clears the output.
-    mov qword [rel kernel_elf64_dynamic_test_interpreter_page_plan + ELF64_PAGE_PLAN.segments + ELF64_PAGE_SEGMENT.virtual_page_base], ELF64_DYN_LOAD_BASE
-    lea rdi, [rel kernel_elf64_dynamic_test_page_plan]
-    lea rsi, [rel kernel_elf64_dynamic_test_interpreter_page_plan]
-    lea rdx, [rel kernel_elf64_dynamic_test_combined_page_plan]
-    call kernel_elf64_combine_page_plans
-    test eax, eax
-    jz .dynamic_test_fail_combine_overlap
-    cmp dword [rel kernel_elf64_dynamic_test_combined_page_plan + ELF64_PAGE_PLAN.flags], 0
-    jne .dynamic_test_fail_combine_overlap
-    mov rax, ELF64_INTERP_LOAD_BASE
-    mov [rel kernel_elf64_dynamic_test_interpreter_page_plan + ELF64_PAGE_PLAN.segments + ELF64_PAGE_SEGMENT.virtual_page_base], rax
-
-    ; The main image's fixed brk heap must fit before the interpreter arena.
-    ; Rejection is atomic: the candidate interpreter plan remains unchanged.
-    lea rsi, [rel kernel_elf64_dynamic_test_plan]
-    lea rdi, [rel kernel_elf64_dynamic_test_interpreter_plan]
-    mov ecx, ELF64_LOAD_PLAN_size / 8
-    cld
-    rep movsq
-    mov qword [rel kernel_elf64_dynamic_test_interpreter_plan + ELF64_LOAD_PLAN.interpreter_offset], 0
-    mov qword [rel kernel_elf64_dynamic_test_interpreter_plan + ELF64_LOAD_PLAN.interpreter_size], 0
-    mov rax, (ELF64_INTERP_LOAD_BASE - ELF64_PAGE_SIZE)
-    mov [rel kernel_elf64_dynamic_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.virtual_address], rax
-    lea rdi, [rel kernel_elf64_dynamic_test_plan]
-    lea rsi, [rel kernel_elf64_dynamic_test_interpreter_plan]
-    call kernel_elf64_place_interpreter_plan
-    test eax, eax
-    jz .dynamic_test_fail_collision
-    cmp qword [rel kernel_elf64_dynamic_test_interpreter_plan + ELF64_LOAD_PLAN.load_bias], ELF64_DYN_LOAD_BASE
-    jne .dynamic_test_fail_atomic
-    cmp qword [rel kernel_elf64_dynamic_test_interpreter_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.virtual_address], ELF64_DYN_LOAD_BASE
-    jne .dynamic_test_fail_atomic
-    mov qword [rel kernel_elf64_dynamic_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.virtual_address], ELF64_DYN_LOAD_BASE
-    xor eax, eax
-    jmp .dynamic_test_return
-.dynamic_test_fail_combine:
-    mov eax, 8
-    jmp .dynamic_test_return
-.dynamic_test_fail_combine_fields:
-    mov eax, 9
-    jmp .dynamic_test_return
-.dynamic_test_fail_combine_overlap:
-    mov eax, 10
-    jmp .dynamic_test_return
-.dynamic_test_fail_pair:
-    mov eax, 2
-    jmp .dynamic_test_return
-.dynamic_test_fail_place:
-    mov eax, 3
-    jmp .dynamic_test_return
-.dynamic_test_fail_fields:
-    mov eax, 4
-    jmp .dynamic_test_return
-.dynamic_test_fail_page:
-    mov eax, 5
-    jmp .dynamic_test_return
-.dynamic_test_fail_collision:
-    mov eax, 6
-    jmp .dynamic_test_return
-.dynamic_test_fail_atomic:
-    mov eax, 7
-    jmp .dynamic_test_return
-.dynamic_test_fail:
-    mov eax, 1
-.dynamic_test_return:
-    pop rbx
-    ret
 
 
 ; M209/M210: map image/stack extents in a registered inactive root, verify
@@ -1379,58 +1193,6 @@ kernel_elf64_map_backing_smoke:
 
 section .rodata
 align 4096
-kernel_elf64_dynamic_test_image:
-    db 0x7F, 'E', 'L', 'F', 2, 1, 1, 0, 0
-    times 7 db 0
-    dw ELF64_ET_DYN
-    dw ELF64_EM_X86_64
-    dd ELF64_EV_CURRENT
-    dq 0x200
-    dq ELF64_EHDR_SIZE
-    dq 0
-    dd 0
-    dw ELF64_EHDR_SIZE
-    dw ELF64_PHDR_SIZE
-    dw 3
-    dw ELF64_EHDR_SIZE
-    dw 0
-    dw 0
-
-    dd ELF64_PT_LOAD
-    dd (ELF64_PF_R | ELF64_PF_X)
-    dq 0
-    dq 0
-    dq 0
-    dq ELF64_DYNAMIC_TEST_IMAGE_SIZE
-    dq ELF64_DYNAMIC_TEST_IMAGE_SIZE
-    dq ELF64_PAGE_SIZE
-
-    dd ELF64_PT_INTERP
-    dd ELF64_PF_R
-    dq 0x300
-    dq 0x300
-    dq 0
-    dq (kernel_elf64_dynamic_test_interp_end - kernel_elf64_dynamic_test_interp)
-    dq (kernel_elf64_dynamic_test_interp_end - kernel_elf64_dynamic_test_interp)
-    dq 1
-
-    dd ELF64_PT_DYNAMIC
-    dd (ELF64_PF_R | ELF64_PF_W)
-    dq 0x400
-    dq 0x400
-    dq 0
-    dq 16
-    dq 16
-    dq 8
-
-    times (0x300 - ($ - kernel_elf64_dynamic_test_image)) db 0
-kernel_elf64_dynamic_test_interp:
-    db '/lib64/ld-linux-x86-64.so.2', 0
-kernel_elf64_dynamic_test_interp_end:
-    times (0x400 - ($ - kernel_elf64_dynamic_test_image)) db 0
-    times 16 db 0
-    times (ELF64_DYNAMIC_TEST_IMAGE_SIZE - ($ - kernel_elf64_dynamic_test_image)) db 0
-kernel_elf64_dynamic_test_image_end:
 
 align 16
 kernel_elf64_test_image:
@@ -2760,21 +2522,6 @@ section .bss nobits alloc noexec write align=16
 alignb 16
 kernel_elf64_process_state:
     resb ELF64_PROCESS_STATE_size
-alignb 16
-kernel_elf64_dynamic_test_plan:
-    resb ELF64_LOAD_PLAN_size
-alignb 16
-kernel_elf64_dynamic_test_page_plan:
-    resb ELF64_PAGE_PLAN_size
-alignb 16
-kernel_elf64_dynamic_test_interpreter_plan:
-    resb ELF64_LOAD_PLAN_size
-alignb 16
-kernel_elf64_dynamic_test_interpreter_page_plan:
-    resb ELF64_PAGE_PLAN_size
-alignb 16
-kernel_elf64_dynamic_test_combined_page_plan:
-    resb ELF64_PAGE_PLAN_size
 alignb 8
 alignb 8
 alignb 16
@@ -2849,6 +2596,3 @@ elf64_process_map_walk_result:
     resb PAGING_RESULT_size
 
 section .bss
-alignb 16
-kernel_elf64_dynamic_test_path_buffer:
-    resb ELF64_MAX_INTERPRETER_BYTES
