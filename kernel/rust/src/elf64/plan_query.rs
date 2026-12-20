@@ -1,0 +1,263 @@
+//! Read-only queries over a validated `ELF64_LOAD_PLAN`:
+//!
+//! * `kernel_elf64_copy_interpreter_path(RDI=image, RSI=plan, RDX=dest,
+//!   RCX=capacity) -> EAX=ELF64_STATUS_*` copies the NUL-terminated
+//!   `PT_INTERP` path into a kernel-owned buffer.
+//! * `kernel_elf64_interpreter_plan_is_acceptable(RDI=main plan,
+//!   RSI=interpreter plan) -> EAX=1|0` accepts a non-nested `ET_DYN`
+//!   interpreter that leaves three segment slots for stack, heap and mmap.
+//! * `kernel_elf64_phdr_address(RDI=image, RSI=plan, EDX=image segments)
+//!   -> RAX` gives `AT_PHDR`: the user address of the program-header table
+//!   when one image `PT_LOAD` maps all of its file bytes, else 0.
+
+use super::plan::{
+    LoadPlan, LoadSegment, EHDR_PHNUM, EHDR_PHOFF, ET_DYN, MAX_LOAD_SEGMENTS, PHDR_SIZE,
+    PLAN_FLAG_VALID, STATUS_BOUNDS, STATUS_CAPACITY, STATUS_INVALID, STATUS_OK,
+    STATUS_UNSUPPORTED,
+};
+
+/// Bounds-check the plan's `PT_INTERP` range and copy it to `destination`.
+///
+/// # Safety
+/// `image` holds `plan.image_size` readable bytes; `destination` has
+/// `capacity` writable bytes and does not overlap the image.
+pub unsafe fn copy_interpreter_path(
+    image: *const u8,
+    plan: &LoadPlan,
+    destination: *mut u8,
+    capacity: u64,
+) -> u32 {
+    if image.is_null() || destination.is_null() || plan.flags != PLAN_FLAG_VALID {
+        return STATUS_INVALID;
+    }
+    let size = plan.interpreter_size;
+    if size == 0 {
+        return STATUS_UNSUPPORTED;
+    }
+    if size > capacity {
+        return STATUS_CAPACITY;
+    }
+    let offset = plan.interpreter_offset;
+    let Some(end) = offset.checked_add(size) else {
+        return STATUS_BOUNDS;
+    };
+    if end > plan.image_size || (image as u64).checked_add(offset).is_none() {
+        return STATUS_BOUNDS;
+    }
+    let (Ok(offset), Ok(size)) = (usize::try_from(offset), usize::try_from(size)) else {
+        return STATUS_BOUNDS;
+    };
+    // SAFETY: offset + size <= image_size bytes of the readable image; the
+    // destination holds at least `size` bytes by the capacity check.
+    unsafe {
+        let source = image.add(offset);
+        if source.add(size - 1).read() != 0 {
+            return STATUS_INVALID;
+        }
+        core::ptr::copy_nonoverlapping(source, destination, size);
+    }
+    STATUS_OK
+}
+
+/// See the module documentation.
+pub fn interpreter_plan_is_acceptable(main: &LoadPlan, interpreter: &LoadPlan) -> bool {
+    interpreter.image_type == ET_DYN
+        && interpreter.interpreter_size == 0
+        && main
+            .segment_count
+            .checked_add(interpreter.segment_count)
+            .is_some_and(|total| total <= MAX_LOAD_SEGMENTS as u32 - 3)
+}
+
+/// `AT_PHDR` for an image whose ELF header gives `phoff` and `phnum`.
+pub fn phdr_address(phoff: u64, phnum: u16, segments: &[LoadSegment]) -> u64 {
+    let Some(table_end) = u64::from(phnum)
+        .checked_mul(PHDR_SIZE)
+        .and_then(|bytes| bytes.checked_add(phoff))
+    else {
+        return 0;
+    };
+    for segment in segments {
+        if phoff < segment.file_offset {
+            continue;
+        }
+        let Some(file_end) = segment.file_offset.checked_add(segment.file_size) else {
+            continue;
+        };
+        if table_end > file_end {
+            continue;
+        }
+        return (phoff - segment.file_offset).wrapping_add(segment.virtual_address);
+    }
+    0
+}
+
+/// See [`copy_interpreter_path`].
+///
+/// # Safety
+/// As for [`copy_interpreter_path`]; a nonzero `plan` is a live load plan.
+#[no_mangle]
+pub unsafe extern "sysv64" fn kernel_elf64_copy_interpreter_path(
+    image: *const u8,
+    plan: *const LoadPlan,
+    destination: *mut u8,
+    capacity: u64,
+) -> u32 {
+    // SAFETY: a nonzero plan is a live, readable ELF64_LOAD_PLAN.
+    let Some(plan) = (unsafe { plan.as_ref() }) else {
+        return STATUS_INVALID;
+    };
+    // SAFETY: forwarded caller contract.
+    unsafe { copy_interpreter_path(image, plan, destination, capacity) }
+}
+
+/// See [`interpreter_plan_is_acceptable`].
+///
+/// # Safety
+/// Both plans are live, readable load plans built by `kernel_elf64_build_plan`.
+#[no_mangle]
+pub unsafe extern "sysv64" fn kernel_elf64_interpreter_plan_is_acceptable(
+    main: *const LoadPlan,
+    interpreter: *const LoadPlan,
+) -> u32 {
+    // SAFETY: forwarded caller contract; null plans are rejected.
+    match unsafe { (main.as_ref(), interpreter.as_ref()) } {
+        (Some(main), Some(interpreter)) => u32::from(interpreter_plan_is_acceptable(main, interpreter)),
+        _ => 0,
+    }
+}
+
+/// See [`phdr_address`]. The leading-segment count is bounded by the plan's
+/// fixed segment table.
+///
+/// # Safety
+/// `image` holds a 64-byte ELF header accepted by `kernel_elf64_build_plan`
+/// and `plan` is its live load plan.
+#[no_mangle]
+pub unsafe extern "sysv64" fn kernel_elf64_phdr_address(
+    image: *const u8,
+    plan: *const LoadPlan,
+    image_segments: u32,
+) -> u64 {
+    if image.is_null() {
+        return 0;
+    }
+    // SAFETY: a nonzero plan is a live, readable ELF64_LOAD_PLAN.
+    let Some(plan) = (unsafe { plan.as_ref() }) else {
+        return 0;
+    };
+    // SAFETY: the validated ELF header covers e_phoff and e_phnum.
+    let (phoff, phnum) = unsafe {
+        (
+            image.add(EHDR_PHOFF).cast::<u64>().read_unaligned(),
+            image.add(EHDR_PHNUM).cast::<u16>().read_unaligned(),
+        )
+    };
+    let count = (image_segments as usize).min(MAX_LOAD_SEGMENTS);
+    match plan.segments.get(..count) {
+        Some(segments) => phdr_address(phoff, phnum, segments),
+        None => 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn segment(file_offset: u64, file_size: u64, virtual_address: u64) -> LoadSegment {
+        LoadSegment { file_offset, file_size, virtual_address, ..LoadSegment::default() }
+    }
+
+    fn interpreter_plan(image_size: u64, offset: u64, size: u64) -> LoadPlan {
+        LoadPlan {
+            image_size,
+            flags: PLAN_FLAG_VALID,
+            interpreter_offset: offset,
+            interpreter_size: size,
+            ..LoadPlan::default()
+        }
+    }
+
+    #[test]
+    fn copies_a_terminated_interpreter_path() {
+        let mut image = [0u8; 64];
+        image[16..32].copy_from_slice(b"/lib/ld-x.so.2\0\0");
+        let plan = interpreter_plan(64, 16, 15);
+        let mut out = [0xAAu8; 32];
+        let status = unsafe { copy_interpreter_path(image.as_ptr(), &plan, out.as_mut_ptr(), 15) };
+        assert_eq!(status, STATUS_OK);
+        assert_eq!(&out[..15], b"/lib/ld-x.so.2\0");
+        assert_eq!(out[15], 0xAA, "nothing past the path is written");
+    }
+
+    #[test]
+    fn interpreter_path_rejections_keep_their_status_and_leave_the_buffer() {
+        let mut image = [b'x'; 64];
+        image[40] = 0;
+        let mut out = [0xAAu8; 64];
+        let mut copy = |plan: &LoadPlan, capacity: u64| unsafe {
+            copy_interpreter_path(image.as_ptr(), plan, out.as_mut_ptr(), capacity)
+        };
+        assert_eq!(copy(&interpreter_plan(64, 0, 0), 64), STATUS_UNSUPPORTED);
+        assert_eq!(copy(&interpreter_plan(64, 30, 11), 10), STATUS_CAPACITY);
+        assert_eq!(copy(&interpreter_plan(64, 60, 8), 64), STATUS_BOUNDS);
+        assert_eq!(copy(&interpreter_plan(64, u64::MAX, 2), 64), STATUS_BOUNDS);
+        assert_eq!(copy(&interpreter_plan(64, 30, 10), 64), STATUS_INVALID, "no trailing NUL");
+        let mut unvalidated = interpreter_plan(64, 30, 11);
+        unvalidated.flags = 0;
+        assert_eq!(copy(&unvalidated, 64), STATUS_INVALID);
+        assert_eq!(copy(&interpreter_plan(64, 30, 11), 64), STATUS_OK);
+        assert!(out[11..].iter().all(|&byte| byte == 0xAA));
+        let null = unsafe {
+            copy_interpreter_path(core::ptr::null(), &interpreter_plan(64, 30, 11), out.as_mut_ptr(), 64)
+        };
+        assert_eq!(null, STATUS_INVALID);
+    }
+
+    #[test]
+    fn interpreter_pairs_need_a_flat_et_dyn_and_three_spare_slots() {
+        let main = LoadPlan { segment_count: 4, ..LoadPlan::default() };
+        let mut interpreter = LoadPlan { image_type: ET_DYN, segment_count: 9, ..LoadPlan::default() };
+        assert!(interpreter_plan_is_acceptable(&main, &interpreter));
+        interpreter.segment_count = 10;
+        assert!(!interpreter_plan_is_acceptable(&main, &interpreter));
+        interpreter.segment_count = u32::MAX;
+        assert!(!interpreter_plan_is_acceptable(&main, &interpreter), "count overflow");
+        interpreter.segment_count = 2;
+        interpreter.interpreter_size = 28;
+        assert!(!interpreter_plan_is_acceptable(&main, &interpreter), "nested interpreter");
+        interpreter.interpreter_size = 0;
+        interpreter.image_type = 2;
+        assert!(!interpreter_plan_is_acceptable(&main, &interpreter), "ET_EXEC interpreter");
+        let null = unsafe { kernel_elf64_interpreter_plan_is_acceptable(&main, core::ptr::null()) };
+        assert_eq!(null, 0);
+    }
+
+    #[test]
+    fn phdr_needs_a_load_that_maps_the_whole_table() {
+        // Four 56-byte headers at offset 64 end at 288.
+        let whole = [segment(0, 0x1000, 0x40_0000)];
+        assert_eq!(phdr_address(64, 4, &whole), 0x40_0040);
+        assert_eq!(phdr_address(64, 4, &[segment(0, 287, 0x40_0000)]), 0);
+        assert_eq!(phdr_address(64, 4, &[segment(65, 0x1000, 0x40_0000)]), 0);
+        let second = [segment(0x2000, 0x100, 0x50_0000), segment(0, 0x1000, 0x40_0000)];
+        assert_eq!(phdr_address(64, 4, &second), 0x40_0040);
+        assert_eq!(phdr_address(64, 4, &second[..1]), 0, "only leading image segments count");
+        assert_eq!(phdr_address(64, 4, &[]), 0);
+        assert_eq!(phdr_address(u64::MAX - 10, 1, &whole), 0, "table end overflow");
+        assert_eq!(phdr_address(64, 4, &[segment(1, u64::MAX, 0x40_0000)]), 0, "file end overflow");
+    }
+
+    #[test]
+    fn phdr_export_reads_the_elf_header_and_bounds_the_segment_count() {
+        let mut image = [0u8; 64];
+        image[EHDR_PHOFF..EHDR_PHOFF + 8].copy_from_slice(&64u64.to_le_bytes());
+        image[EHDR_PHNUM..EHDR_PHNUM + 2].copy_from_slice(&4u16.to_le_bytes());
+        let mut plan = LoadPlan::default();
+        plan.segments[1] = segment(0, 0x1000, 0x40_0000);
+        assert_eq!(unsafe { kernel_elf64_phdr_address(image.as_ptr(), &plan, 2) }, 0x40_0040);
+        assert_eq!(unsafe { kernel_elf64_phdr_address(image.as_ptr(), &plan, 1) }, 0);
+        assert_eq!(unsafe { kernel_elf64_phdr_address(image.as_ptr(), &plan, u32::MAX) }, 0x40_0040);
+        assert_eq!(unsafe { kernel_elf64_phdr_address(core::ptr::null(), &plan, 2) }, 0);
+    }
+}
