@@ -192,6 +192,7 @@ const SPACE_FLAGS_LIVE: u32 = (1 << 1) | (1 << 2) | (1 << 4) | (1 << 5);
 
 
 const DISPATCH_ADAPTER_SIZE: u64 = 112;
+const DISPATCH_MAP_ADAPTER_SIZE: u64 = 40;
 const DISPATCH_APIC_INFO_SIZE: u64 = 48;
 const DISPATCH_CONTEXT_CALLBACK: u64 = 0;
 const DISPATCH_CONTEXT_FLAGS: u64 = 16;
@@ -3677,6 +3678,115 @@ mod kernel {
         transaction_state: u32,
     ) -> u32 {
         select_map_dispatch_action(transaction_state)
+    }
+
+    /// Invoke the existing low-level map routine selected by the durable
+    /// transaction action. This preserves the six-argument SysV64 mapper ABI
+    /// while moving the recovery-call routing out of the NASM dispatcher.
+    ///
+    /// # Safety
+    /// The adapter and all child records must remain resident and stable. The
+    /// dispatcher must have completed its full adapter preflight before entry.
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_invoke_map_action(
+        action: u32,
+        adapter: u64,
+    ) -> u64 {
+        if adapter == 0
+            || adapter & 15 != 0
+            || adapter.checked_add(DISPATCH_ADAPTER_SIZE).is_none()
+        {
+            return u64::MAX;
+        }
+
+        // SAFETY: adapter is a complete aligned dispatcher bundle; the
+        // preflight caller validates its child objects before invoking us.
+        let (record, request, transaction, space, space_context, map_context) = unsafe {
+            (
+                r64(adapter + dispatch_adapter::RESOURCE_RECORD),
+                r64(adapter + dispatch_adapter::REQUEST),
+                r64(adapter + dispatch_adapter::MAP_TRANSACTION),
+                r64(adapter + dispatch_adapter::SPACE_INFO),
+                r64(adapter + dispatch_adapter::SPACE_CONTEXT),
+                r64(adapter + dispatch_adapter::MAP_ADAPTER_CONTEXT),
+            )
+        };
+        if record == 0
+            || record & 15 != 0
+            || record.checked_add(RECORD_SIZE).is_none()
+            || request == 0
+            || request & 15 != 0
+            || request.checked_add(REQUEST_SIZE).is_none()
+            || transaction == 0
+            || transaction & 15 != 0
+            || transaction.checked_add(TXN_SIZE).is_none()
+            || space == 0
+            || space & 7 != 0
+            || space.checked_add(SPACE_SIZE).is_none()
+            || space_context == 0
+            || space_context & 7 != 0
+            || space_context.checked_add(DISPATCH_SPACE_CONTEXT_SIZE).is_none()
+            || map_context == 0
+            || map_context & 7 != 0
+            || map_context.checked_add(DISPATCH_MAP_ADAPTER_SIZE).is_none()
+        {
+            return u64::MAX;
+        }
+
+        unsafe extern "sysv64" {
+            fn ap_trampoline_resources_map(
+                transaction: u64,
+                record: u64,
+                request: u64,
+                space: u64,
+                space_context: u64,
+                map_context: u64,
+            ) -> u64;
+            fn ap_trampoline_resources_map_recover(
+                transaction: u64,
+                record: u64,
+                request: u64,
+                space: u64,
+                space_context: u64,
+                map_context: u64,
+            ) -> u64;
+            fn ap_trampoline_resources_ledger_recover(
+                transaction: u64,
+                record: u64,
+                request: u64,
+                space: u64,
+                space_context: u64,
+                map_context: u64,
+            ) -> u64;
+            fn ap_trampoline_resources_map_rollback_recover(
+                transaction: u64,
+                record: u64,
+                request: u64,
+                space: u64,
+                space_context: u64,
+                map_context: u64,
+            ) -> u64;
+        }
+
+        // SAFETY: the action came from select_map_dispatch_action and all
+        // six exact mapper arguments have complete validated extents.
+        unsafe {
+            match action {
+                DISPATCH_MAP_ACTION_INITIAL => ap_trampoline_resources_map(
+                    transaction, record, request, space, space_context, map_context,
+                ),
+                DISPATCH_MAP_ACTION_MAPPING_RECOVERY => ap_trampoline_resources_map_recover(
+                    transaction, record, request, space, space_context, map_context,
+                ),
+                DISPATCH_MAP_ACTION_LEDGER_RECOVERY => ap_trampoline_resources_ledger_recover(
+                    transaction, record, request, space, space_context, map_context,
+                ),
+                DISPATCH_MAP_ACTION_ROLLBACK => ap_trampoline_resources_map_rollback_recover(
+                    transaction, record, request, space, space_context, map_context,
+                ),
+                _ => u64::MAX,
+            }
+        }
     }
 
     /// Report whether the lifecycle dispatcher is executing with IF clear.

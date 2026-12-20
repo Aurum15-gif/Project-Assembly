@@ -160,13 +160,22 @@ class LifecycleDispatcherContracts(unittest.TestCase):
         ):
             self.assertIn(state, LIFECYCLE_RUST)
         self.assertIn("map_transaction_result_classifier_routes_every_durable_state", LIFECYCLE_RUST)
+        self.assertIn("call ap_trampoline_resources_lifecycle_invoke_map_action", DISPATCH)
+        self.assertNotIn("call ap_trampoline_resources_map", DISPATCH)
+        self.assertNotIn("call ap_trampoline_resources_map_recover", DISPATCH)
+        self.assertNotIn("call ap_trampoline_resources_ledger_recover", DISPATCH)
+        self.assertNotIn("call ap_trampoline_resources_map_rollback_recover", DISPATCH)
+        self.assertIn(
+            'pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_invoke_map_action',
+            LIFECYCLE_RUST,
+        )
         for api in (
-            "call ap_trampoline_resources_map",
-            "call ap_trampoline_resources_map_recover",
-            "call ap_trampoline_resources_ledger_recover",
-            "call ap_trampoline_resources_map_rollback_recover",
+            "fn ap_trampoline_resources_map(",
+            "fn ap_trampoline_resources_map_recover(",
+            "fn ap_trampoline_resources_ledger_recover(",
+            "fn ap_trampoline_resources_map_rollback_recover(",
         ):
-            self.assertIn(api, DISPATCH)
+            self.assertIn(api, LIFECYCLE_RUST)
 
     def test_map_completion_revalidates_pair_then_runs_rust_page_and_ledger_audit(self):
         self.assertIn("call ap_trampoline_resources_lifecycle_validate_space_pair_ledger", MAP_VERIFY)

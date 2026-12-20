@@ -144,7 +144,7 @@ caller-owned record. The callback context's disjointness from the four
 referenced control records is checked in Rust before the transaction validator
 checks the remaining record pairs.
 
-The Rust dispatcher selects exactly one map action from the durable journal: EMPTY/PREPARED start mapping, an in-progress page phase uses mapping recovery, committed-but-unledgered or partially ledgered states use ledger recovery, ROLLBACK_REQUIRED invokes rollback, and LEDGERED triggers independent page verification. Unknown tags fail closed.
+The Rust dispatcher selects exactly one map action from the durable journal: EMPTY/PREPARED start mapping, an in-progress page phase uses mapping recovery, committed-but-unledgered or partially ledgered states use ledger recovery, ROLLBACK_REQUIRED invokes rollback, and LEDGERED triggers independent page verification. The Rust invocation adapter forwards the selected six-record argument bundle to the corresponding low-level mapping/recovery API; NASM no longer chooses among those callees. Unknown tags fail closed.
 
 `MAP` may be retried while the mapping transaction is EMPTY, PREPARED, mapping,
 recovery, committed-but-unledgered, partially ledgered, rollback-required, or

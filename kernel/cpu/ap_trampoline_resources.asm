@@ -42,10 +42,6 @@ EXTERN page_access_owner_contains
 EXTERN ap_trampoline_validate_root
 EXTERN ap_trampoline_resources_allocate
 EXTERN ap_trampoline_resources_bind
-EXTERN ap_trampoline_resources_map
-EXTERN ap_trampoline_resources_map_recover
-EXTERN ap_trampoline_resources_ledger_recover
-EXTERN ap_trampoline_resources_map_rollback_recover
 EXTERN ap_trampoline_validate_canonical
 EXTERN paging_space_ranges_disjoint
 EXTERN ap_trampoline_resources_init_verify_alias_extent
@@ -67,6 +63,7 @@ EXTERN ap_trampoline_resources_lifecycle_invoke_map_verify_page
 EXTERN ap_trampoline_resources_lifecycle_classify_resource_operation_status
 EXTERN ap_trampoline_resources_lifecycle_classify_map_transaction_result
 EXTERN ap_trampoline_resources_lifecycle_select_map_action
+EXTERN ap_trampoline_resources_lifecycle_invoke_map_action
 EXTERN ap_trampoline_resources_lifecycle_classify_bind_result
 EXTERN ap_trampoline_resources_lifecycle_dispatch_try_acquire_lock
 EXTERN ap_trampoline_resources_runtime_smoke_try_acquire_lock
@@ -623,28 +620,9 @@ ap_trampoline_resources_lifecycle_dispatch:
     je .life_dispatch_map_verify
     jmp .life_dispatch_fatal
 .life_dispatch_map_invoke:
-    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_transaction]
-    mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
-    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.request]
-    mov rcx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
-    mov r8, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
-    mov r9, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_adapter_context]
-    cmp r10d, AP_TRAMPOLINE_MAP_MODE_INITIAL
-    je .life_dispatch_map_call_initial
-    cmp r10d, AP_TRAMPOLINE_MAP_MODE_MAPPING_RECOVERY
-    je .life_dispatch_map_call_mapping_recovery
-    cmp r10d, AP_TRAMPOLINE_MAP_MODE_LEDGER_RECOVERY
-    je .life_dispatch_map_call_ledger_recovery
-    call ap_trampoline_resources_map_rollback_recover
-    jmp .life_dispatch_map_result
-.life_dispatch_map_call_initial:
-    call ap_trampoline_resources_map
-    jmp .life_dispatch_map_result
-.life_dispatch_map_call_mapping_recovery:
-    call ap_trampoline_resources_map_recover
-    jmp .life_dispatch_map_result
-.life_dispatch_map_call_ledger_recovery:
-    call ap_trampoline_resources_ledger_recover
+    mov edi, r10d
+    mov rsi, r12
+    call ap_trampoline_resources_lifecycle_invoke_map_action
 .life_dispatch_map_result:
     mov [rsp + 16], rax
     mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_transaction]
