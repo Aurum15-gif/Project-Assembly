@@ -32,6 +32,7 @@ assert "EXTERN address_space_build_inactive" in ENTRY
 assert "call address_space_build_inactive" in ENTRY
 assert "address_space_build.asm" not in BUILD
 assert "kernel-address-space-build.o" not in BUILD
+assert "cell = sym address_space_build_owner_probe_status" in RUST
 assert "kernel/mm/address_space_build.asm" not in SOURCE_CHECK
 
 # Cargo executes these behavior tests. Keep the native source contract tied

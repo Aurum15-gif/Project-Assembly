@@ -5123,8 +5123,17 @@ impl LedgerOwnerProbePlatform for NativeLedgerOwnerProbePlatform {
     }
 
     fn record_status(&mut self, status: u32) {
-        // SAFETY: the startup builder serializes this diagnostic word.
-        unsafe { address_space_build_owner_probe_status = status };
+        // Use an explicit RIP-relative store: a direct Rust reference to this
+        // writable NASM-owned diagnostic cell emits a GOTPCREL relocation,
+        // which is not permitted in the relocatable kernel image.
+        unsafe {
+            core::arch::asm!(
+                "mov dword ptr [rip + {cell}], {value:e}",
+                cell = sym address_space_build_owner_probe_status,
+                value = in(reg) status,
+                options(nostack, preserves_flags),
+            );
+        }
     }
 }
 
