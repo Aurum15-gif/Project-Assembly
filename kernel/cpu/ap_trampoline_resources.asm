@@ -62,6 +62,7 @@ EXTERN ap_trampoline_resources_lifecycle_validate_space_cursor
 EXTERN ap_trampoline_resources_lifecycle_apply_callback_result
 EXTERN ap_trampoline_resources_lifecycle_capture_step_journal
 EXTERN ap_trampoline_resources_lifecycle_verify_step_journal
+EXTERN ap_trampoline_resources_lifecycle_verify_step_post_identity
 EXTERN paging_space_unmap_page
 EXTERN paging_root_set_retire_inactive
 EXTERN paging_root_set_finalize_retired
@@ -1399,59 +1400,16 @@ ap_trampoline_resources_lifecycle_step:
     jne .life_step_callback_fatal
     cmp [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.space_info], r15
     jne .life_step_callback_fatal
+    ; Rust rechecks object identity, launch generation and live/destroyed root state.
     mov rdi, rbx
-    lea rsi, [rsp + 80]
-    call ap_trampoline_resources_lifecycle_verify_step_journal
+    mov rsi, r12
+    mov rdx, r13
+    mov rcx, r14
+    mov r8, r15
+    mov r9d, [rsp + 72]
+    call ap_trampoline_resources_lifecycle_verify_step_post_identity
     test eax, eax
     jnz .life_step_callback_fatal
-    mov rax, [rsp + 72]
-    cmp [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.state], eax
-    jne .life_step_callback_fatal
-    cmp [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.pending_operation], eax
-    jne .life_step_callback_fatal
-    mov rax, [rsp + 0]
-    cmp [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.pending_index], rax
-    jne .life_step_callback_fatal
-    mov rax, [rsp + 8]
-    cmp [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.generation], rax
-    jne .life_step_callback_fatal
-    mov rax, [rsp + 16]
-    cmp [rbp + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_CONTEXT.cookie], rax
-    jne .life_step_callback_fatal
-    mov rax, [rsp + 24]
-    cmp [rbp + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_CONTEXT.step_callback], rax
-    jne .life_step_callback_fatal
-    mov eax, [rsp + 32]
-    cmp [rbp + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_CONTEXT.flags], eax
-    jne .life_step_callback_fatal
-    mov eax, [rsp + 152]
-    cmp [rbp + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_CONTEXT.reserved], eax
-    jne .life_step_callback_fatal
-
-    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.launch_generation]
-    cmp rax, [r12 + AP_TRAMPOLINE_RESOURCE_RECORD.launch_generation]
-    jne .life_step_callback_fatal
-    cmp rax, [r13 + AP_TRAMPOLINE_REQUEST.launch_generation]
-    jne .life_step_callback_fatal
-    mov eax, [rsp + 72]
-    cmp eax, AP_TRAMPOLINE_LIFECYCLE_STATE_FINALIZE_ROOT
-    jae .life_step_post_destroyed_space
-    cmp qword [r15 + PAGING_SPACE_INFO.root_physical], 0
-    je .life_step_callback_fatal
-    mov rdx, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.root_physical]
-    cmp [r15 + PAGING_SPACE_INFO.root_physical], rdx
-    jne .life_step_callback_fatal
-    jmp .life_step_post_space_identity_valid
-.life_step_post_destroyed_space:
-    cmp dword [r15 + PAGING_SPACE_INFO.flags], PAGING_SPACE_FLAG_DESTROYED
-    jne .life_step_callback_fatal
-    cmp qword [r15 + PAGING_SPACE_INFO.root_physical], 0
-    jne .life_step_callback_fatal
-    cmp dword [r15 + PAGING_SPACE_INFO.mapping_count], 0
-    jne .life_step_callback_fatal
-    cmp dword [r15 + PAGING_SPACE_INFO.table_page_release_failures], 0
-    jne .life_step_callback_fatal
-.life_step_post_space_identity_valid:
 
     ; Rust applies DONE/ALREADY, RETRY, UNCERTAIN and FATAL lifecycle policy.
     mov rdi, rbx

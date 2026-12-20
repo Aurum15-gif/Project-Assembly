@@ -340,6 +340,27 @@ class LifecycleSourceContractTests(unittest.TestCase):
 
 
 
+
+    def test_lifecycle_post_callback_identity_is_owned_by_rust(self):
+        self.assertIn("EXTERN ap_trampoline_resources_lifecycle_verify_step_post_identity", ASM)
+        self.assertIn("call ap_trampoline_resources_lifecycle_verify_step_post_identity", ASM)
+        self.assertNotIn("cmp [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.request], r13", ASM)
+        self.assertNotIn("cmp [r15 + PAGING_SPACE_INFO.root_physical], rdx", ASM)
+        self.assertIn('pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_verify_step_post_identity', LIFECYCLE_RUST)
+        post = LIFECYCLE_RUST.split("pub unsafe fn verify_step_post_identity", 1)[1].split(
+            "/// Apply the coordinator policy", 1
+        )[0]
+        for token in (
+            "life::RESOURCE_RECORD", "life::REQUEST", "life::MAP_TRANSACTION",
+            "record::LAUNCH_GENERATION", "request::LAUNCH_GENERATION",
+            "record::APIC_ID", "SPACE_FLAG_DESTROYED",
+            "SPACE_MAPPING_COUNT", "SPACE_TABLE_RELEASE_FAILURES",
+            "LIFE_FINALIZE_ROOT",
+        ):
+            self.assertIn(token, post)
+        self.assertIn("lifecycle_post_callback_identity_accepts_live_and_destroyed_root_states", LIFECYCLE_RUST)
+        self.assertIn("lifecycle_post_callback_identity_rejects_pointer_launch_apic_and_root_mutation", LIFECYCLE_RUST)
+
     def test_lifecycle_journal_snapshot_is_owned_by_rust(self):
         self.assertIn("EXTERN ap_trampoline_resources_lifecycle_capture_step_journal", ASM)
         self.assertIn("call ap_trampoline_resources_lifecycle_capture_step_journal", ASM)
