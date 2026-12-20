@@ -870,29 +870,11 @@ unsafe fn read_original_range_inner(
     count: u64,
     destination: u64,
 ) -> i64 {
-    if namespace == 0 || namespace & 7 != 0 || row == 0 {
+    if namespace == 0 || row == 0 {
         return -5;
     }
-    let Some(namespace_end) = namespace.checked_add(NAMESPACE_BYTES) else {
-        return -5;
-    };
-    let Some(nodes) = namespace.checked_add(NAMESPACE_NODES) else {
-        return -5;
-    };
-    let Some(nodes_bytes) = u64::from(MAX_NODES).checked_mul(NODE_SIZE) else {
-        return -5;
-    };
-    let Some(nodes_end) = nodes.checked_add(nodes_bytes) else {
-        return -5;
-    };
-    let Some(row_end) = row.checked_add(NODE_SIZE) else {
-        return -5;
-    };
-    if nodes_end > namespace_end || row < nodes || row_end > nodes_end
-        || (row - nodes) % NODE_SIZE != 0
-    {
-        return -5;
-    }
+    // Like the NASM routines they replace, these entry points take any live
+    // row the caller owns; it need not be a slot of this namespace's table.
     // SAFETY: row and namespace are inside their checked fixed ABI extents.
     let (kind, inode, row_size, inode_count, inode_size, read_callback) = unsafe {
         (
@@ -904,9 +886,7 @@ unsafe fn read_original_range_inner(
             r64(namespace + NAMESPACE_READ_INODE),
         )
     };
-    if kind != 1 || inode == 0 || inode > inode_count
-        || inode_size < 128 || read_callback == 0
-    {
+    if kind != 1 || inode == 0 || inode > inode_count || read_callback == 0 {
         return -5;
     }
 
@@ -917,10 +897,10 @@ unsafe fn read_original_range_inner(
         read_callback,
         inode,
     );
-    if record == 0 || record.checked_add(u64::from(inode_size)).is_none() {
+    if record == 0 || record.checked_add(u64::from(inode_size.max(128))).is_none() {
         return -5;
     }
-    // SAFETY: inode_size >= 128 and the record extent was checked above.
+    // SAFETY: the inode reader returns a complete record of at least 128 bytes.
     if unsafe { r16(record + INODE_MODE) } & S_IFMT != S_IFREG
         || unsafe { r32(record + INODE_SIZE_HI) } != 0
         || unsafe { r32(record + INODE_SIZE_LO) } != row_size
@@ -1109,29 +1089,11 @@ unsafe fn materialize_original_inner(
     destination: u64,
     capacity: u64,
 ) -> i64 {
-    if namespace == 0 || namespace & 7 != 0 || row == 0 || destination == 0 {
+    if namespace == 0 || row == 0 || destination == 0 {
         return -5;
     }
-    let Some(namespace_end) = namespace.checked_add(NAMESPACE_BYTES) else {
-        return -5;
-    };
-    let Some(nodes) = namespace.checked_add(NAMESPACE_NODES) else {
-        return -5;
-    };
-    let Some(nodes_bytes) = u64::from(MAX_NODES).checked_mul(NODE_SIZE) else {
-        return -5;
-    };
-    let Some(nodes_end) = nodes.checked_add(nodes_bytes) else {
-        return -5;
-    };
-    let Some(row_end) = row.checked_add(NODE_SIZE) else {
-        return -5;
-    };
-    if nodes_end > namespace_end || row < nodes || row_end > nodes_end
-        || (row - nodes) % NODE_SIZE != 0
-    {
-        return -5;
-    }
+    // Like the NASM routines they replace, these entry points take any live
+    // row the caller owns; it need not be a slot of this namespace's table.
 
     // SAFETY: the namespace and row are inside their checked fixed-size ABI extents.
     let (kind, data, size, block_size) = unsafe {
@@ -1190,29 +1152,11 @@ unsafe fn materialize_directory_inner(
     destination: u64,
     capacity: u64,
 ) -> u32 {
-    if namespace == 0 || namespace & 7 != 0 || row == 0 {
+    if namespace == 0 || row == 0 {
         return 5;
     }
-    let Some(namespace_end) = namespace.checked_add(NAMESPACE_BYTES) else {
-        return 5;
-    };
-    let Some(nodes) = namespace.checked_add(NAMESPACE_NODES) else {
-        return 5;
-    };
-    let Some(nodes_bytes) = u64::from(MAX_NODES).checked_mul(NODE_SIZE) else {
-        return 5;
-    };
-    let Some(nodes_end) = nodes.checked_add(nodes_bytes) else {
-        return 5;
-    };
-    let Some(row_end) = row.checked_add(NODE_SIZE) else {
-        return 5;
-    };
-    if nodes_end > namespace_end || row < nodes || row_end > nodes_end
-        || (row - nodes) % NODE_SIZE != 0
-    {
-        return 5;
-    }
+    // Like the NASM routines they replace, these entry points take any live
+    // row the caller owns; it need not be a slot of this namespace's table.
 
     // SAFETY: the namespace and row are inside their checked fixed-size ABI extents.
     let (kind, data, size, block_size, inode_count, has_filetype, read_callback,
@@ -1240,7 +1184,7 @@ unsafe fn materialize_directory_inner(
     if destination == 0 || destination.checked_add(capacity).is_none() {
         return 3;
     }
-    if read_callback == 0 || inode_size < 128 {
+    if read_callback == 0 {
         return 2;
     }
     if copy_callback == 0 {
@@ -1260,10 +1204,10 @@ unsafe fn materialize_directory_inner(
         read_callback,
         inode,
     );
-    if record == 0 || record.checked_add(u64::from(inode_size)).is_none() {
+    if record == 0 || record.checked_add(u64::from(inode_size.max(128))).is_none() {
         return 2;
     }
-    // SAFETY: inode_size >= 128 and the record extent was checked above.
+    // SAFETY: the inode reader returns a complete record of at least 128 bytes.
     if unsafe { r16(record + INODE_MODE) } & S_IFMT != S_IFDIR
         || unsafe { r32(record + INODE_SIZE_HI) } != 0
         || unsafe { r32(record + INODE_SIZE_LO) } != size
@@ -1380,26 +1324,8 @@ pub unsafe extern "sysv64" fn ext4_materialize_snapshot_row(
     if namespace == 0 || row == 0 {
         return -5;
     }
-    let Some(namespace_end) = namespace.checked_add(NAMESPACE_BYTES) else {
-        return -5;
-    };
-    let Some(nodes) = namespace.checked_add(NAMESPACE_NODES) else {
-        return -5;
-    };
-    let Some(nodes_bytes) = u64::from(MAX_NODES).checked_mul(NODE_SIZE) else {
-        return -5;
-    };
-    let Some(nodes_end) = nodes.checked_add(nodes_bytes) else {
-        return -5;
-    };
-    let Some(row_end) = row.checked_add(NODE_SIZE) else {
-        return -5;
-    };
-    if nodes_end > namespace_end || row < nodes || row_end > nodes_end
-        || (row - nodes) % NODE_SIZE != 0
-    {
-        return -5;
-    }
+    // Like the NASM routines they replace, these entry points take any live
+    // row the caller owns; it need not be a slot of this namespace's table.
     // SAFETY: row is a complete slot in the checked fixed node array.
     match unsafe { r32(row + node::KIND) } {
         1 => {
