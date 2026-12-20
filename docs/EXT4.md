@@ -1810,3 +1810,52 @@ block. A nonzero entry with an unknown inode is allowed only for a regular-file
 dirent (which may have been omitted by lazy materialization); directories,
 symlinks and other types must have a published row, and known nonzero dirent
 types must match that row. Malformed blocks and I/O errors fail closed.
+
+## Row data materialization
+
+The shared row-data materializer is Rust-owned. Regular files use the existing
+byte-range reader and receive deterministic zero padding through the end of
+the final allocated block. Inline symlinks are copied from the inode's inline
+block field; block-backed symlinks and directories use the mount's validated
+block-copy callback. Symlink sizes and NUL-free targets are checked before the
+materialized row is accepted. Short reads and callback errors retain the
+existing I/O status, while malformed symlink content returns its dedicated
+status.
+
+## Transactional row materialization
+
+The regular-file, directory and unified snapshot-row materialization entry points
+are Rust-owned. Regular-file fills use the existing bounded original-range reader,
+require a complete read and zero the full unused reservation before publishing
+the backing pointer. Directory fills re-read and type/size-check the inode, copy
+every block through the trusted namespace callback, validate every ext4 dirent
+chain, zero the unused tail, and publish only after validation. The unified
+entry preserves the existing Linux errno mapping for reservation exhaustion
+and I/O or metadata failures.
+
+## Regular-file range reads
+
+The bounded regular-file and original-inode range readers are Rust-owned.
+They validate inode type, block geometry, logical block-space bounds and output
+pointer arithmetic; read only intersecting blocks through the trusted copy
+callback; zero sparse holes; and return short progress when a later block read
+fails. Original-row reads additionally re-read the inode and require its type
+and complete 32-bit size to match the stable row before exposing bytes.
+
+## Namespace mount builders
+
+The high-level namespace mount builders remain in
+`kernel/fs/ext4_namespace.asm`. They retain the public eager, lazy-regular,
+sparse-regular, deferred-directory, metadata-only and root-only demand entry
+points. Their row operations are delegated to Rust: row metadata decoding,
+directory validation and child-row queueing, sparse-row reconciliation,
+demand discovery, inode data copying, range reads, path lookup and the shared
+original-data scratch buffer. The remaining assembly wrappers reserve and
+publish namespace backing and coordinate these Rust helpers; this orchestration
+is the next portion of the namespace source to port.
+## Shared original-data scratch page
+
+The page used by serialized BSP original-directory, symlink and path-lookup
+reads is allocated as a 4-KiB-aligned Rust BSS object. Kernel code obtains its
+address with a RIP-relative LEA; host tests use a separate aligned page in the
+Rust adapter. The namespace no longer needs an assembly-only BSS object.

@@ -326,10 +326,17 @@ mod kernel {
     };
 
 
+    // The BSP serializes original-directory and symlink reads through this
+    // private page. Keeping the storage in Rust removes the namespace NASM BSS.
     #[cfg(target_os = "none")]
-    extern "C" {
-        static ext4_range_scratch: u8;
-    }
+    #[repr(C, align(4096))]
+    struct KernelScratch(core::cell::UnsafeCell<[u8; 4096]>);
+    // SAFETY: ext4 original-data operations are serialized on the BSP.
+    #[cfg(target_os = "none")]
+    unsafe impl Sync for KernelScratch {}
+    #[cfg(target_os = "none")]
+    static KERNEL_SCRATCH: KernelScratch =
+        KernelScratch(core::cell::UnsafeCell::new([0; 4096]));
 
     /// Host builds (the test harness) use a private page instead of the
     /// kernel's shared scratch, so the archive links without the NASM data.
@@ -372,9 +379,9 @@ mod kernel {
         #[cfg(target_os = "none")]
         fn scratch(&mut self) -> u64 {
             let address: u64;
-            // SAFETY: computes a RIP-relative address; no memory access.
+            // SAFETY: computes the address of the aligned Rust BSS page; no memory access.
             unsafe {
-                core::arch::asm!("lea {}, [rip + {}]", out(reg) address, sym ext4_range_scratch,
+                core::arch::asm!("lea {}, [rip + {}]", out(reg) address, sym KERNEL_SCRATCH,
                     options(nomem, nostack, preserves_flags));
             }
             address

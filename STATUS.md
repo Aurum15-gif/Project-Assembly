@@ -63,11 +63,13 @@ PCI enumeration and NVMe PCI helpers; every PCIe
 ECAM helper (address, width, UC aperture, ownership, authorization, checked
 reads and probes); LAPIC ownership; mapping publication policy; page-table
 commits (4-KiB, missing-path and 2-MiB, guarded); single-page unmap; local TLB invalidation for page, root and global shootdowns;
-shootdown initiation, bounded polling, late acknowledgement collection and the TLB IPI handler; address-space teardown; ext4 directory
-validation, streaming lookup, inode-reference scanning, snapshot-row metadata
-decoding, protected metadata-row reclamation, demand row discovery, directory
-validation and child-row queueing, sparse-row reconciliation and row-data
-materialization; ext4 extent lookup, inode reader and block cache; ELF64 interpreter-path copy, interpreter-plan acceptance and placement, process stack, heap and mmap reserves, page-plan building and combination, and `AT_PHDR` lookup; exclusive MMIO claim registry and mapping authorization;
+shootdown initiation, bounded polling, late acknowledgement collection and the TLB IPI handler; address-space teardown; ext4 directory validation and streaming lookup,
+inode-reference scanning, snapshot-row metadata decoding, protected metadata-
+row reclamation, demand row discovery, directory validation and child-row
+queueing, sparse-row reconciliation, row-data materialization, transactional
+mutation fills, byte-range reads, namespace mount builders, namespace path
+lookup and aligned shared original-data scratch storage; ext4 extent lookup,
+inode reader and block cache; ELF64 interpreter-path copy, interpreter-plan acceptance and placement, process stack, heap and mmap reserves, page-plan building and combination, and `AT_PHDR` lookup; exclusive MMIO claim registry and mapping authorization;
 PAT and MTRR capture, live snapshot validation and WB and UC range checks;
 the UEFI identity-map page-table resolver; paging-mode capture, the
 page-table walker and the 4-KiB/2-MiB mapping planner; the direct-map
@@ -151,7 +153,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 10 | `kernel/fs/ext4_namespace.asm` | 1,091 |
+| 10 | `kernel/fs/ext4_namespace.asm` | 274 |
 | 11 | `kernel/elf64.asm` | 5,536 |
 | 13 | `kernel/arch/x86_64/descriptors.asm` | 1,189 |
 | 14 | `kernel/entry.asm` (syscalls, processes, startup) | 23,565 |
