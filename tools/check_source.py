@@ -8,6 +8,7 @@ BOOTINFO = (ROOT / "boot/uefi/bootinfo.inc").read_text()
 BOOT = (ROOT / "boot/uefi/bootloader.asm").read_text()
 KERNEL = (ROOT / "kernel/entry.asm").read_text()
 SERIAL_RUST = (ROOT / "kernel/rust/src/serial.rs").read_text()
+SCHEDULER_RUST = (ROOT / "kernel/rust/src/scheduler.rs").read_text()
 DESCRIPTOR_ABI = (ROOT / "include/x86_64_descriptor.inc").read_text()
 CPU_INFO = (ROOT / "include/cpu_info.inc").read_text()
 ACPI_INFO = (ROOT / "include/acpi_info.inc").read_text()
@@ -152,12 +153,14 @@ if "call arch_serial_init" not in KERNEL or "call arch_serial_write" not in KERN
     raise AssertionError("Kernel startup does not initialize and use optional serial diagnostics")
 # The headless boot test uses explicit COM1 markers. Readiness is emitted only
 # after the kernel reaches its idle loop; startup/fatal halt paths are failures.
-if "serial_kernel_idle:" not in KERNEL:
-    raise AssertionError("Kernel idle-loop marker is missing")
+if "serial_kernel_idle:" in KERNEL or "serial_scheduler_ready:" in KERNEL:
+    raise AssertionError("BSP scheduler diagnostics must be Rust-owned")
 if "serial_kernel_halt:" in KERNEL:
     raise AssertionError("Fatal halt serial marker must be Rust-owned")
-if "Project Assembly: kernel reached idle loop" not in KERNEL:
-    raise AssertionError("Kernel idle-loop diagnostic text is missing")
+if "Project Assembly: two kernel threads alternated output A-B-A-B" not in SCHEDULER_RUST:
+    raise AssertionError("Rust scheduler-ready diagnostic text is missing")
+if "Project Assembly: kernel reached idle loop" not in SCHEDULER_RUST:
+    raise AssertionError("Rust idle diagnostic text is missing")
 if "Project Assembly: kernel halted during startup" not in SERIAL_RUST:
     raise AssertionError("Rust startup halt diagnostic text is missing")
 if 'pub unsafe extern "sysv64" fn kernel_halt() -> !' not in SERIAL_RUST:
@@ -171,8 +174,6 @@ if "asm!(\"hlt\"" not in halt_body:
     raise AssertionError("Rust halt entry does not stop in a terminal HLT loop")
 if "kernel_halt:" in KERNEL and "kernel_halt: terminal halt entry is implemented in Rust." not in KERNEL:
     raise AssertionError("Stale NASM kernel halt label remains")
-if KERNEL.index("lea rdi, [rel serial_kernel_idle]") < KERNEL.index("kernel_idle:"):
-    raise AssertionError("Kernel-ready marker is not located inside the idle loop")
 if "tools/qemu_boot_test.py" not in MAKEFILE or "tools/test_qemu_boot.py" not in MAKEFILE:
     raise AssertionError("Automated QEMU boot harness and its host tests are not integrated")
 
