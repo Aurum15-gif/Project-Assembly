@@ -4,9 +4,9 @@
 const PAGE_SIZE: u64 = 4096;
 const ALIAS_CONTEXT_VALID: u32 = 1;
 const PAGING_FLAG_VALID: u32 = 1;
-const RESULT_PRESENT: u64 = 1 << 0;
-const RESULT_WRITABLE: u64 = 1 << 1;
-const RESULT_USER: u64 = 1 << 2;
+const PAGING_RESULT_PRESENT: u64 = 1 << 0;
+const PAGING_RESULT_WRITABLE: u64 = 1 << 1;
+const PAGING_RESULT_USER: u64 = 1 << 2;
 const RESULT_NO_EXECUTE: u64 = 1 << 3;
 const PAT_SMALL_FORBIDDEN: u64 = (1 << 3) | (1 << 4) | (1 << 7);
 const PAT_LARGE_FORBIDDEN: u64 = (1 << 3) | (1 << 4) | (1 << 12);
@@ -152,9 +152,9 @@ pub unsafe extern "sysv64" fn page_allocator_mapping_resolve_writable_alias(
         _ => return 0,
     };
     if result.leaf_entry & forbidden_pat_bits != 0
-        || result.effective_flags & (RESULT_PRESENT | RESULT_WRITABLE)
-            != (RESULT_PRESENT | RESULT_WRITABLE)
-        || result.effective_flags & RESULT_USER != 0
+        || result.effective_flags & (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE)
+            != (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE)
+        || result.effective_flags & PAGING_RESULT_USER != 0
     {
         return 0;
     }
