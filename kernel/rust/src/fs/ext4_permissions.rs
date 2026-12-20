@@ -107,6 +107,32 @@ extern "sysv64" {
     static mut kernel_user_fsids: [u32; 2];
 }
 
+
+#[cfg(target_os = "none")]
+macro_rules! kernel_symbol_pointer {
+    ($symbol:ident, $pointer:ty) => {{
+        let address: u64;
+        // SAFETY: RIP-relative LEA forms a flat-image symbol address without a GOT relocation.
+        unsafe {
+            core::arch::asm!(
+                "lea {}, [rip + {}]",
+                out(reg) address,
+                sym $symbol,
+                options(nomem, nostack, preserves_flags)
+            );
+        }
+        address as $pointer
+    }};
+}
+
+#[cfg(not(target_os = "none"))]
+macro_rules! kernel_symbol_pointer {
+    ($symbol:ident, $pointer:ty) => {{
+        // SAFETY: the host harness exports the matching fixed-size test record.
+        unsafe { core::ptr::addr_of_mut!($symbol) as $pointer }
+    }};
+}
+
 /// Read one 32-bit field from an already-validated ext4 namespace row.
 ///
 /// # Safety
@@ -139,7 +165,7 @@ pub unsafe extern "sysv64" fn ext4_node_permission(
     let capability_registers = unsafe { kernel_user_caps_load() };
     let (current_uid, current_gid, capabilities) = if real_ids != 0 {
         // SAFETY: the exported identity record is a six-word kernel BSS array.
-        let ids = unsafe { core::ptr::addr_of!(kernel_user_ids).cast::<u32>() };
+        let ids = kernel_symbol_pointer!(kernel_user_ids, *const u32);
         // SAFETY: indices 0 and 3 are the real UID and real GID in that array.
         let uid = unsafe { ids.read_volatile() };
         // SAFETY: the six-word identity array contains the real GID at index 3.
@@ -152,7 +178,7 @@ pub unsafe extern "sysv64" fn ext4_node_permission(
         (uid, gid, caps)
     } else {
         // SAFETY: the exported filesystem-identity record contains UID and GID.
-        let ids = unsafe { core::ptr::addr_of!(kernel_user_fsids).cast::<u32>() };
+        let ids = kernel_symbol_pointer!(kernel_user_fsids, *const u32);
         // SAFETY: both words belong to the two-word filesystem-identity record.
         let uid = unsafe { ids.read_volatile() };
         // SAFETY: the second word is the filesystem GID.
@@ -163,13 +189,13 @@ pub unsafe extern "sysv64" fn ext4_node_permission(
     // Snapshot the bounded group list with volatile reads. A count above the
     // ABI capacity is reported by permission_result only if a group scan is needed.
     // SAFETY: this address names the fixed 32-entry kernel supplementary-group array.
-    let group_count_pointer = unsafe { core::ptr::addr_of!(kernel_user_group_count) };
+    let group_count_pointer = kernel_symbol_pointer!(kernel_user_group_count, *const u32);
     // SAFETY: the count is a naturally aligned kernel BSS word.
     let group_count = unsafe { group_count_pointer.read_volatile() };
     let mut groups = [0_u32; GROUPS_CAPACITY];
     if group_count as usize <= GROUPS_CAPACITY {
         // SAFETY: this address names the fixed 32-entry kernel supplementary-group array.
-        let group_pointer = unsafe { core::ptr::addr_of!(kernel_user_groups).cast::<u32>() };
+        let group_pointer = kernel_symbol_pointer!(kernel_user_groups, *const u32);
         let mut index = 0usize;
         while index < group_count as usize {
             // SAFETY: index is bounded by the validated count and the 32-entry array.
@@ -236,7 +262,7 @@ pub unsafe extern "sysv64" fn ext4_mutation_permission(
     let victim_uid = unsafe { read_node_word(victim, 8) };
 
     // SAFETY: the exported filesystem identity record contains the fsuid at word 0.
-    let filesystem_ids = unsafe { core::ptr::addr_of!(kernel_user_fsids).cast::<u32>() };
+    let filesystem_ids = kernel_symbol_pointer!(kernel_user_fsids, *const u32);
     // SAFETY: the first word is the filesystem UID.
     let filesystem_uid = unsafe { filesystem_ids.read_volatile() };
     if filesystem_uid == parent_uid || filesystem_uid == victim_uid {
