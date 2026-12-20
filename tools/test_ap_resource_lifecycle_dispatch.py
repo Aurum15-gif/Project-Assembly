@@ -34,6 +34,7 @@ UNMAP_OPERATION = rust_function("ap_trampoline_resources_lifecycle_execute_unmap
 class LifecycleDispatcherContracts(unittest.TestCase):
     def test_lifecycle_step_and_dispatcher_are_exported_by_rust(self) -> None:
         self.assertFalse(ASM_PATH.exists())
+        self.assertFalse(ASM_PATH.exists())
         self.assertIn(
             'pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_step',
             LIFECYCLE_RUST,
