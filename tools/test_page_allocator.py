@@ -379,7 +379,7 @@ def test_inactive_root_smoke_contract() -> None:
     assert smoke.index("page_access_register_verified(") < smoke.index("page_access_zero_owned(")
     assert smoke.index("page_access_zero_owned(") < smoke.index("paging_root_set_register_inactive(")
     assert smoke.index("paging_root_set_unregister_inactive(") < smoke.index("page_allocator_release(")
-    assert not re.search(r"\\bmov\\s+cr[0-4]|\\binvlpg\\b|\\binvpcid\\b", smoke, re.IGNORECASE)
+    assert not re.search(r"\bmov\s+cr[0-4]|\binvlpg\b|\binvpcid\b", smoke, re.IGNORECASE)
     assert "serial_allocator_inactive_root_ready" in entry
     assert "call page_allocator_inactive_root_smoke" in entry
     assert entry.index("serial_paging_space_active_root_rejected") < entry.index("call page_allocator_inactive_root_smoke")
@@ -2400,8 +2400,9 @@ def test_rust_inactive_root_smoke_transaction_and_rollback() -> None:
 
     # Bad input and inability to acquire the global mutation lock fail safely.
     assert smoke(0) == 1
+    locked_world = fixture()
     lock_available.value = 0
-    assert smoke(ctypes.addressof(fixture()["context"])) == 2
+    assert smoke(ctypes.addressof(locked_world["context"])) == 2
     lock_available.value = 1
     assert lock_owned.value == 0
     print("Rust inactive-root smoke: identity/WB verification, registry zeroing, registration and rollback passed.")
