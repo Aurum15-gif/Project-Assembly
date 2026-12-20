@@ -10,3 +10,5 @@ pub const PAGING_MAP_FLAG_PWT: u32 = 1 << 4;
 /// PAT index bit 1.
 pub const PAGING_MAP_FLAG_PCD: u32 = 1 << 5;
 pub const PAGING_MAP_FLAG_CACHE_MASK: u32 = PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD;
+/// Combined mask accepted by the paging map API.
+pub const PAGING_MAP_FLAG_MASK: u32 = 0x3F;
