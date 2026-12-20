@@ -320,91 +320,6 @@ impl super::ext4_original::Platform for NamespacePlatform {
     }
 }
 
-/// Return true when a directory contains target, or when it cannot be read
-/// or validated completely.
-///
-/// # Safety
-/// namespace and row are live records inside a resident EXT4_NAMESPACE.
-unsafe fn directory_references_inode(namespace: u64, row: u64, target: u32) -> Result<bool, ()> {
-    if namespace == 0 || row == 0 || target == 0 {
-        return Err(());
-    }
-    // SAFETY: namespace and row are stable records supplied by the mount.
-    let (block_size, inode_count, has_filetype, directory_size, data) = unsafe {
-        (
-            read_u32(namespace + NAMESPACE_BLOCK_SIZE),
-            read_u32(namespace + NAMESPACE_INODE_COUNT),
-            read_u32(namespace + NAMESPACE_HAS_FILETYPE),
-            read_u32(row + NODE_SIZE),
-            read_u64(row + NODE_DATA),
-        )
-    };
-    if !block_size_is_valid(block_size)
-        || directory_size == 0
-        || directory_size % block_size != 0
-        || unsafe { read_u32(row + NODE_KIND) } != NODE_KIND_DIRECTORY
-    {
-        return Err(());
-    }
-
-    let mut platform = NamespacePlatform;
-    let scratch = super::ext4_original::Platform::scratch(&mut platform);
-    if scratch == 0 || scratch & 4095 != 0 {
-        return Err(());
-    }
-
-    let mut offset = 0u32;
-    while offset < directory_size {
-        let page = if data != 0 {
-            data.checked_add(u64::from(offset)).ok_or(())?
-        } else {
-            let block_index = offset / block_size;
-            // SAFETY: original::directory_block bounds the logical block,
-            // re-reads the inode, copies a complete block and validates it.
-            let status = unsafe {
-                super::ext4_original::directory_block(
-                    namespace,
-                    row,
-                    block_index,
-                    scratch,
-                    0,
-                    &mut platform,
-                )
-            };
-            if status != DIRECTORY_BLOCK_VALID {
-                return Err(());
-            }
-            scratch
-        };
-
-        // SAFETY: backed row data is a complete resident snapshot, or the
-        // original-directory API just populated a complete block in scratch.
-        let bytes = unsafe {
-            core::slice::from_raw_parts(page as *const u8, block_size as usize)
-        };
-
-        if data != 0 {
-            let status = super::ext4_directory::validate(
-                bytes,
-                block_size,
-                inode_count,
-                has_filetype != 0,
-                0,
-            );
-            if status != DIRECTORY_VALID {
-                return Err(());
-            }
-        }
-
-        if block_references_inode(bytes, target)? {
-            return Ok(true);
-        }
-        offset = offset.checked_add(block_size).ok_or(())?;
-    }
-
-    if offset == directory_size { Ok(false) } else { Err(()) }
-}
-
 /// Return EAX=1 when an inode is referenced or its status is uncertain, else 0.
 ///
 /// RAM-backed directories are scanned first. When no cached directory mentions
@@ -549,9 +464,9 @@ mod tests {
         block[16..18].copy_from_slice(&1012u16.to_le_bytes());
         block[18] = 4;
         block[20..24].copy_from_slice(b"file");
-        assert_eq!(block_references_inode(&block, 42), Ok(true));
-        assert_eq!(block_references_inode(&block, 99), Ok(false));
+        assert_eq!(block_reference_scan(&block, 42, 0, 0), Ok((1, 13)));
+        assert_eq!(block_reference_scan(&block, 99, 0, 0), Ok((0, 0)));
         block[16..18].copy_from_slice(&0u16.to_le_bytes());
-        assert_eq!(block_references_inode(&block, 99), Err(()));
+        assert_eq!(block_reference_scan(&block, 99, 0, 0), Err(()));
     }
 }
