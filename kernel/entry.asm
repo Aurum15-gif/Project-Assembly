@@ -48,6 +48,8 @@ global kernel_stack_bottom
 global kernel_stack_top
 global kernel_elf64_build_process_kernel_mappings
 global kernel_user_exit_handler
+global kernel_elf64_test_plan
+global kernel_user_image_segments
 EXTERN kernel_elf64_build_plan
 EXTERN kernel_elf64_test_dynamic_plan
 EXTERN kernel_elf64_copy_interpreter_path
@@ -12388,39 +12390,6 @@ time_read_rtc:
     pop r13
     pop r12
     pop rbx
-    ret
-
-; Returns RAX = page-aligned end of the highest image PT_LOAD (the stack,
-; heap and mmap reserves that follow the image segments are excluded), or 0
-; when the plan is not valid.
-kernel_user_initial_break:
-    xor eax, eax
-    lea r8, [rel kernel_elf64_test_plan]
-    cmp dword [r8 + ELF64_LOAD_PLAN.flags], ELF64_PLAN_FLAG_VALID
-    jne .break_done
-    mov ecx, [r8 + ELF64_LOAD_PLAN.segment_count]
-    cmp ecx, ELF64_MAX_LOAD_SEGMENTS
-    ja .break_done
-    cmp ecx, [rel kernel_user_image_segments]
-    jb .break_done
-    mov ecx, [rel kernel_user_image_segments]
-    lea r9, [r8 + ELF64_LOAD_PLAN.segments]
-    xor r10d, r10d
-.break_segment:
-    cmp r10d, ecx
-    jae .break_done
-    mov rdx, [r9 + ELF64_LOAD_SEGMENT.virtual_address]
-    add rdx, [r9 + ELF64_LOAD_SEGMENT.memory_size]
-    add rdx, ELF64_PAGE_MASK
-    and rdx, ~ELF64_PAGE_MASK
-    cmp rdx, rax
-    jbe .break_next
-    mov rax, rdx
-.break_next:
-    add r9, ELF64_LOAD_SEGMENT_size
-    inc r10d
-    jmp .break_segment
-.break_done:
     ret
 
 ; M285: the user descriptor table. kernel_user_fd_xor holds each
