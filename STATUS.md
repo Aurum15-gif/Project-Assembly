@@ -101,7 +101,8 @@ begin-teardown transitions. BSP APIC discovery (`apic_probe_bsp`) and local
 APIC enable and timer programming are Rust, as is the APIC transport (TLB
 shootdown IPI and its EOI, INIT and SIPI sequences); `kernel/cpu/apic.asm`
 is retired. The ext4 snapshot's row queries (inode find, canonical entry
-resolution, disk-read policies, symlink target check) are Rust.
+resolution, disk-read policies, symlink target check) and its on-disk directory block,
+canonical-entry and full-directory validation reads are Rust.
 
 **Still assembly**, in the order to port them (leaf modules first, so each
 step links against callers that are still NASM):
@@ -112,7 +113,7 @@ step links against callers that are still NASM):
 | 4 | `kernel/mm/boot_map.asm` | 2,200 |
 | 5 | `kernel/mm/address_space_build.asm` | 3,859 |
 | 8 | `kernel/cpu/ap_trampoline_resources.asm` | 3,946 |
-| 10 | `kernel/fs/ext4_namespace.asm` | 2,451 |
+| 10 | `kernel/fs/ext4_namespace.asm` | 2,225 |
 | 11 | `kernel/elf64.asm` | 6,631 |
 | 13 | `kernel/arch/x86_64/descriptors.asm` | 1,189 |
 | 14 | `kernel/entry.asm` (syscalls, processes, startup) | 23,565 |
