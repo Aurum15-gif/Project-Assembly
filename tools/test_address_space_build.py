@@ -464,27 +464,21 @@ for token in (
     assert token in range_policy, token
 
 for control_field, paging_field in (
-    ("BSP_TRANSITION_STATE.cr0", "PAGING_INFO.cr0"),
-    ("BSP_TRANSITION_STATE.cr3", "PAGING_INFO.cr3_raw"),
-    ("BSP_TRANSITION_STATE.cr4", "PAGING_INFO.cr4"),
-    ("BSP_TRANSITION_STATE.efer", "PAGING_INFO.efer"),
+    ("state_cr0", "active_paging.cr0"),
+    ("state_cr3", "active_paging.cr3_raw"),
+    ("state_cr4", "active_paging.cr4"),
+    ("state_efer", "active_paging.efer"),
 ):
     assert control_field in cpu_state and paging_field in cpu_state
-assert "cmp dword [rax + PAGING_SPACE_INFO.pcid], 0" in cpu_state
-assert "bt rax, 63" in cpu_state
-assert "test eax, 0xFFF" in cpu_state
-assert "test eax, 0xFE0" in cpu_state
-assert "VERIFY_CPU_SEGMENT_BASE " in cpu_state
-assert cpu_state.count("VERIFY_CPU_SEGMENT_BASE ") == 4
-assert cpu_state.count("rdmsr") == 3
-for token in (
-    "VERIFY_CPU_SEGMENT_BASE BSP_TRANSITION_STATE.fs_base",
-    "VERIFY_CPU_SEGMENT_BASE BSP_TRANSITION_STATE.gs_base",
-    "VERIFY_CPU_SEGMENT_BASE BSP_TRANSITION_STATE.kernel_gs_base",
-    "mov r9d, ADDRESS_SPACE_TRANSITION_MAP_NX | ADDRESS_SPACE_TRANSITION_MAP_ALLOW_LARGE",
-    "mov r8d, 1",
-):
-    assert token in cpu_state, token
+assert "space_info.pcid != 0" in cpu_state
+assert "state_cr3 & (1 << 63)" in cpu_state
+assert "state_cr3 & 0xFFF" in cpu_state
+assert "state_cr3 & 0xFE0" in cpu_state
+assert cpu_state.count("platform.read_msr(") == 3
+for base in ("fs_base", "gs_base", "kernel_gs_base"):
+    assert base in cpu_state
+assert "ADDRESS_SPACE_TRANSITION_MAP_NX" in cpu_state
+assert "ADDRESS_SPACE_TRANSITION_MAP_ALLOW_LARGE" in cpu_state
 for forbidden in (
     r"(?m)^\s*mov\s+cr0\s*,",
     r"(?m)^\s*mov\s+cr3\s*,",
