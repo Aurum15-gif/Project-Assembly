@@ -31,6 +31,8 @@ SECTIONS
     .rodata ALIGN(4096) :
     {
         __kernel_rodata_start = .;
+        KEEP(*(.bootstrap_image))
+        kernel_elf64_test_image_end = .;
         *(.rdata*) *(.rodata*)
         __kernel_rodata_end = .;
     }
@@ -78,6 +80,8 @@ SECTIONS
            "kernel text must precede read-only data")
     ASSERT(__kernel_rodata_start % 4096 == 0,
            "kernel rodata must begin on a page boundary")
+    ASSERT(kernel_elf64_test_image_end - kernel_elf64_test_image == 0x1fff,
+           "bootstrap ELF must contain the header page and 4095 text bytes")
     ASSERT(__kernel_rodata_end <= __kernel_data_start,
            "kernel rodata must precede writable data")
     ASSERT(__kernel_data_start % 4096 == 0,
