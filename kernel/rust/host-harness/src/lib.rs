@@ -110,6 +110,21 @@ pub static mut ext4_snapshot_dirty_rows: [u8; 128] = [0; 128];
 pub static mut kernel_user_snapshot_dirty: u8 = 2;
 #[allow(non_upper_case_globals)]
 #[no_mangle]
+pub static mut ext4_namespace_sparse: u8 = 1;
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut ext4_writeback_failed: u8 = 0;
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut ext4_snapshot_capacities: [u32; 128] = [0; 128];
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut ext4_reclaim_protected: [u8; 128] = [0; 128];
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_cwd_node: u64 = 0;
+#[allow(non_upper_case_globals)]
+#[no_mangle]
 pub static mut kernel_tsc_hz: u64 = 0;
 #[allow(non_upper_case_globals)]
 #[no_mangle]
@@ -187,7 +202,6 @@ pub unsafe extern "sysv64" fn ext4_inode_first_block(inode: *const u8) -> u64 {
     ext4_extents::first_block_result(mapped)
 }
 
-
 #[path = "../../src/fs/ext4_permissions.rs"]
 pub mod ext4_permissions;
 
@@ -225,6 +239,34 @@ pub extern "sysv64" fn kernel_user_caps_load() -> ext4_permissions::CapabilityRe
         }
     }
 }
+
+// Check the two caller-saved registers still used by NASM after permission
+// checks. Keep the probes out of the kernel and export them from the cdylib.
+macro_rules! permission_probe {
+    ($name:ident, $target:ident, $($arg:ident: $ty:ty),+) => {
+        /// # Safety
+        /// Pass the same live namespace rows as the corresponding kernel entry.
+        #[no_mangle]
+        #[unsafe(naked)]
+        pub unsafe extern "sysv64" fn $name($($arg: $ty),+) -> u32 {
+            core::arch::naked_asm!(
+                "push rdi", "push rsi", "push rax",
+                "call {entry}",
+                "xor eax, eax",
+                "cmp rsi, [rsp + 8]", "jne 2f",
+                "cmp rdi, [rsp + 16]", "jne 2f",
+                "mov eax, 1",
+                "2:", "add rsp, 24", "ret",
+                entry = sym ext4_permissions::$target,
+            )
+        }
+    }
+}
+
+permission_probe!(ext4_permissions_node_register_probe, ext4_node_permission,
+                  node: *const u8, requested: u32, real_ids: u32);
+permission_probe!(ext4_permissions_mutation_register_probe, ext4_mutation_permission,
+                  parent: *const u8, victim: *const u8);
 
 #[path = "../../src/fs/ext4_lookup.rs"]
 pub mod ext4_lookup;

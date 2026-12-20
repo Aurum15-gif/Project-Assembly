@@ -41,6 +41,11 @@ global kernel_user_ids
 global kernel_user_group_count
 global kernel_user_groups
 global kernel_user_fsids
+global kernel_user_cwd_node
+global ext4_writeback_failed
+global ext4_snapshot_capacities
+global ext4_reclaim_protected
+global ext4_namespace_sparse
 ; Linked BSS extent certificate for the boot-map allocation proof.
 global boot_map_plan_info_record
 global boot_map_plan_info_record_end
@@ -117,6 +122,7 @@ EXTERN ext4_discover_regular_row
 EXTERN ext4_discover_directory_row
 EXTERN ext4_discover_symlink_row
 EXTERN ext4_reclaim_metadata_rows
+EXTERN ext4_reclaim_at_syscall_boundary
 EXTERN ext4_original_directory_block
 EXTERN ext4_original_symlink_target
 EXTERN ext4_symlink_metadata_target_valid
@@ -11955,99 +11961,6 @@ kernel_enter_user_smoke:
     push qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.entry_point]
     iretq
 
-; M228: kernel_user_range_readable(RDI=user VA, RSI=length > 0) -> EAX=1
-; when [VA, VA+length) lies entirely inside one readable PT_LOAD of the
-; current process's validated load plan (mapped user pages), else 0.
-; M234: count TSC cycles across 50 ms of PIT channel 2 (gate-started, mode 0)
-; and store the rate. Leaves kernel_tsc_hz zero when the PIT never fires.
-; Check parent write/search access and sticky-directory ownership before
-; ext4 namespace mutations. The effective capability snapshot is Rust-owned.
-; ext4_mutation_permission and ext4_node_permission are Rust-owned.
-
-; Reclaim at the boundary, never during a multi-row syscall. No I/O.
-; Keep two slots available for source/destination lookup or creation.
-; Dirty or uncertain namespaces must retain their volatile metadata.
-ext4_reclaim_at_syscall_boundary:
-    cmp byte [rel ext4_namespace_sparse], 1
-    jne .done
-    cmp byte [rel kernel_user_snapshot_dirty], 0
-    jne .done
-    cmp byte [rel ext4_writeback_failed], 0
-    jne .done
-    cmp dword [rel ext4_namespace + EXT4_NAMESPACE.count], EXT4_CACHE_MAX_NODES - 1
-    jb .done
-    push r12
-    lea r12, [rel ext4_reclaim_protected]
-    lea r8, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
-    lea r9, [rel ext4_snapshot_dirty_rows]
-    lea r10, [rel ext4_snapshot_capacities]
-    xor ecx, ecx
-.protect:
-    xor eax, eax
-    cmp byte [r9 + rcx], 0
-    setne al
-    cmp dword [r10 + rcx * 4], 0
-    setne dl
-    or al, dl
-    mov [r12 + rcx], al
-    inc ecx
-    cmp ecx, EXT4_CACHE_MAX_NODES
-    jb .protect
-    ; The current working directory and both descriptor partitions hold
-    ; stable row pointers and therefore pin their complete parent ancestry.
-    mov rax, [rel kernel_user_cwd_node]
-    test rax, rax
-    jz .directory_fds
-    sub rax, r8
-    cmp rax, EXT4_CACHE_MAX_NODES * EXT4_NODE_size
-    jae .directory_fds
-    test eax, EXT4_NODE_size - 1
-    jnz .directory_fds
-    shr rax, 6
-    mov byte [r12 + rax], 1
-.directory_fds:
-    lea r9, [rel kernel_user_ext4_files]
-    mov ecx, LINUX_EXT4_DIR_FD_COUNT
-.dir_fd:
-    cmp dword [r9 + LINUX_EXT4_FD_IN_USE], 0
-    je .dir_next_fd
-    mov rax, [r9 + LINUX_EXT4_FD_DIR_NODE]
-    sub rax, r8
-    cmp rax, EXT4_CACHE_MAX_NODES * EXT4_NODE_size
-    jae .dir_next_fd
-    test eax, EXT4_NODE_size - 1
-    jnz .dir_next_fd
-    shr rax, 6
-    mov byte [r12 + rax], 1
-.dir_next_fd:
-    add r9, LINUX_EXT4_FD_SIZE
-    dec ecx
-    jnz .dir_fd
-    lea r9, [rel kernel_user_ext4_files + LINUX_EXT4_DIR_FD_COUNT * LINUX_EXT4_FD_SIZE]
-    mov ecx, LINUX_EXT4_FILE_FD_COUNT
-.file_fd:
-    cmp dword [r9 + LINUX_EXT4_FD_IN_USE], 0
-    je .file_next_fd
-    mov rax, [r9 + LINUX_EXT4_FD_NODE]
-    sub rax, r8
-    cmp rax, EXT4_CACHE_MAX_NODES * EXT4_NODE_size
-    jae .file_next_fd
-    test eax, EXT4_NODE_size - 1
-    jnz .file_next_fd
-    shr rax, 6
-    mov byte [r12 + rax], 1
-.file_next_fd:
-    add r9, LINUX_EXT4_FD_SIZE
-    dec ecx
-    jnz .file_fd
-    lea rdi, [rel ext4_namespace]
-    mov rsi, r12
-    mov edx, 2
-    call ext4_reclaim_metadata_rows
-    pop r12
-.done:
-    ret
-
 kernel_user_exit_handler:
     test rdi, rdi
     jz .user_exit_invalid_nostack
@@ -21027,7 +20940,8 @@ kernel_user_cad_enabled: resb 1
 global kernel_user_snapshot_dirty
 kernel_user_snapshot_dirty:
     resb 1 ; 0 clean, 1 unsupported, 2 file data only
-ext4_writeback_failed: resb 1
+ext4_writeback_failed:
+    resb 1
 alignb 8
 kernel_user_termios: resb LINUX_TERMIOS_SIZE
 kernel_user_utsname: resb LINUX_UTSNAME_SIZE
@@ -21096,7 +21010,8 @@ alignb 16
 global kernel_user_ext4_files
 kernel_user_ext4_files:
     resb LINUX_EXT4_FD_COUNT * LINUX_EXT4_FD_SIZE
-kernel_user_cwd_node: resq 1 ; zero denotes root until first chdir
+kernel_user_cwd_node:
+    resq 1 ; zero denotes root until first chdir
 alignb 4
 kernel_user_ioprio: resd 1
 kernel_user_ids:

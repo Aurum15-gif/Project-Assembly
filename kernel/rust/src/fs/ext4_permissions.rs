@@ -36,26 +36,16 @@ fn permission_result(
         return 0;
     }
 
-    let shift: u32;
-    if current_uid == node_uid {
-        shift = 6;
+    let shift = if current_uid == node_uid {
+        6
     } else if current_gid == node_gid {
-        shift = 3;
+        3
     } else {
-        if group_count as usize > GROUPS_CAPACITY {
+        let Some(active) = groups.get(..group_count as usize) else {
             return -LINUX_EIO;
-        }
-        let mut index = 0usize;
-        let mut member = false;
-        while index < group_count as usize {
-            if groups.get(index).copied() == Some(node_gid) {
-                member = true;
-                break;
-            }
-            index += 1;
-        }
-        shift = if member { 3 } else { 0 };
-    }
+        };
+        if active.contains(&node_gid) { 3 } else { 0 }
+    };
 
     let granted = node_mode >> shift;
     if requested & !granted == 0 {
@@ -107,7 +97,6 @@ extern "sysv64" {
     static mut kernel_user_fsids: [u32; 2];
 }
 
-
 #[cfg(target_os = "none")]
 macro_rules! kernel_symbol_pointer {
     ($symbol:ident, $pointer:ty) => {{
@@ -125,11 +114,11 @@ macro_rules! kernel_symbol_pointer {
     }};
 }
 
-#[cfg(not(target_os = "none"))]
+#[cfg(all(not(target_os = "none"), not(test)))]
 macro_rules! kernel_symbol_pointer {
     ($symbol:ident, $pointer:ty) => {{
-        // SAFETY: the host harness exports the matching fixed-size test record.
-        unsafe { core::ptr::addr_of_mut!($symbol) as $pointer }
+        // SAFETY: the host harness defines the matching record for this symbol.
+        unsafe { core::ptr::addr_of!($symbol) as $pointer }
     }};
 }
 
@@ -148,8 +137,7 @@ unsafe fn read_node_word(node: *const u8, offset: usize) -> u32 {
 /// RDI is a validated 64-byte EXT4_NODE pointer; ESI is the requested
 /// read/write/execute mask; nonzero EDX selects real rather than filesystem IDs.
 #[cfg(not(test))]
-#[no_mangle]
-pub unsafe extern "sysv64" fn ext4_node_permission_impl(
+unsafe extern "sysv64" fn ext4_node_permission_impl(
     node: *const u8,
     requested: u32,
     real_ids: u32,
@@ -186,26 +174,12 @@ pub unsafe extern "sysv64" fn ext4_node_permission_impl(
         (uid, gid, capability_registers.effective)
     };
 
-    // Snapshot the bounded group list with volatile reads. A count above the
-    // ABI capacity is reported by permission_result only if a group scan is needed.
-    // SAFETY: this address names the fixed 32-entry kernel supplementary-group array.
-    let group_count_pointer = kernel_symbol_pointer!(kernel_user_group_count, *const u32);
-    // SAFETY: the count is a naturally aligned kernel BSS word.
-    let group_count = unsafe { group_count_pointer.read_volatile() };
-    let mut groups = [0_u32; GROUPS_CAPACITY];
-    if group_count as usize <= GROUPS_CAPACITY {
-        // SAFETY: this address names the fixed 32-entry kernel supplementary-group array.
-        let group_pointer = kernel_symbol_pointer!(kernel_user_groups, *const u32);
-        let mut index = 0usize;
-        while index < group_count as usize {
-            // SAFETY: index is bounded by the validated count and the 32-entry array.
-            let group_id = unsafe { group_pointer.add(index).read_volatile() };
-            if let Some(slot) = groups.get_mut(index) {
-                *slot = group_id;
-            }
-            index += 1;
-        }
-    }
+    let count = kernel_symbol_pointer!(kernel_user_group_count, *const u32);
+    // SAFETY: the current process owns the aligned count and fixed group
+    // table throughout this serialized syscall. Borrow it only for the
+    // lookup, so an owner or primary-group match never copies the list.
+    let group_count = unsafe { count.read_volatile() };
+    let groups = kernel_symbol_pointer!(kernel_user_groups, *const [u32; GROUPS_CAPACITY]);
 
     // SAFETY: callers pass rows returned by the validated ext4 namespace.
     let node_mode = unsafe { read_node_word(node, 4) };
@@ -224,26 +198,25 @@ pub unsafe extern "sysv64" fn ext4_node_permission_impl(
         node_kind,
         current_uid,
         current_gid,
-        &groups,
+        // SAFETY: this fixed-size BSS record is immutable during the lookup.
+        unsafe { &*groups },
         group_count,
         capabilities,
     )
 }
-
 
 /// Preserve the legacy sticky-directory authorization ABI.
 ///
 /// RDI is the parent directory row; RSI is the victim row or null. The parent
 /// must first grant write and search permission under filesystem credentials.
 #[cfg(not(test))]
-#[no_mangle]
-pub unsafe extern "sysv64" fn ext4_mutation_permission_impl(
+unsafe extern "sysv64" fn ext4_mutation_permission_impl(
     parent: *const u8,
     victim: *const u8,
 ) -> i64 {
     // SAFETY: the NASM callers pass live namespace rows and the inode checker
     // performs the same parent write/search check as the original wrapper.
-    let parent_permission = unsafe { ext4_node_permission(parent, 3, 0) };
+    let parent_permission = unsafe { ext4_node_permission_impl(parent, 3, 0) };
     if parent_permission != 0 {
         return parent_permission;
     }
@@ -281,88 +254,40 @@ pub unsafe extern "sysv64" fn ext4_mutation_permission_impl(
     )
 }
 
-
-// Keep the legacy NASM register contract: these two leaf entries leave RDI
-// and RSI unchanged in addition to returning their result in RAX. The Rust
-// implementations use the ordinary SysV ABI internally, so save and restore
-// those caller-saved input registers around each call.
+// Some NASM paths keep the row pointers in RDI and RSI across these calls.
+// Three pushes preserve both registers and align RSP for the Rust body.
+/// # Safety
+/// A non-null node must point to a live EXT4_NODE for the duration of the call.
 #[cfg(not(test))]
-core::arch::global_asm!(
-    ".global ext4_node_permission",
-    ".type ext4_node_permission,@function",
-    "ext4_node_permission:",
-    "push rdi",
-    "push rsi",
-    "sub rsp, 8",
-    "call {node_impl}",
-    "add rsp, 8",
-    "pop rsi",
-    "pop rdi",
-    "ret",
-    ".size ext4_node_permission, .-ext4_node_permission",
-    ".global ext4_mutation_permission",
-    ".type ext4_mutation_permission,@function",
-    "ext4_mutation_permission:",
-    "push rdi",
-    "push rsi",
-    "sub rsp, 8",
-    "call {mutation_impl}",
-    "add rsp, 8",
-    "pop rsi",
-    "pop rdi",
-    "ret",
-    ".size ext4_mutation_permission, .-ext4_mutation_permission",
-    node_impl = sym ext4_node_permission_impl,
-    mutation_impl = sym ext4_mutation_permission_impl,
-);
+#[no_mangle]
+#[unsafe(naked)]
+pub unsafe extern "sysv64" fn ext4_node_permission(
+    node: *const u8, requested: u32, real_ids: u32,
+) -> i64 {
+    core::arch::naked_asm!(
+        "push rdi", "push rsi", "push rax",
+        "call {body}",
+        "add rsp, 8", "pop rsi", "pop rdi", "ret",
+        body = sym ext4_node_permission_impl,
+    )
+}
 
-#[cfg(all(not(target_os = "none"), not(test)))]
-core::arch::global_asm!(
-    ".global ext4_permissions_node_register_probe",
-    ".type ext4_permissions_node_register_probe,@function",
-    "ext4_permissions_node_register_probe:",
-    "push r12",
-    "push r13",
-    "push rdi",
-    "push rsi",
-    "sub rsp, 8",
-    "call ext4_node_permission",
-    "add rsp, 8",
-    "xor eax, eax",
-    "cmp rdi, [rsp + 8]",
-    "jne 1f",
-    "cmp rsi, [rsp]",
-    "jne 1f",
-    "mov eax, 1",
-    "1:",
-    "add rsp, 16",
-    "pop r13",
-    "pop r12",
-    "ret",
-    ".size ext4_permissions_node_register_probe, .-ext4_permissions_node_register_probe",
-    ".global ext4_permissions_mutation_register_probe",
-    ".type ext4_permissions_mutation_register_probe,@function",
-    "ext4_permissions_mutation_register_probe:",
-    "push r12",
-    "push r13",
-    "push rdi",
-    "push rsi",
-    "sub rsp, 8",
-    "call ext4_mutation_permission",
-    "add rsp, 8",
-    "xor eax, eax",
-    "cmp rdi, [rsp + 8]",
-    "jne 2f",
-    "cmp rsi, [rsp]",
-    "jne 2f",
-    "mov eax, 1",
-    "2:",
-    "add rsp, 16",
-    "pop r13",
-    "pop r12",
-    "ret",
-    ".size ext4_permissions_mutation_register_probe, .-ext4_permissions_mutation_register_probe",
-);
+/// # Safety
+/// Parent and victim must each be null or a live EXT4_NODE. The calling
+/// process must have exclusive access to its credential records.
+#[cfg(not(test))]
+#[no_mangle]
+#[unsafe(naked)]
+pub unsafe extern "sysv64" fn ext4_mutation_permission(
+    parent: *const u8, victim: *const u8,
+) -> i64 {
+    core::arch::naked_asm!(
+        "push rdi", "push rsi", "push rax",
+        "call {body}",
+        "add rsp, 8", "pop rsi", "pop rdi", "ret",
+        body = sym ext4_mutation_permission_impl,
+    )
+}
 
 #[cfg(test)]
 mod tests {
@@ -478,6 +403,4 @@ mod tests {
         );
         assert_eq!(sticky_mutation_result(0o040777, 1000, 2000, 3000, no_caps), 0);
     }
-
-
 }

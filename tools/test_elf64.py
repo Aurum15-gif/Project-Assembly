@@ -11101,6 +11101,17 @@ class Ext4NodePermissionRustTests(unittest.TestCase):
         self.assertEqual(self.check(supplementary, 4), 0)
         self.assertEqual(self.check(supplementary, 2), -13)
 
+    def test_last_group_requires_a_full_membership_list(self):
+        self.fsids[0], self.fsids[1] = 1000, 2000
+        row = self.node(0o100040, uid=3000, gid=4000)
+        self.groups[31] = 4000
+        self.group_count.value = 31
+        self.assertEqual(self.check(row, 4), -13)
+        self.group_count.value = 32
+        self.assertEqual(self.check(row, 4), 0)
+        self.fsids[0] = 3000
+        self.assertEqual(self.check(row, 4), -13)
+
     def test_corrupt_supplementary_group_count_is_fail_closed(self):
         self.fsids[0], self.fsids[1] = 1000, 2000
         self.group_count.value = 33
