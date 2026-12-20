@@ -95,6 +95,16 @@ pub static mut kernel_user_image_segments: u32 = 0;
 #[path = "../../src/fs/ext4_directory.rs"]
 pub mod ext4_directory;
 
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut ext4_block_size: u32 = 1024;
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut ext4_inode_count: u32 = 42;
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut ext4_dirent_has_filetype: u32 = 1;
+
 #[path = "../../src/fs/ext4_extents.rs"]
 pub mod ext4_extents;
 #[path = "../../src/fs/ext4_lookup.rs"]
