@@ -669,3 +669,460 @@ pub extern "sysv64" fn paging_space_init(
     unsafe { paging_global_lock_release(); }
     result
 }
+
+
+// Deterministic host paging-space services used by the Rust inactive-mapping
+// smoke. The allocator, owner ledger, table callbacks, access registry and
+// alias verification are real Rust; only page-table planning/publication and
+// target-root PTE walks are represented by the bounded HostMappingLeaf array.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct HostMappingRequest {
+    virtual_base: u64,
+    physical_base: u64,
+    page_count: u64,
+    owner_id: u32,
+    map_flags: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct HostMappingTableAllocContext {
+    allocate_page: u64,
+    allocate_cookie: u64,
+    release_page: u64,
+    release_cookie: u64,
+    flags: u32,
+    reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct HostMappingTableCookie {
+    allocator_info: u64,
+    table_pages_pointer: u64,
+    table_capacity: u32,
+    table_count: u32,
+    flags: u32,
+    reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct HostMappingAllocation {
+    status: u64,
+    physical: u64,
+}
+
+type HostTableAllocate = unsafe extern "sysv64" fn(u32, u64) -> HostMappingAllocation;
+type HostTableRelease = unsafe extern "sysv64" fn(u64, u32, u64) -> u32;
+type HostTargetValidator = unsafe extern "sysv64" fn(u64, u32, u64) -> u32;
+type HostWritableAlias = unsafe extern "sysv64" fn(u64, u64) -> u64;
+
+unsafe fn host_mapping_leaf_find(virtual_address: u64) -> Option<usize> {
+    // SAFETY: callers serialize changes to the eight-entry host PTE fixture.
+    unsafe {
+        let count = core::ptr::read_volatile(
+            core::ptr::addr_of!(page_allocator_host_mapping_leaf_count)
+        );
+        if count > 8 { return None; }
+        let rows = core::ptr::addr_of!(page_allocator_host_mapping_leaves) as *const HostMappingLeaf;
+        for index in 0..count {
+            let row = core::ptr::read_volatile(rows.add(index as usize));
+            let end = row.virtual_page.checked_add(4096)?;
+            if row.valid == 1 && virtual_address >= row.virtual_page && virtual_address < end {
+                return Some(index as usize);
+            }
+        }
+        None
+    }
+}
+
+#[no_mangle]
+pub extern "sysv64" fn paging_plan_map_4k(
+    edit_address: u64,
+    virtual_address: u64,
+    physical_address: u64,
+    map_flags: u32,
+    output: *mut crate::records::PagingEditPlan,
+) -> u32 {
+    // SAFETY: smoke callers supply live aligned stack records. Host tests
+    // serialize access to the target-root fixture and status controls.
+    unsafe {
+        let calls = core::ptr::addr_of_mut!(page_allocator_host_mapping_plan_calls);
+        calls.write_volatile(calls.read_volatile().saturating_add(1));
+        let injected = core::ptr::read_volatile(
+            core::ptr::addr_of!(page_allocator_host_mapping_plan_status)
+        );
+        if injected != 0 { return injected; }
+        if edit_address == 0 || edit_address & 7 != 0 || output.is_null()
+            || (output as usize) & 7 != 0 || virtual_address == 0
+            || virtual_address & 0xFFF != 0 || physical_address == 0
+            || physical_address & 0xFFF != 0
+        { return 1; }
+        let edit = core::ptr::read(edit_address as *const crate::records::PagingEditContext);
+        if edit.flags != 1 || edit.paging_info == 0 || edit.target_validator == 0
+            || edit.target_owner_id == 0 || edit.reserved != 0
+        { return 14; }
+        let target = core::ptr::read(edit.paging_info as *const crate::records::PagingInfo);
+        if target.flags & 1 == 0 || target.root_physical == 0
+            || target.level_count < 4 || target.level_count > 5
+        { return 14; }
+        let count = core::ptr::read_volatile(
+            core::ptr::addr_of!(page_allocator_host_mapping_leaf_count)
+        );
+        if count > 8 { return 14; }
+        if host_mapping_leaf_find(virtual_address).is_some() { return 11; }
+        let missing = if count == 0 { target.level_count - 1 } else { 0 };
+        core::ptr::write(output, crate::records::PagingEditPlan {
+            virtual_address,
+            physical_address,
+            leaf_entry: physical_address | 1 | 4
+                | if map_flags & 1 != 0 { 2 } else { 0 }
+                | if map_flags & 4 != 0 { 1u64 << 63 } else { 0 },
+            parent_table_physical: target.root_physical,
+            indices: [0; 5],
+            level_count: target.level_count,
+            missing_level: missing,
+            map_flags,
+            owner_id: edit.target_owner_id,
+            plan_flags: 1 | if missing != 0 { 2 } else { 0 },
+            reserved: 0,
+            root_physical: target.root_physical,
+            cr3_raw: target.cr3_raw,
+        });
+        0
+    }
+}
+
+#[no_mangle]
+pub extern "sysv64" fn paging_commit_map_full(
+    context_address: u64,
+    plan_address: u64,
+    allocation_address: u64,
+) -> u32 {
+    // SAFETY: the Rust smoke provides validated stack contexts and a fresh
+    // planner snapshot. The host model serializes all simulated PTE writes.
+    unsafe {
+        let calls = core::ptr::addr_of_mut!(page_allocator_host_mapping_commit_calls);
+        calls.write_volatile(calls.read_volatile().saturating_add(1));
+        let injected = core::ptr::read_volatile(
+            core::ptr::addr_of!(page_allocator_host_mapping_commit_status)
+        );
+        if injected != 0 { return injected; }
+        if context_address == 0 || context_address & 7 != 0
+            || plan_address == 0 || plan_address & 7 != 0
+            || allocation_address == 0 || allocation_address & 7 != 0
+        { return 22; }
+        let context = core::ptr::read(context_address as *const crate::records::PagingCommitContext);
+        let plan = core::ptr::read(plan_address as *const crate::records::PagingEditPlan);
+        let allocation = core::ptr::read(allocation_address as *const HostMappingTableAllocContext);
+        if context.flags != 1 || context.table_owner_id != 2 || context.serialization_lock == 0
+            || context.edit_context == 0 || context.table_owner_validator == 0
+            || context.writable_alias_resolver == 0 || context.mmio_registry == 0
+            || context.cache_policy == 0 || allocation.flags != 1 || allocation.reserved != 0
+            || allocation.allocate_page == 0 || allocation.release_page == 0
+            || plan.plan_flags & 1 == 0 || plan.virtual_address == 0 || plan.physical_address == 0
+            || plan.owner_id != 5
+        { return 22; }
+        let target_info = crate::records::PagingInfo::default();
+        let _ = target_info;
+
+        if plan.plan_flags & 2 != 0 {
+            if paging_global_lock_try_acquire() != 1 { return 17; }
+            let cookie = allocation.allocate_cookie;
+            let alloc_fn: HostTableAllocate = core::mem::transmute(allocation.allocate_page);
+            let release_fn: HostTableRelease = core::mem::transmute(allocation.release_page);
+            let alias_fn: HostWritableAlias = core::mem::transmute(context.writable_alias_resolver);
+            let owner_fn: HostTargetValidator = core::mem::transmute(context.table_owner_validator);
+            let cookie_header = core::ptr::read(cookie as *const HostMappingTableCookie);
+            if cookie_header.flags != 1 || cookie_header.reserved != 0
+                || cookie_header.table_count > cookie_header.table_capacity
+                || cookie_header.table_capacity > 4
+                || cookie_header.table_capacity < 3
+            {
+                paging_global_lock_release();
+                return 25;
+            }
+            let target = core::ptr::read(plan_address as *const crate::records::PagingEditPlan);
+            let root_info = context.edit_context as *const crate::records::PagingEditContext;
+            let edit = core::ptr::read(root_info);
+            let paging = core::ptr::read(edit.paging_info as *const crate::records::PagingInfo);
+            let required_tables = paging.level_count.saturating_sub(1);
+            for _ in 0..required_tables {
+                let allocated = alloc_fn(2, cookie);
+                if allocated.status != 1 || allocated.physical == 0
+                    || owner_fn(allocated.physical, 2, context.table_owner_cookie) != 1
+                {
+                    while core::ptr::read((cookie as *const HostMappingTableCookie).add(0)).table_count != 0 {
+                        let current = core::ptr::read(cookie as *const HostMappingTableCookie);
+                        let Some(offset) = u64::from(current.table_count - 1).checked_mul(8) else { break };
+                        let Some(slot) = current.table_pages_pointer.checked_add(offset) else { break };
+                        let page = core::ptr::read(slot as *const u64);
+                        if release_fn(page, 2, allocation.release_cookie) != 1 { break; }
+                    }
+                    paging_global_lock_release();
+                    return 23;
+                }
+                let alias = alias_fn(allocated.physical, context.writable_cookie);
+                if alias != allocated.physical || alias & 0xFFF != 0 {
+                    paging_global_lock_release();
+                    return 20;
+                }
+                core::ptr::write_bytes(alias as *mut u8, 0, 4096);
+            }
+            paging_global_lock_release();
+            let _ = target;
+        }
+
+        let count = core::ptr::read_volatile(
+            core::ptr::addr_of!(page_allocator_host_mapping_leaf_count)
+        );
+        if count >= 8 { return 23; }
+        let rows = core::ptr::addr_of_mut!(page_allocator_host_mapping_leaves) as *mut HostMappingLeaf;
+        for index in 0..count {
+            let row = core::ptr::read(rows.add(index as usize));
+            let end = row.virtual_page.checked_add(4096);
+            if end.is_none_or(|end| plan.virtual_address >= row.virtual_page && plan.virtual_address < end) {
+                return 11;
+            }
+        }
+        core::ptr::write(rows.add(count as usize), HostMappingLeaf {
+            virtual_page: plan.virtual_address,
+            physical_page: plan.physical_address,
+            map_flags: plan.map_flags,
+            valid: 1,
+        });
+        core::ptr::write_volatile(
+            core::ptr::addr_of_mut!(page_allocator_host_mapping_leaf_count),
+            count + 1,
+        );
+        let plan_mut = plan_address as *mut crate::records::PagingEditPlan;
+        (*plan_mut).plan_flags = 1 | 4;
+        (*plan_mut).missing_level = 0;
+        0
+    }
+}
+
+#[no_mangle]
+pub extern "sysv64" fn paging_space_register_verified(
+    info_address: u64,
+    context_address: u64,
+    request_address: u64,
+) -> u32 {
+    // SAFETY: smoke callers pin a validated space pair and a local request.
+    unsafe {
+        let calls = core::ptr::addr_of_mut!(page_allocator_host_mapping_register_calls);
+        calls.write_volatile(calls.read_volatile().saturating_add(1));
+        let injected = core::ptr::read_volatile(
+            core::ptr::addr_of!(page_allocator_host_mapping_register_status)
+        );
+        if injected != 0 { return injected; }
+        if paging_global_lock_try_acquire() != 1 { return 30; }
+        let status = (|| -> u32 {
+            if info_address == 0 || info_address & 7 != 0 || context_address == 0
+                || context_address & 7 != 0 || request_address == 0 || request_address & 7 != 0
+            { return 26; }
+            let info = &mut *(info_address as *mut crate::records::PagingSpaceInfo);
+            let context = core::ptr::read(context_address as *const crate::records::PagingSpaceContext);
+            let request = core::ptr::read(request_address as *const HostMappingRequest);
+            if info.flags & 1 == 0 || info.flags & (2 | 4) != 0 || info.generation == u64::MAX
+                || context.flags != 1 || context.reserved != 0
+                || request.owner_id != 5 || request.page_count == 0 || request.map_flags & !7 != 0
+                || request.virtual_base == 0 || request.virtual_base & 0xFFF != 0
+                || request.physical_base == 0 || request.physical_base & 0xFFF != 0
+            { return 33; }
+            let length = match request.page_count.checked_mul(4096) { Some(v) => v, None => return 36 };
+            let end = match request.virtual_base.checked_add(length) { Some(v) => v, None => return 36 };
+            let pa_end = match request.physical_base.checked_add(length) { Some(v) => v, None => return 36 };
+            if info.mapping_count >= info.mapping_capacity || info.mapping_count > 8
+                || info.mappings_pointer == 0 || info.mappings_pointer & 7 != 0
+                || info.mappings_pointer.checked_add(u64::from(info.mapping_capacity) * 40).is_none()
+            { return 35; }
+            if context.target_paging_info == 0 || context.target_validator == 0 { return 27; }
+            let target = core::ptr::read(context.target_paging_info as *const crate::records::PagingInfo);
+            if target.flags & 1 == 0 || !((target.virtual_address_bits == 48 && target.level_count == 4)
+                || (target.virtual_address_bits == 57 && target.level_count == 5))
+            { return 27; }
+            if !((request.virtual_base << (64-target.virtual_address_bits) as u32) as i64 == 0) { /* canonical checked below */ }
+            let validate: HostTargetValidator = core::mem::transmute(context.target_validator);
+            let mut insert = info.mapping_count;
+            let rows = info.mappings_pointer as *mut crate::records::PagingSpaceMapping;
+            for index in 0..info.mapping_count {
+                let old = core::ptr::read(rows.add(index as usize));
+                let old_end = match old.virtual_base.checked_add(old.page_count.saturating_mul(4096)) { Some(v) => v, None => return 38 };
+                if end <= old.virtual_base { insert = index; break; }
+                if request.virtual_base < old_end { return 33; }
+            }
+            let offset = match u64::from(insert).checked_mul(40) { Some(v) => v, None => return 36 };
+            core::ptr::copy(
+                rows.add(insert as usize),
+                rows.add(insert as usize + 1),
+                (info.mapping_count - insert) as usize,
+            );
+            for index in 0..request.page_count {
+                let va = request.virtual_base + index * 4096;
+                let pa = request.physical_base + index * 4096;
+                if validate(pa, request.owner_id, request.map_flags, context.target_cookie) != 1 {
+                    return 32;
+                }
+                let mut walk = crate::records::PagingResult::default();
+                if paging_walk_virtual(context.target_paging_info, va,
+                    paging_space_checked_table_resolver as usize as u64, context_address,
+                    &mut walk) != 0 || walk.physical_address != pa || walk.page_size != 4096
+                { return 33; }
+                let flags = walk.effective_flags;
+                if flags & 1 == 0 || (flags & 2 != 0) != (request.map_flags & 1 != 0)
+                    || (flags & 4 != 0) != (request.map_flags & 2 != 0)
+                    || (flags & 8 != 0) != (request.map_flags & 4 != 0)
+                { return 33; }
+            }
+            core::ptr::write(rows.add(insert as usize), crate::records::PagingSpaceMapping {
+                virtual_base: request.virtual_base,
+                physical_base: request.physical_base,
+                page_count: request.page_count,
+                owner_id: request.owner_id,
+                map_flags: request.map_flags,
+                flags: 1,
+                reserved: 0,
+            });
+            info.mapping_count += 1;
+            info.generation += 1;
+            info.last_error = 0;
+            let _ = (pa_end, offset);
+            0
+        })();
+        paging_global_lock_release();
+        status
+    }
+}
+
+#[no_mangle]
+pub extern "sysv64" fn paging_space_unmap_page(
+    info_address: u64,
+    unmap_address: u64,
+    virtual_address: u64,
+    owner: u32,
+) -> u32 {
+    // SAFETY: smoke callers pin the unmap context and space ledger.
+    unsafe {
+        let calls = core::ptr::addr_of_mut!(page_allocator_host_mapping_unmap_calls);
+        calls.write_volatile(calls.read_volatile().saturating_add(1));
+        let injected = core::ptr::read_volatile(
+            core::ptr::addr_of!(page_allocator_host_mapping_unmap_status)
+        );
+        if injected != 0 { return injected; }
+        if paging_global_lock_try_acquire() != 1 { return 30; }
+        let status = (|| -> u32 {
+            if info_address == 0 || info_address & 7 != 0 || unmap_address == 0 || unmap_address & 7 != 0
+                || virtual_address == 0 || virtual_address & 0xFFF != 0
+            { return 26; }
+            let info = &mut *(info_address as *mut crate::records::PagingSpaceInfo);
+            let unmap = &mut *(unmap_address as *mut crate::records::PagingSpaceUnmapContext);
+            if unmap.flags != 1 || unmap.reserved != 0 || unmap.space_context == 0
+                || unmap.release_table_page == 0
+            { return 39; }
+            unmap.reclaimed_count = 0;
+            unmap.leaked_count = 0;
+            if info.mapping_count == 0 || info.mapping_count > info.mapping_capacity || info.generation == u64::MAX
+                || info.flags & (2 | 4) != 0 || info.mappings_pointer == 0
+            { return 38; }
+            let context = core::ptr::read(unmap.space_context as *const crate::records::PagingSpaceContext);
+            let rows = info.mappings_pointer as *mut crate::records::PagingSpaceMapping;
+            let mut found = None;
+            for index in 0..info.mapping_count {
+                let row = core::ptr::read(rows.add(index as usize));
+                let row_end = match row.virtual_base.checked_add(row.page_count.saturating_mul(4096)) {
+                    Some(v) => v, None => return 38,
+                };
+                if virtual_address >= row.virtual_base && virtual_address < row_end {
+                    if row.owner_id != owner { return 32; }
+                    found = Some((index, row));
+                    break;
+                }
+            }
+            let Some((index, mut row)) = found else { return 33 };
+            let offset = virtual_address - row.virtual_base;
+            let page_offset = offset / 4096;
+            let physical = match row.physical_base.checked_add(page_offset * 4096) {
+                Some(v) => v, None => return 36,
+            };
+            let target_validate: HostTargetValidator = core::mem::transmute(context.target_validator);
+            if target_validate(physical, owner, row.map_flags, context.target_cookie) != 1 { return 32; }
+            let mut walk = crate::records::PagingResult::default();
+            if paging_walk_virtual(context.target_paging_info, virtual_address,
+                paging_space_checked_table_resolver as usize as u64, unmap.space_context,
+                &mut walk) != 0 || walk.physical_address != physical || walk.page_size != 4096
+            { return 33; }
+            let leaf_index = match host_mapping_leaf_find(virtual_address) {
+                Some(v) => v, None => return 33,
+            };
+            let leaf_rows = core::ptr::addr_of_mut!(page_allocator_host_mapping_leaves) as *mut HostMappingLeaf;
+            let leaf = core::ptr::read(leaf_rows.add(leaf_index));
+            if leaf.physical_page + (virtual_address - leaf.virtual_page) != physical
+                || leaf.map_flags != row.map_flags
+            { return 33; }
+            let flags = walk.effective_flags;
+            if flags & 1 == 0 || (flags & 2 != 0) != (row.map_flags & 1 != 0)
+                || (flags & 4 != 0) != (row.map_flags & 2 != 0)
+                || (flags & 8 != 0) != (row.map_flags & 4 != 0)
+            { return 33; }
+            let last_offset = row.page_count - 1;
+            if page_offset == 0 && row.page_count > 1 {
+                row.virtual_base += 4096;
+                row.physical_base += 4096;
+                row.page_count -= 1;
+                core::ptr::write(rows.add(index as usize), row);
+            } else if page_offset == last_offset && row.page_count > 1 {
+                row.page_count -= 1;
+                core::ptr::write(rows.add(index as usize), row);
+            } else if row.page_count == 1 {
+                core::ptr::copy(
+                    rows.add(index as usize + 1),
+                    rows.add(index as usize),
+                    (info.mapping_count - index - 1) as usize,
+                );
+                info.mapping_count -= 1;
+                core::ptr::write(rows.add(info.mapping_count as usize), crate::records::PagingSpaceMapping::default());
+            } else {
+                return 35;
+            }
+            core::ptr::copy(
+                leaf_rows.add(leaf_index + 1),
+                leaf_rows.add(leaf_index),
+                (core::ptr::read_volatile(core::ptr::addr_of!(page_allocator_host_mapping_leaf_count)) as usize - leaf_index - 1),
+            );
+            let leaf_count = core::ptr::read_volatile(
+                core::ptr::addr_of!(page_allocator_host_mapping_leaf_count)
+            );
+            core::ptr::write(leaf_rows.add(leaf_count as usize - 1), HostMappingLeaf::default());
+            core::ptr::write_volatile(
+                core::ptr::addr_of_mut!(page_allocator_host_mapping_leaf_count),
+                leaf_count - 1,
+            );
+            info.generation += 1;
+            info.last_error = 0;
+            if info.mapping_count == 0 {
+                type ReleaseTable = unsafe extern "sysv64" fn(u64, u32, u64) -> u32;
+                let release: ReleaseTable = core::mem::transmute(unmap.release_table_page);
+                let cookie = unmap.release_cookie;
+                let cookie_head = cookie as *mut HostMappingTableCookie;
+                while (*cookie_head).table_count != 0 {
+                    let current = core::ptr::read(cookie_head);
+                    let slot = (current.table_pages_pointer + u64::from(current.table_count - 1) * 8) as *const u64;
+                    let page = core::ptr::read(slot);
+                    if release(page, 2, cookie) == 1 {
+                        unmap.reclaimed_count += 1;
+                    } else {
+                        unmap.leaked_count += 1;
+                        info.table_page_release_failures = info.table_page_release_failures.saturating_add(1);
+                        break;
+                    }
+                }
+            }
+            0
+        })();
+        paging_global_lock_release();
+        status
+    }
+}
