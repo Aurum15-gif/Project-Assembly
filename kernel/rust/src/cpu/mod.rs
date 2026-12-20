@@ -2,6 +2,7 @@
 
 pub mod ap_local_cache;
 pub mod ap_resources_allocate;
+pub mod ap_resources_bind;
 pub mod ap_trampoline_prepare;
 pub mod ap_trampoline_validate;
 pub mod apic;
