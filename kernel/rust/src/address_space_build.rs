@@ -47,7 +47,9 @@ const LARGE_PAGE_SIZE_1G: u64 = 1024 * 1024 * 1024;
 const ADDRESS_SPACE_BUILD_ERROR_INPUT: u32 = 1;
 const ADDRESS_SPACE_BUILD_ERROR_VERIFY: u32 = 9;
 const ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR: u32 = 11;
+const ADDRESS_SPACE_BUILD_ERROR_GENERATION: u32 = 7;
 const ADDRESS_SPACE_BUILD_ERROR_STALE: u32 = 14;
+const ADDRESS_SPACE_BUILD_ERROR_ROOT_REGISTRY: u32 = 15;
 const ADDRESS_SPACE_BUILD_ERROR_CPU_MODE: u32 = 16;
 const ADDRESS_SPACE_BUILD_ERROR_TRANSITION_LOCK: u32 = 17;
 const ADDRESS_SPACE_BUILD_ERROR_TRANSITION_REGISTRY: u32 = 18;
@@ -222,6 +224,7 @@ unsafe extern "sysv64" {
     fn paging_global_lock_try_acquire() -> u32;
     fn paging_global_lock_release();
     fn paging_root_set_validate_locked(set: u64) -> u32;
+    fn paging_root_set_register_inactive(set: u64, source: u64) -> u32;
 }
 
 #[derive(Clone, Copy, Default)]
@@ -262,6 +265,12 @@ trait TransitionPreconditionsPlatform: TransitionDescriptorPlatform {
     fn lock_release(&mut self);
     fn validate_root_set_locked(&mut self, root_set: u64) -> u32;
     fn verify_fault_path(&mut self, context: u64, state: u64) -> u32;
+}
+
+trait AddressSpaceSealPlatform: DirectMapRewalkPlatform {
+    fn verify_boot_mappings(&mut self, context: u64) -> u32;
+    fn verify_direct_mappings(&mut self, context: u64) -> u32;
+    fn register_inactive_root(&mut self, root_set: u64, descriptor: u64) -> u32;
 }
 
 #[cfg(not(test))]
@@ -381,6 +390,27 @@ impl TransitionPreconditionsPlatform for NativeTransitionRangePlatform {
         // SAFETY: Forwarded contract; the fault-path verifier independently
         // validates the captured transition state and all referenced records.
         unsafe { address_space_build_verify_fault_path(context, state) }
+    }
+}
+
+#[cfg(not(test))]
+impl AddressSpaceSealPlatform for NativeTransitionRangePlatform {
+    fn verify_boot_mappings(&mut self, context: u64) -> u32 {
+        // SAFETY: The seal caller keeps all boot-map, paging and range records
+        // resident for the duration of the independent rewalk.
+        unsafe { address_space_build_verify_boot_mappings(context) }
+    }
+
+    fn verify_direct_mappings(&mut self, context: u64) -> u32 {
+        // SAFETY: The seal caller keeps all direct-map, paging and range records
+        // resident for the duration of the independent rewalk.
+        unsafe { address_space_build_verify_direct_mappings(context) }
+    }
+
+    fn register_inactive_root(&mut self, root_set: u64, descriptor: u64) -> u32 {
+        // SAFETY: The root-set and source descriptor remain resident until the
+        // existing registration API has copied the descriptor into the set.
+        unsafe { paging_root_set_register_inactive(root_set, descriptor) }
     }
 }
 
@@ -2976,6 +3006,362 @@ unsafe fn verify_transition_preconditions_inner<P: TransitionPreconditionsPlatfo
     }
     set_transition_stage(24);
     0
+}
+
+
+fn seal_address_space_error(build_info_address: u64, status: u32) -> u32 {
+    if transition_record_valid(
+        build_info_address,
+        core::mem::size_of::<AddressSpaceBuildInfo>(),
+    ) {
+        // SAFETY: Every caller that publishes a seal error has already validated
+        // the writable build-info record and its complete extent.
+        unsafe {
+            let build_info = &mut *(build_info_address as *mut AddressSpaceBuildInfo);
+            build_info.last_error = status;
+        }
+    }
+    status
+}
+
+fn seal_ranges_disjoint(
+    first: u64,
+    first_length: u64,
+    second: u64,
+    second_length: u64,
+) -> bool {
+    let Some(first_end) = first.checked_add(first_length) else {
+        return false;
+    };
+    let Some(second_end) = second.checked_add(second_length) else {
+        return false;
+    };
+    first_end <= second || second_end <= first
+}
+
+/// Validate the final installers and ledger, rewalk both mapping sets, enroll
+/// the inactive root in the global inventory, and publish its generation seal.
+///
+/// # Safety
+/// The build context and all records it references must remain resident and
+/// stable. The candidate root must remain inactive until this function returns.
+unsafe fn seal_address_space_inner<P: AddressSpaceSealPlatform>(
+    platform: &mut P,
+    context_address: u64,
+) -> u32 {
+    if !transition_record_valid(
+        context_address,
+        core::mem::size_of::<AddressSpaceBuildContext>(),
+    ) {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+
+    // SAFETY: The caller's context pointer has passed alignment and extent checks.
+    let context = unsafe {
+        precondition_read::<AddressSpaceBuildContext>(context_address)
+    };
+    if context.flags != TRANSITION_BUILD_CONTEXT_VALID || context.reserved != 0 {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    if !transition_record_valid(
+        context.direct_map_context,
+        core::mem::size_of::<DirectMapInstallContext>(),
+    ) || !transition_record_valid(
+        context.boot_map_context,
+        core::mem::size_of::<BootMapContextView>(),
+    ) || !transition_record_valid(
+        context.build_info,
+        core::mem::size_of::<AddressSpaceBuildInfo>(),
+    ) {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+
+    // SAFETY: Each context and record pointer is aligned with a checked extent.
+    let direct_context = unsafe {
+        precondition_read::<DirectMapInstallContext>(context.direct_map_context)
+    };
+    let boot_context = unsafe {
+        precondition_read::<BootMapContextView>(context.boot_map_context)
+    };
+    let build_info = unsafe {
+        precondition_read::<AddressSpaceBuildInfo>(context.build_info)
+    };
+    let ready_flags = ADDRESS_SPACE_BUILD_FLAG_VALID
+        | ADDRESS_SPACE_BUILD_FLAG_STARTED
+        | ADDRESS_SPACE_BUILD_FLAG_DIRECT_OK
+        | ADDRESS_SPACE_BUILD_FLAG_BOOT_OK
+        | ADDRESS_SPACE_BUILD_FLAG_LEDGER_OK;
+    if build_info.flags != ready_flags {
+        return seal_address_space_error(context.build_info, ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE);
+    }
+
+    if !transition_record_valid(
+        direct_context.install_info,
+        core::mem::size_of::<DirectMapInstallInfo>(),
+    ) {
+        return seal_address_space_error(context.build_info, ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE);
+    }
+    // SAFETY: The direct-map install-info pointer passed aligned extent checks.
+    let direct_install = unsafe {
+        precondition_read::<DirectMapInstallInfo>(direct_context.install_info)
+    };
+    if direct_install.flags != (DIRECT_MAP_INSTALL_INFO_VALID | DIRECT_MAP_INSTALL_INFO_BUILT_INACTIVE)
+        || direct_install.last_error != 0
+        || direct_install.reserved != 0
+        || direct_install.expected_4k_leaves != direct_install.committed_4k_leaves
+        || direct_install.expected_2m_leaves != direct_install.committed_2m_leaves
+        || direct_install.committed_bytes == 0
+    {
+        return seal_address_space_error(context.build_info, ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE);
+    }
+    if direct_install.allocator_generation == 0 {
+        return seal_address_space_error(context.build_info, ADDRESS_SPACE_BUILD_ERROR_GENERATION);
+    }
+
+    if !transition_record_valid(
+        boot_context.install_info,
+        core::mem::size_of::<BootMapInstallInfoView>(),
+    ) {
+        return seal_address_space_error(context.build_info, ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE);
+    }
+    // SAFETY: The boot-map install-info view passed aligned extent checks.
+    let boot_install = unsafe {
+        precondition_read::<BootMapInstallInfoView>(boot_context.install_info)
+    };
+    if boot_install.flags != (TRANSITION_BOOT_INSTALL_VALID | TRANSITION_BOOT_INSTALL_BUILT_INACTIVE)
+        || boot_install.last_error != 0
+        || boot_install.plan_error != 0
+        || boot_install.expected_pages != boot_install.committed_pages
+        || boot_install.committed_bytes == 0
+    {
+        return seal_address_space_error(context.build_info, ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE);
+    }
+    if boot_install.allocator_generation == 0
+        || boot_install.allocator_generation < direct_install.allocator_generation
+    {
+        return seal_address_space_error(context.build_info, ADDRESS_SPACE_BUILD_ERROR_GENERATION);
+    }
+    let root_physical = direct_install.root_physical;
+    if boot_install.root_physical != root_physical {
+        return seal_address_space_error(context.build_info, ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE);
+    }
+
+    if !transition_record_valid(
+        boot_context.target_paging_info,
+        core::mem::size_of::<PagingInfo>(),
+    ) || direct_context.target_paging_info != boot_context.target_paging_info
+    {
+        return seal_address_space_error(context.build_info, ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE);
+    }
+    // SAFETY: The target paging record passed aligned extent validation.
+    let target_paging = unsafe {
+        precondition_read::<PagingInfo>(boot_context.target_paging_info)
+    };
+    if target_paging.root_physical != root_physical
+        || !transition_record_valid(
+            context.paging_space_info,
+            core::mem::size_of::<PagingSpaceInfo>(),
+        )
+    {
+        return seal_address_space_error(context.build_info, ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE);
+    }
+    // SAFETY: The paging-space record passed aligned extent validation.
+    let space_info = unsafe {
+        precondition_read::<PagingSpaceInfo>(context.paging_space_info)
+    };
+    if space_info.flags & PAGING_SPACE_FLAG_VALID == 0
+        || space_info.root_physical != root_physical
+        || space_info.mapping_count == 0
+        || build_info.root_physical != root_physical
+    {
+        return seal_address_space_error(context.build_info, ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE);
+    }
+
+    if !transition_record_valid(
+        direct_context.page_allocator_info,
+        core::mem::size_of::<PageAllocatorInfo>(),
+    ) || direct_context.page_allocator_info != boot_context.page_allocator_info
+    {
+        return seal_address_space_error(context.build_info, ADDRESS_SPACE_BUILD_ERROR_GENERATION);
+    }
+    // SAFETY: The matching allocator record passed aligned extent validation.
+    let allocator = unsafe {
+        precondition_read::<PageAllocatorInfo>(direct_context.page_allocator_info)
+    };
+    if allocator.generation == 0 || allocator.generation < boot_install.allocator_generation {
+        return seal_address_space_error(context.build_info, ADDRESS_SPACE_BUILD_ERROR_GENERATION);
+    }
+
+    // Keep the same order as the assembly contract: boot-map translations
+    // first, then every allocator-RAM direct-map leaf.
+    let boot_status = platform.verify_boot_mappings(context_address);
+    if boot_status != 0 {
+        return seal_address_space_error(context.build_info, boot_status);
+    }
+    let direct_status = platform.verify_direct_mappings(context_address);
+    if direct_status != 0 {
+        return seal_address_space_error(context.build_info, direct_status);
+    }
+
+    if !transition_record_valid(
+        context.root_set,
+        core::mem::size_of::<PagingRootSetInfo>(),
+    ) || !transition_record_valid(
+        context.root_descriptor,
+        core::mem::size_of::<PagingRootDescriptor>(),
+    ) || !transition_record_valid(
+        context.paging_space_context,
+        core::mem::size_of::<PagingSpaceContext>(),
+    ) {
+        return seal_address_space_error(context.build_info, ADDRESS_SPACE_BUILD_ERROR_ROOT_REGISTRY);
+    }
+
+    let descriptor_address = context.root_descriptor;
+    // SAFETY: The paging-space context has a checked aligned extent.
+    let space_context = unsafe {
+        precondition_read::<PagingSpaceContext>(context.paging_space_context)
+    };
+    if !seal_ranges_disjoint(
+        descriptor_address,
+        core::mem::size_of::<PagingRootDescriptor>() as u64,
+        context_address,
+        core::mem::size_of::<AddressSpaceBuildContext>() as u64,
+    ) || !seal_ranges_disjoint(
+        descriptor_address,
+        core::mem::size_of::<PagingRootDescriptor>() as u64,
+        context.paging_space_context,
+        core::mem::size_of::<PagingSpaceContext>() as u64,
+    ) {
+        return seal_address_space_error(context.build_info, ADDRESS_SPACE_BUILD_ERROR_ROOT_REGISTRY);
+    }
+
+    // SAFETY: The scratch descriptor is writable, aligned and disjoint from
+    // both caller-owned contexts. It is copied before this routine returns.
+    unsafe {
+        core::ptr::write(
+            descriptor_address as *mut PagingRootDescriptor,
+            PagingRootDescriptor {
+                paging_info: space_context.target_paging_info,
+                table_resolver: space_context.table_resolver,
+                resolver_cookie: space_context.resolver_cookie,
+                table_owner_validator: space_context.table_owner_validator,
+                owner_cookie: space_context.table_owner_cookie,
+                flags: TRANSITION_ROOT_FLAG_VALID | TRANSITION_ROOT_FLAG_INACTIVE,
+                reserved: 0,
+            },
+        );
+    }
+
+    // SAFETY: The root-set record has a validated extent; its descriptor array
+    // is checked for alignment, capacity and overflow before individual reads.
+    let root_set = unsafe {
+        precondition_read::<PagingRootSetInfo>(context.root_set)
+    };
+    if root_set.flags != TRANSITION_ROOT_SET_FLAGS
+        || root_set.reserved0 != 0
+        || root_set.reserved1 != 0
+        || root_set.generation == 0
+        || root_set.count > root_set.capacity
+        || root_set.capacity > PAGING_ROOT_SET_MAX_ROOTS
+        || root_set.count > PAGING_ROOT_SET_MAX_ROOTS
+        || root_set.roots_pointer == 0
+        || root_set.roots_pointer & 7 != 0
+    {
+        return seal_address_space_error(context.build_info, ADDRESS_SPACE_BUILD_ERROR_ROOT_REGISTRY);
+    }
+    let Some(array_bytes) = u64::from(root_set.capacity)
+        .checked_mul(core::mem::size_of::<PagingRootDescriptor>() as u64)
+    else {
+        return seal_address_space_error(context.build_info, ADDRESS_SPACE_BUILD_ERROR_ROOT_REGISTRY);
+    };
+    if root_set.roots_pointer.checked_add(array_bytes).is_none() {
+        return seal_address_space_error(context.build_info, ADDRESS_SPACE_BUILD_ERROR_ROOT_REGISTRY);
+    }
+
+    let target_address = space_context.target_paging_info;
+    let mut index = 0u32;
+    let mut already_registered = false;
+    while index < root_set.count {
+        let Some(offset) = u64::from(index)
+            .checked_mul(core::mem::size_of::<PagingRootDescriptor>() as u64)
+        else {
+            return seal_address_space_error(context.build_info, ADDRESS_SPACE_BUILD_ERROR_ROOT_REGISTRY);
+        };
+        let Some(entry_address) = root_set.roots_pointer.checked_add(offset) else {
+            return seal_address_space_error(context.build_info, ADDRESS_SPACE_BUILD_ERROR_ROOT_REGISTRY);
+        };
+        let Some(entry_end) = entry_address.checked_add(core::mem::size_of::<PagingRootDescriptor>() as u64) else {
+            return seal_address_space_error(context.build_info, ADDRESS_SPACE_BUILD_ERROR_ROOT_REGISTRY);
+        };
+        let array_end = root_set.roots_pointer + array_bytes;
+        if entry_end > array_end {
+            return seal_address_space_error(context.build_info, ADDRESS_SPACE_BUILD_ERROR_ROOT_REGISTRY);
+        }
+        // SAFETY: The entry address is inside the checked root descriptor array.
+        let entry = unsafe {
+            precondition_read::<PagingRootDescriptor>(entry_address)
+        };
+        if !transition_record_valid(
+            entry.paging_info,
+            core::mem::size_of::<PagingInfo>(),
+        ) {
+            return seal_address_space_error(context.build_info, ADDRESS_SPACE_BUILD_ERROR_ROOT_REGISTRY);
+        }
+
+        if entry.paging_info == target_address {
+            if entry.table_resolver != space_context.table_resolver
+                || entry.resolver_cookie != space_context.resolver_cookie
+                || entry.table_owner_validator != space_context.table_owner_validator
+                || entry.owner_cookie != space_context.table_owner_cookie
+                || entry.flags != (TRANSITION_ROOT_FLAG_VALID | TRANSITION_ROOT_FLAG_INACTIVE)
+                || entry.reserved != 0
+            {
+                return seal_address_space_error(context.build_info, ADDRESS_SPACE_BUILD_ERROR_ROOT_REGISTRY);
+            }
+            already_registered = true;
+        } else {
+            // SAFETY: This entry's paging_info passed alignment and extent checks.
+            let other_paging = unsafe {
+                precondition_read::<PagingInfo>(entry.paging_info)
+            };
+            if other_paging.root_physical == root_physical {
+                return seal_address_space_error(context.build_info, ADDRESS_SPACE_BUILD_ERROR_ROOT_REGISTRY);
+            }
+        }
+        index += 1;
+    }
+
+    if !already_registered
+        && platform.register_inactive_root(context.root_set, descriptor_address) != 0
+    {
+        return seal_address_space_error(context.build_info, ADDRESS_SPACE_BUILD_ERROR_ROOT_REGISTRY);
+    }
+
+    // The allocator's current generation is the seal. The boot/direct installer
+    // generations are lower bounds because ledger registration can allocate
+    // additional page-table pages after either installer commits.
+    // SAFETY: The build-info record is caller-owned, writable and was validated.
+    unsafe {
+        let info = &mut *(context.build_info as *mut AddressSpaceBuildInfo);
+        info.sealed_generation = allocator.generation;
+        info.flags |= ADDRESS_SPACE_BUILD_FLAG_SEALED;
+    }
+    0
+}
+
+/// Finalize a verified inactive root, enroll it in the global inventory, and
+/// publish the final allocator generation without activating CR3.
+///
+/// # Safety
+/// All build, installer, paging-space, allocator and root-set records must
+/// remain resident and stable until this routine returns.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn address_space_build_seal(context: u64) -> u32 {
+    let mut platform = NativeTransitionRangePlatform;
+    // SAFETY: Forwarded caller contract; only the caller-owned root descriptor
+    // scratch and final build-info seal fields are mutated.
+    unsafe { seal_address_space_inner(&mut platform, context) }
 }
 
 #[cfg(test)]
