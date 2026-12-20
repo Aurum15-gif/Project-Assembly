@@ -401,6 +401,17 @@ mod tests {
     }
 
     #[test]
+    fn first_mapping_in_empty_root_reports_the_root_level() {
+        let mut w = world();
+        w.tables[0].0[idx(4)] = 0;
+        let (status, p) = run(&w, &mut fake(), 0x55_5000, MAP_FLAG_WRITE | MAP_FLAG_NX);
+        assert_eq!(status, 0);
+        assert_eq!(p.plan_flags, PLAN_FLAG_VALID | PLAN_FLAG_MISSING);
+        assert_eq!(p.missing_level, w.info.level_count);
+        assert_eq!(p.parent_table_physical, w.info.root_physical);
+    }
+
+    #[test]
     fn plans_a_missing_path_with_all_indices() {
         let w = world();
         let (status, p) = run(&w, &mut fake(), 0x55_5000, MAP_FLAG_WRITE | MAP_FLAG_NX);

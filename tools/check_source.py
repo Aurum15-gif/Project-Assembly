@@ -19,7 +19,6 @@ APIC_INFO = (ROOT / "include/apic_info.inc").read_text()
 MEMORY_MAP = (ROOT / "kernel/rust/src/firmware/inventory.rs").read_text()
 MEMORY_INFO = (ROOT / "include/memory_info.inc").read_text()
 PAGE_ALLOCATOR_INFO = (ROOT / "include/page_allocator.inc").read_text()
-PAGE_ALLOCATOR = (ROOT / "kernel/mm/page_allocator.asm").read_text()
 PAGE_ACCESS_INFO = (ROOT / "include/page_access.inc").read_text()
 DIRECT_MAP_INFO = (ROOT / "include/direct_map.inc").read_text()
 DIRECT_MAP_INSTALL_INFO = (ROOT / "include/direct_map_install.inc").read_text()
@@ -354,44 +353,49 @@ if "madt_info_record:" not in KERNEL or "resb MADT_INFO_size" not in KERNEL:
     raise AssertionError("MADT summary record is not reserved in kernel BSS")
 
 
-# The bounded page allocator initializes only kernel-owned metadata from the
-# validated usable-range plan. Its claim path removes pages from free extents
-# and appends an owner extent, without touching physical page contents.
-for token in (
-    "GLOBAL page_allocator_init", "GLOBAL page_allocator_claim", "GLOBAL page_allocator_release",
-    "PAGE_ALLOCATOR_FLAG_VALID", "PAGE_ALLOCATOR_INFO.free_ranges_pointer",
-    "PAGE_ALLOCATOR_INFO.owners_pointer", "PAGE_ALLOCATOR_INFO.total_pages",
-    "PAGE_ALLOCATOR_INFO.free_pages", "PAGE_ALLOCATOR_INFO.owned_pages",
-    "PAGE_FREE_RANGE.base", "PAGE_FREE_RANGE.page_count",
-    "PAGE_OWNER_RANGE.base", "PAGE_OWNER_RANGE.page_count",
-    "PAGE_OWNER_RANGE.owner_id", "PAGE_OWNER_FLAG_VALID",
-    ".claim_trim_left", ".claim_check_right_edge", ".claim_split",
-    ".claim_append_owner", "PAGE_ALLOCATOR_ERROR_NOT_FREE",
-    "PAGE_ALLOCATOR_ERROR_CAPACITY", "PAGE_ALLOCATOR_ERROR_LEDGER",
-    ".release_validate_owners", ".release_fail_owner_mismatch",
-    ".release_free_merge_both", ".release_free_merge_next",
-    ".release_owner_split", "PAGE_ALLOCATOR_ERROR_NOT_OWNED",
-    "PAGE_ALLOCATOR_ERROR_OWNER_MISMATCH", "rep movsq",
-):
-    if token not in PAGE_ALLOCATOR:
-        raise AssertionError(f"Physical page allocator is missing: {token}")
-for token in (
-    "%if PAGE_FREE_RANGE_size != 16", "%if PAGE_OWNER_RANGE_size != 24",
-    "%if PAGE_ALLOCATOR_INFO_size != 72",
-    "%define PAGE_ALLOCATOR_MAX_FREE_RANGES 1024",
-    "%define PAGE_ALLOCATOR_MAX_OWNERS      256",
-    "PAGE_ALLOCATOR_ERROR_INPUT", "PAGE_ALLOCATOR_ERROR_OVERFLOW",
-):
-    if token not in PAGE_ALLOCATOR_INFO:
-        raise AssertionError(f"Page allocator ABI/limit is missing: {token}")
-if "kernel/mm/page_allocator.asm" not in BUILD or "kernel-page-allocator.o" not in BUILD:
-    raise AssertionError("Physical page allocator module is not part of the kernel build")
+# The physical page allocator and all allocator-owned mapping callbacks are Rust.
+# NASM keeps only the shared records in include/page_allocator.inc and imports
+# the Rust ABI at call sites.
+allocator_rust = {
+    "init": (ROOT / "kernel/rust/src/mm/allocator_init.rs").read_text(encoding="utf-8"),
+    "claim": (ROOT / "kernel/rust/src/mm/allocator_claim.rs").read_text(encoding="utf-8"),
+    "owners": (ROOT / "kernel/rust/src/mm/allocator_owner_validation.rs").read_text(encoding="utf-8"),
+    "mapping": (ROOT / "kernel/rust/src/mm/allocator_mapping.rs").read_text(encoding="utf-8"),
+    "tables": (ROOT / "kernel/rust/src/mm/allocator_tables.rs").read_text(encoding="utf-8"),
+}
+allocator_symbols = {
+    "page_allocator_init": "init",
+    "page_allocator_claim": "claim",
+    "page_allocator_allocate": "claim",
+    "page_allocator_release": "claim",
+    "page_allocator_runtime_smoke": "claim",
+    "page_allocator_validate_table_owner": "owners",
+    "page_allocator_validate_table_owner_claim": "owners",
+    "page_allocator_validate_mapping_owner": "owners",
+    "page_allocator_validate_mapping_owner_claim": "owners",
+    "page_allocator_mapping_resolve_writable_alias": "mapping",
+    "page_allocator_mapping_resolve_direct_alias": "mapping",
+    "page_allocator_mapping_resolve_direct_alias_one": "mapping",
+    "page_allocator_mapping_refresh_access": "mapping",
+    "page_allocator_inactive_root_smoke": "mapping",
+    "page_allocator_inactive_mapping_smoke": "mapping",
+    "page_allocator_mapping_table_allocate": "tables",
+    "page_allocator_mapping_table_release": "tables",
+    "page_allocator_process_root_release": "tables",
+}
+for symbol, module_name in allocator_symbols.items():
+    if f'pub unsafe extern "sysv64" fn {symbol}(' not in allocator_rust[module_name]:
+        raise AssertionError(f"Rust allocator ABI export is missing {symbol}")
+if "page_allocator_inactive_mapping_data_base" not in allocator_rust["mapping"]:
+    raise AssertionError("Rust allocator mapping diagnostic state word is missing")
+if "kernel/mm/page_allocator.asm" in BUILD or "kernel-page-allocator.o" in BUILD:
+    raise AssertionError("The retired NASM page allocator must not be assembled or linked")
 if "extern page_allocator_init" not in KERNEL or "call page_allocator_init" not in KERNEL:
     raise AssertionError("Kernel startup does not initialize page allocator metadata")
 if KERNEL.index("call memory_map_plan_usable") > KERNEL.index("call page_allocator_init"):
     raise AssertionError("Page allocator metadata must initialize after the usable-range plan")
 for token in (
-    "%include \"include/page_allocator.inc\"",
+    '%include "include/page_allocator.inc"',
     "page_allocator_info_record:", "resb PAGE_ALLOCATOR_INFO_size",
     "page_allocator_free_ranges:",
     "PAGE_ALLOCATOR_MAX_FREE_RANGES * PAGE_FREE_RANGE_size",
@@ -401,51 +405,40 @@ for token in (
 ):
     if token not in KERNEL:
         raise AssertionError(f"Page allocator startup/BSS integration is missing: {token}")
-if "kernel/mm/page_allocator.asm" not in BUILD:
-    raise AssertionError("Page allocator source is not assembled")
-allocator_code = "\n".join(line.split(";", 1)[0] for line in PAGE_ALLOCATOR.splitlines())
-if "GLOBAL page_allocator_allocate" not in PAGE_ALLOCATOR:
-    raise AssertionError("Aligned contiguous page-allocation API is missing")
-claim_body = allocator_code.split("page_allocator_claim:", 1)[1].split("page_allocator_allocate:", 1)[0]
-allocate_body = allocator_code.split("page_allocator_allocate:", 1)[1].split("page_allocator_release:", 1)[0]
-release_body = allocator_code.split("page_allocator_release:", 1)[1].split("GLOBAL page_allocator_runtime_smoke", 1)[0]
-for name, body in (("claim", claim_body), ("allocate", allocate_body), ("release", release_body)):
-    if re.search(r"\[[^]]*\br12\b", body):
-        raise AssertionError(f"Page {name}s must treat requested physical metadata as a number, not dereference it")
+for token in (
+    "%if PAGE_FREE_RANGE_size != 16", "%if PAGE_OWNER_RANGE_size != 24",
+    "%if PAGE_ALLOCATOR_INFO_size != 72",
+    "%define PAGE_ALLOCATOR_MAX_FREE_RANGES 1024",
+    "%define PAGE_ALLOCATOR_MAX_OWNERS      256",
+    "PAGE_ALLOCATOR_ERROR_INPUT", "PAGE_ALLOCATOR_ERROR_OVERFLOW",
+    "PAGE_ALLOCATOR_ERROR_NOT_OWNED", "PAGE_ALLOCATOR_ERROR_OWNER_MISMATCH",
+):
+    if token not in PAGE_ALLOCATOR_INFO:
+        raise AssertionError(f"Page allocator ABI/limit is missing: {token}")
 for token in (
     "paging_global_lock_is_owned",
     "paging_smp_reclamation_allowed",
-    "call page_allocator_claim",
-    "PAGE_ALLOCATOR_INFO.free_ranges_pointer",
-    "PAGE_ALLOCATOR_INFO.free_pages",
-    "PAGE_ALLOCATOR_INFO.owned_pages",
-    "PAGE_ALLOCATOR_PAGE_SHIFT",
-    "PAGE_ALLOCATOR_ERROR_NOT_FREE",
+    "free_sum != info.free_pages",
+    "owner_sum != info.owned_pages",
+    "page_allocator_claim(info_address, base, pages, owner_id)",
+    "page_allocator_release(info_address, output, 2, OWNER_GENERIC)",
 ):
-    if token not in allocate_body:
-        raise AssertionError(f"Aligned page allocation contract is missing {token}")
-if not (allocate_body.index("call paging_global_lock_is_owned")
-        < allocate_body.index("call paging_smp_reclamation_allowed")
-        < allocate_body.index(".alloc_scan_free:")
-        < allocate_body.index("call page_allocator_claim")
-        < allocate_body.index("mov [r15], rax")):
-    raise AssertionError("Allocation must hold the lock, scan, claim, and only then publish the physical base")
-if "rep stos" in allocate_body or "rep mov" in allocate_body:
-    raise AssertionError("Physical page allocation must not touch the allocated page contents")
-if not re.search(r"std\s+rep movsq\s+cld", claim_body):
-    raise AssertionError("Interior free-range shifts must copy backward and restore the direction flag")
-if not re.search(r"std\s+rep movsq\s+cld", release_body):
-    raise AssertionError("Release split shifts must copy backward and restore the direction flag")
-for token in ("PAGE_ALLOCATOR_ERROR_NOT_OWNED", "PAGE_ALLOCATOR_ERROR_OWNER_MISMATCH"):
-    if token not in PAGE_ALLOCATOR_INFO:
-        raise AssertionError(f"Release ownership failure code is missing: {token}")
-for forbidden in (r"\bmov\s+cr[0-4]", r"\binvlpg\b", r"\bwrmsr\b"):
-    if re.search(forbidden, allocator_code, re.IGNORECASE):
-        raise AssertionError(f"Metadata allocator modifies machine state: {forbidden}")
+    if token not in allocator_rust["claim"]:
+        raise AssertionError(f"Rust allocator transaction invariant is missing: {token}")
+for token in (
+    "page_access_init(",
+    "page_access_register_verified(",
+    "paging_walk_virtual(",
+    "cache_policy_range_is_wb(",
+    "paging_space_register_verified(",
+    "paging_space_unmap_page(",
+):
+    if token not in allocator_rust["mapping"]:
+        raise AssertionError(f"Rust allocator mapping service is missing: {token}")
 if "tools/test_page_allocator.py" not in (ROOT / "Makefile").read_text():
-    raise AssertionError("Page allocator reference tests are not in make check")
+    raise AssertionError("Page allocator behavior tests are not in make check")
 if "tools/test_page_allocator.py" not in (ROOT / "Makefile").read_text().split("py_compile", 1)[1]:
-    raise AssertionError("Page allocator reference tests are not bytecode-compiled")
+    raise AssertionError("Page allocator behavior tests are not bytecode-compiled")
 
 page_structs = {
     "PAGE_FREE_RANGE": (16, {"base": 0, "page_count": 8}),
@@ -882,17 +875,17 @@ print("Paging full commit: 4-KiB PTE and 2-MiB PDE leaves; allocate/zero/verify 
 # verifies existing translations, tracks owner/generation state, permits
 # bookkeeping removal only after the walker proves PTE absence, and seals an
 # inactive PCID-0 root with an explicit future flush requirement.
-access_refresh = PAGE_ALLOCATOR.split("page_allocator_mapping_refresh_access:", 1)[1].split(
-    "; M173 startup smoke", 1
-)[0]
+access_refresh = allocator_rust["mapping"].split(
+    'pub unsafe extern "sysv64" fn page_allocator_mapping_refresh_access', 1
+)[1].split("/// Resolve a physical page through the active root's inherited identity map", 1)[0]
 for token in (
-    "call page_access_init",
-    "PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.target_paging_info",
-    "PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count",
-    "PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_pages_pointer",
-    "call page_access_register_verified",
-    "cmp [r15 + PAGE_ACCESS_INFO.mapping_count], ecx",
-    "PAGE_ACCESS_INFO.allocator_generation",
+    "page_access_init(",
+    "root.target_paging_info",
+    "cookie.table_count",
+    "cookie.table_pages_pointer",
+    "page_access_register_verified(",
+    "result.mapping_count != expected",
+    "result.allocator_generation != allocator.generation",
 ):
     if token not in access_refresh:
         raise AssertionError(f"Complete page-access registry refresh is missing: {token}")

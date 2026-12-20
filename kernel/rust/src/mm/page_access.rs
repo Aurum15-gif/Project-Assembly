@@ -405,7 +405,7 @@ impl Access {
     }
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 fn record_mismatch(expected: u32, actual: u32, index: u32) {
     extern "sysv64" {
         static mut ap_trampoline_resources_init_debug_zero_expected: u32;
@@ -430,7 +430,7 @@ fn record_mismatch(expected: u32, actual: u32, index: u32) {
     }
 }
 
-#[cfg(test)]
+#[cfg(not(target_os = "none"))]
 fn record_mismatch(_: u32, _: u32, _: u32) {}
 
 unsafe fn access(addr: u64, allocator: u64, request: Mapping, register: bool) -> u32 {
