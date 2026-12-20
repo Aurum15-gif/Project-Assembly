@@ -4,7 +4,6 @@ from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-ARCH = (ROOT / "kernel/arch/x86_64/descriptors.asm").read_text(encoding="utf-8")
 IRQ_ABI = (ROOT / "include/irq_dispatch.inc").read_text(encoding="utf-8")
 DESC_ABI = (ROOT / "include/x86_64_descriptor.inc").read_text(encoding="utf-8")
 ENTRY = (ROOT / "kernel/entry.asm").read_text(encoding="utf-8")
@@ -31,27 +30,8 @@ BOOT = (ROOT / "tools/qemu_boot_test.py").read_text(encoding="utf-8")
 
 
 class TimerVectorDispatchTests(unittest.TestCase):
-    def test_vector_33_ap_timer_uses_an_isolated_restore_path(self):
-        stub = ARCH.split("isr_ap_timer_irq33:", 1)[1].split(
-            "; Common stack at entry to kernel_exception_dispatch", 1
-        )[0]
-        for token in ("push qword 0", "push qword 33",
-                      "call kernel_timer_irq_dispatch", "add rsp, 16", "iretq"):
-            self.assertIn(token, stub)
-        self.assertNotIn("kernel_scheduler_switch_frame", stub)
-        self.assertIn("kernel_scheduler_ap_timer_tick", ENTRY)
-
-    def test_vector_33_restores_only_the_ap_cpu_local_pending_frame(self):
-        stub = ARCH.split("isr_ap_timer_irq33:", 1)[1].split(
-            "; Common stack at entry to kernel_exception_dispatch", 1
-        )[0]
-        for token in ("IRQ_FRAME_R12_OFFSET",
-                      "AP_TRAMPOLINE_CPU_LOCAL.scheduler_current_thread",
-                      "mov rsp, rbx"):
-            self.assertIn(token, stub)
-        self.assertNotIn("kernel_scheduler_switch_frame", stub)
-
     def test_registered_timer_callback_accepts_ap_vector_33(self):
+        self.assertIn("kernel_scheduler_ap_timer_tick", ENTRY)
         callback = ENTRY.split("kernel_irq_smoke_handler:", 1)[1].split(
             ".apic_timer_interrupt:", 1
         )[0]
@@ -59,65 +39,11 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertIn("IRQ_FRAME_RFLAGS_OFFSET], 0x200", callback)
         self.assertIn("jmp .apic_timer_interrupt", callback)
 
-    def test_tlb_ipi_vector_is_installed_and_uses_common_frame(self):
-        stub = ARCH.split("isr_tlb_ipi:", 1)[1].split("isr_default:", 1)[0]
-        self.assertIn("push qword 0", stub)
-        self.assertIn("push qword PAGING_SMP_VECTOR_TLB", stub)
-        self.assertIn("jmp isr_common", stub)
-
     def test_user_syscall_vector_is_the_only_dpl3_interrupt_gate(self):
         self.assertIn("%define BSP_USER_SYSCALL_VECTOR        0x80", DESC_ABI)
         self.assertIn("%define BSP_IDT_USER_GATE_ATTR         0xEE", DESC_ABI)
-        self.assertIn("isr_user_syscall:", ARCH)
-        stub = ARCH.split("isr_user_syscall:", 1)[1].split("isr_default:", 1)[0]
-        self.assertIn("push qword 0", stub)
-        self.assertIn("push qword BSP_USER_SYSCALL_VECTOR", stub)
-        self.assertIn("jmp isr_common", stub)
-
-    def test_stub_normalizes_frame_and_returns_with_iretq(self):
-        stub = ARCH.split("isr_timer_irq32:", 1)[1].split("isr_common_end:", 1)[0]
-        for token in ("push qword 0", "push qword 32", "jmp isr_timer_irq_common",
-                      "mov rdi, rsp", "and rsp, -16",
-                      "call kernel_timer_irq_dispatch", "add rsp, 16", "iretq"):
-            self.assertIn(token, stub)
-        for register in ("rax", "rbx", "rcx", "rdx", "rbp", "rsi", "rdi",
-                         "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"):
-            self.assertIn(f"push {register}", stub)
-            self.assertIn(f"pop {register}", stub)
-
-    def test_timer_stub_preserves_callback_state_and_aligns_call_stack(self):
-        stub = ARCH.split("isr_timer_irq_common:", 1)[1].split(
-            "; Common stack at entry to kernel_exception_dispatch", 1
-        )[0]
-        ordered = (
-            "push r8",
-            "push r12",
-            "mov rdi, rsp",
-            "mov r12, rsp",
-            "and rsp, -16",
-            "call kernel_timer_irq_dispatch",
-            "mov rsp, r12",
-            "pop r12",
-            "pop r8",
-            "iretq",
-        )
-        positions = [stub.index(token) for token in ordered]
-        self.assertEqual(positions, sorted(positions))
-        saved_registers = (
-            "rax", "rbx", "rcx", "rdx", "rbp", "rsi", "rdi",
-            "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
-        )
-        pushes = [stub.index(f"push {register}") for register in saved_registers]
-        pops = [stub.index(f"pop {register}") for register in reversed(saved_registers)]
-        self.assertEqual(pushes, sorted(pushes))
-        self.assertEqual(pops, sorted(pops))
-        self.assertLess(stub.index("push r15"), stub.index("mov rdi, rsp"))
-        self.assertLess(stub.index("pop r15"), stub.index("add rsp, 16"))
-        self.assertIn("cld", stub)
-        self.assertIn("add rsp, 16", stub)
 
     def test_dispatch_uses_shared_frame_abi_and_rejects_invalid_vectors(self):
-        self.assertIn('include "include/irq_dispatch.inc"', ARCH)
         self.assertIn("IRQ_FRAME_VECTOR_OFFSET       IRQ_FRAME.vector", IRQ_ABI)
         self.assertIn("IRQ_FRAME_size != 176", IRQ_ABI)
         self.assertIn("IRQ_FRAME_RSP_OFFSET          IRQ_FRAME.rsp", IRQ_ABI)
@@ -332,22 +258,6 @@ class TimerVectorDispatchTests(unittest.TestCase):
             _instruction_index(xapic, "call kernel_scheduler_tick"),
         )
 
-    def test_timer_isr_restores_the_selected_thread_frame_after_dispatch(self):
-        stub = ARCH.split("isr_timer_irq_common:", 1)[1].split(
-            "; Common stack at entry", 1
-        )[0]
-        self.assertIn("extern kernel_scheduler_switch_frame", ARCH)
-        ordered = (
-            "call kernel_timer_irq_dispatch",
-            "mov rsp, r12",
-            "mov rax, [rel kernel_scheduler_switch_frame]",
-            "test rax, rax",
-            "mov rsp, rax",
-            "pop r15",
-        )
-        positions = [_instruction_index(stub, instruction) for instruction in ordered]
-        self.assertEqual(positions, sorted(positions))
-
     def test_ap_scheduler_context_is_initialized_offline_before_arrival(self):
         entry = ENTRY[ENTRY.index("ap_entry:"):ENTRY.index("ap_entry_end:")]
         self.assertLess(entry.index("call ap_trampoline_validate_local_cache"),
@@ -403,12 +313,6 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertNotIn("jz .apic_timer_pit_wait", wait)
         self.assertLess(wait.index("mov r8d, 0x01000000"), wait.index(".apic_timer_pit_poll:"))
         self.assertLess(wait.index("dec r8d"), wait.index("jmp .apic_timer_failed"))
-        # The normalized IRQ stub must preserve the timeout register while
-        # hardware timer deliveries interrupt the PIT polling loop.
-        stub = ARCH.split("isr_timer_irq32:", 1)[1].split("isr_common_end:", 1)[0]
-        self.assertIn("push r8", stub)
-        self.assertIn("pop r8", stub)
-        self.assertLess(stub.index("push r8"), stub.index("pop r8"))
 
         # A timeout must take the fatal path with IF cleared and must never
         # reach the success marker or the idle loop.

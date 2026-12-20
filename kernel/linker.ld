@@ -78,6 +78,13 @@ SECTIONS
         __bss_end = .;
     }
 
+    /* Runtime-filled TSS slot and one-past stack pointers for the BSP. */
+    gdt_tss_descriptor = gdt64 + 40;
+    privilege_stack_top = privilege_stack_bottom + 16384;
+    double_fault_stack_top = double_fault_stack_bottom + 16384;
+    nmi_stack_top = nmi_stack_bottom + 16384;
+    machine_check_stack_top = machine_check_stack_bottom + 16384;
+
     __kernel_memory_end = __bss_end;
     __kernel_memory_size = __kernel_memory_end - __image_start;
 

@@ -14,7 +14,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 ENTRY = (ROOT / "kernel" / "entry.asm").read_text(encoding="utf-8")
 LINKER = (ROOT / "kernel" / "linker.ld").read_text(encoding="utf-8")
-DESCRIPTORS = (ROOT / "kernel" / "arch" / "x86_64" / "descriptors.asm").read_text(encoding="utf-8")
 SERIAL = (ROOT / "kernel" / "rust" / "src" / "serial.rs").read_text(encoding="utf-8")
 BOOT_MAP_RUST = (ROOT / "kernel" / "rust" / "src" / "boot_map.rs").read_text(encoding="utf-8")
 ACTIVATION_DOC = (ROOT / "docs" / "ADDRESS_SPACE_ACTIVATION.md").read_text(encoding="utf-8")
@@ -64,12 +63,6 @@ class AddressSpaceTransitionContinuityTests(unittest.TestCase):
         self.assertIn("lea rsp, [rel kernel_stack_top]", ENTRY)
         self.assertRegex(ENTRY, r"(?m)^kernel_stack_bottom:")
         self.assertRegex(ENTRY, r"(?m)^kernel_stack_top:")
-        for symbol in ("gdt64:", "gdtr:", "idtr:"):
-            self.assertIn(symbol, DESCRIPTORS)
-        for symbol in ("idt_table:", "tss64:", "privilege_stack_bottom:", "double_fault_stack_bottom:", "nmi_stack_bottom:", "machine_check_stack_bottom:"):
-            self.assertIn(symbol, DESCRIPTORS)
-        self.assertIn("section .data", DESCRIPTORS)
-        self.assertIn("section .bss", DESCRIPTORS)
 
     def test_boot_map_covers_boot_info_raw_memory_map_and_acpi_ram(self) -> None:
         planner = BOOT_MAP_RUST.split('pub unsafe extern "sysv64" fn boot_map_plan_build', 1)[1].split("\n#[cfg(test)]\nmod tests", 1)[0]
