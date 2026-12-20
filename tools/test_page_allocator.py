@@ -2100,6 +2100,87 @@ def test_rust_allocator_release_transaction() -> None:
     print("Rust allocator release: coalescing, owner transforms, ledger and lock/SMP validation passed.")
 
 
+
+def test_rust_allocator_runtime_smoke_round_trip() -> None:
+    """Run the startup smoke against a live Rust allocator record and lock fixture."""
+    library = load_rust_harness()
+    assert library is not None, "the Rust host harness requires the pinned Rust toolchain"
+
+    class FreeRange(ctypes.Structure):
+        _fields_ = [("base", ctypes.c_uint64), ("pages", ctypes.c_uint64)]
+
+    class OwnerRange(ctypes.Structure):
+        _fields_ = [
+            ("base", ctypes.c_uint64), ("pages", ctypes.c_uint64),
+            ("owner_id", ctypes.c_uint32), ("flags", ctypes.c_uint32),
+        ]
+
+    class AllocatorInfo(ctypes.Structure):
+        _fields_ = [
+            ("flags", ctypes.c_uint32), ("last_error", ctypes.c_uint32),
+            ("free_count", ctypes.c_uint32), ("free_capacity", ctypes.c_uint32),
+            ("owner_count", ctypes.c_uint32), ("owner_capacity", ctypes.c_uint32),
+            ("total_pages", ctypes.c_uint64), ("free_pages", ctypes.c_uint64),
+            ("owned_pages", ctypes.c_uint64), ("free", ctypes.c_uint64),
+            ("owners", ctypes.c_uint64), ("generation", ctypes.c_uint64),
+        ]
+
+    smoke = library.page_allocator_runtime_smoke
+    smoke.argtypes = [ctypes.c_uint64]
+    smoke.restype = ctypes.c_uint32
+
+    host_if = ctypes.c_uint32.in_dll(library, "paging_smp_host_interrupts_enabled")
+    host_apic = ctypes.c_uint32.in_dll(library, "paging_smp_host_apic_id")
+    lock_available = ctypes.c_uint32.in_dll(library, "paging_guard_host_lock_available")
+    lock_owned = ctypes.c_uint32.in_dll(library, "paging_guard_host_lock_owned")
+    reclamation = ctypes.c_uint32.in_dll(library, "page_allocator_host_reclamation_allowed")
+    host_if.value = 0
+    host_apic.value = 0
+    lock_available.value = 1
+    lock_owned.value = 0
+    reclamation.value = 1
+
+    free = (FreeRange * 4)(FreeRange(0x200000, 1024))
+    owners = (OwnerRange * 4)()
+    info = AllocatorInfo(
+        flags=1, last_error=0, free_count=1, free_capacity=4,
+        owner_count=0, owner_capacity=4, total_pages=1024, free_pages=1024,
+        owned_pages=0, free=ctypes.addressof(free), owners=ctypes.addressof(owners),
+        generation=1,
+    )
+    address = ctypes.addressof(info)
+    assert smoke(address) == 0
+    assert (info.flags, info.last_error, info.free_count, info.owner_count) == (1, 0, 1, 0)
+    assert (info.free_pages, info.owned_pages, info.total_pages, info.generation) == (
+        1024, 0, 1024, 5,
+    )
+    assert (free[0].base, free[0].pages) == (0x200000, 1024)
+    assert lock_owned.value == 0
+
+    info.flags = 0
+    assert smoke(address) == 1
+    info.flags = 1
+
+    lock_available.value = 0
+    assert smoke(address) == 2
+    lock_available.value = 1
+    host_if.value = 1
+    assert smoke(address) == 2
+    host_if.value = 0
+    assert lock_owned.value == 0
+
+    free[0] = FreeRange(0x201000, 1)
+    info.free_pages = 1
+    info.total_pages = 1
+    info.last_error = 0
+    assert smoke(address) == 7
+    assert info.free_pages == 1 and info.owned_pages == 0
+    assert info.owner_count == 0 and info.generation == 5
+    assert lock_owned.value == 0
+
+    print("Rust allocator runtime smoke: lock gate, invalid request, aligned round-trip and first-fit reuse passed.")
+
+
 def main() -> None:
     test_inactive_root_smoke_contract()
     test_checked_table_walk_call_abi()
@@ -2114,6 +2195,7 @@ def main() -> None:
     test_rust_allocator_claim_transaction()
     test_rust_allocator_allocate_aligned_first_fit()
     test_rust_allocator_release_transaction()
+    test_rust_allocator_runtime_smoke_round_trip()
     test_rust_writable_identity_alias_resolver()
 
     assert "EXTERN page_allocator_claim" in PAGE_ALLOCATOR_ASM
