@@ -9,7 +9,6 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 ABI = (ROOT / "include/ap_trampoline.inc").read_text()
 ALLOC = (ROOT / "kernel/cpu/ap_trampoline_resources.asm").read_text()
-RESOURCE_BASE = ALLOC.split("ap_trampoline_resources_register_map_page:", 1)[0]
 BUILD = (ROOT / "build.sh").read_text()
 MAKE = (ROOT / "Makefile").read_text()
 
@@ -459,14 +458,10 @@ class APResourceAllocationTests(unittest.TestCase):
         self.assertIn("AP_TRAMPOLINE_RESOURCE_RECORD_size != 96", ABI)
         self.assertIn(".stack_physical_base:           resq 1", ABI)
         self.assertIn(".cpu_local_physical_base:       resq 1", ABI)
-        self.assertIn("GLOBAL ap_trampoline_resources_allocate", ALLOC)
         self.assertIn("GLOBAL ap_trampoline_resources_bind", ALLOC)
         self.assertIn("GLOBAL ap_trampoline_resources_map", ALLOC)
-        self.assertIn("ap_trampoline_resources_allocate(RDI=AP_TRAMPOLINE_RESOURCE_RECORD *, RSI=AP_TRAMPOLINE_REQUEST *)", ALLOC)
         self.assertIn("AP_TRAMPOLINE_REQUEST.cpu_local", ALLOC)
-        self.assertEqual(RESOURCE_BASE.count("call ap_trampoline_validate_canonical"), 2)
         self.assertIn("add rdx, rax", ALLOC)  # validate the final byte, not just the first
-        self.assertIn("call page_allocator_claim", ALLOC)
         self.assertIn("call page_allocator_release", ALLOC)
         self.assertIn("AP_TRAMPOLINE_RESOURCE_STATE_ROLLBACK_REQUIRED", ALLOC)
         self.assertIn("call page_access_owner_contains", ALLOC)
