@@ -7,7 +7,7 @@ const PAGING_FLAG_VALID: u32 = 1;
 const PAGING_RESULT_PRESENT: u64 = 1 << 0;
 const PAGING_RESULT_WRITABLE: u64 = 1 << 1;
 const PAGING_RESULT_USER: u64 = 1 << 2;
-const RESULT_NO_EXECUTE: u64 = 1 << 3;
+const PAGING_RESULT_NO_EXECUTE: u64 = 1 << 3;
 const PAT_SMALL_FORBIDDEN: u64 = (1 << 3) | (1 << 4) | (1 << 7);
 const PAT_LARGE_FORBIDDEN: u64 = (1 << 3) | (1 << 4) | (1 << 12);
 
