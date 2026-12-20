@@ -348,8 +348,8 @@ def test_inactive_root_smoke_contract() -> None:
     smoke = PAGE_ALLOCATOR_ASM[PAGE_ALLOCATOR_ASM.index("page_allocator_inactive_root_smoke:"):]
     assert "%if PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT_size != 104" in abi
     for token in (
-        "page_allocator_validate_table_owner:",
-        "page_allocator_validate_mapping_owner:",
+        "EXTERN page_allocator_validate_table_owner",
+        "EXTERN page_allocator_validate_mapping_owner",
     ):
         assert token in PAGE_ALLOCATOR_ASM, token
     for token in (
@@ -676,11 +676,78 @@ def test_rust_allocator_init() -> None:
     print("Rust page allocator initialization: validated plans, capacities, empty plans, and transactional rejection passed.")
 
 
+
+def test_rust_allocator_owner_validation() -> None:
+    """Exercise both Rust owner callbacks against the real page-access ledger."""
+    library = load_rust_harness()
+    assert library is not None, "the Rust host harness requires the pinned Rust toolchain"
+
+    class FreeRange(ctypes.Structure):
+        _fields_ = [("base", ctypes.c_uint64), ("pages", ctypes.c_uint64)]
+
+    class OwnerRange(ctypes.Structure):
+        _fields_ = [
+            ("base", ctypes.c_uint64), ("pages", ctypes.c_uint64),
+            ("owner_id", ctypes.c_uint32), ("flags", ctypes.c_uint32),
+        ]
+
+    class AllocatorInfo(ctypes.Structure):
+        _fields_ = [
+            ("flags", ctypes.c_uint32), ("last_error", ctypes.c_uint32),
+            ("free_count", ctypes.c_uint32), ("free_capacity", ctypes.c_uint32),
+            ("owner_count", ctypes.c_uint32), ("owner_capacity", ctypes.c_uint32),
+            ("total_pages", ctypes.c_uint64), ("free_pages", ctypes.c_uint64),
+            ("owned_pages", ctypes.c_uint64), ("free", ctypes.c_uint64),
+            ("owners", ctypes.c_uint64), ("generation", ctypes.c_uint64),
+        ]
+
+    table = library.page_allocator_validate_table_owner
+    table.argtypes = [ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64]
+    table.restype = ctypes.c_uint32
+    mapping = library.page_allocator_validate_mapping_owner
+    mapping.argtypes = [
+        ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64, ctypes.c_uint64,
+    ]
+    mapping.restype = ctypes.c_uint32
+
+    free = (FreeRange * 1)(FreeRange(0x8000, 4))
+    owners = (OwnerRange * 2)(
+        OwnerRange(0x2000, 1, 2, 1),
+        OwnerRange(0x5000, 1, 5, 1),
+    )
+    info = AllocatorInfo(
+        flags=1, free_count=1, free_capacity=1, owner_count=2,
+        owner_capacity=2, total_pages=6, free_pages=4, owned_pages=2,
+        free=ctypes.addressof(free), owners=ctypes.addressof(owners), generation=1,
+    )
+    address = ctypes.addressof(info)
+
+    assert table(0x2000, 2, address) == 1
+    assert table(0x2000, 1, address) == 0
+    assert table(0x5000, 2, address) == 0
+    assert table(0x2001, 2, address) == 0
+    assert table(U64_MAX - 0xFFF, 2, address) == 0
+    assert table(0x2000, 2, 0) == 0
+
+    assert mapping(0x5000, 5, 0xDEADBEEF, address) == 1  # map flags are intentionally ignored
+    assert mapping(0x2000, 2, 0, address) == 1
+    assert mapping(0x5000, 2, 0, address) == 0
+    assert mapping(0x5000, 0, 0, address) == 0
+    assert mapping(0x5000, 5, 0, 0) == 0
+    assert mapping(U64_MAX - 0xFFF, 5, 0, address) == 0
+
+    info.flags = 0
+    assert table(0x2000, 2, address) == 0
+    assert mapping(0x5000, 5, 0, address) == 0
+    print("Rust page allocator owner callbacks: exact owner, page bounds, overflow, and invalid-ledger checks passed.")
+
+
 def main() -> None:
     test_inactive_root_smoke_contract()
     test_checked_table_walk_call_abi()
     test_inactive_mapping_smoke_contract()
     test_rust_allocator_init()
+    test_rust_allocator_owner_validation()
     assert "GLOBAL page_allocator_allocate" in PAGE_ALLOCATOR_ASM
     allocate_start = PAGE_ALLOCATOR_ASM.index("page_allocator_allocate:")
     allocate_end = PAGE_ALLOCATOR_ASM.index("GLOBAL page_allocator_release", allocate_start)
