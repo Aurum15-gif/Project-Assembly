@@ -21,6 +21,7 @@ global idt_table
 global tss64
 global privilege_stack_top
 extern kernel_timer_irq_dispatch
+extern idt_set_gate
 global isr_ap_timer_irq33
 global isr_user_syscall
 global kernel_breakpoint_count
@@ -357,21 +358,6 @@ arch_init_ap_descriptors:
     ret
 .ap_descriptor_invalid:
     mov eax, 1
-    ret
-
-; RDI = IDT entry address, RSI = 64-bit handler address,
-; EDX = IST index (0..7). Caller-saved registers only are modified.
-idt_set_gate:
-    mov rax, rsi
-    mov [rdi], ax
-    mov word [rdi + 2], BSP_KERNEL_CS_SELECTOR
-    mov byte [rdi + 4], dl
-    mov byte [rdi + 5], BSP_IDT_INTERRUPT_GATE_ATTR
-    shr rax, 16
-    mov [rdi + 6], ax
-    shr rax, 16
-    mov [rdi + 8], eax
-    mov dword [rdi + 12], 0
     ret
 
 ; The processor pushes an error code for these exception vectors.

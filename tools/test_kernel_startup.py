@@ -609,7 +609,7 @@ class KernelStartupContractTests(unittest.TestCase):
 
     def test_private_gdt_clears_inherited_fs_gs_selectors(self) -> None:
         init = DESCRIPTORS.split("arch_init_descriptors:", 1)[1].split(
-            "; RDI = IDT entry address", 1
+            "; The processor pushes an error code for these exception vectors.", 1
         )[0].lower()
         reload = init.split(".reload_cs:", 1)[1]
         self.assertIn("mov ss, ax", reload)

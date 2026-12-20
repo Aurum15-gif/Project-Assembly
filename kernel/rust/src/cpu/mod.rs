@@ -13,6 +13,7 @@ pub mod apic;
 pub mod apic_ipi;
 pub mod apic_local;
 pub mod cpuid;
+pub mod idt_gate;
 pub mod syscall_msr;
 pub mod timer_irq;
 pub mod transition_capture;
