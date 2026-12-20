@@ -2078,6 +2078,7 @@ mod tests {
         result: PagingResult,
         wrong_translation: bool,
         translation_delta: u64,
+        large_page_address: Option<u64>,
         snapshot_calls: u32,
         walk_calls: u32,
         wb_calls: u32,
@@ -2109,6 +2110,7 @@ mod tests {
                 },
                 wrong_translation: false,
                 translation_delta: 0,
+                large_page_address: None,
                 snapshot_calls: 0,
                 walk_calls: 0,
                 wb_calls: 0,
@@ -2154,6 +2156,10 @@ mod tests {
             } else {
                 translated
             };
+            if self.large_page_address == Some(virtual_address) {
+                result.page_size = 2 * 1024 * 1024;
+                result.leaf_entry |= 1 << 7;
+            }
             if self.read_only_exec_address == Some(virtual_address) {
                 result.effective_flags = PAGING_RESULT_PRESENT;
                 result.leaf_entry = 1;
@@ -2734,6 +2740,98 @@ mod tests {
         assert_eq!(fault_path_range_length(0, 0x1000), None);
         assert_eq!(fault_path_range_length(0x1000, 0x1000), None);
         assert_eq!(fault_path_range_length(0x2000, 0x1000), None);
+    }
+
+    #[test]
+    fn direct_map_rewalk_verifies_range_inventory_budget_wb_and_large_leafs() {
+        let _guard = TEST_TRANSITION_RANGE_LOCK.lock().unwrap();
+        let paging = PagingInfo {
+            flags: PAGING_FLAG_VALID,
+            root_physical: 0x1000,
+            physical_address_bits: 48,
+            virtual_address_bits: 48,
+            level_count: 4,
+            ..PagingInfo::default()
+        };
+        let mut range = DirectMapRange::default();
+        range.flags = FLAG_VALID;
+        range.physical_base = 2 * 1024 * 1024;
+        let virtual_base = 0xFFFF_8000_0000_0000u64;
+        range.virtual_base = virtual_base + range.physical_base;
+        range.page_count = 512;
+
+        let mut map = DirectMapInfo::default();
+        map.flags = FLAG_VALID | FLAG_CACHE_WB_VERIFIED;
+        map.range_count = 1;
+        map.range_capacity = 1;
+        map.ranges_pointer = &mut range as *mut DirectMapRange as u64;
+        map.virtual_base = virtual_base;
+        map.total_pages = 512;
+        map.total_bytes = 512 * PAGE_SIZE;
+
+        let mut install = DirectMapInstallInfo::default();
+        install.flags = INFO_VALID | INFO_BUILT_INACTIVE;
+        install.root_physical = paging.root_physical;
+        install.expected_4k_leaves = 0;
+        install.committed_4k_leaves = 0;
+        install.expected_2m_leaves = 1;
+        install.committed_2m_leaves = 1;
+        install.committed_bytes = map.total_bytes;
+
+        let mut cache_policy = CachePolicyInfo::default();
+        let direct_context = DirectMapInstallContext {
+            direct_map_info: &mut map as *mut DirectMapInfo as u64,
+            install_info: &mut install as *mut DirectMapInstallInfo as u64,
+            target_paging_info: &paging as *const PagingInfo as u64,
+            cache_policy_info: &mut cache_policy as *mut CachePolicyInfo as u64,
+            ..DirectMapInstallContext::default()
+        };
+        let space_context = PagingSpaceContext {
+            target_paging_info: &paging as *const PagingInfo as u64,
+            active_paging_info: 0x2000,
+            table_resolver: 0x3000,
+            resolver_cookie: 0x4000,
+            flags: PAGING_SPACE_CONTEXT_VALID,
+            ..PagingSpaceContext::default()
+        };
+        let mut context = AddressSpaceBuildContext {
+            direct_map_context: &direct_context as *const DirectMapInstallContext as u64,
+            paging_space_context: &space_context as *const PagingSpaceContext as u64,
+            flags: ADDRESS_SPACE_BUILD_CONTEXT_VALID,
+            ..AddressSpaceBuildContext::default()
+        };
+        let context_address = &mut context as *mut AddressSpaceBuildContext as u64;
+        let expected_virtual = range.virtual_base;
+        let mut platform = FakeTransitionRangePlatform::good();
+        platform.translation_delta = range.physical_base.wrapping_sub(expected_virtual);
+        platform.large_page_address = Some(expected_virtual);
+
+        assert_eq!(
+            unsafe { verify_direct_mappings_inner(&mut platform, context_address) },
+            0
+        );
+        assert_eq!(platform.walk_calls, 1);
+        assert_eq!(platform.wb_calls, 1);
+
+        platform.wrong_translation = true;
+        assert_eq!(
+            unsafe { verify_direct_mappings_inner(&mut platform, context_address) },
+            ADDRESS_SPACE_BUILD_ERROR_VERIFY
+        );
+        platform.wrong_translation = false;
+
+        platform.wb_status = 1;
+        assert_eq!(
+            unsafe { verify_direct_mappings_inner(&mut platform, context_address) },
+            ADDRESS_SPACE_BUILD_ERROR_VERIFY
+        );
+        platform.wb_status = 0;
+
+        install.expected_2m_leaves = 2;
+        assert_eq!(
+            unsafe { verify_direct_mappings_inner(&mut platform, context_address) },
+            ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE
+        );
     }
 
     #[test]
