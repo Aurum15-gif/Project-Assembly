@@ -54,6 +54,10 @@ EXTERN kernel_elf64_copy_interpreter_path
 EXTERN kernel_elf64_interpreter_plan_is_acceptable
 EXTERN kernel_elf64_place_interpreter_plan
 EXTERN ext4_map_extent_block
+EXTERN ext4_checksum_seed
+EXTERN ext4_crc32c
+EXTERN ext4_inode_checksum
+EXTERN ext4_group0_checksum
 EXTERN ext4_read_inode_record
 EXTERN ext4_read_original_range
 EXTERN ext4_read_uses_disk
@@ -5710,82 +5714,6 @@ ext4_write_block:
     jmp nvme_io_write_lba
 .write_block_bad:
     mov eax, 1
-    ret
-
-; M424: raw reflected CRC32C, no final complement.
-; EAX=initial CRC, RDI=bytes, ECX=count -> EAX=CRC.
-ext4_crc32c:
-    test ecx, ecx
-    jz .done
-.byte:
-    movzx edx, byte [rdi]
-    xor eax, edx
-    mov edx, 8
-.bit:
-    shr eax, 1
-    jnc .next_bit
-    xor eax, 0x82F63B78
-.next_bit:
-    dec edx
-    jnz .bit
-    inc rdi
-    dec ecx
-    jnz .byte
-.done:
-    ret
-
-; RDI=256-byte inode with validated extra_isize, ESI=inode number.
-; Calculate the inode checksum with both checksum fields logically zero.
-; Restore both fields before returning; no DMA or publication here.
-ext4_inode_checksum:
-    push r12
-    push r13
-    push r14
-    sub rsp, 16
-    mov r12, rdi
-    mov [rsp], esi
-    mov eax, [r12 + EXT4_INODE_GENERATION]
-    mov [rsp + 4], eax
-    movzx r13d, word [r12 + EXT4_INODE_CHECKSUM_LO]
-    movzx r14d, word [r12 + EXT4_INODE_CHECKSUM_HI]
-    mov word [r12 + EXT4_INODE_CHECKSUM_LO], 0
-    mov word [r12 + EXT4_INODE_CHECKSUM_HI], 0
-    mov eax, [rel ext4_checksum_seed]
-    mov rdi, rsp
-    mov ecx, 8
-    call ext4_crc32c
-    mov rdi, r12
-    mov ecx, 256
-    call ext4_crc32c
-    mov [r12 + EXT4_INODE_CHECKSUM_LO], r13w
-    mov [r12 + EXT4_INODE_CHECKSUM_HI], r14w
-    add rsp, 16
-    pop r14
-    pop r13
-    pop r12
-    ret
-
-; M426: group zero's 64-byte descriptor checksum. RDI=descriptor.
-; CRC32C(seed, le32(0), descriptor with bg_checksum zero).
-ext4_group0_checksum:
-    push r12
-    push r13
-    sub rsp, 8
-    mov r12, rdi
-    movzx r13d, word [r12 + EXT4_BG_CHECKSUM]
-    mov word [r12 + EXT4_BG_CHECKSUM], 0
-    mov dword [rsp], 0
-    mov eax, [rel ext4_checksum_seed]
-    mov rdi, rsp
-    mov ecx, 4
-    call ext4_crc32c
-    mov rdi, r12
-    mov ecx, 64
-    call ext4_crc32c
-    mov [r12 + EXT4_BG_CHECKSUM], r13w
-    add rsp, 8
-    pop r13
-    pop r12
     ret
 
 ; Read and authenticate every child of an existing depth-one inline root.
@@ -22315,8 +22243,6 @@ ext4_lba_shift:
 ext4_lbas_per_block:
     resd 1
 ext4_inode_offset:
-    resd 1
-ext4_checksum_seed:
     resd 1
 ext4_checksum_type:
     resb 1

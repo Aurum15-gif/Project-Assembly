@@ -1,5 +1,6 @@
 //! Filesystems.
 
+pub mod ext4_checksum;
 pub mod ext4_directory;
 pub mod ext4_extents;
 pub mod ext4_lookup;
