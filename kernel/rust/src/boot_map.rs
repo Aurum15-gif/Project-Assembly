@@ -1,7 +1,7 @@
-//! Rust leaf helpers for the boot-continuity identity-map planner.
+//! Rust implementation of the boot-continuity identity-map planner and installer.
 //!
-//! Descriptor lookup, range validation and accounting live here while the
-//! higher-level planner and installer remain in NASM.
+//! This module owns descriptor lookup, range validation, plan construction,
+//! inactive-root commits and post-commit translation verification.
 
 use core::mem::size_of;
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -2519,6 +2519,8 @@ unsafe fn boot_map_install_inner<P: BootMapInstallPlatform>(
     let saved_validator = edit.target_validator;
     let saved_cookie = edit.target_cookie;
     let saved_owner = edit.target_owner_id;
+    let table_resolver = edit.table_resolver;
+    let resolver_cookie = edit.resolver_cookie;
 
     let commit = unsafe { &*(commit_address as *const PagingCommitContext) };
     if commit.flags != PAGING_COMMIT_CONTEXT_VALID
@@ -2655,8 +2657,8 @@ unsafe fn boot_map_install_inner<P: BootMapInstallPlatform>(
                 let walk_status = platform.walk(
                     paging_address,
                     physical,
-                    edit.table_resolver,
-                    edit.resolver_cookie,
+                    table_resolver,
+                    resolver_cookie,
                     &mut walk,
                 );
                 if walk_status != 0
