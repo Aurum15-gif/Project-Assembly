@@ -14,6 +14,7 @@ pub mod address_space;
 pub mod address_space_build;
 pub mod bus;
 pub mod boot_map;
+mod boot_screen;
 pub mod cache_policy;
 pub mod cpu;
 pub mod cpu_info;

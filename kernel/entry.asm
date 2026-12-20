@@ -191,6 +191,7 @@ extern arch_init_syscall
 extern ap_trampoline_validate_local_cache
 extern arch_register_timer_irq_handler
 extern arch_serial_init
+extern kernel_draw_boot_screen
 extern arch_serial_write
 extern arch_serial_write_bytes
 extern arch_serial_write_hex64
@@ -3114,107 +3115,12 @@ kernel_entry:
     mov dword [r12 + BI_CPU_EXT_FEATURES_EBX], 0
 .cpu_done:
 
-    ; The first visual milestone requires a GOP framebuffer in one of the two
-    ; standard 32-bit RGB/BGR pixel formats. Other formats remain unsupported.
-    mov r13, [r12 + BI_FRAMEBUFFER_BASE]
-    test r13, r13
-    jz kernel_halt
-    mov r14d, [r12 + BI_FRAMEBUFFER_WIDTH]
-    mov r15d, [r12 + BI_FRAMEBUFFER_HEIGHT]
-    mov ebx, [r12 + BI_FRAMEBUFFER_STRIDE]
-    test r14d, r14d
-    jz kernel_halt
-    test r15d, r15d
-    jz kernel_halt
-    test ebx, ebx
-    jz kernel_halt
-    cmp ebx, r14d
-    jb kernel_halt
-    mov eax, ebx
-    imul rax, r15
-    mov rcx, 0x3FFFFFFFFFFFFFFF
-    cmp rax, rcx
-    ja kernel_halt
-    shl rax, 2
-    cmp rax, [r12 + BI_FRAMEBUFFER_SIZE]
-    ja kernel_halt
+    ; The borrowed GOP mapping is available until the root handoff.
+    lea rdi, [r12 + BI_FRAMEBUFFER_BASE]
+    call kernel_draw_boot_screen
+    test eax, eax
+    jnz kernel_halt
 
-    mov eax, [r12 + BI_FRAMEBUFFER_PIXEL_FORMAT]
-    cmp eax, 0                           ; PixelRedGreenBlueReserved8BitPerColor
-    je .rgb_format
-    cmp eax, 1                           ; PixelBlueGreenRedReserved8BitPerColor
-    jne kernel_halt
-    mov eax, 0x000C141F                  ; B,G,R byte order for BGR format
-    jmp .clear_screen
-.rgb_format:
-    mov eax, 0x001F140C                  ; R,G,B byte order for RGB format
-.clear_screen:
-    mov rdi, r13
-    mov ecx, ebx
-    imul rcx, r15                        ; stride * height pixels (64-bit count)
-    rep stosd
-
-    ; Text and the accent rule are only drawn when the complete fixed layout
-    ; fits. The framebuffer can be smaller than the target monitor resolution.
-    cmp r14d, 704
-    jb kernel_idle
-    cmp r15d, 147
-    jb kernel_idle
-
-    ; Draw the same RGB palette on either GOP pixel format. The packed pixel
-    ; constants differ because RGB and BGR modes place red/blue in opposite
-    ; byte lanes in little-endian framebuffer memory.
-    cmp dword [r12 + BI_FRAMEBUFFER_PIXEL_FORMAT], 0
-    jne .bgr_palette
-
-    mov rdi, r13
-    mov esi, ebx
-    mov edx, 64
-    mov ecx, 64
-    lea r8, [rel title_text]
-    mov r9d, 0x00F0D050
-    call draw_text
-
-    mov rdi, r13
-    mov esi, ebx
-    mov edx, 64
-    mov ecx, 104
-    lea r8, [rel status_text]
-    mov r9d, 0x00D0E8F0
-    call draw_text
-    mov eax, 0x00E0B840
-    jmp .draw_rule
-
-.bgr_palette:
-    mov rdi, r13
-    mov esi, ebx
-    mov edx, 64
-    mov ecx, 64
-    lea r8, [rel title_text]
-    mov r9d, 0x0050D0F0
-    call draw_text
-
-    mov rdi, r13
-    mov esi, ebx
-    mov edx, 64
-    mov ecx, 104
-    lea r8, [rel status_text]
-    mov r9d, 0x00F0E8D0
-    call draw_text
-    mov eax, 0x0040B8E0
-
-.draw_rule:
-    ; Draw an accent rule below the text.
-    mov rdi, r13
-    mov esi, ebx
-    mov edx, 64
-    mov ecx, 144
-    mov r8d, 640
-    mov r9d, 3
-    call draw_rectangle
-
-    ; This milestone intentionally stops here. No scheduler, external IRQ
-    ; routing, device drivers, or user processes exist yet.
 kernel_idle:
     ; Firmware-backed startup work (ACPI/PCI parsing, framebuffer drawing) is
     ; complete. Hand the CPU over to the sealed kernel root exactly once. After
@@ -11253,146 +11159,6 @@ ap_entry:
     mfence
     jmp .ap_entry_halt
 ap_entry_end:
-
-; draw_text input:
-;   RDI = framebuffer base, RSI = pixels per scan line,
-;   EDX = x, ECX = y, R8 = NUL-terminated ASCII uppercase text,
-;   R9D = 32-bit framebuffer pixel value.
-; Glyphs are 8x8, enlarged to 2x2 physical pixels.
-draw_text:
-    push rbp
-    mov rbp, rsp
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 40
-
-    mov r12, rdi                         ; framebuffer base
-    mov r13d, esi                        ; stride
-    mov r14d, edx                        ; cursor x
-    mov r15d, ecx                        ; cursor y
-    mov rbx, r8                          ; text pointer
-    mov [rbp - 48], r9d                  ; color
-
-.next_character:
-    movzx eax, byte [rbx]
-    test al, al
-    jz .done
-    inc rbx
-    cmp al, ' '
-    je .space
-    cmp al, 'A'
-    jb .advance
-    cmp al, 'Z'
-    ja .advance
-
-    sub eax, 'A'
-    shl eax, 3
-    lea r10, [rel font8x8]
-    add r10, rax
-    mov [rbp - 64], r10                  ; preserve glyph base across rows
-    xor r9d, r9d                         ; row 0..7
-.row_loop:
-    mov rax, [rbp - 64]
-    movzx r10d, byte [rax + r9]
-    xor r11d, r11d                       ; column 0..7
-.column_loop:
-    test r10d, 0x80
-    jz .pixel_off
-
-    mov rdi, r12
-    mov esi, r13d
-    lea edx, [r14 + r11 * 2]
-    lea ecx, [r15 + r9 * 2]
-    mov r8d, [rbp - 48]
-    call put_pixel
-
-    inc edx
-    call put_pixel
-    inc ecx
-    call put_pixel
-    dec edx
-    call put_pixel
-
-.pixel_off:
-    shl r10d, 1
-    inc r11d
-    cmp r11d, 8
-    jb .column_loop
-    inc r9d
-    cmp r9d, 8
-    jb .row_loop
-
-.advance:
-    add r14d, 20
-    jmp .next_character
-.space:
-    add r14d, 12
-    jmp .next_character
-.done:
-    add rsp, 40
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    pop rbp
-    ret
-
-; put_pixel input: RDI=base, RSI=stride, EDX=x, ECX=y, R8D=pixel.
-; Clobbers EAX only.
-put_pixel:
-    mov eax, ecx
-    imul rax, rsi
-    add rax, rdx
-    shl rax, 2
-    mov [rdi + rax], r8d
-    ret
-
-; draw_rectangle input: RDI=base, RSI=stride, EDX=x, ECX=y,
-; R8D=width, R9D=height, EAX=pixel.
-draw_rectangle:
-    push rbp
-    mov rbp, rsp
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 40
-    mov r12, rdi
-    mov r13d, esi
-    mov r14d, edx
-    mov r15d, ecx
-    mov ebx, r8d
-    mov [rbp - 48], r9d
-    mov [rbp - 52], eax
-    xor r10d, r10d
-.row:
-    xor r11d, r11d
-.column:
-    mov rdi, r12
-    mov esi, r13d
-    lea edx, [r14 + r11]
-    lea ecx, [r15 + r10]
-    mov r8d, [rbp - 52]
-    call put_pixel
-    inc r11d
-    cmp r11d, ebx
-    jb .column
-    inc r10d
-    cmp r10d, [rbp - 48]
-    jb .row
-    add rsp, 40
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    pop rbp
-    ret
 
 kernel_elf64_build_process_kernel_mappings:
     test rdi, rdi
@@ -21850,10 +21616,6 @@ kernel_utsname_template_end:
     %error "struct utsname template size changed"
 %endif
 
-title_text:
-    db 'PROJECT ASSEMBLY', 0
-status_text:
-    db 'KERNEL ONLINE', 0
 serial_kernel_start:
     db 'Project Assembly: kernel entry reached', 13, 10, 0
 kernel_load_base_diagnostic:
@@ -22387,35 +22149,6 @@ serial_paging_resolver_leaf_not_present:
     db 'Project Assembly: kernel BSS translation is not present', 13, 10, 0
 serial_paging_resolver_user_accessible:
     db 'Project Assembly: kernel BSS identity mapping is user-accessible', 13, 10, 0
-
-; 8 rows per uppercase ASCII letter A-Z. Bit 7 is the leftmost pixel.
-font8x8:
-    db 0x18,0x24,0x42,0x7E,0x42,0x42,0x42,0x00 ; A
-    db 0x7C,0x42,0x42,0x7C,0x42,0x42,0x7C,0x00 ; B
-    db 0x3C,0x42,0x40,0x40,0x40,0x42,0x3C,0x00 ; C
-    db 0x78,0x44,0x42,0x42,0x42,0x44,0x78,0x00 ; D
-    db 0x7E,0x40,0x40,0x7C,0x40,0x40,0x7E,0x00 ; E
-    db 0x7E,0x40,0x40,0x7C,0x40,0x40,0x40,0x00 ; F
-    db 0x3C,0x42,0x40,0x4E,0x42,0x42,0x3C,0x00 ; G
-    db 0x42,0x42,0x42,0x7E,0x42,0x42,0x42,0x00 ; H
-    db 0x3E,0x08,0x08,0x08,0x08,0x08,0x3E,0x00 ; I
-    db 0x1E,0x04,0x04,0x04,0x44,0x44,0x38,0x00 ; J
-    db 0x42,0x44,0x48,0x70,0x48,0x44,0x42,0x00 ; K
-    db 0x40,0x40,0x40,0x40,0x40,0x40,0x7E,0x00 ; L
-    db 0x42,0x66,0x5A,0x5A,0x42,0x42,0x42,0x00 ; M
-    db 0x42,0x62,0x52,0x4A,0x46,0x42,0x42,0x00 ; N
-    db 0x3C,0x42,0x42,0x42,0x42,0x42,0x3C,0x00 ; O
-    db 0x7C,0x42,0x42,0x7C,0x40,0x40,0x40,0x00 ; P
-    db 0x3C,0x42,0x42,0x42,0x4A,0x44,0x3A,0x00 ; Q
-    db 0x7C,0x42,0x42,0x7C,0x48,0x44,0x42,0x00 ; R
-    db 0x3C,0x42,0x40,0x3C,0x02,0x42,0x3C,0x00 ; S
-    db 0x7F,0x08,0x08,0x08,0x08,0x08,0x08,0x00 ; T
-    db 0x42,0x42,0x42,0x42,0x42,0x42,0x3C,0x00 ; U
-    db 0x42,0x42,0x42,0x42,0x42,0x24,0x18,0x00 ; V
-    db 0x42,0x42,0x42,0x5A,0x5A,0x66,0x42,0x00 ; W
-    db 0x42,0x42,0x24,0x18,0x24,0x42,0x42,0x00 ; X
-    db 0x41,0x41,0x22,0x14,0x08,0x08,0x08,0x00 ; Y
-    db 0x7E,0x02,0x04,0x18,0x20,0x40,0x7E,0x00 ; Z
 
 section .bss nobits alloc noexec write align=16
 alignb 8

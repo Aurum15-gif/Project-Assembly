@@ -171,13 +171,6 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertLess(validation, acpi_pointer)
         self.assertLess(validation, memory_map_pointer)
 
-    def test_framebuffer_is_fully_validated_before_first_clear_write(self) -> None:
-        entry = SOURCE.split("kernel_entry:", 1)[1]
-        clear = entry.index("rep stosd")
-        for check in ("BI_FRAMEBUFFER_BASE", "BI_FRAMEBUFFER_WIDTH", "BI_FRAMEBUFFER_HEIGHT",
-                      "BI_FRAMEBUFFER_STRIDE", "BI_FRAMEBUFFER_SIZE", "BI_FRAMEBUFFER_PIXEL_FORMAT"):
-            self.assertIn(check, entry[:clear])
-
     def test_allocator_runtime_smoke_runs_after_allocator_init_before_page_access(self) -> None:
         entry = SOURCE.split("kernel_entry:", 1)[1]
         init = entry.index("call page_allocator_init")
@@ -595,7 +588,7 @@ class KernelStartupContractTests(unittest.TestCase):
 
     def test_idle_and_fatal_paths_are_interrupt_safe_halt_loops(self) -> None:
         idle = SOURCE.split("kernel_idle:", 1)[1].split("kernel_halt:", 1)[0]
-        halt = SOURCE.split("kernel_halt:", 1)[1].split("; draw_text input:", 1)[0]
+        halt = SOURCE.split("kernel_halt:", 1)[1].split("ap_entry:", 1)[0]
         self.assertRegex(idle, r"(?m)^\s*hlt\s*$")
         self.assertRegex(idle, r"(?m)^\s*jmp\s+\.idle_loop\s*$")
         # The one-shot kernel-root handoff precedes the idle marker, and its
@@ -634,7 +627,7 @@ class KernelStartupContractTests(unittest.TestCase):
         idle = SOURCE.split("kernel_idle:", 1)[1].split("kernel_halt:", 1)[0]
         self.assertNotIn("serial_kernel_idle", idle)
         report = SOURCE.split("kernel_scheduler_report_ready:", 1)[1].split(
-            "; draw_text input:", 1
+            "ap_entry:", 1
         )[0]
         self.assertIn("lea rdi, [rel serial_scheduler_ready]", report)
         self.assertIn("lea rdi, [rel serial_kernel_idle]", report)

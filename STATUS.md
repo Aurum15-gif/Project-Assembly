@@ -152,6 +152,9 @@ installed boot-continuity page, every installed direct-map leaf,
 allocator/root-set/paging/cache snapshots before activation, and verified
 root registration with a final allocator-generation seal.
 
+GOP framebuffer validation, the boot screen clear and the fixed startup
+banner rasterizer are Rust.
+
 The complete boot-continuity planner and inactive-root installer are Rust. Descriptor lookup, BootInfo/memory-map validation, linker-bound verification, kernel/AP/ACPI/framebuffer emission, target paging/cache policy, normalization, table estimation, per-page ownership validation, page commits, independent rewalk verification and partial-failure diagnostics are implemented in kernel/rust/src/boot_map.rs. The former NASM boot-map translation unit is removed from the build.
 
 The complete AP resource initializer and BSP runtime smoke are Rust. The
@@ -165,7 +168,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 23,407 |
+| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 23,140 |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 
