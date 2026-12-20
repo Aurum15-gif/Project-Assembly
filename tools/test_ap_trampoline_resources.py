@@ -11,6 +11,7 @@ ABI = (ROOT / "include/ap_trampoline.inc").read_text()
 ALLOC = (ROOT / "kernel/cpu/ap_trampoline_resources.asm").read_text()
 ALLOC_RUST = (ROOT / "kernel/rust/src/cpu/ap_resources_allocate.rs").read_text()
 INIT_RUST = (ROOT / "kernel/rust/src/cpu/ap_resources_initialize.rs").read_text()
+RUNTIME_RUST = (ROOT / "kernel/rust/src/cpu/ap_resources_runtime_smoke.rs").read_text()
 LIFECYCLE_RUST = (ROOT / "kernel/rust/src/cpu/ap_resources_lifecycle_begin.rs").read_text()
 BUILD = (ROOT / "build.sh").read_text()
 MAKE = (ROOT / "Makefile").read_text()
@@ -461,19 +462,17 @@ class APResourceAllocationTests(unittest.TestCase):
         self.assertIn("AP_TRAMPOLINE_RESOURCE_RECORD_size != 96", ABI)
         self.assertIn(".stack_physical_base:           resq 1", ABI)
         self.assertIn(".cpu_local_physical_base:       resq 1", ABI)
-        self.assertIn("AP_TRAMPOLINE_REQUEST.cpu_local", ALLOC)
+        self.assertIn("cpu_local", ALLOC_RUST)
         self.assertIn("let cpu_end = cpu_local.checked_add(cpu_bytes).ok_or(STATUS_INVALID)?;", ALLOC_RUST)
         self.assertIn("check(cpu_end != 0 && canonical(cpu_end - 1, bits), STATUS_INVALID)?;", ALLOC_RUST)
-        self.assertIn("call page_allocator_release", ALLOC)
-        self.assertIn("AP_TRAMPOLINE_RESOURCE_STATE_ROLLBACK_REQUIRED", ALLOC)
-        self.assertIn("call ap_trampoline_resources_init_validate_resource_owners", ALLOC)
+        self.assertIn("page_allocator_release(", ALLOC_RUST)
+        self.assertIn("RESOURCE_STATE_ROLLBACK_REQUIRED", ALLOC_RUST)
+        self.assertIn("ap_trampoline_resources_init_validate_resource_owners", INIT_RUST)
         self.assertIn("page_access_owner_contains(", INIT_RUST)
         self.assertIn("validate_resource_owner_extents(", INIT_RUST)
-        self.assertIn('"$ROOT/kernel/cpu/ap_trampoline_resources.asm"', BUILD)
-        self.assertEqual(BUILD.count('"$BUILD/obj/kernel-ap-trampoline-resources.o"'), 3)  # assemble + two kernel links
-        self.assertIn("let leftovers = r64(rec + record::ALLOCATOR_GENERATION)", ALLOC_RUST)
+                self.assertIn("let leftovers = r64(rec + record::ALLOCATOR_GENERATION)", ALLOC_RUST)
         self.assertIn("check(leftovers == 0, STATUS_INVALID)", ALLOC_RUST)
-        self.assertIn("mov rax, %1", ALLOC)  # memory-safe pairwise range checks
+        self.assertIn("all_disjoint(", RUNTIME_RUST)
         self.assertIn("AP_TRAMPOLINE_RESOURCE_STATUS_ALLOCATOR", ABI)
         self.assertIn("tools/test_ap_trampoline_resources.py", MAKE)
 
@@ -483,8 +482,8 @@ class APResourceAllocationTests(unittest.TestCase):
             LIFECYCLE_RUST,
         )
         self.assertIn("paging_root_set_validate_locked(root_set)", LIFECYCLE_RUST)
-        self.assertNotIn("EXTERN paging_root_set_validate_locked", ALLOC)
-        self.assertNotIn("call paging_root_set_validate_locked", ALLOC)
+        self.assertNotIn("paging_root_set_validate_locked(root_set: u64)", ALLOC_RUST)
+        self.assertIn("paging_root_set_validate_locked(root_set)", LIFECYCLE_RUST)
 
     def test_initializer_stack_limit_uses_checked_unsigned_32_bit_bound(self) -> None:
         self.assertIn("stack_bytes > u64::from(u32::MAX)", INIT_RUST)
@@ -492,50 +491,50 @@ class APResourceAllocationTests(unittest.TestCase):
         self.assertIn("caller_stack_extent_rejects_bad_geometry_and_frame_containment", INIT_RUST)
 
     def test_live_ap_resource_smoke_covers_invalid_request_extent_owners_and_release(self) -> None:
-        smoke = ALLOC.split("ap_trampoline_resources_runtime_smoke:", 1)[1]
-        self.assertIn("call ap_trampoline_resources_runtime_smoke_try_acquire_lock", smoke)
+        smoke = RUNTIME_RUST
+        self.assertIn(
+            'pub unsafe extern "sysv64" fn ap_trampoline_resources_runtime_smoke(',
+            smoke,
+        )
+        self.assertIn("fn ap_trampoline_resources_runtime_smoke_try_acquire_lock()", smoke)
+        self.assertIn("fn ap_trampoline_resources_runtime_smoke_release_lock(owned: u32)", smoke)
         self.assertIn("unsafe fn try_acquire_global_mutation_lock", LIFECYCLE_RUST)
         self.assertIn("rflags & (1 << 9) == 0", LIFECYCLE_RUST)
         self.assertIn("fn paging_global_lock_try_acquire", LIFECYCLE_RUST)
-        self.assertIn("AP_RES_SMOKE_BAD_CANONICAL_VA", smoke)
-        self.assertIn("AP_TRAMPOLINE_RESOURCE_STATUS_INVALID", smoke)
-        self.assertIn("AP_RES_SMOKE_CPU_LOCAL_VA", smoke)
-        self.assertIn("mov r15d, 7", smoke)
-        self.assertIn("AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count], 1", smoke)
-        self.assertIn("AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count], 2", smoke)
-        self.assertIn("PAGE_OWNER_AP_STACK", smoke)
-        self.assertIn("PAGE_OWNER_AP_CPU_LOCAL", smoke)
-        self.assertIn("call page_access_init", smoke)
-        self.assertEqual(smoke.count("call page_access_zero_owned"), 2)
-        self.assertIn("PAGE_ACCESS_ERROR_NOT_MAPPED", smoke)
-        self.assertIn("PAGE_ACCESS_INFO.mapping_count", smoke)
-        self.assertIn("PAGE_ACCESS_INFO.allocator_generation", smoke)
-        self.assertIn("AP_RES_SMOKE_LOCAL_ACCESS_RANGES_END", smoke)
-        self.assertIn("AP_RES_SMOKE_LOCAL_FRAME_END", smoke)
-        self.assertIn("sub rsp, 152", smoke)
-        self.assertIn("add rsp, 152", smoke)
-        self.assertNotIn("add rsp, 56", smoke)
-        self.assertIn("and r15d, ~8", smoke)
-        self.assertIn("call page_allocator_release", smoke)
-        self.assertIn("call ap_trampoline_resources_runtime_smoke_release_lock", smoke)
+        self.assertIn("BAD_VA", smoke)
+        self.assertIn("ALLOC_INVALID", smoke)
+        self.assertIn("LOCAL_VA", smoke)
+        self.assertIn("rec.stack_page_count != 1", smoke)
+        self.assertIn("rec.cpu_local_page_count != 2", smoke)
+        self.assertIn("OWNER_STACK", smoke)
+        self.assertIn("OWNER_LOCAL", smoke)
+        self.assertIn("page_access_init(", smoke)
+        self.assertEqual(smoke.count("page_access_zero_owned("), 2)
+        self.assertIn("ACCESS_NOT_MAPPED", smoke)
+        self.assertIn("mapping_count == 0", smoke)
+        self.assertIn("allocator_generation == generation", smoke)
+        self.assertIn("all_disjoint(", smoke)
+        self.assertIn("release_and_reconcile(", smoke)
+        self.assertIn("page_allocator_release(", smoke)
+        self.assertIn("ap_trampoline_resources_runtime_smoke_release_lock(lock_owned)", smoke)
         self.assertIn("unsafe fn release_global_mutation_lock_if_owned", LIFECYCLE_RUST)
         self.assertIn("fn paging_global_lock_release", LIFECYCLE_RUST)
-        self.assertIn("AP_TRAMPOLINE_RESOURCE_STATE_ROLLBACK_REQUIRED", smoke)
+        self.assertIn("RESOURCE_ROLLBACK", smoke)
+        self.assertIn("RESOURCE_RELEASED", smoke)
         for token in (
-            "PAGE_ALLOCATOR_INFO.free_pages",
-            "PAGE_ALLOCATOR_INFO.owned_pages",
-            "PAGE_ALLOCATOR_INFO.total_pages",
-            "PAGE_ALLOCATOR_INFO.generation",
-            "PAGE_ALLOCATOR_INFO.free_range_count",
-            "PAGE_ALLOCATOR_INFO.owner_count",
+            "free_pages", "owned_pages", "total_pages", "generation",
+            "free_range_count", "owner_count",
         ):
             with self.subTest(token=token):
                 self.assertIn(token, smoke)
-        self.assertIn("test r15d, 3", smoke)
-        self.assertIn("test r15d, 4", smoke)
-        self.assertIn("AP_TRAMPOLINE_RESOURCE_STATE_READY", smoke)
-        self.assertIn("an unexpectedly READY allocation must be cleaned up", smoke)
-        for forbidden in ("wrmsr", "invlpg", "mov cr3", "apic_icr_init_assert", "apic_icr_startup_base"):
+        self.assertIn("ownership & 3 != 0", smoke)
+        self.assertIn("ownership & 4 != 0", smoke)
+        self.assertIn("RESOURCE_READY", smoke)
+        self.assertIn("INVALID_REQUEST_ACCEPTED", smoke)
+        for forbidden in (
+            "wrmsr", "invlpg", "mov cr3", "apic_icr_init_assert",
+            "apic_icr_startup_base",
+        ):
             self.assertNotIn(forbidden, smoke.lower())
 
     def test_live_ap_resource_smoke_is_between_allocator_and_page_access_smokes(self) -> None:
@@ -560,7 +559,7 @@ class APResourceAllocationTests(unittest.TestCase):
             "wrmsr", "invlpg", "mov cr0", "mov cr3", "mov cr4",
             "APIC_ICR_INIT_ASSERT", "APIC_ICR_STARTUP_BASE", "startup_low_base",
         )
-        lowered = ALLOC.lower()
+        lowered = (ALLOC_RUST + INIT_RUST + RUNTIME_RUST + LIFECYCLE_RUST).lower()
         for token in forbidden:
             self.assertNotIn(token.lower(), lowered)
 
