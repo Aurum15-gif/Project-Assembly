@@ -10,7 +10,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BOOT_MAP_RUST = (ROOT / "kernel" / "rust" / "src" / "boot_map.rs").read_text(encoding="utf-8")
-BOOT_MAP_ASM = (ROOT / "kernel" / "mm" / "boot_map.asm").read_text(encoding="utf-8")
 
 def rust_planner_source() -> str:
     return BOOT_MAP_RUST.split('pub unsafe extern "sysv64" fn boot_map_plan_build', 1)[1].split(
@@ -319,22 +318,37 @@ class BootMapPlanContextSourceTests(unittest.TestCase):
 
 
 class BootMapInstallerSourceTests(unittest.TestCase):
-    def test_caller_policy_is_saved_before_later_validation_can_fail(self):
-        source = (Path(__file__).resolve().parents[1] / "kernel/mm/boot_map.asm").read_text()
-        installer = source.split("boot_map_install:", 1)[1]
-        save_context = installer.index("mov [rsp + BMINST_EDIT_CONTEXT], rax")
-        save_validator = installer.index("mov [rsp + BMINST_SAVED_VALIDATOR], rcx")
-        save_cookie = installer.index("mov [rsp + BMINST_SAVED_COOKIE], rcx")
-        save_owner = installer.index("mov [rsp + BMINST_SAVED_OWNER], ecx")
-        validate_commit = installer.index("mov rdx, [rbx + BOOT_MAP_CONTEXT.commit_context]")
-        validate_allocator = installer.index("mov rax, [rbx + BOOT_MAP_CONTEXT.table_alloc_context]")
-        acquire_lock = installer.index("lock cmpxchg qword [r12], rdx")
-        self.assertLess(save_context, save_validator)
+    def test_caller_policy_is_saved_before_validation_and_lock_acquisition(self):
+        installer = BOOT_MAP_RUST.split("unsafe fn boot_map_install_inner", 1)[1].split(
+            "\n/// Install the boot-continuity identity ranges", 1
+        )[0]
+        save_validator = installer.index("let saved_validator = edit.target_validator")
+        save_cookie = installer.index("let saved_cookie = edit.target_cookie")
+        save_owner = installer.index("let saved_owner = edit.target_owner_id")
+        validate_commit = installer.index("let commit = unsafe")
+        validate_allocator = installer.index("let allocator = unsafe")
+        acquire_lock = installer.index(".compare_exchange(0, 1")
         self.assertLess(save_validator, save_cookie)
         self.assertLess(save_cookie, save_owner)
         self.assertLess(save_owner, validate_commit)
         self.assertLess(save_owner, validate_allocator)
         self.assertLess(save_owner, acquire_lock)
+
+    def test_installer_restores_callback_policy_and_releases_lock_on_every_result(self):
+        installer = BOOT_MAP_RUST.split("unsafe fn boot_map_install_inner", 1)[1].split(
+            "\n/// Install the boot-continuity identity ranges", 1
+        )[0]
+        restore = installer.index("edit_mut.target_validator = saved_validator")
+        restore_cookie = installer.index("edit_mut.target_cookie = saved_cookie", restore)
+        restore_owner = installer.index("edit_mut.target_owner_id = saved_owner", restore_cookie)
+        release = installer.index("lock.store(0, Ordering::Release)", restore_owner)
+        result_publish = installer.index("match result", release)
+        self.assertLess(restore, restore_cookie)
+        self.assertLess(restore_cookie, restore_owner)
+        self.assertLess(restore_owner, release)
+        self.assertLess(release, result_publish)
+        self.assertIn("BOOT_MAP_ERROR_PARTIAL", installer)
+        self.assertIn("BOOT_MAP_INSTALL_INFO_PARTIAL", installer)
 
 
 class BootMapTests(unittest.TestCase):
