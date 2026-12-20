@@ -106,8 +106,8 @@ for forbidden in ("mov cr3", "invlpg", "invpcid", "wrmsr"):
     assert forbidden not in seal.lower()
 print("address-space Rust seal and behavior checks passed")
 
-# Milestone 36: both installed range sets are registered through the existing
-# verified paging-space ledger, and sealing requires ledger completion.
+# Boot-continuity extents are registered through the verified paging-space
+# ledger in bounded chunks, and sealing requires ledger completion.
 assert "EXTERN address_space_build_register_ledger_chunks" in ASM
 assert "call address_space_build_register_ledger_chunks" in ASM
 assert "call paging_space_register_verified" not in ASM
@@ -131,13 +131,15 @@ assert "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.lapic_physical_base" in ENTRY
 
 assert "call address_space_build_probe_boot_ledger_owners" in ASM
 assert "page_allocator_validate_table_owner_claim" not in ledger
-assert "PAGING_SPACE_CONTEXT.table_owner_validator" in ASM
-assert "PAGING_SPACE_CONTEXT.table_owner_cookie" in ASM
+assert "space_context.table_owner_validator" in ADDRESS_SPACE_BUILD_RUST
+assert "space_context.table_owner_cookie" in ADDRESS_SPACE_BUILD_RUST
+assert "space_context.target_validator != platform.expected_validator()" in ADDRESS_SPACE_BUILD_RUST
+assert "space_context.target_cookie != owner_context" in ADDRESS_SPACE_BUILD_RUST
 assert "mov rdx, [rel address_space_build_validate_mapping_owner]" not in ASM
 assert "mov cr3" not in ASM.lower() and "invlpg" not in ASM.lower()
 print("address-space mapping ledger integration: 10 structural checks passed")
 
-# Milestone 37: final seal re-walks every boot-continuity page and checks
+# The final seal re-walks every boot-continuity page and checks
 # translation, permissions, supervisor isolation, and cache selector bits.
 assert "EXTERN address_space_build_verify_boot_mappings" in ASM
 verify_boot = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn verify_boot_mappings_inner", 1)[1].split(
@@ -173,7 +175,7 @@ assert "info.sealed_generation = allocator.generation" in seal
 print("address-space final allocator-generation Rust seal checks passed")
 
 
-# Milestone 38: final activation-readiness gate verifies allocator stability,
+# final activation-readiness gate verifies allocator stability,
 # root inactivity, explicit PCID-0 flush policy, boot mappings, and seals the
 # paging-space ledger without changing architectural paging state.
 assert "GLOBAL address_space_build_prepare_activation" in ASM
@@ -235,7 +237,7 @@ assert seal.index("platform.register_inactive_root(") < seal.index("info.flags |
 print("Rust root inventory lifecycle integration passed")
 
 
-# Milestone 143: readiness is committed only after the final rewalk, locked
+# readiness is committed only after the final rewalk, locked
 # paging-space seal, and post-seal allocator stability check.
 prepare_start = ASM.index("address_space_build_prepare_activation:")
 prepare_end = ASM.index(".activation_no_record:", prepare_start)
@@ -615,7 +617,7 @@ for forbidden in ("mov cr3", "wrmsr", "invlpg", "invpcid", "lgdt", "lidt", "ltr"
 print("sealed transition precondition Rust verifier and behavior tests passed")
 
 
-# Milestone 152: prove the NMI/double-fault/MCE entry and fatal-dispatch
+# prove the NMI/double-fault/MCE entry and fatal-dispatch
 # dependency chain is resident in the candidate root, including its serial
 # diagnostic dependencies and linker-section ownership.
 assert "EXTERN address_space_build_verify_fault_path" in ASM

@@ -3405,18 +3405,41 @@ impl LedgerChunkPlatform for NativeLedgerChunkPlatform {
 
     fn set_stage(&mut self, stage: u32) {
         // SAFETY: the builder owns this serialized startup diagnostic.
-        unsafe { address_space_build_stage = stage };
+        unsafe {
+            core::arch::asm!(
+                "mov dword ptr [rip + {cell}], {value:e}",
+                cell = sym address_space_build_stage,
+                value = in(reg) stage,
+                options(nostack, preserves_flags),
+            );
+        }
     }
 
     fn record_request(&mut self, context: &PagingSpaceContext, request: &MapRequest) {
         // SAFETY: these diagnostics are serialized by the inactive-root builder.
+        // Use explicit RIP-relative stores to avoid writable-data GOT relocations.
         unsafe {
-            address_space_ledger_validator_seen = context.target_validator;
-            address_space_ledger_cookie_seen = context.target_cookie;
-            address_space_ledger_pa_seen = request.physical_base;
-            address_space_ledger_owner_seen = request.owner_id;
-            address_space_ledger_flags_seen = request.map_flags;
-            address_space_ledger_return_seen = u32::MAX;
+            core::arch::asm!(
+                "mov qword ptr [rip + {validator}], {validator_value}",
+                "mov qword ptr [rip + {cookie}], {cookie_value}",
+                "mov qword ptr [rip + {physical}], {physical_value}",
+                "mov dword ptr [rip + {owner}], {owner_value:e}",
+                "mov dword ptr [rip + {flags}], {flags_value:e}",
+                "mov dword ptr [rip + {result}], {result_value:e}",
+                validator = sym address_space_ledger_validator_seen,
+                cookie = sym address_space_ledger_cookie_seen,
+                physical = sym address_space_ledger_pa_seen,
+                owner = sym address_space_ledger_owner_seen,
+                flags = sym address_space_ledger_flags_seen,
+                result = sym address_space_ledger_return_seen,
+                validator_value = in(reg) context.target_validator,
+                cookie_value = in(reg) context.target_cookie,
+                physical_value = in(reg) request.physical_base,
+                owner_value = in(reg) request.owner_id,
+                flags_value = in(reg) request.map_flags,
+                result_value = in(reg) u32::MAX,
+                options(nostack, preserves_flags),
+            );
         }
     }
 
@@ -3427,7 +3450,14 @@ impl LedgerChunkPlatform for NativeLedgerChunkPlatform {
 
     fn set_ledger_error(&mut self, status: u32) {
         // SAFETY: the builder owns this serialized error diagnostic.
-        unsafe { address_space_build_ledger_error = status };
+        unsafe {
+            core::arch::asm!(
+                "mov dword ptr [rip + {cell}], {value:e}",
+                cell = sym address_space_build_ledger_error,
+                value = in(reg) status,
+                options(nostack, preserves_flags),
+            );
+        }
     }
 }
 
@@ -4524,7 +4554,7 @@ mod tests {
 
     #[test]
     fn address_space_seal_rewalks_both_maps_registers_root_and_publishes_generation() {
-        let _guard = TEST_TRANSITION_RANGE_LOCK.lock().unwrap();
+        let _guard = TEST_TRANSITION_RANGE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         let target = PagingInfo {
             flags: PAGING_FLAG_VALID,
             root_physical: 0x1000,
@@ -4680,7 +4710,7 @@ mod tests {
 
     #[test]
     fn transition_preconditions_snapshot_and_revalidate_all_shared_metadata() {
-        let _guard = TEST_TRANSITION_RANGE_LOCK.lock().unwrap();
+        let _guard = TEST_TRANSITION_RANGE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         let target = PagingInfo {
             flags: PAGING_FLAG_VALID,
             root_physical: 0x1000,
@@ -4850,7 +4880,7 @@ mod tests {
 
     #[test]
     fn descriptor_state_verifier_checks_gdt_tss_ist_and_every_idt_gate() {
-        let _guard = TEST_TRANSITION_RANGE_LOCK.lock().unwrap();
+        let _guard = TEST_TRANSITION_RANGE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
 
         let mut stack0 = TestStack([0; BSP_TSS_STACK_BYTES as usize]);
         let mut stack1 = TestStack([0; BSP_TSS_STACK_BYTES as usize]);
@@ -5139,7 +5169,7 @@ mod tests {
 
     #[test]
     fn cpu_state_verifier_reconciles_live_mode_msr_bases_and_candidate_mappings() {
-        let _guard = TEST_TRANSITION_RANGE_LOCK.lock().unwrap();
+        let _guard = TEST_TRANSITION_RANGE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         let cr0 = (1 << 0) | (1 << 16) | (1 << 31);
         let cr4 = (1 << 5) | (1 << 7);
         let efer = (1 << 8) | (1 << 10) | (1 << 11);
@@ -5281,7 +5311,7 @@ mod tests {
 
     #[test]
     fn transition_state_verifier_checks_snapshot_roots_and_four_required_ranges() {
-        let _guard = TEST_TRANSITION_RANGE_LOCK.lock().unwrap();
+        let _guard = TEST_TRANSITION_RANGE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         let mut target = PagingInfo {
             flags: PAGING_FLAG_VALID,
             root_physical: 0x1000,
@@ -5394,7 +5424,7 @@ mod tests {
 
     #[test]
     fn direct_map_rewalk_verifies_range_inventory_budget_wb_and_large_leafs() {
-        let _guard = TEST_TRANSITION_RANGE_LOCK.lock().unwrap();
+        let _guard = TEST_TRANSITION_RANGE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         let paging = PagingInfo {
             flags: PAGING_FLAG_VALID,
             root_physical: 0x1000,
@@ -5407,7 +5437,7 @@ mod tests {
         range.flags = FLAG_VALID;
         range.physical_base = PAGE_SIZE;
         let virtual_base = 0xFFFF_8000_0000_0000u64;
-        range.virtual_base = virtual_base;
+        range.virtual_base = virtual_base + range.physical_base;
         // A deliberately awkward extent exercises the first 4-KiB prefix,
         // one aligned 2-MiB interior leaf, and the final 4-KiB suffix.
         range.page_count = 1027;
@@ -5507,7 +5537,7 @@ mod tests {
 
     #[test]
     fn direct_map_leaf_rewalk_verifies_4k_and_2m_wb_supervisor_leaves() {
-        let _guard = TEST_TRANSITION_RANGE_LOCK.lock().unwrap();
+        let _guard = TEST_TRANSITION_RANGE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         let mut platform = FakeTransitionRangePlatform::good();
         let physical = 0x20_0000;
         let virtual_address = 0xFFFF_8000_0000_0000u64 + physical;
@@ -5576,7 +5606,7 @@ mod tests {
 
     #[test]
     fn boot_mapping_rewalk_checks_identity_permissions_cache_bits_and_bounds() {
-        let _guard = TEST_TRANSITION_RANGE_LOCK.lock().unwrap();
+        let _guard = TEST_TRANSITION_RANGE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         let paging = PagingInfo {
             flags: PAGING_FLAG_VALID,
             root_physical: 0x1000,
@@ -5677,7 +5707,7 @@ mod tests {
 
     #[test]
     fn range_verifier_rounds_outward_and_checks_each_wb_page() {
-        let _guard = TEST_TRANSITION_RANGE_LOCK.lock().unwrap();
+        let _guard = TEST_TRANSITION_RANGE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         let mut platform = FakeTransitionRangePlatform::good();
         assert_eq!(
             verify_range(
@@ -5699,7 +5729,7 @@ mod tests {
 
     #[test]
     fn range_verifier_accepts_read_only_executable_and_approved_large_leaves() {
-        let _guard = TEST_TRANSITION_RANGE_LOCK.lock().unwrap();
+        let _guard = TEST_TRANSITION_RANGE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         let mut platform = FakeTransitionRangePlatform::good();
         platform.result.effective_flags = PAGING_RESULT_PRESENT;
         platform.result.leaf_entry = 1;
@@ -5737,7 +5767,7 @@ mod tests {
 
     #[test]
     fn range_verifier_rejects_bad_context_and_conflicting_permission_requests() {
-        let _guard = TEST_TRANSITION_RANGE_LOCK.lock().unwrap();
+        let _guard = TEST_TRANSITION_RANGE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         let mut platform = FakeTransitionRangePlatform::good();
         platform.interrupts_enabled = true;
         assert_eq!(
@@ -5780,7 +5810,7 @@ mod tests {
 
     #[test]
     fn range_verifier_rejects_overflow_walker_translation_permission_and_cache_failures() {
-        let _guard = TEST_TRANSITION_RANGE_LOCK.lock().unwrap();
+        let _guard = TEST_TRANSITION_RANGE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         let mut platform = FakeTransitionRangePlatform::good();
         assert_eq!(
             verify_range(&mut platform, request(u64::MAX - 0x7FF, PAGE_SIZE, 0)),
