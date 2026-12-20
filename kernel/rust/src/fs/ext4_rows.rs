@@ -846,8 +846,6 @@ pub unsafe extern "sysv64" fn ext4_namespace_copy(
     0
 }
 
-const NAMESPACE_COPY_BLOCK: u64 = 40;
-
 #[cfg(not(test))]
 unsafe fn materialize_original_inner(
     namespace: u64,
