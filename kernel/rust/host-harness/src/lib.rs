@@ -5,6 +5,18 @@
 
 #![no_std]
 
+#[path = "../../src/elf64/plan.rs"]
+pub mod plan;
+#[path = "../../src/elf64/plan_query.rs"]
+pub mod plan_query;
+
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_elf64_test_plan: plan::LoadPlan = plan::LoadPlan::ZERO;
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_image_segments: u32 = 0;
+
 #[path = "../../src/fs/ext4_directory.rs"]
 pub mod ext4_directory;
 
