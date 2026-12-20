@@ -72,6 +72,7 @@ EXTERN ap_trampoline_resources_runtime_smoke_release_lock
 EXTERN ap_trampoline_resources_lifecycle_dispatch_release_lock
 EXTERN ap_trampoline_resources_lifecycle_verify_allocated_resource_ownership
 EXTERN ap_trampoline_resources_lifecycle_classify_release_extent
+EXTERN ap_trampoline_resources_lifecycle_release_ap_owned_extent
 EXTERN ap_trampoline_resources_lifecycle_advance
 EXTERN ap_trampoline_resources_lifecycle_validate_step
 EXTERN ap_trampoline_resources_lifecycle_validate_map_transaction
@@ -2149,7 +2150,7 @@ ap_trampoline_resources_lifecycle_dispatch:
     mov rdx, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count]
 .life_dispatch_release_api:
     mov ecx, r14d
-    call page_allocator_release
+    call ap_trampoline_resources_lifecycle_release_ap_owned_extent
     test eax, eax
     jz .life_dispatch_release_reconcile
     call .life_dispatch_release_lock

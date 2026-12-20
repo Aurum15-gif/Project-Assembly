@@ -1836,6 +1836,63 @@ const RELEASE_EXTENT_CONFLICT: u32 = 2;
 ///
 /// Before release, an exact owner match takes precedence. After a failed
 /// release, a full free-range match takes precedence.
+
+/// Validate the allocator release arguments for one AP-owned physical extent.
+fn release_ap_extent_is_valid(
+    allocator: u64,
+    base: u64,
+    pages: u64,
+    owner: u32,
+) -> bool {
+    if allocator == 0
+        || allocator & 7 != 0
+        || allocator.checked_add(72).is_none()
+        || base == 0
+        || base & (PAGE - 1) != 0
+        || pages == 0
+        || (owner != DISPATCH_PAGE_OWNER_AP_STACK
+            && owner != DISPATCH_PAGE_OWNER_AP_CPU_LOCAL)
+    {
+        return false;
+    }
+    let Some(bytes) = pages.checked_mul(PAGE) else {
+        return false;
+    };
+    let Some(end) = base.checked_add(bytes) else {
+        return false;
+    };
+    end > base && end & (PAGE - 1) == 0
+}
+
+/// Release an AP-owned extent through the existing page allocator.
+///
+/// The caller must first prove the complete extent remains owner-ledgered and
+/// hold the shared paging mutation lock with IF clear.
+///
+/// # Safety
+/// allocator and its owner/free ledgers must remain live and stable.
+#[cfg(not(test))]
+pub unsafe fn release_ap_owned_extent(
+    allocator: u64,
+    base: u64,
+    pages: u64,
+    owner: u32,
+) -> u32 {
+    if !release_ap_extent_is_valid(allocator, base, pages, owner) {
+        return 0;
+    }
+    // SAFETY: the dispatcher has validated exact ownership and holds the lock;
+    // this helper independently validates the record and physical extent.
+    unsafe {
+        extern "sysv64" {
+            fn page_allocator_release(
+                allocator: u64, base: u64, pages: u64, owner: u32,
+            ) -> u32;
+        }
+        page_allocator_release(allocator, base, pages, owner)
+    }
+}
+
 fn release_extent_decision(owner_status: u32, free_status: u32, after_release: u32) -> u32 {
     match after_release {
         0 => {
@@ -2873,7 +2930,7 @@ unsafe fn teardown_checked(lifecycle: u64, context: u64) -> Result<(), u32> {
 
 #[cfg(not(test))]
 mod kernel {
-    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_mapping_ledger_page, classify_release_extent, verify_destroyed_space_state, classify_teardown_status, verify_allocated_resource_ownership, dispatch_try_acquire_lock, dispatch_release_lock, classify_bind_result, classify_resource_operation_status, classify_map_transaction_result, classify_root_retire_failure, verify_retiring_root_inventory, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions};
+    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_mapping_ledger_page, classify_release_extent, verify_destroyed_space_state, classify_teardown_status, verify_allocated_resource_ownership, dispatch_try_acquire_lock, dispatch_release_lock, classify_bind_result, classify_resource_operation_status, classify_map_transaction_result, classify_root_retire_failure, release_ap_owned_extent, verify_retiring_root_inventory, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions};
 
     /// Validate the concrete AP resource lifecycle dispatcher adapter bundle.
     ///
@@ -3160,6 +3217,21 @@ mod kernel {
         status: u32,
     ) -> u32 {
         classify_root_retire_failure(status)
+    }
+
+    /// Release one AP-owned extent after the dispatcher proves exact ownership.
+    ///
+    /// # Safety
+    /// The caller must hold the global mutation lock with IF clear.
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_release_ap_owned_extent(
+        allocator: u64,
+        base: u64,
+        pages: u64,
+        owner: u32,
+    ) -> u32 {
+        // SAFETY: helper validates the allocator header and range before release.
+        unsafe { release_ap_owned_extent(allocator, base, pages, owner) }
     }
 
     /// Verify the unique retiring root descriptor against its target space.
@@ -4179,6 +4251,28 @@ mod tests {
         assert!(!destroyed_space_state_valid(SPACE_FLAG_DESTROYED, 0, 1, 0));
         assert!(!destroyed_space_state_valid(SPACE_FLAG_DESTROYED, 0, 0, 1));
         assert!(!destroyed_space_state_valid(SPACE_FLAG_VALID, 0, 0, 0));
+    }
+
+
+    #[test]
+    fn release_ap_extent_validation_accepts_stack_and_cpu_local_ranges() {
+        assert!(release_ap_extent_is_valid(
+            0x1000, 0x20_0000, 4, DISPATCH_PAGE_OWNER_AP_STACK,
+        ));
+        assert!(release_ap_extent_is_valid(
+            0x1000, 0x30_0000, 2, DISPATCH_PAGE_OWNER_AP_CPU_LOCAL,
+        ));
+    }
+
+    #[test]
+    fn release_ap_extent_validation_rejects_bad_allocator_owner_and_overflow() {
+        assert!(!release_ap_extent_is_valid(0, 0x20_0000, 4, DISPATCH_PAGE_OWNER_AP_STACK));
+        assert!(!release_ap_extent_is_valid(0x1000, 0x20_0001, 4, DISPATCH_PAGE_OWNER_AP_STACK));
+        assert!(!release_ap_extent_is_valid(0x1000, 0x20_0000, 0, DISPATCH_PAGE_OWNER_AP_STACK));
+        assert!(!release_ap_extent_is_valid(0x1000, 0x20_0000, 4, 99));
+        assert!(!release_ap_extent_is_valid(
+            0x1000, u64::MAX - PAGE + 1, 2, DISPATCH_PAGE_OWNER_AP_STACK,
+        ));
     }
 
     #[test]
