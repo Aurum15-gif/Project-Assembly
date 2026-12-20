@@ -553,3 +553,424 @@ pub unsafe extern "sysv64" fn page_allocator_allocate(
     unsafe { core::ptr::write(output as *mut u64, base) };
     1
 }
+
+
+const ERROR_NOT_OWNED: u32 = 7;
+const ERROR_OWNER_MISMATCH: u32 = 8;
+
+/// Return one only when two half-open physical intervals intersect.
+fn intervals_overlap(a_start: u64, a_end: u64, b_start: u64, b_end: u64) -> bool {
+    a_start < b_end && b_start < a_end
+}
+
+/// Return a previously claimed extent to the free ledger.
+///
+/// RDI=allocator info, RSI=physical base, RDX=page count, ECX=expected owner.
+/// Requires IF=0, global mutation-lock ownership, and a clear SMP reclamation
+/// barrier. Returns EAX=1 on success, zero on failure.
+///
+/// # Safety
+/// The allocator header and complete free/owner table capacities must remain
+/// resident, readable and writable under the caller-owned mutation lock.
+#[no_mangle]
+pub unsafe extern "sysv64" fn page_allocator_release(
+    info_address: u64,
+    base: u64,
+    pages: u64,
+    expected_owner: u32,
+) -> u32 {
+    if !readable_span(info_address, size_of::<AllocatorInfo>() as u64, 8) {
+        return 0;
+    }
+    // SAFETY: the public ABI validates the complete allocator header.
+    let mut info = unsafe { core::ptr::read(info_address as *const AllocatorInfo) };
+    let fail = |error: u32| -> u32 {
+        // SAFETY: last_error is inside the validated allocator header.
+        unsafe {
+            core::ptr::write_volatile((info_address as *mut u32).add(1), error)
+        };
+        0
+    };
+
+    if info.flags != FLAG_VALID {
+        return fail(ERROR_INPUT);
+    }
+    if unsafe { paging_global_lock_is_owned() } != 1 {
+        return fail(ERROR_LOCK_REQUIRED);
+    }
+    if unsafe { paging_smp_reclamation_allowed() } != 1 {
+        return fail(ERROR_SMP_BARRIER);
+    }
+    if info.generation == 0 {
+        return fail(ERROR_LEDGER);
+    }
+    if info.generation == u64::MAX {
+        return fail(ERROR_OVERFLOW);
+    }
+
+    if base & (PAGE_SIZE - 1) != 0 || pages == 0 || expected_owner == 0 {
+        return fail(ERROR_INPUT);
+    }
+    if pages >> 52 != 0 {
+        return fail(ERROR_OVERFLOW);
+    }
+    let Some(bytes) = pages.checked_mul(PAGE_SIZE) else {
+        return fail(ERROR_OVERFLOW);
+    };
+    let Some(end) = base.checked_add(bytes) else {
+        return fail(ERROR_OVERFLOW);
+    };
+
+    if info.free_ranges_pointer == 0
+        || info.free_ranges_pointer & 7 != 0
+        || info.owners_pointer == 0
+        || info.owners_pointer & 7 != 0
+    {
+        return fail(ERROR_LEDGER);
+    }
+    if info.free_range_count > info.free_range_capacity
+        || info.free_range_count > MAX_FREE_RANGES
+        || info.free_range_capacity > MAX_FREE_RANGES
+    {
+        return fail(ERROR_LEDGER);
+    }
+    if info.owner_count == 0 {
+        return fail(ERROR_NOT_OWNED);
+    }
+    if info.owner_count > info.owner_capacity
+        || info.owner_count > MAX_OWNERS
+        || info.owner_capacity > MAX_OWNERS
+    {
+        return fail(ERROR_LEDGER);
+    }
+
+    let Some(free_bytes) = u64::from(info.free_range_capacity)
+        .checked_mul(size_of::<FreeRange>() as u64) else {
+        return fail(ERROR_OVERFLOW);
+    };
+    let Some(owner_bytes) = u64::from(info.owner_capacity)
+        .checked_mul(size_of::<OwnerRange>() as u64) else {
+        return fail(ERROR_OVERFLOW);
+    };
+    if !readable_span(info.free_ranges_pointer, free_bytes, 8)
+        || !readable_span(info.owners_pointer, owner_bytes, 8)
+    {
+        return fail(ERROR_OVERFLOW);
+    }
+
+    let Some(accounted) = info.free_pages.checked_add(info.owned_pages) else {
+        return fail(ERROR_OVERFLOW);
+    };
+    if accounted != info.total_pages {
+        return fail(ERROR_COUNTER);
+    }
+    if pages > info.owned_pages {
+        return fail(ERROR_NOT_OWNED);
+    }
+    let Some(new_free_pages) = info.free_pages.checked_add(pages) else {
+        return fail(ERROR_OVERFLOW);
+    };
+
+    let free_rows = info.free_ranges_pointer as *mut FreeRange;
+    let owner_rows = info.owners_pointer as *mut OwnerRange;
+    let mut free_sum = 0u64;
+    let mut previous_free_end = 0u64;
+
+    // Validate the complete canonical free list and its aggregate page count.
+    for index in 0..info.free_range_count {
+        // SAFETY: the complete free table capacity span was checked above.
+        let row = unsafe { core::ptr::read(free_rows.add(index as usize)) };
+        if row.page_count == 0
+            || row.base & (PAGE_SIZE - 1) != 0
+            || row.page_count >> 52 != 0
+        {
+            return fail(ERROR_LEDGER);
+        }
+        let Some(row_bytes) = row.page_count.checked_mul(PAGE_SIZE) else {
+            return fail(ERROR_LEDGER);
+        };
+        let Some(row_end) = row.base.checked_add(row_bytes) else {
+            return fail(ERROR_LEDGER);
+        };
+        // Free extents are ordered, disjoint, and already coalesced.
+        if index != 0 && row.base <= previous_free_end {
+            return fail(ERROR_LEDGER);
+        }
+        previous_free_end = row_end;
+        let Some(next_sum) = free_sum.checked_add(row.page_count) else {
+            return fail(ERROR_OVERFLOW);
+        };
+        free_sum = next_sum;
+    }
+    if free_sum != info.free_pages {
+        return fail(ERROR_COUNTER);
+    }
+
+    // Validate every owner row; reject owner-owner and owner-free overlap,
+    // reconcile the owned-page sum, and find exactly one containing owner.
+    let mut owner_sum = 0u64;
+    let mut target: Option<(usize, OwnerRange, u64)> = None;
+    for index in 0..info.owner_count {
+        // SAFETY: owner index is within the validated table capacity.
+        let row = unsafe { core::ptr::read(owner_rows.add(index as usize)) };
+        if row.flags != OWNER_VALID
+            || row.owner_id == 0
+            || row.page_count == 0
+            || row.base & (PAGE_SIZE - 1) != 0
+            || row.page_count >> 52 != 0
+        {
+            return fail(ERROR_LEDGER);
+        }
+        let Some(row_bytes) = row.page_count.checked_mul(PAGE_SIZE) else {
+            return fail(ERROR_LEDGER);
+        };
+        let Some(row_end) = row.base.checked_add(row_bytes) else {
+            return fail(ERROR_LEDGER);
+        };
+        let Some(next_owner_sum) = owner_sum.checked_add(row.page_count) else {
+            return fail(ERROR_OVERFLOW);
+        };
+        owner_sum = next_owner_sum;
+
+        for prior_index in 0..index {
+            // SAFETY: prior_index is within the already validated owner prefix.
+            let prior = unsafe { core::ptr::read(owner_rows.add(prior_index as usize)) };
+            let Some(prior_bytes) = prior.page_count.checked_mul(PAGE_SIZE) else {
+                return fail(ERROR_LEDGER);
+            };
+            let Some(prior_end) = prior.base.checked_add(prior_bytes) else {
+                return fail(ERROR_LEDGER);
+            };
+            if intervals_overlap(row.base, row_end, prior.base, prior_end) {
+                return fail(ERROR_LEDGER);
+            }
+        }
+
+        for free_index in 0..info.free_range_count {
+            // SAFETY: free_index belongs to the validated free prefix.
+            let free = unsafe { core::ptr::read(free_rows.add(free_index as usize)) };
+            let Some(free_bytes) = free.page_count.checked_mul(PAGE_SIZE) else {
+                return fail(ERROR_LEDGER);
+            };
+            let Some(free_end) = free.base.checked_add(free_bytes) else {
+                return fail(ERROR_LEDGER);
+            };
+            if intervals_overlap(row.base, row_end, free.base, free_end) {
+                return fail(ERROR_LEDGER);
+            }
+        }
+
+        if base >= row.base && end <= row_end {
+            if target.is_some() {
+                return fail(ERROR_LEDGER);
+            }
+            target = Some((index as usize, row, row_end));
+            if row.owner_id != expected_owner {
+                return fail(ERROR_OWNER_MISMATCH);
+            }
+        }
+    }
+    if owner_sum != info.owned_pages {
+        return fail(ERROR_COUNTER);
+    }
+    let Some((owner_index, owner, owner_end)) = target else {
+        return fail(ERROR_NOT_OWNED);
+    };
+
+    // Find the insertion point and determine whether the release joins either
+    // adjacent free extent. The entire free and owner ledgers are now valid.
+    let mut insert_index = 0usize;
+    while insert_index < info.free_range_count as usize {
+        // SAFETY: index is in the validated free-list prefix.
+        let row = unsafe { core::ptr::read(free_rows.add(insert_index)) };
+        if row.base >= base {
+            break;
+        }
+        insert_index += 1;
+    }
+
+    let previous_adjacent = if insert_index == 0 {
+        false
+    } else {
+        // SAFETY: previous row is within the validated free-list prefix.
+        let previous = unsafe { core::ptr::read(free_rows.add(insert_index - 1)) };
+        let Some(previous_bytes) = previous.page_count.checked_mul(PAGE_SIZE) else {
+            return fail(ERROR_LEDGER);
+        };
+        let Some(previous_end) = previous.base.checked_add(previous_bytes) else {
+            return fail(ERROR_LEDGER);
+        };
+        previous_end == base
+    };
+    let next_adjacent = if insert_index == info.free_range_count as usize {
+        false
+    } else {
+        // SAFETY: next row is within the validated free-list prefix.
+        let next = unsafe { core::ptr::read(free_rows.add(insert_index)) };
+        end == next.base
+    };
+
+    let mut merged_pages = pages;
+    if previous_adjacent {
+        // SAFETY: the preceding free row was validated above.
+        let previous = unsafe { core::ptr::read(free_rows.add(insert_index - 1)) };
+        let Some(sum) = merged_pages.checked_add(previous.page_count) else {
+            return fail(ERROR_OVERFLOW);
+        };
+        merged_pages = sum;
+    }
+    if next_adjacent {
+        // SAFETY: the following free row was validated above.
+        let next = unsafe { core::ptr::read(free_rows.add(insert_index)) };
+        let Some(sum) = merged_pages.checked_add(next.page_count) else {
+            return fail(ERROR_OVERFLOW);
+        };
+        merged_pages = sum;
+    }
+
+    let new_free_count = if previous_adjacent && next_adjacent {
+        info.free_range_count - 1
+    } else if previous_adjacent || next_adjacent {
+        info.free_range_count
+    } else {
+        let Some(count) = info.free_range_count.checked_add(1) else {
+            return fail(ERROR_OVERFLOW);
+        };
+        count
+    };
+    if new_free_count > info.free_range_capacity {
+        return fail(ERROR_CAPACITY);
+    }
+
+    let owner_is_interior = base != owner.base && end != owner_end;
+    if owner_is_interior && info.owner_count >= info.owner_capacity {
+        return fail(ERROR_CAPACITY);
+    }
+
+    // Every validation/capacity check is complete. From here, only in-bounds
+    // copies and stores remain, all serialized by the caller's mutation lock.
+    if previous_adjacent && next_adjacent {
+        // Extend the preceding record and consume the following record.
+        let previous = unsafe { &mut *free_rows.add(insert_index - 1) };
+        previous.page_count = merged_pages;
+        let tail_start = insert_index + 1;
+        let tail_count = info.free_range_count as usize - tail_start;
+        if tail_count != 0 {
+            // SAFETY: shift the remaining validated suffix one row left.
+            unsafe {
+                core::ptr::copy(
+                    free_rows.add(tail_start),
+                    free_rows.add(insert_index),
+                    tail_count,
+                )
+            };
+        }
+        info.free_range_count -= 1;
+    } else if previous_adjacent {
+        // Extend the preceding record.
+        unsafe {
+            (*free_rows.add(insert_index - 1)).page_count = merged_pages;
+        }
+    } else if next_adjacent {
+        // Move the following record's base backward over the released pages.
+        let next = unsafe { &mut *free_rows.add(insert_index) };
+        next.base = base;
+        next.page_count = merged_pages;
+    } else {
+        // Insert a new sorted free record, shifting the suffix one row right.
+        let tail_count = info.free_range_count as usize - insert_index;
+        if tail_count != 0 {
+            // SAFETY: the preflight capacity check guarantees one spare slot.
+            unsafe {
+                core::ptr::copy(
+                    free_rows.add(insert_index),
+                    free_rows.add(insert_index + 1),
+                    tail_count,
+                )
+            };
+        }
+        // SAFETY: insertion index is within the preflight-checked capacity.
+        unsafe {
+            core::ptr::write(
+                free_rows.add(insert_index),
+                FreeRange {
+                    base,
+                    page_count: pages,
+                },
+            );
+        }
+        info.free_range_count += 1;
+    }
+
+    // Remove, trim, or split the exactly-matching owner row.
+    if base == owner.base && end == owner_end {
+        let tail_start = owner_index + 1;
+        let tail_count = info.owner_count as usize - tail_start;
+        if tail_count != 0 {
+            // SAFETY: shift the remaining validated owner suffix one row left.
+            unsafe {
+                core::ptr::copy(
+                    owner_rows.add(tail_start),
+                    owner_rows.add(owner_index),
+                    tail_count,
+                )
+            };
+        }
+        info.owner_count -= 1;
+    } else if end == owner_end {
+        // Release the right edge of an owned extent.
+        unsafe {
+            (*owner_rows.add(owner_index)).page_count =
+                (base - owner.base) >> PAGE_SHIFT;
+        }
+    } else if base == owner.base {
+        // Release the left edge of an owned extent.
+        let row = unsafe { &mut *owner_rows.add(owner_index) };
+        row.base = end;
+        row.page_count = (owner_end - end) >> PAGE_SHIFT;
+    } else {
+        // Split the owner range around the newly released interior segment.
+        let tail_start = owner_index + 1;
+        let tail_count = info.owner_count as usize - tail_start;
+        if tail_count != 0 {
+            // SAFETY: the owner-capacity check above guarantees a spare row.
+            unsafe {
+                core::ptr::copy(
+                    owner_rows.add(tail_start),
+                    owner_rows.add(tail_start + 1),
+                    tail_count,
+                )
+            };
+        }
+        // SAFETY: the original owner row and spare successor fit in capacity.
+        unsafe {
+            core::ptr::write(
+                owner_rows.add(owner_index),
+                OwnerRange {
+                    base: owner.base,
+                    page_count: (base - owner.base) >> PAGE_SHIFT,
+                    owner_id: owner.owner_id,
+                    flags: OWNER_VALID,
+                },
+            );
+            core::ptr::write(
+                owner_rows.add(owner_index + 1),
+                OwnerRange {
+                    base: end,
+                    page_count: (owner_end - end) >> PAGE_SHIFT,
+                    owner_id: owner.owner_id,
+                    flags: OWNER_VALID,
+                },
+            );
+        }
+        info.owner_count += 1;
+    }
+
+    info.free_pages = new_free_pages;
+    info.owned_pages -= pages;
+    info.generation += 1;
+    info.last_error = ERROR_NONE;
+    // SAFETY: allocator header extent passed validation before any mutation.
+    unsafe { core::ptr::write(info_address as *mut AllocatorInfo, info) };
+    1
+}
