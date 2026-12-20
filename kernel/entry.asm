@@ -10836,7 +10836,6 @@ ext4_snapshot_resize:
     mov rax, -LINUX_ENOSPC
     ret
 
-global kernel_halt
 kernel_halt:
     cli
     lea rdi, [rel serial_kernel_halt]
