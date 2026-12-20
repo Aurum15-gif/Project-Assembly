@@ -136,7 +136,7 @@ fn block_reference_scan(
     if offset == block.len() { Ok((count, first)) } else { Err(()) }
 }
 
-unsafe fn directory_reference_scan(
+pub(crate) unsafe fn directory_reference_scan(
     namespace: u64,
     row: u64,
     target: u32,
@@ -165,7 +165,9 @@ unsafe fn directory_reference_scan(
 
     let mut platform = NamespacePlatform;
     let scratch = super::ext4_original::Platform::scratch(&mut platform);
-    if scratch == 0 || scratch & 4095 != 0 {
+    if scratch == 0 || scratch & 4095 != 0
+        || scratch.checked_add(u64::from(block_size)).is_none()
+    {
         return Err(());
     }
 
@@ -174,7 +176,12 @@ unsafe fn directory_reference_scan(
     let mut first = 0u64;
     while offset < directory_size {
         let page = if data != 0 {
-            data.checked_add(u64::from(offset)).ok_or(())?
+            super::ext4_rows::checked_directory_block_pointer(
+                data,
+                u64::from(offset),
+                block_size,
+            )
+            .ok_or(())?
         } else {
             let block_index = offset / block_size;
             // SAFETY: original::directory_block bounds the logical block,
@@ -259,7 +266,7 @@ pub unsafe extern "sysv64" fn ext4_directory_reference_scan(
 }
 
 
-struct NamespacePlatform;
+pub(crate) struct NamespacePlatform;
 
 impl super::ext4_original::Platform for NamespacePlatform {
     fn read_inode(&mut self, callback: u64, inode: u32) -> u64 {
