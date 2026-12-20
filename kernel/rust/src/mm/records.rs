@@ -147,6 +147,8 @@ pub struct PagingSpaceInfo {
 }
 
 pub const PAGING_SPACE_FLAG_VALID: u32 = 1 << 0;
+pub const PAGING_SPACE_FLAG_SEALED: u32 = 1 << 1;
+pub const PAGING_SPACE_FLAG_EVER_ACTIVATED: u32 = 1 << 2;
 pub const PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED: u32 = 1 << 3;
 pub const PAGING_SPACE_FLAG_RETIRING: u32 = 1 << 4;
 

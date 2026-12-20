@@ -124,7 +124,18 @@ canonical-entry, full-directory validation, name lookup and symlink-target
 reads are Rust.
 
 The address-space ledger owner callback is Rust. It checks allocator and
-user-image claims, LAPIC and NVMe pages, and boot-continuity ranges.
+user-image claims, LAPIC and NVMe pages, and boot-continuity ranges. The boot-continuity ledger chunker is Rust, including bounded page-count splitting, persistent owner-validator/cookie checks and per-request diagnostics. Iteration over the planned boot ranges and construction of each ledger request are Rust as well. The builder's pre-ledger first/last boot-range owner probes and persistent callback binding are Rust. The boot-map table-capacity preflight is Rust, including paging-depth matching, allocator-journal headroom and access-registry bounds. Activation-report reset and exact-READY detection are also Rust. Exact-READY generation and inactive-root revalidation are Rust as well. Fresh-root, PCID-0 and explicit-flush candidate eligibility is now Rust. Allocator consistency and direct/boot installer accounting checks immediately before rewalk are Rust. Post-seal paging-space/allocator generation revalidation and READY-report publication are Rust. Final direct/boot rewalks, BSP-state capture, transition preconditions and paging-space sealing orchestration are Rust. The public activation entry, idempotent READY dispatch, error publication and fail-closed return policy are Rust. The complete inactive-root build transaction is Rust, including the exported entry, preflight, direct/boot installation, capacity checks, owner probes and ledger registration. The initial inactive-build cross-context, root and ledger preflight is Rust.
+The transition-critical range verifier, live CPU paging-mode and segment-base
+verifier, GDT/TSS/IST/IDT continuity verifier, fatal exception dependency audit,
+boot-continuity mapping rewalk verifier, final direct-map rewalk verifier,
+generation-sealed transition-precondition transaction, and inactive-root seal
+are Rust. They check identity mappings, W^X permissions, page-leaf cache
+selectors, live WB coverage, CR0/CR3/CR4/EFER compatibility, PCID-0 policy,
+segment-base mappings, exact descriptor contents, stack separation, all 256
+interrupt gates, exception handler code and diagnostic storage, every
+installed boot-continuity page, every installed direct-map leaf,
+allocator/root-set/paging/cache snapshots before activation, and verified
+root registration with a final allocator-generation seal.
 
 The complete boot-continuity planner and inactive-root installer are Rust. Descriptor lookup, BootInfo/memory-map validation, linker-bound verification, kernel/AP/ACPI/framebuffer emission, target paging/cache policy, normalization, table estimation, per-page ownership validation, page commits, independent rewalk verification and partial-failure diagnostics are implemented in kernel/rust/src/boot_map.rs. The former NASM boot-map translation unit is removed from the build.
 
@@ -133,7 +144,6 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 5 | `kernel/mm/address_space_build.asm` | 3,652 |
 | 8 | `kernel/cpu/ap_trampoline_resources.asm` | 2,480 |
 | 10 | `kernel/fs/ext4_namespace.asm` | 2,056 |
 | 11 | `kernel/elf64.asm` | 6,631 |
