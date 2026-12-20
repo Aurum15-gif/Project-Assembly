@@ -499,13 +499,18 @@ class APResourceInitializeSourceTests(unittest.TestCase):
 
     def test_stack_and_backing_storage_alias_checks_are_present(self) -> None:
         body = ALLOC.split("ap_trampoline_resources_initialize:", 1)[1]
-        for token in ("RI_LOCAL_CALL_STACK_BASE", "RI_LOCAL_FRAME_FREE_RANGES",
-                      "RI_LOCAL_FRAME_OWNERS", "RI_LOCAL_SPACE_MAPPINGS",
-                      "RI_ALIAS_DISJOINT_MAIN", "ap_trampoline_resources_init_validate_alias_disjoint",
-                      "ap_trampoline_resources_init_validate_buffer_disjoint",
-                      "ap_trampoline_resources_init_validate_array_disjoint",
-                      "RI_LOCAL_LOCAL_EXTENT_BYTES"):
+        for token in (
+            "RI_LOCAL_CALL_STACK_BASE", "RI_LOCAL_FRAME_FREE_RANGES",
+            "RI_LOCAL_FRAME_OWNERS", "RI_LOCAL_SPACE_MAPPINGS",
+            "RI_ALIAS_DISJOINT_MAIN", "RI_LOCAL_LOCAL_EXTENT_BYTES",
+        ):
             self.assertIn(token, body)
+        for token in (
+            "call ap_trampoline_resources_init_validate_alias_disjoint",
+            "call ap_trampoline_resources_init_validate_buffer_disjoint",
+            "call ap_trampoline_resources_init_validate_array_disjoint",
+        ):
+            self.assertIn(token, ALLOC)
         self.assertIn("RI_ALIAS_DISJOINT_MAIN RI_LOCAL_LOCAL_ALIAS, RI_LOCAL_LOCAL_EXTENT_BYTES", body)
 
     def test_initializer_is_called_before_kernel_root_seal_without_activation(self) -> None:

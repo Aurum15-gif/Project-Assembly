@@ -960,6 +960,48 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_scan_registry_rows(
     1
 }
 
+/// Check whether the two candidate aliases fit the access-registry capacity.
+///
+/// Existing exact rows are reused; only missing stack/local rows consume
+/// capacity. The caller passes zero rows when the allocator generation is
+/// stale because page_access_register_verified rebuilds that registry epoch.
+pub fn registry_rows_fit(
+    mapping_count: u32,
+    mapping_capacity: u32,
+    stack_existing: u32,
+    local_existing: u32,
+) -> bool {
+    if mapping_count > mapping_capacity
+        || stack_existing > 1
+        || local_existing > 1
+    {
+        return false;
+    }
+    let missing = 2 - stack_existing - local_existing;
+    match mapping_count.checked_add(missing) {
+        Some(required) => required <= mapping_capacity,
+        None => false,
+    }
+}
+
+/// SysV64 adapter for the existing-row-aware capacity admission decision.
+#[no_mangle]
+pub extern "sysv64" fn ap_trampoline_resources_init_registry_rows_fit(
+    mapping_count: u32,
+    mapping_capacity: u32,
+    stack_existing: u32,
+    local_existing: u32,
+) -> u32 {
+    u32::from(registry_rows_fit(
+        mapping_count,
+        mapping_capacity,
+        stack_existing,
+        local_existing,
+    ))
+}
+
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1295,47 +1337,6 @@ mod tests {
     }
 
 
-
-
-/// Check whether the two candidate aliases fit the access-registry capacity.
-///
-/// Existing exact rows are reused; only missing stack/local rows consume
-/// capacity. The caller passes zero rows when the allocator generation is
-/// stale because page_access_register_verified rebuilds that registry epoch.
-pub fn registry_rows_fit(
-    mapping_count: u32,
-    mapping_capacity: u32,
-    stack_existing: u32,
-    local_existing: u32,
-) -> bool {
-    if mapping_count > mapping_capacity
-        || stack_existing > 1
-        || local_existing > 1
-    {
-        return false;
-    }
-    let missing = 2 - stack_existing - local_existing;
-    match mapping_count.checked_add(missing) {
-        Some(required) => required <= mapping_capacity,
-        None => false,
-    }
-}
-
-/// SysV64 adapter for the existing-row-aware capacity admission decision.
-#[no_mangle]
-pub extern "sysv64" fn ap_trampoline_resources_init_registry_rows_fit(
-    mapping_count: u32,
-    mapping_capacity: u32,
-    stack_existing: u32,
-    local_existing: u32,
-) -> u32 {
-    u32::from(registry_rows_fit(
-        mapping_count,
-        mapping_capacity,
-        stack_existing,
-        local_existing,
-    ))
-}
 
 
     #[test]
