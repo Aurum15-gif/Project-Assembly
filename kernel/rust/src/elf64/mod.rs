@@ -1,5 +1,6 @@
 //! ELF64 program loading (replaces kernel/elf64.asm piece by piece).
 
+pub mod dynamic_self_test;
 pub mod initial_stack;
 pub mod interpreter;
 pub mod linux_stack;

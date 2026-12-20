@@ -186,3 +186,31 @@ const _: () = assert!(core::mem::size_of::<BackingSegment>() == 32);
 const _: () = assert!(core::mem::offset_of!(BackingPlan, segments) == 48);
 const _: () = assert!(core::mem::size_of::<BackingPlan>() == 560);
 const _: () = assert!(core::mem::size_of::<BackingContext>() == 48);
+
+impl LoadSegment {
+    pub const ZERO: Self = Self {
+        file_offset: 0, virtual_address: 0, file_size: 0, memory_size: 0, flags: 0, reserved: 0, alignment: 0,
+    };
+}
+
+impl LoadPlan {
+    pub const ZERO: Self = Self {
+        image_size: 0, entry_point: 0, segment_count: 0, flags: 0, image_type: 0, reserved: 0, load_bias: 0,
+        interpreter_offset: 0, interpreter_size: 0, dynamic_offset: 0, dynamic_size: 0,
+        dynamic_virtual_address: 0, segments: [LoadSegment::ZERO; MAX_LOAD_SEGMENTS],
+    };
+}
+
+impl PageSegment {
+    pub const ZERO: Self = Self {
+        virtual_page_base: 0, page_count: 0, file_offset: 0, file_size: 0, virtual_address: 0, memory_size: 0,
+        first_page_offset: 0, map_flags: 0, source_index: 0, reserved: 0,
+    };
+}
+
+impl PagePlan {
+    pub const ZERO: Self = Self {
+        image_size: 0, entry_point: 0, total_page_count: 0, segment_count: 0, flags: 0, reserved: 0,
+        reserved2: 0, segments: [PageSegment::ZERO; MAX_LOAD_SEGMENTS],
+    };
+}
