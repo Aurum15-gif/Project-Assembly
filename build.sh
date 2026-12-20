@@ -114,9 +114,6 @@ nasm -f elf64 -I "$ROOT/" \
 nasm -f elf64 -I "$ROOT/" \
     "$ROOT/kernel/fs/ext4_namespace.asm" \
     -o "$BUILD/obj/kernel-ext4-namespace.o"
-nasm -f elf64 -I "$ROOT/" \
-    "$ROOT/kernel/cpu/ap_trampoline_resources.asm" \
-    -o "$BUILD/obj/kernel-ap-trampoline-resources.o"
 printf '[5/7] Building the Rust kernel crate...\n'
 # rust-toolchain.toml in kernel/rust pins the compiler; rustup selects it from
 # the working directory, so build from there.
@@ -133,7 +130,6 @@ ld.lld -T "$ROOT/kernel/linker.ld" --oformat=binary \
     -Map "$BUILD/kernel.map" \
     -o "$ESP/EFI/PROJECT/KERNEL.BIN" \
     "$BUILD/obj/kernel-entry.o" "$BUILD/obj/kernel-descriptors.o" "$BUILD/obj/kernel-elf64.o" "$BUILD/obj/kernel-ext4-namespace.o" \
-    "$BUILD/obj/kernel-ap-trampoline-resources.o" \
     "$BUILD/obj/kernel-rust.a"
 
 printf '[7/7] Linking relocation-preserving kernel ELF...\n'
@@ -141,7 +137,6 @@ ld.lld -T "$ROOT/kernel/linker.ld" --emit-relocs \
     -Map "$BUILD/kernel-reloc.map" \
     -o "$BUILD/kernel-reloc.elf" \
     "$BUILD/obj/kernel-entry.o" "$BUILD/obj/kernel-descriptors.o" "$BUILD/obj/kernel-elf64.o" "$BUILD/obj/kernel-ext4-namespace.o" \
-    "$BUILD/obj/kernel-ap-trampoline-resources.o" \
     "$BUILD/obj/kernel-rust.a"
 python3 "$ROOT/tools/check_relocations.py" "$BUILD/kernel-reloc.elf"
 

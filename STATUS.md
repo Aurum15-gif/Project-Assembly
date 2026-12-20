@@ -91,17 +91,30 @@ validates idle CPU membership before mapping changes or physical reuse.
 The BSP two-thread demonstration scheduler and the per-AP scheduler (frame
 setup, idle-thread admission, vector-33 worker dispatch) are Rust.
 
-The AP trampoline mailbox preparer (request, image, APIC, SIPI sequence and
-MADT revalidation, provenance callbacks, READY publication) is Rust, and so
-are the AP trampoline page and target-root validators (boot-owned SIPI page
-proof, stack, CPU-local and entry-code mapping, ownership and WB checks) and the AP-local cache gate that installs the
-BSP's PAT/MTRR state on each AP and reruns the root proof there. The AP
-stack and CPU-local physical reservation transaction (first-fit claims with
-rollback and recovery states) and the bind step that installs a READY
-allocation in the validation context behind the root proof are Rust too, as
-is the journaled stack/CPU-local mapping transaction with its mapping, ledger
-and rollback recovery entry points, and the lifecycle begin and
-begin-teardown transitions. BSP APIC discovery (`apic_probe_bsp`) and local
+The AP trampoline mailbox preparer (request, image, APIC, SIPI sequence,
+MADT revalidation, provenance callbacks and READY publication) is Rust. The
+AP trampoline page and target-root validators (SIPI page proof, stack,
+CPU-local and entry-code mapping, ownership and WB checks) and the AP-local
+PAT/MTRR cache gate are Rust. The AP stack and CPU-local physical reservation
+transaction (first-fit claims, rollback and recovery) and the bind step that
+installs a READY allocation are Rust.
+
+The AP resource initializer captures and validates the control-record/context pointer bundle, full initializer-frame containment and canonical caller-stack bounds in Rust, validates caller-stack extent, full-frame containment and canonical address bounds in Rust, validates the READY resource, LEDGERED map transaction, allocator generation/disjointness and target paging-space mapping ledger, rechecks the BSP interrupt/lock/reclamation gate in Rust and captures and validates the active-root/CR3 snapshot against its original identity and target space, and checks resource geometry and map-journal progress. It validates allocator flags/generation, free/owner ledger-array descriptors, and exact stack/CPU-local owner-ledger extents. It validates cache/access backing-array counts, capacities, pointers and extents, metadata/control/stack disjointness, pairwise metadata separation and free/owner/space-mapping array separation before Rust admits the caller alias pair, and scans the access registry
+and checks its capacity, and walks every page of both caller-supplied aliases
+through the active root. Exact physical translation, supervisor writable
+permissions, supported leaf size, PAT index zero and effective-WB cache
+policy are checked before Rust publishes both registry rows and zeroes the
+stack and CPU-local extents.
+
+AP resource lifecycle state advancement, reverse unmap cursors, completion
+bits, step/dispatcher entry extent validation, context/resource/journal validation and control-range disjointness, callback-result policy, coordinator
+journal snapshots, post-callback identity and success postconditions, concrete
+dispatcher adapter entry-extent, APIC and teardown-child preflight, Rust page-space pair/ledger revalidation and map completion, per-page
+unmap target derivation and PTE/ledger checks, root retirement/finalization, complete AP release operations, checked extent and owner/free reconciliation are Rust. Assembly retains callback invocation and operation
+routing into the existing low-level resource APIs; the dispatcher IF preflight
+and lock-acquisition policy are Rust.
+
+BSP APIC discovery (`apic_probe_bsp`) and local
 APIC enable and timer programming are Rust, as is the APIC transport (TLB
 shootdown IPI and its EOI, INIT and SIPI sequences); `kernel/cpu/apic.asm`
 is retired. The ext4 snapshot's row queries (inode find, canonical entry
@@ -125,12 +138,17 @@ root registration with a final allocator-generation seal.
 
 The complete boot-continuity planner and inactive-root installer are Rust. Descriptor lookup, BootInfo/memory-map validation, linker-bound verification, kernel/AP/ACPI/framebuffer emission, target paging/cache policy, normalization, table estimation, per-page ownership validation, page commits, independent rewalk verification and partial-failure diagnostics are implemented in kernel/rust/src/boot_map.rs. The former NASM boot-map translation unit is removed from the build.
 
+The complete AP resource initializer and BSP runtime smoke are Rust. The
+initializer owns the SysV64 control/state/stack/allocator preflight sequence,
+active-root alias proofs, registry-capacity admission, and publication/zeroing
+gate. The runtime smoke preserves allocator ownership, lock, zero-denial,
+release and registry-rebase checks.
+
 **Still assembly**, in the order to port them (leaf modules first, so each
 step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 8 | `kernel/cpu/ap_trampoline_resources.asm` | 3,946 |
 | 10 | `kernel/fs/ext4_namespace.asm` | 2,056 |
 | 11 | `kernel/elf64.asm` | 6,631 |
 | 13 | `kernel/arch/x86_64/descriptors.asm` | 1,189 |

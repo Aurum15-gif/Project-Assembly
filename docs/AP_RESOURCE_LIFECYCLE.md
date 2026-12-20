@@ -1,8 +1,8 @@
-# AP resource lifecycle coordinator and concrete dispatcher — Milestone 90
+# AP resource lifecycle coordinator and concrete dispatcher
 
-## Live AP zero-access rejection — Milestone 166
+## Live AP zero-access rejection
 
-M166 extends the BSP runtime smoke so allocator ownership cannot be mistaken
+The BSP runtime smoke additionally proves that allocator ownership cannot be mistaken
 for permission to access physical page contents. The routine receives the
 kernel's PAGE_ACCESS_INFO record and full mapping-row storage, validates that
 those buffers are disjoint from the allocator metadata, AP resource and
@@ -37,11 +37,11 @@ This validates only the fail-closed path of page_access_zero_owned for real
 allocator-owned AP extents. It does not execute a successful zero, publish a
 verified access mapping, install the direct map, map AP resources into an
 inactive root, or run the complete ap_trampoline_resources_initialize path.
-M189 now delivers INIT assert/deassert to one enabled AP, but does not send
+The APIC transport now delivers INIT assert/deassert to one enabled AP, but does not send
 SIPI or execute the AP trampoline. AP startup/admission, AP-side execution,
 CR3 activation, and physical-hardware validation remain disabled.
 
-## Live AP resource reservation smoke — Milestone 165
+## Live AP resource reservation smoke
 
 Startup now executes a bounded BSP-side smoke of
 `ap_trampoline_resources_allocate` against the initialized physical-page
@@ -63,7 +63,7 @@ are restored. If a release fails, the smoke retries only the exact extent it
 still tracks; any remaining ownership is kept in
 `AP_TRAMPOLINE_RESOURCE_STATE_ROLLBACK_REQUIRED`.
 
-The smoke runs after M164's general allocator test and before
+The smoke runs after the general allocator test and before
 `page_access_init` snapshots the allocator generation. It does not map or
 initialize AP pages, inspect their contents, create an inactive root, prepare
 a mailbox, send INIT/SIPI, activate CR3, or execute code on an AP. Only the
@@ -81,11 +81,18 @@ AP-side execution, and physical hardware remain untested and disconnected.
 
 
 
+The Rust `ap_trampoline_resources_lifecycle_dispatch`
+callback connects the journal to the existing allocation, mapping and
+recovery, bind, initialization, root retirement, page unmap, bounded root
+teardown and reverse-release APIs. It is installed by the exact callback
+pointer in the lifecycle context. Its SysV64 return is an eightbyte pair:
+EAX carries the lifecycle outcome and EDX carries the diagnostic status.
+
 ## Scope
 
-Milestone 89 introduced a durable coordinator for the lifetime of one AP's
+The durable coordinator manages for the lifetime of one AP's
 stack, CPU-local pages, guard reservation, and inactive address-space root.
-Milestone 90 adds the concrete `ap_trampoline_resources_lifecycle_dispatch`
+The concrete `ap_trampoline_resources_lifecycle_dispatch`
 adapter that connects the journal to the existing allocation, mapping and
 recovery, bind, initialization, root retirement, page unmap, bounded root
 teardown, and allocator-release routines. Neither milestone enables AP
@@ -101,7 +108,48 @@ plus the caller-supplied authoritative AP launch-state validation callback and
 cookie. All objects must remain resident and unchanged in identity for the
 complete lifecycle.
 
+The dispatcher entry is Rust-owned; no NASM dispatcher label remains.
+It validates the lifecycle/context/adapter identity and IF state before
+routing each durable phase to the corresponding Rust operation adapter.
+The callback returns the outcome in EAX and the diagnostic in EDX using the
+two-register SysV64 aggregate return convention. The BSP runtime smoke
+is also Rust-owned; passing it is not evidence of full AP launch execution.
+
 ## Creation sequence
+
+The lifecycle-step entry passes its journal and callback-context pointers
+through the Rust extent/alignment/overflow gate before either record is read.
+Malformed pointers return the existing INVALID status without a separate
+assembly-only no-stack validation path.
+
+The Rust coordinator validates the lifecycle/context entry, the referenced
+resource/request/map/space identities, the map journal and reverse-unmap
+cursor. It snapshots its durable journal before invoking the caller's SysV64
+callback (RDI journal, RSI context, EDX operation, RCX page index, R8 cookie),
+then verifies callback-context and journal immutability plus object identity.
+EDX is captured as the optional callback diagnostic alongside the EAX outcome.
+DONE/ALREADY advances only after phase-specific success postconditions pass;
+RETRY and UNCERTAIN preserve the pending operation and generation; FATAL
+marks the lifecycle failed.
+
+ALLOCATE now uses a Rust dispatcher adapter as well. It takes the same global
+IF=0 mutation lock, treats a READY record as ALREADY only when both exact
+physical owner extents are still present, and otherwise calls the unchanged
+allocator API for an EMPTY record. NO_SPACE remains retryable only on this
+allocation path.
+
+The Rust unmap adapter also owns the complete reverse-page transition:
+it verifies the never-launched proof, derives the exact VA/PA/owner tuple,
+rechecks the matching page-table and mapping-ledger state, calls the existing
+single-page unmapper, rechecks the post-state and classifies detached-table
+release failures. It returns the lifecycle callback outcome and diagnostic
+without assembly-side PTE decisions.
+
+The BIND and INITIALIZE dispatcher paths now share a Rust invocation
+adapter. It acquires the global paging mutation lock with IF clear, calls the
+existing low-level operation with its unchanged SysV64 arguments, releases the
+lock, and packs the callback outcome and diagnostic for the lifecycle step.
+Lock contention remains RETRY; a failed release is FATAL.
 
 The coordinator advances one durable phase per call to
 `ap_trampoline_resources_lifecycle_step`:
@@ -114,12 +162,29 @@ The coordinator advances one durable phase per call to
 | `INITIALIZE` | `ap_trampoline_resources_initialize` | Every active-root writable-WB alias is proved and both complete resource extents are zero-initialized. |
 | `READY` | No callback | Terminal creation state; teardown may now be requested. |
 
+After map completion and after root-retirement transitions, Rust revalidates
+the target paging-space pair and complete mapping ledger before accepting
+page-level evidence or inventory state.
+
 The coordinator's preflight derives the stack page count from the configured
 stack size and derives the CPU-local page count including its virtual start
 offset. It validates 48-/57-bit canonical bounds, the request/root physical
 identity, PCID-0 inactive/unsealed space, generation and record identity, and
-pairwise non-overlap among the journal, resource record, request, mapping
-journal, and paging-space record.
+pairwise non-overlap among the journal, callback context, resource record,
+request, mapping journal, and paging-space record. The Rust preflight also
+rejects null, misaligned and overflowing entry extents before reading any
+caller-owned record. The callback context's disjointness from the four
+referenced control records is checked in Rust before the transaction validator
+checks the remaining record pairs.
+
+The Rust dispatcher selects exactly one map action from the durable journal: EMPTY/PREPARED start mapping, an in-progress page phase uses mapping recovery, committed-but-unledgered or partially ledgered states use ledger recovery, ROLLBACK_REQUIRED invokes rollback, and LEDGERED triggers independent page verification. The Rust invocation adapter forwards the selected six-record argument bundle to the corresponding low-level mapping/recovery API; NASM no longer chooses among those callees. Unknown tags fail closed.
+
+The Rust map executor owns this complete sequence: it selects exactly one
+action from the durable journal, invokes the corresponding initial/recovery
+mapper, classifies the resulting journal state, revalidates the target
+paging-space pair and ledger, and verifies every stack/local PTE and mapping
+row before returning ALREADY. Unknown journal states and failed verification
+are fatal; UNCERTAIN and RETRY preserve their original diagnostic.
 
 `MAP` may be retried while the mapping transaction is EMPTY, PREPARED, mapping,
 recovery, committed-but-unledgered, partially ledgered, rollback-required, or
@@ -150,15 +215,19 @@ remove implementation.
 
 Teardown then advances in reverse acquisition order:
 
-1. `RETIRE_ROOT` — call `paging_root_set_retire_inactive` after the launch
-   manager confirms the AP never used the root.
+1. `RETIRE_ROOT` — Rust calls `paging_root_set_retire_inactive` after the
+   launch manager confirms the AP never used the root. It reacquires the
+   mutation lock, revalidates the paging-space pair/ledger and verifies the
+   exact retiring-root descriptor before reporting DONE or ALREADY.
 2. `UNMAP_CPU_LOCAL` — call the one-page unmap backend for each CPU-local page
    in descending page-index order.
 3. `UNMAP_STACK` — unmap stack pages in descending page-index order.
-4. `FINALIZE_ROOT` — drain any remaining root-owned mappings, then call
-   `paging_root_set_finalize_retired`. It must prove the mapping ledger empty,
-   all root entries empty, and SMP reclamation quiescence; it removes the
-   root-scoped guard reservation as part of finalization.
+4. `FINALIZE_ROOT` — Rust resumes the bounded
+   `paging_space_teardown_step` executor and classifies COMPLETE, RETRY or
+   fatal outcomes. It accepts DONE/ALREADY only after the space is exactly
+   DESTROYED and the target root is absent from the sealed inventory. The
+   executor's finalizer proves the mapping ledger and root entries empty,
+   checks SMP reclamation quiescence, and removes the root-scoped guard.
 5. `RELEASE_CPU_LOCAL` — return the complete CPU-local physical extent to the
    allocator.
 6. `RELEASE_STACK` — return the stack extent last. The record is marked
@@ -175,6 +244,14 @@ DONE/ALREADY only after the root-set finalizer has marked the space DESTROYED
 and the mapping count is zero. Physical AP pages are never released before
 that condition.
 
+The allocator generation may advance after page-table installation, but it
+must never regress below the generation recorded when the AP extents were
+claimed. Rust owns both release operations: it verifies the exact DESTROYED
+space and absent-root inventory under the mutation lock, derives checked
+physical extents, requires the CPU-local extent to be free before releasing
+the stack, classifies exact owner/free states, and invokes the allocator
+release API. The stack path repeats the CPU-local-free proof while locked.
+
 ## Callback ABI and retry contract
 
 `AP_TRAMPOLINE_RESOURCE_LIFECYCLE` is a fixed 128-byte journal. Its 24-byte
@@ -189,7 +266,7 @@ AMD64 ABI:
 - `R8`: opaque cookie
 - `EAX`: callback outcome; `EDX` returns an optional implementation error
 
-The callback must not modify the coordinator journal or callback context. It
+Rust verifies that interrupts remain disabled before routing into the callback. The dispatcher’s lock-acquisition helper repeats the IF check before taking the shared mutation lock. The callback must not modify the coordinator journal or callback context. It
 may modify only the operation-specific resource, map, paging-space, guard, and
 allocator state. The coordinator snapshots and verifies its persistent fields
 around every callback.
@@ -241,11 +318,18 @@ independently proven by both an exact one-page mapping-ledger row and the
 external `verify_page` callback.
 
 During teardown the dispatcher revalidates the caller-supplied AP launch
-proof, confirms exact PTE/ledger agreement before each unmap, runs the bounded
+proof. Rust derives each exact stack/CPU-local page virtual/physical/owner tuple
+from the reverse-unmap cursor using checked page-count, index and address
+arithmetic. The dispatcher then confirms exact PTE/ledger agreement before
+each unmap, runs the bounded
 root teardown controller, verifies the target root is DESTROYED and absent
 from the root inventory, and only then releases CPU-local pages followed by
-stack pages. It reconciles release retries by inspecting the full owner and
-free ledgers; a partial or conflicting allocator state is fatal. The
+stack pages. Rust derives the complete release base, page count and checked exclusive end
+from the resource record before ledger classification or release. The stack
+release path checks that the CPU-local extent is free before lock acquisition
+and rechecks it under the allocator mutation lock immediately before reclaiming
+the stack. Release retries are reconciled against the full owner and free
+ledgers; a partial or conflicting allocator state is fatal. The
 caller-supplied `launch_state_validate` remains a trust boundary: this code
 cannot independently infer whether an AP executed on a root.
 
@@ -258,18 +342,18 @@ whose safe release has not been proven.
 
 The lifecycle coordinator, concrete dispatcher, binding, root retirement,
 teardown, and AP-side paths remain reference/source-contract implementations
-and are not invoked by startup. M191 connects physical resource allocation;
-M192 additionally invokes the pagewise mapper and zero-initializer described
+and are not invoked by startup. Startup retains the physical AP resources;
+Startup also invokes the pagewise mapper and zero-initializer described
 below. The full lifecycle coordinator and teardown remain opt-in. Physical
 hardware validation is still outstanding. SIPI delivery, CR3 activation for an
 AP, TLB invalidation for AP execution, AP-side execution, and multicore
-admission remain disabled. M189's INIT-only transport leaves the target AP
+admission remain disabled. The INIT-only transport leaves the target AP
 waiting for SIPI.
 
 
-## Startup-retained AP extents — Milestone 191
+## Startup-retained AP extents
 
-M191 extends the earlier allocation/release smoke with one persistent startup
+Startup extends the earlier allocation/release smoke with one persistent startup
 reservation. When MADT reports an enabled non-BSP processor, the BSP selects the
 first such AP and calls ap_trampoline_resources_allocate under the global
 mutation lock. It retains a four-page stack and one page backing a 128-byte
@@ -282,7 +366,7 @@ registry captures the post-allocation generation. Startup independently checks
 the allocator generation and exact owner rows, then reports the selected APIC
 ID. No resource page is mapped, read, written, or zeroed. Mailbox preparation,
 SIPI delivery, AP entry execution, and online admission remain disabled.
-## Milestone 192 — startup maps the first AP's resources
+## Startup maps the first AP's resources
 
 BSP startup now invokes ap_trampoline_resources_map after the private kernel
 root has been built but before it is sealed. The first enabled non-BSP MADT
@@ -320,11 +404,11 @@ and the later bounded INIT target. No trampoline mailbox is prepared, no SIPI
 is sent, and the AP remains offline. The concrete AP entry and resource bind
 are deferred until the next milestone supplies the AP entry contract.
 
-The temporary UEFI identity-alias access registry used by M192 is invalidated at the subsequent CR3 handoff. The target-root mapping ledger and the AP physical owner claims remain intact; later cleanup must establish aliases in the then-active root before touching the extents.
+The temporary UEFI identity-alias access registry used during startup is invalidated at the subsequent CR3 handoff. The target-root mapping ledger and the AP physical owner claims remain intact; later cleanup must establish aliases in the then-active root before touching the extents.
 
-## AP-local worker stack extension — Milestone 202
+## AP-local worker stack extension
 
-M202 expands the first AP's retained stack extent from four to six pages. The
+The first AP's retained stack extent expands from four to six pages. The
 top four pages keep the existing RSP0 and three IST stack slices unchanged;
 the two lower pages are dedicated to the AP's worker-thread stacks. The
 CPU-local scheduler record grows from 256 to 320 bytes and remains within its
@@ -335,9 +419,9 @@ counts. The AP timer dispatcher keeps both thread frames and the pending
 switch-frame pointer in that CPU-local record.
 
 
-## Per-AP startup resource reservation — Milestone 203
+## Per-AP startup resource reservation
 
-M203 extends the existing owner-ledger reservation transaction across every
+The owner-ledger reservation transaction now covers across every
 enabled non-BSP processor in the validated MADT inventory. The BSP allocates
 a separate six-page scheduler stack and one page-rounded CPU-local extent for
 each AP, then retains the matching resource record and launch request in a

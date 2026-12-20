@@ -8,7 +8,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 ABI = (ROOT / "include/ap_trampoline.inc").read_text()
-ALLOC = (ROOT / "kernel/cpu/ap_trampoline_resources.asm").read_text()
+ALLOC_PATH = ROOT / "kernel/cpu/ap_trampoline_resources.asm"
+INIT_RUST = (ROOT / "kernel/rust/src/cpu/ap_resources_initialize.rs").read_text()
 KERNEL = (ROOT / "kernel/entry.asm").read_text()
 MAKE = (ROOT / "Makefile").read_text()
 
@@ -377,59 +378,114 @@ class APResourceInitializeSourceTests(unittest.TestCase):
         self.assertIn(".bsp_stack_bytes:       resq 1", block)
         self.assertIn("AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_size != 88", ABI)
 
-    def test_live_alias_walk_and_wb_proof_precede_registry_and_zeroing(self) -> None:
-        body = ALLOC.split("ap_trampoline_resources_initialize:", 1)[1]
-        self.assertIn("RI_VERIFY_EXTENT RI_LOCAL_STACK_COUNT", body)
-        self.assertIn("RI_VERIFY_EXTENT RI_LOCAL_LOCAL_COUNT", body)
-        first_verify = body.index("RI_VERIFY_EXTENT RI_LOCAL_STACK_COUNT")
-        second_verify = body.index("RI_VERIFY_EXTENT RI_LOCAL_LOCAL_COUNT")
-        first_register = body.index("call page_access_register_verified")
-        first_zero = body.index("call page_access_zero_owned")
-        self.assertLess(first_verify, first_register)
-        self.assertLess(second_verify, first_register)
-        self.assertLess(first_register, first_zero)
-        registry_check = ALLOC.split("%macro RI_REGISTRY_ROW_CHECK 5", 1)[1].split("%endmacro", 1)[0]
-        self.assertIn("PAGE_ACCESS_RANGE.virtual_base", registry_check)
-        self.assertIn("PAGE_ACCESS_RANGE.physical_base", registry_check)
-        self.assertIn("PAGE_ACCESS_RANGE.page_count", registry_check)
-        alias_macro = ALLOC.split("%macro RI_ALIAS_DISJOINT_MAIN 2", 1)[1].split("%endmacro", 1)[0]
-        array_macro = ALLOC.split("%macro RI_ARRAY_DISJOINT_MAIN 2", 1)[1].split("%endmacro", 1)[0]
-        self.assertIn("RI_LOCAL_TARGET_INFO", alias_macro)
-        self.assertIn("RI_LOCAL_TARGET_INFO", array_macro)
-        self.assertEqual(body.count("RI_REGISTRY_ROW_CHECK RI_LOCAL_"), 2)
-        self.assertLess(body.index("RI_REGISTRY_ROW_CHECK RI_LOCAL_STACK_COUNT"), first_register)
-        verify_macro = ALLOC.split("%macro RI_VERIFY_EXTENT 4", 1)[1].split("%endmacro", 1)[0]
-        for token in ("PAGING_RESULT_PRESENT", "PAGING_RESULT_WRITABLE",
-                      "PAGING_RESULT_USER", "cache_policy_range_is_wb",
-                      "cmp rax, [rsp + %1]"):
-            self.assertIn(token, verify_macro)
-        for token in ("PAGING_FLAG_WRITE_PROTECT", "PAGING_FLAG_NXE",
-                      "AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.stack_alias",
-                      "AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.cpu_local_alias"):
-            self.assertIn(token, body)
-        self.assertNotIn("direct_map_plan_address", body)
-        self.assertNotIn("DIRECT_MAP_FLAG_PLAN_ONLY", body)
+    def test_rust_owns_the_initializer_sysv64_entry_and_orchestration(self) -> None:
+        self.assertFalse(ALLOC_PATH.exists())
+        self.assertIn(
+            'pub unsafe extern "sysv64" fn ap_trampoline_resources_initialize(',
+            INIT_RUST,
+        )
+        self.assertIn("struct NativeInitializerPlatform", INIT_RUST)
+        self.assertIn("trait InitializerPlatform", INIT_RUST)
+        self.assertIn(
+            "initializer_orchestration_runs_all_preflights_before_publication",
+            INIT_RUST,
+        )
 
-    def test_stack_and_backing_storage_alias_checks_are_present(self) -> None:
-        body = ALLOC.split("ap_trampoline_resources_initialize:", 1)[1]
-        for token in ("RI_LOCAL_CALL_STACK_BASE", "RI_LOCAL_FRAME_FREE_RANGES",
-                      "RI_LOCAL_FRAME_OWNERS", "RI_LOCAL_SPACE_MAPPINGS",
-                      "RI_ALIAS_DISJOINT_MAIN", "paging_space_ranges_disjoint",
-                      "RI_LOCAL_LOCAL_EXTENT_BYTES"):
-            self.assertIn(token, body)
-        self.assertIn("RI_ALIAS_DISJOINT_MAIN RI_LOCAL_LOCAL_ALIAS, RI_LOCAL_LOCAL_EXTENT_BYTES", body)
+    def test_both_active_root_aliases_are_verified_before_registry_or_zeroing(self) -> None:
+        body = INIT_RUST.split("unsafe fn initialize_with_platform", 1)[1].split(
+            "#[cfg(not(test))]\nstruct NativeInitializerPlatform", 1
+        )[0]
+        stack_verify = body.index("InitializerOperation::VerifyStackAlias")
+        local_verify = body.index("InitializerOperation::VerifyLocalAlias")
+        registry = body.index("InitializerOperation::ValidateRegistryCapacity")
+        publish = body.index("InitializerOperation::PublishZeroAliases")
+        self.assertLess(stack_verify, local_verify)
+        self.assertLess(local_verify, registry)
+        self.assertLess(registry, publish)
+        self.assertIn("verify_active_alias_extent(", INIT_RUST)
+        self.assertIn("cache_range_is_wb", INIT_RUST)
+        self.assertIn("publish_and_zero_aliases(", INIT_RUST)
 
-    def test_initializer_is_called_before_kernel_root_seal_without_activation(self) -> None:
+    def test_allocator_owner_and_backing_storage_preflights_are_rust_owned(self) -> None:
+        for token in (
+            "ap_trampoline_resources_init_validate_resource_owners",
+            "ap_trampoline_resources_init_validate_allocator_arrays",
+            "ap_trampoline_resources_init_validate_backing_arrays",
+            "ap_trampoline_resources_init_validate_alias_pair",
+            "pub const FREE_RANGES: u64",
+            "pub const OWNERS: u64",
+            "pub const SPACE_MAPPINGS: u64",
+            "pub const SPACE_MAP_BYTES: u64",
+            "pub const CALL_STACK_BASE: u64",
+        ):
+            self.assertIn(token, INIT_RUST)
+
+    def test_control_bundle_and_target_space_validation_are_rust_owned(self) -> None:
+        for token in (
+            "ap_trampoline_resources_init_capture_input_bundle",
+            "ap_trampoline_resources_init_validate_space_context",
+            "init_input_bundle_is_valid",
+            "validate_space_context_snapshot",
+            "init_input_bundle_accepts_valid_disjoint_control_and_context_records",
+        ):
+            self.assertIn(token, INIT_RUST)
+
+    def test_ready_allocator_lock_and_caller_stack_gates_are_rust_owned(self) -> None:
+        for token in (
+            "ap_trampoline_resources_init_validate_ready_state",
+            "validate_ready_resource_state",
+            "ap_trampoline_resources_init_validate_allocator_context",
+            "validate_allocator_snapshot",
+            "ap_trampoline_resources_init_validate_lock",
+            "initializer_lock_gate_is_valid",
+            "ap_trampoline_resources_init_validate_caller_stack",
+            "validate_caller_stack_extent",
+        ):
+            self.assertIn(token, INIT_RUST)
+
+    def test_input_bundle_rejections_have_specific_startup_diagnostics(self) -> None:
+        transaction_offsets = INIT_RUST.split("mod extent_transaction {", 1)[1].split("}", 1)[0]
+        for token in (
+            "STACK_VIRTUAL_BASE: u64 = 40",
+            "CPU_LOCAL_VIRTUAL_BASE: u64 = 48",
+            "STACK_PAGE_COUNT: u64 = 56",
+            "CPU_LOCAL_PAGE_COUNT: u64 = 64",
+            "STACK_MAPPED_COUNT: u64 = 72",
+            "CPU_LOCAL_MAPPED_COUNT: u64 = 80",
+            "STACK_LEDGERED_COUNT: u64 = 88",
+            "CPU_LOCAL_LEDGERED_COUNT: u64 = 96",
+        ):
+            self.assertIn(token, transaction_offsets)
+        self.assertIn("fn derive_resource_extents_failure_stage", INIT_RUST)
+        for stage in ("return 31;", "return 32;", "return 33;", "return 34;",
+                      "return 35;", "return 36;", "return 371;", "return 372;",
+                      "return 373;", "return 374;", "return 38;"):
+            self.assertIn(stage, INIT_RUST)
+        self.assertIn("fn init_input_bundle_failure_stage", INIT_RUST)
+        self.assertIn("ap_trampoline_resources_init_debug_set_stage(diagnostic_stage)", INIT_RUST)
+        for stage in ("return 11;", "return 12;", "return 13;", "return 14;",
+                      "return 15;", "return 16;", "return 17;", "return 18;"):
+            self.assertIn(stage, INIT_RUST)
+
+    def test_initializer_runs_before_kernel_root_seal_without_activation(self) -> None:
         self.assertEqual(KERNEL.count("call ap_trampoline_resources_initialize"), 1)
         startup = KERNEL.split("call address_space_build_seal", 1)[0]
         self.assertIn("call ap_trampoline_resources_map", startup)
-        self.assertLess(startup.index("call ap_trampoline_resources_map"),
-                        startup.index("call ap_trampoline_resources_initialize"))
+        self.assertLess(
+            startup.index("call ap_trampoline_resources_map"),
+            startup.index("call ap_trampoline_resources_initialize"),
+        )
+        stack_top_store = startup.index(
+            "mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.stack_top], rax"
+        )
+        self.assertLess(stack_top_store, startup.index("call ap_trampoline_resources_initialize"))
+        self.assertIn(
+            "AP_TRAMPOLINE_MAP_TRANSACTION.stack_virtual_base",
+            startup[:startup.index("call ap_trampoline_resources_initialize")],
+        )
         self.assertNotIn("call paging_root_set_activate_kernel_root", startup)
         self.assertNotIn("call ap_trampoline_prepare", startup)
-        code = "\n".join(line.split(";", 1)[0]
-                         for line in ALLOC.split("ap_trampoline_resources_initialize:", 1)[1].split(".init_invalid_nostack:", 1)[0].splitlines())
-        self.assertNotRegex(code, r"\bmov\s+cr3\b|\binvlpg\b|\bwrmsr\b")
+        self.assertNotRegex(INIT_RUST, r"\bmov\s+cr3\b|\binvlpg\b|\bwrmsr\b")
 
     def test_test_script_is_in_bounded_validation_and_bytecode_checks(self) -> None:
         self.assertIn("tools/test_ap_trampoline_resource_initialize.py", MAKE)

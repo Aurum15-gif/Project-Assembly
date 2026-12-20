@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Static source-contract tests for the concrete AP lifecycle dispatcher.
+"""Source-contract tests for the Rust AP lifecycle dispatcher.
 
-These checks complement the Python lifecycle model. They do not assemble or
-execute NASM and make no claim about native machine-code behavior.
+These checks complement the Rust behavior tests and Python lifecycle model.
+They verify the linked ABI/ownership boundary; they do not claim native
+execution behavior, which remains covered by the repository's OVMF workflow.
 """
 from __future__ import annotations
 
@@ -10,186 +11,194 @@ import pathlib
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-ASM = (ROOT / "kernel/cpu/ap_trampoline_resources.asm").read_text()
+ASM_PATH = ROOT / "kernel/cpu/ap_trampoline_resources.asm"
 AP_INC = (ROOT / "include/ap_trampoline.inc").read_text()
 TEARDOWN_INC = (ROOT / "include/paging_teardown.inc").read_text()
+ROOT_SET_INC = (ROOT / "include/paging_root_set.inc").read_text()
 PAGE_ACCESS_INC = (ROOT / "include/page_access.inc").read_text()
+LIFECYCLE_RUST = (ROOT / "kernel/rust/src/cpu/ap_resources_lifecycle_begin.rs").read_text()
 
 
-def section(start: str, end: str) -> str:
-    begin = ASM.index(start)
-    finish = ASM.index(end, begin + len(start))
-    return ASM[begin:finish]
+def rust_function(name: str) -> str:
+    start = LIFECYCLE_RUST.index(f'pub unsafe extern "sysv64" fn {name}(')
+    end = LIFECYCLE_RUST.find("\n    /// ", start + 8)
+    return LIFECYCLE_RUST[start:] if end < 0 else LIFECYCLE_RUST[start:end]
 
 
-DISPATCH = section("ap_trampoline_resources_lifecycle_dispatch:\n", "%undef LIFE_DISPATCH_REQUIRE_DISJOINT")
-DISJOINT_MACRO = section("%macro LIFE_DISPATCH_REQUIRE_DISJOINT", "ap_trampoline_resources_lifecycle_dispatch:")
-RELEASE = section(".life_dispatch_release_common:\n", "; Helpers ------------------------------------------------------------------")
-MAP_VERIFY = section(".life_dispatch_map_verify:\n", ".life_dispatch_bind:\n")
-FINALIZE = section(".life_dispatch_finalize:\n", ".life_dispatch_release_local:\n")
-UNMAP = section(".life_dispatch_unmap_common:\n", ".life_dispatch_finalize:\n")
-UNMAP_STATE = section(".life_dispatch_unmap_state:\n", ".life_dispatch_retry_saved:\n")
-ROLLBACK_PREFLIGHT = section(".life_step_check_rollback_map_journal:\n", ".life_step_map_journal_valid:\n")
+DISPATCH = rust_function("ap_trampoline_resources_lifecycle_dispatch")
+STEP = rust_function("ap_trampoline_resources_lifecycle_step")
+MAP_OPERATION = rust_function("ap_trampoline_resources_lifecycle_execute_map_operation")
+UNMAP_OPERATION = rust_function("ap_trampoline_resources_lifecycle_execute_unmap_page")
 
 
 class LifecycleDispatcherContracts(unittest.TestCase):
-    def test_adapter_abi_is_fixed_and_uses_teardown_context(self):
+    def test_lifecycle_step_and_dispatcher_are_exported_by_rust(self) -> None:
+        self.assertFalse(ASM_PATH.exists())
+        self.assertIn(
+            'pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_step',
+            LIFECYCLE_RUST,
+        )
+        self.assertIn("pub unsafe fn lifecycle_step(", LIFECYCLE_RUST)
+        self.assertIn("invoke_step_callback(", LIFECYCLE_RUST)
+        self.assertIn("verify_step_journal(", LIFECYCLE_RUST)
+        self.assertIn("advance(", LIFECYCLE_RUST)
+
+        self.assertIn(
+            'pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_dispatch',
+            LIFECYCLE_RUST,
+        )
+        for arg in (
+            "lifecycle: u64",
+            "context: u64",
+            "operation: u32",
+            "page_index: u64",
+            "adapter: u64",
+        ):
+            self.assertIn(arg, DISPATCH)
+
+    def test_dispatcher_callback_abi_returns_eax_and_edx_as_two_words(self) -> None:
+        self.assertIn("#[repr(C)]", LIFECYCLE_RUST)
+        self.assertIn("pub struct ApLifecycleDispatchCallbackRegisters", LIFECYCLE_RUST)
+        self.assertIn("pub outcome: u64", LIFECYCLE_RUST)
+        self.assertIn("pub diagnostic: u64", LIFECYCLE_RUST)
+        self.assertIn("callback_registers_from_packed(", DISPATCH)
+        self.assertIn("callback_registers_from_simple_status(", DISPATCH)
+        self.assertIn(
+            "dispatcher_callback_abi_keeps_outcome_and_diagnostic_in_separate_register_words",
+            LIFECYCLE_RUST,
+        )
+        self.assertIn(
+            "dispatcher_simple_operation_results_preserve_retry_and_failure_diagnostics",
+            LIFECYCLE_RUST,
+        )
+
+    def test_adapter_preflight_and_interrupt_gate_precede_operation_dispatch(self) -> None:
+        self.assertIn("super::validate_dispatch_adapter(", DISPATCH)
+        self.assertIn("ap_trampoline_resources_lifecycle_dispatch as usize as u64", DISPATCH)
+        self.assertIn("ap_trampoline_resources_lifecycle_validate_interrupts_disabled()", DISPATCH)
+        self.assertLess(
+            DISPATCH.index("super::validate_dispatch_adapter("),
+            DISPATCH.index("ap_trampoline_resources_lifecycle_validate_interrupts_disabled()"),
+        )
+        gate = LIFECYCLE_RUST.split("pub unsafe fn validate_dispatch_adapter", 1)[1].split(
+            "/// Verify callback-side object identity", 1
+        )[0]
+        for field in (
+            "dispatch_adapter::RESOURCE_RECORD",
+            "dispatch_adapter::REQUEST",
+            "dispatch_adapter::MAP_TRANSACTION",
+            "dispatch_adapter::SPACE_INFO",
+            "dispatch_adapter::SPACE_CONTEXT",
+            "dispatch_adapter::VALIDATE_CONTEXT",
+            "dispatch_adapter::MAP_ADAPTER_CONTEXT",
+            "dispatch_adapter::INITIALIZE_CONTEXT",
+            "dispatch_adapter::UNMAP_CONTEXT",
+            "dispatch_adapter::ROOT_SET",
+            "dispatch_adapter::TEARDOWN_CONTEXT",
+        ):
+            self.assertIn(field, gate)
+        self.assertIn("dispatch_adapter::FLAGS", gate)
+        self.assertIn("DISPATCH_CONTEXT_VALID_QUIESCED", gate)
+        self.assertIn("ranges_disjoint(adapter", gate)
+
+    def test_dispatcher_routes_every_durable_lifecycle_phase(self) -> None:
+        routes = (
+            ("super::LIFE_ALLOCATE", "ap_trampoline_resources_lifecycle_invoke_allocate_action"),
+            ("super::LIFE_MAP", "ap_trampoline_resources_lifecycle_execute_map_operation"),
+            ("super::LIFE_BIND | super::LIFE_INITIALIZE", "ap_trampoline_resources_lifecycle_invoke_locked_resource_action"),
+            ("super::LIFE_RETIRE_ROOT", "ap_trampoline_resources_lifecycle_retire_root"),
+            ("super::LIFE_UNMAP_CPU_LOCAL | super::LIFE_UNMAP_STACK", "ap_trampoline_resources_lifecycle_execute_unmap_page"),
+            ("super::LIFE_FINALIZE_ROOT", "ap_trampoline_resources_lifecycle_finalize_root"),
+            ("super::LIFE_RELEASE_CPU_LOCAL", "super::DISPATCH_PAGE_OWNER_AP_CPU_LOCAL"),
+            ("super::LIFE_RELEASE_STACK", "super::DISPATCH_PAGE_OWNER_AP_STACK"),
+        )
+        for phase, api in routes:
+            self.assertIn(phase, DISPATCH)
+            self.assertIn(api, DISPATCH)
+        self.assertIn("super::CALLBACK_FATAL, super::STATUS_STATE", DISPATCH)
+
+    def test_allocate_bind_and_initialize_keep_their_existing_low_level_apis(self) -> None:
+        self.assertIn(
+            'pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_invoke_allocate_action',
+            LIFECYCLE_RUST,
+        )
+        self.assertIn("verify_allocated_resource_ownership(lifecycle, record)", LIFECYCLE_RUST)
+        self.assertIn("classify_allocate_dispatch_result(", LIFECYCLE_RUST)
+        self.assertIn(
+            'pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_invoke_locked_resource_action',
+            LIFECYCLE_RUST,
+        )
+        self.assertIn("fn ap_trampoline_resources_allocate(", LIFECYCLE_RUST)
+        self.assertIn("fn ap_trampoline_resources_bind(", LIFECYCLE_RUST)
+        self.assertIn("fn ap_trampoline_resources_initialize(", LIFECYCLE_RUST)
+        self.assertIn("dispatch_try_acquire_lock(lock_flag_address)", LIFECYCLE_RUST)
+        self.assertIn("dispatch_release_lock(lock_flag_address)", LIFECYCLE_RUST)
+
+    def test_map_path_selects_invokes_reclassifies_and_verifies_in_rust(self) -> None:
+        self.assertIn("select_map_dispatch_action(state)", MAP_OPERATION)
+        self.assertIn("ap_trampoline_resources_lifecycle_invoke_map_action(", MAP_OPERATION)
+        self.assertIn("classify_map_transaction_result_state(after_state)", MAP_OPERATION)
+        self.assertIn("ap_trampoline_resources_lifecycle_validate_space_pair_ledger(", MAP_OPERATION)
+        self.assertIn("ap_trampoline_resources_lifecycle_verify_map_completion_pages(", MAP_OPERATION)
+        self.assertIn("map_dispatch_action_routes_every_durable_state_to_one_entry_point", LIFECYCLE_RUST)
+        self.assertIn("map_dispatch_callback_result_preserves_verify_uncertain_retry_and_fatal_outcomes", LIFECYCLE_RUST)
+
+    def test_unmap_path_proves_quiescence_and_exact_page_transition_in_rust(self) -> None:
+        for call in (
+            "invoke_launch_state_proof(lifecycle, adapter)",
+            "ap_trampoline_resources_lifecycle_derive_unmap_page_target(",
+            "verify_unmap_page_state(",
+            "paging_space_unmap_page(",
+            "classify_unmap_page_transition(",
+        ):
+            self.assertIn(call, UNMAP_OPERATION)
+        self.assertIn("unmap_transition_outcome_maps_done_already_retry_and_fatal_to_callback_states", LIFECYCLE_RUST)
+        self.assertIn("unsafe extern \"sysv64\" {", UNMAP_OPERATION)
+        self.assertIn("fn paging_space_unmap_page(", UNMAP_OPERATION)
+        self.assertIn("target.assume_init()", UNMAP_OPERATION)
+        self.assertIn("let after_state = unsafe", UNMAP_OPERATION)
+
+    def test_root_retirement_finalization_and_release_are_owned_by_rust(self) -> None:
+        for api in (
+            'pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_retire_root',
+            'pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_finalize_root',
+            'pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_release_operation',
+        ):
+            self.assertIn(api, LIFECYCLE_RUST)
+        for name in (
+            "retire_dispatch_outcome_preserves_done_already_retry_and_fatal_paths",
+            "finalize_dispatch_outcome_accepts_only_destroyed_space_and_absent_root",
+            "release_dispatch_outcome_preserves_done_already_retry_and_fatal_paths",
+            "release_extent_decision_preserves_pre_release_owner_precedence",
+            "release_extent_decision_preserves_post_release_free_precedence",
+        ):
+            self.assertIn(name, LIFECYCLE_RUST)
+        self.assertIn("paging_root_set_retire_inactive(", LIFECYCLE_RUST)
+        self.assertIn("paging_space_teardown_step(teardown_context)", LIFECYCLE_RUST)
+        self.assertIn("verify_root_absent_from_inventory(lifecycle, adapter)", LIFECYCLE_RUST)
+        self.assertIn("page_access_owner_contains(", LIFECYCLE_RUST)
+        self.assertIn("page_access_free_contains(", LIFECYCLE_RUST)
+
+    def test_dispatcher_does_not_enable_ap_startup_or_cr3_activation(self) -> None:
+        self.assertNotRegex(DISPATCH, r"\b(?:wrmsr|out|int|lidt|ltr)\b")
+        self.assertNotIn("mov cr3", DISPATCH.lower())
+        self.assertIn("invoke_launch_state_proof(lifecycle, adapter)", LIFECYCLE_RUST)
+
+    def test_context_and_teardown_abi_contracts_remain_fixed(self) -> None:
         self.assertIn("AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER_size != 112", AP_INC)
         self.assertRegex(AP_INC, r"\.teardown_context:\s+resq 1\s*; PAGING_SPACE_TEARDOWN_CONTEXT")
         self.assertNotIn(".finalize_context:      resq 1", AP_INC)
         self.assertIn("%if PAGING_SPACE_TEARDOWN_CONTEXT_size != 72", TEARDOWN_INC)
-
-    def test_dispatcher_is_exported_and_installed_by_exact_cookie(self):
-        self.assertIn("GLOBAL ap_trampoline_resources_lifecycle_dispatch", ASM)
-        self.assertIn("cmp [rbp + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_CONTEXT.cookie], r12", DISPATCH)
-        self.assertIn("cmp [rbp + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_CONTEXT.step_callback], rax", DISPATCH)
-        self.assertIn("cmp dword [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.flags], AP_TRAMPOLINE_LIFECYCLE_ADAPTER_VALID", DISPATCH)
-
-    def test_adapter_range_is_disjoint_from_every_referenced_control_block(self):
-        for field in (
-            "resource_record", "request", "map_transaction", "space_info",
-            "space_context", "validate_context", "map_adapter_context",
-            "initialize_context", "unmap_context", "root_set", "teardown_context",
-        ):
-            self.assertIn(f"AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.{field}", DISPATCH)
-        self.assertIn("PAGING_SPACE_TEARDOWN_CONTEXT_size", DISPATCH)
-        self.assertIn("call paging_space_ranges_disjoint", DISJOINT_MACRO)
-
-    def test_allocate_bind_and_initialize_use_existing_low_level_apis(self):
-        for api in (
-            "call ap_trampoline_resources_allocate",
-            "call ap_trampoline_resources_bind",
-            "call ap_trampoline_resources_initialize",
-        ):
-            self.assertIn(api, DISPATCH)
-        self.assertIn("call .life_dispatch_acquire", DISPATCH)
-        self.assertIn("call .life_dispatch_release_lock", DISPATCH)
-
-    def test_map_dispatch_routes_each_durable_recovery_state(self):
-        for state in (
-            "AP_TRAMPOLINE_MAP_TXN_STATE_EMPTY",
-            "AP_TRAMPOLINE_MAP_TXN_STATE_PREPARED",
-            "AP_TRAMPOLINE_MAP_TXN_STATE_MAPPING_RECOVERY",
-            "AP_TRAMPOLINE_MAP_TXN_STATE_COMMITTED_UNLEDGERED",
-            "AP_TRAMPOLINE_MAP_TXN_STATE_LEDGER_PARTIAL",
-            "AP_TRAMPOLINE_MAP_TXN_STATE_ROLLBACK_REQUIRED",
-            "AP_TRAMPOLINE_MAP_TXN_STATE_LEDGERED",
-        ):
-            self.assertIn(state, DISPATCH)
-        for api in (
-            "call ap_trampoline_resources_map",
-            "call ap_trampoline_resources_map_recover",
-            "call ap_trampoline_resources_ledger_recover",
-            "call ap_trampoline_resources_map_rollback_recover",
-        ):
-            self.assertIn(api, DISPATCH)
-
-    def test_map_completion_revalidates_pair_before_pagewise_ledger_proof(self):
-        self.assertLess(MAP_VERIFY.index("call paging_space_validate_pair"),
-                        MAP_VERIFY.index("call paging_space_validate_ledger"))
-        self.assertIn("call paging_space_validate_ledger", MAP_VERIFY)
-        self.assertIn("call .life_dispatch_verify_ledger_page", MAP_VERIFY)
-        self.assertIn("AP_TRAMPOLINE_MAP_ADAPTER_VERIFY_PRESENT", MAP_VERIFY)
-        self.assertIn("PAGE_OWNER_AP_STACK", MAP_VERIFY)
-        self.assertIn("PAGE_OWNER_AP_CPU_LOCAL", MAP_VERIFY)
-        self.assertIn("stack_mapped_count", MAP_VERIFY)
-        self.assertIn("cpu_local_ledgered_count", MAP_VERIFY)
-
-    def test_apic_snapshot_requires_bsp_topology_and_known_flags(self):
-        self.assertIn("test eax, ~APIC_INFO_FLAG_MASK", DISPATCH)
-        self.assertIn("APIC_INFO_FLAG_TOPOLOGY_COMPLETE", DISPATCH)
-        self.assertIn("cmp eax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.apic_id]", DISPATCH)
-
-    def test_launch_quiescence_proof_is_required_for_every_teardown_path(self):
-        for label in (
-            ".life_dispatch_retire:", ".life_dispatch_unmap_local:",
-            ".life_dispatch_unmap_stack:", ".life_dispatch_finalize:",
-            ".life_dispatch_release_local:", ".life_dispatch_release_stack:",
-        ):
-            body = DISPATCH[DISPATCH.index(label):]
-            body = body[:body.find("\n.life_dispatch_", 1)]
-            self.assertIn("call .life_dispatch_launch_proof", body, label)
-
-    def test_unmap_requires_exact_pte_and_single_page_ledger_agreement(self):
-        self.assertIn("call paging_space_validate_pair", UNMAP_STATE)
-        self.assertIn("call paging_space_validate_ledger", UNMAP_STATE)
-        self.assertIn("PAGING_SPACE_MAPPING.page_count], 1", UNMAP_STATE)
-        self.assertIn("PAGING_RESULT.page_size], PAGE_ALLOCATOR_PAGE_SIZE", UNMAP_STATE)
-        self.assertIn("PAGING_RESULT.physical_address", UNMAP_STATE)
-        self.assertIn("PAGING_RESULT_NO_EXECUTE", UNMAP_STATE)
-
-    def test_finalization_uses_bounded_teardown_executor_not_direct_finalizer(self):
-        self.assertIn("call paging_space_teardown_step", FINALIZE)
-        self.assertIn("PAGING_TEARDOWN_STATUS_IN_PROGRESS", FINALIZE)
-        self.assertIn("PAGING_TEARDOWN_STATUS_UNSUPPORTED", TEARDOWN_INC)
-        self.assertIn("PAGING_TEARDOWN_STATUS_RESIDUAL", FINALIZE)
-        self.assertNotIn("call paging_root_set_finalize_retired", DISPATCH)
-        self.assertIn("PAGING_SPACE_FLAG_DESTROYED", FINALIZE)
-
-    def test_root_is_removed_from_inventory_before_any_data_page_release(self):
-        self.assertLess(DISPATCH.index(".life_dispatch_finalize:"), DISPATCH.index(".life_dispatch_release_local:"))
-        self.assertIn(".life_dispatch_root_absent_scan:", FINALIZE)
-        self.assertIn("cmp rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.root_physical]", FINALIZE)
-        self.assertIn("call paging_root_set_validate_locked", RELEASE)
-        self.assertIn(".life_dispatch_release_root_scan:", RELEASE)
-        self.assertIn("PAGING_SPACE_FLAG_DESTROYED", RELEASE)
-        self.assertLess(RELEASE.index(".life_dispatch_release_root_absent:"), RELEASE.index("call page_allocator_release"))
-
-    def test_release_reconciliation_distinguishes_free_owned_and_conflicted(self):
-        self.assertIn("call page_access_owner_contains", RELEASE)
-        self.assertIn("call page_access_free_contains", RELEASE)
-        self.assertIn(".life_dispatch_release_reconcile_free:", RELEASE)
-        self.assertIn("jmp .life_dispatch_retry", DISPATCH)
-        self.assertIn("jmp .life_dispatch_fatal", RELEASE)
+        self.assertIn("struc PAGING_SPACE_TEARDOWN_CONTEXT", TEARDOWN_INC)
+        self.assertIn(".space_info:        resq 1", TEARDOWN_INC)
+        self.assertIn(".space_context:     resq 1", TEARDOWN_INC)
+        self.assertIn(".unmap_context:     resq 1", TEARDOWN_INC)
+        finalize_context = ROOT_SET_INC.split(
+            "struc PAGING_ROOT_SET_FINALIZE_CONTEXT", 1
+        )[1].split("endstruc", 1)[0]
+        self.assertRegex(finalize_context, r"\.root_set:\s+resq 1")
+        self.assertRegex(finalize_context, r"\.root_physical:\s+resq 1")
         self.assertIn("PAGE_ACCESS_ERROR_NOT_FREE", PAGE_ACCESS_INC)
-
-    def test_cpu_local_extent_is_released_before_stack_extent(self):
-        self.assertIn(".life_dispatch_release_local:", DISPATCH)
-        self.assertIn(".life_dispatch_release_stack:", DISPATCH)
-        self.assertLess(DISPATCH.index(".life_dispatch_release_local:"), DISPATCH.index(".life_dispatch_release_stack:"))
-        self.assertIn("PAGE_OWNER_AP_CPU_LOCAL", RELEASE)
-        self.assertIn("PAGE_OWNER_AP_STACK", DISPATCH)
-        self.assertIn("Stack release is last", DISPATCH)
-
-
-    def test_teardown_child_contexts_are_bound_to_the_same_address_space(self):
-        checks = (
-            "PAGING_SPACE_TEARDOWN_CONTEXT.space_info",
-            "PAGING_SPACE_TEARDOWN_CONTEXT.space_context",
-            "PAGING_SPACE_TEARDOWN_CONTEXT.unmap_context",
-            "PAGING_ROOT_SET_FINALIZE_CONTEXT.root_set",
-            "PAGING_ROOT_SET_FINALIZE_CONTEXT.space_info",
-            "PAGING_ROOT_SET_FINALIZE_CONTEXT.space_context",
-            "PAGING_ROOT_SET_FINALIZE_CONTEXT.root_physical",
-        )
-        for field in checks:
-            self.assertIn(field, DISPATCH)
-        self.assertIn("cmp rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]", DISPATCH)
-        self.assertIn("cmp rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]", DISPATCH)
-        self.assertIn("cmp rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.root_set]", DISPATCH)
-        self.assertIn("cmp rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.root_physical]", DISPATCH)
-
-    def test_rollback_required_creation_is_admitted_only_for_clean_owned_state(self):
-        self.assertIn("AP_TRAMPOLINE_MAP_TXN_PENDING_NONE", ROLLBACK_PREFLIGHT)
-        self.assertIn("pending_virtual_address], 0", ROLLBACK_PREFLIGHT)
-        self.assertIn("pending_physical_address], 0", ROLLBACK_PREFLIGHT)
-        self.assertIn("stack_mapped_count", ROLLBACK_PREFLIGHT)
-        self.assertIn("stack_ledgered_count", ROLLBACK_PREFLIGHT)
-        self.assertIn("cpu_local_mapped_count", ROLLBACK_PREFLIGHT)
-        self.assertIn("cpu_local_ledgered_count", ROLLBACK_PREFLIGHT)
-        self.assertIn("rollback_error], 0", ROLLBACK_PREFLIGHT)
-        routing = DISPATCH[DISPATCH.index(".life_dispatch_map:\n"):DISPATCH.index(".life_dispatch_map_invoke:")]
-        self.assertIn("mov r10d, AP_TRAMPOLINE_MAP_MODE_ROLLBACK", routing)
-        self.assertIn("call ap_trampoline_resources_map_rollback_recover", DISPATCH)
-        result = DISPATCH[DISPATCH.index(".life_dispatch_map_result:"):DISPATCH.index(".life_dispatch_map_verify:")]
-        self.assertIn("AP_TRAMPOLINE_MAP_TXN_STATE_PREPARED", result)
-        self.assertIn(".life_dispatch_retry_saved", result)
-
-    def test_dispatcher_does_not_enable_ap_startup_or_cr3_activation(self):
-        self.assertNotRegex(DISPATCH, r"\b(?:wrmsr|out|int|lidt|ltr)\b")
-        self.assertNotIn("mov cr3", DISPATCH.lower())
-        self.assertIn("launch_state_validate", DISPATCH)
-
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

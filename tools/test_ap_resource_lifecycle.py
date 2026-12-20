@@ -16,8 +16,9 @@ from ap_resource_lifecycle import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
+ASM_PATH = ROOT / "kernel/cpu/ap_trampoline_resources.asm"
 ABI = (ROOT / "include/ap_trampoline.inc").read_text()
-ASM = (ROOT / "kernel/cpu/ap_trampoline_resources.asm").read_text()
+LIFECYCLE_RUST = (ROOT / "kernel/rust/src/cpu/ap_resources_lifecycle_begin.rs").read_text()
 MAKE = (ROOT / "Makefile").read_text()
 DOC_PATH = ROOT / "docs/AP_RESOURCE_LIFECYCLE.md"
 
@@ -327,11 +328,148 @@ class LifecycleSourceContractTests(unittest.TestCase):
         self.assertIn("AP_TRAMPOLINE_RESOURCE_STATE_RELEASED", ABI)
 
     def test_all_coordinator_entry_points_are_exported(self):
+        self.assertFalse(ASM_PATH.exists())
         for symbol in (
             "ap_trampoline_resources_lifecycle_step",
+            "ap_trampoline_resources_lifecycle_dispatch",
         ):
-            self.assertIn(f"GLOBAL {symbol}", ASM)
-            self.assertIn(f"{symbol}:", ASM)
+            self.assertIn(f'pub unsafe extern "sysv64" fn {symbol}', LIFECYCLE_RUST)
+
+
+
+
+
+
+
+
+
+
+    def test_lifecycle_success_postconditions_are_owned_by_rust(self):
+        self.assertIn('pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_verify_step_success_postconditions', LIFECYCLE_RUST)
+        post = LIFECYCLE_RUST.split("pub unsafe fn verify_step_success_postconditions", 1)[1].split(
+            "/// Verify callback-side object identity", 1
+        )[0]
+        for token in (
+            "TXN_EMPTY", "TXN_LEDGERED", "record::ALLOCATOR_GENERATION",
+            "record::STACK_BASE", "record::CPU_LOCAL_BASE",
+            "txn::STACK_MAPPED", "txn::STACK_LEDGERED",
+            "txn::CPU_LOCAL_MAPPED", "txn::CPU_LOCAL_LEDGERED",
+            "SPACE_FLAG_RETIRING", "SPACE_FLAG_DESTROYED",
+            "SPACE_TABLE_RELEASE_FAILURES",
+        ):
+            self.assertIn(token, post)
+        self.assertIn("lifecycle_success_postconditions_cover_allocate_map_bind_init_and_teardown", LIFECYCLE_RUST)
+        self.assertIn("lifecycle_success_postconditions_require_retiring_and_finalized_roots", LIFECYCLE_RUST)
+
+    def test_lifecycle_post_callback_identity_is_owned_by_rust(self):
+        self.assertIn('pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_verify_step_post_identity', LIFECYCLE_RUST)
+        post = LIFECYCLE_RUST.split("pub unsafe fn verify_step_post_identity", 1)[1].split(
+            "/// Apply the coordinator policy", 1
+        )[0]
+        self.assertIn("life::REQUEST", post)
+        self.assertIn("SPACE_ROOT_PHYSICAL", post)
+        for token in (
+            "life::RESOURCE_RECORD", "life::REQUEST", "life::MAP_TRANSACTION",
+            "record::LAUNCH_GENERATION", "request::LAUNCH_GENERATION",
+            "record::APIC_ID", "SPACE_FLAG_DESTROYED",
+            "SPACE_MAPPING_COUNT", "SPACE_TABLE_RELEASE_FAILURES",
+            "LIFE_FINALIZE_ROOT",
+        ):
+            self.assertIn(token, post)
+        self.assertIn("lifecycle_post_callback_identity_accepts_live_and_destroyed_root_states", LIFECYCLE_RUST)
+        self.assertIn("lifecycle_post_callback_identity_rejects_pointer_launch_apic_and_root_mutation", LIFECYCLE_RUST)
+
+    def test_lifecycle_journal_snapshot_is_owned_by_rust(self):
+        self.assertIn('pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_capture_step_journal', LIFECYCLE_RUST)
+        self.assertIn('pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_verify_step_journal', LIFECYCLE_RUST)
+        capture = LIFECYCLE_RUST.split("pub unsafe fn capture_step_journal", 1)[1].split(
+            "/// Verify callback-side immutability", 1
+        )[0]
+        verify = LIFECYCLE_RUST.split("pub unsafe fn verify_step_journal", 1)[1].split(
+            "/// Apply the coordinator policy", 1
+        )[0]
+        for field in (
+            "life::COMPLETED_MASK", "life::FLAGS", "life::APIC_ID",
+            "life::LAUNCH_GENERATION", "life::ROOT_PHYSICAL",
+            "life::STACK_PAGE_COUNT", "life::CPU_LOCAL_PAGE_COUNT",
+            "life::CPU_LOCAL_UNMAP_INDEX", "life::STACK_UNMAP_INDEX",
+            "life::LAST_STATUS", "life::LAST_ERROR",
+        ):
+            self.assertIn(field, capture)
+            self.assertIn(field, verify)
+        self.assertIn("lifecycle_journal_snapshot_captures_exact_fields_and_detects_mutation", LIFECYCLE_RUST)
+        self.assertIn("lifecycle_journal_snapshot_rejects_overlap_misalignment_and_overflow", LIFECYCLE_RUST)
+
+    def test_callback_result_policy_is_owned_by_rust(self):
+        self.assertIn('pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_apply_callback_result', LIFECYCLE_RUST)
+        policy = LIFECYCLE_RUST.split("pub unsafe fn apply_callback_result", 1)[1].split(
+            "/// Advance one successful lifecycle callback", 1
+        )[0]
+        for token in (
+            "CALLBACK_DONE", "CALLBACK_ALREADY", "CALLBACK_RETRY",
+            "CALLBACK_UNCERTAIN", "CALLBACK_FATAL",
+            "STATUS_RETRY", "STATUS_UNCERTAIN", "STATUS_FATAL",
+            "life::LAST_STATUS", "life::LAST_ERROR", "LIFE_FAILED",
+        ):
+            self.assertIn(token, policy)
+        self.assertIn("callback_result_policy_preserves_success_retry_uncertain_and_fatal_states", LIFECYCLE_RUST)
+        self.assertIn("callback_success_with_error_is_fatal_and_bad_record_is_rejected", LIFECYCLE_RUST)
+
+    def test_lifecycle_space_cursor_gate_is_owned_by_rust(self):
+        self.assertIn('pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_validate_space_cursor', LIFECYCLE_RUST)
+        gate = LIFECYCLE_RUST.split("pub unsafe fn validate_step_space_cursor", 1)[1].split(
+            "/// Advance one successful lifecycle callback", 1
+        )[0]
+        for token in (
+            "SPACE_FLAG_DESTROYED", "SPACE_MAPPING_COUNT", "SPACE_TABLE_RELEASE_FAILURES",
+            "life::CPU_LOCAL_UNMAP_INDEX", "life::STACK_UNMAP_INDEX",
+            "record::APIC_ID", "LIFE_RELEASE_CPU_LOCAL",
+        ):
+            self.assertIn(token, gate)
+        self.assertIn("lifecycle_space_cursor_gate_checks_live_root_and_reverse_unmap_indices", LIFECYCLE_RUST)
+        self.assertIn("lifecycle_space_cursor_gate_rejects_destroyed_root_and_wrong_unmap_cursor", LIFECYCLE_RUST)
+
+    def test_lifecycle_map_journal_gate_is_owned_by_rust(self):
+        self.assertIn('pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_validate_map_transaction', LIFECYCLE_RUST)
+        journal = LIFECYCLE_RUST.split("pub unsafe fn validate_step_map_transaction", 1)[1].split(
+            "/// Advance one successful lifecycle callback", 1
+        )[0]
+        for token in (
+            "TXN_ROLLBACK_REQUIRED", "TXN_LEDGERED", "TXN_PENDING_CPU_LOCAL",
+            "txn::STACK_MAPPED", "txn::STACK_LEDGERED",
+            "txn::CPU_LOCAL_MAPPED", "txn::CPU_LOCAL_LEDGERED",
+            "txn::PENDING_VIRTUAL", "txn::PENDING_PHYSICAL",
+            "txn::ERRORS + 4", "life::LAUNCH_GENERATION",
+        ):
+            self.assertIn(token, journal)
+        self.assertIn("lifecycle_map_journal_gate_accepts_empty_partial_rollback_and_ledgered_states", LIFECYCLE_RUST)
+        self.assertIn("lifecycle_map_journal_gate_rejects_extent_identity_and_pointer_corruption", LIFECYCLE_RUST)
+
+    def test_lifecycle_step_entry_gate_is_owned_by_rust(self):
+        self.assertIn('pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_validate_step', LIFECYCLE_RUST)
+        entry = LIFECYCLE_RUST.split("pub unsafe fn validate_step_entry", 1)[1].split(
+            "/// Advance one successful lifecycle callback", 1
+        )[0]
+        for token in (
+            "CONTEXT_VALID_QUIESCED", "CONTEXT_STEP_CALLBACK", "CONTEXT_COOKIE",
+            "life::COMPLETED_MASK", "life::PENDING_OPERATION", "u64::MAX - 31",
+            "LIFE_UNMAP_CPU_LOCAL", "LIFE_RELEASE_STACK",
+        ):
+            self.assertIn(token, entry)
+        for test_name in (
+            "lifecycle_step_entry_accepts_exact_creation_and_teardown_phases",
+            "lifecycle_step_entry_rejects_context_mask_pending_and_generation_corruption",
+        ):
+            self.assertIn(test_name, LIFECYCLE_RUST)
+
+    def test_phase_advancement_is_owned_by_rust(self):
+        self.assertIn('pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_advance', LIFECYCLE_RUST)
+        for test_name in (
+            "advance_moves_creation_phases_and_commits_completion_bits",
+            "advance_teardown_walks_page_indices_in_reverse_and_releases_last",
+            "advance_rejects_phase_mask_index_and_generation_corruption",
+        ):
+            self.assertIn(test_name, LIFECYCLE_RUST)
 
     def test_operation_sequence_and_exact_page_index_validation(self):
         for token in (
@@ -347,40 +485,43 @@ class LifecycleSourceContractTests(unittest.TestCase):
             "AP_TRAMPOLINE_LIFECYCLE_STATE_RELEASE_STACK",
         ):
             self.assertIn(token, ABI)
-            self.assertIn(token, ASM)
-        self.assertIn("cpu_local_unmap_index", ASM)
-        self.assertIn("stack_unmap_index", ASM)
-        self.assertIn("PAGING_SPACE_FLAG_DESTROYED", ASM)
-        self.assertIn("AP_TRAMPOLINE_RESOURCE_STATE_RELEASED", ASM)
+        for token in (
+            "life::CPU_LOCAL_UNMAP_INDEX", "life::STACK_UNMAP_INDEX",
+            "SPACE_FLAG_DESTROYED", "RECORD_RELEASED",
+        ):
+            self.assertIn(token, LIFECYCLE_RUST)
 
     def test_callback_retry_and_journal_immutability_contract(self):
         self.assertIn("AP_TRAMPOLINE_LIFECYCLE_CALLBACK_RETRY", ABI)
         self.assertIn("AP_TRAMPOLINE_LIFECYCLE_CALLBACK_UNCERTAIN", ABI)
         self.assertIn("AP_TRAMPOLINE_LIFECYCLE_CALLBACK_ALREADY", ABI)
-        self.assertIn(".life_step_callback_retry", ASM)
-        self.assertIn(".life_step_callback_uncertain", ASM)
-        self.assertIn(".life_step_callback_fatal", ASM)
-        self.assertIn("AP_TRAMPOLINE_RESOURCE_LIFECYCLE.completed_mask", ASM)
-        self.assertIn("AP_TRAMPOLINE_RESOURCE_LIFECYCLE.pending_operation", ASM)
+        self.assertIn("life::COMPLETED_MASK", LIFECYCLE_RUST)
+        self.assertIn("life::PENDING_OPERATION", LIFECYCLE_RUST)
+        self.assertIn("verify_step_journal", LIFECYCLE_RUST)
 
     def test_teardown_requires_quiescence_and_root_finalization(self):
-        self.assertIn("AP_TRAMPOLINE_LIFECYCLE_CONTEXT_AP_QUIESCED", ASM)
-        self.assertIn("paging_root_set_finalize_retired", DOC_PATH.read_text() if DOC_PATH.exists() else "")
+        self.assertIn("CONTEXT_VALID_QUIESCED", LIFECYCLE_RUST)
+        self.assertIn("LIFE_FLAG_TEARDOWN", LIFECYCLE_RUST)
+        self.assertIn("paging_root_set_retire_inactive", DOC_PATH.read_text() if DOC_PATH.exists() else "")
+        self.assertIn("paging_space_teardown_step", LIFECYCLE_RUST)
         self.assertIn("RETIRE_ROOT", ABI)
         self.assertIn("RELEASE_CPU_LOCAL", ABI)
-        self.assertIn("PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED", ASM)
+        self.assertIn("SPACE_FLAG_TLB_FLUSH_REQUIRED", LIFECYCLE_RUST)
 
     def test_partial_mapping_journal_bounds_and_postmap_completion_gate(self):
-        self.assertIn("AP_TRAMPOLINE_MAP_TRANSACTION.stack_mapped_count", ASM)
-        self.assertIn("AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_mapped_count", ASM)
-        self.assertIn("AP_TRAMPOLINE_MAP_TRANSACTION.stack_ledgered_count", ASM)
-        self.assertIn("AP_TRAMPOLINE_MAP_TRANSACTION.pending_kind", ASM)
-        self.assertIn("AP_TRAMPOLINE_MAP_TXN_PENDING_CPU_LOCAL", ASM)
-        self.assertIn("AP_TRAMPOLINE_MAP_TXN_STATE_LEDGERED", ASM)
+        self.assertIn("txn::STACK_MAPPED", LIFECYCLE_RUST)
+        self.assertIn("txn::CPU_LOCAL_MAPPED", LIFECYCLE_RUST)
+        self.assertIn("txn::STACK_LEDGERED", LIFECYCLE_RUST)
+        self.assertIn("txn::CPU_LOCAL_LEDGERED", LIFECYCLE_RUST)
+        self.assertIn("txn::PENDING_KIND", LIFECYCLE_RUST)
+        self.assertIn("TXN_PENDING_CPU_LOCAL", LIFECYCLE_RUST)
+        self.assertIn("TXN_LEDGERED", LIFECYCLE_RUST)
 
     def test_callback_context_reserved_is_immutable(self):
-        self.assertIn("[rsp + 152], eax", ASM)
-        self.assertIn("AP_TRAMPOLINE_RESOURCE_LIFECYCLE_CONTEXT.reserved], eax", ASM)
+        self.assertIn("CONTEXT_RESERVED", LIFECYCLE_RUST)
+        self.assertIn("verify_step_context_snapshot(", LIFECYCLE_RUST)
+        self.assertIn('pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_verify_step_context_snapshot', LIFECYCLE_RUST)
+        self.assertIn("callback_context_snapshot_accepts_exact_context_and_rejects_each_mutation", LIFECYCLE_RUST)
 
     def test_callback_adapter_boundary_is_documented(self):
         documentation = DOC_PATH.read_text() if DOC_PATH.exists() else ""

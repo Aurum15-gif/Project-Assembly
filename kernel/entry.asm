@@ -2467,6 +2467,13 @@ kernel_entry:
     test eax, eax
     jnz .ap_startup_map_failed
 
+    ; Publish the mapped stack top before Rust validates the resource
+    ; extent transaction. AP launch still occurs only after initialization.
+    mov rax, [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.stack_virtual_base]
+    add rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_bytes]
+    jc .ap_startup_map_invalid
+    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.stack_top], rax
+
     ; The map API returns only after each target-root page has been
     ; committed, independently walked, and registered in the lifecycle ledger.
     ; The mapper may allocate intermediate tables. Rebuild the current-root
@@ -2534,11 +2541,6 @@ kernel_entry:
     call arch_serial_write_hex64
     mov rdi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count]
     call arch_serial_write_hex64
-    ; Convert the mapping transaction's base into the permanent stack top.
-    mov rax, [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.stack_virtual_base]
-    add rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_bytes]
-    jc .ap_startup_map_invalid
-    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.stack_top], rax
     ; Retain the mapped virtual addresses with this AP's allocation record.
     mov eax, [rel ap_startup_slot_index]
     imul rax, AP_TRAMPOLINE_RESOURCE_RECORD_size
