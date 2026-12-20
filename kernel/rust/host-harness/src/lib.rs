@@ -154,6 +154,13 @@ pub unsafe extern "sysv64" fn ext4_inode_map_block(inode: *const u8, logical: u6
     }
 }
 
+// Host-only bridge for the historical RAX-input ext4_inode_first_block ABI.
+#[no_mangle]
+#[unsafe(naked)]
+pub unsafe extern "sysv64" fn rust_test_ext4_inode_first_block(inode: *const u8) -> u64 {
+    core::arch::naked_asm!("mov rax, rdi", "jmp ext4_inode_first_block");
+}
+
 #[path = "../../src/fs/ext4_lookup.rs"]
 pub mod ext4_lookup;
 #[path = "../../src/fs/ext4_mount.rs"]
