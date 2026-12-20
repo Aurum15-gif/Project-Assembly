@@ -98,6 +98,10 @@ global ext4_lba_shift
 global ext4_lbas_per_block
 global ext4_inode_reader
 EXTERN ext4_validate_directory
+EXTERN ext4_snapshot_touch_ctime
+EXTERN ext4_snapshot_touch_data_times
+EXTERN ext4_snapshot_touch_new_times
+EXTERN ext4_snapshot_touch_atime
 EXTERN ext4_directory_stream_lookup
 EXTERN ext4_namespace_build_metadata
 EXTERN ext4_namespace_build_sparse_metadata
@@ -12087,78 +12091,6 @@ ext4_node_permission:
     xor eax, eax
     ret
 
-; M465: update change time after a successful mode/ownership mutation.
-; rdi = shared inode row. No clock means retain the prior timestamp.
-; No calls; preserve all nonvolatile registers.
-ext4_snapshot_touch_ctime:
-    xor r10d, r10d
-    jmp ext4_snapshot_touch_times
-; M466: mtime and ctime share a single realtime sample.
-ext4_snapshot_touch_data_times:
-    mov r10d, 1
-    jmp ext4_snapshot_touch_times
-; M467: newly created inodes start with all three times.
-ext4_snapshot_touch_new_times:
-    mov r10d, 2
-    jmp ext4_snapshot_touch_times
-; M468: access-only timestamps are volatile and never mark data dirty.
-ext4_snapshot_touch_atime:
-    mov r10d, 3
-ext4_snapshot_touch_times:
-    mov r8, [rel kernel_boot_epoch_seconds]
-    test r8, r8
-    jz .done
-    mov r9, [rel kernel_tsc_hz]
-    test r9, r9
-    jz .done
-    rdtsc
-    shl rdx, 32
-    or rax, rdx
-    sub rax, [rel kernel_tsc_base]
-    jc .done
-    xor edx, edx
-    div r9
-    add r8, rax
-    jc .done
-    mov rax, rdx
-    mov ecx, LINUX_NSEC_PER_SEC
-    mul rcx
-    div r9
-    lea rcx, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
-    sub rdi, rcx
-    shr rdi, 6
-    imul ecx, edi, EXT4_NODE_TIMES_SIZE
-    lea rdx, [rel ext4_namespace + EXT4_NAMESPACE.times]
-    cmp r10d, 3
-    je .access_only
-    mov [rdx + rcx + 32], r8
-    mov [rdx + rcx + 40], rax
-    test r10d, r10d
-    jz .mark_ctime
-    mov [rdx + rcx + 16], r8
-    mov [rdx + rcx + 24], rax
-    cmp r10d, 2
-    jne .mark_ctime
-    mov [rdx + rcx], r8
-    mov [rdx + rcx + 8], rax
-.mark_ctime:
-    cmp byte [rel kernel_user_snapshot_dirty], 2
-    jne .done
-    lea rdx, [rel ext4_snapshot_dirty_rows]
-    or byte [rdx + rdi], 16
-    test r10d, r10d
-    jz .done
-    or byte [rdx + rdi], 32
-    jmp .done
-.access_only:
-    mov [rdx + rcx], r8
-    mov [rdx + rcx + 8], rax
-.done:
-    ret
-
-; RDI=normalized IRQ_FRAME *. Accept the one fixed stdout write and exit
-; sequence from the static fixture. The write reads only its verified RX buffer;
-; the exit rewrites IRETQ to the DPL0 root-restoration continuation.
 ; Reclaim at the boundary, never during a multi-row syscall. No I/O.
 ; Keep two slots available for source/destination lookup or creation.
 ; Dirty or uncertain namespaces must retain their volatile metadata.
@@ -21223,7 +21155,9 @@ kernel_user_termios_set: resb 1
 kernel_user_winsize_set: resb 1
 kernel_user_utsname_set: resb 1
 kernel_user_cad_enabled: resb 1
-kernel_user_snapshot_dirty: resb 1 ; 0 clean, 1 unsupported, 2 file data only
+global kernel_user_snapshot_dirty
+kernel_user_snapshot_dirty:
+    resb 1 ; 0 clean, 1 unsupported, 2 file data only
 ext4_writeback_failed: resb 1
 alignb 8
 kernel_user_termios: resb LINUX_TERMIOS_SIZE
@@ -21407,6 +21341,7 @@ ext4_block_count:
 ext4_inode_reader:
     resb EXT4_INODE_READER_size
 alignb 8
+global ext4_namespace
 ext4_namespace:
     resb EXT4_NAMESPACE_size
 ext4_path_buffer:
@@ -21428,6 +21363,7 @@ ext4_symlink_target_length:
 alignb 4
 ext4_snapshot_capacities:
     resd EXT4_CACHE_MAX_NODES
+global ext4_snapshot_dirty_rows
 ext4_snapshot_dirty_rows:
     resb EXT4_CACHE_MAX_NODES
 ext4_reclaim_protected:
