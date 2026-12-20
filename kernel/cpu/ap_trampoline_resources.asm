@@ -54,19 +54,15 @@ EXTERN ap_trampoline_resources_lifecycle_release_operation
 EXTERN ap_trampoline_resources_lifecycle_validate_space_pair_ledger
 EXTERN ap_trampoline_resources_lifecycle_validate_interrupts_disabled
 EXTERN ap_trampoline_resources_lifecycle_verify_map_completion_pages
-EXTERN ap_trampoline_resources_lifecycle_invoke_launch_state_proof
-EXTERN ap_trampoline_resources_lifecycle_verify_unmap_page_state
-EXTERN ap_trampoline_resources_lifecycle_derive_unmap_page_target
-EXTERN ap_trampoline_resources_lifecycle_classify_unmap_page_transition
 EXTERN ap_trampoline_resources_lifecycle_invoke_map_verify_page
 EXTERN ap_trampoline_resources_lifecycle_classify_map_transaction_result
 EXTERN ap_trampoline_resources_lifecycle_select_map_action
 EXTERN ap_trampoline_resources_lifecycle_invoke_map_action
 EXTERN ap_trampoline_resources_lifecycle_invoke_allocate_action
 EXTERN ap_trampoline_resources_lifecycle_invoke_locked_resource_action
+EXTERN ap_trampoline_resources_lifecycle_execute_unmap_page
 EXTERN ap_trampoline_resources_runtime_smoke_try_acquire_lock
 EXTERN ap_trampoline_resources_runtime_smoke_release_lock
-EXTERN paging_space_unmap_page
 EXTERN paging_root_set_finalize_retired
 EXTERN ap_trampoline_resources_init_validate_active_root
 EXTERN ap_trampoline_resources_init_validate_space_context
@@ -658,44 +654,19 @@ ap_trampoline_resources_lifecycle_dispatch:
 
 .life_dispatch_unmap_local:
 .life_dispatch_unmap_stack:
-    call .life_dispatch_launch_proof
-    test eax, eax
-    jz .life_dispatch_fatal
-    ; Rust derives the exact VA/PA/owner tuple from the reverse-unmap cursor.
-    ; Its output layout is physical, virtual, owner to match the local scratch.
     mov rdi, rbx
     mov rsi, r12
     mov rdx, r14
-    lea rcx, [rsp + 64]
-    call ap_trampoline_resources_lifecycle_derive_unmap_page_target
-    test eax, eax
-    jnz .life_dispatch_fatal
-    mov r14d, [rsp + 80]
-.life_dispatch_unmap_common:
-    ; Only a matching present page may be passed to the single-page unmapper.
-    call .life_dispatch_unmap_state
-    cmp eax, 0
-    je .life_dispatch_already
-    cmp eax, 1
-    jne .life_dispatch_fatal
-    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
-    mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.unmap_context]
-    mov rdx, [rsp + 72]
-    mov ecx, r14d
-    call paging_space_unmap_page
+    call ap_trampoline_resources_lifecycle_execute_unmap_page
     mov [rsp + 16], rax
-    call .life_dispatch_unmap_state
-    mov edx, eax
-    mov edi, 1
-    mov esi, [rsp + 16]
-    mov rcx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
-    mov ecx, [rcx + PAGING_SPACE_INFO.table_page_release_failures]
-    call ap_trampoline_resources_lifecycle_classify_unmap_page_transition
-    cmp eax, AP_TRAMPOLINE_LIFECYCLE_UNMAP_ACTION_DONE
+    mov eax, [rsp + 16]
+    mov edx, [rsp + 20]
+    mov [rsp + 16], rdx
+    cmp eax, AP_TRAMPOLINE_LIFECYCLE_CALLBACK_DONE
     je .life_dispatch_done
-    cmp eax, AP_TRAMPOLINE_LIFECYCLE_UNMAP_ACTION_ALREADY
+    cmp eax, AP_TRAMPOLINE_LIFECYCLE_CALLBACK_ALREADY
     je .life_dispatch_already
-    cmp eax, AP_TRAMPOLINE_LIFECYCLE_UNMAP_ACTION_RETRY
+    cmp eax, AP_TRAMPOLINE_LIFECYCLE_CALLBACK_RETRY
     je .life_dispatch_retry_saved
     jmp .life_dispatch_fatal_saved
 
@@ -732,23 +703,6 @@ ap_trampoline_resources_lifecycle_dispatch:
 
 ; Helpers ------------------------------------------------------------------
 ; Local helpers are called with IF=0 and the dispatcher frame aligned.
-.life_dispatch_launch_proof:
-    sub rsp, 8
-    mov rdi, rbx
-    mov rsi, r12
-    call ap_trampoline_resources_lifecycle_invoke_launch_state_proof
-    add rsp, 8
-    ret
-.life_dispatch_unmap_state:
-    sub rsp, 8
-    mov rdi, r12
-    mov rsi, [rsp + 88]
-    mov rdx, [rsp + 80]
-    mov ecx, r14d
-    call ap_trampoline_resources_lifecycle_verify_unmap_page_state
-    add rsp, 8
-    ret
-
 .life_dispatch_retry_saved:
     mov edx, [rsp + 16]
     jmp .life_dispatch_retry

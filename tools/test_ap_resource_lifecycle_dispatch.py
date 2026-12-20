@@ -234,37 +234,58 @@ class LifecycleDispatcherContracts(unittest.TestCase):
         self.assertIn("DISPATCH_CONTEXT_RESERVED", gate)
 
     def test_launch_quiescence_proof_is_required_for_every_teardown_path(self):
-        for label in (
-            ".life_dispatch_retire:", ".life_dispatch_unmap_local:",
-            ".life_dispatch_unmap_stack:", ".life_dispatch_finalize:",
-            ".life_dispatch_release_local:", ".life_dispatch_release_stack:",
+        self.assertNotIn("call .life_dispatch_launch_proof", DISPATCH)
+        for api in (
+            "ap_trampoline_resources_lifecycle_retire_root",
+            "ap_trampoline_resources_lifecycle_execute_unmap_page",
+            "ap_trampoline_resources_lifecycle_finalize_root",
+            "ap_trampoline_resources_lifecycle_release_operation",
         ):
-            body = DISPATCH[DISPATCH.index(label):]
-            body = body[:body.find("\n.life_dispatch_", 1)]
-            self.assertIn("call .life_dispatch_launch_proof", body, label)
+            self.assertIn(api, LIFECYCLE_RUST)
+        for body_name in (
+            'pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_retire_root',
+            'pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_execute_unmap_page',
+            'pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_finalize_root',
+            'pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_release_operation',
+        ):
+            start = LIFECYCLE_RUST.index(body_name)
+            body = LIFECYCLE_RUST[start:LIFECYCLE_RUST.find("\n    /// ", start + 8)]
+            self.assertIn("invoke_launch_state_proof(lifecycle, adapter)", body)
 
     def test_unmap_page_target_derivation_is_owned_by_rust(self):
-        unmap = DISPATCH[DISPATCH.index(".life_dispatch_unmap_local:"):DISPATCH.index(".life_dispatch_unmap_common:")]
-        self.assertIn("call ap_trampoline_resources_lifecycle_derive_unmap_page_target", unmap)
-        self.assertNotIn("shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT", unmap)
-        self.assertNotIn("add rsi, rdx", unmap)
-        self.assertNotIn("add rax, rdx", unmap)
+        self.assertIn("call ap_trampoline_resources_lifecycle_execute_unmap_page", DISPATCH)
+        self.assertNotIn("call ap_trampoline_resources_lifecycle_derive_unmap_page_target", DISPATCH)
         self.assertIn(
             'pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_derive_unmap_page_target',
             LIFECYCLE_RUST,
+        )
+        self.assertIn(
+            "ap_trampoline_resources_lifecycle_derive_unmap_page_target(",
+            LIFECYCLE_RUST.split(
+                'pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_execute_unmap_page',
+                1,
+            )[1],
         )
         self.assertIn("unmap_page_target_derives_exact_stack_and_cpu_local_page_tuples", LIFECYCLE_RUST)
         self.assertIn("unmap_page_target_rejects_bad_owner_geometry_index_and_overflow", LIFECYCLE_RUST)
 
     def test_unmap_requires_exact_pte_and_rust_transition_classification(self):
-        self.assertIn("call ap_trampoline_resources_lifecycle_verify_unmap_page_state", UNMAP_STATE)
-        self.assertNotIn("call paging_space_validate_pair", UNMAP_STATE)
-        self.assertNotIn("call paging_space_validate_ledger", UNMAP_STATE)
-        self.assertNotIn("call paging_walk_virtual", UNMAP_STATE)
-        self.assertIn("paging_space_validate_pair(space_info, space_context)", LIFECYCLE_RUST)
-        self.assertIn("paging_space_validate_ledger(space_info, space_context)", LIFECYCLE_RUST)
-        self.assertIn("paging_walk_virtual(", LIFECYCLE_RUST)
-        self.assertIn("call ap_trampoline_resources_lifecycle_classify_unmap_page_transition", UNMAP)
+        self.assertIn("call ap_trampoline_resources_lifecycle_execute_unmap_page", DISPATCH)
+        self.assertNotIn("call paging_space_unmap_page", DISPATCH)
+        self.assertNotIn("call ap_trampoline_resources_lifecycle_verify_unmap_page_state", DISPATCH)
+        operation = LIFECYCLE_RUST.split(
+            'pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_execute_unmap_page',
+            1,
+        )[1].split("/// Report whether the lifecycle dispatcher", 1)[0]
+        self.assertIn("invoke_launch_state_proof(lifecycle, adapter)", operation)
+        self.assertIn("verify_unmap_page_state(", operation)
+        self.assertIn("paging_space_unmap_page(", operation)
+        self.assertIn("classify_unmap_page_transition(", operation)
+        for test_name in (
+            "unmap_transition_outcome_maps_done_already_retry_and_fatal_to_callback_states",
+            "unmap_transition_classifier_distinguishes_done_already_retry_and_fatal",
+        ):
+            self.assertIn(test_name, LIFECYCLE_RUST)
         for token in (
             "AP_TRAMPOLINE_LIFECYCLE_UNMAP_ACTION_DONE",
             "AP_TRAMPOLINE_LIFECYCLE_UNMAP_ACTION_ALREADY",

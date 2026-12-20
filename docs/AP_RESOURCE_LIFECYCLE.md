@@ -124,6 +124,13 @@ physical owner extents are still present, and otherwise calls the unchanged
 allocator API for an EMPTY record. NO_SPACE remains retryable only on this
 allocation path.
 
+The Rust unmap adapter also owns the complete reverse-page transition:
+it verifies the never-launched proof, derives the exact VA/PA/owner tuple,
+rechecks the matching page-table and mapping-ledger state, calls the existing
+single-page unmapper, rechecks the post-state and classifies detached-table
+release failures. It returns the lifecycle callback outcome and diagnostic
+without assembly-side PTE decisions.
+
 The BIND and INITIALIZE dispatcher paths now share a Rust invocation
 adapter. It acquires the global paging mutation lock with IF clear, calls the
 existing low-level operation with its unchanged SysV64 arguments, releases the

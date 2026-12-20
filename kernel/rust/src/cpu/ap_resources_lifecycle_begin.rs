@@ -3489,6 +3489,19 @@ unsafe fn teardown_checked(lifecycle: u64, context: u64) -> Result<(), u32> {
 /// present and match, and 2 for disagreement or malformed state. The
 /// dispatcher invokes the unmap primitive only after observing pre-state 1.
 /// Detached-table release failures make an otherwise absent result fatal.
+/// Convert an unmap transition classification into the lifecycle callback ABI.
+fn unmap_callback_result(action: u32, api_status: u32) -> u64 {
+    match action {
+        DISPATCH_UNMAP_ACTION_DONE => packed_resource_callback_result(CALLBACK_DONE, 0),
+        DISPATCH_UNMAP_ACTION_ALREADY => packed_resource_callback_result(CALLBACK_ALREADY, 0),
+        DISPATCH_UNMAP_ACTION_RETRY => packed_resource_callback_result(CALLBACK_RETRY, api_status),
+        _ => packed_resource_callback_result(
+            CALLBACK_FATAL,
+            if api_status == 0 { STATUS_STATE } else { api_status },
+        ),
+    }
+}
+
 pub fn classify_unmap_page_transition(
     before_state: u32,
     api_status: u32,
@@ -3719,7 +3732,7 @@ pub unsafe fn lifecycle_step(lifecycle: u64, context: u64) -> u32 {
 
 #[cfg(not(test))]
 mod kernel {
-    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, classify_bind_result, classify_resource_operation_status, classify_locked_resource_callback_result, classify_allocate_dispatch_result, dispatch_try_acquire_lock, dispatch_release_lock, lifecycle_step, select_map_dispatch_action, verify_allocated_resource_ownership, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_map_completion_pages, classify_release_extent, verify_destroyed_space_state, classify_teardown_status, verify_allocated_resource_ownership, dispatch_interrupts_disabled, dispatch_try_acquire_lock, dispatch_release_lock, classify_bind_result, classify_resource_operation_status, classify_map_transaction_result, classify_root_retire_failure, release_ap_owned_extent, verify_retiring_root_inventory, classify_unmap_page_transition, verify_mapping_ledger_page, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions, verify_root_absent_from_inventory, verify_step_context_snapshot, invoke_launch_state_proof};
+    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, classify_bind_result, classify_resource_operation_status, classify_locked_resource_callback_result, classify_allocate_dispatch_result, dispatch_try_acquire_lock, dispatch_release_lock, lifecycle_step, select_map_dispatch_action, verify_allocated_resource_ownership, invoke_launch_state_proof, verify_unmap_page_state, classify_unmap_page_transition, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_map_completion_pages, classify_release_extent, verify_destroyed_space_state, classify_teardown_status, verify_allocated_resource_ownership, dispatch_interrupts_disabled, dispatch_try_acquire_lock, dispatch_release_lock, classify_bind_result, classify_resource_operation_status, classify_map_transaction_result, classify_root_retire_failure, release_ap_owned_extent, verify_retiring_root_inventory, classify_unmap_page_transition, verify_mapping_ledger_page, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions, verify_root_absent_from_inventory, verify_step_context_snapshot, invoke_launch_state_proof};
 
     /// Execute one durable lifecycle step through the Rust coordinator.
     ///
@@ -4061,6 +4074,130 @@ mod kernel {
         )
     }
 
+    /// Execute one verified reverse-unmap page transition and return the
+    /// lifecycle callback outcome/diagnostic pair in EAX:EDX.
+    ///
+    /// # Safety
+    /// The lifecycle, dispatcher adapter and every child record remain live and
+    /// stable for the call. The dispatcher has already validated the adapter.
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_execute_unmap_page(
+        lifecycle: u64,
+        adapter: u64,
+        page_index: u64,
+    ) -> u64 {
+        if lifecycle == 0
+            || lifecycle & 15 != 0
+            || lifecycle.checked_add(super::LIFE_SIZE).is_none()
+            || adapter == 0
+            || adapter & 15 != 0
+            || adapter.checked_add(super::DISPATCH_ADAPTER_SIZE).is_none()
+            || !super::ranges_disjoint(
+                lifecycle,
+                super::LIFE_SIZE,
+                adapter,
+                super::DISPATCH_ADAPTER_SIZE,
+            )
+        {
+            return super::packed_resource_callback_result(super::CALLBACK_FATAL, super::STATUS_INVALID);
+        }
+
+        // SAFETY: lifecycle and adapter have complete aligned extents; their
+        // nested context pointers were validated by dispatcher preflight.
+        let (space_info, unmap_context) = unsafe {
+            (
+                super::r64(adapter + super::dispatch_adapter::SPACE_INFO),
+                super::r64(adapter + super::dispatch_adapter::UNMAP_CONTEXT),
+            )
+        };
+        if space_info == 0
+            || space_info & 7 != 0
+            || space_info.checked_add(super::SPACE_SIZE).is_none()
+            || unmap_context == 0
+            || unmap_context & 7 != 0
+            || unmap_context.checked_add(56).is_none()
+        {
+            return super::packed_resource_callback_result(super::CALLBACK_FATAL, super::STATUS_INVALID);
+        }
+
+        // The launch proof is authoritative and precedes any PTE mutation.
+        if unsafe { invoke_launch_state_proof(lifecycle, adapter) } != 1 {
+            return super::packed_resource_callback_result(super::CALLBACK_FATAL, super::STATUS_CONTEXT);
+        }
+
+        let mut target = core::mem::MaybeUninit::<super::DispatchUnmapPageTarget>::uninit();
+        let output_address = core::ptr::addr_of_mut!(target) as u64;
+        // SAFETY: target is a live aligned stack output slot, separate from the
+        // validated lifecycle and adapter records.
+        let derive_status = unsafe {
+            ap_trampoline_resources_lifecycle_derive_unmap_page_target(
+                lifecycle,
+                adapter,
+                page_index,
+                output_address,
+            )
+        };
+        if derive_status != super::STATUS_OK {
+            return unmap_callback_result(super::DISPATCH_UNMAP_ACTION_FATAL, derive_status);
+        }
+        // SAFETY: the derivation API initialized the complete target on success.
+        let target = unsafe { target.assume_init() };
+
+        // Only a matching PRESENT PTE and ledger row may be passed to the unmapper.
+        let before_state = unsafe {
+            verify_unmap_page_state(
+                adapter,
+                target.virtual_address,
+                target.physical_address,
+                target.owner,
+            )
+        };
+        if before_state == 0 {
+            return unmap_callback_result(super::DISPATCH_UNMAP_ACTION_ALREADY, 0);
+        }
+        if before_state != 1 {
+            return unmap_callback_result(super::DISPATCH_UNMAP_ACTION_FATAL, super::STATUS_STATE);
+        }
+
+        unsafe extern "sysv64" {
+            fn paging_space_unmap_page(
+                space_info: u64,
+                unmap_context: u64,
+                virtual_address: u64,
+                owner: u32,
+            ) -> u64;
+        }
+        // SAFETY: page evidence established the exact current mapping and the
+        // launch proof succeeded; the unmap context is the validated child.
+        let api_status = unsafe {
+            paging_space_unmap_page(
+                space_info,
+                unmap_context,
+                target.virtual_address,
+                target.owner,
+            )
+        } as u32;
+
+        // Re-read ledger/PTE state after the API and reject detached-table leaks.
+        let after_state = unsafe {
+            verify_unmap_page_state(
+                adapter,
+                target.virtual_address,
+                target.physical_address,
+                target.owner,
+            )
+        };
+        let table_release_failures =
+            unsafe { super::r32(space_info + super::SPACE_TABLE_RELEASE_FAILURES) };
+        let action = classify_unmap_page_transition(
+            before_state,
+            api_status,
+            after_state,
+            table_release_failures,
+        );
+        unmap_callback_result(action, api_status)
+    }
+
     /// Report whether the lifecycle dispatcher is executing with IF clear.
     ///
     /// The caller uses this as a preflight gate before any callback or paging
@@ -4339,34 +4476,6 @@ mod kernel {
     ) -> u32 {
         // SAFETY: helper validates child extents before reading the mapping rows.
         unsafe { verify_mapping_ledger_page(adapter, virtual_address, physical_address, owner) }
-    }
-
-    /// Return exact ledger/PTE agreement for one AP resource page.
-    ///
-    /// # Safety
-    /// The adapter and paging-space records must remain resident and stable.
-    #[no_mangle]
-    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_verify_unmap_page_state(
-        adapter: u64,
-        virtual_address: u64,
-        physical_address: u64,
-        owner: u32,
-    ) -> u32 {
-        // SAFETY: the helper validates all record extents before invoking paging APIs.
-        unsafe { verify_unmap_page_state(adapter, virtual_address, physical_address, owner) }
-    }
-
-    /// Classify a page unmap after rechecking its exact ledger/PTE state.
-    #[no_mangle]
-    pub extern "sysv64" fn ap_trampoline_resources_lifecycle_classify_unmap_page_transition(
-        before_state: u32,
-        api_status: u32,
-        after_state: u32,
-        table_release_failures: u32,
-    ) -> u32 {
-        classify_unmap_page_transition(
-            before_state, api_status, after_state, table_release_failures,
-        )
     }
 
     /// Verify that a finalized AP root is absent from the sealed root inventory.
@@ -5101,19 +5210,6 @@ mod kernel {
     ) -> u32 {
         // SAFETY: helper validates the context extent before reading fields.
         unsafe { verify_step_context_snapshot(context, callback, cookie, flags, reserved) }
-    }
-
-    /// Invoke the trusted never-launched proof callback from the lifecycle adapter.
-    ///
-    /// # Safety
-    /// The adapter callback must be a valid executable SysV64 kernel function.
-    #[no_mangle]
-    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_invoke_launch_state_proof(
-        lifecycle: u64,
-        adapter: u64,
-    ) -> u32 {
-        // SAFETY: caller supplies the trusted adapter and live lifecycle record.
-        unsafe { invoke_launch_state_proof(lifecycle, adapter) }
     }
 
     /// Verify callback-side launch, object and paging-space identity.
@@ -6318,6 +6414,25 @@ mod tests {
         );
         assert_eq!(unlock_failed as u32, CALLBACK_FATAL);
         assert_eq!((unlock_failed >> 32) as u32, STATUS_LOCK);
+    }
+
+    #[test]
+    fn unmap_transition_outcome_maps_done_already_retry_and_fatal_to_callback_states() {
+        let done = unmap_callback_result(DISPATCH_UNMAP_ACTION_DONE, 0);
+        assert_eq!(done as u32, CALLBACK_DONE);
+        assert_eq!((done >> 32) as u32, 0);
+
+        let already = unmap_callback_result(DISPATCH_UNMAP_ACTION_ALREADY, 19);
+        assert_eq!(already as u32, CALLBACK_ALREADY);
+        assert_eq!((already >> 32) as u32, 0);
+
+        let retry = unmap_callback_result(DISPATCH_UNMAP_ACTION_RETRY, 23);
+        assert_eq!(retry as u32, CALLBACK_RETRY);
+        assert_eq!((retry >> 32) as u32, 23);
+
+        let fatal = unmap_callback_result(DISPATCH_UNMAP_ACTION_FATAL, 0);
+        assert_eq!(fatal as u32, CALLBACK_FATAL);
+        assert_eq!((fatal >> 32) as u32, STATUS_STATE);
     }
 
     #[test]
