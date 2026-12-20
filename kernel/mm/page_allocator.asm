@@ -68,7 +68,7 @@ GLOBAL page_allocator_allocate
 EXTERN page_allocator_validate_table_owner
 EXTERN page_allocator_validate_table_owner_claim
 EXTERN page_allocator_validate_mapping_owner
-GLOBAL page_allocator_mapping_resolve_writable_alias
+EXTERN page_allocator_mapping_resolve_writable_alias
 GLOBAL page_allocator_mapping_resolve_direct_alias
 EXTERN page_allocator_mapping_table_allocate
 EXTERN page_allocator_mapping_table_release
@@ -2327,109 +2327,6 @@ page_allocator_inactive_root_smoke:
     mov eax, 1
     ret
 
-
-; Return an active-root identity alias only after independent PTE and WB checks.
-; RDI=physical page, RSI=PAGE_ALLOCATOR_ALIAS_CONTEXT * -> RAX=alias or zero.
-page_allocator_mapping_resolve_writable_alias:
-    test rsi, rsi
-    jz .alias_bad_nostack
-    test rsi, 7
-    jnz .alias_bad_nostack
-    test rdi, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
-    jnz .alias_bad_nostack
-    push rbx
-    push rbp
-    push r12
-    sub rsp, 80
-    mov rbx, rdi
-    mov rbp, rsi
-    cmp dword [rbp + PAGE_ALLOCATOR_ALIAS_CONTEXT.flags], PAGE_ALLOCATOR_ALIAS_CONTEXT_VALID
-    jne .alias_bad
-    cmp dword [rbp + PAGE_ALLOCATOR_ALIAS_CONTEXT.reserved], 0
-    jne .alias_bad
-    mov r12, [rbp + PAGE_ALLOCATOR_ALIAS_CONTEXT.active_paging_info]
-    test r12, r12
-    jz .alias_bad
-    test r12, 7
-    jnz .alias_bad
-    test dword [r12 + PAGING_INFO.flags], PAGING_FLAG_VALID
-    jz .alias_bad
-    mov ecx, [r12 + PAGING_INFO.physical_address_bits]
-    cmp ecx, 32
-    jb .alias_bad
-    cmp ecx, 52
-    ja .alias_bad
-    mov rax, rbx
-    shr rax, cl
-    test rax, rax
-    jnz .alias_bad
-    mov rax, [rbp + PAGE_ALLOCATOR_ALIAS_CONTEXT.resolver_cookie]
-    test rax, rax
-    jz .alias_bad
-    test rax, 7
-    jnz .alias_bad
-    cmp [rax + PAGING_UEFI_RESOLVER_CONTEXT.paging_info], r12
-    jne .alias_bad
-    mov [rsp + 0], rax
-    mov rax, [rbp + PAGE_ALLOCATOR_ALIAS_CONTEXT.cache_policy_info]
-    test rax, rax
-    jz .alias_bad
-    test rax, 7
-    jnz .alias_bad
-    mov [rsp + 8], rax
-    mov rdi, r12
-    mov rsi, rbx
-    lea rdx, [rel paging_resolve_uefi_identity]
-    mov rcx, [rsp + 0]
-    lea r8, [rsp + 32]
-    call paging_walk_virtual
-    test eax, eax
-    jnz .alias_bad
-    mov rax, [rsp + 32 + PAGING_RESULT.physical_address]
-    cmp rax, rbx
-    jne .alias_bad
-    mov rax, [rsp + 32 + PAGING_RESULT.page_size]
-    cmp rax, PAGE_ALLOCATOR_PAGE_SIZE
-    je .alias_small_leaf
-    cmp rax, 0x200000
-    je .alias_large_leaf
-    cmp rax, 0x40000000
-    jne .alias_bad
-.alias_large_leaf:
-    mov rax, [rsp + 32 + PAGING_RESULT.leaf_entry]
-    test rax, ((1 << 3) | (1 << 4) | (1 << 12))
-    jnz .alias_bad
-    jmp .alias_permissions
-.alias_small_leaf:
-    mov rax, [rsp + 32 + PAGING_RESULT.leaf_entry]
-    test rax, ((1 << 3) | (1 << 4) | (1 << 7))
-    jnz .alias_bad
-.alias_permissions:
-    mov eax, [rsp + 32 + PAGING_RESULT.effective_flags]
-    and eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE)
-    cmp eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE)
-    jne .alias_bad
-    test dword [rsp + 32 + PAGING_RESULT.effective_flags], PAGING_RESULT_USER
-    jnz .alias_bad
-    mov rdi, [rsp + 8]
-    mov rsi, rbx
-    mov edx, PAGE_ALLOCATOR_PAGE_SIZE
-    call cache_policy_range_is_wb
-    test eax, eax
-    jnz .alias_bad
-    mov rax, rbx
-    jmp .alias_return
-.alias_bad:
-    xor eax, eax
-.alias_return:
-    add rsp, 80
-    pop r12
-    pop rbp
-    pop rbx
-    ret
-.alias_bad_nostack:
-    xor eax, eax
-    ret
 
 page_allocator_mapping_resolve_direct_alias:
     test rdi, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
