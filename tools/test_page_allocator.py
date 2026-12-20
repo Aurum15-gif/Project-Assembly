@@ -936,6 +936,33 @@ def test_rust_allocator_mapping_owner_claim() -> None:
     print("Rust mapping-owner validator: user permissions, exclusive ownership, checked extents and lock policy passed.")
 
 
+
+def test_rust_direct_alias_one_adapter() -> None:
+    """Check the one-page adapter preserves its two-argument ABI and forwards one page."""
+    library = load_rust_harness()
+    assert library is not None, "the Rust host harness requires the pinned Rust toolchain"
+    callback = library.page_allocator_mapping_resolve_direct_alias_one
+    callback.argtypes = [ctypes.c_uint64, ctypes.c_uint64]
+    callback.restype = ctypes.c_uint64
+
+    result = ctypes.c_uint64.in_dll(library, "page_allocator_host_direct_alias_result")
+    seen_page = ctypes.c_uint64.in_dll(library, "page_allocator_host_direct_alias_page")
+    seen_count = ctypes.c_uint64.in_dll(library, "page_allocator_host_direct_alias_count")
+    seen_context = ctypes.c_uint64.in_dll(library, "page_allocator_host_direct_alias_context")
+    data_base = ctypes.c_uint64.in_dll(library, "page_allocator_inactive_mapping_data_base")
+
+    result.value = 0xFFFF800000123000
+    seen_page.value = seen_count.value = seen_context.value = 0
+    data_base.value = 0
+    assert callback(0x4000, 0x12345678) == result.value
+    assert (seen_page.value, seen_count.value, seen_context.value) == (0x4000, 1, 0x12345678)
+    assert data_base.value == 0
+
+    data_base.value = 0xABCDEF
+    assert data_base.value == 0xABCDEF  # the exported BSS-backed ABI word is Rust-owned
+    print("Rust one-page direct-alias adapter: delegated extent and returned alias checks passed.")
+
+
 def main() -> None:
     test_inactive_root_smoke_contract()
     test_checked_table_walk_call_abi()
@@ -944,6 +971,7 @@ def main() -> None:
     test_rust_allocator_owner_validation()
     test_rust_allocator_table_owner_claim()
     test_rust_allocator_mapping_owner_claim()
+    test_rust_direct_alias_one_adapter()
     assert "GLOBAL page_allocator_allocate" in PAGE_ALLOCATOR_ASM
     allocate_start = PAGE_ALLOCATOR_ASM.index("page_allocator_allocate:")
     allocate_end = PAGE_ALLOCATOR_ASM.index("GLOBAL page_allocator_release", allocate_start)
