@@ -102,8 +102,8 @@ satisfy the verified page-access contract.
 ## Live runtime smoke
 
 After the BSP page-table root inventory and SMP mutation-lock coordinator are
-initialized, startup calls `page_allocator_runtime_smoke` immediately after
-`page_allocator_init` and before `page_access_init`. It takes the shared
+initialized, startup calls the Rust `page_allocator_runtime_smoke` immediately
+after `page_allocator_init` and before `page_access_init`. It takes the shared
 mutation lock with IF already clear and performs a real call through the
 Rust allocator APIs against the initialized firmware-derived free list.
 
