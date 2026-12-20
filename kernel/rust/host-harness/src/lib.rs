@@ -95,6 +95,29 @@ pub static mut kernel_user_image_segments: u32 = 0;
 #[path = "../../src/fs/ext4_directory.rs"]
 pub mod ext4_directory;
 
+#[path = "../../src/fs/ext4_times.rs"]
+pub mod ext4_times;
+
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut ext4_namespace: fd_table::AlignedBytes<{ ext4_times::NAMESPACE_BYTES }> =
+    fd_table::AlignedBytes([0; ext4_times::NAMESPACE_BYTES]);
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut ext4_snapshot_dirty_rows: [u8; 128] = [0; 128];
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_snapshot_dirty: u8 = 2;
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_tsc_hz: u64 = 0;
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_tsc_base: u64 = 0;
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_boot_epoch_seconds: u64 = 0;
+
 #[allow(non_upper_case_globals)]
 #[no_mangle]
 pub static mut ext4_block_size: u32 = 1024;
