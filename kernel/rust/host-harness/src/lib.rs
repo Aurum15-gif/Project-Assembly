@@ -538,7 +538,8 @@ pub extern "sysv64" fn paging_root_set_register_inactive(
 )->u32 {
     // Root lifecycle updates serialize under the same mutation lock as paging.
     if unsafe { paging_global_lock_try_acquire() } != 1 { return 3; }
-    let result = unsafe { (|| -> u32 {
+    let result = (|| -> u32 {
+        unsafe {
         let injected=core::ptr::read_volatile(core::ptr::addr_of!(page_allocator_host_root_register_status));
         if injected!=0 { return injected; }
         if set_address==0 || descriptor_address==0 || set_address&7!=0 || descriptor_address&7!=0 { return 1; }
@@ -566,7 +567,8 @@ pub extern "sysv64" fn paging_root_set_register_inactive(
         set.count+=1;
         set.generation+=1;
         0
-    })() };
+        }
+    })();
     unsafe { paging_global_lock_release(); }
     result
 }
@@ -576,7 +578,8 @@ pub extern "sysv64" fn paging_root_set_unregister_inactive(
     set_address:u64, root_physical:u64,
 )->u32 {
     if unsafe { paging_global_lock_try_acquire() } != 1 { return 3; }
-    let result = unsafe { (|| -> u32 {
+    let result = (|| -> u32 {
+        unsafe {
         let injected=core::ptr::read_volatile(core::ptr::addr_of!(page_allocator_host_root_unregister_status));
         if injected!=0 { return injected; }
         if set_address==0 || set_address&7!=0 || root_physical==0 { return 1; }
@@ -604,7 +607,8 @@ pub extern "sysv64" fn paging_root_set_unregister_inactive(
             }
         }
         6
-    })() };
+        }
+    })();
     unsafe { paging_global_lock_release(); }
     result
 }
@@ -642,7 +646,8 @@ pub extern "sysv64" fn paging_space_init(
     info_address:u64, rows:u64, capacity:u32, context_address:u64,
 )->u32 {
     if unsafe { paging_global_lock_try_acquire() } != 1 { return 30; }
-    let result = unsafe { (|| -> u32 {
+    let result = (|| -> u32 {
+        unsafe {
         let injected=core::ptr::read_volatile(core::ptr::addr_of!(page_allocator_host_space_init_status));
         if injected!=0 { return injected; }
         if info_address==0 || info_address&7!=0 || rows==0 || rows&7!=0
@@ -665,7 +670,8 @@ pub extern "sysv64" fn paging_space_init(
         };
         core::ptr::write(info_address as *mut HostSpaceInfo,output);
         0
-    })() };
+        }
+    })();
     unsafe { paging_global_lock_release(); }
     result
 }
@@ -931,6 +937,7 @@ pub extern "sysv64" fn paging_space_register_verified(
         if injected != 0 { return injected; }
         if paging_global_lock_try_acquire() != 1 { return 30; }
         let status = (|| -> u32 {
+            unsafe {
             if info_address == 0 || info_address & 7 != 0 || context_address == 0
                 || context_address & 7 != 0 || request_address == 0 || request_address & 7 != 0
             { return 26; }
@@ -1004,6 +1011,7 @@ pub extern "sysv64" fn paging_space_register_verified(
             info.last_error = 0;
             let _ = (pa_end, offset);
             0
+            }
         })();
         paging_global_lock_release();
         status
@@ -1027,6 +1035,7 @@ pub extern "sysv64" fn paging_space_unmap_page(
         if injected != 0 { return injected; }
         if paging_global_lock_try_acquire() != 1 { return 30; }
         let status = (|| -> u32 {
+            unsafe {
             if info_address == 0 || info_address & 7 != 0 || unmap_address == 0 || unmap_address & 7 != 0
                 || virtual_address == 0 || virtual_address & 0xFFF != 0
             { return 26; }
@@ -1134,6 +1143,7 @@ pub extern "sysv64" fn paging_space_unmap_page(
                 }
             }
             0
+            }
         })();
         paging_global_lock_release();
         status
