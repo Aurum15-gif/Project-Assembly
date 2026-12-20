@@ -11,6 +11,31 @@ use crate::memory_info::{
 };
 
 const PAGE_SIZE: u64 = 4096;
+
+/// Check two half-open intervals for overlap.
+///
+/// Returns zero when disjoint, one when overlapping, and two when either
+/// exclusive end overflows the address space.
+#[no_mangle]
+pub extern "sysv64" fn boot_map_ranges_overlap(
+    first_start: u64,
+    first_length: u64,
+    second_start: u64,
+    second_length: u64,
+) -> u32 {
+    let Some(first_end) = first_start.checked_add(first_length) else {
+        return 2;
+    };
+    let Some(second_end) = second_start.checked_add(second_length) else {
+        return 2;
+    };
+
+    if first_start >= second_end || second_start >= first_end {
+        0
+    } else {
+        1
+    }
+}
 const INVALID_MAP_FLAGS: u32 =
     (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5);
 
@@ -247,6 +272,15 @@ mod tests {
         // SAFETY: This test is the only caller of the exported lookup and
         // serializes all reads and writes of its diagnostic cells.
         unsafe { address.read_volatile() }
+    }
+
+    #[test]
+    fn range_overlap_uses_half_open_intervals_and_reports_overflow() {
+        assert_eq!(boot_map_ranges_overlap(0x1000, 0x1000, 0x2000, 0x1000), 0);
+        assert_eq!(boot_map_ranges_overlap(0x1000, 0x2000, 0x2fff, 0x1000), 1);
+        assert_eq!(boot_map_ranges_overlap(0x2000, 0, 0x1000, 0x3000), 0);
+        assert_eq!(boot_map_ranges_overlap(u64::MAX - 0xfff, 0x1000, 0, 1), 2);
+        assert_eq!(boot_map_ranges_overlap(0, 1, u64::MAX - 0xfff, 0x1000), 2);
     }
 
     #[test]
