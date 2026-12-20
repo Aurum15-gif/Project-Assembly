@@ -1,7 +1,7 @@
-//! UEFI descriptor membership checks for boot-continuity mappings.
+//! Rust leaf helpers for the boot-continuity identity-map planner.
 //!
-//! This is a leaf of kernel/mm/boot_map.asm: the planner still lives in
-//! NASM, but descriptor lookup and its diagnostic ABI are implemented here.
+//! Descriptor lookup, range validation and accounting live here while the
+//! higher-level planner and installer remain in NASM.
 
 use core::mem::size_of;
 
@@ -16,6 +16,7 @@ const PAGE_SIZE: u64 = 4096;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
+#[allow(dead_code)]
 struct BootMapPlanInfo {
     flags: u32,
     last_error: u32,
@@ -35,6 +36,7 @@ struct BootMapPlanInfo {
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
+#[allow(dead_code)]
 struct BootMapContext {
     boot_info: u64,
     memory_map_info: u64,
@@ -65,9 +67,9 @@ const BOOT_MAP_ERROR_OVERLAP: u32 = 10;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct BucketDelta {
-    count: u64,
-    last_bucket: u64,
+pub struct BucketDelta {
+    pub count: u64,
+    pub last_bucket: u64,
 }
 
 /// Count the new page-table buckets touched by a half-open address interval.
@@ -1011,9 +1013,16 @@ mod tests {
         let wrong_flags = unsafe {
             boot_map_target_validate(0x2000, normal.owner_id, PAGING_MAP_FLAG_WRITE, normal_ptr)
         };
+        let user_range = BootMapRange {
+            map_flags: normal.map_flags | (1 << 1),
+            ..normal
+        };
         let user_mapping = unsafe {
             boot_map_target_validate(
-                0x2000, normal.owner_id, normal.map_flags | (1 << 1), normal_ptr,
+                0x2000,
+                user_range.owner_id,
+                user_range.map_flags,
+                &user_range as *const BootMapRange as u64,
             )
         };
         let unaligned_page = unsafe {
@@ -1052,13 +1061,17 @@ mod tests {
             },
             1
         );
+        let bad_framebuffer = BootMapRange {
+            map_flags: framebuffer_flags & !PAGING_MAP_FLAG_PCD,
+            ..framebuffer
+        };
         assert_eq!(
             unsafe {
                 boot_map_target_validate(
                     0xE000_1000,
-                    framebuffer.owner_id,
-                    framebuffer_flags & !PAGING_MAP_FLAG_PCD,
-                    framebuffer_ptr,
+                    bad_framebuffer.owner_id,
+                    bad_framebuffer.map_flags,
+                    &bad_framebuffer as *const BootMapRange as u64,
                 )
             },
             0
