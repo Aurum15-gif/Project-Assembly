@@ -187,6 +187,45 @@ pub unsafe extern "sysv64" fn ext4_inode_first_block(inode: *const u8) -> u64 {
     ext4_extents::first_block_result(mapped)
 }
 
+
+#[path = "../../src/fs/ext4_permissions.rs"]
+pub mod ext4_permissions;
+
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_ids: [u32; 6] = [0; 6];
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_group_count: u32 = 0;
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_groups: [u32; ext4_permissions::GROUPS_CAPACITY] =
+    [0; ext4_permissions::GROUPS_CAPACITY];
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_fsids: [u32; 2] = [0; 2];
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_test_effective_caps: u64 = 0;
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_test_permitted_caps: u64 = 0;
+
+#[no_mangle]
+pub extern "sysv64" fn kernel_user_caps_load() -> ext4_permissions::CapabilityRegisters {
+    // SAFETY: tests serialize access to these deterministic capability fixtures.
+    unsafe {
+        ext4_permissions::CapabilityRegisters {
+            effective: core::ptr::read_volatile(
+                core::ptr::addr_of!(kernel_user_test_effective_caps),
+            ),
+            permitted: core::ptr::read_volatile(
+                core::ptr::addr_of!(kernel_user_test_permitted_caps),
+            ),
+        }
+    }
+}
+
 #[path = "../../src/fs/ext4_lookup.rs"]
 pub mod ext4_lookup;
 #[path = "../../src/fs/ext4_mount.rs"]
