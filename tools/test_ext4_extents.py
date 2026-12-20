@@ -355,5 +355,54 @@ class ExtentLookupTests(unittest.TestCase):
                 self.lookup(root, logical, blocks, flat.get(logical), selected[-1:], size=2048)
 
 
+class Ext4InodeMapAdapterTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.map_block = cls.library.ext4_inode_map_block
+        cls.map_block.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
+        cls.map_block.restype = ctypes.c_int64
+        cls.block_count = ctypes.c_uint64.in_dll(cls.library, "ext4_block_count")
+        cls.block_size = ctypes.c_uint32.in_dll(cls.library, "ext4_block_size")
+        cls.child = (ctypes.c_uint8 * 4096).in_dll(
+            cls.library, "ext4_test_cached_extent"
+        )
+
+    def setUp(self):
+        self.block_count.value = MAX_BLOCKS
+        self.block_size.value = 4096
+        ctypes.memset(self.child, 0, ctypes.sizeof(self.child))
+
+    @staticmethod
+    def inode_for(root: bytes):
+        inode = bytearray(128)
+        struct.pack_into("<I", inode, 32, 0x80000)
+        inode[40:100] = root
+        return ctypes.create_string_buffer(bytes(inode), len(inode))
+
+    def lookup(self, root: bytes, logical: int) -> int:
+        inode = self.inode_for(root)
+        return self.map_block(ctypes.addressof(inode), logical)
+
+    def test_leaf_mapping_hole_and_filesystem_geometry(self):
+        root = node(0, (3, 2, 100))
+        self.assertEqual(self.lookup(root, 3), 100)
+        self.assertEqual(self.lookup(root, 4), 101)
+        self.assertEqual(self.lookup(root, 5), 0)
+
+        self.block_count.value = 101
+        self.assertEqual(self.lookup(root, 3), -1)
+        self.block_count.value = MAX_BLOCKS
+        self.block_size.value = 512
+        self.assertEqual(self.lookup(root, 3), -1)
+
+    def test_index_read_uses_the_cached_callback(self):
+        child = node(0, (3, 2, 100), size=4096)
+        ctypes.memmove(self.child, child, len(child))
+        root = node(1, (3, 20))
+        self.assertEqual(self.lookup(root, 3), 100)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
