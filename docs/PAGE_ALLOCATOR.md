@@ -74,7 +74,10 @@ physical pages, alter page tables, write control registers or invalidate TLBs.
 The owner-validation callbacks prove that a physical extent is covered by the
 expected owner record. The table-owner callback is used by paging operations
 for exclusive page-table claims; the mapping-owner callback is used to verify
-the caller-owned target pages and their mapping permissions.
+the caller-owned target pages and their mapping permissions. The table and
+user-image claim callbacks take their snapshot under the mutation lock.
+They reject a wrapping owner array, a zero generation or any second record
+covering the requested page, even if it has a different owner.
 
 Page contents may be accessed only through the separate generation-bound
 page-access registry. The allocator mapping adapters first walk the active

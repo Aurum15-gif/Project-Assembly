@@ -1020,6 +1020,7 @@ unsafe fn smoke_snapshot_matches(
 unsafe fn smoke_allocated_state_matches(
     info_address: u64,
     snapshot: AllocatorSmokeSnapshot,
+    expected_error: u32,
 ) -> bool {
     // SAFETY: the allocator header remains pinned under the mutation lock.
     let Some(info) = (unsafe { smoke_read_info(info_address) }) else {
@@ -1038,7 +1039,7 @@ unsafe fn smoke_allocated_state_matches(
         return false;
     };
     info.flags == FLAG_VALID
-        && info.last_error == ERROR_NONE
+        && info.last_error == expected_error
         && info.free_pages == expected_free
         && info.owned_pages == expected_owned
         && info.total_pages == snapshot.total_pages
@@ -1105,7 +1106,6 @@ unsafe fn allocator_runtime_smoke_locked(
     allocation_live: &mut bool,
 ) -> u32 {
     let mut output = SMOKE_OUTPUT_SENTINEL;
-    let mut first_base = 0u64;
     // SAFETY: the smoke holds the allocator mutation lock and passes a local
     // aligned output slot which is disjoint from allocator metadata.
     let invalid = unsafe {
@@ -1153,7 +1153,7 @@ unsafe fn allocator_runtime_smoke_locked(
     }
     *allocated_base = output;
     *allocation_live = true;
-    first_base = output;
+    let first_base = output;
     if output == 0 || output & 0x1F_FFFF != 0 {
         return 8;
     }
@@ -1162,7 +1162,7 @@ unsafe fn allocator_runtime_smoke_locked(
         return 9;
     };
     if after_allocate.last_error != ERROR_NONE
-        || !unsafe { smoke_allocated_state_matches(info_address, *snapshot) }
+        || !unsafe { smoke_allocated_state_matches(info_address, *snapshot, ERROR_NONE) }
     {
         return 9;
     }
@@ -1183,7 +1183,7 @@ unsafe fn allocator_runtime_smoke_locked(
     if after_wrong_owner.last_error != ERROR_OWNER_MISMATCH {
         return 12;
     }
-    if !unsafe { smoke_allocated_state_matches(info_address, *snapshot) } {
+    if !unsafe { smoke_allocated_state_matches(info_address, *snapshot, ERROR_OWNER_MISMATCH) } {
         return 13;
     }
     if !unsafe { smoke_last_owner_matches(info_address, output) } {
@@ -1229,7 +1229,7 @@ unsafe fn allocator_runtime_smoke_locked(
         return 19;
     };
     if after_reallocate.last_error != ERROR_NONE
-        || !unsafe { smoke_allocated_state_matches(info_address, *snapshot) }
+        || !unsafe { smoke_allocated_state_matches(info_address, *snapshot, ERROR_NONE) }
     {
         return 19;
     }

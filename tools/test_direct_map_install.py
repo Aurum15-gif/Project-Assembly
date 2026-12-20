@@ -216,7 +216,7 @@ class DirectMapInstallAssemblyContractTests(unittest.TestCase):
     def test_table_owner_callback_accepts_new_allocator_claims_without_page_access_registration(self):
         allocator = PAGE_ALLOCATOR_OWNER_RUST.split(
             "page_allocator_validate_table_owner_claim", 1
-        )[1].split("const OWNER_USER_IMAGE", 1)[0]
+        )[1].split("/// Validate a user-image target", 1)[0]
         for token in (
             "owner_count",
             "owner_capacity",
@@ -224,8 +224,8 @@ class DirectMapInstallAssemblyContractTests(unittest.TestCase):
             "OWNER_PAGE_TABLE",
             "paging_global_lock_is_owned",
             "paging_global_lock_try_acquire",
-            "contains_unique_table_claim",
-            "matches == 1",
+            "exclusive_claim(allocator_info, physical, page_end, OWNER_PAGE_TABLE)",
+            "intersections == 1",
         ):
             self.assertIn(token, allocator)
         self.assertNotIn("page_access_owner_contains", allocator)

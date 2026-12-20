@@ -783,8 +783,17 @@ def test_rust_allocator_table_owner_claim() -> None:
     owners[1] = OwnerRange(0x2000, 1, 2, 1)
     assert callback(0x2000, 2, address) == 0  # duplicate matching claims
 
-    info.flags = 0
+    owners[1] = OwnerRange(0x2000, 1, 5, 1)
+    assert callback(0x2000, 2, address) == 0  # another owner overlaps the page
     owners[1] = OwnerRange(0x5000, 1, 5, 1)
+    info.owners = U64_MAX - 7
+    assert callback(0x2000, 2, address) == 0
+    info.owners = ctypes.addressof(owners)
+    assert callback(0x2000, 2, U64_MAX - 7) == 0
+    info.generation = 0
+    assert callback(0x2000, 2, address) == 0
+    info.generation = 1
+    info.flags = 0
     assert callback(0x2000, 2, address) == 0
     assert is_owned() == 0
     print("Rust page-table owner-claim validator: ledger corruption and lock borrow/acquire/release checks passed.")
@@ -1200,6 +1209,11 @@ def test_rust_writable_identity_alias_resolver() -> None:
         cache_policy_info=cache_address, flags=1, reserved=0,
     )
     context_address = ctypes.addressof(context)
+
+    # Earlier mapping fixtures model every address as present. This test
+    # controls one specific translation, including its physical address.
+    control("page_allocator_host_walk_any_present", ctypes.c_uint32).value = 0
+    control("page_allocator_host_mapping_target_info", ctypes.c_uint64).value = 0
 
     def configure_walk(
         *, status=0, resolved=physical, size=PAGE_SIZE,
