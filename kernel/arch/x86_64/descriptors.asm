@@ -15,7 +15,6 @@ default rel
 %include "include/ap_trampoline.inc"
 
 global arch_init_descriptors
-global arch_init_ap_descriptors
 global gdt64
 global idt_table
 global tss64
@@ -237,128 +236,6 @@ arch_init_descriptors:
     add rsp, 8
     ret
 
-
-; Install the AP's permanent descriptor state using its private CPU-local
-; storage and four disjoint 4-KiB slices of its 16-KiB bootstrap stack.
-; RDI = AP_TRAMPOLINE_CPU_LOCAL *, RSI = stack top. IF must remain clear.
-; The IDT table is immutable/shared; LIDT is executed locally on every AP.
-arch_init_ap_descriptors:
-    test rdi, rdi
-    jz .ap_descriptor_invalid
-    test rsi, rsi
-    jz .ap_descriptor_invalid
-    cmp rsi, [rdi + AP_TRAMPOLINE_CPU_LOCAL.stack_top]
-    jne .ap_descriptor_invalid
-    pushfq
-    pop rax
-    test rax, 0x200
-    jnz .ap_descriptor_invalid
-    push rbx
-    mov rbx, rdi
-
-    ; Build a private seven-slot GDT: ring-0 and ring-3 code/data plus this CPU's TSS.
-    lea r8, [rbx + AP_TRAMPOLINE_CPU_LOCAL.gdt]
-    mov qword [r8], 0
-    mov rax, BSP_GDT_CODE_DESCRIPTOR
-    mov [r8 + 8], rax
-    mov rax, BSP_GDT_DATA_DESCRIPTOR
-    mov [r8 + 16], rax
-    mov rax, BSP_GDT_USER_DATA_DESCRIPTOR
-    mov [r8 + BSP_GDT_USER_DATA_DESCRIPTOR_OFFSET], rax
-    mov rax, BSP_GDT_USER_CODE_DESCRIPTOR
-    mov [r8 + BSP_GDT_USER_CODE_DESCRIPTOR_OFFSET], rax
-    lea r9, [rbx + AP_TRAMPOLINE_CPU_LOCAL.tss]
-    mov word [r8 + BSP_GDT_TSS_DESCRIPTOR_OFFSET], BSP_TSS_LIMIT
-    mov rax, r9
-    mov word [r8 + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 2], ax
-    ; Save the upper base dword before using EAX to split the low 32 bits.
-    ; AH cannot be encoded with the REX prefix required by the R8-based store.
-    mov rdx, rax
-    shr rdx, 32
-    mov dword [r8 + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 8], edx
-    shr eax, 16
-    mov byte [r8 + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 4], al
-    mov byte [r8 + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 5], BSP_GDT_TSS_ACCESS_AVAILABLE
-    mov byte [r8 + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 6], 0
-    shr eax, 8
-    mov byte [r8 + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 7], al
-    mov dword [r8 + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 12], 0
-
-    ; Zero all reserved TSS fields before publishing the stack pointers.
-    mov rdi, r9
-    xor eax, eax
-    mov ecx, BSP_TSS_SIZE / 8
-    rep stosq
-    mov rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.stack_top]
-    test rax, rax
-    jz .ap_descriptor_bad_stack
-    mov [r9 + BSP_TSS_RSP0], rax
-    lea rdx, [rax - (BSP_TSS_STACK_BYTES / 4)]
-    mov [r9 + BSP_TSS_IST1], rdx
-    lea rdx, [rax - (2 * (BSP_TSS_STACK_BYTES / 4))]
-    mov [r9 + BSP_TSS_IST2], rdx
-    lea rdx, [rax - (3 * (BSP_TSS_STACK_BYTES / 4))]
-    mov [r9 + BSP_TSS_IST3], rdx
-    mov word [r9 + BSP_TSS_IO_MAP_BASE], BSP_TSS_SIZE
-
-    ; The GDTR itself lives beside the private GDT/TSS in CPU-local memory.
-    mov word [rbx + AP_TRAMPOLINE_CPU_LOCAL.gdtr], BSP_GDT_BYTE_SIZE - 1
-    mov [rbx + AP_TRAMPOLINE_CPU_LOCAL.gdtr + 2], r8
-    lgdt [rbx + AP_TRAMPOLINE_CPU_LOCAL.gdtr]
-    push qword BSP_KERNEL_CS_SELECTOR
-    lea rax, [rel .ap_descriptor_reload_cs]
-    push rax
-    retfq
-.ap_descriptor_reload_cs:
-    mov ax, BSP_KERNEL_DS_SELECTOR
-    mov ds, ax
-    mov es, ax
-    mov ss, ax
-    xor eax, eax
-    mov fs, ax
-    mov gs, ax
-    mov ax, BSP_TSS_SELECTOR
-    ltr ax
-    str ax
-    cmp ax, BSP_TSS_SELECTOR
-    jne .ap_descriptor_bad_state
-    cmp byte [r8 + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 5], BSP_GDT_TSS_ACCESS_BUSY
-    jne .ap_descriptor_bad_state
-    mov rdx, BSP_GDT_USER_DATA_DESCRIPTOR
-    cmp [r8 + BSP_GDT_USER_DATA_DESCRIPTOR_OFFSET], rdx
-    jne .ap_descriptor_bad_state
-    mov rdx, BSP_GDT_USER_CODE_DESCRIPTOR
-    cmp [r8 + BSP_GDT_USER_CODE_DESCRIPTOR_OFFSET], rdx
-    jne .ap_descriptor_bad_state
-    sgdt [rbx + AP_TRAMPOLINE_CPU_LOCAL.gdtr]
-    cmp word [rbx + AP_TRAMPOLINE_CPU_LOCAL.gdtr], BSP_GDT_BYTE_SIZE - 1
-    jne .ap_descriptor_bad_state
-    cmp [rbx + AP_TRAMPOLINE_CPU_LOCAL.gdtr + 2], r8
-    jne .ap_descriptor_bad_state
-    mov word [rbx + AP_TRAMPOLINE_CPU_LOCAL.idtr], BSP_IDT_BYTE_SIZE - 1
-    lea rdx, [rel idt_table]
-    mov [rbx + AP_TRAMPOLINE_CPU_LOCAL.idtr + 2], rdx
-    lidt [rbx + AP_TRAMPOLINE_CPU_LOCAL.idtr]
-    sidt [rbx + AP_TRAMPOLINE_CPU_LOCAL.idtr]
-    cmp word [rbx + AP_TRAMPOLINE_CPU_LOCAL.idtr], BSP_IDT_BYTE_SIZE - 1
-    jne .ap_descriptor_bad_state
-    cmp [rbx + AP_TRAMPOLINE_CPU_LOCAL.idtr + 2], rdx
-    jne .ap_descriptor_bad_state
-    xor eax, eax
-    pop rbx
-    ret
-
-.ap_descriptor_bad_state:
-    mov eax, 1
-    pop rbx
-    ret
-.ap_descriptor_bad_stack:
-    mov eax, 1
-    pop rbx
-    ret
-.ap_descriptor_invalid:
-    mov eax, 1
-    ret
 
 ; The processor pushes an error code for these exception vectors.
 %macro ISR_ERROR_CODE 1
