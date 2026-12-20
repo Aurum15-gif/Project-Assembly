@@ -142,7 +142,7 @@ assert "fn boot_mapping_rewalk_checks_identity_permissions_cache_bits_and_bounds
 assert "ranges[" not in verify_boot
 assert "call address_space_build_verify_boot_mappings" in ASM
 assert "ADDRESS_SPACE_BUILD_ERROR_VERIFY" in ABI
-assert "mov cr3" not in verify.lower() and "invlpg" not in verify.lower()
+assert "mov cr3" not in verify_boot.lower() and "invlpg" not in verify_boot.lower()
 print("address-space permission/cache re-verification: 12 structural checks passed")
 
 # The seal captures the final allocator generation, which may be newer than
