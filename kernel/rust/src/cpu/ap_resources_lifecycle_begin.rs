@@ -2513,6 +2513,31 @@ fn allocated_resource_fields_valid(
 /// resident and stable for this synchronous check.
 /// The dispatcher acquires the shared mutation lock only with IF clear.
 
+const DISPATCH_MAP_ACTION_INITIAL: u32 = 0;
+const DISPATCH_MAP_ACTION_MAPPING_RECOVERY: u32 = 1;
+const DISPATCH_MAP_ACTION_LEDGER_RECOVERY: u32 = 2;
+const DISPATCH_MAP_ACTION_ROLLBACK: u32 = 3;
+const DISPATCH_MAP_ACTION_VERIFY: u32 = 4;
+const DISPATCH_MAP_ACTION_FATAL: u32 = u32::MAX;
+
+/// Select the only legal map/recovery entry point for a durable transaction
+/// state. The dispatcher consumes this result rather than reinterpreting the
+/// journal tags in assembly.
+fn select_map_dispatch_action(state: u32) -> u32 {
+    match state {
+        TXN_EMPTY | TXN_PREPARED => DISPATCH_MAP_ACTION_INITIAL,
+        TXN_MAPPING_STACK | TXN_MAPPING_CPU_LOCAL | TXN_MAPPING_RECOVERY => {
+            DISPATCH_MAP_ACTION_MAPPING_RECOVERY
+        }
+        TXN_COMMITTED_UNLEDGERED | TXN_LEDGER_PARTIAL => {
+            DISPATCH_MAP_ACTION_LEDGER_RECOVERY
+        }
+        TXN_ROLLBACK_REQUIRED => DISPATCH_MAP_ACTION_ROLLBACK,
+        TXN_LEDGERED => DISPATCH_MAP_ACTION_VERIFY,
+        _ => DISPATCH_MAP_ACTION_FATAL,
+    }
+}
+
 /// Classify the durable journal state after one map/recovery API returns.
 fn classify_map_transaction_result_state(state: u32) -> u32 {
     match state {
@@ -3630,7 +3655,7 @@ pub unsafe fn lifecycle_step(lifecycle: u64, context: u64) -> u32 {
 
 #[cfg(not(test))]
 mod kernel {
-    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, lifecycle_step, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_map_completion_pages, classify_release_extent, verify_destroyed_space_state, classify_teardown_status, verify_allocated_resource_ownership, dispatch_interrupts_disabled, dispatch_try_acquire_lock, dispatch_release_lock, classify_bind_result, classify_resource_operation_status, classify_map_transaction_result, classify_root_retire_failure, release_ap_owned_extent, verify_retiring_root_inventory, classify_unmap_page_transition, verify_mapping_ledger_page, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions, verify_root_absent_from_inventory, verify_step_context_snapshot, invoke_launch_state_proof};
+    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, lifecycle_step, select_map_dispatch_action, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_map_completion_pages, classify_release_extent, verify_destroyed_space_state, classify_teardown_status, verify_allocated_resource_ownership, dispatch_interrupts_disabled, dispatch_try_acquire_lock, dispatch_release_lock, classify_bind_result, classify_resource_operation_status, classify_map_transaction_result, classify_root_retire_failure, release_ap_owned_extent, verify_retiring_root_inventory, classify_unmap_page_transition, verify_mapping_ledger_page, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions, verify_root_absent_from_inventory, verify_step_context_snapshot, invoke_launch_state_proof};
 
     /// Execute one durable lifecycle step through the Rust coordinator.
     ///
@@ -3644,6 +3669,14 @@ mod kernel {
     ) -> u32 {
         // SAFETY: forwarded caller contract; lifecycle_step validates the complete bundle.
         unsafe { lifecycle_step(lifecycle, context) }
+    }
+
+    /// Select the map or recovery routine for the current durable transaction tag.
+    #[no_mangle]
+    pub extern "sysv64" fn ap_trampoline_resources_lifecycle_select_map_action(
+        transaction_state: u32,
+    ) -> u32 {
+        select_map_dispatch_action(transaction_state)
     }
 
     /// Report whether the lifecycle dispatcher is executing with IF clear.
@@ -5879,6 +5912,44 @@ mod tests {
                 classify_root_retire_failure(status),
                 DISPATCH_ROOT_RETIRE_ACTION_FATAL
             );
+        }
+    }
+
+    #[test]
+    fn map_dispatch_action_routes_every_durable_state_to_one_entry_point() {
+        assert_eq!(select_map_dispatch_action(TXN_EMPTY), DISPATCH_MAP_ACTION_INITIAL);
+        assert_eq!(select_map_dispatch_action(TXN_PREPARED), DISPATCH_MAP_ACTION_INITIAL);
+        assert_eq!(
+            select_map_dispatch_action(TXN_MAPPING_STACK),
+            DISPATCH_MAP_ACTION_MAPPING_RECOVERY
+        );
+        assert_eq!(
+            select_map_dispatch_action(TXN_MAPPING_CPU_LOCAL),
+            DISPATCH_MAP_ACTION_MAPPING_RECOVERY
+        );
+        assert_eq!(
+            select_map_dispatch_action(TXN_MAPPING_RECOVERY),
+            DISPATCH_MAP_ACTION_MAPPING_RECOVERY
+        );
+        assert_eq!(
+            select_map_dispatch_action(TXN_COMMITTED_UNLEDGERED),
+            DISPATCH_MAP_ACTION_LEDGER_RECOVERY
+        );
+        assert_eq!(
+            select_map_dispatch_action(TXN_LEDGER_PARTIAL),
+            DISPATCH_MAP_ACTION_LEDGER_RECOVERY
+        );
+        assert_eq!(
+            select_map_dispatch_action(TXN_ROLLBACK_REQUIRED),
+            DISPATCH_MAP_ACTION_ROLLBACK
+        );
+        assert_eq!(select_map_dispatch_action(TXN_LEDGERED), DISPATCH_MAP_ACTION_VERIFY);
+    }
+
+    #[test]
+    fn map_dispatch_action_rejects_unknown_transaction_states() {
+        for state in [9, 10, u32::MAX] {
+            assert_eq!(select_map_dispatch_action(state), DISPATCH_MAP_ACTION_FATAL);
         }
     }
 

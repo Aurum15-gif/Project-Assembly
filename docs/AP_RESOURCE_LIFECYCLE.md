@@ -2,7 +2,7 @@
 
 ## Live AP zero-access rejection
 
-The BSP runtime smoke additionally proves so allocator ownership cannot be mistaken
+The BSP runtime smoke additionally proves that allocator ownership cannot be mistaken
 for permission to access physical page contents. The routine receives the
 kernel's PAGE_ACCESS_INFO record and full mapping-row storage, validates that
 those buffers are disjoint from the allocator metadata, AP resource and
@@ -143,6 +143,8 @@ rejects null, misaligned and overflowing entry extents before reading any
 caller-owned record. The callback context's disjointness from the four
 referenced control records is checked in Rust before the transaction validator
 checks the remaining record pairs.
+
+The Rust dispatcher selects exactly one map action from the durable journal: EMPTY/PREPARED start mapping, an in-progress page phase uses mapping recovery, committed-but-unledgered or partially ledgered states use ledger recovery, ROLLBACK_REQUIRED invokes rollback, and LEDGERED triggers independent page verification. Unknown tags fail closed.
 
 `MAP` may be retried while the mapping transaction is EMPTY, PREPARED, mapping,
 recovery, committed-but-unledgered, partially ledgered, rollback-required, or

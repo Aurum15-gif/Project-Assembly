@@ -141,9 +141,18 @@ class LifecycleDispatcherContracts(unittest.TestCase):
         self.assertIn("call .life_dispatch_release_lock", DISPATCH)
 
     def test_map_dispatch_routes_each_durable_recovery_state(self):
-        self.assertIn("call ap_trampoline_resources_lifecycle_classify_map_transaction_result", DISPATCH)
-        result_block = DISPATCH[DISPATCH.index(".life_dispatch_map_result:"):DISPATCH.index(".life_dispatch_map_verify:")]
-        self.assertNotIn("AP_TRAMPOLINE_MAP_TXN_STATE_", result_block)
+        self.assertIn("call ap_trampoline_resources_lifecycle_select_map_action", DISPATCH)
+        map_select = DISPATCH[DISPATCH.index(".life_dispatch_map:"):DISPATCH.index(".life_dispatch_map_invoke:")]
+        self.assertNotIn("AP_TRAMPOLINE_MAP_TXN_STATE_", map_select)
+        self.assertIn(
+            'pub extern "sysv64" fn ap_trampoline_resources_lifecycle_select_map_action',
+            LIFECYCLE_RUST,
+        )
+        for test_name in (
+            "map_dispatch_action_routes_every_durable_state_to_one_entry_point",
+            "map_dispatch_action_rejects_unknown_transaction_states",
+        ):
+            self.assertIn(test_name, LIFECYCLE_RUST)
         for state in (
             "TXN_PREPARED", "TXN_MAPPING_STACK", "TXN_MAPPING_CPU_LOCAL",
             "TXN_MAPPING_RECOVERY", "TXN_COMMITTED_UNLEDGERED",

@@ -66,6 +66,7 @@ EXTERN ap_trampoline_resources_lifecycle_classify_unmap_page_transition
 EXTERN ap_trampoline_resources_lifecycle_invoke_map_verify_page
 EXTERN ap_trampoline_resources_lifecycle_classify_resource_operation_status
 EXTERN ap_trampoline_resources_lifecycle_classify_map_transaction_result
+EXTERN ap_trampoline_resources_lifecycle_select_map_action
 EXTERN ap_trampoline_resources_lifecycle_classify_bind_result
 EXTERN ap_trampoline_resources_lifecycle_dispatch_try_acquire_lock
 EXTERN ap_trampoline_resources_runtime_smoke_try_acquire_lock
@@ -607,25 +608,19 @@ ap_trampoline_resources_lifecycle_dispatch:
 ; LEDGERED is ALREADY only after every PTE is independently verified PRESENT.
 .life_dispatch_map:
     mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_transaction]
-    mov eax, [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.state]
-    cmp eax, AP_TRAMPOLINE_MAP_TXN_STATE_LEDGERED
+    mov edi, [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.state]
+    call ap_trampoline_resources_lifecycle_select_map_action
+    mov r10d, eax
+    cmp r10d, AP_TRAMPOLINE_MAP_MODE_INITIAL
+    je .life_dispatch_map_invoke
+    cmp r10d, AP_TRAMPOLINE_MAP_MODE_MAPPING_RECOVERY
+    je .life_dispatch_map_invoke
+    cmp r10d, AP_TRAMPOLINE_MAP_MODE_LEDGER_RECOVERY
+    je .life_dispatch_map_invoke
+    cmp r10d, AP_TRAMPOLINE_MAP_MODE_ROLLBACK
+    je .life_dispatch_map_invoke
+    cmp r10d, 4
     je .life_dispatch_map_verify
-    mov r10d, AP_TRAMPOLINE_MAP_MODE_INITIAL
-    cmp eax, AP_TRAMPOLINE_MAP_TXN_STATE_EMPTY
-    je .life_dispatch_map_invoke
-    cmp eax, AP_TRAMPOLINE_MAP_TXN_STATE_PREPARED
-    je .life_dispatch_map_invoke
-    mov r10d, AP_TRAMPOLINE_MAP_MODE_MAPPING_RECOVERY
-    cmp eax, AP_TRAMPOLINE_MAP_TXN_STATE_MAPPING_RECOVERY
-    je .life_dispatch_map_invoke
-    mov r10d, AP_TRAMPOLINE_MAP_MODE_LEDGER_RECOVERY
-    cmp eax, AP_TRAMPOLINE_MAP_TXN_STATE_COMMITTED_UNLEDGERED
-    je .life_dispatch_map_invoke
-    cmp eax, AP_TRAMPOLINE_MAP_TXN_STATE_LEDGER_PARTIAL
-    je .life_dispatch_map_invoke
-    mov r10d, AP_TRAMPOLINE_MAP_MODE_ROLLBACK
-    cmp eax, AP_TRAMPOLINE_MAP_TXN_STATE_ROLLBACK_REQUIRED
-    je .life_dispatch_map_invoke
     jmp .life_dispatch_fatal
 .life_dispatch_map_invoke:
     mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_transaction]
