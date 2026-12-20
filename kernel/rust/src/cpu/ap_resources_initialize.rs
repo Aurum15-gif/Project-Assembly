@@ -1016,7 +1016,7 @@ mod tests {
         assert!(alias_range_disjoint_from_protected(0x1100, 0x100, &protected));
         assert!(alias_range_disjoint_from_protected(0x0F00, 0x100, &protected));
         assert!(!alias_range_disjoint_from_protected(0x1080, 0x100, &protected));
-        assert!(!alias_range_disjoint_from_protected(0x2F00, 0x200, &protected));
+        assert!(!alias_range_disjoint_from_protected(0x2100, 0x200, &protected));
         assert!(!alias_range_disjoint_from_protected(0x5000, 0x100, &protected));
         assert!(!alias_range_disjoint_from_protected(0x8000, 0, &protected));
         assert!(!alias_range_disjoint_from_protected(u64::MAX - 7, 16, &protected));
@@ -1042,10 +1042,10 @@ mod tests {
             (0x7000, ALIAS_INIT_FRAME_SIZE),
         ];
         assert!(buffer_range_disjoint_from_protected(0x9000, 0x100, &protected));
-        assert!(!buffer_range_disjoint_from_protected(0x1080, 0x100, &protected));
-        assert!(!buffer_range_disjoint_from_protected(0x2080, 0x100, &protected));
-        assert!(!buffer_range_disjoint_from_protected(0x3080, 0x100, &protected));
-        assert!(!buffer_range_disjoint_from_protected(0x4080, 0x100, &protected));
+        assert!(!buffer_range_disjoint_from_protected(0x1040, 0x100, &protected));
+        assert!(!buffer_range_disjoint_from_protected(0x2040, 0x100, &protected));
+        assert!(!buffer_range_disjoint_from_protected(0x3040, 0x100, &protected));
+        assert!(!buffer_range_disjoint_from_protected(0x4020, 0x100, &protected));
         assert!(!buffer_range_disjoint_from_protected(0x5F00, 0x200, &protected));
         assert!(!buffer_range_disjoint_from_protected(0x7080, 0x100, &protected));
     }

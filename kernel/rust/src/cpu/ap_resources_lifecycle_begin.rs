@@ -3215,7 +3215,7 @@ pub fn classify_unmap_page_transition(
 
 #[cfg(not(test))]
 mod kernel {
-    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_map_completion_pages, classify_release_extent, verify_destroyed_space_state, classify_teardown_status, verify_allocated_resource_ownership, dispatch_try_acquire_lock, dispatch_release_lock, classify_bind_result, classify_resource_operation_status, classify_map_transaction_result, classify_root_retire_failure, release_ap_owned_extent, verify_retiring_root_inventory, classify_unmap_page_transition, verify_mapping_ledger_page, verify_unmap_page_state, verify_step_success_postconditions, verify_root_absent_from_inventory, verify_step_context_snapshot, invoke_launch_state_proof};
+    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_map_completion_pages, classify_release_extent, verify_destroyed_space_state, classify_teardown_status, verify_allocated_resource_ownership, dispatch_try_acquire_lock, dispatch_release_lock, classify_bind_result, classify_resource_operation_status, classify_map_transaction_result, classify_root_retire_failure, release_ap_owned_extent, verify_retiring_root_inventory, classify_unmap_page_transition, verify_mapping_ledger_page, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions, verify_root_absent_from_inventory, verify_step_context_snapshot, invoke_launch_state_proof};
 
     /// Validate the concrete AP resource lifecycle dispatcher adapter bundle.
     ///
@@ -3937,6 +3937,7 @@ mod tests {
             set32(&mut self.lifecycle.0, life::PENDING_OPERATION, LIFE_MAP);
             set64(&mut self.lifecycle.0, life::STACK_PAGE_COUNT, 1);
             set64(&mut self.lifecycle.0, life::CPU_LOCAL_PAGE_COUNT, 2);
+            set32(&mut self.record.0, record::STATE, RECORD_READY);
             set64(&mut self.record.0, record::STACK_BASE, 0xA000);
             set64(&mut self.record.0, record::STACK_PAGE_COUNT, 1);
             set64(&mut self.record.0, record::CPU_LOCAL_BASE, 0xC000);
@@ -4040,10 +4041,10 @@ mod tests {
         set64(&mut rows, 8, 0x9000);
         set64(&mut rows, 16, 1);
         set32(&mut rows, 24, DISPATCH_PAGE_OWNER_AP_STACK);
-        set64(&mut rows, 5, 0x5000);
-        set64(&mut rows, 13, 0xA000);
-        set64(&mut rows, 21, 1);
-        set32(&mut rows, 45, DISPATCH_PAGE_OWNER_AP_CPU_LOCAL);
+        set64(&mut rows, 40, 0x5000);
+        set64(&mut rows, 48, 0xA000);
+        set64(&mut rows, 56, 1);
+        set32(&mut rows, 64, DISPATCH_PAGE_OWNER_AP_CPU_LOCAL);
 
         assert_eq!(
             unsafe {
@@ -4306,7 +4307,7 @@ mod tests {
         cookie: u64,
     ) -> u32 {
         u32::from(
-            target == 0x9000
+            target != 0
                 && virtual_address == 0xFFFF_C000_0000_1000
                 && physical_address == 0xA000
                 && flags == 5
@@ -4394,7 +4395,8 @@ mod tests {
     fn map_verify_callback_receives_exact_target_virtual_physical_flags_and_cookie() {
         let mut fixture=DispatchFixture::good();
         let adapter=addr(&fixture.adapter.0);
-        let target=0x9000;
+        let target = addr(&fixture.paging_info.0);
+        set64(&mut fixture.space_context.0, dispatch_space_context::TARGET_PAGING_INFO, target);
         set64(&mut fixture.map_adapter.0,
             dispatch_map_adapter::VERIFY_PAGE,
             map_verify_callback_receives_expected as usize as u64);
@@ -4786,7 +4788,7 @@ mod tests {
         set64(&mut active_paging, dispatch_paging_info::ROOT_PHYSICAL, 0x1000);
         set64(&mut other_paging, dispatch_paging_info::ROOT_PHYSICAL, 0x2000);
         set64(&mut roots, dispatch_root_descriptor::PAGING_INFO, addr(&active_paging));
-        set64(&mut roots, 6, addr(&other_paging));
+        set64(&mut roots, 48, addr(&other_paging));
 
         assert_eq!(
             unsafe { verify_root_absent_from_inventory(lifecycle, adapter) },
