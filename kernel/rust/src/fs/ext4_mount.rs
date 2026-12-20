@@ -231,35 +231,82 @@ unsafe fn reconcile_links(namespace: u64) -> u32 {
     }
 }
 
-macro_rules! builder {
-    ($name:ident, $mode:expr, $doc:literal) => {
-        #[doc = $doc]
-        ///
-        /// # Safety
-        /// `namespace` is a live, writable `EXT4_NAMESPACE`.
-                #[no_mangle]
-        pub unsafe extern "sysv64" fn $name(namespace: u64) -> u32 {
-            // SAFETY: forwarded caller contract.
-            unsafe { build(namespace, $mode) }
-        }
-    };
+/// Eager mount: every reachable row is backed in the arena.
+///
+/// # Safety
+/// `namespace` is a live, writable `EXT4_NAMESPACE`.
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_namespace_build(namespace: u64) -> u32 {
+    // SAFETY: forwarded caller contract.
+    unsafe { build(namespace, 0) }
 }
 
-builder!(ext4_namespace_build, 0, "Eager mount: every reachable row is backed in the arena.");
-builder!(ext4_namespace_build_lazy, MODE_LAZY_REGULAR, "Regular-file bytes stay on disk.");
-builder!(ext4_namespace_build_sparse, MODE_LAZY_REGULAR | MODE_SPARSE_REGULAR,
-    "Spare regular rows only for explicitly typed directory records.");
-builder!(ext4_namespace_build_lazy_directories, MODE_LAZY_REGULAR | MODE_DEFERRED_DIRECTORIES,
-    "Defer directory and regular bytes, keeping complete inode metadata.");
-builder!(ext4_namespace_build_deferred_directories,
-    MODE_LAZY_REGULAR | MODE_SPARSE_REGULAR | MODE_DEFERRED_DIRECTORIES,
-    "Metadata-only directory mount with sparse regular rows.");
-builder!(ext4_namespace_build_metadata,
-    MODE_LAZY_REGULAR | MODE_DEFERRED_DIRECTORIES | MODE_DEFERRED_SYMLINKS,
-    "Keep symlink metadata; validate targets in the scratch page.");
-builder!(ext4_namespace_build_sparse_metadata,
-    MODE_LAZY_REGULAR | MODE_SPARSE_REGULAR | MODE_DEFERRED_DIRECTORIES | MODE_DEFERRED_SYMLINKS,
-    "Sparse metadata mount with deferred symlink targets.");
-builder!(ext4_namespace_build_demand_metadata,
-    MODE_LAZY_REGULAR | MODE_DEFERRED_DIRECTORIES | MODE_DEMAND_QUEUE | MODE_DEFERRED_SYMLINKS,
-    "Root-only metadata mount: child rows are validated on demand.");
+/// Regular-file bytes stay on disk.
+///
+/// # Safety
+/// `namespace` is a live, writable `EXT4_NAMESPACE`.
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_namespace_build_lazy(namespace: u64) -> u32 {
+    // SAFETY: forwarded caller contract.
+    unsafe { build(namespace, MODE_LAZY_REGULAR) }
+}
+
+/// Spare regular rows only for explicitly typed directory records.
+///
+/// # Safety
+/// `namespace` is a live, writable `EXT4_NAMESPACE`.
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_namespace_build_sparse(namespace: u64) -> u32 {
+    // SAFETY: forwarded caller contract.
+    unsafe { build(namespace, MODE_LAZY_REGULAR | MODE_SPARSE_REGULAR) }
+}
+
+/// Defer directory and regular bytes, keeping complete inode metadata.
+///
+/// # Safety
+/// `namespace` is a live, writable `EXT4_NAMESPACE`.
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_namespace_build_lazy_directories(namespace: u64) -> u32 {
+    // SAFETY: forwarded caller contract.
+    unsafe { build(namespace, MODE_LAZY_REGULAR | MODE_DEFERRED_DIRECTORIES) }
+}
+
+/// Metadata-only directory mount with sparse regular rows.
+///
+/// # Safety
+/// `namespace` is a live, writable `EXT4_NAMESPACE`.
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_namespace_build_deferred_directories(namespace: u64) -> u32 {
+    // SAFETY: forwarded caller contract.
+    unsafe { build(namespace, MODE_LAZY_REGULAR | MODE_SPARSE_REGULAR | MODE_DEFERRED_DIRECTORIES) }
+}
+
+/// Keep symlink metadata; validate targets in the scratch page.
+///
+/// # Safety
+/// `namespace` is a live, writable `EXT4_NAMESPACE`.
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_namespace_build_metadata(namespace: u64) -> u32 {
+    // SAFETY: forwarded caller contract.
+    unsafe { build(namespace, MODE_LAZY_REGULAR | MODE_DEFERRED_DIRECTORIES | MODE_DEFERRED_SYMLINKS) }
+}
+
+/// Sparse metadata mount with deferred symlink targets.
+///
+/// # Safety
+/// `namespace` is a live, writable `EXT4_NAMESPACE`.
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_namespace_build_sparse_metadata(namespace: u64) -> u32 {
+    // SAFETY: forwarded caller contract.
+    unsafe { build(namespace, MODE_LAZY_REGULAR | MODE_SPARSE_REGULAR | MODE_DEFERRED_DIRECTORIES | MODE_DEFERRED_SYMLINKS) }
+}
+
+/// Root-only metadata mount: child rows are validated on demand.
+///
+/// # Safety
+/// `namespace` is a live, writable `EXT4_NAMESPACE`.
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_namespace_build_demand_metadata(namespace: u64) -> u32 {
+    // SAFETY: forwarded caller contract.
+    unsafe { build(namespace, MODE_LAZY_REGULAR | MODE_DEFERRED_DIRECTORIES | MODE_DEMAND_QUEUE | MODE_DEFERRED_SYMLINKS) }
+}
