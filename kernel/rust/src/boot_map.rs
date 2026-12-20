@@ -362,6 +362,99 @@ pub unsafe extern "sysv64" fn boot_map_normalize_ranges(
 
     0
 }
+
+/// Clear the plan record and the caller-provided boot-map range array.
+///
+/// The context and plan records must be aligned and readable. Their output
+/// buffers must be writable, resident, and disjoint from each other and from
+/// the context record.
+///
+/// # Safety
+/// The context, plan and range extents must remain readable/writable and
+/// resident for the duration of the call.
+#[no_mangle]
+pub unsafe extern "sysv64" fn boot_map_plan_clear_outputs(
+    context: u64,
+    level_count: u32,
+) -> u32 {
+    if context == 0 || context & 7 != 0 {
+        return BOOT_MAP_ERROR_INPUT;
+    }
+    if level_count != 4 && level_count != 5 {
+        return BOOT_MAP_ERROR_CONTEXT;
+    }
+
+    // SAFETY: The caller guarantees a readable, aligned context record.
+    let context_ref = unsafe { &*(context as *const BootMapContext) };
+    let plan_address = context_ref.plan_info;
+    let ranges_address = context_ref.ranges_pointer;
+    let ranges_capacity = context_ref.ranges_capacity;
+    if plan_address == 0
+        || plan_address & 7 != 0
+        || ranges_address == 0
+        || ranges_address & 7 != 0
+    {
+        return BOOT_MAP_ERROR_CONTEXT;
+    }
+    if ranges_capacity < BOOT_MAP_MAX_RANGES {
+        return BOOT_MAP_ERROR_CAPACITY;
+    }
+
+    let Some(plan_end) = plan_address.checked_add(size_of::<BootMapPlanInfo>() as u64) else {
+        return BOOT_MAP_ERROR_CONTEXT;
+    };
+    let Some(ranges_bytes) = u64::from(ranges_capacity)
+        .checked_mul(size_of::<BootMapRange>() as u64)
+    else {
+        return BOOT_MAP_ERROR_OVERFLOW;
+    };
+    let Some(ranges_end) = ranges_address.checked_add(ranges_bytes) else {
+        return BOOT_MAP_ERROR_CONTEXT;
+    };
+    let context_length = size_of::<BootMapContext>() as u64;
+
+    if boot_map_ranges_overlap(context, context_length, plan_address, plan_end - plan_address) != 0
+        || boot_map_ranges_overlap(
+            context,
+            context_length,
+            ranges_address,
+            ranges_end - ranges_address,
+        ) != 0
+        || boot_map_ranges_overlap(
+            plan_address,
+            plan_end - plan_address,
+            ranges_address,
+            ranges_end - ranges_address,
+        ) != 0
+    {
+        return BOOT_MAP_ERROR_CONTEXT;
+    }
+
+    let Ok(ranges_byte_count) = usize::try_from(ranges_bytes) else {
+        return BOOT_MAP_ERROR_OVERFLOW;
+    };
+
+    // SAFETY: The caller guarantees writable, resident memory for the
+    // disjoint plan and range extents validated above.
+    unsafe {
+        core::ptr::write_bytes(
+            plan_address as *mut u8,
+            0,
+            size_of::<BootMapPlanInfo>(),
+        );
+        core::ptr::write_bytes(
+            ranges_address as *mut u8,
+            0,
+            ranges_byte_count,
+        );
+        let plan = &mut *(plan_address as *mut BootMapPlanInfo);
+        plan.level_count = level_count;
+        plan.range_capacity = ranges_capacity;
+        plan.ranges_pointer = ranges_address;
+    }
+    0
+}
+
 const BOOT_MAP_ERROR_INPUT: u32 = 1;
 const BOOT_MAP_ERROR_KERNEL_LAYOUT: u32 = 4;
 const BOOT_MAP_ERROR_DESCRIPTOR: u32 = 5;
@@ -1174,6 +1267,99 @@ mod tests {
     }
 
     static TEST_BOOT_MAP_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn plan_output_clear_resets_all_records_and_restores_plan_metadata() {
+        let mut plan = BootMapPlanInfo {
+            flags: u32::MAX,
+            last_error: u32::MAX,
+            range_count: 7,
+            range_capacity: 7,
+            level_count: 4,
+            reserved: u32::MAX,
+            ranges_pointer: 0x1111,
+            total_pages: u64::MAX,
+            total_bytes: u64::MAX,
+            table_pages: u64::MAX,
+            kernel_pages: u64::MAX,
+            loader_pages: u64::MAX,
+            acpi_pages: u64::MAX,
+            framebuffer_pages: u64::MAX,
+        };
+        let mut ranges = std::vec![
+            BootMapRange {
+                base: 0x1000,
+                length: PAGE_SIZE,
+                map_flags: PAGING_MAP_FLAG_WRITE,
+                owner_id: BOOT_MAP_OWNER_ACPI,
+            };
+            BOOT_MAP_MAX_RANGES as usize
+        ];
+        let mut context = BootMapContext {
+            plan_info: &mut plan as *mut BootMapPlanInfo as u64,
+            ranges_pointer: ranges.as_mut_ptr() as u64,
+            ranges_capacity: ranges.len() as u32,
+            ..BootMapContext::default()
+        };
+        let context_address = &mut context as *mut BootMapContext as u64;
+        let ranges_address = ranges.as_mut_ptr() as u64;
+
+        assert_eq!(unsafe { boot_map_plan_clear_outputs(context_address, 5) }, 0);
+        assert_eq!(plan.flags, 0);
+        assert_eq!(plan.last_error, 0);
+        assert_eq!(plan.range_count, 0);
+        assert_eq!(plan.range_capacity, BOOT_MAP_MAX_RANGES);
+        assert_eq!(plan.level_count, 5);
+        assert_eq!(plan.reserved, 0);
+        assert_eq!(plan.ranges_pointer, ranges_address);
+        assert_eq!(plan.total_pages, 0);
+        assert_eq!(plan.total_bytes, 0);
+        assert_eq!(plan.table_pages, 0);
+        assert_eq!(plan.kernel_pages, 0);
+        assert_eq!(plan.loader_pages, 0);
+        assert_eq!(plan.acpi_pages, 0);
+        assert_eq!(plan.framebuffer_pages, 0);
+        assert!(ranges.iter().all(|row| *row == BootMapRange::default()));
+    }
+
+    #[test]
+    fn plan_output_clear_rejects_bad_capacity_and_overlapping_outputs() {
+        let mut plan = BootMapPlanInfo {
+            flags: 0xA5A5_5A5A,
+            ..BootMapPlanInfo::default()
+        };
+        let mut ranges = std::vec![BootMapRange {
+            base: 0x4000,
+            length: PAGE_SIZE,
+            map_flags: 0,
+            owner_id: BOOT_MAP_OWNER_ACPI,
+        }; BOOT_MAP_MAX_RANGES as usize];
+        let mut context = BootMapContext {
+            plan_info: &mut plan as *mut BootMapPlanInfo as u64,
+            ranges_pointer: ranges.as_mut_ptr() as u64,
+            ranges_capacity: BOOT_MAP_MAX_RANGES - 1,
+            ..BootMapContext::default()
+        };
+        let context_address = &mut context as *mut BootMapContext as u64;
+        assert_eq!(
+            unsafe { boot_map_plan_clear_outputs(context_address, 4) },
+            BOOT_MAP_ERROR_CAPACITY
+        );
+        assert_eq!(plan.flags, 0xA5A5_5A5A);
+        assert_eq!(ranges[0].base, 0x4000);
+
+        context.ranges_capacity = BOOT_MAP_MAX_RANGES;
+        context.ranges_pointer = &mut plan as *mut BootMapPlanInfo as u64;
+        assert_eq!(
+            unsafe { boot_map_plan_clear_outputs(context_address, 4) },
+            BOOT_MAP_ERROR_CONTEXT
+        );
+        assert_eq!(plan.flags, 0xA5A5_5A5A);
+        assert_eq!(
+            unsafe { boot_map_plan_clear_outputs(context_address + 1, 4) },
+            BOOT_MAP_ERROR_INPUT
+        );
+    }
 
     #[test]
     fn kernel_section_emission_rounds_and_checks_descriptor_and_wb_policy() {
