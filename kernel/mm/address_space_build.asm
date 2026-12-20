@@ -28,7 +28,7 @@ EXTERN address_space_build_verify_boot_mappings
 EXTERN address_space_build_verify_direct_mappings
 EXTERN address_space_build_validate_mapping_owner
 EXTERN page_allocator_validate_table_owner_claim
-EXTERN paging_space_register_verified
+EXTERN address_space_build_register_ledger_chunks
 EXTERN paging_walk_virtual
 EXTERN paging_space_seal_for_activation
 EXTERN paging_space_validate_pair
@@ -383,7 +383,11 @@ address_space_build_inactive:
     mov [rsp + PAGING_SPACE_MAP_REQUEST.map_flags], eax
     call .ledger_register_chunks
     test eax, eax
-    jnz .ledger_boot_fail
+    jz .ledger_range_registered
+    cmp eax, 0xFFFFFFFD
+    je .ledger_owner_context_error
+    jmp .ledger_boot_fail
+.ledger_range_registered:
     inc qword [rsp + 64]
     jmp .boot_range_loop
 
@@ -422,60 +426,17 @@ address_space_build_inactive:
     mov eax, ADDRESS_SPACE_BUILD_ERROR_LEDGER
     jmp .return
 
-; R14=PAGING_SPACE_INFO, R15=PAGING_SPACE_CONTEXT, request at [RSP].
-; Split very large extents to the ledger's per-record page limit.
+; Ledger chunking and registration are implemented by the Rust helper.
+; The caller owns an 80-byte frame; MAP_REQUEST starts at the frame base.
 .ledger_register_chunks:
-    ; Local call entered with RSP misaligned by its return address. One push
-    ; restores SysV call alignment and keeps the caller's request at RSP+16.
-    push rax
-.ledger_chunk_loop:
-    mov rax, [rsp + 56] ; caller's remaining page count at +40
-    cmp rax, PAGING_SPACE_MAX_PAGES_PER_MAP
-    jbe .ledger_set_chunk
-    mov eax, PAGING_SPACE_MAX_PAGES_PER_MAP
-.ledger_set_chunk:
-    mov [rsp + 16 + PAGING_SPACE_MAP_REQUEST.page_count], rax
-    mov [rsp + 48], rax ; preserve chunk across the API call
-    mov dword [rel address_space_build_stage], 8
-    ; Re-check the persistent validator/cookie pair at the exact API
-    ; boundary; record the first request before the API's callback instrumentation.
-    mov rax, [r15 + PAGING_SPACE_CONTEXT.target_validator]
-    mov [rel address_space_ledger_validator_seen], rax
-    lea rcx, [rel address_space_build_validate_mapping_owner]
-    cmp rax, rcx
-    jne .ledger_owner_context_error
-    mov rax, [r15 + PAGING_SPACE_CONTEXT.target_cookie]
-    mov [rel address_space_ledger_cookie_seen], rax
-    mov rcx, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.mapping_owner_context]
-    cmp rax, rcx
-    jne .ledger_owner_context_error
-    mov rax, [rsp + 16 + PAGING_SPACE_MAP_REQUEST.physical_base]
-    mov [rel address_space_ledger_pa_seen], rax
-    mov eax, [rsp + 16 + PAGING_SPACE_MAP_REQUEST.owner_id]
-    mov [rel address_space_ledger_owner_seen], eax
-    mov eax, [rsp + 16 + PAGING_SPACE_MAP_REQUEST.map_flags]
-    mov [rel address_space_ledger_flags_seen], eax
-    mov dword [rel address_space_ledger_return_seen], 0xFFFFFFFF
+    ; Local-call entry is 8 mod 16. Align the Rust call and retain the request.
+    sub rsp, 8
     mov rdi, r14
     mov rsi, r15
     lea rdx, [rsp + 16]
-    call paging_space_register_verified
-    test eax, eax
-    jnz .ledger_chunk_error
-    ; Advance virtual/physical bases and remaining count by the registered chunk.
-    mov rax, [rsp + 48]
-    mov rdx, rax
-    shl rdx, 12
-    add [rsp + 16 + PAGING_SPACE_MAP_REQUEST.virtual_base], rdx
-    add [rsp + 16 + PAGING_SPACE_MAP_REQUEST.physical_base], rdx
-    sub [rsp + 56], rax
-    jnz .ledger_chunk_loop
-    xor eax, eax
-    pop rdx
-    ret
-.ledger_chunk_error:
-    mov [rel address_space_build_ledger_error], eax
-    pop rdx
+    mov rcx, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.mapping_owner_context]
+    call address_space_build_register_ledger_chunks
+    add rsp, 8
     ret
 .boot_plan_mode_error:
     mov eax, BOOT_MAP_ERROR_PAGING

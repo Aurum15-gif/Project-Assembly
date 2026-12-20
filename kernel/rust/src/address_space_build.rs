@@ -5,6 +5,8 @@
 //! in Rust. It never changes the target page tables.
 
 use crate::cache_policy::CachePolicyInfo;
+use crate::mm::space_ledger::MAX_PAGES_PER_MAP;
+use crate::mm::space_ops::MapRequest;
 use crate::memory_info::MEMORY_MAP_MAX_RANGES;
 use crate::mm::direct_map_address::{
     FLAG_PLAN_ONLY as DIRECT_MAP_FLAG_PLAN_ONLY,
@@ -46,6 +48,7 @@ const LARGE_PAGE_SIZE_1G: u64 = 1024 * 1024 * 1024;
 
 const ADDRESS_SPACE_BUILD_ERROR_INPUT: u32 = 1;
 const ADDRESS_SPACE_BUILD_ERROR_VERIFY: u32 = 9;
+const ADDRESS_SPACE_LEDGER_OWNER_CONTEXT_ERROR: u32 = 0xFFFF_FFFD;
 const ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR: u32 = 11;
 const ADDRESS_SPACE_BUILD_ERROR_GENERATION: u32 = 7;
 const ADDRESS_SPACE_BUILD_ERROR_STALE: u32 = 14;
@@ -3364,6 +3367,170 @@ pub unsafe extern "sysv64" fn address_space_build_seal(context: u64) -> u32 {
     unsafe { seal_address_space_inner(&mut platform, context) }
 }
 
+
+trait LedgerChunkPlatform {
+    fn expected_validator(&self) -> u64;
+    fn set_stage(&mut self, stage: u32);
+    fn record_request(&mut self, context: &PagingSpaceContext, request: &MapRequest);
+    fn register_verified(&mut self, info: u64, context: u64, request: u64) -> u32;
+    fn set_ledger_error(&mut self, status: u32);
+}
+
+#[cfg(not(test))]
+unsafe extern "sysv64" {
+    fn address_space_build_validate_mapping_owner(
+        page: u64, owner: u32, flags: u32, context: u64,
+    ) -> u32;
+    fn paging_space_register_verified(info: u64, context: u64, request: u64) -> u32;
+    static mut address_space_build_stage: u32;
+    static mut address_space_build_ledger_error: u32;
+    static mut address_space_ledger_validator_seen: u64;
+    static mut address_space_ledger_cookie_seen: u64;
+    static mut address_space_ledger_pa_seen: u64;
+    static mut address_space_ledger_owner_seen: u32;
+    static mut address_space_ledger_flags_seen: u32;
+    static mut address_space_ledger_return_seen: u32;
+}
+
+#[cfg(not(test))]
+struct NativeLedgerChunkPlatform;
+
+#[cfg(not(test))]
+impl LedgerChunkPlatform for NativeLedgerChunkPlatform {
+    fn expected_validator(&self) -> u64 {
+        address_space_build_validate_mapping_owner as usize as u64
+    }
+
+    fn set_stage(&mut self, stage: u32) {
+        // SAFETY: the builder owns this serialized startup diagnostic.
+        unsafe { address_space_build_stage = stage };
+    }
+
+    fn record_request(&mut self, context: &PagingSpaceContext, request: &MapRequest) {
+        // SAFETY: these diagnostics are serialized by the inactive-root builder.
+        unsafe {
+            address_space_ledger_validator_seen = context.target_validator;
+            address_space_ledger_cookie_seen = context.target_cookie;
+            address_space_ledger_pa_seen = request.physical_base;
+            address_space_ledger_owner_seen = request.owner_id;
+            address_space_ledger_flags_seen = request.map_flags;
+            address_space_ledger_return_seen = u32::MAX;
+        }
+    }
+
+    fn register_verified(&mut self, info: u64, context: u64, request: u64) -> u32 {
+        // SAFETY: the inner routine validates and retains all three records.
+        unsafe { paging_space_register_verified(info, context, request) }
+    }
+
+    fn set_ledger_error(&mut self, status: u32) {
+        // SAFETY: the builder owns this serialized error diagnostic.
+        unsafe { address_space_build_ledger_error = status };
+    }
+}
+
+unsafe fn register_ledger_chunks_inner<P: LedgerChunkPlatform>(
+    platform: &mut P,
+    info_address: u64,
+    context_address: u64,
+    request_address: u64,
+    owner_context: u64,
+) -> u32 {
+    if !transition_record_valid(info_address, core::mem::size_of::<PagingSpaceInfo>())
+        || !transition_record_valid(context_address, core::mem::size_of::<PagingSpaceContext>())
+        || !transition_record_valid(request_address, core::mem::size_of::<MapRequest>())
+        || owner_context == 0
+        || owner_context & 7 != 0
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+
+    // SAFETY: each record passed aligned-pointer and complete-extent checks.
+    let info = unsafe { precondition_read::<PagingSpaceInfo>(info_address) };
+    let space_context = unsafe {
+        precondition_read::<PagingSpaceContext>(context_address)
+    };
+    let mut request = unsafe { precondition_read::<MapRequest>(request_address) };
+
+    if info.flags & PAGING_SPACE_FLAG_VALID == 0
+        || space_context.flags != 1
+        || space_context.reserved != 0
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    if space_context.target_validator != platform.expected_validator()
+        || space_context.target_cookie != owner_context
+    {
+        platform.set_ledger_error(ADDRESS_SPACE_LEDGER_OWNER_CONTEXT_ERROR);
+        return ADDRESS_SPACE_LEDGER_OWNER_CONTEXT_ERROR;
+    }
+    if request.page_count == 0
+        || request.owner_id == 0
+        || request.map_flags & !0x7 != 0
+        || request.virtual_base & (PAGE_SIZE - 1) != 0
+        || request.physical_base & (PAGE_SIZE - 1) != 0
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+
+    let Some(total_bytes) = request.page_count.checked_mul(PAGE_SIZE) else {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    };
+    if request.virtual_base.checked_add(total_bytes).is_none()
+        || request.physical_base.checked_add(total_bytes).is_none()
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+
+    let mut remaining = request.page_count;
+    while remaining != 0 {
+        let chunk_pages = core::cmp::min(remaining, MAX_PAGES_PER_MAP);
+        let Some(chunk_bytes) = chunk_pages.checked_mul(PAGE_SIZE) else {
+            return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+        };
+        let Some(next_virtual) = request.virtual_base.checked_add(chunk_bytes) else {
+            return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+        };
+        let Some(next_physical) = request.physical_base.checked_add(chunk_bytes) else {
+            return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+        };
+
+        request.page_count = chunk_pages;
+        // SAFETY: request_address passed alignment and full-extent validation.
+        unsafe { core::ptr::write(request_address as *mut MapRequest, request) };
+        platform.set_stage(8);
+        platform.record_request(&space_context, &request);
+        let status = platform.register_verified(info_address, context_address, request_address);
+        if status != 0 {
+            platform.set_ledger_error(status);
+            return status;
+        }
+
+        remaining -= chunk_pages;
+        request.virtual_base = next_virtual;
+        request.physical_base = next_physical;
+        request.page_count = remaining;
+    }
+
+    // Preserve the former helper's final request advancement.
+    unsafe { core::ptr::write(request_address as *mut MapRequest, request) };
+    0
+}
+
+/// SysV64 adapter called by the remaining NASM address-space builder.
+///
+/// # Safety
+/// All four records must remain stable and readable for this synchronous call.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn address_space_build_register_ledger_chunks(
+    info: u64, context: u64, request: u64, owner_context: u64,
+) -> u32 {
+    let mut platform = NativeLedgerChunkPlatform;
+    // SAFETY: forwarded caller contract; the inner routine validates each record.
+    unsafe { register_ledger_chunks_inner(&mut platform, info, context, request, owner_context) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3737,6 +3904,207 @@ mod tests {
 
     #[repr(align(8))]
     struct AlignedSealContext(AddressSpaceBuildContext);
+
+
+    #[derive(Clone, Copy)]
+    struct FakeLedgerChunkPlatform {
+        expected_validator: u64,
+        register_status: u32,
+        calls: u32,
+        requests: [MapRequest; 3],
+        stage: u32,
+        ledger_error: u32,
+        last_validator: u64,
+        last_cookie: u64,
+        last_owner: u32,
+        last_flags: u32,
+        pending_result: u32,
+    }
+
+    impl FakeLedgerChunkPlatform {
+        fn good() -> Self {
+            Self {
+                expected_validator: 0xA000,
+                register_status: 0,
+                calls: 0,
+                requests: [MapRequest::default(); 3],
+                stage: 0,
+                ledger_error: 0,
+                last_validator: 0,
+                last_cookie: 0,
+                last_owner: 0,
+                last_flags: 0,
+                pending_result: 0,
+            }
+        }
+    }
+
+    impl LedgerChunkPlatform for FakeLedgerChunkPlatform {
+        fn expected_validator(&self) -> u64 { self.expected_validator }
+        fn set_stage(&mut self, stage: u32) { self.stage = stage; }
+        fn record_request(&mut self, context: &PagingSpaceContext, request: &MapRequest) {
+            self.last_validator = context.target_validator;
+            self.last_cookie = context.target_cookie;
+            self.last_owner = request.owner_id;
+            self.last_flags = request.map_flags;
+            self.pending_result = u32::MAX;
+        }
+        fn register_verified(&mut self, _info: u64, _context: u64, request: u64) -> u32 {
+            if (self.calls as usize) < self.requests.len() {
+                // SAFETY: the helper supplies the aligned 32-byte request record.
+                self.requests[self.calls as usize] =
+                    unsafe { core::ptr::read(request as *const MapRequest) };
+            }
+            self.calls += 1;
+            self.register_status
+        }
+        fn set_ledger_error(&mut self, status: u32) { self.ledger_error = status; }
+    }
+
+    #[test]
+    fn ledger_range_chunking_splits_at_api_limit_and_preserves_diagnostics() {
+        let info = PagingSpaceInfo {
+            flags: PAGING_SPACE_FLAG_VALID,
+            root_physical: 0x1000,
+            ..PagingSpaceInfo::default()
+        };
+        let context = PagingSpaceContext {
+            target_validator: 0xA000,
+            target_cookie: 0xB000,
+            flags: 1,
+            ..PagingSpaceContext::default()
+        };
+        let mut request = MapRequest {
+            virtual_base: 0xFFFF_8000_0000_0000,
+            physical_base: 0x20_0000,
+            page_count: MAX_PAGES_PER_MAP * 2 + 1,
+            owner_id: 0x4B_4441_54,
+            map_flags: 0x5,
+        };
+        let mut platform = FakeLedgerChunkPlatform::good();
+        assert_eq!(
+            unsafe {
+                register_ledger_chunks_inner(
+                    &mut platform,
+                    &info as *const PagingSpaceInfo as u64,
+                    &context as *const PagingSpaceContext as u64,
+                    &mut request as *mut MapRequest as u64,
+                    0xB000,
+                )
+            },
+            0
+        );
+        assert_eq!(platform.calls, 3);
+        assert_eq!(platform.requests[0].page_count, MAX_PAGES_PER_MAP);
+        assert_eq!(platform.requests[1].page_count, MAX_PAGES_PER_MAP);
+        assert_eq!(platform.requests[2].page_count, 1);
+        assert_eq!(
+            platform.requests[1].virtual_base,
+            0xFFFF_8000_0000_0000 + MAX_PAGES_PER_MAP * PAGE_SIZE
+        );
+        assert_eq!(
+            platform.requests[1].physical_base,
+            0x20_0000 + MAX_PAGES_PER_MAP * PAGE_SIZE
+        );
+        assert_eq!(request.page_count, 0);
+        assert_eq!(platform.stage, 8);
+        assert_eq!(platform.last_validator, 0xA000);
+        assert_eq!(platform.last_cookie, 0xB000);
+        assert_eq!(platform.last_owner, 0x4B_4441_54);
+        assert_eq!(platform.last_flags, 0x5);
+        assert_eq!(platform.pending_result, u32::MAX);
+        assert_eq!(platform.ledger_error, 0);
+    }
+
+    #[test]
+    fn ledger_range_chunking_rejects_owner_context_mismatch_and_overflow() {
+        let info = PagingSpaceInfo {
+            flags: PAGING_SPACE_FLAG_VALID,
+            ..PagingSpaceInfo::default()
+        };
+        let mut context = PagingSpaceContext {
+            target_validator: 0xA001,
+            target_cookie: 0xB000,
+            flags: 1,
+            ..PagingSpaceContext::default()
+        };
+        let mut request = MapRequest {
+            virtual_base: 0xFFFF_8000_0000_0000,
+            physical_base: PAGE_SIZE,
+            page_count: 1,
+            owner_id: 7,
+            map_flags: 1,
+        };
+        let mut platform = FakeLedgerChunkPlatform::good();
+        assert_eq!(
+            unsafe {
+                register_ledger_chunks_inner(
+                    &mut platform,
+                    &info as *const PagingSpaceInfo as u64,
+                    &context as *const PagingSpaceContext as u64,
+                    &mut request as *mut MapRequest as u64,
+                    0xB000,
+                )
+            },
+            ADDRESS_SPACE_LEDGER_OWNER_CONTEXT_ERROR
+        );
+        assert_eq!(platform.calls, 0);
+        assert_eq!(platform.ledger_error, ADDRESS_SPACE_LEDGER_OWNER_CONTEXT_ERROR);
+
+        context.target_validator = platform.expected_validator;
+        request.physical_base = u64::MAX - (PAGE_SIZE - 1);
+        request.page_count = 2;
+        assert_eq!(
+            unsafe {
+                register_ledger_chunks_inner(
+                    &mut platform,
+                    &info as *const PagingSpaceInfo as u64,
+                    &context as *const PagingSpaceContext as u64,
+                    &mut request as *mut MapRequest as u64,
+                    0xB000,
+                )
+            },
+            ADDRESS_SPACE_BUILD_ERROR_INPUT
+        );
+        assert_eq!(platform.calls, 0);
+    }
+
+    #[test]
+    fn ledger_range_chunking_records_registration_failures() {
+        let info = PagingSpaceInfo {
+            flags: PAGING_SPACE_FLAG_VALID,
+            ..PagingSpaceInfo::default()
+        };
+        let context = PagingSpaceContext {
+            target_validator: 0xA000,
+            target_cookie: 0xB000,
+            flags: 1,
+            ..PagingSpaceContext::default()
+        };
+        let mut request = MapRequest {
+            virtual_base: 0xFFFF_8000_0000_0000,
+            physical_base: PAGE_SIZE,
+            page_count: 2,
+            owner_id: 7,
+            map_flags: 1,
+        };
+        let mut platform = FakeLedgerChunkPlatform::good();
+        platform.register_status = 38;
+        assert_eq!(
+            unsafe {
+                register_ledger_chunks_inner(
+                    &mut platform,
+                    &info as *const PagingSpaceInfo as u64,
+                    &context as *const PagingSpaceContext as u64,
+                    &mut request as *mut MapRequest as u64,
+                    0xB000,
+                )
+            },
+            38
+        );
+        assert_eq!(platform.calls, 1);
+        assert_eq!(platform.ledger_error, 38);
+    }
 
     #[test]
     fn address_space_seal_rewalks_both_maps_registers_root_and_publishes_generation() {

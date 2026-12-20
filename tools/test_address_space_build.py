@@ -49,10 +49,15 @@ for token in (
     "ADDRESS_SPACE_BUILD_ERROR_MAPPING_OWNER",
 ):
     assert token in ledger, token
-assert ledger.index("call address_space_build_validate_mapping_owner") < ledger.index("call paging_space_register_verified")
+assert ledger.index("call address_space_build_validate_mapping_owner") < ledger.index("call address_space_build_register_ledger_chunks")
 assert " .ledger_boot_fail_recorded:\n    add rsp, 80\n    jmp .ledger_error" .strip() in ASM
-assert "Re-check the persistent validator/cookie pair at the exact API" in ASM
-assert "address_space_ledger_validator_seen" in ASM
+assert "space_context.target_validator != platform.expected_validator()" in ADDRESS_SPACE_BUILD_RUST
+for diagnostic in (
+    "address_space_ledger_validator_seen", "address_space_ledger_cookie_seen",
+    "address_space_ledger_pa_seen", "address_space_ledger_owner_seen",
+    "address_space_ledger_flags_seen", "address_space_ledger_return_seen",
+):
+    assert diagnostic in ADDRESS_SPACE_BUILD_RUST
 seal = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn seal_address_space_inner", 1)[1].split(
     "/// Finalize a verified inactive root", 1
 )[0]
@@ -98,8 +103,10 @@ print("address-space Rust seal and behavior checks passed")
 
 # Milestone 36: both installed range sets are registered through the existing
 # verified paging-space ledger, and sealing requires ledger completion.
-assert "EXTERN paging_space_register_verified" in ASM
-assert "call paging_space_register_verified" in ASM
+assert "EXTERN address_space_build_register_ledger_chunks" in ASM
+assert "call address_space_build_register_ledger_chunks" in ASM
+assert "call paging_space_register_verified" not in ASM
+assert "register_ledger_chunks_inner" in ADDRESS_SPACE_BUILD_RUST
 assert "BOOT_MAP_CONTEXT.ranges_pointer" in ASM
 assert "BOOT_MAP_CONTEXT.ranges_capacity" in ASM
 assert "BOOT_MAP_PLAN_INFO.ranges_pointer" in ASM
@@ -111,7 +118,7 @@ assert "space_info.mapping_count == 0" in ADDRESS_SPACE_BUILD_RUST
 assert "call paging_space_validate_ledger" in ledger
 assert ledger.index("call paging_space_validate_ledger") < ledger.index("call direct_map_install")
 assert "cmp dword [r14 + PAGING_SPACE_INFO.mapping_count], 0" not in ledger
-assert "push rax" in ASM and "lea rdx, [rsp + 16]" in ASM
+assert "sub rsp, 8" in ASM and "lea rdx, [rsp + 16]" in ASM
 assert "ADDRESS_SPACE_BUILD_ERROR_LEDGER" in ABI
 assert "ADDRESS_SPACE_BUILD_CONTEXT_size != 80" in ABI
 assert "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_size != 40" in ABI
