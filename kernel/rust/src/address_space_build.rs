@@ -6070,6 +6070,30 @@ mod tests {
             ADDRESS_SPACE_BUILD_ERROR_LEDGER
         );
         assert_eq!(platform.ledger_error_value, 19);
+
+        reset(&mut build_info);
+        platform = FakeInactiveBuildPlatform {
+            probe_status: 0xFFFF_FFFD,
+            ..FakeInactiveBuildPlatform::default()
+        };
+        assert_eq!(
+            unsafe { inactive_build_inner(&mut platform, context_address) },
+            ADDRESS_SPACE_BUILD_ERROR_MAPPING_OWNER
+        );
+        assert_eq!(platform.ledger_error_value, 0xFFFF_FFFD);
+        assert_eq!(build_info.last_error, ADDRESS_SPACE_BUILD_ERROR_MAPPING_OWNER);
+
+        reset(&mut build_info);
+        platform = FakeInactiveBuildPlatform {
+            ledger_status: 0xFFFF_FFFD,
+            ..FakeInactiveBuildPlatform::default()
+        };
+        assert_eq!(
+            unsafe { inactive_build_inner(&mut platform, context_address) },
+            ADDRESS_SPACE_BUILD_ERROR_MAPPING_OWNER
+        );
+        assert_eq!(platform.ledger_error_value, 0xFFFF_FFFD);
+        assert_eq!(build_info.last_error, ADDRESS_SPACE_BUILD_ERROR_MAPPING_OWNER);
     }
 
 
