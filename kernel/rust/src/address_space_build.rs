@@ -30,6 +30,8 @@ const LARGE_PAGE_SIZE_1G: u64 = 1024 * 1024 * 1024;
 
 const ADDRESS_SPACE_BUILD_ERROR_INPUT: u32 = 1;
 const ADDRESS_SPACE_BUILD_ERROR_VERIFY: u32 = 9;
+const ADDRESS_SPACE_BUILD_ERROR_STALE: u32 = 14;
+const ADDRESS_SPACE_BUILD_ERROR_CPU_MODE: u32 = 16;
 
 const ADDRESS_SPACE_TRANSITION_MAP_WRITE: u32 = 1 << 0;
 const ADDRESS_SPACE_TRANSITION_MAP_NX: u32 = 1 << 1;
@@ -2091,6 +2093,7 @@ mod tests {
         gs_base_msr: u64,
         kernel_gs_base_msr: u64,
         space_pair_calls: u32,
+        descriptor_registers: LiveDescriptorRegisters,
     }
 
     impl FakeTransitionRangePlatform {
@@ -2123,6 +2126,7 @@ mod tests {
                 gs_base_msr: 0,
                 kernel_gs_base_msr: 0,
                 space_pair_calls: 0,
+                descriptor_registers: LiveDescriptorRegisters::default(),
             }
         }
     }
@@ -2206,6 +2210,12 @@ mod tests {
         }
     }
 
+    impl TransitionDescriptorPlatform for FakeTransitionRangePlatform {
+        fn read_descriptor_registers(&mut self) -> LiveDescriptorRegisters {
+            self.descriptor_registers
+        }
+    }
+
     fn request(base: u64, length: u64, policy_flags: u32) -> TransitionRangeRequest {
         TransitionRangeRequest {
             paging_info: 0x1000,
@@ -2222,6 +2232,53 @@ mod tests {
         // SAFETY: All unit tests hold TEST_TRANSITION_RANGE_LOCK.
         unsafe { core::ptr::addr_of!(TEST_TRANSITION_RANGE_STAGE).read_volatile() }
     }
+
+    #[repr(C, align(8))]
+    struct TestGdt([u64; 7]);
+
+    #[repr(C, packed(4))]
+    #[derive(Clone, Copy, Default)]
+    struct TestTss {
+        reserved0: u32,
+        rsp0: u64,
+        rsp1: u64,
+        rsp2: u64,
+        reserved1: u64,
+        ist1: u64,
+        ist2: u64,
+        ist3: u64,
+        ist4: u64,
+        ist5: u64,
+        ist6: u64,
+        ist7: u64,
+        reserved2: u64,
+        reserved3: u16,
+        io_map_base: u16,
+    }
+
+    #[repr(align(16))]
+    struct AlignedTestTss(TestTss);
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct TestIdtGate {
+        offset_low: u16,
+        selector: u16,
+        ist: u8,
+        attributes: u8,
+        offset_middle: u16,
+        offset_high: u32,
+        reserved: u32,
+    }
+
+    #[repr(C, align(8))]
+    struct TestIdt([TestIdtGate; BSP_IDT_ENTRY_COUNT as usize]);
+
+    #[repr(align(4096))]
+    struct TestStack([u8; BSP_TSS_STACK_BYTES as usize]);
+
+    #[repr(align(8))]
+    struct AlignedBuildContext(AddressSpaceBuildContext);
 
     fn valid_transition_state() -> BspTransitionState {
         BspTransitionState {

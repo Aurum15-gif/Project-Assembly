@@ -200,7 +200,7 @@ assert "cmp rcx, [rsp + 144]" in prepare
 assert "ja .activation_allocator" in prepare
 assert "mov [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.allocator_generation], rax" in prepare
 pre_start = ASM.index("address_space_build_verify_transition_preconditions:")
-pre_end = ASM.index("GLOBAL address_space_build_verify_boot_mappings", pre_start)
+pre_end = ASM.index("GLOBAL address_space_build_verify_direct_mappings", pre_start)
 pre = ASM[pre_start:pre_end]
 assert "cmp rdx, [rsp + 80]" in pre
 assert pre.count("ja .precond_bad_allocator") >= 1
@@ -575,7 +575,7 @@ print("live PAT/MTRR candidate-root cache continuity audit: 42 structural checks
 # remain unchanged across the full M147-M151/M148 audit.
 assert "GLOBAL address_space_build_verify_transition_preconditions" in ASM
 pre_start = ASM.index("address_space_build_verify_transition_preconditions:")
-pre_end = ASM.index("GLOBAL address_space_build_verify_boot_mappings", pre_start)
+pre_end = ASM.index("GLOBAL address_space_build_verify_direct_mappings", pre_start)
 preconditions = ASM[pre_start:pre_end]
 for token in (
     "call paging_space_validate_pair",

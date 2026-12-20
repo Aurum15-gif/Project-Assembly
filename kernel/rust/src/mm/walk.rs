@@ -325,6 +325,9 @@ mod kernel {
     }
 }
 
+#[cfg(not(test))]
+pub use kernel::paging_walk_virtual;
+
 #[cfg(test)]
 mod tests {
     use super::*;
