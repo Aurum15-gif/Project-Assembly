@@ -792,6 +792,7 @@ struct InitInputBundle {
     active_info: u64,
     cpu_info: u64,
     resolver: u64,
+    resolver_cookie: u64,
     cache_info: u64,
     access_info: u64,
     stack_alias: u64,
@@ -911,7 +912,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_capture_input_bundle(
         write_u64(frame + alias_frame::CACHE_INFO, bundle.cache_info);
         write_u64(frame + alias_frame::ACCESS_INFO, bundle.access_info);
         write_u64(frame + 136, bundle.resolver);
-        write_u64(frame + 144, read_u64(context + 24));
+        write_u64(frame + 144, bundle.resolver_cookie);
         write_u64(frame + registry_frame::STACK_ALIAS, bundle.stack_alias);
         write_u64(frame + registry_frame::LOCAL_ALIAS, bundle.local_alias);
         write_u64(frame + alias_frame::CALL_STACK_BASE, bundle.caller_stack_base);
@@ -1660,6 +1661,10 @@ mod alias_frame {
     pub const ACCESS_RANGES: u64 = 224;
     pub const ACCESS_BYTES: u64 = 232;
     pub const ORIGINAL_ACTIVE: u64 = 256;
+    pub const STACK_EXISTING: u64 = 208;
+    pub const LOCAL_EXISTING: u64 = 212;
+    pub const REGISTRY_COUNT: u64 = 220;
+    pub const INDEX: u64 = 152;
     pub const CACHE_RANGES: u64 = 280;
     pub const CACHE_BYTES: u64 = 288;
     pub const FREE_RANGES: u64 = 296;
@@ -1858,6 +1863,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_backing_arra
         target_info,
         original_active,
         space_mappings,
+        space_map_bytes,
         free_ranges,
         free_bytes,
         owners,
@@ -1881,6 +1887,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_backing_arra
             read_u64(frame + alias_frame::TARGET_INFO),
             read_u64(frame + alias_frame::ORIGINAL_ACTIVE),
             read_u64(frame + alias_frame::SPACE_MAPPINGS),
+            read_u64(frame + alias_frame::SPACE_MAP_BYTES),
             read_u64(frame + alias_frame::FREE_RANGES),
             read_u64(frame + alias_frame::FREE_BYTES),
             read_u64(frame + alias_frame::OWNERS),
@@ -1915,7 +1922,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_backing_arra
     let existing_arrays = [
         (free_ranges, free_bytes),
         (owners, owner_bytes),
-        (space_mappings, read_u64(frame + alias_frame::SPACE_MAP_BYTES)),
+        (space_mappings, space_map_bytes),
     ];
     if !metadata_ranges_are_disjoint(
         &metadata_buffers,
@@ -1929,13 +1936,13 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_backing_arra
             free_ranges,
             free_bytes,
             space_mappings,
-            read_u64(frame + alias_frame::SPACE_MAP_BYTES),
+            space_map_bytes,
         )
         || !ranges_disjoint(
             owners,
             owner_bytes,
             space_mappings,
-            read_u64(frame + alias_frame::SPACE_MAP_BYTES),
+            space_map_bytes,
         )
     {
         return 0;
@@ -2589,7 +2596,6 @@ pub fn accumulate_registry_row_matches(
 
 #[cfg(not(test))]
 unsafe extern "sysv64" {
-    static mut ap_trampoline_resources_init_debug_stage: u32;
     static mut ap_trampoline_resources_init_debug_row_index: u32;
     static mut ap_trampoline_resources_init_debug_row_address: u64;
     static mut ap_trampoline_resources_init_debug_row_virtual: u64;
@@ -3818,6 +3824,7 @@ mod tests {
             active_info: 0x5000,
             cpu_info: 0x6000,
             resolver: 0x7000,
+            resolver_cookie: 0xA000,
             cache_info: 0x8000,
             access_info: 0x9000,
             stack_alias: 0xFFFF_8000_0000_0000,
