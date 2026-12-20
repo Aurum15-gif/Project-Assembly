@@ -486,7 +486,7 @@ mod tests {
         plan.flags = PLAN_FLAG_VALID;
         plan.segment_count = 3;
         plan.segments[0] = LoadSegment {
-            virtual_address: 0x400123,
+            virtual_address: 0x400000,
             memory_size: 0x1a00,
             flags: PF_R,
             ..LoadSegment::default()
