@@ -2408,11 +2408,32 @@ fn boot_map_install_early_error(context_address: u64, error: u32) -> u32 {
     error
 }
 
+#[cfg(test)]
+static mut TEST_BOOT_MAP_INSTALL_STAGE: u32 = 0;
+
+#[cfg(test)]
+fn boot_map_install_test_mark(stage: u32) {
+    // SAFETY: Boot-map installer tests serialize this diagnostic cell with
+    // TEST_BOOT_MAP_LOCK.
+    unsafe {
+        core::ptr::addr_of_mut!(TEST_BOOT_MAP_INSTALL_STAGE).write_volatile(stage);
+    }
+}
+
+#[cfg(test)]
+fn boot_map_install_test_stage() -> u32 {
+    // SAFETY: Callers hold TEST_BOOT_MAP_LOCK while reading this diagnostic.
+    unsafe { core::ptr::addr_of!(TEST_BOOT_MAP_INSTALL_STAGE).read_volatile() }
+}
+
 unsafe fn boot_map_install_inner<P: BootMapInstallPlatform>(
     platform: &mut P,
     context_address: u64,
 ) -> u32 {
-    if context_address == 0 || context_address & 7 != 0 {
+#[cfg(test)]
+    boot_map_install_test_mark(0);
+
+        if context_address == 0 || context_address & 7 != 0 {
         return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_INPUT);
     }
     if context_address.checked_add(size_of::<BootMapContext>() as u64).is_none() {
@@ -2452,7 +2473,10 @@ unsafe fn boot_map_install_inner<P: BootMapInstallPlatform>(
         return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_CONTEXT);
     }
 
-    // SAFETY: All input records passed alignment and end-overflow checks above.
+#[cfg(test)]
+    boot_map_install_test_mark(1);
+
+        // SAFETY: All input records passed alignment and end-overflow checks above.
     let plan = unsafe { &*(plan_address as *const BootMapPlanInfo) };
     let range_count = plan.range_count;
     let range_capacity = context.ranges_capacity;
@@ -2493,8 +2517,29 @@ unsafe fn boot_map_install_inner<P: BootMapInstallPlatform>(
         return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_CONTEXT);
     }
 
-    // SAFETY: The validated ranges pointer contains at least range_count records.
-    let direct_install = unsafe { &*(direct_install_address as *const DirectMapInstallInfo) };
+#[cfg(test)]
+    boot_map_install_test_mark(2);
+
+    #[cfg(test)]
+    boot_map_install_test_mark(2);
+
+    #[cfg(test)]
+    boot_map_install_test_mark(2);
+
+    #[cfg(test)]
+    boot_map_install_test_mark(2);
+
+    #[cfg(test)]
+    boot_map_install_test_mark(2);
+
+    #[cfg(test)]
+    boot_map_install_test_mark(2);
+
+        // SAFETY: The validated ranges pointer contains at least range_count records.
+#[cfg(test)]
+    boot_map_install_test_mark(3);
+
+        let direct_install = unsafe { &*(direct_install_address as *const DirectMapInstallInfo) };
     if direct_install.flags != INFO_VALID | INFO_BUILT_INACTIVE
         || direct_install.root_physical
             != unsafe { (*(paging_address as *const PagingInfo)).root_physical }
@@ -2503,7 +2548,10 @@ unsafe fn boot_map_install_inner<P: BootMapInstallPlatform>(
     }
 
     // SAFETY: Every input record below is aligned and fully extent-checked.
-    let paging = unsafe { &*(paging_address as *const PagingInfo) };
+#[cfg(test)]
+    boot_map_install_test_mark(4);
+
+        let paging = unsafe { &*(paging_address as *const PagingInfo) };
     if paging.flags == 0 || paging.flags & PAGING_FLAG_VALID == 0 {
         return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_CONTEXT);
     }
@@ -2522,7 +2570,10 @@ unsafe fn boot_map_install_inner<P: BootMapInstallPlatform>(
     let table_resolver = edit.table_resolver;
     let resolver_cookie = edit.resolver_cookie;
 
-    let commit = unsafe { &*(commit_address as *const PagingCommitContext) };
+#[cfg(test)]
+    boot_map_install_test_mark(5);
+
+        let commit = unsafe { &*(commit_address as *const PagingCommitContext) };
     if commit.flags != PAGING_COMMIT_CONTEXT_VALID
         || commit.reserved != 0
         || commit.reserved2 != 0
@@ -2539,7 +2590,10 @@ unsafe fn boot_map_install_inner<P: BootMapInstallPlatform>(
         return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_CONTEXT);
     }
 
-    let table_alloc = unsafe {
+#[cfg(test)]
+    boot_map_install_test_mark(6);
+
+        let table_alloc = unsafe {
         &*(table_alloc_address as *const crate::mm::full::TableAllocContext)
     };
     if table_alloc.flags != PAGING_TABLE_ALLOC_CONTEXT_VALID
@@ -2549,16 +2603,25 @@ unsafe fn boot_map_install_inner<P: BootMapInstallPlatform>(
         return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_CONTEXT);
     }
 
-    let allocator = unsafe { &*(allocator_address as *const PageAllocatorInfo) };
+#[cfg(test)]
+    boot_map_install_test_mark(7);
+
+        let allocator = unsafe { &*(allocator_address as *const PageAllocatorInfo) };
     if allocator.flags != PAGE_ALLOCATOR_FLAG_VALID || allocator.owner_count > allocator.owner_capacity {
         return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_CONTEXT);
     }
     let available_owners = allocator.owner_capacity - allocator.owner_count;
-    if u64::from(available_owners) < plan.table_pages || allocator.free_pages < plan.table_pages {
+#[cfg(test)]
+    boot_map_install_test_mark(8);
+
+        if u64::from(available_owners) < plan.table_pages || allocator.free_pages < plan.table_pages {
         return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_CAPACITY);
     }
 
-    if platform.interrupts_enabled() {
+#[cfg(test)]
+    boot_map_install_test_mark(9);
+
+        if platform.interrupts_enabled() {
         return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_IF_ENABLED);
     }
 
@@ -2571,7 +2634,10 @@ unsafe fn boot_map_install_inner<P: BootMapInstallPlatform>(
         return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_LOCKED);
     }
 
-    // The edit callback policy and lock must be restored on every outcome.
+#[cfg(test)]
+    boot_map_install_test_mark(10);
+
+        // The edit callback policy and lock must be restored on every outcome.
     let mut install_info = unsafe { &mut *(install_address as *mut BootMapInstallInfo) };
     *install_info = BootMapInstallInfo {
         flags: BOOT_MAP_INSTALL_INFO_VALID | BOOT_MAP_INSTALL_INFO_BUILDING,
@@ -3085,7 +3151,7 @@ mod tests {
 
     #[test]
     fn boot_map_install_commits_and_verifies_each_page_then_restores_policy() {
-        let _guard = TEST_BOOT_MAP_LOCK.lock().unwrap();
+        let _guard = TEST_BOOT_MAP_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let paging = PagingInfo {
             flags: PAGING_FLAG_VALID,
             root_physical: 0x1000,
@@ -3175,7 +3241,14 @@ mod tests {
         let context_address = &mut context as *mut BootMapContext as u64;
         let mut platform = FakeBootMapInstallPlatform::default();
 
-        assert_eq!(unsafe { boot_map_install_inner(&mut platform, context_address) }, 0);
+        let install_status = unsafe { boot_map_install_inner(&mut platform, context_address) };
+        assert_eq!(
+            install_status,
+            0,
+            "installer preflight stage={} install_info={:?}",
+            boot_map_install_test_stage(),
+            install_info
+        );
         assert_eq!(platform.commit_count, 2);
         assert_eq!(install_info.flags, BOOT_MAP_INSTALL_INFO_VALID | BOOT_MAP_INSTALL_INFO_BUILT_INACTIVE);
         assert_eq!(install_info.last_error, 0);
@@ -3251,7 +3324,7 @@ mod tests {
 
     #[test]
     fn boot_map_install_rejects_incomplete_context_and_records_preflight_error() {
-        let _guard = TEST_BOOT_MAP_LOCK.lock().unwrap();
+        let _guard = TEST_BOOT_MAP_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut install_info = BootMapInstallInfo::default();
         let mut context = BootMapContext {
             install_info: &mut install_info as *mut BootMapInstallInfo as u64,
@@ -3380,7 +3453,7 @@ mod tests {
 
     #[test]
     fn framebuffer_emission_enforces_mmio_overlap_pat_and_undocumented_provenance() {
-        let _guard = TEST_BOOT_MAP_LOCK.lock().unwrap();
+        let _guard = TEST_BOOT_MAP_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut boot_info = [0u64; 22];
         boot_info[7] = 0xE000_1234;
         boot_info[8] = 0x2000;
@@ -3524,7 +3597,7 @@ mod tests {
 
     #[test]
     fn acpi_range_emission_maps_only_valid_reclaim_and_nvs_descriptors() {
-        let _guard = TEST_BOOT_MAP_LOCK.lock().unwrap();
+        let _guard = TEST_BOOT_MAP_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut memory_ranges = [
             MemoryRange {
                 kind: EFI_ACPI_RECLAIM_MEMORY_TYPE,
@@ -3632,7 +3705,7 @@ mod tests {
 
     #[test]
     fn ap_trampoline_emission_checks_presence_bounds_descriptor_and_cache() {
-        let _guard = TEST_BOOT_MAP_LOCK.lock().unwrap();
+        let _guard = TEST_BOOT_MAP_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut boot_info = [0u64; 22];
         boot_info[2] = 1 << 2;
         boot_info[20] = 0x3000;
@@ -3813,7 +3886,7 @@ mod tests {
 
     #[test]
     fn kernel_section_emission_rounds_and_checks_descriptor_and_wb_policy() {
-        let _guard = TEST_BOOT_MAP_LOCK.lock().unwrap();
+        let _guard = TEST_BOOT_MAP_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut memory_ranges = [MemoryRange {
             kind: EFI_LOADER_DATA_TYPE,
             flags: MEMORY_RANGE_FLAG_VALID,
@@ -3955,7 +4028,7 @@ mod tests {
 
     #[test]
     fn wb_gate_requires_snapshot_flags_and_propagates_range_status() {
-        let _guard = TEST_BOOT_MAP_LOCK.lock().unwrap();
+        let _guard = TEST_BOOT_MAP_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut policy = CachePolicyInfo {
             flags: CACHE_POLICY_FLAGS_REQUIRED,
             ..CachePolicyInfo::default()
@@ -3978,7 +4051,7 @@ mod tests {
 
     #[test]
     fn plan_builder_rejects_null_and_unaligned_context_without_dereferencing() {
-        let _guard = TEST_BOOT_MAP_LOCK.lock().unwrap();
+        let _guard = TEST_BOOT_MAP_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         assert_eq!(unsafe { boot_map_plan_build(0) }, BOOT_MAP_ERROR_INPUT);
         assert_eq!(unsafe { boot_map_plan_build(1) }, BOOT_MAP_ERROR_INPUT);
     }
@@ -4110,7 +4183,7 @@ mod tests {
 
     #[test]
     fn lookup_requires_complete_inventory_and_tracks_overlapping_descriptors() {
-        let _guard = TEST_BOOT_MAP_LOCK.lock().unwrap();
+        let _guard = TEST_BOOT_MAP_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut ranges = [
             MemoryRange {
                 kind: 2,
