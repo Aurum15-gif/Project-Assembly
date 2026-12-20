@@ -149,7 +149,7 @@ unsafe fn read_node_word(node: *const u8, offset: usize) -> u32 {
 /// read/write/execute mask; nonzero EDX selects real rather than filesystem IDs.
 #[cfg(not(test))]
 #[no_mangle]
-pub unsafe extern "sysv64" fn ext4_node_permission(
+pub unsafe extern "sysv64" fn ext4_node_permission_impl(
     node: *const u8,
     requested: u32,
     real_ids: u32,
@@ -237,7 +237,7 @@ pub unsafe extern "sysv64" fn ext4_node_permission(
 /// must first grant write and search permission under filesystem credentials.
 #[cfg(not(test))]
 #[no_mangle]
-pub unsafe extern "sysv64" fn ext4_mutation_permission(
+pub unsafe extern "sysv64" fn ext4_mutation_permission_impl(
     parent: *const u8,
     victim: *const u8,
 ) -> i64 {
@@ -280,6 +280,89 @@ pub unsafe extern "sysv64" fn ext4_mutation_permission(
         capabilities,
     )
 }
+
+
+// Keep the legacy NASM register contract: these two leaf entries leave RDI
+// and RSI unchanged in addition to returning their result in RAX. The Rust
+// implementations use the ordinary SysV ABI internally, so save and restore
+// those caller-saved input registers around each call.
+#[cfg(not(test))]
+core::arch::global_asm!(
+    ".global ext4_node_permission",
+    ".type ext4_node_permission,@function",
+    "ext4_node_permission:",
+    "push rdi",
+    "push rsi",
+    "sub rsp, 8",
+    "call {node_impl}",
+    "add rsp, 8",
+    "pop rsi",
+    "pop rdi",
+    "ret",
+    ".size ext4_node_permission, .-ext4_node_permission",
+    ".global ext4_mutation_permission",
+    ".type ext4_mutation_permission,@function",
+    "ext4_mutation_permission:",
+    "push rdi",
+    "push rsi",
+    "sub rsp, 8",
+    "call {mutation_impl}",
+    "add rsp, 8",
+    "pop rsi",
+    "pop rdi",
+    "ret",
+    ".size ext4_mutation_permission, .-ext4_mutation_permission",
+    node_impl = sym ext4_node_permission_impl,
+    mutation_impl = sym ext4_mutation_permission_impl,
+);
+
+#[cfg(not(target_os = "none"))]
+core::arch::global_asm!(
+    ".global ext4_permissions_node_register_probe",
+    ".type ext4_permissions_node_register_probe,@function",
+    "ext4_permissions_node_register_probe:",
+    "push r12",
+    "push r13",
+    "push rdi",
+    "push rsi",
+    "sub rsp, 8",
+    "call ext4_node_permission",
+    "add rsp, 8",
+    "xor eax, eax",
+    "cmp rdi, [rsp + 8]",
+    "jne 1f",
+    "cmp rsi, [rsp]",
+    "jne 1f",
+    "mov eax, 1",
+    "1:",
+    "add rsp, 16",
+    "pop r13",
+    "pop r12",
+    "ret",
+    ".size ext4_permissions_node_register_probe, .-ext4_permissions_node_register_probe",
+    ".global ext4_permissions_mutation_register_probe",
+    ".type ext4_permissions_mutation_register_probe,@function",
+    "ext4_permissions_mutation_register_probe:",
+    "push r12",
+    "push r13",
+    "push rdi",
+    "push rsi",
+    "sub rsp, 8",
+    "call ext4_mutation_permission",
+    "add rsp, 8",
+    "xor eax, eax",
+    "cmp rdi, [rsp + 8]",
+    "jne 2f",
+    "cmp rsi, [rsp]",
+    "jne 2f",
+    "mov eax, 1",
+    "2:",
+    "add rsp, 16",
+    "pop r13",
+    "pop r12",
+    "ret",
+    ".size ext4_permissions_mutation_register_probe, .-ext4_permissions_mutation_register_probe",
+);
 
 #[cfg(test)]
 mod tests {
