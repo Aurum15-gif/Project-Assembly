@@ -191,6 +191,39 @@ pub extern "sysv64" fn paging_space_validate_ledger(_space_info: u64, _context: 
 #[no_mangle]
 pub static mut paging_guard_host_walk_present_pa: u64 = 0x9000;
 
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct HostMappingLeaf {
+    pub virtual_page: u64,
+    pub physical_page: u64,
+    pub map_flags: u32,
+    pub valid: u32,
+}
+
+#[no_mangle]
+pub static mut page_allocator_host_mapping_target_info: u64 = 0;
+#[no_mangle]
+pub static mut page_allocator_host_mapping_leaf_count: u32 = 0;
+#[no_mangle]
+pub static mut page_allocator_host_mapping_leaves: [HostMappingLeaf; 8] =
+    [HostMappingLeaf { virtual_page:0, physical_page:0, map_flags:0, valid:0 }; 8];
+#[no_mangle]
+pub static mut page_allocator_host_mapping_plan_status: u32 = 0;
+#[no_mangle]
+pub static mut page_allocator_host_mapping_commit_status: u32 = 0;
+#[no_mangle]
+pub static mut page_allocator_host_mapping_register_status: u32 = 0;
+#[no_mangle]
+pub static mut page_allocator_host_mapping_unmap_status: u32 = 0;
+#[no_mangle]
+pub static mut page_allocator_host_mapping_commit_calls: u32 = 0;
+#[no_mangle]
+pub static mut page_allocator_host_mapping_plan_calls: u32 = 0;
+#[no_mangle]
+pub static mut page_allocator_host_mapping_register_calls: u32 = 0;
+#[no_mangle]
+pub static mut page_allocator_host_mapping_unmap_calls: u32 = 0;
+
 #[no_mangle]
 pub extern "sysv64" fn paging_walk_virtual(
     paging_info: u64,
@@ -209,13 +242,63 @@ pub extern "sysv64" fn paging_walk_virtual(
     let status = unsafe {
         core::ptr::read_volatile(core::ptr::addr_of!(page_allocator_host_walk_status))
     };
+    let target = unsafe {
+        core::ptr::read_volatile(core::ptr::addr_of!(page_allocator_host_mapping_target_info))
+    };
+    if result.is_null() {
+        return 1;
+    }
+    if target != 0 && paging_info == target {
+        if status != 0 {
+            return status;
+        }
+        // SAFETY: host mapping tests serialize these bounded synthetic leaf rows.
+        unsafe {
+            let count = core::ptr::read_volatile(
+                core::ptr::addr_of!(page_allocator_host_mapping_leaf_count)
+            );
+            if count > 8 {
+                return 7;
+            }
+            let rows = core::ptr::addr_of!(page_allocator_host_mapping_leaves) as *const HostMappingLeaf;
+            for index in 0..count {
+                let row = core::ptr::read_volatile(rows.add(index as usize));
+                if row.valid == 1
+                    && virtual_address >= row.virtual_page
+                    && virtual_address < row.virtual_page.saturating_add(4096)
+                {
+                    let offset = virtual_address - row.virtual_page;
+                    let physical = row.physical_page.saturating_add(offset);
+                    let mut leaf = row.physical_page | 1 | (1 << 2);
+                    let mut effective = 1 | (1 << 2);
+                    if row.map_flags & 1 != 0 {
+                        leaf |= 1 << 1;
+                        effective |= 1 << 1;
+                    }
+                    if row.map_flags & 4 != 0 {
+                        leaf |= 1 << 63;
+                        effective |= 1 << 3;
+                    }
+                    let value = crate::records::PagingResult {
+                        physical_address: physical,
+                        page_size: 4096,
+                        leaf_entry: leaf,
+                        effective_flags: effective,
+                    };
+                    core::ptr::write_volatile(result, value);
+                    return 0;
+                }
+            }
+        }
+        return 7;
+    }
     let present = unsafe {
         core::ptr::read_volatile(core::ptr::addr_of!(paging_guard_host_walk_present_va))
     };
     let any_present = unsafe {
         core::ptr::read_volatile(core::ptr::addr_of!(page_allocator_host_walk_any_present))
     };
-    if status != 0 || (any_present == 0 && (present == 0 || present != virtual_address)) || result.is_null() {
+    if status != 0 || (any_present == 0 && (present == 0 || present != virtual_address)) {
         return if status != 0 { status } else { 7 };
     }
     let physical = if any_present != 0 {
