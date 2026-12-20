@@ -2,4 +2,5 @@
 
 pub mod ext4_directory;
 pub mod ext4_extents;
+pub mod ext4_original;
 pub mod ext4_rows;

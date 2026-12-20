@@ -14,6 +14,9 @@ pub mod ext4_extents;
 #[path = "../../src/fs/ext4_rows.rs"]
 pub mod ext4_rows;
 
+#[path = "../../src/fs/ext4_original.rs"]
+pub mod ext4_original;
+
 #[path = "../../src/mm/bucket_delta.rs"]
 pub mod bucket_delta;
 
