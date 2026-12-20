@@ -87,6 +87,11 @@ all backing arrays, and checks the four metadata buffers pairwise. It also
 proves that allocator free-range, owner and paging-space mapping arrays are
 pairwise disjoint before any registry row is read or changed.
 
+Rust validates both caller-supplied aliases as one pair before either
+page walk. The intervals must be nonempty, non-wrapping, page-aligned and
+mutually disjoint; each complete range must also avoid control metadata and
+all backing arrays.
+
 ## Alias proof and initialization order
 
 Rust captures the active paging context again and validates its root and

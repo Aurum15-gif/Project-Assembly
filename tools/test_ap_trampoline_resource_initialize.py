@@ -493,9 +493,16 @@ class APResourceInitializeSourceTests(unittest.TestCase):
             "derived_extent_policy_rejects_request_reserved_fields",
         ):
             self.assertIn(test_name, INIT_RUST)
-        alias_macro = ALLOC.split("%macro RI_ALIAS_DISJOINT_MAIN 2", 1)[1].split("%endmacro", 1)[0]
-        array_macro = ALLOC.split("%macro RI_ARRAY_DISJOINT_MAIN 2", 1)[1].split("%endmacro", 1)[0]
-        self.assertIn("call ap_trampoline_resources_init_validate_alias_disjoint", alias_macro)
+        self.assertIn("call ap_trampoline_resources_init_validate_alias_pair", body)
+        self.assertNotIn("RI_ALIAS_DISJOINT_MAIN", ALLOC)
+        self.assertNotIn("RI_BUFFER_DISJOINT_MAIN", ALLOC)
+        self.assertIn(
+            'pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_alias_pair',
+            INIT_RUST,
+        )
+        self.assertIn("alias_pair_ranges_are_disjoint", INIT_RUST)
+        self.assertIn("alias_pair_ranges_accept_disjoint_nonwrapping_intervals", INIT_RUST)
+        self.assertIn("alias_pair_ranges_reject_empty_overlapping_and_wrapping_intervals", INIT_RUST)
         alias_policy = INIT_RUST.split("pub fn alias_range_disjoint_from_protected", 1)[1].split(
             "/// Validate one candidate alias", 1
         )[0]
@@ -510,7 +517,7 @@ class APResourceInitializeSourceTests(unittest.TestCase):
         self.assertIn("alias_range_disjointness_accepts_only_nonempty_nonwrapping_separated_ranges", INIT_RUST)
         self.assertIn("alias_range_disjointness_rejects_empty_and_overflowing_protected_extents", INIT_RUST)
         self.assertIn("pub unsafe extern \"sysv64\" fn ap_trampoline_resources_init_validate_alias_disjoint", INIT_RUST)
-        self.assertIn("call ap_trampoline_resources_init_validate_array_disjoint", array_macro)
+        self.assertIn("ap_trampoline_resources_init_validate_array_disjoint(", INIT_RUST)
         array_policy = INIT_RUST.split("pub fn array_range_disjoint_from_protected", 1)[1].split(
             "/// SysV64 adapter for backing-array/control-block", 1
         )[0]
@@ -518,9 +525,8 @@ class APResourceInitializeSourceTests(unittest.TestCase):
         self.assertIn("backing_arrays.iter()", array_policy)
         self.assertIn("array_range_disjointness_checks_candidate_and_backing_arrays_against_frame", INIT_RUST)
         self.assertIn("array_range_disjointness_rejects_empty_and_overflowing_candidates_or_rows", INIT_RUST)
-        buffer_macro = ALLOC.split("%macro RI_BUFFER_DISJOINT_MAIN 2", 1)[1].split("%endmacro", 1)[0]
-        self.assertIn("call ap_trampoline_resources_init_validate_buffer_disjoint", buffer_macro)
-        self.assertNotIn("RI_REQUIRE_DISJOINT", buffer_macro)
+        self.assertNotIn("RI_BUFFER_DISJOINT_MAIN", ALLOC)
+        self.assertIn("ap_trampoline_resources_init_validate_buffer_disjoint(", INIT_RUST)
         buffer_policy = INIT_RUST.split("pub fn buffer_range_disjoint_from_protected", 1)[1].split(
             "/// SysV64 adapter for the initializer", 1
         )[0]

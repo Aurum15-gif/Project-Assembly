@@ -104,6 +104,7 @@ EXTERN ap_trampoline_resources_init_validate_resource_owners
 EXTERN ap_trampoline_resources_init_validate_allocator_arrays
 EXTERN ap_trampoline_resources_init_validate_backing_arrays
 EXTERN ap_trampoline_resources_init_validate_alias_disjoint
+EXTERN ap_trampoline_resources_init_validate_alias_pair
 EXTERN ap_trampoline_resources_init_validate_buffer_disjoint
 EXTERN page_access_init
 EXTERN page_access_zero_owned
@@ -194,38 +195,6 @@ SECTION .text
     call paging_space_ranges_disjoint
     test eax, eax
     jz %5
-%endmacro
-
-%macro RI_BUFFER_DISJOINT_MAIN 2
-    mov rdi, [rsp + %1]
-    mov rsi, %2
-    mov rdx, rsp
-    mov rcx, rbx
-    mov r8, rbp
-    mov r9, r12
-    sub rsp, 16
-    mov [rsp], r13
-    call ap_trampoline_resources_init_validate_buffer_disjoint
-    add rsp, 16
-    test eax, eax
-    jz .init_invalid
-%endmacro
-
-%macro RI_ALIAS_DISJOINT_MAIN 2
-    ; Rust checks the alias against all control blocks, metadata arrays and stacks.
-    mov rdi, [rsp + %1]
-    mov rsi, [rsp + %2]
-    mov rdx, rsp
-    mov rcx, rbx
-    mov r8, rbp
-    mov r9, r12
-    sub rsp, 16
-    mov [rsp], r13
-    mov [rsp + 8], r14
-    call ap_trampoline_resources_init_validate_alias_disjoint
-    add rsp, 16
-    test eax, eax
-    jz .init_alias
 %endmacro
 
 ; Preflight every existing registry row against both complete candidate ranges.
@@ -430,23 +399,17 @@ ap_trampoline_resources_initialize:
     ; Rust already checked free/owner/space-mapping array disjointness.
     mov dword [rel ap_trampoline_resources_init_debug_stage], 70
 
-    ; Caller-supplied aliases are checked against every protected range above.
-    mov rdi, [rsp + RI_LOCAL_STACK_ALIAS]
-    mov rsi, [rsp + RI_LOCAL_STACK_COUNT]
-    shl rsi, PAGE_ALLOCATOR_PAGE_SHIFT
-    mov rdx, [rsp + RI_LOCAL_LOCAL_ALIAS]
-    mov rcx, [rsp + RI_LOCAL_LOCAL_COUNT]
-    shl rcx, PAGE_ALLOCATOR_PAGE_SHIFT
-    call paging_space_ranges_disjoint
+    ; Rust validates the pairwise alias intervals and both complete ranges
+    ; against every protected record, metadata buffer and backing array.
+    mov rdi, rsp
+    mov rsi, rbx
+    mov rdx, rbp
+    mov rcx, r12
+    mov r8, r13
+    mov r9, r14
+    call ap_trampoline_resources_init_validate_alias_pair
     test eax, eax
     jz .init_alias
-    mov dword [rel ap_trampoline_resources_init_debug_stage], 71
-
-    RI_ALIAS_DISJOINT_MAIN RI_LOCAL_STACK_ALIAS, RI_LOCAL_STACK_BYTES
-    mov dword [rel ap_trampoline_resources_init_debug_stage], 72
-
-    RI_ALIAS_DISJOINT_MAIN RI_LOCAL_LOCAL_ALIAS, RI_LOCAL_LOCAL_EXTENT_BYTES
-    mov dword [rel ap_trampoline_resources_init_debug_stage], 73
 
     ; Prove every page through the currently active root before publishing any
     ; zeroing permission or changing resource contents. Both extents complete

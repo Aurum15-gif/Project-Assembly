@@ -1982,6 +1982,18 @@ fn metadata_ranges_are_disjoint(
 }
 
 /// Return true only for nonempty, non-wrapping, half-open disjoint ranges.
+/// Require the stack and CPU-local virtual aliases to be nonempty,
+/// non-wrapping and mutually disjoint before either alias is checked against
+/// the protected metadata inventory.
+fn alias_pair_ranges_are_disjoint(
+    stack_base: u64,
+    stack_bytes: u64,
+    local_base: u64,
+    local_bytes: u64,
+) -> bool {
+    ranges_disjoint(stack_base, stack_bytes, local_base, local_bytes)
+}
+
 fn ranges_disjoint(a: u64, a_bytes: u64, b: u64, b_bytes: u64) -> bool {
     if a_bytes == 0 || b_bytes == 0 {
         return false;
@@ -2176,6 +2188,97 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_buffer_disjo
 /// # Safety
 /// frame must point to the live initializer scratch frame. All pointer values
 /// and lengths stored there must remain stable for this synchronous check.
+/// Validate both candidate aliases as one operation. The debug stages retain
+/// the former assembly distinction: 71 before stack admission, 72 after the
+/// stack alias passes, and 73 after the CPU-local alias also passes.
+///
+/// # Safety
+/// The frame and all referenced metadata/backing arrays remain live and stable
+/// under the caller-held paging mutation lock with interrupts disabled.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_alias_pair(
+    frame: u64,
+    record: u64,
+    request: u64,
+    transaction: u64,
+    context: u64,
+    allocator: u64,
+) -> u32 {
+    if !valid_extent(frame, ALIAS_INIT_FRAME_SIZE, 16) {
+        return 0;
+    }
+
+    // SAFETY: the complete writable frame was validated above; fixed fields
+    // below are filled by the Rust input, extent and paging-space gates.
+    let (stack_alias, local_alias, stack_pages, local_pages) = unsafe {
+        (
+            read_u64(frame + registry_frame::STACK_ALIAS),
+            read_u64(frame + registry_frame::LOCAL_ALIAS),
+            read_u64(frame + registry_frame::STACK_COUNT),
+            read_u64(frame + registry_frame::LOCAL_COUNT),
+        )
+    };
+    if stack_alias == 0
+        || local_alias == 0
+        || stack_alias & (PAGE_SIZE - 1) != 0
+        || local_alias & (PAGE_SIZE - 1) != 0
+        || stack_pages == 0
+        || stack_pages > MAX_ALIAS_EXTENT_PAGES
+        || local_pages == 0
+        || local_pages > MAX_CPU_LOCAL_PAGES
+    {
+        return 0;
+    }
+    let Some(stack_bytes) = stack_pages.checked_mul(PAGE_SIZE) else {
+        return 0;
+    };
+    let Some(local_bytes) = local_pages.checked_mul(PAGE_SIZE) else {
+        return 0;
+    };
+    if !alias_pair_ranges_are_disjoint(stack_alias, stack_bytes, local_alias, local_bytes) {
+        return 0;
+    }
+
+    // SAFETY: this wrapper validates the same frame and forwards the exact
+    // complete candidate interval and protected-record pointer bundle.
+    if unsafe {
+        ap_trampoline_resources_init_validate_alias_disjoint(
+            stack_alias,
+            stack_bytes,
+            frame,
+            record,
+            request,
+            transaction,
+            context,
+            allocator,
+        )
+    } != 1
+    {
+        return 0;
+    }
+    ap_trampoline_resources_init_debug_set_stage(72);
+
+    // SAFETY: same live, stable frame/control bundle; local extent is checked.
+    if unsafe {
+        ap_trampoline_resources_init_validate_alias_disjoint(
+            local_alias,
+            local_bytes,
+            frame,
+            record,
+            request,
+            transaction,
+            context,
+            allocator,
+        )
+    } != 1
+    {
+        return 0;
+    }
+    ap_trampoline_resources_init_debug_set_stage(73);
+    1
+}
+
 #[no_mangle]
 pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_alias_disjoint(
     candidate_base: u64,
@@ -3813,6 +3916,20 @@ mod tests {
             validate_space_context_snapshot(&target_pointer_mismatch),
             SPACE_INIT_STATUS_INVALID
         );
+    }
+
+    #[test]
+    fn alias_pair_ranges_accept_disjoint_nonwrapping_intervals() {
+        assert!(alias_pair_ranges_are_disjoint(0x1000, 0x4000, 0x6000, 0x1000));
+        assert!(alias_pair_ranges_are_disjoint(0x1000, 0x1000, 0x2000, 0x1000));
+    }
+
+    #[test]
+    fn alias_pair_ranges_reject_empty_overlapping_and_wrapping_intervals() {
+        assert!(!alias_pair_ranges_are_disjoint(0x1000, 0, 0x2000, 0x1000));
+        assert!(!alias_pair_ranges_are_disjoint(0x1000, 0x2000, 0x2000, 0x1000));
+        assert!(!alias_pair_ranges_are_disjoint(0x1000, 0x2000, 0x2800, 0x1000));
+        assert!(!alias_pair_ranges_are_disjoint(u64::MAX - 0xFFF, 0x2000, 0x4000, 0x1000));
     }
 
     #[test]
