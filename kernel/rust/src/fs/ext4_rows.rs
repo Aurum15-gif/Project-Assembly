@@ -1990,6 +1990,7 @@ mod tests {
         put16(&mut record, INODE_MODE as usize, S_IFREG | 0o644);
         put32(&mut record, INODE_FLAGS as usize, EXT4_INODE_HUGE_FILE_FL);
         put32(&mut record, INODE_BLOCKS_LO as usize, 3);
+        put16(&mut record, INODE_BLOCKS_HI as usize, 0);
         // Huge-file inodes require the filesystem feature.
         // SAFETY: test buffers remain live and unchanged in extent.
         assert_eq!(unsafe { ext4_decode_row_metadata(ns, row, record_address) }, 2);
