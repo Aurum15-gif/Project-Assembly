@@ -575,6 +575,190 @@ pub unsafe extern "sysv64" fn address_space_activation_prepare_candidate_root(
     // SAFETY: inner routine validates the context and every referenced record.
     unsafe { prepare_activation_candidate_root_inner(context) }
 }
+
+/// Validate the allocator and both inactive installers immediately before the
+/// final mapping rewalk. Preserve the allocator generation in the report for
+/// the post-seal stability check.
+///
+/// # Safety
+/// The build, activation report, allocator and both installer records must
+/// remain resident and stable throughout this read-only validation.
+unsafe fn prepare_activation_installer_accounting_inner(context_address: u64) -> u32 {
+    if !transition_record_valid(
+        context_address,
+        core::mem::size_of::<AddressSpaceBuildContext>(),
+    ) {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    // SAFETY: the aligned build context passed a complete-extent check.
+    let context = unsafe {
+        precondition_read::<AddressSpaceBuildContext>(context_address)
+    };
+    if context.flags != ADDRESS_SPACE_BUILD_CONTEXT_VALID
+        || context.reserved != 0
+        || !transition_record_valid(
+            context.build_info,
+            core::mem::size_of::<AddressSpaceBuildInfo>(),
+        )
+        || !transition_record_valid(
+            context.activation_report,
+            core::mem::size_of::<ActivationReportView>(),
+        )
+        || !transition_record_valid(
+            context.direct_map_context,
+            core::mem::size_of::<DirectMapInstallContext>(),
+        )
+        || !transition_record_valid(
+            context.boot_map_context,
+            core::mem::size_of::<BootMapContextView>(),
+        )
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+
+    // SAFETY: all nested context and report records have validated extents.
+    let build_info = unsafe {
+        precondition_read::<AddressSpaceBuildInfo>(context.build_info)
+    };
+    let mut report = unsafe {
+        precondition_read::<ActivationReportView>(context.activation_report)
+    };
+    let direct_context = unsafe {
+        precondition_read::<DirectMapInstallContext>(context.direct_map_context)
+    };
+    let boot_context = unsafe {
+        precondition_read::<BootMapContextView>(context.boot_map_context)
+    };
+
+    if build_info.flags != ADDRESS_SPACE_BUILD_FLAGS_COMPLETE {
+        return ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE;
+    }
+    if report.flags
+        != (ACTIVATION_REPORT_VALID
+            | ACTIVATION_REPORT_ROOT_INACTIVE
+            | ACTIVATION_REPORT_TLB_FLUSH_REQUIRED)
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    if direct_context.flags != TRANSITION_DIRECT_CONTEXT_VALID
+        || direct_context.reserved != 0
+        || boot_context.flags != TRANSITION_BOOT_CONTEXT_VALID
+        || boot_context.reserved != 0
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+
+    if direct_context.page_allocator_info == 0
+        || direct_context.page_allocator_info != boot_context.page_allocator_info
+        || !transition_record_valid(
+            direct_context.page_allocator_info,
+            core::mem::size_of::<PageAllocatorInfo>(),
+        )
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR;
+    }
+
+    // SAFETY: the shared allocator record passed aligned-extent validation.
+    let allocator = unsafe {
+        precondition_read::<PageAllocatorInfo>(direct_context.page_allocator_info)
+    };
+    if allocator.flags != TRANSITION_ALLOCATOR_VALID
+        || allocator.free_range_count > allocator.free_range_capacity
+        || allocator.owner_count > allocator.owner_capacity
+        || allocator.free_range_capacity == 0
+        || allocator.owner_capacity == 0
+        || allocator.free_ranges_pointer == 0
+        || allocator.free_ranges_pointer & 7 != 0
+        || allocator.owners_pointer == 0
+        || allocator.owners_pointer & 7 != 0
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR;
+    }
+    let Some(accounted_pages) = allocator.free_pages.checked_add(allocator.owned_pages) else {
+        return ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR;
+    };
+    if accounted_pages != allocator.total_pages || allocator.generation == 0 {
+        return ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR;
+    }
+
+    if !transition_record_valid(
+        direct_context.install_info,
+        core::mem::size_of::<DirectMapInstallInfo>(),
+    ) || !transition_record_valid(
+        boot_context.install_info,
+        core::mem::size_of::<BootMapInstallInfoView>(),
+    ) {
+        return ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR;
+    }
+    // SAFETY: both installer records passed their aligned extent checks.
+    let direct_install = unsafe {
+        precondition_read::<DirectMapInstallInfo>(direct_context.install_info)
+    };
+    let boot_install = unsafe {
+        precondition_read::<BootMapInstallInfoView>(boot_context.install_info)
+    };
+
+    if direct_install.flags
+        != (DIRECT_MAP_INSTALL_INFO_VALID | DIRECT_MAP_INSTALL_INFO_BUILT_INACTIVE)
+        || direct_install.last_error != 0
+        || direct_install.reserved != 0
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR;
+    }
+    if direct_install.root_physical != report.root_physical
+        || direct_install.expected_4k_leaves != direct_install.committed_4k_leaves
+        || direct_install.expected_2m_leaves != direct_install.committed_2m_leaves
+        || direct_install.committed_bytes == 0
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE;
+    }
+    if direct_install.allocator_generation == 0
+        || direct_install.allocator_generation > allocator.generation
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR;
+    }
+
+    if boot_install.flags
+        != (TRANSITION_BOOT_INSTALL_VALID | TRANSITION_BOOT_INSTALL_BUILT_INACTIVE)
+        || boot_install.last_error != 0
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR;
+    }
+    if boot_install.plan_error != 0
+        || boot_install.root_physical != report.root_physical
+        || boot_install.expected_pages != boot_install.committed_pages
+        || boot_install.committed_bytes == 0
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE;
+    }
+    if boot_install.allocator_generation > allocator.generation
+        || build_info.sealed_generation != allocator.generation
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR;
+    }
+
+    report.allocator_generation = allocator.generation;
+    report.flags |= ACTIVATION_REPORT_ALLOCATOR_STABLE;
+    // SAFETY: the activation report passed writable aligned-extent validation.
+    unsafe {
+        core::ptr::write(
+            context.activation_report as *mut ActivationReportView,
+            report,
+        );
+    }
+    0
+}
+
+/// SysV64 adapter for final inactive-installer and allocator accounting.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn address_space_activation_validate_installer_accounting(
+    context: u64,
+) -> u32 {
+    // SAFETY: inner validation checks every nested record before reading it.
+    unsafe { prepare_activation_installer_accounting_inner(context) }
+}
+
 trait ActivationReportCurrentPlatform {
     fn validate_space_pair(&mut self, info: u64, context: u64) -> u32;
 }
@@ -4846,6 +5030,123 @@ mod tests {
             ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE
         );
     }
+
+    #[repr(align(8))]
+    struct AlignedActivationAccountingContext(AddressSpaceBuildContext);
+
+    #[test]
+    fn activation_installer_accounting_checks_both_budgets_and_final_allocator_generation() {
+        let mut allocator = PageAllocatorInfo {
+            flags: TRANSITION_ALLOCATOR_VALID,
+            free_range_count: 1,
+            free_range_capacity: 1,
+            owner_count: 1,
+            owner_capacity: 1,
+            total_pages: 2,
+            free_pages: 1,
+            owned_pages: 1,
+            free_ranges_pointer: 0x4000,
+            owners_pointer: 0x5000,
+            generation: 7,
+            ..PageAllocatorInfo::default()
+        };
+        let mut direct_install = DirectMapInstallInfo {
+            flags: DIRECT_MAP_INSTALL_INFO_VALID | DIRECT_MAP_INSTALL_INFO_BUILT_INACTIVE,
+            root_physical: 0x1000,
+            expected_4k_leaves: 2,
+            expected_2m_leaves: 1,
+            committed_4k_leaves: 2,
+            committed_2m_leaves: 1,
+            committed_bytes: 4 * PAGE_SIZE,
+            allocator_generation: 5,
+            ..DirectMapInstallInfo::default()
+        };
+        let mut boot_install = BootMapInstallInfoView {
+            flags: TRANSITION_BOOT_INSTALL_VALID | TRANSITION_BOOT_INSTALL_BUILT_INACTIVE,
+            root_physical: 0x1000,
+            expected_pages: 3,
+            committed_pages: 3,
+            committed_bytes: 3 * PAGE_SIZE,
+            allocator_generation: 6,
+            ..BootMapInstallInfoView::default()
+        };
+        let direct_context = DirectMapInstallContext {
+            page_allocator_info: &mut allocator as *mut PageAllocatorInfo as u64,
+            install_info: &mut direct_install as *mut DirectMapInstallInfo as u64,
+            flags: TRANSITION_DIRECT_CONTEXT_VALID,
+            ..DirectMapInstallContext::default()
+        };
+        let boot_context = BootMapContextView {
+            page_allocator_info: &allocator as *const PageAllocatorInfo as u64,
+            install_info: &mut boot_install as *mut BootMapInstallInfoView as u64,
+            flags: TRANSITION_BOOT_CONTEXT_VALID,
+            ..BootMapContextView::default()
+        };
+        let build_info = AddressSpaceBuildInfo {
+            flags: ADDRESS_SPACE_BUILD_FLAGS_COMPLETE,
+            root_physical: 0x1000,
+            sealed_generation: allocator.generation,
+            ..AddressSpaceBuildInfo::default()
+        };
+        let mut report = ActivationReportView {
+            flags: ACTIVATION_REPORT_VALID
+                | ACTIVATION_REPORT_ROOT_INACTIVE
+                | ACTIVATION_REPORT_TLB_FLUSH_REQUIRED,
+            root_physical: 0x1000,
+            ..ActivationReportView::default()
+        };
+        let context = AlignedActivationAccountingContext(AddressSpaceBuildContext {
+            direct_map_context: &direct_context as *const DirectMapInstallContext as u64,
+            boot_map_context: &boot_context as *const BootMapContextView as u64,
+            build_info: &build_info as *const AddressSpaceBuildInfo as u64,
+            activation_report: &mut report as *mut ActivationReportView as u64,
+            flags: ADDRESS_SPACE_BUILD_CONTEXT_VALID,
+            ..AddressSpaceBuildContext::default()
+        });
+        let address = &context.0 as *const AddressSpaceBuildContext as u64;
+
+        assert_eq!(
+            unsafe { prepare_activation_installer_accounting_inner(address) },
+            0
+        );
+        assert_eq!(report.allocator_generation, 7);
+        assert_ne!(report.flags & ACTIVATION_REPORT_ALLOCATOR_STABLE, 0);
+
+        direct_install.committed_4k_leaves = 1;
+        assert_eq!(
+            unsafe { prepare_activation_installer_accounting_inner(address) },
+            ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE
+        );
+        direct_install.committed_4k_leaves = 2;
+
+        boot_install.committed_pages = 2;
+        assert_eq!(
+            unsafe { prepare_activation_installer_accounting_inner(address) },
+            ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE
+        );
+        boot_install.committed_pages = 3;
+
+        boot_install.allocator_generation = 8;
+        assert_eq!(
+            unsafe { prepare_activation_installer_accounting_inner(address) },
+            ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR
+        );
+        boot_install.allocator_generation = 6;
+
+        allocator.free_range_count = 2;
+        assert_eq!(
+            unsafe { prepare_activation_installer_accounting_inner(address) },
+            ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR
+        );
+        allocator.free_range_count = 1;
+
+        allocator.free_pages = u64::MAX;
+        assert_eq!(
+            unsafe { prepare_activation_installer_accounting_inner(address) },
+            ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR
+        );
+    }
+
     #[test]
     fn activation_report_revalidation_checks_live_generations_and_inactive_root() {
         let target = PagingInfo {

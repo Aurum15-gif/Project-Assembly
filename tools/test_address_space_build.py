@@ -195,28 +195,31 @@ assert "GLOBAL address_space_build_prepare_activation" in ASM
 prepare = ASM[ASM.index("address_space_build_prepare_activation:"):]
 for token in (
     "ADDRESS_SPACE_ACTIVATION_REPORT_READY",
-    "DIRECT_MAP_INSTALL_CONTEXT.page_allocator_info",
-    "BOOT_MAP_CONTEXT.page_allocator_info",
-    "PAGE_ALLOCATOR_INFO.generation",
-    "PAGE_ALLOCATOR_INFO.free_pages",
-    "PAGE_ALLOCATOR_INFO.owned_pages",
-    "PAGE_ALLOCATOR_INFO.total_pages",
-    "BOOT_MAP_INSTALL_INFO.allocator_generation",
-    "BOOT_MAP_INSTALL_INFO.expected_pages",
-    "BOOT_MAP_INSTALL_INFO.committed_pages",
-    "DIRECT_MAP_INSTALL_INFO.expected_4k_leaves",
-    "DIRECT_MAP_INSTALL_INFO.committed_4k_leaves",
-    "DIRECT_MAP_INSTALL_INFO.expected_2m_leaves",
-    "DIRECT_MAP_INSTALL_INFO.committed_2m_leaves",
-    "ADDRESS_SPACE_BUILD_INFO.sealed_generation",
-    "PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED",
-    "PAGING_SPACE_INFO.pcid",
-    "PAGING_SPACE_CONTEXT.active_paging_info",
+    "call address_space_activation_validate_installer_accounting",
     "call address_space_build_verify_boot_mappings",
     "call paging_space_seal_for_activation",
     "ADDRESS_SPACE_ACTIVATION_CR3_FLUSH_PCID0",
 ):
     assert token in prepare, token
+accounting = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn prepare_activation_installer_accounting_inner", 1)[1].split(
+    "/// SysV64 adapter for final inactive-installer and allocator accounting", 1
+)[0]
+for token in (
+    "direct_context.page_allocator_info != boot_context.page_allocator_info",
+    "allocator.free_range_count > allocator.free_range_capacity",
+    "allocator.owner_count > allocator.owner_capacity",
+    "allocator.free_pages.checked_add(allocator.owned_pages)",
+    "direct_install.expected_4k_leaves != direct_install.committed_4k_leaves",
+    "direct_install.expected_2m_leaves != direct_install.committed_2m_leaves",
+    "boot_install.expected_pages != boot_install.committed_pages",
+    "direct_install.allocator_generation > allocator.generation",
+    "boot_install.allocator_generation > allocator.generation",
+    "build_info.sealed_generation != allocator.generation",
+    "report.allocator_generation = allocator.generation",
+    "report.flags |= ACTIVATION_REPORT_ALLOCATOR_STABLE",
+):
+    assert token in accounting, token
+assert "activation_installer_accounting_checks_both_budgets_and_final_allocator_generation" in ADDRESS_SPACE_BUILD_RUST
 assert "mov cr3" not in prepare.lower()
 assert "invlpg" not in prepare.lower()
 assert "ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR" in ABI
@@ -224,12 +227,12 @@ assert "ADDRESS_SPACE_BUILD_ERROR_ACTIVE_ROOT" in ABI
 assert "ADDRESS_SPACE_BUILD_ERROR_TLB_POLICY" in ABI
 assert "ADDRESS_SPACE_ACTIVATION_REPORT_size != 48" in ABI
 print("activation readiness gate: 14 structural checks passed")
-# The boot-map installer generation is a lower-bound baseline. The build seal
-# captures the final allocator generation after any later guarded table allocs.
-assert "cmp rdx, [rsp + 144]" in prepare
-assert "cmp rcx, [rsp + 144]" in prepare
-assert "ja .activation_allocator" in prepare
-assert "mov [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.allocator_generation], rax" in prepare
+# The final generation is published by the Rust installer-accounting validator;
+# the activation frame carries it across the lock/seal boundary for comparison.
+assert "mov rax, [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.allocator_generation]" in prepare
+assert "mov [rsp + 144], rax" in prepare
+assert "cmp rax, [rsp + 144]" in prepare
+assert "activation_installer_accounting_checks_both_budgets_and_final_allocator_generation" in ADDRESS_SPACE_BUILD_RUST
 precondition_capture = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn capture_transition_preconditions", 1)[1].split(
     "unsafe fn revalidate_transition_preconditions", 1
 )[0]

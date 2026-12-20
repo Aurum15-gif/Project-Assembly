@@ -110,7 +110,7 @@ canonical-entry, full-directory validation, name lookup and symlink-target
 reads are Rust.
 
 The address-space ledger owner callback is Rust. It checks allocator and
-user-image claims, LAPIC and NVMe pages, and boot-continuity ranges. The boot-continuity ledger chunker is Rust, including bounded page-count splitting, persistent owner-validator/cookie checks and per-request diagnostics. Iteration over the planned boot ranges and construction of each ledger request are Rust as well. The builder's pre-ledger first/last boot-range owner probes and persistent callback binding are Rust. The boot-map table-capacity preflight is Rust, including paging-depth matching, allocator-journal headroom and access-registry bounds. Activation-report reset and exact-READY detection are also Rust. Exact-READY generation and inactive-root revalidation are Rust as well. Fresh-root, PCID-0 and explicit-flush candidate eligibility is now Rust. The initial inactive-build cross-context, root and ledger preflight is Rust.
+user-image claims, LAPIC and NVMe pages, and boot-continuity ranges. The boot-continuity ledger chunker is Rust, including bounded page-count splitting, persistent owner-validator/cookie checks and per-request diagnostics. Iteration over the planned boot ranges and construction of each ledger request are Rust as well. The builder's pre-ledger first/last boot-range owner probes and persistent callback binding are Rust. The boot-map table-capacity preflight is Rust, including paging-depth matching, allocator-journal headroom and access-registry bounds. Activation-report reset and exact-READY detection are also Rust. Exact-READY generation and inactive-root revalidation are Rust as well. Fresh-root, PCID-0 and explicit-flush candidate eligibility is now Rust. Allocator consistency and direct/boot installer accounting checks immediately before rewalk are Rust. The initial inactive-build cross-context, root and ledger preflight is Rust.
 The transition-critical range verifier, live CPU paging-mode and segment-base
 verifier, GDT/TSS/IST/IDT continuity verifier, fatal exception dependency audit,
 boot-continuity mapping rewalk verifier, final direct-map rewalk verifier,
@@ -130,7 +130,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 5 | `kernel/mm/address_space_build.asm` | 568 |
+| 5 | `kernel/mm/address_space_build.asm` | 475 |
 | 8 | `kernel/cpu/ap_trampoline_resources.asm` | 3,946 |
 | 10 | `kernel/fs/ext4_namespace.asm` | 2,056 |
 | 11 | `kernel/elf64.asm` | 6,631 |
