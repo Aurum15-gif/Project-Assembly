@@ -218,11 +218,17 @@ class KernelStartupContractTests(unittest.TestCase):
         ):
             self.assertIn(token, allocator_rust)
 
-    def test_allocator_runtime_smoke_assertion_helpers_account_for_call_frame(self) -> None:
-        helpers = ALLOCATOR.split(".smoke_check_original_state:", 1)[1].split(".smoke_state_bad:", 1)[0]
-        self.assertIn("[rsp + SMOKE_LOCAL_FREE_PAGES + 8]", helpers)
-        self.assertIn("[rsp + SMOKE_LOCAL_OUTPUT + 8]", helpers)
-        self.assertIn("[rsp + SMOKE_LOCAL_OUTPUT + 8]", helpers)
+    def test_allocator_runtime_smoke_uses_rust_snapshot_helpers(self) -> None:
+        allocator_rust = (ROOT / "kernel/rust/src/mm/allocator_claim.rs").read_text(encoding="utf-8")
+        for token in (
+            "AllocatorSmokeSnapshot",
+            "smoke_snapshot_matches",
+            "smoke_allocated_state_matches",
+            "smoke_released_state_matches",
+            "smoke_last_owner_matches",
+            "page_allocator_runtime_smoke",
+        ):
+            self.assertIn(token, allocator_rust)
 
     def test_pre_handoff_startup_does_not_enable_interrupts_or_modify_paging_state(self) -> None:
         forbidden = (
