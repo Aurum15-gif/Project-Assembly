@@ -193,8 +193,11 @@ class LifecycleDispatcherContracts(unittest.TestCase):
         self.assertIn(".space_info:        resq 1", TEARDOWN_INC)
         self.assertIn(".space_context:     resq 1", TEARDOWN_INC)
         self.assertIn(".unmap_context:     resq 1", TEARDOWN_INC)
-        self.assertIn("PAGING_ROOT_SET_FINALIZE_CONTEXT.root_set", ROOT_SET_INC)
-        self.assertIn("PAGING_ROOT_SET_FINALIZE_CONTEXT.root_physical", ROOT_SET_INC)
+        finalize_context = ROOT_SET_INC.split(
+            "struc PAGING_ROOT_SET_FINALIZE_CONTEXT", 1
+        )[1].split("endstruc", 1)[0]
+        self.assertRegex(finalize_context, r"\.root_set:\s+resq 1")
+        self.assertRegex(finalize_context, r"\.root_physical:\s+resq 1")
         self.assertIn("PAGE_ACCESS_ERROR_NOT_FREE", PAGE_ACCESS_INC)
 
 if __name__ == "__main__":
