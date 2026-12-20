@@ -6026,6 +6026,18 @@ mod tests {
         assert_eq!(build_info.last_error, ADDRESS_SPACE_BUILD_ERROR_BOOT);
 
         reset(&mut build_info);
+        boot_install.root_physical = 0x2000;
+        platform = FakeInactiveBuildPlatform::default();
+        assert_eq!(
+            unsafe { inactive_build_inner(&mut platform, context_address) },
+            ADDRESS_SPACE_BUILD_ERROR_PARTIAL
+        );
+        assert_eq!(platform.calls, [1, 2, 3, 4]);
+        assert_ne!(build_info.flags & ADDRESS_SPACE_BUILD_FLAG_FAILED, 0);
+        assert_eq!(build_info.last_error, ADDRESS_SPACE_BUILD_ERROR_PARTIAL);
+        boot_install.root_physical = paging.root_physical;
+
+        reset(&mut build_info);
         direct_install.flags = 0;
         platform = FakeInactiveBuildPlatform::default();
         assert_eq!(
