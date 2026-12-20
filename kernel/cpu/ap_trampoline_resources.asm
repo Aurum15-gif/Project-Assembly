@@ -59,16 +59,15 @@ EXTERN ap_trampoline_resources_lifecycle_verify_unmap_page_state
 EXTERN ap_trampoline_resources_lifecycle_derive_unmap_page_target
 EXTERN ap_trampoline_resources_lifecycle_classify_unmap_page_transition
 EXTERN ap_trampoline_resources_lifecycle_invoke_map_verify_page
-EXTERN ap_trampoline_resources_lifecycle_classify_resource_operation_status
 EXTERN ap_trampoline_resources_lifecycle_classify_map_transaction_result
 EXTERN ap_trampoline_resources_lifecycle_select_map_action
 EXTERN ap_trampoline_resources_lifecycle_invoke_map_action
+EXTERN ap_trampoline_resources_lifecycle_invoke_allocate_action
 EXTERN ap_trampoline_resources_lifecycle_invoke_locked_resource_action
 EXTERN ap_trampoline_resources_lifecycle_dispatch_try_acquire_lock
 EXTERN ap_trampoline_resources_runtime_smoke_try_acquire_lock
 EXTERN ap_trampoline_resources_runtime_smoke_release_lock
 EXTERN ap_trampoline_resources_lifecycle_dispatch_release_lock
-EXTERN ap_trampoline_resources_lifecycle_verify_allocated_resource_ownership
 EXTERN paging_space_unmap_page
 EXTERN paging_root_set_finalize_retired
 EXTERN ap_trampoline_resources_init_validate_active_root
@@ -564,41 +563,20 @@ ap_trampoline_resources_lifecycle_dispatch:
 ; record is ALREADY only when both complete physical extents still have the
 ; exact AP owner identity.
 .life_dispatch_allocate:
-    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
-    cmp dword [rdi + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_EMPTY
-    je .life_dispatch_allocate_new
-    cmp dword [rdi + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_READY
-    jne .life_dispatch_fatal
-    call .life_dispatch_acquire
-    test eax, eax
-    jz .life_dispatch_retry
     mov rdi, rbx
-    mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
-    call ap_trampoline_resources_lifecycle_verify_allocated_resource_ownership
-    cmp eax, 1
-    jne .life_dispatch_alloc_owner_fail_locked
-    call .life_dispatch_release_lock
-    jmp .life_dispatch_already
-.life_dispatch_allocate_new:
-    call .life_dispatch_acquire
-    test eax, eax
-    jz .life_dispatch_retry
-    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
-    mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.request]
-    call ap_trampoline_resources_allocate
+    mov rsi, r12
+    call ap_trampoline_resources_lifecycle_invoke_allocate_action
     mov [rsp + 16], rax
-    call .life_dispatch_release_lock
-    mov edi, [rsp + 16]
-    mov esi, 1                    ; NO_SPACE is retryable for ALLOCATE
-    call ap_trampoline_resources_lifecycle_classify_resource_operation_status
-    cmp eax, 0
+    mov eax, [rsp + 16]
+    mov edx, [rsp + 20]
+    mov [rsp + 16], rdx
+    cmp eax, AP_TRAMPOLINE_LIFECYCLE_CALLBACK_DONE
     je .life_dispatch_done
-    cmp eax, 1
-    je .life_dispatch_retry
+    cmp eax, AP_TRAMPOLINE_LIFECYCLE_CALLBACK_ALREADY
+    je .life_dispatch_already
+    cmp eax, AP_TRAMPOLINE_LIFECYCLE_CALLBACK_RETRY
+    je .life_dispatch_retry_saved
     jmp .life_dispatch_fatal_saved
-.life_dispatch_alloc_owner_fail_locked:
-    call .life_dispatch_release_lock
-    jmp .life_dispatch_fatal
 
 ; MAP routes the durable map-journal state to its only legal recovery entry.
 ; LEDGERED is ALREADY only after every PTE is independently verified PRESENT.

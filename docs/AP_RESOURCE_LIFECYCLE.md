@@ -118,6 +118,12 @@ DONE/ALREADY advances only after phase-specific success postconditions pass;
 RETRY and UNCERTAIN preserve the pending operation and generation; FATAL
 marks the lifecycle failed.
 
+ALLOCATE now uses a Rust dispatcher adapter as well. It takes the same global
+IF=0 mutation lock, treats a READY record as ALREADY only when both exact
+physical owner extents are still present, and otherwise calls the unchanged
+allocator API for an EMPTY record. NO_SPACE remains retryable only on this
+allocation path.
+
 The BIND and INITIALIZE dispatcher paths now share a Rust invocation
 adapter. It acquires the global paging mutation lock with IF clear, calls the
 existing low-level operation with its unchanged SysV64 arguments, releases the

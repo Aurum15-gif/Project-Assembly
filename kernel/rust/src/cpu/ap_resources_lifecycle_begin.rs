@@ -255,6 +255,40 @@ fn classify_bind_result(result: u32) -> u32 {
     }
 }
 
+/// Classify the ALLOCATE phase after the shared mutation lock and owner proof.
+fn classify_allocate_dispatch_result(
+    record_state: u32,
+    owner_valid: u32,
+    operation_action: u32,
+    raw_result: u32,
+    lock_acquired: bool,
+    lock_released: bool,
+) -> u64 {
+    if !lock_acquired {
+        return packed_resource_callback_result(CALLBACK_RETRY, STATUS_LOCK);
+    }
+    if !lock_released {
+        return packed_resource_callback_result(CALLBACK_FATAL, STATUS_LOCK);
+    }
+
+    match record_state {
+        RECORD_READY if owner_valid == 1 => {
+            packed_resource_callback_result(CALLBACK_ALREADY, 0)
+        }
+        RECORD_READY => packed_resource_callback_result(CALLBACK_FATAL, STATUS_INVALID),
+        RECORD_EMPTY => match operation_action {
+            DISPATCH_RESOURCE_ACTION_COMPLETE => {
+                packed_resource_callback_result(CALLBACK_DONE, 0)
+            }
+            DISPATCH_RESOURCE_ACTION_RETRY => {
+                packed_resource_callback_result(CALLBACK_RETRY, raw_result)
+            }
+            _ => packed_resource_callback_result(CALLBACK_FATAL, raw_result),
+        },
+        _ => packed_resource_callback_result(CALLBACK_FATAL, STATUS_INVALID),
+    }
+}
+
 /// Pack a dispatcher callback outcome in EAX and its diagnostic in EDX.
 fn packed_resource_callback_result(outcome: u32, diagnostic: u32) -> u64 {
     (u64::from(diagnostic) << 32) | u64::from(outcome)
@@ -3685,7 +3719,7 @@ pub unsafe fn lifecycle_step(lifecycle: u64, context: u64) -> u32 {
 
 #[cfg(not(test))]
 mod kernel {
-    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, classify_bind_result, classify_resource_operation_status, classify_locked_resource_callback_result, dispatch_try_acquire_lock, dispatch_release_lock, lifecycle_step, select_map_dispatch_action, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_map_completion_pages, classify_release_extent, verify_destroyed_space_state, classify_teardown_status, verify_allocated_resource_ownership, dispatch_interrupts_disabled, dispatch_try_acquire_lock, dispatch_release_lock, classify_bind_result, classify_resource_operation_status, classify_map_transaction_result, classify_root_retire_failure, release_ap_owned_extent, verify_retiring_root_inventory, classify_unmap_page_transition, verify_mapping_ledger_page, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions, verify_root_absent_from_inventory, verify_step_context_snapshot, invoke_launch_state_proof};
+    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, classify_bind_result, classify_resource_operation_status, classify_locked_resource_callback_result, classify_allocate_dispatch_result, dispatch_try_acquire_lock, dispatch_release_lock, lifecycle_step, select_map_dispatch_action, verify_allocated_resource_ownership, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_map_completion_pages, classify_release_extent, verify_destroyed_space_state, classify_teardown_status, verify_allocated_resource_ownership, dispatch_interrupts_disabled, dispatch_try_acquire_lock, dispatch_release_lock, classify_bind_result, classify_resource_operation_status, classify_map_transaction_result, classify_root_retire_failure, release_ap_owned_extent, verify_retiring_root_inventory, classify_unmap_page_transition, verify_mapping_ledger_page, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions, verify_root_absent_from_inventory, verify_step_context_snapshot, invoke_launch_state_proof};
 
     /// Execute one durable lifecycle step through the Rust coordinator.
     ///
@@ -3938,6 +3972,92 @@ mod kernel {
             raw_status,
             true,
             lock_released,
+        )
+    }
+
+    /// Run ALLOCATE under the shared IF=0 mutation lock, preserving exact
+    /// owner-ledger idempotence and the retryable NO_SPACE result.
+    ///
+    /// # Safety
+    /// The dispatcher adapter, lifecycle and child records remain resident and
+    /// stable. The full dispatch-adapter preflight must have passed.
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_invoke_allocate_action(
+        lifecycle: u64,
+        adapter: u64,
+    ) -> u64 {
+        if lifecycle == 0
+            || lifecycle & 15 != 0
+            || lifecycle.checked_add(LIFE_SIZE).is_none()
+            || adapter == 0
+            || adapter & 15 != 0
+            || adapter.checked_add(DISPATCH_ADAPTER_SIZE).is_none()
+            || !ranges_disjoint(lifecycle, LIFE_SIZE, adapter, DISPATCH_ADAPTER_SIZE)
+        {
+            return packed_resource_callback_result(CALLBACK_FATAL, STATUS_INVALID);
+        }
+
+        // SAFETY: the complete lifecycle and adapter extents are checked. The
+        // adapter preflight validated the nested records before dispatch.
+        let (record, request) = unsafe {
+            (
+                r64(adapter + dispatch_adapter::RESOURCE_RECORD),
+                r64(adapter + dispatch_adapter::REQUEST),
+            )
+        };
+        if record == 0
+            || record & 15 != 0
+            || record.checked_add(RECORD_SIZE).is_none()
+            || request == 0
+            || request & 15 != 0
+            || request.checked_add(REQUEST_SIZE).is_none()
+            || !ranges_disjoint(lifecycle, LIFE_SIZE, record, RECORD_SIZE)
+            || !ranges_disjoint(lifecycle, LIFE_SIZE, request, REQUEST_SIZE)
+            || !ranges_disjoint(record, RECORD_SIZE, request, REQUEST_SIZE)
+        {
+            return packed_resource_callback_result(CALLBACK_FATAL, STATUS_INVALID);
+        }
+
+        // SAFETY: the resource record has a complete aligned extent.
+        let record_state = unsafe { r32(record + record::STATE) };
+        if record_state != RECORD_EMPTY && record_state != RECORD_READY {
+            return packed_resource_callback_result(CALLBACK_FATAL, STATUS_INVALID);
+        }
+
+        let mut lock_owned = 0u64;
+        let lock_flag_address = core::ptr::addr_of_mut!(lock_owned) as u64;
+        // SAFETY: this local slot is live, writable and 8-byte aligned.
+        if unsafe { dispatch_try_acquire_lock(lock_flag_address) } != 1 {
+            return classify_allocate_dispatch_result(
+                record_state, 0, DISPATCH_RESOURCE_ACTION_RETRY, STATUS_LOCK, false, true,
+            );
+        }
+
+        let (owner_valid, raw_result, action) = if record_state == RECORD_READY {
+            // SAFETY: the global paging/allocator lock is held and all child
+            // metadata was validated by dispatcher preflight.
+            let valid = unsafe { verify_allocated_resource_ownership(lifecycle, record) };
+            (valid, 0u32, DISPATCH_RESOURCE_ACTION_COMPLETE)
+        } else {
+            unsafe extern "sysv64" {
+                fn ap_trampoline_resources_allocate(record: u64, request: u64) -> u64;
+            }
+            // SAFETY: the existing allocation API receives its unchanged ABI
+            // arguments while the BSP owns the IF=0 mutation lock.
+            let raw = unsafe { ap_trampoline_resources_allocate(record, request) } as u32;
+            let action = classify_resource_operation_status(raw, 1);
+            (0, raw, action)
+        };
+
+        // SAFETY: release uses the same ownership slot successfully acquired above.
+        let released = unsafe { dispatch_release_lock(lock_flag_address) } == 1;
+        classify_allocate_dispatch_result(
+            record_state,
+            owner_valid,
+            action,
+            raw_result,
+            true,
+            released,
         )
     }
 
@@ -6175,6 +6295,53 @@ mod tests {
                 DISPATCH_ROOT_RETIRE_ACTION_FATAL
             );
         }
+    }
+
+    #[test]
+    fn allocate_dispatch_reconciles_ready_owner_exactness_and_empty_state() {
+        let ready = classify_allocate_dispatch_result(
+            RECORD_READY, 1, DISPATCH_RESOURCE_ACTION_COMPLETE, 0, true, true,
+        );
+        assert_eq!(ready as u32, CALLBACK_ALREADY);
+        assert_eq!((ready >> 32) as u32, 0);
+
+        let owner_mismatch = classify_allocate_dispatch_result(
+            RECORD_READY, 0, DISPATCH_RESOURCE_ACTION_COMPLETE, 0, true, true,
+        );
+        assert_eq!(owner_mismatch as u32, CALLBACK_FATAL);
+        assert_eq!((owner_mismatch >> 32) as u32, STATUS_INVALID);
+
+        let allocated = classify_allocate_dispatch_result(
+            RECORD_EMPTY, 0, DISPATCH_RESOURCE_ACTION_COMPLETE, 0, true, true,
+        );
+        assert_eq!(allocated as u32, CALLBACK_DONE);
+
+        let no_space = classify_allocate_dispatch_result(
+            RECORD_EMPTY, 0, DISPATCH_RESOURCE_ACTION_RETRY, 5, true, true,
+        );
+        assert_eq!(no_space as u32, CALLBACK_RETRY);
+        assert_eq!((no_space >> 32) as u32, 5);
+
+        let malformed = classify_allocate_dispatch_result(
+            9, 0, DISPATCH_RESOURCE_ACTION_FATAL, 17, true, true,
+        );
+        assert_eq!(malformed as u32, CALLBACK_FATAL);
+        assert_eq!((malformed >> 32) as u32, STATUS_INVALID);
+    }
+
+    #[test]
+    fn allocate_dispatch_preserves_lock_retry_and_unlock_failure() {
+        let busy = classify_allocate_dispatch_result(
+            RECORD_EMPTY, 0, DISPATCH_RESOURCE_ACTION_COMPLETE, 0, false, true,
+        );
+        assert_eq!(busy as u32, CALLBACK_RETRY);
+        assert_eq!((busy >> 32) as u32, STATUS_LOCK);
+
+        let unlock_failed = classify_allocate_dispatch_result(
+            RECORD_EMPTY, 0, DISPATCH_RESOURCE_ACTION_COMPLETE, 0, true, false,
+        );
+        assert_eq!(unlock_failed as u32, CALLBACK_FATAL);
+        assert_eq!((unlock_failed >> 32) as u32, STATUS_LOCK);
     }
 
     #[test]

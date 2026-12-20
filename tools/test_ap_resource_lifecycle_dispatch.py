@@ -122,8 +122,20 @@ class LifecycleDispatcherContracts(unittest.TestCase):
         self.assertNotIn("call paging_global_lock_release", ASM)
 
     def test_allocate_bind_and_initialize_use_existing_low_level_apis(self):
-        self.assertIn("call ap_trampoline_resources_allocate", DISPATCH)
+        self.assertNotIn("call ap_trampoline_resources_allocate", DISPATCH)
         self.assertNotIn("call ap_trampoline_resources_bind", DISPATCH)
+        self.assertNotIn("call ap_trampoline_resources_initialize", DISPATCH)
+        self.assertIn(
+            'pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_invoke_allocate_action',
+            LIFECYCLE_RUST,
+        )
+        self.assertIn("verify_allocated_resource_ownership(lifecycle, record)", LIFECYCLE_RUST)
+        self.assertIn("classify_allocate_dispatch_result(", LIFECYCLE_RUST)
+        self.assertIn(
+            "allocate_dispatch_reconciles_ready_owner_exactness_and_empty_state",
+            LIFECYCLE_RUST,
+        )
+        self.assertIn("allocate_dispatch_preserves_lock_retry_and_unlock_failure", LIFECYCLE_RUST)
         self.assertNotIn("call ap_trampoline_resources_initialize", DISPATCH)
         self.assertIn(
             'pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_invoke_locked_resource_action',
