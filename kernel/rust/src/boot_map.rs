@@ -156,6 +156,86 @@ pub unsafe extern "sysv64" fn boot_map_descriptor_find(
     0
 }
 
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct BootMapRange {
+    base: u64,
+    length: u64,
+    map_flags: u32,
+    owner_id: u32,
+}
+
+const _: () = assert!(size_of::<BootMapRange>() == 24);
+
+const BOOT_MAP_OWNER_FRAMEBUFFER: u32 = 0x4652_4246;
+const PAGING_MAP_FLAG_WRITE: u32 = 1 << 0;
+const PAGING_MAP_FLAG_NX: u32 = 1 << 2;
+const PAGING_MAP_FLAG_PWT: u32 = 1 << 4;
+const PAGING_MAP_FLAG_PCD: u32 = 1 << 5;
+const PAGING_MAP_FLAG_CACHE_MASK: u32 = PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD;
+
+/// Validate that one requested identity-map page belongs to its approved range.
+///
+/// The framebuffer is the only accepted UC mapping and must use exactly
+/// WRITE|NX|PWT|PCD. Other boot-continuity ranges use PAT index zero and may
+/// carry only WRITE and NX.
+///
+/// # Safety
+/// If nonzero and aligned, range must point to a readable, stable
+/// BootMapRange record for the duration of the call.
+#[no_mangle]
+pub unsafe extern "sysv64" fn boot_map_target_validate(
+    physical_page: u64,
+    owner: u32,
+    map_flags: u32,
+    range: u64,
+) -> u32 {
+    if range == 0 || range & 7 != 0 {
+        return 0;
+    }
+
+    // SAFETY: The caller guarantees that an aligned range record remains readable.
+    let row = unsafe { (range as *const BootMapRange).read() };
+    if owner != row.owner_id || map_flags != row.map_flags {
+        return 0;
+    }
+
+    if owner == BOOT_MAP_OWNER_FRAMEBUFFER {
+        let framebuffer_flags = PAGING_MAP_FLAG_WRITE
+            | PAGING_MAP_FLAG_NX
+            | PAGING_MAP_FLAG_PWT
+            | PAGING_MAP_FLAG_PCD;
+        if map_flags != framebuffer_flags {
+            return 0;
+        }
+    } else if map_flags & PAGING_MAP_FLAG_CACHE_MASK != 0
+        || map_flags & !(PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX) != 0
+    {
+        return 0;
+    }
+
+    if row.base & (PAGE_SIZE - 1) != 0 || row.length == 0
+        || physical_page & (PAGE_SIZE - 1) != 0
+    {
+        return 0;
+    }
+    let Some(range_end) = row.base.checked_add(row.length) else {
+        return 0;
+    };
+    if physical_page < row.base {
+        return 0;
+    }
+    let Some(page_end) = physical_page.checked_add(PAGE_SIZE) else {
+        return 0;
+    };
+    if page_end > range_end {
+        return 0;
+    }
+
+    1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,6 +247,111 @@ mod tests {
         // SAFETY: This test is the only caller of the exported lookup and
         // serializes all reads and writes of its diagnostic cells.
         unsafe { address.read_volatile() }
+    }
+
+    #[test]
+    fn target_validation_enforces_page_ownership_and_cache_policy() {
+        let normal = BootMapRange {
+            base: 0x1000,
+            length: 0x3000,
+            map_flags: PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX,
+            owner_id: 0x4B54_4558,
+        };
+        let normal_ptr = &normal as *const BootMapRange as u64;
+        let allowed = unsafe {
+            boot_map_target_validate(
+                0x2000, normal.owner_id, normal.map_flags, normal_ptr,
+            )
+        };
+        assert_eq!(allowed, 1);
+
+        let wrong_owner = unsafe {
+            boot_map_target_validate(0x2000, 0x4B52_4F44, normal.map_flags, normal_ptr)
+        };
+        let wrong_flags = unsafe {
+            boot_map_target_validate(0x2000, normal.owner_id, PAGING_MAP_FLAG_WRITE, normal_ptr)
+        };
+        let user_mapping = unsafe {
+            boot_map_target_validate(
+                0x2000, normal.owner_id, normal.map_flags | (1 << 1), normal_ptr,
+            )
+        };
+        let unaligned_page = unsafe {
+            boot_map_target_validate(0x2001, normal.owner_id, normal.map_flags, normal_ptr)
+        };
+        let beyond_range = unsafe {
+            boot_map_target_validate(0x4000, normal.owner_id, normal.map_flags, normal_ptr)
+        };
+        assert_eq!(wrong_owner, 0);
+        assert_eq!(wrong_flags, 0);
+        assert_eq!(user_mapping, 0);
+        assert_eq!(unaligned_page, 0);
+        assert_eq!(beyond_range, 0);
+        assert_eq!(unsafe { boot_map_target_validate(0x2000, normal.owner_id, normal.map_flags, 0) }, 0);
+        assert_eq!(unsafe { boot_map_target_validate(0x2000, normal.owner_id, normal.map_flags, normal_ptr + 1) }, 0);
+
+        let framebuffer_flags = PAGING_MAP_FLAG_WRITE
+            | PAGING_MAP_FLAG_NX
+            | PAGING_MAP_FLAG_PWT
+            | PAGING_MAP_FLAG_PCD;
+        let framebuffer = BootMapRange {
+            base: 0xE000_0000,
+            length: 0x20_0000,
+            map_flags: framebuffer_flags,
+            owner_id: BOOT_MAP_OWNER_FRAMEBUFFER,
+        };
+        let framebuffer_ptr = &framebuffer as *const BootMapRange as u64;
+        assert_eq!(
+            unsafe {
+                boot_map_target_validate(
+                    0xE000_1000,
+                    framebuffer.owner_id,
+                    framebuffer.map_flags,
+                    framebuffer_ptr,
+                )
+            },
+            1
+        );
+        assert_eq!(
+            unsafe {
+                boot_map_target_validate(
+                    0xE000_1000,
+                    framebuffer.owner_id,
+                    framebuffer_flags & !PAGING_MAP_FLAG_PCD,
+                    framebuffer_ptr,
+                )
+            },
+            0
+        );
+
+        let empty = BootMapRange { length: 0, ..normal };
+        assert_eq!(
+            unsafe {
+                boot_map_target_validate(
+                    0x2000,
+                    empty.owner_id,
+                    empty.map_flags,
+                    &empty as *const BootMapRange as u64,
+                )
+            },
+            0
+        );
+        let overflowing = BootMapRange {
+            base: u64::MAX - PAGE_SIZE + 1,
+            length: PAGE_SIZE,
+            ..normal
+        };
+        assert_eq!(
+            unsafe {
+                boot_map_target_validate(
+                    overflowing.base,
+                    overflowing.owner_id,
+                    overflowing.map_flags,
+                    &overflowing as *const BootMapRange as u64,
+                )
+            },
+            0
+        );
     }
 
     #[test]
