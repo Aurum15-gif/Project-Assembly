@@ -1780,7 +1780,7 @@ class ProcessStartTests(unittest.TestCase):
 
 
 class ScriptInterpreterTests(unittest.TestCase):
-    """M472: #! lines parsed as Linux's binfmt_script parses them."""
+    """The #! interpreter line follows Linux binfmt_script rules."""
 
     def parsed(self, data: bytes):
         return parse_script_interpreter(data)
