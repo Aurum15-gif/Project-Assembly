@@ -1,6 +1,7 @@
 """Resolve paths in one snapshot with the model and the kernel's Rust lookup."""
 
 import ctypes as c
+import struct
 import unittest
 
 from ext4_model import (ext4_build_namespace, ext4_namespace_lookup,
