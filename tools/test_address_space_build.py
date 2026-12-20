@@ -302,6 +302,22 @@ for label in (
 # Reset non-ready activation reports in Rust; retain exact READY snapshots.
 assert "EXTERN address_space_activation_report_prepare" in ASM
 assert "call address_space_activation_report_prepare" in ASM
+# Fresh-root and PCID-0 eligibility is checked by the Rust candidate preflight.
+assert "EXTERN address_space_activation_prepare_candidate_root" in ASM
+assert "call address_space_activation_prepare_candidate_root" in ASM
+candidate = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn prepare_activation_candidate_root_inner", 1)[1].split(
+    "/// SysV64 candidate-root preflight used by activation orchestration", 1
+)[0]
+for token in (
+    "PAGING_SPACE_FLAG_VALID", "PAGING_SPACE_FLAG_SEALED",
+    "PAGING_SPACE_FLAG_EVER_ACTIVATED", "PAGING_SPACE_FLAG_RETIRING",
+    "PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED", "space_info.pcid != 0",
+    "space_context.target_paging_info", "space_context.active_paging_info",
+    "target.root_physical != build_info.root_physical",
+    "report.flags |= ACTIVATION_REPORT_ROOT_INACTIVE",
+):
+    assert token in candidate, token
+assert "activation_candidate_preflight_checks_seal_pcid_and_active_root_policy" in ADDRESS_SPACE_BUILD_RUST
 report_prepare = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn prepare_activation_report_inner", 1)[1].split(
     "/// SysV64 report-preparation helper", 1
 )[0]

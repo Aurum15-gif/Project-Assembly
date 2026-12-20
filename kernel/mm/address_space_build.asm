@@ -22,6 +22,7 @@ EXTERN boot_map_install
 EXTERN address_space_build_verify_transition_state
 EXTERN address_space_activation_report_prepare
 EXTERN address_space_activation_report_revalidate
+EXTERN address_space_activation_prepare_candidate_root
 EXTERN address_space_transition_verify_range
 EXTERN address_space_build_verify_cpu_state
 EXTERN address_space_build_verify_descriptor_state
@@ -326,48 +327,21 @@ address_space_build_prepare_activation:
     jnz .activation_no_record
     mov dword [rel address_space_activation_stage_record], 1
 
-    ; The build seal, not a mere successful installer return, is required.
-    mov eax, [rbp + ADDRESS_SPACE_BUILD_INFO.flags]
-    cmp eax, (ADDRESS_SPACE_BUILD_FLAG_VALID | ADDRESS_SPACE_BUILD_FLAG_STARTED | ADDRESS_SPACE_BUILD_FLAG_DIRECT_OK | ADDRESS_SPACE_BUILD_FLAG_BOOT_OK | ADDRESS_SPACE_BUILD_FLAG_SEALED | ADDRESS_SPACE_BUILD_FLAG_LEDGER_OK)
-    jne .activation_incomplete
-
+    ; Rust validates the sealed build and fresh inactive PCID-0 candidate.
+    mov rdi, rbx
+    call address_space_activation_prepare_candidate_root
+    test eax, eax
+    jz .activation_candidate_root_ready
+    cmp eax, ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE
+    je .activation_incomplete
+    cmp eax, ADDRESS_SPACE_BUILD_ERROR_ACTIVE_ROOT
+    je .activation_active_root
+    cmp eax, ADDRESS_SPACE_BUILD_ERROR_TLB_POLICY
+    je .activation_tlb_policy
+    jmp .activation_bad_context
+.activation_candidate_root_ready:
     mov r14, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.paging_space_info]
     mov r13, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.paging_space_context]
-    test r14, r14
-    jz .activation_bad_context
-    test r13, r13
-    jz .activation_bad_context
-    test r14, 7
-    jnz .activation_bad_context
-    test r13, 7
-    jnz .activation_bad_context
-
-    ; Verify this is a fresh PCID-0 candidate root with an explicit flush
-    ; requirement. The actual active-root comparison is repeated by the seal.
-    mov eax, [r14 + PAGING_SPACE_INFO.flags]
-    test eax, PAGING_SPACE_FLAG_VALID
-    jz .activation_incomplete
-    test eax, (PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED | PAGING_SPACE_FLAG_RETIRING)
-    jnz .activation_active_root
-    test eax, PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED
-    jz .activation_tlb_policy
-    cmp dword [r14 + PAGING_SPACE_INFO.pcid], 0
-    jne .activation_tlb_policy
-    mov rax, [r13 + PAGING_SPACE_CONTEXT.target_paging_info]
-    test rax, rax
-    jz .activation_bad_context
-    test rax, 7
-    jnz .activation_bad_context
-    cmp rax, [r13 + PAGING_SPACE_CONTEXT.active_paging_info]
-    je .activation_active_root
-    mov rdx, [rax + PAGING_INFO.root_physical]
-    cmp rdx, [r14 + PAGING_SPACE_INFO.root_physical]
-    jne .activation_incomplete
-    cmp rdx, [rbp + ADDRESS_SPACE_BUILD_INFO.root_physical]
-    jne .activation_incomplete
-    mov [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.root_physical], rdx
-    or dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.flags], ADDRESS_SPACE_ACTIVATION_REPORT_ROOT_INACTIVE | ADDRESS_SPACE_ACTIVATION_REPORT_TLB_FLUSH_REQUIRED
-
     ; Both installers must reference exactly the same allocator. Its current
     ; generation must equal the final build seal; the boot-map commit generation
     ; is an earlier lower bound, not a prohibition on later guarded allocations.

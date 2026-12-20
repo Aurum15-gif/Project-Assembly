@@ -33,7 +33,8 @@ use crate::paging_flags::{
 use crate::mm::records::{
     PagingInfo, PagingResult, PagingRootDescriptor, PagingRootSetInfo,
     PagingSpaceContext, PagingSpaceInfo, PAGING_FLAG_VALID,
-    PAGING_ROOT_SET_MAX_ROOTS, PAGING_SPACE_FLAG_SEALED, PAGING_SPACE_FLAG_VALID,
+    PAGING_ROOT_SET_MAX_ROOTS, PAGING_SPACE_FLAG_EVER_ACTIVATED,
+    PAGING_SPACE_FLAG_SEALED, PAGING_SPACE_FLAG_VALID,
     PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED, PAGING_RESULT_NO_EXECUTE,
     PAGING_RESULT_PRESENT, PAGING_RESULT_USER, PAGING_RESULT_WRITABLE,
 };
@@ -473,6 +474,107 @@ trait TransitionPreconditionsPlatform: TransitionDescriptorPlatform {
     fn verify_fault_path(&mut self, context: u64, state: u64) -> u32;
 }
 
+/// Validate a fresh PCID-0 candidate root and publish its inactive-root report bits.
+///
+/// The candidate must be unsealed, never activated, non-retiring, and explicitly
+/// require a PCID-0 CR3 flush. Its root must match both the build and space records.
+///
+/// # Safety
+/// The build, paging-space, paging and activation-report records must remain
+/// resident and stable for the duration of validation.
+unsafe fn prepare_activation_candidate_root_inner(context_address: u64) -> u32 {
+    if !transition_record_valid(
+        context_address,
+        core::mem::size_of::<AddressSpaceBuildContext>(),
+    ) {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    // SAFETY: the aligned build context passed a complete-extent check.
+    let context = unsafe {
+        precondition_read::<AddressSpaceBuildContext>(context_address)
+    };
+    if context.flags != ADDRESS_SPACE_BUILD_CONTEXT_VALID || context.reserved != 0
+        || !transition_record_valid(context.build_info, core::mem::size_of::<AddressSpaceBuildInfo>())
+        || !transition_record_valid(context.activation_report, core::mem::size_of::<ActivationReportView>())
+        || !transition_record_valid(context.paging_space_info, core::mem::size_of::<PagingSpaceInfo>())
+        || !transition_record_valid(context.paging_space_context, core::mem::size_of::<PagingSpaceContext>())
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+
+    // SAFETY: all four nested records passed aligned extent validation.
+    let build_info = unsafe {
+        precondition_read::<AddressSpaceBuildInfo>(context.build_info)
+    };
+    let mut report = unsafe {
+        precondition_read::<ActivationReportView>(context.activation_report)
+    };
+    let space_info = unsafe {
+        precondition_read::<PagingSpaceInfo>(context.paging_space_info)
+    };
+    let space_context = unsafe {
+        precondition_read::<PagingSpaceContext>(context.paging_space_context)
+    };
+    if build_info.flags != ADDRESS_SPACE_BUILD_FLAGS_COMPLETE {
+        return ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE;
+    }
+    if space_info.flags & PAGING_SPACE_FLAG_VALID == 0 {
+        return ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE;
+    }
+    if space_info.flags & (PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED | PAGING_SPACE_FLAG_RETIRING) != 0 {
+        return ADDRESS_SPACE_BUILD_ERROR_ACTIVE_ROOT;
+    }
+    if space_info.flags & PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED == 0 || space_info.pcid != 0 {
+        return ADDRESS_SPACE_BUILD_ERROR_TLB_POLICY;
+    }
+    if report.flags != ACTIVATION_REPORT_VALID
+        || space_context.flags != PAGING_SPACE_CONTEXT_VALID
+        || space_context.reserved != 0
+        || !transition_record_valid(space_context.target_paging_info, core::mem::size_of::<PagingInfo>())
+        || !transition_record_valid(space_context.active_paging_info, core::mem::size_of::<PagingInfo>())
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    if space_context.target_paging_info == space_context.active_paging_info {
+        return ADDRESS_SPACE_BUILD_ERROR_ACTIVE_ROOT;
+    }
+    // SAFETY: both paging records passed alignment and full-extent validation.
+    let target = unsafe {
+        precondition_read::<PagingInfo>(space_context.target_paging_info)
+    };
+    let active = unsafe {
+        precondition_read::<PagingInfo>(space_context.active_paging_info)
+    };
+    if target.flags & PAGING_FLAG_VALID == 0 || active.flags & PAGING_FLAG_VALID == 0 {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    if target.root_physical == active.root_physical {
+        return ADDRESS_SPACE_BUILD_ERROR_ACTIVE_ROOT;
+    }
+    if target.root_physical != space_info.root_physical
+        || target.root_physical != build_info.root_physical
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE;
+    }
+
+    report.root_physical = target.root_physical;
+    report.flags |= ACTIVATION_REPORT_ROOT_INACTIVE | ACTIVATION_REPORT_TLB_FLUSH_REQUIRED;
+    // SAFETY: the activation-report record passed writable extent validation.
+    unsafe {
+        core::ptr::write(context.activation_report as *mut ActivationReportView, report);
+    }
+    0
+}
+
+/// SysV64 candidate-root preflight used by activation orchestration.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn address_space_activation_prepare_candidate_root(
+    context: u64,
+) -> u32 {
+    // SAFETY: inner routine validates the context and every referenced record.
+    unsafe { prepare_activation_candidate_root_inner(context) }
+}
 trait ActivationReportCurrentPlatform {
     fn validate_space_pair(&mut self, info: u64, context: u64) -> u32;
 }
@@ -950,6 +1052,7 @@ const ADDRESS_SPACE_BUILD_FLAGS_COMPLETE: u32 =
         | ADDRESS_SPACE_BUILD_FLAG_LEDGER_OK;
 const ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE: u32 = 6;
 const ADDRESS_SPACE_BUILD_ERROR_ACTIVE_ROOT: u32 = 12;
+const ADDRESS_SPACE_BUILD_ERROR_TLB_POLICY: u32 = 13;
 const ACTIVATION_REPORT_VALID: u32 = 1 << 0;
 const ACTIVATION_REPORT_READY: u32 = 1 << 1;
 const ACTIVATION_REPORT_LEDGER_SEALED: u32 = 1 << 2;
@@ -4656,6 +4759,93 @@ mod tests {
     #[repr(align(8))]
     struct AlignedActivationReportContext(AddressSpaceBuildContext);
 
+    #[repr(align(8))]
+    struct AlignedActivationCandidateContext(AddressSpaceBuildContext);
+
+    #[test]
+    fn activation_candidate_preflight_checks_seal_pcid_and_active_root_policy() {
+        let mut target = PagingInfo {
+            flags: PAGING_FLAG_VALID,
+            root_physical: 0x1000,
+            ..PagingInfo::default()
+        };
+        let active = PagingInfo {
+            flags: PAGING_FLAG_VALID,
+            root_physical: 0x2000,
+            ..PagingInfo::default()
+        };
+        let mut build_info = AddressSpaceBuildInfo {
+            flags: ADDRESS_SPACE_BUILD_FLAGS_COMPLETE,
+            root_physical: target.root_physical,
+            ..AddressSpaceBuildInfo::default()
+        };
+        let mut space_info = PagingSpaceInfo {
+            flags: PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED,
+            root_physical: target.root_physical,
+            pcid: 0,
+            ..PagingSpaceInfo::default()
+        };
+        let space_context = PagingSpaceContext {
+            target_paging_info: &mut target as *mut PagingInfo as u64,
+            active_paging_info: &active as *const PagingInfo as u64,
+            flags: PAGING_SPACE_CONTEXT_VALID,
+            ..PagingSpaceContext::default()
+        };
+        let mut report = ActivationReportView {
+            flags: ACTIVATION_REPORT_VALID,
+            ..ActivationReportView::default()
+        };
+        let context = AlignedActivationCandidateContext(AddressSpaceBuildContext {
+            build_info: &mut build_info as *mut AddressSpaceBuildInfo as u64,
+            activation_report: &mut report as *mut ActivationReportView as u64,
+            paging_space_info: &mut space_info as *mut PagingSpaceInfo as u64,
+            paging_space_context: &space_context as *const PagingSpaceContext as u64,
+            flags: ADDRESS_SPACE_BUILD_CONTEXT_VALID,
+            ..AddressSpaceBuildContext::default()
+        });
+        let address = &context.0 as *const AddressSpaceBuildContext as u64;
+
+        assert_eq!(unsafe { prepare_activation_candidate_root_inner(address) }, 0);
+        assert_eq!(report.root_physical, 0x1000);
+        assert_eq!(
+            report.flags,
+            ACTIVATION_REPORT_VALID | ACTIVATION_REPORT_ROOT_INACTIVE | ACTIVATION_REPORT_TLB_FLUSH_REQUIRED
+        );
+
+        space_info.flags |= PAGING_SPACE_FLAG_SEALED;
+        assert_eq!(
+            unsafe { prepare_activation_candidate_root_inner(address) },
+            ADDRESS_SPACE_BUILD_ERROR_ACTIVE_ROOT
+        );
+        space_info.flags = PAGING_SPACE_FLAG_VALID;
+        assert_eq!(
+            unsafe { prepare_activation_candidate_root_inner(address) },
+            ADDRESS_SPACE_BUILD_ERROR_TLB_POLICY
+        );
+        space_info.flags = PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED;
+        space_info.pcid = 1;
+        assert_eq!(
+            unsafe { prepare_activation_candidate_root_inner(address) },
+            ADDRESS_SPACE_BUILD_ERROR_TLB_POLICY
+        );
+        space_info.pcid = 0;
+        target.root_physical = 0x3000;
+        assert_eq!(
+            unsafe { prepare_activation_candidate_root_inner(address) },
+            ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE
+        );
+        target.root_physical = active.root_physical;
+        assert_eq!(
+            unsafe { prepare_activation_candidate_root_inner(address) },
+            ADDRESS_SPACE_BUILD_ERROR_ACTIVE_ROOT
+        );
+        build_info.flags = ADDRESS_SPACE_BUILD_FLAG_VALID;
+        target.root_physical = 0x1000;
+        assert_eq!(
+            unsafe { prepare_activation_candidate_root_inner(address) },
+            ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE
+        );
+    }
     #[test]
     fn activation_report_revalidation_checks_live_generations_and_inactive_root() {
         let target = PagingInfo {
