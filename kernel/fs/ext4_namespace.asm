@@ -26,6 +26,7 @@ extern ext4_original_symlink_target
 extern ext4_symlink_metadata_target_valid
 extern ext4_original_directory_validate
 extern ext4_original_directory_lookup
+extern ext4_decode_row_metadata
 extern ext4_discover_regular_row
 extern ext4_discover_directory_row
 extern ext4_discover_symlink_row
