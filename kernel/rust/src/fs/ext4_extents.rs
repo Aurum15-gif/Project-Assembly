@@ -483,6 +483,27 @@ unsafe extern "sysv64" fn read_cached_entry(
     u32::from(!ok)
 }
 
+#[cfg(target_os = "none")]
+extern "C" {
+    static ext4_block_count: u64;
+    static ext4_block_size: u32;
+    fn ext4_cached_read_block(page: *mut u8, block: u64) -> i32;
+}
+
+#[cfg(target_os = "none")]
+core::arch::global_asm!(
+    ".global ext4_inode_map_block",
+    "ext4_inode_map_block:",
+    "mov rdx, qword ptr [rip + {block_count}]",
+    "mov ecx, dword ptr [rip + {block_size}]",
+    "lea r8, [rip + {cached_read}]",
+    "jmp {map}",
+    block_count = sym ext4_block_count,
+    block_size = sym ext4_block_size,
+    cached_read = sym ext4_cached_read_block,
+    map = sym ext4_map_extent_block,
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
