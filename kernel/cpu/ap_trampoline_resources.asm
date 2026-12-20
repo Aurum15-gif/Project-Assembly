@@ -55,6 +55,7 @@ EXTERN ap_trampoline_validate_canonical
 EXTERN paging_space_validate_pair
 EXTERN paging_space_validate_ledger
 EXTERN paging_space_ranges_disjoint
+EXTERN ap_trampoline_resources_lifecycle_validate_dispatch_adapter
 EXTERN ap_trampoline_resources_lifecycle_advance
 EXTERN ap_trampoline_resources_lifecycle_validate_step
 EXTERN ap_trampoline_resources_lifecycle_validate_map_transaction
@@ -1540,215 +1541,20 @@ ap_trampoline_resources_lifecycle_dispatch:
     mov qword [rsp + 16], 0        ; diagnostic status
     mov qword [rsp + 24], 0        ; lock ownership flag
 
-    ; The adapter must be exactly the cookie of this callback context.
-    cmp [rbp + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_CONTEXT.cookie], r12
-    jne .life_dispatch_invalid
-    lea rax, [rel ap_trampoline_resources_lifecycle_dispatch]
-    cmp [rbp + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_CONTEXT.step_callback], rax
-    jne .life_dispatch_invalid
-    cmp dword [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.flags], AP_TRAMPOLINE_LIFECYCLE_ADAPTER_VALID
-    jne .life_dispatch_invalid
-    cmp dword [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.reserved], 0
-    jne .life_dispatch_invalid
-    cmp dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.state], r13d
-    jne .life_dispatch_state
-    cmp dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.pending_operation], r13d
-    jne .life_dispatch_state
-    cmp dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.reserved], 0
-    jne .life_dispatch_invalid
-
-    ; Complete concrete bundle and cross-object identity checks. The low-level
-    ; routines perform their own detailed interval/ledger checks before writes.
-    mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
-    test rax, rax
-    jz .life_dispatch_invalid
-    test rax, 15
-    jnz .life_dispatch_invalid
-    cmp rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.resource_record]
-    jne .life_dispatch_invalid
-    mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.request]
-    test rax, rax
-    jz .life_dispatch_invalid
-    test rax, 15
-    jnz .life_dispatch_invalid
-    cmp rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.request]
-    jne .life_dispatch_invalid
-    mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_transaction]
-    test rax, rax
-    jz .life_dispatch_invalid
-    test rax, 15
-    jnz .life_dispatch_invalid
-    cmp rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.map_transaction]
-    jne .life_dispatch_invalid
-    mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
-    test rax, rax
-    jz .life_dispatch_invalid
-    test rax, 7
-    jnz .life_dispatch_invalid
-    cmp rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.space_info]
-    jne .life_dispatch_invalid
-    mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
-    test rax, rax
-    jz .life_dispatch_invalid
-    test rax, 7
-    jnz .life_dispatch_invalid
-    mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.validate_context]
-    test rax, rax
-    jz .life_dispatch_invalid
-    test rax, 7
-    jnz .life_dispatch_invalid
-    mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_adapter_context]
-    test rax, rax
-    jz .life_dispatch_invalid
-    test rax, 7
-    jnz .life_dispatch_invalid
-    mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.initialize_context]
-    test rax, rax
-    jz .life_dispatch_invalid
-    test rax, 15
-    jnz .life_dispatch_invalid
-    mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.unmap_context]
-    test rax, rax
-    jz .life_dispatch_invalid
-    test rax, 7
-    jnz .life_dispatch_invalid
-    mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.root_set]
-    test rax, rax
-    jz .life_dispatch_invalid
-    test rax, 7
-    jnz .life_dispatch_invalid
-    mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.teardown_context]
-    test rax, rax
-    jz .life_dispatch_invalid
-    test rax, 7
-    jnz .life_dispatch_invalid
-    cmp qword [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.launch_state_validate], 0
-    je .life_dispatch_invalid
-
-    ; The stable adapter bundle must not overlap the journal, callback context,
-    ; or any operation-specific control object that it points to.
-    LIFE_DISPATCH_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER_size, rbx, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_size, .life_dispatch_invalid
-    LIFE_DISPATCH_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER_size, rbp, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_CONTEXT_size, .life_dispatch_invalid
-    LIFE_DISPATCH_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER_size, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record], AP_TRAMPOLINE_RESOURCE_RECORD_size, .life_dispatch_invalid
-    LIFE_DISPATCH_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER_size, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.request], AP_TRAMPOLINE_REQUEST_size, .life_dispatch_invalid
-    LIFE_DISPATCH_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER_size, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_transaction], AP_TRAMPOLINE_MAP_TRANSACTION_size, .life_dispatch_invalid
-    LIFE_DISPATCH_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER_size, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info], PAGING_SPACE_INFO_size, .life_dispatch_invalid
-    LIFE_DISPATCH_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER_size, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context], PAGING_SPACE_CONTEXT_size, .life_dispatch_invalid
-    LIFE_DISPATCH_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER_size, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.validate_context], AP_TRAMPOLINE_VALIDATE_CONTEXT_size, .life_dispatch_invalid
-    LIFE_DISPATCH_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER_size, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_adapter_context], AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT_size, .life_dispatch_invalid
-    LIFE_DISPATCH_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER_size, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.initialize_context], AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_size, .life_dispatch_invalid
-    LIFE_DISPATCH_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER_size, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.unmap_context], PAGING_SPACE_UNMAP_CONTEXT_size, .life_dispatch_invalid
-    LIFE_DISPATCH_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER_size, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.root_set], PAGING_ROOT_SET_INFO_size, .life_dispatch_invalid
-    LIFE_DISPATCH_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER_size, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.teardown_context], PAGING_SPACE_TEARDOWN_CONTEXT_size, .life_dispatch_invalid
-
-    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.launch_generation]
-    test rax, rax
-    jz .life_dispatch_invalid
-    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
-    cmp rax, [rdx + AP_TRAMPOLINE_RESOURCE_RECORD.launch_generation]
-    jne .life_dispatch_invalid
-    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.request]
-    cmp rax, [rdx + AP_TRAMPOLINE_REQUEST.launch_generation]
-    jne .life_dispatch_invalid
-    mov rdx, [rdx + AP_TRAMPOLINE_REQUEST.apic_info]
-    test rdx, rdx
-    jz .life_dispatch_invalid
-    test rdx, 7
-    jnz .life_dispatch_invalid
-    mov eax, [rdx + APIC_INFO.flags]
-    test eax, ~APIC_INFO_FLAG_MASK
-    jnz .life_dispatch_invalid
-    and eax, (APIC_INFO_FLAG_VALID | APIC_INFO_FLAG_ENABLED | APIC_INFO_FLAG_BSP | APIC_INFO_FLAG_TOPOLOGY_COMPLETE)
-    cmp eax, (APIC_INFO_FLAG_VALID | APIC_INFO_FLAG_ENABLED | APIC_INFO_FLAG_BSP | APIC_INFO_FLAG_TOPOLOGY_COMPLETE)
-    jne .life_dispatch_invalid
-    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.request]
-    mov rdx, [rdx + AP_TRAMPOLINE_REQUEST.apic_info]
-    mov eax, [rdx + APIC_INFO.bsp_apic_id]
-    cmp eax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.apic_id]
-    je .life_dispatch_invalid         ; the target AP must differ from the BSP ID
-    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
-    mov eax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.apic_id]
-    cmp eax, [rdx + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id]
-    jne .life_dispatch_invalid
-    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_transaction]
-    cmp rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_adapter_context] ; pointer identity must not alias
-    je .life_dispatch_invalid
-    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_adapter_context]
-    cmp dword [rdx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.flags], AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT_VALID
-    jne .life_dispatch_invalid
-    cmp dword [rdx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.reserved], 0
-    jne .life_dispatch_invalid
-    cmp qword [rdx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.map_page], 0
-    je .life_dispatch_invalid
-    cmp qword [rdx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.verify_page], 0
-    je .life_dispatch_invalid
-    mov rax, [rdx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.unmap_context]
-    cmp rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.unmap_context]
-    jne .life_dispatch_invalid
-
-    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.unmap_context]
-    cmp dword [rdx + PAGING_SPACE_UNMAP_CONTEXT.flags], PAGING_SPACE_UNMAP_CONTEXT_VALID
-    jne .life_dispatch_invalid
-    cmp dword [rdx + PAGING_SPACE_UNMAP_CONTEXT.reserved], 0
-    jne .life_dispatch_invalid
-    mov rax, [rdx + PAGING_SPACE_UNMAP_CONTEXT.space_context]
-    cmp rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
-    jne .life_dispatch_invalid
-
-    ; The bounded teardown controller must bind these exact child contexts.
-    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.teardown_context]
-    cmp dword [rdx + PAGING_SPACE_TEARDOWN_CONTEXT.flags], PAGING_SPACE_TEARDOWN_CONTEXT_VALID
-    jne .life_dispatch_invalid
-    cmp dword [rdx + PAGING_SPACE_TEARDOWN_CONTEXT.reserved], 0
-    jne .life_dispatch_invalid
-    mov eax, [rdx + PAGING_SPACE_TEARDOWN_CONTEXT.page_budget]
+    ; Rust validates the concrete adapter, callback, APIC and teardown child bundle.
+    mov rdi, rbx
+    mov rsi, rbp
+    mov rdx, r12
+    mov ecx, r13d
+    mov r8, r14
+    lea r9, [rel ap_trampoline_resources_lifecycle_dispatch]
+    call ap_trampoline_resources_lifecycle_validate_dispatch_adapter
     test eax, eax
-    jz .life_dispatch_invalid
-    cmp eax, PAGING_SPACE_TEARDOWN_MAX_PAGES_PER_STEP
-    ja .life_dispatch_invalid
-    cmp qword [rdx + PAGING_SPACE_TEARDOWN_CONTEXT.space_info], 0
-    je .life_dispatch_invalid
-    mov rax, [rdx + PAGING_SPACE_TEARDOWN_CONTEXT.space_info]
-    cmp rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
-    jne .life_dispatch_invalid
-    mov rax, [rdx + PAGING_SPACE_TEARDOWN_CONTEXT.space_context]
-    cmp rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
-    jne .life_dispatch_invalid
-    mov rax, [rdx + PAGING_SPACE_TEARDOWN_CONTEXT.unmap_context]
-    cmp rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.unmap_context]
-    jne .life_dispatch_invalid
-    mov eax, [rdx + PAGING_SPACE_TEARDOWN_CONTEXT.state]
-    cmp eax, PAGING_TEARDOWN_STATE_COMPLETE
-    ja .life_dispatch_invalid
-    mov rdx, [rdx + PAGING_SPACE_TEARDOWN_CONTEXT.finalize_context]
-    test rdx, rdx
-    jz .life_dispatch_invalid
-    test rdx, 7
-    jnz .life_dispatch_invalid
-    cmp dword [rdx + PAGING_ROOT_SET_FINALIZE_CONTEXT.flags], PAGING_ROOT_SET_FINALIZE_CONTEXT_VALID
-    jne .life_dispatch_invalid
-    cmp dword [rdx + PAGING_ROOT_SET_FINALIZE_CONTEXT.reserved], 0
-    jne .life_dispatch_invalid
-    mov rax, [rdx + PAGING_ROOT_SET_FINALIZE_CONTEXT.root_set]
-    cmp rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.root_set]
-    jne .life_dispatch_invalid
-    mov rax, [rdx + PAGING_ROOT_SET_FINALIZE_CONTEXT.space_info]
-    cmp rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
-    jne .life_dispatch_invalid
-    mov rax, [rdx + PAGING_ROOT_SET_FINALIZE_CONTEXT.space_context]
-    cmp rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
-    jne .life_dispatch_invalid
-    mov rax, [rdx + PAGING_ROOT_SET_FINALIZE_CONTEXT.root_physical]
-    cmp rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.root_physical]
-    jne .life_dispatch_invalid
-    cmp qword [rdx + PAGING_ROOT_SET_FINALIZE_CONTEXT.release_root_page], 0
-    je .life_dispatch_invalid
-
-    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.initialize_context]
-    cmp dword [rdx + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.flags], AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_VALID
-    jne .life_dispatch_invalid
-    cmp dword [rdx + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.reserved], 0
-    jne .life_dispatch_invalid
+    jz .life_dispatch_preflight_ok
+    cmp eax, AP_TRAMPOLINE_LIFECYCLE_STATUS_STATE
+    je .life_dispatch_state
+    jmp .life_dispatch_invalid
+.life_dispatch_preflight_ok:
 
     ; All callbacks and the paging backends are BSP/IF=0 interfaces.
     pushfq

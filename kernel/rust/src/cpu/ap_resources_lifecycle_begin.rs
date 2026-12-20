@@ -125,6 +125,7 @@ mod record {
 
 const REQUEST_SIZE: u64 = 128;
 mod request {
+    pub const APIC_INFO: u64 = 16;
     pub const ROOT_PHYSICAL: u64 = 32;
     pub const STACK_TOP: u64 = 40;
     pub const CPU_LOCAL: u64 = 56;
@@ -174,6 +175,79 @@ const SPACE_FLAG_VALID: u32 = 1 << 0;
 const SPACE_FLAG_TLB_FLUSH_REQUIRED: u32 = 1 << 3;
 /// SEALED | EVER_ACTIVATED | RETIRING | DESTROYED.
 const SPACE_FLAGS_LIVE: u32 = (1 << 1) | (1 << 2) | (1 << 4) | (1 << 5);
+
+
+const DISPATCH_ADAPTER_SIZE: u64 = 112;
+const DISPATCH_APIC_INFO_SIZE: u64 = 48;
+const DISPATCH_CONTEXT_CALLBACK: u64 = 0;
+const DISPATCH_CONTEXT_COOKIE: u64 = 8;
+const DISPATCH_ADAPTER_VALID: u32 = 1;
+const DISPATCH_MAP_ADAPTER_VALID: u32 = 1;
+const DISPATCH_INIT_CONTEXT_VALID: u32 = 1;
+const DISPATCH_UNMAP_CONTEXT_VALID: u32 = 1;
+const DISPATCH_TEARDOWN_CONTEXT_VALID: u32 = 1;
+const DISPATCH_FINALIZE_CONTEXT_VALID: u32 = 1;
+const DISPATCH_TEARDOWN_STATE_COMPLETE: u32 = 3;
+const DISPATCH_TEARDOWN_MAX_PAGES: u32 = 256;
+const DISPATCH_APIC_FLAGS_MASK: u32 = 0x1F;
+const DISPATCH_APIC_FLAGS_REQUIRED: u32 = 0x17;
+
+mod dispatch_adapter {
+    pub const RESOURCE_RECORD: u64 = 0;
+    pub const REQUEST: u64 = 8;
+    pub const MAP_TRANSACTION: u64 = 16;
+    pub const SPACE_INFO: u64 = 24;
+    pub const SPACE_CONTEXT: u64 = 32;
+    pub const VALIDATE_CONTEXT: u64 = 40;
+    pub const MAP_ADAPTER_CONTEXT: u64 = 48;
+    pub const INITIALIZE_CONTEXT: u64 = 56;
+    pub const UNMAP_CONTEXT: u64 = 64;
+    pub const ROOT_SET: u64 = 72;
+    pub const TEARDOWN_CONTEXT: u64 = 80;
+    pub const LAUNCH_STATE_VALIDATE: u64 = 88;
+    pub const FLAGS: u64 = 104;
+    pub const RESERVED: u64 = 108;
+}
+
+mod dispatch_map_adapter {
+    pub const MAP_PAGE: u64 = 0;
+    pub const VERIFY_PAGE: u64 = 8;
+    pub const UNMAP_CONTEXT: u64 = 24;
+    pub const FLAGS: u64 = 32;
+    pub const RESERVED: u64 = 36;
+}
+
+mod dispatch_init_context {
+    pub const FLAGS: u64 = 64;
+    pub const RESERVED: u64 = 68;
+}
+
+mod dispatch_unmap_context {
+    pub const SPACE_CONTEXT: u64 = 0;
+    pub const FLAGS: u64 = 48;
+    pub const RESERVED: u64 = 52;
+}
+
+mod dispatch_teardown_context {
+    pub const SPACE_INFO: u64 = 0;
+    pub const SPACE_CONTEXT: u64 = 8;
+    pub const UNMAP_CONTEXT: u64 = 16;
+    pub const FINALIZE_CONTEXT: u64 = 24;
+    pub const PAGE_BUDGET: u64 = 32;
+    pub const FLAGS: u64 = 36;
+    pub const STATE: u64 = 64;
+    pub const RESERVED: u64 = 68;
+}
+
+mod dispatch_finalize_context {
+    pub const ROOT_SET: u64 = 0;
+    pub const ROOT_PHYSICAL: u64 = 8;
+    pub const SPACE_INFO: u64 = 16;
+    pub const SPACE_CONTEXT: u64 = 24;
+    pub const RELEASE_ROOT_PAGE: u64 = 32;
+    pub const FLAGS: u64 = 48;
+    pub const RESERVED: u64 = 52;
+}
 
 const PAGE: u64 = 4096;
 const PAGE_SHIFT: u32 = 12;
@@ -944,6 +1018,196 @@ pub unsafe fn verify_step_success_postconditions(
     STATUS_OK
 }
 
+
+/// Validate the concrete dispatcher bundle before entering any resource callback.
+///
+/// This verifies the callback cookie, phase identity, every child-record extent,
+/// adapter disjointness, launch/APIC binding, and teardown/finalizer linkage.
+/// The dispatcher retains operation routing, mutation locking and all low-level
+/// callbacks after this read-only preflight.
+///
+/// # Safety
+/// All supplied objects and every object referenced by the adapter must remain
+/// resident and stable for this synchronous validation.
+pub unsafe fn validate_dispatch_adapter(
+    lifecycle: u64,
+    context: u64,
+    adapter: u64,
+    operation: u32,
+    page_index: u64,
+    dispatcher_address: u64,
+) -> u32 {
+    let extent_valid = |address: u64, size: u64, alignment: u64| {
+        address != 0
+            && alignment.is_power_of_two()
+            && address & (alignment - 1) == 0
+            && address.checked_add(size).is_some()
+    };
+
+    if !extent_valid(lifecycle, LIFE_SIZE, 16)
+        || !extent_valid(context, CONTEXT_SIZE, 8)
+        || !extent_valid(adapter, DISPATCH_ADAPTER_SIZE, 16)
+        || dispatcher_address == 0
+    {
+        return STATUS_INVALID;
+    }
+    if !ranges_disjoint(lifecycle, LIFE_SIZE, context, CONTEXT_SIZE)
+        || !ranges_disjoint(lifecycle, LIFE_SIZE, adapter, DISPATCH_ADAPTER_SIZE)
+        || !ranges_disjoint(context, CONTEXT_SIZE, adapter, DISPATCH_ADAPTER_SIZE)
+    {
+        return STATUS_INVALID;
+    }
+
+    // SAFETY: lifecycle, context and adapter have aligned, complete extents and
+    // are pairwise disjoint. Their storage remains live by caller contract.
+    unsafe {
+        if r64(context + DISPATCH_CONTEXT_COOKIE) != adapter
+            || r64(context + DISPATCH_CONTEXT_CALLBACK) != dispatcher_address
+        {
+            return STATUS_INVALID;
+        }
+        if r32(adapter + dispatch_adapter::FLAGS) != DISPATCH_ADAPTER_VALID
+            || r32(adapter + dispatch_adapter::RESERVED) != 0
+        {
+            return STATUS_INVALID;
+        }
+        if r32(lifecycle + life::STATE) != operation
+            || r32(lifecycle + life::PENDING_OPERATION) != operation
+            || r64(lifecycle + life::PENDING_INDEX) != page_index
+        {
+            return STATUS_STATE;
+        }
+        if r32(lifecycle + life::RESERVED) != 0 {
+            return STATUS_INVALID;
+        }
+
+        let record = r64(adapter + dispatch_adapter::RESOURCE_RECORD);
+        let request_address = r64(adapter + dispatch_adapter::REQUEST);
+        let transaction = r64(adapter + dispatch_adapter::MAP_TRANSACTION);
+        let space = r64(adapter + dispatch_adapter::SPACE_INFO);
+        let space_context = r64(adapter + dispatch_adapter::SPACE_CONTEXT);
+        let validate_context = r64(adapter + dispatch_adapter::VALIDATE_CONTEXT);
+        let map_adapter = r64(adapter + dispatch_adapter::MAP_ADAPTER_CONTEXT);
+        let initialize_context = r64(adapter + dispatch_adapter::INITIALIZE_CONTEXT);
+        let unmap_context = r64(adapter + dispatch_adapter::UNMAP_CONTEXT);
+        let root_set = r64(adapter + dispatch_adapter::ROOT_SET);
+        let teardown_context = r64(adapter + dispatch_adapter::TEARDOWN_CONTEXT);
+
+        if record != r64(lifecycle + life::RESOURCE_RECORD)
+            || request_address != r64(lifecycle + life::REQUEST)
+            || transaction != r64(lifecycle + life::MAP_TRANSACTION)
+            || space != r64(lifecycle + life::SPACE_INFO)
+            || r64(adapter + dispatch_adapter::LAUNCH_STATE_VALIDATE) == 0
+        {
+            return STATUS_INVALID;
+        }
+
+        let child_extents = [
+            (record, RECORD_SIZE, 16),
+            (request_address, REQUEST_SIZE, 16),
+            (transaction, TXN_SIZE, 16),
+            (space, SPACE_SIZE, 8),
+            (space_context, 80, 8),
+            (validate_context, 128, 8),
+            (map_adapter, 40, 8),
+            (initialize_context, 88, 16),
+            (unmap_context, 56, 8),
+            (root_set, 40, 8),
+            (teardown_context, 72, 8),
+        ];
+        for (address, size, alignment) in child_extents {
+            if !extent_valid(address, size, alignment)
+                || !ranges_disjoint(adapter, DISPATCH_ADAPTER_SIZE, address, size)
+            {
+                return STATUS_INVALID;
+            }
+        }
+
+        if r64(lifecycle + life::LAUNCH_GENERATION) == 0
+            || r64(lifecycle + life::LAUNCH_GENERATION)
+                != r64(record + record::LAUNCH_GENERATION)
+            || r64(lifecycle + life::LAUNCH_GENERATION)
+                != r64(request_address + request::LAUNCH_GENERATION)
+            || r32(record + record::APIC_ID) != r32(lifecycle + life::APIC_ID)
+        {
+            return STATUS_INVALID;
+        }
+
+        let apic_info = r64(request_address + request::APIC_INFO);
+        if !extent_valid(apic_info, DISPATCH_APIC_INFO_SIZE, 8) {
+            return STATUS_INVALID;
+        }
+        let apic_flags = r32(apic_info);
+        if apic_flags & !DISPATCH_APIC_FLAGS_MASK != 0
+            || apic_flags & DISPATCH_APIC_FLAGS_REQUIRED != DISPATCH_APIC_FLAGS_REQUIRED
+            || r32(apic_info + 16) == r32(lifecycle + life::APIC_ID)
+        {
+            return STATUS_INVALID;
+        }
+
+        if transaction == map_adapter
+            || r32(map_adapter + dispatch_map_adapter::FLAGS) != DISPATCH_MAP_ADAPTER_VALID
+            || r32(map_adapter + dispatch_map_adapter::RESERVED) != 0
+            || r64(map_adapter + dispatch_map_adapter::MAP_PAGE) == 0
+            || r64(map_adapter + dispatch_map_adapter::VERIFY_PAGE) == 0
+            || r64(map_adapter + dispatch_map_adapter::UNMAP_CONTEXT) != unmap_context
+        {
+            return STATUS_INVALID;
+        }
+
+        if r32(unmap_context + dispatch_unmap_context::FLAGS) != DISPATCH_UNMAP_CONTEXT_VALID
+            || r32(unmap_context + dispatch_unmap_context::RESERVED) != 0
+            || r64(unmap_context + dispatch_unmap_context::SPACE_CONTEXT) != space_context
+        {
+            return STATUS_INVALID;
+        }
+
+        if r32(teardown_context + dispatch_teardown_context::FLAGS)
+            != DISPATCH_TEARDOWN_CONTEXT_VALID
+            || r32(teardown_context + dispatch_teardown_context::RESERVED) != 0
+            || r64(teardown_context + dispatch_teardown_context::SPACE_INFO) != space
+            || r64(teardown_context + dispatch_teardown_context::SPACE_CONTEXT) != space_context
+            || r64(teardown_context + dispatch_teardown_context::UNMAP_CONTEXT) != unmap_context
+        {
+            return STATUS_INVALID;
+        }
+        let page_budget = r32(teardown_context + dispatch_teardown_context::PAGE_BUDGET);
+        if page_budget == 0 || page_budget > DISPATCH_TEARDOWN_MAX_PAGES
+            || r32(teardown_context + dispatch_teardown_context::STATE)
+                > DISPATCH_TEARDOWN_STATE_COMPLETE
+        {
+            return STATUS_INVALID;
+        }
+
+        let finalize_context = r64(teardown_context + dispatch_teardown_context::FINALIZE_CONTEXT);
+        if !extent_valid(finalize_context, 56, 8)
+            || !ranges_disjoint(adapter, DISPATCH_ADAPTER_SIZE, finalize_context, 56)
+        {
+            return STATUS_INVALID;
+        }
+        if r32(finalize_context + dispatch_finalize_context::FLAGS)
+            != DISPATCH_FINALIZE_CONTEXT_VALID
+            || r32(finalize_context + dispatch_finalize_context::RESERVED) != 0
+            || r64(finalize_context + dispatch_finalize_context::ROOT_SET) != root_set
+            || r64(finalize_context + dispatch_finalize_context::SPACE_INFO) != space
+            || r64(finalize_context + dispatch_finalize_context::SPACE_CONTEXT) != space_context
+            || r64(finalize_context + dispatch_finalize_context::ROOT_PHYSICAL)
+                != r64(lifecycle + life::ROOT_PHYSICAL)
+            || r64(finalize_context + dispatch_finalize_context::RELEASE_ROOT_PAGE) == 0
+        {
+            return STATUS_INVALID;
+        }
+
+        if r32(initialize_context + dispatch_init_context::FLAGS) != DISPATCH_INIT_CONTEXT_VALID
+            || r32(initialize_context + dispatch_init_context::RESERVED) != 0
+        {
+            return STATUS_INVALID;
+        }
+    }
+
+    STATUS_OK
+}
+
 /// Verify callback-side object identity, launch binding and paging-space state.
 ///
 /// The coordinator calls this only after the callback returns and before it
@@ -1357,7 +1621,28 @@ unsafe fn teardown_checked(lifecycle: u64, context: u64) -> Result<(), u32> {
 
 #[cfg(not(test))]
 mod kernel {
-    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, verify_step_journal, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, verify_step_post_identity, verify_step_success_postconditions};
+    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, verify_step_post_identity, verify_step_success_postconditions};
+
+    /// Validate the concrete AP resource lifecycle dispatcher adapter bundle.
+    ///
+    /// # Safety
+    /// Every referenced record must remain resident and stable for this call.
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_validate_dispatch_adapter(
+        lifecycle: u64,
+        context: u64,
+        adapter: u64,
+        operation: u32,
+        page_index: u64,
+        dispatcher_address: u64,
+    ) -> u32 {
+        // SAFETY: helper checks all record extents, identities and child bindings.
+        unsafe {
+            validate_dispatch_adapter(
+                lifecycle, context, adapter, operation, page_index, dispatcher_address,
+            )
+        }
+    }
 
     /// Validate the active/destroyed paging-space identity and teardown cursor.
     ///
@@ -1644,6 +1929,179 @@ mod tests {
 
 
 
+
+
+    #[repr(align(16))]
+    struct AlignedDispatchBlock<const N: usize>([u64; N]);
+
+    struct DispatchFixture {
+        lifecycle: Box<AlignedDispatchBlock<16>>,
+        context: Box<AlignedDispatchBlock<3>>,
+        adapter: Box<AlignedDispatchBlock<14>>,
+        record: Box<AlignedDispatchBlock<12>>,
+        request: Box<AlignedDispatchBlock<16>>,
+        transaction: Box<AlignedDispatchBlock<17>>,
+        space: Box<AlignedDispatchBlock<8>>,
+        space_context: Box<AlignedDispatchBlock<10>>,
+        validate_context: Box<AlignedDispatchBlock<16>>,
+        map_adapter: Box<AlignedDispatchBlock<5>>,
+        initialize_context: Box<AlignedDispatchBlock<11>>,
+        unmap_context: Box<AlignedDispatchBlock<7>>,
+        root_set: Box<AlignedDispatchBlock<5>>,
+        teardown_context: Box<AlignedDispatchBlock<9>>,
+        finalize_context: Box<AlignedDispatchBlock<7>>,
+        apic_info: Box<AlignedDispatchBlock<6>>,
+    }
+
+    impl DispatchFixture {
+        fn good() -> Self {
+            let mut fixture = Self {
+                lifecycle: Box::new(AlignedDispatchBlock([0; 16])),
+                context: Box::new(AlignedDispatchBlock([0; 3])),
+                adapter: Box::new(AlignedDispatchBlock([0; 14])),
+                record: Box::new(AlignedDispatchBlock([0; 12])),
+                request: Box::new(AlignedDispatchBlock([0; 16])),
+                transaction: Box::new(AlignedDispatchBlock([0; 17])),
+                space: Box::new(AlignedDispatchBlock([0; 8])),
+                space_context: Box::new(AlignedDispatchBlock([0; 10])),
+                validate_context: Box::new(AlignedDispatchBlock([0; 16])),
+                map_adapter: Box::new(AlignedDispatchBlock([0; 5])),
+                initialize_context: Box::new(AlignedDispatchBlock([0; 11])),
+                unmap_context: Box::new(AlignedDispatchBlock([0; 7])),
+                root_set: Box::new(AlignedDispatchBlock([0; 5])),
+                teardown_context: Box::new(AlignedDispatchBlock([0; 9])),
+                finalize_context: Box::new(AlignedDispatchBlock([0; 7])),
+                apic_info: Box::new(AlignedDispatchBlock([0; 6])),
+            };
+            let lifecycle = addr(&fixture.lifecycle.0);
+            let context = addr(&fixture.context.0);
+            let adapter = addr(&fixture.adapter.0);
+            let record = addr(&fixture.record.0);
+            let request = addr(&fixture.request.0);
+            let transaction = addr(&fixture.transaction.0);
+            let space = addr(&fixture.space.0);
+            let space_context = addr(&fixture.space_context.0);
+            let validate_context = addr(&fixture.validate_context.0);
+            let map_adapter = addr(&fixture.map_adapter.0);
+            let initialize_context = addr(&fixture.initialize_context.0);
+            let unmap_context = addr(&fixture.unmap_context.0);
+            let root_set = addr(&fixture.root_set.0);
+            let teardown_context = addr(&fixture.teardown_context.0);
+            let finalize_context = addr(&fixture.finalize_context.0);
+            let apic_info = addr(&fixture.apic_info.0);
+
+            set32(&mut fixture.lifecycle.0, life::STATE, LIFE_ALLOCATE);
+            set32(&mut fixture.lifecycle.0, life::APIC_ID, 7);
+            set64(&mut fixture.lifecycle.0, life::LAUNCH_GENERATION, 42);
+            set64(&mut fixture.lifecycle.0, life::ROOT_PHYSICAL, 0x9000);
+            set64(&mut fixture.lifecycle.0, life::RESOURCE_RECORD, record);
+            set64(&mut fixture.lifecycle.0, life::REQUEST, request);
+            set64(&mut fixture.lifecycle.0, life::MAP_TRANSACTION, transaction);
+            set64(&mut fixture.lifecycle.0, life::SPACE_INFO, space);
+            set64(&mut fixture.context.0, DISPATCH_CONTEXT_CALLBACK, 0x1234_5678);
+            set64(&mut fixture.context.0, DISPATCH_CONTEXT_COOKIE, adapter);
+
+            set64(&mut fixture.adapter.0, dispatch_adapter::RESOURCE_RECORD, record);
+            set64(&mut fixture.adapter.0, dispatch_adapter::REQUEST, request);
+            set64(&mut fixture.adapter.0, dispatch_adapter::MAP_TRANSACTION, transaction);
+            set64(&mut fixture.adapter.0, dispatch_adapter::SPACE_INFO, space);
+            set64(&mut fixture.adapter.0, dispatch_adapter::SPACE_CONTEXT, space_context);
+            set64(&mut fixture.adapter.0, dispatch_adapter::VALIDATE_CONTEXT, validate_context);
+            set64(&mut fixture.adapter.0, dispatch_adapter::MAP_ADAPTER_CONTEXT, map_adapter);
+            set64(&mut fixture.adapter.0, dispatch_adapter::INITIALIZE_CONTEXT, initialize_context);
+            set64(&mut fixture.adapter.0, dispatch_adapter::UNMAP_CONTEXT, unmap_context);
+            set64(&mut fixture.adapter.0, dispatch_adapter::ROOT_SET, root_set);
+            set64(&mut fixture.adapter.0, dispatch_adapter::TEARDOWN_CONTEXT, teardown_context);
+            set64(&mut fixture.adapter.0, dispatch_adapter::LAUNCH_STATE_VALIDATE, 0x1111_0000);
+            set32(&mut fixture.adapter.0, dispatch_adapter::FLAGS, DISPATCH_ADAPTER_VALID);
+
+            set32(&mut fixture.record.0, record::APIC_ID, 7);
+            set64(&mut fixture.record.0, record::LAUNCH_GENERATION, 42);
+            set64(&mut fixture.request.0, request::APIC_INFO, apic_info);
+            set64(&mut fixture.request.0, request::LAUNCH_GENERATION, 42);
+            set32(&mut fixture.apic_info.0, 0, DISPATCH_APIC_FLAGS_REQUIRED);
+            set32(&mut fixture.apic_info.0, 16, 3);
+
+            set64(&mut fixture.map_adapter.0, dispatch_map_adapter::MAP_PAGE, 0x1110);
+            set64(&mut fixture.map_adapter.0, dispatch_map_adapter::VERIFY_PAGE, 0x2220);
+            set64(&mut fixture.map_adapter.0, dispatch_map_adapter::UNMAP_CONTEXT, unmap_context);
+            set32(&mut fixture.map_adapter.0, dispatch_map_adapter::FLAGS, DISPATCH_MAP_ADAPTER_VALID);
+            set32(&mut fixture.unmap_context.0, dispatch_unmap_context::SPACE_CONTEXT, 0);
+            set64(&mut fixture.unmap_context.0, dispatch_unmap_context::SPACE_CONTEXT, space_context);
+            set32(&mut fixture.unmap_context.0, dispatch_unmap_context::FLAGS, DISPATCH_UNMAP_CONTEXT_VALID);
+
+            set64(&mut fixture.teardown_context.0, dispatch_teardown_context::SPACE_INFO, space);
+            set64(&mut fixture.teardown_context.0, dispatch_teardown_context::SPACE_CONTEXT, space_context);
+            set64(&mut fixture.teardown_context.0, dispatch_teardown_context::UNMAP_CONTEXT, unmap_context);
+            set64(&mut fixture.teardown_context.0, dispatch_teardown_context::FINALIZE_CONTEXT, finalize_context);
+            set32(&mut fixture.teardown_context.0, dispatch_teardown_context::PAGE_BUDGET, DISPATCH_TEARDOWN_MAX_PAGES);
+            set32(&mut fixture.teardown_context.0, dispatch_teardown_context::FLAGS, DISPATCH_TEARDOWN_CONTEXT_VALID);
+            set32(&mut fixture.teardown_context.0, dispatch_teardown_context::STATE, 0);
+
+            set64(&mut fixture.finalize_context.0, dispatch_finalize_context::ROOT_SET, root_set);
+            set64(&mut fixture.finalize_context.0, dispatch_finalize_context::ROOT_PHYSICAL, 0x9000);
+            set64(&mut fixture.finalize_context.0, dispatch_finalize_context::SPACE_INFO, space);
+            set64(&mut fixture.finalize_context.0, dispatch_finalize_context::SPACE_CONTEXT, space_context);
+            set64(&mut fixture.finalize_context.0, dispatch_finalize_context::RELEASE_ROOT_PAGE, 0x3330);
+            set32(&mut fixture.finalize_context.0, dispatch_finalize_context::FLAGS, DISPATCH_FINALIZE_CONTEXT_VALID);
+
+            set32(&mut fixture.initialize_context.0, dispatch_init_context::FLAGS, DISPATCH_INIT_CONTEXT_VALID);
+            fixture
+        }
+
+        fn validate(&self) -> u32 {
+            unsafe {
+                validate_dispatch_adapter(
+                    addr(&self.lifecycle.0),
+                    addr(&self.context.0),
+                    addr(&self.adapter.0),
+                    LIFE_ALLOCATE,
+                    0,
+                    0x1234_5678,
+                )
+            }
+        }
+    }
+
+    #[test]
+    fn lifecycle_dispatch_adapter_preflight_accepts_exact_callback_bundle() {
+        let fixture = DispatchFixture::good();
+        assert_eq!(fixture.validate(), STATUS_OK);
+    }
+
+    #[test]
+    fn lifecycle_dispatch_adapter_preflight_rejects_cookie_phase_apic_and_child_mismatches() {
+        let mut fixture = DispatchFixture::good();
+        set64(&mut fixture.context.0, DISPATCH_CONTEXT_COOKIE, 0x5555);
+        assert_eq!(fixture.validate(), STATUS_INVALID);
+        set64(&mut fixture.context.0, DISPATCH_CONTEXT_COOKIE, addr(&fixture.adapter.0));
+
+        set64(&mut fixture.context.0, DISPATCH_CONTEXT_CALLBACK, 0x7777);
+        assert_eq!(fixture.validate(), STATUS_INVALID);
+        set64(&mut fixture.context.0, DISPATCH_CONTEXT_CALLBACK, 0x1234_5678);
+
+        set32(&mut fixture.lifecycle.0, life::STATE, LIFE_MAP);
+        assert_eq!(fixture.validate(), STATUS_STATE);
+        set32(&mut fixture.lifecycle.0, life::STATE, LIFE_ALLOCATE);
+
+        set32(&mut fixture.apic_info.0, 0, DISPATCH_APIC_FLAGS_REQUIRED | (1 << 7));
+        assert_eq!(fixture.validate(), STATUS_INVALID);
+        set32(&mut fixture.apic_info.0, 0, DISPATCH_APIC_FLAGS_REQUIRED);
+        set32(&mut fixture.apic_info.0, 16, 7);
+        assert_eq!(fixture.validate(), STATUS_INVALID);
+        set32(&mut fixture.apic_info.0, 16, 3);
+
+        set64(&mut fixture.map_adapter.0, dispatch_map_adapter::UNMAP_CONTEXT, 0x4444);
+        assert_eq!(fixture.validate(), STATUS_INVALID);
+        set64(&mut fixture.map_adapter.0, dispatch_map_adapter::UNMAP_CONTEXT, addr(&fixture.unmap_context.0));
+
+        set32(&mut fixture.teardown_context.0, dispatch_teardown_context::PAGE_BUDGET, 257);
+        assert_eq!(fixture.validate(), STATUS_INVALID);
+        set32(&mut fixture.teardown_context.0, dispatch_teardown_context::PAGE_BUDGET, 256);
+
+        set64(&mut fixture.finalize_context.0, dispatch_finalize_context::ROOT_PHYSICAL, 0xA000);
+        assert_eq!(fixture.validate(), STATUS_INVALID);
+    }
 
     #[test]
     fn lifecycle_journal_snapshot_captures_exact_fields_and_detects_mutation() {

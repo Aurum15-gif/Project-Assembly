@@ -14,6 +14,7 @@ ASM = (ROOT / "kernel/cpu/ap_trampoline_resources.asm").read_text()
 AP_INC = (ROOT / "include/ap_trampoline.inc").read_text()
 TEARDOWN_INC = (ROOT / "include/paging_teardown.inc").read_text()
 PAGE_ACCESS_INC = (ROOT / "include/page_access.inc").read_text()
+LIFECYCLE_RUST = (ROOT / "kernel/rust/src/cpu/ap_resources_lifecycle_begin.rs").read_text()
 
 
 def section(start: str, end: str) -> str:
@@ -41,9 +42,10 @@ class LifecycleDispatcherContracts(unittest.TestCase):
 
     def test_dispatcher_is_exported_and_installed_by_exact_cookie(self):
         self.assertIn("GLOBAL ap_trampoline_resources_lifecycle_dispatch", ASM)
-        self.assertIn("cmp [rbp + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_CONTEXT.cookie], r12", DISPATCH)
-        self.assertIn("cmp [rbp + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_CONTEXT.step_callback], rax", DISPATCH)
-        self.assertIn("cmp dword [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.flags], AP_TRAMPOLINE_LIFECYCLE_ADAPTER_VALID", DISPATCH)
+        self.assertIn("call ap_trampoline_resources_lifecycle_validate_dispatch_adapter", DISPATCH)
+        self.assertIn("context + DISPATCH_CONTEXT_COOKIE", LIFECYCLE_RUST)
+        self.assertIn("context + DISPATCH_CONTEXT_CALLBACK", LIFECYCLE_RUST)
+        self.assertIn("dispatch_adapter::FLAGS", LIFECYCLE_RUST)
 
     def test_adapter_range_is_disjoint_from_every_referenced_control_block(self):
         for field in (
@@ -52,8 +54,20 @@ class LifecycleDispatcherContracts(unittest.TestCase):
             "initialize_context", "unmap_context", "root_set", "teardown_context",
         ):
             self.assertIn(f"AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.{field}", DISPATCH)
-        self.assertIn("PAGING_SPACE_TEARDOWN_CONTEXT_size", DISPATCH)
-        self.assertIn("call paging_space_ranges_disjoint", DISJOINT_MACRO)
+        gate = LIFECYCLE_RUST.split("pub unsafe fn validate_dispatch_adapter", 1)[1].split(
+            "/// Verify callback-side object identity", 1
+        )[0]
+        for token in (
+            "dispatch_adapter::RESOURCE_RECORD", "dispatch_adapter::REQUEST",
+            "dispatch_adapter::MAP_TRANSACTION", "dispatch_adapter::SPACE_INFO",
+            "dispatch_adapter::SPACE_CONTEXT", "dispatch_adapter::VALIDATE_CONTEXT",
+            "dispatch_adapter::MAP_ADAPTER_CONTEXT", "dispatch_adapter::INITIALIZE_CONTEXT",
+            "dispatch_adapter::UNMAP_CONTEXT", "dispatch_adapter::ROOT_SET",
+            "dispatch_adapter::TEARDOWN_CONTEXT", "ranges_disjoint(adapter",
+        ):
+            self.assertIn(token, gate)
+        self.assertIn("lifecycle_dispatch_adapter_preflight_accepts_exact_callback_bundle", LIFECYCLE_RUST)
+        self.assertIn("lifecycle_dispatch_adapter_preflight_rejects_cookie_phase_apic_and_child_mismatches", LIFECYCLE_RUST)
 
     def test_allocate_bind_and_initialize_use_existing_low_level_apis(self):
         for api in (
@@ -96,9 +110,12 @@ class LifecycleDispatcherContracts(unittest.TestCase):
         self.assertIn("cpu_local_ledgered_count", MAP_VERIFY)
 
     def test_apic_snapshot_requires_bsp_topology_and_known_flags(self):
-        self.assertIn("test eax, ~APIC_INFO_FLAG_MASK", DISPATCH)
-        self.assertIn("APIC_INFO_FLAG_TOPOLOGY_COMPLETE", DISPATCH)
-        self.assertIn("cmp eax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.apic_id]", DISPATCH)
+        gate = LIFECYCLE_RUST.split("pub unsafe fn validate_dispatch_adapter", 1)[1].split(
+            "/// Verify callback-side object identity", 1
+        )[0]
+        self.assertIn("DISPATCH_APIC_FLAGS_MASK", gate)
+        self.assertIn("DISPATCH_APIC_FLAGS_REQUIRED", gate)
+        self.assertIn("r32(apic_info + 16)", gate)
 
     def test_launch_quiescence_proof_is_required_for_every_teardown_path(self):
         for label in (
@@ -163,11 +180,14 @@ class LifecycleDispatcherContracts(unittest.TestCase):
             "PAGING_ROOT_SET_FINALIZE_CONTEXT.root_physical",
         )
         for field in checks:
-            self.assertIn(field, DISPATCH)
-        self.assertIn("cmp rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]", DISPATCH)
-        self.assertIn("cmp rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]", DISPATCH)
-        self.assertIn("cmp rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.root_set]", DISPATCH)
-        self.assertIn("cmp rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.root_physical]", DISPATCH)
+            self.assertIn(field.split(".")[-1], LIFECYCLE_RUST)
+        gate = LIFECYCLE_RUST.split("pub unsafe fn validate_dispatch_adapter", 1)[1].split(
+            "/// Verify callback-side object identity", 1
+        )[0]
+        for token in ("dispatch_teardown_context::SPACE_INFO", "dispatch_teardown_context::SPACE_CONTEXT",
+                      "dispatch_finalize_context::ROOT_SET", "dispatch_finalize_context::ROOT_PHYSICAL",
+                      "r64(finalize_context + dispatch_finalize_context::ROOT_PHYSICAL)"):
+            self.assertIn(token, gate)
 
     def test_rollback_required_creation_is_admitted_only_for_clean_owned_state(self):
         self.assertIn("AP_TRAMPOLINE_MAP_TXN_PENDING_NONE", ROLLBACK_PREFLIGHT)
@@ -184,6 +204,23 @@ class LifecycleDispatcherContracts(unittest.TestCase):
         result = DISPATCH[DISPATCH.index(".life_dispatch_map_result:"):DISPATCH.index(".life_dispatch_map_verify:")]
         self.assertIn("AP_TRAMPOLINE_MAP_TXN_STATE_PREPARED", result)
         self.assertIn(".life_dispatch_retry_saved", result)
+
+
+    def test_concrete_adapter_preflight_is_owned_by_rust(self):
+        self.assertIn("EXTERN ap_trampoline_resources_lifecycle_validate_dispatch_adapter", ASM)
+        self.assertIn("call ap_trampoline_resources_lifecycle_validate_dispatch_adapter", DISPATCH)
+        self.assertNotIn("LIFE_DISPATCH_REQUIRE_DISJOINT r12", DISPATCH)
+        self.assertIn('pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_validate_dispatch_adapter', LIFECYCLE_RUST)
+        gate = LIFECYCLE_RUST.split("pub unsafe fn validate_dispatch_adapter", 1)[1].split(
+            "/// Verify callback-side object identity", 1
+        )[0]
+        for token in (
+            "DISPATCH_ADAPTER_SIZE", "dispatch_adapter::LAUNCH_STATE_VALIDATE",
+            "request::APIC_INFO", "DISPATCH_APIC_FLAGS_MASK",
+            "DISPATCH_TEARDOWN_MAX_PAGES", "dispatch_finalize_context::RELEASE_ROOT_PAGE",
+            "ranges_disjoint(adapter",
+        ):
+            self.assertIn(token, gate)
 
     def test_dispatcher_does_not_enable_ap_startup_or_cr3_activation(self):
         self.assertNotRegex(DISPATCH, r"\b(?:wrmsr|out|int|lidt|ltr)\b")
