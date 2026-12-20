@@ -42,14 +42,14 @@ pub const BOOTSTRAP_TOTAL_PAGES: u64 = 2 + BOOTSTRAP_STACK_PAGE_COUNT + 16 + 64;
 const STACK_BYTES: u64 = BOOTSTRAP_STACK_PAGE_COUNT * PAGE_SIZE;
 pub const BOOTSTRAP_STACK_FRAME_OFFSET: u64 = STACK_BYTES - 96;
 pub const BOOTSTRAP_STACK_ARGV0_OFFSET: u64 = STACK_BYTES - 16;
-const PAGE_OWNER_USER_IMAGE: u32 = 8;
+pub(super) const PAGE_OWNER_USER_IMAGE: u32 = 8;
 const AT_NULL: u64 = 0;
 const AT_PAGESZ: u64 = 6;
 const AT_ENTRY: u64 = 9;
 const ARGV0: [u8; 6] = *b"hello\0";
 /// `PAGE_ALLOCATOR_INFO.generation` and `PAGE_ACCESS_INFO.allocator_generation`.
-const ALLOCATOR_GENERATION: u64 = 64;
-const ACCESS_ALLOCATOR_GENERATION: u64 = 24;
+pub(super) const ALLOCATOR_GENERATION: u64 = 64;
+pub(super) const ACCESS_ALLOCATOR_GENERATION: u64 = 24;
 
 /// Initial user RSP of the bootstrap process, or zero.
 #[no_mangle]
@@ -233,7 +233,7 @@ pub unsafe fn prepare_initial_stack(
 }
 
 #[cfg(target_os = "none")]
-mod kernel {
+pub(super) mod kernel {
     use super::*;
 
     extern "sysv64" {

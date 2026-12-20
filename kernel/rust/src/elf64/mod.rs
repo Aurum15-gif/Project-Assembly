@@ -2,6 +2,7 @@
 
 pub mod initial_stack;
 pub mod interpreter;
+pub mod linux_stack;
 pub mod page_plan;
 pub mod parse;
 pub mod plan;
