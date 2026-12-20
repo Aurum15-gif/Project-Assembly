@@ -10595,5 +10595,145 @@ class RustUserInitialBreakTests(unittest.TestCase):
 
 
 
+class RustUserFdTableTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.table = (ctypes.c_uint8 * 1024).in_dll(
+            cls.library, "kernel_user_fd_xor"
+        )
+        cls.state = cls.library.kernel_user_fd_state
+        cls.state.argtypes = [ctypes.c_uint64]
+        cls.state.restype = ctypes.c_uint32
+        cls.store = cls.library.kernel_user_fd_store
+        cls.store.argtypes = [ctypes.c_uint64, ctypes.c_uint32]
+        cls.store.restype = None
+        cls.lowest_free = cls.library.kernel_user_fd_lowest_free
+        cls.lowest_free.argtypes = [ctypes.c_uint64]
+        cls.lowest_free.restype = ctypes.c_uint64
+        cls.acquire = cls.library.kernel_user_fd_acquire
+        cls.acquire.argtypes = [ctypes.c_uint64, ctypes.c_uint32]
+        cls.acquire.restype = None
+        cls.release = cls.library.kernel_user_fd_release
+        cls.release.argtypes = [ctypes.c_uint64]
+        cls.release.restype = None
+        cls.pipes = (ctypes.c_uint8 * (8 * 4112)).in_dll(
+            cls.library, "kernel_user_pipes"
+        )
+        cls.eventfds = (ctypes.c_uint8 * (8 * 16)).in_dll(
+            cls.library, "kernel_user_eventfds"
+        )
+        cls.ext4_files = (ctypes.c_uint8 * (8 * 32)).in_dll(
+            cls.library, "kernel_user_ext4_files"
+        )
+
+    def setUp(self):
+        for table in (self.table, self.pipes, self.eventfds, self.ext4_files):
+            ctypes.memset(ctypes.addressof(table), 0, ctypes.sizeof(table))
+
+    def test_zero_table_keeps_console_descriptors_open(self):
+        self.assertEqual([self.state(fd) for fd in range(4)], [1, 1, 1, 0])
+        self.assertEqual(self.lowest_free(0), 3)
+
+    def test_store_round_trips_state_and_console_xor(self):
+        self.store(0, 0)
+        self.store(1, 0x81)
+        self.store(2, 0x80)
+        self.store(3, 0x81)
+        self.assertEqual([self.state(fd) for fd in range(4)], [0, 0x81, 0x80, 0x81])
+        self.assertEqual(self.lowest_free(0), 0)
+
+    def test_lowest_free_honors_start_limit_and_full_table(self):
+        for fd in range(3, 1024):
+            self.store(fd, 1)
+        self.assertEqual(self.lowest_free(0), (1 << 64) - 1)
+        self.store(1021, 0)
+        self.assertEqual(self.lowest_free(1000), 1021)
+        self.assertEqual(self.lowest_free(1024), (1 << 64) - 1)
+
+    def test_out_of_range_reads_and_writes_are_closed_and_ignored(self):
+        self.store(1024, 1)
+        self.store((1 << 64) - 1, 1)
+        self.assertEqual(self.state(1024), 0)
+        self.assertEqual(self.state((1 << 64) - 1), 0)
+        self.assertEqual(self.lowest_free((1 << 64) - 1), (1 << 64) - 1)
+
+
+    def test_resource_acquire_release_reclaims_only_last_reference(self):
+        ext4_file_fd = 20
+        ext4_file_state = 0x08 | 2
+        ext4_file_offset = 2 * 32
+        self.ext4_files[ext4_file_offset + 12] = 1
+        self.store(ext4_file_fd, ext4_file_state)
+        self.store(ext4_file_fd + 1, ext4_file_state)
+        self.acquire(ext4_file_fd, ext4_file_state)
+        self.acquire(ext4_file_fd + 1, ext4_file_state)
+        refs = ctypes.c_uint32.from_buffer(
+            self.ext4_files, ext4_file_offset + 8
+        )
+        in_use = ctypes.c_uint32.from_buffer(
+            self.ext4_files, ext4_file_offset + 12
+        )
+        self.assertEqual(refs.value, 2)
+        self.release(ext4_file_fd)
+        self.assertEqual((refs.value, in_use.value), (1, 1))
+        self.release(ext4_file_fd + 1)
+        self.assertEqual((refs.value, in_use.value), (0, 0))
+
+        directory_fd = 22
+        directory_state = 0x04 | 3
+        directory_offset = 3 * 32
+        ctypes.c_uint32.from_buffer(
+            self.ext4_files, directory_offset + 12
+        ).value = 1
+        self.store(directory_fd, directory_state)
+        self.acquire(directory_fd, directory_state)
+        self.release(directory_fd)
+        self.assertEqual(ctypes.c_uint32.from_buffer(
+            self.ext4_files, directory_offset + 8
+        ).value, 0)
+        self.assertEqual(ctypes.c_uint32.from_buffer(
+            self.ext4_files, directory_offset + 12
+        ).value, 0)
+
+        event_fd = 23
+        event_state = 0x40 | 5
+        event_offset = 5 * 16
+        self.eventfds[event_offset + 13] = 1
+        self.store(event_fd, event_state)
+        self.acquire(event_fd, event_state)
+        self.release(event_fd)
+        self.assertEqual(ctypes.c_uint32.from_buffer(
+            self.eventfds, event_offset + 8
+        ).value, 0)
+        self.assertEqual(self.eventfds[event_offset + 13], 0)
+
+        pipe_read_fd, pipe_write_fd = 24, 25
+        pipe_offset = 6 * 4112
+        pipe_state_read, pipe_state_write = 0x10 | 6, 0x20 | 6
+        self.pipes[pipe_offset + 4107] = 1
+        self.store(pipe_read_fd, pipe_state_read)
+        self.store(pipe_write_fd, pipe_state_write)
+        self.acquire(pipe_read_fd, pipe_state_read)
+        self.acquire(pipe_write_fd, pipe_state_write)
+        self.assertEqual(
+            (self.pipes[pipe_offset + 4104], self.pipes[pipe_offset + 4105]),
+            (1, 1),
+        )
+        self.release(pipe_read_fd)
+        self.assertEqual(
+            (self.pipes[pipe_offset + 4104], self.pipes[pipe_offset + 4105],
+             self.pipes[pipe_offset + 4107]),
+            (0, 1, 1),
+        )
+        self.release(pipe_write_fd)
+        self.assertEqual(
+            (self.pipes[pipe_offset + 4104], self.pipes[pipe_offset + 4105],
+             self.pipes[pipe_offset + 4107]),
+            (0, 0, 0),
+        )
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
