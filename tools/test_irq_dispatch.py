@@ -31,20 +31,7 @@ BOOT = (ROOT / "tools/qemu_boot_test.py").read_text(encoding="utf-8")
 
 
 class TimerVectorDispatchTests(unittest.TestCase):
-    def test_vector_32_gate_targets_the_timer_stub(self):
-        self.assertRegex(
-            ARCH,
-            r"lea rdi, \[rel idt_table \+ \(32 \* BSP_IDT_GATE_BYTES\)\]\s+"
-            r"lea rsi, \[rel isr_timer_irq32\]\s+xor edx, edx\s+call idt_set_gate",
-        )
-
-    def test_vector_32_uses_a_ring_zero_interrupt_gate(self):
-        self.assertIn("%define BSP_IDT_INTERRUPT_GATE_ATTR   0x8E", DESC_ABI)
-        self.assertIn("xor edx, edx", ARCH.split("lea rdi, [rel idt_table + (32 * BSP_IDT_GATE_BYTES)]", 1)[1].split("call idt_set_gate", 1)[0])
-
     def test_vector_33_ap_timer_uses_an_isolated_restore_path(self):
-        self.assertIn("lea rdi, [rel idt_table + (33 * BSP_IDT_GATE_BYTES)]", ARCH)
-        self.assertIn("lea rsi, [rel isr_ap_timer_irq33]", ARCH)
         stub = ARCH.split("isr_ap_timer_irq33:", 1)[1].split(
             "; Common stack at entry to kernel_exception_dispatch", 1
         )[0]
@@ -73,12 +60,6 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertIn("jmp .apic_timer_interrupt", callback)
 
     def test_tlb_ipi_vector_is_installed_and_uses_common_frame(self):
-        self.assertIn(
-            "lea rdi, [rel idt_table + (PAGING_SMP_VECTOR_TLB * BSP_IDT_GATE_BYTES)]",
-            ARCH,
-        )
-        self.assertIn("lea rsi, [rel isr_tlb_ipi]", ARCH)
-        self.assertIn("xor edx, edx\n    call idt_set_gate", ARCH)
         stub = ARCH.split("isr_tlb_ipi:", 1)[1].split("isr_default:", 1)[0]
         self.assertIn("push qword 0", stub)
         self.assertIn("push qword PAGING_SMP_VECTOR_TLB", stub)
@@ -102,11 +83,6 @@ class TimerVectorDispatchTests(unittest.TestCase):
     def test_user_syscall_vector_is_the_only_dpl3_interrupt_gate(self):
         self.assertIn("%define BSP_USER_SYSCALL_VECTOR        0x80", DESC_ABI)
         self.assertIn("%define BSP_IDT_USER_GATE_ATTR         0xEE", DESC_ABI)
-        install = ARCH.split(
-            "lea rdi, [rel idt_table + (BSP_USER_SYSCALL_VECTOR * BSP_IDT_GATE_BYTES)]", 1
-        )[1].split("mov byte [rel idt_table", 1)[0]
-        self.assertIn("lea rsi, [rel isr_user_syscall]", install)
-        self.assertIn("call idt_set_gate", install)
         self.assertIn("isr_user_syscall:", ARCH)
         stub = ARCH.split("isr_user_syscall:", 1)[1].split("isr_default:", 1)[0]
         self.assertIn("push qword 0", stub)

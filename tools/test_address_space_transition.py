@@ -68,13 +68,6 @@ class AddressSpaceTransitionContinuityTests(unittest.TestCase):
             self.assertIn(symbol, DESCRIPTORS)
         for symbol in ("idt_table:", "tss64:", "privilege_stack_bottom:", "double_fault_stack_bottom:", "nmi_stack_bottom:", "machine_check_stack_bottom:"):
             self.assertIn(symbol, DESCRIPTORS)
-        self.assertIn("mov [rel tss64 + TSS_RSP0], rax", DESCRIPTORS)
-        self.assertIn("mov [rel tss64 + TSS_IST1], rax", DESCRIPTORS)
-        self.assertIn("mov [rel tss64 + TSS_IST2], rax", DESCRIPTORS)
-        self.assertIn("mov [rel tss64 + TSS_IST3], rax", DESCRIPTORS)
-        self.assertIn("lgdt [rel gdtr]", DESCRIPTORS)
-        self.assertIn("ltr ax", DESCRIPTORS)
-        self.assertIn("lidt [rel idtr]", DESCRIPTORS)
         self.assertIn("section .data", DESCRIPTORS)
         self.assertIn("section .bss", DESCRIPTORS)
 

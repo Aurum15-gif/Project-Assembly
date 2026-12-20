@@ -13,6 +13,7 @@ pub mod ap_trampoline_validate;
 pub mod apic;
 pub mod apic_ipi;
 pub mod apic_local;
+pub mod bsp_descriptors;
 pub mod cpuid;
 pub mod idt_gate;
 pub mod syscall_msr;
