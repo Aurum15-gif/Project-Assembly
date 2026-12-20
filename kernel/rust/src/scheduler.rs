@@ -92,6 +92,12 @@ pub const THREAD_B_STACK_OFFSET: u64 = 0x5000;
 pub const SCHEDULER_STACK_BYTES: u64 = 0x6000;
 
 /// `kernel_scheduler_ap_init` results.
+/// BSP readiness diagnostics emitted after the A-B-A-B scheduler proof.
+pub const BSP_SCHEDULER_READY_MESSAGE: &[u8] =
+    b"Project Assembly: two kernel threads alternated output A-B-A-B\r\n\0";
+pub const BSP_KERNEL_IDLE_MESSAGE: &[u8] =
+    b"Project Assembly: kernel reached idle loop\r\n\0";
+
 pub const AP_OK: u32 = 0;
 pub const AP_INVALID: u32 = 1;
 pub const AP_IF_ENABLED: u32 = 2;
@@ -402,12 +408,19 @@ mod kernel {
         static paging_smp_info_record: u8;
         static apic_info_record: u8;
         static ap_startup_resource_request: u8;
-        fn kernel_scheduler_report_ready();
         fn apic_enable_local() -> u32;
         fn apic_start_local_timer() -> u32;
         fn apic_tlb_ipi_eoi(info: u64);
         fn paging_smp_cpu_online(info: u64, id: u32, root: u64, epoch: u64) -> u32;
         fn paging_smp_current_apic_id() -> u32;
+    }
+
+    fn report_ready() {
+        // SAFETY: both messages are static NUL-terminated byte strings.
+        unsafe {
+            arch_serial_write(super::BSP_SCHEDULER_READY_MESSAGE.as_ptr());
+            arch_serial_write(super::BSP_KERNEL_IDLE_MESSAGE.as_ptr());
+        }
     }
 
     /// Published frame for the vector-32 return path in `cpu::interrupt_entry`.
@@ -505,8 +518,7 @@ mod kernel {
                 (*state()).note_and_check_ready(id)
             };
             if ready {
-                // SAFETY: the startup progress reporter.
-                let _ = unsafe { nasm_call!(kernel_scheduler_report_ready) };
+                report_ready();
             }
             // SAFETY: wait for the next interrupt; the timer may switch away.
             unsafe { core::arch::asm!("sti", "hlt", options(nomem, nostack)) };
@@ -871,3 +883,21 @@ mod tests {
         assert_eq!(s.note_output(7), 0, "unknown ids are ignored");
     }
 }
+
+#[cfg(test)]
+mod readiness_message_tests {
+    use super::*;
+
+    #[test]
+    fn bsp_readiness_messages_keep_the_serial_protocol() {
+        assert_eq!(
+            BSP_SCHEDULER_READY_MESSAGE,
+            b"Project Assembly: two kernel threads alternated output A-B-A-B\r\n\0"
+        );
+        assert_eq!(
+            BSP_KERNEL_IDLE_MESSAGE,
+            b"Project Assembly: kernel reached idle loop\r\n\0"
+        );
+    }
+}
+
