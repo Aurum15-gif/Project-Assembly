@@ -45,7 +45,7 @@ print("address-space build orchestration: 12 structural checks passed")
 ledger = ASM[ASM.index("address_space_build_inactive:"):ASM.index("GLOBAL address_space_build_prepare_activation")]
 assert "call address_space_build_probe_boot_ledger_owners" in ledger
 assert "call address_space_build_validate_mapping_owner" not in ledger
-assert ledger.index("call address_space_build_probe_boot_ledger_owners") < ledger.index("call address_space_build_register_ledger_chunks")
+assert ledger.index("call address_space_build_probe_boot_ledger_owners") < ledger.index("call address_space_build_register_boot_ledger_ranges")
 probe = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn probe_boot_ledger_owners_inner", 1)[1].split(
     "/// Bind the Rust owner callback", 1
 )[0]
@@ -115,6 +115,8 @@ assert "EXTERN address_space_build_register_boot_ledger_ranges" in ASM
 assert "call address_space_build_register_boot_ledger_ranges" in ASM
 assert "call paging_space_register_verified" not in ASM
 assert "register_boot_ledger_ranges_inner" in ADDRESS_SPACE_BUILD_RUST
+assert "boot_ledger_range_registration_translates_all_ranges_and_records_indices" in ADDRESS_SPACE_BUILD_RUST
+assert "boot_ledger_range_registration_rejects_malformed_ranges_before_commit" in ADDRESS_SPACE_BUILD_RUST
 assert "register_ledger_chunks_inner" in ADDRESS_SPACE_BUILD_RUST
 assert "boot.ranges_pointer" in ADDRESS_SPACE_BUILD_RUST
 assert "boot.ranges_capacity" in ADDRESS_SPACE_BUILD_RUST

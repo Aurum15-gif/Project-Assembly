@@ -4152,6 +4152,27 @@ unsafe fn register_boot_ledger_ranges_inner<P: LedgerChunkPlatform>(
     let boot = unsafe {
         core::ptr::read(build.boot_map_context as *const BootMapContextView)
     };
+    if boot.flags != TRANSITION_BOOT_CONTEXT_VALID
+        || boot.reserved != 0
+        || !transition_record_valid(
+            build.mapping_owner_context,
+            core::mem::size_of::<MappingOwnerContext>(),
+        )
+    {
+        return reject_boot_ledger_range(platform);
+    }
+    // SAFETY: the mapping-owner context passed aligned extent validation.
+    let owner = unsafe {
+        core::ptr::read(build.mapping_owner_context as *const MappingOwnerContext)
+    };
+    if owner.flags != ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_VALID
+        || owner.reserved != 0
+        || owner.allocator_info == 0
+        || owner.allocator_info != boot.page_allocator_info
+        || owner.boot_map_context != build.boot_map_context
+    {
+        return reject_boot_ledger_range(platform);
+    }
     if !transition_record_valid(
         boot.plan_info,
         core::mem::size_of::<BootMapPlanView>(),
@@ -5682,6 +5703,24 @@ mod tests {
             flags: ADDRESS_SPACE_BUILD_CONTEXT_VALID,
             ..AddressSpaceBuildContext::default()
         });
+        let mut mismatched_owner = owner_context;
+        mismatched_owner.boot_map_context ^= 8;
+        let mut mismatched_build = build.0;
+        mismatched_build.mapping_owner_context =
+            &mismatched_owner as *const MappingOwnerContext as u64;
+        let mismatched_build = AlignedBootLedgerBuildContext(mismatched_build);
+        let mut mismatch_platform = FakeLedgerChunkPlatform::good();
+        assert_eq!(
+            unsafe {
+                register_boot_ledger_ranges_inner(
+                    &mut mismatch_platform,
+                    &mismatched_build.0 as *const AddressSpaceBuildContext as u64,
+                )
+            },
+            ADDRESS_SPACE_BUILD_ERROR_LEDGER
+        );
+        assert_eq!(mismatch_platform.calls, 0);
+
         let mut fake = FakeLedgerChunkPlatform::good();
         assert_eq!(
             unsafe {
