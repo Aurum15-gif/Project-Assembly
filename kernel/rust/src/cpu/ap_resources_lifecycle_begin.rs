@@ -2293,7 +2293,7 @@ pub unsafe fn verify_allocated_resource_ownership(
         };
         let Some(cpu_local_end) = cpu_local_base.checked_add(cpu_local_bytes) else {
             return 0;
-        }
+        };
 
         extern "sysv64" {
             fn page_access_owner_contains(
@@ -2930,7 +2930,7 @@ unsafe fn teardown_checked(lifecycle: u64, context: u64) -> Result<(), u32> {
 
 #[cfg(not(test))]
 mod kernel {
-    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_mapping_ledger_page, classify_release_extent, verify_destroyed_space_state, classify_teardown_status, verify_allocated_resource_ownership, dispatch_try_acquire_lock, dispatch_release_lock, classify_bind_result, classify_resource_operation_status, classify_map_transaction_result, classify_root_retire_failure, release_ap_owned_extent, verify_retiring_root_inventory, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions};
+    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_mapping_ledger_page, classify_release_extent, verify_destroyed_space_state, classify_teardown_status, verify_allocated_resource_ownership, dispatch_try_acquire_lock, dispatch_release_lock, classify_bind_result, classify_resource_operation_status, classify_map_transaction_result, classify_root_retire_failure, release_ap_owned_extent, verify_retiring_root_inventory, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions, verify_root_absent_from_inventory, verify_step_context_snapshot, invoke_launch_state_proof};
 
     /// Validate the concrete AP resource lifecycle dispatcher adapter bundle.
     ///
