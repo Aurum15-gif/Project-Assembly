@@ -70,7 +70,7 @@ inode-reference scanning, snapshot-row metadata decoding, protected metadata-
 row reclamation, demand row discovery, directory validation and child-row
 queueing, sparse-row reconciliation, row-data materialization, transactional
 mutation fills, byte-range reads, namespace mount builders, namespace path
-The pinned-file-descriptor adapter for ext4 directory validation is Rust.
+The pinned-file-descriptor adapter for ext4 directory validation is Rust. The ext4 inode permission entry, including owner/primary/supplementary groups, real IDs and DAC capability checks, is Rust.
 Automatic ext4 snapshot atime, mtime and ctime updates (including the data/timestamp dirty-row policy) are Rust.
 
 
@@ -191,7 +191,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 22,119 |
+| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 22,049 |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 
