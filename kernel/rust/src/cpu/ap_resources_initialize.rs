@@ -1156,16 +1156,80 @@ pub fn accumulate_registry_row_matches(
 
 #[cfg(not(test))]
 unsafe extern "sysv64" {
-    fn ap_trampoline_resources_init_debug_record_registry_row(
-        index: u32,
-        row_address: u64,
-        virtual_base: u64,
-        physical_base: u64,
-        pages: u64,
-        owner: u32,
-        flags: u32,
-    );
-    fn ap_trampoline_resources_init_debug_set_stage(stage: u32);
+    static mut ap_trampoline_resources_init_debug_stage: u32;
+    static mut ap_trampoline_resources_init_debug_row_index: u32;
+    static mut ap_trampoline_resources_init_debug_row_address: u64;
+    static mut ap_trampoline_resources_init_debug_row_virtual: u64;
+    static mut ap_trampoline_resources_init_debug_row_physical: u64;
+    static mut ap_trampoline_resources_init_debug_row_pages: u64;
+    static mut ap_trampoline_resources_init_debug_row_owner: u32;
+    static mut ap_trampoline_resources_init_debug_row_flags: u32;
+}
+
+/// Publish a bounded initializer diagnostic stage using the NASM-owned cell.
+///
+/// # Safety
+/// The global initializer diagnostics are only written while the BSP holds
+/// the initializer's serialization lock.
+#[cfg(not(test))]
+#[no_mangle]
+pub extern "sysv64" fn ap_trampoline_resources_init_debug_set_stage(stage: u32) {
+    unsafe {
+        core::arch::asm!(
+            "mov dword ptr [rip + {cell}], {value:e}",
+            cell = sym ap_trampoline_resources_init_debug_stage,
+            value = in(reg) stage,
+            options(nostack, preserves_flags),
+        );
+    }
+}
+
+/// Snapshot one registry row into the existing startup diagnostic cells.
+///
+/// # Safety
+/// The caller is the serialized registry scan and the cells are writable.
+#[cfg(not(test))]
+#[no_mangle]
+pub extern "sysv64" fn ap_trampoline_resources_init_debug_record_registry_row(
+    index: u32,
+    row_address: u64,
+    virtual_base: u64,
+    physical_base: u64,
+    pages: u64,
+    owner: u32,
+    flags: u32,
+) {
+    unsafe {
+        core::arch::asm!(
+            "mov dword ptr [rip + {index_cell}], {index:e}",
+            "mov qword ptr [rip + {address_cell}], {address}",
+            "mov qword ptr [rip + {virtual_cell}], {virtual_base}",
+            "mov qword ptr [rip + {physical_cell}], {physical_base}",
+            "mov qword ptr [rip + {pages_cell}], {pages}",
+            "mov dword ptr [rip + {owner_cell}], {owner:e}",
+            "mov dword ptr [rip + {flags_cell}], {flags:e}",
+            "mov eax, {index:e}",
+            "add eax, 0x100",
+            "mov dword ptr [rip + {stage_cell}], eax",
+            index_cell = sym ap_trampoline_resources_init_debug_row_index,
+            address_cell = sym ap_trampoline_resources_init_debug_row_address,
+            virtual_cell = sym ap_trampoline_resources_init_debug_row_virtual,
+            physical_cell = sym ap_trampoline_resources_init_debug_row_physical,
+            pages_cell = sym ap_trampoline_resources_init_debug_row_pages,
+            owner_cell = sym ap_trampoline_resources_init_debug_row_owner,
+            flags_cell = sym ap_trampoline_resources_init_debug_row_flags,
+            stage_cell = sym ap_trampoline_resources_init_debug_stage,
+            index = in(reg) index,
+            address = in(reg) row_address,
+            virtual_base = in(reg) virtual_base,
+            physical_base = in(reg) physical_base,
+            pages = in(reg) pages,
+            owner = in(reg) owner,
+            flags = in(reg) flags,
+            lateout("eax") _,
+            options(nostack, preserves_flags),
+        );
+    }
 }
 
 /// Scan all currently published registry rows for exact stack/local reuse or

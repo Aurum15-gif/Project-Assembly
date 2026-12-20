@@ -102,25 +102,6 @@ EXTERN page_access_init
 EXTERN page_access_register_verified
 EXTERN page_access_zero_owned
 
-GLOBAL ap_trampoline_resources_init_debug_record_registry_row
-ap_trampoline_resources_init_debug_record_registry_row:
-    mov [rel ap_trampoline_resources_init_debug_row_index], edi
-    mov [rel ap_trampoline_resources_init_debug_row_address], rsi
-    mov [rel ap_trampoline_resources_init_debug_row_virtual], rdx
-    mov [rel ap_trampoline_resources_init_debug_row_physical], rcx
-    mov [rel ap_trampoline_resources_init_debug_row_pages], r8
-    mov [rel ap_trampoline_resources_init_debug_row_owner], r9d
-    mov eax, [rsp + 8]
-    mov [rel ap_trampoline_resources_init_debug_row_flags], eax
-    lea eax, [rdi + 0x100]
-    mov [rel ap_trampoline_resources_init_debug_stage], eax
-    ret
-
-GLOBAL ap_trampoline_resources_init_debug_set_stage
-ap_trampoline_resources_init_debug_set_stage:
-    mov [rel ap_trampoline_resources_init_debug_stage], edi
-    ret
-
 GLOBAL ap_trampoline_resources_initialize
 GLOBAL ap_trampoline_resources_lifecycle_step
 GLOBAL ap_trampoline_resources_lifecycle_dispatch
