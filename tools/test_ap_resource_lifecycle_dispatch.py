@@ -162,7 +162,7 @@ class LifecycleDispatcherContracts(unittest.TestCase):
             body = body[:body.find("\n.life_dispatch_", 1)]
             self.assertIn("call .life_dispatch_launch_proof", body, label)
 
-    def test_unmap_requires_exact_pte_and_single_page_ledger_agreement(self):
+    def test_unmap_requires_exact_pte_and_rust_transition_classification(self):
         self.assertIn("call ap_trampoline_resources_lifecycle_verify_unmap_page_state", UNMAP_STATE)
         self.assertNotIn("call paging_space_validate_pair", UNMAP_STATE)
         self.assertNotIn("call paging_space_validate_ledger", UNMAP_STATE)
@@ -170,19 +170,24 @@ class LifecycleDispatcherContracts(unittest.TestCase):
         self.assertIn("paging_space_validate_pair(space_info, space_context)", LIFECYCLE_RUST)
         self.assertIn("paging_space_validate_ledger(space_info, space_context)", LIFECYCLE_RUST)
         self.assertIn("paging_walk_virtual(", LIFECYCLE_RUST)
-        proof = LIFECYCLE_RUST.split("pub unsafe fn verify_unmap_page_state_from_evidence", 1)[1].split(
-            "/// Validate the paging-space pair and ledger", 1
+        self.assertIn("call ap_trampoline_resources_lifecycle_classify_unmap_page_transition", UNMAP)
+        for token in (
+            "AP_TRAMPOLINE_LIFECYCLE_UNMAP_ACTION_DONE",
+            "AP_TRAMPOLINE_LIFECYCLE_UNMAP_ACTION_ALREADY",
+            "AP_TRAMPOLINE_LIFECYCLE_UNMAP_ACTION_RETRY",
+            "AP_TRAMPOLINE_LIFECYCLE_UNMAP_ACTION_FATAL",
+        ):
+            self.assertIn(token, AP_INC)
+        policy = LIFECYCLE_RUST.split("pub fn classify_unmap_page_transition", 1)[1].split(
+            "/// Return exact ledger/PTE agreement", 1
         )[0]
         for token in (
-            "DISPATCH_SPACE_MAPPING_COUNT", "DISPATCH_SPACE_MAPPING_CAPACITY",
-            "DISPATCH_SPACE_MAPPINGS_POINTER", "row_owner != owner",
-            "DISPATCH_PAGING_ERROR_NOT_PRESENT", "result.page_size != PAGE",
-            "PAGING_RESULT_PRESENT", "PAGING_RESULT_WRITABLE",
-            "PAGING_RESULT_NO_EXECUTE", "PAGING_RESULT_USER",
+            "DISPATCH_UNMAP_ACTION_DONE", "DISPATCH_UNMAP_ACTION_ALREADY",
+            "DISPATCH_UNMAP_ACTION_RETRY", "DISPATCH_UNMAP_ACTION_FATAL",
+            "before_state", "api_status", "after_state", "table_release_failures",
         ):
-            self.assertIn(token, proof)
-        self.assertIn("unmap_state_evidence_accepts_matching_present_or_absent_page", LIFECYCLE_RUST)
-        self.assertIn("unmap_state_evidence_rejects_ledger_pte_owner_permission_and_extent_mismatch", LIFECYCLE_RUST)
+            self.assertIn(token, policy)
+        self.assertIn("unmap_transition_classifier_distinguishes_done_already_retry_and_fatal", LIFECYCLE_RUST)
 
     def test_root_retire_status_classification_is_owned_by_rust(self):
         self.assertIn("call ap_trampoline_resources_lifecycle_classify_root_retire_failure", DISPATCH)

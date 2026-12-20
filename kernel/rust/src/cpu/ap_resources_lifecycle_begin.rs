@@ -328,6 +328,10 @@ const DISPATCH_SPACE_CONTEXT_SIZE: u64 = 80;
 const DISPATCH_SPACE_MAPPING_SIZE: u64 = 40;
 const DISPATCH_SPACE_MAX_MAPPINGS: u32 = 256;
 const DISPATCH_MAP_VERIFY_FLAGS: u32 = 5; // WRITE | NX
+const DISPATCH_UNMAP_ACTION_DONE: u32 = 0;
+const DISPATCH_UNMAP_ACTION_ALREADY: u32 = 1;
+const DISPATCH_UNMAP_ACTION_RETRY: u32 = 2;
+const DISPATCH_UNMAP_ACTION_FATAL: u32 = 3;
 const DISPATCH_MAX_STACK_PAGES: u64 = 16;
 const DISPATCH_MAX_CPU_LOCAL_PAGES: u64 = 5;
 const DISPATCH_PAGING_ERROR_NOT_PRESENT: u32 = 7;
@@ -3175,7 +3179,7 @@ unsafe fn teardown_checked(lifecycle: u64, context: u64) -> Result<(), u32> {
 
 #[cfg(not(test))]
 mod kernel {
-    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_mapping_ledger_page, verify_map_completion_pages, classify_release_extent, verify_destroyed_space_state, classify_teardown_status, verify_allocated_resource_ownership, dispatch_try_acquire_lock, dispatch_release_lock, classify_bind_result, classify_resource_operation_status, classify_map_transaction_result, classify_root_retire_failure, release_ap_owned_extent, verify_retiring_root_inventory, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions, verify_root_absent_from_inventory, verify_step_context_snapshot, invoke_launch_state_proof};
+    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_mapping_ledger_page, verify_map_completion_pages, classify_release_extent, verify_destroyed_space_state, classify_teardown_status, verify_allocated_resource_ownership, dispatch_try_acquire_lock, dispatch_release_lock, classify_bind_result, classify_resource_operation_status, classify_map_transaction_result, classify_root_retire_failure, release_ap_owned_extent, verify_retiring_root_inventory, classify_unmap_page_transition, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions, verify_root_absent_from_inventory, verify_step_context_snapshot, invoke_launch_state_proof};
 
     /// Validate the concrete AP resource lifecycle dispatcher adapter bundle.
     ///
@@ -3339,7 +3343,42 @@ mod kernel {
         unsafe { verify_mapping_ledger_page(adapter, virtual_address, physical_address, owner) }
     }
 
-    /// Return exact ledger/PTE agreement for one AP resource page.
+    /// Classify an unmap attempt from the exact pre-state, API result and post-state.
+///
+/// Page evidence is 0 when ledger and PTE are both absent, 1 when both are
+/// present and match, and 2 for disagreement or malformed state. The
+/// dispatcher invokes the unmap primitive only after observing pre-state 1.
+/// Detached-table release failures make an otherwise absent result fatal.
+pub fn classify_unmap_page_transition(
+    before_state: u32,
+    api_status: u32,
+    after_state: u32,
+    table_release_failures: u32,
+) -> u32 {
+    if before_state == 0 {
+        return DISPATCH_UNMAP_ACTION_ALREADY;
+    }
+    if before_state != 1 || (after_state != 0 && after_state != 1) {
+        return DISPATCH_UNMAP_ACTION_FATAL;
+    }
+    if after_state == 1 {
+        return if api_status == 0 {
+            DISPATCH_UNMAP_ACTION_FATAL
+        } else {
+            DISPATCH_UNMAP_ACTION_RETRY
+        };
+    }
+    if table_release_failures != 0 {
+        return DISPATCH_UNMAP_ACTION_FATAL;
+    }
+    if api_status == 0 {
+        DISPATCH_UNMAP_ACTION_DONE
+    } else {
+        DISPATCH_UNMAP_ACTION_ALREADY
+    }
+}
+
+/// Return exact ledger/PTE agreement for one AP resource page.
     ///
     /// # Safety
     /// The adapter and paging-space records must remain resident and stable.
@@ -3352,6 +3391,19 @@ mod kernel {
     ) -> u32 {
         // SAFETY: the helper validates all record extents before invoking paging APIs.
         unsafe { verify_unmap_page_state(adapter, virtual_address, physical_address, owner) }
+    }
+
+    /// Classify a page unmap after rechecking its exact ledger/PTE state.
+    #[no_mangle]
+    pub extern "sysv64" fn ap_trampoline_resources_lifecycle_classify_unmap_page_transition(
+        before_state: u32,
+        api_status: u32,
+        after_state: u32,
+        table_release_failures: u32,
+    ) -> u32 {
+        classify_unmap_page_transition(
+            before_state, api_status, after_state, table_release_failures,
+        )
     }
 
     /// Verify that a finalized AP root is absent from the sealed root inventory.
@@ -4077,6 +4129,42 @@ mod tests {
             },
             2
         );
+    }
+
+    #[test]
+    fn unmap_transition_classifier_distinguishes_done_already_retry_and_fatal() {
+        assert_eq!(
+            classify_unmap_page_transition(0, 0, 0, 0),
+            DISPATCH_UNMAP_ACTION_ALREADY
+        );
+        assert_eq!(
+            classify_unmap_page_transition(1, 0, 0, 0),
+            DISPATCH_UNMAP_ACTION_DONE
+        );
+        assert_eq!(
+            classify_unmap_page_transition(1, STATUS_STATE, 0, 0),
+            DISPATCH_UNMAP_ACTION_ALREADY
+        );
+        assert_eq!(
+            classify_unmap_page_transition(1, STATUS_STATE, 1, 0),
+            DISPATCH_UNMAP_ACTION_RETRY
+        );
+        assert_eq!(
+            classify_unmap_page_transition(1, 0, 1, 0),
+            DISPATCH_UNMAP_ACTION_FATAL
+        );
+        for (before, after, release_failures) in [
+            (2, 0, 0),
+            (1, 2, 0),
+            (1, 0, 1),
+            (1, 0, u32::MAX),
+            (u32::MAX, 1, 0),
+        ] {
+            assert_eq!(
+                classify_unmap_page_transition(before, STATUS_STATE, after, release_failures),
+                DISPATCH_UNMAP_ACTION_FATAL
+            );
+        }
     }
 
     #[test]

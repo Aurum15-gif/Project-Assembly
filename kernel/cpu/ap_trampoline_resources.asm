@@ -57,6 +57,7 @@ EXTERN ap_trampoline_resources_lifecycle_validate_dispatch_adapter
 EXTERN ap_trampoline_resources_lifecycle_verify_map_completion_pages
 EXTERN ap_trampoline_resources_lifecycle_invoke_launch_state_proof
 EXTERN ap_trampoline_resources_lifecycle_verify_unmap_page_state
+EXTERN ap_trampoline_resources_lifecycle_classify_unmap_page_transition
 EXTERN ap_trampoline_resources_lifecycle_invoke_map_verify_page
 EXTERN ap_trampoline_resources_lifecycle_verify_retiring_root_inventory
 EXTERN ap_trampoline_resources_lifecycle_verify_root_absent_inventory
@@ -1884,7 +1885,7 @@ ap_trampoline_resources_lifecycle_dispatch:
     mov [rsp + 64], rax
     mov r14d, PAGE_OWNER_AP_STACK
 .life_dispatch_unmap_common:
-    ; Exact state 0=both absent, 1=both present and matching, 2=disagreement.
+    ; Only a matching present page may be passed to the single-page unmapper.
     call .life_dispatch_unmap_state
     cmp eax, 0
     je .life_dispatch_already
@@ -1896,25 +1897,20 @@ ap_trampoline_resources_lifecycle_dispatch:
     mov ecx, r14d
     call paging_space_unmap_page
     mov [rsp + 16], rax
-    test eax, eax
-    jz .life_dispatch_unmap_verify_after
     call .life_dispatch_unmap_state
-    cmp eax, 0
-    je .life_dispatch_unmap_maybe_already
-    cmp eax, 1
+    mov edx, eax
+    mov edi, 1
+    mov esi, [rsp + 16]
+    mov rcx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
+    mov ecx, [rcx + PAGING_SPACE_INFO.table_page_release_failures]
+    call ap_trampoline_resources_lifecycle_classify_unmap_page_transition
+    cmp eax, AP_TRAMPOLINE_LIFECYCLE_UNMAP_ACTION_DONE
+    je .life_dispatch_done
+    cmp eax, AP_TRAMPOLINE_LIFECYCLE_UNMAP_ACTION_ALREADY
+    je .life_dispatch_already
+    cmp eax, AP_TRAMPOLINE_LIFECYCLE_UNMAP_ACTION_RETRY
     je .life_dispatch_retry_saved
     jmp .life_dispatch_fatal_saved
-.life_dispatch_unmap_verify_after:
-    call .life_dispatch_unmap_state
-    cmp eax, 0
-    jne .life_dispatch_fatal
-.life_dispatch_unmap_maybe_already:
-    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
-    cmp dword [rdi + PAGING_SPACE_INFO.table_page_release_failures], 0
-    jne .life_dispatch_fatal
-    cmp dword [rsp + 16], 0
-    jne .life_dispatch_already
-    jmp .life_dispatch_done
 
 .life_dispatch_finalize:
     call .life_dispatch_launch_proof
