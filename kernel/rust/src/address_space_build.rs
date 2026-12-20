@@ -5,6 +5,7 @@
 //! in Rust. It never changes the target page tables.
 
 use crate::cache_policy::CachePolicyInfo;
+use crate::memory_info::MEMORY_MAP_MAX_RANGES;
 use crate::mm::direct_map_address::{
     FLAG_PLAN_ONLY as DIRECT_MAP_FLAG_PLAN_ONLY,
     RANGE_FLAG_VALID as DIRECT_MAP_RANGE_FLAG_VALID,
@@ -194,29 +195,24 @@ impl DirectMapRewalkPlatform for NativeTransitionRangePlatform {
 
 #[cfg(not(test))]
 core::arch::global_asm!(
-    r#"
-    .intel_syntax noprefix
-    .section .text,"ax",@progbits
-
-    # Preserve the existing internal caller ABI: the seventh cache-policy
-    # argument arrives in R10 rather than on the SysV stack.
-    .global address_space_transition_verify_range
-    .type address_space_transition_verify_range,@function
-address_space_transition_verify_range:
-    sub rsp, 24
-    mov qword ptr [rsp], r10
-    call address_space_transition_verify_range_rust
-    add rsp, 24
-    ret
-    .size address_space_transition_verify_range, .-address_space_transition_verify_range
-
-    .global address_space_build_range_set_stage
-    .type address_space_build_range_set_stage,@function
-address_space_build_range_set_stage:
-    mov dword ptr [rip + address_space_activation_stage_record], edi
-    ret
-    .size address_space_build_range_set_stage, .-address_space_build_range_set_stage
-"#
+    ".intel_syntax noprefix",
+    ".section .text,\"ax\",@progbits",
+    "# Preserve the internal R10 cache-policy argument used by existing assembly callers.",
+    ".global address_space_transition_verify_range",
+    ".type address_space_transition_verify_range,@function",
+    "address_space_transition_verify_range:",
+    "sub rsp, 24",
+    "mov qword ptr [rsp], r10",
+    "call address_space_transition_verify_range_rust",
+    "add rsp, 24",
+    "ret",
+    ".size address_space_transition_verify_range, .-address_space_transition_verify_range",
+    ".global address_space_build_range_set_stage",
+    ".type address_space_build_range_set_stage,@function",
+    "address_space_build_range_set_stage:",
+    "mov dword ptr [rip + address_space_activation_stage_record], edi",
+    "ret",
+    ".size address_space_build_range_set_stage, .-address_space_build_range_set_stage",
 );
 
 #[cfg(not(test))]
@@ -2985,6 +2981,8 @@ unsafe fn verify_transition_preconditions_inner<P: TransitionPreconditionsPlatfo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mm::direct_map_install::{INFO_BUILT_INACTIVE, INFO_VALID};
+    use crate::mm::direct_map_resolver::{FLAG_CACHE_WB_VERIFIED, FLAG_VALID};
     use std::sync::Mutex;
 
     static TEST_TRANSITION_RANGE_LOCK: Mutex<()> = Mutex::new(());
@@ -4146,7 +4144,7 @@ mod tests {
         platform.result.page_size = 2 * 1024 * 1024;
         platform.result.leaf_entry |= 1 << 7;
         let large_virtual = 0xFFFF_8000_0000_0000u64 + (2 * 1024 * 1024);
-        platform.translation_delta = (2 * 1024 * 1024).wrapping_sub(large_virtual);
+        platform.translation_delta = (2u64 * 1024 * 1024).wrapping_sub(large_virtual);
         assert_eq!(
             verify_direct_leaf(
                 &mut platform,
