@@ -95,6 +95,7 @@ EXTERN cache_policy_range_is_wb
 EXTERN ap_trampoline_resources_init_verify_active_alias_page
 EXTERN ap_trampoline_resources_init_classify_registry_row
 EXTERN ap_trampoline_resources_init_registry_rows_fit
+EXTERN ap_trampoline_resources_init_derive_resource_extents
 EXTERN page_access_init
 EXTERN page_access_register_verified
 EXTERN page_access_zero_owned
@@ -543,76 +544,21 @@ ap_trampoline_resources_initialize:
     RI_REQUIRE_DISJOINT r14, PAGE_ALLOCATOR_INFO_size, rsp, (RI_LOCAL_FRAME_SIZE + 56), .init_invalid
     RI_REQUIRE_DISJOINT r14, PAGE_ALLOCATOR_INFO_size, [rsp + RI_LOCAL_CALL_STACK_BASE], [rsp + RI_LOCAL_CALL_STACK_BYTES], .init_invalid
 
-    ; Independently derive exact page counts from the resource and request.
-    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.stack_bytes]
-    cmp rax, AP_TRAMPOLINE_MIN_STACK_BYTES
-    jb .init_invalid
-    cmp rax, AP_TRAMPOLINE_MAX_STACK_BYTES
-    ja .init_invalid
-    test rax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
-    jnz .init_invalid
-    mov [rsp + RI_LOCAL_STACK_BYTES], rax
-    mov rcx, rax
-    shr rcx, PAGE_ALLOCATOR_PAGE_SHIFT
-    cmp rcx, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count]
-    jne .init_invalid
-    cmp rcx, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_page_count]
-    jne .init_invalid
-    mov [rsp + RI_LOCAL_STACK_COUNT], rcx
-    mov rax, [rbp + AP_TRAMPOLINE_REQUEST.stack_top]
-    test rax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
-    jnz .init_invalid
-    cmp rax, [rsp + RI_LOCAL_STACK_BYTES]
-    jb .init_invalid
-    sub rax, [rsp + RI_LOCAL_STACK_BYTES]
-    cmp rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_virtual_base]
-    jne .init_invalid
-
-    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_bytes]
-    test rax, rax
-    jz .init_invalid
-    cmp rax, AP_TRAMPOLINE_MAX_CPU_LOCAL_BYTES
-    ja .init_invalid
-    mov [rsp + RI_LOCAL_LOCAL_BYTES], rax
-    mov rcx, [rbp + AP_TRAMPOLINE_REQUEST.cpu_local]
-    test rcx, rcx
-    jz .init_invalid
-    mov rdx, rcx
-    and edx, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
-    add rax, rdx
-    jc .init_invalid
-    add rax, PAGE_ALLOCATOR_PAGE_SIZE - 1
-    jc .init_invalid
-    shr rax, PAGE_ALLOCATOR_PAGE_SHIFT
-    cmp rax, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count]
-    jne .init_invalid
-    cmp rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_page_count]
-    jne .init_invalid
-    cmp rax, 5
-    ja .init_invalid
-    mov [rsp + RI_LOCAL_LOCAL_COUNT], rax
+    ; Rust derives the exact resource page counts and validates ledger progress.
+    mov rdi, rbx
+    mov rsi, rbp
+    mov rdx, r12
+    lea rcx, [rsp + RI_LOCAL_STACK_COUNT]
+    call ap_trampoline_resources_init_derive_resource_extents
+    test eax, eax
+    jz .init_extents_valid
+    cmp eax, AP_TRAMPOLINE_RESOURCE_STATUS_STATE
+    je .init_state
+    jmp .init_invalid
+.init_extents_valid:
+    mov rax, [rsp + RI_LOCAL_LOCAL_COUNT]
     shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
     mov [rsp + RI_LOCAL_LOCAL_EXTENT_BYTES], rax
-    and rcx, -PAGE_ALLOCATOR_PAGE_SIZE
-    cmp rcx, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_virtual_base]
-    jne .init_invalid
-
-    mov rax, [rsp + RI_LOCAL_STACK_COUNT]
-    cmp [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_mapped_count], rax
-    jne .init_state
-    cmp [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_ledgered_count], rax
-    jne .init_state
-    mov rax, [rsp + RI_LOCAL_LOCAL_COUNT]
-    cmp [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_mapped_count], rax
-    jne .init_state
-    cmp [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_ledgered_count], rax
-    jne .init_state
-    cmp dword [rbp + AP_TRAMPOLINE_REQUEST.flags], 0
-    jne .init_invalid
-    cmp qword [rbp + AP_TRAMPOLINE_REQUEST.reserved], 0
-    jne .init_invalid
-    cmp qword [rbp + AP_TRAMPOLINE_REQUEST.reserved2], 0
-    jne .init_invalid
     mov dword [rel ap_trampoline_resources_init_debug_stage], 30
 
     ; Validate the inactive target root and the page-space ledger.

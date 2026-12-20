@@ -80,6 +80,265 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_verify_active_alias_p
 }
 
 
+
+
+const STATUS_INVALID: u32 = 1;
+const STATUS_STATE: u32 = 2;
+const MIN_STACK_BYTES: u64 = 4096;
+const MAX_STACK_BYTES: u64 = 65536;
+const MAX_CPU_LOCAL_BYTES: u64 = 16384;
+const MAX_CPU_LOCAL_PAGES: u64 = 5;
+
+const RECORD_SIZE: u64 = 96;
+const REQUEST_SIZE: u64 = 128;
+const MAP_TRANSACTION_SIZE: u64 = 136;
+const DERIVED_EXTENTS_SIZE: u64 = 32;
+
+mod extent_record {
+    pub const STACK_PAGE_COUNT: u64 = 48;
+    pub const CPU_LOCAL_PAGE_COUNT: u64 = 64;
+    pub const STACK_BYTES: u64 = 72;
+    pub const CPU_LOCAL_BYTES: u64 = 80;
+}
+
+mod extent_request {
+    pub const STACK_TOP: u64 = 40;
+    pub const CPU_LOCAL: u64 = 56;
+    pub const FLAGS: u64 = 108;
+    pub const RESERVED: u64 = 112;
+    pub const RESERVED2: u64 = 120;
+}
+
+mod extent_transaction {
+    pub const STACK_VIRTUAL_BASE: u64 = 40;
+    pub const CPU_LOCAL_VIRTUAL_BASE: u64 = 48;
+    pub const STACK_PAGE_COUNT: u64 = 56;
+    pub const STACK_MAPPED_COUNT: u64 = 72;
+    pub const STACK_LEDGERED_COUNT: u64 = 80;
+    pub const CPU_LOCAL_PAGE_COUNT: u64 = 88;
+    pub const CPU_LOCAL_MAPPED_COUNT: u64 = 104;
+    pub const CPU_LOCAL_LEDGERED_COUNT: u64 = 112;
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ResourceExtentInputs {
+    pub stack_bytes: u64,
+    pub record_stack_pages: u64,
+    pub transaction_stack_pages: u64,
+    pub stack_top: u64,
+    pub transaction_stack_virtual_base: u64,
+    pub cpu_local_bytes: u64,
+    pub record_cpu_local_pages: u64,
+    pub transaction_cpu_local_pages: u64,
+    pub cpu_local_address: u64,
+    pub transaction_cpu_local_virtual_base: u64,
+    pub stack_mapped_pages: u64,
+    pub stack_ledgered_pages: u64,
+    pub cpu_local_mapped_pages: u64,
+    pub cpu_local_ledgered_pages: u64,
+    pub request_flags: u32,
+    pub request_reserved: u64,
+    pub request_reserved2: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DerivedResourceExtents {
+    pub stack_pages: u64,
+    pub cpu_local_pages: u64,
+    pub stack_bytes: u64,
+    pub cpu_local_bytes: u64,
+}
+
+const _: () = {
+    assert!(core::mem::size_of::<DerivedResourceExtents>() == DERIVED_EXTENTS_SIZE as usize);
+};
+
+/// Derive stack and CPU-local page counts from the original resource request.
+///
+/// This is the authoritative page-count calculation used before checking the
+/// AP mapping journal. Invalid request geometry returns STATUS_INVALID;
+/// inconsistent mapped/ledgered counts return STATUS_STATE.
+pub fn derive_resource_extents(
+    input: ResourceExtentInputs,
+) -> Result<DerivedResourceExtents, u32> {
+    if input.request_flags != 0
+        || input.request_reserved != 0
+        || input.request_reserved2 != 0
+    {
+        return Err(STATUS_INVALID);
+    }
+
+    if input.stack_bytes < MIN_STACK_BYTES
+        || input.stack_bytes > MAX_STACK_BYTES
+        || input.stack_bytes & (PAGE_SIZE - 1) != 0
+        || input.stack_top == 0
+        || input.stack_top & (PAGE_SIZE - 1) != 0
+        || input.stack_top < input.stack_bytes
+    {
+        return Err(STATUS_INVALID);
+    }
+
+    let stack_pages = input.stack_bytes / PAGE_SIZE;
+    if stack_pages == 0
+        || stack_pages != input.record_stack_pages
+        || stack_pages != input.transaction_stack_pages
+        || input.stack_top - input.stack_bytes != input.transaction_stack_virtual_base
+    {
+        return Err(STATUS_INVALID);
+    }
+
+    if input.cpu_local_bytes == 0
+        || input.cpu_local_bytes > MAX_CPU_LOCAL_BYTES
+        || input.cpu_local_address == 0
+    {
+        return Err(STATUS_INVALID);
+    }
+    let local_offset = input.cpu_local_address & (PAGE_SIZE - 1);
+    let Some(local_with_offset) = input.cpu_local_bytes.checked_add(local_offset) else {
+        return Err(STATUS_INVALID);
+    };
+    let Some(local_rounded) = local_with_offset.checked_add(PAGE_SIZE - 1) else {
+        return Err(STATUS_INVALID);
+    };
+    let cpu_local_pages = local_rounded / PAGE_SIZE;
+    if cpu_local_pages == 0
+        || cpu_local_pages > MAX_CPU_LOCAL_PAGES
+        || cpu_local_pages != input.record_cpu_local_pages
+        || cpu_local_pages != input.transaction_cpu_local_pages
+        || (input.cpu_local_address & !(PAGE_SIZE - 1))
+            != input.transaction_cpu_local_virtual_base
+    {
+        return Err(STATUS_INVALID);
+    }
+
+    if input.stack_mapped_pages != stack_pages
+        || input.stack_ledgered_pages != stack_pages
+        || input.cpu_local_mapped_pages != cpu_local_pages
+        || input.cpu_local_ledgered_pages != cpu_local_pages
+    {
+        return Err(STATUS_STATE);
+    }
+
+    Ok(DerivedResourceExtents {
+        stack_pages,
+        cpu_local_pages,
+        stack_bytes: input.stack_bytes,
+        cpu_local_bytes: input.cpu_local_bytes,
+    })
+}
+
+unsafe fn read_u32(address: u64) -> u32 {
+    // SAFETY: callers validate the complete aligned containing record first.
+    unsafe { core::ptr::read_volatile(address as *const u32) }
+}
+
+unsafe fn read_u64(address: u64) -> u64 {
+    // SAFETY: callers validate the complete aligned containing record first.
+    unsafe { core::ptr::read_volatile(address as *const u64) }
+}
+
+fn valid_extent(address: u64, size: u64, alignment: u64) -> bool {
+    address != 0
+        && alignment.is_power_of_two()
+        && address & (alignment - 1) == 0
+        && address.checked_add(size).is_some()
+}
+
+fn extents_disjoint(
+    first: u64,
+    first_size: u64,
+    second: u64,
+    second_size: u64,
+) -> bool {
+    let Some(first_end) = first.checked_add(first_size) else {
+        return false;
+    };
+    let Some(second_end) = second.checked_add(second_size) else {
+        return false;
+    };
+    !ranges_overlap(first, first_end, second, second_end)
+}
+
+/// Validate the resource/request/map-transaction bundle and publish derived counts.
+///
+/// # Safety
+/// All three input records must be live and readable; output must be live and
+/// writable for the duration of the call. The records may not overlap.
+#[no_mangle]
+pub unsafe extern "sysv64" fn ap_trampoline_resources_init_derive_resource_extents(
+    record: u64,
+    request: u64,
+    transaction: u64,
+    output: u64,
+) -> u32 {
+    if !valid_extent(record, RECORD_SIZE, 16)
+        || !valid_extent(request, REQUEST_SIZE, 16)
+        || !valid_extent(transaction, MAP_TRANSACTION_SIZE, 16)
+        || !valid_extent(output, DERIVED_EXTENTS_SIZE, 8)
+    {
+        return STATUS_INVALID;
+    }
+    if !extents_disjoint(record, RECORD_SIZE, request, REQUEST_SIZE)
+        || !extents_disjoint(record, RECORD_SIZE, transaction, MAP_TRANSACTION_SIZE)
+        || !extents_disjoint(record, RECORD_SIZE, output, DERIVED_EXTENTS_SIZE)
+        || !extents_disjoint(request, REQUEST_SIZE, transaction, MAP_TRANSACTION_SIZE)
+        || !extents_disjoint(request, REQUEST_SIZE, output, DERIVED_EXTENTS_SIZE)
+        || !extents_disjoint(transaction, MAP_TRANSACTION_SIZE, output, DERIVED_EXTENTS_SIZE)
+    {
+        return STATUS_INVALID;
+    }
+
+    // SAFETY: every record passed complete-extent, alignment and separation checks.
+    let input = unsafe {
+        ResourceExtentInputs {
+            stack_bytes: read_u64(record + extent_record::STACK_BYTES),
+            record_stack_pages: read_u64(record + extent_record::STACK_PAGE_COUNT),
+            transaction_stack_pages: read_u64(transaction + extent_transaction::STACK_PAGE_COUNT),
+            stack_top: read_u64(request + extent_request::STACK_TOP),
+            transaction_stack_virtual_base: read_u64(
+                transaction + extent_transaction::STACK_VIRTUAL_BASE,
+            ),
+            cpu_local_bytes: read_u64(record + extent_record::CPU_LOCAL_BYTES),
+            record_cpu_local_pages: read_u64(record + extent_record::CPU_LOCAL_PAGE_COUNT),
+            transaction_cpu_local_pages: read_u64(
+                transaction + extent_transaction::CPU_LOCAL_PAGE_COUNT,
+            ),
+            cpu_local_address: read_u64(request + extent_request::CPU_LOCAL),
+            transaction_cpu_local_virtual_base: read_u64(
+                transaction + extent_transaction::CPU_LOCAL_VIRTUAL_BASE,
+            ),
+            stack_mapped_pages: read_u64(
+                transaction + extent_transaction::STACK_MAPPED_COUNT,
+            ),
+            stack_ledgered_pages: read_u64(
+                transaction + extent_transaction::STACK_LEDGERED_COUNT,
+            ),
+            cpu_local_mapped_pages: read_u64(
+                transaction + extent_transaction::CPU_LOCAL_MAPPED_COUNT,
+            ),
+            cpu_local_ledgered_pages: read_u64(
+                transaction + extent_transaction::CPU_LOCAL_LEDGERED_COUNT,
+            ),
+            request_flags: read_u32(request + extent_request::FLAGS),
+            request_reserved: read_u64(request + extent_request::RESERVED),
+            request_reserved2: read_u64(request + extent_request::RESERVED2),
+        }
+    };
+
+    let derived = match derive_resource_extents(input) {
+        Ok(derived) => derived,
+        Err(status) => return status,
+    };
+
+    // SAFETY: output is a validated, writable, disjoint 32-byte result record.
+    unsafe {
+        core::ptr::write_volatile(output as *mut DerivedResourceExtents, derived);
+    }
+    0
+}
+
 const REGISTRY_ROW_INVALID: u32 = 0;
 const REGISTRY_ROW_DISJOINT: u32 = 1;
 const REGISTRY_ROW_EXACT: u32 = 2;
@@ -217,6 +476,149 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_classify_registry_row
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn valid_extent_inputs() -> ResourceExtentInputs {
+        ResourceExtentInputs {
+            stack_bytes: 8192,
+            record_stack_pages: 2,
+            transaction_stack_pages: 2,
+            stack_top: 0xFFFF_9000_0000_4000,
+            transaction_stack_virtual_base: 0xFFFF_9000_0000_2000,
+            cpu_local_bytes: 4096,
+            record_cpu_local_pages: 2,
+            transaction_cpu_local_pages: 2,
+            cpu_local_address: 0xFFFF_A000_0000_0F00,
+            transaction_cpu_local_virtual_base: 0xFFFF_A000_0000_0000,
+            stack_mapped_pages: 2,
+            stack_ledgered_pages: 2,
+            cpu_local_mapped_pages: 2,
+            cpu_local_ledgered_pages: 2,
+            request_flags: 0,
+            request_reserved: 0,
+            request_reserved2: 0,
+        }
+    }
+
+    #[test]
+    fn derived_extent_policy_accepts_stack_and_offset_rounded_cpu_local_geometry() {
+        let derived = derive_resource_extents(valid_extent_inputs()).unwrap();
+        assert_eq!(
+            derived,
+            DerivedResourceExtents {
+                stack_pages: 2,
+                cpu_local_pages: 2,
+                stack_bytes: 8192,
+                cpu_local_bytes: 4096,
+            }
+        );
+
+        let mut one_page = valid_extent_inputs();
+        one_page.cpu_local_address = 0xFFFF_A000_0000_1000;
+        one_page.transaction_cpu_local_virtual_base = one_page.cpu_local_address;
+        one_page.record_cpu_local_pages = 1;
+        one_page.transaction_cpu_local_pages = 1;
+        one_page.cpu_local_mapped_pages = 1;
+        one_page.cpu_local_ledgered_pages = 1;
+        assert_eq!(derive_resource_extents(one_page).unwrap().cpu_local_pages, 1);
+    }
+
+    #[test]
+    fn derived_extent_policy_rejects_bad_stack_and_cpu_local_geometry() {
+        let mut bad = valid_extent_inputs();
+        bad.stack_bytes = MIN_STACK_BYTES - 1;
+        assert_eq!(derive_resource_extents(bad), Err(STATUS_INVALID));
+
+        let mut bad = valid_extent_inputs();
+        bad.stack_bytes = MAX_STACK_BYTES + PAGE_SIZE;
+        assert_eq!(derive_resource_extents(bad), Err(STATUS_INVALID));
+
+        let mut bad = valid_extent_inputs();
+        bad.stack_top += 1;
+        assert_eq!(derive_resource_extents(bad), Err(STATUS_INVALID));
+
+        let mut bad = valid_extent_inputs();
+        bad.stack_top = bad.stack_bytes - PAGE_SIZE;
+        assert_eq!(derive_resource_extents(bad), Err(STATUS_INVALID));
+
+        let mut bad = valid_extent_inputs();
+        bad.transaction_stack_virtual_base += PAGE_SIZE;
+        assert_eq!(derive_resource_extents(bad), Err(STATUS_INVALID));
+
+        let mut bad = valid_extent_inputs();
+        bad.cpu_local_bytes = 0;
+        assert_eq!(derive_resource_extents(bad), Err(STATUS_INVALID));
+
+        let mut bad = valid_extent_inputs();
+        bad.cpu_local_bytes = MAX_CPU_LOCAL_BYTES + 1;
+        assert_eq!(derive_resource_extents(bad), Err(STATUS_INVALID));
+
+        let mut bad = valid_extent_inputs();
+        bad.cpu_local_address = 0;
+        assert_eq!(derive_resource_extents(bad), Err(STATUS_INVALID));
+
+        let mut bad = valid_extent_inputs();
+        bad.cpu_local_address = u64::MAX - 0x100;
+        bad.cpu_local_bytes = 0x200;
+        assert_eq!(derive_resource_extents(bad), Err(STATUS_INVALID));
+    }
+
+    #[test]
+    fn derived_extent_policy_rejects_page_count_and_virtual_base_mismatches() {
+        let mut bad = valid_extent_inputs();
+        bad.record_stack_pages = 1;
+        assert_eq!(derive_resource_extents(bad), Err(STATUS_INVALID));
+
+        let mut bad = valid_extent_inputs();
+        bad.transaction_stack_pages = 3;
+        assert_eq!(derive_resource_extents(bad), Err(STATUS_INVALID));
+
+        let mut bad = valid_extent_inputs();
+        bad.record_cpu_local_pages = 1;
+        assert_eq!(derive_resource_extents(bad), Err(STATUS_INVALID));
+
+        let mut bad = valid_extent_inputs();
+        bad.transaction_cpu_local_pages = 3;
+        assert_eq!(derive_resource_extents(bad), Err(STATUS_INVALID));
+
+        let mut bad = valid_extent_inputs();
+        bad.transaction_cpu_local_virtual_base += PAGE_SIZE;
+        assert_eq!(derive_resource_extents(bad), Err(STATUS_INVALID));
+    }
+
+    #[test]
+    fn derived_extent_policy_rejects_mapping_or_ledger_progress_mismatch_as_state() {
+        let mut bad = valid_extent_inputs();
+        bad.stack_mapped_pages = 1;
+        assert_eq!(derive_resource_extents(bad), Err(STATUS_STATE));
+
+        let mut bad = valid_extent_inputs();
+        bad.stack_ledgered_pages = 1;
+        assert_eq!(derive_resource_extents(bad), Err(STATUS_STATE));
+
+        let mut bad = valid_extent_inputs();
+        bad.cpu_local_mapped_pages = 1;
+        assert_eq!(derive_resource_extents(bad), Err(STATUS_STATE));
+
+        let mut bad = valid_extent_inputs();
+        bad.cpu_local_ledgered_pages = 1;
+        assert_eq!(derive_resource_extents(bad), Err(STATUS_STATE));
+    }
+
+    #[test]
+    fn derived_extent_policy_rejects_request_reserved_fields() {
+        let mut bad = valid_extent_inputs();
+        bad.request_flags = 1;
+        assert_eq!(derive_resource_extents(bad), Err(STATUS_INVALID));
+
+        let mut bad = valid_extent_inputs();
+        bad.request_reserved = 1;
+        assert_eq!(derive_resource_extents(bad), Err(STATUS_INVALID));
+
+        let mut bad = valid_extent_inputs();
+        bad.request_reserved2 = 1;
+        assert_eq!(derive_resource_extents(bad), Err(STATUS_INVALID));
+    }
+
 
     fn page_result(
         physical_address: u64,

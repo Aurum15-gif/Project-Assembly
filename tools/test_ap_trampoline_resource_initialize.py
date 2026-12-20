@@ -380,6 +380,7 @@ class APResourceInitializeSourceTests(unittest.TestCase):
 
     def test_live_alias_walk_and_wb_proof_precede_registry_and_zeroing(self) -> None:
         body = ALLOC.split("ap_trampoline_resources_initialize:", 1)[1]
+        self.assertIn("call ap_trampoline_resources_init_derive_resource_extents", body)
         self.assertIn("RI_VERIFY_EXTENT RI_LOCAL_STACK_COUNT", body)
         self.assertIn("RI_VERIFY_EXTENT RI_LOCAL_LOCAL_COUNT", body)
         first_verify = body.index("RI_VERIFY_EXTENT RI_LOCAL_STACK_COUNT")
@@ -411,6 +412,25 @@ class APResourceInitializeSourceTests(unittest.TestCase):
         self.assertIn("mapping_count.checked_add(missing)", capacity_policy)
         self.assertIn("registry_capacity_accounts_for_reused_stack_and_local_rows", INIT_RUST)
         self.assertIn("registry_capacity_rejects_corrupt_counts_and_existing_row_flags", INIT_RUST)
+        derived = INIT_RUST.split("pub fn derive_resource_extents", 1)[1].split(
+            "unsafe fn read_u32", 1
+        )[0]
+        for token in (
+            "MIN_STACK_BYTES", "MAX_STACK_BYTES", "PAGE_SIZE - 1",
+            "stack_top - input.stack_bytes", "local_offset",
+            "checked_add(PAGE_SIZE - 1)", "MAX_CPU_LOCAL_PAGES",
+            "stack_mapped_pages", "stack_ledgered_pages",
+            "cpu_local_mapped_pages", "cpu_local_ledgered_pages",
+        ):
+            self.assertIn(token, derived)
+        for test_name in (
+            "derived_extent_policy_accepts_stack_and_offset_rounded_cpu_local_geometry",
+            "derived_extent_policy_rejects_bad_stack_and_cpu_local_geometry",
+            "derived_extent_policy_rejects_page_count_and_virtual_base_mismatches",
+            "derived_extent_policy_rejects_mapping_or_ledger_progress_mismatch_as_state",
+            "derived_extent_policy_rejects_request_reserved_fields",
+        ):
+            self.assertIn(test_name, INIT_RUST)
         alias_macro = ALLOC.split("%macro RI_ALIAS_DISJOINT_MAIN 2", 1)[1].split("%endmacro", 1)[0]
         array_macro = ALLOC.split("%macro RI_ARRAY_DISJOINT_MAIN 2", 1)[1].split("%endmacro", 1)[0]
         self.assertIn("RI_LOCAL_TARGET_INFO", alias_macro)
