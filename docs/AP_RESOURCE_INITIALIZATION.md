@@ -34,9 +34,11 @@ under the current 48- or 57-bit paging mode, sufficiently large for the current
 frame and helper call frames, and disjoint from every candidate zeroing alias.
 
 The caller must execute with interrupts disabled, own the global page-table
-mutation lock as the BSP, and have no pending SMP reclamation barrier. The
-allocator generation and AP owner records must remain stable throughout the
-operation. The target paging root must differ from the captured active root.
+mutation lock as the BSP, and have no pending SMP reclamation barrier. Rust
+rechecks the live interrupt flag, lock ownership and reclamation gate before
+capturing the active-root snapshot or validating resource owners. The allocator
+generation and AP owner records must remain stable throughout the operation.
+The target paging root must differ from the captured active root.
 
 ## Input bundle
 

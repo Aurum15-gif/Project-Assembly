@@ -171,6 +171,8 @@ pub fn verify_active_alias_extent(
 #[cfg(not(test))]
 unsafe extern "sysv64" {
     fn paging_capture_context(info: *mut PagingInfo, cpu: *const CpuInfo) -> u32;
+    fn paging_global_lock_is_owned() -> u32;
+    fn paging_smp_reclamation_allowed() -> u32;
     fn page_access_register_verified(
         access_info: u64,
         allocator: u64,
@@ -1270,6 +1272,51 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_space_contex
     }
     ap_trampoline_resources_init_debug_set_stage(40);
     SPACE_INIT_STATUS_OK
+}
+
+const RFLAGS_INTERRUPT_ENABLE: u64 = 1 << 9;
+
+/// The initializer may proceed only on the BSP with interrupts disabled,
+/// while the caller still owns the page-table lock and reclamation is clear.
+fn initializer_lock_gate_is_valid(
+    rflags: u64,
+    lock_owned: u32,
+    reclamation_allowed: u32,
+) -> bool {
+    rflags & RFLAGS_INTERRUPT_ENABLE == 0
+        && lock_owned != 0
+        && reclamation_allowed != 0
+}
+
+/// Read the live interrupt flag and query the existing lock/reclamation gates.
+///
+/// # Safety
+/// The kernel is executing at CPL0. The caller is expected to hold the global
+/// mutation lock already; this function only observes the current state.
+#[cfg(not(test))]
+#[no_mangle]
+pub extern "sysv64" fn ap_trampoline_resources_init_validate_lock() -> u32 {
+    let rflags: u64;
+    // SAFETY: PUSHFQ/POP reads RFLAGS on the kernel stack and does not alter
+    // the saved flags or control state.
+    unsafe {
+        core::arch::asm!(
+            "pushfq",
+            "pop {}",
+            out(reg) rflags,
+            options(preserves_flags),
+        );
+    }
+
+    // SAFETY: both helpers are existing, read-only kernel lock/barrier queries.
+    let lock_owned = unsafe { paging_global_lock_is_owned() };
+    // SAFETY: the query reports whether SMP reclamation is currently safe.
+    let reclamation_allowed = unsafe { paging_smp_reclamation_allowed() };
+    u32::from(!initializer_lock_gate_is_valid(
+        rflags,
+        lock_owned,
+        reclamation_allowed,
+    ))
 }
 
 const STATUS_OK: u32 = 0;
@@ -3327,6 +3374,17 @@ mod tests {
             cache_physical_address_bits: 52,
             access_virtual_address_bits: 48,
         }
+    }
+
+    #[test]
+    fn initializer_lock_gate_requires_disabled_interrupts_owned_lock_and_clear_reclamation() {
+        assert!(initializer_lock_gate_is_valid(0, 1, 1));
+        assert!(initializer_lock_gate_is_valid(0x202, 7, 3));
+
+        assert!(!initializer_lock_gate_is_valid(RFLAGS_INTERRUPT_ENABLE, 1, 1));
+        assert!(!initializer_lock_gate_is_valid(0, 0, 1));
+        assert!(!initializer_lock_gate_is_valid(0, 1, 0));
+        assert!(!initializer_lock_gate_is_valid(RFLAGS_INTERRUPT_ENABLE, 0, 0));
     }
 
     #[test]

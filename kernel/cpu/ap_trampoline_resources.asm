@@ -37,8 +37,6 @@ EXTERN ap_trampoline_resources_init_debug_row_flags
 EXTERN ap_trampoline_resources_init_debug_owner_check
 EXTERN ap_trampoline_resources_init_debug_row_address
 EXTERN ap_trampoline_resources_init_debug_ranges_pointer
-EXTERN paging_global_lock_is_owned
-EXTERN paging_smp_reclamation_allowed
 EXTERN page_allocator_release
 EXTERN page_access_owner_contains
 EXTERN page_access_free_contains
@@ -56,6 +54,7 @@ EXTERN paging_space_ranges_disjoint
 EXTERN ap_trampoline_resources_init_verify_alias_extent
 EXTERN ap_trampoline_resources_init_publish_zero_aliases
 EXTERN ap_trampoline_resources_init_validate_caller_stack
+EXTERN ap_trampoline_resources_init_validate_lock
 EXTERN ap_trampoline_resources_lifecycle_validate_dispatch_adapter
 EXTERN ap_trampoline_resources_lifecycle_verify_map_completion_pages
 EXTERN ap_trampoline_resources_lifecycle_invoke_launch_state_proof
@@ -324,17 +323,11 @@ ap_trampoline_resources_initialize:
     jnz .init_invalid
     mov dword [rel ap_trampoline_resources_init_debug_stage], 40
 
-    ; BSP-only and stable allocator/page-table mutation conditions.
-    pushfq
-    pop rax
-    test rax, 0x200
+    ; Rust checks IF=0, ownership of the global paging lock, and the
+    ; absence of an outstanding SMP reclamation barrier.
+    call ap_trampoline_resources_init_validate_lock
+    test eax, eax
     jnz .init_lock
-    call paging_global_lock_is_owned
-    test eax, eax
-    jz .init_lock
-    call paging_smp_reclamation_allowed
-    test eax, eax
-    jz .init_lock
 
     ; Rust recaptures the active root and binds it to the original BSP
     ; snapshot, inactive target root, cache policy and access registry.

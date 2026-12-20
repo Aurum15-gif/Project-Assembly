@@ -405,6 +405,21 @@ class APResourceInitializeSourceTests(unittest.TestCase):
         ):
             self.assertIn(test_name, INIT_RUST)
 
+    def test_bsp_lock_and_reclamation_gate_is_owned_by_rust(self) -> None:
+        body = ALLOC.split("ap_trampoline_resources_initialize:", 1)[1]
+        self.assertEqual(body.count("call ap_trampoline_resources_init_validate_lock"), 1)
+        self.assertNotIn("call paging_global_lock_is_owned", body)
+        self.assertNotIn("call paging_smp_reclamation_allowed", body)
+        self.assertIn(
+            'pub extern "sysv64" fn ap_trampoline_resources_init_validate_lock',
+            INIT_RUST,
+        )
+        self.assertIn("initializer_lock_gate_is_valid", INIT_RUST)
+        self.assertIn(
+            "initializer_lock_gate_requires_disabled_interrupts_owned_lock_and_clear_reclamation",
+            INIT_RUST,
+        )
+
     def test_live_alias_walk_and_wb_proof_precede_registry_and_zeroing(self) -> None:
         body = ALLOC.split("ap_trampoline_resources_initialize:", 1)[1]
         self.assertIn("call ap_trampoline_resources_init_derive_resource_extents", body)
