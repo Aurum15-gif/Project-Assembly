@@ -833,6 +833,9 @@ extern "sysv64" {
     ) -> u32;
     fn paging_root_set_register_inactive(set: u64, descriptor: u64) -> u32;
     fn paging_root_set_unregister_inactive(set: u64, root: u64) -> u32;
+    // Allocator fixtures use a full inventory. Aperture fixtures inject just
+    // the status and may use opaque addresses for their root set.
+    #[cfg_attr(not(target_os = "none"), link_name = "page_allocator_host_validate_root_set")]
     fn paging_root_set_validate_locked(set: u64) -> u32;
     fn page_access_zero_owned(
         access_info: u64,

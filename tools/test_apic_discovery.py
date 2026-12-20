@@ -7,7 +7,6 @@ from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-ASM = (ROOT / "kernel/cpu/apic.asm").read_text()
 ABI = (ROOT / "include/apic_info.inc").read_text()
 ENTRY = (ROOT / "kernel/entry.asm").read_text()
 BUILD = (ROOT / "build.sh").read_text()
@@ -493,143 +492,15 @@ class ApicDiscoveryModelTests(unittest.TestCase):
 
 
 class ApicSourceContractTests(unittest.TestCase):
-    def test_probe_is_exported_and_uses_expected_msr_reads(self) -> None:
-        self.assertIn("GLOBAL apic_probe_bsp", ASM)
-        self.assertIn("mov ecx, APIC_MSR_BASE", ASM)
-        self.assertIn("mov ecx, APIC_MSR_X2APIC_ID", ASM)
-        self.assertGreaterEqual(ASM.lower().count("rdmsr"), 2)
-
     def test_discovery_and_startup_planning_remain_read_only(self) -> None:
-        probe = ASM.split("apic_probe_bsp:", 1)[1].split("apic_send_fixed_ipi:", 1)[0]
         sequence = (ROOT / "kernel/rust/src/cpu/apic.rs").read_text(encoding="utf-8")
-        for function in (probe, sequence):
+        for function in (sequence,):
             self.assertNotRegex(function.lower(), r"(?m)^\s*wrmsr\b")
             self.assertNotRegex(function.lower(), r"(?m)^\s*out\b")
             self.assertNotRegex(function.lower(), r"(?m)^\s*invlpg\b")
             self.assertNotRegex(function.lower(), r"(?m)^\s*mov\s+cr[034]\s*,")
         self.assertIn("%define APIC_MSR_X2APIC_ICR              0x830", ABI)
         self.assertIn("%define APIC_MSR_X2APIC_EOI              0x80B", ABI)
-
-    def test_init_sender_is_bounded_and_sends_only_init_assert_deassert(self) -> None:
-        sender = ASM.split("apic_send_init_sequence:", 1)[1].split(
-            "apic_send_startup_sequence:", 1
-        )[0]
-        for token in (
-            "paging_global_lock_is_owned", "test rax, 0x200",
-            "APIC_ICR_INIT_ASSERT", "APIC_ICR_INIT_DEASSERT",
-            "APIC_MSR_X2APIC_ICR", "APIC_XAPIC_ICR_LOW_OFFSET",
-            "APIC_XAPIC_ICR_HIGH_OFFSET", "APIC_ICR_DELIVERY_STATUS",
-            "APIC_ICR_POLL_BUDGET", "APIC_INIT_DELAY_PIT_TICKS",
-            "APIC_INIT_DELAY_POLL_BUDGET", "APIC_STATUS_TIMEOUT",
-            "PAGING_SMP_INFO.online_count", "mov r11d, eax", "mov eax, r11d",
-            "pause", "wrmsr",
-        ):
-            self.assertIn(token, sender)
-        self.assertIn("call .delay_10ms", sender)
-        self.assertNotIn("mov eax, [r13 + APIC_IPI_SEQUENCE.startup_low_base]", sender)
-        self.assertIn("APIC_INIT_DELAY_POLL_BUDGET", sender)
-
-    def test_sipi_transport_validates_prepared_mailbox_and_sends_twice(self) -> None:
-        self.assertIn("GLOBAL apic_send_startup_sequence", ASM)
-        sender = ASM.split("apic_send_startup_sequence:", 1)[1].split(
-            "apic_tlb_ipi_eoi:", 1
-        )[0]
-        for token in (
-            "AP_TRAMPOLINE_STATE_READY", "AP_TRAMPOLINE_MAILBOX.apic_id",
-            "AP_TRAMPOLINE_MAILBOX.launch_generation",
-            "AP_TRAMPOLINE_MAILBOX.root_generation",
-            "AP_TRAMPOLINE_MAILBOX.stack_top", "AP_TRAMPOLINE_MAILBOX.entry",
-            "AP_TRAMPOLINE_MAILBOX.cpu_local",
-            "APIC_ICR_STARTUP_BASE", "APIC_ICR_POLL_BUDGET",
-            "APIC_SIPI_DELAY_PIT_TICKS", "APIC_SIPI_DELAY_POLL_BUDGET",
-            "PAGING_SMP_INFO.online_count", "paging_global_lock_is_owned",
-            "APIC_MSR_X2APIC_ICR", "APIC_XAPIC_ICR_LOW_OFFSET",
-            "APIC_XAPIC_ICR_HIGH_OFFSET", "APIC_STATUS_TIMEOUT",
-        ):
-            self.assertIn(token, sender)
-        self.assertEqual(sender.count("call .sipi_send_command"), 2)
-
-    def test_fixed_ipi_sender_is_bounded_and_lock_owned(self) -> None:
-        sender = ASM.split("apic_send_fixed_ipi:", 1)[1].split("apic_send_init_sequence:", 1)[0]
-        for token in (
-            "paging_global_lock_is_owned", "test rax, 0x200",
-            "apic_info_record", "cmp r12, rax", "lapic_mapping_status",
-            "PAGING_SMP_VECTOR_TLB", "APIC_MSR_X2APIC_ICR",
-            "APIC_XAPIC_ICR_LOW_OFFSET", "APIC_XAPIC_ICR_HIGH_OFFSET",
-            "APIC_ICR_DELIVERY_STATUS", "APIC_ICR_POLL_BUDGET", "pause", "wrmsr",
-        ):
-            self.assertIn(token, sender)
-        self.assertNotIn("APIC_ICR_INIT_ASSERT", sender)
-        self.assertNotIn("APIC_ICR_INIT_DEASSERT", sender)
-        self.assertNotIn("APIC_ICR_STARTUP_BASE", sender)
-
-    def test_smp_callback_binds_destination_generation_and_online_cpu(self) -> None:
-        callback = ASM.split("apic_send_tlb_ipi:", 1)[1]
-        for token in (
-            "PAGING_SMP_VECTOR_TLB", "apic_info_record", "cmp rbx, rax",
-            "PAGING_SMP_CPU.apic_id", "PAGING_SMP_CPU.request_generation",
-            "PAGING_SMP_CPU_FLAG_VALID | PAGING_SMP_CPU_FLAG_PRESENT | PAGING_SMP_CPU_FLAG_ONLINE",
-            "call apic_send_fixed_ipi", "mov eax, 1",
-        ):
-            self.assertIn(token, callback)
-
-    def test_ap_local_apic_software_enable_is_verified_before_admission(self) -> None:
-        self.assertIn("GLOBAL apic_enable_local", ASM)
-        helper = ASM.split("apic_enable_local:", 1)[1].split(
-            "apic_probe_bsp:", 1
-        )[0]
-        for token in (
-            "APIC_MSR_BASE",
-            "APIC_INFO.mode",
-            "APIC_MODE_XAPIC",
-            "APIC_MODE_X2APIC",
-            "APIC_BASE_PHYSICAL_MASK",
-            "cpuid",
-            "21",
-            "(1 << 10)",
-            "APIC_STATUS_UNSUPPORTED",
-            "0x080",
-            "0x0F0",
-            "0x808",
-            "0x80F",
-            "0x1FF",
-            ".local_apic_state",
-        ):
-            self.assertIn(token, helper)
-        scheduler = (ROOT / "kernel" / "scheduler.asm").read_text()
-        idle = scheduler.split("kernel_scheduler_ap_idle:", 1)[1].split(
-            ".ap_scheduler_admission_wait:", 1
-        )[0]
-        self.assertLess(idle.index("call apic_enable_local"),
-                        idle.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_RUNNING"))
-
-    def test_probe_requires_apic_msr_x2apic_and_madt_state(self) -> None:
-        for token in ("CPU_FEAT_APIC", "CPU_FEAT_MSR", "CPU_FEAT_X2APIC",
-                      "MADT_FLAG_VALID", "MADT_FLAG_TRUNCATED", "APIC_BASE_PHYSICAL_MASK",
-                      "APIC_STATUS_DUPLICATE", "APIC_STATUS_BASE_MISMATCH",
-                      "bt rbx, 11", "bt rbx, 8"):
-            with self.subTest(token=token):
-                self.assertIn(token, ASM)
-
-    # Rust ABI fixtures exercise validation, destination encoding and unchanged output.
-    def test_init_transport_is_bounded_and_requires_owned_lock(self) -> None:
-        self.assertIn("GLOBAL apic_send_init_sequence", ASM)
-        sender = ASM.split("apic_send_init_sequence:", 1)[1].split(
-            "apic_send_startup_sequence:", 1
-        )[0]
-        for token in (
-            "pushfq", "test rax, 0x200", "call paging_global_lock_is_owned",
-            "APIC_ICR_INIT_ASSERT", "APIC_ICR_INIT_DEASSERT",
-            "APIC_ICR_POLL_BUDGET", "APIC_INIT_DELAY_POLL_BUDGET",
-            "APIC_INIT_DELAY_PIT_TICKS", "mov r11d, eax", "mov eax, r11d",
-            "APIC_XAPIC_ICR_HIGH_OFFSET",
-            "APIC_XAPIC_ICR_LOW_OFFSET", "APIC_MSR_X2APIC_ICR",
-            "APIC_STATUS_TIMEOUT",
-        ):
-            self.assertIn(token, sender)
-        self.assertIn("call apic_send_init_sequence", ENTRY)
-        self.assertIn("call apic_prepare_startup_sequence", ENTRY)
-        self.assertIn("serial_ap_init_ready", ENTRY)
 
     def test_acpi_and_madt_discovery_precede_smp_initialization(self) -> None:
         self.assertLess(ENTRY.index("call acpi_discover"), ENTRY.index("call madt_parse"))
@@ -689,10 +560,6 @@ class ApicSourceContractTests(unittest.TestCase):
         self.assertIn("PAGING_MAP_FLAG_PCD", ENTRY)
         self.assertIn("serial_lapic_mapping_policy_ready", ENTRY)
         self.assertIn("no page-table entry installed", ENTRY)
-
-    def test_apic_module_is_in_both_kernel_link_outputs(self) -> None:
-        self.assertIn('"$ROOT/kernel/cpu/apic.asm"', BUILD)
-        self.assertEqual(BUILD.count('"$BUILD/obj/kernel-apic.o"'), 3)
 
     def test_tests_are_compiled_and_scheduled(self) -> None:
         self.assertIn("tools/test_apic_discovery.py", MAKE)

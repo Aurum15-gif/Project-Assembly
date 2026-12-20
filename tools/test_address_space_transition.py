@@ -17,7 +17,6 @@ LINKER = (ROOT / "kernel" / "linker.ld").read_text(encoding="utf-8")
 BOOT_MAP = (ROOT / "kernel" / "mm" / "boot_map.asm").read_text(encoding="utf-8")
 DESCRIPTORS = (ROOT / "kernel" / "arch" / "x86_64" / "descriptors.asm").read_text(encoding="utf-8")
 SERIAL = (ROOT / "kernel" / "rust" / "src" / "serial.rs").read_text(encoding="utf-8")
-APIC = (ROOT / "kernel" / "cpu" / "apic.asm").read_text(encoding="utf-8")
 ACTIVATION_DOC = (ROOT / "docs" / "ADDRESS_SPACE_ACTIVATION.md").read_text(encoding="utf-8")
 TRANSITION_DOC = (ROOT / "docs" / "ADDRESS_SPACE_TRANSITION_AUDIT.md").read_text(encoding="utf-8")
 
@@ -91,16 +90,6 @@ class AddressSpaceTransitionContinuityTests(unittest.TestCase):
     def test_serial_diagnostics_use_port_io_not_a_missing_memory_mapping(self) -> None:
         self.assertIn("in al, dx", SERIAL.lower())
         self.assertIn("out dx, al", SERIAL.lower())
-
-    def test_apic_probe_is_read_only_and_does_not_require_lapic_mmio_mapping(self) -> None:
-        probe = code_only(APIC.split("apic_probe_bsp:", 1)[1].split(
-            "apic_send_fixed_ipi:", 1
-        )[0])
-        self.assertIn("rdmsr", probe)
-        self.assertNotIn("wrmsr", probe)
-        self.assertNotIn("mov cr3", probe)
-        self.assertIn("apic_probe_bsp", ENTRY)
-        self.assertNotIn("call apic_map", code_only(ENTRY))
 
     def test_inactive_plan_maps_the_sipi_page_rw_executable_but_not_ecam(self) -> None:
         planner = BOOT_MAP.split("boot_map_plan_build:", 1)[1].split(".plan_normalize_ok:", 1)[0]

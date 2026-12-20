@@ -50,8 +50,12 @@ express (port I/O, control registers, interrupt and syscall entry, context
 switch, the real-mode AP trampoline) live in Rust files as `asm!`,
 `global_asm!` or naked functions.
 
-**Already Rust:** physical page allocator initialization, transactional claims, aligned first-fit allocation, release, allocator owner validation, lock-checked table and user-mapping claims, writable identity and installed direct-map alias verification, access-registry refresh, allocator runtime smoke, inactive-root bootstrap smoke, and the four-page inactive-mapping smoke (RX/RW+NX, two ledger ranges, verified unmapping, and page-table reclamation); page-access ledger checks, verified mappings, page-table allocation, rollback and process-root release callbacks.
-owned-page zeroing, ACPI, MCFG, FADT and MADT parsers; AML inventory; UEFI memory
+**Already Rust:** physical page allocator initialization, transactional claims,
+aligned first-fit allocation, release, owner validation, table allocation
+and rollback, process-root release, writable identity and direct-map alias
+verification, access-registry refresh, and the allocator, inactive-root and
+four-page inactive-mapping startup checks. Also ported are page-access ledger checks, verified mappings and owned-page zeroing,
+ACPI, MCFG, FADT and MADT parsers; AML inventory; UEFI memory
 inventory and usable-memory planner; COM1 serial output; CPUID discovery and current-CPU APIC ID selection; APIC
 startup command planning; owner-aware SMP global page-table mutation lock;
 write-once BSP installation of the TLB IPI sender; page-table alias guard and firmware manifest;
@@ -76,33 +80,49 @@ and the paging-space lifecycle (initialization, ledger validation, verified
 registration, absent-page removal and sealing). The NASM paging-space source is retired. The AP stack guard registry storage, integrity validator and public entry point, canonical-range
 validator, lifecycle-ledger overlap validator, range-conflict reader, root-retirement pruning operation, and AP guard reserve/release transactions, plus the sparse firmware page-table aperture registry validator, storage, range-conflict reader, root query, reserve/release transactions, and manifest-leaf plan/commit authorization, full-aperture verifier, and verified table resolver are also Rust.
 
-The SMP CPU inventory lookup, AP admission and removal, BSP root handoff,
+SMP paging coordination is Rust, including initialization from the MADT,
+CPU inventory lookup, AP admission and removal, BSP root handoff,
 online CPU root changes, root quiescence check and shootdown address
-canonicality check are Rust.
+canonicality checks.
 
 Rust also resolves the active SMP paging record under the mutation lock and
 validates idle CPU membership before mapping changes or physical reuse.
+
+The BSP two-thread demonstration scheduler and the per-AP scheduler (frame
+setup, idle-thread admission, vector-33 worker dispatch) are Rust.
+
+The AP trampoline mailbox preparer (request, image, APIC, SIPI sequence and
+MADT revalidation, provenance callbacks, READY publication) is Rust, and so
+are the AP trampoline page and target-root validators (boot-owned SIPI page
+proof, stack, CPU-local and entry-code mapping, ownership and WB checks) and the AP-local cache gate that installs the
+BSP's PAT/MTRR state on each AP and reruns the root proof there. The AP
+stack and CPU-local physical reservation transaction (first-fit claims with
+rollback and recovery states) and the bind step that installs a READY
+allocation in the validation context behind the root proof are Rust too, as
+is the journaled stack/CPU-local mapping transaction with its mapping, ledger
+and rollback recovery entry points, and the lifecycle begin and
+begin-teardown transitions. BSP APIC discovery (`apic_probe_bsp`) and local
+APIC enable and timer programming are Rust, as is the APIC transport (TLB
+shootdown IPI and its EOI, INIT and SIPI sequences); `kernel/cpu/apic.asm`
+is retired. The ext4 snapshot's row queries (inode find, canonical entry
+resolution, disk-read policies, symlink target check) and its on-disk directory block,
+canonical-entry, full-directory validation, name lookup and symlink-target
+reads are Rust.
 
 **Still assembly**, in the order to port them (leaf modules first, so each
 step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-
-| 1 | `kernel/mm/paging_smp.asm` | 511 |
-| 2 | `kernel/mm/boot_map.asm` | 2,200 |
-| 3 | `kernel/mm/address_space_build.asm` | 3,859 |
-| 4 | `kernel/cpu/ap_trampoline_prepare.asm` | 577 |
-| 5 | `kernel/cpu/ap_trampoline_validate.asm` | 1,479 |
-| 6 | `kernel/cpu/ap_trampoline_resources.asm` | 6,525 |
-| 7 | `kernel/cpu/apic.asm` | 1,336 |
-| 8 | `kernel/fs/ext4_namespace.asm` | 2,583 |
-| 9 | `kernel/elf64.asm` | 6,631 |
-| 10 | `kernel/scheduler.asm` | 468 |
-| 11 | `kernel/arch/x86_64/descriptors.asm` | 1,189 |
-| 12 | `kernel/entry.asm` (syscalls, processes, startup) | 23,565 |
-| 13 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
-| 14 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
+| 4 | `kernel/mm/boot_map.asm` | 2,200 |
+| 5 | `kernel/mm/address_space_build.asm` | 3,859 |
+| 8 | `kernel/cpu/ap_trampoline_resources.asm` | 3,946 |
+| 10 | `kernel/fs/ext4_namespace.asm` | 2,056 |
+| 11 | `kernel/elf64.asm` | 6,631 |
+| 13 | `kernel/arch/x86_64/descriptors.asm` | 1,189 |
+| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 23,565 |
+| 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
+| 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 
 Large files are ported in pieces, one coherent group of functions per pull
 request. Remove a row when its file is deleted.

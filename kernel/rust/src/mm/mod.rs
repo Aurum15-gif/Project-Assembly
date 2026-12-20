@@ -41,6 +41,7 @@ pub mod space_ops;
 pub mod paging_smp_lock;
 pub mod guard_canonical;
 pub mod smp_lookup;
+pub mod smp_init;
 pub mod smp_sender;
 pub mod smp_gate;
 pub mod smp_membership;
