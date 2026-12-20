@@ -56,9 +56,7 @@ and rollback, process-root release, writable identity and direct-map alias
 verification, access-registry refresh, and the allocator, inactive-root and
 four-page inactive-mapping startup checks. Also ported are page-access ledger checks, verified mappings and owned-page zeroing,
 ACPI, MCFG, FADT and MADT parsers; AML inventory; UEFI memory
-The terminal kernel-halt entry and its fatal COM1 diagnostic are Rust.
-
-inventory and usable-memory planner; COM1 serial output; CPUID discovery and current-CPU APIC ID selection; APIC
+inventory and usable-memory planner; COM1 serial output and the terminal kernel-halt diagnostic; CPUID discovery and current-CPU APIC ID selection; APIC
 startup command planning; owner-aware SMP global page-table mutation lock;
 write-once BSP installation of the TLB IPI sender; page-table alias guard and firmware manifest;
 PCI enumeration and NVMe PCI helpers; every PCIe
@@ -70,11 +68,10 @@ inode-reference scanning, snapshot-row metadata decoding, protected metadata-
 row reclamation and syscall-boundary pin-map construction, demand row discovery, directory validation and child-row
 queueing, sparse-row reconciliation, row-data materialization, transactional
 mutation fills, byte-range reads, namespace mount builders, namespace path
-The pinned-file-descriptor adapter for ext4 directory validation is Rust.
-Automatic ext4 snapshot atime, mtime and ctime updates (including the data/timestamp dirty-row policy) are Rust.
-
-
-lookup and aligned shared original-data scratch storage; ext4 extent lookup, inode reader, block cache, inode logical-block adapter
+lookup and aligned shared original-data scratch storage, pinned directory
+validation, automatic snapshot timestamps and dirty-row tracking, inode
+access and sticky-directory mutation checks with real and filesystem IDs,
+supplementary groups and DAC capabilities; ext4 extent lookup, inode reader, block cache, inode logical-block adapter
 and first-block helper; the ELF64 image parser and load-plan builder,
 interpreter-path copy, interpreter-line script parsing, interpreter-plan
 acceptance and placement, kernel-root restoration after CPL3 exit, fresh-
@@ -191,7 +188,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 22,048 |
+| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 21,936 |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 

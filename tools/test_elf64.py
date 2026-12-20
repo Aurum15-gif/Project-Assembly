@@ -11034,5 +11034,163 @@ class RustExt4AutomaticTimestampTests(unittest.TestCase):
         self.assertEqual(self.dirty_rows[0], 0)
 
 
+
+class Ext4NodePermissionRustTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("x86-64 Linux Rust host harness is unavailable")
+        cls.native = cls.library.ext4_node_permission
+        cls.native.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32]
+        cls.native.restype = ctypes.c_int64
+        cls.mutation = cls.library.ext4_mutation_permission
+        cls.mutation.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        cls.mutation.restype = ctypes.c_int64
+        cls.user_ids = (ctypes.c_uint32 * 6).in_dll(cls.library, "kernel_user_ids")
+        cls.group_count = ctypes.c_uint32.in_dll(cls.library, "kernel_user_group_count")
+        cls.groups = (ctypes.c_uint32 * 32).in_dll(cls.library, "kernel_user_groups")
+        cls.fsids = (ctypes.c_uint32 * 2).in_dll(cls.library, "kernel_user_fsids")
+        cls.effective_caps = ctypes.c_uint64.in_dll(
+            cls.library, "kernel_user_test_effective_caps"
+        )
+        cls.permitted_caps = ctypes.c_uint64.in_dll(
+            cls.library, "kernel_user_test_permitted_caps"
+        )
+
+    def setUp(self):
+        for index in range(6):
+            self.user_ids[index] = 0
+        for index in range(32):
+            self.groups[index] = 0
+        self.group_count.value = 0
+        self.fsids[0] = 0
+        self.fsids[1] = 0
+        self.effective_caps.value = 0
+        self.permitted_caps.value = 0
+
+    @staticmethod
+    def node(mode, uid=0, gid=0, kind=1):
+        record = ctypes.create_string_buffer(64)
+        struct.pack_into("<IIII", record, 0, 1, mode, uid, gid)
+        struct.pack_into("<I", record, 56, kind)
+        return record
+
+    def check(self, record, requested, *, real_ids=False):
+        return self.native(ctypes.byref(record), requested, int(real_ids))
+
+    def test_null_pointer_and_empty_mask_keep_legacy_results(self):
+        self.assertEqual(self.native(None, 1, 0), -5)
+        self.assertEqual(self.native(None, 0, 0), -5)
+        record = self.node(0)
+        self.assertEqual(self.check(record, 0), 0)
+
+    def test_owner_primary_and_supplementary_group_selection(self):
+        self.fsids[0], self.fsids[1] = 1000, 2000
+        owner = self.node(0o100700, uid=1000, gid=3000)
+        self.assertEqual(self.check(owner, 7), 0)
+
+        primary = self.node(0o100040, uid=3000, gid=2000)
+        self.assertEqual(self.check(primary, 4), 0)
+        self.assertEqual(self.check(primary, 2), -13)
+
+        self.fsids[1] = 2001
+        self.groups[0] = 4000
+        self.group_count.value = 1
+        supplementary = self.node(0o100040, uid=3000, gid=4000)
+        self.assertEqual(self.check(supplementary, 4), 0)
+        self.assertEqual(self.check(supplementary, 2), -13)
+
+    def test_last_group_requires_a_full_membership_list(self):
+        self.fsids[0], self.fsids[1] = 1000, 2000
+        row = self.node(0o100040, uid=3000, gid=4000)
+        self.groups[31] = 4000
+        self.group_count.value = 31
+        self.assertEqual(self.check(row, 4), -13)
+        self.group_count.value = 32
+        self.assertEqual(self.check(row, 4), 0)
+        self.fsids[0] = 3000
+        self.assertEqual(self.check(row, 4), -13)
+
+    def test_corrupt_supplementary_group_count_is_fail_closed(self):
+        self.fsids[0], self.fsids[1] = 1000, 2000
+        self.group_count.value = 33
+        unrelated = self.node(0o100040, uid=3000, gid=4000)
+        self.assertEqual(self.check(unrelated, 4), -5)
+
+        primary = self.node(0o100040, uid=3000, gid=2000)
+        self.assertEqual(self.check(primary, 4), 0)
+        owner = self.node(0o100700, uid=1000, gid=4000)
+        self.assertEqual(self.check(owner, 7), 0)
+
+    def test_dac_override_directory_and_executable_file_rules(self):
+        self.fsids[0], self.fsids[1] = 1000, 2000
+        self.effective_caps.value = 1 << 1
+        file_without_exec = self.node(0o100600, uid=3000, gid=4000)
+        self.assertEqual(self.check(file_without_exec, 2), 0)
+        self.assertEqual(self.check(file_without_exec, 1), -13)
+
+        file_with_exec = self.node(0o100601, uid=3000, gid=4000)
+        self.assertEqual(self.check(file_with_exec, 1), 0)
+        directory = self.node(0o040000, uid=3000, gid=4000, kind=2)
+        self.assertEqual(self.check(directory, 3), 0)
+
+    def test_dac_read_search_only_bypasses_read_and_directory_search(self):
+        self.fsids[0], self.fsids[1] = 1000, 2000
+        self.effective_caps.value = 1 << 2
+        file = self.node(0o100000, uid=3000, gid=4000)
+        self.assertEqual(self.check(file, 4), 0)
+        self.assertEqual(self.check(file, 5), -13)
+
+        directory = self.node(0o040000, uid=3000, gid=4000, kind=2)
+        self.assertEqual(self.check(directory, 5), 0)
+        self.assertEqual(self.check(directory, 6), -13)
+
+    def test_sticky_directory_mutation_authorization_and_parent_permissions(self):
+        self.fsids[0], self.fsids[1] = 3000, 4000
+        parent = self.node(0o041777, uid=1000, gid=2000, kind=2)
+        victim = self.node(0o100600, uid=2000, gid=2000)
+        call = lambda victim_node: self.mutation(
+            ctypes.byref(parent),
+            None if victim_node is None else ctypes.byref(victim_node),
+        )
+        self.assertEqual(call(victim), -1)
+        self.assertEqual(call(None), 0)
+
+        self.fsids[0] = 1000
+        self.assertEqual(call(victim), 0)
+        self.fsids[0] = 2000
+        self.assertEqual(call(victim), 0)
+
+        self.fsids[0] = 3000
+        self.effective_caps.value = 1 << 3
+        self.assertEqual(call(victim), 0)
+
+        self.effective_caps.value = 1 << 3
+        denied_parent = self.node(0o040555, uid=1000, gid=2000, kind=2)
+        self.assertEqual(
+            self.mutation(ctypes.byref(denied_parent), ctypes.byref(victim)),
+            -13,
+        )
+        self.assertEqual(self.mutation(None, ctypes.byref(victim)), -5)
+
+    def test_real_ids_and_permitted_capabilities_are_used_only_when_requested(self):
+        self.fsids[0], self.fsids[1] = 1000, 2000
+        self.user_ids[0], self.user_ids[3] = 2000, 3000
+        owner = self.node(0o100400, uid=1000, gid=2000)
+        self.assertEqual(self.check(owner, 4), 0)
+        self.assertEqual(self.check(owner, 4, real_ids=True), -13)
+
+        real_group = self.node(0o100040, uid=3000, gid=3000)
+        self.assertEqual(self.check(real_group, 4, real_ids=True), 0)
+
+        self.user_ids[0] = 0
+        mismatch = self.node(0o100000, uid=3000, gid=4000)
+        self.effective_caps.value = 1 << 1
+        self.permitted_caps.value = 0
+        self.assertEqual(self.check(mismatch, 2, real_ids=True), -13)
+        self.permitted_caps.value = 1 << 1
+        self.assertEqual(self.check(mismatch, 2, real_ids=True), 0)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

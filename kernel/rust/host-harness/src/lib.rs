@@ -202,6 +202,72 @@ pub unsafe extern "sysv64" fn ext4_inode_first_block(inode: *const u8) -> u64 {
     ext4_extents::first_block_result(mapped)
 }
 
+#[path = "../../src/fs/ext4_permissions.rs"]
+pub mod ext4_permissions;
+
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_ids: [u32; 6] = [0; 6];
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_group_count: u32 = 0;
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_groups: [u32; ext4_permissions::GROUPS_CAPACITY] =
+    [0; ext4_permissions::GROUPS_CAPACITY];
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_fsids: [u32; 2] = [0; 2];
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_test_effective_caps: u64 = 0;
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_test_permitted_caps: u64 = 0;
+
+#[no_mangle]
+pub extern "sysv64" fn kernel_user_caps_load() -> ext4_permissions::CapabilityRegisters {
+    // SAFETY: tests serialize access to these deterministic capability fixtures.
+    unsafe {
+        ext4_permissions::CapabilityRegisters {
+            effective: core::ptr::read_volatile(
+                core::ptr::addr_of!(kernel_user_test_effective_caps),
+            ),
+            permitted: core::ptr::read_volatile(
+                core::ptr::addr_of!(kernel_user_test_permitted_caps),
+            ),
+        }
+    }
+}
+
+// Check the two caller-saved registers still used by NASM after permission
+// checks. Keep the probes out of the kernel and export them from the cdylib.
+macro_rules! permission_probe {
+    ($name:ident, $target:ident, $($arg:ident: $ty:ty),+) => {
+        /// # Safety
+        /// Pass the same live namespace rows as the corresponding kernel entry.
+        #[no_mangle]
+        #[unsafe(naked)]
+        pub unsafe extern "sysv64" fn $name($($arg: $ty),+) -> u32 {
+            core::arch::naked_asm!(
+                "push rdi", "push rsi", "push rax",
+                "call {entry}",
+                "xor eax, eax",
+                "cmp rsi, [rsp + 8]", "jne 2f",
+                "cmp rdi, [rsp + 16]", "jne 2f",
+                "mov eax, 1",
+                "2:", "add rsp, 24", "ret",
+                entry = sym ext4_permissions::$target,
+            )
+        }
+    }
+}
+
+permission_probe!(ext4_permissions_node_register_probe, ext4_node_permission,
+                  node: *const u8, requested: u32, real_ids: u32);
+permission_probe!(ext4_permissions_mutation_register_probe, ext4_mutation_permission,
+                  parent: *const u8, victim: *const u8);
+
 #[path = "../../src/fs/ext4_lookup.rs"]
 pub mod ext4_lookup;
 #[path = "../../src/fs/ext4_mount.rs"]

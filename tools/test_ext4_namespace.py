@@ -1780,6 +1780,64 @@ class NamespaceTests(unittest.TestCase):
 
 
 
+class Ext4PermissionRegisterContractTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("x86-64 Linux Rust host harness is unavailable")
+
+        cls.node_permission = cls.library.ext4_node_permission
+        cls.node_permission.argtypes = [c.c_void_p, c.c_uint32, c.c_uint32]
+        cls.node_permission.restype = c.c_int64
+        cls.mutation_permission = cls.library.ext4_mutation_permission
+        cls.mutation_permission.argtypes = [c.c_void_p, c.c_void_p]
+        cls.mutation_permission.restype = c.c_int64
+
+        cls.node_probe = cls.library.ext4_permissions_node_register_probe
+        cls.node_probe.argtypes = [c.c_void_p, c.c_uint32, c.c_uint32]
+        cls.node_probe.restype = c.c_uint32
+        cls.mutation_probe = cls.library.ext4_permissions_mutation_register_probe
+        cls.mutation_probe.argtypes = [c.c_void_p, c.c_void_p]
+        cls.mutation_probe.restype = c.c_uint32
+
+        cls.fsids = (c.c_uint32 * 2).in_dll(cls.library, "kernel_user_fsids")
+        cls.effective_caps = c.c_uint64.in_dll(
+            cls.library, "kernel_user_test_effective_caps"
+        )
+        cls.permitted_caps = c.c_uint64.in_dll(
+            cls.library, "kernel_user_test_permitted_caps"
+        )
+
+    def setUp(self):
+        self.fsids[0], self.fsids[1] = 1000, 2000
+        self.effective_caps.value = 0
+        self.permitted_caps.value = 0
+
+    @staticmethod
+    def node(mode, uid=0, gid=0, kind=1):
+        record = c.create_string_buffer(64)
+        struct.pack_into("<IIII", record, 0, 1, mode, uid, gid)
+        struct.pack_into("<I", record, 56, kind)
+        return record
+
+    def test_node_permission_wrapper_preserves_rdi_and_rsi(self):
+        owner = self.node(0o100400, uid=1000, gid=3000)
+        self.assertEqual(self.node_probe(c.byref(owner), 4, 0), 1)
+        self.assertEqual(self.node_permission(c.byref(owner), 4, 0), 0)
+        self.assertEqual(self.node_permission(c.byref(owner), 2, 0), -13)
+
+    def test_mutation_permission_wrapper_preserves_parent_and_victim_registers(self):
+        parent = self.node(0o041777, uid=1000, gid=2000, kind=2)
+        victim = self.node(0o100600, uid=2000, gid=4000)
+        self.fsids[0], self.fsids[1] = 3000, 4000
+        self.assertEqual(self.mutation_probe(c.byref(parent), c.byref(victim)), 1)
+        self.assertEqual(
+            self.mutation_permission(c.byref(parent), c.byref(victim)),
+            -1,
+        )
+
+
 class SyscallBoundaryReclaimTests(unittest.TestCase):
     NAMESPACE_BYTES = 56 + 128 * (64 + 48)
 
