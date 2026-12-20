@@ -21099,10 +21099,14 @@ kernel_user_ext4_files:
 kernel_user_cwd_node: resq 1 ; zero denotes root until first chdir
 alignb 4
 kernel_user_ioprio: resd 1
-kernel_user_ids: resd 6
-kernel_user_group_count: resd 1
-kernel_user_groups: resd LINUX_GROUPS_CAPACITY
-kernel_user_fsids: resd 2
+kernel_user_ids:
+    resd 6
+kernel_user_group_count:
+    resd 1
+kernel_user_groups:
+    resd LINUX_GROUPS_CAPACITY
+kernel_user_fsids:
+    resd 2
 kernel_user_rseq_ptr: resq 1
 kernel_user_rseq_len: resd 1
 kernel_user_rseq_sig: resd 1
