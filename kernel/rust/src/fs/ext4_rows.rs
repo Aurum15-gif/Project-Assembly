@@ -45,7 +45,7 @@ const NAMESPACE_BYTES: u64 = NAMESPACE_TIMES + MAX_NODES as u64 * NODE_TIMES_BYT
 
 /// Return a complete block pointer only when both its start and end are
 /// representable. Directory backing pointers are persistent namespace data.
-fn checked_directory_block_pointer(base: u64, offset: u64, block_size: u32) -> Option<u64> {
+pub(crate) fn checked_directory_block_pointer(base: u64, offset: u64, block_size: u32) -> Option<u64> {
     if base == 0 || block_size == 0 {
         return None;
     }
