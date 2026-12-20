@@ -620,8 +620,8 @@ class KernelStartupContractTests(unittest.TestCase):
 
     def test_idle_and_fatal_paths_are_interrupt_safe_halt_loops(self) -> None:
         idle = SOURCE.split("kernel_idle:", 1)[1].split("kernel_halt:", 1)[0]
-        self.assertRegex(idle, r"(?m)^\\s*hlt\\s*$")
-        self.assertRegex(idle, r"(?m)^\\s*jmp\\s+\\.idle_loop\\s*$")
+        self.assertRegex(idle, r"(?m)^\s*hlt\s*$")
+        self.assertRegex(idle, r"(?m)^\s*jmp\s+\.idle_loop\s*$")
         # The one-shot kernel-root handoff precedes the idle marker, and its
         # failure path halts instead of idling on an undefined root.
         self.assertLess(idle.index("call paging_root_set_activate_kernel_root"), idle.index(".idle_loop:"))
@@ -631,10 +631,10 @@ class KernelStartupContractTests(unittest.TestCase):
 
         halt_entry = SERIAL_RUST.split(
             'pub unsafe extern "sysv64" fn kernel_halt() -> !', 1
-        )[1].split("unsafe extern \\"sysv64\\" fn kernel_halt_body()", 1)[0]
+        )[1].split('unsafe extern "sysv64" fn kernel_halt_body()', 1)[0]
         halt_body = SERIAL_RUST.split(
-            "unsafe extern \\"sysv64\\" fn kernel_halt_body()", 1
-        )[1].split("\\n    }", 1)[0]
+            'unsafe extern "sysv64" fn kernel_halt_body()', 1
+        )[1].split("\n    }", 1)[0]
         self.assertIn('"cli"', halt_entry)
         self.assertIn('"and rsp, -16"', halt_entry)
         self.assertIn('"call {body}"', halt_entry)
