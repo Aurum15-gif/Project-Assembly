@@ -16,7 +16,10 @@ default rel
 
 global arch_init_descriptors
 global arch_init_ap_descriptors
-global arch_verify_user_descriptors
+global gdt64
+global idt_table
+global tss64
+global privilege_stack_top
 global arch_register_timer_irq_handler
 global isr_ap_timer_irq33
 global isr_user_syscall
@@ -234,70 +237,6 @@ arch_init_descriptors:
     add rsp, 8
     ret
 
-; Verify the live BSP GDT, loaded task register, and TSS privilege stack before
-; any user-mode transition is permitted. This is a read-only runtime check.
-arch_verify_user_descriptors:
-    push rbx
-    sub rsp, 16
-    pushfq
-    pop rax
-    test rax, 0x200
-    jnz .user_descriptor_invalid
-    sgdt [rsp]
-    cmp word [rsp], BSP_GDT_BYTE_SIZE - 1
-    jne .user_descriptor_invalid
-    lea rbx, [rel gdt64]
-    cmp qword [rsp + 2], rbx
-    jne .user_descriptor_invalid
-    ; The selectors must name their exact GDT slots with RPL=3.
-    mov ax, BSP_USER_DS_SELECTOR
-    cmp ax, (BSP_GDT_USER_DATA_DESCRIPTOR_OFFSET | 3)
-    jne .user_descriptor_invalid
-    mov ax, BSP_USER_CS_SELECTOR
-    cmp ax, (BSP_GDT_USER_CODE_DESCRIPTOR_OFFSET | 3)
-    jne .user_descriptor_invalid
-    mov rax, BSP_GDT_USER_DATA_DESCRIPTOR
-    cmp [rbx + BSP_GDT_USER_DATA_DESCRIPTOR_OFFSET], rax
-    jne .user_descriptor_invalid
-    mov rax, BSP_GDT_USER_CODE_DESCRIPTOR
-    cmp [rbx + BSP_GDT_USER_CODE_DESCRIPTOR_OFFSET], rax
-    jne .user_descriptor_invalid
-    str ax
-    cmp ax, BSP_TSS_SELECTOR
-    jne .user_descriptor_invalid
-    cmp byte [rbx + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 5], BSP_GDT_TSS_ACCESS_BUSY
-    jne .user_descriptor_invalid
-    mov rax, [rel tss64 + BSP_TSS_RSP0]
-    lea rdx, [rel privilege_stack_top]
-    cmp rax, rdx
-    jne .user_descriptor_invalid
-    test rax, 15
-    jnz .user_descriptor_invalid
-    cmp word [rel tss64 + BSP_TSS_IO_MAP_BASE], BSP_TSS_SIZE
-    jne .user_descriptor_invalid
-    ; The only user-callable IDT entry is the exact DPL3 vector-0x80 gate.
-    sidt [rsp]
-    cmp word [rsp], BSP_IDT_BYTE_SIZE - 1
-    jne .user_descriptor_invalid
-    lea rdx, [rel idt_table]
-    cmp qword [rsp + 2], rdx
-    jne .user_descriptor_invalid
-    cmp word [rel idt_table + (BSP_USER_SYSCALL_VECTOR * BSP_IDT_GATE_BYTES) + 2], BSP_KERNEL_CS_SELECTOR
-    jne .user_descriptor_invalid
-    cmp byte [rel idt_table + (BSP_USER_SYSCALL_VECTOR * BSP_IDT_GATE_BYTES) + 4], 0
-    jne .user_descriptor_invalid
-    cmp byte [rel idt_table + (BSP_USER_SYSCALL_VECTOR * BSP_IDT_GATE_BYTES) + 5], BSP_IDT_USER_GATE_ATTR
-    jne .user_descriptor_invalid
-    cmp dword [rel idt_table + (BSP_USER_SYSCALL_VECTOR * BSP_IDT_GATE_BYTES) + 12], 0
-    jne .user_descriptor_invalid
-    xor eax, eax
-    jmp .user_descriptor_return
-.user_descriptor_invalid:
-    mov eax, 1
-.user_descriptor_return:
-    add rsp, 16
-    pop rbx
-    ret
 
 ; Install the AP's permanent descriptor state using its private CPU-local
 ; storage and four disjoint 4-KiB slices of its 16-KiB bootstrap stack.
