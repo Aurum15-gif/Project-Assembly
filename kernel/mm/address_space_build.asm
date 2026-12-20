@@ -26,7 +26,7 @@ EXTERN address_space_build_verify_fault_path
 EXTERN address_space_build_verify_transition_preconditions
 EXTERN address_space_build_verify_boot_mappings
 EXTERN address_space_build_verify_direct_mappings
-EXTERN address_space_build_validate_mapping_owner
+EXTERN address_space_build_probe_boot_ledger_owners
 EXTERN page_allocator_validate_table_owner_claim
 EXTERN address_space_build_register_ledger_chunks
 EXTERN paging_walk_virtual
@@ -42,7 +42,6 @@ EXTERN arch_capture_transition_state
 EXTERN address_space_build_stage
 EXTERN address_space_build_ledger_range
 EXTERN address_space_build_ledger_error
-EXTERN address_space_build_owner_probe_status
 EXTERN address_space_ledger_validator_seen
 EXTERN address_space_ledger_cookie_seen
 EXTERN address_space_ledger_pa_seen
@@ -292,53 +291,16 @@ address_space_build_inactive:
     ; paging_space_register_verified acquires that lock. The strict locked
     ; callback remains confined to direct/boot-map commit backends.
 
-    ; Install the composite owner validator persistently so boot-map owner IDs
-    ; remain valid for later ledger validation and unmapping.
-    lea rdx, [rel address_space_build_validate_mapping_owner]
-    mov [r15 + PAGING_SPACE_CONTEXT.target_validator], rdx
-    mov rax, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.mapping_owner_context]
-    mov [r15 + PAGING_SPACE_CONTEXT.target_cookie], rax
-
-    ; Assert the callback pair survived the earlier root/installer setup, then
-    ; probe both ends of the first immutable boot-map range before ledger writes.
-    mov rax, [r15 + PAGING_SPACE_CONTEXT.target_validator]
-    lea rcx, [rel address_space_build_validate_mapping_owner]
-    cmp rax, rcx
-    jne .ledger_owner_context_error
-    mov rax, [r15 + PAGING_SPACE_CONTEXT.target_cookie]
-    mov rcx, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.mapping_owner_context]
-    cmp rax, rcx
-    jne .ledger_owner_context_error
-
-    mov rax, [r13 + BOOT_MAP_CONTEXT.plan_info]
-    mov rcx, [rax + BOOT_MAP_PLAN_INFO.ranges_pointer]
-    test rcx, rcx
-    jz .ledger_owner_context_error
-    mov rdi, [rcx + BOOT_MAP_RANGE.base]
-    mov esi, [rcx + BOOT_MAP_RANGE.owner_id]
-    mov edx, [rcx + BOOT_MAP_RANGE.map_flags]
-    and edx, PAGING_SPACE_MAP_MASK
-    mov rcx, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.mapping_owner_context]
-    call address_space_build_validate_mapping_owner
-    mov [rel address_space_build_owner_probe_status], eax
-    cmp eax, 1
-    jne .ledger_owner_probe_error
-
-    mov rax, [r13 + BOOT_MAP_CONTEXT.plan_info]
-    mov rcx, [rax + BOOT_MAP_PLAN_INFO.ranges_pointer]
-    mov rdi, [rcx + BOOT_MAP_RANGE.base]
-    mov rdx, [rcx + BOOT_MAP_RANGE.length]
-    add rdi, rdx
-    jc .ledger_owner_context_error
-    sub rdi, PAGE_ALLOCATOR_PAGE_SIZE
-    mov esi, [rcx + BOOT_MAP_RANGE.owner_id]
-    mov edx, [rcx + BOOT_MAP_RANGE.map_flags]
-    and edx, PAGING_SPACE_MAP_MASK
-    mov rcx, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.mapping_owner_context]
-    call address_space_build_validate_mapping_owner
-    mov [rel address_space_build_owner_probe_status], eax
-    cmp eax, 1
-    jne .ledger_owner_probe_error
+    ; Rust installs the persistent composite callback and probes both ends
+    ; of the first immutable boot-map range before any ledger row is published.
+    mov rdi, rbx
+    call address_space_build_probe_boot_ledger_owners
+    test eax, eax
+    jz .ledger_owner_probes_ok
+    cmp eax, 0xFFFFFFFD
+    je .ledger_owner_context_error
+    jmp .ledger_owner_probe_error
+.ledger_owner_probes_ok:
 
     sub rsp, 80
 

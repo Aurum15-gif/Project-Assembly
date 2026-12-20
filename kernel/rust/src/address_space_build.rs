@@ -5,6 +5,8 @@
 //! in Rust. It never changes the target page tables.
 
 use crate::cache_policy::CachePolicyInfo;
+use crate::address_space::{MappingOwnerContext, ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_VALID};
+use crate::mm::space_ledger::MAP_MASK;
 use crate::mm::space_ledger::MAX_PAGES_PER_MAP;
 use crate::mm::space_ops::MapRequest;
 use crate::memory_info::MEMORY_MAP_MAX_RANGES;
@@ -3531,6 +3533,211 @@ pub unsafe extern "sysv64" fn address_space_build_register_ledger_chunks(
     unsafe { register_ledger_chunks_inner(&mut platform, info, context, request, owner_context) }
 }
 
+
+const ADDRESS_SPACE_LEDGER_OWNER_PROBE_ERROR: u32 = 0xFFFF_FFFC;
+
+trait LedgerOwnerProbePlatform {
+    fn expected_validator(&self) -> u64;
+    fn validate_owner(&mut self, page: u64, owner: u32, flags: u32, context: u64) -> u32;
+    fn record_status(&mut self, status: u32);
+}
+
+#[cfg(not(test))]
+unsafe extern "sysv64" {
+    fn address_space_build_validate_mapping_owner(
+        page: u64,
+        owner: u32,
+        flags: u32,
+        context: u64,
+    ) -> u32;
+    static mut address_space_build_owner_probe_status: u32;
+}
+
+#[cfg(not(test))]
+struct NativeLedgerOwnerProbePlatform;
+
+#[cfg(not(test))]
+impl LedgerOwnerProbePlatform for NativeLedgerOwnerProbePlatform {
+    fn expected_validator(&self) -> u64 {
+        address_space_build_validate_mapping_owner as usize as u64
+    }
+
+    fn validate_owner(&mut self, page: u64, owner: u32, flags: u32, context: u64) -> u32 {
+        // SAFETY: the caller pins the owner context and the immutable first range.
+        unsafe { address_space_build_validate_mapping_owner(page, owner, flags, context) }
+    }
+
+    fn record_status(&mut self, status: u32) {
+        // SAFETY: the startup builder serializes this diagnostic word.
+        unsafe { address_space_build_owner_probe_status = status };
+    }
+}
+
+unsafe fn probe_boot_ledger_owners_inner<P: LedgerOwnerProbePlatform>(
+    platform: &mut P,
+    build_address: u64,
+) -> u32 {
+    if !transition_record_valid(
+        build_address,
+        core::mem::size_of::<AddressSpaceBuildContext>(),
+    ) {
+        return ADDRESS_SPACE_LEDGER_OWNER_CONTEXT_ERROR;
+    }
+    // SAFETY: the caller's build context passed aligned extent validation.
+    let build = unsafe {
+        precondition_read::<AddressSpaceBuildContext>(build_address)
+    };
+    if build.flags != 1
+        || build.reserved != 0
+        || !transition_record_valid(
+            build.direct_map_context,
+            core::mem::size_of::<DirectMapInstallContext>(),
+        )
+        || !transition_record_valid(
+            build.boot_map_context,
+            core::mem::size_of::<BootMapContextView>(),
+        )
+        || !transition_record_valid(
+            build.paging_space_context,
+            core::mem::size_of::<PagingSpaceContext>(),
+        )
+        || !transition_record_valid(
+            build.mapping_owner_context,
+            core::mem::size_of::<MappingOwnerContext>(),
+        )
+    {
+        return ADDRESS_SPACE_LEDGER_OWNER_CONTEXT_ERROR;
+    }
+
+    // SAFETY: all four nested records passed aligned extent validation.
+    let direct = unsafe {
+        precondition_read::<DirectMapInstallContext>(build.direct_map_context)
+    };
+    let boot = unsafe {
+        precondition_read::<BootMapContextView>(build.boot_map_context)
+    };
+    let owner = unsafe {
+        precondition_read::<MappingOwnerContext>(build.mapping_owner_context)
+    };
+    let mut space = unsafe {
+        precondition_read::<PagingSpaceContext>(build.paging_space_context)
+    };
+
+    if direct.flags != 1
+        || direct.reserved != 0
+        || boot.flags != 1
+        || boot.reserved != 0
+        || owner.flags != ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_VALID
+        || owner.reserved != 0
+        || owner.allocator_info == 0
+        || owner.allocator_info != direct.page_allocator_info
+        || owner.boot_map_context != build.boot_map_context
+        || direct.target_paging_info == 0
+        || direct.target_paging_info != boot.target_paging_info
+        || direct.target_paging_info != space.target_paging_info
+    {
+        return ADDRESS_SPACE_LEDGER_OWNER_CONTEXT_ERROR;
+    }
+
+    // Bind the same composite validator/cookie pair used by later ledger
+    // registration and unmapping before probing immutable boot ranges.
+    space.target_validator = platform.expected_validator();
+    space.target_cookie = build.mapping_owner_context;
+    // SAFETY: build.paging_space_context is a writable, pinned kernel record.
+    unsafe {
+        core::ptr::write(
+            build.paging_space_context as *mut PagingSpaceContext,
+            space,
+        );
+    }
+    if space.target_validator == 0 || space.target_cookie != build.mapping_owner_context {
+        return ADDRESS_SPACE_LEDGER_OWNER_CONTEXT_ERROR;
+    }
+
+    if !transition_record_valid(boot.plan_info, core::mem::size_of::<BootMapPlanView>()) {
+        return ADDRESS_SPACE_LEDGER_OWNER_CONTEXT_ERROR;
+    }
+    // SAFETY: the boot-map plan record passed aligned extent validation.
+    let plan = unsafe { precondition_read::<BootMapPlanView>(boot.plan_info) };
+    if plan.flags & BOOT_MAP_FLAG_VALID == 0
+        || plan.reserved != 0
+        || plan.range_count == 0
+        || plan.range_count > plan.range_capacity
+        || plan.range_count > boot.ranges_capacity
+        || plan.range_count > BOOT_MAP_MAX_RANGES
+        || plan.range_capacity > BOOT_MAP_MAX_RANGES
+        || plan.ranges_pointer == 0
+        || plan.ranges_pointer & 7 != 0
+        || plan.ranges_pointer != boot.ranges_pointer
+    {
+        return ADDRESS_SPACE_LEDGER_OWNER_CONTEXT_ERROR;
+    }
+    let Some(range_bytes) = u64::from(plan.range_count)
+        .checked_mul(core::mem::size_of::<BootMapRangeView>() as u64)
+    else {
+        return ADDRESS_SPACE_LEDGER_OWNER_CONTEXT_ERROR;
+    };
+    if plan.ranges_pointer.checked_add(range_bytes).is_none() {
+        return ADDRESS_SPACE_LEDGER_OWNER_CONTEXT_ERROR;
+    }
+    // SAFETY: the first range lies within the checked immutable range array.
+    let first = unsafe {
+        precondition_read::<BootMapRangeView>(plan.ranges_pointer)
+    };
+    if first.base & (PAGE_SIZE - 1) != 0
+        || first.length < PAGE_SIZE
+        || first.length & (PAGE_SIZE - 1) != 0
+        || first.owner_id == 0
+    {
+        return ADDRESS_SPACE_LEDGER_OWNER_CONTEXT_ERROR;
+    }
+    let Some(end) = first.base.checked_add(first.length) else {
+        return ADDRESS_SPACE_LEDGER_OWNER_CONTEXT_ERROR;
+    };
+    let Some(last_page) = end.checked_sub(PAGE_SIZE) else {
+        return ADDRESS_SPACE_LEDGER_OWNER_CONTEXT_ERROR;
+    };
+    let flags = first.map_flags & MAP_MASK;
+
+    let first_status = platform.validate_owner(
+        first.base,
+        first.owner_id,
+        flags,
+        build.mapping_owner_context,
+    );
+    platform.record_status(first_status);
+    if first_status != 1 {
+        return ADDRESS_SPACE_LEDGER_OWNER_PROBE_ERROR;
+    }
+
+    let last_status = platform.validate_owner(
+        last_page,
+        first.owner_id,
+        flags,
+        build.mapping_owner_context,
+    );
+    platform.record_status(last_status);
+    if last_status != 1 {
+        return ADDRESS_SPACE_LEDGER_OWNER_PROBE_ERROR;
+    }
+    0
+}
+
+/// Bind the Rust owner callback and probe both ends of the first boot range.
+///
+/// # Safety
+/// The build context, both installer contexts, paging-space context, owner
+/// context and boot-map range array must remain resident and stable.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn address_space_build_probe_boot_ledger_owners(
+    build_context: u64,
+) -> u32 {
+    let mut platform = NativeLedgerOwnerProbePlatform;
+    // SAFETY: forwarded caller contract; the inner routine validates all records.
+    unsafe { probe_boot_ledger_owners_inner(&mut platform, build_context) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3959,6 +4166,215 @@ mod tests {
             self.register_status
         }
         fn set_ledger_error(&mut self, status: u32) { self.ledger_error = status; }
+    }
+
+
+    #[derive(Clone, Copy)]
+    struct FakeLedgerOwnerProbePlatform {
+        expected_validator: u64,
+        statuses: [u32; 2],
+        pages: [u64; 2],
+        owners: [u32; 2],
+        flags: [u32; 2],
+        contexts: [u64; 2],
+        calls: u32,
+        last_status: u32,
+    }
+
+    impl FakeLedgerOwnerProbePlatform {
+        fn good() -> Self {
+            Self {
+                expected_validator: 0xA000,
+                statuses: [1, 1],
+                pages: [0; 2],
+                owners: [0; 2],
+                flags: [0; 2],
+                contexts: [0; 2],
+                calls: 0,
+                last_status: 0,
+            }
+        }
+    }
+
+    impl LedgerOwnerProbePlatform for FakeLedgerOwnerProbePlatform {
+        fn expected_validator(&self) -> u64 { self.expected_validator }
+
+        fn validate_owner(&mut self, page: u64, owner: u32, flags: u32, context: u64) -> u32 {
+            let index = self.calls as usize;
+            if index < 2 {
+                self.pages[index] = page;
+                self.owners[index] = owner;
+                self.flags[index] = flags;
+                self.contexts[index] = context;
+            }
+            self.calls += 1;
+            if index < 2 { self.statuses[index] } else { 0 }
+        }
+
+        fn record_status(&mut self, status: u32) {
+            self.last_status = status;
+        }
+    }
+
+    #[repr(align(8))]
+    struct AlignedOwnerProbeBuildContext(AddressSpaceBuildContext);
+
+    #[test]
+    fn boot_ledger_owner_probe_binds_callback_and_checks_first_and_last_pages() {
+        let paging = PagingInfo {
+            flags: PAGING_FLAG_VALID,
+            root_physical: 0x1000,
+            ..PagingInfo::default()
+        };
+        let direct = DirectMapInstallContext {
+            target_paging_info: &paging as *const PagingInfo as u64,
+            page_allocator_info: 0xD000,
+            flags: 1,
+            ..DirectMapInstallContext::default()
+        };
+        let mut range = BootMapRangeView {
+            base: 0x2000,
+            length: 0x5000,
+            map_flags: 0xD,
+            owner_id: 0x4B_4441_54,
+        };
+        let plan = BootMapPlanView {
+            flags: BOOT_MAP_FLAG_VALID,
+            range_count: 1,
+            range_capacity: 1,
+            ranges_pointer: &mut range as *mut BootMapRangeView as u64,
+            ..BootMapPlanView::default()
+        };
+        let boot = BootMapContextView {
+            target_paging_info: &paging as *const PagingInfo as u64,
+            page_allocator_info: 0xD000,
+            plan_info: &plan as *const BootMapPlanView as u64,
+            ranges_pointer: &range as *const BootMapRangeView as u64,
+            ranges_capacity: 1,
+            flags: 1,
+            ..BootMapContextView::default()
+        };
+        let owner = MappingOwnerContext {
+            allocator_info: 0xD000,
+            boot_map_context: &boot as *const BootMapContextView as u64,
+            flags: ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_VALID,
+            ..MappingOwnerContext::default()
+        };
+        let mut space = PagingSpaceContext {
+            target_paging_info: &paging as *const PagingInfo as u64,
+            flags: 1,
+            ..PagingSpaceContext::default()
+        };
+        let build = AlignedOwnerProbeBuildContext(AddressSpaceBuildContext {
+            direct_map_context: &direct as *const DirectMapInstallContext as u64,
+            boot_map_context: &boot as *const BootMapContextView as u64,
+            paging_space_context: &mut space as *mut PagingSpaceContext as u64,
+            mapping_owner_context: &owner as *const MappingOwnerContext as u64,
+            flags: 1,
+            ..AddressSpaceBuildContext::default()
+        });
+        let mut platform = FakeLedgerOwnerProbePlatform::good();
+        assert_eq!(
+            unsafe {
+                probe_boot_ledger_owners_inner(
+                    &mut platform,
+                    &build.0 as *const AddressSpaceBuildContext as u64,
+                )
+            },
+            0
+        );
+        assert_eq!(platform.calls, 2);
+        assert_eq!(platform.pages, [0x2000, 0x6000]);
+        assert_eq!(platform.owners, [0x4B_4441_54; 2]);
+        assert_eq!(platform.flags, [0x5; 2]);
+        assert_eq!(platform.contexts, [(&owner as *const MappingOwnerContext as u64); 2]);
+        assert_eq!(platform.last_status, 1);
+        assert_eq!(space.target_validator, platform.expected_validator);
+        assert_eq!(space.target_cookie, &owner as *const MappingOwnerContext as u64);
+    }
+
+    #[test]
+    fn boot_ledger_owner_probe_fails_closed_on_bad_extent_or_owner_result() {
+        let paging = PagingInfo {
+            flags: PAGING_FLAG_VALID,
+            root_physical: 0x1000,
+            ..PagingInfo::default()
+        };
+        let direct = DirectMapInstallContext {
+            target_paging_info: &paging as *const PagingInfo as u64,
+            page_allocator_info: 0xD000,
+            flags: 1,
+            ..DirectMapInstallContext::default()
+        };
+        let mut range = BootMapRangeView {
+            base: 0x2000,
+            length: 0x5000,
+            map_flags: 0x5,
+            owner_id: 7,
+        };
+        let plan = BootMapPlanView {
+            flags: BOOT_MAP_FLAG_VALID,
+            range_count: 1,
+            range_capacity: 1,
+            ranges_pointer: &mut range as *mut BootMapRangeView as u64,
+            ..BootMapPlanView::default()
+        };
+        let boot = BootMapContextView {
+            target_paging_info: &paging as *const PagingInfo as u64,
+            page_allocator_info: 0xD000,
+            plan_info: &plan as *const BootMapPlanView as u64,
+            ranges_pointer: &range as *const BootMapRangeView as u64,
+            ranges_capacity: 1,
+            flags: 1,
+            ..BootMapContextView::default()
+        };
+        let owner = MappingOwnerContext {
+            allocator_info: 0xD000,
+            boot_map_context: &boot as *const BootMapContextView as u64,
+            flags: ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_VALID,
+            ..MappingOwnerContext::default()
+        };
+        let mut space = PagingSpaceContext {
+            target_paging_info: &paging as *const PagingInfo as u64,
+            flags: 1,
+            ..PagingSpaceContext::default()
+        };
+        let build = AlignedOwnerProbeBuildContext(AddressSpaceBuildContext {
+            direct_map_context: &direct as *const DirectMapInstallContext as u64,
+            boot_map_context: &boot as *const BootMapContextView as u64,
+            paging_space_context: &mut space as *mut PagingSpaceContext as u64,
+            mapping_owner_context: &owner as *const MappingOwnerContext as u64,
+            flags: 1,
+            ..AddressSpaceBuildContext::default()
+        });
+        let mut platform = FakeLedgerOwnerProbePlatform::good();
+        platform.statuses = [1, 0];
+        assert_eq!(
+            unsafe {
+                probe_boot_ledger_owners_inner(
+                    &mut platform,
+                    &build.0 as *const AddressSpaceBuildContext as u64,
+                )
+            },
+            ADDRESS_SPACE_LEDGER_OWNER_PROBE_ERROR
+        );
+        assert_eq!(platform.calls, 2);
+        assert_eq!(platform.last_status, 0);
+
+        range.base = u64::MAX - (PAGE_SIZE - 1);
+        range.length = 2 * PAGE_SIZE;
+        platform.calls = 0;
+        platform.statuses = [1, 1];
+        assert_eq!(
+            unsafe {
+                probe_boot_ledger_owners_inner(
+                    &mut platform,
+                    &build.0 as *const AddressSpaceBuildContext as u64,
+                )
+            },
+            ADDRESS_SPACE_LEDGER_OWNER_CONTEXT_ERROR
+        );
+        assert_eq!(platform.calls, 0);
     }
 
     #[test]

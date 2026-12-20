@@ -40,16 +40,20 @@ print("address-space build orchestration: 12 structural checks passed")
 # Probe both ends of the first boot range before ledger publication.
 # Rust unit tests exercise ownership routing, bounds and cache selectors.
 ledger = ASM[ASM.index("address_space_build_inactive:"):ASM.index("GLOBAL address_space_build_prepare_activation")]
+assert "call address_space_build_probe_boot_ledger_owners" in ledger
+assert "call address_space_build_validate_mapping_owner" not in ledger
+assert ledger.index("call address_space_build_probe_boot_ledger_owners") < ledger.index("call address_space_build_register_ledger_chunks")
+probe = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn probe_boot_ledger_owners_inner", 1)[1].split(
+    "/// Bind the Rust owner callback", 1
+)[0]
 for token in (
-    "PAGING_SPACE_CONTEXT.target_validator",
-    "PAGING_SPACE_CONTEXT.target_cookie",
-    "address_space_build_validate_mapping_owner",
-    "address_space_build_owner_probe_status",
-    "sub rdi, PAGE_ALLOCATOR_PAGE_SIZE",
-    "ADDRESS_SPACE_BUILD_ERROR_MAPPING_OWNER",
+    "MappingOwnerContext", "space.target_validator = platform.expected_validator()",
+    "space.target_cookie = build.mapping_owner_context", "plan.range_count",
+    "first.base", "last_page", "platform.validate_owner(", "platform.record_status(",
 ):
-    assert token in ledger, token
-assert ledger.index("call address_space_build_validate_mapping_owner") < ledger.index("call address_space_build_register_ledger_chunks")
+    assert token in probe, token
+assert "boot_ledger_owner_probe_binds_callback_and_checks_first_and_last_pages" in ADDRESS_SPACE_BUILD_RUST
+assert "boot_ledger_owner_probe_fails_closed_on_bad_extent_or_owner_result" in ADDRESS_SPACE_BUILD_RUST
 assert " .ledger_boot_fail_recorded:\n    add rsp, 80\n    jmp .ledger_error" .strip() in ASM
 assert "space_context.target_validator != platform.expected_validator()" in ADDRESS_SPACE_BUILD_RUST
 for diagnostic in (
@@ -77,8 +81,9 @@ ledger_end = ASM.index("GLOBAL address_space_build_prepare_activation")
 ledger = ASM[ledger_start:ledger_end]
 assert "page_allocator_validate_table_owner_claim" not in ledger
 assert "PAGING_SPACE_CONTEXT.table_owner_validator" not in ledger
-assert "address_space_build_validate_mapping_owner" in ledger
-assert "PAGING_SPACE_CONTEXT.target_validator" in ledger
+assert "address_space_build_probe_boot_ledger_owners" in ledger
+assert "target_validator" in ADDRESS_SPACE_BUILD_RUST
+assert "target_cookie" in ADDRESS_SPACE_BUILD_RUST
 
 
 # The final inactive-root seal is a Rust export with behavior coverage.
@@ -124,7 +129,7 @@ assert "ADDRESS_SPACE_BUILD_CONTEXT_size != 80" in ABI
 assert "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_size != 40" in ABI
 assert "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.lapic_physical_base" in ENTRY
 
-assert "lea rdx, [rel address_space_build_validate_mapping_owner]" in ASM
+assert "call address_space_build_probe_boot_ledger_owners" in ASM
 assert "page_allocator_validate_table_owner_claim" not in ledger
 assert "PAGING_SPACE_CONTEXT.table_owner_validator" in ASM
 assert "PAGING_SPACE_CONTEXT.table_owner_cookie" in ASM
