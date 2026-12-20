@@ -78,7 +78,7 @@ assert "PAGING_SPACE_CONTEXT.target_validator" in ledger
 
 # The final inactive-root seal is a Rust export with behavior coverage.
 assert "address_space_seal_rewalks_both_maps_registers_root_and_publishes_generation" in ADDRESS_SPACE_BUILD_RUST
-assert "pub unsafe extern \\"sysv64\\" fn address_space_build_seal" in ADDRESS_SPACE_BUILD_RUST
+assert 'pub unsafe extern "sysv64" fn address_space_build_seal' in ADDRESS_SPACE_BUILD_RUST
 assert "address_space_build_seal:" not in ASM
 seal = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn seal_address_space_inner", 1)[1].split(
     "/// Finalize a verified inactive root", 1
