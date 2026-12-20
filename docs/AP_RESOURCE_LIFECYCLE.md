@@ -1,8 +1,8 @@
-# AP resource lifecycle coordinator and concrete dispatcher — Milestone 90
+# AP resource lifecycle coordinator and concrete dispatcher
 
-## Live AP zero-access rejection — Milestone 166
+## Live AP zero-access rejection
 
-M166 extends the BSP runtime smoke so allocator ownership cannot be mistaken
+The BSP runtime smoke additionally proves so allocator ownership cannot be mistaken
 for permission to access physical page contents. The routine receives the
 kernel's PAGE_ACCESS_INFO record and full mapping-row storage, validates that
 those buffers are disjoint from the allocator metadata, AP resource and
@@ -37,11 +37,11 @@ This validates only the fail-closed path of page_access_zero_owned for real
 allocator-owned AP extents. It does not execute a successful zero, publish a
 verified access mapping, install the direct map, map AP resources into an
 inactive root, or run the complete ap_trampoline_resources_initialize path.
-M189 now delivers INIT assert/deassert to one enabled AP, but does not send
+The APIC transport now delivers INIT assert/deassert to one enabled AP, but does not send
 SIPI or execute the AP trampoline. AP startup/admission, AP-side execution,
 CR3 activation, and physical-hardware validation remain disabled.
 
-## Live AP resource reservation smoke — Milestone 165
+## Live AP resource reservation smoke
 
 Startup now executes a bounded BSP-side smoke of
 `ap_trampoline_resources_allocate` against the initialized physical-page
@@ -63,7 +63,7 @@ are restored. If a release fails, the smoke retries only the exact extent it
 still tracks; any remaining ownership is kept in
 `AP_TRAMPOLINE_RESOURCE_STATE_ROLLBACK_REQUIRED`.
 
-The smoke runs after M164's general allocator test and before
+The smoke runs after the general allocator test and before
 `page_access_init` snapshots the allocator generation. It does not map or
 initialize AP pages, inspect their contents, create an inactive root, prepare
 a mailbox, send INIT/SIPI, activate CR3, or execute code on an AP. Only the
@@ -83,9 +83,9 @@ AP-side execution, and physical hardware remain untested and disconnected.
 
 ## Scope
 
-Milestone 89 introduced a durable coordinator for the lifetime of one AP's
+The durable coordinator manages for the lifetime of one AP's
 stack, CPU-local pages, guard reservation, and inactive address-space root.
-Milestone 90 adds the concrete `ap_trampoline_resources_lifecycle_dispatch`
+The concrete `ap_trampoline_resources_lifecycle_dispatch`
 adapter that connects the journal to the existing allocation, mapping and
 recovery, bind, initialization, root retirement, page unmap, bounded root
 teardown, and allocator-release routines. Neither milestone enables AP
@@ -107,6 +107,16 @@ The lifecycle-step entry passes its journal and callback-context pointers
 through the Rust extent/alignment/overflow gate before either record is read.
 Malformed pointers return the existing INVALID status without a separate
 assembly-only no-stack validation path.
+
+The Rust coordinator validates the lifecycle/context entry, the referenced
+resource/request/map/space identities, the map journal and reverse-unmap
+cursor. It snapshots its durable journal before invoking the caller's SysV64
+callback (RDI journal, RSI context, EDX operation, RCX page index, R8 cookie),
+then verifies callback-context and journal immutability plus object identity.
+EDX is captured as the optional callback diagnostic alongside the EAX outcome.
+DONE/ALREADY advances only after phase-specific success postconditions pass;
+RETRY and UNCERTAIN preserve the pending operation and generation; FATAL
+marks the lifecycle failed.
 
 The coordinator advances one durable phase per call to
 `ap_trampoline_resources_lifecycle_step`:
@@ -290,18 +300,18 @@ whose safe release has not been proven.
 
 The lifecycle coordinator, concrete dispatcher, binding, root retirement,
 teardown, and AP-side paths remain reference/source-contract implementations
-and are not invoked by startup. M191 connects physical resource allocation;
-M192 additionally invokes the pagewise mapper and zero-initializer described
+and are not invoked by startup. Startup retains the physical AP resources;
+Startup also invokes the pagewise mapper and zero-initializer described
 below. The full lifecycle coordinator and teardown remain opt-in. Physical
 hardware validation is still outstanding. SIPI delivery, CR3 activation for an
 AP, TLB invalidation for AP execution, AP-side execution, and multicore
-admission remain disabled. M189's INIT-only transport leaves the target AP
+admission remain disabled. The INIT-only transport leaves the target AP
 waiting for SIPI.
 
 
-## Startup-retained AP extents — Milestone 191
+## Startup-retained AP extents
 
-M191 extends the earlier allocation/release smoke with one persistent startup
+Startup extends the earlier allocation/release smoke with one persistent startup
 reservation. When MADT reports an enabled non-BSP processor, the BSP selects the
 first such AP and calls ap_trampoline_resources_allocate under the global
 mutation lock. It retains a four-page stack and one page backing a 128-byte
@@ -314,7 +324,7 @@ registry captures the post-allocation generation. Startup independently checks
 the allocator generation and exact owner rows, then reports the selected APIC
 ID. No resource page is mapped, read, written, or zeroed. Mailbox preparation,
 SIPI delivery, AP entry execution, and online admission remain disabled.
-## Milestone 192 — startup maps the first AP's resources
+## Startup maps the first AP's resources
 
 BSP startup now invokes ap_trampoline_resources_map after the private kernel
 root has been built but before it is sealed. The first enabled non-BSP MADT
@@ -352,11 +362,11 @@ and the later bounded INIT target. No trampoline mailbox is prepared, no SIPI
 is sent, and the AP remains offline. The concrete AP entry and resource bind
 are deferred until the next milestone supplies the AP entry contract.
 
-The temporary UEFI identity-alias access registry used by M192 is invalidated at the subsequent CR3 handoff. The target-root mapping ledger and the AP physical owner claims remain intact; later cleanup must establish aliases in the then-active root before touching the extents.
+The temporary UEFI identity-alias access registry used during startup is invalidated at the subsequent CR3 handoff. The target-root mapping ledger and the AP physical owner claims remain intact; later cleanup must establish aliases in the then-active root before touching the extents.
 
-## AP-local worker stack extension — Milestone 202
+## AP-local worker stack extension
 
-M202 expands the first AP's retained stack extent from four to six pages. The
+The first AP's retained stack extent expands from four to six pages. The
 top four pages keep the existing RSP0 and three IST stack slices unchanged;
 the two lower pages are dedicated to the AP's worker-thread stacks. The
 CPU-local scheduler record grows from 256 to 320 bytes and remains within its
@@ -367,9 +377,9 @@ counts. The AP timer dispatcher keeps both thread frames and the pending
 switch-frame pointer in that CPU-local record.
 
 
-## Per-AP startup resource reservation — Milestone 203
+## Per-AP startup resource reservation
 
-M203 extends the existing owner-ledger reservation transaction across every
+The owner-ledger reservation transaction now covers across every
 enabled non-BSP processor in the validated MADT inventory. The BSP allocates
 a separate six-page scheduler stack and one page-rounded CPU-local extent for
 each AP, then retains the matching resource record and launch request in a

@@ -3430,9 +3430,221 @@ pub fn classify_unmap_page_transition(
 }
 
 
+/// Invoke a lifecycle callback with its documented SysV register contract:
+/// RDI=journal, RSI=context, EDX=operation, RCX=page index, R8=cookie.
+/// EAX is the callback outcome and EDX is its optional diagnostic error.
+///
+/// # Safety
+/// The caller has validated the callback pointer and the complete object bundle.
+/// The callback must obey the SysV AMD64 ABI and preserve callee-saved registers.
+unsafe fn invoke_step_callback(
+    callback_address: u64,
+    lifecycle: u64,
+    context: u64,
+    operation: u32,
+    page_index: u64,
+    cookie: u64,
+) -> (u32, u32) {
+    let mut outcome_word = callback_address;
+    let mut callback_error = operation;
+    // SAFETY: the callback was admitted by validate_step_entry. Preserve R12
+    // around the indirect call, align RSP for the nested SysV call, and capture
+    // both documented return registers before any compiler-generated code runs.
+    unsafe {
+        core::arch::asm!(
+            "push r12",
+            "mov r12, rsp",
+            "and rsp, -16",
+            "sub rsp, 16",
+            "call rax",
+            "mov rsp, r12",
+            "pop r12",
+            inlateout("rax") outcome_word,
+            in("rdi") lifecycle,
+            in("rsi") context,
+            inlateout("edx") callback_error,
+            in("rcx") page_index,
+            in("r8") cookie,
+            clobber_abi("sysv64"),
+        );
+    }
+    (outcome_word as u32, callback_error)
+}
+
+/// Execute one durable lifecycle step around the caller's operation callback.
+///
+/// The callback may change only operation-specific resource, map, paging-space,
+/// guard and allocator state. This function checks the callback context and
+/// coordinator journal before trusting its outcome, verifies successful
+/// side-effects, then advances exactly one phase or reverse-unmap cursor.
+///
+/// # Safety
+/// lifecycle and context must identify live, resident, stable kernel records.
+/// Every control record referenced by the lifecycle must remain resident for
+/// the duration of the callback. The callback address must be executable and
+/// use the documented SysV64 ABI.
+pub unsafe fn lifecycle_step(lifecycle: u64, context: u64) -> u32 {
+    // SAFETY: the entry gate validates complete extents, alignment, callback
+    // identity, phase mask, pending operation and generation before reads.
+    let entry_status = unsafe { validate_step_entry(lifecycle, context) };
+    if entry_status != STATUS_OK {
+        return match entry_status {
+            STATUS_CONTEXT => STATUS_CONTEXT,
+            STATUS_GENERATION => STATUS_GENERATION,
+            STATUS_INVALID => STATUS_INVALID,
+            _ => STATUS_STATE,
+        };
+    }
+
+    // SAFETY: both lifecycle and context passed the complete entry gate.
+    let (
+        callback,
+        cookie,
+        operation,
+        pending_index,
+        record_address,
+        request_address,
+        transaction,
+        space,
+        context_flags,
+        context_reserved,
+    ) = unsafe {
+        (
+            r64(context + CONTEXT_STEP_CALLBACK),
+            r64(context + CONTEXT_COOKIE),
+            r32(lifecycle + life::STATE),
+            r64(lifecycle + life::PENDING_INDEX),
+            r64(lifecycle + life::RESOURCE_RECORD),
+            r64(lifecycle + life::REQUEST),
+            r64(lifecycle + life::MAP_TRANSACTION),
+            r64(lifecycle + life::SPACE_INFO),
+            r32(context + CONTEXT_FLAGS),
+            r32(context + CONTEXT_RESERVED),
+        )
+    };
+
+    // Keep the transaction and reverse-unmap cursor checks ahead of callback
+    // execution, and preserve their existing externally visible status class.
+    if unsafe {
+        validate_step_map_transaction(
+            lifecycle,
+            record_address,
+            request_address,
+            transaction,
+            space,
+            operation,
+        )
+    } != STATUS_OK
+    {
+        return STATUS_STATE;
+    }
+    if unsafe {
+        validate_step_space_cursor(
+            lifecycle,
+            record_address,
+            space,
+            operation,
+            pending_index,
+        )
+    } != STATUS_OK
+    {
+        return STATUS_STATE;
+    }
+
+    let mut snapshot = LifecycleJournalSnapshot::default();
+    let snapshot_address = core::ptr::addr_of_mut!(snapshot) as u64;
+    if unsafe { capture_step_journal(lifecycle, snapshot_address) } != STATUS_OK {
+        return STATUS_STATE;
+    }
+
+    let (outcome, callback_error) = unsafe {
+        invoke_step_callback(
+            callback,
+            lifecycle,
+            context,
+            operation,
+            pending_index,
+            cookie,
+        )
+    };
+
+    if unsafe {
+        verify_step_context_snapshot(
+            context,
+            callback,
+            cookie,
+            context_flags,
+            context_reserved,
+        )
+    } != STATUS_OK
+    {
+        return unsafe { apply_callback_result(lifecycle, CALLBACK_FATAL, callback_error) };
+    }
+    if unsafe { verify_step_journal(lifecycle, snapshot_address) } != STATUS_OK {
+        return unsafe { apply_callback_result(lifecycle, CALLBACK_FATAL, callback_error) };
+    }
+    if unsafe {
+        verify_step_post_identity(
+            lifecycle,
+            record_address,
+            request_address,
+            transaction,
+            space,
+            operation,
+        )
+    } != STATUS_OK
+    {
+        return unsafe { apply_callback_result(lifecycle, CALLBACK_FATAL, callback_error) };
+    }
+
+    let callback_status =
+        unsafe { apply_callback_result(lifecycle, outcome, callback_error) };
+    match callback_status {
+        STATUS_OK => {
+            if unsafe {
+                verify_step_success_postconditions(
+                    lifecycle,
+                    record_address,
+                    request_address,
+                    transaction,
+                    space,
+                    operation,
+                )
+            } != STATUS_OK
+            {
+                return unsafe { apply_callback_result(lifecycle, CALLBACK_FATAL, callback_error) };
+            }
+
+            let advance_status =
+                unsafe { advance(lifecycle, record_address, operation, pending_index) };
+            if advance_status != STATUS_OK {
+                return unsafe { apply_callback_result(lifecycle, CALLBACK_FATAL, advance_status) };
+            }
+            STATUS_OK
+        }
+        STATUS_RETRY | STATUS_UNCERTAIN | STATUS_FATAL => callback_status,
+        _ => unsafe { apply_callback_result(lifecycle, CALLBACK_FATAL, callback_error) },
+    }
+}
+
+
 #[cfg(not(test))]
 mod kernel {
-    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_map_completion_pages, classify_release_extent, verify_destroyed_space_state, classify_teardown_status, verify_allocated_resource_ownership, dispatch_interrupts_disabled, dispatch_try_acquire_lock, dispatch_release_lock, classify_bind_result, classify_resource_operation_status, classify_map_transaction_result, classify_root_retire_failure, release_ap_owned_extent, verify_retiring_root_inventory, classify_unmap_page_transition, verify_mapping_ledger_page, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions, verify_root_absent_from_inventory, verify_step_context_snapshot, invoke_launch_state_proof};
+    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, lifecycle_step, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_map_completion_pages, classify_release_extent, verify_destroyed_space_state, classify_teardown_status, verify_allocated_resource_ownership, dispatch_interrupts_disabled, dispatch_try_acquire_lock, dispatch_release_lock, classify_bind_result, classify_resource_operation_status, classify_map_transaction_result, classify_root_retire_failure, release_ap_owned_extent, verify_retiring_root_inventory, classify_unmap_page_transition, verify_mapping_ledger_page, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions, verify_root_absent_from_inventory, verify_step_context_snapshot, invoke_launch_state_proof};
+
+    /// Execute one durable lifecycle step through the Rust coordinator.
+    ///
+    /// # Safety
+    /// The lifecycle journal, callback context and every referenced control
+    /// record must remain resident and stable for the synchronous callback.
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_step(
+        lifecycle: u64,
+        context: u64,
+    ) -> u32 {
+        // SAFETY: forwarded caller contract; lifecycle_step validates the complete bundle.
+        unsafe { lifecycle_step(lifecycle, context) }
+    }
 
     /// Report whether the lifecycle dispatcher is executing with IF clear.
     ///
@@ -6744,6 +6956,128 @@ mod tests {
             unsafe { validate_step_map_transaction(life, rec, req, txn_address + 1, space, LIFE_ALLOCATE) },
             STATUS_INVALID
         );
+    }
+
+    unsafe extern "sysv64" fn step_retry_callback(
+        lifecycle: u64,
+        context: u64,
+        operation: u32,
+        page_index: u64,
+        cookie: u64,
+    ) -> u32 {
+        let valid = lifecycle != 0
+            && context != 0
+            && operation == LIFE_ALLOCATE
+            && page_index == 0
+            && cookie == 0x20;
+        // EDX carries the optional callback error independently of EAX.
+        unsafe {
+            core::arch::asm!("xor edx, edx", options(nomem, nostack, preserves_flags));
+        }
+        if valid { CALLBACK_RETRY } else { CALLBACK_FATAL }
+    }
+
+    unsafe extern "sysv64" fn step_fatal_callback(
+        _lifecycle: u64,
+        _context: u64,
+        _operation: u32,
+        _page_index: u64,
+        _cookie: u64,
+    ) -> u32 {
+        unsafe {
+            core::arch::asm!("mov edx, 23", options(nomem, nostack));
+        }
+        CALLBACK_FATAL
+    }
+
+    unsafe extern "sysv64" fn step_allocate_callback(
+        lifecycle: u64,
+        _context: u64,
+        operation: u32,
+        page_index: u64,
+        cookie: u64,
+    ) -> u32 {
+        if operation != LIFE_ALLOCATE || page_index != 0 || cookie != 0x20 {
+            unsafe {
+                core::arch::asm!("mov edx, 29", options(nomem, nostack));
+            }
+            return CALLBACK_FATAL;
+        }
+        // SAFETY: lifecycle_step validated the journal and the callback is
+        // executing under the caller's stable-record contract.
+        let record_address = unsafe { r64(lifecycle + life::RESOURCE_RECORD) };
+        let stack_pages = unsafe { r64(lifecycle + life::STACK_PAGE_COUNT) };
+        let local_pages = unsafe { r64(lifecycle + life::CPU_LOCAL_PAGE_COUNT) };
+        unsafe {
+            w32(record_address + record::STATE, RECORD_READY);
+            w64(record_address + record::ALLOCATOR_GENERATION, 1);
+            w64(record_address + record::STACK_BASE, 0x0040_0000);
+            w64(record_address + record::STACK_PAGE_COUNT, stack_pages);
+            w64(record_address + record::CPU_LOCAL_BASE, 0x0060_0000);
+            w64(record_address + record::CPU_LOCAL_PAGE_COUNT, local_pages);
+            core::arch::asm!("xor edx, edx", options(nomem, nostack, preserves_flags));
+        }
+        CALLBACK_DONE
+    }
+
+    #[test]
+    fn lifecycle_step_retry_preserves_phase_and_records_callback_outcome() {
+        let mut world = World::new();
+        set32(&mut world.context, CONTEXT_FLAGS, LIFE_FLAG_VALID);
+        assert_eq!(world.begin(), STATUS_OK);
+        set64(
+            &mut world.context,
+            CONTEXT_STEP_CALLBACK,
+            step_retry_callback as usize as u64,
+        );
+        let lifecycle = addr(&world.lifecycle);
+        let context = addr(&world.context);
+        assert_eq!(unsafe { lifecycle_step(lifecycle, context) }, STATUS_RETRY);
+        assert_eq!(get32(&world.lifecycle, life::STATE), LIFE_ALLOCATE);
+        assert_eq!(get32(&world.lifecycle, life::LAST_STATUS), CALLBACK_RETRY);
+        assert_eq!(get32(&world.lifecycle, life::LAST_ERROR), 0);
+        assert_eq!(get64(&world.lifecycle, life::GENERATION), 1);
+    }
+
+    #[test]
+    fn lifecycle_step_success_verifies_record_then_advances_one_phase() {
+        let mut world = World::new();
+        set32(&mut world.context, CONTEXT_FLAGS, LIFE_FLAG_VALID);
+        assert_eq!(world.begin(), STATUS_OK);
+        set64(
+            &mut world.context,
+            CONTEXT_STEP_CALLBACK,
+            step_allocate_callback as usize as u64,
+        );
+        let lifecycle = addr(&world.lifecycle);
+        let context = addr(&world.context);
+        assert_eq!(unsafe { lifecycle_step(lifecycle, context) }, STATUS_OK);
+        assert_eq!(get32(&world.record, record::STATE), RECORD_READY);
+        assert_eq!(get64(&world.record, record::STACK_PAGE_COUNT), 2);
+        assert_eq!(get64(&world.record, record::CPU_LOCAL_PAGE_COUNT), 2);
+        assert_eq!(get32(&world.lifecycle, life::STATE), LIFE_MAP);
+        assert_eq!(get32(&world.lifecycle, life::COMPLETED_MASK), 1);
+        assert_eq!(get32(&world.lifecycle, life::PENDING_OPERATION), LIFE_MAP);
+        assert_eq!(get64(&world.lifecycle, life::GENERATION), 2);
+    }
+
+    #[test]
+    fn lifecycle_step_fatal_callback_captures_edx_error_and_marks_failed() {
+        let mut world = World::new();
+        set32(&mut world.context, CONTEXT_FLAGS, LIFE_FLAG_VALID);
+        assert_eq!(world.begin(), STATUS_OK);
+        set64(
+            &mut world.context,
+            CONTEXT_STEP_CALLBACK,
+            step_fatal_callback as usize as u64,
+        );
+        assert_eq!(
+            unsafe { lifecycle_step(addr(&world.lifecycle), addr(&world.context)) },
+            STATUS_FATAL
+        );
+        assert_eq!(get32(&world.lifecycle, life::STATE), LIFE_FAILED);
+        assert_eq!(get32(&world.lifecycle, life::LAST_STATUS), CALLBACK_FATAL);
+        assert_eq!(get32(&world.lifecycle, life::LAST_ERROR), 23);
     }
 
     #[test]

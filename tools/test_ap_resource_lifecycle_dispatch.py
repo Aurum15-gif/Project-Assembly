@@ -34,23 +34,32 @@ UNMAP_STATE = section(".life_dispatch_unmap_state:\n", ".life_dispatch_retry_sav
 
 
 class LifecycleDispatcherContracts(unittest.TestCase):
-    def test_lifecycle_step_entry_extent_validation_is_owned_by_rust(self):
-        step_body = STEP.split("ap_trampoline_resources_lifecycle_step:", 1)[1]
-        self.assertNotIn("test rdi, rdi", step_body[:180])
-        self.assertNotIn("life_step_invalid_nostack", STEP)
-        self.assertIn("call ap_trampoline_resources_lifecycle_validate_step", STEP)
-        self.assertIn("pub unsafe fn validate_step_entry", LIFECYCLE_RUST)
+    def test_lifecycle_step_is_exported_by_rust_and_not_assembly(self):
+        self.assertNotIn("GLOBAL ap_trampoline_resources_lifecycle_step", STEP)
+        self.assertNotIn("ap_trampoline_resources_lifecycle_step:", STEP)
+        self.assertIn(
+            'pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_step',
+            LIFECYCLE_RUST,
+        )
+        implementation = LIFECYCLE_RUST.split("pub unsafe fn lifecycle_step", 1)[1].split(
+            "#[cfg(not(test))]\nmod kernel", 1
+        )[0]
         for token in (
-            "lifecycle == 0",
-            "context == 0",
-            "lifecycle & 15 != 0",
-            "context & 7 != 0",
-            "lifecycle.checked_add(LIFE_SIZE).is_none()",
-            "context.checked_add(CONTEXT_SIZE).is_none()",
+            "validate_step_entry(", "validate_step_map_transaction(",
+            "validate_step_space_cursor(", "capture_step_journal(",
+            "invoke_step_callback(", "verify_step_context_snapshot(",
+            "verify_step_journal(", "verify_step_post_identity(",
+            "apply_callback_result(", "verify_step_success_postconditions(",
+            "advance(",
         ):
-            self.assertIn(token, LIFECYCLE_RUST.split("pub unsafe fn validate_step_entry", 1)[1].split(
-                "/// Validate the resource identities", 1
-            )[0])
+            self.assertIn(token, implementation)
+        for test_name in (
+            "lifecycle_step_retry_preserves_phase_and_records_callback_outcome",
+            "lifecycle_step_success_verifies_record_then_advances_one_phase",
+            "lifecycle_step_fatal_callback_captures_edx_error_and_marks_failed",
+        ):
+            self.assertIn(test_name, LIFECYCLE_RUST)
+
 
     def test_adapter_abi_is_fixed_and_uses_teardown_context(self):
         self.assertIn("AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER_size != 112", AP_INC)
