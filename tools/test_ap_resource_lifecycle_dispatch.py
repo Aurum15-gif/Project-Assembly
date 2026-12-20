@@ -309,7 +309,8 @@ class LifecycleDispatcherContracts(unittest.TestCase):
         self.assertIn("mov r10d, AP_TRAMPOLINE_MAP_MODE_ROLLBACK", routing)
         self.assertIn("call ap_trampoline_resources_map_rollback_recover", DISPATCH)
         result = DISPATCH[DISPATCH.index(".life_dispatch_map_result:"):DISPATCH.index(".life_dispatch_map_verify:")]
-        self.assertIn("AP_TRAMPOLINE_MAP_TXN_STATE_PREPARED", result)
+        self.assertIn("call ap_trampoline_resources_lifecycle_classify_map_transaction_result", DISPATCH)
+        self.assertIn("TXN_PREPARED", LIFECYCLE_RUST)
         self.assertIn(".life_dispatch_retry_saved", result)
 
 

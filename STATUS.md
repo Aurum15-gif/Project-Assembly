@@ -91,18 +91,32 @@ validates idle CPU membership before mapping changes or physical reuse.
 The BSP two-thread demonstration scheduler and the per-AP scheduler (frame
 setup, idle-thread admission, vector-33 worker dispatch) are Rust.
 
-The AP trampoline mailbox preparer (request, image, APIC, SIPI sequence and
-MADT revalidation, provenance callbacks, READY publication) is Rust, and so
-are the AP trampoline page and target-root validators (boot-owned SIPI page
-proof, stack, CPU-local and entry-code mapping, ownership and WB checks) and the AP-local cache gate that installs the
-BSP's PAT/MTRR state on each AP and reruns the root proof there. The AP
-stack and CPU-local physical reservation transaction (first-fit claims with
-rollback and recovery states) and the bind step that installs a READY
-allocation in the validation context behind the root proof are Rust too, as
-The per-page active-root alias walk, exact physical translation, supervisor RW permissions, supported leaf size, PAT index zero and effective-WB cache-policy proof are Rust. Existing access-registry row range checks and exact-idempotent virtual/physical overlap classification are also Rust. The complete existing-row scan and exact stack/local reuse summary are Rust. The existing-row-aware registry capacity admission check is Rust. Stack/CPU-local page-count derivation, request geometry and mapping/ledger progress validation are Rust. Candidate alias-vs-metadata, registry-array, call-stack and scratch-frame disjointness is Rust. Metadata buffer-vs-control-record, caller-stack and scratch-frame disjointness is Rust. Backing-array-vs-control-block and array-vs-scratch-frame separation is Rust.
-is the journaled stack/CPU-local mapping transaction with its mapping, ledger
-and rollback recovery entry points, and the lifecycle begin and
-begin-teardown transitions and the success-path phase advancement, including monotonic completion bits and reverse-order unmap cursors. Lifecycle-step context, phase-mask, pending-operation and generation preflight is also Rust. Resource identity, launch-generation and map-journal state validation is now Rust too. Paging-space root identity, destroyed-root release checks, APIC binding and reverse-unmap cursor validation are Rust. Callback DONE/ALREADY, RETRY, UNCERTAIN and FATAL result publication is Rust; NASM still executes callbacks and audits postconditions. Coordinator journal snapshot capture, callback-context immutability and post-callback journal comparison are Rust. Post-callback object identity, launch-generation, APIC binding and live/destroyed-root verification are Rust. Successful ALLOCATE/MAP/BIND/INITIALIZE/RETIRE_ROOT/FINALIZE_ROOT side-effect validation and complete ledgered-journal preservation are Rust. Concrete lifecycle dispatcher adapter, APIC and teardown-child preflight validation is now Rust; NASM retains operation routing and callback execution. The dispatcher enforces exact active/quiesced callback-context mode. Rust invokes the authoritative never-launched proof callback with the adapter cookie. The per-page unmap gate verifies the exact mapping-ledger row and 4-KiB PTE in Rust. Rust also classifies post-unmap DONE, ALREADY, RETRY and FATAL outcomes after rechecking detached-table release failures. The complete MAP-completion audit, bounded stack/CPU-local per-page loop, exact owner/ledger key checks, and independent present-page callbacks run in Rust. The already-retiring root inventory proof now runs in Rust. Finalized-root absence checks before page release also run in Rust. Allocator owner/free reconciliation for AP extent release is Rust too. The final AP stack/CPU-local page-allocator release invocation is Rust. The exact destroyed-space release barrier is Rust as well. Rust classifies bounded root-teardown statuses into complete, retry and fatal outcomes. READY allocation replay identity and both exact AP page-owner extents are verified by Rust. ALLOCATE/INITIALIZE retry and BIND success result classification are Rust. Map transaction LEDGERED/RECOVERY/retry/fatal routing is now Rust. Root-retirement LOCKED-versus-fatal status classification is Rust. Dispatcher and runtime-smoke IF-clear lock acquisition and paired release are Rust. BSP APIC discovery (`apic_probe_bsp`) and local
+The AP trampoline mailbox preparer (request, image, APIC, SIPI sequence,
+MADT revalidation, provenance callbacks and READY publication) is Rust. The
+AP trampoline page and target-root validators (SIPI page proof, stack,
+CPU-local and entry-code mapping, ownership and WB checks) and the AP-local
+PAT/MTRR cache gate are Rust. The AP stack and CPU-local physical reservation
+transaction (first-fit claims, rollback and recovery) and the bind step that
+installs a READY allocation are Rust.
+
+The AP resource initializer validates resource geometry and map-journal
+progress, checks metadata and alias disjointness, scans the access registry
+and checks its capacity, and walks every page of both caller-supplied aliases
+through the active root. Exact physical translation, supervisor writable
+permissions, supported leaf size, PAT index zero and effective-WB cache
+policy are checked before either extent is registered for zeroing. The
+assembly initializer still performs the final registry mutations and page
+zeroing.
+
+AP resource lifecycle state advancement, reverse unmap cursors, completion
+bits, context/resource/journal validation, callback-result policy, coordinator
+journal snapshots, post-callback identity and success postconditions, concrete
+dispatcher adapter/APIC/teardown-child preflight, map completion, per-page
+unmap PTE/ledger checks, root retirement/finalization and allocator release
+reconciliation are Rust. Assembly retains callback invocation and operation
+routing into the existing low-level resource APIs.
+
+BSP APIC discovery (`apic_probe_bsp`) and local
 APIC enable and timer programming are Rust, as is the APIC transport (TLB
 shootdown IPI and its EOI, INIT and SIPI sequences); `kernel/cpu/apic.asm`
 is retired. The ext4 snapshot's row queries (inode find, canonical entry

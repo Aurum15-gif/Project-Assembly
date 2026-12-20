@@ -166,6 +166,13 @@ pub fn verify_active_alias_extent(
 
 #[cfg(not(test))]
 unsafe extern "sysv64" {
+    fn paging_walk_virtual(
+        info: *mut PagingInfo,
+        address: u64,
+        resolver: u64,
+        cookie: u64,
+        out: *mut PagingResult,
+    ) -> u32;
     static mut ap_trampoline_resources_init_debug_stage: u32;
     static mut ap_trampoline_resources_init_debug_effective_flags: u32;
     static mut ap_trampoline_resources_init_debug_page_size: u64;
@@ -188,7 +195,7 @@ impl ActiveAliasExtentPlatform for NativeActiveAliasExtentPlatform {
         // SAFETY: the init-context gate validates the active PagingInfo and
         // resolver; the stack result is aligned, writable and exactly 32 bytes.
         unsafe {
-            crate::mm::walk::paging_walk_virtual(
+            paging_walk_virtual(
                 active_info as *mut PagingInfo,
                 virtual_address,
                 resolver,
@@ -250,6 +257,7 @@ impl ActiveAliasExtentPlatform for NativeActiveAliasExtentPlatform {
 /// # Safety
 /// The context and its active paging/cache records must remain live and stable
 /// throughout the walk. The resolver obeys the paging walker contract.
+#[cfg(not(test))]
 #[no_mangle]
 pub unsafe extern "sysv64" fn ap_trampoline_resources_init_verify_alias_extent(
     init_context: u64,
@@ -303,6 +311,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_verify_alias_extent(
 
 
 
+const STATUS_OK: u32 = 0;
 const STATUS_INVALID: u32 = 1;
 const STATUS_STATE: u32 = 2;
 const MIN_STACK_BYTES: u64 = 4096;
