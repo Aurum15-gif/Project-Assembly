@@ -69,6 +69,12 @@ nonzero generation no older than the resource record's claim epoch, and be
 disjoint from the record, request, map transaction, initialization context,
 scratch frame and declared BSP caller stack.
 
+The input-bundle gate also proves that the full initializer frame, saved
+registers and return address fit inside the declared caller stack, with the
+extra page of downward-growing helper-call space reserved. Rust validates
+both stack endpoints as canonical for the active 48- or 57-bit paging mode
+and rejects a range that crosses canonical halves.
+
 ## Target paging-space validation
 
 Rust validates the target `PAGING_SPACE_INFO`, `PAGING_SPACE_CONTEXT` and

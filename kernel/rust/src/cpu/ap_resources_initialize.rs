@@ -786,6 +786,7 @@ struct InitInputBundle {
     request: u64,
     transaction: u64,
     context: u64,
+    frame_address: u64,
     context_flags: u32,
     context_reserved: u32,
     active_info: u64,
@@ -802,6 +803,18 @@ struct InitInputBundle {
 /// Validate the main control bundle and copy its trusted pointer values only
 /// after all fixed extents, alignments, overflow and pairwise ranges pass.
 fn init_input_bundle_is_valid(bundle: &InitInputBundle) -> bool {
+    let Some(frame_reserved_start) = bundle.frame_address.checked_sub(PAGE_SIZE) else {
+        return false;
+    };
+    let Some(frame_end) = bundle.frame_address.checked_add(ALIAS_INIT_FRAME_SIZE + 56) else {
+        return false;
+    };
+    let Some(caller_stack_end) = bundle.caller_stack_base.checked_add(bundle.caller_stack_bytes) else {
+        return false;
+    };
+    if frame_reserved_start < bundle.caller_stack_base || frame_end > caller_stack_end {
+        return false;
+    }
     if !valid_extent(bundle.record, INIT_BUNDLE_RESOURCE_RECORD_SIZE, 16)
         || !valid_extent(bundle.request, INIT_BUNDLE_REQUEST_SIZE, 16)
         || !valid_extent(bundle.transaction, INIT_BUNDLE_MAP_TRANSACTION_SIZE, 16)
@@ -871,6 +884,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_capture_input_bundle(
             request,
             transaction,
             context,
+            frame_address: frame,
             context_flags: read_u32(context + INIT_CONTEXT_FLAGS),
             context_reserved: read_u32(context + INIT_CONTEXT_RESERVED),
             active_info: read_u64(context),
@@ -909,6 +923,45 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_capture_input_bundle(
     }
     ap_trampoline_resources_init_debug_set_stage(10);
     STATUS_OK
+}
+
+/// Check x86-64 48-/57-bit canonicality without a shift or mask panic.
+fn canonical_address_is_valid(address: u64, virtual_bits: u32) -> bool {
+    if virtual_bits != 48 && virtual_bits != 57 {
+        return false;
+    }
+    let Some(sign_shift) = virtual_bits.checked_sub(1) else {
+        return false;
+    };
+    let Some(limit) = 1u64.checked_shl(virtual_bits) else {
+        return false;
+    };
+    let Some(sign_mask) = 1u64.checked_shl(sign_shift) else {
+        return false;
+    };
+    let high_mask = !(limit - 1);
+    if address & sign_mask == 0 {
+        address & high_mask == 0
+    } else {
+        address & high_mask == high_mask
+    }
+}
+
+/// Require the entire caller stack to stay in one canonical half, including
+/// the final byte of the declared half-open range.
+fn caller_stack_range_is_canonical(base: u64, bytes: u64, virtual_bits: u32) -> bool {
+    if bytes == 0 {
+        return false;
+    }
+    let Some(end) = base.checked_add(bytes) else {
+        return false;
+    };
+    let Some(last) = end.checked_sub(1) else {
+        return false;
+    };
+    canonical_address_is_valid(base, virtual_bits)
+        && canonical_address_is_valid(last, virtual_bits)
+        && ((base >> (virtual_bits - 1)) & 1) == ((last >> (virtual_bits - 1)) & 1)
 }
 
 const SPACE_INIT_STATUS_OK: u32 = 0;
@@ -1133,12 +1186,13 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_space_contex
     ap_trampoline_resources_init_debug_set_stage(34);
 
     // SAFETY: complete fixed records are validated and disjoint.
-    let (space, context, target, request_root, mapping_count, mapping_capacity, mappings_pointer) =
+    let (space, context, target, original_active, request_root, mapping_count, mapping_capacity, mappings_pointer) =
         unsafe {
             (
                 core::ptr::read_volatile(space_info as *const PagingSpaceInfo),
                 core::ptr::read_volatile(space_context as *const PagingSpaceContext),
                 core::ptr::read_volatile(target_info as *const PagingInfo),
+                core::ptr::read_volatile(original_active_info as *const PagingInfo),
                 read_u64(request + REQUEST_ROOT_PHYSICAL),
                 read_u32(space_info + SPACE_MAPPING_COUNT),
                 read_u32(space_info + SPACE_MAPPING_CAPACITY),
@@ -1174,6 +1228,14 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_space_contex
     if unsafe { paging_space_validate_pair(space_info, space_context) } != 0
         || unsafe { paging_space_validate_ledger(space_info, space_context) } != 0
     {
+        return SPACE_INIT_STATUS_INVALID;
+    }
+
+    if !caller_stack_range_is_canonical(
+        caller_stack,
+        caller_stack_bytes,
+        u32::from(original_active.virtual_address_bits),
+    ) {
         return SPACE_INIT_STATUS_INVALID;
     }
 
@@ -3750,6 +3812,7 @@ mod tests {
             request: 0x2000,
             transaction: 0x3000,
             context: 0x4000,
+            frame_address: 0xFFFF_9000_0000_2000,
             context_flags: INIT_BUNDLE_CONTEXT_VALID,
             context_reserved: 0,
             active_info: 0x5000,
@@ -3762,6 +3825,43 @@ mod tests {
             caller_stack_base: 0xFFFF_9000_0000_0000,
             caller_stack_bytes: 0x4000,
         }
+    }
+
+    #[test]
+    fn input_bundle_requires_the_complete_initializer_frame_inside_the_caller_stack() {
+        let mut below = valid_input_bundle_fixture();
+        below.frame_address = below.caller_stack_base + PAGE_SIZE - 16;
+        assert!(!init_input_bundle_is_valid(&below));
+
+        let mut above = valid_input_bundle_fixture();
+        above.frame_address = above.caller_stack_base + 0x4000 - ALIAS_INIT_FRAME_SIZE - 32;
+        assert!(!init_input_bundle_is_valid(&above));
+
+        let mut wrapping = valid_input_bundle_fixture();
+        wrapping.frame_address = u64::MAX - 0x100;
+        assert!(!init_input_bundle_is_valid(&wrapping));
+    }
+
+    #[test]
+    fn canonical_address_policy_accepts_both_halves_of_48_and_57_bit_modes() {
+        assert!(canonical_address_is_valid(0x0000_7FFF_FFFF_FFFF, 48));
+        assert!(canonical_address_is_valid(0xFFFF_8000_0000_0000, 48));
+        assert!(canonical_address_is_valid(0x00FF_FFFF_FFFF_FFFF, 57));
+        assert!(canonical_address_is_valid(0xFF00_0000_0000_0000, 57));
+        assert!(!canonical_address_is_valid(0x0000_8000_0000_0000, 48));
+        assert!(!canonical_address_is_valid(0x0100_0000_0000_0000, 57));
+        assert!(!canonical_address_is_valid(0x1000, 56));
+    }
+
+    #[test]
+    fn caller_stack_range_must_be_canonical_nonwrapping_and_within_one_half() {
+        assert!(caller_stack_range_is_canonical(0x0000_7FFF_FFFF_0000, 0x1000, 48));
+        assert!(caller_stack_range_is_canonical(0xFFFF_8000_0000_1000, 0x2000, 48));
+        assert!(caller_stack_range_is_canonical(0x00FF_FFFF_FFFF_0000, 0x1000, 57));
+        assert!(caller_stack_range_is_canonical(0xFF00_0000_0000_1000, 0x2000, 57));
+        assert!(!caller_stack_range_is_canonical(0x0000_7FFF_FFFF_F000, 0x2000, 48));
+        assert!(!caller_stack_range_is_canonical(u64::MAX - 0xFFF, 0x2000, 48));
+        assert!(!caller_stack_range_is_canonical(0x1000, 0, 48));
     }
 
     #[test]

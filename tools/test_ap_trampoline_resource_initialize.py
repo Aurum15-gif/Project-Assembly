@@ -623,22 +623,13 @@ class APResourceInitializeSourceTests(unittest.TestCase):
             self.assertIn(test_name, INIT_RUST)
 
     def test_caller_stack_extent_and_canonicality_are_validated_by_rust(self) -> None:
-        body = ALLOC.split("ap_trampoline_resources_initialize:", 1)[1]
-        self.assertIn("call ap_trampoline_resources_init_validate_caller_stack", body)
-        self.assertIn('pub extern "sysv64" fn ap_trampoline_resources_init_validate_caller_stack', INIT_RUST)
-        stack = INIT_RUST.split("pub fn validate_caller_stack_extent", 1)[1].split(
-            "fn canonical_stack_address", 1
-        )[0]
-        for token in (
-            "stack_base & 15", "stack_bytes < 4 * PAGE_SIZE",
-            "stack_bytes > u64::from(u32::MAX)", "current_rsp.checked_sub(PAGE_SIZE)",
-            "current_rsp.checked_add(frame_bytes)", "canonical_stack_address(stack_base",
-            "canonical_stack_address(end_last", "sign_shift",
-        ):
-            self.assertIn(token, stack)
-        self.assertIn("caller_stack_extent_accepts_canonical_lower_and_upper_half_ranges", INIT_RUST)
-        self.assertIn("caller_stack_extent_rejects_bad_geometry_and_frame_containment", INIT_RUST)
-        self.assertIn("caller_stack_extent_reports_noncanonical_start_and_end_stages", INIT_RUST)
+        self.assertIn("frame_address.checked_sub(PAGE_SIZE)", INIT_RUST)
+        self.assertIn("frame_address.checked_add(ALIAS_INIT_FRAME_SIZE + 56)", INIT_RUST)
+        self.assertIn("fn caller_stack_range_is_canonical", INIT_RUST)
+        self.assertIn("fn canonical_address_is_valid", INIT_RUST)
+        self.assertIn("caller_stack_range_must_be_canonical_nonwrapping_and_within_one_half", INIT_RUST)
+        self.assertNotIn("call ap_trampoline_validate_canonical", ALLOC)
+
 
     def test_stack_and_backing_storage_alias_checks_are_present(self) -> None:
         body = ALLOC.split("ap_trampoline_resources_initialize:", 1)[1]
