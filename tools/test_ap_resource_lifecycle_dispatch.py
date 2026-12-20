@@ -11,7 +11,8 @@ import pathlib
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-ASM = (ROOT / "kernel/cpu/ap_trampoline_resources.asm").read_text()
+ASM_PATH = ROOT / "kernel/cpu/ap_trampoline_resources.asm"
+ASM = ""
 AP_INC = (ROOT / "include/ap_trampoline.inc").read_text()
 TEARDOWN_INC = (ROOT / "include/paging_teardown.inc").read_text()
 PAGE_ACCESS_INC = (ROOT / "include/page_access.inc").read_text()
@@ -32,6 +33,7 @@ UNMAP_OPERATION = rust_function("ap_trampoline_resources_lifecycle_execute_unmap
 
 class LifecycleDispatcherContracts(unittest.TestCase):
     def test_lifecycle_step_and_dispatcher_are_exported_by_rust(self) -> None:
+        self.assertFalse(ASM_PATH.exists())
         self.assertIn(
             'pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_step',
             LIFECYCLE_RUST,
