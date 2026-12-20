@@ -11,7 +11,7 @@
 //!   when one image `PT_LOAD` maps all of its file bytes, else 0.
 
 use super::plan::{
-    LoadPlan, LoadSegment, EHDR_PHNUM, EHDR_PHOFF, ET_DYN, MAX_LOAD_SEGMENTS, PAGE_MASK, PHDR_SIZE,
+    LoadPlan, LoadSegment, EHDR_PHNUM, EHDR_PHOFF, ET_DYN, MAX_LOAD_SEGMENTS, PAGE_MASK, PF_R, PF_W, PHDR_SIZE,
     PLAN_FLAG_VALID, STATUS_BOUNDS, STATUS_CAPACITY, STATUS_INVALID, STATUS_OK,
     STATUS_UNSUPPORTED,
 };
@@ -138,6 +138,55 @@ pub extern "sysv64" fn kernel_user_initial_break() -> u64 {
         core::ptr::read_volatile(core::ptr::addr_of!(kernel_user_image_segments))
     };
     initial_break_for_plan(&plan, image_segments)
+}
+
+/// Check that one user range is wholly contained in a single PT_LOAD
+/// carrying the requested ELF permission bits.
+fn user_range_has_permission(
+    plan: &LoadPlan,
+    address: u64,
+    length: u64,
+    permission: u32,
+) -> bool {
+    let Some(range_end) = address.checked_add(length) else {
+        return false;
+    };
+    if plan.flags != PLAN_FLAG_VALID || plan.segment_count as usize > MAX_LOAD_SEGMENTS {
+        return false;
+    }
+    let Some(segments) = plan.segments.get(..plan.segment_count as usize) else {
+        return false;
+    };
+    for segment in segments {
+        if segment.flags & permission == 0 || address < segment.virtual_address {
+            continue;
+        }
+        let Some(segment_end) = segment.virtual_address.checked_add(segment.memory_size) else {
+            continue;
+        };
+        if range_end <= segment_end {
+            return true;
+        }
+    }
+    false
+}
+
+/// Preserve the RDI=user VA, RSI=length, EAX=boolean System V ABI.
+#[no_mangle]
+pub extern "sysv64" fn kernel_user_range_readable(address: u64, length: u64) -> u32 {
+    // SAFETY: the BSP-owned load plan is initialized before user entry and
+    // remains immutable while the syscall path validates user buffers.
+    let plan = unsafe { &*core::ptr::addr_of!(kernel_elf64_test_plan) };
+    u32::from(user_range_has_permission(plan, address, length, PF_R))
+}
+
+/// Preserve the RDI=user VA, RSI=length, EAX=boolean System V ABI.
+#[no_mangle]
+pub extern "sysv64" fn kernel_user_range_writable(address: u64, length: u64) -> u32 {
+    // SAFETY: the BSP-owned load plan is initialized before user entry and
+    // remains immutable while the syscall path validates user buffers.
+    let plan = unsafe { &*core::ptr::addr_of!(kernel_elf64_test_plan) };
+    u32::from(user_range_has_permission(plan, address, length, PF_W))
 }
 
 /// See [`copy_interpreter_path`].
@@ -360,6 +409,57 @@ mod tests {
             ..LoadSegment::default()
         };
         assert_eq!(initial_break_for_plan(&plan, 1), 0);
+    }
+
+    #[test]
+    fn user_range_queries_enforce_permissions_and_single_segment_bounds() {
+        let mut plan = LoadPlan::default();
+        plan.flags = PLAN_FLAG_VALID;
+        plan.segment_count = 3;
+        plan.segments[0] = LoadSegment {
+            virtual_address: 0x400000,
+            memory_size: 0x1000,
+            flags: PF_R,
+            ..LoadSegment::default()
+        };
+        plan.segments[1] = LoadSegment {
+            virtual_address: 0x600000,
+            memory_size: 0x1000,
+            flags: PF_W,
+            ..LoadSegment::default()
+        };
+        plan.segments[2] = LoadSegment {
+            virtual_address: 0x401000,
+            memory_size: 0x1000,
+            flags: PF_R,
+            ..LoadSegment::default()
+        };
+        assert!(user_range_has_permission(&plan, 0x400100, 0x20, PF_R));
+        assert!(user_range_has_permission(&plan, 0x400ff0, 0x10, PF_R));
+        assert!(!user_range_has_permission(&plan, 0x400ff0, 0x20, PF_R));
+        assert!(!user_range_has_permission(&plan, 0x600100, 0x20, PF_R));
+        assert!(user_range_has_permission(&plan, 0x600100, 0x20, PF_W));
+        assert!(!user_range_has_permission(&plan, 0x400100, 0x20, PF_W));
+    }
+
+    #[test]
+    fn user_range_queries_reject_invalid_plans_and_overflow() {
+        let mut plan = LoadPlan::default();
+        plan.flags = PLAN_FLAG_VALID;
+        plan.segment_count = 1;
+        plan.segments[0] = LoadSegment {
+            virtual_address: 0x400000,
+            memory_size: 0x1000,
+            flags: PF_R | PF_W,
+            ..LoadSegment::default()
+        };
+        assert!(!user_range_has_permission(&plan, u64::MAX - 8, 16, PF_R));
+        assert!(user_range_has_permission(&plan, 0x400000, 0x1000, PF_R));
+        plan.flags = 0;
+        assert!(!user_range_has_permission(&plan, 0x400000, 1, PF_R));
+        plan.flags = PLAN_FLAG_VALID;
+        plan.segment_count = MAX_LOAD_SEGMENTS as u32 + 1;
+        assert!(!user_range_has_permission(&plan, 0x400000, 1, PF_R));
     }
 
 }
