@@ -73,6 +73,7 @@ EXTERN ext4_cached_read_block
 EXTERN ext4_read_cache_tags
 EXTERN nvme_submit_and_poll
 EXTERN nvme_io_write_lba_fua
+EXTERN kernel_random_qword
 EXTERN kernel_user_fd_state
 EXTERN kernel_user_fd_store
 EXTERN kernel_user_fd_lowest_free
@@ -11360,28 +11361,6 @@ kernel_user_process_reset:
     pop rbx
     ret
 
-; M470: RAX = 64 bits for AT_RANDOM, from RDRAND when the CPU has it,
-; otherwise a TSC-derived mix. Clobbers RCX, RDX.
-kernel_random_qword:
-    test dword [rel cpu_info_record + CPU_INFO.leaf1_ecx], CPUID1_ECX_RDRAND
-    jz .random_tsc
-    mov ecx, RDRAND_RETRY_LIMIT
-.random_retry:
-    rdrand rax
-    jc .random_done
-    dec ecx
-    jnz .random_retry
-.random_tsc:
-    rdtsc
-    shl rdx, 32
-    or rax, rdx
-    mov rdx, 0x9E3779B97F4A7C15
-    imul rax, rdx
-    mov rdx, rax
-    shr rdx, 29
-    xor rax, rdx
-.random_done:
-    ret
 
 ; M472: the #! line of an interpreter script, parsed as Linux's binfmt_script
 ; parses it. RDI = the file's snapshot row. Its first 256 bytes, zero-padded,
@@ -21587,6 +21566,7 @@ alignb 16
 paging_bootstrap_result_record:
     resb PAGING_RESULT_size
 alignb 16
+global cpu_info_record
 cpu_info_record:
     resb CPU_INFO_size
 alignb 16

@@ -8,6 +8,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / "kernel" / "entry.asm").read_text(encoding="utf-8")
+CPU_MOD = (ROOT / "kernel" / "rust" / "src" / "cpu" / "mod.rs").read_text(encoding="utf-8")
+RANDOM_RUST = (ROOT / "kernel" / "rust" / "src" / "cpu" / "random.rs").read_text(encoding="utf-8")
 TIMEKEEPING_RUST = (ROOT / "kernel" / "rust" / "src" / "cpu" / "timekeeping.rs").read_text(encoding="utf-8")
 TRANSITION_ABI = (ROOT / "include" / "transition_state.inc").read_text(encoding="utf-8")
 ELF64_ABI = (ROOT / "include" / "elf64.inc").read_text(encoding="utf-8")
@@ -15,6 +17,25 @@ BOOT_MAP_RUST = (ROOT / "kernel" / "rust" / "src" / "boot_map.rs").read_text(enc
 
 
 class KernelStartupContractTests(unittest.TestCase):
+    def test_random_qword_leaf_is_rust_owned_and_keeps_the_legacy_abi(self) -> None:
+        self.assertNotIn("kernel_random_qword:", SOURCE)
+        self.assertIn("EXTERN kernel_random_qword", SOURCE)
+        self.assertIn("global cpu_info_record", SOURCE)
+        self.assertIn("pub mod random;", CPU_MOD)
+        for token in (
+            '".global kernel_random_qword"',
+            "cpu_info_record = sym cpu_info_record",
+            "CPU_INFO_LEAF1_ECX_OFFSET",
+            "RDRAND_RETRY_LIMIT",
+            "rdrand rax",
+            "rdtsc",
+            "TSC_MIX_MULTIPLIER",
+            "mix_tsc_sample",
+            "rdrand_supported",
+        ):
+            with self.subTest(token=token):
+                self.assertIn(token, RANDOM_RUST)
+
     def test_entry_disables_interrupts_and_clears_direction_flag_first(self) -> None:
         entry = SOURCE.split("kernel_entry:", 1)[1]
         instructions = [line.strip().lower() for line in entry.splitlines() if line.strip() and not line.lstrip().startswith(";")]

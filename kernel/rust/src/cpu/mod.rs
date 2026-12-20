@@ -16,6 +16,7 @@ pub mod apic_local;
 pub mod bsp_descriptors;
 mod bsp_timer;
 pub mod cpuid;
+pub mod random;
 #[cfg(any(target_os = "none", test))]
 mod descriptor_storage;
 pub mod exception;
