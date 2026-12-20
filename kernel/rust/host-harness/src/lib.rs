@@ -316,27 +316,41 @@ pub extern "sysv64" fn paging_alias_manifest_find(_page: u64) -> HostApertureMan
 }
 
 
-// Host fixture for the Rust one-page direct-alias adapter.
+// Host fixtures for the Rust direct-map plan and resolver calls.
 #[no_mangle]
-pub static mut page_allocator_host_direct_alias_result: u64 = 0;
+pub static mut page_allocator_host_direct_plan_status: u32 = 0;
 #[no_mangle]
-pub static mut page_allocator_host_direct_alias_page: u64 = 0;
+pub static mut page_allocator_host_direct_plan_alias: u64 = 0xFFFF_8000_0000_9000;
 #[no_mangle]
-pub static mut page_allocator_host_direct_alias_count: u64 = 0;
+pub static mut page_allocator_host_direct_plan_info: u64 = 0;
 #[no_mangle]
-pub static mut page_allocator_host_direct_alias_context: u64 = 0;
+pub static mut page_allocator_host_direct_plan_physical: u64 = 0;
+#[no_mangle]
+pub static mut page_allocator_host_direct_plan_length: u64 = 0;
 
 #[no_mangle]
-pub extern "sysv64" fn page_allocator_mapping_resolve_direct_alias(
-    page: u64,
-    count: u64,
-    context: u64,
-) -> u64 {
-    // SAFETY: host tests serialize access to these deterministic fixture words.
+pub extern "sysv64" fn direct_map_plan_address(
+    info: u64,
+    physical: u64,
+    length: u64,
+    output_alias: *mut u64,
+) -> u32 {
+    // SAFETY: host tests serialize fixture access and pass a live output slot.
     unsafe {
-        core::ptr::write_volatile(core::ptr::addr_of_mut!(page_allocator_host_direct_alias_page), page);
-        core::ptr::write_volatile(core::ptr::addr_of_mut!(page_allocator_host_direct_alias_count), count);
-        core::ptr::write_volatile(core::ptr::addr_of_mut!(page_allocator_host_direct_alias_context), context);
-        core::ptr::read_volatile(core::ptr::addr_of!(page_allocator_host_direct_alias_result))
+        core::ptr::write_volatile(core::ptr::addr_of_mut!(page_allocator_host_direct_plan_info), info);
+        core::ptr::write_volatile(core::ptr::addr_of_mut!(page_allocator_host_direct_plan_physical), physical);
+        core::ptr::write_volatile(core::ptr::addr_of_mut!(page_allocator_host_direct_plan_length), length);
+        let status = core::ptr::read_volatile(core::ptr::addr_of!(page_allocator_host_direct_plan_status));
+        if status != 0 || output_alias.is_null() {
+            return if status != 0 { status } else { 1 };
+        }
+        let alias = core::ptr::read_volatile(core::ptr::addr_of!(page_allocator_host_direct_plan_alias));
+        core::ptr::write_volatile(output_alias, alias);
+        0
     }
+}
+
+#[no_mangle]
+pub extern "sysv64" fn direct_map_resolve_table(_page: u64, _context: u64) -> u64 {
+    0xFFFF_8000_0000_1000
 }
