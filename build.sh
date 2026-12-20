@@ -158,7 +158,6 @@ ld.lld -T "$ROOT/kernel/linker.ld" --oformat=binary \
     "$BUILD/obj/kernel-apic.o" "$BUILD/obj/kernel-ap-trampoline-prepare.o" "$BUILD/obj/kernel-ap-trampoline-validate.o" "$BUILD/obj/kernel-ap-trampoline-resources.o" \
     "$BUILD/obj/kernel-paging-smp.o" \
     "$BUILD/obj/kernel-boot-map.o" "$BUILD/obj/kernel-address-space-build.o" \
-    \
     "$BUILD/obj/kernel-rust.a"
 
 printf '[7/7] Linking relocation-preserving kernel ELF...\n'
@@ -169,7 +168,6 @@ ld.lld -T "$ROOT/kernel/linker.ld" --emit-relocs \
     "$BUILD/obj/kernel-apic.o" "$BUILD/obj/kernel-ap-trampoline-prepare.o" "$BUILD/obj/kernel-ap-trampoline-validate.o" "$BUILD/obj/kernel-ap-trampoline-resources.o" \
     "$BUILD/obj/kernel-paging-smp.o" \
     "$BUILD/obj/kernel-boot-map.o" "$BUILD/obj/kernel-address-space-build.o" \
-    \
     "$BUILD/obj/kernel-rust.a"
 python3 "$ROOT/tools/check_relocations.py" "$BUILD/kernel-reloc.elf"
 
