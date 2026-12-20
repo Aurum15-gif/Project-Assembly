@@ -1198,7 +1198,7 @@ unsafe fn namespace_queue_inner(namespace: u64, row: u64, flags: u32) -> u32 {
     }
 
     // SAFETY: namespace header and current row are within the checked ABI extents.
-    let (block_size, inode_count, has_filetype, count, directory_size, data, inode, parent) =
+    let (block_size, inode_count, has_filetype, mut count, directory_size, data, inode, parent) =
         unsafe {
             (
                 r32(namespace + NAMESPACE_BLOCK_SIZE),
@@ -2030,6 +2030,9 @@ mod tests {
     fn reclaim_fixture() -> (Vec<u8>, Vec<u8>) {
         let mut namespace = std::vec![0u8; NAMESPACE_BYTES as usize];
         let mut protected = std::vec![0u8; MAX_NODES as usize];
+        let namespace_base = namespace.as_ptr() as u64;
+        let root_row = namespace_base + NAMESPACE_NODES;
+        let child_directory_row = root_row + NODE_SIZE;
         put32(&mut namespace, NAMESPACE_COUNT as usize, MAX_NODES);
 
         let row = |index: usize| NAMESPACE_NODES as usize + index * NODE_SIZE as usize;
@@ -2039,7 +2042,7 @@ mod tests {
         put32(&mut namespace, row(0) + node::KIND as usize, KIND_DIRECTORY);
         put32(&mut namespace, row(0) + node::NLINK as usize, 3);
         put32(&mut namespace, row(0) + node::REFERENCES as usize, 1);
-        put64(&mut namespace, row(0) + node::PARENT as usize, (namespace.as_ptr() as u64) + NAMESPACE_NODES);
+        put64(&mut namespace, row(0) + node::PARENT as usize, root_row);
 
         put32(&mut namespace, row(1) + node::INODE as usize, 11);
         put32(&mut namespace, row(1) + node::KIND as usize, KIND_DIRECTORY);
@@ -2051,7 +2054,7 @@ mod tests {
         put32(&mut namespace, row(2) + node::KIND as usize, 1);
         put32(&mut namespace, row(2) + node::NLINK as usize, 1);
         put32(&mut namespace, row(2) + node::REFERENCES as usize, 1);
-        put64(&mut namespace, row(2) + node::PARENT as usize, (namespace.as_ptr() as u64) + NAMESPACE_NODES + NODE_SIZE);
+        put64(&mut namespace, row(2) + node::PARENT as usize, child_directory_row);
 
         put32(&mut namespace, row(3) + node::INODE as usize, 13);
         put32(&mut namespace, row(3) + node::KIND as usize, KIND_SYMLINK);
