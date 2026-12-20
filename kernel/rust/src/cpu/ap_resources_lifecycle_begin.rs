@@ -1382,7 +1382,6 @@ pub unsafe fn validate_dispatch_adapter(
 /// # Safety
 /// The adapter callback must be a valid executable kernel function with the
 /// documented SysV64 ABI and must remain resident throughout this call.
-#[cfg(not(test))]
 pub unsafe fn invoke_map_verify_page(
     adapter: u64,
     target: u64,
@@ -2075,8 +2074,6 @@ fn allocated_resource_fields_valid(
 /// # Safety
 /// Lifecycle, resource record, allocator and owner-ledger storage must remain
 /// resident and stable for this synchronous check.
-#[cfg(not(test))]
-
 /// The dispatcher acquires the shared mutation lock only with IF clear.
 
 /// Classify the durable journal state after one map/recovery API returns.
@@ -2221,6 +2218,7 @@ pub unsafe fn dispatch_release_lock(lock_flag_address: u64) -> u32 {
 }
 
 /// Runtime smoke-test acquisition shares the exact BSP/IF=0 policy.
+#[cfg(not(test))]
 #[no_mangle]
 pub extern "sysv64" fn ap_trampoline_resources_runtime_smoke_try_acquire_lock() -> u32 {
     // SAFETY: no caller-owned state is accessed; the helper checks IF before acquisition.
@@ -2228,6 +2226,7 @@ pub extern "sysv64" fn ap_trampoline_resources_runtime_smoke_try_acquire_lock() 
 }
 
 /// Runtime smoke-test release is a no-op unless the caller owns the lock.
+#[cfg(not(test))]
 #[no_mangle]
 pub extern "sysv64" fn ap_trampoline_resources_runtime_smoke_release_lock(
     owned: u32,

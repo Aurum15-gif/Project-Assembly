@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ABI = (ROOT / "include/ap_trampoline.inc").read_text()
 ALLOC = (ROOT / "kernel/cpu/ap_trampoline_resources.asm").read_text()
 ALLOC_RUST = (ROOT / "kernel/rust/src/cpu/ap_resources_allocate.rs").read_text()
+LIFECYCLE_RUST = (ROOT / "kernel/rust/src/cpu/ap_resources_lifecycle_begin.rs").read_text()
 BUILD = (ROOT / "build.sh").read_text()
 MAKE = (ROOT / "Makefile").read_text()
 
@@ -482,7 +483,10 @@ class APResourceAllocationTests(unittest.TestCase):
 
     def test_live_ap_resource_smoke_covers_invalid_request_extent_owners_and_release(self) -> None:
         smoke = ALLOC.split("ap_trampoline_resources_runtime_smoke:", 1)[1]
-        self.assertIn("call paging_global_lock_try_acquire", smoke)
+        self.assertIn("call ap_trampoline_resources_runtime_smoke_try_acquire_lock", smoke)
+        self.assertIn("unsafe fn try_acquire_global_mutation_lock", LIFECYCLE_RUST)
+        self.assertIn("rflags & (1 << 9) == 0", LIFECYCLE_RUST)
+        self.assertIn("fn paging_global_lock_try_acquire", LIFECYCLE_RUST)
         self.assertIn("AP_RES_SMOKE_BAD_CANONICAL_VA", smoke)
         self.assertIn("AP_TRAMPOLINE_RESOURCE_STATUS_INVALID", smoke)
         self.assertIn("AP_RES_SMOKE_CPU_LOCAL_VA", smoke)
@@ -503,7 +507,9 @@ class APResourceAllocationTests(unittest.TestCase):
         self.assertNotIn("add rsp, 56", smoke)
         self.assertIn("and r15d, ~8", smoke)
         self.assertIn("call page_allocator_release", smoke)
-        self.assertIn("call paging_global_lock_release", smoke)
+        self.assertIn("call ap_trampoline_resources_runtime_smoke_release_lock", smoke)
+        self.assertIn("unsafe fn release_global_mutation_lock_if_owned", LIFECYCLE_RUST)
+        self.assertIn("fn paging_global_lock_release", LIFECYCLE_RUST)
         self.assertIn("AP_TRAMPOLINE_RESOURCE_STATE_ROLLBACK_REQUIRED", smoke)
         for token in (
             "PAGE_ALLOCATOR_INFO.free_pages",
