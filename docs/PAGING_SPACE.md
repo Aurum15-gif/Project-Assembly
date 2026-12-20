@@ -270,9 +270,13 @@ boot-continuity translation is independently re-walked for its identity
 physical address, 4-KiB leaf size, supervisor permissions, W^X policy, cache
 selector, and Global=0.
 
-The composite target-owner callback validates M173 allocator-owned smoke pages
-against allocator owner claims and boot-continuity pages against the exact
-immutable `BOOT_MAP_PLAN_INFO` ranges, including original full mapping flags.
+The Rust callback `address_space_build_validate_mapping_owner` routes ordinary
+RAM to allocator ownership checks and user-image pages to the exclusive
+claim validator. LAPIC and NVMe permit only supervisor writable NX mappings
+inside the configured one-page LAPIC or two-page NVMe window. Commit still
+checks the MMIO handle and cache policy. For boot ranges the callback matches
+the ledger's permission bits, then passes the original flags, including the
+framebuffer cache selector, to `boot_map_target_validate`.
 The root's existing table-owner callback/cookie remains unchanged and
 lock-independent for `paging_space_validate_pair`; commit backends retain
 their stricter lock-owned table-owner validation. Before the boot-map commit,

@@ -18,15 +18,13 @@ DEFAULT REL
 %include "include/cache_policy.inc"
 EXTERN direct_map_install
 EXTERN boot_map_install
-EXTERN boot_map_target_validate
-EXTERN page_allocator_validate_mapping_owner
+EXTERN address_space_build_validate_mapping_owner
 EXTERN page_allocator_validate_table_owner_claim
 EXTERN paging_space_register_verified
 EXTERN paging_walk_virtual
 EXTERN paging_space_seal_for_activation
 EXTERN paging_space_validate_pair
 EXTERN paging_space_validate_ledger
-EXTERN page_allocator_validate_mapping_owner_claim
 EXTERN paging_global_lock_try_acquire
 EXTERN paging_global_lock_release
 EXTERN paging_root_set_validate_locked
@@ -37,13 +35,7 @@ EXTERN paging_root_set_register_inactive
 EXTERN address_space_build_stage
 EXTERN address_space_build_ledger_range
 EXTERN address_space_build_ledger_error
-EXTERN address_space_build_owner_detail
-EXTERN address_space_build_owner_pa
-EXTERN address_space_build_owner_owner
-EXTERN address_space_build_owner_flags
 EXTERN address_space_build_owner_probe_status
-EXTERN address_space_build_owner_call_count
-EXTERN address_space_build_owner_callback_result
 EXTERN address_space_ledger_validator_seen
 EXTERN address_space_ledger_cookie_seen
 EXTERN address_space_ledger_pa_seen
@@ -74,205 +66,6 @@ EXTERN serial_ready
 EXTERN serial_ready_end
 SECTION .text
 GLOBAL address_space_build_inactive
-GLOBAL address_space_build_validate_mapping_owner
-
-; RDI=physical page, ESI=owner ID, EDX=map flags, RCX=ADDRESS_SPACE_MAPPING_OWNER_CONTEXT *.
-; User-image rows are checked against allocator ownership; boot-continuity
-; owners are checked against the immutable BOOT_MAP_PLAN_INFO range set.
-address_space_build_validate_mapping_owner:
-    inc dword [rel address_space_build_owner_call_count]
-    mov dword [rel address_space_build_owner_detail], 1
-    mov [rel address_space_build_owner_pa], rdi
-    mov [rel address_space_build_owner_owner], esi
-    mov [rel address_space_build_owner_flags], edx
-    test rdi, 0xFFF
-    jnz .mapping_owner_no
-    test esi, esi
-    jz .mapping_owner_no
-    test rcx, rcx
-    jz .mapping_owner_no
-    test rcx, 7
-    jnz .mapping_owner_no
-    push rbx
-    push rbp
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 8
-    mov rbx, rcx
-    mov r12, rdi
-    mov r13d, esi
-    mov r14d, edx
-    cmp dword [rbx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.flags], ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_VALID
-    jne .mapping_owner_done_no
-    cmp dword [rbx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.reserved], 0
-    jne .mapping_owner_done_no
-    mov rax, [rbx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.allocator_info]
-    test rax, rax
-    jz .mapping_owner_done_no
-    test rax, 7
-    jnz .mapping_owner_done_no
-    mov rax, [rbx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.boot_map_context]
-    test rax, rax
-    jz .mapping_owner_done_no
-    test rax, 7
-    jnz .mapping_owner_done_no
-    mov dword [rel address_space_build_owner_detail], 2
-
-    ; The LAPIC ledger owner is a dedicated stable tag, not a page-allocator
-    ; owner class or a boot-map range. Its physical extent is exactly the
-    ; preflighted MADT LAPIC page; the guarded commit independently revalidates
-    ; the live MMIO handle and UC policy before publishing its PTE.
-    cmp r13d, 0x454D564E
-    je .mapping_owner_nvme
-    cmp r13d, 0x4C415049
-    jne .mapping_owner_classify
-    mov rax, [rbx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.lapic_physical_base]
-    test rax, rax
-    jz .mapping_owner_done_no
-    cmp r12, rax
-    jne .mapping_owner_done_no
-    cmp r14d, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
-    jne .mapping_owner_done_no
-    mov dword [rel address_space_build_owner_detail], 0x4C415049
-    jmp .mapping_owner_done_yes
-
-.mapping_owner_nvme:
-    ; M220: the NVMe ledger owner is the stable "NVME" tag for exactly the
-    ; claimed BAR0 register page; the guarded commit revalidates the live
-    ; MMIO handle and UC policy before PTE publication.
-    mov rax, [rbx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.nvme_physical_base]
-    test rax, rax
-    jz .mapping_owner_done_no
-    cmp r12, rax
-    jb .mapping_owner_done_no
-    add rax, 0x2000                 ; NVME_CLAIM_BYTES: register + doorbell pages
-    cmp r12, rax
-    jae .mapping_owner_done_no
-    cmp r14d, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
-    jne .mapping_owner_done_no
-    mov dword [rel address_space_build_owner_detail], 0x454D564E
-    jmp .mapping_owner_done_yes
-
-.mapping_owner_classify:
-    cmp r13d, PAGE_OWNER_USER_IMAGE
-    je .mapping_owner_user_image
-    cmp r13d, PAGE_OWNER_AP_CPU_LOCAL
-    jbe .mapping_owner_allocator
-    mov r15, [rbx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.boot_map_context]
-    cmp dword [r15 + BOOT_MAP_CONTEXT.flags], BOOT_MAP_CONTEXT_VALID
-    jne .mapping_owner_done_no
-    cmp dword [r15 + BOOT_MAP_CONTEXT.reserved], 0
-    jne .mapping_owner_done_no
-    mov rax, [r15 + BOOT_MAP_CONTEXT.plan_info]
-    test rax, rax
-    jz .mapping_owner_done_no
-    test rax, 7
-    jnz .mapping_owner_done_no
-    mov edx, [rax + BOOT_MAP_PLAN_INFO.flags]
-    mov ecx, edx
-    and ecx, ~(BOOT_MAP_FLAG_VALID | BOOT_MAP_FLAG_PLAN_ONLY | BOOT_MAP_FLAG_GOP_FB_UNDESCRIBED)
-    jnz .mapping_owner_done_no
-    and edx, (BOOT_MAP_FLAG_VALID | BOOT_MAP_FLAG_PLAN_ONLY)
-    cmp edx, (BOOT_MAP_FLAG_VALID | BOOT_MAP_FLAG_PLAN_ONLY)
-    jne .mapping_owner_done_no
-    mov dword [rel address_space_build_owner_detail], 3
-    mov r8, [rax + BOOT_MAP_PLAN_INFO.ranges_pointer]
-    test r8, r8
-    jz .mapping_owner_done_no
-    cmp r8, [r15 + BOOT_MAP_CONTEXT.ranges_pointer]
-    jne .mapping_owner_done_no
-    mov [rsp], r8
-    mov dword [rel address_space_build_owner_detail], 4
-    mov ebp, [rax + BOOT_MAP_PLAN_INFO.range_count]
-    cmp ebp, [rax + BOOT_MAP_PLAN_INFO.range_capacity]
-    ja .mapping_owner_done_no
-    cmp ebp, [r15 + BOOT_MAP_CONTEXT.ranges_capacity]
-    ja .mapping_owner_done_no
-    cmp ebp, BOOT_MAP_MAX_RANGES
-    ja .mapping_owner_done_no
-    xor ebp, ebp
-.mapping_owner_boot_range_loop:
-    cmp ebp, [r15 + BOOT_MAP_CONTEXT.ranges_capacity]
-    jae .mapping_owner_done_no
-    mov rax, [r15 + BOOT_MAP_CONTEXT.plan_info]
-    cmp ebp, [rax + BOOT_MAP_PLAN_INFO.range_count]
-    jae .mapping_owner_done_no
-    mov rax, rbp
-    imul rax, BOOT_MAP_RANGE_size
-    add rax, r8
-    ; The lifecycle ledger intentionally omits PAT selector bits. Compare its
-    ; permission subset with the planned range, then use the range's original
-    ; full flags (including UC framebuffer PWT/PCD) for owner validation.
-    cmp [rax + BOOT_MAP_RANGE.owner_id], r13d
-    je .mapping_owner_owner_match
-    mov dword [rel address_space_build_owner_detail], 0x81
-    jmp .mapping_owner_boot_next
-.mapping_owner_owner_match:
-    mov edx, [rax + BOOT_MAP_RANGE.map_flags]
-    mov ecx, edx
-    and ecx, PAGING_SPACE_MAP_MASK
-    cmp ecx, r14d
-    je .mapping_owner_flags_match
-    mov dword [rel address_space_build_owner_detail], 0x82
-    jmp .mapping_owner_boot_next
-.mapping_owner_flags_match:
-    mov rdi, r12
-    mov esi, r13d
-    mov rcx, rax
-    mov dword [rel address_space_build_stage], 7
-    mov dword [rel address_space_build_owner_detail], 0x83
-    call boot_map_target_validate
-    cmp eax, 1
-    je .mapping_owner_validated
-    mov dword [rel address_space_build_owner_detail], 0x84
-    jmp .mapping_owner_boot_next
-.mapping_owner_validated:
-    mov dword [rel address_space_build_owner_detail], 0xFF
-    jmp .mapping_owner_done_yes
-.mapping_owner_boot_next:
-    mov r8, [rsp]
-    inc ebp
-    jmp .mapping_owner_boot_range_loop
-
-.mapping_owner_user_image:
-    mov rdi, r12
-    mov esi, r13d
-    mov edx, r14d
-    mov rcx, [rbx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.allocator_info]
-    call page_allocator_validate_mapping_owner_claim
-    cmp eax, 1
-    je .mapping_owner_done_yes
-    jmp .mapping_owner_done_no
-
-.mapping_owner_allocator:
-    mov rdi, r12
-    mov esi, r13d
-    mov edx, r14d
-    mov rcx, [rbx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.allocator_info]
-    call page_allocator_validate_mapping_owner
-    cmp eax, 1
-    je .mapping_owner_done_yes
-.mapping_owner_done_no:
-    xor eax, eax
-    jmp .mapping_owner_done
-.mapping_owner_done_yes:
-    mov eax, 1
-.mapping_owner_done:
-    mov [rel address_space_build_owner_callback_result], eax
-    add rsp, 8
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbp
-    pop rbx
-    ret
-.mapping_owner_no:
-    xor eax, eax
-    ret
-
 ; RDI=ADDRESS_SPACE_BUILD_CONTEXT * -> EAX=ADDRESS_SPACE_BUILD_ERROR_*.
 address_space_build_inactive:
     test rdi, rdi
