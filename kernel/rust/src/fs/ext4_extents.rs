@@ -506,7 +506,7 @@ core::arch::global_asm!(
 
 #[cfg(not(test))]
 extern "sysv64" {
-    fn ext4_inode_map_block(inode: *const u8, logical: u64) -> i64;
+    unsafe fn ext4_inode_map_block(inode: *const u8, logical: u64) -> i64;
 }
 
 // The legacy entry receives its inode pointer in RAX. It must preserve the
