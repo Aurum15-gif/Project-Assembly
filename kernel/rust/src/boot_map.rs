@@ -756,6 +756,85 @@ pub unsafe extern "sysv64" fn boot_map_emit_kernel_section(
     unsafe { boot_map_emit_range(context, aligned_start, length, map_flags, owner_id) }
 }
 
+
+/// Emit the optional low-memory AP SIPI trampoline page as executable loader data.
+///
+/// When BootInfo declares the page, it must be one aligned 4-KiB page in the
+/// permitted low-memory window, fully contained by an EFI loader-data
+/// descriptor and covered by the captured WB policy. An absent reservation is
+/// accepted only when both its base and size are zero.
+///
+/// # Safety
+/// context must point to an aligned BootMapContext and its BootInfo,
+/// memory-map, cache-policy and output records must remain valid and stable.
+#[no_mangle]
+pub unsafe extern "sysv64" fn boot_map_emit_ap_trampoline(context: u64) -> u32 {
+    if context == 0 || context & 7 != 0 {
+        return BOOT_MAP_ERROR_INPUT;
+    }
+
+    // SAFETY: The caller guarantees a readable, aligned context record.
+    let context_ref = unsafe { &*(context as *const BootMapContext) };
+    let boot_info = context_ref.boot_info;
+    if boot_info == 0 || boot_info & 7 != 0 || boot_info.checked_add(176).is_none() {
+        return BOOT_MAP_ERROR_CONTEXT;
+    }
+
+    // SAFETY: The planner validates the complete 176-byte BootInfo block
+    // before calling this helper. Its ABI stores the flags/base/size at these
+    // naturally aligned offsets.
+    let boot_bytes = boot_info as *const u8;
+    let flags = unsafe { boot_bytes.add(16).cast::<u64>().read() };
+    let base = unsafe { boot_bytes.add(160).cast::<u64>().read() };
+    let length = unsafe { boot_bytes.add(168).cast::<u64>().read() };
+
+    if flags & (1 << 2) == 0 {
+        return if base == 0 && length == 0 {
+            0
+        } else {
+            BOOT_MAP_ERROR_DESCRIPTOR
+        };
+    }
+
+    if length != PAGE_SIZE
+        || base < 0x1000
+        || base > 0xFF000
+        || base & (PAGE_SIZE - 1) != 0
+    {
+        return BOOT_MAP_ERROR_DESCRIPTOR;
+    }
+
+    // SAFETY: The caller keeps the complete memory-map inventory stable.
+    let descriptor = unsafe {
+        boot_map_descriptor_find(
+            context_ref.memory_map_info,
+            base,
+            PAGE_SIZE,
+            EFI_LOADER_DATA_TYPE,
+        )
+    };
+    if descriptor == 0 {
+        return BOOT_MAP_ERROR_DESCRIPTOR;
+    }
+
+    // SAFETY: The cache-policy snapshot remains valid for this call.
+    if unsafe { boot_map_require_wb(context_ref.cache_policy_info, base, PAGE_SIZE) } != 0 {
+        return BOOT_MAP_ERROR_CACHE;
+    }
+
+    // The SIPI page must remain executable; only WRITE is set, not NX.
+    // SAFETY: The caller's output plan and range array remain writable.
+    unsafe {
+        boot_map_emit_range(
+            context,
+            base,
+            PAGE_SIZE,
+            PAGING_MAP_FLAG_WRITE,
+            BOOT_MAP_OWNER_LOADER_DATA,
+        )
+    }
+}
+
 const CACHE_POLICY_ERROR_NOT_WB: u32 = 9;
 const CACHE_POLICY_FLAG_VALID: u32 = 1 << 0;
 const CACHE_POLICY_FLAG_MTRR_ENABLED: u32 = 1 << 1;
@@ -1496,6 +1575,94 @@ mod tests {
         assert_eq!(
             validate_target_policy(&paging, &policy, BOOT_MAP_CR0_NOT_WRITE_THROUGH),
             (BOOT_MAP_ERROR_CACHE, 0, 0)
+        );
+    }
+
+    #[test]
+    fn ap_trampoline_emission_checks_presence_bounds_descriptor_and_cache() {
+        let _guard = TEST_BOOT_MAP_LOCK.lock().unwrap();
+        let mut boot_info = [0u64; 22];
+        boot_info[2] = 1 << 2;
+        boot_info[20] = 0x3000;
+        boot_info[21] = PAGE_SIZE;
+        let mut memory_ranges = [MemoryRange {
+            kind: EFI_LOADER_DATA_TYPE,
+            flags: MEMORY_RANGE_FLAG_VALID,
+            base: 0x1000,
+            length: 0x5000,
+            ..MemoryRange::default()
+        }];
+        let memory_map = MemoryMapInfo {
+            flags: MEMORY_MAP_FLAG_VALID,
+            descriptor_count: 1,
+            stored_count: 1,
+            ranges_pointer: memory_ranges.as_mut_ptr() as u64,
+            ranges_capacity: 1,
+            ..MemoryMapInfo::default()
+        };
+        let cache_policy = CachePolicyInfo {
+            flags: CACHE_POLICY_FLAGS_REQUIRED,
+            ..CachePolicyInfo::default()
+        };
+        let paging = PagingInfo {
+            physical_address_bits: 48,
+            virtual_address_bits: 48,
+            ..PagingInfo::default()
+        };
+        let mut plan = BootMapPlanInfo::default();
+        let mut output = [BootMapRange::default(); 2];
+        let mut context = BootMapContext {
+            boot_info: boot_info.as_mut_ptr() as u64,
+            memory_map_info: &memory_map as *const MemoryMapInfo as u64,
+            cache_policy_info: &cache_policy as *const CachePolicyInfo as u64,
+            target_paging_info: &paging as *const PagingInfo as u64,
+            plan_info: &mut plan as *mut BootMapPlanInfo as u64,
+            ranges_pointer: output.as_mut_ptr() as u64,
+            ranges_capacity: output.len() as u32,
+            ..BootMapContext::default()
+        };
+        let context_address = &mut context as *mut BootMapContext as u64;
+
+        TEST_CACHE_WB_STATUS.store(0, core::sync::atomic::Ordering::Relaxed);
+        assert_eq!(unsafe { boot_map_emit_ap_trampoline(context_address) }, 0);
+        assert_eq!(plan.range_count, 1);
+        assert_eq!(output[0].base, 0x3000);
+        assert_eq!(output[0].length, PAGE_SIZE);
+        assert_eq!(output[0].map_flags, PAGING_MAP_FLAG_WRITE);
+        assert_eq!(output[0].owner_id, BOOT_MAP_OWNER_LOADER_DATA);
+
+        plan.range_count = 0;
+        TEST_CACHE_WB_STATUS.store(CACHE_POLICY_ERROR_NOT_WB, core::sync::atomic::Ordering::Relaxed);
+        assert_eq!(
+            unsafe { boot_map_emit_ap_trampoline(context_address) },
+            BOOT_MAP_ERROR_CACHE
+        );
+        TEST_CACHE_WB_STATUS.store(0, core::sync::atomic::Ordering::Relaxed);
+
+        memory_ranges[0].kind = EFI_MEMORY_MAPPED_IO;
+        assert_eq!(
+            unsafe { boot_map_emit_ap_trampoline(context_address) },
+            BOOT_MAP_ERROR_DESCRIPTOR
+        );
+        memory_ranges[0].kind = EFI_LOADER_DATA_TYPE;
+
+        boot_info[21] = PAGE_SIZE + 1;
+        assert_eq!(
+            unsafe { boot_map_emit_ap_trampoline(context_address) },
+            BOOT_MAP_ERROR_DESCRIPTOR
+        );
+        boot_info[21] = PAGE_SIZE;
+
+        boot_info[2] = 0;
+        boot_info[20] = 0;
+        boot_info[21] = 0;
+        assert_eq!(unsafe { boot_map_emit_ap_trampoline(context_address) }, 0);
+        assert_eq!(plan.range_count, 0);
+
+        boot_info[20] = 0x3000;
+        assert_eq!(
+            unsafe { boot_map_emit_ap_trampoline(context_address) },
+            BOOT_MAP_ERROR_DESCRIPTOR
         );
     }
 
