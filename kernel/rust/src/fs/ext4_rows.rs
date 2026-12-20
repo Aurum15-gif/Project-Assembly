@@ -780,7 +780,9 @@ unsafe fn namespace_queue_inner(namespace: u64, row: u64, flags: u32) -> u32 {
 
     let mut platform = super::ext4_reference::NamespacePlatform;
     let scratch = super::ext4_original::Platform::scratch(&mut platform);
-    if scratch == 0 || scratch & 4095 != 0 {
+    if scratch == 0 || scratch & 4095 != 0
+        || checked_directory_block_pointer(scratch, 0, block_size).is_none()
+    {
         return 5;
     }
 
