@@ -7,6 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BOOTINFO = (ROOT / "boot/uefi/bootinfo.inc").read_text()
 BOOT = (ROOT / "boot/uefi/bootloader.asm").read_text()
 KERNEL = (ROOT / "kernel/entry.asm").read_text()
+SERIAL_RUST = (ROOT / "kernel/rust/src/serial.rs").read_text()
 DESCRIPTOR_ABI = (ROOT / "include/x86_64_descriptor.inc").read_text()
 CPU_INFO = (ROOT / "include/cpu_info.inc").read_text()
 ACPI_INFO = (ROOT / "include/acpi_info.inc").read_text()
@@ -151,17 +152,27 @@ if "call arch_serial_init" not in KERNEL or "call arch_serial_write" not in KERN
     raise AssertionError("Kernel startup does not initialize and use optional serial diagnostics")
 # The headless boot test uses explicit COM1 markers. Readiness is emitted only
 # after the kernel reaches its idle loop; startup/fatal halt paths are failures.
-for token in (
-    "serial_kernel_idle:", "serial_kernel_halt:",
-    "Project Assembly: kernel reached idle loop",
-    "Project Assembly: kernel halted during startup",
-):
-    if token not in KERNEL:
-        raise AssertionError(f"Kernel QEMU boot-test marker is missing: {token}")
+if "serial_kernel_idle:" not in KERNEL:
+    raise AssertionError("Kernel idle-loop marker is missing")
+if "serial_kernel_halt:" in KERNEL:
+    raise AssertionError("Fatal halt serial marker must be Rust-owned")
+if "Project Assembly: kernel reached idle loop" not in KERNEL:
+    raise AssertionError("Kernel idle-loop diagnostic text is missing")
+if "Project Assembly: kernel halted during startup" not in SERIAL_RUST:
+    raise AssertionError("Rust startup halt diagnostic text is missing")
+if 'pub unsafe extern "sysv64" fn kernel_halt() -> !' not in SERIAL_RUST:
+    raise AssertionError("Rust kernel halt entry is missing")
+halt_body = SERIAL_RUST.split("unsafe extern \"sysv64\" fn kernel_halt_body()", 1)[1]
+if 'arch_serial_write(b"Project Assembly: kernel halted during startup\\r\\n\\0".as_ptr());' not in SERIAL_RUST:
+    raise AssertionError("Rust halt diagnostic must retain CRLF and NUL termination")
+if "naked_asm!" not in SERIAL_RUST or '"and rsp, -16"' not in SERIAL_RUST:
+    raise AssertionError("Rust halt entry must align the non-returning transfer stack")
+if "asm!(\"hlt\"" not in halt_body:
+    raise AssertionError("Rust halt entry does not stop in a terminal HLT loop")
+if "kernel_halt:" in KERNEL and "kernel_halt: terminal halt entry is implemented in Rust." not in KERNEL:
+    raise AssertionError("Stale NASM kernel halt label remains")
 if KERNEL.index("lea rdi, [rel serial_kernel_idle]") < KERNEL.index("kernel_idle:"):
     raise AssertionError("Kernel-ready marker is not located inside the idle loop")
-if KERNEL.index("lea rdi, [rel serial_kernel_halt]") < KERNEL.index("kernel_halt:"):
-    raise AssertionError("Kernel-halt marker is not located in the startup halt path")
 if "tools/qemu_boot_test.py" not in MAKEFILE or "tools/test_qemu_boot.py" not in MAKEFILE:
     raise AssertionError("Automated QEMU boot harness and its host tests are not integrated")
 

@@ -149,7 +149,7 @@ EXTERN kernel_elf64_test_image
 EXTERN kernel_elf64_test_image_end
 EXTERN page_access_owner_contains
 global kernel_scheduler_report_ready
-global kernel_halt
+EXTERN kernel_halt
 global ap_entry
 global ap_startup_resource_request
 global apic_info_record
@@ -10829,15 +10829,7 @@ ext4_snapshot_resize:
     mov rax, -LINUX_ENOSPC
     ret
 
-kernel_halt:
-    cli
-    lea rdi, [rel serial_kernel_halt]
-    sub rsp, 8
-    call arch_serial_write
-    add rsp, 8
-.halt:
-    hlt
-    jmp .halt
+; kernel_halt: terminal halt entry is implemented in Rust.
 
 ; Emitted only after a thread observes the real A-B-A-B serial sequence.
 
@@ -20811,8 +20803,6 @@ serial_irq_dispatch_smoke_failed:
     db 'Project Assembly: software interrupt vector 32 dispatch smoke failed', 13, 10, 0
 serial_kernel_idle:
     db 'Project Assembly: kernel reached idle loop', 13, 10, 0
-serial_kernel_halt:
-    db 'Project Assembly: kernel halted during startup', 13, 10, 0
 serial_cpu_discovery:
     db 'Project Assembly: CPU capability discovery complete', 13, 10, 0
 serial_acpi_discovery:

@@ -8,6 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / "kernel" / "entry.asm").read_text(encoding="utf-8")
+SERIAL_RUST = (ROOT / "kernel" / "rust" / "src" / "serial.rs").read_text(encoding="utf-8")
 PROCESS_MAP_RUST = (ROOT / "kernel" / "rust" / "src" / "elf64" / "process_map.rs").read_text(encoding="utf-8")
 EXIT_RETURN_RUST = (ROOT / "kernel" / "rust" / "src" / "elf64" / "process_map" / "exit_return.rs").read_text(encoding="utf-8")
 CPU_MOD = (ROOT / "kernel" / "rust" / "src" / "cpu" / "mod.rs").read_text(encoding="utf-8")
@@ -619,7 +620,6 @@ class KernelStartupContractTests(unittest.TestCase):
 
     def test_idle_and_fatal_paths_are_interrupt_safe_halt_loops(self) -> None:
         idle = SOURCE.split("kernel_idle:", 1)[1].split("kernel_halt:", 1)[0]
-        halt = SOURCE.split("kernel_halt:", 1)[1].split("ap_entry:", 1)[0]
         self.assertRegex(idle, r"(?m)^\s*hlt\s*$")
         self.assertRegex(idle, r"(?m)^\s*jmp\s+\.idle_loop\s*$")
         # The one-shot kernel-root handoff precedes the idle marker, and its
@@ -628,9 +628,23 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertLess(idle.index("kernel_root_activation_attempted], 1"), idle.index("call paging_root_set_activate_kernel_root"))
         failed = idle.split(".kernel_root_activation_failed:", 1)[1]
         self.assertIn("jmp kernel_halt", failed)
-        self.assertRegex(halt, r"(?m)^\s*cli\s*$")
-        self.assertRegex(halt, r"(?m)^\s*hlt\s*$")
-        self.assertRegex(halt, r"(?m)^\s*jmp\s+\.halt\s*$")
+
+        halt_entry = SERIAL_RUST.split(
+            'pub unsafe extern "sysv64" fn kernel_halt() -> !', 1
+        )[1].split('unsafe extern "sysv64" fn kernel_halt_body()', 1)[0]
+        halt_body = SERIAL_RUST.split(
+            'unsafe extern "sysv64" fn kernel_halt_body()', 1
+        )[1].split("\n    }", 1)[0]
+        self.assertIn('"cli"', halt_entry)
+        self.assertIn('"and rsp, -16"', halt_entry)
+        self.assertIn('"call {body}"', halt_entry)
+        self.assertIn("arch_serial_write", halt_body)
+        self.assertIn(
+            'arch_serial_write(b"Project Assembly: kernel halted during startup\\r\\n\\0".as_ptr());',
+            SERIAL_RUST,
+        )
+        self.assertIn('"hlt"', halt_body)
+        self.assertNotIn("serial_kernel_halt:", SOURCE)
 
     def test_post_handoff_path_does_not_mutate_or_rescan_roots(self) -> None:
         idle = SOURCE.split("kernel_idle:", 1)[1].split("kernel_halt:", 1)[0]

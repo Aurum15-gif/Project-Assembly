@@ -67,6 +67,7 @@ fn hex_line(io: &mut impl Uart, mut value: u64) {
 #[cfg(not(test))]
 pub(crate) mod hardware {
     use super::*;
+    use core::arch::naked_asm;
     use core::sync::atomic::{AtomicU8, Ordering};
 
     #[no_mangle]
@@ -127,6 +128,34 @@ pub(crate) mod hardware {
         if ready_flag().load(Ordering::Acquire) == 1 {
             // SAFETY: caller provides readable storage through the terminator.
             unsafe { emit(&mut Com1, data, None) };
+        }
+    }
+
+    /// Terminal startup failure entry used by NASM call and jump sites.
+    ///
+    /// A few failure paths jump here with different stack alignment. The naked
+    /// entry discards that alignment (the path never returns), then makes a
+    /// normal ABI call into Rust after aligning the stack for the callee.
+    #[no_mangle]
+    #[unsafe(naked)]
+    pub unsafe extern "sysv64" fn kernel_halt() -> ! {
+        naked_asm!(
+            "cli",
+            "and rsp, -16",
+            "call {body}",
+            "ud2",
+            body = sym kernel_halt_body,
+        )
+    }
+
+    unsafe extern "sysv64" fn kernel_halt_body() -> ! {
+        // SAFETY: static, NUL-terminated fatal diagnostic; interrupts stay disabled.
+        unsafe {
+            arch_serial_write(b"Project Assembly: kernel halted during startup\r\n\0".as_ptr());
+        }
+        loop {
+            // SAFETY: a terminal idle loop after disabling maskable interrupts.
+            unsafe { core::arch::asm!("hlt", options(nomem, nostack)) };
         }
     }
 
