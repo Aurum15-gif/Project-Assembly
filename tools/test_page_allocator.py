@@ -1904,6 +1904,202 @@ def test_rust_allocator_allocate_aligned_first_fit() -> None:
     print("Rust allocator allocate: aligned first-fit, alias checks and commit-only output passed.")
 
 
+
+def test_rust_allocator_release_transaction() -> None:
+    """Exercise free-list coalescing and owner-record removal, trims and splits."""
+    library = load_rust_harness()
+    assert library is not None, "the Rust host harness requires the pinned Rust toolchain"
+
+    class FreeRange(ctypes.Structure):
+        _fields_ = [("base", ctypes.c_uint64), ("pages", ctypes.c_uint64)]
+
+    class OwnerRange(ctypes.Structure):
+        _fields_ = [
+            ("base", ctypes.c_uint64), ("pages", ctypes.c_uint64),
+            ("owner_id", ctypes.c_uint32), ("flags", ctypes.c_uint32),
+        ]
+
+    class AllocatorInfo(ctypes.Structure):
+        _fields_ = [
+            ("flags", ctypes.c_uint32), ("last_error", ctypes.c_uint32),
+            ("free_count", ctypes.c_uint32), ("free_capacity", ctypes.c_uint32),
+            ("owner_count", ctypes.c_uint32), ("owner_capacity", ctypes.c_uint32),
+            ("total_pages", ctypes.c_uint64), ("free_pages", ctypes.c_uint64),
+            ("owned_pages", ctypes.c_uint64), ("free", ctypes.c_uint64),
+            ("owners", ctypes.c_uint64), ("generation", ctypes.c_uint64),
+        ]
+
+    release = library.page_allocator_release
+    release.argtypes = [ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint32]
+    release.restype = ctypes.c_uint32
+    acquire = library.paging_global_lock_try_acquire
+    acquire.argtypes = []
+    acquire.restype = ctypes.c_uint32
+    unlock = library.paging_global_lock_release
+    unlock.argtypes = []
+    unlock.restype = None
+
+    host_if = ctypes.c_uint32.in_dll(library, "paging_smp_host_interrupts_enabled")
+    host_apic = ctypes.c_uint32.in_dll(library, "paging_smp_host_apic_id")
+    lock_available = ctypes.c_uint32.in_dll(library, "paging_guard_host_lock_available")
+    lock_owned = ctypes.c_uint32.in_dll(library, "paging_guard_host_lock_owned")
+    reclamation = ctypes.c_uint32.in_dll(library, "page_allocator_host_reclamation_allowed")
+    host_if.value = 0
+    host_apic.value = 0
+    lock_available.value = 1
+    lock_owned.value = 0
+    reclamation.value = 1
+
+    def fixture(free_rows, owner_rows, *, free_capacity=8, owner_capacity=8,
+                generation=1, total_pages=None, free_pages=None, owned_pages=None):
+        free = (FreeRange * max(1, free_capacity))()
+        owners = (OwnerRange * max(1, owner_capacity))()
+        for index, (base, pages) in enumerate(free_rows):
+            free[index] = FreeRange(base, pages)
+        for index, (base, pages, owner_id) in enumerate(owner_rows):
+            owners[index] = OwnerRange(base, pages, owner_id, 1)
+        fp = sum(pages for _, pages in free_rows) if free_pages is None else free_pages
+        op = sum(pages for _, pages, _ in owner_rows) if owned_pages is None else owned_pages
+        info = AllocatorInfo(
+            flags=1, free_count=len(free_rows), free_capacity=free_capacity,
+            owner_count=len(owner_rows), owner_capacity=owner_capacity,
+            total_pages=fp + op if total_pages is None else total_pages,
+            free_pages=fp, owned_pages=op,
+            free=ctypes.addressof(free), owners=ctypes.addressof(owners),
+            generation=generation,
+        )
+        return info, free, owners
+
+    def under_lock(info, base, pages, owner=5):
+        assert acquire() == 1
+        try:
+            return release(ctypes.addressof(info), base, pages, owner)
+        finally:
+            unlock()
+
+    # Releasing an extent that bridges two free extents coalesces all three.
+    info, free, owners = fixture(
+        [(0x100000, 2), (0x104000, 2)], [(0x102000, 2, 5)],
+    )
+    assert under_lock(info, 0x102000, 2) == 1
+    assert (info.free_count, info.owner_count, info.free_pages, info.owned_pages,
+            info.generation, info.last_error) == (1, 0, 6, 0, 2, 0)
+    assert (free[0].base, free[0].pages) == (0x100000, 6)
+
+    # The remaining merge directions and standalone sorted insertion.
+    info, free, owners = fixture([(0x200000, 2)], [(0x202000, 2, 5)])
+    assert under_lock(info, 0x202000, 2) == 1
+    assert info.free_count == 1 and (free[0].base, free[0].pages) == (0x200000, 4)
+
+    info, free, owners = fixture([(0x302000, 2)], [(0x300000, 2, 5)])
+    assert under_lock(info, 0x300000, 2) == 1
+    assert info.free_count == 1 and (free[0].base, free[0].pages) == (0x300000, 4)
+
+    info, free, owners = fixture([(0x500000, 2)], [(0x400000, 2, 5)])
+    assert under_lock(info, 0x400000, 2) == 1
+    assert info.free_count == 2
+    assert [(free[i].base, free[i].pages) for i in range(2)] == [
+        (0x400000, 2), (0x500000, 2),
+    ]
+
+    # Right-edge, left-edge and interior releases transform owner records.
+    info, free, owners = fixture([], [(0x600000, 4, 5)])
+    assert under_lock(info, 0x602000, 2) == 1
+    assert (owners[0].base, owners[0].pages) == (0x600000, 2)
+    assert (free[0].base, free[0].pages) == (0x602000, 2)
+
+    info, free, owners = fixture([], [(0x700000, 4, 5)])
+    assert under_lock(info, 0x700000, 2) == 1
+    assert (owners[0].base, owners[0].pages) == (0x702000, 2)
+    assert (free[0].base, free[0].pages) == (0x700000, 2)
+
+    info, free, owners = fixture([], [(0x800000, 5, 5)])
+    assert under_lock(info, 0x802000, 1) == 1
+    assert info.owner_count == 2 and info.free_count == 1
+    assert [
+        (owners[i].base, owners[i].pages, owners[i].owner_id, owners[i].flags)
+        for i in range(2)
+    ] == [(0x800000, 2, 5, 1), (0x803000, 2, 5, 1)]
+    assert (free[0].base, free[0].pages) == (0x802000, 1)
+
+    # Exact release removes the owner row and compacts the remaining ledger.
+    info, free, owners = fixture(
+        [(0xA00000, 1)], [(0x900000, 1, 5), (0xB00000, 1, 7)],
+    )
+    assert under_lock(info, 0x900000, 1) == 1
+    assert info.owner_count == 1 and (owners[0].base, owners[0].owner_id) == (0xB00000, 7)
+
+    # Capacity checks happen before changing the free or owner tables.
+    info, free, owners = fixture(
+        [(0xC00000, 1)], [(0xB00000, 2, 5)], free_capacity=1,
+    )
+    before = (free[0].base, free[0].pages, owners[0].base, owners[0].pages,
+              info.free_count, info.owner_count, info.free_pages, info.owned_pages, info.generation)
+    assert under_lock(info, 0xB00000, 2) == 0
+    assert info.last_error == 2
+    assert (free[0].base, free[0].pages, owners[0].base, owners[0].pages,
+            info.free_count, info.owner_count, info.free_pages, info.owned_pages,
+            info.generation) == before
+
+    info, free, owners = fixture(
+        [], [(0xD00000, 4, 5)], owner_capacity=1,
+    )
+    before_owner = (owners[0].base, owners[0].pages, info.free_count, info.owner_count,
+                    info.free_pages, info.owned_pages, info.generation)
+    assert under_lock(info, 0xD01000, 1) == 0
+    assert info.last_error == 2
+    assert (owners[0].base, owners[0].pages, info.free_count, info.owner_count,
+            info.free_pages, info.owned_pages, info.generation) == before_owner
+
+    # Reject absent, mismatched, crossing and corrupt ledger claims.
+    info, free, owners = fixture([(0xE00000, 2)], [])
+    assert under_lock(info, 0xE00000, 1) == 0 and info.last_error == 7
+
+    info, free, owners = fixture([], [(0xF00000, 2, 9)])
+    assert under_lock(info, 0xF00000, 1, 5) == 0 and info.last_error == 8
+
+    info, free, owners = fixture([], [(0x1100000, 2, 5)])
+    assert under_lock(info, 0x10FF000, 2) == 0 and info.last_error == 7
+
+    info, free, owners = fixture(
+        [(0x1200000, 1)], [(0x1200000, 1, 5)],
+    )
+    assert under_lock(info, 0x1200000, 1) == 0 and info.last_error == 5
+
+    info, free, owners = fixture(
+        [], [(0x1300000, 2, 5), (0x1301000, 1, 7)],
+    )
+    assert under_lock(info, 0x1300000, 1) == 0 and info.last_error == 5
+
+    info, free, owners = fixture([], [(0x1400000, 1, 5)], generation=U64_MAX)
+    assert under_lock(info, 0x1400000, 1) == 0 and info.last_error == 3
+    info, free, owners = fixture([], [(0x1500000, 1, 5)], total_pages=9)
+    assert under_lock(info, 0x1500000, 1) == 0 and info.last_error == 6
+
+    info, free, owners = fixture([], [(0x1600000, 1, 5)])
+    assert under_lock(info, 0x1600001, 1) == 0 and info.last_error == 1
+    assert under_lock(info, U64_MAX - 0xFFF, 2) == 0 and info.last_error == 3
+
+    # Lock ownership, IF state and the global SMP reclamation barrier are mandatory.
+    info, free, owners = fixture([], [(0x1700000, 1, 5)])
+    assert release(ctypes.addressof(info), 0x1700000, 1, 5) == 0
+    assert info.last_error == 9
+    assert acquire() == 1
+    try:
+        reclamation.value = 0
+        assert release(ctypes.addressof(info), 0x1700000, 1, 5) == 0
+        assert info.last_error == 10
+        reclamation.value = 1
+        host_if.value = 1
+        assert release(ctypes.addressof(info), 0x1700000, 1, 5) == 0
+        assert info.last_error == 9
+        host_if.value = 0
+    finally:
+        unlock()
+
+    print("Rust allocator release: coalescing, owner transforms, ledger and lock/SMP validation passed.")
+
+
 def main() -> None:
     test_inactive_root_smoke_contract()
     test_checked_table_walk_call_abi()
@@ -1917,6 +2113,7 @@ def main() -> None:
     test_rust_allocator_mapping_refresh_access()
     test_rust_allocator_claim_transaction()
     test_rust_allocator_allocate_aligned_first_fit()
+    test_rust_allocator_release_transaction()
     test_rust_writable_identity_alias_resolver()
 
     assert "EXTERN page_allocator_claim" in PAGE_ALLOCATOR_ASM
@@ -1957,8 +2154,25 @@ def main() -> None:
     ):
         assert token in allocate_source, token
     assert allocate_source.index("page_allocator_claim") < allocate_source.index("core::ptr::write(output")
-    assert "mov qword [rsp + RELEASE_LOCAL_NEW_PAGES], 0" in PAGE_ALLOCATOR_ASM
-    assert "mov [rsp + RELEASE_LOCAL_NEW_PAGES], 0" not in PAGE_ALLOCATOR_ASM
+    assert "EXTERN page_allocator_release" in PAGE_ALLOCATOR_ASM
+    release_source = PAGE_ALLOCATOR_CLAIM_RUST.split(
+        'pub unsafe extern "sysv64" fn page_allocator_release', 1
+    )[1]
+    for token in (
+        "paging_global_lock_is_owned",
+        "paging_smp_reclamation_allowed",
+        "free_sum != info.free_pages",
+        "owner_sum != info.owned_pages",
+        "intervals_overlap",
+        "previous_adjacent",
+        "next_adjacent",
+        "ERROR_NOT_OWNED",
+        "ERROR_OWNER_MISMATCH",
+        "ERROR_CAPACITY",
+        "core::ptr::copy",
+        "info.generation += 1",
+    ):
+        assert token in release_source, token
     plan = Plan(True, [(0x100000, 10 * PAGE_SIZE),
                        (0x200000, 4 * PAGE_SIZE)],
                 14 * PAGE_SIZE, 14)
