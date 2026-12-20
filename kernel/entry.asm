@@ -62,7 +62,19 @@ EXTERN ext4_read_inode_record
 EXTERN ext4_read_original_range
 EXTERN ext4_read_uses_disk
 EXTERN ext4_directory_uses_disk
-EXTERN ext4_read_cached_block
+EXTERN ext4_read_block
+EXTERN ext4_write_block
+EXTERN ext4_cached_read_block
+EXTERN ext4_read_cache_tags
+EXTERN nvme_submit_and_poll
+EXTERN nvme_io_write_lba_fua
+global nvme_io_sq
+global nvme_io_cq
+global ext4_block_count
+global ext4_block_size
+global ext4_lba_shift
+global ext4_lbas_per_block
+global ext4_inode_reader
 EXTERN ext4_validate_directory
 EXTERN ext4_directory_stream_lookup
 EXTERN ext4_namespace_build_metadata
@@ -3607,12 +3619,7 @@ kernel_idle:
     mov edi, [rel ext4_block_size]
     call arch_serial_write_hex64
 
-    ; M225: walk the filesystem from the superblock to /hello.txt using the
-    ; reusable polled I/O-queue reader. Queue 1 has consumed four entries.
-    mov dword [rel nvme_io_sq_tail], 4
-    mov dword [rel nvme_io_cq_head], 4
-    mov dword [rel nvme_io_phase], 1
-    mov dword [rel nvme_io_next_cid], 8
+    ; The Rust queue cursor starts after these four completed commands.
     call ext4_read_hello
     test eax, eax
     jnz .ext4_read_failed
@@ -5566,154 +5573,6 @@ ap_startup_verify_page:
     ret
 .verify_callback_invalid_nostack:
     mov eax, AP_TRAMPOLINE_MAP_ADAPTER_VERIFY_CONFLICT
-    ret
-
-; M225: nvme_io_read_lba(RDI=buffer physical, RSI=first LBA, EDX=LBA count-1,
-; RBX=NVMe BAR0) issues one NVM Read on I/O queue 1, polls the completion with
-; phase tracking across ring wrap, and returns EAX=0 on success.
-nvme_io_read_lba:
-    xor r8d, r8d
-    mov r9d, NVME_IO_READ
-    jmp nvme_io_transfer_lba
-
-; M226: nvme_io_write_lba has the same ABI and issues an NVM Write.
-nvme_io_write_lba:
-    xor r8d, r8d
-    mov r9d, NVME_IO_WRITE
-    jmp nvme_io_transfer_lba
-
-; M422: Force Unit Access for synchronous snapshot writeback.
-nvme_io_write_lba_fua:
-    mov r8d, 1 << 30
-    mov r9d, NVME_IO_WRITE
-
-; nvme_io_transfer_lba: R9D = NVM opcode, R8D = CDW12 flags.
-nvme_io_transfer_lba:
-    ; Invalidate before any write, even when completion is uncertain.
-    ; Raw readback verification must never reuse a clean cached block.
-    cmp r9d, NVME_IO_WRITE
-    jne .cache_ready
-%assign cache_slot 0
-%rep EXT4_READ_CACHE_SLOTS
-    mov qword [rel ext4_read_cache_tags + cache_slot * 8], 0
-%assign cache_slot cache_slot + 1
-%endrep
-    mov qword [rel ext4_inode_reader + EXT4_INODE_READER.cached_gdt], 0
-.cache_ready:
-    mov eax, [rel nvme_io_sq_tail]
-    shl eax, 6
-    lea r10, [rel nvme_io_sq]
-    add r10, rax
-    xor eax, eax
-    mov [r10 + 0], rax
-    mov [r10 + 8], rax
-    mov [r10 + 16], rax
-    mov [r10 + 32], rax
-    mov [r10 + 56], rax
-    mov eax, [rel nvme_io_next_cid]
-    and eax, 0xFFFF
-    mov r11d, eax
-    shl eax, 16
-    or eax, r9d
-    mov [r10 + 0], eax
-    mov dword [r10 + 4], 1                      ; NSID 1
-    mov [r10 + 24], rdi                         ; PRP1 (4-KiB aligned buffer)
-    mov [r10 + 40], rsi                         ; SLBA (64-bit, CDW10-11)
-    or edx, r8d
-    mov [r10 + 48], edx                         ; NLB - 1 and command flags
-    mov dword [r10 + 52], 0
-    inc dword [rel nvme_io_next_cid]
-    mov eax, [rel nvme_io_sq_tail]
-    inc eax
-    and eax, NVME_IO_ENTRIES - 1
-    mov [rel nvme_io_sq_tail], eax
-    mfence
-    mov [rbx + 0x1008], eax
-    mov eax, [rel nvme_io_cq_head]
-    shl eax, 4
-    lea r10, [rel nvme_io_cq]
-    add r10, rax
-    mov ecx, NVME_POLL_LIMIT
-.io_read_wait:
-    mov eax, [r10 + 12]
-    shr eax, 16
-    and eax, 1
-    cmp eax, [rel nvme_io_phase]
-    je .io_read_done
-    pause
-    dec ecx
-    jnz .io_read_wait
-    mov eax, 1
-    ret
-.io_read_done:
-    mov eax, [rel nvme_io_cq_head]
-    inc eax
-    and eax, NVME_IO_ENTRIES - 1
-    mov [rel nvme_io_cq_head], eax
-    jnz .io_read_head_ready
-    xor dword [rel nvme_io_phase], 1
-.io_read_head_ready:
-    mov [rbx + 0x100C], eax
-    mov eax, [r10 + 12]
-    cmp ax, r11w
-    jne .io_read_bad
-    shr eax, 17
-    and eax, 0x7FFF
-    ret
-.io_read_bad:
-    mov eax, 1
-    ret
-
-; ext4_read_block(RDI=buffer, RSI=filesystem block) -> EAX=0 on success.
-ext4_read_block:
-    ; Every filesystem block read must lie within s_blocks_count and convert
-    ; to an NVMe LBA without 64-bit overflow.
-    cmp rsi, [rel ext4_block_count]
-    jae .read_block_bad
-    mov ecx, [rel ext4_lba_shift]
-    mov rax, -1
-    shr rax, cl
-    cmp rsi, rax
-    ja .read_block_bad
-    shl rsi, cl
-    mov edx, [rel ext4_lbas_per_block]
-    dec edx
-    jmp nvme_io_read_lba
-.read_block_bad:
-    mov eax, 1
-    ret
-
-; Cached read ABI matches ext4_read_block. The caller keeps its own
-; aligned scratch page; raw writeback/readback paths still bypass the cache.
-ext4_cached_read_block:
-    cmp rsi, [rel ext4_block_count]
-    jae .bad
-    test rsi, rsi
-    jz .bad
-    lea rdx, [rel ext4_read_cache_tags]
-    lea rcx, [rel ext4_read_cache_data]
-    mov r8d, [rel ext4_block_size]
-    lea r9, [rel ext4_read_block]
-    jmp ext4_read_cached_block
-.bad:
-    mov eax, 1
-    ret
-
-; ext4_write_block(RDI=buffer, RSI=filesystem block) -> EAX=0 on success.
-ext4_write_block:
-    cmp rsi, [rel ext4_block_count]
-    jae .write_block_bad
-    mov ecx, [rel ext4_lba_shift]
-    mov rax, -1
-    shr rax, cl
-    cmp rsi, rax
-    ja .write_block_bad
-    shl rsi, cl
-    mov edx, [rel ext4_lbas_per_block]
-    dec edx
-    jmp nvme_io_write_lba
-.write_block_bad:
-    mov eax, 1
     ret
 
 ; Read and authenticate every child of an existing depth-one inline root.
@@ -10955,33 +10814,6 @@ ext4_snapshot_resize:
     ret
 .full:
     mov rax, -LINUX_ENOSPC
-    ret
-
-; M222: nvme_submit_and_poll(R8D=new SQ tail, RSI=expected CQ entry,
-; EDX=expected CID, ECX=SQ tail doorbell offset, RBX=NVMe BAR0).
-; Rings the doorbell and waits, bounded by NVME_POLL_LIMIT, for the phase-1
-; completion. EAX=0 on success with status 0 and the expected CID.
-nvme_submit_and_poll:
-    mfence
-    mov [rbx + rcx], r8d
-    mov ecx, NVME_POLL_LIMIT
-.nvme_submit_wait:
-    test dword [rsi + 12], (1 << 16)
-    jnz .nvme_submit_done
-    pause
-    dec ecx
-    jnz .nvme_submit_wait
-    mov eax, 1
-    ret
-.nvme_submit_done:
-    mov eax, [rsi + 12]
-    cmp ax, dx
-    jne .nvme_submit_bad
-    shr eax, 17
-    and eax, 0x7FFF
-    ret
-.nvme_submit_bad:
-    mov eax, 1
     ret
 
 kernel_halt:
@@ -22254,12 +22086,6 @@ ext4_block_count:
 ext4_inode_reader:
     resb EXT4_INODE_READER_size
 alignb 8
-ext4_read_cache_tags:
-    resq EXT4_READ_CACHE_SLOTS
-alignb 16
-ext4_read_cache_data:
-    resb EXT4_READ_CACHE_SLOTS * EXT4_READ_CACHE_SLOT_BYTES
-alignb 8
 ext4_namespace:
     resb EXT4_NAMESPACE_size
 ext4_path_buffer:
@@ -22372,14 +22198,6 @@ ext4_root_nlink:
 alignb 8
 ext4_root_blocks:
     resq 1
-nvme_io_sq_tail:
-    resd 1
-nvme_io_cq_head:
-    resd 1
-nvme_io_phase:
-    resd 1
-nvme_io_next_cid:
-    resd 1
 ext4_file_text:
     resb 64
 alignb 8

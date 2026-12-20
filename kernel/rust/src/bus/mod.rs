@@ -2,6 +2,7 @@
 
 pub mod pcie_ecam_leaf;
 pub mod lapic_ownership;
+pub mod nvme;
 pub mod pci;
 pub mod pcie_ecam_context;
 pub mod pcie_ecam_address;
