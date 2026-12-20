@@ -196,11 +196,20 @@ prepare = ASM[ASM.index("address_space_build_prepare_activation:"):]
 for token in (
     "ADDRESS_SPACE_ACTIVATION_REPORT_READY",
     "call address_space_activation_validate_installer_accounting",
-    "call address_space_build_verify_boot_mappings",
-    "call paging_space_seal_for_activation",
-    "ADDRESS_SPACE_ACTIVATION_CR3_FLUSH_PCID0",
+    "call address_space_activation_finish",
 ):
     assert token in prepare, token
+finish = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn finish_activation_inner", 1)[1].split(
+    "/// SysV64 adapter for the activation finalizer", 1
+)[0]
+for token in (
+    "platform.verify_direct_mappings(", "platform.verify_boot_mappings(",
+    "platform.capture_transition_state(", "platform.verify_transition_preconditions(",
+    "platform.seal_paging_space(", "publish_activation_ready_inner(",
+    "ADDRESS_SPACE_BUILD_ERROR_VERIFY", "ADDRESS_SPACE_BUILD_ERROR_ACTIVATION",
+):
+    assert token in finish, token
+assert "activation_finish_orders_rewalk_capture_preconditions_seal_and_ready_report" in ADDRESS_SPACE_BUILD_RUST
 accounting = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn prepare_activation_installer_accounting_inner", 1)[1].split(
     "/// SysV64 adapter for final inactive-installer and allocator accounting", 1
 )[0]
@@ -255,28 +264,18 @@ print("Rust root inventory lifecycle integration passed")
 
 # readiness is committed only after the final rewalk, locked
 # paging-space seal, and post-seal allocator stability check.
-prepare_start = ASM.index("address_space_build_prepare_activation:")
-prepare_end = ASM.index(".activation_no_record:", prepare_start)
-prepare = ASM[prepare_start:prepare_end]
-capture_call = prepare.index("call arch_capture_transition_state")
-precondition_call = prepare.index("call address_space_build_verify_transition_preconditions")
-seal_call = prepare.index("call paging_space_seal_for_activation")
-publish_call = prepare.index("call address_space_activation_publish_ready")
-ready_stage = prepare.index("mov dword [rel address_space_activation_stage_record], 7", publish_call)
+finish = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn finish_activation_inner", 1)[1].split(
+    "/// SysV64 adapter for the activation finalizer", 1
+)[0]
 ordered_positions = (
-    prepare.index("call address_space_build_verify_boot_mappings"),
-    capture_call,
-    prepare.index("test eax, eax", capture_call),
-    precondition_call,
-    prepare.index("test eax, eax", precondition_call),
-    seal_call,
-    prepare.index("test eax, eax", seal_call),
-    publish_call,
-    prepare.index("test eax, eax", publish_call),
-    ready_stage,
+    finish.index("platform.verify_direct_mappings("),
+    finish.index("platform.verify_boot_mappings("),
+    finish.index("platform.capture_transition_state("),
+    finish.index("platform.verify_transition_preconditions("),
+    finish.index("platform.seal_paging_space("),
+    finish.index("publish_activation_ready_inner("),
 )
 assert ordered_positions == tuple(sorted(ordered_positions)), "activation readiness commit order changed"
-assert seal_call < publish_call < ready_stage
 publisher = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn publish_activation_ready_inner", 1)[1].split(
     "/// SysV64 adapter for the post-seal READY-report publication check", 1
 )[0]

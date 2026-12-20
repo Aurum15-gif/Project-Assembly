@@ -53,6 +53,7 @@ const ADDRESS_SPACE_BUILD_ERROR_INPUT: u32 = 1;
 const ADDRESS_SPACE_BUILD_ERROR_ROOT: u32 = 2;
 const ADDRESS_SPACE_BUILD_ERROR_NONE: u32 = 0;
 const ADDRESS_SPACE_BUILD_ERROR_VERIFY: u32 = 9;
+const ADDRESS_SPACE_BUILD_ERROR_ACTIVATION: u32 = 10;
 const ADDRESS_SPACE_LEDGER_OWNER_CONTEXT_ERROR: u32 = 0xFFFF_FFFD;
 const ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR: u32 = 11;
 const ADDRESS_SPACE_BUILD_ERROR_GENERATION: u32 = 7;
@@ -234,6 +235,8 @@ unsafe extern "sysv64" {
     fn paging_global_lock_release();
     fn paging_root_set_validate_locked(set: u64) -> u32;
     fn paging_root_set_register_inactive(set: u64, source: u64) -> u32;
+    fn arch_capture_transition_state(out_state: u64) -> u32;
+    fn paging_space_seal_for_activation(info: u64, context: u64, generation: u64) -> u32;
 }
 
 
@@ -899,6 +902,176 @@ pub unsafe extern "sysv64" fn address_space_activation_publish_ready(
     unsafe { publish_activation_ready_inner(context) }
 }
 
+
+trait ActivationFinishPlatform {
+    fn stage(&mut self, stage: u32);
+    fn verify_direct_mappings(&mut self, context: u64) -> u32;
+    fn verify_boot_mappings(&mut self, context: u64) -> u32;
+    fn capture_transition_state(&mut self, state: u64) -> u32;
+    fn verify_transition_preconditions(&mut self, context: u64, state: u64) -> u32;
+    fn seal_paging_space(&mut self, info: u64, context: u64, generation: u64) -> u32;
+}
+
+#[cfg(not(test))]
+struct NativeActivationFinishPlatform;
+
+#[cfg(not(test))]
+impl ActivationFinishPlatform for NativeActivationFinishPlatform {
+    fn stage(&mut self, stage: u32) {
+        // SAFETY: the BSP activation transaction owns this progress diagnostic.
+        unsafe { address_space_build_range_set_stage(stage) };
+    }
+
+    fn verify_direct_mappings(&mut self, context: u64) -> u32 {
+        // SAFETY: the activation caller keeps both direct-map records and the
+        // candidate root stable through this independent read-only rewalk.
+        unsafe { address_space_build_verify_direct_mappings(context) }
+    }
+
+    fn verify_boot_mappings(&mut self, context: u64) -> u32 {
+        // SAFETY: the activation caller keeps boot-map records and the candidate
+        // root stable through this independent read-only rewalk.
+        unsafe { address_space_build_verify_boot_mappings(context) }
+    }
+
+    fn capture_transition_state(&mut self, state: u64) -> u32 {
+        // SAFETY: state is a writable, 8-byte-aligned 144-byte local record.
+        unsafe { arch_capture_transition_state(state) }
+    }
+
+    fn verify_transition_preconditions(&mut self, context: u64, state: u64) -> u32 {
+        // SAFETY: the build context and captured state stay resident until the
+        // generation-sealed precondition audit completes.
+        unsafe { address_space_build_verify_transition_preconditions(context, state) }
+    }
+
+    fn seal_paging_space(&mut self, info: u64, context: u64, generation: u64) -> u32 {
+        // SAFETY: the paging-space API rechecks both metadata records under its
+        // global mutation lock before atomically publishing the sealed state.
+        unsafe { paging_space_seal_for_activation(info, context, generation) }
+    }
+}
+
+/// Complete the final inactive-root audit and publish activation readiness.
+///
+/// Mapping rewalks, continuation capture, transition preconditions and the
+/// paging-space seal are deliberately ordered here so no caller can publish
+/// READY after only a subset has completed.
+///
+/// # Safety
+/// The build context and all referenced paging, allocator, installer and
+/// activation-report records must remain resident and stable throughout the
+/// operation. The target root must remain inactive.
+unsafe fn finish_activation_inner<P: ActivationFinishPlatform>(
+    platform: &mut P,
+    context_address: u64,
+) -> u32 {
+    if !transition_record_valid(
+        context_address,
+        core::mem::size_of::<AddressSpaceBuildContext>(),
+    ) {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    // SAFETY: the caller context passed aligned extent and overflow checks.
+    let context = unsafe {
+        precondition_read::<AddressSpaceBuildContext>(context_address)
+    };
+    if context.flags != ADDRESS_SPACE_BUILD_CONTEXT_VALID
+        || context.reserved != 0
+        || !transition_record_valid(
+            context.activation_report,
+            core::mem::size_of::<ActivationReportView>(),
+        )
+        || !transition_record_valid(
+            context.paging_space_info,
+            core::mem::size_of::<PagingSpaceInfo>(),
+        )
+        || !transition_record_valid(
+            context.paging_space_context,
+            core::mem::size_of::<PagingSpaceContext>(),
+        )
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+
+    if platform.verify_direct_mappings(context_address) != 0
+        || platform.verify_boot_mappings(context_address) != 0
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+    }
+
+    // SAFETY: the activation-report pointer passed aligned-extent validation.
+    let mut report = unsafe {
+        precondition_read::<ActivationReportView>(context.activation_report)
+    };
+    report.flags |= ACTIVATION_REPORT_BOOT_VERIFIED;
+    // SAFETY: this is caller-owned writable report storage retained by context.
+    unsafe {
+        core::ptr::write(
+            context.activation_report as *mut ActivationReportView,
+            report,
+        );
+    }
+    platform.stage(3);
+
+    let mut transition_state = AlignedBspTransitionState(BspTransitionState::default());
+    let transition_state_address =
+        &mut transition_state.0 as *mut BspTransitionState as u64;
+    if transition_state_address & 7 != 0
+        || platform.capture_transition_state(transition_state_address) != 0
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    platform.stage(4);
+
+    let precondition_status = platform.verify_transition_preconditions(
+        context_address,
+        transition_state_address,
+    );
+    if precondition_status != 0 {
+        return precondition_status;
+    }
+    platform.stage(5);
+
+    // SAFETY: both paging-space records passed aligned-extent validation.
+    let space_info = unsafe {
+        precondition_read::<PagingSpaceInfo>(context.paging_space_info)
+    };
+    if space_info.flags & PAGING_SPACE_FLAG_VALID == 0 {
+        return ADDRESS_SPACE_BUILD_ERROR_STALE;
+    }
+    let seal_status = platform.seal_paging_space(
+        context.paging_space_info,
+        context.paging_space_context,
+        space_info.generation,
+    );
+    if seal_status != 0 {
+        return ADDRESS_SPACE_BUILD_ERROR_ACTIVATION;
+    }
+    platform.stage(6);
+
+    let publish_status = unsafe {
+        publish_activation_ready_inner(context_address)
+    };
+    if publish_status != 0 {
+        return publish_status;
+    }
+    platform.stage(7);
+    0
+}
+
+/// SysV64 activation-finalization adapter called after candidate and installer checks.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn address_space_activation_finish(
+    context: u64,
+) -> u32 {
+    let mut platform = NativeActivationFinishPlatform;
+    // SAFETY: the inner routine validates its context; nested records are
+    // required to remain stable for this complete activation audit.
+    unsafe { finish_activation_inner(&mut platform, context) }
+}
+
 trait ActivationReportCurrentPlatform {
     fn validate_space_pair(&mut self, info: u64, context: u64) -> u32;
 }
@@ -1557,6 +1730,9 @@ struct BspTransitionState {
     gs_base: u64,
     kernel_gs_base: u64,
 }
+
+#[repr(align(8))]
+struct AlignedBspTransitionState(BspTransitionState);
 
 const _: () = {
     assert!(core::mem::size_of::<AddressSpaceBuildInfo>() == 32);
@@ -5290,6 +5466,189 @@ mod tests {
 
     #[repr(align(8))]
     struct AlignedActivationReadyContext(AddressSpaceBuildContext);
+
+
+    #[derive(Default)]
+    struct FakeActivationFinishPlatform {
+        stages: Vec<u32>,
+        direct_status: u32,
+        boot_status: u32,
+        capture_status: u32,
+        precondition_status: u32,
+        seal_status: u32,
+        direct_calls: u32,
+        boot_calls: u32,
+        capture_calls: u32,
+        precondition_calls: u32,
+        seal_calls: u32,
+        captured_aligned: bool,
+    }
+
+    impl ActivationFinishPlatform for FakeActivationFinishPlatform {
+        fn stage(&mut self, stage: u32) {
+            self.stages.push(stage);
+        }
+
+        fn verify_direct_mappings(&mut self, _context: u64) -> u32 {
+            self.direct_calls += 1;
+            self.direct_status
+        }
+
+        fn verify_boot_mappings(&mut self, _context: u64) -> u32 {
+            self.boot_calls += 1;
+            self.boot_status
+        }
+
+        fn capture_transition_state(&mut self, state: u64) -> u32 {
+            self.capture_calls += 1;
+            self.captured_aligned = state & 7 == 0
+                && transition_record_valid(
+                    state,
+                    core::mem::size_of::<BspTransitionState>(),
+                );
+            self.capture_status
+        }
+
+        fn verify_transition_preconditions(&mut self, _context: u64, _state: u64) -> u32 {
+            self.precondition_calls += 1;
+            self.precondition_status
+        }
+
+        fn seal_paging_space(&mut self, info: u64, _context: u64, generation: u64) -> u32 {
+            self.seal_calls += 1;
+            if self.seal_status != 0 {
+                return self.seal_status;
+            }
+            // SAFETY: the fixture owns this paging-space record and the fake
+            // seal models the locked API's successful metadata transition.
+            unsafe {
+                let space = &mut *(info as *mut PagingSpaceInfo);
+                space.flags = PAGING_SPACE_FLAG_VALID
+                    | PAGING_SPACE_FLAG_SEALED
+                    | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED;
+                space.pcid = 0;
+                space.generation = generation.wrapping_add(1);
+                space.activation_generation = space.activation_generation.wrapping_add(1);
+            }
+            0
+        }
+    }
+
+    #[repr(align(8))]
+    struct AlignedActivationFinishContext(AddressSpaceBuildContext);
+
+    #[test]
+    fn activation_finish_orders_rewalk_capture_preconditions_seal_and_ready_report() {
+        let mut allocator = PageAllocatorInfo {
+            flags: TRANSITION_ALLOCATOR_VALID,
+            generation: 7,
+            ..PageAllocatorInfo::default()
+        };
+        let direct_context = DirectMapInstallContext {
+            page_allocator_info: &mut allocator as *mut PageAllocatorInfo as u64,
+            flags: TRANSITION_DIRECT_CONTEXT_VALID,
+            ..DirectMapInstallContext::default()
+        };
+        let boot_context = BootMapContextView {
+            page_allocator_info: &allocator as *const PageAllocatorInfo as u64,
+            flags: TRANSITION_BOOT_CONTEXT_VALID,
+            ..BootMapContextView::default()
+        };
+        let mut space_info = PagingSpaceInfo {
+            flags: PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED,
+            root_physical: 0x1000,
+            generation: 9,
+            activation_generation: 2,
+            pcid: 0,
+            ..PagingSpaceInfo::default()
+        };
+        let space_context = PagingSpaceContext {
+            flags: PAGING_SPACE_CONTEXT_VALID,
+            ..PagingSpaceContext::default()
+        };
+        let mut build_info = AddressSpaceBuildInfo::default();
+        let mut report = ActivationReportView {
+            flags: ACTIVATION_REPORT_VALID
+                | ACTIVATION_REPORT_ALLOCATOR_STABLE
+                | ACTIVATION_REPORT_ROOT_INACTIVE
+                | ACTIVATION_REPORT_TLB_FLUSH_REQUIRED,
+            root_physical: 0x1000,
+            allocator_generation: 7,
+            ..ActivationReportView::default()
+        };
+        let context = AlignedActivationFinishContext(AddressSpaceBuildContext {
+            direct_map_context: &direct_context as *const DirectMapInstallContext as u64,
+            boot_map_context: &boot_context as *const BootMapContextView as u64,
+            build_info: &mut build_info as *mut AddressSpaceBuildInfo as u64,
+            flags: ADDRESS_SPACE_BUILD_CONTEXT_VALID,
+            paging_space_info: &mut space_info as *mut PagingSpaceInfo as u64,
+            paging_space_context: &space_context as *const PagingSpaceContext as u64,
+            activation_report: &mut report as *mut ActivationReportView as u64,
+            ..AddressSpaceBuildContext::default()
+        });
+        let context_address = &context.0 as *const AddressSpaceBuildContext as u64;
+        let mut fake = FakeActivationFinishPlatform::default();
+
+        assert_eq!(
+            unsafe { finish_activation_inner(&mut fake, context_address) },
+            0
+        );
+        assert_eq!(fake.direct_calls, 1);
+        assert_eq!(fake.boot_calls, 1);
+        assert_eq!(fake.capture_calls, 1);
+        assert_eq!(fake.precondition_calls, 1);
+        assert_eq!(fake.seal_calls, 1);
+        assert!(fake.captured_aligned);
+        assert_eq!(fake.stages, [3, 4, 5, 6, 7]);
+        assert_ne!(report.flags & ACTIVATION_REPORT_BOOT_VERIFIED, 0);
+        assert_ne!(report.flags & ACTIVATION_REPORT_READY, 0);
+        assert_ne!(report.flags & ACTIVATION_REPORT_LEDGER_SEALED, 0);
+        assert_eq!(report.space_generation, 10);
+        assert_eq!(report.activation_generation, 3);
+
+        let mut direct_failure = FakeActivationFinishPlatform {
+            direct_status: 8,
+            ..FakeActivationFinishPlatform::default()
+        };
+        assert_eq!(
+            unsafe { finish_activation_inner(&mut direct_failure, context_address) },
+            ADDRESS_SPACE_BUILD_ERROR_VERIFY
+        );
+        assert_eq!(direct_failure.direct_calls, 1);
+        assert_eq!(direct_failure.boot_calls, 0);
+        assert_eq!(direct_failure.capture_calls, 0);
+
+        let mut capture_failure = FakeActivationFinishPlatform {
+            capture_status: 1,
+            ..FakeActivationFinishPlatform::default()
+        };
+        assert_eq!(
+            unsafe { finish_activation_inner(&mut capture_failure, context_address) },
+            ADDRESS_SPACE_BUILD_ERROR_INPUT
+        );
+        assert_eq!(capture_failure.precondition_calls, 0);
+        assert_eq!(capture_failure.seal_calls, 0);
+
+        let mut precondition_failure = FakeActivationFinishPlatform {
+            precondition_status: ADDRESS_SPACE_BUILD_ERROR_TRANSITION_STALE,
+            ..FakeActivationFinishPlatform::default()
+        };
+        assert_eq!(
+            unsafe { finish_activation_inner(&mut precondition_failure, context_address) },
+            ADDRESS_SPACE_BUILD_ERROR_TRANSITION_STALE
+        );
+        assert_eq!(precondition_failure.seal_calls, 0);
+
+        let mut seal_failure = FakeActivationFinishPlatform {
+            seal_status: 1,
+            ..FakeActivationFinishPlatform::default()
+        };
+        assert_eq!(
+            unsafe { finish_activation_inner(&mut seal_failure, context_address) },
+            ADDRESS_SPACE_BUILD_ERROR_ACTIVATION
+        );
+        assert_eq!(seal_failure.stages, [3, 4, 5]);
+    }
 
     #[test]
     fn activation_ready_publication_rechecks_sealed_space_and_allocator_generation() {

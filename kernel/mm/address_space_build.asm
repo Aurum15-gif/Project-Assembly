@@ -25,6 +25,7 @@ EXTERN address_space_activation_report_revalidate
 EXTERN address_space_activation_prepare_candidate_root
 EXTERN address_space_activation_validate_installer_accounting
 EXTERN address_space_activation_publish_ready
+EXTERN address_space_activation_finish
 EXTERN address_space_transition_verify_range
 EXTERN address_space_build_verify_cpu_state
 EXTERN address_space_build_verify_descriptor_state
@@ -355,57 +356,23 @@ address_space_build_prepare_activation:
     je .activation_allocator
     jmp .activation_bad_context
 
+
 .activation_installer_accounting_ready:
-    ; Independent mapping rewalk is repeated at this final boundary.
     mov rdi, rbx
-    call address_space_build_verify_direct_mappings
+    call address_space_activation_finish
     test eax, eax
-    jnz .activation_verify
-    mov rdi, rbx
-    call address_space_build_verify_boot_mappings
-    test eax, eax
-    jnz .activation_verify
-    or dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.flags], ADDRESS_SPACE_ACTIVATION_REPORT_BOOT_VERIFIED
-    mov dword [rel address_space_activation_stage_record], 3
-
-    ; Capture the current BSP continuation and run the aggregate, generation-
-    ; sealed descriptor/range/cache transition audit immediately before seal.
-    ; The snapshot lives in this routine's aligned local stack frame; the
-    ; verifier releases/reacquires the shared mutation lock and fails closed.
-    mov rdi, rsp
-    call arch_capture_transition_state
-    test eax, eax
-    jnz .activation_capture_error
-    mov dword [rel address_space_activation_stage_record], 4
-    mov rdi, rbx
-    mov rsi, rsp
-    call address_space_build_verify_transition_preconditions
-    test eax, eax
-    jnz .activation_record
-    mov dword [rel address_space_activation_stage_record], 5
-
-    ; The paging-space API acquires the shared lock, rechecks the active-root
-    ; snapshot and page-table ownership, validates every ledger record, and
-    ; atomically seals the metadata with PCID 0's flush-required policy.
-    mov rdx, [r14 + PAGING_SPACE_INFO.generation]
-    mov rdi, r14
-    mov rsi, r13
-    call paging_space_seal_for_activation
-    test eax, eax
-    jnz .activation_seal_error
-
-    mov dword [rel address_space_activation_stage_record], 6
-    mov rdi, rbx
-    call address_space_activation_publish_ready
-    test eax, eax
-    jz .activation_ready_published
+    jz .activation_finish_complete
+    cmp eax, ADDRESS_SPACE_BUILD_ERROR_VERIFY
+    je .activation_verify
+    cmp eax, ADDRESS_SPACE_BUILD_ERROR_ACTIVATION
+    je .activation_seal_error
     cmp eax, ADDRESS_SPACE_BUILD_ERROR_TLB_POLICY
     je .activation_tlb_policy
     cmp eax, ADDRESS_SPACE_BUILD_ERROR_STALE
     je .activation_stale
-    jmp .activation_bad_context
-.activation_ready_published:
-    mov dword [rel address_space_activation_stage_record], 7
+    jmp .activation_record
+
+.activation_finish_complete:
     xor eax, eax
     jmp .activation_return
 
