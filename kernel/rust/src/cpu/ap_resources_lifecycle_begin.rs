@@ -1916,6 +1916,145 @@ pub unsafe fn verify_destroyed_space_state(space_info: u64) -> u32 {
     }
 }
 
+
+/// Validate the immutable identity and physical extents of a READY AP allocation.
+///
+/// Physical intervals are half-open. Both must be nonempty, page-aligned,
+/// non-wrapping, disjoint, and bound to the same APIC/launch/page-count tuple.
+fn allocated_resource_fields_valid(
+    record_state: u32,
+    record_apic_id: u32,
+    lifecycle_apic_id: u32,
+    record_launch_generation: u64,
+    lifecycle_launch_generation: u64,
+    record_stack_pages: u64,
+    lifecycle_stack_pages: u64,
+    record_cpu_local_pages: u64,
+    lifecycle_cpu_local_pages: u64,
+    allocator_info: u64,
+    stack_base: u64,
+    cpu_local_base: u64,
+) -> bool {
+    if record_state != RECORD_READY
+        || record_apic_id != lifecycle_apic_id
+        || lifecycle_launch_generation == 0
+        || record_launch_generation != lifecycle_launch_generation
+        || record_stack_pages == 0
+        || record_stack_pages != lifecycle_stack_pages
+        || record_cpu_local_pages == 0
+        || record_cpu_local_pages != lifecycle_cpu_local_pages
+        || allocator_info == 0
+        || allocator_info & 7 != 0
+        || stack_base == 0
+        || stack_base & (PAGE - 1) != 0
+        || cpu_local_base == 0
+        || cpu_local_base & (PAGE - 1) != 0
+    {
+        return false;
+    }
+    let Some(stack_bytes) = record_stack_pages.checked_mul(PAGE) else {
+        return false;
+    };
+    let Some(cpu_local_bytes) = record_cpu_local_pages.checked_mul(PAGE) else {
+        return false;
+    };
+    let Some(stack_end) = stack_base.checked_add(stack_bytes) else {
+        return false;
+    };
+    let Some(cpu_local_end) = cpu_local_base.checked_add(cpu_local_bytes) else {
+        return false;
+    };
+    stack_end > stack_base
+        && cpu_local_end > cpu_local_base
+        && ranges_disjoint(stack_base, stack_bytes, cpu_local_base, cpu_local_bytes)
+}
+
+/// Verify a replayed ALLOCATE result against the exact page allocator owners.
+///
+/// The dispatcher must hold the global mutation lock before calling this. Both
+/// physical intervals must still be fully owned by their corresponding AP owner.
+///
+/// # Safety
+/// Lifecycle, resource record, allocator and owner-ledger storage must remain
+/// resident and stable for this synchronous check.
+#[cfg(not(test))]
+pub unsafe fn verify_allocated_resource_ownership(
+    lifecycle: u64,
+    record_address: u64,
+) -> u32 {
+    const ALLOCATOR_SIZE: u64 = 72;
+    if lifecycle == 0
+        || record_address == 0
+        || lifecycle & 15 != 0
+        || record_address & 15 != 0
+        || lifecycle.checked_add(LIFE_SIZE).is_none()
+        || record_address.checked_add(RECORD_SIZE).is_none()
+        || !ranges_disjoint(lifecycle, LIFE_SIZE, record_address, RECORD_SIZE)
+    {
+        return 0;
+    }
+
+    // SAFETY: lifecycle and resource record extents are aligned and disjoint.
+    unsafe {
+        let allocator = r64(record_address + record::ALLOCATOR_INFO);
+        let stack_base = r64(record_address + record::STACK_BASE);
+        let stack_pages = r64(record_address + record::STACK_PAGE_COUNT);
+        let cpu_local_base = r64(record_address + record::CPU_LOCAL_BASE);
+        let cpu_local_pages = r64(record_address + record::CPU_LOCAL_PAGE_COUNT);
+        if allocator == 0
+            || allocator & 7 != 0
+            || allocator.checked_add(ALLOCATOR_SIZE).is_none()
+            || !ranges_disjoint(lifecycle, LIFE_SIZE, allocator, ALLOCATOR_SIZE)
+            || !ranges_disjoint(record_address, RECORD_SIZE, allocator, ALLOCATOR_SIZE)
+            || !allocated_resource_fields_valid(
+                r32(record_address + record::STATE),
+                r32(record_address + record::APIC_ID),
+                r32(lifecycle + life::APIC_ID),
+                r64(record_address + record::LAUNCH_GENERATION),
+                r64(lifecycle + life::LAUNCH_GENERATION),
+                stack_pages,
+                r64(lifecycle + life::STACK_PAGE_COUNT),
+                cpu_local_pages,
+                r64(lifecycle + life::CPU_LOCAL_PAGE_COUNT),
+                allocator,
+                stack_base,
+                cpu_local_base,
+            )
+        {
+            return 0;
+        }
+
+        let Some(stack_bytes) = stack_pages.checked_mul(PAGE) else {
+            return 0;
+        };
+        let Some(stack_end) = stack_base.checked_add(stack_bytes) else {
+            return 0;
+        };
+        let Some(cpu_local_bytes) = cpu_local_pages.checked_mul(PAGE) else {
+            return 0;
+        };
+        let Some(cpu_local_end) = cpu_local_base.checked_add(cpu_local_bytes) else {
+            return 0;
+        }
+
+        extern "sysv64" {
+            fn page_access_owner_contains(
+                allocator: u64, start: u64, end: u64, owner: u32,
+            ) -> u32;
+        }
+        if page_access_owner_contains(
+            allocator, stack_base, stack_end, DISPATCH_PAGE_OWNER_AP_STACK,
+        ) != 0
+            || page_access_owner_contains(
+                allocator, cpu_local_base, cpu_local_end, DISPATCH_PAGE_OWNER_AP_CPU_LOCAL,
+            ) != 0
+        {
+            return 0;
+        }
+    }
+    1
+}
+
 pub unsafe fn verify_root_absent_from_inventory(lifecycle: u64, adapter: u64) -> u32 {
     let extent_valid = |address: u64, size: u64, alignment: u64| {
         address != 0
@@ -2533,7 +2672,7 @@ unsafe fn teardown_checked(lifecycle: u64, context: u64) -> Result<(), u32> {
 
 #[cfg(not(test))]
 mod kernel {
-    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_mapping_ledger_page, classify_release_extent, verify_destroyed_space_state, classify_teardown_status, verify_retiring_root_inventory, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions};
+    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_mapping_ledger_page, classify_release_extent, verify_destroyed_space_state, classify_teardown_status, verify_allocated_resource_ownership, verify_retiring_root_inventory, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions};
 
     /// Validate the concrete AP resource lifecycle dispatcher adapter bundle.
     ///
@@ -2746,6 +2885,19 @@ mod kernel {
         status: u32,
     ) -> u32 {
         classify_teardown_status(status)
+    }
+
+    /// Verify a READY AP allocation and its exact stack/CPU-local owner records.
+    ///
+    /// # Safety
+    /// Lifecycle, record and allocator owner-ledger storage must remain resident.
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_verify_allocated_resource_ownership(
+        lifecycle: u64,
+        record: u64,
+    ) -> u32 {
+        // SAFETY: the helper validates record extents before querying the allocator.
+        unsafe { verify_allocated_resource_ownership(lifecycle, record) }
     }
 
     /// Verify the unique retiring root descriptor against its target space.
@@ -3625,6 +3777,47 @@ mod tests {
         ] {
             assert_eq!(classify_teardown_status(status), DISPATCH_TEARDOWN_ACTION_FATAL);
         }
+    }
+
+
+    #[test]
+    fn allocated_resource_fields_accepts_matching_ready_record_and_disjoint_extents() {
+        assert!(allocated_resource_fields_valid(
+            RECORD_READY, 7, 7, 42, 42, 4, 4, 2, 2,
+            0x1000, 0x20_0000, 0x30_0000,
+        ));
+    }
+
+    #[test]
+    fn allocated_resource_fields_rejects_identity_size_overlap_and_overflow() {
+        let valid = (
+            RECORD_READY, 7, 7, 42, 42, 4, 4, 2, 2,
+            0x1000, 0x20_0000, 0x30_0000,
+        );
+        assert!(!allocated_resource_fields_valid(
+            RECORD_EMPTY, valid.1, valid.2, valid.3, valid.4, valid.5, valid.6,
+            valid.7, valid.8, valid.9, valid.10, valid.11,
+        ));
+        assert!(!allocated_resource_fields_valid(
+            valid.0, 8, valid.2, valid.3, valid.4, valid.5, valid.6,
+            valid.7, valid.8, valid.9, valid.10, valid.11,
+        ));
+        assert!(!allocated_resource_fields_valid(
+            valid.0, valid.1, valid.2, 41, valid.4, valid.5, valid.6,
+            valid.7, valid.8, valid.9, valid.10, valid.11,
+        ));
+        assert!(!allocated_resource_fields_valid(
+            valid.0, valid.1, valid.2, valid.3, valid.4, 5, valid.6,
+            valid.7, valid.8, valid.9, valid.10, valid.11,
+        ));
+        assert!(!allocated_resource_fields_valid(
+            valid.0, valid.1, valid.2, valid.3, valid.4, valid.5, valid.6,
+            valid.7, valid.8, valid.9, valid.10, 0x20_1000,
+        ));
+        assert!(!allocated_resource_fields_valid(
+            valid.0, valid.1, valid.2, valid.3, valid.4, u64::MAX, u64::MAX,
+            valid.7, valid.8, valid.9, valid.10, valid.11,
+        ));
     }
 
     #[test]

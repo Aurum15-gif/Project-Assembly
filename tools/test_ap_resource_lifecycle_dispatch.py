@@ -76,6 +76,11 @@ class LifecycleDispatcherContracts(unittest.TestCase):
             "call ap_trampoline_resources_initialize",
         ):
             self.assertIn(api, DISPATCH)
+        self.assertIn("call ap_trampoline_resources_lifecycle_verify_allocated_resource_ownership", DISPATCH)
+        self.assertNotIn("call page_access_owner_contains", DISPATCH[DISPATCH.index(".life_dispatch_allocate:"):DISPATCH.index(".life_dispatch_allocate_new:")])
+        self.assertIn("page_access_owner_contains", LIFECYCLE_RUST)
+        self.assertIn("allocated_resource_fields_accepts_matching_ready_record_and_disjoint_extents", LIFECYCLE_RUST)
+        self.assertIn("allocated_resource_fields_rejects_identity_size_overlap_and_overflow", LIFECYCLE_RUST)
         self.assertIn("call .life_dispatch_acquire", DISPATCH)
         self.assertIn("call .life_dispatch_release_lock", DISPATCH)
 

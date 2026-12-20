@@ -64,6 +64,7 @@ EXTERN ap_trampoline_resources_lifecycle_verify_retiring_root_inventory
 EXTERN ap_trampoline_resources_lifecycle_verify_root_absent_inventory
 EXTERN ap_trampoline_resources_lifecycle_verify_destroyed_space_state
 EXTERN ap_trampoline_resources_lifecycle_classify_teardown_status
+EXTERN ap_trampoline_resources_lifecycle_verify_allocated_resource_ownership
 EXTERN ap_trampoline_resources_lifecycle_classify_release_extent
 EXTERN ap_trampoline_resources_lifecycle_advance
 EXTERN ap_trampoline_resources_lifecycle_validate_step
@@ -1611,45 +1612,14 @@ ap_trampoline_resources_lifecycle_dispatch:
     je .life_dispatch_allocate_new
     cmp dword [rdi + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_READY
     jne .life_dispatch_fatal
-    mov eax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.apic_id]
-    cmp [rdi + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id], eax
-    jne .life_dispatch_fatal
-    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.launch_generation]
-    cmp [rdi + AP_TRAMPOLINE_RESOURCE_RECORD.launch_generation], rax
-    jne .life_dispatch_fatal
-    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.stack_page_count]
-    cmp [rdi + AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count], rax
-    jne .life_dispatch_fatal
-    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.cpu_local_page_count]
-    cmp [rdi + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count], rax
-    jne .life_dispatch_fatal
     call .life_dispatch_acquire
     test eax, eax
     jz .life_dispatch_retry
-    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
-    mov rsi, [rdi + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
-    mov rax, [rdi + AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count]
-    shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
-    add rax, rsi
-    jc .life_dispatch_alloc_owner_fail_locked
-    mov rdx, rax
-    mov rdi, [rdi + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_info]
-    mov ecx, PAGE_OWNER_AP_STACK
-    call page_access_owner_contains
-    test eax, eax
-    jnz .life_dispatch_alloc_owner_fail_locked
-    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
-    mov rsi, [rdi + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
-    mov rax, [rdi + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count]
-    shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
-    add rax, rsi
-    jc .life_dispatch_alloc_owner_fail_locked
-    mov rdx, rax
-    mov rdi, [rdi + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_info]
-    mov ecx, PAGE_OWNER_AP_CPU_LOCAL
-    call page_access_owner_contains
-    test eax, eax
-    jnz .life_dispatch_alloc_owner_fail_locked
+    mov rdi, rbx
+    mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
+    call ap_trampoline_resources_lifecycle_verify_allocated_resource_ownership
+    cmp eax, 1
+    jne .life_dispatch_alloc_owner_fail_locked
     call .life_dispatch_release_lock
     jmp .life_dispatch_already
 .life_dispatch_allocate_new:
