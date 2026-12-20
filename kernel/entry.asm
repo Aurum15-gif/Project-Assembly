@@ -37,6 +37,10 @@ default rel
 %include "include/elf64.inc"
 
 global kernel_entry
+global kernel_user_ids
+global kernel_user_group_count
+global kernel_user_groups
+global kernel_user_fsids
 global kernel_user_cwd_node
 global ext4_writeback_failed
 global ext4_snapshot_capacities
@@ -91,6 +95,8 @@ EXTERN kernel_user_fd_lowest_free
 EXTERN kernel_user_fd_acquire
 EXTERN kernel_user_fd_release
 EXTERN kernel_user_caps_load
+EXTERN ext4_node_permission
+EXTERN ext4_mutation_permission
 EXTERN time_calibrate_tsc
 EXTERN time_read_rtc
 EXTERN kernel_tsc_hz
@@ -11886,128 +11892,6 @@ kernel_enter_user_smoke:
     push qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.entry_point]
     iretq
 
-; M228: kernel_user_range_readable(RDI=user VA, RSI=length > 0) -> EAX=1
-; when [VA, VA+length) lies entirely inside one readable PT_LOAD of the
-; current process's validated load plan (mapped user pages), else 0.
-; M234: count TSC cycles across 50 ms of PIT channel 2 (gate-started, mode 0)
-; and store the rate. Leaves kernel_tsc_hz zero when the PIT never fires.
-; Check parent write/search access and sticky-directory ownership before
-; ext4 namespace mutations. The effective capability snapshot is Rust-owned.
-ext4_mutation_permission:
-    push rdi
-    push rsi
-    sub rsp, 8
-    mov esi, 3
-    xor edx, edx
-    call ext4_node_permission
-    add rsp, 8
-    pop rsi
-    pop rdi
-    test rax, rax
-    jnz .done
-    test rsi, rsi
-    jz .done
-    test dword [rdi + EXT4_NODE.mode], 0o1000
-    jz .done
-    mov ecx, [rel kernel_user_fsids]
-    cmp ecx, [rdi + EXT4_NODE.uid]
-    je .done
-    cmp ecx, [rsi + EXT4_NODE.uid]
-    je .done
-    sub rsp, 8
-    call kernel_user_caps_load
-    add rsp, 8
-    bt rax, LINUX_CAP_FOWNER
-    jc .allowed
-    mov rax, -LINUX_EPERM
-    ret
-.allowed:
-    xor eax, eax
-.done:
-    ret
-
-ext4_node_permission:
-    test rdi, rdi
-    jz .corrupt
-    test esi, esi
-    jz .allowed
-    mov r10d, edx
-    sub rsp, 8
-    call kernel_user_caps_load
-    add rsp, 8
-    test r10d, r10d
-    jz .effective
-    mov r8d, [rel kernel_user_ids]
-    mov r9d, [rel kernel_user_ids + 12]
-    xor eax, eax
-    test r8d, r8d
-    cmovz rax, rdx
-    jmp .identity
-.effective:
-    mov r8d, [rel kernel_user_fsids]
-    mov r9d, [rel kernel_user_fsids + 4]
-.identity:
-    mov edx, [rdi + EXT4_NODE.mode]
-    cmp r8d, [rdi + EXT4_NODE.uid]
-    je .owner
-    mov r10d, [rdi + EXT4_NODE.gid]
-    cmp r9d, r10d
-    je .group
-    lea r11, [rel kernel_user_groups]
-    mov ecx, [rel kernel_user_group_count]
-    cmp ecx, LINUX_GROUPS_CAPACITY
-    ja .corrupt
-.group_scan:
-    test ecx, ecx
-    jz .mode
-    cmp [r11], r10d
-    je .group
-    add r11, 4
-    dec ecx
-    jmp .group_scan
-.owner:
-    shr edx, 6
-    jmp .mode
-.group:
-    shr edx, 3
-.mode:
-    not edx
-    test edx, esi
-    jz .allowed
-    bt rax, LINUX_CAP_DAC_OVERRIDE
-    jnc .read_search
-    cmp dword [rdi + EXT4_NODE.kind], 2
-    je .allowed
-    test esi, 1
-    jz .allowed
-    test dword [rdi + EXT4_NODE.mode], 0o111
-    jnz .allowed
-.read_search:
-    bt rax, LINUX_CAP_DAC_READ_SEARCH
-    jnc .denied
-    cmp dword [rdi + EXT4_NODE.kind], 2
-    jne .file_read
-    test esi, 2
-    jz .allowed
-    jmp .denied
-.file_read:
-    cmp esi, 4
-    je .allowed
-.denied:
-    mov rax, -LINUX_EACCES
-    ret
-.corrupt:
-    mov rax, -LINUX_EIO
-    ret
-.allowed:
-    xor eax, eax
-    ret
-
-; Reclaim at the boundary, never during a multi-row syscall. No I/O.
-; Keep two slots available for source/destination lookup or creation.
-; Dirty or uncertain namespaces must retain their volatile metadata.
-; ext4_reclaim_at_syscall_boundary is Rust-owned.
-
 kernel_user_exit_handler:
     test rdi, rdi
     jz .user_exit_invalid_nostack
@@ -21061,10 +20945,14 @@ kernel_user_cwd_node:
     resq 1 ; zero denotes root until first chdir
 alignb 4
 kernel_user_ioprio: resd 1
-kernel_user_ids: resd 6
-kernel_user_group_count: resd 1
-kernel_user_groups: resd LINUX_GROUPS_CAPACITY
-kernel_user_fsids: resd 2
+kernel_user_ids:
+    resd 6
+kernel_user_group_count:
+    resd 1
+kernel_user_groups:
+    resd LINUX_GROUPS_CAPACITY
+kernel_user_fsids:
+    resd 2
 kernel_user_rseq_ptr: resq 1
 kernel_user_rseq_len: resd 1
 kernel_user_rseq_sig: resd 1
