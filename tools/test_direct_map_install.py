@@ -13,7 +13,7 @@ MEMORY_INFO_ASM = (ROOT / "include/memory_info.inc").read_text(encoding="utf-8")
 DIRECT_MAP_ABI = (ROOT / "include/direct_map.inc").read_text(encoding="utf-8")
 INSTALL_ABI = (ROOT / "include/direct_map_install.inc").read_text(encoding="utf-8")
 PAGE_ALLOCATOR_ABI = (ROOT / "include/page_allocator.inc").read_text(encoding="utf-8")
-PAGE_ALLOCATOR_ASM = (ROOT / "kernel/mm/page_allocator.asm").read_text(encoding="utf-8")
+PAGE_ALLOCATOR_MAPPING_RUST = (ROOT / "kernel/rust/src/mm/allocator_mapping.rs").read_text(encoding="utf-8")
 PAGE_ALLOCATOR_OWNER_RUST = (ROOT / "kernel/rust/src/mm/allocator_owner_validation.rs").read_text(encoding="utf-8")
 PAGE_ALLOCATOR_TESTS = (ROOT / "tools/test_page_allocator.py").read_text(encoding="utf-8")
 
@@ -192,11 +192,11 @@ class DirectMapInstallAssemblyContractTests(unittest.TestCase):
         self.assertIn("DIRECT_MAP_INSTALL_INFO_size != 88", INSTALL_ABI)
 
     def test_successful_install_rebases_and_revalidates_page_access_registry(self):
-        refresh = PAGE_ALLOCATOR_ASM.split("page_allocator_mapping_refresh_access:", 1)[1].split(
-            "; M173 startup smoke:", 1
-        )[0]
-        self.assertIn("call page_access_init", refresh)
-        self.assertIn("call page_access_register_verified", refresh)
+        refresh = PAGE_ALLOCATOR_MAPPING_RUST.split(
+            'pub unsafe extern "sysv64" fn page_allocator_mapping_refresh_access', 1
+        )[1].split('pub unsafe extern "sysv64" fn page_allocator_mapping_resolve_writable_alias', 1)[0]
+        self.assertIn("page_access_init(", refresh)
+        self.assertIn("page_access_register_verified(", refresh)
         self.assertIn("PAGE_ACCESS_INFO.allocator_generation", refresh)
         self.assertIn("PAGE_ACCESS_INFO.mapping_count", refresh)
         entry = (ROOT / "kernel/entry.asm").read_text(encoding="utf-8")
@@ -234,10 +234,15 @@ class DirectMapInstallAssemblyContractTests(unittest.TestCase):
     def test_allocator_table_journal_supports_full_builds_without_expanding_smoke_stack(self):
         self.assertIn("%define PAGE_ALLOCATOR_MAPPING_MAX_TABLES PAGE_ALLOCATOR_MAX_OWNERS", PAGE_ALLOCATOR_ABI)
         self.assertIn("%define PAGE_ALLOCATOR_MAPPING_SMOKE_TABLES 4", PAGE_ALLOCATOR_ABI)
-        smoke = PAGE_ALLOCATOR_ASM.split("page_allocator_inactive_mapping_smoke:", 1)[1]
-        self.assertIn("PAGE_ALLOCATOR_MAPPING_SMOKE_TABLES", smoke)
-        self.assertIn("cmp ecx, PAGE_ALLOCATOR_MAPPING_SMOKE_TABLES", smoke)
-        self.assertNotIn("cmp ecx, PAGE_ALLOCATOR_MAPPING_MAX_TABLES", smoke)
+        smoke = PAGE_ALLOCATOR_MAPPING_RUST.split(
+            'pub unsafe extern "sysv64" fn page_allocator_inactive_mapping_smoke', 1
+        )[1]
+        self.assertIn("MAPPING_SMOKE_TABLE_CAPACITY: u32 = 4", PAGE_ALLOCATOR_MAPPING_RUST)
+        self.assertIn("table_pages = [0u64; MAPPING_SMOKE_TABLE_CAPACITY as usize]", smoke)
+        self.assertIn("table_capacity: MAPPING_SMOKE_TABLE_CAPACITY", smoke)
+        self.assertIn("page_allocator_mapping_table_allocate", smoke)
+        self.assertIn("page_allocator_mapping_table_release", smoke)
+        self.assertIn("for index in 0..table_cookie.table_count", smoke)
 
 class DirectMapInstallTests(unittest.TestCase):
     def test_aligned_16gib_uses_only_2m_leaves(self):
