@@ -58,6 +58,7 @@ EXTERN paging_space_ranges_disjoint
 EXTERN ap_trampoline_resources_lifecycle_validate_dispatch_adapter
 EXTERN ap_trampoline_resources_lifecycle_invoke_launch_state_proof
 EXTERN ap_trampoline_resources_lifecycle_verify_unmap_page_state
+EXTERN ap_trampoline_resources_lifecycle_verify_map_ledger_page
 EXTERN ap_trampoline_resources_lifecycle_verify_retiring_root_inventory
 EXTERN ap_trampoline_resources_lifecycle_advance
 EXTERN ap_trampoline_resources_lifecycle_validate_step
@@ -2312,39 +2313,14 @@ ap_trampoline_resources_lifecycle_dispatch:
     add rsp, 8
     ret
 .life_dispatch_verify_ledger_page:
-    ; RDI=virtual page, RSI=physical page, EDX=owner. The ledger validator has
-    ; already checked global ordering/overlap; this exact-key scan proves one
-    ; one-page AP-owned ledger row binds the same virtual and physical page.
-    push r15
-    mov r15, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
-    mov r8, [r15 + PAGING_SPACE_INFO.mappings_pointer]
-    mov ecx, [r15 + PAGING_SPACE_INFO.mapping_count]
-    xor r10d, r10d
-.life_dispatch_verify_ledger_scan:
-    test ecx, ecx
-    jz .life_dispatch_verify_ledger_done
-    cmp [r8 + PAGING_SPACE_MAPPING.virtual_base], rdi
-    jne .life_dispatch_verify_ledger_next
-    inc r10d
-    cmp qword [r8 + PAGING_SPACE_MAPPING.page_count], 1
-    jne .life_dispatch_verify_ledger_bad
-    cmp [r8 + PAGING_SPACE_MAPPING.physical_base], rsi
-    jne .life_dispatch_verify_ledger_bad
-    cmp [r8 + PAGING_SPACE_MAPPING.owner_id], edx
-    jne .life_dispatch_verify_ledger_bad
-.life_dispatch_verify_ledger_next:
-    add r8, PAGING_SPACE_MAPPING_size
-    dec ecx
-    jmp .life_dispatch_verify_ledger_scan
-.life_dispatch_verify_ledger_done:
-    cmp r10d, 1
-    jne .life_dispatch_verify_ledger_bad
-    mov eax, 1
-    pop r15
-    ret
-.life_dispatch_verify_ledger_bad:
-    xor eax, eax
-    pop r15
+    ; Preserve R11: the map verifier reuses it for the physical page afterwards.
+    push r11
+    mov rcx, rdx
+    mov rdx, rsi
+    mov rsi, rdi
+    mov rdi, r12
+    call ap_trampoline_resources_lifecycle_verify_map_ledger_page
+    pop r11
     ret
 
 .life_dispatch_launch_proof:
