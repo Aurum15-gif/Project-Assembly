@@ -431,154 +431,50 @@ def test_checked_table_walk_call_abi() -> None:
 
 
 def test_inactive_mapping_smoke_contract() -> None:
-    """The two-range map/unmap smoke verifies disjoint rows and reclamation."""
+    """The Rust mapping smoke keeps the two-range map/unmap lifecycle contract."""
     abi = (ROOT / "include/page_allocator.inc").read_text(encoding="utf-8")
     entry = (ROOT / "kernel/entry.asm").read_text(encoding="utf-8")
-    source = PAGE_ALLOCATOR_ASM
-    smoke = source[source.index("page_allocator_inactive_mapping_smoke:"):]
     assert "%if PAGE_ALLOCATOR_ALIAS_CONTEXT_size != 32" in abi
     assert "%if PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE_size != 32" in abi
     assert "%if PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT_size != 32" in abi
-    assert "EXTERN page_allocator_mapping_resolve_writable_alias" in source
-    assert "EXTERN page_allocator_mapping_resolve_direct_alias" in source
-    assert "EXTERN page_allocator_mapping_refresh_access" in source
-    refresh = PAGE_ALLOCATOR_MAPPING_RUST.split(
-        "fn page_allocator_mapping_refresh_access", 1
-    )[1].split("fn page_allocator_mapping_resolve_writable_alias", 1)[0]
     for token in (
-        "AllocatorRootSmokeContext",
-        "PageAccessInfo",
-        "page_access_init",
-        "PAGE_ACCESS_MAX_MAPPINGS",
-        "page_allocator_mapping_resolve_writable_alias",
-        "page_access_register_verified",
-        "PAGE_OWNER_PAGE_TABLE",
-        "PAGE_OWNER_GENERIC",
-        "table_count.checked_add(1)",
-        "allocator_generation",
-    ):
-        assert token in refresh, token
-    resolver = PAGE_ALLOCATOR_MAPPING_RUST.split(
-        "fn page_allocator_mapping_resolve_writable_alias", 1
-    )[1].split("fn page_allocator_mapping_resolve_direct_alias(", 1)[0]
-    for token in (
-        "PAGING_FLAG_VALID",
-        "physical_address_bits",
-        "resolver.paging_info",
-        "paging_walk_virtual",
-        "paging_resolve_uefi_identity",
-        "PAGING_RESULT_PRESENT",
-        "PAGING_RESULT_WRITABLE",
-        "PAGING_RESULT_USER",
-        "PAT_SMALL_FORBIDDEN",
-        "PAT_LARGE_FORBIDDEN",
-        "cache_policy_range_is_wb",
-    ):
-        assert token in resolver, token
-
-    direct_resolver = PAGE_ALLOCATOR_MAPPING_RUST.split(
-        "fn page_allocator_mapping_resolve_direct_alias(", 1
-    )[1].split("fn page_allocator_mapping_resolve_direct_alias_one", 1)[0]
-    for token in (
-        "page_count >> 52",
-        "checked_mul(PAGE_SIZE)",
-        "DIRECT_RESOLVER_CONTEXT_VALID",
-        "INSTALL_FLAG_BUILT_INACTIVE",
-        "INSTALL_FLAG_FAILED",
-        "INSTALL_FLAG_PARTIAL",
-        "install.root_physical != paging.root_physical",
-        "direct_map_plan_address",
-        "direct_map_resolve_table",
-        "PAGING_RESULT_NO_EXECUTE",
-        "cache_policy_range_is_wb",
-    ):
-        assert token in direct_resolver, token
-    refresh = source[source.index("page_allocator_mapping_refresh_access:"):source.index("; M173 startup smoke")]
-    paging_abi = (ROOT / "include/paging.inc").read_text(encoding="utf-8")
-    assert "PAGING_SPACE_UNMAP_CONTEXT_size != 56" in paging_abi
-    assert "%define PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES 4" in abi
-    assert "MAP_SMOKE_PAGE_COUNT         PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES" in source
-    assert "mov rax, [rsp + MAP_SMOKE_TABLE_INDEX]" not in smoke
-    assert smoke.count("mov eax, [rsp + MAP_SMOKE_TABLE_INDEX]") >= 4
-    for token in (
-        "call page_allocator_allocate",
-        "mov esi, MAP_SMOKE_PAGE_COUNT",
-        ".map_page_commit_loop:",
-        ".map_existing_parent_chain:",
-        "cmp dword [rsp + MAP_SMOKE_PLAN + PAGING_EDIT_PLAN.plan_flags], (PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING)",
-        "cmp dword [rsp + MAP_SMOKE_PLAN + PAGING_EDIT_PLAN.plan_flags], PAGING_PLAN_FLAG_VALID",
-        "call paging_plan_map_4k",
-        "call paging_commit_map_full",
-        "call paging_space_register_verified",
-        "call paging_walk_virtual",
-        ".map_leaf_verify_loop:",
-        "mov qword [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.page_count], 2",
-        "cmp qword [rdx + PAGING_SPACE_MAPPING.page_count], 2",
-        "mov r9d, MAP_SMOKE_PAGE_COUNT",
-        "paging_space_checked_table_resolver",
-        "call page_allocator_validate_table_owner",
-        "call page_allocator_mapping_resolve_writable_alias",
-        "call page_allocator_mapping_refresh_access",
-        "call paging_space_unmap_page",
-        "PAGING_SPACE_UNMAP_CONTEXT.reclaimed_count",
-        "PAGING_SPACE_UNMAP_CONTEXT.leaked_count",
+        "pub unsafe extern \\"sysv64\\" fn page_allocator_inactive_mapping_smoke",
+        "paging_plan_map_4k(",
+        "paging_commit_map_full(",
+        "paging_space_register_verified(",
+        "paging_space_unmap_page(",
+        "mapping_smoke_leaf_matches(",
+        "mapping_smoke_absent(",
+        "MAPPING_SMOKE_MAP_USER",
+        "MAPPING_SMOKE_MAP_WRITE",
+        "MAPPING_SMOKE_MAP_NX",
+        "MAPPING_SMOKE_TABLE_CAPACITY",
+        "page_allocator_mapping_table_allocate",
         "page_allocator_mapping_table_release",
-        ".map_reclaimed_slots:",
-        "PAGING_SPACE_MAPPING.virtual_base",
-        "PAGING_SPACE_MAPPING.physical_base",
-        "PAGING_RESULT.page_size",
-        "PAGING_RESULT.effective_flags",
-        "PAGING_MAP_FLAG_USER",
-        "PAGING_RESULT_USER",
-        ".map_segment_rw_flags:",
-        ".map_leaf_rw_flags:",
-        ".map_effective_rw_flags:",
-        "PAGE_OWNER_GENERIC",
-        "PAGE_OWNER_PAGE_TABLE",
+        "page_allocator_validate_table_owner",
+        "page_allocator_mapping_resolve_writable_alias",
+        "page_allocator_mapping_refresh_access(",
+        "unmap_offsets = [0u64, 1, 3, 4]",
+        "table_pages.iter().any",
+        "root_smoke_interrupt_restore(saved_flags)",
+        "refresh_eligible",
     ):
-        assert token in smoke, token
-    first_plan = smoke[smoke.index(".map_page_commit_loop:"):smoke.index(".map_existing_parent_chain:")]
-    existing_plan = smoke[smoke.index(".map_existing_parent_chain:"):smoke.index(".map_plan_ready:")]
-    assert "PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING" in first_plan
-    assert "PAGING_PLAN_FLAG_VALID" not in first_plan.split("PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING", 1)[1]
-    assert "plan_flags], PAGING_PLAN_FLAG_VALID" in existing_plan
-    assert "PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING" not in existing_plan
-    assert smoke.index(".map_page_commit_loop:") < smoke.index("call paging_plan_map_4k")
-    assert smoke.index("call paging_plan_map_4k") < smoke.index("call paging_commit_map_full")
-    assert smoke.index("call paging_commit_map_full") < smoke.index("call paging_space_register_verified")
-    assert smoke.index("call paging_space_register_verified") < smoke.index(".map_leaf_verify_loop:")
-    assert "cmp dword [rsp + MAP_SMOKE_TABLE_INDEX], 0" in smoke
-    assert "cmp dword [rsp + MAP_SMOKE_PLAN + PAGING_EDIT_PLAN.missing_level], 0" in smoke
-    assert "for index in 0..data_pages" in refresh
-    assert "for index in 0..table_count" in refresh
-    assert "data_page_count.checked_mul(PAGE_SIZE)" in refresh
-    assert smoke.count("call page_allocator_mapping_refresh_access") == 2
-    unmap_smoke = smoke[smoke.index(".map_access_refresh:"):smoke.index(".map_fail:")]
-    assert unmap_smoke.count("call page_allocator_mapping_refresh_access") == 1
-    assert unmap_smoke.count("call paging_space_unmap_page") == 4
-    for token in (".map_range_a_first_unmap_ok:", ".map_range_a_final_unmap_ok:",
-                  ".map_range_b_first_unmap_ok:", ".map_final_unmap_ok:",
-                  "PAGING_SPACE_INFO.mapping_count], 2", "PAGING_SPACE_INFO.mapping_count], 1",
-                  "PAGING_SPACE_INFO.mapping_count], 0", "PAGING_SPACE_INFO.generation], 4",
-                  "PAGING_SPACE_INFO.generation], 5", "PAGING_SPACE_INFO.generation], 6",
-                  "PAGING_SPACE_INFO.generation], 7", "PAGING_SPACE_MAPPING_size"):
-        assert token in unmap_smoke, token
-    assert unmap_smoke.index("call paging_space_unmap_page") < unmap_smoke.rindex("call paging_space_unmap_page")
-    assert smoke.count("call paging_space_register_verified") == 2
-    for token in ("PAGING_SPACE_INFO.mapping_count], 2", "PAGING_SPACE_INFO.mapping_count], 1",
-                  "PAGING_SPACE_INFO.mapping_count], 0", "PAGING_SPACE_INFO.generation], 3",
-                  "PAGING_SPACE_INFO.generation], 4", "PAGING_SPACE_INFO.generation], 5",
-                  "PAGING_SPACE_INFO.generation], 6", "PAGING_SPACE_INFO.generation], 7",
-                  "PAGING_SPACE_MAPPING_size", "add rax, (3 * PAGE_ALLOCATOR_PAGE_SIZE)",
-                  "add rsi, (4 * PAGE_ALLOCATOR_PAGE_SIZE)", "cmp eax, 2", "inc eax"):
-        assert token in smoke, token
-    assert unmap_smoke.rindex("call paging_space_unmap_page") < unmap_smoke.rindex("PAGING_SPACE_UNMAP_CONTEXT.reclaimed_count")
-    assert unmap_smoke.rindex("call paging_space_unmap_page") < unmap_smoke.index("call page_allocator_mapping_refresh_access")
-    assert "mov dword [rsp + MAP_SMOKE_UNMAP + PAGING_SPACE_UNMAP_CONTEXT.flags], PAGING_SPACE_UNMAP_CONTEXT_VALID" in unmap_smoke
-    assert "cmp dword [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count], 0" in unmap_smoke
-    assert "PAGING_SPACE_INFO.table_page_release_failures" in unmap_smoke
+        assert token in PAGE_ALLOCATOR_MAPPING_RUST, token
+    smoke = PAGE_ALLOCATOR_MAPPING_RUST.split(
+        "pub unsafe extern \\"sysv64\\" fn page_allocator_inactive_mapping_smoke", 1
+    )[1]
+    assert smoke.index("paging_plan_map_4k(") < smoke.index("paging_commit_map_full(")
+    assert smoke.index("paging_commit_map_full(") < smoke.index("paging_space_register_verified(")
+    assert smoke.index("paging_space_register_verified(") < smoke.index("mapping_smoke_leaf_matches(")
+    assert smoke.index("mapping_smoke_leaf_matches(") < smoke.index("paging_space_unmap_page(")
+    assert smoke.index("paging_space_unmap_page(") < smoke.index("page_allocator_mapping_refresh_access(")
+    assert smoke.count("paging_space_register_verified(") == 2
+    assert smoke.count("paging_space_unmap_page(") == 1
+    assert "for (index, offset_pages) in unmap_offsets.into_iter().enumerate()" in smoke
+    assert "let expected_reclaimed = target.level_count.saturating_sub(1)" in smoke
+    assert "committed" in smoke and "data_base" in smoke
     assert "mov cr3" not in smoke.lower()
-    assert not re.search(r"\binvlpg\b|\binvpcid\b", smoke, re.IGNORECASE)
+    assert not re.search(r"\\binvlpg\\b|\\binvpcid\\b", smoke, re.IGNORECASE)
     assert "serial_allocator_inactive_mapping_ready" in entry
     assert "serial_allocator_inactive_user_permissions_ready" in entry
     assert "call page_allocator_inactive_mapping_smoke" in entry
@@ -2408,6 +2304,298 @@ def test_rust_inactive_root_smoke_transaction_and_rollback() -> None:
     print("Rust inactive-root smoke: identity/WB verification, registry zeroing, registration and rollback passed.")
 
 
+
+def test_rust_inactive_mapping_smoke_maps_verifies_unmaps_and_reclaims_tables() -> None:
+    """Run the Rust mapping smoke against live allocator and access ledgers."""
+    library = load_rust_harness()
+    assert library is not None, "the Rust host harness requires the pinned Rust toolchain"
+
+    class FreeRange(ctypes.Structure):
+        _fields_ = [("base", ctypes.c_uint64), ("pages", ctypes.c_uint64)]
+    class OwnerRange(ctypes.Structure):
+        _fields_ = [
+            ("base", ctypes.c_uint64), ("pages", ctypes.c_uint64),
+            ("owner", ctypes.c_uint32), ("flags", ctypes.c_uint32),
+        ]
+    class AllocatorInfo(ctypes.Structure):
+        _fields_ = [
+            ("flags", ctypes.c_uint32), ("last_error", ctypes.c_uint32),
+            ("free_count", ctypes.c_uint32), ("free_capacity", ctypes.c_uint32),
+            ("owner_count", ctypes.c_uint32), ("owner_capacity", ctypes.c_uint32),
+            ("total_pages", ctypes.c_uint64), ("free_pages", ctypes.c_uint64),
+            ("owned_pages", ctypes.c_uint64), ("free", ctypes.c_uint64),
+            ("owners", ctypes.c_uint64), ("generation", ctypes.c_uint64),
+        ]
+    class PagingInfo(ctypes.Structure):
+        _fields_ = [
+            ("flags", ctypes.c_uint32), ("last_error", ctypes.c_uint32),
+            ("cr0", ctypes.c_uint64), ("cr3", ctypes.c_uint64),
+            ("root", ctypes.c_uint64), ("cr4", ctypes.c_uint64),
+            ("efer", ctypes.c_uint64), ("physical_bits", ctypes.c_uint32),
+            ("virtual_bits", ctypes.c_uint32), ("levels", ctypes.c_uint32),
+            ("reserved", ctypes.c_uint32),
+        ]
+    class Resolver(ctypes.Structure):
+        _fields_ = [("boot_info", ctypes.c_uint64), ("paging_info", ctypes.c_uint64)]
+    class AccessMapping(ctypes.Structure):
+        _fields_ = [
+            ("virt", ctypes.c_uint64), ("phys", ctypes.c_uint64),
+            ("pages", ctypes.c_uint64), ("owner", ctypes.c_uint32),
+            ("flags", ctypes.c_uint32),
+        ]
+    class AccessInfo(ctypes.Structure):
+        _fields_ = [
+            ("flags", ctypes.c_uint32), ("error", ctypes.c_uint32),
+            ("count", ctypes.c_uint32), ("capacity", ctypes.c_uint32),
+            ("mappings", ctypes.c_uint64), ("generation", ctypes.c_uint64),
+            ("width", ctypes.c_uint32), ("reserved", ctypes.c_uint32),
+        ]
+    class SpaceInfo(ctypes.Structure):
+        _fields_ = [
+            ("flags", ctypes.c_uint32), ("error", ctypes.c_uint32),
+            ("root", ctypes.c_uint64), ("generation", ctypes.c_uint64),
+            ("count", ctypes.c_uint32), ("capacity", ctypes.c_uint32),
+            ("rows", ctypes.c_uint64), ("pcid", ctypes.c_uint32),
+            ("levels", ctypes.c_uint32), ("activation_generation", ctypes.c_uint64),
+            ("release_failures", ctypes.c_uint32), ("physical_bits", ctypes.c_uint32),
+        ]
+    class SpaceContext(ctypes.Structure):
+        _fields_ = [
+            ("target", ctypes.c_uint64), ("active", ctypes.c_uint64),
+            ("resolver", ctypes.c_uint64), ("resolver_cookie", ctypes.c_uint64),
+            ("table_owner", ctypes.c_uint64), ("table_cookie", ctypes.c_uint64),
+            ("target_owner", ctypes.c_uint64), ("target_cookie", ctypes.c_uint64),
+            ("lock", ctypes.c_uint64), ("flags", ctypes.c_uint32),
+            ("reserved", ctypes.c_uint32),
+        ]
+    class SpaceMapping(ctypes.Structure):
+        _fields_ = [
+            ("va", ctypes.c_uint64), ("pa", ctypes.c_uint64), ("pages", ctypes.c_uint64),
+            ("owner", ctypes.c_uint32), ("map_flags", ctypes.c_uint32),
+            ("flags", ctypes.c_uint32), ("reserved", ctypes.c_uint32),
+        ]
+    class RootSmokeContext(ctypes.Structure):
+        _fields_ = [
+            ("allocator", ctypes.c_uint64), ("access", ctypes.c_uint64),
+            ("active", ctypes.c_uint64), ("resolver", ctypes.c_uint64),
+            ("cache", ctypes.c_uint64), ("root_set", ctypes.c_uint64),
+            ("target", ctypes.c_uint64), ("descriptor", ctypes.c_uint64),
+            ("space_info", ctypes.c_uint64), ("space_context", ctypes.c_uint64),
+            ("mapping_storage", ctypes.c_uint64), ("mapping_capacity", ctypes.c_uint32),
+            ("flags", ctypes.c_uint32), ("reserved", ctypes.c_uint64),
+        ]
+    class MmioRegistryInfo(ctypes.Structure):
+        _fields_ = [
+            ("flags", ctypes.c_uint32), ("capacity", ctypes.c_uint32),
+            ("active_count", ctypes.c_uint32), ("lock", ctypes.c_uint32),
+            ("entries", ctypes.c_uint64), ("next_generation", ctypes.c_uint64),
+            ("reserved", ctypes.c_uint64),
+        ]
+    class MappingSmokeContext(ctypes.Structure):
+        _fields_ = [
+            ("root_context", ctypes.c_uint64), ("mmio", ctypes.c_uint64),
+            ("virtual_address", ctypes.c_uint64), ("flags", ctypes.c_uint32),
+            ("reserved", ctypes.c_uint32),
+        ]
+
+    assert ctypes.sizeof(AllocatorInfo) == 72
+    assert ctypes.sizeof(AccessMapping) == 32
+    assert ctypes.sizeof(AccessInfo) == 40
+    assert ctypes.sizeof(SpaceInfo) == 64
+    assert ctypes.sizeof(SpaceContext) == 80
+    assert ctypes.sizeof(SpaceMapping) == 40
+    assert ctypes.sizeof(RootSmokeContext) == 104
+    assert ctypes.sizeof(MmioRegistryInfo) == 40
+    assert ctypes.sizeof(MappingSmokeContext) == 32
+
+    smoke = library.page_allocator_inactive_mapping_smoke
+    smoke.argtypes = [ctypes.c_uint64]
+    smoke.restype = ctypes.c_uint32
+
+    def address_of(symbol: str) -> int:
+        return ctypes.cast(getattr(library, symbol), ctypes.c_void_p).value
+
+    host_if = ctypes.c_uint32.in_dll(library, "paging_smp_host_interrupts_enabled")
+    host_apic = ctypes.c_uint32.in_dll(library, "paging_smp_host_apic_id")
+    lock_available = ctypes.c_uint32.in_dll(library, "paging_guard_host_lock_available")
+    lock_owned = ctypes.c_uint32.in_dll(library, "paging_guard_host_lock_owned")
+    reclamation = ctypes.c_uint32.in_dll(library, "page_allocator_host_reclamation_allowed")
+    any_walk = ctypes.c_uint32.in_dll(library, "page_allocator_host_walk_any_present")
+    walk_status = ctypes.c_uint32.in_dll(library, "page_allocator_host_walk_status")
+    walk_size = ctypes.c_uint64.in_dll(library, "page_allocator_host_walk_page_size")
+    walk_leaf = ctypes.c_uint64.in_dll(library, "page_allocator_host_walk_leaf_entry")
+    walk_flags = ctypes.c_uint64.in_dll(library, "page_allocator_host_walk_effective_flags")
+    cache_status = ctypes.c_uint32.in_dll(library, "page_allocator_host_cache_policy_status")
+    target_info = ctypes.c_uint64.in_dll(library, "page_allocator_host_mapping_target_info")
+    leaf_count = ctypes.c_uint32.in_dll(library, "page_allocator_host_mapping_leaf_count")
+    plan_status = ctypes.c_uint32.in_dll(library, "page_allocator_host_mapping_plan_status")
+    commit_status = ctypes.c_uint32.in_dll(library, "page_allocator_host_mapping_commit_status")
+    register_status = ctypes.c_uint32.in_dll(library, "page_allocator_host_mapping_register_status")
+    unmap_status = ctypes.c_uint32.in_dll(library, "page_allocator_host_mapping_unmap_status")
+    plan_calls = ctypes.c_uint32.in_dll(library, "page_allocator_host_mapping_plan_calls")
+    commit_calls = ctypes.c_uint32.in_dll(library, "page_allocator_host_mapping_commit_calls")
+    register_calls = ctypes.c_uint32.in_dll(library, "page_allocator_host_mapping_register_calls")
+    unmap_calls = ctypes.c_uint32.in_dll(library, "page_allocator_host_mapping_unmap_calls")
+    data_base_scratch = ctypes.c_uint64.in_dll(library, "page_allocator_inactive_mapping_data_base")
+    global_lock = ctypes.c_uint64.in_dll(library, "paging_global_mutation_lock")
+
+    def reset_controls(target: PagingInfo) -> None:
+        host_if.value = 0
+        host_apic.value = 0
+        lock_available.value = 1
+        lock_owned.value = 0
+        reclamation.value = 1
+        any_walk.value = 1
+        walk_status.value = 0
+        walk_size.value = PAGE_SIZE
+        walk_leaf.value = 3
+        walk_flags.value = 3
+        cache_status.value = 0
+        target_info.value = ctypes.addressof(target)
+        leaf_count.value = 0
+        plan_status.value = 0
+        commit_status.value = 0
+        register_status.value = 0
+        unmap_status.value = 0
+        plan_calls.value = 0
+        commit_calls.value = 0
+        register_calls.value = 0
+        unmap_calls.value = 0
+        data_base_scratch.value = 0
+
+    def fixture():
+        memory = mmap.mmap(-1, PAGE_SIZE * 32)
+        physical = ctypes.addressof(ctypes.c_char.from_buffer(memory))
+        free = (FreeRange * 4)(FreeRange(physical + PAGE_SIZE, 31))
+        owners = (OwnerRange * 8)(OwnerRange(physical, 1, 2, 1))
+        allocator = AllocatorInfo(
+            flags=1, free_count=1, free_capacity=4,
+            owner_count=1, owner_capacity=8, total_pages=32,
+            free_pages=31, owned_pages=1,
+            free=ctypes.addressof(free), owners=ctypes.addressof(owners),
+            generation=1,
+        )
+        access_rows = (AccessMapping * 16)()
+        access = AccessInfo(
+            flags=0, capacity=16, mappings=ctypes.addressof(access_rows),
+        )
+        active = PagingInfo(
+            flags=1, cr0=0x80000033, cr3=0x1000, root=0x1000,
+            cr4=0x20, efer=0x500, physical_bits=52, virtual_bits=48, levels=4,
+        )
+        target = PagingInfo(
+            flags=1 | (1 << 1), cr0=0x80000033, cr3=physical, root=physical,
+            cr4=0x20, efer=0x500, physical_bits=52, virtual_bits=48, levels=4,
+        )
+        resolver = Resolver(boot_info=0x8000, paging_info=ctypes.addressof(active))
+        cache = (ctypes.c_uint64 * 19)()
+        ctypes.c_uint32.from_address(ctypes.addressof(cache)).value = 1 | 2 | 8
+        ctypes.c_uint32.from_address(ctypes.addressof(cache) + 8).value = 52
+        access_pointer = ctypes.addressof(access)
+        active_pointer = ctypes.addressof(active)
+        target_pointer = ctypes.addressof(target)
+        allocator_pointer = ctypes.addressof(allocator)
+        space_rows = (SpaceMapping * 8)()
+        space = SpaceInfo(
+            flags=1 | (1 << 3), root=physical, generation=1,
+            count=0, capacity=8, rows=ctypes.addressof(space_rows),
+            pcid=0, levels=4, physical_bits=52,
+        )
+        space_context = SpaceContext(
+            target=target_pointer, active=active_pointer,
+            resolver=1, resolver_cookie=ctypes.addressof(resolver),
+            table_owner=address_of("page_allocator_validate_table_owner"),
+            table_cookie=allocator_pointer,
+            target_owner=address_of("page_allocator_validate_mapping_owner"),
+            target_cookie=allocator_pointer,
+            lock=ctypes.addressof(global_lock), flags=1,
+        )
+        root_context = RootSmokeContext(
+            allocator=allocator_pointer, access=access_pointer,
+            active=active_pointer, resolver=ctypes.addressof(resolver),
+            cache=ctypes.addressof(cache), root_set=0,
+            target=target_pointer, descriptor=0,
+            space_info=ctypes.addressof(space),
+            space_context=ctypes.addressof(space_context),
+            mapping_storage=ctypes.addressof(space_rows), mapping_capacity=8,
+            flags=1,
+        )
+        mmio_rows = (ctypes.c_uint64 * 24)()
+        mmio = MmioRegistryInfo(
+            flags=1, capacity=4, active_count=0,
+            entries=ctypes.addressof(mmio_rows), next_generation=1,
+        )
+        smoke_context = MappingSmokeContext(
+            root_context=ctypes.addressof(root_context),
+            mmio=ctypes.addressof(mmio),
+            virtual_address=0x40000000,
+            flags=1,
+        )
+        return {
+            "memory":memory, "physical":physical, "free":free, "owners":owners,
+            "allocator":allocator, "access_rows":access_rows, "access":access,
+            "active":active, "target":target, "resolver":resolver, "cache":cache,
+            "space_rows":space_rows, "space":space, "space_context":space_context,
+            "root_context":root_context, "mmio_rows":mmio_rows, "mmio":mmio,
+            "smoke_context":smoke_context,
+        }
+
+    # Full path: allocate four data pages; build and register RX and RW+NX
+    # ranges; verify the hole and all leaves; then unmap every page and release
+    # the now-empty intermediate-table chain without releasing caller data.
+    world = fixture()
+    reset_controls(world["target"])
+    assert smoke(ctypes.addressof(world["smoke_context"])) == 0
+    assert (world["space"].count, world["space"].generation,
+            world["space"].release_failures) == (0, 7, 0)
+    assert leaf_count.value == 0
+    assert (plan_calls.value, commit_calls.value, register_calls.value, unmap_calls.value) == (4, 4, 2, 4)
+    assert (world["allocator"].free_pages, world["allocator"].owned_pages,
+            world["allocator"].total_pages, world["allocator"].generation) == (27, 5, 32, 8)
+    assert world["allocator"].owner_count == 2
+    assert (world["owners"][0].base, world["owners"][0].pages, world["owners"][0].owner) == (
+        world["physical"], 1, 2,
+    )
+    assert (world["owners"][1].base, world["owners"][1].pages, world["owners"][1].owner) == (
+        world["physical"] + PAGE_SIZE, 4, 5,
+    )
+    assert (world["free"][0].base, world["free"][0].pages) == (
+        world["physical"] + 5 * PAGE_SIZE, 27,
+    )
+    assert (world["access"].count, world["access"].generation) == (5, world["allocator"].generation)
+    assert data_base_scratch.value == world["physical"] + PAGE_SIZE
+    assert lock_owned.value == 0
+
+    # A failure on the first unmap happens after mappings are committed and
+    # registered. The failure refresh must preserve every still-owned page.
+    post_commit = fixture()
+    reset_controls(post_commit["target"])
+    unmap_status.value = 33
+    assert smoke(ctypes.addressof(post_commit["smoke_context"])) == 33
+    assert (post_commit["space"].count, post_commit["space"].generation) == (2, 3)
+    assert leaf_count.value == 4
+    assert (post_commit["allocator"].free_pages, post_commit["allocator"].owned_pages,
+            post_commit["allocator"].owner_count, post_commit["allocator"].generation) == (24, 8, 5, 5)
+    assert post_commit["access"].count == 8
+    assert data_base_scratch.value == 0
+    assert lock_owned.value == 0
+
+    # A planner failure before the first table is published returns the
+    # temporary data extent, then refreshes the registry to the root page only.
+    pre_commit = fixture()
+    reset_controls(pre_commit["target"])
+    plan_status.value = 13
+    assert smoke(ctypes.addressof(pre_commit["smoke_context"])) == 13
+    assert (pre_commit["allocator"].free_pages, pre_commit["allocator"].owned_pages,
+            pre_commit["allocator"].owner_count, pre_commit["allocator"].generation) == (31, 1, 1, 3)
+    assert (pre_commit["space"].count, pre_commit["space"].generation, leaf_count.value) == (0, 1, 0)
+    assert pre_commit["access"].count == 1
+    assert data_base_scratch.value == 0
+    assert lock_owned.value == 0
+
+    print("Rust inactive-mapping smoke: RX/RW+NX mappings, target walks, hole, four unmaps, table reclamation and failure ownership passed.")
+
+
 def main() -> None:
     test_inactive_root_smoke_contract()
     test_checked_table_walk_call_abi()
@@ -2424,6 +2612,7 @@ def main() -> None:
     test_rust_allocator_release_transaction()
     test_rust_allocator_runtime_smoke_round_trip()
     test_rust_inactive_root_smoke_transaction_and_rollback()
+    test_rust_inactive_mapping_smoke_maps_verifies_unmaps_and_reclaims_tables()
     test_rust_writable_identity_alias_resolver()
 
     assert "EXTERN page_allocator_claim" in PAGE_ALLOCATOR_ASM
