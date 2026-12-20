@@ -1928,6 +1928,34 @@ class SnapshotMutationFixture(SnapshotNamesFixture):
                 bytes(self.saved), bytes(self.free), bytes(self.dirty))
 
 
+class SnapshotPathFixture(SnapshotMutationFixture):
+    def setUp(self):
+        super().setUp()
+        self.state.value = 1
+        self.failed = self.record(c.c_uint8, "ext4_writeback_failed")
+        self.mode = self.record(c.c_uint32, "ext4_root_mode")
+        self.mode.value = 0o040755
+        self.plan = self.record(c.c_ubyte * 848, "kernel_elf64_test_plan")
+        self.cwd = self.record(c.c_uint64, "kernel_user_cwd_node")
+        self.ids = self.record(c.c_uint32 * 6, "kernel_user_ids")
+        self.record(c.c_uint64, "kernel_user_test_permitted_caps")
+        self.fds = self.record(c.c_ubyte * 1024, "kernel_user_fd_xor")
+        self.files = self.record(c.c_ubyte * (8 * 32), "kernel_user_ext4_files")
+        self.trailing = c.c_uint8.in_dll(self.lib, "ext4_create_trailing")
+
+    def map_segments(self, *spans):
+        # ELF64_LOAD_PLAN and its 48-byte PT_LOAD records.
+        struct.pack_into("<II", self.plan, 16, len(spans), 1)
+        for index, (address, length, flags) in enumerate(spans):
+            struct.pack_into("<QQQQIIQ", self.plan, 80 + 48 * index,
+                             0, address, length, length, flags, 0, 1)
+
+    def paths(self, *names):
+        self.user_paths = [c.create_string_buffer(name) for name in names]
+        self.map_segments(*((c.addressof(buf), c.sizeof(buf), 4) for buf in self.user_paths))
+        return tuple(c.addressof(buf) for buf in self.user_paths)
+
+
 class SnapshotRemovalTests(SnapshotMutationFixture):
     @classmethod
     def setUpClass(cls):

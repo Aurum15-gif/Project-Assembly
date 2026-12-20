@@ -74,7 +74,9 @@ EXTERN ext4_inode_checksum
 EXTERN ext4_group0_checksum
 EXTERN ext4_read_inode_record
 EXTERN ext4_user_read_range
-EXTERN ext4_read_uses_disk
+EXTERN ext4_root_path_lookup
+EXTERN ext4_root_mode
+EXTERN ext4_path_buffer
 EXTERN ext4_user_validate_directory
 EXTERN ext4_user_directory_record
 EXTERN ext4_user_canonical_entry
@@ -8347,248 +8349,6 @@ ext4_read_hello:
 .hello_fail_9:
     mov eax, 0xE409
     add rsp, 8
-    ret
-
-; ext4_root_path_lookup(RDI=user path, ESI=signed dirfd, EDX=1 to follow a
-; final symlink) resolves through the M395 snapshot (M397). RAX=snapshot row
-; with EDX=0; EDX=1 means malformed ext4 directory data (-EIO); EDX=2 means
-; RAX already holds -errno. Absolute paths ignore dirfd. Directory fds
-; still name only the root, so relative paths start there.
-ext4_root_path_lookup:
-    ; Five pushes preserve callee-saved registers and align nested calls.
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    mov ebx, edx
-    mov r13, rdi
-    movsxd r15, esi
-    xor r14d, r14d
-.ext4_path_scan:
-    cmp r14d, LINUX_PATH_MAX
-    jae .ext4_path_toolong
-    lea rdi, [r13 + r14]
-    cmp rdi, r13
-    jb .ext4_path_fault
-    mov esi, 1
-    call kernel_user_range_readable
-    test eax, eax
-    jz .ext4_path_fault
-    cmp byte [r13 + r14], 0
-    je .ext4_path_ready
-    inc r14d
-    jmp .ext4_path_scan
-.ext4_path_ready:
-    test r14d, r14d
-    jz .ext4_path_enoent
-    cmp dword [rel ext4_root_mode], 0
-    je .ext4_path_enoent
-    cmp dword [rel ext4_namespace + EXT4_NAMESPACE.count], 0
-    je .ext4_path_enoent
-    lea r12, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
-    cmp byte [r13], '/'
-    je .ext4_path_walk
-    cmp r15, LINUX_AT_FDCWD
-    jne .ext4_path_dirfd
-    mov rax, [rel kernel_user_cwd_node]
-    test rax, rax
-    cmovnz r12, rax
-    jmp .ext4_path_walk
-.ext4_path_dirfd:
-    mov rdi, r15
-    call kernel_user_fd_state
-    test eax, eax
-    jz .ext4_path_ebadf
-    and eax, LINUX_FD_TYPE_MASK
-    test eax, LINUX_FD_EXT4_READ
-    jnz .ext4_path_enotdir
-    test eax, LINUX_FD_EVENTFD
-    jnz .ext4_path_enotdir
-    test eax, LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
-    jnz .ext4_path_enotdir
-    test eax, LINUX_FD_EXT4_DIR
-    jz .ext4_path_enotdir
-    and eax, LINUX_FD_EXT4_DIR_INDEX_MASK
-    imul eax, eax, LINUX_EXT4_FD_SIZE
-    lea rcx, [rel kernel_user_ext4_files]
-    add rcx, rax
-    cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 1
-    jne .ext4_path_ebadf
-    mov r12, [rcx + LINUX_EXT4_FD_DIR_NODE]
-.ext4_path_walk:
-    cmp dword [rel ext4_namespace + EXT4_NAMESPACE.count], 0
-    je .ext4_path_enoent
-    lea rdi, [rel ext4_path_buffer]
-    mov rsi, r13
-    lea ecx, [r14 + 1]
-    cld
-    rep movsb
-    ; Parent lookup for creation: preserve the final name separately.
-    test ebx, 2
-    jz .ext4_path_resolve
-    lea r8, [rel ext4_path_buffer]
-    mov ecx, r14d
-    mov byte [rel ext4_create_trailing], 0
-    test ebx, 4                       ; mkdir accepts trailing separators
-    jz .ext4_path_no_trim
-.ext4_path_trim:
-    test ecx, ecx
-    jz .ext4_path_exists
-    cmp byte [r8 + rcx - 1], '/'
-    jne .ext4_path_trimmed
-    mov byte [rel ext4_create_trailing], 1
-    dec ecx
-    jmp .ext4_path_trim
-.ext4_path_trimmed:
-    mov r14d, ecx
-    mov byte [r8 + rcx], 0
-.ext4_path_no_trim:
-    cmp byte [r8 + rcx - 1], '/'
-    je .ext4_path_enoent
-.ext4_path_basename:
-    test ecx, ecx
-    jz .ext4_path_name
-    cmp byte [r8 + rcx - 1], '/'
-    je .ext4_path_name
-    dec ecx
-    jmp .ext4_path_basename
-.ext4_path_name:
-    mov r9d, r14d
-    sub r9d, ecx
-    cmp r9d, 255
-    ja .ext4_path_toolong
-    mov [rel ext4_create_name_length], r9d
-    mov r10d, ecx
-    lea rsi, [r8 + rcx]
-    lea rdi, [rel ext4_create_name]
-    lea ecx, [r9 + 1]
-    rep movsb
-    test r10d, r10d
-    jnz .ext4_path_parent_prefix
-    mov word [r8], '.'
-    jmp .ext4_path_parent_ready
-.ext4_path_parent_prefix:
-    mov byte [r8 + r10], 0
-.ext4_path_parent_ready:
-    or ebx, 1
-.ext4_path_resolve:
-    sub rsp, 16
-    ; The entire user path is already private. Clean walks may stream
-    ; directory blocks, including unbacked originals in mixed namespaces,
-    ; but never access user memory under the kernel root.
-    xor r15d, r15d
-    movzx edi, byte [rel kernel_user_snapshot_dirty]
-    movzx esi, byte [rel ext4_writeback_failed]
-    call ext4_read_uses_disk
-    test eax, eax
-    jnz .ext4_path_clean
-    mov r15d, 64                    ; mixed I/O, complete metadata table
-    cmp byte [rel ext4_namespace_sparse], 0
-    je .ext4_path_switch
-    mov r15d, 160                   ; mixed I/O plus regular/directory/symlink discovery
-    jmp .ext4_path_switch
-.ext4_path_clean:
-    mov r15d, 176                   ; clean disk lookup plus all metadata discovery
-.ext4_path_switch:
-    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
-    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical]
-    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
-    lea rcx, [rel inactive_root_smoke_space_info]
-    mov r8, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
-    call paging_root_set_switch_active_root
-    test eax, eax
-    jnz kernel_halt
-.ext4_path_walk_ready:
-    lea rax, [rel ext4_node_permission]
-    mov [rsp], rax                  ; seventh argument: search callback
-    lea rdi, [rel ext4_namespace]
-    mov rsi, r12
-    lea rdx, [rel ext4_path_buffer]
-    mov ecx, ebx
-    and ecx, 9                      ; follow and real-ID flags
-    or ecx, 4                       ; enforce search
-    or ecx, r15d                    ; stream clean directory blocks
-    lea r8, [rel ext4_path_scratch]
-    lea r9, [rsp + 8]
-    call ext4_namespace_lookup
-    mov r13d, eax
-    mov r12, [rsp + 8]
-    test r15d, r15d
-    jz .ext4_path_walk_done
-    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
-    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_physical]
-    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
-    mov rcx, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
-    lea r8, [rel inactive_root_smoke_space_info]
-    call paging_root_set_switch_active_root
-    test eax, eax
-    jnz kernel_halt
-.ext4_path_walk_done:
-    mov eax, r13d
-    add rsp, 16
-    cmp eax, LINUX_EIO
-    je .ext4_path_corrupt
-    test eax, eax
-    jnz .ext4_path_errno
-    ; Parent lookup removes the basename; check its containing directory
-    ; explicitly before a caller searches or modifies that entry.
-    test ebx, 2
-    jz .ext4_path_success
-    cmp dword [r12 + EXT4_NODE.kind], 2
-    jne .ext4_path_enotdir
-    mov rdi, r12
-    mov esi, 1
-    xor edx, edx
-    test ebx, 8
-    setnz dl
-    call ext4_node_permission
-    neg eax
-    cmp eax, LINUX_EIO
-    je .ext4_path_corrupt
-    test eax, eax
-    jnz .ext4_path_errno
-.ext4_path_success:
-    mov rax, r12
-    xor edx, edx
-    jmp .ext4_path_done
-.ext4_path_errno:
-    neg rax
-    mov edx, 2
-    jmp .ext4_path_done
-.ext4_path_corrupt:
-    xor eax, eax
-    mov edx, 1
-    jmp .ext4_path_done
-.ext4_path_toolong:
-    mov rax, -LINUX_ENAMETOOLONG
-    mov edx, 2
-    jmp .ext4_path_done
-.ext4_path_fault:
-    mov rax, -LINUX_EFAULT
-    mov edx, 2
-    jmp .ext4_path_done
-.ext4_path_ebadf:
-    mov rax, -LINUX_EBADF
-    mov edx, 2
-    jmp .ext4_path_done
-.ext4_path_enotdir:
-    mov rax, -LINUX_ENOTDIR
-    mov edx, 2
-    jmp .ext4_path_done
-.ext4_path_exists:
-    mov rax, -LINUX_EEXIST
-    mov edx, 2
-    jmp .ext4_path_done
-.ext4_path_enoent:
-    mov rax, -LINUX_ENOENT
-    mov edx, 2
-.ext4_path_done:
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
     ret
 
 ; Insert an additional name for an existing non-directory inode.
@@ -19917,8 +19677,6 @@ alignb 8
 global ext4_namespace
 ext4_namespace:
     resb EXT4_NAMESPACE_size
-ext4_path_buffer:
-    resb LINUX_PATH_MAX
 ext4_symlink_target:
     resb LINUX_PATH_MAX
 alignb 4
@@ -19999,8 +19757,6 @@ ext4_file_nlink:
 alignb 8
 ext4_file_blocks:
     resq 1
-ext4_root_mode:
-    resd 1
 ext4_root_mode_pending:
     resd 1
 ext4_root_uid:

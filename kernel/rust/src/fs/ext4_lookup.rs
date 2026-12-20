@@ -12,16 +12,16 @@ use super::ext4_rows::{
     NAMESPACE_COUNT, NAMESPACE_NODES,
 };
 
-const PATH_MAX: usize = 4096;
-const NAME_MAX: usize = 255;
+pub(super) const PATH_MAX: usize = 4096;
+pub(super) const NAME_MAX: usize = 255;
 const SYMLINK_MAX: u32 = 40;
 const FLAGS_VALID: u32 = 253;
-const FLAG_FOLLOW_FINAL: u32 = 1;
-const FLAG_SEARCH_PERMISSION: u32 = 4;
-const FLAG_REAL_IDS: u32 = 8;
-const FLAG_CLEAN_DISK: u32 = 16;
+pub(super) const FLAG_FOLLOW_FINAL: u32 = 1;
+pub(super) const FLAG_SEARCH_PERMISSION: u32 = 4;
+pub(super) const FLAG_REAL_IDS: u32 = 8;
+pub(super) const FLAG_CLEAN_DISK: u32 = 16;
 const FLAG_MIXED: u32 = 32;
-const FLAG_DISK_IO: u32 = 64;
+pub(super) const FLAG_DISK_IO: u32 = 64;
 const FLAG_DEMAND: u32 = 128;
 #[cfg(not(test))]
 pub(super) const PRIVATE_DEMAND_FLAGS: u32 = FLAG_MIXED | FLAG_DEMAND;

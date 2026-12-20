@@ -592,8 +592,8 @@ extern "C" {
     static mut ext4_reclaim_protected: [u8; MAX_NODES as usize];
     pub(super) static mut kernel_user_snapshot_dirty: u8;
     pub(super) static mut ext4_snapshot_dirty_rows: [u8; MAX_NODES as usize];
-    static mut kernel_user_cwd_node: u64;
-    static mut kernel_user_ext4_files: [u8; 8 * 32];
+    pub(super) static mut kernel_user_cwd_node: u64;
+    pub(super) static mut kernel_user_ext4_files: [u8; 8 * 32];
 }
 
 pub(super) fn row_index(nodes: u64, pointer: u64) -> Option<usize> {

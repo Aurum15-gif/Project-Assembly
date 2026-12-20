@@ -199,27 +199,36 @@ fn user_range_has_permission(
     length: u64,
     permission: u32,
 ) -> bool {
-    let Some(range_end) = address.checked_add(length) else {
-        return false;
-    };
+    permitted_segment_end(plan, address, length, permission).is_some()
+}
+
+/// End of the first eligible segment covering the complete requested range.
+fn permitted_segment_end(
+    plan: &LoadPlan, address: u64, length: u64, permission: u32,
+) -> Option<u64> {
+    let range_end = address.checked_add(length)?;
     if plan.flags != PLAN_FLAG_VALID || plan.segment_count as usize > MAX_LOAD_SEGMENTS {
-        return false;
+        return None;
     }
-    let Some(segments) = plan.segments.get(..plan.segment_count as usize) else {
-        return false;
-    };
-    for segment in segments {
+    for segment in plan.segments.get(..plan.segment_count as usize)? {
         if segment.flags & permission == 0 || address < segment.virtual_address {
             continue;
         }
-        let Some(segment_end) = segment.virtual_address.checked_add(segment.memory_size) else {
-            return false;
-        };
+        let segment_end = segment.virtual_address.checked_add(segment.memory_size)?;
         if range_end <= segment_end {
-            return true;
+            return Some(segment_end);
         }
     }
-    false
+    None
+}
+
+/// Consecutive readable bytes starting at this address in one segment.
+/// String scans can recheck at each boundary without reading past a NUL.
+#[cfg(not(test))]
+pub(crate) fn user_readable_span(address: u64) -> u64 {
+    // SAFETY: the BSP holds the validated process plan stable for the syscall.
+    let plan = unsafe { &*shared_plan_pointer() };
+    permitted_segment_end(plan, address, 1, PF_R).map_or(0, |end| end - address)
 }
 
 /// Preserve the RDI=user VA, RSI=length, EAX=boolean System V ABI.
