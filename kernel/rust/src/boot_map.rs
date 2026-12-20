@@ -6,12 +6,164 @@
 use core::mem::size_of;
 
 use crate::cache_policy::CachePolicyInfo;
+use crate::mm::records::PagingInfo;
 use crate::memory_info::{
     MemoryMapInfo, MemoryRange, MEMORY_MAP_FLAG_VALID, MEMORY_MAP_MAX_RANGES,
     MEMORY_RANGE_FLAG_VALID,
 };
 
 const PAGE_SIZE: u64 = 4096;
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct BootMapPlanInfo {
+    flags: u32,
+    last_error: u32,
+    range_count: u32,
+    range_capacity: u32,
+    level_count: u32,
+    reserved: u32,
+    ranges_pointer: u64,
+    total_pages: u64,
+    total_bytes: u64,
+    table_pages: u64,
+    kernel_pages: u64,
+    loader_pages: u64,
+    acpi_pages: u64,
+    framebuffer_pages: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct BootMapContext {
+    boot_info: u64,
+    memory_map_info: u64,
+    cache_policy_info: u64,
+    target_paging_info: u64,
+    direct_map_install_info: u64,
+    edit_context: u64,
+    commit_context: u64,
+    table_alloc_context: u64,
+    page_allocator_info: u64,
+    plan_info: u64,
+    install_info: u64,
+    install_lock: u64,
+    ranges_pointer: u64,
+    ranges_capacity: u32,
+    flags: u32,
+    reserved: u64,
+}
+
+const _: () = {
+    assert!(size_of::<BootMapPlanInfo>() == 88);
+    assert!(size_of::<BootMapContext>() == 120);
+};
+
+const BOOT_MAP_MAX_RANGES: u32 = MEMORY_MAP_MAX_RANGES + 8;
+const BOOT_MAP_ERROR_INPUT: u32 = 1;
+const BOOT_MAP_ERROR_CONTEXT: u32 = 2;
+const BOOT_MAP_ERROR_CANONICAL: u32 = 7;
+const BOOT_MAP_ERROR_OVERFLOW: u32 = 8;
+const BOOT_MAP_ERROR_CAPACITY: u32 = 9;
+
+fn is_canonical(address: u64, width: u32) -> bool {
+    let shift = 64 - width;
+    ((address << shift) as i64 >> shift) as u64 == address
+}
+
+/// Append one validated identity-mapping interval to the boot-map plan.
+///
+/// Only supervisor mappings with WRITE/NX and either WB index zero or UC
+/// index three are accepted. The target PagingInfo controls physical and
+/// virtual address-width validation.
+///
+/// # Safety
+/// context must point to a readable, aligned BootMapContext. Its referenced
+/// PagingInfo, BootMapPlanInfo and range array must remain resident and stable;
+/// the range array must be writable for ranges_capacity BootMapRange records.
+#[no_mangle]
+pub unsafe extern "sysv64" fn boot_map_emit_range(
+    context: u64,
+    base: u64,
+    length: u64,
+    map_flags: u32,
+    owner_id: u32,
+) -> u32 {
+    if context == 0 || context & 7 != 0 {
+        return BOOT_MAP_ERROR_INPUT;
+    }
+
+    if base & (PAGE_SIZE - 1) != 0
+        || length & (PAGE_SIZE - 1) != 0
+        || length == 0
+        || owner_id == 0
+    {
+        return BOOT_MAP_ERROR_INPUT;
+    }
+    let Some(end) = base.checked_add(length) else {
+        return BOOT_MAP_ERROR_OVERFLOW;
+    };
+
+    // SAFETY: The caller guarantees a readable, aligned context record.
+    let context = unsafe { &*(context as *const BootMapContext) };
+    if context.target_paging_info == 0 || context.target_paging_info & 7 != 0 {
+        return BOOT_MAP_ERROR_CONTEXT;
+    }
+
+    // SAFETY: The caller keeps the target paging record resident and stable.
+    let paging = unsafe { &*(context.target_paging_info as *const PagingInfo) };
+    let physical_bits = paging.physical_address_bits;
+    if !(32..=52).contains(&physical_bits)
+        || (base >> physical_bits) != 0
+        || ((end - 1) >> physical_bits) != 0
+    {
+        return BOOT_MAP_ERROR_CONTEXT;
+    }
+
+    let virtual_bits = paging.virtual_address_bits;
+    if !matches!(virtual_bits, 48 | 57) {
+        return BOOT_MAP_ERROR_CONTEXT;
+    }
+    if !is_canonical(base, virtual_bits) || !is_canonical(end - 1, virtual_bits) {
+        return BOOT_MAP_ERROR_CANONICAL;
+    }
+
+    if map_flags & !(PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_CACHE_MASK) != 0 {
+        return BOOT_MAP_ERROR_INPUT;
+    }
+    let cache_flags = map_flags & PAGING_MAP_FLAG_CACHE_MASK;
+    if cache_flags != 0 && cache_flags != PAGING_MAP_FLAG_CACHE_MASK {
+        return BOOT_MAP_ERROR_INPUT;
+    }
+
+    if context.plan_info == 0 || context.plan_info & 7 != 0
+        || context.ranges_pointer == 0 || context.ranges_pointer & 7 != 0
+    {
+        return BOOT_MAP_ERROR_CONTEXT;
+    }
+    // SAFETY: The caller keeps the plan record readable and writable.
+    let plan = unsafe { &mut *(context.plan_info as *mut BootMapPlanInfo) };
+    if plan.range_count >= context.ranges_capacity || plan.range_count >= BOOT_MAP_MAX_RANGES {
+        return BOOT_MAP_ERROR_CAPACITY;
+    }
+
+    let offset = u64::from(plan.range_count) * size_of::<BootMapRange>() as u64;
+    let Some(slot_address) = context.ranges_pointer.checked_add(offset) else {
+        return BOOT_MAP_ERROR_CONTEXT;
+    };
+    // SAFETY: range_count is below the caller-provided capacity, and the caller
+    // guarantees writable storage for the full range array.
+    unsafe {
+        (slot_address as *mut BootMapRange).write(BootMapRange {
+            base,
+            length,
+            map_flags,
+            owner_id,
+        });
+    }
+    plan.range_count += 1;
+    0
+}
 
 const CACHE_POLICY_ERROR_NOT_WB: u32 = 9;
 const CACHE_POLICY_FLAG_VALID: u32 = 1 << 0;
@@ -320,10 +472,90 @@ mod tests {
         MemoryMapInfo, MemoryRange, MEMORY_MAP_FLAG_PARTIAL, MEMORY_RANGE_FLAG_VALID,
     };
 
+    fn paging_width_switch(
+        _context: &mut BootMapContext,
+        _paging: &PagingInfo,
+        _plan: &mut BootMapPlanInfo,
+        _ranges: &mut [BootMapRange],
+    ) {
+        // The fixture has a 48-bit physical address width and 48-bit virtual
+        // width; keep the helper explicit so test setup documents that mode.
+    }
+
     unsafe fn read_diagnostic<T: Copy>(address: *const T) -> T {
         // SAFETY: This test is the only caller of the exported lookup and
         // serializes all reads and writes of its diagnostic cells.
         unsafe { address.read_volatile() }
+    }
+
+    #[test]
+    fn emit_range_validates_address_width_policy_and_capacity() {
+        let paging = PagingInfo {
+            physical_address_bits: 48,
+            virtual_address_bits: 48,
+            ..PagingInfo::default()
+        };
+        let mut plan = BootMapPlanInfo::default();
+        let mut ranges = [BootMapRange::default(); 2];
+        let mut context = BootMapContext {
+            target_paging_info: &paging as *const PagingInfo as u64,
+            plan_info: &mut plan as *mut BootMapPlanInfo as u64,
+            ranges_pointer: ranges.as_mut_ptr() as u64,
+            ranges_capacity: ranges.len() as u32,
+            ..BootMapContext::default()
+        };
+        let context_ptr = &mut context as *mut BootMapContext as u64;
+        let flags = PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX;
+        assert_eq!(
+            unsafe { boot_map_emit_range(context_ptr, 0x2000, PAGE_SIZE, flags, 0x4B54_4558) },
+            0
+        );
+        assert_eq!(plan.range_count, 1);
+        assert_eq!(
+            ranges[0],
+            BootMapRange {
+                base: 0x2000,
+                length: PAGE_SIZE,
+                map_flags: flags,
+                owner_id: 0x4B54_4558,
+            }
+        );
+
+        assert_eq!(
+            unsafe { boot_map_emit_range(context_ptr, 0x2001, PAGE_SIZE, flags, 1) },
+            BOOT_MAP_ERROR_INPUT
+        );
+        assert_eq!(
+            unsafe { boot_map_emit_range(context_ptr, 0x3000, 0, flags, 1) },
+            BOOT_MAP_ERROR_INPUT
+        );
+        assert_eq!(
+            unsafe { boot_map_emit_range(context_ptr, 0x1000, PAGE_SIZE, flags, 0) },
+            BOOT_MAP_ERROR_INPUT
+        );
+        assert_eq!(
+            unsafe { boot_map_emit_range(context_ptr, u64::MAX - 0xFFF, 2 * PAGE_SIZE, flags, 1) },
+            BOOT_MAP_ERROR_OVERFLOW
+        );
+        assert_eq!(
+            unsafe { boot_map_emit_range(context_ptr, 0x4000, PAGE_SIZE, flags | (1 << 1), 1) },
+            BOOT_MAP_ERROR_INPUT
+        );
+        assert_eq!(
+            unsafe { boot_map_emit_range(context_ptr, 0x4000, PAGE_SIZE, flags | PAGING_MAP_FLAG_PWT, 1) },
+            BOOT_MAP_ERROR_INPUT
+        );
+        assert_eq!(
+            unsafe { boot_map_emit_range(context_ptr, 1 << 48, PAGE_SIZE, flags, 1) },
+            BOOT_MAP_ERROR_CONTEXT
+        );
+
+        paging_width_switch(&mut context, &paging, &mut plan, &mut ranges);
+        plan.range_count = ranges.len() as u32;
+        assert_eq!(
+            unsafe { boot_map_emit_range(context_ptr, 0x4000, PAGE_SIZE, flags, 1) },
+            BOOT_MAP_ERROR_CAPACITY
+        );
     }
 
     #[test]
