@@ -357,6 +357,7 @@ mod tests {
         assert_eq!(unsafe { kernel_elf64_phdr_address(image.as_ptr(), &plan, u32::MAX) }, 0x40_0040);
         assert_eq!(unsafe { kernel_elf64_phdr_address(core::ptr::null(), &plan, 2) }, 0);
     }
+
     #[test]
     fn initial_break_uses_only_leading_image_segments_and_rounds_up() {
         let mut plan = LoadPlan::default();
