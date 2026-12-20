@@ -60,6 +60,7 @@ EXTERN boot_map_ranges_overlap
 EXTERN boot_map_plan_clear_outputs
 EXTERN boot_map_plan_validate_target
 EXTERN boot_map_emit_ap_trampoline
+EXTERN boot_map_emit_acpi_ranges
 
 EXTERN boot_map_require_wb
 
@@ -557,54 +558,12 @@ boot_map_plan_build:
 
 
 
-    ; Map complete ACPI Reclaim/NVS descriptor ranges read-only/NX so RSDP,
-    ; root tables, FADT/DSDT/SSDT, MADT, and FACS bytes remain addressable.
+    ; Rust enumerates and validates the ACPI Reclaim/NVS identity ranges.
     mov dword [rel boot_map_plan_failure_stage], 7
-    mov r13, [rbx + BOOT_MAP_CONTEXT.memory_map_info]
-    mov r14, [r13 + MEMORY_MAP_INFO.ranges_pointer]
-    mov r15d, [r13 + MEMORY_MAP_INFO.stored_count]
-    xor r12d, r12d
-.plan_acpi_loop:
-    cmp r12d, r15d
-    jae .plan_framebuffer
-    mov eax, r12d
-    imul rax, MEMORY_RANGE_size
-    lea rsi, [r14 + rax]
-    test dword [rsi + MEMORY_RANGE.flags], MEMORY_RANGE_FLAG_VALID
-    jz .plan_acpi_next
-    mov eax, [rsi + MEMORY_RANGE.type]
-    cmp eax, EFI_ACPI_RECLAIM_MEMORY
-    je .plan_acpi_type
-    cmp eax, EFI_ACPI_MEMORY_NVS
-    jne .plan_acpi_next
-.plan_acpi_type:
-    mov rdx, [rsi + MEMORY_RANGE.base]
-    mov rcx, [rsi + MEMORY_RANGE.length]
-    test rdx, 0xFFF
-    jnz .plan_descriptor
-    test rcx, 0xFFF
-    jnz .plan_descriptor
-    test rcx, rcx
-    jz .plan_descriptor
-    mov [rsp + 16], rdx
-    mov [rsp + 24], rcx
-    mov rdi, [rbx + BOOT_MAP_CONTEXT.cache_policy_info]
-    mov rsi, rdx
-    mov rdx, rcx
-    call boot_map_require_wb
-    test eax, eax
-    jnz .plan_cache
     mov rdi, rbx
-    mov rsi, [rsp + 16]
-    mov rdx, [rsp + 24]
-    mov ecx, PAGING_MAP_FLAG_NX
-    mov r8d, BOOT_MAP_OWNER_ACPI
-    call boot_map_emit_range
+    call boot_map_emit_acpi_ranges
     test eax, eax
     jnz .plan_helper_error
-.plan_acpi_next:
-    inc r12d
-    jmp .plan_acpi_loop
 
 .plan_framebuffer:
     mov dword [rel boot_map_plan_failure_stage], 8
