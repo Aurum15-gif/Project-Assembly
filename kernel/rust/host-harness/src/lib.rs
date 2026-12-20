@@ -38,6 +38,52 @@ pub mod bucket_delta;
 #[path = "../../src/mm/records.rs"]
 pub mod records;
 
+#[path = "../../src/memory_info.rs"]
+pub mod memory_info;
+
+#[path = "../../src/mm/records.rs"]
+pub mod paging_records;
+
+pub mod mm {
+    pub use crate::paging_records as records;
+}
+
+// The boot-map helper's production dependency on the live cache-policy
+// verifier is replaced by a deterministic host fixture.
+pub mod cache_policy {
+    use core::sync::atomic::{AtomicU32, Ordering};
+
+    #[repr(C, align(8))]
+    pub struct CachePolicyInfo {
+        pub flags: u32,
+    }
+
+    pub static HOST_WB_STATUS: AtomicU32 = AtomicU32::new(0);
+
+    pub unsafe extern "sysv64" fn cache_policy_range_is_wb(
+        _info: *const CachePolicyInfo,
+        _base: u64,
+        _length: u64,
+    ) -> u32 {
+        HOST_WB_STATUS.load(Ordering::Relaxed)
+    }
+}
+
+#[path = "../../src/boot_map.rs"]
+pub mod boot_map;
+
+#[no_mangle]
+pub extern "sysv64" fn boot_map_bucket_delta_host(
+    start: u64,
+    end: u64,
+    shift: u32,
+    previous_last: u64,
+    previous_valid: u32,
+) -> u64 {
+    boot_map::boot_map_bucket_delta(start, end, shift, previous_last, previous_valid).count
+}
+
+
 
 // The allocator-table callback is self-contained apart from the cookie layout
 // that production shares with the direct-map installer.
