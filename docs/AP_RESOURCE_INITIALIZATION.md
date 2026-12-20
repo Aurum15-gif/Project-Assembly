@@ -10,7 +10,9 @@ the already allocated AP stack and CPU-local physical extents.
 
 The API is called from BSP kernel startup, not from AP startup. INIT/SIPI delivery,
 AP admission, CR3 activation, TLB invalidation, and multicore execution remain
-disabled during initialization. Both initializer orchestration and the BSP runtime smoke are Rust. Guard
+disabled during initialization. Both initializer orchestration and the BSP runtime smoke are Rust, in
+`kernel/rust/src/cpu/ap_resources_initialize.rs` and
+`kernel/rust/src/cpu/ap_resources_runtime_smoke.rs`. Guard
 pages are not yet implemented.
 
 ## ABI and preconditions
