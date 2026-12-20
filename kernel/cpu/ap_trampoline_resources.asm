@@ -97,6 +97,7 @@ EXTERN ap_trampoline_resources_init_classify_registry_row
 EXTERN ap_trampoline_resources_init_registry_rows_fit
 EXTERN ap_trampoline_resources_init_derive_resource_extents
 EXTERN ap_trampoline_resources_init_validate_alias_disjoint
+EXTERN ap_trampoline_resources_init_validate_buffer_disjoint
 EXTERN page_access_init
 EXTERN page_access_register_verified
 EXTERN page_access_zero_owned
@@ -190,12 +191,18 @@ SECTION .text
 %endmacro
 
 %macro RI_BUFFER_DISJOINT_MAIN 2
-    RI_REQUIRE_DISJOINT rbx, AP_TRAMPOLINE_RESOURCE_RECORD_size, [rsp + %1], %2, .init_invalid
-    RI_REQUIRE_DISJOINT rbp, AP_TRAMPOLINE_REQUEST_size, [rsp + %1], %2, .init_invalid
-    RI_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_MAP_TRANSACTION_size, [rsp + %1], %2, .init_invalid
-    RI_REQUIRE_DISJOINT r13, AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_size, [rsp + %1], %2, .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + %1], %2, rsp, (RI_LOCAL_FRAME_SIZE + 56), .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + %1], %2, [rsp + RI_LOCAL_CALL_STACK_BASE], [rsp + RI_LOCAL_CALL_STACK_BYTES], .init_invalid
+    mov rdi, [rsp + %1]
+    mov rsi, %2
+    mov rdx, rsp
+    mov rcx, rbx
+    mov r8, rbp
+    mov r9, r12
+    sub rsp, 16
+    mov [rsp], r13
+    call ap_trampoline_resources_init_validate_buffer_disjoint
+    add rsp, 16
+    test eax, eax
+    jz .init_invalid
 %endmacro
 
 %macro RI_ARRAY_DISJOINT_MAIN 2

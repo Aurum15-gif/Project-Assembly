@@ -449,6 +449,15 @@ class APResourceInitializeSourceTests(unittest.TestCase):
         self.assertIn("alias_range_disjointness_rejects_empty_and_overflowing_protected_extents", INIT_RUST)
         self.assertIn("pub unsafe extern \"sysv64\" fn ap_trampoline_resources_init_validate_alias_disjoint", INIT_RUST)
         self.assertIn("RI_LOCAL_TARGET_INFO", array_macro)
+        buffer_macro = ALLOC.split("%macro RI_BUFFER_DISJOINT_MAIN 2", 1)[1].split("%endmacro", 1)[0]
+        self.assertIn("call ap_trampoline_resources_init_validate_buffer_disjoint", buffer_macro)
+        self.assertNotIn("RI_REQUIRE_DISJOINT", buffer_macro)
+        buffer_policy = INIT_RUST.split("pub fn buffer_range_disjoint_from_protected", 1)[1].split(
+            "/// SysV64 adapter for the initializer", 1
+        )[0]
+        self.assertIn("alias_range_disjoint_from_protected", buffer_policy)
+        self.assertIn("buffer_range_disjointness_rejects_control_record_stack_and_frame_aliases", INIT_RUST)
+        self.assertIn("buffer_range_disjointness_rejects_empty_and_wrapping_candidates", INIT_RUST)
         self.assertEqual(body.count("RI_REGISTRY_ROW_CHECK RI_LOCAL_"), 2)
         self.assertLess(body.index("RI_REGISTRY_ROW_CHECK RI_LOCAL_STACK_COUNT"), first_register)
         verify_macro = ALLOC.split("%macro RI_VERIFY_EXTENT 4", 1)[1].split("%endmacro", 1)[0]
@@ -483,6 +492,7 @@ class APResourceInitializeSourceTests(unittest.TestCase):
         for token in ("RI_LOCAL_CALL_STACK_BASE", "RI_LOCAL_FRAME_FREE_RANGES",
                       "RI_LOCAL_FRAME_OWNERS", "RI_LOCAL_SPACE_MAPPINGS",
                       "RI_ALIAS_DISJOINT_MAIN", "ap_trampoline_resources_init_validate_alias_disjoint",
+                      "ap_trampoline_resources_init_validate_buffer_disjoint",
                       "RI_LOCAL_LOCAL_EXTENT_BYTES"):
             self.assertIn(token, body)
         self.assertIn("RI_ALIAS_DISJOINT_MAIN RI_LOCAL_LOCAL_ALIAS, RI_LOCAL_LOCAL_EXTENT_BYTES", body)

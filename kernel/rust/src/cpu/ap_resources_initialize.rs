@@ -411,6 +411,57 @@ pub fn alias_range_disjoint_from_protected(
     true
 }
 
+
+
+/// Validate a metadata buffer against the four control records, caller stack
+/// and initializer scratch frame. Empty and overflowing ranges are rejected.
+pub fn buffer_range_disjoint_from_protected(
+    candidate_base: u64,
+    candidate_bytes: u64,
+    protected: &[(u64, u64)],
+) -> bool {
+    alias_range_disjoint_from_protected(candidate_base, candidate_bytes, protected)
+}
+
+/// SysV64 adapter for the initializer's fixed metadata-buffer disjointness set.
+///
+/// # Safety
+/// frame and every referenced input record must remain live for this check.
+#[no_mangle]
+pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_buffer_disjoint(
+    candidate_base: u64,
+    candidate_bytes: u64,
+    frame: u64,
+    record: u64,
+    request: u64,
+    transaction: u64,
+    context: u64,
+) -> u32 {
+    if !valid_extent(frame, ALIAS_INIT_FRAME_SIZE, 16) {
+        return 0;
+    }
+
+    // SAFETY: frame is a live, aligned 448-byte initializer scratch record.
+    let protected = unsafe {
+        [
+            (record, ALIAS_RESOURCE_RECORD_SIZE),
+            (request, ALIAS_REQUEST_SIZE),
+            (transaction, ALIAS_MAP_TRANSACTION_SIZE),
+            (context, ALIAS_INIT_CONTEXT_SIZE),
+            (
+                read_u64(frame + alias_frame::CALL_STACK_BASE),
+                read_u64(frame + alias_frame::CALL_STACK_BYTES),
+            ),
+            (frame, ALIAS_INIT_FRAME_SIZE),
+        ]
+    };
+    u32::from(buffer_range_disjoint_from_protected(
+        candidate_base,
+        candidate_bytes,
+        &protected,
+    ))
+}
+
 /// Validate one candidate alias against the initializer's complete protected
 /// object set, including the caller's declared stack and local scratch frame.
 ///
@@ -650,6 +701,33 @@ mod tests {
 
         let overflowing = [(u64::MAX - 7, 16)];
         assert!(!alias_range_disjoint_from_protected(0x3000, 0x100, &overflowing));
+    }
+
+    #[test]
+    fn buffer_range_disjointness_rejects_control_record_stack_and_frame_aliases() {
+        let protected = [
+            (0x1000, ALIAS_RESOURCE_RECORD_SIZE),
+            (0x2000, ALIAS_REQUEST_SIZE),
+            (0x3000, ALIAS_MAP_TRANSACTION_SIZE),
+            (0x4000, ALIAS_INIT_CONTEXT_SIZE),
+            (0x5000, 0x1000),
+            (0x7000, ALIAS_INIT_FRAME_SIZE),
+        ];
+        assert!(buffer_range_disjoint_from_protected(0x9000, 0x100, &protected));
+        assert!(!buffer_range_disjoint_from_protected(0x1080, 0x100, &protected));
+        assert!(!buffer_range_disjoint_from_protected(0x2080, 0x100, &protected));
+        assert!(!buffer_range_disjoint_from_protected(0x3080, 0x100, &protected));
+        assert!(!buffer_range_disjoint_from_protected(0x4080, 0x100, &protected));
+        assert!(!buffer_range_disjoint_from_protected(0x5F00, 0x200, &protected));
+        assert!(!buffer_range_disjoint_from_protected(0x7080, 0x100, &protected));
+    }
+
+    #[test]
+    fn buffer_range_disjointness_rejects_empty_and_wrapping_candidates() {
+        let protected = [(0x1000, 0x100)];
+        assert!(!buffer_range_disjoint_from_protected(0x3000, 0, &protected));
+        assert!(!buffer_range_disjoint_from_protected(u64::MAX - 7, 16, &protected));
+        assert!(!buffer_range_disjoint_from_protected(0x3000, 0x100, &[(0x2000, 0)]));
     }
 
     fn valid_extent_inputs() -> ResourceExtentInputs {
