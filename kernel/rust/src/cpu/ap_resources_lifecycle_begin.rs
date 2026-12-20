@@ -1978,6 +1978,86 @@ fn allocated_resource_fields_valid(
 /// Lifecycle, resource record, allocator and owner-ledger storage must remain
 /// resident and stable for this synchronous check.
 #[cfg(not(test))]
+
+/// The dispatcher acquires the shared mutation lock only with IF clear.
+fn dispatch_interrupts_disabled(rflags: u64) -> bool {
+    rflags & (1 << 9) == 0
+}
+
+/// The dispatcher stack slot records whether this invocation owns the lock.
+fn dispatch_lock_flag_is_set(flag: u64) -> bool {
+    flag != 0
+}
+
+/// Acquire the shared paging mutation lock and publish ownership in the caller
+/// supplied dispatcher stack slot.
+///
+/// # Safety
+/// lock_flag_address must refer to a live writable 8-byte-aligned stack slot.
+#[cfg(not(test))]
+pub unsafe fn dispatch_try_acquire_lock(lock_flag_address: u64) -> u32 {
+    if lock_flag_address == 0
+        || lock_flag_address & 7 != 0
+        || lock_flag_address.checked_add(8).is_none()
+    {
+        return 0;
+    }
+
+    let rflags: u64;
+    // SAFETY: pushfq/pop read RFLAGS and balance the temporary stack use.
+    unsafe {
+        core::arch::asm!(
+            "pushfq",
+            "pop {}",
+            out(reg) rflags,
+        );
+    }
+    if !dispatch_interrupts_disabled(rflags) {
+        return 0;
+    }
+
+    // SAFETY: this is the existing BSP/IF=0 lock API; ownership is published
+    // only after its successful acquisition result.
+    unsafe {
+        extern "sysv64" {
+            fn paging_global_lock_try_acquire() -> u32;
+        }
+        if paging_global_lock_try_acquire() == 0 {
+            return 0;
+        }
+        core::ptr::write_volatile(lock_flag_address as *mut u64, 1);
+    }
+    1
+}
+
+/// Release the dispatcher-owned global lock exactly once.
+///
+/// # Safety
+/// lock_flag_address must refer to the same live stack slot supplied to acquire.
+#[cfg(not(test))]
+pub unsafe fn dispatch_release_lock(lock_flag_address: u64) -> u32 {
+    if lock_flag_address == 0
+        || lock_flag_address & 7 != 0
+        || lock_flag_address.checked_add(8).is_none()
+    {
+        return 0;
+    }
+
+    // SAFETY: caller owns a live stack slot of exactly eight bytes.
+    unsafe {
+        let flag = core::ptr::read_volatile(lock_flag_address as *const u64);
+        if !dispatch_lock_flag_is_set(flag) {
+            return 0;
+        }
+        core::ptr::write_volatile(lock_flag_address as *mut u64, 0);
+        extern "sysv64" {
+            fn paging_global_lock_release();
+        }
+        paging_global_lock_release();
+    }
+    1
+}
+
 pub unsafe fn verify_allocated_resource_ownership(
     lifecycle: u64,
     record_address: u64,
@@ -2672,7 +2752,7 @@ unsafe fn teardown_checked(lifecycle: u64, context: u64) -> Result<(), u32> {
 
 #[cfg(not(test))]
 mod kernel {
-    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_mapping_ledger_page, classify_release_extent, verify_destroyed_space_state, classify_teardown_status, verify_allocated_resource_ownership, verify_retiring_root_inventory, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions};
+    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_mapping_ledger_page, classify_release_extent, verify_destroyed_space_state, classify_teardown_status, verify_allocated_resource_ownership, dispatch_try_acquire_lock, dispatch_release_lock, verify_retiring_root_inventory, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions};
 
     /// Validate the concrete AP resource lifecycle dispatcher adapter bundle.
     ///
@@ -2898,6 +2978,30 @@ mod kernel {
     ) -> u32 {
         // SAFETY: the helper validates record extents before querying the allocator.
         unsafe { verify_allocated_resource_ownership(lifecycle, record) }
+    }
+
+    /// Acquire the dispatcher mutation lock with IF clear and publish its flag.
+    ///
+    /// # Safety
+    /// lock_flag_address must point to the live dispatcher stack lock slot.
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_dispatch_try_acquire_lock(
+        lock_flag_address: u64,
+    ) -> u32 {
+        // SAFETY: caller supplies the live dispatcher stack slot.
+        unsafe { dispatch_try_acquire_lock(lock_flag_address) }
+    }
+
+    /// Release the dispatcher mutation lock if this invocation owns it.
+    ///
+    /// # Safety
+    /// lock_flag_address must be the same live slot used for acquisition.
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_dispatch_release_lock(
+        lock_flag_address: u64,
+    ) -> u32 {
+        // SAFETY: caller supplies the live dispatcher stack slot.
+        unsafe { dispatch_release_lock(lock_flag_address) }
     }
 
     /// Verify the unique retiring root descriptor against its target space.
@@ -3779,6 +3883,18 @@ mod tests {
         }
     }
 
+
+
+    #[test]
+    fn dispatcher_lock_policy_requires_interrupts_disabled_and_tracks_ownership() {
+        assert!(dispatch_interrupts_disabled(0));
+        assert!(dispatch_interrupts_disabled(1 << 8));
+        assert!(!dispatch_interrupts_disabled(1 << 9));
+        assert!(!dispatch_interrupts_disabled((1 << 9) | (1 << 2)));
+        assert!(!dispatch_lock_flag_is_set(0));
+        assert!(dispatch_lock_flag_is_set(1));
+        assert!(dispatch_lock_flag_is_set(u64::MAX));
+    }
 
     #[test]
     fn allocated_resource_fields_accepts_matching_ready_record_and_disjoint_extents() {

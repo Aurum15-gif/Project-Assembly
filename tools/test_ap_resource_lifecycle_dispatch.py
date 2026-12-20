@@ -69,6 +69,17 @@ class LifecycleDispatcherContracts(unittest.TestCase):
         self.assertIn("lifecycle_dispatch_adapter_preflight_accepts_exact_callback_bundle", LIFECYCLE_RUST)
         self.assertIn("lifecycle_dispatch_adapter_preflight_rejects_cookie_phase_apic_and_child_mismatches", LIFECYCLE_RUST)
 
+    def test_dispatcher_lock_helpers_are_owned_by_rust(self):
+        self.assertIn("call ap_trampoline_resources_lifecycle_dispatch_try_acquire_lock", DISPATCH)
+        self.assertIn("call ap_trampoline_resources_lifecycle_dispatch_release_lock", DISPATCH)
+        self.assertNotIn("call paging_global_lock_try_acquire", DISPATCH)
+        self.assertNotIn("call paging_global_lock_release", DISPATCH)
+        self.assertIn("pushfq", LIFECYCLE_RUST)
+        self.assertIn("rflags & (1 << 9) == 0", LIFECYCLE_RUST)
+        self.assertIn("fn paging_global_lock_try_acquire", LIFECYCLE_RUST)
+        self.assertIn("fn paging_global_lock_release", LIFECYCLE_RUST)
+        self.assertIn("dispatcher_lock_policy_requires_interrupts_disabled_and_tracks_ownership", LIFECYCLE_RUST)
+
     def test_allocate_bind_and_initialize_use_existing_low_level_apis(self):
         for api in (
             "call ap_trampoline_resources_allocate",

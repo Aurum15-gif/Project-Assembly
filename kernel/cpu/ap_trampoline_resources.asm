@@ -64,6 +64,8 @@ EXTERN ap_trampoline_resources_lifecycle_verify_retiring_root_inventory
 EXTERN ap_trampoline_resources_lifecycle_verify_root_absent_inventory
 EXTERN ap_trampoline_resources_lifecycle_verify_destroyed_space_state
 EXTERN ap_trampoline_resources_lifecycle_classify_teardown_status
+EXTERN ap_trampoline_resources_lifecycle_dispatch_try_acquire_lock
+EXTERN ap_trampoline_resources_lifecycle_dispatch_release_lock
 EXTERN ap_trampoline_resources_lifecycle_verify_allocated_resource_ownership
 EXTERN ap_trampoline_resources_lifecycle_classify_release_extent
 EXTERN ap_trampoline_resources_lifecycle_advance
@@ -2183,31 +2185,18 @@ ap_trampoline_resources_lifecycle_dispatch:
 ; Helpers ------------------------------------------------------------------
 ; Local helpers are called with IF=0 and the dispatcher frame aligned.
 .life_dispatch_acquire:
-    sub rsp, 8                    ; helper entry is misaligned by the return address
-    pushfq
-    pop rax
-    test rax, 0x200
-    jnz .life_dispatch_acquire_no
-    call paging_global_lock_try_acquire
-    test eax, eax
-    jz .life_dispatch_acquire_no
-    mov qword [rsp + 40], 1       ; helper's aligned frame maps to outer [rsp+24]
-    mov eax, 1
-    add rsp, 8
-    ret
-.life_dispatch_acquire_no:
-    xor eax, eax
+    sub rsp, 8
+    lea rdi, [rsp + 40]          ; same outer [rsp + 24] ownership flag
+    call ap_trampoline_resources_lifecycle_dispatch_try_acquire_lock
     add rsp, 8
     ret
 .life_dispatch_release_lock:
     sub rsp, 8
-    cmp qword [rsp + 40], 0       ; helper's aligned frame maps to outer [rsp+24]
-    je .life_dispatch_release_lock_done
-    mov qword [rsp + 40], 0
-    call paging_global_lock_release
-.life_dispatch_release_lock_done:
+    lea rdi, [rsp + 40]          ; same outer [rsp + 24] ownership flag
+    call ap_trampoline_resources_lifecycle_dispatch_release_lock
     add rsp, 8
     ret
+
 .life_dispatch_verify_ledger_page:
     ; Preserve RSI (virtual page) and R11 (physical page) across the Rust call.
     push r11
