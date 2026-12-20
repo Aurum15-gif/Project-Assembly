@@ -3,7 +3,10 @@
 //! after the process root has been restored.
 
 use super::ext4_growth::{ext4_materialize_row, ext4_snapshot_resize, published_row, CACHE_BYTES};
-use super::ext4_rows::{kernel_symbol_pointer, node, r32, r64};
+use super::ext4_rows::{
+    ext4_namespace, ext4_read_original_range, ext4_writeback_failed, kernel_symbol_pointer,
+    kernel_user_snapshot_dirty, node, r32, r64, read_uses_disk,
+};
 #[cfg(target_os = "none")]
 use crate::{elf64::process_map::ProcessState, mm::records::{PagingRootSetInfo, PagingSpaceInfo}};
 #[cfg(not(target_os = "none"))]
@@ -92,4 +95,99 @@ pub unsafe extern "sysv64" fn ext4_user_resize_file(row: u64, size: usize) -> i6
         }
         ext4_snapshot_resize(row, size)
     }
+}
+
+const PAGE_BYTES: usize = 4096;
+
+#[repr(C, align(4096))]
+struct BouncePage([u8; PAGE_BYTES]);
+
+// Only the serialized BSP read path owns this supervisor page.
+static mut READ_BOUNCE: BouncePage = BouncePage([0; PAGE_BYTES]);
+
+/// # Safety
+/// The caller holds the snapshot stable while deciding which backing to use.
+unsafe fn snapshot_state() -> (u32, u32) {
+    let dirty = kernel_symbol_pointer!(kernel_user_snapshot_dirty, *const u8);
+    let failed = kernel_symbol_pointer!(ext4_writeback_failed, *const u8);
+    // SAFETY: both flags are resident single-byte fields.
+    unsafe { (u32::from(dirty.read_volatile()), u32::from(failed.read_volatile())) }
+}
+
+/// Read a pinned file for read or pread64. A failed read after progress
+/// returns the completed prefix. The caller owns offset and atime updates.
+///
+/// # Safety
+/// The caller has validated the writable destination under the process
+/// root and clipped the count to the file. The BSP owns the namespace,
+/// mounted backing ranges and bounce page throughout this syscall.
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_user_read_range(
+    row: u64, offset: u64, count: u64, destination: u64,
+) -> i64 {
+    if count == 0 {
+        return 0;
+    }
+    // SAFETY: the namespace header is live. Reject out-of-table addresses
+    // before dereferencing the row or switching paging roots.
+    if !unsafe { published_row(row) } {
+        return -5;
+    }
+    // SAFETY: the pinned row contains the complete size and data fields.
+    let (size, data) = unsafe { (u64::from(r32(row + node::SIZE)), r64(row + node::DATA)) };
+    let length = count.min(size.saturating_sub(offset));
+    if length == 0 {
+        return 0;
+    }
+    if destination == 0 || destination.checked_add(length).is_none() {
+        return -5;
+    }
+
+    // An unbacked row has no pending data changes, even if another inode
+    // made the namespace dirty. Backed rows must respect the RAM view.
+    if data != 0 {
+        // SAFETY: snapshot state is stable while this syscall runs.
+        let (dirty, failed) = unsafe { snapshot_state() };
+        if !read_uses_disk(dirty, failed) {
+            if data.checked_add(size).is_none() {
+                return -5;
+            }
+            // SAFETY: length is clipped to the pinned file. Its direct alias
+            // is mapped under the process root and disjoint from user memory.
+            unsafe {
+                core::ptr::copy_nonoverlapping(
+                    (data + offset) as *const u8, destination as *mut u8, length as usize,
+                );
+            }
+            return length as i64;
+        }
+    }
+
+    let ns = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
+    let bounce = kernel_symbol_pointer!(READ_BOUNCE, *mut u8);
+    let mut done = 0;
+    while done < length {
+        let request = (length - done).min(PAGE_BYTES as u64);
+        // SAFETY: only the pinned kernel records and the private bounce page
+        // cross into this operation. Offset + done is bounded by the row size.
+        let result = unsafe {
+            with_kernel_root(|| ext4_read_original_range(ns, row, offset + done, request, bounce as u64))
+        };
+        if result < 0 || result as u64 > request {
+            return if done == 0 { -5 } else { done as i64 };
+        }
+        if result == 0 {
+            break;
+        }
+        // SAFETY: the process root is active again. The checked positive
+        // result fits both the page and the remaining user destination.
+        unsafe {
+            core::ptr::copy_nonoverlapping(bounce, (destination + done) as *mut u8, result as usize);
+        }
+        done += result as u64;
+        if (result as u64) < request {
+            break;
+        }
+    }
+    done as i64
 }

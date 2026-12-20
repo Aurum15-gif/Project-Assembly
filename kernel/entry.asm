@@ -73,7 +73,7 @@ EXTERN ext4_crc32c
 EXTERN ext4_inode_checksum
 EXTERN ext4_group0_checksum
 EXTERN ext4_read_inode_record
-EXTERN ext4_read_original_range
+EXTERN ext4_user_read_range
 EXTERN ext4_read_uses_disk
 EXTERN ext4_directory_uses_disk
 EXTERN ext4_read_block
@@ -7939,105 +7939,6 @@ ext4_namespace_read_inode:
     push rbx
     mov rbx, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
     call ext4_load_inode
-    pop rbx
-    ret
-
-; RDI=stable regular-file row, RSI=offset, RDX=clipped count,
-; RCX=already-validated user destination. RAX=bytes copied or -EIO.
-; Preserve the dirty snapshot's RAM view. Clean reads use the kernel
-; root for NVMe MMIO and copy only after restoring the process root.
-ext4_user_read_range:
-    push rbx
-    push rbp
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 8
-    mov r12, rdi
-    mov r13, rsi
-    mov r14, rdx
-    mov r15, rcx
-    xor ebp, ebp
-    test r14, r14
-    jz .return_count
-    ; A lazy original cannot have unsynchronized data changes: all
-    ; mutation paths materialize it first. Even a dirty namespace can
-    ; read that original directly until the row is reused.
-    cmp qword [r12 + EXT4_NODE.data], 0
-    je .next_chunk
-    movzx edi, byte [rel kernel_user_snapshot_dirty]
-    movzx esi, byte [rel ext4_writeback_failed]
-    call ext4_read_uses_disk
-    test eax, eax
-    jnz .next_chunk
-    mov rsi, [r12 + EXT4_NODE.data]
-    add rsi, r13
-    mov rdi, r15
-    mov rcx, r14
-    cld
-    rep movsb
-    mov rbp, r14
-    jmp .return_count
-.next_chunk:
-    mov rax, 4096
-    cmp r14, rax
-    cmovb rax, r14
-    mov [rsp], rax
-    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
-    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical]
-    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
-    lea rcx, [rel inactive_root_smoke_space_info]
-    mov r8, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
-    call paging_root_set_switch_active_root
-    test eax, eax
-    jnz kernel_halt
-    lea rdi, [rel ext4_namespace]
-    mov rsi, r12
-    mov rdx, r13
-    mov rcx, [rsp]
-    lea r8, [rel ext4_user_read_bounce]
-    call ext4_read_original_range
-    mov rbx, rax
-    ; Restore the process root even on read failure.
-    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
-    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_physical]
-    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
-    mov rcx, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
-    lea r8, [rel inactive_root_smoke_space_info]
-    call paging_root_set_switch_active_root
-    test eax, eax
-    jnz kernel_halt
-    test rbx, rbx
-    js .failed
-    jz .return_count
-    cmp rbx, [rsp]
-    ja .failed
-    lea rsi, [rel ext4_user_read_bounce]
-    mov rdi, r15
-    mov rcx, rbx
-    cld
-    rep movsb
-    add rbp, rbx
-    add r13, rbx
-    add r15, rbx
-    sub r14, rbx
-    jz .return_count
-    cmp rbx, [rsp]
-    je .next_chunk
-    jmp .return_count
-.failed:
-    test rbp, rbp
-    jnz .return_count
-    mov rbp, -LINUX_EIO
-.return_count:
-    mov rax, rbp
-    add rsp, 8
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbp
     pop rbx
     ret
 
@@ -20786,8 +20687,6 @@ ext4_gdt_block:
 ext4_inode_block:
     resb 4096
 ext4_data_block:
-    resb 4096
-ext4_user_read_bounce:
     resb 4096
 ext4_dir_stream_bounce:
     resb 4096

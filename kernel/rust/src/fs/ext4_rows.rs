@@ -587,7 +587,7 @@ const RECLAIM_FD_NODE: u64 = 24;
 extern "C" {
     pub(super) static mut ext4_namespace: [u8; NAMESPACE_BYTES as usize];
     static mut ext4_namespace_sparse: u8;
-    static mut ext4_writeback_failed: u8;
+    pub(super) static mut ext4_writeback_failed: u8;
     pub(super) static mut ext4_snapshot_capacities: [u32; MAX_NODES as usize];
     static mut ext4_reclaim_protected: [u8; MAX_NODES as usize];
     pub(super) static mut kernel_user_snapshot_dirty: u8;
