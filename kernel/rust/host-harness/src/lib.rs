@@ -20,6 +20,23 @@ pub static mut kernel_init_script: [u8; script::BINPRM_BUF_SIZE] = [0; script::B
 
 #[path = "../../src/syscall/fd_table.rs"]
 pub mod fd_table;
+#[path = "../../src/syscall/process_reset.rs"]
+pub mod process_reset;
+
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_process_state_host:
+    [u8; process_reset::HOST_PROCESS_STATE_BYTES] =
+    [0; process_reset::HOST_PROCESS_STATE_BYTES];
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_exit_status: u64 = 0;
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_exit_count: u64 = 0;
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_write_count: u64 = 0;
 
 #[allow(non_upper_case_globals)]
 #[no_mangle]

@@ -10811,5 +10811,79 @@ class RustScriptParserTests(unittest.TestCase):
         self.assertEqual(buffer[:len(data)], b"#! /bin/sh\0-e\0\n")
         self.assertTrue(all(byte == 0 for byte in buffer[len(data):]))
 
+class RustUserProcessResetTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.reset = cls.library.kernel_user_process_reset
+        cls.reset.argtypes = []
+        cls.reset.restype = None
+        cls.state_block = (ctypes.c_uint8 * 512).in_dll(
+            cls.library, "kernel_user_process_state_host"
+        )
+        cls.fd_table = (ctypes.c_uint8 * 1024).in_dll(
+            cls.library, "kernel_user_fd_xor"
+        )
+        cls.pipes = (ctypes.c_uint8 * (8 * 4112)).in_dll(
+            cls.library, "kernel_user_pipes"
+        )
+        cls.eventfds = (ctypes.c_uint8 * (8 * 16)).in_dll(
+            cls.library, "kernel_user_eventfds"
+        )
+        cls.ext4_files = (ctypes.c_uint8 * (8 * 32)).in_dll(
+            cls.library, "kernel_user_ext4_files"
+        )
+        cls.fd_state = cls.library.kernel_user_fd_state
+        cls.fd_state.argtypes = [ctypes.c_uint64]
+        cls.fd_state.restype = ctypes.c_uint32
+        cls.fd_store = cls.library.kernel_user_fd_store
+        cls.fd_store.argtypes = [ctypes.c_uint64, ctypes.c_uint32]
+        cls.fd_store.restype = None
+        cls.fd_acquire = cls.library.kernel_user_fd_acquire
+        cls.fd_acquire.argtypes = [ctypes.c_uint64, ctypes.c_uint32]
+        cls.fd_acquire.restype = None
+        cls.exit_status = ctypes.c_uint64.in_dll(cls.library, "kernel_user_exit_status")
+        cls.exit_count = ctypes.c_uint64.in_dll(cls.library, "kernel_user_exit_count")
+        cls.write_count = ctypes.c_uint64.in_dll(cls.library, "kernel_user_write_count")
+
+    def setUp(self):
+        for table in (
+            self.state_block, self.fd_table, self.pipes, self.eventfds, self.ext4_files
+        ):
+            ctypes.memset(ctypes.addressof(table), 0, ctypes.sizeof(table))
+        self.exit_status.value = 0
+        self.exit_count.value = 0
+        self.write_count.value = 0
+
+    def test_reset_releases_descriptors_and_restores_fresh_process_defaults(self):
+        ctypes.memset(ctypes.addressof(self.state_block), 0xA5, ctypes.sizeof(self.state_block))
+        self.fd_store(40, 0x81)  # Non-resource descriptor state.
+        ext4_fd = 41
+        ext4_state = 0x08 | 2
+        ext4_offset = 2 * 32
+        ctypes.c_uint32.from_buffer(self.ext4_files, ext4_offset + 12).value = 1
+        self.fd_store(ext4_fd, ext4_state)
+        self.fd_acquire(ext4_fd, ext4_state)
+        refs = ctypes.c_uint32.from_buffer(self.ext4_files, ext4_offset + 8)
+        in_use = ctypes.c_uint32.from_buffer(self.ext4_files, ext4_offset + 12)
+        self.assertEqual((refs.value, in_use.value), (1, 1))
+
+        self.exit_status.value = 42
+        self.exit_count.value = 1
+        self.write_count.value = 2
+        self.reset()
+
+        self.assertEqual([self.fd_state(fd) for fd in range(4)], [1, 1, 1, 0])
+        self.assertEqual(self.fd_state(40), 0)
+        self.assertEqual(self.fd_state(ext4_fd), 0)
+        self.assertEqual((refs.value, in_use.value), (0, 0))
+        self.assertFalse(any(self.state_block))
+        self.assertEqual(
+            (self.exit_status.value, self.exit_count.value, self.write_count.value),
+            (0, 0, 0),
+        )
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
