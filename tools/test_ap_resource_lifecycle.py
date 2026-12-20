@@ -502,7 +502,8 @@ class LifecycleSourceContractTests(unittest.TestCase):
     def test_teardown_requires_quiescence_and_root_finalization(self):
         self.assertIn("CONTEXT_VALID_QUIESCED", LIFECYCLE_RUST)
         self.assertIn("LIFE_FLAG_TEARDOWN", LIFECYCLE_RUST)
-        self.assertIn("paging_root_set_finalize_retired", DOC_PATH.read_text() if DOC_PATH.exists() else "")
+        self.assertIn("paging_root_set_retire_inactive", DOC_PATH.read_text() if DOC_PATH.exists() else "")
+        self.assertIn("paging_space_teardown_step", LIFECYCLE_RUST)
         self.assertIn("RETIRE_ROOT", ABI)
         self.assertIn("RELEASE_CPU_LOCAL", ABI)
         self.assertIn("SPACE_FLAG_TLB_FLUSH_REQUIRED", LIFECYCLE_RUST)
