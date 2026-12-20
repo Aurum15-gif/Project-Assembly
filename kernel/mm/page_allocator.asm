@@ -1,9 +1,10 @@
 ; Project Assembly - bounded physical page allocator metadata.
 ;
-; The allocator stores free extents and a range-granular ownership ledger in
-; kernel BSS. All inputs are validated page-address metadata. No function in
-; this module dereferences a physical page, zeroes page contents, or modifies
-; virtual mappings, page tables, CR3, or TLB state.
+; Rust owns allocator initialization, claim/allocation/release transactions,
+; owner validation, alias verification and startup smoke entry points. The
+; metadata APIs manipulate physical addresses as numbers; the inactive-root
+; smoke is a separate verified composition through page-access and paging
+; lifecycle services. NASM retains only the inactive-mapping smoke glue.
 ;
 ; System V AMD64 ABI:
 ;   page_allocator_init(
