@@ -966,24 +966,45 @@ mod kernel {
         }
     }
 
-    macro_rules! entry {
-        ($name:ident, $mode:expr) => {
-            /// See the module documentation.
-            ///
-            /// # Safety
-            /// See [`map`].
-            #[no_mangle]
-            pub unsafe extern "sysv64" fn $name(txn: u64, rec: u64, req: u64, info: u64, ctx: u64, adapter: u64) -> u32 {
-                // SAFETY: forwarded caller contract.
-                unsafe { map(txn, rec, req, info, ctx, adapter, $mode, &mut Kernel) }
-            }
-        };
+    /// See the module documentation.
+    ///
+    /// # Safety
+    /// See [`map`].
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_map(txn: u64, rec: u64, req: u64, info: u64, ctx: u64, adapter: u64) -> u32 {
+        // SAFETY: forwarded caller contract.
+        unsafe { map(txn, rec, req, info, ctx, adapter, MODE_INITIAL, &mut Kernel) }
     }
 
-    entry!(ap_trampoline_resources_map, MODE_INITIAL);
-    entry!(ap_trampoline_resources_map_recover, MODE_MAPPING_RECOVERY);
-    entry!(ap_trampoline_resources_ledger_recover, MODE_LEDGER_RECOVERY);
-    entry!(ap_trampoline_resources_map_rollback_recover, MODE_ROLLBACK);
+    /// See the module documentation.
+    ///
+    /// # Safety
+    /// See [`map`].
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_map_recover(txn: u64, rec: u64, req: u64, info: u64, ctx: u64, adapter: u64) -> u32 {
+        // SAFETY: forwarded caller contract.
+        unsafe { map(txn, rec, req, info, ctx, adapter, MODE_MAPPING_RECOVERY, &mut Kernel) }
+    }
+
+    /// See the module documentation.
+    ///
+    /// # Safety
+    /// See [`map`].
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_ledger_recover(txn: u64, rec: u64, req: u64, info: u64, ctx: u64, adapter: u64) -> u32 {
+        // SAFETY: forwarded caller contract.
+        unsafe { map(txn, rec, req, info, ctx, adapter, MODE_LEDGER_RECOVERY, &mut Kernel) }
+    }
+
+    /// See the module documentation.
+    ///
+    /// # Safety
+    /// See [`map`].
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_map_rollback_recover(txn: u64, rec: u64, req: u64, info: u64, ctx: u64, adapter: u64) -> u32 {
+        // SAFETY: forwarded caller contract.
+        unsafe { map(txn, rec, req, info, ctx, adapter, MODE_ROLLBACK, &mut Kernel) }
+    }
 }
 
 #[cfg(test)]
