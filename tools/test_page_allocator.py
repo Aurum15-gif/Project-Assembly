@@ -1763,6 +1763,147 @@ def test_rust_allocator_claim_transaction() -> None:
     print("Rust allocator claim: split/trim/remove, owner ledger, counters and lock/SMP paths passed.")
 
 
+
+def test_rust_allocator_allocate_aligned_first_fit() -> None:
+    """Exercise aligned first-fit selection and commit-only output publication."""
+    library = load_rust_harness()
+    assert library is not None, "the Rust host harness requires the pinned Rust toolchain"
+
+    class FreeRange(ctypes.Structure):
+        _fields_ = [("base", ctypes.c_uint64), ("pages", ctypes.c_uint64)]
+
+    class OwnerRange(ctypes.Structure):
+        _fields_ = [
+            ("base", ctypes.c_uint64), ("pages", ctypes.c_uint64),
+            ("owner_id", ctypes.c_uint32), ("flags", ctypes.c_uint32),
+        ]
+
+    class AllocatorInfo(ctypes.Structure):
+        _fields_ = [
+            ("flags", ctypes.c_uint32), ("last_error", ctypes.c_uint32),
+            ("free_count", ctypes.c_uint32), ("free_capacity", ctypes.c_uint32),
+            ("owner_count", ctypes.c_uint32), ("owner_capacity", ctypes.c_uint32),
+            ("total_pages", ctypes.c_uint64), ("free_pages", ctypes.c_uint64),
+            ("owned_pages", ctypes.c_uint64), ("free", ctypes.c_uint64),
+            ("owners", ctypes.c_uint64), ("generation", ctypes.c_uint64),
+        ]
+
+    allocate = library.page_allocator_allocate
+    allocate.argtypes = [
+        ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64,
+        ctypes.c_uint32, ctypes.c_uint64,
+    ]
+    allocate.restype = ctypes.c_uint32
+    acquire = library.paging_global_lock_try_acquire
+    acquire.argtypes = []
+    acquire.restype = ctypes.c_uint32
+    release = library.paging_global_lock_release
+    release.argtypes = []
+    release.restype = None
+
+    host_if = ctypes.c_uint32.in_dll(library, "paging_smp_host_interrupts_enabled")
+    host_apic = ctypes.c_uint32.in_dll(library, "paging_smp_host_apic_id")
+    lock_available = ctypes.c_uint32.in_dll(library, "paging_guard_host_lock_available")
+    lock_owned = ctypes.c_uint32.in_dll(library, "paging_guard_host_lock_owned")
+    reclamation = ctypes.c_uint32.in_dll(library, "page_allocator_host_reclamation_allowed")
+    host_if.value = 0
+    host_apic.value = 0
+    lock_available.value = 1
+    lock_owned.value = 0
+    reclamation.value = 1
+
+    def fixture(rows, *, free_capacity=4, owner_capacity=4, owners=()):
+        free = (FreeRange * max(1, free_capacity))()
+        owner_rows = (OwnerRange * max(1, owner_capacity))()
+        for index, (base, pages) in enumerate(rows):
+            free[index] = FreeRange(base, pages)
+        for index, (base, pages, owner_id) in enumerate(owners):
+            owner_rows[index] = OwnerRange(base, pages, owner_id, 1)
+        free_pages = sum(pages for _, pages in rows)
+        owned_pages = sum(pages for _, pages, _ in owners)
+        info = AllocatorInfo(
+            flags=1, free_count=len(rows), free_capacity=free_capacity,
+            owner_count=len(owners), owner_capacity=owner_capacity,
+            total_pages=free_pages + owned_pages, free_pages=free_pages,
+            owned_pages=owned_pages, free=ctypes.addressof(free),
+            owners=ctypes.addressof(owner_rows), generation=1,
+        )
+        return info, free, owner_rows
+
+    def locked_call(info, pages, alignment, owner, output):
+        assert acquire() == 1
+        try:
+            return allocate(
+                ctypes.addressof(info), pages, alignment, owner,
+                ctypes.addressof(output),
+            )
+        finally:
+            release()
+
+    info, free, owners = fixture([(0x100000, 3), (0x200000, 8)])
+    output = ctypes.c_uint64(0xDEADBEEF)
+    assert locked_call(info, 4, 4, 41, output) == 1
+    assert output.value == 0x200000
+    assert info.free_pages == 7 and info.owned_pages == 4 and info.generation == 2
+    assert info.owner_count == 1
+    assert (owners[0].base, owners[0].pages, owners[0].owner_id) == (0x200000, 4, 41)
+
+    info, free, owners = fixture([(0x300000, 4)])
+    output = ctypes.c_uint64(0xDEADBEEF)
+    assert locked_call(info, 2, 1, 5, output) == 1
+    assert output.value == 0x300000
+    assert info.free_count == 1 and (free[0].base, free[0].pages) == (0x302000, 2)
+
+    # Invalid arguments and output aliases never publish an output address.
+    info, free, owners = fixture([(0x400000, 4)])
+    output = ctypes.c_uint64(0xDEADBEEF)
+    assert locked_call(info, 0, 1, 5, output) == 0 and info.last_error == 1
+    assert output.value == 0xDEADBEEF
+    assert locked_call(info, 1, 3, 5, output) == 0 and info.last_error == 1
+    assert locked_call(info, 1, 1, 0, output) == 0 and info.last_error == 1
+
+    assert acquire() == 1
+    try:
+        assert allocate(ctypes.addressof(info), 1, 1, 5, ctypes.addressof(info)) == 0
+        assert info.last_error == 1
+        free_alias = ctypes.c_uint64.from_address(info.free)
+        assert allocate(ctypes.addressof(info), 1, 1, 5, ctypes.addressof(free_alias)) == 0
+        assert info.last_error == 1
+        assert allocate(ctypes.addressof(info), 1, 1, 5, U64_MAX - 7) == 0
+        assert info.last_error == 3
+    finally:
+        release()
+
+    # Free extents must be sorted and coalesced, not merely non-overlapping.
+    info, free, owners = fixture([(0x500000, 1), (0x501000, 1)])
+    output = ctypes.c_uint64()
+    assert locked_call(info, 1, 1, 5, output) == 0
+    assert info.last_error == 5
+
+    # The wrapper propagates a downstream owner-capacity rejection.
+    info, free, owners = fixture(
+        [(0x600000, 2)], owner_capacity=1, owners=[(0x700000, 1, 2)],
+    )
+    output = ctypes.c_uint64(0xDEADBEEF)
+    assert locked_call(info, 1, 1, 5, output) == 0
+    assert info.last_error == 2 and output.value == 0xDEADBEEF
+
+    info, free, owners = fixture([(0x800000, 2)])
+    output = ctypes.c_uint64(0xDEADBEEF)
+    assert acquire() == 1
+    try:
+        reclamation.value = 0
+        assert allocate(
+            ctypes.addressof(info), 1, 1, 5, ctypes.addressof(output)
+        ) == 0
+        assert info.last_error == 10 and output.value == 0xDEADBEEF
+        reclamation.value = 1
+    finally:
+        release()
+
+    print("Rust allocator allocate: aligned first-fit, alias checks and commit-only output passed.")
+
+
 def main() -> None:
     test_inactive_root_smoke_contract()
     test_checked_table_walk_call_abi()
@@ -1775,6 +1916,7 @@ def main() -> None:
     test_rust_direct_alias_range_resolver()
     test_rust_allocator_mapping_refresh_access()
     test_rust_allocator_claim_transaction()
+    test_rust_allocator_allocate_aligned_first_fit()
     test_rust_writable_identity_alias_resolver()
 
     assert "EXTERN page_allocator_claim" in PAGE_ALLOCATOR_ASM
@@ -1794,35 +1936,27 @@ def main() -> None:
         "new_generation",
     ):
         assert token in claim_source, token
-    assert "GLOBAL page_allocator_allocate" in PAGE_ALLOCATOR_ASM
-    allocate_start = PAGE_ALLOCATOR_ASM.index("page_allocator_allocate:")
-    allocate_end = PAGE_ALLOCATOR_ASM.index("GLOBAL page_allocator_release", allocate_start)
-    allocate_asm = PAGE_ALLOCATOR_ASM[allocate_start:allocate_end]
+    assert "EXTERN page_allocator_allocate" in PAGE_ALLOCATOR_ASM
+    allocate_source = PAGE_ALLOCATOR_CLAIM_RUST.split(
+        'pub unsafe extern "sysv64" fn page_allocator_allocate', 1
+    )[1]
     for token in (
         "paging_global_lock_is_owned",
         "paging_smp_reclamation_allowed",
-        "PAGE_ALLOCATOR_INFO.free_ranges_pointer",
-        "PAGE_ALLOCATOR_INFO.free_range_count",
-        "PAGE_ALLOCATOR_INFO.free_pages",
-        "PAGE_ALLOCATOR_INFO.owned_pages",
-        "PAGE_ALLOCATOR_PAGE_SHIFT",
-        "call page_allocator_claim",
-        "PAGE_ALLOCATOR_ERROR_NOT_FREE",
-        "PAGE_ALLOCATOR_ERROR_LOCK_REQUIRED",
-        "PAGE_ALLOCATOR_ERROR_SMP_BARRIER",
-        "ALLOC_LOCAL_OUTPUT_END",
-        "ALLOC_LOCAL_FREE_END",
-        "alloc_output_info_ok",
-        "alloc_output_free_ok",
-        "alloc_output_owner_ok",
+        "MAX_FREE_RANGES",
+        "MAX_OWNERS",
+        "free_pages",
+        "owned_pages",
+        "alignment_pages",
+        "checked_add",
+        "overlaps(output, output_end",
+        "page_allocator_claim",
+        "ERROR_NOT_FREE",
+        "ERROR_LOCK_REQUIRED",
+        "ERROR_SMP_BARRIER",
     ):
-        assert token in allocate_asm, token
-    assert allocate_asm.index("call page_allocator_claim") < allocate_asm.index("mov [r15], rax")
-    assert "sub rsp, 56" in allocate_asm and "add rsp, 56" in allocate_asm
-    assert "mov cr3" not in allocate_asm.lower()
-    assert "invlpg" not in allocate_asm.lower()
-    assert "rep stos" not in allocate_asm.lower()
-    assert "rep mov" not in allocate_asm.lower()
+        assert token in allocate_source, token
+    assert allocate_source.index("page_allocator_claim") < allocate_source.index("core::ptr::write(output")
     assert "mov qword [rsp + RELEASE_LOCAL_NEW_PAGES], 0" in PAGE_ALLOCATOR_ASM
     assert "mov [rsp + RELEASE_LOCAL_NEW_PAGES], 0" not in PAGE_ALLOCATOR_ASM
     plan = Plan(True, [(0x100000, 10 * PAGE_SIZE),
