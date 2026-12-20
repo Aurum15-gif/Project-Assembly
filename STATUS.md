@@ -138,17 +138,17 @@ root registration with a final allocator-generation seal.
 
 The complete boot-continuity planner and inactive-root installer are Rust. Descriptor lookup, BootInfo/memory-map validation, linker-bound verification, kernel/AP/ACPI/framebuffer emission, target paging/cache policy, normalization, table estimation, per-page ownership validation, page commits, independent rewalk verification and partial-failure diagnostics are implemented in kernel/rust/src/boot_map.rs. The former NASM boot-map translation unit is removed from the build.
 
-The complete AP resource initializer is Rust: its SysV64 entry owns the
-control/state/stack/allocator preflight sequence, active-root alias proofs,
-registry-capacity admission, and publication/zeroing gate. The remaining
-`kernel/cpu/ap_trampoline_resources.asm` code is the BSP runtime smoke.
+The complete AP resource initializer and BSP runtime smoke are Rust. The
+initializer owns the SysV64 control/state/stack/allocator preflight sequence,
+active-root alias proofs, registry-capacity admission, and publication/zeroing
+gate. The runtime smoke preserves allocator ownership, lock, zero-denial,
+release and registry-rebase checks.
 
 **Still assembly**, in the order to port them (leaf modules first, so each
 step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 8 | `kernel/cpu/ap_trampoline_resources.asm` | 722 |
 | 10 | `kernel/fs/ext4_namespace.asm` | 2,056 |
 | 11 | `kernel/elf64.asm` | 6,631 |
 | 13 | `kernel/arch/x86_64/descriptors.asm` | 1,189 |
