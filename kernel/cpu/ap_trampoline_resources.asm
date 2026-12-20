@@ -1125,7 +1125,12 @@ ap_trampoline_resources_lifecycle_dispatch:
     call .life_dispatch_acquire
     test eax, eax
     jz .life_dispatch_retry
-
+    ; The preflight check above is optimistic; repeat it with the allocator
+    ; mutation lock held immediately before allowing stack reclamation.
+    mov rdi, [rsp + 40]
+    mov rsi, [rsp + 48]
+    mov rdx, [rsp + 64]
+    call page_access_free_contains
     test eax, eax
     jnz .life_dispatch_release_bad
     call .life_dispatch_release_lock

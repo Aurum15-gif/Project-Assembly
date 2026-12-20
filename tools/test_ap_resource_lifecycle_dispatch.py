@@ -286,6 +286,11 @@ class LifecycleDispatcherContracts(unittest.TestCase):
         release_common = DISPATCH[DISPATCH.index(".life_dispatch_release_root_absent:"):DISPATCH.index(".life_dispatch_release_owned:")]
         self.assertIn("call ap_trampoline_resources_lifecycle_derive_release_extent", stack_precheck)
         self.assertIn("call ap_trampoline_resources_lifecycle_derive_release_extent", release_common)
+        self.assertEqual(stack_precheck.count("call page_access_free_contains"), 2)
+        self.assertLess(
+            stack_precheck.index("call .life_dispatch_acquire"),
+            stack_precheck.rindex("call page_access_free_contains"),
+        )
         self.assertNotIn("shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT", stack_precheck)
         self.assertNotIn("shl rax, PAGE_ALLOCATOR_PAGE_SHIFT", release_common)
         self.assertIn(
