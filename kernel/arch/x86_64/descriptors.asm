@@ -20,7 +20,7 @@ global gdt64
 global idt_table
 global tss64
 global privilege_stack_top
-global arch_register_timer_irq_handler
+extern kernel_timer_irq_dispatch
 global isr_ap_timer_irq33
 global isr_user_syscall
 global kernel_breakpoint_count
@@ -359,47 +359,6 @@ arch_init_ap_descriptors:
 .ap_descriptor_invalid:
     mov eax, 1
     ret
-
-; Register the single BSP timer-vector callback before external interrupts
-; are enabled. RDI is a trusted kernel text address; the caller must keep IF=0.
-; EAX=0 on success, 1 for invalid input/state or an already occupied slot.
-arch_register_timer_irq_handler:
-    test rdi, rdi
-    jz .timer_register_fail
-    pushfq
-    pop rax
-    test rax, 0x200
-    jnz .timer_register_fail
-    cmp qword [rel timer_irq_handler_slot], 0
-    jne .timer_register_fail
-    mov [rel timer_irq_handler_slot], rdi
-    xor eax, eax
-    ret
-.timer_register_fail:
-    mov eax, 1
-    ret
-
-; RDI points at the normalized interrupt frame. Unregistered or unexpected
-; vectors are fatal; the registered handler owns device-specific EOI policy.
-kernel_timer_irq_dispatch:
-    push rbx
-    mov rbx, rdi
-    cmp qword [rbx + IRQ_FRAME_VECTOR_OFFSET], 32
-    je .timer_dispatch_valid
-    cmp qword [rbx + IRQ_FRAME_VECTOR_OFFSET], 33
-    jne .timer_dispatch_fatal
-.timer_dispatch_valid:
-    mov rax, [rel timer_irq_handler_slot]
-    test rax, rax
-    jz .timer_dispatch_fatal
-    mov rdi, rbx
-    call rax
-    pop rbx
-    ret
-.timer_dispatch_fatal:
-    mov rdi, rbx
-    pop rbx
-    jmp kernel_exception_dispatch
 
 ; RDI = IDT entry address, RSI = 64-bit handler address,
 ; EDX = IST index (0..7). Caller-saved registers only are modified.
@@ -969,10 +928,6 @@ section .bss nobits alloc noexec write align=16
 alignb 16
 idt_table:
     resb BSP_IDT_BYTE_SIZE
-
-alignb 8
-timer_irq_handler_slot:
-    resq 1
 
 alignb 8
 syscall_user_rsp_scratch:

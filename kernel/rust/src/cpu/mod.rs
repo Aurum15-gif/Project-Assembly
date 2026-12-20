@@ -13,5 +13,6 @@ pub mod apic;
 pub mod apic_ipi;
 pub mod apic_local;
 pub mod cpuid;
+pub mod timer_irq;
 pub mod transition_capture;
 pub mod user_descriptors;
