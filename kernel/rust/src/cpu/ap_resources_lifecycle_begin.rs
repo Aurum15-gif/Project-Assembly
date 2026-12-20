@@ -246,6 +246,7 @@ mod dispatch_adapter {
     pub const ROOT_SET: u64 = 72;
     pub const TEARDOWN_CONTEXT: u64 = 80;
     pub const LAUNCH_STATE_VALIDATE: u64 = 88;
+    pub const LAUNCH_COOKIE: u64 = 96;
     pub const FLAGS: u64 = 104;
     pub const RESERVED: u64 = 108;
 }
@@ -1152,6 +1153,7 @@ pub unsafe fn validate_dispatch_adapter(
             || transaction != r64(lifecycle + life::MAP_TRANSACTION)
             || space != r64(lifecycle + life::SPACE_INFO)
             || r64(adapter + dispatch_adapter::LAUNCH_STATE_VALIDATE) == 0
+            || r64(adapter + dispatch_adapter::LAUNCH_COOKIE) == 0
         {
             return STATUS_INVALID;
         }
@@ -1262,6 +1264,48 @@ pub unsafe fn validate_dispatch_adapter(
     STATUS_OK
 }
 
+
+
+/// Invoke the adapter's authoritative never-launched proof callback.
+///
+/// The callback has the existing SysV64 contract:
+/// (APIC ID, launch generation, root physical address, cookie) -> 1 on proof.
+/// A missing or rejected callback returns zero. The callback pointer is supplied
+/// by the trusted lifecycle adapter and must remain executable and resident.
+///
+/// # Safety
+/// The lifecycle and adapter must be live. The adapter callback must be a valid
+/// executable kernel function with the declared SysV64 ABI.
+pub unsafe fn invoke_launch_state_proof(lifecycle: u64, adapter: u64) -> u32 {
+    if lifecycle == 0
+        || adapter == 0
+        || lifecycle & 15 != 0
+        || adapter & 15 != 0
+        || lifecycle.checked_add(LIFE_SIZE).is_none()
+        || adapter.checked_add(DISPATCH_ADAPTER_SIZE).is_none()
+        || !ranges_disjoint(lifecycle, LIFE_SIZE, adapter, DISPATCH_ADAPTER_SIZE)
+    {
+        return 0;
+    }
+
+    // SAFETY: the caller guarantees a live lifecycle record and trusted adapter.
+    unsafe {
+        let apic_id = r32(lifecycle + life::APIC_ID);
+        let generation = r64(lifecycle + life::LAUNCH_GENERATION);
+        let root_physical = r64(lifecycle + life::ROOT_PHYSICAL);
+        let callback_address = r64(adapter + dispatch_adapter::LAUNCH_STATE_VALIDATE);
+        let cookie = r64(adapter + dispatch_adapter::LAUNCH_COOKIE);
+        if generation == 0 || root_physical == 0 || callback_address == 0 || cookie == 0 {
+            return 0;
+        }
+
+        // SAFETY: the adapter owns this callback pointer and its ABI/lifetime
+        // are part of the trusted kernel integration contract.
+        let callback: unsafe extern "sysv64" fn(u32, u64, u64, u64) -> u32 =
+            core::mem::transmute(callback_address as usize);
+        u32::from(callback(apic_id, generation, root_physical, cookie) == 1)
+    }
+}
 
 /// Verify that a root already marked RETIRING has exactly one matching
 /// inactive descriptor in the sealed root inventory and the exact space flags.
@@ -1964,6 +2008,19 @@ mod kernel {
         unsafe { verify_step_context_snapshot(context, callback, cookie, flags, reserved) }
     }
 
+    /// Invoke the trusted never-launched proof callback from the lifecycle adapter.
+    ///
+    /// # Safety
+    /// The adapter callback must be a valid executable SysV64 kernel function.
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_invoke_launch_state_proof(
+        lifecycle: u64,
+        adapter: u64,
+    ) -> u32 {
+        // SAFETY: caller supplies the trusted adapter and live lifecycle record.
+        unsafe { invoke_launch_state_proof(lifecycle, adapter) }
+    }
+
     /// Verify callback-side launch, object and paging-space identity.
     ///
     /// # Safety
@@ -2247,6 +2304,7 @@ mod tests {
             set64(&mut fixture.adapter.0, dispatch_adapter::ROOT_SET, root_set);
             set64(&mut fixture.adapter.0, dispatch_adapter::TEARDOWN_CONTEXT, teardown_context);
             set64(&mut fixture.adapter.0, dispatch_adapter::LAUNCH_STATE_VALIDATE, 0x1111_0000);
+            set64(&mut fixture.adapter.0, dispatch_adapter::LAUNCH_COOKIE, 0xCAFE_BABE);
             set32(&mut fixture.adapter.0, dispatch_adapter::FLAGS, DISPATCH_ADAPTER_VALID);
 
             set32(&mut fixture.record.0, record::APIC_ID, 7);
@@ -2312,6 +2370,78 @@ mod tests {
         }
     }
 
+
+
+    unsafe extern "sysv64" fn launch_proof_accept_expected(
+        apic_id: u32,
+        generation: u64,
+        root_physical: u64,
+        cookie: u64,
+    ) -> u32 {
+        u32::from(
+            apic_id == 7
+                && generation == 42
+                && root_physical == 0x9000
+                && cookie == 0xCAFE_BABE,
+        )
+    }
+
+    unsafe extern "sysv64" fn launch_proof_reject(
+        _apic_id: u32,
+        _generation: u64,
+        _root_physical: u64,
+        _cookie: u64,
+    ) -> u32 {
+        0
+    }
+
+    #[test]
+    fn launch_state_proof_invokes_the_exact_adapter_callback_and_arguments() {
+        let mut fixture = DispatchFixture::good();
+        let lifecycle = addr(&fixture.lifecycle.0);
+        let adapter = addr(&fixture.adapter.0);
+        set64(
+            &mut fixture.adapter.0,
+            dispatch_adapter::LAUNCH_STATE_VALIDATE,
+            launch_proof_accept_expected as usize as u64,
+        );
+        set64(
+            &mut fixture.adapter.0,
+            dispatch_adapter::LAUNCH_COOKIE,
+            0xCAFE_BABE,
+        );
+        assert_eq!(unsafe { invoke_launch_state_proof(lifecycle, adapter) }, 1);
+
+        set64(
+            &mut fixture.adapter.0,
+            dispatch_adapter::LAUNCH_STATE_VALIDATE,
+            launch_proof_reject as usize as u64,
+        );
+        assert_eq!(unsafe { invoke_launch_state_proof(lifecycle, adapter) }, 0);
+    }
+
+    #[test]
+    fn launch_state_proof_rejects_missing_cookie_pointer_and_invalid_records() {
+        let mut fixture = DispatchFixture::good();
+        let lifecycle = addr(&fixture.lifecycle.0);
+        let adapter = addr(&fixture.adapter.0);
+        set64(
+            &mut fixture.adapter.0,
+            dispatch_adapter::LAUNCH_STATE_VALIDATE,
+            launch_proof_accept_expected as usize as u64,
+        );
+        set64(&mut fixture.adapter.0, dispatch_adapter::LAUNCH_COOKIE, 0);
+        assert_eq!(unsafe { invoke_launch_state_proof(lifecycle, adapter) }, 0);
+        set64(&mut fixture.adapter.0, dispatch_adapter::LAUNCH_COOKIE, 0xCAFE_BABE);
+        set64(&mut fixture.adapter.0, dispatch_adapter::LAUNCH_STATE_VALIDATE, 0);
+        assert_eq!(unsafe { invoke_launch_state_proof(lifecycle, adapter) }, 0);
+        set64(
+            &mut fixture.adapter.0,
+            dispatch_adapter::LAUNCH_STATE_VALIDATE,
+            launch_proof_accept_expected as usize as u64,
+        );
+        assert_eq!(unsafe { invoke_launch_state_proof(17, adapter) }, 0);
+    }
 
     #[test]
     fn retiring_root_inventory_requires_one_exact_descriptor_and_space_identity() {

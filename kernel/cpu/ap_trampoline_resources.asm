@@ -56,6 +56,7 @@ EXTERN paging_space_validate_pair
 EXTERN paging_space_validate_ledger
 EXTERN paging_space_ranges_disjoint
 EXTERN ap_trampoline_resources_lifecycle_validate_dispatch_adapter
+EXTERN ap_trampoline_resources_lifecycle_invoke_launch_state_proof
 EXTERN ap_trampoline_resources_lifecycle_verify_retiring_root_inventory
 EXTERN ap_trampoline_resources_lifecycle_advance
 EXTERN ap_trampoline_resources_lifecycle_validate_step
@@ -2347,14 +2348,9 @@ ap_trampoline_resources_lifecycle_dispatch:
 
 .life_dispatch_launch_proof:
     sub rsp, 8
-    mov edi, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.apic_id]
-    mov rsi, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.launch_generation]
-    mov rdx, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.root_physical]
-    mov rcx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.launch_cookie]
-    call qword [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.launch_state_validate]
-    cmp eax, 1
-    sete al
-    movzx eax, al
+    mov rdi, rbx
+    mov rsi, r12
+    call ap_trampoline_resources_lifecycle_invoke_launch_state_proof
     add rsp, 8
     ret
 .life_dispatch_unmap_state:

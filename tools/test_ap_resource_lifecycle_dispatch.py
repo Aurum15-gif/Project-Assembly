@@ -249,6 +249,14 @@ class LifecycleDispatcherContracts(unittest.TestCase):
         ):
             self.assertIn(token, gate)
 
+    def test_launch_proof_callback_invocation_is_owned_by_rust(self):
+        self.assertIn("call ap_trampoline_resources_lifecycle_invoke_launch_state_proof", ASM)
+        self.assertNotIn("call qword [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.launch_state_validate]", ASM)
+        self.assertIn("core::mem::transmute(callback_address as usize)", LIFECYCLE_RUST)
+        self.assertIn("dispatch_adapter::LAUNCH_COOKIE", LIFECYCLE_RUST)
+        self.assertIn("launch_state_proof_invokes_the_exact_adapter_callback_and_arguments", LIFECYCLE_RUST)
+        self.assertIn("launch_state_proof_rejects_missing_cookie_pointer_and_invalid_records", LIFECYCLE_RUST)
+
     def test_dispatcher_does_not_enable_ap_startup_or_cr3_activation(self):
         self.assertNotRegex(DISPATCH, r"\b(?:wrmsr|out|int|lidt|ltr)\b")
         self.assertNotIn("mov cr3", DISPATCH.lower())
