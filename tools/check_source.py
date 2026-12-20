@@ -163,8 +163,10 @@ if "Project Assembly: kernel halted during startup" not in SERIAL_RUST:
 if 'pub unsafe extern "sysv64" fn kernel_halt() -> !' not in SERIAL_RUST:
     raise AssertionError("Rust kernel halt entry is missing")
 halt_body = SERIAL_RUST.split("unsafe extern \"sysv64\" fn kernel_halt_body()", 1)[1]
-if "arch_serial_write(b\"Project Assembly: kernel halted during startup" not in halt_body:
-    raise AssertionError("Rust halt entry does not report the fatal serial marker")
+if 'arch_serial_write(b"Project Assembly: kernel halted during startup\\r\\n\\0".as_ptr());' not in SERIAL_RUST:
+    raise AssertionError("Rust halt diagnostic must retain CRLF and NUL termination")
+if "naked_asm!" not in SERIAL_RUST or '"and rsp, -16"' not in SERIAL_RUST:
+    raise AssertionError("Rust halt entry must align the non-returning transfer stack")
 if "asm!(\"hlt\"" not in halt_body:
     raise AssertionError("Rust halt entry does not stop in a terminal HLT loop")
 if "kernel_halt:" in KERNEL and "kernel_halt: terminal halt entry is implemented in Rust." not in KERNEL:
