@@ -315,6 +315,92 @@ unsafe fn begin_checked(lifecycle: u64, rec: u64, req: u64, txn: u64, space: u64
 }
 
 
+
+/// Validate the lifecycle/context phase gate before invoking a callback.
+///
+/// This checks exact creation/teardown context flags, callback identity,
+/// phase/completion-bitmap agreement, pending operation and generation bounds.
+/// The coordinator retains the deeper record, map-journal and postcondition
+/// checks after this gate.
+///
+/// # Safety
+/// Both addresses must refer to stable, resident kernel records.
+pub unsafe fn validate_step_entry(lifecycle: u64, context: u64) -> u32 {
+    if lifecycle == 0
+        || context == 0
+        || lifecycle & 15 != 0
+        || context & 7 != 0
+        || lifecycle.checked_add(LIFE_SIZE).is_none()
+        || context.checked_add(CONTEXT_SIZE).is_none()
+    {
+        return STATUS_INVALID;
+    }
+    if !ranges_disjoint(lifecycle, LIFE_SIZE, context, CONTEXT_SIZE) {
+        return STATUS_CONTEXT;
+    }
+
+    // SAFETY: both records passed alignment, extent-overflow and disjointness
+    // checks; their storage remains live under the caller's kernel contract.
+    unsafe {
+        let context_flags = r32(context + CONTEXT_FLAGS);
+        if (context_flags != 1 && context_flags != CONTEXT_VALID_QUIESCED)
+            || r32(context + CONTEXT_RESERVED) != 0
+            || r64(context + CONTEXT_STEP_CALLBACK) == 0
+            || r64(context + CONTEXT_COOKIE) == 0
+        {
+            return STATUS_CONTEXT;
+        }
+
+        let lifecycle_flags = r32(lifecycle + life::FLAGS);
+        let teardown = lifecycle_flags == (LIFE_FLAG_VALID | LIFE_FLAG_TEARDOWN);
+        if lifecycle_flags != LIFE_FLAG_VALID && !teardown {
+            return STATUS_STATE;
+        }
+        if (teardown && context_flags != CONTEXT_VALID_QUIESCED)
+            || (!teardown && context_flags != LIFE_FLAG_VALID)
+        {
+            return STATUS_CONTEXT;
+        }
+        if r32(lifecycle + life::RESERVED) != 0
+            || r32(lifecycle + life::STATE) >= LIFE_FAILED
+        {
+            return STATUS_STATE;
+        }
+
+        let operation = r32(lifecycle + life::STATE);
+        let required_mask = if teardown {
+            match operation {
+                LIFE_RETIRE_ROOT => 0x0F,
+                LIFE_UNMAP_CPU_LOCAL => 0x1F,
+                LIFE_UNMAP_STACK => 0x3F,
+                LIFE_FINALIZE_ROOT => 0x7F,
+                LIFE_RELEASE_CPU_LOCAL => 0xFF,
+                LIFE_RELEASE_STACK => 0x1FF,
+                _ => return STATUS_STATE,
+            }
+        } else {
+            match operation {
+                LIFE_ALLOCATE => 0,
+                LIFE_MAP => 1,
+                LIFE_BIND => 3,
+                LIFE_INITIALIZE => 7,
+                _ => return STATUS_STATE,
+            }
+        };
+        if r32(lifecycle + life::COMPLETED_MASK) != required_mask
+            || r32(lifecycle + life::PENDING_OPERATION) != operation
+        {
+            return STATUS_STATE;
+        }
+
+        let generation = r64(lifecycle + life::GENERATION);
+        if generation == 0 || generation >= u64::MAX - 31 {
+            return STATUS_GENERATION;
+        }
+    }
+    STATUS_OK
+}
+
 /// Advance one successful lifecycle callback to the next durable phase.
 ///
 /// The assembly coordinator performs callback invocation and the full
@@ -576,7 +662,20 @@ unsafe fn teardown_checked(lifecycle: u64, context: u64) -> Result<(), u32> {
 
 #[cfg(not(test))]
 mod kernel {
-    use super::{advance, begin, begin_teardown};
+    use super::{advance, begin, begin_teardown, validate_step_entry};
+
+    /// Validate the exact lifecycle phase and callback context before dispatch.
+    ///
+    /// # Safety
+    /// Both records must be stable, live kernel objects for this synchronous call.
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_validate_step(
+        lifecycle: u64,
+        context: u64,
+    ) -> u32 {
+        // SAFETY: helper validates both record addresses before reading fields.
+        unsafe { validate_step_entry(lifecycle, context) }
+    }
 
     /// Advance a successful callback to the next durable phase.
     ///
@@ -687,6 +786,10 @@ mod tests {
             // SAFETY: live test records.
             unsafe { begin(addr(&self.lifecycle), addr(&self.record), addr(&self.request), addr(&self.txn), addr(&self.space)) }
         }
+        fn validate_step(&self) -> u32 {
+            // SAFETY: both addresses are live aligned test records.
+            unsafe { validate_step_entry(addr(&self.lifecycle), addr(&self.context)) }
+        }
         fn advance(&self, operation: u32, page_index: u64) -> u32 {
             // SAFETY: both addresses refer to live aligned test records.
             unsafe { advance(addr(&self.lifecycle), addr(&self.record), operation, page_index) }
@@ -722,6 +825,57 @@ mod tests {
         }
     }
 
+
+
+    #[test]
+    fn lifecycle_step_entry_accepts_exact_creation_and_teardown_phases() {
+        let mut world = World::new();
+        set32(&mut world.context, CONTEXT_FLAGS, LIFE_FLAG_VALID);
+        assert_eq!(world.begin(), STATUS_OK);
+        assert_eq!(world.validate_step(), STATUS_OK);
+        assert_eq!(world.advance(LIFE_ALLOCATE, 0), STATUS_OK);
+        assert_eq!(world.validate_step(), STATUS_OK);
+        assert_eq!(world.advance(LIFE_MAP, 0), STATUS_OK);
+        assert_eq!(world.validate_step(), STATUS_OK);
+        assert_eq!(world.advance(LIFE_BIND, 0), STATUS_OK);
+        assert_eq!(world.validate_step(), STATUS_OK);
+        assert_eq!(world.advance(LIFE_INITIALIZE, 0), STATUS_OK);
+        assert_eq!(world.validate_step(), STATUS_STATE);
+
+        let mut teardown = World::new();
+        teardown.make_ready();
+        assert_eq!(teardown.teardown(), STATUS_OK);
+        assert_eq!(teardown.validate_step(), STATUS_OK);
+    }
+
+    #[test]
+    fn lifecycle_step_entry_rejects_context_mask_pending_and_generation_corruption() {
+        let mut world = World::new();
+        set32(&mut world.context, CONTEXT_FLAGS, LIFE_FLAG_VALID);
+        assert_eq!(world.begin(), STATUS_OK);
+        assert_eq!(world.validate_step(), STATUS_OK);
+
+        set32(&mut world.context, CONTEXT_FLAGS, CONTEXT_VALID_QUIESCED);
+        assert_eq!(world.validate_step(), STATUS_CONTEXT);
+        set32(&mut world.context, CONTEXT_FLAGS, LIFE_FLAG_VALID);
+        set32(&mut world.context, CONTEXT_RESERVED, 1);
+        assert_eq!(world.validate_step(), STATUS_CONTEXT);
+        set32(&mut world.context, CONTEXT_RESERVED, 0);
+        set64(&mut world.context, CONTEXT_STEP_CALLBACK, 0);
+        assert_eq!(world.validate_step(), STATUS_CONTEXT);
+        set64(&mut world.context, CONTEXT_STEP_CALLBACK, 0x10);
+        assert_eq!(unsafe { validate_step_entry(addr(&world.lifecycle), addr(&world.lifecycle)) }, STATUS_CONTEXT);
+
+        set32(&mut world.lifecycle, life::COMPLETED_MASK, 1);
+        assert_eq!(world.validate_step(), STATUS_STATE);
+        set32(&mut world.lifecycle, life::COMPLETED_MASK, 0);
+        set32(&mut world.lifecycle, life::PENDING_OPERATION, LIFE_MAP);
+        assert_eq!(world.validate_step(), STATUS_STATE);
+        set32(&mut world.lifecycle, life::PENDING_OPERATION, LIFE_ALLOCATE);
+        set64(&mut world.lifecycle, life::GENERATION, u64::MAX - 31);
+        assert_eq!(world.validate_step(), STATUS_GENERATION);
+        assert_eq!(unsafe { validate_step_entry(17, 32) }, STATUS_INVALID);
+    }
 
     #[test]
     fn advance_moves_creation_phases_and_commits_completion_bits() {

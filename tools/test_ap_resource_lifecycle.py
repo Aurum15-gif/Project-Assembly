@@ -335,6 +335,28 @@ class LifecycleSourceContractTests(unittest.TestCase):
             self.assertIn(f"{symbol}:", ASM)
 
 
+
+    def test_lifecycle_step_entry_gate_is_owned_by_rust(self):
+        self.assertIn("EXTERN ap_trampoline_resources_lifecycle_validate_step", ASM)
+        self.assertIn("call ap_trampoline_resources_lifecycle_validate_step", ASM)
+        self.assertNotIn(".life_step_context_valid:", ASM)
+        self.assertNotIn(".life_step_teardown_mask:", ASM)
+        self.assertIn('pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_validate_step', LIFECYCLE_RUST)
+        entry = LIFECYCLE_RUST.split("pub unsafe fn validate_step_entry", 1)[1].split(
+            "/// Advance one successful lifecycle callback", 1
+        )[0]
+        for token in (
+            "CONTEXT_VALID_QUIESCED", "CONTEXT_STEP_CALLBACK", "CONTEXT_COOKIE",
+            "life::COMPLETED_MASK", "life::PENDING_OPERATION", "u64::MAX - 31",
+            "LIFE_UNMAP_CPU_LOCAL", "LIFE_RELEASE_STACK",
+        ):
+            self.assertIn(token, entry)
+        for test_name in (
+            "lifecycle_step_entry_accepts_exact_creation_and_teardown_phases",
+            "lifecycle_step_entry_rejects_context_mask_pending_and_generation_corruption",
+        ):
+            self.assertIn(test_name, LIFECYCLE_RUST)
+
     def test_phase_advancement_is_owned_by_rust(self):
         self.assertIn("EXTERN ap_trampoline_resources_lifecycle_advance", ASM)
         self.assertIn("call ap_trampoline_resources_lifecycle_advance", ASM)
