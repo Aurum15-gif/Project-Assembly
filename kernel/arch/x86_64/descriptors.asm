@@ -17,7 +17,6 @@ default rel
 global arch_init_descriptors
 global arch_init_ap_descriptors
 global arch_verify_user_descriptors
-global arch_capture_transition_state
 global arch_register_timer_irq_handler
 global isr_ap_timer_irq33
 global isr_user_syscall
@@ -420,93 +419,6 @@ arch_init_ap_descriptors:
     ret
 .ap_descriptor_invalid:
     mov eax, 1
-    ret
-
-; Capture the caller's continuation state without changing paging or
-; descriptor state. RDI points to an aligned, writable 88-byte record.
-; The RIP/RSP fields describe the point immediately after this CALL returns.
-; Returns BSP_TRANSITION_CAPTURE_ERROR_* in EAX.
-arch_capture_transition_state:
-    ; Save flags before any test/arithmetic instruction changes them.
-    pushfq
-    pop r8
-    mov r9, [rsp]
-    lea rdx, [rsp + 8]
-    mov r10, rdi
-    test r10, r10
-    jz .capture_input
-    test r10, 7
-    jnz .capture_input
-    mov rax, r10
-    add rax, BSP_TRANSITION_STATE_size
-    jc .capture_input
-
-    ; Clear the complete caller-owned record. VALID is published only after
-    ; every field and reserved byte has been written.
-    mov rdi, r10
-    xor eax, eax
-    mov ecx, BSP_TRANSITION_STATE_size / 8
-    rep stosq
-
-    mov [r10 + BSP_TRANSITION_STATE.rip], r9
-    mov [r10 + BSP_TRANSITION_STATE.rsp], rdx
-    mov [r10 + BSP_TRANSITION_STATE.rflags], r8
-    sgdt [r10 + BSP_TRANSITION_STATE.gdtr_limit]
-    sidt [r10 + BSP_TRANSITION_STATE.idtr_limit]
-    str ax
-    mov [r10 + BSP_TRANSITION_STATE.tr_selector], ax
-    mov ax, cs
-    mov [r10 + BSP_TRANSITION_STATE.cs_selector], ax
-    mov ax, ss
-    mov [r10 + BSP_TRANSITION_STATE.ss_selector], ax
-    mov ax, ds
-    mov [r10 + BSP_TRANSITION_STATE.ds_selector], ax
-    mov ax, es
-    mov [r10 + BSP_TRANSITION_STATE.es_selector], ax
-    mov ax, fs
-    mov [r10 + BSP_TRANSITION_STATE.fs_selector], ax
-    mov ax, gs
-    mov [r10 + BSP_TRANSITION_STATE.gs_selector], ax
-
-    ; Capture the current paging/control-register configuration verbatim.
-    ; These are reads only: the active root and CPU paging mode are unchanged.
-    mov rax, cr0
-    mov [r10 + BSP_TRANSITION_STATE.cr0], rax
-    mov rax, cr3
-    mov [r10 + BSP_TRANSITION_STATE.cr3], rax
-    mov rax, cr4
-    mov [r10 + BSP_TRANSITION_STATE.cr4], rax
-
-    ; Capture EFER and the three architectural FS/GS base MSRs.
-    mov ecx, 0xC0000080            ; IA32_EFER
-    rdmsr
-    shl rdx, 32
-    or rax, rdx
-    mov [r10 + BSP_TRANSITION_STATE.efer], rax
-
-    mov ecx, 0xC0000100            ; IA32_FS_BASE
-    rdmsr
-    shl rdx, 32
-    or rax, rdx
-    mov [r10 + BSP_TRANSITION_STATE.fs_base], rax
-
-    mov ecx, 0xC0000101            ; IA32_GS_BASE
-    rdmsr
-    shl rdx, 32
-    or rax, rdx
-    mov [r10 + BSP_TRANSITION_STATE.gs_base], rax
-
-    mov ecx, 0xC0000102            ; IA32_KERNEL_GS_BASE
-    rdmsr
-    shl rdx, 32
-    or rax, rdx
-    mov [r10 + BSP_TRANSITION_STATE.kernel_gs_base], rax
-
-    mov dword [r10 + BSP_TRANSITION_STATE.flags], BSP_TRANSITION_STATE_FLAG_VALID
-    xor eax, eax
-    ret
-.capture_input:
-    mov eax, BSP_TRANSITION_CAPTURE_ERROR_INPUT
     ret
 
 ; Register the single BSP timer-vector callback before external interrupts

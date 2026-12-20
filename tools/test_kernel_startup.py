@@ -631,7 +631,7 @@ class KernelStartupContractTests(unittest.TestCase):
 
     def test_private_gdt_clears_inherited_fs_gs_selectors(self) -> None:
         init = DESCRIPTORS.split("arch_init_descriptors:", 1)[1].split(
-            "arch_capture_transition_state:", 1
+            "arch_register_timer_irq_handler:", 1
         )[0].lower()
         reload = init.split(".reload_cs:", 1)[1]
         self.assertIn("mov ss, ax", reload)
@@ -642,98 +642,6 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertLess(reload.index("mov fs, ax"), reload.index("mov gs, ax"))
         self.assertLess(reload.index("mov gs, ax"), reload.index("ltr ax"))
         self.assertNotIn("wrmsr", reload)
-
-    def test_transition_state_capture_is_read_only_and_records_the_call_boundary(self) -> None:
-        capture = DESCRIPTORS.split("arch_capture_transition_state:", 1)[1].split(
-            "; RDI = IDT entry address", 1
-        )[0]
-        code = "\n".join(line.split(";", 1)[0] for line in capture.splitlines()).lower()
-        for token in (
-            "pushfq",
-            "pop r8",
-            "mov r9, [rsp]",
-            "lea rdx, [rsp + 8]",
-            "sgdt [r10 + bsp_transition_state.gdtr_limit]",
-            "sidt [r10 + bsp_transition_state.idtr_limit]",
-            "str ax",
-            "bsp_transition_state.tr_selector",
-            "bsp_transition_state.cs_selector",
-            "bsp_transition_state.ss_selector",
-            "bsp_transition_state.ds_selector",
-            "bsp_transition_state.es_selector",
-            "bsp_transition_state.fs_selector",
-            "bsp_transition_state.gs_selector",
-            "mov rax, cr0",
-            "mov rax, cr3",
-            "mov rax, cr4",
-            "bsp_transition_state.cr0",
-            "bsp_transition_state.cr3",
-            "bsp_transition_state.cr4",
-            "mov ecx, 0xc0000080",
-            "bsp_transition_state.efer",
-            "mov ecx, 0xc0000100",
-            "bsp_transition_state.fs_base",
-            "mov ecx, 0xc0000101",
-            "bsp_transition_state.gs_base",
-            "mov ecx, 0xc0000102",
-            "bsp_transition_state.kernel_gs_base",
-        ):
-            self.assertIn(token, code)
-        valid_publish = code.index(
-            "mov dword [r10 + bsp_transition_state.flags], bsp_transition_state_flag_valid"
-        )
-        for field in (
-            "bsp_transition_state.rip",
-            "bsp_transition_state.rsp",
-            "bsp_transition_state.rflags",
-            "bsp_transition_state.gdtr_limit",
-            "bsp_transition_state.idtr_limit",
-            "bsp_transition_state.gs_selector",
-            "bsp_transition_state.cr0",
-            "bsp_transition_state.cr3",
-            "bsp_transition_state.cr4",
-            "bsp_transition_state.efer",
-            "bsp_transition_state.fs_base",
-            "bsp_transition_state.gs_base",
-            "bsp_transition_state.kernel_gs_base",
-        ):
-            self.assertLess(code.index(field), valid_publish)
-        for pattern in (
-            r"\bcli\b", r"\bsti\b", r"\bmov\s+cr[034]\s*,",
-            r"\binvlpg\b", r"\binvpcid\b", r"\bwrmsr\b",
-            r"\blgdt\b", r"\blidt\b", r"\bltr\b",
-        ):
-            with self.subTest(pattern=pattern):
-                self.assertIsNone(re.search(pattern, code))
-        self.assertEqual(code.count("rdmsr"), 4)
-        msr_fields = (
-            ("mov ecx, 0xc0000080", "bsp_transition_state.efer"),
-            ("mov ecx, 0xc0000100", "bsp_transition_state.fs_base"),
-            ("mov ecx, 0xc0000101", "bsp_transition_state.gs_base"),
-            ("mov ecx, 0xc0000102", "bsp_transition_state.kernel_gs_base"),
-        )
-        last_read = -1
-        for msr, field in msr_fields:
-            msr_at = code.index(msr)
-            rdmsr_at = code.index("rdmsr", msr_at)
-            field_at = code.index(field, rdmsr_at)
-            self.assertGreater(msr_at, last_read)
-            self.assertLess(rdmsr_at, field_at)
-            last_read = field_at
-        self.assertIn("%if bsp_transition_state_size != 144", TRANSITION_ABI.lower())
-        for offset in (
-            "%if bsp_transition_state.cr0 != 88",
-            "%if bsp_transition_state.cr3 != 96 || bsp_transition_state.cr4 != 104",
-            "%if bsp_transition_state.efer != 112",
-            "%if bsp_transition_state.fs_base != 120 || bsp_transition_state.gs_base != 128",
-            "%if bsp_transition_state.kernel_gs_base != 136",
-        ):
-            self.assertIn(offset, TRANSITION_ABI.lower())
-        self.assertIn("%if bsp_transition_state.gdtr_limit != 32", TRANSITION_ABI.lower())
-        self.assertIn("bsp_transition_state.gdtr_base != 34", TRANSITION_ABI.lower())
-        self.assertIn("%if bsp_transition_state.idtr_limit != 48", TRANSITION_ABI.lower())
-        self.assertIn("bsp_transition_state.idtr_base != 50", TRANSITION_ABI.lower())
-        self.assertNotIn("call arch_capture_transition_state", SOURCE.lower())
 
     def test_timer_vector_software_smoke_runs_only_after_kernel_root_activation(self) -> None:
         entry = SOURCE.split("kernel_idle:", 1)[1]
