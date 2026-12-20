@@ -75,7 +75,10 @@ EXTERN ext4_group0_checksum
 EXTERN ext4_read_inode_record
 EXTERN ext4_user_read_range
 EXTERN ext4_read_uses_disk
-EXTERN ext4_directory_uses_disk
+EXTERN ext4_user_validate_directory
+EXTERN ext4_user_directory_record
+EXTERN ext4_user_canonical_entry
+EXTERN ext4_user_symlink_target
 EXTERN ext4_read_block
 EXTERN ext4_write_block
 EXTERN ext4_cached_read_block
@@ -128,17 +131,12 @@ EXTERN ext4_snapshot_plan_directory
 EXTERN ext4_snapshot_resize
 EXTERN ext4_reclaim_at_syscall_boundary
 EXTERN ext4_snapshot_reusable_row
-EXTERN ext4_original_directory_block
-EXTERN ext4_original_symlink_target
 EXTERN ext4_symlink_metadata_target_valid
-EXTERN ext4_original_directory_validate
 EXTERN ext4_namespace_inode_referenced
 EXTERN ext4_materialize_row
 EXTERN ext4_user_materialize_row
 EXTERN ext4_user_resize_file
 EXTERN ext4_namespace_find
-EXTERN ext4_canonical_entry
-EXTERN ext4_original_canonical_entry
 EXTERN ext4_namespace_lookup
 EXTERN page_allocator_allocate
 EXTERN page_allocator_release
@@ -8584,231 +8582,6 @@ ext4_root_path_lookup:
     pop r13
     pop r12
     pop rbx
-    ret
-
-; RDI=byte cookie, RSI=pinned directory row. Same validator as root.
-; RDI=absolute cookie, RSI=directory row. Clean directories use a
-; streamed validation pass; in dirty namespaces only unbacked originals
-; stream and materialized directories retain their RAM view.
-; This also establishes the mode and invalidates the per-walk bounce tag.
-ext4_user_validate_directory:
-    mov byte [rel ext4_dir_stream_active], 0
-    mov dword [rel ext4_dir_stream_logical], -1
-    push r12
-    push r13
-    push r14
-    mov r12, rdi
-    mov r13, rsi
-    mov rdi, r13
-    movzx esi, byte [rel kernel_user_snapshot_dirty]
-    movzx edx, byte [rel ext4_writeback_failed]
-    call ext4_directory_uses_disk
-    test eax, eax
-    jz .ram
-    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
-    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical]
-    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
-    lea rcx, [rel inactive_root_smoke_space_info]
-    mov r8, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
-    call paging_root_set_switch_active_root
-    test eax, eax
-    jnz kernel_halt
-    lea rdi, [rel ext4_namespace]
-    mov rsi, r13
-    mov rdx, r12
-    call ext4_original_directory_validate
-    mov r14d, eax
-    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
-    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_physical]
-    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
-    mov rcx, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
-    lea r8, [rel inactive_root_smoke_space_info]
-    call paging_root_set_switch_active_root
-    test eax, eax
-    jnz kernel_halt
-    mov eax, r14d
-    test eax, eax
-    jnz .done
-    mov byte [rel ext4_dir_stream_active], 1
-.done:
-    pop r14
-    pop r13
-    pop r12
-    ret
-.ram:
-    mov rdi, r12
-    mov rsi, r13
-    pop r14
-    pop r13
-    pop r12
-    jmp ext4_validate_fd_directory
-
-; RDI=row, RSI=validated absolute record cookie. RAX=record pointer or
-; zero on failure. Preserve R9/R10/R11, the getdents iterator state.
-; At most one private bounce block is retained for the current walk.
-ext4_user_directory_record:
-    cmp byte [rel ext4_dir_stream_active], 0
-    jne .disk
-    mov rax, [rdi + EXT4_NODE.data]
-    test rax, rax
-    jz .ram_done
-    add rax, rsi
-.ram_done:
-    ret
-.disk:
-    push r9
-    push r10
-    push r11
-    push r12
-    push r13
-    push r14
-    push r15
-    mov r12, rdi
-    mov r13, rsi
-    mov ecx, [rel ext4_block_size]
-    lea eax, [rcx - 1]
-    and eax, esi
-    mov r15d, eax
-    bsf ecx, ecx
-    shr rsi, cl
-    mov r14d, esi
-    cmp r14d, [rel ext4_dir_stream_logical]
-    je .hit
-    mov dword [rel ext4_dir_stream_logical], -1
-    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
-    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical]
-    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
-    lea rcx, [rel inactive_root_smoke_space_info]
-    mov r8, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
-    call paging_root_set_switch_active_root
-    test eax, eax
-    jnz kernel_halt
-    lea rdi, [rel ext4_namespace]
-    mov rsi, r12
-    mov edx, r14d
-    lea rcx, [rel ext4_dir_stream_bounce]
-    xor r8d, r8d
-    call ext4_original_directory_block
-    mov r13d, eax
-    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
-    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_physical]
-    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
-    mov rcx, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
-    lea r8, [rel inactive_root_smoke_space_info]
-    call paging_root_set_switch_active_root
-    test eax, eax
-    jnz kernel_halt
-    test r13d, r13d
-    jnz .bad
-    mov [rel ext4_dir_stream_logical], r14d
-.hit:
-    lea rax, [rel ext4_dir_stream_bounce]
-    add rax, r15
-    jmp .done
-.bad:
-    xor eax, eax
-.done:
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop r11
-    pop r10
-    pop r9
-    ret
-
-; RDI=child row. Clean namespace names come from their original directory
-; block; dirty names use RAM if their parent is backed, otherwise disk.
-; No user pointer crosses roots.
-; The returned bounce record is consumed immediately by getcwd.
-ext4_user_canonical_entry:
-    push r12
-    push r13
-    push r14
-    mov r12, rdi
-    mov rdi, [r12 + EXT4_NODE.parent]
-    test rdi, rdi
-    jz .ram
-    movzx esi, byte [rel kernel_user_snapshot_dirty]
-    movzx edx, byte [rel ext4_writeback_failed]
-    call ext4_directory_uses_disk
-    test eax, eax
-    jz .ram
-    mov dword [rel ext4_dir_stream_logical], -1
-    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
-    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical]
-    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
-    lea rcx, [rel inactive_root_smoke_space_info]
-    mov r8, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
-    call paging_root_set_switch_active_root
-    test eax, eax
-    jnz kernel_halt
-    lea rdi, [rel ext4_namespace]
-    mov rsi, r12
-    lea rdx, [rel ext4_dir_stream_bounce]
-    call ext4_original_canonical_entry
-    mov r13, rax
-    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
-    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_physical]
-    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
-    mov rcx, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
-    lea r8, [rel inactive_root_smoke_space_info]
-    call paging_root_set_switch_active_root
-    test eax, eax
-    jnz kernel_halt
-    mov rax, r13
-    jmp .done
-.ram:
-    mov rdi, r12
-    call ext4_canonical_entry
-.done:
-    pop r14
-    pop r13
-    pop r12
-    ret
-
-; RDI=symlink row. RAX=target pointer or zero; consume before further I/O.
-; Backed targets stay authoritative. Read original targets into the private
-; directory bounce page under the kernel root, restoring process CR3 first.
-ext4_user_symlink_target:
-    mov rax, [rdi + EXT4_NODE.data]
-    test rax, rax
-    jnz .ready
-    push r12
-    push r13
-    push r14
-    mov r12, rdi
-    mov dword [rel ext4_dir_stream_logical], -1
-    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
-    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical]
-    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
-    lea rcx, [rel inactive_root_smoke_space_info]
-    mov r8, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
-    call paging_root_set_switch_active_root
-    test eax, eax
-    jnz kernel_halt
-    lea rdi, [rel ext4_namespace]
-    mov rsi, r12
-    lea rdx, [rel ext4_dir_stream_bounce]
-    call ext4_original_symlink_target
-    mov r13d, eax
-    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
-    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_physical]
-    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
-    mov rcx, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
-    lea r8, [rel inactive_root_smoke_space_info]
-    call paging_root_set_switch_active_root
-    test eax, eax
-    jnz kernel_halt
-    xor eax, eax
-    test r13d, r13d
-    jnz .done
-    lea rax, [rel ext4_dir_stream_bounce]
-.done:
-    pop r14
-    pop r13
-    pop r12
-.ready:
     ret
 
 ; M405: RDI=parent row, RSI=target row, private basename already validated.
@@ -20618,11 +20391,6 @@ ext4_namespace_error:
     resd 1
 ext4_namespace_sparse:
     resb 1
-ext4_dir_stream_active:
-    resb 1
-alignb 4
-ext4_dir_stream_logical:
-    resd 1
 alignb 4
 global ext4_inode_count
 ext4_inode_count:
@@ -20687,8 +20455,6 @@ ext4_gdt_block:
 ext4_inode_block:
     resb 4096
 ext4_data_block:
-    resb 4096
-ext4_dir_stream_bounce:
     resb 4096
 ext4_alloc_super:
     resb 4096

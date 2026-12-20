@@ -164,7 +164,8 @@ The ext4 snapshot free map, first-fit growth allocator, directory reservation
 planner, file and directory resize operations, lazy backing allocation,
 failed-fill reclamation and syscall materialization with kernel-root
 switching are Rust. The regular-file syscall range reader and its supervisor
-bounce page are Rust as well.
+bounce page are Rust as well. Rust handles directory validation and record
+streaming for syscalls, canonical-name lookup and symlink target access.
 
 The user capability snapshot loader (effective, permitted and inheritable sets) is Rust.
 
@@ -195,7 +196,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 21,351 |
+| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 21,117 |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 

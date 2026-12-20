@@ -1863,6 +1863,111 @@ class SnapshotIOFixture(unittest.TestCase):
         self.size = c.c_uint32.from_address(self.row + 20)
 
 
+class SnapshotDirectoryStreamTests(SnapshotIOFixture):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.validate = cls.lib.ext4_user_validate_directory
+        cls.validate.argtypes = [c.c_uint64, c.c_void_p]
+        cls.validate.restype = c.c_uint32
+        cls.get_record = cls.lib.ext4_host_record_probe
+        cls.get_record.argtypes = [c.c_void_p, c.c_uint64]
+        cls.get_record.restype = c.c_void_p
+        cls.canonical = cls.lib.ext4_user_canonical_entry
+        cls.target = cls.lib.ext4_user_symlink_target
+        for entry in (cls.canonical, cls.target):
+            entry.argtypes = [c.c_void_p]
+            entry.restype = c.c_void_p
+
+    def setUp(self):
+        super().setUp()
+        self.install_roots()
+        self.failed = self.record(c.c_uint8, "ext4_writeback_failed")
+        self.record(c.c_uint32, "ext4_block_size").value = 1024
+        self.record(c.c_uint32, "ext4_inode_count").value = 128
+        self.record(c.c_uint32, "ext4_dirent_has_filetype").value = 1
+        self.original(2048, kind=2)
+        self.blocks[0] = directory(11, 11, (12, b"one", 1), size=1024)
+        self.blocks[1] = directory(11, 11, (13, b"two", 1), size=1024)
+        self.child = self.row - ROW.size
+        ROW.pack_into(self.ns, HEADER.size, 12, 0o100644, 0, 0, 1, 0,
+                      0, 0, self.row, 25, 1, 1)
+
+    def name(self, pointer):
+        self.assertIsNotNone(pointer)
+        return c.string_at(pointer + 8, c.c_uint8.from_address(pointer + 6).value)
+
+    def test_validated_walk_caches_one_block_and_reloads_after_lookahead(self):
+        self.state.value = 1  # An unbacked directory must still stream.
+        self.assertEqual(self.validate(24, self.row), 0)
+        self.assert_root_pairs(1)
+        self.assertEqual(self.name(self.get_record(self.row, 0)), b".")
+        self.assertEqual(self.name(self.get_record(self.row, 24)), b"one")
+        self.assert_root_pairs(2)
+        self.assertEqual(self.name(self.get_record(self.row, 1048)), b"two")
+        self.assertEqual(self.name(self.get_record(self.row, 24)), b"one")
+        self.assert_root_pairs(4)
+        self.assertEqual([n for op, n, _ in self.reads if op == "block"], [0, 1, 0, 1, 0])
+        for cookie in (1, 1020, 2048, (1 << 64) - 1):
+            self.assertIsNone(self.get_record(self.row, cookie))
+        self.assertIsNone(self.get_record(self.child, 0))
+        self.assert_root_pairs(4)
+
+    def test_invalid_cookie_late_corruption_and_failed_refill_retire_stale_tags(self):
+        self.assertEqual(self.validate(2048, self.row), 0)
+        self.assertEqual(self.name(self.get_record(self.row, 24)), b"one")
+        self.missing.add(1)
+        self.assertIsNone(self.get_record(self.row, 1048))
+        self.assertEqual(self.name(self.get_record(self.row, 24)), b"one")
+        self.assert_root_pairs(4)
+        self.assertEqual(self.validate(4, self.row), 1)
+        self.assertIsNone(self.get_record(self.row, 24))
+        self.missing.clear()
+        self.assertEqual(self.validate(4, self.row), 2)
+        self.assertIsNone(self.get_record(self.row, 24))
+        self.assert_root_pairs(6)
+
+    def test_getcwd_invalidates_the_directory_page_before_borrowing_it(self):
+        self.assertEqual(self.validate(0, self.row), 0)
+        self.assertEqual(self.name(self.get_record(self.row, 1048)), b"two")
+        self.assertEqual(self.name(self.canonical(self.child)), b"one")
+        self.assertEqual(self.name(self.get_record(self.row, 1048)), b"two")
+        self.assert_root_pairs(4)
+        c.c_uint64.from_address(self.child + 40).value = self.row + 1
+        self.assertIsNone(self.canonical(self.child))
+        self.assert_root_pairs(4)
+
+    def test_dirty_and_failed_materialized_directories_are_read_from_ram(self):
+        self.data.value = self.base
+        ram = directory(11, 11, (12, b"ram", 1), size=1024) + self.blocks[1]
+        c.memmove(self.base, ram, len(ram))
+        for state, failed in ((1, 0), (2, 0), (0, 1)):
+            self.state.value, self.failed.value = state, failed
+            self.assertEqual(self.validate(24, self.row), 0)
+            self.assertEqual(self.get_record(self.row, 24), self.base + 24)
+            self.assertEqual(self.name(self.canonical(self.child)), b"ram")
+        self.assert_root_pairs(0)
+        self.assertEqual(self.reads, [])
+        self.state.value = self.failed.value = 0
+        self.assertEqual(self.validate(24, self.row), 0)
+        self.assertEqual(self.name(self.get_record(self.row, 24)), b"one")
+        self.assert_root_pairs(2)
+
+    def test_readlink_reads_original_inline_target_and_honors_ram_override(self):
+        self.original(6, kind=7)
+        self.disk_inode = c.create_string_buffer(inode(0o120777, 6, link=b"target", blocks=0))
+        pointer = self.target(self.row)
+        self.assertIsNotNone(pointer)
+        self.assertEqual(c.string_at(pointer, 6), b"target")
+        self.assert_root_pairs(1)
+        self.disk_inode = c.create_string_buffer(inode(0o120777, 6, link=b"bad\0xx", blocks=0))
+        self.assertIsNone(self.target(self.row))
+        self.assert_root_pairs(2)
+        self.data.value = self.base
+        self.assertEqual(self.target(self.row), self.base)
+        self.assert_root_pairs(2)
+
+
 class SnapshotUserReadTests(SnapshotIOFixture):
     @classmethod
     def setUpClass(cls):
