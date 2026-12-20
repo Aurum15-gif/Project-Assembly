@@ -40,9 +40,8 @@ const ICR_POLL_BUDGET: u32 = 0x0010_0000;
 const ICR_INIT_ASSERT: u32 = 0xC500;
 const ICR_INIT_DEASSERT: u32 = 0x8500;
 const ICR_STARTUP_BASE: u32 = 0x600;
-pub const INIT_DELAY_PIT_TICKS: u16 = 11932;
+pub const INIT_DELAY_PIT_TICKS: u16 = super::pit::TEN_MS;
 pub const SIPI_DELAY_PIT_TICKS: u16 = 239;
-const DELAY_POLL_BUDGET: u32 = 0x0100_0000;
 
 const INFO_SIZE: u64 = 48;
 mod info {
@@ -210,24 +209,10 @@ fn send(platform: &mut impl Platform, icr: Icr, high: u32, low: u32) -> Result<(
 /// One-shot PIT channel 2 delay of `ticks`, restoring the gate and speaker
 /// bits of port 0x61 afterwards.
 fn pit_delay(platform: &mut impl Platform, ticks: u16) -> Result<(), u32> {
-    let saved = platform.inb(0x61);
-    platform.outb(0x61, saved & 0xFC);
-    platform.outb(0x43, 0xB0);
-    let [low, high] = ticks.to_le_bytes();
-    platform.outb(0x42, low);
-    platform.outb(0x42, high);
-    let gate = platform.inb(0x61);
-    platform.outb(0x61, gate | 0x01);
-    let mut result = Err(STATUS_TIMEOUT);
-    for _ in 0..DELAY_POLL_BUDGET {
-        if platform.inb(0x61) & 0x20 != 0 {
-            result = Ok(());
-            break;
-        }
-    }
+    let (saved, fired) = super::pit::one_shot(platform, ticks, super::pit::POLL_LIMIT);
     let current = platform.inb(0x61);
     platform.outb(0x61, (current & 0xFC) | (saved & 0x03));
-    result
+    if fired { Ok(()) } else { Err(STATUS_TIMEOUT) }
 }
 
 /// The APIC record must be the published one with only known flags.
@@ -497,7 +482,7 @@ unsafe fn sipi_checked(
 }
 
 #[cfg(not(test))]
-mod kernel {
+pub(super) mod kernel {
     use super::{
         send_fixed_ipi, send_init_sequence, send_startup_sequence, send_tlb_ipi, tlb_ipi_eoi, Mailbox, Platform,
         Sequence,
@@ -529,7 +514,7 @@ mod kernel {
         }};
     }
 
-    struct Kernel;
+    pub(in crate::cpu) struct Kernel;
 
     impl Platform for Kernel {
         fn record_address(&mut self) -> u64 {
@@ -584,12 +569,12 @@ mod kernel {
         }
         fn inb(&mut self, port: u16) -> u8 {
             let value: u8;
-            // SAFETY: PIT/port-B access on the BSP with IF=0.
+            // SAFETY: BSP-owned PIC or PIT port during early startup.
             unsafe { core::arch::asm!("in al, dx", in("dx") port, out("al") value, options(nomem, nostack, preserves_flags)) };
             value
         }
         fn outb(&mut self, port: u16, value: u8) {
-            // SAFETY: PIT/port-B access on the BSP with IF=0.
+            // SAFETY: BSP-owned PIC or PIT port during early startup.
             unsafe { core::arch::asm!("out dx, al", in("dx") port, in("al") value, options(nomem, nostack, preserves_flags)) };
         }
         fn prepare(&mut self, record: u64, destination: u32, out: &mut Sequence) -> u32 {

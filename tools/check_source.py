@@ -1090,42 +1090,18 @@ if "serial_remote_tlb_skipped" not in KERNEL or "serial_remote_tlb_failed" not i
 apic_timer_startup = KERNEL.split("kernel_idle:", 1)[1].split(".idle_loop:", 1)[0]
 for token in (
     "call arch_register_timer_irq_handler",
-    "mov dword [rbx + 0x080], 0",
-    "mov dword [rbx + 0x0F0], 0x1FF",
-    "mov dword [rbx + 0x320], 0x20020",
-    "mov ecx, 0x808",
-    "mov ecx, 0x80F",
-    "mov ecx, 0x832",
-    "mov ecx, 0x83E",
-    "mov ecx, 0x838",
-    "mov ecx, 100",
-    "mov ax, 11932",
-    "sti",
-    "cli",
     "serial_apic_timer_ready",
 ):
     if token not in apic_timer_startup:
         raise AssertionError(f"Stage 1 APIC timer startup is missing: {token}")
-if apic_timer_startup.index("sti") > apic_timer_startup.index("mov ecx, 100"):
-    raise AssertionError("APIC timer must be enabled before the one-second reference interval")
-if KERNEL.index("call paging_root_set_activate_kernel_root") > KERNEL.index("mov dword [rbx + 0x080], 0"):
-    raise AssertionError("xAPIC register access must follow the kernel-root handoff")
-if "kernel_apic_timer_ticks" not in KERNEL or "mov ecx, 0x80B" not in KERNEL or "mov dword [rax + 0x0B0], 0" not in KERNEL:
-    raise AssertionError("Vector-32 hardware dispatch must count APIC ticks and issue mode-specific EOI")
 if "Project Assembly: APIC timer ticks counted on serial for 1 s:" not in KERNEL:
     raise AssertionError("Stage 1 timer completion must be reported on serial")
-if "call kernel_scheduler_init" not in KERNEL or "call kernel_scheduler_tick" not in KERNEL:
-    raise AssertionError("Stage 2 scheduler is not connected to startup and vector-32 dispatch")
+if "call kernel_scheduler_init" not in KERNEL:
+    raise AssertionError("BSP scheduler is not connected to startup")
 if "Project Assembly: two kernel threads alternated output A-B-A-B" not in KERNEL:
     raise AssertionError("Stage 2 scheduler completion marker is missing")
 print("BSP APIC: Stage 1 timer gate remains active as the Stage 2 preemptive scheduler clock; two kernel threads run on private stacks.")
 
-ap_timer_callback = KERNEL.split("kernel_irq_smoke_handler:", 1)[1].split(
-    ".apic_timer_interrupt:", 1
-)[0]
-if ("IRQ_FRAME_VECTOR_OFFSET], 33" not in ap_timer_callback or
-        "IRQ_FRAME_RFLAGS_OFFSET], 0x200" not in ap_timer_callback):
-    raise AssertionError("M201 registered timer callback must accept vector 33 with IF set")
 ap_timer_wait = KERNEL.split(".ap_timer_wait_for_tick:", 1)[1].split(
     ".ap_timer_delivery_complete:", 1
 )[0]

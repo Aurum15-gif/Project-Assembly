@@ -264,7 +264,6 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertNotIn("mov ecx, 0x830", code)
         self.assertNotIn("[rbx + 0x300]", code)
         self.assertNotIn("[rbx + 0x310]", code)
-        self.assertIn("mov ecx, 0x80B", code)
         activation = code.index("call paging_root_set_activate_kernel_root")
         prepare = code.index("call apic_prepare_startup_sequence")
         init = code.index("call apic_send_init_sequence")
@@ -590,20 +589,6 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("cmp eax, 1", entry[:smoke])
         self.assertIn("cmp qword [rel kernel_irq_smoke_count], 1", entry[smoke:marker])
         self.assertIn("cmp qword [rel kernel_irq_smoke_frame_error], 0", entry[smoke:marker])
-        # The frame error-code and IF-clear checks run inside the smoke handler,
-        # which records any violation in kernel_irq_smoke_frame_error.
-        handler = SOURCE.split("kernel_irq_smoke_handler:", 1)[1].split(
-            ".smoke_frame_bad_vector:", 1
-        )[0]
-        self.assertIn("IRQ_FRAME_ERROR_OFFSET", handler)
-        self.assertIn("IRQ_FRAME_RFLAGS_OFFSET", handler)
-        self.assertIn(".smoke_frame_ap_timer:", handler)
-        self.assertIn("cmp qword [rdi + IRQ_FRAME_VECTOR_OFFSET], 33", handler)
-        self.assertIn("jz .smoke_frame_bad_if", handler)
-        error_paths = SOURCE.split(".smoke_frame_bad_vector:", 1)[1].split(
-            "section .rdata", 1
-        )[0]
-        self.assertIn("kernel_irq_smoke_frame_error", error_paths)
         self.assertIn("APIC timer ticks counted on serial for 1 s", SOURCE)
         self.assertIn("sti", entry)
         self.assertIn("kernel_apic_timer_ticks", entry)

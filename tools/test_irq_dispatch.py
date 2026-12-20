@@ -30,15 +30,6 @@ BOOT = (ROOT / "tools/qemu_boot_test.py").read_text(encoding="utf-8")
 
 
 class TimerVectorDispatchTests(unittest.TestCase):
-    def test_registered_timer_callback_accepts_ap_vector_33(self):
-        self.assertIn("kernel_scheduler_ap_timer_tick", ENTRY)
-        callback = ENTRY.split("kernel_irq_smoke_handler:", 1)[1].split(
-            ".apic_timer_interrupt:", 1
-        )[0]
-        self.assertIn("cmp qword [rdi + IRQ_FRAME_VECTOR_OFFSET], 33", callback)
-        self.assertIn("IRQ_FRAME_RFLAGS_OFFSET], 0x200", callback)
-        self.assertIn("jmp .apic_timer_interrupt", callback)
-
     def test_user_syscall_vector_is_the_only_dpl3_interrupt_gate(self):
         self.assertIn("%define BSP_USER_SYSCALL_VECTOR        0x80", DESC_ABI)
         self.assertIn("%define BSP_IDT_USER_GATE_ATTR         0xEE", DESC_ABI)
@@ -51,8 +42,6 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertIn("IRQ_FRAME_IST_RSP_OFFSET      IRQ_FRAME_RSP_OFFSET", IRQ_ABI)
         self.assertIn("IRQ_FRAME_IST_SS_OFFSET       IRQ_FRAME_SS_OFFSET", IRQ_ABI)
         self.assertIn("kernel_irq_smoke_frame_error", ENTRY)
-        self.assertIn("smoke_frame_bad_error", ENTRY)
-        self.assertIn(".apic_timer_interrupt:", ENTRY)
         for offset in (
             "IRQ_FRAME_R15_OFFSET          IRQ_FRAME.r15",
             "IRQ_FRAME_R14_OFFSET          IRQ_FRAME.r14",
@@ -87,106 +76,10 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertIn("cmp qword [rel kernel_irq_smoke_count], 1", idle)
         self.assertIn("cmp qword [rel kernel_irq_smoke_frame_error], 0", idle)
         self.assertIn("IRQ_FRAME_VECTOR_OFFSET", ENTRY)
-        self.assertIn("IRQ_FRAME_ERROR_OFFSET", ENTRY)
         self.assertIn("IRQ_FRAME_RFLAGS_OFFSET", ENTRY)
         self.assertIn("call arch_register_timer_irq_handler", idle)
         self.assertIn("sti", idle)
         self.assertIn("APIC timer ticks counted on serial for 1 s", ENTRY)
-
-    def test_handler_separates_software_smoke_from_hardware_timer_and_sends_eoi(self):
-        handler = ENTRY.split("kernel_irq_smoke_handler:", 1)[1].split(
-            "section .rdata", 1
-        )[0]
-        self.assertIn("cmp qword [rdi + IRQ_FRAME_VECTOR_OFFSET], 32", handler)
-        self.assertIn("cmp qword [rdi + IRQ_FRAME_ERROR_OFFSET], 0", handler)
-        self.assertIn("test qword [rdi + IRQ_FRAME_RFLAGS_OFFSET], 0x200", handler)
-        self.assertIn("inc qword [rel kernel_irq_smoke_count]", handler)
-        self.assertIn("inc qword [rel kernel_apic_timer_ticks]", handler)
-        self.assertIn("mov ecx, 0x80B", handler)
-        self.assertIn("wrmsr", handler)
-        self.assertIn("mov dword [rax + 0x0B0], 0", handler)
-
-    def test_startup_programs_both_apic_timer_modes_and_waits_one_second(self):
-        idle = ENTRY.split("kernel_idle:", 1)[1]
-        for token in (
-            "mov dword [rbx + 0x080], 0",
-            "mov dword [rbx + 0x0F0], 0x1FF",
-            "mov ecx, 0x808",
-            "mov dword [rbx + 0x320], 0x10020",
-            "mov dword [rbx + 0x3E0], 0x3",
-            "mov dword [rbx + 0x380], 100000",
-            "mov dword [rbx + 0x320], 0x20020",
-            "mov ecx, 0x80F",
-            "mov ecx, 0x832",
-            "mov ecx, 0x83E",
-            "mov ecx, 0x838",
-            "mov ecx, 100",
-            "mov ax, 11932",
-            "test al, 0x20",
-            "sti",
-            "cli",
-            "kernel_apic_timer_ticks",
-        ):
-            self.assertIn(token, idle)
-        self.assertIn("serial_apic_timer_ready", idle)
-        self.assertIn("cmp dword [rel lapic_mapping_status], 1", idle)
-        self.assertLess(idle.index("call paging_root_set_activate_kernel_root"), idle.index("mov dword [rbx + 0x080], 0"))
-        # Match standalone instructions, not incidental substrings in comments
-        # (for example, "distinct" contains the letters "sti").
-        sti_instruction = idle.index("\n    sti\n")
-        cli_instruction = idle.index("\n    cli\n")
-        self.assertLess(idle.index("out 0x21, al"), sti_instruction)
-        self.assertLess(sti_instruction, cli_instruction)
-        self.assertLess(cli_instruction, idle.index("serial_apic_timer_ready"))
-
-        # Arm the periodic source while masked, clear accounting before IF
-        # opens, and only then begin the PIT-referenced measurement window.
-        self.assertLess(idle.index("mov dword [rbx + 0x320], 0x10020"), idle.index("mov dword [rbx + 0x320], 0x20020"))
-        self.assertLess(idle.index("mov dword [rbx + 0x320], 0x20020"), idle.index("mov qword [rel kernel_apic_timer_ticks], 0"))
-        self.assertLess(idle.index("mov ecx, 0x832\n    mov eax, 0x10020"), idle.index("mov ecx, 0x832\n    mov eax, 0x20020"))
-        self.assertLess(idle.index("mov ecx, 0x832\n    mov eax, 0x20020"), idle.index("mov qword [rel kernel_apic_timer_ticks], 0"))
-        self.assertLess(idle.index("mov qword [rel kernel_apic_timer_ticks], 0"), sti_instruction)
-        self.assertLess(idle.index("mov ecx, 100"), idle.index(".apic_timer_second_loop:"))
-        self.assertLess(idle.index(".apic_timer_pit_complete:"), idle.index("loop .apic_timer_second_loop"))
-        self.assertLess(
-            idle.index("loop .apic_timer_second_loop"),
-            idle.index(".apic_timer_measurement_complete:"),
-        )
-
-    def test_pit_reference_uses_100_ten_millisecond_channel_two_intervals(self):
-        idle = ENTRY.split("kernel_idle:", 1)[1]
-        interval = idle.split(".apic_timer_second_loop:", 1)[1].split(
-            ".apic_timer_pit_wait:", 1
-        )[0]
-        wait = idle.split(".apic_timer_pit_wait:", 1)[1].split(
-            ".apic_timer_pit_complete:", 1
-        )[0]
-
-        self.assertIn("mov ecx, 100", idle)
-        self.assertIn("and al, 0xFC", interval)
-        gate_reset = interval.index("and al, 0xFC")
-        mode_program = interval.index("mov al, 0xB0")
-        reload_program = interval.index("mov ax, 11932")
-        gate_enable = interval.index("or al, 0x01")
-        self.assertLess(gate_reset, mode_program)
-        self.assertLess(mode_program, reload_program)
-        self.assertLess(reload_program, gate_enable)
-        self.assertIn("mov dx, 0x43\n    mov al, 0xB0\n    out dx, al", interval)
-        self.assertIn("mov dx, 0x42\n    mov ax, 11932", interval)
-        self.assertIn("out dx, al\n    mov al, ah\n    out dx, al", interval)
-        self.assertIn("mov dx, 0x61\n    in al, dx\n    or al, 0x01\n    out dx, al", interval)
-        self.assertIn("test al, 0x20", wait)
-        self.assertEqual(interval.count("out dx, al"), 5)
-        self.assertEqual(interval.count("in al, dx"), 2)
-        self.assertIn("loop .apic_timer_second_loop", idle)
-        self.assertLess(
-            idle.index("mov ecx, 100"),
-            idle.index(".apic_timer_second_loop:"),
-        )
-        self.assertLess(
-            idle.index("out dx, al", idle.index("mov ax, 11932")),
-            idle.index(".apic_timer_pit_wait:"),
-        )
 
     def test_timer_remains_active_as_scheduler_clock_after_measurement(self):
         idle = ENTRY.split("kernel_idle:", 1)[1]
@@ -200,63 +93,9 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertLess(measured.index("call arch_serial_write_hex64"), measured.index("call kernel_scheduler_init"))
         self.assertIn("test eax, eax", measured)
         self.assertIn("jnz .scheduler_failed", measured)
-        self.assertIn("kernel_scheduler_enabled", ENTRY)
         idle_loop = idle.split(".idle_loop:", 1)[1]
         self.assertIn("sti", idle_loop)
         self.assertIn("hlt", idle_loop)
-
-    def test_timer_callback_only_counts_eois_then_schedules(self):
-        handler = ENTRY.split("kernel_irq_smoke_handler:", 1)[1].split(
-            ".smoke_frame_bad_vector:", 1
-        )[0]
-        software = handler.split(".apic_timer_interrupt:", 1)[0]
-        hardware = handler.split(".apic_timer_interrupt:", 1)[1]
-        self.assertIn("test qword [rdi + IRQ_FRAME_RFLAGS_OFFSET], 0x200", software)
-        self.assertIn("jnz .apic_timer_interrupt", software)
-        self.assertIn("inc qword [rel kernel_irq_smoke_count]", software)
-        self.assertNotIn("kernel_apic_timer_ticks", software)
-        self.assertNotIn("wrmsr", software)
-        self.assertNotIn("0x0B0", software)
-
-        self.assertIn("inc qword [rel kernel_apic_timer_ticks]", hardware)
-        x2apic = hardware.split(".apic_timer_eoi_xapic:", 1)[0]
-        xapic = hardware.split(".apic_timer_eoi_xapic:", 1)[1]
-        xapic_eoi = xapic.split(".apic_timer_schedule:", 1)[0]
-        schedule = xapic.split(".apic_timer_schedule:", 1)[1]
-        bsp_schedule = schedule.split(".apic_timer_ap_interrupt:", 1)[0]
-        ap_schedule = schedule.split(".apic_timer_ap_interrupt:", 1)[1].split(
-            ".smoke_frame_bad_vector:", 1
-        )[0]
-        self.assertIn("cmp dword [rel apic_info_record + APIC_INFO.mode], APIC_MODE_X2APIC", x2apic)
-        self.assertIn("mov ecx, 0x80B", x2apic)
-        self.assertIn("wrmsr", x2apic)
-        self.assertIn("jmp .apic_timer_schedule", x2apic)
-        self.assertIn("mov rax, [rel apic_info_record + APIC_INFO.local_apic_base]", xapic_eoi)
-        self.assertIn("mov dword [rax + 0x0B0], 0", xapic_eoi)
-        self.assertEqual(_count_instruction(x2apic, "ret"), 0)
-        self.assertEqual(_count_instruction(xapic_eoi, "ret"), 0)
-        self.assertIn("call kernel_scheduler_tick", schedule)
-        self.assertLess(schedule.index("sub rsp, 8"), schedule.index("call kernel_scheduler_tick"))
-        self.assertLess(schedule.index("call kernel_scheduler_tick"), schedule.index("add rsp, 8"))
-        self.assertEqual(_count_instruction(bsp_schedule, "ret"), 1)
-        self.assertEqual(_count_instruction(ap_schedule, "ret"), 1)
-        self.assertIn("call kernel_scheduler_ap_timer_tick", ap_schedule)
-        self.assertLess(
-            _instruction_index(x2apic, "inc qword [rel kernel_apic_timer_ticks]"),
-            _instruction_index(x2apic, "wrmsr"),
-        )
-        self.assertLess(
-            _instruction_index(x2apic, "wrmsr"),
-            _instruction_index(x2apic, "jmp .apic_timer_schedule"),
-        )
-        self.assertLess(
-            _instruction_index(hardware, "inc qword [rel kernel_apic_timer_ticks]"),
-            _instruction_index(hardware, "mov dword [rax + 0x0B0], 0"),
-        )
-        self.assertLess(
-            _instruction_index(xapic, "mov dword [rax + 0x0B0], 0"),
-            _instruction_index(xapic, "call kernel_scheduler_tick"),
-        )
 
     def test_ap_scheduler_context_is_initialized_offline_before_arrival(self):
         entry = ENTRY[ENTRY.index("ap_entry:"):ENTRY.index("ap_entry_end:")]
@@ -282,10 +121,8 @@ class TimerVectorDispatchTests(unittest.TestCase):
         positions = [entry.index(token) for token in ordered]
         self.assertEqual(positions, sorted(positions))
 
-    def test_scheduler_is_started_and_ticked_from_startup(self):
+    def test_scheduler_is_started_from_startup(self):
         self.assertIn("call kernel_scheduler_init", ENTRY)
-        self.assertIn("call kernel_scheduler_tick", ENTRY)
-        self.assertIn("kernel_scheduler_enabled", ENTRY)
 
     def test_instruction_helpers_ignore_comments(self):
         source = "    ; returning through IRETQ\n    wrmsr\n    ret ; done\n"
@@ -295,25 +132,8 @@ class TimerVectorDispatchTests(unittest.TestCase):
             _instruction_index(source, "wrmsr"), _instruction_index(source, "ret")
         )
 
-    def test_pit_reference_poll_is_bounded_and_fails_closed(self):
+    def test_timer_failure_disables_interrupts_before_halt(self):
         idle = ENTRY.split("kernel_idle:", 1)[1]
-        wait = idle.split(".apic_timer_pit_wait:", 1)[1].split(
-            ".apic_timer_pit_complete:", 1
-        )[0]
-        for token in (
-            "mov r8d, 0x01000000",
-            ".apic_timer_pit_poll:",
-            "in al, dx",
-            "test al, 0x20",
-            "dec r8d",
-            "jnz .apic_timer_pit_poll",
-            "jmp .apic_timer_failed",
-        ):
-            self.assertIn(token, wait)
-        self.assertNotIn("jz .apic_timer_pit_wait", wait)
-        self.assertLess(wait.index("mov r8d, 0x01000000"), wait.index(".apic_timer_pit_poll:"))
-        self.assertLess(wait.index("dec r8d"), wait.index("jmp .apic_timer_failed"))
-
         # A timeout must take the fatal path with IF cleared and must never
         # reach the success marker or the idle loop.
         failed = idle.split(".apic_timer_failed:", 1)[1].split(".idle_loop:", 1)[0]

@@ -61,19 +61,16 @@ modifies the mailbox. This is a transport primitive only: BSP startup does
 not yet prepare a mailbox or call the SIPI sender, so APs remain offline.
 The QEMU boot gate still tests INIT delivery, not AP trampoline execution.
 
-## Milestone 184 — bounded PIT reference polling
+## Bounded PIT reference polling
 
-The one-second Stage 1 timer gate uses 100 PIT channel-2 intervals of 11,932
-input-clock cycles. Each interval's OUT2 wait is bounded by a 0x01000000-
-iteration counter. If OUT2 never asserts, startup disables maskable interrupts
-and takes the existing fatal timer path instead of spinning forever. The
-timeout counter uses R8D, which the normalized vector-32 stub saves and restores
-around hardware timer deliveries. A successful PIT interval advances the
-outer 100-interval count; only after all intervals complete does startup
-publish the tick count. The periodic timer remains enabled as the Stage 2
-scheduler clock.
+The BSP timer uses 100 PIT channel-2 intervals of 11,932 input-clock cycles.
+Each interval allows at most 0x01000000 reads of OUT2. If the counter never
+fires, startup disables maskable interrupts and takes the fatal timer path.
+The same Rust one-shot routine times INIT and SIPI delays. Those callers
+restore port B's saved speaker and gate bits after each delay, including a
+timeout. The timer measurement keeps the speaker muted.
 
-## Milestone 183 — BSP timer-vector dispatch and one-second tick gate
+## BSP timer-vector dispatch and one-second tick gate
 
 The private IDT reserves vector 32 for the BSP local-APIC timer. A single
 trusted kernel callback can be registered only while IF=0 and only before the
@@ -97,7 +94,7 @@ timer deliveries (saved IF=1). Hardware deliveries increment the BSP tick
 counter and issue EOI through xAPIC MMIO or the x2APIC EOI MSR. Startup enables
 interrupts for a one-second reference window: PIT channel 2 is reprogrammed
 for 100 intervals of 11,932 input-clock cycles (approximately 10 ms each).
-Each OUT2 poll has the finite retry budget described in Milestone 184. Startup
+Each OUT2 poll has the finite retry budget described above. Startup
 then executes CLI, requires a nonzero tick count, and prints the count on
 serial. The periodic timer remains enabled as the Stage 2 scheduler clock.
 After the IPI callback is installed, startup briefly re-enables interrupts to
