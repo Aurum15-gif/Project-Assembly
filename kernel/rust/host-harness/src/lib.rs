@@ -5,6 +5,51 @@
 
 #![no_std]
 
+#[path = "../../src/syscall/fd_table.rs"]
+pub mod fd_table;
+
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_fd_xor: fd_table::AlignedBytes<{ fd_table::NOFILE_LIMIT }> =
+    fd_table::AlignedBytes([0; fd_table::NOFILE_LIMIT]);
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_pipes: fd_table::AlignedBytes<{ fd_table::PIPE_COUNT * fd_table::PIPE_SIZE }> =
+    fd_table::AlignedBytes([0; fd_table::PIPE_COUNT * fd_table::PIPE_SIZE]);
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_eventfds: fd_table::AlignedBytes<{ fd_table::EVENTFD_COUNT * fd_table::EVENTFD_SIZE }> =
+    fd_table::AlignedBytes([0; fd_table::EVENTFD_COUNT * fd_table::EVENTFD_SIZE]);
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_ext4_files: fd_table::AlignedBytes<{ fd_table::EXT4_FD_COUNT * fd_table::EXT4_FD_SIZE }> =
+    fd_table::AlignedBytes([0; fd_table::EXT4_FD_COUNT * fd_table::EXT4_FD_SIZE]);
+
+#[no_mangle]
+pub extern "sysv64" fn kernel_user_fd_state(fd: u64) -> u32 {
+    fd_table::kernel_user_fd_state_impl(fd)
+}
+
+#[no_mangle]
+pub extern "sysv64" fn kernel_user_fd_store(fd: u64, state: u32) {
+    fd_table::kernel_user_fd_store_impl(fd, state)
+}
+
+#[no_mangle]
+pub extern "sysv64" fn kernel_user_fd_lowest_free(first: u64) -> u64 {
+    fd_table::kernel_user_fd_lowest_free_impl(first)
+}
+
+#[no_mangle]
+pub extern "sysv64" fn kernel_user_fd_acquire(fd: u64, state: u32) {
+    fd_table::kernel_user_fd_acquire_impl(fd, state)
+}
+
+#[no_mangle]
+pub extern "sysv64" fn kernel_user_fd_release(fd: u64) {
+    fd_table::kernel_user_fd_release_impl(fd)
+}
+
 #[path = "../../src/elf64/plan.rs"]
 pub mod plan;
 #[path = "../../src/elf64/plan_query.rs"]
