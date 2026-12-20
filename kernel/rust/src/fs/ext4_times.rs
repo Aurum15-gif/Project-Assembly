@@ -204,10 +204,10 @@ fn write_pair(fields: &mut [u64], offset: usize, seconds: u64, nanos: u64) -> bo
     let Some(pair) = fields.get_mut(offset..pair_end) else {
         return false;
     };
-    let Some(sec) = pair.get_mut(0) else {
+    let Some((sec, remainder)) = pair.split_first_mut() else {
         return false;
     };
-    let Some(ns) = pair.get_mut(1) else {
+    let Some(ns) = remainder.first_mut() else {
         return false;
     };
     *sec = seconds;
