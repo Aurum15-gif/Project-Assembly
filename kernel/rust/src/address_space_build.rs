@@ -5829,6 +5829,52 @@ mod tests {
     #[repr(align(8))]
     struct AlignedInactiveBuildTestContext(AddressSpaceBuildContext);
 
+
+    #[test]
+    fn inactive_build_rejects_invalid_context_before_any_installer_callback() {
+        let mut platform = FakeInactiveBuildPlatform::default();
+        assert_eq!(
+            unsafe { inactive_build_inner(&mut platform, 0) },
+            ADDRESS_SPACE_BUILD_ERROR_INPUT
+        );
+        assert!(platform.calls.is_empty());
+
+        let invalid = AlignedInactiveBuildTestContext(AddressSpaceBuildContext {
+            flags: 0,
+            ..AddressSpaceBuildContext::default()
+        });
+        assert_eq!(
+            unsafe {
+                inactive_build_inner(
+                    &mut platform,
+                    &invalid.0 as *const AddressSpaceBuildContext as u64,
+                )
+            },
+            ADDRESS_SPACE_BUILD_ERROR_INPUT
+        );
+        assert!(platform.calls.is_empty());
+
+        let mut build_info = AddressSpaceBuildInfo::default();
+        let root_failure = AlignedInactiveBuildTestContext(AddressSpaceBuildContext {
+            build_info: &mut build_info as *mut AddressSpaceBuildInfo as u64,
+            flags: ADDRESS_SPACE_BUILD_CONTEXT_VALID,
+            ..AddressSpaceBuildContext::default()
+        });
+        platform.preflight_status = ADDRESS_SPACE_BUILD_ERROR_ROOT;
+        assert_eq!(
+            unsafe {
+                inactive_build_inner(
+                    &mut platform,
+                    &root_failure.0 as *const AddressSpaceBuildContext as u64,
+                )
+            },
+            ADDRESS_SPACE_BUILD_ERROR_ROOT
+        );
+        assert_eq!(platform.calls, [1]);
+        assert_eq!(build_info.last_error, ADDRESS_SPACE_BUILD_ERROR_ROOT);
+        assert_ne!(build_info.flags & ADDRESS_SPACE_BUILD_FLAG_FAILED, 0);
+    }
+
     #[test]
     fn inactive_build_orders_installers_and_ledger_and_preserves_failure_statuses() {
         let paging = PagingInfo {
