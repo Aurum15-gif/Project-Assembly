@@ -61,6 +61,8 @@ const _: () = {
 
 extern "sysv64" {
     fn paging_global_lock_is_owned() -> u32;
+    fn paging_global_lock_try_acquire() -> u32;
+    fn paging_global_lock_release();
     fn paging_smp_reclamation_allowed() -> u32;
 }
 
@@ -978,7 +980,7 @@ pub unsafe extern "sysv64" fn page_allocator_release(
 
 const OWNER_GENERIC: u32 = 5;
 const OWNER_DRIVER: u32 = 4;
-const ERROR_OWNER_MISMATCH: u32 = 8;
+
 const SMOKE_OUTPUT_SENTINEL: u64 = 0xA55A_3CC3_F00D_BAAD;
 
 #[derive(Clone, Copy)]
