@@ -547,6 +547,22 @@ class APResourceInitializeSourceTests(unittest.TestCase):
         self.assertNotIn("DIRECT_MAP_FLAG_PLAN_ONLY", body)
 
 
+    def test_allocator_context_generation_and_disjointness_are_validated_by_rust(self) -> None:
+        body = ALLOC.split("ap_trampoline_resources_initialize:", 1)[1]
+        self.assertIn("call ap_trampoline_resources_init_validate_allocator_context", body)
+        self.assertNotIn("cmp dword [r14 + PAGE_ALLOCATOR_INFO.flags]", body)
+        self.assertIn(
+            'pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_allocator_context',
+            INIT_RUST,
+        )
+        policy = INIT_RUST.split("fn validate_allocator_snapshot", 1)[1].split(
+            "/// Validate allocator metadata identity", 1
+        )[0]
+        self.assertIn("generation < claimed_generation", policy)
+        self.assertIn("flags != PAGE_ALLOCATOR_FLAG_VALID", policy)
+        self.assertIn("allocator_snapshot_accepts_current_and_later_epochs_with_valid_flags", INIT_RUST)
+        self.assertIn("allocator_snapshot_rejects_bad_flags_zero_generation_and_epoch_regression", INIT_RUST)
+
     def test_ready_resource_and_map_journal_preflight_is_owned_by_rust(self) -> None:
         body = ALLOC.split("ap_trampoline_resources_initialize:", 1)[1]
         self.assertIn("call ap_trampoline_resources_init_validate_ready_state", body)

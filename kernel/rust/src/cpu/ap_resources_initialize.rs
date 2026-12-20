@@ -555,6 +555,89 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_active_root(
     status
 }
 
+const PAGE_ALLOCATOR_INFO_FLAGS: u64 = 0;
+const PAGE_ALLOCATOR_INFO_GENERATION: u64 = 8;
+const PAGE_ALLOCATOR_FLAG_VALID: u32 = 1;
+
+const ALLOCATOR_CONTEXT_STATUS_OK: u32 = 0;
+const ALLOCATOR_CONTEXT_STATUS_INVALID: u32 = 1;
+const ALLOCATOR_CONTEXT_STATUS_GENERATION: u32 = 2;
+
+fn validate_allocator_snapshot(
+    flags: u32,
+    generation: u64,
+    claimed_generation: u64,
+) -> u32 {
+    if flags != PAGE_ALLOCATOR_FLAG_VALID {
+        return ALLOCATOR_CONTEXT_STATUS_INVALID;
+    }
+    if generation == 0 || generation < claimed_generation {
+        return ALLOCATOR_CONTEXT_STATUS_GENERATION;
+    }
+    ALLOCATOR_CONTEXT_STATUS_OK
+}
+
+/// Validate allocator metadata identity, generation and separation from all
+/// active AP initializer control storage before any ledger array is inspected.
+///
+/// # Safety
+/// All records, the local frame and the declared caller stack must be resident
+/// and stable throughout this bounded read-only validation.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_allocator_context(
+    frame: u64,
+    record: u64,
+    request: u64,
+    transaction: u64,
+    context: u64,
+) -> u32 {
+    if !valid_extent(frame, ALIAS_INIT_FRAME_SIZE, 16)
+        || !valid_extent(record, ALIAS_RESOURCE_RECORD_SIZE, 16)
+        || !valid_extent(request, ALIAS_REQUEST_SIZE, 16)
+        || !valid_extent(transaction, ALIAS_MAP_TRANSACTION_SIZE, 16)
+        || !valid_extent(context, INIT_CONTEXT_SIZE, 16)
+        || !extents_disjoint(record, ALIAS_RESOURCE_RECORD_SIZE, request, ALIAS_REQUEST_SIZE)
+        || !extents_disjoint(record, ALIAS_RESOURCE_RECORD_SIZE, transaction, ALIAS_MAP_TRANSACTION_SIZE)
+        || !extents_disjoint(record, ALIAS_RESOURCE_RECORD_SIZE, context, INIT_CONTEXT_SIZE)
+        || !extents_disjoint(request, ALIAS_REQUEST_SIZE, transaction, ALIAS_MAP_TRANSACTION_SIZE)
+        || !extents_disjoint(request, ALIAS_REQUEST_SIZE, context, INIT_CONTEXT_SIZE)
+        || !extents_disjoint(transaction, ALIAS_MAP_TRANSACTION_SIZE, context, INIT_CONTEXT_SIZE)
+    {
+        return ALLOCATOR_CONTEXT_STATUS_INVALID;
+    }
+
+    // SAFETY: the complete resource record and initializer frame are validated.
+    let (allocator, claimed_generation, caller_stack_base, caller_stack_bytes) = unsafe {
+        (
+            read_u64(record + 24),
+            read_u64(record + 32),
+            read_u64(frame + alias_frame::CALL_STACK_BASE),
+            read_u64(frame + alias_frame::CALL_STACK_BYTES),
+        )
+    };
+    if !valid_extent(allocator, ALIAS_PAGE_ALLOCATOR_INFO_SIZE, 8)
+        || !valid_extent(caller_stack_base, caller_stack_bytes, 16)
+        || !extents_disjoint(allocator, ALIAS_PAGE_ALLOCATOR_INFO_SIZE, record, ALIAS_RESOURCE_RECORD_SIZE)
+        || !extents_disjoint(allocator, ALIAS_PAGE_ALLOCATOR_INFO_SIZE, request, ALIAS_REQUEST_SIZE)
+        || !extents_disjoint(allocator, ALIAS_PAGE_ALLOCATOR_INFO_SIZE, transaction, ALIAS_MAP_TRANSACTION_SIZE)
+        || !extents_disjoint(allocator, ALIAS_PAGE_ALLOCATOR_INFO_SIZE, context, INIT_CONTEXT_SIZE)
+        || !extents_disjoint(allocator, ALIAS_PAGE_ALLOCATOR_INFO_SIZE, frame, ALIAS_INIT_FRAME_SIZE)
+        || !extents_disjoint(allocator, ALIAS_PAGE_ALLOCATOR_INFO_SIZE, caller_stack_base, caller_stack_bytes)
+    {
+        return ALLOCATOR_CONTEXT_STATUS_INVALID;
+    }
+
+    // SAFETY: allocator points to a complete 72-byte aligned PAGE_ALLOCATOR_INFO.
+    let (flags, generation) = unsafe {
+        (
+            read_u32(allocator + PAGE_ALLOCATOR_INFO_FLAGS),
+            read_u64(allocator + PAGE_ALLOCATOR_INFO_GENERATION),
+        )
+    };
+    validate_allocator_snapshot(flags, generation, claimed_generation)
+}
+
 const RESOURCE_STATE_READY: u32 = 2;
 const RESOURCE_FLAG_VALID: u32 = 1;
 const MAP_TRANSACTION_STATE_LEDGERED: u32 = 7;
@@ -2589,6 +2672,34 @@ mod tests {
             pending_kind: MAP_TRANSACTION_PENDING_NONE,
             transaction_reserved: 0,
         }
+    }
+
+    #[test]
+    fn allocator_snapshot_accepts_current_and_later_epochs_with_valid_flags() {
+        assert_eq!(
+            validate_allocator_snapshot(PAGE_ALLOCATOR_FLAG_VALID, 7, 7),
+            ALLOCATOR_CONTEXT_STATUS_OK
+        );
+        assert_eq!(
+            validate_allocator_snapshot(PAGE_ALLOCATOR_FLAG_VALID, 9, 7),
+            ALLOCATOR_CONTEXT_STATUS_OK
+        );
+    }
+
+    #[test]
+    fn allocator_snapshot_rejects_bad_flags_zero_generation_and_epoch_regression() {
+        assert_eq!(
+            validate_allocator_snapshot(0, 7, 7),
+            ALLOCATOR_CONTEXT_STATUS_INVALID
+        );
+        assert_eq!(
+            validate_allocator_snapshot(PAGE_ALLOCATOR_FLAG_VALID, 0, 0),
+            ALLOCATOR_CONTEXT_STATUS_GENERATION
+        );
+        assert_eq!(
+            validate_allocator_snapshot(PAGE_ALLOCATOR_FLAG_VALID, 6, 7),
+            ALLOCATOR_CONTEXT_STATUS_GENERATION
+        );
     }
 
     #[test]

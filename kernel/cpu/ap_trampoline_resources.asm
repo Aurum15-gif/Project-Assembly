@@ -97,6 +97,7 @@ EXTERN ap_trampoline_resources_init_scan_registry_rows
 EXTERN ap_trampoline_resources_init_registry_rows_fit
 EXTERN ap_trampoline_resources_init_derive_resource_extents
 EXTERN ap_trampoline_resources_init_validate_ready_state
+EXTERN ap_trampoline_resources_init_validate_allocator_context
 EXTERN ap_trampoline_resources_init_validate_alias_disjoint
 EXTERN ap_trampoline_resources_init_validate_buffer_disjoint
 EXTERN page_access_init
@@ -381,27 +382,21 @@ ap_trampoline_resources_initialize:
 .init_ready_state_valid:
     mov dword [rel ap_trampoline_resources_init_debug_stage], 20
 
+    ; Rust validates allocator flags/generation and its separation from every
+    ; control record, the local scratch frame and the declared caller stack.
+    mov rdi, rsp
+    mov rsi, rbx
+    mov rdx, rbp
+    mov rcx, r12
+    mov r8, r13
+    call ap_trampoline_resources_init_validate_allocator_context
+    cmp eax, 0
+    je .init_allocator_context_valid
+    cmp eax, 2
+    je .init_generation
+    jmp .init_invalid
+.init_allocator_context_valid:
     mov r14, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_info]
-    test r14, r14
-    jz .init_invalid
-    test r14, 7
-    jnz .init_invalid
-    cmp dword [r14 + PAGE_ALLOCATOR_INFO.flags], PAGE_ALLOCATOR_FLAG_VALID
-    jne .init_invalid
-    mov rax, [r14 + PAGE_ALLOCATOR_INFO.generation]
-    test rax, rax
-    jz .init_generation
-    ; Mapping page tables may advance the allocator epoch after the AP
-    ; extents were claimed. The record generation is a lower bound; exact
-    ; current owner-ledger proofs below establish that both claims still exist.
-    cmp rax, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_generation]
-    jb .init_generation
-    RI_REQUIRE_DISJOINT r14, PAGE_ALLOCATOR_INFO_size, rbx, AP_TRAMPOLINE_RESOURCE_RECORD_size, .init_invalid
-    RI_REQUIRE_DISJOINT r14, PAGE_ALLOCATOR_INFO_size, rbp, AP_TRAMPOLINE_REQUEST_size, .init_invalid
-    RI_REQUIRE_DISJOINT r14, PAGE_ALLOCATOR_INFO_size, r12, AP_TRAMPOLINE_MAP_TRANSACTION_size, .init_invalid
-    RI_REQUIRE_DISJOINT r14, PAGE_ALLOCATOR_INFO_size, r13, AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_size, .init_invalid
-    RI_REQUIRE_DISJOINT r14, PAGE_ALLOCATOR_INFO_size, rsp, (RI_LOCAL_FRAME_SIZE + 56), .init_invalid
-    RI_REQUIRE_DISJOINT r14, PAGE_ALLOCATOR_INFO_size, [rsp + RI_LOCAL_CALL_STACK_BASE], [rsp + RI_LOCAL_CALL_STACK_BYTES], .init_invalid
 
     ; Rust derives the exact resource page counts and validates ledger progress.
     mov rdi, rbx

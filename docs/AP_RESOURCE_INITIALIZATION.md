@@ -47,6 +47,20 @@ transaction must be LEDGERED, name the same resource-record pointer, and have
 no pending page, last error, rollback error or reserved data. State, generation
 and malformed-identity failures retain distinct initializer status paths.
 
+## Ready state and allocator preflight
+
+Rust validates the AP resource record as READY with its exact valid
+flags, clear errors/reserved fields and a nonzero launch generation. The
+request and map transaction must carry that same generation. The map
+transaction must be LEDGERED, name the same resource-record pointer, and have
+no pending page, last error, rollback error or reserved data.
+
+Rust also validates the allocator descriptor and generation before reading
+its owner/free ledgers. The allocator must carry the valid flag, have a
+nonzero generation no older than the resource record's claim epoch, and be
+disjoint from the record, request, map transaction, initialization context,
+scratch frame and declared BSP caller stack.
+
 ## Alias proof and initialization order
 
 Rust captures the active paging context again and validates its root and
