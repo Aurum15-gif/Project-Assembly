@@ -19,5 +19,9 @@ test = false
 
 [profile.release]
 panic = "abort"
+# Match the kernel release build. Whole-program optimization removes unused
+# host core unwind paths before the no_std cdylib is loaded through ctypes.
+lto = true
+codegen-units = 1
 
 [workspace]

@@ -68,11 +68,11 @@ unsafe fn r16(address: u64) -> u16 {
     // SAFETY: see above.
     unsafe { core::ptr::read_unaligned(address as *const u16) }
 }
-unsafe fn r32(address: u64) -> u32 {
+pub(super) unsafe fn r32(address: u64) -> u32 {
     // SAFETY: see above.
     unsafe { core::ptr::read_unaligned(address as *const u32) }
 }
-unsafe fn r64(address: u64) -> u64 {
+pub(super) unsafe fn r64(address: u64) -> u64 {
     // SAFETY: see above.
     unsafe { core::ptr::read_unaligned(address as *const u64) }
 }
@@ -102,12 +102,12 @@ const S_IFLNK: u16 = 0xA000;
 const EXT4_INODE_HUGE_FILE_FL: u32 = 0x0004_0000;
 const EXT4_FEATURE_RO_COMPAT_HUGE_FILE: u32 = 0x0008;
 
-unsafe fn w32(address: u64, value: u32) {
+pub(super) unsafe fn w32(address: u64, value: u32) {
     // SAFETY: the caller validates the full writable containing row/table.
     unsafe { core::ptr::write_unaligned(address as *mut u32, value) }
 }
 
-unsafe fn w64(address: u64, value: u64) {
+pub(super) unsafe fn w64(address: u64, value: u64) {
     // SAFETY: the caller validates the full writable containing row/table.
     unsafe { core::ptr::write_unaligned(address as *mut u64, value) }
 }
@@ -573,6 +573,9 @@ macro_rules! kernel_symbol_pointer {
     }};
 }
 
+#[cfg(not(test))]
+pub(super) use kernel_symbol_pointer;
+
 const RECLAIM_DIR_FD_COUNT: u64 = 4;
 const RECLAIM_FILE_FD_COUNT: u64 = 4;
 const RECLAIM_FD_SIZE: u64 = 32;
@@ -582,18 +585,18 @@ const RECLAIM_FD_NODE: u64 = 24;
 
 #[cfg(not(test))]
 extern "C" {
-    static mut ext4_namespace: [u8; NAMESPACE_BYTES as usize];
+    pub(super) static mut ext4_namespace: [u8; NAMESPACE_BYTES as usize];
     static mut ext4_namespace_sparse: u8;
     static mut ext4_writeback_failed: u8;
-    static mut ext4_snapshot_capacities: [u32; MAX_NODES as usize];
+    pub(super) static mut ext4_snapshot_capacities: [u32; MAX_NODES as usize];
     static mut ext4_reclaim_protected: [u8; MAX_NODES as usize];
-    static mut kernel_user_snapshot_dirty: u8;
-    static mut ext4_snapshot_dirty_rows: [u8; MAX_NODES as usize];
+    pub(super) static mut kernel_user_snapshot_dirty: u8;
+    pub(super) static mut ext4_snapshot_dirty_rows: [u8; MAX_NODES as usize];
     static mut kernel_user_cwd_node: u64;
     static mut kernel_user_ext4_files: [u8; 8 * 32];
 }
 
-fn reclamation_row_index(nodes: u64, pointer: u64) -> Option<usize> {
+pub(super) fn row_index(nodes: u64, pointer: u64) -> Option<usize> {
     if pointer < nodes {
         return None;
     }
@@ -607,7 +610,7 @@ fn reclamation_row_index(nodes: u64, pointer: u64) -> Option<usize> {
 
 #[cfg(not(test))]
 unsafe fn pin_reclamation_pointer(nodes: u64, protected: *mut u8, pointer: u64) {
-    let Some(index) = reclamation_row_index(nodes, pointer) else {
+    let Some(index) = row_index(nodes, pointer) else {
         return;
     };
     if index >= MAX_NODES as usize {

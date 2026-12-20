@@ -1780,6 +1780,155 @@ class NamespaceTests(unittest.TestCase):
 
 
 
+class SnapshotGrowthTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.lib = rust_harness.load()
+        if cls.lib is None:
+            raise unittest.SkipTest("x86-64 Linux Rust host harness is unavailable")
+        cls.reserve = cls.lib.ext4_snapshot_allocate_growth
+        cls.reserve.argtypes = [c.c_uint32]
+        cls.reserve.restype = c.c_void_p
+        cls.plan = cls.lib.ext4_snapshot_plan_directory
+        cls.plan.argtypes = [c.c_void_p, c.c_uint32, c.c_uint32]
+        cls.plan.restype = c.c_uint32
+        cls.resize = cls.lib.ext4_snapshot_resize
+        cls.resize.argtypes = [c.c_void_p, c.c_uint64]
+        cls.resize.restype = c.c_int64
+
+    def setUp(self):
+        def record(typ, name):
+            data = typ.in_dll(self.lib, name)
+            start, length = c.addressof(data), c.sizeof(data)
+            self.addCleanup(c.memmove, start, c.string_at(start, length), length)
+            c.memset(start, 0, length)
+            return data
+
+        self.ns = record(c.c_ubyte * CONTEXT_SIZE, "ext4_namespace")
+        self.free = record(c.c_ubyte * 4096, "ext4_snapshot_free_blocks")
+        self.saved = record(c.c_uint32 * 128, "ext4_snapshot_capacities")
+        self.state = record(c.c_uint8, "kernel_user_snapshot_dirty")
+        self.dirty = record(c.c_uint8 * 128, "ext4_snapshot_dirty_rows")
+        self.hz = record(c.c_uint64, "kernel_tsc_hz")
+        self.epoch = record(c.c_uint64, "kernel_boot_epoch_seconds")
+        self.tsc = record(c.c_uint64, "kernel_tsc_base")
+        self.arena = (c.c_uint8 * (4 * 1024 * 1024))()
+        self.base = c.addressof(self.arena)
+        self.row = c.addressof(self.ns) + HEADER.size + ROW.size
+        self.used = c.c_uint32.from_buffer(self.ns, 12)
+        self.layout()
+
+    def layout(self, block=4096, used=4096, capacity=4 * 1024 * 1024, size=5, kind=1):
+        HEADER.pack_into(self.ns, 0, self.base, capacity, used, block, 128, 1, 0, 0, 0, 2, 128)
+        ROW.pack_into(self.ns, HEADER.size + ROW.size, 11, 0, 0, 0, 1, size,
+                      37, self.base, self.row, 21, kind, 1)
+        c.memmove(self.base, b"abcde", 5)
+
+    def snapshot(self):
+        return (bytes(self.ns), bytes(self.free), bytes(self.saved), self.state.value,
+                bytes(self.dirty), bytes(self.arena))
+
+    def test_first_fit_and_tail_match_the_syscall_model(self):
+        from elf64_model import BootstrapSyscallState
+        for block in (1024, 2048, 4096):
+            state = BootstrapSyscallState(root_block_size=block)
+            used = len(self.arena) - 2 * block
+            self.layout(block=block, used=used)
+            blocks = {1, 3, 4, 5, 8, 9}
+            c.memset(c.addressof(self.free), 0, len(self.free))
+            for index in blocks:
+                self.free[index] = 1
+            for count in (2, 3, 1, 2, 2, 1, 1):
+                with self.subTest(block=block, count=count, used=used):
+                    result = state._snapshot_allocate_range(used, blocks, count * block)
+                    address = self.reserve(count * block)
+                    if result is None:
+                        self.assertIsNone(address)
+                    else:
+                        offset, used = result
+                        self.assertEqual(address, self.base + offset)
+                    self.assertEqual(self.used.value, used)
+                    self.assertEqual({i for i, flag in enumerate(self.free) if flag}, blocks)
+
+    def test_plan_releases_the_parent_only_in_the_simulated_map(self):
+        from elf64_model import BootstrapSyscallState
+        parent = Ext4Node(2, 2, b"", 0o040755, 0, 0, 2, 8, bytes(4096))
+        state = BootstrapSyscallState(namespace={2: parent})
+        for remaining in (0, 1, 2, 3):
+            used = len(self.arena) - remaining * 4096
+            self.layout(used=used, size=4096, kind=2)
+            for child in (0, 4096, 8192):
+                with self.subTest(remaining=remaining, child=child):
+                    before = self.snapshot()
+                    expected = state._snapshot_plan_directory(2, 8192, child, used)
+                    self.assertEqual(self.plan(self.row, 8192, child), expected)
+                    self.assertEqual(self.snapshot(), before)
+
+    def test_directory_commit_reuses_old_parent_and_keeps_cookies(self):
+        self.layout(used=4096, capacity=12288, size=4096, kind=2)
+        self.assertEqual(self.plan(self.row, 8192, 4096), 1)
+        self.assertEqual(self.resize(self.row, 8192), 0)
+        self.assertEqual(self.state.value, 1)
+        self.assertEqual(self.saved[1], 8192)
+        self.assertEqual(self.dirty[1], 0)
+        self.assertEqual(self.used.value, 12288)
+        self.assertEqual(self.free[0], 1)
+        self.assertEqual(self.reserve(4096), self.base)
+        row = ROW.unpack_from(self.ns, HEADER.size + ROW.size)
+        self.assertEqual(row[5:10], (8192, 16, self.base + 4096, self.row, 21))
+        self.assertEqual(c.string_at(row[7], 5), b"abcde")
+
+    def test_relocation_truncation_regrowth_and_dirty_policy(self):
+        self.layout(used=6 * 4096, capacity=6 * 4096)
+        self.free[3] = self.free[4] = 1
+        self.dirty[1] = 8
+        c.memset(self.base + 3 * 4096, 0xA5, 8192)
+        self.assertEqual(self.resize(self.row, 4097), 0)
+        dst = self.base + 3 * 4096
+        self.assertEqual(c.string_at(dst, 4098), b"abcde" + bytes(4092) + b"\xa5")
+        self.assertEqual(self.saved[1], 8192)
+        self.assertEqual(self.free[:6], [1, 0, 0, 0, 0, 0])
+        self.assertEqual((self.state.value, self.dirty[1]), (2, 9))
+        self.assertEqual(ROW.unpack_from(self.ns, HEADER.size + ROW.size)[6:8], (37, dst))
+        self.assertEqual(self.resize(self.row, 2), 0)
+        self.assertEqual(self.resize(self.row, 8192), 0)
+        self.assertEqual(c.string_at(dst, 8192), b"ab" + bytes(8190))
+        self.assertEqual(self.saved[1], 8192)
+        self.state.value = 1
+        self.assertEqual(self.resize(self.row, 0), 0)
+        self.assertEqual(ROW.unpack_from(self.ns, HEADER.size + ROW.size)[5:8], (0, 0, dst))
+        self.assertEqual((self.state.value, self.dirty[1]), (1, 9))
+
+    def test_regular_resize_calls_the_timestamp_entry_only_on_change(self):
+        self.hz.value = 1 << 40
+        self.epoch.value = 100
+        before = self.snapshot()
+        self.assertEqual(self.resize(self.row, 5), 0)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.resize(self.row, 6), 0)
+        self.assertEqual(self.dirty[1], 0x31)
+        times = TIMES.unpack_from(self.ns, HEADER.size + 128 * ROW.size + TIMES.size)
+        self.assertEqual(times[:2], (0, 0))
+        self.assertEqual(times[2:4], times[4:6])
+        self.assertGreaterEqual(times[2], 100)
+
+    def test_failed_or_malformed_requests_change_nothing(self):
+        self.layout(used=4096, capacity=8192)
+        before = self.snapshot()
+        for row in (None, self.row - 1, self.row + ROW.size):
+            self.assertEqual(self.resize(row, 1), -28)
+            self.assertEqual(self.plan(row, 4096, 0), 0)
+        for size in (4097, 4 * 1024 * 1024 + 1, (1 << 64) - 1):
+            self.assertEqual(self.resize(self.row, size), -28)
+        for amount in (0, 4095, 8192, (1 << 32) - 1):
+            self.assertIsNone(self.reserve(amount))
+        self.assertEqual(self.snapshot(), before)
+        self.free[0] = 1
+        before = self.snapshot()
+        self.assertEqual(self.resize(self.row, 100), -28)
+        self.assertEqual(self.snapshot(), before)
+
+
 class Ext4PermissionRegisterContractTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

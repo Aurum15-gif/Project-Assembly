@@ -3,6 +3,7 @@
 pub mod ext4_checksum;
 pub mod ext4_directory;
 pub mod ext4_extents;
+pub mod ext4_growth;
 pub mod ext4_times;
 pub mod ext4_permissions;
 pub mod ext4_lookup;
