@@ -2566,7 +2566,7 @@ unsafe fn boot_map_install_inner<P: BootMapInstallPlatform>(
         .compare_exchange(0, 1, Ordering::Acquire, Ordering::Relaxed)
         .is_err()
     {
-        return BOOT_MAP_ERROR_LOCKED;
+        return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_LOCKED);
     }
 
     // The edit callback policy and lock must be restored on every outcome.
@@ -3206,10 +3206,24 @@ mod tests {
         assert_eq!(edit.target_cookie, 0xDEAD_2000);
         assert_eq!(edit.target_owner_id, 0xDEAD);
         assert_eq!(lock.load(Ordering::Acquire), 0);
+
+        platform.interrupts = true;
+        let commits_before_interrupt_rejection = platform.commit_count;
+        assert_eq!(
+            unsafe { boot_map_install_inner(&mut platform, context_address) },
+            BOOT_MAP_ERROR_IF_ENABLED
+        );
+        assert_eq!(platform.commit_count, commits_before_interrupt_rejection);
+        assert_eq!(
+            install_info.flags,
+            BOOT_MAP_INSTALL_INFO_VALID | BOOT_MAP_INSTALL_INFO_FAILED
+        );
+        assert_eq!(install_info.last_error, BOOT_MAP_ERROR_IF_ENABLED);
+        assert_eq!(lock.load(Ordering::Acquire), 0);
     }
 
     #[test]
-    fn boot_map_install_rejects_interrupts_and_preserves_empty_install_output() {
+    fn boot_map_install_rejects_incomplete_context_and_records_preflight_error() {
         let _guard = TEST_BOOT_MAP_LOCK.lock().unwrap();
         let mut install_info = BootMapInstallInfo::default();
         let mut context = BootMapContext {
@@ -3217,10 +3231,7 @@ mod tests {
             flags: BOOT_MAP_CONTEXT_VALID,
             ..BootMapContext::default()
         };
-        let mut platform = FakeBootMapInstallPlatform {
-            interrupts: true,
-            ..FakeBootMapInstallPlatform::default()
-        };
+        let mut platform = FakeBootMapInstallPlatform::default();
         let status = unsafe {
             boot_map_install_inner(
                 &mut platform,
@@ -3228,6 +3239,13 @@ mod tests {
             )
         };
         assert_eq!(status, BOOT_MAP_ERROR_CONTEXT);
+        assert_eq!(
+            install_info.flags,
+            BOOT_MAP_INSTALL_INFO_VALID | BOOT_MAP_INSTALL_INFO_FAILED
+        );
+        assert_eq!(install_info.last_error, BOOT_MAP_ERROR_CONTEXT);
+        assert_eq!(install_info.expected_pages, 0);
+        assert_eq!(install_info.committed_pages, 0);
     }
 
 
