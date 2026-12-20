@@ -742,12 +742,111 @@ def test_rust_allocator_owner_validation() -> None:
     print("Rust page allocator owner callbacks: exact owner, page bounds, overflow, and invalid-ledger checks passed.")
 
 
+
+def test_rust_allocator_table_owner_claim() -> None:
+    """Exercise the locked direct owner-ledger callback and lock ownership rules."""
+    library = load_rust_harness()
+    assert library is not None, "the Rust host harness requires the pinned Rust toolchain"
+
+    class OwnerRange(ctypes.Structure):
+        _fields_ = [
+            ("base", ctypes.c_uint64), ("pages", ctypes.c_uint64),
+            ("owner_id", ctypes.c_uint32), ("flags", ctypes.c_uint32),
+        ]
+
+    class AllocatorInfo(ctypes.Structure):
+        _fields_ = [
+            ("flags", ctypes.c_uint32), ("last_error", ctypes.c_uint32),
+            ("free_count", ctypes.c_uint32), ("free_capacity", ctypes.c_uint32),
+            ("owner_count", ctypes.c_uint32), ("owner_capacity", ctypes.c_uint32),
+            ("total_pages", ctypes.c_uint64), ("free_pages", ctypes.c_uint64),
+            ("owned_pages", ctypes.c_uint64), ("free", ctypes.c_uint64),
+            ("owners", ctypes.c_uint64), ("generation", ctypes.c_uint64),
+        ]
+
+    callback = library.page_allocator_validate_table_owner_claim
+    callback.argtypes = [ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64]
+    callback.restype = ctypes.c_uint32
+    try_acquire = library.paging_global_lock_try_acquire
+    try_acquire.argtypes = []
+    try_acquire.restype = ctypes.c_uint32
+    is_owned = library.paging_global_lock_is_owned
+    is_owned.argtypes = []
+    is_owned.restype = ctypes.c_uint32
+    release_lock = library.paging_global_lock_release
+    release_lock.argtypes = []
+    release_lock.restype = None
+
+    host_if = ctypes.c_uint32.in_dll(library, "paging_smp_host_interrupts_enabled")
+    host_apic = ctypes.c_uint32.in_dll(library, "paging_smp_host_apic_id")
+    lock_available = ctypes.c_uint32.in_dll(library, "paging_guard_host_lock_available")
+    host_if.value = 0
+    host_apic.value = 0
+    lock_available.value = 1
+
+    owners = (OwnerRange * 2)(
+        OwnerRange(0x2000, 1, 2, 1),
+        OwnerRange(0x5000, 1, 5, 1),
+    )
+    info = AllocatorInfo(
+        flags=1, owner_count=2, owner_capacity=2,
+        owners=ctypes.addressof(owners), generation=1,
+    )
+    address = ctypes.addressof(info)
+
+    assert callback(0x2000, 2, address) == 1
+    assert is_owned() == 0  # callback acquired and released the lock
+    assert callback(0x5000, 2, address) == 0
+    assert callback(0x2000, 1, address) == 0
+    assert callback(0x2001, 2, address) == 0
+    assert callback(U64_MAX - 0xFFF, 2, address) == 0
+    assert callback(0x2000, 2, 0) == 0
+
+    assert try_acquire() == 1
+    assert callback(0x2000, 2, address) == 1
+    assert is_owned() == 1  # borrowed lock remains owned by its caller
+    release_lock()
+    assert is_owned() == 0
+
+    lock_available.value = 0
+    assert callback(0x2000, 2, address) == 0
+    lock_available.value = 1
+    host_if.value = 1
+    assert callback(0x2000, 2, address) == 0
+    host_if.value = 0
+
+    info.owner_count = 0
+    assert callback(0x2000, 2, address) == 0
+    info.owner_count = 2
+    info.owner_capacity = 1
+    assert callback(0x2000, 2, address) == 0
+    info.owner_capacity = 2
+    owners[1].flags = 0
+    assert callback(0x2000, 2, address) == 0
+    owners[1].flags = 1
+    owners[1].owner_id = 0
+    assert callback(0x2000, 2, address) == 0
+    owners[1].owner_id = 5
+    owners[1].base = U64_MAX - 0xFFF
+    owners[1].pages = 2
+    assert callback(0x2000, 2, address) == 0
+    owners[1] = OwnerRange(0x2000, 1, 2, 1)
+    assert callback(0x2000, 2, address) == 0  # duplicate matching claims
+
+    info.flags = 0
+    owners[1] = OwnerRange(0x5000, 1, 5, 1)
+    assert callback(0x2000, 2, address) == 0
+    assert is_owned() == 0
+    print("Rust page-table owner-claim validator: ledger corruption and lock borrow/acquire/release checks passed.")
+
+
 def main() -> None:
     test_inactive_root_smoke_contract()
     test_checked_table_walk_call_abi()
     test_inactive_mapping_smoke_contract()
     test_rust_allocator_init()
     test_rust_allocator_owner_validation()
+    test_rust_allocator_table_owner_claim()
     assert "GLOBAL page_allocator_allocate" in PAGE_ALLOCATOR_ASM
     allocate_start = PAGE_ALLOCATOR_ASM.index("page_allocator_allocate:")
     allocate_end = PAGE_ALLOCATOR_ASM.index("GLOBAL page_allocator_release", allocate_start)
