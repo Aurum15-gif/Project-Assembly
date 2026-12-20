@@ -402,7 +402,6 @@ mod kernel {
         static paging_smp_info_record: u8;
         static apic_info_record: u8;
         static ap_startup_resource_request: u8;
-        fn kernel_scheduler_report_ready();
         fn apic_enable_local() -> u32;
         fn apic_start_local_timer() -> u32;
         fn apic_tlb_ipi_eoi(info: u64);
@@ -427,6 +426,20 @@ mod kernel {
             }
             address
         }};
+    }
+
+    const SCHEDULER_READY: &[u8] =
+        b"Project Assembly: two kernel threads alternated output A-B-A-B\r\n\0";
+    const KERNEL_IDLE: &[u8] = b"Project Assembly: kernel reached idle loop\r\n\0";
+
+    #[no_mangle]
+    #[inline(never)]
+    pub extern "sysv64" fn kernel_scheduler_report_ready() {
+        // SAFETY: both byte slices are static, NUL-terminated diagnostics.
+        unsafe {
+            arch_serial_write(SCHEDULER_READY.as_ptr());
+            arch_serial_write(KERNEL_IDLE.as_ptr());
+        }
     }
 
     const STACK_BYTES: usize = 16384;
@@ -505,8 +518,7 @@ mod kernel {
                 (*state()).note_and_check_ready(id)
             };
             if ready {
-                // SAFETY: the startup progress reporter.
-                let _ = unsafe { nasm_call!(kernel_scheduler_report_ready) };
+                kernel_scheduler_report_ready();
             }
             // SAFETY: wait for the next interrupt; the timer may switch away.
             unsafe { core::arch::asm!("sti", "hlt", options(nomem, nostack)) };
