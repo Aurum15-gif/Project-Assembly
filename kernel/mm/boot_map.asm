@@ -66,23 +66,7 @@ GLOBAL boot_map_install
 
 EXTERN boot_map_ranges_overlap
 
-; Validate a WB RAM interval after descriptor membership was established.
-; RDI=CACHE_POLICY_INFO *, RSI=base, RDX=length; EAX=zero on effective WB.
-boot_map_require_wb:
-    test rdi, rdi
-    jz .wb_bad
-    test rdi, 7
-    jnz .wb_bad
-    cmp dword [rdi + CACHE_POLICY_INFO.flags], 0
-    je .wb_bad
-    mov eax, [rdi + CACHE_POLICY_INFO.flags]
-    and eax, (CACHE_POLICY_FLAG_VALID | CACHE_POLICY_FLAG_PAT0_WB | CACHE_POLICY_FLAG_MTRR_ENABLED)
-    cmp eax, (CACHE_POLICY_FLAG_VALID | CACHE_POLICY_FLAG_PAT0_WB | CACHE_POLICY_FLAG_MTRR_ENABLED)
-    jne .wb_bad
-    jmp cache_policy_range_is_wb
-.wb_bad:
-    mov eax, CACHE_POLICY_ERROR_NOT_WB
-    ret
+EXTERN boot_map_require_wb
 
 ; Append one already-validated page-aligned interval.
 ; RDI=BOOT_MAP_CONTEXT *, RSI=base, RDX=length, ECX=map flags, R8D=owner.
