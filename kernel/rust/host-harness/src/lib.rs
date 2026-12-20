@@ -83,6 +83,30 @@ pub static mut paging_guard_host_pair_status: u32 = 0;
 pub static mut paging_guard_host_ledger_status: u32 = 0;
 #[no_mangle]
 pub static mut paging_guard_host_walk_present_va: u64 = 0;
+#[no_mangle]
+pub static mut page_allocator_host_walk_status: u32 = 0;
+#[no_mangle]
+pub static mut page_allocator_host_walk_page_size: u64 = 4096;
+#[no_mangle]
+pub static mut page_allocator_host_walk_leaf_entry: u64 = (1u64 << 63) | 1;
+#[no_mangle]
+pub static mut page_allocator_host_walk_effective_flags: u64 = 1 | 8;
+#[no_mangle]
+pub static mut page_allocator_host_walk_resolver: u64 = 0;
+#[no_mangle]
+pub static mut page_allocator_host_walk_cookie: u64 = 0;
+#[no_mangle]
+pub static mut page_allocator_host_walk_paging_info: u64 = 0;
+#[no_mangle]
+pub static mut page_allocator_host_walk_virtual_address: u64 = 0;
+#[no_mangle]
+pub static mut page_allocator_host_cache_policy_status: u32 = 0;
+#[no_mangle]
+pub static mut page_allocator_host_cache_policy_info: u64 = 0;
+#[no_mangle]
+pub static mut page_allocator_host_cache_policy_base: u64 = 0;
+#[no_mangle]
+pub static mut page_allocator_host_cache_policy_length: u64 = 0;
 
 #[no_mangle]
 pub extern "sysv64" fn paging_global_lock_try_acquire() -> u32 {
@@ -145,31 +169,64 @@ pub static mut paging_guard_host_walk_present_pa: u64 = 0x9000;
 
 #[no_mangle]
 pub extern "sysv64" fn paging_walk_virtual(
-    _paging_info: u64,
+    paging_info: u64,
     virtual_address: u64,
-    _resolver: u64,
-    _resolver_cookie: u64,
+    resolver: u64,
+    resolver_cookie: u64,
     result: *mut crate::records::PagingResult,
 ) -> u32 {
-    // SAFETY: host tests serialize access to the configured present leaf and
-    // pass a live output record for this synchronous page-table walk.
+    // SAFETY: host tests serialize access to these deterministic ABI fixtures.
+    unsafe {
+        core::ptr::write_volatile(core::ptr::addr_of_mut!(page_allocator_host_walk_paging_info), paging_info);
+        core::ptr::write_volatile(core::ptr::addr_of_mut!(page_allocator_host_walk_virtual_address), virtual_address);
+        core::ptr::write_volatile(core::ptr::addr_of_mut!(page_allocator_host_walk_resolver), resolver);
+        core::ptr::write_volatile(core::ptr::addr_of_mut!(page_allocator_host_walk_cookie), resolver_cookie);
+    }
+    let status = unsafe {
+        core::ptr::read_volatile(core::ptr::addr_of!(page_allocator_host_walk_status))
+    };
     let present = unsafe {
         core::ptr::read_volatile(core::ptr::addr_of!(paging_guard_host_walk_present_va))
     };
-    if present == 0 || present != virtual_address || result.is_null() {
-        return 7;
+    if status != 0 || present == 0 || present != virtual_address || result.is_null() {
+        return if status != 0 { status } else { 7 };
     }
     let physical = unsafe {
         core::ptr::read_volatile(core::ptr::addr_of!(paging_guard_host_walk_present_pa))
     };
+    let page_size = unsafe {
+        core::ptr::read_volatile(core::ptr::addr_of!(page_allocator_host_walk_page_size))
+    };
+    let leaf_entry = unsafe {
+        core::ptr::read_volatile(core::ptr::addr_of!(page_allocator_host_walk_leaf_entry))
+    };
+    let effective_flags = unsafe {
+        core::ptr::read_volatile(core::ptr::addr_of!(page_allocator_host_walk_effective_flags))
+    };
     let value = crate::records::PagingResult {
         physical_address: physical,
-        page_size: 4096,
-        leaf_entry: (1u64 << 63) | 1,
-        effective_flags: 1 | 8,
+        page_size,
+        leaf_entry,
+        effective_flags,
     };
     unsafe { core::ptr::write_volatile(result, value) };
     0
+}
+
+#[no_mangle]
+pub extern "sysv64" fn paging_resolve_uefi_identity(page: u64, _context: u64) -> u64 {
+    page
+}
+
+#[no_mangle]
+pub extern "sysv64" fn cache_policy_range_is_wb(info: u64, base: u64, length: u64) -> u32 {
+    // SAFETY: host tests serialize access to this cache-policy fixture.
+    unsafe {
+        core::ptr::write_volatile(core::ptr::addr_of_mut!(page_allocator_host_cache_policy_info), info);
+        core::ptr::write_volatile(core::ptr::addr_of_mut!(page_allocator_host_cache_policy_base), base);
+        core::ptr::write_volatile(core::ptr::addr_of_mut!(page_allocator_host_cache_policy_length), length);
+        core::ptr::read_volatile(core::ptr::addr_of!(page_allocator_host_cache_policy_status))
+    }
 }
 
 #[no_mangle]
