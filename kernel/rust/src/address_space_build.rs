@@ -4623,7 +4623,7 @@ mod tests {
         range.flags = FLAG_VALID;
         range.physical_base = PAGE_SIZE;
         let virtual_base = 0xFFFF_8000_0000_0000u64;
-        range.virtual_base = virtual_base + range.physical_base;
+        range.virtual_base = virtual_base;
         // A deliberately awkward extent exercises the first 4-KiB prefix,
         // one aligned 2-MiB interior leaf, and the final 4-KiB suffix.
         range.page_count = 1027;

@@ -107,7 +107,7 @@ assert "4-KiB leaves" in ASM
 assert "DIRECT_MAP_INSTALL_INFO.expected_2m_leaves" in ASM
 assert "PAGING_SPACE_MAP_REQUEST" in ASM
 assert "ADDRESS_SPACE_BUILD_FLAG_LEDGER_OK" in ASM
-assert "PAGING_SPACE_INFO.mapping_count" in ASM
+assert "space_info.mapping_count == 0" in ADDRESS_SPACE_BUILD_RUST
 assert "call paging_space_validate_ledger" in ledger
 assert ledger.index("call paging_space_validate_ledger") < ledger.index("call direct_map_install")
 assert "cmp dword [r14 + PAGING_SPACE_INFO.mapping_count], 0" not in ledger
