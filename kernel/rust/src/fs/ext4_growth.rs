@@ -169,7 +169,11 @@ mod abi {
             // SAFETY: the tail was bounded by the validated byte capacity.
             unsafe { w32(ns + USED, arena.bytes(run.end) as u32) };
         } else {
-            map.get_mut(run)?.fill(0);
+            // Keep the byte stores inline in both no_std artifacts. The
+            // host core library builds slice filling with unwind metadata.
+            for byte in map.get_mut(run)? {
+                *byte = 0;
+            }
         }
         Some(address)
     }
@@ -237,7 +241,9 @@ mod abi {
             // reservation is strictly larger. Both are in the mapped arena.
             unsafe { core::ptr::copy_nonoverlapping(old_data as *const u8, dest as *mut u8, old_size) };
             if let Some(released) = map.get_mut(old) {
-                released.fill(1);
+                for byte in released {
+                    *byte = 1;
+                }
             }
             (dest, needed)
         } else {
