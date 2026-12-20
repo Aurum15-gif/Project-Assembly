@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Reference-model tests for bounded physical-page metadata and ownership."""
 import ctypes
+import mmap
 from dataclasses import dataclass, field
 import re
 from pathlib import Path
@@ -344,49 +345,48 @@ def expect_failure_without_mutation(state: Allocator, base: int,
 
 
 def test_inactive_root_smoke_contract() -> None:
-    """The live smoke must build only an empty, owned, inactive root."""
+    """The Rust live smoke builds only a zeroed, owned, inactive root."""
     abi = (ROOT / "include/page_allocator.inc").read_text(encoding="utf-8")
     entry = (ROOT / "kernel/entry.asm").read_text(encoding="utf-8")
-    smoke = PAGE_ALLOCATOR_ASM[PAGE_ALLOCATOR_ASM.index("page_allocator_inactive_root_smoke:"):]
     assert "%if PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT_size != 104" in abi
+    assert "EXTERN page_allocator_inactive_root_smoke" in PAGE_ALLOCATOR_ASM
     for token in (
-        "EXTERN page_allocator_validate_table_owner",
-        "EXTERN page_allocator_validate_mapping_owner",
-    ):
-        assert token in PAGE_ALLOCATOR_ASM, token
-    for token in (
-        "call page_allocator_allocate",
-        "call paging_walk_virtual",
-        "PAGING_RESULT.physical_address",
+        "page_allocator_allocate(",
+        "paging_walk_virtual(",
+        "PAGING_RESULT_PRESENT",
         "PAGING_RESULT_WRITABLE",
         "PAGING_RESULT_USER",
-        "call cache_policy_range_is_wb",
-        "call page_access_init",
-        "call page_access_register_verified",
-        "call page_access_zero_owned",
-        "repe scasq",
-        "call paging_root_set_register_inactive",
-        "call paging_root_set_validate_locked",
-        "call paging_space_init",
-        "PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED",
-        "PAGING_ROOT_FLAG_INACTIVE",
+        "PAT_SMALL_FORBIDDEN",
+        "PAT_LARGE_FORBIDDEN",
+        "cache_policy_range_is_wb(",
+        "page_access_init(",
+        "page_access_register_verified(",
+        "page_access_zero_owned(",
+        "ROOT_SMOKE_PAGE_QWORDS",
+        "paging_root_set_register_inactive(",
+        "paging_root_set_validate_locked(",
+        "paging_space_init(",
+        "SPACE_FLAG_TLB_FLUSH_REQUIRED",
+        "ROOT_DESCRIPTOR_INACTIVE",
         "PAGING_FLAG_UEFI_IDENTITY_VALIDATED",
-        "call paging_root_set_unregister_inactive",
-        "call page_allocator_release",
+        "paging_root_set_unregister_inactive(",
+        "page_allocator_release(",
     ):
-        assert token in smoke, token
-    assert smoke.index("call page_access_register_verified") < smoke.index("call page_access_zero_owned")
-    assert smoke.index("repe scasq") < smoke.index("call paging_root_set_register_inactive")
-    assert smoke.index("call paging_root_set_unregister_inactive") < smoke.index("call page_allocator_release")
-    assert "mov cr3" not in smoke.lower()
-    assert not re.search(r"\binvlpg\b|\binvpcid\b", smoke, re.IGNORECASE)
-    assert "and dword [r15 + PAGING_INFO.flags], ~PAGING_FLAG_UEFI_IDENTITY_VALIDATED" in smoke
+        assert token in PAGE_ALLOCATOR_MAPPING_RUST, token
+    smoke = PAGE_ALLOCATOR_MAPPING_RUST.split(
+        "fn page_allocator_inactive_root_smoke", 1
+    )[1]
+    assert smoke.index("page_access_register_verified(") < smoke.index("page_access_zero_owned(")
+    assert smoke.index("page_access_zero_owned(") < smoke.index("paging_root_set_register_inactive(")
+    assert smoke.index("paging_root_set_unregister_inactive(") < smoke.index("page_allocator_release(")
+    assert not re.search(r"\\bmov\\s+cr[0-4]|\\binvlpg\\b|\\binvpcid\\b", smoke, re.IGNORECASE)
     assert "serial_allocator_inactive_root_ready" in entry
     assert "call page_allocator_inactive_root_smoke" in entry
     assert entry.index("serial_paging_space_active_root_rejected") < entry.index("call page_allocator_inactive_root_smoke")
     assert "inactive_root_smoke_mappings" in entry
     assert "PAGING_SPACE_MAX_MAPPINGS * PAGING_SPACE_MAPPING_size" in entry
     assert "PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.mapping_capacity], PAGING_SPACE_MAX_MAPPINGS" in entry
+
 
 def test_checked_table_walk_call_abi() -> None:
     """Every checked-table walk passes VA, resolver, and cookie in ABI order."""
@@ -2181,6 +2181,232 @@ def test_rust_allocator_runtime_smoke_round_trip() -> None:
     print("Rust allocator runtime smoke: lock gate, invalid request, aligned round-trip and first-fit reuse passed.")
 
 
+
+def test_rust_inactive_root_smoke_transaction_and_rollback() -> None:
+    """Exercise the Rust inactive-root build, publication and rollback paths."""
+    library = load_rust_harness()
+    assert library is not None, "the Rust host harness requires the pinned Rust toolchain"
+
+    class FreeRange(ctypes.Structure):
+        _fields_ = [("base", ctypes.c_uint64), ("pages", ctypes.c_uint64)]
+    class OwnerRange(ctypes.Structure):
+        _fields_ = [
+            ("base", ctypes.c_uint64), ("pages", ctypes.c_uint64),
+            ("owner", ctypes.c_uint32), ("flags", ctypes.c_uint32),
+        ]
+    class AllocatorInfo(ctypes.Structure):
+        _fields_ = [
+            ("flags", ctypes.c_uint32), ("last_error", ctypes.c_uint32),
+            ("free_count", ctypes.c_uint32), ("free_capacity", ctypes.c_uint32),
+            ("owner_count", ctypes.c_uint32), ("owner_capacity", ctypes.c_uint32),
+            ("total_pages", ctypes.c_uint64), ("free_pages", ctypes.c_uint64),
+            ("owned_pages", ctypes.c_uint64), ("free", ctypes.c_uint64),
+            ("owners", ctypes.c_uint64), ("generation", ctypes.c_uint64),
+        ]
+    class PagingInfo(ctypes.Structure):
+        _fields_ = [
+            ("flags", ctypes.c_uint32), ("last_error", ctypes.c_uint32),
+            ("cr0", ctypes.c_uint64), ("cr3", ctypes.c_uint64),
+            ("root", ctypes.c_uint64), ("cr4", ctypes.c_uint64),
+            ("efer", ctypes.c_uint64), ("physical_bits", ctypes.c_uint32),
+            ("virtual_bits", ctypes.c_uint32), ("levels", ctypes.c_uint32),
+            ("reserved", ctypes.c_uint32),
+        ]
+    class Resolver(ctypes.Structure):
+        _fields_ = [("boot_info", ctypes.c_uint64), ("paging_info", ctypes.c_uint64)]
+    class AccessInfo(ctypes.Structure):
+        _fields_ = [
+            ("flags", ctypes.c_uint32), ("error", ctypes.c_uint32),
+            ("count", ctypes.c_uint32), ("capacity", ctypes.c_uint32),
+            ("mappings", ctypes.c_uint64), ("generation", ctypes.c_uint64),
+            ("width", ctypes.c_uint32), ("reserved", ctypes.c_uint32),
+        ]
+    class RootSet(ctypes.Structure):
+        _fields_ = [
+            ("flags", ctypes.c_uint32), ("count", ctypes.c_uint32),
+            ("capacity", ctypes.c_uint32), ("reserved0", ctypes.c_uint32),
+            ("generation", ctypes.c_uint64), ("roots", ctypes.c_uint64),
+            ("reserved1", ctypes.c_uint64),
+        ]
+    class RootDescriptor(ctypes.Structure):
+        _fields_ = [
+            ("paging", ctypes.c_uint64), ("resolver", ctypes.c_uint64),
+            ("resolver_cookie", ctypes.c_uint64), ("owner_validator", ctypes.c_uint64),
+            ("owner_cookie", ctypes.c_uint64), ("flags", ctypes.c_uint32),
+            ("reserved", ctypes.c_uint32),
+        ]
+    class SpaceInfo(ctypes.Structure):
+        _fields_ = [
+            ("flags", ctypes.c_uint32), ("error", ctypes.c_uint32),
+            ("root", ctypes.c_uint64), ("generation", ctypes.c_uint64),
+            ("count", ctypes.c_uint32), ("capacity", ctypes.c_uint32),
+            ("rows", ctypes.c_uint64), ("pcid", ctypes.c_uint32),
+            ("levels", ctypes.c_uint32), ("activation_generation", ctypes.c_uint64),
+            ("release_failures", ctypes.c_uint32), ("physical_bits", ctypes.c_uint32),
+        ]
+    class SpaceContext(ctypes.Structure):
+        _fields_ = [
+            ("target", ctypes.c_uint64), ("active", ctypes.c_uint64),
+            ("resolver", ctypes.c_uint64), ("resolver_cookie", ctypes.c_uint64),
+            ("table_owner", ctypes.c_uint64), ("table_cookie", ctypes.c_uint64),
+            ("target_owner", ctypes.c_uint64), ("target_cookie", ctypes.c_uint64),
+            ("lock", ctypes.c_uint64), ("flags", ctypes.c_uint32),
+            ("reserved", ctypes.c_uint32),
+        ]
+    class Mapping(ctypes.Structure):
+        _fields_ = [
+            ("va", ctypes.c_uint64), ("pa", ctypes.c_uint64), ("pages", ctypes.c_uint64),
+            ("owner", ctypes.c_uint32), ("map_flags", ctypes.c_uint32),
+            ("flags", ctypes.c_uint32), ("reserved", ctypes.c_uint32),
+        ]
+    class RootSmokeContext(ctypes.Structure):
+        _fields_ = [
+            ("allocator", ctypes.c_uint64), ("access", ctypes.c_uint64),
+            ("active", ctypes.c_uint64), ("resolver", ctypes.c_uint64),
+            ("cache", ctypes.c_uint64), ("root_set", ctypes.c_uint64),
+            ("target", ctypes.c_uint64), ("descriptor", ctypes.c_uint64),
+            ("space_info", ctypes.c_uint64), ("space_context", ctypes.c_uint64),
+            ("mapping_storage", ctypes.c_uint64), ("mapping_capacity", ctypes.c_uint32),
+            ("flags", ctypes.c_uint32), ("reserved", ctypes.c_uint64),
+        ]
+
+    smoke = library.page_allocator_inactive_root_smoke
+    smoke.argtypes = [ctypes.c_uint64]
+    smoke.restype = ctypes.c_uint32
+
+    def fixture():
+        page_memory = mmap.mmap(-1, PAGE_SIZE)
+        page_address = ctypes.addressof(ctypes.c_char.from_buffer(page_memory))
+        page_words = (ctypes.c_uint64 * (PAGE_SIZE // 8)).from_address(page_address)
+        page_words[0] = 0xA55A
+        free_rows = (FreeRange * 4)(FreeRange(page_address, 1))
+        owners = (OwnerRange * 4)()
+        allocator = AllocatorInfo(
+            flags=1, free_count=1, free_capacity=4,
+            owner_count=0, owner_capacity=4, total_pages=1,
+            free_pages=1, owned_pages=0, free=ctypes.addressof(free_rows),
+            owners=ctypes.addressof(owners), generation=1,
+        )
+        access_rows = (Mapping * 8)()
+        access = AccessInfo(
+            flags=1, capacity=8, mappings=ctypes.addressof(access_rows),
+        )
+        active = PagingInfo(
+            flags=1 | (1 << 7), cr0=0x80000033, cr3=0x1000, root=0x1000,
+            cr4=0x20, efer=0x500, physical_bits=52, virtual_bits=48, levels=4,
+        )
+        resolver = Resolver(boot_info=0x8000, paging_info=ctypes.addressof(active))
+        cache = (ctypes.c_uint64 * 19)()
+        ctypes.c_uint32.from_address(ctypes.addressof(cache)).value = 1 | 2 | 8
+        ctypes.c_uint32.from_address(ctypes.addressof(cache) + 8).value = 52
+        roots = (RootDescriptor * 4)(
+            RootDescriptor(
+                paging=ctypes.addressof(active), resolver=1, resolver_cookie=1,
+                owner_validator=1, owner_cookie=1, flags=1 | 2 | 8,
+            )
+        )
+        root_set = RootSet(
+            flags=7, count=1, capacity=4,
+            generation=1, roots=ctypes.addressof(roots),
+        )
+        target = PagingInfo()
+        descriptor = RootDescriptor()
+        space_info = SpaceInfo()
+        space_context = SpaceContext()
+        mappings = (Mapping * 8)()
+        context = RootSmokeContext(
+            allocator=ctypes.addressof(allocator), access=ctypes.addressof(access),
+            active=ctypes.addressof(active), resolver=ctypes.addressof(resolver),
+            cache=ctypes.addressof(cache), root_set=ctypes.addressof(root_set),
+            target=ctypes.addressof(target), descriptor=ctypes.addressof(descriptor),
+            space_info=ctypes.addressof(space_info),
+            space_context=ctypes.addressof(space_context),
+            mapping_storage=ctypes.addressof(mappings), mapping_capacity=8, flags=1,
+        )
+        return {
+            "page_memory":page_memory,"page_address":page_address,"page_words":page_words,
+            "free_rows":free_rows,"owners":owners,"allocator":allocator,
+            "access_rows":access_rows,"access":access,"active":active,"resolver":resolver,
+            "cache":cache,"roots":roots,"root_set":root_set,"target":target,
+            "descriptor":descriptor,"space_info":space_info,"space_context":space_context,
+            "mappings":mappings,"context":context,
+        }
+
+    host_if = ctypes.c_uint32.in_dll(library, "paging_smp_host_interrupts_enabled")
+    host_apic = ctypes.c_uint32.in_dll(library, "paging_smp_host_apic_id")
+    lock_available = ctypes.c_uint32.in_dll(library, "paging_guard_host_lock_available")
+    lock_owned = ctypes.c_uint32.in_dll(library, "paging_guard_host_lock_owned")
+    reclamation = ctypes.c_uint32.in_dll(library, "page_allocator_host_reclamation_allowed")
+    any_walk = ctypes.c_uint32.in_dll(library, "page_allocator_host_walk_any_present")
+    walk_status = ctypes.c_uint32.in_dll(library, "page_allocator_host_walk_status")
+    walk_size = ctypes.c_uint64.in_dll(library, "page_allocator_host_walk_page_size")
+    walk_leaf = ctypes.c_uint64.in_dll(library, "page_allocator_host_walk_leaf_entry")
+    walk_flags = ctypes.c_uint64.in_dll(library, "page_allocator_host_walk_effective_flags")
+    cache_status = ctypes.c_uint32.in_dll(library, "page_allocator_host_cache_policy_status")
+    register_status = ctypes.c_uint32.in_dll(library, "page_allocator_host_root_register_status")
+    validate_result = ctypes.c_uint32.in_dll(library, "page_allocator_host_root_validate_result")
+    host_if.value = 0
+    host_apic.value = 0
+    lock_available.value = 1
+    lock_owned.value = 0
+    reclamation.value = 1
+    any_walk.value = 1
+    walk_status.value = 0
+    walk_size.value = PAGE_SIZE
+    walk_leaf.value = 1
+    walk_flags.value = 1 | 2
+    cache_status.value = 0
+    register_status.value = 0
+    validate_result.value = 1
+
+    world = fixture()
+    context_address = ctypes.addressof(world["context"])
+    assert smoke(context_address) == 0
+    assert (world["allocator"].free_pages, world["allocator"].owned_pages,
+            world["allocator"].generation) == (0, 1, 2)
+    assert (world["root_set"].count, world["root_set"].generation) == (2, 2)
+    assert world["roots"][1].paging == ctypes.addressof(world["target"])
+    assert world["roots"][1].flags == 5
+    assert world["target"].root == world["page_address"]
+    assert world["target"].flags & (1 << 7) == 0
+    assert (world["space_info"].flags, world["space_info"].generation,
+            world["space_info"].count, world["space_info"].root) == (9, 1, 0, world["page_address"])
+    assert (world["access"].count, world["access"].generation) == (1, 2)
+    assert all(world["page_words"][i] == 0 for i in range(PAGE_SIZE // 8))
+    assert lock_owned.value == 0
+
+    # A root-set validation failure after publication exercises unregister,
+    # allocator release and page-access generation rebasing.
+    failed = fixture()
+    validate_result.value = 0
+    assert smoke(ctypes.addressof(failed["context"])) == 10
+    validate_result.value = 1
+    assert (failed["root_set"].count, failed["root_set"].generation) == (1, 1)
+    assert (failed["allocator"].free_pages, failed["allocator"].owned_pages,
+            failed["allocator"].generation) == (1, 0, 3)
+    assert failed["access"].count == 0 and failed["access"].generation == 3
+    assert lock_owned.value == 0
+
+    # A failed descriptor registration still returns the claimed root page.
+    rejected = fixture()
+    register_status.value = 5
+    assert smoke(ctypes.addressof(rejected["context"])) == 9
+    register_status.value = 0
+    assert (rejected["allocator"].free_pages, rejected["allocator"].owned_pages,
+            rejected["allocator"].generation) == (1, 0, 3)
+    assert rejected["root_set"].count == 1
+    assert rejected["access"].count == 0 and rejected["access"].generation == 3
+    assert lock_owned.value == 0
+
+    # Bad input and inability to acquire the global mutation lock fail safely.
+    assert smoke(0) == 1
+    lock_available.value = 0
+    assert smoke(ctypes.addressof(fixture()["context"])) == 2
+    lock_available.value = 1
+    assert lock_owned.value == 0
+    print("Rust inactive-root smoke: identity/WB verification, registry zeroing, registration and rollback passed.")
+
+
 def main() -> None:
     test_inactive_root_smoke_contract()
     test_checked_table_walk_call_abi()
@@ -2196,6 +2422,7 @@ def main() -> None:
     test_rust_allocator_allocate_aligned_first_fit()
     test_rust_allocator_release_transaction()
     test_rust_allocator_runtime_smoke_round_trip()
+    test_rust_inactive_root_smoke_transaction_and_rollback()
     test_rust_writable_identity_alias_resolver()
 
     assert "EXTERN page_allocator_claim" in PAGE_ALLOCATOR_ASM
