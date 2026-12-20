@@ -93,6 +93,7 @@ EXTERN paging_capture_context
 EXTERN paging_walk_virtual
 EXTERN cache_policy_range_is_wb
 EXTERN ap_trampoline_resources_init_verify_active_alias_page
+EXTERN ap_trampoline_resources_init_classify_registry_row
 EXTERN page_access_init
 EXTERN page_access_register_verified
 EXTERN page_access_zero_owned
@@ -251,43 +252,21 @@ SECTION .text
 ; the exact same mapping/owner tuple. This prevents publishing the first row
 ; only to discover a conflict in the second registration.
 %macro RI_REGISTRY_ROW_CHECK 5
-    mov rsi, [rsp + %2]             ; candidate virtual base
-    mov rdi, [rsp + %1]
-    shl rdi, PAGE_ALLOCATOR_PAGE_SHIFT
-    mov rdx, rsi
-    add rdx, rdi                    ; candidate virtual end
+    mov rdi, [rsp + RI_LOCAL_INDEX]
+    shl rdi, 5
+    add rdi, [rsp + RI_LOCAL_ACCESS_RANGES]
     jc .init_invalid
-    cmp r10, rsi
-    jbe %%check_physical
-    cmp r9, rdx
-    jae %%check_physical
-    jmp %%overlap
-%%check_physical:
-    mov rdx, %3                     ; candidate physical base
-    mov rdi, [rsp + %1]
-    shl rdi, PAGE_ALLOCATOR_PAGE_SHIFT
-    add rdi, rdx                    ; candidate physical end
-    jc .init_invalid
-    cmp rcx, rdx
-    jbe %%no_overlap
-    cmp r11, rdi
-    jae %%no_overlap
-%%overlap:
     mov rsi, [rsp + %2]
-    cmp [rax + PAGE_ACCESS_RANGE.virtual_base], rsi
-    jne .init_alias
-    mov rsi, %3
-    cmp [rax + PAGE_ACCESS_RANGE.physical_base], rsi
-    jne .init_alias
-    mov rsi, [rsp + %1]
-    cmp [rax + PAGE_ACCESS_RANGE.page_count], rsi
-    jne .init_alias
-    cmp dword [rax + PAGE_ACCESS_RANGE.owner_id], %4
-    jne .init_alias
-    cmp dword [rax + PAGE_ACCESS_RANGE.flags], PAGE_ACCESS_RANGE_REQUIRED
-    jne .init_alias
+    mov rdx, %3
+    mov rcx, [rsp + %1]
+    mov r8d, %4
+    call ap_trampoline_resources_init_classify_registry_row
+    test eax, eax
+    jz .init_alias
+    cmp eax, 2
+    jne %%done
     mov dword [rsp + %5], 1
-%%no_overlap:
+%%done:
 %endmacro
 
 %macro RI_VERIFY_EXTENT 4
@@ -1070,33 +1049,6 @@ ap_trampoline_resources_initialize:
     mov [rel ap_trampoline_resources_init_debug_row_owner], ecx
     mov ecx, [rax + PAGE_ACCESS_RANGE.flags]
     mov [rel ap_trampoline_resources_init_debug_row_flags], ecx
-    ; Validate the existing row's range arithmetic before comparing it with
-    ; the two candidate ranges. Any malformed extent fails before insertion.
-    mov r8, [rax + PAGE_ACCESS_RANGE.page_count]
-    test r8, r8
-    jz .init_invalid
-    mov rdx, r8
-    shr rdx, 52
-    test rdx, rdx
-    jnz .init_invalid
-    mov r9, [rax + PAGE_ACCESS_RANGE.virtual_base]
-    mov r11, [rax + PAGE_ACCESS_RANGE.physical_base]
-    test r9, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
-    jnz .init_invalid
-    test r11, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
-    jnz .init_invalid
-    mov rdx, r8
-    shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT
-    mov r10, r9
-    add r10, rdx
-    jc .init_invalid
-    mov rcx, r11
-    add rcx, rdx
-    jc .init_invalid
-    cmp dword [rax + PAGE_ACCESS_RANGE.owner_id], 0
-    je .init_invalid
-    cmp dword [rax + PAGE_ACCESS_RANGE.flags], PAGE_ACCESS_RANGE_REQUIRED
-    jne .init_invalid
     mov dword [rel ap_trampoline_resources_init_debug_stage], 82
     RI_REGISTRY_ROW_CHECK RI_LOCAL_STACK_COUNT, RI_LOCAL_STACK_ALIAS, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base], PAGE_OWNER_AP_STACK, RI_LOCAL_STACK_EXISTING
     mov dword [rel ap_trampoline_resources_init_debug_stage], 83

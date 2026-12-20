@@ -390,9 +390,18 @@ class APResourceInitializeSourceTests(unittest.TestCase):
         self.assertLess(second_verify, first_register)
         self.assertLess(first_register, first_zero)
         registry_check = ALLOC.split("%macro RI_REGISTRY_ROW_CHECK 5", 1)[1].split("%endmacro", 1)[0]
-        self.assertIn("PAGE_ACCESS_RANGE.virtual_base", registry_check)
-        self.assertIn("PAGE_ACCESS_RANGE.physical_base", registry_check)
-        self.assertIn("PAGE_ACCESS_RANGE.page_count", registry_check)
+        self.assertIn("call ap_trampoline_resources_init_classify_registry_row", registry_check)
+        policy = INIT_RUST.split("pub fn classify_existing_registry_row", 1)[1].split(
+            "/// SysV64 adapter for one PAGE_ACCESS_RANGE row", 1
+        )[0]
+        for token in (
+            "candidate_virtual_base", "candidate_physical_base", "candidate_pages",
+            "row_virtual_base", "row_physical_base", "row_pages", "row_owner",
+            "row_flags", "PAGE_ACCESS_RANGE_FLAGS_REQUIRED", "ranges_overlap",
+        ):
+            self.assertIn(token, policy)
+        self.assertIn("registry_row_classifier_distinguishes_disjoint_exact_and_conflicting_ranges", INIT_RUST)
+        self.assertIn("registry_row_classifier_requires_exact_owner_and_valid_row_metadata", INIT_RUST)
         alias_macro = ALLOC.split("%macro RI_ALIAS_DISJOINT_MAIN 2", 1)[1].split("%endmacro", 1)[0]
         array_macro = ALLOC.split("%macro RI_ARRAY_DISJOINT_MAIN 2", 1)[1].split("%endmacro", 1)[0]
         self.assertIn("RI_LOCAL_TARGET_INFO", alias_macro)

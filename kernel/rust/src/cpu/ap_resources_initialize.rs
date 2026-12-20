@@ -79,6 +79,141 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_verify_active_alias_p
     u32::from(active_alias_page_evidence_valid(expected_physical, &result))
 }
 
+
+const REGISTRY_ROW_INVALID: u32 = 0;
+const REGISTRY_ROW_DISJOINT: u32 = 1;
+const REGISTRY_ROW_EXACT: u32 = 2;
+const PAGE_ACCESS_RANGE_SIZE: u64 = 32;
+const PAGE_ACCESS_RANGE_FLAGS_REQUIRED: u32 = 0x1F;
+
+fn ranges_overlap(a_start: u64, a_end: u64, b_start: u64, b_end: u64) -> bool {
+    a_start < b_end && b_start < a_end
+}
+
+/// Classify one existing registry row against one candidate AP alias.
+///
+/// Returns INVALID for malformed rows or conflicting virtual/physical
+/// overlap, DISJOINT when neither address interval overlaps, and EXACT only
+/// when both intervals, page count, owner and required flags are identical.
+pub fn classify_existing_registry_row(
+    candidate_virtual_base: u64,
+    candidate_physical_base: u64,
+    candidate_pages: u64,
+    candidate_owner: u32,
+    row_virtual_base: u64,
+    row_physical_base: u64,
+    row_pages: u64,
+    row_owner: u32,
+    row_flags: u32,
+) -> u32 {
+    if candidate_pages == 0
+        || row_pages == 0
+        || candidate_virtual_base & (PAGE_SIZE - 1) != 0
+        || candidate_physical_base & (PAGE_SIZE - 1) != 0
+        || row_virtual_base & (PAGE_SIZE - 1) != 0
+        || row_physical_base & (PAGE_SIZE - 1) != 0
+        || candidate_owner == 0
+        || row_owner == 0
+        || row_flags != PAGE_ACCESS_RANGE_FLAGS_REQUIRED
+    {
+        return REGISTRY_ROW_INVALID;
+    }
+
+    let Some(candidate_bytes) = candidate_pages.checked_mul(PAGE_SIZE) else {
+        return REGISTRY_ROW_INVALID;
+    };
+    let Some(row_bytes) = row_pages.checked_mul(PAGE_SIZE) else {
+        return REGISTRY_ROW_INVALID;
+    };
+    let Some(candidate_virtual_end) = candidate_virtual_base.checked_add(candidate_bytes) else {
+        return REGISTRY_ROW_INVALID;
+    };
+    let Some(candidate_physical_end) = candidate_physical_base.checked_add(candidate_bytes) else {
+        return REGISTRY_ROW_INVALID;
+    };
+    let Some(row_virtual_end) = row_virtual_base.checked_add(row_bytes) else {
+        return REGISTRY_ROW_INVALID;
+    };
+    let Some(row_physical_end) = row_physical_base.checked_add(row_bytes) else {
+        return REGISTRY_ROW_INVALID;
+    };
+
+    let virtual_overlap = ranges_overlap(
+        candidate_virtual_base,
+        candidate_virtual_end,
+        row_virtual_base,
+        row_virtual_end,
+    );
+    let physical_overlap = ranges_overlap(
+        candidate_physical_base,
+        candidate_physical_end,
+        row_physical_base,
+        row_physical_end,
+    );
+    if !virtual_overlap && !physical_overlap {
+        return REGISTRY_ROW_DISJOINT;
+    }
+
+    if candidate_virtual_base == row_virtual_base
+        && candidate_physical_base == row_physical_base
+        && candidate_pages == row_pages
+        && candidate_owner == row_owner
+    {
+        REGISTRY_ROW_EXACT
+    } else {
+        REGISTRY_ROW_INVALID
+    }
+}
+
+/// SysV64 adapter for one PAGE_ACCESS_RANGE row and one candidate alias.
+///
+/// # Safety
+/// row_address must reference a live, readable, aligned 32-byte registry row.
+#[no_mangle]
+pub unsafe extern "sysv64" fn ap_trampoline_resources_init_classify_registry_row(
+    row_address: u64,
+    candidate_virtual_base: u64,
+    candidate_physical_base: u64,
+    candidate_pages: u64,
+    candidate_owner: u32,
+) -> u32 {
+    if row_address == 0
+        || row_address & 7 != 0
+        || row_address.checked_add(PAGE_ACCESS_RANGE_SIZE).is_none()
+    {
+        return REGISTRY_ROW_INVALID;
+    }
+
+    // SAFETY: the caller supplies a live row in the previously bounded
+    // registry array; this adapter checks its complete extent before reads.
+    let row_virtual_base = unsafe { core::ptr::read_volatile(row_address as *const u64) };
+    let row_physical_base = unsafe {
+        core::ptr::read_volatile((row_address + 8) as *const u64)
+    };
+    let row_pages = unsafe {
+        core::ptr::read_volatile((row_address + 16) as *const u64)
+    };
+    let row_owner = unsafe {
+        core::ptr::read_volatile((row_address + 24) as *const u32)
+    };
+    let row_flags = unsafe {
+        core::ptr::read_volatile((row_address + 28) as *const u32)
+    };
+
+    classify_existing_registry_row(
+        candidate_virtual_base,
+        candidate_physical_base,
+        candidate_pages,
+        candidate_owner,
+        row_virtual_base,
+        row_physical_base,
+        row_pages,
+        row_owner,
+        row_flags,
+    )
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -94,6 +229,79 @@ mod tests {
             page_size,
             leaf_entry,
             effective_flags,
+        }
+    }
+
+
+    #[test]
+    fn registry_row_classifier_distinguishes_disjoint_exact_and_conflicting_ranges() {
+        assert_eq!(
+            classify_existing_registry_row(
+                0xFFFF_9000_0000_0000, 0x300000, 2, 6,
+                0xFFFF_9000_0010_0000, 0x500000, 1, 7,
+                PAGE_ACCESS_RANGE_FLAGS_REQUIRED,
+            ),
+            REGISTRY_ROW_DISJOINT
+        );
+        assert_eq!(
+            classify_existing_registry_row(
+                0xFFFF_9000_0000_0000, 0x300000, 2, 6,
+                0xFFFF_9000_0000_0000, 0x300000, 2, 6,
+                PAGE_ACCESS_RANGE_FLAGS_REQUIRED,
+            ),
+            REGISTRY_ROW_EXACT
+        );
+        assert_eq!(
+            classify_existing_registry_row(
+                0xFFFF_9000_0000_0000, 0x300000, 2, 6,
+                0xFFFF_9000_0000_1000, 0x800000, 1, 6,
+                PAGE_ACCESS_RANGE_FLAGS_REQUIRED,
+            ),
+            REGISTRY_ROW_INVALID
+        );
+        assert_eq!(
+            classify_existing_registry_row(
+                0xFFFF_9000_0000_0000, 0x300000, 2, 6,
+                0xFFFF_A000_0000_0000, 0x301000, 1, 6,
+                PAGE_ACCESS_RANGE_FLAGS_REQUIRED,
+            ),
+            REGISTRY_ROW_INVALID
+        );
+    }
+
+    #[test]
+    fn registry_row_classifier_requires_exact_owner_and_valid_row_metadata() {
+        assert_eq!(
+            classify_existing_registry_row(
+                0xFFFF_9000_0000_0000, 0x300000, 2, 6,
+                0xFFFF_9000_0000_0000, 0x300000, 2, 7,
+                PAGE_ACCESS_RANGE_FLAGS_REQUIRED,
+            ),
+            REGISTRY_ROW_INVALID
+        );
+        assert_eq!(
+            classify_existing_registry_row(
+                0xFFFF_9000_0000_0000, 0x300000, 2, 6,
+                0xFFFF_9000_0000_0000, 0x300000, 2, 6,
+                0,
+            ),
+            REGISTRY_ROW_INVALID
+        );
+        for (va, pa, pages) in [
+            (0xFFFF_9000_0000_0001, 0x300000, 2),
+            (0xFFFF_9000_0000_0000, 0x300001, 2),
+            (0xFFFF_9000_0000_0000, 0x300000, 0),
+            (u64::MAX - 0xFFF, 0x300000, 2),
+            (0xFFFF_9000_0000_0000, u64::MAX - 0xFFF, 2),
+        ] {
+            assert_eq!(
+                classify_existing_registry_row(
+                    va, pa, pages, 6,
+                    0xFFFF_A000_0000_0000, 0x500000, 1, 7,
+                    PAGE_ACCESS_RANGE_FLAGS_REQUIRED,
+                ),
+                REGISTRY_ROW_INVALID
+            );
         }
     }
 
