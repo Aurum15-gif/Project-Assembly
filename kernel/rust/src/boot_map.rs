@@ -181,7 +181,6 @@ const BOOT_MAP_OWNER_KERNEL_RODATA: u32 = 0x4B52_4F44;
 const BOOT_MAP_OWNER_KERNEL_DATA: u32 = 0x4B44_4154;
 const BOOT_MAP_OWNER_LOADER_DATA: u32 = 0x4C44_5441;
 const BOOT_MAP_OWNER_ACPI: u32 = 0x4143_5049;
-const BOOT_MAP_OWNER_FRAMEBUFFER: u32 = 0x4652_4246;
 
 /// Sort and merge a boot-map range array, then rebuild its page/byte totals.
 ///
