@@ -73,6 +73,11 @@ EXTERN ext4_cached_read_block
 EXTERN ext4_read_cache_tags
 EXTERN nvme_submit_and_poll
 EXTERN nvme_io_write_lba_fua
+EXTERN time_calibrate_tsc
+EXTERN time_read_rtc
+EXTERN kernel_tsc_hz
+EXTERN kernel_tsc_base
+EXTERN kernel_boot_epoch_seconds
 global nvme_io_sq
 global nvme_io_cq
 global ext4_block_count
