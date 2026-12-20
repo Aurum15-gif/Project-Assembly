@@ -208,6 +208,25 @@ class LifecycleDispatcherContracts(unittest.TestCase):
         self.assertIn(".life_dispatch_retry_saved", result)
 
 
+
+    def test_retiring_root_inventory_proof_is_owned_by_rust(self):
+        self.assertIn("EXTERN ap_trampoline_resources_lifecycle_verify_retiring_root_inventory", ASM)
+        self.assertIn("call ap_trampoline_resources_lifecycle_verify_retiring_root_inventory", DISPATCH)
+        self.assertNotIn(".life_dispatch_retiring_scan:", ASM)
+        self.assertIn('pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_verify_retiring_root_inventory', LIFECYCLE_RUST)
+        proof = LIFECYCLE_RUST.split("pub unsafe fn verify_retiring_root_inventory", 1)[1].split(
+            "/// Verify callback-side object identity", 1
+        )[0]
+        for token in (
+            "DISPATCH_ROOT_SET_FLAGS_REQUIRED", "DISPATCH_ROOT_SET_MAX_ROOTS",
+            "DISPATCH_ROOT_FLAGS_RETIRING", "DISPATCH_SPACE_FLAGS_RETIRING",
+            "dispatch_root_set::ROOTS_POINTER", "dispatch_root_descriptor::PAGING_INFO",
+            "dispatch_paging_info::ROOT_PHYSICAL", "exact_matches != 1",
+        ):
+            self.assertIn(token, proof)
+        self.assertIn("retiring_root_inventory_requires_one_exact_descriptor_and_space_identity", LIFECYCLE_RUST)
+        self.assertIn("retiring_root_inventory_rejects_mismatched_target_and_descriptor_flags", LIFECYCLE_RUST)
+
     def test_dispatcher_context_mode_is_checked_by_rust(self):
         self.assertIn("DISPATCH_CONTEXT_FLAGS", LIFECYCLE_RUST)
         self.assertIn("DISPATCH_CONTEXT_VALID_QUIESCED", LIFECYCLE_RUST)

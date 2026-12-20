@@ -194,6 +194,43 @@ const DISPATCH_FINALIZE_CONTEXT_VALID: u32 = 1;
 const DISPATCH_TEARDOWN_STATE_COMPLETE: u32 = 3;
 const DISPATCH_TEARDOWN_MAX_PAGES: u32 = 256;
 const DISPATCH_APIC_FLAGS_MASK: u32 = 0x1F;
+
+const DISPATCH_ROOT_SET_INFO_SIZE: u64 = 40;
+const DISPATCH_ROOT_DESCRIPTOR_SIZE: u64 = 48;
+const DISPATCH_PAGING_INFO_SIZE: u64 = 64;
+const DISPATCH_ROOT_SET_MAX_ROOTS: u32 = 64;
+const DISPATCH_ROOT_SET_FLAGS_REQUIRED: u32 = 0x07;
+const DISPATCH_ROOT_FLAGS_RETIRING: u32 = 0x15;
+const DISPATCH_SPACE_FLAGS_RETIRING: u32 = 0x19;
+
+mod dispatch_root_set {
+    pub const FLAGS: u64 = 0;
+    pub const COUNT: u64 = 4;
+    pub const CAPACITY: u64 = 8;
+    pub const RESERVED0: u64 = 12;
+    pub const GENERATION: u64 = 16;
+    pub const ROOTS_POINTER: u64 = 24;
+    pub const RESERVED1: u64 = 32;
+}
+
+mod dispatch_root_descriptor {
+    pub const PAGING_INFO: u64 = 0;
+    pub const FLAGS: u64 = 40;
+    pub const RESERVED: u64 = 44;
+}
+
+mod dispatch_space_info {
+    pub const FLAGS: u64 = 0;
+}
+
+mod dispatch_space_context {
+    pub const TARGET_PAGING_INFO: u64 = 0;
+}
+
+mod dispatch_paging_info {
+    pub const ROOT_PHYSICAL: u64 = 24;
+}
+
 const DISPATCH_APIC_FLAGS_REQUIRED: u32 = 0x17;
 
 mod dispatch_adapter {
@@ -1225,6 +1262,111 @@ pub unsafe fn validate_dispatch_adapter(
     STATUS_OK
 }
 
+
+/// Verify that a root already marked RETIRING has exactly one matching
+/// inactive descriptor in the sealed root inventory and the exact space flags.
+///
+/// The caller has already validated the paging-space pair and ledger while
+/// holding the global mutation lock. This helper is read-only and repeats the
+/// cross-record identity checks before returning ALREADY.
+///
+/// # Safety
+/// Lifecycle, adapter, root-set, space and referenced paging-info records
+/// must remain resident and stable for the duration of the check.
+pub unsafe fn verify_retiring_root_inventory(lifecycle: u64, adapter: u64) -> u32 {
+    let extent_valid = |address: u64, size: u64, alignment: u64| {
+        address != 0
+            && address & (alignment - 1) == 0
+            && address.checked_add(size).is_some()
+    };
+    if !extent_valid(lifecycle, LIFE_SIZE, 16)
+        || !extent_valid(adapter, DISPATCH_ADAPTER_SIZE, 16)
+        || !ranges_disjoint(lifecycle, LIFE_SIZE, adapter, DISPATCH_ADAPTER_SIZE)
+    {
+        return 0;
+    }
+
+    // SAFETY: the lifecycle and adapter passed their aligned complete-extent
+    // checks and are disjoint. The nested records are validated before access.
+    unsafe {
+        let root_physical = r64(lifecycle + life::ROOT_PHYSICAL);
+        let root_set = r64(adapter + dispatch_adapter::ROOT_SET);
+        let space = r64(adapter + dispatch_adapter::SPACE_INFO);
+        let space_context = r64(adapter + dispatch_adapter::SPACE_CONTEXT);
+        if root_physical == 0
+            || !extent_valid(root_set, DISPATCH_ROOT_SET_INFO_SIZE, 8)
+            || !extent_valid(space, SPACE_SIZE, 8)
+            || !extent_valid(space_context, 80, 8)
+        {
+            return 0;
+        }
+
+        if r32(root_set + dispatch_root_set::FLAGS) != DISPATCH_ROOT_SET_FLAGS_REQUIRED
+            || r32(root_set + dispatch_root_set::RESERVED0) != 0
+            || r64(root_set + dispatch_root_set::RESERVED1) != 0
+        {
+            return 0;
+        }
+        let count = r32(root_set + dispatch_root_set::COUNT);
+        let capacity = r32(root_set + dispatch_root_set::CAPACITY);
+        let roots = r64(root_set + dispatch_root_set::ROOTS_POINTER);
+        if count == 0
+            || count > capacity
+            || count > DISPATCH_ROOT_SET_MAX_ROOTS
+            || !extent_valid(
+                roots,
+                u64::from(count).saturating_mul(DISPATCH_ROOT_DESCRIPTOR_SIZE),
+                8,
+            )
+        {
+            return 0;
+        }
+
+        let target_paging = r64(space_context + dispatch_space_context::TARGET_PAGING_INFO);
+        if !extent_valid(target_paging, DISPATCH_PAGING_INFO_SIZE, 8) {
+            return 0;
+        }
+
+        let mut index = 0u32;
+        let mut exact_matches = 0u32;
+        while index < count {
+            let Some(offset) = u64::from(index).checked_mul(DISPATCH_ROOT_DESCRIPTOR_SIZE) else {
+                return 0;
+            };
+            let Some(descriptor) = roots.checked_add(offset) else {
+                return 0;
+            };
+            if !extent_valid(descriptor, DISPATCH_ROOT_DESCRIPTOR_SIZE, 8) {
+                return 0;
+            }
+            let paging_info = r64(descriptor + dispatch_root_descriptor::PAGING_INFO);
+            if !extent_valid(paging_info, DISPATCH_PAGING_INFO_SIZE, 8) {
+                return 0;
+            }
+            let candidate_root = r64(paging_info + dispatch_paging_info::ROOT_PHYSICAL);
+            if candidate_root == root_physical {
+                exact_matches = exact_matches.saturating_add(1);
+                if exact_matches != 1
+                    || paging_info != target_paging
+                    || r32(descriptor + dispatch_root_descriptor::FLAGS)
+                        != DISPATCH_ROOT_FLAGS_RETIRING
+                    || r32(descriptor + dispatch_root_descriptor::RESERVED) != 0
+                {
+                    return 0;
+                }
+            }
+            index += 1;
+        }
+
+        if exact_matches != 1
+            || r32(space + dispatch_space_info::FLAGS) != DISPATCH_SPACE_FLAGS_RETIRING
+        {
+            return 0;
+        }
+    }
+    1
+}
+
 /// Verify callback-side object identity, launch binding and paging-space state.
 ///
 /// The coordinator calls this only after the callback returns and before it
@@ -1638,7 +1780,7 @@ unsafe fn teardown_checked(lifecycle: u64, context: u64) -> Result<(), u32> {
 
 #[cfg(not(test))]
 mod kernel {
-    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, verify_step_post_identity, verify_step_success_postconditions};
+    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, verify_retiring_root_inventory, verify_step_post_identity, verify_step_success_postconditions};
 
     /// Validate the concrete AP resource lifecycle dispatcher adapter bundle.
     ///
@@ -1756,6 +1898,19 @@ mod kernel {
                 lifecycle, record, request, transaction, space, operation,
             )
         }
+    }
+
+    /// Verify the unique retiring root descriptor against its target space.
+    ///
+    /// # Safety
+    /// Lifecycle, adapter and their referenced inventory records must remain live.
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_verify_retiring_root_inventory(
+        lifecycle: u64,
+        adapter: u64,
+    ) -> u32 {
+        // SAFETY: inner validation checks both supplied records and all nested extents.
+        unsafe { verify_retiring_root_inventory(lifecycle, adapter) }
     }
 
     /// Verify callback-side launch, object and paging-space identity.
@@ -1952,6 +2107,9 @@ mod tests {
     struct AlignedDispatchBlock<const N: usize>([u64; N]);
 
     struct DispatchFixture {
+        root_descriptors: Box<AlignedDispatchBlock<12>>,
+        paging_info: Box<AlignedDispatchBlock<8>>,
+
         lifecycle: Box<AlignedDispatchBlock<16>>,
         context: Box<AlignedDispatchBlock<3>>,
         adapter: Box<AlignedDispatchBlock<14>>,
@@ -1989,6 +2147,9 @@ mod tests {
                 teardown_context: Box::new(AlignedDispatchBlock([0; 9])),
                 finalize_context: Box::new(AlignedDispatchBlock([0; 7])),
                 apic_info: Box::new(AlignedDispatchBlock([0; 6])),
+                root_descriptors: Box::new(AlignedDispatchBlock([0; 12])),
+                paging_info: Box::new(AlignedDispatchBlock([0; 8])),
+
             };
             let lifecycle = addr(&fixture.lifecycle.0);
             let context = addr(&fixture.context.0);
@@ -2006,6 +2167,9 @@ mod tests {
             let teardown_context = addr(&fixture.teardown_context.0);
             let finalize_context = addr(&fixture.finalize_context.0);
             let apic_info = addr(&fixture.apic_info.0);
+            let root_descriptors = addr(&fixture.root_descriptors.0);
+            let paging_info = addr(&fixture.paging_info.0);
+
 
             set32(&mut fixture.lifecycle.0, life::STATE, LIFE_ALLOCATE);
             set32(&mut fixture.lifecycle.0, life::APIC_ID, 7);
@@ -2039,6 +2203,17 @@ mod tests {
             set64(&mut fixture.request.0, request::LAUNCH_GENERATION, 42);
             set32(&mut fixture.apic_info.0, 0, DISPATCH_APIC_FLAGS_REQUIRED);
             set32(&mut fixture.apic_info.0, 16, 3);
+            set32(&mut fixture.root_set.0, dispatch_root_set::FLAGS, DISPATCH_ROOT_SET_FLAGS_REQUIRED);
+            set32(&mut fixture.root_set.0, dispatch_root_set::COUNT, 1);
+            set32(&mut fixture.root_set.0, dispatch_root_set::CAPACITY, 1);
+            set64(&mut fixture.root_set.0, dispatch_root_set::GENERATION, 1);
+            set64(&mut fixture.root_set.0, dispatch_root_set::ROOTS_POINTER, root_descriptors);
+            set64(&mut fixture.root_descriptors.0, dispatch_root_descriptor::PAGING_INFO, paging_info);
+            set32(&mut fixture.root_descriptors.0, dispatch_root_descriptor::FLAGS, DISPATCH_ROOT_FLAGS_RETIRING);
+            set64(&mut fixture.paging_info.0, dispatch_paging_info::ROOT_PHYSICAL, 0x9000);
+            set64(&mut fixture.space_context.0, dispatch_space_context::TARGET_PAGING_INFO, paging_info);
+            set32(&mut fixture.space.0, dispatch_space_info::FLAGS, DISPATCH_SPACE_FLAGS_RETIRING);
+
 
             set64(&mut fixture.map_adapter.0, dispatch_map_adapter::MAP_PAGE, 0x1110);
             set64(&mut fixture.map_adapter.0, dispatch_map_adapter::VERIFY_PAGE, 0x2220);
@@ -2083,6 +2258,86 @@ mod tests {
         fn validate(&self) -> u32 {
             self.validate_operation(LIFE_ALLOCATE, 0)
         }
+    }
+
+
+    #[test]
+    fn retiring_root_inventory_requires_one_exact_descriptor_and_space_identity() {
+        let mut fixture = DispatchFixture::good();
+        assert_eq!(
+            unsafe {
+                verify_retiring_root_inventory(
+                    addr(&fixture.lifecycle.0),
+                    addr(&fixture.adapter.0),
+                )
+            },
+            1
+        );
+
+        set32(&mut fixture.root_set.0, dispatch_root_set::FLAGS, 1);
+        assert_eq!(
+            unsafe {
+                verify_retiring_root_inventory(
+                    addr(&fixture.lifecycle.0),
+                    addr(&fixture.adapter.0),
+                )
+            },
+            0
+        );
+        set32(&mut fixture.root_set.0, dispatch_root_set::FLAGS, DISPATCH_ROOT_SET_FLAGS_REQUIRED);
+
+        set32(&mut fixture.root_set.0, dispatch_root_set::COUNT, 2);
+        set32(&mut fixture.root_set.0, dispatch_root_set::CAPACITY, 2);
+        set64(&mut fixture.root_descriptors.0, 48 + dispatch_root_descriptor::PAGING_INFO, addr(&fixture.paging_info.0));
+        set32(&mut fixture.root_descriptors.0, 48 + dispatch_root_descriptor::FLAGS, DISPATCH_ROOT_FLAGS_RETIRING);
+        assert_eq!(
+            unsafe {
+                verify_retiring_root_inventory(
+                    addr(&fixture.lifecycle.0),
+                    addr(&fixture.adapter.0),
+                )
+            },
+            0
+        );
+        set32(&mut fixture.root_set.0, dispatch_root_set::COUNT, 1);
+        set32(&mut fixture.root_set.0, dispatch_root_set::CAPACITY, 1);
+
+        set32(&mut fixture.space.0, dispatch_space_info::FLAGS, DISPATCH_SPACE_FLAGS_RETIRING & !1);
+        assert_eq!(
+            unsafe {
+                verify_retiring_root_inventory(
+                    addr(&fixture.lifecycle.0),
+                    addr(&fixture.adapter.0),
+                )
+            },
+            0
+        );
+    }
+
+    #[test]
+    fn retiring_root_inventory_rejects_mismatched_target_and_descriptor_flags() {
+        let mut fixture = DispatchFixture::good();
+        set64(&mut fixture.space_context.0, dispatch_space_context::TARGET_PAGING_INFO, addr(&fixture.paging_info.0) + 8);
+        assert_eq!(
+            unsafe {
+                verify_retiring_root_inventory(
+                    addr(&fixture.lifecycle.0),
+                    addr(&fixture.adapter.0),
+                )
+            },
+            0
+        );
+        set64(&mut fixture.space_context.0, dispatch_space_context::TARGET_PAGING_INFO, addr(&fixture.paging_info.0));
+        set32(&mut fixture.root_descriptors.0, dispatch_root_descriptor::FLAGS, 1 | 4);
+        assert_eq!(
+            unsafe {
+                verify_retiring_root_inventory(
+                    addr(&fixture.lifecycle.0),
+                    addr(&fixture.adapter.0),
+                )
+            },
+            0
+        );
     }
 
     #[test]

@@ -56,6 +56,7 @@ EXTERN paging_space_validate_pair
 EXTERN paging_space_validate_ledger
 EXTERN paging_space_ranges_disjoint
 EXTERN ap_trampoline_resources_lifecycle_validate_dispatch_adapter
+EXTERN ap_trampoline_resources_lifecycle_verify_retiring_root_inventory
 EXTERN ap_trampoline_resources_lifecycle_advance
 EXTERN ap_trampoline_resources_lifecycle_validate_step
 EXTERN ap_trampoline_resources_lifecycle_validate_map_transaction
@@ -1882,7 +1883,9 @@ ap_trampoline_resources_lifecycle_dispatch:
     call paging_space_validate_ledger
     test eax, eax
     jnz .life_dispatch_retire_check_fail_locked
-    call .life_dispatch_check_retiring
+    mov rdi, rbx
+    mov rsi, r12
+    call ap_trampoline_resources_lifecycle_verify_retiring_root_inventory
     mov [rsp + 16], eax
     call .life_dispatch_release_lock
     cmp dword [rsp + 16], 1
@@ -1909,7 +1912,9 @@ ap_trampoline_resources_lifecycle_dispatch:
     call paging_space_validate_ledger
     test eax, eax
     jnz .life_dispatch_retire_new_check_fail_locked
-    call .life_dispatch_check_retiring
+    mov rdi, rbx
+    mov rsi, r12
+    call ap_trampoline_resources_lifecycle_verify_retiring_root_inventory
     mov [rsp + 16], eax
     call .life_dispatch_release_lock
     cmp dword [rsp + 16], 1
@@ -2342,69 +2347,6 @@ ap_trampoline_resources_lifecycle_dispatch:
     sete al
     movzx eax, al
     add rsp, 8
-    ret
-.life_dispatch_check_retiring:
-    ; Called only when PAGING_SPACE_FLAG_RETIRING is already set. This is an
-    ; immutable read-only proof; exactly one descriptor must bind the root PA
-    ; to the same target PAGING_INFO and carry the exact RETIRING flag set.
-    push r15
-    mov r15, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.root_set]
-    cmp dword [r15 + PAGING_ROOT_SET_INFO.flags], PAGING_ROOT_SET_FLAGS_REQUIRED
-    jne .life_dispatch_retiring_bad
-    cmp dword [r15 + PAGING_ROOT_SET_INFO.reserved0], 0
-    jne .life_dispatch_retiring_bad
-    cmp qword [r15 + PAGING_ROOT_SET_INFO.reserved1], 0
-    jne .life_dispatch_retiring_bad
-    mov r9d, [r15 + PAGING_ROOT_SET_INFO.count]
-    test r9d, r9d
-    jz .life_dispatch_retiring_bad
-    cmp r9d, [r15 + PAGING_ROOT_SET_INFO.capacity]
-    ja .life_dispatch_retiring_bad
-    cmp r9d, PAGING_ROOT_SET_MAX_ROOTS
-    ja .life_dispatch_retiring_bad
-    mov rdi, [r15 + PAGING_ROOT_SET_INFO.roots_pointer]
-    test rdi, rdi
-    jz .life_dispatch_retiring_bad
-    test rdi, 7
-    jnz .life_dispatch_retiring_bad
-    xor r9d, r9d                 ; descriptor index
-    xor r10d, r10d               ; exact matching descriptor count
-.life_dispatch_retiring_scan:
-    cmp r9d, [r15 + PAGING_ROOT_SET_INFO.count]
-    jae .life_dispatch_retiring_done
-    mov eax, r9d
-    imul rax, PAGING_ROOT_DESCRIPTOR_size
-    lea r11, [rdi + rax]
-    mov rdx, [r11 + PAGING_ROOT_DESCRIPTOR.paging_info]
-    test rdx, rdx
-    jz .life_dispatch_retiring_bad
-    mov rax, [rdx + PAGING_INFO.root_physical]
-    cmp rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.root_physical]
-    jne .life_dispatch_retiring_next
-    inc r10d
-    cmp dword [r11 + PAGING_ROOT_DESCRIPTOR.flags], (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE | PAGING_ROOT_FLAG_RETIRING)
-    jne .life_dispatch_retiring_bad
-    cmp dword [r11 + PAGING_ROOT_DESCRIPTOR.reserved], 0
-    jne .life_dispatch_retiring_bad
-    mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
-    mov rax, [rax + PAGING_SPACE_CONTEXT.target_paging_info]
-    cmp [r11 + PAGING_ROOT_DESCRIPTOR.paging_info], rax
-    jne .life_dispatch_retiring_bad
-.life_dispatch_retiring_next:
-    inc r9d
-    jmp .life_dispatch_retiring_scan
-.life_dispatch_retiring_done:
-    cmp r10d, 1
-    jne .life_dispatch_retiring_bad
-    mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
-    cmp dword [rax + PAGING_SPACE_INFO.flags], (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED | PAGING_SPACE_FLAG_RETIRING)
-    jne .life_dispatch_retiring_bad
-    mov eax, 1
-    pop r15
-    ret
-.life_dispatch_retiring_bad:
-    xor eax, eax
-    pop r15
     ret
 .life_dispatch_unmap_state:
     sub rsp, 72                   ; aligned private scratch plus helper call slot
