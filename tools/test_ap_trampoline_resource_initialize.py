@@ -8,7 +8,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 ABI = (ROOT / "include/ap_trampoline.inc").read_text()
-ALLOC = (ROOT / "kernel/cpu/ap_trampoline_resources.asm").read_text()
+ALLOC_PATH = ROOT / "kernel/cpu/ap_trampoline_resources.asm"
+ALLOC = ""
 INIT_RUST = (ROOT / "kernel/rust/src/cpu/ap_resources_initialize.rs").read_text()
 KERNEL = (ROOT / "kernel/entry.asm").read_text()
 MAKE = (ROOT / "Makefile").read_text()
@@ -379,6 +380,7 @@ class APResourceInitializeSourceTests(unittest.TestCase):
         self.assertIn("AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_size != 88", ABI)
 
     def test_rust_owns_the_initializer_sysv64_entry_and_orchestration(self) -> None:
+        self.assertFalse(ALLOC_PATH.exists())
         self.assertIn(
             'pub unsafe extern "sysv64" fn ap_trampoline_resources_initialize(',
             INIT_RUST,
