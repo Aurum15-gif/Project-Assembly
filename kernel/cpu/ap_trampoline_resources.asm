@@ -98,6 +98,7 @@ EXTERN ap_trampoline_resources_init_registry_rows_fit
 EXTERN ap_trampoline_resources_init_derive_resource_extents
 EXTERN ap_trampoline_resources_init_validate_ready_state
 EXTERN ap_trampoline_resources_init_validate_allocator_context
+EXTERN ap_trampoline_resources_init_validate_resource_owners
 EXTERN ap_trampoline_resources_init_validate_alias_disjoint
 EXTERN ap_trampoline_resources_init_validate_buffer_disjoint
 EXTERN page_access_init
@@ -582,40 +583,12 @@ ap_trampoline_resources_initialize:
     jmp .init_alias
 .init_active_root_valid:
 
-    ; Validate allocator ownership and physical extent arithmetic.
-    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
-    test rax, rax
-    jz .init_invalid
-    test rax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
-    jnz .init_invalid
-    mov rcx, [rsp + RI_LOCAL_STACK_COUNT]
-    shl rcx, PAGE_ALLOCATOR_PAGE_SHIFT
-    add rcx, rax
-    jc .init_invalid
-    mov [rsp + RI_LOCAL_STACK_PHYS_END], rcx
-    mov rdi, r14
-    mov rsi, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
-    mov rdx, [rsp + RI_LOCAL_STACK_PHYS_END]
-    mov ecx, PAGE_OWNER_AP_STACK
-    call page_access_owner_contains
-    test eax, eax
-    jnz .init_invalid
-
-    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
-    test rax, rax
-    jz .init_invalid
-    test rax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
-    jnz .init_invalid
-    mov rcx, [rsp + RI_LOCAL_LOCAL_COUNT]
-    shl rcx, PAGE_ALLOCATOR_PAGE_SHIFT
-    add rcx, rax
-    jc .init_invalid
-    mov [rsp + RI_LOCAL_LOCAL_PHYS_END], rcx
-    mov rdi, r14
-    mov rsi, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
-    mov rdx, [rsp + RI_LOCAL_LOCAL_PHYS_END]
-    mov ecx, PAGE_OWNER_AP_CPU_LOCAL
-    call page_access_owner_contains
+    ; Rust checks exact physical ownership for both resource extents before
+    ; the active-root aliases can be registered for zeroing.
+    mov rdi, rsp
+    mov rsi, rbx
+    mov rdx, r14
+    call ap_trampoline_resources_init_validate_resource_owners
     test eax, eax
     jnz .init_invalid
     mov dword [rel ap_trampoline_resources_init_debug_stage], 60

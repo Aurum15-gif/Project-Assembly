@@ -2026,6 +2026,88 @@ const REGISTRY_PUBLISH_STATUS_INVALID: u32 = 3;
 
 /// Narrow interface for the final verified-registry publication and zeroing
 /// phase. Tests use a deterministic backend; production calls page_access.
+/// Check both complete physical AP extents against the allocator's exact owner
+/// ledger before either active-root alias is admitted to the access registry.
+pub fn validate_resource_owner_extents(
+    platform: &mut impl AliasRegistryPlatform,
+    stack_physical: u64,
+    stack_pages: u64,
+    local_physical: u64,
+    local_pages: u64,
+) -> u32 {
+    if stack_physical == 0
+        || local_physical == 0
+        || stack_pages == 0
+        || stack_pages > MAX_ALIAS_EXTENT_PAGES
+        || local_pages == 0
+        || local_pages > MAX_CPU_LOCAL_PAGES
+        || stack_physical & (PAGE_SIZE - 1) != 0
+        || local_physical & (PAGE_SIZE - 1) != 0
+    {
+        return STATUS_INVALID;
+    }
+
+    let Some(stack_bytes) = stack_pages.checked_mul(PAGE_SIZE) else {
+        return STATUS_INVALID;
+    };
+    let Some(local_bytes) = local_pages.checked_mul(PAGE_SIZE) else {
+        return STATUS_INVALID;
+    };
+    let Some(stack_end) = stack_physical.checked_add(stack_bytes) else {
+        return STATUS_INVALID;
+    };
+    let Some(local_end) = local_physical.checked_add(local_bytes) else {
+        return STATUS_INVALID;
+    };
+    if !ranges_disjoint(stack_physical, stack_bytes, local_physical, local_bytes) {
+        return STATUS_INVALID;
+    }
+
+    if platform.owner_contains(stack_physical, stack_end, PAGE_OWNER_AP_STACK) != 0
+        || platform.owner_contains(local_physical, local_end, PAGE_OWNER_AP_CPU_LOCAL) != 0
+    {
+        return STATUS_INVALID;
+    }
+    STATUS_OK
+}
+
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_resource_owners(
+    frame: u64,
+    record: u64,
+    allocator: u64,
+) -> u32 {
+    if !valid_extent(frame, ALIAS_INIT_FRAME_SIZE, 16)
+        || !valid_extent(record, ALIAS_RESOURCE_RECORD_SIZE, 16)
+        || !valid_extent(allocator, ALIAS_PAGE_ALLOCATOR_INFO_SIZE, 8)
+    {
+        return STATUS_INVALID;
+    }
+
+    // SAFETY: both records have complete validated extents and contain only
+    // fixed-offset pointers/counts for this synchronous owner-ledger check.
+    let (stack_physical, local_physical, stack_pages, local_pages) = unsafe {
+        (
+            read_u64(record + registry_record::STACK_BASE),
+            read_u64(record + registry_record::CPU_LOCAL_BASE),
+            read_u64(frame + registry_frame::STACK_COUNT),
+            read_u64(frame + registry_frame::LOCAL_COUNT),
+        )
+    };
+    let mut platform = NativeAliasRegistryPlatform {
+        access_info: 0,
+        allocator,
+    };
+    validate_resource_owner_extents(
+        &mut platform,
+        stack_physical,
+        stack_pages,
+        local_physical,
+        local_pages,
+    )
+}
+
 pub trait AliasRegistryPlatform {
     /// Return 1 for success, 2 for capacity, and 0 for any other failure.
     fn register_verified(
@@ -2518,6 +2600,102 @@ mod tests {
     const LOCAL_ALIAS: u64 = 0xFFFF_8000_0000_4000;
     const STACK_PHYSICAL: u64 = 0x8000;
     const LOCAL_PHYSICAL: u64 = 0xC000;
+
+    struct FakeResourceOwnerPlatform {
+        results: [u32; 2],
+        calls: [(u64, u64, u32); 2],
+        count: usize,
+    }
+
+    impl AliasRegistryPlatform for FakeResourceOwnerPlatform {
+        fn register_verified(&mut self, _v: u64, _p: u64, _n: u64, _o: u32) -> u32 {
+            0
+        }
+
+        fn zero_owned(&mut self, _p: u64, _n: u64, _o: u32) -> u32 {
+            0
+        }
+
+        fn owner_contains(&mut self, start: u64, end: u64, owner: u32) -> u32 {
+            let index = self.count;
+            self.count += 1;
+            if let Some(call) = self.calls.get_mut(index) {
+                *call = (start, end, owner);
+            }
+            self.results.get(index).copied().unwrap_or(1)
+        }
+
+        fn set_debug_stage(&mut self, _stage: u32) {}
+
+        fn record_owner_check(&mut self, _result: u32) {}
+    }
+
+    #[test]
+    fn resource_owner_validation_checks_both_exclusive_physical_extents() {
+        let mut platform = FakeResourceOwnerPlatform {
+            results: [0, 0],
+            calls: [(0, 0, 0); 2],
+            count: 0,
+        };
+        assert_eq!(
+            validate_resource_owner_extents(
+                &mut platform,
+                0x8000,
+                2,
+                0xC000,
+                1,
+            ),
+            STATUS_OK
+        );
+        assert_eq!(platform.count, 2);
+        assert_eq!(platform.calls[0], (0x8000, 0xA000, PAGE_OWNER_AP_STACK));
+        assert_eq!(platform.calls[1], (0xC000, 0xD000, PAGE_OWNER_AP_CPU_LOCAL));
+    }
+
+    #[test]
+    fn resource_owner_validation_rejects_mismatched_owner_ranges_and_bad_geometry() {
+        let mut wrong_stack = FakeResourceOwnerPlatform {
+            results: [8, 0],
+            calls: [(0, 0, 0); 2],
+            count: 0,
+        };
+        assert_eq!(
+            validate_resource_owner_extents(&mut wrong_stack, 0x8000, 2, 0xC000, 1),
+            STATUS_INVALID
+        );
+        assert_eq!(wrong_stack.count, 1);
+
+        let mut wrong_local = FakeResourceOwnerPlatform {
+            results: [0, 9],
+            calls: [(0, 0, 0); 2],
+            count: 0,
+        };
+        assert_eq!(
+            validate_resource_owner_extents(&mut wrong_local, 0x8000, 2, 0xC000, 1),
+            STATUS_INVALID
+        );
+        assert_eq!(wrong_local.count, 2);
+
+        for (stack, stack_pages, local, local_pages) in [
+            (0, 2, 0xC000, 1),
+            (0x8000, 0, 0xC000, 1),
+            (0x8001, 2, 0xC000, 1),
+            (0x8000, 2, 0x9000, 1),
+            (u64::MAX - PAGE_SIZE + 1, 2, 0xC000, 1),
+            (0x8000, 2, 0xC000, MAX_CPU_LOCAL_PAGES + 1),
+        ] {
+            let mut platform = FakeResourceOwnerPlatform {
+                results: [0, 0],
+                calls: [(0, 0, 0); 2],
+                count: 0,
+            };
+            assert_eq!(
+                validate_resource_owner_extents(&mut platform, stack, stack_pages, local, local_pages),
+                STATUS_INVALID
+            );
+            assert_eq!(platform.count, 0);
+        }
+    }
 
     #[test]
     fn registry_publication_and_zeroing_register_both_extents_before_mutation() {

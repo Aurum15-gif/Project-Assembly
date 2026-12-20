@@ -72,6 +72,12 @@ and CR0.WP; and the cache snapshot and access registry describe that same
 physical/virtual paging mode. Capture and snapshot mismatches retain distinct
 alias, generation, state and invalid-input outcomes.
 
+Rust validates that the allocator descriptor has its exact valid flag and a
+nonzero generation no older than the resource-record claim epoch. The
+allocator's storage must be disjoint from control records, scratch frame and
+caller stack. It then verifies both physical resource extents against their
+exact AP owner IDs before alias registration.
+
 The two candidate aliases come directly from the caller. They may be existing
 identity or other active-root mappings, but no particular alias form is
 assumed. The initializer does not use `direct_map_plan_address`: that API
