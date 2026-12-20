@@ -249,6 +249,19 @@ and it is the wrong one.
 - Use one branch and one PR per coherent change. Name branches
   `<short-kebab-description>` (for example `port-paging-commit`); do not use
   tool or agent prefixes such as `chatgpt/`, `claude/`, `codex/`, or `work/`.
+- **One item, one branch, one PR, for its whole life.** Never create a second
+  branch or PR for a change that already has one. To rebase onto a newer
+  `main`, resolve conflicts, fix CI or address review, update the existing
+  branch in place (`git push --force-with-lease` after a rebase) so its PR
+  picks up the new head. Branch names never get retry suffixes such as
+  `-main2`, `-main3`, `-rebased`, `-current`, `-fix` or `-v2`.
+- Before starting an item, list open PRs and remote branches. If one already
+  covers the item, continue that branch instead of starting another. Do not
+  start an item another open PR is working on.
+- Leave no stale branches. When a PR merges, delete its branch. When a PR
+  becomes obsolete (its change landed through another PR, or it is
+  abandoned), close it with a one-line reason and delete its branch in the
+  same step. The only long-lived branch is `main`.
 - Target `main`; do not stack a PR on another unmerged PR. Finish and merge
   prerequisite work before building on it.
 - Open completed, validated PRs as ready for review, not draft. Use a draft
@@ -278,10 +291,11 @@ and it is the wrong one.
   - If it depends on the pending PR, write it now on a local branch from the
     pending PR's head (do not push it as a PR targeting that branch), then
     rebase it onto `main` and publish it as soon as the pending PR merges.
+    Publishing it is its first and only push as a new branch.
   - Otherwise review the diff, and draft the next Rust module and its tests.
 - On failure, switch to the failing PR immediately. Read the relevant logs,
-  diagnose the cause, push the correction and keep working while the new
-  head runs. Never weaken checks or use empty commits.
+  diagnose the cause, push the correction to that same branch and keep
+  working while the new head runs. Never weaken checks or use empty commits.
 - Before publishing dependent work after a merge, confirm `main` updated and
   reconcile the local branch with the merged sources.
 
