@@ -55,7 +55,6 @@ EXTERN __kernel_data_start
 EXTERN __kernel_memory_end
 
 SECTION .text
-GLOBAL boot_map_target_validate
 GLOBAL boot_map_plan_build
 GLOBAL boot_map_plan_failure_stage
 GLOBAL boot_map_plan_paging_detail
@@ -1511,53 +1510,7 @@ boot_map_plan_build:
     mov eax, BOOT_MAP_ERROR_INPUT
     ret
 
-; Target validator used by paging_plan_map_4k. Cookie is one BOOT_MAP_RANGE *.
-; RDI=physical page, RSI=owner, EDX=map flags, RCX=range; EAX=1 on approval.
-boot_map_target_validate:
-    test rcx, rcx
-    jz .target_no
-    test rcx, 7
-    jnz .target_no
-    cmp esi, [rcx + BOOT_MAP_RANGE.owner_id]
-    jne .target_no
-    cmp edx, [rcx + BOOT_MAP_RANGE.map_flags]
-    jne .target_no
-    cmp esi, BOOT_MAP_OWNER_FRAMEBUFFER
-    je .target_framebuffer
-    ; Every non-framebuffer continuity range uses PAT index zero.
-    test edx, PAGING_MAP_FLAG_CACHE_MASK
-    jnz .target_no
-    ; User and large-page flags are never accepted by this 4-KiB installer.
-    mov eax, edx
-    and eax, ~(PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
-    jnz .target_no
-    jmp .target_normal_range
-.target_framebuffer:
-    cmp edx, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD)
-    jne .target_no
-.target_normal_range:
-    mov rax, [rcx + BOOT_MAP_RANGE.base]
-    test rax, 0xFFF
-    jnz .target_no
-    mov rdx, [rcx + BOOT_MAP_RANGE.length]
-    test rdx, rdx
-    jz .target_no
-    add rdx, rax
-    jc .target_no
-    test rdi, 0xFFF
-    jnz .target_no
-    cmp rdi, rax
-    jb .target_no
-    mov r8, rdi
-    add r8, 0x1000
-    jc .target_no
-    cmp r8, rdx
-    ja .target_no
-    mov eax, 1
-    ret
-.target_no:
-    xor eax, eax
-    ret
+EXTERN boot_map_target_validate
 
 %define BMINST_LOCK_HELD       0
 %define BMINST_SAVED_VALIDATOR 8
