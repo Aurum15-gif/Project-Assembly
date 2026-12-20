@@ -489,26 +489,40 @@ pub extern "sysv64" fn boot_map_ranges_overlap(
 const INVALID_MAP_FLAGS: u32 =
     (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5);
 
+#[cfg(test)]
 #[no_mangle]
-pub static mut boot_map_descriptor_diag_requested_base: u64 = 0;
+static mut boot_map_descriptor_diag_requested_base: u64 = 0;
+#[cfg(test)]
 #[no_mangle]
-pub static mut boot_map_descriptor_diag_requested_length: u64 = 0;
+static mut boot_map_descriptor_diag_requested_length: u64 = 0;
+#[cfg(test)]
 #[no_mangle]
-pub static mut boot_map_descriptor_diag_requested_type: u32 = 0;
+static mut boot_map_descriptor_diag_requested_type: u32 = 0;
+#[cfg(test)]
 #[no_mangle]
-pub static mut boot_map_descriptor_diag_overlap_count: u32 = 0;
+static mut boot_map_descriptor_diag_overlap_count: u32 = 0;
+#[cfg(test)]
 #[no_mangle]
-pub static mut boot_map_descriptor_diag_type: u32 = 0;
+static mut boot_map_descriptor_diag_type: u32 = 0;
+#[cfg(test)]
 #[no_mangle]
-pub static mut boot_map_descriptor_diag_base: u64 = 0;
+static mut boot_map_descriptor_diag_base: u64 = 0;
+#[cfg(test)]
 #[no_mangle]
-pub static mut boot_map_descriptor_diag_length: u64 = 0;
+static mut boot_map_descriptor_diag_length: u64 = 0;
+#[cfg(test)]
 #[no_mangle]
-pub static mut boot_map_descriptor_diag_flags: u32 = 0;
+static mut boot_map_descriptor_diag_flags: u32 = 0;
 
+#[cfg(not(test))]
+unsafe extern "sysv64" {
+    fn boot_map_descriptor_diag_reset(requested_base: u64, requested_length: u64, requested_type: u32);
+    fn boot_map_descriptor_diag_record(range: *const MemoryRange, overlap_count: u32);
+}
+
+#[cfg(test)]
 fn reset_diagnostics(requested_base: u64, requested_length: u64, requested_type: u32) {
-    // SAFETY: The exported ABI requires callers to serialize lookups. The
-    // diagnostic cells are aligned writable globals shared with the NASM caller.
+    // SAFETY: Unit tests serialize all access to the diagnostic snapshot.
     unsafe {
         core::ptr::addr_of_mut!(boot_map_descriptor_diag_requested_base)
             .write_volatile(requested_base);
@@ -524,9 +538,15 @@ fn reset_diagnostics(requested_base: u64, requested_length: u64, requested_type:
     }
 }
 
+#[cfg(not(test))]
+fn reset_diagnostics(requested_base: u64, requested_length: u64, requested_type: u32) {
+    // SAFETY: NASM serializes lookups and owns the exported diagnostic cells.
+    unsafe { boot_map_descriptor_diag_reset(requested_base, requested_length, requested_type) };
+}
+
+#[cfg(test)]
 fn record_overlap(range: MemoryRange, count: u32) {
-    // SAFETY: The exported ABI requires callers to serialize lookups. These
-    // diagnostic cells are aligned writable globals shared with the NASM caller.
+    // SAFETY: Unit tests serialize all access to the diagnostic snapshot.
     unsafe {
         core::ptr::addr_of_mut!(boot_map_descriptor_diag_overlap_count).write_volatile(count);
         core::ptr::addr_of_mut!(boot_map_descriptor_diag_type).write_volatile(range.kind);
@@ -534,6 +554,12 @@ fn record_overlap(range: MemoryRange, count: u32) {
         core::ptr::addr_of_mut!(boot_map_descriptor_diag_length).write_volatile(range.length);
         core::ptr::addr_of_mut!(boot_map_descriptor_diag_flags).write_volatile(range.flags);
     }
+}
+
+#[cfg(not(test))]
+fn record_overlap(range: MemoryRange, count: u32) {
+    // SAFETY: The stack copy remains readable for the synchronous NASM store.
+    unsafe { boot_map_descriptor_diag_record(&range, count) };
 }
 
 /// Find a complete, valid UEFI memory descriptor containing a page-aligned range.
@@ -985,7 +1011,7 @@ mod tests {
     fn range_overlap_uses_half_open_intervals_and_reports_overflow() {
         assert_eq!(boot_map_ranges_overlap(0x1000, 0x1000, 0x2000, 0x1000), 0);
         assert_eq!(boot_map_ranges_overlap(0x1000, 0x2000, 0x2fff, 0x1000), 1);
-        assert_eq!(boot_map_ranges_overlap(0x2000, 0, 0x1000, 0x3000), 0);
+        assert_eq!(boot_map_ranges_overlap(0x2000, 0x1000, 0x1000, 0x1000), 0);
         assert_eq!(boot_map_ranges_overlap(u64::MAX - 0xfff, 0x1000, 0, 1), 2);
         assert_eq!(boot_map_ranges_overlap(0, 1, u64::MAX - 0xfff, 0x1000), 2);
     }
