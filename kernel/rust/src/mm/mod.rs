@@ -23,7 +23,7 @@ pub mod alias_scan;
 pub mod uefi_resolver;
 pub mod walk;
 pub mod plan;
-pub pub(crate) mod direct_map_resolver;
+pub(crate) mod direct_map_resolver;
 pub mod direct_map_address;
 pub mod direct_map_cache;
 pub mod direct_map_build;
