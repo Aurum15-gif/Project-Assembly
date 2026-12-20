@@ -48,14 +48,13 @@ EXTERN ap_trampoline_resources_map_recover
 EXTERN ap_trampoline_resources_ledger_recover
 EXTERN ap_trampoline_resources_map_rollback_recover
 EXTERN ap_trampoline_validate_canonical
-EXTERN paging_space_validate_pair
-EXTERN paging_space_validate_ledger
 EXTERN paging_space_ranges_disjoint
 EXTERN ap_trampoline_resources_init_verify_alias_extent
 EXTERN ap_trampoline_resources_init_publish_zero_aliases
 EXTERN ap_trampoline_resources_init_validate_caller_stack
 EXTERN ap_trampoline_resources_init_validate_lock
 EXTERN ap_trampoline_resources_lifecycle_validate_dispatch_adapter
+EXTERN ap_trampoline_resources_lifecycle_validate_space_pair_ledger
 EXTERN ap_trampoline_resources_lifecycle_validate_interrupts_disabled
 EXTERN ap_trampoline_resources_lifecycle_verify_map_completion_pages
 EXTERN ap_trampoline_resources_lifecycle_invoke_launch_state_proof
@@ -889,12 +888,7 @@ ap_trampoline_resources_lifecycle_dispatch:
     ; Rebind the target root/space and ledger before Rust trusts any page row.
     mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
     mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
-    call paging_space_validate_pair
-    test eax, eax
-    jnz .life_dispatch_fatal
-    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
-    mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
-    call paging_space_validate_ledger
+    call ap_trampoline_resources_lifecycle_validate_space_pair_ledger
     test eax, eax
     jnz .life_dispatch_fatal
     mov rdi, r12
@@ -954,12 +948,7 @@ ap_trampoline_resources_lifecycle_dispatch:
     jz .life_dispatch_retry
     mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
     mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
-    call paging_space_validate_pair
-    test eax, eax
-    jnz .life_dispatch_retire_check_fail_locked
-    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
-    mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
-    call paging_space_validate_ledger
+    call ap_trampoline_resources_lifecycle_validate_space_pair_ledger
     test eax, eax
     jnz .life_dispatch_retire_check_fail_locked
     mov rdi, rbx
@@ -983,12 +972,7 @@ ap_trampoline_resources_lifecycle_dispatch:
     jz .life_dispatch_retry
     mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
     mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
-    call paging_space_validate_pair
-    test eax, eax
-    jnz .life_dispatch_retire_new_check_fail_locked
-    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
-    mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
-    call paging_space_validate_ledger
+    call ap_trampoline_resources_lifecycle_validate_space_pair_ledger
     test eax, eax
     jnz .life_dispatch_retire_new_check_fail_locked
     mov rdi, rbx

@@ -1973,6 +1973,43 @@ pub unsafe fn verify_unmap_page_state_from_evidence(
     1
 }
 
+/// Validate the fixed paging-space records before invoking their authoritative validators.
+fn dispatch_space_pair_extents_valid(space_info: u64, space_context: u64) -> bool {
+    space_info != 0
+        && space_info & 7 == 0
+        && space_info.checked_add(SPACE_SIZE).is_some()
+        && space_context != 0
+        && space_context & 7 == 0
+        && space_context.checked_add(DISPATCH_SPACE_CONTEXT_SIZE).is_some()
+        && ranges_disjoint(space_info, SPACE_SIZE, space_context, DISPATCH_SPACE_CONTEXT_SIZE)
+}
+
+/// Revalidate the target paging-space pair and complete mapping ledger.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_validate_space_pair_ledger(
+    space_info: u64,
+    space_context: u64,
+) -> u32 {
+    if !dispatch_space_pair_extents_valid(space_info, space_context) {
+        return STATUS_INVALID;
+    }
+    unsafe extern "sysv64" {
+        fn paging_space_validate_pair(space_info: u64, space_context: u64) -> u32;
+        fn paging_space_validate_ledger(space_info: u64, space_context: u64) -> u32;
+    }
+    // SAFETY: both records have checked extents and the paging APIs validate
+    // their complete root/context identity and mapping ledger.
+    unsafe {
+        if paging_space_validate_pair(space_info, space_context) != STATUS_OK
+            || paging_space_validate_ledger(space_info, space_context) != STATUS_OK
+        {
+            return STATUS_STATE;
+        }
+    }
+    STATUS_OK
+}
+
 /// Validate the paging-space pair and ledger, then walk the requested page.
 ///
 /// # Safety
@@ -4725,6 +4762,17 @@ mod tests {
         )
     }
 
+
+    #[test]
+    fn dispatch_space_pair_extent_gate_accepts_only_complete_aligned_disjoint_records() {
+        assert!(dispatch_space_pair_extents_valid(0x1000, 0x2000));
+        assert!(!dispatch_space_pair_extents_valid(0, 0x2000));
+        assert!(!dispatch_space_pair_extents_valid(0x1004, 0x2000));
+        assert!(!dispatch_space_pair_extents_valid(0x1000, 0));
+        assert!(!dispatch_space_pair_extents_valid(0x1000, 0x1008));
+        assert!(!dispatch_space_pair_extents_valid(u64::MAX - 63, 0x2000));
+        assert!(!dispatch_space_pair_extents_valid(0x1000, u64::MAX - 79));
+    }
 
     #[test]
     fn map_completion_verifies_every_stack_and_cpu_local_page() {

@@ -151,9 +151,16 @@ class LifecycleDispatcherContracts(unittest.TestCase):
             self.assertIn(api, DISPATCH)
 
     def test_map_completion_revalidates_pair_then_runs_rust_page_and_ledger_audit(self):
-        self.assertLess(MAP_VERIFY.index("call paging_space_validate_pair"),
-                        MAP_VERIFY.index("call paging_space_validate_ledger"))
-        self.assertIn("call paging_space_validate_ledger", MAP_VERIFY)
+        self.assertIn("call ap_trampoline_resources_lifecycle_validate_space_pair_ledger", MAP_VERIFY)
+        self.assertNotIn("call paging_space_validate_pair", DISPATCH)
+        self.assertNotIn("call paging_space_validate_ledger", DISPATCH)
+        self.assertIn(
+            'pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_validate_space_pair_ledger',
+            LIFECYCLE_RUST,
+        )
+        self.assertIn("dispatch_space_pair_extent_gate_accepts_only_complete_aligned_disjoint_records", LIFECYCLE_RUST)
+        self.assertIn("paging_space_validate_pair(space_info, space_context)", LIFECYCLE_RUST)
+        self.assertIn("paging_space_validate_ledger(space_info, space_context)", LIFECYCLE_RUST)
         self.assertIn("call ap_trampoline_resources_lifecycle_verify_map_completion_pages", MAP_VERIFY)
         self.assertNotIn(".life_dispatch_map_verify_stack:", ASM)
         self.assertNotIn(".life_dispatch_map_verify_local:", ASM)

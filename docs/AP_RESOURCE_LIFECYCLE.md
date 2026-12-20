@@ -119,6 +119,10 @@ The coordinator advances one durable phase per call to
 | `INITIALIZE` | `ap_trampoline_resources_initialize` | Every active-root writable-WB alias is proved and both complete resource extents are zero-initialized. |
 | `READY` | No callback | Terminal creation state; teardown may now be requested. |
 
+After map completion and after root-retirement transitions, Rust revalidates
+the target paging-space pair and complete mapping ledger before accepting
+page-level evidence or inventory state.
+
 The coordinator's preflight derives the stack page count from the configured
 stack size and derives the CPU-local page count including its virtual start
 offset. It validates 48-/57-bit canonical bounds, the request/root physical
