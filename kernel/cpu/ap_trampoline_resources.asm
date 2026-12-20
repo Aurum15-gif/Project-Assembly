@@ -53,6 +53,7 @@ EXTERN ap_trampoline_validate_canonical
 EXTERN paging_space_validate_pair
 EXTERN paging_space_validate_ledger
 EXTERN paging_space_ranges_disjoint
+EXTERN ap_trampoline_resources_init_verify_alias_extent
 EXTERN ap_trampoline_resources_lifecycle_validate_dispatch_adapter
 EXTERN ap_trampoline_resources_lifecycle_verify_map_completion_pages
 EXTERN ap_trampoline_resources_lifecycle_invoke_launch_state_proof
@@ -90,9 +91,6 @@ EXTERN paging_root_set_finalize_retired
 EXTERN paging_root_set_validate_locked
 EXTERN paging_space_teardown_step
 EXTERN paging_capture_context
-EXTERN paging_walk_virtual
-EXTERN cache_policy_range_is_wb
-EXTERN ap_trampoline_resources_init_verify_active_alias_page
 EXTERN ap_trampoline_resources_init_scan_registry_rows
 EXTERN ap_trampoline_resources_init_registry_rows_fit
 EXTERN ap_trampoline_resources_init_derive_resource_extents
@@ -264,57 +262,6 @@ SECTION .text
 ; only to discover a conflict in the second registration.
 
 
-%macro RI_VERIFY_EXTENT 4
-    mov dword [rel ap_trampoline_resources_init_debug_stage], %4
-    mov qword [rsp + RI_LOCAL_INDEX], 0
-%%page_loop:
-    mov rax, [rsp + RI_LOCAL_INDEX]
-    cmp rax, [rsp + %1]
-    jae %%done
-    shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
-    add rax, %2
-    jc .init_alias
-    mov [rsp + RI_LOCAL_PHYSICAL], rax
-    mov rax, [rsp + RI_LOCAL_INDEX]
-    shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
-    add rax, %3
-    jc .init_alias
-    mov [rsp + RI_LOCAL_VIRTUAL], rax
-
-    mov rdi, [rsp + RI_LOCAL_ACTIVE_INFO]
-    mov rsi, [rsp + RI_LOCAL_VIRTUAL]
-    mov rdx, [rsp + RI_LOCAL_RESOLVER]
-    mov rcx, [rsp + RI_LOCAL_RESOLVER_COOKIE]
-    lea r8, [rsp + RI_LOCAL_RESULT]
-    call paging_walk_virtual
-    test eax, eax
-    jnz .init_alias
-    mov eax, [rsp + RI_LOCAL_RESULT + PAGING_RESULT.effective_flags]
-    mov [rel ap_trampoline_resources_init_debug_effective_flags], eax
-    mov rax, [rsp + RI_LOCAL_RESULT + PAGING_RESULT.page_size]
-    mov [rel ap_trampoline_resources_init_debug_page_size], rax
-    mov rax, [rsp + RI_LOCAL_RESULT + PAGING_RESULT.leaf_entry]
-    mov [rel ap_trampoline_resources_init_debug_leaf_entry], rax
-    mov dword [rel ap_trampoline_resources_init_debug_stage], (%4 + 1)
-    mov rdi, [rsp + RI_LOCAL_PHYSICAL]
-    lea rsi, [rsp + RI_LOCAL_RESULT]
-    call ap_trampoline_resources_init_verify_active_alias_page
-    test eax, eax
-    jz .init_alias
-
-%%cache_check:
-    mov dword [rel ap_trampoline_resources_init_debug_stage], (%4 + 5)
-    mov rdi, [rsp + RI_LOCAL_CACHE_INFO]
-    mov rsi, [rsp + RI_LOCAL_PHYSICAL]
-    mov edx, PAGE_ALLOCATOR_PAGE_SIZE
-    call cache_policy_range_is_wb
-    test eax, eax
-    jnz .init_alias
-    mov dword [rel ap_trampoline_resources_init_debug_stage], (%4 + 6)
-    inc qword [rsp + RI_LOCAL_INDEX]
-    jmp %%page_loop
-%%done:
-%endmacro
 
 ap_trampoline_resources_initialize:
     mov dword [rel ap_trampoline_resources_init_debug_stage], 0
@@ -947,9 +894,23 @@ ap_trampoline_resources_initialize:
     ; Prove every page through the currently active root before publishing any
     ; zeroing permission or changing resource contents. Both extents complete
     ; this independent walk/cache-policy pass before either registration.
-    RI_VERIFY_EXTENT RI_LOCAL_STACK_COUNT, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base], [rsp + RI_LOCAL_STACK_ALIAS], 100
+    mov rdi, r13
+    mov rsi, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
+    mov rdx, [rsp + RI_LOCAL_STACK_ALIAS]
+    mov rcx, [rsp + RI_LOCAL_STACK_COUNT]
+    mov r8d, 100
+    call ap_trampoline_resources_init_verify_alias_extent
+    test eax, eax
+    jnz .init_alias
     mov dword [rel ap_trampoline_resources_init_debug_stage], 180
-    RI_VERIFY_EXTENT RI_LOCAL_LOCAL_COUNT, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base], [rsp + RI_LOCAL_LOCAL_ALIAS], 200
+    mov rdi, r13
+    mov rsi, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
+    mov rdx, [rsp + RI_LOCAL_LOCAL_ALIAS]
+    mov rcx, [rsp + RI_LOCAL_LOCAL_COUNT]
+    mov r8d, 200
+    call ap_trampoline_resources_init_verify_alias_extent
+    test eax, eax
+    jnz .init_alias
     mov dword [rel ap_trampoline_resources_init_debug_stage], 280
     mov dword [rel ap_trampoline_resources_init_debug_stage], 80
 

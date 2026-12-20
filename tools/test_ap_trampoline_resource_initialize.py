@@ -381,10 +381,11 @@ class APResourceInitializeSourceTests(unittest.TestCase):
     def test_live_alias_walk_and_wb_proof_precede_registry_and_zeroing(self) -> None:
         body = ALLOC.split("ap_trampoline_resources_initialize:", 1)[1]
         self.assertIn("call ap_trampoline_resources_init_derive_resource_extents", body)
-        self.assertIn("RI_VERIFY_EXTENT RI_LOCAL_STACK_COUNT", body)
-        self.assertIn("RI_VERIFY_EXTENT RI_LOCAL_LOCAL_COUNT", body)
-        first_verify = body.index("RI_VERIFY_EXTENT RI_LOCAL_STACK_COUNT")
-        second_verify = body.index("RI_VERIFY_EXTENT RI_LOCAL_LOCAL_COUNT")
+        verify_call = "call ap_trampoline_resources_init_verify_alias_extent"
+        self.assertEqual(body.count(verify_call), 2)
+        first_verify = body.index(verify_call)
+        second_verify = body.index(verify_call, first_verify + len(verify_call))
+        self.assertNotIn("RI_VERIFY_EXTENT", ALLOC)
         first_register = body.index("call page_access_register_verified")
         first_zero = body.index("call page_access_zero_owned")
         self.assertLess(first_verify, first_register)
@@ -470,10 +471,17 @@ class APResourceInitializeSourceTests(unittest.TestCase):
         self.assertIn("buffer_range_disjointness_rejects_control_record_stack_and_frame_aliases", INIT_RUST)
         self.assertIn("buffer_range_disjointness_rejects_empty_and_wrapping_candidates", INIT_RUST)
         self.assertLess(body.index("call ap_trampoline_resources_init_scan_registry_rows"), first_register)
-        verify_macro = ALLOC.split("%macro RI_VERIFY_EXTENT 4", 1)[1].split("%endmacro", 1)[0]
-        self.assertIn("call ap_trampoline_resources_init_verify_active_alias_page", verify_macro)
-        self.assertIn("cache_policy_range_is_wb", verify_macro)
-        self.assertIn("cmp rax, [rsp + %1]", verify_macro)
+        self.assertIn('pub unsafe extern "sysv64" fn ap_trampoline_resources_init_verify_alias_extent', INIT_RUST)
+        verify = INIT_RUST.split("pub fn verify_active_alias_extent", 1)[1].split(
+            "#[cfg(not(test))]", 1
+        )[0]
+        for token in (
+            "active_alias_page_evidence_valid", "cache_range_is_wb",
+            "platform.walk_virtual", "platform.record_walk_result",
+            "debug_stage + 1", "debug_stage + 5", "debug_stage + 6",
+        ):
+            self.assertIn(token, verify)
+        self.assertNotIn("RI_VERIFY_EXTENT", ALLOC)
         evidence = INIT_RUST.split("pub fn active_alias_page_evidence_valid", 1)[1].split(
             "/// SysV64 adapter", 1
         )[0]

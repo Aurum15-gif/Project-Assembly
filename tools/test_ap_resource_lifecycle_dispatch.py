@@ -30,7 +30,6 @@ MAP_VERIFY = section(".life_dispatch_map_verify:\n", ".life_dispatch_bind:\n")
 FINALIZE = section(".life_dispatch_finalize:\n", ".life_dispatch_release_local:\n")
 UNMAP = section(".life_dispatch_unmap_common:\n", ".life_dispatch_finalize:\n")
 UNMAP_STATE = section(".life_dispatch_unmap_state:\n", ".life_dispatch_retry_saved:\n")
-ROLLBACK_PREFLIGHT = section(".life_step_check_rollback_map_journal:\n", ".life_step_map_journal_valid:\n")
 
 
 class LifecycleDispatcherContracts(unittest.TestCase):
@@ -286,14 +285,24 @@ class LifecycleDispatcherContracts(unittest.TestCase):
             self.assertIn(token, gate)
 
     def test_rollback_required_creation_is_admitted_only_for_clean_owned_state(self):
-        self.assertIn("AP_TRAMPOLINE_MAP_TXN_PENDING_NONE", ROLLBACK_PREFLIGHT)
-        self.assertIn("pending_virtual_address], 0", ROLLBACK_PREFLIGHT)
-        self.assertIn("pending_physical_address], 0", ROLLBACK_PREFLIGHT)
-        self.assertIn("stack_mapped_count", ROLLBACK_PREFLIGHT)
-        self.assertIn("stack_ledgered_count", ROLLBACK_PREFLIGHT)
-        self.assertIn("cpu_local_mapped_count", ROLLBACK_PREFLIGHT)
-        self.assertIn("cpu_local_ledgered_count", ROLLBACK_PREFLIGHT)
-        self.assertIn("rollback_error], 0", ROLLBACK_PREFLIGHT)
+        journal = LIFECYCLE_RUST.split("pub unsafe fn validate_step_map_transaction", 1)[1].split(
+            "/// Validate that the lifecycle still names the expected live/destroyed root", 1
+        )[0]
+        rollback = journal.split("if operation == LIFE_MAP && state == TXN_ROLLBACK_REQUIRED", 1)[1].split(
+            "if operation == LIFE_MAP {", 1
+        )[0]
+        for token in (
+            "TXN_ROLLBACK_REQUIRED", "txn::PENDING_KIND", "txn::PENDING_VIRTUAL",
+            "txn::PENDING_PHYSICAL", "txn::STACK_MAPPED", "txn::STACK_LEDGERED",
+            "txn::CPU_LOCAL_MAPPED", "txn::CPU_LOCAL_LEDGERED", "txn::ERRORS + 4",
+            "txn::RESERVED",
+        ):
+            self.assertIn(token, journal)
+            self.assertIn(token, rollback)
+        self.assertIn("stack_mapped != r64(transaction + txn::STACK_LEDGERED)", rollback)
+        self.assertIn("local_mapped != r64(transaction + txn::CPU_LOCAL_LEDGERED)", rollback)
+        self.assertIn("r32(transaction + txn::PENDING_KIND) != 0", rollback)
+        self.assertIn("r32(transaction + txn::ERRORS + 4) == 0", rollback)
         routing = DISPATCH[DISPATCH.index(".life_dispatch_map:\n"):DISPATCH.index(".life_dispatch_map_invoke:")]
         self.assertIn("mov r10d, AP_TRAMPOLINE_MAP_MODE_ROLLBACK", routing)
         self.assertIn("call ap_trampoline_resources_map_rollback_recover", DISPATCH)

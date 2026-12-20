@@ -3,8 +3,9 @@
 //! The assembly initializer still performs the paging walk and WB cache query.
 //! This module owns the policy applied to each returned PTE/page-walk record.
 
+use crate::cache_policy::CachePolicyInfo;
 use crate::mm::records::{
-    PagingResult, PAGING_RESULT_PRESENT, PAGING_RESULT_USER, PAGING_RESULT_WRITABLE,
+    PagingInfo, PagingResult, PAGING_RESULT_PRESENT, PAGING_RESULT_USER, PAGING_RESULT_WRITABLE,
 };
 
 const PAGE_SIZE: u64 = 4096;
@@ -57,27 +58,247 @@ pub fn active_alias_page_evidence_valid(
     result.leaf_entry & pat_bit == 0
 }
 
-/// SysV64 adapter used by the NASM per-page active-root walk.
+const INIT_CONTEXT_SIZE: u64 = 88;
+const INIT_PAGING_INFO_SIZE: u64 = 64;
+const INIT_CACHE_POLICY_INFO_SIZE: u64 = 152;
+const INIT_CONTEXT_FLAGS: u64 = 64;
+const INIT_CONTEXT_RESERVED: u64 = 68;
+const INIT_CONTEXT_VALID: u32 = 1;
+const MAX_ALIAS_EXTENT_PAGES: u64 = MAX_STACK_BYTES / PAGE_SIZE;
+
+/// Platform boundary for the per-page active-root mapping and WB proof.
+pub trait ActiveAliasExtentPlatform {
+    fn walk_virtual(
+        &mut self,
+        active_info: u64,
+        virtual_address: u64,
+        resolver: u64,
+        resolver_cookie: u64,
+        result: &mut PagingResult,
+    ) -> u32;
+    /// Returns zero only when the complete 4-KiB physical page is effective WB.
+    fn cache_range_is_wb(&mut self, cache_info: u64, physical: u64, length: u64) -> u32;
+    fn set_debug_stage(&mut self, stage: u32);
+    fn record_walk_result(&mut self, result: &PagingResult);
+}
+
+/// Walk and validate every 4-KiB alias page before the initializer publishes
+/// either access-registry row or zeroes any resource bytes.
 ///
-/// # Safety
-/// result_address must reference a resident, readable PagingResult record.
-#[no_mangle]
-pub unsafe extern "sysv64" fn ap_trampoline_resources_init_verify_active_alias_page(
-    expected_physical: u64,
-    result_address: u64,
+/// The debug-stage offsets match the former NASM loop: base, base+1 (PTE
+/// available), base+5 (checking WB), and base+6 (page done).
+pub fn verify_active_alias_extent(
+    platform: &mut impl ActiveAliasExtentPlatform,
+    active_info: u64,
+    cache_info: u64,
+    resolver: u64,
+    resolver_cookie: u64,
+    physical_base: u64,
+    virtual_base: u64,
+    page_count: u64,
+    debug_stage: u32,
 ) -> u32 {
-    if result_address == 0
-        || result_address & 7 != 0
-        || result_address.checked_add(core::mem::size_of::<PagingResult>() as u64).is_none()
+    if !valid_extent(active_info, INIT_PAGING_INFO_SIZE, 8)
+        || !valid_extent(cache_info, INIT_CACHE_POLICY_INFO_SIZE, 8)
+        || resolver == 0
+        || !ranges_disjoint(active_info, INIT_PAGING_INFO_SIZE, cache_info, INIT_CACHE_POLICY_INFO_SIZE)
+        || physical_base == 0
+        || virtual_base == 0
+        || physical_base & (PAGE_SIZE - 1) != 0
+        || virtual_base & (PAGE_SIZE - 1) != 0
+        || page_count == 0
+        || page_count > MAX_ALIAS_EXTENT_PAGES
+        || debug_stage.checked_add(6).is_none()
     {
-        return 0;
+        return STATUS_INVALID;
     }
 
-    // SAFETY: the caller supplies the live walk-result scratch record; the
-    // adapter validates alignment and its complete 32-byte extent above.
-    let result = unsafe { core::ptr::read_volatile(result_address as *const PagingResult) };
-    u32::from(active_alias_page_evidence_valid(expected_physical, &result))
+    let Some(extent_bytes) = page_count.checked_mul(PAGE_SIZE) else {
+        return STATUS_INVALID;
+    };
+    if physical_base.checked_add(extent_bytes).is_none()
+        || virtual_base.checked_add(extent_bytes).is_none()
+    {
+        return STATUS_INVALID;
+    }
+
+    let mut index = 0u64;
+    while index < page_count {
+        let Some(offset) = index.checked_mul(PAGE_SIZE) else {
+            return STATUS_INVALID;
+        };
+        let Some(expected_physical) = physical_base.checked_add(offset) else {
+            return STATUS_INVALID;
+        };
+        let Some(virtual_address) = virtual_base.checked_add(offset) else {
+            return STATUS_INVALID;
+        };
+
+        platform.set_debug_stage(debug_stage);
+        let mut result = PagingResult::default();
+        if platform.walk_virtual(
+            active_info,
+            virtual_address,
+            resolver,
+            resolver_cookie,
+            &mut result,
+        ) != 0
+        {
+            return STATUS_STATE;
+        }
+
+        platform.record_walk_result(&result);
+        platform.set_debug_stage(debug_stage + 1);
+        if !active_alias_page_evidence_valid(expected_physical, &result) {
+            return STATUS_STATE;
+        }
+
+        platform.set_debug_stage(debug_stage + 5);
+        if platform.cache_range_is_wb(cache_info, expected_physical, PAGE_SIZE) != 0 {
+            return STATUS_STATE;
+        }
+        platform.set_debug_stage(debug_stage + 6);
+        index += 1;
+    }
+
+    STATUS_OK
 }
+
+#[cfg(not(test))]
+unsafe extern "sysv64" {
+    static mut ap_trampoline_resources_init_debug_stage: u32;
+    static mut ap_trampoline_resources_init_debug_effective_flags: u32;
+    static mut ap_trampoline_resources_init_debug_page_size: u64;
+    static mut ap_trampoline_resources_init_debug_leaf_entry: u64;
+}
+
+#[cfg(not(test))]
+struct NativeActiveAliasExtentPlatform;
+
+#[cfg(not(test))]
+impl ActiveAliasExtentPlatform for NativeActiveAliasExtentPlatform {
+    fn walk_virtual(
+        &mut self,
+        active_info: u64,
+        virtual_address: u64,
+        resolver: u64,
+        resolver_cookie: u64,
+        result: &mut PagingResult,
+    ) -> u32 {
+        // SAFETY: the init-context gate validates the active PagingInfo and
+        // resolver; the stack result is aligned, writable and exactly 32 bytes.
+        unsafe {
+            crate::mm::walk::paging_walk_virtual(
+                active_info as *mut PagingInfo,
+                virtual_address,
+                resolver,
+                resolver_cookie,
+                result as *mut PagingResult,
+            )
+        }
+    }
+
+    fn cache_range_is_wb(&mut self, cache_info: u64, physical: u64, length: u64) -> u32 {
+        // SAFETY: the init-context gate validates this stable CachePolicyInfo.
+        unsafe {
+            crate::cache_policy::cache_policy_range_is_wb(
+                cache_info as *const CachePolicyInfo,
+                physical,
+                length,
+            )
+        }
+    }
+
+    fn set_debug_stage(&mut self, stage: u32) {
+        // Keep the NASM-owned diagnostic cell RIP-relative to avoid a
+        // writable-data GOT relocation in the kernel image.
+        unsafe {
+            core::arch::asm!(
+                "mov dword ptr [rip + {cell}], {value:e}",
+                cell = sym ap_trampoline_resources_init_debug_stage,
+                value = in(reg) stage,
+                options(nostack, preserves_flags),
+            );
+        }
+    }
+
+    fn record_walk_result(&mut self, result: &PagingResult) {
+        let effective_flags = result.effective_flags as u32;
+        let page_size = result.page_size;
+        let leaf_entry = result.leaf_entry;
+        // SAFETY: the initializer serializes these NASM-owned debug cells.
+        // Explicit RIP-relative stores avoid GOTPCREL references to writable data.
+        unsafe {
+            core::arch::asm!(
+                "mov dword ptr [rip + {flags_cell}], {flags:e}",
+                "mov qword ptr [rip + {size_cell}], {size}",
+                "mov qword ptr [rip + {leaf_cell}], {leaf}",
+                flags_cell = sym ap_trampoline_resources_init_debug_effective_flags,
+                size_cell = sym ap_trampoline_resources_init_debug_page_size,
+                leaf_cell = sym ap_trampoline_resources_init_debug_leaf_entry,
+                flags = in(reg) effective_flags,
+                size = in(reg) page_size,
+                leaf = in(reg) leaf_entry,
+                options(nostack, preserves_flags),
+            );
+        }
+    }
+}
+
+/// SysV64 adapter for the initializer's complete per-page active-root proof.
+///
+/// # Safety
+/// The context and its active paging/cache records must remain live and stable
+/// throughout the walk. The resolver obeys the paging walker contract.
+#[no_mangle]
+pub unsafe extern "sysv64" fn ap_trampoline_resources_init_verify_alias_extent(
+    init_context: u64,
+    physical_base: u64,
+    virtual_base: u64,
+    page_count: u64,
+    debug_stage: u32,
+) -> u32 {
+    if !valid_extent(init_context, INIT_CONTEXT_SIZE, 16) {
+        return STATUS_INVALID;
+    }
+
+    // SAFETY: the complete, aligned 88-byte init context was validated above.
+    unsafe {
+        if read_u32(init_context + INIT_CONTEXT_FLAGS) != INIT_CONTEXT_VALID
+            || read_u32(init_context + INIT_CONTEXT_RESERVED) != 0
+        {
+            return STATUS_INVALID;
+        }
+        let active_info = read_u64(init_context);
+        let resolver = read_u64(init_context + 16);
+        let resolver_cookie = read_u64(init_context + 24);
+        let cache_info = read_u64(init_context + 32);
+
+        if !valid_extent(active_info, INIT_PAGING_INFO_SIZE, 8)
+            || !valid_extent(cache_info, INIT_CACHE_POLICY_INFO_SIZE, 8)
+            || !ranges_disjoint(init_context, INIT_CONTEXT_SIZE, active_info, INIT_PAGING_INFO_SIZE)
+            || !ranges_disjoint(init_context, INIT_CONTEXT_SIZE, cache_info, INIT_CACHE_POLICY_INFO_SIZE)
+            || !ranges_disjoint(active_info, INIT_PAGING_INFO_SIZE, cache_info, INIT_CACHE_POLICY_INFO_SIZE)
+            || resolver == 0
+        {
+            return STATUS_INVALID;
+        }
+
+        let mut platform = NativeActiveAliasExtentPlatform;
+        verify_active_alias_extent(
+            &mut platform,
+            active_info,
+            cache_info,
+            resolver,
+            resolver_cookie,
+            physical_base,
+            virtual_base,
+            page_count,
+            debug_stage,
+        )
+    }
+}
+
 
 
 
@@ -1514,4 +1735,220 @@ mod tests {
         );
         assert!(!active_alias_page_evidence_valid(0x8000, &bad));
     }
+
+    #[derive(Clone, Copy, Default)]
+    struct AliasPageFixture {
+        walk_status: u32,
+        result: PagingResult,
+        cache_status: u32,
+    }
+
+    struct FakeActiveAliasPlatform {
+        pages: [AliasPageFixture; 16],
+        walk_addresses: [u64; 16],
+        cache_bases: [u64; 16],
+        cache_lengths: [u64; 16],
+        stages: [u32; 64],
+        walk_count: usize,
+        cache_count: usize,
+        stage_count: usize,
+        last_effective_flags: u32,
+        last_page_size: u64,
+        last_leaf_entry: u64,
+    }
+
+    impl FakeActiveAliasPlatform {
+        fn new() -> Self {
+            Self {
+                pages: [AliasPageFixture::default(); 16],
+                walk_addresses: [0; 16],
+                cache_bases: [0; 16],
+                cache_lengths: [0; 16],
+                stages: [0; 64],
+                walk_count: 0,
+                cache_count: 0,
+                stage_count: 0,
+                last_effective_flags: 0,
+                last_page_size: 0,
+                last_leaf_entry: 0,
+            }
+        }
+
+        fn fill_good_pages(&mut self, physical_base: u64, page_count: usize) {
+            for index in 0..page_count {
+                let physical = physical_base + index as u64 * PAGE_SIZE;
+                self.pages[index].result = PagingResult {
+                    physical_address: physical,
+                    page_size: PAGE_SIZE,
+                    leaf_entry: physical | 0x3,
+                    effective_flags: PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE,
+                };
+            }
+        }
+    }
+
+    impl ActiveAliasExtentPlatform for FakeActiveAliasPlatform {
+        fn walk_virtual(
+            &mut self,
+            _active_info: u64,
+            virtual_address: u64,
+            _resolver: u64,
+            _resolver_cookie: u64,
+            result: &mut PagingResult,
+        ) -> u32 {
+            let index = self.walk_count;
+            if index >= self.pages.len() {
+                return STATUS_STATE;
+            }
+            self.walk_addresses[index] = virtual_address;
+            self.walk_count += 1;
+            *result = self.pages[index].result;
+            self.pages[index].walk_status
+        }
+
+        fn cache_range_is_wb(&mut self, _cache_info: u64, physical: u64, length: u64) -> u32 {
+            let index = self.cache_count;
+            if index >= self.pages.len() {
+                return STATUS_STATE;
+            }
+            self.cache_bases[index] = physical;
+            self.cache_lengths[index] = length;
+            self.cache_count += 1;
+            self.pages[index].cache_status
+        }
+
+        fn set_debug_stage(&mut self, stage: u32) {
+            if self.stage_count < self.stages.len() {
+                self.stages[self.stage_count] = stage;
+                self.stage_count += 1;
+            }
+        }
+
+        fn record_walk_result(&mut self, result: &PagingResult) {
+            self.last_effective_flags = result.effective_flags as u32;
+            self.last_page_size = result.page_size;
+            self.last_leaf_entry = result.leaf_entry;
+        }
+    }
+
+    #[test]
+    fn active_alias_extent_walks_each_page_then_checks_one_wb_page_per_translation() {
+        let mut platform = FakeActiveAliasPlatform::new();
+        platform.fill_good_pages(0x8000, 3);
+        let status = verify_active_alias_extent(
+            &mut platform,
+            0x1000,
+            0x2000,
+            0x3000,
+            0x4000,
+            0x8000,
+            0xFFFF_8000_0000_1000,
+            3,
+            100,
+        );
+        assert_eq!(status, STATUS_OK);
+        assert_eq!(platform.walk_count, 3);
+        assert_eq!(platform.cache_count, 3);
+        assert_eq!(
+            &platform.walk_addresses[..3],
+            &[
+                0xFFFF_8000_0000_1000,
+                0xFFFF_8000_0000_2000,
+                0xFFFF_8000_0000_3000,
+            ]
+        );
+        assert_eq!(&platform.cache_bases[..3], &[0x8000, 0x9000, 0xA000]);
+        assert_eq!(&platform.cache_lengths[..3], &[PAGE_SIZE; 3]);
+        assert_eq!(
+            &platform.stages[..12],
+            &[100, 101, 105, 106, 100, 101, 105, 106, 100, 101, 105, 106]
+        );
+        assert_eq!(
+            platform.last_effective_flags,
+            PAGING_RESULT_PRESENT as u32 | PAGING_RESULT_WRITABLE as u32
+        );
+        assert_eq!(platform.last_page_size, PAGE_SIZE);
+        assert_eq!(platform.last_leaf_entry, 0xA000 | 0x3);
+    }
+
+    #[test]
+    fn active_alias_extent_rejects_bad_pte_walk_failures_and_non_wb_pages() {
+        let mut bad_pte = FakeActiveAliasPlatform::new();
+        bad_pte.fill_good_pages(0x8000, 1);
+        bad_pte.pages[0].result.physical_address = 0x9000;
+        assert_eq!(
+            verify_active_alias_extent(
+                &mut bad_pte, 0x1000, 0x2000, 0x3000, 0x4000,
+                0x8000, 0xFFFF_8000_0000_1000, 1, 100,
+            ),
+            STATUS_STATE
+        );
+        assert_eq!(bad_pte.walk_count, 1);
+        assert_eq!(bad_pte.cache_count, 0);
+
+        let mut walk_failure = FakeActiveAliasPlatform::new();
+        walk_failure.fill_good_pages(0x8000, 1);
+        walk_failure.pages[0].walk_status = 17;
+        assert_eq!(
+            verify_active_alias_extent(
+                &mut walk_failure, 0x1000, 0x2000, 0x3000, 0x4000,
+                0x8000, 0xFFFF_8000_0000_1000, 1, 100,
+            ),
+            STATUS_STATE
+        );
+        assert_eq!(walk_failure.cache_count, 0);
+
+        let mut cache_failure = FakeActiveAliasPlatform::new();
+        cache_failure.fill_good_pages(0x8000, 1);
+        cache_failure.pages[0].cache_status = 1;
+        assert_eq!(
+            verify_active_alias_extent(
+                &mut cache_failure, 0x1000, 0x2000, 0x3000, 0x4000,
+                0x8000, 0xFFFF_8000_0000_1000, 1, 100,
+            ),
+            STATUS_STATE
+        );
+        assert_eq!(cache_failure.walk_count, 1);
+        assert_eq!(cache_failure.cache_count, 1);
+    }
+
+    #[test]
+    fn active_alias_extent_rejects_invalid_extents_before_any_walk() {
+        for (physical, virtual_address, pages, stage) in [
+            (0x8001, 0xFFFF_8000_0000_1000, 1, 100),
+            (0x8000, 0xFFFF_8000_0000_1001, 1, 100),
+            (0x8000, 0xFFFF_8000_0000_1000, 0, 100),
+            (0x8000, 0xFFFF_8000_0000_1000, 17, 100),
+            (u64::MAX - 0xFFF, 0xFFFF_8000_0000_1000, 2, 100),
+            (0x8000, u64::MAX - 0xFFF, 2, 100),
+            (0x8000, 0xFFFF_8000_0000_1000, 1, u32::MAX - 2),
+        ] {
+            let mut platform = FakeActiveAliasPlatform::new();
+            assert_eq!(
+                verify_active_alias_extent(
+                    &mut platform, 0x1000, 0x2000, 0x3000, 0x4000,
+                    physical, virtual_address, pages, stage,
+                ),
+                STATUS_INVALID
+            );
+            assert_eq!(platform.walk_count, 0);
+            assert_eq!(platform.cache_count, 0);
+        }
+        let mut bad_records = FakeActiveAliasPlatform::new();
+        assert_eq!(
+            verify_active_alias_extent(
+                &mut bad_records,
+                0x1000,
+                0x1000,
+                0x3000,
+                0x4000,
+                0x8000,
+                0xFFFF_8000_0000_1000,
+                1,
+                100,
+            ),
+            STATUS_INVALID
+        );
+    }
+
 }
