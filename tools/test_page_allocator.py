@@ -377,7 +377,11 @@ def test_inactive_root_smoke_contract() -> None:
     )[1]
     assert smoke.index("page_access_register_verified(") < smoke.index("page_access_zero_owned(")
     assert smoke.index("page_access_zero_owned(") < smoke.index("paging_root_set_register_inactive(")
-    assert smoke.index("paging_root_set_unregister_inactive(") < smoke.index("page_allocator_release(")
+    cleanup = PAGE_ALLOCATOR_MAPPING_RUST.split("unsafe fn root_smoke_cleanup(", 1)[1].split(
+        "fn page_allocator_inactive_root_smoke", 1
+    )[0]
+    assert "root_smoke_cleanup(" in smoke
+    assert cleanup.index("paging_root_set_unregister_inactive(") < cleanup.index("page_allocator_release(")
     assert not re.search(r"\bmov\s+cr[0-4]|\binvlpg\b|\binvpcid\b", smoke, re.IGNORECASE)
     assert "serial_allocator_inactive_root_ready" in entry
     assert "call page_allocator_inactive_root_smoke" in entry

@@ -1590,14 +1590,6 @@ extern "sysv64" {
         owner: u32,
         cookie: u64,
     ) -> u32;
-    fn page_allocator_mapping_refresh_access(
-        root_context: u64,
-        alias_context: u64,
-        data_base: u64,
-        table_cookie: u64,
-        reserved: u64,
-        data_page_count: u64,
-    ) -> u32;
 }
 
 fn mapping_smoke_canonical(address: u64, bits: u32) -> bool {
@@ -1665,7 +1657,7 @@ unsafe fn mapping_smoke_absent(
 ) -> bool {
     let mut walk = WalkResult::default();
     // SAFETY: all walk inputs are pinned by the smoke caller.
-    unsafe {
+    let status = unsafe {
         paging_walk_virtual(
             target_paging_info,
             virtual_address,
@@ -1673,7 +1665,8 @@ unsafe fn mapping_smoke_absent(
             space_context,
             &mut walk,
         )
-    } == MAPPING_SMOKE_ERROR_NOT_PRESENT
+    };
+    status == MAPPING_SMOKE_ERROR_NOT_PRESENT
 }
 
 unsafe fn mapping_smoke_space_row(
@@ -2397,7 +2390,7 @@ pub unsafe extern "sysv64" fn page_allocator_inactive_mapping_smoke(
                 page_allocator_validate_mapping_owner(
                     physical,
                     PAGE_OWNER_GENERIC,
-                    MAPPING_SMOKE_MAP_WRITE | MAPPING_SMOKE_MAP_NX,
+                    u64::from(MAPPING_SMOKE_MAP_WRITE | MAPPING_SMOKE_MAP_NX),
                     root.allocator_info,
                 )
             } != 1

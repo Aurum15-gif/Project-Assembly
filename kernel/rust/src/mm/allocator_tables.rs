@@ -77,7 +77,7 @@ fn release_root(a: &impl Allocator, root: u64, owner: u32, info: u64) -> u32 {
     u32::from(owner == TABLE && root != 0 && a.release(info, root))
 }
 
-#[cfg(target_os = "none")]
+// Use identical allocator callbacks in the host harness and kernel.
 mod kernel {
     use super::*;
 
@@ -239,89 +239,5 @@ mod tests {
         assert_eq!(a.released.get(), None);
         assert_eq!(release_root(&a, 0x1000, TABLE, 17), 1);
         assert_eq!(a.released.get(), Some(0x1000));
-    }
-}
-
-
-#[cfg(not(target_os = "none"))]
-mod host {
-    use super::*;
-
-    extern "sysv64" {
-        fn page_allocator_allocate(
-            info: u64,
-            count: u64,
-            alignment: u64,
-            owner: u32,
-            output: *mut u64,
-        ) -> u32;
-        fn page_allocator_release(
-            info: u64,
-            physical: u64,
-            count: u64,
-            owner: u32,
-        ) -> u32;
-    }
-
-    struct Host;
-
-    impl Allocator for Host {
-        fn allocate(&self, info: u64) -> Option<u64> {
-            let mut physical = 0u64;
-            // SAFETY: the callback caller owns the modeled mutation lock and
-            // the local output remains writable for the allocator call.
-            let result = unsafe {
-                page_allocator_allocate(info, 1, 1, TABLE, &mut physical)
-            };
-            (result == 1 && physical != 0).then_some(physical)
-        }
-
-        fn release(&self, info: u64, physical: u64) -> bool {
-            // SAFETY: the callback caller owns the modeled mutation lock and
-            // the allocator verifies the exact page-table owner extent.
-            unsafe { page_allocator_release(info, physical, 1, TABLE) == 1 }
-        }
-    }
-
-    /// Host-harness version of the production page-table allocation callback.
-    ///
-    /// # Safety
-    /// The cookie, page slots and allocator must remain resident and writable;
-    /// the caller must own the shared mutation lock with interrupts disabled.
-    #[no_mangle]
-    pub unsafe extern "sysv64" fn page_allocator_mapping_table_allocate(
-        owner: u32,
-        cookie: u64,
-    ) -> Allocation {
-        // SAFETY: forwarded callback contract.
-        unsafe { allocate(&Host, owner, cookie) }
-    }
-
-    /// Host-harness version of the production page-table release callback.
-    ///
-    /// # Safety
-    /// The cookie, page slots and allocator must remain resident and writable;
-    /// the caller must own the shared mutation lock with interrupts disabled.
-    #[no_mangle]
-    pub unsafe extern "sysv64" fn page_allocator_mapping_table_release(
-        physical: u64,
-        owner: u32,
-        cookie: u64,
-    ) -> u32 {
-        // SAFETY: forwarded callback contract.
-        unsafe { release(&Host, physical, owner, cookie) }
-    }
-
-    /// Host-harness equivalent of the production detached-root page release.
-    ///
-    /// # Safety
-    /// The root is detached and the caller owns the shared mutation lock.
-    #[no_mangle]
-    pub unsafe extern "sysv64" fn page_allocator_process_root_release(
-        root: u64,
-        owner: u32,
-        info: u64,
-    ) -> u32 {
-        release_root(&Host, root, owner, info)
     }
 }
