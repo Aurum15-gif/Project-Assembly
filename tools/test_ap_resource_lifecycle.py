@@ -338,6 +338,24 @@ class LifecycleSourceContractTests(unittest.TestCase):
 
 
 
+
+    def test_callback_result_policy_is_owned_by_rust(self):
+        self.assertIn("EXTERN ap_trampoline_resources_lifecycle_apply_callback_result", ASM)
+        self.assertIn("call ap_trampoline_resources_lifecycle_apply_callback_result", ASM)
+        self.assertIn('pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_apply_callback_result', LIFECYCLE_RUST)
+        policy = LIFECYCLE_RUST.split("pub unsafe fn apply_callback_result", 1)[1].split(
+            "/// Advance one successful lifecycle callback", 1
+        )[0]
+        for token in (
+            "CALLBACK_DONE", "CALLBACK_ALREADY", "CALLBACK_RETRY",
+            "CALLBACK_UNCERTAIN", "CALLBACK_FATAL",
+            "STATUS_RETRY", "STATUS_UNCERTAIN", "STATUS_FATAL",
+            "life::LAST_STATUS", "life::LAST_ERROR", "LIFE_FAILED",
+        ):
+            self.assertIn(token, policy)
+        self.assertIn("callback_result_policy_preserves_success_retry_uncertain_and_fatal_states", LIFECYCLE_RUST)
+        self.assertIn("callback_success_with_error_is_fatal_and_bad_record_is_rejected", LIFECYCLE_RUST)
+
     def test_lifecycle_space_cursor_gate_is_owned_by_rust(self):
         self.assertIn("EXTERN ap_trampoline_resources_lifecycle_validate_space_cursor", ASM)
         self.assertIn("call ap_trampoline_resources_lifecycle_validate_space_cursor", ASM)

@@ -21,11 +21,19 @@ pub const STATUS_INVALID: u32 = 1;
 pub const STATUS_STATE: u32 = 2;
 pub const STATUS_CONTEXT: u32 = 3;
 pub const STATUS_GENERATION: u32 = 7;
+pub const STATUS_RETRY: u32 = 4;
+pub const STATUS_UNCERTAIN: u32 = 5;
+pub const STATUS_FATAL: u32 = 6;
 
 pub const LIFE_EMPTY: u32 = 0;
 pub const LIFE_ALLOCATE: u32 = 1;
 pub const LIFE_READY: u32 = 5;
 pub const LIFE_RETIRE_ROOT: u32 = 6;
+const CALLBACK_DONE: u32 = 0;
+const CALLBACK_ALREADY: u32 = 1;
+const CALLBACK_RETRY: u32 = 2;
+const CALLBACK_UNCERTAIN: u32 = 3;
+const CALLBACK_FATAL: u32 = 4;
 pub const LIFE_MAP: u32 = 2;
 pub const LIFE_BIND: u32 = 3;
 pub const LIFE_INITIALIZE: u32 = 4;
@@ -673,6 +681,62 @@ pub unsafe fn validate_step_space_cursor(
     STATUS_OK
 }
 
+
+/// Apply the coordinator policy for one callback result.
+///
+/// Postcondition and journal-immutability checks are performed by the caller
+/// before invoking this helper. A successful result leaves the lifecycle
+/// untouched; retry/uncertain results record their diagnostics; fatal or
+/// malformed results move the lifecycle to FAILED.
+///
+/// # Safety
+/// The pointer must name a live writable lifecycle record.
+pub unsafe fn apply_callback_result(
+    lifecycle: u64,
+    outcome: u32,
+    callback_error: u32,
+) -> u32 {
+    if lifecycle == 0
+        || lifecycle & 15 != 0
+        || lifecycle.checked_add(LIFE_SIZE).is_none()
+    {
+        return STATUS_INVALID;
+    }
+
+    // SAFETY: the lifecycle passed alignment and complete-extent validation;
+    // its liveness and writable storage are part of the caller contract.
+    unsafe {
+        match outcome {
+            CALLBACK_DONE | CALLBACK_ALREADY => {
+                if callback_error == 0 {
+                    STATUS_OK
+                } else {
+                    w32(lifecycle + life::STATE, LIFE_FAILED);
+                    w32(lifecycle + life::LAST_STATUS, CALLBACK_FATAL);
+                    w32(lifecycle + life::LAST_ERROR, callback_error);
+                    STATUS_FATAL
+                }
+            }
+            CALLBACK_RETRY => {
+                w32(lifecycle + life::LAST_STATUS, CALLBACK_RETRY);
+                w32(lifecycle + life::LAST_ERROR, callback_error);
+                STATUS_RETRY
+            }
+            CALLBACK_UNCERTAIN => {
+                w32(lifecycle + life::LAST_STATUS, CALLBACK_UNCERTAIN);
+                w32(lifecycle + life::LAST_ERROR, callback_error);
+                STATUS_UNCERTAIN
+            }
+            _ => {
+                w32(lifecycle + life::STATE, LIFE_FAILED);
+                w32(lifecycle + life::LAST_STATUS, CALLBACK_FATAL);
+                w32(lifecycle + life::LAST_ERROR, callback_error);
+                STATUS_FATAL
+            }
+        }
+    }
+}
+
 /// Advance one successful lifecycle callback to the next durable phase.
 ///
 /// The assembly coordinator performs callback invocation and the full
@@ -934,7 +998,7 @@ unsafe fn teardown_checked(lifecycle: u64, context: u64) -> Result<(), u32> {
 
 #[cfg(not(test))]
 mod kernel {
-    use super::{advance, begin, begin_teardown, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor};
+    use super::{advance, apply_callback_result, begin, begin_teardown, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor};
 
     /// Validate the active/destroyed paging-space identity and teardown cursor.
     ///
@@ -984,6 +1048,20 @@ mod kernel {
     ) -> u32 {
         // SAFETY: helper validates both record addresses before reading fields.
         unsafe { validate_step_entry(lifecycle, context) }
+    }
+
+    /// Apply a completed lifecycle callback outcome after postcondition audits.
+    ///
+    /// # Safety
+    /// The lifecycle record must be live and writable for this synchronous call.
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_apply_callback_result(
+        lifecycle: u64,
+        outcome: u32,
+        callback_error: u32,
+    ) -> u32 {
+        // SAFETY: helper validates alignment and full record extent.
+        unsafe { apply_callback_result(lifecycle, outcome, callback_error) }
     }
 
     /// Advance a successful callback to the next durable phase.
@@ -1137,6 +1215,72 @@ mod tests {
 
 
 
+
+
+    #[test]
+    fn callback_result_policy_preserves_success_retry_uncertain_and_fatal_states() {
+        let mut success = World::new();
+        assert_eq!(success.begin(), STATUS_OK);
+        let lifecycle = addr(&success.lifecycle);
+        assert_eq!(unsafe { apply_callback_result(lifecycle, CALLBACK_DONE, 0) }, STATUS_OK);
+        assert_eq!(unsafe { apply_callback_result(lifecycle, CALLBACK_ALREADY, 0) }, STATUS_OK);
+        assert_eq!(get32(&success.lifecycle, life::STATE), LIFE_ALLOCATE);
+        assert_eq!(get64(&success.lifecycle, life::GENERATION), 1);
+
+        let mut retry = World::new();
+        assert_eq!(retry.begin(), STATUS_OK);
+        assert_eq!(
+            unsafe { apply_callback_result(addr(&retry.lifecycle), CALLBACK_RETRY, 19) },
+            STATUS_RETRY
+        );
+        assert_eq!(get32(&retry.lifecycle, life::STATE), LIFE_ALLOCATE);
+        assert_eq!(get32(&retry.lifecycle, life::LAST_STATUS), CALLBACK_RETRY);
+        assert_eq!(get32(&retry.lifecycle, life::LAST_ERROR), 19);
+        assert_eq!(get64(&retry.lifecycle, life::GENERATION), 1);
+
+        let mut uncertain = World::new();
+        assert_eq!(uncertain.begin(), STATUS_OK);
+        assert_eq!(
+            unsafe { apply_callback_result(addr(&uncertain.lifecycle), CALLBACK_UNCERTAIN, 23) },
+            STATUS_UNCERTAIN
+        );
+        assert_eq!(get32(&uncertain.lifecycle, life::STATE), LIFE_ALLOCATE);
+        assert_eq!(get32(&uncertain.lifecycle, life::LAST_STATUS), CALLBACK_UNCERTAIN);
+        assert_eq!(get32(&uncertain.lifecycle, life::LAST_ERROR), 23);
+
+        let mut fatal = World::new();
+        assert_eq!(fatal.begin(), STATUS_OK);
+        assert_eq!(
+            unsafe { apply_callback_result(addr(&fatal.lifecycle), CALLBACK_FATAL, 31) },
+            STATUS_FATAL
+        );
+        assert_eq!(get32(&fatal.lifecycle, life::STATE), LIFE_FAILED);
+        assert_eq!(get32(&fatal.lifecycle, life::LAST_STATUS), CALLBACK_FATAL);
+        assert_eq!(get32(&fatal.lifecycle, life::LAST_ERROR), 31);
+
+        let mut malformed = World::new();
+        assert_eq!(malformed.begin(), STATUS_OK);
+        assert_eq!(
+            unsafe { apply_callback_result(addr(&malformed.lifecycle), u32::MAX, 37) },
+            STATUS_FATAL
+        );
+        assert_eq!(get32(&malformed.lifecycle, life::STATE), LIFE_FAILED);
+        assert_eq!(get32(&malformed.lifecycle, life::LAST_ERROR), 37);
+    }
+
+    #[test]
+    fn callback_success_with_error_is_fatal_and_bad_record_is_rejected() {
+        let mut world = World::new();
+        assert_eq!(world.begin(), STATUS_OK);
+        assert_eq!(
+            unsafe { apply_callback_result(addr(&world.lifecycle), CALLBACK_DONE, 5) },
+            STATUS_FATAL
+        );
+        assert_eq!(get32(&world.lifecycle, life::STATE), LIFE_FAILED);
+        assert_eq!(get32(&world.lifecycle, life::LAST_STATUS), CALLBACK_FATAL);
+        assert_eq!(get32(&world.lifecycle, life::LAST_ERROR), 5);
+        assert_eq!(unsafe { apply_callback_result(17, CALLBACK_DONE, 0) }, STATUS_INVALID);
+    }
 
     #[test]
     fn lifecycle_space_cursor_gate_checks_live_root_and_reverse_unmap_indices() {

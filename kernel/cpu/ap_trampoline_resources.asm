@@ -59,6 +59,7 @@ EXTERN ap_trampoline_resources_lifecycle_advance
 EXTERN ap_trampoline_resources_lifecycle_validate_step
 EXTERN ap_trampoline_resources_lifecycle_validate_map_transaction
 EXTERN ap_trampoline_resources_lifecycle_validate_space_cursor
+EXTERN ap_trampoline_resources_lifecycle_apply_callback_result
 EXTERN paging_space_unmap_page
 EXTERN paging_root_set_retire_inactive
 EXTERN paging_root_set_finalize_retired
@@ -1501,17 +1502,19 @@ ap_trampoline_resources_lifecycle_step:
     jne .life_step_callback_fatal
 .life_step_post_space_identity_valid:
 
-    mov eax, [rsp + 4]
-    cmp eax, AP_TRAMPOLINE_LIFECYCLE_CALLBACK_DONE
+    ; Rust applies DONE/ALREADY, RETRY, UNCERTAIN and FATAL lifecycle policy.
+    mov rdi, rbx
+    mov esi, [rsp + 4]
+    mov edx, [rsp + 12]
+    call ap_trampoline_resources_lifecycle_apply_callback_result
+    cmp eax, AP_TRAMPOLINE_LIFECYCLE_STATUS_OK
     je .life_step_callback_success
-    cmp eax, AP_TRAMPOLINE_LIFECYCLE_CALLBACK_ALREADY
-    je .life_step_callback_success
-    cmp eax, AP_TRAMPOLINE_LIFECYCLE_CALLBACK_RETRY
+    cmp eax, AP_TRAMPOLINE_LIFECYCLE_STATUS_RETRY
     je .life_step_callback_retry
-    cmp eax, AP_TRAMPOLINE_LIFECYCLE_CALLBACK_UNCERTAIN
+    cmp eax, AP_TRAMPOLINE_LIFECYCLE_STATUS_UNCERTAIN
     je .life_step_callback_uncertain
-    cmp eax, AP_TRAMPOLINE_LIFECYCLE_CALLBACK_FATAL
-    je .life_step_callback_fatal
+    cmp eax, AP_TRAMPOLINE_LIFECYCLE_STATUS_FATAL
+    je .life_step_return
     jmp .life_step_callback_fatal
 
 .life_step_callback_success:
@@ -1682,25 +1685,15 @@ ap_trampoline_resources_lifecycle_step:
     jmp .life_step_callback_fatal
 
 .life_step_callback_retry:
-    mov eax, [rsp + 4]
-    mov [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.last_status], eax
-    mov eax, [rsp + 12]
-    mov [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.last_error], eax
-    mov eax, AP_TRAMPOLINE_LIFECYCLE_STATUS_RETRY
     jmp .life_step_return
 .life_step_callback_uncertain:
-    mov eax, [rsp + 4]
-    mov [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.last_status], eax
-    mov eax, [rsp + 12]
-    mov [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.last_error], eax
-    mov eax, AP_TRAMPOLINE_LIFECYCLE_STATUS_UNCERTAIN
     jmp .life_step_return
 .life_step_callback_fatal:
-    mov dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.state], AP_TRAMPOLINE_LIFECYCLE_STATE_FAILED
-    mov dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.last_status], AP_TRAMPOLINE_LIFECYCLE_CALLBACK_FATAL
-    mov eax, [rsp + 12]
-    mov [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.last_error], eax
-    mov eax, AP_TRAMPOLINE_LIFECYCLE_STATUS_FATAL
+    ; Postcondition failures use the same Rust fatal-state publication.
+    mov rdi, rbx
+    mov esi, AP_TRAMPOLINE_LIFECYCLE_CALLBACK_FATAL
+    mov edx, [rsp + 12]
+    call ap_trampoline_resources_lifecycle_apply_callback_result
     jmp .life_step_return
 .life_step_ok:
     xor eax, eax
