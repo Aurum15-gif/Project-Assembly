@@ -86,6 +86,8 @@ pub static mut paging_guard_host_walk_present_va: u64 = 0;
 #[no_mangle]
 pub static mut page_allocator_host_walk_status: u32 = 0;
 #[no_mangle]
+pub static mut page_allocator_host_walk_any_present: u32 = 0;
+#[no_mangle]
 pub static mut page_allocator_host_walk_page_size: u64 = 4096;
 #[no_mangle]
 pub static mut page_allocator_host_walk_leaf_entry: u64 = (1u64 << 63) | 1;
@@ -188,11 +190,18 @@ pub extern "sysv64" fn paging_walk_virtual(
     let present = unsafe {
         core::ptr::read_volatile(core::ptr::addr_of!(paging_guard_host_walk_present_va))
     };
-    if status != 0 || present == 0 || present != virtual_address || result.is_null() {
+    let any_present = unsafe {
+        core::ptr::read_volatile(core::ptr::addr_of!(page_allocator_host_walk_any_present))
+    };
+    if status != 0 || (any_present == 0 && (present == 0 || present != virtual_address)) || result.is_null() {
         return if status != 0 { status } else { 7 };
     }
-    let physical = unsafe {
-        core::ptr::read_volatile(core::ptr::addr_of!(paging_guard_host_walk_present_pa))
+    let physical = if any_present != 0 {
+        virtual_address
+    } else {
+        unsafe {
+            core::ptr::read_volatile(core::ptr::addr_of!(paging_guard_host_walk_present_pa))
+        }
     };
     let page_size = unsafe {
         core::ptr::read_volatile(core::ptr::addr_of!(page_allocator_host_walk_page_size))
