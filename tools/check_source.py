@@ -429,6 +429,7 @@ allocator_symbols = {
     "page_allocator_mapping_resolve_direct_alias": "mapping",
     "page_allocator_mapping_resolve_direct_alias_one": "mapping",
     "page_allocator_mapping_refresh_access": "mapping",
+    "page_allocator_inactive_root_smoke": "mapping",
     "page_allocator_mapping_table_allocate": "tables",
     "page_allocator_mapping_table_release": "tables",
 }
