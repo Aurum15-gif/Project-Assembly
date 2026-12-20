@@ -55,6 +55,7 @@ EXTERN ap_trampoline_resources_init_validate_caller_stack
 EXTERN ap_trampoline_resources_init_validate_lock
 EXTERN ap_trampoline_resources_lifecycle_validate_dispatch_adapter
 EXTERN ap_trampoline_resources_lifecycle_retire_root
+EXTERN ap_trampoline_resources_lifecycle_finalize_root
 EXTERN ap_trampoline_resources_lifecycle_validate_space_pair_ledger
 EXTERN ap_trampoline_resources_lifecycle_validate_interrupts_disabled
 EXTERN ap_trampoline_resources_lifecycle_verify_map_completion_pages
@@ -66,7 +67,6 @@ EXTERN ap_trampoline_resources_lifecycle_classify_unmap_page_transition
 EXTERN ap_trampoline_resources_lifecycle_invoke_map_verify_page
 EXTERN ap_trampoline_resources_lifecycle_verify_root_absent_inventory
 EXTERN ap_trampoline_resources_lifecycle_verify_destroyed_space_state
-EXTERN ap_trampoline_resources_lifecycle_classify_teardown_status
 EXTERN ap_trampoline_resources_lifecycle_classify_resource_operation_status
 EXTERN ap_trampoline_resources_lifecycle_classify_map_transaction_result
 EXTERN ap_trampoline_resources_lifecycle_classify_bind_result
@@ -90,7 +90,6 @@ EXTERN ap_trampoline_resources_lifecycle_verify_step_success_postconditions
 EXTERN paging_space_unmap_page
 EXTERN paging_root_set_finalize_retired
 EXTERN paging_root_set_validate_locked
-EXTERN paging_space_teardown_step
 EXTERN ap_trampoline_resources_init_validate_active_root
 EXTERN ap_trampoline_resources_init_validate_space_context
 EXTERN ap_trampoline_resources_init_scan_registry_rows
@@ -990,44 +989,16 @@ ap_trampoline_resources_lifecycle_dispatch:
     jmp .life_dispatch_fatal_saved
 
 .life_dispatch_finalize:
-    call .life_dispatch_launch_proof
-    test eax, eax
-    jz .life_dispatch_fatal
-    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
-    test dword [rdi + PAGING_SPACE_INFO.flags], PAGING_SPACE_FLAG_DESTROYED
-    jnz .life_dispatch_finalized_root_absent
-    ; This existing bounded executor drains any remaining ledger-backed 4-KiB
-    ; mappings and invokes the root finalizer only after the ledger is empty.
-    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.teardown_context]
-    call paging_space_teardown_step
-    mov [rsp + 16], rax
-    mov edi, [rsp + 16]
-    call ap_trampoline_resources_lifecycle_classify_teardown_status
-    cmp eax, 0
-    je .life_dispatch_finalize_verify
-    cmp eax, 1
-    je .life_dispatch_retry_saved
-    ; Fatal or malformed controller state keeps all resources owned.
-    jmp .life_dispatch_fatal_saved
-.life_dispatch_finalize_verify:
-    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
-    call ap_trampoline_resources_lifecycle_verify_destroyed_space_state
-    cmp eax, 1
-    jne .life_dispatch_fatal
-.life_dispatch_finalized_root_absent:
-    ; Require the exact terminal space state even when this callback is being
-    ; replayed after a lost lifecycle-journal update.
-    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
-    call ap_trampoline_resources_lifecycle_verify_destroyed_space_state
-    cmp eax, 1
-    jne .life_dispatch_fatal
-    ; Rust proves the finalized root is absent from the sealed inventory.
+    ; Rust owns teardown-step execution, status classification, exact DESTROYED
+    ; state validation and root-inventory absence before physical release.
     mov rdi, rbx
     mov rsi, r12
-    call ap_trampoline_resources_lifecycle_verify_root_absent_inventory
-    cmp eax, 1
-    jne .life_dispatch_fatal
-    jmp .life_dispatch_already
+    call ap_trampoline_resources_lifecycle_finalize_root
+    cmp eax, AP_TRAMPOLINE_LIFECYCLE_CALLBACK_ALREADY
+    je .life_dispatch_already
+    cmp eax, AP_TRAMPOLINE_LIFECYCLE_CALLBACK_RETRY
+    je .life_dispatch_retry
+    jmp .life_dispatch_fatal
 
 .life_dispatch_release_local:
     call .life_dispatch_launch_proof

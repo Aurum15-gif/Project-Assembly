@@ -260,6 +260,25 @@ fn classify_bind_result(result: u32) -> u32 {
 /// COMPLETE advances to the destroyed-space proof. Resumable progress and
 /// transient lock/unmap/leak/finalize failures return RETRY. Residual,
 /// unsupported, malformed, overflow and metadata failures are fatal.
+const DISPATCH_TEARDOWN_CONTEXT_SIZE: u64 = 72;
+
+fn finalize_dispatch_outcome(
+    teardown_action: u32,
+    destroyed_status: u32,
+    root_absent_status: u32,
+) -> u32 {
+    if teardown_action == DISPATCH_TEARDOWN_ACTION_RETRY {
+        return CALLBACK_RETRY;
+    }
+    if teardown_action != DISPATCH_TEARDOWN_ACTION_COMPLETE
+        || destroyed_status != 1
+        || root_absent_status != 1
+    {
+        return CALLBACK_FATAL;
+    }
+    CALLBACK_ALREADY
+}
+
 fn classify_teardown_status(status: u32) -> u32 {
     match status {
         DISPATCH_TEARDOWN_STATUS_COMPLETE => DISPATCH_TEARDOWN_ACTION_COMPLETE,
@@ -3707,6 +3726,103 @@ mod kernel {
     /// # Safety
     /// Lifecycle, adapter, root-set and referenced PagingInfo records remain live.
     #[no_mangle]
+    /// Run the complete FINALIZE_ROOT operation and verify terminal state.
+    ///
+    /// The bounded paging-space teardown executor performs one drain/finalize
+    /// step. Rust classifies COMPLETE/RETRY/FATAL, then confirms the space is
+    /// exactly DESTROYED and the target root is absent from the sealed inventory.
+    ///
+    /// # Safety
+    /// lifecycle, adapter, teardown context and referenced records must remain
+    /// resident and stable for the synchronous operation.
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_finalize_root(
+        lifecycle: u64,
+        adapter: u64,
+    ) -> u32 {
+        let extent_valid = |address: u64, size: u64, alignment: u64| {
+            address != 0
+                && alignment.is_power_of_two()
+                && address & (alignment - 1) == 0
+                && address.checked_add(size).is_some()
+        };
+        if !extent_valid(lifecycle, super::LIFE_SIZE, 16)
+            || !extent_valid(adapter, super::DISPATCH_ADAPTER_SIZE, 16)
+            || !super::ranges_disjoint(lifecycle, super::LIFE_SIZE, adapter, super::DISPATCH_ADAPTER_SIZE)
+        {
+            return super::CALLBACK_FATAL;
+        }
+
+        // SAFETY: lifecycle and adapter have complete aligned extents.
+        let (space_info, teardown_context) = unsafe {
+            (
+                super::r64(adapter + super::dispatch_adapter::SPACE_INFO),
+                super::r64(adapter + super::dispatch_adapter::TEARDOWN_CONTEXT),
+            )
+        };
+        if !extent_valid(space_info, super::SPACE_SIZE, 8)
+            || !extent_valid(teardown_context, super::DISPATCH_TEARDOWN_CONTEXT_SIZE, 8)
+            || !super::pairwise_disjoint(
+                &[
+                    (lifecycle, super::LIFE_SIZE),
+                    (adapter, super::DISPATCH_ADAPTER_SIZE),
+                    (space_info, super::SPACE_SIZE),
+                    (teardown_context, super::DISPATCH_TEARDOWN_CONTEXT_SIZE),
+                ],
+                super::STATUS_INVALID,
+            )
+            .is_ok()
+        {
+            return super::CALLBACK_FATAL;
+        }
+
+        // SAFETY: the adapter contains the trusted never-launched proof callback.
+        if unsafe { super::invoke_launch_state_proof(lifecycle, adapter) } != 1 {
+            return super::CALLBACK_FATAL;
+        }
+
+        // SAFETY: space_info is a complete aligned paging-space record.
+        let already_destroyed = unsafe {
+            super::r32(space_info + super::SPACE_FLAGS) & super::SPACE_FLAG_DESTROYED != 0
+        };
+        let teardown_action = if already_destroyed {
+            super::DISPATCH_TEARDOWN_ACTION_COMPLETE
+        } else {
+            // SAFETY: the teardown context has a complete aligned extent and
+            // remains stable while the bounded executor performs one step.
+            unsafe extern "sysv64" {
+                fn paging_space_teardown_step(context: u64) -> u32;
+            }
+            // SAFETY: the pointer and context ABI were validated above.
+            let raw_status = unsafe { paging_space_teardown_step(teardown_context) };
+            super::classify_teardown_status(raw_status)
+        };
+
+        if teardown_action == super::DISPATCH_TEARDOWN_ACTION_RETRY {
+            return super::CALLBACK_RETRY;
+        }
+        if teardown_action != super::DISPATCH_TEARDOWN_ACTION_COMPLETE {
+            return super::CALLBACK_FATAL;
+        }
+
+        // SAFETY: the space record was validated and the executor returned
+        // COMPLETE, or its terminal DESTROYED state was already observed.
+        let destroyed_status = unsafe { super::verify_destroyed_space_state(space_info) };
+        // SAFETY: the existing inventory validator checks every nested descriptor
+        // and proves that this lifecycle's root is no longer in the inventory.
+        let root_absent_status = if destroyed_status == 1 {
+            unsafe { super::verify_root_absent_from_inventory(lifecycle, adapter) }
+        } else {
+            0
+        };
+
+        super::finalize_dispatch_outcome(
+            teardown_action,
+            destroyed_status,
+            root_absent_status,
+        )
+    }
+
     pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_verify_root_absent_inventory(
         lifecycle: u64,
         adapter: u64,
@@ -5163,6 +5279,30 @@ mod tests {
 
 
 
+
+    #[test]
+    fn finalize_dispatch_outcome_accepts_only_destroyed_space_and_absent_root() {
+        assert_eq!(
+            finalize_dispatch_outcome(DISPATCH_TEARDOWN_ACTION_COMPLETE, 1, 1),
+            CALLBACK_ALREADY
+        );
+        assert_eq!(
+            finalize_dispatch_outcome(DISPATCH_TEARDOWN_ACTION_RETRY, 0, 0),
+            CALLBACK_RETRY
+        );
+        assert_eq!(
+            finalize_dispatch_outcome(DISPATCH_TEARDOWN_ACTION_FATAL, 1, 1),
+            CALLBACK_FATAL
+        );
+        assert_eq!(
+            finalize_dispatch_outcome(DISPATCH_TEARDOWN_ACTION_COMPLETE, 0, 1),
+            CALLBACK_FATAL
+        );
+        assert_eq!(
+            finalize_dispatch_outcome(DISPATCH_TEARDOWN_ACTION_COMPLETE, 1, 0),
+            CALLBACK_FATAL
+        );
+    }
 
     #[test]
     fn teardown_status_classifier_maps_complete_retry_and_fatal_states() {

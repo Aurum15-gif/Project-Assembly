@@ -255,46 +255,37 @@ class LifecycleDispatcherContracts(unittest.TestCase):
         self.assertIn("retire_dispatch_outcome_preserves_done_already_retry_and_fatal_paths", LIFECYCLE_RUST)
         self.assertIn("root_retire_failure_classifier_retries_only_locked_state", LIFECYCLE_RUST)
 
-    def test_finalization_uses_bounded_teardown_executor_not_direct_finalizer(self):
-        self.assertIn("call paging_space_teardown_step", FINALIZE)
-        self.assertIn("call ap_trampoline_resources_lifecycle_classify_teardown_status", FINALIZE)
-        self.assertNotIn("cmp eax, PAGING_TEARDOWN_STATUS_", FINALIZE)
-        self.assertIn("PAGING_TEARDOWN_STATUS_UNSUPPORTED", TEARDOWN_INC)
+    def test_finalization_teardown_and_status_policy_are_owned_by_rust(self):
+        self.assertEqual(FINALIZE.count("call ap_trampoline_resources_lifecycle_finalize_root"), 1)
+        self.assertNotIn("call paging_space_teardown_step", DISPATCH)
+        self.assertNotIn("call ap_trampoline_resources_lifecycle_classify_teardown_status", DISPATCH)
         self.assertNotIn("call paging_root_set_finalize_retired", DISPATCH)
-        self.assertIn("PAGING_SPACE_FLAG_DESTROYED", FINALIZE)
-        policy = LIFECYCLE_RUST.split("fn classify_teardown_status", 1)[1].split(
-            "fn destroyed_space_state_valid", 1
-        )[0]
-        for token in (
-            "DISPATCH_TEARDOWN_STATUS_COMPLETE",
-            "DISPATCH_TEARDOWN_STATUS_IN_PROGRESS",
-            "DISPATCH_TEARDOWN_STATUS_LOCKED",
-            "DISPATCH_TEARDOWN_STATUS_UNMAP",
-            "DISPATCH_TEARDOWN_STATUS_LEAKED",
-            "DISPATCH_TEARDOWN_STATUS_FINALIZE",
-            "DISPATCH_TEARDOWN_STATUS_RESIDUAL",
-            "DISPATCH_TEARDOWN_STATUS_UNSUPPORTED",
-        ):
-            self.assertIn(token, policy)
+        self.assertIn(
+            'pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_finalize_root',
+            LIFECYCLE_RUST,
+        )
+        self.assertIn("paging_space_teardown_step(teardown_context)", LIFECYCLE_RUST)
+        self.assertIn("classify_teardown_status(raw_status)", LIFECYCLE_RUST)
+        self.assertIn("finalize_dispatch_outcome_accepts_only_destroyed_space_and_absent_root", LIFECYCLE_RUST)
         self.assertIn("teardown_status_classifier_maps_complete_retry_and_fatal_states", LIFECYCLE_RUST)
 
     def test_destroyed_space_release_gate_is_owned_by_rust(self):
-        self.assertIn("call ap_trampoline_resources_lifecycle_verify_destroyed_space_state", FINALIZE)
+        self.assertIn("call ap_trampoline_resources_lifecycle_finalize_root", FINALIZE)
         self.assertIn("call ap_trampoline_resources_lifecycle_verify_destroyed_space_state", RELEASE)
-        self.assertIn("test dword [rdi + PAGING_SPACE_INFO.flags], PAGING_SPACE_FLAG_DESTROYED", FINALIZE)  # routing hint only
-        self.assertNotIn("PAGING_SPACE_INFO.mapping_count], 0", FINALIZE)
-        self.assertNotIn("PAGING_SPACE_INFO.table_page_release_failures], 0", FINALIZE)
+        self.assertNotIn("test dword [rdi + PAGING_SPACE_INFO.flags], PAGING_SPACE_FLAG_DESTROYED", FINALIZE)
         self.assertIn("pub unsafe fn verify_destroyed_space_state", LIFECYCLE_RUST)
         self.assertIn("destroyed_space_state_accepts_only_exact_terminal_record", LIFECYCLE_RUST)
+        self.assertIn("verify_destroyed_space_state(space_info)", LIFECYCLE_RUST)
 
     def test_root_is_removed_from_inventory_before_any_data_page_release(self):
         self.assertLess(DISPATCH.index(".life_dispatch_finalize:"), DISPATCH.index(".life_dispatch_release_local:"))
-        self.assertIn("call ap_trampoline_resources_lifecycle_verify_root_absent_inventory", FINALIZE)
+        self.assertIn("call ap_trampoline_resources_lifecycle_finalize_root", FINALIZE)
+        self.assertNotIn("call ap_trampoline_resources_lifecycle_verify_root_absent_inventory", FINALIZE)
         self.assertIn("call ap_trampoline_resources_lifecycle_verify_root_absent_inventory", RELEASE)
         self.assertNotIn(".life_dispatch_root_absent_scan:", FINALIZE)
         self.assertNotIn(".life_dispatch_release_root_scan:", RELEASE)
         self.assertIn("call paging_root_set_validate_locked", RELEASE)
-        self.assertIn("PAGING_SPACE_FLAG_DESTROYED", FINALIZE)
+        self.assertIn("verify_root_absent_from_inventory(lifecycle, adapter)", LIFECYCLE_RUST)
         self.assertIn("root_absence_check_accepts_inventory_without_target_root", LIFECYCLE_RUST)
         self.assertIn("root_absence_check_rejects_bad_header_storage_and_descriptor_pointers", LIFECYCLE_RUST)
 

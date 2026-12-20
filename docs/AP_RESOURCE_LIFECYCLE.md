@@ -170,10 +170,12 @@ Teardown then advances in reverse acquisition order:
 2. `UNMAP_CPU_LOCAL` — call the one-page unmap backend for each CPU-local page
    in descending page-index order.
 3. `UNMAP_STACK` — unmap stack pages in descending page-index order.
-4. `FINALIZE_ROOT` — drain any remaining root-owned mappings, then call
-   `paging_root_set_finalize_retired`. It must prove the mapping ledger empty,
-   all root entries empty, and SMP reclamation quiescence; it removes the
-   root-scoped guard reservation as part of finalization.
+4. `FINALIZE_ROOT` — Rust resumes the bounded
+   `paging_space_teardown_step` executor and classifies COMPLETE, RETRY or
+   fatal outcomes. It accepts DONE/ALREADY only after the space is exactly
+   DESTROYED and the target root is absent from the sealed inventory. The
+   executor's finalizer proves the mapping ledger and root entries empty,
+   checks SMP reclamation quiescence, and removes the root-scoped guard.
 5. `RELEASE_CPU_LOCAL` — return the complete CPU-local physical extent to the
    allocator.
 6. `RELEASE_STACK` — return the stack extent last. The record is marked
