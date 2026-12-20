@@ -5935,14 +5935,14 @@ mod tests {
             allocator_generation: 1,
             ..BootMapInstallInfoView::default()
         };
-        let direct_context = DirectMapInstallContext {
+        let mut direct_context = DirectMapInstallContext {
             target_paging_info: &paging as *const PagingInfo as u64,
             page_allocator_info: &allocator as *const PageAllocatorInfo as u64,
             install_info: &mut direct_install as *mut DirectMapInstallInfo as u64,
             flags: TRANSITION_DIRECT_CONTEXT_VALID,
             ..DirectMapInstallContext::default()
         };
-        let boot_context = BootMapContextView {
+        let mut boot_context = BootMapContextView {
             target_paging_info: &paging as *const PagingInfo as u64,
             page_allocator_info: &allocator as *const PageAllocatorInfo as u64,
             install_info: &mut boot_install as *mut BootMapInstallInfoView as u64,
@@ -6072,6 +6072,17 @@ mod tests {
         boot_install.root_physical = paging.root_physical;
 
         reset(&mut build_info);
+        boot_context.install_info = 0;
+        platform = FakeInactiveBuildPlatform::default();
+        assert_eq!(
+            unsafe { inactive_build_inner(&mut platform, context_address) },
+            ADDRESS_SPACE_BUILD_ERROR_PARTIAL
+        );
+        assert_eq!(platform.calls, [1, 2, 3, 4]);
+        assert_ne!(build_info.flags & ADDRESS_SPACE_BUILD_FLAG_FAILED, 0);
+        boot_context.install_info = &mut boot_install as *mut BootMapInstallInfoView as u64;
+
+        reset(&mut build_info);
         direct_install.flags = 0;
         platform = FakeInactiveBuildPlatform::default();
         assert_eq!(
@@ -6080,6 +6091,17 @@ mod tests {
         );
         assert_ne!(build_info.flags & ADDRESS_SPACE_BUILD_FLAG_DIRECT_OK, 0);
         direct_install.flags = DIRECT_MAP_INSTALL_INFO_VALID | DIRECT_MAP_INSTALL_INFO_BUILT_INACTIVE;
+
+        reset(&mut build_info);
+        direct_context.install_info = 0;
+        platform = FakeInactiveBuildPlatform::default();
+        assert_eq!(
+            unsafe { inactive_build_inner(&mut platform, context_address) },
+            ADDRESS_SPACE_BUILD_ERROR_PARTIAL
+        );
+        assert_eq!(platform.calls, [1, 2]);
+        assert_ne!(build_info.flags & ADDRESS_SPACE_BUILD_FLAG_FAILED, 0);
+        direct_context.install_info = &mut direct_install as *mut DirectMapInstallInfo as u64;
 
         reset(&mut build_info);
         platform = FakeInactiveBuildPlatform {
