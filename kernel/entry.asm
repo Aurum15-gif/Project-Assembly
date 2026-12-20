@@ -74,6 +74,7 @@ EXTERN ext4_read_cache_tags
 EXTERN nvme_submit_and_poll
 EXTERN nvme_io_write_lba_fua
 EXTERN ext4_inode_map_block
+EXTERN ext4_inode_first_block
 EXTERN ext4_validate_fd_directory
 EXTERN kernel_init_parse_script
 EXTERN kernel_random_qword
@@ -7754,25 +7755,8 @@ ext4_load_inode:
 
 ; ext4_inode_map_block(RDI=inode, RSI=logical block, RBX=NVMe BAR0).
 ; The BSP owns the NVMe queue and the mapper scratch page during boot.
-; ext4_inode_first_block(RAX=inode) -> RAX=physical block of logical block 0.
-; This bootstrap helper requires a mapped block, so holes and mapper errors
-; both fail closed as zero. General callers use ext4_inode_map_block
-; directly and distinguish zero (hole) from -1 (corrupt/unsupported).
-ext4_inode_first_block:
-    test rax, rax
-    jz .first_fail
-    mov rdi, rax
-    xor esi, esi
-    sub rsp, 8                                  ; align the nested call
-    call ext4_inode_map_block
-    add rsp, 8
-    test rax, rax
-    jle .first_fail
-    ret
-.first_fail:
-    xor eax, eax
-    ret
-
+; ext4_inode_first_block(RDI=inode) -> RAX=physical block of logical block 0.
+; The bootstrap helper is implemented in Rust and maps holes/errors to zero.
 ; The paging lock covers claims and alias proofs only. The BSP is still
 ; alone during all NVMe reads. Retain the claim for the lifetime of the
 ; snapshot, independently of the user image's access registry.
@@ -8514,6 +8498,7 @@ ext4_read_hello:
     cmp ecx, [rel ext4_block_size]
     ja .hello_fail_8
     mov [rel ext4_file_size], ecx
+    mov rdi, rax
     call ext4_inode_first_block
     test rax, rax
     jz .hello_fail_8
