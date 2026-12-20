@@ -6,6 +6,16 @@ two sectors are boot padding. The kernel performs a write/readback test there
 and overwrites the data of `/hello.txt` in place without changing its size.
 Use disposable test images.
 
+The polled driver owns 16 submission and completion slots. Each command
+uses one aligned 4 KiB DMA page and at most eight 512-byte sectors. After
+the four bootstrap commands, both indices start at slot 4 with phase 1
+and command ID 8. A completion transfers ownership when its phase matches.
+The driver checks the ID and status from that same DW3 snapshot, then
+advances the completion head even on a controller error. A timeout leaves
+the head and phase unchanged. Writes invalidate all four clean cache tags
+and the descriptor cache before the submission doorbell, including writes
+whose final status is unknown.
+
 ## Geometry and features
 
 - Identify Namespace must describe an active namespace with 512-byte sectors,

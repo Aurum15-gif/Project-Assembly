@@ -153,6 +153,10 @@ installed boot-continuity page, every installed direct-map leaf,
 allocator/root-set/paging/cache snapshots before activation, and verified
 root registration with a final allocator-generation seal.
 
+NVMe command submission, bounded completion polling, queue-1 reads and
+writes including Force Unit Access, ext4 block-to-LBA conversion and cache
+invalidation are Rust.
+
 GOP framebuffer validation, the boot screen clear and the fixed startup
 banner rasterizer are Rust.
 
@@ -169,7 +173,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 23,066 |
+| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 22,884 |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 
