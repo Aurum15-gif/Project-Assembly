@@ -78,6 +78,359 @@ extern "sysv64" {
     fn cache_policy_range_is_wb(info: u64, base: u64, length: u64) -> u32;
 }
 
+
+
+const PAGE_ACCESS_MAX_MAPPINGS: u32 = 256;
+const PAGE_OWNER_PAGE_TABLE: u32 = 2;
+const PAGE_OWNER_GENERIC: u32 = 5;
+const PAGE_ALLOCATOR_TABLE_COOKIE_VALID: u32 = 1;
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct AllocatorRootSmokeContext {
+    allocator_info: u64,
+    page_access_info: u64,
+    active_paging_info: u64,
+    resolver_cookie: u64,
+    cache_policy_info: u64,
+    root_set: u64,
+    target_paging_info: u64,
+    root_descriptor: u64,
+    space_info: u64,
+    space_context: u64,
+    mapping_storage: u64,
+    mapping_capacity: u32,
+    flags: u32,
+    reserved: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct PageAllocatorInfo {
+    flags: u32,
+    last_error: u32,
+    free_range_count: u32,
+    free_range_capacity: u32,
+    owner_count: u32,
+    owner_capacity: u32,
+    total_pages: u64,
+    free_pages: u64,
+    owned_pages: u64,
+    free_ranges_pointer: u64,
+    owners_pointer: u64,
+    generation: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct PagingInfo {
+    flags: u32,
+    last_error: u32,
+    cr0: u64,
+    cr3_raw: u64,
+    root_physical: u64,
+    cr4: u64,
+    efer: u64,
+    physical_address_bits: u32,
+    virtual_address_bits: u32,
+    level_count: u32,
+    reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct PageAccessInfo {
+    flags: u32,
+    last_error: u32,
+    mapping_count: u32,
+    mapping_capacity: u32,
+    mappings_pointer: u64,
+    allocator_generation: u64,
+    virtual_address_bits: u32,
+    reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct PageAllocatorTableCookie {
+    allocator_info: u64,
+    table_pages_pointer: u64,
+    table_capacity: u32,
+    table_count: u32,
+    flags: u32,
+    reserved: u32,
+}
+
+const _: () = {
+    assert!(core::mem::size_of::<AllocatorRootSmokeContext>() == 104);
+    assert!(core::mem::size_of::<PageAllocatorInfo>() == 72);
+    assert!(core::mem::size_of::<PagingInfo>() == 64);
+    assert!(core::mem::size_of::<PageAccessInfo>() == 40);
+    assert!(core::mem::size_of::<PageAllocatorTableCookie>() == 32);
+};
+
+extern "sysv64" {
+    fn page_access_init(
+        access_info: u64,
+        mappings: u64,
+        capacity: u32,
+        allocator: u64,
+        virtual_address_bits: u32,
+    ) -> u32;
+    fn page_access_register_verified(
+        access_info: u64,
+        allocator: u64,
+        virtual_address: u64,
+        physical_address: u64,
+        page_count: u64,
+        owner: u32,
+    ) -> u32;
+}
+
+/// Rebuild the page-access registry after the inactive mapping smoke.
+///
+/// RDI=PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT *, RSI=PAGE_ALLOCATOR_ALIAS_CONTEXT *,
+/// RDX=data physical base, RCX=table-allocation journal (nullable), R8=reserved,
+/// R9=data page count. Every registered physical extent is independently
+/// checked through the active identity-map/WB resolver before publication.
+///
+/// # Safety
+/// All context records, allocator ledgers, page-access storage, table journal,
+/// page tables and cache-policy state must remain resident and stable. The
+/// caller serializes allocator and registry mutations and owns the registry.
+#[no_mangle]
+pub unsafe extern "sysv64" fn page_allocator_mapping_refresh_access(
+    root_context: u64,
+    alias_context: u64,
+    data_base: u64,
+    table_cookie: u64,
+    _reserved: u64,
+    data_page_count: u64,
+) -> u32 {
+    if !readable_record(
+        root_context,
+        core::mem::size_of::<AllocatorRootSmokeContext>(),
+        8,
+    ) || !readable_record(
+        alias_context,
+        core::mem::size_of::<AliasContext>(),
+        8,
+    ) {
+        return 0;
+    }
+
+    // SAFETY: both context extents were checked for alignment and overflow.
+    let root = unsafe {
+        core::ptr::read(root_context as *const AllocatorRootSmokeContext)
+    };
+    if !readable_record(
+        root.allocator_info,
+        core::mem::size_of::<PageAllocatorInfo>(),
+        8,
+    ) || !readable_record(
+        root.page_access_info,
+        core::mem::size_of::<PageAccessInfo>(),
+        8,
+    ) || !readable_record(
+        root.active_paging_info,
+        core::mem::size_of::<PagingInfo>(),
+        8,
+    ) || !readable_record(
+        root.target_paging_info,
+        core::mem::size_of::<PagingInfo>(),
+        8,
+    ) {
+        return 0;
+    }
+
+    // SAFETY: all four referenced records are pinned by the callback contract.
+    let allocator = unsafe {
+        core::ptr::read(root.allocator_info as *const PageAllocatorInfo)
+    };
+    let access = unsafe {
+        core::ptr::read(root.page_access_info as *const PageAccessInfo)
+    };
+    let active_paging = unsafe {
+        core::ptr::read(root.active_paging_info as *const PagingInfo)
+    };
+    let target_paging = unsafe {
+        core::ptr::read(root.target_paging_info as *const PagingInfo)
+    };
+    if allocator.flags != 1
+        || allocator.generation == 0
+        || access.mappings_pointer == 0
+        || access.mappings_pointer & 7 != 0
+        || access.mapping_capacity == 0
+        || access.mapping_capacity > PAGE_ACCESS_MAX_MAPPINGS
+        || active_paging.flags & PAGING_FLAG_VALID == 0
+        || !matches!(active_paging.virtual_address_bits, 48 | 57)
+        || target_paging.root_physical == 0
+        || target_paging.root_physical & (PAGE_SIZE - 1) != 0
+    {
+        return 0;
+    }
+
+    // SAFETY: the caller supplies a writable page-access header and mapping
+    // table. page_access_init revalidates both spans and the allocator header.
+    if unsafe {
+        page_access_init(
+            root.page_access_info,
+            access.mappings_pointer,
+            access.mapping_capacity,
+            root.allocator_info,
+            active_paging.virtual_address_bits,
+        )
+    } != 1
+    {
+        return 0;
+    }
+
+    let root_page = target_paging.root_physical;
+    // SAFETY: alias resolver verifies the complete active-root identity mapping
+    // and WB policy before its identity alias is registered.
+    let root_alias = unsafe {
+        page_allocator_mapping_resolve_writable_alias(root_page, alias_context)
+    };
+    if root_alias != root_page
+        || unsafe {
+            page_access_register_verified(
+                root.page_access_info,
+                root.allocator_info,
+                root_alias,
+                root_page,
+                1,
+                PAGE_OWNER_PAGE_TABLE,
+            )
+        } != 1
+    {
+        return 0;
+    }
+
+    let data_pages = if data_base == 0 {
+        0
+    } else {
+        if data_page_count == 0 || data_page_count > u64::from(PAGE_ACCESS_MAX_MAPPINGS) {
+            return 0;
+        }
+        let Some(data_bytes) = data_page_count.checked_mul(PAGE_SIZE) else {
+            return 0;
+        };
+        if data_base & (PAGE_SIZE - 1) != 0
+            || data_base.checked_add(data_bytes).is_none()
+        {
+            return 0;
+        }
+        data_page_count
+    };
+
+    for index in 0..data_pages {
+        let Some(offset) = index.checked_mul(PAGE_SIZE) else {
+            return 0;
+        };
+        let Some(physical) = data_base.checked_add(offset) else {
+            return 0;
+        };
+        // SAFETY: each page is independently checked as a writable,
+        // supervisor identity alias with effective WB cache policy.
+        let alias = unsafe {
+            page_allocator_mapping_resolve_writable_alias(physical, alias_context)
+        };
+        if alias != physical
+            || unsafe {
+                page_access_register_verified(
+                    root.page_access_info,
+                    root.allocator_info,
+                    alias,
+                    physical,
+                    1,
+                    PAGE_OWNER_GENERIC,
+                )
+            } != 1
+        {
+            return 0;
+        }
+    }
+
+    let mut table_count = 0u32;
+    if table_cookie != 0 {
+        if !readable_record(
+            table_cookie,
+            core::mem::size_of::<PageAllocatorTableCookie>(),
+            8,
+        ) {
+            return 0;
+        }
+        // SAFETY: the table-allocation journal header is a validated record.
+        let cookie = unsafe {
+            core::ptr::read(table_cookie as *const PageAllocatorTableCookie)
+        };
+        if cookie.flags != PAGE_ALLOCATOR_TABLE_COOKIE_VALID
+            || cookie.reserved != 0
+            || cookie.table_count > cookie.table_capacity
+            || cookie.table_count > PAGE_ACCESS_MAX_MAPPINGS
+        {
+            return 0;
+        }
+        table_count = cookie.table_count;
+        if table_count != 0 {
+            if !readable_record(
+                cookie.table_pages_pointer,
+                (table_count as usize) * core::mem::size_of::<u64>(),
+                8,
+            ) {
+                return 0;
+            }
+            for index in 0..table_count {
+                // SAFETY: the count-bounded pointer array has been checked.
+                let physical = unsafe {
+                    core::ptr::read(
+                        (cookie.table_pages_pointer as *const u64).add(index as usize)
+                    )
+                };
+                if physical == 0 || physical & (PAGE_SIZE - 1) != 0 {
+                    return 0;
+                }
+                // SAFETY: independently validate the page-table page's identity alias.
+                let alias = unsafe {
+                    page_allocator_mapping_resolve_writable_alias(physical, alias_context)
+                };
+                if alias != physical
+                    || unsafe {
+                        page_access_register_verified(
+                            root.page_access_info,
+                            root.allocator_info,
+                            alias,
+                            physical,
+                            1,
+                            PAGE_OWNER_PAGE_TABLE,
+                        )
+                    } != 1
+                {
+                    return 0;
+                }
+            }
+        }
+    }
+
+    let expected = match table_count.checked_add(1)
+        .and_then(|count| count.checked_add(data_pages as u32))
+    {
+        Some(value) => value,
+        None => return 0,
+    };
+    // SAFETY: initialization and every registration wrote the validated
+    // PAGE_ACCESS_INFO header in caller-owned storage.
+    let result = unsafe {
+        core::ptr::read(root.page_access_info as *const PageAccessInfo)
+    };
+    if result.mapping_count != expected
+        || result.allocator_generation != allocator.generation
+    {
+        return 0;
+    }
+    1
+}
+
 /// Resolve a physical page through the active root's inherited identity map.
 ///
 /// The walk is constrained to the supplied UEFI resolver cookie and must
