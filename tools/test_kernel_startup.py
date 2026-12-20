@@ -8,6 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / "kernel" / "entry.asm").read_text(encoding="utf-8")
+SCHEDULER_RUST = (ROOT / "kernel" / "rust" / "src" / "scheduler.rs").read_text(encoding="utf-8")
 SERIAL_RUST = (ROOT / "kernel" / "rust" / "src" / "serial.rs").read_text(encoding="utf-8")
 PROCESS_MAP_RUST = (ROOT / "kernel" / "rust" / "src" / "elf64" / "process_map.rs").read_text(encoding="utf-8")
 EXIT_RETURN_RUST = (ROOT / "kernel" / "rust" / "src" / "elf64" / "process_map" / "exit_return.rs").read_text(encoding="utf-8")
@@ -669,15 +670,18 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("call direct_map_resolve_table", post_handoff)
 
     def test_kernel_idle_marker_follows_scheduler_ready_marker(self) -> None:
-        idle = SOURCE.split("kernel_idle:", 1)[1].split("kernel_halt:", 1)[0]
-        self.assertNotIn("serial_kernel_idle", idle)
-        report = SOURCE.split("kernel_scheduler_report_ready:", 1)[1].split(
-            "ap_entry:", 1
+        report = SCHEDULER_RUST.split("fn report_ready()", 1)[1].split(
+            "\n    }", 1
         )[0]
-        self.assertIn("lea rdi, [rel serial_scheduler_ready]", report)
-        self.assertIn("lea rdi, [rel serial_kernel_idle]", report)
-        self.assertLess(report.index("serial_scheduler_ready"), report.index("serial_kernel_idle"))
-        self.assertEqual(report.count("call arch_serial_write"), 2)
+        self.assertIn("BSP_SCHEDULER_READY_MESSAGE", report)
+        self.assertIn("BSP_KERNEL_IDLE_MESSAGE", report)
+        self.assertLess(
+            report.index("BSP_SCHEDULER_READY_MESSAGE"),
+            report.index("BSP_KERNEL_IDLE_MESSAGE"),
+        )
+        self.assertEqual(report.count("arch_serial_write("), 2)
+        self.assertIn("report_ready();", SCHEDULER_RUST)
+        self.assertNotIn("kernel_scheduler_report_ready:", SOURCE)
 
 
 if __name__ == "__main__":
