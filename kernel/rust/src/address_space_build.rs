@@ -3406,6 +3406,12 @@ mod tests {
         precondition_fault_path_status: u32,
         precondition_fault_path_calls: u32,
         precondition_allocator_mutation: u64,
+        seal_boot_status: u32,
+        seal_direct_status: u32,
+        seal_register_status: u32,
+        seal_boot_calls: u32,
+        seal_direct_calls: u32,
+        seal_register_calls: u32,
     }
 
     impl FakeTransitionRangePlatform {
@@ -3449,6 +3455,12 @@ mod tests {
                 precondition_fault_path_status: 0,
                 precondition_fault_path_calls: 0,
                 precondition_allocator_mutation: 0,
+                seal_boot_status: 0,
+                seal_direct_status: 0,
+                seal_register_status: 0,
+                seal_boot_calls: 0,
+                seal_direct_calls: 0,
+                seal_register_calls: 0,
             }
         }
     }
@@ -3575,6 +3587,49 @@ mod tests {
         }
     }
 
+    impl AddressSpaceSealPlatform for FakeTransitionRangePlatform {
+        fn verify_boot_mappings(&mut self, _context: u64) -> u32 {
+            self.seal_boot_calls += 1;
+            self.seal_boot_status
+        }
+
+        fn verify_direct_mappings(&mut self, _context: u64) -> u32 {
+            self.seal_direct_calls += 1;
+            self.seal_direct_status
+        }
+
+        fn register_inactive_root(&mut self, root_set: u64, descriptor: u64) -> u32 {
+            self.seal_register_calls += 1;
+            if self.seal_register_status != 0 {
+                return self.seal_register_status;
+            }
+            // SAFETY: The seal fixture supplies a valid, exclusively held
+            // root-set record and a writable descriptor array with spare capacity.
+            unsafe {
+                let set = &mut *(root_set as *mut PagingRootSetInfo);
+                if set.count >= set.capacity {
+                    return ADDRESS_SPACE_BUILD_ERROR_ROOT_REGISTRY;
+                }
+                let Some(byte_offset) = u64::from(set.count)
+                    .checked_mul(core::mem::size_of::<PagingRootDescriptor>() as u64)
+                else {
+                    return ADDRESS_SPACE_BUILD_ERROR_ROOT_REGISTRY;
+                };
+                let Some(destination) = set.roots_pointer.checked_add(byte_offset) else {
+                    return ADDRESS_SPACE_BUILD_ERROR_ROOT_REGISTRY;
+                };
+                core::ptr::copy_nonoverlapping(
+                    descriptor as *const PagingRootDescriptor,
+                    destination as *mut PagingRootDescriptor,
+                    1,
+                );
+                set.count += 1;
+                set.generation = set.generation.wrapping_add(1);
+            }
+            0
+        }
+    }
+
     fn request(base: u64, length: u64, policy_flags: u32) -> TransitionRangeRequest {
         TransitionRangeRequest {
             paging_info: 0x1000,
@@ -3678,6 +3733,165 @@ mod tests {
 
     #[repr(align(8))]
     struct AlignedPreconditionContext(AddressSpaceBuildContext);
+
+    #[repr(align(8))]
+    struct AlignedSealContext(AddressSpaceBuildContext);
+
+    #[test]
+    fn address_space_seal_rewalks_both_maps_registers_root_and_publishes_generation() {
+        let _guard = TEST_TRANSITION_RANGE_LOCK.lock().unwrap();
+        let target = PagingInfo {
+            flags: PAGING_FLAG_VALID,
+            root_physical: 0x1000,
+            physical_address_bits: 48,
+            virtual_address_bits: 48,
+            level_count: 4,
+            ..PagingInfo::default()
+        };
+        let mut space_info = PagingSpaceInfo {
+            flags: PAGING_SPACE_FLAG_VALID,
+            root_physical: target.root_physical,
+            mapping_count: 1,
+            ..PagingSpaceInfo::default()
+        };
+        let space_context = PagingSpaceContext {
+            target_paging_info: &target as *const PagingInfo as u64,
+            table_resolver: 0x3000,
+            resolver_cookie: 0x4000,
+            table_owner_validator: 0x5000,
+            table_owner_cookie: 0x6000,
+            flags: PAGING_SPACE_CONTEXT_VALID,
+            ..PagingSpaceContext::default()
+        };
+        let mut allocator = PageAllocatorInfo {
+            flags: TRANSITION_ALLOCATOR_VALID,
+            total_pages: 1000,
+            free_pages: 500,
+            owned_pages: 500,
+            generation: 6,
+            ..PageAllocatorInfo::default()
+        };
+        let mut direct_install = DirectMapInstallInfo {
+            flags: DIRECT_MAP_INSTALL_INFO_VALID | DIRECT_MAP_INSTALL_INFO_BUILT_INACTIVE,
+            root_physical: target.root_physical,
+            expected_4k_leaves: 2,
+            committed_4k_leaves: 2,
+            committed_bytes: 2 * PAGE_SIZE,
+            allocator_generation: 4,
+            ..DirectMapInstallInfo::default()
+        };
+        let direct_context = DirectMapInstallContext {
+            target_paging_info: &target as *const PagingInfo as u64,
+            page_allocator_info: &mut allocator as *mut PageAllocatorInfo as u64,
+            install_info: &mut direct_install as *mut DirectMapInstallInfo as u64,
+            flags: TRANSITION_DIRECT_CONTEXT_VALID,
+            ..DirectMapInstallContext::default()
+        };
+        let mut boot_install = BootMapInstallInfoView {
+            flags: TRANSITION_BOOT_INSTALL_VALID | TRANSITION_BOOT_INSTALL_BUILT_INACTIVE,
+            root_physical: target.root_physical,
+            expected_pages: 2,
+            committed_pages: 2,
+            committed_bytes: 2 * PAGE_SIZE,
+            allocator_generation: 4,
+            ..BootMapInstallInfoView::default()
+        };
+        let boot_context = BootMapContextView {
+            target_paging_info: &target as *const PagingInfo as u64,
+            page_allocator_info: &allocator as *const PageAllocatorInfo as u64,
+            install_info: &mut boot_install as *mut BootMapInstallInfoView as u64,
+            flags: TRANSITION_BOOT_CONTEXT_VALID,
+            ..BootMapContextView::default()
+        };
+        let mut root_entries = [PagingRootDescriptor::default(); 4];
+        let mut root_set = PagingRootSetInfo {
+            flags: TRANSITION_ROOT_SET_FLAGS,
+            capacity: 4,
+            generation: 2,
+            roots_pointer: root_entries.as_mut_ptr() as u64,
+            ..PagingRootSetInfo::default()
+        };
+        let mut descriptor_scratch = PagingRootDescriptor::default();
+        let mut build_info = AddressSpaceBuildInfo {
+            flags: ADDRESS_SPACE_BUILD_FLAG_VALID
+                | ADDRESS_SPACE_BUILD_FLAG_STARTED
+                | ADDRESS_SPACE_BUILD_FLAG_DIRECT_OK
+                | ADDRESS_SPACE_BUILD_FLAG_BOOT_OK
+                | ADDRESS_SPACE_BUILD_FLAG_LEDGER_OK,
+            root_physical: target.root_physical,
+            ..AddressSpaceBuildInfo::default()
+        };
+        let context = AlignedSealContext(AddressSpaceBuildContext {
+            direct_map_context: &direct_context as *const DirectMapInstallContext as u64,
+            boot_map_context: &boot_context as *const BootMapContextView as u64,
+            build_info: &mut build_info as *mut AddressSpaceBuildInfo as u64,
+            flags: TRANSITION_BUILD_CONTEXT_VALID,
+            paging_space_info: &mut space_info as *mut PagingSpaceInfo as u64,
+            paging_space_context: &space_context as *const PagingSpaceContext as u64,
+            root_set: &mut root_set as *mut PagingRootSetInfo as u64,
+            root_descriptor: &mut descriptor_scratch as *mut PagingRootDescriptor as u64,
+            ..AddressSpaceBuildContext::default()
+        });
+        let context_address = &context.0 as *const AddressSpaceBuildContext as u64;
+        let mut platform = FakeTransitionRangePlatform::good();
+
+        assert_eq!(unsafe { seal_address_space_inner(&mut platform, context_address) }, 0);
+        assert_eq!(platform.seal_boot_calls, 1);
+        assert_eq!(platform.seal_direct_calls, 1);
+        assert_eq!(platform.seal_register_calls, 1);
+        assert_eq!(root_set.count, 1);
+        assert_eq!(root_set.generation, 3);
+        assert_eq!(build_info.sealed_generation, allocator.generation);
+        assert_ne!(build_info.flags & ADDRESS_SPACE_BUILD_FLAG_SEALED, 0);
+        assert_eq!(root_entries[0].paging_info, &target as *const PagingInfo as u64);
+        assert_eq!(root_entries[0].table_resolver, space_context.table_resolver);
+        assert_eq!(root_entries[0].resolver_cookie, space_context.resolver_cookie);
+        assert_eq!(root_entries[0].table_owner_validator, space_context.table_owner_validator);
+        assert_eq!(root_entries[0].owner_cookie, space_context.table_owner_cookie);
+        assert_eq!(
+            root_entries[0].flags,
+            TRANSITION_ROOT_FLAG_VALID | TRANSITION_ROOT_FLAG_INACTIVE
+        );
+
+        // Existing registration is reused only when every ownership field matches.
+        build_info.flags &= !ADDRESS_SPACE_BUILD_FLAG_SEALED;
+        build_info.sealed_generation = 0;
+        platform.seal_register_calls = 0;
+        assert_eq!(unsafe { seal_address_space_inner(&mut platform, context_address) }, 0);
+        assert_eq!(platform.seal_register_calls, 0);
+        assert_eq!(root_set.count, 1);
+
+        build_info.flags &= !ADDRESS_SPACE_BUILD_FLAG_SEALED;
+        build_info.sealed_generation = 0;
+        root_entries[0].owner_cookie ^= 1;
+        assert_eq!(
+            unsafe { seal_address_space_inner(&mut platform, context_address) },
+            ADDRESS_SPACE_BUILD_ERROR_ROOT_REGISTRY
+        );
+        assert_eq!(build_info.last_error, ADDRESS_SPACE_BUILD_ERROR_ROOT_REGISTRY);
+
+        root_entries[0].owner_cookie = space_context.table_owner_cookie;
+        build_info.flags &= !ADDRESS_SPACE_BUILD_FLAG_SEALED;
+        build_info.sealed_generation = 0;
+        platform.seal_boot_status = ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        assert_eq!(
+            unsafe { seal_address_space_inner(&mut platform, context_address) },
+            ADDRESS_SPACE_BUILD_ERROR_VERIFY
+        );
+        assert_eq!(platform.seal_direct_calls, 3);
+        assert_eq!(build_info.last_error, ADDRESS_SPACE_BUILD_ERROR_VERIFY);
+
+        platform.seal_boot_status = 0;
+        build_info.flags &= !ADDRESS_SPACE_BUILD_FLAG_SEALED;
+        build_info.sealed_generation = 0;
+        platform.seal_direct_status = ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        let prior_registers = platform.seal_register_calls;
+        assert_eq!(
+            unsafe { seal_address_space_inner(&mut platform, context_address) },
+            ADDRESS_SPACE_BUILD_ERROR_VERIFY
+        );
+        assert_eq!(platform.seal_register_calls, prior_registers);
+    }
 
     #[test]
     fn transition_preconditions_snapshot_and_revalidate_all_shared_metadata() {
