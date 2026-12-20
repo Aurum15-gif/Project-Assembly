@@ -1083,11 +1083,14 @@ def test_rust_writable_identity_alias_resolver() -> None:
     context.resolver_cookie = 0
     assert resolver(physical, context_address) == 0
     context.resolver_cookie = cookie_address
+    assert resolver(physical, context_address + 1) == 0
     cookie.paging_info = 0x1000
     assert resolver(physical, context_address) == 0
     cookie.paging_info = paging_address
 
     context.cache_policy_info = 0
+    assert resolver(physical, context_address) == 0
+    context.cache_policy_info = cache_address + 1
     assert resolver(physical, context_address) == 0
     context.cache_policy_info = cache_address
 
@@ -1110,7 +1113,7 @@ def test_rust_writable_identity_alias_resolver() -> None:
 
     configure_walk(flags=0x1)
     assert resolver(physical, context_address) == 0
-    configure_walk(flags=0x5)
+    configure_walk(flags=0x7)
     assert resolver(physical, context_address) == 0
     configure_walk(flags=0x3, size=0x200000, leaf=1)
     assert resolver(physical, context_address) == physical
