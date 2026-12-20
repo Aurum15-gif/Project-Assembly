@@ -1989,6 +1989,47 @@ fn dispatch_lock_flag_is_set(flag: u64) -> bool {
     flag != 0
 }
 
+/// Acquire the shared paging mutation lock only when interrupts are disabled.
+#[cfg(not(test))]
+unsafe fn try_acquire_global_mutation_lock() -> u32 {
+    let rflags: u64;
+    // SAFETY: pushfq/pop read RFLAGS and balance the temporary stack use.
+    unsafe {
+        core::arch::asm!(
+            "pushfq",
+            "pop {}",
+            out(reg) rflags,
+        );
+    }
+    if !dispatch_interrupts_disabled(rflags) {
+        return 0;
+    }
+
+    // SAFETY: this is the existing BSP/IF=0 global mutation-lock API.
+    unsafe {
+        extern "sysv64" {
+            fn paging_global_lock_try_acquire() -> u32;
+        }
+        u32::from(paging_global_lock_try_acquire() != 0)
+    }
+}
+
+/// Release the shared mutation lock only when the caller reports ownership.
+#[cfg(not(test))]
+unsafe fn release_global_mutation_lock_if_owned(owned: u32) -> u32 {
+    if !dispatch_lock_flag_is_set(u64::from(owned)) {
+        return 0;
+    }
+    // SAFETY: callers set the ownership flag only after successful acquisition.
+    unsafe {
+        extern "sysv64" {
+            fn paging_global_lock_release();
+        }
+        paging_global_lock_release();
+    }
+    1
+}
+
 /// Acquire the shared paging mutation lock and publish ownership in the caller
 /// supplied dispatcher stack slot.
 ///
@@ -2003,26 +2044,9 @@ pub unsafe fn dispatch_try_acquire_lock(lock_flag_address: u64) -> u32 {
         return 0;
     }
 
-    let rflags: u64;
-    // SAFETY: pushfq/pop read RFLAGS and balance the temporary stack use.
+    // SAFETY: the stack slot is writable and fully checked above.
     unsafe {
-        core::arch::asm!(
-            "pushfq",
-            "pop {}",
-            out(reg) rflags,
-        );
-    }
-    if !dispatch_interrupts_disabled(rflags) {
-        return 0;
-    }
-
-    // SAFETY: this is the existing BSP/IF=0 lock API; ownership is published
-    // only after its successful acquisition result.
-    unsafe {
-        extern "sysv64" {
-            fn paging_global_lock_try_acquire() -> u32;
-        }
-        if paging_global_lock_try_acquire() == 0 {
+        if try_acquire_global_mutation_lock() == 0 {
             return 0;
         }
         core::ptr::write_volatile(lock_flag_address as *mut u64, 1);
@@ -2050,12 +2074,24 @@ pub unsafe fn dispatch_release_lock(lock_flag_address: u64) -> u32 {
             return 0;
         }
         core::ptr::write_volatile(lock_flag_address as *mut u64, 0);
-        extern "sysv64" {
-            fn paging_global_lock_release();
-        }
-        paging_global_lock_release();
+        release_global_mutation_lock_if_owned(1)
     }
-    1
+}
+
+/// Runtime smoke-test acquisition shares the exact BSP/IF=0 policy.
+#[no_mangle]
+pub extern "sysv64" fn ap_trampoline_resources_runtime_smoke_try_acquire_lock() -> u32 {
+    // SAFETY: no caller-owned state is accessed; the helper checks IF before acquisition.
+    unsafe { try_acquire_global_mutation_lock() }
+}
+
+/// Runtime smoke-test release is a no-op unless the caller owns the lock.
+#[no_mangle]
+pub extern "sysv64" fn ap_trampoline_resources_runtime_smoke_release_lock(
+    owned: u32,
+) -> u32 {
+    // SAFETY: the smoke-test flag records the successful acquisition result.
+    unsafe { release_global_mutation_lock_if_owned(owned) }
 }
 
 pub unsafe fn verify_allocated_resource_ownership(

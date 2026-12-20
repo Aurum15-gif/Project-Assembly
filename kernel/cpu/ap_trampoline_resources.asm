@@ -38,8 +38,6 @@ EXTERN ap_trampoline_resources_init_debug_owner_check
 EXTERN ap_trampoline_resources_init_debug_row_address
 EXTERN ap_trampoline_resources_init_debug_ranges_pointer
 EXTERN paging_global_lock_is_owned
-EXTERN paging_global_lock_try_acquire
-EXTERN paging_global_lock_release
 EXTERN paging_smp_reclamation_allowed
 EXTERN page_allocator_release
 EXTERN page_access_owner_contains
@@ -65,6 +63,8 @@ EXTERN ap_trampoline_resources_lifecycle_verify_root_absent_inventory
 EXTERN ap_trampoline_resources_lifecycle_verify_destroyed_space_state
 EXTERN ap_trampoline_resources_lifecycle_classify_teardown_status
 EXTERN ap_trampoline_resources_lifecycle_dispatch_try_acquire_lock
+EXTERN ap_trampoline_resources_runtime_smoke_try_acquire_lock
+EXTERN ap_trampoline_resources_runtime_smoke_release_lock
 EXTERN ap_trampoline_resources_lifecycle_dispatch_release_lock
 EXTERN ap_trampoline_resources_lifecycle_verify_allocated_resource_ownership
 EXTERN ap_trampoline_resources_lifecycle_classify_release_extent
@@ -2483,13 +2483,8 @@ ap_trampoline_resources_runtime_smoke:
     mov qword [r12 + AP_TRAMPOLINE_REQUEST.reserved], 0
     mov qword [r12 + AP_TRAMPOLINE_REQUEST.reserved2], 0
 
-    ; The kernel's normal startup path is CLI-only. Acquire the same lock used
-    ; by the allocator and the resource allocator's checked mutation API.
-    pushfq
-    pop rax
-    test rax, 0x200
-    jnz .ap_res_smoke_lock_failure
-    call paging_global_lock_try_acquire
+    ; Rust enforces the same CLI-only lock rule used by production dispatch.
+    call ap_trampoline_resources_runtime_smoke_try_acquire_lock
     test eax, eax
     jz .ap_res_smoke_lock_failure
     mov r14d, 1
@@ -2888,10 +2883,8 @@ ap_trampoline_resources_runtime_smoke:
     mov eax, [rbx + PAGE_ALLOCATOR_INFO.last_error]
     mov [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.rollback_error], eax
 .ap_res_smoke_unlock:
-    test r14d, r14d
-    jz .ap_res_smoke_return
-    xor eax, eax
-    call paging_global_lock_release
+    mov edi, r14d
+    call ap_trampoline_resources_runtime_smoke_release_lock
 .ap_res_smoke_return:
     mov eax, r13d
     add rsp, 152

@@ -79,6 +79,10 @@ class LifecycleDispatcherContracts(unittest.TestCase):
         self.assertIn("fn paging_global_lock_try_acquire", LIFECYCLE_RUST)
         self.assertIn("fn paging_global_lock_release", LIFECYCLE_RUST)
         self.assertIn("dispatcher_lock_policy_requires_interrupts_disabled_and_tracks_ownership", LIFECYCLE_RUST)
+        self.assertIn("call ap_trampoline_resources_runtime_smoke_try_acquire_lock", ASM)
+        self.assertIn("call ap_trampoline_resources_runtime_smoke_release_lock", ASM)
+        self.assertNotIn("call paging_global_lock_try_acquire", ASM)
+        self.assertNotIn("call paging_global_lock_release", ASM)
 
     def test_allocate_bind_and_initialize_use_existing_low_level_apis(self):
         for api in (
