@@ -177,6 +177,16 @@ pub unsafe extern "sysv64" fn ext4_inode_map_block(inode: *const u8, logical: u6
     }
 }
 
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_inode_first_block(inode: *const u8) -> u64 {
+    if inode.is_null() {
+        return 0;
+    }
+    // SAFETY: the extent mapper checks the complete inode and its extent tree.
+    let mapped = unsafe { ext4_inode_map_block(inode, 0) };
+    ext4_extents::first_block_result(mapped)
+}
+
 #[path = "../../src/fs/ext4_lookup.rs"]
 pub mod ext4_lookup;
 #[path = "../../src/fs/ext4_mount.rs"]
