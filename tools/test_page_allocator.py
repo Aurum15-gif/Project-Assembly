@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Reference-model tests for bounded physical-page metadata and ownership."""
+import ctypes
 from dataclasses import dataclass, field
 import re
 from pathlib import Path
+from rust_harness import load as load_rust_harness
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGE_ALLOCATOR_ASM = (ROOT / "kernel/mm/page_allocator.asm").read_text(encoding="utf-8")
@@ -534,10 +536,151 @@ def test_inactive_mapping_smoke_contract() -> None:
 
 
 
+
+def test_rust_allocator_init() -> None:
+    """Drive the Rust initializer through its exported System V ABI."""
+    library = load_rust_harness()
+    assert library is not None, "the Rust host harness requires the pinned Rust toolchain"
+
+    class UsableRange(ctypes.Structure):
+        _fields_ = [("base", ctypes.c_uint64), ("length", ctypes.c_uint64)]
+
+    class UsableInfo(ctypes.Structure):
+        _fields_ = [
+            ("flags", ctypes.c_uint32), ("candidate_count", ctypes.c_uint32),
+            ("blocked_count", ctypes.c_uint32), ("output_count", ctypes.c_uint32),
+            ("usable_bytes", ctypes.c_uint64), ("page_count", ctypes.c_uint64),
+            ("ranges_pointer", ctypes.c_uint64), ("ranges_capacity", ctypes.c_uint32),
+            ("reserved0", ctypes.c_uint32),
+        ]
+
+    class FreeRange(ctypes.Structure):
+        _fields_ = [("base", ctypes.c_uint64), ("page_count", ctypes.c_uint64)]
+
+    class OwnerRange(ctypes.Structure):
+        _fields_ = [
+            ("base", ctypes.c_uint64), ("page_count", ctypes.c_uint64),
+            ("owner_id", ctypes.c_uint32), ("flags", ctypes.c_uint32),
+        ]
+
+    class AllocatorInfo(ctypes.Structure):
+        _fields_ = [
+            ("flags", ctypes.c_uint32), ("last_error", ctypes.c_uint32),
+            ("free_range_count", ctypes.c_uint32), ("free_range_capacity", ctypes.c_uint32),
+            ("owner_count", ctypes.c_uint32), ("owner_capacity", ctypes.c_uint32),
+            ("total_pages", ctypes.c_uint64), ("free_pages", ctypes.c_uint64),
+            ("owned_pages", ctypes.c_uint64), ("free_ranges_pointer", ctypes.c_uint64),
+            ("owners_pointer", ctypes.c_uint64), ("generation", ctypes.c_uint64),
+        ]
+
+    init = library.page_allocator_init
+    init.argtypes = [
+        ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint32,
+        ctypes.c_uint64, ctypes.c_uint32,
+    ]
+    init.restype = ctypes.c_uint32
+
+    def invoke(
+        pairs: list[tuple[int, int]],
+        *,
+        flags: int = VALID,
+        page_count: int | None = None,
+        usable_bytes: int | None = None,
+        free_capacity: int = 4,
+        owner_capacity: int = 3,
+        ranges_pointer: int | None = None,
+        output_count: int | None = None,
+        ranges_capacity: int | None = None,
+    ):
+        ranges = (UsableRange * max(1, len(pairs)))()
+        for index, (base, length) in enumerate(pairs):
+            ranges[index] = UsableRange(base, length)
+        free = (FreeRange * max(1, free_capacity))()
+        owners = (OwnerRange * max(1, owner_capacity))()
+        out = AllocatorInfo()
+        out.flags = 0xA5A5A5A5
+        info = UsableInfo(
+            flags=flags,
+            output_count=len(pairs) if output_count is None else output_count,
+            usable_bytes=sum(length for _, length in pairs) if usable_bytes is None else usable_bytes,
+            page_count=sum(length // PAGE_SIZE for _, length in pairs) if page_count is None else page_count,
+            ranges_pointer=ctypes.addressof(ranges) if ranges_pointer is None else ranges_pointer,
+            ranges_capacity=len(pairs) if ranges_capacity is None else ranges_capacity,
+        )
+        result = init(
+            ctypes.addressof(info), ctypes.addressof(out), ctypes.addressof(free),
+            free_capacity, ctypes.addressof(owners), owner_capacity,
+        )
+        return result, info, out, free, owners, ranges
+
+    good, _, out, free, owners, _ = invoke([
+        (0x100000, 2 * PAGE_SIZE), (0x200000, PAGE_SIZE),
+    ], free_capacity=4, owner_capacity=3)
+    assert good == 1
+    assert (out.flags, out.last_error, out.free_range_count, out.free_range_capacity) == (1, 0, 2, 4)
+    assert (out.owner_count, out.owner_capacity, out.total_pages, out.free_pages) == (0, 3, 3, 3)
+    assert out.owned_pages == 0 and out.generation == 1
+    assert out.free_ranges_pointer == ctypes.addressof(free)
+    assert out.owners_pointer == ctypes.addressof(owners)
+    assert [(free[i].base, free[i].page_count) for i in range(2)] == [
+        (0x100000, 2), (0x200000, 1),
+    ]
+    assert all((owners[i].base, owners[i].page_count, owners[i].owner_id, owners[i].flags)
+               == (0, 0, 0, 0) for i in range(3))
+
+    empty, _, empty_out, empty_free, empty_owners, _ = invoke(
+        [], page_count=0, usable_bytes=0, free_capacity=2, owner_capacity=1,
+    )
+    assert empty == 1 and empty_out.flags == 1
+    assert empty_out.free_range_count == 0 and empty_out.total_pages == 0
+    assert empty_out.generation == 1
+    assert empty_free[0].base == 0 and empty_owners[0].flags == 0
+
+    invalid, _, invalid_out, invalid_free, invalid_owners, _ = invoke(
+        [(0x300000, PAGE_SIZE)], flags=0,
+    )
+    assert invalid == 0 and invalid_out.flags == 0 and invalid_out.last_error == ERR_INPUT
+    assert invalid_free[0].base == 0 and invalid_owners[0].flags == 0
+
+    capacity, _, capacity_out, _, _, _ = invoke(
+        [(0x100000, PAGE_SIZE), (0x200000, PAGE_SIZE)], free_capacity=1,
+    )
+    assert capacity == 0 and capacity_out.last_error == ERR_CAPACITY
+
+    bad_plans = [
+        [(0x100001, PAGE_SIZE)],  # unaligned
+        [(0x100000, 0)],  # empty extent
+        [(0x102000, PAGE_SIZE), (0x100000, PAGE_SIZE)],  # unsorted
+        [(0x100000, 2 * PAGE_SIZE), (0x102000, PAGE_SIZE)],  # adjacent
+        [(0x100000, 2 * PAGE_SIZE), (0x101000, PAGE_SIZE)],  # overlap
+    ]
+    for pairs in bad_plans:
+        result, _, record, _, _, _ = invoke(pairs)
+        assert result == 0 and record.last_error == ERR_INPUT
+
+    mismatch, _, mismatch_out, _, _, _ = invoke(
+        [(0x100000, PAGE_SIZE)], page_count=2,
+    )
+    assert mismatch == 0 and mismatch_out.last_error == ERR_INPUT
+
+    overflow, _, overflow_out, _, _, _ = invoke(
+        [(0x100000, PAGE_SIZE)], ranges_pointer=U64_MAX - 7,
+    )
+    assert overflow == 0 and overflow_out.last_error == ERR_OVERFLOW
+
+    byte_overflow, _, byte_overflow_out, _, _, _ = invoke(
+        [(U64_MAX - 0xFFF, 2 * PAGE_SIZE)],
+    )
+    assert byte_overflow == 0 and byte_overflow_out.last_error == ERR_OVERFLOW
+
+    print("Rust page allocator initialization: validated plans, capacities, empty plans, and transactional rejection passed.")
+
+
 def main() -> None:
     test_inactive_root_smoke_contract()
     test_checked_table_walk_call_abi()
     test_inactive_mapping_smoke_contract()
+    test_rust_allocator_init()
     assert "GLOBAL page_allocator_allocate" in PAGE_ALLOCATOR_ASM
     allocate_start = PAGE_ALLOCATOR_ASM.index("page_allocator_allocate:")
     allocate_end = PAGE_ALLOCATOR_ASM.index("GLOBAL page_allocator_release", allocate_start)
