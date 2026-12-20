@@ -17,6 +17,7 @@ DEFAULT REL
 %include "include/direct_map.inc"
 %include "include/cache_policy.inc"
 EXTERN address_space_build_preflight
+EXTERN address_space_build_inactive_rust
 EXTERN direct_map_install
 EXTERN boot_map_install
 EXTERN address_space_build_verify_transition_state
@@ -62,6 +63,7 @@ SECTION .text
 GLOBAL address_space_build_inactive
 ; RDI=ADDRESS_SPACE_BUILD_CONTEXT * -> EAX=ADDRESS_SPACE_BUILD_ERROR_*.
 address_space_build_inactive:
+    jmp address_space_build_inactive_rust
     test rdi, rdi
     jz .input
     test rdi, 7

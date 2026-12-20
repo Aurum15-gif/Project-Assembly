@@ -50,6 +50,12 @@ const LARGE_PAGE_SIZE_2M: u64 = 2 * 1024 * 1024;
 const LARGE_PAGE_SIZE_1G: u64 = 1024 * 1024 * 1024;
 
 const ADDRESS_SPACE_BUILD_ERROR_INPUT: u32 = 1;
+const ADDRESS_SPACE_BUILD_ERROR_DIRECT: u32 = 3;
+const ADDRESS_SPACE_BUILD_ERROR_BOOT: u32 = 4;
+const ADDRESS_SPACE_BUILD_ERROR_PARTIAL: u32 = 5;
+const ADDRESS_SPACE_BUILD_FLAG_FAILED: u32 = 1 << 4;
+const BOOT_MAP_ERROR_CAPACITY: u32 = 9;
+const BOOT_MAP_ERROR_PAGING: u32 = 11;
 const ADDRESS_SPACE_BUILD_ERROR_ROOT: u32 = 2;
 const ADDRESS_SPACE_BUILD_ERROR_NONE: u32 = 0;
 const ADDRESS_SPACE_BUILD_ERROR_LEDGER: u32 = 8;
@@ -5276,10 +5282,751 @@ pub unsafe extern "sysv64" fn address_space_build_probe_boot_ledger_owners(
     unsafe { probe_boot_ledger_owners_inner(&mut platform, build_context) }
 }
 
+
+trait InactiveBuildPlatform {
+    fn stage(&mut self, stage: u32);
+    fn preflight(&mut self, context: u64) -> u32;
+    fn install_direct_map(&mut self, context: u64) -> u32;
+    fn validate_boot_capacity(&mut self, context: u64) -> u32;
+    fn install_boot_map(&mut self, context: u64) -> u32;
+    fn probe_boot_ledger_owners(&mut self, context: u64) -> u32;
+    fn register_boot_ledger_ranges(&mut self, context: u64) -> u32;
+    fn ledger_error(&mut self) -> u32;
+    fn set_ledger_error(&mut self, status: u32);
+}
+
+#[cfg(not(test))]
+unsafe extern "sysv64" {
+    #[link_name = "direct_map_install"]
+    fn inactive_direct_map_install(context: u64) -> u32;
+    #[link_name = "boot_map_install"]
+    fn inactive_boot_map_install(context: u64) -> u32;
+}
+
+#[cfg(not(test))]
+struct NativeInactiveBuildPlatform;
+
+#[cfg(not(test))]
+impl InactiveBuildPlatform for NativeInactiveBuildPlatform {
+    fn stage(&mut self, stage: u32) {
+        // SAFETY: the BSP inactive-build transaction owns this diagnostic word.
+        unsafe { address_space_build_range_set_stage(stage) };
+    }
+
+    fn preflight(&mut self, context: u64) -> u32 {
+        // SAFETY: the Rust preflight validates the context and every nested record.
+        unsafe { address_space_build_preflight(context) }
+    }
+
+    fn install_direct_map(&mut self, context: u64) -> u32 {
+        // SAFETY: the preflight establishes the shared target and installer contexts;
+        // direct_map_install performs its own complete validation.
+        unsafe { inactive_direct_map_install(context) }
+    }
+
+    fn validate_boot_capacity(&mut self, context: u64) -> u32 {
+        // SAFETY: the capacity validator checks allocator, paging and plan records.
+        unsafe { address_space_build_validate_boot_table_capacity(context) }
+    }
+
+    fn install_boot_map(&mut self, context: u64) -> u32 {
+        // SAFETY: boot_map_install independently validates the map plan and target.
+        unsafe { inactive_boot_map_install(context) }
+    }
+
+    fn probe_boot_ledger_owners(&mut self, context: u64) -> u32 {
+        // SAFETY: the owner probe validates the build context and range array.
+        unsafe { address_space_build_probe_boot_ledger_owners(context) }
+    }
+
+    fn register_boot_ledger_ranges(&mut self, context: u64) -> u32 {
+        // SAFETY: the ledger registrar revalidates the owner cookie and ranges.
+        unsafe { address_space_build_register_boot_ledger_ranges(context) }
+    }
+
+    fn ledger_error(&mut self) -> u32 {
+        let value: u32;
+        // SAFETY: the BSP startup builder serializes reads of this diagnostics cell.
+        unsafe {
+            core::arch::asm!(
+                "mov {value:e}, dword ptr [rip + {cell}]",
+                value = lateout(reg) value,
+                cell = sym address_space_build_ledger_error,
+                options(nostack, preserves_flags),
+            );
+        }
+        value
+    }
+
+    fn set_ledger_error(&mut self, status: u32) {
+        // SAFETY: the BSP startup builder serializes writes of this diagnostics cell.
+        let mut ledger = NativeLedgerChunkPlatform;
+        ledger.set_ledger_error(status);
+    }
+}
+
+fn update_inactive_build_info(
+    address: u64,
+    last_error: Option<u32>,
+    direct_error: Option<u32>,
+    boot_error: Option<u32>,
+    add_flags: u32,
+) -> bool {
+    if !transition_record_valid(
+        address,
+        core::mem::size_of::<AddressSpaceBuildInfo>(),
+    ) {
+        return false;
+    }
+    // SAFETY: the caller validated this writable build-info record and keeps it stable.
+    let mut info = unsafe {
+        core::ptr::read(address as *const AddressSpaceBuildInfo)
+    };
+    if let Some(value) = last_error {
+        info.last_error = value;
+    }
+    if let Some(value) = direct_error {
+        info.direct_error = value;
+    }
+    if let Some(value) = boot_error {
+        info.boot_error = value;
+    }
+    info.flags |= add_flags;
+    // SAFETY: the same caller-owned build-info record was validated above.
+    unsafe {
+        core::ptr::write(address as *mut AddressSpaceBuildInfo, info);
+    }
+    true
+}
+
+unsafe fn inactive_build_install_info(
+    context_address: u64,
+    direct: bool,
+) -> Option<(u64, u64)> {
+    if !transition_record_valid(
+        context_address,
+        core::mem::size_of::<AddressSpaceBuildContext>(),
+    ) {
+        return None;
+    }
+    // SAFETY: the build context passed its complete aligned-extent check.
+    let context = unsafe {
+        precondition_read::<AddressSpaceBuildContext>(context_address)
+    };
+    let install_context_address = if direct {
+        context.direct_map_context
+    } else {
+        context.boot_map_context
+    };
+    let install_context_size = if direct {
+        core::mem::size_of::<DirectMapInstallContext>()
+    } else {
+        core::mem::size_of::<BootMapContextView>()
+    };
+    if !transition_record_valid(install_context_address, install_context_size) {
+        return None;
+    }
+    if direct {
+        // SAFETY: the direct-map install context has a validated extent.
+        let install_context = unsafe {
+            precondition_read::<DirectMapInstallContext>(install_context_address)
+        };
+        if install_context.flags != TRANSITION_DIRECT_CONTEXT_VALID
+            || install_context.reserved != 0
+            || !transition_record_valid(
+                install_context.install_info,
+                core::mem::size_of::<DirectMapInstallInfo>(),
+            )
+        {
+            return None;
+        }
+        // SAFETY: the installer record passed aligned extent validation.
+        let info = unsafe {
+            precondition_read::<DirectMapInstallInfo>(install_context.install_info)
+        };
+        Some((install_context.install_info, info.root_physical))
+    } else {
+        // SAFETY: the boot-map context has a validated extent.
+        let install_context = unsafe {
+            precondition_read::<BootMapContextView>(install_context_address)
+        };
+        if install_context.flags != TRANSITION_BOOT_CONTEXT_VALID
+            || install_context.reserved != 0
+            || !transition_record_valid(
+                install_context.install_info,
+                core::mem::size_of::<BootMapInstallInfoView>(),
+            )
+        {
+            return None;
+        }
+        // SAFETY: the installer record passed aligned extent validation.
+        let info = unsafe {
+            precondition_read::<BootMapInstallInfoView>(install_context.install_info)
+        };
+        Some((install_context.install_info, info.root_physical))
+    }
+}
+
+/// Run the inactive-root installation and ledger-registration transaction.
+///
+/// This is the former top-level assembly orchestration routine. Its callees
+/// remain the native Rust installers and verifiers; error publication and
+/// stage ordering are kept here so the SysV64 entry has one implementation.
+///
+/// # Safety
+/// The caller-owned build context and every nested paging, install, allocator,
+/// plan and range record must remain resident and stable until this call returns.
+unsafe fn inactive_build_inner<P: InactiveBuildPlatform>(
+    platform: &mut P,
+    context_address: u64,
+) -> u32 {
+    if !transition_record_valid(
+        context_address,
+        core::mem::size_of::<AddressSpaceBuildContext>(),
+    ) {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    // SAFETY: the context passed aligned extent validation.
+    let context = unsafe {
+        precondition_read::<AddressSpaceBuildContext>(context_address)
+    };
+    if context.flags != ADDRESS_SPACE_BUILD_CONTEXT_VALID
+        || context.reserved != 0
+        || !transition_record_valid(
+            context.build_info,
+            core::mem::size_of::<AddressSpaceBuildInfo>(),
+        )
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+
+    let preflight = platform.preflight(context_address);
+    if preflight == ADDRESS_SPACE_BUILD_ERROR_ROOT {
+        let _ = update_inactive_build_info(
+            context.build_info,
+            Some(ADDRESS_SPACE_BUILD_ERROR_ROOT),
+            None,
+            None,
+            ADDRESS_SPACE_BUILD_FLAG_FAILED,
+        );
+        return ADDRESS_SPACE_BUILD_ERROR_ROOT;
+    }
+    if preflight != 0 {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+
+    platform.stage(2);
+    let direct_status = platform.install_direct_map(context.direct_map_context);
+    if direct_status != 0 {
+        let _ = update_inactive_build_info(
+            context.build_info,
+            Some(ADDRESS_SPACE_BUILD_ERROR_DIRECT),
+            Some(direct_status),
+            None,
+            ADDRESS_SPACE_BUILD_FLAG_FAILED,
+        );
+        return ADDRESS_SPACE_BUILD_ERROR_DIRECT;
+    }
+
+    platform.stage(3);
+    if !update_inactive_build_info(
+        context.build_info,
+        None,
+        None,
+        None,
+        ADDRESS_SPACE_BUILD_FLAG_DIRECT_OK,
+    ) {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+
+    let Some((direct_install_address, direct_root)) =
+        (unsafe { inactive_build_install_info(context_address, true) })
+    else {
+        let _ = update_inactive_build_info(
+            context.build_info,
+            Some(ADDRESS_SPACE_BUILD_ERROR_PARTIAL),
+            None,
+            None,
+            ADDRESS_SPACE_BUILD_FLAG_FAILED,
+        );
+        return ADDRESS_SPACE_BUILD_ERROR_PARTIAL;
+    };
+    let direct_install = unsafe {
+        precondition_read::<DirectMapInstallInfo>(direct_install_address)
+    };
+    let build_info = unsafe {
+        precondition_read::<AddressSpaceBuildInfo>(context.build_info)
+    };
+    if direct_install.flags
+        != (DIRECT_MAP_INSTALL_INFO_VALID | DIRECT_MAP_INSTALL_INFO_BUILT_INACTIVE)
+        || direct_root != build_info.root_physical
+    {
+        let _ = update_inactive_build_info(
+            context.build_info,
+            Some(ADDRESS_SPACE_BUILD_ERROR_PARTIAL),
+            None,
+            None,
+            ADDRESS_SPACE_BUILD_FLAG_FAILED,
+        );
+        return ADDRESS_SPACE_BUILD_ERROR_PARTIAL;
+    }
+
+    let capacity_status = platform.validate_boot_capacity(context_address);
+    if capacity_status == BOOT_PREFLIGHT_MODE_MISMATCH {
+        let _ = update_inactive_build_info(
+            context.build_info,
+            Some(ADDRESS_SPACE_BUILD_ERROR_BOOT),
+            None,
+            Some(BOOT_MAP_ERROR_PAGING),
+            ADDRESS_SPACE_BUILD_FLAG_FAILED,
+        );
+        return ADDRESS_SPACE_BUILD_ERROR_PARTIAL;
+    }
+    if capacity_status != 0 {
+        let _ = update_inactive_build_info(
+            context.build_info,
+            Some(ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR),
+            None,
+            Some(BOOT_MAP_ERROR_CAPACITY),
+            ADDRESS_SPACE_BUILD_FLAG_FAILED,
+        );
+        return ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR;
+    }
+
+    platform.stage(4);
+    let boot_status = platform.install_boot_map(context.boot_map_context);
+    if boot_status != 0 {
+        let _ = update_inactive_build_info(
+            context.build_info,
+            Some(ADDRESS_SPACE_BUILD_ERROR_BOOT),
+            None,
+            Some(boot_status),
+            ADDRESS_SPACE_BUILD_FLAG_FAILED,
+        );
+        return ADDRESS_SPACE_BUILD_ERROR_PARTIAL;
+    }
+
+    platform.stage(5);
+    let Some((boot_install_address, boot_root)) =
+        (unsafe { inactive_build_install_info(context_address, false) })
+    else {
+        let _ = update_inactive_build_info(
+            context.build_info,
+            Some(ADDRESS_SPACE_BUILD_ERROR_PARTIAL),
+            None,
+            None,
+            ADDRESS_SPACE_BUILD_FLAG_FAILED,
+        );
+        return ADDRESS_SPACE_BUILD_ERROR_PARTIAL;
+    };
+    let boot_install = unsafe {
+        precondition_read::<BootMapInstallInfoView>(boot_install_address)
+    };
+    if boot_install.flags
+        != (TRANSITION_BOOT_INSTALL_VALID | TRANSITION_BOOT_INSTALL_BUILT_INACTIVE)
+        || boot_root != build_info.root_physical
+    {
+        let _ = update_inactive_build_info(
+            context.build_info,
+            Some(ADDRESS_SPACE_BUILD_ERROR_PARTIAL),
+            None,
+            None,
+            ADDRESS_SPACE_BUILD_FLAG_FAILED,
+        );
+        return ADDRESS_SPACE_BUILD_ERROR_PARTIAL;
+    }
+    if !update_inactive_build_info(
+        context.build_info,
+        None,
+        None,
+        None,
+        ADDRESS_SPACE_BUILD_FLAG_BOOT_OK,
+    ) {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+
+    platform.stage(6);
+    if !transition_record_valid(
+        context.paging_space_info,
+        core::mem::size_of::<PagingSpaceInfo>(),
+    ) || !transition_record_valid(
+        context.paging_space_context,
+        core::mem::size_of::<PagingSpaceContext>(),
+    ) {
+        let _ = update_inactive_build_info(
+            context.build_info,
+            Some(ADDRESS_SPACE_BUILD_ERROR_LEDGER),
+            None,
+            None,
+            ADDRESS_SPACE_BUILD_FLAG_FAILED,
+        );
+        return ADDRESS_SPACE_BUILD_ERROR_LEDGER;
+    }
+    // SAFETY: both paging-space records passed aligned-extent validation.
+    let space_info = unsafe {
+        precondition_read::<PagingSpaceInfo>(context.paging_space_info)
+    };
+    let space_context = unsafe {
+        precondition_read::<PagingSpaceContext>(context.paging_space_context)
+    };
+    let target_address = space_context.target_paging_info;
+    let direct_context = unsafe {
+        precondition_read::<DirectMapInstallContext>(context.direct_map_context)
+    };
+    let boot_context = unsafe {
+        precondition_read::<BootMapContextView>(context.boot_map_context)
+    };
+    if !transition_record_valid(
+        target_address,
+        core::mem::size_of::<PagingInfo>(),
+    ) || space_context.flags != PAGING_SPACE_CONTEXT_VALID
+        || space_context.target_paging_info != direct_context.target_paging_info
+        || target_address != boot_context.target_paging_info
+        || space_info.flags & PAGING_SPACE_FLAG_VALID == 0
+    {
+        let _ = update_inactive_build_info(
+            context.build_info,
+            Some(ADDRESS_SPACE_BUILD_ERROR_LEDGER),
+            None,
+            None,
+            ADDRESS_SPACE_BUILD_FLAG_FAILED,
+        );
+        return ADDRESS_SPACE_BUILD_ERROR_LEDGER;
+    }
+    // SAFETY: target paging info passed aligned extent validation.
+    let target_paging = unsafe {
+        precondition_read::<PagingInfo>(target_address)
+    };
+    let current_build = unsafe {
+        precondition_read::<AddressSpaceBuildInfo>(context.build_info)
+    };
+    if target_paging.root_physical != space_info.root_physical
+        || target_paging.root_physical != current_build.root_physical
+    {
+        let _ = update_inactive_build_info(
+            context.build_info,
+            Some(ADDRESS_SPACE_BUILD_ERROR_LEDGER),
+            None,
+            None,
+            ADDRESS_SPACE_BUILD_FLAG_FAILED,
+        );
+        return ADDRESS_SPACE_BUILD_ERROR_LEDGER;
+    }
+
+    let owner_probe_status = platform.probe_boot_ledger_owners(context_address);
+    if owner_probe_status != 0 {
+        let diagnostic = if owner_probe_status == 0xFFFF_FFFD {
+            0xFFFF_FFFD
+        } else {
+            0xFFFF_FFFC
+        };
+        platform.set_ledger_error(diagnostic);
+        let _ = update_inactive_build_info(
+            context.build_info,
+            Some(ADDRESS_SPACE_BUILD_ERROR_MAPPING_OWNER),
+            None,
+            None,
+            ADDRESS_SPACE_BUILD_FLAG_FAILED,
+        );
+        return ADDRESS_SPACE_BUILD_ERROR_MAPPING_OWNER;
+    }
+
+    let ledger_status = platform.register_boot_ledger_ranges(context_address);
+    if ledger_status == 0xFFFF_FFFD {
+        platform.set_ledger_error(0xFFFF_FFFD);
+        let _ = update_inactive_build_info(
+            context.build_info,
+            Some(ADDRESS_SPACE_BUILD_ERROR_MAPPING_OWNER),
+            None,
+            None,
+            ADDRESS_SPACE_BUILD_FLAG_FAILED,
+        );
+        return ADDRESS_SPACE_BUILD_ERROR_MAPPING_OWNER;
+    }
+    if ledger_status != 0 {
+        if platform.ledger_error() == 0 {
+            platform.set_ledger_error(u32::MAX);
+        }
+        let _ = update_inactive_build_info(
+            context.build_info,
+            Some(ADDRESS_SPACE_BUILD_ERROR_LEDGER),
+            None,
+            None,
+            ADDRESS_SPACE_BUILD_FLAG_FAILED,
+        );
+        return ADDRESS_SPACE_BUILD_ERROR_LEDGER;
+    }
+
+    platform.stage(9);
+    if !update_inactive_build_info(
+        context.build_info,
+        Some(ADDRESS_SPACE_BUILD_ERROR_NONE),
+        None,
+        None,
+        ADDRESS_SPACE_BUILD_FLAG_LEDGER_OK,
+    ) {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    0
+}
+
+/// SysV64 entry replacing the former assembly inactive-root builder.
+///
+/// # Safety
+/// The caller must keep the complete build context and nested paging/installer
+/// records resident and stable until this synchronous transaction returns.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn address_space_build_inactive_rust(
+    context: u64,
+) -> u32 {
+    let mut platform = NativeInactiveBuildPlatform;
+    // SAFETY: the inner routine validates the context and all records it reads.
+    unsafe { inactive_build_inner(&mut platform, context) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::mm::direct_map_address::FLAG_PLAN_ONLY;
+    #[derive(Default)]
+    struct FakeInactiveBuildPlatform {
+        calls: Vec<u32>,
+        stages: Vec<u32>,
+        preflight_status: u32,
+        direct_status: u32,
+        capacity_status: u32,
+        boot_status: u32,
+        probe_status: u32,
+        ledger_status: u32,
+        ledger_error_value: u32,
+    }
+
+    impl InactiveBuildPlatform for FakeInactiveBuildPlatform {
+        fn stage(&mut self, stage: u32) { self.stages.push(stage); }
+        fn preflight(&mut self, _context: u64) -> u32 {
+            self.calls.push(1); self.preflight_status
+        }
+        fn install_direct_map(&mut self, _context: u64) -> u32 {
+            self.calls.push(2); self.direct_status
+        }
+        fn validate_boot_capacity(&mut self, _context: u64) -> u32 {
+            self.calls.push(3); self.capacity_status
+        }
+        fn install_boot_map(&mut self, _context: u64) -> u32 {
+            self.calls.push(4); self.boot_status
+        }
+        fn probe_boot_ledger_owners(&mut self, _context: u64) -> u32 {
+            self.calls.push(5); self.probe_status
+        }
+        fn register_boot_ledger_ranges(&mut self, _context: u64) -> u32 {
+            self.calls.push(6); self.ledger_status
+        }
+        fn ledger_error(&mut self) -> u32 { self.ledger_error_value }
+        fn set_ledger_error(&mut self, status: u32) { self.ledger_error_value = status; }
+    }
+
+    #[repr(align(8))]
+    struct AlignedInactiveBuildTestContext(AddressSpaceBuildContext);
+
+    #[test]
+    fn inactive_build_orders_installers_and_ledger_and_preserves_failure_statuses() {
+        let paging = PagingInfo {
+            flags: PAGING_FLAG_VALID,
+            root_physical: 0x1000,
+            physical_address_bits: 48,
+            virtual_address_bits: 48,
+            level_count: 4,
+            ..PagingInfo::default()
+        };
+        let allocator = PageAllocatorInfo {
+            flags: TRANSITION_ALLOCATOR_VALID,
+            total_pages: 4,
+            free_pages: 2,
+            owned_pages: 2,
+            generation: 1,
+            ..PageAllocatorInfo::default()
+        };
+        let mut direct_install = DirectMapInstallInfo {
+            flags: DIRECT_MAP_INSTALL_INFO_VALID | DIRECT_MAP_INSTALL_INFO_BUILT_INACTIVE,
+            root_physical: paging.root_physical,
+            expected_4k_leaves: 2,
+            committed_4k_leaves: 2,
+            expected_2m_leaves: 1,
+            committed_2m_leaves: 1,
+            committed_bytes: 2 * PAGE_SIZE,
+            allocator_generation: 1,
+            ..DirectMapInstallInfo::default()
+        };
+        let mut boot_install = BootMapInstallInfoView {
+            flags: TRANSITION_BOOT_INSTALL_VALID | TRANSITION_BOOT_INSTALL_BUILT_INACTIVE,
+            root_physical: paging.root_physical,
+            expected_pages: 2,
+            committed_pages: 2,
+            committed_bytes: 2 * PAGE_SIZE,
+            allocator_generation: 1,
+            ..BootMapInstallInfoView::default()
+        };
+        let direct_context = DirectMapInstallContext {
+            target_paging_info: &paging as *const PagingInfo as u64,
+            page_allocator_info: &allocator as *const PageAllocatorInfo as u64,
+            install_info: &mut direct_install as *mut DirectMapInstallInfo as u64,
+            flags: TRANSITION_DIRECT_CONTEXT_VALID,
+            ..DirectMapInstallContext::default()
+        };
+        let boot_context = BootMapContextView {
+            target_paging_info: &paging as *const PagingInfo as u64,
+            page_allocator_info: &allocator as *const PageAllocatorInfo as u64,
+            install_info: &mut boot_install as *mut BootMapInstallInfoView as u64,
+            flags: TRANSITION_BOOT_CONTEXT_VALID,
+            ..BootMapContextView::default()
+        };
+        let mut space_info = PagingSpaceInfo {
+            flags: PAGING_SPACE_FLAG_VALID,
+            root_physical: paging.root_physical,
+            ..PagingSpaceInfo::default()
+        };
+        let space_context = PagingSpaceContext {
+            target_paging_info: &paging as *const PagingInfo as u64,
+            flags: PAGING_SPACE_CONTEXT_VALID,
+            ..PagingSpaceContext::default()
+        };
+        let mut build_info = AddressSpaceBuildInfo {
+            flags: ADDRESS_SPACE_BUILD_FLAG_VALID | ADDRESS_SPACE_BUILD_FLAG_STARTED,
+            root_physical: paging.root_physical,
+            ..AddressSpaceBuildInfo::default()
+        };
+        let context = AlignedInactiveBuildTestContext(AddressSpaceBuildContext {
+            direct_map_context: &direct_context as *const DirectMapInstallContext as u64,
+            boot_map_context: &boot_context as *const BootMapContextView as u64,
+            build_info: &mut build_info as *mut AddressSpaceBuildInfo as u64,
+            paging_space_info: &mut space_info as *mut PagingSpaceInfo as u64,
+            paging_space_context: &space_context as *const PagingSpaceContext as u64,
+            flags: ADDRESS_SPACE_BUILD_CONTEXT_VALID,
+            ..AddressSpaceBuildContext::default()
+        });
+        let context_address = &context.0 as *const AddressSpaceBuildContext as u64;
+        let mut platform = FakeInactiveBuildPlatform::default();
+
+        assert_eq!(unsafe { inactive_build_inner(&mut platform, context_address) }, 0);
+        assert_eq!(platform.calls, [1, 2, 3, 4, 5, 6]);
+        assert_eq!(platform.stages, [2, 3, 4, 5, 6, 9]);
+        assert_eq!(
+            build_info.flags,
+            ADDRESS_SPACE_BUILD_FLAG_VALID
+                | ADDRESS_SPACE_BUILD_FLAG_STARTED
+                | ADDRESS_SPACE_BUILD_FLAG_DIRECT_OK
+                | ADDRESS_SPACE_BUILD_FLAG_BOOT_OK
+                | ADDRESS_SPACE_BUILD_FLAG_LEDGER_OK
+        );
+        assert_eq!(build_info.last_error, ADDRESS_SPACE_BUILD_ERROR_NONE);
+
+        let reset = |info: &mut AddressSpaceBuildInfo| {
+            info.flags = ADDRESS_SPACE_BUILD_FLAG_VALID | ADDRESS_SPACE_BUILD_FLAG_STARTED;
+            info.last_error = 0;
+            info.direct_error = 0;
+            info.boot_error = 0;
+        };
+
+        reset(&mut build_info);
+        platform = FakeInactiveBuildPlatform {
+            direct_status: 37,
+            ..FakeInactiveBuildPlatform::default()
+        };
+        assert_eq!(
+            unsafe { inactive_build_inner(&mut platform, context_address) },
+            ADDRESS_SPACE_BUILD_ERROR_DIRECT
+        );
+        assert_eq!(build_info.last_error, ADDRESS_SPACE_BUILD_ERROR_DIRECT);
+        assert_eq!(build_info.direct_error, 37);
+        assert_eq!(platform.calls, [1, 2]);
+        assert_ne!(build_info.flags & ADDRESS_SPACE_BUILD_FLAG_FAILED, 0);
+
+        reset(&mut build_info);
+        platform = FakeInactiveBuildPlatform {
+            capacity_status: BOOT_PREFLIGHT_MODE_MISMATCH,
+            ..FakeInactiveBuildPlatform::default()
+        };
+        assert_eq!(
+            unsafe { inactive_build_inner(&mut platform, context_address) },
+            ADDRESS_SPACE_BUILD_ERROR_PARTIAL
+        );
+        assert_eq!(build_info.boot_error, BOOT_MAP_ERROR_PAGING);
+        assert_eq!(build_info.last_error, ADDRESS_SPACE_BUILD_ERROR_BOOT);
+        assert_eq!(platform.calls, [1, 2, 3]);
+
+        reset(&mut build_info);
+        platform = FakeInactiveBuildPlatform {
+            capacity_status: 1,
+            ..FakeInactiveBuildPlatform::default()
+        };
+        assert_eq!(
+            unsafe { inactive_build_inner(&mut platform, context_address) },
+            ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR
+        );
+        assert_eq!(build_info.boot_error, BOOT_MAP_ERROR_CAPACITY);
+        assert_eq!(build_info.last_error, ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR);
+
+        reset(&mut build_info);
+        platform = FakeInactiveBuildPlatform {
+            boot_status: 41,
+            ..FakeInactiveBuildPlatform::default()
+        };
+        assert_eq!(
+            unsafe { inactive_build_inner(&mut platform, context_address) },
+            ADDRESS_SPACE_BUILD_ERROR_PARTIAL
+        );
+        assert_eq!(build_info.boot_error, 41);
+        assert_eq!(build_info.last_error, ADDRESS_SPACE_BUILD_ERROR_BOOT);
+
+        reset(&mut build_info);
+        direct_install.flags = 0;
+        platform = FakeInactiveBuildPlatform::default();
+        assert_eq!(
+            unsafe { inactive_build_inner(&mut platform, context_address) },
+            ADDRESS_SPACE_BUILD_ERROR_PARTIAL
+        );
+        assert_ne!(build_info.flags & ADDRESS_SPACE_BUILD_FLAG_DIRECT_OK, 0);
+        direct_install.flags = DIRECT_MAP_INSTALL_INFO_VALID | DIRECT_MAP_INSTALL_INFO_BUILT_INACTIVE;
+
+        reset(&mut build_info);
+        platform = FakeInactiveBuildPlatform {
+            probe_status: 1,
+            ..FakeInactiveBuildPlatform::default()
+        };
+        assert_eq!(
+            unsafe { inactive_build_inner(&mut platform, context_address) },
+            ADDRESS_SPACE_BUILD_ERROR_MAPPING_OWNER
+        );
+        assert_eq!(platform.ledger_error_value, 0xFFFF_FFFC);
+        assert_eq!(build_info.last_error, ADDRESS_SPACE_BUILD_ERROR_MAPPING_OWNER);
+
+        reset(&mut build_info);
+        platform = FakeInactiveBuildPlatform {
+            ledger_status: 52,
+            ..FakeInactiveBuildPlatform::default()
+        };
+        assert_eq!(
+            unsafe { inactive_build_inner(&mut platform, context_address) },
+            ADDRESS_SPACE_BUILD_ERROR_LEDGER
+        );
+        assert_eq!(platform.ledger_error_value, u32::MAX);
+        assert_eq!(build_info.last_error, ADDRESS_SPACE_BUILD_ERROR_LEDGER);
+
+        reset(&mut build_info);
+        platform = FakeInactiveBuildPlatform {
+            ledger_status: 52,
+            ledger_error_value: 19,
+            ..FakeInactiveBuildPlatform::default()
+        };
+        assert_eq!(
+            unsafe { inactive_build_inner(&mut platform, context_address) },
+            ADDRESS_SPACE_BUILD_ERROR_LEDGER
+        );
+        assert_eq!(platform.ledger_error_value, 19);
+    }
+
+
     #[derive(Default)]
     struct FakeInactiveBuildPreflightPlatform {
         stages: Vec<u32>,
