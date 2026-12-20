@@ -122,23 +122,22 @@ class LifecycleDispatcherContracts(unittest.TestCase):
         self.assertNotIn("call paging_global_lock_release", ASM)
 
     def test_allocate_bind_and_initialize_use_existing_low_level_apis(self):
-        for api in (
-            "call ap_trampoline_resources_allocate",
-            "call ap_trampoline_resources_bind",
-            "call ap_trampoline_resources_initialize",
-        ):
-            self.assertIn(api, DISPATCH)
-        self.assertIn("call ap_trampoline_resources_lifecycle_verify_allocated_resource_ownership", DISPATCH)
-        self.assertIn("call ap_trampoline_resources_lifecycle_classify_resource_operation_status", DISPATCH)
-        self.assertIn("call ap_trampoline_resources_lifecycle_classify_bind_result", DISPATCH)
-        self.assertNotIn("AP_TRAMPOLINE_RESOURCE_STATUS_NO_SPACE", DISPATCH)
-        self.assertIn("AP_TRAMPOLINE_RESOURCE_STATUS_LOCK", DISPATCH)  # dispatcher-level retry reason
-        self.assertIn("STATUS_LOCK", LIFECYCLE_RUST)
-        self.assertNotIn("cmp eax, AP_TRAMPOLINE_RESOURCE_STATUS_LOCK", DISPATCH)
-        self.assertIn("resource_operation_status_classifier_preserves_allocate_and_initialize_retries", LIFECYCLE_RUST)
-        self.assertIn("bind_result_classifier_accepts_only_the_success_sentinel", LIFECYCLE_RUST)
-        self.assertIn("call .life_dispatch_acquire", DISPATCH)
-        self.assertIn("call .life_dispatch_release_lock", DISPATCH)
+        self.assertIn("call ap_trampoline_resources_allocate", DISPATCH)
+        self.assertNotIn("call ap_trampoline_resources_bind", DISPATCH)
+        self.assertNotIn("call ap_trampoline_resources_initialize", DISPATCH)
+        self.assertIn(
+            'pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_invoke_locked_resource_action',
+            LIFECYCLE_RUST,
+        )
+        self.assertIn("fn ap_trampoline_resources_bind(", LIFECYCLE_RUST)
+        self.assertIn("fn ap_trampoline_resources_initialize(", LIFECYCLE_RUST)
+        self.assertIn("classify_bind_result(raw_status)", LIFECYCLE_RUST)
+        self.assertIn("classify_resource_operation_status(raw_status,", LIFECYCLE_RUST)
+        self.assertIn("packed_resource_callback_result(outcome, diagnostic)", LIFECYCLE_RUST)
+        self.assertIn("locked_resource_callback_result_distinguishes_lock_bind_and_initialize_outcomes", LIFECYCLE_RUST)
+        self.assertIn("call ap_trampoline_resources_lifecycle_invoke_locked_resource_action", DISPATCH)
+        self.assertNotIn("call ap_trampoline_resources_lifecycle_classify_bind_result", DISPATCH)
+        self.assertNotIn("call ap_trampoline_resources_lifecycle_classify_resource_operation_status", DISPATCH)
 
     def test_map_dispatch_routes_each_durable_recovery_state(self):
         self.assertIn("call ap_trampoline_resources_lifecycle_select_map_action", DISPATCH)

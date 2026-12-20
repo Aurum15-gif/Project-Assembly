@@ -118,6 +118,12 @@ DONE/ALREADY advances only after phase-specific success postconditions pass;
 RETRY and UNCERTAIN preserve the pending operation and generation; FATAL
 marks the lifecycle failed.
 
+The BIND and INITIALIZE dispatcher paths now share a Rust invocation
+adapter. It acquires the global paging mutation lock with IF clear, calls the
+existing low-level operation with its unchanged SysV64 arguments, releases the
+lock, and packs the callback outcome and diagnostic for the lifecycle step.
+Lock contention remains RETRY; a failed release is FATAL.
+
 The coordinator advances one durable phase per call to
 `ap_trampoline_resources_lifecycle_step`:
 

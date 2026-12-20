@@ -255,6 +255,35 @@ fn classify_bind_result(result: u32) -> u32 {
     }
 }
 
+/// Pack a dispatcher callback outcome in EAX and its diagnostic in EDX.
+fn packed_resource_callback_result(outcome: u32, diagnostic: u32) -> u64 {
+    (u64::from(diagnostic) << 32) | u64::from(outcome)
+}
+
+/// Preserve lock and low-level operation outcomes in the lifecycle callback ABI.
+fn classify_locked_resource_callback_result(
+    action: u32,
+    raw_result: u32,
+    lock_acquired: bool,
+    lock_released: bool,
+) -> u64 {
+    if !lock_acquired {
+        return packed_resource_callback_result(CALLBACK_RETRY, STATUS_LOCK);
+    }
+    if !lock_released {
+        return packed_resource_callback_result(CALLBACK_FATAL, STATUS_LOCK);
+    }
+    match action {
+        DISPATCH_RESOURCE_ACTION_COMPLETE => {
+            packed_resource_callback_result(CALLBACK_DONE, 0)
+        }
+        DISPATCH_RESOURCE_ACTION_RETRY => {
+            packed_resource_callback_result(CALLBACK_RETRY, raw_result)
+        }
+        _ => packed_resource_callback_result(CALLBACK_FATAL, raw_result),
+    }
+}
+
 
 /// Classify a bounded paging-space teardown result for the lifecycle dispatcher.
 ///
@@ -3656,7 +3685,7 @@ pub unsafe fn lifecycle_step(lifecycle: u64, context: u64) -> u32 {
 
 #[cfg(not(test))]
 mod kernel {
-    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, lifecycle_step, select_map_dispatch_action, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_map_completion_pages, classify_release_extent, verify_destroyed_space_state, classify_teardown_status, verify_allocated_resource_ownership, dispatch_interrupts_disabled, dispatch_try_acquire_lock, dispatch_release_lock, classify_bind_result, classify_resource_operation_status, classify_map_transaction_result, classify_root_retire_failure, release_ap_owned_extent, verify_retiring_root_inventory, classify_unmap_page_transition, verify_mapping_ledger_page, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions, verify_root_absent_from_inventory, verify_step_context_snapshot, invoke_launch_state_proof};
+    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, classify_bind_result, classify_resource_operation_status, classify_locked_resource_callback_result, dispatch_try_acquire_lock, dispatch_release_lock, lifecycle_step, select_map_dispatch_action, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_map_completion_pages, classify_release_extent, verify_destroyed_space_state, classify_teardown_status, verify_allocated_resource_ownership, dispatch_interrupts_disabled, dispatch_try_acquire_lock, dispatch_release_lock, classify_bind_result, classify_resource_operation_status, classify_map_transaction_result, classify_root_retire_failure, release_ap_owned_extent, verify_retiring_root_inventory, classify_unmap_page_transition, verify_mapping_ledger_page, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions, verify_root_absent_from_inventory, verify_step_context_snapshot, invoke_launch_state_proof};
 
     /// Execute one durable lifecycle step through the Rust coordinator.
     ///
@@ -3787,6 +3816,129 @@ mod kernel {
                 _ => u64::MAX,
             }
         }
+    }
+
+    /// Run BIND or INITIALIZE under the shared IF=0 paging mutation lock.
+    ///
+    /// The low-level APIs retain their original SysV64 argument lists. The
+    /// returned u64 packs the lifecycle callback outcome in EAX and its
+    /// operation diagnostic in EDX, matching the dispatcher's callback ABI.
+    ///
+    /// # Safety
+    /// The dispatcher adapter and all referenced child records remain live and
+    /// stable. validate_dispatch_adapter must pass before this entry is called.
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_invoke_locked_resource_action(
+        operation: u32,
+        adapter: u64,
+    ) -> u64 {
+        if adapter == 0
+            || adapter & 15 != 0
+            || adapter.checked_add(DISPATCH_ADAPTER_SIZE).is_none()
+        {
+            return classify_locked_resource_callback_result(
+                DISPATCH_RESOURCE_ACTION_FATAL,
+                STATUS_INVALID,
+                true,
+                true,
+            );
+        }
+
+        // SAFETY: the complete adapter was checked above. Its nested pointers
+        // were validated by the dispatcher's required adapter preflight.
+        let (record, request, transaction, validate_context, initialize_context) = unsafe {
+            (
+                r64(adapter + dispatch_adapter::RESOURCE_RECORD),
+                r64(adapter + dispatch_adapter::REQUEST),
+                r64(adapter + dispatch_adapter::MAP_TRANSACTION),
+                r64(adapter + dispatch_adapter::VALIDATE_CONTEXT),
+                r64(adapter + dispatch_adapter::INITIALIZE_CONTEXT),
+            )
+        };
+        if record == 0
+            || record & 15 != 0
+            || record.checked_add(RECORD_SIZE).is_none()
+            || request == 0
+            || request & 15 != 0
+            || request.checked_add(REQUEST_SIZE).is_none()
+        {
+            return classify_locked_resource_callback_result(
+                DISPATCH_RESOURCE_ACTION_FATAL,
+                STATUS_INVALID,
+                true,
+                true,
+            );
+        }
+
+        let mut lock_owned = 0u64;
+        let lock_flag_address = core::ptr::addr_of_mut!(lock_owned) as u64;
+        // SAFETY: lock flag is a live aligned local stack slot. The helper
+        // checks IF before acquiring the shared global paging lock.
+        if unsafe { dispatch_try_acquire_lock(lock_flag_address) } != 1 {
+            return classify_locked_resource_callback_result(
+                DISPATCH_RESOURCE_ACTION_RETRY,
+                STATUS_LOCK,
+                false,
+                true,
+            );
+        }
+
+        unsafe extern "sysv64" {
+            fn ap_trampoline_resources_bind(record: u64, request: u64, validate_context: u64) -> u64;
+            fn ap_trampoline_resources_initialize(
+                record: u64,
+                request: u64,
+                transaction: u64,
+                initialize_context: u64,
+            ) -> u64;
+        }
+
+        let raw_result = match operation {
+            LIFE_BIND if validate_context != 0
+                && validate_context & 7 == 0
+                && validate_context.checked_add(8).is_some() =>
+            {
+                // SAFETY: adapter preflight validates the bind context and its
+                // child records; the mutation lock is held with interrupts off.
+                unsafe { ap_trampoline_resources_bind(record, request, validate_context) }
+            }
+            LIFE_INITIALIZE
+                if transaction != 0
+                    && transaction & 15 == 0
+                    && transaction.checked_add(TXN_SIZE).is_some()
+                    && initialize_context != 0
+                    && initialize_context & 15 == 0
+                    && initialize_context.checked_add(88).is_some() =>
+            {
+                // SAFETY: adapter preflight validates the mapping transaction
+                // and initializer context; the same global lock is still held.
+                unsafe {
+                    ap_trampoline_resources_initialize(
+                        record,
+                        request,
+                        transaction,
+                        initialize_context,
+                    )
+                }
+            }
+            _ => u64::from(STATUS_INVALID),
+        };
+        // SAFETY: the same live ownership slot records the lock acquired above.
+        let lock_released = unsafe { dispatch_release_lock(lock_flag_address) } == 1;
+        let raw_status = raw_result as u32;
+        let classified = match operation {
+            LIFE_BIND => classify_bind_result(raw_status),
+            LIFE_INITIALIZE => {
+                classify_resource_operation_status(raw_status, 0)
+            }
+            _ => DISPATCH_RESOURCE_ACTION_FATAL,
+        };
+        classify_locked_resource_callback_result(
+            classified,
+            raw_status,
+            true,
+            lock_released,
+        )
     }
 
     /// Report whether the lifecycle dispatcher is executing with IF clear.
@@ -6023,6 +6175,61 @@ mod tests {
                 DISPATCH_ROOT_RETIRE_ACTION_FATAL
             );
         }
+    }
+
+    #[test]
+    fn packed_resource_callback_result_preserves_outcome_and_diagnostic_registers() {
+        let packed = packed_resource_callback_result(CALLBACK_RETRY, STATUS_LOCK);
+        assert_eq!(packed as u32, CALLBACK_RETRY);
+        assert_eq!((packed >> 32) as u32, STATUS_LOCK);
+    }
+
+    #[test]
+    fn locked_resource_callback_result_distinguishes_lock_bind_and_initialize_outcomes() {
+        let lock_busy = classify_locked_resource_callback_result(
+            DISPATCH_RESOURCE_ACTION_COMPLETE,
+            0,
+            false,
+            true,
+        );
+        assert_eq!(lock_busy as u32, CALLBACK_RETRY);
+        assert_eq!((lock_busy >> 32) as u32, STATUS_LOCK);
+
+        let bind_ok = classify_locked_resource_callback_result(
+            DISPATCH_RESOURCE_ACTION_COMPLETE,
+            1,
+            true,
+            true,
+        );
+        assert_eq!(bind_ok as u32, CALLBACK_DONE);
+        assert_eq!((bind_ok >> 32) as u32, 0);
+
+        let bind_failed = classify_locked_resource_callback_result(
+            DISPATCH_RESOURCE_ACTION_FATAL,
+            17,
+            true,
+            true,
+        );
+        assert_eq!(bind_failed as u32, CALLBACK_FATAL);
+        assert_eq!((bind_failed >> 32) as u32, 17);
+
+        let initialize_retry = classify_locked_resource_callback_result(
+            DISPATCH_RESOURCE_ACTION_RETRY,
+            5,
+            true,
+            true,
+        );
+        assert_eq!(initialize_retry as u32, CALLBACK_RETRY);
+        assert_eq!((initialize_retry >> 32) as u32, 5);
+
+        let unlock_failed = classify_locked_resource_callback_result(
+            DISPATCH_RESOURCE_ACTION_COMPLETE,
+            1,
+            true,
+            false,
+        );
+        assert_eq!(unlock_failed as u32, CALLBACK_FATAL);
+        assert_eq!((unlock_failed >> 32) as u32, STATUS_LOCK);
     }
 
     #[test]

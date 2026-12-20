@@ -41,7 +41,6 @@ EXTERN page_allocator_release
 EXTERN page_access_owner_contains
 EXTERN ap_trampoline_validate_root
 EXTERN ap_trampoline_resources_allocate
-EXTERN ap_trampoline_resources_bind
 EXTERN ap_trampoline_validate_canonical
 EXTERN paging_space_ranges_disjoint
 EXTERN ap_trampoline_resources_init_verify_alias_extent
@@ -64,7 +63,7 @@ EXTERN ap_trampoline_resources_lifecycle_classify_resource_operation_status
 EXTERN ap_trampoline_resources_lifecycle_classify_map_transaction_result
 EXTERN ap_trampoline_resources_lifecycle_select_map_action
 EXTERN ap_trampoline_resources_lifecycle_invoke_map_action
-EXTERN ap_trampoline_resources_lifecycle_classify_bind_result
+EXTERN ap_trampoline_resources_lifecycle_invoke_locked_resource_action
 EXTERN ap_trampoline_resources_lifecycle_dispatch_try_acquire_lock
 EXTERN ap_trampoline_resources_runtime_smoke_try_acquire_lock
 EXTERN ap_trampoline_resources_runtime_smoke_release_lock
@@ -650,38 +649,20 @@ ap_trampoline_resources_lifecycle_dispatch:
     jmp .life_dispatch_fatal
 
 .life_dispatch_bind:
-    call .life_dispatch_acquire
-    test eax, eax
-    jz .life_dispatch_retry
-    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
-    mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.request]
-    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.validate_context]
-    call ap_trampoline_resources_bind
-    mov [rsp + 16], rax
-    call .life_dispatch_release_lock
-    mov edi, [rsp + 16]
-    call ap_trampoline_resources_lifecycle_classify_bind_result
-    cmp eax, 0
-    jne .life_dispatch_fatal_saved
-    jmp .life_dispatch_done
-
+    mov edi, AP_TRAMPOLINE_LIFECYCLE_STATE_BIND
+    jmp .life_dispatch_locked_resource_operation
 .life_dispatch_initialize:
-    call .life_dispatch_acquire
-    test eax, eax
-    jz .life_dispatch_retry
-    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
-    mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.request]
-    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_transaction]
-    mov rcx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.initialize_context]
-    call ap_trampoline_resources_initialize
+    mov edi, AP_TRAMPOLINE_LIFECYCLE_STATE_INITIALIZE
+.life_dispatch_locked_resource_operation:
+    mov rsi, r12
+    call ap_trampoline_resources_lifecycle_invoke_locked_resource_action
     mov [rsp + 16], rax
-    call .life_dispatch_release_lock
-    mov edi, [rsp + 16]
-    xor esi, esi                  ; NO_SPACE is not retryable for INITIALIZE
-    call ap_trampoline_resources_lifecycle_classify_resource_operation_status
-    cmp eax, 0
+    mov eax, [rsp + 16]
+    mov edx, [rsp + 20]
+    mov [rsp + 16], rdx
+    cmp eax, AP_TRAMPOLINE_LIFECYCLE_CALLBACK_DONE
     je .life_dispatch_done
-    cmp eax, 1
+    cmp eax, AP_TRAMPOLINE_LIFECYCLE_CALLBACK_RETRY
     je .life_dispatch_retry_saved
     jmp .life_dispatch_fatal_saved
 
