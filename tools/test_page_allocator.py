@@ -437,7 +437,7 @@ def test_inactive_mapping_smoke_contract() -> None:
     assert "%if PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE_size != 32" in abi
     assert "%if PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT_size != 32" in abi
     for token in (
-        "pub unsafe extern \\"sysv64\\" fn page_allocator_inactive_mapping_smoke",
+        'pub unsafe extern "sysv64" fn page_allocator_inactive_mapping_smoke',
         "paging_plan_map_4k(",
         "paging_commit_map_full(",
         "paging_space_register_verified(",
@@ -460,7 +460,7 @@ def test_inactive_mapping_smoke_contract() -> None:
     ):
         assert token in PAGE_ALLOCATOR_MAPPING_RUST, token
     smoke = PAGE_ALLOCATOR_MAPPING_RUST.split(
-        "pub unsafe extern \\"sysv64\\" fn page_allocator_inactive_mapping_smoke", 1
+        'pub unsafe extern "sysv64" fn page_allocator_inactive_mapping_smoke', 1
     )[1]
     assert smoke.index("paging_plan_map_4k(") < smoke.index("paging_commit_map_full(")
     assert smoke.index("paging_commit_map_full(") < smoke.index("paging_space_register_verified(")
@@ -473,7 +473,7 @@ def test_inactive_mapping_smoke_contract() -> None:
     assert "let expected_reclaimed = target.level_count.saturating_sub(1)" in smoke
     assert "committed" in smoke and "data_base" in smoke
     assert "mov cr3" not in smoke.lower()
-    assert not re.search(r"\\binvlpg\\b|\\binvpcid\\b", smoke, re.IGNORECASE)
+    assert not re.search(r"\binvlpg\b|\binvpcid\b", smoke, re.IGNORECASE)
     assert "serial_allocator_inactive_mapping_ready" in entry
     assert "serial_allocator_inactive_user_permissions_ready" in entry
     assert "call page_allocator_inactive_mapping_smoke" in entry
