@@ -1612,6 +1612,15 @@ unsafe fn mapping_smoke_leaf_matches(
     physical_address: u64,
     map_flags: u32,
 ) -> bool {
+    if !readable_record(target_paging_info, core::mem::size_of::<PagingInfo>(), 8) {
+        return false;
+    }
+    // SAFETY: the checked target paging record remains pinned during this walk.
+    let target = unsafe { core::ptr::read(target_paging_info as *const PagingInfo) };
+    if !(32..=52).contains(&target.physical_address_bits) {
+        return false;
+    }
+    let address_mask = ((1u64 << target.physical_address_bits) - 1) & !(PAGE_SIZE - 1);
     let mut walk = WalkResult::default();
     // SAFETY: the target record and checked resolver context remain pinned by
     // the mapping-smoke caller. The output is a disjoint local record.
@@ -1643,7 +1652,7 @@ unsafe fn mapping_smoke_leaf_matches(
         && (effective & PAGING_RESULT_WRITABLE != 0) == expected_write
         && (effective & PAGING_RESULT_USER != 0) == expected_user
         && (effective & PAGING_RESULT_NO_EXECUTE != 0) == expected_nx
-        && leaf & 0x000F_FFFF_FFFF_F000 == physical_address
+        && leaf & address_mask == physical_address
 }
 
 unsafe fn mapping_smoke_absent(
@@ -1703,9 +1712,11 @@ unsafe fn mapping_smoke_rows_match(
     first_va: u64,
     first_pa: u64,
     first_pages: u64,
+    first_flags: u32,
     second_va: u64,
     second_pa: u64,
     second_pages: u64,
+    second_flags: u32,
 ) -> bool {
     // SAFETY: the caller pins the space header and row storage.
     let info = unsafe { core::ptr::read_volatile(space_info as *const SpaceInfo) };
@@ -1723,6 +1734,7 @@ unsafe fn mapping_smoke_rows_match(
         || first.physical_base != first_pa
         || first.page_count != first_pages
         || first.owner_id != PAGE_OWNER_GENERIC
+        || first.map_flags != first_flags
         || first.flags != MAPPING_SMOKE_SPACE_MAP_VALID
         || first.reserved != 0
     {
@@ -1739,16 +1751,9 @@ unsafe fn mapping_smoke_rows_match(
         && second.physical_base == second_pa
         && second.page_count == second_pages
         && second.owner_id == PAGE_OWNER_GENERIC
-        && second.map_flags == MAPPING_SMOKE_MAP_USER
-            .checked_add(0)
-            .unwrap_or(MAPPING_SMOKE_MAP_USER)
-            // The caller validates the two original ranges separately below.
-            || (second.owner_id == PAGE_OWNER_GENERIC
-                && second.virtual_base == second_va
-                && second.physical_base == second_pa
-                && second.page_count == second_pages
-                && second.flags == MAPPING_SMOKE_SPACE_MAP_VALID
-                && second.reserved == 0)
+        && second.map_flags == second_flags
+        && second.flags == MAPPING_SMOKE_SPACE_MAP_VALID
+        && second.reserved == 0
 }
 
 /// Exercise the full inactive-root mapping transaction and its unmap/reclaim path.
@@ -1790,6 +1795,7 @@ pub unsafe extern "sysv64" fn page_allocator_inactive_mapping_smoke(
 
     let mut result = 1u32;
     let mut data_base = 0u64;
+    let mut refresh_eligible = false;
     let mut committed = false;
     let mut table_pages = [0u64; MAPPING_SMOKE_TABLE_CAPACITY as usize];
     let mut table_cookie = PageAllocatorTableCookie::default();
@@ -1852,6 +1858,7 @@ pub unsafe extern "sysv64" fn page_allocator_inactive_mapping_smoke(
         let resolver = unsafe {
             core::ptr::read(root.resolver_cookie as *const UefiResolverContext)
         };
+        refresh_eligible = true;
         let end = context.virtual_address.checked_add(5 * PAGE_SIZE);
         let Some(virtual_end) = end else { break 'smoke };
         if allocator.flags != 1
@@ -2049,8 +2056,8 @@ pub unsafe extern "sysv64" fn page_allocator_inactive_mapping_smoke(
                 break 'smoke;
             }
             committed = true;
-            if plan.plan_flags != expected_plan_flags
-                && plan.plan_flags != (MAPPING_SMOKE_PLAN_VALID | MAPPING_SMOKE_PLAN_COMMITTED)
+            if plan.plan_flags != (MAPPING_SMOKE_PLAN_VALID | MAPPING_SMOKE_PLAN_COMMITTED)
+                || plan.missing_level != 0
             {
                 result = 0x60 + index as u32;
                 break 'smoke;
@@ -2136,9 +2143,11 @@ pub unsafe extern "sysv64" fn page_allocator_inactive_mapping_smoke(
                 context.virtual_address,
                 data_base,
                 2,
+                MAPPING_SMOKE_MAP_USER,
                 expected_second_virtual,
                 expected_second_physical,
                 2,
+                MAPPING_SMOKE_MAP_USER | MAPPING_SMOKE_MAP_WRITE | MAPPING_SMOKE_MAP_NX,
             )
         } == false
         {
@@ -2456,7 +2465,7 @@ pub unsafe extern "sysv64" fn page_allocator_inactive_mapping_smoke(
         }
     }
 
-    if result != 0 {
+    if result != 0 && refresh_eligible {
         // Preserve reachable data/table ownership after a post-commit failure.
         // On a pre-commit failure this refresh records only the root page.
         // SAFETY: the root and alias contexts were fully validated before any
