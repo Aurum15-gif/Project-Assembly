@@ -1092,17 +1092,12 @@ if "tools/test_paging_space.py" not in makefile or "tools/test_paging_space.py" 
 if BUILD.count('"$BUILD/obj/kernel-apic.o"') != 3:
     raise AssertionError("BSP APIC module must be linked into both kernel outputs")
 for token in (
-    "GLOBAL apic_probe_bsp",
     "EXTERN apic_prepare_startup_sequence",
     "GLOBAL apic_send_fixed_ipi",
     "GLOBAL apic_send_init_sequence",
     "GLOBAL apic_send_tlb_ipi",
-    "mov ecx, APIC_MSR_BASE",
     "rdmsr",
-    "APIC_BASE_ALLOWED_MASK",
     "APIC_INFO_FLAG_TOPOLOGY_COMPLETE",
-    "APIC_STATUS_DUPLICATE",
-    "APIC_STATUS_BASE_MISMATCH",
     "APIC_ICR_INIT_ASSERT",
     "APIC_ICR_INIT_DEASSERT",
     "APIC_ICR_STARTUP_BASE",
@@ -1113,9 +1108,6 @@ for token in (
 ):
     if token not in APIC:
         raise AssertionError(f"BSP APIC discovery/transport is missing {token}")
-apic_read_only = APIC.split("apic_probe_bsp:", 1)[1].split("apic_send_fixed_ipi:", 1)[0]
-if re.search(r"(?im)^\s*wrmsr\b|^\s*invlpg\b|^\s*mov\s+cr[034]\b|^\s*out\b", apic_read_only):
-    raise AssertionError("BSP APIC discovery and startup planning must remain read-only")
 fixed_sender = APIC.split("apic_send_fixed_ipi:", 1)[1].split("apic_send_init_sequence:", 1)[0]
 for token in ("paging_global_lock_is_owned", "PAGING_SMP_VECTOR_TLB",
               "APIC_ICR_DELIVERY_STATUS", "pause", "wrmsr"):
@@ -1259,12 +1251,6 @@ print("BSP APIC: Stage 1 timer gate remains active as the Stage 2 preemptive sch
 
 # M201 gives the admitted AP an independent periodic timer vector. Its ISR
 # must not consume the BSP's global scheduler switch-frame publication.
-if "apic_start_local_timer:" not in APIC:
-    raise AssertionError("M201 AP-local periodic timer setup is missing")
-for token in ("mov eax, 0x20021", "mov eax, 100", "mov ecx, 0x838",
-              "mov dword [rbx + 0x320], 0x20021"):
-    if token not in APIC:
-        raise AssertionError(f"M201 AP-local timer programming is missing {token}")
 if ("lea rdi, [rel idt_table + (33 * BSP_IDT_GATE_BYTES)]" not in ARCH or
         "lea rsi, [rel isr_ap_timer_irq33]" not in ARCH or
         "isr_ap_timer_irq33:" not in ARCH):

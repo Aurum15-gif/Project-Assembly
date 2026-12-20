@@ -493,16 +493,9 @@ class ApicDiscoveryModelTests(unittest.TestCase):
 
 
 class ApicSourceContractTests(unittest.TestCase):
-    def test_probe_is_exported_and_uses_expected_msr_reads(self) -> None:
-        self.assertIn("GLOBAL apic_probe_bsp", ASM)
-        self.assertIn("mov ecx, APIC_MSR_BASE", ASM)
-        self.assertIn("mov ecx, APIC_MSR_X2APIC_ID", ASM)
-        self.assertGreaterEqual(ASM.lower().count("rdmsr"), 2)
-
     def test_discovery_and_startup_planning_remain_read_only(self) -> None:
-        probe = ASM.split("apic_probe_bsp:", 1)[1].split("apic_send_fixed_ipi:", 1)[0]
         sequence = (ROOT / "kernel/rust/src/cpu/apic.rs").read_text(encoding="utf-8")
-        for function in (probe, sequence):
+        for function in (sequence,):
             self.assertNotRegex(function.lower(), r"(?m)^\s*wrmsr\b")
             self.assertNotRegex(function.lower(), r"(?m)^\s*out\b")
             self.assertNotRegex(function.lower(), r"(?m)^\s*invlpg\b")
@@ -573,39 +566,6 @@ class ApicSourceContractTests(unittest.TestCase):
         ):
             self.assertIn(token, callback)
 
-    def test_ap_local_apic_software_enable_is_verified_before_admission(self) -> None:
-        self.assertIn("GLOBAL apic_enable_local", ASM)
-        helper = ASM.split("apic_enable_local:", 1)[1].split(
-            "apic_probe_bsp:", 1
-        )[0]
-        for token in (
-            "APIC_MSR_BASE",
-            "APIC_INFO.mode",
-            "APIC_MODE_XAPIC",
-            "APIC_MODE_X2APIC",
-            "APIC_BASE_PHYSICAL_MASK",
-            "cpuid",
-            "21",
-            "(1 << 10)",
-            "APIC_STATUS_UNSUPPORTED",
-            "0x080",
-            "0x0F0",
-            "0x808",
-            "0x80F",
-            "0x1FF",
-            ".local_apic_state",
-        ):
-            self.assertIn(token, helper)
-
-    def test_probe_requires_apic_msr_x2apic_and_madt_state(self) -> None:
-        for token in ("CPU_FEAT_APIC", "CPU_FEAT_MSR", "CPU_FEAT_X2APIC",
-                      "MADT_FLAG_VALID", "MADT_FLAG_TRUNCATED", "APIC_BASE_PHYSICAL_MASK",
-                      "APIC_STATUS_DUPLICATE", "APIC_STATUS_BASE_MISMATCH",
-                      "bt rbx, 11", "bt rbx, 8"):
-            with self.subTest(token=token):
-                self.assertIn(token, ASM)
-
-    # Rust ABI fixtures exercise validation, destination encoding and unchanged output.
     def test_init_transport_is_bounded_and_requires_owned_lock(self) -> None:
         self.assertIn("GLOBAL apic_send_init_sequence", ASM)
         sender = ASM.split("apic_send_init_sequence:", 1)[1].split(

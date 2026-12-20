@@ -8,4 +8,5 @@ pub mod ap_resources_map;
 pub mod ap_trampoline_prepare;
 pub mod ap_trampoline_validate;
 pub mod apic;
+pub mod apic_local;
 pub mod cpuid;
