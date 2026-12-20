@@ -1014,6 +1014,8 @@ def test_rust_direct_alias_one_adapter() -> None:
     plan_physical = ctypes.c_uint64.in_dll(library, "page_allocator_host_direct_plan_physical")
     plan_length = ctypes.c_uint64.in_dll(library, "page_allocator_host_direct_plan_length")
     walk_va = ctypes.c_uint64.in_dll(library, "page_allocator_host_walk_virtual_address")
+    walk_resolver = ctypes.c_uint64.in_dll(library, "page_allocator_host_walk_resolver")
+    walk_cookie = ctypes.c_uint64.in_dll(library, "page_allocator_host_walk_cookie")
     walk_pa = ctypes.c_uint64.in_dll(library, "paging_guard_host_walk_present_pa")
     walk_present_va = ctypes.c_uint64.in_dll(library, "paging_guard_host_walk_present_va")
     walk_flags = ctypes.c_uint64.in_dll(library, "page_allocator_host_walk_effective_flags")
@@ -1044,12 +1046,15 @@ def test_rust_direct_alias_one_adapter() -> None:
     walk_present_va.value = direct_alias
     walk_pa.value = physical
     walk_flags.value = 0xB
+    walk_resolver.value = walk_cookie.value = 0
+    walk_cookie.value = ctypes.addressof(direct_context)
     data_base.value = 0xABCDEF
 
     assert one(physical, ctypes.addressof(context)) == direct_alias
     assert plan_info_seen.value == ctypes.addressof(plan)
     assert (plan_physical.value, plan_length.value) == (physical, PAGE_SIZE)
-    assert walk_va.value == direct_alias
+    assert walk_va.value == direct_alias and walk_resolver.value != 0
+    assert walk_cookie.value == ctypes.addressof(direct_context)
     assert (cache_info_seen.value, cache_base_seen.value, cache_length_seen.value) == (
         ctypes.addressof(cache), physical, PAGE_SIZE,
     )
@@ -1208,7 +1213,7 @@ def test_rust_direct_alias_range_resolver() -> None:
     assert resolve(physical, 3, address) == 0
     configure(flags=0x3)  # missing NX
     assert resolve(physical, 3, address) == 0
-    configure(flags=0x7)  # user mapping
+    configure(flags=0xF)  # PRESENT | WRITABLE | USER | NO_EXECUTE
     assert resolve(physical, 3, address) == 0
     configure(cache_result=26)
     assert resolve(physical, 3, address) == 0
