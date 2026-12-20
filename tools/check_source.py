@@ -154,7 +154,7 @@ if "resb BSP_IDT_BYTE_SIZE" not in ARCH or "dw BSP_IDT_BYTE_SIZE - 1" not in ARC
 # kernel/rust/src/cpu/bsp_descriptors.rs.
 if "extern kernel_timer_irq_dispatch" not in ARCH or "call kernel_timer_irq_dispatch" not in ARCH:
     raise AssertionError("Timer IRQ registration/dispatch path is incomplete")
-if 'include "include/irq_dispatch.inc"' not in ARCH or "IRQ_FRAME_VECTOR_OFFSET" not in ARCH:
+if 'include "include/irq_dispatch.inc"' not in ARCH:
     raise AssertionError("Timer dispatch must consume the shared normalized interrupt-frame ABI")
 stub_types = {}
 for kind, number in re.findall(r"^\s*(ISR_ERROR_CODE|ISR_NO_ERROR_CODE)\s+(\d+)\s*$", ARCH, re.M):
@@ -166,12 +166,6 @@ for vector in range(32):
     expected = "ISR_ERROR_CODE" if vector in error_code_vectors else "ISR_NO_ERROR_CODE"
     if stub_types[vector] != expected:
         raise AssertionError(f"Exception {vector} has an unexpected error-code stub type")
-if "mov [rel last_exception_vector], rax" not in ARCH or "mov [rel last_exception_error], rax" not in ARCH:
-    raise AssertionError("Fatal exception path does not preserve exception diagnostics")
-if "mov [rel last_exception_cs], rax" not in ARCH or "mov rdi, [rel last_exception_cs]" not in ARCH:
-    raise AssertionError("Fatal exception path does not print the saved code selector")
-if "Project Assembly: exception CS (hex): " not in ARCH:
-    raise AssertionError("Fatal exception path is missing the saved-CS diagnostic label")
 if "iretq" not in ARCH or "and rsp, -16" not in ARCH:
     raise AssertionError("Exception common entry lacks aligned dispatch and iretq")
 
@@ -185,17 +179,9 @@ if (not re.search(r"%define\s+BSP_TSS_SIZE\s+104", DESCRIPTOR_ABI)
 for stack in ("privilege_stack_top", "double_fault_stack_top", "nmi_stack_top", "machine_check_stack_top"):
     if stack not in ARCH:
         raise AssertionError(f"Missing dedicated TSS stack: {stack}")
-for token in ("last_exception_cs", "last_exception_rflags", "last_exception_cr2"):
-    if token not in ARCH:
-        raise AssertionError(f"Exception diagnostics missing field: {token}")
-
 # Rust UART fixtures cover the initialization sequence and per-byte timeout.
 if "call arch_serial_init" not in KERNEL or "call arch_serial_write" not in KERNEL:
     raise AssertionError("Kernel startup does not initialize and use optional serial diagnostics")
-if "extern arch_serial_write" not in ARCH or "call arch_serial_write" not in ARCH:
-    raise AssertionError("Fatal exception path does not emit optional serial diagnostics")
-if "Project Assembly: fatal CPU exception; system halted" not in ARCH:
-    raise AssertionError("Fatal exception path is missing the QEMU harness failure marker")
 # The headless boot test uses explicit COM1 markers. Readiness is emitted only
 # after the kernel reaches its idle loop; startup/fatal halt paths are failures.
 for token in (

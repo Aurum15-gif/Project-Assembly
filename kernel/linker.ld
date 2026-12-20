@@ -22,8 +22,11 @@ SECTIONS
     {
         __kernel_text_start = .;
         *(.text*)
-        /* The transition verifier checks the complete fatal UART path. */
+        /* The verifier rewalks the full fatal dispatcher and both writers. */
+        KEEP(*(.exception_dispatch))
+        kernel_exception_dispatch_end = .;
         KEEP(*(.serial_write))
+        KEEP(*(.serial_hex))
         arch_serial_write_end = .;
         __kernel_text_end = .;
     }
@@ -33,6 +36,17 @@ SECTIONS
         __kernel_rodata_start = .;
         KEEP(*(.bootstrap_image))
         kernel_elf64_test_image_end = .;
+        KEEP(*(.exception_halt_message))
+        exception_halt_message_end = .;
+        KEEP(*(.exception_cs_diagnostic))
+        KEEP(*(.exception_labels))
+        exception_cs_diagnostic_end = .;
+        KEEP(*(.nmi_exception_message))
+        nmi_exception_message_end = .;
+        KEEP(*(.mce_exception_message))
+        mce_exception_message_end = .;
+        KEEP(*(.double_fault_exception_message))
+        double_fault_exception_message_end = .;
         *(.rdata*) *(.rodata*)
         __kernel_rodata_end = .;
     }
@@ -55,6 +69,11 @@ SECTIONS
         __bss_start = .;
         KEEP(*(.bss.serial_ready))
         serial_ready_end = .;
+        . = ALIGN(8);
+        fault_diagnostics_start = .;
+        KEEP(*(.bss.fault_armed))
+        KEEP(*(.bss.fault_record))
+        fault_diagnostics_end = .;
         *(.bss*) *(COMMON)
         __bss_end = .;
     }
@@ -64,6 +83,10 @@ SECTIONS
 
     /* Fail the link if the boot protocol's flat-image and protection layout
        assumptions stop matching the actual output-section addresses. */
+    ASSERT(kernel_exception_dispatch_end > kernel_exception_dispatch,
+           "exception dispatcher must have a nonempty verified extent")
+    ASSERT(fault_diagnostics_end - fault_diagnostics_start == 88,
+           "fault storage must cover the armed byte and ten aligned words")
     ASSERT(arch_serial_write_end > arch_serial_write,
            "fatal UART routine must have a nonempty verified extent")
     ASSERT(serial_ready_end - serial_ready == 1,

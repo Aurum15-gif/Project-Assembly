@@ -53,6 +53,7 @@ unsafe fn emit(io: &mut impl Uart, mut data: *const u8, mut count: Option<usize>
     }
 }
 
+#[inline(always)]
 fn hex_line(io: &mut impl Uart, mut value: u64) {
     for _ in 0..16 {
         let digit = (value >> 60) as u8;
@@ -120,6 +121,7 @@ pub(crate) mod hardware {
     /// # Safety
     /// Kernel port access and a readable NUL-terminated diagnostic string.
     #[no_mangle]
+    #[inline(never)]
     #[link_section = ".serial_write"]
     pub unsafe extern "sysv64" fn arch_serial_write(data: *const u8) {
         if ready_flag().load(Ordering::Acquire) == 1 {
@@ -141,6 +143,8 @@ pub(crate) mod hardware {
     /// # Safety
     /// Called only in kernel mode with COM1 port access.
     #[no_mangle]
+    #[inline(never)]
+    #[link_section = ".serial_hex"]
     pub unsafe extern "sysv64" fn arch_serial_write_hex64(value: u64) {
         if ready_flag().load(Ordering::Acquire) == 1 {
             hex_line(&mut Com1, value);

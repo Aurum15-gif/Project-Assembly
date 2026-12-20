@@ -7,12 +7,9 @@ default rel
 
 %include "include/x86_64_descriptor.inc"
 %include "include/irq_dispatch.inc"
-%include "include/apic_info.inc"
 %include "include/paging_smp.inc"
 %include "include/ap_trampoline.inc"
 
-%include "include/transition_state.inc"
-%include "include/ap_trampoline.inc"
 
 global isr_0
 global isr_1
@@ -60,47 +57,18 @@ global idt_table
 global tss64
 global privilege_stack_top
 extern kernel_timer_irq_dispatch
-extern idt_set_gate
 global isr_ap_timer_irq33
 global isr_user_syscall
 global kernel_breakpoint_count
 global kernel_breakpoint_test_rsp
 global kernel_breakpoint_test_rflags
-global kernel_exception_dispatch
-global kernel_exception_dispatch_end
+extern kernel_exception_dispatch
 global isr_common
 global isr_syscall_entry
 global isr_common_end
-global fault_diagnostics_start
-global fault_diagnostics_end
-global exception_halt_message
-global exception_halt_message_end
-global exception_cs_diagnostic
-global exception_cs_diagnostic_end
-global nmi_exception_message
-global nmi_exception_message_end
-global mce_exception_message
-global mce_exception_message_end
-global double_fault_exception_message
-global double_fault_exception_message_end
 global double_fault_test_trigger
 global double_fault_test_trigger_end
-global double_fault_test_armed
-extern arch_serial_write
-extern arch_serial_write_hex64
 extern kernel_scheduler_switch_frame
-extern kernel_user_exit_handler
-extern address_space_build_stage
-extern apic_info_record
-extern paging_smp_info_record
-extern paging_smp_ipi_smoke_armed
-extern paging_smp_ipi_smoke_count
-extern paging_smp_ipi_last_error
-extern paging_smp_current_apic_id
-extern paging_smp_find_cpu
-extern paging_smp_handle_tlb_ipi
-extern apic_tlb_ipi_eoi
-
 
 %define TSS_SIZE                    BSP_TSS_SIZE
 %define TSS_LIMIT                   BSP_TSS_LIMIT
@@ -353,224 +321,6 @@ isr_common:
     iretq
 isr_common_end:
 
-; Fatal path: preserve enough state in symbols for a debugger or future
-; serial/diagnostic output, then halt. No recovery is attempted yet.
-kernel_exception_dispatch:
-    cli
-    ; The TLB shootdown IPI is handled on the receiving CPU with IF clear.
-    ; The armed self-IPI smoke uses the same hardware vector but bypasses the
-    ; mailbox handler, proving real delivery/EOI before any AP is admitted.
-    cmp qword [rdi + IRQ_FRAME_VECTOR_OFFSET], PAGING_SMP_VECTOR_TLB
-    jne .exception_check_breakpoint
-    cmp byte [rel paging_smp_ipi_smoke_armed], 1
-    jne .exception_tlb_ipi_live
-    push r12
-    call paging_smp_current_apic_id
-    cmp eax, [rel apic_info_record + APIC_INFO.bsp_apic_id]
-    jne .exception_tlb_ipi_smoke_wrong_cpu
-    mov byte [rel paging_smp_ipi_smoke_armed], 0
-    inc qword [rel paging_smp_ipi_smoke_count]
-    mov dword [rel paging_smp_ipi_last_error], 0
-    pop r12
-    jmp .exception_tlb_ipi_eoi
-.exception_tlb_ipi_smoke_wrong_cpu:
-    mov dword [rel paging_smp_ipi_last_error], PAGING_SMP_STATUS_OWNER
-    pop r12
-    jmp .exception_tlb_ipi_eoi
-.exception_tlb_ipi_live:
-    push r12
-    call paging_smp_current_apic_id
-    mov esi, eax
-    lea rdi, [rel paging_smp_info_record]
-    call paging_smp_find_cpu
-    test rax, rax
-    jz .exception_tlb_ipi_no_cpu
-    mov rdi, rax
-    call paging_smp_handle_tlb_ipi
-    mov [rel paging_smp_ipi_last_error], eax
-    pop r12
-    jmp .exception_tlb_ipi_eoi
-.exception_tlb_ipi_no_cpu:
-    mov dword [rel paging_smp_ipi_last_error], PAGING_SMP_STATUS_NOT_FOUND
-    pop r12
-.exception_tlb_ipi_eoi:
-    sub rsp, 8
-    lea rdi, [rel apic_info_record]
-    call apic_tlb_ipi_eoi
-    add rsp, 8
-    ret
-.exception_check_breakpoint:
-    ; The bootstrap exit vector is accepted only through the kernel's exact
-    ; process-state/CR3 validator. Success rewrites the return frame to CPL0.
-    cmp qword [rdi + IRQ_FRAME_VECTOR_OFFSET], BSP_USER_SYSCALL_VECTOR
-    jne .exception_check_breakpoint_body
-    push r12
-    mov r12, rdi
-    call kernel_user_exit_handler
-    test eax, eax
-    jnz .exception_user_exit_invalid
-    pop r12
-    ret
-.exception_user_exit_invalid:
-    mov rdi, r12
-    pop r12
-    jmp .exception_record_state
-.exception_check_breakpoint_body:
-    ; #BP is a resumable kernel exception: the CPU saved the address after
-    ; INT3, so count it and return through the common IRETQ frame.
-    cmp qword [rdi + IRQ_FRAME_VECTOR_OFFSET], 3
-    jne .exception_check_test_nmi
-    inc qword [rel kernel_breakpoint_count]
-    ret
-.exception_check_test_nmi:
-    ; A private QEMU test may arm exactly one NMI to wake a BSP halted in the
-    ; idle loop. Return only for vector 2, consume the flag before IRETQ, and
-    ; leave every ordinary NMI on the existing fatal path.
-    cmp byte [rel double_fault_test_armed], 1
-    jne .exception_record_state
-    cmp qword [rdi + 120], 2
-    jne .exception_record_state
-    mov byte [rel double_fault_test_armed], 0
-    ret
-.exception_record_state:
-    mov rax, [rdi + 120]
-    mov [rel last_exception_vector], rax
-    mov rax, [rdi + 128]
-    mov [rel last_exception_error], rax
-    mov rax, [rdi + 136]
-    mov [rel last_exception_rip], rax
-    mov rax, [rdi + 144]
-    mov [rel last_exception_cs], rax
-    mov rax, [rdi + 152]
-    mov [rel last_exception_rflags], rax
-    mov rax, [rdi + 80]
-    mov [rel last_exception_rbp], rax
-    mov rax, [rdi + 160]
-    mov [rel last_exception_saved_rsp], rax
-    mov rax, [rdi + 72]
-    mov [rel last_exception_rsi], rax
-    mov rax, [rdi + 112]
-    mov [rel last_exception_rax], rax
-    ; CR2 is meaningful for a page fault; record it for every exception as a
-    ; raw diagnostic register value, without assuming it is otherwise valid.
-    mov rax, cr2
-    mov [rel last_exception_cr2], rax
-    ; The NMI-specific marker is emitted only when vector 2 was delivered.
-    ; This lets the QEMU monitor test distinguish an actual NMI dispatch from
-    ; an unrelated fatal exception.
-    cmp qword [rel last_exception_vector], 2
-    jne .exception_check_mce
-    sub rsp, 8
-    lea rdi, [rel nmi_exception_message]
-    call arch_serial_write
-    add rsp, 8
-.exception_check_mce:
-    cmp qword [rel last_exception_vector], 18
-    jne .exception_check_double_fault
-    sub rsp, 8
-    lea rdi, [rel mce_exception_message]
-    call arch_serial_write
-    add rsp, 8
-.exception_check_double_fault:
-    ; Vector 8 arrives through IST1. Its marker distinguishes the emergency
-    ; double-fault path from other fatal exceptions in serial diagnostics.
-    cmp qword [rel last_exception_vector], 8
-    jne .exception_generic_message
-    sub rsp, 8
-    lea rdi, [rel double_fault_exception_message]
-    call arch_serial_write
-    add rsp, 8
-.exception_generic_message:
-    ; Diagnostic output is optional and bounded. Stack alignment follows the
-    ; System V AMD64 ABI expected by the serial routine.
-    sub rsp, 8
-    lea rdi, [rel exception_halt_message]
-    call arch_serial_write
-.exception_halt:
-    sub rsp, 8
-    lea rdi, [rel exception_vector_diagnostic]
-    call arch_serial_write
-    add rsp, 8
-    sub rsp, 8
-    mov rdi, [rel last_exception_vector]
-    call arch_serial_write_hex64
-    add rsp, 8
-    sub rsp, 8
-    lea rdi, [rel exception_error_diagnostic]
-    call arch_serial_write
-    add rsp, 8
-    sub rsp, 8
-    mov rdi, [rel last_exception_error]
-    call arch_serial_write_hex64
-    add rsp, 8
-    sub rsp, 8
-    lea rdi, [rel exception_rip_diagnostic]
-    call arch_serial_write
-    add rsp, 8
-    sub rsp, 8
-    mov rdi, [rel last_exception_rip]
-    call arch_serial_write_hex64
-    add rsp, 8
-    sub rsp, 8
-    lea rdi, [rel exception_cs_diagnostic]
-    call arch_serial_write
-    add rsp, 8
-    sub rsp, 8
-    mov rdi, [rel last_exception_cs]
-    call arch_serial_write_hex64
-    add rsp, 8
-    sub rsp, 8
-    lea rdi, [rel exception_cr2_diagnostic]
-    call arch_serial_write
-    add rsp, 8
-    sub rsp, 8
-    mov rdi, [rel last_exception_cr2]
-    call arch_serial_write_hex64
-    add rsp, 8
-    sub rsp, 8
-    lea rdi, [rel exception_rbp_diagnostic]
-    call arch_serial_write
-    add rsp, 8
-    sub rsp, 8
-    mov rdi, [rel last_exception_rbp]
-    call arch_serial_write_hex64
-    add rsp, 8
-    sub rsp, 8
-    lea rdi, [rel exception_saved_rsp_diagnostic]
-    call arch_serial_write
-    add rsp, 8
-    sub rsp, 8
-    mov rdi, [rel last_exception_saved_rsp]
-    call arch_serial_write_hex64
-    add rsp, 8
-    sub rsp, 8
-    lea rdi, [rel exception_rsi_diagnostic]
-    call arch_serial_write
-    add rsp, 8
-    sub rsp, 8
-    mov rdi, [rel last_exception_rsi]
-    call arch_serial_write_hex64
-    add rsp, 8
-    sub rsp, 8
-    lea rdi, [rel exception_rax_diagnostic]
-    call arch_serial_write
-    add rsp, 8
-    sub rsp, 8
-    mov rdi, [rel last_exception_rax]
-    call arch_serial_write_hex64
-    add rsp, 8
-    sub rsp, 8
-    lea rdi, [rel exception_build_stage_diagnostic]
-    call arch_serial_write
-    add rsp, 8
-    sub rsp, 8
-    mov edi, [rel address_space_build_stage]
-    call arch_serial_write_hex64
-    add rsp, 8
-    hlt
-    jmp .exception_halt
-kernel_exception_dispatch_end:
-
 ; Isolated QEMU test entry: after the armed wake-up NMI returns to this
 ; address on the original valid stack, move RSP to a non-canonical address.
 ; PUSH raises #SS; failure to stack that #SS raises #DF through IST1.
@@ -579,41 +329,6 @@ double_fault_test_trigger:
     push rax
     ud2                         ; reached only if the test precondition failed
 double_fault_test_trigger_end:
-
-section .rdata progbits alloc noexec nowrite align=1
-exception_halt_message:
-    db 'Project Assembly: fatal CPU exception; system halted', 13, 10, 0
-exception_halt_message_end:
-exception_vector_diagnostic:
-    db 'Project Assembly: exception vector (hex): ', 0
-exception_error_diagnostic:
-    db 'Project Assembly: exception error (hex): ', 0
-exception_rip_diagnostic:
-    db 'Project Assembly: exception RIP (hex): ', 0
-exception_cs_diagnostic:
-    db 'Project Assembly: exception CS (hex): ', 0
-exception_cs_diagnostic_end:
-exception_cr2_diagnostic:
-    db 'Project Assembly: exception CR2 (hex): ', 0
-exception_build_stage_diagnostic:
-    db 'Project Assembly: address-space build stage (hex): ', 0
-exception_rbp_diagnostic:
-    db 'Project Assembly: fault-frame RBP (hex): ', 0
-exception_saved_rsp_diagnostic:
-    db 'Project Assembly: fault-frame saved RSP (hex): ', 0
-exception_rsi_diagnostic:
-    db 'Project Assembly: fault-frame RSI (hex): ', 0
-exception_rax_diagnostic:
-    db 'Project Assembly: fault-frame RAX (hex): ', 0
-nmi_exception_message:
-    db 'Project Assembly: NMI vector 2 dispatched', 13, 10, 0
-nmi_exception_message_end:
-mce_exception_message:
-    db 'Project Assembly: machine-check vector 18 dispatched', 13, 10, 0
-mce_exception_message_end:
-double_fault_exception_message:
-    db 'Project Assembly: double-fault vector 8 dispatched', 13, 10, 0
-double_fault_exception_message_end:
 
 section .data progbits alloc noexec write align=8
 
@@ -654,33 +369,6 @@ kernel_breakpoint_test_rsp:
 alignb 8
 kernel_breakpoint_test_rflags:
     resq 1
-
-alignb 8
-fault_diagnostics_start:
-double_fault_test_armed:
-    resb 1
-alignb 8
-last_exception_vector:
-    resq 1
-last_exception_error:
-    resq 1
-last_exception_rip:
-    resq 1
-last_exception_cs:
-    resq 1
-last_exception_rflags:
-    resq 1
-last_exception_cr2:
-    resq 1
-last_exception_rbp:
-    resq 1
-last_exception_saved_rsp:
-    resq 1
-last_exception_rsi:
-    resq 1
-last_exception_rax:
-    resq 1
-fault_diagnostics_end:
 
 alignb 16
 tss64:
