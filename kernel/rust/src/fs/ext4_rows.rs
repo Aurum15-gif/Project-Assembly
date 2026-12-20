@@ -2048,7 +2048,7 @@ mod tests {
         put32(&mut namespace, row(1) + node::KIND as usize, KIND_DIRECTORY);
         put32(&mut namespace, row(1) + node::NLINK as usize, 2);
         put32(&mut namespace, row(1) + node::REFERENCES as usize, 1);
-        put64(&mut namespace, row(1) + node::PARENT as usize, (namespace.as_ptr() as u64) + NAMESPACE_NODES);
+        put64(&mut namespace, row(1) + node::PARENT as usize, root_row);
 
         put32(&mut namespace, row(2) + node::INODE as usize, 12);
         put32(&mut namespace, row(2) + node::KIND as usize, 1);
@@ -2060,7 +2060,7 @@ mod tests {
         put32(&mut namespace, row(3) + node::KIND as usize, KIND_SYMLINK);
         put32(&mut namespace, row(3) + node::NLINK as usize, 1);
         put32(&mut namespace, row(3) + node::REFERENCES as usize, 1);
-        put64(&mut namespace, row(3) + node::PARENT as usize, (namespace.as_ptr() as u64) + NAMESPACE_NODES + NODE_SIZE);
+        put64(&mut namespace, row(3) + node::PARENT as usize, child_directory_row);
         protected[3] = 1;
 
         put32(&mut namespace, row(4) + node::INODE as usize, 14);
@@ -2068,7 +2068,7 @@ mod tests {
         put32(&mut namespace, row(4) + node::NLINK as usize, 1);
         put32(&mut namespace, row(4) + node::REFERENCES as usize, 1);
         put64(&mut namespace, row(4) + node::DATA as usize, 0x1000);
-        put64(&mut namespace, row(4) + node::PARENT as usize, (namespace.as_ptr() as u64) + NAMESPACE_NODES + NODE_SIZE);
+        put64(&mut namespace, row(4) + node::PARENT as usize, child_directory_row);
 
         for index in 5..MAX_NODES as usize {
             put32(&mut namespace, row(index) + node::INODE as usize, 100 + index as u32);
