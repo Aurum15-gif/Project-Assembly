@@ -366,18 +366,6 @@ ap_trampoline_resources_initialize:
     call ap_trampoline_resources_init_validate_caller_stack
     test eax, eax
     jnz .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ACTIVE_INFO], PAGING_INFO_size, [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, rbx, AP_TRAMPOLINE_RESOURCE_RECORD_size, .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, rbp, AP_TRAMPOLINE_REQUEST_size, .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, r12, AP_TRAMPOLINE_MAP_TRANSACTION_size, .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, r13, AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_size, .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, [rsp + RI_LOCAL_CPU_INFO], CPU_INFO_size, .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, [rsp + RI_LOCAL_CACHE_INFO], CACHE_POLICY_INFO_size, .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, [rsp + RI_LOCAL_ACCESS_INFO], PAGE_ACCESS_INFO_size, .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, [rsp + RI_LOCAL_SPACE_INFO], PAGING_SPACE_INFO_size, .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, [rsp + RI_LOCAL_SPACE_CONTEXT], PAGING_SPACE_CONTEXT_size, .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, [rsp + RI_LOCAL_TARGET_INFO], PAGING_INFO_size, .init_invalid
-    RI_REQUIRE_DISJOINT r14, PAGE_ALLOCATOR_INFO_size, [rsp + RI_LOCAL_TARGET_INFO], PAGING_INFO_size, .init_invalid
     mov dword [rel ap_trampoline_resources_init_debug_stage], 40
 
     ; BSP-only and stable allocator/page-table mutation conditions.

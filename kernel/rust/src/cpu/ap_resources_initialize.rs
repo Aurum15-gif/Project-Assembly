@@ -1008,7 +1008,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_space_contex
         return SPACE_INIT_STATUS_INVALID;
     }
 
-    // SAFETY: all five top-level records have complete aligned extents.
+    // SAFETY: the top-level records have complete aligned extents.
     let (
         space_info,
         space_context,
@@ -1016,6 +1016,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_space_contex
         cpu_info,
         cache_info,
         access_info,
+        allocator,
         resolver,
         resolver_cookie,
         caller_stack,
@@ -1028,6 +1029,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_space_contex
             read_u64(frame + alias_frame::CPU_INFO),
             read_u64(frame + alias_frame::CACHE_INFO),
             read_u64(frame + alias_frame::ACCESS_INFO),
+            read_u64(record + 24),
             read_u64(frame + 136),
             read_u64(frame + 144),
             read_u64(frame + alias_frame::CALL_STACK_BASE),
@@ -1036,12 +1038,33 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_space_contex
     };
     if !valid_extent(space_info, SPACE_INFO_SIZE, 8)
         || !valid_extent(space_context, SPACE_CONTEXT_SIZE, 8)
+        || !valid_extent(allocator, ALIAS_PAGE_ALLOCATOR_INFO_SIZE, 8)
+        || !valid_extent(caller_stack, caller_stack_bytes, 16)
+    {
+        return SPACE_INIT_STATUS_INVALID;
+    }
+    if !extents_disjoint(space_info, SPACE_INFO_SIZE, space_context, SPACE_CONTEXT_SIZE)
+        || !extents_disjoint(space_info, SPACE_INFO_SIZE, record, ALIAS_RESOURCE_RECORD_SIZE)
+        || !extents_disjoint(space_info, SPACE_INFO_SIZE, request, ALIAS_REQUEST_SIZE)
+        || !extents_disjoint(space_info, SPACE_INFO_SIZE, transaction, ALIAS_MAP_TRANSACTION_SIZE)
+        || !extents_disjoint(space_info, SPACE_INFO_SIZE, init_context, INIT_CONTEXT_SIZE)
+        || !extents_disjoint(space_info, SPACE_INFO_SIZE, frame, ALIAS_INIT_FRAME_SIZE)
+        || !extents_disjoint(space_info, SPACE_INFO_SIZE, allocator, ALIAS_PAGE_ALLOCATOR_INFO_SIZE)
+        || !extents_disjoint(space_info, SPACE_INFO_SIZE, caller_stack, caller_stack_bytes)
+        || !extents_disjoint(space_context, SPACE_CONTEXT_SIZE, record, ALIAS_RESOURCE_RECORD_SIZE)
+        || !extents_disjoint(space_context, SPACE_CONTEXT_SIZE, request, ALIAS_REQUEST_SIZE)
+        || !extents_disjoint(space_context, SPACE_CONTEXT_SIZE, transaction, ALIAS_MAP_TRANSACTION_SIZE)
+        || !extents_disjoint(space_context, SPACE_CONTEXT_SIZE, init_context, INIT_CONTEXT_SIZE)
+        || !extents_disjoint(space_context, SPACE_CONTEXT_SIZE, frame, ALIAS_INIT_FRAME_SIZE)
+        || !extents_disjoint(space_context, SPACE_CONTEXT_SIZE, allocator, ALIAS_PAGE_ALLOCATOR_INFO_SIZE)
+        || !extents_disjoint(space_context, SPACE_CONTEXT_SIZE, caller_stack, caller_stack_bytes)
     {
         return SPACE_INIT_STATUS_INVALID;
     }
     ap_trampoline_resources_init_debug_set_stage(31);
 
-    // SAFETY: the complete aligned paging-space context was validated above.
+    // SAFETY: the validated complete paging-space context now supplies two
+    // independently checked paging-info pointers.
     let (target_info, original_active_info) = unsafe {
         (
             read_u64(space_context + SPACE_CONTEXT_TARGET_INFO),
@@ -1054,12 +1077,14 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_space_contex
         || !valid_extent(cpu_info, ALIAS_CPU_INFO_SIZE, 8)
         || !valid_extent(cache_info, INIT_CACHE_POLICY_INFO_SIZE, 8)
         || !valid_extent(access_info, ALIAS_PAGE_ACCESS_INFO_SIZE, 8)
-        || !valid_extent(caller_stack, caller_stack_bytes, 16)
     {
         return SPACE_INIT_STATUS_INVALID;
     }
     ap_trampoline_resources_init_debug_set_stage(33);
 
+    // The scratch frame is intentionally inside the caller's BSP stack. It
+    // remains in the control-record overlap set, but not in this stack-exclusion
+    // list. All other objects must be separate from that declared stack.
     let controls = [
         (record, ALIAS_RESOURCE_RECORD_SIZE),
         (request, ALIAS_REQUEST_SIZE),
@@ -1072,32 +1097,42 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_space_contex
         (access_info, ALIAS_PAGE_ACCESS_INFO_SIZE),
         (target_info, INIT_PAGING_INFO_SIZE),
         (original_active_info, INIT_PAGING_INFO_SIZE),
+        (allocator, ALIAS_PAGE_ALLOCATOR_INFO_SIZE),
     ];
-    for (base, length) in controls.iter() {
-        if !extents_disjoint(*base, *length, space_info, SPACE_INFO_SIZE)
-            || !extents_disjoint(*base, *length, space_context, SPACE_CONTEXT_SIZE)
-            || !extents_disjoint(*base, *length, caller_stack, caller_stack_bytes)
+    for (left_index, (left_base, left_length)) in controls.iter().enumerate() {
+        if !extents_disjoint(*left_base, *left_length, space_info, SPACE_INFO_SIZE)
+            || !extents_disjoint(*left_base, *left_length, space_context, SPACE_CONTEXT_SIZE)
         {
             return SPACE_INIT_STATUS_INVALID;
         }
-    }
-    for (left_index, (left_base, left_length)) in controls.iter().enumerate() {
         for (right_base, right_length) in controls.iter().skip(left_index + 1) {
             if !extents_disjoint(*left_base, *left_length, *right_base, *right_length) {
                 return SPACE_INIT_STATUS_INVALID;
             }
         }
     }
-    if !extents_disjoint(space_info, SPACE_INFO_SIZE, space_context, SPACE_CONTEXT_SIZE)
-        || !extents_disjoint(space_info, SPACE_INFO_SIZE, caller_stack, caller_stack_bytes)
-        || !extents_disjoint(space_context, SPACE_CONTEXT_SIZE, caller_stack, caller_stack_bytes)
-    {
-        return SPACE_INIT_STATUS_INVALID;
+
+    let stack_controls = [
+        (record, ALIAS_RESOURCE_RECORD_SIZE),
+        (request, ALIAS_REQUEST_SIZE),
+        (transaction, ALIAS_MAP_TRANSACTION_SIZE),
+        (init_context, INIT_CONTEXT_SIZE),
+        (active_info, INIT_PAGING_INFO_SIZE),
+        (cpu_info, ALIAS_CPU_INFO_SIZE),
+        (cache_info, INIT_CACHE_POLICY_INFO_SIZE),
+        (access_info, ALIAS_PAGE_ACCESS_INFO_SIZE),
+        (target_info, INIT_PAGING_INFO_SIZE),
+        (original_active_info, INIT_PAGING_INFO_SIZE),
+        (allocator, ALIAS_PAGE_ALLOCATOR_INFO_SIZE),
+    ];
+    for (base, length) in stack_controls.iter() {
+        if !extents_disjoint(*base, *length, caller_stack, caller_stack_bytes) {
+            return SPACE_INIT_STATUS_INVALID;
+        }
     }
     ap_trampoline_resources_init_debug_set_stage(34);
 
-    // SAFETY: all record and backing-object addresses have checked complete
-    // extents and are stable while the caller holds the paging lock.
+    // SAFETY: complete fixed records are validated and disjoint.
     let (space, context, target, request_root, mapping_count, mapping_capacity, mappings_pointer) =
         unsafe {
             (
@@ -1134,6 +1169,8 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_space_contex
     }
     ap_trampoline_resources_init_debug_set_stage(35);
 
+    // SAFETY: pair and ledger validators receive checked, aligned and
+    // disjoint fixed records and a non-wrapping mapping-array extent.
     if unsafe { paging_space_validate_pair(space_info, space_context) } != 0
         || unsafe { paging_space_validate_ledger(space_info, space_context) } != 0
     {
@@ -1158,8 +1195,8 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_space_contex
     }
     ap_trampoline_resources_init_debug_set_stage(39);
 
-    // SAFETY: the 448-byte frame is aligned and writable; all pointers and
-    // mapping-array extents stored here were validated above.
+    // SAFETY: the writable frame is a complete aligned scratch record and
+    // all published pointers and array extents have been validated above.
     unsafe {
         write_u64(frame + alias_frame::SPACE_INFO, space_info);
         write_u64(frame + alias_frame::SPACE_CONTEXT, space_context);
