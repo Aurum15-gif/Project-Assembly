@@ -119,7 +119,6 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 4 | `kernel/mm/boot_map.asm` | 2,200 |
 | 5 | `kernel/mm/address_space_build.asm` | 3,652 |
 | 8 | `kernel/cpu/ap_trampoline_resources.asm` | 3,946 |
 | 10 | `kernel/fs/ext4_namespace.asm` | 2,056 |
