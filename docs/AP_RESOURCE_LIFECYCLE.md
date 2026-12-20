@@ -81,6 +81,13 @@ AP-side execution, and physical hardware remain untested and disconnected.
 
 
 
+The Rust `ap_trampoline_resources_lifecycle_dispatch`
+callback connects the journal to the existing allocation, mapping and
+recovery, bind, initialization, root retirement, page unmap, bounded root
+teardown and reverse-release APIs. It is installed by the exact callback
+pointer in the lifecycle context. Its SysV64 return is an eightbyte pair:
+EAX carries the lifecycle outcome and EDX carries the diagnostic status.
+
 ## Scope
 
 The durable coordinator manages for the lifetime of one AP's
@@ -100,6 +107,13 @@ adapter, initializer, unmap, root-set, and 72-byte teardown-context pointers,
 plus the caller-supplied authoritative AP launch-state validation callback and
 cookie. All objects must remain resident and unchanged in identity for the
 complete lifecycle.
+
+The dispatcher entry is Rust-owned; no NASM dispatcher label remains.
+It validates the lifecycle/context/adapter identity and IF state before
+routing each durable phase to the corresponding Rust operation adapter.
+The callback returns the outcome in EAX and the diagnostic in EDX using the
+two-register SysV64 aggregate return convention. The AP runtime smoke remains
+separate NASM code and is not evidence of full AP launch execution.
 
 ## Creation sequence
 

@@ -3755,9 +3755,177 @@ pub unsafe fn lifecycle_step(lifecycle: u64, context: u64) -> u32 {
 }
 
 
+/// The lifecycle callback ABI returns its outcome in EAX and diagnostic in EDX.
+/// A two-eightbyte C aggregate is returned by SysV AMD64 in RAX:RDX.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ApLifecycleDispatchCallbackRegisters {
+    pub outcome: u64,
+    pub diagnostic: u64,
+}
+
+fn callback_registers(outcome: u32, diagnostic: u32) -> ApLifecycleDispatchCallbackRegisters {
+    ApLifecycleDispatchCallbackRegisters {
+        outcome: u64::from(outcome),
+        diagnostic: u64::from(diagnostic),
+    }
+}
+
+fn callback_registers_from_packed(value: u64) -> ApLifecycleDispatchCallbackRegisters {
+    callback_registers(value as u32, (value >> 32) as u32)
+}
+
+/// Preserve the dispatcher's default lock diagnostic for retryable root
+/// retirement, teardown and extent-release operations.
+fn callback_registers_from_simple_status(
+    outcome: u32,
+) -> ApLifecycleDispatchCallbackRegisters {
+    match outcome {
+        CALLBACK_DONE | CALLBACK_ALREADY => callback_registers(outcome, 0),
+        CALLBACK_RETRY => callback_registers(CALLBACK_RETRY, STATUS_LOCK),
+        CALLBACK_UNCERTAIN => callback_registers(CALLBACK_UNCERTAIN, STATUS_MAP_UNCERTAIN),
+        _ => callback_registers(CALLBACK_FATAL, STATUS_INVALID),
+    }
+}
+
 #[cfg(not(test))]
 mod kernel {
     use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, classify_bind_result, classify_resource_operation_status, classify_locked_resource_callback_result, classify_allocate_dispatch_result, dispatch_try_acquire_lock, dispatch_release_lock, lifecycle_step, select_map_dispatch_action, classify_map_transaction_result_state, map_dispatch_callback_result, verify_allocated_resource_ownership, invoke_launch_state_proof, verify_unmap_page_state, classify_unmap_page_transition, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_map_completion_pages, classify_release_extent, verify_destroyed_space_state, classify_teardown_status, verify_allocated_resource_ownership, dispatch_interrupts_disabled, dispatch_try_acquire_lock, dispatch_release_lock, classify_bind_result, classify_resource_operation_status, classify_map_transaction_result, classify_root_retire_failure, release_ap_owned_extent, verify_retiring_root_inventory, classify_unmap_page_transition, verify_mapping_ledger_page, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions, verify_root_absent_from_inventory, verify_step_context_snapshot, invoke_launch_state_proof};
+
+    /// Concrete lifecycle callback for the durable coordinator.
+    ///
+    /// SysV64 inputs are RDI=lifecycle, RSI=context, EDX=operation,
+    /// RCX=page index, R8=adapter cookie. The repr(C) return places the
+    /// lifecycle outcome in EAX and the diagnostic status in EDX.
+    ///
+    /// # Safety
+    /// The caller supplies the live lifecycle/context/adapter bundle and the
+    /// callback's resident objects. validate_dispatch_adapter checks every
+    /// complete extent and identity before any operation-specific backend runs.
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_dispatch(
+        lifecycle: u64,
+        context: u64,
+        operation: u32,
+        page_index: u64,
+        adapter: u64,
+    ) -> ApLifecycleDispatchCallbackRegisters {
+        let dispatcher_address =
+            ap_trampoline_resources_lifecycle_dispatch as usize as u64;
+        // SAFETY: this is the dispatcher entry preflight; it validates every
+        // control pointer and callback identity before operation dispatch.
+        let validation = unsafe {
+            super::validate_dispatch_adapter(
+                lifecycle,
+                context,
+                adapter,
+                operation,
+                page_index,
+                dispatcher_address,
+            )
+        };
+        if validation != super::STATUS_OK {
+            return callback_registers(
+                super::CALLBACK_FATAL,
+                if validation == super::STATUS_STATE {
+                    super::STATUS_STATE
+                } else {
+                    super::STATUS_INVALID
+                },
+            );
+        }
+
+        // The old NASM entry checked IF before entering any resource callback.
+        // Keep the same fail-closed lock retry when interrupts are enabled.
+        if ap_trampoline_resources_lifecycle_validate_interrupts_disabled() != 0 {
+            return callback_registers(super::CALLBACK_RETRY, super::STATUS_LOCK);
+        }
+
+        match operation {
+            super::LIFE_ALLOCATE => {
+                // SAFETY: the full adapter and its child records passed preflight.
+                callback_registers_from_packed(unsafe {
+                    ap_trampoline_resources_lifecycle_invoke_allocate_action(
+                        lifecycle,
+                        adapter,
+                    )
+                })
+            }
+            super::LIFE_MAP => {
+                // SAFETY: the map executor owns recovery selection, invocation,
+                // journal classification, and page/ledger verification.
+                callback_registers_from_packed(unsafe {
+                    ap_trampoline_resources_lifecycle_execute_map_operation(
+                        lifecycle,
+                        adapter,
+                    )
+                })
+            }
+            super::LIFE_BIND | super::LIFE_INITIALIZE => {
+                // SAFETY: the Rust adapter acquires/releases the shared IF=0
+                // mutation lock and preserves the low-level operation ABI.
+                callback_registers_from_packed(unsafe {
+                    ap_trampoline_resources_lifecycle_invoke_locked_resource_action(
+                        operation,
+                        adapter,
+                    )
+                })
+            }
+            super::LIFE_RETIRE_ROOT => {
+                // SAFETY: the Rust root-retirement operation repeats launch,
+                // paging-space and inventory proofs under the mutation lock.
+                let outcome = unsafe {
+                    ap_trampoline_resources_lifecycle_retire_root(lifecycle, adapter)
+                };
+                callback_registers_from_simple_status(outcome)
+            }
+            super::LIFE_UNMAP_CPU_LOCAL | super::LIFE_UNMAP_STACK => {
+                // SAFETY: the Rust unmap executor proves launch quiescence,
+                // derives the cursor target, verifies PTE/ledger state, unmaps,
+                // and classifies the post-state before returning.
+                callback_registers_from_packed(unsafe {
+                    ap_trampoline_resources_lifecycle_execute_unmap_page(
+                        lifecycle,
+                        adapter,
+                        page_index,
+                    )
+                })
+            }
+            super::LIFE_FINALIZE_ROOT => {
+                // SAFETY: finalization is bounded and verifies DESTROYED plus
+                // absence from the sealed root inventory before succeeding.
+                let outcome = unsafe {
+                    ap_trampoline_resources_lifecycle_finalize_root(lifecycle, adapter)
+                };
+                callback_registers_from_simple_status(outcome)
+            }
+            super::LIFE_RELEASE_CPU_LOCAL => {
+                // SAFETY: Rust requires the terminal root proof and reconciles
+                // exact owner/free ledger state before releasing this extent.
+                let outcome = unsafe {
+                    ap_trampoline_resources_lifecycle_release_operation(
+                        lifecycle,
+                        adapter,
+                        super::DISPATCH_PAGE_OWNER_AP_CPU_LOCAL,
+                    )
+                };
+                callback_registers_from_simple_status(outcome)
+            }
+            super::LIFE_RELEASE_STACK => {
+                // SAFETY: stack release is the terminal resource operation and
+                // uses the same exact owner/free reconciliation as CPU-local.
+                let outcome = unsafe {
+                    ap_trampoline_resources_lifecycle_release_operation(
+                        lifecycle,
+                        adapter,
+                        super::DISPATCH_PAGE_OWNER_AP_STACK,
+                    )
+                };
+                callback_registers_from_simple_status(outcome)
+            }
+            _ => callback_registers(super::CALLBACK_FATAL, super::STATUS_STATE),
+        }
+    }
 
     /// Execute one durable lifecycle step through the Rust coordinator.
     ///
@@ -6645,6 +6813,39 @@ mod tests {
         let fatal = map_dispatch_callback_result(TXN_ACTION_FATAL, false, 0);
         assert_eq!(fatal as u32, CALLBACK_FATAL);
         assert_eq!((fatal >> 32) as u32, STATUS_INVALID);
+    }
+
+    #[test]
+    fn dispatcher_callback_abi_keeps_outcome_and_diagnostic_in_separate_register_words() {
+        let pair = callback_registers(CALLBACK_RETRY, STATUS_LOCK);
+        assert_eq!(pair.outcome as u32, CALLBACK_RETRY);
+        assert_eq!(pair.diagnostic as u32, STATUS_LOCK);
+        assert_eq!(core::mem::size_of::<ApLifecycleDispatchCallbackRegisters>(), 16);
+
+        let packed = callback_registers_from_packed(
+            (u64::from(STATUS_MAP_UNCERTAIN) << 32) | u64::from(CALLBACK_UNCERTAIN),
+        );
+        assert_eq!(packed.outcome as u32, CALLBACK_UNCERTAIN);
+        assert_eq!(packed.diagnostic as u32, STATUS_MAP_UNCERTAIN);
+    }
+
+    #[test]
+    fn dispatcher_simple_operation_results_preserve_retry_and_failure_diagnostics() {
+        let done = callback_registers_from_simple_status(CALLBACK_DONE);
+        assert_eq!(done.outcome as u32, CALLBACK_DONE);
+        assert_eq!(done.diagnostic as u32, 0);
+
+        let already = callback_registers_from_simple_status(CALLBACK_ALREADY);
+        assert_eq!(already.outcome as u32, CALLBACK_ALREADY);
+        assert_eq!(already.diagnostic as u32, 0);
+
+        let retry = callback_registers_from_simple_status(CALLBACK_RETRY);
+        assert_eq!(retry.outcome as u32, CALLBACK_RETRY);
+        assert_eq!(retry.diagnostic as u32, STATUS_LOCK);
+
+        let fatal = callback_registers_from_simple_status(CALLBACK_FATAL);
+        assert_eq!(fatal.outcome as u32, CALLBACK_FATAL);
+        assert_eq!(fatal.diagnostic as u32, STATUS_INVALID);
     }
 
     #[test]
