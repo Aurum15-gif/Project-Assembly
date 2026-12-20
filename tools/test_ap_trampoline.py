@@ -479,7 +479,7 @@ class SourceContractTests(unittest.TestCase):
         descriptors = (ROOT / "kernel/arch/x86_64/descriptors.asm").read_text()
         self.assertIn("%include \"include/ap_trampoline.inc\"", descriptors)
         self.assertIn("global arch_init_ap_descriptors", descriptors)
-        helper = descriptors[descriptors.index("arch_init_ap_descriptors:"):descriptors.index("; Capture the caller's continuation state")]
+        helper = descriptors[descriptors.index("arch_init_ap_descriptors:"):descriptors.index("; Register the single BSP timer-vector callback")]
         for token in ("BSP_GDT_CODE_DESCRIPTOR", "BSP_GDT_DATA_DESCRIPTOR",
                       "BSP_GDT_USER_DATA_DESCRIPTOR", "BSP_GDT_USER_CODE_DESCRIPTOR",
                       "BSP_GDT_TSS_DESCRIPTOR_OFFSET", "AP_TRAMPOLINE_CPU_LOCAL.gdt",
