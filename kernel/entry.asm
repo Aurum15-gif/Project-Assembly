@@ -21407,7 +21407,7 @@ alignb 16
 kernel_user_process_state_end:
 ; M470: /init's argv, envp, layout and Linux entry-stack inputs.
 alignb 8
-kernel_init_argv: resq 3        ; M472: interpreter, argument, "/init"
+kernel_init_argv: resq 3        ; interpreter, argument, "/init"
 global kernel_init_interp_name
 kernel_init_interp_name:
     resq 1
