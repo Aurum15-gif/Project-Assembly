@@ -15,7 +15,7 @@ ASM = (ROOT / "kernel/mm/paging_smp.asm").read_text()
 LOCK_RUST = (ROOT / "kernel/rust/src/mm/paging_smp_lock.rs").read_text(encoding="utf-8")
 ABI = (ROOT / "include/paging_smp.inc").read_text()
 ENTRY = (ROOT / "kernel/entry.asm").read_text()
-ALLOCATOR = (ROOT / "kernel/mm/page_allocator.asm").read_text()
+ALLOCATOR_CLAIM = (ROOT / "kernel/rust/src/mm/allocator_claim.rs").read_text(encoding="utf-8")
 BUILD = (ROOT / "build.sh").read_text()
 MAKE = (ROOT / "Makefile").read_text()
 
@@ -774,7 +774,8 @@ class SourceContractTests(unittest.TestCase):
             "kernel/rust/src/mm/root_set_lifecycle.rs",
             "kernel/rust/src/mm/space_ops.rs", "kernel/rust/src/mm/alias_guard.rs",
             "kernel/rust/src/mm/mmio_registry.rs",
-            "kernel/mm/page_allocator.asm",
+            "kernel/rust/src/mm/allocator_claim.rs",
+            "kernel/rust/src/mm/allocator_mapping.rs",
         ):
             text = (ROOT / rel).read_text()
             self.assertTrue(
@@ -847,8 +848,9 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("paging_smp_ipi_smoke_count", ENTRY[send:scheduler])
 
     def test_allocator_and_map_policy_are_gated_by_smp_barriers(self):
-        self.assertIn("call paging_smp_reclamation_allowed", ALLOCATOR)
-        self.assertIn("call paging_global_lock_is_owned", ALLOCATOR)
+        self.assertIn("paging_smp_reclamation_allowed", ALLOCATOR_CLAIM)
+        self.assertIn("paging_global_lock_is_owned", ALLOCATOR_CLAIM)
+        self.assertIn("paging_global_lock_try_acquire", ALLOCATOR_CLAIM)
 
     def test_smp_module_is_in_both_kernel_link_paths(self):
         self.assertIn('"$ROOT/kernel/mm/paging_smp.asm"', BUILD)
