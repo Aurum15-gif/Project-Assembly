@@ -39,7 +39,7 @@ print("address-space build orchestration: 12 structural checks passed")
 
 # Probe both ends of the first boot range before ledger publication.
 # Rust unit tests exercise ownership routing, bounds and cache selectors.
-ledger = ASM[ASM.index("address_space_build_inactive:"):ASM.index("GLOBAL address_space_build_seal")]
+ledger = ASM[ASM.index("address_space_build_inactive:"):ASM.index("GLOBAL address_space_build_prepare_activation")]
 for token in (
     "PAGING_SPACE_CONTEXT.target_validator",
     "PAGING_SPACE_CONTEXT.target_cookie",
@@ -53,9 +53,11 @@ assert ledger.index("call address_space_build_validate_mapping_owner") < ledger.
 assert " .ledger_boot_fail_recorded:\n    add rsp, 80\n    jmp .ledger_error" .strip() in ASM
 assert "Re-check the persistent validator/cookie pair at the exact API" in ASM
 assert "address_space_ledger_validator_seen" in ASM
-seal = ASM[ASM.index("address_space_build_seal:"):ASM.index("address_space_build_prepare_activation:")]
-assert "PAGING_ROOT_DESCRIPTOR.table_owner_validator" in seal
-assert "PAGING_ROOT_DESCRIPTOR.owner_cookie" in seal
+seal = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn seal_address_space_inner", 1)[1].split(
+    "/// Finalize a verified inactive root", 1
+)[0]
+assert "space_context.table_owner_validator" in seal
+assert "space_context.table_owner_cookie" in seal
 post_refresh = ENTRY[ENTRY.index("call page_allocator_mapping_refresh_access"):ENTRY.index("call address_space_build_seal")]
 assert "page_allocator_validate_table_owner" in post_refresh
 assert "PAGING_SPACE_CONTEXT.table_owner_validator" in post_refresh
@@ -66,7 +68,7 @@ print("Composite ledger owner probes passed")
 # persistent space context so root-pair validation succeeds before
 # paging_space_register_verified acquires the global mutation lock.
 ledger_start = ASM.index("address_space_build_inactive:")
-ledger_end = ASM.index("GLOBAL address_space_build_seal")
+ledger_end = ASM.index("GLOBAL address_space_build_prepare_activation")
 ledger = ASM[ledger_start:ledger_end]
 assert "page_allocator_validate_table_owner_claim" not in ledger
 assert "PAGING_SPACE_CONTEXT.table_owner_validator" not in ledger
@@ -74,21 +76,25 @@ assert "address_space_build_validate_mapping_owner" in ledger
 assert "PAGING_SPACE_CONTEXT.target_validator" in ledger
 
 
-# Milestone 35 seal validates final installer accounting and never activates CR3.
-assert "GLOBAL address_space_build_seal" in ASM
-seal = ASM[ASM.index("address_space_build_seal:"): ]
-for token in ("DIRECT_MAP_INSTALL_INFO.expected_4k_leaves",
-              "DIRECT_MAP_INSTALL_INFO.committed_4k_leaves",
-              "DIRECT_MAP_INSTALL_INFO.expected_2m_leaves",
-              "DIRECT_MAP_INSTALL_INFO.committed_2m_leaves",
-              "BOOT_MAP_INSTALL_INFO.expected_pages",
-              "BOOT_MAP_INSTALL_INFO.committed_pages",
-              "ADDRESS_SPACE_BUILD_FLAG_SEALED",
-              "ADDRESS_SPACE_BUILD_INFO.sealed_generation",
-              "ADDRESS_SPACE_BUILD_ERROR_GENERATION"):
+# The final inactive-root seal is a Rust export with behavior coverage.
+assert "address_space_seal_rewalks_both_maps_registers_root_and_publishes_generation" in ADDRESS_SPACE_BUILD_RUST
+assert "pub unsafe extern \\"sysv64\\" fn address_space_build_seal" in ADDRESS_SPACE_BUILD_RUST
+assert "address_space_build_seal:" not in ASM
+seal = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn seal_address_space_inner", 1)[1].split(
+    "/// Finalize a verified inactive root", 1
+)[0]
+for token in (
+    "direct_install.expected_4k_leaves", "direct_install.committed_4k_leaves",
+    "direct_install.expected_2m_leaves", "direct_install.committed_2m_leaves",
+    "boot_install.expected_pages", "boot_install.committed_pages",
+    "ADDRESS_SPACE_BUILD_FLAG_SEALED", "info.sealed_generation",
+    "ADDRESS_SPACE_BUILD_ERROR_GENERATION", "platform.verify_boot_mappings(",
+    "platform.verify_direct_mappings(", "platform.register_inactive_root(",
+):
     assert token in seal, token
-assert "mov cr3" not in seal.lower() and "invlpg" not in seal.lower()
-print("address-space seal: 10 structural checks passed")
+for forbidden in ("mov cr3", "invlpg", "invpcid", "wrmsr"):
+    assert forbidden not in seal.lower()
+print("address-space Rust seal and behavior checks passed")
 
 # Milestone 36: both installed range sets are registered through the existing
 # verified paging-space ledger, and sealing requires ledger completion.
@@ -145,16 +151,14 @@ assert "ADDRESS_SPACE_BUILD_ERROR_VERIFY" in ABI
 assert "mov cr3" not in verify_boot.lower() and "invlpg" not in verify_boot.lower()
 print("address-space permission/cache re-verification: 12 structural checks passed")
 
-# The seal captures the final allocator generation, which may be newer than
-# the boot-map installation baseline after guarded page-table allocations.
-seal = ASM[ASM.index("address_space_build_seal:"): ]
-assert "mov r14, [rax + PAGE_ALLOCATOR_INFO.generation]" in seal
-assert "mov rcx, [r13 + BOOT_MAP_CONTEXT.page_allocator_info]" in seal
-assert "cmp rax, rcx" in seal and "jne .seal_generation" in seal
-assert "cmp r14, rdx" in seal and "jb .seal_generation" in seal
-assert "mov [r10 + ADDRESS_SPACE_BUILD_INFO.sealed_generation], r14" in seal
-assert "push r14" in seal and "pop r14" in seal
-print("address-space final allocator-generation seal checks passed")
+# The final allocator generation may exceed both installer baselines.
+seal = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn seal_address_space_inner", 1)[1].split(
+    "/// Finalize a verified inactive root", 1
+)[0]
+assert "direct_context.page_allocator_info != boot_context.page_allocator_info" in seal
+assert "allocator.generation < boot_install.allocator_generation" in seal
+assert "info.sealed_generation = allocator.generation" in seal
+print("address-space final allocator-generation Rust seal checks passed")
 
 
 # Milestone 38: final activation-readiness gate verifies allocator stability,
@@ -207,16 +211,16 @@ assert "boot_install.allocator_generation > allocator.generation" in preconditio
 print("post-boot-map allocator-generation sealing policy checks passed")
 
 
-# Milestone 69: a sealed inactive root is enrolled into the global root set
-# before the address-space build seal becomes visible.
-assert "EXTERN paging_root_set_register_inactive" in ASM
-assert "call paging_root_set_register_inactive" in ASM
-assert "ADDRESS_SPACE_BUILD_CONTEXT.root_set" in ASM
-assert "ADDRESS_SPACE_BUILD_CONTEXT.root_descriptor" in ASM
-assert "PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE" in ASM
-assert "ADDRESS_SPACE_BUILD_ERROR_ROOT_REGISTRY" in ASM
-assert ASM.index("call paging_root_set_register_inactive") < ASM.index("ADDRESS_SPACE_BUILD_FLAG_SEALED", ASM.index("address_space_build_seal:"))
-print("root inventory lifecycle integration: 7 structural checks passed")
+# Root enrollment precedes publishing the SEALED flag.
+seal = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn seal_address_space_inner", 1)[1].split(
+    "/// Finalize a verified inactive root", 1
+)[0]
+assert "context.root_set" in seal
+assert "context.root_descriptor" in seal
+assert "TRANSITION_ROOT_FLAG_VALID | TRANSITION_ROOT_FLAG_INACTIVE" in seal
+assert "ADDRESS_SPACE_BUILD_ERROR_ROOT_REGISTRY" in seal
+assert seal.index("platform.register_inactive_root(") < seal.index("info.flags |= ADDRESS_SPACE_BUILD_FLAG_SEALED")
+print("Rust root inventory lifecycle integration passed")
 
 
 # Milestone 143: readiness is committed only after the final rewalk, locked
@@ -763,9 +767,10 @@ for token in (
 ):
     assert token in verify_boot, token
 assert "call address_space_build_verify_boot_mappings" in ASM
-seal_start = ASM.index("address_space_build_seal:")
-seal_end = ASM.index("address_space_build_prepare_activation:", seal_start)
-assert "call address_space_build_verify_boot_mappings" in ASM[seal_start:seal_end]
+seal = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn seal_address_space_inner", 1)[1].split(
+    "/// Finalize a verified inactive root", 1
+)[0]
+assert seal.index("platform.verify_boot_mappings(") < seal.index("platform.verify_direct_mappings(")
 
 # This is a standalone verification API only. Normal startup and activation
 # readiness remain unchanged; no NMI/MCE fault-injection result is claimed.
@@ -775,7 +780,7 @@ print("NMI/double-fault/MCE fatal-path continuity: 48 structural checks passed")
 
 # The inactive build wires the Rust validator into the persistent ledger.
 assert "EXTERN address_space_build_validate_mapping_owner" in ASM
-build = ASM[ASM.index("address_space_build_inactive:"):ASM.index("address_space_build_seal:")]
+build = ASM[ASM.index("address_space_build_inactive:"):ASM.index("address_space_build_prepare_activation:")]
 assert "call direct_map_install" in build
 assert "call boot_map_plan_build" not in build
 assert "call boot_map_install" in build
@@ -793,15 +798,17 @@ assert "mov [r15 + PAGING_SPACE_CONTEXT.target_validator], rdx" in build
 assert "mov [r15 + PAGING_SPACE_CONTEXT.target_cookie], rax" in build
 assert "mov rax, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.mapping_owner_context]\n    mov [r15 + PAGING_SPACE_CONTEXT.target_cookie], rax" in build
 
-# M175: the final seal accepts an already-registered inactive root only when
-# its resolver and ownership descriptor exactly match the build context.
-seal = ASM[ASM.index("address_space_build_seal:"):]
-for token in (".seal_root_existing_loop",
-              ".seal_root_existing_match",
-              "PAGING_ROOT_DESCRIPTOR.table_resolver",
-              "PAGING_ROOT_DESCRIPTOR.resolver_cookie",
-              "PAGING_ROOT_DESCRIPTOR.table_owner_validator",
-              "PAGING_ROOT_DESCRIPTOR.owner_cookie"):
+# Existing inactive roots are reused only when all resolver/owner fields match.
+seal = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn seal_address_space_inner", 1)[1].split(
+    "/// Finalize a verified inactive root", 1
+)[0]
+for token in (
+    "entry.table_resolver != space_context.table_resolver",
+    "entry.resolver_cookie != space_context.resolver_cookie",
+    "entry.table_owner_validator != space_context.table_owner_validator",
+    "entry.owner_cookie != space_context.table_owner_cookie",
+    "TRANSITION_ROOT_FLAG_INACTIVE",
+):
     assert token in seal, token
 
 # Startup uses the full direct-map + boot-map + ledger orchestrator, refreshes
@@ -874,11 +881,11 @@ for token in (
 assert "fn direct_map_rewalk_verifies_range_inventory_budget_wb_and_large_leafs" in ADDRESS_SPACE_BUILD_RUST
 assert "fn direct_map_leaf_rewalk_verifies_4k_and_2m_wb_supervisor_leaves" in ADDRESS_SPACE_BUILD_RUST
 assert "fn verify_direct_leaf<P: DirectMapRewalkPlatform>" in ADDRESS_SPACE_BUILD_RUST
-assert ASM.count("call address_space_build_verify_direct_mappings") == 2
-seal_start = ASM.index("address_space_build_seal:")
-seal_end = ASM.index(".seal_verify_error:", seal_start)
-seal = ASM[seal_start:seal_end]
-assert seal.index("call address_space_build_verify_boot_mappings") < seal.index("call address_space_build_verify_direct_mappings")
+assert ASM.count("call address_space_build_verify_direct_mappings") == 1
+seal = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn seal_address_space_inner", 1)[1].split(
+    "/// Finalize a verified inactive root", 1
+)[0]
+assert seal.index("platform.verify_boot_mappings(") < seal.index("platform.verify_direct_mappings(")
 activation = ASM[ASM.index("address_space_build_prepare_activation:"):]
 assert activation.index("call address_space_build_verify_direct_mappings") < activation.index("call address_space_build_verify_boot_mappings")
 
