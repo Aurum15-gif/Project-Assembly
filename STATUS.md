@@ -161,7 +161,9 @@ allocator/root-set/paging/cache snapshots before activation, and verified
 root registration with a final allocator-generation seal.
 
 The ext4 snapshot free map, first-fit growth allocator, directory reservation
-planner and file and directory resize operations are Rust.
+planner, file and directory resize operations, lazy backing allocation,
+failed-fill reclamation and syscall materialization with kernel-root
+switching are Rust.
 
 The user capability snapshot loader (effective, permitted and inheritable sets) is Rust.
 
@@ -192,7 +194,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 21,590 |
+| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 21,452 |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 

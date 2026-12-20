@@ -1780,12 +1780,177 @@ class NamespaceTests(unittest.TestCase):
 
 
 
-class SnapshotGrowthTests(unittest.TestCase):
+class SnapshotIOFixture(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.lib = rust_harness.load()
         if cls.lib is None:
             raise unittest.SkipTest("x86-64 Linux Rust host harness is unavailable")
+
+    def record(self, typ, name):
+        data = typ.in_dll(self.lib, name)
+        start, length = c.addressof(data), c.sizeof(data)
+        self.addCleanup(c.memmove, start, c.string_at(start, length), length)
+        c.memset(start, 0, length)
+        return data
+
+    def setUp(self):
+        self.ns = self.record(c.c_ubyte * CONTEXT_SIZE, "ext4_namespace")
+        self.free = self.record(c.c_ubyte * 4096, "ext4_snapshot_free_blocks")
+        self.saved = self.record(c.c_uint32 * 128, "ext4_snapshot_capacities")
+        self.state = self.record(c.c_uint8, "kernel_user_snapshot_dirty")
+        self.dirty = self.record(c.c_uint8 * 128, "ext4_snapshot_dirty_rows")
+        self.hz = self.record(c.c_uint64, "kernel_tsc_hz")
+        self.epoch = self.record(c.c_uint64, "kernel_boot_epoch_seconds")
+        self.tsc = self.record(c.c_uint64, "kernel_tsc_base")
+        self.arena = (c.c_uint8 * (4 * 1024 * 1024))()
+        self.base = c.addressof(self.arena)
+        self.row = c.addressof(self.ns) + HEADER.size + ROW.size
+        self.used = c.c_uint32.from_buffer(self.ns, 12)
+
+    def install_roots(self):
+        self.process = self.record(c.c_uint64 * 13, "kernel_elf64_process_state")
+        self.kernel_space = self.record(c.c_uint64 * 8, "inactive_root_smoke_space_info")
+        self.user_space = (c.c_uint64 * 8)()
+        self.root_set = (c.c_uint64 * 5)()
+        self.root_set[2] = 47
+        self.process[1], self.process[11] = 0x3000, 0x1000
+        self.process[8] = c.addressof(self.root_set)
+        self.process[9] = c.addressof(self.user_space)
+        self.switches = self.record(c.c_uint32, "ext4_host_switch_count")
+        self.trace = self.record((c.c_uint64 * 5) * 16, "ext4_host_switch_trace")
+
+    def assert_root_pairs(self, pairs):
+        self.assertEqual(self.switches.value, 2 * pairs)
+        kernel, user = c.addressof(self.kernel_space), c.addressof(self.user_space)
+        for index in range(2 * pairs):
+            root, target, current = ((0x1000, kernel, user) if index % 2 == 0
+                                     else (0x3000, user, kernel))
+            self.assertEqual(tuple(self.trace[index]), (
+                c.addressof(self.root_set), root, 47 + index, target, current))
+
+    def original(self, size, *, kind=1, block=1024, capacity=8192):
+        self.reads = []
+        self.missing = set()
+        self.blocks = {}
+        mode = 0o040755 if kind == 2 else 0o100644
+        self.disk_inode = c.create_string_buffer(inode(mode, size))
+
+        @READ_INODE
+        def load(number):
+            self.reads.append(("inode", number, self.switches.value))
+            return c.addressof(self.disk_inode) if number == 11 else None
+
+        @COPY_BLOCK
+        def transfer(pointer, logical, dest):
+            self.reads.append(("block", logical, self.switches.value))
+            if logical in self.missing:
+                return -1
+            data = self.blocks.get(logical, bytes([65 + logical]) * block)
+            c.memmove(dest, data, block)
+            return 0
+
+        self.callbacks = load, transfer
+        HEADER.pack_into(self.ns, 0, self.base, capacity, 0, block, 128, 1, 0,
+                         c.cast(load, c.c_void_p).value,
+                         c.cast(transfer, c.c_void_p).value, 2, 128)
+        ROW.pack_into(self.ns, HEADER.size + ROW.size, 11, mode, 0, 0, 1, size,
+                      8, 0, self.row, 21, kind, 1)
+        self.data = c.c_uint64.from_address(self.row + 32)
+        self.size = c.c_uint32.from_address(self.row + 20)
+
+
+class SnapshotMaterializationTests(SnapshotIOFixture):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.materialize = cls.lib.ext4_materialize_row
+        cls.materialize.argtypes = [c.c_void_p]
+        cls.materialize.restype = c.c_int64
+        cls.user_fill = cls.lib.ext4_user_materialize_row
+        cls.user_fill.argtypes = [c.c_void_p]
+        cls.user_fill.restype = c.c_int64
+        cls.user_resize = cls.lib.ext4_user_resize_file
+        cls.user_resize.argtypes = [c.c_void_p, c.c_uint64]
+        cls.user_resize.restype = c.c_int64
+
+    def setUp(self):
+        super().setUp()
+        self.install_roots()
+
+    def test_failed_tail_fill_is_reusable_and_never_published(self):
+        self.original(1027, capacity=2048)
+        self.missing.add(1)
+        self.assertEqual(self.user_fill(self.row), -5)
+        self.assert_root_pairs(1)
+        self.assertEqual(self.reads, [("inode", 11, 1), ("block", 0, 1), ("block", 1, 1)])
+        self.assertEqual((self.used.value, self.data.value), (2048, 0))
+        self.assertEqual(self.free[:3], [1, 1, 0])
+        self.assertEqual((self.state.value, self.dirty[1], self.saved[1]), (0, 0, 0))
+        self.missing.clear()
+        self.assertEqual(self.user_fill(self.row), 0)
+        self.assert_root_pairs(2)
+        self.assertEqual(self.free[:3], [0, 0, 0])
+        self.assertEqual((self.used.value, self.data.value), (2048, self.base))
+        self.assertEqual(c.string_at(self.base, 2048), b"A" * 1024 + b"BBB" + bytes(1021))
+        self.assertEqual(self.user_fill(self.row), 0)
+        self.assertEqual(len(self.reads), 6)
+        self.assert_root_pairs(2)
+
+    def test_kernel_directory_fill_releases_a_failed_interior_reservation(self):
+        self.original(1024, kind=2, capacity=3072)
+        self.used.value = 3072
+        self.free[1] = 1
+        self.blocks[0] = bytes(1024)
+        self.assertEqual(self.materialize(self.row), -5)
+        self.assertEqual((self.data.value, self.free[1]), (0, 1))
+        self.blocks[0] = directory(11, 11, size=1024)
+        self.assertEqual(self.materialize(self.row), 0)
+        self.assertEqual((self.data.value, self.free[1]), (self.base + 1024, 0))
+        self.assertEqual(c.string_at(self.data.value, 1024), self.blocks[0])
+        self.assert_root_pairs(0)
+
+    def test_empty_files_need_no_blocks_and_invalid_rows_do_no_io(self):
+        self.original(0)
+        for row in (None, self.row + 1, self.row + ROW.size):
+            self.assertEqual(self.materialize(row), -5)
+            self.assertEqual(self.user_fill(row), -5)
+        self.assertEqual(self.reads, [])
+        self.assertEqual(self.materialize(self.row), 0)
+        self.assertEqual((self.used.value, self.data.value), (0, self.base))
+        self.assert_root_pairs(0)
+
+    def test_shrink_materializes_first_and_propagates_io_failure(self):
+        self.original(2048)
+        self.assertEqual(self.user_resize(self.row, 2048), 0)
+        self.assertEqual(self.user_resize(self.row, 1 << 32), -28)
+        self.assertEqual(self.reads, [])
+        self.assert_root_pairs(0)
+        self.missing.add(0)
+        self.assertEqual(self.user_resize(self.row, 5), -5)
+        self.assertEqual((self.data.value, self.size.value), (0, 2048))
+        self.assert_root_pairs(1)
+        self.missing.clear()
+        self.assertEqual(self.user_resize(self.row, 5), 0)
+        self.assertEqual((self.size.value, self.saved[1]), (5, 2048))
+        self.assertEqual(c.string_at(self.data.value, 5), b"AAAAA")
+        self.assertEqual((self.state.value, self.dirty[1]), (2, 1))
+        self.assert_root_pairs(2)
+
+    def test_full_arena_and_unsupported_kind_restore_the_process_root(self):
+        self.original(4096, capacity=1024)
+        self.assertEqual(self.user_fill(self.row), -28)
+        self.assert_root_pairs(1)
+        self.original(50, kind=7)
+        self.assertEqual(self.user_fill(self.row), -5)
+        self.assert_root_pairs(2)
+        self.assertEqual((self.used.value, self.data.value, self.reads), (0, 0, []))
+
+
+class SnapshotGrowthTests(SnapshotIOFixture):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
         cls.reserve = cls.lib.ext4_snapshot_allocate_growth
         cls.reserve.argtypes = [c.c_uint32]
         cls.reserve.restype = c.c_void_p
@@ -1797,25 +1962,7 @@ class SnapshotGrowthTests(unittest.TestCase):
         cls.resize.restype = c.c_int64
 
     def setUp(self):
-        def record(typ, name):
-            data = typ.in_dll(self.lib, name)
-            start, length = c.addressof(data), c.sizeof(data)
-            self.addCleanup(c.memmove, start, c.string_at(start, length), length)
-            c.memset(start, 0, length)
-            return data
-
-        self.ns = record(c.c_ubyte * CONTEXT_SIZE, "ext4_namespace")
-        self.free = record(c.c_ubyte * 4096, "ext4_snapshot_free_blocks")
-        self.saved = record(c.c_uint32 * 128, "ext4_snapshot_capacities")
-        self.state = record(c.c_uint8, "kernel_user_snapshot_dirty")
-        self.dirty = record(c.c_uint8 * 128, "ext4_snapshot_dirty_rows")
-        self.hz = record(c.c_uint64, "kernel_tsc_hz")
-        self.epoch = record(c.c_uint64, "kernel_boot_epoch_seconds")
-        self.tsc = record(c.c_uint64, "kernel_tsc_base")
-        self.arena = (c.c_uint8 * (4 * 1024 * 1024))()
-        self.base = c.addressof(self.arena)
-        self.row = c.addressof(self.ns) + HEADER.size + ROW.size
-        self.used = c.c_uint32.from_buffer(self.ns, 12)
+        super().setUp()
         self.layout()
 
     def layout(self, block=4096, used=4096, capacity=4 * 1024 * 1024, size=5, kind=1):

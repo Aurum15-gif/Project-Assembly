@@ -11,3 +11,5 @@ pub mod ext4_mount;
 pub mod ext4_original;
 pub mod ext4_reference;
 pub mod ext4_rows;
+#[cfg(not(test))]
+pub mod ext4_user;

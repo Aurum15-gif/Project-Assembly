@@ -95,6 +95,12 @@ pub static mut kernel_user_image_segments: u32 = 0;
 #[path = "../../src/fs/ext4_directory.rs"]
 pub mod ext4_directory;
 
+#[path = "../../src/elf64/process_map/state.rs"]
+pub mod process_map;
+mod ext4_roots;
+#[path = "../../src/fs/ext4_user.rs"]
+pub mod ext4_user;
+
 #[path = "../../src/fs/ext4_growth.rs"]
 pub mod ext4_growth;
 

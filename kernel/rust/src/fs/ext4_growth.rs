@@ -3,7 +3,7 @@
 
 use core::ops::Range;
 
-const CACHE_BYTES: usize = 4 * 1024 * 1024;
+pub(super) const CACHE_BYTES: usize = super::ext4_directory::EXT4_CACHE_BYTES as usize;
 type FreeMap = [u8; CACHE_BYTES / 1024];
 
 #[derive(Clone, Copy)]
@@ -102,10 +102,13 @@ impl Arena {
 }
 
 #[cfg(not(test))]
+pub(super) use abi::{ext4_materialize_row, ext4_snapshot_resize, published_row};
+
+#[cfg(not(test))]
 mod abi {
     use super::{Arena, FreeMap, CACHE_BYTES};
     use super::super::ext4_rows::{
-        ext4_namespace, ext4_snapshot_capacities, ext4_snapshot_dirty_rows,
+        ext4_materialize_snapshot_row, ext4_namespace, ext4_snapshot_capacities, ext4_snapshot_dirty_rows,
         kernel_symbol_pointer, kernel_user_snapshot_dirty, node, r32, r64,
         row_index, w32, w64, MAX_NODES, NAMESPACE_BLOCK_SIZE, NAMESPACE_COUNT, NAMESPACE_NODES,
     };
@@ -184,6 +187,67 @@ mod abi {
         let Some(count) = arena.whole_blocks(bytes as usize) else { return 0 };
         // SAFETY: no map borrow survives this allocation.
         unsafe { reserve(ns, arena, &mut *free_map(), count) }.unwrap_or(0)
+    }
+
+    /// # Safety
+    /// The mounted namespace is stable until the caller releases the row.
+    pub(crate) unsafe fn published_row(row: u64) -> bool {
+        // SAFETY: published() reads only the fixed header and checks the candidate address.
+        unsafe { published(namespace(), row).is_some() }
+    }
+
+    /// Fill a pinned original using a private reservation. On error the
+    /// high-water mark stays put, but every block in the run is reusable.
+    ///
+    /// # Safety
+    /// The BSP holds the kernel root active and has exclusive access to the
+    /// namespace, arena and original inode/block callbacks.
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ext4_materialize_row(row: u64) -> i64 {
+        let ns = namespace();
+        // SAFETY: the complete fixed record is checked before reading a field.
+        if unsafe { published(ns, row) }.is_none() {
+            return -5;
+        }
+        // SAFETY: this published row remains pinned through the fill.
+        let (data, kind, size) = unsafe {
+            (r64(row + node::DATA), r32(row + node::KIND), r32(row + node::SIZE) as usize)
+        };
+        if data != 0 {
+            return 0;
+        }
+        if !matches!(kind, 1 | 2) {
+            return -5;
+        }
+        // SAFETY: the mount owns a live header with a mapped arena.
+        let Some(arena) = (unsafe { arena(ns) }) else { return -5 };
+        let Some(count) = arena.blocks(size) else { return ENOSPC };
+        let destination = if count == 0 {
+            arena.base
+        } else {
+            // SAFETY: no other allocation can occur during this operation.
+            let Some(address) = (unsafe { reserve(ns, arena, &mut *free_map(), count) }) else {
+                return ENOSPC;
+            };
+            address
+        };
+        // SAFETY: the private reservation covers the block-rounded size.
+        // An empty file uses the arena base without reserving any block.
+        let result = unsafe {
+            ext4_materialize_snapshot_row(ns, row, destination as u64, arena.bytes(count) as u64)
+        };
+        if result != 0 && count != 0 {
+            let first = (destination - arena.base) >> arena.shift;
+            // SAFETY: the failed fill published no pointer. This run was
+            // just allocated inside the same serialized arena.
+            let map = unsafe { &mut *free_map() };
+            if let Some(run) = map.get_mut(first..first + count) {
+                for byte in run {
+                    *byte = 1;
+                }
+            }
+        }
+        result
     }
 
     /// # Safety
