@@ -76,6 +76,7 @@ EXTERN nvme_io_write_lba_fua
 EXTERN kernel_init_parse_script
 EXTERN kernel_random_qword
 EXTERN kernel_user_fd_state
+EXTERN kernel_user_process_reset
 EXTERN kernel_user_exit_return
 EXTERN kernel_user_fd_store
 EXTERN kernel_user_fd_lowest_free
@@ -11337,36 +11338,6 @@ kernel_elf64_build_process_kernel_mappings:
     mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT
     ret
 
-; M470: release what the exited process still holds and give the next one
-; Linux's fresh-process defaults: descriptors 0-2 on the console, the root
-; directory as cwd, default signal dispositions and root credentials.
-kernel_user_process_reset:
-    push rbx
-    xor ebx, ebx
-.reset_fd:
-    mov rdi, rbx
-    call kernel_user_fd_state
-    test eax, eax
-    jz .reset_fd_next
-    mov rdi, rbx
-    call kernel_user_fd_release
-.reset_fd_next:
-    inc ebx
-    cmp ebx, LINUX_NOFILE_LIMIT
-    jb .reset_fd
-    lea rdi, [rel kernel_user_process_state_start]
-    lea rcx, [rel kernel_user_process_state_end]
-    sub rcx, rdi
-    xor eax, eax
-    cld
-    rep stosb
-    mov qword [rel kernel_user_exit_count], 0
-    mov qword [rel kernel_user_exit_status], 0
-    mov qword [rel kernel_user_write_count], 0
-    pop rbx
-    ret
-
-
 ; Start /init from the ext4 snapshot as a new process, using the Linux
 ; interpreter argv convention for a validated #! script. Its PT_LOADs are
 ; followed by stack, brk-heap and mmap reserves. Returns EAX = 0 after /init
@@ -21289,12 +21260,12 @@ kernel_user_mmap_limit: resq 1
 kernel_user_stack_bytes: resq 1
 kernel_user_image_segments:
     resd 1 ; leading plan segments from the executable
-; M470: everything from here to kernel_user_process_state_end belongs to the
-; running process. Zero encodes each Linux default, so a new process starts
-; from a zeroed block after its predecessor's descriptors are released.
+; Per-process BSS state uses zero to encode Linux defaults. Rust clears
+; this range after releasing the process's open descriptors.
 alignb 16
-kernel_user_process_state_start:
-kernel_user_saved_fs_base: resq 1
+global kernel_user_saved_fs_base
+kernel_user_saved_fs_base:
+    resq 1
 kernel_user_fs_saved: resb 1
 alignb 8
 kernel_user_clear_child_tid: resq 1
@@ -21365,8 +21336,7 @@ global kernel_user_cap_inheritable
 kernel_user_cap_inheritable:
     resq 1
 alignb 16
-kernel_user_process_state_end:
-; M470: /init's argv, envp, layout and Linux entry-stack inputs.
+; /init's argv, envp, layout and Linux entry-stack inputs.
 alignb 8
 kernel_init_argv: resq 3        ; interpreter, argument, "/init"
 global kernel_init_interp_name
@@ -22254,6 +22224,7 @@ kernel_user_exit_status:
 global kernel_user_exit_count
 kernel_user_exit_count:
     resq 1
+global kernel_user_write_count
 kernel_user_write_count:
     resq 1
 alignb 16
