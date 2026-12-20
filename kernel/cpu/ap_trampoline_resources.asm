@@ -2068,13 +2068,8 @@ ap_trampoline_resources_lifecycle_dispatch:
     ; Require the exact terminal space state even when this callback is being
     ; replayed after a lost lifecycle-journal update.
     mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
-    cmp dword [rdi + PAGING_SPACE_INFO.flags], PAGING_SPACE_FLAG_DESTROYED
-    jne .life_dispatch_fatal
-    cmp qword [rdi + PAGING_SPACE_INFO.root_physical], 0
-    jne .life_dispatch_fatal
-    cmp dword [rdi + PAGING_SPACE_INFO.mapping_count], 0
-    jne .life_dispatch_fatal
-    cmp dword [rdi + PAGING_SPACE_INFO.table_page_release_failures], 0
+    call ap_trampoline_resources_lifecycle_verify_destroyed_space_state
+    cmp eax, 1
     jne .life_dispatch_fatal
     ; Rust proves the finalized root is absent from the sealed inventory.
     mov rdi, rbx
