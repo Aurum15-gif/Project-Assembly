@@ -407,49 +407,65 @@ for token in (
         raise AssertionError(f"Page allocator startup/BSS integration is missing: {token}")
 if "kernel/mm/page_allocator.asm" not in BUILD:
     raise AssertionError("Page allocator source is not assembled")
-allocator_code = "\n".join(line.split(";", 1)[0] for line in PAGE_ALLOCATOR.splitlines())
-if "GLOBAL page_allocator_allocate" not in PAGE_ALLOCATOR:
-    raise AssertionError("Aligned contiguous page-allocation API is missing")
-claim_body = allocator_code.split("page_allocator_claim:", 1)[1].split("page_allocator_allocate:", 1)[0]
-allocate_body = allocator_code.split("page_allocator_allocate:", 1)[1].split("page_allocator_release:", 1)[0]
-release_body = allocator_code.split("page_allocator_release:", 1)[1].split("GLOBAL page_allocator_runtime_smoke", 1)[0]
-for name, body in (("claim", claim_body), ("allocate", allocate_body), ("release", release_body)):
-    if re.search(r"\[[^]]*\br12\b", body):
-        raise AssertionError(f"Page {name}s must treat requested physical metadata as a number, not dereference it")
+allocator_code = "\n".join(line.split("; ", 1)[0] for line in PAGE_ALLOCATOR.splitlines())
+allocator_rust = {
+    "init": (ROOT / "kernel/rust/src/mm/allocator_init.rs").read_text(encoding="utf-8"),
+    "claim": (ROOT / "kernel/rust/src/mm/allocator_claim.rs").read_text(encoding="utf-8"),
+    "owners": (ROOT / "kernel/rust/src/mm/allocator_owner_validation.rs").read_text(encoding="utf-8"),
+    "mapping": (ROOT / "kernel/rust/src/mm/allocator_mapping.rs").read_text(encoding="utf-8"),
+    "tables": (ROOT / "kernel/rust/src/mm/allocator_tables.rs").read_text(encoding="utf-8"),
+}
+allocator_symbols = {
+    "page_allocator_init": "init",
+    "page_allocator_claim": "claim",
+    "page_allocator_allocate": "claim",
+    "page_allocator_release": "claim",
+    "page_allocator_runtime_smoke": "claim",
+    "page_allocator_validate_table_owner": "owners",
+    "page_allocator_validate_table_owner_claim": "owners",
+    "page_allocator_validate_mapping_owner": "owners",
+    "page_allocator_validate_mapping_owner_claim": "owners",
+    "page_allocator_mapping_resolve_writable_alias": "mapping",
+    "page_allocator_mapping_resolve_direct_alias": "mapping",
+    "page_allocator_mapping_resolve_direct_alias_one": "mapping",
+    "page_allocator_mapping_refresh_access": "mapping",
+    "page_allocator_mapping_table_allocate": "tables",
+    "page_allocator_mapping_table_release": "tables",
+}
+for symbol, module_name in allocator_symbols.items():
+    if f"EXTERN {symbol}" not in PAGE_ALLOCATOR:
+        raise AssertionError(f"NASM caller does not import Rust allocator symbol {symbol}")
+    if f"fn {symbol}(" not in allocator_rust[module_name]:
+        raise AssertionError(f"Rust allocator implementation is missing {symbol}")
+    if re.search(rf"^\s*{re.escape(symbol)}:\s*$", PAGE_ALLOCATOR, re.M):
+        raise AssertionError(f"Duplicate NASM implementation remains for {symbol}")
+if "EXTERN page_allocator_inactive_mapping_data_base" not in PAGE_ALLOCATOR:
+    raise AssertionError("NASM callers do not import the Rust-owned allocator mapping state")
+if "page_allocator_inactive_mapping_data_base" not in allocator_rust["mapping"]:
+    raise AssertionError("Rust allocator mapping state word is missing")
+for forbidden in (r"\bmov\s+cr[0-4]", r"\binvlpg\b", r"\bwrmsr\b"):
+    if re.search(forbidden, allocator_code, re.IGNORECASE):
+        raise AssertionError(f"Allocator assembly glue modifies machine state: {forbidden}")
+for token in (
+    "PAGE_ALLOCATOR_ERROR_NOT_OWNED",
+    "PAGE_ALLOCATOR_ERROR_OWNER_MISMATCH",
+):
+    if token not in PAGE_ALLOCATOR_INFO:
+        raise AssertionError(f"Allocator ownership error code is missing: {token}")
 for token in (
     "paging_global_lock_is_owned",
     "paging_smp_reclamation_allowed",
-    "call page_allocator_claim",
-    "PAGE_ALLOCATOR_INFO.free_ranges_pointer",
-    "PAGE_ALLOCATOR_INFO.free_pages",
-    "PAGE_ALLOCATOR_INFO.owned_pages",
-    "PAGE_ALLOCATOR_PAGE_SHIFT",
-    "PAGE_ALLOCATOR_ERROR_NOT_FREE",
+    "free_sum != info.free_pages",
+    "owner_sum != info.owned_pages",
+    "page_allocator_claim(info_address, base, pages, owner_id)",
+    "page_allocator_release(info_address, output, 2, OWNER_GENERIC)",
 ):
-    if token not in allocate_body:
-        raise AssertionError(f"Aligned page allocation contract is missing {token}")
-if not (allocate_body.index("call paging_global_lock_is_owned")
-        < allocate_body.index("call paging_smp_reclamation_allowed")
-        < allocate_body.index(".alloc_scan_free:")
-        < allocate_body.index("call page_allocator_claim")
-        < allocate_body.index("mov [r15], rax")):
-    raise AssertionError("Allocation must hold the lock, scan, claim, and only then publish the physical base")
-if "rep stos" in allocate_body or "rep mov" in allocate_body:
-    raise AssertionError("Physical page allocation must not touch the allocated page contents")
-if not re.search(r"std\s+rep movsq\s+cld", claim_body):
-    raise AssertionError("Interior free-range shifts must copy backward and restore the direction flag")
-if not re.search(r"std\s+rep movsq\s+cld", release_body):
-    raise AssertionError("Release split shifts must copy backward and restore the direction flag")
-for token in ("PAGE_ALLOCATOR_ERROR_NOT_OWNED", "PAGE_ALLOCATOR_ERROR_OWNER_MISMATCH"):
-    if token not in PAGE_ALLOCATOR_INFO:
-        raise AssertionError(f"Release ownership failure code is missing: {token}")
-for forbidden in (r"\bmov\s+cr[0-4]", r"\binvlpg\b", r"\bwrmsr\b"):
-    if re.search(forbidden, allocator_code, re.IGNORECASE):
-        raise AssertionError(f"Metadata allocator modifies machine state: {forbidden}")
+    if token not in allocator_rust["claim"]:
+        raise AssertionError(f"Rust allocator transaction invariant is missing: {token}")
 if "tools/test_page_allocator.py" not in (ROOT / "Makefile").read_text():
-    raise AssertionError("Page allocator reference tests are not in make check")
+    raise AssertionError("Page allocator behavior tests are not in make check")
 if "tools/test_page_allocator.py" not in (ROOT / "Makefile").read_text().split("py_compile", 1)[1]:
-    raise AssertionError("Page allocator reference tests are not bytecode-compiled")
+    raise AssertionError("Page allocator behavior tests are not bytecode-compiled")
 
 page_structs = {
     "PAGE_FREE_RANGE": (16, {"base": 0, "page_count": 8}),
