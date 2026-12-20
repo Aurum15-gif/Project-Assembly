@@ -8,7 +8,6 @@ from pathlib import Path
 from rust_harness import load as load_rust_harness
 
 ROOT = Path(__file__).resolve().parents[1]
-PAGE_ALLOCATOR_ASM = (ROOT / "kernel/mm/page_allocator.asm").read_text(encoding="utf-8")
 APERTURE_REGISTRY_RUST = (ROOT / "kernel/rust/src/mm/aperture_registry.rs").read_text(encoding="utf-8")
 PAGE_ALLOCATOR_MAPPING_RUST = (ROOT / "kernel/rust/src/mm/allocator_mapping.rs").read_text(encoding="utf-8")
 PAGE_ALLOCATOR_CLAIM_RUST = (ROOT / "kernel/rust/src/mm/allocator_claim.rs").read_text(encoding="utf-8")
@@ -349,7 +348,7 @@ def test_inactive_root_smoke_contract() -> None:
     abi = (ROOT / "include/page_allocator.inc").read_text(encoding="utf-8")
     entry = (ROOT / "kernel/entry.asm").read_text(encoding="utf-8")
     assert "%if PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT_size != 104" in abi
-    assert "EXTERN page_allocator_inactive_root_smoke" in PAGE_ALLOCATOR_ASM
+    assert "call page_allocator_inactive_root_smoke" in entry
     for token in (
         "page_allocator_allocate(",
         "paging_walk_virtual(",
@@ -2615,7 +2614,7 @@ def main() -> None:
     test_rust_inactive_mapping_smoke_maps_verifies_unmaps_and_reclaims_tables()
     test_rust_writable_identity_alias_resolver()
 
-    assert "EXTERN page_allocator_claim" in PAGE_ALLOCATOR_ASM
+    assert 'pub unsafe extern "sysv64" fn page_allocator_claim' in PAGE_ALLOCATOR_CLAIM_RUST
     claim_source = PAGE_ALLOCATOR_CLAIM_RUST
     for token in (
         "paging_global_lock_is_owned",
@@ -2632,7 +2631,7 @@ def main() -> None:
         "new_generation",
     ):
         assert token in claim_source, token
-    assert "EXTERN page_allocator_allocate" in PAGE_ALLOCATOR_ASM
+    assert 'pub unsafe extern "sysv64" fn page_allocator_allocate' in PAGE_ALLOCATOR_CLAIM_RUST
     allocate_source = PAGE_ALLOCATOR_CLAIM_RUST.split(
         'pub unsafe extern "sysv64" fn page_allocator_allocate', 1
     )[1]
@@ -2653,7 +2652,7 @@ def main() -> None:
     ):
         assert token in allocate_source, token
     assert allocate_source.index("page_allocator_claim") < allocate_source.index("core::ptr::write(output")
-    assert "EXTERN page_allocator_release" in PAGE_ALLOCATOR_ASM
+    assert 'pub unsafe extern "sysv64" fn page_allocator_release' in PAGE_ALLOCATOR_CLAIM_RUST
     release_source = PAGE_ALLOCATOR_CLAIM_RUST.split(
         'pub unsafe extern "sysv64" fn page_allocator_release', 1
     )[1]
