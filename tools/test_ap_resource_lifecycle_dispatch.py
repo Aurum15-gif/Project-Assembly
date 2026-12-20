@@ -14,6 +14,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 ASM_PATH = ROOT / "kernel/cpu/ap_trampoline_resources.asm"
 AP_INC = (ROOT / "include/ap_trampoline.inc").read_text()
 TEARDOWN_INC = (ROOT / "include/paging_teardown.inc").read_text()
+ROOT_SET_INC = (ROOT / "include/paging_root_set.inc").read_text()
 PAGE_ACCESS_INC = (ROOT / "include/page_access.inc").read_text()
 LIFECYCLE_RUST = (ROOT / "kernel/rust/src/cpu/ap_resources_lifecycle_begin.rs").read_text()
 
@@ -188,11 +189,11 @@ class LifecycleDispatcherContracts(unittest.TestCase):
         self.assertRegex(AP_INC, r"\.teardown_context:\s+resq 1\s*; PAGING_SPACE_TEARDOWN_CONTEXT")
         self.assertNotIn(".finalize_context:      resq 1", AP_INC)
         self.assertIn("%if PAGING_SPACE_TEARDOWN_CONTEXT_size != 72", TEARDOWN_INC)
-        self.assertIn("PAGING_SPACE_TEARDOWN_CONTEXT.space_info", AP_INC)
-        self.assertIn("PAGING_SPACE_TEARDOWN_CONTEXT.space_context", AP_INC)
-        self.assertIn("PAGING_SPACE_TEARDOWN_CONTEXT.unmap_context", AP_INC)
-        self.assertIn("PAGING_ROOT_SET_FINALIZE_CONTEXT.root_set", AP_INC)
-        self.assertIn("PAGING_ROOT_SET_FINALIZE_CONTEXT.root_physical", AP_INC)
+        self.assertIn("PAGING_SPACE_TEARDOWN_CONTEXT.space_info", TEARDOWN_INC)
+        self.assertIn("PAGING_SPACE_TEARDOWN_CONTEXT.space_context", TEARDOWN_INC)
+        self.assertIn("PAGING_SPACE_TEARDOWN_CONTEXT.unmap_context", TEARDOWN_INC)
+        self.assertIn("PAGING_ROOT_SET_FINALIZE_CONTEXT.root_set", ROOT_SET_INC)
+        self.assertIn("PAGING_ROOT_SET_FINALIZE_CONTEXT.root_physical", ROOT_SET_INC)
         self.assertIn("PAGE_ACCESS_ERROR_NOT_FREE", PAGE_ACCESS_INC)
 
 if __name__ == "__main__":
