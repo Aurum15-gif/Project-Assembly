@@ -29,7 +29,6 @@ global kernel_breakpoint_test_rflags
 global kernel_exception_dispatch
 global kernel_exception_dispatch_end
 global isr_common
-global arch_init_syscall
 global isr_syscall_entry
 global isr_common_end
 global fault_diagnostics_start
@@ -458,30 +457,6 @@ isr_syscall_entry:
     push qword 0
     push qword BSP_USER_SYSCALL_VECTOR
     jmp isr_common
-
-; arch_init_syscall: enable EFER.SCE and program STAR/LSTAR/SFMASK.
-; STAR[47:32] = kernel CS (SS = CS + 8); STAR[63:48] = 0x10 so SYSRET would
-; load user SS = 0x1B and user CS = 0x23, matching the GDT. Returns EAX=1.
-arch_init_syscall:
-    mov ecx, MSR_EFER
-    rdmsr
-    or eax, EFER_SCE
-    wrmsr
-    mov ecx, MSR_STAR
-    xor eax, eax
-    mov edx, (SYSCALL_STAR_USER_BASE << 16) | BSP_KERNEL_CS_SELECTOR
-    wrmsr
-    mov ecx, MSR_LSTAR
-    lea rax, [rel isr_syscall_entry]
-    mov rdx, rax
-    shr rdx, 32
-    wrmsr
-    mov ecx, MSR_SFMASK
-    mov eax, SYSCALL_SFMASK_VALUE
-    xor edx, edx
-    wrmsr
-    mov eax, 1
-    ret
 
 ; Vector 32 uses the same normalized frame shape as CPU exceptions. The
 ; interrupt gate clears IF on entry; the callback returns through IRETQ.
