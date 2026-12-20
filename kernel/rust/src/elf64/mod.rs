@@ -1,6 +1,7 @@
-//! ELF64 program loading (replaces kernel/elf64.asm piece by piece).
+//! ELF64 program loading and the embedded CPL3 smoke program.
 
 pub mod dynamic_self_test;
+mod fixture;
 pub mod initial_stack;
 pub mod interpreter;
 pub mod linux_stack;

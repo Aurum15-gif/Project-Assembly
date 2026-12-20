@@ -11,7 +11,6 @@ SOURCE = (ROOT / "kernel" / "entry.asm").read_text(encoding="utf-8")
 DESCRIPTORS = (ROOT / "kernel" / "arch" / "x86_64" / "descriptors.asm").read_text(encoding="utf-8")
 TRANSITION_ABI = (ROOT / "include" / "transition_state.inc").read_text(encoding="utf-8")
 ELF64_ABI = (ROOT / "include" / "elf64.inc").read_text(encoding="utf-8")
-ELF64_ASM = (ROOT / "kernel" / "elf64.asm").read_text(encoding="utf-8")
 BOOT_MAP_RUST = (ROOT / "kernel" / "rust" / "src" / "boot_map.rs").read_text(encoding="utf-8")
 
 
@@ -574,22 +573,6 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("call arch_serial_write_bytes", handler)
 
     def test_initial_user_fixture_prints_hello_then_requests_exit(self) -> None:
-        fixture = ELF64_ASM.split("kernel_elf64_test_image:", 1)[1].split(
-            "kernel_elf64_test_image_end:", 1
-        )[0]
-        for token in (
-            "ELF64_BOOTSTRAP_TEST_WRITE_SYSCALL",
-            "ELF64_BOOTSTRAP_TEST_HELLO_VA",
-            "ELF64_BOOTSTRAP_TEST_HELLO_LENGTH",
-            "ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL",
-            "ELF64_BOOTSTRAP_TEST_EXIT_CODE",
-            "db 'hello', 13, 10, 0",
-        ):
-            self.assertIn(token, fixture)
-        self.assertIn(
-            "0x83, 0xF8, ELF64_BOOTSTRAP_TEST_HELLO_LENGTH, 0x74, 0x02, 0x0F, 0x0B",
-            fixture,
-        )
         self.assertIn("ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE", ELF64_ABI)
         self.assertIn("ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP", ELF64_ABI)
         self.assertIn("ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP", ELF64_ABI)

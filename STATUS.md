@@ -69,7 +69,7 @@ row reclamation, demand row discovery, directory validation and child-row
 queueing, sparse-row reconciliation, row-data materialization, transactional
 mutation fills, byte-range reads, namespace mount builders, namespace path
 lookup and aligned shared original-data scratch storage; ext4 extent lookup,
-inode reader and block cache; the ELF64 image parser and load-plan builder, interpreter-path copy, interpreter-plan acceptance and placement, process stack, heap and mmap reserves, page-plan building and combination, the bootstrap and Linux process-entry stacks, `R_X86_64_RELATIVE` relocation, image backing materialization, private process-root mapping and verification, retention and teardown, the boot-time dynamic-loading self-test, and `AT_PHDR` lookup; BSP transition-state capture, the pre-user-mode descriptor check, timer-callback registration and dispatch, SYSCALL MSR setup, IDT gate encoding, and BSP and AP descriptor installation; exclusive MMIO claim registry and mapping authorization;
+inode reader and block cache; the ELF64 image parser and load-plan builder, interpreter-path copy, interpreter-plan acceptance and placement, process stack, heap and mmap reserves, page-plan building and combination, the bootstrap and Linux process-entry stacks, `R_X86_64_RELATIVE` relocation, image backing materialization, private process-root mapping and verification, retention and teardown, the embedded CPL3 test program, the boot-time dynamic-loading self-test, and `AT_PHDR` lookup; BSP transition-state capture, the pre-user-mode descriptor check, timer-callback registration and dispatch, SYSCALL MSR setup, IDT gate encoding, and BSP and AP descriptor installation; exclusive MMIO claim registry and mapping authorization;
 PAT and MTRR capture, live snapshot validation and WB and UC range checks;
 the UEFI identity-map page-table resolver; paging-mode capture, the
 page-table walker and the 4-KiB/2-MiB mapping planner; the direct-map
@@ -153,7 +153,6 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 11 | `kernel/elf64.asm` (embedded user test program) | 1,336 |
 | 13 | `kernel/arch/x86_64/descriptors.asm` | 709 |
 | 14 | `kernel/entry.asm` (syscalls, processes, startup) | 23,565 |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |

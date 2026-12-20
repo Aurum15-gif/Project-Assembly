@@ -142,6 +142,13 @@ A partial failure leaves the process unpublished and requires the BSP to halt.
 
 ## Retained bootstrap process root
 
+Cargo builds the user program in `kernel/rust/fixtures/bootstrap.rs`
+separately for the freestanding x86-64 target. Its linker script pins the
+write and exit instructions that the negative QEMU tests patch, and keeps
+the text and messages within 4,095 bytes. The Rust loader fixture adds an
+ELF header page with five load segments and a TLS template at compile time.
+The kernel links this complete image as read-only data.
+
 The static boot fixture includes a four-page (16-KiB) zero-fill stack
 reservation at `0x70000000`. Its lower guard page is `0x6ffff000` and
 the exclusive stack top is `0x70004000`. The loader materializes and maps

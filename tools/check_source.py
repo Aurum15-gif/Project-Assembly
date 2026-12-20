@@ -7,7 +7,6 @@ ROOT = Path(__file__).resolve().parents[1]
 BOOTINFO = (ROOT / "boot/uefi/bootinfo.inc").read_text()
 BOOT = (ROOT / "boot/uefi/bootloader.asm").read_text()
 KERNEL = (ROOT / "kernel/entry.asm").read_text()
-ELF64 = (ROOT / "kernel/elf64.asm").read_text()
 ARCH = (ROOT / "kernel/arch/x86_64/descriptors.asm").read_text()
 DESCRIPTOR_ABI = (ROOT / "include/x86_64_descriptor.inc").read_text()
 CPU_INFO = (ROOT / "include/cpu_info.inc").read_text()
@@ -1302,9 +1301,3 @@ _syscall_entry = _descriptors.split("isr_syscall_entry:", 1)[1].split("; Vector 
 for _token in ("mov rsp, [rel tss64 + TSS_RSP0]", "push r11", "push rcx", "push qword BSP_USER_SYSCALL_VECTOR", "jmp isr_common"):
     if _token not in _syscall_entry:
         raise AssertionError(f"SYSCALL entry stub is missing {_token}")
-_fixture = (ROOT / "kernel/elf64.asm").read_text()
-# M385-M387 add the ext4 open/read/lseek/fstat/close calls; M388 adds root-directory calls: 35 SYSCALLs.
-if _fixture.count("db 0x0F, 0x05") != 35 or "db 0xCD, 0x80" in _fixture:
-    raise AssertionError("The user fixture must issue its 35 syscalls (including the M385-M388 ext4 file and directory calls) with SYSCALL, never int 0x80")
-
-
