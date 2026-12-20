@@ -444,9 +444,22 @@ class APResourceInitializeSourceTests(unittest.TestCase):
             self.assertIn(token, INIT_RUST)
 
     def test_input_bundle_rejections_have_specific_startup_diagnostics(self) -> None:
+        transaction_offsets = INIT_RUST.split("mod extent_transaction {", 1)[1].split("}", 1)[0]
+        for token in (
+            "STACK_VIRTUAL_BASE: u64 = 40",
+            "CPU_LOCAL_VIRTUAL_BASE: u64 = 48",
+            "STACK_PAGE_COUNT: u64 = 56",
+            "CPU_LOCAL_PAGE_COUNT: u64 = 64",
+            "STACK_MAPPED_COUNT: u64 = 72",
+            "CPU_LOCAL_MAPPED_COUNT: u64 = 80",
+            "STACK_LEDGERED_COUNT: u64 = 88",
+            "CPU_LOCAL_LEDGERED_COUNT: u64 = 96",
+        ):
+            self.assertIn(token, transaction_offsets)
         self.assertIn("fn derive_resource_extents_failure_stage", INIT_RUST)
         for stage in ("return 31;", "return 32;", "return 33;", "return 34;",
-                      "return 35;", "return 36;", "return 37;", "return 38;"):
+                      "return 35;", "return 36;", "return 371;", "return 372;",
+                      "return 373;", "return 374;", "return 38;"):
             self.assertIn(stage, INIT_RUST)
         self.assertIn("fn init_input_bundle_failure_stage", INIT_RUST)
         self.assertIn("ap_trampoline_resources_init_debug_set_stage(diagnostic_stage)", INIT_RUST)
