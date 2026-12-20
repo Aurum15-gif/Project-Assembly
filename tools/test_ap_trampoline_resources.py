@@ -515,6 +515,8 @@ class APResourceAllocationTests(unittest.TestCase):
         self.assertIn("mapping_count == 0", smoke)
         self.assertIn("allocator_generation == generation", smoke)
         self.assertIn("all_disjoint(", smoke)
+        self.assertIn('"mov {}, rsp"', smoke)
+        self.assertIn("(stack_pointer, 4096)", smoke)
         self.assertIn("release_and_reconcile(", smoke)
         self.assertIn("page_allocator_release(", smoke)
         self.assertIn("ap_trampoline_resources_runtime_smoke_release_lock(lock_owned)", smoke)
