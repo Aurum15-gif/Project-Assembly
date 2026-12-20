@@ -165,22 +165,26 @@ Status codes identify geometry (1),
 inode (2), capacity (3), block transfer (4), directory (5), symlink (6),
 allocation or alias (7), file readback (8) and rollback failure (9).
 
-## Demand-backed directory enumeration (M486)
+## Demand-backed directory enumeration
 
-Clean `getdents64` and directory `lseek` validate the original directory
-inode's type, size, and each mapped directory block. The cookie must
-be a record boundary or EOF; malformed blocks take precedence over an
-invalid cookie, even after the cookie has been found. Disk holes and I/O
-failures are rejected. Enumeration reads records through one private
-bounce page keyed by the logical block for the current syscall; it
-preserves the next-visible-record cookie and skips deleted records
-(including checksum tails). The current record is reloaded if cookie
-lookahead crossed a block, before writing the user record. Kernel-root
-transitions surround disk I/O, and all user copying occurs under the
-process root. Dirty or uncertain writeback state uses the existing RAM
-validator and directory bytes. Directory mounting and mutations still
-require pinned backing; this slice removes that dependency only from
-clean enumeration and seek.
+For a clean snapshot, `getdents64` and directory `lseek` validate the
+original directory inode's type, size and every mapped directory block.
+Dirty snapshots and failed writeback use RAM for materialized directories.
+An unbacked original still streams. A cookie must point to a record boundary
+or EOF. Corruption anywhere in the directory takes precedence over an
+invalid cookie. Disk holes and I/O failures are rejected.
+
+A successful validation binds the walk to one pinned row and resets the
+cached logical block. A failed validation retires the old walk. A page
+refill invalidates its tag before I/O. A failed refill, `getcwd` name lookup
+or `readlink` fetch cannot leave a stale tag for overwritten bytes. A
+materialized symlink supplies its target directly.
+
+Enumeration preserves the next-visible-record cookie and skips deleted
+records, including checksum tails. After lookahead crosses a block, the
+iterator reloads the current record before copying it to the user.
+Kernel-root transitions surround disk I/O. All user copies occur under
+the process root.
 
 ## Original directory materialization (M487)
 

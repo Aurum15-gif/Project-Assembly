@@ -97,17 +97,17 @@ pub unsafe extern "sysv64" fn ext4_user_resize_file(row: u64, size: usize) -> i6
     }
 }
 
-const PAGE_BYTES: usize = 4096;
+pub(super) const PAGE_BYTES: usize = 4096;
 
 #[repr(C, align(4096))]
-struct BouncePage([u8; PAGE_BYTES]);
+pub(super) struct BouncePage(pub(super) [u8; PAGE_BYTES]);
 
 // Only the serialized BSP read path owns this supervisor page.
 static mut READ_BOUNCE: BouncePage = BouncePage([0; PAGE_BYTES]);
 
 /// # Safety
 /// The caller holds the snapshot stable while deciding which backing to use.
-unsafe fn snapshot_state() -> (u32, u32) {
+pub(super) unsafe fn snapshot_state() -> (u32, u32) {
     let dirty = kernel_symbol_pointer!(kernel_user_snapshot_dirty, *const u8);
     let failed = kernel_symbol_pointer!(ext4_writeback_failed, *const u8);
     // SAFETY: both flags are resident single-byte fields.

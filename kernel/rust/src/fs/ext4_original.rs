@@ -319,6 +319,12 @@ pub unsafe fn symlink_target(namespace: u64, row: u64, page: u64, platform: &mut
 }
 
 #[cfg(not(test))]
+pub(super) use kernel::{
+    ext4_original_canonical_entry, ext4_original_directory_block,
+    ext4_original_directory_validate, ext4_original_symlink_target,
+};
+
+#[cfg(not(test))]
 mod kernel {
     use super::{
         canonical_entry, directory_block, directory_lookup, directory_validate, symlink_target, DirectoryStream,

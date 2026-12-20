@@ -40,3 +40,20 @@ pub extern "sysv64" fn kernel_halt() -> ! {
     // SAFETY: terminate the host process on an unexpected fatal transition.
     unsafe { core::arch::asm!("ud2", options(noreturn, nostack)) }
 }
+
+/// Probe the nonstandard getdents64 register contract on RAM, cache-hit and
+/// refill paths. A lost register forces a null result instead of a record.
+///
+/// # Safety
+/// The arguments must identify a record in the current validated walk.
+#[no_mangle]
+#[unsafe(naked)]
+pub unsafe extern "sysv64" fn ext4_host_record_probe(row: u64, cookie: u64) -> u64 {
+    core::arch::naked_asm!(
+        "mov r9, -9", "mov r10, -10", "mov r11, -11",
+        "sub rsp, 8", "call {entry}", "add rsp, 8",
+        "cmp r9, -9", "jne 2f", "cmp r10, -10", "jne 2f", "cmp r11, -11", "jne 2f",
+        "ret", "2:", "xor eax, eax", "ret",
+        entry = sym super::ext4_stream::ext4_user_directory_record,
+    )
+}
