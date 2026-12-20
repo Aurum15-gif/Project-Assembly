@@ -103,6 +103,11 @@ complete lifecycle.
 
 ## Creation sequence
 
+The lifecycle-step entry passes its journal and callback-context pointers
+through the Rust extent/alignment/overflow gate before either record is read.
+Malformed pointers return the existing INVALID status without a separate
+assembly-only no-stack validation path.
+
 The coordinator advances one durable phase per call to
 `ap_trampoline_resources_lifecycle_step`:
 

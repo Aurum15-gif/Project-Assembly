@@ -505,14 +505,7 @@ ap_trampoline_resources_initialize:
 ; Execute one operation. A completed operation advances exactly one durable
 ; phase; a retryable/uncertain outcome leaves state, operation, and cursor intact.
 ap_trampoline_resources_lifecycle_step:
-    test rdi, rdi
-    jz .life_step_invalid_nostack
-    test rsi, rsi
-    jz .life_step_invalid_nostack
-    test rdi, 15
-    jnz .life_step_invalid_nostack
-    test rsi, 7
-    jnz .life_step_invalid_nostack
+    ; Rust validates both entry extents before reading either caller record.
     push rbx
     push rbp
     push r12
@@ -712,10 +705,6 @@ ap_trampoline_resources_lifecycle_step:
 .life_step_invalid_stacked:
     mov eax, AP_TRAMPOLINE_LIFECYCLE_STATUS_INVALID
     jmp .life_step_return
-.life_step_invalid_nostack:
-    mov eax, AP_TRAMPOLINE_LIFECYCLE_STATUS_INVALID
-    ret
-
 
 %macro LIFE_DISPATCH_REQUIRE_DISJOINT 5
     mov rdi, %1

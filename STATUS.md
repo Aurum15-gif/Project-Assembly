@@ -107,7 +107,7 @@ policy are checked before Rust publishes both registry rows and zeroes the
 stack and CPU-local extents.
 
 AP resource lifecycle state advancement, reverse unmap cursors, completion
-bits, context/resource/journal validation and control-range disjointness, callback-result policy, coordinator
+bits, step/dispatcher entry extent validation, context/resource/journal validation and control-range disjointness, callback-result policy, coordinator
 journal snapshots, post-callback identity and success postconditions, concrete
 dispatcher adapter entry-extent, APIC and teardown-child preflight, map completion, per-page
 unmap PTE/ledger checks, root retirement/finalization and allocator release

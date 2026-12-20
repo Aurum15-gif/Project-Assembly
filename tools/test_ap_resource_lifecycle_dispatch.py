@@ -24,6 +24,7 @@ def section(start: str, end: str) -> str:
 
 
 DISPATCH = section("ap_trampoline_resources_lifecycle_dispatch:\n", "%undef LIFE_DISPATCH_REQUIRE_DISJOINT")
+STEP = section("ap_trampoline_resources_lifecycle_step:\\n", "ap_trampoline_resources_lifecycle_dispatch:\\n")
 DISJOINT_MACRO = section("%macro LIFE_DISPATCH_REQUIRE_DISJOINT", "ap_trampoline_resources_lifecycle_dispatch:")
 RELEASE = section(".life_dispatch_release_common:\n", "; Helpers ------------------------------------------------------------------")
 MAP_VERIFY = section(".life_dispatch_map_verify:\n", ".life_dispatch_bind:\n")
@@ -33,6 +34,24 @@ UNMAP_STATE = section(".life_dispatch_unmap_state:\n", ".life_dispatch_retry_sav
 
 
 class LifecycleDispatcherContracts(unittest.TestCase):
+    def test_lifecycle_step_entry_extent_validation_is_owned_by_rust(self):
+        step_body = STEP.split("ap_trampoline_resources_lifecycle_step:", 1)[1]
+        self.assertNotIn("test rdi, rdi", step_body[:180])
+        self.assertNotIn("life_step_invalid_nostack", STEP)
+        self.assertIn("call ap_trampoline_resources_lifecycle_validate_step", STEP)
+        self.assertIn("pub unsafe fn validate_step_entry", LIFECYCLE_RUST)
+        for token in (
+            "lifecycle == 0",
+            "context == 0",
+            "lifecycle & 15 != 0",
+            "context & 7 != 0",
+            "lifecycle.checked_add(LIFE_SIZE).is_none()",
+            "context.checked_add(CONTEXT_SIZE).is_none()",
+        ):
+            self.assertIn(token, LIFECYCLE_RUST.split("pub unsafe fn validate_step_entry", 1)[1].split(
+                "/// Validate the resource identities", 1
+            )[0])
+
     def test_adapter_abi_is_fixed_and_uses_teardown_context(self):
         self.assertIn("AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER_size != 112", AP_INC)
         self.assertRegex(AP_INC, r"\.teardown_context:\s+resq 1\s*; PAGING_SPACE_TEARDOWN_CONTEXT")
