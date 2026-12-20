@@ -607,20 +607,6 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("cmp qword [rel kernel_user_write_count], 2", SOURCE)
         self.assertIn("serial_kernel_elf64_user_hello_ready", SOURCE)
 
-    def test_private_gdt_clears_inherited_fs_gs_selectors(self) -> None:
-        init = DESCRIPTORS.split("arch_init_descriptors:", 1)[1].split(
-            "; The processor pushes an error code for these exception vectors.", 1
-        )[0].lower()
-        reload = init.split(".reload_cs:", 1)[1]
-        self.assertIn("mov ss, ax", reload)
-        self.assertIn("xor eax, eax", reload)
-        self.assertIn("mov fs, ax", reload)
-        self.assertIn("mov gs, ax", reload)
-        self.assertLess(reload.index("mov ss, ax"), reload.index("mov fs, ax"))
-        self.assertLess(reload.index("mov fs, ax"), reload.index("mov gs, ax"))
-        self.assertLess(reload.index("mov gs, ax"), reload.index("ltr ax"))
-        self.assertNotIn("wrmsr", reload)
-
     def test_timer_vector_software_smoke_runs_only_after_kernel_root_activation(self) -> None:
         entry = SOURCE.split("kernel_idle:", 1)[1]
         activation = entry.index("call paging_root_set_activate_kernel_root")

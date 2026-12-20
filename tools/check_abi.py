@@ -169,8 +169,29 @@ def _labels(lines: list[str]) -> tuple[dict[str, int], dict[str, int]]:
     top_level: dict[str, int] = {}
     local: dict[str, int] = {}
     parent = ""
+    # Single-parameter macros whose body defines a `prefix%1:` label export
+    # that label at each invocation, as the ISR stub macros do.
+    label_macros: dict[str, list[str]] = {}
+    current_macro = ""
+    for line in lines:
+        value = _code(line)
+        start = re.match(r"^%macro\s+(\w+)\s+1\b", value, re.IGNORECASE)
+        if start:
+            current_macro = start.group(1).lower()
+            continue
+        if re.match(r"^%endmacro\b", value, re.IGNORECASE):
+            current_macro = ""
+            continue
+        generated = re.match(r"^([A-Za-z_$?@][\w$?@]*)%1:$", value)
+        if current_macro and generated:
+            label_macros.setdefault(current_macro, []).append(generated.group(1))
     for index, line in enumerate(lines):
         value = _code(line)
+        invocation = re.match(r"^(\w+)\s+(\w+)$", value)
+        if invocation and invocation.group(1).lower() in label_macros:
+            for prefix in label_macros[invocation.group(1).lower()]:
+                top_level.setdefault(f"{prefix}{invocation.group(2)}", index)
+            continue
         match = re.match(r"^([A-Za-z_.$?@][\w.$?@]*):$", value)
         if not match:
             continue

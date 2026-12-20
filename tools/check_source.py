@@ -137,10 +137,6 @@ if "section .kernel_header progbits alloc" not in KERNEL or "section .bss nobits
 # for each architectural exception vector. This is structural validation only.
 if "extern arch_init_descriptors" not in KERNEL or "call arch_init_descriptors" not in KERNEL:
     raise AssertionError("Kernel does not install its private descriptor tables")
-if "lgdt [rel gdtr]" not in ARCH or "lidt [rel idtr]" not in ARCH:
-    raise AssertionError("GDT or IDT is not loaded")
-if "mov [rel gdtr + 2], rax" not in ARCH or "mov [rel idtr + 2], rax" not in ARCH:
-    raise AssertionError("Descriptor-table bases are not set to runtime addresses")
 if ("dq BSP_GDT_CODE_DESCRIPTOR" not in ARCH or "dq BSP_GDT_DATA_DESCRIPTOR" not in ARCH
         or "dq BSP_GDT_USER_DATA_DESCRIPTOR" not in ARCH or "dq BSP_GDT_USER_CODE_DESCRIPTOR" not in ARCH
         or not re.search(r"%define\s+BSP_GDT_CODE_DESCRIPTOR\s+0x00AF9B000000FFFF", DESCRIPTOR_ABI)
@@ -155,35 +151,12 @@ if ("BSP_GDT_BYTE_SIZE != 56" not in DESCRIPTOR_ABI
     raise AssertionError("Seven-slot BSP/AP GDT selector ABI is inconsistent")
 if "resb BSP_IDT_BYTE_SIZE" not in ARCH or "dw BSP_IDT_BYTE_SIZE - 1" not in ARCH:
     raise AssertionError("IDT does not contain 256 16-byte entries")
-idt_installations = {
-    int(vector): (int(stub), int(ist))
-    for vector, stub, ist in re.findall(
-        r"^\s*INSTALL_ISR\s+(\d+),\s*(\d+),\s*(\d+)(?:\s*;.*)?\s*$", ARCH, re.M
-    )
-}
-if set(idt_installations) != set(range(32)):
-    missing = sorted(set(range(32)) - set(idt_installations))
-    raise AssertionError(f"IDT installation is missing exception vectors: {missing}")
-for vector, (stub, _ist) in idt_installations.items():
-    if stub != vector:
-        raise AssertionError(f"IDT vector {vector} points to exception stub {stub}")
-timer_gate = re.search(
-    r"lea rdi, \[rel idt_table \+ \(32 \* BSP_IDT_GATE_BYTES\)\]\s+"
-    r"lea rsi, \[rel isr_timer_irq32\]\s+xor edx, edx\s+call idt_set_gate",
-    ARCH,
-)
-if not timer_gate:
-    raise AssertionError("IDT vector 32 is not bound to the timer IRQ entry stub")
+# The IDT vector, stub and IST layout is built and unit-tested in
+# kernel/rust/src/cpu/bsp_descriptors.rs.
 if "extern kernel_timer_irq_dispatch" not in ARCH or "call kernel_timer_irq_dispatch" not in ARCH:
     raise AssertionError("Timer IRQ registration/dispatch path is incomplete")
 if 'include "include/irq_dispatch.inc"' not in ARCH or "IRQ_FRAME_VECTOR_OFFSET" not in ARCH:
     raise AssertionError("Timer dispatch must consume the shared normalized interrupt-frame ABI")
-expected_ist = {2: 2, 8: 1, 18: 3}
-for vector in range(32):
-    _stub, ist = idt_installations[vector]
-    if ist != expected_ist.get(vector, 0):
-        raise AssertionError(f"Exception vector {vector} has unexpected IST index {ist}")
-
 stub_types = {}
 for kind, number in re.findall(r"^\s*(ISR_ERROR_CODE|ISR_NO_ERROR_CODE)\s+(\d+)\s*$", ARCH, re.M):
     stub_types[int(number)] = kind
@@ -204,9 +177,7 @@ if "iretq" not in ARCH or "and rsp, -16" not in ARCH:
     raise AssertionError("Exception common entry lacks aligned dispatch and iretq")
 
 # TSS and IST stacks are required before relying on an emergency fault stack.
-for token in ("%define TSS_SIZE                    BSP_TSS_SIZE", "ltr ax", "mov byte [rel gdt_tss_descriptor + 5], BSP_GDT_TSS_ACCESS_AVAILABLE",
-              "mov [rel tss64 + TSS_IST1], rax", "mov [rel tss64 + TSS_IST2], rax",
-              "mov [rel tss64 + TSS_IST3], rax", "mov word [rel tss64 + TSS_IO_MAP_BASE], TSS_SIZE"):
+for token in ("%define TSS_SIZE                    BSP_TSS_SIZE",):
     if token not in ARCH:
         raise AssertionError(f"TSS initialization is missing: {token}")
 if (not re.search(r"%define\s+BSP_TSS_SIZE\s+104", DESCRIPTOR_ABI)
@@ -1199,9 +1170,7 @@ print("BSP APIC: Stage 1 timer gate remains active as the Stage 2 preemptive sch
 
 # M201 gives the admitted AP an independent periodic timer vector. Its ISR
 # must not consume the BSP's global scheduler switch-frame publication.
-if ("lea rdi, [rel idt_table + (33 * BSP_IDT_GATE_BYTES)]" not in ARCH or
-        "lea rsi, [rel isr_ap_timer_irq33]" not in ARCH or
-        "isr_ap_timer_irq33:" not in ARCH):
+if "isr_ap_timer_irq33:" not in ARCH:
     raise AssertionError("M201 vector-33 AP timer IDT gate and ISR are not installed")
 ap_timer_isr = ARCH.split("isr_ap_timer_irq33:", 1)[1].split("; Common stack at entry", 1)[0]
 if "kernel_scheduler_switch_frame" in ap_timer_isr:

@@ -14,7 +14,47 @@ default rel
 %include "include/transition_state.inc"
 %include "include/ap_trampoline.inc"
 
-global arch_init_descriptors
+global isr_0
+global isr_1
+global isr_2
+global isr_3
+global isr_4
+global isr_5
+global isr_6
+global isr_7
+global isr_8
+global isr_9
+global isr_10
+global isr_11
+global isr_12
+global isr_13
+global isr_14
+global isr_15
+global isr_16
+global isr_17
+global isr_18
+global isr_19
+global isr_20
+global isr_21
+global isr_22
+global isr_23
+global isr_24
+global isr_25
+global isr_26
+global isr_27
+global isr_28
+global isr_29
+global isr_30
+global isr_31
+global gdtr
+global idtr
+global gdt_tss_descriptor
+global double_fault_stack_top
+global nmi_stack_top
+global machine_check_stack_top
+global isr_default
+global isr_timer_irq32
+global isr_tlb_ipi
 global gdt64
 global idt_table
 global tss64
@@ -72,170 +112,6 @@ extern apic_tlb_ipi_eoi
 %define EARLY_STACK_BYTES           BSP_TSS_STACK_BYTES
 
 section .text progbits alloc exec nowrite align=16
-
-arch_init_descriptors:
-    ; The kernel calls this through the System V AMD64 ABI. The function
-    ; enters with RSP modulo 16 = 8; align before its helper calls.
-    sub rsp, 8
-
-    ; Initialize a 64-bit TSS. Separate IST stacks keep catastrophic faults
-    ; from depending on the potentially damaged current kernel stack.
-    lea rdi, [rel tss64]
-    xor eax, eax
-    mov ecx, TSS_SIZE / 8
-    rep stosq
-    lea rax, [rel privilege_stack_top]
-    mov [rel tss64 + TSS_RSP0], rax
-    lea rax, [rel double_fault_stack_top]
-    mov [rel tss64 + TSS_IST1], rax
-    lea rax, [rel nmi_stack_top]
-    mov [rel tss64 + TSS_IST2], rax
-    lea rax, [rel machine_check_stack_top]
-    mov [rel tss64 + TSS_IST3], rax
-    mov word [rel tss64 + TSS_IO_MAP_BASE], TSS_SIZE
-
-    ; A 64-bit TSS system descriptor occupies two adjacent GDT slots.
-    ; Encode its base at runtime because the flat image has no relocations.
-    lea rax, [rel tss64]
-    mov word [rel gdt_tss_descriptor], TSS_LIMIT
-    mov word [rel gdt_tss_descriptor + 2], ax
-    shr rax, 16
-    mov byte [rel gdt_tss_descriptor + 4], al
-    mov byte [rel gdt_tss_descriptor + 5], BSP_GDT_TSS_ACCESS_AVAILABLE ; Present, ring 0, available TSS
-    mov byte [rel gdt_tss_descriptor + 6], 0
-    mov byte [rel gdt_tss_descriptor + 7], ah
-    shr rax, 16
-    mov dword [rel gdt_tss_descriptor + 8], eax
-    mov dword [rel gdt_tss_descriptor + 12], 0
-
-    ; Build the runtime GDTR and IDTR bases. The kernel is a flat image loaded
-    ; at an arbitrary physical address, so link-time absolute pointers are invalid.
-    lea rax, [rel gdt64]
-    mov [rel gdtr + 2], rax
-    lea rax, [rel idt_table]
-    mov [rel idtr + 2], rax
-
-    ; Build the complete IDT in memory before changing descriptor tables.
-    ; This keeps the interval using the firmware IDT as short as possible.
-    ; First make every vector point to a safe fatal handler. Specific CPU
-    ; exception stubs below replace vectors 0..31 with correct error handling.
-    lea rax, [rel isr_default]
-    lea rdi, [rel idt_table]
-    mov ecx, BSP_IDT_ENTRY_COUNT
-.fill_default:
-    mov [rdi], ax
-    mov word [rdi + 2], BSP_KERNEL_CS_SELECTOR
-    mov byte [rdi + 4], 0
-    mov byte [rdi + 5], BSP_IDT_INTERRUPT_GATE_ATTR
-    mov rdx, rax
-    shr rdx, 16
-    mov [rdi + 6], dx
-    shr rdx, 16
-    mov [rdi + 8], edx
-    mov dword [rdi + 12], 0
-    add rdi, BSP_IDT_GATE_BYTES
-    loop .fill_default
-
-    ; Install real exception stubs. Error-code exceptions are distinguished
-    ; from exceptions for which the processor does not push an error code.
-%macro INSTALL_ISR 3
-    lea rdi, [rel idt_table + (%1 * BSP_IDT_GATE_BYTES)]
-    lea rsi, [rel isr_%2]
-    mov edx, %3                         ; IST index: 0=current stack, 1..7=TSS IST
-    call idt_set_gate
-%endmacro
-    INSTALL_ISR 0, 0, 0
-    INSTALL_ISR 1, 1, 0
-    INSTALL_ISR 2, 2, 2                  ; NMI -> IST2
-    INSTALL_ISR 3, 3, 0
-    INSTALL_ISR 4, 4, 0
-    INSTALL_ISR 5, 5, 0
-    INSTALL_ISR 6, 6, 0
-    INSTALL_ISR 7, 7, 0
-    INSTALL_ISR 8, 8, 1                  ; Double fault -> IST1
-    INSTALL_ISR 9, 9, 0
-    INSTALL_ISR 10, 10, 0
-    INSTALL_ISR 11, 11, 0
-    INSTALL_ISR 12, 12, 0
-    INSTALL_ISR 13, 13, 0
-    INSTALL_ISR 14, 14, 0
-    INSTALL_ISR 15, 15, 0
-    INSTALL_ISR 16, 16, 0
-    INSTALL_ISR 17, 17, 0
-    INSTALL_ISR 18, 18, 3                 ; Machine check -> IST3
-    INSTALL_ISR 19, 19, 0
-    INSTALL_ISR 20, 20, 0
-    INSTALL_ISR 21, 21, 0
-    INSTALL_ISR 22, 22, 0
-    INSTALL_ISR 23, 23, 0
-    INSTALL_ISR 24, 24, 0
-    INSTALL_ISR 25, 25, 0
-    INSTALL_ISR 26, 26, 0
-    INSTALL_ISR 27, 27, 0
-    INSTALL_ISR 28, 28, 0
-    INSTALL_ISR 29, 29, 0
-    INSTALL_ISR 30, 30, 0
-    INSTALL_ISR 31, 31, 0
-%undef INSTALL_ISR
-
-    ; Reserve vector 32 for the BSP timer IRQ path. The gate is present while
-    ; IF remains clear; hardware routing is deliberately not enabled here.
-    lea rdi, [rel idt_table + (32 * BSP_IDT_GATE_BYTES)]
-    lea rsi, [rel isr_timer_irq32]
-    xor edx, edx
-    call idt_set_gate
-
-    ; Vector 33 is reserved for the AP-local periodic timer. Its ISR has a
-    ; dedicated restore path and never consumes the BSP scheduler switch frame.
-    lea rdi, [rel idt_table + (33 * BSP_IDT_GATE_BYTES)]
-    lea rsi, [rel isr_ap_timer_irq33]
-    xor edx, edx
-    call idt_set_gate
-
-    ; Vector 0x80 is the one DPL3 entry gate. Every other IDT gate remains
-    ; ring-0-only; the handler accepts only the bounded bootstrap exit request.
-    lea rdi, [rel idt_table + (BSP_USER_SYSCALL_VECTOR * BSP_IDT_GATE_BYTES)]
-    lea rsi, [rel isr_user_syscall]
-    xor edx, edx
-    call idt_set_gate
-    mov byte [rel idt_table + (BSP_USER_SYSCALL_VECTOR * BSP_IDT_GATE_BYTES) + 5], BSP_IDT_USER_GATE_ATTR
-
-    ; Install the owner-validated TLB shootdown IPI vector. The handler is
-    ; present before the BSP publishes the sender callback or enables IF.
-    lea rdi, [rel idt_table + (PAGING_SMP_VECTOR_TLB * BSP_IDT_GATE_BYTES)]
-    lea rsi, [rel isr_tlb_ipi]
-    xor edx, edx
-    call idt_set_gate
-
-    ; Switch to the private GDT, reload CS and data segments, then load the
-    ; already prepared TSS and IDT. The old firmware IDT remains active for
-    ; only this short descriptor-transition sequence.
-    lgdt [rel gdtr]
-    push qword BSP_KERNEL_CS_SELECTOR
-    lea rax, [rel .reload_cs]
-    push rax
-    retfq
-.reload_cs:
-    mov ax, BSP_KERNEL_DS_SELECTOR
-    mov ds, ax
-    mov es, ax
-    mov ss, ax
-
-    ; The firmware may leave FS/GS selectors pointing into its private GDT.
-    ; This kernel uses neither segment for addressing, so clear both selectors
-    ; after LGDT and before any later transition-state audit. This also avoids
-    ; retaining hidden descriptor-cache state from the retired firmware GDT.
-    xor eax, eax
-    mov fs, ax
-    mov gs, ax
-
-    mov ax, BSP_TSS_SELECTOR
-    ltr ax
-    lidt [rel idtr]
-
-    add rsp, 8
-    ret
-
 
 ; The processor pushes an error code for these exception vectors.
 %macro ISR_ERROR_CODE 1
