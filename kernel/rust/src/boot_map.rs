@@ -1700,6 +1700,476 @@ pub unsafe extern "sysv64" fn boot_map_target_validate(
     1
 }
 
+
+#[derive(Clone, Copy)]
+struct BootMapValidatedInputs {
+    boot_info: u64,
+    memory_map_info: u64,
+    cache_policy_info: u64,
+    plan_info: u64,
+    ranges_pointer: u64,
+    raw_memory_map: u64,
+    raw_memory_map_size: u64,
+}
+
+unsafe fn boot_info_u32(boot_info: u64, offset: usize) -> u32 {
+    // SAFETY: Callers prove that the complete BootInfo record is readable and
+    // that this fixed offset lies within its 176-byte ABI extent.
+    unsafe { (boot_info as *const u8).add(offset).cast::<u32>().read() }
+}
+
+unsafe fn boot_info_u64(boot_info: u64, offset: usize) -> u64 {
+    // SAFETY: Callers prove that the complete BootInfo record is readable and
+    // that this fixed offset lies within its 176-byte ABI extent.
+    unsafe { (boot_info as *const u8).add(offset).cast::<u64>().read() }
+}
+
+fn plan_extents_overlap(
+    first_base: u64,
+    first_length: u64,
+    second_base: u64,
+    second_length: u64,
+) -> bool {
+    boot_map_ranges_overlap(first_base, first_length, second_base, second_length) != 0
+}
+
+unsafe fn boot_map_plan_validate_inputs(
+    context_address: u64,
+) -> Result<BootMapValidatedInputs, u32> {
+    if context_address == 0 || context_address & 7 != 0 {
+        return Err(BOOT_MAP_ERROR_INPUT);
+    }
+    let context_length = size_of::<BootMapContext>() as u64;
+    let Some(_context_end) = context_address.checked_add(context_length) else {
+        return Err(BOOT_MAP_ERROR_CONTEXT);
+    };
+
+    // SAFETY: The caller supplies an aligned, readable context record.
+    let context = unsafe { &*(context_address as *const BootMapContext) };
+    if context.flags != BOOT_MAP_CONTEXT_VALID || context.reserved != 0 {
+        return Err(BOOT_MAP_ERROR_CONTEXT);
+    }
+
+    let boot_info = context.boot_info;
+    let memory_map_info = context.memory_map_info;
+    let cache_policy_info = context.cache_policy_info;
+    let target_paging_info = context.target_paging_info;
+    let plan_info = context.plan_info;
+    let ranges_pointer = context.ranges_pointer;
+    if boot_info == 0 || memory_map_info == 0 || cache_policy_info == 0
+        || target_paging_info == 0 || plan_info == 0 || ranges_pointer == 0
+        || boot_info & 7 != 0 || memory_map_info & 7 != 0
+        || cache_policy_info & 7 != 0 || target_paging_info & 7 != 0
+        || plan_info & 7 != 0 || ranges_pointer & 7 != 0
+    {
+        return Err(BOOT_MAP_ERROR_CONTEXT);
+    }
+
+    if context.ranges_capacity < BOOT_MAP_MAX_RANGES {
+        return Err(BOOT_MAP_ERROR_CAPACITY);
+    }
+
+    let plan_length = size_of::<BootMapPlanInfo>() as u64;
+    let boot_info_length = BOOT_MAP_BOOTINFO_SIZE;
+    let memory_map_length = size_of::<MemoryMapInfo>() as u64;
+    let cache_policy_length = size_of::<CachePolicyInfo>() as u64;
+    let target_paging_length = size_of::<PagingInfo>() as u64;
+
+    let Some(plan_end) = plan_info.checked_add(plan_length) else {
+        return Err(BOOT_MAP_ERROR_CONTEXT);
+    };
+    let Some(_boot_info_end) = boot_info.checked_add(boot_info_length) else {
+        return Err(BOOT_MAP_ERROR_CONTEXT);
+    };
+    let Some(_memory_map_end) = memory_map_info.checked_add(memory_map_length) else {
+        return Err(BOOT_MAP_ERROR_CONTEXT);
+    };
+    let Some(_cache_policy_end) = cache_policy_info.checked_add(cache_policy_length) else {
+        return Err(BOOT_MAP_ERROR_CONTEXT);
+    };
+    let Some(_target_paging_end) = target_paging_info.checked_add(target_paging_length) else {
+        return Err(BOOT_MAP_ERROR_CONTEXT);
+    };
+
+    let Some(ranges_bytes) = u64::from(context.ranges_capacity)
+        .checked_mul(size_of::<BootMapRange>() as u64)
+    else {
+        return Err(BOOT_MAP_ERROR_OVERFLOW);
+    };
+    let Some(_ranges_end) = ranges_pointer.checked_add(ranges_bytes) else {
+        return Err(BOOT_MAP_ERROR_OVERFLOW);
+    };
+
+    if plan_extents_overlap(context_address, context_length, plan_info, plan_length)
+        || plan_extents_overlap(context_address, context_length, ranges_pointer, ranges_bytes)
+        || plan_extents_overlap(plan_info, plan_length, ranges_pointer, ranges_bytes)
+    {
+        return Err(BOOT_MAP_ERROR_CONTEXT);
+    }
+
+    if plan_extents_overlap(plan_info, plan_length, boot_info, boot_info_length)
+        || plan_extents_overlap(plan_info, plan_length, memory_map_info, memory_map_length)
+        || plan_extents_overlap(plan_info, plan_length, cache_policy_info, cache_policy_length)
+        || plan_extents_overlap(plan_info, plan_length, target_paging_info, target_paging_length)
+        || plan_extents_overlap(ranges_pointer, ranges_bytes, boot_info, boot_info_length)
+        || plan_extents_overlap(ranges_pointer, ranges_bytes, memory_map_info, memory_map_length)
+        || plan_extents_overlap(ranges_pointer, ranges_bytes, cache_policy_info, cache_policy_length)
+        || plan_extents_overlap(ranges_pointer, ranges_bytes, target_paging_info, target_paging_length)
+    {
+        return Err(BOOT_MAP_ERROR_CONTEXT);
+    }
+
+    if unsafe { boot_info_u64(boot_info, 0) } != BOOT_MAP_BOOTINFO_MAGIC
+        || unsafe { boot_info_u32(boot_info, 8) } != BOOT_MAP_BOOTINFO_VERSION
+        || unsafe { boot_info_u32(boot_info, 12) } != BOOT_MAP_BOOTINFO_SIZE as u32
+        || unsafe { boot_info_u32(boot_info, 156) } != 0
+    {
+        return Err(BOOT_MAP_ERROR_INPUT);
+    }
+    if unsafe { boot_info_u32(boot_info, 48) } != BOOT_MAP_DESCRIPTOR_VERSION {
+        return Err(BOOT_MAP_ERROR_DESCRIPTOR);
+    }
+
+    let descriptor_size = unsafe { boot_info_u64(boot_info, 40) };
+    if !(BOOT_MAP_DESCRIPTOR_MIN_SIZE..=BOOT_MAP_DESCRIPTOR_MAX_SIZE).contains(&descriptor_size) {
+        return Err(BOOT_MAP_ERROR_DESCRIPTOR);
+    }
+    let raw_memory_map = unsafe { boot_info_u64(boot_info, 24) };
+    let raw_memory_map_size = unsafe { boot_info_u64(boot_info, 32) };
+    if raw_memory_map == 0 || raw_memory_map_size == 0
+        || raw_memory_map_size > BOOT_MAP_MEMORY_BUFFER_CAPACITY
+    {
+        return Err(BOOT_MAP_ERROR_DESCRIPTOR);
+    }
+    let Some(raw_memory_map_end) = raw_memory_map.checked_add(raw_memory_map_size) else {
+        return Err(BOOT_MAP_ERROR_OVERFLOW);
+    };
+    if raw_memory_map_size % descriptor_size != 0 {
+        return Err(BOOT_MAP_ERROR_DESCRIPTOR);
+    }
+
+    // SAFETY: The caller guarantees the aligned memory-map inventory header
+    // remains readable and stable for the complete planning operation.
+    let memory_map = unsafe { &*(memory_map_info as *const MemoryMapInfo) };
+    if memory_map.flags == 0
+        || memory_map.flags & MEMORY_MAP_FLAG_VALID == 0
+        || memory_map.flags & INVALID_MAP_FLAGS != 0
+    {
+        return Err(BOOT_MAP_ERROR_MEMORY_MAP);
+    }
+
+    let stored_count = memory_map.stored_count;
+    if stored_count != memory_map.descriptor_count
+        || stored_count > memory_map.ranges_capacity
+        || stored_count > MEMORY_MAP_MAX_RANGES
+        || u64::from(memory_map.descriptor_count) != raw_memory_map_size / descriptor_size
+    {
+        return Err(BOOT_MAP_ERROR_MEMORY_MAP);
+    }
+
+    let descriptor_array = memory_map.ranges_pointer;
+    if descriptor_array == 0 || descriptor_array & 7 != 0 {
+        return Err(BOOT_MAP_ERROR_MEMORY_MAP);
+    }
+    let Some(descriptor_bytes) = u64::from(stored_count)
+        .checked_mul(size_of::<MemoryRange>() as u64)
+    else {
+        return Err(BOOT_MAP_ERROR_OVERFLOW);
+    };
+    let Some(_descriptor_array_end) = descriptor_array.checked_add(descriptor_bytes) else {
+        return Err(BOOT_MAP_ERROR_OVERFLOW);
+    };
+
+    if plan_extents_overlap(plan_info, plan_length, descriptor_array, descriptor_bytes)
+        || plan_extents_overlap(ranges_pointer, ranges_bytes, descriptor_array, descriptor_bytes)
+    {
+        return Err(BOOT_MAP_ERROR_CONTEXT);
+    }
+
+    let raw_memory_map_length = raw_memory_map_end - raw_memory_map;
+    if plan_extents_overlap(plan_info, plan_length, raw_memory_map, raw_memory_map_length)
+        || plan_extents_overlap(ranges_pointer, ranges_bytes, raw_memory_map, raw_memory_map_length)
+        || plan_extents_overlap(context_address, context_length, raw_memory_map, raw_memory_map_length)
+        || plan_extents_overlap(boot_info, boot_info_length, raw_memory_map, raw_memory_map_length)
+        || plan_extents_overlap(memory_map_info, memory_map_length, raw_memory_map, raw_memory_map_length)
+        || plan_extents_overlap(cache_policy_info, cache_policy_length, raw_memory_map, raw_memory_map_length)
+        || plan_extents_overlap(target_paging_info, target_paging_length, raw_memory_map, raw_memory_map_length)
+    {
+        return Err(BOOT_MAP_ERROR_CONTEXT);
+    }
+
+    Ok(BootMapValidatedInputs {
+        boot_info,
+        memory_map_info,
+        cache_policy_info,
+        plan_info,
+        ranges_pointer,
+        raw_memory_map,
+        raw_memory_map_size,
+    })
+}
+
+unsafe fn boot_map_plan_mark_failed(inputs: BootMapValidatedInputs, status: u32) -> u32 {
+    // SAFETY: validate_plan_inputs proves this plan record writable and
+    // disjoint from all input snapshots and the output range array.
+    let plan = unsafe { &mut *(inputs.plan_info as *mut BootMapPlanInfo) };
+    plan.last_error = status;
+    plan.flags = BOOT_MAP_FLAG_VALID | BOOT_MAP_FLAG_FAILED;
+    status
+}
+
+/// Build and seal the inactive-root boot-continuity identity-map plan.
+///
+/// This function validates all input/output extents before clearing any output,
+/// then emits the kernel image, immutable boot records, AP trampoline, ACPI RAM,
+/// and framebuffer ranges. It never writes page tables or activates a root.
+///
+/// # Safety
+/// context must point to a readable, aligned BootMapContext. Every pointed-to
+/// record and backing range must remain resident and stable for the duration
+/// of the call; output ranges must be writable for ranges_capacity records.
+#[no_mangle]
+pub unsafe extern "sysv64" fn boot_map_plan_build(context_address: u64) -> u32 {
+    plan_diag_reset();
+    plan_diag_set_stage(0);
+
+    // SAFETY: The caller promises the context and all references remain stable.
+    let inputs = match unsafe { boot_map_plan_validate_inputs(context_address) } {
+        Ok(inputs) => inputs,
+        Err(status) => return status,
+    };
+
+    let mut level_count = 0u32;
+    let mut paging_detail = 0u32;
+    // SAFETY: Input validation proved the context and paging/cache snapshots.
+    let paging_status = unsafe {
+        boot_map_plan_validate_target(
+            context_address,
+            &mut level_count as *mut u32 as u64,
+            &mut paging_detail as *mut u32 as u64,
+        )
+    };
+    plan_diag_set_paging(paging_detail);
+    if paging_status != 0 {
+        return unsafe { boot_map_plan_mark_failed(inputs, paging_status) };
+    }
+
+    let linker = boot_map_linker_bounds();
+    let kernel_base = unsafe { boot_info_u64(inputs.boot_info, 96) };
+    let kernel_size = unsafe { boot_info_u64(inputs.boot_info, 104) };
+    let Some(kernel_end) = kernel_base.checked_add(kernel_size) else {
+        return unsafe { boot_map_plan_mark_failed(inputs, BOOT_MAP_ERROR_KERNEL_LAYOUT) };
+    };
+    if linker.image_start != kernel_base || kernel_end != linker.kernel_memory_end {
+        return unsafe { boot_map_plan_mark_failed(inputs, BOOT_MAP_ERROR_KERNEL_LAYOUT) };
+    }
+
+    // SAFETY: Input validation proved the plan, context and range array disjoint.
+    let clear_status = unsafe { boot_map_plan_clear_outputs(context_address, level_count) };
+    if clear_status != 0 {
+        return unsafe { boot_map_plan_mark_failed(inputs, clear_status) };
+    }
+
+    plan_diag_set_stage(1);
+    let emit_status = unsafe {
+        boot_map_emit_kernel_section(
+            context_address,
+            linker.kernel_header_start,
+            linker.kernel_header_end,
+            PAGING_MAP_FLAG_NX,
+            BOOT_MAP_OWNER_KERNEL_HEADER,
+        )
+    };
+    if emit_status != 0 {
+        return unsafe { boot_map_plan_mark_failed(inputs, emit_status) };
+    }
+
+    plan_diag_set_stage(2);
+    let emit_status = unsafe {
+        boot_map_emit_kernel_section(
+            context_address,
+            linker.kernel_text_start,
+            linker.kernel_text_end,
+            0,
+            BOOT_MAP_OWNER_KERNEL_TEXT,
+        )
+    };
+    if emit_status != 0 {
+        return unsafe { boot_map_plan_mark_failed(inputs, emit_status) };
+    }
+
+    plan_diag_set_stage(3);
+    let emit_status = unsafe {
+        boot_map_emit_kernel_section(
+            context_address,
+            linker.kernel_rodata_start,
+            linker.kernel_rodata_end,
+            PAGING_MAP_FLAG_NX,
+            BOOT_MAP_OWNER_KERNEL_RODATA,
+        )
+    };
+    if emit_status != 0 {
+        return unsafe { boot_map_plan_mark_failed(inputs, emit_status) };
+    }
+
+    plan_diag_set_stage(4);
+    let emit_status = unsafe {
+        boot_map_emit_kernel_section(
+            context_address,
+            linker.kernel_data_start,
+            linker.kernel_memory_end,
+            PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX,
+            BOOT_MAP_OWNER_KERNEL_DATA,
+        )
+    };
+    if emit_status != 0 {
+        return unsafe { boot_map_plan_mark_failed(inputs, emit_status) };
+    }
+
+    plan_diag_set_stage(5);
+    if inputs.boot_info & (PAGE_SIZE - 1) != 0 {
+        return unsafe { boot_map_plan_mark_failed(inputs, BOOT_MAP_ERROR_DESCRIPTOR) };
+    }
+    // SAFETY: The validated complete memory map and cache-policy snapshot
+    // remain readable and stable during descriptor and cache checks.
+    if unsafe {
+        boot_map_descriptor_find(
+            inputs.memory_map_info,
+            inputs.boot_info,
+            PAGE_SIZE,
+            EFI_LOADER_DATA_TYPE,
+        )
+    } == 0
+    {
+        return unsafe { boot_map_plan_mark_failed(inputs, BOOT_MAP_ERROR_DESCRIPTOR) };
+    }
+    if unsafe {
+        boot_map_require_wb(inputs.cache_policy_info, inputs.boot_info, PAGE_SIZE)
+    } != 0
+    {
+        return unsafe { boot_map_plan_mark_failed(inputs, BOOT_MAP_ERROR_CACHE) };
+    }
+    let status = unsafe {
+        boot_map_emit_range(
+            context_address,
+            inputs.boot_info,
+            PAGE_SIZE,
+            PAGING_MAP_FLAG_NX,
+            BOOT_MAP_OWNER_LOADER_DATA,
+        )
+    };
+    if status != 0 {
+        return unsafe { boot_map_plan_mark_failed(inputs, status) };
+    }
+
+    plan_diag_set_stage(6);
+    let Some(raw_end) = inputs.raw_memory_map.checked_add(inputs.raw_memory_map_size) else {
+        return unsafe { boot_map_plan_mark_failed(inputs, BOOT_MAP_ERROR_OVERFLOW) };
+    };
+    let raw_aligned_start = inputs.raw_memory_map & !(PAGE_SIZE - 1);
+    let Some(raw_rounded_end) = raw_end.checked_add(PAGE_SIZE - 1) else {
+        return unsafe { boot_map_plan_mark_failed(inputs, BOOT_MAP_ERROR_OVERFLOW) };
+    };
+    let raw_aligned_end = raw_rounded_end & !(PAGE_SIZE - 1);
+    if raw_aligned_end <= raw_aligned_start {
+        return unsafe { boot_map_plan_mark_failed(inputs, BOOT_MAP_ERROR_OVERFLOW) };
+    }
+    let raw_aligned_length = raw_aligned_end - raw_aligned_start;
+
+    if unsafe {
+        boot_map_descriptor_find(
+            inputs.memory_map_info,
+            raw_aligned_start,
+            raw_aligned_length,
+            EFI_LOADER_DATA_TYPE,
+        )
+    } == 0
+    {
+        return unsafe { boot_map_plan_mark_failed(inputs, BOOT_MAP_ERROR_DESCRIPTOR) };
+    }
+    if unsafe {
+        boot_map_require_wb(
+            inputs.cache_policy_info,
+            raw_aligned_start,
+            raw_aligned_length,
+        )
+    } != 0
+    {
+        return unsafe { boot_map_plan_mark_failed(inputs, BOOT_MAP_ERROR_CACHE) };
+    }
+    let status = unsafe {
+        boot_map_emit_range(
+            context_address,
+            raw_aligned_start,
+            raw_aligned_length,
+            PAGING_MAP_FLAG_NX,
+            BOOT_MAP_OWNER_LOADER_DATA,
+        )
+    };
+    if status != 0 {
+        return unsafe { boot_map_plan_mark_failed(inputs, status) };
+    }
+
+    plan_diag_set_stage(16);
+    let status = unsafe { boot_map_emit_ap_trampoline(context_address) };
+    if status != 0 {
+        return unsafe { boot_map_plan_mark_failed(inputs, status) };
+    }
+
+    plan_diag_set_stage(7);
+    let status = unsafe { boot_map_emit_acpi_ranges(context_address) };
+    if status != 0 {
+        return unsafe { boot_map_plan_mark_failed(inputs, status) };
+    }
+
+    plan_diag_set_stage(8);
+    let mut framebuffer_undescribed = 0u32;
+    let status = unsafe {
+        boot_map_emit_framebuffer(
+            context_address,
+            &mut framebuffer_undescribed as *mut u32 as u64,
+        )
+    };
+    if status != 0 {
+        return unsafe { boot_map_plan_mark_failed(inputs, status) };
+    }
+
+    plan_diag_set_stage(9);
+    plan_diag_set_stage(10);
+    let normalize_status = unsafe {
+        boot_map_normalize_ranges(inputs.plan_info, inputs.ranges_pointer)
+    };
+    if normalize_status != 0 {
+        plan_diag_set_helper(normalize_status);
+        return unsafe { boot_map_plan_mark_failed(inputs, normalize_status) };
+    }
+
+    plan_diag_set_stage(11);
+    let estimate_status = unsafe {
+        boot_map_estimate_tables(inputs.plan_info, inputs.ranges_pointer)
+    };
+    if estimate_status != 0 {
+        plan_diag_set_helper(estimate_status);
+        return unsafe { boot_map_plan_mark_failed(inputs, estimate_status) };
+    }
+
+    // SAFETY: Validation proved the writable plan record disjoint from all
+    // source snapshots and the output range array.
+    let plan = unsafe { &mut *(inputs.plan_info as *mut BootMapPlanInfo) };
+    plan_diag_set_counts(plan.total_pages, plan.range_count, plan.table_pages);
+    if plan.total_pages == 0 {
+        plan_diag_set_stage(12);
+        return unsafe { boot_map_plan_mark_failed(inputs, BOOT_MAP_ERROR_PLAN) };
+    }
+
+    plan.flags = BOOT_MAP_FLAG_VALID | BOOT_MAP_FLAG_PLAN_ONLY;
+    if framebuffer_undescribed != 0 {
+        plan.flags |= BOOT_MAP_FLAG_GOP_FB_UNDESCRIBED;
+    }
+    plan.last_error = 0;
+    0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
