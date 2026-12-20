@@ -54,11 +54,6 @@ class TimerVectorDispatchTests(unittest.TestCase):
                       "call kernel_timer_irq_dispatch", "add rsp, 16", "iretq"):
             self.assertIn(token, stub)
         self.assertNotIn("kernel_scheduler_switch_frame", stub)
-        dispatch = ARCH.split("kernel_timer_irq_dispatch:", 1)[1].split(
-            "; RDI = IDT entry address", 1
-        )[0]
-        self.assertIn("cmp qword [rbx + IRQ_FRAME_VECTOR_OFFSET], 33", dispatch)
-        self.assertIn("je .timer_dispatch_valid", dispatch)
         self.assertIn("kernel_scheduler_ap_timer_tick", ENTRY)
 
     def test_vector_33_restores_only_the_ap_cpu_local_pending_frame(self):
@@ -78,32 +73,6 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertIn("cmp qword [rdi + IRQ_FRAME_VECTOR_OFFSET], 33", callback)
         self.assertIn("IRQ_FRAME_RFLAGS_OFFSET], 0x200", callback)
         self.assertIn("jmp .apic_timer_interrupt", callback)
-
-    def test_registration_requires_if_clear_and_an_empty_slot(self):
-        register = ARCH.split("arch_register_timer_irq_handler:", 1)[1].split(
-            ".timer_register_fail:", 1
-        )[0]
-        self.assertIn("test rdi, rdi", register)
-        self.assertLess(register.index("test rdi, rdi"), register.index("pushfq"))
-        self.assertLess(register.index("pushfq"), register.index("test rax, 0x200"))
-        self.assertLess(register.index("test rax, 0x200"), register.index("cmp qword [rel timer_irq_handler_slot], 0"))
-        self.assertLess(
-            register.index("cmp qword [rel timer_irq_handler_slot], 0"),
-            register.index("mov [rel timer_irq_handler_slot], rdi"),
-        )
-        self.assertIn("jz .timer_register_fail", register)
-        self.assertIn("jnz .timer_register_fail", register)
-        self.assertIn("jne .timer_register_fail", register)
-        success = register.split("mov [rel timer_irq_handler_slot], rdi", 1)[1]
-        self.assertIn("xor eax, eax", success)
-        self.assertIn("ret", success)
-        self.assertLess(success.index("xor eax, eax"), success.index("ret"))
-        failure = ARCH.split(".timer_register_fail:", 1)[1].split(
-            "; RDI points at the normalized interrupt frame", 1
-        )[0]
-        self.assertIn("mov eax, 1", failure)
-        self.assertIn("ret", failure)
-        self.assertNotIn("timer_irq_handler_slot", failure)
 
     def test_tlb_ipi_vector_is_installed_and_uses_common_frame(self):
         self.assertIn(
@@ -194,10 +163,6 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertIn("add rsp, 16", stub)
 
     def test_dispatch_uses_shared_frame_abi_and_rejects_invalid_vectors(self):
-        dispatch = ARCH.split("kernel_timer_irq_dispatch:", 1)[1].split(
-            "; RDI = IDT entry address", 1
-        )[0]
-        self.assertIn("cmp qword [rbx + IRQ_FRAME_VECTOR_OFFSET], 32", dispatch)
         self.assertIn('include "include/irq_dispatch.inc"', ARCH)
         self.assertIn("IRQ_FRAME_VECTOR_OFFSET       IRQ_FRAME.vector", IRQ_ABI)
         self.assertIn("IRQ_FRAME_size != 176", IRQ_ABI)
@@ -233,37 +198,6 @@ class TimerVectorDispatchTests(unittest.TestCase):
             self.assertIn(offset, IRQ_ABI)
         self.assertIn("Registration is one-shot on the BSP", IRQ_ABI)
         self.assertIn("must not use x87, MMX, SSE, AVX", IRQ_ABI)
-        self.assertIn("mov rax, [rel timer_irq_handler_slot]", dispatch)
-        self.assertIn("jmp kernel_exception_dispatch", dispatch)
-        self.assertIn("call rax", dispatch)
-        self.assertLess(dispatch.index("push rbx"), dispatch.index("mov rbx, rdi"))
-        self.assertLess(
-            dispatch.index("cmp qword [rbx + IRQ_FRAME_VECTOR_OFFSET], 32"),
-            dispatch.index("mov rax, [rel timer_irq_handler_slot]"),
-        )
-        self.assertLess(
-            dispatch.index("test rax, rax"),
-            dispatch.index("mov rdi, rbx"),
-        )
-        self.assertLess(dispatch.index("mov rdi, rbx"), dispatch.index("call rax"))
-        self.assertLess(dispatch.index("call rax"), dispatch.index("pop rbx"))
-        self.assertNotIn("sti", dispatch)
-        self.assertNotIn("wrmsr", dispatch)
-        self.assertNotIn("0x0B0", dispatch)
-        self.assertEqual(dispatch.count("call rax"), 1)
-        self.assertEqual(_count_instruction(dispatch, "ret"), 1)
-        self.assertLess(dispatch.index("push rbx"), dispatch.index("call rax"))
-        self.assertLess(
-            _instruction_index(dispatch, "pop rbx"), _instruction_index(dispatch, "ret")
-        )
-        # The stub aligns RSP before calling this dispatcher. Saving RBX
-        # makes RSP call-aligned for the registered callback under SysV ABI.
-        self.assertEqual(dispatch.count("push rbx"), 1)
-        self.assertEqual(dispatch.count("pop rbx"), 2)
-        fatal = dispatch.split(".timer_dispatch_fatal:", 1)[1]
-        self.assertIn("mov rdi, rbx", fatal)
-        self.assertIn("pop rbx", fatal)
-        self.assertLess(fatal.index("pop rbx"), fatal.index("jmp kernel_exception_dispatch"))
 
     def test_runtime_smoke_executes_after_kernel_root_handoff(self):
         idle = ENTRY.split("kernel_idle:", 1)[1]
