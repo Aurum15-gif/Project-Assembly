@@ -218,6 +218,8 @@ pub static mut page_allocator_host_mapping_unmap_status: u32 = 0;
 #[no_mangle]
 pub static mut page_allocator_host_mapping_commit_calls: u32 = 0;
 #[no_mangle]
+pub static mut page_allocator_host_mapping_table_fail_after: u32 = u32::MAX;
+#[no_mangle]
 pub static mut page_allocator_host_mapping_plan_calls: u32 = 0;
 #[no_mangle]
 pub static mut page_allocator_host_mapping_register_calls: u32 = 0;
@@ -862,7 +864,23 @@ pub extern "sysv64" fn paging_commit_map_full(
             let edit = core::ptr::read(root_info);
             let paging = core::ptr::read(edit.paging_info as *const crate::records::PagingInfo);
             let required_tables = paging.level_count.saturating_sub(1);
-            for _ in 0..required_tables {
+            for table_index in 0..required_tables {
+                let fail_after = core::ptr::read_volatile(
+                    core::ptr::addr_of!(page_allocator_host_mapping_table_fail_after)
+                );
+                if table_index == fail_after {
+                    while core::ptr::read(cookie as *const HostMappingTableCookie).table_count != 0 {
+                        let current = core::ptr::read(cookie as *const HostMappingTableCookie);
+                        let slot = (current.table_pages_pointer
+                            + u64::from(current.table_count - 1) * 8) as *const u64;
+                        let page = core::ptr::read(slot);
+                        if release_fn(page, 2, allocation.release_cookie) != 1 {
+                            break;
+                        }
+                    }
+                    paging_global_lock_release();
+                    return 23;
+                }
                 let allocated = alloc_fn(2, cookie);
                 if allocated.status != 1 || allocated.physical == 0
                     || owner_fn(allocated.physical, 2, context.table_owner_cookie) != 1
