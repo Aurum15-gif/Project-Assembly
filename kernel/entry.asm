@@ -73,6 +73,7 @@ EXTERN ext4_cached_read_block
 EXTERN ext4_read_cache_tags
 EXTERN nvme_submit_and_poll
 EXTERN nvme_io_write_lba_fua
+EXTERN kernel_user_caps_load
 EXTERN time_calibrate_tsc
 EXTERN time_read_rtc
 EXTERN kernel_tsc_hz
@@ -12576,17 +12577,6 @@ ext4_snapshot_touch_times:
 .done:
     ret
 
-kernel_user_caps_load:
-    mov rcx, (LINUX_CAP_HIGH_ALL << 32) | LINUX_CAP_LOW_ALL
-    mov rax, rcx
-    xor rax, [rel kernel_user_cap_effective_dropped]
-    mov rdx, rcx
-    xor rdx, [rel kernel_user_cap_permitted_dropped]
-    mov rcx, [rel kernel_user_cap_inheritable]
-    ret
-
-
-
 ; RDI=normalized IRQ_FRAME *. Accept the one fixed stdout write and exit
 ; sequence from the static fixture. The write reads only its verified RX buffer;
 ; the exit rewrites IRETQ to the DPL0 root-restoration continuation.
@@ -21728,9 +21718,15 @@ kernel_user_fsids: resd 2
 kernel_user_rseq_ptr: resq 1
 kernel_user_rseq_len: resd 1
 kernel_user_rseq_sig: resd 1
-kernel_user_cap_effective_dropped: resq 1
-kernel_user_cap_permitted_dropped: resq 1
-kernel_user_cap_inheritable: resq 1
+global kernel_user_cap_effective_dropped
+kernel_user_cap_effective_dropped:
+    resq 1
+global kernel_user_cap_permitted_dropped
+kernel_user_cap_permitted_dropped:
+    resq 1
+global kernel_user_cap_inheritable
+kernel_user_cap_inheritable:
+    resq 1
 alignb 16
 kernel_user_process_state_end:
 ; M470: /init's argv, envp, layout and Linux entry-stack inputs.
