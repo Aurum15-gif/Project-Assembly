@@ -10,6 +10,8 @@ pub mod ext4_directory;
 
 #[path = "../../src/fs/ext4_extents.rs"]
 pub mod ext4_extents;
+#[path = "../../src/fs/ext4_lookup.rs"]
+pub mod ext4_lookup;
 
 #[path = "../../src/fs/ext4_rows.rs"]
 pub mod ext4_rows;
