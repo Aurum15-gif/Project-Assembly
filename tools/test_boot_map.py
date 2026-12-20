@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Reference tests for boot-continuity identity-map planning.
 
-These tests validate policy and range arithmetic only. They do not execute the
-NASM planner/installer or prove that any page-table mapping is installed.
+These tests validate policy and range arithmetic plus source contracts. They do
+not execute the Rust planner or NASM installer and do not prove any mapping is installed.
 """
 from dataclasses import dataclass
 import unittest
