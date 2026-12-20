@@ -6693,6 +6693,18 @@ mod tests {
             ..AddressSpaceBuildContext::default()
         });
         let ready_address = &ready_context.0 as *const AddressSpaceBuildContext as u64;
+        let mut idempotent_success = FakeActivationFinishPlatform::default();
+        assert_eq!(
+            unsafe { prepare_activation_inner(&mut idempotent_success, ready_address) },
+            0
+        );
+        assert_eq!(idempotent_success.entry_prepare_calls, 1);
+        assert_eq!(idempotent_success.entry_revalidate_calls, 1);
+        assert_eq!(idempotent_success.entry_candidate_calls, 0);
+        assert_eq!(idempotent_success.entry_accounting_calls, 0);
+        assert_eq!(idempotent_success.entry_finish_calls, 0);
+        assert_ne!(ready_report.flags & ACTIVATION_REPORT_READY, 0);
+
         let mut idempotent_failure = FakeActivationFinishPlatform {
             entry_revalidate_status: ADDRESS_SPACE_BUILD_ERROR_STALE,
             ..FakeActivationFinishPlatform::default()
