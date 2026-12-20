@@ -1065,6 +1065,7 @@ def test_rust_direct_alias_one_adapter() -> None:
 def test_rust_direct_alias_range_resolver() -> None:
     """Check direct-map install state, full-range planning, live walk and WB policy."""
     library = load_rust_harness()
+    assert library is not None, "the Rust host harness requires the pinned Rust toolchain"
 
     class PagingInfo(ctypes.Structure):
         _fields_ = [
