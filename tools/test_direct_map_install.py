@@ -14,6 +14,8 @@ DIRECT_MAP_ABI = (ROOT / "include/direct_map.inc").read_text(encoding="utf-8")
 INSTALL_ABI = (ROOT / "include/direct_map_install.inc").read_text(encoding="utf-8")
 PAGE_ALLOCATOR_ABI = (ROOT / "include/page_allocator.inc").read_text(encoding="utf-8")
 PAGE_ALLOCATOR_ASM = (ROOT / "kernel/mm/page_allocator.asm").read_text(encoding="utf-8")
+PAGE_ALLOCATOR_OWNER_RUST = (ROOT / "kernel/rust/src/mm/allocator_owner_validation.rs").read_text(encoding="utf-8")
+PAGE_ALLOCATOR_TESTS = (ROOT / "tools/test_page_allocator.py").read_text(encoding="utf-8")
 
 PAGE = 0x1000
 LARGE = 0x200000
@@ -212,15 +214,22 @@ class DirectMapInstallAssemblyContractTests(unittest.TestCase):
         self.assertIn("ADDRESS_SPACE_BUILD_FLAG_FAILED", install)
 
     def test_table_owner_callback_accepts_new_allocator_claims_without_page_access_registration(self):
-        allocator = PAGE_ALLOCATOR_ASM.split("page_allocator_validate_table_owner_claim:", 1)[1].split(
-            "; Target-owner callback for PAGING_SPACE_CONTEXT.", 1
-        )[0]
-        self.assertIn("PAGE_ALLOCATOR_INFO.owners_pointer", allocator)
-        self.assertIn("PAGE_ALLOCATOR_INFO.owner_count", allocator)
-        self.assertIn("PAGE_OWNER_RANGE.owner_id", allocator)
-        self.assertIn("PAGE_OWNER_RANGE.flags", allocator)
-        self.assertIn("call paging_global_lock_is_owned", allocator)
+        allocator = PAGE_ALLOCATOR_OWNER_RUST.split(
+            "page_allocator_validate_table_owner_claim", 1
+        )[1].split("const OWNER_USER_IMAGE", 1)[0]
+        for token in (
+            "owner_count",
+            "owner_capacity",
+            "owners_pointer",
+            "OWNER_PAGE_TABLE",
+            "paging_global_lock_is_owned",
+            "paging_global_lock_try_acquire",
+            "contains_unique_table_claim",
+            "matches == 1",
+        ):
+            self.assertIn(token, allocator)
         self.assertNotIn("page_access_owner_contains", allocator)
+        self.assertIn("test_rust_allocator_table_owner_claim()", PAGE_ALLOCATOR_TESTS)
 
     def test_allocator_table_journal_supports_full_builds_without_expanding_smoke_stack(self):
         self.assertIn("%define PAGE_ALLOCATOR_MAPPING_MAX_TABLES PAGE_ALLOCATOR_MAX_OWNERS", PAGE_ALLOCATOR_ABI)
