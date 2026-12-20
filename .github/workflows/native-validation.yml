@@ -151,7 +151,7 @@ jobs:
         id: qemu-mce-test
         if: ${{ !cancelled() && steps.qemu-boot.outcome == 'success' }}
         continue-on-error: true
-        run: python3 tools/qemu_mce_delivery_test.py --timeout 90
+        run: python3 tools/qemu_fault_delivery_test.py --fault mce --timeout 90
 
       - name: Generate a double fault after readiness and verify vector-8 IST1 delivery
         id: qemu-double-fault-test

@@ -105,8 +105,7 @@ def _boot_log_lines() -> tuple[str, ...]:
 
 
 BOOT_LOG_LINES = _boot_log_lines()
-from qemu_fault_delivery_test import NMI_DELIVERY_MARKER
-from qemu_mce_delivery_test import MCE_DELIVERY_MARKER
+from qemu_fault_delivery_test import MCE, NMI
 from qemu_double_fault_delivery_test import DOUBLE_FAULT_DELIVERY_MARKER
 from qemu_user_write_return_test import EXCEPTION_VECTOR_MARKER, EXCEPTION_RIP_MARKER
 
@@ -233,7 +232,7 @@ class NativeValidationReportTests(unittest.TestCase):
             build = Path(temporary) / "build"
             build.mkdir()
             (build / "nmi-test.serial.log").write_text(
-                "\n".join((*BOOT_LOG_LINES, READY_MARKER, NMI_DELIVERY_MARKER, FATAL_MARKERS[0])) + "\n",
+                "\n".join((*BOOT_LOG_LINES, READY_MARKER, NMI.marker, FATAL_MARKERS[0])) + "\n",
                 encoding="utf-8",
             )
             passed = report_module.collect_report(
@@ -253,7 +252,7 @@ class NativeValidationReportTests(unittest.TestCase):
             build = Path(temporary) / "build"
             build.mkdir()
             (build / "mce-test.serial.log").write_text(
-                "\n".join((*BOOT_LOG_LINES, READY_MARKER, MCE_DELIVERY_MARKER, FATAL_MARKERS[0])) + "\n",
+                "\n".join((*BOOT_LOG_LINES, READY_MARKER, MCE.marker, FATAL_MARKERS[0])) + "\n",
                 encoding="utf-8",
             )
             passed = report_module.collect_report(
