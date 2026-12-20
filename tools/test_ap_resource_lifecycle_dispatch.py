@@ -12,7 +12,6 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ASM_PATH = ROOT / "kernel/cpu/ap_trampoline_resources.asm"
-ASM = ""
 AP_INC = (ROOT / "include/ap_trampoline.inc").read_text()
 TEARDOWN_INC = (ROOT / "include/paging_teardown.inc").read_text()
 PAGE_ACCESS_INC = (ROOT / "include/page_access.inc").read_text()
@@ -34,13 +33,10 @@ UNMAP_OPERATION = rust_function("ap_trampoline_resources_lifecycle_execute_unmap
 class LifecycleDispatcherContracts(unittest.TestCase):
     def test_lifecycle_step_and_dispatcher_are_exported_by_rust(self) -> None:
         self.assertFalse(ASM_PATH.exists())
-        self.assertFalse(ASM_PATH.exists())
         self.assertIn(
             'pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_step',
             LIFECYCLE_RUST,
         )
-        self.assertNotIn("GLOBAL ap_trampoline_resources_lifecycle_step", ASM)
-        self.assertNotIn("ap_trampoline_resources_lifecycle_step:", ASM)
         self.assertIn("pub unsafe fn lifecycle_step(", LIFECYCLE_RUST)
         self.assertIn("invoke_step_callback(", LIFECYCLE_RUST)
         self.assertIn("verify_step_journal(", LIFECYCLE_RUST)
@@ -50,8 +46,6 @@ class LifecycleDispatcherContracts(unittest.TestCase):
             'pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_dispatch',
             LIFECYCLE_RUST,
         )
-        self.assertNotIn("GLOBAL ap_trampoline_resources_lifecycle_dispatch", ASM)
-        self.assertNotIn("ap_trampoline_resources_lifecycle_dispatch:", ASM)
         for arg in (
             "lifecycle: u64",
             "context: u64",
@@ -158,8 +152,10 @@ class LifecycleDispatcherContracts(unittest.TestCase):
         ):
             self.assertIn(call, UNMAP_OPERATION)
         self.assertIn("unmap_transition_outcome_maps_done_already_retry_and_fatal_to_callback_states", LIFECYCLE_RUST)
-        self.assertNotIn("call paging_space_unmap_page", ASM)
-        self.assertNotIn("call ap_trampoline_resources_lifecycle_derive_unmap_page_target", ASM)
+        self.assertIn("unsafe extern \"sysv64\" {", UNMAP_OPERATION)
+        self.assertIn("fn paging_space_unmap_page(", UNMAP_OPERATION)
+        self.assertIn("target.assume_init()", UNMAP_OPERATION)
+        self.assertIn("let after_state = unsafe", UNMAP_OPERATION)
 
     def test_root_retirement_finalization_and_release_are_owned_by_rust(self) -> None:
         for api in (
@@ -186,7 +182,6 @@ class LifecycleDispatcherContracts(unittest.TestCase):
         self.assertNotRegex(DISPATCH, r"\b(?:wrmsr|out|int|lidt|ltr)\b")
         self.assertNotIn("mov cr3", DISPATCH.lower())
         self.assertIn("invoke_launch_state_proof(lifecycle, adapter)", LIFECYCLE_RUST)
-        self.assertNotIn("mov cr3", ASM.lower())
 
     def test_context_and_teardown_abi_contracts_remain_fixed(self) -> None:
         self.assertIn("AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER_size != 112", AP_INC)
