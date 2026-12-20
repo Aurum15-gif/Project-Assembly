@@ -94,7 +94,9 @@ proof, stack, CPU-local and entry-code mapping, ownership and WB checks) and the
 BSP's PAT/MTRR state on each AP and reruns the root proof there. The AP
 stack and CPU-local physical reservation transaction (first-fit claims with
 rollback and recovery states) and the bind step that installs a READY
-allocation in the validation context behind the root proof are Rust too.
+allocation in the validation context behind the root proof are Rust too, as
+is the journaled stack/CPU-local mapping transaction with its mapping, ledger
+and rollback recovery entry points.
 
 **Still assembly**, in the order to port them (leaf modules first, so each
 step links against callers that are still NASM):
@@ -104,7 +106,7 @@ step links against callers that are still NASM):
 | 3 | `kernel/mm/page_allocator.asm` | 4,363 |
 | 4 | `kernel/mm/boot_map.asm` | 2,200 |
 | 5 | `kernel/mm/address_space_build.asm` | 3,859 |
-| 8 | `kernel/cpu/ap_trampoline_resources.asm` | 5,688 |
+| 8 | `kernel/cpu/ap_trampoline_resources.asm` | 4,390 |
 | 9 | `kernel/cpu/apic.asm` | 1,336 |
 | 10 | `kernel/fs/ext4_namespace.asm` | 2,583 |
 | 11 | `kernel/elf64.asm` | 6,631 |

@@ -26,7 +26,6 @@ GUARD_CANONICAL_RUST = (ROOT / "kernel/rust/src/mm/guard_canonical.rs").read_tex
 GUARD_LEDGER_RUST = (ROOT / "kernel/rust/src/mm/guard_ledger.rs").read_text(encoding="utf-8")
 GUARD_REGISTRY_RUST = (ROOT / "kernel/rust/src/mm/guard_registry.rs").read_text(encoding="utf-8")
 APERTURE_REGISTRY_RUST = (ROOT / "kernel/rust/src/mm/aperture_registry.rs").read_text(encoding="utf-8")
-AP_RESOURCES = (ROOT / "kernel/cpu/ap_trampoline_resources.asm").read_text(encoding="utf-8")
 PAGING_ABI = (ROOT / "include/paging_guard.inc").read_text(encoding="utf-8")
 PAGING_INC = (ROOT / "include/paging.inc").read_text(encoding="utf-8")
 AP_ABI = (ROOT / "include/ap_trampoline.inc").read_text(encoding="utf-8")
@@ -2070,19 +2069,6 @@ class GuardSourceContractTests(unittest.TestCase):
             GUARD_REGISTRY_RUST.index("fn aligned_record")
         ]
         self.assertNotIn("PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED", rejected_mask)
-
-    def test_ap_mapper_reserves_before_callbacks_and_releases_after_unmap(self) -> None:
-        mapper = AP_RESOURCES[AP_RESOURCES.index("ap_trampoline_resources_map_entry:") : AP_RESOURCES.index("; Validate and zero both AP resource extents")]
-        self.assertLess(mapper.index("call paging_guard_reserve"), mapper.index("call qword [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.map_page]"))
-        rollback = AP_RESOURCES[AP_RESOURCES.index("ap_trampoline_resources_map_rollback_internal:") : AP_RESOURCES.index("; ap_trampoline_resources_map(")]
-        self.assertLess(rollback.index(".rollback_done:"), rollback.index("call paging_guard_release"))
-        self.assertIn("AP_TRAMPOLINE_RESOURCE_STATUS_GUARD", rollback)
-        self.assertIn("PAGING_GUARD_RESERVATION_size / 8", mapper)
-
-    def test_guard_release_only_rollback_is_recoverable_without_unmap_rows(self) -> None:
-        block = AP_RESOURCES[AP_RESOURCES.index(".map_resume_rollback_checks:") : AP_RESOURCES.index(".map_pending_validated:")]
-        self.assertIn("cmp dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.rollback_error], AP_TRAMPOLINE_RESOURCE_STATUS_GUARD", block)
-        self.assertIn(".map_recover_rollback", block)
 
     def test_reserve_and_release_use_the_rust_ledger_predicate(self) -> None:
         self.assertEqual(GUARD_REGISTRY_RUST.count("paging_guard_ledger_range_absent("), 1)
