@@ -50,7 +50,7 @@ express (port I/O, control registers, interrupt and syscall entry, context
 switch, the real-mode AP trampoline) live in Rust files as `asm!`,
 `global_asm!` or naked functions.
 
-**Already Rust:** physical page allocator initialization, transactional claims, aligned first-fit allocation and release, owner validation, identity/direct-map alias verification, access-registry refresh and the allocator runtime smoke;  page allocator initialization, transactional claims, aligned allocation and releases, exact owner predicates, lock-checked table and user-mapping claims, the writable identity-alias proof, the direct-map range verifier and the one-page direct-alias adapter, page-access registry refresh, page-table allocation, rollback and process-root release callbacks,
+**Already Rust:** physical page allocator initialization, transactional claims, aligned first-fit allocation, release, allocator owner validation, lock-checked table and user-mapping claims, writable identity and installed direct-map alias verification, access-registry refresh, allocator runtime smoke, and inactive-root smoke; page-access ledger checks, verified mappings, page-table allocation, rollback and process-root release callbacks.
 page-access ledger checks, verified mappings and owned-page zeroing,
 ACPI, MCFG, FADT and MADT parsers; AML inventory; UEFI memory
 inventory and usable-memory planner; COM1 serial output; CPUID discovery and current-CPU APIC ID selection; APIC
@@ -91,7 +91,7 @@ step links against callers that are still NASM):
 |---|---|---|
 
 | 2 | `kernel/mm/paging_smp.asm` | 511 |
-| 3 | `kernel/mm/page_allocator.asm` | 1,518 |
+| 3 | `kernel/mm/page_allocator.asm` | 1,014 |
 | 4 | `kernel/mm/boot_map.asm` | 2,200 |
 | 5 | `kernel/mm/address_space_build.asm` | 3,859 |
 | 6 | `kernel/cpu/ap_trampoline_prepare.asm` | 577 |
