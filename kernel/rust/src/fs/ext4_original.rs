@@ -11,6 +11,13 @@
 //! * `ext4_original_directory_validate(RDI=namespace, RSI=directory row,
 //!   RDX=absolute cookie) -> EAX=0|1|2` validates every block, so corruption
 //!   anywhere outranks an invalid cookie, as for the RAM validator.
+//! * `ext4_original_directory_lookup(RDI=namespace, RSI=directory row,
+//!   RDX=name, ECX=length) -> RAX=inode|0|negative` streams the on-disk
+//!   directory through the shared scratch page.
+//! * `ext4_original_symlink_target(RDI=namespace, RSI=symlink row,
+//!   RDX=private 4 KiB page) -> EAX=0 valid, 4 I/O failure, 6 malformed`
+//!   copies an inline or block target, requires it to be NUL-free and zeroes
+//!   the rest of the page.
 
 const KIND_DIRECTORY: u32 = 2;
 const PAGE_MASK: u64 = 4095;
@@ -19,6 +26,16 @@ const S_IFDIR: u16 = 0x4000;
 const INODE_MODE: u64 = 0x00;
 const INODE_SIZE_LO: u64 = 0x04;
 const INODE_SIZE_HI: u64 = 0x6C;
+const INODE_BLOCKS_LO: u64 = 0x1C;
+const INODE_BLOCKS_HI: u64 = 0x74;
+const INODE_BLOCK: u64 = 0x28;
+const S_IFLNK: u16 = 0xA000;
+const KIND_SYMLINK: u32 = 7;
+const INLINE_SYMLINK_MAX: u32 = 60;
+const EIO: i64 = -5;
+pub const SYMLINK_VALID: u32 = 0;
+pub const SYMLINK_IO: u32 = 4;
+pub const SYMLINK_MALFORMED: u32 = 6;
 
 pub const BLOCK_VALID: u32 = 0;
 pub const BLOCK_BAD: u32 = 1;
@@ -49,7 +66,23 @@ pub trait Platform {
     fn validate(&mut self, page: u64, block_size: u32, inode_count: u32, has_filetype: u32, cookie: u64) -> u32;
     /// The shared 4 KiB `ext4_range_scratch` page.
     fn scratch(&mut self) -> u64;
+    /// `ext4_directory_stream_lookup(RDI=inode record, RSI=name, EDX=length,
+    /// RCX=EXT4_DIRECTORY_STREAM*) -> RAX=inode|0|negative`.
+    fn stream_lookup(&mut self, inode: u64, name: u64, length: u32, stream: &DirectoryStream) -> i64;
 }
+
+/// `EXT4_DIRECTORY_STREAM`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DirectoryStream {
+    pub block_size: u32,
+    pub inode_count: u32,
+    pub has_filetype: u32,
+    pub reserved: u32,
+    pub read_block: u64,
+    pub scratch: u64,
+}
+const _: () = assert!(core::mem::size_of::<DirectoryStream>() == 32);
 
 // SAFETY (all helpers): callers pass addresses inside live records.
 unsafe fn r16(address: u64) -> u16 {
@@ -63,6 +96,29 @@ unsafe fn r32(address: u64) -> u32 {
 unsafe fn r64(address: u64) -> u64 {
     // SAFETY: see above.
     unsafe { core::ptr::read_unaligned(address as *const u64) }
+}
+unsafe fn r8(address: u64) -> u8 {
+    // SAFETY: see above.
+    unsafe { core::ptr::read_volatile(address as *const u8) }
+}
+
+/// Re-read the row's inode through the namespace and require it to still
+/// have `kind`'s type bits (when given) and exactly the row's size.
+unsafe fn reread_inode(namespace: u64, row: u64, mode: Option<u16>, platform: &mut impl Platform) -> Option<u64> {
+    // SAFETY: live namespace and row; the record comes from the reader.
+    unsafe {
+        let read_inode = r64(namespace + namespace::READ_INODE);
+        (read_inode != 0).then_some(())?;
+        let inode = r32(row + node::INODE);
+        (inode != 0 && inode <= r32(namespace + namespace::INODE_COUNT)).then_some(())?;
+        let record = platform.read_inode(read_inode, inode);
+        (record != 0).then_some(())?;
+        if let Some(mode) = mode {
+            (r16(record + INODE_MODE) & S_IFMT == mode).then_some(())?;
+        }
+        let size = r32(row + node::SIZE);
+        (r32(record + INODE_SIZE_HI) == 0 && r32(record + INODE_SIZE_LO) == size).then_some(record)
+    }
 }
 
 /// A power-of-two block size between 1 and 4 KiB.
@@ -173,9 +229,102 @@ pub unsafe fn directory_validate(namespace: u64, row: u64, cookie: u64, platform
     result
 }
 
+/// See the module documentation.
+///
+/// # Safety
+/// As for [`directory_block`]; `name` is readable for `length` bytes.
+pub unsafe fn directory_lookup(namespace: u64, row: u64, name: u64, length: u32, platform: &mut impl Platform) -> i64 {
+    // SAFETY: forwarded caller contract.
+    unsafe {
+        if r32(row + node::KIND) != KIND_DIRECTORY {
+            return EIO;
+        }
+        let Some(record) = reread_inode(namespace, row, None, platform) else {
+            return EIO;
+        };
+        let stream = DirectoryStream {
+            block_size: r32(namespace + namespace::BLOCK_SIZE),
+            inode_count: r32(namespace + namespace::INODE_COUNT),
+            has_filetype: r32(namespace + namespace::HAS_FILETYPE),
+            reserved: 0,
+            read_block: r64(namespace + namespace::COPY_BLOCK),
+            scratch: platform.scratch(),
+        };
+        platform.stream_lookup(record, name, length, &stream)
+    }
+}
+
+/// See the module documentation.
+///
+/// # Safety
+/// As for [`directory_block`].
+pub unsafe fn symlink_target(namespace: u64, row: u64, page: u64, platform: &mut impl Platform) -> u32 {
+    if page == 0 || page & PAGE_MASK != 0 {
+        return SYMLINK_MALFORMED;
+    }
+    // SAFETY: forwarded caller contract; every copy stays inside the page.
+    unsafe {
+        if r32(row + node::KIND) != KIND_SYMLINK {
+            return SYMLINK_MALFORMED;
+        }
+        let Some(size_unit) = block_size(namespace) else {
+            return SYMLINK_MALFORMED;
+        };
+        let size = r32(row + node::SIZE);
+        if size == 0 || size >= 4096 || r64(namespace + namespace::READ_INODE) == 0 {
+            return SYMLINK_MALFORMED;
+        }
+        let inode = r32(row + node::INODE);
+        if inode == 0 || inode > r32(namespace + namespace::INODE_COUNT) {
+            return SYMLINK_MALFORMED;
+        }
+        let record = platform.read_inode(r64(namespace + namespace::READ_INODE), inode);
+        if record == 0 {
+            return SYMLINK_IO;
+        }
+        if r16(record + INODE_MODE) & S_IFMT != S_IFLNK
+            || r32(record + INODE_SIZE_HI) != 0
+            || r32(record + INODE_SIZE_LO) != size
+        {
+            return SYMLINK_MALFORMED;
+        }
+        let blocks = r32(record + INODE_BLOCKS_LO) | u32::from(r16(record + INODE_BLOCKS_HI));
+        if blocks == 0 {
+            // Fast symlink: the target lives in i_block.
+            if size > INLINE_SYMLINK_MAX {
+                return SYMLINK_MALFORMED;
+            }
+            core::ptr::copy_nonoverlapping((record + INODE_BLOCK) as *const u8, page as *mut u8, size as usize);
+        } else {
+            let copy_block = r64(namespace + namespace::COPY_BLOCK);
+            if copy_block == 0 {
+                return SYMLINK_MALFORMED;
+            }
+            let mut block = 0u32;
+            while block * size_unit < size {
+                let destination = page + u64::from(block * size_unit);
+                if platform.copy_block(copy_block, record, block, destination) != 0 {
+                    return SYMLINK_IO;
+                }
+                block += 1;
+            }
+        }
+        if (0..u64::from(size)).any(|offset| r8(page + offset) == 0) {
+            return SYMLINK_MALFORMED;
+        }
+        // Do not expose bytes beyond the target to later consumers.
+        core::ptr::write_bytes((page + u64::from(size)) as *mut u8, 0, (4096 - size) as usize);
+    }
+    SYMLINK_VALID
+}
+
 #[cfg(not(test))]
 mod kernel {
-    use super::{canonical_entry, directory_block, directory_validate, Platform};
+    use super::{
+        canonical_entry, directory_block, directory_lookup, directory_validate, symlink_target, DirectoryStream,
+        Platform,
+    };
+
 
     #[cfg(target_os = "none")]
     extern "C" {
@@ -234,6 +383,17 @@ mod kernel {
         fn scratch(&mut self) -> u64 {
             HOST_SCRATCH.0.get() as u64
         }
+        fn stream_lookup(&mut self, inode: u64, name: u64, length: u32, stream: &DirectoryStream) -> i64 {
+            // SAFETY: a re-validated directory inode and a complete stream.
+            unsafe {
+                super::super::ext4_directory::ext4_directory_stream_lookup(
+                    inode as *const u8,
+                    name as *const u8,
+                    length,
+                    (stream as *const DirectoryStream).cast(),
+                )
+            }
+        }
     }
 
     /// See [`directory_block`].
@@ -256,6 +416,26 @@ mod kernel {
     pub unsafe extern "sysv64" fn ext4_original_canonical_entry(namespace: u64, row: u64, page: u64) -> u64 {
         // SAFETY: forwarded caller contract.
         unsafe { canonical_entry(namespace, row, page, &mut Kernel) }
+    }
+
+    /// See [`directory_lookup`].
+    ///
+    /// # Safety
+    /// See [`directory_lookup`].
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ext4_original_directory_lookup(namespace: u64, row: u64, name: u64, length: u32) -> i64 {
+        // SAFETY: forwarded caller contract.
+        unsafe { directory_lookup(namespace, row, name, length, &mut Kernel) }
+    }
+
+    /// See [`symlink_target`].
+    ///
+    /// # Safety
+    /// See [`symlink_target`].
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ext4_original_symlink_target(namespace: u64, row: u64, page: u64) -> u32 {
+        // SAFETY: forwarded caller contract.
+        unsafe { symlink_target(namespace, row, page, &mut Kernel) }
     }
 
     /// See [`directory_validate`].
@@ -289,6 +469,7 @@ mod tests {
         copy_fails: Option<u32>,
         scratch: Box<Page>,
         child_inode_at: Option<(u64, u32)>,
+        streams: Vec<DirectoryStream>,
     }
 
     impl Fake {
@@ -305,6 +486,7 @@ mod tests {
                 copy_fails: None,
                 scratch: Box::new(Page([0; 4096])),
                 child_inode_at: None,
+                streams: Vec::new(),
             }
         }
     }
@@ -318,6 +500,8 @@ mod tests {
         fn copy_block(&mut self, callback: u64, _: u64, block: u32, page: u64) -> u32 {
             assert_eq!(callback, COPY);
             self.copies.push(block);
+            // SAFETY: the test page is 4 KiB.
+            unsafe { core::ptr::write_bytes(page as *mut u8, b'x', 1024) };
             if let Some((offset, inode)) = self.child_inode_at {
                 // SAFETY: the test page is 4 KiB.
                 unsafe { core::ptr::write_unaligned((page + offset) as *mut u32, inode) };
@@ -331,6 +515,10 @@ mod tests {
         }
         fn scratch(&mut self) -> u64 {
             self.scratch.0.as_ptr() as u64
+        }
+        fn stream_lookup(&mut self, _: u64, _: u64, length: u32, stream: &DirectoryStream) -> i64 {
+            self.streams.push(*stream);
+            i64::from(length) + 100
         }
     }
 
@@ -439,5 +627,66 @@ mod tests {
         assert_eq!(run(5000, &[]).0, BLOCK_BAD_COOKIE);
         // Corruption in a later block outranks the cookie verdict.
         assert_eq!(run(12, &[2, 0, 1]).0, BLOCK_BAD);
+    }
+
+    fn with_mode(mut fake: Fake, mode: u16) -> Fake {
+        fake.inode[0..2].copy_from_slice(&mode.to_le_bytes());
+        fake
+    }
+
+    #[test]
+    fn lookup_streams_through_the_scratch_page() {
+        let ns = namespace();
+        let dir = row(12, 3072, 0, 0, KIND_DIRECTORY);
+        let mut fake = Fake::new(3072);
+        // SAFETY: live test records.
+        assert_eq!(unsafe { directory_lookup(addr(&ns), addr(&dir), 0x5000, 3, &mut fake) }, 103);
+        let stream = fake.streams[0];
+        assert_eq!((stream.block_size, stream.inode_count, stream.has_filetype), (1024, 100, 1));
+        assert_eq!(stream.read_block, COPY);
+        assert_eq!(stream.scratch, fake.scratch.0.as_ptr() as u64);
+        let file = row(12, 3072, 0, 0, 1);
+        // SAFETY: live test records.
+        assert_eq!(unsafe { directory_lookup(addr(&ns), addr(&file), 0x5000, 3, &mut fake) }, EIO);
+    }
+
+    #[test]
+    fn symlink_targets_inline_and_in_blocks() {
+        let ns = namespace();
+        let page = Box::new(Page([0xEE; 4096]));
+        let p = page.0.as_ptr() as u64;
+        let link = row(30, 7, 0, 0, KIND_SYMLINK);
+        let mut fake = with_mode(Fake::new(7), S_IFLNK | 0o777);
+        fake.inode[0x28..0x2F].copy_from_slice(b"/bin/sh");
+        // SAFETY: live test records.
+        assert_eq!(unsafe { symlink_target(addr(&ns), addr(&link), p, &mut fake) }, SYMLINK_VALID);
+        assert_eq!(&page.0[..7], b"/bin/sh");
+        assert!(page.0[7..].iter().all(|&b| b == 0));
+
+        // Block symlink: one 1 KiB block copied, then validated.
+        let long = row(30, 1500, 0, 0, KIND_SYMLINK);
+        let mut fake = with_mode(Fake::new(1500), S_IFLNK | 0o777);
+        fake.inode[0x1C] = 2;
+        // SAFETY: live test records.
+        assert_eq!(unsafe { symlink_target(addr(&ns), addr(&long), p, &mut fake) }, SYMLINK_VALID);
+        assert_eq!(fake.copies, [0, 1]);
+        fake.copy_fails = Some(1);
+        // SAFETY: live test records.
+        assert_eq!(unsafe { symlink_target(addr(&ns), addr(&long), p, &mut fake) }, SYMLINK_IO);
+
+        // Malformed: inline target over 60 bytes, NUL inside, wrong type.
+        let big = row(30, 61, 0, 0, KIND_SYMLINK);
+        let mut fake = with_mode(Fake::new(61), S_IFLNK | 0o777);
+        // SAFETY: live test records.
+        assert_eq!(unsafe { symlink_target(addr(&ns), addr(&big), p, &mut fake) }, SYMLINK_MALFORMED);
+        let mut fake = with_mode(Fake::new(7), S_IFLNK | 0o777);
+        fake.inode[0x28..0x2F].copy_from_slice(b"/bi\0/sh");
+        // SAFETY: live test records.
+        assert_eq!(unsafe { symlink_target(addr(&ns), addr(&link), p, &mut fake) }, SYMLINK_MALFORMED);
+        let mut fake = Fake::new(7);
+        // SAFETY: live test records.
+        assert_eq!(unsafe { symlink_target(addr(&ns), addr(&link), p, &mut fake) }, SYMLINK_MALFORMED);
+        // SAFETY: rejected before any access.
+        assert_eq!(unsafe { symlink_target(addr(&ns), addr(&link), p + 1, &mut fake) }, SYMLINK_MALFORMED);
     }
 }
