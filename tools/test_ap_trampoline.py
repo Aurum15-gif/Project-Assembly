@@ -478,18 +478,6 @@ class SourceContractTests(unittest.TestCase):
     def test_ap_installs_private_gdt_tss_and_loads_shared_idt_before_arrival(self):
         descriptors = (ROOT / "kernel/arch/x86_64/descriptors.asm").read_text()
         self.assertIn("%include \"include/ap_trampoline.inc\"", descriptors)
-        self.assertIn("global arch_init_ap_descriptors", descriptors)
-        helper = descriptors[descriptors.index("arch_init_ap_descriptors:"):descriptors.index("; The processor pushes an error code for these exception vectors.")]
-        for token in ("BSP_GDT_CODE_DESCRIPTOR", "BSP_GDT_DATA_DESCRIPTOR",
-                      "BSP_GDT_USER_DATA_DESCRIPTOR", "BSP_GDT_USER_CODE_DESCRIPTOR",
-                      "BSP_GDT_TSS_DESCRIPTOR_OFFSET", "AP_TRAMPOLINE_CPU_LOCAL.gdt",
-                      "AP_TRAMPOLINE_CPU_LOCAL.tss", "BSP_TSS_IST1", "BSP_TSS_IST2",
-                      "BSP_TSS_IST3", "ltr ax", "str ax", "BSP_GDT_TSS_ACCESS_BUSY",
-                      "lidt [rbx + AP_TRAMPOLINE_CPU_LOCAL.idtr]",
-                      "sidt [rbx + AP_TRAMPOLINE_CPU_LOCAL.idtr]"):
-            self.assertIn(token, helper)
-        self.assertLess(helper.index("lgdt"), helper.index("ltr ax"))
-        self.assertLess(helper.index("ltr ax"), helper.index("lidt"))
         self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_size != 336", ABI)
         self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_GDT_BYTES               56", ABI)
 

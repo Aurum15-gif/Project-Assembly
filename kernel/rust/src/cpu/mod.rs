@@ -1,5 +1,6 @@
 //! Processor discovery and per-CPU support.
 
+pub mod ap_descriptors;
 pub mod ap_local_cache;
 pub mod ap_resources_allocate;
 pub mod ap_resources_bind;
