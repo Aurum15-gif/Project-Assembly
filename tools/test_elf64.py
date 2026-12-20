@@ -10589,6 +10589,9 @@ class RustUserInitialBreakTests(unittest.TestCase):
         self.assertEqual(self.range_writable(0x600100, 0x20), 1)
         self.assertEqual(self.range_writable(0x400100, 0x20), 0)
         self.assertEqual(self.range_readable((1 << 64) - 8, 16), 0)
+        self.plan.segments[0].virtual_address = (1 << 64) - 9
+        self.plan.segments[0].memory_size = 16
+        self.assertEqual(self.range_readable((1 << 64) - 5, 0), 0)
 
 
 
