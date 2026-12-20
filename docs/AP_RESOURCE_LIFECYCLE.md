@@ -112,8 +112,8 @@ The dispatcher entry is Rust-owned; no NASM dispatcher label remains.
 It validates the lifecycle/context/adapter identity and IF state before
 routing each durable phase to the corresponding Rust operation adapter.
 The callback returns the outcome in EAX and the diagnostic in EDX using the
-two-register SysV64 aggregate return convention. The AP runtime smoke remains
-separate NASM code and is not evidence of full AP launch execution.
+two-register SysV64 aggregate return convention. The BSP runtime smoke
+is also Rust-owned; passing it is not evidence of full AP launch execution.
 
 ## Creation sequence
 
