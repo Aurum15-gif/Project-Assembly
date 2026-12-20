@@ -875,7 +875,7 @@ ext4_read_original_range:
 ; RDI=namespace, RSI=unmaterialized row, RDX=reserved destination,
 ; RCX=reservation size. RAX=0 or -EIO. Caller owns the reservation.
 ; Publish only after a complete original-inode read and zeroed tail.
-section .bss nobits alloc noexec write align=4096
+section .text progbits alloc exec nowrite align=16
 ext4_materialize_original:
     test rdi, rdi
     jz .invalid
