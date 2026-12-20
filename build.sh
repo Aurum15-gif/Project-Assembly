@@ -118,7 +118,6 @@ nasm -f elf64 -I "$ROOT/" \
     "$ROOT/kernel/cpu/ap_trampoline_resources.asm" \
     -o "$BUILD/obj/kernel-ap-trampoline-resources.o"
 nasm -f elf64 -I "$ROOT/" -I "$ROOT/boot/uefi/" \
-    "$ROOT/kernel/mm/address_space_build.asm" \
     -o "$BUILD/obj/kernel-address-space-build.o"
 
 printf '[5/7] Building the Rust kernel crate...\n'
