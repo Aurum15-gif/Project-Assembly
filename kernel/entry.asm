@@ -200,9 +200,11 @@ extern kernel_breakpoint_test_rflags
 extern kernel_scheduler_init
 extern kernel_scheduler_ap_init
 extern kernel_scheduler_ap_idle
-extern kernel_scheduler_enabled
-extern kernel_scheduler_tick
-extern kernel_scheduler_ap_timer_tick
+extern kernel_irq_smoke_handler
+extern kernel_irq_smoke_count
+extern kernel_irq_smoke_frame_error
+extern kernel_apic_timer_ticks
+extern kernel_measure_bsp_timer
 extern cpu_detect
 extern acpi_discover
 extern fadt_parse
@@ -4337,102 +4339,12 @@ kernel_idle:
     lea rdi, [rel serial_irq_dispatch_smoke_ready]
     call arch_serial_write
 
-    ; The xAPIC register page is usable only after its exact guarded mapping
-    ; was published in the candidate root and that root became active. x2APIC
-    ; uses MSR registers and deliberately has no legacy MMIO mapping.
-    cmp dword [rel apic_probe_status], 0
-    jne .apic_timer_failed
-    cmp dword [rel apic_info_record + APIC_INFO.mode], APIC_MODE_X2APIC
-    je .apic_timer_pic_mask
-    cmp dword [rel lapic_mapping_status], 1
-    jne .apic_timer_failed
-
-.apic_timer_pic_mask:
-    ; Mask legacy PIC lines so STI admits only the local APIC timer (plus
-    ; architecturally independent NMI/fault delivery).
-    mov al, 0xFF
-    out 0x21, al
-    out 0xA1, al
-
-    ; Enable the local APIC, mask vector 32 while programming it, select a
-    ; divide-by-16 clock, and start a periodic timer at a conservative count.
-    cmp dword [rel apic_info_record + APIC_INFO.mode], APIC_MODE_X2APIC
-    je .apic_timer_configure_x2
-    mov rbx, [rel apic_info_record + APIC_INFO.local_apic_base]
-    mov dword [rbx + 0x080], 0
-    mov dword [rbx + 0x0F0], 0x1FF
-    mov dword [rbx + 0x320], 0x10020
-    mov dword [rbx + 0x3E0], 0x3
-    mov dword [rbx + 0x380], 100000
-    mov dword [rbx + 0x320], 0x20020
-    jmp .apic_timer_started
-
-.apic_timer_configure_x2:
-    mov ecx, 0x808
-    xor eax, eax
-    xor edx, edx
-    wrmsr
-    mov ecx, 0x80F
-    mov eax, 0x1FF
-    xor edx, edx
-    wrmsr
-    mov ecx, 0x832
-    mov eax, 0x10020
-    xor edx, edx
-    wrmsr
-    mov ecx, 0x83E
-    mov eax, 0x3
-    xor edx, edx
-    wrmsr
-    mov ecx, 0x838
-    mov eax, 100000
-    xor edx, edx
-    wrmsr
-    mov ecx, 0x832
-    mov eax, 0x20020
-    xor edx, edx
-    wrmsr
-
-.apic_timer_started:
-    mov qword [rel kernel_apic_timer_ticks], 0
-    sti
-
-    ; PIT channel 2 is used only as a bounded one-second reference. Its
-    ; 1.193182-MHz clock counts 11,932 cycles per interval; 100 intervals
-    ; provide the serial test window without relying on an assumed TSC rate.
-    mov ecx, 100
-.apic_timer_second_loop:
-    mov dx, 0x61
-    in al, dx
-    and al, 0xFC
-    out dx, al
-    mov dx, 0x43
-    mov al, 0xB0
-    out dx, al
-    mov dx, 0x42
-    mov ax, 11932
-    out dx, al
-    mov al, ah
-    out dx, al
-    mov dx, 0x61
-    in al, dx
-    or al, 0x01
-    out dx, al
-.apic_timer_pit_wait:
-    ; Fail closed if PIT channel 2 never asserts OUT2. Keep the timeout
-    ; counter in R8D; the interrupt stub saves/restores it around every tick.
-    mov r8d, 0x01000000
-.apic_timer_pit_poll:
-    in al, dx
-    test al, 0x20
-    jnz .apic_timer_pit_complete
-    dec r8d
-    jnz .apic_timer_pit_poll
-    jmp .apic_timer_failed
-.apic_timer_pit_complete:
-    loop .apic_timer_second_loop
-
-    cli
+    ; The timer gate requires a published APIC and a live guarded mapping
+    ; for xAPIC. It returns with IF clear even on a PIT timeout.
+    mov edi, [rel apic_probe_status]
+    call kernel_measure_bsp_timer
+    test eax, eax
+    jnz .apic_timer_failed
 .apic_timer_measurement_complete:
     ; Keep periodic vector-32 delivery active as the scheduler clock.
     cmp qword [rel kernel_apic_timer_ticks], 0
@@ -11480,69 +11392,6 @@ draw_rectangle:
     pop r12
     pop rbx
     pop rbp
-    ret
-
-kernel_irq_smoke_handler:
-    ; Accept BSP vector 32 and AP-local vector 33.
-    cmp qword [rdi + IRQ_FRAME_VECTOR_OFFSET], 33
-    je .smoke_frame_ap_timer
-    cmp qword [rdi + IRQ_FRAME_VECTOR_OFFSET], 32
-    jne .smoke_frame_bad_vector
-    cmp qword [rdi + IRQ_FRAME_ERROR_OFFSET], 0
-    jne .smoke_frame_bad_error
-    test qword [rdi + IRQ_FRAME_RFLAGS_OFFSET], 0x200
-    jnz .apic_timer_interrupt
-
-    ; Software INT 0x20 runs with saved IF=0 and validates the dispatch path.
-    inc qword [rel kernel_irq_smoke_count]
-    ret
-.smoke_frame_ap_timer:
-    cmp qword [rdi + IRQ_FRAME_ERROR_OFFSET], 0
-    jne .smoke_frame_bad_error
-    test qword [rdi + IRQ_FRAME_RFLAGS_OFFSET], 0x200
-    jz .smoke_frame_bad_if
-    jmp .apic_timer_interrupt
-
-.apic_timer_interrupt:
-    ; Vector 33 belongs to the admitted AP. Keep it separate from the BSP's
-    ; vector-32 scheduler callback and its shared switch-frame publication.
-    cmp qword [rdi + IRQ_FRAME_VECTOR_OFFSET], 33
-    je .apic_timer_ap_interrupt
-    ; A hardware vector-32 interrupt arrives with saved IF=1. Count it and
-    ; issue the mode-appropriate local APIC EOI before returning through IRETQ.
-    inc qword [rel kernel_apic_timer_ticks]
-    cmp dword [rel apic_info_record + APIC_INFO.mode], APIC_MODE_X2APIC
-    jne .apic_timer_eoi_xapic
-    mov ecx, 0x80B
-    xor eax, eax
-    xor edx, edx
-    wrmsr
-    jmp .apic_timer_schedule
-.apic_timer_eoi_xapic:
-    mov rax, [rel apic_info_record + APIC_INFO.local_apic_base]
-    mov dword [rax + 0x0B0], 0
-.apic_timer_schedule:
-    cmp byte [rel kernel_scheduler_enabled], 0
-    je .apic_timer_callback_done
-    sub rsp, 8
-    call kernel_scheduler_tick
-    add rsp, 8
-.apic_timer_callback_done:
-    ret
-.apic_timer_ap_interrupt:
-    sub rsp, 8
-    call kernel_scheduler_ap_timer_tick
-    add rsp, 8
-    ret
-
-.smoke_frame_bad_vector:
-    mov qword [rel kernel_irq_smoke_frame_error], 1
-    ret
-.smoke_frame_bad_error:
-    mov qword [rel kernel_irq_smoke_frame_error], 2
-    ret
-.smoke_frame_bad_if:
-    mov qword [rel kernel_irq_smoke_frame_error], 3
     ret
 
 kernel_elf64_build_process_kernel_mappings:
@@ -22668,15 +22517,6 @@ kernel_init_layout: resb ELF64_PROCESS_LAYOUT_size
 alignb 8
 kernel_init_exec_args: resb ELF64_EXEC_ARGS_size
 
-alignb 8
-kernel_irq_smoke_count:
-    resq 1
-alignb 8
-kernel_apic_timer_ticks:
-    resq 1
-alignb 8
-kernel_irq_smoke_frame_error:
-    resq 1
 alignb 16
 paging_info_record:
     resb PAGING_INFO_size
