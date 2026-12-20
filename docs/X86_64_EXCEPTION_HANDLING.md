@@ -144,8 +144,7 @@ negative test of the fixed bootstrap ABI, not a general process-exit policy.
 - The kernel has not yet installed paging or established a higher-half virtual
   memory layout; TSS and IST pointers are currently physical/identity addresses.
 - Fatal diagnostics are stored in memory and a generic message is sent to the
-  optional COM1 console. Structured hexadecimal register output and graphical
-  panic reporting remain future work.
+  optional COM1 console, followed by hexadecimal fault details.
 
 Before general user-mode execution, the kernel still needs a syscall ABI,
 process lifecycle and scheduler integration, recoverable user exception policy,
@@ -177,18 +176,25 @@ described above.
 
 ## Fatal diagnostic output
 
-The exception dispatcher records the fault state in kernel BSS and writes a short fatal message to COM1 when the optional 16550 UART probe succeeds. The serial writer uses polling with a finite per-character limit and drops characters on timeout. It does not enable UART interrupts, does not provide a general serial driver, and does not guarantee output on hardware where COM1 is absent or routed differently.
+The Rust dispatcher in `kernel/rust/src/cpu/exception.rs` resumes a
+breakpoint, a validated user call, a TLB interrupt or the single test-armed
+NMI. The TLB path records the receiving CPU's mailbox status before EOI,
+including a missing-CPU error. A self-IPI consumes the test flag only on the
+BSP and bypasses the mailbox.
 
+Fatal delivery records vector, error, RIP, CS, RFLAGS, CR2, RBP, interrupted
+RSP, RSI and RAX in ten aligned debugger slots. The reporter uses the local
+frame for serial output so simultaneous faults do not change the values it
+prints. Each COM1 character has a finite polling limit. A missing or stalled
+UART cannot prevent the terminal halt.
 
-## Candidate-root fault-path continuity — Milestone 152
+## Candidate-root fault-path continuity
 
-`address_space_build_verify_fault_path(RDI=ADDRESS_SPACE_BUILD_CONTEXT *,
-RSI=BSP_TRANSITION_STATE *)` is an opt-in audit. It first invokes the M148
-descriptor verifier, which validates all 256 IDT gates, the NMI/DF/MCE IST
-assignments, the GDT/TSS contents, and the full 16 KiB RSP0/IST stack extents.
-It then verifies the exact common exception entry, fatal dispatcher, bounded
-`arch_serial_write` routine, fatal message, six saved diagnostic slots, and
-the `serial_ready` state byte in the candidate root.
+`address_space_build_verify_fault_path` first checks the descriptor state,
+including all 256 IDT gates and the full RSP0 and IST stack extents. The
+linker supplies bounds for the common exception entry, Rust dispatcher,
+string and hexadecimal UART output, diagnostic labels and markers, the
+one-shot NMI flag, the ten fault slots and the UART-ready byte.
 
 The dependencies are deliberately matched to linker protection classes:
 exception stubs, common entry, dispatcher, and serial writer are supervisor

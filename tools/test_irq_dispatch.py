@@ -65,21 +65,6 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertIn("push qword PAGING_SMP_VECTOR_TLB", stub)
         self.assertIn("jmp isr_common", stub)
 
-    def test_tlb_ipi_dispatch_validates_mailbox_and_sends_mode_specific_eoi(self):
-        dispatch = ARCH.split("kernel_exception_dispatch:", 1)[1].split(
-            "kernel_exception_dispatch_end:", 1
-        )[0]
-        for token in (
-            "PAGING_SMP_VECTOR_TLB", "paging_smp_ipi_smoke_armed",
-            "paging_smp_current_apic_id", "paging_smp_find_cpu",
-            "paging_smp_handle_tlb_ipi", "call apic_tlb_ipi_eoi",
-            "PAGING_SMP_STATUS_NOT_FOUND",
-        ):
-            self.assertIn(token, dispatch)
-        self.assertNotIn("wrmsr", dispatch)
-        self.assertLess(dispatch.index("paging_smp_handle_tlb_ipi"),
-                        dispatch.index(".exception_tlb_ipi_eoi:"))
-
     def test_user_syscall_vector_is_the_only_dpl3_interrupt_gate(self):
         self.assertIn("%define BSP_USER_SYSCALL_VECTOR        0x80", DESC_ABI)
         self.assertIn("%define BSP_IDT_USER_GATE_ATTR         0xEE", DESC_ABI)
@@ -88,11 +73,6 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertIn("push qword 0", stub)
         self.assertIn("push qword BSP_USER_SYSCALL_VECTOR", stub)
         self.assertIn("jmp isr_common", stub)
-        dispatch = ARCH.split("kernel_exception_dispatch:", 1)[1].split(
-            "kernel_exception_dispatch_end:", 1
-        )[0]
-        self.assertIn("cmp qword [rdi + IRQ_FRAME_VECTOR_OFFSET], BSP_USER_SYSCALL_VECTOR", dispatch)
-        self.assertIn("call kernel_user_exit_handler", dispatch)
 
     def test_stub_normalizes_frame_and_returns_with_iretq(self):
         stub = ARCH.split("isr_timer_irq32:", 1)[1].split("isr_common_end:", 1)[0]
@@ -455,13 +435,6 @@ class TimerVectorDispatchTests(unittest.TestCase):
 
 
     def test_breakpoint_exception_is_counted_and_returns(self):
-        dispatch = ARCH.split("kernel_exception_dispatch:", 1)[1].split(
-            "kernel_exception_dispatch_end:", 1
-        )[0]
-        breakpoint = dispatch.split(".exception_check_test_nmi:", 1)[0]
-        self.assertIn("cmp qword [rdi + IRQ_FRAME_VECTOR_OFFSET], 3", breakpoint)
-        self.assertIn("inc qword [rel kernel_breakpoint_count]", breakpoint)
-        self.assertIn("ret", breakpoint)
         self.assertIn("int3", ENTRY)
         self.assertIn("cmp qword [rel kernel_breakpoint_count], 1", ENTRY)
         self.assertIn("mov [rel kernel_breakpoint_test_rsp], rsp", ENTRY)
