@@ -109,6 +109,8 @@ mod request {
 
 const TXN_SIZE: u64 = 136;
 const TXN_LEDGERED: u32 = 7;
+const TXN_ROLLBACK_REQUIRED: u32 = 8;
+const TXN_PENDING_CPU_LOCAL: u32 = 2;
 const TXN_FLAG_VALID: u32 = 1;
 mod txn {
     pub const STATE: u64 = 0;
@@ -402,6 +404,182 @@ pub unsafe fn validate_step_entry(lifecycle: u64, context: u64) -> u32 {
     STATUS_OK
 }
 
+
+/// Validate the resource identities and map-transaction journal for one
+/// lifecycle operation. This covers empty allocation journals, recoverable
+/// partial MAP prefixes, rollback-required journals and fully ledgered phases.
+///
+/// # Safety
+/// The five records must be resident and stable for this synchronous check.
+pub unsafe fn validate_step_map_transaction(
+    lifecycle: u64,
+    record_address: u64,
+    request_address: u64,
+    transaction: u64,
+    space: u64,
+    operation: u32,
+) -> u32 {
+    if lifecycle == 0
+        || record_address == 0
+        || request_address == 0
+        || transaction == 0
+        || space == 0
+        || lifecycle & 15 != 0
+        || record_address & 15 != 0
+        || request_address & 15 != 0
+        || transaction & 15 != 0
+        || space & 7 != 0
+        || lifecycle.checked_add(LIFE_SIZE).is_none()
+        || record_address.checked_add(RECORD_SIZE).is_none()
+        || request_address.checked_add(REQUEST_SIZE).is_none()
+        || transaction.checked_add(TXN_SIZE).is_none()
+        || space.checked_add(SPACE_SIZE).is_none()
+    {
+        return STATUS_INVALID;
+    }
+    if pairwise_disjoint(
+        &[
+            (lifecycle, LIFE_SIZE),
+            (record_address, RECORD_SIZE),
+            (request_address, REQUEST_SIZE),
+            (transaction, TXN_SIZE),
+            (space, SPACE_SIZE),
+        ],
+        STATUS_STATE,
+    ).is_err()
+    {
+        return STATUS_STATE;
+    }
+
+    // SAFETY: every record passed alignment, extent-overflow and pairwise
+    // disjointness checks above; storage remains live under caller contract.
+    unsafe {
+        if r32(lifecycle + life::STATE) != operation
+            || r64(lifecycle + life::RESOURCE_RECORD) != record_address
+            || r64(lifecycle + life::REQUEST) != request_address
+            || r64(lifecycle + life::MAP_TRANSACTION) != transaction
+            || r64(lifecycle + life::SPACE_INFO) != space
+        {
+            return STATUS_STATE;
+        }
+
+        let launch = r64(lifecycle + life::LAUNCH_GENERATION);
+        if launch == 0
+            || r64(record_address + record::LAUNCH_GENERATION) != launch
+            || r64(request_address + request::LAUNCH_GENERATION) != launch
+        {
+            return STATUS_STATE;
+        }
+
+        let stack_pages = r64(lifecycle + life::STACK_PAGE_COUNT);
+        let local_pages = r64(lifecycle + life::CPU_LOCAL_PAGE_COUNT);
+        let state = r32(transaction + txn::STATE);
+
+        if operation == LIFE_ALLOCATE || (operation == LIFE_MAP && state == TXN_EMPTY) {
+            if state != TXN_EMPTY
+                || r32(transaction + txn::FLAGS) != 0
+                || r64(transaction + txn::GENERATION) != 0
+            {
+                return STATUS_STATE;
+            }
+            let mut word = 1;
+            while word < TXN_SIZE / 8 {
+                if r64(transaction + word * 8) != 0 {
+                    return STATUS_STATE;
+                }
+                word += 1;
+            }
+            return STATUS_OK;
+        }
+
+        if operation == LIFE_MAP && state == TXN_ROLLBACK_REQUIRED {
+            if r32(transaction + txn::FLAGS) != TXN_FLAG_VALID
+                || r64(transaction + txn::GENERATION) != launch
+                || r64(transaction + txn::RESOURCE_RECORD) != record_address
+                || r64(transaction + txn::SPACE_INFO) != space
+                || r64(transaction + txn::STACK_PAGE_COUNT) != stack_pages
+                || r64(transaction + txn::CPU_LOCAL_PAGE_COUNT) != local_pages
+            {
+                return STATUS_STATE;
+            }
+
+            let stack_mapped = r64(transaction + txn::STACK_MAPPED);
+            let local_mapped = r64(transaction + txn::CPU_LOCAL_MAPPED);
+            if stack_mapped > stack_pages
+                || stack_mapped != r64(transaction + txn::STACK_LEDGERED)
+                || local_mapped > local_pages
+                || local_mapped != r64(transaction + txn::CPU_LOCAL_LEDGERED)
+                || r32(transaction + txn::PENDING_KIND) != 0
+                || r64(transaction + txn::PENDING_VIRTUAL) != 0
+                || r64(transaction + txn::PENDING_PHYSICAL) != 0
+                || r32(transaction + txn::ERRORS + 4) == 0
+                || r32(transaction + txn::RESERVED) != 0
+            {
+                return STATUS_STATE;
+            }
+            return STATUS_OK;
+        }
+
+        if operation == LIFE_MAP {
+            if state == TXN_EMPTY || state > TXN_LEDGERED
+                || r32(transaction + txn::FLAGS) != TXN_FLAG_VALID
+                || r64(transaction + txn::GENERATION) != launch
+                || r64(transaction + txn::RESOURCE_RECORD) != record_address
+                || r64(transaction + txn::SPACE_INFO) != space
+                || r64(transaction + txn::STACK_PAGE_COUNT) != stack_pages
+                || r64(transaction + txn::CPU_LOCAL_PAGE_COUNT) != local_pages
+            {
+                return STATUS_STATE;
+            }
+            let stack_mapped = r64(transaction + txn::STACK_MAPPED);
+            let local_mapped = r64(transaction + txn::CPU_LOCAL_MAPPED);
+            if stack_mapped > stack_pages
+                || r64(transaction + txn::STACK_LEDGERED) > stack_mapped
+                || local_mapped > local_pages
+                || r64(transaction + txn::CPU_LOCAL_LEDGERED) > local_mapped
+                || r32(transaction + txn::PENDING_KIND) > TXN_PENDING_CPU_LOCAL
+            {
+                return STATUS_STATE;
+            }
+            if state == TXN_LEDGERED
+                && (stack_mapped != stack_pages
+                    || r64(transaction + txn::STACK_LEDGERED) != stack_pages
+                    || local_mapped != local_pages
+                    || r64(transaction + txn::CPU_LOCAL_LEDGERED) != local_pages
+                    || r32(transaction + txn::PENDING_KIND) != 0
+                    || r64(transaction + txn::PENDING_VIRTUAL) != 0
+                    || r64(transaction + txn::PENDING_PHYSICAL) != 0
+                    || r64(transaction + txn::ERRORS) != 0
+                    || r32(transaction + txn::RESERVED) != 0)
+            {
+                return STATUS_STATE;
+            }
+            return STATUS_OK;
+        }
+
+        if state != TXN_LEDGERED
+            || r32(transaction + txn::FLAGS) != TXN_FLAG_VALID
+            || r64(transaction + txn::GENERATION) != launch
+            || r64(transaction + txn::RESOURCE_RECORD) != record_address
+            || r64(transaction + txn::SPACE_INFO) != space
+            || r64(transaction + txn::STACK_PAGE_COUNT) != stack_pages
+            || r64(transaction + txn::CPU_LOCAL_PAGE_COUNT) != local_pages
+            || r64(transaction + txn::STACK_MAPPED) != stack_pages
+            || r64(transaction + txn::STACK_LEDGERED) != stack_pages
+            || r64(transaction + txn::CPU_LOCAL_MAPPED) != local_pages
+            || r64(transaction + txn::CPU_LOCAL_LEDGERED) != local_pages
+            || r32(transaction + txn::PENDING_KIND) != 0
+            || r64(transaction + txn::PENDING_VIRTUAL) != 0
+            || r64(transaction + txn::PENDING_PHYSICAL) != 0
+            || r64(transaction + txn::ERRORS) != 0
+            || r32(transaction + txn::RESERVED) != 0
+        {
+            return STATUS_STATE;
+        }
+    }
+    STATUS_OK
+}
+
 /// Advance one successful lifecycle callback to the next durable phase.
 ///
 /// The assembly coordinator performs callback invocation and the full
@@ -663,7 +841,28 @@ unsafe fn teardown_checked(lifecycle: u64, context: u64) -> Result<(), u32> {
 
 #[cfg(not(test))]
 mod kernel {
-    use super::{advance, begin, begin_teardown, validate_step_entry};
+    use super::{advance, begin, begin_teardown, validate_step_entry, validate_step_map_transaction};
+
+    /// Validate resource identities and the current map-transaction journal.
+    ///
+    /// # Safety
+    /// The five referenced records must remain live and stable until return.
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_validate_map_transaction(
+        lifecycle: u64,
+        record: u64,
+        request: u64,
+        transaction: u64,
+        space: u64,
+        operation: u32,
+    ) -> u32 {
+        // SAFETY: inner routine validates every address and record relationship.
+        unsafe {
+            validate_step_map_transaction(
+                lifecycle, record, request, transaction, space, operation,
+            )
+        }
+    }
 
     /// Validate the exact lifecycle phase and callback context before dispatch.
     ///
@@ -827,6 +1026,120 @@ mod tests {
     }
 
 
+
+
+    #[test]
+    fn lifecycle_map_journal_gate_accepts_empty_partial_rollback_and_ledgered_states() {
+        let mut world = World::new();
+        set32(&mut world.context, CONTEXT_FLAGS, LIFE_FLAG_VALID);
+        assert_eq!(world.begin(), STATUS_OK);
+        let life = addr(&world.lifecycle);
+        let rec = addr(&world.record);
+        let req = addr(&world.request);
+        let txn_address = addr(&world.txn);
+        let space = addr(&world.space);
+        assert_eq!(
+            unsafe { validate_step_map_transaction(life, rec, req, txn_address, space, LIFE_ALLOCATE) },
+            STATUS_OK
+        );
+        assert_eq!(world.advance(LIFE_ALLOCATE, 0), STATUS_OK);
+
+        set32(&mut world.txn, txn::STATE, 1);
+        set32(&mut world.txn, txn::FLAGS, TXN_FLAG_VALID);
+        set64(&mut world.txn, txn::RESOURCE_RECORD, rec);
+        set64(&mut world.txn, txn::SPACE_INFO, space);
+        set64(&mut world.txn, txn::GENERATION, 9);
+        set64(&mut world.txn, txn::STACK_PAGE_COUNT, 2);
+        set64(&mut world.txn, txn::CPU_LOCAL_PAGE_COUNT, 2);
+        set64(&mut world.txn, txn::STACK_MAPPED, 1);
+        set64(&mut world.txn, txn::STACK_LEDGERED, 0);
+        set64(&mut world.txn, txn::CPU_LOCAL_MAPPED, 0);
+        set64(&mut world.txn, txn::CPU_LOCAL_LEDGERED, 0);
+        assert_eq!(
+            unsafe { validate_step_map_transaction(life, rec, req, txn_address, space, LIFE_MAP) },
+            STATUS_OK
+        );
+
+        set32(&mut world.txn, txn::STATE, TXN_ROLLBACK_REQUIRED);
+        set64(&mut world.txn, txn::STACK_LEDGERED, 1);
+        set64(&mut world.txn, txn::ROLLBACK_ERROR, 27);
+        assert_eq!(
+            unsafe { validate_step_map_transaction(life, rec, req, txn_address, space, LIFE_MAP) },
+            STATUS_OK
+        );
+
+        set32(&mut world.txn, txn::STATE, TXN_LEDGERED);
+        set64(&mut world.txn, txn::STACK_MAPPED, 2);
+        set64(&mut world.txn, txn::STACK_LEDGERED, 2);
+        set64(&mut world.txn, txn::CPU_LOCAL_MAPPED, 2);
+        set64(&mut world.txn, txn::CPU_LOCAL_LEDGERED, 2);
+        set64(&mut world.txn, txn::ROLLBACK_ERROR, 0);
+        assert_eq!(
+            unsafe { validate_step_map_transaction(life, rec, req, txn_address, space, LIFE_MAP) },
+            STATUS_OK
+        );
+
+        assert_eq!(world.advance(LIFE_MAP, 0), STATUS_OK);
+        assert_eq!(
+            unsafe { validate_step_map_transaction(life, rec, req, txn_address, space, LIFE_BIND) },
+            STATUS_OK
+        );
+    }
+
+    #[test]
+    fn lifecycle_map_journal_gate_rejects_extent_identity_and_pointer_corruption() {
+        let mut world = World::new();
+        set32(&mut world.context, CONTEXT_FLAGS, LIFE_FLAG_VALID);
+        assert_eq!(world.begin(), STATUS_OK);
+        let life = addr(&world.lifecycle);
+        let rec = addr(&world.record);
+        let req = addr(&world.request);
+        let txn_address = addr(&world.txn);
+        let space = addr(&world.space);
+
+        assert_eq!(
+            unsafe { validate_step_map_transaction(life, rec, req, txn_address, space, LIFE_ALLOCATE) },
+            STATUS_OK
+        );
+        set64(&mut world.lifecycle, life::LAUNCH_GENERATION, 10);
+        assert_eq!(
+            unsafe { validate_step_map_transaction(life, rec, req, txn_address, space, LIFE_ALLOCATE) },
+            STATUS_STATE
+        );
+        set64(&mut world.lifecycle, life::LAUNCH_GENERATION, 9);
+        set64(&mut world.lifecycle, life::REQUEST, rec);
+        assert_eq!(
+            unsafe { validate_step_map_transaction(life, rec, req, txn_address, space, LIFE_ALLOCATE) },
+            STATUS_STATE
+        );
+        set64(&mut world.lifecycle, life::REQUEST, req);
+        assert_eq!(
+            unsafe { validate_step_map_transaction(life, rec, req, req, space, LIFE_ALLOCATE) },
+            STATUS_STATE
+        );
+        set32(&mut world.txn, txn::STATE, TXN_ROLLBACK_REQUIRED);
+        set32(&mut world.txn, txn::FLAGS, TXN_FLAG_VALID);
+        set64(&mut world.txn, txn::GENERATION, 9);
+        set64(&mut world.txn, txn::RESOURCE_RECORD, rec);
+        set64(&mut world.txn, txn::SPACE_INFO, space);
+        set64(&mut world.txn, txn::STACK_PAGE_COUNT, 2);
+        set64(&mut world.txn, txn::CPU_LOCAL_PAGE_COUNT, 2);
+        set64(&mut world.txn, txn::STACK_MAPPED, 1);
+        set64(&mut world.txn, txn::STACK_LEDGERED, 0);
+        set64(&mut world.txn, txn::ROLLBACK_ERROR, 1);
+        assert_eq!(
+            unsafe { validate_step_map_transaction(life, rec, req, txn_address, space, LIFE_MAP) },
+            STATUS_STATE
+        );
+        assert_eq!(
+            unsafe { validate_step_map_transaction(life, rec, req, txn_address, space, LIFE_BIND) },
+            STATUS_STATE
+        );
+        assert_eq!(
+            unsafe { validate_step_map_transaction(life, rec, req, txn_address + 1, space, LIFE_ALLOCATE) },
+            STATUS_INVALID
+        );
+    }
 
     #[test]
     fn lifecycle_step_entry_accepts_exact_creation_and_teardown_phases() {

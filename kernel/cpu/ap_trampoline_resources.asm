@@ -57,6 +57,7 @@ EXTERN paging_space_validate_ledger
 EXTERN paging_space_ranges_disjoint
 EXTERN ap_trampoline_resources_lifecycle_advance
 EXTERN ap_trampoline_resources_lifecycle_validate_step
+EXTERN ap_trampoline_resources_lifecycle_validate_map_transaction
 EXTERN paging_space_unmap_page
 EXTERN paging_root_set_retire_inactive
 EXTERN paging_root_set_finalize_retired
@@ -1335,148 +1336,17 @@ ap_trampoline_resources_lifecycle_step:
     LIFE_REQUIRE_DISJOINT r13, AP_TRAMPOLINE_REQUEST_size, r15, PAGING_SPACE_INFO_size, .life_step_state
     LIFE_REQUIRE_DISJOINT r14, AP_TRAMPOLINE_MAP_TRANSACTION_size, r15, PAGING_SPACE_INFO_size, .life_step_state
 
-    ; Rebind every invocation to the exact launch, root, and record identities.
-    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.launch_generation]
-    test rax, rax
-    jz .life_step_state
-    cmp rax, [r12 + AP_TRAMPOLINE_RESOURCE_RECORD.launch_generation]
-    jne .life_step_state
-    cmp rax, [r13 + AP_TRAMPOLINE_REQUEST.launch_generation]
-    jne .life_step_state
-    ; The map journal is EMPTY during allocation and may be EMPTY or in a
-    ; recoverable mapping state during MAP. All later stages require LEDGERED.
-    cmp dword [rsp + 72], AP_TRAMPOLINE_LIFECYCLE_STATE_ALLOCATE
-    je .life_step_check_empty_map_journal
-    cmp dword [rsp + 72], AP_TRAMPOLINE_LIFECYCLE_STATE_MAP
-    je .life_step_check_map_journal
-    cmp dword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_LEDGERED
-    jne .life_step_state
-    cmp dword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.flags], AP_TRAMPOLINE_MAP_TXN_FLAG_VALID
-    jne .life_step_state
-    cmp rax, [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.generation]
-    jne .life_step_state
-    cmp [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.resource_record], r12
-    jne .life_step_state
-    cmp [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.space_info], r15
-    jne .life_step_state
-    mov rdx, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.stack_page_count]
-    cmp [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_page_count], rdx
-    jne .life_step_state
-    mov rdx, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.cpu_local_page_count]
-    cmp [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_page_count], rdx
-    jne .life_step_state
-    ; BIND, INITIALIZE and teardown are legal only after the transaction is
-    ; fully ledgered and its pending tuple has been cleared.
-    mov rdx, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.stack_page_count]
-    cmp [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_mapped_count], rdx
-    jne .life_step_state
-    cmp [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_ledgered_count], rdx
-    jne .life_step_state
-    mov rdx, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.cpu_local_page_count]
-    cmp [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_mapped_count], rdx
-    jne .life_step_state
-    cmp [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_ledgered_count], rdx
-    jne .life_step_state
-    cmp dword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_kind], AP_TRAMPOLINE_MAP_TXN_PENDING_NONE
-    jne .life_step_state
-    cmp qword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_virtual_address], 0
-    jne .life_step_state
-    cmp qword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_physical_address], 0
-    jne .life_step_state
-    cmp qword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.last_error], 0
-    jne .life_step_state
-    cmp dword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.reserved], 0
-    jne .life_step_state
-    jmp .life_step_map_journal_valid
-.life_step_check_empty_map_journal:
-    cmp dword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_EMPTY
-    jne .life_step_state
-    cmp dword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.flags], 0
-    jne .life_step_state
-    cmp qword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.generation], 0
-    jne .life_step_state
-    lea rdi, [r14 + 8]
-    mov ecx, (AP_TRAMPOLINE_MAP_TRANSACTION_size - 8) / 8
-.life_step_empty_map_zero_loop:
-    cmp qword [rdi], 0
-    jne .life_step_state
-    add rdi, 8
-    dec ecx
-    jnz .life_step_empty_map_zero_loop
-    jmp .life_step_map_journal_valid
-.life_step_check_map_journal:
-    cmp dword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_EMPTY
-    je .life_step_check_empty_map_journal
-    cmp dword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_ROLLBACK_REQUIRED
-    je .life_step_check_rollback_map_journal
-    cmp dword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_LEDGERED
-    ja .life_step_state
-    cmp dword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.flags], AP_TRAMPOLINE_MAP_TXN_FLAG_VALID
-    jne .life_step_state
-    cmp rax, [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.generation]
-    jne .life_step_state
-    cmp [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.resource_record], r12
-    jne .life_step_state
-    cmp [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.space_info], r15
-    jne .life_step_state
-    mov rdx, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.stack_page_count]
-    cmp [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_page_count], rdx
-    jne .life_step_state
-    mov rdx, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.cpu_local_page_count]
-    cmp [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_page_count], rdx
-    jne .life_step_state
-    ; A MAP retry may observe any consistent partial prefix. Counters may
-    ; never exceed their extents, ledgered pages may never exceed committed
-    ; pages, and an optional pending tuple must name a known extent kind.
-    mov rax, [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_mapped_count]
-    cmp rax, [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_page_count]
-    ja .life_step_state
-    mov rdx, [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_ledgered_count]
-    cmp rdx, rax
-    ja .life_step_state
-    mov rax, [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_mapped_count]
-    cmp rax, [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_page_count]
-    ja .life_step_state
-    mov rdx, [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_ledgered_count]
-    cmp rdx, rax
-    ja .life_step_state
-    cmp dword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_kind], AP_TRAMPOLINE_MAP_TXN_PENDING_CPU_LOCAL
-    ja .life_step_state
-.life_step_check_rollback_map_journal:
-    cmp dword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.flags], AP_TRAMPOLINE_MAP_TXN_FLAG_VALID
-    jne .life_step_state
-    cmp rax, [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.generation]
-    jne .life_step_state
-    cmp [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.resource_record], r12
-    jne .life_step_state
-    cmp [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.space_info], r15
-    jne .life_step_state
-    mov rdx, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.stack_page_count]
-    cmp [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_page_count], rdx
-    jne .life_step_state
-    mov rdx, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.cpu_local_page_count]
-    cmp [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_page_count], rdx
-    jne .life_step_state
-    mov rax, [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_mapped_count]
-    cmp rax, [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_page_count]
-    ja .life_step_state
-    cmp rax, [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_ledgered_count]
-    jne .life_step_state
-    mov rax, [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_mapped_count]
-    cmp rax, [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_page_count]
-    ja .life_step_state
-    cmp rax, [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_ledgered_count]
-    jne .life_step_state
-    cmp dword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_kind], AP_TRAMPOLINE_MAP_TXN_PENDING_NONE
-    jne .life_step_state
-    cmp qword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_virtual_address], 0
-    jne .life_step_state
-    cmp qword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_physical_address], 0
-    jne .life_step_state
-    cmp qword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.rollback_error], 0
-    je .life_step_state
-    cmp dword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.reserved], 0
-    jne .life_step_state
+    ; Rust validates the launch bindings and map transaction state machine.
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    mov rcx, r14
+    mov r8, r15
+    mov r9d, [rsp + 72]
+    call ap_trampoline_resources_lifecycle_validate_map_transaction
+    test eax, eax
+    jz .life_step_map_journal_valid
+    jmp .life_step_state
 .life_step_map_journal_valid:
     mov eax, [rsp + 72]
     cmp eax, AP_TRAMPOLINE_LIFECYCLE_STATE_RELEASE_CPU_LOCAL

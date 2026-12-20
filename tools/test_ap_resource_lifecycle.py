@@ -336,6 +336,27 @@ class LifecycleSourceContractTests(unittest.TestCase):
 
 
 
+
+    def test_lifecycle_map_journal_gate_is_owned_by_rust(self):
+        self.assertIn("EXTERN ap_trampoline_resources_lifecycle_validate_map_transaction", ASM)
+        self.assertIn("call ap_trampoline_resources_lifecycle_validate_map_transaction", ASM)
+        self.assertNotIn(".life_step_check_empty_map_journal:", ASM)
+        self.assertNotIn(".life_step_check_rollback_map_journal:", ASM)
+        self.assertIn('pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_validate_map_transaction', LIFECYCLE_RUST)
+        journal = LIFECYCLE_RUST.split("pub unsafe fn validate_step_map_transaction", 1)[1].split(
+            "/// Advance one successful lifecycle callback", 1
+        )[0]
+        for token in (
+            "TXN_ROLLBACK_REQUIRED", "TXN_LEDGERED", "TXN_PENDING_CPU_LOCAL",
+            "txn::STACK_MAPPED", "txn::STACK_LEDGERED",
+            "txn::CPU_LOCAL_MAPPED", "txn::CPU_LOCAL_LEDGERED",
+            "txn::PENDING_VIRTUAL", "txn::PENDING_PHYSICAL",
+            "txn::ERRORS + 4", "life::LAUNCH_GENERATION",
+        ):
+            self.assertIn(token, journal)
+        self.assertIn("lifecycle_map_journal_gate_accepts_empty_partial_rollback_and_ledgered_states", LIFECYCLE_RUST)
+        self.assertIn("lifecycle_map_journal_gate_rejects_extent_identity_and_pointer_corruption", LIFECYCLE_RUST)
+
     def test_lifecycle_step_entry_gate_is_owned_by_rust(self):
         self.assertIn("EXTERN ap_trampoline_resources_lifecycle_validate_step", ASM)
         self.assertIn("call ap_trampoline_resources_lifecycle_validate_step", ASM)
