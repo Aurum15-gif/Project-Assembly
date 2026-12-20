@@ -140,33 +140,69 @@ pub unsafe extern "sysv64" fn boot_map_estimate_tables(
         core::slice::from_raw_parts(ranges as *const BootMapRange, count as usize)
     };
 
-    let mut previous = [0u64; 4];
+    let mut previous_2m = 0u64;
+    let mut previous_1g = 0u64;
+    let mut previous_512g = 0u64;
+    let mut previous_256t = 0u64;
     let mut valid = 0u32;
     let mut total = 0u64;
     for row in rows {
         let Some(end) = row.base.checked_add(row.length) else {
             return BOOT_MAP_ERROR_OVERFLOW;
         };
-        let shifts = [21u32, 30, 39, 48];
-        let levels = if plan.level_count == 5 { 4 } else { 3 };
-        for index in 0..levels {
-            let bit = 1u32 << index;
-            let result = boot_map_bucket_delta(
-                row.base,
-                end,
-                shifts[index],
-                previous[index],
-                u32::from(valid & bit != 0),
+
+        let delta_2m = boot_map_bucket_delta(
+            row.base, end, 21, previous_2m, u32::from(valid & (1 << 0) != 0),
+        );
+        if delta_2m.count == u64::MAX {
+            return BOOT_MAP_ERROR_OVERFLOW;
+        }
+        let Some(next_total) = total.checked_add(delta_2m.count) else {
+            return BOOT_MAP_ERROR_OVERFLOW;
+        };
+        total = next_total;
+        previous_2m = delta_2m.last_bucket;
+        valid |= 1 << 0;
+
+        let delta_1g = boot_map_bucket_delta(
+            row.base, end, 30, previous_1g, u32::from(valid & (1 << 1) != 0),
+        );
+        if delta_1g.count == u64::MAX {
+            return BOOT_MAP_ERROR_OVERFLOW;
+        }
+        let Some(next_total) = total.checked_add(delta_1g.count) else {
+            return BOOT_MAP_ERROR_OVERFLOW;
+        };
+        total = next_total;
+        previous_1g = delta_1g.last_bucket;
+        valid |= 1 << 1;
+
+        let delta_512g = boot_map_bucket_delta(
+            row.base, end, 39, previous_512g, u32::from(valid & (1 << 2) != 0),
+        );
+        if delta_512g.count == u64::MAX {
+            return BOOT_MAP_ERROR_OVERFLOW;
+        }
+        let Some(next_total) = total.checked_add(delta_512g.count) else {
+            return BOOT_MAP_ERROR_OVERFLOW;
+        };
+        total = next_total;
+        previous_512g = delta_512g.last_bucket;
+        valid |= 1 << 2;
+
+        if plan.level_count == 5 {
+            let delta_256t = boot_map_bucket_delta(
+                row.base, end, 48, previous_256t, u32::from(valid & (1 << 3) != 0),
             );
-            if result.count == u64::MAX {
+            if delta_256t.count == u64::MAX {
                 return BOOT_MAP_ERROR_OVERFLOW;
             }
-            let Some(next_total) = total.checked_add(result.count) else {
+            let Some(next_total) = total.checked_add(delta_256t.count) else {
                 return BOOT_MAP_ERROR_OVERFLOW;
             };
             total = next_total;
-            previous[index] = result.last_bucket;
-            valid |= bit;
+            previous_256t = delta_256t.last_bucket;
+            valid |= 1 << 3;
         }
     }
 
@@ -212,28 +248,39 @@ pub unsafe extern "sysv64" fn boot_map_normalize_ranges(
         return BOOT_MAP_ERROR_OVERFLOW;
     }
     // SAFETY: The caller guarantees at least count writable, initialized
-    // records in a storage region disjoint from the plan record.
-    let rows = unsafe {
-        core::slice::from_raw_parts_mut(ranges as *mut BootMapRange, count as usize)
-    };
+    // records in a storage region disjoint from the plan record. Raw pointer
+    // access below stays within this validated prefix and avoids kernel panic
+    // paths from bounds-checked indexing.
+    let rows = ranges as *mut BootMapRange;
 
     // Stable insertion sort by identity-mapped base address.
-    for index in 1..rows.len() {
-        let current = rows[index];
+    for index in 1..count as usize {
+        // SAFETY: index is strictly below count, which is bounded by the
+        // caller-provided writable record prefix.
+        let current = unsafe { rows.add(index).read() };
         let mut insert = index;
-        while insert > 0 && rows[insert - 1].base > current.base {
-            rows[insert] = rows[insert - 1];
+        while insert > 0 {
+            // SAFETY: insert is nonzero and at most index, so insert - 1 is
+            // within the validated range prefix.
+            let previous = unsafe { rows.add(insert - 1).read() };
+            if previous.base <= current.base {
+                break;
+            }
+            // SAFETY: insert is below count and the prior row was initialized.
+            unsafe { rows.add(insert).write(previous) };
             insert -= 1;
         }
-        rows[insert] = current;
+        // SAFETY: insert is within the validated range prefix.
+        unsafe { rows.add(insert).write(current) };
     }
 
     // Merge overlaps and same-policy adjacency in-place.
     let mut output = 0usize;
     let mut input = 1usize;
     while input < count as usize {
-        let previous = rows[output];
-        let current = rows[input];
+        // SAFETY: output < input < count, so both rows are in the prefix.
+        let previous = unsafe { rows.add(output).read() };
+        let current = unsafe { rows.add(input).read() };
         let Some(previous_end) = previous.base.checked_add(previous.length) else {
             return BOOT_MAP_ERROR_OVERFLOW;
         };
@@ -246,13 +293,15 @@ pub unsafe extern "sysv64" fn boot_map_normalize_ranges(
                 return BOOT_MAP_ERROR_OVERLAP;
             }
             if current_end > previous_end {
-                rows[output].length = current_end - previous.base;
+                // SAFETY: output is within the validated prefix.
+                unsafe { (*rows.add(output)).length = current_end - previous.base };
             }
         } else if current.base == previous_end
             && previous.map_flags == current.map_flags
             && previous.owner_id == current.owner_id
         {
-            rows[output].length = current_end - previous.base;
+            // SAFETY: output is within the validated prefix.
+            unsafe { (*rows.add(output)).length = current_end - previous.base };
         } else {
             output = input;
             input += 1;
@@ -260,8 +309,11 @@ pub unsafe extern "sysv64" fn boot_map_normalize_ranges(
         }
 
         // Delete the merged input row while keeping the next input at input.
-        for index in input..(count as usize - 1) {
-            rows[index] = rows[index + 1];
+        let remaining = count as usize - input - 1;
+        if remaining != 0 {
+            // SAFETY: source and destination are initialized overlapping
+            // portions of the same validated range prefix.
+            unsafe { core::ptr::copy(rows.add(input + 1), rows.add(input), remaining) };
         }
         count -= 1;
     }
@@ -274,7 +326,10 @@ pub unsafe extern "sysv64" fn boot_map_normalize_ranges(
     plan.acpi_pages = 0;
     plan.framebuffer_pages = 0;
 
-    for row in rows.iter().take(count as usize) {
+    for index in 0..count as usize {
+        // SAFETY: index is below the compacted count, which never exceeds the
+        // original validated writable record prefix.
+        let row = unsafe { rows.add(index).read() };
         if row.length == 0 || row.length & (PAGE_SIZE - 1) != 0 {
             return BOOT_MAP_ERROR_PLAN;
         }
@@ -490,29 +545,21 @@ const INVALID_MAP_FLAGS: u32 =
     (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5);
 
 #[cfg(test)]
-#[no_mangle]
-static mut boot_map_descriptor_diag_requested_base: u64 = 0;
+static mut TEST_BOOT_MAP_DIAG_REQUESTED_BASE: u64 = 0;
 #[cfg(test)]
-#[no_mangle]
-static mut boot_map_descriptor_diag_requested_length: u64 = 0;
+static mut TEST_BOOT_MAP_DIAG_REQUESTED_LENGTH: u64 = 0;
 #[cfg(test)]
-#[no_mangle]
-static mut boot_map_descriptor_diag_requested_type: u32 = 0;
+static mut TEST_BOOT_MAP_DIAG_REQUESTED_TYPE: u32 = 0;
 #[cfg(test)]
-#[no_mangle]
-static mut boot_map_descriptor_diag_overlap_count: u32 = 0;
+static mut TEST_BOOT_MAP_DIAG_OVERLAP_COUNT: u32 = 0;
 #[cfg(test)]
-#[no_mangle]
-static mut boot_map_descriptor_diag_type: u32 = 0;
+static mut TEST_BOOT_MAP_DIAG_TYPE: u32 = 0;
 #[cfg(test)]
-#[no_mangle]
-static mut boot_map_descriptor_diag_base: u64 = 0;
+static mut TEST_BOOT_MAP_DIAG_BASE: u64 = 0;
 #[cfg(test)]
-#[no_mangle]
-static mut boot_map_descriptor_diag_length: u64 = 0;
+static mut TEST_BOOT_MAP_DIAG_LENGTH: u64 = 0;
 #[cfg(test)]
-#[no_mangle]
-static mut boot_map_descriptor_diag_flags: u32 = 0;
+static mut TEST_BOOT_MAP_DIAG_FLAGS: u32 = 0;
 
 #[cfg(not(test))]
 unsafe extern "sysv64" {
@@ -524,17 +571,17 @@ unsafe extern "sysv64" {
 fn reset_diagnostics(requested_base: u64, requested_length: u64, requested_type: u32) {
     // SAFETY: Unit tests serialize all access to the diagnostic snapshot.
     unsafe {
-        core::ptr::addr_of_mut!(boot_map_descriptor_diag_requested_base)
+        core::ptr::addr_of_mut!(TEST_BOOT_MAP_DIAG_REQUESTED_BASE)
             .write_volatile(requested_base);
-        core::ptr::addr_of_mut!(boot_map_descriptor_diag_requested_length)
+        core::ptr::addr_of_mut!(TEST_BOOT_MAP_DIAG_REQUESTED_LENGTH)
             .write_volatile(requested_length);
-        core::ptr::addr_of_mut!(boot_map_descriptor_diag_requested_type)
+        core::ptr::addr_of_mut!(TEST_BOOT_MAP_DIAG_REQUESTED_TYPE)
             .write_volatile(requested_type);
-        core::ptr::addr_of_mut!(boot_map_descriptor_diag_overlap_count).write_volatile(0);
-        core::ptr::addr_of_mut!(boot_map_descriptor_diag_type).write_volatile(0);
-        core::ptr::addr_of_mut!(boot_map_descriptor_diag_base).write_volatile(0);
-        core::ptr::addr_of_mut!(boot_map_descriptor_diag_length).write_volatile(0);
-        core::ptr::addr_of_mut!(boot_map_descriptor_diag_flags).write_volatile(0);
+        core::ptr::addr_of_mut!(TEST_BOOT_MAP_DIAG_OVERLAP_COUNT).write_volatile(0);
+        core::ptr::addr_of_mut!(TEST_BOOT_MAP_DIAG_TYPE).write_volatile(0);
+        core::ptr::addr_of_mut!(TEST_BOOT_MAP_DIAG_BASE).write_volatile(0);
+        core::ptr::addr_of_mut!(TEST_BOOT_MAP_DIAG_LENGTH).write_volatile(0);
+        core::ptr::addr_of_mut!(TEST_BOOT_MAP_DIAG_FLAGS).write_volatile(0);
     }
 }
 
@@ -548,11 +595,11 @@ fn reset_diagnostics(requested_base: u64, requested_length: u64, requested_type:
 fn record_overlap(range: MemoryRange, count: u32) {
     // SAFETY: Unit tests serialize all access to the diagnostic snapshot.
     unsafe {
-        core::ptr::addr_of_mut!(boot_map_descriptor_diag_overlap_count).write_volatile(count);
-        core::ptr::addr_of_mut!(boot_map_descriptor_diag_type).write_volatile(range.kind);
-        core::ptr::addr_of_mut!(boot_map_descriptor_diag_base).write_volatile(range.base);
-        core::ptr::addr_of_mut!(boot_map_descriptor_diag_length).write_volatile(range.length);
-        core::ptr::addr_of_mut!(boot_map_descriptor_diag_flags).write_volatile(range.flags);
+        core::ptr::addr_of_mut!(TEST_BOOT_MAP_DIAG_OVERLAP_COUNT).write_volatile(count);
+        core::ptr::addr_of_mut!(TEST_BOOT_MAP_DIAG_TYPE).write_volatile(range.kind);
+        core::ptr::addr_of_mut!(TEST_BOOT_MAP_DIAG_BASE).write_volatile(range.base);
+        core::ptr::addr_of_mut!(TEST_BOOT_MAP_DIAG_LENGTH).write_volatile(range.length);
+        core::ptr::addr_of_mut!(TEST_BOOT_MAP_DIAG_FLAGS).write_volatile(range.flags);
     }
 }
 
@@ -1188,35 +1235,35 @@ mod tests {
         // SAFETY: The test owns and serializes all diagnostic-cell accesses.
         unsafe {
             assert_eq!(
-                read_diagnostic(core::ptr::addr_of!(boot_map_descriptor_diag_requested_base)),
+                read_diagnostic(core::ptr::addr_of!(TEST_BOOT_MAP_DIAG_REQUESTED_BASE)),
                 0x2000
             );
             assert_eq!(
-                read_diagnostic(core::ptr::addr_of!(boot_map_descriptor_diag_requested_length)),
+                read_diagnostic(core::ptr::addr_of!(TEST_BOOT_MAP_DIAG_REQUESTED_LENGTH)),
                 0x1000
             );
             assert_eq!(
-                read_diagnostic(core::ptr::addr_of!(boot_map_descriptor_diag_requested_type)),
+                read_diagnostic(core::ptr::addr_of!(TEST_BOOT_MAP_DIAG_REQUESTED_TYPE)),
                 2
             );
             assert_eq!(
-                read_diagnostic(core::ptr::addr_of!(boot_map_descriptor_diag_overlap_count)),
+                read_diagnostic(core::ptr::addr_of!(TEST_BOOT_MAP_DIAG_OVERLAP_COUNT)),
                 2
             );
             assert_eq!(
-                read_diagnostic(core::ptr::addr_of!(boot_map_descriptor_diag_type)),
+                read_diagnostic(core::ptr::addr_of!(TEST_BOOT_MAP_DIAG_TYPE)),
                 2
             );
             assert_eq!(
-                read_diagnostic(core::ptr::addr_of!(boot_map_descriptor_diag_base)),
+                read_diagnostic(core::ptr::addr_of!(TEST_BOOT_MAP_DIAG_BASE)),
                 0x2000
             );
             assert_eq!(
-                read_diagnostic(core::ptr::addr_of!(boot_map_descriptor_diag_length)),
+                read_diagnostic(core::ptr::addr_of!(TEST_BOOT_MAP_DIAG_LENGTH)),
                 0x2000
             );
             assert_eq!(
-                read_diagnostic(core::ptr::addr_of!(boot_map_descriptor_diag_flags)),
+                read_diagnostic(core::ptr::addr_of!(TEST_BOOT_MAP_DIAG_FLAGS)),
                 MEMORY_RANGE_FLAG_VALID
             );
         }
@@ -1236,15 +1283,15 @@ mod tests {
         // SAFETY: The test owns and serializes all diagnostic-cell accesses.
         unsafe {
             assert_eq!(
-                read_diagnostic(core::ptr::addr_of!(boot_map_descriptor_diag_overlap_count)),
+                read_diagnostic(core::ptr::addr_of!(TEST_BOOT_MAP_DIAG_OVERLAP_COUNT)),
                 0
             );
             assert_eq!(
-                read_diagnostic(core::ptr::addr_of!(boot_map_descriptor_diag_type)),
+                read_diagnostic(core::ptr::addr_of!(TEST_BOOT_MAP_DIAG_TYPE)),
                 0
             );
             assert_eq!(
-                read_diagnostic(core::ptr::addr_of!(boot_map_descriptor_diag_requested_type)),
+                read_diagnostic(core::ptr::addr_of!(TEST_BOOT_MAP_DIAG_REQUESTED_TYPE)),
                 2
             );
         }
@@ -1264,7 +1311,7 @@ mod tests {
         // SAFETY: The test owns and serializes the diagnostic-cell read.
         unsafe {
             assert_eq!(
-                read_diagnostic(core::ptr::addr_of!(boot_map_descriptor_diag_requested_type)),
+                read_diagnostic(core::ptr::addr_of!(TEST_BOOT_MAP_DIAG_REQUESTED_TYPE)),
                 2
             );
         }
