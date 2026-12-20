@@ -94,3 +94,48 @@ pub struct ProcessLayout {
 }
 
 const _: () = assert!(core::mem::size_of::<ProcessLayout>() == 56);
+
+pub const ET_EXEC: u32 = 2;
+pub const PF_X: u32 = 1;
+pub const EHDR_SIZE: u64 = 64;
+pub const MAX_USER_PAGES: u64 = 65536;
+pub const PAGE_PLAN_FLAG_VALID: u32 = 1;
+pub const PAGE_MAP_USER: u32 = 1 << 0;
+pub const PAGE_MAP_WRITE: u32 = 1 << 1;
+pub const PAGE_MAP_NX: u32 = 1 << 2;
+
+/// `ELF64_PAGE_SEGMENT`: one `PT_LOAD` as whole 4-KiB user pages, keeping
+/// its byte extents for the zero-then-copy loader.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PageSegment {
+    pub virtual_page_base: u64,
+    pub page_count: u64,
+    pub file_offset: u64,
+    pub file_size: u64,
+    pub virtual_address: u64,
+    pub memory_size: u64,
+    pub first_page_offset: u32,
+    pub map_flags: u32,
+    /// Index into the backing source table; zero is the main executable.
+    pub source_index: u32,
+    pub reserved: u32,
+}
+
+/// `ELF64_PAGE_PLAN`. Kernel page plans are 16-byte aligned.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PagePlan {
+    pub image_size: u64,
+    pub entry_point: u64,
+    pub total_page_count: u64,
+    pub segment_count: u32,
+    pub flags: u32,
+    pub reserved: u64,
+    pub reserved2: u64,
+    pub segments: [PageSegment; MAX_LOAD_SEGMENTS],
+}
+
+const _: () = assert!(core::mem::size_of::<PageSegment>() == 64);
+const _: () = assert!(core::mem::offset_of!(PagePlan, segments) == 48);
+const _: () = assert!(core::mem::size_of::<PagePlan>() == 48 + 16 * 64);
