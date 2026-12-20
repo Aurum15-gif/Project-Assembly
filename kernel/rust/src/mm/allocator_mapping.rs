@@ -166,12 +166,185 @@ pub unsafe extern "sysv64" fn page_allocator_mapping_resolve_writable_alias(
     physical
 }
 
+
+
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct DirectAliasContext {
+    active_paging_info: u64,
+    direct_map_context: u64,
+    cache_policy_info: u64,
+    flags: u32,
+    reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct DirectMapResolverContext {
+    plan_info: u64,
+    install_info: u64,
+    flags: u32,
+    reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct DirectMapInstallHead {
+    flags: u32,
+    last_error: u32,
+    root_physical: u64,
+}
+
+const DIRECT_ALIAS_CONTEXT_VALID: u32 = 1;
+const DIRECT_RESOLVER_CONTEXT_VALID: u32 = 1;
+const INSTALL_FLAG_VALID: u32 = 1 << 0;
+const INSTALL_FLAG_BUILT_INACTIVE: u32 = 1 << 3;
+const INSTALL_FLAG_FAILED: u32 = 1 << 4;
+const INSTALL_FLAG_PARTIAL: u32 = 1 << 5;
+const _: () = {
+    assert!(core::mem::size_of::<DirectAliasContext>() == 32);
+    assert!(core::mem::size_of::<DirectMapResolverContext>() == 24);
+    assert!(core::mem::size_of::<DirectMapInstallHead>() == 16);
+};
+
 extern "sysv64" {
-    fn page_allocator_mapping_resolve_direct_alias(
-        page: u64,
-        page_count: u64,
-        context: u64,
-    ) -> u64;
+    fn direct_map_plan_address(
+        info: u64,
+        physical: u64,
+        length: u64,
+        output_alias: *mut u64,
+    ) -> u32;
+    fn direct_map_resolve_table(page: u64, context: u64) -> u64;
+}
+
+/// Resolve a physical extent through the installed high-half direct map.
+///
+/// The plan must cover the complete extent, the install record must describe
+/// a successful inactive build for the currently active root, and the live
+/// page-table walk must prove supervisor RW+NX with effective WB cache policy.
+///
+/// RDI=physical base, RSI=page count, RDX=PAGE_ALLOCATOR_DIRECT_ALIAS_CONTEXT *
+/// -> RAX=direct-map alias or zero.
+///
+/// # Safety
+/// The context and all referenced paging, direct-map, install and cache-policy
+/// records must remain resident and stable. The active CR3 must continue to
+/// reference the root recorded by the successful direct-map installation.
+#[no_mangle]
+pub unsafe extern "sysv64" fn page_allocator_mapping_resolve_direct_alias(
+    physical: u64,
+    page_count: u64,
+    context: u64,
+) -> u64 {
+    if physical & (PAGE_SIZE - 1) != 0
+        || page_count == 0
+        || page_count >> 52 != 0
+        || !readable_record(context, core::mem::size_of::<DirectAliasContext>(), 8)
+    {
+        return 0;
+    }
+    let Some(length) = page_count.checked_mul(PAGE_SIZE) else {
+        return 0;
+    };
+    if physical.checked_add(length).is_none() {
+        return 0;
+    }
+    // SAFETY: the ABI requires the aligned context record to be readable.
+    let alias_context = unsafe { core::ptr::read(context as *const DirectAliasContext) };
+    if alias_context.flags != DIRECT_ALIAS_CONTEXT_VALID
+        || alias_context.reserved != 0
+        || !readable_record(
+            alias_context.active_paging_info,
+            core::mem::size_of::<AliasPagingInfo>(),
+            8,
+        )
+    {
+        return 0;
+    }
+    // SAFETY: validated active-root record; caller pins its backing storage.
+    let paging = unsafe {
+        core::ptr::read(alias_context.active_paging_info as *const AliasPagingInfo)
+    };
+    if paging.flags == 0
+        || paging.flags & PAGING_FLAG_VALID == 0
+        || (paging.virtual_address_bits != 48 && paging.virtual_address_bits != 57)
+        || !readable_record(
+            alias_context.direct_map_context,
+            core::mem::size_of::<DirectMapResolverContext>(),
+            8,
+        )
+    {
+        return 0;
+    }
+    // SAFETY: validated resolver context.
+    let direct = unsafe {
+        core::ptr::read(alias_context.direct_map_context as *const DirectMapResolverContext)
+    };
+    if direct.flags != DIRECT_RESOLVER_CONTEXT_VALID
+        || direct.reserved != 0
+        || !readable_record(direct.plan_info, 72, 8)
+        || !readable_record(direct.install_info, 88, 8)
+    {
+        return 0;
+    }
+    // SAFETY: the install record is resident for the complete resolver call.
+    let install = unsafe {
+        core::ptr::read(direct.install_info as *const DirectMapInstallHead)
+    };
+    if install.flags & (INSTALL_FLAG_VALID | INSTALL_FLAG_BUILT_INACTIVE)
+        != (INSTALL_FLAG_VALID | INSTALL_FLAG_BUILT_INACTIVE)
+        || install.flags & (INSTALL_FLAG_FAILED | INSTALL_FLAG_PARTIAL) != 0
+        || install.root_physical != paging.root_physical
+    {
+        return 0;
+    }
+
+    let mut direct_alias = 0u64;
+    // SAFETY: the plan record is caller-pinned and the output is a live local.
+    if unsafe {
+        direct_map_plan_address(
+            direct.plan_info,
+            physical,
+            length,
+            &mut direct_alias,
+        )
+    } != 0
+        || direct_alias == 0
+        || direct_alias & (PAGE_SIZE - 1) != 0
+    {
+        return 0;
+    }
+
+    let mut result = WalkResult::default();
+    // SAFETY: the active paging record and installed direct-map resolver stay stable.
+    if unsafe {
+        paging_walk_virtual(
+            alias_context.active_paging_info,
+            direct_alias,
+            direct_map_resolve_table as usize as u64,
+            alias_context.direct_map_context,
+            &mut result,
+        )
+    } != 0
+        || result.physical_address != physical
+        || result.effective_flags & (
+            PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE | PAGING_RESULT_NO_EXECUTE
+        ) != (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE | PAGING_RESULT_NO_EXECUTE)
+        || result.effective_flags & PAGING_RESULT_USER != 0
+        || !readable_record(alias_context.cache_policy_info, 152, 8)
+    {
+        return 0;
+    }
+
+    // SAFETY: the policy snapshot is caller-pinned for the complete byte range.
+    if unsafe {
+        cache_policy_range_is_wb(alias_context.cache_policy_info, physical, length)
+    } != 0
+    {
+        return 0;
+    }
+    direct_alias
 }
 
 /// Resolve exactly one page through the shared direct-map alias validator.
