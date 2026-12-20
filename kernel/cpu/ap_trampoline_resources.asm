@@ -63,6 +63,7 @@ EXTERN ap_trampoline_resources_lifecycle_apply_callback_result
 EXTERN ap_trampoline_resources_lifecycle_capture_step_journal
 EXTERN ap_trampoline_resources_lifecycle_verify_step_journal
 EXTERN ap_trampoline_resources_lifecycle_verify_step_post_identity
+EXTERN ap_trampoline_resources_lifecycle_verify_step_success_postconditions
 EXTERN paging_space_unmap_page
 EXTERN paging_root_set_retire_inactive
 EXTERN paging_root_set_finalize_retired
@@ -1427,159 +1428,17 @@ ap_trampoline_resources_lifecycle_step:
     jmp .life_step_callback_fatal
 
 .life_step_callback_success:
-    cmp dword [rsp + 12], 0
-    jne .life_step_callback_fatal
-    ; Every operation after MAP must preserve the fully ledgered transaction.
-    ; ALLOCATE must leave the fresh map journal untouched; MAP has its own
-    ; stronger postcondition below because it creates the journal.
-    cmp dword [rsp + 72], AP_TRAMPOLINE_LIFECYCLE_STATE_ALLOCATE
-    je .life_step_post_map_empty
-    cmp dword [rsp + 72], AP_TRAMPOLINE_LIFECYCLE_STATE_MAP
-    je .life_step_post_map_dispatch
-    cmp dword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_LEDGERED
-    jne .life_step_callback_fatal
-    cmp dword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.flags], AP_TRAMPOLINE_MAP_TXN_FLAG_VALID
-    jne .life_step_callback_fatal
-    cmp dword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.reserved], 0
-    jne .life_step_callback_fatal
-    cmp [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.resource_record], r12
-    jne .life_step_callback_fatal
-    cmp [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.space_info], r15
-    jne .life_step_callback_fatal
-    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.launch_generation]
-    cmp [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.generation], rax
-    jne .life_step_callback_fatal
-    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.stack_page_count]
-    cmp [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_page_count], rax
-    jne .life_step_callback_fatal
-    cmp [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_mapped_count], rax
-    jne .life_step_callback_fatal
-    cmp [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_ledgered_count], rax
-    jne .life_step_callback_fatal
-    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.cpu_local_page_count]
-    cmp [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_page_count], rax
-    jne .life_step_callback_fatal
-    cmp [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_mapped_count], rax
-    jne .life_step_callback_fatal
-    cmp [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_ledgered_count], rax
-    jne .life_step_callback_fatal
-    cmp dword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_kind], AP_TRAMPOLINE_MAP_TXN_PENDING_NONE
-    jne .life_step_callback_fatal
-    cmp qword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_virtual_address], 0
-    jne .life_step_callback_fatal
-    cmp qword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_physical_address], 0
-    jne .life_step_callback_fatal
-    cmp qword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.last_error], 0
-    jne .life_step_callback_fatal
-    jmp .life_step_post_map_dispatch
-.life_step_post_map_empty:
-    cmp dword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_EMPTY
-    jne .life_step_callback_fatal
-    cmp dword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.flags], 0
-    jne .life_step_callback_fatal
-    cmp qword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.generation], 0
-    jne .life_step_callback_fatal
-    lea rdi, [r14 + 8]
-    mov ecx, (AP_TRAMPOLINE_MAP_TRANSACTION_size - 8) / 8
-.life_step_post_map_empty_loop:
-    cmp qword [rdi], 0
-    jne .life_step_callback_fatal
-    add rdi, 8
-    dec ecx
-    jnz .life_step_post_map_empty_loop
-.life_step_post_map_dispatch:
-    ; Verify the side effect's key durable postconditions before changing phase.
-    cmp dword [rsp + 72], AP_TRAMPOLINE_LIFECYCLE_STATE_ALLOCATE
-    jne .life_step_check_map
-    cmp dword [r12 + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_READY
-    jne .life_step_callback_fatal
-    mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count]
-    cmp rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.stack_page_count]
-    jne .life_step_callback_fatal
-    mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count]
-    cmp rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.cpu_local_page_count]
-    jne .life_step_callback_fatal
-    cmp qword [r12 + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_generation], 0
-    je .life_step_callback_fatal
-    cmp qword [r12 + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base], 0
-    je .life_step_callback_fatal
-    cmp qword [r12 + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base], 0
-    je .life_step_callback_fatal
-    jmp .life_step_advance
-.life_step_check_map:
-    cmp dword [rsp + 72], AP_TRAMPOLINE_LIFECYCLE_STATE_MAP
-    jne .life_step_check_bind
-    cmp dword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_LEDGERED
-    jne .life_step_callback_fatal
-    cmp dword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.flags], AP_TRAMPOLINE_MAP_TXN_FLAG_VALID
-    jne .life_step_callback_fatal
-    cmp [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.resource_record], r12
-    jne .life_step_callback_fatal
-    cmp [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.space_info], r15
-    jne .life_step_callback_fatal
-    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.launch_generation]
-    cmp [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.generation], rax
-    jne .life_step_callback_fatal
-    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.stack_page_count]
-    cmp [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_page_count], rax
-    jne .life_step_callback_fatal
-    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.cpu_local_page_count]
-    cmp [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_page_count], rax
-    jne .life_step_callback_fatal
-    mov rax, [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_mapped_count]
-    cmp rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.stack_page_count]
-    jne .life_step_callback_fatal
-    cmp rax, [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_ledgered_count]
-    jne .life_step_callback_fatal
-    mov rax, [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_mapped_count]
-    cmp rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.cpu_local_page_count]
-    jne .life_step_callback_fatal
-    cmp rax, [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_ledgered_count]
-    jne .life_step_callback_fatal
-    cmp dword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_kind], AP_TRAMPOLINE_MAP_TXN_PENDING_NONE
-    jne .life_step_callback_fatal
-    cmp qword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_virtual_address], 0
-    jne .life_step_callback_fatal
-    cmp qword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_physical_address], 0
-    jne .life_step_callback_fatal
-    cmp qword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.last_error], 0
-    jne .life_step_callback_fatal
-    cmp dword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.reserved], 0
-    jne .life_step_callback_fatal
-    jmp .life_step_advance
-.life_step_check_bind:
-    cmp dword [rsp + 72], AP_TRAMPOLINE_LIFECYCLE_STATE_BIND
-    jne .life_step_check_initialize
-    cmp dword [r12 + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_READY
-    jne .life_step_callback_fatal
-    cmp dword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_LEDGERED
-    jne .life_step_callback_fatal
-    jmp .life_step_advance
-.life_step_check_initialize:
-    cmp dword [rsp + 72], AP_TRAMPOLINE_LIFECYCLE_STATE_INITIALIZE
-    jne .life_step_check_retire
-    cmp dword [r12 + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_READY
-    jne .life_step_callback_fatal
-    cmp dword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_LEDGERED
-    jne .life_step_callback_fatal
-    jmp .life_step_advance
-.life_step_check_retire:
-    cmp dword [rsp + 72], AP_TRAMPOLINE_LIFECYCLE_STATE_RETIRE_ROOT
-    jne .life_step_check_finalize
-    test dword [r15 + PAGING_SPACE_INFO.flags], PAGING_SPACE_FLAG_RETIRING
-    jz .life_step_callback_fatal
-    jmp .life_step_advance
-.life_step_check_finalize:
-    cmp dword [rsp + 72], AP_TRAMPOLINE_LIFECYCLE_STATE_FINALIZE_ROOT
-    jne .life_step_advance
-    cmp dword [r15 + PAGING_SPACE_INFO.flags], PAGING_SPACE_FLAG_DESTROYED
-    jne .life_step_callback_fatal
-    cmp qword [r15 + PAGING_SPACE_INFO.root_physical], 0
-    jne .life_step_callback_fatal
-    cmp dword [r15 + PAGING_SPACE_INFO.mapping_count], 0
-    jne .life_step_callback_fatal
-    cmp dword [r15 + PAGING_SPACE_INFO.table_page_release_failures], 0
-    jne .life_step_callback_fatal
+    ; Rust validates the callback's durable phase-specific side effects.
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    mov rcx, r14
+    mov r8, r15
+    mov r9d, [rsp + 72]
+    call ap_trampoline_resources_lifecycle_verify_step_success_postconditions
+    test eax, eax
+    jz .life_step_advance
+    jmp .life_step_callback_fatal
 
 .life_step_advance:
     ; Rust owns the monotonic bitmap, phase transitions and reverse unmap cursors.

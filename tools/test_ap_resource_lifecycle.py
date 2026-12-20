@@ -341,6 +341,29 @@ class LifecycleSourceContractTests(unittest.TestCase):
 
 
 
+
+    def test_lifecycle_success_postconditions_are_owned_by_rust(self):
+        self.assertIn("EXTERN ap_trampoline_resources_lifecycle_verify_step_success_postconditions", ASM)
+        self.assertIn("call ap_trampoline_resources_lifecycle_verify_step_success_postconditions", ASM)
+        self.assertNotIn(".life_step_post_map_empty:", ASM)
+        self.assertNotIn(".life_step_check_map:", ASM)
+        self.assertNotIn(".life_step_check_retire:", ASM)
+        self.assertIn('pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_verify_step_success_postconditions', LIFECYCLE_RUST)
+        post = LIFECYCLE_RUST.split("pub unsafe fn verify_step_success_postconditions", 1)[1].split(
+            "/// Verify callback-side object identity", 1
+        )[0]
+        for token in (
+            "TXN_EMPTY", "TXN_LEDGERED", "record::ALLOCATOR_GENERATION",
+            "record::STACK_BASE", "record::CPU_LOCAL_BASE",
+            "txn::STACK_MAPPED", "txn::STACK_LEDGERED",
+            "txn::CPU_LOCAL_MAPPED", "txn::CPU_LOCAL_LEDGERED",
+            "SPACE_FLAG_RETIRING", "SPACE_FLAG_DESTROYED",
+            "SPACE_TABLE_RELEASE_FAILURES",
+        ):
+            self.assertIn(token, post)
+        self.assertIn("lifecycle_success_postconditions_cover_allocate_map_bind_init_and_teardown", LIFECYCLE_RUST)
+        self.assertIn("lifecycle_success_postconditions_require_retiring_and_finalized_roots", LIFECYCLE_RUST)
+
     def test_lifecycle_post_callback_identity_is_owned_by_rust(self):
         self.assertIn("EXTERN ap_trampoline_resources_lifecycle_verify_step_post_identity", ASM)
         self.assertIn("call ap_trampoline_resources_lifecycle_verify_step_post_identity", ASM)
