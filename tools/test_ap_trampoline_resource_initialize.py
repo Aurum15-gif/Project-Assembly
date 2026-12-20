@@ -433,7 +433,19 @@ class APResourceInitializeSourceTests(unittest.TestCase):
             self.assertIn(test_name, INIT_RUST)
         alias_macro = ALLOC.split("%macro RI_ALIAS_DISJOINT_MAIN 2", 1)[1].split("%endmacro", 1)[0]
         array_macro = ALLOC.split("%macro RI_ARRAY_DISJOINT_MAIN 2", 1)[1].split("%endmacro", 1)[0]
-        self.assertIn("RI_LOCAL_TARGET_INFO", alias_macro)
+        self.assertIn("call ap_trampoline_resources_init_validate_alias_disjoint", alias_macro)
+        alias_policy = INIT_RUST.split("pub fn alias_range_disjoint_from_protected", 1)[1].split(
+            "/// Validate one candidate alias", 1
+        )[0]
+        for token in ("candidate_base", "candidate_bytes", "protected.iter()", "ranges_disjoint"):
+            self.assertIn(token, alias_policy)
+        self.assertIn("ALIAS_INIT_FRAME_SIZE", INIT_RUST)
+        self.assertIn("alias_frame::TARGET_INFO", INIT_RUST)
+        self.assertIn("alias_frame::ORIGINAL_ACTIVE", INIT_RUST)
+        self.assertIn("alias_frame::CALL_STACK_BASE", INIT_RUST)
+        self.assertIn("alias_frame::ACCESS_RANGES", INIT_RUST)
+        self.assertIn("alias_frame::CACHE_RANGES", INIT_RUST)
+        self.assertIn("pub unsafe extern \"sysv64\" fn ap_trampoline_resources_init_validate_alias_disjoint", INIT_RUST)
         self.assertIn("RI_LOCAL_TARGET_INFO", array_macro)
         self.assertEqual(body.count("RI_REGISTRY_ROW_CHECK RI_LOCAL_"), 2)
         self.assertLess(body.index("RI_REGISTRY_ROW_CHECK RI_LOCAL_STACK_COUNT"), first_register)
@@ -468,7 +480,7 @@ class APResourceInitializeSourceTests(unittest.TestCase):
         body = ALLOC.split("ap_trampoline_resources_initialize:", 1)[1]
         for token in ("RI_LOCAL_CALL_STACK_BASE", "RI_LOCAL_FRAME_FREE_RANGES",
                       "RI_LOCAL_FRAME_OWNERS", "RI_LOCAL_SPACE_MAPPINGS",
-                      "RI_ALIAS_DISJOINT_MAIN", "paging_space_ranges_disjoint",
+                      "RI_ALIAS_DISJOINT_MAIN", "ap_trampoline_resources_init_validate_alias_disjoint",
                       "RI_LOCAL_LOCAL_EXTENT_BYTES"):
             self.assertIn(token, body)
         self.assertIn("RI_ALIAS_DISJOINT_MAIN RI_LOCAL_LOCAL_ALIAS, RI_LOCAL_LOCAL_EXTENT_BYTES", body)

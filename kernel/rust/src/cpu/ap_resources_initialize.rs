@@ -339,6 +339,156 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_derive_resource_exten
     0
 }
 
+
+
+const ALIAS_INIT_FRAME_SIZE: u64 = 448;
+const ALIAS_RESOURCE_RECORD_SIZE: u64 = 96;
+const ALIAS_REQUEST_SIZE: u64 = 128;
+const ALIAS_MAP_TRANSACTION_SIZE: u64 = 136;
+const ALIAS_INIT_CONTEXT_SIZE: u64 = 88;
+const ALIAS_PAGING_INFO_SIZE: u64 = 64;
+const ALIAS_CPU_INFO_SIZE: u64 = 64;
+const ALIAS_CACHE_INFO_SIZE: u64 = 152;
+const ALIAS_PAGE_ACCESS_INFO_SIZE: u64 = 40;
+const ALIAS_SPACE_INFO_SIZE: u64 = 64;
+const ALIAS_SPACE_CONTEXT_SIZE: u64 = 80;
+const ALIAS_PAGE_ALLOCATOR_INFO_SIZE: u64 = 72;
+
+mod alias_frame {
+    pub const ACTIVE_INFO: u64 = 80;
+    pub const CPU_INFO: u64 = 88;
+    pub const CACHE_INFO: u64 = 104;
+    pub const ACCESS_INFO: u64 = 112;
+    pub const SPACE_INFO: u64 = 120;
+    pub const SPACE_CONTEXT: u64 = 128;
+    pub const ACCESS_RANGES: u64 = 224;
+    pub const ACCESS_BYTES: u64 = 232;
+    pub const ORIGINAL_ACTIVE: u64 = 256;
+    pub const CACHE_RANGES: u64 = 280;
+    pub const CACHE_BYTES: u64 = 288;
+    pub const FREE_RANGES: u64 = 296;
+    pub const FREE_BYTES: u64 = 304;
+    pub const OWNERS: u64 = 312;
+    pub const OWNER_BYTES: u64 = 320;
+    pub const SPACE_MAPPINGS: u64 = 328;
+    pub const SPACE_MAP_BYTES: u64 = 336;
+    pub const CALL_STACK_BASE: u64 = 344;
+    pub const CALL_STACK_BYTES: u64 = 352;
+    pub const TARGET_INFO: u64 = 376;
+}
+
+/// Return true only for nonempty, non-wrapping, half-open disjoint ranges.
+fn ranges_disjoint(a: u64, a_bytes: u64, b: u64, b_bytes: u64) -> bool {
+    if a_bytes == 0 || b_bytes == 0 {
+        return false;
+    }
+    let Some(a_end) = a.checked_add(a_bytes) else {
+        return false;
+    };
+    let Some(b_end) = b.checked_add(b_bytes) else {
+        return false;
+    };
+    a_end <= b || b_end <= a
+}
+
+/// Check one candidate alias against every protected initializer object.
+///
+/// The iterator form is deliberately read-only and non-indexing so malformed
+/// frame metadata cannot introduce a Rust bounds-check panic.
+pub fn alias_range_disjoint_from_protected(
+    candidate_base: u64,
+    candidate_bytes: u64,
+    protected: &[(u64, u64)],
+) -> bool {
+    if candidate_bytes == 0 || candidate_base.checked_add(candidate_bytes).is_none() {
+        return false;
+    }
+    for &(base, bytes) in protected.iter() {
+        if !ranges_disjoint(candidate_base, candidate_bytes, base, bytes) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Validate one candidate alias against the initializer's complete protected
+/// object set, including the caller's declared stack and local scratch frame.
+///
+/// # Safety
+/// frame must point to the live initializer scratch frame. All pointer values
+/// and lengths stored there must remain stable for this synchronous check.
+#[no_mangle]
+pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_alias_disjoint(
+    candidate_base: u64,
+    candidate_bytes: u64,
+    frame: u64,
+    record: u64,
+    request: u64,
+    transaction: u64,
+    context: u64,
+    allocator: u64,
+) -> u32 {
+    if !valid_extent(frame, ALIAS_INIT_FRAME_SIZE, 16) {
+        return 0;
+    }
+
+    // SAFETY: the caller passed the live aligned frame; these volatile reads
+    // address fixed slots within the 448-byte frame validated above.
+    let protected = unsafe {
+        [
+            (record, ALIAS_RESOURCE_RECORD_SIZE),
+            (request, ALIAS_REQUEST_SIZE),
+            (transaction, ALIAS_MAP_TRANSACTION_SIZE),
+            (context, ALIAS_INIT_CONTEXT_SIZE),
+            (read_u64(frame + alias_frame::ACTIVE_INFO), ALIAS_PAGING_INFO_SIZE),
+            (read_u64(frame + alias_frame::CPU_INFO), ALIAS_CPU_INFO_SIZE),
+            (read_u64(frame + alias_frame::CACHE_INFO), ALIAS_CACHE_INFO_SIZE),
+            (read_u64(frame + alias_frame::ACCESS_INFO), ALIAS_PAGE_ACCESS_INFO_SIZE),
+            (read_u64(frame + alias_frame::SPACE_INFO), ALIAS_SPACE_INFO_SIZE),
+            (read_u64(frame + alias_frame::SPACE_CONTEXT), ALIAS_SPACE_CONTEXT_SIZE),
+            (read_u64(frame + alias_frame::TARGET_INFO), ALIAS_PAGING_INFO_SIZE),
+            (read_u64(frame + alias_frame::ORIGINAL_ACTIVE), ALIAS_PAGING_INFO_SIZE),
+            (allocator, ALIAS_PAGE_ALLOCATOR_INFO_SIZE),
+            (
+                read_u64(frame + alias_frame::FREE_RANGES),
+                read_u64(frame + alias_frame::FREE_BYTES),
+            ),
+            (
+                read_u64(frame + alias_frame::OWNERS),
+                read_u64(frame + alias_frame::OWNER_BYTES),
+            ),
+            (
+                read_u64(frame + alias_frame::SPACE_MAPPINGS),
+                read_u64(frame + alias_frame::SPACE_MAP_BYTES),
+            ),
+            (
+                read_u64(frame + alias_frame::CALL_STACK_BASE),
+                read_u64(frame + alias_frame::CALL_STACK_BYTES),
+            ),
+            (
+                read_u64(frame + alias_frame::ACCESS_RANGES),
+                read_u64(frame + alias_frame::ACCESS_BYTES),
+            ),
+            (frame, ALIAS_INIT_FRAME_SIZE),
+        ]
+    };
+    if !alias_range_disjoint_from_protected(candidate_base, candidate_bytes, &protected) {
+        return 0;
+    }
+
+    // The cache registry is optional only when its declared byte extent is zero.
+    let (cache_ranges, cache_bytes) = unsafe {
+        (
+            read_u64(frame + alias_frame::CACHE_RANGES),
+            read_u64(frame + alias_frame::CACHE_BYTES),
+        )
+    };
+    if cache_bytes != 0 && !ranges_disjoint(candidate_base, candidate_bytes, cache_ranges, cache_bytes) {
+        return 0;
+    }
+    1
+}
+
 const REGISTRY_ROW_INVALID: u32 = 0;
 const REGISTRY_ROW_DISJOINT: u32 = 1;
 const REGISTRY_ROW_EXACT: u32 = 2;
