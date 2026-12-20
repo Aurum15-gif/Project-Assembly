@@ -102,16 +102,16 @@ class LifecycleDispatcherContracts(unittest.TestCase):
         self.assertIn("call .life_dispatch_release_lock", DISPATCH)
 
     def test_map_dispatch_routes_each_durable_recovery_state(self):
+        self.assertIn("call ap_trampoline_resources_lifecycle_classify_map_transaction_result", DISPATCH)
+        result_block = DISPATCH[DISPATCH.index(".life_dispatch_map_result:"):DISPATCH.index(".life_dispatch_map_verify:")]
+        self.assertNotIn("AP_TRAMPOLINE_MAP_TXN_STATE_", result_block)
         for state in (
-            "AP_TRAMPOLINE_MAP_TXN_STATE_EMPTY",
-            "AP_TRAMPOLINE_MAP_TXN_STATE_PREPARED",
-            "AP_TRAMPOLINE_MAP_TXN_STATE_MAPPING_RECOVERY",
-            "AP_TRAMPOLINE_MAP_TXN_STATE_COMMITTED_UNLEDGERED",
-            "AP_TRAMPOLINE_MAP_TXN_STATE_LEDGER_PARTIAL",
-            "AP_TRAMPOLINE_MAP_TXN_STATE_ROLLBACK_REQUIRED",
-            "AP_TRAMPOLINE_MAP_TXN_STATE_LEDGERED",
+            "TXN_PREPARED", "TXN_MAPPING_STACK", "TXN_MAPPING_CPU_LOCAL",
+            "TXN_MAPPING_RECOVERY", "TXN_COMMITTED_UNLEDGERED",
+            "TXN_LEDGER_PARTIAL", "TXN_ROLLBACK_REQUIRED", "TXN_LEDGERED",
         ):
-            self.assertIn(state, DISPATCH)
+            self.assertIn(state, LIFECYCLE_RUST)
+        self.assertIn("map_transaction_result_classifier_routes_every_durable_state", LIFECYCLE_RUST)
         for api in (
             "call ap_trampoline_resources_map",
             "call ap_trampoline_resources_map_recover",

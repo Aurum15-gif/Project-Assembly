@@ -63,6 +63,7 @@ EXTERN ap_trampoline_resources_lifecycle_verify_root_absent_inventory
 EXTERN ap_trampoline_resources_lifecycle_verify_destroyed_space_state
 EXTERN ap_trampoline_resources_lifecycle_classify_teardown_status
 EXTERN ap_trampoline_resources_lifecycle_classify_resource_operation_status
+EXTERN ap_trampoline_resources_lifecycle_classify_map_transaction_result
 EXTERN ap_trampoline_resources_lifecycle_classify_bind_result
 EXTERN ap_trampoline_resources_lifecycle_dispatch_try_acquire_lock
 EXTERN ap_trampoline_resources_runtime_smoke_try_acquire_lock
@@ -1697,19 +1698,15 @@ ap_trampoline_resources_lifecycle_dispatch:
 .life_dispatch_map_result:
     mov [rsp + 16], rax
     mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_transaction]
-    cmp dword [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_LEDGERED
+    call ap_trampoline_resources_lifecycle_classify_map_transaction_result
+    cmp eax, 0
     je .life_dispatch_map_verify
-    cmp dword [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_MAPPING_RECOVERY
+    cmp eax, 1
     je .life_dispatch_uncertain
-    cmp dword [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_ROLLBACK_REQUIRED
-    je .life_dispatch_retry_saved
-    cmp dword [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_PREPARED
-    je .life_dispatch_retry_saved
-    cmp dword [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_COMMITTED_UNLEDGERED
-    je .life_dispatch_retry_saved
-    cmp dword [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_LEDGER_PARTIAL
+    cmp eax, 2
     je .life_dispatch_retry_saved
     jmp .life_dispatch_fatal_saved
+
 .life_dispatch_map_verify:
     ; Even a replayed LEDGERED transaction must still bind the same target
     ; PAGING_INFO/root pair before its ledger or page translations are trusted.

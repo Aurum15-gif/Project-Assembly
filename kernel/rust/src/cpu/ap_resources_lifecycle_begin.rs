@@ -139,6 +139,16 @@ mod request {
 }
 
 const TXN_SIZE: u64 = 136;
+const TXN_PREPARED: u32 = 1;
+const TXN_MAPPING_STACK: u32 = 2;
+const TXN_MAPPING_CPU_LOCAL: u32 = 3;
+const TXN_MAPPING_RECOVERY: u32 = 4;
+const TXN_COMMITTED_UNLEDGERED: u32 = 5;
+const TXN_LEDGER_PARTIAL: u32 = 6;
+const TXN_ACTION_VERIFY: u32 = 0;
+const TXN_ACTION_UNCERTAIN: u32 = 1;
+const TXN_ACTION_RETRY: u32 = 2;
+const TXN_ACTION_FATAL: u32 = 3;
 const TXN_EMPTY: u32 = 0;
 const TXN_LEDGERED: u32 = 7;
 const TXN_ROLLBACK_REQUIRED: u32 = 8;
@@ -2011,6 +2021,36 @@ fn allocated_resource_fields_valid(
 #[cfg(not(test))]
 
 /// The dispatcher acquires the shared mutation lock only with IF clear.
+
+/// Classify the durable journal state after one map/recovery API returns.
+fn classify_map_transaction_result_state(state: u32) -> u32 {
+    match state {
+        TXN_LEDGERED => TXN_ACTION_VERIFY,
+        TXN_MAPPING_RECOVERY => TXN_ACTION_UNCERTAIN,
+        TXN_PREPARED
+        | TXN_COMMITTED_UNLEDGERED
+        | TXN_LEDGER_PARTIAL
+        | TXN_ROLLBACK_REQUIRED => TXN_ACTION_RETRY,
+        _ => TXN_ACTION_FATAL,
+    }
+}
+
+/// Read and classify the durable transaction state for dispatcher routing.
+///
+/// # Safety
+/// transaction must point to a live, resident, 16-byte-aligned map transaction.
+#[cfg(not(test))]
+pub unsafe fn classify_map_transaction_result(transaction: u64) -> u32 {
+    if transaction == 0
+        || transaction & 15 != 0
+        || transaction.checked_add(TXN_SIZE).is_none()
+    {
+        return TXN_ACTION_FATAL;
+    }
+    // SAFETY: transaction has a full checked extent and is aligned.
+    unsafe { classify_map_transaction_result_state(r32(transaction + txn::STATE)) }
+}
+
 fn dispatch_interrupts_disabled(rflags: u64) -> bool {
     rflags & (1 << 9) == 0
 }
@@ -2819,7 +2859,7 @@ unsafe fn teardown_checked(lifecycle: u64, context: u64) -> Result<(), u32> {
 
 #[cfg(not(test))]
 mod kernel {
-    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_mapping_ledger_page, classify_release_extent, verify_destroyed_space_state, classify_teardown_status, verify_allocated_resource_ownership, dispatch_try_acquire_lock, dispatch_release_lock, classify_bind_result, classify_resource_operation_status, verify_retiring_root_inventory, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions};
+    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_mapping_ledger_page, classify_release_extent, verify_destroyed_space_state, classify_teardown_status, verify_allocated_resource_ownership, dispatch_try_acquire_lock, dispatch_release_lock, classify_bind_result, classify_resource_operation_status, classify_map_transaction_result, verify_retiring_root_inventory, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions};
 
     /// Validate the concrete AP resource lifecycle dispatcher adapter bundle.
     ///
@@ -3086,6 +3126,18 @@ mod kernel {
         result: u32,
     ) -> u32 {
         classify_bind_result(result)
+    }
+
+    /// Classify a map/recovery result from its durable transaction state.
+    ///
+    /// # Safety
+    /// The transaction record must remain live and resident for this synchronous read.
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_classify_map_transaction_result(
+        transaction: u64,
+    ) -> u32 {
+        // SAFETY: helper validates alignment and full transaction extent.
+        unsafe { classify_map_transaction_result(transaction) }
     }
 
     /// Verify the unique retiring root descriptor against its target space.
@@ -3969,6 +4021,29 @@ mod tests {
 
 
 
+
+
+    #[test]
+    fn map_transaction_result_classifier_routes_every_durable_state() {
+        assert_eq!(classify_map_transaction_result_state(TXN_LEDGERED), TXN_ACTION_VERIFY);
+        assert_eq!(classify_map_transaction_result_state(TXN_MAPPING_RECOVERY), TXN_ACTION_UNCERTAIN);
+        for state in [
+            TXN_PREPARED,
+            TXN_COMMITTED_UNLEDGERED,
+            TXN_LEDGER_PARTIAL,
+            TXN_ROLLBACK_REQUIRED,
+        ] {
+            assert_eq!(classify_map_transaction_result_state(state), TXN_ACTION_RETRY);
+        }
+        for state in [
+            TXN_EMPTY,
+            TXN_MAPPING_STACK,
+            TXN_MAPPING_CPU_LOCAL,
+            u32::MAX,
+        ] {
+            assert_eq!(classify_map_transaction_result_state(state), TXN_ACTION_FATAL);
+        }
+    }
 
     #[test]
     fn resource_operation_status_classifier_preserves_allocate_and_initialize_retries() {
