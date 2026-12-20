@@ -3,6 +3,7 @@
 from pathlib import Path
 import re
 ROOT = Path(__file__).resolve().parents[1]
+ADDRESS_SPACE_BUILD_RUST = (ROOT / "kernel" / "rust" / "src" / "address_space_build.rs").read_text(encoding="utf-8")
 ASM = (ROOT / "kernel/mm/address_space_build.asm").read_text()
 MEMORY_INFO = (ROOT / "include/memory_info.inc").read_text()
 BOOT_MAP_RUST = (ROOT / "kernel/rust/src/boot_map.rs").read_text()
@@ -38,7 +39,7 @@ print("address-space build orchestration: 12 structural checks passed")
 
 # Probe both ends of the first boot range before ledger publication.
 # Rust unit tests exercise ownership routing, bounds and cache selectors.
-ledger = ASM[ASM.index("address_space_build_inactive:"):ASM.index("GLOBAL address_space_build_verify_transition_state")]
+ledger = ASM[ASM.index("address_space_build_inactive:"):ASM.index("GLOBAL address_space_build_verify_transition_preconditions")]
 for token in (
     "PAGING_SPACE_CONTEXT.target_validator",
     "PAGING_SPACE_CONTEXT.target_cookie",
@@ -61,11 +62,11 @@ assert "PAGING_SPACE_CONTEXT.table_owner_validator" in post_refresh
 assert "PAGING_SPACE_CONTEXT.table_owner_cookie" in post_refresh
 print("Composite ledger owner probes passed")
 
-# M175 keeps the original lock-independent table-owner callback in the
-# persistent space context so the initial root-pair validation succeeds before
+# The original lock-independent table-owner callback remains in the
+# persistent space context so root-pair validation succeeds before
 # paging_space_register_verified acquires the global mutation lock.
 ledger_start = ASM.index("address_space_build_inactive:")
-ledger_end = ASM.index("GLOBAL address_space_build_verify_transition_state")
+ledger_end = ASM.index("GLOBAL address_space_build_verify_transition_preconditions")
 ledger = ASM[ledger_start:ledger_end]
 assert "page_allocator_validate_table_owner_claim" not in ledger
 assert "PAGING_SPACE_CONTEXT.table_owner_validator" not in ledger
@@ -120,22 +121,25 @@ print("address-space mapping ledger integration: 10 structural checks passed")
 
 # Milestone 37: final seal re-walks every boot-continuity page and checks
 # translation, permissions, supervisor isolation, and cache selector bits.
-assert "GLOBAL address_space_build_verify_boot_mappings" in ASM
-verify = ASM[ASM.index("address_space_build_verify_boot_mappings:"):ASM.index("GLOBAL address_space_build_seal")]
-for token in ("call paging_walk_virtual",
-              "PAGING_RESULT.physical_address",
-              "PAGING_RESULT.page_size",
-              "PAGING_RESULT_WRITABLE",
-              "PAGING_RESULT_NO_EXECUTE",
-              "PAGING_RESULT_USER",
-              "PAGING_MAP_FLAG_WRITE",
-              "PAGING_MAP_FLAG_NX",
-              "PAGING_MAP_FLAG_PWT",
-              "PAGING_MAP_FLAG_PCD",
-              "PAGING_MAP_FLAG_USER",
-              "PAGING_MAP_FLAG_LARGE_2M",
-              "PAGING_RESULT.leaf_entry"):
-    assert token in verify, token
+assert "EXTERN address_space_build_verify_boot_mappings" in ASM
+verify_boot = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn verify_boot_mappings_inner", 1)[1].split(
+    "/// Rewalk every boot-continuity identity range", 1
+)[0]
+for token in (
+    "BootMapContextView", "BootMapPlanView", "BootMapRangeView",
+    "BOOT_MAP_FLAG_VALID", "BOOT_MAP_MAX_RANGES",
+    "plan.ranges_pointer != boot_map.ranges_pointer",
+    "range.base & (PAGE_SIZE - 1)", "range.length & (PAGE_SIZE - 1)",
+    "range.map_flags & !PAGING_MAP_FLAG_MASK",
+    "PAGING_MAP_FLAG_USER | PAGING_MAP_FLAG_LARGE_2M",
+    "platform.walk(", "result.physical_address != physical_page",
+    "result.page_size != PAGE_SIZE", "PAGING_RESULT_PRESENT",
+    "PAGING_RESULT_USER", "PAGING_RESULT_WRITABLE", "PAGING_RESULT_NO_EXECUTE",
+    "expected_cache_bits", "result.leaf_entry & ((1 << 7) | (1 << 8))",
+):
+    assert token in verify_boot, token
+assert "fn boot_mapping_rewalk_checks_identity_permissions_cache_bits_and_bounds" in ADDRESS_SPACE_BUILD_RUST
+assert "ranges[" not in verify_boot
 assert "call address_space_build_verify_boot_mappings" in ASM
 assert "ADDRESS_SPACE_BUILD_ERROR_VERIFY" in ABI
 assert "mov cr3" not in verify.lower() and "invlpg" not in verify.lower()
@@ -196,7 +200,7 @@ assert "cmp rcx, [rsp + 144]" in prepare
 assert "ja .activation_allocator" in prepare
 assert "mov [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.allocator_generation], rax" in prepare
 pre_start = ASM.index("address_space_build_verify_transition_preconditions:")
-pre_end = ASM.index("GLOBAL address_space_build_verify_fault_path", pre_start)
+pre_end = ASM.index("GLOBAL address_space_build_verify_boot_mappings", pre_start)
 pre = ASM[pre_start:pre_end]
 assert "cmp rdx, [rsp + 80]" in pre
 assert pre.count("ja .precond_bad_allocator") >= 1
@@ -282,43 +286,44 @@ assert "mov cr3" not in idempotent.lower()
 print("activation readiness commit ordering and idempotence: 12 checks passed")
 
 
-# Milestone 147: the standalone live-state verifier checks the actual
+# The standalone live-state verifier checks the actual
 # captured continuation and descriptor-table extents against the inactive root.
 assert '%include "include/transition_state.inc"' in ASM
-assert "GLOBAL address_space_build_verify_transition_state" in ASM
-transition_start = ASM.index("address_space_build_verify_transition_state:")
-transition_end = ASM.index("GLOBAL address_space_transition_verify_range", transition_start)
-transition = ASM[transition_start:transition_end]
+assert "EXTERN address_space_build_verify_transition_state" in ASM
+transition = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn verify_transition_state_inner", 1)[1].split(
+    "/// Verify the captured BSP continuation", 1
+)[0]
 for token in (
     "BSP_TRANSITION_STATE_FLAG_VALID",
-    "BSP_TRANSITION_STATE.rip",
-    "BSP_TRANSITION_STATE.rsp",
-    "BSP_TRANSITION_STATE.rflags",
-    "BSP_TRANSITION_STATE.gdtr_base",
-    "BSP_TRANSITION_STATE.gdtr_limit",
-    "BSP_TRANSITION_STATE.idtr_base",
-    "BSP_TRANSITION_STATE.idtr_limit",
-    "BSP_TRANSITION_STATE.tr_selector",
-    "PAGING_SPACE_CONTEXT.target_paging_info",
-    "PAGING_SPACE_CONTEXT.active_paging_info",
-    "PAGING_SPACE_CONTEXT.table_resolver",
-    "PAGING_SPACE_CONTEXT.resolver_cookie",
+    "state.rip",
+    "state.rsp",
+    "state.rflags",
+    "state.gdtr_base",
+    "state.gdtr_limit",
+    "state.idtr_base",
+    "state.idtr_limit",
+    "state.tr_selector",
+    "PagingSpaceContext",
+    "space_context.target_paging_info",
+    "space_context.active_paging_info",
+    "space_context.table_resolver",
+    "space_context.resolver_cookie",
     "ADDRESS_SPACE_BUILD_FLAG_SEALED",
-    "call address_space_transition_verify_range",
+    "ADDRESS_SPACE_BUILD_FLAG_LEDGER_OK",
+    "DirectMapInstallContext",
+    "BootMapContextView",
 ):
     assert token in transition, token
-assert transition.count("call address_space_transition_verify_range") == 4
-assert "mov rax, [r12 + BSP_TRANSITION_STATE.rsp]" in transition
-assert "sub rax, 8" not in transition
-assert transition.index("BSP_TRANSITION_STATE.rip") < transition.index("BSP_TRANSITION_STATE.rsp")
-assert transition.index("BSP_TRANSITION_STATE.gdtr_base") < transition.index("BSP_TRANSITION_STATE.idtr_base")
-assert "mov cr3" not in transition.lower()
-assert "invlpg" not in transition.lower()
-assert "invpcid" not in transition.lower()
-assert "wrmsr" not in transition.lower()
-assert "lgdt" not in transition.lower()
-assert "lidt" not in transition.lower()
-assert "ltr" not in transition.lower()
+assert "let requests = [" in transition
+assert transition.count("verify_range(") == 1
+assert "state_rip" in transition and "state_rsp" in transition
+assert "state_gdtr_base" in transition and "state_idtr_base" in transition
+assert "platform.verify_live_cache_snapshot(cache_policy)" in transition
+assert "size_of::<BspTransitionState>() == 144" in ADDRESS_SPACE_BUILD_RUST
+assert "offset_of!(BspTransitionState, gdtr_base) == 34" in ADDRESS_SPACE_BUILD_RUST
+assert "offset_of!(BspTransitionState, idtr_base) == 50" in ADDRESS_SPACE_BUILD_RUST
+for forbidden in ("mov cr3", "invlpg", "invpcid", "wrmsr", "lgdt", "lidt", "ltr"):
+    assert forbidden not in transition.lower()
 assert "call address_space_build_verify_transition_state" not in ENTRY.lower()
 for token in (
     "ADDRESS_SPACE_TRANSITION_MAP_WRITE",
@@ -337,7 +342,7 @@ for token in (
 print("live BSP candidate-root continuity verifier: 24 structural checks passed")
 
 
-# Milestone 148: validate descriptor bytes, TSS state, live exception stacks,
+# Validate descriptor bytes, TSS state, live exception stacks,
 # and all IDT gate targets against the candidate root.
 assert '%include "include/x86_64_descriptor.inc"' in ASM
 assert '%include "include/x86_64_descriptor.inc"' in DESCRIPTORS
@@ -366,83 +371,52 @@ for token in (
 ):
     assert token in DESCRIPTOR_ABI, token
 
-assert "GLOBAL address_space_transition_verify_range" in ASM
-range_start = ASM.index("address_space_transition_verify_range:")
-range_end = ASM.index("GLOBAL address_space_build_verify_descriptor_state", range_start)
-range_helper = ASM[range_start:range_end]
-assert "call paging_walk_virtual" in range_helper
-assert "PAGING_RESULT.physical_address" in range_helper
-assert "PAGING_RESULT.leaf_entry" in range_helper
-for token in ("PAGING_RESULT.physical_address", "PAGING_RESULT.page_size", "PAGING_RESULT.effective_flags", "PAGING_RESULT_PRESENT", "PAGING_RESULT_USER", "PAGING_RESULT_WRITABLE", "PAGING_RESULT_NO_EXECUTE"):
+range_helper = ADDRESS_SPACE_BUILD_RUST.split("#[cfg(test)]\nmod tests", 1)[0]
+assert "EXTERN address_space_transition_verify_range" in ASM
+assert "#[no_mangle]" in ADDRESS_SPACE_BUILD_RUST
+assert "address_space_transition_verify_range_rust" in ADDRESS_SPACE_BUILD_RUST
+assert "sub rsp, 24" in range_helper
+assert "mov qword ptr [rsp], r10" in range_helper
+assert "call address_space_transition_verify_range_rust" in range_helper
+assert "address_space_build_range_set_stage" in range_helper
+assert "platform.walk(" in range_helper
+assert "result.physical_address != page" in range_helper
+assert "result.leaf_entry & leaf_forbidden" in range_helper
+for token in (
+    "PAGING_RESULT_PRESENT", "PAGING_RESULT_USER", "PAGING_RESULT_WRITABLE",
+    "PAGING_RESULT_NO_EXECUTE", "PagingResult",
+):
     assert token in range_helper, token
 
-descriptor_start = ASM.index("address_space_build_verify_descriptor_state:")
-descriptor_end = ASM.index("GLOBAL address_space_build_verify_transition_preconditions", descriptor_start)
-descriptor = ASM[descriptor_start:descriptor_end]
+assert "EXTERN address_space_build_verify_descriptor_state" in ASM
+descriptor = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn verify_descriptor_state_inner", 1)[1].split(
+    "#[cfg(not(test))]\\n#[no_mangle]\\npub unsafe extern", 1
+)[0]
 for token in (
-    "call address_space_build_verify_transition_state",
-    "pushfq",
-    "test rax, (1 << 9)",
-    "sgdt [rsp + 64]",
-    "sidt [rsp + 74]",
-    "str ax",
-    "BSP_TRANSITION_STATE.gdtr_limit",
-    "BSP_TRANSITION_STATE.gdtr_base",
-    "BSP_TRANSITION_STATE.idtr_limit",
-    "BSP_TRANSITION_STATE.idtr_base",
-    "BSP_TRANSITION_STATE.tr_selector",
-    "BSP_TRANSITION_STATE.cs_selector",
-    "BSP_TRANSITION_STATE.ss_selector",
-    "BSP_TRANSITION_STATE.ds_selector",
-    "BSP_TRANSITION_STATE.es_selector",
-    "BSP_TRANSITION_STATE.fs_selector",
-    "BSP_TRANSITION_STATE.gs_selector",
-    "BSP_GDT_CODE_DESCRIPTOR",
-    "BSP_GDT_DATA_DESCRIPTOR",
-    "BSP_GDT_USER_DATA_DESCRIPTOR",
-    "BSP_GDT_USER_CODE_DESCRIPTOR",
-    "BSP_GDT_TSS_DESCRIPTOR_OFFSET",
-    "BSP_GDT_TSS_ACCESS_BUSY",
-    "BSP_TSS_LIMIT",
-    "BSP_TSS_RSP0",
-    "BSP_TSS_IST1",
-    "BSP_TSS_IST2",
-    "BSP_TSS_IST3",
-    "BSP_TSS_IST4",
-    "BSP_TSS_IST7",
-    "BSP_TSS_RESERVED2",
-    "BSP_TSS_IO_MAP_BASE",
-    "BSP_TSS_STACK_BYTES",
-    "BSP_IDT_ENTRY_COUNT",
-    "BSP_IDT_INTERRUPT_GATE_ATTR",
-    "BSP_KERNEL_CS_SELECTOR",
-    "call address_space_transition_verify_range",
-    "PAGING_SPACE_CONTEXT.table_resolver",
-    "PAGING_SPACE_CONTEXT.resolver_cookie",
+    "platform.read_descriptor_registers()",
+    "verify_transition_state_inner(platform, context_address, state_address)",
+    "verify_cpu_state_inner(platform, context_address, state_address)",
+    "BSP_KERNEL_CS_SELECTOR", "BSP_KERNEL_DS_SELECTOR", "BSP_TSS_SELECTOR",
+    "BSP_GDT_CODE_DESCRIPTOR", "BSP_GDT_DATA_DESCRIPTOR",
+    "BSP_GDT_USER_DATA_DESCRIPTOR", "BSP_GDT_USER_CODE_DESCRIPTOR",
+    "BSP_GDT_TSS_DESCRIPTOR_OFFSET", "BSP_GDT_TSS_ACCESS_BUSY",
+    "BSP_TSS_LIMIT", "BSP_TSS_SIZE", "BSP_TSS_STACK_BYTES",
+    "BSP_IDT_ENTRY_COUNT", "BSP_IDT_GATE_BYTES",
+    "BSP_IDT_INTERRUPT_GATE_ATTR", "BSP_IDT_USER_GATE_ATTR",
+    "BSP_USER_SYSCALL_VECTOR", "descriptor_read_u64(gdtr_base",
+    "descriptor_read_u64(tss_base", "descriptor_read_u16(tss_base",
+    "descriptor_read_u8(gate_address", "descriptor_read_u32(gate_address",
+    "descriptor_ranges_overlap(", "while vector < BSP_IDT_ENTRY_COUNT",
+    "ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_EXEC",
+    "ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_NX",
 ):
     assert token in descriptor, token
-assert descriptor.count("VERIFY_TSS_STACK ") == 5
-assert "sub rsp, 88" in descriptor
-assert "add rsp, 88" in descriptor
-assert ".descriptor_early_input:\n    mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT\n    ret" in descriptor
-assert "cmp qword [r13 + BSP_TSS_IST4], 0" in descriptor
-assert "cmp qword [r13 + BSP_TSS_IST7], 0" in descriptor
-assert "cmp qword [r13 + BSP_TSS_RESERVED2], 0" in descriptor
-assert "cmp word [r13 + BSP_TSS_IO_MAP_BASE], BSP_TSS_SIZE" in descriptor
-assert "cmp rax, BSP_IDT_ENTRY_COUNT" in descriptor
-assert "cmp qword [rsp + 24], BSP_USER_SYSCALL_VECTOR" in descriptor
-assert "cmp byte [r11 + 5], BSP_IDT_USER_GATE_ATTR" in descriptor
-assert "cmp byte [r11 + 5], BSP_IDT_INTERRUPT_GATE_ATTR" in descriptor
-for vector, ist in ((2, 2), (8, 1), (18, 3)):
-    assert f"cmp qword [rsp + 24], {vector}" in descriptor
-    assert f"mov edx, {ist}" in descriptor
-assert "mov cr3" not in descriptor.lower()
-assert "invlpg" not in descriptor.lower()
-assert "invpcid" not in descriptor.lower()
-assert "wrmsr" not in descriptor.lower()
-assert "lgdt" not in descriptor.lower()
-assert "lidt" not in descriptor.lower()
-assert "ltr" not in descriptor.lower()
+assert "for offset in [12u64, 20, 28, 60, 68, 76, 84, 92]" in descriptor
+assert "fn descriptor_state_verifier_checks_gdt_tss_ist_and_every_idt_gate" in ADDRESS_SPACE_BUILD_RUST
+assert "gate.attributes = BSP_IDT_USER_GATE_ATTR" in ADDRESS_SPACE_BUILD_RUST
+assert "platform.descriptor_registers.gdtr_base = gdtr_base + 8" in ADDRESS_SPACE_BUILD_RUST
+for forbidden in ("lgdt", "lidt", "ltr", "mov cr3", "invlpg", "invpcid", "wrmsr"):
+    assert forbidden not in descriptor.lower()
 assert "call address_space_build_verify_descriptor_state" not in ENTRY.lower()
 prepare_activation = ASM[ASM.index("address_space_build_prepare_activation:"):]
 assert "call address_space_build_verify_descriptor_state" not in prepare_activation
@@ -458,57 +432,36 @@ for token in (
 print("GDT/IDT/TSS candidate-root continuity audit: 42 structural checks passed")
 
 
-# Milestone 150: reconcile the 144-byte live CPU snapshot with the fresh
+# Reconcile the 144-byte live CPU snapshot with the fresh
 # active paging context, the inactive candidate root, and segment-base anchors.
-assert "GLOBAL address_space_build_verify_cpu_state" in ASM
-cpu_start = ASM.index("address_space_build_verify_cpu_state:")
-cpu_end = ASM.index("GLOBAL address_space_build_verify_descriptor_state", cpu_start)
-cpu_state = ASM[cpu_start:cpu_end]
+assert "EXTERN address_space_build_verify_cpu_state" in ASM
+cpu_state = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn verify_cpu_state_inner", 1)[1].split(
+    "/// Verify live CPU mode and segment-base state", 1
+)[0]
 for token in (
-    "call paging_space_validate_pair",
-    "ADDRESS_SPACE_BUILD_CONTEXT.paging_space_info",
-    "ADDRESS_SPACE_BUILD_CONTEXT.paging_space_context",
-    "PAGING_SPACE_CONTEXT.target_paging_info",
-    "PAGING_SPACE_CONTEXT.active_paging_info",
-    "PAGING_INFO.cr0",
-    "PAGING_INFO.cr3_raw",
-    "PAGING_INFO.cr4",
-    "PAGING_INFO.efer",
-    "BSP_TRANSITION_STATE.cr0",
-    "BSP_TRANSITION_STATE.cr3",
-    "BSP_TRANSITION_STATE.cr4",
-    "BSP_TRANSITION_STATE.efer",
-    "PAGING_SPACE_INFO.pcid",
-    "PAGING_FLAG_WRITE_PROTECT",
-    "PAGING_FLAG_NXE",
-    "PAGING_FLAG_LA57",
-    "PAGING_FLAG_PCID",
-    "PAGING_FLAG_GLOBAL_PAGES",
-    "PAGING_FLAG_PAGE_1G",
-    "ADDRESS_SPACE_BUILD_ERROR_CPU_MODE",
-    "ADDRESS_SPACE_BUILD_ERROR_STALE",
-    "pushfq",
-    "test rax, (1 << 9)",
-    "mov ecx, 0xC0000100",
-    "mov ecx, 0xC0000101",
-    "mov ecx, 0xC0000102",
-    "BSP_TRANSITION_STATE.fs_base",
-    "BSP_TRANSITION_STATE.gs_base",
-    "BSP_TRANSITION_STATE.kernel_gs_base",
-    "call address_space_transition_verify_range",
+    "platform.validate_space_pair(", "context.paging_space_info",
+    "context.paging_space_context", "space_context.target_paging_info",
+    "space_context.active_paging_info", "active_paging.cr0",
+    "active_paging.cr3_raw", "active_paging.cr4", "active_paging.efer",
+    "state_cr0", "state_cr3", "state_cr4", "state_efer", "space_info.pcid",
+    "PAGING_FLAG_WRITE_PROTECT", "PAGING_FLAG_NXE", "PAGING_FLAG_LA57",
+    "PAGING_FLAG_PCID", "PAGING_FLAG_GLOBAL_PAGES", "PAGING_FLAG_PAGE_1G",
+    "ADDRESS_SPACE_BUILD_ERROR_CPU_MODE", "ADDRESS_SPACE_BUILD_ERROR_STALE",
+    "platform.read_rflags()", "platform.read_control_registers()",
+    "platform.read_msr(0xC000_0100)", "platform.read_msr(0xC000_0101)",
+    "platform.read_msr(0xC000_0102)", "fs_base", "gs_base", "kernel_gs_base",
+    "verify_range(",
 ):
     assert token in cpu_state, token
 
 assert "ADDRESS_SPACE_TRANSITION_MAP_ALLOW_LARGE" in ABI
-range_policy_start = ASM.index("address_space_transition_verify_range:")
-range_policy_end = ASM.index("GLOBAL address_space_build_verify_cpu_state", range_policy_start)
-range_policy = ASM[range_policy_start:range_policy_end]
+range_policy = range_helper
 for token in (
-    "cmp rax, 0x1000",
-    "cmp rax, 0x200000",
-    "cmp rax, 0x40000000",
-    "(1 << 3) | (1 << 4) | (1 << 8) | (1 << 12)",
-    "(1 << 3) | (1 << 4) | (1 << 7) | (1 << 8)",
+    "result.page_size == PAGE_SIZE",
+    "LARGE_PAGE_SIZE_2M",
+    "LARGE_PAGE_SIZE_1G",
+    "LEAF_FORBIDDEN_LARGE",
+    "LEAF_FORBIDDEN_4K",
 ):
     assert token in range_policy, token
 
@@ -547,7 +500,7 @@ for forbidden in (
 ):
     assert re.search(forbidden, cpu_state) is None, forbidden
 
-# M148 descriptor verification now composes M147 range and M150 CPU-state
+# Descriptor verification composes range and CPU-state
 # verification, but startup and activation readiness remain disconnected.
 assert "call address_space_build_verify_cpu_state" in descriptor
 assert "call address_space_build_verify_cpu_state" not in ENTRY.lower()
@@ -559,60 +512,57 @@ assert "ADDRESS_SPACE_BUILD_ERROR_CPU_MODE" in ABI
 print("paging-mode and segment-base continuity audit: 35 structural checks passed")
 
 
-# Milestone 151: verify live PAT/MTRR state and require effective WB for every
-# physical page used by the M147/M148/M150 transition continuity audit.
+# Verify live PAT/MTRR state and require effective WB for every
+# physical page used by the transition continuity audit.
 assert '%include "include/cache_policy.inc"' in ASM
 assert "EXTERN cache_policy_verify_live_snapshot" in ASM
 assert "EXTERN cache_policy_range_is_wb" in ASM
 
-range_start = ASM.index("address_space_transition_verify_range:")
-range_end = ASM.index("GLOBAL address_space_build_verify_cpu_state", range_start)
-range_helper = ASM[range_start:range_end]
-assert "pushfq" in range_helper and "test rax, (1 << 9)" in range_helper
-assert "mov [rsp], r10" in range_helper
-assert "mov rdi, [rsp]" in range_helper
-assert "call cache_policy_verify_live_snapshot" in range_helper
-assert "mov edx, 0x1000" in range_helper
-assert "call cache_policy_range_is_wb" in range_helper
-assert "jnz .transition_range_error" in range_helper
-# Leaf-size inspection clobbers EAX; permission checks must reload effective
-# PTE flags rather than testing the numeric page-size value (for example 0x1000).
-permission_start = range_helper.index(".transition_range_permissions:")
-page_size_check = range_helper.index("PAGING_RESULT.page_size", range_helper.index(".transition_range_page:"))
-effective_flags_reload = range_helper.index(
-    "mov eax, [rsp + 8 + PAGING_RESULT.effective_flags]", permission_start
-)
-write_permission_check = range_helper.index("test eax, PAGING_RESULT_WRITABLE", permission_start)
-assert page_size_check < permission_start < effective_flags_reload < write_permission_check
+range_helper = ADDRESS_SPACE_BUILD_RUST.split("#[cfg(test)]\nmod tests", 1)[0]
+assert "platform.interrupts_enabled()" in range_helper
+assert "platform.verify_live_cache_snapshot(request.cache_policy)" in range_helper
+assert "platform.walk(" in range_helper
+assert "platform.range_is_wb(request.cache_policy, page, PAGE_SIZE)" in range_helper
+assert "cache_policy_verify_live_snapshot" in range_helper
+assert "cache_policy_range_is_wb" in range_helper
+# Effective PTE flags are captured before page-size selection and then used for
+# the independent W^X policy checks.
+effective_flags_load = range_helper.index("let effective_flags = result.effective_flags")
+page_size_check = range_helper.index("let leaf_forbidden = if result.page_size == PAGE_SIZE")
+write_permission_check = range_helper.index("effective_flags & PAGING_RESULT_WRITABLE")
+assert effective_flags_load < page_size_check < write_permission_check
 
-transition_start = ASM.index("address_space_build_verify_transition_state:")
-transition_end = ASM.index("GLOBAL address_space_transition_verify_range", transition_start)
-transition = ASM[transition_start:transition_end]
-assert "mov r15, [rax + DIRECT_MAP_INSTALL_CONTEXT.cache_policy_info]" in transition
-assert "call cache_policy_verify_live_snapshot" in transition
-assert transition.count("mov r10, r15") == 4
-assert transition.count("call address_space_transition_verify_range") == 4
+transition = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn verify_transition_state_inner", 1)[1].split(
+    "/// Verify the captured BSP continuation", 1
+)[0]
+assert "direct_map.cache_policy_info" in transition
+assert "platform.verify_live_cache_snapshot(cache_policy)" in transition
+assert "let requests = [" in transition
+assert "ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_EXEC" in transition
+assert "ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_NX" in transition
+assert transition.count("verify_range(") == 1
 
-cpu_start = ASM.index("address_space_build_verify_cpu_state:")
-cpu_end = ASM.index("GLOBAL address_space_build_verify_descriptor_state", cpu_start)
-cpu_state = ASM[cpu_start:cpu_end]
-assert "DIRECT_MAP_INSTALL_CONTEXT.cache_policy_info" in cpu_state
-assert "call cache_policy_verify_live_snapshot" in cpu_state
-assert "mov [rsp], rax" in cpu_state
-assert "mov r10, [rsp]" in cpu_state
-assert "call address_space_transition_verify_range" in cpu_state
+cpu_state = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn verify_cpu_state_inner", 1)[1].split(
+    "/// Verify live CPU mode and segment-base state", 1
+)[0]
+assert "direct_map.cache_policy_info" in cpu_state
+assert "platform.verify_live_cache_snapshot(cache_policy)" in cpu_state
+assert "platform.read_msr(" in cpu_state
+assert "verify_range(" in cpu_state
 
-descriptor_start = ASM.index("address_space_build_verify_descriptor_state:")
-descriptor_end = ASM.index("GLOBAL address_space_build_verify_transition_preconditions", descriptor_start)
-descriptor = ASM[descriptor_start:descriptor_end]
-assert "mov [rsp + 16], rax" in descriptor
-assert descriptor.count("mov r10, [rsp + 16]") == 3
-assert descriptor.count("call address_space_transition_verify_range") == 3
-assert "call address_space_build_verify_transition_state" in descriptor
-assert "call address_space_build_verify_cpu_state" in descriptor
+descriptor = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn verify_descriptor_state_inner", 1)[1].split(
+    "#[cfg(not(test))]\\n#[no_mangle]\\npub unsafe extern", 1
+)[0]
+assert "platform.read_descriptor_registers()" in descriptor
+assert "platform.verify_live_cache_snapshot(cache_policy)" in descriptor
+assert "verify_transition_state_inner(" in descriptor
+assert "verify_cpu_state_inner(" in descriptor
+assert "verify_range(" in descriptor
+assert "BSP_TSS_STACK_BYTES" in descriptor
+assert "BSP_IDT_ENTRY_COUNT" in descriptor
 assert "call address_space_build_verify_descriptor_state" not in ENTRY.lower()
 prepare_start = ASM.index("address_space_build_prepare_activation:")
-prepare_end = ASM.find("\\nGLOBAL ", prepare_start + 1)
+prepare_end = ASM.find("\nGLOBAL ", prepare_start + 1)
 prepare_block = ASM[prepare_start:] if prepare_end < 0 else ASM[prepare_start:prepare_end]
 assert "call address_space_build_verify_transition_state" not in prepare_block
 assert "call address_space_build_verify_cpu_state" not in prepare_block
@@ -625,7 +575,7 @@ print("live PAT/MTRR candidate-root cache continuity audit: 42 structural checks
 # remain unchanged across the full M147-M151/M148 audit.
 assert "GLOBAL address_space_build_verify_transition_preconditions" in ASM
 pre_start = ASM.index("address_space_build_verify_transition_preconditions:")
-pre_end = ASM.index("GLOBAL address_space_build_verify_fault_path", pre_start)
+pre_end = ASM.index("GLOBAL address_space_build_verify_boot_mappings", pre_start)
 preconditions = ASM[pre_start:pre_end]
 for token in (
     "call paging_space_validate_pair",
@@ -774,33 +724,26 @@ print("sealed transition precondition snapshot: 50 structural checks passed")
 # Milestone 152: prove the NMI/double-fault/MCE entry and fatal-dispatch
 # dependency chain is resident in the candidate root, including its serial
 # diagnostic dependencies and linker-section ownership.
-assert "GLOBAL address_space_build_verify_fault_path" in ASM
-fault_start = ASM.index("address_space_build_verify_fault_path:")
-fault_end = ASM.index("address_space_build_verify_boot_mappings", fault_start)
-fault_path = ASM[fault_start:fault_end]
-assert "call address_space_build_verify_descriptor_state" in fault_path
+assert "EXTERN address_space_build_verify_fault_path" in ASM
+fault_path = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn verify_fault_path_inner", 1)[1].split(
+    "/// Verify the fatal exception dependency chain", 1
+)[0]
 for token in (
-    "VERIFY_FAULT_PATH_RANGE isr_common, isr_common_end",
-    "VERIFY_FAULT_PATH_RANGE kernel_exception_dispatch, kernel_exception_dispatch_end",
-    "VERIFY_FAULT_PATH_RANGE arch_serial_write, arch_serial_write_end",
-    "VERIFY_FAULT_PATH_RANGE exception_halt_message, exception_halt_message_end",
-    "VERIFY_FAULT_PATH_RANGE exception_cs_diagnostic, exception_cs_diagnostic_end",
-    "VERIFY_FAULT_PATH_RANGE nmi_exception_message, nmi_exception_message_end",
-    "VERIFY_FAULT_PATH_RANGE mce_exception_message, mce_exception_message_end",
-    "VERIFY_FAULT_PATH_RANGE double_fault_exception_message, double_fault_exception_message_end",
-    "VERIFY_FAULT_PATH_RANGE double_fault_test_trigger, double_fault_test_trigger_end",
-    "VERIFY_FAULT_PATH_RANGE fault_diagnostics_start, fault_diagnostics_end",
-    "VERIFY_FAULT_PATH_RANGE serial_ready, serial_ready_end",
-    "ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_EXEC",
+    "verify_descriptor_state_inner(platform, context_address, state_address)",
+    "bounds.isr_common", "bounds.kernel_exception_dispatch",
+    "bounds.arch_serial_write", "bounds.exception_halt_message",
+    "bounds.exception_cs_diagnostic", "bounds.nmi_exception_message",
+    "bounds.mce_exception_message", "bounds.double_fault_exception_message",
+    "bounds.double_fault_test_trigger", "bounds.fault_diagnostics_start",
+    "bounds.serial_ready", "ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_EXEC",
     "ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_NX",
     "ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_NX",
-    "DIRECT_MAP_INSTALL_CONTEXT.cache_policy_info",
-    "PAGING_SPACE_CONTEXT.table_resolver",
-    "PAGING_SPACE_CONTEXT.resolver_cookie",
-    "call address_space_transition_verify_range",
+    "fault_path_range_length(start, end)", "for (start, end, policy_flags) in requests",
 ):
     assert token in fault_path, token
-assert fault_path.count("VERIFY_FAULT_PATH_RANGE ") == 12  # macro definition + 11 ranges
+assert "fn fault_path_range_length(start: u64, end: u64) -> Option<u64>" in ADDRESS_SPACE_BUILD_RUST
+assert "address_space_read_fault_path_bounds" in ADDRESS_SPACE_BUILD_RUST
+assert "pub unsafe extern \"sysv64\" fn address_space_build_verify_fault_path" in ADDRESS_SPACE_BUILD_RUST
 assert "call address_space_build_verify_fault_path" in preconditions
 assert "call address_space_build_verify_fault_path" not in ENTRY.lower()
 
@@ -931,22 +874,17 @@ for token in (
 ):
     assert token in BOOT_MAP_RUST, token
 assert BOOT_MAP_RUST.count("boot_map_emit_kernel_section(") >= 4
-verify_boot_start = ASM.index("address_space_build_verify_boot_mappings:")
-verify_boot_end = ASM.index("address_space_build_seal:", verify_boot_start)
-verify_boot = ASM[verify_boot_start:verify_boot_end]
+verify_boot = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn verify_boot_mappings_inner", 1)[1].split(
+    "/// Rewalk every boot-continuity identity range", 1
+)[0]
 for token in (
-    "BOOT_MAP_PLAN_INFO.range_count",
-    "BOOT_MAP_RANGE.base",
-    "BOOT_MAP_RANGE.length",
-    "call paging_walk_virtual",
-    "PAGING_RESULT.physical_address",
-    "PAGING_RESULT.effective_flags",
-    "PAGING_RESULT_PRESENT",
-    "PAGING_RESULT_USER",
-    "PAGING_RESULT_WRITABLE",
-    "PAGING_RESULT_NO_EXECUTE",
+    "BootMapPlanView", "BootMapRangeView", "range_count",
+    "plan.ranges_pointer", "boot_map.ranges_pointer", "platform.walk(",
+    "PAGING_RESULT_PRESENT", "PAGING_RESULT_USER",
+    "PAGING_RESULT_WRITABLE", "PAGING_RESULT_NO_EXECUTE",
 ):
     assert token in verify_boot, token
+assert "call address_space_build_verify_boot_mappings" in ASM
 seal_start = ASM.index("address_space_build_seal:")
 seal_end = ASM.index("address_space_build_prepare_activation:", seal_start)
 assert "call address_space_build_verify_boot_mappings" in ASM[seal_start:seal_end]
