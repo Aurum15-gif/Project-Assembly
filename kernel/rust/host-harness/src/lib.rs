@@ -192,6 +192,13 @@ pub mod ext4_lookup;
 #[path = "../../src/fs/ext4_mount.rs"]
 pub mod ext4_mount;
 
+#[path = "../../src/fs/ext4_reuse.rs"]
+pub mod ext4_reuse;
+
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_cwd_node: u64 = 0;
+
 #[path = "../../src/fs/ext4_rows.rs"]
 pub mod ext4_rows;
 
