@@ -26,6 +26,16 @@ pub const LIFE_EMPTY: u32 = 0;
 pub const LIFE_ALLOCATE: u32 = 1;
 pub const LIFE_READY: u32 = 5;
 pub const LIFE_RETIRE_ROOT: u32 = 6;
+pub const LIFE_MAP: u32 = 2;
+pub const LIFE_BIND: u32 = 3;
+pub const LIFE_INITIALIZE: u32 = 4;
+pub const LIFE_UNMAP_CPU_LOCAL: u32 = 7;
+pub const LIFE_UNMAP_STACK: u32 = 8;
+pub const LIFE_FINALIZE_ROOT: u32 = 9;
+pub const LIFE_RELEASE_CPU_LOCAL: u32 = 10;
+pub const LIFE_RELEASE_STACK: u32 = 11;
+pub const LIFE_COMPLETE: u32 = 12;
+const RECORD_RELEASED: u32 = 4;
 pub const LIFE_FLAG_VALID: u32 = 1;
 pub const LIFE_FLAG_TEARDOWN: u32 = 2;
 const CONTEXT_VALID_QUIESCED: u32 = 1 | 2;
@@ -304,6 +314,182 @@ unsafe fn begin_checked(lifecycle: u64, rec: u64, req: u64, txn: u64, space: u64
     Ok(())
 }
 
+
+/// Advance one successful lifecycle callback to the next durable phase.
+///
+/// The assembly coordinator performs callback invocation and the full
+/// pre/postcondition audit. This routine owns phase advancement, including
+/// completion bits and reverse-order unmap cursors.
+///
+/// # Safety
+/// Both arguments must name writable, live, aligned kernel records.
+pub unsafe fn advance(
+    lifecycle: u64,
+    record_address: u64,
+    operation: u32,
+    page_index: u64,
+) -> u32 {
+    if lifecycle == 0
+        || record_address == 0
+        || lifecycle & 15 != 0
+        || record_address & 15 != 0
+        || lifecycle.checked_add(LIFE_SIZE).is_none()
+        || record_address.checked_add(RECORD_SIZE).is_none()
+    {
+        return STATUS_INVALID;
+    }
+    if !ranges_disjoint(lifecycle, LIFE_SIZE, record_address, RECORD_SIZE) {
+        return STATUS_STATE;
+    }
+
+    // SAFETY: both records passed alignment, extent-overflow and disjointness
+    // checks; their liveness is the caller's documented kernel contract.
+    unsafe {
+        if r64(lifecycle + life::RESOURCE_RECORD) != record_address
+            || r32(lifecycle + life::STATE) != operation
+            || r32(lifecycle + life::PENDING_OPERATION) != operation
+            || r64(lifecycle + life::PENDING_INDEX) != page_index
+            || r32(lifecycle + life::RESERVED) != 0
+        {
+            return STATUS_STATE;
+        }
+
+        let generation = r64(lifecycle + life::GENERATION);
+        if generation == 0 || generation >= u64::MAX - 31 {
+            return STATUS_GENERATION;
+        }
+        let (required_mask, teardown) = match operation {
+            LIFE_ALLOCATE => (0, false),
+            LIFE_MAP => (1, false),
+            LIFE_BIND => (3, false),
+            LIFE_INITIALIZE => (7, false),
+            LIFE_RETIRE_ROOT => (0x0F, true),
+            LIFE_UNMAP_CPU_LOCAL => (0x1F, true),
+            LIFE_UNMAP_STACK => (0x3F, true),
+            LIFE_FINALIZE_ROOT => (0x7F, true),
+            LIFE_RELEASE_CPU_LOCAL => (0xFF, true),
+            LIFE_RELEASE_STACK => (0x1FF, true),
+            _ => return STATUS_STATE,
+        };
+        let expected_flags = if teardown {
+            LIFE_FLAG_VALID | LIFE_FLAG_TEARDOWN
+        } else {
+            LIFE_FLAG_VALID
+        };
+        if r32(lifecycle + life::FLAGS) != expected_flags
+            || r32(lifecycle + life::COMPLETED_MASK) != required_mask
+        {
+            return STATUS_STATE;
+        }
+
+        let stack_pages = r64(lifecycle + life::STACK_PAGE_COUNT);
+        let local_pages = r64(lifecycle + life::CPU_LOCAL_PAGE_COUNT);
+        if teardown && (stack_pages == 0 || local_pages == 0) {
+            return STATUS_STATE;
+        }
+        if !teardown && page_index != 0 {
+            return STATUS_STATE;
+        }
+        if operation == LIFE_UNMAP_CPU_LOCAL {
+            if page_index >= local_pages
+                || r64(lifecycle + life::CPU_LOCAL_UNMAP_INDEX) != page_index
+            {
+                return STATUS_STATE;
+            }
+        } else if operation == LIFE_UNMAP_STACK {
+            if page_index >= stack_pages
+                || r64(lifecycle + life::STACK_UNMAP_INDEX) != page_index
+            {
+                return STATUS_STATE;
+            }
+        } else if teardown && page_index != 0 {
+            return STATUS_STATE;
+        }
+
+        let Some(next_generation) = generation.checked_add(1) else {
+            return STATUS_GENERATION;
+        };
+        w64(lifecycle + life::GENERATION, next_generation);
+        w32(lifecycle + life::LAST_STATUS, 0);
+        w32(lifecycle + life::LAST_ERROR, 0);
+
+        match operation {
+            LIFE_ALLOCATE => {
+                w32(lifecycle + life::COMPLETED_MASK, required_mask | (1 << 0));
+                w32(lifecycle + life::STATE, LIFE_MAP);
+                w32(lifecycle + life::PENDING_OPERATION, LIFE_MAP);
+            }
+            LIFE_MAP => {
+                w32(lifecycle + life::COMPLETED_MASK, required_mask | (1 << 1));
+                w32(lifecycle + life::STATE, LIFE_BIND);
+                w32(lifecycle + life::PENDING_OPERATION, LIFE_BIND);
+            }
+            LIFE_BIND => {
+                w32(lifecycle + life::COMPLETED_MASK, required_mask | (1 << 2));
+                w32(lifecycle + life::STATE, LIFE_INITIALIZE);
+                w32(lifecycle + life::PENDING_OPERATION, LIFE_INITIALIZE);
+            }
+            LIFE_INITIALIZE => {
+                w32(lifecycle + life::COMPLETED_MASK, required_mask | (1 << 3));
+                w32(lifecycle + life::STATE, LIFE_READY);
+                w32(lifecycle + life::PENDING_OPERATION, 0);
+            }
+            LIFE_RETIRE_ROOT => {
+                let next_index = local_pages - 1;
+                w32(lifecycle + life::COMPLETED_MASK, required_mask | (1 << 4));
+                w64(lifecycle + life::CPU_LOCAL_UNMAP_INDEX, next_index);
+                w64(lifecycle + life::PENDING_INDEX, next_index);
+                w32(lifecycle + life::STATE, LIFE_UNMAP_CPU_LOCAL);
+                w32(lifecycle + life::PENDING_OPERATION, LIFE_UNMAP_CPU_LOCAL);
+            }
+            LIFE_UNMAP_CPU_LOCAL => {
+                if page_index != 0 {
+                    let next_index = page_index - 1;
+                    w64(lifecycle + life::CPU_LOCAL_UNMAP_INDEX, next_index);
+                    w64(lifecycle + life::PENDING_INDEX, next_index);
+                } else {
+                    let next_index = stack_pages - 1;
+                    w32(lifecycle + life::COMPLETED_MASK, required_mask | (1 << 5));
+                    w64(lifecycle + life::STACK_UNMAP_INDEX, next_index);
+                    w64(lifecycle + life::PENDING_INDEX, next_index);
+                    w32(lifecycle + life::STATE, LIFE_UNMAP_STACK);
+                    w32(lifecycle + life::PENDING_OPERATION, LIFE_UNMAP_STACK);
+                }
+            }
+            LIFE_UNMAP_STACK => {
+                if page_index != 0 {
+                    let next_index = page_index - 1;
+                    w64(lifecycle + life::STACK_UNMAP_INDEX, next_index);
+                    w64(lifecycle + life::PENDING_INDEX, next_index);
+                } else {
+                    w32(lifecycle + life::COMPLETED_MASK, required_mask | (1 << 6));
+                    w64(lifecycle + life::PENDING_INDEX, 0);
+                    w32(lifecycle + life::STATE, LIFE_FINALIZE_ROOT);
+                    w32(lifecycle + life::PENDING_OPERATION, LIFE_FINALIZE_ROOT);
+                }
+            }
+            LIFE_FINALIZE_ROOT => {
+                w32(lifecycle + life::COMPLETED_MASK, required_mask | (1 << 7));
+                w32(lifecycle + life::STATE, LIFE_RELEASE_CPU_LOCAL);
+                w32(lifecycle + life::PENDING_OPERATION, LIFE_RELEASE_CPU_LOCAL);
+            }
+            LIFE_RELEASE_CPU_LOCAL => {
+                w32(lifecycle + life::COMPLETED_MASK, required_mask | (1 << 8));
+                w32(lifecycle + life::STATE, LIFE_RELEASE_STACK);
+                w32(lifecycle + life::PENDING_OPERATION, LIFE_RELEASE_STACK);
+            }
+            LIFE_RELEASE_STACK => {
+                w32(lifecycle + life::COMPLETED_MASK, required_mask | (1 << 9));
+                w32(record_address + record::STATE, RECORD_RELEASED);
+                w32(lifecycle + life::STATE, LIFE_COMPLETE);
+                w32(lifecycle + life::PENDING_OPERATION, 0);
+            }
+            _ => return STATUS_STATE,
+        }
+    }
+    STATUS_OK
+}
+
 /// `ap_trampoline_resources_lifecycle_begin_teardown`. See the module
 /// documentation.
 ///
@@ -390,7 +576,22 @@ unsafe fn teardown_checked(lifecycle: u64, context: u64) -> Result<(), u32> {
 
 #[cfg(not(test))]
 mod kernel {
-    use super::{begin, begin_teardown};
+    use super::{advance, begin, begin_teardown};
+
+    /// Advance a successful callback to the next durable phase.
+    ///
+    /// # Safety
+    /// The lifecycle and resource records must be live, writable and aligned.
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_advance(
+        lifecycle: u64,
+        record: u64,
+        operation: u32,
+        page_index: u64,
+    ) -> u32 {
+        // SAFETY: forwarded caller contract; the helper validates addresses and state.
+        unsafe { advance(lifecycle, record, operation, page_index) }
+    }
 
     /// See [`begin`].
     ///
@@ -486,6 +687,10 @@ mod tests {
             // SAFETY: live test records.
             unsafe { begin(addr(&self.lifecycle), addr(&self.record), addr(&self.request), addr(&self.txn), addr(&self.space)) }
         }
+        fn advance(&self, operation: u32, page_index: u64) -> u32 {
+            // SAFETY: both addresses refer to live aligned test records.
+            unsafe { advance(addr(&self.lifecycle), addr(&self.record), operation, page_index) }
+        }
         fn teardown(&self) -> u32 {
             // SAFETY: live test records.
             unsafe { begin_teardown(addr(&self.lifecycle), addr(&self.context)) }
@@ -515,6 +720,78 @@ mod tests {
                 set64(t, field, value);
             }
         }
+    }
+
+
+    #[test]
+    fn advance_moves_creation_phases_and_commits_completion_bits() {
+        let world = World::new();
+        assert_eq!(world.begin(), STATUS_OK);
+        assert_eq!(world.advance(LIFE_ALLOCATE, 0), STATUS_OK);
+        assert_eq!(get32(&world.lifecycle, life::STATE), LIFE_MAP);
+        assert_eq!(get32(&world.lifecycle, life::COMPLETED_MASK), 1);
+        assert_eq!(get64(&world.lifecycle, life::GENERATION), 2);
+        assert_eq!(world.advance(LIFE_MAP, 0), STATUS_OK);
+        assert_eq!(get32(&world.lifecycle, life::STATE), LIFE_BIND);
+        assert_eq!(get32(&world.lifecycle, life::COMPLETED_MASK), 3);
+        assert_eq!(world.advance(LIFE_BIND, 0), STATUS_OK);
+        assert_eq!(get32(&world.lifecycle, life::STATE), LIFE_INITIALIZE);
+        assert_eq!(get32(&world.lifecycle, life::COMPLETED_MASK), 7);
+        assert_eq!(world.advance(LIFE_INITIALIZE, 0), STATUS_OK);
+        assert_eq!(get32(&world.lifecycle, life::STATE), LIFE_READY);
+        assert_eq!(get32(&world.lifecycle, life::COMPLETED_MASK), 0x0F);
+        assert_eq!(get32(&world.lifecycle, life::PENDING_OPERATION), 0);
+        assert_eq!(get64(&world.lifecycle, life::GENERATION), 5);
+    }
+
+    #[test]
+    fn advance_teardown_walks_page_indices_in_reverse_and_releases_last() {
+        let mut world = World::new();
+        world.make_ready();
+        assert_eq!(world.teardown(), STATUS_OK);
+        assert_eq!(world.advance(LIFE_RETIRE_ROOT, 0), STATUS_OK);
+        assert_eq!(get32(&world.lifecycle, life::STATE), LIFE_UNMAP_CPU_LOCAL);
+        assert_eq!(get64(&world.lifecycle, life::CPU_LOCAL_UNMAP_INDEX), 1);
+        assert_eq!(world.advance(LIFE_UNMAP_CPU_LOCAL, 1), STATUS_OK);
+        assert_eq!(get64(&world.lifecycle, life::PENDING_INDEX), 0);
+        assert_eq!(get64(&world.lifecycle, life::GENERATION), 4);
+        assert_eq!(world.advance(LIFE_UNMAP_CPU_LOCAL, 0), STATUS_OK);
+        assert_eq!(get32(&world.lifecycle, life::STATE), LIFE_UNMAP_STACK);
+        assert_eq!(get64(&world.lifecycle, life::STACK_UNMAP_INDEX), 1);
+        assert_eq!(world.advance(LIFE_UNMAP_STACK, 1), STATUS_OK);
+        assert_eq!(get64(&world.lifecycle, life::PENDING_INDEX), 0);
+        assert_eq!(world.advance(LIFE_UNMAP_STACK, 0), STATUS_OK);
+        assert_eq!(get32(&world.lifecycle, life::STATE), LIFE_FINALIZE_ROOT);
+        assert_eq!(get32(&world.lifecycle, life::COMPLETED_MASK), 0x7F);
+        assert_eq!(world.advance(LIFE_FINALIZE_ROOT, 0), STATUS_OK);
+        assert_eq!(get32(&world.lifecycle, life::STATE), LIFE_RELEASE_CPU_LOCAL);
+        assert_eq!(world.advance(LIFE_RELEASE_CPU_LOCAL, 0), STATUS_OK);
+        assert_eq!(get32(&world.lifecycle, life::STATE), LIFE_RELEASE_STACK);
+        assert_eq!(world.advance(LIFE_RELEASE_STACK, 0), STATUS_OK);
+        assert_eq!(get32(&world.lifecycle, life::STATE), LIFE_COMPLETE);
+        assert_eq!(get32(&world.lifecycle, life::COMPLETED_MASK), 0x3FF);
+        assert_eq!(get32(&world.record, record::STATE), RECORD_RELEASED);
+        assert_eq!(get64(&world.lifecycle, life::GENERATION), 10);
+    }
+
+    #[test]
+    fn advance_rejects_phase_mask_index_and_generation_corruption() {
+        let mut world = World::new();
+        assert_eq!(world.begin(), STATUS_OK);
+        assert_eq!(world.advance(LIFE_MAP, 0), STATUS_STATE);
+        assert_eq!(get32(&world.lifecycle, life::STATE), LIFE_ALLOCATE);
+
+        set32(&mut world.lifecycle, life::COMPLETED_MASK, 1);
+        assert_eq!(world.advance(LIFE_ALLOCATE, 0), STATUS_STATE);
+        set32(&mut world.lifecycle, life::COMPLETED_MASK, 0);
+        set64(&mut world.lifecycle, life::GENERATION, u64::MAX - 31);
+        assert_eq!(world.advance(LIFE_ALLOCATE, 0), STATUS_GENERATION);
+        assert_eq!(get32(&world.lifecycle, life::STATE), LIFE_ALLOCATE);
+
+        set64(&mut world.lifecycle, life::GENERATION, 1);
+        set64(&mut world.lifecycle, life::PENDING_INDEX, 1);
+        assert_eq!(world.advance(LIFE_ALLOCATE, 1), STATUS_STATE);
+        assert_eq!(unsafe { advance(17, 32, LIFE_ALLOCATE, 0) }, STATUS_INVALID);
     }
 
     #[test]

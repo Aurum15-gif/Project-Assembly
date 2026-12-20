@@ -55,6 +55,7 @@ EXTERN ap_trampoline_validate_canonical
 EXTERN paging_space_validate_pair
 EXTERN paging_space_validate_ledger
 EXTERN paging_space_ranges_disjoint
+EXTERN ap_trampoline_resources_lifecycle_advance
 EXTERN paging_space_unmap_page
 EXTERN paging_root_set_retire_inactive
 EXTERN paging_root_set_finalize_retired
@@ -1911,107 +1912,17 @@ ap_trampoline_resources_lifecycle_step:
     jne .life_step_callback_fatal
 
 .life_step_advance:
-    inc qword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.generation]
-    mov dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.last_status], 0
-    mov dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.last_error], 0
-    cmp dword [rsp + 72], AP_TRAMPOLINE_LIFECYCLE_STATE_ALLOCATE
-    je .life_step_to_map
-    cmp dword [rsp + 72], AP_TRAMPOLINE_LIFECYCLE_STATE_MAP
-    je .life_step_to_bind
-    cmp dword [rsp + 72], AP_TRAMPOLINE_LIFECYCLE_STATE_BIND
-    je .life_step_to_initialize
-    cmp dword [rsp + 72], AP_TRAMPOLINE_LIFECYCLE_STATE_INITIALIZE
-    je .life_step_to_ready
-    cmp dword [rsp + 72], AP_TRAMPOLINE_LIFECYCLE_STATE_RETIRE_ROOT
-    je .life_step_to_unmap_local
-    cmp dword [rsp + 72], AP_TRAMPOLINE_LIFECYCLE_STATE_UNMAP_CPU_LOCAL
-    je .life_step_unmap_local_done
-    cmp dword [rsp + 72], AP_TRAMPOLINE_LIFECYCLE_STATE_UNMAP_STACK
-    je .life_step_unmap_stack_done
-    cmp dword [rsp + 72], AP_TRAMPOLINE_LIFECYCLE_STATE_FINALIZE_ROOT
-    je .life_step_to_release_local
-    cmp dword [rsp + 72], AP_TRAMPOLINE_LIFECYCLE_STATE_RELEASE_CPU_LOCAL
-    je .life_step_to_release_stack
-    cmp dword [rsp + 72], AP_TRAMPOLINE_LIFECYCLE_STATE_RELEASE_STACK
-    je .life_step_to_complete
+    ; Rust owns the monotonic bitmap, phase transitions and reverse unmap cursors.
+    mov rdi, rbx
+    mov rsi, r12
+    mov edx, [rsp + 72]
+    mov rcx, [rsp + 0]
+    call ap_trampoline_resources_lifecycle_advance
+    test eax, eax
+    jz .life_step_ok
+    mov [rsp + 12], eax
     jmp .life_step_callback_fatal
 
-.life_step_to_map:
-    or dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.completed_mask], (1 << 0)
-    mov dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.state], AP_TRAMPOLINE_LIFECYCLE_STATE_MAP
-    mov dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.pending_operation], AP_TRAMPOLINE_LIFECYCLE_STATE_MAP
-    jmp .life_step_ok
-.life_step_to_bind:
-    or dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.completed_mask], (1 << 1)
-    mov dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.state], AP_TRAMPOLINE_LIFECYCLE_STATE_BIND
-    mov dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.pending_operation], AP_TRAMPOLINE_LIFECYCLE_STATE_BIND
-    jmp .life_step_ok
-.life_step_to_initialize:
-    or dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.completed_mask], (1 << 2)
-    mov dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.state], AP_TRAMPOLINE_LIFECYCLE_STATE_INITIALIZE
-    mov dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.pending_operation], AP_TRAMPOLINE_LIFECYCLE_STATE_INITIALIZE
-    jmp .life_step_ok
-.life_step_to_ready:
-    or dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.completed_mask], (1 << 3)
-    mov dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.state], AP_TRAMPOLINE_LIFECYCLE_STATE_READY
-    mov dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.pending_operation], 0
-    jmp .life_step_ok
-.life_step_to_unmap_local:
-    or dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.completed_mask], (1 << 4)
-    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.cpu_local_page_count]
-    dec rax
-    mov [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.cpu_local_unmap_index], rax
-    mov [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.pending_index], rax
-    mov dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.state], AP_TRAMPOLINE_LIFECYCLE_STATE_UNMAP_CPU_LOCAL
-    mov dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.pending_operation], AP_TRAMPOLINE_LIFECYCLE_STATE_UNMAP_CPU_LOCAL
-    jmp .life_step_ok
-.life_step_unmap_local_done:
-    mov rax, [rsp + 0]
-    test rax, rax
-    jz .life_step_local_finished
-    dec rax
-    mov [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.cpu_local_unmap_index], rax
-    mov [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.pending_index], rax
-    jmp .life_step_ok
-.life_step_local_finished:
-    or dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.completed_mask], (1 << 5)
-    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.stack_page_count]
-    dec rax
-    mov [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.stack_unmap_index], rax
-    mov [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.pending_index], rax
-    mov dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.state], AP_TRAMPOLINE_LIFECYCLE_STATE_UNMAP_STACK
-    mov dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.pending_operation], AP_TRAMPOLINE_LIFECYCLE_STATE_UNMAP_STACK
-    jmp .life_step_ok
-.life_step_unmap_stack_done:
-    mov rax, [rsp + 0]
-    test rax, rax
-    jz .life_step_stack_finished
-    dec rax
-    mov [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.stack_unmap_index], rax
-    mov [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.pending_index], rax
-    jmp .life_step_ok
-.life_step_stack_finished:
-    or dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.completed_mask], (1 << 6)
-    mov qword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.pending_index], 0
-    mov dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.state], AP_TRAMPOLINE_LIFECYCLE_STATE_FINALIZE_ROOT
-    mov dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.pending_operation], AP_TRAMPOLINE_LIFECYCLE_STATE_FINALIZE_ROOT
-    jmp .life_step_ok
-.life_step_to_release_local:
-    or dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.completed_mask], (1 << 7)
-    mov dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.state], AP_TRAMPOLINE_LIFECYCLE_STATE_RELEASE_CPU_LOCAL
-    mov dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.pending_operation], AP_TRAMPOLINE_LIFECYCLE_STATE_RELEASE_CPU_LOCAL
-    jmp .life_step_ok
-.life_step_to_release_stack:
-    or dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.completed_mask], (1 << 8)
-    mov dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.state], AP_TRAMPOLINE_LIFECYCLE_STATE_RELEASE_STACK
-    mov dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.pending_operation], AP_TRAMPOLINE_LIFECYCLE_STATE_RELEASE_STACK
-    jmp .life_step_ok
-.life_step_to_complete:
-    or dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.completed_mask], (1 << 9)
-    mov dword [r12 + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_RELEASED
-    mov dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.state], AP_TRAMPOLINE_LIFECYCLE_STATE_COMPLETE
-    mov dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.pending_operation], 0
-    jmp .life_step_ok
 .life_step_callback_retry:
     mov eax, [rsp + 4]
     mov [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.last_status], eax

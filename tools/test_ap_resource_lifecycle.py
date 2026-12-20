@@ -18,6 +18,7 @@ from ap_resource_lifecycle import (
 ROOT = Path(__file__).resolve().parents[1]
 ABI = (ROOT / "include/ap_trampoline.inc").read_text()
 ASM = (ROOT / "kernel/cpu/ap_trampoline_resources.asm").read_text()
+LIFECYCLE_RUST = (ROOT / "kernel/rust/src/cpu/ap_resources_lifecycle_begin.rs").read_text()
 MAKE = (ROOT / "Makefile").read_text()
 DOC_PATH = ROOT / "docs/AP_RESOURCE_LIFECYCLE.md"
 
@@ -332,6 +333,20 @@ class LifecycleSourceContractTests(unittest.TestCase):
         ):
             self.assertIn(f"GLOBAL {symbol}", ASM)
             self.assertIn(f"{symbol}:", ASM)
+
+
+    def test_phase_advancement_is_owned_by_rust(self):
+        self.assertIn("EXTERN ap_trampoline_resources_lifecycle_advance", ASM)
+        self.assertIn("call ap_trampoline_resources_lifecycle_advance", ASM)
+        self.assertNotIn(".life_step_to_map:", ASM)
+        self.assertNotIn(".life_step_to_complete:", ASM)
+        self.assertIn('pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_advance', LIFECYCLE_RUST)
+        for test_name in (
+            "advance_moves_creation_phases_and_commits_completion_bits",
+            "advance_teardown_walks_page_indices_in_reverse_and_releases_last",
+            "advance_rejects_phase_mask_index_and_generation_corruption",
+        ):
+            self.assertIn(test_name, LIFECYCLE_RUST)
 
     def test_operation_sequence_and_exact_page_index_validation(self):
         for token in (
