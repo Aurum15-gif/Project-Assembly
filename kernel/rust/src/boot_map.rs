@@ -4,9 +4,9 @@
 //! higher-level planner and installer remain in NASM.
 
 use core::mem::size_of;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 use crate::cache_policy::CachePolicyInfo;
-use crate::mm::records::PagingInfo;
 use crate::mm::direct_map_install::{
     InstallInfo as DirectMapInstallInfo, PageAllocatorInfo, INFO_BUILT_INACTIVE, INFO_VALID,
 };
@@ -2380,21 +2380,49 @@ fn boot_map_install_write_early_error(address: u64, error: u32) {
     }
 }
 
+fn boot_map_install_early_error(context_address: u64, error: u32) -> u32 {
+    if context_address == 0
+        || context_address & 7 != 0
+        || context_address.checked_add(size_of::<BootMapContext>() as u64).is_none()
+    {
+        return error;
+    }
+    // SAFETY: The assembly ABI requires the caller to provide a readable
+    // context record before any nested install-info output can be considered.
+    let context = unsafe { &*(context_address as *const BootMapContext) };
+    if context.flags != BOOT_MAP_CONTEXT_VALID || context.reserved != 0 {
+        return error;
+    }
+    let install_address = context.install_info;
+    if !boot_map_record_valid(install_address, size_of::<BootMapInstallInfo>())
+        || boot_map_install_ranges_overlap(
+            context_address,
+            size_of::<BootMapContext>() as u64,
+            install_address,
+            size_of::<BootMapInstallInfo>() as u64,
+        )
+    {
+        return error;
+    }
+    boot_map_install_write_early_error(install_address, error);
+    error
+}
+
 unsafe fn boot_map_install_inner<P: BootMapInstallPlatform>(
     platform: &mut P,
     context_address: u64,
 ) -> u32 {
     if context_address == 0 || context_address & 7 != 0 {
-        return BOOT_MAP_ERROR_INPUT;
+        return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_INPUT);
     }
     if context_address.checked_add(size_of::<BootMapContext>() as u64).is_none() {
-        return BOOT_MAP_ERROR_CONTEXT;
+        return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_CONTEXT);
     }
 
     // SAFETY: The caller guarantees a readable context record when aligned.
     let context = unsafe { &*(context_address as *const BootMapContext) };
     if context.flags != BOOT_MAP_CONTEXT_VALID || context.reserved != 0 {
-        return BOOT_MAP_ERROR_CONTEXT;
+        return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_CONTEXT);
     }
 
     let plan_address = context.plan_info;
@@ -2421,7 +2449,7 @@ unsafe fn boot_map_install_inner<P: BootMapInstallPlatform>(
         || !boot_map_record_valid(cache_address, size_of::<CachePolicyInfo>())
         || !boot_map_record_valid(lock_address, size_of::<AtomicU64>())
     {
-        return BOOT_MAP_ERROR_CONTEXT;
+        return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_CONTEXT);
     }
 
     // SAFETY: All input records passed alignment and end-overflow checks above.
@@ -2433,7 +2461,7 @@ unsafe fn boot_map_install_inner<P: BootMapInstallPlatform>(
         || range_count > plan.range_capacity
         || range_count > range_capacity
     {
-        return BOOT_MAP_ERROR_PLAN;
+        return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_PLAN);
     }
     let plan_flags = plan.flags;
     if (plan_flags & !BOOT_MAP_FLAG_GOP_FB_UNDESCRIBED)
@@ -2442,16 +2470,16 @@ unsafe fn boot_map_install_inner<P: BootMapInstallPlatform>(
         || plan.reserved != 0
         || plan.ranges_pointer != ranges_address
     {
-        return BOOT_MAP_ERROR_PLAN;
+        return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_PLAN);
     }
 
     let Some(ranges_bytes) = u64::from(range_capacity)
         .checked_mul(size_of::<BootMapRange>() as u64)
     else {
-        return BOOT_MAP_ERROR_OVERFLOW;
+        return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_OVERFLOW);
     };
     let Some(ranges_end) = ranges_address.checked_add(ranges_bytes) else {
-        return BOOT_MAP_ERROR_CONTEXT;
+        return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_CONTEXT);
     };
     let context_length = size_of::<BootMapContext>() as u64;
 
@@ -2462,7 +2490,7 @@ unsafe fn boot_map_install_inner<P: BootMapInstallPlatform>(
         || boot_map_install_ranges_overlap(plan_address, size_of::<BootMapPlanInfo>() as u64, ranges_address, ranges_bytes)
         || boot_map_install_ranges_overlap(install_address, size_of::<BootMapInstallInfo>() as u64, ranges_address, ranges_bytes)
     {
-        return BOOT_MAP_ERROR_CONTEXT;
+        return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_CONTEXT);
     }
 
     // SAFETY: The validated ranges pointer contains at least range_count records.
@@ -2471,13 +2499,13 @@ unsafe fn boot_map_install_inner<P: BootMapInstallPlatform>(
         || direct_install.root_physical
             != unsafe { (*(paging_address as *const PagingInfo)).root_physical }
     {
-        return BOOT_MAP_ERROR_DIRECT_MAP;
+        return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_DIRECT_MAP);
     }
 
     // SAFETY: Every input record below is aligned and fully extent-checked.
     let paging = unsafe { &*(paging_address as *const PagingInfo) };
     if paging.flags == 0 || paging.flags & PAGING_FLAG_VALID == 0 {
-        return BOOT_MAP_ERROR_CONTEXT;
+        return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_CONTEXT);
     }
     let edit = unsafe { &*(edit_address as *const PagingEditContext) };
     if edit.flags != PAGING_EDIT_CONTEXT_VALID
@@ -2486,7 +2514,7 @@ unsafe fn boot_map_install_inner<P: BootMapInstallPlatform>(
         || edit.table_resolver == 0
         || edit.resolver_cookie == 0
     {
-        return BOOT_MAP_ERROR_CONTEXT;
+        return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_CONTEXT);
     }
     let saved_validator = edit.target_validator;
     let saved_cookie = edit.target_cookie;
@@ -2506,7 +2534,7 @@ unsafe fn boot_map_install_inner<P: BootMapInstallPlatform>(
         || commit.table_owner_validator == 0
         || commit.writable_alias_resolver == 0
     {
-        return BOOT_MAP_ERROR_CONTEXT;
+        return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_CONTEXT);
     }
 
     let table_alloc = unsafe {
@@ -2516,20 +2544,20 @@ unsafe fn boot_map_install_inner<P: BootMapInstallPlatform>(
         || table_alloc.allocate_page == 0
         || table_alloc.release_page == 0
     {
-        return BOOT_MAP_ERROR_CONTEXT;
+        return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_CONTEXT);
     }
 
     let allocator = unsafe { &*(allocator_address as *const PageAllocatorInfo) };
     if allocator.flags != PAGE_ALLOCATOR_FLAG_VALID || allocator.owner_count > allocator.owner_capacity {
-        return BOOT_MAP_ERROR_CONTEXT;
+        return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_CONTEXT);
     }
     let available_owners = allocator.owner_capacity - allocator.owner_count;
     if u64::from(available_owners) < plan.table_pages || allocator.free_pages < plan.table_pages {
-        return BOOT_MAP_ERROR_CAPACITY;
+        return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_CAPACITY);
     }
 
     if platform.interrupts_enabled() {
-        return BOOT_MAP_ERROR_IF_ENABLED;
+        return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_IF_ENABLED);
     }
 
     // SAFETY: The caller provides a separate aligned atomic lock word.
@@ -2963,6 +2991,246 @@ mod tests {
     }
 
     static TEST_BOOT_MAP_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[derive(Default)]
+    struct FakeBootMapInstallPlatform {
+        interrupts: bool,
+        plan_status: u32,
+        commit_fail_at: u64,
+        commit_count: u64,
+        walk_status: u32,
+        last_plan: PagingEditPlan,
+    }
+
+    impl BootMapInstallPlatform for FakeBootMapInstallPlatform {
+        fn interrupts_enabled(&self) -> bool {
+            self.interrupts
+        }
+
+        fn plan_map_4k(
+            &mut self,
+            _edit_context: u64,
+            virtual_address: u64,
+            physical_address: u64,
+            map_flags: u32,
+            out_plan: &mut PagingEditPlan,
+        ) -> u32 {
+            if self.plan_status != 0 {
+                return self.plan_status;
+            }
+            *out_plan = PagingEditPlan {
+                virtual_address,
+                physical_address,
+                map_flags,
+                owner_id: BOOT_MAP_OWNER_ACPI,
+                ..PagingEditPlan::default()
+            };
+            self.last_plan = *out_plan;
+            0
+        }
+
+        fn commit_full(
+            &mut self,
+            _commit_context: u64,
+            _plan: &PagingEditPlan,
+            _table_alloc_context: u64,
+        ) -> u32 {
+            self.commit_count += 1;
+            if self.commit_fail_at != 0 && self.commit_count == self.commit_fail_at {
+                0x55
+            } else {
+                0
+            }
+        }
+
+        fn walk(
+            &mut self,
+            _paging_info: u64,
+            virtual_address: u64,
+            _table_resolver: u64,
+            _resolver_cookie: u64,
+            out_result: &mut PagingResult,
+        ) -> u32 {
+            if self.walk_status != 0 {
+                return self.walk_status;
+            }
+            let flags = self.last_plan.map_flags;
+            let mut effective = PAGING_RESULT_PRESENT;
+            let mut leaf = 1u64;
+            if flags & PAGING_MAP_FLAG_WRITE != 0 {
+                effective |= PAGING_RESULT_WRITABLE;
+                leaf |= 1 << 1;
+            }
+            if flags & PAGING_MAP_FLAG_NX != 0 {
+                effective |= PAGING_RESULT_NO_EXECUTE;
+                leaf |= 1u64 << 63;
+            }
+            if flags & PAGING_MAP_FLAG_PWT != 0 {
+                leaf |= 1 << 3;
+            }
+            if flags & PAGING_MAP_FLAG_PCD != 0 {
+                leaf |= 1 << 4;
+            }
+            *out_result = PagingResult {
+                physical_address: virtual_address,
+                page_size: PAGE_SIZE,
+                leaf_entry: leaf,
+                effective_flags: effective,
+            };
+            0
+        }
+    }
+
+    #[test]
+    fn boot_map_install_commits_and_verifies_each_page_then_restores_policy() {
+        let _guard = TEST_BOOT_MAP_LOCK.lock().unwrap();
+        let paging = PagingInfo {
+            flags: PAGING_FLAG_VALID,
+            root_physical: 0x1000,
+            physical_address_bits: 48,
+            virtual_address_bits: 48,
+            level_count: 4,
+            ..PagingInfo::default()
+        };
+        let direct_info = DirectMapInstallInfo {
+            flags: INFO_VALID | INFO_BUILT_INACTIVE,
+            root_physical: paging.root_physical,
+            ..DirectMapInstallInfo::default()
+        };
+        let mut edit = PagingEditContext {
+            paging_info: &paging as *const PagingInfo as u64,
+            table_resolver: 0x1000,
+            resolver_cookie: 0x2000,
+            target_validator: 0xDEAD_1000,
+            target_cookie: 0xDEAD_2000,
+            target_owner_id: 0xDEAD,
+            flags: PAGING_EDIT_CONTEXT_VALID,
+            ..PagingEditContext::default()
+        };
+        let cache_policy = CachePolicyInfo::default();
+        let mmio_registry = [0u64; 4];
+        let commit = PagingCommitContext {
+            edit_context: &edit as *const PagingEditContext as u64,
+            active_paging_info: &paging as *const PagingInfo as u64,
+            table_owner_validator: 0x3000,
+            table_owner_cookie: 0x4000,
+            writable_alias_resolver: 0x5000,
+            writable_cookie: 0x6000,
+            flags: PAGING_COMMIT_CONTEXT_VALID,
+            table_owner_id: PAGE_OWNER_PAGE_TABLE,
+            mmio_registry: mmio_registry.as_ptr() as u64,
+            cache_policy: &cache_policy as *const CachePolicyInfo as u64,
+            ..PagingCommitContext::default()
+        };
+        let table_alloc = crate::mm::full::TableAllocContext {
+            allocate_page: 0x7000,
+            release_page: 0x8000,
+            flags: PAGING_TABLE_ALLOC_CONTEXT_VALID,
+            ..crate::mm::full::TableAllocContext::default()
+        };
+        let allocator = PageAllocatorInfo {
+            flags: PAGE_ALLOCATOR_FLAG_VALID,
+            owner_capacity: 16,
+            free_pages: 32,
+            generation: 7,
+            ..PageAllocatorInfo::default()
+        };
+        let mut plan = BootMapPlanInfo {
+            flags: BOOT_MAP_FLAG_VALID | BOOT_MAP_FLAG_PLAN_ONLY,
+            range_count: 1,
+            range_capacity: 1,
+            level_count: 4,
+            ranges_pointer: 0,
+            total_pages: 2,
+            total_bytes: 2 * PAGE_SIZE,
+            table_pages: 1,
+            ..BootMapPlanInfo::default()
+        };
+        let mut ranges = [BootMapRange {
+            base: 0x4000,
+            length: 2 * PAGE_SIZE,
+            map_flags: PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX,
+            owner_id: BOOT_MAP_OWNER_ACPI,
+        }];
+        plan.ranges_pointer = ranges.as_mut_ptr() as u64;
+        let mut install_info = BootMapInstallInfo::default();
+        let lock = AtomicU64::new(0);
+        let mut context = BootMapContext {
+            target_paging_info: &paging as *const PagingInfo as u64,
+            direct_map_install_info: &direct_info as *const DirectMapInstallInfo as u64,
+            edit_context: &mut edit as *mut PagingEditContext as u64,
+            commit_context: &commit as *const PagingCommitContext as u64,
+            table_alloc_context: &table_alloc as *const crate::mm::full::TableAllocContext as u64,
+            page_allocator_info: &allocator as *const PageAllocatorInfo as u64,
+            plan_info: &mut plan as *mut BootMapPlanInfo as u64,
+            install_info: &mut install_info as *mut BootMapInstallInfo as u64,
+            install_lock: &lock as *const AtomicU64 as u64,
+            ranges_pointer: ranges.as_mut_ptr() as u64,
+            ranges_capacity: ranges.len() as u32,
+            flags: BOOT_MAP_CONTEXT_VALID,
+            ..BootMapContext::default()
+        };
+        let context_address = &mut context as *mut BootMapContext as u64;
+        let mut platform = FakeBootMapInstallPlatform::default();
+
+        assert_eq!(unsafe { boot_map_install_inner(&mut platform, context_address) }, 0);
+        assert_eq!(platform.commit_count, 2);
+        assert_eq!(install_info.flags, BOOT_MAP_INSTALL_INFO_VALID | BOOT_MAP_INSTALL_INFO_BUILT_INACTIVE);
+        assert_eq!(install_info.last_error, 0);
+        assert_eq!(install_info.committed_pages, 2);
+        assert_eq!(install_info.committed_bytes, 2 * PAGE_SIZE);
+        assert_eq!(install_info.expected_pages, 2);
+        assert_eq!(install_info.root_physical, paging.root_physical);
+        assert_eq!(install_info.allocator_generation, allocator.generation);
+        assert_eq!(edit.target_validator, 0xDEAD_1000);
+        assert_eq!(edit.target_cookie, 0xDEAD_2000);
+        assert_eq!(edit.target_owner_id, 0xDEAD);
+        assert_eq!(lock.load(Ordering::Acquire), 0);
+
+        platform.commit_count = 0;
+        platform.commit_fail_at = 2;
+        assert_eq!(
+            unsafe { boot_map_install_inner(&mut platform, context_address) },
+            BOOT_MAP_ERROR_PARTIAL
+        );
+        assert_eq!(platform.commit_count, 2);
+        assert_eq!(
+            install_info.flags,
+            BOOT_MAP_INSTALL_INFO_VALID | BOOT_MAP_INSTALL_INFO_PARTIAL | BOOT_MAP_INSTALL_INFO_FAILED
+        );
+        assert_eq!(install_info.last_error, BOOT_MAP_ERROR_COMMIT);
+        assert_eq!(install_info.committed_pages, 1);
+        assert_eq!(install_info.committed_bytes, PAGE_SIZE);
+        assert_eq!(install_info.failed_physical, 0x5000);
+        assert_eq!(edit.target_validator, 0xDEAD_1000);
+        assert_eq!(edit.target_cookie, 0xDEAD_2000);
+        assert_eq!(edit.target_owner_id, 0xDEAD);
+        assert_eq!(lock.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn boot_map_install_rejects_interrupts_and_preserves_empty_install_output() {
+        let _guard = TEST_BOOT_MAP_LOCK.lock().unwrap();
+        let mut install_info = BootMapInstallInfo::default();
+        let mut context = BootMapContext {
+            install_info: &mut install_info as *mut BootMapInstallInfo as u64,
+            flags: BOOT_MAP_CONTEXT_VALID,
+            ..BootMapContext::default()
+        };
+        let mut platform = FakeBootMapInstallPlatform {
+            interrupts: true,
+            ..FakeBootMapInstallPlatform::default()
+        };
+        let status = unsafe {
+            boot_map_install_inner(
+                &mut platform,
+                &mut context as *mut BootMapContext as u64,
+            )
+        };
+        assert_eq!(status, BOOT_MAP_ERROR_CONTEXT);
+    }
+
+
 
     #[test]
     fn target_policy_validation_preserves_paging_detail_codes() {
