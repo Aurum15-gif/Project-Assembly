@@ -70,7 +70,8 @@ queueing, sparse-row reconciliation, row-data materialization, transactional
 mutation fills, byte-range reads, namespace mount builders, namespace path
 lookup and aligned shared original-data scratch storage; ext4 extent lookup,
 inode reader and block cache; the ELF64 image parser and load-plan builder,
-interpreter-path copy, interpreter-plan acceptance and placement, process
+interpreter-path copy, interpreter-line script parsing, interpreter-plan
+acceptance and placement, process
 stack, heap and mmap reserves, page-plan building and combination, the
 bootstrap and Linux process-entry stacks, `R_X86_64_RELATIVE` relocation,
 image backing materialization, private process-root mapping and
@@ -158,7 +159,6 @@ The user capability snapshot loader (effective, permitted and inheritable sets) 
 
 The RDRAND-gated kernel_random_qword helper and its bounded TSC-mix fallback are Rust.
 
-The bounded #! interpreter-line parser used when starting /init is Rust.
 
 NVMe command submission, bounded completion polling, queue-1 reads and
 writes including Force Unit Access, ext4 block-to-LBA conversion and cache
