@@ -504,6 +504,34 @@ core::arch::global_asm!(
     map = sym ext4_map_extent_block,
 );
 
+#[cfg(not(test))]
+extern "sysv64" {
+    fn ext4_inode_map_block(inode: *const u8, logical: u64) -> i64;
+}
+
+// The legacy entry receives its inode pointer in RAX. It must preserve the
+// caller's custom register ABI while translating it to ext4_inode_map_block's
+// normal SysV arguments; holes and all mapper failures remain zero.
+#[cfg(not(test))]
+core::arch::global_asm!(
+    ".global ext4_inode_first_block",
+    "ext4_inode_first_block:",
+    "test rax, rax",
+    "jz 2f",
+    "mov rdi, rax",
+    "xor esi, esi",
+    "sub rsp, 8",
+    "call {map_block}",
+    "add rsp, 8",
+    "test rax, rax",
+    "jle 2f",
+    "ret",
+    "2:",
+    "xor eax, eax",
+    "ret",
+    map_block = sym ext4_inode_map_block,
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
