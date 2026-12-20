@@ -21,6 +21,13 @@ macro_rules! callback_address {
     ($symbol:ident) => { $symbol as *const () as u64 };
 }
 
+fn mapping_data_slot() -> *mut u64 {
+    #[cfg(target_os = "none")]
+    { callback_address!(page_allocator_inactive_mapping_data_base) as *mut u64 }
+    #[cfg(not(target_os = "none"))]
+    { core::ptr::addr_of_mut!(page_allocator_inactive_mapping_data_base) }
+}
+
 fn lock_address() -> u64 {
     #[cfg(target_os = "none")]
     { callback_address!(paging_global_mutation_lock) }
@@ -1811,7 +1818,7 @@ pub unsafe extern "sysv64" fn page_allocator_inactive_mapping_smoke(
     // SAFETY: exported static scratch is one aligned resident qword.
     unsafe {
         core::ptr::write_volatile(
-            core::ptr::addr_of_mut!(page_allocator_inactive_mapping_data_base),
+            mapping_data_slot(),
             0,
         );
     }
@@ -2444,7 +2451,7 @@ pub unsafe extern "sysv64" fn page_allocator_inactive_mapping_smoke(
         // SAFETY: one aligned, exported startup diagnostic qword.
         unsafe {
             core::ptr::write_volatile(
-                core::ptr::addr_of_mut!(page_allocator_inactive_mapping_data_base),
+                mapping_data_slot(),
                 data_base,
             );
         }

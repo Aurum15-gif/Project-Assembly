@@ -858,9 +858,9 @@ def test_rust_allocator_mapping_owner_claim() -> None:
     owners[0].flags = 0
     assert callback(0x2000, 8, user, address) == 0
     owners[0].flags = 1
-    owners[0].page_count = 1 << 52
+    owners[0].pages = 1 << 52
     assert callback(0x2000, 8, user, address) == 0
-    owners[0].page_count = 1
+    owners[0].pages = 1
 
     duplicate = (OwnerRange * 2)(
         OwnerRange(0x2000, 1, 8, 1),
@@ -2260,7 +2260,8 @@ def test_rust_inactive_root_smoke_transaction_and_rollback() -> None:
 
     world = fixture()
     context_address = ctypes.addressof(world["context"])
-    assert smoke(context_address) == 0
+    status = smoke(context_address)
+    assert status == 0, f"root bootstrap returned {status:#x}"
     assert (world["allocator"].free_pages, world["allocator"].owned_pages,
             world["allocator"].generation) == (0, 1, 2)
     assert (world["root_set"].count, world["root_set"].generation) == (2, 2)
@@ -2280,10 +2281,32 @@ def test_rust_inactive_root_smoke_transaction_and_rollback() -> None:
     validate_result.value = 0
     assert smoke(ctypes.addressof(failed["context"])) == 10
     validate_result.value = 1
-    assert (failed["root_set"].count, failed["root_set"].generation) == (1, 1)
+    # Register and unregister each advance the inventory generation. Rolling
+    # it back would make stale readers mistake the changed set for the old one.
+    assert (failed["root_set"].count, failed["root_set"].generation) == (1, 3)
+    assert failed["roots"][1].paging == 0
     assert (failed["allocator"].free_pages, failed["allocator"].owned_pages,
             failed["allocator"].generation) == (1, 0, 3)
     assert failed["access"].count == 0 and failed["access"].generation == 3
+    assert lock_owned.value == 0
+
+    # If unregister fails, the inventory can still reach the page. Keep its
+    # ownership and the live descriptor even though bootstrap has failed.
+    pinned = fixture()
+    unregister = ctypes.c_uint32.in_dll(library, "page_allocator_host_root_unregister_status")
+    validate_result.value = 0
+    unregister.value = 7
+    try:
+        status = smoke(ctypes.addressof(pinned["context"]))
+        assert status == 0xFF, status
+    finally:
+        unregister.value = 0
+        validate_result.value = 1
+    assert (pinned["root_set"].count, pinned["root_set"].generation) == (2, 2)
+    assert pinned["roots"][1].paging == ctypes.addressof(pinned["target"])
+    assert pinned["target"].root == pinned["page_address"]
+    assert (pinned["allocator"].free_pages, pinned["allocator"].owned_pages,
+            pinned["allocator"].generation) == (0, 1, 2)
     assert lock_owned.value == 0
 
     # A failed descriptor registration still returns the claimed root page.
@@ -2550,7 +2573,8 @@ def test_rust_inactive_mapping_smoke_maps_verifies_unmaps_and_reclaims_tables() 
     # the now-empty intermediate-table chain without releasing caller data.
     world = fixture()
     reset_controls(world["target"])
-    assert smoke(ctypes.addressof(world["smoke_context"])) == 0
+    status = smoke(ctypes.addressof(world["smoke_context"]))
+    assert status == 0, f"mapping smoke returned {status:#x}"
     assert (world["space"].count, world["space"].generation,
             world["space"].release_failures) == (0, 7, 0)
     assert leaf_count.value == 0

@@ -82,16 +82,16 @@ mod kernel {
     use super::*;
 
     extern "sysv64" {
-        fn page_allocator_allocate(info: u64, count: u64, alignment: u64, owner: u32, output: *mut u64) -> u32;
+        fn page_allocator_allocate(info: u64, count: u64, alignment: u64, owner: u32, output: u64) -> u32;
         fn page_allocator_release(info: u64, physical: u64, count: u64, owner: u32) -> u32;
     }
 
     struct Kernel;
     impl Allocator for Kernel {
         fn allocate(&self, info: u64) -> Option<u64> {
-            let mut physical = 0;
+            let mut physical = 0u64;
             // SAFETY: caller holds the mutation lock and provides allocator state.
-            let ok = unsafe { page_allocator_allocate(info, 1, 1, TABLE, &mut physical) };
+            let ok = unsafe { page_allocator_allocate(info, 1, 1, TABLE, &mut physical as *mut u64 as u64) };
             (ok == 1).then_some(physical)
         }
         fn release(&self, info: u64, page: u64) -> bool {
