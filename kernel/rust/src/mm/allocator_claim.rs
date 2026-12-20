@@ -1103,6 +1103,7 @@ unsafe fn allocator_runtime_smoke_locked(
     allocation_live: &mut bool,
 ) -> u32 {
     let mut output = SMOKE_OUTPUT_SENTINEL;
+    let mut first_base = 0u64;
     // SAFETY: the smoke holds the allocator mutation lock and passes a local
     // aligned output slot which is disjoint from allocator metadata.
     let invalid = unsafe {
@@ -1150,6 +1151,7 @@ unsafe fn allocator_runtime_smoke_locked(
     }
     *allocated_base = output;
     *allocation_live = true;
+    first_base = output;
     if output == 0 || output & 0x1F_FFFF != 0 {
         return 8;
     }
@@ -1215,7 +1217,6 @@ unsafe fn allocator_runtime_smoke_locked(
     {
         return 17;
     }
-    let first_base = output;
     *allocated_base = output;
     *allocation_live = true;
     if output != first_base || output & 0x1F_FFFF != 0 {
