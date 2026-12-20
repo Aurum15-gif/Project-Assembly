@@ -16,6 +16,9 @@ DESCRIPTOR_ABI = (ROOT / "include/x86_64_descriptor.inc").read_text()
 LINKER = (ROOT / "kernel/linker.ld").read_text()
 CACHE_POLICY_ABI = (ROOT / "include/cache_policy.inc").read_text()
 assert "GLOBAL address_space_build_inactive" in ASM
+assert "EXTERN address_space_build_preflight" in ASM
+assert "call address_space_build_preflight" in ASM
+assert 'pub unsafe extern "sysv64" fn address_space_build_preflight' in ADDRESS_SPACE_BUILD_RUST
 assert '%include "include/memory_info.inc"' in ASM
 assert "%define MEMORY_MAP_MAX_RANGES" in MEMORY_INFO
 assert "BOOT_MAP_BOOTINFO_MAGIC" in BOOT_MAP_RUST
@@ -25,7 +28,7 @@ assert ASM.index("call direct_map_install") < ASM.index("call boot_map_install")
 assert "DIRECT_MAP_INSTALL_FLAG_BUILT_INACTIVE" in ASM
 assert "BOOT_MAP_INSTALL_FLAG_BUILT_INACTIVE" in ASM
 assert "ADDRESS_SPACE_BUILD_ERROR_PARTIAL" in ASM
-assert "PAGING_INFO.root_physical" in ASM
+assert "target_paging.root_physical" in ADDRESS_SPACE_BUILD_RUST
 assert "mov cr3" not in ASM.lower() and "invlpg" not in ASM.lower()
 assert "kernel/mm/address_space_build.asm" in BUILD
 assert "kernel-address-space-build.o" in BUILD
@@ -120,8 +123,15 @@ assert "DIRECT_MAP_INSTALL_INFO.expected_2m_leaves" in ASM
 assert "PAGING_SPACE_MAP_REQUEST" in ASM
 assert "ADDRESS_SPACE_BUILD_FLAG_LEDGER_OK" in ASM
 assert "space_info.mapping_count == 0" in ADDRESS_SPACE_BUILD_RUST
-assert "call paging_space_validate_ledger" in ledger
-assert ledger.index("call paging_space_validate_ledger") < ledger.index("call direct_map_install")
+preflight = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn inactive_build_preflight_inner", 1)[1].split(
+    "/// SysV64 preflight adapter", 1
+)[0]
+assert "platform.validate_space_pair(" in preflight
+assert "platform.validate_ledger(" in preflight
+assert preflight.index("platform.validate_space_pair(") < preflight.index("platform.validate_ledger(")
+assert "space_info.flags & PAGING_SPACE_FLAG_VALID == 0" in preflight
+assert "space_info.root_physical" in preflight
+assert "inactive_build_preflight_checks_shared_root_owner_and_ledger_before_initializing" in ADDRESS_SPACE_BUILD_RUST
 assert "cmp dword [r14 + PAGING_SPACE_INFO.mapping_count], 0" not in ledger
 assert "sub rsp, 8" in ASM and "lea rdx, [rsp + 16]" in ASM
 assert "ADDRESS_SPACE_BUILD_ERROR_LEDGER" in ABI

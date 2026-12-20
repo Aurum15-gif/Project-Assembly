@@ -49,6 +49,8 @@ const LARGE_PAGE_SIZE_2M: u64 = 2 * 1024 * 1024;
 const LARGE_PAGE_SIZE_1G: u64 = 1024 * 1024 * 1024;
 
 const ADDRESS_SPACE_BUILD_ERROR_INPUT: u32 = 1;
+const ADDRESS_SPACE_BUILD_ERROR_ROOT: u32 = 2;
+const ADDRESS_SPACE_BUILD_ERROR_NONE: u32 = 0;
 const ADDRESS_SPACE_BUILD_ERROR_VERIFY: u32 = 9;
 const ADDRESS_SPACE_LEDGER_OWNER_CONTEXT_ERROR: u32 = 0xFFFF_FFFD;
 const ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR: u32 = 11;
@@ -226,10 +228,209 @@ core::arch::global_asm!(
 unsafe extern "sysv64" {
     fn address_space_build_range_set_stage(stage: u32);
     fn paging_space_validate_pair(info: u64, context: u64) -> u32;
+    fn paging_space_validate_ledger(info: u64, context: u64) -> u32;
     fn paging_global_lock_try_acquire() -> u32;
     fn paging_global_lock_release();
     fn paging_root_set_validate_locked(set: u64) -> u32;
     fn paging_root_set_register_inactive(set: u64, source: u64) -> u32;
+}
+
+
+trait InactiveBuildPreflightPlatform {
+    fn stage(&mut self, value: u32);
+    fn validate_space_pair(&mut self, info: u64, context: u64) -> u32;
+    fn validate_ledger(&mut self, info: u64, context: u64) -> u32;
+}
+
+#[cfg(not(test))]
+struct NativeInactiveBuildPreflightPlatform;
+
+#[cfg(not(test))]
+impl InactiveBuildPreflightPlatform for NativeInactiveBuildPreflightPlatform {
+    fn stage(&mut self, value: u32) {
+        // SAFETY: the single BSP inactive-build transaction owns this progress word.
+        unsafe {
+            core::arch::asm!(
+                "mov dword ptr [rip + {cell}], {value:e}",
+                cell = sym address_space_build_stage,
+                value = in(reg) value,
+                options(nostack, preserves_flags),
+            );
+        }
+    }
+
+    fn validate_space_pair(&mut self, info: u64, context: u64) -> u32 {
+        // SAFETY: both records passed aligned extent checks and remain stable.
+        unsafe { paging_space_validate_pair(info, context) }
+    }
+
+    fn validate_ledger(&mut self, info: u64, context: u64) -> u32 {
+        // SAFETY: the pair check succeeded; the ledger validator bounds every row.
+        unsafe { paging_space_validate_ledger(info, context) }
+    }
+}
+
+/// Validate every cross-context invariant required before either installer
+/// mutates the inactive root.
+///
+/// # Safety
+/// The build context and all nested records must remain resident and stable.
+/// The referenced build-info record must also be writable.
+unsafe fn inactive_build_preflight_inner<P: InactiveBuildPreflightPlatform>(
+    platform: &mut P,
+    context_address: u64,
+) -> u32 {
+    if !transition_record_valid(
+        context_address,
+        core::mem::size_of::<AddressSpaceBuildContext>(),
+    ) {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    platform.stage(0x101);
+
+    // SAFETY: the context passed alignment and complete-extent validation.
+    let context = unsafe {
+        core::ptr::read(context_address as *const AddressSpaceBuildContext)
+    };
+    if context.flags != ADDRESS_SPACE_BUILD_CONTEXT_VALID || context.reserved != 0 {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    platform.stage(0x102);
+
+    if !transition_record_valid(
+        context.direct_map_context,
+        core::mem::size_of::<DirectMapInstallContext>(),
+    ) {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    platform.stage(0x103);
+    if !transition_record_valid(
+        context.boot_map_context,
+        core::mem::size_of::<BootMapContextView>(),
+    ) {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    platform.stage(0x104);
+    if !transition_record_valid(
+        context.build_info,
+        core::mem::size_of::<AddressSpaceBuildInfo>(),
+    ) {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    platform.stage(0x105);
+
+    // SAFETY: the direct-map and boot-map contexts have validated extents.
+    let direct_context = unsafe {
+        core::ptr::read(context.direct_map_context as *const DirectMapInstallContext)
+    };
+    let boot_context = unsafe {
+        core::ptr::read(context.boot_map_context as *const BootMapContextView)
+    };
+    if !transition_record_valid(
+        direct_context.target_paging_info,
+        core::mem::size_of::<PagingInfo>(),
+    ) || direct_context.target_paging_info != boot_context.target_paging_info
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_ROOT;
+    }
+    platform.stage(0x106);
+
+    platform.stage(0x107);
+    if !transition_record_valid(
+        context.mapping_owner_context,
+        core::mem::size_of::<MappingOwnerContext>(),
+    ) {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    // SAFETY: the mapping-owner context passed its complete aligned extent check.
+    let owner_context = unsafe {
+        core::ptr::read(context.mapping_owner_context as *const MappingOwnerContext)
+    };
+    if owner_context.flags != ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_VALID
+        || owner_context.reserved != 0
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    platform.stage(0x108);
+
+    if direct_context.page_allocator_info != owner_context.allocator_info {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    platform.stage(0x109);
+    if context.boot_map_context != owner_context.boot_map_context {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    platform.stage(0x10A);
+
+    if !transition_record_valid(
+        context.paging_space_info,
+        core::mem::size_of::<PagingSpaceInfo>(),
+    ) {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    platform.stage(0x10B);
+    if !transition_record_valid(
+        context.paging_space_context,
+        core::mem::size_of::<PagingSpaceContext>(),
+    ) {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    platform.stage(0x10C);
+
+    // SAFETY: target paging, space-info and space-context records are bounded.
+    let target_paging = unsafe {
+        core::ptr::read(direct_context.target_paging_info as *const PagingInfo)
+    };
+    let space_info = unsafe {
+        core::ptr::read(context.paging_space_info as *const PagingSpaceInfo)
+    };
+    let space_context = unsafe {
+        core::ptr::read(context.paging_space_context as *const PagingSpaceContext)
+    };
+    if space_context.target_paging_info != direct_context.target_paging_info
+        || space_info.flags & PAGING_SPACE_FLAG_VALID == 0
+        || target_paging.root_physical != space_info.root_physical
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    platform.stage(0x10D);
+
+    if platform.validate_space_pair(context.paging_space_info, context.paging_space_context) != 0 {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    platform.stage(0x10E);
+    if platform.validate_ledger(context.paging_space_info, context.paging_space_context) != 0 {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    platform.stage(0x10F);
+
+    // Preserve sealed_generation while initializing a fresh inactive build.
+    let mut build_info = unsafe {
+        core::ptr::read(context.build_info as *const AddressSpaceBuildInfo)
+    };
+    build_info.root_physical = target_paging.root_physical;
+    build_info.flags = ADDRESS_SPACE_BUILD_FLAG_VALID | ADDRESS_SPACE_BUILD_FLAG_STARTED;
+    build_info.last_error = ADDRESS_SPACE_BUILD_ERROR_NONE;
+    build_info.direct_error = 0;
+    build_info.boot_error = 0;
+    // SAFETY: build-info was validated as a writable caller-owned record.
+    unsafe {
+        core::ptr::write(context.build_info as *mut AddressSpaceBuildInfo, build_info);
+    }
+    0
+}
+
+/// SysV64 preflight adapter for the remaining NASM inactive-build orchestrator.
+///
+/// # Safety
+/// The context must reference a writable aligned build context whose nested
+/// records remain resident and stable throughout this synchronous call.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn address_space_build_preflight(context: u64) -> u32 {
+    let mut platform = NativeInactiveBuildPreflightPlatform;
+    // SAFETY: forwarded caller contract; the inner routine validates each extent.
+    unsafe { inactive_build_preflight_inner(&mut platform, context) }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -3903,6 +4104,163 @@ pub unsafe extern "sysv64" fn address_space_build_probe_boot_ledger_owners(
 mod tests {
     use super::*;
     use crate::mm::direct_map_address::FLAG_PLAN_ONLY;
+    #[derive(Default)]
+    struct FakeInactiveBuildPreflightPlatform {
+        stages: Vec<u32>,
+        pair_status: u32,
+        ledger_status: u32,
+        pair_calls: u32,
+        ledger_calls: u32,
+    }
+
+    impl InactiveBuildPreflightPlatform for FakeInactiveBuildPreflightPlatform {
+        fn stage(&mut self, value: u32) { self.stages.push(value); }
+        fn validate_space_pair(&mut self, _info: u64, _context: u64) -> u32 {
+            self.pair_calls += 1;
+            self.pair_status
+        }
+        fn validate_ledger(&mut self, _info: u64, _context: u64) -> u32 {
+            self.ledger_calls += 1;
+            self.ledger_status
+        }
+    }
+
+    #[repr(align(8))]
+    struct AlignedInactiveBuildContext(AddressSpaceBuildContext);
+
+    #[test]
+    fn inactive_build_preflight_checks_shared_root_owner_and_ledger_before_initializing() {
+        let paging = PagingInfo {
+            flags: PAGING_FLAG_VALID,
+            root_physical: 0x8000,
+            physical_address_bits: 48,
+            virtual_address_bits: 48,
+            level_count: 4,
+            ..PagingInfo::default()
+        };
+        let allocator = PageAllocatorInfo::default();
+        let direct_context = DirectMapInstallContext {
+            target_paging_info: &paging as *const PagingInfo as u64,
+            page_allocator_info: &allocator as *const PageAllocatorInfo as u64,
+            ..DirectMapInstallContext::default()
+        };
+        let mut boot_context = BootMapContextView {
+            target_paging_info: &paging as *const PagingInfo as u64,
+            ..BootMapContextView::default()
+        };
+        let owner_context = MappingOwnerContext {
+            allocator_info: &allocator as *const PageAllocatorInfo as u64,
+            boot_map_context: &mut boot_context as *mut BootMapContextView as u64,
+            flags: ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_VALID,
+            ..MappingOwnerContext::default()
+        };
+        let space_info = PagingSpaceInfo {
+            flags: PAGING_SPACE_FLAG_VALID,
+            root_physical: paging.root_physical,
+            ..PagingSpaceInfo::default()
+        };
+        let space_context = PagingSpaceContext {
+            target_paging_info: &paging as *const PagingInfo as u64,
+            flags: PAGING_SPACE_CONTEXT_VALID,
+            ..PagingSpaceContext::default()
+        };
+        let mut build_info = AddressSpaceBuildInfo {
+            sealed_generation: 0x55AA,
+            ..AddressSpaceBuildInfo::default()
+        };
+        let context = AlignedInactiveBuildContext(AddressSpaceBuildContext {
+            direct_map_context: &direct_context as *const DirectMapInstallContext as u64,
+            boot_map_context: &mut boot_context as *mut BootMapContextView as u64,
+            build_info: &mut build_info as *mut AddressSpaceBuildInfo as u64,
+            flags: ADDRESS_SPACE_BUILD_CONTEXT_VALID,
+            paging_space_info: &space_info as *const PagingSpaceInfo as u64,
+            paging_space_context: &space_context as *const PagingSpaceContext as u64,
+            mapping_owner_context: &owner_context as *const MappingOwnerContext as u64,
+            ..AddressSpaceBuildContext::default()
+        });
+        let context_address = &context.0 as *const AddressSpaceBuildContext as u64;
+        let mut platform = FakeInactiveBuildPreflightPlatform::default();
+
+        assert_eq!(
+            unsafe { inactive_build_preflight_inner(&mut platform, context_address) },
+            0
+        );
+        assert_eq!(platform.pair_calls, 1);
+        assert_eq!(platform.ledger_calls, 1);
+        assert_eq!(platform.stages, [
+            0x101, 0x102, 0x103, 0x104, 0x105, 0x106, 0x107,
+            0x108, 0x109, 0x10A, 0x10B, 0x10C, 0x10D, 0x10E, 0x10F,
+        ]);
+        assert_eq!(build_info.root_physical, paging.root_physical);
+        assert_eq!(
+            build_info.flags,
+            ADDRESS_SPACE_BUILD_FLAG_VALID | ADDRESS_SPACE_BUILD_FLAG_STARTED
+        );
+        assert_eq!(build_info.last_error, ADDRESS_SPACE_BUILD_ERROR_NONE);
+        assert_eq!(build_info.direct_error, 0);
+        assert_eq!(build_info.boot_error, 0);
+        assert_eq!(build_info.sealed_generation, 0x55AA);
+
+        let mut mismatched_boot = boot_context;
+        mismatched_boot.target_paging_info = 0x9000;
+        let mut mismatched_context = context.0;
+        mismatched_context.boot_map_context = &mismatched_boot as *const BootMapContextView as u64;
+        let mut untouched_info = AddressSpaceBuildInfo::default();
+        mismatched_context.build_info = &mut untouched_info as *mut AddressSpaceBuildInfo as u64;
+        let mismatched_context = AlignedInactiveBuildContext(mismatched_context);
+        let mut mismatch_platform = FakeInactiveBuildPreflightPlatform::default();
+        assert_eq!(
+            unsafe {
+                inactive_build_preflight_inner(
+                    &mut mismatch_platform,
+                    &mismatched_context.0 as *const AddressSpaceBuildContext as u64,
+                )
+            },
+            ADDRESS_SPACE_BUILD_ERROR_ROOT
+        );
+        assert_eq!(mismatch_platform.pair_calls, 0);
+        assert_eq!(untouched_info.flags, 0);
+
+        let mut failed_info = AddressSpaceBuildInfo::default();
+        let mut failed_context = context.0;
+        failed_context.build_info = &mut failed_info as *mut AddressSpaceBuildInfo as u64;
+        let failed_context = AlignedInactiveBuildContext(failed_context);
+        let mut pair_failure = FakeInactiveBuildPreflightPlatform {
+            pair_status: 1,
+            ..FakeInactiveBuildPreflightPlatform::default()
+        };
+        assert_eq!(
+            unsafe {
+                inactive_build_preflight_inner(
+                    &mut pair_failure,
+                    &failed_context.0 as *const AddressSpaceBuildContext as u64,
+                )
+            },
+            ADDRESS_SPACE_BUILD_ERROR_INPUT
+        );
+        assert_eq!(pair_failure.pair_calls, 1);
+        assert_eq!(pair_failure.ledger_calls, 0);
+        assert_eq!(failed_info.flags, 0);
+
+        let mut ledger_failure = FakeInactiveBuildPreflightPlatform {
+            ledger_status: 1,
+            ..FakeInactiveBuildPreflightPlatform::default()
+        };
+        assert_eq!(
+            unsafe {
+                inactive_build_preflight_inner(
+                    &mut ledger_failure,
+                    &failed_context.0 as *const AddressSpaceBuildContext as u64,
+                )
+            },
+            ADDRESS_SPACE_BUILD_ERROR_INPUT
+        );
+        assert_eq!(ledger_failure.pair_calls, 1);
+        assert_eq!(ledger_failure.ledger_calls, 1);
+        assert_eq!(failed_info.flags, 0);
+    }
+
+
     use crate::mm::direct_map_install::{INFO_BUILT_INACTIVE, INFO_VALID};
     use crate::mm::direct_map_resolver::{FLAG_CACHE_WB_VERIFIED, FLAG_VALID};
     use std::sync::Mutex;
