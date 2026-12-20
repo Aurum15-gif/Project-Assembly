@@ -130,12 +130,26 @@ class LifecycleDispatcherContracts(unittest.TestCase):
             self.assertIn("call .life_dispatch_launch_proof", body, label)
 
     def test_unmap_requires_exact_pte_and_single_page_ledger_agreement(self):
-        self.assertIn("call paging_space_validate_pair", UNMAP_STATE)
-        self.assertIn("call paging_space_validate_ledger", UNMAP_STATE)
-        self.assertIn("PAGING_SPACE_MAPPING.page_count], 1", UNMAP_STATE)
-        self.assertIn("PAGING_RESULT.page_size], PAGE_ALLOCATOR_PAGE_SIZE", UNMAP_STATE)
-        self.assertIn("PAGING_RESULT.physical_address", UNMAP_STATE)
-        self.assertIn("PAGING_RESULT_NO_EXECUTE", UNMAP_STATE)
+        self.assertIn("call ap_trampoline_resources_lifecycle_verify_unmap_page_state", UNMAP_STATE)
+        self.assertNotIn("call paging_space_validate_pair", UNMAP_STATE)
+        self.assertNotIn("call paging_space_validate_ledger", UNMAP_STATE)
+        self.assertNotIn("call paging_walk_virtual", UNMAP_STATE)
+        self.assertIn("paging_space_validate_pair(space_info, space_context)", LIFECYCLE_RUST)
+        self.assertIn("paging_space_validate_ledger(space_info, space_context)", LIFECYCLE_RUST)
+        self.assertIn("paging_walk_virtual(", LIFECYCLE_RUST)
+        proof = LIFECYCLE_RUST.split("pub unsafe fn verify_unmap_page_state_from_evidence", 1)[1].split(
+            "/// Validate the paging-space pair and ledger", 1
+        )[0]
+        for token in (
+            "DISPATCH_SPACE_MAPPING_COUNT", "DISPATCH_SPACE_MAPPING_CAPACITY",
+            "DISPATCH_SPACE_MAPPINGS_POINTER", "row_owner != owner",
+            "DISPATCH_PAGING_ERROR_NOT_PRESENT", "result.page_size != PAGE",
+            "PAGING_RESULT_PRESENT", "PAGING_RESULT_WRITABLE",
+            "PAGING_RESULT_NO_EXECUTE", "PAGING_RESULT_USER",
+        ):
+            self.assertIn(token, proof)
+        self.assertIn("unmap_state_evidence_accepts_matching_present_or_absent_page", LIFECYCLE_RUST)
+        self.assertIn("unmap_state_evidence_rejects_ledger_pte_owner_permission_and_extent_mismatch", LIFECYCLE_RUST)
 
     def test_finalization_uses_bounded_teardown_executor_not_direct_finalizer(self):
         self.assertIn("call paging_space_teardown_step", FINALIZE)

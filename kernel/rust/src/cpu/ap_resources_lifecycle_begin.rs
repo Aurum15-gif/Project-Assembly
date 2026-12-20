@@ -15,6 +15,7 @@
 //! Both return `AP_TRAMPOLINE_LIFECYCLE_STATUS_*` in EAX.
 
 use crate::mm::space_checks::ranges_disjoint;
+use crate::mm::records::{PagingResult, PAGING_RESULT_PRESENT, PAGING_RESULT_WRITABLE, PAGING_RESULT_USER, PAGING_RESULT_NO_EXECUTE};
 
 pub const STATUS_OK: u32 = 0;
 pub const STATUS_INVALID: u32 = 1;
@@ -232,6 +233,19 @@ mod dispatch_paging_info {
 }
 
 const DISPATCH_APIC_FLAGS_REQUIRED: u32 = 0x17;
+const DISPATCH_SPACE_MAPPING_COUNT: u64 = 24;
+const DISPATCH_SPACE_MAPPING_CAPACITY: u64 = 28;
+const DISPATCH_SPACE_MAPPINGS_POINTER: u64 = 32;
+const DISPATCH_SPACE_CONTEXT_TARGET_PAGING_INFO: u64 = 0;
+const DISPATCH_SPACE_CONTEXT_TABLE_RESOLVER: u64 = 16;
+const DISPATCH_SPACE_CONTEXT_RESOLVER_COOKIE: u64 = 24;
+const DISPATCH_SPACE_CONTEXT_SIZE: u64 = 80;
+const DISPATCH_SPACE_MAPPING_SIZE: u64 = 40;
+const DISPATCH_SPACE_MAX_MAPPINGS: u32 = 256;
+const DISPATCH_PAGING_ERROR_NOT_PRESENT: u32 = 7;
+const DISPATCH_PAGE_OWNER_AP_STACK: u32 = 6;
+const DISPATCH_PAGE_OWNER_AP_CPU_LOCAL: u32 = 7;
+
 
 mod dispatch_adapter {
     pub const RESOURCE_RECORD: u64 = 0;
@@ -1266,6 +1280,228 @@ pub unsafe fn validate_dispatch_adapter(
 
 
 
+
+/// Compare a page-table walk with the exact single-page mapping-ledger row.
+///
+/// Returns 0 when the ledger and PTE are both absent, 1 when both are present
+/// and agree, and 2 for malformed state or any disagreement.
+///
+/// # Safety
+/// The space-info record and its mapping storage must be resident and stable.
+/// The caller must have validated the paging-space pair and mapping ledger.
+pub unsafe fn verify_unmap_page_state_from_evidence(
+    space_info: u64,
+    virtual_address: u64,
+    physical_address: u64,
+    owner: u32,
+    walk_status: u32,
+    result: &PagingResult,
+) -> u32 {
+    if space_info == 0
+        || space_info & 7 != 0
+        || space_info.checked_add(SPACE_SIZE).is_none()
+        || virtual_address & (PAGE - 1) != 0
+        || physical_address == 0
+        || physical_address & (PAGE - 1) != 0
+        || (owner != DISPATCH_PAGE_OWNER_AP_STACK
+            && owner != DISPATCH_PAGE_OWNER_AP_CPU_LOCAL)
+    {
+        return 2;
+    }
+
+    // SAFETY: the caller has validated the paging-space pair and ledger. This
+    // helper still checks the complete row-array extent before reading rows.
+    unsafe {
+        let count = r32(space_info + DISPATCH_SPACE_MAPPING_COUNT);
+        let capacity = r32(space_info + DISPATCH_SPACE_MAPPING_CAPACITY);
+        let mappings = r64(space_info + DISPATCH_SPACE_MAPPINGS_POINTER);
+        if count > capacity || count > DISPATCH_SPACE_MAX_MAPPINGS {
+            return 2;
+        }
+        if count != 0 {
+            if mappings == 0 || mappings & 7 != 0 {
+                return 2;
+            }
+            let Some(bytes) = u64::from(count).checked_mul(DISPATCH_SPACE_MAPPING_SIZE) else {
+                return 2;
+            };
+            if mappings.checked_add(bytes).is_none()
+                || !ranges_disjoint(space_info, SPACE_SIZE, mappings, bytes)
+            {
+                return 2;
+            }
+        }
+
+        let mut matches = 0u32;
+        let mut index = 0u32;
+        while index < count {
+            let Some(offset) = u64::from(index).checked_mul(DISPATCH_SPACE_MAPPING_SIZE) else {
+                return 2;
+            };
+            let Some(row) = mappings.checked_add(offset) else {
+                return 2;
+            };
+            let virtual_base = r64(row);
+            let physical_base = r64(row + 8);
+            let page_count = r64(row + 16);
+            let row_owner = r32(row + 24);
+            let Some(length) = page_count.checked_mul(PAGE) else {
+                return 2;
+            };
+            let Some(virtual_end) = virtual_base.checked_add(length) else {
+                return 2;
+            };
+            if page_count == 0 {
+                return 2;
+            }
+            if virtual_address >= virtual_base && virtual_address < virtual_end {
+                matches = matches.saturating_add(1);
+                if matches != 1 || page_count != 1 || row_owner != owner {
+                    return 2;
+                }
+                let Some(expected_physical) = physical_base.checked_add(virtual_address - virtual_base) else {
+                    return 2;
+                };
+                if expected_physical != physical_address {
+                    return 2;
+                }
+            }
+            index += 1;
+        }
+
+        if walk_status == DISPATCH_PAGING_ERROR_NOT_PRESENT {
+            return if matches == 0 { 0 } else { 2 };
+        }
+        if walk_status != STATUS_OK || matches != 1 || result.page_size != PAGE {
+            return 2;
+        }
+        if result.physical_address & !(PAGE - 1) != physical_address {
+            return 2;
+        }
+        let required = PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE | PAGING_RESULT_NO_EXECUTE;
+        if result.effective_flags & required != required
+            || result.effective_flags & PAGING_RESULT_USER != 0
+        {
+            return 2;
+        }
+    }
+    1
+}
+
+/// Validate the paging-space pair and ledger, then walk the requested page.
+///
+/// # Safety
+/// The adapter, paging-space info/context and referenced records must remain
+/// resident and stable throughout this synchronous read-only operation.
+#[cfg(not(test))]
+pub unsafe fn verify_unmap_page_state(
+    adapter: u64,
+    virtual_address: u64,
+    physical_address: u64,
+    owner: u32,
+) -> u32 {
+    if adapter == 0
+        || adapter & 15 != 0
+        || adapter.checked_add(DISPATCH_ADAPTER_SIZE).is_none()
+        || virtual_address & (PAGE - 1) != 0
+        || physical_address == 0
+        || physical_address & (PAGE - 1) != 0
+        || (owner != DISPATCH_PAGE_OWNER_AP_STACK
+            && owner != DISPATCH_PAGE_OWNER_AP_CPU_LOCAL)
+    {
+        return 2;
+    }
+
+    // SAFETY: the adapter is a trusted, live record. Its nested records are
+    // validated before use and the paging-space APIs check their invariants.
+    unsafe {
+        let space_info = r64(adapter + dispatch_adapter::SPACE_INFO);
+        let space_context = r64(adapter + dispatch_adapter::SPACE_CONTEXT);
+        if space_info == 0
+            || space_info & 7 != 0
+            || space_info.checked_add(SPACE_SIZE).is_none()
+            || space_context == 0
+            || space_context & 7 != 0
+            || space_context.checked_add(DISPATCH_SPACE_CONTEXT_SIZE).is_none()
+            || !ranges_disjoint(adapter, DISPATCH_ADAPTER_SIZE, space_info, SPACE_SIZE)
+            || !ranges_disjoint(adapter, DISPATCH_ADAPTER_SIZE, space_context, DISPATCH_SPACE_CONTEXT_SIZE)
+            || !ranges_disjoint(space_info, SPACE_SIZE, space_context, DISPATCH_SPACE_CONTEXT_SIZE)
+        {
+            return 2;
+        }
+
+        extern "sysv64" {
+            fn paging_space_validate_pair(space_info: u64, space_context: u64) -> u32;
+            fn paging_space_validate_ledger(space_info: u64, space_context: u64) -> u32;
+            fn paging_walk_virtual(
+                paging_info: u64,
+                address: u64,
+                resolver: u64,
+                cookie: u64,
+                result: *mut PagingResult,
+            ) -> u32;
+        }
+
+        if paging_space_validate_pair(space_info, space_context) != STATUS_OK
+            || paging_space_validate_ledger(space_info, space_context) != STATUS_OK
+        {
+            return 2;
+        }
+
+        let count = r32(space_info + DISPATCH_SPACE_MAPPING_COUNT);
+        let capacity = r32(space_info + DISPATCH_SPACE_MAPPING_CAPACITY);
+        let mappings = r64(space_info + DISPATCH_SPACE_MAPPINGS_POINTER);
+        if count > capacity || count > DISPATCH_SPACE_MAX_MAPPINGS {
+            return 2;
+        }
+        if count != 0 {
+            if mappings == 0 || mappings & 7 != 0 {
+                return 2;
+            }
+            let Some(bytes) = u64::from(count).checked_mul(DISPATCH_SPACE_MAPPING_SIZE) else {
+                return 2;
+            };
+            if mappings.checked_add(bytes).is_none()
+                || !ranges_disjoint(adapter, DISPATCH_ADAPTER_SIZE, mappings, bytes)
+                || !ranges_disjoint(space_context, DISPATCH_SPACE_CONTEXT_SIZE, mappings, bytes)
+            {
+                return 2;
+            }
+        }
+
+        let paging_info = r64(space_context + DISPATCH_SPACE_CONTEXT_TARGET_PAGING_INFO);
+        let resolver = r64(space_context + DISPATCH_SPACE_CONTEXT_TABLE_RESOLVER);
+        let resolver_cookie = r64(space_context + DISPATCH_SPACE_CONTEXT_RESOLVER_COOKIE);
+        if paging_info == 0
+            || paging_info & 7 != 0
+            || paging_info.checked_add(64).is_none()
+            || resolver == 0
+            || !ranges_disjoint(adapter, DISPATCH_ADAPTER_SIZE, paging_info, 64)
+            || !ranges_disjoint(space_info, SPACE_SIZE, paging_info, 64)
+            || !ranges_disjoint(space_context, DISPATCH_SPACE_CONTEXT_SIZE, paging_info, 64)
+        {
+            return 2;
+        }
+
+        let mut result = PagingResult::default();
+        let walk_status = paging_walk_virtual(
+            paging_info,
+            virtual_address,
+            resolver,
+            resolver_cookie,
+            &mut result,
+        );
+        verify_unmap_page_state_from_evidence(
+            space_info,
+            virtual_address,
+            physical_address,
+            owner,
+            walk_status,
+            &result,
+        )
+    }
+}
+
 /// Invoke the adapter's authoritative never-launched proof callback.
 ///
 /// The callback has the existing SysV64 contract:
@@ -1859,7 +2095,7 @@ unsafe fn teardown_checked(lifecycle: u64, context: u64) -> Result<(), u32> {
 
 #[cfg(not(test))]
 mod kernel {
-    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, verify_retiring_root_inventory, verify_step_post_identity, verify_step_success_postconditions};
+    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, verify_retiring_root_inventory, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions};
 
     /// Validate the concrete AP resource lifecycle dispatcher adapter bundle.
     ///
@@ -1977,6 +2213,21 @@ mod kernel {
                 lifecycle, record, request, transaction, space, operation,
             )
         }
+    }
+
+    /// Return exact ledger/PTE agreement for one AP resource page.
+    ///
+    /// # Safety
+    /// The adapter and paging-space records must remain resident and stable.
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_verify_unmap_page_state(
+        adapter: u64,
+        virtual_address: u64,
+        physical_address: u64,
+        owner: u32,
+    ) -> u32 {
+        // SAFETY: the helper validates all record extents before invoking paging APIs.
+        unsafe { verify_unmap_page_state(adapter, virtual_address, physical_address, owner) }
     }
 
     /// Verify the unique retiring root descriptor against its target space.
@@ -2393,6 +2644,136 @@ mod tests {
         _cookie: u64,
     ) -> u32 {
         0
+    }
+
+
+    #[test]
+    fn unmap_state_evidence_accepts_matching_present_or_absent_page() {
+        let mut space_info = [0u64; 8];
+        let mut row = [0u64; 5];
+        set32(&mut space_info, DISPATCH_SPACE_MAPPING_COUNT, 0);
+        set32(&mut space_info, DISPATCH_SPACE_MAPPING_CAPACITY, 4);
+        set64(&mut space_info, DISPATCH_SPACE_MAPPINGS_POINTER, addr(&row));
+        let absent = PagingResult::default();
+        assert_eq!(
+            unsafe {
+                verify_unmap_page_state_from_evidence(
+                    addr(&space_info), 0x4000, 0x9000,
+                    DISPATCH_PAGE_OWNER_AP_STACK,
+                    DISPATCH_PAGING_ERROR_NOT_PRESENT, &absent,
+                )
+            },
+            0
+        );
+
+        set32(&mut space_info, DISPATCH_SPACE_MAPPING_COUNT, 1);
+        set32(&mut space_info, DISPATCH_SPACE_MAPPING_CAPACITY, 1);
+        set64(&mut row, 0, 0x4000);
+        set64(&mut row, 8, 0x9000);
+        set64(&mut row, 16, 1);
+        set32(&mut row, 24, DISPATCH_PAGE_OWNER_AP_STACK);
+        let present = PagingResult {
+            physical_address: 0x9000,
+            page_size: PAGE,
+            leaf_entry: 0x9000 | 0x803,
+            effective_flags: PAGING_RESULT_PRESENT
+                | PAGING_RESULT_WRITABLE
+                | PAGING_RESULT_NO_EXECUTE,
+        };
+        assert_eq!(
+            unsafe {
+                verify_unmap_page_state_from_evidence(
+                    addr(&space_info), 0x4000, 0x9000,
+                    DISPATCH_PAGE_OWNER_AP_STACK, STATUS_OK, &present,
+                )
+            },
+            1
+        );
+    }
+
+    #[test]
+    fn unmap_state_evidence_rejects_ledger_pte_owner_permission_and_extent_mismatch() {
+        let mut space_info = [0u64; 8];
+        let mut row = [0u64; 5];
+        set32(&mut space_info, DISPATCH_SPACE_MAPPING_COUNT, 1);
+        set32(&mut space_info, DISPATCH_SPACE_MAPPING_CAPACITY, 1);
+        set64(&mut space_info, DISPATCH_SPACE_MAPPINGS_POINTER, addr(&row));
+        set64(&mut row, 0, 0x4000);
+        set64(&mut row, 8, 0x9000);
+        set64(&mut row, 16, 1);
+        set32(&mut row, 24, DISPATCH_PAGE_OWNER_AP_STACK);
+        let mut result = PagingResult {
+            physical_address: 0x9000,
+            page_size: PAGE,
+            leaf_entry: 0x9000 | 0x803,
+            effective_flags: PAGING_RESULT_PRESENT
+                | PAGING_RESULT_WRITABLE
+                | PAGING_RESULT_NO_EXECUTE,
+        };
+
+        assert_eq!(
+            unsafe {
+                verify_unmap_page_state_from_evidence(
+                    addr(&space_info), 0x4000, 0x9000,
+                    DISPATCH_PAGE_OWNER_AP_STACK,
+                    DISPATCH_PAGING_ERROR_NOT_PRESENT, &result,
+                )
+            },
+            2
+        );
+        assert_eq!(
+            unsafe {
+                verify_unmap_page_state_from_evidence(
+                    addr(&space_info), 0x4000, 0xA000,
+                    DISPATCH_PAGE_OWNER_AP_STACK, STATUS_OK, &result,
+                )
+            },
+            2
+        );
+
+        set32(&mut row, 24, DISPATCH_PAGE_OWNER_AP_CPU_LOCAL);
+        assert_eq!(
+            unsafe {
+                verify_unmap_page_state_from_evidence(
+                    addr(&space_info), 0x4000, 0x9000,
+                    DISPATCH_PAGE_OWNER_AP_STACK, STATUS_OK, &result,
+                )
+            },
+            2
+        );
+        set32(&mut row, 24, DISPATCH_PAGE_OWNER_AP_STACK);
+
+        result.page_size = PAGE * 2;
+        assert_eq!(
+            unsafe {
+                verify_unmap_page_state_from_evidence(
+                    addr(&space_info), 0x4000, 0x9000,
+                    DISPATCH_PAGE_OWNER_AP_STACK, STATUS_OK, &result,
+                )
+            },
+            2
+        );
+        result.page_size = PAGE;
+        result.effective_flags &= !PAGING_RESULT_NO_EXECUTE;
+        assert_eq!(
+            unsafe {
+                verify_unmap_page_state_from_evidence(
+                    addr(&space_info), 0x4000, 0x9000,
+                    DISPATCH_PAGE_OWNER_AP_STACK, STATUS_OK, &result,
+                )
+            },
+            2
+        );
+        result.effective_flags |= PAGING_RESULT_NO_EXECUTE | PAGING_RESULT_USER;
+        assert_eq!(
+            unsafe {
+                verify_unmap_page_state_from_evidence(
+                    addr(&space_info), 0x4000, 0x9000,
+                    DISPATCH_PAGE_OWNER_AP_STACK, STATUS_OK, &result,
+                )
+            },
+            2
+        );
     }
 
     #[test]

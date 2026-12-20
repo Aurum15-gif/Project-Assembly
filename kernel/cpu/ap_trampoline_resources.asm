@@ -57,6 +57,7 @@ EXTERN paging_space_validate_ledger
 EXTERN paging_space_ranges_disjoint
 EXTERN ap_trampoline_resources_lifecycle_validate_dispatch_adapter
 EXTERN ap_trampoline_resources_lifecycle_invoke_launch_state_proof
+EXTERN ap_trampoline_resources_lifecycle_verify_unmap_page_state
 EXTERN ap_trampoline_resources_lifecycle_verify_retiring_root_inventory
 EXTERN ap_trampoline_resources_lifecycle_advance
 EXTERN ap_trampoline_resources_lifecycle_validate_step
@@ -2354,96 +2355,15 @@ ap_trampoline_resources_lifecycle_dispatch:
     add rsp, 8
     ret
 .life_dispatch_unmap_state:
-    sub rsp, 72                   ; aligned private scratch plus helper call slot
-    ; Outer VA/PA are [rsp+152]/[rsp+144]; result scratch is private at +40.
-    ; The validated ledger and PTE must agree exactly: both absent (0), both
-    ; present and exact (1), or any mismatch/error (2).
-    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
-    mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
-    call paging_space_validate_pair
-    test eax, eax
-    jnz .life_dispatch_unmap_state_bad
-    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
-    mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
-    call paging_space_validate_ledger
-    test eax, eax
-    jnz .life_dispatch_unmap_state_bad
-    mov r15, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
-    mov rdi, [r15 + PAGING_SPACE_INFO.mappings_pointer]
-    mov ecx, [r15 + PAGING_SPACE_INFO.mapping_count]
-    xor r10d, r10d                ; matching ledger rows
-.life_dispatch_unmap_ledger_scan:
-    test ecx, ecx
-    jz .life_dispatch_unmap_ledger_done
-    mov rax, [rdi + PAGING_SPACE_MAPPING.virtual_base]
-    mov rdx, [rdi + PAGING_SPACE_MAPPING.page_count]
-    shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT
-    add rdx, rax
-    jc .life_dispatch_unmap_state_bad
-    cmp [rsp + 152], rax
-    jb .life_dispatch_unmap_ledger_next
-    cmp [rsp + 152], rdx
-    jae .life_dispatch_unmap_ledger_next
-    inc r10d
-    cmp qword [rdi + PAGING_SPACE_MAPPING.page_count], 1
-    jne .life_dispatch_unmap_state_bad
-    cmp dword [rdi + PAGING_SPACE_MAPPING.owner_id], r14d
-    jne .life_dispatch_unmap_state_bad
-    mov rdx, [rsp + 152]
-    sub rdx, rax
-    add rdx, [rdi + PAGING_SPACE_MAPPING.physical_base]
-    jc .life_dispatch_unmap_state_bad
-    cmp rdx, [rsp + 144]
-    jne .life_dispatch_unmap_state_bad
-.life_dispatch_unmap_ledger_next:
-    add rdi, PAGING_SPACE_MAPPING_size
-    dec ecx
-    jmp .life_dispatch_unmap_ledger_scan
-.life_dispatch_unmap_ledger_done:
-    mov [rsp + 0], r10d
-    ; PTE presence/identity must agree with the ledger row.
-    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
-    mov rdi, [rdi + PAGING_SPACE_CONTEXT.target_paging_info]
-    mov rsi, [rsp + 152]
-    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
-    mov rdx, [rdx + PAGING_SPACE_CONTEXT.table_resolver]
-    mov rcx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
-    mov rcx, [rcx + PAGING_SPACE_CONTEXT.resolver_cookie]
-    lea r8, [rsp + 40]
-    call paging_walk_virtual
-    test eax, eax
-    jz .life_dispatch_unmap_pte_present
-    cmp eax, PAGING_ERROR_NOT_PRESENT
-    jne .life_dispatch_unmap_state_bad
-    cmp dword [rsp + 0], 0
-    jne .life_dispatch_unmap_state_bad
-    xor eax, eax
-    add rsp, 72
+    sub rsp, 8
+    mov rdi, r12
+    mov rsi, [rsp + 88]
+    mov rdx, [rsp + 80]
+    mov ecx, r14d
+    call ap_trampoline_resources_lifecycle_verify_unmap_page_state
+    add rsp, 8
     ret
-.life_dispatch_unmap_pte_present:
-    cmp dword [rsp + 0], 1
-    jne .life_dispatch_unmap_state_bad
-    cmp qword [rsp + 40 + PAGING_RESULT.page_size], PAGE_ALLOCATOR_PAGE_SIZE
-    jne .life_dispatch_unmap_state_bad
-    mov rax, [rsp + 40 + PAGING_RESULT.physical_address]
-    and rax, -PAGE_ALLOCATOR_PAGE_SIZE
-    cmp rax, [rsp + 144]
-    jne .life_dispatch_unmap_state_bad
-    mov rax, [rsp + 40 + PAGING_RESULT.effective_flags]
-    test eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE | PAGING_RESULT_NO_EXECUTE)
-    jz .life_dispatch_unmap_state_bad
-    and eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE | PAGING_RESULT_NO_EXECUTE)
-    cmp eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE | PAGING_RESULT_NO_EXECUTE)
-    jne .life_dispatch_unmap_state_bad
-    test qword [rsp + 40 + PAGING_RESULT.effective_flags], PAGING_RESULT_USER
-    jnz .life_dispatch_unmap_state_bad
-    mov eax, 1
-    add rsp, 72
-    ret
-.life_dispatch_unmap_state_bad:
-    mov eax, 2
-    add rsp, 72
-    ret
+
 .life_dispatch_retry_saved:
     mov edx, [rsp + 16]
     jmp .life_dispatch_retry
