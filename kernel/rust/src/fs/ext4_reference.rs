@@ -291,8 +291,10 @@ impl super::ext4_original::Platform for NamespacePlatform {
 
     fn scratch(&mut self) -> u64 {
         // SAFETY: callers serialize the BSP ext4 read path; the scratch page is
-        // private, page-aligned module storage.
-        unsafe { core::ptr::addr_of_mut!(REFERENCE_SCRATCH.0) as *mut u8 as u64 }
+        // private, page-aligned module storage. This follows the extent walker
+        // pattern so the image gets a direct PC-relative BSS reference.
+        let scratch = unsafe { &mut *core::ptr::addr_of_mut!(REFERENCE_SCRATCH) };
+        scratch.0.as_mut_ptr() as u64
     }
 
     fn stream_lookup(
