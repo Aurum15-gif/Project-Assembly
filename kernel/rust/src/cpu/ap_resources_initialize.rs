@@ -1484,11 +1484,11 @@ mod extent_transaction {
     pub const STACK_VIRTUAL_BASE: u64 = 40;
     pub const CPU_LOCAL_VIRTUAL_BASE: u64 = 48;
     pub const STACK_PAGE_COUNT: u64 = 56;
+    pub const CPU_LOCAL_PAGE_COUNT: u64 = 64;
     pub const STACK_MAPPED_COUNT: u64 = 72;
-    pub const STACK_LEDGERED_COUNT: u64 = 80;
-    pub const CPU_LOCAL_PAGE_COUNT: u64 = 88;
-    pub const CPU_LOCAL_MAPPED_COUNT: u64 = 104;
-    pub const CPU_LOCAL_LEDGERED_COUNT: u64 = 112;
+    pub const CPU_LOCAL_MAPPED_COUNT: u64 = 80;
+    pub const STACK_LEDGERED_COUNT: u64 = 88;
+    pub const CPU_LOCAL_LEDGERED_COUNT: u64 = 96;
 }
 
 #[repr(C)]
@@ -1567,14 +1567,19 @@ fn derive_resource_extents_failure_stage(input: &ResourceExtentInputs) -> u32 {
         return 36;
     };
     let cpu_local_pages = local_rounded / PAGE_SIZE;
-    if cpu_local_pages == 0
-        || cpu_local_pages > MAX_CPU_LOCAL_PAGES
-        || cpu_local_pages != input.record_cpu_local_pages
-        || cpu_local_pages != input.transaction_cpu_local_pages
-        || (input.cpu_local_address & !(PAGE_SIZE - 1))
-            != input.transaction_cpu_local_virtual_base
+    if cpu_local_pages == 0 || cpu_local_pages > MAX_CPU_LOCAL_PAGES {
+        return 371;
+    }
+    if cpu_local_pages != input.record_cpu_local_pages {
+        return 372;
+    }
+    if cpu_local_pages != input.transaction_cpu_local_pages {
+        return 373;
+    }
+    if (input.cpu_local_address & !(PAGE_SIZE - 1))
+        != input.transaction_cpu_local_virtual_base
     {
-        return 37;
+        return 374;
     }
     if input.stack_mapped_pages != stack_pages
         || input.stack_ledgered_pages != stack_pages
@@ -5293,6 +5298,18 @@ mod tests {
             request_reserved: 0,
             request_reserved2: 0,
         }
+    }
+
+    #[test]
+    fn map_transaction_offsets_match_the_136_byte_assembly_abi() {
+        assert_eq!(extent_transaction::STACK_VIRTUAL_BASE, 40);
+        assert_eq!(extent_transaction::CPU_LOCAL_VIRTUAL_BASE, 48);
+        assert_eq!(extent_transaction::STACK_PAGE_COUNT, 56);
+        assert_eq!(extent_transaction::CPU_LOCAL_PAGE_COUNT, 64);
+        assert_eq!(extent_transaction::STACK_MAPPED_COUNT, 72);
+        assert_eq!(extent_transaction::CPU_LOCAL_MAPPED_COUNT, 80);
+        assert_eq!(extent_transaction::STACK_LEDGERED_COUNT, 88);
+        assert_eq!(extent_transaction::CPU_LOCAL_LEDGERED_COUNT, 96);
     }
 
     #[test]
