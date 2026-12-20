@@ -53,6 +53,9 @@ global kernel_user_image_segments
 EXTERN kernel_elf64_build_plan
 EXTERN kernel_elf64_test_dynamic_plan
 EXTERN kernel_elf64_copy_interpreter_path
+EXTERN kernel_user_initial_break
+EXTERN kernel_user_range_readable
+EXTERN kernel_user_range_writable
 EXTERN kernel_elf64_interpreter_plan_is_acceptable
 EXTERN kernel_elf64_place_interpreter_plan
 EXTERN ext4_map_extent_block
