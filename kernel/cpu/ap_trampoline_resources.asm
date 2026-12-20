@@ -61,6 +61,7 @@ EXTERN ap_trampoline_resources_lifecycle_verify_unmap_page_state
 EXTERN ap_trampoline_resources_lifecycle_verify_map_ledger_page
 EXTERN ap_trampoline_resources_lifecycle_invoke_map_verify_page
 EXTERN ap_trampoline_resources_lifecycle_verify_retiring_root_inventory
+EXTERN ap_trampoline_resources_lifecycle_verify_root_absent_inventory
 EXTERN ap_trampoline_resources_lifecycle_advance
 EXTERN ap_trampoline_resources_lifecycle_validate_step
 EXTERN ap_trampoline_resources_lifecycle_validate_map_transaction
@@ -2078,38 +2079,13 @@ ap_trampoline_resources_lifecycle_dispatch:
     jne .life_dispatch_fatal
     cmp dword [rdi + PAGING_SPACE_INFO.table_page_release_failures], 0
     jne .life_dispatch_fatal
-    ; Root-set finalization has already removed the descriptor. Check the
-    ; header shape and ensure the old target root is not still inventoried.
-    mov r15, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.root_set]
-    cmp dword [r15 + PAGING_ROOT_SET_INFO.flags], PAGING_ROOT_SET_FLAGS_REQUIRED
+    ; Rust proves the finalized root is absent from the sealed inventory.
+    mov rdi, rbx
+    mov rsi, r12
+    call ap_trampoline_resources_lifecycle_verify_root_absent_inventory
+    cmp eax, 1
     jne .life_dispatch_fatal
-    mov eax, [r15 + PAGING_ROOT_SET_INFO.count]
-    cmp eax, [r15 + PAGING_ROOT_SET_INFO.capacity]
-    ja .life_dispatch_fatal
-    cmp eax, PAGING_ROOT_SET_MAX_ROOTS
-    ja .life_dispatch_fatal
-    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.root_physical]
-    mov [rsp + 80], rax
-    mov rdi, [r15 + PAGING_ROOT_SET_INFO.roots_pointer]
-    test rdi, rdi
-    jz .life_dispatch_fatal
-    test rdi, 7
-    jnz .life_dispatch_fatal
-    xor ecx, ecx
-.life_dispatch_root_absent_scan:
-    cmp ecx, [r15 + PAGING_ROOT_SET_INFO.count]
-    jae .life_dispatch_already
-    mov eax, ecx
-    imul rax, PAGING_ROOT_DESCRIPTOR_size
-    add rax, rdi
-    mov rdx, [rax + PAGING_ROOT_DESCRIPTOR.paging_info]
-    test rdx, rdx
-    jz .life_dispatch_fatal
-    mov rax, [rdx + PAGING_INFO.root_physical]
-    cmp rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.root_physical]
-    je .life_dispatch_fatal
-    inc ecx
-    jmp .life_dispatch_root_absent_scan
+    jmp .life_dispatch_already
 
 .life_dispatch_release_local:
     call .life_dispatch_launch_proof
@@ -2169,25 +2145,11 @@ ap_trampoline_resources_lifecycle_dispatch:
     call paging_root_set_validate_locked
     test eax, eax
     jz .life_dispatch_release_bad
-    mov r15, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.root_set]
-    mov eax, [r15 + PAGING_ROOT_SET_INFO.count]
-    mov rdi, [r15 + PAGING_ROOT_SET_INFO.roots_pointer]
-    xor ecx, ecx
-.life_dispatch_release_root_scan:
-    cmp ecx, eax
-    jae .life_dispatch_release_root_absent
-    mov edx, ecx
-    imul rdx, PAGING_ROOT_DESCRIPTOR_size
-    add rdx, rdi
-    jc .life_dispatch_release_bad
-    mov rdx, [rdx + PAGING_ROOT_DESCRIPTOR.paging_info]
-    test rdx, rdx
-    jz .life_dispatch_release_bad
-    mov rdx, [rdx + PAGING_INFO.root_physical]
-    cmp rdx, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.root_physical]
-    je .life_dispatch_release_bad
-    inc ecx
-    jmp .life_dispatch_release_root_scan
+    mov rdi, rbx
+    mov rsi, r12
+    call ap_trampoline_resources_lifecycle_verify_root_absent_inventory
+    cmp eax, 1
+    jne .life_dispatch_release_bad
 .life_dispatch_release_root_absent:
     mov r15, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
     mov rdi, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_info]

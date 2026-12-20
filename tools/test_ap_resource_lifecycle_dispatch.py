@@ -186,12 +186,14 @@ class LifecycleDispatcherContracts(unittest.TestCase):
 
     def test_root_is_removed_from_inventory_before_any_data_page_release(self):
         self.assertLess(DISPATCH.index(".life_dispatch_finalize:"), DISPATCH.index(".life_dispatch_release_local:"))
-        self.assertIn(".life_dispatch_root_absent_scan:", FINALIZE)
-        self.assertIn("cmp rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.root_physical]", FINALIZE)
+        self.assertIn("call ap_trampoline_resources_lifecycle_verify_root_absent_inventory", FINALIZE)
+        self.assertIn("call ap_trampoline_resources_lifecycle_verify_root_absent_inventory", RELEASE)
+        self.assertNotIn(".life_dispatch_root_absent_scan:", FINALIZE)
+        self.assertNotIn(".life_dispatch_release_root_scan:", RELEASE)
         self.assertIn("call paging_root_set_validate_locked", RELEASE)
-        self.assertIn(".life_dispatch_release_root_scan:", RELEASE)
-        self.assertIn("PAGING_SPACE_FLAG_DESTROYED", RELEASE)
-        self.assertLess(RELEASE.index(".life_dispatch_release_root_absent:"), RELEASE.index("call page_allocator_release"))
+        self.assertIn("PAGING_SPACE_FLAG_DESTROYED", FINALIZE)
+        self.assertIn("root_absence_check_accepts_inventory_without_target_root", LIFECYCLE_RUST)
+        self.assertIn("root_absence_check_rejects_bad_header_storage_and_descriptor_pointers", LIFECYCLE_RUST)
 
     def test_release_reconciliation_distinguishes_free_owned_and_conflicted(self):
         self.assertIn("call page_access_owner_contains", RELEASE)

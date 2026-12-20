@@ -1736,6 +1736,90 @@ pub unsafe fn invoke_launch_state_proof(lifecycle: u64, adapter: u64) -> u32 {
 /// # Safety
 /// Lifecycle, adapter, root-set, space and referenced paging-info records
 /// must remain resident and stable for the duration of the check.
+
+/// Verify that the finalized root no longer appears in the sealed root inventory.
+///
+/// This check is used after finalization and again, under the mutation lock,
+/// immediately before releasing the AP resource data pages.
+///
+/// # Safety
+/// Lifecycle, adapter, root-set storage and referenced PagingInfo records must
+/// remain resident and stable throughout this read-only check.
+pub unsafe fn verify_root_absent_from_inventory(lifecycle: u64, adapter: u64) -> u32 {
+    let extent_valid = |address: u64, size: u64, alignment: u64| {
+        address != 0
+            && alignment.is_power_of_two()
+            && address & (alignment - 1) == 0
+            && address.checked_add(size).is_some()
+    };
+    if !extent_valid(lifecycle, LIFE_SIZE, 16)
+        || !extent_valid(adapter, DISPATCH_ADAPTER_SIZE, 16)
+        || !ranges_disjoint(lifecycle, LIFE_SIZE, adapter, DISPATCH_ADAPTER_SIZE)
+    {
+        return 0;
+    }
+
+    // SAFETY: lifecycle and adapter are valid, aligned and disjoint. Each
+    // nested structure is range-checked before its fields are read.
+    unsafe {
+        let root_physical = r64(lifecycle + life::ROOT_PHYSICAL);
+        let root_set = r64(adapter + dispatch_adapter::ROOT_SET);
+        if root_physical == 0
+            || !extent_valid(root_set, DISPATCH_ROOT_SET_INFO_SIZE, 8)
+            || !ranges_disjoint(lifecycle, LIFE_SIZE, root_set, DISPATCH_ROOT_SET_INFO_SIZE)
+            || !ranges_disjoint(adapter, DISPATCH_ADAPTER_SIZE, root_set, DISPATCH_ROOT_SET_INFO_SIZE)
+            || r32(root_set + dispatch_root_set::FLAGS) != DISPATCH_ROOT_SET_FLAGS_REQUIRED
+            || r32(root_set + dispatch_root_set::RESERVED0) != 0
+            || r64(root_set + dispatch_root_set::RESERVED1) != 0
+        {
+            return 0;
+        }
+
+        let count = r32(root_set + dispatch_root_set::COUNT);
+        let capacity = r32(root_set + dispatch_root_set::CAPACITY);
+        let roots = r64(root_set + dispatch_root_set::ROOTS_POINTER);
+        if count == 0 || count > capacity || count > DISPATCH_ROOT_SET_MAX_ROOTS
+            || !extent_valid(roots, u64::from(count) * DISPATCH_ROOT_DESCRIPTOR_SIZE, 8)
+        {
+            return 0;
+        }
+        let roots_bytes = u64::from(count) * DISPATCH_ROOT_DESCRIPTOR_SIZE;
+        if !ranges_disjoint(root_set, DISPATCH_ROOT_SET_INFO_SIZE, roots, roots_bytes)
+            || !ranges_disjoint(lifecycle, LIFE_SIZE, roots, roots_bytes)
+            || !ranges_disjoint(adapter, DISPATCH_ADAPTER_SIZE, roots, roots_bytes)
+        {
+            return 0;
+        }
+
+        let mut index = 0u32;
+        while index < count {
+            let Some(offset) = u64::from(index).checked_mul(DISPATCH_ROOT_DESCRIPTOR_SIZE) else {
+                return 0;
+            };
+            let Some(descriptor) = roots.checked_add(offset) else {
+                return 0;
+            };
+            if !extent_valid(descriptor, DISPATCH_ROOT_DESCRIPTOR_SIZE, 8) {
+                return 0;
+            }
+            let paging_info = r64(descriptor + dispatch_root_descriptor::PAGING_INFO);
+            if !extent_valid(paging_info, DISPATCH_PAGING_INFO_SIZE, 8)
+                || !ranges_disjoint(paging_info, DISPATCH_PAGING_INFO_SIZE, lifecycle, LIFE_SIZE)
+                || !ranges_disjoint(paging_info, DISPATCH_PAGING_INFO_SIZE, adapter, DISPATCH_ADAPTER_SIZE)
+                || !ranges_disjoint(paging_info, DISPATCH_PAGING_INFO_SIZE, root_set, DISPATCH_ROOT_SET_INFO_SIZE)
+                || !ranges_disjoint(paging_info, DISPATCH_PAGING_INFO_SIZE, roots, roots_bytes)
+            {
+                return 0;
+            }
+            if r64(paging_info + dispatch_paging_info::ROOT_PHYSICAL) == root_physical {
+                return 0;
+            }
+            index += 1;
+        }
+    }
+    1
+}
+
 pub unsafe fn verify_retiring_root_inventory(lifecycle: u64, adapter: u64) -> u32 {
     let extent_valid = |address: u64, size: u64, alignment: u64| {
         address != 0
@@ -2442,6 +2526,19 @@ mod kernel {
     ) -> u32 {
         // SAFETY: the helper validates all record extents before invoking paging APIs.
         unsafe { verify_unmap_page_state(adapter, virtual_address, physical_address, owner) }
+    }
+
+    /// Verify that a finalized AP root is absent from the sealed root inventory.
+    ///
+    /// # Safety
+    /// Lifecycle, adapter, root-set and referenced PagingInfo records remain live.
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_verify_root_absent_inventory(
+        lifecycle: u64,
+        adapter: u64,
+    ) -> u32 {
+        // SAFETY: helper validates the root set, descriptor array and every PagingInfo.
+        unsafe { verify_root_absent_from_inventory(lifecycle, adapter) }
     }
 
     /// Verify the unique retiring root descriptor against its target space.
@@ -3289,6 +3386,64 @@ mod tests {
             },
             0
         );
+    }
+
+
+    #[test]
+    fn root_absence_check_accepts_inventory_without_target_root() {
+        let mut fixture = DispatchFixture::good();
+        let mut roots = [0u64; 12];
+        let mut active_paging = [0u64; 8];
+        let mut other_paging = [0u64; 8];
+        let lifecycle = addr(&fixture.lifecycle.0);
+        let adapter = addr(&fixture.adapter.0);
+
+        set32(&mut fixture.root_set.0, dispatch_root_set::FLAGS, DISPATCH_ROOT_SET_FLAGS_REQUIRED);
+        set32(&mut fixture.root_set.0, dispatch_root_set::COUNT, 2);
+        set32(&mut fixture.root_set.0, dispatch_root_set::CAPACITY, 2);
+        set64(&mut fixture.root_set.0, dispatch_root_set::ROOTS_POINTER, addr(&roots));
+        set64(&mut active_paging, dispatch_paging_info::ROOT_PHYSICAL, 0x1000);
+        set64(&mut other_paging, dispatch_paging_info::ROOT_PHYSICAL, 0x2000);
+        set64(&mut roots, dispatch_root_descriptor::PAGING_INFO, addr(&active_paging));
+        set64(&mut roots, 6, addr(&other_paging));
+
+        assert_eq!(
+            unsafe { verify_root_absent_from_inventory(lifecycle, adapter) },
+            1
+        );
+        set64(&mut other_paging, dispatch_paging_info::ROOT_PHYSICAL, 0x9000);
+        assert_eq!(
+            unsafe { verify_root_absent_from_inventory(lifecycle, adapter) },
+            0
+        );
+    }
+
+    #[test]
+    fn root_absence_check_rejects_bad_header_storage_and_descriptor_pointers() {
+        let mut fixture = DispatchFixture::good();
+        let mut roots = [0u64; 6];
+        let mut paging = [0u64; 8];
+        let lifecycle = addr(&fixture.lifecycle.0);
+        let adapter = addr(&fixture.adapter.0);
+        set32(&mut fixture.root_set.0, dispatch_root_set::FLAGS, DISPATCH_ROOT_SET_FLAGS_REQUIRED);
+        set32(&mut fixture.root_set.0, dispatch_root_set::COUNT, 1);
+        set32(&mut fixture.root_set.0, dispatch_root_set::CAPACITY, 1);
+        set64(&mut fixture.root_set.0, dispatch_root_set::ROOTS_POINTER, addr(&roots));
+        set64(&mut roots, dispatch_root_descriptor::PAGING_INFO, addr(&paging));
+        set64(&mut paging, dispatch_paging_info::ROOT_PHYSICAL, 0x1000);
+        assert_eq!(
+            unsafe { verify_root_absent_from_inventory(lifecycle, adapter) },
+            1
+        );
+
+        set32(&mut fixture.root_set.0, dispatch_root_set::FLAGS, 0);
+        assert_eq!(unsafe { verify_root_absent_from_inventory(lifecycle, adapter) }, 0);
+        set32(&mut fixture.root_set.0, dispatch_root_set::FLAGS, DISPATCH_ROOT_SET_FLAGS_REQUIRED);
+        set64(&mut fixture.root_set.0, dispatch_root_set::ROOTS_POINTER, adapter);
+        assert_eq!(unsafe { verify_root_absent_from_inventory(lifecycle, adapter) }, 0);
+        set64(&mut fixture.root_set.0, dispatch_root_set::ROOTS_POINTER, addr(&roots));
+        set64(&mut roots, dispatch_root_descriptor::PAGING_INFO, 0);
+        assert_eq!(unsafe { verify_root_absent_from_inventory(lifecycle, adapter) }, 0);
     }
 
     #[test]
