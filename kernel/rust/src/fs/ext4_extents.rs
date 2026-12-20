@@ -498,11 +498,33 @@ core::arch::global_asm!(
     "mov ecx, dword ptr [rip + {block_size}]",
     "lea r8, [rip + {cached_read}]",
     "jmp {map}",
+
+    ".global ext4_inode_first_block",
+    "ext4_inode_first_block:",
+    "test rdi, rdi",
+    "jz .Lext4_inode_first_block_zero",
+    "xor esi, esi",
+    "sub rsp, 8",
+    "call ext4_inode_map_block",
+    "add rsp, 8",
+    "test rax, rax",
+    "jle .Lext4_inode_first_block_zero",
+    "ret",
+    ".Lext4_inode_first_block_zero:",
+    "xor eax, eax",
+    "ret",
+
     block_count = sym ext4_block_count,
     block_size = sym ext4_block_size,
     cached_read = sym ext4_cached_read_block,
     map = sym ext4_map_extent_block,
 );
+
+/// Preserve the bootstrap rule that a hole or any mapper error is failure.
+#[inline]
+pub const fn first_block_result(mapped: i64) -> u64 {
+    if mapped > 0 { mapped as u64 } else { 0 }
+}
 
 #[cfg(test)]
 mod tests {
@@ -572,6 +594,15 @@ mod tests {
         // SAFETY: test inode and callback.
         let result = unsafe { ext4_map_extent_block(i.as_ptr(), logical, 1 << 48, 4096, Some(disk_read)) };
         (result, DISK.with(|d| d.borrow().1.clone()))
+    }
+
+    #[test]
+    fn first_block_result_requires_a_positive_mapping() {
+        assert_eq!(first_block_result(0), 0);
+        assert_eq!(first_block_result(-1), 0);
+        assert_eq!(first_block_result(i64::MIN), 0);
+        assert_eq!(first_block_result(1), 1);
+        assert_eq!(first_block_result(i64::MAX), i64::MAX as u64);
     }
 
     #[test]
