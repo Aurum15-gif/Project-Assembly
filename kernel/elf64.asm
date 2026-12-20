@@ -57,7 +57,6 @@ global kernel_elf64_combine_page_plans
 global kernel_elf64_materialize_backing
 global kernel_elf64_map_backing_smoke
 global kernel_elf64_prepare_initial_stack
-global kernel_elf64_append_process_reserves
 extern kernel_elf64_phdr_address
 global kernel_elf64_prepare_linux_stack
 global kernel_elf64_apply_relative_relocations
@@ -2461,105 +2460,6 @@ kernel_elf64_prepare_initial_stack:
     pop rbx
     ret
 
-
-; M470: append the stack, brk heap and anonymous-mmap reserves to a validated
-; load plan that holds only an executable's PT_LOADs, and describe the layout.
-; The stack ends at ELF64_PROCESS_STACK_TOP, the heap starts on the first page
-; after the highest image byte, and the mmap arena ends at
-; ELF64_PROCESS_MMAP_LIMIT. RDI=valid ELF64_LOAD_PLAN (extended in place),
-; RSI=ELF64_PROCESS_LAYOUT output. Returns ELF64_STATUS_*: CAPACITY when the
-; plan has no room for the reserves, BOUNDS when the image reaches the mmap
-; arena. On failure the plan is unchanged and the layout stays zeroed.
-kernel_elf64_append_process_reserves:
-    mov r8, rdi
-    mov r9, rsi
-    test r9, r9
-    jz .reserve_invalid
-    mov rdi, r9
-    xor eax, eax
-    mov ecx, ELF64_PROCESS_LAYOUT_size / 8
-    cld
-    rep stosq
-    test r8, r8
-    jz .reserve_invalid
-    cmp dword [r8 + ELF64_LOAD_PLAN.flags], ELF64_PLAN_FLAG_VALID
-    jne .reserve_invalid
-    mov ecx, [r8 + ELF64_LOAD_PLAN.segment_count]
-    test ecx, ecx
-    jz .reserve_invalid
-    cmp ecx, ELF64_MAX_LOAD_SEGMENTS - ELF64_PROCESS_RESERVE_COUNT
-    ja .reserve_capacity
-
-    ; RDX = exclusive end of the highest image byte, rounded up to a page.
-    lea r10, [r8 + ELF64_LOAD_PLAN.segments]
-    xor edx, edx
-    mov r11d, ecx
-.reserve_scan:
-    mov rax, [r10 + ELF64_LOAD_SEGMENT.virtual_address]
-    add rax, [r10 + ELF64_LOAD_SEGMENT.memory_size]
-    jc .reserve_bounds
-    cmp rax, rdx
-    jbe .reserve_scan_next
-    mov rdx, rax
-.reserve_scan_next:
-    add r10, ELF64_LOAD_SEGMENT_size
-    dec r11d
-    jnz .reserve_scan
-    add rdx, ELF64_PAGE_MASK
-    jc .reserve_bounds
-    and rdx, ~ELF64_PAGE_MASK
-    mov rax, rdx
-    add rax, ELF64_PROCESS_HEAP_PAGE_COUNT * ELF64_PAGE_SIZE
-    jc .reserve_bounds
-    mov r11, ELF64_PROCESS_MMAP_BASE
-    cmp rax, r11
-    ja .reserve_bounds
-
-    mov [r9 + ELF64_PROCESS_LAYOUT.image_segment_count], ecx
-    mov [r9 + ELF64_PROCESS_LAYOUT.stack_segment_index], ecx
-    mov r11, ELF64_PROCESS_STACK_BASE
-    mov [r9 + ELF64_PROCESS_LAYOUT.stack_base], r11
-    mov r11, ELF64_PROCESS_STACK_TOP
-    mov [r9 + ELF64_PROCESS_LAYOUT.stack_top], r11
-    mov [r9 + ELF64_PROCESS_LAYOUT.heap_base], rdx
-    mov [r9 + ELF64_PROCESS_LAYOUT.heap_limit], rax
-    mov r11, ELF64_PROCESS_MMAP_BASE
-    mov [r9 + ELF64_PROCESS_LAYOUT.mmap_base], r11
-    mov r11, ELF64_PROCESS_MMAP_LIMIT
-    mov [r9 + ELF64_PROCESS_LAYOUT.mmap_limit], r11
-
-    ; R10 addresses segments[count]: append stack, heap, then mmap, all
-    ; zero-fill RW. File offset 0 keeps them congruent with their page VAs.
-    mov r11, ELF64_PROCESS_STACK_BASE
-    mov [r10 + ELF64_LOAD_SEGMENT.virtual_address], r11
-    mov qword [r10 + ELF64_LOAD_SEGMENT.memory_size], ELF64_PROCESS_STACK_PAGE_COUNT * ELF64_PAGE_SIZE
-    mov [r10 + ELF64_LOAD_SEGMENT_size + ELF64_LOAD_SEGMENT.virtual_address], rdx
-    mov qword [r10 + ELF64_LOAD_SEGMENT_size + ELF64_LOAD_SEGMENT.memory_size], ELF64_PROCESS_HEAP_PAGE_COUNT * ELF64_PAGE_SIZE
-    mov r11, ELF64_PROCESS_MMAP_BASE
-    mov [r10 + (2 * ELF64_LOAD_SEGMENT_size) + ELF64_LOAD_SEGMENT.virtual_address], r11
-    mov qword [r10 + (2 * ELF64_LOAD_SEGMENT_size) + ELF64_LOAD_SEGMENT.memory_size], ELF64_PROCESS_MMAP_PAGE_COUNT * ELF64_PAGE_SIZE
-    mov ecx, ELF64_PROCESS_RESERVE_COUNT
-.reserve_fill:
-    mov qword [r10 + ELF64_LOAD_SEGMENT.file_offset], 0
-    mov qword [r10 + ELF64_LOAD_SEGMENT.file_size], 0
-    mov dword [r10 + ELF64_LOAD_SEGMENT.flags], (ELF64_PF_R | ELF64_PF_W)
-    mov dword [r10 + ELF64_LOAD_SEGMENT.reserved], 0
-    mov qword [r10 + ELF64_LOAD_SEGMENT.alignment], ELF64_PAGE_SIZE
-    add r10, ELF64_LOAD_SEGMENT_size
-    dec ecx
-    jnz .reserve_fill
-    add dword [r8 + ELF64_LOAD_PLAN.segment_count], ELF64_PROCESS_RESERVE_COUNT
-    xor eax, eax
-    ret
-.reserve_capacity:
-    mov eax, ELF64_STATUS_CAPACITY
-    ret
-.reserve_bounds:
-    mov eax, ELF64_STATUS_BOUNDS
-    ret
-.reserve_invalid:
-    mov eax, ELF64_STATUS_INVALID
-    ret
 
 ; M470: build a Linux x86-64 process-entry stack in a materialized stack
 ; reserve, laid out as Linux's create_elf_tables does: a NULL word at the top,

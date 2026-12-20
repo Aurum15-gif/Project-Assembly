@@ -72,3 +72,25 @@ const _: () = assert!(INTERP_LOAD_BASE + PROCESS_HEAP_PAGE_COUNT * PAGE_SIZE < P
 pub fn page_round_up(value: u64) -> Option<u64> {
     value.checked_add(PAGE_MASK).map(|end| end & !PAGE_MASK)
 }
+
+pub const PF_W: u32 = 2;
+pub const PF_R: u32 = 4;
+pub const PROCESS_STACK_TOP: u64 = 0x0000_7FFF_FFFF_F000;
+pub const PROCESS_STACK_PAGE_COUNT: u64 = 64;
+pub const PROCESS_STACK_BASE: u64 = PROCESS_STACK_TOP - PROCESS_STACK_PAGE_COUNT * PAGE_SIZE;
+
+/// `ELF64_PROCESS_LAYOUT`: where the reserves appended to a plan live.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ProcessLayout {
+    pub image_segment_count: u32,
+    pub stack_segment_index: u32,
+    pub stack_base: u64,
+    pub stack_top: u64,
+    pub heap_base: u64,
+    pub heap_limit: u64,
+    pub mmap_base: u64,
+    pub mmap_limit: u64,
+}
+
+const _: () = assert!(core::mem::size_of::<ProcessLayout>() == 56);
