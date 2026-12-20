@@ -36,7 +36,6 @@ from qemu_init_test import (
     PROBE_EXIT_STATUS,
     PROBE_FAIL,
     PROBE_OK,
-    SCRIPT,
     SCRIPT_EXIT_STATUS,
     build_probe,
     check_case,

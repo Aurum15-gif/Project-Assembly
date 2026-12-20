@@ -4,7 +4,7 @@ from dataclasses import replace
 from typing import Callable
 
 from test_paging_edit import (
-    Context, Plan, PlanError, plan_map_4k, table,
+    Context, Plan, plan_map_4k, table,
     MAP_WRITE, MAP_USER, MAP_NX, MAP_LARGE_2M, PRESENT, WRITABLE, USER, HUGE, NX,
     PLAN_VALID, PLAN_MISSING,
 )
@@ -365,6 +365,7 @@ def run() -> None:
 
     plan2m_high, state2m_high, *_ = make_plan(4, 4, MAP_LARGE_2M, large_2m=True)
     done2m_high = commit_full(plan2m_high, state2m_high)
+    assert done2m_high.missing_level == 0
     assert len(state2m_high.allocated) == 2 and state2m_high.writes == 3
     assert sum(
         state2m_high.tables[pa][plan2m_high.indices[2]] == plan2m_high.leaf_entry
@@ -373,6 +374,7 @@ def run() -> None:
 
     plan2m_5, state2m_5, *_ = make_plan(5, 5, MAP_LARGE_2M | MAP_USER, large_2m=True)
     done2m_5 = commit_full(plan2m_5, state2m_5)
+    assert done2m_5.missing_level == 0
     assert len(state2m_5.allocated) == 3 and state2m_5.writes == 4
     assert sum(
         state2m_5.tables[pa][plan2m_5.indices[plan2m_5.level_count - 2]] == plan2m_5.leaf_entry

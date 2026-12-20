@@ -19,7 +19,6 @@ from elf64_model import (
 
 from elf64_model import (
     LINUX_SYS_READ,
-    LINUX_SYS_PREAD64,
     LINUX_SYS_FCNTL,
     LINUX_SYS_DUP,
     LINUX_SYS_DUP2,
@@ -43,8 +42,6 @@ from elf64_model import (
     LINUX_SYS_STATX,
     LINUX_AT_EMPTY_PATH,
     LINUX_PATH_MAX,
-    LINUX_ENOTDIR,
-    LINUX_ENAMETOOLONG,
     LINUX_SYS_FSYNC,
     LINUX_SYS_FDATASYNC,
     LINUX_SYS_SYNCFS,
@@ -106,14 +103,10 @@ from elf64_model import (
     LINUX_SYS_MQ_GETSETATTR,
     LINUX_SYS_SHMGET,
     LINUX_SYS_SHMAT,
-    LINUX_SYS_SHMCTL,
     LINUX_SYS_SEMGET,
     LINUX_SYS_SEMOP,
-    LINUX_SYS_SEMCTL,
     LINUX_SYS_SHMDT,
     LINUX_SYS_MSGGET,
-    LINUX_SYS_MSGSND,
-    LINUX_SYS_MSGRCV,
     LINUX_SYS_MSGCTL,
     LINUX_SYS_SEMTIMEDOP,
     LINUX_SYS_FUTEX_WAITV,
@@ -224,7 +217,6 @@ from elf64_model import (
     LINUX_SYS_SYSLOG,
     LINUX_SYS_SETHOSTNAME,
     LINUX_SYS_SETDOMAINNAME,
-    LINUX_SYS_UNAME,
     LINUX_EINVAL,
     LINUX_EEXIST,
     LINUX_ENOSPC,
@@ -232,11 +224,9 @@ from elf64_model import (
     LINUX_SYS_PKEY_FREE,
     LINUX_SYS_PKEY_MPROTECT,
     ELF64_EM_X86_64,
-    ELF64_EHDR_SIZE,
     ELF64_ET_EXEC,
     ELF64_EV_CURRENT,
     ELF64_MAX_PHDRS,
-    ELF64_MAX_USER_PAGES,
     ELF64_BOOTSTRAP_STACK_BASE,
     ELF64_BOOTSTRAP_STACK_PAGE_COUNT,
     ELF64_BOOTSTRAP_STACK_TOP,
@@ -245,7 +235,6 @@ from elf64_model import (
     ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET,
     ELF64_BOOTSTRAP_ARGV0,
     ELF64_BOOTSTRAP_TEST_ENTRY_VA,
-    ELF64_BOOTSTRAP_TEST_WRITE_SYSCALL,
     ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP,
     ELF64_BOOTSTRAP_TEST_HELLO_VA,
     ELF64_BOOTSTRAP_TEST_HELLO_LENGTH,
@@ -257,7 +246,6 @@ from elf64_model import (
     LINUX_SYS_READV,
     LINUX_EISDIR,
     LINUX_ENOTDIR,
-    LINUX_ENAMETOOLONG,
     LINUX_NAME_MAX,
     LINUX_O_DIRECTORY,
     LINUX_O_NOFOLLOW,
@@ -277,10 +265,8 @@ from elf64_model import (
     LINUX_EOVERFLOW,
     LINUX_ENAMETOOLONG,
     ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT,
-    ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL,
     ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP,
     ELF64_BOOTSTRAP_TEST_EXIT_CODE,
-    ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES,
     ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE,
     BootstrapSyscallState,
     rtc_to_epoch,
@@ -324,19 +310,10 @@ from elf64_model import (
     ELF64_PAGE_MAP_PWT,
     ELF64_PAGE_MAP_PCD,
     ELF64_PAGE_MAP_WRITE,
-    ELF64_PF_R,
-    ELF64_PF_W,
-    ELF64_PF_X,
-    ELF64_PHDR_SIZE,
-    ELF64_PT_DYNAMIC,
-    ELF64_PT_INTERP,
     ELF64_PT_LOAD,
     ELF64_PT_TLS,
     ELF64_DT_NULL, ELF64_DT_RELA, ELF64_DT_RELASZ, ELF64_DT_RELAENT, ELF64_DT_RELACOUNT, ELF64_DT_REL, ELF64_DT_RELR, ELF64_DT_JMPREL,
-    ELF64_R_X86_64_RELATIVE, ELF64_RELA_ENTRY_SIZE, ELF64_DYN_LOAD_BASE,
-    ELF64_INTERP_LOAD_BASE, parse_relative_relocations, apply_relative_relocations,
-    combine_page_plans, materialize_page_backing_sources, place_interpreter_plan,
-
+    ELF64_R_X86_64_RELATIVE, ELF64_RELA_ENTRY_SIZE, parse_relative_relocations, apply_relative_relocations,
     ELF64_OSABI_GNU,
     ELF64_STATUS_BOUNDS,
     ELF64_STATUS_CAPACITY,
@@ -371,7 +348,6 @@ from elf64_model import (
     ELF64_BOOTSTRAP_MMAP_BASE,
     ELF64_EXEC_AUXV_PAIRS,
     ELF64_EXEC_MAX_STRING_BYTES,
-    ELF64_PROCESS_MMAP_BASE,
     ELF64_STACK_STATUS_BACKING,
     ELF64_STACK_STATUS_CAPACITY,
     ELF64_STACK_STATUS_INVALID,
@@ -696,7 +672,6 @@ class Elf64LoadPlanTests(unittest.TestCase):
         self.assert_status(image, ELF64_STATUS_INVALID)
 
     def test_pie_rejects_duplicate_or_unmapped_interpreter_and_dynamic_headers(self) -> None:
-        image = make_dynamic_pie()
         path = b"/lib64/ld-linux-x86-64.so.2\x00"
         duplicate = dict(
             DEFAULT_LOAD, p_type=ELF64_PT_INTERP, p_flags=ELF64_PF_R,
@@ -6231,7 +6206,7 @@ class BootstrapSyscallTests(unittest.TestCase):
     def test_snapshot_chmod_modes_credentials_and_aliases(self) -> None:
         from dataclasses import replace
         from elf64_model import LINUX_CAP_FOWNER, LINUX_CAP_FSETID, LINUX_EACCES
-        from ext4_model import ext4_build_namespace, ext4_namespace_lookup
+        from ext4_model import ext4_build_namespace
         from test_ext4_lookup import tree
 
         records, blocks = tree()
@@ -10437,7 +10412,6 @@ class DynamicElfMetadataTests(unittest.TestCase):
                     inspect_elf64_metadata(self._dynamic_image(interpreter=interpreter))
 
     def test_rejects_duplicate_interpreter_and_missing_dynamic_segment(self):
-        image = self._dynamic_image()
         second = dict(
             DEFAULT_LOAD, p_type=ELF64_PT_INTERP, p_flags=ELF64_PF_R,
             p_offset=0x1140, p_vaddr=0x401140,

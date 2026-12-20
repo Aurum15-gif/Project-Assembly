@@ -160,7 +160,6 @@ class EcamUcApertureReferenceTests(unittest.TestCase):
         self.assertFalse(range_is_uc(policy, 0xE0000000, 0x1000))
 
     def test_incomplete_or_malformed_mcfg_is_rejected(self) -> None:
-        base = McfgInventory()
         for flags in (MCFG_HAS_ALLOCATIONS, MCFG_VALID | MCFG_MALFORMED | MCFG_HAS_ALLOCATIONS):
             with self.subTest(flags=flags):
                 self.assertFalse(validate_uc_aperture(McfgInventory(flags=flags), CpuInfo(), CachePolicy(pat_msr=0x0006060600060606), 0))

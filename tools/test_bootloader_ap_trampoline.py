@@ -5,7 +5,6 @@ These tests do not execute UEFI firmware or NASM machine code.
 """
 from __future__ import annotations
 
-import re
 import unittest
 from pathlib import Path
 

@@ -7,7 +7,6 @@ execute NASM and make no claim about native machine-code behavior.
 from __future__ import annotations
 
 import pathlib
-import re
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]

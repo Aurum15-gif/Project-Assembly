@@ -2,9 +2,6 @@
 """Guard the native-validation workflow against losing critical build gates."""
 from __future__ import annotations
 
-import os
-import subprocess
-import tempfile
 import unittest
 from pathlib import Path
 

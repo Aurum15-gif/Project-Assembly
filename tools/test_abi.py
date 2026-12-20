@@ -7,7 +7,7 @@ from pathlib import Path
 
 import tempfile
 
-from check_abi import ROOT, _first_call_site, _labels, _macro_callers, _defines, audit, rust_exports, rust_global_asm_blocks
+from check_abi import _first_call_site, _labels, audit, rust_exports, rust_global_asm_blocks
 
 
 class AbiAuditTests(unittest.TestCase):

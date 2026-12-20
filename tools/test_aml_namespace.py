@@ -15,7 +15,6 @@ from test_aml_walker import (
     STATUS_UNSUPPORTED,
     aml_package,
     decode_pkg_length,
-    encode_pkg_length,
     parse_namestring,
 )
 

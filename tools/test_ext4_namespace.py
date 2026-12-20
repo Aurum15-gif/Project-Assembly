@@ -16,7 +16,7 @@ from ext4_model import (Ext4MountError, ext4_build_namespace, ext4_read_file_ran
                         ext4_read_original_range, ext4_read_uses_disk,
                         ext4_materialize_original, ext4_namespace_inode_referenced,
                         ext4_discover_regular_row, ext4_namespace_lookup, ext4_reclaim_metadata_rows,
-                        ext4_original_directory_block, ext4_original_directory_validate,
+                        ext4_original_directory_validate,
                         ext4_materialize_directory, ext4_canonical_entry, ext4_original_canonical_entry,
                         ext4_materialize_snapshot_row, ext4_directory_uses_disk,
                         ext4_original_directory_lookup, ext4_discover_directory_row,

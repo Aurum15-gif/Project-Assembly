@@ -6,11 +6,7 @@ ext4_directory.rs, M665), loaded through tools/rust_harness.py.
 
 import ctypes
 from pathlib import Path
-import platform
-import shutil
 import struct
-import subprocess
-import tempfile
 import unittest
 
 from elf64_model import ext4_directory_records, linux_ext4_root_lookup, LINUX_EIO
