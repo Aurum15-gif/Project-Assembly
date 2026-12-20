@@ -28,7 +28,7 @@ for symbol in (
     assert f'pub unsafe extern "sysv64" fn {symbol}' in RUST, symbol
 
 # The assembly caller keeps using the established public entrypoint.
-assert "EXTERN address_space_build_inactive" in ENTRY
+assert "extern address_space_build_inactive" in ENTRY
 assert "call address_space_build_inactive" in ENTRY
 assert "address_space_build.asm" not in BUILD
 assert "kernel-address-space-build.o" not in BUILD
