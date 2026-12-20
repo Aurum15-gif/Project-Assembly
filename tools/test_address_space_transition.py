@@ -17,6 +17,7 @@ LINKER = (ROOT / "kernel" / "linker.ld").read_text(encoding="utf-8")
 BOOT_MAP = (ROOT / "kernel" / "mm" / "boot_map.asm").read_text(encoding="utf-8")
 DESCRIPTORS = (ROOT / "kernel" / "arch" / "x86_64" / "descriptors.asm").read_text(encoding="utf-8")
 SERIAL = (ROOT / "kernel" / "rust" / "src" / "serial.rs").read_text(encoding="utf-8")
+BOOT_MAP_RUST = (ROOT / "kernel" / "rust" / "src" / "boot_map.rs").read_text(encoding="utf-8")
 ACTIVATION_DOC = (ROOT / "docs" / "ADDRESS_SPACE_ACTIVATION.md").read_text(encoding="utf-8")
 TRANSITION_DOC = (ROOT / "docs" / "ADDRESS_SPACE_TRANSITION_AUDIT.md").read_text(encoding="utf-8")
 
@@ -95,13 +96,13 @@ class AddressSpaceTransitionContinuityTests(unittest.TestCase):
         planner = BOOT_MAP.split("boot_map_plan_build:", 1)[1].split(".plan_normalize_ok:", 1)[0]
         self.assertNotIn("MCFG", planner)
         self.assertNotIn("ECAM", planner)
-        self.assertIn("BOOTINFO_FLAG_AP_TRAMPOLINE", planner)
-        self.assertIn("BI_AP_TRAMPOLINE_BASE", planner)
-        self.assertIn("BOOT_MAP_OWNER_LOADER_DATA", planner)
-        ap_page = planner.split("; The SIPI page is a special executable loader-data reservation.", 1)[1]
-        ap_page = ap_page.split(".plan_ap_trampoline_done:", 1)[0]
-        self.assertIn("mov ecx, PAGING_MAP_FLAG_WRITE", ap_page)
+        self.assertIn("call boot_map_emit_ap_trampoline", planner)
+        ap_page = BOOT_MAP_RUST.split('pub unsafe extern "sysv64" fn boot_map_emit_ap_trampoline', 1)[1]
+        ap_page = ap_page.split("\n#[no_mangle]", 1)[0]
+        self.assertIn("BOOT_MAP_OWNER_LOADER_DATA", ap_page)
+        self.assertIn("PAGING_MAP_FLAG_WRITE", ap_page)
         self.assertNotIn("PAGING_MAP_FLAG_NX", ap_page)
+        self.assertIn("fn ap_trampoline_emission_checks_presence_bounds_descriptor_and_cache", BOOT_MAP_RUST)
 
     def test_startup_has_no_root_switch_or_tlb_mutation_instruction(self) -> None:
         code = code_only(ENTRY)
