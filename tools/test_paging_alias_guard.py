@@ -9,7 +9,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 ABI = (ROOT / "include/paging_alias_guard.inc").read_text(encoding="utf-8")
 MAKEFILE = (ROOT / "Makefile").read_text(encoding="utf-8")
-PAGE_ALLOCATOR = (ROOT / "kernel/mm/page_allocator.asm").read_text(encoding="utf-8")
+PAGE_ALLOCATOR_MAPPING_RUST = (ROOT / "kernel/rust/src/mm/allocator_mapping.rs").read_text(encoding="utf-8")
 SMP = (ROOT / "kernel/mm/paging_smp.asm").read_text(encoding="utf-8")
 LOCK_RUST = (ROOT / "kernel/rust/src/mm/paging_smp_lock.rs").read_text(encoding="utf-8")
 
@@ -616,16 +616,16 @@ class AliasGuardSourceContractTests(unittest.TestCase):
         self.assertIn("paging_alias_guard_refresh_locked", ABI)
 
     def test_allocator_generation_change_rebuilds_complete_access_registry(self) -> None:
-        refresh = PAGE_ALLOCATOR.split("page_allocator_mapping_refresh_access:", 1)[1].split(
-            "; M173 startup smoke", 1
-        )[0]
-        self.assertIn("call page_access_init", refresh)
-        self.assertIn("PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.target_paging_info", refresh)
-        self.assertIn("PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count", refresh)
-        self.assertIn("PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_pages_pointer", refresh)
-        self.assertIn("call page_access_register_verified", refresh)
-        self.assertIn("cmp [r15 + PAGE_ACCESS_INFO.mapping_count], ecx", refresh)
-        self.assertIn("PAGE_ACCESS_INFO.allocator_generation", refresh)
+        refresh = PAGE_ALLOCATOR_MAPPING_RUST.split(
+            'pub unsafe extern "sysv64" fn page_allocator_mapping_refresh_access', 1
+        )[1].split("/// Resolve a physical page through the active root's inherited identity map", 1)[0]
+        self.assertIn("page_access_init(", refresh)
+        self.assertIn("root.target_paging_info", refresh)
+        self.assertIn("cookie.table_count", refresh)
+        self.assertIn("cookie.table_pages_pointer", refresh)
+        self.assertIn("page_access_register_verified(", refresh)
+        self.assertIn("result.mapping_count != expected", refresh)
+        self.assertIn("result.allocator_generation != allocator.generation", refresh)
 
     def test_firmware_group_runs_reference_and_source_contract_suite(self) -> None:
         self.assertIn("python3 tools/test_paging_alias_guard.py", MAKEFILE)
