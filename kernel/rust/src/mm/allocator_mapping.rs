@@ -1858,7 +1858,6 @@ pub unsafe extern "sysv64" fn page_allocator_inactive_mapping_smoke(
         let resolver = unsafe {
             core::ptr::read(root.resolver_cookie as *const UefiResolverContext)
         };
-        refresh_eligible = true;
         let end = context.virtual_address.checked_add(5 * PAGE_SIZE);
         let Some(virtual_end) = end else { break 'smoke };
         if allocator.flags != 1
@@ -1915,6 +1914,7 @@ pub unsafe extern "sysv64" fn page_allocator_inactive_mapping_smoke(
             flags: PAGE_ALLOCATOR_TABLE_COOKIE_VALID,
             reserved: 0,
         };
+        refresh_eligible = true;
 
         // The allocation callback journal is complete before the first page
         // is claimed; callbacks are invoked by the full-commit implementation.
