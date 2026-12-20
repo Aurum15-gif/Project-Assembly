@@ -16,6 +16,9 @@ DESCRIPTOR_ABI = (ROOT / "include/x86_64_descriptor.inc").read_text()
 LINKER = (ROOT / "kernel/linker.ld").read_text()
 CACHE_POLICY_ABI = (ROOT / "include/cache_policy.inc").read_text()
 assert "GLOBAL address_space_build_inactive" in ASM
+assert "unsafe fn inactive_build_inner" in ADDRESS_SPACE_BUILD_RUST
+assert "pub unsafe extern \"sysv64\" fn address_space_build_inactive_rust" in ADDRESS_SPACE_BUILD_RUST
+assert "inactive_build_orders_installers_and_ledger_and_preserves_failure_statuses" in ADDRESS_SPACE_BUILD_RUST
 assert "EXTERN address_space_build_preflight" in ASM
 assert "call address_space_build_preflight" in ASM
 assert 'pub unsafe extern "sysv64" fn address_space_build_preflight' in ADDRESS_SPACE_BUILD_RUST
