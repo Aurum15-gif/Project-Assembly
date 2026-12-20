@@ -610,6 +610,13 @@ class APResourceInitializeSourceTests(unittest.TestCase):
     def test_stack_and_backing_storage_alias_checks_are_present(self) -> None:
         body = ALLOC.split("ap_trampoline_resources_initialize:", 1)[1]
         self.assertIn("call ap_trampoline_resources_init_validate_resource_owners", body)
+        self.assertIn("call ap_trampoline_resources_init_validate_allocator_arrays", body)
+        self.assertIn(
+            'pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_allocator_arrays',
+            INIT_RUST,
+        )
+        self.assertIn("allocator_array_spans_accept_valid_descriptors_and_exact_byte_lengths", INIT_RUST)
+        self.assertIn("allocator_array_spans_reject_bad_counts_capacity_alignment_and_overflow", INIT_RUST)
         self.assertNotIn("call page_access_owner_contains", body)
         self.assertIn(
             'pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_resource_owners',

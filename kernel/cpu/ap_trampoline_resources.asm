@@ -99,6 +99,7 @@ EXTERN ap_trampoline_resources_init_derive_resource_extents
 EXTERN ap_trampoline_resources_init_validate_ready_state
 EXTERN ap_trampoline_resources_init_validate_allocator_context
 EXTERN ap_trampoline_resources_init_validate_resource_owners
+EXTERN ap_trampoline_resources_init_validate_allocator_arrays
 EXTERN ap_trampoline_resources_init_validate_alias_disjoint
 EXTERN ap_trampoline_resources_init_validate_buffer_disjoint
 EXTERN page_access_init
@@ -593,46 +594,13 @@ ap_trampoline_resources_initialize:
     jnz .init_invalid
     mov dword [rel ap_trampoline_resources_init_debug_stage], 60
 
-    ; Validate and retain allocator ledger backing-array extents for disjointness
-    ; checks against the supplied aliases and all other mutable metadata.
-    mov eax, [r14 + PAGE_ALLOCATOR_INFO.free_range_count]
-    cmp eax, [r14 + PAGE_ALLOCATOR_INFO.free_range_capacity]
-    ja .init_invalid
-    mov ecx, [r14 + PAGE_ALLOCATOR_INFO.free_range_capacity]
-    test ecx, ecx
-    jz .init_invalid
-    cmp ecx, PAGE_ALLOCATOR_MAX_FREE_RANGES
-    ja .init_invalid
-    mov rdx, [r14 + PAGE_ALLOCATOR_INFO.free_ranges_pointer]
-    test rdx, rdx
-    jz .init_invalid
-    test rdx, 7
+    ; Rust validates allocator free/owner ledger descriptors and publishes
+    ; their checked byte spans before the disjointness pass.
+    mov rdi, rsp
+    mov rsi, r14
+    call ap_trampoline_resources_init_validate_allocator_arrays
+    test eax, eax
     jnz .init_invalid
-    mov [rsp + RI_LOCAL_FRAME_FREE_RANGES], rdx
-    mov eax, ecx
-    imul rax, PAGE_FREE_RANGE_size
-    mov [rsp + RI_LOCAL_FRAME_FREE_BYTES], rax
-    add rax, rdx
-    jc .init_invalid
-    mov eax, [r14 + PAGE_ALLOCATOR_INFO.owner_count]
-    cmp eax, [r14 + PAGE_ALLOCATOR_INFO.owner_capacity]
-    ja .init_invalid
-    mov ecx, [r14 + PAGE_ALLOCATOR_INFO.owner_capacity]
-    test ecx, ecx
-    jz .init_invalid
-    cmp ecx, PAGE_ALLOCATOR_MAX_OWNERS
-    ja .init_invalid
-    mov rdx, [r14 + PAGE_ALLOCATOR_INFO.owners_pointer]
-    test rdx, rdx
-    jz .init_invalid
-    test rdx, 7
-    jnz .init_invalid
-    mov [rsp + RI_LOCAL_FRAME_OWNERS], rdx
-    mov eax, ecx
-    imul rax, PAGE_OWNER_RANGE_size
-    mov [rsp + RI_LOCAL_FRAME_OWNER_BYTES], rax
-    add rax, rdx
-    jc .init_invalid
 
     mov rdi, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
     mov rsi, [rsp + RI_LOCAL_STACK_BYTES]

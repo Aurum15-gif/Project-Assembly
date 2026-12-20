@@ -1174,6 +1174,102 @@ mod alias_frame {
     pub const TARGET_INFO: u64 = 376;
 }
 
+const PAGE_ALLOCATOR_FREE_RANGE_BYTES: u64 = 16;
+const PAGE_ALLOCATOR_OWNER_RANGE_BYTES: u64 = 24;
+const PAGE_ALLOCATOR_MAX_FREE_RANGES: u32 = 1024;
+const PAGE_ALLOCATOR_MAX_OWNERS: u32 = 256;
+const PAGE_ALLOCATOR_FREE_RANGE_COUNT: u64 = 8;
+const PAGE_ALLOCATOR_FREE_RANGE_CAPACITY: u64 = 12;
+const PAGE_ALLOCATOR_OWNER_COUNT: u64 = 16;
+const PAGE_ALLOCATOR_OWNER_CAPACITY: u64 = 20;
+const PAGE_ALLOCATOR_FREE_RANGES_POINTER: u64 = 48;
+const PAGE_ALLOCATOR_OWNERS_POINTER: u64 = 56;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct AllocatorArraySpans {
+    free_ranges: u64,
+    free_bytes: u64,
+    owners: u64,
+    owner_bytes: u64,
+}
+
+/// Validate both allocator ledger arrays before the assembly disjointness
+/// macros or any ledger reader dereference their rows.
+fn allocator_array_spans(
+    free_count: u32,
+    free_capacity: u32,
+    free_ranges: u64,
+    owner_count: u32,
+    owner_capacity: u32,
+    owners: u64,
+) -> Option<AllocatorArraySpans> {
+    let free_bytes = backing_array_bytes(
+        free_count,
+        free_capacity,
+        free_ranges,
+        PAGE_ALLOCATOR_MAX_FREE_RANGES,
+        PAGE_ALLOCATOR_FREE_RANGE_BYTES,
+        false,
+    )?;
+    let owner_bytes = backing_array_bytes(
+        owner_count,
+        owner_capacity,
+        owners,
+        PAGE_ALLOCATOR_MAX_OWNERS,
+        PAGE_ALLOCATOR_OWNER_RANGE_BYTES,
+        false,
+    )?;
+    Some(AllocatorArraySpans {
+        free_ranges,
+        free_bytes,
+        owners,
+        owner_bytes,
+    })
+}
+
+/// Read allocator ledger-array descriptors and publish checked spans into the
+/// initializer frame. The later disjointness pass uses these validated spans.
+///
+/// # Safety
+/// frame and allocator must remain live, writable/readable records for the call.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_allocator_arrays(
+    frame: u64,
+    allocator: u64,
+) -> u32 {
+    if !valid_extent(frame, ALIAS_INIT_FRAME_SIZE, 16)
+        || !valid_extent(allocator, ALIAS_PAGE_ALLOCATOR_INFO_SIZE, 8)
+    {
+        return STATUS_INVALID;
+    }
+
+    // SAFETY: both records have complete aligned extents and all fields below
+    // lie within the 72-byte allocator descriptor or 448-byte local frame.
+    let spans = unsafe {
+        allocator_array_spans(
+            read_u32(allocator + PAGE_ALLOCATOR_FREE_RANGE_COUNT),
+            read_u32(allocator + PAGE_ALLOCATOR_FREE_RANGE_CAPACITY),
+            read_u64(allocator + PAGE_ALLOCATOR_FREE_RANGES_POINTER),
+            read_u32(allocator + PAGE_ALLOCATOR_OWNER_COUNT),
+            read_u32(allocator + PAGE_ALLOCATOR_OWNER_CAPACITY),
+            read_u64(allocator + PAGE_ALLOCATOR_OWNERS_POINTER),
+        )
+    };
+    let Some(spans) = spans else {
+        return STATUS_INVALID;
+    };
+
+    // SAFETY: frame fields are writable and all span ends were checked.
+    unsafe {
+        write_u64(frame + alias_frame::FREE_RANGES, spans.free_ranges);
+        write_u64(frame + alias_frame::FREE_BYTES, spans.free_bytes);
+        write_u64(frame + alias_frame::OWNERS, spans.owners);
+        write_u64(frame + alias_frame::OWNER_BYTES, spans.owner_bytes);
+    }
+    STATUS_OK
+}
+
 const CACHE_MTRR_RANGE_BYTES: u64 = 24;
 const MAX_CACHE_MTRR_RANGES: u32 = 32;
 const PAGE_ACCESS_RANGE_BYTES: u64 = 32;
@@ -2955,6 +3051,47 @@ mod tests {
             validate_ready_resource_state(&map_generation),
             READY_BUNDLE_STATUS_GENERATION
         );
+    }
+
+    #[test]
+    fn allocator_array_spans_accept_valid_descriptors_and_exact_byte_lengths() {
+        assert_eq!(
+            allocator_array_spans(3, 4, 0x3000, 2, 3, 0x4000),
+            Some(AllocatorArraySpans {
+                free_ranges: 0x3000,
+                free_bytes: 64,
+                owners: 0x4000,
+                owner_bytes: 72,
+            })
+        );
+    }
+
+    #[test]
+    fn allocator_array_spans_reject_bad_counts_capacity_alignment_and_overflow() {
+        for (free_count, free_capacity, free_pointer, owner_count, owner_capacity, owner_pointer) in [
+            (5, 4, 0x3000, 2, 3, 0x4000),
+            (0, 0, 0x3000, 2, 3, 0x4000),
+            (0, PAGE_ALLOCATOR_MAX_FREE_RANGES + 1, 0x3000, 2, 3, 0x4000),
+            (0, 4, 0x3004, 2, 3, 0x4000),
+            (0, 4, u64::MAX - 7, 2, 3, 0x4000),
+            (3, 4, 0x3000, 4, 3, 0x4000),
+            (3, 4, 0x3000, 0, 0, 0x4000),
+            (3, 4, 0x3000, 0, PAGE_ALLOCATOR_MAX_OWNERS + 1, 0x4000),
+            (3, 4, 0x3000, 0, 3, 0x4004),
+            (3, 4, 0x3000, 0, 3, u64::MAX - 7),
+        ] {
+            assert_eq!(
+                allocator_array_spans(
+                    free_count,
+                    free_capacity,
+                    free_pointer,
+                    owner_count,
+                    owner_capacity,
+                    owner_pointer,
+                ),
+                None
+            );
+        }
     }
 
     #[test]
