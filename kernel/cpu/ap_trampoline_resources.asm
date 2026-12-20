@@ -91,7 +91,7 @@ EXTERN paging_root_set_retire_inactive
 EXTERN paging_root_set_finalize_retired
 EXTERN paging_root_set_validate_locked
 EXTERN paging_space_teardown_step
-EXTERN paging_capture_context
+EXTERN ap_trampoline_resources_init_validate_active_root
 EXTERN ap_trampoline_resources_init_scan_registry_rows
 EXTERN ap_trampoline_resources_init_registry_rows_fit
 EXTERN ap_trampoline_resources_init_derive_resource_extents
@@ -593,47 +593,21 @@ ap_trampoline_resources_initialize:
     test eax, eax
     jz .init_lock
 
-    ; Capture the active root afresh and bind it to the target-space snapshot.
-    mov rdi, [rsp + RI_LOCAL_ACTIVE_INFO]
-    mov rsi, [rsp + RI_LOCAL_CPU_INFO]
-    call paging_capture_context
-    test eax, eax
-    jnz .init_alias
-    mov rax, [rsp + RI_LOCAL_ACTIVE_INFO]
-    mov rdx, [rsp + RI_LOCAL_ORIGINAL_ACTIVE]
-    mov rcx, [rax + PAGING_INFO.root_physical]
-    cmp rcx, [rdx + PAGING_INFO.root_physical]
-    jne .init_generation
-    mov rcx, [rax + PAGING_INFO.cr3_raw]
-    cmp rcx, [rdx + PAGING_INFO.cr3_raw]
-    jne .init_generation
-    mov rdx, [rsp + RI_LOCAL_SPACE_INFO]
-    mov rcx, [rax + PAGING_INFO.root_physical]
-    cmp rcx, [rdx + PAGING_SPACE_INFO.root_physical]
-    je .init_state                   ; target root must not be the active root
-    mov ecx, [rax + PAGING_INFO.virtual_address_bits]
-    cmp ecx, 48
-    je .init_width_valid
-    cmp ecx, 57
-    jne .init_alias
-.init_width_valid:
-    mov ecx, [rax + PAGING_INFO.flags]
-    and ecx, (PAGING_FLAG_VALID | PAGING_FLAG_NXE | PAGING_FLAG_WRITE_PROTECT)
-    cmp ecx, (PAGING_FLAG_VALID | PAGING_FLAG_NXE | PAGING_FLAG_WRITE_PROTECT)
-    jne .init_alias
-
-    ; The aliases are caller-supplied active-root candidates, not prospective
-    ; direct-map addresses. Their complete PTEs are independently verified
-    ; below. Bind the cache snapshot and registry to this captured root.
-    mov rdx, [rsp + RI_LOCAL_CACHE_INFO]
-    mov ecx, [rax + PAGING_INFO.physical_address_bits]
-    cmp ecx, [rdx + CACHE_POLICY_INFO.physical_address_bits]
-    jne .init_alias
-    mov rdx, [rsp + RI_LOCAL_ACCESS_INFO]
-    mov ecx, [rax + PAGING_INFO.virtual_address_bits]
-    cmp ecx, [rdx + PAGE_ACCESS_INFO.virtual_address_bits]
-    jne .init_alias
-    mov dword [rel ap_trampoline_resources_init_debug_stage], 50
+    ; Rust recaptures the active root and binds it to the original BSP
+    ; snapshot, inactive target root, cache policy and access registry.
+    mov rdi, rsp
+    mov rsi, r13
+    call ap_trampoline_resources_init_validate_active_root
+    cmp eax, 0
+    je .init_active_root_valid
+    cmp eax, 2
+    je .init_generation
+    cmp eax, 3
+    je .init_state
+    cmp eax, 4
+    je .init_invalid
+    jmp .init_alias
+.init_active_root_valid:
 
     ; Validate allocator ownership and physical extent arithmetic.
     mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]

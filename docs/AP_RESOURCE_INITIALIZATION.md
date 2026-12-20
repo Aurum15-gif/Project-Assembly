@@ -40,11 +40,14 @@ operation. The target paging root must differ from the captured active root.
 
 ## Alias proof and initialization order
 
-The initializer captures the active paging context again and binds it to the
-active-root snapshot in the address-space context. It checks the active root's
-physical/virtual address widths, paging levels, NXE and CR0.WP state, and
-requires the cache snapshot and access registry to describe the captured
-paging mode.
+Rust captures the active paging context again and validates its root and
+CR3 identity against the original BSP snapshot. It also checks that the
+address-space context still names the same active and target paging records,
+resolver and cookie; the target root is not active, sealed, retiring or already
+activated; the captured active root has a supported 48- or 57-bit width, NXE
+and CR0.WP; and the cache snapshot and access registry describe that same
+physical/virtual paging mode. Capture and snapshot mismatches retain distinct
+alias, generation, state and invalid-input outcomes.
 
 The two candidate aliases come directly from the caller. They may be existing
 identity or other active-root mappings, but no particular alias form is

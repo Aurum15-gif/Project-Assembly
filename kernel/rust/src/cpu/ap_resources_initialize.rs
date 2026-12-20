@@ -4,8 +4,12 @@
 //! This module owns the policy applied to each returned PTE/page-walk record.
 
 use crate::cache_policy::CachePolicyInfo;
+use crate::cpu_info::CpuInfo;
 use crate::mm::records::{
-    PagingInfo, PagingResult, PAGING_RESULT_PRESENT, PAGING_RESULT_USER, PAGING_RESULT_WRITABLE,
+    PagingInfo, PagingResult, PagingSpaceContext, PagingSpaceInfo,
+    PAGING_FLAG_VALID, PAGING_RESULT_PRESENT, PAGING_RESULT_USER, PAGING_RESULT_WRITABLE,
+    PAGING_SPACE_FLAG_EVER_ACTIVATED, PAGING_SPACE_FLAG_RETIRING,
+    PAGING_SPACE_FLAG_SEALED, PAGING_SPACE_FLAG_VALID,
 };
 
 const PAGE_SIZE: u64 = 4096;
@@ -166,6 +170,7 @@ pub fn verify_active_alias_extent(
 
 #[cfg(not(test))]
 unsafe extern "sysv64" {
+    fn paging_capture_context(info: *mut PagingInfo, cpu: *const CpuInfo) -> u32;
     fn paging_walk_virtual(
         info: *mut PagingInfo,
         address: u64,
@@ -310,6 +315,223 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_verify_alias_extent(
 
 
 
+
+const PAGING_FLAG_NXE: u32 = 1 << 1;
+const PAGING_FLAG_WRITE_PROTECT: u32 = 1 << 4;
+const PAGING_SPACE_CONTEXT_VALID: u32 = 1;
+const PAGING_SPACE_FLAG_DESTROYED: u32 = 1 << 5;
+
+const ACTIVE_ROOT_STATUS_OK: u32 = 0;
+const ACTIVE_ROOT_STATUS_ALIAS: u32 = 1;
+const ACTIVE_ROOT_STATUS_GENERATION: u32 = 2;
+const ACTIVE_ROOT_STATUS_STATE: u32 = 3;
+const ACTIVE_ROOT_STATUS_INVALID: u32 = 4;
+
+#[derive(Clone, Copy)]
+struct ActiveRootSnapshotValidation {
+    active: PagingInfo,
+    original_active: PagingInfo,
+    target: PagingInfo,
+    space: PagingSpaceInfo,
+    space_context: PagingSpaceContext,
+    active_info_address: u64,
+    original_active_address: u64,
+    target_info_address: u64,
+    resolver: u64,
+    resolver_cookie: u64,
+    cache_physical_address_bits: u32,
+    access_virtual_address_bits: u32,
+}
+
+/// Preserve the initializer's historical failure classes while validating
+/// the fresh active-root snapshot against its original identity and target.
+///
+/// Return values map to the existing NASM status labels: alias (1),
+/// generation changed (2), target-space state (3), malformed context (4).
+fn validate_active_root_snapshot(input: &ActiveRootSnapshotValidation) -> u32 {
+    if input.active_info_address == 0
+        || input.original_active_address == 0
+        || input.target_info_address == 0
+        || input.resolver == 0
+        || input.space_context.flags != PAGING_SPACE_CONTEXT_VALID
+        || input.space_context.reserved != 0
+        || input.space_context.active_paging_info != input.original_active_address
+        || input.space_context.target_paging_info != input.target_info_address
+        || input.space_context.table_resolver != input.resolver
+        || input.space_context.resolver_cookie != input.resolver_cookie
+    {
+        return ACTIVE_ROOT_STATUS_INVALID;
+    }
+
+    if input.active.root_physical != input.original_active.root_physical
+        || input.active.cr3_raw != input.original_active.cr3_raw
+    {
+        return ACTIVE_ROOT_STATUS_GENERATION;
+    }
+
+    let forbidden_space_flags = PAGING_SPACE_FLAG_SEALED
+        | PAGING_SPACE_FLAG_EVER_ACTIVATED
+        | PAGING_SPACE_FLAG_RETIRING
+        | PAGING_SPACE_FLAG_DESTROYED;
+    if input.space.flags & PAGING_SPACE_FLAG_VALID == 0
+        || input.space.flags & forbidden_space_flags != 0
+        || input.space.root_physical == 0
+        || input.space.root_physical != input.target.root_physical
+        || input.space.root_physical == input.active.root_physical
+    {
+        return ACTIVE_ROOT_STATUS_STATE;
+    }
+
+    let required_active_flags = PAGING_FLAG_VALID | PAGING_FLAG_NXE | PAGING_FLAG_WRITE_PROTECT;
+    if (input.active.virtual_address_bits != 48 && input.active.virtual_address_bits != 57)
+        || input.active.flags & required_active_flags != required_active_flags
+        || input.active.physical_address_bits == 0
+        || input.active.physical_address_bits != input.cache_physical_address_bits
+        || input.active.virtual_address_bits != input.access_virtual_address_bits
+    {
+        return ACTIVE_ROOT_STATUS_ALIAS;
+    }
+
+    ACTIVE_ROOT_STATUS_OK
+}
+
+/// Capture and validate the active paging state used to authorize the two
+/// caller-supplied aliases. The original active-root pointer is kept separate
+/// from the fresh output snapshot so a CR3/root change cannot be adopted.
+///
+/// # Safety
+/// The initializer holds the BSP paging mutation lock with interrupts
+/// disabled. The context, frame and all pointed-to records remain resident and
+/// stable for this bounded capture and validation.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_active_root(
+    frame: u64,
+    init_context: u64,
+) -> u32 {
+    if !valid_extent(frame, ALIAS_INIT_FRAME_SIZE, 16)
+        || !valid_extent(init_context, INIT_CONTEXT_SIZE, 16)
+    {
+        return ACTIVE_ROOT_STATUS_INVALID;
+    }
+
+    // SAFETY: both top-level records have complete, aligned extents above.
+    let (
+        context_active_info,
+        context_cpu_info,
+        resolver,
+        resolver_cookie,
+        context_cache_info,
+        context_access_info,
+        context_flags,
+        context_reserved,
+    ) = unsafe {
+        (
+            read_u64(init_context),
+            read_u64(init_context + 8),
+            read_u64(init_context + 16),
+            read_u64(init_context + 24),
+            read_u64(init_context + 32),
+            read_u64(init_context + 40),
+            read_u32(init_context + INIT_CONTEXT_FLAGS),
+            read_u32(init_context + INIT_CONTEXT_RESERVED),
+        )
+    };
+
+    // SAFETY: the frame is a validated 448-byte initializer scratch record.
+    let (
+        active_info,
+        cpu_info,
+        cache_info,
+        access_info,
+        space_info,
+        space_context,
+        target_info,
+        original_active_info,
+    ) = unsafe {
+        (
+            read_u64(frame + alias_frame::ACTIVE_INFO),
+            read_u64(frame + alias_frame::CPU_INFO),
+            read_u64(frame + alias_frame::CACHE_INFO),
+            read_u64(frame + alias_frame::ACCESS_INFO),
+            read_u64(frame + alias_frame::SPACE_INFO),
+            read_u64(frame + alias_frame::SPACE_CONTEXT),
+            read_u64(frame + alias_frame::TARGET_INFO),
+            read_u64(frame + alias_frame::ORIGINAL_ACTIVE),
+        )
+    };
+
+    if context_flags != INIT_CONTEXT_VALID
+        || context_reserved != 0
+        || context_active_info != active_info
+        || context_cpu_info != cpu_info
+        || context_cache_info != cache_info
+        || context_access_info != access_info
+        || !valid_extent(active_info, INIT_PAGING_INFO_SIZE, 8)
+        || !valid_extent(cpu_info, ALIAS_CPU_INFO_SIZE, 8)
+        || !valid_extent(cache_info, INIT_CACHE_POLICY_INFO_SIZE, 8)
+        || !valid_extent(access_info, ALIAS_PAGE_ACCESS_INFO_SIZE, 8)
+        || !valid_extent(space_info, ALIAS_SPACE_INFO_SIZE, 8)
+        || !valid_extent(space_context, ALIAS_SPACE_CONTEXT_SIZE, 8)
+        || !valid_extent(target_info, INIT_PAGING_INFO_SIZE, 8)
+        || !valid_extent(original_active_info, INIT_PAGING_INFO_SIZE, 8)
+    {
+        return ACTIVE_ROOT_STATUS_INVALID;
+    }
+
+    // SAFETY: the active PagingInfo and CPU_INFO records are complete, aligned
+    // and remain stable under the caller-held global paging mutation lock.
+    let capture_status = unsafe {
+        paging_capture_context(
+            active_info as *mut PagingInfo,
+            cpu_info as *const CpuInfo,
+        )
+    };
+    if capture_status != 0 {
+        return ACTIVE_ROOT_STATUS_ALIAS;
+    }
+
+    // SAFETY: all six typed records passed complete size/alignment validation.
+    let (active, original_active, target, space, space_context_snapshot) = unsafe {
+        (
+            core::ptr::read_volatile(active_info as *const PagingInfo),
+            core::ptr::read_volatile(original_active_info as *const PagingInfo),
+            core::ptr::read_volatile(target_info as *const PagingInfo),
+            core::ptr::read_volatile(space_info as *const PagingSpaceInfo),
+            core::ptr::read_volatile(space_context as *const PagingSpaceContext),
+        )
+    };
+    // SAFETY: both policy records were validated as complete, aligned extents.
+    let cache_physical_address_bits = unsafe { read_u32(cache_info + 8) };
+    let access_virtual_address_bits = unsafe { read_u32(access_info + 32) };
+
+    let status = validate_active_root_snapshot(&ActiveRootSnapshotValidation {
+        active,
+        original_active,
+        target,
+        space,
+        space_context: space_context_snapshot,
+        active_info_address: active_info,
+        original_active_address: original_active_info,
+        target_info_address: target_info,
+        resolver,
+        resolver_cookie,
+        cache_physical_address_bits,
+        access_virtual_address_bits,
+    });
+    if status == ACTIVE_ROOT_STATUS_OK {
+        // Keep the NASM-owned diagnostic stage store RIP-relative.
+        unsafe {
+            core::arch::asm!(
+                "mov dword ptr [rip + {cell}], {value:e}",
+                cell = sym ap_trampoline_resources_init_debug_stage,
+                value = in(reg) 50u32,
+                options(nostack, preserves_flags),
+            );
+        }
+    }
+    status
+}
 
 const STATUS_OK: u32 = 0;
 const STATUS_INVALID: u32 = 1;
@@ -1559,6 +1781,176 @@ pub extern "sysv64" fn ap_trampoline_resources_init_registry_rows_fit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn active_root_validation_fixture() -> ActiveRootSnapshotValidation {
+        let active = PagingInfo {
+            flags: PAGING_FLAG_VALID | PAGING_FLAG_NXE | PAGING_FLAG_WRITE_PROTECT,
+            cr3_raw: 0x1003,
+            root_physical: 0x1000,
+            physical_address_bits: 52,
+            virtual_address_bits: 48,
+            level_count: 4,
+            ..PagingInfo::default()
+        };
+        let target = PagingInfo {
+            flags: PAGING_FLAG_VALID,
+            root_physical: 0x2000,
+            physical_address_bits: 52,
+            virtual_address_bits: 48,
+            level_count: 4,
+            ..PagingInfo::default()
+        };
+        ActiveRootSnapshotValidation {
+            active,
+            original_active: active,
+            target,
+            space: PagingSpaceInfo {
+                flags: PAGING_SPACE_FLAG_VALID,
+                root_physical: target.root_physical,
+                ..PagingSpaceInfo::default()
+            },
+            space_context: PagingSpaceContext {
+                target_paging_info: 0x5000,
+                active_paging_info: 0x6000,
+                table_resolver: 0x7000,
+                resolver_cookie: 0x8000,
+                flags: PAGING_SPACE_CONTEXT_VALID,
+                ..PagingSpaceContext::default()
+            },
+            active_info_address: 0x9000,
+            original_active_address: 0x6000,
+            target_info_address: 0x5000,
+            resolver: 0x7000,
+            resolver_cookie: 0x8000,
+            cache_physical_address_bits: 52,
+            access_virtual_address_bits: 48,
+        }
+    }
+
+    #[test]
+    fn active_root_snapshot_accepts_matching_48_and_57_bit_contexts() {
+        let mut input = active_root_validation_fixture();
+        assert_eq!(
+            validate_active_root_snapshot(&input),
+            ACTIVE_ROOT_STATUS_OK
+        );
+        input.active.virtual_address_bits = 57;
+        input.active.level_count = 5;
+        input.target.virtual_address_bits = 57;
+        input.target.level_count = 5;
+        input.space_context.table_owner_cookie = 0x99;
+        input.access_virtual_address_bits = 57;
+        assert_eq!(
+            validate_active_root_snapshot(&input),
+            ACTIVE_ROOT_STATUS_OK
+        );
+    }
+
+    #[test]
+    fn active_root_snapshot_rejects_root_or_cr3_generation_changes() {
+        let mut changed_root = active_root_validation_fixture();
+        changed_root.active.root_physical = 0x3000;
+        assert_eq!(
+            validate_active_root_snapshot(&changed_root),
+            ACTIVE_ROOT_STATUS_GENERATION
+        );
+
+        let mut changed_cr3 = active_root_validation_fixture();
+        changed_cr3.active.cr3_raw = 0x1007;
+        assert_eq!(
+            validate_active_root_snapshot(&changed_cr3),
+            ACTIVE_ROOT_STATUS_GENERATION
+        );
+    }
+
+    #[test]
+    fn active_root_snapshot_rejects_active_target_and_terminal_space_states() {
+        let mut same_root = active_root_validation_fixture();
+        same_root.target.root_physical = same_root.active.root_physical;
+        same_root.space.root_physical = same_root.target.root_physical;
+        assert_eq!(
+            validate_active_root_snapshot(&same_root),
+            ACTIVE_ROOT_STATUS_STATE
+        );
+
+        for flags in [
+            PAGING_SPACE_FLAG_SEALED,
+            PAGING_SPACE_FLAG_EVER_ACTIVATED,
+            PAGING_SPACE_FLAG_RETIRING,
+            PAGING_SPACE_FLAG_DESTROYED,
+        ] {
+            let mut invalid_space = active_root_validation_fixture();
+            invalid_space.space.flags |= flags;
+            assert_eq!(
+                validate_active_root_snapshot(&invalid_space),
+                ACTIVE_ROOT_STATUS_STATE
+            );
+        }
+    }
+
+    #[test]
+    fn active_root_snapshot_rejects_unsupported_or_mismatched_paging_capabilities() {
+        let mut invalid_width = active_root_validation_fixture();
+        invalid_width.active.virtual_address_bits = 56;
+        assert_eq!(
+            validate_active_root_snapshot(&invalid_width),
+            ACTIVE_ROOT_STATUS_ALIAS
+        );
+
+        for missing in [PAGING_FLAG_VALID, PAGING_FLAG_NXE, PAGING_FLAG_WRITE_PROTECT] {
+            let mut invalid_flags = active_root_validation_fixture();
+            invalid_flags.active.flags &= !missing;
+            assert_eq!(
+                validate_active_root_snapshot(&invalid_flags),
+                ACTIVE_ROOT_STATUS_ALIAS
+            );
+        }
+
+        let mut wrong_cache_width = active_root_validation_fixture();
+        wrong_cache_width.cache_physical_address_bits = 48;
+        assert_eq!(
+            validate_active_root_snapshot(&wrong_cache_width),
+            ACTIVE_ROOT_STATUS_ALIAS
+        );
+
+        let mut wrong_access_width = active_root_validation_fixture();
+        wrong_access_width.access_virtual_address_bits = 57;
+        assert_eq!(
+            validate_active_root_snapshot(&wrong_access_width),
+            ACTIVE_ROOT_STATUS_ALIAS
+        );
+    }
+
+    #[test]
+    fn active_root_snapshot_rejects_wrong_space_binding_and_resolver_identity() {
+        let mut wrong_active_pointer = active_root_validation_fixture();
+        wrong_active_pointer.space_context.active_paging_info = 0xA000;
+        assert_eq!(
+            validate_active_root_snapshot(&wrong_active_pointer),
+            ACTIVE_ROOT_STATUS_INVALID
+        );
+
+        let mut wrong_target_pointer = active_root_validation_fixture();
+        wrong_target_pointer.space_context.target_paging_info = 0xA000;
+        assert_eq!(
+            validate_active_root_snapshot(&wrong_target_pointer),
+            ACTIVE_ROOT_STATUS_INVALID
+        );
+
+        let mut wrong_resolver = active_root_validation_fixture();
+        wrong_resolver.space_context.table_resolver = 0xA001;
+        assert_eq!(
+            validate_active_root_snapshot(&wrong_resolver),
+            ACTIVE_ROOT_STATUS_INVALID
+        );
+
+        let mut wrong_cookie = active_root_validation_fixture();
+        wrong_cookie.space_context.resolver_cookie = 0xA002;
+        assert_eq!(
+            validate_active_root_snapshot(&wrong_cookie),
+            ACTIVE_ROOT_STATUS_INVALID
+        );
+    }
 
     #[test]
     fn backing_array_descriptors_validate_counts_capacity_alignment_and_overflow() {

@@ -498,9 +498,35 @@ class APResourceInitializeSourceTests(unittest.TestCase):
             "active_alias_page_evidence_rejects_unsupported_leaf_sizes_and_unaligned_bases",
         ):
             self.assertIn(test_name, INIT_RUST)
-        for token in ("PAGING_FLAG_WRITE_PROTECT", "PAGING_FLAG_NXE",
-                      "AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.stack_alias",
-                      "AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.cpu_local_alias"):
+        self.assertIn("call ap_trampoline_resources_init_validate_active_root", body)
+        self.assertNotIn("call paging_capture_context", body)
+        self.assertIn("EXTERN ap_trampoline_resources_init_validate_active_root", ALLOC)
+        self.assertIn(
+            'pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_active_root',
+            INIT_RUST,
+        )
+        active_gate = INIT_RUST.split("fn validate_active_root_snapshot", 1)[1].split(
+            "const STATUS_OK", 1
+        )[0]
+        for token in (
+            "PAGING_FLAG_VALID", "PAGING_FLAG_NXE", "PAGING_FLAG_WRITE_PROTECT",
+            "PAGING_SPACE_FLAG_EVER_ACTIVATED", "PAGING_SPACE_FLAG_DESTROYED",
+            "cache_physical_address_bits", "access_virtual_address_bits",
+            "space_context.table_resolver", "space_context.resolver_cookie",
+        ):
+            self.assertIn(token, active_gate)
+        for test_name in (
+            "active_root_snapshot_accepts_matching_48_and_57_bit_contexts",
+            "active_root_snapshot_rejects_root_or_cr3_generation_changes",
+            "active_root_snapshot_rejects_active_target_and_terminal_space_states",
+            "active_root_snapshot_rejects_unsupported_or_mismatched_paging_capabilities",
+            "active_root_snapshot_rejects_wrong_space_binding_and_resolver_identity",
+        ):
+            self.assertIn(test_name, INIT_RUST)
+        for token in (
+            "AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.stack_alias",
+            "AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.cpu_local_alias",
+        ):
             self.assertIn(token, body)
         self.assertNotIn("direct_map_plan_address", body)
         self.assertNotIn("DIRECT_MAP_FLAG_PLAN_ONLY", body)
