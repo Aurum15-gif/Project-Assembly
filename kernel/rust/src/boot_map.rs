@@ -387,7 +387,7 @@ pub unsafe extern "sysv64" fn boot_map_descriptor_find(
 
 
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct BootMapRange {
     base: u64,
     length: u64,
@@ -472,16 +472,6 @@ mod tests {
         MemoryMapInfo, MemoryRange, MEMORY_MAP_FLAG_PARTIAL, MEMORY_RANGE_FLAG_VALID,
     };
 
-    fn paging_width_switch(
-        _context: &mut BootMapContext,
-        _paging: &PagingInfo,
-        _plan: &mut BootMapPlanInfo,
-        _ranges: &mut [BootMapRange],
-    ) {
-        // The fixture has a 48-bit physical address width and 48-bit virtual
-        // width; keep the helper explicit so test setup documents that mode.
-    }
-
     unsafe fn read_diagnostic<T: Copy>(address: *const T) -> T {
         // SAFETY: This test is the only caller of the exported lookup and
         // serializes all reads and writes of its diagnostic cells.
@@ -490,7 +480,7 @@ mod tests {
 
     #[test]
     fn emit_range_validates_address_width_policy_and_capacity() {
-        let paging = PagingInfo {
+        let mut paging = PagingInfo {
             physical_address_bits: 48,
             virtual_address_bits: 48,
             ..PagingInfo::default()
@@ -550,7 +540,18 @@ mod tests {
             BOOT_MAP_ERROR_CONTEXT
         );
 
-        paging_width_switch(&mut context, &paging, &mut plan, &mut ranges);
+        paging.physical_address_bits = 52;
+        assert_eq!(
+            unsafe { boot_map_emit_range(context_ptr, 1 << 48, PAGE_SIZE, flags, 1) },
+            BOOT_MAP_ERROR_CANONICAL
+        );
+        paging.virtual_address_bits = 46;
+        assert_eq!(
+            unsafe { boot_map_emit_range(context_ptr, 0x4000, PAGE_SIZE, flags, 1) },
+            BOOT_MAP_ERROR_CONTEXT
+        );
+        paging.physical_address_bits = 48;
+        paging.virtual_address_bits = 48;
         plan.range_count = ranges.len() as u32;
         assert_eq!(
             unsafe { boot_map_emit_range(context_ptr, 0x4000, PAGE_SIZE, flags, 1) },
