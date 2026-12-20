@@ -50,6 +50,9 @@ global kernel_elf64_build_process_kernel_mappings
 global kernel_user_exit_handler
 global kernel_elf64_test_plan
 global kernel_user_image_segments
+global ext4_namespace
+global ext4_snapshot_dirty_rows
+global kernel_user_snapshot_dirty
 EXTERN kernel_elf64_build_plan
 EXTERN kernel_elf64_test_dynamic_plan
 EXTERN kernel_elf64_copy_interpreter_path
@@ -65,6 +68,10 @@ EXTERN ext4_inode_checksum
 EXTERN ext4_group0_checksum
 EXTERN ext4_read_inode_record
 EXTERN ext4_read_original_range
+EXTERN ext4_snapshot_touch_ctime
+EXTERN ext4_snapshot_touch_data_times
+EXTERN ext4_snapshot_touch_new_times
+EXTERN ext4_snapshot_touch_atime
 EXTERN ext4_read_uses_disk
 EXTERN ext4_directory_uses_disk
 EXTERN ext4_read_block
@@ -12174,75 +12181,6 @@ ext4_node_permission:
     ret
 .allowed:
     xor eax, eax
-    ret
-
-; M465: update change time after a successful mode/ownership mutation.
-; rdi = shared inode row. No clock means retain the prior timestamp.
-; No calls; preserve all nonvolatile registers.
-ext4_snapshot_touch_ctime:
-    xor r10d, r10d
-    jmp ext4_snapshot_touch_times
-; M466: mtime and ctime share a single realtime sample.
-ext4_snapshot_touch_data_times:
-    mov r10d, 1
-    jmp ext4_snapshot_touch_times
-; M467: newly created inodes start with all three times.
-ext4_snapshot_touch_new_times:
-    mov r10d, 2
-    jmp ext4_snapshot_touch_times
-; M468: access-only timestamps are volatile and never mark data dirty.
-ext4_snapshot_touch_atime:
-    mov r10d, 3
-ext4_snapshot_touch_times:
-    mov r8, [rel kernel_boot_epoch_seconds]
-    test r8, r8
-    jz .done
-    mov r9, [rel kernel_tsc_hz]
-    test r9, r9
-    jz .done
-    rdtsc
-    shl rdx, 32
-    or rax, rdx
-    sub rax, [rel kernel_tsc_base]
-    jc .done
-    xor edx, edx
-    div r9
-    add r8, rax
-    jc .done
-    mov rax, rdx
-    mov ecx, LINUX_NSEC_PER_SEC
-    mul rcx
-    div r9
-    lea rcx, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
-    sub rdi, rcx
-    shr rdi, 6
-    imul ecx, edi, EXT4_NODE_TIMES_SIZE
-    lea rdx, [rel ext4_namespace + EXT4_NAMESPACE.times]
-    cmp r10d, 3
-    je .access_only
-    mov [rdx + rcx + 32], r8
-    mov [rdx + rcx + 40], rax
-    test r10d, r10d
-    jz .mark_ctime
-    mov [rdx + rcx + 16], r8
-    mov [rdx + rcx + 24], rax
-    cmp r10d, 2
-    jne .mark_ctime
-    mov [rdx + rcx], r8
-    mov [rdx + rcx + 8], rax
-.mark_ctime:
-    cmp byte [rel kernel_user_snapshot_dirty], 2
-    jne .done
-    lea rdx, [rel ext4_snapshot_dirty_rows]
-    or byte [rdx + rdi], 16
-    test r10d, r10d
-    jz .done
-    or byte [rdx + rdi], 32
-    jmp .done
-.access_only:
-    mov [rdx + rcx], r8
-    mov [rdx + rcx + 8], rax
-.done:
     ret
 
 ; RDI=normalized IRQ_FRAME *. Accept the one fixed stdout write and exit
