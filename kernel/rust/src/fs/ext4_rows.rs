@@ -546,6 +546,221 @@ pub unsafe extern "sysv64" fn ext4_reclaim_regular_rows(
     unsafe { reclaim_metadata_rows_inner(namespace, protected, desired) }
 }
 
+
+
+#[cfg(target_os = "none")]
+macro_rules! kernel_symbol_pointer {
+    ($symbol:ident, $pointer:ty) => {{
+        let address: u64;
+        // SAFETY: RIP-relative LEA forms a flat-image symbol address without a GOT relocation.
+        unsafe {
+            core::arch::asm!(
+                "lea {}, [rip + {}]",
+                out(reg) address,
+                sym $symbol,
+                options(nomem, nostack, preserves_flags)
+            );
+        }
+        address as $pointer
+    }};
+}
+
+#[cfg(not(target_os = "none"))]
+macro_rules! kernel_symbol_pointer {
+    ($symbol:ident, $pointer:ty) => {{
+        // SAFETY: the host harness exports the matching fixed-size test record.
+        unsafe { core::ptr::addr_of_mut!($symbol) as $pointer }
+    }};
+}
+
+const RECLAIM_DIR_FD_COUNT: u64 = 4;
+const RECLAIM_FILE_FD_COUNT: u64 = 4;
+const RECLAIM_FD_SIZE: u64 = 32;
+const RECLAIM_FD_IN_USE: u64 = 12;
+const RECLAIM_FD_DIR_NODE: u64 = 0;
+const RECLAIM_FD_NODE: u64 = 24;
+
+#[cfg(not(test))]
+extern "C" {
+    static mut ext4_namespace: [u8; NAMESPACE_BYTES as usize];
+    static mut ext4_namespace_sparse: u8;
+    static mut ext4_writeback_failed: u8;
+    static mut ext4_snapshot_capacities: [u32; MAX_NODES as usize];
+    static mut ext4_reclaim_protected: [u8; MAX_NODES as usize];
+    static mut kernel_user_snapshot_dirty: u8;
+    static mut ext4_snapshot_dirty_rows: [u8; MAX_NODES as usize];
+    static mut kernel_user_cwd_node: u64;
+    static mut kernel_user_ext4_files: [u8; 8 * 32];
+}
+
+fn reclamation_row_index(nodes: u64, pointer: u64) -> Option<usize> {
+    if pointer < nodes {
+        return None;
+    }
+    let displacement = pointer.checked_sub(nodes)?;
+    let node_bytes = u64::from(MAX_NODES).checked_mul(NODE_SIZE)?;
+    if displacement >= node_bytes || displacement % NODE_SIZE != 0 {
+        return None;
+    }
+    usize::try_from(displacement / NODE_SIZE).ok()
+}
+
+#[cfg(not(test))]
+unsafe fn pin_reclamation_pointer(nodes: u64, protected: *mut u8, pointer: u64) {
+    let Some(index) = reclamation_row_index(nodes, pointer) else {
+        return;
+    };
+    if index >= MAX_NODES as usize {
+        return;
+    }
+    // SAFETY: the checked index is inside the fixed 128-byte protected map.
+    unsafe { protected.add(index).write_volatile(1) };
+}
+
+/// Yield only live row pointers. Directory and regular-file descriptions
+/// share one table, with the pointer in a different field in each partition.
+///
+/// # Safety
+/// The caller must serialize access to the descriptor table during iteration.
+#[cfg(not(test))]
+unsafe fn open_ext4_rows() -> impl Iterator<Item = u64> {
+    let descriptors = kernel_symbol_pointer!(kernel_user_ext4_files, *const u8) as u64;
+    (0..RECLAIM_DIR_FD_COUNT + RECLAIM_FILE_FD_COUNT).filter_map(move |slot| {
+        let descriptor = descriptors + slot * RECLAIM_FD_SIZE;
+        // SAFETY: slot lies in the fixed eight-record table. Both pointer
+        // offsets and the in-use word fit entirely in their 32-byte record.
+        unsafe {
+            if r32(descriptor + RECLAIM_FD_IN_USE) == 0 {
+                return None;
+            }
+            let offset = if slot < RECLAIM_DIR_FD_COUNT {
+                RECLAIM_FD_DIR_NODE
+            } else {
+                RECLAIM_FD_NODE
+            };
+            Some(r64(descriptor + offset))
+        }
+    })
+}
+
+/// Select a stable slot without clearing its metadata or moving its backing.
+/// Creation publishes the replacement only after all reservations succeed.
+///
+/// # Safety
+/// The caller must serialize namespace, cwd and descriptor access until it
+/// commits the selected row or abandons the operation.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_snapshot_reusable_row() -> u64 {
+    let namespace = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
+    // SAFETY: count and cwd are fixed BSS fields. Reject an invalid high-water
+    // mark before inspecting even the first candidate in the namespace.
+    let count = unsafe { r32(namespace + NAMESPACE_COUNT) };
+    if count == 0 || count > MAX_NODES {
+        return 0;
+    }
+    let nodes = namespace + NAMESPACE_NODES;
+    // SAFETY: the cwd record is a kernel-owned, aligned pointer.
+    let cwd = unsafe { kernel_symbol_pointer!(kernel_user_cwd_node, *const u64).read_volatile() };
+    let rows = (0..u64::from(count)).map(|index| nodes + index * NODE_SIZE);
+    for row in rows.clone() {
+        // SAFETY: every address comes from the checked prefix of the fixed
+        // row table. Pointers read from descriptors and parents are compared
+        // for equality only. The syscall owns all three tables.
+        unsafe {
+            let inode = r32(row + node::INODE);
+            if inode == 0 {
+                return row;
+            }
+            if inode < 11 || r32(row + node::NLINK) != 0 || row == cwd
+                || open_ext4_rows().any(|held| held == row)
+            {
+                continue;
+            }
+            // A detached directory can still reach its ancestors via "..".
+            if r32(row + node::KIND) == KIND_DIRECTORY && rows.clone().any(|child| {
+                child != row && r32(child + node::KIND) == KIND_DIRECTORY
+                    && r64(child + node::PARENT) == row
+            }) {
+                continue;
+            }
+        }
+        return row;
+    }
+    0
+}
+
+/// Reclaim clean, unbacked metadata rows at a syscall boundary.
+///
+/// The namespace is left untouched while sparse metadata is unavailable,
+/// snapshot state is dirty, or writeback has failed. Existing cwd and ext4
+/// descriptor row pointers are pinned before the Rust row reclaimer runs.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_reclaim_at_syscall_boundary() {
+    // SAFETY: these are fixed, kernel-owned BSS gate bytes.
+    let sparse = unsafe { kernel_symbol_pointer!(ext4_namespace_sparse, *const u8).read_volatile() };
+    // SAFETY: the snapshot dirty-state byte is a fixed kernel BSS symbol.
+    let dirty = unsafe { kernel_symbol_pointer!(kernel_user_snapshot_dirty, *const u8).read_volatile() };
+    // SAFETY: writeback status is a fixed kernel BSS symbol.
+    let writeback_failed = unsafe { kernel_symbol_pointer!(ext4_writeback_failed, *const u8).read_volatile() };
+    if sparse != 1 || dirty != 0 || writeback_failed != 0 {
+        return;
+    }
+
+    // SAFETY: the namespace is the fixed EXT4_NAMESPACE BSS record.
+    let namespace_pointer = unsafe { kernel_symbol_pointer!(ext4_namespace, *mut u8) };
+    let namespace = namespace_pointer as u64;
+    // SAFETY: the count word lies in the fixed namespace header.
+    let count = unsafe { r32(namespace + NAMESPACE_COUNT) };
+    if count < MAX_NODES - 1 {
+        return;
+    }
+
+    let Some(nodes) = namespace.checked_add(NAMESPACE_NODES) else {
+        return;
+    };
+    // SAFETY: these arrays are each exactly MAX_NODES entries in kernel BSS.
+    let protected = unsafe { kernel_symbol_pointer!(ext4_reclaim_protected, *mut u8) };
+    // SAFETY: the parallel dirty-row array is a fixed MAX_NODES-byte table.
+    let dirty_rows = unsafe { kernel_symbol_pointer!(ext4_snapshot_dirty_rows, *const u8) };
+    // SAFETY: the parallel capacity table is a fixed MAX_NODES-word table.
+    let capacities = unsafe {
+        kernel_symbol_pointer!(ext4_snapshot_capacities, *const u32)
+    };
+
+    let mut index = 0usize;
+    while index < MAX_NODES as usize {
+        // SAFETY: index is bounded by the two fixed-size metadata arrays.
+        let row_dirty = unsafe { dirty_rows.add(index).read_volatile() };
+        // SAFETY: index is bounded by the fixed 128-word capacity table.
+        let row_capacity = unsafe { capacities.add(index).read_volatile() };
+        let is_protected = u8::from(row_dirty != 0 || row_capacity != 0);
+        // SAFETY: index is bounded by the fixed 128-byte pin map.
+        unsafe { protected.add(index).write_volatile(is_protected) };
+        index += 1;
+    }
+
+    // The current directory and both descriptor partitions hold stable row
+    // pointers; pin only aligned pointers that name a fixed namespace slot.
+    // SAFETY: the current-working-directory pointer is a fixed BSS word.
+    let cwd = unsafe { kernel_symbol_pointer!(kernel_user_cwd_node, *const u64).read_volatile() };
+    // SAFETY: protected and nodes refer to the validated fixed-size tables.
+    unsafe { pin_reclamation_pointer(nodes, protected, cwd) };
+
+    // SAFETY: descriptors are stable while the syscall builds its pin map.
+    for row in unsafe { open_ext4_rows() } {
+        // SAFETY: the destination pin map and node table are fixed-size.
+        unsafe { pin_reclamation_pointer(nodes, protected, row) };
+    }
+
+    // SAFETY: the namespace, 128-byte pin map and desired free-row count
+    // satisfy the established ext4_reclaim_metadata_rows ABI.
+    let _free_rows = unsafe {
+        ext4_reclaim_metadata_rows(namespace, protected as u64, 2)
+    };
+}
+
 /// Reconcile sparse/deferred directory entries against the currently published
 /// namespace rows. Missing regular-file rows are permitted; every other
 /// nonzero directory entry must have a matching row and type.

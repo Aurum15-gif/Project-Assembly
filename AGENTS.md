@@ -3,37 +3,6 @@
 Read this file at the start of every task. Follow the owner's decisions in
 [docs/VISION.md](docs/VISION.md) and the work list in [STATUS.md](STATUS.md).
 
-## Every turn ends with a pushed commit
-
-This rule applies to every model and mode, including fast or "Instant"
-modes. Long turns are possible in those modes; ending early is a choice,
-and it is the wrong one.
-
-- When the owner asks you to work on, continue, or advance Project
-  Assembly, your turn is not finished until you have pushed at least one
-  commit containing a real change (code, a test, or a fix) to a
-  branch with an open PR.
-- Do not reply until that push has happened. Your first tool calls must
-  read the files you need for the next item in [STATUS.md](STATUS.md), and your next tool calls must write and push the
-  change. Do not stop between them.
-- If one item is too large for the turn, push a smaller real part of it
-  (for example one function and its test) and leave the rest for the
-  next turn.
-- After pushing, keep going with the next item until you reach an
-  execution limit. Do not end the turn to report what you pushed.
-- These replies are forbidden, because each one ends a turn with no
-  change: a status report or summary of the repository; a plan or list of
-  what you will do next ("Next I will...", "I'll proceed with..."); a
-  restatement of these rules or of `STATUS.md`; "waiting for CI";
-  asking whether to continue. If you notice you are about to send one,
-  make a tool call instead.
-- A failed file fetch (for example 404 Not Found) is not a blocker: the
-  path is probably wrong. List the directory or search the repository for
-  the file name, then continue.
-- The only acceptable reply without a pushed commit names the exact tool
-  call that failed and its error output, and only after you tried an
-  alternative tool.
-
 ## Which instructions win
 
 1. The owner's direct requests in the current conversation, for that task.
@@ -71,16 +40,13 @@ and it is the wrong one.
 
 ## Working autonomously
 
-- When asked to advance Project Assembly, keep going through as many items
-  in `STATUS.md` as execution limits allow. Do not stop after one PR while
-  work remains.
 - After a PR passes all required checks and auto-merges, confirm `main` has
   updated, branch from it and start the next item.
 - For a bounded request, such as fixing one bug or speeding up CI, finish
   that scope and do not expand into unrelated work.
 - Choose what to build next and in what order yourself, from `STATUS.md`.
   Do not ask the owner to pick between next steps.
-- Stop only near execution limits, at a genuine blocker, or for a decision
+- Stop only at a genuine blocker, or for a decision
   these files cannot reasonably settle. Pending CI is none of these.
 
 ## Communication with the owner
@@ -195,13 +161,6 @@ and it is the wrong one.
   Choose a reasonable implementation when details are underspecified and
   continue, unless genuinely blocked.
 
-## Formal verification
-
-- Formal verification is not required (owner decision, December 2026). The
-  Lean proofs and linked-byte certificates were retired with the move to
-  Rust; they remain only in Git history. Do not reintroduce a proof gate.
-- Never describe any part of Project Assembly as formally verified.
-
 ## Repository map
 
 - `boot/` — UEFI bootloader and boot information block.
@@ -314,8 +273,8 @@ make busybox-test   # BusyBox shell test
 `make doctor` reports missing prerequisites.
 
 **GitHub Actions is the authoritative validation for this repository.** Every
-workflow runs on a standard GitHub-hosted `ubuntu-24.04` runner. No self-hosted
-runner is used. Both jobs select affected steps from the full PR diff or
+workflow runs on a standard GitHub-hosted `ubuntu-24.04` runner.
+Both jobs select affected steps from the full PR diff or
 pre-push tree. Report skipped steps as skipped, even if the enclosing job
 succeeds. When selected, the native job installs missing NASM, Rust, QEMU, OVMF, and
 filesystem tools with the guarded `tools/bootstrap_toolchain.sh` script. Never

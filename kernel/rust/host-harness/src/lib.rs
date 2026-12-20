@@ -110,6 +110,21 @@ pub static mut ext4_snapshot_dirty_rows: [u8; 128] = [0; 128];
 pub static mut kernel_user_snapshot_dirty: u8 = 2;
 #[allow(non_upper_case_globals)]
 #[no_mangle]
+pub static mut ext4_namespace_sparse: u8 = 1;
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut ext4_writeback_failed: u8 = 0;
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut ext4_snapshot_capacities: [u32; 128] = [0; 128];
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut ext4_reclaim_protected: [u8; 128] = [0; 128];
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_cwd_node: u64 = 0;
+#[allow(non_upper_case_globals)]
+#[no_mangle]
 pub static mut kernel_tsc_hz: u64 = 0;
 #[allow(non_upper_case_globals)]
 #[no_mangle]
@@ -191,13 +206,6 @@ pub unsafe extern "sysv64" fn ext4_inode_first_block(inode: *const u8) -> u64 {
 pub mod ext4_lookup;
 #[path = "../../src/fs/ext4_mount.rs"]
 pub mod ext4_mount;
-
-#[path = "../../src/fs/ext4_reuse.rs"]
-pub mod ext4_reuse;
-
-#[allow(non_upper_case_globals)]
-#[no_mangle]
-pub static mut kernel_user_cwd_node: u64 = 0;
 
 #[path = "../../src/fs/ext4_rows.rs"]
 pub mod ext4_rows;

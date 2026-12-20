@@ -1781,7 +1781,7 @@ class NamespaceTests(unittest.TestCase):
 
 
 class SnapshotReusableRowTests(unittest.TestCase):
-    NAMESPACE_BYTES = 56 + 128 * (64 + 48)
+    NAMESPACE_BYTES = CONTEXT_SIZE
 
     @classmethod
     def setUpClass(cls):
@@ -1859,10 +1859,165 @@ class SnapshotReusableRowTests(unittest.TestCase):
         self.set_row(4, inode=14, links=1, parent=self.nodes)
         self.assertEqual(self.reusable(), self.row(3))
 
+    def test_first_candidate_is_returned_without_writing_any_state(self):
+        self.set_row(1, links=0)
+        self.set_row(2, inode=0, links=0)
+        self.set_fd(3, self.row(1), in_use=False, directory=True)
+        self.set_fd(7, self.row(1), in_use=False)
+        before = bytes(self.namespace), bytes(self.descriptors), self.cwd.value
+        self.assertEqual(self.reusable(), self.row(1))
+        self.assertEqual(before, (bytes(self.namespace), bytes(self.descriptors), self.cwd.value))
+
+    def test_last_slots_use_their_own_descriptor_partitions(self):
+        self.set_row(1, links=0, kind=2, parent=self.row(1))
+        self.set_row(2, links=0)
+        self.set_fd(3, self.row(1), directory=True)
+        self.set_fd(7, self.row(2))
+        self.assertIsNone(self.reusable())
+        self.set_fd(3, self.row(1), in_use=False, directory=True)
+        self.assertEqual(self.reusable(), self.row(1))
+
+    def test_only_published_directory_children_retain_a_parent(self):
+        self.set_row(1, links=0, kind=2)
+        self.set_row(2, kind=1, parent=self.row(1))
+        self.set_row(3, kind=2, parent=self.row(1))
+        count = c.c_uint32.from_address(c.addressof(self.namespace) + 48)
+        count.value = 3
+        self.assertEqual(self.reusable(), self.row(1))
+        count.value = 4
+        self.assertIsNone(self.reusable())
+
     def test_no_candidate_and_corrupt_namespace_count_fail_closed(self):
         self.assertIsNone(self.reusable())
-        c.c_uint32.from_address(c.addressof(self.namespace) + 48).value = 129
-        self.assertIsNone(self.reusable())
+        self.set_row(127, links=0)
+        count = c.c_uint32.from_address(c.addressof(self.namespace) + 48)
+        self.assertEqual(self.reusable(), self.row(127))
+        for length in (0, 127, 129, 0xFFFFFFFF):
+            with self.subTest(count=length):
+                count.value = length
+                self.assertIsNone(self.reusable())
+
+
+class SyscallBoundaryReclaimTests(unittest.TestCase):
+    NAMESPACE_BYTES = 56 + 128 * (64 + 48)
+
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("x86-64 Linux Rust host harness is unavailable")
+        cls.reclaim = cls.library.ext4_reclaim_at_syscall_boundary
+        cls.reclaim.argtypes = []
+        cls.reclaim.restype = None
+        cls.namespace = (c.c_uint8 * cls.NAMESPACE_BYTES).in_dll(
+            cls.library, "ext4_namespace"
+        )
+        cls.sparse = c.c_uint8.in_dll(cls.library, "ext4_namespace_sparse")
+        cls.dirty = c.c_uint8.in_dll(cls.library, "kernel_user_snapshot_dirty")
+        cls.writeback_failed = c.c_uint8.in_dll(cls.library, "ext4_writeback_failed")
+        cls.dirty_rows = (c.c_uint8 * 128).in_dll(
+            cls.library, "ext4_snapshot_dirty_rows"
+        )
+        cls.capacities = (c.c_uint32 * 128).in_dll(
+            cls.library, "ext4_snapshot_capacities"
+        )
+        cls.protected = (c.c_uint8 * 128).in_dll(
+            cls.library, "ext4_reclaim_protected"
+        )
+        cls.cwd = c.c_uint64.in_dll(cls.library, "kernel_user_cwd_node")
+        cls.descriptors = (c.c_uint8 * 256).in_dll(
+            cls.library, "kernel_user_ext4_files"
+        )
+
+    def setUp(self):
+        c.memset(c.addressof(self.namespace), 0, self.NAMESPACE_BYTES)
+        c.memset(c.addressof(self.dirty_rows), 0, 128)
+        c.memset(c.addressof(self.capacities), 0, 128 * c.sizeof(c.c_uint32))
+        c.memset(c.addressof(self.protected), 0, 128)
+        c.memset(c.addressof(self.descriptors), 0, 256)
+        self.sparse.value = 1
+        self.dirty.value = 0
+        self.writeback_failed.value = 0
+        self.cwd.value = 0
+
+        self.namespace_base = c.addressof(self.namespace)
+        self.nodes = self.namespace_base + 56
+        c.c_uint32.from_address(self.namespace_base + 48).value = 128
+
+        # Row zero is the permanent root. The remaining rows are unbacked
+        # regular-file metadata eligible for conservative reclamation.
+        for index in range(128):
+            row = self.nodes + index * 64
+            inode_number = 2 if index == 0 else 11 + index
+            kind = 2 if index == 0 else 1
+            mode = 0o040755 if index == 0 else 0o100644
+            c.c_uint32.from_address(row).value = inode_number
+            c.c_uint32.from_address(row + 4).value = mode
+            c.c_uint32.from_address(row + 16).value = 2 if index == 0 else 1
+            c.c_uint64.from_address(row + 40).value = self.nodes
+            c.c_uint32.from_address(row + 56).value = kind
+            c.c_uint32.from_address(row + 60).value = 1
+
+    def inode_at(self, index):
+        return c.c_uint32.from_address(self.nodes + index * 64).value
+
+    def test_clean_high_water_reclamation_pins_dirty_capacity_cwd_and_fd_rows(self):
+        self.dirty_rows[1] = 1
+        self.capacities[2] = 4096
+        self.cwd.value = self.nodes + 3 * 64
+
+        # First directory FD pins row four.
+        c.c_uint32.from_address(c.addressof(self.descriptors) + 12).value = 1
+        c.c_uint64.from_address(c.addressof(self.descriptors)).value = self.nodes + 4 * 64
+
+        # First regular-file FD is in the second partition and pins row five.
+        file_slot = 4 * 32
+        c.c_uint32.from_address(c.addressof(self.descriptors) + file_slot + 12).value = 1
+        c.c_uint64.from_address(c.addressof(self.descriptors) + file_slot + 24).value = self.nodes + 5 * 64
+
+        self.reclaim()
+
+        for index in range(1, 6):
+            self.assertNotEqual(self.inode_at(index), 0, index)
+            self.assertEqual(self.protected[index], 1, index)
+        # The first two eligible unpinned rows are reclaimed to make room.
+        self.assertEqual(self.inode_at(6), 0)
+        self.assertEqual(self.inode_at(7), 0)
+        self.assertNotEqual(self.inode_at(8), 0)
+
+    def test_reclamation_is_disabled_for_sparse_dirty_writeback_failed_or_low_water_state(self):
+        gates = (
+            ("sparse", 0),
+            ("dirty", 1),
+            ("writeback_failed", 1),
+        )
+        for field, value in gates:
+            with self.subTest(gate=field):
+                self.setUp()
+                getattr(self, field).value = value
+                self.reclaim()
+                self.assertNotEqual(self.inode_at(1), 0)
+                self.assertNotEqual(self.inode_at(2), 0)
+
+        self.setUp()
+        c.c_uint32.from_address(self.namespace_base + 48).value = 126
+        self.reclaim()
+        self.assertNotEqual(self.inode_at(1), 0)
+        self.assertNotEqual(self.inode_at(2), 0)
+
+    def test_unaligned_or_out_of_namespace_cwd_and_fd_pointers_do_not_pin_rows(self):
+        self.cwd.value = self.nodes + 1
+        c.c_uint32.from_address(c.addressof(self.descriptors) + 12).value = 1
+        c.c_uint64.from_address(c.addressof(self.descriptors)).value = self.nodes + 128 * 64
+        file_slot = 4 * 32
+        c.c_uint32.from_address(c.addressof(self.descriptors) + file_slot + 12).value = 1
+        c.c_uint64.from_address(c.addressof(self.descriptors) + file_slot + 24).value = self.nodes + 2 * 64 + 1
+
+        self.reclaim()
+        self.assertEqual(self.inode_at(1), 0)
+        self.assertEqual(self.inode_at(2), 0)
+        self.assertEqual(self.protected[1], 0)
+        self.assertEqual(self.protected[2], 0)
 
 
 if __name__ == "__main__":
