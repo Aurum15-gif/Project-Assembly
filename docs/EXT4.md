@@ -950,7 +950,10 @@ requires 256-byte Linux inodes with both CRC32C checksum fields and valid
 extra_isize for size-changing writeback. The seed comes from s_checksum_seed
 when CSUM_SEED is enabled, otherwise CRC32C(~0, s_uuid). Inode CRC covers the
 little-endian inode number, generation and complete inode with checksum fields
-zeroed. Preflight checks the existing inode checksum, rejects data aliases
+treated as zero. The Rust checksum routines feed zero bytes for these two
+fields and for the group descriptor checksum word, keeping the input buffers
+unchanged throughout calculation. Preflight checks the existing inode
+checksum, rejects data aliases
 with planned inode-table blocks, and preserves the allocation count. Shrink
 zeros the final block after EOF. Growth exposes zero-filled gaps. Data FUA
 and readback complete before inode i_size and its checksum are updated by

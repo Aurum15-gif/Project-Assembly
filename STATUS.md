@@ -133,7 +133,8 @@ BSP APIC discovery (`apic_probe_bsp`) and local
 APIC enable, BSP and AP timer programming, PIT measurement and vector 32/33
 callbacks are Rust, as is the APIC transport (TLB
 shootdown IPI and its EOI, INIT and SIPI sequences); `kernel/cpu/apic.asm`
-is retired. The ext4 snapshot's row queries (inode find, canonical entry
+is retired. Raw ext4 CRC32C, inode and group-zero descriptor checksum
+calculation are Rust. The ext4 snapshot's row queries (inode find, canonical entry
 resolution, disk-read policies, symlink target check) and its on-disk directory block,
 canonical-entry, full-directory validation, name lookup and symlink-target
 reads are Rust.
@@ -168,7 +169,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 23,140 |
+| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 23,066 |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 
