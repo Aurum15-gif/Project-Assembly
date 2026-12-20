@@ -23,6 +23,8 @@ const FLAG_CLEAN_DISK: u32 = 16;
 const FLAG_MIXED: u32 = 32;
 const FLAG_DISK_IO: u32 = 64;
 const FLAG_DEMAND: u32 = 128;
+#[cfg(not(test))]
+pub(super) const PRIVATE_DEMAND_FLAGS: u32 = FLAG_MIXED | FLAG_DEMAND;
 const FLAG_ROW_DISCOVERY: u32 = FLAG_CLEAN_DISK | FLAG_MIXED | FLAG_DEMAND;
 const FLAG_UNBACKED_DIRECTORY_IO: u32 = FLAG_MIXED | FLAG_DISK_IO | FLAG_DEMAND;
 const FLAG_UNBACKED_SYMLINK_IO: u32 =
@@ -182,6 +184,31 @@ unsafe fn lookup_ram_directory(
         offset = offset.checked_add(record_length).ok_or(())?;
     }
     if offset == total { Ok(0) } else { Err(()) }
+}
+
+/// A missing row can still have a live name. Regular-only sparse mounts
+/// stop after the first attempt. Full demand mounts admit all three types.
+///
+/// # Safety
+/// The BSP owns this mounted namespace and its pinned parent directory.
+/// The kernel root, mount callbacks and scratch page are available.
+#[cfg(not(test))]
+pub(super) unsafe fn discover_missing_row(
+    namespace: u64, parent: u64, inode: u32, demand: bool,
+) -> u64 {
+    // SAFETY: each attempt validates the directory references and inode
+    // before publishing a row. No failed attempt advances the high-water mark.
+    unsafe {
+        let regular = ext4_rows::ext4_discover_regular_row(namespace, parent, inode);
+        if regular != 0 || !demand {
+            return regular;
+        }
+        let directory = ext4_rows::ext4_discover_directory_row(namespace, parent, inode);
+        if directory != 0 {
+            return directory;
+        }
+        ext4_rows::ext4_discover_symlink_row(namespace, parent, inode)
+    }
 }
 
 #[cfg(not(test))]
@@ -437,27 +464,11 @@ unsafe fn namespace_lookup_inner(
                 if flags & FLAG_ROW_DISCOVERY == 0 {
                     return E_IO;
                 }
-                // SAFETY: this entry point validates the original inode and references.
-                row = unsafe {
-                    ext4_rows::ext4_discover_regular_row(namespace, current, inode)
-                };
+                // SAFETY: discovery flags require kernel-root I/O and
+                // current is a validated, published directory.
+                row = unsafe { discover_missing_row(namespace, current, inode, flags & FLAG_DEMAND != 0) };
                 if row == 0 {
-                    if flags & FLAG_DEMAND == 0 {
-                        return E_IO;
-                    }
-                    // SAFETY: directory discovery is enabled only by demand mode.
-                    row = unsafe {
-                        ext4_rows::ext4_discover_directory_row(namespace, current, inode)
-                    };
-                    if row == 0 {
-                        // SAFETY: symlink discovery shares the checked row ABI.
-                        row = unsafe {
-                            ext4_rows::ext4_discover_symlink_row(namespace, current, inode)
-                        };
-                    }
-                    if row == 0 {
-                        return E_IO;
-                    }
+                    return E_IO;
                 }
             }
 
