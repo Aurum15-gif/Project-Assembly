@@ -35,6 +35,7 @@ pub const LIFE_FINALIZE_ROOT: u32 = 9;
 pub const LIFE_RELEASE_CPU_LOCAL: u32 = 10;
 pub const LIFE_RELEASE_STACK: u32 = 11;
 pub const LIFE_COMPLETE: u32 = 12;
+const LIFE_FAILED: u32 = 0x8000_0000;
 const RECORD_RELEASED: u32 = 4;
 pub const LIFE_FLAG_VALID: u32 = 1;
 pub const LIFE_FLAG_TEARDOWN: u32 = 2;
