@@ -476,8 +476,6 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("PAGING_SMP_INFO.online_count], 1", ENTRY[sipi:arrived])
 
     def test_ap_installs_private_gdt_tss_and_loads_shared_idt_before_arrival(self):
-        descriptors = (ROOT / "kernel/arch/x86_64/descriptors.asm").read_text()
-        self.assertIn("%include \"include/ap_trampoline.inc\"", descriptors)
         self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_size != 336", ABI)
         self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_GDT_BYTES               56", ABI)
 

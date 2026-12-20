@@ -159,7 +159,7 @@ mod kernel {
         let idtr_image = address!(idtr);
         let idt = address!(idt_table);
         // SAFETY: the BSP owns these resident tables before any of them is
-        // loaded; each write stays inside its NASM object.
+        // loaded; each write stays inside its resident table.
         unsafe {
             (tss as *mut [u8; 104]).write_unaligned(super::tss(
                 address!(privilege_stack_top),

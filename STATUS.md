@@ -78,8 +78,9 @@ verification, retention and teardown, the embedded CPL3 test program, the
 boot-time dynamic-loading self-test, and `AT_PHDR` lookup; BSP
 transition-state capture, the pre-user-mode descriptor check, timer-callback
 registration and dispatch, SYSCALL MSR setup, IDT gate encoding, BSP and AP
-descriptor installation, exception and TLB interrupt dispatch, and fatal
-fault diagnostics; exclusive MMIO claim registry and mapping authorization;
+descriptor installation, resident tables and stacks, interrupt and SYSCALL
+entry, timer frame restoration, exception and TLB interrupt dispatch, and
+fatal fault diagnostics; exclusive MMIO claim registry and mapping authorization;
 PAT and MTRR capture, live snapshot validation and WB and UC range checks;
 the UEFI identity-map page-table resolver; paging-mode capture, the
 page-table walker and the 4-KiB/2-MiB mapping planner; the direct-map
@@ -163,7 +164,6 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 13 | `kernel/arch/x86_64/descriptors.asm` | 397 |
 | 14 | `kernel/entry.asm` (syscalls, processes, startup) | 23,565 |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |

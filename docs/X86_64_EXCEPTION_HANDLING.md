@@ -1,9 +1,9 @@
 # x86-64 Descriptor Tables and Early Exception Handling
 
-## Implemented in the source milestone
+## Descriptor installation and entry
 
 The kernel installs a private flat GDT containing a null descriptor, ring-0
-64-bit code and data descriptors, and a 64-bit TSS descriptor. The GDT and TSS
+and ring-3 code and data descriptors, and a 64-bit TSS descriptor. The GDT and TSS
 addresses are populated at runtime with RIP-relative calculations because the
 bootstrap kernel is loaded at a runtime-selected physical address. The kernel
 loads the TSS with `LTR` after reloading its code and data segments.
@@ -12,8 +12,8 @@ The 104-byte TSS currently contains a ring-transition `RSP0`, an I/O-map base
 that points just beyond the TSS limit (so no I/O bitmap is present), and three
 IST stack pointers. The bootstrap allocates distinct 16 KiB stacks for the
 privilege-transition stack, double faults, NMIs, and machine-check exceptions.
-The stacks are page-aligned. These are single-CPU bootstrap allocations; SMP
-will require one TSS and stack set per logical processor.
+The BSP stacks are page-aligned Rust statics. Each AP installs a private TSS
+and stack set before loading the shared IDT.
 
 A 256-entry IDT is allocated in kernel BSS. Each entry is a 16-byte 64-bit
 interrupt gate with selector `0x08`. All vectors initially target a fatal
@@ -32,6 +32,12 @@ error-code vector set is 8, 10, 11, 12, 13, 14, 17, 21, 29, and 30. All other
 architectural exception stubs push a synthetic zero error code. The common
 entry saves the general-purpose registers, aligns the stack for the System V
 AMD64 call convention, and passes a pointer to the saved frame in `RDI`.
+The SYSCALL entry switches from user RSP to TSS.RSP0 before building the
+same frame from RCX, R11 and the saved user stack pointer. Vector 32
+consumes the BSP scheduler publication. Vector 33 can only consume the
+interrupted AP's pending frame through saved R12. Either timer resumes its
+current frame when its slot is empty. All three paths share the IRETQ
+register restore sequence in `cpu::interrupt_entry`.
 
 The common saved-frame offsets are:
 

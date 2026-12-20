@@ -7,7 +7,6 @@ ROOT = Path(__file__).resolve().parents[1]
 BOOTINFO = (ROOT / "boot/uefi/bootinfo.inc").read_text()
 BOOT = (ROOT / "boot/uefi/bootloader.asm").read_text()
 KERNEL = (ROOT / "kernel/entry.asm").read_text()
-ARCH = (ROOT / "kernel/arch/x86_64/descriptors.asm").read_text()
 DESCRIPTOR_ABI = (ROOT / "include/x86_64_descriptor.inc").read_text()
 CPU_INFO = (ROOT / "include/cpu_info.inc").read_text()
 ACPI_INFO = (ROOT / "include/acpi_info.inc").read_text()
@@ -136,9 +135,7 @@ if "section .kernel_header progbits alloc" not in KERNEL or "section .bss nobits
 # for each architectural exception vector. This is structural validation only.
 if "extern arch_init_descriptors" not in KERNEL or "call arch_init_descriptors" not in KERNEL:
     raise AssertionError("Kernel does not install its private descriptor tables")
-if ("dq BSP_GDT_CODE_DESCRIPTOR" not in ARCH or "dq BSP_GDT_DATA_DESCRIPTOR" not in ARCH
-        or "dq BSP_GDT_USER_DATA_DESCRIPTOR" not in ARCH or "dq BSP_GDT_USER_CODE_DESCRIPTOR" not in ARCH
-        or not re.search(r"%define\s+BSP_GDT_CODE_DESCRIPTOR\s+0x00AF9B000000FFFF", DESCRIPTOR_ABI)
+if (not re.search(r"%define\s+BSP_GDT_CODE_DESCRIPTOR\s+0x00AF9B000000FFFF", DESCRIPTOR_ABI)
         or not re.search(r"%define\s+BSP_GDT_DATA_DESCRIPTOR\s+0x00CF93000000FFFF", DESCRIPTOR_ABI)
         or not re.search(r"%define\s+BSP_GDT_USER_CODE_DESCRIPTOR\s+0x00AFFB000000FFFF", DESCRIPTOR_ABI)
         or not re.search(r"%define\s+BSP_GDT_USER_DATA_DESCRIPTOR\s+0x00CFF3000000FFFF", DESCRIPTOR_ABI)):
@@ -148,37 +145,9 @@ if ("BSP_GDT_BYTE_SIZE != 56" not in DESCRIPTOR_ABI
         or "BSP_USER_CS_SELECTOR != 0x23" not in DESCRIPTOR_ABI
         or "BSP_TSS_SELECTOR != 0x28" not in DESCRIPTOR_ABI):
     raise AssertionError("Seven-slot BSP/AP GDT selector ABI is inconsistent")
-if "resb BSP_IDT_BYTE_SIZE" not in ARCH or "dw BSP_IDT_BYTE_SIZE - 1" not in ARCH:
-    raise AssertionError("IDT does not contain 256 16-byte entries")
-# The IDT vector, stub and IST layout is built and unit-tested in
-# kernel/rust/src/cpu/bsp_descriptors.rs.
-if "extern kernel_timer_irq_dispatch" not in ARCH or "call kernel_timer_irq_dispatch" not in ARCH:
-    raise AssertionError("Timer IRQ registration/dispatch path is incomplete")
-if 'include "include/irq_dispatch.inc"' not in ARCH:
-    raise AssertionError("Timer dispatch must consume the shared normalized interrupt-frame ABI")
-stub_types = {}
-for kind, number in re.findall(r"^\s*(ISR_ERROR_CODE|ISR_NO_ERROR_CODE)\s+(\d+)\s*$", ARCH, re.M):
-    stub_types[int(number)] = kind
-if set(stub_types) != set(range(32)):
-    raise AssertionError("Exception stub definitions do not cover vectors 0 through 31")
-error_code_vectors = {8, 10, 11, 12, 13, 14, 17, 21, 29, 30}
-for vector in range(32):
-    expected = "ISR_ERROR_CODE" if vector in error_code_vectors else "ISR_NO_ERROR_CODE"
-    if stub_types[vector] != expected:
-        raise AssertionError(f"Exception {vector} has an unexpected error-code stub type")
-if "iretq" not in ARCH or "and rsp, -16" not in ARCH:
-    raise AssertionError("Exception common entry lacks aligned dispatch and iretq")
-
-# TSS and IST stacks are required before relying on an emergency fault stack.
-for token in ("%define TSS_SIZE                    BSP_TSS_SIZE",):
-    if token not in ARCH:
-        raise AssertionError(f"TSS initialization is missing: {token}")
 if (not re.search(r"%define\s+BSP_TSS_SIZE\s+104", DESCRIPTOR_ABI)
         or not re.search(r"%define\s+BSP_GDT_TSS_ACCESS_BUSY\s+0x8B", DESCRIPTOR_ABI)):
     raise AssertionError("Shared TSS descriptor ABI constants are missing")
-for stack in ("privilege_stack_top", "double_fault_stack_top", "nmi_stack_top", "machine_check_stack_top"):
-    if stack not in ARCH:
-        raise AssertionError(f"Missing dedicated TSS stack: {stack}")
 # Rust UART fixtures cover the initialization sequence and per-byte timeout.
 if "call arch_serial_init" not in KERNEL or "call arch_serial_write" not in KERNEL:
     raise AssertionError("Kernel startup does not initialize and use optional serial diagnostics")
@@ -1147,19 +1116,10 @@ if "Project Assembly: APIC timer ticks counted on serial for 1 s:" not in KERNEL
     raise AssertionError("Stage 1 timer completion must be reported on serial")
 if "call kernel_scheduler_init" not in KERNEL or "call kernel_scheduler_tick" not in KERNEL:
     raise AssertionError("Stage 2 scheduler is not connected to startup and vector-32 dispatch")
-if "mov rsp, rax" not in ARCH or "kernel_scheduler_switch_frame" not in ARCH:
-    raise AssertionError("The timer ISR does not restore the selected thread frame")
 if "Project Assembly: two kernel threads alternated output A-B-A-B" not in KERNEL:
     raise AssertionError("Stage 2 scheduler completion marker is missing")
 print("BSP APIC: Stage 1 timer gate remains active as the Stage 2 preemptive scheduler clock; two kernel threads run on private stacks.")
 
-# M201 gives the admitted AP an independent periodic timer vector. Its ISR
-# must not consume the BSP's global scheduler switch-frame publication.
-if "isr_ap_timer_irq33:" not in ARCH:
-    raise AssertionError("M201 vector-33 AP timer IDT gate and ISR are not installed")
-ap_timer_isr = ARCH.split("isr_ap_timer_irq33:", 1)[1].split("; Common stack at entry", 1)[0]
-if "kernel_scheduler_switch_frame" in ap_timer_isr:
-    raise AssertionError("M201 AP timer ISR must not touch the BSP scheduler switch frame")
 ap_timer_callback = KERNEL.split("kernel_irq_smoke_handler:", 1)[1].split(
     ".apic_timer_interrupt:", 1
 )[0]
@@ -1187,13 +1147,6 @@ if ("AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count], 6" not in KERNEL or
         "PAGE_OWNER_RANGE.page_count], 6" not in KERNEL or
         "add rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_bytes]" not in KERNEL):
     raise AssertionError("M202 AP stack reservation and mapped stack-top calculation must agree")
-ap_timer_isr = ARCH.split("isr_ap_timer_irq33:", 1)[1].split("; Common stack at entry", 1)[0]
-for token in ("IRQ_FRAME_R12_OFFSET",
-              "AP_TRAMPOLINE_CPU_LOCAL.scheduler_current_thread", "mov rsp, rbx"):
-    if token not in ap_timer_isr:
-        raise AssertionError(f"M202 AP timer ISR does not restore from its CPU-local frame: {token}")
-if "kernel_scheduler_switch_frame" in ap_timer_isr:
-    raise AssertionError("M202 AP timer dispatch must never touch the BSP switch-frame slot")
 ap_scheduler_wait = KERNEL.split(".ap_timer_tick_poll:", 1)[1].split(
     ".ap_timer_delivery_complete:", 1
 )[0]
@@ -1279,11 +1232,3 @@ for _token in ("call pci_nvme_enable_dma", "NVME_CSTS_CFS", "NVME_ADMIN_IDENTIFY
         raise AssertionError(f"NVMe admin bring-up is missing {_token}")
 if _nvme_admin.count("mov ecx, NVME_POLL_LIMIT") != 3:
     raise AssertionError("Every NVMe admin wait must be bounded by NVME_POLL_LIMIT")
-
-# M227: the user fixture enters the kernel with SYSCALL, and the entry stub
-# switches to TSS.RSP0 before building the normalized syscall frame.
-_descriptors = (ROOT / "kernel/arch/x86_64/descriptors.asm").read_text()
-_syscall_entry = _descriptors.split("isr_syscall_entry:", 1)[1].split("; Vector 32 uses the same normalized frame shape", 1)[0]
-for _token in ("mov rsp, [rel tss64 + TSS_RSP0]", "push r11", "push rcx", "push qword BSP_USER_SYSCALL_VECTOR", "jmp isr_common"):
-    if _token not in _syscall_entry:
-        raise AssertionError(f"SYSCALL entry stub is missing {_token}")

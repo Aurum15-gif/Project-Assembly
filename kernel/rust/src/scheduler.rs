@@ -410,7 +410,7 @@ mod kernel {
         fn paging_smp_current_apic_id() -> u32;
     }
 
-    /// Published frame for the vector-32 return path (`descriptors.asm`).
+    /// Published frame for the vector-32 return path in `cpu::interrupt_entry`.
     #[no_mangle]
     static mut kernel_scheduler_switch_frame: u64 = 0;
     /// Nonzero once `kernel_scheduler_init` has built both BSP frames.

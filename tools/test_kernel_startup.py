@@ -8,7 +8,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / "kernel" / "entry.asm").read_text(encoding="utf-8")
-DESCRIPTORS = (ROOT / "kernel" / "arch" / "x86_64" / "descriptors.asm").read_text(encoding="utf-8")
 TRANSITION_ABI = (ROOT / "include" / "transition_state.inc").read_text(encoding="utf-8")
 ELF64_ABI = (ROOT / "include" / "elf64.inc").read_text(encoding="utf-8")
 BOOT_MAP_RUST = (ROOT / "kernel" / "rust" / "src" / "boot_map.rs").read_text(encoding="utf-8")
@@ -55,12 +54,10 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("__bss_end", entry[:clear_end])
 
     def test_bss_alignment_uses_noninitializing_nasm_directives(self) -> None:
-        for name, source in (("kernel entry", SOURCE), ("descriptor tables", DESCRIPTORS)):
-            with self.subTest(name=name):
-                self.assertIn("section .bss", source)
-                bss = source.split("section .bss", 1)[1]
-                self.assertIsNone(re.search(r"(?m)^\s*align(?:\s|$)", bss))
-                self.assertRegex(bss, r"(?m)^\s*alignb\s+\d+")
+        self.assertIn("section .bss", SOURCE)
+        bss = SOURCE.split("section .bss", 1)[1]
+        self.assertIsNone(re.search(r"(?m)^\s*align(?:\s|$)", bss))
+        self.assertRegex(bss, r"(?m)^\s*alignb\s+\d+")
 
     def test_resolver_diagnostic_records_requested_and_covering_descriptors(self) -> None:
         paging = (ROOT / "kernel" / "rust" / "src" / "mm" / "uefi_resolver.rs").read_text(encoding="utf-8")
