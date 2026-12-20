@@ -32,6 +32,25 @@ pub mod bucket_delta;
 #[path = "../../src/mm/records.rs"]
 pub mod records;
 
+
+// The allocator-table callback is self-contained apart from the cookie layout
+// that production shares with the direct-map installer.
+pub mod direct_map_install {
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    pub struct TableAllocCookie {
+        pub allocator_info: u64,
+        pub table_pages_pointer: u64,
+        pub table_capacity: u32,
+        pub table_count: u32,
+        pub flags: u32,
+        pub reserved: u32,
+    }
+}
+
+#[path = "../../src/mm/allocator_tables.rs"]
+pub mod allocator_tables;
+
 #[path = "../../src/mm/guard_canonical.rs"]
 pub mod guard_canonical;
 #[path = "../../src/mm/smp_lookup.rs"]
