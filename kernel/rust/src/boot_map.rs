@@ -3234,6 +3234,7 @@ mod tests {
         let lock = AtomicU64::new(0);
         let mut context = BootMapContext {
             target_paging_info: &paging as *const PagingInfo as u64,
+            cache_policy_info: &cache_policy as *const CachePolicyInfo as u64,
             direct_map_install_info: &direct_info as *const DirectMapInstallInfo as u64,
             edit_context: &mut edit as *mut PagingEditContext as u64,
             commit_context: &commit as *const PagingCommitContext as u64,
