@@ -512,7 +512,7 @@ for forbidden in (
 
 # Descriptor verification composes range and CPU-state
 # verification, but startup and activation readiness remain disconnected.
-assert "call address_space_build_verify_cpu_state" in descriptor
+assert "verify_cpu_state_inner(platform, context_address, state_address)" in descriptor
 assert "call address_space_build_verify_cpu_state" not in ENTRY.lower()
 prepare_start = ASM.index("address_space_build_prepare_activation:")
 prepare_end = ASM.find("\nGLOBAL ", prepare_start + 1)
@@ -793,21 +793,35 @@ assert "call address_space_build_verify_fault_path" not in ASM[ASM.index("addres
 print("NMI/double-fault/MCE fatal-path continuity: 48 structural checks passed")
 
 # The inactive build wires the Rust validator into the persistent ledger.
-assert "EXTERN address_space_build_validate_mapping_owner" in ASM
+assert "EXTERN address_space_build_probe_boot_ledger_owners" in ASM
 build = ASM[ASM.index("address_space_build_inactive:"):ASM.index("address_space_build_prepare_activation:")]
 assert "call direct_map_install" in build
 assert "call boot_map_plan_build" not in build
 assert "call boot_map_install" in build
 assert build.index("call direct_map_install") < build.index("call boot_map_install")
-assert "BOOT_MAP_PLAN_INFO.level_count" in build
-assert "PAGING_INFO.level_count" in build
-for token in ("PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count",
-              "PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity",
-              "PAGE_ACCESS_MAX_MAPPINGS - (1 + PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES)",
-              "ADDRESS_SPACE_BUILD_CONTEXT.mapping_owner_context",
-              "ADDRESS_SPACE_BUILD_FLAG_LEDGER_OK",
-              "address_space_build_validate_mapping_owner"):
-    assert token in build, token
+assert "call address_space_build_validate_boot_table_capacity" in build
+assert "BOOT_MAP_PLAN_INFO.level_count" not in build
+assert "PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count" not in build
+assert "PAGE_ACCESS_MAX_MAPPINGS - (1 + PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES)" not in build
+capacity = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn validate_boot_table_capacity_inner", 1)[1].split(
+    "/// SysV64 entry used by the remaining NASM inactive-root builder", 1
+)[0]
+for token in (
+    "plan.level_count != paging.level_count",
+    "cookie.table_count > cookie.table_capacity",
+    "cookie.table_capacity > BOOT_TABLE_MAX_TRACKED",
+    "plan.table_pages.checked_add(u64::from(cookie.table_count))",
+    "BOOT_ACCESS_REGISTRY_MAX - BOOT_ACCESS_RESERVED_MAPPINGS",
+):
+    assert token in capacity, token
+assert "boot_table_capacity_preflight_checks_mode_and_both_capacity_limits" in ADDRESS_SPACE_BUILD_RUST
+assert "boot_table_capacity_preflight_rejects_invalid_cookie_counts_and_overflow" in ADDRESS_SPACE_BUILD_RUST
+assert "ADDRESS_SPACE_BUILD_CONTEXT.mapping_owner_context" in build
+assert "ADDRESS_SPACE_BUILD_FLAG_LEDGER_OK" in build
+assert "call address_space_build_probe_boot_ledger_owners" in build
+assert "probe_boot_ledger_owners_inner" in ADDRESS_SPACE_BUILD_RUST
+assert "space.target_validator = platform.expected_validator()" in ADDRESS_SPACE_BUILD_RUST
+assert "space.target_cookie = build.mapping_owner_context" in ADDRESS_SPACE_BUILD_RUST
 assert "mov [r15 + PAGING_SPACE_CONTEXT.target_validator], rdx" in build
 assert "mov [r15 + PAGING_SPACE_CONTEXT.target_cookie], rax" in build
 assert "mov rax, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.mapping_owner_context]\n    mov [r15 + PAGING_SPACE_CONTEXT.target_cookie], rax" in build

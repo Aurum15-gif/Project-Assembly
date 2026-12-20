@@ -17,7 +17,7 @@ use crate::mm::direct_map_address::{
 use crate::mm::direct_map_install::{
     InstallContext as DirectMapInstallContext,
     InstallInfo as DirectMapInstallInfo,
-    PageAllocatorInfo,
+    PageAllocatorInfo, TableAllocContext, TableAllocCookie,
     INFO_BUILT_INACTIVE as DIRECT_MAP_INSTALL_INFO_BUILT_INACTIVE,
     INFO_VALID as DIRECT_MAP_INSTALL_INFO_VALID,
 };
@@ -704,6 +704,11 @@ struct BootMapRangeView {
 
 const BOOT_MAP_FLAG_VALID: u32 = 1;
 const BOOT_MAP_MAX_RANGES: u32 = MEMORY_MAP_MAX_RANGES + 8;
+const BOOT_TABLE_COOKIE_VALID: u32 = 1;
+const BOOT_TABLE_MAX_TRACKED: u32 = 256;
+const BOOT_ACCESS_REGISTRY_MAX: u64 = 256;
+const BOOT_ACCESS_RESERVED_MAPPINGS: u64 = 5;
+const BOOT_PREFLIGHT_MODE_MISMATCH: u32 = 0xFFFF_FFFE;
 const BOOT_MAP_RANGE_BYTES: u64 = 24;
 
 const _: () = {
@@ -786,6 +791,138 @@ fn transition_record_valid(address: u64, length: usize) -> bool {
     address != 0
         && address & 7 == 0
         && address.checked_add(length as u64).is_some()
+}
+
+
+/// Validate that the conservative boot-map page-table bound fits both the
+/// shared allocation journal and the final active-root access registry.
+///
+/// Returns BOOT_PREFLIGHT_MODE_MISMATCH when plan depth disagrees with the
+/// inactive root; all malformed allocator/capacity records use the existing
+/// address-space allocator error.
+///
+/// # Safety
+/// The build, boot-map, direct-map, paging and allocation-cookie records must
+/// remain resident and stable for the duration of the validation.
+unsafe fn validate_boot_table_capacity_inner(build_address: u64) -> u32 {
+    if !transition_record_valid(
+        build_address,
+        core::mem::size_of::<AddressSpaceBuildContext>(),
+    ) {
+        return ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR;
+    }
+    // SAFETY: the build context passed aligned-pointer and complete-extent checks.
+    let build = unsafe {
+        precondition_read::<AddressSpaceBuildContext>(build_address)
+    };
+    if build.flags != ADDRESS_SPACE_BUILD_CONTEXT_VALID || build.reserved != 0
+        || !transition_record_valid(
+            build.boot_map_context,
+            core::mem::size_of::<BootMapContextView>(),
+        )
+        || !transition_record_valid(
+            build.direct_map_context,
+            core::mem::size_of::<DirectMapInstallContext>(),
+        )
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR;
+    }
+
+    // SAFETY: both install contexts passed their aligned extent checks.
+    let boot = unsafe {
+        precondition_read::<BootMapContextView>(build.boot_map_context)
+    };
+    let direct = unsafe {
+        precondition_read::<DirectMapInstallContext>(build.direct_map_context)
+    };
+    if boot.flags != TRANSITION_BOOT_CONTEXT_VALID
+        || boot.reserved != 0
+        || direct.flags != TRANSITION_DIRECT_CONTEXT_VALID
+        || direct.reserved != 0
+        || boot.target_paging_info == 0
+        || boot.target_paging_info != direct.target_paging_info
+        || !transition_record_valid(
+            boot.target_paging_info,
+            core::mem::size_of::<PagingInfo>(),
+        )
+        || !transition_record_valid(
+            boot.plan_info,
+            core::mem::size_of::<BootMapPlanView>(),
+        )
+        || !transition_record_valid(
+            direct.table_alloc_context,
+            core::mem::size_of::<TableAllocContext>(),
+        )
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR;
+    }
+
+    // SAFETY: each record passed pointer-alignment and extent validation.
+    let paging = unsafe {
+        precondition_read::<PagingInfo>(boot.target_paging_info)
+    };
+    let plan = unsafe {
+        precondition_read::<BootMapPlanView>(boot.plan_info)
+    };
+    let table_alloc = unsafe {
+        precondition_read::<TableAllocContext>(direct.table_alloc_context)
+    };
+    if plan.flags & BOOT_MAP_FLAG_VALID == 0
+        || plan.last_error != 0
+        || plan.reserved != 0
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR;
+    }
+    if plan.level_count != paging.level_count {
+        return BOOT_PREFLIGHT_MODE_MISMATCH;
+    }
+    if table_alloc.reserved != 0
+        || !transition_record_valid(
+            table_alloc.allocate_cookie,
+            core::mem::size_of::<TableAllocCookie>(),
+        )
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR;
+    }
+
+    // SAFETY: the table-allocation cookie passed its aligned extent check.
+    let cookie = unsafe {
+        precondition_read::<TableAllocCookie>(table_alloc.allocate_cookie)
+    };
+    if cookie.flags != BOOT_TABLE_COOKIE_VALID
+        || cookie.reserved != 0
+        || cookie.table_capacity == 0
+        || cookie.table_capacity > BOOT_TABLE_MAX_TRACKED
+        || cookie.table_count > cookie.table_capacity
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR;
+    }
+
+    let Some(required_tables) =
+        plan.table_pages.checked_add(u64::from(cookie.table_count))
+    else {
+        return ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR;
+    };
+    if required_tables > u64::from(cookie.table_capacity)
+        || required_tables > BOOT_ACCESS_REGISTRY_MAX - BOOT_ACCESS_RESERVED_MAPPINGS
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR;
+    }
+    0
+}
+
+/// SysV64 entry used by the remaining NASM inactive-root builder.
+///
+/// # Safety
+/// The build context and all records it references must remain resident and
+/// stable until the read-only preflight completes.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn address_space_build_validate_boot_table_capacity(
+    build_context: u64,
+) -> u32 {
+    // SAFETY: the inner routine validates every referenced record before reading it.
+    unsafe { validate_boot_table_capacity_inner(build_context) }
 }
 
 fn transition_bytes_are_zero(bytes: [u8; 6]) -> bool {
@@ -3574,12 +3711,6 @@ trait LedgerOwnerProbePlatform {
 
 #[cfg(not(test))]
 unsafe extern "sysv64" {
-    fn address_space_build_validate_mapping_owner(
-        page: u64,
-        owner: u32,
-        flags: u32,
-        context: u64,
-    ) -> u32;
     static mut address_space_build_owner_probe_status: u32;
 }
 
@@ -4248,6 +4379,144 @@ mod tests {
 
     #[repr(align(8))]
     struct AlignedOwnerProbeBuildContext(AddressSpaceBuildContext);
+
+
+    #[repr(align(8))]
+    struct AlignedBootCapacityBuildContext(AddressSpaceBuildContext);
+
+    #[test]
+    fn boot_table_capacity_preflight_checks_mode_and_both_capacity_limits() {
+        let paging = PagingInfo {
+            flags: PAGING_FLAG_VALID,
+            root_physical: 0x1000,
+            level_count: 4,
+            ..PagingInfo::default()
+        };
+        let mut plan = BootMapPlanView {
+            flags: BOOT_MAP_FLAG_VALID,
+            range_count: 1,
+            range_capacity: 1,
+            level_count: 4,
+            table_pages: 250,
+            ..BootMapPlanView::default()
+        };
+        let mut cookie = TableAllocCookie {
+            table_capacity: 256,
+            table_count: 1,
+            flags: BOOT_TABLE_COOKIE_VALID,
+            ..TableAllocCookie::default()
+        };
+        let table_alloc = TableAllocContext {
+            allocate_cookie: &mut cookie as *mut TableAllocCookie as u64,
+            ..TableAllocContext::default()
+        };
+        let direct = DirectMapInstallContext {
+            target_paging_info: &paging as *const PagingInfo as u64,
+            table_alloc_context: &table_alloc as *const TableAllocContext as u64,
+            flags: TRANSITION_DIRECT_CONTEXT_VALID,
+            ..DirectMapInstallContext::default()
+        };
+        let boot = BootMapContextView {
+            target_paging_info: &paging as *const PagingInfo as u64,
+            plan_info: &mut plan as *mut BootMapPlanView as u64,
+            flags: TRANSITION_BOOT_CONTEXT_VALID,
+            ..BootMapContextView::default()
+        };
+        let build = AlignedBootCapacityBuildContext(AddressSpaceBuildContext {
+            direct_map_context: &direct as *const DirectMapInstallContext as u64,
+            boot_map_context: &boot as *const BootMapContextView as u64,
+            flags: ADDRESS_SPACE_BUILD_CONTEXT_VALID,
+            ..AddressSpaceBuildContext::default()
+        });
+        let address = &build.0 as *const AddressSpaceBuildContext as u64;
+
+        // 250 estimated + one already tracked table equals the 251-page
+        // access-registry budget left after reserving one root and four smoke pages.
+        assert_eq!(unsafe { validate_boot_table_capacity_inner(address) }, 0);
+
+        plan.table_pages = 251;
+        assert_eq!(
+            unsafe { validate_boot_table_capacity_inner(address) },
+            ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR
+        );
+        plan.table_pages = 250;
+        cookie.table_capacity = 250;
+        assert_eq!(
+            unsafe { validate_boot_table_capacity_inner(address) },
+            ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR
+        );
+
+        cookie.table_capacity = 256;
+        plan.level_count = 5;
+        assert_eq!(
+            unsafe { validate_boot_table_capacity_inner(address) },
+            BOOT_PREFLIGHT_MODE_MISMATCH
+        );
+    }
+
+    #[test]
+    fn boot_table_capacity_preflight_rejects_invalid_cookie_counts_and_overflow() {
+        let paging = PagingInfo {
+            flags: PAGING_FLAG_VALID,
+            root_physical: 0x1000,
+            level_count: 4,
+            ..PagingInfo::default()
+        };
+        let mut plan = BootMapPlanView {
+            flags: BOOT_MAP_FLAG_VALID,
+            range_count: 1,
+            range_capacity: 1,
+            level_count: 4,
+            table_pages: u64::MAX,
+            ..BootMapPlanView::default()
+        };
+        let mut cookie = TableAllocCookie {
+            table_capacity: 256,
+            table_count: 1,
+            flags: BOOT_TABLE_COOKIE_VALID,
+            ..TableAllocCookie::default()
+        };
+        let table_alloc = TableAllocContext {
+            allocate_cookie: &mut cookie as *mut TableAllocCookie as u64,
+            ..TableAllocContext::default()
+        };
+        let direct = DirectMapInstallContext {
+            target_paging_info: &paging as *const PagingInfo as u64,
+            table_alloc_context: &table_alloc as *const TableAllocContext as u64,
+            flags: TRANSITION_DIRECT_CONTEXT_VALID,
+            ..DirectMapInstallContext::default()
+        };
+        let boot = BootMapContextView {
+            target_paging_info: &paging as *const PagingInfo as u64,
+            plan_info: &mut plan as *mut BootMapPlanView as u64,
+            flags: TRANSITION_BOOT_CONTEXT_VALID,
+            ..BootMapContextView::default()
+        };
+        let build = AlignedBootCapacityBuildContext(AddressSpaceBuildContext {
+            direct_map_context: &direct as *const DirectMapInstallContext as u64,
+            boot_map_context: &boot as *const BootMapContextView as u64,
+            flags: ADDRESS_SPACE_BUILD_CONTEXT_VALID,
+            ..AddressSpaceBuildContext::default()
+        });
+        let address = &build.0 as *const AddressSpaceBuildContext as u64;
+        assert_eq!(
+            unsafe { validate_boot_table_capacity_inner(address) },
+            ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR
+        );
+
+        plan.table_pages = 1;
+        cookie.table_count = 257;
+        assert_eq!(
+            unsafe { validate_boot_table_capacity_inner(address) },
+            ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR
+        );
+        cookie.table_count = 0;
+        cookie.flags = 0;
+        assert_eq!(
+            unsafe { validate_boot_table_capacity_inner(address) },
+            ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR
+        );
+    }
 
     #[test]
     fn boot_ledger_owner_probe_binds_callback_and_checks_first_and_last_pages() {
@@ -5026,6 +5295,10 @@ mod tests {
             rip: 0xA000,
             rsp: stack_top0 - 8,
             rflags: 2,
+            cr0,
+            cr3: 0x2000,
+            cr4,
+            efer,
             gdtr_limit: (BSP_GDT_BYTE_SIZE - 1) as u16,
             gdtr_base,
             idtr_limit: (BSP_IDT_BYTE_SIZE - 1) as u16,
@@ -5437,7 +5710,7 @@ mod tests {
         range.flags = FLAG_VALID;
         range.physical_base = PAGE_SIZE;
         let virtual_base = 0xFFFF_8000_0000_0000u64;
-        range.virtual_base = virtual_base + range.physical_base;
+        range.virtual_base = virtual_base.wrapping_add(range.physical_base);
         // A deliberately awkward extent exercises the first 4-KiB prefix,
         // one aligned 2-MiB interior leaf, and the final 4-KiB suffix.
         range.page_count = 1027;

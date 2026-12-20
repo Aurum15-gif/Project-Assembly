@@ -27,6 +27,7 @@ EXTERN address_space_build_verify_transition_preconditions
 EXTERN address_space_build_verify_boot_mappings
 EXTERN address_space_build_verify_direct_mappings
 EXTERN address_space_build_probe_boot_ledger_owners
+EXTERN address_space_build_validate_boot_table_capacity
 EXTERN page_allocator_validate_table_owner_claim
 EXTERN address_space_build_register_ledger_chunks
 EXTERN paging_walk_virtual
@@ -199,47 +200,15 @@ address_space_build_inactive:
     cmp rdx, [rcx + ADDRESS_SPACE_BUILD_INFO.root_physical]
     jne .partial
 
-    ; The boot-map planner records a conservative full-tree table bound.
-    ; Its estimate is independent of existing root entries; require the plan's
-    ; paging depth to match the inactive root before using that bound.
-    mov rax, [r13 + BOOT_MAP_CONTEXT.plan_info]
-    mov rdx, [r13 + BOOT_MAP_CONTEXT.target_paging_info]
-    mov ecx, [rax + BOOT_MAP_PLAN_INFO.level_count]
-    cmp ecx, [rdx + PAGING_INFO.level_count]
-    jne .boot_plan_mode_error
-
-    ; The boot-map estimate must fit in the remaining shared allocation journal
-    ; and in the final active-root access registry before its first leaf commit.
-    mov rax, [r13 + BOOT_MAP_CONTEXT.plan_info]
-    test rax, rax
-    jz .allocator_error
-    mov rdx, [rax + BOOT_MAP_PLAN_INFO.table_pages]
-    mov rax, [r12 + DIRECT_MAP_INSTALL_CONTEXT.table_alloc_context]
-    test rax, rax
-    jz .allocator_error
-    mov rax, [rax + PAGING_TABLE_ALLOC_CONTEXT.allocate_cookie]
-    test rax, rax
-    jz .allocator_error
-    test rax, 7
-    jnz .allocator_error
-    cmp dword [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.flags], PAGE_ALLOCATOR_TABLE_COOKIE_VALID
-    jne .allocator_error
-    cmp dword [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.reserved], 0
-    jne .allocator_error
-    mov ecx, [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]
-    mov r8d, [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity]
-    test r8d, r8d
-    jz .allocator_error
-    cmp r8d, PAGE_ALLOCATOR_MAPPING_MAX_TABLES
-    ja .allocator_error
-    cmp ecx, r8d
-    ja .allocator_error
-    add rdx, rcx
-    jc .allocator_error
-    cmp rdx, r8
-    ja .allocator_error
-    cmp rdx, PAGE_ACCESS_MAX_MAPPINGS - (1 + PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES)
-    ja .allocator_error
+    ; Rust checks paging depth, allocator journal headroom and access-registry budget.
+    mov rdi, rbx
+    call address_space_build_validate_boot_table_capacity
+    test eax, eax
+    jz .boot_table_capacity_ok
+    cmp eax, 0xFFFFFFFE
+    je .boot_plan_mode_error
+    jmp .allocator_error
+.boot_table_capacity_ok:
 
     mov dword [rel address_space_build_stage], 4
     mov rdi, r13
