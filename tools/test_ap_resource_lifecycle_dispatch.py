@@ -198,6 +198,12 @@ class LifecycleDispatcherContracts(unittest.TestCase):
         self.assertIn("unmap_state_evidence_accepts_matching_present_or_absent_page", LIFECYCLE_RUST)
         self.assertIn("unmap_state_evidence_rejects_ledger_pte_owner_permission_and_extent_mismatch", LIFECYCLE_RUST)
 
+    def test_root_retire_status_classification_is_owned_by_rust(self):
+        self.assertIn("call ap_trampoline_resources_lifecycle_classify_root_retire_failure", DISPATCH)
+        self.assertNotIn("cmp eax, PAGING_ROOT_SET_STATUS_LOCKED", DISPATCH)
+        self.assertIn("DISPATCH_ROOT_RETIRE_STATUS_LOCKED", LIFECYCLE_RUST)
+        self.assertIn("root_retire_failure_classifier_retries_only_locked_state", LIFECYCLE_RUST)
+
     def test_finalization_uses_bounded_teardown_executor_not_direct_finalizer(self):
         self.assertIn("call paging_space_teardown_step", FINALIZE)
         self.assertIn("call ap_trampoline_resources_lifecycle_classify_teardown_status", FINALIZE)

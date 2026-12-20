@@ -2051,6 +2051,20 @@ pub unsafe fn classify_map_transaction_result(transaction: u64) -> u32 {
     unsafe { classify_map_transaction_result_state(r32(transaction + txn::STATE)) }
 }
 
+
+const DISPATCH_ROOT_RETIRE_STATUS_LOCKED: u32 = 3;
+const DISPATCH_ROOT_RETIRE_ACTION_RETRY: u32 = 1;
+const DISPATCH_ROOT_RETIRE_ACTION_FATAL: u32 = 2;
+
+/// A busy root inventory is retryable; all other retirement errors are fatal.
+fn classify_root_retire_failure(status: u32) -> u32 {
+    if status == DISPATCH_ROOT_RETIRE_STATUS_LOCKED {
+        DISPATCH_ROOT_RETIRE_ACTION_RETRY
+    } else {
+        DISPATCH_ROOT_RETIRE_ACTION_FATAL
+    }
+}
+
 fn dispatch_interrupts_disabled(rflags: u64) -> bool {
     rflags & (1 << 9) == 0
 }
@@ -2859,7 +2873,7 @@ unsafe fn teardown_checked(lifecycle: u64, context: u64) -> Result<(), u32> {
 
 #[cfg(not(test))]
 mod kernel {
-    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_mapping_ledger_page, classify_release_extent, verify_destroyed_space_state, classify_teardown_status, verify_allocated_resource_ownership, dispatch_try_acquire_lock, dispatch_release_lock, classify_bind_result, classify_resource_operation_status, classify_map_transaction_result, verify_retiring_root_inventory, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions};
+    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_mapping_ledger_page, classify_release_extent, verify_destroyed_space_state, classify_teardown_status, verify_allocated_resource_ownership, dispatch_try_acquire_lock, dispatch_release_lock, classify_bind_result, classify_resource_operation_status, classify_map_transaction_result, classify_root_retire_failure, verify_retiring_root_inventory, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions};
 
     /// Validate the concrete AP resource lifecycle dispatcher adapter bundle.
     ///
@@ -3138,6 +3152,14 @@ mod kernel {
     ) -> u32 {
         // SAFETY: helper validates alignment and full transaction extent.
         unsafe { classify_map_transaction_result(transaction) }
+    }
+
+    /// Classify an inactive-root retirement result for lifecycle retry/fatal routing.
+    #[no_mangle]
+    pub extern "sysv64" fn ap_trampoline_resources_lifecycle_classify_root_retire_failure(
+        status: u32,
+    ) -> u32 {
+        classify_root_retire_failure(status)
     }
 
     /// Verify the unique retiring root descriptor against its target space.
@@ -4022,6 +4044,21 @@ mod tests {
 
 
 
+
+
+    #[test]
+    fn root_retire_failure_classifier_retries_only_locked_state() {
+        assert_eq!(
+            classify_root_retire_failure(DISPATCH_ROOT_RETIRE_STATUS_LOCKED),
+            DISPATCH_ROOT_RETIRE_ACTION_RETRY
+        );
+        for status in [0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, u32::MAX] {
+            assert_eq!(
+                classify_root_retire_failure(status),
+                DISPATCH_ROOT_RETIRE_ACTION_FATAL
+            );
+        }
+    }
 
     #[test]
     fn map_transaction_result_classifier_routes_every_durable_state() {

@@ -64,6 +64,7 @@ EXTERN ap_trampoline_resources_lifecycle_verify_destroyed_space_state
 EXTERN ap_trampoline_resources_lifecycle_classify_teardown_status
 EXTERN ap_trampoline_resources_lifecycle_classify_resource_operation_status
 EXTERN ap_trampoline_resources_lifecycle_classify_map_transaction_result
+EXTERN ap_trampoline_resources_lifecycle_classify_root_retire_failure
 EXTERN ap_trampoline_resources_lifecycle_classify_bind_result
 EXTERN ap_trampoline_resources_lifecycle_dispatch_try_acquire_lock
 EXTERN ap_trampoline_resources_runtime_smoke_try_acquire_lock
@@ -1916,7 +1917,9 @@ ap_trampoline_resources_lifecycle_dispatch:
     je .life_dispatch_done
     jmp .life_dispatch_fatal_saved
 .life_dispatch_retire_status:
-    cmp eax, PAGING_ROOT_SET_STATUS_LOCKED
+    mov edi, eax
+    call ap_trampoline_resources_lifecycle_classify_root_retire_failure
+    cmp eax, 1
     je .life_dispatch_retry
     jmp .life_dispatch_fatal
 .life_dispatch_retire_check_fail_locked:
