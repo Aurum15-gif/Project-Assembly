@@ -73,6 +73,11 @@ EXTERN ext4_cached_read_block
 EXTERN ext4_read_cache_tags
 EXTERN nvme_submit_and_poll
 EXTERN nvme_io_write_lba_fua
+EXTERN kernel_user_fd_state
+EXTERN kernel_user_fd_store
+EXTERN kernel_user_fd_lowest_free
+EXTERN kernel_user_fd_acquire
+EXTERN kernel_user_fd_release
 EXTERN kernel_user_caps_load
 EXTERN time_calibrate_tsc
 EXTERN time_read_rtc
@@ -12220,184 +12225,8 @@ kernel_user_exit_return:
 ; current process's validated load plan (mapped user pages), else 0.
 ; M234: count TSC cycles across 50 ms of PIT channel 2 (gate-started, mode 0)
 ; and store the rate. Leaves kernel_tsc_hz zero when the PIT never fires.
-; M285: the user descriptor table. kernel_user_fd_xor holds each
-; descriptor's state XOR its initial state, so zeroed BSS means fds 0-2
-; open on the console and the rest closed. States: 0 closed,
-; LINUX_FD_CONSOLE open, plus LINUX_FD_CLOEXEC_STATE for close-on-exec.
-; kernel_user_fd_state(RDI=fd) -> EAX=state (0 for fd >= 1024). Clobbers RCX.
-kernel_user_fd_state:
-    xor eax, eax
-    cmp rdi, LINUX_NOFILE_LIMIT
-    jae .fd_state_done
-    lea rcx, [rel kernel_user_fd_xor]
-    movzx eax, byte [rcx + rdi]
-    cmp rdi, 3
-    jae .fd_state_done
-    xor eax, LINUX_FD_CONSOLE
-.fd_state_done:
-    ret
-
-; kernel_user_fd_store(RDI=fd < 1024, ESI=state). Clobbers RAX, RCX.
-kernel_user_fd_store:
-    mov eax, esi
-    cmp rdi, 3
-    jae .fd_store_write
-    xor eax, LINUX_FD_CONSOLE
-.fd_store_write:
-    lea rcx, [rel kernel_user_fd_xor]
-    mov [rcx + rdi], al
-    ret
-
-; kernel_user_fd_lowest_free(RDI=first) -> RAX=lowest closed fd >= RDI,
-; or -1 when none is left below 1024. Clobbers RCX, RDX, RDI.
-kernel_user_fd_lowest_free:
-    mov rdx, rdi
-    lea rcx, [rel kernel_user_fd_xor]
-.fd_lowest_next:
-    cmp rdx, LINUX_NOFILE_LIMIT
-    jae .fd_lowest_none
-    movzx eax, byte [rcx + rdx]
-    cmp rdx, 3
-    jae .fd_lowest_test
-    xor eax, LINUX_FD_CONSOLE
-.fd_lowest_test:
-    test eax, eax
-    jz .fd_lowest_found
-    inc rdx
-    jmp .fd_lowest_next
-.fd_lowest_none:
-    mov rax, -1
-    ret
-.fd_lowest_found:
-    mov rax, rdx
-    ret
-
-; M286/M385: take a reference on pipe, eventfd, or cached ext4 open-file state.
-; Clobbers RAX, RCX, RDX.
-kernel_user_fd_acquire:
-    ; Directory marker 0x04 overlaps low index bits on pipes/eventfds.
-    ; Classify those descriptor classes before interpreting the marker.
-    test esi, LINUX_FD_EXT4_READ
-    jnz .fd_acquire_ext4_file
-    test esi, LINUX_FD_EVENTFD
-    jnz .fd_acquire_eventfd
-    test esi, LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
-    jnz .fd_acquire_pipe
-    test esi, LINUX_FD_EXT4_DIR
-    jnz .fd_acquire_ext4_dir
-    ret
-.fd_acquire_ext4_file:
-    mov eax, esi
-    and eax, LINUX_FD_PIPE_INDEX_MASK
-    imul eax, eax, LINUX_EXT4_FD_SIZE
-    lea rcx, [rel kernel_user_ext4_files]
-    add rcx, rax
-    inc dword [rcx + LINUX_EXT4_FD_REFS]
-    ret
-.fd_acquire_ext4_dir:
-    mov eax, esi
-    and eax, LINUX_FD_EXT4_DIR_INDEX_MASK
-    imul eax, eax, LINUX_EXT4_FD_SIZE
-    lea rcx, [rel kernel_user_ext4_files]
-    add rcx, rax
-    inc dword [rcx + LINUX_EXT4_FD_REFS]
-    ret
-.fd_acquire_eventfd:
-    mov eax, esi                        ; M288: an eventfd counts references
-    and eax, LINUX_FD_PIPE_INDEX_MASK
-    shl eax, 4                          ; LINUX_EVENTFD_SIZE
-    lea rcx, [rel kernel_user_eventfds]
-    add rcx, rax
-    inc dword [rcx + LINUX_EVENTFD_REFS_OFFSET]
-    ret
-.fd_acquire_pipe:
-    mov eax, esi
-    and eax, LINUX_FD_PIPE_INDEX_MASK
-    imul eax, eax, LINUX_PIPE_SIZE
-    lea rcx, [rel kernel_user_pipes]
-    add rcx, rax
-    test esi, LINUX_FD_PIPE_READ
-    jz .fd_acquire_writer
-    inc byte [rcx + LINUX_PIPE_READERS_OFFSET]
-    ret
-.fd_acquire_writer:
-    inc byte [rcx + LINUX_PIPE_WRITERS_OFFSET]
-    ret
-
-; M286: kernel_user_fd_release(RDI=fd < 1024) closes the descriptor: drops
-; its pipe reference (freeing the pipe with its last end) and marks the
-; number free. A closed descriptor is left closed. Clobbers RAX, RCX, RDX.
-kernel_user_fd_release:
-    lea rcx, [rel kernel_user_fd_xor]
-    movzx eax, byte [rcx + rdi]
-    xor edx, edx
-    cmp rdi, 3
-    jae .fd_release_state
-    xor eax, LINUX_FD_CONSOLE
-    mov edx, LINUX_FD_CONSOLE           ; closed fds 0-2 are stored as 1
-.fd_release_state:
-    mov [rcx + rdi], dl
-    test eax, LINUX_FD_EXT4_READ
-    jnz .fd_release_ext4
-    test eax, LINUX_FD_EVENTFD
-    jnz .fd_release_eventfd
-    test eax, LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
-    jnz .fd_release_pipe
-    test eax, LINUX_FD_EXT4_DIR
-    jnz .fd_release_ext4_dir
-    jmp .fd_release_done
-.fd_release_eventfd:
-    and eax, LINUX_FD_PIPE_INDEX_MASK
-    shl eax, 4                          ; LINUX_EVENTFD_SIZE
-    lea rcx, [rel kernel_user_eventfds]
-    add rcx, rax
-    dec dword [rcx + LINUX_EVENTFD_REFS_OFFSET]
-    jnz .fd_release_done
-    mov byte [rcx + LINUX_EVENTFD_IN_USE_OFFSET], 0
-    ret
-.fd_release_ext4:
-    and eax, LINUX_FD_PIPE_INDEX_MASK
-    jmp .fd_release_ext4_slot
-.fd_release_ext4_dir:
-    and eax, LINUX_FD_EXT4_DIR_INDEX_MASK
-.fd_release_ext4_slot:
-    imul eax, eax, LINUX_EXT4_FD_SIZE
-    lea rcx, [rel kernel_user_ext4_files]
-    add rcx, rax
-    dec dword [rcx + LINUX_EXT4_FD_REFS]
-    jnz .fd_release_done
-    mov dword [rcx + LINUX_EXT4_FD_IN_USE], 0
-    ret
-.fd_release_pipe:
-    test eax, LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
-    jz .fd_release_done
-    mov edx, eax
-    and eax, LINUX_FD_PIPE_INDEX_MASK
-    imul eax, eax, LINUX_PIPE_SIZE
-    lea rcx, [rel kernel_user_pipes]
-    add rcx, rax
-    test edx, LINUX_FD_PIPE_READ
-    jz .fd_release_writer
-    dec byte [rcx + LINUX_PIPE_READERS_OFFSET]
-    jmp .fd_release_check
-.fd_release_writer:
-    dec byte [rcx + LINUX_PIPE_WRITERS_OFFSET]
-.fd_release_check:
-    cmp byte [rcx + LINUX_PIPE_READERS_OFFSET], 0
-    jne .fd_release_done
-    cmp byte [rcx + LINUX_PIPE_WRITERS_OFFSET], 0
-    jne .fd_release_done
-    mov byte [rcx + LINUX_PIPE_IN_USE_OFFSET], 0
-.fd_release_done:
-    ret
-
-; M281: kernel_user_caps_load() -> RAX=effective, RDX=permitted,
-; RCX=inheritable capability sets of the user process. Clobbers nothing else.
-; M419: RDI=row, ESI=R/W/X mask, EDX=1 real IDs, 0 filesystem IDs.
-; Return RAX=0 or negative errno, preserve all callee-saved registers.
-; M421: RDI=parent, RSI=victim or zero for creation.
-; Require parent write/search; sticky removal requires ownership of the
-; parent or victim, or effective CAP_FOWNER. Preserve RDI and RSI.
+; Check parent write/search access and sticky-directory ownership before
+; ext4 namespace mutations. The effective capability snapshot is Rust-owned.
 ext4_mutation_permission:
     push rdi
     push rsi
@@ -21702,12 +21531,20 @@ kernel_user_timer_slack_xor: resq 1
 kernel_user_timestamp_args: resq 4
 alignb 8
 kernel_user_comm: resb LINUX_TASK_COMM_LEN
-kernel_user_fd_xor: resb LINUX_NOFILE_LIMIT
+global kernel_user_fd_xor
+kernel_user_fd_xor:
+    resb LINUX_NOFILE_LIMIT
 alignb 16
-kernel_user_pipes: resb LINUX_PIPE_COUNT * LINUX_PIPE_SIZE
-kernel_user_eventfds: resb LINUX_EVENTFD_COUNT * LINUX_EVENTFD_SIZE
+global kernel_user_pipes
+kernel_user_pipes:
+    resb LINUX_PIPE_COUNT * LINUX_PIPE_SIZE
+global kernel_user_eventfds
+kernel_user_eventfds:
+    resb LINUX_EVENTFD_COUNT * LINUX_EVENTFD_SIZE
 alignb 16
-kernel_user_ext4_files: resb LINUX_EXT4_FD_COUNT * LINUX_EXT4_FD_SIZE
+global kernel_user_ext4_files
+kernel_user_ext4_files:
+    resb LINUX_EXT4_FD_COUNT * LINUX_EXT4_FD_SIZE
 kernel_user_cwd_node: resq 1 ; zero denotes root until first chdir
 alignb 4
 kernel_user_ioprio: resd 1
