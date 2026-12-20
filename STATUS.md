@@ -71,8 +71,8 @@ mutation fills, byte-range reads, namespace mount builders, namespace path
 lookup and aligned shared original-data scratch storage; ext4 extent lookup,
 inode reader and block cache; the ELF64 image parser and load-plan builder,
 interpreter-path copy, interpreter-line script parsing, interpreter-plan
-acceptance and placement, kernel-root restoration after CPL3 exit,
-process
+acceptance and placement, kernel-root restoration after CPL3 exit, fresh-
+process descriptor and syscall-state reset, process
 stack, heap and mmap reserves, page-plan building and combination, the
 bootstrap and Linux process-entry stacks, `R_X86_64_RELATIVE` relocation,
 image backing materialization, private process-root mapping and
@@ -185,7 +185,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 22,262 |
+| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 22,233 |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 
