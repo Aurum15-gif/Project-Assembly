@@ -879,6 +879,15 @@ pub extern "sysv64" fn paging_commit_map_full(
                 }
                 let alias = alias_fn(allocated.physical, context.writable_cookie);
                 if alias != allocated.physical || alias & 0xFFF != 0 {
+                    while core::ptr::read(cookie as *const HostMappingTableCookie).table_count != 0 {
+                        let current = core::ptr::read(cookie as *const HostMappingTableCookie);
+                        let slot = (current.table_pages_pointer
+                            + u64::from(current.table_count - 1) * 8) as *const u64;
+                        let page = core::ptr::read(slot);
+                        if release_fn(page, 2, allocation.release_cookie) != 1 {
+                            break;
+                        }
+                    }
                     paging_global_lock_release();
                     return 20;
                 }
