@@ -803,21 +803,22 @@ struct InitInputBundle {
     caller_stack_bytes: u64,
 }
 
-/// Validate the main control bundle and copy its trusted pointer values only
-/// after all fixed extents, alignments, overflow and pairwise ranges pass.
-fn init_input_bundle_is_valid(bundle: &InitInputBundle) -> bool {
+/// Classify the earliest failed input-bundle invariant for startup diagnostics.
+/// Zero means the complete control bundle is safe to snapshot.
+fn init_input_bundle_failure_stage(bundle: &InitInputBundle) -> u32 {
     let Some(frame_reserved_start) = bundle.frame_address.checked_sub(PAGE_SIZE) else {
-        return false;
+        return 11;
     };
     let Some(frame_end) = bundle.frame_address.checked_add(ALIAS_INIT_FRAME_SIZE + 56) else {
-        return false;
+        return 11;
     };
     let Some(caller_stack_end) = bundle.caller_stack_base.checked_add(bundle.caller_stack_bytes) else {
-        return false;
+        return 11;
     };
     if frame_reserved_start < bundle.caller_stack_base || frame_end > caller_stack_end {
-        return false;
+        return 12;
     }
+
     if !valid_extent(bundle.record, INIT_BUNDLE_RESOURCE_RECORD_SIZE, 16)
         || !valid_extent(bundle.request, INIT_BUNDLE_REQUEST_SIZE, 16)
         || !valid_extent(bundle.transaction, INIT_BUNDLE_MAP_TRANSACTION_SIZE, 16)
@@ -828,35 +829,51 @@ fn init_input_bundle_is_valid(bundle: &InitInputBundle) -> bool {
         || !extents_disjoint(bundle.request, INIT_BUNDLE_REQUEST_SIZE, bundle.transaction, INIT_BUNDLE_MAP_TRANSACTION_SIZE)
         || !extents_disjoint(bundle.request, INIT_BUNDLE_REQUEST_SIZE, bundle.context, INIT_BUNDLE_CONTEXT_SIZE)
         || !extents_disjoint(bundle.transaction, INIT_BUNDLE_MAP_TRANSACTION_SIZE, bundle.context, INIT_BUNDLE_CONTEXT_SIZE)
-        || bundle.context_flags != INIT_BUNDLE_CONTEXT_VALID
-        || bundle.context_reserved != 0
-        || !valid_extent(bundle.active_info, INIT_PAGING_INFO_SIZE, 8)
+    {
+        return 13;
+    }
+
+    if bundle.context_flags != INIT_BUNDLE_CONTEXT_VALID || bundle.context_reserved != 0 {
+        return 14;
+    }
+    if !valid_extent(bundle.active_info, INIT_PAGING_INFO_SIZE, 8)
         || !valid_extent(bundle.cpu_info, ALIAS_CPU_INFO_SIZE, 8)
         || !valid_extent(bundle.cache_info, INIT_CACHE_POLICY_INFO_SIZE, 8)
         || !valid_extent(bundle.access_info, ALIAS_PAGE_ACCESS_INFO_SIZE, 8)
         || bundle.resolver == 0
-        || bundle.stack_alias == 0
+    {
+        return 15;
+    }
+    if bundle.stack_alias == 0
         || bundle.stack_alias & (PAGE_SIZE - 1) != 0
         || bundle.local_alias == 0
         || bundle.local_alias & (PAGE_SIZE - 1) != 0
-        || bundle.caller_stack_base == 0
+    {
+        return 16;
+    }
+    if bundle.caller_stack_base == 0
         || bundle.caller_stack_base & 15 != 0
         || bundle.caller_stack_bytes < 4 * PAGE_SIZE
         || bundle.caller_stack_bytes > u64::from(u32::MAX)
         || bundle.caller_stack_bytes & 15 != 0
     {
-        return false;
+        return 17;
     }
-
-    let Some(_stack_end) = bundle.caller_stack_base.checked_add(bundle.caller_stack_bytes) else {
-        return false;
-    };
-    extents_disjoint(
+    if !extents_disjoint(
         bundle.context,
         INIT_BUNDLE_CONTEXT_SIZE,
         bundle.caller_stack_base,
         bundle.caller_stack_bytes,
-    )
+    ) {
+        return 18;
+    }
+    0
+}
+
+/// Validate the main control bundle and copy its trusted pointer values only
+/// after all fixed extents, alignments, overflow and pairwise ranges pass.
+fn init_input_bundle_is_valid(bundle: &InitInputBundle) -> bool {
+    init_input_bundle_failure_stage(bundle) == 0
 }
 
 /// Validate and snapshot the initializer's four primary control pointers and
@@ -877,6 +894,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_capture_input_bundle(
     if !valid_extent(frame, ALIAS_INIT_FRAME_SIZE, 16)
         || !valid_extent(context, INIT_BUNDLE_CONTEXT_SIZE, 16)
     {
+        ap_trampoline_resources_init_debug_set_stage(9);
         return STATUS_INVALID;
     }
 
@@ -902,7 +920,9 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_capture_input_bundle(
             caller_stack_bytes: read_u64(context + 80),
         }
     };
-    if !init_input_bundle_is_valid(&bundle) {
+    let diagnostic_stage = init_input_bundle_failure_stage(&bundle);
+    if diagnostic_stage != 0 {
+        ap_trampoline_resources_init_debug_set_stage(diagnostic_stage);
         return STATUS_INVALID;
     }
 
@@ -3325,6 +3345,657 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_registry_cap
         ap_trampoline_resources_init_debug_set_stage(85);
     }
     u32::from(fits)
+}
+
+
+
+// AP resource initializer orchestration is Rust-owned. These operation codes
+// let the same fail-closed sequence run against deterministic unit-test
+// adapters while the native adapter calls the already-audited Rust helpers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(usize)]
+enum InitializerOperation {
+    CaptureInputBundle = 0,
+    ValidateReadyState = 1,
+    ValidateAllocatorContext = 2,
+    DeriveResourceExtents = 3,
+    ValidateSpaceContext = 4,
+    ValidateCallerStack = 5,
+    ValidateLock = 6,
+    ValidateActiveRoot = 7,
+    ValidateResourceOwners = 8,
+    ValidateAllocatorArrays = 9,
+    ValidateBackingArrays = 10,
+    ValidateAliasPair = 11,
+    VerifyStackAlias = 12,
+    VerifyLocalAlias = 13,
+    ValidateRegistryCapacity = 14,
+    PublishZeroAliases = 15,
+}
+
+const AP_INIT_STATUS_OK: u32 = 0;
+const AP_INIT_STATUS_INVALID: u32 = 1;
+const AP_INIT_STATUS_STATE: u32 = 2;
+const AP_INIT_STATUS_LOCK: u32 = 3;
+const AP_INIT_STATUS_CAPACITY: u32 = 4;
+const AP_INIT_STATUS_GENERATION: u32 = 7;
+const AP_INIT_STATUS_ALIAS: u32 = 13;
+const AP_INIT_STATUS_ZERO: u32 = 14;
+
+#[repr(C, align(16))]
+struct InitializerScratchFrame([u8; ALIAS_INIT_FRAME_SIZE as usize]);
+
+trait InitializerPlatform {
+    /// # Safety
+    /// Each operation receives the same validated, stable records and the
+    /// operation-specific arguments documented by its native adapter.
+    unsafe fn invoke(&mut self, operation: InitializerOperation, args: [u64; 6]) -> u32;
+    fn set_debug_stage(&mut self, stage: u32);
+}
+
+/// Run the AP initializer's ordered preflight, alias proof, registry
+/// publication and zeroing sequence. No resource byte is written until both
+/// complete active-root alias extents and registry capacity have passed.
+///
+/// # Safety
+/// The caller serializes access with the BSP paging mutation lock and passes
+/// resident, stable control records. The platform enforces each helper's own
+/// pointer and backing-array contract before dereferencing them.
+unsafe fn initialize_with_platform(
+    platform: &mut impl InitializerPlatform,
+    record: u64,
+    request: u64,
+    transaction: u64,
+    context: u64,
+    frame: u64,
+) -> u32 {
+    platform.set_debug_stage(0);
+    if !valid_extent(frame, ALIAS_INIT_FRAME_SIZE, 16)
+        || !valid_extent(record, INIT_BUNDLE_RESOURCE_RECORD_SIZE, 16)
+        || !valid_extent(request, INIT_BUNDLE_REQUEST_SIZE, 16)
+        || !valid_extent(transaction, INIT_BUNDLE_MAP_TRANSACTION_SIZE, 16)
+        || !valid_extent(context, INIT_BUNDLE_CONTEXT_SIZE, 16)
+    {
+        platform.set_debug_stage(8);
+        return AP_INIT_STATUS_INVALID;
+    }
+
+    // SAFETY: each helper validates its complete top-level records before
+    // reading nested pointers; the scratch frame is local and 16-byte aligned.
+    if unsafe {
+        platform.invoke(
+            InitializerOperation::CaptureInputBundle,
+            [frame, record, request, transaction, context, 0],
+        )
+    } != STATUS_OK
+    {
+        return AP_INIT_STATUS_INVALID;
+    }
+
+    let ready_status = unsafe {
+        platform.invoke(
+            InitializerOperation::ValidateReadyState,
+            [record, request, transaction, 0, 0, 0],
+        )
+    };
+    if ready_status == READY_BUNDLE_STATUS_STATE {
+        return AP_INIT_STATUS_STATE;
+    }
+    if ready_status == READY_BUNDLE_STATUS_GENERATION {
+        return AP_INIT_STATUS_GENERATION;
+    }
+    if ready_status != READY_BUNDLE_STATUS_OK {
+        return AP_INIT_STATUS_INVALID;
+    }
+    platform.set_debug_stage(20);
+
+    let allocator_status = unsafe {
+        platform.invoke(
+            InitializerOperation::ValidateAllocatorContext,
+            [frame, record, request, transaction, context, 0],
+        )
+    };
+    if allocator_status == ALLOCATOR_CONTEXT_STATUS_GENERATION {
+        return AP_INIT_STATUS_GENERATION;
+    }
+    if allocator_status != ALLOCATOR_CONTEXT_STATUS_OK {
+        return AP_INIT_STATUS_INVALID;
+    }
+
+    // SAFETY: the READY-state and allocator-context gates validated the full
+    // record and allocator pointer before this fixed-offset read.
+    let allocator = unsafe { read_u64(record + 24) };
+
+    let Some(derived_output) = frame.checked_add(registry_frame::STACK_COUNT) else {
+        return AP_INIT_STATUS_INVALID;
+    };
+    let derive_status = unsafe {
+        platform.invoke(
+            InitializerOperation::DeriveResourceExtents,
+            [record, request, transaction, derived_output, 0, 0],
+        )
+    };
+    if derive_status == STATUS_STATE {
+        return AP_INIT_STATUS_STATE;
+    }
+    if derive_status != STATUS_OK {
+        return AP_INIT_STATUS_INVALID;
+    }
+
+    // The local extent byte count is retained in the scratch-frame slot used
+    // by Rust's pairwise alias/backing-storage preflight.
+    let local_pages = unsafe { read_u64(frame + registry_frame::LOCAL_COUNT) };
+    let Some(local_extent_bytes) = local_pages.checked_mul(PAGE_SIZE) else {
+        return AP_INIT_STATUS_INVALID;
+    };
+    // SAFETY: frame is a complete writable 448-byte local scratch record.
+    unsafe { write_u64(frame + 368, local_extent_bytes) };
+    platform.set_debug_stage(30);
+
+    let space_status = unsafe {
+        platform.invoke(
+            InitializerOperation::ValidateSpaceContext,
+            [frame, record, request, transaction, context, 0],
+        )
+    };
+    if space_status == SPACE_INIT_STATUS_STATE {
+        return AP_INIT_STATUS_STATE;
+    }
+    if space_status != SPACE_INIT_STATUS_OK {
+        return AP_INIT_STATUS_INVALID;
+    }
+
+    // SAFETY: the space-context helper populated ORIGINAL_ACTIVE only after
+    // validating the complete active paging record and its containing space.
+    let (caller_stack_base, caller_stack_bytes, original_active) = unsafe {
+        (
+            read_u64(frame + alias_frame::CALL_STACK_BASE),
+            read_u64(frame + alias_frame::CALL_STACK_BYTES),
+            read_u64(frame + alias_frame::ORIGINAL_ACTIVE),
+        )
+    };
+    if !valid_extent(original_active, INIT_PAGING_INFO_SIZE, 8) {
+        return AP_INIT_STATUS_INVALID;
+    }
+    // SAFETY: the active PagingInfo has a validated complete extent and stable
+    // storage for the synchronous initializer operation.
+    let active_info = unsafe { core::ptr::read_volatile(original_active as *const PagingInfo) };
+    let stack_status = unsafe {
+        platform.invoke(
+            InitializerOperation::ValidateCallerStack,
+            [
+                caller_stack_base,
+                caller_stack_bytes,
+                frame,
+                ALIAS_INIT_FRAME_SIZE + 56,
+                u64::from(active_info.virtual_address_bits),
+                0,
+            ],
+        )
+    };
+    if stack_status != STATUS_OK {
+        return AP_INIT_STATUS_INVALID;
+    }
+    platform.set_debug_stage(40);
+
+    if unsafe {
+        platform.invoke(
+            InitializerOperation::ValidateLock,
+            [0, 0, 0, 0, 0, 0],
+        )
+    } != STATUS_OK
+    {
+        return AP_INIT_STATUS_LOCK;
+    }
+
+    let active_root_status = unsafe {
+        platform.invoke(
+            InitializerOperation::ValidateActiveRoot,
+            [frame, context, 0, 0, 0, 0],
+        )
+    };
+    if active_root_status == ACTIVE_ROOT_STATUS_GENERATION {
+        return AP_INIT_STATUS_GENERATION;
+    }
+    if active_root_status == ACTIVE_ROOT_STATUS_STATE {
+        return AP_INIT_STATUS_STATE;
+    }
+    if active_root_status == ACTIVE_ROOT_STATUS_INVALID {
+        return AP_INIT_STATUS_INVALID;
+    }
+    if active_root_status != ACTIVE_ROOT_STATUS_OK {
+        return AP_INIT_STATUS_ALIAS;
+    }
+
+    if unsafe {
+        platform.invoke(
+            InitializerOperation::ValidateResourceOwners,
+            [frame, record, allocator, 0, 0, 0],
+        )
+    } != STATUS_OK
+    {
+        return AP_INIT_STATUS_INVALID;
+    }
+    platform.set_debug_stage(60);
+
+    if unsafe {
+        platform.invoke(
+            InitializerOperation::ValidateAllocatorArrays,
+            [frame, allocator, 0, 0, 0, 0],
+        )
+    } != STATUS_OK
+    {
+        return AP_INIT_STATUS_INVALID;
+    }
+
+    let backing_status = unsafe {
+        platform.invoke(
+            InitializerOperation::ValidateBackingArrays,
+            [frame, record, request, transaction, context, allocator],
+        )
+    };
+    if backing_status == 2 {
+        return AP_INIT_STATUS_CAPACITY;
+    }
+    if backing_status != 1 {
+        return AP_INIT_STATUS_INVALID;
+    }
+    platform.set_debug_stage(70);
+
+    if unsafe {
+        platform.invoke(
+            InitializerOperation::ValidateAliasPair,
+            [frame, record, request, transaction, context, allocator],
+        )
+    } == 0
+    {
+        return AP_INIT_STATUS_ALIAS;
+    }
+
+    // SAFETY: owner, alias interval, active-root metadata and backing arrays
+    // have all passed preflight. Read the physical bases only after those gates.
+    let (stack_physical, local_physical) = unsafe {
+        (
+            read_u64(record + registry_record::STACK_BASE),
+            read_u64(record + registry_record::CPU_LOCAL_BASE),
+        )
+    };
+    let (stack_alias, stack_pages, local_alias, local_pages) = unsafe {
+        (
+            read_u64(frame + registry_frame::STACK_ALIAS),
+            read_u64(frame + registry_frame::STACK_COUNT),
+            read_u64(frame + registry_frame::LOCAL_ALIAS),
+            read_u64(frame + registry_frame::LOCAL_COUNT),
+        )
+    };
+
+    if unsafe {
+        platform.invoke(
+            InitializerOperation::VerifyStackAlias,
+            [context, stack_physical, stack_alias, stack_pages, 100, 0],
+        )
+    } != STATUS_OK
+    {
+        return AP_INIT_STATUS_ALIAS;
+    }
+    platform.set_debug_stage(180);
+
+    if unsafe {
+        platform.invoke(
+            InitializerOperation::VerifyLocalAlias,
+            [context, local_physical, local_alias, local_pages, 200, 0],
+        )
+    } != STATUS_OK
+    {
+        return AP_INIT_STATUS_ALIAS;
+    }
+    platform.set_debug_stage(280);
+    platform.set_debug_stage(80);
+
+    if unsafe {
+        platform.invoke(
+            InitializerOperation::ValidateRegistryCapacity,
+            [frame, record, allocator, 0, 0, 0],
+        )
+    } == 0
+    {
+        return AP_INIT_STATUS_CAPACITY;
+    }
+    platform.set_debug_stage(90);
+
+    match unsafe {
+        platform.invoke(
+            InitializerOperation::PublishZeroAliases,
+            [frame, record, allocator, 0, 0, 0],
+        )
+    } {
+        REGISTRY_PUBLISH_STATUS_OK => AP_INIT_STATUS_OK,
+        REGISTRY_PUBLISH_STATUS_CAPACITY => AP_INIT_STATUS_CAPACITY,
+        REGISTRY_PUBLISH_STATUS_INVALID => AP_INIT_STATUS_INVALID,
+        _ => AP_INIT_STATUS_ZERO,
+    }
+}
+
+#[cfg(not(test))]
+struct NativeInitializerPlatform;
+
+#[cfg(not(test))]
+impl InitializerPlatform for NativeInitializerPlatform {
+    unsafe fn invoke(&mut self, operation: InitializerOperation, args: [u64; 6]) -> u32 {
+        match operation {
+            InitializerOperation::CaptureInputBundle => unsafe {
+                ap_trampoline_resources_init_capture_input_bundle(
+                    args[0], args[1], args[2], args[3], args[4],
+                )
+            },
+            InitializerOperation::ValidateReadyState => unsafe {
+                ap_trampoline_resources_init_validate_ready_state(
+                    args[0], args[1], args[2],
+                )
+            },
+            InitializerOperation::ValidateAllocatorContext => unsafe {
+                ap_trampoline_resources_init_validate_allocator_context(
+                    args[0], args[1], args[2], args[3], args[4],
+                )
+            },
+            InitializerOperation::DeriveResourceExtents => unsafe {
+                ap_trampoline_resources_init_derive_resource_extents(
+                    args[0], args[1], args[2], args[3],
+                )
+            },
+            InitializerOperation::ValidateSpaceContext => unsafe {
+                ap_trampoline_resources_init_validate_space_context(
+                    args[0], args[1], args[2], args[3], args[4],
+                )
+            },
+            InitializerOperation::ValidateCallerStack => {
+                ap_trampoline_resources_init_validate_caller_stack(
+                    args[0], args[1], args[2], args[3], args[4] as u32,
+                )
+            }
+            InitializerOperation::ValidateLock => {
+                ap_trampoline_resources_init_validate_lock()
+            }
+            InitializerOperation::ValidateActiveRoot => unsafe {
+                ap_trampoline_resources_init_validate_active_root(args[0], args[1])
+            },
+            InitializerOperation::ValidateResourceOwners => unsafe {
+                ap_trampoline_resources_init_validate_resource_owners(
+                    args[0], args[1], args[2],
+                )
+            },
+            InitializerOperation::ValidateAllocatorArrays => unsafe {
+                ap_trampoline_resources_init_validate_allocator_arrays(args[0], args[1])
+            },
+            InitializerOperation::ValidateBackingArrays => unsafe {
+                ap_trampoline_resources_init_validate_backing_arrays(
+                    args[0], args[1], args[2], args[3], args[4], args[5],
+                )
+            },
+            InitializerOperation::ValidateAliasPair => unsafe {
+                ap_trampoline_resources_init_validate_alias_pair(
+                    args[0], args[1], args[2], args[3], args[4], args[5],
+                )
+            },
+            InitializerOperation::VerifyStackAlias
+            | InitializerOperation::VerifyLocalAlias => unsafe {
+                ap_trampoline_resources_init_verify_alias_extent(
+                    args[0], args[1], args[2], args[3], args[4] as u32,
+                )
+            },
+            InitializerOperation::ValidateRegistryCapacity => unsafe {
+                ap_trampoline_resources_init_validate_registry_capacity(
+                    args[0], args[1], args[2],
+                )
+            },
+            InitializerOperation::PublishZeroAliases => unsafe {
+                ap_trampoline_resources_init_publish_zero_aliases(
+                    args[0], args[1], args[2],
+                )
+            },
+        }
+    }
+
+    fn set_debug_stage(&mut self, stage: u32) {
+        ap_trampoline_resources_init_debug_set_stage(stage);
+    }
+}
+
+/// Native SysV64 entry for the complete BSP AP-resource initialization flow.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn ap_trampoline_resources_initialize(
+    record: u64,
+    request: u64,
+    transaction: u64,
+    context: u64,
+) -> u32 {
+    let mut scratch = InitializerScratchFrame([0; ALIAS_INIT_FRAME_SIZE as usize]);
+    let frame = scratch.0.as_mut_ptr() as u64;
+    let mut platform = NativeInitializerPlatform;
+    // SAFETY: the caller owns the BSP mutation lock and provides the control
+    // pointers; the staged Rust helpers validate each complete record first.
+    unsafe {
+        initialize_with_platform(
+            &mut platform,
+            record,
+            request,
+            transaction,
+            context,
+            frame,
+        )
+    }
+}
+
+#[cfg(test)]
+mod initializer_orchestration_tests {
+    use super::*;
+
+    #[repr(align(16))]
+    struct AlignedWords<const N: usize>([u64; N]);
+
+    struct TestMemory {
+        frame: InitializerScratchFrame,
+        record: AlignedWords<12>,
+        request: AlignedWords<16>,
+        transaction: AlignedWords<17>,
+        context: AlignedWords<11>,
+        allocator: AlignedWords<9>,
+        active: PagingInfo,
+    }
+
+    impl TestMemory {
+        fn new() -> Self {
+            let mut active = PagingInfo::default();
+            active.virtual_address_bits = 48;
+            Self {
+                frame: InitializerScratchFrame([0; ALIAS_INIT_FRAME_SIZE as usize]),
+                record: AlignedWords([0; 12]),
+                request: AlignedWords([0; 16]),
+                transaction: AlignedWords([0; 17]),
+                context: AlignedWords([0; 11]),
+                allocator: AlignedWords([0; 9]),
+                active,
+            }
+        }
+
+        fn run(&mut self, platform: &mut FakeInitializerPlatform) -> u32 {
+            self.record.0[3] = self.allocator.0.as_mut_ptr() as u64;
+            self.record.0[5] = 0x20_0000;
+            self.record.0[7] = 0x30_0000;
+            self.context.0[0] = &self.active as *const PagingInfo as u64;
+            self.context.0[6] = 0xffff_8000_0020_0000;
+            self.context.0[7] = 0xffff_8000_0030_0000;
+            self.context.0[9] = 0xffff_9000_0000_0000;
+            self.context.0[10] = 4 * PAGE_SIZE;
+            // SAFETY: all five records are live aligned objects of the exact
+            // sizes checked by initialize_with_platform.
+            unsafe {
+                initialize_with_platform(
+                    platform,
+                    self.record.0.as_mut_ptr() as u64,
+                    self.request.0.as_mut_ptr() as u64,
+                    self.transaction.0.as_mut_ptr() as u64,
+                    self.context.0.as_mut_ptr() as u64,
+                    self.frame.0.as_mut_ptr() as u64,
+                )
+            }
+        }
+    }
+
+    struct FakeInitializerPlatform {
+        outcomes: [u32; 16],
+        calls: [u32; 32],
+        call_count: usize,
+        stages: [u32; 32],
+        stage_count: usize,
+    }
+
+    impl FakeInitializerPlatform {
+        fn new() -> Self {
+            let mut outcomes = [0; 16];
+            outcomes[InitializerOperation::ValidateBackingArrays as usize] = 1;
+            outcomes[InitializerOperation::ValidateAliasPair as usize] = 1;
+            outcomes[InitializerOperation::ValidateRegistryCapacity as usize] = 1;
+            Self {
+                outcomes,
+                calls: [u32::MAX; 32],
+                call_count: 0,
+                stages: [u32::MAX; 32],
+                stage_count: 0,
+            }
+        }
+    }
+
+    impl InitializerPlatform for FakeInitializerPlatform {
+        unsafe fn invoke(
+            &mut self,
+            operation: InitializerOperation,
+            args: [u64; 6],
+        ) -> u32 {
+            if self.call_count < self.calls.len() {
+                self.calls[self.call_count] = operation as u32;
+                self.call_count += 1;
+            }
+
+            match operation {
+                InitializerOperation::CaptureInputBundle => {
+                    let frame = args[0];
+                    let context = args[4];
+                    // SAFETY: TestMemory supplies exact aligned frame/context objects.
+                    unsafe {
+                        write_u64(frame + alias_frame::ACTIVE_INFO, read_u64(context));
+                        write_u64(frame + registry_frame::STACK_ALIAS, read_u64(context + 48));
+                        write_u64(frame + registry_frame::LOCAL_ALIAS, read_u64(context + 56));
+                        write_u64(frame + alias_frame::CALL_STACK_BASE, read_u64(context + 72));
+                        write_u64(frame + alias_frame::CALL_STACK_BYTES, read_u64(context + 80));
+                    }
+                }
+                InitializerOperation::DeriveResourceExtents => {
+                    // SAFETY: the output pointer is the stack/local count pair
+                    // inside TestMemory's complete scratch frame.
+                    unsafe {
+                        write_u64(args[3], 1);
+                        write_u64(args[3] + 8, 2);
+                    }
+                }
+                InitializerOperation::ValidateSpaceContext => {
+                    // SAFETY: ValidateSpaceContext owns this checked frame slot.
+                    unsafe {
+                        write_u64(
+                            args[0] + alias_frame::ORIGINAL_ACTIVE,
+                            read_u64(args[4]),
+                        );
+                    }
+                }
+                _ => {}
+            }
+
+            self.outcomes[operation as usize]
+        }
+
+        fn set_debug_stage(&mut self, stage: u32) {
+            if self.stage_count < self.stages.len() {
+                self.stages[self.stage_count] = stage;
+                self.stage_count += 1;
+            }
+        }
+    }
+
+    #[test]
+    fn initializer_orchestration_runs_all_preflights_before_publication() {
+        let mut memory = TestMemory::new();
+        let mut platform = FakeInitializerPlatform::new();
+        assert_eq!(memory.run(&mut platform), AP_INIT_STATUS_OK);
+        let expected = [
+            InitializerOperation::CaptureInputBundle as u32,
+            InitializerOperation::ValidateReadyState as u32,
+            InitializerOperation::ValidateAllocatorContext as u32,
+            InitializerOperation::DeriveResourceExtents as u32,
+            InitializerOperation::ValidateSpaceContext as u32,
+            InitializerOperation::ValidateCallerStack as u32,
+            InitializerOperation::ValidateLock as u32,
+            InitializerOperation::ValidateActiveRoot as u32,
+            InitializerOperation::ValidateResourceOwners as u32,
+            InitializerOperation::ValidateAllocatorArrays as u32,
+            InitializerOperation::ValidateBackingArrays as u32,
+            InitializerOperation::ValidateAliasPair as u32,
+            InitializerOperation::VerifyStackAlias as u32,
+            InitializerOperation::VerifyLocalAlias as u32,
+            InitializerOperation::ValidateRegistryCapacity as u32,
+            InitializerOperation::PublishZeroAliases as u32,
+        ];
+        assert_eq!(platform.call_count, expected.len());
+        assert_eq!(&platform.calls[..platform.call_count], &expected);
+        assert!(platform.stages[..platform.stage_count].contains(&180));
+        assert!(platform.stages[..platform.stage_count].contains(&280));
+        assert!(platform.stages[..platform.stage_count].contains(&90));
+    }
+
+    #[test]
+    fn initializer_orchestration_stops_on_ready_state_failure() {
+        let mut memory = TestMemory::new();
+        let mut platform = FakeInitializerPlatform::new();
+        platform.outcomes[InitializerOperation::ValidateReadyState as usize] =
+            READY_BUNDLE_STATUS_STATE;
+        assert_eq!(memory.run(&mut platform), AP_INIT_STATUS_STATE);
+        assert_eq!(platform.call_count, 2);
+        assert_eq!(
+            &platform.calls[..platform.call_count],
+            &[
+                InitializerOperation::CaptureInputBundle as u32,
+                InitializerOperation::ValidateReadyState as u32,
+            ],
+        );
+    }
+
+    #[test]
+    fn initializer_orchestration_checks_both_aliases_before_registry_mutation() {
+        let mut memory = TestMemory::new();
+        let mut platform = FakeInitializerPlatform::new();
+        platform.outcomes[InitializerOperation::VerifyLocalAlias as usize] = STATUS_STATE;
+        assert_eq!(memory.run(&mut platform), AP_INIT_STATUS_ALIAS);
+        assert_eq!(platform.call_count, 14);
+        assert_eq!(
+            platform.calls[platform.call_count - 1],
+            InitializerOperation::VerifyLocalAlias as u32,
+        );
+        assert!(!platform.calls[..platform.call_count]
+            .contains(&(InitializerOperation::PublishZeroAliases as u32)));
+    }
+
+    #[test]
+    fn initializer_orchestration_maps_publication_capacity_failures() {
+        let mut memory = TestMemory::new();
+        let mut platform = FakeInitializerPlatform::new();
+        platform.outcomes[InitializerOperation::PublishZeroAliases as usize] =
+            REGISTRY_PUBLISH_STATUS_CAPACITY;
+        assert_eq!(memory.run(&mut platform), AP_INIT_STATUS_CAPACITY);
+        assert_eq!(
+            platform.calls[platform.call_count - 1],
+            InitializerOperation::PublishZeroAliases as u32,
+        );
+    }
 }
 
 #[cfg(test)]
