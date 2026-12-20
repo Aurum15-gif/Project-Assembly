@@ -49,8 +49,8 @@ extern paging_root_set_finalize_retired
 
 global kernel_elf64_build_plan
 global kernel_elf64_test_dynamic_plan
-global kernel_elf64_copy_interpreter_path
-global kernel_elf64_interpreter_plan_is_acceptable
+extern kernel_elf64_copy_interpreter_path
+extern kernel_elf64_interpreter_plan_is_acceptable
 global kernel_elf64_place_interpreter_plan
 global kernel_elf64_build_page_plan
 global kernel_elf64_combine_page_plans
@@ -58,7 +58,7 @@ global kernel_elf64_materialize_backing
 global kernel_elf64_map_backing_smoke
 global kernel_elf64_prepare_initial_stack
 global kernel_elf64_append_process_reserves
-global kernel_elf64_phdr_address
+extern kernel_elf64_phdr_address
 global kernel_elf64_prepare_linux_stack
 global kernel_elf64_apply_relative_relocations
 global kernel_elf64_initial_stack_rsp
@@ -803,59 +803,6 @@ kernel_elf64_test_dynamic_plan:
     ret
 
 
-; Copy the validated PT_INTERP byte range into a bounded kernel-owned path
-; buffer. The caller must pass a load plan returned by kernel_elf64_build_plan.
-; RDI = image bytes, RSI = ELF64_LOAD_PLAN, RDX = destination, RCX = capacity.
-; EAX = ELF64_STATUS_*.
-kernel_elf64_copy_interpreter_path:
-    test rdi, rdi
-    jz .copy_interp_invalid
-    test rsi, rsi
-    jz .copy_interp_invalid
-    test rdx, rdx
-    jz .copy_interp_invalid
-    cmp dword [rsi + ELF64_LOAD_PLAN.flags], ELF64_PLAN_FLAG_VALID
-    jne .copy_interp_invalid
-    mov r8, [rsi + ELF64_LOAD_PLAN.interpreter_size]
-    test r8, r8
-    jz .copy_interp_unsupported
-    cmp r8, rcx
-    ja .copy_interp_capacity
-    mov r9, [rsi + ELF64_LOAD_PLAN.interpreter_offset]
-    mov r10, [rsi + ELF64_LOAD_PLAN.image_size]
-    cmp r9, r10
-    ja .copy_interp_bounds
-    mov rax, r9
-    add rax, r8
-    jc .copy_interp_bounds
-    cmp rax, r10
-    ja .copy_interp_bounds
-    add rdi, r9
-    jc .copy_interp_bounds
-    cmp byte [rdi + r8 - 1], 0
-    jne .copy_interp_invalid
-    mov rsi, rdi
-    mov rdi, rdx
-    mov rcx, r8
-    .interpreter_path_copy_instruction:
-    cld
-    rep movsb
-    xor eax, eax
-    ret
-.copy_interp_unsupported:
-    mov eax, ELF64_STATUS_UNSUPPORTED
-    ret
-.copy_interp_capacity:
-    mov eax, ELF64_STATUS_CAPACITY
-    ret
-.copy_interp_bounds:
-    mov eax, ELF64_STATUS_BOUNDS
-    ret
-.copy_interp_invalid:
-    mov eax, ELF64_STATUS_INVALID
-    ret
-
-
 ; System V AMD64 ABI:
 ;   RDI = kernel-owned, previously validated ELF64_LOAD_PLAN
 ;   RSI = writable, 16-byte-aligned ELF64_PAGE_PLAN
@@ -864,30 +811,6 @@ kernel_elf64_copy_interpreter_path:
 ; Convert byte extents to independent 4-KiB user mappings. Segments whose
 ; byte ranges are disjoint but whose rounded page extents overlap are rejected:
 ; the first mapper never guesses how to merge page-level permissions.
-; System V AMD64 ABI:
-;   RDI = validated main ET_DYN load plan
-;   RSI = validated candidate interpreter load plan
-; Returns EAX=1 only for a non-nested ET_DYN interpreter whose combined
-; PT_LOAD count leaves three slots for stack, heap and mmap. Each plan's
-; segment count is bounded by ELF64_MAX_LOAD_SEGMENTS by the parser.
-kernel_elf64_interpreter_plan_is_acceptable:
-    cmp dword [rsi + ELF64_LOAD_PLAN.image_type], ELF64_ET_DYN
-    jne .interpreter_pair_reject
-    cmp qword [rsi + ELF64_LOAD_PLAN.interpreter_size], 0
-    jne .interpreter_pair_reject
-    mov eax, [rdi + ELF64_LOAD_PLAN.segment_count]
-    add eax, [rsi + ELF64_LOAD_PLAN.segment_count]
-    jc .interpreter_pair_reject
-    cmp eax, ELF64_MAX_LOAD_SEGMENTS - 3
-    ja .interpreter_pair_reject
-    mov eax, 1
-    ret
-.interpreter_pair_reject:
-    xor eax, eax
-    ret
-
-
-
 ; M602: place a validated non-nested ET_DYN interpreter in a disjoint arena.
 ; RDI = main ET_DYN plan (with PT_INTERP), RSI = interpreter ET_DYN plan.
 ; The main image plus its fixed brk heap must end at/below INTERP_LOAD_BASE;
@@ -2873,41 +2796,6 @@ kernel_elf64_append_process_reserves:
     ret
 .reserve_invalid:
     mov eax, ELF64_STATUS_INVALID
-    ret
-
-; M470: AT_PHDR of a validated image. RDI=ELF image accepted by
-; kernel_elf64_build_plan, RSI=its plan, EDX=number of leading image
-; segments. RAX=user address of the program-header table when one PT_LOAD
-; maps all of its file bytes, else 0 (static libc then uses __ehdr_start).
-kernel_elf64_phdr_address:
-    mov r8, [rdi + ELF64_EHDR_PHOFF]
-    movzx eax, word [rdi + ELF64_EHDR_PHNUM]
-    imul rax, rax, ELF64_PHDR_SIZE
-    add rax, r8
-    jc .phdr_none
-    mov r9, rax
-    lea r10, [rsi + ELF64_LOAD_PLAN.segments]
-    mov ecx, edx
-.phdr_scan:
-    test ecx, ecx
-    jz .phdr_none
-    mov rax, [r10 + ELF64_LOAD_SEGMENT.file_offset]
-    cmp r8, rax
-    jb .phdr_next
-    add rax, [r10 + ELF64_LOAD_SEGMENT.file_size]
-    jc .phdr_next
-    cmp r9, rax
-    ja .phdr_next
-    mov rax, r8
-    sub rax, [r10 + ELF64_LOAD_SEGMENT.file_offset]
-    add rax, [r10 + ELF64_LOAD_SEGMENT.virtual_address]
-    ret
-.phdr_next:
-    add r10, ELF64_LOAD_SEGMENT_size
-    dec ecx
-    jmp .phdr_scan
-.phdr_none:
-    xor eax, eax
     ret
 
 ; M470: build a Linux x86-64 process-entry stack in a materialized stack

@@ -17,6 +17,7 @@ pub mod boot_map;
 pub mod cache_policy;
 pub mod cpu;
 pub mod cpu_info;
+pub mod elf64;
 pub mod fadt_info;
 pub mod firmware;
 pub mod fs;
