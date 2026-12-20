@@ -92,6 +92,11 @@ page walk. The intervals must be nonempty, non-wrapping, page-aligned and
 mutually disjoint; each complete range must also avoid control metadata and
 all backing arrays.
 
+Rust performs the bounded existing-row scan and registry capacity admission
+as one operation. A stale allocator generation is rebuilt against two fresh
+rows; a current generation reuses only exact stack/local mappings found by the
+scan. Capacity rejection happens before either new registry row is published.
+
 ## Alias proof and initialization order
 
 Rust captures the active paging context again and validates its root and

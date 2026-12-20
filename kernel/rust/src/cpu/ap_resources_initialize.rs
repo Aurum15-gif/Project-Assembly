@@ -3094,6 +3094,124 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_publish_zero_aliases(
 
 
 
+const PAGE_ACCESS_ALLOCATOR_GENERATION: u64 = 24;
+
+/// Reconcile the exact existing stack/local rows against registry generation
+/// before calculating how many missing rows must fit in the access table.
+fn registry_capacity_preflight(
+    allocator_generation: u64,
+    registry_generation: u64,
+    mapping_count: u32,
+    mapping_capacity: u32,
+    stack_existing: u32,
+    local_existing: u32,
+) -> bool {
+    if allocator_generation != registry_generation {
+        registry_rows_fit(0, mapping_capacity, 0, 0)
+    } else {
+        registry_rows_fit(
+            mapping_count,
+            mapping_capacity,
+            stack_existing,
+            local_existing,
+        )
+    }
+}
+
+/// Perform the existing-row scan and capacity admission as one bounded Rust
+/// operation. A stale allocator epoch rebuilds the registry from two fresh
+/// rows; a current epoch reuses only exact rows found by the Rust scan.
+///
+/// # Safety
+/// The initializer frame, access registry, resource record and allocator remain
+/// stable while the BSP owns the global paging/allocator mutation lock.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_registry_capacity(
+    frame: u64,
+    record: u64,
+    allocator: u64,
+) -> u32 {
+    if !valid_extent(frame, ALIAS_INIT_FRAME_SIZE, 16)
+        || !valid_extent(record, ALIAS_RESOURCE_RECORD_SIZE, 16)
+        || !valid_extent(allocator, ALIAS_PAGE_ALLOCATOR_INFO_SIZE, 8)
+    {
+        return 0;
+    }
+
+    // SAFETY: the access and allocator records are fully validated by the
+    // preceding backing-array and allocator preflight gates.
+    let (access_info, allocator_generation) = unsafe {
+        (
+            read_u64(frame + alias_frame::ACCESS_INFO),
+            read_u64(allocator + PAGE_ALLOCATOR_INFO_GENERATION),
+        )
+    };
+    if !valid_extent(access_info, ALIAS_PAGE_ACCESS_INFO_SIZE, 8) {
+        return 0;
+    }
+
+    // SAFETY: fixed fields are inside the validated access-info record.
+    let (registry_generation, mapping_count, mapping_capacity) = unsafe {
+        (
+            read_u64(access_info + PAGE_ACCESS_ALLOCATOR_GENERATION),
+            read_u32(access_info + PAGE_ACCESS_INFO_MAPPING_COUNT),
+            read_u32(access_info + PAGE_ACCESS_INFO_MAPPING_CAPACITY),
+        )
+    };
+
+    // SAFETY: these four output fields are within the writable, validated
+    // initializer frame and are only consumed under this same lock.
+    unsafe {
+        write_u32(frame + alias_frame::STACK_EXISTING, 0);
+        write_u32(frame + alias_frame::LOCAL_EXISTING, 0);
+    }
+
+    if allocator_generation != registry_generation {
+        return u32::from(registry_capacity_preflight(
+            allocator_generation,
+            registry_generation,
+            mapping_count,
+            mapping_capacity,
+            0,
+            0,
+        ));
+    }
+
+    // Reset the bounded scanner cursor and capture the exact current-row count.
+    unsafe {
+        write_u32(frame + alias_frame::REGISTRY_COUNT, mapping_count);
+        write_u64(frame + alias_frame::INDEX, 0);
+    }
+    ap_trampoline_resources_init_debug_set_stage(81);
+
+    // SAFETY: the scanner validates each descriptor and row against the
+    // stable resource record and previously checked access-array extent.
+    if unsafe { ap_trampoline_resources_init_scan_registry_rows(frame, record) } == 0 {
+        return 0;
+    }
+
+    // SAFETY: the scan populated these counters in the checked frame.
+    let (stack_existing, local_existing) = unsafe {
+        (
+            read_u32(frame + alias_frame::STACK_EXISTING),
+            read_u32(frame + alias_frame::LOCAL_EXISTING),
+        )
+    };
+    let fits = registry_capacity_preflight(
+        allocator_generation,
+        registry_generation,
+        mapping_count,
+        mapping_capacity,
+        stack_existing,
+        local_existing,
+    );
+    if fits {
+        ap_trampoline_resources_init_debug_set_stage(85);
+    }
+    u32::from(fits)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3999,6 +4117,20 @@ mod tests {
         assert!(!ranges_disjoint(owners.0, owners.1, owners.0 + 8, 24));
         assert!(!ranges_disjoint(mappings.0, mappings.1, 0x3000, 0));
         assert!(!ranges_disjoint(u64::MAX - 15, 64, mappings.0, mappings.1));
+    }
+
+    #[test]
+    fn registry_capacity_preflight_rebuilds_stale_epochs_with_two_rows() {
+        assert!(registry_capacity_preflight(8, 7, 12, 12, 12, 12));
+        assert!(!registry_capacity_preflight(8, 7, 0, 1, 0, 0));
+    }
+
+    #[test]
+    fn registry_capacity_preflight_reuses_only_the_missing_exact_rows() {
+        assert!(registry_capacity_preflight(8, 8, 4, 6, 1, 1));
+        assert!(registry_capacity_preflight(8, 8, 6, 6, 1, 1));
+        assert!(!registry_capacity_preflight(8, 8, 6, 6, 0, 0));
+        assert!(!registry_capacity_preflight(8, 8, 7, 6, 1, 1));
     }
 
     #[test]

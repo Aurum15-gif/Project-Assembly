@@ -100,6 +100,7 @@ EXTERN ap_trampoline_resources_init_derive_resource_extents
 EXTERN ap_trampoline_resources_init_validate_ready_state
 EXTERN ap_trampoline_resources_init_capture_input_bundle
 EXTERN ap_trampoline_resources_init_validate_allocator_context
+EXTERN ap_trampoline_resources_init_validate_registry_capacity
 EXTERN ap_trampoline_resources_init_validate_resource_owners
 EXTERN ap_trampoline_resources_init_validate_allocator_arrays
 EXTERN ap_trampoline_resources_init_validate_backing_arrays
@@ -428,49 +429,17 @@ ap_trampoline_resources_initialize:
     mov dword [rel ap_trampoline_resources_init_debug_stage], 280
     mov dword [rel ap_trampoline_resources_init_debug_stage], 80
 
-    ; Compute how many registry rows are missing. An old allocator epoch is
-    ; treated as empty because register_verified invalidates it atomically.
-    mov rax, [rsp + RI_LOCAL_ACCESS_INFO]
-    mov rcx, [r14 + PAGE_ALLOCATOR_INFO.generation]
-    cmp rcx, [rax + PAGE_ACCESS_INFO.allocator_generation]
-    jne .init_registry_stale
-    mov eax, [rax + PAGE_ACCESS_INFO.mapping_count]
-    mov [rsp + RI_LOCAL_REGISTRY_COUNT], eax
-    mov dword [rel ap_trampoline_resources_init_debug_stage], 81
-    mov dword [rsp + RI_LOCAL_STACK_EXISTING], 0
-    mov dword [rsp + RI_LOCAL_LOCAL_EXISTING], 0
-    mov qword [rsp + RI_LOCAL_INDEX], 0
-.init_registry_loop:
+    ; Rust scans the existing registry rows and admits capacity for the
+    ; exact missing stack/local entries, rebuilding stale epochs from two rows.
     mov rdi, rsp
     mov rsi, rbx
-    call ap_trampoline_resources_init_scan_registry_rows
+    mov rdx, r14
+    call ap_trampoline_resources_init_validate_registry_capacity
     test eax, eax
-    jnz .init_registry_current_done
-    jmp .init_alias
-.init_registry_current_done:
-    mov rax, [rsp + RI_LOCAL_ACCESS_INFO]
-    mov edi, [rax + PAGE_ACCESS_INFO.mapping_count]
-    mov esi, [rax + PAGE_ACCESS_INFO.mapping_capacity]
-    mov edx, [rsp + RI_LOCAL_STACK_EXISTING]
-    mov ecx, [rsp + RI_LOCAL_LOCAL_EXISTING]
-    call ap_trampoline_resources_init_registry_rows_fit
-    test eax, eax
-    jz .init_capacity
-    mov dword [rel ap_trampoline_resources_init_debug_stage], 85
-    jmp .init_register
-.init_registry_stale:
-    ; A stale epoch is rebuilt, so capacity is checked against two fresh rows.
-    mov dword [rsp + RI_LOCAL_STACK_EXISTING], 0
-    mov dword [rsp + RI_LOCAL_LOCAL_EXISTING], 0
-    mov rax, [rsp + RI_LOCAL_ACCESS_INFO]
-    xor edi, edi
-    mov esi, [rax + PAGE_ACCESS_INFO.mapping_capacity]
-    xor edx, edx
-    xor ecx, ecx
-    call ap_trampoline_resources_init_registry_rows_fit
-    test eax, eax
-    jz .init_capacity
-.init_register:
+    jnz .init_registry_capacity_valid
+    jmp .init_capacity
+.init_registry_capacity_valid:
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 90
     mov dword [rel ap_trampoline_resources_init_debug_stage], 90
     ; Rust publishes both exact verified rows before zeroing either extent.
     ; All active-root, PAT/WB, owner, overlap, capacity and lock proofs passed.

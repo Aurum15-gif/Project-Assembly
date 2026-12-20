@@ -1,32 +1,17 @@
-#!/usr/bin/env python3
-"""Reference and source-contract tests for AP resource alias verification/zeroing."""
-from __future__ import annotations
+    def test_capacity_and_existing_row_conflicts_are_preflighted(self) -> None:
+        body = ALLOC.split("ap_trampoline_resources_initialize:", 1)[1]
+        self.assertIn("call ap_trampoline_resources_init_validate_registry_capacity", body)
+        self.assertNotIn("call ap_trampoline_resources_init_scan_registry_rows", body)
+        self.assertNotIn("call ap_trampoline_resources_init_registry_rows_fit", body)
+        self.assertIn(
+            'pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_registry_capacity',
+            INIT_RUST,
+        )
+        self.assertIn("registry_capacity_preflight_rebuilds_stale_epochs_with_two_rows", INIT_RUST)
+        self.assertIn("registry_capacity_preflight_reuses_only_the_missing_exact_rows", INIT_RUST)
+        self.assertIn("registry_rows_fit(", INIT_RUST)
+        self.assertIn("ap_trampoline_resources_init_scan_registry_rows(frame, record)", INIT_RUST)
 
-from dataclasses import dataclass, field
-from pathlib import Path
-import unittest
-
-ROOT = Path(__file__).resolve().parents[1]
-ABI = (ROOT / "include/ap_trampoline.inc").read_text()
-ALLOC = (ROOT / "kernel/cpu/ap_trampoline_resources.asm").read_text()
-INIT_RUST = (ROOT / "kernel/rust/src/cpu/ap_resources_initialize.rs").read_text()
-KERNEL = (ROOT / "kernel/entry.asm").read_text()
-MAKE = (ROOT / "Makefile").read_text()
-
-PAGE = 4096
-OWNER_STACK = 6
-OWNER_LOCAL = 7
-DIRECT48 = 0xFFFF800000000000
-DIRECT57 = 0xFF00000000000000
-
-
-@dataclass(frozen=True)
-class Extent:
-    physical_base: int
-    pages: int
-    owner_id: int
-
-    @property
     def end(self) -> int:
         return self.physical_base + self.pages * PAGE
 
