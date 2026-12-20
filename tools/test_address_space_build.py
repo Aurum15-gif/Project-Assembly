@@ -8,6 +8,7 @@ RUST_PATH = ROOT / "kernel/rust/src/address_space_build.rs"
 RUST = RUST_PATH.read_text(encoding="utf-8")
 LIB = (ROOT / "kernel/rust/src/lib.rs").read_text(encoding="utf-8")
 BUILD = (ROOT / "build.sh").read_text(encoding="utf-8")
+SOURCE_CHECK = (ROOT / "tools/check_source.py").read_text(encoding="utf-8")
 ENTRY = (ROOT / "kernel/entry.asm").read_text(encoding="utf-8")
 
 # The Rust module is compiled into the flat kernel image and owns the same
@@ -31,6 +32,7 @@ assert "EXTERN address_space_build_inactive" in ENTRY
 assert "call address_space_build_inactive" in ENTRY
 assert "address_space_build.asm" not in BUILD
 assert "kernel-address-space-build.o" not in BUILD
+assert "kernel/mm/address_space_build.asm" not in SOURCE_CHECK
 
 # Cargo executes these behavior tests. Keep the native source contract tied
 # to their names so a refactor cannot silently drop the exercised scenarios.

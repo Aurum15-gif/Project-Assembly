@@ -538,7 +538,11 @@ unsafe fn prepare_activation_candidate_root_inner(context_address: u64) -> u32 {
     if space_info.flags & PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED == 0 || space_info.pcid != 0 {
         return ADDRESS_SPACE_BUILD_ERROR_TLB_POLICY;
     }
-    if report.flags != ACTIVATION_REPORT_VALID
+    let prepared_report_flags = ACTIVATION_REPORT_VALID
+        | ACTIVATION_REPORT_ROOT_INACTIVE
+        | ACTIVATION_REPORT_TLB_FLUSH_REQUIRED;
+    if (report.flags != ACTIVATION_REPORT_VALID
+        && report.flags != prepared_report_flags)
         || space_context.flags != PAGING_SPACE_CONTEXT_VALID
         || space_context.reserved != 0
         || !transition_record_valid(space_context.target_paging_info, core::mem::size_of::<PagingInfo>())
@@ -644,10 +648,11 @@ unsafe fn prepare_activation_installer_accounting_inner(context_address: u64) ->
     if build_info.flags != ADDRESS_SPACE_BUILD_FLAGS_COMPLETE {
         return ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE;
     }
-    if report.flags
-        != (ACTIVATION_REPORT_VALID
-            | ACTIVATION_REPORT_ROOT_INACTIVE
-            | ACTIVATION_REPORT_TLB_FLUSH_REQUIRED)
+    let prepared_report_flags = ACTIVATION_REPORT_VALID
+        | ACTIVATION_REPORT_ROOT_INACTIVE
+        | ACTIVATION_REPORT_TLB_FLUSH_REQUIRED;
+    if report.flags != prepared_report_flags
+        && report.flags != (prepared_report_flags | ACTIVATION_REPORT_ALLOCATOR_STABLE)
     {
         return ADDRESS_SPACE_BUILD_ERROR_INPUT;
     }
@@ -689,6 +694,11 @@ unsafe fn prepare_activation_installer_accounting_inner(context_address: u64) ->
         return ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR;
     };
     if accounted_pages != allocator.total_pages || allocator.generation == 0 {
+        return ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR;
+    }
+    if report.flags & ACTIVATION_REPORT_ALLOCATOR_STABLE != 0
+        && report.allocator_generation != allocator.generation
+    {
         return ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR;
     }
 
@@ -9190,7 +9200,7 @@ mod tests {
         range.flags = FLAG_VALID;
 
         range.physical_base = u64::MAX - (PAGE_SIZE - 1);
-        range.virtual_base = virtual_base + range.physical_base;
+        range.virtual_base = virtual_base.wrapping_add(range.physical_base);
         range.page_count = 2;
         assert_eq!(
             unsafe { verify_direct_mappings_inner(&mut platform, context_address) },
