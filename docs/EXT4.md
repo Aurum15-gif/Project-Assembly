@@ -236,7 +236,7 @@ rows with unbacked directory metadata, without reserving directory bytes.
 The kernel continues to select the backed variants until mixed-view syscall
 paths can stream the required directories.
 
-## On-demand directory mutation backing (M492)
+## On-demand mutation backing
 
 The kernel's existing arena allocator and rollback path also materialize
 original directory rows. The unified fill maps directory capacity failure
@@ -246,7 +246,12 @@ unlink, link, rename and rmdir ensure RAM backing before scanning or editing
 mutable directory records, including moved/replaced directories. Allocation
 alone changes no directory entry, link count or dirty namespace state; a
 successful materialization may remain cached after a later mutation error.
-Existing backed rows take the fast path.
+Existing backed rows skip both root switches. A syscall fills an unbacked
+row under the kernel root and restores the process root even on failure,
+using the current root-set generation on both transitions. A failed handoff
+is fatal. Empty regular files use the arena base without consuming a block.
+An unchanged file size needs no fill. A real shrink loads the original
+before resizing, just as growth does.
 
 ## Mixed-view directory reads (M493)
 

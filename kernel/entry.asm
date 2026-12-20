@@ -133,7 +133,9 @@ EXTERN ext4_original_symlink_target
 EXTERN ext4_symlink_metadata_target_valid
 EXTERN ext4_original_directory_validate
 EXTERN ext4_namespace_inode_referenced
-EXTERN ext4_materialize_snapshot_row
+EXTERN ext4_materialize_row
+EXTERN ext4_user_materialize_row
+EXTERN ext4_user_resize_file
 EXTERN ext4_namespace_find
 EXTERN ext4_canonical_entry
 EXTERN ext4_original_canonical_entry
@@ -7940,147 +7942,6 @@ ext4_namespace_read_inode:
     pop rbx
     ret
 
-; RDI=stable regular-file or directory row. Kernel root active. Allocate and fill only
-; if no RAM backing exists. Failed fills release their reservation without
-; publishing a pointer; the free map can reuse that range.
-ext4_materialize_row:
-    cmp qword [rdi + EXT4_NODE.data], 0
-    jne .ready
-    cmp dword [rdi + EXT4_NODE.kind], 1
-    je .allocate
-    cmp dword [rdi + EXT4_NODE.kind], 2
-    jne .invalid
-.allocate:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    mov r12, rdi
-    lea r15, [rel ext4_namespace]
-    mov r13d, [r12 + EXT4_NODE.size]
-    cmp r13d, EXT4_CACHE_BYTES
-    ja .full
-    mov ecx, [r15 + EXT4_NAMESPACE.block_size]
-    lea r13d, [r13 + rcx - 1]
-    neg ecx
-    and r13d, ecx
-    mov r14, [r15 + EXT4_NAMESPACE.arena]
-    test r13d, r13d
-    jz .fill
-    mov edi, r13d
-    call ext4_snapshot_allocate_growth
-    test rax, rax
-    jz .full
-    mov r14, rax
-.fill:
-    mov rdi, r15
-    mov rsi, r12
-    mov rdx, r14
-    mov ecx, r13d
-    call ext4_materialize_snapshot_row
-    mov rbx, rax
-    test rax, rax
-    jz .return
-    test r13d, r13d
-    jz .return
-    ; The failed reservation has no published owner. Mark its whole
-    ; block run free, including when it extended the arena high-water.
-    sub r14, [r15 + EXT4_NAMESPACE.arena]
-    bsf ecx, [r15 + EXT4_NAMESPACE.block_size]
-    shr r14, cl
-    shr r13d, cl
-    lea rdi, [rel ext4_snapshot_free_blocks]
-    add rdi, r14
-    mov ecx, r13d
-    mov al, 1
-    cld
-    rep stosb
-    jmp .return
-.full:
-    mov rbx, -LINUX_ENOSPC
-.return:
-    mov rax, rbx
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
-.ready:
-    xor eax, eax
-    ret
-.invalid:
-    mov rax, -LINUX_EIO
-    ret
-
-; RDI=row in syscall context. No user address is touched while using
-; the kernel root. The original process root is restored on all results.
-ext4_user_materialize_row:
-    cmp qword [rdi + EXT4_NODE.data], 0
-    jne .ready
-    push r12
-    push r13
-    push r14
-    mov r12, rdi
-    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
-    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical]
-    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
-    lea rcx, [rel inactive_root_smoke_space_info]
-    mov r8, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
-    call paging_root_set_switch_active_root
-    test eax, eax
-    jnz kernel_halt
-    mov rdi, r12
-    call ext4_materialize_row
-    mov r13, rax
-    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
-    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_physical]
-    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
-    mov rcx, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
-    lea r8, [rel inactive_root_smoke_space_info]
-    call paging_root_set_switch_active_root
-    test eax, eax
-    jnz kernel_halt
-    mov rax, r13
-    pop r14
-    pop r13
-    pop r12
-    ret
-.ready:
-    xor eax, eax
-    ret
-
-; RDI=regular row, RSI=new size. The existing RAM resize algorithm
-; requires materialized backing, including for a shrink.
-ext4_user_resize_file:
-    cmp rsi, EXT4_CACHE_BYTES
-    ja .full
-    cmp esi, [rdi + EXT4_NODE.size]
-    je .ready
-    push r12
-    push r13
-    push r14
-    mov r12, rdi
-    mov r13, rsi
-    call ext4_user_materialize_row
-    test rax, rax
-    jnz .done
-    mov rdi, r12
-    mov rsi, r13
-    call ext4_snapshot_resize
-.done:
-    pop r14
-    pop r13
-    pop r12
-    ret
-.full:
-    mov rax, -LINUX_ENOSPC
-    ret
-.ready:
-    xor eax, eax
-    ret
-
 ; RDI=stable regular-file row, RSI=offset, RDX=clipped count,
 ; RCX=already-validated user destination. RAX=bytes copied or -EIO.
 ; Preserve the dirty snapshot's RAM view. Clean reads use the kernel
@@ -9999,6 +9860,7 @@ ext4_snapshot_rmdir:
     jnz .done
     lea rdi, [rel ext4_namespace]
     mov rsi, r12
+    lea rdx, [rel ext4_create_name]  ; materialization may clobber caller-saved RDX
     xor ecx, ecx
     lea r8, [rel ext4_path_scratch]
     mov r9, rsp

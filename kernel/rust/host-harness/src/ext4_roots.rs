@@ -1,0 +1,42 @@
+//! Stand-ins for the two privileged operations in the ext4 syscall adapters.
+//! Host tests supply the same process and paging records as the kernel.
+
+use super::{process_map::ProcessState, records::{PagingRootSetInfo, PagingSpaceInfo}};
+
+#[no_mangle]
+// SAFETY: both ABI records consist entirely of integer fields.
+pub static mut kernel_elf64_process_state: ProcessState = unsafe { core::mem::zeroed() };
+#[no_mangle]
+// SAFETY: the fake space descriptor starts with all flags and pointers clear.
+pub static mut inactive_root_smoke_space_info: PagingSpaceInfo = unsafe { core::mem::zeroed() };
+
+#[no_mangle]
+pub static mut ext4_host_switch_count: u32 = 0;
+#[no_mangle]
+pub static mut ext4_host_switch_trace: [[u64; 5]; 16] = [[0; 5]; 16];
+
+/// # Safety
+/// The serialized fixture supplies a live, writable root-set descriptor.
+#[no_mangle]
+pub unsafe extern "sysv64" fn paging_root_set_switch_active_root(
+    set: u64, root: u64, generation: u64, target: u64, current: u64,
+) -> u32 {
+    // SAFETY: host tests own these records and run one call at a time.
+    unsafe {
+        let index = ext4_host_switch_count as usize;
+        let trace = &mut *core::ptr::addr_of_mut!(ext4_host_switch_trace);
+        if let Some(slot) = trace.get_mut(index) {
+            *slot = [set, root, generation, target, current];
+        }
+        ext4_host_switch_count = ext4_host_switch_count.wrapping_add(1);
+        let info = &mut *(set as *mut PagingRootSetInfo);
+        info.generation = info.generation.wrapping_add(1);
+    }
+    0
+}
+
+#[no_mangle]
+pub extern "sysv64" fn kernel_halt() -> ! {
+    // SAFETY: terminate the host process on an unexpected fatal transition.
+    unsafe { core::arch::asm!("ud2", options(noreturn, nostack)) }
+}
