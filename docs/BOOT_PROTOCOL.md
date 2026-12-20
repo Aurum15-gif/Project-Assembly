@@ -57,6 +57,13 @@ The block is little-endian, naturally aligned, and currently 176 bytes. The exac
 | 160 | 8 | Physical base of the loaded AP SIPI page, constrained to `0x1000..0xFF000` and 4-KiB aligned |
 | 168 | 8 | AP SIPI image size, exactly 4096 bytes |
 
+Before switching roots, the BSP checks the GOP base, nonzero dimensions,
+stride, format and the entire byte range it will clear. The stride includes
+padding. A pixel count that overflows the byte size or a wrapping end
+address fails before any framebuffer write. The renderer accepts the two
+32-bit GOP RGB and BGR formats. Screens smaller than 704 by 147 receive only
+the background clear.
+
 The memory-map pointer remains valid after `ExitBootServices`. The kernel validates the map metadata and builds a bounded typed-range inventory. It records up to 512 descriptor details while counting all valid entries, classifies only `EfiConventionalMemory` (type 7) as a future allocator candidate, and treats all other types as reserved. Five explicit reservation overlays describe the kernel image's complete in-memory footprint, boot information block, full 1 MiB UEFI map-buffer allocation, GOP framebuffer, and the low AP SIPI page. The overlay ranges are not assumed to be disjoint; a future allocator must page-round and subtract them before allocating. ACPI discovery independently checks firmware table ranges against ACPI Reclaim/NVS descriptors before dereference. This is not yet a physical-memory manager. The CPUID fields are diagnostic information and do not authorize use of every reported CPU feature.
 
 ## Ownership and lifetime

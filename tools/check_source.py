@@ -125,8 +125,6 @@ if "EFI_FILE_PROTOCOL.Close" not in BOOT:
     raise AssertionError("Filesystem handles are not closed before ExitBootServices")
 if "SizeOfInfo >= sizeof mode info" not in BOOT:
     raise AssertionError("GOP mode information size is not validated")
-if "mov rcx, 0x3FFFFFFFFFFFFFFF" not in KERNEL:
-    raise AssertionError("Kernel framebuffer byte-size multiplication is not overflow-checked")
 if "section .kernel_header progbits alloc" not in KERNEL or "section .bss nobits alloc" not in KERNEL:
     raise AssertionError("Kernel custom ELF sections do not declare allocation/NOLOAD attributes")
 
