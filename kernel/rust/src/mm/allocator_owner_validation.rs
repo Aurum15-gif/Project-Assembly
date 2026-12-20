@@ -223,7 +223,6 @@ unsafe fn mapping_claim_is_valid(
     allocator_address: u64,
     physical: u64,
     page_end: u64,
-    map_flags: u32,
 ) -> bool {
     // SAFETY: the caller owns or borrows the mutation lock and provides the
     // readable allocator record for the duration of this check.
@@ -291,7 +290,16 @@ unsafe fn mapping_claim_is_valid(
         }
     }
 
-    intersections == 1 && generation == allocator.generation
+    let Some(generation_address) = allocator_address.checked_add(
+        core::mem::offset_of!(PageAllocatorInfo, generation) as u64,
+    ) else {
+        return false;
+    };
+    // SAFETY: the allocator record remains live under the held mutation lock.
+    let latest_generation = unsafe {
+        core::ptr::read_volatile(generation_address as *const u64)
+    };
+    intersections == 1 && generation == latest_generation
 }
 
 /// Validate a user-image target against the exclusive owner ledger and mapping policy.
@@ -330,7 +338,7 @@ pub unsafe extern "sysv64" fn page_allocator_validate_mapping_owner_claim(
         return 0;
     }
     // SAFETY: the lock is held or borrowed, pinning the allocator owner prefix.
-    let valid = unsafe { mapping_claim_is_valid(allocator_info, physical, page_end, map_flags) };
+    let valid = unsafe { mapping_claim_is_valid(allocator_info, physical, page_end) };
     if !borrowed {
         // SAFETY: this invocation acquired the lock immediately above.
         unsafe { paging_global_lock_release() };
