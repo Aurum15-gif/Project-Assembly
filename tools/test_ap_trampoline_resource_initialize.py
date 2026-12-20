@@ -381,6 +381,7 @@ class APResourceInitializeSourceTests(unittest.TestCase):
 
     def test_rust_owns_the_initializer_sysv64_entry_and_orchestration(self) -> None:
         self.assertFalse(ALLOC_PATH.exists())
+        self.assertFalse(ALLOC_PATH.exists())
         self.assertIn(
             'pub unsafe extern "sysv64" fn ap_trampoline_resources_initialize(',
             INIT_RUST,
