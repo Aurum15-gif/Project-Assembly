@@ -118,7 +118,6 @@ nasm -f elf64 -I "$ROOT/" \
     "$ROOT/kernel/cpu/ap_trampoline_resources.asm" \
     -o "$BUILD/obj/kernel-ap-trampoline-resources.o"
 nasm -f elf64 -I "$ROOT/" -I "$ROOT/boot/uefi/" \
-    "$ROOT/kernel/mm/boot_map.asm" \
     -o "$BUILD/obj/kernel-boot-map.o"
 nasm -f elf64 -I "$ROOT/" -I "$ROOT/boot/uefi/" \
     "$ROOT/kernel/mm/address_space_build.asm" \
