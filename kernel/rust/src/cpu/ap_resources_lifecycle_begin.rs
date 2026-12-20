@@ -1367,6 +1367,41 @@ pub unsafe fn verify_retiring_root_inventory(lifecycle: u64, adapter: u64) -> u3
     1
 }
 
+
+/// Verify the lifecycle callback context is unchanged after callback execution.
+///
+/// # Safety
+/// The context address must refer to a live, resident context record.
+pub unsafe fn verify_step_context_snapshot(
+    context: u64,
+    expected_callback: u64,
+    expected_cookie: u64,
+    expected_flags: u32,
+    expected_reserved: u32,
+) -> u32 {
+    if context == 0
+        || context & 7 != 0
+        || context.checked_add(CONTEXT_SIZE).is_none()
+        || expected_callback == 0
+        || expected_cookie == 0
+    {
+        return STATUS_INVALID;
+    }
+
+    // SAFETY: the complete aligned context extent is validated; its liveness
+    // and readability are guaranteed by the synchronous caller contract.
+    unsafe {
+        if r64(context + CONTEXT_STEP_CALLBACK) != expected_callback
+            || r64(context + CONTEXT_COOKIE) != expected_cookie
+            || r32(context + CONTEXT_FLAGS) != expected_flags
+            || r32(context + CONTEXT_RESERVED) != expected_reserved
+        {
+            return STATUS_CONTEXT;
+        }
+    }
+    STATUS_OK
+}
+
 /// Verify callback-side object identity, launch binding and paging-space state.
 ///
 /// The coordinator calls this only after the callback returns and before it
@@ -1913,6 +1948,22 @@ mod kernel {
         unsafe { verify_retiring_root_inventory(lifecycle, adapter) }
     }
 
+    /// Verify callback context identity and immutable fields after invocation.
+    ///
+    /// # Safety
+    /// The context must remain resident for this synchronous check.
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_verify_step_context_snapshot(
+        context: u64,
+        callback: u64,
+        cookie: u64,
+        flags: u32,
+        reserved: u32,
+    ) -> u32 {
+        // SAFETY: helper validates the context extent before reading fields.
+        unsafe { verify_step_context_snapshot(context, callback, cookie, flags, reserved) }
+    }
+
     /// Verify callback-side launch, object and paging-space identity.
     ///
     /// # Safety
@@ -2172,6 +2223,7 @@ mod tests {
 
 
             set32(&mut fixture.lifecycle.0, life::STATE, LIFE_ALLOCATE);
+            set32(&mut fixture.lifecycle.0, life::PENDING_OPERATION, LIFE_ALLOCATE);
             set32(&mut fixture.lifecycle.0, life::APIC_ID, 7);
             set64(&mut fixture.lifecycle.0, life::LAUNCH_GENERATION, 42);
             set64(&mut fixture.lifecycle.0, life::ROOT_PHYSICAL, 0x9000);
@@ -2405,6 +2457,49 @@ mod tests {
 
         set64(&mut fixture.finalize_context.0, dispatch_finalize_context::ROOT_PHYSICAL, 0xA000);
         assert_eq!(fixture.validate(), STATUS_INVALID);
+    }
+
+
+    #[test]
+    fn callback_context_snapshot_accepts_exact_context_and_rejects_each_mutation() {
+        let mut world = World::new();
+        let context = addr(&world.context);
+        let callback = get64(&world.context, CONTEXT_STEP_CALLBACK);
+        let cookie = get64(&world.context, CONTEXT_COOKIE);
+        let flags = get32(&world.context, CONTEXT_FLAGS);
+        let reserved = get32(&world.context, CONTEXT_RESERVED);
+        assert_eq!(
+            unsafe { verify_step_context_snapshot(context, callback, cookie, flags, reserved) },
+            STATUS_OK
+        );
+
+        set64(&mut world.context, CONTEXT_STEP_CALLBACK, callback + 8);
+        assert_eq!(
+            unsafe { verify_step_context_snapshot(context, callback, cookie, flags, reserved) },
+            STATUS_CONTEXT
+        );
+        set64(&mut world.context, CONTEXT_STEP_CALLBACK, callback);
+        set64(&mut world.context, CONTEXT_COOKIE, cookie + 8);
+        assert_eq!(
+            unsafe { verify_step_context_snapshot(context, callback, cookie, flags, reserved) },
+            STATUS_CONTEXT
+        );
+        set64(&mut world.context, CONTEXT_COOKIE, cookie);
+        set32(&mut world.context, CONTEXT_FLAGS, flags ^ 1);
+        assert_eq!(
+            unsafe { verify_step_context_snapshot(context, callback, cookie, flags, reserved) },
+            STATUS_CONTEXT
+        );
+        set32(&mut world.context, CONTEXT_FLAGS, flags);
+        set32(&mut world.context, CONTEXT_RESERVED, 1);
+        assert_eq!(
+            unsafe { verify_step_context_snapshot(context, callback, cookie, flags, reserved) },
+            STATUS_CONTEXT
+        );
+        assert_eq!(
+            unsafe { verify_step_context_snapshot(17, callback, cookie, flags, reserved) },
+            STATUS_INVALID
+        );
     }
 
     #[test]

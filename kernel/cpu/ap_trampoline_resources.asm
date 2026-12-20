@@ -64,6 +64,7 @@ EXTERN ap_trampoline_resources_lifecycle_validate_space_cursor
 EXTERN ap_trampoline_resources_lifecycle_apply_callback_result
 EXTERN ap_trampoline_resources_lifecycle_capture_step_journal
 EXTERN ap_trampoline_resources_lifecycle_verify_step_journal
+EXTERN ap_trampoline_resources_lifecycle_verify_step_context_snapshot
 EXTERN ap_trampoline_resources_lifecycle_verify_step_post_identity
 EXTERN ap_trampoline_resources_lifecycle_verify_step_success_postconditions
 EXTERN paging_space_unmap_page
@@ -1389,20 +1390,28 @@ ap_trampoline_resources_lifecycle_step:
     mov [rsp + 4], eax            ; callback outcome
     mov [rsp + 12], edx           ; callback-specific error
 
+    ; Rust verifies the callback/context cookie, code pointer, flags and reserved word.
+    mov rdi, rbp
+    mov rsi, [rsp + 24]
+    mov rdx, [rsp + 16]
+    mov ecx, [rsp + 32]
+    mov r8d, [rsp + 152]
+    call ap_trampoline_resources_lifecycle_verify_step_context_snapshot
+    test eax, eax
+    jnz .life_step_callback_fatal
+
     ; Restore the stable objects before postcondition checks. The callback is
     ; forbidden to mutate coordinator state, identity, or its own code/cookie.
     mov r12, [rsp + 40]            ; resource record
     mov r13, [rsp + 48]            ; request
     mov r14, [rsp + 56]            ; map transaction
     mov r15, [rsp + 64]            ; space info
-    cmp [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.resource_record], r12
-    jne .life_step_callback_fatal
-    cmp [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.request], r13
-    jne .life_step_callback_fatal
-    cmp [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.map_transaction], r14
-    jne .life_step_callback_fatal
-    cmp [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.space_info], r15
-    jne .life_step_callback_fatal
+    ; Verify that callback code did not alter the coordinator's durable journal.
+    mov rdi, rbx
+    lea rsi, [rsp + 80]
+    call ap_trampoline_resources_lifecycle_verify_step_journal
+    test eax, eax
+    jnz .life_step_callback_fatal
     ; Rust rechecks object identity, launch generation and live/destroyed root state.
     mov rdi, rbx
     mov rsi, r12

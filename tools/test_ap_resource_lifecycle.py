@@ -367,8 +367,8 @@ class LifecycleSourceContractTests(unittest.TestCase):
     def test_lifecycle_post_callback_identity_is_owned_by_rust(self):
         self.assertIn("EXTERN ap_trampoline_resources_lifecycle_verify_step_post_identity", ASM)
         self.assertIn("call ap_trampoline_resources_lifecycle_verify_step_post_identity", ASM)
-        self.assertNotIn("cmp [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.request], r13", ASM)
-        self.assertNotIn("cmp [r15 + PAGING_SPACE_INFO.root_physical], rdx", ASM)
+        self.assertIn("life::REQUEST", post)
+        self.assertIn("SPACE_ROOT_PHYSICAL", post)
         self.assertIn('pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_verify_step_post_identity', LIFECYCLE_RUST)
         post = LIFECYCLE_RUST.split("pub unsafe fn verify_step_post_identity", 1)[1].split(
             "/// Apply the coordinator policy", 1
@@ -514,10 +514,11 @@ class LifecycleSourceContractTests(unittest.TestCase):
         ):
             self.assertIn(token, ABI)
             self.assertIn(token, ASM)
-        self.assertIn("cpu_local_unmap_index", ASM)
-        self.assertIn("stack_unmap_index", ASM)
-        self.assertIn("PAGING_SPACE_FLAG_DESTROYED", ASM)
-        self.assertIn("AP_TRAMPOLINE_RESOURCE_STATE_RELEASED", ASM)
+        for token in (
+            "life::CPU_LOCAL_UNMAP_INDEX", "life::STACK_UNMAP_INDEX",
+            "SPACE_FLAG_DESTROYED", "RECORD_RELEASED",
+        ):
+            self.assertIn(token, LIFECYCLE_RUST)
 
     def test_callback_retry_and_journal_immutability_contract(self):
         self.assertIn("AP_TRAMPOLINE_LIFECYCLE_CALLBACK_RETRY", ABI)
@@ -527,7 +528,8 @@ class LifecycleSourceContractTests(unittest.TestCase):
         self.assertIn(".life_step_callback_uncertain", ASM)
         self.assertIn(".life_step_callback_fatal", ASM)
         self.assertIn("life::COMPLETED_MASK", LIFECYCLE_RUST)
-        self.assertIn("AP_TRAMPOLINE_RESOURCE_LIFECYCLE.pending_operation", ASM)
+        self.assertIn("life::PENDING_OPERATION", LIFECYCLE_RUST)
+        self.assertIn("verify_step_journal", LIFECYCLE_RUST)
 
     def test_teardown_requires_quiescence_and_root_finalization(self):
         self.assertIn("CONTEXT_VALID_QUIESCED", LIFECYCLE_RUST)
@@ -547,7 +549,10 @@ class LifecycleSourceContractTests(unittest.TestCase):
 
     def test_callback_context_reserved_is_immutable(self):
         self.assertIn("[rsp + 152], eax", ASM)
-        self.assertIn("AP_TRAMPOLINE_RESOURCE_LIFECYCLE_CONTEXT.reserved], eax", ASM)
+        self.assertIn("call ap_trampoline_resources_lifecycle_verify_step_context_snapshot", ASM)
+        self.assertIn("CONTEXT_RESERVED", LIFECYCLE_RUST)
+        self.assertIn('pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_verify_step_context_snapshot', LIFECYCLE_RUST)
+        self.assertIn("callback_context_snapshot_accepts_exact_context_and_rejects_each_mutation", LIFECYCLE_RUST)
 
     def test_callback_adapter_boundary_is_documented(self):
         documentation = DOC_PATH.read_text() if DOC_PATH.exists() else ""
