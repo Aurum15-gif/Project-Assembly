@@ -9,6 +9,7 @@ from rust_harness import load as load_rust_harness
 ROOT = Path(__file__).resolve().parents[1]
 PAGE_ALLOCATOR_ASM = (ROOT / "kernel/mm/page_allocator.asm").read_text(encoding="utf-8")
 APERTURE_REGISTRY_RUST = (ROOT / "kernel/rust/src/mm/aperture_registry.rs").read_text(encoding="utf-8")
+PAGE_ALLOCATOR_MAPPING_RUST = (ROOT / "kernel/rust/src/mm/allocator_mapping.rs").read_text(encoding="utf-8")
 
 PAGE_SIZE = 4096
 U64_MAX = (1 << 64) - 1
@@ -437,11 +438,25 @@ def test_inactive_mapping_smoke_contract() -> None:
     assert "%if PAGE_ALLOCATOR_ALIAS_CONTEXT_size != 32" in abi
     assert "%if PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE_size != 32" in abi
     assert "%if PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT_size != 32" in abi
+    assert "EXTERN page_allocator_mapping_resolve_writable_alias" in source
+    assert "page_allocator_mapping_refresh_access:" in source
+    resolver = PAGE_ALLOCATOR_MAPPING_RUST.split(
+        "fn page_allocator_mapping_resolve_writable_alias", 1
+    )[1].split("fn page_allocator_mapping_resolve_direct_alias_one", 1)[0]
     for token in (
-        "page_allocator_mapping_resolve_writable_alias:",
-        "page_allocator_mapping_refresh_access:",
+        "PAGING_FLAG_VALID",
+        "physical_address_bits",
+        "resolver.paging_info",
+        "paging_walk_virtual",
+        "paging_resolve_uefi_identity",
+        "PAGING_RESULT_PRESENT",
+        "PAGING_RESULT_WRITABLE",
+        "PAGING_RESULT_USER",
+        "PAT_SMALL_FORBIDDEN",
+        "PAT_LARGE_FORBIDDEN",
+        "cache_policy_range_is_wb",
     ):
-        assert token in source, token
+        assert token in resolver, token
     refresh = source[source.index("page_allocator_mapping_refresh_access:"):source.index("; M173 startup smoke")]
     paging_abi = (ROOT / "include/paging.inc").read_text(encoding="utf-8")
     assert "PAGING_SPACE_UNMAP_CONTEXT_size != 56" in paging_abi
@@ -963,6 +978,156 @@ def test_rust_direct_alias_one_adapter() -> None:
     print("Rust one-page direct-alias adapter: delegated extent and returned alias checks passed.")
 
 
+
+def test_rust_writable_identity_alias_resolver() -> None:
+    """Exercise the Rust identity-alias proof and each failure gate."""
+    library = load_rust_harness()
+    assert library is not None, "the Rust host harness requires the pinned Rust toolchain"
+
+    class PagingInfo(ctypes.Structure):
+        _fields_ = [
+            ("flags", ctypes.c_uint32), ("last_error", ctypes.c_uint32),
+            ("cr0", ctypes.c_uint64), ("cr3_raw", ctypes.c_uint64),
+            ("root_physical", ctypes.c_uint64), ("cr4", ctypes.c_uint64),
+            ("efer", ctypes.c_uint64), ("physical_address_bits", ctypes.c_uint32),
+            ("virtual_address_bits", ctypes.c_uint32), ("level_count", ctypes.c_uint32),
+            ("reserved", ctypes.c_uint32),
+        ]
+
+    class ResolverContext(ctypes.Structure):
+        _fields_ = [("boot_info", ctypes.c_uint64), ("paging_info", ctypes.c_uint64)]
+
+    class AliasContext(ctypes.Structure):
+        _fields_ = [
+            ("active_paging_info", ctypes.c_uint64), ("resolver_cookie", ctypes.c_uint64),
+            ("cache_policy_info", ctypes.c_uint64), ("flags", ctypes.c_uint32),
+            ("reserved", ctypes.c_uint32),
+        ]
+
+    resolver = library.page_allocator_mapping_resolve_writable_alias
+    resolver.argtypes = [ctypes.c_uint64, ctypes.c_uint64]
+    resolver.restype = ctypes.c_uint64
+
+    def control(name, kind):
+        return kind.in_dll(library, name)
+
+    present_va = control("paging_guard_host_walk_present_va", ctypes.c_uint64)
+    present_pa = control("paging_guard_host_walk_present_pa", ctypes.c_uint64)
+    walk_status = control("page_allocator_host_walk_status", ctypes.c_uint32)
+    page_size = control("page_allocator_host_walk_page_size", ctypes.c_uint64)
+    leaf_entry = control("page_allocator_host_walk_leaf_entry", ctypes.c_uint64)
+    effective = control("page_allocator_host_walk_effective_flags", ctypes.c_uint64)
+    walk_paging = control("page_allocator_host_walk_paging_info", ctypes.c_uint64)
+    walk_va = control("page_allocator_host_walk_virtual_address", ctypes.c_uint64)
+    walk_resolver = control("page_allocator_host_walk_resolver", ctypes.c_uint64)
+    walk_cookie = control("page_allocator_host_walk_cookie", ctypes.c_uint64)
+    cache_status = control("page_allocator_host_cache_policy_status", ctypes.c_uint32)
+    cache_info_seen = control("page_allocator_host_cache_policy_info", ctypes.c_uint64)
+    cache_base_seen = control("page_allocator_host_cache_policy_base", ctypes.c_uint64)
+    cache_length_seen = control("page_allocator_host_cache_policy_length", ctypes.c_uint64)
+
+    physical = 0x9000
+    paging = PagingInfo(flags=1, physical_address_bits=52, virtual_address_bits=48, level_count=4)
+    paging_address = ctypes.addressof(paging)
+    cookie = ResolverContext(boot_info=0x1000, paging_info=paging_address)
+    cookie_address = ctypes.addressof(cookie)
+    cache_record = (ctypes.c_uint64 * 19)()  # ABI-sized, aligned cache-policy record
+    cache_address = ctypes.addressof(cache_record)
+    context = AliasContext(
+        active_paging_info=paging_address, resolver_cookie=cookie_address,
+        cache_policy_info=cache_address, flags=1, reserved=0,
+    )
+    context_address = ctypes.addressof(context)
+
+    def configure_walk(
+        *, status=0, resolved=physical, size=PAGE_SIZE,
+        leaf=1, flags=0x3,
+    ):
+        present_va.value = physical
+        present_pa.value = resolved
+        walk_status.value = status
+        page_size.value = size
+        leaf_entry.value = leaf
+        effective.value = flags
+        cache_status.value = 0
+
+    configure_walk()
+    assert resolver(physical, context_address) == physical
+    assert walk_paging.value == paging_address and walk_va.value == physical
+    assert walk_resolver.value != 0 and walk_cookie.value == cookie_address
+    assert (cache_info_seen.value, cache_base_seen.value, cache_length_seen.value) == (
+        cache_address, physical, PAGE_SIZE,
+    )
+
+    assert resolver(physical, 0) == 0
+    assert resolver(physical, context_address + 1) == 0
+    assert resolver(physical + 1, context_address) == 0
+    context.flags = 0
+    assert resolver(physical, context_address) == 0
+    context.flags = 1
+    context.reserved = 1
+    assert resolver(physical, context_address) == 0
+    context.reserved = 0
+    context.active_paging_info = 0
+    assert resolver(physical, context_address) == 0
+    context.active_paging_info = paging_address
+
+    paging.flags = 0
+    assert resolver(physical, context_address) == 0
+    paging.flags = 1
+    paging.physical_address_bits = 31
+    assert resolver(physical, context_address) == 0
+    paging.physical_address_bits = 52
+    assert resolver(1 << 52, context_address) == 0
+
+    context.resolver_cookie = 0
+    assert resolver(physical, context_address) == 0
+    context.resolver_cookie = cookie_address
+    cookie.paging_info = 0x1000
+    assert resolver(physical, context_address) == 0
+    cookie.paging_info = paging_address
+
+    context.cache_policy_info = 0
+    assert resolver(physical, context_address) == 0
+    context.cache_policy_info = cache_address
+
+    configure_walk(status=7)
+    assert resolver(physical, context_address) == 0
+    configure_walk(resolved=physical + PAGE_SIZE)
+    assert resolver(physical, context_address) == 0
+    configure_walk(size=0x400000)
+    assert resolver(physical, context_address) == 0
+    configure_walk(size=PAGE_SIZE, leaf=1 | (1 << 3))
+    assert resolver(physical, context_address) == 0
+    configure_walk(size=PAGE_SIZE, leaf=1 | (1 << 4))
+    assert resolver(physical, context_address) == 0
+    configure_walk(size=PAGE_SIZE, leaf=1 | (1 << 7))
+    assert resolver(physical, context_address) == 0
+    configure_walk(size=0x200000, leaf=1 | (1 << 12))
+    assert resolver(physical, context_address) == 0
+    configure_walk(size=0x40000000, leaf=1 | (1 << 12))
+    assert resolver(physical, context_address) == 0
+
+    configure_walk(flags=0x1)
+    assert resolver(physical, context_address) == 0
+    configure_walk(flags=0x5)
+    assert resolver(physical, context_address) == 0
+    configure_walk(flags=0x3, size=0x200000, leaf=1)
+    assert resolver(physical, context_address) == physical
+    configure_walk(flags=0x3, size=0x40000000, leaf=1)
+    assert resolver(physical, context_address) == physical
+
+    configure_walk()
+    cache_status.value = 26
+    assert resolver(physical, context_address) == 0
+    cache_status.value = 0
+    paging.physical_address_bits = 53
+    assert resolver(physical, context_address) == 0
+    paging.physical_address_bits = 52
+
+    print("Rust writable identity-alias resolver: paging, PAT, permission and WB checks passed.")
+
+
 def main() -> None:
     test_inactive_root_smoke_contract()
     test_checked_table_walk_call_abi()
@@ -972,6 +1137,7 @@ def main() -> None:
     test_rust_allocator_table_owner_claim()
     test_rust_allocator_mapping_owner_claim()
     test_rust_direct_alias_one_adapter()
+    test_rust_writable_identity_alias_resolver()
     assert "GLOBAL page_allocator_allocate" in PAGE_ALLOCATOR_ASM
     allocate_start = PAGE_ALLOCATOR_ASM.index("page_allocator_allocate:")
     allocate_end = PAGE_ALLOCATOR_ASM.index("GLOBAL page_allocator_release", allocate_start)
