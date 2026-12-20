@@ -413,6 +413,110 @@ pub fn alias_range_disjoint_from_protected(
 
 
 
+
+
+/// Validate one initializer backing array against control blocks and metadata.
+///
+/// The three allocator/space arrays must also remain separate from the local
+/// scratch frame because their rows are read while that frame is live.
+pub fn array_range_disjoint_from_protected(
+    candidate_base: u64,
+    candidate_bytes: u64,
+    protected: &[(u64, u64)],
+    backing_arrays: &[(u64, u64)],
+    frame: u64,
+    frame_bytes: u64,
+) -> bool {
+    if !alias_range_disjoint_from_protected(candidate_base, candidate_bytes, protected) {
+        return false;
+    }
+    for &(base, bytes) in backing_arrays.iter() {
+        if !ranges_disjoint(base, bytes, frame, frame_bytes) {
+            return false;
+        }
+    }
+    true
+}
+
+/// SysV64 adapter for backing-array/control-block and frame separation.
+///
+/// # Safety
+/// frame and its referenced metadata records must remain live throughout the check.
+#[no_mangle]
+pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_array_disjoint(
+    candidate_base: u64,
+    candidate_bytes: u64,
+    frame: u64,
+    record: u64,
+    request: u64,
+    transaction: u64,
+    context: u64,
+    allocator: u64,
+) -> u32 {
+    if !valid_extent(frame, ALIAS_INIT_FRAME_SIZE, 16) {
+        return 0;
+    }
+
+    // SAFETY: the live scratch frame has a checked 448-byte extent.
+    let (active_info, cpu_info, cache_info, access_info, space_info,
+         space_context, target_info, original_active, space_mappings,
+         free_ranges, owners, call_stack, free_bytes, owner_bytes,
+         space_map_bytes, call_stack_bytes) = unsafe {
+        (
+            read_u64(frame + alias_frame::ACTIVE_INFO),
+            read_u64(frame + alias_frame::CPU_INFO),
+            read_u64(frame + alias_frame::CACHE_INFO),
+            read_u64(frame + alias_frame::ACCESS_INFO),
+            read_u64(frame + alias_frame::SPACE_INFO),
+            read_u64(frame + alias_frame::SPACE_CONTEXT),
+            read_u64(frame + alias_frame::TARGET_INFO),
+            read_u64(frame + alias_frame::ORIGINAL_ACTIVE),
+            read_u64(frame + alias_frame::SPACE_MAPPINGS),
+            read_u64(frame + alias_frame::FREE_RANGES),
+            read_u64(frame + alias_frame::OWNERS),
+            read_u64(frame + alias_frame::CALL_STACK_BASE),
+            read_u64(frame + alias_frame::FREE_BYTES),
+            read_u64(frame + alias_frame::OWNER_BYTES),
+            read_u64(frame + alias_frame::SPACE_MAP_BYTES),
+            read_u64(frame + alias_frame::CALL_STACK_BYTES),
+        )
+    };
+
+    let protected = [
+        (record, ALIAS_RESOURCE_RECORD_SIZE),
+        (request, ALIAS_REQUEST_SIZE),
+        (transaction, ALIAS_MAP_TRANSACTION_SIZE),
+        (context, ALIAS_INIT_CONTEXT_SIZE),
+        (active_info, ALIAS_PAGING_INFO_SIZE),
+        (cpu_info, ALIAS_CPU_INFO_SIZE),
+        (cache_info, ALIAS_CACHE_INFO_SIZE),
+        (access_info, ALIAS_PAGE_ACCESS_INFO_SIZE),
+        (space_info, ALIAS_SPACE_INFO_SIZE),
+        (space_context, ALIAS_SPACE_CONTEXT_SIZE),
+        (target_info, ALIAS_PAGING_INFO_SIZE),
+        (original_active, ALIAS_PAGING_INFO_SIZE),
+        (space_mappings, space_map_bytes),
+        (allocator, ALIAS_PAGE_ALLOCATOR_INFO_SIZE),
+        (free_ranges, free_bytes),
+        (owners, owner_bytes),
+        (call_stack, call_stack_bytes),
+        (frame, ALIAS_INIT_FRAME_SIZE),
+    ];
+    let backing_arrays = [
+        (free_ranges, free_bytes),
+        (owners, owner_bytes),
+        (space_mappings, space_map_bytes),
+    ];
+    u32::from(array_range_disjoint_from_protected(
+        candidate_base,
+        candidate_bytes,
+        &protected,
+        &backing_arrays,
+        frame,
+        ALIAS_INIT_FRAME_SIZE,
+    ))
+}
+
 /// Validate a metadata buffer against the four control records, caller stack
 /// and initializer scratch frame. Empty and overflowing ranges are rejected.
 pub fn buffer_range_disjoint_from_protected(
@@ -728,6 +832,45 @@ mod tests {
         assert!(!buffer_range_disjoint_from_protected(0x3000, 0, &protected));
         assert!(!buffer_range_disjoint_from_protected(u64::MAX - 7, 16, &protected));
         assert!(!buffer_range_disjoint_from_protected(0x3000, 0x100, &[(0x2000, 0)]));
+    }
+
+    #[test]
+    fn array_range_disjointness_checks_candidate_and_backing_arrays_against_frame() {
+        let protected = [
+            (0x1000, 0x100),
+            (0x2000, 0x100),
+        ];
+        let backing_arrays = [
+            (0x3000, 0x200),
+            (0x4000, 0x200),
+            (0x5000, 0x400),
+        ];
+        assert!(array_range_disjoint_from_protected(
+            0x7000, 0x100, &protected, &backing_arrays, 0x9000, 0x1000
+        ));
+        assert!(!array_range_disjoint_from_protected(
+            0x1080, 0x100, &protected, &backing_arrays, 0x9000, 0x1000
+        ));
+        assert!(!array_range_disjoint_from_protected(
+            0x7000, 0x100, &protected, &[(0x9800, 0x100)], 0x9000, 0x1000
+        ));
+        assert!(!array_range_disjoint_from_protected(
+            0x7000, 0x100, &protected, &backing_arrays, 0x9000, 0
+        ));
+    }
+
+    #[test]
+    fn array_range_disjointness_rejects_empty_and_overflowing_candidates_or_rows() {
+        let protected = [(0x1000, 0x100)];
+        assert!(!array_range_disjoint_from_protected(
+            0x3000, 0, &protected, &[], 0x5000, 0x100
+        ));
+        assert!(!array_range_disjoint_from_protected(
+            u64::MAX - 7, 16, &protected, &[], 0x5000, 0x100
+        ));
+        assert!(!array_range_disjoint_from_protected(
+            0x3000, 0x100, &[(u64::MAX - 7, 16)], &[], 0x5000, 0x100
+        ));
     }
 
     fn valid_extent_inputs() -> ResourceExtentInputs {

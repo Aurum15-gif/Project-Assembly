@@ -98,6 +98,7 @@ EXTERN ap_trampoline_resources_init_registry_rows_fit
 EXTERN ap_trampoline_resources_init_derive_resource_extents
 EXTERN ap_trampoline_resources_init_validate_alias_disjoint
 EXTERN ap_trampoline_resources_init_validate_buffer_disjoint
+EXTERN ap_trampoline_resources_init_validate_array_disjoint
 EXTERN page_access_init
 EXTERN page_access_register_verified
 EXTERN page_access_zero_owned
@@ -206,27 +207,19 @@ SECTION .text
 %endmacro
 
 %macro RI_ARRAY_DISJOINT_MAIN 2
-    RI_REQUIRE_DISJOINT rbx, AP_TRAMPOLINE_RESOURCE_RECORD_size, [rsp + %1], [rsp + %2], .init_invalid
-    RI_REQUIRE_DISJOINT rbp, AP_TRAMPOLINE_REQUEST_size, [rsp + %1], [rsp + %2], .init_invalid
-    RI_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_MAP_TRANSACTION_size, [rsp + %1], [rsp + %2], .init_invalid
-    RI_REQUIRE_DISJOINT r13, AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_size, [rsp + %1], [rsp + %2], .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ACTIVE_INFO], PAGING_INFO_size, [rsp + %1], [rsp + %2], .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_CPU_INFO], CPU_INFO_size, [rsp + %1], [rsp + %2], .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_CACHE_INFO], CACHE_POLICY_INFO_size, [rsp + %1], [rsp + %2], .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ACCESS_INFO], PAGE_ACCESS_INFO_size, [rsp + %1], [rsp + %2], .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_SPACE_INFO], PAGING_SPACE_INFO_size, [rsp + %1], [rsp + %2], .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_SPACE_CONTEXT], PAGING_SPACE_CONTEXT_size, [rsp + %1], [rsp + %2], .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_TARGET_INFO], PAGING_INFO_size, [rsp + %1], [rsp + %2], .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, [rsp + %1], [rsp + %2], .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_SPACE_MAPPINGS], [rsp + RI_LOCAL_SPACE_MAP_BYTES], [rsp + %1], [rsp + %2], .init_invalid
-    RI_REQUIRE_DISJOINT r14, PAGE_ALLOCATOR_INFO_size, [rsp + %1], [rsp + %2], .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_FRAME_FREE_RANGES], [rsp + RI_LOCAL_FRAME_FREE_BYTES], [rsp + %1], [rsp + %2], .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_FRAME_OWNERS], [rsp + RI_LOCAL_FRAME_OWNER_BYTES], [rsp + %1], [rsp + %2], .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_FRAME_FREE_RANGES], [rsp + RI_LOCAL_FRAME_FREE_BYTES], rsp, (RI_LOCAL_FRAME_SIZE + 56), .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_FRAME_OWNERS], [rsp + RI_LOCAL_FRAME_OWNER_BYTES], rsp, (RI_LOCAL_FRAME_SIZE + 56), .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_SPACE_MAPPINGS], [rsp + RI_LOCAL_SPACE_MAP_BYTES], rsp, (RI_LOCAL_FRAME_SIZE + 56), .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + %1], [rsp + %2], rsp, (RI_LOCAL_FRAME_SIZE + 56), .init_invalid
-    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_CALL_STACK_BASE], [rsp + RI_LOCAL_CALL_STACK_BYTES], [rsp + %1], [rsp + %2], .init_invalid
+    mov rdi, [rsp + %1]
+    mov rsi, [rsp + %2]
+    mov rdx, rsp
+    mov rcx, rbx
+    mov r8, rbp
+    mov r9, r12
+    sub rsp, 16
+    mov [rsp], r13
+    mov [rsp + 8], r14
+    call ap_trampoline_resources_init_validate_array_disjoint
+    add rsp, 16
+    test eax, eax
+    jz .init_invalid
 %endmacro
 
 %macro RI_ALIAS_DISJOINT_MAIN 2

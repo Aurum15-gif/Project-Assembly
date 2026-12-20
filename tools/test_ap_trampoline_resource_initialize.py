@@ -448,7 +448,14 @@ class APResourceInitializeSourceTests(unittest.TestCase):
         self.assertIn("alias_range_disjointness_accepts_only_nonempty_nonwrapping_separated_ranges", INIT_RUST)
         self.assertIn("alias_range_disjointness_rejects_empty_and_overflowing_protected_extents", INIT_RUST)
         self.assertIn("pub unsafe extern \"sysv64\" fn ap_trampoline_resources_init_validate_alias_disjoint", INIT_RUST)
-        self.assertIn("RI_LOCAL_TARGET_INFO", array_macro)
+        self.assertIn("call ap_trampoline_resources_init_validate_array_disjoint", array_macro)
+        array_policy = INIT_RUST.split("pub fn array_range_disjoint_from_protected", 1)[1].split(
+            "/// SysV64 adapter for backing-array/control-block", 1
+        )[0]
+        self.assertIn("alias_range_disjoint_from_protected", array_policy)
+        self.assertIn("backing_arrays.iter()", array_policy)
+        self.assertIn("array_range_disjointness_checks_candidate_and_backing_arrays_against_frame", INIT_RUST)
+        self.assertIn("array_range_disjointness_rejects_empty_and_overflowing_candidates_or_rows", INIT_RUST)
         buffer_macro = ALLOC.split("%macro RI_BUFFER_DISJOINT_MAIN 2", 1)[1].split("%endmacro", 1)[0]
         self.assertIn("call ap_trampoline_resources_init_validate_buffer_disjoint", buffer_macro)
         self.assertNotIn("RI_REQUIRE_DISJOINT", buffer_macro)
@@ -493,6 +500,7 @@ class APResourceInitializeSourceTests(unittest.TestCase):
                       "RI_LOCAL_FRAME_OWNERS", "RI_LOCAL_SPACE_MAPPINGS",
                       "RI_ALIAS_DISJOINT_MAIN", "ap_trampoline_resources_init_validate_alias_disjoint",
                       "ap_trampoline_resources_init_validate_buffer_disjoint",
+                      "ap_trampoline_resources_init_validate_array_disjoint",
                       "RI_LOCAL_LOCAL_EXTENT_BYTES"):
             self.assertIn(token, body)
         self.assertIn("RI_ALIAS_DISJOINT_MAIN RI_LOCAL_LOCAL_ALIAS, RI_LOCAL_LOCAL_EXTENT_BYTES", body)
