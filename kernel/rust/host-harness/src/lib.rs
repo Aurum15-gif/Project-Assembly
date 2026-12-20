@@ -5,6 +5,19 @@
 
 #![no_std]
 
+#[path = "../../src/elf64/script.rs"]
+pub mod script;
+
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_init_interp_name: u64 = 0;
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_init_interp_arg: u64 = 0;
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_init_script: [u8; script::BINPRM_BUF_SIZE] = [0; script::BINPRM_BUF_SIZE];
+
 #[path = "../../src/syscall/fd_table.rs"]
 pub mod fd_table;
 

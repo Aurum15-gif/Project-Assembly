@@ -1780,7 +1780,7 @@ class ProcessStartTests(unittest.TestCase):
 
 
 class ScriptInterpreterTests(unittest.TestCase):
-    """M472: #! lines parsed as Linux's binfmt_script parses them."""
+    """The #! interpreter line follows Linux binfmt_script rules."""
 
     def parsed(self, data: bytes):
         return parse_script_interpreter(data)
@@ -10734,6 +10734,82 @@ class RustUserFdTableTests(unittest.TestCase):
              self.pipes[pipe_offset + 4107]),
             (0, 0, 0),
         )
+
+class RustScriptParserTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.parse = cls.library.kernel_init_parse_script
+        cls.parse.argtypes = [ctypes.c_void_p]
+        cls.parse.restype = ctypes.c_uint32
+        cls.interpreter = ctypes.c_uint64.in_dll(cls.library, "kernel_init_interp_name")
+        cls.argument = ctypes.c_uint64.in_dll(cls.library, "kernel_init_interp_arg")
+        cls.script = (ctypes.c_uint8 * LINUX_BINPRM_BUF_SIZE).in_dll(
+            cls.library, "kernel_init_script"
+        )
+
+    def run_parser(self, data: bytes):
+        file_buffer = ctypes.create_string_buffer(data, len(data) + 1)
+        row = (ctypes.c_uint8 * 40)()
+        ctypes.c_uint32.from_buffer(row, 20).value = len(data)
+        ctypes.c_uint64.from_buffer(row, 32).value = ctypes.addressof(file_buffer)
+        status = self.parse(ctypes.addressof(row))
+        name = ctypes.string_at(self.interpreter.value) if self.interpreter.value else None
+        argument = ctypes.string_at(self.argument.value) if self.argument.value else None
+        return status, name, argument
+
+    def test_rust_ffi_matches_the_script_reference_model(self):
+        cases = (
+            b"",
+            b"#",
+            b"# !/bin/sh\n",
+            b"\x7fELF\x02\x01\x01\x03",
+            b"#!/bin/sh\necho hi\n",
+            b"#! /bin/sh -e \n",
+            b"#!\t/bin/sh\t-x\t\n",
+            b"#!/usr/bin/env  python3  -u\n",
+            b"#!/bin/sh\r\n",
+            b"#!/bin/sh",
+            b"#!/bin/sh -x",
+            b"#!/bin/sh ",
+            b"#!/bin/sh\x00junk\n",
+            b"#!",
+            b"#!\n",
+            b"#!   \n",
+            b"#!\t \t\n",
+            b"#!"+b" " * (LINUX_BINPRM_BUF_SIZE - 2),
+            b"#!"+b"a" * (LINUX_BINPRM_BUF_SIZE - 2),
+            b"#!"+b"a" * (LINUX_BINPRM_BUF_SIZE - 3)+b" ",
+            b"#!/bin/sh "+b"a" * 300+b"\n",
+        )
+        for data in cases:
+            with self.subTest(data=data[:32]):
+                try:
+                    expected = parse_script_interpreter(data)
+                    expected_status = 0
+                except ScriptError as error:
+                    expected = None
+                    expected_status = error.errno
+                status, name, argument = self.run_parser(data)
+                self.assertEqual(status, expected_status)
+                if expected_status:
+                    self.assertIsNone(name)
+                    self.assertIsNone(argument)
+                elif expected is None:
+                    self.assertIsNone(name)
+                    self.assertIsNone(argument)
+                else:
+                    self.assertEqual((name, argument), expected)
+
+    def test_script_bss_buffer_is_zero_padded_and_nul_terminated(self):
+        data = b"#! /bin/sh -e \n"
+        status, name, argument = self.run_parser(data)
+        self.assertEqual((status, name, argument), (0, b"/bin/sh", b"-e"))
+        buffer = bytes(self.script)
+        self.assertEqual(buffer[:len(data)], b"#! /bin/sh\0-e\0\n")
+        self.assertTrue(all(byte == 0 for byte in buffer[len(data):]))
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
