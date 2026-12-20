@@ -11044,6 +11044,9 @@ class Ext4NodePermissionRustTests(unittest.TestCase):
         cls.native = cls.library.ext4_node_permission
         cls.native.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32]
         cls.native.restype = ctypes.c_int64
+        cls.mutation = cls.library.ext4_mutation_permission
+        cls.mutation.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        cls.mutation.restype = ctypes.c_int64
         cls.user_ids = (ctypes.c_uint32 * 6).in_dll(cls.library, "kernel_user_ids")
         cls.group_count = ctypes.c_uint32.in_dll(cls.library, "kernel_user_group_count")
         cls.groups = (ctypes.c_uint32 * 32).in_dll(cls.library, "kernel_user_groups")
@@ -11131,6 +11134,34 @@ class Ext4NodePermissionRustTests(unittest.TestCase):
         directory = self.node(0o040000, uid=3000, gid=4000, kind=2)
         self.assertEqual(self.check(directory, 5), 0)
         self.assertEqual(self.check(directory, 6), -13)
+
+    def test_sticky_directory_mutation_authorization_and_parent_permissions(self):
+        self.fsids[0], self.fsids[1] = 3000, 4000
+        parent = self.node(0o041777, uid=1000, gid=2000, kind=2)
+        victim = self.node(0o100600, uid=2000, gid=2000)
+        call = lambda victim_node: self.mutation(
+            ctypes.byref(parent),
+            None if victim_node is None else ctypes.byref(victim_node),
+        )
+        self.assertEqual(call(victim), -1)
+        self.assertEqual(call(None), 0)
+
+        self.fsids[0] = 1000
+        self.assertEqual(call(victim), 0)
+        self.fsids[0] = 2000
+        self.assertEqual(call(victim), 0)
+
+        self.fsids[0] = 3000
+        self.effective_caps.value = 1 << 3
+        self.assertEqual(call(victim), 0)
+
+        self.effective_caps.value = 1 << 3
+        denied_parent = self.node(0o040555, uid=1000, gid=2000, kind=2)
+        self.assertEqual(
+            self.mutation(ctypes.byref(denied_parent), ctypes.byref(victim)),
+            -13,
+        )
+        self.assertEqual(self.mutation(None, ctypes.byref(victim)), -5)
 
     def test_real_ids_and_permitted_capabilities_are_used_only_when_requested(self):
         self.fsids[0], self.fsids[1] = 1000, 2000
