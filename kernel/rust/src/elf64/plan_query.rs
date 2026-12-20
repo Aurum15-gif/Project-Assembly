@@ -118,10 +118,18 @@ fn initial_break_for_plan(plan: &LoadPlan, image_segments: u32) -> u64 {
     highest
 }
 
+#[cfg(not(test))]
 extern "C" {
     static kernel_elf64_test_plan: LoadPlan;
     static kernel_user_image_segments: u32;
 }
+
+#[cfg(test)]
+#[allow(non_upper_case_globals)]
+static mut kernel_elf64_test_plan: LoadPlan = LoadPlan::ZERO;
+#[cfg(test)]
+#[allow(non_upper_case_globals)]
+static mut kernel_user_image_segments: u32 = 0;
 
 /// Preserve the zero-argument System V ABI used by the syscall path.
 ///
@@ -470,6 +478,42 @@ mod tests {
             ..LoadSegment::default()
         };
         assert!(!user_range_has_permission(&plan, u64::MAX - 4, 0, PF_R));
+    }
+
+    #[test]
+    fn exported_sysv_user_queries_read_the_published_plan() {
+        let mut plan = LoadPlan::default();
+        plan.flags = PLAN_FLAG_VALID;
+        plan.segment_count = 3;
+        plan.segments[0] = LoadSegment {
+            virtual_address: 0x400123,
+            memory_size: 0x1a00,
+            flags: PF_R,
+            ..LoadSegment::default()
+        };
+        plan.segments[1] = LoadSegment {
+            virtual_address: 0x600000,
+            memory_size: 0x1000,
+            flags: PF_W,
+            ..LoadSegment::default()
+        };
+        plan.segments[2] = LoadSegment {
+            virtual_address: 0x7fff_0000_0000,
+            memory_size: 0x1000,
+            flags: PF_R | PF_W,
+            ..LoadSegment::default()
+        };
+        // SAFETY: this is the only unit test that touches these test-only
+        // globals; the plan and image count are published before each read.
+        unsafe {
+            core::ptr::addr_of_mut!(kernel_elf64_test_plan).write(plan);
+            core::ptr::addr_of_mut!(kernel_user_image_segments).write(2);
+        }
+        assert_eq!(kernel_user_initial_break(), 0x402000);
+        assert_eq!(kernel_user_range_readable(0x400100, 0x20), 1);
+        assert_eq!(kernel_user_range_readable(0x600100, 0x20), 0);
+        assert_eq!(kernel_user_range_writable(0x600100, 0x20), 1);
+        assert_eq!(kernel_user_range_writable(0x400100, 0x20), 0);
     }
 
 }
