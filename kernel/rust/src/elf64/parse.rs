@@ -594,8 +594,8 @@ mod tests {
         check(&|b| b[dynamic] = 0, STATUS_UNSUPPORTED); // no PT_DYNAMIC
         check(&|b| { b[dynamic + 32] = 0x48; b[dynamic + 40] = 0x48; }, STATUS_INVALID); // size not a multiple of 16
         check(&|b| { b[dynamic + 8..dynamic + 16].copy_from_slice(&0x1100u64.to_le_bytes()); }, STATUS_BOUNDS);
-        // Moved outside the file-backed part of its PT_LOAD.
-        check(&|b| b[64 + 2 * 56 + 32] = 0x20, STATUS_INVALID);
+        // PT_DYNAMIC bytes beyond the file-backed part of their PT_LOAD.
+        check(&|b| { b[64 + 2 * 56 + 32] = 0x20; b[64 + 2 * 56 + 33] = 0; }, STATUS_INVALID);
         // Bytes at a different rebased address than its file offset implies.
         check(&|b| b[dynamic + 16] = 0x20, STATUS_INVALID);
         // A second PT_INTERP or PT_DYNAMIC.
