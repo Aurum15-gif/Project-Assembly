@@ -2077,6 +2077,7 @@ mod tests {
         wb_status: u32,
         result: PagingResult,
         wrong_translation: bool,
+        translation_delta: u64,
         snapshot_calls: u32,
         walk_calls: u32,
         wb_calls: u32,
@@ -2107,6 +2108,7 @@ mod tests {
                         | PAGING_RESULT_NO_EXECUTE,
                 },
                 wrong_translation: false,
+                translation_delta: 0,
                 snapshot_calls: 0,
                 walk_calls: 0,
                 wb_calls: 0,
@@ -2146,10 +2148,11 @@ mod tests {
                 return self.walk_status;
             }
             let mut result = self.result;
+            let translated = virtual_address.wrapping_add(self.translation_delta);
             result.physical_address = if self.wrong_translation {
-                virtual_address.wrapping_add(PAGE_SIZE)
+                translated.wrapping_add(PAGE_SIZE)
             } else {
-                virtual_address
+                translated
             };
             if self.read_only_exec_address == Some(virtual_address) {
                 result.effective_flags = PAGING_RESULT_PRESENT;
@@ -2187,6 +2190,13 @@ mod tests {
                 0xC000_0102 => self.kernel_gs_base_msr,
                 _ => 0,
             }
+        }
+    }
+
+    impl DirectMapRewalkPlatform for FakeTransitionRangePlatform {
+        fn direct_range_is_wb(&mut self, _cache_policy: u64, _physical_base: u64, _length: u64) -> u32 {
+            self.wb_calls += 1;
+            self.wb_status
         }
     }
 
@@ -2724,6 +2734,75 @@ mod tests {
         assert_eq!(fault_path_range_length(0, 0x1000), None);
         assert_eq!(fault_path_range_length(0x1000, 0x1000), None);
         assert_eq!(fault_path_range_length(0x2000, 0x1000), None);
+    }
+
+    #[test]
+    fn direct_map_leaf_rewalk_verifies_4k_and_2m_wb_supervisor_leaves() {
+        let _guard = TEST_TRANSITION_RANGE_LOCK.lock().unwrap();
+        let mut platform = FakeTransitionRangePlatform::good();
+        let physical = 0x20_0000;
+        let virtual_address = 0xFFFF_8000_0000_0000u64 + physical;
+        platform.translation_delta = physical.wrapping_sub(virtual_address);
+        assert_eq!(
+            verify_direct_leaf(
+                &mut platform,
+                0x1000,
+                0x2000,
+                0x3000,
+                virtual_address,
+                physical,
+                PAGE_SIZE,
+            ),
+            0
+        );
+        assert_eq!(platform.walk_calls, 1);
+
+        platform.result.page_size = 2 * 1024 * 1024;
+        platform.result.leaf_entry |= 1 << 7;
+        let large_virtual = 0xFFFF_8000_0000_0000u64 + (2 * 1024 * 1024);
+        platform.translation_delta = (2 * 1024 * 1024).wrapping_sub(large_virtual);
+        assert_eq!(
+            verify_direct_leaf(
+                &mut platform,
+                0x1000,
+                0x2000,
+                0x3000,
+                large_virtual,
+                2 * 1024 * 1024,
+                2 * 1024 * 1024,
+            ),
+            0
+        );
+
+        platform.result.page_size = PAGE_SIZE;
+        platform.result.leaf_entry &= !(1 << 7);
+        platform.result.effective_flags |= PAGING_RESULT_USER;
+        assert_eq!(
+            verify_direct_leaf(
+                &mut platform,
+                0x1000,
+                0x2000,
+                0x3000,
+                virtual_address,
+                physical,
+                PAGE_SIZE,
+            ),
+            ADDRESS_SPACE_BUILD_ERROR_VERIFY
+        );
+        platform.result.effective_flags &= !PAGING_RESULT_USER;
+        platform.result.leaf_entry |= 1 << 3;
+        assert_eq!(
+            verify_direct_leaf(
+                &mut platform,
+                0x1000,
+                0x2000,
+                0x3000,
+                virtual_address,
+                physical,
+                PAGE_SIZE,
+            ),
+            ADDRESS_SPACE_BUILD_ERROR_VERIFY
+        );
     }
 
     #[test]
