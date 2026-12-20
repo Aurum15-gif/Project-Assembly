@@ -10,6 +10,8 @@ pub mod ext4_lookup;
 pub mod ext4_mount;
 #[cfg(not(test))]
 pub mod ext4_mutation;
+#[cfg(not(test))]
+pub mod ext4_path;
 pub mod ext4_original;
 pub mod ext4_reference;
 pub mod ext4_rows;

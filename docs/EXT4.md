@@ -549,19 +549,31 @@ return EBADF, directory reads EISDIR, and nonseekable descriptors ESPIPE.
 Positional writes and vectored positional I/O remain unsupported. The
 sequential read hot path is unchanged.
 
-## M399 directory descriptions
+## Syscall pathname resolution and directory descriptions
 
-Each directory description pins its own snapshot node in the slot formerly
-holding the root inode number; its byte cookie remains at offset 24. The
-32-byte row and split file/directory pool sizes are unchanged. `openat`
-and nonempty stat paths start at the selected directory, absolute paths
-ignore dirfd, and dot/dot-dot use the namespace walker. `fstat`, empty-path
-statx, `getdents64` and seek use the selected row. Dup shares its cookie;
-independent opens do not. `AT_FDCWD` still names root. Non-root `fchdir`
-returns EOPNOTSUPP until cwd support is implemented. The normal CPL3 boot
-probe opens lost+found, checks its dot entry and opens its parent via dirfd.
+The syscall adapter copies through the first NUL into a private 4096-byte
+buffer on the process root. It checks the load plan again at each readable
+segment boundary. An unmapped byte returns EFAULT and 4096 nonzero bytes
+return ENAMETOOLONG. The kernel never reads user bytes under the I/O root.
 
-## M400 working directory
+Absolute paths ignore dirfd. Relative paths use the pinned working directory
+for AT_FDCWD or the selected live directory description. Parent operations
+retain a separate basename of up to 255 bytes and follow the parent path,
+including a final parent symlink. They explicitly check search permission on
+the containing directory before returning. Real-ID lookup uses the real
+credentials for that check as well as the walk.
+
+The syscall entry receives the resolved row in RAX with RDX zero, an I/O
+or corruption result with RAX zero and RDX one, or a negative errno in
+RAX with RDX two. Every lookup restores the process root before returning.
+
+Each 32-byte directory description pins its snapshot row at offset zero
+and holds its byte cookie at offset 24. Stat, enumeration and seek use
+the selected row. Dup shares the cookie. Independent opens have distinct
+cookies. The CPL3 boot probe opens lost+found, checks its dot entry and
+opens its parent via dirfd.
+
+## Working directory
 
 The single bootstrap process stores a pinned cwd node pointer (zero means
 initial root). `chdir` follows snapshot symlinks and only commits a new

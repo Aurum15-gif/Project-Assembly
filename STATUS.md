@@ -168,7 +168,9 @@ bounce page are Rust as well. Rust handles directory validation and record
 streaming for syscalls, canonical-name lookup, symlink target access,
 private mutation lookups, sparse row discovery and inode reference checks.
 The snapshot basename buffer, validated rename record search, file unlink
-and empty-directory removal are Rust.
+and empty-directory removal are Rust. The user pathname adapter handles
+segment-checked copies, cwd and dirfd selection, basename splitting, search
+permissions and disk or mixed-view lookup in Rust.
 
 The user capability snapshot loader (effective, permitted and inheritable sets) is Rust.
 
@@ -199,7 +201,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 20,699 |
+| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 20,455 |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 
