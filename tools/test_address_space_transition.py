@@ -39,18 +39,27 @@ class AddressSpaceTransitionContinuityTests(unittest.TestCase):
         self.assertIn("ASSERT(__bss_start % 4096 == 0", LINKER)
 
     def test_boot_map_covers_all_kernel_sections_through_live_bss(self) -> None:
-        planner = BOOT_MAP.split("boot_map_plan_build:", 1)[1].split(".plan_normalize_ok:", 1)[0]
+        planner = BOOT_MAP_RUST.split('pub unsafe extern "sysv64" fn boot_map_plan_build', 1)[1].split("\n#[cfg(test)]\nmod tests", 1)[0]
         for symbol in (
-            "__kernel_header_start", "__kernel_header_end", "__kernel_text_start",
-            "__kernel_text_end", "__kernel_rodata_start", "__kernel_rodata_end",
-            "__kernel_data_start", "__kernel_memory_end",
+            "image_start", "kernel_header_start", "kernel_header_end",
+            "kernel_text_start", "kernel_text_end", "kernel_rodata_start",
+            "kernel_rodata_end", "kernel_data_start", "kernel_memory_end",
         ):
-            self.assertIn(symbol, planner)
-        self.assertIn("BOOT_MAP_OWNER_KERNEL_HEADER", planner)
-        self.assertIn("BOOT_MAP_OWNER_KERNEL_TEXT", planner)
-        self.assertIn("BOOT_MAP_OWNER_KERNEL_RODATA", planner)
-        self.assertIn("BOOT_MAP_OWNER_KERNEL_DATA", planner)
-        self.assertRegex(planner, re.compile(r"lea rsi, \[rel __kernel_data_start\].*?lea rdx, \[rel __kernel_memory_end\].*?call boot_map_emit_kernel_section", re.S))
+            self.assertIn(symbol, BOOT_MAP_RUST)
+        self.assertIn("linker.kernel_header_start", planner)
+        self.assertIn("linker.kernel_header_end", planner)
+        self.assertIn("linker.kernel_text_start", planner)
+        self.assertIn("linker.kernel_text_end", planner)
+        self.assertIn("linker.kernel_rodata_start", planner)
+        self.assertIn("linker.kernel_rodata_end", planner)
+        self.assertIn("linker.kernel_data_start", planner)
+        self.assertIn("linker.kernel_memory_end", planner)
+        for owner in (
+            "BOOT_MAP_OWNER_KERNEL_HEADER", "BOOT_MAP_OWNER_KERNEL_TEXT",
+            "BOOT_MAP_OWNER_KERNEL_RODATA", "BOOT_MAP_OWNER_KERNEL_DATA",
+        ):
+            self.assertIn(owner, planner)
+        self.assertEqual(planner.count("boot_map_emit_kernel_section("), 4)
 
     def test_current_boot_stack_and_descriptor_state_are_inside_mapped_kernel_image(self) -> None:
         self.assertIn("lea rsp, [rel kernel_stack_top]", ENTRY)
@@ -71,15 +80,16 @@ class AddressSpaceTransitionContinuityTests(unittest.TestCase):
         self.assertIn("section .bss", DESCRIPTORS)
 
     def test_boot_map_covers_boot_info_raw_memory_map_and_acpi_ram(self) -> None:
-        planner = BOOT_MAP.split("boot_map_plan_build:", 1)[1].split(".plan_normalize_ok:", 1)[0]
-        for token in (
-            "BI_MEMORY_MAP", "BI_MEMORY_MAP_SIZE", "BOOT_MAP_OWNER_LOADER_DATA",
-            "EFI_LOADER_DATA", "BOOT_MAP_OWNER_LOADER_DATA",
-        ):
-            self.assertIn(token, planner)
-        self.assertIn("mov rdx, 0x1000", planner)
-        self.assertIn("call boot_map_descriptor_find", planner)
-        self.assertIn("call boot_map_emit_acpi_ranges", planner)
+        planner = BOOT_MAP_RUST.split('pub unsafe extern "sysv64" fn boot_map_plan_build', 1)[1].split("\n#[cfg(test)]\nmod tests", 1)[0]
+        self.assertIn("boot_info_u64(boot_info, 24)", BOOT_MAP_RUST)
+        self.assertIn("boot_info_u64(boot_info, 32)", BOOT_MAP_RUST)
+        self.assertIn("inputs.raw_memory_map", planner)
+        self.assertIn("inputs.raw_memory_map_size", planner)
+        self.assertIn("EFI_LOADER_DATA_TYPE", planner)
+        self.assertIn("BOOT_MAP_OWNER_LOADER_DATA", planner)
+        self.assertIn("boot_map_descriptor_find(", planner)
+        self.assertIn("boot_map_require_wb(", planner)
+        self.assertIn("boot_map_emit_acpi_ranges(context_address)", planner)
         self.assertIn("EFI_ACPI_RECLAIM_MEMORY_TYPE", BOOT_MAP_RUST)
         self.assertIn("EFI_ACPI_MEMORY_NVS_TYPE", BOOT_MAP_RUST)
         self.assertIn("BOOT_MAP_OWNER_ACPI", BOOT_MAP_RUST)
@@ -87,8 +97,8 @@ class AddressSpaceTransitionContinuityTests(unittest.TestCase):
         self.assertIn("fn acpi_range_emission_maps_only_valid_reclaim_and_nvs_descriptors", BOOT_MAP_RUST)
 
     def test_framebuffer_is_covered_only_by_explicit_uc_mapping_policy(self) -> None:
-        planner = BOOT_MAP.split("boot_map_plan_build:", 1)[1].split(".plan_normalize_ok:", 1)[0]
-        self.assertIn("call boot_map_emit_framebuffer", planner)
+        planner = BOOT_MAP_RUST.split('pub unsafe extern "sysv64" fn boot_map_plan_build', 1)[1].split("\n#[cfg(test)]\nmod tests", 1)[0]
+        self.assertIn("boot_map_emit_framebuffer(", planner)
         framebuffer = BOOT_MAP_RUST.split('pub unsafe extern "sysv64" fn boot_map_emit_framebuffer', 1)[1]
         framebuffer = framebuffer.split("\n#[no_mangle]", 1)[0]
         self.assertIn("EFI_MEMORY_MAPPED_IO", framebuffer)
@@ -102,10 +112,10 @@ class AddressSpaceTransitionContinuityTests(unittest.TestCase):
         self.assertIn("out dx, al", SERIAL.lower())
 
     def test_inactive_plan_maps_the_sipi_page_rw_executable_but_not_ecam(self) -> None:
-        planner = BOOT_MAP.split("boot_map_plan_build:", 1)[1].split(".plan_normalize_ok:", 1)[0]
+        planner = BOOT_MAP_RUST.split('pub unsafe extern "sysv64" fn boot_map_plan_build', 1)[1].split("\n#[cfg(test)]\nmod tests", 1)[0]
         self.assertNotIn("MCFG", planner)
         self.assertNotIn("ECAM", planner)
-        self.assertIn("call boot_map_emit_ap_trampoline", planner)
+        self.assertIn("boot_map_emit_ap_trampoline(context_address)", planner)
         ap_page = BOOT_MAP_RUST.split('pub unsafe extern "sysv64" fn boot_map_emit_ap_trampoline', 1)[1]
         ap_page = ap_page.split("\n#[no_mangle]", 1)[0]
         self.assertIn("BOOT_MAP_OWNER_LOADER_DATA", ap_page)
