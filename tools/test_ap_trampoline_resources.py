@@ -515,6 +515,8 @@ class APResourceAllocationTests(unittest.TestCase):
         self.assertIn("mapping_count == 0", smoke)
         self.assertIn("allocator_generation == generation", smoke)
         self.assertIn("all_disjoint(", smoke)
+        self.assertIn("free_pages.checked_sub(3)", smoke)
+        self.assertIn("owned_pages.checked_add(3)", smoke)
         self.assertIn('"mov {}, rsp"', smoke)
         self.assertIn("(stack_pointer, 4096)", smoke)
         self.assertIn("release_and_reconcile(", smoke)
