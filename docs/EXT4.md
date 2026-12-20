@@ -694,40 +694,30 @@ available for later directory growth. Creation preflights the additional
 bytes actually needed by the child and any parent relocation before
 publishing either. A pinned detached inode is still ineligible for reuse.
 This supports repeated nonempty file creation and deletion without consuming
-new arena space for each cycle. The arena high-water mark is unchanged by
-reuse; superseded relocation ranges and general free-space allocation are
-not yet reclaimed. All mutations remain volatile.
+new arena space for each cycle. Reuse keeps the arena high-water mark unchanged.
 
-## M410 relocation-range reclamation
+## Relocation and directory allocation
 
-Growth beyond an inode's retained capacity first searches a bounded block
-free map for a contiguous abandoned range, then tries the unused arena
-tail. A successful relocation reserves the distinct destination before
-releasing the old range. Adjacent abandoned blocks naturally coalesce in
-the map; partial allocation leaves the rest available. Failure leaves the
-node, free map, and high-water mark unchanged. Existing contents are
-copied, newly exposed bytes zero-filled, and canonical child-entry
-cookies remain unchanged for relocated directories (M488). Inode rows, descriptor
-cookies, and all other backing reservations remain stable. The map is
-reset on mount and indexed by filesystem block (1024–4096 bytes).
-Directory creation's initial-block and combined parent/child preflight
-remain conservative tail checks; general allocation/compaction and
-persistent storage remain deferred. Detached backing still follows M409.
+The Rust snapshot allocator searches a byte per filesystem block (1024,
+2048 or 4096 bytes) for the first contiguous abandoned range. If no such run
+fits, it tries the unused tail of the 4 MiB arena. Mount clears the map.
+Growth reserves the whole replacement before releasing the old reservation.
+Adjacent free blocks coalesce naturally. A failed reservation leaves the map,
+high-water mark, row and contents unchanged.
 
-## M411 directory allocation integration
+A resize copies the old contents on relocation and zeroes every newly exposed
+byte, including regrowth within a retained reservation. Row addresses,
+parent-relative entry cookies and open descriptors remain stable. Eligible
+regular files keep their disk block count and acquire the data dirty bit.
+Volatile mutations use the block-rounded RAM size in 512-byte units. A real
+regular-file size change also updates mtime and ctime when the clock is ready.
 
-New directory blocks use the same first-fit reclaimed-range allocator as
-file and directory growth. When the parent needs relocation, simulate the
-parent allocation, release of its old backing, and child allocation in
-that order before changing the namespace. Restore the complete free map
-and high-water mark after the simulation. The serialized bootstrap path
-then executes the proven sequence, including reuse of the old parent
-range for the child when suitable. Existing retained child and parent
-capacity is respected. An infeasible plan returns ENOSPC with no change
-to the parent, namespace, backing data or allocator state. When parent
-growth is unnecessary, reserve the child before publishing its name.
-The scratch map uses 4096 bytes; this relies on the single-process,
-nonconcurrent snapshot mutation contract. No compaction or persistence.
+Directory creation first checks parent relocation, release of the old parent
+backing and child allocation in that order. The child scan treats the proposed
+destination as occupied and the released range as available. It never mutates
+the live map or the high-water mark. The serialized bootstrap caller applies
+that same order only after both reservations fit. Retained capacity is reused
+and the old parent range can supply the child. No compaction or I/O occurs.
 
 ## M412 file renaming
 
