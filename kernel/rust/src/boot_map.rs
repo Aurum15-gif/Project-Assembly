@@ -34,7 +34,15 @@ const BOOT_MAP_PAGING_FLAG_WRITE_PROTECT: u32 = 1 << 4;
 const BOOT_MAP_PAGING_FLAG_GLOBAL_PAGES: u32 = 1 << 5;
 const BOOT_MAP_PAGING_FLAG_PAGE_1G: u32 = 1 << 6;
 const BOOT_MAP_PAGING_FLAG_UEFI_IDENTITY_VALIDATED: u32 = 1 << 7;
-const BOOT_MAP_PAGING_FLAGS_KNOWN: u32 = (1 << 8) - 1;
+const BOOT_MAP_PAGING_FLAGS_KNOWN: u32 =
+    BOOT_MAP_PAGING_FLAG_VALID
+        | BOOT_MAP_PAGING_FLAG_NXE
+        | BOOT_MAP_PAGING_FLAG_LA57
+        | BOOT_MAP_PAGING_FLAG_PCID
+        | BOOT_MAP_PAGING_FLAG_WRITE_PROTECT
+        | BOOT_MAP_PAGING_FLAG_GLOBAL_PAGES
+        | BOOT_MAP_PAGING_FLAG_PAGE_1G
+        | BOOT_MAP_PAGING_FLAG_UEFI_IDENTITY_VALIDATED;
 const BOOT_MAP_ERROR_PAGING: u32 = 11;
 const BOOT_MAP_CR0_CACHE_DISABLE: u64 = 1 << 30;
 const BOOT_MAP_CR0_NOT_WRITE_THROUGH: u64 = 1 << 29;
@@ -3117,6 +3125,13 @@ mod tests {
         TEST_CACHE_WB_STATUS.store(CACHE_POLICY_ERROR_NOT_WB, core::sync::atomic::Ordering::Relaxed);
         assert_eq!(unsafe { boot_map_require_wb(address, 0x2000, 0x1000) }, CACHE_POLICY_ERROR_NOT_WB);
         TEST_CACHE_WB_STATUS.store(0, core::sync::atomic::Ordering::Relaxed);
+    }
+
+    #[test]
+    fn plan_builder_rejects_null_and_unaligned_context_without_dereferencing() {
+        let _guard = TEST_BOOT_MAP_LOCK.lock().unwrap();
+        assert_eq!(unsafe { boot_map_plan_build(0) }, BOOT_MAP_ERROR_INPUT);
+        assert_eq!(unsafe { boot_map_plan_build(1) }, BOOT_MAP_ERROR_INPUT);
     }
 
     #[test]
