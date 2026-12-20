@@ -1,0 +1,3002 @@
+//! Transition-critical address-range verification for inactive roots.
+//!
+//! The verifier retains the legacy internal R10 cache-policy argument through
+//! a small global_asm ABI shim, then performs range policy and page validation
+//! in Rust. It never changes the target page tables.
+
+use crate::cache_policy::CachePolicyInfo;
+use crate::mm::direct_map_install::InstallContext as DirectMapInstallContext;
+use crate::memory_info::MEMORY_MAP_MAX_RANGES;
+use crate::paging_flags::{
+    PAGING_MAP_FLAG_LARGE_2M, PAGING_MAP_FLAG_MASK, PAGING_MAP_FLAG_NX,
+    PAGING_MAP_FLAG_PCD, PAGING_MAP_FLAG_PWT, PAGING_MAP_FLAG_USER,
+    PAGING_MAP_FLAG_WRITE,
+};
+use crate::mm::records::{
+    PagingInfo, PagingResult, PagingSpaceContext, PagingSpaceInfo,
+    PAGING_FLAG_VALID, PAGING_SPACE_FLAG_VALID, PAGING_RESULT_NO_EXECUTE,
+    PAGING_RESULT_PRESENT, PAGING_RESULT_USER, PAGING_RESULT_WRITABLE,
+};
+
+const PAGE_SIZE: u64 = 4096;
+const PAGING_FLAG_NXE: u32 = 1 << 1;
+const PAGING_FLAG_LA57: u32 = 1 << 2;
+const PAGING_FLAG_PCID: u32 = 1 << 3;
+const PAGING_FLAG_WRITE_PROTECT: u32 = 1 << 4;
+const PAGING_FLAG_GLOBAL_PAGES: u32 = 1 << 5;
+const PAGING_FLAG_PAGE_1G: u32 = 1 << 6;
+const LARGE_PAGE_SIZE_2M: u64 = 2 * 1024 * 1024;
+const LARGE_PAGE_SIZE_1G: u64 = 1024 * 1024 * 1024;
+
+const ADDRESS_SPACE_BUILD_ERROR_INPUT: u32 = 1;
+const ADDRESS_SPACE_BUILD_ERROR_VERIFY: u32 = 9;
+
+const ADDRESS_SPACE_TRANSITION_MAP_WRITE: u32 = 1 << 0;
+const ADDRESS_SPACE_TRANSITION_MAP_NX: u32 = 1 << 1;
+const ADDRESS_SPACE_TRANSITION_MAP_EXEC: u32 = 1 << 2;
+const ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY: u32 = 1 << 3;
+const ADDRESS_SPACE_TRANSITION_MAP_ALLOW_LARGE: u32 = 1 << 4;
+const ADDRESS_SPACE_TRANSITION_MAP_KNOWN: u32 =
+    ADDRESS_SPACE_TRANSITION_MAP_WRITE
+        | ADDRESS_SPACE_TRANSITION_MAP_NX
+        | ADDRESS_SPACE_TRANSITION_MAP_EXEC
+        | ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY
+        | ADDRESS_SPACE_TRANSITION_MAP_ALLOW_LARGE;
+
+const LEAF_FORBIDDEN_4K: u64 = (1 << 3) | (1 << 4) | (1 << 7) | (1 << 8);
+const LEAF_FORBIDDEN_LARGE: u64 = (1 << 3) | (1 << 4) | (1 << 8) | (1 << 12);
+
+#[derive(Clone, Copy)]
+struct TransitionRangeRequest {
+    paging_info: u64,
+    table_resolver: u64,
+    resolver_cookie: u64,
+    virtual_base: u64,
+    length: u64,
+    policy_flags: u32,
+    cache_policy: u64,
+}
+
+trait TransitionRangePlatform {
+    fn interrupts_enabled(&self) -> bool;
+    fn verify_live_cache_snapshot(&mut self, cache_policy: u64) -> u32;
+    fn walk(
+        &mut self,
+        paging_info: u64,
+        virtual_address: u64,
+        table_resolver: u64,
+        resolver_cookie: u64,
+        out_result: &mut PagingResult,
+    ) -> u32;
+    fn range_is_wb(&mut self, cache_policy: u64, base: u64, length: u64) -> u32;
+}
+
+#[cfg(not(test))]
+use crate::cache_policy::{
+    cache_policy_range_is_wb, cache_policy_verify_live_snapshot,
+};
+#[cfg(not(test))]
+use crate::mm::walk::paging_walk_virtual;
+
+#[cfg(not(test))]
+struct NativeTransitionRangePlatform;
+
+#[cfg(not(test))]
+impl TransitionRangePlatform for NativeTransitionRangePlatform {
+    fn interrupts_enabled(&self) -> bool {
+        let rflags: u64;
+        // SAFETY: PUSHFQ/POP reads the live flags and restores the stack.
+        unsafe {
+            core::arch::asm!(
+                "pushfq",
+                "pop {}",
+                out(reg) rflags,
+                options(nomem, nostack, preserves_flags),
+            );
+        }
+        rflags & (1 << 9) != 0
+    }
+
+    fn verify_live_cache_snapshot(&mut self, cache_policy: u64) -> u32 {
+        // SAFETY: The assembly caller supplies a stable, aligned cache-policy
+        // snapshot that remains resident for the complete verification.
+        unsafe {
+            cache_policy_verify_live_snapshot(
+                cache_policy as *const crate::cache_policy::CachePolicyInfo,
+            )
+        }
+    }
+
+    fn walk(
+        &mut self,
+        paging_info: u64,
+        virtual_address: u64,
+        table_resolver: u64,
+        resolver_cookie: u64,
+        out_result: &mut PagingResult,
+    ) -> u32 {
+        // SAFETY: The caller provides stable paging and resolver records, and
+        // the output record remains writable throughout the walk.
+        unsafe {
+            paging_walk_virtual(
+                paging_info as *mut PagingInfo,
+                virtual_address,
+                table_resolver,
+                resolver_cookie,
+                out_result as *mut PagingResult,
+            )
+        }
+    }
+
+    fn range_is_wb(&mut self, cache_policy: u64, base: u64, length: u64) -> u32 {
+        // SAFETY: The cache-policy snapshot and normalized MTRR table remain
+        // resident and stable for each page check.
+        unsafe {
+            cache_policy_range_is_wb(
+                cache_policy as *const crate::cache_policy::CachePolicyInfo,
+                base,
+                length,
+            )
+        }
+    }
+}
+
+#[cfg(not(test))]
+core::arch::global_asm!(
+    r#"
+    .intel_syntax noprefix
+    .section .text,"ax",@progbits
+
+    # Preserve the existing internal caller ABI: the seventh cache-policy
+    # argument arrives in R10 rather than on the SysV stack.
+    .global address_space_transition_verify_range
+    .type address_space_transition_verify_range,@function
+address_space_transition_verify_range:
+    sub rsp, 24
+    mov qword ptr [rsp], r10
+    call address_space_transition_verify_range_rust
+    add rsp, 24
+    ret
+    .size address_space_transition_verify_range, .-address_space_transition_verify_range
+
+    .global address_space_build_range_set_stage
+    .type address_space_build_range_set_stage,@function
+address_space_build_range_set_stage:
+    mov dword ptr [rip + address_space_activation_stage_record], edi
+    ret
+    .size address_space_build_range_set_stage, .-address_space_build_range_set_stage
+"#
+);
+
+#[cfg(not(test))]
+unsafe extern "sysv64" {
+    fn address_space_build_range_set_stage(stage: u32);
+    fn paging_space_validate_pair(info: u64, context: u64) -> u32;
+}
+
+#[derive(Clone, Copy, Default)]
+struct TransitionControlRegisters {
+    cr0: u64,
+    cr3: u64,
+    cr4: u64,
+    efer: u64,
+}
+
+trait TransitionCpuPlatform: TransitionRangePlatform {
+    fn validate_space_pair(&mut self, info: u64, context: u64) -> u32;
+    fn read_rflags(&mut self) -> u64;
+    fn read_control_registers(&mut self) -> TransitionControlRegisters;
+    fn read_msr(&mut self, index: u32) -> u64;
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct LiveDescriptorRegisters {
+    gdtr_limit: u16,
+    gdtr_base: u64,
+    idtr_limit: u16,
+    idtr_base: u64,
+    tr_selector: u16,
+    cs_selector: u16,
+    ss_selector: u16,
+    ds_selector: u16,
+    es_selector: u16,
+    fs_selector: u16,
+    gs_selector: u16,
+}
+
+trait TransitionDescriptorPlatform: TransitionCpuPlatform {
+    fn read_descriptor_registers(&mut self) -> LiveDescriptorRegisters;
+}
+
+#[cfg(not(test))]
+impl TransitionCpuPlatform for NativeTransitionRangePlatform {
+    fn validate_space_pair(&mut self, info: u64, context: u64) -> u32 {
+        // SAFETY: The verifier validates both record pointers and keeps the
+        // paging-space metadata stable until the pair validator returns.
+        unsafe { paging_space_validate_pair(info, context) }
+    }
+
+    fn read_rflags(&mut self) -> u64 {
+        let rflags: u64;
+        // SAFETY: PUSHFQ/POP reads the live flags without modifying them.
+        unsafe {
+            core::arch::asm!(
+                "pushfq",
+                "pop {}",
+                out(reg) rflags,
+                options(nomem, nostack, preserves_flags),
+            );
+        }
+        rflags
+    }
+
+    fn read_control_registers(&mut self) -> TransitionControlRegisters {
+        let (cr0, cr3, cr4, efer_low, efer_high): (u64, u64, u64, u32, u32);
+        // SAFETY: This kernel-only verifier runs at CPL0; these operations
+        // read control registers and IA32_EFER without changing CPU state.
+        unsafe {
+            core::arch::asm!("mov {}, cr0", out(reg) cr0, options(nomem, nostack, preserves_flags));
+            core::arch::asm!("mov {}, cr3", out(reg) cr3, options(nomem, nostack, preserves_flags));
+            core::arch::asm!("mov {}, cr4", out(reg) cr4, options(nomem, nostack, preserves_flags));
+            core::arch::asm!(
+                "rdmsr",
+                in("ecx") 0xC000_0080u32,
+                out("eax") efer_low,
+                out("edx") efer_high,
+                options(nomem, nostack, preserves_flags),
+            );
+        }
+        TransitionControlRegisters {
+            cr0,
+            cr3,
+            cr4,
+            efer: (u64::from(efer_high) << 32) | u64::from(efer_low),
+        }
+    }
+
+    fn read_msr(&mut self, index: u32) -> u64 {
+        let (low, high): (u32, u32);
+        // SAFETY: The caller requests one of the fixed segment-base MSRs
+        // validated by this kernel's BSP transition-state ABI.
+        unsafe {
+            core::arch::asm!(
+                "rdmsr",
+                in("ecx") index,
+                out("eax") low,
+                out("edx") high,
+                options(nomem, nostack, preserves_flags),
+            );
+        }
+        (u64::from(high) << 32) | u64::from(low)
+    }
+}
+
+#[cfg(not(test))]
+impl TransitionDescriptorPlatform for NativeTransitionRangePlatform {
+    fn read_descriptor_registers(&mut self) -> LiveDescriptorRegisters {
+        let mut gdtr = [0u8; 10];
+        let mut idtr = [0u8; 10];
+        let (tr_selector, cs_selector, ss_selector, ds_selector, es_selector, fs_selector, gs_selector):
+            (u16, u16, u16, u16, u16, u16, u16);
+        // SAFETY: SGDT/SIDT store ten-byte descriptor-register images in
+        // these local buffers. STR and segment moves only read selectors.
+        unsafe {
+            core::arch::asm!("sgdt [{}]", in(reg) gdtr.as_mut_ptr(), options(nostack, preserves_flags));
+            core::arch::asm!("sidt [{}]", in(reg) idtr.as_mut_ptr(), options(nostack, preserves_flags));
+            core::arch::asm!("str {0:x}", out(reg) tr_selector, options(nomem, nostack, preserves_flags));
+            core::arch::asm!("mov {0:x}, cs", out(reg) cs_selector, options(nomem, nostack, preserves_flags));
+            core::arch::asm!("mov {0:x}, ss", out(reg) ss_selector, options(nomem, nostack, preserves_flags));
+            core::arch::asm!("mov {0:x}, ds", out(reg) ds_selector, options(nomem, nostack, preserves_flags));
+            core::arch::asm!("mov {0:x}, es", out(reg) es_selector, options(nomem, nostack, preserves_flags));
+            core::arch::asm!("mov {0:x}, fs", out(reg) fs_selector, options(nomem, nostack, preserves_flags));
+            core::arch::asm!("mov {0:x}, gs", out(reg) gs_selector, options(nomem, nostack, preserves_flags));
+        }
+        // SAFETY: The buffers contain packed ten-byte SGDT/SIDT images;
+        // unaligned reads match the architectural encoding.
+        let gdtr_limit = unsafe { core::ptr::read_unaligned(gdtr.as_ptr().cast::<u16>()) };
+        let gdtr_base = unsafe { core::ptr::read_unaligned(gdtr.as_ptr().add(2).cast::<u64>()) };
+        let idtr_limit = unsafe { core::ptr::read_unaligned(idtr.as_ptr().cast::<u16>()) };
+        let idtr_base = unsafe { core::ptr::read_unaligned(idtr.as_ptr().add(2).cast::<u64>()) };
+        LiveDescriptorRegisters {
+            gdtr_limit, gdtr_base, idtr_limit, idtr_base, tr_selector,
+            cs_selector, ss_selector, ds_selector, es_selector, fs_selector, gs_selector,
+        }
+    }
+}
+
+#[cfg(test)]
+static mut TEST_TRANSITION_RANGE_STAGE: u32 = 0;
+
+fn set_transition_stage(stage: u32) {
+    #[cfg(not(test))]
+    {
+        // SAFETY: The caller runs with IF=0, serializing this diagnostic update
+        // with the single-CPU transition continuity audit.
+        unsafe { address_space_build_range_set_stage(stage) };
+    }
+    #[cfg(test)]
+    {
+        // SAFETY: Unit tests serialize calls with TEST_TRANSITION_RANGE_LOCK.
+        unsafe {
+            core::ptr::addr_of_mut!(TEST_TRANSITION_RANGE_STAGE).write_volatile(stage);
+        }
+    }
+}
+
+fn verify_range<P: TransitionRangePlatform>(
+    platform: &mut P,
+    request: TransitionRangeRequest,
+) -> u32 {
+    set_transition_stage(80);
+
+    if platform.interrupts_enabled()
+        || request.cache_policy == 0
+        || request.cache_policy & 7 != 0
+        || request.paging_info == 0
+        || request.paging_info & 7 != 0
+        || request.table_resolver == 0
+        || request.length == 0
+        || request.policy_flags & !ADDRESS_SPACE_TRANSITION_MAP_KNOWN != 0
+        || request.policy_flags
+            & (ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY)
+            == (ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY)
+        || request.policy_flags
+            & (ADDRESS_SPACE_TRANSITION_MAP_NX | ADDRESS_SPACE_TRANSITION_MAP_EXEC)
+            == (ADDRESS_SPACE_TRANSITION_MAP_NX | ADDRESS_SPACE_TRANSITION_MAP_EXEC)
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+
+    set_transition_stage(81);
+    let Some(raw_end) = request.virtual_base.checked_add(request.length) else {
+        return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+    };
+    let aligned_start = request.virtual_base & !(PAGE_SIZE - 1);
+    let Some(rounded_end) = raw_end.checked_add(PAGE_SIZE - 1) else {
+        return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+    };
+    let aligned_end = rounded_end & !(PAGE_SIZE - 1);
+    if aligned_end <= aligned_start {
+        return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+    }
+
+    // Re-read PAT and MTRR state once for this independently requested range.
+    if platform.verify_live_cache_snapshot(request.cache_policy) != 0 {
+        return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+    }
+
+    set_transition_stage(82);
+    let mut page = aligned_start;
+    while page < aligned_end {
+        let mut result = PagingResult::default();
+        if platform.walk(
+            request.paging_info,
+            page,
+            request.table_resolver,
+            request.resolver_cookie,
+            &mut result,
+        ) != 0
+        {
+            return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        }
+
+        set_transition_stage(83);
+        let effective_flags = result.effective_flags;
+        if effective_flags & PAGING_RESULT_PRESENT == 0
+            || effective_flags & PAGING_RESULT_USER != 0
+        {
+            return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        }
+
+        set_transition_stage(84);
+        if result.physical_address != page {
+            return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        }
+
+        set_transition_stage(85);
+        let leaf_forbidden = if result.page_size == PAGE_SIZE {
+            LEAF_FORBIDDEN_4K
+        } else if request.policy_flags & ADDRESS_SPACE_TRANSITION_MAP_ALLOW_LARGE != 0
+            && (result.page_size == LARGE_PAGE_SIZE_2M
+                || result.page_size == LARGE_PAGE_SIZE_1G)
+        {
+            LEAF_FORBIDDEN_LARGE
+        } else {
+            return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        };
+        if result.leaf_entry & leaf_forbidden != 0 {
+            return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        }
+
+        set_transition_stage(86);
+        if request.policy_flags & ADDRESS_SPACE_TRANSITION_MAP_WRITE != 0
+            && effective_flags & PAGING_RESULT_WRITABLE == 0
+        {
+            return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        }
+        if request.policy_flags & ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY != 0
+            && effective_flags & PAGING_RESULT_WRITABLE != 0
+        {
+            return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        }
+        if request.policy_flags & ADDRESS_SPACE_TRANSITION_MAP_NX != 0
+            && effective_flags & PAGING_RESULT_NO_EXECUTE == 0
+        {
+            return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        }
+        if request.policy_flags & ADDRESS_SPACE_TRANSITION_MAP_EXEC != 0
+            && effective_flags & PAGING_RESULT_NO_EXECUTE != 0
+        {
+            return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        }
+
+        set_transition_stage(87);
+        if platform.range_is_wb(request.cache_policy, page, PAGE_SIZE) != 0 {
+            return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        }
+
+        set_transition_stage(88);
+        let Some(next_page) = page.checked_add(PAGE_SIZE) else {
+            return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        };
+        page = next_page;
+    }
+
+    0
+}
+
+/// Verify every page touched by a transition-critical range in an inactive root.
+///
+/// # Safety
+/// The paging record, table resolver/cookie, cache-policy snapshot and backing
+/// records must remain valid and stable for the duration of the call. The
+/// caller must disable maskable interrupts and retain exclusive use of the
+/// inactive root while verification runs.
+#[no_mangle]
+pub unsafe extern "sysv64" fn address_space_transition_verify_range_rust(
+    paging_info: u64,
+    table_resolver: u64,
+    resolver_cookie: u64,
+    virtual_base: u64,
+    length: u64,
+    policy_flags: u32,
+    cache_policy: u64,
+) -> u32 {
+    #[cfg(not(test))]
+    {
+        let mut platform = NativeTransitionRangePlatform;
+        let request = TransitionRangeRequest {
+            paging_info,
+            table_resolver,
+            resolver_cookie,
+            virtual_base,
+            length,
+            policy_flags,
+            cache_policy,
+        };
+        verify_range(&mut platform, request)
+    }
+    #[cfg(test)]
+    {
+        let _ = (
+            paging_info,
+            table_resolver,
+            resolver_cookie,
+            virtual_base,
+            length,
+            policy_flags,
+            cache_policy,
+        );
+        ADDRESS_SPACE_BUILD_ERROR_INPUT
+    }
+}
+
+
+const ADDRESS_SPACE_BUILD_CONTEXT_VALID: u32 = 1;
+const ADDRESS_SPACE_BUILD_FLAG_VALID: u32 = 1 << 0;
+const ADDRESS_SPACE_BUILD_FLAG_STARTED: u32 = 1 << 1;
+const ADDRESS_SPACE_BUILD_FLAG_DIRECT_OK: u32 = 1 << 2;
+const ADDRESS_SPACE_BUILD_FLAG_BOOT_OK: u32 = 1 << 3;
+const ADDRESS_SPACE_BUILD_FLAG_SEALED: u32 = 1 << 5;
+const ADDRESS_SPACE_BUILD_FLAG_LEDGER_OK: u32 = 1 << 6;
+const ADDRESS_SPACE_BUILD_FLAGS_COMPLETE: u32 =
+    ADDRESS_SPACE_BUILD_FLAG_VALID
+        | ADDRESS_SPACE_BUILD_FLAG_STARTED
+        | ADDRESS_SPACE_BUILD_FLAG_DIRECT_OK
+        | ADDRESS_SPACE_BUILD_FLAG_BOOT_OK
+        | ADDRESS_SPACE_BUILD_FLAG_SEALED
+        | ADDRESS_SPACE_BUILD_FLAG_LEDGER_OK;
+const ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE: u32 = 6;
+const ADDRESS_SPACE_BUILD_ERROR_ACTIVE_ROOT: u32 = 12;
+const BSP_TRANSITION_STATE_FLAG_VALID: u32 = 1;
+const BSP_GDT_BYTE_SIZE: u64 = 56;
+const BSP_IDT_BYTE_SIZE: u64 = 4096;
+const PAGING_SPACE_CONTEXT_VALID: u32 = 1;
+const BSP_KERNEL_CS_SELECTOR: u16 = 0x08;
+const BSP_KERNEL_DS_SELECTOR: u16 = 0x10;
+const BSP_TSS_SELECTOR: u16 = 0x28;
+const BSP_GDT_TSS_DESCRIPTOR_OFFSET: u64 = 40;
+const BSP_GDT_CODE_DESCRIPTOR: u64 = 0x00AF_9B00_0000_FFFF;
+const BSP_GDT_DATA_DESCRIPTOR: u64 = 0x00CF_9300_0000_FFFF;
+const BSP_GDT_USER_DATA_DESCRIPTOR: u64 = 0x00CF_F300_0000_FFFF;
+const BSP_GDT_USER_CODE_DESCRIPTOR: u64 = 0x00AF_FB00_0000_FFFF;
+const BSP_GDT_TSS_ACCESS_BUSY: u8 = 0x8B;
+const BSP_IDT_ENTRY_COUNT: u64 = 256;
+const BSP_IDT_GATE_BYTES: u64 = 16;
+const BSP_IDT_INTERRUPT_GATE_ATTR: u8 = 0x8E;
+const BSP_IDT_USER_GATE_ATTR: u8 = 0xEE;
+const BSP_USER_SYSCALL_VECTOR: u64 = 0x80;
+const BSP_TSS_SIZE: u64 = 104;
+const BSP_TSS_LIMIT: u16 = 103;
+const BSP_TSS_STACK_BYTES: u64 = 16 * 1024;
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+#[allow(dead_code)]
+struct AddressSpaceBuildInfo {
+    flags: u32,
+    last_error: u32,
+    root_physical: u64,
+    direct_error: u32,
+    boot_error: u32,
+    sealed_generation: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+#[allow(dead_code)]
+struct AddressSpaceBuildContext {
+    direct_map_context: u64,
+    boot_map_context: u64,
+    build_info: u64,
+    flags: u32,
+    reserved: u32,
+    paging_space_info: u64,
+    paging_space_context: u64,
+    activation_report: u64,
+    root_set: u64,
+    root_descriptor: u64,
+    mapping_owner_context: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct BootMapPlanView {
+    flags: u32,
+    last_error: u32,
+    range_count: u32,
+    range_capacity: u32,
+    level_count: u32,
+    reserved: u32,
+    ranges_pointer: u64,
+    total_pages: u64,
+    total_bytes: u64,
+    table_pages: u64,
+    kernel_pages: u64,
+    loader_pages: u64,
+    acpi_pages: u64,
+    framebuffer_pages: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct BootMapRangeView {
+    base: u64,
+    length: u64,
+    map_flags: u32,
+    owner_id: u32,
+}
+
+const BOOT_MAP_FLAG_VALID: u32 = 1;
+const BOOT_MAP_MAX_RANGES: u32 = MEMORY_MAP_MAX_RANGES + 8;
+const BOOT_MAP_RANGE_BYTES: u64 = 24;
+
+const _: () = {
+    assert!(core::mem::size_of::<BootMapPlanView>() == 88);
+    assert!(core::mem::size_of::<BootMapRangeView>() == 24);
+};
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+#[allow(dead_code)]
+struct BootMapContextView {
+    boot_info: u64,
+    memory_map_info: u64,
+    cache_policy_info: u64,
+    target_paging_info: u64,
+    direct_map_install_info: u64,
+    edit_context: u64,
+    commit_context: u64,
+    table_alloc_context: u64,
+    page_allocator_info: u64,
+    plan_info: u64,
+    install_info: u64,
+    install_lock: u64,
+    ranges_pointer: u64,
+    ranges_capacity: u32,
+    flags: u32,
+    reserved: u64,
+}
+
+/// Packed two-byte alignment matches the ten-byte SGDT/SIDT images in the
+/// existing 144-byte transition-state ABI.
+#[repr(C, packed(2))]
+#[derive(Clone, Copy, Default)]
+#[allow(dead_code)]
+struct BspTransitionState {
+    flags: u32,
+    reserved: u32,
+    rip: u64,
+    rsp: u64,
+    rflags: u64,
+    gdtr_limit: u16,
+    gdtr_base: u64,
+    gdtr_reserved: [u8; 6],
+    idtr_limit: u16,
+    idtr_base: u64,
+    idtr_reserved: [u8; 6],
+    tr_selector: u16,
+    tr_reserved: [u8; 6],
+    cs_selector: u16,
+    ss_selector: u16,
+    ds_selector: u16,
+    es_selector: u16,
+    fs_selector: u16,
+    gs_selector: u16,
+    tail_reserved: u32,
+    cr0: u64,
+    cr3: u64,
+    cr4: u64,
+    efer: u64,
+    fs_base: u64,
+    gs_base: u64,
+    kernel_gs_base: u64,
+}
+
+const _: () = {
+    assert!(core::mem::size_of::<AddressSpaceBuildInfo>() == 32);
+    assert!(core::mem::size_of::<AddressSpaceBuildContext>() == 80);
+    assert!(core::mem::size_of::<BootMapContextView>() == 120);
+    assert!(core::mem::size_of::<BspTransitionState>() == 144);
+    assert!(core::mem::offset_of!(BspTransitionState, gdtr_limit) == 32);
+    assert!(core::mem::offset_of!(BspTransitionState, gdtr_base) == 34);
+    assert!(core::mem::offset_of!(BspTransitionState, idtr_limit) == 48);
+    assert!(core::mem::offset_of!(BspTransitionState, idtr_base) == 50);
+    assert!(core::mem::offset_of!(BspTransitionState, tr_selector) == 64);
+    assert!(core::mem::offset_of!(BspTransitionState, cr0) == 88);
+    assert!(core::mem::offset_of!(BspTransitionState, kernel_gs_base) == 136);
+};
+
+fn transition_record_valid(address: u64, length: usize) -> bool {
+    address != 0
+        && address & 7 == 0
+        && address.checked_add(length as u64).is_some()
+}
+
+fn transition_bytes_are_zero(bytes: [u8; 6]) -> bool {
+    bytes.iter().all(|byte| *byte == 0)
+}
+
+fn transition_selector_valid(selector: u16, limit: u16, required: bool) -> bool {
+    if selector == 0 {
+        return !required;
+    }
+    if selector & 7 != 0 {
+        return false;
+    }
+    let base = u64::from(selector & !7);
+    base.checked_add(7)
+        .map(|last| last <= u64::from(limit))
+        .unwrap_or(false)
+}
+
+fn transition_tss_selector_valid(selector: u16, limit: u16) -> bool {
+    if selector == 0 || selector & 7 != 0 {
+        return false;
+    }
+    let base = u64::from(selector & !7);
+    base.checked_add(15)
+        .map(|last| last <= u64::from(limit))
+        .unwrap_or(false)
+}
+
+unsafe fn verify_transition_state_inner<P: TransitionRangePlatform>(
+    platform: &mut P,
+    context_address: u64,
+    state_address: u64,
+) -> u32 {
+    if context_address == 0
+        || context_address & 7 != 0
+        || state_address == 0
+        || state_address & 7 != 0
+        || context_address.checked_add(core::mem::size_of::<AddressSpaceBuildContext>() as u64).is_none()
+        || state_address.checked_add(core::mem::size_of::<BspTransitionState>() as u64).is_none()
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+
+    set_transition_stage(50);
+    // SAFETY: The caller keeps both aligned records readable for the duration
+    // of the transition-state verification call.
+    let context = unsafe { core::ptr::read(context_address as *const AddressSpaceBuildContext) };
+    let state = unsafe { core::ptr::read_unaligned(state_address as *const BspTransitionState) };
+
+    let state_flags = state.flags;
+    let state_reserved = state.reserved;
+    let state_tail_reserved = state.tail_reserved;
+    let state_gdtr_reserved = state.gdtr_reserved;
+    let state_idtr_reserved = state.idtr_reserved;
+    let state_tr_reserved = state.tr_reserved;
+    let state_rflags = state.rflags;
+    let state_rip = state.rip;
+    let state_rsp = state.rsp;
+    let state_gdtr_limit = state.gdtr_limit;
+    let state_idtr_limit = state.idtr_limit;
+    let state_gdtr_base = state.gdtr_base;
+    let state_idtr_base = state.idtr_base;
+    let state_tr_selector = state.tr_selector;
+    let state_cs_selector = state.cs_selector;
+    let state_ss_selector = state.ss_selector;
+    let state_ds_selector = state.ds_selector;
+    let state_es_selector = state.es_selector;
+    let state_fs_selector = state.fs_selector;
+    let state_gs_selector = state.gs_selector;
+
+    if state_flags != BSP_TRANSITION_STATE_FLAG_VALID
+        || state_reserved != 0
+        || state_tail_reserved != 0
+        || !transition_bytes_are_zero(state_gdtr_reserved)
+        || !transition_bytes_are_zero(state_idtr_reserved)
+        || !transition_bytes_are_zero(state_tr_reserved)
+        || state_rflags & (1 << 9) != 0
+        || state_rip == 0
+        || state_rsp == 0
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+
+    set_transition_stage(51);
+    if state_gdtr_limit < (BSP_GDT_BYTE_SIZE - 1) as u16 {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    set_transition_stage(71);
+    if u64::from(state_idtr_limit) + 1 != BSP_IDT_BYTE_SIZE {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    set_transition_stage(72);
+    if state_gdtr_base == 0 {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    set_transition_stage(73);
+    if state_idtr_base == 0 {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    set_transition_stage(74);
+    set_transition_stage(61);
+
+    if !transition_tss_selector_valid(state_tr_selector, state_gdtr_limit) {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    set_transition_stage(62);
+    set_transition_stage(63);
+    if !transition_selector_valid(state_cs_selector, state_gdtr_limit, true) {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    set_transition_stage(64);
+    if !transition_selector_valid(state_ss_selector, state_gdtr_limit, true) {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    set_transition_stage(65);
+    if !transition_selector_valid(state_ds_selector, state_gdtr_limit, false) {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    set_transition_stage(66);
+    if !transition_selector_valid(state_es_selector, state_gdtr_limit, false) {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    set_transition_stage(67);
+    if !transition_selector_valid(state_fs_selector, state_gdtr_limit, false) {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    set_transition_stage(68);
+    if !transition_selector_valid(state_gs_selector, state_gdtr_limit, false) {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    set_transition_stage(52);
+
+    if context.flags != ADDRESS_SPACE_BUILD_CONTEXT_VALID || context.reserved != 0 {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    if !transition_record_valid(
+        context.build_info,
+        core::mem::size_of::<AddressSpaceBuildInfo>(),
+    ) {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    // SAFETY: The build-info record passed alignment and end-overflow checks.
+    let build_info = unsafe {
+        core::ptr::read(context.build_info as *const AddressSpaceBuildInfo)
+    };
+    if build_info.flags != ADDRESS_SPACE_BUILD_FLAGS_COMPLETE {
+        return ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE;
+    }
+    set_transition_stage(53);
+
+    if !transition_record_valid(
+        context.paging_space_context,
+        core::mem::size_of::<PagingSpaceContext>(),
+    ) {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    // SAFETY: The paging-space context is aligned and has a checked extent.
+    let space_context = unsafe {
+        core::ptr::read(context.paging_space_context as *const PagingSpaceContext)
+    };
+    if space_context.flags != PAGING_SPACE_CONTEXT_VALID
+        || space_context.reserved != 0
+        || !transition_record_valid(space_context.target_paging_info, core::mem::size_of::<PagingInfo>())
+        || !transition_record_valid(space_context.active_paging_info, core::mem::size_of::<PagingInfo>())
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    // SAFETY: Both paging records passed alignment and extent checks.
+    let target_paging = unsafe {
+        core::ptr::read(space_context.target_paging_info as *const PagingInfo)
+    };
+    let active_paging = unsafe {
+        core::ptr::read(space_context.active_paging_info as *const PagingInfo)
+    };
+    if target_paging.flags & PAGING_FLAG_VALID == 0
+        || active_paging.flags & PAGING_FLAG_VALID == 0
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    if space_context.target_paging_info == space_context.active_paging_info
+        || target_paging.root_physical == active_paging.root_physical
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_ACTIVE_ROOT;
+    }
+    set_transition_stage(54);
+
+    if !transition_record_valid(
+        context.direct_map_context,
+        core::mem::size_of::<DirectMapInstallContext>(),
+    ) {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    // SAFETY: The direct-map install context passed its extent checks.
+    let direct_map = unsafe {
+        core::ptr::read(context.direct_map_context as *const DirectMapInstallContext)
+    };
+    if direct_map.target_paging_info != space_context.target_paging_info
+        || !transition_record_valid(
+            direct_map.cache_policy_info,
+            core::mem::size_of::<CachePolicyInfo>(),
+        )
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    let cache_policy = direct_map.cache_policy_info;
+    if platform.verify_live_cache_snapshot(cache_policy) != 0 {
+        return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+    }
+
+    if !transition_record_valid(context.boot_map_context, core::mem::size_of::<BootMapContextView>()) {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    // SAFETY: The boot-map context has a checked, aligned 120-byte extent.
+    let boot_map = unsafe {
+        core::ptr::read(context.boot_map_context as *const BootMapContextView)
+    };
+    if boot_map.flags != 1
+        || boot_map.reserved != 0
+        || boot_map.target_paging_info != space_context.target_paging_info
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    set_transition_stage(55);
+
+    if target_paging.root_physical != build_info.root_physical {
+        return ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE;
+    }
+    if space_context.table_resolver == 0 {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    set_transition_stage(56);
+
+    let requests = [
+        (state_rip, 1, ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_EXEC),
+        (state_rsp, 8, ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_NX),
+        (
+            state_gdtr_base,
+            u64::from(state_gdtr_limit) + 1,
+            ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_NX,
+        ),
+        (
+            state_idtr_base,
+            BSP_IDT_BYTE_SIZE,
+            ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_NX,
+        ),
+    ];
+    for (index, (base, length, policy_flags)) in requests.into_iter().enumerate() {
+        let result = verify_range(
+            platform,
+            TransitionRangeRequest {
+                paging_info: space_context.target_paging_info,
+                table_resolver: space_context.table_resolver,
+                resolver_cookie: space_context.resolver_cookie,
+                virtual_base: base,
+                length,
+                policy_flags,
+                cache_policy,
+            },
+        );
+        if result != 0 {
+            return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        }
+        set_transition_stage(57 + index as u32);
+    }
+    0
+}
+
+/// Verify the captured BSP continuation and descriptor-table storage in the
+/// prepared inactive root without changing active paging or descriptor state.
+///
+/// # Safety
+/// The context and state records, and every referenced backing record, must
+/// remain readable and stable for the duration of the call.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn address_space_build_verify_transition_state(
+    context: u64,
+    state: u64,
+) -> u32 {
+    let mut platform = NativeTransitionRangePlatform;
+    // SAFETY: Forwarded caller contract. The native adapter runs only in the
+    // kernel and uses the existing paging/cache-policy record interfaces.
+    unsafe { verify_transition_state_inner(&mut platform, context, state) }
+}
+
+
+/// Reconcile the captured CPU paging mode and segment-base MSRs with the live
+/// active root, then prove each non-null FS/GS base is mapped in the candidate.
+///
+/// # Safety
+/// Both pointers and all records referenced by the build and paging-space
+/// contexts must remain readable and stable for the duration of the call.
+unsafe fn verify_cpu_state_inner<P: TransitionCpuPlatform>(
+    platform: &mut P,
+    context_address: u64,
+    state_address: u64,
+) -> u32 {
+    if context_address == 0
+        || context_address & 7 != 0
+        || state_address == 0
+        || state_address & 7 != 0
+        || context_address.checked_add(core::mem::size_of::<AddressSpaceBuildContext>() as u64).is_none()
+        || state_address.checked_add(core::mem::size_of::<BspTransitionState>() as u64).is_none()
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+
+    // SAFETY: The caller keeps the aligned context and transition-state image
+    // readable for this verification call.
+    let context = unsafe { core::ptr::read(context_address as *const AddressSpaceBuildContext) };
+    let state = unsafe { core::ptr::read_unaligned(state_address as *const BspTransitionState) };
+    let state_flags = state.flags;
+    let state_reserved = state.reserved;
+    let state_tail_reserved = state.tail_reserved;
+    let state_rflags = state.rflags;
+    let state_cr0 = state.cr0;
+    let state_cr3 = state.cr3;
+    let state_cr4 = state.cr4;
+    let state_efer = state.efer;
+    let fs_base = state.fs_base;
+    let gs_base = state.gs_base;
+    let kernel_gs_base = state.kernel_gs_base;
+
+    if state_flags != BSP_TRANSITION_STATE_FLAG_VALID
+        || state_reserved != 0
+        || state_tail_reserved != 0
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    if context.flags != ADDRESS_SPACE_BUILD_CONTEXT_VALID || context.reserved != 0 {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    if !transition_record_valid(
+        context.build_info,
+        core::mem::size_of::<AddressSpaceBuildInfo>(),
+    )
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+
+    // SAFETY: Build-info passed pointer alignment and extent validation.
+    let build_info = unsafe {
+        core::ptr::read(context.build_info as *const AddressSpaceBuildInfo)
+    };
+    if build_info.flags != ADDRESS_SPACE_BUILD_FLAGS_COMPLETE {
+        return ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE;
+    }
+
+    if !transition_record_valid(
+        context.paging_space_context,
+        core::mem::size_of::<PagingSpaceContext>(),
+    ) || !transition_record_valid(
+        context.paging_space_info,
+        core::mem::size_of::<PagingSpaceInfo>(),
+    )
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+
+    let pair_status = platform.validate_space_pair(
+        context.paging_space_info,
+        context.paging_space_context,
+    );
+    if pair_status != 0 {
+        return ADDRESS_SPACE_BUILD_ERROR_STALE;
+    }
+
+    // SAFETY: The pair validator accepted both records and their paging
+    // pointers; the caller keeps those records stable for this operation.
+    let space_context = unsafe {
+        core::ptr::read(context.paging_space_context as *const PagingSpaceContext)
+    };
+    let space_info = unsafe {
+        core::ptr::read(context.paging_space_info as *const PagingSpaceInfo)
+    };
+    if space_context.flags != 1
+        || space_context.reserved != 0
+        || space_context.table_resolver == 0
+        || !transition_record_valid(
+            space_context.target_paging_info,
+            core::mem::size_of::<PagingInfo>(),
+        )
+        || !transition_record_valid(
+            space_context.active_paging_info,
+            core::mem::size_of::<PagingInfo>(),
+        )
+        || space_info.flags & PAGING_SPACE_FLAG_VALID == 0
+        || space_info.pcid != 0
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+
+    // SAFETY: The paging records passed alignment and extent checks above.
+    let target_paging = unsafe {
+        core::ptr::read(space_context.target_paging_info as *const PagingInfo)
+    };
+    let active_paging = unsafe {
+        core::ptr::read(space_context.active_paging_info as *const PagingInfo)
+    };
+
+    if !transition_record_valid(
+        context.direct_map_context,
+        core::mem::size_of::<DirectMapInstallContext>(),
+    ) {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    // SAFETY: The direct-map install context passed its aligned extent check.
+    let direct_map = unsafe {
+        core::ptr::read(context.direct_map_context as *const DirectMapInstallContext)
+    };
+    if direct_map.target_paging_info != space_context.target_paging_info
+        || !transition_record_valid(
+            direct_map.cache_policy_info,
+            core::mem::size_of::<CachePolicyInfo>(),
+        )
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    let cache_policy = direct_map.cache_policy_info;
+    if platform.verify_live_cache_snapshot(cache_policy) != 0 {
+        return ADDRESS_SPACE_BUILD_ERROR_STALE;
+    }
+
+    if !transition_record_valid(
+        context.boot_map_context,
+        core::mem::size_of::<BootMapContextView>(),
+    ) {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    // SAFETY: The boot-map context view has a validated 120-byte extent.
+    let boot_map = unsafe {
+        core::ptr::read(context.boot_map_context as *const BootMapContextView)
+    };
+    if boot_map.flags != 1
+        || boot_map.reserved != 0
+        || boot_map.target_paging_info != space_context.target_paging_info
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+
+    if target_paging.root_physical != build_info.root_physical {
+        return ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE;
+    }
+
+    // The pair validator re-reads live CR0/CR3/CR4/EFER and verifies the
+    // active snapshot. The capture must still agree with that same snapshot.
+    if platform.read_rflags() & (1 << 9) != 0 {
+        return ADDRESS_SPACE_BUILD_ERROR_CPU_MODE;
+    }
+    if state_rflags & (1 << 9) != 0 {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    let live_controls = platform.read_control_registers();
+    if state_cr0 != active_paging.cr0
+        || state_cr3 != active_paging.cr3_raw
+        || state_cr4 != active_paging.cr4
+        || state_efer != active_paging.efer
+        || live_controls.cr0 != state_cr0
+        || live_controls.cr3 != state_cr3
+        || live_controls.cr4 != state_cr4
+        || live_controls.efer != state_efer
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_STALE;
+    }
+
+    const CR0_PE: u64 = 1 << 0;
+    const CR0_WP: u64 = 1 << 16;
+    const CR0_PG: u64 = 1 << 31;
+    const CR4_PAE: u64 = 1 << 5;
+    const CR4_PGE: u64 = 1 << 7;
+    const CR4_LA57: u64 = 1 << 12;
+    const CR4_PCIDE: u64 = 1 << 17;
+    const EFER_LME: u64 = 1 << 8;
+    const EFER_LMA: u64 = 1 << 10;
+    const EFER_NXE: u64 = 1 << 11;
+
+    let required_cr0 = CR0_PE | CR0_WP | CR0_PG;
+    if state_cr0 & required_cr0 != required_cr0
+        || state_cr4 & CR4_PAE == 0
+        || state_efer & (EFER_LME | EFER_LMA | EFER_NXE)
+            != (EFER_LME | EFER_LMA | EFER_NXE)
+        || active_paging.flags & (PAGING_FLAG_WRITE_PROTECT | PAGING_FLAG_NXE)
+            != (PAGING_FLAG_WRITE_PROTECT | PAGING_FLAG_NXE)
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_CPU_MODE;
+    }
+
+    match target_paging.level_count {
+        4 if state_cr4 & CR4_LA57 == 0
+            && target_paging.flags & PAGING_FLAG_LA57 == 0 => {}
+        5 if state_cr4 & CR4_LA57 != 0
+            && target_paging.flags & PAGING_FLAG_LA57 != 0 => {}
+        _ => return ADDRESS_SPACE_BUILD_ERROR_CPU_MODE,
+    }
+
+    let pge = state_cr4 & CR4_PGE != 0;
+    if pge != (target_paging.flags & PAGING_FLAG_GLOBAL_PAGES != 0) {
+        return ADDRESS_SPACE_BUILD_ERROR_CPU_MODE;
+    }
+
+    let physical_bits = active_paging.physical_address_bits;
+    if !(32..=52).contains(&physical_bits) {
+        return ADDRESS_SPACE_BUILD_ERROR_CPU_MODE;
+    }
+    let physical_mask = ((1u64 << physical_bits) - 1) & !(PAGE_SIZE - 1);
+    if state_cr3 & physical_mask != active_paging.root_physical {
+        return ADDRESS_SPACE_BUILD_ERROR_STALE;
+    }
+    if state_cr3 >> physical_bits != 0 {
+        return ADDRESS_SPACE_BUILD_ERROR_CPU_MODE;
+    }
+
+    let pcide = state_cr4 & CR4_PCIDE != 0;
+    if pcide != (target_paging.flags & PAGING_FLAG_PCID != 0)
+        || state_cr3 & (1 << 63) != 0
+        || state_cr3 & 0x7 != 0
+        || (target_paging.flags & PAGING_FLAG_PCID != 0 && state_cr3 & 0xFFF != 0)
+        || (target_paging.flags & PAGING_FLAG_PCID == 0 && state_cr3 & 0xFE0 != 0)
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_CPU_MODE;
+    }
+
+    let mode_flags = PAGING_FLAG_NXE
+        | PAGING_FLAG_LA57
+        | PAGING_FLAG_PCID
+        | PAGING_FLAG_WRITE_PROTECT
+        | PAGING_FLAG_GLOBAL_PAGES
+        | PAGING_FLAG_PAGE_1G;
+    if (target_paging.flags ^ active_paging.flags) & mode_flags != 0 {
+        return ADDRESS_SPACE_BUILD_ERROR_CPU_MODE;
+    }
+
+    if platform.read_msr(0xC000_0100) != fs_base
+        || platform.read_msr(0xC000_0101) != gs_base
+        || platform.read_msr(0xC000_0102) != kernel_gs_base
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_STALE;
+    }
+
+    for base in [fs_base, gs_base, kernel_gs_base] {
+        if base == 0 {
+            continue;
+        }
+        let status = verify_range(
+            platform,
+            TransitionRangeRequest {
+                paging_info: space_context.target_paging_info,
+                table_resolver: space_context.table_resolver,
+                resolver_cookie: space_context.resolver_cookie,
+                virtual_base: base,
+                length: 1,
+                policy_flags: ADDRESS_SPACE_TRANSITION_MAP_NX
+                    | ADDRESS_SPACE_TRANSITION_MAP_ALLOW_LARGE,
+                cache_policy,
+            },
+        );
+        if status != 0 {
+            return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        }
+    }
+
+    0
+}
+
+/// Verify live CPU mode and segment-base state against the captured BSP image.
+///
+/// # Safety
+/// The context, transition-state, paging-space, install and cache-policy
+/// records must remain readable and stable for the duration of the call.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn address_space_build_verify_cpu_state(
+    context: u64,
+    state: u64,
+) -> u32 {
+    let mut platform = NativeTransitionRangePlatform;
+    // SAFETY: The caller keeps the inactive root and every referenced snapshot
+    // stable, with maskable interrupts disabled.
+    unsafe { verify_cpu_state_inner(&mut platform, context, state) }
+}
+
+
+unsafe fn descriptor_read_u8(base: u64, offset: u64) -> Option<u8> {
+    let address = base.checked_add(offset)?;
+    // SAFETY: The caller has validated the containing descriptor extent and
+    // candidate-root mapping before reading these CPU-owned bytes.
+    Some(unsafe { core::ptr::read(address as *const u8) })
+}
+
+unsafe fn descriptor_read_u16(base: u64, offset: u64) -> Option<u16> {
+    let address = base.checked_add(offset)?;
+    // SAFETY: The containing extent has been validated; x86 descriptor fields
+    // are byte-packed and therefore read without alignment assumptions.
+    Some(unsafe { core::ptr::read_unaligned(address as *const u16) })
+}
+
+unsafe fn descriptor_read_u32(base: u64, offset: u64) -> Option<u32> {
+    let address = base.checked_add(offset)?;
+    // SAFETY: The caller has validated the containing descriptor extent.
+    Some(unsafe { core::ptr::read_unaligned(address as *const u32) })
+}
+
+unsafe fn descriptor_read_u64(base: u64, offset: u64) -> Option<u64> {
+    let address = base.checked_add(offset)?;
+    // SAFETY: The caller has validated the containing descriptor extent.
+    Some(unsafe { core::ptr::read_unaligned(address as *const u64) })
+}
+
+fn descriptor_ranges_overlap(a: u64, a_len: u64, b: u64, b_len: u64) -> bool {
+    let Some(a_end) = a.checked_add(a_len) else {
+        return true;
+    };
+    let Some(b_end) = b.checked_add(b_len) else {
+        return true;
+    };
+    a < b_end && b < a_end
+}
+
+
+unsafe fn verify_descriptor_state_inner<P: TransitionDescriptorPlatform>(
+    platform: &mut P,
+    context_address: u64,
+    state_address: u64,
+) -> u32 {
+    if context_address == 0
+        || context_address & 7 != 0
+        || state_address == 0
+        || state_address & 7 != 0
+        || context_address.checked_add(core::mem::size_of::<AddressSpaceBuildContext>() as u64).is_none()
+        || state_address.checked_add(core::mem::size_of::<BspTransitionState>() as u64).is_none()
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+
+    if platform.read_rflags() & (1 << 9) != 0 {
+        return ADDRESS_SPACE_BUILD_ERROR_CPU_MODE;
+    }
+
+    // SAFETY: The caller keeps both aligned records readable during the audit.
+    let context = unsafe {
+        core::ptr::read(context_address as *const AddressSpaceBuildContext)
+    };
+    let state = unsafe {
+        core::ptr::read_unaligned(state_address as *const BspTransitionState)
+    };
+    let gdtr_limit = state.gdtr_limit;
+    let gdtr_base = state.gdtr_base;
+    let idtr_limit = state.idtr_limit;
+    let idtr_base = state.idtr_base;
+    let tr_selector = state.tr_selector;
+    let cs_selector = state.cs_selector;
+    let ss_selector = state.ss_selector;
+    let ds_selector = state.ds_selector;
+    let es_selector = state.es_selector;
+    let fs_selector = state.fs_selector;
+    let gs_selector = state.gs_selector;
+
+    let live = platform.read_descriptor_registers();
+    if live.gdtr_limit != gdtr_limit
+        || live.gdtr_base != gdtr_base
+        || live.idtr_limit != idtr_limit
+        || live.idtr_base != idtr_base
+        || live.tr_selector != tr_selector
+        || live.cs_selector != cs_selector
+        || live.ss_selector != ss_selector
+        || live.ds_selector != ds_selector
+        || live.es_selector != es_selector
+        || live.fs_selector != fs_selector
+        || live.gs_selector != gs_selector
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+    }
+
+    let transition_status = unsafe {
+        verify_transition_state_inner(platform, context_address, state_address)
+    };
+    if transition_status != 0 {
+        return transition_status;
+    }
+
+    let cpu_status = unsafe {
+        verify_cpu_state_inner(platform, context_address, state_address)
+    };
+    if cpu_status != 0 {
+        return cpu_status;
+    }
+
+    if !transition_record_valid(
+        context.direct_map_context,
+        core::mem::size_of::<DirectMapInstallContext>(),
+    ) {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    // SAFETY: The direct-map context passed its aligned extent check.
+    let direct_map = unsafe {
+        core::ptr::read(context.direct_map_context as *const DirectMapInstallContext)
+    };
+    let cache_policy = direct_map.cache_policy_info;
+    if !transition_record_valid(cache_policy, core::mem::size_of::<CachePolicyInfo>()) {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    if platform.verify_live_cache_snapshot(cache_policy) != 0 {
+        return ADDRESS_SPACE_BUILD_ERROR_STALE;
+    }
+
+    if gdtr_limit != (BSP_GDT_BYTE_SIZE - 1) as u16
+        || idtr_limit != (BSP_IDT_BYTE_SIZE - 1) as u16
+        || gdtr_base == 0
+        || idtr_base == 0
+        || cs_selector != BSP_KERNEL_CS_SELECTOR
+        || ss_selector != BSP_KERNEL_DS_SELECTOR
+        || ds_selector != BSP_KERNEL_DS_SELECTOR
+        || es_selector != BSP_KERNEL_DS_SELECTOR
+        || tr_selector != BSP_TSS_SELECTOR
+        || (fs_selector != 0 && fs_selector != BSP_KERNEL_DS_SELECTOR)
+        || (gs_selector != 0 && gs_selector != BSP_KERNEL_DS_SELECTOR)
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+    }
+
+    // SAFETY: verify_transition_state_inner checked the GDT extent and proved
+    // that every page is mapped in the candidate with the expected permissions.
+    if unsafe { descriptor_read_u64(gdtr_base, 0) } != Some(0)
+        || unsafe { descriptor_read_u64(gdtr_base, 8) } != Some(BSP_GDT_CODE_DESCRIPTOR)
+        || unsafe { descriptor_read_u64(gdtr_base, 16) } != Some(BSP_GDT_DATA_DESCRIPTOR)
+        || unsafe { descriptor_read_u64(gdtr_base, 24) } != Some(BSP_GDT_USER_DATA_DESCRIPTOR)
+        || unsafe { descriptor_read_u64(gdtr_base, 32) } != Some(BSP_GDT_USER_CODE_DESCRIPTOR)
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+    }
+
+    let Some(tss_descriptor) = gdtr_base.checked_add(BSP_GDT_TSS_DESCRIPTOR_OFFSET) else {
+        return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+    };
+    let Some(tss_limit) = (unsafe { descriptor_read_u16(tss_descriptor, 0) }) else {
+        return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+    };
+    let Some(tss_base_low) = (unsafe { descriptor_read_u16(tss_descriptor, 2) }) else {
+        return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+    };
+    let Some(tss_base_middle) = (unsafe { descriptor_read_u8(tss_descriptor, 4) }) else {
+        return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+    };
+    let Some(tss_access) = (unsafe { descriptor_read_u8(tss_descriptor, 5) }) else {
+        return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+    };
+    let Some(tss_flags) = (unsafe { descriptor_read_u8(tss_descriptor, 6) }) else {
+        return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+    };
+    let Some(tss_base_high) = (unsafe { descriptor_read_u8(tss_descriptor, 7) }) else {
+        return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+    };
+    let Some(tss_base_upper) = (unsafe { descriptor_read_u32(tss_descriptor, 8) }) else {
+        return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+    };
+    let Some(tss_reserved) = (unsafe { descriptor_read_u32(tss_descriptor, 12) }) else {
+        return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+    };
+    if tss_limit != BSP_TSS_LIMIT
+        || tss_access != BSP_GDT_TSS_ACCESS_BUSY
+        || tss_flags != 0
+        || tss_reserved != 0
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+    }
+    let tss_base = u64::from(tss_base_low)
+        | (u64::from(tss_base_middle) << 16)
+        | (u64::from(tss_base_high) << 24)
+        | (u64::from(tss_base_upper) << 32);
+    if tss_base == 0
+        || tss_base & 0xF != 0
+        || tss_base.checked_add(BSP_TSS_SIZE).is_none()
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+    }
+
+    let space_context = unsafe {
+        core::ptr::read(context.paging_space_context as *const PagingSpaceContext)
+    };
+    let target_paging = space_context.target_paging_info;
+    let table_resolver = space_context.table_resolver;
+    let resolver_cookie = space_context.resolver_cookie;
+    let tss_status = verify_range(
+        platform,
+        TransitionRangeRequest {
+            paging_info: target_paging,
+            table_resolver,
+            resolver_cookie,
+            virtual_base: tss_base,
+            length: BSP_TSS_SIZE,
+            policy_flags: ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_NX,
+            cache_policy,
+        },
+    );
+    if tss_status != 0 {
+        return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+    }
+
+    let Some(tss_rsp0) = (unsafe { descriptor_read_u64(tss_base, 4) }) else {
+        return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+    };
+    for offset in [12u64, 20, 28, 60, 68, 76, 84, 92] {
+        if unsafe { descriptor_read_u64(tss_base, offset) } != Some(0) {
+            return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        }
+    }
+    if unsafe { descriptor_read_u32(tss_base, 0) } != Some(0)
+        || unsafe { descriptor_read_u16(tss_base, 100) } != Some(0)
+        || unsafe { descriptor_read_u16(tss_base, 102) } != Some(BSP_TSS_SIZE as u16)
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+    }
+
+    let Some(tss_ist1) = (unsafe { descriptor_read_u64(tss_base, 36) }) else {
+        return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+    };
+    let Some(tss_ist2) = (unsafe { descriptor_read_u64(tss_base, 44) }) else {
+        return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+    };
+    let Some(tss_ist3) = (unsafe { descriptor_read_u64(tss_base, 52) }) else {
+        return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+    };
+
+    let stack_tops = [tss_rsp0, tss_ist1, tss_ist2, tss_ist3];
+    let mut stack_bases = [0u64; 4];
+    let mut stack_index = 0usize;
+    while stack_index < stack_tops.len() {
+        let Some(top) = stack_tops.get(stack_index).copied() else {
+            return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        };
+        if top == 0 || top & (PAGE_SIZE - 1) != 0 {
+            return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        }
+        let Some(base) = top.checked_sub(BSP_TSS_STACK_BYTES) else {
+            return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        };
+        let Some(slot) = stack_bases.get_mut(stack_index) else {
+            return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        };
+        *slot = base;
+        stack_index += 1;
+    }
+
+    let mut first = 0usize;
+    while first < stack_bases.len() {
+        let mut second = first + 1;
+        while second < stack_bases.len() {
+            let Some(first_base) = stack_bases.get(first).copied() else {
+                return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+            };
+            let Some(second_base) = stack_bases.get(second).copied() else {
+                return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+            };
+            if descriptor_ranges_overlap(
+                first_base,
+                BSP_TSS_STACK_BYTES,
+                second_base,
+                BSP_TSS_STACK_BYTES,
+            ) {
+                return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+            }
+            second += 1;
+        }
+        first += 1;
+    }
+
+    stack_index = 0;
+    while stack_index < stack_bases.len() {
+        let Some(base) = stack_bases.get(stack_index).copied() else {
+            return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        };
+        let status = verify_range(
+            platform,
+            TransitionRangeRequest {
+                paging_info: target_paging,
+                table_resolver,
+                resolver_cookie,
+                virtual_base: base,
+                length: BSP_TSS_STACK_BYTES,
+                policy_flags: ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_NX,
+                cache_policy,
+            },
+        );
+        if status != 0 {
+            return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        }
+        stack_index += 1;
+    }
+
+    let mut vector = 0u64;
+    while vector < BSP_IDT_ENTRY_COUNT {
+        let Some(gate_offset) = vector.checked_mul(BSP_IDT_GATE_BYTES) else {
+            return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        };
+        let Some(gate_address) = idtr_base.checked_add(gate_offset) else {
+            return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        };
+        let Some(gate_selector) = (unsafe { descriptor_read_u16(gate_address, 2) }) else {
+            return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        };
+        let Some(ist) = (unsafe { descriptor_read_u8(gate_address, 4) }) else {
+            return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        };
+        let Some(attributes) = (unsafe { descriptor_read_u8(gate_address, 5) }) else {
+            return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        };
+        let Some(offset_low) = (unsafe { descriptor_read_u16(gate_address, 0) }) else {
+            return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        };
+        let Some(offset_middle) = (unsafe { descriptor_read_u16(gate_address, 6) }) else {
+            return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        };
+        let Some(offset_high) = (unsafe { descriptor_read_u32(gate_address, 8) }) else {
+            return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        };
+        let Some(reserved) = (unsafe { descriptor_read_u32(gate_address, 12) }) else {
+            return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        };
+        let expected_attributes = if vector == BSP_USER_SYSCALL_VECTOR {
+            BSP_IDT_USER_GATE_ATTR
+        } else {
+            BSP_IDT_INTERRUPT_GATE_ATTR
+        };
+        let expected_ist = match vector {
+            2 => 2,
+            8 => 1,
+            18 => 3,
+            _ => 0,
+        };
+        if gate_selector != BSP_KERNEL_CS_SELECTOR
+            || attributes != expected_attributes
+            || ist & 7 != expected_ist
+            || ist & !7 != 0
+            || reserved != 0
+        {
+            return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        }
+
+        let handler = u64::from(offset_low)
+            | (u64::from(offset_middle) << 16)
+            | (u64::from(offset_high) << 32);
+        if handler == 0 {
+            return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        }
+        let status = verify_range(
+            platform,
+            TransitionRangeRequest {
+                paging_info: target_paging,
+                table_resolver,
+                resolver_cookie,
+                virtual_base: handler,
+                length: 1,
+                policy_flags: ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_EXEC,
+                cache_policy,
+            },
+        );
+        if status != 0 {
+            return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        }
+        vector += 1;
+    }
+
+    0
+}
+
+/// Verify the live GDT, TSS/IST stacks and every IDT gate in the inactive root.
+///
+/// # Safety
+/// The build context, transition snapshot, descriptor tables, TSS and stack
+/// backing must remain resident and stable for the complete audit.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn address_space_build_verify_descriptor_state(
+    context: u64,
+    state: u64,
+) -> u32 {
+    let mut platform = NativeTransitionRangePlatform;
+    // SAFETY: Forwarded caller contract; the platform adapter only reads CPU
+    // descriptor registers, page-table translations and cache-policy state.
+    unsafe { verify_descriptor_state_inner(&mut platform, context, state) }
+}
+
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct FaultPathBounds {
+    isr_common: u64,
+    isr_common_end: u64,
+    kernel_exception_dispatch: u64,
+    kernel_exception_dispatch_end: u64,
+    arch_serial_write: u64,
+    arch_serial_write_end: u64,
+    exception_halt_message: u64,
+    exception_halt_message_end: u64,
+    exception_cs_diagnostic: u64,
+    exception_cs_diagnostic_end: u64,
+    nmi_exception_message: u64,
+    nmi_exception_message_end: u64,
+    mce_exception_message: u64,
+    mce_exception_message_end: u64,
+    double_fault_exception_message: u64,
+    double_fault_exception_message_end: u64,
+    double_fault_test_trigger: u64,
+    double_fault_test_trigger_end: u64,
+    fault_diagnostics_start: u64,
+    fault_diagnostics_end: u64,
+    serial_ready: u64,
+    serial_ready_end: u64,
+}
+
+#[cfg(not(test))]
+core::arch::global_asm!(
+    r#"
+    .intel_syntax noprefix
+    .section .text,"ax",@progbits
+    .global address_space_read_fault_path_bounds
+    .type address_space_read_fault_path_bounds,@function
+address_space_read_fault_path_bounds:
+    lea rax, [rip + isr_common]
+    mov [rdi], rax
+    lea rax, [rip + isr_common_end]
+    mov [rdi + 8], rax
+    lea rax, [rip + kernel_exception_dispatch]
+    mov [rdi + 16], rax
+    lea rax, [rip + kernel_exception_dispatch_end]
+    mov [rdi + 24], rax
+    lea rax, [rip + arch_serial_write]
+    mov [rdi + 32], rax
+    lea rax, [rip + arch_serial_write_end]
+    mov [rdi + 40], rax
+    lea rax, [rip + exception_halt_message]
+    mov [rdi + 48], rax
+    lea rax, [rip + exception_halt_message_end]
+    mov [rdi + 56], rax
+    lea rax, [rip + exception_cs_diagnostic]
+    mov [rdi + 64], rax
+    lea rax, [rip + exception_cs_diagnostic_end]
+    mov [rdi + 72], rax
+    lea rax, [rip + nmi_exception_message]
+    mov [rdi + 80], rax
+    lea rax, [rip + nmi_exception_message_end]
+    mov [rdi + 88], rax
+    lea rax, [rip + mce_exception_message]
+    mov [rdi + 96], rax
+    lea rax, [rip + mce_exception_message_end]
+    mov [rdi + 104], rax
+    lea rax, [rip + double_fault_exception_message]
+    mov [rdi + 112], rax
+    lea rax, [rip + double_fault_exception_message_end]
+    mov [rdi + 120], rax
+    lea rax, [rip + double_fault_test_trigger]
+    mov [rdi + 128], rax
+    lea rax, [rip + double_fault_test_trigger_end]
+    mov [rdi + 136], rax
+    lea rax, [rip + fault_diagnostics_start]
+    mov [rdi + 144], rax
+    lea rax, [rip + fault_diagnostics_end]
+    mov [rdi + 152], rax
+    lea rax, [rip + serial_ready]
+    mov [rdi + 160], rax
+    lea rax, [rip + serial_ready_end]
+    mov [rdi + 168], rax
+    ret
+    .size address_space_read_fault_path_bounds, .-address_space_read_fault_path_bounds
+"#
+);
+
+#[cfg(not(test))]
+unsafe extern "sysv64" {
+    fn address_space_read_fault_path_bounds(out: *mut FaultPathBounds);
+}
+
+fn fault_path_range_length(start: u64, end: u64) -> Option<u64> {
+    let length = end.checked_sub(start)?;
+    if start == 0 || length == 0 {
+        return None;
+    }
+    Some(length)
+}
+
+
+unsafe fn verify_fault_path_inner<P: TransitionDescriptorPlatform>(
+    platform: &mut P,
+    context_address: u64,
+    state_address: u64,
+    bounds: FaultPathBounds,
+) -> u32 {
+    if context_address == 0
+        || context_address & 7 != 0
+        || state_address == 0
+        || state_address & 7 != 0
+        || context_address.checked_add(core::mem::size_of::<AddressSpaceBuildContext>() as u64).is_none()
+        || state_address.checked_add(core::mem::size_of::<BspTransitionState>() as u64).is_none()
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    if platform.read_rflags() & (1 << 9) != 0 {
+        return ADDRESS_SPACE_BUILD_ERROR_CPU_MODE;
+    }
+
+    set_transition_stage(30);
+    let descriptor_status = unsafe {
+        verify_descriptor_state_inner(platform, context_address, state_address)
+    };
+    if descriptor_status != 0 {
+        return descriptor_status;
+    }
+    set_transition_stage(31);
+
+    // SAFETY: The descriptor verifier proved the referenced build, paging-space
+    // and direct-map records valid and stable for this call.
+    let context = unsafe {
+        core::ptr::read(context_address as *const AddressSpaceBuildContext)
+    };
+    if !transition_record_valid(
+        context.paging_space_context,
+        core::mem::size_of::<PagingSpaceContext>(),
+    ) || !transition_record_valid(
+        context.direct_map_context,
+        core::mem::size_of::<DirectMapInstallContext>(),
+    ) {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    let space_context = unsafe {
+        core::ptr::read(context.paging_space_context as *const PagingSpaceContext)
+    };
+    let direct_map = unsafe {
+        core::ptr::read(context.direct_map_context as *const DirectMapInstallContext)
+    };
+    if space_context.flags != PAGING_SPACE_CONTEXT_VALID
+        || space_context.reserved != 0
+        || space_context.table_resolver == 0
+        || direct_map.target_paging_info != space_context.target_paging_info
+        || !transition_record_valid(
+            direct_map.cache_policy_info,
+            core::mem::size_of::<CachePolicyInfo>(),
+        )
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+
+    let cache_policy = direct_map.cache_policy_info;
+    let requests = [
+        (bounds.isr_common, bounds.isr_common_end,
+            ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_EXEC),
+        (bounds.kernel_exception_dispatch, bounds.kernel_exception_dispatch_end,
+            ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_EXEC),
+        (bounds.arch_serial_write, bounds.arch_serial_write_end,
+            ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_EXEC),
+        (bounds.exception_halt_message, bounds.exception_halt_message_end,
+            ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_NX),
+        (bounds.exception_cs_diagnostic, bounds.exception_cs_diagnostic_end,
+            ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_NX),
+        (bounds.nmi_exception_message, bounds.nmi_exception_message_end,
+            ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_NX),
+        (bounds.mce_exception_message, bounds.mce_exception_message_end,
+            ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_NX),
+        (bounds.double_fault_exception_message, bounds.double_fault_exception_message_end,
+            ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_NX),
+        (bounds.double_fault_test_trigger, bounds.double_fault_test_trigger_end,
+            ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_EXEC),
+        (bounds.fault_diagnostics_start, bounds.fault_diagnostics_end,
+            ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_NX),
+        (bounds.serial_ready, bounds.serial_ready_end,
+            ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_NX),
+    ];
+
+    set_transition_stage(32);
+    for (start, end, policy_flags) in requests {
+        let Some(length) = fault_path_range_length(start, end) else {
+            return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+        };
+        let status = verify_range(
+            platform,
+            TransitionRangeRequest {
+                paging_info: space_context.target_paging_info,
+                table_resolver: space_context.table_resolver,
+                resolver_cookie: space_context.resolver_cookie,
+                virtual_base: start,
+                length,
+                policy_flags,
+                cache_policy,
+            },
+        );
+        if status != 0 {
+            return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        }
+    }
+
+    set_transition_stage(33);
+    0
+}
+
+/// Verify fatal exception dependencies and diagnostic storage in the candidate.
+///
+/// # Safety
+/// The build context, captured transition state and linker-backed code/data
+/// ranges must remain resident and stable for the duration of the audit.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn address_space_build_verify_fault_path(
+    context: u64,
+    state: u64,
+) -> u32 {
+    let mut platform = NativeTransitionRangePlatform;
+    let mut bounds = FaultPathBounds::default();
+    // SAFETY: The global-assembly accessor fills all 22 bound cells using
+    // RIP-relative LEA operations against linker-visible symbols.
+    unsafe { address_space_read_fault_path_bounds(&mut bounds) };
+    // SAFETY: Forwarded caller contract and stable linker-backed extents.
+    unsafe { verify_fault_path_inner(&mut platform, context, state, bounds) }
+}
+
+
+unsafe fn verify_boot_mappings_inner<P: TransitionRangePlatform>(
+    platform: &mut P,
+    context_address: u64,
+) -> u32 {
+    if context_address == 0
+        || context_address & 7 != 0
+        || context_address.checked_add(core::mem::size_of::<AddressSpaceBuildContext>() as u64).is_none()
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+
+    // SAFETY: The caller provides a readable aligned address-space build context.
+    let context = unsafe {
+        core::ptr::read(context_address as *const AddressSpaceBuildContext)
+    };
+    if context.flags != ADDRESS_SPACE_BUILD_CONTEXT_VALID || context.reserved != 0
+        || !transition_record_valid(
+            context.boot_map_context,
+            core::mem::size_of::<BootMapContextView>(),
+        )
+        || !transition_record_valid(
+            context.paging_space_context,
+            core::mem::size_of::<PagingSpaceContext>(),
+        )
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+
+    // SAFETY: Both nested records passed pointer alignment and extent validation.
+    let boot_map = unsafe {
+        core::ptr::read(context.boot_map_context as *const BootMapContextView)
+    };
+    let space_context = unsafe {
+        core::ptr::read(context.paging_space_context as *const PagingSpaceContext)
+    };
+    if boot_map.flags != 1
+        || boot_map.reserved != 0
+        || space_context.flags != PAGING_SPACE_CONTEXT_VALID
+        || space_context.reserved != 0
+        || space_context.table_resolver == 0
+        || boot_map.target_paging_info == 0
+        || boot_map.target_paging_info & 7 != 0
+        || boot_map.target_paging_info != space_context.target_paging_info
+        || !transition_record_valid(
+            boot_map.target_paging_info,
+            core::mem::size_of::<PagingInfo>(),
+        )
+        || !transition_record_valid(
+            boot_map.plan_info,
+            core::mem::size_of::<BootMapPlanView>(),
+        )
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+
+    // SAFETY: The plan record is aligned and fully inside its checked extent.
+    let plan = unsafe {
+        core::ptr::read(boot_map.plan_info as *const BootMapPlanView)
+    };
+    let range_count = plan.range_count;
+    if plan.flags & BOOT_MAP_FLAG_VALID == 0
+        || range_count == 0
+        || range_count > BOOT_MAP_MAX_RANGES
+        || range_count > plan.range_capacity
+        || range_count > boot_map.ranges_capacity
+        || plan.ranges_pointer == 0
+        || plan.ranges_pointer & 7 != 0
+        || plan.ranges_pointer != boot_map.ranges_pointer
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+
+    let Some(ranges_bytes) = u64::from(range_count).checked_mul(BOOT_MAP_RANGE_BYTES) else {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    };
+    if plan.ranges_pointer.checked_add(ranges_bytes).is_none() {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+
+    let mut range_index = 0u32;
+    while range_index < range_count {
+        let Some(offset) = u64::from(range_index).checked_mul(BOOT_MAP_RANGE_BYTES) else {
+            return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+        };
+        let Some(range_address) = plan.ranges_pointer.checked_add(offset) else {
+            return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+        };
+        if range_address.checked_add(BOOT_MAP_RANGE_BYTES).is_none() {
+            return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+        }
+        // SAFETY: The range array extent was checked and range_index is bounded
+        // by range_count, which is no greater than both declared capacities.
+        let range = unsafe {
+            core::ptr::read(range_address as *const BootMapRangeView)
+        };
+        let Some(end) = range.base.checked_add(range.length) else {
+            return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+        };
+        if range.length == 0
+            || range.base & (PAGE_SIZE - 1) != 0
+            || range.length & (PAGE_SIZE - 1) != 0
+            || range.map_flags & !PAGING_MAP_FLAG_MASK != 0
+            || range.map_flags & (PAGING_MAP_FLAG_USER | PAGING_MAP_FLAG_LARGE_2M) != 0
+        {
+            return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+        }
+
+        let mut virtual_page = range.base;
+        let mut physical_page = range.base;
+        while physical_page < end {
+            let mut result = PagingResult::default();
+            if platform.walk(
+                boot_map.target_paging_info,
+                virtual_page,
+                space_context.table_resolver,
+                space_context.resolver_cookie,
+                &mut result,
+            ) != 0
+            {
+                return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+            }
+
+            let effective_flags = result.effective_flags;
+            if result.physical_address != physical_page
+                || result.page_size != PAGE_SIZE
+                || effective_flags & PAGING_RESULT_PRESENT == 0
+                || effective_flags & PAGING_RESULT_USER != 0
+                || ((range.map_flags & PAGING_MAP_FLAG_WRITE != 0)
+                    != (effective_flags & PAGING_RESULT_WRITABLE != 0))
+                || ((range.map_flags & PAGING_MAP_FLAG_NX != 0)
+                    != (effective_flags & PAGING_RESULT_NO_EXECUTE != 0))
+            {
+                return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+            }
+
+            let expected_cache_bits =
+                (u64::from(range.map_flags & PAGING_MAP_FLAG_PWT != 0) << 3)
+                    | (u64::from(range.map_flags & PAGING_MAP_FLAG_PCD != 0) << 4);
+            if result.leaf_entry & 0x18 != expected_cache_bits
+                || result.leaf_entry & ((1 << 7) | (1 << 8)) != 0
+            {
+                return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+            }
+
+            let Some(next_virtual) = virtual_page.checked_add(PAGE_SIZE) else {
+                return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+            };
+            let Some(next_physical) = physical_page.checked_add(PAGE_SIZE) else {
+                return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+            };
+            virtual_page = next_virtual;
+            physical_page = next_physical;
+        }
+
+        range_index += 1;
+    }
+
+    0
+}
+
+/// Rewalk every boot-continuity identity range in the inactive candidate root.
+///
+/// # Safety
+/// The build and nested boot-map/paging-space records, range array, page-table
+/// resolver and candidate root must remain resident and stable during the call.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn address_space_build_verify_boot_mappings(
+    context_address: u64,
+) -> u32 {
+    let mut platform = NativeTransitionRangePlatform;
+    // SAFETY: Forwarded caller contract; this verifier only walks mappings and
+    // does not edit or activate the candidate root.
+    unsafe { verify_boot_mappings_inner(&mut platform, context_address) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    static TEST_TRANSITION_RANGE_LOCK: Mutex<()> = Mutex::new(());
+
+    #[derive(Clone, Copy)]
+    struct FakeTransitionRangePlatform {
+        interrupts_enabled: bool,
+        snapshot_status: u32,
+        walk_status: u32,
+        wb_status: u32,
+        result: PagingResult,
+        wrong_translation: bool,
+        snapshot_calls: u32,
+        walk_calls: u32,
+        wb_calls: u32,
+        last_wb_base: u64,
+        read_only_exec_address: Option<u64>,
+        space_pair_status: u32,
+        live_rflags: u64,
+        live_controls: TransitionControlRegisters,
+        fs_base_msr: u64,
+        gs_base_msr: u64,
+        kernel_gs_base_msr: u64,
+        space_pair_calls: u32,
+    }
+
+    impl FakeTransitionRangePlatform {
+        fn good() -> Self {
+            Self {
+                interrupts_enabled: false,
+                snapshot_status: 0,
+                walk_status: 0,
+                wb_status: 0,
+                result: PagingResult {
+                    physical_address: 0,
+                    page_size: PAGE_SIZE,
+                    leaf_entry: 1 | (1 << 1) | (1 << 63),
+                    effective_flags: PAGING_RESULT_PRESENT
+                        | PAGING_RESULT_WRITABLE
+                        | PAGING_RESULT_NO_EXECUTE,
+                },
+                wrong_translation: false,
+                snapshot_calls: 0,
+                walk_calls: 0,
+                wb_calls: 0,
+                last_wb_base: 0,
+                read_only_exec_address: None,
+                space_pair_status: 0,
+                live_rflags: 2,
+                live_controls: TransitionControlRegisters::default(),
+                fs_base_msr: 0,
+                gs_base_msr: 0,
+                kernel_gs_base_msr: 0,
+                space_pair_calls: 0,
+            }
+        }
+    }
+
+    impl TransitionRangePlatform for FakeTransitionRangePlatform {
+        fn interrupts_enabled(&self) -> bool {
+            self.interrupts_enabled
+        }
+
+        fn verify_live_cache_snapshot(&mut self, _cache_policy: u64) -> u32 {
+            self.snapshot_calls += 1;
+            self.snapshot_status
+        }
+
+        fn walk(
+            &mut self,
+            _paging_info: u64,
+            virtual_address: u64,
+            _table_resolver: u64,
+            _resolver_cookie: u64,
+            out_result: &mut PagingResult,
+        ) -> u32 {
+            self.walk_calls += 1;
+            if self.walk_status != 0 {
+                return self.walk_status;
+            }
+            let mut result = self.result;
+            result.physical_address = if self.wrong_translation {
+                virtual_address.wrapping_add(PAGE_SIZE)
+            } else {
+                virtual_address
+            };
+            if self.read_only_exec_address == Some(virtual_address) {
+                result.effective_flags = PAGING_RESULT_PRESENT;
+                result.leaf_entry = 1;
+            }
+            *out_result = result;
+            0
+        }
+
+        fn range_is_wb(&mut self, _cache_policy: u64, base: u64, _length: u64) -> u32 {
+            self.wb_calls += 1;
+            self.last_wb_base = base;
+            self.wb_status
+        }
+    }
+
+    impl TransitionCpuPlatform for FakeTransitionRangePlatform {
+        fn validate_space_pair(&mut self, _info: u64, _context: u64) -> u32 {
+            self.space_pair_calls += 1;
+            self.space_pair_status
+        }
+
+        fn read_rflags(&mut self) -> u64 {
+            self.live_rflags
+        }
+
+        fn read_control_registers(&mut self) -> TransitionControlRegisters {
+            self.live_controls
+        }
+
+        fn read_msr(&mut self, index: u32) -> u64 {
+            match index {
+                0xC000_0100 => self.fs_base_msr,
+                0xC000_0101 => self.gs_base_msr,
+                0xC000_0102 => self.kernel_gs_base_msr,
+                _ => 0,
+            }
+        }
+    }
+
+    fn request(base: u64, length: u64, policy_flags: u32) -> TransitionRangeRequest {
+        TransitionRangeRequest {
+            paging_info: 0x1000,
+            table_resolver: 0x2000,
+            resolver_cookie: 0,
+            virtual_base: base,
+            length,
+            policy_flags,
+            cache_policy: 0x3000,
+        }
+    }
+
+    fn stage() -> u32 {
+        // SAFETY: All unit tests hold TEST_TRANSITION_RANGE_LOCK.
+        unsafe { core::ptr::addr_of!(TEST_TRANSITION_RANGE_STAGE).read_volatile() }
+    }
+
+    fn valid_transition_state() -> BspTransitionState {
+        BspTransitionState {
+            flags: BSP_TRANSITION_STATE_FLAG_VALID,
+            rip: 0xA000,
+            rsp: 0xB000,
+            gdtr_limit: 55,
+            gdtr_base: 0x8000,
+            idtr_limit: 4095,
+            idtr_base: 0x9000,
+            tr_selector: 0x28,
+            cs_selector: 0x08,
+            ss_selector: 0x10,
+            ..BspTransitionState::default()
+        }
+    }
+
+    #[repr(align(8))]
+    struct AlignedTransitionState(BspTransitionState);
+
+    fn valid_cpu_transition_state() -> BspTransitionState {
+        BspTransitionState {
+            flags: BSP_TRANSITION_STATE_FLAG_VALID,
+            rflags: 2,
+            cr0: (1 << 0) | (1 << 16) | (1 << 31),
+            cr3: 0x2000,
+            cr4: (1 << 5) | (1 << 7),
+            efer: (1 << 8) | (1 << 10) | (1 << 11),
+            fs_base: 0xC000,
+            gs_base: 0,
+            kernel_gs_base: 0xD000,
+            ..BspTransitionState::default()
+        }
+    }
+
+    #[repr(align(8))]
+    struct AlignedCpuTransitionState(BspTransitionState);
+
+    #[test]
+    fn descriptor_state_verifier_checks_gdt_tss_ist_and_every_idt_gate() {
+        let _guard = TEST_TRANSITION_RANGE_LOCK.lock().unwrap();
+
+        let mut stack0 = TestStack([0; BSP_TSS_STACK_BYTES as usize]);
+        let mut stack1 = TestStack([0; BSP_TSS_STACK_BYTES as usize]);
+        let mut stack2 = TestStack([0; BSP_TSS_STACK_BYTES as usize]);
+        let mut stack3 = TestStack([0; BSP_TSS_STACK_BYTES as usize]);
+        let stack_top0 = stack0.0.as_mut_ptr() as u64 + BSP_TSS_STACK_BYTES;
+        let stack_top1 = stack1.0.as_mut_ptr() as u64 + BSP_TSS_STACK_BYTES;
+        let stack_top2 = stack2.0.as_mut_ptr() as u64 + BSP_TSS_STACK_BYTES;
+        let stack_top3 = stack3.0.as_mut_ptr() as u64 + BSP_TSS_STACK_BYTES;
+
+        let tss = AlignedTestTss(TestTss {
+            rsp0: stack_top0,
+            ist1: stack_top1,
+            ist2: stack_top2,
+            ist3: stack_top3,
+            io_map_base: BSP_TSS_SIZE as u16,
+            ..TestTss::default()
+        });
+        let tss_base = &tss.0 as *const TestTss as u64;
+        let base_low = tss_base as u16;
+        let base_middle = (tss_base >> 16) as u8;
+        let base_high = (tss_base >> 24) as u8;
+        let base_upper = (tss_base >> 32) as u32;
+        let tss_descriptor_low = u64::from(BSP_TSS_LIMIT)
+            | (u64::from(base_low) << 16)
+            | (u64::from(base_middle) << 32)
+            | (u64::from(BSP_GDT_TSS_ACCESS_BUSY) << 40)
+            | (u64::from(base_high) << 56);
+        let mut gdt = TestGdt([
+            0,
+            BSP_GDT_CODE_DESCRIPTOR,
+            BSP_GDT_DATA_DESCRIPTOR,
+            BSP_GDT_USER_DATA_DESCRIPTOR,
+            BSP_GDT_USER_CODE_DESCRIPTOR,
+            tss_descriptor_low,
+            u64::from(base_upper),
+        ]);
+        let mut idt = TestIdt([TestIdtGate::default(); BSP_IDT_ENTRY_COUNT as usize]);
+        let mut vector = 0usize;
+        while vector < BSP_IDT_ENTRY_COUNT as usize {
+            let ist = match vector {
+                2 => 2,
+                8 => 1,
+                18 => 3,
+                _ => 0,
+            };
+            let attributes = if vector as u64 == BSP_USER_SYSCALL_VECTOR {
+                BSP_IDT_USER_GATE_ATTR
+            } else {
+                BSP_IDT_INTERRUPT_GATE_ATTR
+            };
+            let gate = TestIdtGate {
+                offset_low: 0xA000,
+                selector: BSP_KERNEL_CS_SELECTOR,
+                ist,
+                attributes,
+                offset_middle: 0,
+                offset_high: 0,
+                reserved: 0,
+            };
+            let Some(slot) = idt.0.get_mut(vector) else {
+                panic!("IDT fixture index out of range");
+            };
+            *slot = gate;
+            vector += 1;
+        }
+
+        let gdtr_base = gdt.0.as_mut_ptr() as u64;
+        let idtr_base = idt.0.as_mut_ptr() as u64;
+        let cr0 = (1 << 0) | (1 << 16) | (1 << 31);
+        let cr4 = (1 << 5) | (1 << 7);
+        let efer = (1 << 8) | (1 << 10) | (1 << 11);
+        let active = PagingInfo {
+            flags: PAGING_FLAG_VALID
+                | PAGING_FLAG_NXE
+                | PAGING_FLAG_WRITE_PROTECT
+                | PAGING_FLAG_GLOBAL_PAGES,
+            cr0,
+            cr3_raw: 0x2000,
+            root_physical: 0x2000,
+            cr4,
+            efer,
+            physical_address_bits: 48,
+            virtual_address_bits: 48,
+            level_count: 4,
+            ..PagingInfo::default()
+        };
+        let mut target = PagingInfo {
+            cr3_raw: 0x1000,
+            root_physical: 0x1000,
+            ..active
+        };
+        let target_address = &mut target as *mut PagingInfo as u64;
+        let active_address = &active as *const PagingInfo as u64;
+        let space_info = PagingSpaceInfo {
+            flags: PAGING_SPACE_FLAG_VALID,
+            root_physical: target.root_physical,
+            generation: 1,
+            level_count: 4,
+            physical_address_bits: 48,
+            ..PagingSpaceInfo::default()
+        };
+        let space_context = PagingSpaceContext {
+            target_paging_info: target_address,
+            active_paging_info: active_address,
+            table_resolver: 0xC000,
+            resolver_cookie: 0xD000,
+            table_owner_validator: 0xE000,
+            table_owner_cookie: 0xF000,
+            target_validator: 0x10000,
+            target_cookie: 0x11000,
+            serialization_lock: 0x12000,
+            flags: PAGING_SPACE_CONTEXT_VALID,
+            ..PagingSpaceContext::default()
+        };
+        let mut cache_policy = CachePolicyInfo::default();
+        let direct_map = DirectMapInstallContext {
+            cache_policy_info: &mut cache_policy as *mut CachePolicyInfo as u64,
+            target_paging_info: target_address,
+            ..DirectMapInstallContext::default()
+        };
+        let boot_map = BootMapContextView {
+            target_paging_info: target_address,
+            flags: 1,
+            ..BootMapContextView::default()
+        };
+        let build_info = AddressSpaceBuildInfo {
+            flags: ADDRESS_SPACE_BUILD_FLAGS_COMPLETE,
+            root_physical: target.root_physical,
+            ..AddressSpaceBuildInfo::default()
+        };
+        let context = AlignedBuildContext(AddressSpaceBuildContext {
+            direct_map_context: &direct_map as *const DirectMapInstallContext as u64,
+            boot_map_context: &boot_map as *const BootMapContextView as u64,
+            build_info: &build_info as *const AddressSpaceBuildInfo as u64,
+            flags: ADDRESS_SPACE_BUILD_CONTEXT_VALID,
+            paging_space_info: &space_info as *const PagingSpaceInfo as u64,
+            paging_space_context: &space_context as *const PagingSpaceContext as u64,
+            ..AddressSpaceBuildContext::default()
+        });
+        let state = AlignedTransitionState(BspTransitionState {
+            flags: BSP_TRANSITION_STATE_FLAG_VALID,
+            rip: 0xA000,
+            rsp: stack_top0 - 8,
+            rflags: 2,
+            gdtr_limit: (BSP_GDT_BYTE_SIZE - 1) as u16,
+            gdtr_base,
+            idtr_limit: (BSP_IDT_BYTE_SIZE - 1) as u16,
+            idtr_base,
+            tr_selector: BSP_TSS_SELECTOR,
+            cs_selector: BSP_KERNEL_CS_SELECTOR,
+            ss_selector: BSP_KERNEL_DS_SELECTOR,
+            ds_selector: BSP_KERNEL_DS_SELECTOR,
+            es_selector: BSP_KERNEL_DS_SELECTOR,
+            ..BspTransitionState::default()
+        });
+        let context_address = &context.0 as *const AddressSpaceBuildContext as u64;
+        let state_address = &state.0 as *const BspTransitionState as u64;
+        let mut platform = FakeTransitionRangePlatform::good();
+        platform.read_only_exec_address = Some(0xA000);
+        platform.live_controls = TransitionControlRegisters {
+            cr0,
+            cr3: 0x2000,
+            cr4,
+            efer,
+        };
+        platform.descriptor_registers = LiveDescriptorRegisters {
+            gdtr_limit: (BSP_GDT_BYTE_SIZE - 1) as u16,
+            gdtr_base,
+            idtr_limit: (BSP_IDT_BYTE_SIZE - 1) as u16,
+            idtr_base,
+            tr_selector: BSP_TSS_SELECTOR,
+            cs_selector: BSP_KERNEL_CS_SELECTOR,
+            ss_selector: BSP_KERNEL_DS_SELECTOR,
+            ds_selector: BSP_KERNEL_DS_SELECTOR,
+            es_selector: BSP_KERNEL_DS_SELECTOR,
+            fs_selector: 0,
+            gs_selector: 0,
+        };
+
+        assert_eq!(
+            unsafe {
+                verify_descriptor_state_inner(
+                    &mut platform,
+                    context_address,
+                    state_address,
+                )
+            },
+            0
+        );
+        assert_eq!(platform.space_pair_calls, 1);
+        assert!(platform.walk_calls >= 260);
+        assert!(platform.wb_calls >= 260);
+
+        if let Some(gate) = idt.0.get_mut(3) {
+            gate.attributes = BSP_IDT_USER_GATE_ATTR;
+        }
+        assert_eq!(
+            unsafe {
+                verify_descriptor_state_inner(
+                    &mut platform,
+                    context_address,
+                    state_address,
+                )
+            },
+            ADDRESS_SPACE_BUILD_ERROR_VERIFY
+        );
+        if let Some(gate) = idt.0.get_mut(3) {
+            gate.attributes = BSP_IDT_INTERRUPT_GATE_ATTR;
+        }
+
+        platform.descriptor_registers.gdtr_base = gdtr_base + 8;
+        assert_eq!(
+            unsafe {
+                verify_descriptor_state_inner(
+                    &mut platform,
+                    context_address,
+                    state_address,
+                )
+            },
+            ADDRESS_SPACE_BUILD_ERROR_VERIFY
+        );
+    }
+
+    #[test]
+    fn cpu_state_verifier_reconciles_live_mode_msr_bases_and_candidate_mappings() {
+        let _guard = TEST_TRANSITION_RANGE_LOCK.lock().unwrap();
+        let cr0 = (1 << 0) | (1 << 16) | (1 << 31);
+        let cr4 = (1 << 5) | (1 << 7);
+        let efer = (1 << 8) | (1 << 10) | (1 << 11);
+        let active = PagingInfo {
+            flags: PAGING_FLAG_VALID
+                | PAGING_FLAG_NXE
+                | PAGING_FLAG_WRITE_PROTECT
+                | PAGING_FLAG_GLOBAL_PAGES,
+            cr0,
+            cr3_raw: 0x2000,
+            root_physical: 0x2000,
+            cr4,
+            efer,
+            physical_address_bits: 48,
+            virtual_address_bits: 48,
+            level_count: 4,
+            ..PagingInfo::default()
+        };
+        let target = PagingInfo {
+            cr3_raw: 0x1000,
+            root_physical: 0x1000,
+            ..active
+        };
+        let mut target_record = target;
+        let mut active_record = active;
+        let target_address = &mut target_record as *mut PagingInfo as u64;
+        let active_address = &active_record as *const PagingInfo as u64;
+        let space_info = PagingSpaceInfo {
+            flags: PAGING_SPACE_FLAG_VALID,
+            root_physical: target.root_physical,
+            generation: 1,
+            level_count: 4,
+            physical_address_bits: 48,
+            ..PagingSpaceInfo::default()
+        };
+        let mut space_context = PagingSpaceContext {
+            target_paging_info: target_address,
+            active_paging_info: active_address,
+            table_resolver: 0xC000,
+            resolver_cookie: 0xD000,
+            table_owner_validator: 0xE000,
+            table_owner_cookie: 0xF000,
+            target_validator: 0x10000,
+            target_cookie: 0x11000,
+            serialization_lock: 0x12000,
+            flags: PAGING_SPACE_CONTEXT_VALID,
+            ..PagingSpaceContext::default()
+        };
+        let mut cache_policy = CachePolicyInfo::default();
+        let direct_map = DirectMapInstallContext {
+            cache_policy_info: &mut cache_policy as *mut CachePolicyInfo as u64,
+            target_paging_info: target_address,
+            ..DirectMapInstallContext::default()
+        };
+        let boot_map = BootMapContextView {
+            target_paging_info: target_address,
+            flags: 1,
+            ..BootMapContextView::default()
+        };
+        let mut build_info = AddressSpaceBuildInfo {
+            flags: ADDRESS_SPACE_BUILD_FLAGS_COMPLETE,
+            root_physical: target.root_physical,
+            ..AddressSpaceBuildInfo::default()
+        };
+        let mut context = AddressSpaceBuildContext {
+            direct_map_context: &direct_map as *const DirectMapInstallContext as u64,
+            boot_map_context: &boot_map as *const BootMapContextView as u64,
+            build_info: &mut build_info as *mut AddressSpaceBuildInfo as u64,
+            flags: ADDRESS_SPACE_BUILD_CONTEXT_VALID,
+            paging_space_info: &space_info as *const PagingSpaceInfo as u64,
+            paging_space_context: &mut space_context as *mut PagingSpaceContext as u64,
+            ..AddressSpaceBuildContext::default()
+        };
+        let state = AlignedCpuTransitionState(valid_cpu_transition_state());
+        let context_address = &mut context as *mut AddressSpaceBuildContext as u64;
+        let state_address = &state.0 as *const BspTransitionState as u64;
+        let mut platform = FakeTransitionRangePlatform::good();
+        platform.live_controls = TransitionControlRegisters { cr0, cr3: 0x2000, cr4, efer };
+        platform.fs_base_msr = state.0.fs_base;
+        platform.kernel_gs_base_msr = state.0.kernel_gs_base;
+
+        assert_eq!(
+            unsafe { verify_cpu_state_inner(&mut platform, context_address, state_address) },
+            0
+        );
+        assert_eq!(platform.space_pair_calls, 1);
+        assert_eq!(platform.snapshot_calls, 3);
+        assert_eq!(platform.walk_calls, 2);
+        assert_eq!(platform.wb_calls, 2);
+        assert_eq!(platform.last_wb_base, 0xD000);
+
+        platform.space_pair_status = 1;
+        assert_eq!(
+            unsafe { verify_cpu_state_inner(&mut platform, context_address, state_address) },
+            ADDRESS_SPACE_BUILD_ERROR_STALE
+        );
+        platform.space_pair_status = 0;
+
+        platform.live_rflags |= 1 << 9;
+        assert_eq!(
+            unsafe { verify_cpu_state_inner(&mut platform, context_address, state_address) },
+            ADDRESS_SPACE_BUILD_ERROR_CPU_MODE
+        );
+        platform.live_rflags = 2;
+
+        platform.kernel_gs_base_msr = 0xE000;
+        assert_eq!(
+            unsafe { verify_cpu_state_inner(&mut platform, context_address, state_address) },
+            ADDRESS_SPACE_BUILD_ERROR_STALE
+        );
+        platform.kernel_gs_base_msr = 0xD000;
+
+        let bad_cr0 = state.0.cr0 & !(1 << 16);
+        active_record.cr0 = bad_cr0;
+        platform.live_controls.cr0 = bad_cr0;
+        let bad_mode = AlignedCpuTransitionState(BspTransitionState {
+            cr0: bad_cr0,
+            ..state.0
+        });
+        assert_eq!(
+            unsafe {
+                verify_cpu_state_inner(
+                    &mut platform,
+                    context_address,
+                    &bad_mode.0 as *const BspTransitionState as u64,
+                )
+            },
+            ADDRESS_SPACE_BUILD_ERROR_CPU_MODE
+        );
+        active_record.cr0 = cr0;
+        platform.live_controls.cr0 = cr0;
+
+        platform.wrong_translation = true;
+        assert_eq!(
+            unsafe { verify_cpu_state_inner(&mut platform, context_address, state_address) },
+            ADDRESS_SPACE_BUILD_ERROR_VERIFY
+        );
+    }
+
+    #[test]
+    fn transition_state_verifier_checks_snapshot_roots_and_four_required_ranges() {
+        let _guard = TEST_TRANSITION_RANGE_LOCK.lock().unwrap();
+        let mut target = PagingInfo {
+            flags: PAGING_FLAG_VALID,
+            root_physical: 0x1000,
+            ..PagingInfo::default()
+        };
+        let active = PagingInfo {
+            flags: PAGING_FLAG_VALID,
+            root_physical: 0x2000,
+            ..PagingInfo::default()
+        };
+        let target_address = &mut target as *mut PagingInfo as u64;
+        let active_address = &active as *const PagingInfo as u64;
+        let mut cache_policy = CachePolicyInfo::default();
+        let direct_map = DirectMapInstallContext {
+            cache_policy_info: &mut cache_policy as *mut CachePolicyInfo as u64,
+            target_paging_info: target_address,
+            ..DirectMapInstallContext::default()
+        };
+        let boot_map = BootMapContextView {
+            target_paging_info: target_address,
+            flags: 1,
+            ..BootMapContextView::default()
+        };
+        let mut space_context = PagingSpaceContext {
+            target_paging_info: target_address,
+            active_paging_info: active_address,
+            table_resolver: 0xC000,
+            resolver_cookie: 0xD000,
+            flags: PAGING_SPACE_CONTEXT_VALID,
+            ..PagingSpaceContext::default()
+        };
+        let mut build_info = AddressSpaceBuildInfo {
+            flags: ADDRESS_SPACE_BUILD_FLAGS_COMPLETE,
+            root_physical: target.root_physical,
+            ..AddressSpaceBuildInfo::default()
+        };
+        let mut context = AddressSpaceBuildContext {
+            direct_map_context: &direct_map as *const DirectMapInstallContext as u64,
+            boot_map_context: &boot_map as *const BootMapContextView as u64,
+            build_info: &mut build_info as *mut AddressSpaceBuildInfo as u64,
+            flags: ADDRESS_SPACE_BUILD_CONTEXT_VALID,
+            paging_space_context: &mut space_context as *mut PagingSpaceContext as u64,
+            ..AddressSpaceBuildContext::default()
+        };
+        let state = AlignedTransitionState(valid_transition_state());
+        let context_address = &mut context as *mut AddressSpaceBuildContext as u64;
+        let state_address = &state.0 as *const BspTransitionState as u64;
+        let mut platform = FakeTransitionRangePlatform::good();
+        platform.read_only_exec_address = Some(0xA000);
+
+        assert_eq!(
+            unsafe { verify_transition_state_inner(&mut platform, context_address, state_address) },
+            0
+        );
+        assert_eq!(platform.snapshot_calls, 5);
+        assert_eq!(platform.walk_calls, 4);
+        assert_eq!(platform.wb_calls, 4);
+        assert_eq!(platform.last_wb_base, 0x9000);
+        assert_eq!(stage(), 60);
+
+        let bad_state = AlignedTransitionState(BspTransitionState {
+            reserved: 1,
+            ..valid_transition_state()
+        });
+        assert_eq!(
+            unsafe {
+                verify_transition_state_inner(
+                    &mut platform,
+                    context_address,
+                    &bad_state.0 as *const BspTransitionState as u64,
+                )
+            },
+            ADDRESS_SPACE_BUILD_ERROR_INPUT
+        );
+
+        space_context.active_paging_info = target_address;
+        assert_eq!(
+            unsafe { verify_transition_state_inner(&mut platform, context_address, state_address) },
+            ADDRESS_SPACE_BUILD_ERROR_ACTIVE_ROOT
+        );
+        space_context.active_paging_info = active_address;
+
+        build_info.flags &= !ADDRESS_SPACE_BUILD_FLAG_LEDGER_OK;
+        assert_eq!(
+            unsafe { verify_transition_state_inner(&mut platform, context_address, state_address) },
+            ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE
+        );
+        build_info.flags = ADDRESS_SPACE_BUILD_FLAGS_COMPLETE;
+
+        platform.snapshot_status = 1;
+        assert_eq!(
+            unsafe { verify_transition_state_inner(&mut platform, context_address, state_address) },
+            ADDRESS_SPACE_BUILD_ERROR_VERIFY
+        );
+        platform.snapshot_status = 0;
+        platform.wrong_translation = true;
+        assert_eq!(
+            unsafe { verify_transition_state_inner(&mut platform, context_address, state_address) },
+            ADDRESS_SPACE_BUILD_ERROR_VERIFY
+        );
+    }
+
+    #[test]
+    fn fault_path_range_bounds_reject_empty_and_reversed_linker_extents() {
+        assert_eq!(fault_path_range_length(0x1000, 0x1010), Some(0x10));
+        assert_eq!(fault_path_range_length(0, 0x1000), None);
+        assert_eq!(fault_path_range_length(0x1000, 0x1000), None);
+        assert_eq!(fault_path_range_length(0x2000, 0x1000), None);
+    }
+
+    #[test]
+    fn boot_mapping_rewalk_checks_identity_permissions_cache_bits_and_bounds() {
+        let _guard = TEST_TRANSITION_RANGE_LOCK.lock().unwrap();
+        let paging = PagingInfo {
+            flags: PAGING_FLAG_VALID,
+            root_physical: 0x1000,
+            physical_address_bits: 48,
+            virtual_address_bits: 48,
+            level_count: 4,
+            ..PagingInfo::default()
+        };
+        let mut ranges = [
+            BootMapRangeView {
+                base: 0x4000,
+                length: PAGE_SIZE,
+                map_flags: 0,
+                owner_id: 1,
+            },
+            BootMapRangeView {
+                base: 0x5000,
+                length: PAGE_SIZE,
+                map_flags: PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX,
+                owner_id: 2,
+            },
+        ];
+        let mut plan = BootMapPlanView {
+            flags: BOOT_MAP_FLAG_VALID,
+            range_count: ranges.len() as u32,
+            range_capacity: ranges.len() as u32,
+            ranges_pointer: ranges.as_mut_ptr() as u64,
+            ..BootMapPlanView::default()
+        };
+        let mut boot_map = BootMapContextView {
+            target_paging_info: &paging as *const PagingInfo as u64,
+            plan_info: &mut plan as *mut BootMapPlanView as u64,
+            ranges_pointer: ranges.as_mut_ptr() as u64,
+            ranges_capacity: ranges.len() as u32,
+            flags: 1,
+            ..BootMapContextView::default()
+        };
+        let space_context = PagingSpaceContext {
+            target_paging_info: &paging as *const PagingInfo as u64,
+            active_paging_info: 0x2000,
+            table_resolver: 0x3000,
+            resolver_cookie: 0x4000,
+            flags: PAGING_SPACE_CONTEXT_VALID,
+            ..PagingSpaceContext::default()
+        };
+        let mut build_context = AddressSpaceBuildContext {
+            boot_map_context: &mut boot_map as *mut BootMapContextView as u64,
+            flags: ADDRESS_SPACE_BUILD_CONTEXT_VALID,
+            paging_space_context: &space_context as *const PagingSpaceContext as u64,
+            ..AddressSpaceBuildContext::default()
+        };
+        let context_address = &mut build_context as *mut AddressSpaceBuildContext as u64;
+        let mut platform = FakeTransitionRangePlatform::good();
+        platform.read_only_exec_address = Some(0x4000);
+
+        assert_eq!(
+            unsafe { verify_boot_mappings_inner(&mut platform, context_address) },
+            0
+        );
+        assert_eq!(platform.walk_calls, 2);
+
+        platform.walk_calls = 0;
+        ranges[0].map_flags = PAGING_MAP_FLAG_USER;
+        assert_eq!(
+            unsafe { verify_boot_mappings_inner(&mut platform, context_address) },
+            ADDRESS_SPACE_BUILD_ERROR_INPUT
+        );
+        assert_eq!(platform.walk_calls, 0);
+        ranges[0].map_flags = 0;
+
+        plan.ranges_pointer = 0x9000;
+        assert_eq!(
+            unsafe { verify_boot_mappings_inner(&mut platform, context_address) },
+            ADDRESS_SPACE_BUILD_ERROR_INPUT
+        );
+        plan.ranges_pointer = ranges.as_mut_ptr() as u64;
+
+        platform.walk_status = 1;
+        assert_eq!(
+            unsafe { verify_boot_mappings_inner(&mut platform, context_address) },
+            ADDRESS_SPACE_BUILD_ERROR_VERIFY
+        );
+        platform.walk_status = 0;
+
+        platform.wrong_translation = true;
+        assert_eq!(
+            unsafe { verify_boot_mappings_inner(&mut platform, context_address) },
+            ADDRESS_SPACE_BUILD_ERROR_VERIFY
+        );
+        platform.wrong_translation = false;
+
+        platform.result.page_size = LARGE_PAGE_SIZE_2M;
+        assert_eq!(
+            unsafe { verify_boot_mappings_inner(&mut platform, context_address) },
+            ADDRESS_SPACE_BUILD_ERROR_VERIFY
+        );
+    }
+
+    #[test]
+    fn range_verifier_rounds_outward_and_checks_each_wb_page() {
+        let _guard = TEST_TRANSITION_RANGE_LOCK.lock().unwrap();
+        let mut platform = FakeTransitionRangePlatform::good();
+        assert_eq!(
+            verify_range(
+                &mut platform,
+                request(
+                    0x4001,
+                    0x1FFF,
+                    ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_NX,
+                ),
+            ),
+            0
+        );
+        assert_eq!(platform.snapshot_calls, 1);
+        assert_eq!(platform.walk_calls, 2);
+        assert_eq!(platform.wb_calls, 2);
+        assert_eq!(platform.last_wb_base, 0x5000);
+        assert_eq!(stage(), 88);
+    }
+
+    #[test]
+    fn range_verifier_accepts_read_only_executable_and_approved_large_leaves() {
+        let _guard = TEST_TRANSITION_RANGE_LOCK.lock().unwrap();
+        let mut platform = FakeTransitionRangePlatform::good();
+        platform.result.effective_flags = PAGING_RESULT_PRESENT;
+        platform.result.leaf_entry = 1;
+        assert_eq!(
+            verify_range(
+                &mut platform,
+                request(
+                    0x8000,
+                    PAGE_SIZE,
+                    ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_EXEC,
+                ),
+            ),
+            0
+        );
+
+        platform.result.page_size = LARGE_PAGE_SIZE_2M;
+        platform.result.leaf_entry = 1 | (1 << 7);
+        assert_eq!(
+            verify_range(
+                &mut platform,
+                request(0xA00000, PAGE_SIZE, ADDRESS_SPACE_TRANSITION_MAP_ALLOW_LARGE),
+            ),
+            0
+        );
+
+        platform.result.page_size = LARGE_PAGE_SIZE_1G;
+        assert_eq!(
+            verify_range(
+                &mut platform,
+                request(0x40000000, PAGE_SIZE, ADDRESS_SPACE_TRANSITION_MAP_ALLOW_LARGE),
+            ),
+            0
+        );
+    }
+
+    #[test]
+    fn range_verifier_rejects_bad_context_and_conflicting_permission_requests() {
+        let _guard = TEST_TRANSITION_RANGE_LOCK.lock().unwrap();
+        let mut platform = FakeTransitionRangePlatform::good();
+        platform.interrupts_enabled = true;
+        assert_eq!(
+            verify_range(&mut platform, request(0x1000, PAGE_SIZE, 0)),
+            ADDRESS_SPACE_BUILD_ERROR_INPUT
+        );
+        platform.interrupts_enabled = false;
+
+        let mut bad = request(0x1000, PAGE_SIZE, 0);
+        bad.paging_info = 0;
+        assert_eq!(verify_range(&mut platform, bad), ADDRESS_SPACE_BUILD_ERROR_INPUT);
+        bad = request(0x1000, PAGE_SIZE, 0);
+        bad.paging_info |= 1;
+        assert_eq!(verify_range(&mut platform, bad), ADDRESS_SPACE_BUILD_ERROR_INPUT);
+        bad = request(0x1000, PAGE_SIZE, 0);
+        bad.table_resolver = 0;
+        assert_eq!(verify_range(&mut platform, bad), ADDRESS_SPACE_BUILD_ERROR_INPUT);
+        bad = request(0x1000, 0, 0);
+        assert_eq!(verify_range(&mut platform, bad), ADDRESS_SPACE_BUILD_ERROR_INPUT);
+        bad = request(0x1000, PAGE_SIZE, 1 << 8);
+        assert_eq!(verify_range(&mut platform, bad), ADDRESS_SPACE_BUILD_ERROR_INPUT);
+        bad = request(
+            0x1000,
+            PAGE_SIZE,
+            ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY,
+        );
+        assert_eq!(verify_range(&mut platform, bad), ADDRESS_SPACE_BUILD_ERROR_INPUT);
+        bad = request(
+            0x1000,
+            PAGE_SIZE,
+            ADDRESS_SPACE_TRANSITION_MAP_NX | ADDRESS_SPACE_TRANSITION_MAP_EXEC,
+        );
+        assert_eq!(verify_range(&mut platform, bad), ADDRESS_SPACE_BUILD_ERROR_INPUT);
+        bad = request(0x1000, PAGE_SIZE, 0);
+        bad.cache_policy = 0;
+        assert_eq!(verify_range(&mut platform, bad), ADDRESS_SPACE_BUILD_ERROR_INPUT);
+        bad.cache_policy = 0x3001;
+        assert_eq!(verify_range(&mut platform, bad), ADDRESS_SPACE_BUILD_ERROR_INPUT);
+    }
+
+    #[test]
+    fn range_verifier_rejects_overflow_walker_translation_permission_and_cache_failures() {
+        let _guard = TEST_TRANSITION_RANGE_LOCK.lock().unwrap();
+        let mut platform = FakeTransitionRangePlatform::good();
+        assert_eq!(
+            verify_range(&mut platform, request(u64::MAX - 0x7FF, PAGE_SIZE, 0)),
+            ADDRESS_SPACE_BUILD_ERROR_VERIFY
+        );
+
+        platform.snapshot_status = 1;
+        assert_eq!(
+            verify_range(&mut platform, request(0x1000, PAGE_SIZE, 0)),
+            ADDRESS_SPACE_BUILD_ERROR_VERIFY
+        );
+        assert_eq!(platform.walk_calls, 0);
+        platform.snapshot_status = 0;
+
+        platform.walk_status = 1;
+        assert_eq!(
+            verify_range(&mut platform, request(0x1000, PAGE_SIZE, 0)),
+            ADDRESS_SPACE_BUILD_ERROR_VERIFY
+        );
+        platform.walk_status = 0;
+
+        platform.wrong_translation = true;
+        assert_eq!(
+            verify_range(&mut platform, request(0x1000, PAGE_SIZE, 0)),
+            ADDRESS_SPACE_BUILD_ERROR_VERIFY
+        );
+        platform.wrong_translation = false;
+
+        platform.result.effective_flags |= PAGING_RESULT_USER;
+        assert_eq!(
+            verify_range(&mut platform, request(0x1000, PAGE_SIZE, 0)),
+            ADDRESS_SPACE_BUILD_ERROR_VERIFY
+        );
+        platform.result.effective_flags &= !PAGING_RESULT_USER;
+
+        platform.result.effective_flags = PAGING_RESULT_PRESENT;
+        assert_eq!(
+            verify_range(
+                &mut platform,
+                request(0x1000, PAGE_SIZE, ADDRESS_SPACE_TRANSITION_MAP_WRITE),
+            ),
+            ADDRESS_SPACE_BUILD_ERROR_VERIFY
+        );
+        platform.result.effective_flags =
+            PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE | PAGING_RESULT_NO_EXECUTE;
+
+        platform.result.page_size = LARGE_PAGE_SIZE_2M;
+        assert_eq!(
+            verify_range(&mut platform, request(0x200000, PAGE_SIZE, 0)),
+            ADDRESS_SPACE_BUILD_ERROR_VERIFY
+        );
+        platform.result.page_size = PAGE_SIZE;
+        platform.result.leaf_entry |= 1 << 7;
+        assert_eq!(
+            verify_range(&mut platform, request(0x1000, PAGE_SIZE, 0)),
+            ADDRESS_SPACE_BUILD_ERROR_VERIFY
+        );
+        platform.result.leaf_entry &= !(1 << 7);
+
+        platform.wb_status = 1;
+        assert_eq!(
+            verify_range(&mut platform, request(0x1000, PAGE_SIZE, 0)),
+            ADDRESS_SPACE_BUILD_ERROR_VERIFY
+        );
+        assert_eq!(platform.wb_calls > 0, true);
+    }
+}
