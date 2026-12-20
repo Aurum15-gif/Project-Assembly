@@ -5,6 +5,33 @@
 
 #![no_std]
 
+#[path = "../../src/fs/ext4_times.rs"]
+pub mod ext4_times;
+
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut ext4_namespace: ext4_times::AlignedNamespace =
+    ext4_times::AlignedNamespace([0; ext4_times::NAMESPACE_BYTES]);
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut ext4_snapshot_dirty_rows: [u8; ext4_times::MAX_NODES] =
+    [0; ext4_times::MAX_NODES];
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_snapshot_dirty: u8 = 0;
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_boot_epoch_seconds: u64 = 0;
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_tsc_hz: u64 = 0;
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_tsc_base: u64 = 0;
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_ext4_test_tsc: u64 = 0;
+
 #[path = "../../src/elf64/script.rs"]
 pub mod script;
 
