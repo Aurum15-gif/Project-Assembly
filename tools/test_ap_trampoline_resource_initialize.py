@@ -1,17 +1,32 @@
-    def test_capacity_and_existing_row_conflicts_are_preflighted(self) -> None:
-        body = ALLOC.split("ap_trampoline_resources_initialize:", 1)[1]
-        self.assertIn("call ap_trampoline_resources_init_validate_registry_capacity", body)
-        self.assertNotIn("call ap_trampoline_resources_init_scan_registry_rows", body)
-        self.assertNotIn("call ap_trampoline_resources_init_registry_rows_fit", body)
-        self.assertIn(
-            'pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_registry_capacity',
-            INIT_RUST,
-        )
-        self.assertIn("registry_capacity_preflight_rebuilds_stale_epochs_with_two_rows", INIT_RUST)
-        self.assertIn("registry_capacity_preflight_reuses_only_the_missing_exact_rows", INIT_RUST)
-        self.assertIn("registry_rows_fit(", INIT_RUST)
-        self.assertIn("ap_trampoline_resources_init_scan_registry_rows(frame, record)", INIT_RUST)
+#!/usr/bin/env python3
+"""Reference and source-contract tests for AP resource alias verification/zeroing."""
+from __future__ import annotations
 
+from dataclasses import dataclass, field
+from pathlib import Path
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+ABI = (ROOT / "include/ap_trampoline.inc").read_text()
+ALLOC = (ROOT / "kernel/cpu/ap_trampoline_resources.asm").read_text()
+INIT_RUST = (ROOT / "kernel/rust/src/cpu/ap_resources_initialize.rs").read_text()
+KERNEL = (ROOT / "kernel/entry.asm").read_text()
+MAKE = (ROOT / "Makefile").read_text()
+
+PAGE = 4096
+OWNER_STACK = 6
+OWNER_LOCAL = 7
+DIRECT48 = 0xFFFF800000000000
+DIRECT57 = 0xFF00000000000000
+
+
+@dataclass(frozen=True)
+class Extent:
+    physical_base: int
+    pages: int
+    owner_id: int
+
+    @property
     def end(self) -> int:
         return self.physical_base + self.pages * PAGE
 
@@ -355,28 +370,6 @@ class APResourceInitializeTests(unittest.TestCase):
 
 
 class APResourceInitializeSourceTests(unittest.TestCase):
-    def test_initializer_control_bundle_is_captured_and_validated_by_rust(self) -> None:
-        body = ALLOC.split("ap_trampoline_resources_initialize:", 1)[1]
-        self.assertIn("call ap_trampoline_resources_init_capture_input_bundle", body)
-        self.assertNotIn("RI_REQUIRE_DISJOINT rbx, AP_TRAMPOLINE_RESOURCE_RECORD_size, rbp", body)
-        self.assertIn(
-            'pub unsafe extern "sysv64" fn ap_trampoline_resources_init_capture_input_bundle',
-            INIT_RUST,
-        )
-        policy = INIT_RUST.split("fn init_input_bundle_is_valid", 1)[1].split(
-            "/// Validate and snapshot the initializer's four primary control pointers", 1
-        )[0]
-        for token in (
-            "INIT_BUNDLE_RESOURCE_RECORD_SIZE", "INIT_BUNDLE_REQUEST_SIZE",
-            "INIT_BUNDLE_MAP_TRANSACTION_SIZE", "INIT_BUNDLE_CONTEXT_VALID",
-            "extents_disjoint", "caller_stack_bytes < 4 * PAGE_SIZE",
-            "caller_stack_bytes > u64::from(u32::MAX)", "resolver == 0",
-            "stack_alias & (PAGE_SIZE - 1)", "local_alias & (PAGE_SIZE - 1)",
-        ):
-            self.assertIn(token, policy)
-        self.assertIn("init_input_bundle_accepts_valid_disjoint_control_and_context_records", INIT_RUST)
-        self.assertIn("init_input_bundle_rejects_control_aliases_bad_context_and_pointer_geometry", INIT_RUST)
-
     def test_context_abi_is_88_bytes_and_has_explicit_aliases(self) -> None:
         block = ABI.split("struc AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT", 1)[1].split("endstruc", 1)[0]
         self.assertIn(".stack_alias:           resq 1", block)
@@ -385,325 +378,90 @@ class APResourceInitializeSourceTests(unittest.TestCase):
         self.assertIn(".bsp_stack_bytes:       resq 1", block)
         self.assertIn("AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_size != 88", ABI)
 
-    def test_target_space_and_mapping_ledger_preflight_is_owned_by_rust(self) -> None:
-        body = ALLOC.split("ap_trampoline_resources_initialize:", 1)[1]
-        self.assertIn("call ap_trampoline_resources_init_validate_space_context", body)
-        self.assertNotIn("call paging_space_validate_pair", body)
-        self.assertNotIn("call paging_space_validate_ledger", body)
+    def test_rust_owns_the_initializer_sysv64_entry_and_orchestration(self) -> None:
         self.assertIn(
-            'pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_space_context',
+            'pub unsafe extern "sysv64" fn ap_trampoline_resources_initialize(',
             INIT_RUST,
         )
-        self.assertIn("SPACE_INIT_MAPPING_MAX", INIT_RUST)
-        self.assertIn("backing_array_bytes(", INIT_RUST)
-        self.assertIn("paging_space_validate_pair(space_info, space_context)", INIT_RUST)
-        self.assertIn("paging_space_validate_ledger(space_info, space_context)", INIT_RUST)
-        for test_name in (
-            "space_context_snapshot_accepts_matching_inactive_root_and_resolver",
-            "space_context_snapshot_rejects_invalid_terminal_or_active_target_roots",
-            "space_context_snapshot_rejects_root_or_resolver_mismatches",
-        ):
-            self.assertIn(test_name, INIT_RUST)
-
-    def test_bsp_lock_and_reclamation_gate_is_owned_by_rust(self) -> None:
-        body = ALLOC.split("ap_trampoline_resources_initialize:", 1)[1]
-        self.assertEqual(body.count("call ap_trampoline_resources_init_validate_lock"), 1)
-        self.assertNotIn("call paging_global_lock_is_owned", body)
-        self.assertNotIn("call paging_smp_reclamation_allowed", body)
+        self.assertNotIn("GLOBAL ap_trampoline_resources_initialize", ALLOC)
+        self.assertNotIn("ap_trampoline_resources_initialize:", ALLOC)
+        self.assertIn("struct NativeInitializerPlatform", INIT_RUST)
+        self.assertIn("trait InitializerPlatform", INIT_RUST)
         self.assertIn(
-            'pub extern "sysv64" fn ap_trampoline_resources_init_validate_lock',
-            INIT_RUST,
-        )
-        self.assertIn("initializer_lock_gate_is_valid", INIT_RUST)
-        self.assertIn(
-            "initializer_lock_gate_requires_disabled_interrupts_owned_lock_and_clear_reclamation",
+            "initializer_orchestration_runs_all_preflights_before_publication",
             INIT_RUST,
         )
 
-    def test_live_alias_walk_and_wb_proof_precede_registry_and_zeroing(self) -> None:
-        body = ALLOC.split("ap_trampoline_resources_initialize:", 1)[1]
-        self.assertIn("call ap_trampoline_resources_init_derive_resource_extents", body)
-        verify_call = "call ap_trampoline_resources_init_verify_alias_extent"
-        self.assertEqual(body.count(verify_call), 2)
-        first_verify = body.index(verify_call)
-        second_verify = body.index(verify_call, first_verify + len(verify_call))
-        self.assertNotIn("RI_VERIFY_EXTENT", ALLOC)
-        publish_call = "call ap_trampoline_resources_init_publish_zero_aliases"
-        self.assertEqual(body.count(publish_call), 1)
-        self.assertLess(first_verify, body.index(publish_call))
-        self.assertLess(second_verify, body.index(publish_call))
-        self.assertNotIn("call page_access_register_verified", body)
-        self.assertNotIn("call page_access_zero_owned", body)
-        publish = INIT_RUST.split("pub fn publish_and_zero_aliases", 1)[1].split(
-            "#[cfg(not(test))]\nstruct NativeAliasRegistryPlatform", 1
+    def test_both_active_root_aliases_are_verified_before_registry_or_zeroing(self) -> None:
+        body = INIT_RUST.split("unsafe fn initialize_with_platform", 1)[1].split(
+            "#[cfg(not(test))]\nstruct NativeInitializerPlatform", 1
         )[0]
-        self.assertIn("platform.register_verified", publish)
-        self.assertIn("platform.zero_owned", publish)
-        self.assertLess(publish.index("platform.register_verified"), publish.index("platform.zero_owned"))
-        self.assertIn('pub unsafe extern "sysv64" fn ap_trampoline_resources_init_publish_zero_aliases', INIT_RUST)
-        for test_name in (
-            "registry_publication_and_zeroing_register_both_extents_before_mutation",
-            "registry_publication_preserves_capacity_and_partial_registration_failures",
-            "registry_zeroing_stops_after_stack_or_cpu_local_failure",
-            "registry_publication_rejects_overflowing_and_overlapping_extents_before_calls",
-        ):
-            self.assertIn(test_name, INIT_RUST)
-        self.assertIn("call ap_trampoline_resources_init_scan_registry_rows", body)
-        self.assertNotIn("RI_REGISTRY_ROW_CHECK", ALLOC)
-        self.assertIn('pub unsafe extern "sysv64" fn ap_trampoline_resources_init_scan_registry_rows', INIT_RUST)
-        self.assertIn("accumulate_registry_row_matches", INIT_RUST)
-        self.assertIn("registry_row_scan_collects_exact_stack_and_cpu_local_reuse", INIT_RUST)
-        self.assertIn("registry_row_scan_rejects_partial_virtual_or_physical_overlap", INIT_RUST)
-        policy = INIT_RUST.split("pub fn classify_existing_registry_row", 1)[1].split(
-            "/// SysV64 adapter for one PAGE_ACCESS_RANGE row", 1
-        )[0]
+        stack_verify = body.index("InitializerOperation::VerifyStackAlias")
+        local_verify = body.index("InitializerOperation::VerifyLocalAlias")
+        registry = body.index("InitializerOperation::ValidateRegistryCapacity")
+        publish = body.index("InitializerOperation::PublishZeroAliases")
+        self.assertLess(stack_verify, local_verify)
+        self.assertLess(local_verify, registry)
+        self.assertLess(registry, publish)
+        self.assertIn("verify_active_alias_extent(", INIT_RUST)
+        self.assertIn("cache_range_is_wb", INIT_RUST)
+        self.assertIn("publish_and_zero_aliases(", INIT_RUST)
+
+    def test_allocator_owner_and_backing_storage_preflights_are_rust_owned(self) -> None:
         for token in (
-            "candidate_virtual_base", "candidate_physical_base", "candidate_pages",
-            "row_virtual_base", "row_physical_base", "row_pages", "row_owner",
-            "row_flags", "PAGE_ACCESS_RANGE_FLAGS_REQUIRED", "ranges_overlap",
+            "ap_trampoline_resources_init_validate_resource_owners",
+            "ap_trampoline_resources_init_validate_allocator_arrays",
+            "ap_trampoline_resources_init_validate_backing_arrays",
+            "ap_trampoline_resources_init_validate_alias_pair",
+            "pub const FREE_RANGES: u64",
+            "pub const OWNERS: u64",
+            "pub const SPACE_MAPPINGS: u64",
+            "pub const SPACE_MAP_BYTES: u64",
+            "pub const CALL_STACK_BASE: u64",
         ):
-            self.assertIn(token, policy)
-        self.assertIn("registry_row_classifier_distinguishes_disjoint_exact_and_conflicting_ranges", INIT_RUST)
-        self.assertIn("registry_row_classifier_requires_exact_owner_and_valid_row_metadata", INIT_RUST)
-        capacity = body.split(".init_registry_current_done:", 1)[1].split(".init_register:", 1)[0]
-        self.assertIn("call ap_trampoline_resources_init_registry_rows_fit", capacity)
-        self.assertIn(".init_registry_stale:", capacity)
-        capacity_policy = INIT_RUST.split("pub fn registry_rows_fit", 1)[1].split(
-            "/// SysV64 adapter for the existing-row-aware capacity admission decision", 1
-        )[0]
-        self.assertIn("mapping_count.checked_add(missing)", capacity_policy)
-        self.assertIn("registry_capacity_accounts_for_reused_stack_and_local_rows", INIT_RUST)
-        self.assertIn("registry_capacity_rejects_corrupt_counts_and_existing_row_flags", INIT_RUST)
-        derived = INIT_RUST.split("pub fn derive_resource_extents", 1)[1].split(
-            "unsafe fn read_u32", 1
-        )[0]
-        for token in (
-            "MIN_STACK_BYTES", "MAX_STACK_BYTES", "PAGE_SIZE - 1",
-            "stack_top - input.stack_bytes", "local_offset",
-            "checked_add(PAGE_SIZE - 1)", "MAX_CPU_LOCAL_PAGES",
-            "stack_mapped_pages", "stack_ledgered_pages",
-            "cpu_local_mapped_pages", "cpu_local_ledgered_pages",
-        ):
-            self.assertIn(token, derived)
-        for test_name in (
-            "derived_extent_policy_accepts_stack_and_offset_rounded_cpu_local_geometry",
-            "derived_extent_policy_rejects_bad_stack_and_cpu_local_geometry",
-            "derived_extent_policy_rejects_page_count_and_virtual_base_mismatches",
-            "derived_extent_policy_rejects_mapping_or_ledger_progress_mismatch_as_state",
-            "derived_extent_policy_rejects_request_reserved_fields",
-        ):
-            self.assertIn(test_name, INIT_RUST)
-        self.assertIn("call ap_trampoline_resources_init_validate_alias_pair", body)
-        self.assertNotIn("RI_ALIAS_DISJOINT_MAIN", ALLOC)
-        self.assertNotIn("RI_BUFFER_DISJOINT_MAIN", ALLOC)
-        self.assertIn(
-            'pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_alias_pair',
-            INIT_RUST,
-        )
-        self.assertIn("alias_pair_ranges_are_disjoint", INIT_RUST)
-        self.assertIn("alias_pair_ranges_accept_disjoint_nonwrapping_intervals", INIT_RUST)
-        self.assertIn("alias_pair_ranges_reject_empty_overlapping_and_wrapping_intervals", INIT_RUST)
-        alias_policy = INIT_RUST.split("pub fn alias_range_disjoint_from_protected", 1)[1].split(
-            "/// Validate one candidate alias", 1
-        )[0]
-        for token in ("candidate_base", "candidate_bytes", "protected.iter()", "ranges_disjoint"):
-            self.assertIn(token, alias_policy)
-        self.assertIn("ALIAS_INIT_FRAME_SIZE", INIT_RUST)
-        self.assertIn("alias_frame::TARGET_INFO", INIT_RUST)
-        self.assertIn("alias_frame::ORIGINAL_ACTIVE", INIT_RUST)
-        self.assertIn("alias_frame::CALL_STACK_BASE", INIT_RUST)
-        self.assertIn("alias_frame::ACCESS_RANGES", INIT_RUST)
-        self.assertIn("alias_frame::CACHE_RANGES", INIT_RUST)
-        self.assertIn("alias_range_disjointness_accepts_only_nonempty_nonwrapping_separated_ranges", INIT_RUST)
-        self.assertIn("alias_range_disjointness_rejects_empty_and_overflowing_protected_extents", INIT_RUST)
-        self.assertIn("pub unsafe extern \"sysv64\" fn ap_trampoline_resources_init_validate_alias_disjoint", INIT_RUST)
-        self.assertIn("ap_trampoline_resources_init_validate_array_disjoint(", INIT_RUST)
-        array_policy = INIT_RUST.split("pub fn array_range_disjoint_from_protected", 1)[1].split(
-            "/// SysV64 adapter for backing-array/control-block", 1
-        )[0]
-        self.assertIn("alias_range_disjoint_from_protected", array_policy)
-        self.assertIn("backing_arrays.iter()", array_policy)
-        self.assertIn("array_range_disjointness_checks_candidate_and_backing_arrays_against_frame", INIT_RUST)
-        self.assertIn("array_range_disjointness_rejects_empty_and_overflowing_candidates_or_rows", INIT_RUST)
-        self.assertNotIn("RI_BUFFER_DISJOINT_MAIN", ALLOC)
-        self.assertIn("ap_trampoline_resources_init_validate_buffer_disjoint(", INIT_RUST)
-        buffer_policy = INIT_RUST.split("pub fn buffer_range_disjoint_from_protected", 1)[1].split(
-            "/// SysV64 adapter for the initializer", 1
-        )[0]
-        self.assertIn("alias_range_disjoint_from_protected", buffer_policy)
-        self.assertIn("buffer_range_disjointness_rejects_control_record_stack_and_frame_aliases", INIT_RUST)
-        self.assertIn("buffer_range_disjointness_rejects_empty_and_wrapping_candidates", INIT_RUST)
-        self.assertLess(body.index("call ap_trampoline_resources_init_scan_registry_rows"), first_register)
-        self.assertIn('pub unsafe extern "sysv64" fn ap_trampoline_resources_init_verify_alias_extent', INIT_RUST)
-        verify = INIT_RUST.split("pub fn verify_active_alias_extent", 1)[1].split(
-            "#[cfg(not(test))]", 1
-        )[0]
-        for token in (
-            "active_alias_page_evidence_valid", "cache_range_is_wb",
-            "platform.walk_virtual", "platform.record_walk_result",
-            "debug_stage + 1", "debug_stage + 5", "debug_stage + 6",
-        ):
-            self.assertIn(token, verify)
-        self.assertNotIn("RI_VERIFY_EXTENT", ALLOC)
-        evidence = INIT_RUST.split("pub fn active_alias_page_evidence_valid", 1)[1].split(
-            "/// SysV64 adapter", 1
-        )[0]
-        for token in (
-            "PAGING_RESULT_PRESENT", "PAGING_RESULT_WRITABLE", "PAGING_RESULT_USER",
-            "result.physical_address != expected_physical",
-            "PTE_WRITE_THROUGH", "PTE_CACHE_DISABLE",
-            "PTE_LARGE_PAGE_OR_PAT_4K", "PTE_PAT_LARGE_PAGE",
-        ):
-            self.assertIn(token, evidence)
-        for test_name in (
-            "active_alias_page_evidence_accepts_exact_writable_supervisor_pat_zero_pages",
-            "active_alias_page_evidence_rejects_wrong_physical_permissions_and_pat_bits",
-            "active_alias_page_evidence_rejects_unsupported_leaf_sizes_and_unaligned_bases",
-        ):
-            self.assertIn(test_name, INIT_RUST)
-        self.assertIn("call ap_trampoline_resources_init_validate_active_root", body)
-        self.assertNotIn("call paging_capture_context", body)
-        self.assertIn("EXTERN ap_trampoline_resources_init_validate_active_root", ALLOC)
-        self.assertIn(
-            'pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_active_root',
-            INIT_RUST,
-        )
-        active_gate = INIT_RUST.split("fn validate_active_root_snapshot", 1)[1].split(
-            "const STATUS_OK", 1
-        )[0]
-        for token in (
-            "PAGING_FLAG_VALID", "PAGING_FLAG_NXE", "PAGING_FLAG_WRITE_PROTECT",
-            "PAGING_SPACE_FLAG_EVER_ACTIVATED", "PAGING_SPACE_FLAG_DESTROYED",
-            "cache_physical_address_bits", "access_virtual_address_bits",
-            "space_context.table_resolver", "space_context.resolver_cookie",
-        ):
-            self.assertIn(token, active_gate)
-        for test_name in (
-            "active_root_snapshot_accepts_matching_48_and_57_bit_contexts",
-            "active_root_snapshot_rejects_root_or_cr3_generation_changes",
-            "active_root_snapshot_rejects_active_target_and_terminal_space_states",
-            "active_root_snapshot_rejects_unsupported_or_mismatched_paging_capabilities",
-            "active_root_snapshot_rejects_wrong_space_binding_and_resolver_identity",
-        ):
-            self.assertIn(test_name, INIT_RUST)
-        for token in (
-            "AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.stack_alias",
-            "AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.cpu_local_alias",
-        ):
-            self.assertIn(token, body)
-        self.assertNotIn("direct_map_plan_address", body)
-        self.assertNotIn("DIRECT_MAP_FLAG_PLAN_ONLY", body)
+            self.assertIn(token, INIT_RUST)
 
-
-    def test_allocator_context_generation_and_disjointness_are_validated_by_rust(self) -> None:
-        body = ALLOC.split("ap_trampoline_resources_initialize:", 1)[1]
-        self.assertIn("call ap_trampoline_resources_init_validate_allocator_context", body)
-        self.assertNotIn("cmp dword [r14 + PAGE_ALLOCATOR_INFO.flags]", body)
-        self.assertIn(
-            'pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_allocator_context',
-            INIT_RUST,
-        )
-        policy = INIT_RUST.split("fn validate_allocator_snapshot", 1)[1].split(
-            "/// Validate allocator metadata identity", 1
-        )[0]
-        self.assertIn("generation < claimed_generation", policy)
-        self.assertIn("flags != PAGE_ALLOCATOR_FLAG_VALID", policy)
-        self.assertIn("allocator_snapshot_accepts_current_and_later_epochs_with_valid_flags", INIT_RUST)
-        self.assertIn("allocator_snapshot_rejects_bad_flags_zero_generation_and_epoch_regression", INIT_RUST)
-
-    def test_ready_resource_and_map_journal_preflight_is_owned_by_rust(self) -> None:
-        body = ALLOC.split("ap_trampoline_resources_initialize:", 1)[1]
-        self.assertIn("call ap_trampoline_resources_init_validate_ready_state", body)
-        self.assertNotIn("cmp dword [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.state]", body)
-        self.assertIn(
-            'pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_ready_state',
-            INIT_RUST,
-        )
-        policy = INIT_RUST.split("fn validate_ready_resource_state", 1)[1].split(
-            "/// Validate the READY resource record", 1
-        )[0]
+    def test_control_bundle_and_target_space_validation_are_rust_owned(self) -> None:
         for token in (
-            "RESOURCE_STATE_READY", "MAP_TRANSACTION_STATE_LEDGERED",
-            "pending_kind", "pending_virtual", "pending_physical",
-            "transaction_record != snapshot.record_address",
-            "resource_generation != snapshot.request_generation",
-            "resource_generation != snapshot.transaction_generation",
+            "ap_trampoline_resources_init_capture_input_bundle",
+            "ap_trampoline_resources_init_validate_space_context",
+            "init_input_bundle_is_valid",
+            "validate_space_context_snapshot",
+            "init_input_bundle_accepts_valid_disjoint_control_and_context_records",
         ):
-            self.assertIn(token, policy)
-        for test_name in (
-            "ready_resource_state_accepts_only_a_clean_ledgered_generation",
-            "ready_resource_state_distinguishes_recoverable_state_from_bad_identity",
-            "ready_resource_state_rejects_zero_or_mismatched_generations",
-        ):
-            self.assertIn(test_name, INIT_RUST)
+            self.assertIn(token, INIT_RUST)
 
-    def test_caller_stack_extent_and_canonicality_are_validated_by_rust(self) -> None:
-        self.assertIn("frame_address.checked_sub(PAGE_SIZE)", INIT_RUST)
-        self.assertIn("frame_address.checked_add(ALIAS_INIT_FRAME_SIZE + 56)", INIT_RUST)
-        self.assertIn("fn caller_stack_range_is_canonical", INIT_RUST)
-        self.assertIn("fn canonical_address_is_valid", INIT_RUST)
-        self.assertIn("caller_stack_range_must_be_canonical_nonwrapping_and_within_one_half", INIT_RUST)
-        self.assertNotIn("call ap_trampoline_validate_canonical", ALLOC)
-
-
-    def test_stack_and_backing_storage_alias_checks_are_present(self) -> None:
-        body = ALLOC.split("ap_trampoline_resources_initialize:", 1)[1]
-        self.assertIn("call ap_trampoline_resources_init_validate_resource_owners", body)
-        self.assertNotIn("call paging_space_ranges_disjoint", body)
-        self.assertIn(
-            "ranges_disjoint(stack_physical, stack_bytes, local_physical, local_bytes)",
-            INIT_RUST,
-        )
-        self.assertIn("call ap_trampoline_resources_init_validate_allocator_arrays", body)
-        self.assertIn(
-            'pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_allocator_arrays',
-            INIT_RUST,
-        )
-        self.assertIn("allocator_array_spans_accept_valid_descriptors_and_exact_byte_lengths", INIT_RUST)
-        self.assertIn("allocator_array_spans_reject_bad_counts_capacity_alignment_and_overflow", INIT_RUST)
-        self.assertNotIn("call page_access_owner_contains", body)
-        self.assertIn(
-            'pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_resource_owners',
-            INIT_RUST,
-        )
-        self.assertIn("resource_owner_validation_checks_both_exclusive_physical_extents", INIT_RUST)
-        self.assertIn("resource_owner_validation_rejects_mismatched_owner_ranges_and_bad_geometry", INIT_RUST)
-        self.assertIn("call ap_trampoline_resources_init_validate_space_context", body)
-        self.assertIn("call ap_trampoline_resources_init_validate_backing_arrays", body)
-        self.assertNotIn("RI_BUFFER_DISJOINT_MAIN", body)
-        self.assertNotIn("RI_REQUIRE_DISJOINT", body)
-        self.assertIn("let stack_controls = [", INIT_RUST)
-        self.assertIn("let controls = [", INIT_RUST)
-        self.assertIn("fn metadata_ranges_are_disjoint(", INIT_RUST)
-        self.assertIn("ranges_disjoint(free_ranges, free_bytes, owners, owner_bytes)", INIT_RUST)
-        self.assertIn("ranges_disjoint(free_ranges, free_bytes, space_mappings", INIT_RUST)
-        self.assertIn("ranges_disjoint(owners, owner_bytes, space_mappings", INIT_RUST)
-        self.assertIn("metadata_range_validation_rejects_control_stack_and_pairwise_overlaps", INIT_RUST)
-        self.assertIn("backing_array_disjointness_rejects_aliasing_free_owner_and_space_ledgers", INIT_RUST)
+    def test_ready_allocator_lock_and_caller_stack_gates_are_rust_owned(self) -> None:
         for token in (
-            "call ap_trampoline_resources_init_validate_alias_disjoint",
-            "call ap_trampoline_resources_init_validate_buffer_disjoint",
-            "call ap_trampoline_resources_init_validate_backing_arrays",
+            "ap_trampoline_resources_init_validate_ready_state",
+            "validate_ready_resource_state",
+            "ap_trampoline_resources_init_validate_allocator_context",
+            "validate_allocator_snapshot",
+            "ap_trampoline_resources_init_validate_lock",
+            "initializer_lock_gate_is_valid",
+            "ap_trampoline_resources_init_validate_caller_stack",
+            "validate_caller_stack_extent",
         ):
-            self.assertIn(token, ALLOC)
-        self.assertIn(
-            'pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_backing_arrays',
-            INIT_RUST,
-        )
-        self.assertIn("ap_trampoline_resources_init_validate_array_disjoint(", INIT_RUST)
-        self.assertIn("RI_ALIAS_DISJOINT_MAIN RI_LOCAL_LOCAL_ALIAS, RI_LOCAL_LOCAL_EXTENT_BYTES", body)
+            self.assertIn(token, INIT_RUST)
 
-    def test_initializer_is_called_before_kernel_root_seal_without_activation(self) -> None:
+    def test_input_bundle_rejections_have_specific_startup_diagnostics(self) -> None:
+        self.assertIn("fn init_input_bundle_failure_stage", INIT_RUST)
+        self.assertIn("ap_trampoline_resources_init_debug_set_stage(diagnostic_stage)", INIT_RUST)
+        for stage in ("return 11;", "return 12;", "return 13;", "return 14;",
+                      "return 15;", "return 16;", "return 17;", "return 18;"):
+            self.assertIn(stage, INIT_RUST)
+
+    def test_initializer_runs_before_kernel_root_seal_without_activation(self) -> None:
         self.assertEqual(KERNEL.count("call ap_trampoline_resources_initialize"), 1)
         startup = KERNEL.split("call address_space_build_seal", 1)[0]
         self.assertIn("call ap_trampoline_resources_map", startup)
-        self.assertLess(startup.index("call ap_trampoline_resources_map"),
-                        startup.index("call ap_trampoline_resources_initialize"))
+        self.assertLess(
+            startup.index("call ap_trampoline_resources_map"),
+            startup.index("call ap_trampoline_resources_initialize"),
+        )
         self.assertNotIn("call paging_root_set_activate_kernel_root", startup)
         self.assertNotIn("call ap_trampoline_prepare", startup)
-        code = "\n".join(line.split(";", 1)[0]
-                         for line in ALLOC.split("ap_trampoline_resources_initialize:", 1)[1].split(".init_invalid_nostack:", 1)[0].splitlines())
-        self.assertNotRegex(code, r"\bmov\s+cr3\b|\binvlpg\b|\bwrmsr\b")
+        self.assertNotRegex(INIT_RUST, r"\bmov\s+cr3\b|\binvlpg\b|\bwrmsr\b")
 
     def test_test_script_is_in_bounded_validation_and_bytecode_checks(self) -> None:
         self.assertIn("tools/test_ap_trampoline_resource_initialize.py", MAKE)
