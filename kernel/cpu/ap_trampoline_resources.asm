@@ -97,6 +97,7 @@ EXTERN ap_trampoline_resources_init_scan_registry_rows
 EXTERN ap_trampoline_resources_init_registry_rows_fit
 EXTERN ap_trampoline_resources_init_derive_resource_extents
 EXTERN ap_trampoline_resources_init_validate_ready_state
+EXTERN ap_trampoline_resources_init_capture_input_bundle
 EXTERN ap_trampoline_resources_init_validate_allocator_context
 EXTERN ap_trampoline_resources_init_validate_resource_owners
 EXTERN ap_trampoline_resources_init_validate_allocator_arrays
@@ -264,94 +265,16 @@ ap_trampoline_resources_initialize:
     mov r12, rdx                    ; map transaction
     mov r13, rcx                    ; initialization context
 
-    ; Validate main-object extents, overflow, and pairwise separation.
-    mov rax, rbx
-    add rax, AP_TRAMPOLINE_RESOURCE_RECORD_size
-    jc .init_invalid
-    mov [rsp + RI_LOCAL_RECORD_END], rax
-    mov rax, rbp
-    add rax, AP_TRAMPOLINE_REQUEST_size
-    jc .init_invalid
-    mov [rsp + RI_LOCAL_REQUEST_END], rax
-    mov rax, r12
-    add rax, AP_TRAMPOLINE_MAP_TRANSACTION_size
-    jc .init_invalid
-    mov [rsp + RI_LOCAL_TXN_END], rax
-    mov rax, r13
-    add rax, AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_size
-    jc .init_invalid
-    mov [rsp + RI_LOCAL_CONTEXT_END], rax
-    RI_REQUIRE_DISJOINT rbx, AP_TRAMPOLINE_RESOURCE_RECORD_size, rbp, AP_TRAMPOLINE_REQUEST_size, .init_invalid
-    RI_REQUIRE_DISJOINT rbx, AP_TRAMPOLINE_RESOURCE_RECORD_size, r12, AP_TRAMPOLINE_MAP_TRANSACTION_size, .init_invalid
-    RI_REQUIRE_DISJOINT rbx, AP_TRAMPOLINE_RESOURCE_RECORD_size, r13, AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_size, .init_invalid
-    RI_REQUIRE_DISJOINT rbp, AP_TRAMPOLINE_REQUEST_size, r12, AP_TRAMPOLINE_MAP_TRANSACTION_size, .init_invalid
-    RI_REQUIRE_DISJOINT rbp, AP_TRAMPOLINE_REQUEST_size, r13, AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_size, .init_invalid
-    RI_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_MAP_TRANSACTION_size, r13, AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_size, .init_invalid
-
-    cmp dword [r13 + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.flags], AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_VALID
-    jne .init_invalid
-    cmp dword [r13 + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.reserved], 0
-    jne .init_invalid
-
-    mov rax, [r13 + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.active_paging_info]
-    test rax, rax
-    jz .init_invalid
-    test rax, 7
+    ; Rust validates all control records and captures the caller-supplied
+    ; paging/cache/access pointers, aliases, resolver and BSP call-stack span.
+    mov rdi, rsp
+    mov rsi, rbx
+    mov rdx, rbp
+    mov rcx, r12
+    mov r8, r13
+    call ap_trampoline_resources_init_capture_input_bundle
+    test eax, eax
     jnz .init_invalid
-    mov [rsp + RI_LOCAL_ACTIVE_INFO], rax
-    add rax, PAGING_INFO_size
-    jc .init_invalid
-    mov rax, [r13 + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.cpu_info]
-    test rax, rax
-    jz .init_invalid
-    test rax, 7
-    jnz .init_invalid
-    mov [rsp + RI_LOCAL_CPU_INFO], rax
-    add rax, CPU_INFO_size
-    jc .init_invalid
-    mov rax, [r13 + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.cache_policy_info]
-    test rax, rax
-    jz .init_invalid
-    test rax, 7
-    jnz .init_invalid
-    mov [rsp + RI_LOCAL_CACHE_INFO], rax
-    add rax, CACHE_POLICY_INFO_size
-    jc .init_invalid
-    mov rax, [r13 + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.page_access_info]
-    test rax, rax
-    jz .init_invalid
-    test rax, 7
-    jnz .init_invalid
-    mov [rsp + RI_LOCAL_ACCESS_INFO], rax
-    add rax, PAGE_ACCESS_INFO_size
-    jc .init_invalid
-    mov rax, [r13 + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.table_resolver]
-    test rax, rax
-    jz .init_invalid
-    mov [rsp + RI_LOCAL_RESOLVER], rax
-    mov rax, [r13 + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.resolver_cookie]
-    mov [rsp + RI_LOCAL_RESOLVER_COOKIE], rax
-    mov rax, [r13 + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.stack_alias]
-    test rax, rax
-    jz .init_invalid
-    test rax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
-    jnz .init_invalid
-    mov [rsp + RI_LOCAL_STACK_ALIAS], rax
-    mov rax, [r13 + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.cpu_local_alias]
-    test rax, rax
-    jz .init_invalid
-    test rax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
-    jnz .init_invalid
-    mov [rsp + RI_LOCAL_LOCAL_ALIAS], rax
-    mov rax, [r13 + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.bsp_stack_base]
-    mov [rsp + RI_LOCAL_CALL_STACK_BASE], rax
-    mov rdx, [r13 + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.bsp_stack_bytes]
-    mov [rsp + RI_LOCAL_CALL_STACK_BYTES], rdx
-    add rax, rdx
-    jc .init_invalid
-    mov [rsp + RI_LOCAL_CALL_STACK_END], rax
-    RI_REQUIRE_DISJOINT r13, AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_size, [rsp + RI_LOCAL_CALL_STACK_BASE], [rsp + RI_LOCAL_CALL_STACK_BYTES], .init_invalid
-    mov dword [rel ap_trampoline_resources_init_debug_stage], 10
 
     ; Every metadata object is separate from the control records and from the
     ; other metadata objects. The active paging record is output scratch.

@@ -38,6 +38,14 @@ mutation lock as the BSP, and have no pending SMP reclamation barrier. The
 allocator generation and AP owner records must remain stable throughout the
 operation. The target paging root must differ from the captured active root.
 
+## Input bundle
+
+Rust validates the four primary control records as complete, aligned,
+pairwise-disjoint extents and snapshots the context's active paging, CPU,
+resolver/cookie, cache, page-access, stack alias, CPU-local alias, valid/reserved
+flags and BSP call-stack bounds into its checked initializer frame. The
+context is exactly 88 bytes.
+
 ## Resource-state preflight
 
 Rust validates the AP resource record as READY with its exact valid

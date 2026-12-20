@@ -370,6 +370,28 @@ class APResourceInitializeTests(unittest.TestCase):
 
 
 class APResourceInitializeSourceTests(unittest.TestCase):
+    def test_initializer_control_bundle_is_captured_and_validated_by_rust(self) -> None:
+        body = ALLOC.split("ap_trampoline_resources_initialize:", 1)[1]
+        self.assertIn("call ap_trampoline_resources_init_capture_input_bundle", body)
+        self.assertNotIn("RI_REQUIRE_DISJOINT rbx, AP_TRAMPOLINE_RESOURCE_RECORD_size, rbp", body)
+        self.assertIn(
+            'pub unsafe extern "sysv64" fn ap_trampoline_resources_init_capture_input_bundle',
+            INIT_RUST,
+        )
+        policy = INIT_RUST.split("fn init_input_bundle_is_valid", 1)[1].split(
+            "/// Validate and snapshot the initializer's four primary control pointers", 1
+        )[0]
+        for token in (
+            "INIT_BUNDLE_RESOURCE_RECORD_SIZE", "INIT_BUNDLE_REQUEST_SIZE",
+            "INIT_BUNDLE_MAP_TRANSACTION_SIZE", "INIT_BUNDLE_CONTEXT_VALID",
+            "extents_disjoint", "caller_stack_bytes < 4 * PAGE_SIZE",
+            "caller_stack_bytes > u64::from(u32::MAX)", "resolver == 0",
+            "stack_alias & (PAGE_SIZE - 1)", "local_alias & (PAGE_SIZE - 1)",
+        ):
+            self.assertIn(token, policy)
+        self.assertIn("init_input_bundle_accepts_valid_disjoint_control_and_context_records", INIT_RUST)
+        self.assertIn("init_input_bundle_rejects_control_aliases_bad_context_and_pointer_geometry", INIT_RUST)
+
     def test_context_abi_is_88_bytes_and_has_explicit_aliases(self) -> None:
         block = ABI.split("struc AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT", 1)[1].split("endstruc", 1)[0]
         self.assertIn(".stack_alias:           resq 1", block)

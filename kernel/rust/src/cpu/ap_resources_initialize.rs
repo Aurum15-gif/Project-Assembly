@@ -772,6 +772,143 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_ready_state(
     validate_ready_resource_state(&snapshot)
 }
 
+const INIT_BUNDLE_RESOURCE_RECORD_SIZE: u64 = 96;
+const INIT_BUNDLE_REQUEST_SIZE: u64 = 128;
+const INIT_BUNDLE_MAP_TRANSACTION_SIZE: u64 = 136;
+const INIT_BUNDLE_CONTEXT_SIZE: u64 = 88;
+const INIT_BUNDLE_CONTEXT_VALID: u32 = 1;
+
+#[derive(Clone, Copy)]
+struct InitInputBundle {
+    record: u64,
+    request: u64,
+    transaction: u64,
+    context: u64,
+    context_flags: u32,
+    context_reserved: u32,
+    active_info: u64,
+    cpu_info: u64,
+    resolver: u64,
+    cache_info: u64,
+    access_info: u64,
+    stack_alias: u64,
+    local_alias: u64,
+    caller_stack_base: u64,
+    caller_stack_bytes: u64,
+}
+
+/// Validate the main control bundle and copy its trusted pointer values only
+/// after all fixed extents, alignments, overflow and pairwise ranges pass.
+fn init_input_bundle_is_valid(bundle: &InitInputBundle) -> bool {
+    if !valid_extent(bundle.record, INIT_BUNDLE_RESOURCE_RECORD_SIZE, 16)
+        || !valid_extent(bundle.request, INIT_BUNDLE_REQUEST_SIZE, 16)
+        || !valid_extent(bundle.transaction, INIT_BUNDLE_MAP_TRANSACTION_SIZE, 16)
+        || !valid_extent(bundle.context, INIT_BUNDLE_CONTEXT_SIZE, 16)
+        || !extents_disjoint(bundle.record, INIT_BUNDLE_RESOURCE_RECORD_SIZE, bundle.request, INIT_BUNDLE_REQUEST_SIZE)
+        || !extents_disjoint(bundle.record, INIT_BUNDLE_RESOURCE_RECORD_SIZE, bundle.transaction, INIT_BUNDLE_MAP_TRANSACTION_SIZE)
+        || !extents_disjoint(bundle.record, INIT_BUNDLE_RESOURCE_RECORD_SIZE, bundle.context, INIT_BUNDLE_CONTEXT_SIZE)
+        || !extents_disjoint(bundle.request, INIT_BUNDLE_REQUEST_SIZE, bundle.transaction, INIT_BUNDLE_MAP_TRANSACTION_SIZE)
+        || !extents_disjoint(bundle.request, INIT_BUNDLE_REQUEST_SIZE, bundle.context, INIT_BUNDLE_CONTEXT_SIZE)
+        || !extents_disjoint(bundle.transaction, INIT_BUNDLE_MAP_TRANSACTION_SIZE, bundle.context, INIT_BUNDLE_CONTEXT_SIZE)
+        || bundle.context_flags != INIT_BUNDLE_CONTEXT_VALID
+        || bundle.context_reserved != 0
+        || !valid_extent(bundle.active_info, INIT_PAGING_INFO_SIZE, 8)
+        || !valid_extent(bundle.cpu_info, ALIAS_CPU_INFO_SIZE, 8)
+        || !valid_extent(bundle.cache_info, INIT_CACHE_POLICY_INFO_SIZE, 8)
+        || !valid_extent(bundle.access_info, ALIAS_PAGE_ACCESS_INFO_SIZE, 8)
+        || bundle.resolver == 0
+        || bundle.stack_alias == 0
+        || bundle.stack_alias & (PAGE_SIZE - 1) != 0
+        || bundle.local_alias == 0
+        || bundle.local_alias & (PAGE_SIZE - 1) != 0
+        || bundle.caller_stack_base == 0
+        || bundle.caller_stack_base & 15 != 0
+        || bundle.caller_stack_bytes < 4 * PAGE_SIZE
+        || bundle.caller_stack_bytes > u64::from(u32::MAX)
+        || bundle.caller_stack_bytes & 15 != 0
+    {
+        return false;
+    }
+
+    let Some(_stack_end) = bundle.caller_stack_base.checked_add(bundle.caller_stack_bytes) else {
+        return false;
+    };
+    extents_disjoint(
+        bundle.context,
+        INIT_BUNDLE_CONTEXT_SIZE,
+        bundle.caller_stack_base,
+        bundle.caller_stack_bytes,
+    )
+}
+
+/// Validate and snapshot the initializer's four primary control pointers and
+/// eight caller-supplied context fields into the bounded scratch frame.
+///
+/// # Safety
+/// frame and all four input objects must be resident. The caller owns the
+/// initializer lock with interrupts disabled for the duration of the copy.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn ap_trampoline_resources_init_capture_input_bundle(
+    frame: u64,
+    record: u64,
+    request: u64,
+    transaction: u64,
+    context: u64,
+) -> u32 {
+    if !valid_extent(frame, ALIAS_INIT_FRAME_SIZE, 16)
+        || !valid_extent(context, INIT_BUNDLE_CONTEXT_SIZE, 16)
+    {
+        return STATUS_INVALID;
+    }
+
+    // SAFETY: the initialization context has a complete aligned extent.
+    let bundle = unsafe {
+        InitInputBundle {
+            record,
+            request,
+            transaction,
+            context,
+            context_flags: read_u32(context + INIT_CONTEXT_FLAGS),
+            context_reserved: read_u32(context + INIT_CONTEXT_RESERVED),
+            active_info: read_u64(context),
+            cpu_info: read_u64(context + 8),
+            resolver: read_u64(context + 16),
+            resolver_cookie: read_u64(context + 24),
+            cache_info: read_u64(context + 32),
+            access_info: read_u64(context + 40),
+            stack_alias: read_u64(context + 48),
+            local_alias: read_u64(context + 56),
+            caller_stack_base: read_u64(context + 72),
+            caller_stack_bytes: read_u64(context + 80),
+        }
+    };
+    if !init_input_bundle_is_valid(&bundle) {
+        return STATUS_INVALID;
+    }
+
+    // SAFETY: the frame has a validated writable 448-byte extent, and every
+    // pointer copied here was checked for nonzero, alignment and full extent.
+    unsafe {
+        write_u64(frame + alias_frame::ACTIVE_INFO, bundle.active_info);
+        write_u64(frame + alias_frame::CPU_INFO, bundle.cpu_info);
+        write_u64(frame + alias_frame::CACHE_INFO, bundle.cache_info);
+        write_u64(frame + alias_frame::ACCESS_INFO, bundle.access_info);
+        write_u64(frame + 136, bundle.resolver);
+        write_u64(frame + 144, read_u64(context + 24));
+        write_u64(frame + registry_frame::STACK_ALIAS, bundle.stack_alias);
+        write_u64(frame + registry_frame::LOCAL_ALIAS, bundle.local_alias);
+        write_u64(frame + alias_frame::CALL_STACK_BASE, bundle.caller_stack_base);
+        write_u64(frame + alias_frame::CALL_STACK_BYTES, bundle.caller_stack_bytes);
+        write_u64(
+            frame + 360,
+            bundle.caller_stack_base + bundle.caller_stack_bytes,
+        );
+    }
+    ap_trampoline_resources_init_debug_set_stage(10);
+    STATUS_OK
+}
+
 const STATUS_OK: u32 = 0;
 const STATUS_INVALID: u32 = 1;
 const STATUS_STATE: u32 = 2;
@@ -2974,6 +3111,74 @@ mod tests {
             validate_allocator_snapshot(PAGE_ALLOCATOR_FLAG_VALID, 6, 7),
             ALLOCATOR_CONTEXT_STATUS_GENERATION
         );
+    }
+
+    fn valid_input_bundle_fixture() -> InitInputBundle {
+        InitInputBundle {
+            record: 0x1000,
+            request: 0x2000,
+            transaction: 0x3000,
+            context: 0x4000,
+            context_flags: INIT_BUNDLE_CONTEXT_VALID,
+            context_reserved: 0,
+            active_info: 0x5000,
+            cpu_info: 0x6000,
+            resolver: 0x7000,
+            cache_info: 0x8000,
+            access_info: 0x9000,
+            stack_alias: 0xFFFF_8000_0000_0000,
+            local_alias: 0xFFFF_8000_0000_4000,
+            caller_stack_base: 0xFFFF_9000_0000_0000,
+            caller_stack_bytes: 0x4000,
+        }
+    }
+
+    #[test]
+    fn init_input_bundle_accepts_valid_disjoint_control_and_context_records() {
+        assert!(init_input_bundle_is_valid(&valid_input_bundle_fixture()));
+    }
+
+    #[test]
+    fn init_input_bundle_rejects_control_aliases_bad_context_and_pointer_geometry() {
+        let mut overlap = valid_input_bundle_fixture();
+        overlap.transaction = overlap.request + 64;
+        assert!(!init_input_bundle_is_valid(&overlap));
+
+        let mut invalid_context = valid_input_bundle_fixture();
+        invalid_context.context_flags = 0;
+        assert!(!init_input_bundle_is_valid(&invalid_context));
+
+        let mut misaligned_paging = valid_input_bundle_fixture();
+        misaligned_paging.active_info += 1;
+        assert!(!init_input_bundle_is_valid(&misaligned_paging));
+
+        let mut missing_cpu = valid_input_bundle_fixture();
+        missing_cpu.cpu_info = 0;
+        assert!(!init_input_bundle_is_valid(&missing_cpu));
+
+        let mut missing_resolver = valid_input_bundle_fixture();
+        missing_resolver.resolver = 0;
+        assert!(!init_input_bundle_is_valid(&missing_resolver));
+
+        let mut unaligned_alias = valid_input_bundle_fixture();
+        unaligned_alias.local_alias += 1;
+        assert!(!init_input_bundle_is_valid(&unaligned_alias));
+
+        let mut too_small_stack = valid_input_bundle_fixture();
+        too_small_stack.caller_stack_bytes = PAGE_SIZE;
+        assert!(!init_input_bundle_is_valid(&too_small_stack));
+
+        let mut unaligned_stack = valid_input_bundle_fixture();
+        unaligned_stack.caller_stack_base += 8;
+        assert!(!init_input_bundle_is_valid(&unaligned_stack));
+
+        let mut wrapping_stack = valid_input_bundle_fixture();
+        wrapping_stack.caller_stack_base = u64::MAX - 0xFFF;
+        assert!(!init_input_bundle_is_valid(&wrapping_stack));
+
+        let mut overlapping_context_stack = valid_input_bundle_fixture();
+        overlapping_context_stack.caller_stack_base = overlapping_context_stack.context;
+        assert!(!init_input_bundle_is_valid(&overlapping_context_stack));
     }
 
     #[test]
