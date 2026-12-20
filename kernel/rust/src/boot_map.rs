@@ -13,6 +13,18 @@ use crate::memory_info::{
 };
 
 const PAGE_SIZE: u64 = 4096;
+const BOOT_MAP_CONTEXT_VALID: u32 = 1;
+const BOOT_MAP_FLAG_VALID: u32 = 1 << 0;
+const BOOT_MAP_FLAG_PLAN_ONLY: u32 = 1 << 1;
+const BOOT_MAP_FLAG_FAILED: u32 = 1 << 3;
+const BOOT_MAP_FLAG_GOP_FB_UNDESCRIBED: u32 = 1 << 5;
+const BOOT_MAP_BOOTINFO_MAGIC: u64 = 0x314D_5341_2D4A_5250;
+const BOOT_MAP_BOOTINFO_VERSION: u32 = 2;
+const BOOT_MAP_BOOTINFO_SIZE: u64 = 176;
+const BOOT_MAP_DESCRIPTOR_VERSION: u32 = 1;
+const BOOT_MAP_DESCRIPTOR_MIN_SIZE: u64 = 40;
+const BOOT_MAP_DESCRIPTOR_MAX_SIZE: u64 = 4096;
+const BOOT_MAP_MEMORY_BUFFER_CAPACITY: u64 = 0x0010_0000;
 
 const BOOT_MAP_PAGING_FLAG_VALID: u32 = 1 << 0;
 const BOOT_MAP_PAGING_FLAG_NXE: u32 = 1 << 1;
@@ -73,9 +85,24 @@ struct BootMapContext {
     reserved: u64,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct BootMapLinkerBounds {
+    image_start: u64,
+    kernel_header_start: u64,
+    kernel_header_end: u64,
+    kernel_text_start: u64,
+    kernel_text_end: u64,
+    kernel_rodata_start: u64,
+    kernel_rodata_end: u64,
+    kernel_data_start: u64,
+    kernel_memory_end: u64,
+}
+
 const _: () = {
     assert!(size_of::<BootMapPlanInfo>() == 88);
     assert!(size_of::<BootMapContext>() == 120);
+    assert!(size_of::<BootMapLinkerBounds>() == 72);
 };
 
 const BOOT_MAP_MAX_RANGES: u32 = MEMORY_MAP_MAX_RANGES + 8;
@@ -1197,6 +1224,72 @@ boot_map_descriptor_diag_get_overlap_count:
     ret
     .size boot_map_descriptor_diag_get_overlap_count, .-boot_map_descriptor_diag_get_overlap_count
 
+    .global boot_map_read_linker_bounds
+    .type boot_map_read_linker_bounds,@function
+boot_map_read_linker_bounds:
+    lea rax, [rip + __image_start]
+    mov qword ptr [rdi], rax
+    lea rax, [rip + __kernel_header_start]
+    mov qword ptr [rdi + 8], rax
+    lea rax, [rip + __kernel_header_end]
+    mov qword ptr [rdi + 16], rax
+    lea rax, [rip + __kernel_text_start]
+    mov qword ptr [rdi + 24], rax
+    lea rax, [rip + __kernel_text_end]
+    mov qword ptr [rdi + 32], rax
+    lea rax, [rip + __kernel_rodata_start]
+    mov qword ptr [rdi + 40], rax
+    lea rax, [rip + __kernel_rodata_end]
+    mov qword ptr [rdi + 48], rax
+    lea rax, [rip + __kernel_data_start]
+    mov qword ptr [rdi + 56], rax
+    lea rax, [rip + __kernel_memory_end]
+    mov qword ptr [rdi + 64], rax
+    ret
+    .size boot_map_read_linker_bounds, .-boot_map_read_linker_bounds
+
+    .global boot_map_plan_diag_reset
+    .type boot_map_plan_diag_reset,@function
+boot_map_plan_diag_reset:
+    mov dword ptr [rip + boot_map_plan_failure_stage], 0
+    mov dword ptr [rip + boot_map_plan_paging_detail], 0
+    mov dword ptr [rip + boot_map_plan_helper_status], 0
+    mov dword ptr [rip + boot_map_plan_ranges_diag], 0
+    mov qword ptr [rip + boot_map_plan_pages_diag], 0
+    mov qword ptr [rip + boot_map_plan_tables_diag], 0
+    ret
+    .size boot_map_plan_diag_reset, .-boot_map_plan_diag_reset
+
+    .global boot_map_plan_diag_set_stage
+    .type boot_map_plan_diag_set_stage,@function
+boot_map_plan_diag_set_stage:
+    mov dword ptr [rip + boot_map_plan_failure_stage], edi
+    ret
+    .size boot_map_plan_diag_set_stage, .-boot_map_plan_diag_set_stage
+
+    .global boot_map_plan_diag_set_paging
+    .type boot_map_plan_diag_set_paging,@function
+boot_map_plan_diag_set_paging:
+    mov dword ptr [rip + boot_map_plan_paging_detail], edi
+    ret
+    .size boot_map_plan_diag_set_paging, .-boot_map_plan_diag_set_paging
+
+    .global boot_map_plan_diag_set_helper
+    .type boot_map_plan_diag_set_helper,@function
+boot_map_plan_diag_set_helper:
+    mov dword ptr [rip + boot_map_plan_helper_status], edi
+    ret
+    .size boot_map_plan_diag_set_helper, .-boot_map_plan_diag_set_helper
+
+    .global boot_map_plan_diag_set_counts
+    .type boot_map_plan_diag_set_counts,@function
+boot_map_plan_diag_set_counts:
+    mov qword ptr [rip + boot_map_plan_pages_diag], rdi
+    mov dword ptr [rip + boot_map_plan_ranges_diag], esi
+    mov qword ptr [rip + boot_map_plan_tables_diag], rdx
+    ret
+    .size boot_map_plan_diag_set_counts, .-boot_map_plan_diag_set_counts
+
     .section .bss,"aw",@nobits
     .p2align 3
     .global boot_map_descriptor_diag_requested_base
@@ -1240,6 +1333,39 @@ boot_map_descriptor_diag_base:
 boot_map_descriptor_diag_length:
     .zero 8
     .size boot_map_descriptor_diag_length, 8
+
+    .p2align 3
+    .global boot_map_plan_failure_stage
+    .type boot_map_plan_failure_stage,@object
+boot_map_plan_failure_stage:
+    .zero 4
+    .size boot_map_plan_failure_stage, 4
+    .global boot_map_plan_paging_detail
+    .type boot_map_plan_paging_detail,@object
+boot_map_plan_paging_detail:
+    .zero 4
+    .size boot_map_plan_paging_detail, 4
+    .global boot_map_plan_helper_status
+    .type boot_map_plan_helper_status,@object
+boot_map_plan_helper_status:
+    .zero 4
+    .size boot_map_plan_helper_status, 4
+    .global boot_map_plan_ranges_diag
+    .type boot_map_plan_ranges_diag,@object
+boot_map_plan_ranges_diag:
+    .zero 4
+    .size boot_map_plan_ranges_diag, 4
+    .p2align 3
+    .global boot_map_plan_pages_diag
+    .type boot_map_plan_pages_diag,@object
+boot_map_plan_pages_diag:
+    .zero 8
+    .size boot_map_plan_pages_diag, 8
+    .global boot_map_plan_tables_diag
+    .type boot_map_plan_tables_diag,@object
+boot_map_plan_tables_diag:
+    .zero 8
+    .size boot_map_plan_tables_diag, 8
 "#
 );
 
@@ -1248,6 +1374,12 @@ unsafe extern "sysv64" {
     fn boot_map_descriptor_diag_reset(requested_base: u64, requested_length: u64, requested_type: u32);
     fn boot_map_descriptor_diag_record(range: *const MemoryRange, overlap_count: u32);
     fn boot_map_descriptor_diag_get_overlap_count() -> u32;
+    fn boot_map_read_linker_bounds(out: *mut BootMapLinkerBounds);
+    fn boot_map_plan_diag_reset();
+    fn boot_map_plan_diag_set_stage(stage: u32);
+    fn boot_map_plan_diag_set_paging(detail: u32);
+    fn boot_map_plan_diag_set_helper(status: u32);
+    fn boot_map_plan_diag_set_counts(pages: u64, ranges: u32, tables: u64);
 }
 
 #[cfg(test)]
@@ -1272,6 +1404,95 @@ fn reset_diagnostics(requested_base: u64, requested_length: u64, requested_type:
 fn reset_diagnostics(requested_base: u64, requested_length: u64, requested_type: u32) {
     // SAFETY: Calls are serialized and the global-assembly routine owns the diagnostic cells.
     unsafe { boot_map_descriptor_diag_reset(requested_base, requested_length, requested_type) };
+}
+
+#[cfg(test)]
+static mut TEST_BOOT_MAP_PLAN_FAILURE_STAGE: u32 = 0;
+#[cfg(test)]
+static mut TEST_BOOT_MAP_PLAN_PAGING_DETAIL: u32 = 0;
+#[cfg(test)]
+static mut TEST_BOOT_MAP_PLAN_HELPER_STATUS: u32 = 0;
+#[cfg(test)]
+static mut TEST_BOOT_MAP_PLAN_RANGES_DIAG: u32 = 0;
+#[cfg(test)]
+static mut TEST_BOOT_MAP_PLAN_PAGES_DIAG: u64 = 0;
+#[cfg(test)]
+static mut TEST_BOOT_MAP_PLAN_TABLES_DIAG: u64 = 0;
+
+#[cfg(test)]
+fn boot_map_linker_bounds() -> BootMapLinkerBounds {
+    BootMapLinkerBounds::default()
+}
+
+#[cfg(not(test))]
+fn boot_map_linker_bounds() -> BootMapLinkerBounds {
+    let mut bounds = BootMapLinkerBounds::default();
+    // SAFETY: The assembly routine fills a caller-provided record using
+    // RIP-relative LEA operations against the final linker symbols.
+    unsafe { boot_map_read_linker_bounds(&mut bounds) };
+    bounds
+}
+
+#[cfg(test)]
+fn plan_diag_reset() {
+    unsafe {
+        core::ptr::addr_of_mut!(TEST_BOOT_MAP_PLAN_FAILURE_STAGE).write_volatile(0);
+        core::ptr::addr_of_mut!(TEST_BOOT_MAP_PLAN_PAGING_DETAIL).write_volatile(0);
+        core::ptr::addr_of_mut!(TEST_BOOT_MAP_PLAN_HELPER_STATUS).write_volatile(0);
+        core::ptr::addr_of_mut!(TEST_BOOT_MAP_PLAN_RANGES_DIAG).write_volatile(0);
+        core::ptr::addr_of_mut!(TEST_BOOT_MAP_PLAN_PAGES_DIAG).write_volatile(0);
+        core::ptr::addr_of_mut!(TEST_BOOT_MAP_PLAN_TABLES_DIAG).write_volatile(0);
+    }
+}
+
+#[cfg(not(test))]
+fn plan_diag_reset() {
+    // SAFETY: The global-assembly routine clears the diagnostic cells.
+    unsafe { boot_map_plan_diag_reset() };
+}
+
+#[cfg(test)]
+fn plan_diag_set_stage(stage: u32) {
+    unsafe { core::ptr::addr_of_mut!(TEST_BOOT_MAP_PLAN_FAILURE_STAGE).write_volatile(stage) };
+}
+
+#[cfg(not(test))]
+fn plan_diag_set_stage(stage: u32) {
+    unsafe { boot_map_plan_diag_set_stage(stage) };
+}
+
+#[cfg(test)]
+fn plan_diag_set_paging(detail: u32) {
+    unsafe { core::ptr::addr_of_mut!(TEST_BOOT_MAP_PLAN_PAGING_DETAIL).write_volatile(detail) };
+}
+
+#[cfg(not(test))]
+fn plan_diag_set_paging(detail: u32) {
+    unsafe { boot_map_plan_diag_set_paging(detail) };
+}
+
+#[cfg(test)]
+fn plan_diag_set_helper(status: u32) {
+    unsafe { core::ptr::addr_of_mut!(TEST_BOOT_MAP_PLAN_HELPER_STATUS).write_volatile(status) };
+}
+
+#[cfg(not(test))]
+fn plan_diag_set_helper(status: u32) {
+    unsafe { boot_map_plan_diag_set_helper(status) };
+}
+
+#[cfg(test)]
+fn plan_diag_set_counts(pages: u64, ranges: u32, tables: u64) {
+    unsafe {
+        core::ptr::addr_of_mut!(TEST_BOOT_MAP_PLAN_PAGES_DIAG).write_volatile(pages);
+        core::ptr::addr_of_mut!(TEST_BOOT_MAP_PLAN_RANGES_DIAG).write_volatile(ranges);
+        core::ptr::addr_of_mut!(TEST_BOOT_MAP_PLAN_TABLES_DIAG).write_volatile(tables);
+    }
+}
+
+#[cfg(not(test))]
+fn plan_diag_set_counts(pages: u64, ranges: u32, tables: u64) {
+    unsafe { boot_map_plan_diag_set_counts(pages, ranges, tables) };
 }
 
 #[cfg(test)]
