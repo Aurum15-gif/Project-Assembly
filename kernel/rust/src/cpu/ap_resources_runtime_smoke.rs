@@ -283,6 +283,16 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_runtime_smoke(
         return BAD_INPUT;
     }
 
+    let stack_pointer: u64;
+    // SAFETY: reading RSP is a register-only observation; it does not touch
+    // memory or alter flags. The bounded span covers this routine's locals.
+    unsafe {
+        core::arch::asm!(
+            "mov {}, rsp",
+            out(reg) stack_pointer,
+            options(nomem, nostack, preserves_flags),
+        );
+    }
     let spans = [
         (allocator, ALLOCATOR_BYTES),
         (record_address, RECORD_BYTES),
@@ -291,6 +301,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_runtime_smoke(
         (mappings, u64::from(MAX_MAPPINGS) * RANGE_BYTES),
         (initial.free_ranges_pointer, u64::from(initial.free_range_capacity) * 16),
         (initial.owners_pointer, u64::from(initial.owner_capacity) * 24),
+        (stack_pointer, 4096),
     ];
     if !all_disjoint(&spans) { return BAD_INPUT; }
 
