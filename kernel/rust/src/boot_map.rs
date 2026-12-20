@@ -13,6 +13,19 @@ use crate::memory_info::{
 };
 
 const PAGE_SIZE: u64 = 4096;
+
+const BOOT_MAP_PAGING_FLAG_VALID: u32 = 1 << 0;
+const BOOT_MAP_PAGING_FLAG_NXE: u32 = 1 << 1;
+const BOOT_MAP_PAGING_FLAG_LA57: u32 = 1 << 2;
+const BOOT_MAP_PAGING_FLAG_PCID: u32 = 1 << 3;
+const BOOT_MAP_PAGING_FLAG_WRITE_PROTECT: u32 = 1 << 4;
+const BOOT_MAP_PAGING_FLAG_GLOBAL_PAGES: u32 = 1 << 5;
+const BOOT_MAP_PAGING_FLAG_PAGE_1G: u32 = 1 << 6;
+const BOOT_MAP_PAGING_FLAG_UEFI_IDENTITY_VALIDATED: u32 = 1 << 7;
+const BOOT_MAP_PAGING_FLAGS_KNOWN: u32 = (1 << 8) - 1;
+const BOOT_MAP_ERROR_PAGING: u32 = 11;
+const BOOT_MAP_CR0_CACHE_DISABLE: u64 = 1 << 30;
+const BOOT_MAP_CR0_NOT_WRITE_THROUGH: u64 = 1 << 29;
 const EFI_LOADER_DATA_TYPE: u32 = 2;
 
 #[repr(C)]
@@ -453,6 +466,123 @@ pub unsafe extern "sysv64" fn boot_map_plan_clear_outputs(
         plan.ranges_pointer = ranges_address;
     }
     0
+}
+
+
+/// Validate the target paging mode and captured PAT/MTRR state against CR0.
+///
+/// Returns the boot-map status, the paging diagnostic detail, and the supported
+/// page-table level count. This pure helper lets host tests cover every policy
+/// branch without executing privileged register instructions.
+fn validate_target_policy(
+    paging: &PagingInfo,
+    policy: &CachePolicyInfo,
+    live_cr0: u64,
+) -> (u32, u32, u32) {
+    let detail = if paging.flags == 0 {
+        1
+    } else if paging.flags & BOOT_MAP_PAGING_FLAG_VALID == 0 {
+        2
+    } else if paging.flags & !BOOT_MAP_PAGING_FLAGS_KNOWN != 0 {
+        3
+    } else if paging.level_count != 4 && paging.level_count != 5 {
+        4
+    } else if paging.level_count == 5 && paging.virtual_address_bits != 57 {
+        5
+    } else if paging.level_count == 5
+        && paging.flags & BOOT_MAP_PAGING_FLAG_LA57 == 0
+    {
+        6
+    } else if paging.level_count == 4 && paging.virtual_address_bits != 48 {
+        7
+    } else if paging.level_count == 4
+        && paging.flags & BOOT_MAP_PAGING_FLAG_LA57 != 0
+    {
+        8
+    } else if paging.physical_address_bits < 32 {
+        9
+    } else if paging.physical_address_bits > 52 {
+        10
+    } else {
+        0
+    };
+    if detail != 0 {
+        return (BOOT_MAP_ERROR_PAGING, detail, 0);
+    }
+
+    if policy.flags == 0
+        || policy.flags & CACHE_POLICY_FLAGS_REQUIRED != CACHE_POLICY_FLAGS_REQUIRED
+        || ((policy.pat_msr >> 24) & 0xFF) != 0
+        || live_cr0 != policy.cr0_snapshot
+        || live_cr0 & (BOOT_MAP_CR0_CACHE_DISABLE | BOOT_MAP_CR0_NOT_WRITE_THROUGH) != 0
+    {
+        return (BOOT_MAP_ERROR_CACHE, 0, 0);
+    }
+
+    (0, 0, paging.level_count)
+}
+
+/// Validate target paging and cache state, returning the page-table depth.
+///
+/// # Safety
+/// context must point to a readable, aligned BootMapContext whose paging and
+/// cache-policy records remain resident and stable. Both output pointers must
+/// be aligned, writable u32 cells for the duration of the call.
+#[no_mangle]
+pub unsafe extern "sysv64" fn boot_map_plan_validate_target(
+    context: u64,
+    level_count_out: u64,
+    paging_detail_out: u64,
+) -> u32 {
+    if context == 0
+        || context & 7 != 0
+        || level_count_out == 0
+        || level_count_out & 3 != 0
+        || paging_detail_out == 0
+        || paging_detail_out & 3 != 0
+    {
+        return BOOT_MAP_ERROR_CONTEXT;
+    }
+
+    // SAFETY: The caller guarantees an aligned, readable context record.
+    let context_ref = unsafe { &*(context as *const BootMapContext) };
+    let paging_address = context_ref.target_paging_info;
+    let cache_address = context_ref.cache_policy_info;
+    if paging_address == 0
+        || paging_address & 7 != 0
+        || cache_address == 0
+        || cache_address & 7 != 0
+        || paging_address.checked_add(size_of::<PagingInfo>() as u64).is_none()
+        || cache_address.checked_add(size_of::<CachePolicyInfo>() as u64).is_none()
+    {
+        return BOOT_MAP_ERROR_CONTEXT;
+    }
+
+    // SAFETY: Both snapshots are stable and readable for this call.
+    let paging = unsafe { &*(paging_address as *const PagingInfo) };
+    let policy = unsafe { &*(cache_address as *const CachePolicyInfo) };
+
+    let mut live_cr0: u64;
+    // SAFETY: This kernel-only helper executes at CPL0; CR0 is read-only here.
+    unsafe {
+        core::arch::asm!(
+            "mov {}, cr0",
+            out(reg) live_cr0,
+            options(nomem, nostack, preserves_flags),
+        );
+    }
+
+    let (status, detail, level_count) =
+        validate_target_policy(paging, policy, live_cr0);
+
+    // SAFETY: The caller guarantees both output cells are aligned and writable.
+    unsafe {
+        (paging_detail_out as *mut u32).write_volatile(detail);
+        if status == 0 {
+            (level_count_out as *mut u32).write_volatile(level_count);
+        }
+    }
+    status
 }
 
 const BOOT_MAP_ERROR_INPUT: u32 = 1;
@@ -1267,6 +1397,107 @@ mod tests {
     }
 
     static TEST_BOOT_MAP_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn target_policy_validation_preserves_paging_detail_codes() {
+        let valid_policy = CachePolicyInfo {
+            flags: CACHE_POLICY_FLAGS_REQUIRED,
+            cr0_snapshot: 0,
+            ..CachePolicyInfo::default()
+        };
+        let valid_paging = PagingInfo {
+            flags: BOOT_MAP_PAGING_FLAG_VALID,
+            physical_address_bits: 48,
+            virtual_address_bits: 48,
+            level_count: 4,
+            ..PagingInfo::default()
+        };
+        assert_eq!(
+            validate_target_policy(&valid_paging, &valid_policy, 0),
+            (0, 0, 4)
+        );
+
+        let five_level = PagingInfo {
+            flags: BOOT_MAP_PAGING_FLAG_VALID | BOOT_MAP_PAGING_FLAG_LA57,
+            virtual_address_bits: 57,
+            level_count: 5,
+            ..valid_paging
+        };
+        assert_eq!(
+            validate_target_policy(&five_level, &valid_policy, 0),
+            (0, 0, 5)
+        );
+
+        let mut bad = valid_paging;
+        bad.flags = 0;
+        assert_eq!(validate_target_policy(&bad, &valid_policy, 0), (BOOT_MAP_ERROR_PAGING, 1, 0));
+        bad.flags = BOOT_MAP_PAGING_FLAG_NXE;
+        assert_eq!(validate_target_policy(&bad, &valid_policy, 0), (BOOT_MAP_ERROR_PAGING, 2, 0));
+        bad.flags = BOOT_MAP_PAGING_FLAG_VALID | (1 << 8);
+        assert_eq!(validate_target_policy(&bad, &valid_policy, 0), (BOOT_MAP_ERROR_PAGING, 3, 0));
+        bad.flags = BOOT_MAP_PAGING_FLAG_VALID;
+        bad.level_count = 3;
+        assert_eq!(validate_target_policy(&bad, &valid_policy, 0), (BOOT_MAP_ERROR_PAGING, 4, 0));
+        bad.level_count = 5;
+        assert_eq!(validate_target_policy(&bad, &valid_policy, 0), (BOOT_MAP_ERROR_PAGING, 5, 0));
+        bad.virtual_address_bits = 57;
+        assert_eq!(validate_target_policy(&bad, &valid_policy, 0), (BOOT_MAP_ERROR_PAGING, 6, 0));
+        bad.level_count = 4;
+        bad.virtual_address_bits = 57;
+        assert_eq!(validate_target_policy(&bad, &valid_policy, 0), (BOOT_MAP_ERROR_PAGING, 7, 0));
+        bad.virtual_address_bits = 48;
+        bad.flags |= BOOT_MAP_PAGING_FLAG_LA57;
+        assert_eq!(validate_target_policy(&bad, &valid_policy, 0), (BOOT_MAP_ERROR_PAGING, 8, 0));
+        bad.flags &= !BOOT_MAP_PAGING_FLAG_LA57;
+        bad.physical_address_bits = 31;
+        assert_eq!(validate_target_policy(&bad, &valid_policy, 0), (BOOT_MAP_ERROR_PAGING, 9, 0));
+        bad.physical_address_bits = 53;
+        assert_eq!(validate_target_policy(&bad, &valid_policy, 0), (BOOT_MAP_ERROR_PAGING, 10, 0));
+    }
+
+    #[test]
+    fn target_policy_validation_rechecks_wb_pat_and_live_cr0() {
+        let paging = PagingInfo {
+            flags: BOOT_MAP_PAGING_FLAG_VALID,
+            physical_address_bits: 48,
+            virtual_address_bits: 48,
+            level_count: 4,
+            ..PagingInfo::default()
+        };
+        let policy = CachePolicyInfo {
+            flags: CACHE_POLICY_FLAGS_REQUIRED,
+            cr0_snapshot: 0,
+            ..CachePolicyInfo::default()
+        };
+        assert_eq!(validate_target_policy(&paging, &policy, 0), (0, 0, 4));
+
+        let mut bad_policy = policy;
+        bad_policy.flags = CACHE_POLICY_FLAG_VALID | CACHE_POLICY_FLAG_PAT0_WB;
+        assert_eq!(
+            validate_target_policy(&paging, &bad_policy, 0),
+            (BOOT_MAP_ERROR_CACHE, 0, 0)
+        );
+        bad_policy = policy;
+        bad_policy.pat_msr = 6u64 << 24;
+        assert_eq!(
+            validate_target_policy(&paging, &bad_policy, 0),
+            (BOOT_MAP_ERROR_CACHE, 0, 0)
+        );
+        bad_policy = policy;
+        bad_policy.cr0_snapshot = 1 << 4;
+        assert_eq!(
+            validate_target_policy(&paging, &bad_policy, 0),
+            (BOOT_MAP_ERROR_CACHE, 0, 0)
+        );
+        assert_eq!(
+            validate_target_policy(&paging, &policy, BOOT_MAP_CR0_CACHE_DISABLE),
+            (BOOT_MAP_ERROR_CACHE, 0, 0)
+        );
+        assert_eq!(
+            validate_target_policy(&paging, &policy, BOOT_MAP_CR0_NOT_WRITE_THROUGH),
+            (BOOT_MAP_ERROR_CACHE, 0, 0)
+        );
+    }
 
     #[test]
     fn plan_output_clear_resets_all_records_and_restores_plan_metadata() {
