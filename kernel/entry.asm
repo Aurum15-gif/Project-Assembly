@@ -73,6 +73,7 @@ EXTERN ext4_cached_read_block
 EXTERN ext4_read_cache_tags
 EXTERN nvme_submit_and_poll
 EXTERN nvme_io_write_lba_fua
+EXTERN ext4_validate_fd_directory
 EXTERN kernel_init_parse_script
 EXTERN kernel_random_qword
 EXTERN kernel_user_fd_state
@@ -9047,15 +9048,6 @@ ext4_user_symlink_target:
     pop r12
 .ready:
     ret
-
-ext4_validate_fd_directory:
-    mov r9, rdi
-    mov rdi, [rsi + EXT4_NODE.data]
-    mov esi, [rsi + EXT4_NODE.size]
-    mov edx, [rel ext4_block_size]
-    mov ecx, [rel ext4_inode_count]
-    movzx r8d, byte [rel ext4_dirent_has_filetype]
-    jmp ext4_validate_directory
 
 ; M405: RDI=parent row, RSI=target row, private basename already validated.
 ; Delete only this directory entry. Preserve record length and node identity;
@@ -21506,8 +21498,10 @@ alignb 4
 ext4_dir_stream_logical:
     resd 1
 alignb 4
+global ext4_inode_count
 ext4_inode_count:
     resd 1
+global ext4_dirent_has_filetype
 ext4_dirent_has_filetype:
     resd 1
 ext4_feature_ro_compat:

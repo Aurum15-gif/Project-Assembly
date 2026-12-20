@@ -10885,5 +10885,62 @@ class RustUserProcessResetTests(unittest.TestCase):
             (0, 0, 0),
         )
 
+class RustExt4PinnedDirectoryValidatorTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.validate = cls.library.ext4_validate_fd_directory
+        cls.validate.argtypes = [ctypes.c_uint64, ctypes.c_void_p]
+        cls.validate.restype = ctypes.c_uint32
+        cls.block_size = ctypes.c_uint32.in_dll(cls.library, "ext4_block_size")
+        cls.inode_count = ctypes.c_uint32.in_dll(cls.library, "ext4_inode_count")
+        cls.has_filetype = ctypes.c_uint32.in_dll(
+            cls.library, "ext4_dirent_has_filetype"
+        )
+
+    @staticmethod
+    def _record(inode: int, rec_len: int, name: bytes, file_type: int) -> bytes:
+        return struct.pack("<IHBB", inode, rec_len, len(name), file_type) + name + bytes(
+            rec_len - 8 - len(name)
+        )
+
+    def setUp(self):
+        self.block_size.value = 1024
+        self.inode_count.value = 42
+        self.has_filetype.value = 1
+
+    def _validate_block(self, block: bytes, cookie: int) -> int:
+        storage = ctypes.create_string_buffer(block, len(block))
+        row = ctypes.create_string_buffer(40)
+        ctypes.c_uint32.from_buffer(row, 20).value = len(block)
+        ctypes.c_uint64.from_buffer(row, 32).value = ctypes.addressof(storage)
+        return self.validate(cookie, ctypes.addressof(row))
+
+    def test_uses_the_pinned_row_and_current_ext4_geometry(self):
+        block = b"".join((
+            self._record(42, 1012, b"x", 0),
+            self._record(0, 12, b"", 0xDE),
+        ))
+        for cookie in (0, 1012, 1024):
+            with self.subTest(cookie=cookie):
+                self.assertEqual(self._validate_block(block, cookie), 0)
+        self.assertEqual(self._validate_block(block, 1), 2)
+
+    def test_bad_geometry_and_bad_directory_data_are_rejected(self):
+        block = b"".join((
+            self._record(42, 1012, b"x", 0),
+            self._record(0, 12, b"", 0xDE),
+        ))
+        self.inode_count.value = 41
+        self.assertEqual(self._validate_block(block, 0), 1)
+        self.inode_count.value = 42
+        self.block_size.value = 512
+        self.assertEqual(self._validate_block(block, 0), 1)
+        self.block_size.value = 1024
+        malformed = struct.pack("<IHBB", 4, 0, 1, 1) + b"x" + bytes(1013)
+        self.assertEqual(self._validate_block(malformed, 0), 1)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

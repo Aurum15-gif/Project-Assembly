@@ -68,6 +68,8 @@ inode-reference scanning, snapshot-row metadata decoding, protected metadata-
 row reclamation, demand row discovery, directory validation and child-row
 queueing, sparse-row reconciliation, row-data materialization, transactional
 mutation fills, byte-range reads, namespace mount builders, namespace path
+The pinned-file-descriptor adapter for ext4 directory validation is Rust.
+
 lookup and aligned shared original-data scratch storage; ext4 extent lookup,
 inode reader and block cache; the ELF64 image parser and load-plan builder,
 interpreter-path copy, interpreter-line script parsing, interpreter-plan
@@ -185,7 +187,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 22,233 |
+| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 22,227 |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 

@@ -10,6 +10,130 @@
 
 use core::arch::naked_asm;
 
+/// The on-disk snapshot row prefix needed by the pinned-directory adapter.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Ext4DirectoryNodePrefix {
+    inode: u32,
+    mode: u32,
+    uid: u32,
+    gid: u32,
+    nlink: u32,
+    size: u32,
+    blocks: u64,
+    data: u64,
+}
+
+const _: () = {
+    assert!(core::mem::size_of::<Ext4DirectoryNodePrefix>() == 40);
+    assert!(core::mem::offset_of!(Ext4DirectoryNodePrefix, size) == 20);
+    assert!(core::mem::offset_of!(Ext4DirectoryNodePrefix, data) == 32);
+};
+
+#[cfg(not(test))]
+extern "C" {
+    static ext4_block_size: u32;
+    static ext4_inode_count: u32;
+    static ext4_dirent_has_filetype: u32;
+}
+
+#[cfg(test)]
+#[allow(non_upper_case_globals)]
+static mut ext4_block_size: u32 = 1024;
+#[cfg(test)]
+#[allow(non_upper_case_globals)]
+static mut ext4_inode_count: u32 = 42;
+#[cfg(test)]
+#[allow(non_upper_case_globals)]
+static mut ext4_dirent_has_filetype: u32 = 1;
+
+#[cfg(target_os = "none")]
+macro_rules! ext4_global_pointer {
+    ($symbol:ident, $ty:ty) => {{
+        let address: u64;
+        // SAFETY: RIP-relative LEA forms a flat-image address without a GOT relocation.
+        unsafe {
+            core::arch::asm!(
+                "lea {}, [rip + {}]",
+                out(reg) address,
+                sym $symbol,
+                options(nomem, nostack, preserves_flags)
+            );
+        }
+        address as *const $ty
+    }};
+}
+
+#[cfg(target_os = "none")]
+#[inline]
+fn ext4_block_size_pointer() -> *const u32 {
+    ext4_global_pointer!(ext4_block_size, u32)
+}
+#[cfg(not(target_os = "none"))]
+#[inline]
+fn ext4_block_size_pointer() -> *const u32 {
+    // SAFETY: the host harness or the test module provides this geometry word.
+    unsafe { core::ptr::addr_of!(ext4_block_size) }
+}
+
+#[cfg(target_os = "none")]
+#[inline]
+fn ext4_inode_count_pointer() -> *const u32 {
+    ext4_global_pointer!(ext4_inode_count, u32)
+}
+#[cfg(not(target_os = "none"))]
+#[inline]
+fn ext4_inode_count_pointer() -> *const u32 {
+    // SAFETY: the host harness or the test module provides this geometry word.
+    unsafe { core::ptr::addr_of!(ext4_inode_count) }
+}
+
+#[cfg(target_os = "none")]
+#[inline]
+fn ext4_dirent_filetype_pointer() -> *const u8 {
+    ext4_global_pointer!(ext4_dirent_has_filetype, u8)
+}
+#[cfg(not(target_os = "none"))]
+#[inline]
+fn ext4_dirent_filetype_pointer() -> *const u8 {
+    // SAFETY: the host harness or test module provides this geometry word.
+    unsafe { core::ptr::addr_of!(ext4_dirent_has_filetype).cast::<u8>() }
+}
+
+/// Adapt the pinned EXT4_NODE row to the existing directory validator.
+///
+/// The incoming SysV ABI is RDI=absolute directory cookie, RSI=directory row.
+/// EAX is 0 for a valid record boundary, 1 for malformed metadata and 2 for
+/// a valid directory with an invalid cookie.
+///
+/// # Safety
+/// row must point to a readable 40-byte EXT4_NODE prefix.
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_validate_fd_directory(cookie: u64, row: *const u8) -> u32 {
+    if row.is_null() {
+        return 1;
+    }
+    // SAFETY: the caller guarantees the complete 40-byte snapshot-row prefix.
+    let node = unsafe { core::ptr::read_unaligned(row.cast::<Ext4DirectoryNodePrefix>()) };
+    // SAFETY: these values are initialized by the BSP ext4 mount path and are
+    // read-only while user directory descriptors are validated.
+    let block_size = unsafe { core::ptr::read_volatile(ext4_block_size_pointer()) };
+    let inode_count = unsafe { core::ptr::read_volatile(ext4_inode_count_pointer()) };
+    let has_filetype = unsafe { u32::from(core::ptr::read_volatile(ext4_dirent_filetype_pointer())) };
+    // SAFETY: the caller guarantees the row's materialized data range remains
+    // readable for node.size bytes while the pinned directory descriptor lives.
+    unsafe {
+        ext4_validate_directory(
+            node.data as *const u8,
+            u64::from(node.size),
+            block_size,
+            inode_count,
+            has_filetype,
+            cookie,
+        )
+    }
+}
+
 /// `read_block(RDI = inode, ESI = logical block, RDX = scratch) -> EAX`.
 pub type ReadBlockFn = unsafe extern "sysv64" fn(*const u8, u32, *mut u8) -> i32;
 
@@ -24,9 +148,11 @@ const S_IFDIR: u16 = 0x4000;
 /// name_len 0, file-type byte 0xDE.
 const CHECKSUM_TAIL_WORD: u32 = 0xDE00_000C;
 
+/// Directory-entry validation result codes shared with the ext4 snapshot layer.
 pub const DIRECTORY_VALID: u32 = 0;
 pub const DIRECTORY_MALFORMED: u32 = 1;
 pub const DIRECTORY_BAD_COOKIE: u32 = 2;
+
 
 fn u16_at(bytes: &[u8], offset: usize) -> u16 {
     match bytes.get(offset..offset.wrapping_add(2)) {
@@ -50,12 +176,12 @@ fn block_size_valid(block_size: u32) -> bool {
 /// `cookie` is a record offset or the end offset. Returns 0 (valid),
 /// 1 (malformed) or 2 (valid directory, invalid cookie).
 pub fn validate(cache: &[u8], block_size: u32, inode_count: u32, has_filetype: bool, cookie: u64) -> u32 {
-    let mut status = DIRECTORY_BAD_COOKIE;
+    let mut status = 2;
     let valid_bytes = cache.len();
     let mut offset = 0usize;
     loop {
         if offset as u64 == cookie {
-            status = DIRECTORY_VALID;
+            status = 0;
         }
         if offset == valid_bytes {
             return status;
@@ -64,9 +190,9 @@ pub fn validate(cache: &[u8], block_size: u32, inode_count: u32, has_filetype: b
         let block_left = block_size as usize - (offset & (block_size as usize - 1));
         let available = block_left.min(valid_bytes - offset);
         if available < 8 {
-            return DIRECTORY_MALFORMED;
+            return 1;
         }
-        let Some(record) = cache.get(offset..offset + available) else { return DIRECTORY_MALFORMED };
+        let Some(record) = cache.get(offset..offset + available) else { return 1 };
         let inode = u32_at(record, 0);
         let record_length = usize::from(u16_at(record, 4));
         let name_length = usize::from(record.get(6).copied().unwrap_or(0));
@@ -75,22 +201,22 @@ pub fn validate(cache: &[u8], block_size: u32, inode_count: u32, has_filetype: b
             // Without FILETYPE the high name-length byte must be zero, except
             // in the exact legacy checksum tail.
             if inode != 0 || u32_at(record, 4) != CHECKSUM_TAIL_WORD || available != 12 {
-                return DIRECTORY_MALFORMED;
+                return 1;
             }
         }
         if record_length < 8 || record_length % 4 != 0 || record_length > available {
-            return DIRECTORY_MALFORMED;
+            return 1;
         }
         if name_length + 8 > record_length {
-            return DIRECTORY_MALFORMED;
+            return 1;
         }
         if inode != 0 {
             if inode > inode_count || high > 7 || name_length == 0 {
-                return DIRECTORY_MALFORMED;
+                return 1;
             }
             let name = record.get(8..8 + name_length).unwrap_or(&[0]);
             if name.iter().any(|&byte| byte == 0 || byte == b'/') {
-                return DIRECTORY_MALFORMED;
+                return 1;
             }
         }
         offset += record_length;
@@ -189,7 +315,7 @@ pub unsafe fn stream_lookup(inode: &[u8], name: &[u8], stream: &DirectoryStream,
         }
         // SAFETY: `scratch` is a page the transfer just filled.
         let block = unsafe { core::slice::from_raw_parts(scratch, block_size as usize) };
-        if validate(block, block_size, stream.inode_count, stream.has_filetype != 0, 0) != DIRECTORY_VALID {
+        if validate(block, block_size, stream.inode_count, stream.has_filetype != 0, 0) != 0 {
             return LOOKUP_MALFORMED;
         }
         if found == 0 {
@@ -215,10 +341,10 @@ pub unsafe extern "sysv64" fn ext4_validate_directory(
     cookie: u64,
 ) -> u32 {
     if cache.is_null() || !block_size_valid(block_size) || valid_bytes > EXT4_CACHE_BYTES || has_filetype > 1 {
-        return DIRECTORY_MALFORMED;
+        return 1;
     }
     if (cache as usize).checked_add(valid_bytes as usize).is_none() {
-        return DIRECTORY_MALFORMED;
+        return 1;
     }
     // SAFETY: non-null, non-wrapping and readable per the caller.
     let cache = unsafe { core::slice::from_raw_parts(cache, valid_bytes as usize) };
@@ -325,6 +451,36 @@ mod tests {
             assert_eq!(ext4_validate_directory(empty.as_ptr(), 0, 4096, 0, 2, 0), 1);
             assert_eq!(ext4_validate_directory(empty.as_ptr(), EXT4_CACHE_BYTES + 1, 4096, 0, 1, 0), 1);
             assert_eq!(ext4_validate_directory(empty.as_ptr(), 0, 4096, 0, 1, 1 << 32), 2);
+        }
+    }
+
+    #[test]
+    fn pinned_directory_adapter_reads_row_and_boot_geometry() {
+        let mut block = record(42, 1012, b"x", 0);
+        block.extend(record(0, 12, b"", 0xDE));
+        let node = Ext4DirectoryNodePrefix {
+            inode: 2,
+            mode: 0x41ed,
+            uid: 0,
+            gid: 0,
+            nlink: 2,
+            size: block.len() as u32,
+            blocks: 1,
+            data: block.as_ptr() as u64,
+        };
+        // SAFETY: this unit test owns the geometry words and the byte buffer
+        // backing the row pointer for the duration of each validator call.
+        unsafe {
+            core::ptr::write_volatile(core::ptr::addr_of_mut!(ext4_block_size), 1024);
+            core::ptr::write_volatile(core::ptr::addr_of_mut!(ext4_inode_count), 42);
+            core::ptr::write_volatile(core::ptr::addr_of_mut!(ext4_dirent_has_filetype), 1);
+            let row = core::ptr::addr_of!(node).cast::<u8>();
+            assert_eq!(ext4_validate_fd_directory(0, row), 0);
+            assert_eq!(ext4_validate_fd_directory(1012, row), 0);
+            assert_eq!(ext4_validate_fd_directory(1024, row), 0);
+            assert_eq!(ext4_validate_fd_directory(1, row), 2);
+            core::ptr::write_volatile(core::ptr::addr_of_mut!(ext4_inode_count), 41);
+            assert_eq!(ext4_validate_fd_directory(0, row), 1);
         }
     }
 
