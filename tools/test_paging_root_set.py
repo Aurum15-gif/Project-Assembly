@@ -707,7 +707,6 @@ class SourceContractTests(unittest.TestCase):
 
     def test_inactive_address_space_is_registered_before_build_seal(self):
         self.assertIn('pub unsafe extern "sysv64" fn address_space_build_seal', SPACE_RUST)
-        self.assertNotIn("kernel/mm/address_space_build.asm", (ROOT / "tools/test_paging_root_set.py").read_text())
         self.assertIn("platform.register_inactive_root(", SPACE_RUST)
         seal_start = SPACE_RUST.index("unsafe fn seal_address_space_inner")
         registration = SPACE_RUST.index("platform.register_inactive_root(", seal_start)
