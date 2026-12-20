@@ -54,9 +54,9 @@ EXTERN paging_space_validate_pair
 EXTERN paging_space_validate_ledger
 EXTERN paging_space_ranges_disjoint
 EXTERN ap_trampoline_resources_lifecycle_validate_dispatch_adapter
+EXTERN ap_trampoline_resources_lifecycle_verify_map_completion_pages
 EXTERN ap_trampoline_resources_lifecycle_invoke_launch_state_proof
 EXTERN ap_trampoline_resources_lifecycle_verify_unmap_page_state
-EXTERN ap_trampoline_resources_lifecycle_verify_map_ledger_page
 EXTERN ap_trampoline_resources_lifecycle_invoke_map_verify_page
 EXTERN ap_trampoline_resources_lifecycle_verify_retiring_root_inventory
 EXTERN ap_trampoline_resources_lifecycle_verify_root_absent_inventory
@@ -1710,8 +1710,7 @@ ap_trampoline_resources_lifecycle_dispatch:
     jmp .life_dispatch_fatal_saved
 
 .life_dispatch_map_verify:
-    ; Even a replayed LEDGERED transaction must still bind the same target
-    ; PAGING_INFO/root pair before its ledger or page translations are trusted.
+    ; Rebind the target root/space and ledger before Rust trusts any page row.
     mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
     mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
     call paging_space_validate_pair
@@ -1722,105 +1721,12 @@ ap_trampoline_resources_lifecycle_dispatch:
     call paging_space_validate_ledger
     test eax, eax
     jnz .life_dispatch_fatal
-    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_transaction]
-    cmp dword [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.flags], AP_TRAMPOLINE_MAP_TXN_FLAG_VALID
-    jne .life_dispatch_fatal
-    cmp qword [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.stack_mapped_count], 0
-    je .life_dispatch_fatal
-    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.stack_page_count]
-    cmp [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.stack_page_count], rax
-    jne .life_dispatch_fatal
-    cmp [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.stack_mapped_count], rax
-    jne .life_dispatch_fatal
-    cmp [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.stack_ledgered_count], rax
-    jne .life_dispatch_fatal
-    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.cpu_local_page_count]
-    cmp [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_page_count], rax
-    jne .life_dispatch_fatal
-    cmp [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_mapped_count], rax
-    jne .life_dispatch_fatal
-    cmp [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_ledgered_count], rax
-    jne .life_dispatch_fatal
-    cmp dword [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.pending_kind], AP_TRAMPOLINE_MAP_TXN_PENDING_NONE
-    jne .life_dispatch_fatal
-    cmp qword [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.pending_virtual_address], 0
-    jne .life_dispatch_fatal
-    cmp qword [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.pending_physical_address], 0
-    jne .life_dispatch_fatal
-    ; Verify each stack mapping with the adapter's independent exact-page probe.
-    mov qword [rsp + 0], 0
-.life_dispatch_map_verify_stack:
-    mov rax, [rsp + 0]
-    cmp rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.stack_page_count]
-    jae .life_dispatch_map_verify_local_begin
-    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_transaction]
-    mov rsi, [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.stack_virtual_base]
-    mov rdx, rax
-    shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT
-    add rsi, rdx
-    jc .life_dispatch_fatal
-    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
-    mov rdx, [rdx + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
-    mov rax, [rsp + 0]
-    shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
-    add rdx, rax
-    jc .life_dispatch_fatal
-    mov r11, rdx
-    mov [rsp + 8], rsi
-    mov rdi, rsi
-    mov rsi, r11
-    mov edx, PAGE_OWNER_AP_STACK
-    call .life_dispatch_verify_ledger_page
-    cmp eax, 1
-    jne .life_dispatch_fatal
     mov rdi, r12
-    mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
-    mov rsi, [rsi + PAGING_SPACE_CONTEXT.target_paging_info]
-    mov rdx, [rsp + 8]          ; exact virtual page
-    mov rcx, r11                ; exact physical page
-    mov r8d, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
-    call ap_trampoline_resources_lifecycle_invoke_map_verify_page
-    cmp eax, AP_TRAMPOLINE_MAP_ADAPTER_VERIFY_PRESENT
-    jne .life_dispatch_fatal
-    inc qword [rsp + 0]
-    jmp .life_dispatch_map_verify_stack
-.life_dispatch_map_verify_local_begin:
-    mov qword [rsp + 0], 0
-.life_dispatch_map_verify_local:
-    mov rax, [rsp + 0]
-    cmp rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.cpu_local_page_count]
-    jae .life_dispatch_already
-    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_transaction]
-    mov rsi, [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_virtual_base]
-    mov rdx, rax
-    shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT
-    add rsi, rdx
-    jc .life_dispatch_fatal
-    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
-    mov rdx, [rdx + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
-    mov rax, [rsp + 0]
-    shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
-    add rdx, rax
-    jc .life_dispatch_fatal
-    mov r11, rdx
-    mov [rsp + 8], rsi
-    mov rdi, rsi
-    mov rsi, r11
-    mov edx, PAGE_OWNER_AP_CPU_LOCAL
-    call .life_dispatch_verify_ledger_page
+    mov rsi, rbx
+    call ap_trampoline_resources_lifecycle_verify_map_completion_pages
     cmp eax, 1
-    jne .life_dispatch_fatal
-    mov rdi, r12
-    mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
-    mov rsi, [rsi + PAGING_SPACE_CONTEXT.target_paging_info]
-    mov rdx, [rsp + 8]          ; exact virtual page
-    mov rcx, r11                ; exact physical page
-    mov r8d, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
-    call ap_trampoline_resources_lifecycle_invoke_map_verify_page
-    cmp eax, AP_TRAMPOLINE_MAP_ADAPTER_VERIFY_PRESENT
-    jne .life_dispatch_fatal
-    inc qword [rsp + 0]
-    jmp .life_dispatch_map_verify_local
+    je .life_dispatch_already
+    jmp .life_dispatch_fatal
 
 .life_dispatch_bind:
     call .life_dispatch_acquire
@@ -2204,21 +2110,6 @@ ap_trampoline_resources_lifecycle_dispatch:
     lea rdi, [rsp + 40]          ; same outer [rsp + 24] ownership flag
     call ap_trampoline_resources_lifecycle_dispatch_release_lock
     add rsp, 8
-    ret
-
-.life_dispatch_verify_ledger_page:
-    ; Preserve RSI (virtual page) and R11 (physical page) across the Rust call.
-    push r11
-    push rsi
-    sub rsp, 8
-    mov rcx, rdx
-    mov rdx, rsi
-    mov rsi, rdi
-    mov rdi, r12
-    call ap_trampoline_resources_lifecycle_verify_map_ledger_page
-    add rsp, 8
-    pop rsi
-    pop r11
     ret
 
 .life_dispatch_launch_proof:

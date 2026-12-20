@@ -120,41 +120,27 @@ class LifecycleDispatcherContracts(unittest.TestCase):
         ):
             self.assertIn(api, DISPATCH)
 
-    def test_map_completion_revalidates_pair_before_pagewise_ledger_proof(self):
+    def test_map_completion_revalidates_pair_then_runs_rust_page_and_ledger_audit(self):
         self.assertLess(MAP_VERIFY.index("call paging_space_validate_pair"),
                         MAP_VERIFY.index("call paging_space_validate_ledger"))
         self.assertIn("call paging_space_validate_ledger", MAP_VERIFY)
-        self.assertIn("call .life_dispatch_verify_ledger_page", MAP_VERIFY)
-        self.assertIn("call ap_trampoline_resources_lifecycle_verify_map_ledger_page", ASM)
-        self.assertNotIn(".life_dispatch_verify_ledger_scan:", ASM)
-        ledger_shim = DISPATCH.split(".life_dispatch_verify_ledger_page:", 1)[1].split(
-            ".life_dispatch_launch_proof:", 1
-        )[0]
-        self.assertIn("push rsi", ledger_shim)
-        self.assertIn("pop rsi", ledger_shim)
-        self.assertIn("push r11", ledger_shim)
-        self.assertIn("pop r11", ledger_shim)
-        self.assertIn("AP_TRAMPOLINE_MAP_ADAPTER_VERIFY_PRESENT", MAP_VERIFY)
-        self.assertEqual(MAP_VERIFY.count("call ap_trampoline_resources_lifecycle_invoke_map_verify_page"), 2)
-        self.assertNotIn("call qword [r9 + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.verify_page]", MAP_VERIFY)
-        self.assertIn("map_verify_callback_receives_exact_target_virtual_physical_flags_and_cookie", LIFECYCLE_RUST)
-        self.assertIn("map_verify_callback_rejects_missing_context_callback_cookie_and_bad_extents", LIFECYCLE_RUST)
-        self.assertIn("dispatch_map_adapter::COOKIE", LIFECYCLE_RUST)
-        self.assertIn("PAGE_OWNER_AP_STACK", MAP_VERIFY)
-        self.assertIn("PAGE_OWNER_AP_CPU_LOCAL", MAP_VERIFY)
-        self.assertIn("stack_mapped_count", MAP_VERIFY)
-        self.assertIn("cpu_local_ledgered_count", MAP_VERIFY)
-        proof = LIFECYCLE_RUST.split("pub unsafe fn verify_mapping_ledger_page_from_rows", 1)[1].split(
+        self.assertIn("call ap_trampoline_resources_lifecycle_verify_map_completion_pages", MAP_VERIFY)
+        self.assertNotIn(".life_dispatch_map_verify_stack:", ASM)
+        self.assertNotIn(".life_dispatch_map_verify_local:", ASM)
+        self.assertNotIn(".life_dispatch_verify_ledger_page:", ASM)
+        proof = LIFECYCLE_RUST.split("pub unsafe fn verify_map_completion_pages", 1)[1].split(
             "/// Check the exact ledger key for one map-completion page", 1
         )[0]
         for token in (
-            "DISPATCH_SPACE_MAPPING_COUNT", "DISPATCH_SPACE_MAPPING_CAPACITY",
-            "DISPATCH_SPACE_MAPPINGS_POINTER", "page_count != 1",
-            "physical_base != physical_address", "row_owner != owner",
+            "txn::STATE", "TXN_LEDGERED", "txn::STACK_MAPPED", "txn::STACK_LEDGERED",
+            "txn::CPU_LOCAL_MAPPED", "txn::CPU_LOCAL_LEDGERED",
+            "txn::STACK_VIRTUAL_BASE", "txn::CPU_LOCAL_VIRTUAL_BASE",
+            "verify_mapping_ledger_page_from_rows", "invoke_map_verify_page",
+            "DISPATCH_PAGE_OWNER_AP_STACK", "DISPATCH_PAGE_OWNER_AP_CPU_LOCAL",
         ):
             self.assertIn(token, proof)
-        self.assertIn("mapping_ledger_page_evidence_requires_exact_single_page_owner_and_physical_key", LIFECYCLE_RUST)
-        self.assertIn("mapping_ledger_page_evidence_rejects_multpage_duplicate_and_bad_array_extents", LIFECYCLE_RUST)
+        self.assertIn("map_completion_verifies_every_stack_and_cpu_local_page", LIFECYCLE_RUST)
+        self.assertIn("map_completion_rejects_incomplete_journal_bad_virtual_extent_and_aliasing", LIFECYCLE_RUST)
 
     def test_apic_snapshot_requires_bsp_topology_and_known_flags(self):
         gate = LIFECYCLE_RUST.split("pub unsafe fn validate_dispatch_adapter", 1)[1].split(

@@ -161,6 +161,9 @@ mod txn {
     pub const ERRORS: u64 = 8;
     pub const RESOURCE_RECORD: u64 = 16;
     pub const SPACE_INFO: u64 = 24;
+    pub const SPACE_CONTEXT: u64 = 32;
+    pub const STACK_VIRTUAL_BASE: u64 = 40;
+    pub const CPU_LOCAL_VIRTUAL_BASE: u64 = 48;
     pub const STACK_PAGE_COUNT: u64 = 56;
     pub const CPU_LOCAL_PAGE_COUNT: u64 = 64;
     pub const STACK_MAPPED: u64 = 72;
@@ -324,6 +327,9 @@ const DISPATCH_SPACE_CONTEXT_RESOLVER_COOKIE: u64 = 24;
 const DISPATCH_SPACE_CONTEXT_SIZE: u64 = 80;
 const DISPATCH_SPACE_MAPPING_SIZE: u64 = 40;
 const DISPATCH_SPACE_MAX_MAPPINGS: u32 = 256;
+const DISPATCH_MAP_VERIFY_FLAGS: u32 = 5; // WRITE | NX
+const DISPATCH_MAX_STACK_PAGES: u64 = 16;
+const DISPATCH_MAX_CPU_LOCAL_PAGES: u64 = 5;
 const DISPATCH_PAGING_ERROR_NOT_PRESENT: u32 = 7;
 const DISPATCH_PAGE_OWNER_AP_STACK: u32 = 6;
 const DISPATCH_PAGE_OWNER_AP_CPU_LOCAL: u32 = 7;
@@ -1527,6 +1533,246 @@ pub unsafe fn verify_mapping_ledger_page_from_rows(
         }
         if matches == 1 { 1 } else { 0 }
     }
+}
+
+
+/// Verify the complete committed AP mapping transaction before reporting DONE.
+///
+/// The dispatcher has already validated the paging-space pair and mapping
+/// ledger while holding the global mutation lock. This routine independently
+/// checks the journal/record bindings, then verifies each stack and CPU-local
+/// page against one exact ledger row and the adapter's independent PTE probe.
+///
+/// # Safety
+/// The lifecycle, adapter and all adapter-referenced records must be resident
+/// and stable for this synchronous read-only operation.
+pub unsafe fn verify_map_completion_pages(adapter: u64, lifecycle: u64) -> u32 {
+    let extent_valid = |address: u64, size: u64, alignment: u64| {
+        address != 0
+            && address & (alignment - 1) == 0
+            && address.checked_add(size).is_some()
+    };
+    if !extent_valid(adapter, DISPATCH_ADAPTER_SIZE, 16)
+        || !extent_valid(lifecycle, LIFE_SIZE, 16)
+    {
+        return 0;
+    }
+
+    // SAFETY: the top-level records are live under the dispatcher contract.
+    unsafe {
+        let record = r64(adapter + dispatch_adapter::RESOURCE_RECORD);
+        let request_address = r64(adapter + dispatch_adapter::REQUEST);
+        let transaction = r64(adapter + dispatch_adapter::MAP_TRANSACTION);
+        let space_info = r64(adapter + dispatch_adapter::SPACE_INFO);
+        let space_context = r64(adapter + dispatch_adapter::SPACE_CONTEXT);
+        let map_adapter = r64(adapter + dispatch_adapter::MAP_ADAPTER_CONTEXT);
+        if !extent_valid(record, RECORD_SIZE, 16)
+            || !extent_valid(request_address, REQUEST_SIZE, 16)
+            || !extent_valid(transaction, TXN_SIZE, 16)
+            || !extent_valid(space_info, SPACE_SIZE, 8)
+            || !extent_valid(space_context, DISPATCH_SPACE_CONTEXT_SIZE, 8)
+            || !extent_valid(map_adapter, 40, 8)
+        {
+            return 0;
+        }
+        if pairwise_disjoint(
+            &[
+                (adapter, DISPATCH_ADAPTER_SIZE),
+                (lifecycle, LIFE_SIZE),
+                (record, RECORD_SIZE),
+                (request_address, REQUEST_SIZE),
+                (transaction, TXN_SIZE),
+                (space_info, SPACE_SIZE),
+                (space_context, DISPATCH_SPACE_CONTEXT_SIZE),
+                (map_adapter, 40),
+            ],
+            0,
+        )
+        .is_err()
+        {
+            return 0;
+        }
+
+        let launch = r64(lifecycle + life::LAUNCH_GENERATION);
+        let stack_pages = r64(lifecycle + life::STACK_PAGE_COUNT);
+        let local_pages = r64(lifecycle + life::CPU_LOCAL_PAGE_COUNT);
+        let stack_virtual = r64(transaction + txn::STACK_VIRTUAL_BASE);
+        let local_virtual = r64(transaction + txn::CPU_LOCAL_VIRTUAL_BASE);
+        let stack_physical = r64(record + record::STACK_BASE);
+        let local_physical = r64(record + record::CPU_LOCAL_BASE);
+        let target = r64(space_context + DISPATCH_SPACE_CONTEXT_TARGET_PAGING_INFO);
+
+        if r32(lifecycle + life::STATE) != LIFE_MAP
+            || r32(lifecycle + life::PENDING_OPERATION) != LIFE_MAP
+            || r64(lifecycle + life::RESOURCE_RECORD) != record
+            || r64(lifecycle + life::REQUEST) != request_address
+            || r64(lifecycle + life::MAP_TRANSACTION) != transaction
+            || r64(lifecycle + life::SPACE_INFO) != space_info
+            || r32(record + record::STATE) != RECORD_READY
+            || r64(record + record::LAUNCH_GENERATION) != launch
+            || launch == 0
+            || r64(request_address + request::LAUNCH_GENERATION) != launch
+            || r64(transaction + txn::GENERATION) != launch
+            || r64(transaction + txn::RESOURCE_RECORD) != record
+            || r64(transaction + txn::SPACE_INFO) != space_info
+            || r64(transaction + txn::SPACE_CONTEXT) != space_context
+            || r32(transaction + txn::STATE) != TXN_LEDGERED
+            || r32(transaction + txn::FLAGS) != TXN_FLAG_VALID
+            || r64(transaction + txn::ERRORS) != 0
+            || r32(transaction + txn::PENDING_KIND) != 0
+            || r64(transaction + txn::PENDING_VIRTUAL) != 0
+            || r64(transaction + txn::PENDING_PHYSICAL) != 0
+            || r32(transaction + txn::RESERVED) != 0
+            || stack_pages == 0
+            || stack_pages > DISPATCH_MAX_STACK_PAGES
+            || local_pages == 0
+            || local_pages > DISPATCH_MAX_CPU_LOCAL_PAGES
+            || r64(transaction + txn::STACK_PAGE_COUNT) != stack_pages
+            || r64(transaction + txn::STACK_MAPPED) != stack_pages
+            || r64(transaction + txn::STACK_LEDGERED) != stack_pages
+            || r64(transaction + txn::CPU_LOCAL_PAGE_COUNT) != local_pages
+            || r64(transaction + txn::CPU_LOCAL_MAPPED) != local_pages
+            || r64(transaction + txn::CPU_LOCAL_LEDGERED) != local_pages
+            || r64(record + record::STACK_PAGE_COUNT) != stack_pages
+            || r64(record + record::CPU_LOCAL_PAGE_COUNT) != local_pages
+            || stack_virtual == 0
+            || stack_virtual & (PAGE - 1) != 0
+            || local_virtual == 0
+            || local_virtual & (PAGE - 1) != 0
+            || stack_physical == 0
+            || stack_physical & (PAGE - 1) != 0
+            || local_physical == 0
+            || local_physical & (PAGE - 1) != 0
+            || target == 0
+            || target & 7 != 0
+            || target.checked_add(64).is_none()
+            || r64(target + 24) != r64(lifecycle + life::ROOT_PHYSICAL)
+            || r64(space_info + SPACE_ROOT_PHYSICAL) != r64(lifecycle + life::ROOT_PHYSICAL)
+            || r32(space_info + SPACE_FLAGS) & SPACE_FLAG_DESTROYED != 0
+            || r32(map_adapter + dispatch_map_adapter::FLAGS) != DISPATCH_MAP_ADAPTER_VALID
+            || r32(map_adapter + dispatch_map_adapter::RESERVED) != 0
+            || r64(map_adapter + dispatch_map_adapter::MAP_PAGE) == 0
+            || r64(map_adapter + dispatch_map_adapter::VERIFY_PAGE) == 0
+            || r64(map_adapter + dispatch_map_adapter::COOKIE) == 0
+        {
+            return 0;
+        }
+
+        let Some(stack_bytes) = stack_pages.checked_mul(PAGE) else {
+            return 0;
+        };
+        let Some(local_bytes) = local_pages.checked_mul(PAGE) else {
+            return 0;
+        };
+        if stack_virtual.checked_add(stack_bytes).is_none()
+            || local_virtual.checked_add(local_bytes).is_none()
+            || stack_physical.checked_add(stack_bytes).is_none()
+            || local_physical.checked_add(local_bytes).is_none()
+        {
+            return 0;
+        }
+
+        let row_count = r32(space_info + DISPATCH_SPACE_MAPPING_COUNT);
+        let row_capacity = r32(space_info + DISPATCH_SPACE_MAPPING_CAPACITY);
+        let rows = r64(space_info + DISPATCH_SPACE_MAPPINGS_POINTER);
+        if row_count == 0 || row_count > row_capacity || row_count > DISPATCH_SPACE_MAX_MAPPINGS
+            || !extent_valid(rows, 8, 8)
+        {
+            return 0;
+        }
+        let Some(row_bytes) = u64::from(row_count).checked_mul(DISPATCH_SPACE_MAPPING_SIZE) else {
+            return 0;
+        };
+        if !extent_valid(rows, row_bytes, 8)
+            || pairwise_disjoint(
+                &[
+                    (adapter, DISPATCH_ADAPTER_SIZE),
+                    (lifecycle, LIFE_SIZE),
+                    (record, RECORD_SIZE),
+                    (request_address, REQUEST_SIZE),
+                    (transaction, TXN_SIZE),
+                    (space_info, SPACE_SIZE),
+                    (space_context, DISPATCH_SPACE_CONTEXT_SIZE),
+                    (map_adapter, 40),
+                    (target, 64),
+                    (rows, row_bytes),
+                ],
+                0,
+            )
+            .is_err()
+        {
+            return 0;
+        }
+
+        let mut index = 0u64;
+        while index < stack_pages {
+            let Some(offset) = index.checked_mul(PAGE) else {
+                return 0;
+            };
+            let Some(virtual_address) = stack_virtual.checked_add(offset) else {
+                return 0;
+            };
+            let Some(physical_address) = stack_physical.checked_add(offset) else {
+                return 0;
+            };
+            if unsafe {
+                verify_mapping_ledger_page_from_rows(
+                    space_info,
+                    virtual_address,
+                    physical_address,
+                    DISPATCH_PAGE_OWNER_AP_STACK,
+                )
+            } != 1
+                || unsafe {
+                    invoke_map_verify_page(
+                        adapter,
+                        target,
+                        virtual_address,
+                        physical_address,
+                        DISPATCH_MAP_VERIFY_FLAGS,
+                    )
+                } != 1
+            {
+                return 0;
+            }
+            index += 1;
+        }
+
+        index = 0;
+        while index < local_pages {
+            let Some(offset) = index.checked_mul(PAGE) else {
+                return 0;
+            };
+            let Some(virtual_address) = local_virtual.checked_add(offset) else {
+                return 0;
+            };
+            let Some(physical_address) = local_physical.checked_add(offset) else {
+                return 0;
+            };
+            if unsafe {
+                verify_mapping_ledger_page_from_rows(
+                    space_info,
+                    virtual_address,
+                    physical_address,
+                    DISPATCH_PAGE_OWNER_AP_CPU_LOCAL,
+                )
+            } != 1
+                || unsafe {
+                    invoke_map_verify_page(
+                        adapter,
+                        target,
+                        virtual_address,
+                        physical_address,
+                        DISPATCH_MAP_VERIFY_FLAGS,
+                    )
+                } != 1
+            {
+                return 0;
+            }
+            index += 1;
+        }
+    }
+    1
 }
 
 /// Check the exact ledger key for one map-completion page.
@@ -2929,7 +3175,7 @@ unsafe fn teardown_checked(lifecycle: u64, context: u64) -> Result<(), u32> {
 
 #[cfg(not(test))]
 mod kernel {
-    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_mapping_ledger_page, classify_release_extent, verify_destroyed_space_state, classify_teardown_status, verify_allocated_resource_ownership, dispatch_try_acquire_lock, dispatch_release_lock, classify_bind_result, classify_resource_operation_status, classify_map_transaction_result, classify_root_retire_failure, release_ap_owned_extent, verify_retiring_root_inventory, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions, verify_root_absent_from_inventory, verify_step_context_snapshot, invoke_launch_state_proof};
+    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_mapping_ledger_page, verify_map_completion_pages, classify_release_extent, verify_destroyed_space_state, classify_teardown_status, verify_allocated_resource_ownership, dispatch_try_acquire_lock, dispatch_release_lock, classify_bind_result, classify_resource_operation_status, classify_map_transaction_result, classify_root_retire_failure, release_ap_owned_extent, verify_retiring_root_inventory, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions, verify_root_absent_from_inventory, verify_step_context_snapshot, invoke_launch_state_proof};
 
     /// Validate the concrete AP resource lifecycle dispatcher adapter bundle.
     ///
@@ -3063,6 +3309,19 @@ mod kernel {
     ) -> u32 {
         // SAFETY: the helper validates the adapter, context and target records.
         unsafe { invoke_map_verify_page(adapter, target, virtual_address, physical_address, map_flags) }
+    }
+
+    /// Verify the complete stack and CPU-local mapping transaction after MAP.
+    ///
+    /// # Safety
+    /// The adapter, lifecycle, mapping ledger and all callback records must remain resident.
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_verify_map_completion_pages(
+        adapter: u64,
+        lifecycle: u64,
+    ) -> u32 {
+        // SAFETY: the inner verifier validates all extents and journal bindings.
+        unsafe { verify_map_completion_pages(adapter, lifecycle) }
     }
 
     /// Verify exactly one AP resource page in the already-validated mapping ledger.
@@ -3471,6 +3730,7 @@ mod tests {
     struct DispatchFixture {
         root_descriptors: Box<AlignedDispatchBlock<12>>,
         paging_info: Box<AlignedDispatchBlock<8>>,
+        mapping_rows: Box<AlignedDispatchBlock<15>>,
 
         lifecycle: Box<AlignedDispatchBlock<16>>,
         context: Box<AlignedDispatchBlock<3>>,
@@ -3511,6 +3771,7 @@ mod tests {
                 apic_info: Box::new(AlignedDispatchBlock([0; 6])),
                 root_descriptors: Box::new(AlignedDispatchBlock([0; 12])),
                 paging_info: Box::new(AlignedDispatchBlock([0; 8])),
+                mapping_rows: Box::new(AlignedDispatchBlock([0; 15])),
 
             };
             let lifecycle = addr(&fixture.lifecycle.0);
@@ -3606,6 +3867,68 @@ mod tests {
 
             set32(&mut fixture.initialize_context.0, dispatch_init_context::FLAGS, DISPATCH_INIT_CONTEXT_VALID);
             fixture
+        }
+
+        fn prepare_map_completion(&mut self) {
+            let stack_virtual = 0xFFFF_C000_0000_1000;
+            let local_virtual = 0xFFFF_C000_0000_2000;
+            let lifecycle = addr(&self.lifecycle.0);
+            let record = addr(&self.record.0);
+            let request = addr(&self.request.0);
+            let transaction = addr(&self.transaction.0);
+            let space = addr(&self.space.0);
+            let space_context = addr(&self.space_context.0);
+            let mapping_rows = addr(&self.mapping_rows.0);
+
+            set32(&mut self.lifecycle.0, life::STATE, LIFE_MAP);
+            set32(&mut self.lifecycle.0, life::PENDING_OPERATION, LIFE_MAP);
+            set64(&mut self.lifecycle.0, life::STACK_PAGE_COUNT, 1);
+            set64(&mut self.lifecycle.0, life::CPU_LOCAL_PAGE_COUNT, 2);
+            set64(&mut self.record.0, record::STACK_BASE, 0xA000);
+            set64(&mut self.record.0, record::STACK_PAGE_COUNT, 1);
+            set64(&mut self.record.0, record::CPU_LOCAL_BASE, 0xC000);
+            set64(&mut self.record.0, record::CPU_LOCAL_PAGE_COUNT, 2);
+
+            set32(&mut self.transaction.0, txn::STATE, TXN_LEDGERED);
+            set32(&mut self.transaction.0, txn::FLAGS, TXN_FLAG_VALID);
+            set64(&mut self.transaction.0, txn::RESOURCE_RECORD, record);
+            set64(&mut self.transaction.0, txn::SPACE_INFO, space);
+            set64(&mut self.transaction.0, txn::SPACE_CONTEXT, space_context);
+            set64(&mut self.transaction.0, txn::STACK_VIRTUAL_BASE, stack_virtual);
+            set64(&mut self.transaction.0, txn::CPU_LOCAL_VIRTUAL_BASE, local_virtual);
+            set64(&mut self.transaction.0, txn::STACK_PAGE_COUNT, 1);
+            set64(&mut self.transaction.0, txn::CPU_LOCAL_PAGE_COUNT, 2);
+            set64(&mut self.transaction.0, txn::STACK_MAPPED, 1);
+            set64(&mut self.transaction.0, txn::CPU_LOCAL_MAPPED, 2);
+            set64(&mut self.transaction.0, txn::STACK_LEDGERED, 1);
+            set64(&mut self.transaction.0, txn::CPU_LOCAL_LEDGERED, 2);
+            set64(&mut self.transaction.0, txn::GENERATION, 42);
+            set32(&mut self.transaction.0, txn::PENDING_KIND, 0);
+            set32(&mut self.transaction.0, txn::RESERVED, 0);
+
+            set32(&mut self.space.0, SPACE_FLAGS, SPACE_FLAG_VALID | SPACE_FLAG_TLB_FLUSH_REQUIRED);
+            set64(&mut self.space.0, SPACE_ROOT_PHYSICAL, 0x9000);
+            set32(&mut self.space.0, DISPATCH_SPACE_MAPPING_COUNT, 3);
+            set32(&mut self.space.0, DISPATCH_SPACE_MAPPING_CAPACITY, 3);
+            set64(&mut self.space.0, DISPATCH_SPACE_MAPPINGS_POINTER, mapping_rows);
+            set64(&mut self.space_context.0, DISPATCH_SPACE_CONTEXT_TARGET_PAGING_INFO, addr(&self.paging_info.0));
+            set64(&mut self.paging_info.0, dispatch_paging_info::ROOT_PHYSICAL, 0x9000);
+
+            for (offset, virtual_address, physical_address, owner) in [
+                (0, stack_virtual, 0xA000, DISPATCH_PAGE_OWNER_AP_STACK),
+                (40, local_virtual, 0xC000, DISPATCH_PAGE_OWNER_AP_CPU_LOCAL),
+                (80, local_virtual + PAGE, 0xD000, DISPATCH_PAGE_OWNER_AP_CPU_LOCAL),
+            ] {
+                set64(&mut self.mapping_rows.0, offset, virtual_address);
+                set64(&mut self.mapping_rows.0, offset + 8, physical_address);
+                set64(&mut self.mapping_rows.0, offset + 16, 1);
+                set32(&mut self.mapping_rows.0, offset + 24, owner);
+            }
+
+            set64(&mut self.map_adapter.0, dispatch_map_adapter::VERIFY_PAGE,
+                map_verify_callback_ap_pages as usize as u64);
+            set64(&mut self.map_adapter.0, dispatch_map_adapter::COOKIE, 0xCAFE_BABE);
+            let _ = (lifecycle, request);
         }
 
         fn validate_operation(&self, operation: u32, page_index: u64) -> u32 {
@@ -3910,6 +4233,72 @@ mod tests {
         _cookie: u64,
     ) -> u32 {
         2
+    }
+
+
+    unsafe extern "sysv64" fn map_verify_callback_ap_pages(
+        target: u64,
+        virtual_address: u64,
+        physical_address: u64,
+        flags: u32,
+        cookie: u64,
+    ) -> u32 {
+        u32::from(
+            target != 0
+                && flags == DISPATCH_MAP_VERIFY_FLAGS
+                && cookie == 0xCAFE_BABE
+                && matches!(
+                    (virtual_address, physical_address),
+                    (0xFFFF_C000_0000_1000, 0xA000)
+                        | (0xFFFF_C000_0000_2000, 0xC000)
+                        | (0xFFFF_C000_0000_3000, 0xD000)
+                ),
+        )
+    }
+
+
+    #[test]
+    fn map_completion_verifies_every_stack_and_cpu_local_page() {
+        let mut fixture = DispatchFixture::good();
+        fixture.prepare_map_completion();
+        let adapter = addr(&fixture.adapter.0);
+        let lifecycle = addr(&fixture.lifecycle.0);
+        assert_eq!(unsafe { verify_map_completion_pages(adapter, lifecycle) }, 1);
+
+        // A wrong owner on any exact page ledger key fails the whole commit proof.
+        set32(&mut fixture.mapping_rows.0, 24 + 40, DISPATCH_PAGE_OWNER_AP_STACK);
+        assert_eq!(unsafe { verify_map_completion_pages(adapter, lifecycle) }, 0);
+        set32(&mut fixture.mapping_rows.0, 24 + 40, DISPATCH_PAGE_OWNER_AP_CPU_LOCAL);
+
+        // A callback disagreement on one page also prevents DONE publication.
+        set64(
+            &mut fixture.map_adapter.0,
+            dispatch_map_adapter::VERIFY_PAGE,
+            map_verify_callback_conflict as usize as u64,
+        );
+        assert_eq!(unsafe { verify_map_completion_pages(adapter, lifecycle) }, 0);
+    }
+
+    #[test]
+    fn map_completion_rejects_incomplete_journal_bad_virtual_extent_and_aliasing() {
+        let mut fixture = DispatchFixture::good();
+        fixture.prepare_map_completion();
+        let adapter = addr(&fixture.adapter.0);
+        let lifecycle = addr(&fixture.lifecycle.0);
+        set64(&mut fixture.transaction.0, txn::CPU_LOCAL_LEDGERED, 1);
+        assert_eq!(unsafe { verify_map_completion_pages(adapter, lifecycle) }, 0);
+
+        set64(&mut fixture.transaction.0, txn::CPU_LOCAL_LEDGERED, 2);
+        set64(&mut fixture.transaction.0, txn::STACK_VIRTUAL_BASE, u64::MAX - (PAGE - 1));
+        assert_eq!(unsafe { verify_map_completion_pages(adapter, lifecycle) }, 0);
+
+        set64(
+            &mut fixture.transaction.0,
+            txn::STACK_VIRTUAL_BASE,
+            0xFFFF_C000_0000_1000,
+        );
+        set64(&mut fixture.space.0, DISPATCH_SPACE_MAPPINGS_POINTER, addr(&fixture.transaction.0));
+        assert_eq!(unsafe { verify_map_completion_pages(adapter, lifecycle) }, 0);
     }
 
     #[test]
