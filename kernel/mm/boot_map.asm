@@ -30,14 +30,6 @@ DEFAULT REL
 %include "include/boot_map.inc"
 
 EXTERN boot_map_descriptor_find
-EXTERN boot_map_descriptor_diag_requested_base
-EXTERN boot_map_descriptor_diag_requested_length
-EXTERN boot_map_descriptor_diag_requested_type
-EXTERN boot_map_descriptor_diag_overlap_count
-EXTERN boot_map_descriptor_diag_type
-EXTERN boot_map_descriptor_diag_base
-EXTERN boot_map_descriptor_diag_length
-EXTERN boot_map_descriptor_diag_flags
 EXTERN cache_policy_range_is_wb
 EXTERN paging_plan_map_4k
 EXTERN paging_commit_map_full
@@ -63,12 +55,48 @@ GLOBAL boot_map_plan_pages_diag
 GLOBAL boot_map_plan_ranges_diag
 GLOBAL boot_map_plan_tables_diag
 GLOBAL boot_map_install
+GLOBAL boot_map_descriptor_diag_requested_base
+GLOBAL boot_map_descriptor_diag_requested_length
+GLOBAL boot_map_descriptor_diag_requested_type
+GLOBAL boot_map_descriptor_diag_overlap_count
+GLOBAL boot_map_descriptor_diag_type
+GLOBAL boot_map_descriptor_diag_base
+GLOBAL boot_map_descriptor_diag_length
+GLOBAL boot_map_descriptor_diag_flags
+GLOBAL boot_map_descriptor_diag_reset
+GLOBAL boot_map_descriptor_diag_record
 
 EXTERN boot_map_ranges_overlap
 
 EXTERN boot_map_require_wb
 
 EXTERN boot_map_emit_range
+
+; Rust descriptor lookup calls these local NASM accessors so exported
+; diagnostic storage remains in the position-independent assembly data image.
+boot_map_descriptor_diag_reset:
+    mov [rel boot_map_descriptor_diag_requested_base], rdi
+    mov [rel boot_map_descriptor_diag_requested_length], rsi
+    mov [rel boot_map_descriptor_diag_requested_type], edx
+    mov dword [rel boot_map_descriptor_diag_overlap_count], 0
+    mov dword [rel boot_map_descriptor_diag_type], 0
+    mov qword [rel boot_map_descriptor_diag_base], 0
+    mov qword [rel boot_map_descriptor_diag_length], 0
+    mov dword [rel boot_map_descriptor_diag_flags], 0
+    ret
+
+; RDI=const MEMORY_RANGE *, ESI=overlap count.
+boot_map_descriptor_diag_record:
+    mov [rel boot_map_descriptor_diag_overlap_count], esi
+    mov eax, [rdi + MEMORY_RANGE.type]
+    mov [rel boot_map_descriptor_diag_type], eax
+    mov eax, [rdi + MEMORY_RANGE.flags]
+    mov [rel boot_map_descriptor_diag_flags], eax
+    mov rax, [rdi + MEMORY_RANGE.base]
+    mov [rel boot_map_descriptor_diag_base], rax
+    mov rax, [rdi + MEMORY_RANGE.length]
+    mov [rel boot_map_descriptor_diag_length], rax
+    ret
 
 ; Add a runtime kernel section as an identity range.
 ; RDI=context, RSI=start, RDX=end, ECX=map flags, R8D=owner.
@@ -1451,4 +1479,22 @@ alignb 8
 boot_map_plan_pages_diag:
     resq 1
 boot_map_plan_tables_diag:
+    resq 1
+alignb 8
+boot_map_descriptor_diag_requested_base:
+    resq 1
+boot_map_descriptor_diag_requested_length:
+    resq 1
+boot_map_descriptor_diag_requested_type:
+    resd 1
+boot_map_descriptor_diag_overlap_count:
+    resd 1
+boot_map_descriptor_diag_type:
+    resd 1
+boot_map_descriptor_diag_flags:
+    resd 1
+alignb 8
+boot_map_descriptor_diag_base:
+    resq 1
+boot_map_descriptor_diag_length:
     resq 1
