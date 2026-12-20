@@ -137,6 +137,9 @@ const SPACE_SIZE: u64 = 64;
 const SPACE_FLAGS: u64 = 0;
 const SPACE_ROOT_PHYSICAL: u64 = 8;
 const SPACE_PCID: u64 = 40;
+const SPACE_MAPPING_COUNT: u64 = 24;
+const SPACE_TABLE_RELEASE_FAILURES: u64 = 56;
+const SPACE_FLAG_DESTROYED: u32 = 1 << 5;
 const SPACE_FLAG_VALID: u32 = 1 << 0;
 const SPACE_FLAG_TLB_FLUSH_REQUIRED: u32 = 1 << 3;
 /// SEALED | EVER_ACTIVATED | RETIRING | DESTROYED.
@@ -581,6 +584,95 @@ pub unsafe fn validate_step_map_transaction(
     STATUS_OK
 }
 
+
+/// Validate that the lifecycle still names the expected live/destroyed root
+/// and that reverse-order teardown cursors match the next pending page.
+///
+/// # Safety
+/// The lifecycle, resource record and paging-space record must remain live.
+pub unsafe fn validate_step_space_cursor(
+    lifecycle: u64,
+    record_address: u64,
+    space: u64,
+    operation: u32,
+    pending_index: u64,
+) -> u32 {
+    if lifecycle == 0
+        || record_address == 0
+        || space == 0
+        || lifecycle & 15 != 0
+        || record_address & 15 != 0
+        || space & 7 != 0
+        || lifecycle.checked_add(LIFE_SIZE).is_none()
+        || record_address.checked_add(RECORD_SIZE).is_none()
+        || space.checked_add(SPACE_SIZE).is_none()
+    {
+        return STATUS_STATE;
+    }
+    if pairwise_disjoint(
+        &[
+            (lifecycle, LIFE_SIZE),
+            (record_address, RECORD_SIZE),
+            (space, SPACE_SIZE),
+        ],
+        STATUS_STATE,
+    ).is_err()
+    {
+        return STATUS_STATE;
+    }
+
+    // SAFETY: all three records passed alignment, extent-overflow and range
+    // disjointness checks; storage remains live under caller contract.
+    unsafe {
+        if r32(lifecycle + life::STATE) != operation
+            || r32(lifecycle + life::PENDING_OPERATION) != operation
+            || r64(lifecycle + life::PENDING_INDEX) != pending_index
+            || r64(lifecycle + life::RESOURCE_RECORD) != record_address
+            || r64(lifecycle + life::SPACE_INFO) != space
+            || r32(record_address + record::APIC_ID) != r32(lifecycle + life::APIC_ID)
+        {
+            return STATUS_STATE;
+        }
+
+        let stack_pages = r64(lifecycle + life::STACK_PAGE_COUNT);
+        let local_pages = r64(lifecycle + life::CPU_LOCAL_PAGE_COUNT);
+        match operation {
+            LIFE_UNMAP_CPU_LOCAL => {
+                if pending_index >= local_pages
+                    || r64(lifecycle + life::CPU_LOCAL_UNMAP_INDEX) != pending_index
+                {
+                    return STATUS_STATE;
+                }
+            }
+            LIFE_UNMAP_STACK => {
+                if pending_index >= stack_pages
+                    || r64(lifecycle + life::STACK_UNMAP_INDEX) != pending_index
+                {
+                    return STATUS_STATE;
+                }
+            }
+            _ if pending_index != 0 => return STATUS_STATE,
+            _ => {}
+        }
+
+        if operation >= LIFE_RELEASE_CPU_LOCAL {
+            if r32(space + SPACE_FLAGS) != SPACE_FLAG_DESTROYED
+                || r64(space + SPACE_ROOT_PHYSICAL) != 0
+                || r32(space + SPACE_MAPPING_COUNT) != 0
+                || r32(space + SPACE_TABLE_RELEASE_FAILURES) != 0
+            {
+                return STATUS_STATE;
+            }
+        } else {
+            let root = r64(lifecycle + life::ROOT_PHYSICAL);
+            if root == 0 || r64(space + SPACE_ROOT_PHYSICAL) != root {
+                return STATUS_STATE;
+            }
+        }
+    }
+    STATUS_OK
+}
+
 /// Advance one successful lifecycle callback to the next durable phase.
 ///
 /// The assembly coordinator performs callback invocation and the full
@@ -842,7 +934,23 @@ unsafe fn teardown_checked(lifecycle: u64, context: u64) -> Result<(), u32> {
 
 #[cfg(not(test))]
 mod kernel {
-    use super::{advance, begin, begin_teardown, validate_step_entry, validate_step_map_transaction};
+    use super::{advance, begin, begin_teardown, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor};
+
+    /// Validate the active/destroyed paging-space identity and teardown cursor.
+    ///
+    /// # Safety
+    /// The lifecycle, resource and paging-space records must remain resident.
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_validate_space_cursor(
+        lifecycle: u64,
+        record: u64,
+        space: u64,
+        operation: u32,
+        pending_index: u64,
+    ) -> u32 {
+        // SAFETY: helper validates every referenced record before reading it.
+        unsafe { validate_step_space_cursor(lifecycle, record, space, operation, pending_index) }
+    }
 
     /// Validate resource identities and the current map-transaction journal.
     ///
@@ -1028,6 +1136,120 @@ mod tests {
 
 
 
+
+
+    #[test]
+    fn lifecycle_space_cursor_gate_checks_live_root_and_reverse_unmap_indices() {
+        let mut world = World::new();
+        set32(&mut world.context, CONTEXT_FLAGS, LIFE_FLAG_VALID);
+        assert_eq!(world.begin(), STATUS_OK);
+        let life = addr(&world.lifecycle);
+        let rec = addr(&world.record);
+        let space = addr(&world.space);
+
+        assert_eq!(
+            unsafe { validate_step_space_cursor(life, rec, space, LIFE_ALLOCATE, 0) },
+            STATUS_OK
+        );
+        set64(&mut world.lifecycle, life::PENDING_INDEX, 1);
+        assert_eq!(
+            unsafe { validate_step_space_cursor(life, rec, space, LIFE_ALLOCATE, 1) },
+            STATUS_STATE
+        );
+        set64(&mut world.lifecycle, life::PENDING_INDEX, 0);
+        set32(&mut world.record, record::APIC_ID, 9);
+        assert_eq!(
+            unsafe { validate_step_space_cursor(life, rec, space, LIFE_ALLOCATE, 0) },
+            STATUS_STATE
+        );
+
+        let mut teardown = World::new();
+        teardown.make_ready();
+        assert_eq!(teardown.teardown(), STATUS_OK);
+        let life = addr(&teardown.lifecycle);
+        let rec = addr(&teardown.record);
+        let space = addr(&teardown.space);
+        assert_eq!(
+            unsafe { validate_step_space_cursor(life, rec, space, LIFE_RETIRE_ROOT, 0) },
+            STATUS_OK
+        );
+        assert_eq!(teardown.advance(LIFE_RETIRE_ROOT, 0), STATUS_OK);
+        assert_eq!(
+            unsafe {
+                validate_step_space_cursor(
+                    life, rec, space, LIFE_UNMAP_CPU_LOCAL, 1,
+                )
+            },
+            STATUS_OK
+        );
+        assert_eq!(teardown.advance(LIFE_UNMAP_CPU_LOCAL, 1), STATUS_OK);
+        assert_eq!(
+            unsafe {
+                validate_step_space_cursor(
+                    life, rec, space, LIFE_UNMAP_CPU_LOCAL, 0,
+                )
+            },
+            STATUS_OK
+        );
+        assert_eq!(teardown.advance(LIFE_UNMAP_CPU_LOCAL, 0), STATUS_OK);
+        assert_eq!(
+            unsafe {
+                validate_step_space_cursor(life, rec, space, LIFE_UNMAP_STACK, 1)
+            },
+            STATUS_OK
+        );
+        assert_eq!(teardown.advance(LIFE_UNMAP_STACK, 1), STATUS_OK);
+        assert_eq!(
+            unsafe {
+                validate_step_space_cursor(life, rec, space, LIFE_UNMAP_STACK, 0)
+            },
+            STATUS_OK
+        );
+        assert_eq!(teardown.advance(LIFE_UNMAP_STACK, 0), STATUS_OK);
+        assert_eq!(
+            unsafe {
+                validate_step_space_cursor(life, rec, space, LIFE_FINALIZE_ROOT, 0)
+            },
+            STATUS_OK
+        );
+        assert_eq!(teardown.advance(LIFE_FINALIZE_ROOT, 0), STATUS_OK);
+        set32(&mut teardown.space, SPACE_FLAGS, SPACE_FLAG_DESTROYED);
+        set64(&mut teardown.space, SPACE_ROOT_PHYSICAL, 0);
+        set32(&mut teardown.space, SPACE_MAPPING_COUNT, 0);
+        set32(&mut teardown.space, SPACE_TABLE_RELEASE_FAILURES, 0);
+        assert_eq!(
+            unsafe {
+                validate_step_space_cursor(life, rec, space, LIFE_RELEASE_CPU_LOCAL, 0)
+            },
+            STATUS_OK
+        );
+    }
+
+    #[test]
+    fn lifecycle_space_cursor_gate_rejects_destroyed_root_and_wrong_unmap_cursor() {
+        let mut world = World::new();
+        world.make_ready();
+        assert_eq!(world.teardown(), STATUS_OK);
+        assert_eq!(world.advance(LIFE_RETIRE_ROOT, 0), STATUS_OK);
+        let life = addr(&world.lifecycle);
+        let rec = addr(&world.record);
+        let space = addr(&world.space);
+        assert_eq!(
+            unsafe { validate_step_space_cursor(life, rec, space, LIFE_UNMAP_CPU_LOCAL, 0) },
+            STATUS_STATE
+        );
+        assert_eq!(
+            unsafe { validate_step_space_cursor(life, rec, space, LIFE_UNMAP_CPU_LOCAL, 1) },
+            STATUS_OK
+        );
+
+        set32(&mut world.space, SPACE_FLAGS, SPACE_FLAG_DESTROYED);
+        set64(&mut world.space, SPACE_ROOT_PHYSICAL, 0);
+        assert_eq!(
+            unsafe { validate_step_space_cursor(life, rec, space, LIFE_UNMAP_CPU_LOCAL, 1) },
+            STATUS_STATE
+        );
+    }
 
     #[test]
     fn lifecycle_map_journal_gate_accepts_empty_partial_rollback_and_ledgered_states() {

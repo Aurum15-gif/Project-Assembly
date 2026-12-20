@@ -58,6 +58,7 @@ EXTERN paging_space_ranges_disjoint
 EXTERN ap_trampoline_resources_lifecycle_advance
 EXTERN ap_trampoline_resources_lifecycle_validate_step
 EXTERN ap_trampoline_resources_lifecycle_validate_map_transaction
+EXTERN ap_trampoline_resources_lifecycle_validate_space_cursor
 EXTERN paging_space_unmap_page
 EXTERN paging_root_set_retire_inactive
 EXTERN paging_root_set_finalize_retired
@@ -1348,51 +1349,18 @@ ap_trampoline_resources_lifecycle_step:
     jz .life_step_map_journal_valid
     jmp .life_step_state
 .life_step_map_journal_valid:
-    mov eax, [rsp + 72]
-    cmp eax, AP_TRAMPOLINE_LIFECYCLE_STATE_RELEASE_CPU_LOCAL
-    jae .life_step_expect_destroyed_space
-    cmp qword [r15 + PAGING_SPACE_INFO.root_physical], 0
-    je .life_step_state
-    mov rdx, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.root_physical]
-    cmp [r15 + PAGING_SPACE_INFO.root_physical], rdx
-    jne .life_step_state
-    jmp .life_step_space_identity_valid
-.life_step_expect_destroyed_space:
-    cmp dword [r15 + PAGING_SPACE_INFO.flags], PAGING_SPACE_FLAG_DESTROYED
-    jne .life_step_state
-    cmp qword [r15 + PAGING_SPACE_INFO.root_physical], 0
-    jne .life_step_state
-    cmp dword [r15 + PAGING_SPACE_INFO.mapping_count], 0
-    jne .life_step_state
-    cmp dword [r15 + PAGING_SPACE_INFO.table_page_release_failures], 0
-    jne .life_step_state
-.life_step_space_identity_valid:
-    mov eax, [r12 + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id]
-    cmp [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.apic_id], eax
-    jne .life_step_state
+    ; Rust verifies paging-space identity and the exact reverse-unmap cursor.
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r15
+    mov ecx, [rsp + 72]
+    mov r8, [rsp + 0]
+    call ap_trampoline_resources_lifecycle_validate_space_cursor
+    test eax, eax
+    jnz .life_step_state
     mov eax, [rbp + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_CONTEXT.flags]
     mov [rsp + 32], eax
-    mov eax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.pending_operation]
-    cmp eax, AP_TRAMPOLINE_LIFECYCLE_STATE_UNMAP_CPU_LOCAL
-    je .life_step_check_local_index
-    cmp eax, AP_TRAMPOLINE_LIFECYCLE_STATE_UNMAP_STACK
-    je .life_step_check_stack_index
-    cmp qword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.pending_index], 0
-    jne .life_step_state
     jmp .life_step_dispatch
-.life_step_check_local_index:
-    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.cpu_local_unmap_index]
-    cmp rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.pending_index]
-    jne .life_step_state
-    cmp rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.cpu_local_page_count]
-    jae .life_step_state
-    jmp .life_step_dispatch
-.life_step_check_stack_index:
-    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.stack_unmap_index]
-    cmp rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.pending_index]
-    jne .life_step_state
-    cmp rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.stack_page_count]
-    jae .life_step_state
 .life_step_dispatch:
     ; Snapshot every coordinator-owned journal field. The operation callback
     ; may update resource/space records, but must not mutate this journal.

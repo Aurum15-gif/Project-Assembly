@@ -337,6 +337,25 @@ class LifecycleSourceContractTests(unittest.TestCase):
 
 
 
+
+    def test_lifecycle_space_cursor_gate_is_owned_by_rust(self):
+        self.assertIn("EXTERN ap_trampoline_resources_lifecycle_validate_space_cursor", ASM)
+        self.assertIn("call ap_trampoline_resources_lifecycle_validate_space_cursor", ASM)
+        self.assertNotIn(".life_step_expect_destroyed_space:", ASM)
+        self.assertNotIn(".life_step_check_local_index:", ASM)
+        self.assertIn('pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_validate_space_cursor', LIFECYCLE_RUST)
+        gate = LIFECYCLE_RUST.split("pub unsafe fn validate_step_space_cursor", 1)[1].split(
+            "/// Advance one successful lifecycle callback", 1
+        )[0]
+        for token in (
+            "SPACE_FLAG_DESTROYED", "SPACE_MAPPING_COUNT", "SPACE_TABLE_RELEASE_FAILURES",
+            "life::CPU_LOCAL_UNMAP_INDEX", "life::STACK_UNMAP_INDEX",
+            "record::APIC_ID", "LIFE_RELEASE_CPU_LOCAL",
+        ):
+            self.assertIn(token, gate)
+        self.assertIn("lifecycle_space_cursor_gate_checks_live_root_and_reverse_unmap_indices", LIFECYCLE_RUST)
+        self.assertIn("lifecycle_space_cursor_gate_rejects_destroyed_root_and_wrong_unmap_cursor", LIFECYCLE_RUST)
+
     def test_lifecycle_map_journal_gate_is_owned_by_rust(self):
         self.assertIn("EXTERN ap_trampoline_resources_lifecycle_validate_map_transaction", ASM)
         self.assertIn("call ap_trampoline_resources_lifecycle_validate_map_transaction", ASM)
