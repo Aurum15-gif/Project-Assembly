@@ -110,7 +110,7 @@ AP resource lifecycle state advancement, reverse unmap cursors, completion
 bits, step/dispatcher entry extent validation, context/resource/journal validation and control-range disjointness, callback-result policy, coordinator
 journal snapshots, post-callback identity and success postconditions, concrete
 dispatcher adapter entry-extent, APIC and teardown-child preflight, map completion, per-page
-unmap PTE/ledger checks, root retirement/finalization and allocator release
+unmap target derivation and PTE/ledger checks, root retirement/finalization and allocator release
 reconciliation are Rust. Assembly retains callback invocation and operation
 routing into the existing low-level resource APIs; the dispatcher IF preflight
 and lock-acquisition policy are Rust.
@@ -144,7 +144,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 8 | `kernel/cpu/ap_trampoline_resources.asm` | 2,042 |
+| 8 | `kernel/cpu/ap_trampoline_resources.asm` | 1,944 |
 | 10 | `kernel/fs/ext4_namespace.asm` | 2,056 |
 | 11 | `kernel/elf64.asm` | 6,631 |
 | 13 | `kernel/arch/x86_64/descriptors.asm` | 1,189 |

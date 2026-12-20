@@ -1871,6 +1871,60 @@ pub unsafe fn verify_mapping_ledger_page(
 /// # Safety
 /// The space-info record and mapping storage must be resident and stable. The
 /// caller must have validated the paging-space pair and mapping ledger.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct DispatchUnmapPageTarget {
+    physical_address: u64,
+    virtual_address: u64,
+    owner: u32,
+    reserved: u32,
+}
+
+/// Derive the exact page tuple for one reverse-unmap cursor without unchecked
+/// shifts or wrapping base-plus-offset arithmetic.
+fn derive_dispatch_unmap_page_target(
+    virtual_base: u64,
+    physical_base: u64,
+    page_count: u64,
+    page_index: u64,
+    owner: u32,
+) -> Option<DispatchUnmapPageTarget> {
+    let maximum = match owner {
+        DISPATCH_PAGE_OWNER_AP_STACK => DISPATCH_MAX_STACK_PAGES,
+        DISPATCH_PAGE_OWNER_AP_CPU_LOCAL => MAX_CPU_LOCAL_PAGES,
+        _ => return None,
+    };
+    if virtual_base == 0
+        || physical_base == 0
+        || page_count == 0
+        || page_count > maximum
+        || page_index >= page_count
+        || virtual_base & (PAGE - 1) != 0
+        || physical_base & (PAGE - 1) != 0
+    {
+        return None;
+    }
+
+    let extent_bytes = page_count.checked_mul(PAGE)?;
+    let virtual_end = virtual_base.checked_add(extent_bytes)?;
+    let physical_end = physical_base.checked_add(extent_bytes)?;
+    let offset = page_index.checked_mul(PAGE)?;
+    let virtual_address = virtual_base.checked_add(offset)?;
+    let physical_address = physical_base.checked_add(offset)?;
+    let virtual_page_end = virtual_address.checked_add(PAGE)?;
+    let physical_page_end = physical_address.checked_add(PAGE)?;
+    if virtual_page_end > virtual_end || physical_page_end > physical_end {
+        return None;
+    }
+
+    Some(DispatchUnmapPageTarget {
+        physical_address,
+        virtual_address,
+        owner,
+        reserved: 0,
+    })
+}
+
 pub unsafe fn verify_unmap_page_state_from_evidence(
     space_info: u64,
     virtual_address: u64,
@@ -3273,6 +3327,106 @@ mod kernel {
         }
     }
 
+    /// Derive the active unmap page from the lifecycle cursor and trusted records.
+    ///
+    /// # Safety
+    /// The lifecycle, adapter, their resource/map children and the output slot
+    /// must remain resident and stable for this synchronous read-only derivation.
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_derive_unmap_page_target(
+        lifecycle: u64,
+        adapter: u64,
+        page_index: u64,
+        output: u64,
+    ) -> u32 {
+        let extent_valid = |address: u64, size: u64, alignment: u64| {
+            address != 0
+                && alignment.is_power_of_two()
+                && address & (alignment - 1) == 0
+                && address.checked_add(size).is_some()
+        };
+        let output_bytes = core::mem::size_of::<super::DispatchUnmapPageTarget>() as u64;
+        if !extent_valid(lifecycle, super::LIFE_SIZE, 16)
+            || !extent_valid(adapter, super::DISPATCH_ADAPTER_SIZE, 16)
+            || !extent_valid(output, output_bytes, 8)
+            || !super::ranges_disjoint(lifecycle, super::LIFE_SIZE, adapter, super::DISPATCH_ADAPTER_SIZE)
+            || !super::ranges_disjoint(lifecycle, super::LIFE_SIZE, output, output_bytes)
+            || !super::ranges_disjoint(adapter, super::DISPATCH_ADAPTER_SIZE, output, output_bytes)
+        {
+            return super::STATUS_INVALID;
+        }
+
+        // SAFETY: the lifecycle and adapter have validated, aligned complete extents.
+        let (record, transaction, operation, pending_index) = unsafe {
+            (
+                super::r64(adapter + super::dispatch_adapter::RESOURCE_RECORD),
+                super::r64(adapter + super::dispatch_adapter::MAP_TRANSACTION),
+                super::r32(lifecycle + super::life::STATE),
+                super::r64(lifecycle + super::life::PENDING_INDEX),
+            )
+        };
+        if !extent_valid(record, super::RECORD_SIZE, 16)
+            || !extent_valid(transaction, super::TXN_SIZE, 16)
+            || !super::ranges_disjoint(lifecycle, super::LIFE_SIZE, record, super::RECORD_SIZE)
+            || !super::ranges_disjoint(lifecycle, super::LIFE_SIZE, transaction, super::TXN_SIZE)
+            || !super::ranges_disjoint(adapter, super::DISPATCH_ADAPTER_SIZE, record, super::RECORD_SIZE)
+            || !super::ranges_disjoint(adapter, super::DISPATCH_ADAPTER_SIZE, transaction, super::TXN_SIZE)
+            || !super::ranges_disjoint(record, super::RECORD_SIZE, transaction, super::TXN_SIZE)
+            || !super::ranges_disjoint(output, output_bytes, record, super::RECORD_SIZE)
+            || !super::ranges_disjoint(output, output_bytes, transaction, super::TXN_SIZE)
+        {
+            return super::STATUS_INVALID;
+        }
+        if pending_index != page_index
+            || unsafe { super::r32(lifecycle + super::life::PENDING_OPERATION) } != operation
+        {
+            return super::STATUS_STATE;
+        }
+
+        // SAFETY: fixed offsets are contained in complete validated records.
+        let (virtual_base, physical_base, page_count, record_pages, transaction_pages, owner) =
+            unsafe {
+                match operation {
+                    super::LIFE_UNMAP_CPU_LOCAL => (
+                        super::r64(transaction + super::txn::CPU_LOCAL_VIRTUAL_BASE),
+                        super::r64(record + super::record::CPU_LOCAL_BASE),
+                        super::r64(lifecycle + super::life::CPU_LOCAL_PAGE_COUNT),
+                        super::r64(record + super::record::CPU_LOCAL_PAGE_COUNT),
+                        super::r64(transaction + super::txn::CPU_LOCAL_PAGE_COUNT),
+                        super::DISPATCH_PAGE_OWNER_AP_CPU_LOCAL,
+                    ),
+                    super::LIFE_UNMAP_STACK => (
+                        super::r64(transaction + super::txn::STACK_VIRTUAL_BASE),
+                        super::r64(record + super::record::STACK_BASE),
+                        super::r64(lifecycle + super::life::STACK_PAGE_COUNT),
+                        super::r64(record + super::record::STACK_PAGE_COUNT),
+                        super::r64(transaction + super::txn::STACK_PAGE_COUNT),
+                        super::DISPATCH_PAGE_OWNER_AP_STACK,
+                    ),
+                    _ => return super::STATUS_STATE,
+                }
+            };
+        if page_count != record_pages || page_count != transaction_pages {
+            return super::STATUS_STATE;
+        }
+
+        let Some(target) = super::derive_dispatch_unmap_page_target(
+            virtual_base,
+            physical_base,
+            page_count,
+            page_index,
+            owner,
+        ) else {
+            return super::STATUS_STATE;
+        };
+
+        // SAFETY: output is a complete, aligned, disjoint 24-byte caller slot.
+        unsafe {
+            core::ptr::write_volatile(output as *mut super::DispatchUnmapPageTarget, target);
+        }
+        super::STATUS_OK
+    }
+
     /// Validate the active/destroyed paging-space identity and teardown cursor.
     ///
     /// # Safety
@@ -4166,6 +4320,61 @@ mod tests {
             },
             2
         );
+    }
+
+    #[test]
+    fn unmap_page_target_derives_exact_stack_and_cpu_local_page_tuples() {
+        let stack = derive_dispatch_unmap_page_target(
+            0xFFFF_9000_0000_0000,
+            0x20_0000,
+            16,
+            15,
+            DISPATCH_PAGE_OWNER_AP_STACK,
+        )
+        .unwrap();
+        assert_eq!(stack.physical_address, 0x20_F000);
+        assert_eq!(stack.virtual_address, 0xFFFF_9000_0000_F000);
+        assert_eq!(stack.owner, DISPATCH_PAGE_OWNER_AP_STACK);
+        assert_eq!(stack.reserved, 0);
+
+        let local = derive_dispatch_unmap_page_target(
+            0xFFFF_9100_0000_0000,
+            0x30_0000,
+            5,
+            4,
+            DISPATCH_PAGE_OWNER_AP_CPU_LOCAL,
+        )
+        .unwrap();
+        assert_eq!(local.physical_address, 0x30_4000);
+        assert_eq!(local.virtual_address, 0xFFFF_9100_0000_4000);
+        assert_eq!(local.owner, DISPATCH_PAGE_OWNER_AP_CPU_LOCAL);
+    }
+
+    #[test]
+    fn unmap_page_target_rejects_bad_owner_geometry_index_and_overflow() {
+        for (virtual_base, physical_base, pages, index, owner) in [
+            (0, 0x20_0000, 1, 0, DISPATCH_PAGE_OWNER_AP_STACK),
+            (0xFFFF_9000_0000_0001, 0x20_0000, 1, 0, DISPATCH_PAGE_OWNER_AP_STACK),
+            (0xFFFF_9000_0000_0000, 0x20_0001, 1, 0, DISPATCH_PAGE_OWNER_AP_STACK),
+            (0xFFFF_9000_0000_0000, 0x20_0000, 0, 0, DISPATCH_PAGE_OWNER_AP_STACK),
+            (0xFFFF_9000_0000_0000, 0x20_0000, DISPATCH_MAX_STACK_PAGES + 1, 0, DISPATCH_PAGE_OWNER_AP_STACK),
+            (0xFFFF_9000_0000_0000, 0x20_0000, 2, 2, DISPATCH_PAGE_OWNER_AP_STACK),
+            (0xFFFF_9000_0000_0000, 0x20_0000, 1, 0, 0),
+            (u64::MAX - PAGE + 1, 0x20_0000, 1, 0, DISPATCH_PAGE_OWNER_AP_STACK),
+            (0xFFFF_9000_0000_0000, u64::MAX - PAGE + 1, 1, 0, DISPATCH_PAGE_OWNER_AP_STACK),
+            (0xFFFF_9000_0000_0000, 0x20_0000, MAX_CPU_LOCAL_PAGES + 1, 0, DISPATCH_PAGE_OWNER_AP_CPU_LOCAL),
+        ] {
+            assert_eq!(
+                derive_dispatch_unmap_page_target(
+                    virtual_base,
+                    physical_base,
+                    pages,
+                    index,
+                    owner,
+                ),
+                None
+            );
+        }
     }
 
     #[test]

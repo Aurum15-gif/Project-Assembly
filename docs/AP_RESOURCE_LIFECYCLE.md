@@ -250,7 +250,10 @@ independently proven by both an exact one-page mapping-ledger row and the
 external `verify_page` callback.
 
 During teardown the dispatcher revalidates the caller-supplied AP launch
-proof, confirms exact PTE/ledger agreement before each unmap, runs the bounded
+proof. Rust derives each exact stack/CPU-local page virtual/physical/owner tuple
+from the reverse-unmap cursor using checked page-count, index and address
+arithmetic. The dispatcher then confirms exact PTE/ledger agreement before
+each unmap, runs the bounded
 root teardown controller, verifies the target root is DESTROYED and absent
 from the root inventory, and only then releases CPU-local pages followed by
 stack pages. It reconciles release retries by inspecting the full owner and

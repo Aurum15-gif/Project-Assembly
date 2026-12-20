@@ -192,6 +192,19 @@ class LifecycleDispatcherContracts(unittest.TestCase):
             body = body[:body.find("\n.life_dispatch_", 1)]
             self.assertIn("call .life_dispatch_launch_proof", body, label)
 
+    def test_unmap_page_target_derivation_is_owned_by_rust(self):
+        unmap = DISPATCH[DISPATCH.index(".life_dispatch_unmap_local:"):DISPATCH.index(".life_dispatch_unmap_common:")]
+        self.assertIn("call ap_trampoline_resources_lifecycle_derive_unmap_page_target", unmap)
+        self.assertNotIn("shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT", unmap)
+        self.assertNotIn("add rsi, rdx", unmap)
+        self.assertNotIn("add rax, rdx", unmap)
+        self.assertIn(
+            'pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_derive_unmap_page_target',
+            LIFECYCLE_RUST,
+        )
+        self.assertIn("unmap_page_target_derives_exact_stack_and_cpu_local_page_tuples", LIFECYCLE_RUST)
+        self.assertIn("unmap_page_target_rejects_bad_owner_geometry_index_and_overflow", LIFECYCLE_RUST)
+
     def test_unmap_requires_exact_pte_and_rust_transition_classification(self):
         self.assertIn("call ap_trampoline_resources_lifecycle_verify_unmap_page_state", UNMAP_STATE)
         self.assertNotIn("call paging_space_validate_pair", UNMAP_STATE)

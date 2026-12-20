@@ -60,6 +60,7 @@ EXTERN ap_trampoline_resources_lifecycle_validate_interrupts_disabled
 EXTERN ap_trampoline_resources_lifecycle_verify_map_completion_pages
 EXTERN ap_trampoline_resources_lifecycle_invoke_launch_state_proof
 EXTERN ap_trampoline_resources_lifecycle_verify_unmap_page_state
+EXTERN ap_trampoline_resources_lifecycle_derive_unmap_page_target
 EXTERN ap_trampoline_resources_lifecycle_classify_unmap_page_transition
 EXTERN ap_trampoline_resources_lifecycle_invoke_map_verify_page
 EXTERN ap_trampoline_resources_lifecycle_verify_retiring_root_inventory
@@ -1013,50 +1014,20 @@ ap_trampoline_resources_lifecycle_dispatch:
     jmp .life_dispatch_fatal_saved
 
 .life_dispatch_unmap_local:
-    call .life_dispatch_launch_proof
-    test eax, eax
-    jz .life_dispatch_fatal
-    mov rdi, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.cpu_local_page_count]
-    cmp r14, rdi
-    jae .life_dispatch_fatal
-    mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_transaction]
-    mov rsi, [rax + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_virtual_base]
-    mov rdx, r14
-    shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT
-    add rsi, rdx
-    jc .life_dispatch_fatal
-    mov [rsp + 72], rsi
-    mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
-    mov rax, [rax + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
-    mov rdx, r14
-    shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT
-    add rax, rdx
-    jc .life_dispatch_fatal
-    mov [rsp + 64], rax
-    mov r14d, PAGE_OWNER_AP_CPU_LOCAL
-    jmp .life_dispatch_unmap_common
 .life_dispatch_unmap_stack:
     call .life_dispatch_launch_proof
     test eax, eax
     jz .life_dispatch_fatal
-    mov rdi, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.stack_page_count]
-    cmp r14, rdi
-    jae .life_dispatch_fatal
-    mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_transaction]
-    mov rsi, [rax + AP_TRAMPOLINE_MAP_TRANSACTION.stack_virtual_base]
+    ; Rust derives the exact VA/PA/owner tuple from the reverse-unmap cursor.
+    ; Its output layout is physical, virtual, owner to match the local scratch.
+    mov rdi, rbx
+    mov rsi, r12
     mov rdx, r14
-    shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT
-    add rsi, rdx
-    jc .life_dispatch_fatal
-    mov [rsp + 72], rsi
-    mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
-    mov rax, [rax + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
-    mov rdx, r14
-    shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT
-    add rax, rdx
-    jc .life_dispatch_fatal
-    mov [rsp + 64], rax
-    mov r14d, PAGE_OWNER_AP_STACK
+    lea rcx, [rsp + 64]
+    call ap_trampoline_resources_lifecycle_derive_unmap_page_target
+    test eax, eax
+    jnz .life_dispatch_fatal
+    mov r14d, [rsp + 80]
 .life_dispatch_unmap_common:
     ; Only a matching present page may be passed to the single-page unmapper.
     call .life_dispatch_unmap_state
