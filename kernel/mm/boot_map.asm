@@ -98,78 +98,8 @@ boot_map_descriptor_diag_record:
     mov [rel boot_map_descriptor_diag_length], rax
     ret
 
-; Add a runtime kernel section as an identity range.
-; RDI=context, RSI=start, RDX=end, ECX=map flags, R8D=owner.
-boot_map_emit_kernel_section:
-    test rdi, rdi
-    jz .section_input
-    push rbx
-    push rbp
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 8
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rdx
-    mov r14d, ecx
-    mov r15d, r8d
-    cmp r13, r12
-    jbe .section_input_pop
-    and r12, -4096
-    add r13, 4095
-    jc .section_overflow
-    and r13, -4096
-    cmp r13, r12
-    jbe .section_input_pop
-    mov rax, [rbx + BOOT_MAP_CONTEXT.boot_info]
-    mov rsi, r12
-    mov rdx, r13
-    sub rdx, r12
-    mov rdi, [rbx + BOOT_MAP_CONTEXT.memory_map_info]
-    mov ecx, EFI_LOADER_DATA
-    call boot_map_descriptor_find
-    test rax, rax
-    jz .section_descriptor
-    mov rdi, [rbx + BOOT_MAP_CONTEXT.cache_policy_info]
-    mov rsi, r12
-    mov rdx, r13
-    sub rdx, r12
-    call boot_map_require_wb
-    test eax, eax
-    jnz .section_cache
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, r13
-    sub rdx, r12
-    mov ecx, r14d
-    mov r8d, r15d
-    call boot_map_emit_range
-    jmp .section_return
-.section_descriptor:
-    mov eax, BOOT_MAP_ERROR_DESCRIPTOR
-    jmp .section_return
-.section_cache:
-    mov eax, BOOT_MAP_ERROR_CACHE
-    jmp .section_return
-.section_input_pop:
-    mov eax, BOOT_MAP_ERROR_KERNEL_LAYOUT
-    jmp .section_return
-.section_overflow:
-    mov eax, BOOT_MAP_ERROR_OVERFLOW
-.section_return:
-    add rsp, 8
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbp
-    pop rbx
-    ret
-.section_input:
-    mov eax, BOOT_MAP_ERROR_INPUT
-    ret
+EXTERN boot_map_emit_kernel_section
+EXTERN boot_map_emit_range
 
 EXTERN boot_map_normalize_ranges
 
