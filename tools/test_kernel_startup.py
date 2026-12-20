@@ -8,6 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / "kernel" / "entry.asm").read_text(encoding="utf-8")
+TIMEKEEPING_RUST = (ROOT / "kernel" / "rust" / "src" / "cpu" / "timekeeping.rs").read_text(encoding="utf-8")
 TRANSITION_ABI = (ROOT / "include" / "transition_state.inc").read_text(encoding="utf-8")
 ELF64_ABI = (ROOT / "include" / "elf64.inc").read_text(encoding="utf-8")
 BOOT_MAP_RUST = (ROOT / "kernel" / "rust" / "src" / "boot_map.rs").read_text(encoding="utf-8")
@@ -519,9 +520,7 @@ class KernelStartupContractTests(unittest.TestCase):
             "LINUX_SYS_UNAME",
             "LINUX_SYS_ARCH_PRCTL",
             "LINUX_SYS_CLOCK_GETTIME",
-            "kernel_tsc_hz",
             "LINUX_CLOCK_REALTIME",
-            "kernel_boot_epoch_seconds",
             "LINUX_SYS_SET_TID_ADDRESS",
             "LINUX_SYS_SET_ROBUST_LIST",
             "LINUX_SYS_GETRANDOM",
@@ -542,6 +541,12 @@ class KernelStartupContractTests(unittest.TestCase):
         ):
             with self.subTest(token=token):
                 self.assertIn(token, handler)
+        self.assertIn("pub static mut kernel_tsc_hz", TIMEKEEPING_RUST)
+        self.assertIn("pub static mut kernel_tsc_base", TIMEKEEPING_RUST)
+        self.assertIn("pub static mut kernel_boot_epoch_seconds", TIMEKEEPING_RUST)
+        self.assertIn("call time_calibrate_tsc", SOURCE)
+        self.assertIn("call time_read_rtc", SOURCE)
+        self.assertLess(SOURCE.index("call time_calibrate_tsc"), SOURCE.index("call time_read_rtc"))
         # Sync may temporarily enter the kernel root for device I/O and must
         # return to the process root; the CPL3 writeback fixture exercises this.
         # No other syscall, especially exit, may switch roots in this handler.
