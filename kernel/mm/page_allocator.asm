@@ -65,9 +65,9 @@ EXTERN paging_space_unmap_page
 EXTERN page_allocator_init
 GLOBAL page_allocator_claim
 GLOBAL page_allocator_allocate
-GLOBAL page_allocator_validate_table_owner
+EXTERN page_allocator_validate_table_owner
 GLOBAL page_allocator_validate_table_owner_claim
-GLOBAL page_allocator_validate_mapping_owner
+EXTERN page_allocator_validate_mapping_owner
 GLOBAL page_allocator_mapping_resolve_writable_alias
 GLOBAL page_allocator_mapping_resolve_direct_alias
 EXTERN page_allocator_mapping_table_allocate
@@ -1822,36 +1822,6 @@ page_allocator_runtime_smoke:
     ret
 
 
-; Owner callback for page-table trees backed by the physical-page allocator.
-; RDI=page physical base, RSI=required owner, RDX=PAGE_ALLOCATOR_INFO cookie.
-; Returns exactly one only when the complete 4-KiB page is exclusively owned.
-page_allocator_validate_table_owner:
-    ; Existing page-access-backed callback for root inventory and address-space
-    ; lifecycle checks. Direct-map commits use the allocator-ledger callback
-    ; below because newly allocated table pages are not yet access-registered.
-    push rbx
-    mov rbx, rdi
-    cmp esi, PAGE_OWNER_PAGE_TABLE
-    jne .table_owner_invalid
-    test rdx, rdx
-    jz .table_owner_invalid
-    mov rdi, rdx
-    mov rsi, rbx
-    mov rdx, rbx
-    add rdx, PAGE_ALLOCATOR_PAGE_SIZE
-    jc .table_owner_invalid
-    mov ecx, PAGE_OWNER_PAGE_TABLE
-    call page_access_owner_contains
-    test eax, eax
-    sete al
-    movzx eax, al
-    pop rbx
-    ret
-.table_owner_invalid:
-    xor eax, eax
-    pop rbx
-    ret
-
 page_allocator_validate_table_owner_claim:
     ; Newly allocated table pages are not yet in PAGE_ACCESS_INFO. Validate
     ; their exclusive allocator owner claim directly; the commit backend
@@ -1971,33 +1941,6 @@ page_allocator_validate_table_owner_claim:
     pop r13
     pop r12
     pop rbp
-    pop rbx
-    ret
-
-; Target-owner callback for PAGING_SPACE_CONTEXT.
-; RDI=page PA, RSI=owner ID, RDX=map flags (currently not policy-bearing),
-; RCX=PAGE_ALLOCATOR_INFO cookie. EAX=1 only for an exact owner claim.
-page_allocator_validate_mapping_owner:
-    push rbx
-    mov rbx, rdi
-    test rsi, rsi
-    jz .mapping_owner_invalid
-    test rcx, rcx
-    jz .mapping_owner_invalid
-    mov rdi, rcx
-    mov rdx, rbx
-    add rdx, PAGE_ALLOCATOR_PAGE_SIZE
-    jc .mapping_owner_invalid
-    mov ecx, esi
-    mov rsi, rbx
-    call page_access_owner_contains
-    test eax, eax
-    sete al
-    movzx eax, al
-    pop rbx
-    ret
-.mapping_owner_invalid:
-    xor eax, eax
     pop rbx
     ret
 
