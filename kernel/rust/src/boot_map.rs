@@ -9,10 +9,11 @@ use crate::cache_policy::CachePolicyInfo;
 use crate::mm::records::PagingInfo;
 use crate::memory_info::{
     MemoryMapInfo, MemoryRange, MEMORY_MAP_FLAG_VALID, MEMORY_MAP_MAX_RANGES,
-    MEMORY_RANGE_FLAG_VALID,
+    MEMORY_RANGE_FLAG_VALID, EFI_MEMORY_MAPPED_IO,
 };
 
 const PAGE_SIZE: u64 = 4096;
+const EFI_LOADER_DATA_TYPE: u32 = 2;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -362,6 +363,9 @@ pub unsafe extern "sysv64" fn boot_map_normalize_ranges(
     0
 }
 const BOOT_MAP_ERROR_INPUT: u32 = 1;
+const BOOT_MAP_ERROR_KERNEL_LAYOUT: u32 = 4;
+const BOOT_MAP_ERROR_DESCRIPTOR: u32 = 5;
+const BOOT_MAP_ERROR_CACHE: u32 = 6;
 const BOOT_MAP_ERROR_CONTEXT: u32 = 2;
 const BOOT_MAP_ERROR_CANONICAL: u32 = 7;
 const BOOT_MAP_ERROR_OVERFLOW: u32 = 8;
@@ -464,6 +468,69 @@ pub unsafe extern "sysv64" fn boot_map_emit_range(
     }
     plan.range_count += 1;
     0
+}
+
+
+/// Add a runtime kernel section as an identity-mapped WB range.
+///
+/// The requested byte interval is rounded outward to page boundaries, then
+/// required to fit inside one EFI loader-data descriptor and pass the live WB
+/// cache-policy check before it is appended to the boot-map plan.
+///
+/// # Safety
+/// context must point to an aligned, readable BootMapContext. Its memory-map,
+/// cache-policy and paging records, plan record, and range array must remain
+/// valid and stable for the duration of the call.
+#[no_mangle]
+pub unsafe extern "sysv64" fn boot_map_emit_kernel_section(
+    context: u64,
+    start: u64,
+    end: u64,
+    map_flags: u32,
+    owner_id: u32,
+) -> u32 {
+    if context == 0 || context & 7 != 0 {
+        return BOOT_MAP_ERROR_INPUT;
+    }
+    if end <= start {
+        return BOOT_MAP_ERROR_KERNEL_LAYOUT;
+    }
+
+    let aligned_start = start & !(PAGE_SIZE - 1);
+    let Some(rounded_end) = end.checked_add(PAGE_SIZE - 1) else {
+        return BOOT_MAP_ERROR_OVERFLOW;
+    };
+    let aligned_end = rounded_end & !(PAGE_SIZE - 1);
+    if aligned_end <= aligned_start {
+        return BOOT_MAP_ERROR_KERNEL_LAYOUT;
+    }
+    let length = aligned_end - aligned_start;
+
+    // SAFETY: The caller guarantees a readable, aligned BootMapContext.
+    let context_ref = unsafe { &*(context as *const BootMapContext) };
+    // SAFETY: The caller keeps the memory-map inventory readable and stable.
+    let descriptor = unsafe {
+        boot_map_descriptor_find(
+            context_ref.memory_map_info,
+            aligned_start,
+            length,
+            EFI_LOADER_DATA_TYPE,
+        )
+    };
+    if descriptor == 0 {
+        return BOOT_MAP_ERROR_DESCRIPTOR;
+    }
+
+    // SAFETY: The caller guarantees the cache-policy snapshot remains stable.
+    let cache_status = unsafe {
+        boot_map_require_wb(context_ref.cache_policy_info, aligned_start, length)
+    };
+    if cache_status != 0 {
+        return BOOT_MAP_ERROR_CACHE;
+    }
+
+    // SAFETY: The context and all referenced plan storage remain valid.
+    unsafe { boot_map_emit_range(context, aligned_start, length, map_flags, owner_id) }
 }
 
 const CACHE_POLICY_ERROR_NOT_WB: u32 = 9;
@@ -1032,8 +1099,153 @@ mod tests {
         );
     }
 
+    static TEST_BOOT_MAP_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn kernel_section_emission_rounds_and_checks_descriptor_and_wb_policy() {
+        let _guard = TEST_BOOT_MAP_LOCK.lock().unwrap();
+        let mut memory_ranges = [MemoryRange {
+            kind: EFI_LOADER_DATA_TYPE,
+            flags: MEMORY_RANGE_FLAG_VALID,
+            base: 0x1000,
+            length: 0x5000,
+            ..MemoryRange::default()
+        }];
+        let memory_map = MemoryMapInfo {
+            flags: MEMORY_MAP_FLAG_VALID,
+            descriptor_count: 1,
+            stored_count: 1,
+            ranges_pointer: memory_ranges.as_mut_ptr() as u64,
+            ranges_capacity: 1,
+            ..MemoryMapInfo::default()
+        };
+        let cache_policy = CachePolicyInfo {
+            flags: CACHE_POLICY_FLAGS_REQUIRED,
+            ..CachePolicyInfo::default()
+        };
+        let paging = PagingInfo {
+            physical_address_bits: 48,
+            virtual_address_bits: 48,
+            ..PagingInfo::default()
+        };
+        let mut plan = BootMapPlanInfo::default();
+        let mut output = [BootMapRange::default(); 2];
+        let mut context = BootMapContext {
+            memory_map_info: &memory_map as *const MemoryMapInfo as u64,
+            cache_policy_info: &cache_policy as *const CachePolicyInfo as u64,
+            target_paging_info: &paging as *const PagingInfo as u64,
+            plan_info: &mut plan as *mut BootMapPlanInfo as u64,
+            ranges_pointer: output.as_mut_ptr() as u64,
+            ranges_capacity: output.len() as u32,
+            ..BootMapContext::default()
+        };
+        let context_address = &mut context as *mut BootMapContext as u64;
+        let map_flags = PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX;
+
+        TEST_CACHE_WB_STATUS.store(0, core::sync::atomic::Ordering::Relaxed);
+        assert_eq!(
+            unsafe {
+                boot_map_emit_kernel_section(
+                    context_address,
+                    0x2345,
+                    0x4567,
+                    map_flags,
+                    BOOT_MAP_OWNER_KERNEL_TEXT,
+                )
+            },
+            0
+        );
+        assert_eq!(plan.range_count, 1);
+        assert_eq!(output[0].base, 0x2000);
+        assert_eq!(output[0].length, 0x3000);
+        assert_eq!(output[0].map_flags, map_flags);
+        assert_eq!(output[0].owner_id, BOOT_MAP_OWNER_KERNEL_TEXT);
+
+        TEST_CACHE_WB_STATUS.store(CACHE_POLICY_ERROR_NOT_WB, core::sync::atomic::Ordering::Relaxed);
+        assert_eq!(
+            unsafe {
+                boot_map_emit_kernel_section(
+                    context_address,
+                    0x3000,
+                    0x4000,
+                    map_flags,
+                    BOOT_MAP_OWNER_KERNEL_TEXT,
+                )
+            },
+            BOOT_MAP_ERROR_CACHE
+        );
+        TEST_CACHE_WB_STATUS.store(0, core::sync::atomic::Ordering::Relaxed);
+
+        let mut rejected_ranges = [MemoryRange {
+            kind: EFI_MEMORY_MAPPED_IO,
+            flags: MEMORY_RANGE_FLAG_VALID,
+            base: 0x1000,
+            length: 0x5000,
+            ..MemoryRange::default()
+        }];
+        let rejected_map = MemoryMapInfo {
+            flags: MEMORY_MAP_FLAG_VALID,
+            descriptor_count: 1,
+            stored_count: 1,
+            ranges_pointer: rejected_ranges.as_mut_ptr() as u64,
+            ranges_capacity: 1,
+            ..MemoryMapInfo::default()
+        };
+        context.memory_map_info = &rejected_map as *const MemoryMapInfo as u64;
+        assert_eq!(
+            unsafe {
+                boot_map_emit_kernel_section(
+                    context_address,
+                    0x3000,
+                    0x4000,
+                    map_flags,
+                    BOOT_MAP_OWNER_KERNEL_TEXT,
+                )
+            },
+            BOOT_MAP_ERROR_DESCRIPTOR
+        );
+
+        assert_eq!(
+            unsafe {
+                boot_map_emit_kernel_section(
+                    context_address,
+                    0x3000,
+                    0x3000,
+                    map_flags,
+                    BOOT_MAP_OWNER_KERNEL_TEXT,
+                )
+            },
+            BOOT_MAP_ERROR_KERNEL_LAYOUT
+        );
+        assert_eq!(
+            unsafe {
+                boot_map_emit_kernel_section(
+                    context_address,
+                    0x1000,
+                    u64::MAX,
+                    map_flags,
+                    BOOT_MAP_OWNER_KERNEL_TEXT,
+                )
+            },
+            BOOT_MAP_ERROR_OVERFLOW
+        );
+        assert_eq!(
+            unsafe {
+                boot_map_emit_kernel_section(
+                    context_address + 1,
+                    0x3000,
+                    0x4000,
+                    map_flags,
+                    BOOT_MAP_OWNER_KERNEL_TEXT,
+                )
+            },
+            BOOT_MAP_ERROR_INPUT
+        );
+    }
+
     #[test]
     fn wb_gate_requires_snapshot_flags_and_propagates_range_status() {
+        let _guard = TEST_BOOT_MAP_LOCK.lock().unwrap();
         let mut policy = CachePolicyInfo {
             flags: CACHE_POLICY_FLAGS_REQUIRED,
             ..CachePolicyInfo::default()
@@ -1181,6 +1393,7 @@ mod tests {
 
     #[test]
     fn lookup_requires_complete_inventory_and_tracks_overlapping_descriptors() {
+        let _guard = TEST_BOOT_MAP_LOCK.lock().unwrap();
         let mut ranges = [
             MemoryRange {
                 kind: 2,
