@@ -62,6 +62,7 @@ EXTERN ap_trampoline_resources_lifecycle_verify_map_ledger_page
 EXTERN ap_trampoline_resources_lifecycle_invoke_map_verify_page
 EXTERN ap_trampoline_resources_lifecycle_verify_retiring_root_inventory
 EXTERN ap_trampoline_resources_lifecycle_verify_root_absent_inventory
+EXTERN ap_trampoline_resources_lifecycle_classify_release_extent
 EXTERN ap_trampoline_resources_lifecycle_advance
 EXTERN ap_trampoline_resources_lifecycle_validate_step
 EXTERN ap_trampoline_resources_lifecycle_validate_map_transaction
@@ -2165,21 +2166,20 @@ ap_trampoline_resources_lifecycle_dispatch:
     add rax, rsi
     jc .life_dispatch_release_bad
     mov [rsp + 72], rax
-    mov rdx, rax
-    mov ecx, r14d
-    call page_access_owner_contains
-    test eax, eax
-    jz .life_dispatch_release_owned
     mov rdi, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_info]
     mov rsi, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
     cmp r14d, PAGE_OWNER_AP_CPU_LOCAL
-    je .life_dispatch_release_free_check
+    je .life_dispatch_release_classify_before
     mov rsi, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
-.life_dispatch_release_free_check:
+.life_dispatch_release_classify_before:
     mov rdx, [rsp + 72]
-    call page_access_free_contains
-    test eax, eax
-    jz .life_dispatch_release_already_locked
+    mov ecx, r14d
+    xor r8d, r8d                  ; before release: exact owner match wins
+    call ap_trampoline_resources_lifecycle_classify_release_extent
+    cmp eax, 1
+    je .life_dispatch_release_owned
+    cmp eax, 0
+    je .life_dispatch_release_already_locked
     jmp .life_dispatch_release_bad
 .life_dispatch_release_owned:
     mov rdi, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_info]
@@ -2197,45 +2197,29 @@ ap_trampoline_resources_lifecycle_dispatch:
     call .life_dispatch_release_lock
     jmp .life_dispatch_done
 .life_dispatch_release_reconcile:
-    ; A failed release is retryable only if neither the owned nor free ledger
-    ; currently proves the whole interval. Partial/coalescing disagreement is
-    ; fatal rather than being silently treated as released.
+    ; A failed release is ALREADY only when the full interval is free; a
+    ; full owner match is retryable. All partial states remain fatal.
     mov rdi, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_info]
     mov rsi, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
     mov rdx, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count]
     cmp r14d, PAGE_OWNER_AP_CPU_LOCAL
-    je .life_dispatch_release_reconcile_end
+    je .life_dispatch_release_classify_after
     mov rsi, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
     mov rdx, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count]
-.life_dispatch_release_reconcile_end:
-    mov rax, rdx
-    shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
-    add rax, rsi
-    jc .life_dispatch_release_bad
-    mov rdx, rax
-    call page_access_free_contains
-    test eax, eax
-    jz .life_dispatch_release_reconcile_free
-    ; If release did not publish a free range, retry only when the exact owner
-    ; record still owns the complete extent. Partial/disagreeing ledgers fail.
-    mov rdi, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_info]
-    mov rsi, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
-    mov rdx, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count]
-    cmp r14d, PAGE_OWNER_AP_CPU_LOCAL
-    je .life_dispatch_release_reconcile_owner_end
-    mov rsi, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
-    mov rdx, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count]
-.life_dispatch_release_reconcile_owner_end:
+.life_dispatch_release_classify_after:
     mov rax, rdx
     shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
     add rax, rsi
     jc .life_dispatch_release_bad
     mov rdx, rax
     mov ecx, r14d
-    call page_access_owner_contains
+    mov r8d, 1                  ; after release: exact free match wins
+    call ap_trampoline_resources_lifecycle_classify_release_extent
+    cmp eax, 0
+    je .life_dispatch_release_reconcile_free
     mov [rsp + 16], eax
     call .life_dispatch_release_lock
-    cmp dword [rsp + 16], 0
+    cmp dword [rsp + 16], 1
     je .life_dispatch_retry
     jmp .life_dispatch_fatal
 .life_dispatch_release_reconcile_free:

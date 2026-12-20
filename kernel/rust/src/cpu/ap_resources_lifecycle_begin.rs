@@ -1745,6 +1745,98 @@ pub unsafe fn invoke_launch_state_proof(lifecycle: u64, adapter: u64) -> u32 {
 /// # Safety
 /// Lifecycle, adapter, root-set storage and referenced PagingInfo records must
 /// remain resident and stable throughout this read-only check.
+
+const RELEASE_EXTENT_FREE: u32 = 0;
+const RELEASE_EXTENT_OWNED: u32 = 1;
+const RELEASE_EXTENT_CONFLICT: u32 = 2;
+
+/// Preserve the release reconciliation precedence of the AP dispatcher.
+///
+/// Before release, an exact owner match takes precedence. After a failed
+/// release, a full free-range match takes precedence.
+fn release_extent_decision(owner_status: u32, free_status: u32, after_release: u32) -> u32 {
+    match after_release {
+        0 => {
+            if owner_status == 0 {
+                RELEASE_EXTENT_OWNED
+            } else if free_status == 0 {
+                RELEASE_EXTENT_FREE
+            } else {
+                RELEASE_EXTENT_CONFLICT
+            }
+        }
+        1 => {
+            if free_status == 0 {
+                RELEASE_EXTENT_FREE
+            } else if owner_status == 0 {
+                RELEASE_EXTENT_OWNED
+            } else {
+                RELEASE_EXTENT_CONFLICT
+            }
+        }
+        _ => RELEASE_EXTENT_CONFLICT,
+    }
+}
+
+/// Classify a complete AP resource extent against the allocator owner/free ledgers.
+///
+/// # Safety
+/// The allocator record and owner/free ledgers must remain live and stable
+/// throughout the read-only calls.
+#[cfg(not(test))]
+pub unsafe fn classify_release_extent(
+    allocator: u64,
+    start: u64,
+    end: u64,
+    owner: u32,
+    after_release: u32,
+) -> u32 {
+    const ALLOCATOR_SIZE: u64 = 72;
+    if allocator == 0
+        || allocator & 7 != 0
+        || allocator.checked_add(ALLOCATOR_SIZE).is_none()
+        || start == 0
+        || start & (PAGE - 1) != 0
+        || end <= start
+        || end & (PAGE - 1) != 0
+        || (owner != DISPATCH_PAGE_OWNER_AP_STACK
+            && owner != DISPATCH_PAGE_OWNER_AP_CPU_LOCAL)
+        || after_release > 1
+    {
+        return RELEASE_EXTENT_CONFLICT;
+    }
+
+    // SAFETY: the external page-access APIs validate allocator ledger headers;
+    // caller guarantees that allocator storage remains stable.
+    unsafe {
+        extern "sysv64" {
+            fn page_access_owner_contains(
+                allocator: u64, start: u64, end: u64, owner: u32,
+            ) -> u32;
+            fn page_access_free_contains(
+                allocator: u64, start: u64, end: u64,
+            ) -> u32;
+        }
+
+        let (owner_status, free_status) = if after_release == 0 {
+            let owner_status = page_access_owner_contains(allocator, start, end, owner);
+            if owner_status == 0 {
+                return RELEASE_EXTENT_OWNED;
+            }
+            let free_status = page_access_free_contains(allocator, start, end);
+            (owner_status, free_status)
+        } else {
+            let free_status = page_access_free_contains(allocator, start, end);
+            if free_status == 0 {
+                return RELEASE_EXTENT_FREE;
+            }
+            let owner_status = page_access_owner_contains(allocator, start, end, owner);
+            (owner_status, free_status)
+        };
+        release_extent_decision(owner_status, free_status, after_release)
+    }
+}
+
 pub unsafe fn verify_root_absent_from_inventory(lifecycle: u64, adapter: u64) -> u32 {
     let extent_valid = |address: u64, size: u64, alignment: u64| {
         address != 0
@@ -2362,7 +2454,7 @@ unsafe fn teardown_checked(lifecycle: u64, context: u64) -> Result<(), u32> {
 
 #[cfg(not(test))]
 mod kernel {
-    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_mapping_ledger_page, verify_retiring_root_inventory, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions};
+    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, verify_step_journal, validate_dispatch_adapter, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor, invoke_map_verify_page, verify_mapping_ledger_page, classify_release_extent, verify_retiring_root_inventory, verify_unmap_page_state, verify_step_post_identity, verify_step_success_postconditions};
 
     /// Validate the concrete AP resource lifecycle dispatcher adapter bundle.
     ///
@@ -2539,6 +2631,22 @@ mod kernel {
     ) -> u32 {
         // SAFETY: helper validates the root set, descriptor array and every PagingInfo.
         unsafe { verify_root_absent_from_inventory(lifecycle, adapter) }
+    }
+
+    /// Classify an AP data extent as owned, free, or conflicted in the allocator.
+    ///
+    /// # Safety
+    /// Allocator and ledger storage must remain live and stable.
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_classify_release_extent(
+        allocator: u64,
+        start: u64,
+        end: u64,
+        owner: u32,
+        after_release: u32,
+    ) -> u32 {
+        // SAFETY: helper validates the allocator header/range then checks the ledgers.
+        unsafe { classify_release_extent(allocator, start, end, owner, after_release) }
     }
 
     /// Verify the unique retiring root descriptor against its target space.
@@ -3388,6 +3496,25 @@ mod tests {
         );
     }
 
+
+
+    #[test]
+    fn release_extent_decision_preserves_pre_release_owner_precedence() {
+        assert_eq!(release_extent_decision(0, 0, 0), RELEASE_EXTENT_OWNED);
+        assert_eq!(release_extent_decision(0, 17, 0), RELEASE_EXTENT_OWNED);
+        assert_eq!(release_extent_decision(8, 0, 0), RELEASE_EXTENT_FREE);
+        assert_eq!(release_extent_decision(8, 9, 0), RELEASE_EXTENT_CONFLICT);
+        assert_eq!(release_extent_decision(0, 0, 7), RELEASE_EXTENT_CONFLICT);
+    }
+
+    #[test]
+    fn release_extent_decision_preserves_post_release_free_precedence() {
+        assert_eq!(release_extent_decision(0, 0, 1), RELEASE_EXTENT_FREE);
+        assert_eq!(release_extent_decision(11, 0, 1), RELEASE_EXTENT_FREE);
+        assert_eq!(release_extent_decision(0, 13, 1), RELEASE_EXTENT_OWNED);
+        assert_eq!(release_extent_decision(11, 13, 1), RELEASE_EXTENT_CONFLICT);
+        assert_eq!(release_extent_decision(0, 0, 2), RELEASE_EXTENT_CONFLICT);
+    }
 
     #[test]
     fn root_absence_check_accepts_inventory_without_target_root() {

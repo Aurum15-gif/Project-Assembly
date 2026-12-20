@@ -196,10 +196,16 @@ class LifecycleDispatcherContracts(unittest.TestCase):
         self.assertIn("root_absence_check_rejects_bad_header_storage_and_descriptor_pointers", LIFECYCLE_RUST)
 
     def test_release_reconciliation_distinguishes_free_owned_and_conflicted(self):
-        self.assertIn("call page_access_owner_contains", RELEASE)
-        self.assertIn("call page_access_free_contains", RELEASE)
-        self.assertIn(".life_dispatch_release_reconcile_free:", RELEASE)
-        self.assertIn("jmp .life_dispatch_retry", DISPATCH)
+        self.assertIn("call ap_trampoline_resources_lifecycle_classify_release_extent", RELEASE)
+        self.assertNotIn("call page_access_owner_contains", RELEASE)
+        self.assertNotIn("call page_access_free_contains", RELEASE)
+        self.assertIn("fn page_access_owner_contains", LIFECYCLE_RUST)
+        self.assertIn("fn page_access_free_contains", LIFECYCLE_RUST)
+        self.assertIn("release_extent_decision_preserves_pre_release_owner_precedence", LIFECYCLE_RUST)
+        self.assertIn("release_extent_decision_preserves_post_release_free_precedence", LIFECYCLE_RUST)
+        self.assertIn("cmp eax, 1", RELEASE)
+        self.assertIn("cmp eax, 0", RELEASE)
+        self.assertIn("jmp .life_dispatch_retry", RELEASE)
         self.assertIn("jmp .life_dispatch_fatal", RELEASE)
         self.assertIn("PAGE_ACCESS_ERROR_NOT_FREE", PAGE_ACCESS_INC)
 
