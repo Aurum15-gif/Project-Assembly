@@ -261,12 +261,8 @@ prepare = ASM[prepare_start:prepare_end]
 capture_call = prepare.index("call arch_capture_transition_state")
 precondition_call = prepare.index("call address_space_build_verify_transition_preconditions")
 seal_call = prepare.index("call paging_space_seal_for_activation")
-post_seal_generation = prepare.index(
-    "mov rax, [r15 + PAGE_ALLOCATOR_INFO.generation]", seal_call
-)
-ready_commit = prepare.index(
-    "ADDRESS_SPACE_ACTIVATION_REPORT_LEDGER_SEALED | ADDRESS_SPACE_ACTIVATION_REPORT_READY"
-)
+publish_call = prepare.index("call address_space_activation_publish_ready")
+ready_stage = prepare.index("mov dword [rel address_space_activation_stage_record], 7", publish_call)
 ordered_positions = (
     prepare.index("call address_space_build_verify_boot_mappings"),
     capture_call,
@@ -275,12 +271,24 @@ ordered_positions = (
     prepare.index("test eax, eax", precondition_call),
     seal_call,
     prepare.index("test eax, eax", seal_call),
-    post_seal_generation,
-    prepare.index("cmp rax, [rsp + 144]", post_seal_generation),
-    ready_commit,
+    publish_call,
+    prepare.index("test eax, eax", publish_call),
+    ready_stage,
 )
 assert ordered_positions == tuple(sorted(ordered_positions)), "activation readiness commit order changed"
-assert seal_call < post_seal_generation < ready_commit
+assert seal_call < publish_call < ready_stage
+publisher = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn publish_activation_ready_inner", 1)[1].split(
+    "/// SysV64 adapter for the post-seal READY-report publication check", 1
+)[0]
+for token in (
+    "PAGING_SPACE_FLAG_SEALED", "space_info.pcid != 0",
+    "allocator.generation != report.allocator_generation",
+    "report.space_generation = space_info.generation",
+    "report.activation_generation = space_info.activation_generation",
+    "report.flags |= ACTIVATION_REPORT_LEDGER_SEALED | ACTIVATION_REPORT_READY",
+):
+    assert token in publisher, token
+assert "activation_ready_publication_rechecks_sealed_space_and_allocator_generation" in ADDRESS_SPACE_BUILD_RUST
 assert "mov cr3" not in prepare.lower()
 assert "invlpg" not in prepare.lower()
 assert "invpcid" not in prepare.lower()

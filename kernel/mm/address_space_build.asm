@@ -24,6 +24,7 @@ EXTERN address_space_activation_report_prepare
 EXTERN address_space_activation_report_revalidate
 EXTERN address_space_activation_prepare_candidate_root
 EXTERN address_space_activation_validate_installer_accounting
+EXTERN address_space_activation_publish_ready
 EXTERN address_space_transition_verify_range
 EXTERN address_space_build_verify_cpu_state
 EXTERN address_space_build_verify_descriptor_state
@@ -355,12 +356,6 @@ address_space_build_prepare_activation:
     jmp .activation_bad_context
 
 .activation_installer_accounting_ready:
-    mov rax, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.direct_map_context]
-    mov rax, [rax + DIRECT_MAP_INSTALL_CONTEXT.page_allocator_info]
-    mov r15, rax
-    mov rax, [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.allocator_generation]
-    mov [rsp + 144], rax
-
     ; Independent mapping rewalk is repeated at this final boundary.
     mov rdi, rbx
     call address_space_build_verify_direct_mappings
@@ -398,24 +393,18 @@ address_space_build_prepare_activation:
     call paging_space_seal_for_activation
     test eax, eax
     jnz .activation_seal_error
+
     mov dword [rel address_space_activation_stage_record], 6
-    mov eax, [r14 + PAGING_SPACE_INFO.flags]
-    cmp eax, (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED)
-    jne .activation_stale
-    cmp dword [r14 + PAGING_SPACE_INFO.pcid], 0
-    jne .activation_tlb_policy
-    mov rax, [r15 + PAGE_ALLOCATOR_INFO.generation]
-    cmp rax, [rsp + 144]
-    jne .activation_stale
-    mov rax, [r14 + PAGING_SPACE_INFO.generation]
-    mov [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.space_generation], rax
-    mov rax, [r14 + PAGING_SPACE_INFO.activation_generation]
-    mov [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.activation_generation], rax
-    mov dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.required_cr3_flush], ADDRESS_SPACE_ACTIVATION_CR3_FLUSH_PCID0
-    mov dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.pcid], 0
-    or dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.flags], ADDRESS_SPACE_ACTIVATION_REPORT_LEDGER_SEALED | ADDRESS_SPACE_ACTIVATION_REPORT_READY
-    mov dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.last_error], ADDRESS_SPACE_BUILD_ERROR_NONE
-    mov dword [rbp + ADDRESS_SPACE_BUILD_INFO.last_error], ADDRESS_SPACE_BUILD_ERROR_NONE
+    mov rdi, rbx
+    call address_space_activation_publish_ready
+    test eax, eax
+    jz .activation_ready_published
+    cmp eax, ADDRESS_SPACE_BUILD_ERROR_TLB_POLICY
+    je .activation_tlb_policy
+    cmp eax, ADDRESS_SPACE_BUILD_ERROR_STALE
+    je .activation_stale
+    jmp .activation_bad_context
+.activation_ready_published:
     mov dword [rel address_space_activation_stage_record], 7
     xor eax, eax
     jmp .activation_return
