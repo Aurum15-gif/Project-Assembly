@@ -477,9 +477,14 @@ class APResourceAllocationTests(unittest.TestCase):
         self.assertIn("AP_TRAMPOLINE_RESOURCE_STATUS_ALLOCATOR", ABI)
         self.assertIn("tools/test_ap_trampoline_resources.py", MAKE)
 
-    def test_lifecycle_declares_root_set_validation_external(self) -> None:
-        self.assertIn("EXTERN paging_root_set_validate_locked", ALLOC)
-        self.assertIn("call paging_root_set_validate_locked", ALLOC)
+    def test_lifecycle_uses_rust_root_set_validation_external(self) -> None:
+        self.assertIn(
+            'fn paging_root_set_validate_locked(root_set: u64) -> u32;',
+            LIFECYCLE_RUST,
+        )
+        self.assertIn("paging_root_set_validate_locked(root_set)", LIFECYCLE_RUST)
+        self.assertNotIn("EXTERN paging_root_set_validate_locked", ALLOC)
+        self.assertNotIn("call paging_root_set_validate_locked", ALLOC)
 
     def test_initializer_stack_limit_uses_checked_unsigned_32_bit_bound(self) -> None:
         self.assertIn("stack_bytes > u64::from(u32::MAX)", INIT_RUST)
