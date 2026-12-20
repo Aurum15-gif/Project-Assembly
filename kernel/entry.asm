@@ -12758,70 +12758,7 @@ kernel_user_caps_load:
     mov rcx, [rel kernel_user_cap_inheritable]
     ret
 
-kernel_user_range_readable:
-    mov rax, rdi
-    add rax, rsi
-    jc .range_no
-    lea r8, [rel kernel_elf64_test_plan]
-    cmp dword [r8 + ELF64_LOAD_PLAN.flags], ELF64_PLAN_FLAG_VALID
-    jne .range_no
-    mov ecx, [r8 + ELF64_LOAD_PLAN.segment_count]
-    cmp ecx, ELF64_MAX_LOAD_SEGMENTS
-    ja .range_no
-    lea r9, [r8 + ELF64_LOAD_PLAN.segments]
-.range_segment:
-    test ecx, ecx
-    jz .range_no
-    test dword [r9 + ELF64_LOAD_SEGMENT.flags], ELF64_PF_R
-    jz .range_next
-    mov rdx, [r9 + ELF64_LOAD_SEGMENT.virtual_address]
-    cmp rdi, rdx
-    jb .range_next
-    add rdx, [r9 + ELF64_LOAD_SEGMENT.memory_size]
-    cmp rax, rdx
-    ja .range_next
-    mov eax, 1
-    ret
-.range_next:
-    add r9, ELF64_LOAD_SEGMENT_size
-    dec ecx
-    jmp .range_segment
-.range_no:
-    xor eax, eax
-    ret
 
-; RDI=user VA, RSI=length. EAX=1 when [RDI, RDI+RSI) lies in one writable PT_LOAD.
-kernel_user_range_writable:
-    mov rax, rdi
-    add rax, rsi
-    jc .wrange_no
-    lea r8, [rel kernel_elf64_test_plan]
-    cmp dword [r8 + ELF64_LOAD_PLAN.flags], ELF64_PLAN_FLAG_VALID
-    jne .wrange_no
-    mov ecx, [r8 + ELF64_LOAD_PLAN.segment_count]
-    cmp ecx, ELF64_MAX_LOAD_SEGMENTS
-    ja .wrange_no
-    lea r9, [r8 + ELF64_LOAD_PLAN.segments]
-.wrange_segment:
-    test ecx, ecx
-    jz .wrange_no
-    test dword [r9 + ELF64_LOAD_SEGMENT.flags], ELF64_PF_W
-    jz .wrange_next
-    mov rdx, [r9 + ELF64_LOAD_SEGMENT.virtual_address]
-    cmp rdi, rdx
-    jb .wrange_next
-    add rdx, [r9 + ELF64_LOAD_SEGMENT.memory_size]
-    cmp rax, rdx
-    ja .wrange_next
-    mov eax, 1
-    ret
-.wrange_next:
-    add r9, ELF64_LOAD_SEGMENT_size
-    dec ecx
-    jmp .wrange_segment
-.wrange_no:
-    xor eax, eax
-    ret
 
 ; RDI=normalized IRQ_FRAME *. Accept the one fixed stdout write and exit
 ; sequence from the static fixture. The write reads only its verified RX buffer;
