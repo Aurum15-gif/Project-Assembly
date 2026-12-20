@@ -107,6 +107,53 @@ pub static mut ext4_dirent_has_filetype: u32 = 1;
 
 #[path = "../../src/fs/ext4_extents.rs"]
 pub mod ext4_extents;
+
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut ext4_block_count: u64 = 1 << 48;
+
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut ext4_test_cached_extent: [u8; 4096] = [0; 4096];
+
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_cached_read_block(page: *mut u8, block: u64) -> i32 {
+    if block != 20 || page.is_null() {
+        return 1;
+    }
+    // SAFETY: the test harness provides a 4096-byte child extent block, and
+    // the extent mapper supplies its own 4096-byte-aligned destination page.
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            core::ptr::addr_of!(ext4_test_cached_extent).cast::<u8>(),
+            page,
+            4096,
+        );
+    }
+    0
+}
+
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_inode_map_block(inode: *const u8, logical: u64) -> i64 {
+    // SAFETY: these host geometry words mirror the exported BSP mount values.
+    let (block_count, block_size) = unsafe {
+        (
+            core::ptr::read_volatile(core::ptr::addr_of!(ext4_block_count)),
+            core::ptr::read_volatile(core::ptr::addr_of!(ext4_block_size)),
+        )
+    };
+    // SAFETY: forwarded to the same Rust mapper used by the kernel shim.
+    unsafe {
+        ext4_extents::ext4_map_extent_block(
+            inode,
+            logical,
+            block_count,
+            block_size,
+            Some(ext4_cached_read_block),
+        )
+    }
+}
+
 #[path = "../../src/fs/ext4_lookup.rs"]
 pub mod ext4_lookup;
 #[path = "../../src/fs/ext4_mount.rs"]
