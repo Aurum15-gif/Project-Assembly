@@ -1,12 +1,21 @@
 #!/usr/bin/env python3
 """Reference tests for boot-continuity identity-map planning.
 
-These tests validate policy and range arithmetic only. They do not execute the
-NASM planner/installer or prove that any page-table mapping is installed.
+These tests validate policy and range arithmetic plus source contracts. They do
+not execute the Rust planner or NASM installer and do not prove any mapping is installed.
 """
 from dataclasses import dataclass
 import unittest
 from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+BOOT_MAP_RUST = (ROOT / "kernel" / "rust" / "src" / "boot_map.rs").read_text(encoding="utf-8")
+
+def rust_planner_source() -> str:
+    return BOOT_MAP_RUST.split('pub unsafe extern "sysv64" fn boot_map_plan_build', 1)[1].split(
+        "\n#[cfg(test)]\nmod tests", 1
+    )[0]
+
 
 PAGE = 0x1000
 EFI_LOADER_DATA = 2
@@ -265,72 +274,81 @@ def build_plan(*, sections, descriptors, boot_info, memory_map, acpi_ranges,
 
 class BootMapFramebufferSourceTests(unittest.TestCase):
     def test_planner_accepts_valid_private_inactive_root_without_uefi_provenance(self):
-        source = (Path(__file__).resolve().parents[1] / "kernel/mm/boot_map.asm").read_text()
-        planner = source.split("boot_map_plan_build:", 1)[1].split(".plan_four_level:", 1)[0]
-        self.assertIn("test eax, PAGING_FLAG_VALID", planner)
-        self.assertIn("PAGING_FLAG_UEFI_IDENTITY_VALIDATED", planner)
-        self.assertNotIn("cmp eax, (PAGING_FLAG_VALID | PAGING_FLAG_UEFI_IDENTITY_VALIDATED)", planner)
-        self.assertIn("PAGING_FLAG_GLOBAL_PAGES", planner)
-        self.assertIn("PAGING_FLAG_PAGE_1G", planner)
+        policy = BOOT_MAP_RUST.split("fn validate_target_policy(", 1)[1].split(
+            "\n}\n\n/// Validate target paging", 1
+        )[0]
+        self.assertIn("BOOT_MAP_PAGING_FLAG_VALID", policy)
+        self.assertIn("BOOT_MAP_PAGING_FLAG_GLOBAL_PAGES", BOOT_MAP_RUST)
+        self.assertIn("BOOT_MAP_PAGING_FLAG_PAGE_1G", BOOT_MAP_RUST)
+        self.assertIn("BOOT_MAP_PAGING_FLAG_UEFI_IDENTITY_VALIDATED", BOOT_MAP_RUST)
+        self.assertIn("BOOT_MAP_PAGING_FLAGS_KNOWN", policy)
+        self.assertNotIn("paging.flags & BOOT_MAP_PAGING_FLAG_UEFI_IDENTITY_VALIDATED", policy)
 
-    def test_nonempty_plan_check_branches_on_nonzero_page_count(self):
-        source = (Path(__file__).resolve().parents[1] / "kernel/mm/boot_map.asm").read_text()
-        compare = source.index("cmp qword [rbp + BOOT_MAP_PLAN_INFO.total_pages], 0")
-        nonzero_branch = source.index("jne .plan_nonempty", compare)
-        zero_failure_stage = source.index("mov dword [rel boot_map_plan_failure_stage], 12", nonzero_branch)
-        zero_failure_jump = source.index("jmp .plan_plan_error", zero_failure_stage)
-        success_label = source.index(".plan_nonempty:", zero_failure_jump)
-
-        self.assertLess(compare, nonzero_branch)
-        self.assertLess(nonzero_branch, zero_failure_stage)
-        self.assertLess(zero_failure_stage, zero_failure_jump)
-        self.assertLess(zero_failure_jump, success_label)
-        self.assertNotIn("test qword [rbp + BOOT_MAP_PLAN_INFO.total_pages], 0", source)
+    def test_nonempty_plan_check_marks_zero_page_plans_failed(self):
+        planner = rust_planner_source()
+        empty_check = planner.index("if plan.total_pages == 0")
+        failure_stage = planner.index("plan_diag_set_stage(12)", empty_check)
+        failure_return = planner.index("boot_map_plan_mark_failed(inputs, BOOT_MAP_ERROR_PLAN)", failure_stage)
+        success_seal = planner.index("plan.flags = BOOT_MAP_FLAG_VALID | BOOT_MAP_FLAG_PLAN_ONLY", failure_return)
+        self.assertLess(empty_check, failure_stage)
+        self.assertLess(failure_stage, failure_return)
+        self.assertLess(failure_return, success_seal)
 
     def test_unlisted_gop_exception_requires_zero_descriptor_overlaps(self):
-        source = (Path(__file__).resolve().parents[1] / "kernel/mm/boot_map.asm").read_text()
-        abi = (Path(__file__).resolve().parents[1] / "include/boot_map.inc").read_text()
+        framebuffer = BOOT_MAP_RUST.split('pub unsafe extern "sysv64" fn boot_map_emit_framebuffer', 1)[1]
+        framebuffer = framebuffer.split("\n#[no_mangle]", 1)[0]
+        planner = rust_planner_source()
+        abi = (ROOT / "include" / "boot_map.inc").read_text()
         self.assertIn("BOOT_MAP_FLAG_GOP_FB_UNDESCRIBED", abi)
-        self.assertIn("cmp dword [rel boot_map_descriptor_diag_overlap_count], 0", source)
-        self.assertIn("mov dword [rsp + 36], 1", source)
-        self.assertIn("test eax, ~(BOOT_MAP_FLAG_VALID | BOOT_MAP_FLAG_PLAN_ONLY | BOOT_MAP_FLAG_GOP_FB_UNDESCRIBED)", source)
+        self.assertIn("diagnostic_overlap_count() == 0", framebuffer)
+        self.assertIn("undescribed_out", framebuffer)
+        self.assertIn("framebuffer_undescribed != 0", planner)
+        self.assertIn("plan.flags |= BOOT_MAP_FLAG_GOP_FB_UNDESCRIBED", planner)
 
 
 class BootMapPlanContextSourceTests(unittest.TestCase):
     def test_range_capacity_is_zero_extended_before_extent_arithmetic(self):
-        source = (Path(__file__).resolve().parents[1] / "kernel/mm/boot_map.asm").read_text()
-        planner = source.split("boot_map_plan_build:", 1)[1].split(".plan_input:", 1)[0]
-
-        # BOOT_MAP_CONTEXT.ranges_capacity is a dword immediately followed by
-        # flags. A qword load would accidentally include BOOT_MAP_CONTEXT_VALID.
-        self.assertIn(
-            "mov edx, [rbx + BOOT_MAP_CONTEXT.ranges_capacity]",
-            planner,
-        )
-        self.assertNotIn(
-            "mov rdx, [rbx + BOOT_MAP_CONTEXT.ranges_capacity]",
-            planner,
-        )
-        self.assertIn("imul rdx, BOOT_MAP_RANGE_size", planner)
+        validation = BOOT_MAP_RUST.split("unsafe fn boot_map_plan_validate_inputs", 1)[1].split(
+            "\nunsafe fn boot_map_plan_mark_failed", 1
+        )[0]
+        self.assertIn("context.ranges_capacity < BOOT_MAP_MAX_RANGES", validation)
+        self.assertIn("u64::from(context.ranges_capacity)", validation)
+        self.assertIn(".checked_mul(size_of::<BootMapRange>() as u64)", validation)
+        self.assertIn("ranges_pointer.checked_add(ranges_bytes)", validation)
 
 
 class BootMapInstallerSourceTests(unittest.TestCase):
-    def test_caller_policy_is_saved_before_later_validation_can_fail(self):
-        source = (Path(__file__).resolve().parents[1] / "kernel/mm/boot_map.asm").read_text()
-        installer = source.split("boot_map_install:", 1)[1]
-        save_context = installer.index("mov [rsp + BMINST_EDIT_CONTEXT], rax")
-        save_validator = installer.index("mov [rsp + BMINST_SAVED_VALIDATOR], rcx")
-        save_cookie = installer.index("mov [rsp + BMINST_SAVED_COOKIE], rcx")
-        save_owner = installer.index("mov [rsp + BMINST_SAVED_OWNER], ecx")
-        validate_commit = installer.index("mov rdx, [rbx + BOOT_MAP_CONTEXT.commit_context]")
-        validate_allocator = installer.index("mov rax, [rbx + BOOT_MAP_CONTEXT.table_alloc_context]")
-        acquire_lock = installer.index("lock cmpxchg qword [r12], rdx")
-        self.assertLess(save_context, save_validator)
+    def test_caller_policy_is_saved_before_validation_and_lock_acquisition(self):
+        installer = BOOT_MAP_RUST.split("unsafe fn boot_map_install_inner", 1)[1].split(
+            "\n/// Install the boot-continuity identity ranges", 1
+        )[0]
+        save_validator = installer.index("let saved_validator = edit.target_validator")
+        save_cookie = installer.index("let saved_cookie = edit.target_cookie")
+        save_owner = installer.index("let saved_owner = edit.target_owner_id")
+        validate_commit = installer.index("let commit = unsafe")
+        validate_allocator = installer.index("let allocator = unsafe")
+        acquire_lock = installer.index(".compare_exchange(0, 1")
         self.assertLess(save_validator, save_cookie)
         self.assertLess(save_cookie, save_owner)
         self.assertLess(save_owner, validate_commit)
         self.assertLess(save_owner, validate_allocator)
         self.assertLess(save_owner, acquire_lock)
+
+    def test_installer_restores_callback_policy_and_releases_lock_on_every_result(self):
+        installer = BOOT_MAP_RUST.split("unsafe fn boot_map_install_inner", 1)[1].split(
+            "\n/// Install the boot-continuity identity ranges", 1
+        )[0]
+        restore = installer.index("edit_mut.target_validator = saved_validator")
+        restore_cookie = installer.index("edit_mut.target_cookie = saved_cookie", restore)
+        restore_owner = installer.index("edit_mut.target_owner_id = saved_owner", restore_cookie)
+        release = installer.index("lock.store(0, Ordering::Release)", restore_owner)
+        result_publish = installer.index("match result", release)
+        self.assertLess(restore, restore_cookie)
+        self.assertLess(restore_cookie, restore_owner)
+        self.assertLess(restore_owner, release)
+        self.assertLess(release, result_publish)
+        self.assertIn("BOOT_MAP_ERROR_PARTIAL", installer)
+        self.assertIn("BOOT_MAP_INSTALL_INFO_PARTIAL", installer)
 
 
 class BootMapTests(unittest.TestCase):

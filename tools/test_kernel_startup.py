@@ -12,6 +12,7 @@ DESCRIPTORS = (ROOT / "kernel" / "arch" / "x86_64" / "descriptors.asm").read_tex
 TRANSITION_ABI = (ROOT / "include" / "transition_state.inc").read_text(encoding="utf-8")
 ELF64_ABI = (ROOT / "include" / "elf64.inc").read_text(encoding="utf-8")
 ELF64_ASM = (ROOT / "kernel" / "elf64.asm").read_text(encoding="utf-8")
+BOOT_MAP_RUST = (ROOT / "kernel" / "rust" / "src" / "boot_map.rs").read_text(encoding="utf-8")
 
 
 class KernelStartupContractTests(unittest.TestCase):
@@ -109,7 +110,7 @@ class KernelStartupContractTests(unittest.TestCase):
             "boot_map_descriptor_diag_length",
             "boot_map_descriptor_diag_flags",
         ):
-            self.assertIn(token, (ROOT / "kernel" / "mm" / "boot_map.asm").read_text(encoding="utf-8"))
+            self.assertIn(token, BOOT_MAP_RUST)
         for token in (
             "serial_boot_map_descriptor_requested_type",
             "serial_boot_map_descriptor_overlap_count",
@@ -137,7 +138,7 @@ class KernelStartupContractTests(unittest.TestCase):
     def test_boot_map_plan_reports_descriptor_failure_stage(self) -> None:
         self.assertIn("boot_map_plan_failure_stage", SOURCE)
         self.assertIn("serial_boot_map_plan_stage", SOURCE)
-        self.assertIn("boot_map_plan_failure_stage", (ROOT / "kernel" / "mm" / "boot_map.asm").read_text(encoding="utf-8"))
+        self.assertIn("boot_map_plan_failure_stage", BOOT_MAP_RUST)
 
     def test_smp_and_boot_map_admission_failures_report_numeric_status(self) -> None:
         for token in (

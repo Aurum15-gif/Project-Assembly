@@ -12,6 +12,7 @@
 pub mod acpi_info;
 pub mod address_space;
 pub mod bus;
+pub mod boot_map;
 pub mod cache_policy;
 pub mod cpu;
 pub mod cpu_info;

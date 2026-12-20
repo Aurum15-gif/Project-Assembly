@@ -5,7 +5,7 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 ASM = (ROOT / "kernel/mm/address_space_build.asm").read_text()
 MEMORY_INFO = (ROOT / "include/memory_info.inc").read_text()
-BOOT_MAP_ASM = (ROOT / "kernel/mm/boot_map.asm").read_text()
+BOOT_MAP_RUST = (ROOT / "kernel/rust/src/boot_map.rs").read_text()
 ABI = (ROOT / "include/address_space_build.inc").read_text()
 TRANSITION_ABI = (ROOT / "include/transition_state.inc").read_text()
 ENTRY = (ROOT / "kernel/entry.asm").read_text()
@@ -17,8 +17,9 @@ CACHE_POLICY_ABI = (ROOT / "include/cache_policy.inc").read_text()
 assert "GLOBAL address_space_build_inactive" in ASM
 assert '%include "include/memory_info.inc"' in ASM
 assert "%define MEMORY_MAP_MAX_RANGES" in MEMORY_INFO
-assert re.search(r"mov rdx, BOOTINFO_MAGIC\s+cmp rax, rdx", BOOT_MAP_ASM)
-assert "cmp rax, BOOTINFO_MAGIC" not in BOOT_MAP_ASM
+assert "BOOT_MAP_BOOTINFO_MAGIC" in BOOT_MAP_RUST
+assert "boot_info_u64(boot_info, 0)" in BOOT_MAP_RUST
+assert "BOOT_MAP_BOOTINFO_VERSION" in BOOT_MAP_RUST
 assert ASM.index("call direct_map_install") < ASM.index("call boot_map_install")
 assert "DIRECT_MAP_INSTALL_FLAG_BUILT_INACTIVE" in ASM
 assert "BOOT_MAP_INSTALL_FLAG_BUILT_INACTIVE" in ASM
@@ -918,20 +919,18 @@ for token in (
 ):
     assert token in LINKER, token
 for token in (
-    "lea rax, [rel __image_start]",
-    "[r12 + BI_KERNEL_BASE]",
-    "[r12 + BI_KERNEL_SIZE]",
-    "lea rdx, [rel __kernel_memory_end]",
-    "lea rsi, [rel __kernel_text_start]",
-    "lea rdx, [rel __kernel_text_end]",
-    "lea rsi, [rel __kernel_rodata_start]",
-    "lea rdx, [rel __kernel_rodata_end]",
-    "lea rsi, [rel __kernel_data_start]",
-    "lea rdx, [rel __kernel_memory_end]",
-    "call boot_map_emit_kernel_section",
-    "call boot_map_require_wb",
+    "__image_start", "__kernel_memory_end",
+    "__kernel_text_start", "__kernel_text_end",
+    "__kernel_rodata_start", "__kernel_rodata_end",
+    "__kernel_data_start", "boot_map_read_linker_bounds",
+    "linker.image_start", "linker.kernel_memory_end",
+    "linker.kernel_text_start", "linker.kernel_text_end",
+    "linker.kernel_rodata_start", "linker.kernel_rodata_end",
+    "linker.kernel_data_start",
+    "boot_map_emit_kernel_section(", "boot_map_require_wb(",
 ):
-    assert token in BOOT_MAP_ASM, token
+    assert token in BOOT_MAP_RUST, token
+assert BOOT_MAP_RUST.count("boot_map_emit_kernel_section(") >= 4
 verify_boot_start = ASM.index("address_space_build_verify_boot_mappings:")
 verify_boot_end = ASM.index("address_space_build_seal:", verify_boot_start)
 verify_boot = ASM[verify_boot_start:verify_boot_end]
