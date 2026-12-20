@@ -29,6 +29,7 @@ const BOOT_MAP_CR0_NOT_WRITE_THROUGH: u64 = 1 << 29;
 const EFI_LOADER_DATA_TYPE: u32 = 2;
 const EFI_ACPI_RECLAIM_MEMORY_TYPE: u32 = 9;
 const EFI_ACPI_MEMORY_NVS_TYPE: u32 = 10;
+const BOOT_MAP_CACHE_TYPE_UC: u32 = 0;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -938,6 +939,128 @@ pub unsafe extern "sysv64" fn boot_map_emit_acpi_ranges(context: u64) -> u32 {
     0
 }
 
+
+/// Emit the GOP framebuffer as the only UC identity-mapped device interval.
+///
+/// A matching EFI_MEMORY_MAPPED_IO descriptor is accepted. An undescribed GOP
+/// interval is accepted only when no valid inventory descriptor overlaps any
+/// part of its rounded physical extent. PAT index three must be UC.
+///
+/// # Safety
+/// context and undescribed_out must point to aligned, readable/writable
+/// records. BootInfo, memory-map, cache-policy and range-output storage must
+/// remain resident and stable for the duration of the call.
+#[no_mangle]
+pub unsafe extern "sysv64" fn boot_map_emit_framebuffer(
+    context: u64,
+    undescribed_out: u64,
+) -> u32 {
+    if context == 0 || context & 7 != 0
+        || undescribed_out == 0 || undescribed_out & 3 != 0
+    {
+        return BOOT_MAP_ERROR_CONTEXT;
+    }
+
+    // SAFETY: The caller guarantees a readable, aligned BootMapContext.
+    let context_ref = unsafe { &*(context as *const BootMapContext) };
+    let boot_info = context_ref.boot_info;
+    if boot_info == 0 || boot_info & 7 != 0 || boot_info.checked_add(176).is_none() {
+        return BOOT_MAP_ERROR_CONTEXT;
+    }
+
+    // SAFETY: The planner validates the complete 176-byte BootInfo block
+    // before this call. Framebuffer base and size are naturally aligned fields.
+    let boot_bytes = boot_info as *const u8;
+    let framebuffer_base = unsafe { boot_bytes.add(56).cast::<u64>().read() };
+    let framebuffer_size = unsafe { boot_bytes.add(64).cast::<u64>().read() };
+    if framebuffer_base == 0 || framebuffer_size == 0 {
+        return BOOT_MAP_ERROR_DESCRIPTOR;
+    }
+
+    let Some(raw_end) = framebuffer_base.checked_add(framebuffer_size) else {
+        return BOOT_MAP_ERROR_OVERFLOW;
+    };
+    let aligned_start = framebuffer_base & !(PAGE_SIZE - 1);
+    let Some(rounded_end) = raw_end.checked_add(PAGE_SIZE - 1) else {
+        return BOOT_MAP_ERROR_OVERFLOW;
+    };
+    let aligned_end = rounded_end & !(PAGE_SIZE - 1);
+    if aligned_end <= aligned_start {
+        return BOOT_MAP_ERROR_OVERFLOW;
+    }
+    let aligned_length = aligned_end - aligned_start;
+
+    let memory_map = context_ref.memory_map_info;
+    if memory_map == 0 || memory_map & 7 != 0 {
+        return BOOT_MAP_ERROR_MEMORY_MAP;
+    }
+    // SAFETY: The caller keeps the aligned memory-map header readable/stable.
+    let inventory = unsafe { &*(memory_map as *const MemoryMapInfo) };
+    if inventory.flags == 0
+        || inventory.flags & MEMORY_MAP_FLAG_VALID == 0
+        || inventory.flags & INVALID_MAP_FLAGS != 0
+    {
+        return BOOT_MAP_ERROR_MEMORY_MAP;
+    }
+    if inventory.stored_count != inventory.descriptor_count
+        || inventory.stored_count > inventory.ranges_capacity
+        || inventory.stored_count > MEMORY_MAP_MAX_RANGES
+    {
+        return BOOT_MAP_ERROR_MEMORY_MAP;
+    }
+    if inventory.ranges_pointer == 0 || inventory.ranges_pointer & 7 != 0 {
+        return BOOT_MAP_ERROR_MEMORY_MAP;
+    }
+
+    // SAFETY: The descriptor inventory is complete and remains stable.
+    let descriptor = unsafe {
+        boot_map_descriptor_find(
+            memory_map,
+            aligned_start,
+            aligned_length,
+            EFI_MEMORY_MAPPED_IO,
+        )
+    };
+    let undescribed = if descriptor != 0 {
+        0
+    } else if diagnostic_overlap_count() == 0 {
+        1
+    } else {
+        return BOOT_MAP_ERROR_DESCRIPTOR;
+    };
+
+    let cache_address = context_ref.cache_policy_info;
+    if cache_address == 0 || cache_address & 7 != 0 {
+        return BOOT_MAP_ERROR_CACHE;
+    }
+    // SAFETY: The caller guarantees the aligned cache-policy snapshot is readable.
+    let cache_policy = unsafe { &*(cache_address as *const CachePolicyInfo) };
+    if cache_policy.flags & CACHE_POLICY_FLAGS_REQUIRED != CACHE_POLICY_FLAGS_REQUIRED
+        || ((cache_policy.pat_msr >> 24) & 0xFF) as u32 != BOOT_MAP_CACHE_TYPE_UC
+    {
+        return BOOT_MAP_ERROR_CACHE;
+    }
+
+    // PWT|PCD select PAT index three, which the captured policy proves is UC.
+    // SAFETY: The caller guarantees its plan and range storage remain writable.
+    let status = unsafe {
+        boot_map_emit_range(
+            context,
+            aligned_start,
+            aligned_length,
+            PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD,
+            BOOT_MAP_OWNER_FRAMEBUFFER,
+        )
+    };
+    if status != 0 {
+        return status;
+    }
+
+    // SAFETY: The caller guarantees an aligned, writable u32 output cell.
+    unsafe { (undescribed_out as *mut u32).write_volatile(undescribed) };
+    0
+}
+
 const CACHE_POLICY_ERROR_NOT_WB: u32 = 9;
 const CACHE_POLICY_FLAG_VALID: u32 = 1 << 0;
 const CACHE_POLICY_FLAG_MTRR_ENABLED: u32 = 1 << 1;
@@ -1067,6 +1190,13 @@ boot_map_descriptor_diag_record:
     ret
     .size boot_map_descriptor_diag_record, .-boot_map_descriptor_diag_record
 
+    .global boot_map_descriptor_diag_get_overlap_count
+    .type boot_map_descriptor_diag_get_overlap_count,@function
+boot_map_descriptor_diag_get_overlap_count:
+    mov eax, dword ptr [rip + boot_map_descriptor_diag_overlap_count]
+    ret
+    .size boot_map_descriptor_diag_get_overlap_count, .-boot_map_descriptor_diag_get_overlap_count
+
     .section .bss,"aw",@nobits
     .p2align 3
     .global boot_map_descriptor_diag_requested_base
@@ -1113,6 +1243,13 @@ boot_map_descriptor_diag_length:
 "#
 );
 
+#[cfg(not(test))]
+unsafe extern "sysv64" {
+    fn boot_map_descriptor_diag_reset(requested_base: u64, requested_length: u64, requested_type: u32);
+    fn boot_map_descriptor_diag_record(range: *const MemoryRange, overlap_count: u32);
+    fn boot_map_descriptor_diag_get_overlap_count() -> u32;
+}
+
 #[cfg(test)]
 fn reset_diagnostics(requested_base: u64, requested_length: u64, requested_type: u32) {
     // SAFETY: Unit tests serialize all access to the diagnostic snapshot.
@@ -1133,8 +1270,20 @@ fn reset_diagnostics(requested_base: u64, requested_length: u64, requested_type:
 
 #[cfg(not(test))]
 fn reset_diagnostics(requested_base: u64, requested_length: u64, requested_type: u32) {
-    // SAFETY: NASM serializes lookups and owns the exported diagnostic cells.
+    // SAFETY: Calls are serialized and the global-assembly routine owns the diagnostic cells.
     unsafe { boot_map_descriptor_diag_reset(requested_base, requested_length, requested_type) };
+}
+
+#[cfg(test)]
+fn diagnostic_overlap_count() -> u32 {
+    // SAFETY: The caller holds TEST_BOOT_MAP_LOCK across lookup and read.
+    unsafe { core::ptr::addr_of!(TEST_BOOT_MAP_DIAG_OVERLAP_COUNT).read_volatile() }
+}
+
+#[cfg(not(test))]
+fn diagnostic_overlap_count() -> u32 {
+    // SAFETY: The RIP-relative global-assembly accessor reads the diagnostic cell.
+    unsafe { boot_map_descriptor_diag_get_overlap_count() }
 }
 
 #[cfg(test)]
@@ -1678,6 +1827,150 @@ mod tests {
         assert_eq!(
             validate_target_policy(&paging, &policy, BOOT_MAP_CR0_NOT_WRITE_THROUGH),
             (BOOT_MAP_ERROR_CACHE, 0, 0)
+        );
+    }
+
+    #[test]
+    fn framebuffer_emission_enforces_mmio_overlap_pat_and_undocumented_provenance() {
+        let _guard = TEST_BOOT_MAP_LOCK.lock().unwrap();
+        let mut boot_info = [0u64; 22];
+        boot_info[7] = 0xE000_1234;
+        boot_info[8] = 0x2000;
+        let mut memory_ranges = [MemoryRange {
+            kind: EFI_MEMORY_MAPPED_IO,
+            flags: MEMORY_RANGE_FLAG_VALID,
+            base: 0xE000_0000,
+            length: 0x20_0000,
+            ..MemoryRange::default()
+        }];
+        let memory_map = MemoryMapInfo {
+            flags: MEMORY_MAP_FLAG_VALID,
+            descriptor_count: 1,
+            stored_count: 1,
+            ranges_pointer: memory_ranges.as_mut_ptr() as u64,
+            ranges_capacity: 1,
+            ..MemoryMapInfo::default()
+        };
+        let mut cache_policy = CachePolicyInfo {
+            flags: CACHE_POLICY_FLAGS_REQUIRED,
+            ..CachePolicyInfo::default()
+        };
+        let paging = PagingInfo {
+            physical_address_bits: 48,
+            virtual_address_bits: 48,
+            ..PagingInfo::default()
+        };
+        let mut plan = BootMapPlanInfo::default();
+        let mut output = [BootMapRange::default(); 3];
+        let mut context = BootMapContext {
+            boot_info: boot_info.as_mut_ptr() as u64,
+            memory_map_info: &memory_map as *const MemoryMapInfo as u64,
+            cache_policy_info: &cache_policy as *const CachePolicyInfo as u64,
+            target_paging_info: &paging as *const PagingInfo as u64,
+            plan_info: &mut plan as *mut BootMapPlanInfo as u64,
+            ranges_pointer: output.as_mut_ptr() as u64,
+            ranges_capacity: output.len() as u32,
+            ..BootMapContext::default()
+        };
+        let context_address = &mut context as *mut BootMapContext as u64;
+        let mut undocumented = u32::MAX;
+
+        assert_eq!(
+            unsafe {
+                boot_map_emit_framebuffer(
+                    context_address,
+                    &mut undocumented as *mut u32 as u64,
+                )
+            },
+            0
+        );
+        assert_eq!(undocumented, 0);
+        assert_eq!(plan.range_count, 1);
+        assert_eq!(output[0].base, 0xE000_1000);
+        assert_eq!(output[0].length, 0x3000);
+        assert_eq!(
+            output[0].map_flags,
+            PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD
+        );
+        assert_eq!(output[0].owner_id, BOOT_MAP_OWNER_FRAMEBUFFER);
+
+        plan.range_count = 0;
+        memory_ranges[0].kind = EFI_LOADER_DATA_TYPE;
+        undocumented = u32::MAX;
+        assert_eq!(
+            unsafe {
+                boot_map_emit_framebuffer(
+                    context_address,
+                    &mut undocumented as *mut u32 as u64,
+                )
+            },
+            BOOT_MAP_ERROR_DESCRIPTOR
+        );
+        assert_eq!(plan.range_count, 0);
+        assert_eq!(undocumented, u32::MAX);
+
+        memory_ranges[0] = MemoryRange {
+            kind: EFI_LOADER_DATA_TYPE,
+            flags: MEMORY_RANGE_FLAG_VALID,
+            base: 0xD000_0000,
+            length: 0x20_0000,
+            ..MemoryRange::default()
+        };
+        assert_eq!(
+            unsafe {
+                boot_map_emit_framebuffer(
+                    context_address,
+                    &mut undocumented as *mut u32 as u64,
+                )
+            },
+            0
+        );
+        assert_eq!(undocumented, 1);
+        assert_eq!(plan.range_count, 1);
+        assert_eq!(output[0].owner_id, BOOT_MAP_OWNER_FRAMEBUFFER);
+
+        plan.range_count = 0;
+        memory_ranges[0].base = 0xE000_2000;
+        memory_ranges[0].length = PAGE_SIZE;
+        assert_eq!(
+            unsafe {
+                boot_map_emit_framebuffer(
+                    context_address,
+                    &mut undocumented as *mut u32 as u64,
+                )
+            },
+            BOOT_MAP_ERROR_DESCRIPTOR
+        );
+        assert_eq!(plan.range_count, 0);
+
+        memory_ranges[0] = MemoryRange {
+            kind: EFI_MEMORY_MAPPED_IO,
+            flags: MEMORY_RANGE_FLAG_VALID,
+            base: 0xE000_0000,
+            length: 0x20_0000,
+            ..MemoryRange::default()
+        };
+        boot_info[7] = u64::MAX - 0x7FF;
+        assert_eq!(
+            unsafe {
+                boot_map_emit_framebuffer(
+                    context_address,
+                    &mut undocumented as *mut u32 as u64,
+                )
+            },
+            BOOT_MAP_ERROR_OVERFLOW
+        );
+
+        boot_info[7] = 0xE000_1234;
+        cache_policy.pat_msr = 6u64 << 24;
+        assert_eq!(
+            unsafe {
+                boot_map_emit_framebuffer(
+                    context_address,
+                    &mut undocumented as *mut u32 as u64,
+                )
+            },
+            BOOT_MAP_ERROR_CACHE
         );
     }
 
