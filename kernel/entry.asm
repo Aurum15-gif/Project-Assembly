@@ -21844,7 +21844,8 @@ kernel_user_heap_limit: resq 1
 kernel_user_mmap_base: resq 1
 kernel_user_mmap_limit: resq 1
 kernel_user_stack_bytes: resq 1
-kernel_user_image_segments: resd 1 ; leading plan segments from the executable
+kernel_user_image_segments:
+    resd 1 ; leading plan segments from the executable
 ; M470: everything from here to kernel_user_process_state_end belongs to the
 ; running process. Zero encodes each Linux default, so a new process starts
 ; from a zeroed block after its predecessor's descriptors are released.
