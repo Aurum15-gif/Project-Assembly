@@ -32,6 +32,7 @@ extern ext4_read_uses_disk
 extern ext4_directory_uses_disk
 extern ext4_original_directory_block
 extern ext4_original_symlink_target
+extern ext4_directory_reference_scan
 extern ext4_symlink_metadata_target_valid
 extern ext4_original_directory_validate
 extern ext4_original_directory_lookup
