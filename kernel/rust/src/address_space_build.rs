@@ -5777,7 +5777,7 @@ unsafe fn inactive_build_inner<P: InactiveBuildPlatform>(
 /// records resident and stable until this synchronous transaction returns.
 #[cfg(not(test))]
 #[no_mangle]
-pub unsafe extern "sysv64" fn address_space_build_inactive_rust(
+pub unsafe extern "sysv64" fn address_space_build_inactive(
     context: u64,
 ) -> u32 {
     let mut platform = NativeInactiveBuildPlatform;
