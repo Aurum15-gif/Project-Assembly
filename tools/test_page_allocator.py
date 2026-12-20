@@ -2435,6 +2435,7 @@ def test_rust_inactive_mapping_smoke_maps_verifies_unmaps_and_reclaims_tables() 
     commit_calls = ctypes.c_uint32.in_dll(library, "page_allocator_host_mapping_commit_calls")
     register_calls = ctypes.c_uint32.in_dll(library, "page_allocator_host_mapping_register_calls")
     unmap_calls = ctypes.c_uint32.in_dll(library, "page_allocator_host_mapping_unmap_calls")
+    table_fail_after = ctypes.c_uint32.in_dll(library, "page_allocator_host_mapping_table_fail_after")
     data_base_scratch = ctypes.c_uint64.in_dll(library, "page_allocator_inactive_mapping_data_base")
     global_lock = ctypes.c_uint64.in_dll(library, "paging_global_mutation_lock")
 
@@ -2460,6 +2461,7 @@ def test_rust_inactive_mapping_smoke_maps_verifies_unmaps_and_reclaims_tables() 
         commit_calls.value = 0
         register_calls.value = 0
         unmap_calls.value = 0
+        table_fail_after.value = (1 << 32) - 1
         data_base_scratch.value = 0
 
     def fixture():
@@ -2590,6 +2592,19 @@ def test_rust_inactive_mapping_smoke_maps_verifies_unmaps_and_reclaims_tables() 
     assert (pre_commit["space"].count, pre_commit["space"].generation, leaf_count.value) == (0, 1, 0)
     assert pre_commit["access"].count == 1
     assert data_base_scratch.value == 0
+    assert lock_owned.value == 0
+
+    # A partial table-allocation callback failure must roll back the first
+    # table page and the data extent before any PTE is published.
+    partial_tables = fixture()
+    reset_controls(partial_tables["target"])
+    table_fail_after.value = 1
+    assert smoke(ctypes.addressof(partial_tables["smoke_context"])) == 0x50
+    assert (partial_tables["allocator"].free_pages, partial_tables["allocator"].owned_pages,
+            partial_tables["allocator"].owner_count, partial_tables["allocator"].generation) == (31, 1, 1, 5)
+    assert (partial_tables["space"].count, partial_tables["space"].generation, leaf_count.value) == (0, 1, 0)
+    assert partial_tables["access"].count == 1
+    assert partial_tables["access"].generation == partial_tables["allocator"].generation
     assert lock_owned.value == 0
 
     print("Rust inactive-mapping smoke: RX/RW+NX mappings, target walks, hole, four unmaps, table reclamation and failure ownership passed.")
