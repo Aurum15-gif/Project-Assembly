@@ -3,8 +3,10 @@
 pub const GROUPS_CAPACITY: usize = 32;
 pub const LINUX_EACCES: i64 = 13;
 pub const LINUX_EIO: i64 = 5;
+pub const LINUX_EPERM: i64 = 1;
 pub const LINUX_CAP_DAC_OVERRIDE: u32 = 1;
 pub const LINUX_CAP_DAC_READ_SEARCH: u32 = 2;
+pub const LINUX_CAP_FOWNER: u32 = 3;
 
 /// The two integer return registers produced by kernel_user_caps_load.
 #[repr(C)]
@@ -75,6 +77,25 @@ fn permission_result(
     }
 
     -LINUX_EACCES
+}
+
+/// Apply the sticky-directory ownership rule after parent write/search succeeds.
+fn sticky_mutation_result(
+    parent_mode: u32,
+    parent_uid: u32,
+    victim_uid: u32,
+    filesystem_uid: u32,
+    effective_capabilities: u64,
+) -> i64 {
+    if parent_mode & 0o1000 == 0
+        || filesystem_uid == parent_uid
+        || filesystem_uid == victim_uid
+        || effective_capabilities & (1_u64 << LINUX_CAP_FOWNER) != 0
+    {
+        0
+    } else {
+        -LINUX_EPERM
+    }
 }
 
 #[cfg(not(test))]
@@ -183,6 +204,57 @@ pub unsafe extern "sysv64" fn ext4_node_permission(
     )
 }
 
+
+/// Preserve the legacy sticky-directory authorization ABI.
+///
+/// RDI is the parent directory row; RSI is the victim row or null. The parent
+/// must first grant write and search permission under filesystem credentials.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_mutation_permission(
+    parent: *const u8,
+    victim: *const u8,
+) -> i64 {
+    // SAFETY: the NASM callers pass live namespace rows and the inode checker
+    // performs the same parent write/search check as the original wrapper.
+    let parent_permission = unsafe { ext4_node_permission(parent, 3, 0) };
+    if parent_permission != 0 {
+        return parent_permission;
+    }
+    if victim.is_null() {
+        return 0;
+    }
+
+    // SAFETY: successful parent permission establishes a readable parent row.
+    let parent_mode = unsafe { read_node_word(parent, 4) };
+    if parent_mode & 0o1000 == 0 {
+        return 0;
+    }
+    // SAFETY: both row pointers refer to validated 64-byte namespace records.
+    let parent_uid = unsafe { read_node_word(parent, 8) };
+    // SAFETY: victim is non-null and is a validated namespace record.
+    let victim_uid = unsafe { read_node_word(victim, 8) };
+
+    // SAFETY: the exported filesystem identity record contains the fsuid at word 0.
+    let filesystem_ids = unsafe { core::ptr::addr_of!(kernel_user_fsids).cast::<u32>() };
+    // SAFETY: the first word is the filesystem UID.
+    let filesystem_uid = unsafe { filesystem_ids.read_volatile() };
+    if filesystem_uid == parent_uid || filesystem_uid == victim_uid {
+        return 0;
+    }
+
+    // SAFETY: the established kernel capability loader returns effective and
+    // permitted capability masks in the two integer return registers.
+    let capabilities = unsafe { kernel_user_caps_load() }.effective;
+    sticky_mutation_result(
+        parent_mode,
+        parent_uid,
+        victim_uid,
+        filesystem_uid,
+        capabilities,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -278,4 +350,25 @@ mod tests {
             -LINUX_EACCES
         );
     }
+
+    #[test]
+    fn sticky_mutation_requires_parent_owner_victim_owner_or_fowner() {
+        let no_caps = 0;
+        assert_eq!(sticky_mutation_result(0o041777, 1000, 2000, 3000, no_caps), -LINUX_EPERM);
+        assert_eq!(sticky_mutation_result(0o041777, 1000, 2000, 1000, no_caps), 0);
+        assert_eq!(sticky_mutation_result(0o041777, 1000, 2000, 2000, no_caps), 0);
+        assert_eq!(
+            sticky_mutation_result(
+                0o041777,
+                1000,
+                2000,
+                3000,
+                1_u64 << LINUX_CAP_FOWNER,
+            ),
+            0
+        );
+        assert_eq!(sticky_mutation_result(0o040777, 1000, 2000, 3000, no_caps), 0);
+    }
+
+
 }
