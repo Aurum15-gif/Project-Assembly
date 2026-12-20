@@ -9,6 +9,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 ABI = (ROOT / "include/ap_trampoline.inc").read_text()
 ALLOC = (ROOT / "kernel/cpu/ap_trampoline_resources.asm").read_text()
+INIT_RUST = (ROOT / "kernel/rust/src/cpu/ap_resources_initialize.rs").read_text()
 KERNEL = (ROOT / "kernel/entry.asm").read_text()
 MAKE = (ROOT / "Makefile").read_text()
 
@@ -399,10 +400,25 @@ class APResourceInitializeSourceTests(unittest.TestCase):
         self.assertEqual(body.count("RI_REGISTRY_ROW_CHECK RI_LOCAL_"), 2)
         self.assertLess(body.index("RI_REGISTRY_ROW_CHECK RI_LOCAL_STACK_COUNT"), first_register)
         verify_macro = ALLOC.split("%macro RI_VERIFY_EXTENT 4", 1)[1].split("%endmacro", 1)[0]
-        for token in ("PAGING_RESULT_PRESENT", "PAGING_RESULT_WRITABLE",
-                      "PAGING_RESULT_USER", "cache_policy_range_is_wb",
-                      "cmp rax, [rsp + %1]"):
-            self.assertIn(token, verify_macro)
+        self.assertIn("call ap_trampoline_resources_init_verify_active_alias_page", verify_macro)
+        self.assertIn("cache_policy_range_is_wb", verify_macro)
+        self.assertIn("cmp rax, [rsp + %1]", verify_macro)
+        evidence = INIT_RUST.split("pub fn active_alias_page_evidence_valid", 1)[1].split(
+            "/// SysV64 adapter", 1
+        )[0]
+        for token in (
+            "PAGING_RESULT_PRESENT", "PAGING_RESULT_WRITABLE", "PAGING_RESULT_USER",
+            "result.physical_address != expected_physical",
+            "PTE_WRITE_THROUGH", "PTE_CACHE_DISABLE",
+            "PTE_LARGE_PAGE_OR_PAT_4K", "PTE_PAT_LARGE_PAGE",
+        ):
+            self.assertIn(token, evidence)
+        for test_name in (
+            "active_alias_page_evidence_accepts_exact_writable_supervisor_pat_zero_pages",
+            "active_alias_page_evidence_rejects_wrong_physical_permissions_and_pat_bits",
+            "active_alias_page_evidence_rejects_unsupported_leaf_sizes_and_unaligned_bases",
+        ):
+            self.assertIn(test_name, INIT_RUST)
         for token in ("PAGING_FLAG_WRITE_PROTECT", "PAGING_FLAG_NXE",
                       "AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.stack_alias",
                       "AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.cpu_local_alias"):

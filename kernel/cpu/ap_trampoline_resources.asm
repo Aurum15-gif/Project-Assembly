@@ -92,6 +92,7 @@ EXTERN paging_space_teardown_step
 EXTERN paging_capture_context
 EXTERN paging_walk_virtual
 EXTERN cache_policy_range_is_wb
+EXTERN ap_trampoline_resources_init_verify_active_alias_page
 EXTERN page_access_init
 EXTERN page_access_register_verified
 EXTERN page_access_zero_owned
@@ -321,35 +322,12 @@ SECTION .text
     mov rax, [rsp + RI_LOCAL_RESULT + PAGING_RESULT.leaf_entry]
     mov [rel ap_trampoline_resources_init_debug_leaf_entry], rax
     mov dword [rel ap_trampoline_resources_init_debug_stage], (%4 + 1)
-    mov rax, [rsp + RI_LOCAL_PHYSICAL]
-    cmp [rsp + RI_LOCAL_RESULT + PAGING_RESULT.physical_address], rax
-    jne .init_alias
-    mov dword [rel ap_trampoline_resources_init_debug_stage], (%4 + 2)
-    mov eax, [rsp + RI_LOCAL_RESULT + PAGING_RESULT.effective_flags]
-    and eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE)
-    cmp eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE)
-    jne .init_alias
-    mov dword [rel ap_trampoline_resources_init_debug_stage], (%4 + 3)
-    test dword [rsp + RI_LOCAL_RESULT + PAGING_RESULT.effective_flags], PAGING_RESULT_USER
-    jnz .init_alias
-    mov dword [rel ap_trampoline_resources_init_debug_stage], (%4 + 4)
-    ; This is an inherited active-UEFI-root alias. Its firmware PTE may be
-    ; executable; startup does not rewrite that root. The AP extents themselves
-    ; were independently mapped RW/NX in the inactive target root.
-    mov dword [rel ap_trampoline_resources_init_debug_stage], (%4 + 4)
+    mov rdi, [rsp + RI_LOCAL_PHYSICAL]
+    lea rsi, [rsp + RI_LOCAL_RESULT]
+    call ap_trampoline_resources_init_verify_active_alias_page
+    test eax, eax
+    jz .init_alias
 
-    ; Require PAT index zero: PWT=PCD=PAT=0. For a large leaf, PAT is bit 12.
-    mov rax, [rsp + RI_LOCAL_RESULT + PAGING_RESULT.leaf_entry]
-    test rax, ((1 << 3) | (1 << 4))
-    jnz .init_alias
-    cmp qword [rsp + RI_LOCAL_RESULT + PAGING_RESULT.page_size], PAGE_ALLOCATOR_PAGE_SIZE
-    je %%four_k_leaf
-    test rax, (1 << 12)
-    jnz .init_alias
-    jmp %%cache_check
-%%four_k_leaf:
-    test rax, (1 << 7)
-    jnz .init_alias
 %%cache_check:
     mov dword [rel ap_trampoline_resources_init_debug_stage], (%4 + 5)
     mov rdi, [rsp + RI_LOCAL_CACHE_INFO]

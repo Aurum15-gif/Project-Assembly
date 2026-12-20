@@ -4,6 +4,7 @@ pub mod ap_local_cache;
 pub mod ap_resources_allocate;
 pub mod ap_resources_bind;
 pub mod ap_resources_lifecycle_begin;
+pub mod ap_resources_initialize;
 pub mod ap_resources_map;
 pub mod ap_trampoline_prepare;
 pub mod ap_trampoline_validate;
