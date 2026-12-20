@@ -72,10 +72,10 @@ GLOBAL page_allocator_mapping_resolve_writable_alias
 GLOBAL page_allocator_mapping_resolve_direct_alias
 EXTERN page_allocator_mapping_table_allocate
 EXTERN page_allocator_mapping_table_release
-GLOBAL page_allocator_mapping_resolve_direct_alias_one
+EXTERN page_allocator_mapping_resolve_direct_alias_one
 EXTERN page_allocator_validate_mapping_owner_claim
 GLOBAL page_allocator_mapping_refresh_access
-GLOBAL page_allocator_inactive_mapping_data_base
+EXTERN page_allocator_inactive_mapping_data_base
 GLOBAL page_allocator_inactive_root_smoke
 
 SECTION .text
@@ -2701,13 +2701,6 @@ page_allocator_mapping_resolve_direct_alias:
     xor eax, eax
     ret
 
-; One-page permanent direct-map resolver adapter for the paging commit
-; and unmap callbacks. RDI=table PA, RSI=direct-alias context -> RAX=alias.
-page_allocator_mapping_resolve_direct_alias_one:
-    mov rdx, rsi
-    mov esi, 1
-    jmp page_allocator_mapping_resolve_direct_alias
-
 ; PAGE_OWNER_USER_IMAGE target validator independent of PAGE_ACCESS generation.
 ; Page-table allocations change the allocator generation after M208 has sealed
 ; the image access registry, so mapping plans and commits must validate the
@@ -3814,7 +3807,3 @@ page_allocator_inactive_mapping_smoke:
     mov eax, 1
     ret
 
-SECTION .bss nobits alloc noexec write align=16
-alignb 8
-page_allocator_inactive_mapping_data_base:
-    resq 1
