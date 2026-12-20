@@ -114,7 +114,6 @@ nasm -f elf64 -I "$ROOT/" \
 nasm -f elf64 -I "$ROOT/" \
     "$ROOT/kernel/fs/ext4_namespace.asm" \
     -o "$BUILD/obj/kernel-ext4-namespace.o"
-nasm -f elf64 -I "$ROOT/" \
 printf '[5/7] Building the Rust kernel crate...\n'
 # rust-toolchain.toml in kernel/rust pins the compiler; rustup selects it from
 # the working directory, so build from there.
