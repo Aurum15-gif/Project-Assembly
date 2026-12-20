@@ -10811,5 +10811,106 @@ class RustScriptParserTests(unittest.TestCase):
         self.assertEqual(buffer[:len(data)], b"#! /bin/sh\0-e\0\n")
         self.assertTrue(all(byte == 0 for byte in buffer[len(data):]))
 
+class RustExt4TimestampTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.namespace = (ctypes.c_uint8 * 14392).in_dll(cls.library, "ext4_namespace")
+        cls.times = (ctypes.c_uint64 * (128 * 6)).from_address(
+            ctypes.addressof(cls.namespace) + 8248
+        )
+        cls.dirty_rows = (ctypes.c_uint8 * 128).in_dll(
+            cls.library, "ext4_snapshot_dirty_rows"
+        )
+        cls.snapshot_dirty = ctypes.c_uint8.in_dll(
+            cls.library, "kernel_user_snapshot_dirty"
+        )
+        cls.epoch = ctypes.c_uint64.in_dll(cls.library, "kernel_boot_epoch_seconds")
+        cls.hz = ctypes.c_uint64.in_dll(cls.library, "kernel_tsc_hz")
+        cls.base = ctypes.c_uint64.in_dll(cls.library, "kernel_tsc_base")
+        cls.now = ctypes.c_uint64.in_dll(cls.library, "kernel_ext4_test_tsc")
+        for name in (
+            "ext4_snapshot_touch_ctime",
+            "ext4_snapshot_touch_data_times",
+            "ext4_snapshot_touch_new_times",
+            "ext4_snapshot_touch_atime",
+        ):
+            function = getattr(cls.library, name)
+            function.argtypes = [ctypes.c_void_p]
+            function.restype = None
+            setattr(cls, name, function)
+
+    def setUp(self):
+        ctypes.memset(ctypes.addressof(self.namespace), 0, ctypes.sizeof(self.namespace))
+        ctypes.memset(ctypes.addressof(self.dirty_rows), 0, ctypes.sizeof(self.dirty_rows))
+        self.snapshot_dirty.value = 2
+        self.epoch.value = 1_700_000_000
+        self.hz.value = 1_000
+        self.base.value = 500
+        self.now.value = 3_000
+
+    def row(self, index):
+        return ctypes.c_void_p(ctypes.addressof(self.namespace) + 56 + index * 64)
+
+    def values(self, index):
+        start = index * 6
+        return tuple(self.times[start + offset] for offset in range(6))
+
+    def test_ctime_only_updates_ctime_and_marks_its_dirty_bit(self):
+        self.ext4_snapshot_touch_ctime(self.row(7))
+        self.assertEqual(self.values(7), (0, 0, 0, 0, 1_700_000_002, 500_000_000))
+        self.assertEqual(self.dirty_rows[7], 0x10)
+
+    def test_data_and_new_modes_update_expected_timestamp_pairs(self):
+        self.ext4_snapshot_touch_data_times(self.row(8))
+        self.assertEqual(
+            self.values(8),
+            (0, 0, 1_700_000_002, 500_000_000, 1_700_000_002, 500_000_000),
+        )
+        self.assertEqual(self.dirty_rows[8], 0x30)
+
+        self.ext4_snapshot_touch_new_times(self.row(9))
+        self.assertEqual(
+            self.values(9),
+            (1_700_000_002, 500_000_000) * 3,
+        )
+        self.assertEqual(self.dirty_rows[9], 0x30)
+
+    def test_atime_is_volatile_and_clock_unavailable_is_a_noop(self):
+        self.ext4_snapshot_touch_atime(self.row(10))
+        self.assertEqual(
+            self.values(10),
+            (1_700_000_002, 500_000_000, 0, 0, 0, 0),
+        )
+        self.assertEqual(self.dirty_rows[10], 0)
+
+        self.epoch.value = 0
+        self.ext4_snapshot_touch_ctime(self.row(11))
+        self.assertEqual(self.values(11), (0, 0, 0, 0, 0, 0))
+
+        self.epoch.value = 1_700_000_000
+        self.hz.value = 0
+        self.ext4_snapshot_touch_ctime(self.row(12))
+        self.assertEqual(self.values(12), (0, 0, 0, 0, 0, 0))
+
+    def test_unsupported_snapshot_state_does_not_mark_timestamps_dirty(self):
+        self.snapshot_dirty.value = 1
+        self.ext4_snapshot_touch_data_times(self.row(13))
+        self.assertEqual(
+            self.values(13),
+            (0, 0, 1_700_000_002, 500_000_000, 1_700_000_002, 500_000_000),
+        )
+        self.assertEqual(self.dirty_rows[13], 0)
+
+    def test_invalid_row_pointer_and_tsc_regression_are_ignored(self):
+        self.ext4_snapshot_touch_ctime(ctypes.c_void_p(1))
+        self.now.value = 499
+        self.ext4_snapshot_touch_ctime(self.row(14))
+        self.assertEqual(self.values(14), (0, 0, 0, 0, 0, 0))
+        self.assertEqual(self.dirty_rows[14], 0)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
