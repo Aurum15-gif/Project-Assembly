@@ -91,7 +91,7 @@ step links against callers that are still NASM):
 |---|---|---|
 
 | 2 | `kernel/mm/paging_smp.asm` | 511 |
-| 3 | `kernel/mm/page_allocator.asm` | 3,809 |
+| 3 | `kernel/mm/page_allocator.asm` | 3,687 |
 | 4 | `kernel/mm/boot_map.asm` | 2,200 |
 | 5 | `kernel/mm/address_space_build.asm` | 3,859 |
 | 6 | `kernel/cpu/ap_trampoline_prepare.asm` | 577 |
