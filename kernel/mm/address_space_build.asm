@@ -32,7 +32,7 @@ EXTERN address_space_build_verify_direct_mappings
 EXTERN address_space_build_probe_boot_ledger_owners
 EXTERN address_space_build_validate_boot_table_capacity
 EXTERN page_allocator_validate_table_owner_claim
-EXTERN address_space_build_register_ledger_chunks
+EXTERN address_space_build_register_boot_ledger_ranges
 EXTERN paging_walk_virtual
 EXTERN paging_space_seal_for_activation
 EXTERN paging_global_lock_try_acquire
@@ -180,60 +180,16 @@ address_space_build_inactive:
     jmp .ledger_owner_probe_error
 .ledger_owner_probes_ok:
 
-    sub rsp, 80
-
-    mov rax, [r13 + BOOT_MAP_CONTEXT.plan_info]
-    test rax, rax
-    jz .ledger_boot_fail
-    mov edx, [rax + BOOT_MAP_PLAN_INFO.range_count]
-    cmp edx, [r13 + BOOT_MAP_CONTEXT.ranges_capacity]
-    ja .ledger_boot_fail
-    mov [rsp + 56], rdx
-    mov rdx, [rax + BOOT_MAP_PLAN_INFO.ranges_pointer]
-    mov rax, [r13 + BOOT_MAP_CONTEXT.ranges_pointer]
-    test rax, rax
-    jz .ledger_boot_fail
-    cmp rax, rdx
-    jne .ledger_boot_fail
-    mov [rsp + 48], rax
-    mov qword [rsp + 64], 0
-.boot_range_loop:
-    mov r10, [rsp + 64]
-    mov [rel address_space_build_ledger_range], r10d
-    cmp r10, [rsp + 56]
-    jae .ledger_done
-    imul rax, r10, BOOT_MAP_RANGE_size
-    add rax, [rsp + 48]
-    mov r11, rax
-    mov rax, [r11 + BOOT_MAP_RANGE.length]
-    test rax, 0xFFF
-    jnz .ledger_boot_fail
-    shr rax, 12
-    test rax, rax
-    jz .ledger_boot_fail
-    mov [rsp + 40], rax
-    mov [rsp + PAGING_SPACE_MAP_REQUEST.page_count], rax
-    mov rax, [r11 + BOOT_MAP_RANGE.base]
-    mov [rsp + PAGING_SPACE_MAP_REQUEST.virtual_base], rax
-    mov [rsp + PAGING_SPACE_MAP_REQUEST.physical_base], rax
-    mov eax, [r11 + BOOT_MAP_RANGE.owner_id]
-    mov [rsp + PAGING_SPACE_MAP_REQUEST.owner_id], eax
-    mov eax, [r11 + BOOT_MAP_RANGE.map_flags]
-    and eax, PAGING_SPACE_MAP_MASK
-    mov [rsp + PAGING_SPACE_MAP_REQUEST.map_flags], eax
-    call .ledger_register_chunks
+    mov rdi, rbx
+    call address_space_build_register_boot_ledger_ranges
     test eax, eax
-    jz .ledger_range_registered
+    jz .ledger_done
     cmp eax, 0xFFFFFFFD
     je .ledger_owner_context_error
     jmp .ledger_boot_fail
-.ledger_range_registered:
-    inc qword [rsp + 64]
-    jmp .boot_range_loop
 
 .ledger_done:
     mov dword [rel address_space_build_stage], 9
-    add rsp, 80
     mov rcx, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.build_info]
     or dword [rcx + ADDRESS_SPACE_BUILD_INFO.flags], ADDRESS_SPACE_BUILD_FLAG_LEDGER_OK
     xor eax, eax
@@ -266,18 +222,6 @@ address_space_build_inactive:
     mov eax, ADDRESS_SPACE_BUILD_ERROR_LEDGER
     jmp .return
 
-; Ledger chunking and registration are implemented by the Rust helper.
-; The caller owns an 80-byte frame; MAP_REQUEST starts at the frame base.
-.ledger_register_chunks:
-    ; Local-call entry is 8 mod 16. Align the Rust call and retain the request.
-    sub rsp, 8
-    mov rdi, r14
-    mov rsi, r15
-    lea rdx, [rsp + 16]
-    mov rcx, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.mapping_owner_context]
-    call address_space_build_register_ledger_chunks
-    add rsp, 8
-    ret
 .boot_plan_mode_error:
     mov eax, BOOT_MAP_ERROR_PAGING
     jmp .boot_failed

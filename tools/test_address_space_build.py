@@ -111,13 +111,14 @@ print("address-space Rust seal and behavior checks passed")
 
 # Boot-continuity extents are registered through the verified paging-space
 # ledger in bounded chunks, and sealing requires ledger completion.
-assert "EXTERN address_space_build_register_ledger_chunks" in ASM
-assert "call address_space_build_register_ledger_chunks" in ASM
+assert "EXTERN address_space_build_register_boot_ledger_ranges" in ASM
+assert "call address_space_build_register_boot_ledger_ranges" in ASM
 assert "call paging_space_register_verified" not in ASM
+assert "register_boot_ledger_ranges_inner" in ADDRESS_SPACE_BUILD_RUST
 assert "register_ledger_chunks_inner" in ADDRESS_SPACE_BUILD_RUST
-assert "BOOT_MAP_CONTEXT.ranges_pointer" in ASM
-assert "BOOT_MAP_CONTEXT.ranges_capacity" in ASM
-assert "BOOT_MAP_PLAN_INFO.ranges_pointer" in ASM
+assert "boot.ranges_pointer" in ADDRESS_SPACE_BUILD_RUST
+assert "boot.ranges_capacity" in ADDRESS_SPACE_BUILD_RUST
+assert "plan.ranges_pointer" in ADDRESS_SPACE_BUILD_RUST
 assert "4-KiB leaves" in ASM
 assert "DIRECT_MAP_INSTALL_INFO.expected_2m_leaves" in ASM
 assert "PAGING_SPACE_MAP_REQUEST" in ASM
@@ -133,7 +134,7 @@ assert "space_info.flags & PAGING_SPACE_FLAG_VALID == 0" in preflight
 assert "space_info.root_physical" in preflight
 assert "inactive_build_preflight_checks_shared_root_owner_and_ledger_before_initializing" in ADDRESS_SPACE_BUILD_RUST
 assert "cmp dword [r14 + PAGING_SPACE_INFO.mapping_count], 0" not in ledger
-assert "sub rsp, 8" in ASM and "lea rdx, [rsp + 16]" in ASM
+assert "sub rsp, 80" not in ASM and "call .ledger_register_chunks" not in ASM
 assert "ADDRESS_SPACE_BUILD_ERROR_LEDGER" in ABI
 assert "ADDRESS_SPACE_BUILD_CONTEXT_size != 80" in ABI
 assert "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_size != 40" in ABI

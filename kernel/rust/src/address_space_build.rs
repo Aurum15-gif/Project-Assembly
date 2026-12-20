@@ -3908,6 +3908,7 @@ pub unsafe extern "sysv64" fn address_space_build_seal(context: u64) -> u32 {
 trait LedgerChunkPlatform {
     fn expected_validator(&self) -> u64;
     fn set_stage(&mut self, stage: u32);
+    fn record_range_index(&mut self, index: u32);
     fn record_request(&mut self, context: &PagingSpaceContext, request: &MapRequest);
     fn register_verified(&mut self, info: u64, context: u64, request: u64) -> u32;
     fn set_ledger_error(&mut self, status: u32);
@@ -3920,6 +3921,7 @@ unsafe extern "sysv64" {
     ) -> u32;
     fn paging_space_register_verified(info: u64, context: u64, request: u64) -> u32;
     static mut address_space_build_stage: u32;
+    static mut address_space_build_ledger_range: u32;
     static mut address_space_build_ledger_error: u32;
     static mut address_space_ledger_validator_seen: u64;
     static mut address_space_ledger_cookie_seen: u64;
@@ -3945,6 +3947,18 @@ impl LedgerChunkPlatform for NativeLedgerChunkPlatform {
                 "mov dword ptr [rip + {cell}], {value:e}",
                 cell = sym address_space_build_stage,
                 value = in(reg) stage,
+                options(nostack, preserves_flags),
+            );
+        }
+    }
+
+    fn record_range_index(&mut self, index: u32) {
+        // SAFETY: the builder owns this serialized per-range diagnostic.
+        unsafe {
+            core::arch::asm!(
+                "mov dword ptr [rip + {cell}], {value:e}",
+                cell = sym address_space_build_ledger_range,
+                value = in(reg) index,
                 options(nostack, preserves_flags),
             );
         }
@@ -4084,20 +4098,162 @@ unsafe fn register_ledger_chunks_inner<P: LedgerChunkPlatform>(
     0
 }
 
-/// SysV64 adapter called by the remaining NASM address-space builder.
-///
-/// # Safety
-/// All four records must remain stable and readable for this synchronous call.
-#[cfg(not(test))]
-#[no_mangle]
-pub unsafe extern "sysv64" fn address_space_build_register_ledger_chunks(
-    info: u64, context: u64, request: u64, owner_context: u64,
-) -> u32 {
-    let mut platform = NativeLedgerChunkPlatform;
-    // SAFETY: forwarded caller contract; the inner routine validates each record.
-    unsafe { register_ledger_chunks_inner(&mut platform, info, context, request, owner_context) }
+
+
+
+fn reject_boot_ledger_range<P: LedgerChunkPlatform>(platform: &mut P) -> u32 {
+    platform.set_ledger_error(u32::MAX);
+    ADDRESS_SPACE_BUILD_ERROR_LEDGER
 }
 
+/// Register every boot-map identity extent into the paging-space lifecycle
+/// ledger, delegating each bounded request to the verified chunk registrar.
+///
+/// # Safety
+/// The build context, paging-space records, owner cookie, boot-map plan and
+/// range array must remain resident and stable for the full operation.
+unsafe fn register_boot_ledger_ranges_inner<P: LedgerChunkPlatform>(
+    platform: &mut P,
+    build_address: u64,
+) -> u32 {
+    if !transition_record_valid(
+        build_address,
+        core::mem::size_of::<AddressSpaceBuildContext>(),
+    ) {
+        return reject_boot_ledger_range(platform);
+    }
+    // SAFETY: the build context passed alignment and full-extent validation.
+    let build = unsafe {
+        core::ptr::read(build_address as *const AddressSpaceBuildContext)
+    };
+    if build.flags != ADDRESS_SPACE_BUILD_CONTEXT_VALID
+        || build.reserved != 0
+        || !transition_record_valid(
+            build.boot_map_context,
+            core::mem::size_of::<BootMapContextView>(),
+        )
+        || !transition_record_valid(
+            build.paging_space_info,
+            core::mem::size_of::<PagingSpaceInfo>(),
+        )
+        || !transition_record_valid(
+            build.paging_space_context,
+            core::mem::size_of::<PagingSpaceContext>(),
+        )
+        || !transition_record_valid(
+            build.mapping_owner_context,
+            core::mem::size_of::<MappingOwnerContext>(),
+        )
+    {
+        return reject_boot_ledger_range(platform);
+    }
+
+    // SAFETY: all records have passed aligned extent validation.
+    let boot = unsafe {
+        core::ptr::read(build.boot_map_context as *const BootMapContextView)
+    };
+    if !transition_record_valid(
+        boot.plan_info,
+        core::mem::size_of::<BootMapPlanView>(),
+    ) {
+        return reject_boot_ledger_range(platform);
+    }
+    // SAFETY: the plan pointer passed its aligned extent check.
+    let plan = unsafe {
+        core::ptr::read(boot.plan_info as *const BootMapPlanView)
+    };
+    if plan.flags & BOOT_MAP_FLAG_VALID == 0
+        || plan.last_error != 0
+        || plan.reserved != 0
+        || plan.range_count > plan.range_capacity
+        || plan.range_count > boot.ranges_capacity
+        || plan.range_capacity > BOOT_MAP_MAX_RANGES
+        || plan.range_count > BOOT_MAP_MAX_RANGES
+        || plan.ranges_pointer == 0
+        || plan.ranges_pointer & 7 != 0
+        || plan.ranges_pointer != boot.ranges_pointer
+    {
+        return reject_boot_ledger_range(platform);
+    }
+
+    let Some(range_bytes) = u64::from(plan.range_count)
+        .checked_mul(core::mem::size_of::<BootMapRangeView>() as u64)
+    else {
+        return reject_boot_ledger_range(platform);
+    };
+    if plan.ranges_pointer.checked_add(range_bytes).is_none() {
+        return reject_boot_ledger_range(platform);
+    }
+
+    let mut index = 0u32;
+    while index < plan.range_count {
+        platform.record_range_index(index);
+        let Some(offset) = u64::from(index)
+            .checked_mul(core::mem::size_of::<BootMapRangeView>() as u64)
+        else {
+            return reject_boot_ledger_range(platform);
+        };
+        let Some(range_address) = plan.ranges_pointer.checked_add(offset) else {
+            return reject_boot_ledger_range(platform);
+        };
+        if range_address
+            .checked_add(core::mem::size_of::<BootMapRangeView>() as u64)
+            .is_none()
+        {
+            return reject_boot_ledger_range(platform);
+        }
+        // SAFETY: the row lies within the checked boot-map range array.
+        let range = unsafe {
+            core::ptr::read(range_address as *const BootMapRangeView)
+        };
+        if range.base & (PAGE_SIZE - 1) != 0
+            || range.length == 0
+            || range.length & (PAGE_SIZE - 1) != 0
+            || range.owner_id == 0
+        {
+            return reject_boot_ledger_range(platform);
+        }
+
+        let mut request = MapRequest {
+            virtual_base: range.base,
+            physical_base: range.base,
+            page_count: range.length / PAGE_SIZE,
+            owner_id: range.owner_id,
+            map_flags: range.map_flags & MAP_MASK,
+        };
+        // SAFETY: the stack-local MapRequest is naturally 8-byte aligned and
+        // remains writable until the synchronous chunk registration returns.
+        let status = unsafe {
+            register_ledger_chunks_inner(
+                platform,
+                build.paging_space_info,
+                build.paging_space_context,
+                &mut request as *mut MapRequest as u64,
+                build.mapping_owner_context,
+            )
+        };
+        if status != 0 {
+            return status;
+        }
+        index += 1;
+    }
+    0
+}
+
+/// Register all boot-map ranges without retaining a NASM request frame.
+///
+/// # Safety
+/// All build, paging-space, owner and boot-map records must remain stable for
+/// the duration of this synchronous operation.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn address_space_build_register_boot_ledger_ranges(
+    build_context: u64,
+) -> u32 {
+    let mut platform = NativeLedgerChunkPlatform;
+    // SAFETY: the inner function validates the nested records and range array.
+    unsafe { register_boot_ledger_ranges_inner(&mut platform, build_context) }
+}
 
 const ADDRESS_SPACE_LEDGER_OWNER_PROBE_ERROR: u32 = 0xFFFF_FFFC;
 
@@ -4995,6 +5151,8 @@ mod tests {
         last_owner: u32,
         last_flags: u32,
         pending_result: u32,
+        range_indexes: [u32; 3],
+        range_index_calls: u32,
     }
 
     impl FakeLedgerChunkPlatform {
@@ -5011,6 +5169,8 @@ mod tests {
                 last_owner: 0,
                 last_flags: 0,
                 pending_result: 0,
+                range_indexes: [u32::MAX; 3],
+                range_index_calls: 0,
             }
         }
     }
@@ -5018,6 +5178,13 @@ mod tests {
     impl LedgerChunkPlatform for FakeLedgerChunkPlatform {
         fn expected_validator(&self) -> u64 { self.expected_validator }
         fn set_stage(&mut self, stage: u32) { self.stage = stage; }
+        fn record_range_index(&mut self, index: u32) {
+            let slot = self.range_index_calls as usize;
+            if slot < self.range_indexes.len() {
+                self.range_indexes[slot] = index;
+            }
+            self.range_index_calls += 1;
+        }
         fn record_request(&mut self, context: &PagingSpaceContext, request: &MapRequest) {
             self.last_validator = context.target_validator;
             self.last_cookie = context.target_cookie;
@@ -5382,6 +5549,152 @@ mod tests {
             ADDRESS_SPACE_LEDGER_OWNER_CONTEXT_ERROR
         );
         assert_eq!(platform.calls, 0);
+    }
+
+
+    #[repr(align(8))]
+    struct AlignedBootLedgerBuildContext(AddressSpaceBuildContext);
+
+    #[test]
+    fn boot_ledger_range_registration_translates_all_ranges_and_records_indices() {
+        let allocator = PageAllocatorInfo::default();
+        let owner = MappingOwnerContext {
+            allocator_info: 0xD000,
+            flags: ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_VALID,
+            ..MappingOwnerContext::default()
+        };
+        let mut ranges = [
+            BootMapRangeView {
+                base: 0x20_0000,
+                length: 2 * PAGE_SIZE,
+                map_flags: 0xD,
+                owner_id: 0x41,
+            },
+            BootMapRangeView {
+                base: 0x30_0000,
+                length: PAGE_SIZE,
+                map_flags: 0x2,
+                owner_id: 0x42,
+            },
+        ];
+        let plan = BootMapPlanView {
+            flags: BOOT_MAP_FLAG_VALID,
+            range_count: 2,
+            range_capacity: 2,
+            ranges_pointer: ranges.as_mut_ptr() as u64,
+            ..BootMapPlanView::default()
+        };
+        let boot_context = BootMapContextView {
+            page_allocator_info: 0xD000,
+            plan_info: &plan as *const BootMapPlanView as u64,
+            ranges_pointer: ranges.as_ptr() as u64,
+            ranges_capacity: 2,
+            flags: TRANSITION_BOOT_CONTEXT_VALID,
+            ..BootMapContextView::default()
+        };
+        let mut owner_context = owner;
+        owner_context.boot_map_context = &boot_context as *const BootMapContextView as u64;
+        let space_info = PagingSpaceInfo {
+            flags: PAGING_SPACE_FLAG_VALID,
+            ..PagingSpaceInfo::default()
+        };
+        let space_context = PagingSpaceContext {
+            target_validator: 0xA000,
+            target_cookie: &owner_context as *const MappingOwnerContext as u64,
+            flags: PAGING_SPACE_CONTEXT_VALID,
+            ..PagingSpaceContext::default()
+        };
+        let build = AlignedBootLedgerBuildContext(AddressSpaceBuildContext {
+            boot_map_context: &boot_context as *const BootMapContextView as u64,
+            paging_space_info: &space_info as *const PagingSpaceInfo as u64,
+            paging_space_context: &space_context as *const PagingSpaceContext as u64,
+            mapping_owner_context: &owner_context as *const MappingOwnerContext as u64,
+            flags: ADDRESS_SPACE_BUILD_CONTEXT_VALID,
+            ..AddressSpaceBuildContext::default()
+        });
+        let mut fake = FakeLedgerChunkPlatform::good();
+        let status = unsafe {
+            register_boot_ledger_ranges_inner(
+                &mut fake,
+                &build.0 as *const AddressSpaceBuildContext as u64,
+            )
+        };
+        assert_eq!(status, 0);
+        assert_eq!(fake.range_indexes[..2], [0, 1]);
+        assert_eq!(fake.range_index_calls, 2);
+        assert_eq!(fake.calls, 2);
+        assert_eq!(fake.requests[0].virtual_base, 0x20_0000);
+        assert_eq!(fake.requests[0].physical_base, 0x20_0000);
+        assert_eq!(fake.requests[0].page_count, 2);
+        assert_eq!(fake.requests[0].owner_id, 0x41);
+        assert_eq!(fake.requests[0].map_flags, 0x5);
+        assert_eq!(fake.requests[1].virtual_base, 0x30_0000);
+        assert_eq!(fake.requests[1].page_count, 1);
+        assert_eq!(fake.requests[1].owner_id, 0x42);
+        assert_eq!(fake.requests[1].map_flags, 0x2);
+        assert_eq!(fake.ledger_error, 0);
+    }
+
+    #[test]
+    fn boot_ledger_range_registration_rejects_malformed_ranges_before_commit() {
+        let mut ranges = [BootMapRangeView {
+            base: 0x20_0000,
+            length: PAGE_SIZE - 1,
+            map_flags: 1,
+            owner_id: 0x41,
+        }];
+        let plan = BootMapPlanView {
+            flags: BOOT_MAP_FLAG_VALID,
+            range_count: 1,
+            range_capacity: 1,
+            ranges_pointer: ranges.as_mut_ptr() as u64,
+            ..BootMapPlanView::default()
+        };
+        let boot_context = BootMapContextView {
+            page_allocator_info: 0xD000,
+            plan_info: &plan as *const BootMapPlanView as u64,
+            ranges_pointer: ranges.as_ptr() as u64,
+            ranges_capacity: 1,
+            flags: TRANSITION_BOOT_CONTEXT_VALID,
+            ..BootMapContextView::default()
+        };
+        let mut owner_context = MappingOwnerContext {
+            allocator_info: 0xD000,
+            boot_map_context: &boot_context as *const BootMapContextView as u64,
+            flags: ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_VALID,
+            ..MappingOwnerContext::default()
+        };
+        let space_info = PagingSpaceInfo {
+            flags: PAGING_SPACE_FLAG_VALID,
+            ..PagingSpaceInfo::default()
+        };
+        let space_context = PagingSpaceContext {
+            target_validator: 0xA000,
+            target_cookie: &owner_context as *const MappingOwnerContext as u64,
+            flags: PAGING_SPACE_CONTEXT_VALID,
+            ..PagingSpaceContext::default()
+        };
+        let build = AlignedBootLedgerBuildContext(AddressSpaceBuildContext {
+            boot_map_context: &boot_context as *const BootMapContextView as u64,
+            paging_space_info: &space_info as *const PagingSpaceInfo as u64,
+            paging_space_context: &space_context as *const PagingSpaceContext as u64,
+            mapping_owner_context: &mut owner_context as *mut MappingOwnerContext as u64,
+            flags: ADDRESS_SPACE_BUILD_CONTEXT_VALID,
+            ..AddressSpaceBuildContext::default()
+        });
+        let mut fake = FakeLedgerChunkPlatform::good();
+        assert_eq!(
+            unsafe {
+                register_boot_ledger_ranges_inner(
+                    &mut fake,
+                    &build.0 as *const AddressSpaceBuildContext as u64,
+                )
+            },
+            ADDRESS_SPACE_BUILD_ERROR_LEDGER
+        );
+        assert_eq!(fake.calls, 0);
+        assert_eq!(fake.ledger_error, u32::MAX);
+        assert_eq!(fake.range_indexes[0], 0);
     }
 
     #[test]
