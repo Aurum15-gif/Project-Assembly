@@ -394,7 +394,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_runtime_smoke(
             || current.total_pages != total_pages
             || current.generation != expected_generation
             || rec.allocator_generation != expected_generation
-            || current.owner_count != owner_count.saturating_add(2)
+            || owner_count.checked_add(2) != Some(current.owner_count)
             || !totals_valid(&current)
         {
             result = ACCOUNTING_INVALID;
@@ -475,9 +475,9 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_runtime_smoke(
     if result == 0 {
         rec = unsafe { read(record_address) };
         let current: AllocatorInfo = unsafe { read(allocator) };
-        if current.generation != generation.saturating_add(2)
+        if generation.checked_add(2) != Some(current.generation)
             || rec.allocator_generation != current.generation
-            || current.owner_count != owner_count.saturating_add(2)
+            || owner_count.checked_add(2) != Some(current.owner_count)
         { result = ACCESS_REGISTRY_INVALID; }
     }
 
@@ -507,7 +507,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_runtime_smoke(
         let current: AllocatorInfo = unsafe { read(allocator) };
         if current.free_pages != free_pages || current.owned_pages != owned_pages
             || current.total_pages != total_pages
-            || current.generation != generation.saturating_add(4)
+            || generation.checked_add(4) != Some(current.generation)
             || current.free_range_count != free_count || current.owner_count != owner_count
         {
             result = FINAL_ACCOUNTING_INVALID;
