@@ -1324,84 +1324,52 @@ boot_map_plan_diag_set_counts:
     ret
     .size boot_map_plan_diag_set_counts, .-boot_map_plan_diag_set_counts
 
-    .section .bss,"aw",@nobits
-    .p2align 3
-    .global boot_map_descriptor_diag_requested_base
-    .type boot_map_descriptor_diag_requested_base,@object
-boot_map_descriptor_diag_requested_base:
-    .zero 8
-    .size boot_map_descriptor_diag_requested_base, 8
-    .global boot_map_descriptor_diag_requested_length
-    .type boot_map_descriptor_diag_requested_length,@object
-boot_map_descriptor_diag_requested_length:
-    .zero 8
-    .size boot_map_descriptor_diag_requested_length, 8
-    .global boot_map_descriptor_diag_requested_type
-    .type boot_map_descriptor_diag_requested_type,@object
-boot_map_descriptor_diag_requested_type:
-    .zero 4
-    .size boot_map_descriptor_diag_requested_type, 4
-    .global boot_map_descriptor_diag_overlap_count
-    .type boot_map_descriptor_diag_overlap_count,@object
-boot_map_descriptor_diag_overlap_count:
-    .zero 4
-    .size boot_map_descriptor_diag_overlap_count, 4
-    .global boot_map_descriptor_diag_type
-    .type boot_map_descriptor_diag_type,@object
-boot_map_descriptor_diag_type:
-    .zero 4
-    .size boot_map_descriptor_diag_type, 4
-    .global boot_map_descriptor_diag_flags
-    .type boot_map_descriptor_diag_flags,@object
-boot_map_descriptor_diag_flags:
-    .zero 4
-    .size boot_map_descriptor_diag_flags, 4
-    .p2align 3
-    .global boot_map_descriptor_diag_base
-    .type boot_map_descriptor_diag_base,@object
-boot_map_descriptor_diag_base:
-    .zero 8
-    .size boot_map_descriptor_diag_base, 8
-    .global boot_map_descriptor_diag_length
-    .type boot_map_descriptor_diag_length,@object
-boot_map_descriptor_diag_length:
-    .zero 8
-    .size boot_map_descriptor_diag_length, 8
-
-    .p2align 3
-    .global boot_map_plan_failure_stage
-    .type boot_map_plan_failure_stage,@object
-boot_map_plan_failure_stage:
-    .zero 4
-    .size boot_map_plan_failure_stage, 4
-    .global boot_map_plan_paging_detail
-    .type boot_map_plan_paging_detail,@object
-boot_map_plan_paging_detail:
-    .zero 4
-    .size boot_map_plan_paging_detail, 4
-    .global boot_map_plan_helper_status
-    .type boot_map_plan_helper_status,@object
-boot_map_plan_helper_status:
-    .zero 4
-    .size boot_map_plan_helper_status, 4
-    .global boot_map_plan_ranges_diag
-    .type boot_map_plan_ranges_diag,@object
-boot_map_plan_ranges_diag:
-    .zero 4
-    .size boot_map_plan_ranges_diag, 4
-    .p2align 3
-    .global boot_map_plan_pages_diag
-    .type boot_map_plan_pages_diag,@object
-boot_map_plan_pages_diag:
-    .zero 8
-    .size boot_map_plan_pages_diag, 8
-    .global boot_map_plan_tables_diag
-    .type boot_map_plan_tables_diag,@object
-boot_map_plan_tables_diag:
-    .zero 8
-    .size boot_map_plan_tables_diag, 8
 "#
 );
+
+#[cfg(not(test))]
+#[no_mangle]
+pub static mut boot_map_descriptor_diag_requested_base: u64 = 0;
+#[cfg(not(test))]
+#[no_mangle]
+pub static mut boot_map_descriptor_diag_requested_length: u64 = 0;
+#[cfg(not(test))]
+#[no_mangle]
+pub static mut boot_map_descriptor_diag_requested_type: u32 = 0;
+#[cfg(not(test))]
+#[no_mangle]
+pub static mut boot_map_descriptor_diag_overlap_count: u32 = 0;
+#[cfg(not(test))]
+#[no_mangle]
+pub static mut boot_map_descriptor_diag_type: u32 = 0;
+#[cfg(not(test))]
+#[no_mangle]
+pub static mut boot_map_descriptor_diag_flags: u32 = 0;
+#[cfg(not(test))]
+#[no_mangle]
+pub static mut boot_map_descriptor_diag_base: u64 = 0;
+#[cfg(not(test))]
+#[no_mangle]
+pub static mut boot_map_descriptor_diag_length: u64 = 0;
+
+#[cfg(not(test))]
+#[no_mangle]
+pub static mut boot_map_plan_failure_stage: u32 = 0;
+#[cfg(not(test))]
+#[no_mangle]
+pub static mut boot_map_plan_paging_detail: u32 = 0;
+#[cfg(not(test))]
+#[no_mangle]
+pub static mut boot_map_plan_helper_status: u32 = 0;
+#[cfg(not(test))]
+#[no_mangle]
+pub static mut boot_map_plan_ranges_diag: u32 = 0;
+#[cfg(not(test))]
+#[no_mangle]
+pub static mut boot_map_plan_pages_diag: u64 = 0;
+#[cfg(not(test))]
+#[no_mangle]
+pub static mut boot_map_plan_tables_diag: u64 = 0;
 
 #[cfg(not(test))]
 unsafe extern "sysv64" {
@@ -2458,18 +2426,59 @@ unsafe fn boot_map_install_inner<P: BootMapInstallPlatform>(
     let cache_address = context.cache_policy_info;
     let lock_address = context.install_lock;
 
-    if !boot_map_record_valid(plan_address, size_of::<BootMapPlanInfo>())
-        || !boot_map_record_valid(install_address, size_of::<BootMapInstallInfo>())
-        || !boot_map_record_valid(ranges_address, 24)
-        || !boot_map_record_valid(paging_address, size_of::<PagingInfo>())
-        || !boot_map_record_valid(direct_install_address, size_of::<DirectMapInstallInfo>())
-        || !boot_map_record_valid(edit_address, size_of::<PagingEditContext>())
-        || !boot_map_record_valid(commit_address, size_of::<PagingCommitContext>())
-        || !boot_map_record_valid(table_alloc_address, size_of::<crate::mm::full::TableAllocContext>())
-        || !boot_map_record_valid(allocator_address, size_of::<PageAllocatorInfo>())
-        || !boot_map_record_valid(cache_address, size_of::<CachePolicyInfo>())
-        || !boot_map_record_valid(lock_address, size_of::<AtomicU64>())
-    {
+    #[cfg(test)]
+    boot_map_install_test_mark(101);
+    if !boot_map_record_valid(plan_address, size_of::<BootMapPlanInfo>()) {
+        return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_CONTEXT);
+    }
+    #[cfg(test)]
+    boot_map_install_test_mark(102);
+    if !boot_map_record_valid(install_address, size_of::<BootMapInstallInfo>()) {
+        return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_CONTEXT);
+    }
+    #[cfg(test)]
+    boot_map_install_test_mark(103);
+    if !boot_map_record_valid(ranges_address, 24) {
+        return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_CONTEXT);
+    }
+    #[cfg(test)]
+    boot_map_install_test_mark(104);
+    if !boot_map_record_valid(paging_address, size_of::<PagingInfo>()) {
+        return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_CONTEXT);
+    }
+    #[cfg(test)]
+    boot_map_install_test_mark(105);
+    if !boot_map_record_valid(direct_install_address, size_of::<DirectMapInstallInfo>()) {
+        return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_CONTEXT);
+    }
+    #[cfg(test)]
+    boot_map_install_test_mark(106);
+    if !boot_map_record_valid(edit_address, size_of::<PagingEditContext>()) {
+        return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_CONTEXT);
+    }
+    #[cfg(test)]
+    boot_map_install_test_mark(107);
+    if !boot_map_record_valid(commit_address, size_of::<PagingCommitContext>()) {
+        return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_CONTEXT);
+    }
+    #[cfg(test)]
+    boot_map_install_test_mark(108);
+    if !boot_map_record_valid(table_alloc_address, size_of::<crate::mm::full::TableAllocContext>()) {
+        return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_CONTEXT);
+    }
+    #[cfg(test)]
+    boot_map_install_test_mark(109);
+    if !boot_map_record_valid(allocator_address, size_of::<PageAllocatorInfo>()) {
+        return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_CONTEXT);
+    }
+    #[cfg(test)]
+    boot_map_install_test_mark(110);
+    if !boot_map_record_valid(cache_address, size_of::<CachePolicyInfo>()) {
+        return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_CONTEXT);
+    }
+    #[cfg(test)]
+    boot_map_install_test_mark(111);
+    if !boot_map_record_valid(lock_address, size_of::<AtomicU64>()) {
         return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_CONTEXT);
     }
 
