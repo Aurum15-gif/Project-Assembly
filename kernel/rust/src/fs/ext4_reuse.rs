@@ -59,6 +59,18 @@ unsafe fn read_u64(address: u64) -> Option<u64> {
     Some(unsafe { core::ptr::read_unaligned(address as *const u64) })
 }
 
+unsafe fn read_row_u32(row: u64, offset: u64) -> Option<u32> {
+    let address = row.checked_add(offset)?;
+    // SAFETY: row is one of the bounded fixed namespace slots.
+    unsafe { read_u32(address) }
+}
+
+unsafe fn read_row_u64(row: u64, offset: u64) -> Option<u64> {
+    let address = row.checked_add(offset)?;
+    // SAFETY: row is one of the bounded fixed namespace slots.
+    unsafe { read_u64(address) }
+}
+
 unsafe fn row_pointer(nodes: u64, index: u32) -> Option<u64> {
     let offset = u64::from(index).checked_mul(NODE_SIZE)?;
     let pointer = nodes.checked_add(offset)?;
@@ -93,12 +105,11 @@ pub unsafe extern "sysv64" fn ext4_snapshot_reusable_row() -> u64 {
         let Some(row) = (unsafe { row_pointer(nodes, index) }) else {
             return 0;
         };
-        let (inode, links) = match unsafe {
-            Some((
-                read_u32(row + node::INODE)?,
-                read_u32(row + node::NLINK)?,
-            ))
-        } {
+        let inode = match unsafe { read_row_u32(row, node::INODE) } {
+            Some(value) => value,
+            None => return 0,
+        };
+        let links = match unsafe { read_row_u32(row, node::NLINK) } {
             Some(value) => value,
             None => return 0,
         };
@@ -186,12 +197,11 @@ pub unsafe extern "sysv64" fn ext4_snapshot_reusable_row() -> u64 {
                 };
                 if child != row {
                     // SAFETY: child is another complete fixed namespace row.
-                    let (child_kind, parent) = match unsafe {
-                        Some((
-                            read_u32(child + node::KIND)?,
-                            read_u64(child + node::PARENT)?,
-                        ))
-                    } {
+                    let child_kind = match unsafe { read_row_u32(child, node::KIND) } {
+                        Some(value) => value,
+                        None => return 0,
+                    };
+                    let parent = match unsafe { read_row_u64(child, node::PARENT) } {
                         Some(value) => value,
                         None => return 0,
                     };
