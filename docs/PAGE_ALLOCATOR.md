@@ -69,6 +69,9 @@ or release this lock on behalf of callers. Allocation, claim and release only
 change numeric ownership metadata: they do not access or initialize the
 physical pages, alter page tables, write control registers or invalidate TLBs.
 
+Physical address zero is reserved as the allocation failure sentinel. Both
+initialization and subsequent ledger scans reject extents starting there.
+
 ## Owner validation and page access
 
 The owner-validation callbacks prove that a physical extent is covered by the

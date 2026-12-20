@@ -99,7 +99,7 @@ unsafe fn claim(
         return Err(ERROR_OVERFLOW);
     }
 
-    if base & (PAGE_SIZE - 1) != 0 || pages == 0 || owner_id == 0 {
+    if base == 0 || base & (PAGE_SIZE - 1) != 0 || pages == 0 || owner_id == 0 {
         return Err(ERROR_INPUT);
     }
     if pages >> 52 != 0 {
@@ -165,6 +165,7 @@ unsafe fn claim(
         // SAFETY: the complete free-table capacity span was checked above.
         let row = unsafe { core::ptr::read(free.add(index as usize)) };
         if row.page_count == 0
+            || row.base == 0
             || row.base & (PAGE_SIZE - 1) != 0
             || row.page_count >> 52 != 0
         {
@@ -209,6 +210,7 @@ unsafe fn claim(
         if row.flags != OWNER_VALID
             || row.owner_id == 0
             || row.page_count == 0
+            || row.base == 0
             || row.base & (PAGE_SIZE - 1) != 0
             || row.page_count >> 52 != 0
         {
@@ -498,6 +500,7 @@ pub unsafe extern "sysv64" fn page_allocator_allocate(
         // SAFETY: the complete free-range table extent was checked above.
         let row = unsafe { core::ptr::read(ranges.add(index as usize)) };
         if row.page_count == 0
+            || row.base == 0
             || row.base & (PAGE_SIZE - 1) != 0
             || row.page_count >> 52 != 0
         {
@@ -610,7 +613,7 @@ pub unsafe extern "sysv64" fn page_allocator_release(
         return fail(ERROR_OVERFLOW);
     }
 
-    if base & (PAGE_SIZE - 1) != 0 || pages == 0 || expected_owner == 0 {
+    if base == 0 || base & (PAGE_SIZE - 1) != 0 || pages == 0 || expected_owner == 0 {
         return fail(ERROR_INPUT);
     }
     if pages >> 52 != 0 {
@@ -683,6 +686,7 @@ pub unsafe extern "sysv64" fn page_allocator_release(
         // SAFETY: the complete free table capacity span was checked above.
         let row = unsafe { core::ptr::read(free_rows.add(index as usize)) };
         if row.page_count == 0
+            || row.base == 0
             || row.base & (PAGE_SIZE - 1) != 0
             || row.page_count >> 52 != 0
         {
@@ -718,6 +722,7 @@ pub unsafe extern "sysv64" fn page_allocator_release(
         if row.flags != OWNER_VALID
             || row.owner_id == 0
             || row.page_count == 0
+            || row.base == 0
             || row.base & (PAGE_SIZE - 1) != 0
             || row.page_count >> 52 != 0
         {

@@ -162,7 +162,9 @@ unsafe fn initialize(
     for index in 0..count {
         // SAFETY: the caller owns count readable ranges at the validated address.
         let range = unsafe { core::ptr::read(input_ranges.add(index as usize)) };
-        if range.length == 0
+        // Address zero is the allocation-failure sentinel.
+        if range.base == 0
+            || range.length == 0
             || range.base & (PAGE_SIZE - 1) != 0
             || range.length & (PAGE_SIZE - 1) != 0
         {

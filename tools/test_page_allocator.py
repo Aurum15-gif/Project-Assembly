@@ -71,7 +71,7 @@ def init_allocator(plan: Plan, free_capacity=MAX_FREE_RANGES,
     total_pages = 0
     previous_end = 0
     for index, (base, length) in enumerate(plan.ranges):
-        if base < 0 or length <= 0 or base > U64_MAX or length > U64_MAX:
+        if base <= 0 or length <= 0 or base > U64_MAX or length > U64_MAX:
             return None
         if base % PAGE_SIZE or length % PAGE_SIZE:
             return None
@@ -104,7 +104,7 @@ def _consistent(state: Allocator) -> bool:
     free_sum = 0
     previous_end = 0
     for index, (base, pages) in enumerate(state.free):
-        if base < 0 or base % PAGE_SIZE or pages <= 0 or pages > (U64_MAX >> 12):
+        if base <= 0 or base % PAGE_SIZE or pages <= 0 or pages > (U64_MAX >> 12):
             return False
         end = base + pages * PAGE_SIZE
         if end > U64_MAX or (index and base <= previous_end):
@@ -113,7 +113,7 @@ def _consistent(state: Allocator) -> bool:
         free_sum += pages
     owner_sum = 0
     for i, owner in enumerate(state.owners):
-        if (owner.base < 0 or owner.base % PAGE_SIZE or owner.pages <= 0
+        if (owner.base <= 0 or owner.base % PAGE_SIZE or owner.pages <= 0
                 or owner.pages > (U64_MAX >> 12) or owner.owner_id <= 0):
             return False
         end = owner.base + owner.pages * PAGE_SIZE
@@ -140,7 +140,7 @@ def claim(state: Allocator, base: int, pages: int, owner_id: int) -> bool:
 
     if not state.valid:
         return fail(ERR_INPUT)
-    if (base < 0 or base > U64_MAX or base % PAGE_SIZE or pages <= 0
+    if (base <= 0 or base > U64_MAX or base % PAGE_SIZE or pages <= 0
             or owner_id <= 0 or pages > (U64_MAX >> 12)):
         return fail(ERR_INPUT)
     byte_count = pages * PAGE_SIZE
@@ -235,7 +235,7 @@ def release(state: Allocator, base: int, pages: int, owner_id: int) -> bool:
 
     if not state.valid:
         return fail(ERR_INPUT)
-    if (base < 0 or base > U64_MAX or base % PAGE_SIZE or pages <= 0
+    if (base <= 0 or base > U64_MAX or base % PAGE_SIZE or pages <= 0
             or owner_id <= 0 or pages > (U64_MAX >> 12)):
         return fail(ERR_INPUT)
     byte_count = pages * PAGE_SIZE
@@ -598,6 +598,7 @@ def test_rust_allocator_init() -> None:
     assert capacity == 0 and capacity_out.last_error == ERR_CAPACITY
 
     bad_plans = [
+        [(0, PAGE_SIZE)],  # reserved allocation-failure sentinel
         [(0x100001, PAGE_SIZE)],  # unaligned
         [(0x100000, 0)],  # empty extent
         [(0x102000, PAGE_SIZE), (0x100000, PAGE_SIZE)],  # unsorted
@@ -1753,6 +1754,12 @@ def test_rust_allocator_allocate_aligned_first_fit() -> None:
         finally:
             release()
 
+    info, free, owners = fixture([(0, 2)])
+    output = ctypes.c_uint64(0xDEADBEEF)
+    assert locked_call(info, 1, 1, 41, output) == 0
+    assert info.last_error == ERR_LEDGER and output.value == 0xDEADBEEF
+    assert (info.free_pages, info.owner_count, info.generation) == (2, 0, 1)
+
     info, free, owners = fixture([(0x100000, 3), (0x200000, 8)])
     output = ctypes.c_uint64(0xDEADBEEF)
     assert locked_call(info, 4, 4, 41, output) == 1
@@ -2062,7 +2069,8 @@ def test_rust_allocator_runtime_smoke_round_trip() -> None:
         generation=1,
     )
     address = ctypes.addressof(info)
-    assert smoke(address) == 0
+    status = smoke(address)
+    assert status == 0, f"allocator smoke returned {status:#x}"
     assert (info.flags, info.last_error, info.free_count, info.owner_count) == (1, 0, 1, 0)
     assert (info.free_pages, info.owned_pages, info.total_pages, info.generation) == (
         1024, 0, 1024, 5,
@@ -2166,6 +2174,11 @@ def test_rust_inactive_root_smoke_transaction_and_rollback() -> None:
             ("lock", ctypes.c_uint64), ("flags", ctypes.c_uint32),
             ("reserved", ctypes.c_uint32),
         ]
+    class AccessMapping(ctypes.Structure):
+        _fields_ = [
+            ("va", ctypes.c_uint64), ("pa", ctypes.c_uint64), ("pages", ctypes.c_uint64),
+            ("owner", ctypes.c_uint32), ("flags", ctypes.c_uint32),
+        ]
     class Mapping(ctypes.Structure):
         _fields_ = [
             ("va", ctypes.c_uint64), ("pa", ctypes.c_uint64), ("pages", ctypes.c_uint64),
@@ -2200,7 +2213,7 @@ def test_rust_inactive_root_smoke_transaction_and_rollback() -> None:
             free_pages=1, owned_pages=0, free=ctypes.addressof(free_rows),
             owners=ctypes.addressof(owners), generation=1,
         )
-        access_rows = (Mapping * 8)()
+        access_rows = (AccessMapping * 8)()
         access = AccessInfo(
             flags=1, capacity=8, mappings=ctypes.addressof(access_rows),
         )
@@ -2286,6 +2299,10 @@ def test_rust_inactive_root_smoke_transaction_and_rollback() -> None:
     assert (world["space_info"].flags, world["space_info"].generation,
             world["space_info"].count, world["space_info"].root) == (9, 1, 0, world["page_address"])
     assert (world["access"].count, world["access"].generation) == (1, 2)
+    registered = world["access_rows"][0]
+    assert (registered.va, registered.pa, registered.pages, registered.owner, registered.flags) == (
+        world["page_address"], world["page_address"], 1, 2, 0x1F,
+    )
     assert all(world["page_words"][i] == 0 for i in range(PAGE_SIZE // 8))
     assert lock_owned.value == 0
 
@@ -2731,6 +2748,7 @@ def main() -> None:
     plan = Plan(True, [(0x100000, 10 * PAGE_SIZE),
                        (0x200000, 4 * PAGE_SIZE)],
                 14 * PAGE_SIZE, 14)
+    assert init_allocator(Plan(True, [(0, PAGE_SIZE)], PAGE_SIZE, 1)) is None
     state = init_allocator(plan)
     assert state is not None and state.valid
     assert state.free == [(0x100000, 10), (0x200000, 4)]

@@ -197,8 +197,8 @@ class DirectMapInstallAssemblyContractTests(unittest.TestCase):
         )[1].split('pub unsafe extern "sysv64" fn page_allocator_mapping_resolve_writable_alias', 1)[0]
         self.assertIn("page_access_init(", refresh)
         self.assertIn("page_access_register_verified(", refresh)
-        self.assertIn("PAGE_ACCESS_INFO.allocator_generation", refresh)
-        self.assertIn("PAGE_ACCESS_INFO.mapping_count", refresh)
+        self.assertIn("result.allocator_generation != allocator.generation", refresh)
+        self.assertIn("result.mapping_count != expected", refresh)
         entry = (ROOT / "kernel/entry.asm").read_text(encoding="utf-8")
         install = entry[entry.index("call address_space_build_inactive"):].split(".memory_map_done:", 1)[0]
         self.assertIn("call address_space_build_inactive", install)
