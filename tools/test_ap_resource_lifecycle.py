@@ -367,12 +367,12 @@ class LifecycleSourceContractTests(unittest.TestCase):
     def test_lifecycle_post_callback_identity_is_owned_by_rust(self):
         self.assertIn("EXTERN ap_trampoline_resources_lifecycle_verify_step_post_identity", ASM)
         self.assertIn("call ap_trampoline_resources_lifecycle_verify_step_post_identity", ASM)
-        self.assertIn("life::REQUEST", post)
-        self.assertIn("SPACE_ROOT_PHYSICAL", post)
         self.assertIn('pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_verify_step_post_identity', LIFECYCLE_RUST)
         post = LIFECYCLE_RUST.split("pub unsafe fn verify_step_post_identity", 1)[1].split(
             "/// Apply the coordinator policy", 1
         )[0]
+        self.assertIn("life::REQUEST", post)
+        self.assertIn("SPACE_ROOT_PHYSICAL", post)
         for token in (
             "life::RESOURCE_RECORD", "life::REQUEST", "life::MAP_TRANSACTION",
             "record::LAUNCH_GENERATION", "request::LAUNCH_GENERATION",
@@ -540,12 +540,13 @@ class LifecycleSourceContractTests(unittest.TestCase):
         self.assertIn("SPACE_FLAG_TLB_FLUSH_REQUIRED", LIFECYCLE_RUST)
 
     def test_partial_mapping_journal_bounds_and_postmap_completion_gate(self):
-        self.assertIn("AP_TRAMPOLINE_MAP_TRANSACTION.stack_mapped_count", ASM)
-        self.assertIn("AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_mapped_count", ASM)
-        self.assertIn("AP_TRAMPOLINE_MAP_TRANSACTION.stack_ledgered_count", ASM)
-        self.assertIn("AP_TRAMPOLINE_MAP_TRANSACTION.pending_kind", ASM)
+        self.assertIn("txn::STACK_MAPPED", LIFECYCLE_RUST)
+        self.assertIn("txn::CPU_LOCAL_MAPPED", LIFECYCLE_RUST)
+        self.assertIn("txn::STACK_LEDGERED", LIFECYCLE_RUST)
+        self.assertIn("txn::CPU_LOCAL_LEDGERED", LIFECYCLE_RUST)
+        self.assertIn("txn::PENDING_KIND", LIFECYCLE_RUST)
         self.assertIn("TXN_PENDING_CPU_LOCAL", LIFECYCLE_RUST)
-        self.assertIn("AP_TRAMPOLINE_MAP_TXN_STATE_LEDGERED", ASM)
+        self.assertIn("TXN_LEDGERED", LIFECYCLE_RUST)
 
     def test_callback_context_reserved_is_immutable(self):
         self.assertIn("[rsp + 152], eax", ASM)
