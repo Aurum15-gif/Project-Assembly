@@ -1093,7 +1093,9 @@ pub unsafe extern "sysv64" fn ext4_namespace_copy(
         let bytes = unsafe {
             core::slice::from_raw_parts(data as *const u8, size as usize)
         };
-        if bytes.contains(&0) {
+        // `iter().any` keeps core's memchr (built with unwind tables) out of
+        // the host harness, which links without an unwinding personality.
+        if bytes.iter().any(|&byte| byte == 0) {
             return 6;
         }
     }
