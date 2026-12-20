@@ -28,6 +28,27 @@ struct ReferenceScratch([u8; 4096]);
 
 static mut REFERENCE_SCRATCH: ReferenceScratch = ReferenceScratch([0; 4096]);
 
+fn reference_scratch_address() -> u64 {
+    #[cfg(target_os = "none")]
+    {
+        let address: u64;
+        // SAFETY: LEA only computes the address of the module-owned BSS symbol.
+        unsafe {
+            core::arch::asm!(
+                "lea {}, [rip + {scratch}]",
+                out(reg) address,
+                scratch = sym REFERENCE_SCRATCH,
+                options(nomem, nostack, preserves_flags)
+            );
+        }
+        address
+    }
+    #[cfg(not(target_os = "none"))]
+    {
+        core::ptr::addr_of_mut!(REFERENCE_SCRATCH.0) as *mut u8 as u64
+    }
+}
+
 unsafe fn read_u16(address: u64) -> u16 {
     // SAFETY: the caller provides an address inside a live ext4 record/block.
     unsafe { core::ptr::read_unaligned(address as *const u16) }
@@ -291,10 +312,8 @@ impl super::ext4_original::Platform for NamespacePlatform {
 
     fn scratch(&mut self) -> u64 {
         // SAFETY: callers serialize the BSP ext4 read path; the scratch page is
-        // private, page-aligned module storage. This follows the extent walker
-        // pattern so the image gets a direct PC-relative BSS reference.
-        let scratch = unsafe { &mut *core::ptr::addr_of_mut!(REFERENCE_SCRATCH) };
-        scratch.0.as_mut_ptr() as u64
+        // private, page-aligned module storage.
+        reference_scratch_address()
     }
 
     fn stream_lookup(
