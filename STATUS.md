@@ -113,11 +113,12 @@ The address-space ledger owner callback is Rust. It checks allocator and
 user-image claims, LAPIC and NVMe pages, and boot-continuity ranges. The
 transition-critical range verifier, live CPU paging-mode and segment-base
 verifier, GDT/TSS/IST/IDT continuity verifier, fatal exception dependency audit,
-and boot-continuity mapping rewalk verifier are Rust. They check identity
-mappings, W^X permissions, page-leaf cache selectors, live WB coverage,
-CR0/CR3/CR4/EFER compatibility, PCID-0 policy, segment-base mappings, exact
-descriptor contents, stack separation, all 256 interrupt gates, exception
-handler code and diagnostic storage, plus every installed boot-continuity page.
+boot-continuity mapping rewalk verifier, and final direct-map rewalk verifier
+are Rust. They check identity mappings, W^X permissions, page-leaf cache
+selectors, live WB coverage, CR0/CR3/CR4/EFER compatibility, PCID-0 policy,
+segment-base mappings, exact descriptor contents, stack separation, all 256
+interrupt gates, exception handler code and diagnostic storage, every
+installed boot-continuity page, and every installed direct-map leaf.
 
 The complete boot-continuity planner and inactive-root installer are Rust. Descriptor lookup, BootInfo/memory-map validation, linker-bound verification, kernel/AP/ACPI/framebuffer emission, target paging/cache policy, normalization, table estimation, per-page ownership validation, page commits, independent rewalk verification and partial-failure diagnostics are implemented in kernel/rust/src/boot_map.rs. The former NASM boot-map translation unit is removed from the build.
 
@@ -126,7 +127,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 5 | `kernel/mm/address_space_build.asm` | 2,245 |
+| 5 | `kernel/mm/address_space_build.asm` | 1,949 |
 | 8 | `kernel/cpu/ap_trampoline_resources.asm` | 3,946 |
 | 10 | `kernel/fs/ext4_namespace.asm` | 2,056 |
 | 11 | `kernel/elf64.asm` | 6,631 |

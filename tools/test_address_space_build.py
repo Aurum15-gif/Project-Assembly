@@ -200,7 +200,7 @@ assert "cmp rcx, [rsp + 144]" in prepare
 assert "ja .activation_allocator" in prepare
 assert "mov [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.allocator_generation], rax" in prepare
 pre_start = ASM.index("address_space_build_verify_transition_preconditions:")
-pre_end = ASM.index("GLOBAL address_space_build_verify_direct_mappings", pre_start)
+pre_end = ASM.index("GLOBAL address_space_build_seal", pre_start)
 pre = ASM[pre_start:pre_end]
 assert "cmp rdx, [rsp + 80]" in pre
 assert pre.count("ja .precond_bad_allocator") >= 1
@@ -308,8 +308,7 @@ for token in (
     "space_context.active_paging_info",
     "space_context.table_resolver",
     "space_context.resolver_cookie",
-    "ADDRESS_SPACE_BUILD_FLAG_SEALED",
-    "ADDRESS_SPACE_BUILD_FLAG_LEDGER_OK",
+    "ADDRESS_SPACE_BUILD_FLAGS_COMPLETE",
     "DirectMapInstallContext",
     "BootMapContextView",
 ):
@@ -575,7 +574,7 @@ print("live PAT/MTRR candidate-root cache continuity audit: 42 structural checks
 # remain unchanged across the full M147-M151/M148 audit.
 assert "GLOBAL address_space_build_verify_transition_preconditions" in ASM
 pre_start = ASM.index("address_space_build_verify_transition_preconditions:")
-pre_end = ASM.index("GLOBAL address_space_build_verify_direct_mappings", pre_start)
+pre_end = ASM.index("GLOBAL address_space_build_seal", pre_start)
 preconditions = ASM[pre_start:pre_end]
 for token in (
     "call paging_space_validate_pair",
@@ -975,27 +974,27 @@ assert "invlpg" not in activation_block.lower()
 assert "invpcid" not in activation_block.lower()
 print("M176 startup activation-readiness report and fail-closed checks passed")
 
-# M177: the installed RAM direct map is re-walked at both final boundaries.
-direct_verify = ASM[
-    ASM.index("address_space_build_verify_direct_mappings:"):
-    ASM.index("; RDI=ADDRESS_SPACE_BUILD_CONTEXT * -> EAX=ADDRESS_SPACE_BUILD_ERROR_*.\n; This final seal")
-]
-for token in ("DIRECT_MAP_INFO.range_count", "DIRECT_MAP_RANGE.physical_base",
-              "DIRECT_MAP_RANGE.virtual_base", "DIRECT_MAP_RANGE.page_count",
-              "DIRECT_MAP_INSTALL_INFO.expected_4k_leaves",
-              "DIRECT_MAP_INSTALL_INFO.committed_4k_leaves",
-              "DIRECT_MAP_INSTALL_INFO.expected_2m_leaves",
-              "DIRECT_MAP_INSTALL_INFO.committed_2m_leaves",
-              "DIRECT_MAP_INFO.total_bytes", "call cache_policy_range_is_wb",
-              "call paging_walk_virtual", "PAGING_RESULT.physical_address",
-              "PAGING_RESULT.page_size", "PAGING_RESULT_PRESENT",
-              "PAGING_RESULT_WRITABLE", "PAGING_RESULT_NO_EXECUTE",
-              "PAGING_RESULT_USER", "DIRECT_MAP_INFO.virtual_base"):
+# The final direct-map rewalk is implemented in Rust. Its behavior tests
+# cover range inventory validation, WB failures, mixed leaf sizes, translation
+# drift, and supervisor/cache permission requirements.
+assert "EXTERN address_space_build_verify_direct_mappings" in ASM
+direct_verify = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn verify_direct_mappings_inner", 1)[1].split(
+    "/// Verify the committed allocator-RAM direct map", 1
+)[0]
+for token in (
+    "DIRECT_MAP_FLAG_VALID", "DIRECT_MAP_FLAG_PLAN_ONLY",
+    "DIRECT_MAP_FLAG_CACHE_WB_VERIFIED", "DIRECT_MAP_INSTALL_INFO_VALID",
+    "DIRECT_MAP_INSTALL_INFO_BUILT_INACTIVE", "DIRECT_MAP_RANGE_FLAG_VALID",
+    "DIRECT_MAP_MAX_RANGES", "direct_range_is_wb(", "verify_direct_leaf(",
+    "DIRECT_MAP_PAGE_SIZE_2M", "DIRECT_MAP_PAGES_PER_2M",
+    "install_info.expected_4k_leaves", "install_info.committed_4k_leaves",
+    "install_info.expected_2m_leaves", "install_info.committed_2m_leaves",
+    "direct_map.total_bytes", "direct_map.total_pages",
+):
     assert token in direct_verify, token
-assert "cmp dword [r10 + DIRECT_MAP_RANGE.reserved], 0" in direct_verify
-assert "cmp rax, [r10 + DIRECT_MAP_RANGE.virtual_base]" in direct_verify
-assert "rsp + 88 + DIRECT_MAP_RANGE" not in direct_verify
-assert direct_verify.count("call paging_walk_virtual") == 1
+assert "fn direct_map_rewalk_verifies_range_inventory_budget_wb_and_large_leafs" in ADDRESS_SPACE_BUILD_RUST
+assert "fn direct_map_leaf_rewalk_verifies_4k_and_2m_wb_supervisor_leaves" in ADDRESS_SPACE_BUILD_RUST
+assert "fn verify_direct_leaf<P: DirectMapRewalkPlatform>" in ADDRESS_SPACE_BUILD_RUST
 assert ASM.count("call address_space_build_verify_direct_mappings") == 2
 seal_start = ASM.index("address_space_build_seal:")
 seal_end = ASM.index(".seal_verify_error:", seal_start)
@@ -1003,12 +1002,5 @@ seal = ASM[seal_start:seal_end]
 assert seal.index("call address_space_build_verify_boot_mappings") < seal.index("call address_space_build_verify_direct_mappings")
 activation = ASM[ASM.index("address_space_build_prepare_activation:"):]
 assert activation.index("call address_space_build_verify_direct_mappings") < activation.index("call address_space_build_verify_boot_mappings")
-assert "mov cr3" not in direct_verify.lower() and "invlpg" not in direct_verify.lower()
-print("M177 direct-map final rewalk source contracts passed")
 
-leaf_helper = ASM[ASM.index(".dmv_check_leaf:"):ASM.index(".dmv_leaf_bad:")]
-assert "mov rsi, [rsp + 72]" in leaf_helper
-assert "cmp rax, [rsp + 56]" in leaf_helper
-assert "add [rsp + 56], rax" in leaf_helper
-assert "add [rsp + 72], rax" in leaf_helper
 

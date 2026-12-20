@@ -5,8 +5,20 @@
 //! in Rust. It never changes the target page tables.
 
 use crate::cache_policy::CachePolicyInfo;
-use crate::mm::direct_map_install::InstallContext as DirectMapInstallContext;
-use crate::memory_info::MEMORY_MAP_MAX_RANGES;
+use crate::mm::direct_map_address::{
+    FLAG_PLAN_ONLY as DIRECT_MAP_FLAG_PLAN_ONLY,
+    RANGE_FLAG_VALID as DIRECT_MAP_RANGE_FLAG_VALID,
+};
+use crate::mm::direct_map_install::{
+    InstallContext as DirectMapInstallContext,
+    InstallInfo as DirectMapInstallInfo,
+    INFO_BUILT_INACTIVE as DIRECT_MAP_INSTALL_INFO_BUILT_INACTIVE,
+    INFO_VALID as DIRECT_MAP_INSTALL_INFO_VALID,
+};
+use crate::mm::direct_map_resolver::{
+    DirectMapInfo, DirectMapRange, FLAG_CACHE_WB_VERIFIED as DIRECT_MAP_FLAG_CACHE_WB_VERIFIED,
+    FLAG_VALID as DIRECT_MAP_FLAG_VALID, MAX_RANGES as DIRECT_MAP_MAX_RANGES,
+};
 use crate::paging_flags::{
     PAGING_MAP_FLAG_LARGE_2M, PAGING_MAP_FLAG_MASK, PAGING_MAP_FLAG_NX,
     PAGING_MAP_FLAG_PCD, PAGING_MAP_FLAG_PWT, PAGING_MAP_FLAG_USER,
@@ -73,6 +85,15 @@ trait TransitionRangePlatform {
     fn range_is_wb(&mut self, cache_policy: u64, base: u64, length: u64) -> u32;
 }
 
+trait DirectMapRewalkPlatform: TransitionRangePlatform {
+    fn direct_range_is_wb(
+        &mut self,
+        cache_policy: u64,
+        physical_base: u64,
+        length: u64,
+    ) -> u32;
+}
+
 #[cfg(not(test))]
 use crate::cache_policy::{
     cache_policy_range_is_wb, cache_policy_verify_live_snapshot,
@@ -137,6 +158,26 @@ impl TransitionRangePlatform for NativeTransitionRangePlatform {
             cache_policy_range_is_wb(
                 cache_policy as *const crate::cache_policy::CachePolicyInfo,
                 base,
+                length,
+            )
+        }
+    }
+}
+
+#[cfg(not(test))]
+impl DirectMapRewalkPlatform for NativeTransitionRangePlatform {
+    fn direct_range_is_wb(
+        &mut self,
+        cache_policy: u64,
+        physical_base: u64,
+        length: u64,
+    ) -> u32 {
+        // SAFETY: The direct-map verifier validates the cache-policy record
+        // extent and the physical interval before invoking this policy check.
+        unsafe {
+            cache_policy_range_is_wb(
+                cache_policy as *const CachePolicyInfo,
+                physical_base,
                 length,
             )
         }
@@ -2064,6 +2105,377 @@ pub unsafe extern "sysv64" fn address_space_build_verify_boot_mappings(
     unsafe { verify_boot_mappings_inner(&mut platform, context_address) }
 }
 
+
+const DIRECT_MAP_PAGE_SIZE_2M: u64 = 2 * 1024 * 1024;
+const DIRECT_MAP_PAGES_PER_2M: u64 = DIRECT_MAP_PAGE_SIZE_2M / PAGE_SIZE;
+
+/// Verify one installed direct-map leaf against the expected physical page.
+///
+/// The leaf must be identity-equivalent to the planned high-half mapping,
+/// supervisor RW/NX, WB PAT index zero, and use exactly the expected leaf size.
+fn verify_direct_leaf<P: DirectMapRewalkPlatform>(
+    platform: &mut P,
+    paging_info: u64,
+    table_resolver: u64,
+    resolver_cookie: u64,
+    virtual_address: u64,
+    physical_address: u64,
+    page_size: u64,
+) -> u32 {
+    if paging_info == 0
+        || paging_info & 7 != 0
+        || table_resolver == 0
+        || (page_size != PAGE_SIZE && page_size != DIRECT_MAP_PAGE_SIZE_2M)
+        || physical_address & (page_size - 1) != 0
+        || virtual_address & (page_size - 1) != 0
+        || physical_address.checked_add(page_size).is_none()
+        || virtual_address.checked_add(page_size).is_none()
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+
+    let mut result = PagingResult::default();
+    if platform.walk(
+        paging_info,
+        virtual_address,
+        table_resolver,
+        resolver_cookie,
+        &mut result,
+    ) != 0
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+    }
+
+    let required_flags =
+        PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE | PAGING_RESULT_NO_EXECUTE;
+    let checked_flags =
+        PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE | PAGING_RESULT_NO_EXECUTE;
+    if result.physical_address != physical_address
+        || result.page_size != page_size
+        || result.effective_flags & checked_flags != required_flags
+        || result.effective_flags & PAGING_RESULT_USER != 0
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+    }
+
+    let leaf = result.leaf_entry;
+    if leaf & ((1 << 3) | (1 << 4) | (1 << 8)) != 0 {
+        return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+    }
+    if page_size == PAGE_SIZE {
+        if leaf & (1 << 7) != 0 {
+            return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        }
+    } else if leaf & (1 << 7) == 0 || leaf & (1 << 12) != 0 {
+        return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+    }
+
+    0
+}
+
+/// Independently rewalk every installed allocator-RAM direct-map range.
+///
+/// # Safety
+/// The build context, direct-map context, install record, paging records,
+/// cache-policy snapshot and range array must remain readable and stable for
+/// the duration of the call. The page-table resolver must remain valid.
+unsafe fn verify_direct_mappings_inner<P: DirectMapRewalkPlatform>(
+    platform: &mut P,
+    context_address: u64,
+) -> u32 {
+    if context_address == 0
+        || context_address & 7 != 0
+        || context_address
+            .checked_add(core::mem::size_of::<AddressSpaceBuildContext>() as u64)
+            .is_none()
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+
+    // SAFETY: The caller provides a readable, aligned build-context record.
+    let context = unsafe {
+        core::ptr::read(context_address as *const AddressSpaceBuildContext)
+    };
+    if context.flags != ADDRESS_SPACE_BUILD_CONTEXT_VALID || context.reserved != 0
+        || !transition_record_valid(
+            context.direct_map_context,
+            core::mem::size_of::<DirectMapInstallContext>(),
+        )
+        || !transition_record_valid(
+            context.paging_space_context,
+            core::mem::size_of::<PagingSpaceContext>(),
+        )
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+
+    // SAFETY: Both nested records passed their pointer alignment and extent checks.
+    let direct_context = unsafe {
+        core::ptr::read(context.direct_map_context as *const DirectMapInstallContext)
+    };
+    let space_context = unsafe {
+        core::ptr::read(context.paging_space_context as *const PagingSpaceContext)
+    };
+    if direct_context.reserved != 0
+        || space_context.flags != PAGING_SPACE_CONTEXT_VALID
+        || space_context.reserved != 0
+        || space_context.table_resolver == 0
+        || direct_context.target_paging_info != space_context.target_paging_info
+        || !transition_record_valid(
+            direct_context.direct_map_info,
+            core::mem::size_of::<DirectMapInfo>(),
+        )
+        || !transition_record_valid(
+            direct_context.install_info,
+            core::mem::size_of::<DirectMapInstallInfo>(),
+        )
+        || !transition_record_valid(
+            direct_context.target_paging_info,
+            core::mem::size_of::<PagingInfo>(),
+        )
+        || !transition_record_valid(
+            direct_context.cache_policy_info,
+            core::mem::size_of::<CachePolicyInfo>(),
+        )
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+
+    // SAFETY: All four records were validated for alignment and full extent.
+    let direct_map = unsafe {
+        core::ptr::read(direct_context.direct_map_info as *const DirectMapInfo)
+    };
+    let install_info = unsafe {
+        core::ptr::read(direct_context.install_info as *const DirectMapInstallInfo)
+    };
+    let target_paging = unsafe {
+        core::ptr::read(direct_context.target_paging_info as *const PagingInfo)
+    };
+
+    if install_info.flags
+        != (DIRECT_MAP_INSTALL_INFO_VALID | DIRECT_MAP_INSTALL_INFO_BUILT_INACTIVE)
+        || install_info.last_error != 0
+        || install_info.reserved != 0
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+    if install_info.expected_4k_leaves != install_info.committed_4k_leaves
+        || install_info.expected_2m_leaves != install_info.committed_2m_leaves
+        || install_info.committed_bytes != direct_map.total_bytes
+        || install_info.root_physical != target_paging.root_physical
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE;
+    }
+
+    let required_map_flags = DIRECT_MAP_FLAG_VALID
+        | DIRECT_MAP_FLAG_PLAN_ONLY
+        | DIRECT_MAP_FLAG_CACHE_WB_VERIFIED;
+    if direct_map.flags & required_map_flags != required_map_flags
+        || direct_map.reserved != 0
+        || direct_map.range_count == 0
+        || direct_map.range_count > DIRECT_MAP_MAX_RANGES
+        || direct_map.range_count > direct_map.range_capacity
+        || direct_map.range_capacity > DIRECT_MAP_MAX_RANGES
+        || direct_map.ranges_pointer == 0
+        || direct_map.ranges_pointer & 7 != 0
+        || target_paging.flags & PAGING_FLAG_VALID == 0
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+
+    let Some(ranges_bytes) = u64::from(direct_map.range_capacity)
+        .checked_mul(core::mem::size_of::<DirectMapRange>() as u64)
+    else {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    };
+    if direct_map.ranges_pointer.checked_add(ranges_bytes).is_none() {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+
+    let mut range_index = 0u32;
+    let mut previous_physical_end = 0u64;
+    let mut total_pages = 0u64;
+    while range_index < direct_map.range_count {
+        let Some(offset) = u64::from(range_index)
+            .checked_mul(core::mem::size_of::<DirectMapRange>() as u64)
+        else {
+            return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+        };
+        let Some(range_address) = direct_map.ranges_pointer.checked_add(offset) else {
+            return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+        };
+        if range_address
+            .checked_add(core::mem::size_of::<DirectMapRange>() as u64)
+            .is_none()
+        {
+            return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+        }
+        // SAFETY: The complete array extent was checked and range_index is
+        // bounded by the validated range_count/capacity values.
+        let range = unsafe {
+            core::ptr::read(range_address as *const DirectMapRange)
+        };
+
+        if range.physical_base & (PAGE_SIZE - 1) != 0
+            || range.physical_base < previous_physical_end
+            || range.page_count == 0
+            || range.page_count >> 52 != 0
+            || range.flags != DIRECT_MAP_RANGE_FLAG_VALID
+            || range.reserved != 0
+        {
+            return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+        }
+        let Some(length) = range.page_count.checked_mul(PAGE_SIZE) else {
+            return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+        };
+        let Some(physical_end) = range.physical_base.checked_add(length) else {
+            return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+        };
+        let Some(expected_virtual) = direct_map.virtual_base.checked_add(range.physical_base) else {
+            return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+        };
+        if range.virtual_base != expected_virtual
+            || range.virtual_base.checked_add(length).is_none()
+        {
+            return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+        }
+        let Some(next_total_pages) = total_pages.checked_add(range.page_count) else {
+            return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+        };
+        total_pages = next_total_pages;
+        previous_physical_end = physical_end;
+
+        if platform.direct_range_is_wb(
+            direct_context.cache_policy_info,
+            range.physical_base,
+            length,
+        ) != 0
+        {
+            return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        }
+
+        let offset_in_2m = range.physical_base & (DIRECT_MAP_PAGE_SIZE_2M - 1);
+        let prefix_pages = if offset_in_2m == 0 {
+            0
+        } else {
+            let to_boundary = (DIRECT_MAP_PAGE_SIZE_2M - offset_in_2m) / PAGE_SIZE;
+            core::cmp::min(to_boundary, range.page_count)
+        };
+        let Some(after_prefix) = range.page_count.checked_sub(prefix_pages) else {
+            return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        };
+        let large_pages = after_prefix / DIRECT_MAP_PAGES_PER_2M;
+        let suffix_pages = after_prefix % DIRECT_MAP_PAGES_PER_2M;
+
+        let mut physical_page = range.physical_base;
+        let mut virtual_page = range.virtual_base;
+        let mut leaf_index = 0u64;
+        while leaf_index < prefix_pages {
+            let status = verify_direct_leaf(
+                platform,
+                direct_context.target_paging_info,
+                space_context.table_resolver,
+                space_context.resolver_cookie,
+                virtual_page,
+                physical_page,
+                PAGE_SIZE,
+            );
+            if status != 0 {
+                return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+            }
+            let Some(next_physical) = physical_page.checked_add(PAGE_SIZE) else {
+                return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+            };
+            let Some(next_virtual) = virtual_page.checked_add(PAGE_SIZE) else {
+                return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+            };
+            physical_page = next_physical;
+            virtual_page = next_virtual;
+            leaf_index += 1;
+        }
+
+        leaf_index = 0;
+        while leaf_index < large_pages {
+            let status = verify_direct_leaf(
+                platform,
+                direct_context.target_paging_info,
+                space_context.table_resolver,
+                space_context.resolver_cookie,
+                virtual_page,
+                physical_page,
+                DIRECT_MAP_PAGE_SIZE_2M,
+            );
+            if status != 0 {
+                return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+            }
+            let Some(next_physical) = physical_page.checked_add(DIRECT_MAP_PAGE_SIZE_2M) else {
+                return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+            };
+            let Some(next_virtual) = virtual_page.checked_add(DIRECT_MAP_PAGE_SIZE_2M) else {
+                return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+            };
+            physical_page = next_physical;
+            virtual_page = next_virtual;
+            leaf_index += 1;
+        }
+
+        leaf_index = 0;
+        while leaf_index < suffix_pages {
+            let status = verify_direct_leaf(
+                platform,
+                direct_context.target_paging_info,
+                space_context.table_resolver,
+                space_context.resolver_cookie,
+                virtual_page,
+                physical_page,
+                PAGE_SIZE,
+            );
+            if status != 0 {
+                return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+            }
+            let Some(next_physical) = physical_page.checked_add(PAGE_SIZE) else {
+                return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+            };
+            let Some(next_virtual) = virtual_page.checked_add(PAGE_SIZE) else {
+                return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+            };
+            physical_page = next_physical;
+            virtual_page = next_virtual;
+            leaf_index += 1;
+        }
+
+        if physical_page != physical_end {
+            return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+        }
+        range_index += 1;
+    }
+
+    if total_pages != direct_map.total_pages
+        || total_pages >> 52 != 0
+        || total_pages.checked_mul(PAGE_SIZE) != Some(direct_map.total_bytes)
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
+    }
+
+    0
+}
+
+/// Verify the committed allocator-RAM direct map at every leaf boundary.
+///
+/// # Safety
+/// The address-space build context and every referenced direct-map, paging,
+/// cache-policy, install and range record must remain stable and readable.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn address_space_build_verify_direct_mappings(
+    context_address: u64,
+) -> u32 {
+    let mut platform = NativeTransitionRangePlatform;
+    // SAFETY: The caller holds the candidate root stable; the verifier only
+    // reads records and walks translations without changing paging state.
+    unsafe { verify_direct_mappings_inner(&mut platform, context_address) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2880,10 +3292,12 @@ mod tests {
         };
         let mut range = DirectMapRange::default();
         range.flags = FLAG_VALID;
-        range.physical_base = 2 * 1024 * 1024;
+        range.physical_base = PAGE_SIZE;
         let virtual_base = 0xFFFF_8000_0000_0000u64;
         range.virtual_base = virtual_base + range.physical_base;
-        range.page_count = 512;
+        // A deliberately awkward extent exercises the first 4-KiB prefix,
+        // one aligned 2-MiB interior leaf, and the final 4-KiB suffix.
+        range.page_count = 1027;
 
         let mut map = DirectMapInfo::default();
         map.flags = FLAG_VALID | FLAG_CACHE_WB_VERIFIED;
@@ -2891,14 +3305,14 @@ mod tests {
         map.range_capacity = 1;
         map.ranges_pointer = &mut range as *mut DirectMapRange as u64;
         map.virtual_base = virtual_base;
-        map.total_pages = 512;
-        map.total_bytes = 512 * PAGE_SIZE;
+        map.total_pages = 1027;
+        map.total_bytes = 1027 * PAGE_SIZE;
 
         let mut install = DirectMapInstallInfo::default();
         install.flags = INFO_VALID | INFO_BUILT_INACTIVE;
         install.root_physical = paging.root_physical;
-        install.expected_4k_leaves = 0;
-        install.committed_4k_leaves = 0;
+        install.expected_4k_leaves = 515;
+        install.committed_4k_leaves = 515;
         install.expected_2m_leaves = 1;
         install.committed_2m_leaves = 1;
         install.committed_bytes = map.total_bytes;
@@ -2927,16 +3341,35 @@ mod tests {
         };
         let context_address = &mut context as *mut AddressSpaceBuildContext as u64;
         let expected_virtual = range.virtual_base;
+        let large_leaf_virtual = expected_virtual + 511 * PAGE_SIZE;
         let mut platform = FakeTransitionRangePlatform::good();
         platform.translation_delta = range.physical_base.wrapping_sub(expected_virtual);
-        platform.large_page_address = Some(expected_virtual);
+        platform.large_page_address = Some(large_leaf_virtual);
 
         assert_eq!(
             unsafe { verify_direct_mappings_inner(&mut platform, context_address) },
             0
         );
-        assert_eq!(platform.walk_calls, 1);
+        assert_eq!(platform.walk_calls, 516);
         assert_eq!(platform.wb_calls, 1);
+
+        range.flags = 0;
+        assert_eq!(
+            unsafe { verify_direct_mappings_inner(&mut platform, context_address) },
+            ADDRESS_SPACE_BUILD_ERROR_INPUT
+        );
+        range.flags = FLAG_VALID;
+
+        range.physical_base = u64::MAX - (PAGE_SIZE - 1);
+        range.virtual_base = virtual_base + range.physical_base;
+        range.page_count = 2;
+        assert_eq!(
+            unsafe { verify_direct_mappings_inner(&mut platform, context_address) },
+            ADDRESS_SPACE_BUILD_ERROR_INPUT
+        );
+        range.physical_base = PAGE_SIZE;
+        range.virtual_base = expected_virtual;
+        range.page_count = 1027;
 
         platform.wrong_translation = true;
         assert_eq!(
