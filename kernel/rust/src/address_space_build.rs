@@ -33,7 +33,7 @@ use crate::paging_flags::{
 use crate::mm::records::{
     PagingInfo, PagingResult, PagingRootDescriptor, PagingRootSetInfo,
     PagingSpaceContext, PagingSpaceInfo, PAGING_FLAG_VALID,
-    PAGING_ROOT_SET_MAX_ROOTS, PAGING_SPACE_FLAG_VALID,
+    PAGING_ROOT_SET_MAX_ROOTS, PAGING_SPACE_FLAG_SEALED, PAGING_SPACE_FLAG_VALID,
     PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED, PAGING_RESULT_NO_EXECUTE,
     PAGING_RESULT_PRESENT, PAGING_RESULT_USER, PAGING_RESULT_WRITABLE,
 };
@@ -473,6 +473,132 @@ trait TransitionPreconditionsPlatform: TransitionDescriptorPlatform {
     fn verify_fault_path(&mut self, context: u64, state: u64) -> u32;
 }
 
+trait ActivationReportCurrentPlatform {
+    fn validate_space_pair(&mut self, info: u64, context: u64) -> u32;
+}
+
+#[cfg(not(test))]
+struct NativeActivationReportCurrentPlatform;
+
+#[cfg(not(test))]
+impl ActivationReportCurrentPlatform for NativeActivationReportCurrentPlatform {
+    fn validate_space_pair(&mut self, info: u64, context: u64) -> u32 {
+        // SAFETY: the caller validates both paging-space record extents.
+        unsafe { paging_space_validate_pair(info, context) }
+    }
+}
+
+/// Revalidate an exact READY report against live paging, allocator and root state.
+///
+/// # Safety
+/// The context and all paging-space, paging-info, allocator and report records
+/// must remain resident and stable during validation.
+unsafe fn verify_activation_report_current_inner<P: ActivationReportCurrentPlatform>(
+    platform: &mut P,
+    context_address: u64,
+) -> u32 {
+    if !transition_record_valid(
+        context_address,
+        core::mem::size_of::<AddressSpaceBuildContext>(),
+    ) {
+        return ADDRESS_SPACE_BUILD_ERROR_STALE;
+    }
+    // SAFETY: the build context passed its aligned extent and overflow checks.
+    let context = unsafe {
+        precondition_read::<AddressSpaceBuildContext>(context_address)
+    };
+    if context.flags != ADDRESS_SPACE_BUILD_CONTEXT_VALID
+        || context.reserved != 0
+        || !transition_record_valid(context.activation_report, core::mem::size_of::<ActivationReportView>())
+        || !transition_record_valid(context.paging_space_info, core::mem::size_of::<PagingSpaceInfo>())
+        || !transition_record_valid(context.paging_space_context, core::mem::size_of::<PagingSpaceContext>())
+        || !transition_record_valid(context.direct_map_context, core::mem::size_of::<DirectMapInstallContext>())
+        || !transition_record_valid(context.boot_map_context, core::mem::size_of::<BootMapContextView>())
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_STALE;
+    }
+
+    if platform.validate_space_pair(context.paging_space_info, context.paging_space_context) != 0 {
+        return ADDRESS_SPACE_BUILD_ERROR_STALE;
+    }
+
+    // SAFETY: the pair validator accepted these aligned, bounded records.
+    let report = unsafe {
+        precondition_read::<ActivationReportView>(context.activation_report)
+    };
+    let space_info = unsafe {
+        precondition_read::<PagingSpaceInfo>(context.paging_space_info)
+    };
+    let space_context = unsafe {
+        precondition_read::<PagingSpaceContext>(context.paging_space_context)
+    };
+    let direct = unsafe {
+        precondition_read::<DirectMapInstallContext>(context.direct_map_context)
+    };
+    let boot = unsafe {
+        precondition_read::<BootMapContextView>(context.boot_map_context)
+    };
+
+    if !transition_record_valid(direct.page_allocator_info, core::mem::size_of::<PageAllocatorInfo>())
+        || direct.page_allocator_info != boot.page_allocator_info
+        || direct.flags != TRANSITION_DIRECT_CONTEXT_VALID
+        || direct.reserved != 0
+        || boot.flags != TRANSITION_BOOT_CONTEXT_VALID
+        || boot.reserved != 0
+        || space_context.flags != PAGING_SPACE_CONTEXT_VALID
+        || space_context.reserved != 0
+        || report.flags != ACTIVATION_REPORT_READY_FLAGS
+        || report.required_cr3_flush != 1
+        || report.pcid != 0
+        || space_info.flags != (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED)
+        || space_info.pcid != 0
+        || space_info.generation != report.space_generation
+        || space_info.activation_generation != report.activation_generation
+        || space_info.root_physical != report.root_physical
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_STALE;
+    }
+
+    // SAFETY: direct/boot context equality and the allocator extent were checked.
+    let allocator = unsafe {
+        precondition_read::<PageAllocatorInfo>(direct.page_allocator_info)
+    };
+    if allocator.flags != TRANSITION_ALLOCATOR_VALID
+        || allocator.generation != report.allocator_generation
+        || allocator.generation == 0
+        || !transition_record_valid(space_context.target_paging_info, core::mem::size_of::<PagingInfo>())
+        || !transition_record_valid(space_context.active_paging_info, core::mem::size_of::<PagingInfo>())
+        || space_context.target_paging_info == space_context.active_paging_info
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_STALE;
+    }
+    // SAFETY: both paging records passed aligned-extent validation.
+    let target = unsafe {
+        precondition_read::<PagingInfo>(space_context.target_paging_info)
+    };
+    let active = unsafe {
+        precondition_read::<PagingInfo>(space_context.active_paging_info)
+    };
+    if target.flags & PAGING_FLAG_VALID == 0
+        || active.flags & PAGING_FLAG_VALID == 0
+        || target.root_physical != space_info.root_physical
+        || target.root_physical == active.root_physical
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_STALE;
+    }
+    0
+}
+
+/// SysV64 wrapper for idempotent activation-report revalidation.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn address_space_activation_report_revalidate(
+    context: u64,
+) -> u32 {
+    let mut platform = NativeActivationReportCurrentPlatform;
+    // SAFETY: the caller retains every context and backing record until return.
+    unsafe { verify_activation_report_current_inner(&mut platform, context) }
+}
 trait AddressSpaceSealPlatform: DirectMapRewalkPlatform {
     fn verify_boot_mappings(&mut self, context: u64) -> u32;
     fn verify_direct_mappings(&mut self, context: u64) -> u32;
@@ -4337,6 +4463,110 @@ mod tests {
     use std::sync::Mutex;
 
     static TEST_TRANSITION_RANGE_LOCK: Mutex<()> = Mutex::new(());
+    #[derive(Clone, Copy)]
+    struct FakeActivationReportCurrentPlatform {
+        pair_status: u32,
+        pair_calls: u32,
+    }
+
+    impl ActivationReportCurrentPlatform for FakeActivationReportCurrentPlatform {
+        fn validate_space_pair(&mut self, _info: u64, _context: u64) -> u32 {
+            self.pair_calls += 1;
+            self.pair_status
+        }
+    }
+
+    #[repr(align(8))]
+    struct AlignedActivationReportContext(AddressSpaceBuildContext);
+
+    #[test]
+    fn activation_report_revalidation_checks_live_generations_and_inactive_root() {
+        let target = PagingInfo {
+            flags: PAGING_FLAG_VALID,
+            root_physical: 0x1000,
+            ..PagingInfo::default()
+        };
+        let active = PagingInfo {
+            flags: PAGING_FLAG_VALID,
+            root_physical: 0x2000,
+            ..PagingInfo::default()
+        };
+        let mut space_info = PagingSpaceInfo {
+            flags: PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED,
+            root_physical: target.root_physical,
+            generation: 3,
+            activation_generation: 4,
+            pcid: 0,
+            ..PagingSpaceInfo::default()
+        };
+        let space_context = PagingSpaceContext {
+            target_paging_info: &target as *const PagingInfo as u64,
+            active_paging_info: &active as *const PagingInfo as u64,
+            flags: PAGING_SPACE_CONTEXT_VALID,
+            ..PagingSpaceContext::default()
+        };
+        let mut allocator = PageAllocatorInfo {
+            flags: TRANSITION_ALLOCATOR_VALID,
+            generation: 9,
+            ..PageAllocatorInfo::default()
+        };
+        let direct = DirectMapInstallContext {
+            page_allocator_info: &mut allocator as *mut PageAllocatorInfo as u64,
+            flags: TRANSITION_DIRECT_CONTEXT_VALID,
+            ..DirectMapInstallContext::default()
+        };
+        let boot = BootMapContextView {
+            page_allocator_info: &allocator as *const PageAllocatorInfo as u64,
+            flags: TRANSITION_BOOT_CONTEXT_VALID,
+            ..BootMapContextView::default()
+        };
+        let mut report = ActivationReportView {
+            flags: ACTIVATION_REPORT_READY_FLAGS,
+            root_physical: target.root_physical,
+            space_generation: space_info.generation,
+            allocator_generation: allocator.generation,
+            activation_generation: space_info.activation_generation,
+            required_cr3_flush: 1,
+            pcid: 0,
+            ..ActivationReportView::default()
+        };
+        let context = AlignedActivationReportContext(AddressSpaceBuildContext {
+            flags: ADDRESS_SPACE_BUILD_CONTEXT_VALID,
+            paging_space_info: &mut space_info as *mut PagingSpaceInfo as u64,
+            paging_space_context: &space_context as *const PagingSpaceContext as u64,
+            direct_map_context: &direct as *const DirectMapInstallContext as u64,
+            boot_map_context: &boot as *const BootMapContextView as u64,
+            activation_report: &mut report as *mut ActivationReportView as u64,
+            ..AddressSpaceBuildContext::default()
+        });
+        let address = &context.0 as *const AddressSpaceBuildContext as u64;
+        let mut platform = FakeActivationReportCurrentPlatform {
+            pair_status: 0,
+            pair_calls: 0,
+        };
+        assert_eq!(unsafe { verify_activation_report_current_inner(&mut platform, address) }, 0);
+        assert_eq!(platform.pair_calls, 1);
+
+        allocator.generation += 1;
+        assert_eq!(
+            unsafe { verify_activation_report_current_inner(&mut platform, address) },
+            ADDRESS_SPACE_BUILD_ERROR_STALE
+        );
+        allocator.generation -= 1;
+
+        space_info.generation += 1;
+        assert_eq!(
+            unsafe { verify_activation_report_current_inner(&mut platform, address) },
+            ADDRESS_SPACE_BUILD_ERROR_STALE
+        );
+        space_info.generation -= 1;
+
+        platform.pair_status = 1;
+        assert_eq!(
+            unsafe { verify_activation_report_current_inner(&mut platform, address) },
+            ADDRESS_SPACE_BUILD_ERROR_STALE
+        );
+    }
     #[test]
     fn activation_report_preparation_resets_non_ready_state() {
         let mut report = ActivationReportView {

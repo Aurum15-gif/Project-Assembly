@@ -21,6 +21,7 @@ EXTERN direct_map_install
 EXTERN boot_map_install
 EXTERN address_space_build_verify_transition_state
 EXTERN address_space_activation_report_prepare
+EXTERN address_space_activation_report_revalidate
 EXTERN address_space_transition_verify_range
 EXTERN address_space_build_verify_cpu_state
 EXTERN address_space_build_verify_descriptor_state
@@ -596,66 +597,10 @@ address_space_build_prepare_activation:
     jmp .activation_return
 
 .activation_idempotent:
-    mov r14, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.paging_space_info]
-    mov r13, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.paging_space_context]
-    test r14, r14
-    jz .activation_stale
-    test r13, r13
-    jz .activation_stale
-    test r14, 7
-    jnz .activation_stale
-    test r13, 7
-    jnz .activation_stale
-    mov rdi, r14
-    mov rsi, r13
-    call paging_space_validate_pair
+    mov rdi, rbx
+    call address_space_activation_report_revalidate
     test eax, eax
     jnz .activation_stale
-    mov rax, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.direct_map_context]
-    test rax, rax
-    jz .activation_stale
-    test rax, 7
-    jnz .activation_stale
-    mov rdx, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.boot_map_context]
-    test rdx, rdx
-    jz .activation_stale
-    test rdx, 7
-    jnz .activation_stale
-    mov rax, [rax + DIRECT_MAP_INSTALL_CONTEXT.page_allocator_info]
-    test rax, rax
-    jz .activation_stale
-    cmp rax, [rdx + BOOT_MAP_CONTEXT.page_allocator_info]
-    jne .activation_stale
-    mov rdx, [rax + PAGE_ALLOCATOR_INFO.generation]
-    cmp rdx, [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.allocator_generation]
-    jne .activation_stale
-    mov rdx, [r14 + PAGING_SPACE_INFO.flags]
-    cmp edx, (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED)
-    jne .activation_stale
-    cmp dword [r14 + PAGING_SPACE_INFO.pcid], 0
-    jne .activation_stale
-    mov rax, [r14 + PAGING_SPACE_INFO.generation]
-    cmp rax, [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.space_generation]
-    jne .activation_stale
-    mov rax, [r14 + PAGING_SPACE_INFO.activation_generation]
-    cmp rax, [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.activation_generation]
-    jne .activation_stale
-    mov rax, [r14 + PAGING_SPACE_INFO.root_physical]
-    cmp rax, [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.root_physical]
-    jne .activation_stale
-    mov rax, [r13 + PAGING_SPACE_CONTEXT.target_paging_info]
-    test rax, rax
-    jz .activation_stale
-    mov rdx, [r13 + PAGING_SPACE_CONTEXT.active_paging_info]
-    test rdx, rdx
-    jz .activation_stale
-    mov rcx, [rax + PAGING_INFO.root_physical]
-    cmp rcx, [rdx + PAGING_INFO.root_physical]
-    je .activation_stale
-    cmp dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.required_cr3_flush], ADDRESS_SPACE_ACTIVATION_CR3_FLUSH_PCID0
-    jne .activation_stale
-    cmp dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.pcid], 0
-    jne .activation_stale
     xor eax, eax
     jmp .activation_return
 .activation_capture_error:

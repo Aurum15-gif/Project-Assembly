@@ -306,21 +306,23 @@ assert "report.flags == ACTIVATION_REPORT_READY_FLAGS" in report_prepare
 assert "flags: ACTIVATION_REPORT_VALID" in report_prepare
 assert "activation_report_preparation_resets_non_ready_state" in ADDRESS_SPACE_BUILD_RUST
 assert "activation_report_preparation_preserves_ready_state_and_rejects_bad_extent" in ADDRESS_SPACE_BUILD_RUST
-# Idempotent READY is revalidated against both live generations and the
-# current inactive-root relationship before returning success.
-idempotent = ASM[ASM.index(".activation_idempotent:", prepare_start):prepare_end]
+# An exact READY report is revalidated in Rust against current generations and root identity.
+assert "EXTERN address_space_activation_report_revalidate" in ASM
+assert "call address_space_activation_report_revalidate" in ASM
+idempotent = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn verify_activation_report_current_inner", 1)[1].split(
+    "/// SysV64 wrapper for idempotent activation-report revalidation", 1
+)[0]
 for token in (
-    "call paging_space_validate_pair",
-    "PAGE_ALLOCATOR_INFO.generation",
-    "PAGING_SPACE_INFO.generation",
-    "PAGING_SPACE_INFO.activation_generation",
-    "PAGING_SPACE_INFO.root_physical",
-    "PAGING_SPACE_CONTEXT.active_paging_info",
-    "ADDRESS_SPACE_ACTIVATION_CR3_FLUSH_PCID0",
+    "platform.validate_space_pair(", "allocator.generation", "space_info.generation",
+    "space_info.activation_generation", "space_info.root_physical",
+    "space_context.target_paging_info", "space_context.active_paging_info",
+    "report.required_cr3_flush", "report.pcid",
 ):
     assert token in idempotent, token
-assert "mov cr3" not in idempotent.lower()
-print("activation readiness commit ordering and idempotence: 12 checks passed")
+assert "activation_report_revalidation_checks_live_generations_and_inactive_root" in ADDRESS_SPACE_BUILD_RUST
+for forbidden in ("mov cr3", "invlpg", "invpcid", "wrmsr"):
+    assert forbidden not in idempotent.lower()
+print("activation readiness idempotence revalidation passed")
 
 
 # The standalone live-state verifier checks the actual
