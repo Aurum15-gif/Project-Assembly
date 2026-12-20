@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ABI = (ROOT / "include/ap_trampoline.inc").read_text()
 ALLOC = (ROOT / "kernel/cpu/ap_trampoline_resources.asm").read_text()
 ALLOC_RUST = (ROOT / "kernel/rust/src/cpu/ap_resources_allocate.rs").read_text()
+INIT_RUST = (ROOT / "kernel/rust/src/cpu/ap_resources_initialize.rs").read_text()
 LIFECYCLE_RUST = (ROOT / "kernel/rust/src/cpu/ap_resources_lifecycle_begin.rs").read_text()
 BUILD = (ROOT / "build.sh").read_text()
 MAKE = (ROOT / "Makefile").read_text()
@@ -478,9 +479,10 @@ class APResourceAllocationTests(unittest.TestCase):
         self.assertIn("EXTERN paging_root_set_validate_locked", ALLOC)
         self.assertIn("call paging_root_set_validate_locked", ALLOC)
 
-    def test_resource_stack_limit_uses_unsigned_32_bit_compare(self) -> None:
-        self.assertIn("mov r11d, 0xFFFFFFFF\n    cmp rdx, r11", ALLOC)
-        self.assertNotIn("cmp rdx, 0xFFFFFFFF", ALLOC)
+    def test_initializer_stack_limit_uses_checked_unsigned_32_bit_bound(self) -> None:
+        self.assertIn("stack_bytes > u64::from(u32::MAX)", INIT_RUST)
+        self.assertIn("stack_bytes & 15 != 0", INIT_RUST)
+        self.assertIn("caller_stack_extent_rejects_bad_geometry_and_frame_containment", INIT_RUST)
 
     def test_live_ap_resource_smoke_covers_invalid_request_extent_owners_and_release(self) -> None:
         smoke = ALLOC.split("ap_trampoline_resources_runtime_smoke:", 1)[1]

@@ -1,4 +1,4 @@
-# AP resource alias verification and initialization — Milestone 87
+# AP resource alias verification and initialization
 
 ## Scope and activation boundary
 
@@ -50,17 +50,19 @@ The two candidate aliases come directly from the caller. They may be existing
 identity or other active-root mappings, but no particular alias form is
 assumed. The initializer does not use `direct_map_plan_address`: that API
 returns prospective addresses which are not dereferenceable until a separate
-backend installs the map. Instead, it walks every 4-KiB page of both
-caller-supplied aliases through `paging_walk_virtual` before publishing either
-registry entry. Every translation must resolve to the exact corresponding
-physical page and have effective PRESENT and WRITABLE permissions and
-supervisor access. NX is not required on this temporary alias in the inherited
-active UEFI root: startup does not rewrite that root, and the AP stack and
-CPU-local mappings in the inactive target root are independently verified
-RW/NX. It additionally requires PAT index zero and asks
-`cache_policy_range_is_wb` to prove effective WB under the captured MTRR/PAT
-policy, including live PAT and CR0 consistency checks. A supplied alias that
-is not already mapped with those properties fails closed.
+backend installs the map.
+
+Rust validates the declared BSP call-stack interval and walks every 4-KiB
+page of both caller-supplied aliases through the active root before either
+registry entry is published. Every translation must resolve to the exact
+corresponding physical page and have effective PRESENT and WRITABLE
+permissions and supervisor access. NX is not required on this temporary alias
+in the inherited active UEFI root: startup does not rewrite that root, and the
+AP stack and CPU-local mappings in the inactive target root are independently
+verified RW/NX. Rust also requires PAT index zero and calls the existing
+`cache_policy_range_is_wb` validator to prove effective WB under the captured
+MTRR/PAT policy, including live PAT and CR0 consistency checks. A supplied
+alias that is not already mapped with those properties fails closed.
 
 Both full extents pass the page-table and cache-policy checks before the access
 registry is changed. Existing registry rows are scanned against both
@@ -95,8 +97,10 @@ rows are idempotent. A registry capacity or conflict error fails closed.
 After both registrations, the zeroing routine revalidates the allocator
 ownership and registered range before writing. This is a bounded synchronous
 operation under the caller-held lock; it is not a page-fault recovery mechanism.
-Native exception behavior and emitted instruction behavior remain unvalidated
-until assembly, linking, and firmware execution are available.
+The Rust page-walk policy and caller-stack geometry are covered by kernel
+unit tests using deterministic fixtures. The native build, relocation audit and
+OVMF boot check are the acceptance tests for their linked ABI and execution
+behavior.
 
 ## Validation
 
@@ -112,13 +116,12 @@ local-label scope checker over direct branch targets in 40 kernel/boot assembly
 sources (macro bodies are excluded); this caught
 and corrected two pre-existing cross-function local-label branches. The extent
 walker source contract explicitly checks that its loop bound loads the stored
-page count rather than treating the frame offset as an immediate bound. Before M192, the API was not integrated into startup. M192 now invokes it
-for the first AP's resources but still does not enable AP execution.
+page count rather than treating the frame offset as an immediate bound. Startup invokes the API for the first AP's resources but still does not enable AP execution.
 
 
-## Milestone 192 — initialization after startup page-table allocation
+## Startup integration after page-table allocation
 
-The startup integration maps the AP stack and CPU-local extent into the
+Startup maps the AP stack and CPU-local extent into the
 inactive kernel root before invoking the initializer. Those mappings can
 allocate intermediate page tables and advance PAGE_ALLOCATOR_INFO.generation
 after the resource allocator recorded its original generation.
@@ -132,10 +135,10 @@ disabled throughout initialization. This preserves the original ownership
 proof while allowing legitimate page-table allocations made after the AP
 extents were claimed.
 
-The startup supplies the physical identity aliases in the still-active UEFI
+Startup supplies the physical identity aliases in the still-active UEFI
 root, checks the initializer's result and the two new access-registry rows,
 and reads back every qword in both extents to verify the zeroing side effect.
 The target kernel root is still inactive; no AP entry binding, mailbox
-preparation, SIPI delivery, or online admission occurs in M192. Immediately
+preparation, SIPI delivery, or online admission occurs during initialization. Immediately
 after the later CR3 handoff, startup invalidates this UEFI-root identity-alias
 registry so no caller can reuse stale alias evidence under the kernel root.
