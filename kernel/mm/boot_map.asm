@@ -57,6 +57,7 @@ GLOBAL boot_map_plan_tables_diag
 GLOBAL boot_map_install
 
 EXTERN boot_map_ranges_overlap
+EXTERN boot_map_plan_clear_outputs
 
 EXTERN boot_map_require_wb
 
@@ -492,25 +493,18 @@ boot_map_plan_build:
     jne .plan_kernel
     mov [rsp + 8], rax
 
-    ; Clear plan and full caller-provided range storage only after validating
-    ; the primary pointers and capacities.
-    mov rdi, rbp
-    xor eax, eax
-    mov ecx, BOOT_MAP_PLAN_INFO_size / 8
-    cld
-    rep stosq
-    mov eax, [rsp + 32]
-    mov [rbp + BOOT_MAP_PLAN_INFO.level_count], eax
-    mov eax, [rbx + BOOT_MAP_CONTEXT.ranges_capacity]
-    mov [rbp + BOOT_MAP_PLAN_INFO.range_capacity], eax
-    mov rax, [rsp + 0]
-    mov [rbp + BOOT_MAP_PLAN_INFO.ranges_pointer], rax
-    mov rdi, rax
-    mov ecx, [rbx + BOOT_MAP_CONTEXT.ranges_capacity]
-    imul rcx, BOOT_MAP_RANGE_size / 8
-    xor eax, eax
-    cld
-    rep stosq
+    ; Rust clears the plan and validated range storage in one bounded operation.
+    mov rdi, rbx
+    mov esi, [rsp + 32]
+    call boot_map_plan_clear_outputs
+    test eax, eax
+    jz .plan_outputs_cleared
+    cmp eax, BOOT_MAP_ERROR_CAPACITY
+    je .plan_capacity
+    cmp eax, BOOT_MAP_ERROR_OVERFLOW
+    je .plan_overflow
+    jmp .plan_context
+.plan_outputs_cleared:
 
     ; Page-separated linker ranges: header R/NX, text R/X, rodata R/NX,
     ; data+BSS RW/NX. Their permissions cannot share a 4-KiB page.
