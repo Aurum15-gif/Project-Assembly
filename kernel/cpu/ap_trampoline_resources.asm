@@ -60,6 +60,8 @@ EXTERN ap_trampoline_resources_lifecycle_validate_step
 EXTERN ap_trampoline_resources_lifecycle_validate_map_transaction
 EXTERN ap_trampoline_resources_lifecycle_validate_space_cursor
 EXTERN ap_trampoline_resources_lifecycle_apply_callback_result
+EXTERN ap_trampoline_resources_lifecycle_capture_step_journal
+EXTERN ap_trampoline_resources_lifecycle_verify_step_journal
 EXTERN paging_space_unmap_page
 EXTERN paging_root_set_retire_inactive
 EXTERN paging_root_set_finalize_retired
@@ -1363,32 +1365,12 @@ ap_trampoline_resources_lifecycle_step:
     mov [rsp + 32], eax
     jmp .life_step_dispatch
 .life_step_dispatch:
-    ; Snapshot every coordinator-owned journal field. The operation callback
-    ; may update resource/space records, but must not mutate this journal.
-    mov eax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.completed_mask]
-    mov [rsp + 80], eax
-    mov eax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.flags]
-    mov [rsp + 84], eax
-    mov eax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.apic_id]
-    mov [rsp + 88], eax
-    mov eax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.reserved]
-    mov [rsp + 92], eax
-    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.launch_generation]
-    mov [rsp + 96], rax
-    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.root_physical]
-    mov [rsp + 104], rax
-    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.stack_page_count]
-    mov [rsp + 112], rax
-    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.cpu_local_page_count]
-    mov [rsp + 120], rax
-    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.cpu_local_unmap_index]
-    mov [rsp + 128], rax
-    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.stack_unmap_index]
-    mov [rsp + 136], rax
-    mov eax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.last_status]
-    mov [rsp + 144], eax
-    mov eax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.last_error]
-    mov [rsp + 148], eax
+    ; Rust captures the coordinator-owned journal snapshot in the local frame.
+    mov rdi, rbx
+    lea rsi, [rsp + 80]
+    call ap_trampoline_resources_lifecycle_capture_step_journal
+    test eax, eax
+    jnz .life_step_state
     mov r14d, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.state]
     mov [rsp + 72], r14
     mov r12, [rbp + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_CONTEXT.step_callback]
@@ -1417,42 +1399,11 @@ ap_trampoline_resources_lifecycle_step:
     jne .life_step_callback_fatal
     cmp [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.space_info], r15
     jne .life_step_callback_fatal
-    mov eax, [rsp + 80]
-    cmp [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.completed_mask], eax
-    jne .life_step_callback_fatal
-    mov eax, [rsp + 84]
-    cmp [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.flags], eax
-    jne .life_step_callback_fatal
-    mov eax, [rsp + 88]
-    cmp [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.apic_id], eax
-    jne .life_step_callback_fatal
-    mov eax, [rsp + 92]
-    cmp [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.reserved], eax
-    jne .life_step_callback_fatal
-    mov rax, [rsp + 96]
-    cmp [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.launch_generation], rax
-    jne .life_step_callback_fatal
-    mov rax, [rsp + 104]
-    cmp [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.root_physical], rax
-    jne .life_step_callback_fatal
-    mov rax, [rsp + 112]
-    cmp [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.stack_page_count], rax
-    jne .life_step_callback_fatal
-    mov rax, [rsp + 120]
-    cmp [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.cpu_local_page_count], rax
-    jne .life_step_callback_fatal
-    mov rax, [rsp + 128]
-    cmp [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.cpu_local_unmap_index], rax
-    jne .life_step_callback_fatal
-    mov rax, [rsp + 136]
-    cmp [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.stack_unmap_index], rax
-    jne .life_step_callback_fatal
-    mov eax, [rsp + 144]
-    cmp [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.last_status], eax
-    jne .life_step_callback_fatal
-    mov eax, [rsp + 148]
-    cmp [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.last_error], eax
-    jne .life_step_callback_fatal
+    mov rdi, rbx
+    lea rsi, [rsp + 80]
+    call ap_trampoline_resources_lifecycle_verify_step_journal
+    test eax, eax
+    jnz .life_step_callback_fatal
     mov rax, [rsp + 72]
     cmp [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.state], eax
     jne .life_step_callback_fatal

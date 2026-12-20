@@ -339,6 +339,33 @@ class LifecycleSourceContractTests(unittest.TestCase):
 
 
 
+
+    def test_lifecycle_journal_snapshot_is_owned_by_rust(self):
+        self.assertIn("EXTERN ap_trampoline_resources_lifecycle_capture_step_journal", ASM)
+        self.assertIn("call ap_trampoline_resources_lifecycle_capture_step_journal", ASM)
+        self.assertIn("EXTERN ap_trampoline_resources_lifecycle_verify_step_journal", ASM)
+        self.assertIn("call ap_trampoline_resources_lifecycle_verify_step_journal", ASM)
+        self.assertNotIn("mov [rsp + 80], eax", ASM)
+        self.assertIn('pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_capture_step_journal', LIFECYCLE_RUST)
+        self.assertIn('pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_verify_step_journal', LIFECYCLE_RUST)
+        capture = LIFECYCLE_RUST.split("pub unsafe fn capture_step_journal", 1)[1].split(
+            "/// Verify callback-side immutability", 1
+        )[0]
+        verify = LIFECYCLE_RUST.split("pub unsafe fn verify_step_journal", 1)[1].split(
+            "/// Apply the coordinator policy", 1
+        )[0]
+        for field in (
+            "life::COMPLETED_MASK", "life::FLAGS", "life::APIC_ID",
+            "life::LAUNCH_GENERATION", "life::ROOT_PHYSICAL",
+            "life::STACK_PAGE_COUNT", "life::CPU_LOCAL_PAGE_COUNT",
+            "life::CPU_LOCAL_UNMAP_INDEX", "life::STACK_UNMAP_INDEX",
+            "life::LAST_STATUS", "life::LAST_ERROR",
+        ):
+            self.assertIn(field, capture)
+            self.assertIn(field, verify)
+        self.assertIn("lifecycle_journal_snapshot_captures_exact_fields_and_detects_mutation", LIFECYCLE_RUST)
+        self.assertIn("lifecycle_journal_snapshot_rejects_overlap_misalignment_and_overflow", LIFECYCLE_RUST)
+
     def test_callback_result_policy_is_owned_by_rust(self):
         self.assertIn("EXTERN ap_trampoline_resources_lifecycle_apply_callback_result", ASM)
         self.assertIn("call ap_trampoline_resources_lifecycle_apply_callback_result", ASM)
@@ -455,7 +482,7 @@ class LifecycleSourceContractTests(unittest.TestCase):
         self.assertIn(".life_step_callback_retry", ASM)
         self.assertIn(".life_step_callback_uncertain", ASM)
         self.assertIn(".life_step_callback_fatal", ASM)
-        self.assertIn("AP_TRAMPOLINE_RESOURCE_LIFECYCLE.completed_mask", ASM)
+        self.assertIn("life::COMPLETED_MASK", LIFECYCLE_RUST)
         self.assertIn("AP_TRAMPOLINE_RESOURCE_LIFECYCLE.pending_operation", ASM)
 
     def test_teardown_requires_quiescence_and_root_finalization(self):

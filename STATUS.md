@@ -101,7 +101,7 @@ rollback and recovery states) and the bind step that installs a READY
 allocation in the validation context behind the root proof are Rust too, as
 is the journaled stack/CPU-local mapping transaction with its mapping, ledger
 and rollback recovery entry points, and the lifecycle begin and
-begin-teardown transitions and the success-path phase advancement, including monotonic completion bits and reverse-order unmap cursors. Lifecycle-step context, phase-mask, pending-operation and generation preflight is also Rust. Resource identity, launch-generation and map-journal state validation is now Rust too. Paging-space root identity, destroyed-root release checks, APIC binding and reverse-unmap cursor validation are Rust. Callback DONE/ALREADY, RETRY, UNCERTAIN and FATAL result publication is Rust; NASM still executes callbacks and audits postconditions. BSP APIC discovery (`apic_probe_bsp`) and local
+begin-teardown transitions and the success-path phase advancement, including monotonic completion bits and reverse-order unmap cursors. Lifecycle-step context, phase-mask, pending-operation and generation preflight is also Rust. Resource identity, launch-generation and map-journal state validation is now Rust too. Paging-space root identity, destroyed-root release checks, APIC binding and reverse-unmap cursor validation are Rust. Callback DONE/ALREADY, RETRY, UNCERTAIN and FATAL result publication is Rust; NASM still executes callbacks and audits postconditions. Coordinator journal snapshot capture and post-callback immutability comparison are Rust. BSP APIC discovery (`apic_probe_bsp`) and local
 APIC enable and timer programming are Rust, as is the APIC transport (TLB
 shootdown IPI and its EOI, INIT and SIPI sequences); `kernel/cpu/apic.asm`
 is retired. The ext4 snapshot's row queries (inode find, canonical entry
@@ -120,7 +120,7 @@ step links against callers that are still NASM):
 | # | File | Lines |
 |---|---|---|
 | 5 | `kernel/mm/address_space_build.asm` | 3,652 |
-| 8 | `kernel/cpu/ap_trampoline_resources.asm` | 3,610 |
+| 8 | `kernel/cpu/ap_trampoline_resources.asm` | 3,561 |
 | 10 | `kernel/fs/ext4_namespace.asm` | 2,056 |
 | 11 | `kernel/elf64.asm` | 6,631 |
 | 13 | `kernel/arch/x86_64/descriptors.asm` | 1,189 |

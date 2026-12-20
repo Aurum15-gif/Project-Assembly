@@ -51,6 +51,27 @@ const CONTEXT_VALID_QUIESCED: u32 = 1 | 2;
 const ALL_STEPS_DONE: u32 = 0x0F;
 
 const LIFE_SIZE: u64 = 128;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct LifecycleJournalSnapshot {
+    completed_mask: u32,
+    flags: u32,
+    apic_id: u32,
+    reserved: u32,
+    launch_generation: u64,
+    root_physical: u64,
+    stack_page_count: u64,
+    cpu_local_page_count: u64,
+    cpu_local_unmap_index: u64,
+    stack_unmap_index: u64,
+    last_status: u32,
+    last_error: u32,
+}
+
+const _: () = {
+    assert!(core::mem::size_of::<LifecycleJournalSnapshot>() == 72);
+};
+
 pub mod life {
     pub const STATE: u64 = 0;
     pub const FLAGS: u64 = 4;
@@ -682,6 +703,98 @@ pub unsafe fn validate_step_space_cursor(
 }
 
 
+
+/// Capture the coordinator-owned lifecycle fields before invoking the callback.
+///
+/// # Safety
+/// The lifecycle and snapshot must be stable, writable kernel records.
+pub unsafe fn capture_step_journal(lifecycle: u64, snapshot: u64) -> u32 {
+    if lifecycle == 0
+        || snapshot == 0
+        || lifecycle & 15 != 0
+        || snapshot & 7 != 0
+        || lifecycle.checked_add(LIFE_SIZE).is_none()
+        || snapshot.checked_add(core::mem::size_of::<LifecycleJournalSnapshot>() as u64).is_none()
+    {
+        return STATUS_INVALID;
+    }
+    if !ranges_disjoint(
+        lifecycle,
+        LIFE_SIZE,
+        snapshot,
+        core::mem::size_of::<LifecycleJournalSnapshot>() as u64,
+    ) {
+        return STATUS_STATE;
+    }
+
+    // SAFETY: both aligned extents are disjoint and remain live under caller contract.
+    unsafe {
+        core::ptr::write(
+            snapshot as *mut LifecycleJournalSnapshot,
+            LifecycleJournalSnapshot {
+                completed_mask: r32(lifecycle + life::COMPLETED_MASK),
+                flags: r32(lifecycle + life::FLAGS),
+                apic_id: r32(lifecycle + life::APIC_ID),
+                reserved: r32(lifecycle + life::RESERVED),
+                launch_generation: r64(lifecycle + life::LAUNCH_GENERATION),
+                root_physical: r64(lifecycle + life::ROOT_PHYSICAL),
+                stack_page_count: r64(lifecycle + life::STACK_PAGE_COUNT),
+                cpu_local_page_count: r64(lifecycle + life::CPU_LOCAL_PAGE_COUNT),
+                cpu_local_unmap_index: r64(lifecycle + life::CPU_LOCAL_UNMAP_INDEX),
+                stack_unmap_index: r64(lifecycle + life::STACK_UNMAP_INDEX),
+                last_status: r32(lifecycle + life::LAST_STATUS),
+                last_error: r32(lifecycle + life::LAST_ERROR),
+            },
+        );
+    }
+    STATUS_OK
+}
+
+/// Verify the callback did not mutate coordinator-owned lifecycle fields.
+///
+/// # Safety
+/// The lifecycle and snapshot must remain stable and readable for the check.
+pub unsafe fn verify_step_journal(lifecycle: u64, snapshot: u64) -> u32 {
+    if lifecycle == 0
+        || snapshot == 0
+        || lifecycle & 15 != 0
+        || snapshot & 7 != 0
+        || lifecycle.checked_add(LIFE_SIZE).is_none()
+        || snapshot.checked_add(core::mem::size_of::<LifecycleJournalSnapshot>() as u64).is_none()
+    {
+        return STATUS_INVALID;
+    }
+    if !ranges_disjoint(
+        lifecycle,
+        LIFE_SIZE,
+        snapshot,
+        core::mem::size_of::<LifecycleJournalSnapshot>() as u64,
+    ) {
+        return STATUS_STATE;
+    }
+
+    // SAFETY: both aligned extents are disjoint and remain live under caller contract.
+    unsafe {
+        let before = core::ptr::read(snapshot as *const LifecycleJournalSnapshot);
+        if r32(lifecycle + life::COMPLETED_MASK) != before.completed_mask
+            || r32(lifecycle + life::FLAGS) != before.flags
+            || r32(lifecycle + life::APIC_ID) != before.apic_id
+            || r32(lifecycle + life::RESERVED) != before.reserved
+            || r64(lifecycle + life::LAUNCH_GENERATION) != before.launch_generation
+            || r64(lifecycle + life::ROOT_PHYSICAL) != before.root_physical
+            || r64(lifecycle + life::STACK_PAGE_COUNT) != before.stack_page_count
+            || r64(lifecycle + life::CPU_LOCAL_PAGE_COUNT) != before.cpu_local_page_count
+            || r64(lifecycle + life::CPU_LOCAL_UNMAP_INDEX) != before.cpu_local_unmap_index
+            || r64(lifecycle + life::STACK_UNMAP_INDEX) != before.stack_unmap_index
+            || r32(lifecycle + life::LAST_STATUS) != before.last_status
+            || r32(lifecycle + life::LAST_ERROR) != before.last_error
+        {
+            return STATUS_STATE;
+        }
+    }
+    STATUS_OK
+}
+
 /// Apply the coordinator policy for one callback result.
 ///
 /// Postcondition and journal-immutability checks are performed by the caller
@@ -998,7 +1111,7 @@ unsafe fn teardown_checked(lifecycle: u64, context: u64) -> Result<(), u32> {
 
 #[cfg(not(test))]
 mod kernel {
-    use super::{advance, apply_callback_result, begin, begin_teardown, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor};
+    use super::{advance, apply_callback_result, begin, begin_teardown, capture_step_journal, verify_step_journal, validate_step_entry, validate_step_map_transaction, validate_step_space_cursor};
 
     /// Validate the active/destroyed paging-space identity and teardown cursor.
     ///
@@ -1048,6 +1161,32 @@ mod kernel {
     ) -> u32 {
         // SAFETY: helper validates both record addresses before reading fields.
         unsafe { validate_step_entry(lifecycle, context) }
+    }
+
+    /// Capture coordinator-owned lifecycle fields before callback invocation.
+    ///
+    /// # Safety
+    /// The lifecycle and snapshot records must remain live and writable.
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_capture_step_journal(
+        lifecycle: u64,
+        snapshot: u64,
+    ) -> u32 {
+        // SAFETY: helper validates the extents and disjointness.
+        unsafe { capture_step_journal(lifecycle, snapshot) }
+    }
+
+    /// Verify callback-side immutability of coordinator-owned lifecycle fields.
+    ///
+    /// # Safety
+    /// The lifecycle and snapshot records must remain live and readable.
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_verify_step_journal(
+        lifecycle: u64,
+        snapshot: u64,
+    ) -> u32 {
+        // SAFETY: helper validates the extents and disjointness.
+        unsafe { verify_step_journal(lifecycle, snapshot) }
     }
 
     /// Apply a completed lifecycle callback outcome after postcondition audits.
@@ -1216,6 +1355,71 @@ mod tests {
 
 
 
+
+
+    #[test]
+    fn lifecycle_journal_snapshot_captures_exact_fields_and_detects_mutation() {
+        let mut world = World::new();
+        set32(&mut world.context, CONTEXT_FLAGS, LIFE_FLAG_VALID);
+        assert_eq!(world.begin(), STATUS_OK);
+        let mut snapshot = LifecycleJournalSnapshot::default();
+        let life = addr(&world.lifecycle);
+        let snapshot_address = &mut snapshot as *mut LifecycleJournalSnapshot as u64;
+        assert_eq!(
+            unsafe { capture_step_journal(life, snapshot_address) },
+            STATUS_OK
+        );
+        assert_eq!(
+            unsafe { verify_step_journal(life, snapshot_address) },
+            STATUS_OK
+        );
+        assert_eq!(snapshot.completed_mask, 0);
+        assert_eq!(snapshot.flags, LIFE_FLAG_VALID);
+        assert_eq!(snapshot.apic_id, 3);
+        assert_eq!(snapshot.launch_generation, 9);
+        assert_eq!(snapshot.root_physical, ROOT);
+        assert_eq!(snapshot.stack_page_count, 2);
+        assert_eq!(snapshot.cpu_local_page_count, 2);
+
+        set32(&mut world.lifecycle, life::LAST_ERROR, 17);
+        assert_eq!(
+            unsafe { verify_step_journal(life, snapshot_address) },
+            STATUS_STATE
+        );
+        assert_eq!(
+            unsafe { capture_step_journal(life, snapshot_address) },
+            STATUS_OK
+        );
+        assert_eq!(
+            unsafe { verify_step_journal(life, snapshot_address) },
+            STATUS_OK
+        );
+        set64(&mut world.lifecycle, life::ROOT_PHYSICAL, ROOT + PAGE);
+        assert_eq!(
+            unsafe { verify_step_journal(life, snapshot_address) },
+            STATUS_STATE
+        );
+    }
+
+    #[test]
+    fn lifecycle_journal_snapshot_rejects_overlap_misalignment_and_overflow() {
+        let world = World::new();
+        let life = addr(&world.lifecycle);
+        assert_eq!(
+            unsafe { capture_step_journal(life, life) },
+            STATUS_STATE
+        );
+        assert_eq!(
+            unsafe { verify_step_journal(life, life) },
+            STATUS_STATE
+        );
+        assert_eq!(unsafe { capture_step_journal(17, 32) }, STATUS_INVALID);
+        assert_eq!(unsafe { verify_step_journal(17, 32) }, STATUS_INVALID);
+        assert_eq!(
+            unsafe { capture_step_journal(life, u64::MAX - 7) },
+            STATUS_INVALID
+        );
+    }
 
     #[test]
     fn callback_result_policy_preserves_success_retry_uncertain_and_fatal_states() {
