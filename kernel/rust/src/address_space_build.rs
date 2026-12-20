@@ -2086,6 +2086,7 @@ mod tests {
         wb_calls: u32,
         last_wb_base: u64,
         read_only_exec_address: Option<u64>,
+        read_only_nx_address: Option<u64>,
         space_pair_status: u32,
         live_rflags: u64,
         live_controls: TransitionControlRegisters,
@@ -2119,6 +2120,7 @@ mod tests {
                 wb_calls: 0,
                 last_wb_base: 0,
                 read_only_exec_address: None,
+                read_only_nx_address: None,
                 space_pair_status: 0,
                 live_rflags: 2,
                 live_controls: TransitionControlRegisters::default(),
@@ -2167,6 +2169,10 @@ mod tests {
             if self.read_only_exec_address == Some(virtual_address) {
                 result.effective_flags = PAGING_RESULT_PRESENT;
                 result.leaf_entry = 1;
+            }
+            if self.read_only_nx_address == Some(virtual_address) {
+                result.effective_flags = PAGING_RESULT_PRESENT | PAGING_RESULT_NO_EXECUTE;
+                result.leaf_entry = 1 | (1 << 63);
             }
             *out_result = result;
             0
@@ -2513,6 +2519,68 @@ mod tests {
         assert_eq!(platform.space_pair_calls, 1);
         assert!(platform.walk_calls >= 260);
         assert!(platform.wb_calls >= 260);
+
+        // Exercise the aggregate fault-path verifier against the same valid
+        // transition, CPU, descriptor, TSS and page-table fixture. Code ranges
+        // are read-only executable, text diagnostics are read-only NX, and
+        // mutable fault/serial state is writable NX.
+        platform.read_only_nx_address = Some(0xB000);
+        let bounds = FaultPathBounds {
+            isr_common: 0xA000,
+            isr_common_end: 0xA010,
+            kernel_exception_dispatch: 0xA000,
+            kernel_exception_dispatch_end: 0xA010,
+            arch_serial_write: 0xA000,
+            arch_serial_write_end: 0xA010,
+            exception_halt_message: 0xB000,
+            exception_halt_message_end: 0xB010,
+            exception_cs_diagnostic: 0xB000,
+            exception_cs_diagnostic_end: 0xB010,
+            nmi_exception_message: 0xB000,
+            nmi_exception_message_end: 0xB010,
+            mce_exception_message: 0xB000,
+            mce_exception_message_end: 0xB010,
+            double_fault_exception_message: 0xB000,
+            double_fault_exception_message_end: 0xB010,
+            double_fault_test_trigger: 0xA000,
+            double_fault_test_trigger_end: 0xA010,
+            fault_diagnostics_start: 0xC000,
+            fault_diagnostics_end: 0xC010,
+            serial_ready: 0xC000,
+            serial_ready_end: 0xC001,
+        };
+        let prior_walks = platform.walk_calls;
+        let prior_wb_checks = platform.wb_calls;
+        assert_eq!(
+            unsafe {
+                verify_fault_path_inner(
+                    &mut platform,
+                    context_address,
+                    state_address,
+                    bounds,
+                )
+            },
+            0
+        );
+        assert_eq!(stage(), 33);
+        assert!(platform.walk_calls >= prior_walks + 11);
+        assert!(platform.wb_calls >= prior_wb_checks + 11);
+
+        let invalid_bounds = FaultPathBounds {
+            serial_ready_end: bounds.serial_ready,
+            ..bounds
+        };
+        assert_eq!(
+            unsafe {
+                verify_fault_path_inner(
+                    &mut platform,
+                    context_address,
+                    state_address,
+                    invalid_bounds,
+                )
+            },
+            ADDRESS_SPACE_BUILD_ERROR_INPUT
+        );
 
         if let Some(gate) = idt.0.get_mut(3) {
             gate.attributes = BSP_IDT_USER_GATE_ATTR;
