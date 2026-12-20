@@ -133,6 +133,13 @@ EXTERN ext4_symlink_metadata_target_valid
 EXTERN ext4_user_find_row
 EXTERN ext4_user_inode_referenced
 EXTERN ext4_user_private_lookup
+EXTERN ext4_path_scratch
+EXTERN ext4_create_name
+EXTERN ext4_create_name_length
+EXTERN ext4_create_trailing
+EXTERN ext4_snapshot_unlink
+EXTERN ext4_snapshot_rmdir
+EXTERN ext4_snapshot_rename_find
 EXTERN ext4_materialize_row
 EXTERN ext4_user_materialize_row
 EXTERN ext4_user_resize_file
@@ -8584,173 +8591,7 @@ ext4_root_path_lookup:
     pop rbx
     ret
 
-; M405: RDI=parent row, RSI=target row, private basename already validated.
-; Delete only this directory entry. Preserve record length and node identity;
-; even a zero-link row is retained so pinned descriptions remain usable.
-ext4_snapshot_unlink:
-    cmp dword [rdi + EXT4_NODE.kind], 2
-    jne .notdir
-    cmp dword [rsi + EXT4_NODE.kind], 2
-    jne .file
-    cmp edx, 2
-    jne .isdir
-    jmp .check_links
-.file:
-    test edx, edx
-    jnz .notdir
-.check_links:
-    cmp dword [rsi + EXT4_NODE.nlink], 0
-    je .corrupt
-    cmp dword [rsi + EXT4_NODE.references], 0
-    je .corrupt
-    sub rsp, 8
-    call ext4_mutation_permission
-    add rsp, 8
-    test rax, rax
-    jnz .denied
-    ; Preserve the target while obtaining the parent's mutable backing.
-    push rdi
-    push rsi
-    sub rsp, 8
-    call ext4_user_materialize_row
-    add rsp, 8
-    pop rsi
-    pop rdi
-    test rax, rax
-    jnz .denied
-    mov r9, [rdi + EXT4_NODE.data]
-    mov r8d, [rdi + EXT4_NODE.size]
-    add r8, r9
-    lea r11, [rel ext4_create_name]
-    mov ecx, [rel ext4_create_name_length]
-.record:
-    cmp r9, r8
-    jae .missing
-    movzx r10d, word [r9 + 4]
-    mov eax, [rsi + EXT4_NODE.inode]
-    cmp [r9], eax
-    jne .next
-    movzx eax, byte [r9 + 6]
-    cmp eax, ecx
-    jne .next
-    xor eax, eax
-.compare:
-    cmp eax, ecx
-    je .remove
-    mov dl, [r11 + rax]
-    cmp dl, [r9 + rax + 8]
-    jne .next
-    inc eax
-    jmp .compare
-.next:
-    add r9, r10
-    jmp .record
-.remove:
-    mov dword [r9], 0
-    mov word [r9 + 6], 0
-    dec dword [rsi + EXT4_NODE.nlink]
-    dec dword [rsi + EXT4_NODE.references]
-    cmp dword [rsi + EXT4_NODE.kind], 2
-    jne .canonical
-    mov dword [rsi + EXT4_NODE.nlink], 0
-    dec dword [rdi + EXT4_NODE.nlink]
-.canonical:
-    cmp [rsi + EXT4_NODE.parent], rdi
-    jne .dirty
-    mov rax, r9
-    sub rax, [rdi + EXT4_NODE.data]
-    inc rax
-    cmp [rsi + EXT4_NODE.entry_cookie], rax
-    jne .dirty
-    mov qword [rsi + EXT4_NODE.entry_cookie], 0
-.dirty:
-    mov byte [rel kernel_user_snapshot_dirty], 1
-    ; Save the detached target across the parent timestamp update.
-    push rsi
-    call ext4_snapshot_touch_data_times
-    pop rdi
-    sub rsp, 8
-    call ext4_snapshot_touch_ctime
-    add rsp, 8
-    xor eax, eax
-    ret
-.notdir:
-    mov rax, -LINUX_ENOTDIR
-    ret
-.isdir:
-    mov rax, -LINUX_EISDIR
-    ret
-.corrupt:
-    mov rax, -LINUX_EIO
-    ret
-.missing:
-    mov rax, -LINUX_ENOENT
-.denied:
-    ret
-
-; Find the private basename's active directory record. Validate
-; the directory first. RAX=record, 0 on miss, or negative errno.
-ext4_snapshot_rename_find:
-    push r12
-    mov r12, rdi
-    cmp dword [r12 + EXT4_NODE.kind], 2
-    jne .notdir
-    cmp dword [r12 + EXT4_NODE.nlink], 0
-    je .detached
-    mov rdi, r12
-    call ext4_user_materialize_row
-    test rax, rax
-    jnz .done
-    mov rsi, r12
-    xor edi, edi
-    call ext4_validate_fd_directory
-    test eax, eax
-    jnz .corrupt
-    mov r8, [r12 + EXT4_NODE.data]
-    mov r9d, [r12 + EXT4_NODE.size]
-    add r9, r8
-    mov ecx, [rel ext4_create_name_length]
-    lea r11, [rel ext4_create_name]
-.record:
-    cmp r8, r9
-    jae .missing
-    cmp dword [r8], 0
-    je .next
-    movzx eax, byte [r8 + 6]
-    cmp eax, ecx
-    jne .next
-    xor eax, eax
-.compare:
-    cmp eax, ecx
-    je .found
-    mov dl, [r11 + rax]
-    cmp dl, [r8 + rax + 8]
-    jne .next
-    inc eax
-    jmp .compare
-.next:
-    movzx eax, word [r8 + 4]
-    add r8, rax
-    jmp .record
-.found:
-    mov rax, r8
-    jmp .done
-.missing:
-    xor eax, eax
-    jmp .done
-.notdir:
-    mov rax, -LINUX_ENOTDIR
-    jmp .done
-.detached:
-    mov rax, -LINUX_ENOENT
-    jmp .done
-.corrupt:
-    mov rax, -LINUX_EIO
-.done:
-    pop r12
-    ret
-
-; M414: insert an additional name for an existing non-directory inode.
+; Insert an additional name for an existing non-directory inode.
 ; RDI=source path, ESI=source dirfd, RDX=destination path, ECX=dest dirfd,
 ; R8D=AT_SYMLINK_FOLLOW|AT_EMPTY_PATH. No new inode or file backing.
 ext4_snapshot_link:
@@ -9362,111 +9203,6 @@ ext4_snapshot_rename:
 .dot:
     inc eax
 .not_dot:
-    ret
-
-; M407: resolve the private basename without following its final symlink,
-; require an empty directory, then detach its parent record. Node/backing
-; remain pinned for existing descriptions and cwd. RDI=parent.
-ext4_snapshot_rmdir:
-    push r12
-    push r13
-    push r14
-    sub rsp, 16
-    mov r12, rdi
-    cmp dword [r12 + EXT4_NODE.kind], 2
-    jne .notdir
-    lea rdx, [rel ext4_create_name]
-    cmp word [rdx], '.'
-    je .invalid
-    cmp word [rdx], '..'
-    jne .lookup
-    cmp byte [rdx + 2], 0
-    je .notempty
-.lookup:
-    mov rdi, r12
-    call ext4_user_materialize_row
-    test rax, rax
-    jnz .done
-    lea rdi, [rel ext4_namespace]
-    mov rsi, r12
-    lea rdx, [rel ext4_create_name]  ; materialization may clobber caller-saved RDX
-    xor ecx, ecx
-    lea r8, [rel ext4_path_scratch]
-    mov r9, rsp
-    call ext4_user_private_lookup
-    test eax, eax
-    jnz .lookup_error
-    mov r13, [rsp]
-    cmp dword [r13 + EXT4_NODE.kind], 2
-    jne .notdir
-    cmp dword [r13 + EXT4_NODE.inode], EXT4_ROOT_INODE
-    je .busy
-    cmp dword [r12 + EXT4_NODE.nlink], 0
-    je .corrupt
-    mov rdi, r12
-    mov rsi, r13
-    call ext4_mutation_permission
-    test rax, rax
-    jnz .done
-    mov rdi, r13
-    call ext4_user_materialize_row
-    test rax, rax
-    jnz .done
-    mov r8, [r13 + EXT4_NODE.data]
-    mov r9d, [r13 + EXT4_NODE.size]
-    add r9, r8
-.scan:
-    cmp r8, r9
-    jae .empty
-    movzx ecx, word [r8 + 4]
-    cmp ecx, 8
-    jb .corrupt
-    lea r10, [r8 + rcx]
-    cmp r10, r9
-    ja .corrupt
-    cmp dword [r8], 0
-    je .next
-    cmp byte [r8 + 6], 1
-    jne .dotdot
-    cmp byte [r8 + 8], '.'
-    je .next
-    jmp .notempty
-.dotdot:
-    cmp byte [r8 + 6], 2
-    jne .notempty
-    cmp word [r8 + 8], '..'
-    jne .notempty
-.next:
-    mov r8, r10
-    jmp .scan
-.empty:
-    mov rdi, r12
-    mov rsi, r13
-    mov edx, 2
-    call ext4_snapshot_unlink
-    jmp .done
-.lookup_error:
-    neg rax
-    jmp .done
-.notdir:
-    mov rax, -LINUX_ENOTDIR
-    jmp .done
-.invalid:
-    mov rax, -LINUX_EINVAL
-    jmp .done
-.notempty:
-    mov rax, -LINUX_ENOTEMPTY
-    jmp .done
-.busy:
-    mov rax, -LINUX_EBUSY
-    jmp .done
-.corrupt:
-    mov rax, -LINUX_EIO
-.done:
-    add rsp, 16
-    pop r14
-    pop r13
-    pop r12
     ret
 
 ; RDI=parent directory, ESI=creation mode, EDX=kind (1/2).
@@ -20183,15 +19919,6 @@ ext4_namespace:
     resb EXT4_NAMESPACE_size
 ext4_path_buffer:
     resb LINUX_PATH_MAX
-ext4_path_scratch:
-    resb 2 * LINUX_PATH_MAX
-ext4_create_name:
-    resb 256
-alignb 4
-ext4_create_name_length:
-    resd 1
-ext4_create_trailing:
-    resb 1
 ext4_symlink_target:
     resb LINUX_PATH_MAX
 alignb 4

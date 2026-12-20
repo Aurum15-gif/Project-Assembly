@@ -102,7 +102,7 @@ impl Arena {
 }
 
 #[cfg(not(test))]
-pub(super) use abi::{ext4_materialize_row, ext4_snapshot_resize, published_row};
+pub(super) use abi::{ext4_materialize_row, ext4_snapshot_resize, has_backing, published_row};
 
 #[cfg(not(test))]
 mod abi {
@@ -194,6 +194,22 @@ mod abi {
     pub(crate) unsafe fn published_row(row: u64) -> bool {
         // SAFETY: published() reads only the fixed header and checks the candidate address.
         unsafe { published(namespace(), row).is_some() }
+    }
+
+    /// Check that the whole reservation is inside the allocated part of
+    /// the arena and has no blocks marked for reuse.
+    ///
+    /// # Safety
+    /// The BSP owns the mount, row table, capacity table and allocation map.
+    pub(crate) unsafe fn has_backing(row: u64) -> bool {
+        let ns = namespace();
+        // SAFETY: published checks the candidate before any row access.
+        // No map or row borrow escapes the reservation check.
+        unsafe {
+            let Some(index) = published(ns, row) else { return false };
+            let Some(storage) = arena(ns) else { return false };
+            backing(storage, &*free_map(), row, index).is_some_and(|run| !run.is_empty())
+        }
     }
 
     /// Fill a pinned original using a private reservation. On error the

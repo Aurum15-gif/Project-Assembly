@@ -8,6 +8,8 @@ pub mod ext4_times;
 pub mod ext4_permissions;
 pub mod ext4_lookup;
 pub mod ext4_mount;
+#[cfg(not(test))]
+pub mod ext4_mutation;
 pub mod ext4_original;
 pub mod ext4_reference;
 pub mod ext4_rows;

@@ -642,21 +642,22 @@ stat reports the new size and logical block allocation. The superseded
 reservation is not reclaimed. Changes remain volatile, without on-disk
 allocation or checksum updates. Unlink and mkdir remain deferred.
 
-## M405 volatile file unlink
+## Volatile file unlink
 
 `unlink` and `unlinkat` with zero flags remove one non-directory name
-from the snapshot. Relative dirfd paths use the existing directory lookup.
-The final symlink is not followed (ordinary non-trailing-slash paths); an
-intermediate symlink is resolved normally. The actual parent and name
-identify the directory record, not the inode's canonical entry, so other
-hard links remain intact. Directory removal is deferred. The deleted
-record's inode and name/type fields are cleared while its record length
-and other directory cookies remain valid. Its space can be reused by
-creation. Link count and snapshot references decrement; an open regular
-file still pins its node and can read, write, truncate or report zero links
-via fstat. Recreating the name allocates a distinct node. Unlinked nodes and
-backing reservations are retained even after the last descriptor closes;
-there is no reclamation or disk writeback yet. AT_REMOVEDIR remains deferred.
+from the snapshot. The last component names the link itself. Intermediate
+symlinks are resolved normally. After checking write, search and sticky
+permissions, the mutation checks the complete parent allocation and record
+chain. Both inode and basename must match. A malformed chain, including
+a bad record after the match, leaves the directory untouched.
+
+Removal clears the record inode, name length and type. Its length and other
+directory cookies stay valid. The canonical cookie is cleared only when
+both parent and record offset match. Other links stay usable. Both link
+and reference counts decrease, and the parent and target receive their
+normal mutation timestamps. A pinned row and its bytes remain available
+through open descriptions after its last link disappears. Detached rows
+become eligible for reuse only after the last pin is gone.
 
 ## M406 volatile directory creation
 
@@ -674,20 +675,19 @@ returns ENOSPC without a partial creation. The 128-node and 4 MiB shared
 arena limits remain (M481 removes the separate 16-block directory limit). Special mode bits, permission
 checks, directory removal, reclamation and disk writeback remain deferred.
 
-## M407 volatile directory removal
+## Volatile directory removal
 
 `rmdir` and `unlinkat(AT_REMOVEDIR)` resolve the actual parent and final
 name, allowing trailing separators without following the final symlink.
-Only directories containing no live entries other than dot and dot-dot
-may be removed. Nonempty directories return ENOTEMPTY; the root returns
-EBUSY, dot EINVAL and dot-dot ENOTEMPTY. Successful removal clears the
-parent record without changing its length, decrements the parent's link
-count and sets the removed node's link count to zero. Existing directory
-descriptions retain their identity and metadata, and enumeration returns
-EOF. A detached working directory returns ENOENT from getcwd; creation
-inside a detached directory fails. The backing and node reservation remain
-retained; recreating the name allocates a distinct inode. Permission
-checks, reclamation and disk writeback remain deferred.
+After checking permissions, removal validates the target directory and
+requires every live name to be dot or dot-dot. Nonempty directories return
+ENOTEMPTY. The root returns EBUSY, dot EINVAL and dot-dot ENOTEMPTY.
+Successful removal clears the parent record without changing its length,
+decrements the parent's link count and sets the removed node's link count
+to zero. Existing directory descriptions retain their identity and metadata
+and enumeration returns EOF. A detached working directory returns ENOENT
+from getcwd. New children cannot be created in a detached directory.
+The snapshot retains pinned rows and backing after removal.
 
 ## M408 detached inode reuse
 

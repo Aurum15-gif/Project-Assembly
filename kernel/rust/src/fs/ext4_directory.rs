@@ -223,23 +223,33 @@ pub fn validate(cache: &[u8], block_size: u32, inode_count: u32, has_filetype: b
     }
 }
 
+/// A view into one validated in-memory directory. Offsets remain useful
+/// after a parent grows and its byte range moves within the snapshot.
+pub(super) struct Record<'a> {
+    pub(super) offset: usize,
+    pub(super) inode: u32,
+    pub(super) name: &'a [u8],
+}
+
+/// Walk a fully validated chain, including vacant records. Every access
+/// stays inside the current record and even a short chain terminates.
+pub(super) fn records(bytes: &[u8]) -> impl Iterator<Item = Record<'_>> {
+    let mut offset = 0usize;
+    core::iter::from_fn(move || {
+        let tail = bytes.get(offset..)?;
+        let length = usize::from(u16_at(tail, 4));
+        let entry = tail.get(..length)?;
+        let name = entry.get(8..8 + usize::from(*entry.get(6)?))?;
+        let record = Record { offset, inode: u32_at(entry, 0), name };
+        offset += length;
+        Some(record)
+    })
+}
+
 /// The inode of the first active record named `name` in an already
 /// validated directory block, if any.
 fn find_in_block(block: &[u8], name: &[u8]) -> Option<u32> {
-    let mut offset = 0usize;
-    while offset < block.len() {
-        let inode = u32_at(block, offset);
-        let name_length = usize::from(block.get(offset + 6).copied().unwrap_or(0));
-        if inode != 0 && name_length == name.len() && block.get(offset + 8..offset + 8 + name_length) == Some(name) {
-            return Some(inode);
-        }
-        let record_length = usize::from(u16_at(block, offset + 4));
-        if record_length == 0 {
-            return None;
-        }
-        offset += record_length;
-    }
-    None
+    records(block).find(|r| r.inode != 0 && r.name == name).map(|r| r.inode)
 }
 
 #[repr(C)]
