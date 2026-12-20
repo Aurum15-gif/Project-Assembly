@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Inject one QEMU NMI after kernel readiness and verify vector-2 fatal delivery."""
+"""Inject an NMI or machine check after kernel readiness and verify fatal delivery."""
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 import os
 from pathlib import Path
 import shutil
@@ -24,10 +25,23 @@ from qemu_boot_test import (
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BUILD_DIR = ROOT / "build"
-NMI_DELIVERY_MARKER = "Project Assembly: NMI vector 2 dispatched"
+
+@dataclass(frozen=True)
+class Fault:
+    name: str
+    vector: int
+    marker: str
+    command: str
 
 
-def build_nmi_qemu_command(
+NMI = Fault("nmi", 2, "Project Assembly: NMI vector 2 dispatched", "nmi")
+# CPU 0, bank 0, VAL|UC status, MCIP|RIPV MCG status, no address/misc.
+MCE = Fault("mce", 18, "Project Assembly: machine-check vector 18 dispatched",
+            "mce 0 0 0xa000000000000000 0x5 0 0")
+
+
+def build_delivery_command(
+    fault: Fault,
     qemu: str,
     esp: Path,
     ovmf_code: Path,
@@ -39,12 +53,12 @@ def build_nmi_qemu_command(
     command = build_qemu_command(qemu, esp, ovmf_code, ovmf_vars_copy, serial_log)
     monitor_index = command.index("-monitor")
     command[monitor_index + 1] = f"unix:{monitor_socket},server=on,wait=off"
-    command[command.index("-name") + 1] = "project-assembly-nmi-delivery-test"
+    command[command.index("-name") + 1] = f"project-assembly-{fault.name}-delivery-test"
     return command
 
 
-def validate_nmi_serial_output(output: str) -> tuple[bool, str]:
-    """Require READY, then vector-2 marker, then the common fatal halt marker."""
+def validate_delivery(fault: Fault, output: str) -> tuple[bool, str]:
+    """Require READY, the selected dispatch marker and the fatal halt in order."""
     ready_at = output.find(READY_MARKER)
     if ready_at < 0:
         missing = missing_exception_boot_progress(output)
@@ -58,15 +72,15 @@ def validate_nmi_serial_output(output: str) -> tuple[bool, str]:
     if missing:
         return False, "kernel READY marker preceded or omitted startup milestones: " + "; ".join(missing)
 
-    nmi_at = output.find(NMI_DELIVERY_MARKER, ready_end)
-    if nmi_at < 0:
-        return False, "no vector-2 NMI dispatch marker appeared after READY"
+    dispatch_at = output.find(fault.marker, ready_end)
+    if dispatch_at < 0:
+        return False, f"no vector-{fault.vector} {fault.name.upper()} dispatch marker appeared after READY"
 
-    fatal_positions = [output.find(marker, nmi_at + len(NMI_DELIVERY_MARKER)) for marker in FATAL_MARKERS]
+    fatal_positions = [output.find(marker, dispatch_at + len(fault.marker)) for marker in FATAL_MARKERS]
     fatal_positions = [position for position in fatal_positions if position >= 0]
     if not fatal_positions:
-        return False, "NMI vector-2 marker appeared without the common fatal halt marker"
-    return True, "QEMU NMI reached vector 2 after READY and entered the fatal halt path"
+        return False, f"{fault.name.upper()} vector-{fault.vector} marker appeared without the common fatal halt marker"
+    return True, f"QEMU {fault.name.upper()} reached vector {fault.vector} after READY and entered the fatal halt path"
 
 
 def _connect_monitor(path: Path, process: subprocess.Popen[bytes], timeout: float) -> socket.socket:
@@ -88,19 +102,20 @@ def _connect_monitor(path: Path, process: subprocess.Popen[bytes], timeout: floa
     raise RuntimeError(f"QEMU monitor socket did not become available: {last_error}")
 
 
-def run_nmi_delivery_test(
+def run_delivery_test(
+    fault: Fault,
     *,
     qemu: str = "qemu-system-x86_64",
     esp: Path = DEFAULT_BUILD_DIR / "esp",
     ovmf_code: Path | None = None,
     ovmf_vars: Path | None = None,
-    serial_log: Path = DEFAULT_BUILD_DIR / "nmi-test.serial.log",
-    stderr_log: Path = DEFAULT_BUILD_DIR / "nmi-test.qemu.stderr.log",
+    serial_log: Path,
+    stderr_log: Path,
     timeout_seconds: float = 90.0,
 ) -> tuple[bool, str]:
-    """Boot the ordinary image, inject an NMI on the default CPU, and inspect COM1."""
+    """Boot the ordinary image, inject the fault and inspect COM1."""
     if os.name != "posix" or not hasattr(socket, "AF_UNIX"):
-        return False, "NMI delivery smoke test requires a POSIX QEMU monitor Unix socket"
+        return False, f"{fault.name.upper()} delivery smoke test requires a POSIX QEMU monitor Unix socket"
     if timeout_seconds <= 0:
         return False, "timeout must be positive"
 
@@ -138,13 +153,14 @@ def run_nmi_delivery_test(
     process: subprocess.Popen[bytes] | None = None
     monitor: socket.socket | None = None
     try:
-        with tempfile.TemporaryDirectory(prefix="project-assembly-nmi-") as temporary:
+        with tempfile.TemporaryDirectory(prefix=f"project-assembly-{fault.name}-") as temporary:
             temp = Path(temporary)
             variables_copy = temp / "OVMF_VARS.fd"
             shutil.copyfile(variables, variables_copy)
             monitor_path = temp / "monitor.sock"
             prepare_nvme_image(serial_log.parent)
-            command = build_nmi_qemu_command(
+            command = build_delivery_command(
+                fault,
                 qemu_path, esp, code, variables_copy, serial_log, monitor_path
             )
             with stderr_log.open("wb") as stderr_stream:
@@ -159,7 +175,7 @@ def run_nmi_delivery_test(
                 while time.monotonic() < deadline:
                     output = _read_log(serial_log)
                     if any(marker in output for marker in FATAL_MARKERS):
-                        return False, "kernel faulted before the NMI injection"
+                        return False, f"kernel faulted before the {fault.name.upper()} injection"
                     if READY_MARKER in output:
                         ready_end = output.find(READY_MARKER) + len(READY_MARKER)
                         missing = missing_exception_boot_progress(output[:ready_end])
@@ -178,23 +194,23 @@ def run_nmi_delivery_test(
                     monitor.recv(4096)  # consume the HMP greeting/prompt
                 except socket.timeout:
                     pass
-                monitor.sendall(b"nmi\n")
+                monitor.sendall(fault.command.encode("ascii") + b"\n")
 
                 injection_deadline = min(deadline, time.monotonic() + 10.0)
                 while time.monotonic() < injection_deadline:
                     output = _read_log(serial_log)
-                    success, result = validate_nmi_serial_output(output)
-                    if NMI_DELIVERY_MARKER in output:
+                    success, result = validate_delivery(fault, output)
+                    if fault.marker in output:
                         if success:
                             if process.poll() is not None:
-                                return False, "QEMU exited after reporting NMI dispatch; fatal HLT loop did not remain active"
+                                return False, f"QEMU exited after reporting {fault.name.upper()} dispatch; fatal HLT loop did not remain active"
                             return True, result
                         if any(marker in output for marker in FATAL_MARKERS):
                             return False, result
                     if process.poll() is not None:
-                        return False, f"QEMU exited before NMI delivery completed (code {process.returncode})"
+                        return False, f"QEMU exited before {fault.name.upper()} delivery completed (code {process.returncode})"
                     time.sleep(0.05)
-                return False, "QEMU monitor accepted the NMI command but no vector-2 fatal-path serial markers appeared"
+                return False, f"QEMU monitor accepted the {fault.name.upper()} command but no vector-{fault.vector} fatal-path serial markers appeared"
     except (OSError, RuntimeError) as exc:
         return False, str(exc)
     finally:
@@ -206,15 +222,20 @@ def run_nmi_delivery_test(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--fault", choices=("nmi", "mce"), default="nmi")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--timeout", type=float, default=90.0)
     parser.add_argument("--esp", type=Path, default=DEFAULT_BUILD_DIR / "esp")
     parser.add_argument("--ovmf-code", type=Path, default=None)
     parser.add_argument("--ovmf-vars", type=Path, default=None)
-    parser.add_argument("--serial-log", type=Path, default=DEFAULT_BUILD_DIR / "nmi-test.serial.log")
-    parser.add_argument("--stderr-log", type=Path, default=DEFAULT_BUILD_DIR / "nmi-test.qemu.stderr.log")
+    parser.add_argument("--serial-log", type=Path)
+    parser.add_argument("--stderr-log", type=Path)
     args = parser.parse_args()
-    passed, detail = run_nmi_delivery_test(
+    fault = MCE if args.fault == "mce" else NMI
+    args.serial_log = args.serial_log or DEFAULT_BUILD_DIR / f"{fault.name}-test.serial.log"
+    args.stderr_log = args.stderr_log or DEFAULT_BUILD_DIR / f"{fault.name}-test.qemu.stderr.log"
+    passed, detail = run_delivery_test(
+        fault,
         qemu=args.qemu,
         esp=args.esp,
         ovmf_code=args.ovmf_code,
@@ -223,7 +244,7 @@ def main() -> int:
         stderr_log=args.stderr_log,
         timeout_seconds=args.timeout,
     )
-    print(f"NMI delivery test: {'PASS' if passed else 'FAIL'} — {detail}")
+    print(f"{fault.name.upper()} delivery test: {'PASS' if passed else 'FAIL'} — {detail}")
     print(f"Serial log: {args.serial_log}")
     print(f"QEMU stderr: {args.stderr_log}")
     return 0 if passed else 1

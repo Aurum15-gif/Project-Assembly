@@ -230,7 +230,7 @@ normal kernel startup is unchanged.
 ## QEMU machine-check delivery smoke test — Milestone 154
 
 M154 adds a vector-18-specific diagnostic emitted only when the saved exception
-vector equals 18. A separate tools/qemu_mce_delivery_test.py boot uses a
+vector equals 18. A separate boot with `tools/qemu_fault_delivery_test.py --fault mce` uses a
 private QEMU HMP Unix monitor and injects one uncorrected machine-check event
 into CPU 0, bank 0 after the ordinary startup sequence reaches READY. The test
 requires the vector-18 marker followed by the common fatal halt marker and

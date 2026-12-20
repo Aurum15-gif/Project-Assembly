@@ -15,8 +15,7 @@ from typing import Mapping
 
 from ovmf_firmware import resolve_ovmf_pair
 from qemu_boot_test import _read_log, classify_serial_output
-from qemu_fault_delivery_test import validate_nmi_serial_output
-from qemu_mce_delivery_test import validate_mce_serial_output
+from qemu_fault_delivery_test import MCE, NMI, validate_delivery
 from qemu_double_fault_delivery_test import validate_double_fault_serial_output
 from qemu_user_write_return_test import validate_user_write_return_failure_output
 from qemu_user_exit_status_test import validate_user_exit_status_failure_output
@@ -177,7 +176,7 @@ def collect_report(
         nmi_serial_output = nmi_serial_path.read_bytes().decode("utf-8", errors="replace")
     except OSError:
         nmi_serial_output = ""
-    nmi_output_valid, nmi_detail = validate_nmi_serial_output(nmi_serial_output)
+    nmi_output_valid, nmi_detail = validate_delivery(NMI, nmi_serial_output)
     nmi_delivery_verified = steps["qemu_nmi_test"] == "success" and nmi_output_valid
 
     mce_serial_path = build_dir / "mce-test.serial.log"
@@ -185,7 +184,7 @@ def collect_report(
         mce_serial_output = mce_serial_path.read_bytes().decode("utf-8", errors="replace")
     except OSError:
         mce_serial_output = ""
-    mce_output_valid, mce_detail = validate_mce_serial_output(mce_serial_output)
+    mce_output_valid, mce_detail = validate_delivery(MCE, mce_serial_output)
     mce_delivery_verified = steps["qemu_mce_test"] == "success" and mce_output_valid
 
     double_fault_serial_path = build_dir / "double-fault-test.serial.log"

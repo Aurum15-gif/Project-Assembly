@@ -193,7 +193,7 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         mce_step = self.source.split("      - name: Inject machine check after readiness and verify fatal vector-18 delivery", 1)[1].split("      - name:", 1)[0]
         self.assertIn("id: qemu-mce-test", mce_step)
         self.assertIn("steps.qemu-boot.outcome == 'success'", mce_step)
-        self.assertIn("python3 tools/qemu_mce_delivery_test.py --timeout 90", mce_step)
+        self.assertIn("python3 tools/qemu_fault_delivery_test.py --fault mce --timeout 90", mce_step)
         self.assertIn("continue-on-error: true", mce_step)
 
     def test_debian_stage7_diagnostic_uses_guarded_fixture_bootstrap(self) -> None:
