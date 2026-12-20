@@ -64,7 +64,7 @@ pub trait Platform {
     fn copy_block(&mut self, callback: u64, inode: u64, block: u32, page: u64) -> u32;
     /// `ext4_validate_directory` over one block.
     fn validate(&mut self, page: u64, block_size: u32, inode_count: u32, has_filetype: u32, cookie: u64) -> u32;
-    /// The shared 4 KiB `ext4_range_scratch` page.
+    /// The shared 4 KiB original-data scratch page.
     fn scratch(&mut self) -> u64;
     /// `ext4_directory_stream_lookup(RDI=inode record, RSI=name, EDX=length,
     /// RCX=EXT4_DIRECTORY_STREAM*) -> RAX=inode|0|negative`.
