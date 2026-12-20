@@ -73,6 +73,7 @@ EXTERN ext4_cached_read_block
 EXTERN ext4_read_cache_tags
 EXTERN nvme_submit_and_poll
 EXTERN nvme_io_write_lba_fua
+EXTERN kernel_init_parse_script
 EXTERN kernel_random_qword
 EXTERN kernel_user_fd_state
 EXTERN kernel_user_fd_store
@@ -11362,151 +11363,10 @@ kernel_user_process_reset:
     ret
 
 
-; M472: the #! line of an interpreter script, parsed as Linux's binfmt_script
-; parses it. RDI = the file's snapshot row. Its first 256 bytes, zero-padded,
-; are copied to kernel_init_script, where the interpreter path and the
-; optional argument (the rest of the line, trailing blanks removed, as one
-; argument) become NUL-terminated strings. Returns EAX = 0 with
-; kernel_init_interp_name = 0 when the file does not start with "#!"; EAX = 0
-; with the name set, and kernel_init_interp_arg set or 0, for a script; or
-; EAX = LINUX_ENOEXEC when the line names no interpreter or the name may be
-; truncated. Clobbers RCX, RDX, RSI, RDI and R8-R11.
-kernel_init_parse_script:
-    xor eax, eax
-    mov [rel kernel_init_interp_name], rax
-    mov [rel kernel_init_interp_arg], rax
-    mov ecx, [rdi + EXT4_NODE.size]
-    cmp ecx, 2
-    jb .script_done
-    mov rsi, [rdi + EXT4_NODE.data]
-    cmp word [rsi], 0x2123              ; "#!"
-    jne .script_done
-    cmp ecx, LINUX_BINPRM_BUF_SIZE
-    jbe .script_copy
-    mov ecx, LINUX_BINPRM_BUF_SIZE
-.script_copy:
-    mov edx, ecx
-    lea r8, [rel kernel_init_script]
-    mov rdi, r8
-    mov ecx, LINUX_BINPRM_BUF_SIZE / 8
-    cld
-    rep stosq
-    mov rdi, r8
-    mov ecx, edx
-    rep movsb
-
-    ; R10 = the line end: the first newline before any NUL. Without one, the
-    ; first word after "#!" must end in a blank or NUL inside the buffer (an
-    ; interpreter path is never truncated), and the line ends at its last byte.
-    xor r10d, r10d
-.script_find_newline:
-    movzx eax, byte [r8 + r10]
-    test eax, eax
-    jz .script_no_newline
-    cmp eax, 10
-    je .script_trim
-    inc r10d
-    cmp r10d, LINUX_BINPRM_BUF_SIZE
-    jb .script_find_newline
-.script_no_newline:
-    mov r10d, 2
-.script_skip_lead:
-    cmp r10d, LINUX_BINPRM_BUF_SIZE - 1
-    ja .script_enoexec
-    movzx eax, byte [r8 + r10]
-    cmp eax, ' '
-    je .script_skip_lead_next
-    cmp eax, 9
-    jne .script_find_terminator
-.script_skip_lead_next:
-    inc r10d
-    jmp .script_skip_lead
-.script_find_terminator:
-    cmp r10d, LINUX_BINPRM_BUF_SIZE - 1
-    ja .script_enoexec
-    movzx eax, byte [r8 + r10]
-    test eax, eax
-    jz .script_whole_buffer
-    cmp eax, ' '
-    je .script_whole_buffer
-    cmp eax, 9
-    je .script_whole_buffer
-    inc r10d
-    jmp .script_find_terminator
-.script_whole_buffer:
-    mov r10d, LINUX_BINPRM_BUF_SIZE - 1
-
-    ; Drop blanks before the line end; the "!" at index 1 stops the scan.
-.script_trim:
-    movzx eax, byte [r8 + r10 - 1]
-    cmp eax, ' '
-    je .script_trim_next
-    cmp eax, 9
-    jne .script_name
-.script_trim_next:
-    dec r10d
-    jmp .script_trim
-
-    ; R9 = the interpreter name: the first non-blank after "#!", which must
-    ; come before the line end.
-.script_name:
-    mov r9d, 2
-.script_name_scan:
-    cmp r9d, r10d
-    jae .script_enoexec
-    movzx eax, byte [r8 + r9]
-    cmp eax, ' '
-    je .script_name_next
-    cmp eax, 9
-    jne .script_separator
-.script_name_next:
-    inc r9d
-    jmp .script_name_scan
-
-    ; R11 = the first blank or NUL from the name through the line end. A
-    ; blank there starts the optional argument at the next non-blank.
-.script_separator:
-    mov r11d, r9d
-.script_separator_scan:
-    cmp r11d, r10d
-    ja .script_terminate
-    movzx eax, byte [r8 + r11]
-    test eax, eax
-    jz .script_terminate
-    cmp eax, ' '
-    je .script_argument
-    cmp eax, 9
-    je .script_argument
-    inc r11d
-    jmp .script_separator_scan
-.script_argument:
-    mov ecx, r11d
-.script_argument_scan:
-    cmp ecx, r10d
-    ja .script_terminate
-    movzx eax, byte [r8 + rcx]
-    cmp eax, ' '
-    je .script_argument_next
-    cmp eax, 9
-    jne .script_have_argument
-.script_argument_next:
-    inc ecx
-    jmp .script_argument_scan
-.script_have_argument:
-    mov byte [r8 + r11], 0
-    lea rax, [r8 + rcx]
-    mov [rel kernel_init_interp_arg], rax
-.script_terminate:
-    mov byte [r8 + r10], 0
-    lea rax, [r8 + r9]
-    mov [rel kernel_init_interp_name], rax
-    xor eax, eax
-.script_done:
-    ret
-.script_enoexec:
-    mov eax, LINUX_ENOEXEC
-    ret
-
+; Start /init from the ext4 snapshot as a new process, using the Linux
+; interpreter argv convention for a validated #! script. Its PT_LOADs are
+; followed by stack, brk-heap and mmap reserves. Returns EAX = 0 after /init
+; exits (status in RDX), 1 when /init is absent, otherwise stage << 8 | status.
 ; M470: once the CPL3 smoke has exited, and while the BSP is the only online
 ; CPU, start /init from the ext4 snapshot as a new process, as Linux does
 ; for an initramfs: argv {"/init"}, envp {"HOME=/", "TERM=linux"}, root
@@ -21548,9 +21408,15 @@ kernel_user_process_state_end:
 ; M470: /init's argv, envp, layout and Linux entry-stack inputs.
 alignb 8
 kernel_init_argv: resq 3        ; M472: interpreter, argument, "/init"
-kernel_init_interp_name: resq 1
-kernel_init_interp_arg: resq 1
-kernel_init_script: resb LINUX_BINPRM_BUF_SIZE
+global kernel_init_interp_name
+kernel_init_interp_name:
+    resq 1
+global kernel_init_interp_arg
+kernel_init_interp_arg:
+    resq 1
+global kernel_init_script
+kernel_init_script:
+    resb LINUX_BINPRM_BUF_SIZE
 kernel_init_envp: resq 3
 kernel_init_layout: resb ELF64_PROCESS_LAYOUT_size
 alignb 8
