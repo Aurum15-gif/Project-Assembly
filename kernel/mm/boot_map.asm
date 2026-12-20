@@ -61,6 +61,7 @@ EXTERN boot_map_plan_clear_outputs
 EXTERN boot_map_plan_validate_target
 EXTERN boot_map_emit_ap_trampoline
 EXTERN boot_map_emit_acpi_ranges
+EXTERN boot_map_emit_framebuffer
 
 EXTERN boot_map_require_wb
 
@@ -567,56 +568,10 @@ boot_map_plan_build:
 
 .plan_framebuffer:
     mov dword [rel boot_map_plan_failure_stage], 8
-    ; GOP framebuffer is MMIO, never mapped WB. PAT entry three must be UC and
-    ; the descriptor must identify EFI_MEMORY_MAPPED_IO specifically.
-    mov r12, [rbx + BOOT_MAP_CONTEXT.boot_info]
-    mov rsi, [r12 + BI_FRAMEBUFFER_BASE]
-    mov rdx, [r12 + BI_FRAMEBUFFER_SIZE]
-    test rsi, rsi
-    jz .plan_descriptor
-    test rdx, rdx
-    jz .plan_descriptor
-    mov rax, rsi
-    and rax, -4096
-    mov [rsp + 16], rax
-    add rsi, rdx
-    jc .plan_overflow
-    add rsi, 4095
-    jc .plan_overflow
-    and rsi, -4096
-    mov rdx, [rsp + 16]
-    mov rcx, rsi
-    sub rcx, rdx
-    mov [rsp + 24], rcx
-    mov rdi, [rbx + BOOT_MAP_CONTEXT.memory_map_info]
-    mov rsi, rdx
-    mov rdx, rcx
-    mov ecx, EFI_MEMORY_MAPPED_IO
-    call boot_map_descriptor_find
-    test rax, rax
-    jnz .plan_framebuffer_descriptor_valid
-    ; GOP itself is the firmware-provided authority for this hardware frame
-    ; buffer. UEFI permits an OS loader to use a physical range not described
-    ; by GetMemoryMap at its discretion. Accept that case only when the complete
-    ; typed inventory proves no descriptor of any type overlaps the interval.
-    ; Any partial/other-type overlap remains a hard descriptor failure.
-    cmp dword [rel boot_map_descriptor_diag_overlap_count], 0
-    jne .plan_descriptor
-    mov dword [rsp + 36], 1
-.plan_framebuffer_descriptor_valid:
-    ; PAT index 3 = PWT|PCD|PAT=0. Capture already validated all PAT types.
-    mov rax, [rbx + BOOT_MAP_CONTEXT.cache_policy_info]
-    mov rax, [rax + CACHE_POLICY_INFO.pat_msr]
-    shr rax, 24
-    and eax, 0xFF
-    cmp eax, CACHE_TYPE_UC
-    jne .plan_cache
+    ; Rust validates the GOP MMIO interval and emits the UC framebuffer mapping.
+    lea rsi, [rsp + 36]
     mov rdi, rbx
-    mov rsi, [rsp + 16]
-    mov rdx, [rsp + 24]
-    mov ecx, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD)
-    mov r8d, BOOT_MAP_OWNER_FRAMEBUFFER
-    call boot_map_emit_range
+    call boot_map_emit_framebuffer
     test eax, eax
     jnz .plan_helper_error
 
