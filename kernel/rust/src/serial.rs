@@ -151,7 +151,7 @@ pub(crate) mod hardware {
     unsafe extern "sysv64" fn kernel_halt_body() -> ! {
         // SAFETY: static, NUL-terminated fatal diagnostic; interrupts stay disabled.
         unsafe {
-            arch_serial_write(b"Project Assembly: kernel halted during startup\\r\\n\\0".as_ptr());
+            arch_serial_write(b"Project Assembly: kernel halted during startup\r\n\0".as_ptr());
         }
         loop {
             // SAFETY: a terminal idle loop after disabling maskable interrupts.
