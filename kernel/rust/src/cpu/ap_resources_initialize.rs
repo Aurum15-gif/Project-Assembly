@@ -314,6 +314,102 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_verify_alias_extent(
 const STATUS_OK: u32 = 0;
 const STATUS_INVALID: u32 = 1;
 const STATUS_STATE: u32 = 2;
+
+/// Validate the caller-provided BSP stack interval and the initializer's
+/// complete live frame against the active paging mode.
+///
+/// Returns the original initializer diagnostic stage for each failing gate:
+/// geometry/frame containment (59), base canonicality (60), end canonicality
+/// (61), or canonical-half mismatch (62).
+pub fn validate_caller_stack_extent(
+    stack_base: u64,
+    stack_bytes: u64,
+    current_rsp: u64,
+    frame_bytes: u64,
+    virtual_address_bits: u32,
+) -> (u32, u32) {
+    if stack_base == 0
+        || stack_base & 15 != 0
+        || stack_bytes < 4 * PAGE_SIZE
+        || stack_bytes > u64::from(u32::MAX)
+        || stack_bytes & 15 != 0
+        || frame_bytes == 0
+        || (virtual_address_bits != 48 && virtual_address_bits != 57)
+    {
+        return (STATUS_INVALID, 59);
+    }
+
+    let Some(stack_end) = stack_base.checked_add(stack_bytes) else {
+        return (STATUS_INVALID, 59);
+    };
+    let Some(frame_start) = current_rsp.checked_sub(PAGE_SIZE) else {
+        return (STATUS_INVALID, 59);
+    };
+    let Some(frame_end) = current_rsp.checked_add(frame_bytes) else {
+        return (STATUS_INVALID, 59);
+    };
+    if stack_end <= stack_base || frame_start < stack_base || frame_end > stack_end {
+        return (STATUS_INVALID, 59);
+    }
+
+    let end_last = stack_end - 1;
+    if !canonical_stack_address(stack_base, virtual_address_bits) {
+        return (STATUS_INVALID, 60);
+    }
+    if !canonical_stack_address(end_last, virtual_address_bits) {
+        return (STATUS_INVALID, 61);
+    }
+
+    let sign_shift = virtual_address_bits - 1;
+    if ((stack_base >> sign_shift) & 1) != ((end_last >> sign_shift) & 1) {
+        return (STATUS_INVALID, 62);
+    }
+
+    (STATUS_OK, 62)
+}
+
+fn canonical_stack_address(address: u64, bits: u32) -> bool {
+    if bits != 48 && bits != 57 {
+        return false;
+    }
+    let sign = (address >> (bits - 1)) & 1;
+    let high = address >> bits;
+    if sign == 0 {
+        high == 0
+    } else {
+        high == (u64::MAX >> bits)
+    }
+}
+
+#[cfg(not(test))]
+#[no_mangle]
+pub extern "sysv64" fn ap_trampoline_resources_init_validate_caller_stack(
+    stack_base: u64,
+    stack_bytes: u64,
+    current_rsp: u64,
+    frame_bytes: u64,
+    virtual_address_bits: u32,
+) -> u32 {
+    let (status, diagnostic_stage) = validate_caller_stack_extent(
+        stack_base,
+        stack_bytes,
+        current_rsp,
+        frame_bytes,
+        virtual_address_bits,
+    );
+    // Preserve the assembly initializer's stage-specific failure diagnostics
+    // without creating a writable-data GOT relocation for NASM-owned storage.
+    unsafe {
+        core::arch::asm!(
+            "mov dword ptr [rip + {cell}], {value:e}",
+            cell = sym ap_trampoline_resources_init_debug_stage,
+            value = in(reg) diagnostic_stage,
+            options(nostack, preserves_flags),
+        );
+    }
+    status
+}
+
 const MIN_STACK_BYTES: u64 = 4096;
 const MAX_STACK_BYTES: u64 = 65536;
 const MAX_CPU_LOCAL_BYTES: u64 = 16384;
@@ -1838,6 +1934,85 @@ mod tests {
             self.last_page_size = result.page_size;
             self.last_leaf_entry = result.leaf_entry;
         }
+    }
+
+
+    #[test]
+    fn caller_stack_extent_accepts_canonical_lower_and_upper_half_ranges() {
+        let lower = validate_caller_stack_extent(
+            0x0000_1000_0000_0000,
+            0x4000,
+            0x0000_1000_0000_3000,
+            0x500,
+            48,
+        );
+        assert_eq!(lower, (STATUS_OK, 62));
+
+        let upper = validate_caller_stack_extent(
+            0xFFFF_9000_0000_0000,
+            0x4000,
+            0xFFFF_9000_0000_3000,
+            0x500,
+            48,
+        );
+        assert_eq!(upper, (STATUS_OK, 62));
+
+        let five_level = validate_caller_stack_extent(
+            0xFF00_0000_0000_0000,
+            0x4000,
+            0xFF00_0000_0000_3000,
+            0x500,
+            57,
+        );
+        assert_eq!(five_level, (STATUS_OK, 62));
+    }
+
+    #[test]
+    fn caller_stack_extent_rejects_bad_geometry_and_frame_containment() {
+        let valid_base = 0xFFFF_9000_0000_0000;
+        let valid_rsp = valid_base + 0x3000;
+        for (base, bytes, rsp, frame, bits) in [
+            (0, 0x4000, valid_rsp, 0x500, 48),
+            (valid_base + 1, 0x4000, valid_rsp, 0x500, 48),
+            (valid_base, 3 * PAGE_SIZE, valid_rsp, 0x500, 48),
+            (valid_base, u64::from(u32::MAX) + 1, valid_rsp, 0x500, 48),
+            (valid_base, 0x4001, valid_rsp, 0x500, 48),
+            (u64::MAX - 0x1FFF, 0x4000, valid_rsp, 0x500, 48),
+            (valid_base, 0x4000, 0, 0x500, 48),
+            (valid_base, 0x4000, valid_base + 0x800, 0x500, 48),
+            (valid_base, 0x4000, valid_rsp, 0x2000, 48),
+            (valid_base, 0x4000, valid_rsp, 0, 48),
+            (valid_base, 0x4000, valid_rsp, 0x500, 56),
+        ] {
+            assert_eq!(
+                validate_caller_stack_extent(base, bytes, rsp, frame, bits).0,
+                STATUS_INVALID
+            );
+        }
+    }
+
+    #[test]
+    fn caller_stack_extent_reports_noncanonical_start_and_end_stages() {
+        assert_eq!(
+            validate_caller_stack_extent(
+                0x0000_8000_0000_0000,
+                0x4000,
+                0x0000_8000_0000_3000,
+                0x500,
+                48,
+            ),
+            (STATUS_INVALID, 60)
+        );
+        assert_eq!(
+            validate_caller_stack_extent(
+                0x0000_7FFF_FFFF_F000,
+                0x4000,
+                0x0000_7FFF_FFFF_F800,
+                0x100,
+                48,
+            ),
+            (STATUS_INVALID, 61)
+        );
     }
 
     #[test]

@@ -54,6 +54,7 @@ EXTERN paging_space_validate_pair
 EXTERN paging_space_validate_ledger
 EXTERN paging_space_ranges_disjoint
 EXTERN ap_trampoline_resources_init_verify_alias_extent
+EXTERN ap_trampoline_resources_init_validate_caller_stack
 EXTERN ap_trampoline_resources_lifecycle_validate_dispatch_adapter
 EXTERN ap_trampoline_resources_lifecycle_verify_map_completion_pages
 EXTERN ap_trampoline_resources_lifecycle_invoke_launch_state_proof
@@ -375,37 +376,12 @@ ap_trampoline_resources_initialize:
     jnz .init_invalid
     mov [rsp + RI_LOCAL_LOCAL_ALIAS], rax
     mov rax, [r13 + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.bsp_stack_base]
-    test rax, rax
-    jz .init_invalid
-    test rax, 15
-    jnz .init_invalid
     mov [rsp + RI_LOCAL_CALL_STACK_BASE], rax
     mov rdx, [r13 + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.bsp_stack_bytes]
-    cmp rdx, (4 * PAGE_ALLOCATOR_PAGE_SIZE)
-    jb .init_invalid
-    ; Compare to a zero-extended 32-bit ceiling, not a sign-extended imm32.
-    mov r11d, 0xFFFFFFFF
-    cmp rdx, r11
-    ja .init_invalid
-    test rdx, 15
-    jnz .init_invalid
     mov [rsp + RI_LOCAL_CALL_STACK_BYTES], rdx
     add rax, rdx
     jc .init_invalid
     mov [rsp + RI_LOCAL_CALL_STACK_END], rax
-    ; The whole frame, saved registers, return address, and current RSP must
-    ; fit inside the declared stack region. Helper call frames grow downward
-    ; within this same interval and are protected from alias zeroing as a whole.
-    mov rax, rsp
-    sub rax, PAGE_ALLOCATOR_PAGE_SIZE
-    jc .init_invalid
-    cmp rax, [rsp + RI_LOCAL_CALL_STACK_BASE]
-    jb .init_invalid
-    mov rdx, rsp
-    add rdx, (RI_LOCAL_FRAME_SIZE + 56)
-    jc .init_invalid
-    cmp rdx, [rsp + RI_LOCAL_CALL_STACK_END]
-    ja .init_invalid
     RI_REQUIRE_DISJOINT r13, AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_size, [rsp + RI_LOCAL_CALL_STACK_BASE], [rsp + RI_LOCAL_CALL_STACK_BYTES], .init_invalid
     mov dword [rel ap_trampoline_resources_init_debug_stage], 10
 
@@ -609,36 +585,16 @@ ap_trampoline_resources_initialize:
     mov dword [rel ap_trampoline_resources_init_debug_stage], 58
     RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, [rsp + RI_LOCAL_CALL_STACK_BASE], [rsp + RI_LOCAL_CALL_STACK_BYTES], .init_invalid
     mov dword [rel ap_trampoline_resources_init_debug_stage], 59
-    ; The declared call-stack endpoints must be canonical and remain in one
-    ; canonical half under the target's current paging mode.
+    ; Rust validates size, frame containment, canonical endpoints and half.
     mov rdi, [rsp + RI_LOCAL_CALL_STACK_BASE]
-    mov rsi, [rsp + RI_LOCAL_ORIGINAL_ACTIVE]
-    mov esi, [rsi + PAGING_INFO.virtual_address_bits]
-    call ap_trampoline_validate_canonical
+    mov rsi, [rsp + RI_LOCAL_CALL_STACK_BYTES]
+    mov rdx, rsp
+    mov rcx, (RI_LOCAL_FRAME_SIZE + 56)
+    mov rax, [rsp + RI_LOCAL_ORIGINAL_ACTIVE]
+    mov r8d, [rax + PAGING_INFO.virtual_address_bits]
+    call ap_trampoline_resources_init_validate_caller_stack
     test eax, eax
-    jz .init_invalid
-    mov dword [rel ap_trampoline_resources_init_debug_stage], 60
-    mov rdi, [rsp + RI_LOCAL_CALL_STACK_END]
-    dec rdi
-    mov rsi, [rsp + RI_LOCAL_ORIGINAL_ACTIVE]
-    mov esi, [rsi + PAGING_INFO.virtual_address_bits]
-    call ap_trampoline_validate_canonical
-    test eax, eax
-    jz .init_invalid
-    mov dword [rel ap_trampoline_resources_init_debug_stage], 61
-    mov rdx, [rsp + RI_LOCAL_ORIGINAL_ACTIVE]
-    mov ecx, [rdx + PAGING_INFO.virtual_address_bits]
-    dec ecx
-    mov rax, [rsp + RI_LOCAL_CALL_STACK_BASE]
-    shr rax, cl
-    and eax, 1
-    mov rdx, [rsp + RI_LOCAL_CALL_STACK_END]
-    dec rdx
-    shr rdx, cl
-    and edx, 1
-    cmp eax, edx
-    jne .init_invalid
-    mov dword [rel ap_trampoline_resources_init_debug_stage], 62
+    jnz .init_invalid
     mov rdx, [rsp + RI_LOCAL_SPACE_CONTEXT]
     mov rax, [rdx + PAGING_SPACE_CONTEXT.table_resolver]
     cmp rax, [rsp + RI_LOCAL_RESOLVER]
