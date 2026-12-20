@@ -639,6 +639,10 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn('"and rsp, -16"', halt_entry)
         self.assertIn('"call {body}"', halt_entry)
         self.assertIn("arch_serial_write", halt_body)
+        self.assertIn(
+            r'arch_serial_write(b"Project Assembly: kernel halted during startup\\r\\n\\0".as_ptr());',
+            SERIAL_RUST,
+        )
         self.assertIn('"hlt"', halt_body)
         self.assertNotIn("serial_kernel_halt:", SOURCE)
 
