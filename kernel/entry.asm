@@ -21252,7 +21252,8 @@ kernel_user_termios_set: resb 1
 kernel_user_winsize_set: resb 1
 kernel_user_utsname_set: resb 1
 kernel_user_cad_enabled: resb 1
-kernel_user_snapshot_dirty: resb 1 ; 0 clean, 1 unsupported, 2 file data only
+kernel_user_snapshot_dirty:
+    resb 1 ; 0 clean, 1 unsupported, 2 file data only
 ext4_writeback_failed: resb 1
 alignb 8
 kernel_user_termios: resb LINUX_TERMIOS_SIZE
