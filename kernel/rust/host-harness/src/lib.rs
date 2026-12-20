@@ -17,6 +17,9 @@ pub mod allocator_init;
 #[path = "../../src/mm/allocator_owner_validation.rs"]
 pub mod allocator_owner_validation;
 
+#[path = "../../src/mm/allocator_mapping.rs"]
+pub mod allocator_mapping;
+
 #[path = "../../src/mm/page_access.rs"]
 pub mod page_access;
 
@@ -252,5 +255,31 @@ pub extern "sysv64" fn paging_alias_manifest_find(_page: u64) -> HostApertureMan
                 core::ptr::addr_of!(paging_aperture_host_manifest_find_slot)
             ),
         }
+    }
+}
+
+
+// Host fixture for the Rust one-page direct-alias adapter.
+#[no_mangle]
+pub static mut page_allocator_host_direct_alias_result: u64 = 0;
+#[no_mangle]
+pub static mut page_allocator_host_direct_alias_page: u64 = 0;
+#[no_mangle]
+pub static mut page_allocator_host_direct_alias_count: u64 = 0;
+#[no_mangle]
+pub static mut page_allocator_host_direct_alias_context: u64 = 0;
+
+#[no_mangle]
+pub extern "sysv64" fn page_allocator_mapping_resolve_direct_alias(
+    page: u64,
+    count: u64,
+    context: u64,
+) -> u64 {
+    // SAFETY: host tests serialize access to these deterministic fixture words.
+    unsafe {
+        core::ptr::write_volatile(core::ptr::addr_of_mut!(page_allocator_host_direct_alias_page), page);
+        core::ptr::write_volatile(core::ptr::addr_of_mut!(page_allocator_host_direct_alias_count), count);
+        core::ptr::write_volatile(core::ptr::addr_of_mut!(page_allocator_host_direct_alias_context), context);
+        core::ptr::read_volatile(core::ptr::addr_of!(page_allocator_host_direct_alias_result))
     }
 }
