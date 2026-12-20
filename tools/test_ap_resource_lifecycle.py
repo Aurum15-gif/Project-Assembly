@@ -16,6 +16,7 @@ from ap_resource_lifecycle import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
+ASM_PATH = ROOT / "kernel/cpu/ap_trampoline_resources.asm"
 ABI = (ROOT / "include/ap_trampoline.inc").read_text()
 LIFECYCLE_RUST = (ROOT / "kernel/rust/src/cpu/ap_resources_lifecycle_begin.rs").read_text()
 MAKE = (ROOT / "Makefile").read_text()
@@ -327,6 +328,7 @@ class LifecycleSourceContractTests(unittest.TestCase):
         self.assertIn("AP_TRAMPOLINE_RESOURCE_STATE_RELEASED", ABI)
 
     def test_all_coordinator_entry_points_are_exported(self):
+        self.assertFalse(ASM_PATH.exists())
         for symbol in (
             "ap_trampoline_resources_lifecycle_step",
             "ap_trampoline_resources_lifecycle_dispatch",
