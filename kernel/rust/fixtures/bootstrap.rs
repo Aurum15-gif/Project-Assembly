@@ -116,7 +116,7 @@ macro_rules! sys {
 fn check(condition: bool) {
     if !condition {
         // SAFETY: deliberate, non-returning user exception on a failed check.
-        unsafe { asm!("ud2", options(noreturn, nostack)) }
+        unsafe { asm!("ud2", options(nostack)) }
     }
 }
 
@@ -143,9 +143,16 @@ impl Buffer {
     }
 }
 
-#[inline(always)]
+#[inline(never)]
+#[link_section = ".close"]
 fn close(fd: i64) {
     check(sys!(CLOSE, fd) == 0);
+}
+
+#[inline(never)]
+#[link_section = ".stat"]
+fn fstat(fd: i64, b: &mut Buffer) -> bool {
+    sys!(FSTAT, fd, b.ptr()) == 0
 }
 
 #[inline(never)]
@@ -177,7 +184,7 @@ fn process(b: &mut Buffer) {
     check(sys!(NANOSLEEP, delay.as_ptr(), 0) == 0);
 }
 
-const LOST: &[u8] = b"lost+found\0";
+const LOST: *const u8 = CWD.as_ptr().wrapping_add(1);
 const NESTED: &[u8] = b"lost+found/nested/link\0";
 const CWD: &[u8] = b"/lost+found\0";
 const PARENT: &[u8] = b"..\0";
@@ -191,13 +198,13 @@ fn root_directory(b: &mut Buffer) -> u64 {
     check(sys!(FCNTL, 4, 4, 0) == 0);
     check(sys!(FCNTL, 3, 3) == LARGEFILE | DIRECTORY);
     close(4);
-    check(sys!(FSTAT, 3, b.ptr()) == 0);
+    check(fstat(3, b));
     let links = b.word(16);
     check(b.word(8) == 2 && (3..=18).contains(&links) && b.dword(24) & 0xf000 == 0x4000);
     check(sys!(STATX, 3, b"\0".as_ptr(), AT_EMPTY_PATH, 0x7ff, b.ptr()) == 0);
     check(b.word(32) == 2 && b.dword(16) == links as u32 && b.dword(28) & 0xf000 == 0x4000);
     let size = b.word(40);
-    check(sys!(STAT, LOST.as_ptr(), b.ptr()) == 0);
+    check(sys!(STAT, LOST, b.ptr()) == 0);
     check(b.dword(24) & 0xf000 == 0x4000 && b.word(8) > 2);
     check(sys!(LSTAT, b"lost+found/..\0".as_ptr(), b.ptr()) == 0 && b.word(8) == 2);
     check(sys!(STAT, b"hello.txt/\0".as_ptr(), b.ptr()) == ENOTDIR);
@@ -238,7 +245,8 @@ fn walk_directory(b: &mut Buffer, size: u64) {
     close(4);
 }
 
-#[inline(always)]
+#[inline(never)]
+#[link_section = ".cwd"]
 fn cwd(b: &mut Buffer) {
     check(sys!(GETCWD, b.ptr(), 12) == 12);
     check(b.word(0) == u64::from_le_bytes(*b"/lost+fo") && b.dword(8) == u32::from_le_bytes(*b"und\0"));
@@ -247,14 +255,14 @@ fn cwd(b: &mut Buffer) {
 #[inline(never)]
 #[link_section = ".paths"]
 fn directory_fds(b: &mut Buffer) {
-    check(sys!(OPEN, LOST.as_ptr(), DIRECTORY) == 4);
-    check(sys!(FSTAT, 4, b.ptr()) == 0);
+    check(sys!(OPEN, LOST, DIRECTORY) == 4);
+    check(fstat(4, b));
     let inode = b.word(8);
     check(inode > 2);
     check(sys!(GETDENTS64, 4, b.ptr(), 24) == 24);
     check(b.word(0) == inode && b.0[18] == 4 && b.word(19) as u16 == b'.' as u16);
     check(sys!(OPENAT, 4, PARENT.as_ptr(), DIRECTORY) == 5);
-    check(sys!(FSTAT, 5, b.ptr()) == 0 && b.word(8) == 2);
+    check(fstat(5, b) && b.word(8) == 2);
     close(5);
     check(sys!(FCHDIR, 4) == 0);
     close(4);
@@ -268,10 +276,10 @@ fn directory_fds(b: &mut Buffer) {
 #[inline(never)]
 #[link_section = ".nested"]
 fn nested(b: &mut Buffer) {
-    check(sys!(STAT, LOST.as_ptr(), b.ptr()) == 0);
+    check(sys!(STAT, LOST, b.ptr()) == 0);
     if b.word(16) == 2 { return }
     let fd = sys!(OPENAT, 3, NESTED.as_ptr(), 0);
-    check(fd >= 0 && sys!(FSTAT, fd, b.ptr()) == 0);
+    check(fd >= 0 && fstat(fd, b));
     let size = b.word(48);
     b.0[48..56].fill(0xff);
     check(sys!(NEWFSTATAT, fd, 0, b.ptr(), AT_EMPTY_PATH) == 0 && b.word(48) == size);
@@ -290,11 +298,11 @@ fn mapped_writeback(b: &mut Buffer) {
         check(sys!(FSYNC, 4) == 0);
         return;
     }
-    check(fd >= 0 && sys!(FSTAT, fd, b.ptr()) == 0);
+    check(fd >= 0 && fstat(fd, b));
     let size = b.dword(48);
     let at = if size >= 339 * 4096 { size + 4094 } else { 20478 };
     check(sys!(PWRITE, fd, b"XY12".as_ptr(), 4, at) == 4);
-    check(sys!(FSYNC, fd) == 0 && sys!(FSTAT, fd, b.ptr()) == 0);
+    check(sys!(FSYNC, fd) == 0 && fstat(fd, b));
     if b.dword(48) < 339 * 4096 {
         let mut length = match b.0[64] {
             40 | 64 => 0,
@@ -323,7 +331,7 @@ fn writeback(b: &mut Buffer) {
     mapped_writeback(b);
     check(sys!(PWRITE, 4, b"X".as_ptr(), 1, 4097) == 1);
     check(sys!(PREAD, 5, b.ptr(), 4, 4094) == 4 && b.dword(0) == 0x5800_0000);
-    check(sys!(FSTAT, 5, b.ptr()) == 0 && b.word(48) == 4098);
+    check(fstat(5, b) && b.word(48) == 4098);
     check(sys!(FTRUNCATE, 4, FILE_LEN) == 0);
     check(sys!(LSEEK, 5, 0, SEEK_END) == FILE_LEN as i64);
     check(sys!(FSYNC, 4) == 0);
@@ -341,7 +349,7 @@ fn create_unlink(b: &mut Buffer) {
     check(sys!(OPEN, path, O_CREAT | O_EXCL, 0) == EEXIST);
     let fd = sys!(OPEN, path, 0);
     check(fd >= 0 && sys!(UNLINK, path) == 0 && sys!(OPEN, path, 0) == ENOENT);
-    check(sys!(FSTAT, fd, b.ptr()) == 0 && b.word(16) == 0);
+    check(fstat(fd, b) && b.word(16) == 0);
     check(sys!(READ, fd, b.ptr(), 1) == 1 && b.0[0] == b'X');
     close(fd);
 }
@@ -349,7 +357,7 @@ fn create_unlink(b: &mut Buffer) {
 #[inline(never)]
 #[link_section = ".growth"]
 fn directory_growth(b: &mut Buffer) {
-    check(sys!(FSTAT, 3, b.ptr()) == 0);
+    check(fstat(3, b));
     if b.word(48) == 4096 {
         b.0[..255].fill(b'g');
         b.0[255] = 0;
@@ -359,7 +367,7 @@ fn directory_growth(b: &mut Buffer) {
             check(fd >= 0);
             close(fd);
         }
-        check(sys!(FSTAT, 3, b.ptr()) == 0 && b.word(48) == 8192);
+        check(fstat(3, b) && b.word(48) == 8192);
         check(sys!(LSEEK, 3, 0, SEEK_CUR) == 4096);
         check(sys!(GETDENTS64, 3, b.ptr(), 288) == 280 && b.word(16) as u16 == 280);
         check(sys!(CHDIR, CWD.as_ptr()) == 0);
@@ -387,7 +395,7 @@ fn regular_file(b: &mut Buffer) {
     check(sys!(FCNTL, 4, 3) == LARGEFILE | NONBLOCK);
     check(sys!(FCNTL, 4, 4, 0) == 0 && sys!(FCNTL, 4, 3) == LARGEFILE);
     close(3);
-    check(sys!(FSTAT, 4, b.ptr()) == 0);
+    check(fstat(4, b));
     check(b.word(8) != 0 && b.word(16) == 1 && b.dword(24) == 0x81a4);
     check(b.dword(28) == 0 && b.dword(32) == 0 && b.word(48) == FILE_LEN as u64);
     check(b.dword(56) == 4096 && b.word(64) == 8);

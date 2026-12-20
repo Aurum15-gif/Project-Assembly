@@ -4,11 +4,12 @@ ENTRY(_start)
 SECTIONS {
     .start 0x400000 : {
         KEEP(*(.entry))
-        *(.exercise .process .root .walk)
+        *(.exercise .process .root .walk .cwd .close .stat)
     }
     .end 0x4005a9 : {
         KEEP(*(.exit))
         *(.paths .nested)
+        *(.rodata.cst* .rodata..Lanon*)
     }
     .strings 0x400800 : { KEEP(*(.messages)) }
     .rest 0x40087f : {
