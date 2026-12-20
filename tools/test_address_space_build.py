@@ -57,7 +57,7 @@ for token in (
     assert token in probe, token
 assert "boot_ledger_owner_probe_binds_callback_and_checks_first_and_last_pages" in ADDRESS_SPACE_BUILD_RUST
 assert "boot_ledger_owner_probe_fails_closed_on_bad_extent_or_owner_result" in ADDRESS_SPACE_BUILD_RUST
-assert " .ledger_boot_fail_recorded:\n    add rsp, 80\n    jmp .ledger_error" .strip() in ASM
+assert " .ledger_boot_fail_recorded:\n    jmp .ledger_error" .strip() in ASM
 assert "space_context.target_validator != platform.expected_validator()" in ADDRESS_SPACE_BUILD_RUST
 for diagnostic in (
     "address_space_ledger_validator_seen", "address_space_ledger_cookie_seen",
