@@ -16,6 +16,8 @@ use crate::paging_flags::{PAGING_MAP_FLAG_NX, PAGING_MAP_FLAG_USER, PAGING_MAP_F
 
 #[cfg(target_os = "none")]
 mod kernel;
+#[cfg(target_os = "none")]
+mod exit_return;
 #[cfg(test)]
 mod tests;
 

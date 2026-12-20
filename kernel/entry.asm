@@ -76,6 +76,7 @@ EXTERN nvme_io_write_lba_fua
 EXTERN kernel_init_parse_script
 EXTERN kernel_random_qword
 EXTERN kernel_user_fd_state
+EXTERN kernel_user_exit_return
 EXTERN kernel_user_fd_store
 EXTERN kernel_user_fd_lowest_free
 EXTERN kernel_user_fd_acquire
@@ -146,6 +147,7 @@ EXTERN kernel_elf64_test_image
 EXTERN kernel_elf64_test_image_end
 EXTERN page_access_owner_contains
 global kernel_scheduler_report_ready
+global kernel_halt
 global ap_entry
 global ap_startup_resource_request
 global apic_info_record
@@ -10837,7 +10839,9 @@ ext4_snapshot_resize:
 kernel_halt:
     cli
     lea rdi, [rel serial_kernel_halt]
+    sub rsp, 8
     call arch_serial_write
+    add rsp, 8
 .halt:
     hlt
     jmp .halt
@@ -12015,49 +12019,6 @@ kernel_enter_user_smoke:
     push qword BSP_USER_CS_SELECTOR
     push qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.entry_point]
     iretq
-
-; This DPL0 continuation is reached only after IRETQ has left vector-0x80
-; interrupt context. It runs with IF clear on TSS.RSP0, so it may safely take
-; the shared root-set mutation lock and switch back to the kernel root.
-kernel_user_exit_return:
-    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
-    test rdi, rdi
-    jz kernel_halt
-    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical]
-    test rsi, rsi
-    jz kernel_halt
-    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
-    lea rcx, [rel inactive_root_smoke_space_info]
-    mov r8, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
-    test r8, r8
-    jz kernel_halt
-    call paging_root_set_switch_active_root
-    test eax, eax
-    jnz kernel_halt
-
-    mov rax, cr3
-    and rax, -4096
-    cmp rax, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical]
-    jne kernel_halt
-    mov r12, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
-    cmp dword [r12 + PAGING_SPACE_INFO.flags], (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED)
-    jne kernel_halt
-    cmp dword [rel inactive_root_smoke_space_info + PAGING_SPACE_INFO.flags], (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED)
-    jne kernel_halt
-
-    ; Publish the completed one-shot proof only after the kernel root is live.
-    mov qword [rel kernel_user_exit_count], 1
-    or dword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.flags], ELF64_PROCESS_STATE_FLAG_USER_ROUNDTRIP_VALID
-    mov eax, [rel kernel_user_exit_status]
-    mov rsp, [rel kernel_user_return_rsp]
-    add rsp, 8
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbp
-    pop rbx
-    ret
 
 ; M228: kernel_user_range_readable(RDI=user VA, RSI=length > 0) -> EAX=1
 ; when [VA, VA+length) lies entirely inside one readable PT_LOAD of the
@@ -22215,6 +22176,7 @@ alignb 16
 inactive_root_smoke_descriptor:
     resb PAGING_ROOT_DESCRIPTOR_size
 alignb 16
+global inactive_root_smoke_space_info
 inactive_root_smoke_space_info:
     resb PAGING_SPACE_INFO_size
 alignb 16
@@ -22283,10 +22245,13 @@ kernel_elf64_backing_status:
 kernel_elf64_process_map_status:
     resd 1
 alignb 8
+global kernel_user_return_rsp
 kernel_user_return_rsp:
     resq 1
+global kernel_user_exit_status
 kernel_user_exit_status:
     resq 1
+global kernel_user_exit_count
 kernel_user_exit_count:
     resq 1
 kernel_user_write_count:

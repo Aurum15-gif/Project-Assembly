@@ -8,6 +8,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / "kernel" / "entry.asm").read_text(encoding="utf-8")
+PROCESS_MAP_RUST = (ROOT / "kernel" / "rust" / "src" / "elf64" / "process_map.rs").read_text(encoding="utf-8")
+EXIT_RETURN_RUST = (ROOT / "kernel" / "rust" / "src" / "elf64" / "process_map" / "exit_return.rs").read_text(encoding="utf-8")
 CPU_MOD = (ROOT / "kernel" / "rust" / "src" / "cpu" / "mod.rs").read_text(encoding="utf-8")
 RANDOM_RUST = (ROOT / "kernel" / "rust" / "src" / "cpu" / "random.rs").read_text(encoding="utf-8")
 TIMEKEEPING_RUST = (ROOT / "kernel" / "rust" / "src" / "cpu" / "timekeeping.rs").read_text(encoding="utf-8")
@@ -576,12 +578,15 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertNotIn(
             "call paging_root_set_switch_active_root", before_sync + after_sync
         )
-        continuation = SOURCE.split("kernel_user_exit_return:", 1)[1].split(
-            "kernel_user_exit_handler:", 1
-        )[0]
-        self.assertIn("call paging_root_set_switch_active_root", continuation)
+        self.assertIn("EXTERN kernel_user_exit_return", SOURCE)
+        self.assertNotIn("kernel_user_exit_return:", SOURCE)
+        self.assertIn("mod exit_return;", PROCESS_MAP_RUST)
+        continuation = EXIT_RETURN_RUST
+        self.assertIn('".global kernel_user_exit_return"', continuation)
+        self.assertIn("switch_active_root = sym paging_root_set_switch_active_root", continuation)
         self.assertIn("PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED", continuation)
-        self.assertIn("ELF64_PROCESS_STATE_FLAG_USER_ROUNDTRIP_VALID", continuation)
+        self.assertIn("PROCESS_STATE_FLAG_USER_ROUNDTRIP_VALID", continuation)
+        self.assertIn("mov rsp, qword ptr [rip + {return_rsp}]", continuation)
         self.assertIn("ELF64_BOOTSTRAP_TEST_EXIT_CODE", SOURCE)
         self.assertIn("ELF64_PROCESS_STATE_ROUNDTRIP_FLAGS", ELF64_ABI)
         self.assertIn("movzx eax, byte [rbx + IRQ_FRAME_RDI_OFFSET]", handler)
