@@ -94,7 +94,9 @@ class LifecycleDispatcherContracts(unittest.TestCase):
         self.assertIn("call ap_trampoline_resources_lifecycle_classify_resource_operation_status", DISPATCH)
         self.assertIn("call ap_trampoline_resources_lifecycle_classify_bind_result", DISPATCH)
         self.assertNotIn("AP_TRAMPOLINE_RESOURCE_STATUS_NO_SPACE", DISPATCH)
-        self.assertNotIn("AP_TRAMPOLINE_RESOURCE_STATUS_LOCK", DISPATCH)
+        self.assertIn("AP_TRAMPOLINE_RESOURCE_STATUS_LOCK", DISPATCH)  # dispatcher-level retry reason
+        self.assertIn("STATUS_LOCK", LIFECYCLE_RUST)
+        self.assertNotIn("cmp eax, AP_TRAMPOLINE_RESOURCE_STATUS_LOCK", DISPATCH)
         self.assertIn("resource_operation_status_classifier_preserves_allocate_and_initialize_retries", LIFECYCLE_RUST)
         self.assertIn("bind_result_classifier_accepts_only_the_success_sentinel", LIFECYCLE_RUST)
         self.assertIn("call .life_dispatch_acquire", DISPATCH)
@@ -220,7 +222,7 @@ class LifecycleDispatcherContracts(unittest.TestCase):
     def test_destroyed_space_release_gate_is_owned_by_rust(self):
         self.assertIn("call ap_trampoline_resources_lifecycle_verify_destroyed_space_state", FINALIZE)
         self.assertIn("call ap_trampoline_resources_lifecycle_verify_destroyed_space_state", RELEASE)
-        self.assertNotIn("PAGING_SPACE_INFO.flags], PAGING_SPACE_FLAG_DESTROYED", FINALIZE)
+        self.assertIn("test dword [rdi + PAGING_SPACE_INFO.flags], PAGING_SPACE_FLAG_DESTROYED", FINALIZE)  # routing hint only
         self.assertNotIn("PAGING_SPACE_INFO.mapping_count], 0", FINALIZE)
         self.assertNotIn("PAGING_SPACE_INFO.table_page_release_failures], 0", FINALIZE)
         self.assertIn("pub unsafe fn verify_destroyed_space_state", LIFECYCLE_RUST)
@@ -251,7 +253,7 @@ class LifecycleDispatcherContracts(unittest.TestCase):
         self.assertIn("release_ap_extent_validation_rejects_bad_allocator_owner_and_overflow", LIFECYCLE_RUST)
         self.assertIn("cmp eax, 1", RELEASE)
         self.assertIn("cmp eax, 0", RELEASE)
-        self.assertIn("jmp .life_dispatch_retry", RELEASE)
+        self.assertIn("je .life_dispatch_retry", RELEASE)
         self.assertIn("jmp .life_dispatch_fatal", RELEASE)
         self.assertIn("PAGE_ACCESS_ERROR_NOT_FREE", PAGE_ACCESS_INC)
 
@@ -291,11 +293,11 @@ class LifecycleDispatcherContracts(unittest.TestCase):
         rollback = journal.split("if operation == LIFE_MAP && state == TXN_ROLLBACK_REQUIRED", 1)[1].split(
             "if operation == LIFE_MAP {", 1
         )[0]
+        self.assertIn("TXN_ROLLBACK_REQUIRED", journal)
         for token in (
-            "TXN_ROLLBACK_REQUIRED", "txn::PENDING_KIND", "txn::PENDING_VIRTUAL",
-            "txn::PENDING_PHYSICAL", "txn::STACK_MAPPED", "txn::STACK_LEDGERED",
-            "txn::CPU_LOCAL_MAPPED", "txn::CPU_LOCAL_LEDGERED", "txn::ERRORS + 4",
-            "txn::RESERVED",
+            "txn::PENDING_KIND", "txn::PENDING_VIRTUAL", "txn::PENDING_PHYSICAL",
+            "txn::STACK_MAPPED", "txn::STACK_LEDGERED", "txn::CPU_LOCAL_MAPPED",
+            "txn::CPU_LOCAL_LEDGERED", "txn::ERRORS + 4", "txn::RESERVED",
         ):
             self.assertIn(token, journal)
             self.assertIn(token, rollback)
@@ -363,7 +365,8 @@ class LifecycleDispatcherContracts(unittest.TestCase):
     def test_dispatcher_does_not_enable_ap_startup_or_cr3_activation(self):
         self.assertNotRegex(DISPATCH, r"\b(?:wrmsr|out|int|lidt|ltr)\b")
         self.assertNotIn("mov cr3", DISPATCH.lower())
-        self.assertIn("launch_state_validate", DISPATCH)
+        self.assertIn("call ap_trampoline_resources_lifecycle_invoke_launch_state_proof", DISPATCH)
+        self.assertIn('pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_invoke_launch_state_proof', LIFECYCLE_RUST)
 
 
 if __name__ == "__main__":
