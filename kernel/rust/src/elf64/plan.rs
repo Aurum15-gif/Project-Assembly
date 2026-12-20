@@ -139,3 +139,50 @@ pub struct PagePlan {
 const _: () = assert!(core::mem::size_of::<PageSegment>() == 64);
 const _: () = assert!(core::mem::offset_of!(PagePlan, segments) == 48);
 const _: () = assert!(core::mem::size_of::<PagePlan>() == 48 + 16 * 64);
+
+/// `ELF64_BACKING_SEGMENT`: the physical extent behind one page segment.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BackingSegment {
+    pub physical_base: u64,
+    pub page_count: u64,
+    pub virtual_page_base: u64,
+    pub flags: u32,
+    pub reserved: u32,
+}
+
+/// `ELF64_BACKING_PLAN`.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BackingPlan {
+    pub image_size: u64,
+    pub entry_point: u64,
+    pub total_page_count: u64,
+    pub segment_count: u32,
+    pub flags: u32,
+    pub reserved: u64,
+    pub reserved2: u64,
+    pub segments: [BackingSegment; MAX_LOAD_SEGMENTS],
+}
+
+/// `ELF64_BACKING_CONTEXT`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BackingContext {
+    pub allocator_info: u64,
+    pub page_access_info: u64,
+    pub page_access_ranges: u64,
+    pub direct_alias_context: u64,
+    pub page_access_capacity: u32,
+    pub flags: u32,
+    pub reserved: u64,
+}
+
+pub const BACKING_PLAN_FLAG_VALID: u32 = 1;
+pub const BACKING_SEGMENT_FLAG_VALID: u32 = 1;
+pub const BACKING_CONTEXT_VALID: u32 = 1;
+
+const _: () = assert!(core::mem::size_of::<BackingSegment>() == 32);
+const _: () = assert!(core::mem::offset_of!(BackingPlan, segments) == 48);
+const _: () = assert!(core::mem::size_of::<BackingPlan>() == 560);
+const _: () = assert!(core::mem::size_of::<BackingContext>() == 48);
