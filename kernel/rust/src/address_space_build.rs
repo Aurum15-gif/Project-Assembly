@@ -3367,6 +3367,7 @@ pub unsafe extern "sysv64" fn address_space_build_seal(context: u64) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mm::direct_map_address::FLAG_PLAN_ONLY;
     use crate::mm::direct_map_install::{INFO_BUILT_INACTIVE, INFO_VALID};
     use crate::mm::direct_map_resolver::{FLAG_CACHE_WB_VERIFIED, FLAG_VALID};
     use std::sync::Mutex;
@@ -4628,7 +4629,7 @@ mod tests {
         range.page_count = 1027;
 
         let mut map = DirectMapInfo::default();
-        map.flags = FLAG_VALID | FLAG_CACHE_WB_VERIFIED;
+        map.flags = FLAG_VALID | FLAG_PLAN_ONLY | FLAG_CACHE_WB_VERIFIED;
         map.range_count = 1;
         map.range_capacity = 1;
         map.ranges_pointer = &mut range as *mut DirectMapRange as u64;
