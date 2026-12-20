@@ -5,12 +5,64 @@
 
 use core::mem::size_of;
 
+use crate::cache_policy::CachePolicyInfo;
 use crate::memory_info::{
     MemoryMapInfo, MemoryRange, MEMORY_MAP_FLAG_VALID, MEMORY_MAP_MAX_RANGES,
     MEMORY_RANGE_FLAG_VALID,
 };
 
 const PAGE_SIZE: u64 = 4096;
+
+const CACHE_POLICY_ERROR_NOT_WB: u32 = 9;
+const CACHE_POLICY_FLAG_VALID: u32 = 1 << 0;
+const CACHE_POLICY_FLAG_MTRR_ENABLED: u32 = 1 << 1;
+const CACHE_POLICY_FLAG_PAT0_WB: u32 = 1 << 3;
+const CACHE_POLICY_FLAGS_REQUIRED: u32 =
+    CACHE_POLICY_FLAG_VALID | CACHE_POLICY_FLAG_MTRR_ENABLED | CACHE_POLICY_FLAG_PAT0_WB;
+
+#[cfg(test)]
+static TEST_CACHE_WB_STATUS: core::sync::atomic::AtomicU32 =
+    core::sync::atomic::AtomicU32::new(0);
+
+/// Require an aligned RAM range with a captured WB-capable cache-policy snapshot.
+///
+/// # Safety
+/// info must point to an aligned, readable CachePolicyInfo. Its MTRR table and
+/// the live cache-control state must remain valid for the duration of the call.
+#[no_mangle]
+pub unsafe extern "sysv64" fn boot_map_require_wb(
+    info: u64,
+    base: u64,
+    length: u64,
+) -> u32 {
+    if info == 0 || info & 7 != 0 {
+        return CACHE_POLICY_ERROR_NOT_WB;
+    }
+
+    // SAFETY: The caller guarantees the aligned cache-policy header is readable.
+    let policy = unsafe { &*(info as *const CachePolicyInfo) };
+    if policy.flags == 0 || policy.flags & CACHE_POLICY_FLAGS_REQUIRED != CACHE_POLICY_FLAGS_REQUIRED {
+        return CACHE_POLICY_ERROR_NOT_WB;
+    }
+
+    #[cfg(test)]
+    {
+        let _ = (base, length);
+        TEST_CACHE_WB_STATUS.load(core::sync::atomic::Ordering::Relaxed)
+    }
+    #[cfg(not(test))]
+    {
+        // SAFETY: The caller keeps the policy snapshot and MTRR table stable;
+        // the production cache-policy routine verifies live PAT/MTRR state.
+        unsafe {
+            crate::cache_policy::cache_policy_range_is_wb(
+                info as *const CachePolicyInfo,
+                base,
+                length,
+            )
+        }
+    }
+}
 
 /// Check two half-open intervals for overlap.
 ///
@@ -272,6 +324,28 @@ mod tests {
         // SAFETY: This test is the only caller of the exported lookup and
         // serializes all reads and writes of its diagnostic cells.
         unsafe { address.read_volatile() }
+    }
+
+    #[test]
+    fn wb_gate_requires_snapshot_flags_and_propagates_range_status() {
+        let mut policy = CachePolicyInfo {
+            flags: CACHE_POLICY_FLAGS_REQUIRED,
+            ..CachePolicyInfo::default()
+        };
+        let address = &mut policy as *mut CachePolicyInfo as u64;
+
+        assert_eq!(unsafe { boot_map_require_wb(0, 0x1000, 0x1000) }, CACHE_POLICY_ERROR_NOT_WB);
+        assert_eq!(unsafe { boot_map_require_wb(address + 1, 0x1000, 0x1000) }, CACHE_POLICY_ERROR_NOT_WB);
+
+        policy.flags = CACHE_POLICY_FLAG_VALID | CACHE_POLICY_FLAG_PAT0_WB;
+        assert_eq!(unsafe { boot_map_require_wb(address, 0x1000, 0x1000) }, CACHE_POLICY_ERROR_NOT_WB);
+
+        policy.flags = CACHE_POLICY_FLAGS_REQUIRED;
+        TEST_CACHE_WB_STATUS.store(0, core::sync::atomic::Ordering::Relaxed);
+        assert_eq!(unsafe { boot_map_require_wb(address, 0x1000, 0x1000) }, 0);
+        TEST_CACHE_WB_STATUS.store(CACHE_POLICY_ERROR_NOT_WB, core::sync::atomic::Ordering::Relaxed);
+        assert_eq!(unsafe { boot_map_require_wb(address, 0x2000, 0x1000) }, CACHE_POLICY_ERROR_NOT_WB);
+        TEST_CACHE_WB_STATUS.store(0, core::sync::atomic::Ordering::Relaxed);
     }
 
     #[test]
