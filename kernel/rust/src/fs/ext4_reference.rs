@@ -45,7 +45,8 @@ fn reference_scratch_address() -> u64 {
     }
     #[cfg(not(target_os = "none"))]
     {
-        core::ptr::addr_of_mut!(REFERENCE_SCRATCH.0) as *mut u8 as u64
+        // SAFETY: the host harness serializes ext4 read callbacks just like the BSP.
+        unsafe { core::ptr::addr_of_mut!(REFERENCE_SCRATCH.0) as *mut u8 as u64 }
     }
 }
 
