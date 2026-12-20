@@ -62,6 +62,115 @@ const _: () = {
 const BOOT_MAP_MAX_RANGES: u32 = MEMORY_MAP_MAX_RANGES + 8;
 
 const BOOT_MAP_ERROR_OVERLAP: u32 = 10;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct BucketDelta {
+    count: u64,
+    last_bucket: u64,
+}
+
+/// Count the new page-table buckets touched by a half-open address interval.
+///
+/// Returns { count: u64::MAX, last_bucket: 0 } for invalid input. Otherwise,
+/// last_bucket is the final bucket in the interval, even when count is zero.
+#[no_mangle]
+pub extern "sysv64" fn boot_map_bucket_delta(
+    start: u64,
+    end: u64,
+    shift: u32,
+    previous_last: u64,
+    previous_valid: u32,
+) -> BucketDelta {
+    if start & (PAGE_SIZE - 1) != 0 || end <= start || shift >= 64 {
+        return BucketDelta { count: u64::MAX, last_bucket: 0 };
+    }
+
+    let mut first_bucket = start >> shift;
+    let last_bucket = (end - 1) >> shift;
+    if previous_valid != 0 {
+        let Some(next_bucket) = previous_last.checked_add(1) else {
+            return BucketDelta { count: 0, last_bucket };
+        };
+        if first_bucket < next_bucket {
+            first_bucket = next_bucket;
+        }
+    }
+    let count = if first_bucket > last_bucket {
+        0
+    } else {
+        last_bucket.wrapping_sub(first_bucket).wrapping_add(1)
+    };
+    BucketDelta { count, last_bucket }
+}
+
+/// Estimate all intermediate page-table pages needed by normalized identity ranges.
+///
+/// The estimator counts unique 2-MiB, 1-GiB, and 512-GiB buckets, plus
+/// 256-TiB buckets for a five-level target. It does not allocate any tables.
+///
+/// # Safety
+/// plan and ranges must be nonzero, aligned, readable and writable/readable as
+/// appropriate. The range array must contain plan.range_count initialized
+/// records and be disjoint from the writable plan record.
+#[no_mangle]
+pub unsafe extern "sysv64" fn boot_map_estimate_tables(
+    plan: u64,
+    ranges: u64,
+) -> u32 {
+    if plan == 0 || ranges == 0 || plan & 7 != 0 || ranges & 7 != 0 {
+        return BOOT_MAP_ERROR_INPUT;
+    }
+
+    // SAFETY: The caller guarantees a live, aligned plan record.
+    let plan = unsafe { &mut *(plan as *mut BootMapPlanInfo) };
+    let count = plan.range_count;
+    if count > BOOT_MAP_MAX_RANGES {
+        return BOOT_MAP_ERROR_CAPACITY;
+    }
+    let bytes = u64::from(count) * size_of::<BootMapRange>() as u64;
+    if ranges.checked_add(bytes).is_none() {
+        return BOOT_MAP_ERROR_OVERFLOW;
+    }
+    // SAFETY: The caller guarantees a readable, initialized range prefix
+    // disjoint from the writable plan record.
+    let rows = unsafe {
+        core::slice::from_raw_parts(ranges as *const BootMapRange, count as usize)
+    };
+
+    let mut previous = [0u64; 4];
+    let mut valid = 0u32;
+    let mut total = 0u64;
+    for row in rows {
+        let Some(end) = row.base.checked_add(row.length) else {
+            return BOOT_MAP_ERROR_OVERFLOW;
+        };
+        let shifts = [21u32, 30, 39, 48];
+        let levels = if plan.level_count == 5 { 4 } else { 3 };
+        for index in 0..levels {
+            let bit = 1u32 << index;
+            let result = boot_map_bucket_delta(
+                row.base,
+                end,
+                shifts[index],
+                previous[index],
+                u32::from(valid & bit != 0),
+            );
+            if result.count == u64::MAX {
+                return BOOT_MAP_ERROR_OVERFLOW;
+            }
+            let Some(next_total) = total.checked_add(result.count) else {
+                return BOOT_MAP_ERROR_OVERFLOW;
+            };
+            total = next_total;
+            previous[index] = result.last_bucket;
+            valid |= bit;
+        }
+    }
+
+    plan.table_pages = total;
+    0
+}
 const BOOT_MAP_ERROR_PLAN: u32 = 17;
 
 const BOOT_MAP_OWNER_KERNEL_HEADER: u32 = 0x4B48_4452;
@@ -626,6 +735,68 @@ mod tests {
             )
         };
         (plan, status)
+    }
+
+    fn estimate_for_test(rows: &[BootMapRange], levels: u32) -> (BootMapPlanInfo, u32) {
+        let mut plan = BootMapPlanInfo {
+            range_count: rows.len() as u32,
+            level_count: levels,
+            table_pages: 0xFFFF,
+            ..BootMapPlanInfo::default()
+        };
+        let status = unsafe {
+            boot_map_estimate_tables(
+                &mut plan as *mut BootMapPlanInfo as u64,
+                rows.as_ptr() as u64,
+            )
+        };
+        (plan, status)
+    }
+
+    #[test]
+    fn bucket_delta_counts_unique_half_open_buckets() {
+        let first = boot_map_bucket_delta(0x1F_F000, 0x20_1000, 21, 0, 0);
+        assert_eq!(first, BucketDelta { count: 2, last_bucket: 1 });
+        let repeated = boot_map_bucket_delta(0x20_1000, 0x20_2000, 21, first.last_bucket, 1);
+        assert_eq!(repeated, BucketDelta { count: 0, last_bucket: 1 });
+        let next = boot_map_bucket_delta(0x40_0000, 0x40_1000, 21, repeated.last_bucket, 1);
+        assert_eq!(next, BucketDelta { count: 1, last_bucket: 2 });
+        assert_eq!(boot_map_bucket_delta(0x1001, 0x2000, 21, 0, 0).count, u64::MAX);
+        assert_eq!(boot_map_bucket_delta(0x2000, 0x2000, 21, 0, 0).count, u64::MAX);
+    }
+
+    #[test]
+    fn table_estimator_counts_each_page_table_level_once() {
+        let rows = [
+            BootMapRange { base: 0x1000, length: PAGE_SIZE, map_flags: 0, owner_id: BOOT_MAP_OWNER_ACPI },
+            BootMapRange { base: 0x40_0000, length: PAGE_SIZE, map_flags: 0, owner_id: BOOT_MAP_OWNER_ACPI },
+        ];
+        let (four_level, status) = estimate_for_test(&rows, 4);
+        assert_eq!(status, 0);
+        assert_eq!(four_level.table_pages, 4);
+
+        let (five_level, status) = estimate_for_test(&rows, 5);
+        assert_eq!(status, 0);
+        assert_eq!(five_level.table_pages, 5);
+    }
+
+    #[test]
+    fn table_estimator_preserves_output_on_overflow_and_rejects_bad_inputs() {
+        let overflowing = [
+            BootMapRange {
+                base: 0x1000,
+                length: u64::MAX - 0x0FFF,
+                map_flags: 0,
+                owner_id: BOOT_MAP_OWNER_ACPI,
+            },
+        ];
+        let (plan, status) = estimate_for_test(&overflowing, 4);
+        assert_eq!(status, BOOT_MAP_ERROR_OVERFLOW);
+        assert_eq!(plan.table_pages, 0xFFFF);
+
+        let too_many = std::vec![BootMapRange::default(); (BOOT_MAP_MAX_RANGES + 1) as usize];
+        let (_, status) = estimate_for_test(&too_many, 4);
+        assert_eq!(status, BOOT_MAP_ERROR_CAPACITY);
     }
 
     #[test]
