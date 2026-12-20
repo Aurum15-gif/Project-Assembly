@@ -64,27 +64,7 @@ GLOBAL boot_map_plan_ranges_diag
 GLOBAL boot_map_plan_tables_diag
 GLOBAL boot_map_install
 
-; Generic half-open range overlap check.
-; RDI=start1, RSI=len1, RDX=start2, RCX=len2 -> EAX=0 disjoint, 1 overlap, 2 overflow.
-boot_map_ranges_overlap:
-    mov r8, rdi
-    add r8, rsi
-    jc .overlap_overflow
-    mov r9, rdx
-    add r9, rcx
-    jc .overlap_overflow
-    cmp rdi, r9
-    jae .overlap_clear
-    cmp rdx, r8
-    jae .overlap_clear
-    mov eax, 1
-    ret
-.overlap_clear:
-    xor eax, eax
-    ret
-.overlap_overflow:
-    mov eax, 2
-    ret
+EXTERN boot_map_ranges_overlap
 
 ; Validate a WB RAM interval after descriptor membership was established.
 ; RDI=CACHE_POLICY_INFO *, RSI=base, RDX=length; EAX=zero on effective WB.
