@@ -54,6 +54,7 @@ EXTERN paging_space_validate_pair
 EXTERN paging_space_validate_ledger
 EXTERN paging_space_ranges_disjoint
 EXTERN ap_trampoline_resources_init_verify_alias_extent
+EXTERN ap_trampoline_resources_init_publish_zero_aliases
 EXTERN ap_trampoline_resources_init_validate_caller_stack
 EXTERN ap_trampoline_resources_lifecycle_validate_dispatch_adapter
 EXTERN ap_trampoline_resources_lifecycle_verify_map_completion_pages
@@ -98,7 +99,6 @@ EXTERN ap_trampoline_resources_init_derive_resource_extents
 EXTERN ap_trampoline_resources_init_validate_alias_disjoint
 EXTERN ap_trampoline_resources_init_validate_buffer_disjoint
 EXTERN page_access_init
-EXTERN page_access_register_verified
 EXTERN page_access_zero_owned
 
 GLOBAL ap_trampoline_resources_initialize
@@ -805,62 +805,21 @@ ap_trampoline_resources_initialize:
     jz .init_capacity
 .init_register:
     mov dword [rel ap_trampoline_resources_init_debug_stage], 90
-    ; Registration is exact-idempotent. Both rows are published only after
-    ; complete page-table and WB verification of both resource extents.
-    mov rdi, [rsp + RI_LOCAL_ACCESS_INFO]
-    mov rsi, r14
-    mov rdx, [rsp + RI_LOCAL_STACK_ALIAS]
-    mov rcx, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
-    mov r8, [rsp + RI_LOCAL_STACK_COUNT]
-    mov r9d, PAGE_OWNER_AP_STACK
-    call page_access_register_verified
-    test eax, eax
-    jz .init_register_error
-    mov rdi, [rsp + RI_LOCAL_ACCESS_INFO]
-    mov rsi, r14
-    mov rdx, [rsp + RI_LOCAL_LOCAL_ALIAS]
-    mov rcx, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
-    mov r8, [rsp + RI_LOCAL_LOCAL_COUNT]
-    mov r9d, PAGE_OWNER_AP_CPU_LOCAL
-    call page_access_register_verified
-    test eax, eax
-    jz .init_register_error
-    mov dword [rel ap_trampoline_resources_init_debug_stage], 100
-
-    ; The two prevalidated ranges are now in the zeroing registry. The global
-    ; page-table/allocator lock and IF=0 prevent ownership or translation drift.
-    mov rdi, [rsp + RI_LOCAL_ACCESS_INFO]
-    mov rsi, r14
-    mov rdx, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
-    mov rcx, [rsp + RI_LOCAL_STACK_COUNT]
-    mov r8d, PAGE_OWNER_AP_STACK
-    call page_access_zero_owned
-    test eax, eax
-    jz .init_zero_error
-    mov dword [rel ap_trampoline_resources_init_debug_stage], 110
-    mov rdi, r14
-    mov rsi, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
-    mov rdx, [rsp + RI_LOCAL_LOCAL_PHYS_END]
-    mov ecx, PAGE_OWNER_AP_CPU_LOCAL
-    call page_access_owner_contains
-    mov [rel ap_trampoline_resources_init_debug_owner_check], eax
-    mov rdi, [rsp + RI_LOCAL_ACCESS_INFO]
-    mov rsi, r14
-    mov rdx, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
-    mov rcx, [rsp + RI_LOCAL_LOCAL_COUNT]
-    mov r8d, PAGE_OWNER_AP_CPU_LOCAL
-    call page_access_zero_owned
-    test eax, eax
-    jz .init_zero_error
-    mov dword [rel ap_trampoline_resources_init_debug_stage], 120
-
-    mov eax, AP_TRAMPOLINE_RESOURCE_STATUS_OK
-    jmp .init_return
-.init_register_error:
-    mov rax, [rsp + RI_LOCAL_ACCESS_INFO]
-    cmp dword [rax + PAGE_ACCESS_INFO.last_error], PAGE_ACCESS_ERROR_CAPACITY
+    ; Rust publishes both exact verified rows before zeroing either extent.
+    ; All active-root, PAT/WB, owner, overlap, capacity and lock proofs passed.
+    mov rdi, rsp
+    mov rsi, rbx
+    mov rdx, r14
+    call ap_trampoline_resources_init_publish_zero_aliases
+    cmp eax, 0
+    je .init_publish_zero_done
+    cmp eax, 2
     je .init_capacity
-    mov eax, AP_TRAMPOLINE_RESOURCE_STATUS_ZERO
+    cmp eax, 3
+    je .init_invalid
+    jmp .init_zero_error
+.init_publish_zero_done:
+    mov eax, AP_TRAMPOLINE_RESOURCE_STATUS_OK
     jmp .init_return
 .init_alias:
     mov eax, AP_TRAMPOLINE_RESOURCE_STATUS_ALIAS

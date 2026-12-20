@@ -74,10 +74,14 @@ physical extent, page count, and owner tuple can be reused; any partial or
 conflicting overlap fails before new registrations are published. The
 registry's configured capacity is preflighted for both additions together.
 
-The initializer registers `PAGE_OWNER_AP_STACK` and
-`PAGE_OWNER_AP_CPU_LOCAL` aliases through `page_access_register_verified`,
-then zeroes the full page extents with `page_access_zero_owned`. Ownership is
-rechecked by the access registry path. The stack allocation is page-granular;
+Rust publishes both `PAGE_OWNER_AP_STACK` and
+`PAGE_OWNER_AP_CPU_LOCAL` rows through `page_access_register_verified` only
+after both complete alias extents have passed their checks. It then zeroes the
+stack extent and CPU-local extent through `page_access_zero_owned`, recording
+the independent CPU-local owner check in the startup diagnostics. Registry
+publication preserves exact-idempotent rows and distinguishes capacity
+failure from other registration failures. A zeroing failure stops the
+sequence without reporting success. The stack allocation is page-granular;
 the CPU-local object may span up to five backing pages when its requested
 virtual start is not page-aligned.
 

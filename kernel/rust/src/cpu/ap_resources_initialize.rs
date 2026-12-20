@@ -171,6 +171,27 @@ pub fn verify_active_alias_extent(
 #[cfg(not(test))]
 unsafe extern "sysv64" {
     fn paging_capture_context(info: *mut PagingInfo, cpu: *const CpuInfo) -> u32;
+    fn page_access_register_verified(
+        access_info: u64,
+        allocator: u64,
+        virtual_base: u64,
+        physical_base: u64,
+        page_count: u64,
+        owner: u32,
+    ) -> u32;
+    fn page_access_zero_owned(
+        access_info: u64,
+        allocator: u64,
+        physical_base: u64,
+        page_count: u64,
+        owner: u32,
+    ) -> u32;
+    fn page_access_owner_contains(
+        allocator: u64,
+        physical_start: u64,
+        physical_end: u64,
+        owner: u32,
+    ) -> u32;
     fn paging_walk_virtual(
         info: *mut PagingInfo,
         address: u64,
@@ -182,6 +203,7 @@ unsafe extern "sysv64" {
     static mut ap_trampoline_resources_init_debug_effective_flags: u32;
     static mut ap_trampoline_resources_init_debug_page_size: u64;
     static mut ap_trampoline_resources_init_debug_leaf_entry: u64;
+    static mut ap_trampoline_resources_init_debug_owner_check: u32;
 }
 
 #[cfg(not(test))]
@@ -1776,6 +1798,255 @@ pub extern "sysv64" fn ap_trampoline_resources_init_registry_rows_fit(
     ))
 }
 
+const PAGE_ACCESS_ERROR_CAPACITY: u32 = 2;
+const PAGE_OWNER_AP_STACK: u32 = 6;
+const PAGE_OWNER_AP_CPU_LOCAL: u32 = 7;
+
+const REGISTRY_PUBLISH_STATUS_OK: u32 = 0;
+const REGISTRY_PUBLISH_STATUS_ZERO: u32 = 1;
+const REGISTRY_PUBLISH_STATUS_CAPACITY: u32 = 2;
+const REGISTRY_PUBLISH_STATUS_INVALID: u32 = 3;
+
+/// Narrow interface for the final verified-registry publication and zeroing
+/// phase. Tests use a deterministic backend; production calls page_access.
+pub trait AliasRegistryPlatform {
+    /// Return 1 for success, 2 for capacity, and 0 for any other failure.
+    fn register_verified(
+        &mut self,
+        virtual_base: u64,
+        physical_base: u64,
+        pages: u64,
+        owner: u32,
+    ) -> u32;
+    fn zero_owned(&mut self, physical_base: u64, pages: u64, owner: u32) -> u32;
+    fn owner_contains(&mut self, start: u64, end: u64, owner: u32) -> u32;
+    fn set_debug_stage(&mut self, stage: u32);
+    fn record_owner_check(&mut self, result: u32);
+}
+
+/// Publish both rows before zeroing either extent. All page-table, WB, owner,
+/// overlap, registry-capacity and lock proofs must have succeeded beforehand.
+///
+/// Invalid geometry has no registry side effect. A registration failure retains
+/// the old capacity-versus-zero error distinction; a zero failure is fatal.
+pub fn publish_and_zero_aliases(
+    platform: &mut impl AliasRegistryPlatform,
+    stack_virtual: u64,
+    stack_physical: u64,
+    stack_pages: u64,
+    local_virtual: u64,
+    local_physical: u64,
+    local_pages: u64,
+) -> u32 {
+    if stack_virtual == 0
+        || stack_physical == 0
+        || stack_pages == 0
+        || stack_pages > MAX_ALIAS_EXTENT_PAGES
+        || local_virtual == 0
+        || local_physical == 0
+        || local_pages == 0
+        || local_pages > MAX_CPU_LOCAL_PAGES
+        || stack_virtual & (PAGE_SIZE - 1) != 0
+        || stack_physical & (PAGE_SIZE - 1) != 0
+        || local_virtual & (PAGE_SIZE - 1) != 0
+        || local_physical & (PAGE_SIZE - 1) != 0
+    {
+        return REGISTRY_PUBLISH_STATUS_INVALID;
+    }
+
+    let Some(stack_bytes) = stack_pages.checked_mul(PAGE_SIZE) else {
+        return REGISTRY_PUBLISH_STATUS_INVALID;
+    };
+    let Some(local_bytes) = local_pages.checked_mul(PAGE_SIZE) else {
+        return REGISTRY_PUBLISH_STATUS_INVALID;
+    };
+    let Some(local_end) = local_physical.checked_add(local_bytes) else {
+        return REGISTRY_PUBLISH_STATUS_INVALID;
+    };
+    if stack_physical.checked_add(stack_bytes).is_none()
+        || stack_virtual.checked_add(stack_bytes).is_none()
+        || local_virtual.checked_add(local_bytes).is_none()
+        || !ranges_disjoint(stack_virtual, stack_bytes, local_virtual, local_bytes)
+        || !ranges_disjoint(stack_physical, stack_bytes, local_physical, local_bytes)
+    {
+        return REGISTRY_PUBLISH_STATUS_INVALID;
+    }
+
+    let stack_registration = platform.register_verified(
+        stack_virtual,
+        stack_physical,
+        stack_pages,
+        PAGE_OWNER_AP_STACK,
+    );
+    if stack_registration != 1 {
+        return if stack_registration == 2 {
+            REGISTRY_PUBLISH_STATUS_CAPACITY
+        } else {
+            REGISTRY_PUBLISH_STATUS_ZERO
+        };
+    }
+
+    let local_registration = platform.register_verified(
+        local_virtual,
+        local_physical,
+        local_pages,
+        PAGE_OWNER_AP_CPU_LOCAL,
+    );
+    if local_registration != 1 {
+        return if local_registration == 2 {
+            REGISTRY_PUBLISH_STATUS_CAPACITY
+        } else {
+            REGISTRY_PUBLISH_STATUS_ZERO
+        };
+    }
+
+    platform.set_debug_stage(100);
+    if platform.zero_owned(stack_physical, stack_pages, PAGE_OWNER_AP_STACK) == 0 {
+        return REGISTRY_PUBLISH_STATUS_ZERO;
+    }
+
+    platform.set_debug_stage(110);
+    let owner_check = platform.owner_contains(
+        local_physical,
+        local_end,
+        PAGE_OWNER_AP_CPU_LOCAL,
+    );
+    platform.record_owner_check(owner_check);
+    if platform.zero_owned(local_physical, local_pages, PAGE_OWNER_AP_CPU_LOCAL) == 0 {
+        return REGISTRY_PUBLISH_STATUS_ZERO;
+    }
+
+    platform.set_debug_stage(120);
+    REGISTRY_PUBLISH_STATUS_OK
+}
+
+#[cfg(not(test))]
+struct NativeAliasRegistryPlatform {
+    access_info: u64,
+    allocator: u64,
+}
+
+#[cfg(not(test))]
+impl AliasRegistryPlatform for NativeAliasRegistryPlatform {
+    fn register_verified(
+        &mut self,
+        virtual_base: u64,
+        physical_base: u64,
+        pages: u64,
+        owner: u32,
+    ) -> u32 {
+        // SAFETY: the initializer completed page-table, cache, ownership,
+        // overlap and capacity preflight while holding the global mutation lock.
+        let result = unsafe {
+            page_access_register_verified(
+                self.access_info,
+                self.allocator,
+                virtual_base,
+                physical_base,
+                pages,
+                owner,
+            )
+        };
+        if result != 0 {
+            1
+        } else if unsafe { read_u32(self.access_info + 4) } == PAGE_ACCESS_ERROR_CAPACITY {
+            2
+        } else {
+            0
+        }
+    }
+
+    fn zero_owned(&mut self, physical_base: u64, pages: u64, owner: u32) -> u32 {
+        // SAFETY: both exact registry rows were published only after full
+        // active-root PTE and effective-WB validation of the corresponding pages.
+        unsafe {
+            page_access_zero_owned(
+                self.access_info,
+                self.allocator,
+                physical_base,
+                pages,
+                owner,
+            )
+        }
+    }
+
+    fn owner_contains(&mut self, start: u64, end: u64, owner: u32) -> u32 {
+        // SAFETY: allocator metadata and its owner ledger were validated and
+        // remain stable while the initializer owns the global mutation lock.
+        unsafe { page_access_owner_contains(self.allocator, start, end, owner) }
+    }
+
+    fn set_debug_stage(&mut self, stage: u32) {
+        ap_trampoline_resources_init_debug_set_stage(stage);
+    }
+
+    fn record_owner_check(&mut self, result: u32) {
+        // The diagnostic cell is NASM-owned; use a RIP-relative store so the
+        // flat kernel image does not acquire a writable-data GOT relocation.
+        unsafe {
+            core::arch::asm!(
+                "mov dword ptr [rip + {cell}], {value:e}",
+                cell = sym ap_trampoline_resources_init_debug_owner_check,
+                value = in(reg) result,
+                options(nostack, preserves_flags),
+            );
+        }
+    }
+}
+
+/// SysV64 entry for verified registry publication and AP resource zeroing.
+///
+/// # Safety
+/// The caller owns the global paging/allocator mutation lock with interrupts
+/// disabled. The frame, resource record, allocator, access registry and every
+/// backing array remain resident and stable for this synchronous operation.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn ap_trampoline_resources_init_publish_zero_aliases(
+    frame: u64,
+    record: u64,
+    allocator: u64,
+) -> u32 {
+    if !valid_extent(frame, ALIAS_INIT_FRAME_SIZE, 16)
+        || !valid_extent(record, ALIAS_RESOURCE_RECORD_SIZE, 16)
+        || !valid_extent(allocator, ALIAS_PAGE_ALLOCATOR_INFO_SIZE, 8)
+    {
+        return REGISTRY_PUBLISH_STATUS_INVALID;
+    }
+
+    // SAFETY: frame and resource-record extents are checked above.
+    let (access_info, stack_virtual, local_virtual, stack_pages, local_pages,
+         stack_physical, local_physical) = unsafe {
+        (
+            read_u64(frame + alias_frame::ACCESS_INFO),
+            read_u64(frame + registry_frame::STACK_ALIAS),
+            read_u64(frame + registry_frame::LOCAL_ALIAS),
+            read_u64(frame + registry_frame::STACK_COUNT),
+            read_u64(frame + registry_frame::LOCAL_COUNT),
+            read_u64(record + registry_record::STACK_BASE),
+            read_u64(record + registry_record::CPU_LOCAL_BASE),
+        )
+    };
+    if !valid_extent(access_info, ALIAS_PAGE_ACCESS_INFO_SIZE, 8) {
+        return REGISTRY_PUBLISH_STATUS_INVALID;
+    }
+
+    let mut platform = NativeAliasRegistryPlatform {
+        access_info,
+        allocator,
+    };
+    publish_and_zero_aliases(
+        &mut platform,
+        stack_virtual,
+        stack_physical,
+        stack_pages,
+        local_virtual,
+        local_physical,
+        local_pages,
+    )
+}
+
+
 
 
 #[cfg(test)]
@@ -1950,6 +2221,217 @@ mod tests {
             validate_active_root_snapshot(&wrong_cookie),
             ACTIVE_ROOT_STATUS_INVALID
         );
+    }
+
+    struct FakeAliasRegistryPlatform {
+        registrations: [u32; 2],
+        zero_results: [u32; 2],
+        register_count: usize,
+        zero_count: usize,
+        owner_count: usize,
+        owner_result: u32,
+        recorded_owner_result: u32,
+        stages: [u32; 4],
+        stage_count: usize,
+        registered_rows: [(u64, u64, u64, u32); 2],
+        zeroed_rows: [(u64, u64, u32); 2],
+    }
+
+    impl FakeAliasRegistryPlatform {
+        fn new() -> Self {
+            Self {
+                registrations: [1, 1],
+                zero_results: [1, 1],
+                register_count: 0,
+                zero_count: 0,
+                owner_count: 0,
+                owner_result: 0,
+                recorded_owner_result: u32::MAX,
+                stages: [0; 4],
+                stage_count: 0,
+                registered_rows: [(0, 0, 0, 0); 2],
+                zeroed_rows: [(0, 0, 0); 2],
+            }
+        }
+    }
+
+    impl AliasRegistryPlatform for FakeAliasRegistryPlatform {
+        fn register_verified(
+            &mut self,
+            virtual_base: u64,
+            physical_base: u64,
+            pages: u64,
+            owner: u32,
+        ) -> u32 {
+            let index = self.register_count;
+            self.register_count += 1;
+            if let Some(row) = self.registered_rows.get_mut(index) {
+                *row = (virtual_base, physical_base, pages, owner);
+            }
+            self.registrations.get(index).copied().unwrap_or(0)
+        }
+
+        fn zero_owned(&mut self, physical_base: u64, pages: u64, owner: u32) -> u32 {
+            let index = self.zero_count;
+            self.zero_count += 1;
+            if let Some(row) = self.zeroed_rows.get_mut(index) {
+                *row = (physical_base, pages, owner);
+            }
+            self.zero_results.get(index).copied().unwrap_or(0)
+        }
+
+        fn owner_contains(&mut self, _start: u64, _end: u64, _owner: u32) -> u32 {
+            self.owner_count += 1;
+            self.owner_result
+        }
+
+        fn set_debug_stage(&mut self, stage: u32) {
+            if let Some(slot) = self.stages.get_mut(self.stage_count) {
+                *slot = stage;
+                self.stage_count += 1;
+            }
+        }
+
+        fn record_owner_check(&mut self, result: u32) {
+            self.recorded_owner_result = result;
+        }
+    }
+
+    const STACK_ALIAS: u64 = 0xFFFF_8000_0000_0000;
+    const LOCAL_ALIAS: u64 = 0xFFFF_8000_0000_4000;
+    const STACK_PHYSICAL: u64 = 0x8000;
+    const LOCAL_PHYSICAL: u64 = 0xC000;
+
+    #[test]
+    fn registry_publication_and_zeroing_register_both_extents_before_mutation() {
+        let mut platform = FakeAliasRegistryPlatform::new();
+        platform.owner_result = 7;
+        assert_eq!(
+            publish_and_zero_aliases(
+                &mut platform,
+                STACK_ALIAS,
+                STACK_PHYSICAL,
+                2,
+                LOCAL_ALIAS,
+                LOCAL_PHYSICAL,
+                1,
+            ),
+            REGISTRY_PUBLISH_STATUS_OK
+        );
+        assert_eq!(platform.register_count, 2);
+        assert_eq!(platform.registered_rows[0], (STACK_ALIAS, STACK_PHYSICAL, 2, PAGE_OWNER_AP_STACK));
+        assert_eq!(platform.registered_rows[1], (LOCAL_ALIAS, LOCAL_PHYSICAL, 1, PAGE_OWNER_AP_CPU_LOCAL));
+        assert_eq!(platform.zero_count, 2);
+        assert_eq!(platform.zeroed_rows[0], (STACK_PHYSICAL, 2, PAGE_OWNER_AP_STACK));
+        assert_eq!(platform.zeroed_rows[1], (LOCAL_PHYSICAL, 1, PAGE_OWNER_AP_CPU_LOCAL));
+        assert_eq!(platform.owner_count, 1);
+        assert_eq!(platform.recorded_owner_result, 7);
+        assert_eq!(&platform.stages[..platform.stage_count], &[100, 110, 120]);
+    }
+
+    #[test]
+    fn registry_publication_preserves_capacity_and_partial_registration_failures() {
+        let mut stack_failure = FakeAliasRegistryPlatform::new();
+        stack_failure.registrations[0] = 0;
+        assert_eq!(
+            publish_and_zero_aliases(
+                &mut stack_failure,
+                STACK_ALIAS,
+                STACK_PHYSICAL,
+                2,
+                LOCAL_ALIAS,
+                LOCAL_PHYSICAL,
+                1,
+            ),
+            REGISTRY_PUBLISH_STATUS_ZERO
+        );
+        assert_eq!(stack_failure.register_count, 1);
+        assert_eq!(stack_failure.zero_count, 0);
+
+        let mut capacity_failure = FakeAliasRegistryPlatform::new();
+        capacity_failure.registrations[1] = 2;
+        assert_eq!(
+            publish_and_zero_aliases(
+                &mut capacity_failure,
+                STACK_ALIAS,
+                STACK_PHYSICAL,
+                2,
+                LOCAL_ALIAS,
+                LOCAL_PHYSICAL,
+                1,
+            ),
+            REGISTRY_PUBLISH_STATUS_CAPACITY
+        );
+        assert_eq!(capacity_failure.register_count, 2);
+        assert_eq!(capacity_failure.zero_count, 0);
+    }
+
+    #[test]
+    fn registry_zeroing_stops_after_stack_or_cpu_local_failure() {
+        let mut stack_zero_failure = FakeAliasRegistryPlatform::new();
+        stack_zero_failure.zero_results[0] = 0;
+        assert_eq!(
+            publish_and_zero_aliases(
+                &mut stack_zero_failure,
+                STACK_ALIAS,
+                STACK_PHYSICAL,
+                2,
+                LOCAL_ALIAS,
+                LOCAL_PHYSICAL,
+                1,
+            ),
+            REGISTRY_PUBLISH_STATUS_ZERO
+        );
+        assert_eq!(stack_zero_failure.register_count, 2);
+        assert_eq!(stack_zero_failure.zero_count, 1);
+        assert_eq!(stack_zero_failure.owner_count, 0);
+
+        let mut local_zero_failure = FakeAliasRegistryPlatform::new();
+        local_zero_failure.zero_results[1] = 0;
+        assert_eq!(
+            publish_and_zero_aliases(
+                &mut local_zero_failure,
+                STACK_ALIAS,
+                STACK_PHYSICAL,
+                2,
+                LOCAL_ALIAS,
+                LOCAL_PHYSICAL,
+                1,
+            ),
+            REGISTRY_PUBLISH_STATUS_ZERO
+        );
+        assert_eq!(local_zero_failure.zero_count, 2);
+        assert_eq!(local_zero_failure.owner_count, 1);
+        assert_eq!(local_zero_failure.recorded_owner_result, 0);
+    }
+
+    #[test]
+    fn registry_publication_rejects_overflowing_and_overlapping_extents_before_calls() {
+        for (stack_virtual, stack_physical, stack_pages, local_virtual, local_physical, local_pages) in [
+            (STACK_ALIAS, STACK_PHYSICAL, 0, LOCAL_ALIAS, LOCAL_PHYSICAL, 1),
+            (STACK_ALIAS, STACK_PHYSICAL, 2, STACK_ALIAS + PAGE_SIZE, LOCAL_PHYSICAL, 1),
+            (STACK_ALIAS, u64::MAX - PAGE_SIZE + 1, 2, LOCAL_ALIAS, LOCAL_PHYSICAL, 1),
+            (STACK_ALIAS, STACK_PHYSICAL, 2, LOCAL_ALIAS, STACK_PHYSICAL + PAGE_SIZE, 1),
+            (STACK_ALIAS, STACK_PHYSICAL, MAX_ALIAS_EXTENT_PAGES + 1, LOCAL_ALIAS, LOCAL_PHYSICAL, 1),
+            (STACK_ALIAS, STACK_PHYSICAL, 2, LOCAL_ALIAS, LOCAL_PHYSICAL, MAX_CPU_LOCAL_PAGES + 1),
+        ] {
+            let mut platform = FakeAliasRegistryPlatform::new();
+            assert_eq!(
+                publish_and_zero_aliases(
+                    &mut platform,
+                    stack_virtual,
+                    stack_physical,
+                    stack_pages,
+                    local_virtual,
+                    local_physical,
+                    local_pages,
+                ),
+                REGISTRY_PUBLISH_STATUS_INVALID
+            );
+            assert_eq!(platform.register_count, 0);
+            assert_eq!(platform.zero_count, 0);
+            assert_eq!(platform.owner_count, 0);
+        }
     }
 
     #[test]
@@ -2798,5 +3280,6 @@ mod tests {
             STATUS_INVALID
         );
     }
+
 
 }

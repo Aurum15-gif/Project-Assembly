@@ -103,9 +103,8 @@ The AP resource initializer validates caller-stack extent, full-frame containmen
 and checks its capacity, and walks every page of both caller-supplied aliases
 through the active root. Exact physical translation, supervisor writable
 permissions, supported leaf size, PAT index zero and effective-WB cache
-policy are checked before either extent is registered for zeroing. The
-assembly initializer still performs the final registry mutations and page
-zeroing.
+policy are checked before Rust publishes both registry rows and zeroes the
+stack and CPU-local extents.
 
 AP resource lifecycle state advancement, reverse unmap cursors, completion
 bits, context/resource/journal validation, callback-result policy, coordinator
@@ -144,7 +143,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 8 | `kernel/cpu/ap_trampoline_resources.asm` | 2,454 |
+| 8 | `kernel/cpu/ap_trampoline_resources.asm` | 2,413 |
 | 10 | `kernel/fs/ext4_namespace.asm` | 2,056 |
 | 11 | `kernel/elf64.asm` | 6,631 |
 | 13 | `kernel/arch/x86_64/descriptors.asm` | 1,189 |

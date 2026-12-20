@@ -386,11 +386,26 @@ class APResourceInitializeSourceTests(unittest.TestCase):
         first_verify = body.index(verify_call)
         second_verify = body.index(verify_call, first_verify + len(verify_call))
         self.assertNotIn("RI_VERIFY_EXTENT", ALLOC)
-        first_register = body.index("call page_access_register_verified")
-        first_zero = body.index("call page_access_zero_owned")
-        self.assertLess(first_verify, first_register)
-        self.assertLess(second_verify, first_register)
-        self.assertLess(first_register, first_zero)
+        publish_call = "call ap_trampoline_resources_init_publish_zero_aliases"
+        self.assertEqual(body.count(publish_call), 1)
+        self.assertLess(first_verify, body.index(publish_call))
+        self.assertLess(second_verify, body.index(publish_call))
+        self.assertNotIn("call page_access_register_verified", body)
+        self.assertNotIn("call page_access_zero_owned", body)
+        publish = INIT_RUST.split("pub fn publish_and_zero_aliases", 1)[1].split(
+            "#[cfg(not(test))]\nstruct NativeAliasRegistryPlatform", 1
+        )[0]
+        self.assertIn("platform.register_verified", publish)
+        self.assertIn("platform.zero_owned", publish)
+        self.assertLess(publish.index("platform.register_verified"), publish.index("platform.zero_owned"))
+        self.assertIn('pub unsafe extern "sysv64" fn ap_trampoline_resources_init_publish_zero_aliases', INIT_RUST)
+        for test_name in (
+            "registry_publication_and_zeroing_register_both_extents_before_mutation",
+            "registry_publication_preserves_capacity_and_partial_registration_failures",
+            "registry_zeroing_stops_after_stack_or_cpu_local_failure",
+            "registry_publication_rejects_overflowing_and_overlapping_extents_before_calls",
+        ):
+            self.assertIn(test_name, INIT_RUST)
         self.assertIn("call ap_trampoline_resources_init_scan_registry_rows", body)
         self.assertNotIn("RI_REGISTRY_ROW_CHECK", ALLOC)
         self.assertIn('pub unsafe extern "sysv64" fn ap_trampoline_resources_init_scan_registry_rows', INIT_RUST)
