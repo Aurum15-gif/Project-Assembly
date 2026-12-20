@@ -14,6 +14,9 @@ pub mod ext4_extents;
 #[path = "../../src/mm/allocator_init.rs"]
 pub mod allocator_init;
 
+#[path = "../../src/mm/allocator_claim.rs"]
+pub mod allocator_claim;
+
 #[path = "../../src/mm/allocator_owner_validation.rs"]
 pub mod allocator_owner_validation;
 
@@ -362,4 +365,18 @@ pub extern "sysv64" fn direct_map_plan_address(
 #[no_mangle]
 pub extern "sysv64" fn direct_map_resolve_table(_page: u64, _context: u64) -> u64 {
     0xFFFF_8000_0000_1000
+}
+
+
+#[no_mangle]
+pub static mut page_allocator_host_reclamation_allowed: u32 = 1;
+
+#[no_mangle]
+pub extern "sysv64" fn paging_smp_reclamation_allowed() -> u32 {
+    // SAFETY: host tests serialize access to this modeled reclamation barrier.
+    unsafe {
+        core::ptr::read_volatile(
+            core::ptr::addr_of!(page_allocator_host_reclamation_allowed)
+        )
+    }
 }
