@@ -140,10 +140,10 @@ fn totals_valid(info: &AllocatorInfo) -> bool {
 }
 
 fn snapshot_unchanged(
-    info: &AllocatorInfo, free: u64, owned: u64, generation: u64,
+    info: &AllocatorInfo, free: u64, owned: u64, total: u64, generation: u64,
     free_count: u32, owner_count: u32,
 ) -> bool {
-    info.free_pages == free && info.owned_pages == owned
+    info.free_pages == free && info.owned_pages == owned && info.total_pages == total
         && info.generation == generation && info.free_range_count == free_count
         && info.owner_count == owner_count
 }
@@ -351,7 +351,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_runtime_smoke(
         } else {
             let after: AllocatorInfo = unsafe { read(allocator) };
             if !snapshot_unchanged(
-                &after, free_pages, owned_pages, generation, free_count, owner_count,
+                &after, free_pages, owned_pages, total_pages, generation, free_count, owner_count,
             ) { result = ALLOCATOR_MUTATED; }
         }
     }
@@ -373,9 +373,10 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_runtime_smoke(
     if result == 0 {
         rec = unsafe { read(record_address) };
         if rec.state != RESOURCE_READY || rec.flags != RESOURCE_VALID
+            || rec.apic_id != 0x7e || rec.launch_generation != LAUNCH_GENERATION
             || rec.allocator_info != allocator || rec.stack_page_count != 1
-            || rec.cpu_local_page_count != 2 || rec.last_error != 0
-            || rec.rollback_error != 0
+            || rec.cpu_local_page_count != 2 || rec.stack_bytes != PAGE
+            || rec.cpu_local_bytes != PAGE || rec.last_error != 0 || rec.rollback_error != 0
         { result = RECORD_INVALID; }
     }
 
@@ -405,7 +406,8 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_runtime_smoke(
                     rec.cpu_local_base, 2, OWNER_LOCAL)
         } {
             result = OWNER_INVALID;
-        } else if rec.stack_base & (PAGE - 1) != 0
+        } else if rec.stack_base == 0 || rec.cpu_local_base == 0
+            || rec.stack_base & (PAGE - 1) != 0
             || rec.cpu_local_base & (PAGE - 1) != 0
             || !disjoint(rec.stack_base, PAGE, rec.cpu_local_base, 2 * PAGE)
             || rec.stack_base.checked_add(PAGE).is_none()
