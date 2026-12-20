@@ -110,8 +110,8 @@ canonicality checks.
 Rust also resolves the active SMP paging record under the mutation lock and
 validates idle CPU membership before mapping changes or physical reuse.
 
-The BSP two-thread demonstration scheduler and the per-AP scheduler (frame
-setup, idle-thread admission, vector-33 worker dispatch) are Rust.
+The BSP two-thread demonstration scheduler and its COM1 readiness report, and
+the per-AP scheduler (frame setup, idle-thread admission, vector-33 dispatch) are Rust.
 
 The AP trampoline mailbox preparer (request, image, APIC, SIPI sequence,
 MADT revalidation, provenance callbacks and READY publication) is Rust. The
@@ -189,7 +189,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 22,212 |
+| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 22,198 |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 
