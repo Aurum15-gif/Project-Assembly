@@ -94,6 +94,7 @@ EXTERN paging_walk_virtual
 EXTERN cache_policy_range_is_wb
 EXTERN ap_trampoline_resources_init_verify_active_alias_page
 EXTERN ap_trampoline_resources_init_classify_registry_row
+EXTERN ap_trampoline_resources_init_registry_rows_fit
 EXTERN page_access_init
 EXTERN page_access_register_verified
 EXTERN page_access_zero_owned
@@ -155,7 +156,6 @@ SECTION .text
 %define RI_LOCAL_RESULT             176 ; 32-byte PAGING_RESULT
 %define RI_LOCAL_STACK_EXISTING     208
 %define RI_LOCAL_LOCAL_EXISTING      212
-%define RI_LOCAL_MISSING_ROWS        216
 %define RI_LOCAL_REGISTRY_COUNT      220
 %define RI_LOCAL_ACCESS_RANGES       224
 %define RI_LOCAL_ACCESS_BYTES        232
@@ -1057,33 +1057,28 @@ ap_trampoline_resources_initialize:
     inc qword [rsp + RI_LOCAL_INDEX]
     jmp .init_registry_loop
 .init_registry_current_done:
-    mov eax, 2
-    cmp dword [rsp + RI_LOCAL_STACK_EXISTING], 1
-    jne .init_missing_stack
-    dec eax
-.init_missing_stack:
-    cmp dword [rsp + RI_LOCAL_LOCAL_EXISTING], 1
-    jne .init_missing_done
-    dec eax
-.init_missing_done:
-    mov [rsp + RI_LOCAL_MISSING_ROWS], eax
     mov rax, [rsp + RI_LOCAL_ACCESS_INFO]
-    mov ecx, [rax + PAGE_ACCESS_INFO.mapping_capacity]
-    mov edx, [rax + PAGE_ACCESS_INFO.mapping_count]
-    add edx, [rsp + RI_LOCAL_MISSING_ROWS]
-    jc .init_capacity
-    cmp edx, ecx
-    ja .init_capacity
+    mov edi, [rax + PAGE_ACCESS_INFO.mapping_count]
+    mov esi, [rax + PAGE_ACCESS_INFO.mapping_capacity]
+    mov edx, [rsp + RI_LOCAL_STACK_EXISTING]
+    mov ecx, [rsp + RI_LOCAL_LOCAL_EXISTING]
+    call ap_trampoline_resources_init_registry_rows_fit
+    test eax, eax
+    jz .init_capacity
     mov dword [rel ap_trampoline_resources_init_debug_stage], 85
     jmp .init_register
 .init_registry_stale:
+    ; A stale epoch is rebuilt, so capacity is checked against two fresh rows.
     mov dword [rsp + RI_LOCAL_STACK_EXISTING], 0
     mov dword [rsp + RI_LOCAL_LOCAL_EXISTING], 0
-    mov dword [rsp + RI_LOCAL_MISSING_ROWS], 2
     mov rax, [rsp + RI_LOCAL_ACCESS_INFO]
-    cmp dword [rax + PAGE_ACCESS_INFO.mapping_capacity], 2
-    jb .init_capacity
-
+    xor edi, edi
+    mov esi, [rax + PAGE_ACCESS_INFO.mapping_capacity]
+    xor edx, edx
+    xor ecx, ecx
+    call ap_trampoline_resources_init_registry_rows_fit
+    test eax, eax
+    jz .init_capacity
 .init_register:
     mov dword [rel ap_trampoline_resources_init_debug_stage], 90
     ; Registration is exact-idempotent. Both rows are published only after

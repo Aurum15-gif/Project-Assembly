@@ -402,6 +402,15 @@ class APResourceInitializeSourceTests(unittest.TestCase):
             self.assertIn(token, policy)
         self.assertIn("registry_row_classifier_distinguishes_disjoint_exact_and_conflicting_ranges", INIT_RUST)
         self.assertIn("registry_row_classifier_requires_exact_owner_and_valid_row_metadata", INIT_RUST)
+        capacity = body.split(".init_registry_current_done:", 1)[1].split(".init_register:", 1)[0]
+        self.assertIn("call ap_trampoline_resources_init_registry_rows_fit", capacity)
+        self.assertIn(".init_registry_stale:", capacity)
+        capacity_policy = INIT_RUST.split("pub fn registry_rows_fit", 1)[1].split(
+            "/// SysV64 adapter for the existing-row-aware capacity admission decision", 1
+        )[0]
+        self.assertIn("mapping_count.checked_add(missing)", capacity_policy)
+        self.assertIn("registry_capacity_accounts_for_reused_stack_and_local_rows", INIT_RUST)
+        self.assertIn("registry_capacity_rejects_corrupt_counts_and_existing_row_flags", INIT_RUST)
         alias_macro = ALLOC.split("%macro RI_ALIAS_DISJOINT_MAIN 2", 1)[1].split("%endmacro", 1)[0]
         array_macro = ALLOC.split("%macro RI_ARRAY_DISJOINT_MAIN 2", 1)[1].split("%endmacro", 1)[0]
         self.assertIn("RI_LOCAL_TARGET_INFO", alias_macro)
