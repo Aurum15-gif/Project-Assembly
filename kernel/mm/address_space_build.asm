@@ -20,12 +20,6 @@ EXTERN address_space_build_preflight
 EXTERN direct_map_install
 EXTERN boot_map_install
 EXTERN address_space_build_verify_transition_state
-EXTERN address_space_activation_report_prepare
-EXTERN address_space_activation_report_revalidate
-EXTERN address_space_activation_prepare_candidate_root
-EXTERN address_space_activation_validate_installer_accounting
-EXTERN address_space_activation_publish_ready
-EXTERN address_space_activation_finish
 EXTERN address_space_transition_verify_range
 EXTERN address_space_build_verify_cpu_state
 EXTERN address_space_build_verify_descriptor_state
@@ -283,7 +277,6 @@ address_space_build_inactive:
 ; RDI=ADDRESS_SPACE_BUILD_CONTEXT *, RSI=BSP_TRANSITION_STATE *.
 ; EAX=ADDRESS_SPACE_BUILD_ERROR_*; no active paging or descriptor state changes.
 GLOBAL address_space_build_prepare_activation
-extern address_space_activation_stage_record
 address_space_build_prepare_activation:
     test rdi, rdi
     jz .activation_input
@@ -295,136 +288,4 @@ address_space_build_prepare_activation:
     push r13
     push r14
     push r15
-    ; 144-byte live BSP transition snapshot plus allocator-generation scratch.
-    ; After six callee-saved pushes, 152 bytes keeps RSP 16-byte aligned.
-    sub rsp, 152
-    mov rbx, rdi
-    cmp dword [rbx + ADDRESS_SPACE_BUILD_CONTEXT.flags], ADDRESS_SPACE_BUILD_CONTEXT_VALID
-    jne .activation_no_record
-    cmp dword [rbx + ADDRESS_SPACE_BUILD_CONTEXT.reserved], 0
-    jne .activation_no_record
-
-    mov rbp, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.build_info]
-    test rbp, rbp
-    jz .activation_no_record
-    test rbp, 7
-    jnz .activation_no_record
-    mov rax, rbp
-    add rax, ADDRESS_SPACE_BUILD_INFO_size
-    jc .activation_no_record
-    mov r12, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.activation_report]
-    test r12, r12
-    jz .activation_no_record
-    test r12, 7
-    jnz .activation_no_record
-    mov rax, r12
-    add rax, ADDRESS_SPACE_ACTIVATION_REPORT_size
-    jc .activation_no_record
-
-    ; Rust preserves an exact READY snapshot or resets stale report contents.
-    mov rdi, r12
-    call address_space_activation_report_prepare
-    cmp eax, 1
-    je .activation_idempotent
-    test eax, eax
-    jnz .activation_no_record
-    mov dword [rel address_space_activation_stage_record], 1
-
-    ; Rust validates the sealed build and fresh inactive PCID-0 candidate.
-    mov rdi, rbx
-    call address_space_activation_prepare_candidate_root
-    test eax, eax
-    jz .activation_candidate_root_ready
-    cmp eax, ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE
-    je .activation_incomplete
-    cmp eax, ADDRESS_SPACE_BUILD_ERROR_ACTIVE_ROOT
-    je .activation_active_root
-    cmp eax, ADDRESS_SPACE_BUILD_ERROR_TLB_POLICY
-    je .activation_tlb_policy
-    jmp .activation_bad_context
-
-.activation_candidate_root_ready:
-    mov r14, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.paging_space_info]
-    mov r13, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.paging_space_context]
-    mov rdi, rbx
-    call address_space_activation_validate_installer_accounting
-    test eax, eax
-    jz .activation_installer_accounting_ready
-    cmp eax, ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE
-    je .activation_incomplete
-    cmp eax, ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR
-    je .activation_allocator
-    jmp .activation_bad_context
-
-
-.activation_installer_accounting_ready:
-    mov rdi, rbx
-    call address_space_activation_finish
-    test eax, eax
-    jz .activation_finish_complete
-    cmp eax, ADDRESS_SPACE_BUILD_ERROR_VERIFY
-    je .activation_verify
-    cmp eax, ADDRESS_SPACE_BUILD_ERROR_ACTIVATION
-    je .activation_seal_error
-    cmp eax, ADDRESS_SPACE_BUILD_ERROR_TLB_POLICY
-    je .activation_tlb_policy
-    cmp eax, ADDRESS_SPACE_BUILD_ERROR_STALE
-    je .activation_stale
-    jmp .activation_record
-
-.activation_finish_complete:
-    xor eax, eax
-    jmp .activation_return
-
-.activation_idempotent:
-    mov rdi, rbx
-    call address_space_activation_report_revalidate
-    test eax, eax
-    jnz .activation_stale
-    xor eax, eax
-    jmp .activation_return
-.activation_capture_error:
-    mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT
-    jmp .activation_record
-.activation_bad_context:
-    mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT
-    jmp .activation_record
-.activation_incomplete:
-    mov eax, ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE
-    jmp .activation_record
-.activation_allocator:
-    mov eax, ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR
-    jmp .activation_record
-.activation_active_root:
-    mov eax, ADDRESS_SPACE_BUILD_ERROR_ACTIVE_ROOT
-    jmp .activation_record
-.activation_tlb_policy:
-    mov eax, ADDRESS_SPACE_BUILD_ERROR_TLB_POLICY
-    jmp .activation_record
-.activation_verify:
-    mov eax, ADDRESS_SPACE_BUILD_ERROR_VERIFY
-    jmp .activation_record
-.activation_seal_error:
-    mov eax, ADDRESS_SPACE_BUILD_ERROR_ACTIVATION
-    jmp .activation_record
-.activation_stale:
-    mov eax, ADDRESS_SPACE_BUILD_ERROR_STALE
-.activation_record:
-    and dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.flags], ~ADDRESS_SPACE_ACTIVATION_REPORT_READY
-    mov [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.last_error], eax
-    mov [rbp + ADDRESS_SPACE_BUILD_INFO.last_error], eax
-    jmp .activation_return
-.activation_no_record:
-    mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT
-.activation_return:
-    add rsp, 152
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbp
-    pop rbx
-    ret
-.activation_input:
-    mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT
-    ret
+    ; 144-byte live BSP transition snapshot plus a

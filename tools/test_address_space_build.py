@@ -42,7 +42,7 @@ print("address-space build orchestration: 12 structural checks passed")
 
 # Probe both ends of the first boot range before ledger publication.
 # Rust unit tests exercise ownership routing, bounds and cache selectors.
-ledger = ASM[ASM.index("address_space_build_inactive:"):ASM.index("GLOBAL address_space_build_prepare_activation")]
+ledger = ASM[ASM.index("address_space_build_inactive:"):]
 assert "call address_space_build_probe_boot_ledger_owners" in ledger
 assert "call address_space_build_validate_mapping_owner" not in ledger
 assert ledger.index("call address_space_build_probe_boot_ledger_owners") < ledger.index("call address_space_build_register_boot_ledger_ranges")
@@ -80,7 +80,7 @@ print("Composite ledger owner probes passed")
 # persistent space context so root-pair validation succeeds before
 # paging_space_register_verified acquires the global mutation lock.
 ledger_start = ASM.index("address_space_build_inactive:")
-ledger_end = ASM.index("GLOBAL address_space_build_prepare_activation")
+ledger_end = len(ASM)
 ledger = ASM[ledger_start:ledger_end]
 assert "page_allocator_validate_table_owner_claim" not in ledger
 assert "PAGING_SPACE_CONTEXT.table_owner_validator" not in ledger
@@ -188,15 +188,20 @@ assert "info.sealed_generation = allocator.generation" in seal
 print("address-space final allocator-generation Rust seal checks passed")
 
 
-# final activation-readiness gate verifies allocator stability,
-# root inactivity, explicit PCID-0 flush policy, boot mappings, and seals the
-# paging-space ledger without changing architectural paging state.
-assert "GLOBAL address_space_build_prepare_activation" in ASM
-prepare = ASM[ASM.index("address_space_build_prepare_activation:"):]
+# The public activation entry coordinates report reset/idempotence,
+# candidate eligibility, installer accounting and final completion in Rust.
+assert "address_space_build_prepare_activation:" not in ASM
+assert 'pub unsafe extern "sysv64" fn address_space_build_prepare_activation' in ADDRESS_SPACE_BUILD_RUST
+prepare = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn prepare_activation_inner", 1)[1].split(
+    "/// SysV64 public activation entry", 1
+)[0]
 for token in (
-    "ADDRESS_SPACE_ACTIVATION_REPORT_READY",
-    "call address_space_activation_validate_installer_accounting",
-    "call address_space_activation_finish",
+    "platform.prepare_report(",
+    "platform.revalidate_ready_report(",
+    "platform.prepare_candidate_root(",
+    "platform.validate_installer_accounting(",
+    "platform.complete_activation(",
+    "record_activation_failure_inner(",
 ):
     assert token in prepare, token
 finish = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn finish_activation_inner", 1)[1].split(
@@ -236,11 +241,8 @@ assert "ADDRESS_SPACE_BUILD_ERROR_ACTIVE_ROOT" in ABI
 assert "ADDRESS_SPACE_BUILD_ERROR_TLB_POLICY" in ABI
 assert "ADDRESS_SPACE_ACTIVATION_REPORT_size != 48" in ABI
 print("activation readiness gate: 14 structural checks passed")
-# The final generation is published by the Rust installer-accounting validator;
-# the activation frame carries it across the lock/seal boundary for comparison.
-assert "mov rax, [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.allocator_generation]" in prepare
-assert "mov [rsp + 144], rax" in prepare
-assert "cmp rax, [rsp + 144]" in prepare
+assert "platform.validate_installer_accounting(context_address)" in prepare
+assert "platform.complete_activation(context_address)" in prepare
 assert "activation_installer_accounting_checks_both_budgets_and_final_allocator_generation" in ADDRESS_SPACE_BUILD_RUST
 precondition_capture = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn capture_transition_preconditions", 1)[1].split(
     "unsafe fn revalidate_transition_preconditions", 1
@@ -292,29 +294,23 @@ assert "mov cr3" not in prepare.lower()
 assert "invlpg" not in prepare.lower()
 assert "invpcid" not in prepare.lower()
 
-# Any reported failure clears READY before publishing the error code.
-failure_record = ASM[ASM.index(".activation_record:", prepare_start):prepare_end]
-assert ASM[ASM.index(".activation_stale:", prepare_start):].startswith(".activation_stale:\n    mov eax, ADDRESS_SPACE_BUILD_ERROR_STALE\n.activation_record:")
-assert "and dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.flags], ~ADDRESS_SPACE_ACTIVATION_REPORT_READY" in failure_record
-for label in (
-    ".activation_bad_context:",
-    ".activation_incomplete:",
-    ".activation_allocator:",
-    ".activation_active_root:",
-    ".activation_tlb_policy:",
-    ".activation_verify:",
-    ".activation_seal_error:",
-    ".activation_capture_error:",
-):
-    block = ASM[ASM.index(label, prepare_start):]
-    assert "jmp .activation_record" in block[:180], label
+# All post-reset failures clear READY and publish errors to both status records.
+failure_record = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn record_activation_failure_inner", 1)[1].split(
+    "/// Coordinate report reset/idempotence", 1
+)[0]
+assert "report.flags &= !ACTIVATION_REPORT_READY" in failure_record
+assert "report.last_error = status" in failure_record
+assert "build_info.last_error = status" in failure_record
+assert "record_activation_failure_inner(" in prepare
+assert "ADDRESS_SPACE_BUILD_ERROR_ACTIVE_ROOT" in prepare
+assert "ADDRESS_SPACE_BUILD_ERROR_TLB_POLICY" in prepare
+assert "ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR" in prepare
 
-# Reset non-ready activation reports in Rust; retain exact READY snapshots.
-assert "EXTERN address_space_activation_report_prepare" in ASM
-assert "call address_space_activation_report_prepare" in ASM
-# Fresh-root and PCID-0 eligibility is checked by the Rust candidate preflight.
-assert "EXTERN address_space_activation_prepare_candidate_root" in ASM
-assert "call address_space_activation_prepare_candidate_root" in ASM
+# Reset non-ready reports, revalidate exact READY snapshots and prepare candidates in Rust.
+assert "platform.prepare_report(context.activation_report)" in prepare
+assert "platform.revalidate_ready_report(context_address)" in prepare
+assert "platform.prepare_candidate_root(context_address)" in prepare
+assert "platform.validate_installer_accounting(context_address)" in prepare
 candidate = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn prepare_activation_candidate_root_inner", 1)[1].split(
     "/// SysV64 candidate-root preflight used by activation orchestration", 1
 )[0]
@@ -336,8 +332,7 @@ assert "flags: ACTIVATION_REPORT_VALID" in report_prepare
 assert "activation_report_preparation_resets_non_ready_state" in ADDRESS_SPACE_BUILD_RUST
 assert "activation_report_preparation_preserves_ready_state_and_rejects_bad_extent" in ADDRESS_SPACE_BUILD_RUST
 # An exact READY report is revalidated in Rust against current generations and root identity.
-assert "EXTERN address_space_activation_report_revalidate" in ASM
-assert "call address_space_activation_report_revalidate" in ASM
+assert "platform.revalidate_ready_report(context_address)" in prepare
 idempotent = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn verify_activation_report_current_inner", 1)[1].split(
     "/// SysV64 wrapper for idempotent activation-report revalidation", 1
 )[0]
@@ -485,7 +480,9 @@ assert "platform.descriptor_registers.gdtr_base = gdtr_base + 8" in ADDRESS_SPAC
 for forbidden in ("lgdt", "lidt", "ltr", "mov cr3", "invlpg", "invpcid", "wrmsr"):
     assert forbidden not in descriptor.lower()
 assert "call address_space_build_verify_descriptor_state" not in ENTRY.lower()
-prepare_activation = ASM[ASM.index("address_space_build_prepare_activation:"):]
+prepare_activation = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn prepare_activation_inner", 1)[1].split(
+    "/// SysV64 public activation entry", 1
+)[0]
 assert "call address_space_build_verify_descriptor_state" not in prepare_activation
 for token in (
     "dq BSP_GDT_CODE_DESCRIPTOR",
@@ -565,9 +562,9 @@ for forbidden in (
 # verification, but startup and activation readiness remain disconnected.
 assert "verify_cpu_state_inner(platform, context_address, state_address)" in descriptor
 assert "call address_space_build_verify_cpu_state" not in ENTRY.lower()
-prepare_start = ASM.index("address_space_build_prepare_activation:")
-prepare_end = ASM.find("\nGLOBAL ", prepare_start + 1)
-prepare_block = ASM[prepare_start:] if prepare_end < 0 else ASM[prepare_start:prepare_end]
+prepare_block = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn prepare_activation_inner", 1)[1].split(
+    "/// SysV64 public activation entry", 1
+)[0]
 assert "call address_space_build_verify_cpu_state" not in prepare_block
 assert "ADDRESS_SPACE_BUILD_ERROR_CPU_MODE" in ABI
 print("paging-mode and segment-base continuity audit: 35 structural checks passed")
@@ -622,9 +619,9 @@ assert "verify_range(" in descriptor
 assert "BSP_TSS_STACK_BYTES" in descriptor
 assert "BSP_IDT_ENTRY_COUNT" in descriptor
 assert "call address_space_build_verify_descriptor_state" not in ENTRY.lower()
-prepare_start = ASM.index("address_space_build_prepare_activation:")
-prepare_end = ASM.find("\nGLOBAL ", prepare_start + 1)
-prepare_block = ASM[prepare_start:] if prepare_end < 0 else ASM[prepare_start:prepare_end]
+prepare_block = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn prepare_activation_inner", 1)[1].split(
+    "/// SysV64 public activation entry", 1
+)[0]
 assert "call address_space_build_verify_transition_state" not in prepare_block
 assert "call address_space_build_verify_cpu_state" not in prepare_block
 assert "call address_space_build_verify_descriptor_state" not in prepare_block
@@ -662,7 +659,7 @@ assert "transition_preconditions_snapshot_and_revalidate_all_shared_metadata" in
 assert "precondition_fault_path_calls, 1" in ADDRESS_SPACE_BUILD_RUST
 assert "precondition_allocator_mutation" in ADDRESS_SPACE_BUILD_RUST
 assert "call address_space_build_verify_transition_preconditions" not in ENTRY.lower()
-assert "call address_space_build_verify_transition_preconditions" in ASM[ASM.index("address_space_build_prepare_activation:"):]
+assert "platform.complete_activation(context_address)" in prepare_block
 for forbidden in ("mov cr3", "wrmsr", "invlpg", "invpcid", "lgdt", "lidt", "ltr"):
     assert forbidden not in preconditions.lower()
 print("sealed transition precondition Rust verifier and behavior tests passed")
@@ -840,12 +837,12 @@ assert seal.index("platform.verify_boot_mappings(") < seal.index("platform.verif
 # This is a standalone verification API only. Normal startup and activation
 # readiness remain unchanged; no NMI/MCE fault-injection result is claimed.
 assert "call address_space_build_verify_fault_path" not in ENTRY.lower()
-assert "call address_space_build_verify_fault_path" not in ASM[ASM.index("address_space_build_prepare_activation:"):]
+assert "platform.verify_fault_path(" not in prepare_block
 print("NMI/double-fault/MCE fatal-path continuity: 48 structural checks passed")
 
 # The inactive build wires the Rust validator into the persistent ledger.
 assert "EXTERN address_space_build_probe_boot_ledger_owners" in ASM
-build = ASM[ASM.index("address_space_build_inactive:"):ASM.index("address_space_build_prepare_activation:")]
+build = ASM[ASM.index("address_space_build_inactive:"):]
 assert "call direct_map_install" in build
 assert "call boot_map_plan_build" not in build
 assert "call boot_map_install" in build
@@ -903,7 +900,7 @@ assert "mov cr3" not in startup.lower() and "invlpg" not in startup.lower()
 print("M175 inactive boot-continuity build and seal integration checks passed")
 
 
-# M176: startup consumes the metadata-only activation-readiness gate only after
+# startup consumes the metadata-only activation-readiness gate only after
 # M175 build sealing, validates the complete report, and halts on any mismatch.
 assert "extern address_space_build_prepare_activation" in ENTRY
 assert ENTRY.count("call address_space_build_prepare_activation") == 1
@@ -965,7 +962,9 @@ seal = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn seal_address_space_inner", 1)[1
     "/// Finalize a verified inactive root", 1
 )[0]
 assert seal.index("platform.verify_boot_mappings(") < seal.index("platform.verify_direct_mappings(")
-activation = ASM[ASM.index("address_space_build_prepare_activation:"):]
-assert activation.index("call address_space_build_verify_direct_mappings") < activation.index("call address_space_build_verify_boot_mappings")
+finish = ADDRESS_SPACE_BUILD_RUST.split("unsafe fn finish_activation_inner", 1)[1].split(
+    "/// SysV64 adapter for the activation finalizer", 1
+)[0]
+assert finish.index("platform.verify_direct_mappings(") < finish.index("platform.verify_boot_mappings(")
 
 

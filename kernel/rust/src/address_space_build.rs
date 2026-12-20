@@ -913,6 +913,14 @@ trait ActivationFinishPlatform {
     fn seal_paging_space(&mut self, info: u64, context: u64, generation: u64) -> u32;
 }
 
+trait ActivationEntryPlatform: ActivationFinishPlatform {
+    fn prepare_report(&mut self, report: u64) -> u32;
+    fn prepare_candidate_root(&mut self, context: u64) -> u32;
+    fn validate_installer_accounting(&mut self, context: u64) -> u32;
+    fn revalidate_ready_report(&mut self, context: u64) -> u32;
+    fn complete_activation(&mut self, context: u64) -> u32;
+}
+
 #[cfg(not(test))]
 struct NativeActivationFinishPlatform;
 
@@ -952,6 +960,36 @@ impl ActivationFinishPlatform for NativeActivationFinishPlatform {
         unsafe { paging_space_seal_for_activation(info, context, generation) }
     }
 }
+
+#[cfg(not(test))]
+impl ActivationEntryPlatform for NativeActivationFinishPlatform {
+    fn prepare_report(&mut self, report: u64) -> u32 {
+        // SAFETY: the public entry checks the report's aligned extent first.
+        unsafe { prepare_activation_report_inner(report) }
+    }
+
+    fn prepare_candidate_root(&mut self, context: u64) -> u32 {
+        // SAFETY: the candidate helper validates all nested records before reading.
+        unsafe { prepare_activation_candidate_root_inner(context) }
+    }
+
+    fn validate_installer_accounting(&mut self, context: u64) -> u32 {
+        // SAFETY: the accounting helper validates all nested installer records.
+        unsafe { prepare_activation_installer_accounting_inner(context) }
+    }
+
+    fn revalidate_ready_report(&mut self, context: u64) -> u32 {
+        // SAFETY: the idempotent verifier validates the context and generation records.
+        unsafe { address_space_activation_report_revalidate(context) }
+    }
+
+    fn complete_activation(&mut self, context: u64) -> u32 {
+        // SAFETY: the finalizer retains the build context and nested records
+        // throughout rewalk, fresh-state capture, seal and READY publication.
+        unsafe { finish_activation_inner(self, context) }
+    }
+}
+
 
 /// Complete the final inactive-root audit and publish activation readiness.
 ///
@@ -1071,6 +1109,166 @@ pub unsafe extern "sysv64" fn address_space_activation_finish(
     // SAFETY: the inner routine validates its context; nested records are
     // required to remain stable for this complete activation audit.
     unsafe { finish_activation_inner(&mut platform, context) }
+}
+
+
+/// Record a post-reset activation failure in both caller-owned status records.
+///
+/// # Safety
+/// The report and build-info pointers must have passed complete aligned-extent
+/// checks and remain writable for this synchronous error publication.
+unsafe fn record_activation_failure_inner(
+    report_address: u64,
+    build_info_address: u64,
+    status: u32,
+) {
+    // SAFETY: both records were validated by the public activation entry.
+    let mut report = unsafe {
+        core::ptr::read(report_address as *const ActivationReportView)
+    };
+    report.flags &= !ACTIVATION_REPORT_READY;
+    report.last_error = status;
+    unsafe {
+        core::ptr::write(report_address as *mut ActivationReportView, report);
+    }
+
+    // SAFETY: build-info is validated and retained by the same caller.
+    let mut build_info = unsafe {
+        core::ptr::read(build_info_address as *const AddressSpaceBuildInfo)
+    };
+    build_info.last_error = status;
+    unsafe {
+        core::ptr::write(
+            build_info_address as *mut AddressSpaceBuildInfo,
+            build_info,
+        );
+    }
+}
+
+/// Coordinate report reset/idempotence, candidate eligibility, installer
+/// accounting and the final rewalk/precondition/seal sequence.
+///
+/// # Safety
+/// The aligned build context, build-info and activation report records must
+/// remain resident and stable throughout the synchronous transaction.
+unsafe fn prepare_activation_inner<P: ActivationEntryPlatform>(
+    platform: &mut P,
+    context_address: u64,
+) -> u32 {
+    if !transition_record_valid(
+        context_address,
+        core::mem::size_of::<AddressSpaceBuildContext>(),
+    ) {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+
+    // SAFETY: the context passed alignment and complete-extent validation.
+    let context = unsafe {
+        core::ptr::read(context_address as *const AddressSpaceBuildContext)
+    };
+    if context.flags != ADDRESS_SPACE_BUILD_CONTEXT_VALID
+        || context.reserved != 0
+        || !transition_record_valid(
+            context.build_info,
+            core::mem::size_of::<AddressSpaceBuildInfo>(),
+        )
+        || !transition_record_valid(
+            context.activation_report,
+            core::mem::size_of::<ActivationReportView>(),
+        )
+    {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+
+    let report_status = platform.prepare_report(context.activation_report);
+    if report_status == 1 {
+        // An exact READY record is idempotent only while its live generation
+        // and inactive-root identity remain unchanged.
+        if platform.revalidate_ready_report(context_address) != 0 {
+            // SAFETY: both status records were validated before report preparation.
+            unsafe {
+                record_activation_failure_inner(
+                    context.activation_report,
+                    context.build_info,
+                    ADDRESS_SPACE_BUILD_ERROR_STALE,
+                );
+            }
+            return ADDRESS_SPACE_BUILD_ERROR_STALE;
+        }
+        return 0;
+    }
+    if report_status != 0 {
+        return ADDRESS_SPACE_BUILD_ERROR_INPUT;
+    }
+
+    platform.stage(1);
+
+    let candidate_status = platform.prepare_candidate_root(context_address);
+    if candidate_status != 0 {
+        let status = match candidate_status {
+            ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE => ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE,
+            ADDRESS_SPACE_BUILD_ERROR_ACTIVE_ROOT => ADDRESS_SPACE_BUILD_ERROR_ACTIVE_ROOT,
+            ADDRESS_SPACE_BUILD_ERROR_TLB_POLICY => ADDRESS_SPACE_BUILD_ERROR_TLB_POLICY,
+            _ => ADDRESS_SPACE_BUILD_ERROR_INPUT,
+        };
+        // SAFETY: both status records were validated before report preparation.
+        unsafe {
+            record_activation_failure_inner(
+                context.activation_report,
+                context.build_info,
+                status,
+            );
+        }
+        return status;
+    }
+
+    let accounting_status = platform.validate_installer_accounting(context_address);
+    if accounting_status != 0 {
+        let status = match accounting_status {
+            ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE => ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE,
+            ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR => ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR,
+            _ => ADDRESS_SPACE_BUILD_ERROR_INPUT,
+        };
+        // SAFETY: both status records were validated before report preparation.
+        unsafe {
+            record_activation_failure_inner(
+                context.activation_report,
+                context.build_info,
+                status,
+            );
+        }
+        return status;
+    }
+
+    let status = platform.complete_activation(context_address);
+    if status != 0 {
+        // Preserve the finalizer's established public status code.
+        // SAFETY: both status records were validated before report preparation.
+        unsafe {
+            record_activation_failure_inner(
+                context.activation_report,
+                context.build_info,
+                status,
+            );
+        }
+        return status;
+    }
+    0
+}
+
+/// SysV64 public activation entry for the inactive-root readiness gate.
+///
+/// # Safety
+/// The caller must retain the build context, report, build-info and every
+/// referenced paging record until the activation-readiness transaction returns.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn address_space_build_prepare_activation(
+    context: u64,
+) -> u32 {
+    let mut platform = NativeActivationFinishPlatform;
+    // SAFETY: the coordinator validates the context before reading nested records.
+    unsafe { prepare_activation_inner(&mut platform, context) }
 }
 
 trait ActivationReportCurrentPlatform {
@@ -5483,6 +5681,15 @@ mod tests {
         precondition_calls: u32,
         seal_calls: u32,
         captured_aligned: bool,
+        entry_candidate_status: u32,
+        entry_accounting_status: u32,
+        entry_revalidate_status: u32,
+        entry_finish_status: u32,
+        entry_prepare_calls: u32,
+        entry_candidate_calls: u32,
+        entry_accounting_calls: u32,
+        entry_revalidate_calls: u32,
+        entry_finish_calls: u32,
     }
 
     impl ActivationFinishPlatform for FakeActivationFinishPlatform {
@@ -5533,6 +5740,178 @@ mod tests {
             }
             0
         }
+    }
+
+
+    impl ActivationEntryPlatform for FakeActivationFinishPlatform {
+        fn prepare_report(&mut self, report_address: u64) -> u32 {
+            self.entry_prepare_calls += 1;
+            // SAFETY: the fixture passes an aligned writable activation report.
+            unsafe { prepare_activation_report_inner(report_address) }
+        }
+
+        fn prepare_candidate_root(&mut self, _context: u64) -> u32 {
+            self.entry_candidate_calls += 1;
+            self.entry_candidate_status
+        }
+
+        fn validate_installer_accounting(&mut self, _context: u64) -> u32 {
+            self.entry_accounting_calls += 1;
+            self.entry_accounting_status
+        }
+
+        fn revalidate_ready_report(&mut self, _context: u64) -> u32 {
+            self.entry_revalidate_calls += 1;
+            self.entry_revalidate_status
+        }
+
+        fn complete_activation(&mut self, _context: u64) -> u32 {
+            self.entry_finish_calls += 1;
+            self.entry_finish_status
+        }
+    }
+
+
+    #[repr(align(8))]
+    struct AlignedActivationEntryContext(AddressSpaceBuildContext);
+
+    #[test]
+    fn activation_entry_orders_preparation_candidate_accounting_and_finish() {
+        let mut build_info = AddressSpaceBuildInfo::default();
+        let mut report = ActivationReportView::default();
+        let context = AlignedActivationEntryContext(AddressSpaceBuildContext {
+            build_info: &mut build_info as *mut AddressSpaceBuildInfo as u64,
+            activation_report: &mut report as *mut ActivationReportView as u64,
+            flags: ADDRESS_SPACE_BUILD_CONTEXT_VALID,
+            ..AddressSpaceBuildContext::default()
+        });
+        let address = &context.0 as *const AddressSpaceBuildContext as u64;
+        let mut platform = FakeActivationFinishPlatform::default();
+
+        assert_eq!(unsafe { prepare_activation_inner(&mut platform, address) }, 0);
+        assert_eq!(platform.entry_prepare_calls, 1);
+        assert_eq!(platform.entry_candidate_calls, 1);
+        assert_eq!(platform.entry_accounting_calls, 1);
+        assert_eq!(platform.entry_finish_calls, 1);
+        assert_eq!(platform.entry_revalidate_calls, 0);
+        assert_eq!(platform.stages, [1]);
+        assert_eq!(report.flags, ACTIVATION_REPORT_VALID);
+        assert_eq!(report.last_error, ADDRESS_SPACE_BUILD_ERROR_NONE);
+        assert_eq!(build_info.last_error, ADDRESS_SPACE_BUILD_ERROR_NONE);
+
+        let mut candidate_info = AddressSpaceBuildInfo::default();
+        let mut candidate_report = ActivationReportView::default();
+        let candidate_context = AlignedActivationEntryContext(AddressSpaceBuildContext {
+            build_info: &mut candidate_info as *mut AddressSpaceBuildInfo as u64,
+            activation_report: &mut candidate_report as *mut ActivationReportView as u64,
+            flags: ADDRESS_SPACE_BUILD_CONTEXT_VALID,
+            ..AddressSpaceBuildContext::default()
+        });
+        let candidate_address = &candidate_context.0 as *const AddressSpaceBuildContext as u64;
+        let mut candidate_failure = FakeActivationFinishPlatform {
+            entry_candidate_status: ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE,
+            ..FakeActivationFinishPlatform::default()
+        };
+        assert_eq!(
+            unsafe { prepare_activation_inner(&mut candidate_failure, candidate_address) },
+            ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE
+        );
+        assert_eq!(candidate_failure.entry_candidate_calls, 1);
+        assert_eq!(candidate_failure.entry_accounting_calls, 0);
+        assert_eq!(candidate_failure.entry_finish_calls, 0);
+        assert_eq!(candidate_report.last_error, ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE);
+        assert_eq!(candidate_info.last_error, ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE);
+        assert_eq!(candidate_report.flags & ACTIVATION_REPORT_READY, 0);
+
+        let mut accounting_info = AddressSpaceBuildInfo::default();
+        let mut accounting_report = ActivationReportView::default();
+        let accounting_context = AlignedActivationEntryContext(AddressSpaceBuildContext {
+            build_info: &mut accounting_info as *mut AddressSpaceBuildInfo as u64,
+            activation_report: &mut accounting_report as *mut ActivationReportView as u64,
+            flags: ADDRESS_SPACE_BUILD_CONTEXT_VALID,
+            ..AddressSpaceBuildContext::default()
+        });
+        let accounting_address = &accounting_context.0 as *const AddressSpaceBuildContext as u64;
+        let mut accounting_failure = FakeActivationFinishPlatform {
+            entry_accounting_status: ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR,
+            ..FakeActivationFinishPlatform::default()
+        };
+        assert_eq!(
+            unsafe { prepare_activation_inner(&mut accounting_failure, accounting_address) },
+            ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR
+        );
+        assert_eq!(accounting_failure.entry_finish_calls, 0);
+        assert_eq!(accounting_report.last_error, ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR);
+        assert_eq!(accounting_info.last_error, ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR);
+
+        let mut finish_info = AddressSpaceBuildInfo::default();
+        let mut finish_report = ActivationReportView::default();
+        let finish_context = AlignedActivationEntryContext(AddressSpaceBuildContext {
+            build_info: &mut finish_info as *mut AddressSpaceBuildInfo as u64,
+            activation_report: &mut finish_report as *mut ActivationReportView as u64,
+            flags: ADDRESS_SPACE_BUILD_CONTEXT_VALID,
+            ..AddressSpaceBuildContext::default()
+        });
+        let finish_address = &finish_context.0 as *const AddressSpaceBuildContext as u64;
+        let mut finish_failure = FakeActivationFinishPlatform {
+            entry_finish_status: ADDRESS_SPACE_BUILD_ERROR_STALE,
+            ..FakeActivationFinishPlatform::default()
+        };
+        assert_eq!(
+            unsafe { prepare_activation_inner(&mut finish_failure, finish_address) },
+            ADDRESS_SPACE_BUILD_ERROR_STALE
+        );
+        assert_eq!(finish_report.last_error, ADDRESS_SPACE_BUILD_ERROR_STALE);
+        assert_eq!(finish_info.last_error, ADDRESS_SPACE_BUILD_ERROR_STALE);
+
+        let mut ready_info = AddressSpaceBuildInfo::default();
+        let mut ready_report = ActivationReportView {
+            flags: ACTIVATION_REPORT_READY_FLAGS,
+            ..ActivationReportView::default()
+        };
+        let ready_context = AlignedActivationEntryContext(AddressSpaceBuildContext {
+            build_info: &mut ready_info as *mut AddressSpaceBuildInfo as u64,
+            activation_report: &mut ready_report as *mut ActivationReportView as u64,
+            flags: ADDRESS_SPACE_BUILD_CONTEXT_VALID,
+            ..AddressSpaceBuildContext::default()
+        });
+        let ready_address = &ready_context.0 as *const AddressSpaceBuildContext as u64;
+        let mut idempotent_failure = FakeActivationFinishPlatform {
+            entry_revalidate_status: ADDRESS_SPACE_BUILD_ERROR_STALE,
+            ..FakeActivationFinishPlatform::default()
+        };
+        assert_eq!(
+            unsafe { prepare_activation_inner(&mut idempotent_failure, ready_address) },
+            ADDRESS_SPACE_BUILD_ERROR_STALE
+        );
+        assert_eq!(idempotent_failure.entry_prepare_calls, 1);
+        assert_eq!(idempotent_failure.entry_revalidate_calls, 1);
+        assert_eq!(idempotent_failure.entry_candidate_calls, 0);
+        assert_eq!(ready_report.last_error, ADDRESS_SPACE_BUILD_ERROR_STALE);
+        assert_eq!(ready_report.flags & ACTIVATION_REPORT_READY, 0);
+        assert_eq!(ready_info.last_error, ADDRESS_SPACE_BUILD_ERROR_STALE);
+
+        let mut invalid_info = AddressSpaceBuildInfo::default();
+        let mut invalid_report = ActivationReportView::default();
+        let invalid_context = AlignedActivationEntryContext(AddressSpaceBuildContext {
+            build_info: &mut invalid_info as *mut AddressSpaceBuildInfo as u64,
+            activation_report: &mut invalid_report as *mut ActivationReportView as u64,
+            flags: 0,
+            ..AddressSpaceBuildContext::default()
+        });
+        let mut invalid_platform = FakeActivationFinishPlatform::default();
+        assert_eq!(
+            unsafe {
+                prepare_activation_inner(
+                    &mut invalid_platform,
+                    &invalid_context.0 as *const AddressSpaceBuildContext as u64,
+                )
+            },
+            ADDRESS_SPACE_BUILD_ERROR_INPUT
+        );
+        assert_eq!(invalid_platform.entry_prepare_calls, 0);
+        assert_eq!(invalid_info.last_error, ADDRESS_SPACE_BUILD_ERROR_NONE);
+        assert_eq!(invalid_report.last_error, ADDRESS_SPACE_BUILD_ERROR_NONE);
     }
 
     #[repr(align(8))]
