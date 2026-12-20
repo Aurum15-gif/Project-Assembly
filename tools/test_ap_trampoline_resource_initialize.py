@@ -448,6 +448,10 @@ class APResourceInitializeSourceTests(unittest.TestCase):
             self.assertIn(token, INIT_RUST)
 
     def test_input_bundle_rejections_have_specific_startup_diagnostics(self) -> None:
+        self.assertIn("fn derive_resource_extents_failure_stage", INIT_RUST)
+        for stage in ("return 31;", "return 32;", "return 33;", "return 34;",
+                      "return 35;", "return 36;", "return 37;", "return 38;"):
+            self.assertIn(stage, INIT_RUST)
         self.assertIn("fn init_input_bundle_failure_stage", INIT_RUST)
         self.assertIn("ap_trampoline_resources_init_debug_set_stage(diagnostic_stage)", INIT_RUST)
         for stage in ("return 11;", "return 12;", "return 13;", "return 14;",
