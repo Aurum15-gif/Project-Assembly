@@ -2,9 +2,12 @@
 """Host reference tests for bounded static and PIE ELF64 load planning."""
 from __future__ import annotations
 
+import ctypes
 import struct
 import unittest
 from dataclasses import replace
+
+import rust_harness
 
 from elf64_model import ELF64_ET_DYN, inspect_elf64_metadata
 from inspect_debian_elf import inspect_debian_root
@@ -10482,6 +10485,114 @@ class DynamicElfMetadataTests(unittest.TestCase):
         self.assertIn("PT_INTERP=/lib64/ld-linux-x86-64.so.2", reports[0])
         self.assertIn("ET_DYN", reports[1])
         self.assertIn("PT_INTERP=none", reports[1])
+
+
+
+class _UserBreakSegment(ctypes.Structure):
+    _fields_ = [
+        ("file_offset", ctypes.c_uint64),
+        ("virtual_address", ctypes.c_uint64),
+        ("file_size", ctypes.c_uint64),
+        ("memory_size", ctypes.c_uint64),
+        ("flags", ctypes.c_uint32),
+        ("reserved", ctypes.c_uint32),
+        ("alignment", ctypes.c_uint64),
+    ]
+
+
+class _UserBreakPlan(ctypes.Structure):
+    _fields_ = [
+        ("image_size", ctypes.c_uint64),
+        ("entry_point", ctypes.c_uint64),
+        ("segment_count", ctypes.c_uint32),
+        ("flags", ctypes.c_uint32),
+        ("image_type", ctypes.c_uint32),
+        ("reserved", ctypes.c_uint32),
+        ("load_bias", ctypes.c_uint64),
+        ("interpreter_offset", ctypes.c_uint64),
+        ("interpreter_size", ctypes.c_uint64),
+        ("dynamic_offset", ctypes.c_uint64),
+        ("dynamic_size", ctypes.c_uint64),
+        ("dynamic_virtual_address", ctypes.c_uint64),
+        ("segments", _UserBreakSegment * 16),
+    ]
+
+
+class RustUserInitialBreakTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.plan = _UserBreakPlan.in_dll(cls.library, "kernel_elf64_test_plan")
+        cls.image_segments = ctypes.c_uint32.in_dll(
+            cls.library, "kernel_user_image_segments"
+        )
+        cls.initial_break = cls.library.kernel_user_initial_break
+        cls.initial_break.argtypes = []
+        cls.initial_break.restype = ctypes.c_uint64
+        cls.range_readable = cls.library.kernel_user_range_readable
+        cls.range_writable = cls.library.kernel_user_range_writable
+        for function in (cls.range_readable, cls.range_writable):
+            function.argtypes = [ctypes.c_uint64, ctypes.c_uint64]
+            function.restype = ctypes.c_uint32
+
+    def setUp(self):
+        ctypes.memset(ctypes.addressof(self.plan), 0, ctypes.sizeof(self.plan))
+        self.plan.flags = 1
+        self.image_segments.value = 0
+
+    def test_exports_page_rounded_break_for_only_the_image_segments(self):
+        self.plan.segment_count = 3
+        self.image_segments.value = 2
+        self.plan.segments[0].virtual_address = 0x400123
+        self.plan.segments[0].memory_size = 0x1A00
+        self.plan.segments[1].virtual_address = 0x200000
+        self.plan.segments[1].memory_size = 0x234
+        self.plan.segments[2].virtual_address = 0x7FFF00000000
+        self.plan.segments[2].memory_size = 0x1000
+        self.assertEqual(self.initial_break(), 0x402000)
+
+    def test_exports_zero_for_invalid_plan_or_segment_counts(self):
+        self.plan.segment_count = 1
+        self.image_segments.value = 2
+        self.assertEqual(self.initial_break(), 0)
+        self.image_segments.value = 0
+        self.plan.flags = 0
+        self.assertEqual(self.initial_break(), 0)
+        self.plan.flags = 1
+        self.plan.segment_count = 17
+        self.assertEqual(self.initial_break(), 0)
+
+    def test_exports_zero_when_segment_end_overflows(self):
+        self.plan.segment_count = 1
+        self.image_segments.value = 1
+        self.plan.segments[0].virtual_address = (1 << 64) - 101
+        self.plan.segments[0].memory_size = 200
+        self.assertEqual(self.initial_break(), 0)
+
+    def test_exports_readable_and_writable_single_segment_checks(self):
+        self.plan.segment_count = 3
+        self.plan.segments[0].virtual_address = 0x400000
+        self.plan.segments[0].memory_size = 0x1000
+        self.plan.segments[0].flags = 4
+        self.plan.segments[1].virtual_address = 0x600000
+        self.plan.segments[1].memory_size = 0x1000
+        self.plan.segments[1].flags = 2
+        self.plan.segments[2].virtual_address = 0x401000
+        self.plan.segments[2].memory_size = 0x1000
+        self.plan.segments[2].flags = 4
+        self.assertEqual(self.range_readable(0x400100, 0x20), 1)
+        self.assertEqual(self.range_readable(0x400FF0, 0x10), 1)
+        self.assertEqual(self.range_readable(0x400FF0, 0x20), 0)
+        self.assertEqual(self.range_readable(0x600100, 0x20), 0)
+        self.assertEqual(self.range_writable(0x600100, 0x20), 1)
+        self.assertEqual(self.range_writable(0x400100, 0x20), 0)
+        self.assertEqual(self.range_readable((1 << 64) - 8, 16), 0)
+        self.plan.segments[0].virtual_address = (1 << 64) - 9
+        self.plan.segments[0].memory_size = 16
+        self.assertEqual(self.range_readable((1 << 64) - 5, 0), 0)
+
 
 
 if __name__ == "__main__":

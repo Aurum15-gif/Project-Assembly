@@ -75,7 +75,8 @@ stack, heap and mmap reserves, page-plan building and combination, the
 bootstrap and Linux process-entry stacks, `R_X86_64_RELATIVE` relocation,
 image backing materialization, private process-root mapping and
 verification, retention and teardown, the embedded CPL3 test program, the
-boot-time dynamic-loading self-test, and `AT_PHDR` lookup; BSP
+boot-time dynamic-loading self-test, `AT_PHDR` lookup, user-range read/write
+validation and page-rounded initial-user-image break calculation; BSP
 transition-state capture, the pre-user-mode descriptor check, timer-callback
 registration and dispatch, SYSCALL MSR setup, IDT gate encoding, BSP and AP
 descriptor installation, resident tables and stacks, interrupt and SYSCALL
@@ -173,7 +174,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 22,884 |
+| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 22,794 |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 
