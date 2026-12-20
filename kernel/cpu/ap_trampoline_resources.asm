@@ -54,6 +54,7 @@ EXTERN ap_trampoline_resources_init_publish_zero_aliases
 EXTERN ap_trampoline_resources_init_validate_caller_stack
 EXTERN ap_trampoline_resources_init_validate_lock
 EXTERN ap_trampoline_resources_lifecycle_validate_dispatch_adapter
+EXTERN ap_trampoline_resources_lifecycle_retire_root
 EXTERN ap_trampoline_resources_lifecycle_validate_space_pair_ledger
 EXTERN ap_trampoline_resources_lifecycle_validate_interrupts_disabled
 EXTERN ap_trampoline_resources_lifecycle_verify_map_completion_pages
@@ -63,13 +64,11 @@ EXTERN ap_trampoline_resources_lifecycle_derive_unmap_page_target
 EXTERN ap_trampoline_resources_lifecycle_derive_release_extent
 EXTERN ap_trampoline_resources_lifecycle_classify_unmap_page_transition
 EXTERN ap_trampoline_resources_lifecycle_invoke_map_verify_page
-EXTERN ap_trampoline_resources_lifecycle_verify_retiring_root_inventory
 EXTERN ap_trampoline_resources_lifecycle_verify_root_absent_inventory
 EXTERN ap_trampoline_resources_lifecycle_verify_destroyed_space_state
 EXTERN ap_trampoline_resources_lifecycle_classify_teardown_status
 EXTERN ap_trampoline_resources_lifecycle_classify_resource_operation_status
 EXTERN ap_trampoline_resources_lifecycle_classify_map_transaction_result
-EXTERN ap_trampoline_resources_lifecycle_classify_root_retire_failure
 EXTERN ap_trampoline_resources_lifecycle_classify_bind_result
 EXTERN ap_trampoline_resources_lifecycle_dispatch_try_acquire_lock
 EXTERN ap_trampoline_resources_runtime_smoke_try_acquire_lock
@@ -89,7 +88,6 @@ EXTERN ap_trampoline_resources_lifecycle_verify_step_context_snapshot
 EXTERN ap_trampoline_resources_lifecycle_verify_step_post_identity
 EXTERN ap_trampoline_resources_lifecycle_verify_step_success_postconditions
 EXTERN paging_space_unmap_page
-EXTERN paging_root_set_retire_inactive
 EXTERN paging_root_set_finalize_retired
 EXTERN paging_root_set_validate_locked
 EXTERN paging_space_teardown_step
@@ -935,68 +933,18 @@ ap_trampoline_resources_lifecycle_dispatch:
     jmp .life_dispatch_fatal_saved
 
 .life_dispatch_retire:
-    call .life_dispatch_launch_proof
-    test eax, eax
-    jz .life_dispatch_fatal
-    ; An already-retiring root is ALREADY only when exactly one descriptor and
-    ; the address-space flags agree on the same inactive root identity.
-    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
-    test dword [rdi + PAGING_SPACE_INFO.flags], PAGING_SPACE_FLAG_RETIRING
-    jz .life_dispatch_retire_new
-    call .life_dispatch_acquire
-    test eax, eax
-    jz .life_dispatch_retry
-    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
-    mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
-    call ap_trampoline_resources_lifecycle_validate_space_pair_ledger
-    test eax, eax
-    jnz .life_dispatch_retire_check_fail_locked
+    ; Rust owns launch proof, root retirement, lock reacquisition,
+    ; paging-space pair/ledger validation and retiring-root inventory proof.
     mov rdi, rbx
     mov rsi, r12
-    call ap_trampoline_resources_lifecycle_verify_retiring_root_inventory
-    mov [rsp + 16], eax
-    call .life_dispatch_release_lock
-    cmp dword [rsp + 16], 1
-    je .life_dispatch_already
-    jmp .life_dispatch_fatal_saved
-.life_dispatch_retire_new:
-    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.root_set]
-    mov rsi, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.root_physical]
-    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
-    mov rcx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
-    call paging_root_set_retire_inactive
-    test eax, eax
-    jnz .life_dispatch_retire_status
-    call .life_dispatch_acquire
-    test eax, eax
-    jz .life_dispatch_retry
-    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
-    mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
-    call ap_trampoline_resources_lifecycle_validate_space_pair_ledger
-    test eax, eax
-    jnz .life_dispatch_retire_new_check_fail_locked
-    mov rdi, rbx
-    mov rsi, r12
-    call ap_trampoline_resources_lifecycle_verify_retiring_root_inventory
-    mov [rsp + 16], eax
-    call .life_dispatch_release_lock
-    cmp dword [rsp + 16], 1
+    call ap_trampoline_resources_lifecycle_retire_root
+    cmp eax, AP_TRAMPOLINE_LIFECYCLE_CALLBACK_DONE
     je .life_dispatch_done
-    jmp .life_dispatch_fatal_saved
-.life_dispatch_retire_status:
-    mov edi, eax
-    call ap_trampoline_resources_lifecycle_classify_root_retire_failure
-    cmp eax, 1
+    cmp eax, AP_TRAMPOLINE_LIFECYCLE_CALLBACK_ALREADY
+    je .life_dispatch_already
+    cmp eax, AP_TRAMPOLINE_LIFECYCLE_CALLBACK_RETRY
     je .life_dispatch_retry
     jmp .life_dispatch_fatal
-.life_dispatch_retire_check_fail_locked:
-    mov [rsp + 16], eax
-    call .life_dispatch_release_lock
-    jmp .life_dispatch_fatal_saved
-.life_dispatch_retire_new_check_fail_locked:
-    mov [rsp + 16], eax
-    call .life_dispatch_release_lock
-    jmp .life_dispatch_fatal_saved
 
 .life_dispatch_unmap_local:
 .life_dispatch_unmap_stack:

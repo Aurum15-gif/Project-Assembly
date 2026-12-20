@@ -239,10 +239,20 @@ class LifecycleDispatcherContracts(unittest.TestCase):
             self.assertIn(token, policy)
         self.assertIn("unmap_transition_classifier_distinguishes_done_already_retry_and_fatal", LIFECYCLE_RUST)
 
-    def test_root_retire_status_classification_is_owned_by_rust(self):
-        self.assertIn("call ap_trampoline_resources_lifecycle_classify_root_retire_failure", DISPATCH)
-        self.assertNotIn("cmp eax, PAGING_ROOT_SET_STATUS_LOCKED", DISPATCH)
-        self.assertIn("DISPATCH_ROOT_RETIRE_STATUS_LOCKED", LIFECYCLE_RUST)
+    def test_root_retirement_operation_and_inventory_revalidation_are_owned_by_rust(self):
+        retire = DISPATCH[DISPATCH.index(".life_dispatch_retire:"):DISPATCH.index(".life_dispatch_unmap_local:")]
+        self.assertEqual(retire.count("call ap_trampoline_resources_lifecycle_retire_root"), 1)
+        self.assertNotIn("call paging_root_set_retire_inactive", DISPATCH)
+        self.assertNotIn("call ap_trampoline_resources_lifecycle_verify_retiring_root_inventory", DISPATCH)
+        self.assertNotIn("call ap_trampoline_resources_lifecycle_classify_root_retire_failure", DISPATCH)
+        self.assertIn(
+            'pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_retire_root',
+            LIFECYCLE_RUST,
+        )
+        self.assertIn("invoke_launch_state_proof(lifecycle, adapter)", LIFECYCLE_RUST)
+        self.assertIn("paging_root_set_retire_inactive(", LIFECYCLE_RUST)
+        self.assertIn("verify_retiring_root_inventory(lifecycle, adapter)", LIFECYCLE_RUST)
+        self.assertIn("retire_dispatch_outcome_preserves_done_already_retry_and_fatal_paths", LIFECYCLE_RUST)
         self.assertIn("root_retire_failure_classifier_retries_only_locked_state", LIFECYCLE_RUST)
 
     def test_finalization_uses_bounded_teardown_executor_not_direct_finalizer(self):

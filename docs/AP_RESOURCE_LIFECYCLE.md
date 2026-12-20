@@ -163,8 +163,10 @@ remove implementation.
 
 Teardown then advances in reverse acquisition order:
 
-1. `RETIRE_ROOT` — call `paging_root_set_retire_inactive` after the launch
-   manager confirms the AP never used the root.
+1. `RETIRE_ROOT` — Rust calls `paging_root_set_retire_inactive` after the
+   launch manager confirms the AP never used the root. It reacquires the
+   mutation lock, revalidates the paging-space pair/ledger and verifies the
+   exact retiring-root descriptor before reporting DONE or ALREADY.
 2. `UNMAP_CPU_LOCAL` — call the one-page unmap backend for each CPU-local page
    in descending page-index order.
 3. `UNMAP_STACK` — unmap stack pages in descending page-index order.

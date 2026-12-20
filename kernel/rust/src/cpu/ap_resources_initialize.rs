@@ -3379,7 +3379,7 @@ mod tests {
     #[test]
     fn initializer_lock_gate_requires_disabled_interrupts_owned_lock_and_clear_reclamation() {
         assert!(initializer_lock_gate_is_valid(0, 1, 1));
-        assert!(initializer_lock_gate_is_valid(0x202, 7, 3));
+        assert!(initializer_lock_gate_is_valid(0x002, 7, 3));
 
         assert!(!initializer_lock_gate_is_valid(RFLAGS_INTERRUPT_ENABLE, 1, 1));
         assert!(!initializer_lock_gate_is_valid(0, 0, 1));
@@ -5017,7 +5017,7 @@ mod tests {
             validate_caller_stack_extent(
                 0x0000_7FFF_FFFF_F000,
                 0x4000,
-                0x0000_7FFF_FFFF_E000,
+                0x0000_8000_0000_0000,
                 0x100,
                 48,
             ),

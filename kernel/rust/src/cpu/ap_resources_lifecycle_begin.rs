@@ -2508,6 +2508,36 @@ const DISPATCH_ROOT_RETIRE_ACTION_RETRY: u32 = 1;
 const DISPATCH_ROOT_RETIRE_ACTION_FATAL: u32 = 2;
 
 /// A busy root inventory is retryable; all other retirement errors are fatal.
+fn retire_dispatch_outcome(
+    already_retiring: bool,
+    retire_status: u32,
+    lock_acquired: u32,
+    pair_ledger_status: u32,
+    inventory_status: u32,
+    lock_released: u32,
+) -> u32 {
+    if !already_retiring && retire_status != STATUS_OK {
+        return if classify_root_retire_failure(retire_status)
+            == DISPATCH_ROOT_RETIRE_ACTION_RETRY
+        {
+            CALLBACK_RETRY
+        } else {
+            CALLBACK_FATAL
+        };
+    }
+    if lock_acquired == 0 {
+        return CALLBACK_RETRY;
+    }
+    if pair_ledger_status != STATUS_OK || inventory_status != 1 || lock_released != 1 {
+        return CALLBACK_FATAL;
+    }
+    if already_retiring {
+        CALLBACK_ALREADY
+    } else {
+        CALLBACK_DONE
+    }
+}
+
 fn classify_root_retire_failure(status: u32) -> u32 {
     if status == DISPATCH_ROOT_RETIRE_STATUS_LOCKED {
         DISPATCH_ROOT_RETIRE_ACTION_RETRY
@@ -3906,6 +3936,149 @@ mod kernel {
         unsafe { release_ap_owned_extent(allocator, base, pages, owner) }
     }
 
+    /// Run the complete RETIRE_ROOT operation and verify its durable result.
+    ///
+    /// The root-set API owns its initial retirement lock. Rust then reacquires
+    /// the shared mutation lock to revalidate the paging-space ledger and exact
+    /// retiring-root inventory before returning DONE or ALREADY.
+    ///
+    /// # Safety
+    /// lifecycle, adapter and all referenced records must remain resident and
+    /// stable. The caller has passed the dispatcher adapter preflight.
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_retire_root(
+        lifecycle: u64,
+        adapter: u64,
+    ) -> u32 {
+        let extent_valid = |address: u64, size: u64, alignment: u64| {
+            address != 0
+                && alignment.is_power_of_two()
+                && address & (alignment - 1) == 0
+                && address.checked_add(size).is_some()
+        };
+        if !extent_valid(lifecycle, super::LIFE_SIZE, 16)
+            || !extent_valid(adapter, super::DISPATCH_ADAPTER_SIZE, 16)
+            || !super::ranges_disjoint(lifecycle, super::LIFE_SIZE, adapter, super::DISPATCH_ADAPTER_SIZE)
+        {
+            return super::CALLBACK_FATAL;
+        }
+
+        // SAFETY: lifecycle and adapter have complete aligned extents above.
+        let (root_set, space_info, space_context, root_physical) = unsafe {
+            (
+                super::r64(adapter + super::dispatch_adapter::ROOT_SET),
+                super::r64(adapter + super::dispatch_adapter::SPACE_INFO),
+                super::r64(adapter + super::dispatch_adapter::SPACE_CONTEXT),
+                super::r64(lifecycle + super::life::ROOT_PHYSICAL),
+            )
+        };
+        if !extent_valid(root_set, super::DISPATCH_ROOT_SET_INFO_SIZE, 8)
+            || !extent_valid(space_info, super::SPACE_SIZE, 8)
+            || !extent_valid(space_context, super::DISPATCH_SPACE_CONTEXT_SIZE, 8)
+            || root_physical == 0
+            || root_physical & (super::PAGE - 1) != 0
+            || !super::dispatch_space_pair_extents_valid(space_info, space_context)
+            || super::pairwise_disjoint(
+                &[
+                    (lifecycle, super::LIFE_SIZE),
+                    (adapter, super::DISPATCH_ADAPTER_SIZE),
+                    (root_set, super::DISPATCH_ROOT_SET_INFO_SIZE),
+                    (space_info, super::SPACE_SIZE),
+                    (space_context, super::DISPATCH_SPACE_CONTEXT_SIZE),
+                ],
+                super::STATUS_INVALID,
+            )
+            .is_err()
+        {
+            return super::CALLBACK_FATAL;
+        }
+
+        // SAFETY: adapter bindings and callback generation/cookie identity are
+        // validated before the trusted never-launched proof is invoked.
+        if unsafe { super::invoke_launch_state_proof(lifecycle, adapter) } != 1 {
+            return super::CALLBACK_FATAL;
+        }
+
+        // SAFETY: space_info is a complete, aligned 64-byte record.
+        let already_retiring = unsafe {
+            super::r32(space_info + super::SPACE_FLAGS) & super::SPACE_FLAG_RETIRING != 0
+        };
+        let mut retire_status = super::STATUS_OK;
+        if !already_retiring {
+            // SAFETY: the root set and paging-space records have complete,
+            // aligned, disjoint extents. The root-set API owns its lock protocol.
+            unsafe extern "sysv64" {
+                fn paging_root_set_retire_inactive(
+                    root_set: u64,
+                    root_physical: u64,
+                    space_info: u64,
+                    space_context: u64,
+                ) -> u32;
+            }
+            // SAFETY: arguments match the existing SysV64 root-set retirement ABI.
+            retire_status = unsafe {
+                paging_root_set_retire_inactive(
+                    root_set,
+                    root_physical,
+                    space_info,
+                    space_context,
+                )
+            };
+            if retire_status != super::STATUS_OK {
+                return super::retire_dispatch_outcome(
+                    false,
+                    retire_status,
+                    0,
+                    super::STATUS_STATE,
+                    0,
+                    0,
+                );
+            }
+        }
+
+        let mut lock_flag = 0u64;
+        let lock_flag_address = &mut lock_flag as *mut u64 as u64;
+        // SAFETY: this local slot is live, writable, aligned and eight bytes.
+        let lock_acquired = unsafe { super::dispatch_try_acquire_lock(lock_flag_address) };
+        if lock_acquired == 0 {
+            return super::retire_dispatch_outcome(
+                already_retiring,
+                retire_status,
+                0,
+                super::STATUS_STATE,
+                0,
+                0,
+            );
+        }
+
+        // SAFETY: the paging-space records have complete extents. Revalidate
+        // their pair and the full mapping ledger while holding the mutation lock.
+        let pair_ledger_status = unsafe {
+            super::ap_trampoline_resources_lifecycle_validate_space_pair_ledger(
+                space_info,
+                space_context,
+            )
+        };
+        // SAFETY: lifecycle, adapter, root-set and space records remain live
+        // and stable while this invocation owns the mutation lock.
+        let inventory_status = if pair_ledger_status == super::STATUS_OK {
+            unsafe { super::verify_retiring_root_inventory(lifecycle, adapter) }
+        } else {
+            0
+        };
+        // SAFETY: release the same local lock-ownership slot used for acquisition.
+        let lock_released = unsafe { super::dispatch_release_lock(lock_flag_address) };
+
+        super::retire_dispatch_outcome(
+            already_retiring,
+            retire_status,
+            lock_acquired,
+            pair_ledger_status,
+            inventory_status,
+            lock_released,
+        )
+    }
+
     /// Verify the unique retiring root descriptor against its target space.
     ///
     /// # Safety
@@ -5023,6 +5196,49 @@ mod tests {
 
 
 
+
+    #[test]
+    fn retire_dispatch_outcome_preserves_done_already_retry_and_fatal_paths() {
+        assert_eq!(
+            retire_dispatch_outcome(false, STATUS_OK, 1, STATUS_OK, 1, 1),
+            CALLBACK_DONE
+        );
+        assert_eq!(
+            retire_dispatch_outcome(true, STATUS_OK, 1, STATUS_OK, 1, 1),
+            CALLBACK_ALREADY
+        );
+        assert_eq!(
+            retire_dispatch_outcome(
+                false,
+                DISPATCH_ROOT_RETIRE_STATUS_LOCKED,
+                0,
+                STATUS_STATE,
+                0,
+                0,
+            ),
+            CALLBACK_RETRY
+        );
+        assert_eq!(
+            retire_dispatch_outcome(false, STATUS_OK, 0, STATUS_STATE, 0, 0),
+            CALLBACK_RETRY
+        );
+        assert_eq!(
+            retire_dispatch_outcome(false, 7, 0, STATUS_STATE, 0, 0),
+            CALLBACK_FATAL
+        );
+        assert_eq!(
+            retire_dispatch_outcome(false, STATUS_OK, 1, STATUS_STATE, 0, 1),
+            CALLBACK_FATAL
+        );
+        assert_eq!(
+            retire_dispatch_outcome(false, STATUS_OK, 1, STATUS_OK, 0, 1),
+            CALLBACK_FATAL
+        );
+        assert_eq!(
+            retire_dispatch_outcome(false, STATUS_OK, 1, STATUS_OK, 1, 0),
+            CALLBACK_FATAL
+        );
+    }
 
     #[test]
     fn root_retire_failure_classifier_retries_only_locked_state() {
