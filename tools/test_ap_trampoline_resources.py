@@ -461,7 +461,8 @@ class APResourceAllocationTests(unittest.TestCase):
         self.assertIn(".stack_physical_base:           resq 1", ABI)
         self.assertIn(".cpu_local_physical_base:       resq 1", ABI)
         self.assertIn("AP_TRAMPOLINE_REQUEST.cpu_local", ALLOC)
-        self.assertIn("add rdx, rax", ALLOC)  # validate the final byte, not just the first
+        self.assertIn("let cpu_end = cpu_local.checked_add(cpu_bytes).ok_or(STATUS_INVALID)?;", ALLOC_RUST)
+        self.assertIn("check(cpu_end != 0 && canonical(cpu_end - 1, bits), STATUS_INVALID)?;", ALLOC_RUST)
         self.assertIn("call page_allocator_release", ALLOC)
         self.assertIn("AP_TRAMPOLINE_RESOURCE_STATE_ROLLBACK_REQUIRED", ALLOC)
         self.assertIn("call page_access_owner_contains", ALLOC)
