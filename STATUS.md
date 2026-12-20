@@ -50,7 +50,11 @@ express (port I/O, control registers, interrupt and syscall entry, context
 switch, the real-mode AP trampoline) live in Rust files as `asm!`,
 `global_asm!` or naked functions.
 
-**Already Rust:** page-access ledger checks, verified mappings and owned-page zeroing,
+**Already Rust:** physical page allocator initialization, transactional claims,
+aligned first-fit allocation, release, owner validation, table allocation
+and rollback, process-root release, writable identity and direct-map alias
+verification, access-registry refresh, and the allocator, inactive-root and
+four-page inactive-mapping startup checks. Also ported are page-access ledger checks, verified mappings and owned-page zeroing,
 ACPI, MCFG, FADT and MADT parsers; AML inventory; UEFI memory
 inventory and usable-memory planner; COM1 serial output; CPUID discovery and current-CPU APIC ID selection; APIC
 startup command planning; owner-aware SMP global page-table mutation lock;
@@ -113,7 +117,6 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 3 | `kernel/mm/page_allocator.asm` | 4,363 |
 | 4 | `kernel/mm/boot_map.asm` | 2,200 |
 | 5 | `kernel/mm/address_space_build.asm` | 3,652 |
 | 8 | `kernel/cpu/ap_trampoline_resources.asm` | 3,946 |

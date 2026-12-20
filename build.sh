@@ -117,9 +117,6 @@ nasm -f elf64 -I "$ROOT/" \
 nasm -f elf64 -I "$ROOT/" \
     "$ROOT/kernel/cpu/ap_trampoline_resources.asm" \
     -o "$BUILD/obj/kernel-ap-trampoline-resources.o"
-nasm -f elf64 -I "$ROOT/" \
-    "$ROOT/kernel/mm/page_allocator.asm" \
-    -o "$BUILD/obj/kernel-page-allocator.o"
 nasm -f elf64 -I "$ROOT/" -I "$ROOT/boot/uefi/" \
     "$ROOT/kernel/mm/boot_map.asm" \
     -o "$BUILD/obj/kernel-boot-map.o"
@@ -144,9 +141,7 @@ ld.lld -T "$ROOT/kernel/linker.ld" --oformat=binary \
     -o "$ESP/EFI/PROJECT/KERNEL.BIN" \
     "$BUILD/obj/kernel-entry.o" "$BUILD/obj/kernel-descriptors.o" "$BUILD/obj/kernel-elf64.o" "$BUILD/obj/kernel-ext4-namespace.o" \
     "$BUILD/obj/kernel-ap-trampoline-resources.o" \
-    "$BUILD/obj/kernel-page-allocator.o" \
     "$BUILD/obj/kernel-boot-map.o" "$BUILD/obj/kernel-address-space-build.o" \
-    \
     "$BUILD/obj/kernel-rust.a"
 
 printf '[7/7] Linking relocation-preserving kernel ELF...\n'
@@ -155,9 +150,7 @@ ld.lld -T "$ROOT/kernel/linker.ld" --emit-relocs \
     -o "$BUILD/kernel-reloc.elf" \
     "$BUILD/obj/kernel-entry.o" "$BUILD/obj/kernel-descriptors.o" "$BUILD/obj/kernel-elf64.o" "$BUILD/obj/kernel-ext4-namespace.o" \
     "$BUILD/obj/kernel-ap-trampoline-resources.o" \
-    "$BUILD/obj/kernel-page-allocator.o" \
     "$BUILD/obj/kernel-boot-map.o" "$BUILD/obj/kernel-address-space-build.o" \
-    \
     "$BUILD/obj/kernel-rust.a"
 python3 "$ROOT/tools/check_relocations.py" "$BUILD/kernel-reloc.elf"
 

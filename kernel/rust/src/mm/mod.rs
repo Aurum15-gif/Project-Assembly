@@ -1,6 +1,11 @@
 //! Memory management.
 
 pub mod page_access;
+pub mod allocator_init;
+pub mod allocator_claim;
+pub mod allocator_owner_validation;
+pub mod allocator_mapping;
+pub mod allocator_tables;
 pub mod map_policy;
 pub mod records;
 pub mod manifest;

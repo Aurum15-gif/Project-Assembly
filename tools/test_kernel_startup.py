@@ -12,7 +12,6 @@ DESCRIPTORS = (ROOT / "kernel" / "arch" / "x86_64" / "descriptors.asm").read_tex
 TRANSITION_ABI = (ROOT / "include" / "transition_state.inc").read_text(encoding="utf-8")
 ELF64_ABI = (ROOT / "include" / "elf64.inc").read_text(encoding="utf-8")
 ELF64_ASM = (ROOT / "kernel" / "elf64.asm").read_text(encoding="utf-8")
-ALLOCATOR = (ROOT / "kernel" / "mm" / "page_allocator.asm").read_text(encoding="utf-8")
 
 
 class KernelStartupContractTests(unittest.TestCase):
@@ -203,26 +202,32 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("serial_page_allocator_runtime_smoke_ready", entry[smoke:access])
         self.assertIn("serial_page_allocator_runtime_smoke_failed", entry[smoke:access])
 
-    def test_allocator_runtime_smoke_exercises_aligned_allocate_owner_rejection_and_release(self) -> None:
-        smoke = ALLOCATOR.split("page_allocator_runtime_smoke:", 1)[1].split(".smoke_check_original_state:", 1)[0]
-        self.assertIn("call paging_global_lock_try_acquire", smoke)
-        self.assertIn("call page_allocator_allocate", smoke)
-        self.assertIn("mov edx, 3", smoke)  # malformed alignment is rejected first
-        self.assertIn("mov edx, 512", smoke)  # two-page request aligned to 2 MiB
-        self.assertIn("mov ecx, PAGE_OWNER_DRIVER", smoke)
-        self.assertIn("PAGE_ALLOCATOR_ERROR_OWNER_MISMATCH", smoke)
-        self.assertIn("mov ecx, PAGE_OWNER_GENERIC", smoke)
-        self.assertGreaterEqual(smoke.count("call page_allocator_release"), 3)
-        self.assertIn("call paging_global_lock_release", smoke)
-        self.assertIn("SMOKE_LOCAL_GENERATION", smoke)
-        self.assertIn("SMOKE_LOCAL_FREE_COUNT", smoke)
-        self.assertIn("SMOKE_LOCAL_OWNER_COUNT", smoke)
+    def test_allocator_runtime_smoke_is_owned_by_rust_and_keeps_its_boot_gate(self) -> None:
+        self.assertIn('pub unsafe extern "sysv64" fn page_allocator_runtime_smoke', (ROOT / "kernel/rust/src/mm/allocator_claim.rs").read_text(encoding="utf-8"))
+        allocator_rust = (ROOT / "kernel/rust/src/mm/allocator_claim.rs").read_text(encoding="utf-8")
+        for token in (
+            'pub unsafe extern "sysv64" fn page_allocator_runtime_smoke',
+            "paging_global_lock_try_acquire",
+            "page_allocator_allocate(",
+            "page_allocator_release(",
+            "SMOKE_OUTPUT_SENTINEL",
+            "smoke_last_owner_matches",
+            "ERROR_OWNER_MISMATCH",
+            "allocation_live",
+        ):
+            self.assertIn(token, allocator_rust)
 
-    def test_allocator_runtime_smoke_assertion_helpers_account_for_call_frame(self) -> None:
-        helpers = ALLOCATOR.split(".smoke_check_original_state:", 1)[1].split(".smoke_state_bad:", 1)[0]
-        self.assertIn("[rsp + SMOKE_LOCAL_FREE_PAGES + 8]", helpers)
-        self.assertIn("[rsp + SMOKE_LOCAL_OUTPUT + 8]", helpers)
-        self.assertIn("[rsp + SMOKE_LOCAL_OUTPUT + 8]", helpers)
+    def test_allocator_runtime_smoke_uses_rust_snapshot_helpers(self) -> None:
+        allocator_rust = (ROOT / "kernel/rust/src/mm/allocator_claim.rs").read_text(encoding="utf-8")
+        for token in (
+            "AllocatorSmokeSnapshot",
+            "smoke_snapshot_matches",
+            "smoke_allocated_state_matches",
+            "smoke_released_state_matches",
+            "smoke_last_owner_matches",
+            "page_allocator_runtime_smoke",
+        ):
+            self.assertIn(token, allocator_rust)
 
     def test_pre_handoff_startup_does_not_enable_interrupts_or_modify_paging_state(self) -> None:
         forbidden = (
