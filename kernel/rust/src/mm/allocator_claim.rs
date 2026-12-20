@@ -351,3 +351,205 @@ pub unsafe extern "sysv64" fn page_allocator_claim(
         }
     }
 }
+
+
+fn overlaps(a_start: u64, a_end: u64, b_start: u64, b_end: u64) -> bool {
+    a_start < b_end && b_start < a_end
+}
+
+/// First-fit allocation with a power-of-two page alignment.
+///
+/// RDI=allocator info, RSI=page count, RDX=power-of-two alignment in pages,
+/// ECX=owner ID, R8=caller-owned aligned uint64 output slot. Returns EAX=1/0.
+///
+/// The output slot must not overlap the allocator header or either metadata
+/// table. It is written only after page_allocator_claim commits the extent.
+///
+/// # Safety
+/// The allocator and metadata tables must remain resident and stable under the
+/// caller-owned mutation lock; output must address one writable aligned qword.
+#[no_mangle]
+pub unsafe extern "sysv64" fn page_allocator_allocate(
+    info_address: u64,
+    pages: u64,
+    alignment_pages: u64,
+    owner_id: u32,
+    output: u64,
+) -> u32 {
+    if !readable_span(info_address, size_of::<AllocatorInfo>() as u64, 8) {
+        return 0;
+    }
+    // SAFETY: the header passed the public ABI alignment and extent check.
+    let info = unsafe { core::ptr::read(info_address as *const AllocatorInfo) };
+    let fail = |error: u32| -> u32 {
+        // SAFETY: last_error is within the validated allocator header.
+        unsafe {
+            core::ptr::write_volatile((info_address as *mut u32).add(1), error)
+        };
+        0
+    };
+    if info.flags != FLAG_VALID {
+        return fail(ERROR_INPUT);
+    }
+    if unsafe { paging_global_lock_is_owned() } != 1 {
+        return fail(ERROR_LOCK_REQUIRED);
+    }
+    if unsafe { paging_smp_reclamation_allowed() } != 1 {
+        return fail(ERROR_SMP_BARRIER);
+    }
+
+    if pages == 0 {
+        return fail(ERROR_INPUT);
+    }
+    if pages >> 52 != 0 {
+        return fail(ERROR_OVERFLOW);
+    }
+    if alignment_pages == 0 {
+        return fail(ERROR_INPUT);
+    }
+    if alignment_pages >> 52 != 0 {
+        return fail(ERROR_OVERFLOW);
+    }
+    if alignment_pages & (alignment_pages - 1) != 0
+        || owner_id == 0
+        || output == 0
+        || output & 7 != 0
+    {
+        return fail(ERROR_INPUT);
+    }
+    let Some(output_end) = output.checked_add(size_of::<u64>() as u64) else {
+        return fail(ERROR_OVERFLOW);
+    };
+
+    let Some(info_end) = info_address.checked_add(size_of::<AllocatorInfo>() as u64) else {
+        return fail(ERROR_OVERFLOW);
+    };
+    if overlaps(output, output_end, info_address, info_end) {
+        return fail(ERROR_INPUT);
+    }
+    if info.generation == 0 {
+        return fail(ERROR_LEDGER);
+    }
+    if info.generation == u64::MAX {
+        return fail(ERROR_OVERFLOW);
+    }
+
+    if info.free_range_count > info.free_range_capacity
+        || info.free_range_count > MAX_FREE_RANGES
+        || info.free_range_capacity == 0
+        || info.free_range_capacity > MAX_FREE_RANGES
+        || info.free_ranges_pointer == 0
+        || info.free_ranges_pointer & 7 != 0
+    {
+        return fail(ERROR_LEDGER);
+    }
+    let Some(free_bytes) = u64::from(info.free_range_capacity)
+        .checked_mul(size_of::<FreeRange>() as u64) else {
+        return fail(ERROR_OVERFLOW);
+    };
+    let Some(free_end) = info.free_ranges_pointer.checked_add(free_bytes) else {
+        return fail(ERROR_OVERFLOW);
+    };
+    if overlaps(output, output_end, info.free_ranges_pointer, free_end) {
+        return fail(ERROR_INPUT);
+    }
+
+    if info.owner_count > info.owner_capacity
+        || info.owner_count > MAX_OWNERS
+        || info.owner_capacity == 0
+        || info.owner_capacity > MAX_OWNERS
+        || info.owners_pointer == 0
+        || info.owners_pointer & 7 != 0
+    {
+        return fail(ERROR_LEDGER);
+    }
+    let Some(owner_bytes) = u64::from(info.owner_capacity)
+        .checked_mul(size_of::<OwnerRange>() as u64) else {
+        return fail(ERROR_OVERFLOW);
+    };
+    let Some(owners_end) = info.owners_pointer.checked_add(owner_bytes) else {
+        return fail(ERROR_OVERFLOW);
+    };
+    if overlaps(output, output_end, info.owners_pointer, owners_end) {
+        return fail(ERROR_INPUT);
+    }
+
+    let Some(accounted) = info.free_pages.checked_add(info.owned_pages) else {
+        return fail(ERROR_COUNTER);
+    };
+    if accounted != info.total_pages {
+        return fail(ERROR_COUNTER);
+    }
+    if pages > info.free_pages {
+        return fail(ERROR_NOT_FREE);
+    }
+
+    let ranges = info.free_ranges_pointer as *const FreeRange;
+    let mut previous_end = 0u64;
+    let mut free_sum = 0u64;
+    let mut candidate: Option<u64> = None;
+    let request_bytes = match pages.checked_mul(PAGE_SIZE) {
+        Some(value) => value,
+        None => return fail(ERROR_OVERFLOW),
+    };
+    for index in 0..info.free_range_count {
+        // SAFETY: the complete free-range table extent was checked above.
+        let row = unsafe { core::ptr::read(ranges.add(index as usize)) };
+        if row.page_count == 0
+            || row.base & (PAGE_SIZE - 1) != 0
+            || row.page_count >> 52 != 0
+        {
+            return fail(ERROR_LEDGER);
+        }
+        let Some(extent_bytes) = row.page_count.checked_mul(PAGE_SIZE) else {
+            return fail(ERROR_LEDGER);
+        };
+        let Some(extent_end) = row.base.checked_add(extent_bytes) else {
+            return fail(ERROR_LEDGER);
+        };
+        // Free extents are sorted and coalesced; even adjacency is invalid here.
+        if index != 0 && row.base <= previous_end {
+            return fail(ERROR_LEDGER);
+        }
+        previous_end = extent_end;
+        let Some(next_sum) = free_sum.checked_add(row.page_count) else {
+            return fail(ERROR_OVERFLOW);
+        };
+        free_sum = next_sum;
+
+        if candidate.is_none() {
+            let first_page = row.base >> PAGE_SHIFT;
+            let Some(aligned_sum) = first_page.checked_add(alignment_pages - 1) else {
+                return fail(ERROR_OVERFLOW);
+            };
+            let aligned_page = aligned_sum & !(alignment_pages - 1);
+            if aligned_page >> 52 != 0 {
+                return fail(ERROR_OVERFLOW);
+            }
+            let Some(candidate_base) = aligned_page.checked_mul(PAGE_SIZE) else {
+                return fail(ERROR_OVERFLOW);
+            };
+            let Some(candidate_end) = candidate_base.checked_add(request_bytes) else {
+                return fail(ERROR_OVERFLOW);
+            };
+            if candidate_end <= extent_end {
+                candidate = Some(candidate_base);
+            }
+        }
+    }
+
+    if free_sum != info.free_pages {
+        return fail(ERROR_COUNTER);
+    }
+    let Some(base) = candidate else {
+        return fail(ERROR_NOT_FREE);
+    };
+
+    // SAFETY: the caller already holds the mutation lock and SMP barrier.
+    if unsafe { page_allocator_claim(info_address, base, pages, owner_id) } != 1 {
+        return 0;
+    }
+    // SAFETY: the caller supplied one writable aligned output qword.
+    unsafe { core::ptr::write(output as *mut u64, base) };
+    1
+}
