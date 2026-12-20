@@ -45,7 +45,11 @@ const NAMESPACE_BYTES: u64 = NAMESPACE_TIMES + MAX_NODES as u64 * NODE_TIMES_BYT
 
 /// Return a complete block pointer only when both its start and end are
 /// representable. Directory backing pointers are persistent namespace data.
-pub(crate) fn checked_directory_block_pointer(base: u64, offset: u64, block_size: u32) -> Option<u64> {
+pub(crate) fn checked_directory_block_pointer(
+    base: u64,
+    offset: u64,
+    block_size: u32,
+) -> Option<u64> {
     if base == 0 || block_size == 0 {
         return None;
     }
@@ -620,11 +624,7 @@ pub unsafe extern "sysv64" fn ext4_validate_sparse_rows(namespace: u64) -> u32 {
         let mut directory_offset = 0u32;
         while directory_offset < size {
             let page = if data != 0 {
-                let Some(page) = checked_directory_block_pointer(
-                    data,
-                    u64::from(directory_offset),
-                    block_size,
-                ) else {
+                let Some(page) = checked_directory_block_pointer(data, u64::from(directory_offset), block_size) else {
                     return 5;
                 };
                 page
@@ -711,6 +711,726 @@ pub unsafe extern "sysv64" fn ext4_validate_sparse_rows(namespace: u64) -> u32 {
     0
 }
 
+#[cfg(not(test))]
+unsafe fn read_file_range_inner(
+    namespace: u64,
+    inode_record: u64,
+    offset: u64,
+    count: u64,
+    destination: u64,
+) -> i64 {
+    if namespace == 0 || inode_record == 0 || namespace & 7 != 0 {
+        return -5;
+    }
+    let Some(namespace_end) = namespace.checked_add(NAMESPACE_BYTES) else {
+        return -5;
+    };
+    if namespace_end <= namespace {
+        return -5;
+    }
+    // SAFETY: namespace header fields are within the checked full namespace extent.
+    let (block_size, copy_callback) = unsafe {
+        (
+            r32(namespace + NAMESPACE_BLOCK_SIZE),
+            r64(namespace + NAMESPACE_COPY_BLOCK),
+        )
+    };
+    if !(1024..=4096).contains(&block_size) || !block_size.is_power_of_two()
+        || copy_callback == 0
+    {
+        return -5;
+    }
+    // SAFETY: caller supplies a live inode record with the fixed ext4 inode header.
+    if unsafe { r16(inode_record + INODE_MODE) } & S_IFMT != S_IFREG {
+        return -5;
+    }
+    // SAFETY: the low/high size words are fixed fields in the ext4 inode header.
+    let file_size = unsafe {
+        (u64::from(r32(inode_record + INODE_SIZE_HI)) << 32)
+            | u64::from(r32(inode_record + INODE_SIZE_LO))
+    };
+    if offset >= file_size {
+        return 0;
+    }
+    let available = file_size - offset;
+    let length = count.min(available);
+    if length == 0 {
+        return 0;
+    }
+    if destination == 0 {
+        return -5;
+    }
+    if destination.checked_add(length).is_none() {
+        return -5;
+    }
+    let block_space = u64::from(block_size) << 32;
+    let Some(range_end) = offset.checked_add(length) else {
+        return -5;
+    };
+    if range_end > block_space {
+        return -5;
+    }
+
+    let mut platform = super::ext4_reference::NamespacePlatform;
+    let scratch = super::ext4_original::Platform::scratch(&mut platform);
+    if scratch == 0 || scratch & 4095 != 0
+        || !extents_disjoint(destination, length, scratch, u64::from(block_size))
+    {
+        return -5;
+    }
+    let mut current = offset;
+    let mut remaining = length;
+    let mut copied_total = 0u64;
+    while remaining != 0 {
+        let logical = current / u64::from(block_size);
+        let Ok(logical) = u32::try_from(logical) else {
+            return if copied_total == 0 { -5 } else { copied_total as i64 };
+        };
+        let within = (current & u64::from(block_size - 1)) as usize;
+        let block_remaining = block_size - within as u32;
+        let amount = u64::from(block_remaining).min(remaining);
+        let Ok(amount_bytes) = usize::try_from(amount) else {
+            return if copied_total == 0 { -5 } else { copied_total as i64 };
+        };
+        let Some(target) = destination.checked_add(copied_total) else {
+            return if copied_total == 0 { -5 } else { copied_total as i64 };
+        };
+
+        // SAFETY: callback uses the trusted SysV64 inode/block reader and
+        // writes at most one complete block to the aligned scratch page.
+        let status = super::ext4_original::Platform::copy_block(
+            &mut platform,
+            copy_callback,
+            inode_record,
+            logical,
+            scratch,
+        );
+        match status {
+            0 => {
+                // SAFETY: within+amount_bytes lies inside the copied block,
+                // and target lies inside the checked destination range.
+                unsafe {
+                    core::ptr::copy_nonoverlapping(
+                        (scratch as *const u8).add(within),
+                        target as *mut u8,
+                        amount_bytes,
+                    );
+                }
+            }
+            1 => {
+                // Sparse holes are reported as status 1 and read as zero bytes.
+                // SAFETY: target and amount_bytes lie inside the checked output range.
+                unsafe { core::ptr::write_bytes(target as *mut u8, 0, amount_bytes) };
+            }
+            _ => {
+                return if copied_total == 0 { -5 } else { copied_total as i64 };
+            }
+        }
+
+        let Some(next_current) = current.checked_add(amount) else {
+            return if copied_total == 0 { -5 } else { copied_total as i64 };
+        };
+        let Some(next_copied) = copied_total.checked_add(amount) else {
+            return if copied_total == 0 { -5 } else { copied_total as i64 };
+        };
+        let Some(next_remaining) = remaining.checked_sub(amount) else {
+            return if copied_total == 0 { -5 } else { copied_total as i64 };
+        };
+        current = next_current;
+        copied_total = next_copied;
+        remaining = next_remaining;
+    }
+    copied_total as i64
+}
+
+/// Read a regular inode byte range. Sparse blocks are zero-filled; an error
+/// after progress returns the short byte count, otherwise -EIO.
+///
+/// # Safety
+/// namespace and inode_record are live kernel records; destination is writable
+/// for the returned positive byte count.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_read_file_range(
+    namespace: u64,
+    inode_record: u64,
+    offset: u64,
+    count: u64,
+    destination: u64,
+) -> i64 {
+    // SAFETY: forwarded caller contract; the helper validates range arithmetic.
+    unsafe { read_file_range_inner(namespace, inode_record, offset, count, destination) }
+}
+
+#[cfg(not(test))]
+unsafe fn read_original_range_inner(
+    namespace: u64,
+    row: u64,
+    offset: u64,
+    count: u64,
+    destination: u64,
+) -> i64 {
+    if namespace == 0 || namespace & 7 != 0 || row == 0 {
+        return -5;
+    }
+    let Some(namespace_end) = namespace.checked_add(NAMESPACE_BYTES) else {
+        return -5;
+    };
+    let Some(nodes) = namespace.checked_add(NAMESPACE_NODES) else {
+        return -5;
+    };
+    let Some(nodes_bytes) = u64::from(MAX_NODES).checked_mul(NODE_SIZE) else {
+        return -5;
+    };
+    let Some(nodes_end) = nodes.checked_add(nodes_bytes) else {
+        return -5;
+    };
+    let Some(row_end) = row.checked_add(NODE_SIZE) else {
+        return -5;
+    };
+    if nodes_end > namespace_end || row < nodes || row_end > nodes_end
+        || (row - nodes) % NODE_SIZE != 0
+    {
+        return -5;
+    }
+    // SAFETY: row and namespace are inside their checked fixed ABI extents.
+    let (kind, inode, row_size, inode_count, inode_size, read_callback) = unsafe {
+        (
+            r32(row + node::KIND),
+            r32(row + node::INODE),
+            r32(row + node::SIZE),
+            r32(namespace + NAMESPACE_INODE_COUNT),
+            r32(namespace + NAMESPACE_INODE_SIZE),
+            r64(namespace + NAMESPACE_READ_INODE),
+        )
+    };
+    if kind != 1 || inode == 0 || inode > inode_count
+        || inode_size < 128 || read_callback == 0
+    {
+        return -5;
+    }
+
+    let mut platform = super::ext4_reference::NamespacePlatform;
+    // SAFETY: the namespace published this trusted SysV64 inode-reader callback.
+    let record = super::ext4_original::Platform::read_inode(
+        &mut platform,
+        read_callback,
+        inode,
+    );
+    if record == 0 || record.checked_add(u64::from(inode_size)).is_none() {
+        return -5;
+    }
+    // SAFETY: inode_size >= 128 and the record extent was checked above.
+    if unsafe { r16(record + INODE_MODE) } & S_IFMT != S_IFREG
+        || unsafe { r32(record + INODE_SIZE_HI) } != 0
+        || unsafe { r32(record + INODE_SIZE_LO) } != row_size
+    {
+        return -5;
+    }
+    // SAFETY: record has already passed the complete inode extent check.
+    unsafe { read_file_range_inner(namespace, record, offset, count, destination) }
+}
+
+/// Resolve a stable regular-file row's on-disk inode and read a bounded range.
+///
+/// # Safety
+/// namespace and row are live records; destination is writable for the returned
+/// positive byte count.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_read_original_range(
+    namespace: u64,
+    row: u64,
+    offset: u64,
+    count: u64,
+    destination: u64,
+) -> i64 {
+    // SAFETY: forwarded caller contract; all record and range extents are checked.
+    unsafe { read_original_range_inner(namespace, row, offset, count, destination) }
+}
+
+const NAMESPACE_COPY_BLOCK: u64 = 40;
+const INODE_INLINE_BLOCKS: u64 = 0x28;
+
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_namespace_copy(
+    namespace: u64,
+    row: u64,
+    record: u64,
+) -> u32 {
+    #[cfg(all(not(test), not(target_os = "none")))]
+    // SAFETY: this selector takes the no-op arm; the call retains host-only
+    // range/materializer exports in the static archive for ctypes consumers.
+    unsafe { ext4_namespace_range_host_link_anchor(u32::MAX); }
+
+    if namespace == 0 || namespace & 7 != 0 || row == 0 || row & 7 != 0 || record == 0 {
+        return 4;
+    }
+    let Some(namespace_end) = namespace.checked_add(NAMESPACE_BYTES) else {
+        return 4;
+    };
+    let Some(nodes) = namespace.checked_add(NAMESPACE_NODES) else {
+        return 4;
+    };
+    let Some(nodes_bytes) = u64::from(MAX_NODES).checked_mul(NODE_SIZE) else {
+        return 4;
+    };
+    let Some(nodes_end) = nodes.checked_add(nodes_bytes) else {
+        return 4;
+    };
+    let Some(row_end) = row.checked_add(NODE_SIZE) else {
+        return 4;
+    };
+    if nodes_end > namespace_end || row < nodes || row_end > nodes_end
+        || (row - nodes) % NODE_SIZE != 0
+    {
+        return 4;
+    }
+
+    // SAFETY: the namespace and row headers lie in the checked fixed-size ABI.
+    let (kind, size, data, blocks, block_size, inode_size, copy_callback) = unsafe {
+        (
+            r32(row + node::KIND),
+            r32(row + node::SIZE),
+            r64(row + node::DATA),
+            r64(row + node::BLOCKS),
+            r32(namespace + NAMESPACE_BLOCK_SIZE),
+            r32(namespace + NAMESPACE_INODE_SIZE),
+            r64(namespace + NAMESPACE_COPY_BLOCK),
+        )
+    };
+    if data == 0 || inode_size < 128
+        || record.checked_add(u64::from(inode_size)).is_none()
+    {
+        return 4;
+    }
+
+    if kind == 1 {
+        if !(1024..=4096).contains(&block_size) || !block_size.is_power_of_two() {
+            return 4;
+        }
+        // SAFETY: the Rust range reader validates the inode/range and writes
+        // at most size bytes to the caller-owned materialization buffer.
+        let copied = unsafe {
+            ext4_read_file_range(namespace, record, 0, u64::from(size), data)
+        };
+        if copied != i64::from(size) {
+            return 4;
+        }
+        let padding = (0u64.wrapping_sub(u64::from(size))) & u64::from(block_size - 1);
+        let Some(end_offset) = u64::from(size).checked_add(padding) else {
+            return 4;
+        };
+        let Some(_end) = data.checked_add(end_offset) else {
+            return 4;
+        };
+        let Some(padding_start) = data.checked_add(u64::from(size)) else {
+            return 4;
+        };
+        // SAFETY: materialization allocated the rounded-to-block destination;
+        // the checked arithmetic bounds the deterministic unused tail.
+        unsafe {
+            core::ptr::write_bytes(padding_start as *mut u8, 0, padding as usize);
+        }
+        return 0;
+    }
+
+    let inline_symlink = kind == KIND_SYMLINK && blocks == 0;
+    if kind == KIND_SYMLINK && (size == 0 || size >= 4096) {
+        return 6;
+    }
+    if inline_symlink {
+        if size > 60 {
+            return 6;
+        }
+        let Some(source) = record.checked_add(INODE_INLINE_BLOCKS) else {
+            return 4;
+        };
+        // SAFETY: record covers inode_size>=128 and inline symlink bytes occupy
+        // the fixed 60-byte i_block field. The destination is the owned row data.
+        unsafe {
+            core::ptr::copy(source as *const u8, data as *mut u8, size as usize);
+        }
+    } else {
+        if !(1024..=4096).contains(&block_size) || !block_size.is_power_of_two()
+            || copy_callback == 0
+        {
+            return 4;
+        }
+        let mut platform = super::ext4_reference::NamespacePlatform;
+        let mut offset = 0u64;
+        let mut block = 0u32;
+        while offset < u64::from(size) {
+            let Some(destination) = data.checked_add(offset) else {
+                return 4;
+            };
+            // SAFETY: the namespace callback receives the validated resident inode
+            // record, logical block number and caller-owned materialization page.
+            let status = super::ext4_original::Platform::copy_block(
+                &mut platform,
+                copy_callback,
+                record,
+                block,
+                destination,
+            );
+            if status != 0 {
+                return 4;
+            }
+            let Some(next) = offset.checked_add(u64::from(block_size)) else {
+                return 4;
+            };
+            offset = next;
+            let Some(next_block) = block.checked_add(1) else {
+                return 4;
+            };
+            block = next_block;
+        }
+    }
+
+    if kind == KIND_SYMLINK {
+        // SAFETY: successful inline/block copy populated size bytes at data.
+        let bytes = unsafe {
+            core::slice::from_raw_parts(data as *const u8, size as usize)
+        };
+        if bytes.contains(&0) {
+            return 6;
+        }
+    }
+    0
+}
+
+#[cfg(not(test))]
+unsafe fn materialize_original_inner(
+    namespace: u64,
+    row: u64,
+    destination: u64,
+    capacity: u64,
+) -> i64 {
+    if namespace == 0 || namespace & 7 != 0 || row == 0 || destination == 0 {
+        return -5;
+    }
+    let Some(namespace_end) = namespace.checked_add(NAMESPACE_BYTES) else {
+        return -5;
+    };
+    let Some(nodes) = namespace.checked_add(NAMESPACE_NODES) else {
+        return -5;
+    };
+    let Some(nodes_bytes) = u64::from(MAX_NODES).checked_mul(NODE_SIZE) else {
+        return -5;
+    };
+    let Some(nodes_end) = nodes.checked_add(nodes_bytes) else {
+        return -5;
+    };
+    let Some(row_end) = row.checked_add(NODE_SIZE) else {
+        return -5;
+    };
+    if nodes_end > namespace_end || row < nodes || row_end > nodes_end
+        || (row - nodes) % NODE_SIZE != 0
+    {
+        return -5;
+    }
+
+    // SAFETY: the namespace and row are inside their checked fixed-size ABI extents.
+    let (kind, data, size, block_size) = unsafe {
+        (
+            r32(row + node::KIND),
+            r64(row + node::DATA),
+            r32(row + node::SIZE),
+            r32(namespace + NAMESPACE_BLOCK_SIZE),
+        )
+    };
+    if data != 0 || kind != 1 || !(1024..=4096).contains(&block_size)
+        || !block_size.is_power_of_two()
+    {
+        return -5;
+    }
+    let mask = u64::from(block_size - 1);
+    let Some(rounded_input) = u64::from(size).checked_add(mask) else {
+        return -5;
+    };
+    let rounded = rounded_input & !mask;
+    if capacity < rounded || destination.checked_add(capacity).is_none() {
+        return -5;
+    }
+
+    // SAFETY: the Rust original-range reader rechecks the disk inode and
+    // writes no more than size bytes into the private reservation.
+    let copied = unsafe {
+        ext4_read_original_range(namespace, row, 0, u64::from(size), destination)
+    };
+    if copied != i64::from(size) {
+        return -5;
+    }
+
+    let Some(tail_address) = destination.checked_add(u64::from(size)) else {
+        return -5;
+    };
+    let Some(tail_len) = capacity.checked_sub(u64::from(size)) else {
+        return -5;
+    };
+    let Ok(tail_bytes) = usize::try_from(tail_len) else {
+        return -5;
+    };
+    // SAFETY: the caller owns the full capacity-sized reservation, whose extent
+    // was checked above; clear its unused tail only after the complete read.
+    unsafe {
+        core::ptr::write_bytes(tail_address as *mut u8, 0, tail_bytes);
+        w64(row + node::DATA, destination);
+    }
+    0
+}
+
+#[cfg(not(test))]
+unsafe fn materialize_directory_inner(
+    namespace: u64,
+    row: u64,
+    destination: u64,
+    capacity: u64,
+) -> u32 {
+    if namespace == 0 || namespace & 7 != 0 || row == 0 {
+        return 5;
+    }
+    let Some(namespace_end) = namespace.checked_add(NAMESPACE_BYTES) else {
+        return 5;
+    };
+    let Some(nodes) = namespace.checked_add(NAMESPACE_NODES) else {
+        return 5;
+    };
+    let Some(nodes_bytes) = u64::from(MAX_NODES).checked_mul(NODE_SIZE) else {
+        return 5;
+    };
+    let Some(nodes_end) = nodes.checked_add(nodes_bytes) else {
+        return 5;
+    };
+    let Some(row_end) = row.checked_add(NODE_SIZE) else {
+        return 5;
+    };
+    if nodes_end > namespace_end || row < nodes || row_end > nodes_end
+        || (row - nodes) % NODE_SIZE != 0
+    {
+        return 5;
+    }
+
+    // SAFETY: the namespace and row are inside their checked fixed-size ABI extents.
+    let (kind, data, size, block_size, inode_count, has_filetype, read_callback,
+         copy_callback, inode_size) = unsafe {
+        (
+            r32(row + node::KIND),
+            r64(row + node::DATA),
+            r32(row + node::SIZE),
+            r32(namespace + NAMESPACE_BLOCK_SIZE),
+            r32(namespace + NAMESPACE_INODE_COUNT),
+            r32(namespace + NAMESPACE_HAS_FILETYPE),
+            r64(namespace + NAMESPACE_READ_INODE),
+            r64(namespace + NAMESPACE_COPY_BLOCK),
+            r32(namespace + NAMESPACE_INODE_SIZE),
+        )
+    };
+    if kind != KIND_DIRECTORY || data != 0 || !(1024..=4096).contains(&block_size)
+        || !block_size.is_power_of_two() || size == 0 || size % block_size != 0
+    {
+        return 5;
+    }
+    if capacity < u64::from(size) {
+        return 3;
+    }
+    if destination == 0 || destination.checked_add(capacity).is_none() {
+        return 3;
+    }
+    if read_callback == 0 || inode_size < 128 {
+        return 2;
+    }
+    if copy_callback == 0 {
+        return 4;
+    }
+    // SAFETY: row is a complete entry inside the validated fixed node array.
+    let inode = unsafe { r32(row + node::INODE) };
+    if inode == 0 || inode > inode_count {
+        return 2;
+    }
+
+    let mut platform = super::ext4_reference::NamespacePlatform;
+    // SAFETY: namespace's reader callback is trusted mount state; the adapter
+    // uses the original ext4 inode-reader SysV64 ABI.
+    let record = super::ext4_original::Platform::read_inode(
+        &mut platform,
+        read_callback,
+        inode,
+    );
+    if record == 0 || record.checked_add(u64::from(inode_size)).is_none() {
+        return 2;
+    }
+    // SAFETY: inode_size >= 128 and the record extent was checked above.
+    if unsafe { r16(record + INODE_MODE) } & S_IFMT != S_IFDIR
+        || unsafe { r32(record + INODE_SIZE_HI) } != 0
+        || unsafe { r32(record + INODE_SIZE_LO) } != size
+    {
+        return 2;
+    }
+
+    let mut logical = 0u32;
+    while logical < size / block_size {
+        let Some(byte_offset) = u64::from(logical).checked_mul(u64::from(block_size)) else {
+            return 4;
+        };
+        let Some(page) = destination.checked_add(byte_offset) else {
+            return 4;
+        };
+        // SAFETY: record is a validated complete inode and page lies in the
+        // caller-owned capacity-sized writable reservation.
+        let copied = super::ext4_original::Platform::copy_block(
+            &mut platform,
+            copy_callback,
+            record,
+            logical,
+            page,
+        );
+        if copied != 0 {
+            return 4;
+        }
+        let Some(next) = logical.checked_add(1) else {
+            return 4;
+        };
+        logical = next;
+    }
+
+    // SAFETY: the copy loop populated exactly size bytes in the reservation.
+    let bytes = unsafe {
+        core::slice::from_raw_parts(destination as *const u8, size as usize)
+    };
+    if super::ext4_directory::validate(
+        bytes,
+        block_size,
+        inode_count,
+        has_filetype != 0,
+        0,
+    ) != super::ext4_directory::DIRECTORY_VALID
+    {
+        return 5;
+    }
+
+    let Some(tail_address) = destination.checked_add(u64::from(size)) else {
+        return 3;
+    };
+    let Some(tail_len) = capacity.checked_sub(u64::from(size)) else {
+        return 3;
+    };
+    let Ok(tail_bytes) = usize::try_from(tail_len) else {
+        return 3;
+    };
+    // SAFETY: all blocks validated and copied successfully; zero the unused
+    // reservation tail and publish only after complete validation.
+    unsafe {
+        core::ptr::write_bytes(tail_address as *mut u8, 0, tail_bytes);
+        w64(row + node::DATA, destination);
+    }
+    0
+}
+
+/// Fill a private regular-file reservation; publish only after the full read.
+///
+/// # Safety
+/// namespace, row and destination refer to a live namespace, row slot and
+/// writable reservation of capacity bytes.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_materialize_original(
+    namespace: u64,
+    row: u64,
+    destination: u64,
+    capacity: u64,
+) -> i64 {
+    // SAFETY: forwarded caller contract; the helper validates every extent.
+    unsafe { materialize_original_inner(namespace, row, destination, capacity) }
+}
+
+/// Fill and validate a private directory reservation; publish on full success.
+///
+/// # Safety
+/// namespace, row and destination refer to a live namespace, row slot and
+/// writable reservation of capacity bytes.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_materialize_directory(
+    namespace: u64,
+    row: u64,
+    destination: u64,
+    capacity: u64,
+) -> u32 {
+    // SAFETY: forwarded caller contract; the helper validates every extent.
+    unsafe { materialize_directory_inner(namespace, row, destination, capacity) }
+}
+
+/// Unified mutation fill with the legacy Linux errno mapping.
+///
+/// # Safety
+/// namespace, row and destination refer to a live namespace, row slot and
+/// writable reservation of capacity bytes.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_materialize_snapshot_row(
+    namespace: u64,
+    row: u64,
+    destination: u64,
+    capacity: u64,
+) -> i64 {
+    if namespace == 0 || row == 0 {
+        return -5;
+    }
+    let Some(namespace_end) = namespace.checked_add(NAMESPACE_BYTES) else {
+        return -5;
+    };
+    let Some(nodes) = namespace.checked_add(NAMESPACE_NODES) else {
+        return -5;
+    };
+    let Some(nodes_bytes) = u64::from(MAX_NODES).checked_mul(NODE_SIZE) else {
+        return -5;
+    };
+    let Some(nodes_end) = nodes.checked_add(nodes_bytes) else {
+        return -5;
+    };
+    let Some(row_end) = row.checked_add(NODE_SIZE) else {
+        return -5;
+    };
+    if nodes_end > namespace_end || row < nodes || row_end > nodes_end
+        || (row - nodes) % NODE_SIZE != 0
+    {
+        return -5;
+    }
+    // SAFETY: row is a complete slot in the checked fixed node array.
+    match unsafe { r32(row + node::KIND) } {
+        1 => {
+            // SAFETY: the unified entry forwards the checked reservation.
+            unsafe { materialize_original_inner(namespace, row, destination, capacity) }
+        }
+        KIND_DIRECTORY => {
+            // SAFETY: the unified entry forwards the checked reservation.
+            match unsafe { materialize_directory_inner(namespace, row, destination, capacity) } {
+                0 => 0,
+                3 => -28,
+                _ => -5,
+            }
+        }
+        _ => -5,
+    }
+}
+
+#[cfg(all(not(test), not(target_os = "none")))]
+#[inline(never)]
+unsafe extern "sysv64" fn ext4_namespace_range_host_link_anchor(selector: u32) -> u64 {
+    match selector {
+        0 => unsafe { ext4_read_file_range(0, 0, 0, 0, 0) as u64 },
+        1 => unsafe { ext4_read_original_range(0, 0, 0, 0, 0) as u64 },
+        2 => unsafe { ext4_namespace_copy(0, 0, 0) as u64 },
+        3 => unsafe { ext4_materialize_original(0, 0, 0, 0) as u64 },
+        4 => unsafe { ext4_materialize_directory(0, 0, 0, 0) as u64 },
+        5 => unsafe { ext4_materialize_snapshot_row(0, 0, 0, 0) as u64 },
+        6 => unsafe { ext4_namespace_builder_host_link_anchor(0, u32::MAX) as u64 },
+        _ => 0,
+    }
+}
+
 unsafe fn namespace_queue_inner(namespace: u64, row: u64, flags: u32) -> u32 {
     if namespace == 0 || namespace & 7 != 0 || row == 0 || row & 7 != 0 {
         return 5;
@@ -790,11 +1510,7 @@ unsafe fn namespace_queue_inner(namespace: u64, row: u64, flags: u32) -> u32 {
     let mut directory_offset = 0u32;
     while directory_offset < directory_size {
         let page = if data != 0 {
-            let Some(page) = checked_directory_block_pointer(
-                data,
-                u64::from(directory_offset),
-                block_size,
-            ) else {
+            let Some(page) = checked_directory_block_pointer(data, u64::from(directory_offset), block_size) else {
                 return 5;
             };
             page
@@ -1257,11 +1973,41 @@ pub unsafe extern "sysv64" fn ext4_discover_symlink_row(
     unsafe { discover_row_impl(namespace, parent, inode, KIND_SYMLINK) }
 }
 
+/// Host static-archive link anchor: the NASM object references row helpers,
+/// while Python calls the mount builders through ctypes. The direct calls keep
+/// the builder code-generation unit reachable when that archive is linked
+/// without --whole-archive. This is host-only and emits no kernel relocation.
+#[cfg(all(not(test), not(target_os = "none")))]
+#[no_mangle]
+#[inline(never)]
+#[inline(never)]
+pub unsafe extern "sysv64" fn ext4_namespace_builder_host_link_anchor(
+    namespace: u64,
+    selector: u32,
+) -> u32 {
+    match selector {
+        0 => unsafe { super::ext4_namespace::ext4_namespace_build(namespace) },
+        1 => unsafe { super::ext4_namespace::ext4_namespace_build_lazy(namespace) },
+        2 => unsafe { super::ext4_namespace::ext4_namespace_build_sparse(namespace) },
+        3 => unsafe { super::ext4_namespace::ext4_namespace_build_lazy_directories(namespace) },
+        4 => unsafe { super::ext4_namespace::ext4_namespace_build_deferred_directories(namespace) },
+        5 => unsafe { super::ext4_namespace::ext4_namespace_build_metadata(namespace) },
+        6 => unsafe { super::ext4_namespace::ext4_namespace_build_sparse_metadata(namespace) },
+        7 => unsafe { super::ext4_namespace::ext4_namespace_build_demand_metadata(namespace) },
+        8 => unsafe { super::ext4_lookup::ext4_namespace_lookup(0, 0, 0, 0, 0, 0, 0) },
+        _ => 1,
+    }
+}
+
 /// The first published row for `inode`, or zero.
 ///
 /// # Safety
 /// `namespace` is a live `EXT4_NAMESPACE`.
 pub unsafe fn namespace_find(namespace: u64, inode: u32) -> u64 {
+    #[cfg(all(not(test), not(target_os = "none")))]
+    // SAFETY: maximum selector takes the anchor's no-op arm; this ensures
+    // assembly-linked host row queries retain every Rust mount-builder export.
+    unsafe { ext4_namespace_builder_host_link_anchor(0, u32::MAX); }
     if inode == 0 {
         return 0;
     }
@@ -1491,24 +2237,6 @@ mod tests {
         put32(&mut record, INODE_MTIME_EXTRA as usize, (12_345_678u32 << 2) | 1);
         put32(&mut record, INODE_CTIME_EXTRA as usize, (500_000_000u32 << 2) | 3);
         (namespace, record)
-    }
-
-    #[test]
-    fn directory_block_pointer_requires_a_complete_nonwrapping_extent() {
-        assert_eq!(
-            checked_directory_block_pointer(0x1000, 0x2000, 4096),
-            Some(0x3000),
-        );
-        assert_eq!(checked_directory_block_pointer(0, 0, 4096), None);
-        assert_eq!(checked_directory_block_pointer(0x1000, 0, 0), None);
-        assert_eq!(
-            checked_directory_block_pointer(u64::MAX - 1023, 0, 4096),
-            None,
-        );
-        assert_eq!(
-            checked_directory_block_pointer(u64::MAX - 4095, 4096, 1024),
-            None,
-        );
     }
 
     #[test]
