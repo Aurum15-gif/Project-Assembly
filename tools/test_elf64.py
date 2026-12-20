@@ -10531,6 +10531,11 @@ class RustUserInitialBreakTests(unittest.TestCase):
         cls.initial_break = cls.library.kernel_user_initial_break
         cls.initial_break.argtypes = []
         cls.initial_break.restype = ctypes.c_uint64
+        cls.range_readable = cls.library.kernel_user_range_readable
+        cls.range_writable = cls.library.kernel_user_range_writable
+        for function in (cls.range_readable, cls.range_writable):
+            function.argtypes = [ctypes.c_uint64, ctypes.c_uint64]
+            function.restype = ctypes.c_uint32
 
     def setUp(self):
         ctypes.memset(ctypes.addressof(self.plan), 0, ctypes.sizeof(self.plan))
@@ -10565,6 +10570,26 @@ class RustUserInitialBreakTests(unittest.TestCase):
         self.plan.segments[0].virtual_address = (1 << 64) - 101
         self.plan.segments[0].memory_size = 200
         self.assertEqual(self.initial_break(), 0)
+
+    def test_exports_readable_and_writable_single_segment_checks(self):
+        self.plan.segment_count = 3
+        self.plan.segments[0].virtual_address = 0x400000
+        self.plan.segments[0].memory_size = 0x1000
+        self.plan.segments[0].flags = 4
+        self.plan.segments[1].virtual_address = 0x600000
+        self.plan.segments[1].memory_size = 0x1000
+        self.plan.segments[1].flags = 2
+        self.plan.segments[2].virtual_address = 0x401000
+        self.plan.segments[2].memory_size = 0x1000
+        self.plan.segments[2].flags = 4
+        self.assertEqual(self.range_readable(0x400100, 0x20), 1)
+        self.assertEqual(self.range_readable(0x400FF0, 0x10), 1)
+        self.assertEqual(self.range_readable(0x400FF0, 0x20), 0)
+        self.assertEqual(self.range_readable(0x600100, 0x20), 0)
+        self.assertEqual(self.range_writable(0x600100, 0x20), 1)
+        self.assertEqual(self.range_writable(0x400100, 0x20), 0)
+        self.assertEqual(self.range_readable((1 << 64) - 8, 16), 0)
+
 
 
 if __name__ == "__main__":
