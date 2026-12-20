@@ -32,9 +32,17 @@ static TABLE: [u32; 256] = byte_table();
 
 #[inline]
 pub fn crc32c(mut state: u32, bytes: &[u8]) -> u32 {
+    let table: *const [u32; 256];
+    // SAFETY: LEA resolves the immutable table from the relocated image.
+    // A compiler-generated GOT load would be invalid in the flat kernel.
+    let entries = unsafe {
+        core::arch::asm!("lea {}, [rip + {}]", out(reg) table, sym TABLE,
+            options(nostack, nomem, preserves_flags));
+        &*table
+    };
     for &byte in bytes {
         let index = (state as u8 ^ byte) as usize;
-        state = (state >> 8) ^ TABLE.get(index).copied().unwrap_or(0);
+        state = (state >> 8) ^ entries.get(index).copied().unwrap_or(0);
     }
     state
 }
