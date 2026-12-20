@@ -445,6 +445,8 @@ class APResourceInitializeSourceTests(unittest.TestCase):
         self.assertIn("alias_frame::CALL_STACK_BASE", INIT_RUST)
         self.assertIn("alias_frame::ACCESS_RANGES", INIT_RUST)
         self.assertIn("alias_frame::CACHE_RANGES", INIT_RUST)
+        self.assertIn("alias_range_disjointness_accepts_only_nonempty_nonwrapping_separated_ranges", INIT_RUST)
+        self.assertIn("alias_range_disjointness_rejects_empty_and_overflowing_protected_extents", INIT_RUST)
         self.assertIn("pub unsafe extern \"sysv64\" fn ap_trampoline_resources_init_validate_alias_disjoint", INIT_RUST)
         self.assertIn("RI_LOCAL_TARGET_INFO", array_macro)
         self.assertEqual(body.count("RI_REGISTRY_ROW_CHECK RI_LOCAL_"), 2)

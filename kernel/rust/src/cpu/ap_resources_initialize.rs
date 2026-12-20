@@ -627,6 +627,31 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_classify_registry_row
 mod tests {
     use super::*;
 
+    #[test]
+    fn alias_range_disjointness_accepts_only_nonempty_nonwrapping_separated_ranges() {
+        let protected = [
+            (0x1000, 0x100),
+            (0x2000, 0x200),
+            (0x4000, 0x1000),
+        ];
+        assert!(alias_range_disjoint_from_protected(0x1100, 0x100, &protected));
+        assert!(alias_range_disjoint_from_protected(0x0F00, 0x100, &protected));
+        assert!(!alias_range_disjoint_from_protected(0x1080, 0x100, &protected));
+        assert!(!alias_range_disjoint_from_protected(0x2F00, 0x200, &protected));
+        assert!(!alias_range_disjoint_from_protected(0x5000, 0x100, &protected));
+        assert!(!alias_range_disjoint_from_protected(0x8000, 0, &protected));
+        assert!(!alias_range_disjoint_from_protected(u64::MAX - 7, 16, &protected));
+    }
+
+    #[test]
+    fn alias_range_disjointness_rejects_empty_and_overflowing_protected_extents() {
+        let empty = [(0x1000, 0), (0x2000, 0x100)];
+        assert!(!alias_range_disjoint_from_protected(0x3000, 0x100, &empty));
+
+        let overflowing = [(u64::MAX - 7, 16)];
+        assert!(!alias_range_disjoint_from_protected(0x3000, 0x100, &overflowing));
+    }
+
     fn valid_extent_inputs() -> ResourceExtentInputs {
         ResourceExtentInputs {
             stack_bytes: 8192,
