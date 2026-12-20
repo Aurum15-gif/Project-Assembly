@@ -1526,6 +1526,66 @@ const _: () = {
     assert!(core::mem::size_of::<DerivedResourceExtents>() == DERIVED_EXTENTS_SIZE as usize);
 };
 
+/// Return a stable startup diagnostic for the first rejected extent invariant.
+/// Values 31-38 identify the same ordered checks performed by
+/// derive_resource_extents; zero means the input is valid.
+fn derive_resource_extents_failure_stage(input: &ResourceExtentInputs) -> u32 {
+    if input.request_flags != 0
+        || input.request_reserved != 0
+        || input.request_reserved2 != 0
+    {
+        return 31;
+    }
+    if input.stack_bytes < MIN_STACK_BYTES
+        || input.stack_bytes > MAX_STACK_BYTES
+        || input.stack_bytes & (PAGE_SIZE - 1) != 0
+        || input.stack_top == 0
+        || input.stack_top & (PAGE_SIZE - 1) != 0
+        || input.stack_top < input.stack_bytes
+    {
+        return 32;
+    }
+    let stack_pages = input.stack_bytes / PAGE_SIZE;
+    if stack_pages == 0
+        || stack_pages != input.record_stack_pages
+        || stack_pages != input.transaction_stack_pages
+        || input.stack_top - input.stack_bytes != input.transaction_stack_virtual_base
+    {
+        return 33;
+    }
+    if input.cpu_local_bytes == 0
+        || input.cpu_local_bytes > MAX_CPU_LOCAL_BYTES
+        || input.cpu_local_address == 0
+    {
+        return 34;
+    }
+    let local_offset = input.cpu_local_address & (PAGE_SIZE - 1);
+    let Some(local_with_offset) = input.cpu_local_bytes.checked_add(local_offset) else {
+        return 35;
+    };
+    let Some(local_rounded) = local_with_offset.checked_add(PAGE_SIZE - 1) else {
+        return 36;
+    };
+    let cpu_local_pages = local_rounded / PAGE_SIZE;
+    if cpu_local_pages == 0
+        || cpu_local_pages > MAX_CPU_LOCAL_PAGES
+        || cpu_local_pages != input.record_cpu_local_pages
+        || cpu_local_pages != input.transaction_cpu_local_pages
+        || (input.cpu_local_address & !(PAGE_SIZE - 1))
+            != input.transaction_cpu_local_virtual_base
+    {
+        return 37;
+    }
+    if input.stack_mapped_pages != stack_pages
+        || input.stack_ledgered_pages != stack_pages
+        || input.cpu_local_mapped_pages != cpu_local_pages
+        || input.cpu_local_ledgered_pages != cpu_local_pages
+    {
+        return 38;
+    }
+    0
+}
+
 /// Derive stack and CPU-local page counts from the original resource request.
 ///
 /// This is the authoritative page-count calculation used before checking the
@@ -1659,6 +1719,8 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_derive_resource_exten
         || !valid_extent(transaction, MAP_TRANSACTION_SIZE, 16)
         || !valid_extent(output, DERIVED_EXTENTS_SIZE, 8)
     {
+        #[cfg(not(test))]
+        ap_trampoline_resources_init_debug_set_stage(41);
         return STATUS_INVALID;
     }
     if !extents_disjoint(record, RECORD_SIZE, request, REQUEST_SIZE)
@@ -1668,6 +1730,8 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_derive_resource_exten
         || !extents_disjoint(request, REQUEST_SIZE, output, DERIVED_EXTENTS_SIZE)
         || !extents_disjoint(transaction, MAP_TRANSACTION_SIZE, output, DERIVED_EXTENTS_SIZE)
     {
+        #[cfg(not(test))]
+        ap_trampoline_resources_init_debug_set_stage(42);
         return STATUS_INVALID;
     }
 
@@ -1710,7 +1774,11 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_derive_resource_exten
 
     let derived = match derive_resource_extents(input) {
         Ok(derived) => derived,
-        Err(status) => return status,
+        Err(status) => {
+            #[cfg(not(test))]
+            ap_trampoline_resources_init_debug_set_stage(derive_resource_extents_failure_stage(&input));
+            return status;
+        }
     };
 
     // SAFETY: output is a validated, writable, disjoint 32-byte result record.
@@ -3484,8 +3552,10 @@ unsafe fn initialize_with_platform(
     let allocator = unsafe { read_u64(record + 24) };
 
     let Some(derived_output) = frame.checked_add(registry_frame::STACK_COUNT) else {
+        platform.set_debug_stage(29);
         return AP_INIT_STATUS_INVALID;
     };
+    platform.set_debug_stage(29);
     let derive_status = unsafe {
         platform.invoke(
             InitializerOperation::DeriveResourceExtents,
