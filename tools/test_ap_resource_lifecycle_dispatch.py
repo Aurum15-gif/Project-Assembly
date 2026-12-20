@@ -105,6 +105,13 @@ class LifecycleDispatcherContracts(unittest.TestCase):
         self.assertIn("call .life_dispatch_verify_ledger_page", MAP_VERIFY)
         self.assertIn("call ap_trampoline_resources_lifecycle_verify_map_ledger_page", ASM)
         self.assertNotIn(".life_dispatch_verify_ledger_scan:", ASM)
+        ledger_shim = DISPATCH.split(".life_dispatch_verify_ledger_page:", 1)[1].split(
+            ".life_dispatch_launch_proof:", 1
+        )[0]
+        self.assertIn("push rsi", ledger_shim)
+        self.assertIn("pop rsi", ledger_shim)
+        self.assertIn("push r11", ledger_shim)
+        self.assertIn("pop r11", ledger_shim)
         self.assertIn("AP_TRAMPOLINE_MAP_ADAPTER_VERIFY_PRESENT", MAP_VERIFY)
         self.assertIn("PAGE_OWNER_AP_STACK", MAP_VERIFY)
         self.assertIn("PAGE_OWNER_AP_CPU_LOCAL", MAP_VERIFY)

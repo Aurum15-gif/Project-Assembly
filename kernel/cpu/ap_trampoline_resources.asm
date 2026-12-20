@@ -2313,13 +2313,17 @@ ap_trampoline_resources_lifecycle_dispatch:
     add rsp, 8
     ret
 .life_dispatch_verify_ledger_page:
-    ; Preserve R11: the map verifier reuses it for the physical page afterwards.
+    ; Preserve RSI (virtual page) and R11 (physical page) across the Rust call.
     push r11
+    push rsi
+    sub rsp, 8
     mov rcx, rdx
     mov rdx, rsi
     mov rsi, rdi
     mov rdi, r12
     call ap_trampoline_resources_lifecycle_verify_map_ledger_page
+    add rsp, 8
+    pop rsi
     pop r11
     ret
 
