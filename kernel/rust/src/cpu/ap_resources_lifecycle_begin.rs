@@ -3792,7 +3792,7 @@ fn callback_registers_from_simple_status(
 
 #[cfg(not(test))]
 mod kernel {
-    use super::*
+    use super::*;
 
     /// Concrete lifecycle callback for the durable coordinator.
     ///
