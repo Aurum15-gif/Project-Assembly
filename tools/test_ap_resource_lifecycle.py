@@ -441,18 +441,19 @@ class LifecycleSourceContractTests(unittest.TestCase):
         self.assertIn("AP_TRAMPOLINE_RESOURCE_LIFECYCLE.pending_operation", ASM)
 
     def test_teardown_requires_quiescence_and_root_finalization(self):
-        self.assertIn("AP_TRAMPOLINE_LIFECYCLE_CONTEXT_AP_QUIESCED", ASM)
+        self.assertIn("CONTEXT_VALID_QUIESCED", LIFECYCLE_RUST)
+        self.assertIn("LIFE_FLAG_TEARDOWN", LIFECYCLE_RUST)
         self.assertIn("paging_root_set_finalize_retired", DOC_PATH.read_text() if DOC_PATH.exists() else "")
         self.assertIn("RETIRE_ROOT", ABI)
         self.assertIn("RELEASE_CPU_LOCAL", ABI)
-        self.assertIn("PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED", ASM)
+        self.assertIn("SPACE_FLAG_TLB_FLUSH_REQUIRED", LIFECYCLE_RUST)
 
     def test_partial_mapping_journal_bounds_and_postmap_completion_gate(self):
         self.assertIn("AP_TRAMPOLINE_MAP_TRANSACTION.stack_mapped_count", ASM)
         self.assertIn("AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_mapped_count", ASM)
         self.assertIn("AP_TRAMPOLINE_MAP_TRANSACTION.stack_ledgered_count", ASM)
         self.assertIn("AP_TRAMPOLINE_MAP_TRANSACTION.pending_kind", ASM)
-        self.assertIn("AP_TRAMPOLINE_MAP_TXN_PENDING_CPU_LOCAL", ASM)
+        self.assertIn("TXN_PENDING_CPU_LOCAL", LIFECYCLE_RUST)
         self.assertIn("AP_TRAMPOLINE_MAP_TXN_STATE_LEDGERED", ASM)
 
     def test_callback_context_reserved_is_immutable(self):
