@@ -13,3 +13,4 @@ pub mod plan_query;
 pub mod process_map;
 pub mod relocate;
 pub mod reserves;
+pub mod script;
