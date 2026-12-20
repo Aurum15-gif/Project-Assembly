@@ -1017,7 +1017,7 @@ mod tests {
         assert!(alias_range_disjoint_from_protected(0x0F00, 0x100, &protected));
         assert!(!alias_range_disjoint_from_protected(0x1080, 0x100, &protected));
         assert!(!alias_range_disjoint_from_protected(0x2100, 0x200, &protected));
-        assert!(!alias_range_disjoint_from_protected(0x5000, 0x100, &protected));
+        assert!(!alias_range_disjoint_from_protected(0x4F00, 0x100, &protected));
         assert!(!alias_range_disjoint_from_protected(0x8000, 0, &protected));
         assert!(!alias_range_disjoint_from_protected(u64::MAX - 7, 16, &protected));
     }
