@@ -316,7 +316,7 @@ core::arch::global_asm!(
     mutation_impl = sym ext4_mutation_permission_impl,
 );
 
-#[cfg(not(target_os = "none"))]
+#[cfg(all(not(target_os = "none"), not(test)))]
 core::arch::global_asm!(
     ".global ext4_permissions_node_register_probe",
     ".type ext4_permissions_node_register_probe,@function",
