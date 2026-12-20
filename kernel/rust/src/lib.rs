@@ -31,6 +31,7 @@ mod nasm;
 pub mod paging_flags;
 pub mod pci_info;
 pub mod scheduler;
+pub mod user_capabilities;
 pub mod serial;
 
 /// The kernel never unwinds. A panic is a kernel bug: stop this CPU.
