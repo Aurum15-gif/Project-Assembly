@@ -60,26 +60,11 @@ class NamespaceTests(unittest.TestCase):
     def setUpClass(cls):
         cls.native = None
         cls.library = None
-        if (platform.system() != "Linux" or platform.machine() != "x86_64"
-                or not shutil.which("nasm") or not shutil.which("ld.lld")):
+        # The whole namespace, mount builders included, is Rust: drive the
+        # exact host harness the kernel modules compile into.
+        cls.library = rust_harness.load()
+        if cls.library is None:
             return
-        # The directory validator and both inode-reference paths are Rust:
-        # link the remaining NASM namespace callers with the exact host archive.
-        archive = rust_harness.static_archive()
-        if archive is None:
-            return
-        temp = tempfile.TemporaryDirectory()
-        cls.addClassCleanup(temp.cleanup)
-        library = Path(temp.name) / "namespace.so"
-        objects = []
-        for unit in ("ext4_namespace",):
-            obj = library.with_name(unit + ".o")
-            subprocess.run(["nasm", "-f", "elf64", "-I", str(ROOT) + "/",
-                            str(ROOT / "kernel/fs" / (unit + ".asm")), "-o", str(obj)], check=True)
-            objects.append(str(obj))
-        subprocess.run(["ld.lld", "-shared", "-Bsymbolic", "-z", "noexecstack",
-                        *objects, str(archive), "-o", str(library)], check=True)
-        cls.library = c.CDLL(str(library))
         cls.native = cls.library.ext4_namespace_build
         cls.native.argtypes = [c.c_void_p]
         cls.native.restype = c.c_int
