@@ -460,7 +460,8 @@ mod tests {
         let at = BOOTSTRAP_STACK_ARGV0_OFFSET as usize;
         assert_eq!(&stack.0[at..at + 6], b"hello\0");
         assert_eq!(stack.0[at + 6], 0xA5, "nothing past the string");
-        assert_eq!(stack.0[at - 1], 0xA5, "nothing between the frame and the string");
+        assert_eq!(BOOTSTRAP_STACK_FRAME_OFFSET + 80, BOOTSTRAP_STACK_ARGV0_OFFSET, "the string follows the frame");
+        assert_eq!(stack.0[BOOTSTRAP_STACK_FRAME_OFFSET as usize - 1], 0xA5, "nothing below the frame");
     }
 
     #[test]
