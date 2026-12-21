@@ -62,3 +62,4 @@ pub mod sched_priority_range;
 pub mod membarrier;
 pub mod umask;
 pub mod poll;
+pub mod writev;

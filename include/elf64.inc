@@ -501,7 +501,6 @@ endstruc
 %define LINUX_SYS_MUNMAP       11
 %define LINUX_ENOMEM           12
 %define LINUX_SYS_IOCTL        16
-%define LINUX_SYS_WRITEV       20
 %define LINUX_IOV_MAX          1024
 %define LINUX_PRIO_USER        2
 %define LINUX_NICE_MIN         -20
