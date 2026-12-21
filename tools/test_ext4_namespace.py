@@ -2450,16 +2450,16 @@ class SnapshotTruncateSyscallTests(SnapshotPathFixture):
     def test_truncate_checks_signed_size_then_resolves_and_resizes_path(self):
         self.assertEqual(self.truncate(0, 1 << 63), -22)
         self.assertEqual(self.reads, [])
-        (path,) = self.paths(b"child\\0")
+        (path,) = self.paths(b"child\0")
         self.assertEqual(self.truncate(path, 3), 0)
         self.assertEqual(self.size.value, 3)
         self.assertEqual(c.string_at(self.data.value, 3), b"AAA")
         self.assert_root_pairs(1)
 
     def test_truncate_preserves_directory_and_path_errors(self):
-        (root_path,) = self.paths(b"/\\0")
+        (root_path,) = self.paths(b"/\0")
         self.assertEqual(self.truncate(root_path, 0), -21)
-        (missing_path,) = self.paths(b"missing\\0")
+        (missing_path,) = self.paths(b"missing\0")
         self.assertEqual(self.truncate(missing_path, 0), -2)
         self.assert_root_pairs(0)
 
