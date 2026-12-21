@@ -42,6 +42,7 @@ global kernel_user_group_count
 global kernel_user_groups
 global kernel_user_fsids
 global kernel_user_cwd_node
+global ext4_snapshot_create
 global ext4_writeback_failed
 global ext4_snapshot_capacities
 global ext4_reclaim_protected
@@ -165,6 +166,8 @@ EXTERN ext4_snapshot_rename_find
 EXTERN ext4_materialize_row
 EXTERN ext4_user_materialize_row
 EXTERN ext4_user_resize_file
+EXTERN kernel_user_open_compat
+EXTERN kernel_user_openat2_compat
 EXTERN ext4_namespace_find
 EXTERN ext4_namespace_lookup
 EXTERN page_allocator_allocate
@@ -11427,38 +11430,12 @@ kernel_user_exit_handler:
     jb .sys_dup_einval
     jmp .sys_ret_enoent
 .sys_openat2:
-    ; M344: openat2(dirfd, path, how, size). A size below OPEN_HOW_SIZE_VER0
-    ; (24) is -EINVAL, past a page -E2BIG; how must be readable (-EFAULT).
-    ; Flags above 32 bits, a mode without O_CREAT or O_TMPFILE, or
-    ; unknown RESOLVE_* bits are -EINVAL; the path then ends in -ENOENT.
-    mov rsi, [rbx + IRQ_FRAME_R10_OFFSET]
-    cmp rsi, 24
-    jb .sys_dup_einval
-    cmp rsi, 4096
-    ja .sys_openat2_e2big
-    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
-    mov rax, [rdi]
-    mov rcx, rax
-    shr rcx, 32
-    jnz .sys_dup_einval
-    test qword [rdi + 16], ~0x3F
-    jnz .sys_dup_einval
-    cmp qword [rdi + 8], 0
-    je .sys_path_rsi_enoent
-    test eax, 0x40
-    jnz .sys_path_rsi_enoent
-    and eax, 0x410000
-    cmp eax, 0x410000
-    jne .sys_dup_einval
-    jmp .sys_path_rsi_enoent
-.sys_openat2_e2big:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_E2BIG
+    mov rdi, rbx
+    call kernel_user_openat2_compat
+    mov rax, [rbx + IRQ_FRAME_RAX_OFFSET]
     xor eax, eax
     jmp .user_exit_return
+
 .sys_mount_setattr:
     ; M343: mount_setattr(dirfd, path, flags, uattr, usize). Lookup flags
     ; beyond AT_SYMLINK_NOFOLLOW|AT_NO_AUTOMOUNT|AT_EMPTY_PATH|AT_RECURSIVE
@@ -11824,265 +11801,16 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_openat:
-    ; M398: absolute paths ignore dirfd; relative paths may use the ext4 root
-    ; directory descriptor (or AT_FDCWD, whose current directory is root).
-    ; dirfd is a signed 32-bit Linux syscall argument.
-    movsxd r12, dword [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov r15, [rbx + IRQ_FRAME_RDX_OFFSET]
-    jmp .sys_open_common
 .sys_open:
-    mov r12, LINUX_AT_FDCWD
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov r15, [rbx + IRQ_FRAME_RSI_OFFSET]
-    jmp .sys_open_common
 .sys_creat:
-    mov r12, LINUX_AT_FDCWD
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov r15d, LINUX_O_CREAT | 1 | LINUX_O_TRUNC
-.sys_open_common:
-    mov r15d, r15d
-    ; M398: resolve the entire path against the pinned namespace. Directory
-    ; descriptors still name only inode 2; regular files may live anywhere.
-    mov esi, r12d
-    xor edx, edx
-    test r15d, LINUX_O_NOFOLLOW
-    setz dl
-    mov eax, r15d
-    and eax, LINUX_O_CREAT | LINUX_O_EXCL
-    cmp eax, LINUX_O_CREAT | LINUX_O_EXCL
-    jne .sys_open_lookup
-    xor edx, edx
-.sys_open_lookup:
-    call ext4_root_path_lookup
-    test edx, edx
-    jz .sys_open_node
-    cmp edx, 1
-    je .sys_ret_eio
-    cmp rax, -LINUX_ENOENT
-    jne .sys_open_error
-    test r15d, LINUX_O_CREAT
-    jz .sys_open_error
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_OPENAT
-    cmove rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov esi, r12d
-    mov edx, 3
-    call ext4_root_path_lookup
-    test edx, edx
-    jz .sys_open_create_parent
-    cmp edx, 1
-    je .sys_ret_eio
+    mov rdi, rbx
+    call kernel_user_open_compat
+    mov rax, [rbx + IRQ_FRAME_RAX_OFFSET]
+    xor eax, eax
+    jmp .user_exit_return
+
 .sys_open_error:
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-.sys_open_create_parent:
-    mov r13, rax
-    cmp dword [r13 + EXT4_NODE.kind], 2
-    jne .sys_ret_enotdir
-    bts r15, 63
-    jmp .sys_open_regular_flags
-.sys_open_node:
-    mov r13, rax
-    mov eax, r15d
-    and eax, LINUX_O_CREAT | LINUX_O_EXCL
-    cmp eax, LINUX_O_CREAT | LINUX_O_EXCL
-    jne .sys_open_existing
-    mov rax, -LINUX_EEXIST
-    jmp .sys_open_error
-.sys_open_existing:
-    ; A final unfollowed symlink is not an openable regular file. Linux
-    ; reports ENOTDIR instead when O_DIRECTORY is also present.
-    cmp dword [r13 + EXT4_NODE.kind], 7
-    jne .sys_open_not_link
-    test r15d, LINUX_O_DIRECTORY
-    jnz .sys_ret_enotdir
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ELOOP
-    xor eax, eax
-    jmp .user_exit_return
-.sys_open_not_link:
-    cmp dword [r13 + EXT4_NODE.kind], 2
-    jne .sys_open_regular
-    jmp .sys_open_directory
-.sys_open_regular:
-    cmp dword [r13 + EXT4_NODE.kind], 1
-    jne .sys_ret_enoent
-.sys_open_regular_flags:
-    test r15d, LINUX_O_DIRECTORY
-    jnz .sys_ret_enotdir
-    mov eax, r15d
-    and eax, 3
-    cmp eax, 3
-    jae .sys_dup_einval
-    test r15d, ~(3 | LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK | LINUX_O_DIRECTORY | LINUX_O_NOFOLLOW | LINUX_O_TRUNC | LINUX_O_CREAT | LINUX_O_EXCL)
-    jnz .sys_dup_einval
-    test r15d, LINUX_O_TRUNC
-    jz .sys_open_check_permissions
-    test r15d, 3
-    jz .sys_dup_einval
-.sys_open_check_permissions:
-    ; Existing regular file: enforce the access mode. Creation checks the
-    ; parent, not the new mode (O_CREAT may create a mode-000 file).
-    mov esi, 3                     ; parent write + search
-    bt r15, 63
-    jc .sys_open_permission_ready
-    mov eax, r15d
-    and eax, 3
-    mov esi, 4
-    test eax, eax
-    jz .sys_open_permission_ready
-    mov esi, 2
-    cmp eax, 1
-    je .sys_open_permission_ready
-    mov esi, 6
-.sys_open_permission_ready:
-    mov rdi, r13
-    xor edx, edx
-    call ext4_node_permission
-    test rax, rax
-    js .sys_open_error
-    jmp .sys_open_allocate_file
-.sys_open_directory:
-    test r15d, LINUX_O_CREAT
-    jnz .sys_open_dir_access
-    ; M399: directory rows pin the selected snapshot node and a shared cookie.
-    cmp dword [rel ext4_root_mode], 0
-    je .sys_ret_enoent
-    mov eax, r15d
-    and eax, 3
-    cmp eax, 3
-    jae .sys_dup_einval
-    test eax, eax
-    jnz .sys_open_dir_access
-    test r15d, ~(LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK | LINUX_O_DIRECTORY | LINUX_O_NOFOLLOW)
-    jnz .sys_dup_einval
-    mov rdi, r13
-    mov esi, 4                     ; opening a directory requires read
-    xor edx, edx
-    call ext4_node_permission
-    test rax, rax
-    js .sys_open_error
-    xor edi, edi
-    call kernel_user_fd_lowest_free
-    test rax, rax
-    js .sys_ret_emfile
-    mov r14, rax
-    lea rcx, [rel kernel_user_ext4_files]
-    xor eax, eax
-.sys_open_dir_slot_scan:
-    cmp eax, LINUX_EXT4_DIR_FD_COUNT
-    jae .sys_ret_emfile
-    cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 0
-    je .sys_open_dir_slot_found
-    add rcx, LINUX_EXT4_FD_SIZE
-    inc eax
-    jmp .sys_open_dir_slot_scan
-.sys_open_dir_slot_found:
-    mov r12d, eax
-    mov [rcx + LINUX_EXT4_FD_DIR_NODE], r13
-    mov qword [rcx + LINUX_EXT4_FD_DIR_POS], 0
-    mov dword [rcx + LINUX_EXT4_FD_REFS], 0
-    mov dword [rcx + LINUX_EXT4_FD_IN_USE], 1
-    mov eax, r15d
-    and eax, LINUX_O_NONBLOCK | LINUX_O_DIRECTORY | LINUX_O_NOFOLLOW
-    or eax, LINUX_O_LARGEFILE
-    mov [rcx + LINUX_EXT4_FD_FLAGS], eax
-    mov esi, r12d
-    or esi, LINUX_FD_EXT4_DIR
-    test r15d, LINUX_O_CLOEXEC
-    jz .sys_open_dir_store
-    or esi, LINUX_FD_CLOEXEC_STATE
-.sys_open_dir_store:
-    call kernel_user_fd_acquire
-    mov rdi, r14
-    call kernel_user_fd_store
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], r14
-    xor eax, eax
-    jmp .user_exit_return
-.sys_open_allocate_file:
-    xor edi, edi
-    call kernel_user_fd_lowest_free
-    test rax, rax
-    js .sys_ret_emfile
-    mov r14, rax
-    ; Rows 0-3 are reserved for directory descriptors. File descriptions
-    ; use rows 4-7 so opening files first cannot starve the root directory.
-    lea rcx, [rel kernel_user_ext4_files + LINUX_EXT4_FILE_FD_BASE * LINUX_EXT4_FD_SIZE]
-    mov eax, LINUX_EXT4_FILE_FD_BASE
-.sys_open_slot_scan:
-    cmp eax, (LINUX_EXT4_FILE_FD_BASE + LINUX_EXT4_FILE_FD_COUNT)
-    jae .sys_ret_emfile
-    cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 0
-    je .sys_open_slot_found
-    add rcx, LINUX_EXT4_FD_SIZE
-    inc eax
-    jmp .sys_open_slot_scan
-.sys_open_slot_found:
-    mov r12d, eax
-    bt r15, 63
-    jnc .sys_open_maybe_truncate
-    mov esi, [rbx + IRQ_FRAME_RDX_OFFSET]
-    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_OPENAT
-    jne .sys_open_create_not_at
-    mov esi, [rbx + IRQ_FRAME_R10_OFFSET]
-    jmp .sys_open_create
-.sys_open_create_not_at:
-    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_CREAT
-    jne .sys_open_create
-    mov esi, [rbx + IRQ_FRAME_RSI_OFFSET]
-.sys_open_create:
-    mov rdi, r13
-    mov edx, 1                       ; regular file
-    call ext4_snapshot_create
-    test rax, rax
-    js .sys_open_error
-    mov r13, rax
-    mov eax, r12d
-    imul eax, eax, LINUX_EXT4_FD_SIZE
-    lea rcx, [rel kernel_user_ext4_files]
-    add rcx, rax
-    jmp .sys_open_file_init
-.sys_open_maybe_truncate:
-    ; Only truncate after both fd and description slot are available.
-    test r15d, LINUX_O_TRUNC
-    jz .sys_open_file_init
-    mov rdi, r13
-    xor esi, esi
-    call ext4_user_resize_file
-    test rax, rax
-    js .sys_open_error
-    mov eax, r12d
-    imul eax, eax, LINUX_EXT4_FD_SIZE
-    lea rcx, [rel kernel_user_ext4_files]
-    add rcx, rax
-.sys_open_file_init:
-    mov [rcx + LINUX_EXT4_FD_NODE], r13
-    mov qword [rcx + LINUX_EXT4_FD_OFFSET], 0
-    mov dword [rcx + LINUX_EXT4_FD_REFS], 0
-    mov dword [rcx + LINUX_EXT4_FD_IN_USE], 1
-    mov eax, r15d
-    and eax, 3 | LINUX_O_NONBLOCK | LINUX_O_NOFOLLOW
-    or eax, LINUX_O_LARGEFILE
-    mov [rcx + LINUX_EXT4_FD_FLAGS], eax
-    mov esi, r12d
-    or esi, LINUX_FD_EXT4_READ
-    test r15d, LINUX_O_CLOEXEC
-    jz .sys_open_store
-    or esi, LINUX_FD_CLOEXEC_STATE
-.sys_open_store:
-    call kernel_user_fd_acquire
-    mov rdi, r14
-    call kernel_user_fd_store
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], r14
-    xor eax, eax
-    jmp .user_exit_return
-.sys_open_dir_access:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EISDIR
-    xor eax, eax
-    jmp .user_exit_return
-.sys_open_rofs:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EROFS
     xor eax, eax
     jmp .user_exit_return
 .sys_ret_enotdir:
