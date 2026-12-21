@@ -2427,6 +2427,59 @@ class SnapshotMaterializationTests(SnapshotIOFixture):
         self.assertEqual((self.used.value, self.data.value, self.reads), (0, 0, []))
 
 
+class SnapshotTruncateSyscallTests(SnapshotPathFixture):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.truncate = cls.lib.kernel_user_truncate
+        cls.truncate.argtypes = [c.c_uint64, c.c_uint64]
+        cls.truncate.restype = c.c_int64
+        cls.ftruncate = cls.lib.kernel_user_ftruncate
+        cls.ftruncate.argtypes = [c.c_uint64, c.c_uint64]
+        cls.ftruncate.restype = c.c_int64
+
+    def open_writable_ext4_fd(self, fd=3, slot=0, flags=1):
+        # The descriptor state byte is XOR-encoded; fd 3 has an all-zero
+        # initial state. The per-open-description row retains the inode pointer.
+        self.fds[fd] = 0x08 | slot
+        base = slot * 32
+        c.c_uint32.from_buffer(self.files, base + 12).value = 1
+        c.c_uint32.from_buffer(self.files, base + 16).value = flags
+        c.c_uint64.from_buffer(self.files, base + 24).value = self.row
+
+    def test_truncate_checks_signed_size_then_resolves_and_resizes_path(self):
+        self.assertEqual(self.truncate(0, 1 << 63), -22)
+        self.assertEqual(self.reads, [])
+        (path,) = self.paths(b"child\\0")
+        self.assertEqual(self.truncate(path, 3), 0)
+        self.assertEqual(self.size.value, 3)
+        self.assertEqual(c.string_at(self.data.value, 3), b"AAA")
+        self.assert_root_pairs(1)
+
+    def test_truncate_preserves_directory_and_path_errors(self):
+        (root_path,) = self.paths(b"/\\0")
+        self.assertEqual(self.truncate(root_path, 0), -21)
+        (missing_path,) = self.paths(b"missing\\0")
+        self.assertEqual(self.truncate(missing_path, 0), -2)
+        self.assert_root_pairs(0)
+
+    def test_ftruncate_checks_fd_before_signed_size_and_resizes_writable_description(self):
+        self.assertEqual(self.ftruncate(9, 1 << 63), -9)
+        self.assertEqual(self.ftruncate(0, 1), -22)
+        self.open_writable_ext4_fd(flags=1)
+        self.assertEqual(self.ftruncate(3, 3), 0)
+        self.assertEqual(self.size.value, 3)
+        self.assertEqual(c.string_at(self.data.value, 3), b"AAA")
+        self.assert_root_pairs(1)
+
+    def test_ftruncate_rejects_readonly_and_stale_descriptions(self):
+        self.open_writable_ext4_fd(flags=0)
+        self.assertEqual(self.ftruncate(3, 2), -22)
+        c.c_uint32.from_buffer(self.files, 12).value = 0
+        self.assertEqual(self.ftruncate(3, 2), -9)
+        self.assert_root_pairs(0)
+
+
 class SnapshotGrowthTests(SnapshotIOFixture):
     @classmethod
     def setUpClass(cls):
