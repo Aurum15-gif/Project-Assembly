@@ -10,7 +10,6 @@ default rel
 org 0x400000
 
 %define SYS_WRITE        1
-%define SYS_CLOSE         3
 %define SYS_FCNTL         72
 %define SYS_PIDFD_SEND_SIGNAL 424
 %define SYS_PIDFD_OPEN    434
