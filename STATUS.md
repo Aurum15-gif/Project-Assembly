@@ -201,8 +201,11 @@ The Rust syscall dispatcher reads the validated interrupt frame and routes
 task identity, CPU affinity, priority bounds, round-robin interval, yield,
 resource usage, interval timer queries, personality and thread registration
 and futex calls. Rust owns the initial task identity and enforces the PID
-and session leader rules for getpgid, getsid, setpgid and setsid. Rust
-implements self-process `pidfd_open`, `pidfd_send_signal`, `pidfd_getfd` and
+and session leader rules for getpgid, getsid, setpgid and setsid. The
+clone family syscall argument/flag validation, fork/vfork task-limit results,
+and clone3 size/readability checks are also Rust; actual multi-task creation
+remains future work.
+Rust implements self-process `pidfd_open`, `pidfd_send_signal`, `pidfd_getfd` and
 `process_mrelease`. Pidfds are real descriptor-table entries for the one
 initial process; signal delivery uses the existing process signal policy and
 `pidfd_getfd` returns a close-on-exec duplicate. A live self-target for

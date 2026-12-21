@@ -9301,10 +9301,6 @@ kernel_user_exit_handler:
     je .sys_epoll_enosys
     cmp rax, LINUX_SYS_FANOTIFY_INIT
     je .sys_fanotify_init
-    cmp rax, LINUX_SYS_CLONE3
-    je .sys_clone3
-    cmp rax, LINUX_SYS_CLONE
-    je .sys_clone
     cmp rax, LINUX_SYS_BPF
     je .sys_bpf
     cmp rax, LINUX_SYS_IO_URING_SETUP
@@ -9458,10 +9454,6 @@ kernel_user_exit_handler:
     cmp rax, LINUX_SYS_FREMOVEXATTR
     jbe .sys_xattr
 .sys_not_xattr:
-    cmp rax, LINUX_SYS_FORK
-    je .sys_pipe_eagain
-    cmp rax, LINUX_SYS_VFORK
-    je .sys_pipe_eagain
     cmp rax, LINUX_SYS_FANOTIFY_MARK
     je .sys_inotify_rm_watch
     cmp rax, LINUX_SYS_INOTIFY_INIT1
@@ -11960,7 +11952,7 @@ kernel_user_exit_handler:
     ; operations past KEYCTL_WATCH_KEY (32) are -EOPNOTSUPP. There are no
     ; keyrings yet, so the rest is -ENOSYS, as without CONFIG_KEYS.
     cmp qword [rbx + IRQ_FRAME_R10_OFFSET], 0xFFFFF
-    ja .sys_clone3_e2big
+    ja .sys_misc_e2big
     mov rsi, [rbx + IRQ_FRAME_R10_OFFSET]
     test rsi, rsi
     jz .sys_request_key
@@ -12025,7 +12017,7 @@ kernel_user_exit_handler:
 .sys_bpf_size:
     mov esi, [rbx + IRQ_FRAME_RDX_OFFSET]
     cmp esi, 4096
-    ja .sys_clone3_e2big
+    ja .sys_misc_e2big
     mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
     call kernel_user_range_readable
     test eax, eax
@@ -12074,48 +12066,6 @@ kernel_user_exit_handler:
     cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_FLISTXATTR
     je .sys_ret_zero
     jmp .sys_landlock
-.sys_clone:
-    ; M365: clone(flags, stack, ptid, ctid, tls). The flag combinations
-    ; Linux rejects are -EINVAL: CLONE_THREAD needs CLONE_SIGHAND,
-    ; CLONE_SIGHAND needs CLONE_VM, and CLONE_FS cannot go with
-    ; CLONE_NEWNS or CLONE_NEWUSER. No second task can be created yet, so
-    ; clone, fork and vfork report the task limit (-EAGAIN), which
-    ; callers already handle.
-    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    test eax, 0x10000
-    jz .sys_clone_sighand
-    test eax, 0x800
-    jz .sys_dup_einval
-.sys_clone_sighand:
-    test eax, 0x800
-    jz .sys_clone_fs
-    test eax, 0x100
-    jz .sys_dup_einval
-.sys_clone_fs:
-    test eax, 0x200
-    jz .sys_pipe_eagain
-    test eax, 0x10020000
-    jnz .sys_dup_einval
-    jmp .sys_pipe_eagain
-.sys_clone3:
-    ; M364: clone3(args, size). size below CLONE_ARGS_SIZE_VER0 (64) is
-    ; -EINVAL and above a page -E2BIG; the struct must be readable
-    ; (-EFAULT). New tasks are not implemented yet (-ENOSYS), so libc
-    ; falls back the way it does on kernels without clone3.
-    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    cmp rsi, 64
-    jb .sys_dup_einval
-    cmp rsi, 4096
-    ja .sys_clone3_e2big
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
-    jmp .sys_epoll_enosys
-.sys_clone3_e2big:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_E2BIG
-    xor eax, eax
-    jmp .user_exit_return
 .sys_fanotify_init:
     ; M362: fanotify_init(flags, event_f_flags) needs CAP_SYS_ADMIN
     ; (-EPERM) and known FAN_* init flags (-EINVAL); groups are not
@@ -12157,6 +12107,10 @@ kernel_user_exit_handler:
 .sys_epoll_create1:
     test dword [rbx + IRQ_FRAME_RDI_OFFSET], ~LINUX_O_CLOEXEC
     jnz .sys_dup_einval
+.sys_misc_e2big:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_E2BIG
+    xor eax, eax
+    jmp .user_exit_return
 .sys_epoll_enosys:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOSYS
     xor eax, eax
