@@ -24,7 +24,7 @@ fn classify_descriptor(state: u32) -> Result<ReadKind, i64> {
         return Err(ERRNO_EBADF);
     }
     let kind = state & FD_TYPE_MASK;
-    if kind == fd_table::FD_CONSOLE {
+    if kind == u32::from(fd_table::FD_CONSOLE) {
         return Ok(ReadKind::Console);
     }
     if kind & fd_table::FD_EXT4_READ != 0 {
@@ -128,7 +128,7 @@ mod tests {
     #[test]
     fn descriptor_classification_preserves_the_assembly_order() {
         assert_eq!(classify_descriptor(0), Err(ERRNO_EBADF));
-        assert_eq!(classify_descriptor(fd_table::FD_CONSOLE), Ok(ReadKind::Console));
+        assert_eq!(classify_descriptor(u32::from(fd_table::FD_CONSOLE)), Ok(ReadKind::Console));
         assert_eq!(
             classify_descriptor(fd_table::FD_EXT4_READ | fd_table::FD_EVENTFD),
             Ok(ReadKind::Ext4)
