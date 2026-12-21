@@ -62,7 +62,8 @@ fn namespace_pointer() -> *const u8 {
 #[cfg(not(target_os = "none"))]
 #[inline]
 fn namespace_pointer() -> *const u8 {
-    core::ptr::addr_of!(ext4_namespace)
+    // SAFETY: taking the raw address does not read mutable namespace bytes.
+    unsafe { core::ptr::addr_of!(ext4_namespace) }
 }
 
 #[cfg(target_os = "none")]
@@ -74,12 +75,16 @@ fn cwd_pointer() -> *const u64 {
 #[cfg(not(target_os = "none"))]
 #[inline]
 fn cwd_pointer() -> *const u64 {
-    core::ptr::addr_of!(kernel_user_cwd_node)
+    // SAFETY: taking the raw address does not read the mutable cwd value.
+    unsafe { core::ptr::addr_of!(kernel_user_cwd_node) }
 }
 
 /// Return the current directory row for AT_EMPTY_PATH with AT_FDCWD.
 fn current_directory_row() -> Result<u64, i64> {
     let namespace = namespace_pointer() as u64;
+    if namespace == 0 {
+        return Err(ERRNO_EIO);
+    }
     let Some(count_address) = namespace.checked_add(NAMESPACE_COUNT_OFFSET) else {
         return Err(ERRNO_EIO);
     };
