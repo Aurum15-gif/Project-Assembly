@@ -181,7 +181,13 @@ The Rust syscall dispatcher reads the validated interrupt frame and routes
 task identity, CPU affinity, priority bounds, round-robin interval, yield,
 resource usage, interval timer queries, personality and thread registration
 and futex calls. Rust owns the initial task identity and enforces the PID
-and session leader rules for getpgid, getsid, setpgid and setsid. The `pidfd_open` PID and supported-flag checks are Rust; with no pidfd implementation, the current task receives ENOSYS and other positive PIDs receive ESRCH.
+and session leader rules for getpgid, getsid, setpgid and setsid. Rust
+implements self-process `pidfd_open`, `pidfd_send_signal` and `pidfd_getfd`.
+Pidfds are real descriptor-table entries for the one initial process; signal
+delivery uses the existing process signal policy and `pidfd_getfd` returns a
+close-on-exec duplicate. Cross-process pidfds, custom siginfo payloads,
+process-exit readiness and child reaping remain unavailable until general
+process objects and signal frames are implemented.
 
 The rseq registration/unregistration state, 32-byte alignment and length checks,
 and initial cpu_id_start/cpu_id clearing are Rust.

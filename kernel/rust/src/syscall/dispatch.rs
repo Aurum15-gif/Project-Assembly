@@ -74,7 +74,15 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::MINCORE => super::mincore::kernel_user_mincore(a, b, c),
         nr::MEMBARRIER => super::membarrier::membarrier(a as u32, b as u32),
 
+        nr::PIDFD_SEND_SIGNAL => match pidfd::kernel_user_pidfd_send_signal(frame) {
+            super::signal_state::Delivery::Return(result) => result,
+            super::signal_state::Delivery::Terminate(status) => {
+                frame.rdi = status;
+                return EXIT;
+            }
+        },
         nr::PIDFD_OPEN => pidfd::kernel_user_pidfd_open(a, b),
+        nr::PIDFD_GETFD => pidfd::kernel_user_pidfd_getfd(a, b, c),
         nr::GETPID => task::current(task::PID_OFFSET, 0),
         nr::GETTID => task::current(task::TID_OFFSET, 0),
         nr::GETPPID => task::current(task::PPID_OFFSET, 0),
