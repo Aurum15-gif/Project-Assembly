@@ -20,6 +20,8 @@ pub static mut kernel_init_script: [u8; script::BINPRM_BUF_SIZE] = [0; script::B
 
 #[path = "../../src/irq_frame.rs"]
 pub mod irq_frame;
+#[path = "../../src/serial.rs"]
+pub mod serial;
 #[path = "../../src/cpu/ap_entry.rs"]
 pub mod cpu_ap_entry;
 pub use irq_frame::IrqFrame;
@@ -44,6 +46,8 @@ pub mod open;
 pub mod read_ext4;
 #[path = "../../src/syscall/read.rs"]
 pub mod read;
+#[path = "../../src/syscall/write.rs"]
+pub mod write;
 #[path = "../../src/syscall/readlink.rs"]
 pub mod readlink;
 #[path = "../../src/syscall/io_port.rs"]

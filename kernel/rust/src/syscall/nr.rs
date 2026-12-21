@@ -2,7 +2,9 @@
 
 pub const CLOSE: u64 = 3;
 pub const READ: u64 = 0;
+pub const WRITE: u64 = 1;
 pub const LSEEK: u64 = 8;
+pub const PWRITE64: u64 = 18;
 pub const IOCTL: u64 = 16;
 pub const MPROTECT: u64 = 10;
 pub const MMAP: u64 = 9;

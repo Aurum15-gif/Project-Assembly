@@ -9145,8 +9145,6 @@ kernel_user_exit_handler:
 
 .sys_dispatch_remaining:
     mov rax, [rbx + IRQ_FRAME_RAX_OFFSET]
-    cmp rax, LINUX_SYS_WRITE
-    je .sys_write
     cmp rax, LINUX_SYS_BRK
     je .sys_brk
     cmp rax, LINUX_SYS_WRITEV
@@ -9250,8 +9248,6 @@ kernel_user_exit_handler:
     je .sys_fcntl
     cmp rax, LINUX_SYS_PREAD64
     je .sys_pread64
-    cmp rax, LINUX_SYS_PWRITE64
-    je .sys_pwrite64
     cmp rax, LINUX_SYS_PREADV2
     je .sys_preadv2
     cmp rax, LINUX_SYS_EPOLL_CREATE
@@ -11054,21 +11050,6 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
-.sys_write_pipe:
-    test eax, LINUX_FD_EXT4_READ
-    jnz .sys_write_ext4
-    test eax, LINUX_FD_EVENTFD
-    jnz .sys_write_eventfd
-    test eax, LINUX_FD_PIPE_WRITE
-    jz .sys_ret_ebadf
-    mov rdi, rbx
-    call kernel_user_pipe_write_compat
-    test eax, eax
-    jnz .sys_exit
-    xor eax, eax
-    jmp .user_exit_return
-
-; Shared SIGPIPE handling retained for the still-NASM writev pipe path.
 .sys_write_pipe_noreader:
     mov edi, LINUX_SIGPIPE
     call kernel_user_signal_handler
@@ -11848,95 +11829,6 @@ kernel_user_exit_handler:
     cmp qword [rbx + IRQ_FRAME_R10_OFFSET], 0
     jl .sys_dup_einval
     jmp .sys_positional_io
-.sys_pwrite64:
-    ; Explicit position is signed; unlike write, never advance the OFD.
-    cmp qword [rbx + IRQ_FRAME_R10_OFFSET], 0
-    jl .sys_dup_einval
-    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_fd_state
-    test eax, eax
-    jz .sys_ret_ebadf
-    and eax, LINUX_FD_TYPE_MASK
-    test eax, LINUX_FD_EXT4_READ
-    jnz .sys_write_ext4
-    test eax, LINUX_FD_EVENTFD | LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
-    jnz .sys_positional_io_espipe
-    test eax, LINUX_FD_EXT4_DIR
-    jnz .sys_ret_ebadf
-    jmp .sys_positional_io_espipe
-
-.sys_write_ext4:
-    ; M402: grow the pinned volatile file when the complete write fits.
-    ; M423: synchronization of mapped in-place file writes uses DMA.
-    and eax, LINUX_FD_PIPE_INDEX_MASK
-    imul eax, eax, LINUX_EXT4_FD_SIZE
-    lea r13, [rel kernel_user_ext4_files]
-    add r13, rax
-    cmp dword [r13 + LINUX_EXT4_FD_IN_USE], 1
-    jne .sys_ret_ebadf
-    test dword [r13 + LINUX_EXT4_FD_FLAGS], 3
-    jz .sys_ret_ebadf
-    mov r14, [rbx + IRQ_FRAME_RDX_OFFSET]
-    test r14, r14
-    jz .sys_ret_zero
-    mov r15, [r13 + LINUX_EXT4_FD_OFFSET]
-    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_PWRITE64
-    cmove r15, [rbx + IRQ_FRAME_R10_OFFSET]
-    mov r12, [r13 + LINUX_EXT4_FD_NODE]
-    mov rax, r15
-    add rax, r14
-    jc .sys_write_ext4_full
-    cmp rax, EXT4_CACHE_BYTES
-    ja .sys_write_ext4_full
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rsi, r14
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rdi, r12
-    call ext4_user_materialize_row
-    test rax, rax
-    js .sys_open_error
-    lea rsi, [r15 + r14]
-    cmp esi, [r12 + EXT4_NODE.size]
-    jbe .sys_write_ext4_copy
-    mov rdi, r12
-    call ext4_snapshot_resize
-    test rax, rax
-    jnz .sys_write_ext4_full
-.sys_write_ext4_copy:
-    mov rdi, [r12 + EXT4_NODE.data]
-    add rdi, r15
-    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rcx, r14
-    cld
-    rep movsb
-    cmp byte [rel kernel_user_snapshot_dirty], 1
-    je .sys_write_ext4_dirty_done
-    ; Only eligible data or tail-resize writes reach here without state 1. Track the
-    ; stable inode row, not the descriptor, so aliases share dirty state.
-    lea rax, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
-    mov rdx, r12
-    sub rdx, rax
-    shr rdx, 6
-    lea rax, [rel ext4_snapshot_dirty_rows]
-    or byte [rax + rdx], 1
-    mov byte [rel kernel_user_snapshot_dirty], 2
-.sys_write_ext4_dirty_done:
-    mov rdi, r12
-    call ext4_snapshot_touch_data_times
-    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_PWRITE64
-    je .sys_write_ext4_done
-    add [r13 + LINUX_EXT4_FD_OFFSET], r14
-.sys_write_ext4_done:
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], r14
-    xor eax, eax
-    jmp .user_exit_return
-.sys_write_ext4_full:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOSPC
-    xor eax, eax
-    jmp .user_exit_return
-
 .sys_pread64:
     ; M398: read a regular file at a signed 64-bit position without
     ; modifying its shared open description. Keep the read hot path intact.
@@ -12025,12 +11917,6 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
-.sys_write_eventfd:
-    mov rdi, rbx
-    call kernel_user_eventfd_write_compat
-    xor eax, eax
-    jmp .user_exit_return
-
 .sys_pipe:
     xor esi, esi
     jmp .sys_pipe_common
@@ -12049,44 +11935,6 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 .sys_ret_zero:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], 0
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_write:
-    ; fd is a Linux unsigned-int syscall argument.
-    ; write(fd, buf, count): stdout/stderr go to the serial console. The
-    ; buffer must lie entirely inside one readable PT_LOAD of the process.
-    ; M285: any open descriptor (the console terminal, opened O_RDWR).
-    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_fd_state
-    test eax, eax
-    jz .sys_ret_ebadf
-    and eax, LINUX_FD_TYPE_MASK
-    cmp eax, LINUX_FD_CONSOLE
-    jne .sys_write_pipe
-.sys_write_fd_ok:
-    mov r13, [rbx + IRQ_FRAME_RDX_OFFSET]
-    test r13, r13
-    jz .sys_write_done
-    cmp r13, LINUX_WRITE_MAX_BYTES
-    jbe .sys_write_count_ok
-    mov r13, LINUX_WRITE_MAX_BYTES              ; short write, as Linux allows
-.sys_write_count_ok:
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rsi, r13
-    call kernel_user_range_readable
-    test eax, eax
-    jnz .sys_write_range_ok
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
-    xor eax, eax
-    jmp .user_exit_return
-.sys_write_range_ok:
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rsi, r13
-    call arch_serial_write_bytes
-    inc qword [rel kernel_user_write_count]
-.sys_write_done:
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], r13
     xor eax, eax
     jmp .user_exit_return
 

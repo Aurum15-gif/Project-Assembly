@@ -6,8 +6,9 @@ use super::ext4_growth::{ext4_materialize_row, ext4_snapshot_resize, published_r
 use super::ext4_lookup::{discover_missing_row, ext4_namespace_lookup, PRIVATE_DEMAND_FLAGS};
 use super::ext4_reference::ext4_namespace_inode_referenced;
 use super::ext4_rows::{
-    ext4_namespace, ext4_namespace_sparse, ext4_read_original_range, ext4_writeback_failed, kernel_symbol_pointer,
-    kernel_user_snapshot_dirty, namespace_find, node, r32, r64, read_uses_disk, KIND_DIRECTORY,
+    ext4_namespace, ext4_namespace_sparse, ext4_read_original_range, ext4_snapshot_dirty_rows,
+    ext4_writeback_failed, kernel_symbol_pointer, kernel_user_snapshot_dirty, namespace_find, node,
+    r32, r64, read_uses_disk, row_index, NAMESPACE_NODES, KIND_DIRECTORY,
 };
 #[cfg(target_os = "none")]
 use crate::{elf64::process_map::ProcessState, mm::records::{PagingRootSetInfo, PagingSpaceInfo}};
@@ -70,6 +71,42 @@ pub unsafe extern "sysv64" fn ext4_user_materialize_row(row: u64) -> i64 {
     }
     // SAFETY: the fill uses only the kernel-owned row, arena and I/O callbacks.
     unsafe { with_kernel_root(|| ext4_materialize_row(row)) }
+}
+
+/// Mark a successfully modified regular-file row in the volatile snapshot.
+///
+/// The per-row dirty marker is omitted while the namespace is in its metadata
+/// publication state, matching the previous write path's dirty-state rules.
+///
+/// # Safety
+/// The caller holds the published regular-file row pinned and serializes
+/// snapshot mutation for the duration of this update.
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_user_mark_data_dirty(row: u64) -> i64 {
+    // SAFETY: reject stale or out-of-table pointers before deriving the slot.
+    if !unsafe { published_row(row) } {
+        return -5;
+    }
+    let namespace = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
+    let Some(nodes) = namespace.checked_add(NAMESPACE_NODES) else {
+        return -5;
+    };
+    let Some(index) = row_index(nodes, row) else {
+        return -5;
+    };
+
+    let state = kernel_symbol_pointer!(kernel_user_snapshot_dirty, *mut u8);
+    // SAFETY: index is bounded by row_index to the fixed MAX_NODES table.
+    // Both dirty-state globals are resident kernel-owned BSS.
+    unsafe {
+        if state.read_volatile() != 1 {
+            let dirty = kernel_symbol_pointer!(ext4_snapshot_dirty_rows, *mut u8);
+            let slot = dirty.add(index);
+            slot.write_volatile(slot.read_volatile() | 1);
+            state.write_volatile(2);
+        }
+    }
+    0
 }
 
 /// # Safety
