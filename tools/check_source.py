@@ -866,7 +866,7 @@ if "; Seal the retained process ledger only after both user and supervisor" not 
 if KERNEL.index("serial_kernel_elf64_process_map_ready") > _seal:
     raise AssertionError("The ELF process root must be mapped and rewalked before it is sealed")
 _init_shim_start = KERNEL.index("kernel_run_init:")
-_init_shim_end = KERNEL.index("; Enter the retained process root only while the BSP is the sole online CPU.", _init_shim_start)
+_init_shim_end = KERNEL.index("\n    ret\n", _init_shim_start)
 _init_shim = KERNEL[_init_shim_start:_init_shim_end]
 for _token in ("call kernel_elf64_run_init_packed", "mov rdx, rax", "shr rdx, 32"):
     if _token not in _init_shim:
