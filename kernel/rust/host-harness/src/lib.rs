@@ -80,6 +80,8 @@ pub mod sched_getaffinity;
 pub mod sched_setaffinity;
 #[path = "../../src/syscall/sched_policy_update.rs"]
 pub mod sched_policy_update;
+#[path = "../../src/syscall/sched_policy_query.rs"]
+pub mod sched_policy_query;
 #[path = "../../src/syscall/sched_priority_range.rs"]
 pub mod sched_priority_range;
 #[path = "../../src/syscall/membarrier.rs"]
