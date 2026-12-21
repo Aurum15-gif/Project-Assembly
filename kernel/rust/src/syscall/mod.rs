@@ -13,6 +13,7 @@ pub mod clock;
 pub mod sysinfo;
 pub mod user_ids;
 pub mod sched_rr_interval;
+pub mod rt_sigpending;
 pub mod ioprio;
 pub mod priority;
 pub mod getcpu;

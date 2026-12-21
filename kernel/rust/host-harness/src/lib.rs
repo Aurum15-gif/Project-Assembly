@@ -44,6 +44,8 @@ pub mod sysinfo;
 pub mod user_ids;
 #[path = "../../src/syscall/sched_rr_interval.rs"]
 pub mod sched_rr_interval;
+#[path = "../../src/syscall/rt_sigpending.rs"]
+pub mod rt_sigpending;
 #[path = "../../src/syscall/ioprio.rs"]
 pub mod ioprio;
 #[path = "../../src/syscall/priority.rs"]

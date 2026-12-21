@@ -11964,5 +11964,31 @@ class RustSchedPriorityRangeTests(unittest.TestCase):
         self.assertEqual(self.priority_range(999, 0), -22)
 
 
+class RustRtSigpendingTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.clear_pending = cls.library.kernel_user_rt_sigpending_zero
+        cls.clear_pending.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
+        cls.clear_pending.restype = ctypes.c_int64
+
+    def test_clears_only_the_requested_unaligned_signal_set(self):
+        storage = (ctypes.c_ubyte * 10)(*([0xA5] * 10))
+        output = ctypes.cast(ctypes.byref(storage, 1), ctypes.c_void_p)
+        self.assertEqual(self.clear_pending(output, 8), 0)
+        self.assertEqual(bytes(storage), bytes([0xA5] + [0] * 8 + [0xA5]))
+
+    def test_zero_length_accepts_a_null_pointer(self):
+        self.assertEqual(self.clear_pending(None, 0), 0)
+
+    def test_rejects_oversized_set_before_pointer_validation(self):
+        self.assertEqual(self.clear_pending(None, 9), -22)
+
+    def test_rejects_null_nonempty_signal_set(self):
+        self.assertEqual(self.clear_pending(None, 1), -14)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
