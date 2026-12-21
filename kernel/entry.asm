@@ -99,8 +99,6 @@ EXTERN ext4_validate_fd_directory
 EXTERN kernel_init_parse_script
 EXTERN kernel_random_qword
 EXTERN kernel_user_fd_state
-EXTERN kernel_user_fadvise64
-EXTERN kernel_user_readahead
 EXTERN kernel_user_reboot
 EXTERN kernel_user_flock
 EXTERN kernel_user_fsync_validate
@@ -10386,10 +10384,6 @@ kernel_user_exit_handler:
     je .sys_sync_file_range
     cmp rax, LINUX_SYS_FALLOCATE
     je .sys_fallocate
-    cmp rax, LINUX_SYS_FADVISE64
-    je .sys_fadvise64
-    cmp rax, LINUX_SYS_READAHEAD
-    je .sys_readahead
     cmp rax, LINUX_SYS_CHROOT
     je .sys_path_rdi_enoent
     cmp rax, LINUX_SYS_PIVOT_ROOT
@@ -11028,27 +11022,6 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 .sys_fallocate_eopnotsupp:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EOPNOTSUPP
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_fadvise64:
-    ; Rust validates the descriptor, signed range and advice; ext4 data is resident.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rdx, [rbx + IRQ_FRAME_RDX_OFFSET]
-    mov rcx, [rbx + IRQ_FRAME_R10_OFFSET]
-    call kernel_user_fadvise64
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_readahead:
-    ; Rust validates the regular-file descriptor and signed byte range.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rdx, [rbx + IRQ_FRAME_RDX_OFFSET]
-    call kernel_user_readahead
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
 

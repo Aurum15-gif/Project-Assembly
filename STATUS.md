@@ -264,8 +264,9 @@ creation reads the shared Rust symbol and applies the Linux 9-bit permission mas
 The Linux ioprio_get and ioprio_set argument validation and per-task priority
 state are Rust.
 
-The fadvise64 and readahead descriptor/type, advice, signed-offset and length
-validation are Rust; supported ext4 hints remain no-ops because the data is resident.
+The fadvise64 and readahead syscall dispatch, descriptor/type, advice,
+signed-offset and length validation are Rust; supported ext4 hints remain
+no-ops because the data is resident.
 
 The getpriority selector checks, Linux nice-value translation and setpriority
 clamping are Rust.
