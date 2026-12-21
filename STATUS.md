@@ -365,8 +365,10 @@ Rust; child status and resource-usage collection remain unimplemented.
 Rust validates and clears the complete rt_sigpending output set. The one-task
 model has no pending signals.
 
-The futex WAIT/WAKE command, alignment, readable-range and value checks are
-Rust; wake has no waiters and a matching wait value times out in the one-task model.
+The futex WAIT/WAKE, futex_waitv and futex2_wait command, alignment, flag,
+clock, mask, readable-range and value checks are Rust. The one-task model has
+no waiters: wake succeeds, mismatched values return EAGAIN and matching waits
+time out.
 
 Rust routes signal calls and exit requests. It validates kill, tkill and
 tgkill targets, handles probes and ignored signals, and passes terminating
