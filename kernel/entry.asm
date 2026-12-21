@@ -109,10 +109,6 @@ EXTERN kernel_user_fd_lowest_free
 EXTERN kernel_user_fd_acquire
 EXTERN kernel_user_fd_release
 EXTERN kernel_user_caps_load
-EXTERN kernel_user_setfsid
-EXTERN kernel_user_setreid
-EXTERN kernel_user_setresid
-EXTERN kernel_user_setid
 EXTERN kernel_user_priority_syscall
 EXTERN kernel_user_umask_xor
 EXTERN kernel_user_ioprio_syscall
@@ -10481,26 +10477,10 @@ kernel_user_exit_handler:
     je .sys_memory_policy
     cmp rax, LINUX_SYS_KCMP
     je .sys_kcmp
-    cmp rax, LINUX_SYS_SETUID
-    je .sys_setid
-    cmp rax, LINUX_SYS_SETGID
-    je .sys_setid
     cmp rax, LINUX_SYS_SETGROUPS
     je .sys_setgroups
-    cmp rax, LINUX_SYS_SETRESUID
-    je .sys_setresid
-    cmp rax, LINUX_SYS_SETREUID
-    je .sys_setreid
-    cmp rax, LINUX_SYS_SETFSUID
-    je .sys_setfsid
     cmp rax, LINUX_SYS_CLOSE_RANGE
     je .sys_close_range
-    cmp rax, LINUX_SYS_SETFSGID
-    je .sys_setfsid
-    cmp rax, LINUX_SYS_SETREGID
-    je .sys_setreid
-    cmp rax, LINUX_SYS_SETRESGID
-    je .sys_setresid
     cmp rax, LINUX_SYS_PRLIMIT64
     je .sys_prlimit64
     cmp rax, LINUX_SYS_GETCWD
@@ -14770,45 +14750,6 @@ kernel_user_exit_handler:
     lea rdx, [rel kernel_user_group_count]
     call kernel_user_setgroups
 .sys_groups_return:
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_setfsid:
-    ; Rust checks filesystem-ID changes against current IDs and CAP_SET*.
-    mov rdi, [rbx + IRQ_FRAME_RAX_OFFSET]
-    mov rsi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_setfsid
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_setreid:
-    ; Rust validates the real/effective pair and updates saved/filesystem IDs.
-    mov rdi, [rbx + IRQ_FRAME_RAX_OFFSET]
-    mov rsi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rdx, [rbx + IRQ_FRAME_RSI_OFFSET]
-    call kernel_user_setreid
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_setresid:
-    ; Rust validates and updates real/effective/saved IDs as one operation.
-    mov rdi, [rbx + IRQ_FRAME_RAX_OFFSET]
-    mov rsi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rdx, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rcx, [rbx + IRQ_FRAME_RDX_OFFSET]
-    call kernel_user_setresid
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_setid:
-    ; Rust applies setuid/setgid capability and filesystem-ID rules.
-    mov rdi, [rbx + IRQ_FRAME_RAX_OFFSET]
-    mov rsi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_setid
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return

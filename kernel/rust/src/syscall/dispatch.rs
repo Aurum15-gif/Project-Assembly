@@ -3,7 +3,7 @@
 use super::{
     fd_close, clock_entry, fd_cloexec, fd_dup, fd_table, flock, futex, getcpu, wait, getrusage, itimer, memory_control as memory, nr, personality, priority, robust_list, rseq,
     sched_getaffinity, sched_policy_query, sched_policy_state, sched_policy_update, sched_priority_range, sched_rr_interval, sched_setaffinity,
-    set_tid_address, task_identity as task, fadvise, getrandom, groups, sleep, sysinfo, umask, user_ids, utsname, IrqFrame,
+    set_tid_address, task_identity as task, credentials, fadvise, getrandom, groups, sleep, sysinfo, umask, user_ids, utsname, IrqFrame,
 };
 
 const FALLBACK: u32 = 0;
@@ -16,6 +16,11 @@ const EXIT: u32 = 2;
 pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
     let (a, b, c) = (frame.rdi, frame.rsi, frame.rdx);
     let result = match frame.rax {
+        #[cfg(not(test))]
+        nr::SETUID | nr::SETGID | nr::SETREUID | nr::SETREGID
+        | nr::SETRESUID | nr::SETRESGID | nr::SETFSUID | nr::SETFSGID => {
+            credentials::read_from_frame(frame)
+        }
         nr::SYSINFO => sysinfo::read_from_frame(frame),
         nr::GETGROUPS => groups::read_from_frame(frame),
         nr::FLOCK => flock::kernel_user_flock(a, b),

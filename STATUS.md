@@ -201,9 +201,9 @@ Rust dispatches getuid/geteuid/getgid/getegid and getresuid/getresgid through
 the shared six-word process identity table; getres* validates all output
 ranges before copying the three-word ID triplet.
 
-The setuid/setgid, setreuid/setregid, setresuid/setresgid and
-setfsuid/setfsgid updates, filesystem-ID synchronization and UID capability
-transitions are Rust.
+Rust dispatches setuid/setgid, setreuid/setregid, setresuid/setresgid and
+setfsuid/setfsgid through the existing credential transactions, which keep
+real/effective/saved/filesystem IDs synchronized and enforce UID capabilities.
 
 The `reboot` capability and magic checks, command results and Ctrl-Alt-Del
 policy updates are Rust. Hardware restart and shutdown remain unsupported.
