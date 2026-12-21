@@ -177,6 +177,7 @@ switching are Rust. The regular-file syscall range reader and its supervisor
 bounce page are Rust as well. Rust handles directory validation and record
 streaming for syscalls, canonical-name lookup, symlink target access,
 private mutation lookups, sparse row discovery and inode reference checks.
+The rename/renameat/renameat2 and link/linkat syscall argument/flag handling is Rust; ext4 snapshot mutation remains in the existing helpers.
 The Rust `kernel_run_init` adapter orchestrates `/init` lookup and script handling,
 ELF/interpreter planning, page backing, relative relocations, Linux stack setup,
 inactive-root installation, sealing and initial user entry. A small NASM shim
