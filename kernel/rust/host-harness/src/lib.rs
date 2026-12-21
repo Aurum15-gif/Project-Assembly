@@ -42,6 +42,8 @@ pub mod eventfd;
 pub mod open;
 #[path = "../../src/syscall/read_ext4.rs"]
 pub mod read_ext4;
+#[path = "../../src/syscall/read.rs"]
+pub mod read;
 #[path = "../../src/syscall/readlink.rs"]
 pub mod readlink;
 #[path = "../../src/syscall/io_port.rs"]

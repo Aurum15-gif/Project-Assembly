@@ -329,7 +329,7 @@ The fadvise64 and readahead syscall dispatch, descriptor/type, advice,
 signed-offset and length validation are Rust; supported ext4 hints remain
 no-ops because the data is resident.
 
-The regular-file branches of read(2) and pread64(2) run in Rust. Both validate the pinned open description and access mode, clip the writable user range at EOF and read through the shared ext4 snapshot/disk view. read advances the shared file offset; pread64 uses its explicit offset without changing it. Both stamp atime after positive reads.
+The `read(2)` dispatch is Rust. It preserves console EOF and first-byte writable-range validation, and routes eventfd, pipe and regular-file reads to their Rust handlers. Pipe reads retain zero-count, EOF/EAGAIN, wrapped-copy and head/count behavior; eventfd reads retain eight-byte counter and semaphore semantics. Regular-file reads validate the pinned open description and access mode, clip the writable user range at EOF and read through the shared ext4 snapshot/disk view. `read` advances the shared file offset; `pread64` uses its explicit offset without changing it. Both stamp atime after positive reads.
 
 The `lseek(2)` file offsets and validated directory cookies are Rust. File offsets remain shared by duplicated open descriptions, and directory seeks must land on validated record boundaries.
 
