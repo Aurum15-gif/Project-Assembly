@@ -22,6 +22,7 @@ pub mod elf64;
 pub mod fadt_info;
 pub mod firmware;
 pub mod fs;
+pub mod irq_frame;
 pub mod madt_info;
 pub mod mcfg_info;
 pub mod memory_info;

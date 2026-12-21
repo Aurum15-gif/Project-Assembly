@@ -1,6 +1,9 @@
 //! Linux syscall support shared by the NASM entry path and Rust kernel code.
 
+pub(crate) use crate::{elf64::plan, irq_frame::IrqFrame};
+
 pub mod brk;
+pub mod mapping;
 pub mod fd_table;
 pub mod fd_cloexec;
 pub mod fadvise;
