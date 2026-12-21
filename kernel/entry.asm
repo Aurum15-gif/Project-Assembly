@@ -122,6 +122,7 @@ EXTERN kernel_user_set_utsname
 EXTERN kernel_user_signal_handler
 EXTERN kernel_user_ioctl_readonly
 EXTERN kernel_user_poll
+EXTERN kernel_user_writev_compat
 EXTERN ext4_node_permission
 EXTERN ext4_mutation_permission
 EXTERN time_calibrate_tsc
@@ -14445,6 +14446,15 @@ kernel_user_exit_handler:
     cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_PREADV2
     je .sys_readv
     jmp .sys_writev
+.sys_writev:
+    ; PWRITEV2 with position -1 follows writev's current-offset behavior.
+    ; Rust preserves the process-exit disposition for default SIGPIPE.
+    mov rdi, rbx
+    call kernel_user_writev_compat
+    test eax, eax
+    jnz .sys_exit
+    jmp .user_exit_return
+
 .sys_preadv:
     ; M312: preadv/pwritev(fd, iov, count, pos): a negative position is
     ; -EINVAL; then the fd rules of lseek (-EBADF, else -ESPIPE).
