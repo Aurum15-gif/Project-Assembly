@@ -42,6 +42,8 @@ global kernel_user_group_count
 global kernel_user_groups
 global kernel_user_fsids
 global kernel_user_cwd_node
+global kernel_user_heap_base
+global kernel_user_heap_limit
 global ext4_writeback_failed
 global ext4_snapshot_capacities
 global ext4_reclaim_protected
