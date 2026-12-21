@@ -257,6 +257,9 @@ validation are Rust; supported ext4 hints remain no-ops because the data is resi
 The getpriority selector checks, Linux nice-value translation and setpriority
 clamping are Rust.
 
+The mincore address alignment, overflow-safe page rounding, range validation
+and resident-vector copy-out are Rust; the no-paging model reports every mapped page resident.
+
 The membarrier command and flag validation, supported-command query and
 private-expedited registration state are Rust.
 

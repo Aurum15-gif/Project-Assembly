@@ -32,6 +32,8 @@ pub mod fadvise;
 pub mod flock;
 #[path = "../../src/syscall/reboot.rs"]
 pub mod reboot;
+#[path = "../../src/syscall/mincore.rs"]
+pub mod mincore;
 #[path = "../../src/syscall/process_reset.rs"]
 pub mod process_reset;
 #[path = "../../src/syscall/task_identity.rs"]
