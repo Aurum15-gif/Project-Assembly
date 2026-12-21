@@ -189,6 +189,9 @@ output records are Rust; clock selection and user-range checks remain in syscall
 The Linux sysinfo output is assembled in Rust: calibrated TSC uptime, page-allocator
 RAM totals, one process and a 4-KiB memory unit; unused fields remain zero.
 
+The `uname`, `sethostname` and `setdomainname` record storage and padded field
+updates are Rust; capability checks and user-range validation remain in syscall entry.
+
 The RDRAND-gated kernel_random_qword helper and its bounded TSC-mix fallback are Rust.
 
 
@@ -237,7 +240,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 20,212 |
+| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 20,171 |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 
