@@ -1,7 +1,6 @@
 //! Linux mincore resident-vector reporting for the non-paging memory model.
 
-const PAGE_SIZE: u64 = 4096;
-const PAGE_MASK: u64 = PAGE_SIZE - 1;
+use super::memory_control::{page_range, PAGE_MASK, PAGE_SIZE};
 
 const ERRNO_EFAULT: i64 = -14;
 const ERRNO_ENOMEM: i64 = -12;
@@ -33,14 +32,7 @@ where
         return ERRNO_EINVAL;
     }
 
-    let Some(end) = address.checked_add(length) else {
-        return ERRNO_ENOMEM;
-    };
-    let Some(rounded_end) = end.checked_add(PAGE_MASK) else {
-        return ERRNO_ENOMEM;
-    };
-    let rounded_end = rounded_end & !PAGE_MASK;
-    let Some(rounded_length) = rounded_end.checked_sub(address) else {
+    let Some((_, rounded_length)) = page_range(address, length) else {
         return ERRNO_ENOMEM;
     };
     if rounded_length == 0 {

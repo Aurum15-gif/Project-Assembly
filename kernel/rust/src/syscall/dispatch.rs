@@ -1,7 +1,7 @@
 //! Linux x86-64 syscall routing on the validated, normalized interrupt frame.
 
 use super::{
-    futex, getcpu, getrusage, itimer, nr, personality, robust_list, rseq,
+    futex, getcpu, getrusage, itimer, memory_control as memory, nr, personality, robust_list, rseq,
     sched_getaffinity, sched_priority_range, sched_rr_interval, sched_setaffinity,
     set_tid_address, task_identity as task, IrqFrame,
 };
@@ -16,6 +16,18 @@ const EXIT: u32 = 2;
 pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
     let (a, b, c) = (frame.rdi, frame.rsi, frame.rdx);
     let result = match frame.rax {
+        nr::MLOCK | nr::MUNLOCK => memory::lock_pages(a, b, 0),
+        nr::MLOCK2 => memory::lock_pages(a, b, c as u32),
+        nr::MLOCKALL => memory::lock_all(a as u32),
+        nr::MUNLOCKALL => 0,
+        nr::MSYNC => memory::msync(a, b, c as u32),
+        nr::MADVISE | nr::MPROTECT => memory::memory_hint(a, u64::MAX),
+        nr::PKEY_MPROTECT => memory::memory_hint(a, frame.r10),
+        nr::PKEY_ALLOC => memory::pkey_alloc(a, b),
+        nr::PKEY_FREE => memory::EINVAL, // No key can have been allocated.
+        nr::MINCORE => super::mincore::kernel_user_mincore(a, b, c),
+        nr::MEMBARRIER => super::membarrier::membarrier(a as u32, b as u32),
+
         nr::GETPID => task::current(task::PID_OFFSET, 0),
         nr::GETTID => task::current(task::TID_OFFSET, 0),
         nr::GETPPID => task::current(task::PPID_OFFSET, 0),

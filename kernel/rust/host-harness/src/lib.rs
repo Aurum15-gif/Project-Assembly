@@ -44,6 +44,8 @@ pub mod flock;
 pub mod reboot;
 #[path = "../../src/syscall/mincore.rs"]
 pub mod mincore;
+#[path = "../../src/syscall/memory_control.rs"]
+pub mod memory_control;
 #[path = "../../src/syscall/process_reset.rs"]
 pub mod process_reset;
 #[path = "../../src/syscall/task_identity.rs"]

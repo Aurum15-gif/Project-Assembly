@@ -1,8 +1,12 @@
 //! Linux x86-64 system-call numbers handled by the Rust dispatcher.
 
+pub const MPROTECT: u64 = 10;
 pub const RT_SIGACTION: u64 = 13;
 pub const RT_SIGPROCMASK: u64 = 14;
 pub const SCHED_YIELD: u64 = 24;
+pub const MSYNC: u64 = 26;
+pub const MINCORE: u64 = 27;
+pub const MADVISE: u64 = 28;
 pub const GETITIMER: u64 = 36;
 pub const GETPID: u64 = 39;
 pub const EXIT: u64 = 60;
@@ -20,6 +24,10 @@ pub const PERSONALITY: u64 = 135;
 pub const SCHED_GET_PRIORITY_MAX: u64 = 146;
 pub const SCHED_GET_PRIORITY_MIN: u64 = 147;
 pub const SCHED_RR_GET_INTERVAL: u64 = 148;
+pub const MLOCK: u64 = 149;
+pub const MUNLOCK: u64 = 150;
+pub const MLOCKALL: u64 = 151;
+pub const MUNLOCKALL: u64 = 152;
 pub const PRCTL: u64 = 157;
 pub const GETTID: u64 = 186;
 pub const TKILL: u64 = 200;
@@ -32,4 +40,9 @@ pub const TGKILL: u64 = 234;
 pub const SET_ROBUST_LIST: u64 = 273;
 pub const GET_ROBUST_LIST: u64 = 274;
 pub const GETCPU: u64 = 309;
+pub const MEMBARRIER: u64 = 324;
+pub const MLOCK2: u64 = 325;
+pub const PKEY_MPROTECT: u64 = 329;
+pub const PKEY_ALLOC: u64 = 330;
+pub const PKEY_FREE: u64 = 331;
 pub const RSEQ: u64 = 334;

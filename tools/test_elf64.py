@@ -11802,6 +11802,69 @@ class RustMemoryPolicyTests(unittest.TestCase):
         self.assertEqual(self.current.value, 3)
 
 
+class RustMemoryControlTests(_RustDispatchCase):
+    def test_rounds_both_ends_and_shares_mincore_coverage(self):
+        base = 0x400000
+        vector = (ctypes.c_uint8 * 3)(9, 9, 9)
+        dst = ctypes.addressof(vector)
+        _install_user_plan(self, (base, 8192, 4), (dst, 3, 2))
+        for nr in (149, 150, 325):
+            self.assertEqual(self.syscall(nr, base + 4095, 2, 1), 0)
+            self.assertEqual(self.syscall(nr, base + 4095, 4097), 0)
+            self.assertEqual(self.syscall(nr, base + 4095, 4098), -12)
+            self.assertEqual(self.syscall(nr, base - 1, 2), -12)
+            self.assertEqual(self.syscall(nr, -1, 0), 0)
+            self.assertEqual(self.syscall(nr, -1, 1), -22)
+            self.assertEqual(self.syscall(nr, -4096, 1), -22)
+        self.assertEqual(self.syscall(26, base, 4097, 4), 0)
+        self.assertEqual(self.syscall(27, base, 4097, dst), 0)
+        self.assertEqual(list(vector), [1, 1, 9])
+        for nr in (26, 27):
+            third = dst if nr == 27 else 0
+            self.assertEqual(self.syscall(nr, base, 8193, third), -12)
+            self.assertEqual(self.syscall(nr, -4096, 4096, third), -12)
+            self.assertEqual(self.syscall(nr, -4096, 1, third), -12)
+        self.assertEqual(list(vector), [1, 1, 9])
+
+    def test_flags_checked_before_empty_range(self):
+        for flags in (0, 1, 2, 3, 4, 6, 1 << 32):
+            self.assertEqual(self.syscall(26, 0, 0, flags), 0)
+        for flags in (5, 7, 8, -1):
+            self.assertEqual(self.syscall(26, 0, 0, flags), -22)
+        self.assertEqual(self.syscall(26, 1, 0, 0), -22)
+        self.assertEqual(self.syscall(325, 0, 0, 2), -22)
+        self.assertEqual(self.syscall(325, 0, 0, (1 << 32) | 1), 0)
+        for flags in (1, 2, 3, 5, 6, 7):
+            self.assertEqual(self.syscall(151, flags), 0)
+        for flags in (0, 4, 8, -1):
+            self.assertEqual(self.syscall(151, flags), -22)
+        self.assertEqual(self.syscall(152, -1), 0)
+
+    def test_alignment_and_unavailable_protection_keys(self):
+        for nr in (10, 28, 329):
+            self.assertEqual(self.syscall(nr, 4096, 123, 1, -1), 0)
+            self.assertEqual(self.syscall(nr, 4095, 123, 1, -1), -22)
+        self.assertEqual(self.syscall(329, 4096, 0, 0, 0xFFFFFFFF), -22)
+        self.assertEqual(self.syscall(330, 0, 3), -28)
+        self.assertEqual(self.syscall(330, 0, 4), -22)
+        self.assertEqual(self.syscall(330, 1, 0), -22)
+        self.assertEqual(self.syscall(331, 0), -22)
+
+    def test_private_barrier_registration_resets(self):
+        reset = self.library.kernel_user_process_reset
+        reset.argtypes = []
+        reset.restype = None
+        reset()
+        self.addCleanup(reset)
+        self.assertEqual(self.syscall(324, 0), 25)
+        self.assertEqual(self.syscall(324, 8), -1)
+        self.assertEqual(self.syscall(324, 16), 0)
+        self.assertEqual(self.syscall(324, 8, 1), -22)
+        self.assertEqual(self.syscall(324, 8), 0)
+        reset()
+        self.assertEqual(self.syscall(324, 8), -1)
+
+
 class RustMembarrierTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
