@@ -221,6 +221,7 @@ pub extern "sysv64" fn kernel_user_process_reset() {
         fd += 1;
     }
 
+    super::membarrier::reset();
     if let Some((start, length)) = process_state_range() {
         // SAFETY: the process-state linker symbols (or host backing block)
         // delimit a writable byte range whose lifetime spans this call.

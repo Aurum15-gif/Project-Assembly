@@ -13,6 +13,7 @@ pub mod sync;
 pub mod fadvise;
 pub mod flock;
 pub mod mincore;
+pub mod memory_control;
 pub mod process_reset;
 pub mod task_identity;
 pub mod dispatch;

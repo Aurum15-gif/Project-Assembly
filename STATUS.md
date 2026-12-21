@@ -270,8 +270,13 @@ clamping are Rust.
 The mincore address alignment, overflow-safe page rounding, range validation
 and resident-vector copy-out are Rust; the no-paging model reports every mapped page resident.
 
-The membarrier command and flag validation, supported-command query and
-private-expedited registration state are Rust.
+Rust validates and rounds ranges for msync, mlock, munlock, mlock2 and
+mincore. It handles mlockall and munlockall in the resident memory model,
+mprotect and madvise alignment checks and protection-key validation. Page
+permissions still do not change and no protection keys are available.
+
+Rust owns membarrier validation, supported-command queries and reset of the
+private-expedited registration flag for each process.
 
 The sched_rr_get_interval PID validation and zeroed 16-byte timespec copy-out
 are Rust; the scheduler quantum remains zero in the current task model.

@@ -122,13 +122,11 @@ EXTERN kernel_user_setid
 EXTERN kernel_user_sched_policy_update
 EXTERN kernel_user_sched_policy_query
 EXTERN kernel_user_priority_syscall
-EXTERN kernel_user_membarrier_syscall
 EXTERN kernel_user_umask_update
 EXTERN kernel_user_ioprio_syscall
 EXTERN kernel_user_dispatch
 EXTERN kernel_user_arch_prctl
 EXTERN kernel_user_getrandom_fill
-EXTERN kernel_user_mincore
 EXTERN kernel_user_getrlimit
 EXTERN kernel_user_prlimit64
 EXTERN kernel_user_getgroups
@@ -11071,8 +11069,6 @@ kernel_user_exit_handler:
     je .sys_newfstatat
     cmp rax, LINUX_SYS_STATX
     je .sys_statx
-    cmp rax, LINUX_SYS_MEMBARRIER
-    je .sys_membarrier
     cmp rax, LINUX_SYS_SCHED_SETSCHEDULER
     je .sys_sched_setscheduler
     cmp rax, LINUX_SYS_FSYNC
@@ -11087,24 +11083,10 @@ kernel_user_exit_handler:
     je .sys_flock
     cmp rax, LINUX_SYS_FTRUNCATE
     je .sys_ftruncate
-    cmp rax, LINUX_SYS_MINCORE
-    je .sys_mincore
-    cmp rax, LINUX_SYS_MUNLOCKALL
-    je .sys_ret_zero
-    cmp rax, LINUX_SYS_MSYNC
-    je .sys_msync
     cmp rax, LINUX_SYS_CAPGET
     je .sys_capget
     cmp rax, LINUX_SYS_CAPSET
     je .sys_capget
-    cmp rax, LINUX_SYS_MLOCKALL
-    je .sys_mlockall
-    cmp rax, LINUX_SYS_MLOCK
-    je .sys_mlock
-    cmp rax, LINUX_SYS_MUNLOCK
-    je .sys_mlock
-    cmp rax, LINUX_SYS_MLOCK2
-    je .sys_mlock2
     cmp rax, LINUX_SYS_SCHED_SETPARAM
     je .sys_sched_setscheduler
     cmp rax, LINUX_SYS_WAITID
@@ -11123,16 +11105,6 @@ kernel_user_exit_handler:
     je .sys_priority
     cmp rax, LINUX_SYS_UMASK
     je .sys_umask
-    cmp rax, LINUX_SYS_MPROTECT
-    je .sys_memory_hint
-    cmp rax, LINUX_SYS_PKEY_MPROTECT
-    je .sys_pkey_mprotect
-    cmp rax, LINUX_SYS_PKEY_ALLOC
-    je .sys_pkey_alloc
-    cmp rax, LINUX_SYS_PKEY_FREE
-    je .sys_dup_einval
-    cmp rax, LINUX_SYS_MADVISE
-    je .sys_memory_hint
     cmp rax, LINUX_SYS_LSEEK
     je .sys_lseek
     cmp rax, LINUX_SYS_GETDENTS64
@@ -12626,71 +12598,6 @@ kernel_user_exit_handler:
 .sys_capset_eperm:
     jmp .sys_getrlimit_eperm
 
-.sys_msync:
-    ; M279: msync(addr, len, flags). All user memory is anonymous, so a
-    ; valid request has nothing to write back. addr must be page-aligned,
-    ; MS_ASYNC and MS_SYNC exclude each other, and the range must be mapped.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    test rdi, ELF64_PAGE_MASK
-    jnz .sys_dup_einval
-    mov eax, [rbx + IRQ_FRAME_RDX_OFFSET]
-    test eax, ~LINUX_MS_VALID_FLAGS
-    jnz .sys_dup_einval
-    and eax, LINUX_MS_ASYNC | LINUX_MS_SYNC
-    cmp eax, LINUX_MS_ASYNC | LINUX_MS_SYNC
-    je .sys_dup_einval
-    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    test rsi, rsi
-    jz .sys_ret_zero
-    add rsi, rdi
-    jc .sys_msync_enomem
-    add rsi, ELF64_PAGE_MASK
-    jc .sys_msync_enomem
-    and rsi, ~ELF64_PAGE_MASK
-    sub rsi, rdi
-    call kernel_user_range_readable
-    test eax, eax
-    jnz .sys_ret_zero
-.sys_msync_enomem:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOMEM
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_mlockall:
-    ; M278: nothing is ever paged out, so every user page is already
-    ; resident and the mlock family is a validated no-op. mlockall needs
-    ; MCL_CURRENT or MCL_FUTURE (MCL_ONFAULT only with one of them).
-    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    test eax, ~(LINUX_MCL_CURRENT | LINUX_MCL_FUTURE | LINUX_MCL_ONFAULT)
-    jnz .sys_dup_einval
-    test eax, LINUX_MCL_CURRENT | LINUX_MCL_FUTURE
-    jz .sys_dup_einval
-    jmp .sys_ret_zero
-
-.sys_mlock2:
-    test dword [rbx + IRQ_FRAME_RDX_OFFSET], ~LINUX_MLOCK_ONFAULT
-    jnz .sys_dup_einval
-.sys_mlock:
-    ; mlock/munlock/mlock2(addr, len): the page-rounded range must be
-    ; mapped (-ENOMEM otherwise); len 0 succeeds; wrap-around is -EINVAL.
-    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    test rsi, rsi
-    jz .sys_ret_zero
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    add rsi, rdi
-    jc .sys_dup_einval
-    add rsi, ELF64_PAGE_MASK
-    jc .sys_dup_einval
-    and rsi, ~ELF64_PAGE_MASK
-    and rdi, ~ELF64_PAGE_MASK
-    sub rsi, rdi
-    call kernel_user_range_readable
-    test eax, eax
-    jnz .sys_ret_zero
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOMEM
-    xor eax, eax
-    jmp .user_exit_return
-
 .sys_truncate:
     cmp qword [rbx + IRQ_FRAME_RSI_OFFSET], 0
     jl .sys_dup_einval
@@ -12753,16 +12660,6 @@ kernel_user_exit_handler:
     test rax, rax
     js .sys_sync_validation_error
     jmp .sys_snapshot_sync
-
-.sys_mincore:
-    ; Rust validates the rounded mapping and output vector, then marks pages resident.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rdx, [rbx + IRQ_FRAME_RDX_OFFSET]
-    call kernel_user_mincore
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
 
 .sys_ioprio:
     ; Keep ioprio argument validation and per-task state in Rust.
@@ -12869,19 +12766,6 @@ kernel_user_exit_handler:
     mov ecx, eax
     shr rax, 32
     mov [rel kernel_user_sched_policy], al
-    movsxd rax, ecx
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-.sys_membarrier:
-    ; Rust validates commands and returns the updated per-process registration state.
-    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov esi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    movzx edx, byte [rel kernel_user_membarrier_registered]
-    call kernel_user_membarrier_syscall
-    mov ecx, eax
-    shr rax, 32
-    mov [rel kernel_user_membarrier_registered], al
     movsxd rax, ecx
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
@@ -14024,28 +13908,6 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
-.sys_pkey_mprotect:
-    ; M313: no protection keys; only pkey -1 (plain mprotect) is accepted.
-    cmp qword [rbx + IRQ_FRAME_R10_OFFSET], -1
-    jne .sys_dup_einval
-    jmp .sys_memory_hint
-
-.sys_pkey_alloc:
-    ; M313: flags and access rights must be valid; no keys are available.
-    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], 0
-    jne .sys_dup_einval
-    cmp qword [rbx + IRQ_FRAME_RSI_OFFSET], 3
-    ja .sys_dup_einval
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOSPC
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_memory_hint:
-    ; M247: mprotect and madvise accept page-aligned requests without
-    ; changing anything (protections are not enforced yet, see M239).
-    test qword [rbx + IRQ_FRAME_RDI_OFFSET], ELF64_PAGE_SIZE - 1
-    jz .sys_ret_zero
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
     xor eax, eax
     jmp .user_exit_return
 
@@ -17095,7 +16957,6 @@ kernel_user_mmap_next: resq 1
 alignb 16
 kernel_user_umask_xor: resd 1
 kernel_user_nice: resd 1
-kernel_user_membarrier_registered: resb 1
 kernel_user_sched_policy: resb 1
 kernel_user_mempolicy: resb 1
 alignb 8

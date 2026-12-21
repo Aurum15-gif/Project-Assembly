@@ -1,5 +1,19 @@
 //! Linux membarrier command handling for the single current process.
 
+use core::sync::atomic::{AtomicU32, Ordering};
+
+static REGISTERED: AtomicU32 = AtomicU32::new(0);
+
+pub(super) fn reset() {
+    REGISTERED.store(0, Ordering::Relaxed);
+}
+
+pub(super) fn membarrier(command: u32, flags: u32) -> i64 {
+    let result = kernel_user_membarrier_syscall(command, flags, REGISTERED.load(Ordering::Relaxed));
+    REGISTERED.store((result >> 32) as u32, Ordering::Relaxed);
+    i64::from(result as i32)
+}
+
 pub const CMD_GLOBAL: u32 = 1;
 pub const CMD_PRIVATE_EXPEDITED: u32 = 8;
 pub const CMD_REGISTER_PRIVATE_EXPEDITED: u32 = 16;

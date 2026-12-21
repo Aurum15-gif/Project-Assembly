@@ -1,0 +1,85 @@
+//! Locking and synchronization for the resident, anonymous user mappings.
+
+pub(super) const PAGE_SIZE: u64 = 4096;
+pub(super) const PAGE_MASK: u64 = PAGE_SIZE - 1;
+
+const MCL_CURRENT: u32 = 1;
+const MCL_FUTURE: u32 = 2;
+const MCL_ONFAULT: u32 = 4;
+const MLOCK_ONFAULT: u32 = 1;
+const MS_ASYNC: u32 = 1;
+const MS_INVALIDATE: u32 = 2;
+const MS_SYNC: u32 = 4;
+
+const ENOMEM: i64 = -12;
+pub(super) const EINVAL: i64 = -22;
+const ENOSPC: i64 = -28;
+
+extern "sysv64" {
+    fn kernel_user_range_readable(address: u64, length: u64) -> u32;
+}
+
+/// Return a page-aligned start and byte count, rejecting both forms of overflow.
+pub(super) fn page_range(address: u64, length: u64) -> Option<(u64, u64)> {
+    let start = address & !PAGE_MASK;
+    if length == 0 {
+        return Some((start, 0));
+    }
+    let end = address.checked_add(length)?.checked_add(PAGE_MASK)? & !PAGE_MASK;
+    Some((start, end.checked_sub(start)?))
+}
+
+fn check_pages(address: u64, length: u64, overflow_error: i64) -> i64 {
+    let Some((start, count)) = page_range(address, length) else {
+        return overflow_error;
+    };
+    // SAFETY: the active process plan is stable while checking the complete span.
+    if count != 0 && unsafe { kernel_user_range_readable(start, count) } == 0 {
+        return ENOMEM;
+    }
+    0
+}
+
+pub(super) fn lock_pages(address: u64, length: u64, flags: u32) -> i64 {
+    if flags & !MLOCK_ONFAULT != 0 {
+        return EINVAL;
+    }
+    // No paging. Every mapped page is already resident.
+    check_pages(address, length, EINVAL)
+}
+
+pub(super) fn lock_all(flags: u32) -> i64 {
+    if flags & !(MCL_CURRENT | MCL_FUTURE | MCL_ONFAULT) != 0
+        || flags & (MCL_CURRENT | MCL_FUTURE) == 0
+    {
+        return EINVAL;
+    }
+    0
+}
+
+pub(super) fn msync(address: u64, length: u64, flags: u32) -> i64 {
+    if address & PAGE_MASK != 0
+        || flags & !(MS_ASYNC | MS_INVALIDATE | MS_SYNC) != 0
+        || flags & (MS_ASYNC | MS_SYNC) == (MS_ASYNC | MS_SYNC)
+    {
+        return EINVAL;
+    }
+    // Anonymous pages have no file to write back.
+    check_pages(address, length, ENOMEM)
+}
+
+/// Preserve the current alignment-only behavior until permission changes are enforced.
+pub(super) fn memory_hint(address: u64, key: u64) -> i64 {
+    if address & PAGE_MASK != 0 || key != u64::MAX {
+        return EINVAL;
+    }
+    0
+}
+
+pub(super) fn pkey_alloc(flags: u64, rights: u64) -> i64 {
+    if flags != 0 || rights > 3 {
+        return EINVAL;
+    }
+    // No user protection keys are available.
+    ENOSPC
+}
