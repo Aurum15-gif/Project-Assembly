@@ -1,6 +1,7 @@
 //! Reset the single-process syscall state before the next executable starts.
 
 use super::fd_table::NOFILE_LIMIT;
+use super::IrqFrame;
 
 pub const HOST_PROCESS_STATE_BYTES: usize = 512;
 
@@ -112,7 +113,7 @@ fn exit_status_pointer() -> *mut u64 {
 
 #[cfg(target_os = "none")]
 #[inline]
-fn exit_count_pointer() -> *mut u64 {
+pub(crate) fn exit_count_pointer() -> *mut u64 {
     kernel_symbol_pointer!(kernel_user_exit_count) as *mut u64
 }
 #[cfg(all(not(target_os = "none"), not(test)))]
@@ -222,6 +223,7 @@ pub extern "sysv64" fn kernel_user_process_reset() {
     }
 
     super::membarrier::reset();
+    super::mapping::reset();
     if let Some((start, length)) = process_state_range() {
         // SAFETY: the process-state linker symbols (or host backing block)
         // delimit a writable byte range whose lifetime spans this call.
@@ -244,9 +246,161 @@ pub extern "sysv64" fn kernel_user_process_reset() {
     }
 }
 
+
+
+const IA32_FS_BASE_MSR: u32 = 0xC000_0100;
+const KERNEL_CS_SELECTOR: u64 = 0x08;
+const KERNEL_DS_SELECTOR: u64 = 0x10;
+
+/// Decide whether the current process has a saved kernel FS base to restore.
+fn saved_fs_base(fs_saved: u8, value: u64) -> Option<u64> {
+    if fs_saved == 0 { None } else { Some(value) }
+}
+
+/// Prepare the saved interrupt frame for the CPL0 exit trampoline.
+///
+/// The new stack pointer is exactly one byte past the 176-byte IRQ frame,
+/// matching the TSS.RSP0 frame geometry used by kernel_user_exit_handler.
+fn prepare_exit_frame(frame: &mut IrqFrame, return_ip: u64) -> Option<u64> {
+    if return_ip == 0 {
+        return None;
+    }
+    let stack_top = (frame as *mut IrqFrame as usize)
+        .checked_add(core::mem::size_of::<IrqFrame>())?;
+    let status = frame.rdi & 0xff;
+    frame.rdi = status;
+    frame.cs = KERNEL_CS_SELECTOR;
+    frame.ss = KERNEL_DS_SELECTOR;
+    frame.rsp = stack_top as u64;
+    frame.rip = return_ip;
+    frame.rflags = 2;
+    Some(status)
+}
+
+#[cfg(target_os = "none")]
+#[inline]
+unsafe fn write_fs_base(value: u64) {
+    // SAFETY: syscall exit runs in ring 0 and restores the saved IA32_FS_BASE.
+    unsafe {
+        core::arch::asm!(
+            "wrmsr",
+            in("ecx") IA32_FS_BASE_MSR,
+            in("eax") value as u32,
+            in("edx") (value >> 32) as u32,
+            options(nostack, preserves_flags)
+        );
+    }
+}
+
+#[cfg(all(not(target_os = "none"), not(test)))]
+#[inline]
+unsafe fn write_fs_base(_value: u64) {
+    // The native harness has no architectural FS-base MSR to restore.
+}
+
+/// Restore per-process FS-base state and prepare the CPL0 exit IRET frame.
+///
+/// # Safety
+/// frame points to the writable IRQ frame owned by the current syscall
+/// handler; return_ip is the linked kernel-root exit trampoline.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn kernel_user_process_exit_prepare(
+    frame: *mut IrqFrame,
+    return_ip: u64,
+) -> u32 {
+    if frame.is_null() || return_ip == 0 {
+        return 1;
+    }
+    let Some((state_start, state_length)) = process_state_range() else {
+        return 1;
+    };
+    let Some(fs_saved_end) = core::mem::size_of::<u64>().checked_add(1) else {
+        return 1;
+    };
+    if state_length < fs_saved_end {
+        return 1;
+    }
+    // The process-state range starts at kernel_user_saved_fs_base; the
+    // single-byte kernel_user_fs_saved flag immediately follows that qword.
+    // SAFETY: the range bounds above cover both fixed state words.
+    let (saved_base, fs_saved_ptr, fs_saved) = unsafe {
+        let flag = state_start.add(core::mem::size_of::<u64>());
+        (
+            core::ptr::read_unaligned(state_start.cast::<u64>()),
+            flag,
+            core::ptr::read_volatile(flag),
+        )
+    };
+    if let Some(value) = saved_fs_base(fs_saved, saved_base) {
+        // SAFETY: the saved value came from this process's IA32_FS_BASE state.
+        unsafe { write_fs_base(value) };
+        // SAFETY: fs_saved_ptr is the bounded writable process-state flag.
+        unsafe { core::ptr::write_volatile(fs_saved_ptr, 0) };
+    }
+
+    // SAFETY: entry.asm passes the current writable IRQ frame.
+    let frame = unsafe { &mut *frame };
+    let Some(status) = prepare_exit_frame(frame, return_ip) else {
+        return 1;
+    };
+    // SAFETY: exit_status_pointer names the fixed kernel-owned status word.
+    unsafe { core::ptr::write_volatile(exit_status_pointer(), status) };
+    0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+
+    #[test]
+    fn fs_base_restore_is_skipped_when_arch_prctl_never_changed_fs() {
+        assert_eq!(saved_fs_base(0, 0x1234), None);
+        assert_eq!(saved_fs_base(1, 0x1234), Some(0x1234));
+        assert_eq!(saved_fs_base(2, 0x5678), Some(0x5678));
+    }
+
+    #[test]
+    fn exit_frame_uses_kernel_selectors_and_tss_stack_geometry() {
+        let mut frame = IrqFrame {
+            rdi: 0x1234,
+            cs: 0x23,
+            ss: 0x1b,
+            rsp: 0x7fff_ffff_0000,
+            rip: 0x400000,
+            rflags: 0x202,
+            ..IrqFrame::default()
+        };
+        let frame_address = &mut frame as *mut IrqFrame as usize;
+        let status = prepare_exit_frame(&mut frame, 0xffff_8000_1234_5000);
+        assert_eq!(status, Some(0x34));
+        assert_eq!(frame.rdi, 0x34);
+        assert_eq!(frame.cs, KERNEL_CS_SELECTOR);
+        assert_eq!(frame.ss, KERNEL_DS_SELECTOR);
+        assert_eq!(
+            frame.rsp,
+            (frame_address + core::mem::size_of::<IrqFrame>()) as u64
+        );
+        assert_eq!(frame.rip, 0xffff_8000_1234_5000);
+        assert_eq!(frame.rflags, 2);
+    }
+
+    #[test]
+    fn exit_frame_rejects_a_null_trampoline_without_mutating_the_frame() {
+        let mut frame = IrqFrame {
+            rdi: 0x1234,
+            cs: 0x23,
+            ss: 0x1b,
+            rflags: 0x202,
+            ..IrqFrame::default()
+        };
+        assert_eq!(prepare_exit_frame(&mut frame, 0), None);
+        assert_eq!(frame.rdi, 0x1234);
+        assert_eq!(frame.cs, 0x23);
+        assert_eq!(frame.ss, 0x1b);
+        assert_eq!(frame.rflags, 0x202);
+    }
 
     #[test]
     fn clear_bytes_only_zeros_the_requested_process_state_span() {

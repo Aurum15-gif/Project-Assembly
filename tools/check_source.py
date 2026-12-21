@@ -976,17 +976,32 @@ if ("call apic_send_startup_sequence" not in KERNEL or
     raise AssertionError("M194 SIPI launch and AP-side ARRIVED validation are not connected to startup")
 if "call apic_send_sipi_sequence" in KERNEL or KERNEL.count("call apic_send_startup_sequence") != 1:
     raise AssertionError("M194 must use exactly one validated bounded SIPI sender call")
-if "call ap_trampoline_validate_local_cache" not in KERNEL:
-    raise AssertionError("M196 AP-local cache qualification is not connected to the AP entry")
 ap_entry = KERNEL.split("ap_entry:", 1)[1].split("ap_entry_end:", 1)[0]
-if (ap_entry.count("call ap_trampoline_validate_local_cache") != 1 or
-        "AP_TRAMPOLINE_CPU_LOCAL_CACHE_READY" not in ap_entry or
-        "AP_TRAMPOLINE_CPU_LOCAL_CACHE_FAILED" not in ap_entry):
-    raise AssertionError("M196 AP entry must fail closed unless local cache qualification succeeds")
-if not (ap_entry.index("call arch_init_ap_descriptors") <
-        ap_entry.index("call ap_trampoline_validate_local_cache") <
-        ap_entry.index("AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED")):
-    raise AssertionError("M196 AP descriptors and local cache qualification must precede ARRIVED")
+if ap_entry.strip() != "jmp kernel_ap_entry_rust":
+    raise AssertionError("AP long-mode landing must be a narrow Rust handoff shim")
+AP_ENTRY = (ROOT / "kernel/rust/src/cpu/ap_entry.rs").read_text(encoding="utf-8")
+AP_ENTRY_KERNEL = (ROOT / "kernel/rust/src/cpu/ap_entry/kernel.rs").read_text(encoding="utf-8")
+for _token in ("arch_init_ap_descriptors", "ap_trampoline_validate_local_cache",
+               "kernel_scheduler_ap_init", "AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED",
+               "CACHE_STATE_READY", "CACHE_STATE_FAILED"):
+    if _token not in AP_ENTRY + AP_ENTRY_KERNEL:
+        raise AssertionError(f"Rust AP entry sequence is missing {_token}")
+_cache_ready_store = "ptr::write_volatile(ptr::addr_of_mut!((*record).cache_state),AP_TRAMPOLINE_CPU_LOCAL_CACHE_STATE_READY)"
+_arrived_store = "ptr::write_volatile(ptr::addr_of_mut!((*record).state),AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED)"
+_cache_failed_store = "ptr::write_volatile(ptr::addr_of_mut!((*record).cache_state),AP_TRAMPOLINE_CPU_LOCAL_CACHE_STATE_FAILED)"
+_cache_stage_read = "ptr::read_volatile(address_of!(ap_startup_local_cache_stage)"
+if not (AP_ENTRY_KERNEL.index("arch_init_ap_descriptors(cpu_local,stack_top)")
+        < AP_ENTRY_KERNEL.index("ap_trampoline_validate_local_cache(context)")
+        < AP_ENTRY_KERNEL.index(_cache_ready_store)
+        < AP_ENTRY_KERNEL.index("kernel_scheduler_ap_init(cpu_local)")
+        < AP_ENTRY_KERNEL.index(_arrived_store)
+        < AP_ENTRY_KERNEL.index('"iretq')):
+    raise AssertionError("Rust AP descriptor/cache/scheduler/ARRIVED/IRETQ ordering is invalid")
+if not (AP_ENTRY_KERNEL.index(_cache_stage_read)
+        < AP_ENTRY_KERNEL.index(_cache_failed_store)):
+    raise AssertionError("Rust AP cache failure must publish the validator diagnostic before marking the cache gate failed")
+if "global ap_startup_local_cache_context" not in KERNEL:
+    raise AssertionError("AP cache context is not exported for the Rust qualifier")
 if "AP passed local cache qualification and published ARRIVED" not in KERNEL:
     raise AssertionError("M196 AP cache qualification serial gate is missing")
 for earlier, later in (
@@ -1145,15 +1160,20 @@ if not (_isolation.count("cmp eax, PAGING_ERROR_NOT_PRESENT") == 2
     raise AssertionError("M181 must prove the firmware root page and null page are absent from the kernel root")
 
 
-# M217: a CPL0 IRETQ target must not reuse the user SS (RPL3): #GP(0x18).
-_exit = KERNEL.split("kernel_user_exit_handler:", 1)[1].split(".user_exit_invalid:", 1)[0]
+# User exit preparation is Rust; the assembly boundary supplies the linked
+# kernel-root trampoline and preserves the checked invalid-frame return path.
+_exit = KERNEL.split(".sys_exit:", 1)[1].split(".user_exit_return:", 1)[0]
+if "call kernel_user_process_exit_prepare" not in _exit:
+    raise AssertionError("User exit must delegate FS restoration and IRET frame preparation to Rust")
+_PROCESS_RESET_RUST = (ROOT / "kernel/rust/src/syscall/process_reset.rs").read_text()
 for _token in (
-    "mov qword [rbx + IRQ_FRAME_CS_OFFSET], BSP_KERNEL_CS_SELECTOR",
-    "mov qword [rbx + IRQ_FRAME_SS_OFFSET], BSP_KERNEL_DS_SELECTOR",
-    "mov [rbx + IRQ_FRAME_RSP_OFFSET], rax",
+    "frame.cs = KERNEL_CS_SELECTOR",
+    "frame.ss = KERNEL_DS_SELECTOR",
+    "frame.rflags = 2",
+    "core::mem::size_of::<IrqFrame>()",
 ):
-    if _token not in _exit:
-        raise AssertionError(f"User exit must return to a CPL0 code and stack frame: {_token}")
+    if _token not in _PROCESS_RESET_RUST:
+        raise AssertionError(f"Rust user-exit frame preparation is missing {_token}")
 
 # M218: NVMe discovery is read-only and requires a 64-bit memory BAR0.
 # NVMe discovery is Rust (kernel/rust/src/bus/pci.rs, M646).
