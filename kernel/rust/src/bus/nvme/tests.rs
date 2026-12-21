@@ -127,3 +127,17 @@ fn rejects_invalid_ranges_before_dma_and_checks_ext4_lba_overflow() {
     assert_eq!(submit_initial(&mut device, IO_CQ, 0, 1, 1), 1);
     assert!(device.events.is_empty());
 }
+
+#[test]
+fn metadata_write_verification_requires_an_exact_full_page_match() {
+    let expected = [0x5a; 4096];
+    assert!(metadata_page_matches(&expected, &expected));
+
+    for index in [0, 2048, 4095] {
+        let mut actual = expected;
+        if let Some(byte) = actual.get_mut(index) {
+            *byte ^= 0xff;
+        }
+        assert!(!metadata_page_matches(&expected, &actual));
+    }
+}
