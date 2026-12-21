@@ -100,6 +100,15 @@ fn ext4_dirent_filetype_pointer() -> *const u8 {
     unsafe { core::ptr::addr_of!(ext4_dirent_has_filetype).cast::<u8>() }
 }
 
+/// Whether the mounted ext4 directory format stores an explicit file type.
+///
+/// The mount geometry is immutable while pinned directory descriptions are
+/// active, so a volatile read is sufficient for the syscall serializer.
+pub fn ext4_directory_has_filetype() -> bool {
+    // SAFETY: the pointer resolves to the mount-owned, initialized geometry byte.
+    unsafe { core::ptr::read_volatile(ext4_dirent_filetype_pointer()) != 0 }
+}
+
 /// Adapt the pinned EXT4_NODE row to the existing directory validator.
 ///
 /// The incoming SysV ABI is RDI=absolute directory cookie, RSI=directory row.
