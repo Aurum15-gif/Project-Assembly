@@ -186,10 +186,13 @@ fn readv_regular_file(index: usize, iov: u64, iovcnt: u64) -> i64 {
     if node == 0 {
         return ERRNO_EIO;
     }
+    let Some(size_address) = node.checked_add(NODE_SIZE_OFFSET) else {
+        return ERRNO_EIO;
+    };
     // SAFETY: the descriptor reference keeps the ext4 row pinned; SIZE is a
     // fixed field in the validated 64-byte EXT4_NODE record.
     let file_size = u64::from(unsafe {
-        core::ptr::read_unaligned((node + NODE_SIZE_OFFSET) as *const u32)
+        core::ptr::read_unaligned(size_address as *const u32)
     });
     let mut transferred = 0u64;
     let mut vector_index = 0u64;
@@ -198,6 +201,13 @@ fn readv_regular_file(index: usize, iov: u64, iovcnt: u64) -> i64 {
         let Some(vector) = (unsafe { read_iovec(iov, vector_index) }) else {
             return if transferred == 0 { ERRNO_EFAULT } else { transferred as i64 };
         };
+        if vector.length == 0 {
+            vector_index += 1;
+            continue;
+        }
+        if offset >= file_size {
+            break;
+        }
         let length = clipped_file_read_length(offset, file_size, vector.length);
         if length == 0 {
             break;
