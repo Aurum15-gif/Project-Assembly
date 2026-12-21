@@ -16246,10 +16246,6 @@ serial_ap_init_failed:
     db 'Project Assembly: BSP AP INIT transport failed', 13, 10, 0
 serial_ap_init_diag_target:
     db 'AP INIT target: ', 0
-serial_ap_init_diag_stage:
-    db 'AP INIT stage: ', 0
-serial_ap_init_diag_status:
-    db 'AP INIT status: ', 0
 serial_apic_timer_ready:
     db 'Project Assembly: APIC timer ticks counted on serial for 1 s: ', 0
 serial_apic_timer_failed:
@@ -16323,9 +16319,6 @@ serial_ext4_block_size:
     db '; block size (hex): ', 0
 serial_ext4_superblock_invalid:
     db 'Project Assembly: NVMe namespace 1 has no valid ext4 superblock', 13, 10, 0
-ext4_user_path:
-    db '/hello.txt', 0
-ext4_user_path_len equ $ - ext4_user_path - 1
 serial_ext4_file_read:
     db 'Project Assembly: ext4 read /hello.txt: ', 0
 serial_ext4_file_failed:
@@ -16407,8 +16400,6 @@ serial_direct_map_unavailable:
     db 'Project Assembly: allocator-RAM direct-map layout unavailable', 13, 10, 0
 serial_direct_map_cache_verified:
     db 'Project Assembly: direct-map effective WB policy verified; mapping not installed', 13, 10, 0
-serial_direct_map_cache_unavailable:
-    db 'Project Assembly: direct-map cache policy unavailable; mapping remains disabled', 13, 10, 0
 serial_boot_map_planned:
     db 'Project Assembly: kernel/boot/ACPI/framebuffer identity-map plan complete; not installed', 13, 10, 0
 serial_boot_map_unavailable:
@@ -16639,8 +16630,6 @@ serial_paging_context_unavailable:
     db 'Project Assembly: active paging context could not be validated', 13, 10, 0
 serial_paging_resolver_ready:
     db 'Project Assembly: UEFI resolver verified kernel BSS translation', 13, 10, 0
-serial_paging_resolver_unavailable:
-    db 'Project Assembly: trusted UEFI identity resolver unavailable; paging inspection remains disabled', 13, 10, 0
 serial_paging_resolver_table_denied:
     db 'Project Assembly: UEFI identity resolver rejected a page-table physical page', 13, 10, 0
 serial_paging_resolver_diag_stage:

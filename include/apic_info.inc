@@ -3,12 +3,6 @@
 ; already-enabled BSP APIC mode. INIT and SIPI senders require the owner lock;
 ; SIPI additionally requires a READY mailbox from trampoline preparation.
 
-%define APIC_INFO_FLAG_VALID             (1 << 0)
-%define APIC_INFO_FLAG_ENABLED           (1 << 1)
-%define APIC_INFO_FLAG_BSP               (1 << 2)
-%define APIC_INFO_FLAG_X2APIC             (1 << 3)
-%define APIC_INFO_FLAG_TOPOLOGY_COMPLETE (1 << 4)
-%define APIC_INFO_FLAG_MASK              0x1F
 
 %define APIC_MODE_XAPIC                  1
 %define APIC_MODE_X2APIC                 2
@@ -29,22 +23,9 @@
 %define APIC_MSR_X2APIC_ID               0x802
 %define APIC_MSR_X2APIC_ICR              0x830
 %define APIC_MSR_X2APIC_EOI              0x80B
-%define APIC_XAPIC_ICR_LOW_OFFSET        0x300
-%define APIC_XAPIC_ICR_HIGH_OFFSET       0x310
-%define APIC_XAPIC_EOI_OFFSET            0x0B0
-%define APIC_ICR_FIXED_ASSERT_EDGE       0x00004000
-%define APIC_ICR_DELIVERY_STATUS         (1 << 12)
-%define APIC_ICR_POLL_BUDGET             0x00100000
 %define APIC_BASE_PHYSICAL_MASK          0x0000000FFFFFF000
 %define APIC_BASE_ALLOWED_MASK           (APIC_BASE_PHYSICAL_MASK | 0xD00)
 
-%define APIC_ICR_INIT_ASSERT             0x0000C500
-%define APIC_ICR_INIT_DEASSERT           0x00008500
-%define APIC_ICR_STARTUP_BASE            0x00000600
-%define APIC_INIT_DELAY_PIT_TICKS         11932
-%define APIC_INIT_DELAY_POLL_BUDGET      0x01000000
-%define APIC_SIPI_DELAY_PIT_TICKS         239
-%define APIC_SIPI_DELAY_POLL_BUDGET       0x01000000
 
 struc APIC_INFO
     .flags:                         resd 1

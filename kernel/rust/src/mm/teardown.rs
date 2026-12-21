@@ -42,7 +42,7 @@ pub const STATE_IN_PROGRESS: u32 = 1;
 pub const STATE_BLOCKED: u32 = 2;
 pub const STATE_COMPLETE: u32 = 3;
 
-/// `PAGING_SPACE_TEARDOWN_CONTEXT` (72 bytes, include/paging_teardown.inc).
+/// `PAGING_SPACE_TEARDOWN_CONTEXT` (72 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TeardownContext {

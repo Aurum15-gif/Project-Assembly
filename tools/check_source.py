@@ -37,7 +37,6 @@ PAGING_SPACE_RUST = "\n".join(
     )
 )
 PAGING_ROOT_SET_ABI = (ROOT / "include/paging_root_set.inc").read_text()
-PAGING_TEARDOWN_ABI = (ROOT / "include/paging_teardown.inc").read_text()
 BOOT_MAP_INFO = (ROOT / "include/boot_map.inc").read_text()
 LINKER = (ROOT / "kernel/linker.ld").read_text()
 AML_RUST = (ROOT / "kernel/rust/src/firmware/aml.rs").read_text()
@@ -459,7 +458,7 @@ for token in (
     "resb PAGING_INFO_size", "paging_uefi_resolver_context:",
     "resb PAGING_UEFI_RESOLVER_CONTEXT_size", "paging_bootstrap_result_record:",
     "serial_paging_context_ready", "serial_paging_context_unavailable",
-    "serial_paging_resolver_ready", "serial_paging_resolver_unavailable",
+    "serial_paging_resolver_ready",
     "PAGING_RESULT_PRESENT", "PAGING_RESULT_USER",
     "PAGING_FLAG_UEFI_IDENTITY_VALIDATED",
 ):

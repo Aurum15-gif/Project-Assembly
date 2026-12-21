@@ -26,7 +26,6 @@ GUARD_CANONICAL_RUST = (ROOT / "kernel/rust/src/mm/guard_canonical.rs").read_tex
 GUARD_LEDGER_RUST = (ROOT / "kernel/rust/src/mm/guard_ledger.rs").read_text(encoding="utf-8")
 GUARD_REGISTRY_RUST = (ROOT / "kernel/rust/src/mm/guard_registry.rs").read_text(encoding="utf-8")
 APERTURE_REGISTRY_RUST = (ROOT / "kernel/rust/src/mm/aperture_registry.rs").read_text(encoding="utf-8")
-PAGING_ABI = (ROOT / "include/paging_guard.inc").read_text(encoding="utf-8")
 PAGING_INC = (ROOT / "include/paging.inc").read_text(encoding="utf-8")
 AP_ABI = (ROOT / "include/ap_trampoline.inc").read_text(encoding="utf-8")
 MAKEFILE = (ROOT / "Makefile").read_text(encoding="utf-8")
@@ -2006,8 +2005,6 @@ class RustApertureRegistryValidationTests(unittest.TestCase):
 class GuardSourceContractTests(unittest.TestCase):
     def test_guard_request_and_registry_abis_are_fixed(self) -> None:
         self.assertIn("fn paging_guard_canonical_range(", GUARD_CANONICAL_RUST)
-        self.assertIn("PAGING_GUARD_RESERVATION_size != 56", PAGING_ABI)
-        self.assertIn("PAGING_GUARD_RANGE_size != 64", PAGING_ABI)
         for symbol in (
             "paging_guard_registry_validate_internal",
             "paging_guard_validate_registry",

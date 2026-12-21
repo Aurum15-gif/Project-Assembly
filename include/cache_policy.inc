@@ -10,14 +10,6 @@
 %define CACHE_POLICY_FLAG_PAT0_WB        (1 << 3)
 %define CACHE_POLICY_FLAG_WC_SUPPORTED   (1 << 4)
 
-%define CACHE_MTRR_RANGE_VALID           (1 << 0)
-
-%define CACHE_TYPE_UC                    0
-%define CACHE_TYPE_WC                    1
-%define CACHE_TYPE_WT                    4
-%define CACHE_TYPE_WP                    5
-%define CACHE_TYPE_WB                    6
-%define CACHE_TYPE_UC_MINUS              7
 
 %define CACHE_POLICY_ERROR_NONE          0
 %define CACHE_POLICY_ERROR_INPUT         1

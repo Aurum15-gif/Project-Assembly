@@ -8,7 +8,6 @@
 %define MMIO_REGISTRY_MAX_ENTRIES       64
 %define MMIO_REGISTRY_FLAG_READY        (1 << 0)
 
-%define MMIO_REGISTRY_ENTRY_ACTIVE      (1 << 0)
 
 %define MMIO_RESOURCE_KIND_ECAM         1
 %define MMIO_RESOURCE_KIND_FRAMEBUFFER  2

@@ -5,8 +5,6 @@
 ; and independently verifies the complete direct-map window.
 
 %define DIRECT_MAP_MAX_RANGES          MEMORY_USABLE_MAX_RANGES
-%define DIRECT_MAP_PAGE_SHIFT          12
-%define DIRECT_MAP_PAGE_SIZE           4096
 
 %define DIRECT_MAP_FLAG_VALID          (1 << 0)
 %define DIRECT_MAP_FLAG_PLAN_ONLY      (1 << 1)

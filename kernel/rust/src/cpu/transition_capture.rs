@@ -2,7 +2,8 @@
 //! capture the caller's continuation and the live CPU descriptor, segment,
 //! control-register and base-MSR state without changing any of it.
 //!
-//! The 144-byte record (include/transition_state.inc) must be 8-byte aligned
+//! The 144-byte record (`BspTransitionState` in address_space_build.rs, whose
+//! layout is asserted there) must be 8-byte aligned
 //! and writable. It is cleared, filled and only then marked VALID. RIP is the
 //! return address (the continuation right after the CALL), RSP the caller's
 //! stack pointer before the CALL and RFLAGS the flags at entry. Returns 0, or
