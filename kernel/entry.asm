@@ -136,6 +136,7 @@ EXTERN kernel_user_exit_preflight
 EXTERN kernel_user_arch_prctl
 EXTERN kernel_user_signal_handler
 EXTERN kernel_user_poll
+EXTERN kernel_user_write_ext4_compat
 EXTERN kernel_user_readv
 EXTERN kernel_enter_user_smoke
 EXTERN ext4_node_permission
@@ -12219,74 +12220,9 @@ kernel_user_exit_handler:
     jmp .sys_positional_io_espipe
 
 .sys_write_ext4:
-    ; M402: grow the pinned volatile file when the complete write fits.
-    ; M423: synchronization of mapped in-place file writes uses DMA.
-    and eax, LINUX_FD_PIPE_INDEX_MASK
-    imul eax, eax, LINUX_EXT4_FD_SIZE
-    lea r13, [rel kernel_user_ext4_files]
-    add r13, rax
-    cmp dword [r13 + LINUX_EXT4_FD_IN_USE], 1
-    jne .sys_ret_ebadf
-    test dword [r13 + LINUX_EXT4_FD_FLAGS], 3
-    jz .sys_ret_ebadf
-    mov r14, [rbx + IRQ_FRAME_RDX_OFFSET]
-    test r14, r14
-    jz .sys_ret_zero
-    mov r15, [r13 + LINUX_EXT4_FD_OFFSET]
-    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_PWRITE64
-    cmove r15, [rbx + IRQ_FRAME_R10_OFFSET]
-    mov r12, [r13 + LINUX_EXT4_FD_NODE]
-    mov rax, r15
-    add rax, r14
-    jc .sys_write_ext4_full
-    cmp rax, EXT4_CACHE_BYTES
-    ja .sys_write_ext4_full
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rsi, r14
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rdi, r12
-    call ext4_user_materialize_row
-    test rax, rax
-    js .sys_open_error
-    lea rsi, [r15 + r14]
-    cmp esi, [r12 + EXT4_NODE.size]
-    jbe .sys_write_ext4_copy
-    mov rdi, r12
-    call ext4_snapshot_resize
-    test rax, rax
-    jnz .sys_write_ext4_full
-.sys_write_ext4_copy:
-    mov rdi, [r12 + EXT4_NODE.data]
-    add rdi, r15
-    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rcx, r14
-    cld
-    rep movsb
-    cmp byte [rel kernel_user_snapshot_dirty], 1
-    je .sys_write_ext4_dirty_done
-    ; Only eligible data or tail-resize writes reach here without state 1. Track the
-    ; stable inode row, not the descriptor, so aliases share dirty state.
-    lea rax, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
-    mov rdx, r12
-    sub rdx, rax
-    shr rdx, 6
-    lea rax, [rel ext4_snapshot_dirty_rows]
-    or byte [rax + rdx], 1
-    mov byte [rel kernel_user_snapshot_dirty], 2
-.sys_write_ext4_dirty_done:
-    mov rdi, r12
-    call ext4_snapshot_touch_data_times
-    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_PWRITE64
-    je .sys_write_ext4_done
-    add [r13 + LINUX_EXT4_FD_OFFSET], r14
-.sys_write_ext4_done:
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], r14
-    xor eax, eax
-    jmp .user_exit_return
-.sys_write_ext4_full:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOSPC
+    mov rdi, rbx
+    call kernel_user_write_ext4_compat
+    mov rax, [rbx + IRQ_FRAME_RAX_OFFSET]
     xor eax, eax
     jmp .user_exit_return
 

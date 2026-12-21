@@ -1,5 +1,7 @@
 # Project Assembly status
 
+Rust handles regular-file write and pwrite64 through pinned ext4 descriptions, including writable-open checks, checked file growth, zero-filled gaps, snapshot dirty-row publication, data timestamps and shared-offset updates.
+
 This file is the single list of what exists in Project Assembly, what is
 being built now, and what still has to be made. Work items have names, not
 numbers. When something is added, finished or found missing, update this file

@@ -73,4 +73,5 @@ pub mod membarrier;
 pub mod umask;
 pub mod namespace;
 pub mod poll;
+pub mod write_ext4;
 pub mod truncate;
