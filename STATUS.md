@@ -208,6 +208,10 @@ real/effective/saved/filesystem IDs synchronized and enforce UID capabilities.
 The `reboot` capability and magic checks, command results and Ctrl-Alt-Del
 policy updates are Rust. Hardware restart and shutdown remain unsupported.
 
+Rust dispatches `syslog` action validation and the `CAP_SYSLOG` gate. The
+buffer-size query returns 4096 bytes; read actions validate their output range
+against the currently empty kernel log.
+
 Rust dispatches flock to the descriptor validation and shared/exclusive/unlock
 operation handler, including nonblocking variants; the one-task model grants
 supported locks immediately.

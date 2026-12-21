@@ -38,6 +38,7 @@ pub mod ioctl_readonly;
 pub mod clock;
 pub mod clock_entry;
 pub mod sleep;
+pub mod syslog;
 pub mod sysinfo;
 pub mod user_ids;
 pub mod arch_prctl;

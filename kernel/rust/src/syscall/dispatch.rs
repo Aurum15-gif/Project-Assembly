@@ -1,7 +1,7 @@
 //! Linux x86-64 syscall routing on the validated, normalized interrupt frame.
 
 use super::{
-    fd_close, clock_entry, fd_cloexec, fd_dup, fd_table, flock, futex, getcpu, wait, getrusage, itimer, memory_control as memory, nr, personality, priority, robust_list, rseq,
+    fd_close, clock_entry, fd_cloexec, fd_dup, fd_table, flock, futex, getcpu, wait, getrusage, itimer, memory_control as memory, nr, personality, priority, robust_list, rseq, syslog,
     sched_getaffinity, sched_policy_query, sched_policy_state, sched_policy_update, sched_priority_range, sched_rr_interval, sched_setaffinity,
     set_tid_address, task_identity as task, credentials, fadvise, getrandom, groups, sleep, sysinfo, umask, user_ids, utsname, IrqFrame,
 };
@@ -22,6 +22,7 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
             credentials::read_from_frame(frame)
         }
         nr::SYSINFO => sysinfo::read_from_frame(frame),
+        nr::SYSLOG => syslog::kernel_user_syslog(frame),
         nr::GETGROUPS => groups::read_from_frame(frame),
         nr::FLOCK => flock::kernel_user_flock(a, b),
         nr::GETUID | nr::GETGID | nr::GETEUID | nr::GETEGID

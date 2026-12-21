@@ -37,6 +37,7 @@ pub const SETRESGID: u64 = 119;
 pub const SETFSUID: u64 = 122;
 pub const SETFSGID: u64 = 123;
 pub const SYSINFO: u64 = 99;
+pub const SYSLOG: u64 = 103;
 pub const GETGROUPS: u64 = 115;
 pub const GETUID: u64 = 102;
 pub const GETGID: u64 = 104;
