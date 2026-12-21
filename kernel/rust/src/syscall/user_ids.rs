@@ -1,17 +1,61 @@
 //! Linux UID/GID read syscalls backed by the six-word process identity table.
 
+use super::IrqFrame;
+
 pub const SYS_GETUID: u64 = 102;
 pub const SYS_GETGID: u64 = 104;
 pub const SYS_GETEUID: u64 = 107;
 pub const SYS_GETEGID: u64 = 108;
 pub const SYS_GETRESUID: u64 = 118;
-pub const SYS_GETRESGID: u64 = 119;
+pub const SYS_GETRESGID: u64 = 120;
 
 const ERRNO_EFAULT: i64 = -14;
 const ERRNO_EINVAL: i64 = -22;
 
 extern "sysv64" {
     fn kernel_user_range_writable(address: u64, length: u64) -> u32;
+}
+
+extern "C" {
+    static mut kernel_user_ids: [u32; 6];
+}
+
+#[cfg(target_os = "none")]
+#[inline]
+fn kernel_ids_pointer() -> *const u32 {
+    let address: u64;
+    // SAFETY: RIP-relative LEA obtains the NASM-owned identity table address
+    // without adding an unsupported GOT relocation to the flat kernel image.
+    unsafe {
+        core::arch::asm!(
+            "lea {}, [rip + {}]",
+            out(reg) address,
+            sym kernel_user_ids,
+            options(nomem, nostack, preserves_flags)
+        );
+    }
+    address as *const u32
+}
+
+#[cfg(not(target_os = "none"))]
+#[inline]
+fn kernel_ids_pointer() -> *const u32 {
+    core::ptr::addr_of!(kernel_user_ids).cast::<u32>()
+}
+
+/// Route a normalized syscall frame to the existing UID/GID reader.
+pub fn read_from_frame(frame: &IrqFrame) -> i64 {
+    // SAFETY: the fixed six-word identity table is kernel-owned; the reader
+    // validates all three output ranges before copying the requested IDs.
+    unsafe {
+        kernel_user_ids_read(
+            frame.rax,
+            frame.rdi,
+            frame.rsi,
+            frame.rdx,
+            kernel_ids_pointer(),
+        )
+    }
 }
 
 /// Read current IDs or write the real/effective/saved triplet to user memory.
