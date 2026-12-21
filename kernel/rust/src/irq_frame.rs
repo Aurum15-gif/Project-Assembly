@@ -29,7 +29,7 @@ pub struct IrqFrame {
 
 const _: () = assert!(core::mem::size_of::<IrqFrame>() == 176);
 
-// Linux x86-64 syscall arguments and result in include/irq_dispatch.inc.
+// Linux x86-64 syscall arguments and result.
 const _: () = {
     use core::mem::offset_of;
     assert!(offset_of!(IrqFrame, rdi) == 64);

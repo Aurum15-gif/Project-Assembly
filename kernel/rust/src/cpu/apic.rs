@@ -24,7 +24,7 @@ pub struct ApicInfo {
     processors: u32,
     pub(super) candidates: u32,
     eligible: u32,
-    madt: u64,
+    pub(super) madt: u64,
     reserved: u64,
 }
 

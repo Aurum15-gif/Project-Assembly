@@ -94,8 +94,8 @@ validation and page-rounded initial-user-image break calculation; CPL3
 syscall-frame and active-root preflight, Rust syscall dispatch handoff, BSP
 transition-state capture, the pre-user-mode descriptor check, timer-callback
 registration and dispatch, the start-up check of breakpoint return,
-vector-32 dispatch and the boot processor's timer, bringing the launched
-processors online, SYSCALL MSR setup, IDT gate encoding, BSP and AP
+vector-32 dispatch and the boot processor's timer, launching the
+other processors and bringing them online, SYSCALL MSR setup, IDT gate encoding, BSP and AP
 descriptor installation, resident tables and stacks, interrupt and SYSCALL
 entry, timer frame restoration, exception and TLB interrupt dispatch, and
 fatal fault diagnostics; exclusive MMIO claim registry and mapping authorization;

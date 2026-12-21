@@ -363,11 +363,6 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_kernel_root_activated",
             "serial_kernel_root_walk_ready",
             "serial_kernel_root_isolation_ready",
-            "serial_ap_trampoline_ready",
-            "serial_ap_trampoline_arrived",
-            "serial_ap_scheduler_ready",
-            "serial_ap_scheduler_idle_running",
-            "serial_ap_init_complete",
         )
         # The user program, not the kernel, prints ELF64_USER_HELLO_OUTPUT and
         # ELF64_USER_EXT4_READ_MARKER (M385).
@@ -384,7 +379,9 @@ class QemuBootHarnessTests(unittest.TestCase):
             "Project Assembly: recoverable breakpoint exception preserved all GPRs, RSP, and DF/IF RFLAGS through IRETQ",
             "Project Assembly: software interrupt vector 32 frame, error-code, IF-clear, dispatch, duplicate-registration, and IRET smoke passed",
             APIC_TIMER_MARKER,
-            # Rust also brings the other processors online.
+            # Rust also launches the other processors and brings them online.
+            AP_TRAMPOLINE_READY_MARKER, AP_TRAMPOLINE_ARRIVED_MARKER,
+            AP_SCHEDULER_READY_MARKER, AP_SCHEDULER_IDLE_MARKER, AP_INIT_COMPLETE_MARKER,
             "Project Assembly: BSP TLB IPI vector delivered, validated, and EOI completed",
             AP_ONLINE_MARKER, AP_REMOTE_TLB_MARKER,
             AP_LOCAL_TIMER_MARKER, AP_LOCAL_SCHEDULER_MARKER,
@@ -511,19 +508,6 @@ class QemuBootHarnessTests(unittest.TestCase):
             skipped.replace(AP_RESOURCE_MAP_SKIPPED_MARKER, "")
         ), "INCOMPLETE")
 
-    def test_ap_init_transport_runs_after_timer_and_before_tlb_ipi(self):
-        entry = (Path(__file__).resolve().parents[1] / "kernel" / "entry.asm").read_text(encoding="utf-8")
-        prepare = entry.index("call apic_prepare_startup_sequence")
-        send = entry.index("call apic_send_init_sequence")
-        marker = entry.index("lea rdi, [rel serial_ap_init_ready]")
-        tlb = entry.index("call kernel_processors_online")
-        scheduler = entry.index("call kernel_scheduler_init")
-        self.assertLess(prepare, send)
-        self.assertLess(send, marker)
-        self.assertLess(marker, tlb)
-        self.assertLess(tlb, scheduler)
-        self.assertIn("PAGING_SMP_INFO.online_count], 1", entry[marker:tlb])
-
     def test_ap_init_delivery_or_valid_no_candidate_skip_is_required_before_ready(self):
         delivered = ready_progress_output()
         marker = AP_INIT_MARKER + " 0000000000000001"
@@ -576,29 +560,6 @@ class QemuBootHarnessTests(unittest.TestCase):
         self.assertLess(output.index(arrived), output.index(AP_INIT_COMPLETE_MARKER))
         reordered = output.replace(ready + "\n" + arrived, arrived + "\n" + ready)
         self.assertIn(AP_TRAMPOLINE_ARRIVED_MARKER, missing_boot_progress(reordered))
-
-    def test_ap_resource_binding_mailbox_sipi_and_arrival_precede_tlb_ipi(self):
-        entry = (Path(__file__).resolve().parents[1] / "kernel" / "entry.asm").read_text(encoding="utf-8")
-        init_send = entry.index("call apic_send_init_sequence")
-        bind = entry.index("call ap_trampoline_resources_bind")
-        prepare = entry.index("call ap_trampoline_prepare")
-        ready = entry.index("lea rdi, [rel serial_ap_trampoline_ready]")
-        sipi = entry.index("call apic_send_startup_sequence")
-        arrived = entry.index("lea rdi, [rel serial_ap_trampoline_arrived]")
-        tlb = entry.index("call kernel_processors_online")
-        self.assertLess(init_send, bind)
-        self.assertLess(bind, prepare)
-        self.assertLess(prepare, ready)
-        self.assertLess(ready, sipi)
-        self.assertLess(sipi, arrived)
-        self.assertLess(arrived, tlb)
-        self.assertIn("AP_TRAMPOLINE_STATE_READY", entry[ready - 3000:ready])
-        self.assertIn("AP_TRAMPOLINE_STATE_LONG_MODE", entry[sipi:arrived])
-        ap_entry = (Path(__file__).resolve().parents[1] / "kernel" / "rust" / "src" / "cpu" / "ap_entry" / "kernel.rs").read_text(encoding="utf-8")
-        arrival_store = "ptr::write_volatile(ptr::addr_of_mut!((*record).state),AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED)"
-        self.assertIn(arrival_store, ap_entry)
-        self.assertLess(ap_entry.index("kernel_scheduler_ap_init(cpu_local)"), ap_entry.index(arrival_store))
-        self.assertIn("PAGING_SMP_INFO.online_count], 1", entry[sipi:arrived])
 
     def test_scheduler_marker_requires_actual_alternating_thread_output(self):
         output = ready_progress_output()
