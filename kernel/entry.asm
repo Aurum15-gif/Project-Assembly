@@ -9471,8 +9471,6 @@ kernel_user_exit_handler:
     je .sys_capget
     cmp rax, LINUX_SYS_CAPSET
     je .sys_capget
-    cmp rax, LINUX_SYS_LSEEK
-    je .sys_lseek
     cmp rax, LINUX_SYS_GETDENTS64
     je .sys_getdents64
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOSYS
@@ -12052,107 +12050,6 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 .sys_positional_io_file:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EOPNOTSUPP
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_lseek:
-    ; M386/M388: regular-file offsets and cached-root directory cookies are
-    ; shared by duplicated descriptors in their open-description rows.
-    ; fd and whence are Linux unsigned-int syscall arguments; offset is 64-bit.
-    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_fd_state
-    test eax, eax
-    jz .sys_ret_ebadf
-    and eax, LINUX_FD_TYPE_MASK
-    test eax, LINUX_FD_EXT4_READ
-    jnz .sys_lseek_file
-    ; The directory marker overlaps file/pipe/eventfd index bits. Classify
-    ; those object types before treating the marker as a directory handle.
-    test eax, LINUX_FD_EVENTFD
-    jnz .sys_positional_io_espipe
-    test eax, LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
-    jnz .sys_positional_io_espipe
-    test eax, LINUX_FD_EXT4_DIR
-    jz .sys_positional_io_espipe
-    and eax, LINUX_FD_EXT4_DIR_INDEX_MASK
-    imul eax, eax, LINUX_EXT4_FD_SIZE
-    lea r13, [rel kernel_user_ext4_files]
-    add r13, rax
-    cmp dword [r13 + LINUX_EXT4_FD_IN_USE], 1
-    jne .sys_ret_ebadf
-    mov r15d, [rbx + IRQ_FRAME_RDX_OFFSET]
-    cmp r15, LINUX_SEEK_SET
-    je .sys_lseek_dir_set
-    cmp r15, LINUX_SEEK_CUR
-    je .sys_lseek_dir_cur
-    cmp r15, LINUX_SEEK_END
-    jne .sys_dup_einval
-    mov rax, [r13 + LINUX_EXT4_FD_DIR_NODE]
-    mov eax, [rax + EXT4_NODE.size]
-    jmp .sys_lseek_dir_add
-.sys_lseek_dir_set:
-    xor eax, eax
-    jmp .sys_lseek_dir_add
-.sys_lseek_dir_cur:
-    mov rax, [r13 + LINUX_EXT4_FD_DIR_POS]
-.sys_lseek_dir_add:
-    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
-    add rax, r14
-    jo .sys_lseek_overflow
-    test rax, rax
-    js .sys_dup_einval
-    mov r14, rax
-    mov rdi, r14
-    mov rsi, [r13 + LINUX_EXT4_FD_DIR_NODE]
-    call ext4_user_validate_directory
-    cmp eax, 1
-    je .sys_lseek_dir_eio
-    test eax, eax
-    jnz .sys_dup_einval
-.sys_lseek_dir_ready:
-    mov [r13 + LINUX_EXT4_FD_DIR_POS], r14
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], r14
-    xor eax, eax
-    jmp .user_exit_return
-.sys_lseek_dir_eio:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EIO
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_lseek_file:
-    and eax, LINUX_FD_PIPE_INDEX_MASK
-    imul eax, eax, LINUX_EXT4_FD_SIZE
-    lea r13, [rel kernel_user_ext4_files]
-    add r13, rax
-    cmp dword [r13 + LINUX_EXT4_FD_IN_USE], 1
-    jne .sys_ret_ebadf
-    mov r15d, [rbx + IRQ_FRAME_RDX_OFFSET]
-    cmp r15, LINUX_SEEK_SET
-    je .sys_lseek_set
-    cmp r15, LINUX_SEEK_CUR
-    je .sys_lseek_cur
-    cmp r15, LINUX_SEEK_END
-    jne .sys_dup_einval
-    mov rax, [r13 + LINUX_EXT4_FD_NODE]
-    mov eax, [rax + EXT4_NODE.size]
-    jmp .sys_lseek_add
-.sys_lseek_set:
-    xor eax, eax
-    jmp .sys_lseek_add
-.sys_lseek_cur:
-    mov rax, [r13 + LINUX_EXT4_FD_OFFSET]
-.sys_lseek_add:
-    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
-    add rax, r14
-    jo .sys_lseek_overflow
-    test rax, rax
-    js .sys_dup_einval
-    mov [r13 + LINUX_EXT4_FD_OFFSET], rax
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-.sys_lseek_overflow:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EOVERFLOW
     xor eax, eax
     jmp .user_exit_return
 

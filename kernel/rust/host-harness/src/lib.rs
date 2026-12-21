@@ -104,6 +104,8 @@ pub mod utime;
 pub mod itimer;
 #[path = "../../src/syscall/futex.rs"]
 pub mod futex;
+#[path = "../../src/syscall/lseek.rs"]
+pub mod lseek;
 #[path = "../../src/syscall/sigaltstack.rs"]
 pub mod sigaltstack;
 #[path = "../../src/syscall/getrandom.rs"]
