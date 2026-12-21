@@ -10850,6 +10850,32 @@ class RustUserFdTableTests(unittest.TestCase):
         self.assertEqual(self.lowest_free((1 << 64) - 1), (1 << 64) - 1)
 
 
+    def test_lseek_shares_file_position_and_preserves_the_node_pointer(self):
+        seek = self.library.kernel_user_lseek
+        seek.argtypes = [ctypes.c_uint64, ctypes.c_int64, ctypes.c_uint64]
+        seek.restype = ctypes.c_int64
+        node = ctypes.create_string_buffer(64)
+        struct.pack_into("<I", node, 20, 100)  # EXT4_NODE.size
+        slot = 2 * 32
+        position = ctypes.c_uint64.from_buffer(self.ext4_files, slot)
+        pointer = ctypes.c_uint64.from_buffer(self.ext4_files, slot + 24)
+        position.value = 7
+        pointer.value = ctypes.addressof(node)
+        ctypes.c_uint32.from_buffer(self.ext4_files, slot + 12).value = 1
+        for fd in (20, 21):
+            self.store(fd, 0x08 | 2)
+            self.acquire(fd, 0x08 | 2)
+            self.addCleanup(self.release, fd)
+
+        self.assertEqual(seek(20, 5, 1), 12)  # SEEK_CUR
+        self.assertEqual(position.value, 12)
+        self.assertEqual(pointer.value, ctypes.addressof(node))
+        self.assertEqual(seek(21, -3, 2), 97)  # SEEK_END
+        self.assertEqual(seek(20, 0, 1), 97)
+        self.assertEqual(seek(21, -1, 0), -22)  # invalid SEEK_SET
+        self.assertEqual(position.value, 97)
+        self.assertEqual(pointer.value, ctypes.addressof(node))
+
     def test_resource_acquire_release_reclaims_only_last_reference(self):
         ext4_file_fd = 20
         ext4_file_state = 0x08 | 2
