@@ -537,7 +537,6 @@ endstruc
 %define LINUX_SYS_SYNC_FILE_RANGE 277
 %define LINUX_SYS_FALLOCATE    285
 %define LINUX_SYS_INIT_MODULE  175
-%define LINUX_SYS_REBOOT       169
 %define LINUX_SYS_MKNOD        133
 %define LINUX_SYS_MKNODAT      259
 %define LINUX_CAP_SYS_BOOT     22

@@ -117,7 +117,6 @@ EXTERN ext4_validate_fd_directory
 EXTERN kernel_init_parse_script
 EXTERN kernel_random_qword
 EXTERN kernel_user_fd_state
-EXTERN kernel_user_reboot
 EXTERN kernel_user_sync_file_range_compat
 EXTERN kernel_user_fsync_validate
 EXTERN kernel_user_syncfs_validate
@@ -9180,8 +9179,6 @@ kernel_user_exit_handler:
     je .sys_mknod
     cmp rax, LINUX_SYS_MKNODAT
     je .sys_mknodat
-    cmp rax, LINUX_SYS_REBOOT
-    je .sys_reboot
     cmp rax, LINUX_SYS_INIT_MODULE
     je .sys_init_module
     cmp rax, LINUX_SYS_FINIT_MODULE
@@ -9581,17 +9578,6 @@ kernel_user_exit_handler:
 .sys_mknod_ok:
     jmp rcx
 
-.sys_reboot:
-    call kernel_user_caps_load
-    mov rdi, rax
-    mov esi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov edx, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov ecx, [rbx + IRQ_FRAME_RDX_OFFSET]
-    lea r8, [rel kernel_user_cad_enabled]
-    call kernel_user_reboot
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
 
 .sys_init_module:
     ; M323: init_module(image, len, args): there is no module loader, so a
@@ -13416,7 +13402,9 @@ alignb 8
 
 ; System-wide state that outlives a process: the console terminal, the UTS
 ; and time-zone settings, the reboot policy and the ext4 snapshot status.
-kernel_user_cad_enabled: resb 1
+global kernel_user_cad_enabled
+kernel_user_cad_enabled:
+    resb 1
 global kernel_user_snapshot_dirty
 kernel_user_snapshot_dirty:
     resb 1 ; 0 clean, 1 unsupported, 2 file data only
