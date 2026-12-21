@@ -298,6 +298,10 @@ and alternate stack. User handler frames and job control are still missing.
 The sched_getaffinity PID/length validation, writable mask check and CPU-0
 mask output are Rust.
 
+The poll descriptor-array validation and readiness reporting for console,
+ext4, eventfd and pipe descriptors are Rust. The one-task model does not wait
+for poll timeouts.
+
 The single-node `mbind`, `set_mempolicy`, `get_mempolicy` and
 `set_mempolicy_home_node` calls validate ranges and node masks in Rust.
 Only the task policy persists. Pages stay on node zero.

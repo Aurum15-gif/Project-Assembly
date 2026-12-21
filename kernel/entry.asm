@@ -139,6 +139,7 @@ EXTERN kernel_user_nanosleep
 EXTERN kernel_user_clock_nanosleep
 EXTERN kernel_user_ioctl_readonly
 EXTERN kernel_user_sysinfo_write
+EXTERN kernel_user_poll
 EXTERN ext4_node_permission
 EXTERN ext4_mutation_permission
 EXTERN time_calibrate_tsc
@@ -13124,124 +13125,10 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_poll:
-    ; M250: poll(fds, nfds, timeout). stdout/stderr are always writable;
-    ; stdin never has input (no input device yet), so it is never ready and
-    ; the timeout is not waited out: nothing could arrive. fd > 2 gets
-    ; POLLNVAL, a negative fd is ignored. Returns the number of ready fds.
-    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
-    cmp r14, LINUX_POLL_MAX_FDS
-    jbe .sys_poll_count_ok
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
-    xor eax, eax
-    jmp .user_exit_return
-.sys_poll_count_ok:
-    test r14, r14
-    jz .sys_ret_zero
-    mov r13, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rdi, r13
-    lea rsi, [r14 * 8]
-    call kernel_user_range_writable
-    test eax, eax
-    jnz .sys_poll_scan
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
-    xor eax, eax
-    jmp .user_exit_return
-.sys_poll_scan:
-    xor r15d, r15d
-.sys_poll_next:
-    movsxd rax, dword [r13]
-    xor ecx, ecx
-    test rax, rax
-    js .sys_poll_store
-    ; M285: every open descriptor is the console: always writable, never
-    ; readable (no input device); a closed one is POLLNVAL.
-    mov rdi, rax
-    call kernel_user_fd_state
-    xor ecx, ecx
-    test eax, eax
-    jnz .sys_poll_open
-    mov ecx, LINUX_POLLNVAL
-    jmp .sys_poll_store
-.sys_poll_open:
-    and eax, LINUX_FD_TYPE_MASK
-    cmp eax, LINUX_FD_CONSOLE
-    je .sys_poll_std
-    ; M287: a pipe read end is readable with buffered bytes and reports
-    ; POLLHUP once no writer is left; a write end is writable with free
-    ; space and reports POLLERR once no reader is left.
-    test eax, LINUX_FD_EXT4_READ
-    jnz .sys_poll_ext4
-    test eax, LINUX_FD_EVENTFD
-    jnz .sys_poll_eventfd
-    test eax, LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
-    jnz .sys_poll_pipe
-    test eax, LINUX_FD_EXT4_DIR
-    jnz .sys_poll_ext4
-    jmp .sys_poll_store
-.sys_poll_ext4:
-    ; Cached ext4 files/directories are immediately readable/writable to poll.
-    movzx ecx, word [r13 + 4]
-    and ecx, LINUX_POLLIN | LINUX_POLLOUT
-    jmp .sys_poll_store
-.sys_poll_eventfd:
-    ; M288: an eventfd is readable with a non-zero counter and writable
-    ; while at least 1 can still be added.
-    and eax, LINUX_FD_PIPE_INDEX_MASK
-    shl eax, 4                          ; LINUX_EVENTFD_SIZE
-    lea r12, [rel kernel_user_eventfds]
-    add r12, rax
-    movzx ecx, word [r13 + 4]
-    and ecx, LINUX_POLLIN | LINUX_POLLOUT
-    mov rax, [r12 + LINUX_EVENTFD_COUNTER_OFFSET]
-    test rax, rax
-    jnz .sys_poll_eventfd_out
-    and ecx, ~LINUX_POLLIN
-.sys_poll_eventfd_out:
-    cmp rax, -2
-    jb .sys_poll_store
-    and ecx, ~LINUX_POLLOUT
-    jmp .sys_poll_store
-.sys_poll_pipe:
-    mov edx, eax
-    and eax, LINUX_FD_PIPE_INDEX_MASK
-    imul eax, eax, LINUX_PIPE_SIZE
-    lea r12, [rel kernel_user_pipes]
-    add r12, rax
-    movzx ecx, word [r13 + 4]
-    test edx, LINUX_FD_PIPE_READ
-    jz .sys_poll_pipe_write
-    and ecx, LINUX_POLLIN
-    cmp dword [r12 + LINUX_PIPE_COUNT_OFFSET], 0
-    jne .sys_poll_pipe_read_hup
-    xor ecx, ecx
-.sys_poll_pipe_read_hup:
-    cmp byte [r12 + LINUX_PIPE_WRITERS_OFFSET], 0
-    jne .sys_poll_store
-    or ecx, LINUX_POLLHUP
-    jmp .sys_poll_store
-.sys_poll_pipe_write:
-    and ecx, LINUX_POLLOUT
-    cmp dword [r12 + LINUX_PIPE_COUNT_OFFSET], LINUX_PIPE_CAPACITY
-    jb .sys_poll_pipe_write_err
-    xor ecx, ecx
-.sys_poll_pipe_write_err:
-    cmp byte [r12 + LINUX_PIPE_READERS_OFFSET], 0
-    jne .sys_poll_store
-    or ecx, LINUX_POLLERR
-    jmp .sys_poll_store
-.sys_poll_std:
-    movzx ecx, word [r13 + 4]
-    and ecx, LINUX_POLLOUT
-.sys_poll_store:
-    mov [r13 + 6], cx
-    test ecx, ecx
-    jz .sys_poll_advance
-    inc r15
-.sys_poll_advance:
-    add r13, 8
-    dec r14
-    jnz .sys_poll_next
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], r15
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    call kernel_user_poll
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
 

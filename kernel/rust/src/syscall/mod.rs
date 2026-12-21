@@ -56,3 +56,4 @@ pub mod sched_policy_query;
 pub mod sched_priority_range;
 pub mod membarrier;
 pub mod umask;
+pub mod poll;
