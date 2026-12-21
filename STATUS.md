@@ -273,6 +273,8 @@ The fadvise64 and readahead syscall dispatch, descriptor/type, advice,
 signed-offset and length validation are Rust; supported ext4 hints remain
 no-ops because the data is resident.
 
+The regular-file branch of read(2) runs in Rust: it validates the pinned open description and access mode, clips the writable user range at EOF, reads through the shared ext4 snapshot/disk view, advances the shared file offset, and stamps atime after positive reads.
+
 The getpriority selector checks, Linux nice-value translation and setpriority
 clamping are Rust.
 

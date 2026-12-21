@@ -122,6 +122,7 @@ EXTERN kernel_user_set_utsname
 EXTERN kernel_user_signal_handler
 EXTERN kernel_user_ioctl_readonly
 EXTERN kernel_user_poll
+EXTERN kernel_user_read_ext4_compat
 EXTERN ext4_node_permission
 EXTERN ext4_mutation_permission
 EXTERN time_calibrate_tsc
@@ -13053,47 +13054,9 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_read_ext4:
-    ; M479: read through the stable row, using the shared file offset.
-    ; Clean files use inode-backed I/O; dirty snapshots retain RAM data.
-    mov r14, [rbx + IRQ_FRAME_RDX_OFFSET]
-    and eax, LINUX_FD_PIPE_INDEX_MASK
-    imul eax, eax, LINUX_EXT4_FD_SIZE
-    lea r13, [rel kernel_user_ext4_files]
-    add r13, rax
-    cmp dword [r13 + LINUX_EXT4_FD_IN_USE], 1
-    jne .sys_ret_ebadf
-    mov eax, [r13 + LINUX_EXT4_FD_FLAGS]
-    and eax, 3
-    cmp eax, 1
-    je .sys_ret_ebadf
-    test r14, r14
-    jz .sys_ret_zero
-    mov rax, [r13 + LINUX_EXT4_FD_OFFSET]
-    mov rdx, [r13 + LINUX_EXT4_FD_NODE]
-    mov edx, [rdx + EXT4_NODE.size]
-    cmp rax, rdx
-    jae .sys_ret_zero
-    sub rdx, rax
-    cmp r14, rdx
-    cmova r14, rdx
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rsi, r14
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rdi, [r13 + LINUX_EXT4_FD_NODE]
-    mov rsi, [r13 + LINUX_EXT4_FD_OFFSET]
-    mov rdx, r14
-    mov rcx, [rbx + IRQ_FRAME_RSI_OFFSET]
-    call ext4_user_read_range
-    test rax, rax
-    js .sys_open_error
-    jz .sys_ret_zero
-    mov r14, rax
-    add [r13 + LINUX_EXT4_FD_OFFSET], r14
-    mov rdi, [r13 + LINUX_EXT4_FD_NODE]
-    call ext4_snapshot_touch_atime
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], r14
+    mov rdi, rbx
+    call kernel_user_read_ext4_compat
+    mov rax, [rbx + IRQ_FRAME_RAX_OFFSET]
     xor eax, eax
     jmp .user_exit_return
 

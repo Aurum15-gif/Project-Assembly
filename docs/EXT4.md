@@ -1576,8 +1576,10 @@ synchronization; no new durable transaction is introduced.
 
 ## M468 automatic access timestamps
 
-Positive-length regular-file read/pread64, getdents64 and readlink/readlinkat
-stamp atime on the shared inode row after successful data delivery. Partial
+Positive-length regular-file read(2), pread64, getdents64 and readlink/readlinkat
+stamp atime on the shared inode row after successful data delivery. `read(2)`
+clips the destination validation to the remaining bytes before EOF and advances
+the shared open-description offset only by bytes actually delivered. Partial
 successful directory enumeration stamps once. Preserve mtime, ctime, read
 positions and previous times without a clock. Zero-byte, EOF and failed
 operations do not stamp. Path lookup alone does not stamp symlinks.
