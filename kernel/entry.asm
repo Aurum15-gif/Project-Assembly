@@ -100,6 +100,7 @@ EXTERN kernel_user_fd_lowest_free
 EXTERN kernel_user_fd_acquire
 EXTERN kernel_user_fd_release
 EXTERN kernel_user_caps_load
+EXTERN kernel_user_ioprio_syscall
 EXTERN kernel_user_sched_rr_interval_validate
 EXTERN kernel_user_task_identity_read
 EXTERN ext4_node_permission
@@ -13466,50 +13467,16 @@ kernel_user_exit_handler:
     jmp .sys_ret_zero
 
 .sys_ioprio:
-    ; M293: ioprio_get/ioprio_set(which, who[, ioprio]). One priority for
-    ; the one process. which: PROCESS 1, PGRP 2, USER 3 (else -EINVAL); who:
-    ; 0 or the process (pid/pgid 1, uid 0), else -ESRCH. Classes: NONE 0 and
-    ; IDLE 3 take no data, BE 2 data 0-7; RT 1 needs privilege (-EPERM).
-    mov ecx, [rbx + IRQ_FRAME_RDI_OFFSET]
+    ; Keep ioprio argument validation and per-task state in Rust.
+    mov rdi, [rbx + IRQ_FRAME_RAX_OFFSET]
+    mov esi, [rbx + IRQ_FRAME_RDI_OFFSET]
     mov edx, [rbx + IRQ_FRAME_RSI_OFFSET]
-    lea r8d, [rcx - 1]
-    cmp r8d, 2
-    ja .sys_dup_einval
-    test edx, edx
-    jz .sys_ioprio_who_ok
-    cmp ecx, 3
-    je .sys_priority_esrch
-    cmp edx, 1
-    jne .sys_priority_esrch
-.sys_ioprio_who_ok:
-    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_IOPRIO_GET
-    jne .sys_ioprio_set
-    mov eax, [rel kernel_user_ioprio]
+    mov ecx, [rbx + IRQ_FRAME_RDX_OFFSET]
+    lea r8, [rel kernel_user_ioprio]
+    call kernel_user_ioprio_syscall
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
-.sys_ioprio_set:
-    mov eax, [rbx + IRQ_FRAME_RDX_OFFSET]
-    mov ecx, eax
-    shr ecx, 13
-    mov edx, eax
-    and edx, 0x1FFF
-    cmp ecx, 1
-    je .sys_getrlimit_eperm
-    cmp ecx, 3
-    ja .sys_dup_einval
-    cmp ecx, 2
-    jne .sys_ioprio_nodata
-    cmp edx, 7
-    ja .sys_dup_einval
-    jmp .sys_ioprio_store
-.sys_ioprio_nodata:
-    test edx, edx
-    jnz .sys_dup_einval
-.sys_ioprio_store:
-    mov [rel kernel_user_ioprio], eax
-    jmp .sys_ret_zero
-
 .sys_rr_interval:
     ; PID validation is shared with the Rust syscall implementation.
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]

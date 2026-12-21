@@ -26,6 +26,8 @@ pub mod process_reset;
 pub mod task_identity;
 #[path = "../../src/syscall/sched_rr_interval.rs"]
 pub mod sched_rr_interval;
+#[path = "../../src/syscall/ioprio.rs"]
+pub mod ioprio;
 
 #[allow(non_upper_case_globals)]
 #[no_mangle]

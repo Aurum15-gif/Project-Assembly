@@ -188,6 +188,9 @@ The zero-default Linux descriptor table, including state decoding, stores,
 lowest-free descriptor selection and reference-counted pipe, eventfd and ext4
 resource acquisition and release, is Rust.
 
+The Linux ioprio_get and ioprio_set argument validation and per-task priority
+state are Rust.
+
 The sched_rr_get_interval PID validation is Rust; the zero-length scheduler
 quantum remains a current-task result.
 
@@ -207,7 +210,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 20,445 |
+| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 20,412 |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 

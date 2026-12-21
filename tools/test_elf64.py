@@ -11263,5 +11263,60 @@ class RustSchedRrIntervalTests(unittest.TestCase):
                 self.assertEqual(self.validate_pid(pid), -3)
 
 
+class RustIoprioTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.ioprio = cls.library.kernel_user_ioprio_syscall
+        cls.ioprio.argtypes = [
+            ctypes.c_uint64,
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+            ctypes.POINTER(ctypes.c_uint32),
+        ]
+        cls.ioprio.restype = ctypes.c_int64
+
+    def setUp(self):
+        self.priority = ctypes.c_uint32(0)
+        self.priority_ptr = ctypes.byref(self.priority)
+
+    def call_ioprio(self, operation, which=1, who=0, value=0):
+        return self.ioprio(
+            operation, which, who, value, self.priority_ptr
+        )
+
+    def test_get_and_set_supported_priority_classes(self):
+        self.assertEqual(self.call_ioprio(252), 0)
+        for value in (0, 2 << 13, (2 << 13) | 7, 3 << 13):
+            with self.subTest(value=value):
+                self.assertEqual(self.call_ioprio(251, value=value), 0)
+                self.assertEqual(self.call_ioprio(252), value)
+                self.assertEqual(self.priority.value, value)
+
+    def test_rejects_real_time_and_malformed_priority_values(self):
+        for value, error in (
+            (1 << 13, -1),
+            (4 << 13, -22),
+            ((2 << 13) | 8, -22),
+            (1, -22),
+            ((3 << 13) | 1, -22),
+        ):
+            with self.subTest(value=value):
+                before = self.priority.value
+                self.assertEqual(self.call_ioprio(251, value=value), error)
+                self.assertEqual(self.priority.value, before)
+
+    def test_validates_selector_and_operation(self):
+        self.assertEqual(self.call_ioprio(252, which=0), -22)
+        self.assertEqual(self.call_ioprio(252, which=4), -22)
+        self.assertEqual(self.call_ioprio(252, which=1, who=2), -3)
+        self.assertEqual(self.call_ioprio(252, which=3, who=1), -3)
+        self.assertEqual(self.call_ioprio(999), -22)
+        self.assertEqual(self.ioprio(252, 1, 0, 0, None), -22)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
