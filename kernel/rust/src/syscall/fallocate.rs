@@ -237,27 +237,27 @@ mod tests {
     fn pipe_descriptor_errors_follow_linux_type_precedence() {
         assert_eq!(descriptor_index(0), Err(ERRNO_EBADF));
         assert_eq!(
-            pipe_descriptor_error(fd_table::FD_PIPE_READ),
+            descriptor_index(fd_table::FD_PIPE_READ),
             Err(ERRNO_EBADF)
         );
         assert_eq!(
-            pipe_descriptor_error(fd_table::FD_PIPE_WRITE),
+            descriptor_index(fd_table::FD_PIPE_WRITE),
             Err(ERRNO_ESPIPE)
         );
         assert_eq!(
-            pipe_descriptor_error(fd_table::FD_EVENTFD),
+            descriptor_index(fd_table::FD_EVENTFD),
             Err(ERRNO_ENODEV)
         );
         assert_eq!(
-            pipe_descriptor_error(u32::from(fd_table::FD_CONSOLE)),
+            descriptor_index(u32::from(fd_table::FD_CONSOLE)),
             Err(ERRNO_ENODEV)
         );
         assert_eq!(
-            pipe_descriptor_error(fd_table::FD_EXT4_DIR),
+            descriptor_index(fd_table::FD_EXT4_DIR),
             Err(ERRNO_ENODEV)
         );
         assert_eq!(
-            pipe_descriptor_error(fd_table::FD_EXT4_READ | 6),
+            descriptor_index(fd_table::FD_EXT4_READ | 6),
             Ok(6)
         );
     }
