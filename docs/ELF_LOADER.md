@@ -1,4 +1,4 @@
-# ELF64 static executable loading
+# ELF64 program loading
 
 ## M205 scope
 
@@ -85,16 +85,18 @@ the test process image. User-stack setup and CPL3 entry remain later work.
 
 ## Accepted image ABI
 
-- ELF class: ELF64, little-endian, current version. `EI_OSABI` is System V (0)
-  or, since M471, GNU (3), which static glibc sets on executables that use
-  IFUNC symbols, the pinned BusyBox among them. Linux ignores the byte.
-  `EI_ABIVERSION` must be 0.
-- Machine and type: x86-64 `ET_EXEC`; relocatable objects, shared objects,
-  dynamic executables, and other machine types are rejected.
+- ELF class: ELF64, little-endian, current version. `EI_OSABI` is System V
+  (0) or GNU (3); Linux ignores this byte. `EI_ABIVERSION` must be 0.
+- Machine and type: x86-64 `ET_EXEC` for static images or `ET_DYN` for a
+  position-independent main image or interpreter. Other machine types and
+  relocatable objects are rejected.
 - Header sizes must match the ELF64 ABI. The program-header table must be
   present in the supplied image, use the 56-byte ELF64 entry layout, and
   contain no more than 32 entries.
-- At most 16 `PT_LOAD` segments are retained in the fixed-size plan. Zero-file-size BSS-only load segments are valid when their nonzero memory extent is in range.
+- At most 16 `PT_LOAD` segments are retained in each fixed-size plan. The
+  combined main/interpreter plan must leave three slots for the process stack,
+  heap and mmap reserves. Zero-file-size BSS-only load segments are valid
+  when their nonzero memory extent is in range.
 - Every load segment must be readable, have a nonzero memory extent, and
   satisfy `p_filesz <= p_memsz`. File bytes and the entire virtual-memory
   extent must be in bounds and must not wrap.
@@ -102,17 +104,20 @@ the test process image. User-stack setup and CPL3 entry remain later work.
   `[0x10000, 0x0000800000000000)`. The entry point must lie inside an
   executable load segment.
 - Writable-executable segments are rejected. Load segments may not overlap;
-  the initial loader avoids ambiguous page-level permission merging.
+  the page planner also rejects distinct segments that round onto one page.
 - Alignment must be zero, one, or a power of two, with file offset and virtual
   address congruent modulo the alignment.
-- `PT_INTERP` and `PT_DYNAMIC` are not supported in this static-executable
-  loader. Since M469, `PT_TLS` is accepted and ignored, like `PT_NOTE`,
-  `PT_GNU_STACK`, `PT_GNU_RELRO` and `PT_GNU_PROPERTY`: it only describes the
-  thread-local template inside a load segment, and static libc installs the
-  thread pointer itself with `arch_prctl(ARCH_SET_FS)`. The embedded boot
-  fixture carries a `PT_TLS` header so every boot exercises this path. Other
-  non-loadable metadata headers are ignored after the global program-header
-  table has been validated.
+- A static `ET_EXEC` has no `PT_INTERP`. A dynamic main image must be
+  `ET_DYN` with `PT_INTERP` and `PT_DYNAMIC`; the resolved interpreter
+  must be a non-nested `ET_DYN` image with `PT_DYNAMIC`. A dynamic main
+  image without `PT_INTERP` is not started by this loader. The supported
+  relocation subset is symbol-free `R_X86_64_RELATIVE` in `RELA` tables.
+  Symbol lookup, `GLOB_DAT`, `JUMP_SLOT`, `IRELATIVE`, `RELR`, PLT
+  relocations and nested `PT_INTERP` are rejected. `PT_TLS`, `PT_NOTE`,
+  `PT_GNU_STACK`, `PT_GNU_RELRO` and `PT_GNU_PROPERTY` are accepted and
+  ignored; the thread pointer is configured separately with
+  `arch_prctl(ARCH_SET_FS)`. Other non-loadable metadata headers are ignored
+  after the global program-header table has been validated.
 
 ## Status contract
 
@@ -179,8 +184,9 @@ user CS/SS, saved RIP, saved RSP, exit value, and live process-root CR3.
 
 The interrupt handler does not acquire the shared page-table lock. It rewrites
 the frame to a CPL0 continuation; IRETQ first leaves interrupt context and
-returns to that continuation on the TSS RSP0 stack. The continuation then
-switches back to the kernel root through
+returns to that continuation on the TSS RSP0 stack. Rust restores a saved
+IA32_FS_BASE, truncates the exit status to Linux's low eight bits, and prepares
+the CPL0 CS/SS/RSP/RIP/RFLAGS frame. The continuation then switches back to the kernel root through
 `paging_root_set_switch_active_root`. That operation is restricted to one
 online BSP with no TLB-IPI sender, validates the registered active and inactive
 kernel-covered roots and both sealed PCID-0 lifecycle records, reloads CR3 with
@@ -248,62 +254,74 @@ before write. This is a fixture-only bootstrap ABI, not Linux `write`, not a
 general syscall table, and not a reusable user-output API. Stage 4 remains
 open until QEMU demonstrates the actual user output and exit on boot.
 
-## M470 starting `/init` from the ext4 snapshot
+## Starting `/init` from the ext4 snapshot
 
-Once the CPL3 smoke has exited, `kernel_run_init` starts `/init` from the
-ext4 snapshot as a new process, as Linux does for an initramfs. The path is
-resolved with `ext4_namespace_lookup`, following symbolic links and checking
-search permission on every directory. The final inode must be a regular file
-that root may execute (`ext4_node_permission` with the execute bit). An empty
+Once the CPL3 smoke has exited, the Rust `kernel_run_init` adapter starts
+`/init` from the ext4 snapshot as a new initial task. The path is resolved
+with `ext4_namespace_lookup`, following symbolic links and checking search
+permission on every directory. The final inode must be a regular file that
+root may execute (`ext4_node_permission` with the execute bit). An empty
 snapshot or a missing `/init` prints
 `Project Assembly: init: no /init in the ext4 snapshot; skipped` and boot
-continues as before. After `/init` exits, the kernel prints its status with
+continues as before. After the task exits, the kernel prints its status with
 `Project Assembly: init: /init exited with status (hex): `. Any failure
 prints `Project Assembly: init: /init could not be started; status (hex): `
-followed by `stage << 8 | status`, which the QEMU boot test treats as fatal:
+followed by the loader stage and errno, which the QEMU boot test treats as
+fatal.
+
+The compatibility entry in `kernel/entry.asm` is only a small ABI shim. Rust
+owns path lookup, script handling, static and dynamic image selection,
+backing materialization, relocation, stack construction, process-root
+mapping, sealing and entry. The shim preserves the previous EAX loader-status
+and EDX task-exit-status return convention.
 
 | Stage | Step | Status |
 | --- | --- | --- |
-| `0x100` | path lookup | Linux errno |
+| `0x100` | `/init` path lookup | Linux errno |
 | `0x200` | regular file with an execute bit | `EACCES` (13) |
-| `0xB00` | M472: the `#!` interpreter of a script `/init` | `ENOEXEC` (8) for a line without an interpreter or a nested script, the lookup errno, or `EACCES` |
+| `0xB00` | `#!` interpreter lookup and validation | `ENOEXEC` (8), lookup errno or `EACCES` |
 | `0x300` | unregister the smoke's retained root | paging status, `0xFF` when absent |
-| `0x400` | `kernel_elf64_build_plan` | `ELF64_STATUS_*` |
-| `0x500` | `kernel_elf64_append_process_reserves` | `ELF64_STATUS_*` |
-| `0x600` | `kernel_elf64_build_page_plan` | `ELF64_STATUS_*` |
-| `0x700` | `kernel_elf64_materialize_backing` | backing status |
-| `0x800` | `kernel_elf64_prepare_linux_stack` | `ELF64_STACK_STATUS_*` |
-| `0x900` | map and retain the new root | `ELF64_PROCESS_MAP_STATUS_*`, `0xFF` when not retained |
-| `0xA00` | seal the address space | paging status |
+| `0x400` | main image load-plan parse | `ELF64_STATUS_*` |
+| `0x420`-`0x450` | resolve, check, materialize and parse `PT_INTERP` | lookup errno, `EACCES` or `ELF64_STATUS_*` |
+| `0x470`-`0x482` | place interpreter, append reserves, build and combine page plans | `ELF64_STATUS_*` |
+| `0x484`-`0x485` | materialize combined backing and verify allocator/access generations | backing status or invalid-plan status |
+| `0x48C`-`0x48D` | apply relative relocations to main and interpreter | additive relocation status |
+| `0x486`-`0x488` | prepare Linux stack, map the combined root and seal it | stack, process-map or paging status |
+| `0x500`-`0x700` | static image reserves, page plan and backing | `ELF64_STATUS_*` or backing status |
+| `0x800`-`0xA00` | static stack, process-root mapping and seal | stack, process-map or paging status |
 
-The ELF image is the snapshot's contiguous, verified file bytes, so `/init`
-goes through the same build-plan, page-plan, backing, mapping, sealing and
-CPL3-entry path as the boot fixture. Before it starts,
-`kernel_user_process_reset` releases every descriptor the smoke left open and
-zeroes the per-process syscall state (`kernel_user_process_state_start` to
-`kernel_user_process_state_end`): descriptors 0-2 return to the console, the
-root directory becomes the working directory, signal dispositions return to
-their defaults and the credentials become root's. Global state such as the
-terminal settings, the host name and the snapshot persists.
+For ordinary loader stages, the reported status combines the stage with the
+low errno/status byte. Relative-relocation failures retain their additive
+diagnostic encoding so the failing relocation step remains distinguishable.
 
-### `#!` scripts (M472)
+Before starting `/init`, `kernel_user_process_reset` releases every
+descriptor the smoke left open and zeroes the per-process syscall state
+(`kernel_user_process_state_start` to `kernel_user_process_state_end`):
+descriptors 0-2 return to the console, the root directory becomes the working
+directory, signal dispositions return to their defaults and the credentials
+become root's. Global state such as the terminal settings, host name and
+snapshot persists.
 
-An `/init` that starts with `#!` is an interpreter script, parsed as Linux's
-`binfmt_script` parses it (`kernel_init_parse_script`). Its first 256 bytes,
-zero-padded, must hold the interpreter path, ended by a newline, a blank or a
-NUL, so the path is never truncated. The rest of the line after the path and
-its blanks, with trailing blanks removed, is one optional argument, which may
-contain blanks and may be cut at the buffer's end. The interpreter is looked
-up from the root like `/init` and must be a regular file that root may
-execute. It runs with argv `{interpreter, [argument], "/init"}`, and
-`AT_EXECFN` stays `"/init"`, as on Linux. The interpreter must be an ELF
-executable; Linux allows a few levels of nested scripts, but here a nested
-script is refused with `ENOEXEC`. `tools/elf64_model.py` mirrors the parsing
-in `parse_script_interpreter` and the argv in `script_argv`.
+### `#!` scripts
+
+An `/init` that starts with `#!` is parsed as Linux's `binfmt_script`
+format by `kernel_init_parse_script`. Its first 256 bytes, zero-padded,
+must hold the interpreter path, ended by a newline, a blank or a NUL, so the
+path is never truncated. The rest of the line after the path and its blanks,
+with trailing blanks removed, is one optional argument, which may contain
+blanks and may be cut at the buffer's end. The interpreter is looked up from
+the root like `/init` and must be a regular file that root may execute. It
+becomes the ELF image to load and runs with argv
+`{interpreter, [argument], "/init"}`; `AT_EXECFN` stays `"/init"`, as on
+Linux. The interpreter must be an ELF executable; nested scripts are refused
+with `ENOEXEC`. A script interpreter may itself be a dynamic ELF image with
+a supported `PT_INTERP`. `tools/elf64_model.py` mirrors the parsing in
+`parse_script_interpreter` and the argv in `script_argv`.
 
 The BusyBox test image's `/init` is a symbolic link to `/tests/busybox.sh`,
 whose `#!/bin/sh` line runs the test script under BusyBox `sh` with argv
-`{"/bin/sh", "/init"}`; `/bin/sh` is a symbolic link to `/bin/busybox`.
+`{"/bin/sh", "/init"}`; `/bin/sh` is a symbolic link to
+`/bin/busybox`.
 
 ### Process layout
 
@@ -370,35 +388,46 @@ boundary, the `"x86_64"` `AT_PLATFORM` string and the 16 `AT_RANDOM` bytes.
 RSP is `(random - (argc + envc + 3 + 38) * 8) & -16`, where argc, the argv
 pointers, NULL, the envp pointers, NULL and 19 auxv pairs start. The auxv
 order is `AT_HWCAP` (CPUID.1:EDX), `AT_PAGESZ`, `AT_CLKTCK` (100), `AT_PHDR`,
-`AT_PHENT`, `AT_PHNUM`, `AT_BASE` (`ELF64_EXEC_ARGS.interp_base`, zero for the current static caller), `AT_FLAGS` (0), `AT_ENTRY`, `AT_UID`,
-`AT_EUID`, `AT_GID`, `AT_EGID`, `AT_SECURE` (0), `AT_RANDOM`, `AT_HWCAP2` (0),
-`AT_EXECFN`, `AT_PLATFORM` and `AT_NULL`. `AT_PHDR` comes from
+`AT_PHENT`, `AT_PHNUM`, `AT_BASE` (`ELF64_EXEC_ARGS.interp_base`, zero
+for static images and the interpreter load bias for dynamic images),
+`AT_FLAGS` (0), `AT_ENTRY`, `AT_UID`, `AT_EUID`, `AT_GID`, `AT_EGID`,
+`AT_SECURE` (0), `AT_RANDOM`, `AT_HWCAP2` (0), `AT_EXECFN`,
+`AT_PLATFORM` and `AT_NULL`. `AT_PHDR` comes from
 `kernel_elf64_phdr_address`: the image `PT_LOAD` whose file bytes hold the
 whole program-header table, or 0 when none does. `AT_RANDOM` uses RDRAND when
 the CPU has it and a TSC mix otherwise. At most 64 argv and 64 envp strings
 are accepted, their bytes including NULs must fit in 64 KiB, and at least one
 free page must remain below RSP. The strings, platform, random bytes and
 table are written only through the verified direct-map alias of the stack
-backing, under the global paging lock. M598 certified the original linked
-zero-store instruction as a prerequisite. M599 replaces it with a two-MOV
-load/store sequence that reads `ELF64_EXEC_ARGS.interp_base` and writes the
-value to `AT_BASE`. The post-link artifact verifier binds the exact instruction
-window to its certificate, and the Lean theorem proves the abstract
-read-then-write effect. The current static caller leaves the BSS-backed field
-zero. Argument-field readability, stack mapping, instruction reachability and
-CPU instruction semantics remain explicit assumptions. M600 adds a bounded PT_INTERP path-copy helper. M601 resolves that absolute
-path through the live ext4 namespace, including symlink following and demand
-directory discovery. The target must be an executable regular file; its
-verified row is materialized and its ELF image is parsed into a separate load
-plan. The target must be ET_DYN with PT_DYNAMIC, must not request a nested
-PT_INTERP, and the combined main/interpreter PT_LOAD count must leave room for
-the three process reserves. The linked pair predicate is certified and
-mutation-checked. QEMU covers a missing target, a static target, a non-executable target and a
-valid non-nested dynamic linker. A valid target deliberately stops before disjoint
-rebasing, backing allocation, page-table mapping, entry or AT_BASE publication.
+backing, under the global paging lock. The entry-stack artifact check binds
+its `AT_BASE` load/store sequence to the expected instruction window and
+checks its read-then-write effect. The static caller leaves the BSS-backed
+field zero; the dynamic path writes the validated interpreter load bias.
+Argument-field readability, stack mapping, instruction reachability and CPU
+instruction semantics remain explicit assumptions.
+
+For a dynamic main image, the absolute `PT_INTERP` path is resolved through
+the live ext4 namespace, including symlink following and demand directory
+discovery. The target must be an executable regular file; its verified row is
+materialized and its ELF image is parsed into a separate load plan. The target
+must be `ET_DYN` with `PT_DYNAMIC`, must not request a nested `PT_INTERP`,
+and the combined main/interpreter `PT_LOAD` count must leave room for the
+three process reserves. The interpreter is placed in a disjoint aligned user
+range. Both images are materialized into one combined backing plan, checked
+against the allocator generation and access registry, and processed for the
+supported symbol-free `R_X86_64_RELATIVE` relocations before stack creation.
+The main image and interpreter are then mapped into one inactive process root;
+the root is rewalked, sealed and entered at the interpreter entry. The stack's
+`AT_ENTRY` remains the main executable entry and `AT_BASE` is the interpreter
+load bias. QEMU covers missing, static and non-executable interpreter targets,
+a valid dynamic interpreter that checks `AT_BASE`, `AT_ENTRY`, relocated
+words and process identity, and rejection of unsupported PLT relocation
+metadata.
 
 `/init` receives argv `{"/init"}`, envp `{"HOME=/", "TERM=linux"}` and
-`AT_EXECFN` `"/init"`. `tools/elf64_model.py` mirrors the reserves
+`AT_EXECFN` `"/init"`. A script receives argv
+`{interpreter, [argument], "/init"}`, while `AT_EXECFN` remains
+`"/init"`. `tools/elf64_model.py` mirrors the reserves
 (`append_process_reserves`), `AT_PHDR` (`phdr_address`), the stack builder
 (`build_linux_initial_stack`) and the syscall state of a started process
 (`process_syscall_state`). `tools/qemu_init_test.py` (`make qemu-init-test`,
@@ -407,16 +436,17 @@ also run by CI's boot step) stores the probe executable built from
 `brk`, `mmap`, `munmap`, `arch_prctl(ARCH_SET_FS)`, `RLIMIT_STACK` and
 `getpid` from CPL3 and exits with status 6 + argc, 7 as `/init`. A second boot
 stores it without execute permission and requires failure status `0x20D`.
-Since M472 a third boot makes `/init` the script `#!/init-link -x  y`, where
+A script boot makes `/init` the script `#!/init-link -x  y`, where
 `/init-link` is a symbolic link to the probe; the probe checks argv
-`{"/init-link", "-x  y", "/init"}` and exits with status 9. A fourth names a
-missing interpreter and requires failure status `0xB02`.
+`{"/init-link", "-x  y", "/init"}` and exits with status 9. Another boot
+names a missing script interpreter and requires failure status `0xB02`.
 
 Limits: there is one process at a time. Whether `/init` exits or fails,
-startup continues to the ready state; nothing reaps it or starts it again. The smoke's root is
-unregistered, but its frames and page tables are not reclaimed, a bounded
-one-time leak. Nested `#!` interpreters, dynamic interpreter mapping and entry,
-the vDSO (`AT_SYSINFO_EHDR`) and `AT_MINSIGSTKSZ` are not supported yet.
+startup continues to the ready state; nothing reaps it or starts it again.
+The smoke's root is unregistered, but its frames and page tables are not
+reclaimed, a bounded one-time leak. Nested `#!` interpreters, symbol-based
+dynamic relocations, the vDSO (`AT_SYSINFO_EHDR`) and `AT_MINSIGSTKSZ`
+are not supported yet.
 
 ## Remaining Stage 4 acceptance and later loader work
 
@@ -438,51 +468,36 @@ steady-state click-to-photon or audio latency is added by this validation
 milestone.
 
 
-## M602 disjoint interpreter placement
+## Dynamic interpreter placement and process entry
 
-The resolved, non-nested ET_DYN interpreter is rebased into the fixed
+A non-nested `ET_DYN` interpreter is placed into the fixed
 `ELF64_INTERP_LOAD_BASE` arena at `0x0000001000000000`. The arena is aligned
 to the maximum supported PT_LOAD alignment (1 GiB). Before changing the
 interpreter plan, the kernel checks that the page-rounded main-image end plus
 the fixed 256-page brk heap ends below this arena. It then checks that the
-rebased interpreter entry, PT_DYNAMIC extent and every PT_LOAD remain in
-canonical user space and that the highest page-rounded interpreter extent
+rebased interpreter entry, `PT_DYNAMIC` extent and every `PT_LOAD` remain
+in canonical user space and that the highest page-rounded interpreter extent
 ends below the process mmap arena. This establishes disjoint main-image,
-heap, interpreter, mmap and stack ranges without guessing page-permission
-merges. The interpreter's own page planner then rejects any internal
-same-page PT_LOAD overlap.
-
-The M602 synthetic PT_INTERP QEMU init case parses a separate interpreter ELF
-file, performs this placement, and builds its page plan. It deliberately stops before physical
-backing allocation, page-table mapping, relocations, interpreter entry or
-nonzero AT_BASE publication. Serial status `0x473` means placement and page
-planning succeeded; it is not a Debian login-shell pass.
-
-
-## M603 combined main/interpreter page plan
+heap, interpreter, mmap and stack ranges. The interpreter page planner also
+rejects internal same-page `PT_LOAD` overlap.
 
 `kernel_elf64_combine_page_plans(main, interpreter, output)` validates two
-individually valid page plans, checks every main/interpreter page range for
-canonical bounds and cross-image overlap, and emits one bounded plan. The
-output preserves the main executable's entry point and concatenates the main
-descriptors before the interpreter descriptors. Its image-size field is the
-maximum of the two source image sizes; file offsets remain relative to their
-own source image and must not yet be passed to the single-source backing
-routine. M604 adds an explicit source index to every page descriptor and a
-bounded two-entry source table. The multi-image materializer allocates all
-segment extents under one allocator mutation lock, rebuilds the page-access
-registry once at the resulting generation, resolves and registers each direct
-alias, zeroes every extent, then copies from the descriptor's exact source
-image. It checks each source's own image bound, byte-for-byte copied contents,
-BSS suffix, pre-segment prefix and trailing page padding. The combined backing
-plan therefore preserves the one-to-one descriptor order for the subsequent
-mapper. The dynamic-init path reaches status `0x484` after successful backing
-materialization; it still stops before process-root mapping.
+page plans, checks every range for canonical bounds and cross-image overlap,
+and emits one bounded plan. It preserves the main executable's entry point
+and concatenates main descriptors before interpreter descriptors. Each
+descriptor carries its source-image index, so file offsets remain relative
+to the correct image. The multi-image materializer allocates all segment
+extents under one allocator mutation lock, rebuilds the page-access registry
+once at the resulting generation, resolves and registers each direct alias,
+zeroes every extent, then copies from that descriptor's exact source image.
+It checks each source's own image bound, copied file contents, BSS suffix,
+pre-segment prefix and trailing page padding.
 
-The dynamic-init path now appends the main image's fixed heap, stack and mmap
-reserves, builds the main page plan, and combines it with the placed
-interpreter page plan. The synthetic linked QEMU fixture also verifies the
-combined segment/page totals, main entry preservation and rejection of a
-cross-image page collision. Status `0x483` records the earlier combined-planning boundary. M604 advances
-the real dynamic-init path through physical backing allocation/population and
-reports `0x484` only after that succeeds. No process root is mapped.
+The dynamic-init path validates the completed backing plan against the page
+plan and current allocator/access generations. It applies the supported
+symbol-free `R_X86_64_RELATIVE` relocations to both images through the
+verified aliases, prepares the main image's Linux stack, maps both images
+and the process reserves into one inactive root, rewalks and seals that root,
+then enters the interpreter. The stack's `AT_ENTRY` remains the main image
+entry while `AT_BASE` contains the interpreter load bias. The synthetic
+QEMU test exercises this complete path; it is not a Debian login-shell pass.

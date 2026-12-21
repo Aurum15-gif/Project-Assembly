@@ -855,71 +855,81 @@ for name in (
 ):
     if f"call {name}" in KERNEL:
         raise AssertionError(f"Unrelated address-space lifecycle mutation must remain disconnected from startup: {name}")
-# Stage 4 (M211) retains the smoke root; M470 seals the static /init root;
-# M605 additionally seals the combined main/interpreter root after its initial
-# stack is prepared and both images plus process reserves are mapped.
-if KERNEL.count("call paging_space_seal_for_activation") != 3:
-    raise AssertionError("Startup must seal the M211 smoke, M470 /init and M605 combined dynamic-image roots")
+# The initial process-root smoke remains the one NASM-owned startup seal.
+# The /init loader is Rust-owned and shares one map/stack/seal helper between
+# static and dynamic images, so its two execution paths are checked in Rust.
+if KERNEL.count("call paging_space_seal_for_activation") != 1:
+    raise AssertionError("Only the initial smoke-root seal should remain in NASM")
 _seal = KERNEL.index("call paging_space_seal_for_activation")
-if "; M211: seal the retained process ledger" not in KERNEL[max(0, _seal - 800):_seal]:
-    raise AssertionError("The first startup seal must be the M211 ELF process-root seal")
+if "; Seal the retained process ledger only after both user and supervisor" not in KERNEL[max(0, _seal - 800):_seal]:
+    raise AssertionError("The initial process-root ledger must be rewalked before sealing")
 if KERNEL.index("serial_kernel_elf64_process_map_ready") > _seal:
     raise AssertionError("The ELF process root must be mapped and rewalked before it is sealed")
-_init_body_start = KERNEL.index("kernel_run_init:")
-_init_body_end = KERNEL.index(".init_absent:", _init_body_start)
-_init_body = KERNEL[_init_body_start:_init_body_end]
-_init_seals = []
-_cursor = 0
-while True:
-    _position = _init_body.find("call paging_space_seal_for_activation", _cursor)
-    if _position < 0:
-        break
-    _init_seals.append(_position)
-    _cursor = _position + 1
-_init_maps = []
-_cursor = 0
-while True:
-    _position = _init_body.find("call kernel_elf64_map_backing_smoke", _cursor)
-    if _position < 0:
-        break
-    _init_maps.append(_position)
-    _cursor = _position + 1
-if len(_init_seals) != 2 or len(_init_maps) != 2 or not (
-    _init_maps[0] < _init_seals[0] < _init_maps[1] < _init_seals[1]
-):
-    raise AssertionError("Static and dynamic /init roots must each be mapped before their own seal")
-_m605_start = _init_body.index("; M605: construct the main executable's Linux entry stack")
-_m605_end = _init_body.index(".init_stack_invalid:", _m605_start)
-_m605_body = _init_body[_m605_start:_m605_end]
-for _token in (
-    ".dynamic_interp_base_zero_instruction:",
-    "call kernel_elf64_prepare_linux_stack",
-    "call kernel_elf64_map_backing_smoke",
-    "call paging_space_seal_for_activation",
-):
-    if _token not in _m605_body:
-        raise AssertionError(f"M605 dynamic process-root sequence is incomplete: {_token}")
-if not (
-    _m605_body.index(".dynamic_interp_base_zero_instruction:")
-    < _m605_body.index("call kernel_elf64_prepare_linux_stack")
-    < _m605_body.index("call kernel_elf64_map_backing_smoke")
-    < _m605_body.index("call paging_space_seal_for_activation")
-):
-    raise AssertionError("M605 must keep AT_BASE zero, prepare the main stack, map the combined root and then seal it")
+_init_shim_start = KERNEL.index("kernel_run_init:")
+_init_shim_end = KERNEL.index("\n    ret\n", _init_shim_start)
+_init_shim = KERNEL[_init_shim_start:_init_shim_end]
+for _token in ("call kernel_elf64_run_init_packed", "mov rdx, rax", "shr rdx, 32"):
+    if _token not in _init_shim:
+        raise AssertionError(f"kernel_run_init ABI shim is missing {_token}")
 
+INIT_RUST = (ROOT / "kernel/rust/src/elf64/init/kernel.rs").read_text(encoding="utf-8")
+_init_entry_start = INIT_RUST.index('pub extern "sysv64" fn kernel_elf64_run_init_packed')
+_init_entry = INIT_RUST[_init_entry_start:]
+_prepare_start = INIT_RUST.index("fn prepare_and_enter(")
+_prepare_end = INIT_RUST.index("#[no_mangle]", _prepare_start)
+_prepare_body = INIT_RUST[_prepare_start:_prepare_end]
+for _token in (
+    "kernel_elf64_prepare_linux_stack",
+    "kernel_elf64_map_backing_smoke",
+    "seal_root()",
+    "set_process_globals(layout)",
+    "kernel_enter_user_smoke",
+):
+    if _token not in _prepare_body:
+        raise AssertionError(f"Rust /init map/stack/seal helper is missing {_token}")
+if not (
+    _prepare_body.index("kernel_elf64_prepare_linux_stack")
+    < _prepare_body.index("kernel_elf64_map_backing_smoke")
+    < _prepare_body.index("seal_root()")
+    < _prepare_body.index("set_process_globals(layout)")
+    < _prepare_body.index("kernel_enter_user_smoke")
+):
+    raise AssertionError("Rust /init must prepare its stack, map, seal and publish layout before entry")
+if _init_entry.count("prepare_and_enter(") != 2:
+    raise AssertionError("Static and dynamic /init images must both use the shared Rust map/stack/seal helper")
+_dynamic_start = _init_entry.index("if main_plan.image_type==ET_DYN&&main_plan.interpreter_size!=0")
+_dynamic_end = _init_entry.index("if main_plan.image_type!=ET_EXEC", _dynamic_start)
+_dynamic_body = _init_entry[_dynamic_start:_dynamic_end]
 _reloc_calls = []
 _cursor = 0
 while True:
-    _position = _init_body.find("call kernel_elf64_apply_relative_relocations", _cursor)
+    _position = _dynamic_body.find("kernel_elf64_apply_relative_relocations(", _cursor)
     if _position < 0:
         break
     _reloc_calls.append(_position)
     _cursor = _position + 1
 if len(_reloc_calls) != 2 or not (
-    _reloc_calls[0] < _reloc_calls[1] < _m605_start
+    _reloc_calls[0] < _reloc_calls[1] < _dynamic_body.index("prepare_and_enter(")
 ):
-    raise AssertionError("M606 must relocate main and interpreter backing before stack construction")
-
+    raise AssertionError("Dynamic /init must relocate both images before stack construction and mapping")
+for _token in ("DYN_ALIGNMENT", "kernel_elf64_combined_page_plan", "kernel_elf64_combined_backing_plan",
+               "0x486", "0x487", "0x488"):
+    if _token not in _dynamic_body:
+        raise AssertionError(f"Dynamic /init path is missing {_token}")
+_interp_page = _dynamic_body.index("kernel_elf64_build_page_plan(interp_plan_addr")
+_reserves = _dynamic_body.index("kernel_elf64_append_process_reserves")
+_main_page = _dynamic_body.index("kernel_elf64_build_page_plan(main_plan_addr")
+_combine = _dynamic_body.index("kernel_elf64_combine_page_plans")
+if not (_interp_page < _reserves < _main_page < _combine):
+    raise AssertionError("Dynamic /init must plan the interpreter first, then append main process reserves, plan the main image and combine both")
+_static_start = _init_entry.index("if main_plan.image_type!=ET_EXEC")
+_static_body = _init_entry[_static_start:]
+if not (
+    _static_body.index("kernel_elf64_append_process_reserves")
+    < _static_body.index("kernel_elf64_build_page_plan")
+    < _static_body.index("kernel_elf64_materialize_backing")
+):
+    raise AssertionError("Static /init must append reserves before page planning and materialize only after planning")
 ap_startup_resource_mapping = KERNEL.split("; M204 maps and zero-initializes every retained AP", 1)[1].split(".ap_startup_map_gate:", 1)[0]
 for token in (
     "ap_startup_resource_slot_count",
@@ -976,17 +986,32 @@ if ("call apic_send_startup_sequence" not in KERNEL or
     raise AssertionError("M194 SIPI launch and AP-side ARRIVED validation are not connected to startup")
 if "call apic_send_sipi_sequence" in KERNEL or KERNEL.count("call apic_send_startup_sequence") != 1:
     raise AssertionError("M194 must use exactly one validated bounded SIPI sender call")
-if "call ap_trampoline_validate_local_cache" not in KERNEL:
-    raise AssertionError("M196 AP-local cache qualification is not connected to the AP entry")
 ap_entry = KERNEL.split("ap_entry:", 1)[1].split("ap_entry_end:", 1)[0]
-if (ap_entry.count("call ap_trampoline_validate_local_cache") != 1 or
-        "AP_TRAMPOLINE_CPU_LOCAL_CACHE_READY" not in ap_entry or
-        "AP_TRAMPOLINE_CPU_LOCAL_CACHE_FAILED" not in ap_entry):
-    raise AssertionError("M196 AP entry must fail closed unless local cache qualification succeeds")
-if not (ap_entry.index("call arch_init_ap_descriptors") <
-        ap_entry.index("call ap_trampoline_validate_local_cache") <
-        ap_entry.index("AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED")):
-    raise AssertionError("M196 AP descriptors and local cache qualification must precede ARRIVED")
+if ap_entry.strip() != "jmp kernel_ap_entry_rust":
+    raise AssertionError("AP long-mode landing must be a narrow Rust handoff shim")
+AP_ENTRY = (ROOT / "kernel/rust/src/cpu/ap_entry.rs").read_text(encoding="utf-8")
+AP_ENTRY_KERNEL = (ROOT / "kernel/rust/src/cpu/ap_entry/kernel.rs").read_text(encoding="utf-8")
+for _token in ("arch_init_ap_descriptors", "ap_trampoline_validate_local_cache",
+               "kernel_scheduler_ap_init", "AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED",
+               "CACHE_STATE_READY", "CACHE_STATE_FAILED"):
+    if _token not in AP_ENTRY + AP_ENTRY_KERNEL:
+        raise AssertionError(f"Rust AP entry sequence is missing {_token}")
+_cache_ready_store = "ptr::write_volatile(ptr::addr_of_mut!((*record).cache_state),AP_TRAMPOLINE_CPU_LOCAL_CACHE_STATE_READY)"
+_arrived_store = "ptr::write_volatile(ptr::addr_of_mut!((*record).state),AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED)"
+_cache_failed_store = "ptr::write_volatile(ptr::addr_of_mut!((*record).cache_state),AP_TRAMPOLINE_CPU_LOCAL_CACHE_STATE_FAILED)"
+_cache_stage_read = "ptr::read_volatile(address_of!(ap_startup_local_cache_stage)"
+if not (AP_ENTRY_KERNEL.index("arch_init_ap_descriptors(cpu_local,stack_top)")
+        < AP_ENTRY_KERNEL.index("ap_trampoline_validate_local_cache(context)")
+        < AP_ENTRY_KERNEL.index(_cache_ready_store)
+        < AP_ENTRY_KERNEL.index("kernel_scheduler_ap_init(cpu_local)")
+        < AP_ENTRY_KERNEL.index(_arrived_store)
+        < AP_ENTRY_KERNEL.index('"iretq')):
+    raise AssertionError("Rust AP descriptor/cache/scheduler/ARRIVED/IRETQ ordering is invalid")
+if not (AP_ENTRY_KERNEL.index(_cache_stage_read)
+        < AP_ENTRY_KERNEL.index(_cache_failed_store)):
+    raise AssertionError("Rust AP cache failure must publish the validator diagnostic before marking the cache gate failed")
+if "global ap_startup_local_cache_context" not in KERNEL:
+    raise AssertionError("AP cache context is not exported for the Rust qualifier")
 if "AP passed local cache qualification and published ARRIVED" not in KERNEL:
     raise AssertionError("M196 AP cache qualification serial gate is missing")
 for earlier, later in (
@@ -1145,15 +1170,20 @@ if not (_isolation.count("cmp eax, PAGING_ERROR_NOT_PRESENT") == 2
     raise AssertionError("M181 must prove the firmware root page and null page are absent from the kernel root")
 
 
-# M217: a CPL0 IRETQ target must not reuse the user SS (RPL3): #GP(0x18).
-_exit = KERNEL.split("kernel_user_exit_handler:", 1)[1].split(".user_exit_invalid:", 1)[0]
+# User exit preparation is Rust; the assembly boundary supplies the linked
+# kernel-root trampoline and preserves the checked invalid-frame return path.
+_exit = KERNEL.split(".sys_exit:", 1)[1].split(".user_exit_return:", 1)[0]
+if "call kernel_user_process_exit_prepare" not in _exit:
+    raise AssertionError("User exit must delegate FS restoration and IRET frame preparation to Rust")
+_PROCESS_RESET_RUST = (ROOT / "kernel/rust/src/syscall/process_reset.rs").read_text()
 for _token in (
-    "mov qword [rbx + IRQ_FRAME_CS_OFFSET], BSP_KERNEL_CS_SELECTOR",
-    "mov qword [rbx + IRQ_FRAME_SS_OFFSET], BSP_KERNEL_DS_SELECTOR",
-    "mov [rbx + IRQ_FRAME_RSP_OFFSET], rax",
+    "frame.cs = KERNEL_CS_SELECTOR",
+    "frame.ss = KERNEL_DS_SELECTOR",
+    "frame.rflags = 2",
+    "core::mem::size_of::<IrqFrame>()",
 ):
-    if _token not in _exit:
-        raise AssertionError(f"User exit must return to a CPL0 code and stack frame: {_token}")
+    if _token not in _PROCESS_RESET_RUST:
+        raise AssertionError(f"Rust user-exit frame preparation is missing {_token}")
 
 # M218: NVMe discovery is read-only and requires a 64-bit memory BAR0.
 # NVMe discovery is Rust (kernel/rust/src/bus/pci.rs, M646).

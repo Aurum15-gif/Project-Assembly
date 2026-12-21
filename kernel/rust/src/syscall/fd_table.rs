@@ -6,6 +6,8 @@
 
 pub const NOFILE_LIMIT: usize = 1024;
 pub const FD_CONSOLE: u8 = 1;
+/// A handle to the only process in the current bootstrap task model.
+pub const FD_PIDFD: u32 = 0x02;
 
 /// Byte storage with an alignment suitable for descriptor resource u32 fields.
 #[repr(align(16))]
@@ -25,6 +27,7 @@ pub const EXT4_FD_IN_USE_OFFSET: usize = 12;
 
 pub const PIPE_COUNT: usize = 8;
 pub const PIPE_SIZE: usize = 4112;
+pub const PIPE_COUNT_OFFSET: usize = 4100;
 pub const PIPE_READERS_OFFSET: usize = 4104;
 pub const PIPE_WRITERS_OFFSET: usize = 4105;
 pub const PIPE_IN_USE_OFFSET: usize = 4107;
@@ -231,6 +234,29 @@ unsafe fn write_u32(base: *mut u8, offset: usize, value: u32) {
 unsafe fn read_u8(base: *mut u8, offset: usize) -> u8 {
     // SAFETY: the caller passes a byte inside one of the fixed-size resource arrays.
     unsafe { core::ptr::read_volatile(base.add(offset)) }
+}
+
+/// Read the buffered-byte count for an open pipe descriptor.
+pub fn pipe_buffered_count(state: u32) -> Option<u32> {
+    if state & (FD_PIPE_READ | FD_PIPE_WRITE) == 0 {
+        return None;
+    }
+    let index = (state & FD_PIPE_INDEX_MASK) as usize;
+    if index >= PIPE_COUNT {
+        return None;
+    }
+    let base_offset = index.checked_mul(PIPE_SIZE)?;
+    let count_offset = base_offset.checked_add(PIPE_COUNT_OFFSET)?;
+    let in_use_offset = base_offset.checked_add(PIPE_IN_USE_OFFSET)?;
+    // SAFETY: the masked slot index and fixed offsets stay inside the bounded
+    // pipe table; the volatile reads observe the current resource state.
+    unsafe {
+        let base = pipes_pointer();
+        if read_u8(base, in_use_offset) != 1 {
+            return None;
+        }
+        Some(read_u32(base, count_offset))
+    }
 }
 
 #[inline]
@@ -783,6 +809,7 @@ mod tests {
             write_u8(eventfds, 5 * EVENTFD_SIZE + EVENTFD_IN_USE_OFFSET, 1);
             let pipes = core::ptr::addr_of_mut!(kernel_user_pipes.0).cast::<u8>();
             write_u8(pipes, 6 * PIPE_SIZE + PIPE_IN_USE_OFFSET, 1);
+            write_u32(pipes, 6 * PIPE_SIZE + PIPE_COUNT_OFFSET, 29);
         }
         kernel_user_fd_store_impl(23, FD_EVENTFD | 5);
         kernel_user_fd_acquire_impl(23, FD_EVENTFD | 5);
@@ -803,6 +830,24 @@ mod tests {
             assert_eq!(read_u8(pipes, 6 * PIPE_SIZE + PIPE_WRITERS_OFFSET), 1);
             assert_eq!(read_u8(pipes, 6 * PIPE_SIZE + PIPE_IN_USE_OFFSET), 1);
         }
+        assert_eq!(pipe_buffered_count(FD_PIPE_READ | 6), Some(29));
+        assert_eq!(pipe_buffered_count(FD_PIPE_WRITE | 6), Some(29));
+        let mut ioctl_frame = super::super::IrqFrame::default();
+        ioctl_frame.rsi = 0x541b;
+        let mut ioctl_output = [0u8; 4];
+        ioctl_frame.rdx = ioctl_output.as_mut_ptr() as u64;
+        let mut console_state = super::super::ioctl_readonly::ConsoleIoctlState::default();
+        assert_eq!(
+            super::super::ioctl_readonly::dispatch_with_validators(
+                &ioctl_frame,
+                FD_PIPE_READ | 6,
+                &mut console_state,
+                |_, _| false,
+                |address, length| address == ioctl_output.as_mut_ptr() as u64 && length == 4,
+            ),
+            0
+        );
+        assert_eq!(u32::from_ne_bytes(ioctl_output), 29);
         kernel_user_fd_release_impl(24);
         unsafe {
             let pipes = core::ptr::addr_of_mut!(kernel_user_pipes.0).cast::<u8>();
@@ -817,6 +862,7 @@ mod tests {
             assert_eq!(read_u8(pipes, 6 * PIPE_SIZE + PIPE_WRITERS_OFFSET), 0);
             assert_eq!(read_u8(pipes, 6 * PIPE_SIZE + PIPE_IN_USE_OFFSET), 0);
         }
+        assert_eq!(pipe_buffered_count(FD_PIPE_READ | 6), None);
 
         // F_GETFL/F_SETFL cover console, shared ext4 rows, eventfd and each
         // independent pipe end. Only O_NONBLOCK changes for mutable resources.

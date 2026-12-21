@@ -1,0 +1,27 @@
+name: Prune verified redundant branches
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+  prune:
+    name: Delete only proven redundant refs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Verify cleanup safeguards
+        run: python3 tools/test_prune_redundant_branches.py
+      - name: Prune redundant branches
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 tools/prune_redundant_branches.py

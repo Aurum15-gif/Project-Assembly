@@ -20,6 +20,8 @@ pub static mut kernel_init_script: [u8; script::BINPRM_BUF_SIZE] = [0; script::B
 
 #[path = "../../src/irq_frame.rs"]
 pub mod irq_frame;
+#[path = "../../src/cpu/ap_entry.rs"]
+pub mod cpu_ap_entry;
 pub use irq_frame::IrqFrame;
 
 #[path = "../../src/syscall/brk.rs"]
@@ -32,6 +34,14 @@ pub mod mempolicy;
 pub mod numa_pages;
 #[path = "../../src/syscall/fd_table.rs"]
 pub mod fd_table;
+#[path = "../../src/syscall/pipe_io.rs"]
+pub mod pipe_io;
+#[path = "../../src/syscall/open.rs"]
+pub mod open;
+#[path = "../../src/syscall/read_ext4.rs"]
+pub mod read_ext4;
+#[path = "../../src/syscall/access.rs"]
+pub mod access;
 #[path = "../../src/syscall/wait.rs"]
 pub mod wait;
 #[path = "../../src/syscall/fd_close.rs"]
@@ -42,20 +52,34 @@ pub mod fd_dup;
 pub mod fd_cloexec;
 #[path = "../../src/syscall/sync.rs"]
 pub mod sync;
+#[path = "../../src/syscall/sync_file_range.rs"]
+pub mod sync_file_range;
 #[path = "../../src/syscall/fadvise.rs"]
 pub mod fadvise;
+#[path = "../../src/syscall/fallocate.rs"]
+pub mod fallocate;
+#[path = "../../src/syscall/truncate.rs"]
+pub mod truncate;
 #[path = "../../src/syscall/flock.rs"]
 pub mod flock;
+#[path = "../../src/syscall/readv.rs"]
+pub mod readv;
 #[path = "../../src/syscall/reboot.rs"]
 pub mod reboot;
 #[path = "../../src/syscall/mincore.rs"]
 pub mod mincore;
 #[path = "../../src/syscall/memory_control.rs"]
 pub mod memory_control;
+#[path = "../../src/syscall/process_vm.rs"]
+pub mod process_vm;
 #[path = "../../src/syscall/process_reset.rs"]
 pub mod process_reset;
 #[path = "../../src/syscall/task_identity.rs"]
 pub mod task_identity;
+#[path = "../../src/syscall/namespace.rs"]
+pub mod namespace;
+#[path = "../../src/syscall/pidfd.rs"]
+pub mod pidfd;
 #[path = "../../src/syscall/dispatch.rs"]
 pub mod dispatch;
 #[path = "../../src/syscall/nr.rs"]
@@ -68,6 +92,8 @@ pub mod robust_list;
 pub mod set_tid_address;
 #[path = "../../src/syscall/time.rs"]
 pub mod time;
+#[path = "../../src/syscall/utime.rs"]
+pub mod utime;
 #[path = "../../src/syscall/itimer.rs"]
 pub mod itimer;
 #[path = "../../src/syscall/futex.rs"]
@@ -76,6 +102,8 @@ pub mod futex;
 pub mod sigaltstack;
 #[path = "../../src/syscall/getrandom.rs"]
 pub mod getrandom;
+#[path = "../../src/syscall/getcwd.rs"]
+pub mod getcwd;
 #[path = "../../src/syscall/adjtimex.rs"]
 pub mod adjtimex;
 #[path = "../../src/syscall/prctl_name.rs"]
@@ -110,6 +138,8 @@ pub mod sched_rr_interval;
 pub mod rt_sigpending;
 #[path = "../../src/syscall/signal_state.rs"]
 pub mod signal_state;
+#[path = "../../src/syscall/system_admin.rs"]
+pub mod system_admin;
 #[path = "../../src/syscall/ioprio.rs"]
 pub mod ioprio;
 #[path = "../../src/syscall/priority.rs"]
@@ -196,6 +226,8 @@ pub extern "sysv64" fn kernel_user_fd_release(fd: u64) {
 
 #[path = "../../src/elf64/plan.rs"]
 pub mod plan;
+#[path = "../../src/elf64/init.rs"]
+pub mod elf64_init;
 #[path = "../../src/elf64/plan_query.rs"]
 pub mod plan_query;
 
@@ -1588,4 +1620,19 @@ pub extern "sysv64" fn paging_space_unmap_page(
         paging_global_lock_release();
         status
     }
+}
+
+
+// The production kernel links ext4_snapshot_create from kernel/entry.asm.
+// The native Rust-only host harness does not assemble that file; keep a
+// host-only ABI symbol so unrelated host tests can load the shared library.
+// Open/create mutation integration is exercised by the kernel/OVMF path.
+#[cfg(not(target_os = "none"))]
+#[no_mangle]
+pub extern "sysv64" fn ext4_snapshot_create(
+    _parent: u64,
+    _mode: u32,
+    _kind: u32,
+) -> i64 {
+    -95 // EOPNOTSUPP: the host harness has no NASM snapshot mutation backend.
 }

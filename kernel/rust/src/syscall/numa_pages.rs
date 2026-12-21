@@ -12,6 +12,18 @@ const EFAULT: i64 = -14;
 const ENODEV: i32 = -19;
 const EINVAL: i64 = -22;
 
+extern "sysv64" {
+    fn kernel_user_caps_load() -> u64;
+}
+
+/// Rust dispatcher entry preserving the current effective CAP_SYS_NICE set.
+#[no_mangle]
+pub extern "sysv64" fn kernel_user_move_pages_dispatch(frame: &IrqFrame) -> i64 {
+    // SAFETY: the capability helper reads only kernel-owned capability state.
+    let effective = unsafe { kernel_user_caps_load() };
+    kernel_user_move_pages(frame, effective)
+}
+
 /// Either task spelling (self or PID 1) refers to the same set of pages.
 /// The single available node has no migration destination.
 #[no_mangle]
@@ -76,3 +88,37 @@ pub extern "sysv64" fn kernel_user_move_pages(frame: &IrqFrame, effective: u64) 
     }
     0
 }
+#[cfg(test)]
+mod dispatch_tests {
+    use super::*;
+
+    #[test]
+    fn migrate_pages_checks_pid_before_mask_access() {
+        let mut frame = IrqFrame::default();
+        frame.rdi = 2;
+        frame.rsi = 2;
+        frame.rdx = 0;
+        frame.r10 = 0;
+        assert_eq!(kernel_user_migrate_pages(&frame), ESRCH);
+
+        frame.rdi = 1;
+        frame.rsi = 1;
+        assert_eq!(kernel_user_migrate_pages(&frame), 0);
+    }
+
+    #[test]
+    fn move_pages_preserves_flag_capability_pid_precedence_and_empty_query() {
+        let mut frame = IrqFrame::default();
+        frame.rdi = 2;
+        frame.r9 = u64::from(MOVE_ALL);
+        assert_eq!(kernel_user_move_pages(&frame, 0), EPERM);
+
+        frame.r9 = 0;
+        assert_eq!(kernel_user_move_pages(&frame, 0), ESRCH);
+
+        frame.rdi = 1;
+        frame.rsi = 0;
+        assert_eq!(kernel_user_move_pages(&frame, 0), 0);
+    }
+}
+

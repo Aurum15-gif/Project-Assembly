@@ -116,9 +116,42 @@ pub(super) unsafe fn snapshot_state() -> (u32, u32) {
     unsafe { (u32::from(dirty.read_volatile()), u32::from(failed.read_volatile())) }
 }
 
+/// Export a compact snapshot status word for syscall validation modules.
+#[no_mangle]
+pub extern "sysv64" fn ext4_user_snapshot_flags() -> u32 {
+    // SAFETY: snapshot_state reads only the two resident kernel-owned flags.
+    let (dirty, failed) = unsafe { snapshot_state() };
+    (if dirty != 0 { 1 } else { 0 }) | ((if failed != 0 { 1 } else { 0 }) << 1)
+}
+
 /// Read a pinned file for read or pread64. A failed read after progress
 /// returns the completed prefix. The caller owns offset and atime updates.
 ///
+/// Return a pinned regular-file row's bounded logical size.
+///
+/// # Safety
+/// The caller holds a live open description that pins this namespace row.
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_user_regular_file_size(row: u64) -> i64 {
+    // SAFETY: validate namespace membership before reading the row fields.
+    if !unsafe { published_row(row) } {
+        return -5;
+    }
+    let Some(kind_address) = row.checked_add(node::KIND) else {
+        return -5;
+    };
+    let Some(size_address) = row.checked_add(node::SIZE) else {
+        return -5;
+    };
+    // SAFETY: published_row validates the complete fixed-size node record.
+    let kind = unsafe { r32(kind_address) };
+    if kind != 1 {
+        return -5;
+    }
+    // SAFETY: node::SIZE is the bounded 32-bit logical length field.
+    i64::from(unsafe { r32(size_address) })
+}
+
 /// # Safety
 /// The caller has validated the writable destination under the process
 /// root and clipped the count to the file. The BSP owns the namespace,

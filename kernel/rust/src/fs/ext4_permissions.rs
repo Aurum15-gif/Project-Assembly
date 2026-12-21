@@ -254,6 +254,18 @@ unsafe extern "sysv64" fn ext4_mutation_permission_impl(
     )
 }
 
+/// Caller owns the inode or holds CAP_FOWNER for the current operation.
+#[cfg(not(test))]
+pub(super) fn owner_or_fowner(uid: u32) -> bool {
+    let fsids = kernel_symbol_pointer!(kernel_user_fsids, *const u32);
+    // SAFETY: the serialized syscall keeps the current filesystem IDs and
+    // effective capability set stable until the operation completes.
+    unsafe {
+        fsids.read_volatile() == uid
+            || kernel_user_caps_load().effective & (1 << LINUX_CAP_FOWNER) != 0
+    }
+}
+
 // Some NASM paths keep the row pointers in RDI and RSI across these calls.
 // Three pushes preserve both registers and align RSP for the Rust body.
 /// # Safety

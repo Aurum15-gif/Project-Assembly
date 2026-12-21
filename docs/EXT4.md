@@ -573,6 +573,10 @@ the selected row. Dup shares the cookie. Independent opens have distinct
 cookies. The CPL3 boot probe opens lost+found, checks its dot entry and
 opens its parent via dirfd.
 
+`openat2` shares the open path for the initial `open_how` fields. The
+single-root snapshot satisfies `RESOLVE_NO_XDEV` and `RESOLVE_NO_MAGICLINKS`;
+other nonzero resolve constraints and `O_TMPFILE` are reported as unsupported.
+
 ## Working directory
 
 The single bootstrap process stores a pinned cwd node pointer (zero means
@@ -601,6 +605,10 @@ pwrite64 never advances it. Check the clipped source range before mutation.
 The first nonempty successful write marks the snapshot dirty. fsync,
 fdatasync, syncfs and sync reject dirty snapshots with EOPNOTSUPP because
 no writeback exists. These are volatile changes, not durable ext4 writes.
+`sync_file_range` validates the file descriptor, signed range and allowed
+WAIT_BEFORE/WRITE/WAIT_AFTER flags. A clean regular-file snapshot is already
+synchronized and returns success; dirty or failed-writeback snapshots return
+EOPNOTSUPP because this filesystem has no durable writeback path.
 Size changes, creation, truncation, append, vectored writes, permission
 checks and disk persistence remain unsupported. The synthetic model fixture
 without a mounted namespace remains read-only.
@@ -622,6 +630,16 @@ on regrowth prevents exposure of truncated bytes. Resized nodes report
 block-rounded logical RAM allocation in st_blocks, not on-disk allocation.
 Dirty state still rejects durability operations; no on-disk writes, inode
 creation, append, permission enforcement or deletion are added here.
+
+## Volatile fallocate
+
+`fallocate(fd, 0, offset, len)` accepts a writable regular-file description,
+checks nonnegative signed offsets and a positive length, and materializes the
+selected snapshot row. It extends the logical file to `max(current_size,
+offset + len)` with zero-filled growth; a range already inside EOF does not
+shrink the file. Other allocation modes return `EOPNOTSUPP`. This is bounded
+RAM preallocation only: it does not reserve on-disk ext4 blocks or make data
+durable. The snapshot arena can return `ENOSPC` when capacity is exhausted.
 
 ## M403 bounded regular-file creation
 
@@ -1576,8 +1594,10 @@ synchronization; no new durable transaction is introduced.
 
 ## M468 automatic access timestamps
 
-Positive-length regular-file read/pread64, getdents64 and readlink/readlinkat
-stamp atime on the shared inode row after successful data delivery. Partial
+Positive-length regular-file read(2), pread64, getdents64 and readlink/readlinkat
+stamp atime on the shared inode row after successful data delivery. `read(2)`
+clips the destination validation to the remaining bytes before EOF and advances
+the shared open-description offset only by bytes actually delivered. Partial
 successful directory enumeration stamps once. Preserve mtime, ctime, read
 positions and previous times without a clock. Zero-byte, EOF and failed
 operations do not stamp. Path lookup alone does not stamp symlinks.

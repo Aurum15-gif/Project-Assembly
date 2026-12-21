@@ -5,6 +5,42 @@ use super::plan::{PAGE_MASK, PAGE_SIZE};
 use super::plan_query::{kernel_user_range_readable, kernel_user_range_writable};
 use super::IrqFrame;
 
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_mempolicy: u8 = 0;
+
+#[cfg(target_os = "none")]
+#[inline]
+fn current_policy_pointer() -> *mut u8 {
+    let address: u64;
+    // SAFETY: RIP-relative LEA obtains the Rust-owned policy word without
+    // introducing a GOT relocation into the flat kernel image.
+    unsafe {
+        core::arch::asm!(
+            "lea {}, [rip + {}]",
+            out(reg) address,
+            sym kernel_user_mempolicy,
+            options(nomem, nostack, preserves_flags)
+        );
+    }
+    address as *mut u8
+}
+
+#[cfg(not(target_os = "none"))]
+#[inline]
+fn current_policy_pointer() -> *mut u8 {
+    core::ptr::addr_of_mut!(kernel_user_mempolicy)
+}
+
+/// Rust syscall dispatcher entry for the current task's NUMA policy.
+#[no_mangle]
+pub extern "sysv64" fn kernel_user_memory_policy_dispatch(frame: &IrqFrame) -> i64 {
+    // SAFETY: the policy word is private current-task state; syscall entry
+    // serializes reads and updates before returning to user mode.
+    unsafe { kernel_user_memory_policy(frame, &mut *current_policy_pointer()) }
+}
+
+
 const SYS_MBIND: u64 = 237;
 const SYS_SET_MEMPOLICY: u64 = 238;
 const SYS_GET_MEMPOLICY: u64 = 239;
@@ -142,3 +178,31 @@ pub extern "sysv64" fn kernel_user_memory_policy(frame: &IrqFrame, current: &mut
         _ => EINVAL,
     }
 }
+#[cfg(test)]
+mod dispatch_tests {
+    use super::*;
+
+    #[test]
+    fn set_policy_updates_state_only_after_successful_validation() {
+        let mut current = DEFAULT as u8;
+        let mut frame = IrqFrame::default();
+        frame.rax = SYS_SET_MEMPOLICY;
+        frame.rdi = PREFERRED as u64;
+        assert_eq!(kernel_user_memory_policy(&frame, &mut current), 0);
+        assert_eq!(current, PREFERRED as u8);
+
+        frame.rdi = 3;
+        assert_eq!(kernel_user_memory_policy(&frame, &mut current), EINVAL);
+        assert_eq!(current, PREFERRED as u8);
+    }
+
+    #[test]
+    fn mbind_validation_does_not_change_task_policy() {
+        let mut current = PREFERRED as u8;
+        let mut frame = IrqFrame::default();
+        frame.rax = SYS_MBIND;
+        assert_eq!(kernel_user_memory_policy(&frame, &mut current), 0);
+        assert_eq!(current, PREFERRED as u8);
+    }
+}
+
