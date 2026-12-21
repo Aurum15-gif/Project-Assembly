@@ -60,6 +60,12 @@ fn mmap_next_pointer() -> *mut u64 { mmap_state_pointer!(kernel_user_mmap_next) 
 #[inline]
 fn mmap_next_pointer() -> *mut u64 { core::ptr::addr_of_mut!(kernel_user_mmap_next) }
 
+/// The loader publishes new arena bounds before entry. Restart at that base.
+pub(super) fn reset() {
+    // SAFETY: process replacement has exclusive access to the Rust-owned cursor.
+    unsafe { core::ptr::write_volatile(mmap_next_pointer(), 0) };
+}
+
 fn mapping_dispatch_with_state(
     frame: &IrqFrame,
     base: u64,

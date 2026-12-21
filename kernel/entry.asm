@@ -71,7 +71,6 @@ EXTERN kernel_user_range_readable
 EXTERN kernel_user_range_writable
 EXTERN kernel_user_mmap_base
 EXTERN kernel_user_mmap_limit
-EXTERN kernel_user_mmap_next
 EXTERN kernel_elf64_interpreter_plan_is_acceptable
 EXTERN kernel_elf64_place_interpreter_plan
 EXTERN ext4_map_extent_block

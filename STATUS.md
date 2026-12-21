@@ -213,8 +213,8 @@ operation handler, including nonblocking variants; the one-task model grants
 supported locks immediately.
 
 Rust dispatches `mmap` and `munmap`, allocates and zeroes whole pages for
-private anonymous mappings in the pre-mapped RW+NX arena, and validates
-unmap ranges without reclaiming space.
+private anonymous mappings in the pre-mapped RW+NX arena, resets the allocation
+cursor between processes, and validates unmap ranges without reclaiming space.
 
 The `brk` heap bounds checks and zero-filling of newly exposed bytes are Rust.
 
