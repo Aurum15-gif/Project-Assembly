@@ -15345,6 +15345,10 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
+.user_exit_invalid:
+    mov eax, 1
+    jmp .user_exit_return
+
 .user_exit_return:
     add rsp, 8
     pop r15
