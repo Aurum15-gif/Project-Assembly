@@ -45,6 +45,10 @@ const _: () = {
 
 extern "C" {
     static mut ext4_namespace: u8;
+    static mut ext4_path_buffer: u8;
+    static mut ext4_path_scratch: u8;
+    static mut kernel_elf64_process_state: u8;
+    static mut kernel_elf64_process_map_context: u8;
     static kernel_init_path: u8;
     static kernel_init_env_home: u8;
     static kernel_init_env_term: u8;
