@@ -1,0 +1,34 @@
+name: Delete merged branches
+
+# Delete merged pull-request branches, including those merged by hand.
+# A five-minute sweep provides a backstop for missed close events.
+# Deleted: branches with no open pull request whose PR merged or closed, or
+# that have no commits main lacks. A PR-less branch with new commits is kept.
+
+on:
+  pull_request:
+    types: [closed]
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+  delete:
+    if: github.event_name != 'pull_request' || github.event.pull_request.merged == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Delete branches already merged into main
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: python3 .github/scripts/delete_merged_branches.py

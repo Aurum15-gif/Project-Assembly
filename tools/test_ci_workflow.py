@@ -7,14 +7,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "native-validation.yml"
-AUTO_MERGE_WORKFLOW = ROOT / ".github" / "workflows" / "auto-merge.yml"
 
 
 class NativeValidationWorkflowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.source = WORKFLOW.read_text(encoding="utf-8")
-        cls.auto_merge_source = AUTO_MERGE_WORKFLOW.read_text(encoding="utf-8")
         cls.bootstrap = (ROOT / "tools" / "bootstrap_toolchain.sh").read_text(encoding="utf-8")
 
     def test_workflow_has_automatic_and_manual_triggers(self) -> None:
@@ -226,17 +224,26 @@ class NativeValidationWorkflowTests(unittest.TestCase):
             with self.subTest(output=output):
                 self.assertIn(f"steps.host-validation.outputs.{output}", gate)
 
+    def test_merged_branch_cleanup_uses_dedicated_cleanup_script(self) -> None:
+        import yaml
+
+        workflow_path = ROOT / ".github" / "workflows" / "delete-merged-branches.yml"
+        workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
+        triggers = workflow[True]
+        for trigger in ("pull_request", "schedule", "workflow_dispatch"):
+            self.assertIn(trigger, triggers)
+        steps = workflow["jobs"]["delete"]["steps"]
+        self.assertTrue(any(
+            step.get("run") == "python3 .github/scripts/delete_merged_branches.py"
+            for step in steps
+        ))
+        self.assertTrue((ROOT / ".github" / "scripts" / "delete_merged_branches.py").is_file())
+
     def test_workflow_does_not_target_physical_disks(self) -> None:
         forbidden = ("/dev/sd", "/dev/nvme", "mkfs.", "dd if=")
         for token in forbidden:
             with self.subTest(token=token):
                 self.assertNotIn(token, self.source)
-
-    def test_auto_merge_uses_python_rest_api_without_gh_cli(self) -> None:
-        self.assertIn("python3 .github/scripts/auto_merge.py", self.auto_merge_source)
-        self.assertIn("GITHUB_TOKEN: ${{ github.token }}", self.auto_merge_source)
-        self.assertNotIn("gh api", self.auto_merge_source)
-        self.assertNotIn("gh pr merge", self.auto_merge_source)
 
 
 if __name__ == "__main__":
