@@ -3,6 +3,7 @@
 pub mod brk;
 pub mod fd_table;
 pub mod fd_cloexec;
+pub mod sync;
 pub mod fadvise;
 pub mod flock;
 pub mod process_reset;

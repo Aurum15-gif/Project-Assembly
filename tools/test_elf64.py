@@ -12602,6 +12602,73 @@ class RustRlimitTests(unittest.TestCase):
 
 
 
+class RustFilesystemSyncTests(unittest.TestCase):
+    FD_EXT4_DIR = 0x04
+    FD_EXT4_READ = 0x08
+    FD_PIPE_READ = 0x10
+    FD_PIPE_WRITE = 0x20
+    FD_EVENTFD = 0x40
+
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.fd_state = cls.library.kernel_user_fd_state_impl
+        cls.fd_state.argtypes = [ctypes.c_uint64]
+        cls.fd_state.restype = ctypes.c_uint32
+        cls.fd_store = cls.library.kernel_user_fd_store_impl
+        cls.fd_store.argtypes = [ctypes.c_uint64, ctypes.c_uint32]
+        cls.fd_store.restype = None
+        cls.fsync = cls.library.kernel_user_fsync_validate
+        cls.fsync.argtypes = [ctypes.c_uint64]
+        cls.fsync.restype = ctypes.c_int64
+        cls.syncfs = cls.library.kernel_user_syncfs_validate
+        cls.syncfs.argtypes = [ctypes.c_uint64]
+        cls.syncfs.restype = ctypes.c_int64
+
+    def setUp(self):
+        self.fd = 1000
+        self.original_state = self.fd_state(self.fd)
+
+    def tearDown(self):
+        self.fd_store(self.fd, self.original_state)
+
+    def set_state(self, state):
+        self.fd_store(self.fd, state)
+
+    def test_fsync_and_fdatasync_accept_only_ext4_files_and_directories(self):
+        for state in (self.FD_EXT4_READ, self.FD_EXT4_DIR, 0x88, 0x84, 0x8F, 0x87):
+            with self.subTest(state=state):
+                self.set_state(state)
+                self.assertEqual(self.fsync(self.fd), 0)
+                self.assertEqual(self.fsync((1 << 32) | self.fd), 0)
+        for state in (1, self.FD_EVENTFD, self.FD_PIPE_READ, self.FD_PIPE_WRITE, 2):
+            with self.subTest(state=state):
+                self.set_state(state)
+                self.assertEqual(self.fsync(self.fd), -22)
+        self.set_state(0)
+        self.assertEqual(self.fsync(self.fd), -9)
+
+    def test_non_file_slot_indices_do_not_turn_into_directory_fds(self):
+        for kind in (self.FD_PIPE_READ, self.FD_PIPE_WRITE, self.FD_EVENTFD):
+            for index in range(8):
+                with self.subTest(kind=kind, index=index):
+                    self.set_state(kind | index | 0x80)
+                    self.assertEqual(self.fsync(self.fd), -22)
+                    self.assertEqual(self.syncfs(self.fd), 0)
+
+    def test_syncfs_accepts_any_open_descriptor_but_rejects_closed_fds(self):
+        for state in (1, self.FD_EXT4_READ, self.FD_EXT4_DIR,
+                      self.FD_EVENTFD, self.FD_PIPE_READ, self.FD_PIPE_WRITE):
+            with self.subTest(state=state):
+                self.set_state(state)
+                self.assertEqual(self.syncfs(self.fd), 0)
+                self.assertEqual(self.syncfs((1 << 32) | self.fd), 0)
+        self.set_state(0)
+        self.assertEqual(self.syncfs(self.fd), -9)
+
+
 class RustFcntlDescriptorFlagTests(unittest.TestCase):
     FD_EXT4_READ = 0x08
     FD_EXT4_DIR = 0x04

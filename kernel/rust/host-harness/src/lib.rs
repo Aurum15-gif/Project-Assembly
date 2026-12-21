@@ -24,6 +24,8 @@ pub mod brk;
 pub mod fd_table;
 #[path = "../../src/syscall/fd_cloexec.rs"]
 pub mod fd_cloexec;
+#[path = "../../src/syscall/sync.rs"]
+pub mod sync;
 #[path = "../../src/syscall/fadvise.rs"]
 pub mod fadvise;
 #[path = "../../src/syscall/flock.rs"]
