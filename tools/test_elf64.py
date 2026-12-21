@@ -11238,5 +11238,30 @@ class RustTaskIdentityTests(unittest.TestCase):
         self.assertEqual(self.read_identity(0, 0, 0, None), -3)
 
 
+class RustSchedRrIntervalTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.validate_pid = cls.library.kernel_user_sched_rr_interval_validate
+        cls.validate_pid.argtypes = [ctypes.c_int64]
+        cls.validate_pid.restype = ctypes.c_int64
+
+    def test_current_and_only_existing_task_are_valid(self):
+        self.assertEqual(self.validate_pid(0), 0)
+        self.assertEqual(self.validate_pid(1), 0)
+
+    def test_negative_pids_are_invalid(self):
+        for pid in (-1, -2, -(1 << 63)):
+            with self.subTest(pid=pid):
+                self.assertEqual(self.validate_pid(pid), -22)
+
+    def test_nonexistent_positive_pids_return_esrch(self):
+        for pid in (2, 3, 1 << 31, (1 << 63) - 1):
+            with self.subTest(pid=pid):
+                self.assertEqual(self.validate_pid(pid), -3)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

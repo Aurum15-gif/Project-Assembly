@@ -100,6 +100,7 @@ EXTERN kernel_user_fd_lowest_free
 EXTERN kernel_user_fd_acquire
 EXTERN kernel_user_fd_release
 EXTERN kernel_user_caps_load
+EXTERN kernel_user_sched_rr_interval_validate
 EXTERN kernel_user_task_identity_read
 EXTERN ext4_node_permission
 EXTERN ext4_mutation_permission
@@ -13510,13 +13511,11 @@ kernel_user_exit_handler:
     jmp .sys_ret_zero
 
 .sys_rr_interval:
-    ; M292: sched_rr_get_interval(pid, tp). No round-robin class exists,
-    ; so the quantum is zero. Negative pid -EINVAL, other pids -ESRCH.
-    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    ; PID validation is shared with the Rust syscall implementation.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_sched_rr_interval_validate
     test rax, rax
-    js .sys_dup_einval
-    cmp rax, 1
-    ja .sys_priority_esrch
+    js .sys_rr_interval_error
     mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
     mov esi, 16
     call kernel_user_range_writable
@@ -13527,7 +13526,10 @@ kernel_user_exit_handler:
     mov [rdi], rax
     mov [rdi + 8], rax
     jmp .sys_ret_zero
-
+.sys_rr_interval_error:
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
 .sys_fchdir:
     ; M400: the pinned directory node survives closing its descriptor.
     ; fd is an unsigned-int syscall argument.
