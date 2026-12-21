@@ -24,6 +24,8 @@ pub mod fd_table;
 pub mod process_reset;
 #[path = "../../src/syscall/task_identity.rs"]
 pub mod task_identity;
+#[path = "../../src/syscall/set_tid_address.rs"]
+pub mod set_tid_address;
 #[path = "../../src/syscall/time.rs"]
 pub mod time;
 #[path = "../../src/syscall/itimer.rs"]

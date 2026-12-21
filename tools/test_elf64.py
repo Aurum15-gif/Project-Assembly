@@ -12065,5 +12065,25 @@ class RustSigaltstackTests(unittest.TestCase):
                          (requested.sp, 0, 0, requested.size))
 
 
+class RustSetTidAddressTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.set_tid_address = cls.library.kernel_user_set_tid_address
+        cls.set_tid_address.argtypes = [ctypes.c_uint64]
+        cls.set_tid_address.restype = ctypes.c_uint64
+        cls.clear_child_tid = cls.library.kernel_user_clear_child_tid_value
+        cls.clear_child_tid.argtypes = []
+        cls.clear_child_tid.restype = ctypes.c_uint64
+
+    def test_stores_full_width_clear_child_tid_pointer_and_returns_tid(self):
+        for address in (0, 0x123456789ABCDEF0, (1 << 64) - 1):
+            with self.subTest(address=address):
+                self.assertEqual(self.set_tid_address(address), 1)
+                self.assertEqual(self.clear_child_tid(), address)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

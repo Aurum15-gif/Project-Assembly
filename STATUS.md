@@ -177,6 +177,9 @@ The user capability snapshot loader (effective, permitted and inheritable sets) 
 The current-task PID, TID, parent PID, process-group and session identity reads,
 including PID validation for getpgid and getsid, are Rust.
 
+The set_tid_address clear-child-TID pointer storage and current-TID return are
+Rust; thread-exit clearing remains future work.
+
 The `PR_SET_NAME` and `PR_GET_NAME` task-name copy, truncation and default-record handling are Rust; user-range validation remains in syscall entry.
 
 The getuid/geteuid/getgid/getegid and getresuid/getresgid reads from the
@@ -262,7 +265,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 19,985 |
+| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 19,987 |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 
