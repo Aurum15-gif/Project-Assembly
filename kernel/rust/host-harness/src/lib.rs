@@ -422,6 +422,11 @@ pub mod ext4_mount;
 #[path = "../../src/fs/ext4_rows.rs"]
 pub mod ext4_rows;
 
+pub mod fs {
+    pub use crate::ext4_rows;
+    pub use crate::ext4_times;
+}
+
 #[path = "../../src/fs/ext4_original.rs"]
 pub mod ext4_original;
 
