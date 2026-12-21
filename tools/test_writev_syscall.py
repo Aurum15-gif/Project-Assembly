@@ -165,7 +165,7 @@ class WritevSyscallTests(unittest.TestCase):
 
     def test_large_pipe_vector_write_can_finish_short_across_vectors(self) -> None:
         row = self.set_pipe(queued=4090)
-        vectors, _buffers = self.make_iovecs([b"abc", b"d" * 4098])
+        vectors, _buffers = self.make_iovecs([b"abc", b"def" + b"x" * 4095])
         self.assertEqual(self.writev(30, c.addressof(vectors), 2), 6)
         self.assertEqual(bytes(self.pipes[row + 4090:row + 4096]), b"abcdef")
         self.assertEqual(c.c_uint32.from_buffer(self.pipes, row + PIPE_COUNT_OFFSET).value, 4096)
