@@ -113,6 +113,8 @@ EXTERN kernel_user_ioprio_syscall
 EXTERN kernel_user_sched_rr_interval_validate
 EXTERN kernel_user_rt_sigpending_zero
 EXTERN kernel_user_task_identity_read
+EXTERN kernel_user_set_robust_list
+EXTERN kernel_user_get_robust_list
 EXTERN kernel_user_set_tid_address
 EXTERN kernel_user_time_read
 EXTERN kernel_user_getrandom_fill
@@ -13441,27 +13443,14 @@ kernel_user_exit_handler:
     jmp .sys_ret_zero
 
 .sys_get_robust_list:
-    ; M294: get_robust_list(pid, head_ptr, len_ptr) for this process only:
-    ; the head set_robust_list recorded and the 24-byte ABI size.
-    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    cmp eax, 1
-    ja .sys_priority_esrch
-    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
-    mov esi, 8
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov esi, 8
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
-    mov qword [rdi], 24
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rax, [rel kernel_user_robust_list_head]
-    mov [rdi], rax
-    jmp .sys_ret_zero
+    ; Rust validates the current-task PID and both output words.
+    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rdx, [rbx + IRQ_FRAME_RDX_OFFSET]
+    call kernel_user_get_robust_list
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
 
 .sys_ioprio:
     ; Keep ioprio argument validation and per-task state in Rust.
@@ -17839,16 +17828,13 @@ kernel_user_exit_handler:
     jmp .sys_ret_zero
 
 .sys_set_robust_list:
-    ; M236: record the robust-futex list head; the size must match the ABI.
-    cmp qword [rbx + IRQ_FRAME_RSI_OFFSET], LINUX_ROBUST_LIST_HEAD_SIZE
-    je .sys_set_robust_list_ok
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
+    ; Rust validates the ABI head size and stores the robust-list pointer.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    call kernel_user_set_robust_list
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
-.sys_set_robust_list_ok:
-    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov [rel kernel_user_robust_list_head], rax
-    jmp .sys_ret_zero
 
 .sys_getrandom:
     ; Flags are validated before the zero-count fast path.
@@ -19053,7 +19039,6 @@ kernel_user_sigmask: resq 1
 alignb 8
 kernel_user_sigactions: resb (LINUX_NSIG * LINUX_SIGACTION_SIZE)
 alignb 16
-kernel_user_robust_list_head: resq 1
 kernel_user_umask_xor: resd 1
 kernel_user_nice: resd 1
 kernel_user_personality: resd 1

@@ -12085,5 +12085,39 @@ class RustSetTidAddressTests(unittest.TestCase):
                 self.assertEqual(self.clear_child_tid(), address)
 
 
+class RustRobustListTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.set_robust_list = cls.library.kernel_user_set_robust_list
+        cls.set_robust_list.argtypes = [ctypes.c_uint64, ctypes.c_uint64]
+        cls.set_robust_list.restype = ctypes.c_int64
+        cls.head = cls.library.kernel_user_robust_list_head_value
+        cls.head.argtypes = []
+        cls.head.restype = ctypes.c_uint64
+        cls.get_robust_list = cls.library.kernel_user_get_robust_list
+        cls.get_robust_list.argtypes = [
+            ctypes.c_uint32, ctypes.c_uint64, ctypes.c_uint64
+        ]
+        cls.get_robust_list.restype = ctypes.c_int64
+
+    def test_set_robust_list_requires_exact_abi_size_and_stores_full_pointer(self):
+        for address in (0, 0x123456789ABCDEF0, (1 << 64) - 1):
+            self.assertEqual(self.set_robust_list(address, 24), 0)
+            self.assertEqual(self.head(), address)
+        previous = self.head()
+        for size in (0, 23, 25, 1 << 32, (1 << 64) - 1):
+            with self.subTest(size=size):
+                self.assertEqual(self.set_robust_list(0xAABBCCDDEEFF0011, size), -22)
+                self.assertEqual(self.head(), previous)
+
+    def test_get_robust_list_rejects_other_pids_before_output_checks(self):
+        for pid in (2, 0xFFFFFFFF):
+            with self.subTest(pid=pid):
+                self.assertEqual(self.get_robust_list(pid, 0, 0), -3)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
