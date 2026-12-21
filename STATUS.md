@@ -187,7 +187,9 @@ Pidfds are real descriptor-table entries for the one initial process; signal
 delivery uses the existing process signal policy and `pidfd_getfd` returns a
 close-on-exec duplicate. Cross-process pidfds, custom siginfo payloads,
 process-exit readiness and child reaping remain unavailable until general
-process objects and signal frames are implemented.
+process objects and signal frames are implemented. The CPL3 `/init` probe
+checks pidfd creation, close-on-exec, self-signal zero, self-`getfd` and
+invalid pidfd arguments.
 
 The rseq registration/unregistration state, 32-byte alignment and length checks,
 and initial cpu_id_start/cpu_id clearing are Rust.
