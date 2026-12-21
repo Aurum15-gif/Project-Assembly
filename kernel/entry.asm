@@ -12314,6 +12314,11 @@ kernel_user_groups:
     resd LINUX_GROUPS_CAPACITY
 kernel_user_fsids:
     resd 2
+; Keep the process-state reset range ending before /init's persistent fixtures.
+; The capability words now live in Rust BSS; this padding preserves the boundary.
+    resq 3
+global kernel_user_process_state_end
+kernel_user_process_state_end:
 alignb 16
 ; /init's argv, envp, layout and Linux entry-stack inputs.
 alignb 8
