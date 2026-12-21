@@ -631,8 +631,6 @@ endstruc
 %if LINUX_EXT4_FD_SIZE < (LINUX_EXT4_FD_DIR_POS + 8)
     %error "ext4 directory rows do not contain a shared directory cursor"
 %endif
-%define LINUX_SYS_PIPE         22
-%define LINUX_SYS_PIPE2        293
 %define LINUX_O_NONBLOCK       0x800
 %define LINUX_EPIPE            32
 %define LINUX_ENFILE           23
