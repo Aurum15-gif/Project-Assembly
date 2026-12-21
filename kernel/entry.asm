@@ -222,6 +222,15 @@ EXTERN page_access_owner_contains
 EXTERN kernel_halt
 global ap_entry
 global ap_startup_resource_request
+global ap_startup_resource_record
+global inactive_root_smoke_target_info
+global direct_map_edit_context
+global direct_map_commit_context
+global direct_map_table_alloc_context
+global direct_map_install_plan_scratch
+global address_space_mapping_owner_context_record
+global cache_policy_info_record
+global paging_uefi_resolver_context
 global apic_info_record
 global lapic_mapping_status
 global paging_smp_info_record
@@ -382,7 +391,8 @@ extern paging_space_init
 extern paging_space_register_verified
 extern paging_plan_map_4k
 extern paging_commit_map_4k_guarded
-extern paging_commit_map_full
+extern ap_startup_map_page
+extern ap_startup_verify_page
 extern paging_global_mutation_lock
 extern paging_validate_uefi_table_owner
 extern paging_resolve_uefi_identity
@@ -2518,30 +2528,8 @@ kernel_entry:
     lea rax, [rel apic_info_record]
     mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.apic_info], rax
 
-    lea rax, [rel inactive_root_smoke_target_info]
-    mov [rel ap_startup_map_context + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.target_paging_info], rax
+    ; The Rust callbacks bind this exact resource to the inactive target.
     lea rax, [rel ap_startup_resource_record]
-    mov [rel ap_startup_map_context + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.resource_record], rax
-    lea rax, [rel ap_startup_resource_request]
-    mov [rel ap_startup_map_context + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.request], rax
-    lea rax, [rel direct_map_edit_context]
-    mov [rel ap_startup_map_context + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.edit_context], rax
-    lea rax, [rel direct_map_commit_context]
-    mov [rel ap_startup_map_context + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.commit_context], rax
-    lea rax, [rel direct_map_table_alloc_context]
-    mov [rel ap_startup_map_context + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.table_alloc_context], rax
-    lea rax, [rel direct_map_install_plan_scratch]
-    mov [rel ap_startup_map_context + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.plan_scratch], rax
-    lea rax, [rel cache_policy_info_record]
-    mov [rel ap_startup_map_context + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.cache_policy_info], rax
-    lea rax, [rel paging_resolve_uefi_identity]
-    mov [rel ap_startup_map_context + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.table_resolver], rax
-    lea rax, [rel paging_uefi_resolver_context]
-    mov [rel ap_startup_map_context + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.resolver_cookie], rax
-    lea rax, [rel ap_startup_map_result]
-    mov [rel ap_startup_map_context + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.walk_result], rax
-
-    lea rax, [rel ap_startup_map_context]
     mov [rel ap_startup_map_adapter + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.cookie], rax
     lea rax, [rel ap_startup_map_page]
     mov [rel ap_startup_map_adapter + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.map_page], rax
@@ -5436,236 +5424,6 @@ kernel_idle:
     mov edi, [rel kernel_root_activation_status]
     call arch_serial_write_hex64
     jmp kernel_halt
-
-; One-page AP stack/CPU-local mapper callback.
-; RDI=target PAGING_INFO *, RSI=VA, RDX=PA, ECX=map flags, R8=startup context.
-ap_startup_map_page:
-    test r8, r8
-    jz .map_callback_invalid_nostack
-    push rbx
-    push rbp
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 8
-    mov rbx, rdi
-    mov rbp, rsi
-    mov r12, rdx
-    mov r13d, ecx
-    mov r14, r8
-    lea rax, [rel ap_startup_map_context]
-    cmp r14, rax
-    jne .map_callback_invalid
-    cmp r13d, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
-    jne .map_callback_invalid
-    test rbp, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
-    jnz .map_callback_invalid
-    test r12, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
-    jnz .map_callback_invalid
-    mov rax, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.target_paging_info]
-    cmp rbx, rax
-    jne .map_callback_invalid
-    mov rax, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.resource_record]
-    lea rdx, [rel ap_startup_resource_record]
-    cmp rax, rdx
-    jne .map_callback_invalid
-    mov rax, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.request]
-    lea rdx, [rel ap_startup_resource_request]
-    cmp rax, rdx
-    jne .map_callback_invalid
-    cmp dword [rax + AP_TRAMPOLINE_REQUEST.flags], 0
-    jne .map_callback_invalid
-    cmp dword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_READY
-    jne .map_callback_invalid
-
-    ; Classify the virtual page against the exact resource object and require
-    ; the corresponding physical page offset. Existing translations are never
-    ; adopted because the transaction has no borrowed-mapping ownership bit.
-    mov rax, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.stack_top]
-    sub rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_bytes]
-    jc .map_callback_invalid
-    cmp rbp, rax
-    jb .map_callback_cpu_local
-    mov rdx, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.stack_top]
-    cmp rbp, rdx
-    jae .map_callback_cpu_local
-    mov rcx, rbp
-    sub rcx, rax
-    add rcx, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
-    jc .map_callback_invalid
-    cmp rcx, r12
-    jne .map_callback_invalid
-    mov r15d, PAGE_OWNER_AP_STACK
-    jmp .map_callback_owner_ready
-
-.map_callback_cpu_local:
-    mov rax, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
-    and rax, -PAGE_ALLOCATOR_PAGE_SIZE
-    mov rdx, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count]
-    shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT
-    add rdx, rax
-    mov rax, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
-    and rax, -PAGE_ALLOCATOR_PAGE_SIZE
-    mov rdx, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count]
-    shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT
-    add rdx, rax
-    jc .map_callback_invalid
-    cmp rbp, rax
-    jb .map_callback_invalid
-    cmp rbp, rdx
-    jae .map_callback_invalid
-    mov rcx, rbp
-    sub rcx, rax
-    add rcx, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
-    jc .map_callback_invalid
-    cmp rcx, r12
-    jne .map_callback_invalid
-    mov r15d, PAGE_OWNER_AP_CPU_LOCAL
-
-.map_callback_owner_ready:
-    mov rax, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.edit_context]
-    lea rdx, [rel direct_map_edit_context]
-    cmp rax, rdx
-    jne .map_callback_invalid
-    mov [rax + PAGING_EDIT_CONTEXT.paging_info], rbx
-    mov rdx, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.table_resolver]
-    mov [rax + PAGING_EDIT_CONTEXT.table_resolver], rdx
-    mov rdx, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.resolver_cookie]
-    mov [rax + PAGING_EDIT_CONTEXT.resolver_cookie], rdx
-    lea rdx, [rel address_space_build_validate_mapping_owner]
-    mov [rax + PAGING_EDIT_CONTEXT.target_validator], rdx
-    lea rdx, [rel address_space_mapping_owner_context_record]
-    mov [rax + PAGING_EDIT_CONTEXT.target_cookie], rdx
-    mov [rax + PAGING_EDIT_CONTEXT.target_owner_id], r15d
-    mov dword [rax + PAGING_EDIT_CONTEXT.flags], PAGING_EDIT_CONTEXT_VALID
-    mov qword [rax + PAGING_EDIT_CONTEXT.reserved], 0
-    mov rdi, rax
-    mov rsi, rbp
-    mov rdx, r12
-    mov ecx, r13d
-    mov r8, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.plan_scratch]
-    call paging_plan_map_4k
-    test eax, eax
-    jnz .map_callback_plan_error
-    mov rax, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.plan_scratch]
-    mov edx, [rax + PAGING_EDIT_PLAN.plan_flags]
-    cmp edx, PAGING_PLAN_FLAG_VALID
-    je .map_callback_plan_ready
-    cmp edx, (PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING)
-    jne .map_callback_invalid
-.map_callback_plan_ready:
-    mov rdi, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.commit_context]
-    lea rdx, [rel direct_map_commit_context]
-    cmp rdi, rdx
-    jne .map_callback_invalid
-    mov rsi, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.plan_scratch]
-    mov rdx, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.table_alloc_context]
-    call paging_commit_map_full
-    test eax, eax
-    jnz .map_callback_failed
-    mov eax, AP_TRAMPOLINE_MAP_ADAPTER_RESULT_COMMITTED
-    jmp .map_callback_return
-
-.map_callback_plan_error:
-    cmp eax, PAGING_ERROR_MAP_CONFLICT
-    jne .map_callback_failed
-    mov eax, AP_TRAMPOLINE_MAP_ADAPTER_RESULT_EXISTING
-    jmp .map_callback_return
-.map_callback_invalid:
-.map_callback_failed:
-    mov eax, AP_TRAMPOLINE_MAP_ADAPTER_RESULT_FAILED
-.map_callback_return:
-    add rsp, 8
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbp
-    pop rbx
-    ret
-.map_callback_invalid_nostack:
-    mov eax, AP_TRAMPOLINE_MAP_ADAPTER_RESULT_FAILED
-    ret
-
-; Independent post-commit verification callback.
-; RDI=target PAGING_INFO *, RSI=VA, RDX=PA, ECX=map flags, R8=startup context.
-ap_startup_verify_page:
-    test r8, r8
-    jz .verify_callback_invalid_nostack
-    push rbx
-    push rbp
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 8
-    mov rbx, rdi
-    mov rbp, rsi
-    mov r12, rdx
-    mov r13d, ecx
-    mov r14, r8
-    lea rax, [rel ap_startup_map_context]
-    cmp r14, rax
-    jne .verify_callback_invalid
-    cmp r13d, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
-    jne .verify_callback_invalid
-    mov rax, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.target_paging_info]
-    cmp rbx, rax
-    jne .verify_callback_invalid
-    mov rdi, rbx
-    mov rsi, rbp
-    mov rdx, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.table_resolver]
-    mov rcx, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.resolver_cookie]
-    mov r8, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.walk_result]
-    call paging_walk_virtual
-    test eax, eax
-    jz .verify_callback_present
-    cmp eax, PAGING_ERROR_NOT_PRESENT
-    je .verify_callback_absent
-    jmp .verify_callback_invalid
-
-.verify_callback_present:
-    mov rax, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.walk_result]
-    cmp qword [rax + PAGING_RESULT.page_size], PAGE_ALLOCATOR_PAGE_SIZE
-    jne .verify_callback_invalid
-    cmp [rax + PAGING_RESULT.physical_address], r12
-    jne .verify_callback_invalid
-    mov rdx, [rax + PAGING_RESULT.effective_flags]
-    mov rcx, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE | PAGING_RESULT_NO_EXECUTE)
-    cmp edx, ecx
-    jne .verify_callback_invalid
-    test edx, PAGING_RESULT_USER
-    jnz .verify_callback_invalid
-    mov rdx, [rax + PAGING_RESULT.leaf_entry]
-    test rdx, ((1 << 3) | (1 << 4) | (1 << 7))
-    jnz .verify_callback_invalid
-    mov rdi, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.cache_policy_info]
-    mov rsi, r12
-    mov edx, PAGE_ALLOCATOR_PAGE_SIZE
-    call cache_policy_range_is_wb
-    test eax, eax
-    jnz .verify_callback_invalid
-    mov eax, AP_TRAMPOLINE_MAP_ADAPTER_VERIFY_PRESENT
-    jmp .verify_callback_return
-
-.verify_callback_absent:
-    mov eax, AP_TRAMPOLINE_MAP_ADAPTER_VERIFY_ABSENT
-    jmp .verify_callback_return
-.verify_callback_invalid:
-    mov eax, AP_TRAMPOLINE_MAP_ADAPTER_VERIFY_CONFLICT
-.verify_callback_return:
-    add rsp, 8
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbp
-    pop rbx
-    ret
-.verify_callback_invalid_nostack:
-    mov eax, AP_TRAMPOLINE_MAP_ADAPTER_VERIFY_CONFLICT
-    ret
 
 ; Read and authenticate every child of an existing depth-one inline root.
 ; RDI=inode, ESI=inode number, RDX=aligned independent 4096-byte buffer.
@@ -17436,9 +17194,6 @@ ap_startup_map_transaction:
 alignb 16
 ap_startup_map_adapter:
     resb AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT_size
-alignb 16
-ap_startup_map_context:
-    resb AP_TRAMPOLINE_STARTUP_MAP_CONTEXT_size
 alignb 16
 ap_startup_unmap_context:
     resb PAGING_SPACE_UNMAP_CONTEXT_size

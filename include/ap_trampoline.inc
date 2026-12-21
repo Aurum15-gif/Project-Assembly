@@ -336,27 +336,6 @@ endstruc
     %error "AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT must remain exactly 40 bytes"
 %endif
 
-; Startup-owned callback bundle for mapping the first AP's stack and
-; CPU-local extent into the private inactive kernel root. The callbacks are
-; deliberately narrow: one page per call, with target-owner and WB checks.
-struc AP_TRAMPOLINE_STARTUP_MAP_CONTEXT
-    .target_paging_info:            resq 1
-    .resource_record:               resq 1
-    .request:                       resq 1
-    .edit_context:                  resq 1
-    .commit_context:                resq 1
-    .table_alloc_context:           resq 1
-    .plan_scratch:                  resq 1
-    .cache_policy_info:             resq 1
-    .table_resolver:                resq 1
-    .resolver_cookie:               resq 1
-    .walk_result:                   resq 1
-endstruc
-
-%if AP_TRAMPOLINE_STARTUP_MAP_CONTEXT_size != 88
-    %error "AP_TRAMPOLINE_STARTUP_MAP_CONTEXT must remain exactly 88 bytes"
-%endif
-
 ; BSP-side one-shot resource initialization context. stack_alias and
 ; cpu_local_alias are caller-supplied addresses already expected to be mapped
 ; in the active BSP root; they are only candidates until every page has been

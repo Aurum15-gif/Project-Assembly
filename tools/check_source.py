@@ -753,24 +753,10 @@ print("Note: these checks do not assemble, link, emulate, or validate firmware b
 # Full page-table commit is opt-in and constructs missing 4-KiB or 2-MiB leaf
 # hierarchies beneath an exclusive inactive root. It allocates/zeros first, then
 # publishes all links with no callback or failure path after the first store.
-# Startup may use the full commit backend only through the bounded AP
-# one-page mapping adapter. It must not expose the backend to other startup
-# paths or bypass the resource mapper's page-by-page verifier/ledger.
-commit_call = "call paging_commit_map_full"
-if KERNEL.count(commit_call) != 1:
-    raise AssertionError("Exactly one guarded AP startup mapping commit is required")
-map_adapter = KERNEL.split("ap_startup_map_page:", 1)[1].split(
-    ".map_callback_plan_error:", 1
-)[0]
-if commit_call not in map_adapter:
-    raise AssertionError("Full page-table commit must remain inside the AP page mapper")
-for token in (
-    "call paging_plan_map_4k", "PAGING_PLAN_FLAG_MISSING",
-    "AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.commit_context",
-    "PAGING_MAP_FLAG_WRITE", "PAGING_MAP_FLAG_NX",
-):
-    if token not in map_adapter:
-        raise AssertionError(f"AP mapping adapter lost required guard: {token}")
+# The AP page planner and verifier are exercised by the Rust startup tests.
+# Remaining assembly must not call the full commit backend directly.
+if "call paging_commit_map_full" in KERNEL:
+    raise AssertionError("Startup must use the guarded Rust page mapper")
 if "PAGING_SPACE_MAP_MASK           0x7" not in PAGING_INFO:
     raise AssertionError("The 4-KiB address-space ledger must not accept 2-MiB map flags")
 print("Paging full commit: 4-KiB PTE and 2-MiB PDE leaves; allocate/zero/verify first; transactional publication into exclusive inactive roots; rollback before publication; no CR3/TLB operation.")
@@ -948,14 +934,11 @@ for token in (
 ):
     if token not in ap_startup_resource_mapping:
         raise AssertionError(f"M192 AP startup mapping/initialization gate is incomplete: {token}")
-ap_startup_map_callback = KERNEL.split("ap_startup_map_page:", 1)[1].split("ap_startup_verify_page:", 1)[0]
-if "call paging_commit_map_full" not in ap_startup_map_callback:
-    raise AssertionError("AP map adapter must use the controlled full paging commit backend")
-for token in ("PAGE_OWNER_AP_STACK", "PAGE_OWNER_AP_CPU_LOCAL", "AP_TRAMPOLINE_MAP_ADAPTER_RESULT_COMMITTED"):
-    if token not in ap_startup_map_callback:
-        raise AssertionError(f"AP map adapter does not bind its exact allocator owner: {token}")
-if "call paging_walk_virtual" not in KERNEL.split("ap_startup_verify_page:", 1)[1].split("kernel_halt:", 1)[0]:
-    raise AssertionError("AP map adapter must independently walk every committed target translation")
+# Callback behavior is tested in cpu/ap_startup_pages.rs. Check that the
+# startup code still wires the two distinct entry points into the adapter.
+for callback in ("ap_startup_map_page", "ap_startup_verify_page"):
+    if f"lea rax, [rel {callback}]" not in ap_startup_resource_mapping:
+        raise AssertionError(f"Missing AP mapping callback: {callback}")
 if KERNEL.index("call ap_trampoline_resources_map") < KERNEL.index("call address_space_build_inactive"):
     raise AssertionError("AP resource mapping must target the fully constructed inactive kernel root")
 if KERNEL.index("call ap_trampoline_resources_map") > KERNEL.index("call address_space_build_seal"):

@@ -119,7 +119,10 @@ AP trampoline page and target-root validators (SIPI page proof, stack,
 CPU-local and entry-code mapping, ownership and WB checks) and the AP-local
 PAT/MTRR cache gate are Rust. The AP stack and CPU-local physical reservation
 transaction (first-fit claims, rollback and recovery) and the bind step that
-installs a READY allocation are Rust.
+installs a READY allocation are Rust. The BSP's one-page mapping callbacks
+bind each AP stack or CPU-local page to its exact physical offset and owner
+in Rust. They reject pre-existing mappings and independently verify each
+4 KiB translation, supervisor write and NX permissions and write-back caching.
 
 The AP resource initializer captures and validates the control-record/context pointer bundle, full initializer-frame containment and canonical caller-stack bounds in Rust, validates caller-stack extent, full-frame containment and canonical address bounds in Rust, validates the READY resource, LEDGERED map transaction, allocator generation/disjointness and target paging-space mapping ledger, rechecks the BSP interrupt/lock/reclamation gate in Rust and captures and validates the active-root/CR3 snapshot against its original identity and target space, and checks resource geometry and map-journal progress. It validates allocator flags/generation, free/owner ledger-array descriptors, and exact stack/CPU-local owner-ledger extents. It validates cache/access backing-array counts, capacities, pointers and extents, metadata/control/stack disjointness, pairwise metadata separation and free/owner/space-mapping array separation before Rust admits the caller alias pair, and scans the access registry
 and checks its capacity, and walks every page of both caller-supplied aliases

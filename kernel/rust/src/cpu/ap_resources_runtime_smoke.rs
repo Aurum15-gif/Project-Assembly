@@ -1,6 +1,7 @@
 //! BSP runtime smoke for AP resource allocation and verified-access denial.
 
 use core::mem::size_of;
+use super::ap_records::{Request, ResourceRecord};
 
 const PAGE: u64 = 4096;
 const RECORD_BYTES: u64 = 96;
@@ -45,26 +46,6 @@ const ACCESS_REGISTRY_INVALID: u32 = 14;
 const ZERO_WAS_ALLOWED: u32 = 15;
 const ZERO_ERROR_INVALID: u32 = 16;
 const ACCESS_REBASE_FAILED: u32 = 17;
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct ResourceRecord {
-    state: u32, flags: u32, apic_id: u32, last_error: u32,
-    launch_generation: u64, allocator_info: u64, allocator_generation: u64,
-    stack_base: u64, stack_page_count: u64, cpu_local_base: u64,
-    cpu_local_page_count: u64, stack_bytes: u64, cpu_local_bytes: u64,
-    rollback_error: u32, reserved: u32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct Request {
-    image_virtual: u64, image_physical: u64, apic_info: u64, sequence: u64,
-    root_physical: u64, stack_top: u64, entry: u64, cpu_local: u64,
-    launch_generation: u64, root_generation: u64, validate_page: u64,
-    validate_root: u64, cookie: u64,
-    virtual_address_bits: u32, flags: u32, reserved: u64, reserved2: u64,
-}
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
