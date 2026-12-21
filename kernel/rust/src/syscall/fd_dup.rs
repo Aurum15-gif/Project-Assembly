@@ -1,4 +1,4 @@
-//! Linux dup, dup2 and dup3 descriptor duplication.
+//! Linux descriptor duplication syscalls and fcntl duplication commands.
 
 use super::fd_table;
 
@@ -83,7 +83,6 @@ fn duplicate_minimum<O: DescriptorOps>(
 fn duplicate_lowest<O: DescriptorOps>(ops: &mut O, old_fd: u64) -> i64 {
     duplicate_minimum(ops, old_fd, 0, false)
 }
-
 
 fn duplicate_to<O: DescriptorOps>(
     ops: &mut O,

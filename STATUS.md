@@ -255,7 +255,7 @@ resource acquisition and release, is Rust.
 
 The fcntl F_GETFD/F_SETFD close-on-exec queries and updates are Rust; descriptor type bits and 32-bit fd semantics are preserved.
 
-The Linux dup, dup2 and dup3 descriptor duplication calls, including close-on-exec handling and shared-resource reference updates, are Rust.
+The Linux dup, dup2 and dup3 calls and fcntl F_DUPFD/F_DUPFD_CLOEXEC descriptor duplication operations are Rust, including close-on-exec handling and shared-resource reference updates.
 
 The fsync/fdatasync ext4-file and directory eligibility checks and syncfs
 open-descriptor validation are Rust; snapshot writeback remains on the existing kernel path.
