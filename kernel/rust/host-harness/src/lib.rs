@@ -26,6 +26,8 @@ pub mod process_reset;
 pub mod task_identity;
 #[path = "../../src/syscall/time.rs"]
 pub mod time;
+#[path = "../../src/syscall/sysinfo.rs"]
+pub mod sysinfo;
 #[path = "../../src/syscall/user_ids.rs"]
 pub mod user_ids;
 #[path = "../../src/syscall/sched_rr_interval.rs"]
