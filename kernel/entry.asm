@@ -104,6 +104,7 @@ EXTERN kernel_user_ids_read
 EXTERN kernel_user_sched_getaffinity
 EXTERN kernel_user_sched_policy_update
 EXTERN kernel_user_priority_syscall
+EXTERN kernel_user_sched_priority_range
 EXTERN kernel_user_membarrier_syscall
 EXTERN kernel_user_umask_update
 EXTERN kernel_user_ioprio_syscall
@@ -17401,26 +17402,11 @@ kernel_user_exit_handler:
 
 
 .sys_sched_prio_range:
-    ; M265: sched_get_priority_max/min(policy). SCHED_OTHER, BATCH and IDLE
-    ; have static priority 0; FIFO and RR use 1..99.
-    mov rdx, [rbx + IRQ_FRAME_RDI_OFFSET]
-    cmp rdx, 1
-    je .sys_sched_prio_rt
-    cmp rdx, LINUX_SCHED_RR
-    je .sys_sched_prio_rt
-    test rdx, rdx
-    jz .sys_ret_zero
-    cmp rdx, 3
-    je .sys_ret_zero
-    cmp rdx, LINUX_SCHED_IDLE
-    je .sys_ret_zero
-    jmp .sys_dup_einval
-.sys_sched_prio_rt:
-    mov ecx, 1
-    mov edx, LINUX_RT_PRIORITY_MAX
-    cmp rax, LINUX_SYS_SCHED_GET_PRIORITY_MAX
-    cmove ecx, edx
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rcx
+    ; Rust validates the policy and returns the Linux static priority bound.
+    mov rdi, [rbx + IRQ_FRAME_RAX_OFFSET]
+    mov rsi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_sched_priority_range
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
 
