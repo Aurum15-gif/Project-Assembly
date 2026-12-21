@@ -1,6 +1,8 @@
 //! Linux capget(2) and capset(2) for the initial process capability sets.
 
 use super::plan_query::{kernel_user_range_readable, kernel_user_range_writable};
+#[cfg(not(test))]
+use super::process_reset::inheritable_pointer;
 
 // Match the two-word return ABI of kernel_user_caps_load without depending on
 // the filesystem module path used by the standalone native host harness.
@@ -98,11 +100,6 @@ unsafe extern "sysv64" {
 }
 
 #[cfg(not(test))]
-unsafe extern "C" {
-    static mut kernel_user_cap_inheritable: u64;
-}
-
-#[cfg(not(test))]
 #[inline]
 fn read_u32(address: u64) -> u32 {
     // SAFETY: caller validates the complete containing header/data range first.
@@ -167,9 +164,7 @@ fn load_current_sets() -> CapabilitySets {
     let registers = unsafe { kernel_user_caps_load() };
     // SAFETY: the inheritable set is the fixed kernel BSS word paired with
     // the effective/permitted masks returned by kernel_user_caps_load.
-    let inheritable = unsafe {
-        core::ptr::read_volatile(core::ptr::addr_of!(kernel_user_cap_inheritable))
-    };
+    let inheritable = unsafe { core::ptr::read_volatile(inheritable_pointer()) };
     CapabilitySets {
         effective: registers.effective,
         permitted: registers.permitted,
@@ -182,12 +177,7 @@ fn store_current_sets(sets: CapabilitySets) {
     // SAFETY: the store helper updates only the current process's kernel masks.
     unsafe { kernel_user_caps_store(sets.effective, sets.permitted) };
     // SAFETY: syscall entry serializes updates to this fixed BSS word.
-    unsafe {
-        core::ptr::write_volatile(
-            core::ptr::addr_of_mut!(kernel_user_cap_inheritable),
-            sets.inheritable,
-        );
-    }
+    unsafe { core::ptr::write_volatile(inheritable_pointer(), sets.inheritable) };
 }
 
 /// Linux capget(header, data). A NULL data pointer is a valid version probe.
