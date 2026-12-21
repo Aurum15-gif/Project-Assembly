@@ -855,14 +855,14 @@ for name in (
 ):
     if f"call {name}" in KERNEL:
         raise AssertionError(f"Unrelated address-space lifecycle mutation must remain disconnected from startup: {name}")
-# M211 remains the one NASM-owned startup seal. The /init loader is
-# Rust-owned and shares one map/stack/seal helper between static and dynamic
-# images, so its two execution paths are checked in the Rust source below.
+# The initial process-root smoke remains the one NASM-owned startup seal.
+# The /init loader is Rust-owned and shares one map/stack/seal helper between
+# static and dynamic images, so its two execution paths are checked in Rust.
 if KERNEL.count("call paging_space_seal_for_activation") != 1:
-    raise AssertionError("Only the M211 smoke-root seal should remain in NASM")
+    raise AssertionError("Only the initial smoke-root seal should remain in NASM")
 _seal = KERNEL.index("call paging_space_seal_for_activation")
-if "; M211: seal the retained process ledger" not in KERNEL[max(0, _seal - 800):_seal]:
-    raise AssertionError("The first startup seal must be the M211 ELF process-root seal")
+if "; Seal the retained process ledger only after both user and supervisor" not in KERNEL[max(0, _seal - 800):_seal]:
+    raise AssertionError("The initial process-root ledger must be rewalked before sealing")
 if KERNEL.index("serial_kernel_elf64_process_map_ready") > _seal:
     raise AssertionError("The ELF process root must be mapped and rewalked before it is sealed")
 _init_shim_start = KERNEL.index("kernel_run_init:")

@@ -4147,7 +4147,7 @@ kernel_idle:
     lea rdi, [rel serial_kernel_elf64_user_stack_ready]
     call arch_serial_write
 
-    ; M211: seal the retained process ledger only after both user and supervisor
+    ; Seal the retained process ledger only after both user and supervisor
     ; mappings were rewalked. The transition API admits only the sole online BSP.
     mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
     mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_context]

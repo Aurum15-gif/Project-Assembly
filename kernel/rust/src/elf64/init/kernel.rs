@@ -271,10 +271,14 @@ pub extern "sysv64" fn kernel_elf64_run_init_packed()->u64{
         Ok(v)=>v,Err(ENOENT)=>return packed_result(1,0),
         Err(rc)=>return packed_result(failure_status(0x100,rc),0),
     };
-    let main_node=match executable_regular_file(main_row){
+    let mut main_node=match executable_regular_file(main_row){
         Ok(n)=>n,Err(rc)=>return packed_result(failure_status(0x200,rc),0),
     };
     if let Err(rc)=materialize(main_row){return packed_result(failure_status(0xb00,rc),0);}
+    let Some(updated_main_node)=row_at(main_row) else{
+        return packed_result(failure_status(0xb00,EACCES),0);
+    };
+    main_node=updated_main_node;
 
     let parse_rc=unsafe{kernel_init_parse_script(main_row as *const u8)};
     if parse_rc!=0{return packed_result(failure_status(0xb00,parse_rc),0);}
@@ -302,6 +306,9 @@ pub extern "sysv64" fn kernel_elf64_run_init_packed()->u64{
                 return packed_result(failure_status(0xb00,ENOEXEC),0);
             }
         }
+        // A script executes its interpreter as the ELF image; keep argv's
+        // script path and optional shebang argument in the original order.
+        main_node=interpreter;
         let argument=unsafe{ptr::read_volatile(address!(kernel_init_interp_arg) as *const u64)};
         argc=reset_argv(interpreter_name,argument);
     }
@@ -320,12 +327,15 @@ pub extern "sysv64" fn kernel_elf64_run_init_packed()->u64{
         let interpreter_row=match lookup_path_buffer(){
             Ok(r)=>r,Err(rc)=>return packed_result(failure_status(0x420,rc),0),
         };
-        let interpreter_node=match executable_regular_file(interpreter_row){
+        let _interpreter_metadata=match executable_regular_file(interpreter_row){
             Ok(n)=>n,Err(rc)=>return packed_result(failure_status(0x430,rc),0),
         };
         if let Err(rc)=materialize(interpreter_row){
             return packed_result(failure_status(0x440,rc),0);
         }
+        let Some(interpreter_node)=row_at(interpreter_row) else{
+            return packed_result(failure_status(0x440,EACCES),0);
+        };
         let interp_plan_addr=address!(kernel_elf64_interpreter_plan);
         let rc=unsafe{kernel_elf64_build_plan(
             interpreter_node.data,u64::from(interpreter_node.size),interp_plan_addr)};
