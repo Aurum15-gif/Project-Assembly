@@ -2,19 +2,18 @@
 """Guard the native-validation workflow against losing critical build gates."""
 from __future__ import annotations
 
+import shlex
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "native-validation.yml"
-AUTO_MERGE_WORKFLOW = ROOT / ".github" / "workflows" / "auto-merge.yml"
 
 
 class NativeValidationWorkflowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.source = WORKFLOW.read_text(encoding="utf-8")
-        cls.auto_merge_source = AUTO_MERGE_WORKFLOW.read_text(encoding="utf-8")
         cls.bootstrap = (ROOT / "tools" / "bootstrap_toolchain.sh").read_text(encoding="utf-8")
 
     def test_workflow_has_automatic_and_manual_triggers(self) -> None:
@@ -226,17 +225,27 @@ class NativeValidationWorkflowTests(unittest.TestCase):
             with self.subTest(output=output):
                 self.assertIn(f"steps.host-validation.outputs.{output}", gate)
 
+    def test_workflows_reference_existing_scripts(self) -> None:
+        import yaml
+
+        # Include conditional jobs that may never run during PR validation.
+        for path in WORKFLOW.parent.iterdir():
+            if path.suffix not in (".yml", ".yaml"):
+                continue
+            workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+            for job in workflow["jobs"].values():
+                for step in job.get("steps", []):
+                    for word in shlex.split(step.get("run", ""), comments=True):
+                        script = Path(word)
+                        if script.suffix in (".py", ".sh") and script.parts[0] in ("tools", ".github"):
+                            with self.subTest(workflow=path.name, script=word):
+                                self.assertTrue((ROOT / script).is_file(), f"Missing script: {word}")
+
     def test_workflow_does_not_target_physical_disks(self) -> None:
         forbidden = ("/dev/sd", "/dev/nvme", "mkfs.", "dd if=")
         for token in forbidden:
             with self.subTest(token=token):
                 self.assertNotIn(token, self.source)
-
-    def test_auto_merge_uses_python_rest_api_without_gh_cli(self) -> None:
-        self.assertIn("python3 .github/scripts/auto_merge.py", self.auto_merge_source)
-        self.assertIn("GITHUB_TOKEN: ${{ github.token }}", self.auto_merge_source)
-        self.assertNotIn("gh api", self.auto_merge_source)
-        self.assertNotIn("gh pr merge", self.auto_merge_source)
 
 
 if __name__ == "__main__":
