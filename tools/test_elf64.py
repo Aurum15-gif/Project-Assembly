@@ -12673,6 +12673,51 @@ class RustGetrusageTests(unittest.TestCase):
             with self.subTest(who=who):
                 self.assertEqual(self.getrusage(who, 0), -22)
 
+
+class RustRebootSyscallTests(unittest.TestCase):
+    BOOT = 1 << 22
+    MAGIC = 0xFEE1DEAD
+    CAD_ON = 0x89ABCDEF
+
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.reboot = cls.library.kernel_user_reboot
+        cls.reboot.argtypes = [ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint32,
+                               ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint8)]
+        cls.reboot.restype = ctypes.c_int64
+
+    def test_all_magic_variants_toggle_policy(self):
+        cad = ctypes.c_uint8(0)
+        for magic2 in (672274793, 85072278, 369367448, 537993216):
+            for command, expected in ((self.CAD_ON, 1), (0, 0)):
+                with self.subTest(magic2=magic2, command=command):
+                    self.assertEqual(self.reboot(self.BOOT, self.MAGIC, magic2, command, cad), 0)
+                    self.assertEqual(cad.value, expected)
+
+    def test_capability_precedes_magic_and_errors_preserve_policy(self):
+        cad = ctypes.c_uint8(1)
+        for caps, first, second, error in (
+            (1 << 21, 0, 0, -1),
+            (0, self.MAGIC, 672274793, -1),
+            (self.BOOT, 0, 672274793, -22),
+            (self.BOOT, self.MAGIC, 0, -22),
+        ):
+            self.assertEqual(self.reboot(caps, first, second, 0, cad), error)
+            self.assertEqual(cad.value, 1)
+
+    def test_unsupported_commands_preserve_policy(self):
+        cad = ctypes.c_uint8(1)
+        for command in (0x01234567, 0xCDEF0123, 0x4321FEDC, 0xA1B2C3D4, 0xD000FCE2,
+                        0x45584543, 0xFFFFFFFF):
+            with self.subTest(command=command):
+                expected = -22 if command in (0x45584543, 0xFFFFFFFF) else -38
+                self.assertEqual(self.reboot(self.BOOT, self.MAGIC, 672274793, command, cad), expected)
+                self.assertEqual(cad.value, 1)
+
+
 class RustFlockSyscallTests(unittest.TestCase):
     FD = 40
 

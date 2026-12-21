@@ -28,6 +28,8 @@ pub mod fd_cloexec;
 pub mod fadvise;
 #[path = "../../src/syscall/flock.rs"]
 pub mod flock;
+#[path = "../../src/syscall/reboot.rs"]
+pub mod reboot;
 #[path = "../../src/syscall/process_reset.rs"]
 pub mod process_reset;
 #[path = "../../src/syscall/task_identity.rs"]
