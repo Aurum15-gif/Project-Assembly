@@ -1,5 +1,9 @@
 # Project Assembly status
 
+Rust performs pipe reads and writes against the fixed ring buffers, including
+EOF/EAGAIN, wrapped copies, PIPE_BUF atomicity, large-write short results,
+SIGPIPE process exit and EPIPE when the signal is handled or ignored.
+
 This file is the single list of what exists in Project Assembly, what is
 being built now, and what still has to be made. Work items have names, not
 numbers. When something is added, finished or found missing, update this file
@@ -193,6 +197,8 @@ Rust handles utime, utimes, futimesat and utimensat. It validates both
 timestamps before updating a snapshot row, samples the clock once for
 current times and ctime, and tracks changes for writeback when supported.
 
+The Rust syscall dispatcher validates capability-gated chroot, pivot_root, umount2, swapon, swapoff and acct requests, plus vhangup and syslog action/buffer arguments. There is no mount backend or kernel log content yet.
+
 The user capability snapshot loader (effective, permitted and inheritable sets) is Rust.
 
 Rust handles open(2), openat(2) and creat(2), including ext4 path and symlink resolution, file and directory permission checks, creation/truncation order, separate directory/file descriptions, and close-on-exec descriptors.
@@ -298,6 +304,9 @@ The RDRAND-gated kernel_random_qword helper and its bounded TSC-mix fallback are
 NVMe command submission, bounded completion polling, queue-1 reads and
 writes including Force Unit Access, ext4 block-to-LBA conversion and cache
 invalidation are Rust.
+
+The ext4 allocation metadata write verifier performs FUA writes and checks the
+complete 4-KiB readback before callers publish the new metadata block.
 
 The zero-default Linux descriptor table, including state decoding, stores,
 lowest-free descriptor selection, the close syscall and reference-counted

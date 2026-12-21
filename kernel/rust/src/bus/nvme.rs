@@ -128,3 +128,11 @@ pub fn block_range(block: u64, count: u64, shift: u32, sectors: u32) -> Option<(
     }
     Some((block.checked_mul(u64::from(sectors))?, sectors - 1))
 }
+
+/**
+ * The writeback path must not publish ext4 metadata until every byte of the
+ * FUA-written page has been read back unchanged.
+ */
+fn metadata_page_matches(expected: &[u8; 4096], actual: &[u8; 4096]) -> bool {
+    expected == actual
+}

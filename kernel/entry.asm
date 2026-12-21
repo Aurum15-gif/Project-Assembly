@@ -108,6 +108,7 @@ EXTERN ext4_user_directory_record
 EXTERN ext4_user_canonical_entry
 EXTERN ext4_user_symlink_target
 EXTERN ext4_read_block
+EXTERN ext4_alloc_write_verify
 EXTERN ext4_write_block
 EXTERN ext4_cached_read_block
 EXTERN ext4_read_cache_tags
@@ -138,6 +139,8 @@ EXTERN kernel_user_exit_preflight
 EXTERN kernel_user_arch_prctl
 EXTERN kernel_user_signal_handler
 EXTERN kernel_user_poll
+EXTERN kernel_user_pipe_read_compat
+EXTERN kernel_user_pipe_write_compat
 EXTERN kernel_user_readv
 EXTERN kernel_enter_user_smoke
 EXTERN ext4_node_permission
@@ -6551,41 +6554,6 @@ ext4_alloc_prepare:
     pop rbp
     ret
 
-; RDI=aligned metadata block buffer, RSI=validated physical block.
-; FUA followed by full-block comparison against an independent DMA buffer.
-ext4_alloc_write_verify:
-    push r12
-    push r13
-    sub rsp, 8
-    mov r12, rdi
-    mov r13, rsi
-    cmp rsi, [rel ext4_block_count]
-    jae .bad
-    shl rsi, 3
-    mov edx, 7
-    call nvme_io_write_lba_fua
-    test eax, eax
-    jnz .bad
-    lea rdi, [rel ext4_data_block]
-    mov rsi, r13
-    call ext4_read_block
-    test eax, eax
-    jnz .bad
-    lea rdi, [rel ext4_data_block]
-    mov rsi, r12
-    mov ecx, 4096
-    cld
-    repe cmpsb
-    jne .bad
-    xor eax, eax
-    jmp .return
-.bad:
-    mov eax, 1
-.return:
-    add rsp, 8
-    pop r13
-    pop r12
-    ret
 
 ; Publish a staged external leaf and verify every byte of its readback.
 ext4_alloc_leaf_publish:
@@ -9190,22 +9158,6 @@ kernel_user_exit_handler:
     je .sys_sync_file_range
     cmp rax, LINUX_SYS_FALLOCATE
     je .sys_fallocate
-    cmp rax, LINUX_SYS_CHROOT
-    je .sys_path_rdi_enoent
-    cmp rax, LINUX_SYS_PIVOT_ROOT
-    je .sys_pivot_root
-    cmp rax, LINUX_SYS_UMOUNT2
-    je .sys_umount2
-    cmp rax, LINUX_SYS_SWAPON
-    je .sys_swap_path
-    cmp rax, LINUX_SYS_SWAPOFF
-    je .sys_swap_path
-    cmp rax, LINUX_SYS_ACCT
-    je .sys_acct
-    cmp rax, LINUX_SYS_VHANGUP
-    je .sys_vhangup
-    cmp rax, LINUX_SYS_SYSLOG
-    je .sys_syslog
     cmp rax, LINUX_SYS_ARCH_PRCTL
     je .sys_arch_prctl
     cmp rax, LINUX_SYS_MSEAL
@@ -9614,83 +9566,6 @@ kernel_user_exit_handler:
     mov rdi, rbx
     call kernel_user_fallocate_compat
     mov rax, [rbx + IRQ_FRAME_RAX_OFFSET]
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_pivot_root:
-    ; M319: pivot_root(new_root, put_old) needs CAP_SYS_ADMIN; both paths
-    ; are read and new_root is not found. chroot (path lookup first, as
-    ; Linux) is -ENOENT through .sys_path_rdi_enoent.
-    call kernel_user_caps_load
-    bt rax, LINUX_CAP_SYS_ADMIN
-    jnc .sys_getrlimit_eperm
-    jmp .sys_path_rdi_enoent
-
-.sys_umount2:
-    ; M318: umount2(target, flags): flags beyond FORCE|DETACH|EXPIRE|
-    ; NOFOLLOW are -EINVAL; then like swapon/swapoff.
-    test qword [rbx + IRQ_FRAME_RSI_OFFSET], ~LINUX_UMOUNT_FLAGS
-    jnz .sys_dup_einval
-.sys_swap_path:
-    ; M318: swapon/swapoff/umount2 need CAP_SYS_ADMIN; there is no file
-    ; or mount to name, so a readable path is -ENOENT.
-    call kernel_user_caps_load
-    bt rax, LINUX_CAP_SYS_ADMIN
-    jnc .sys_getrlimit_eperm
-    jmp .sys_path_rdi_enoent
-
-.sys_acct:
-    ; M317: acct(path) needs CAP_SYS_PACCT. acct(NULL) turns accounting
-    ; off (it is never on); any file path is read and is not found.
-    call kernel_user_caps_load
-    bt rax, LINUX_CAP_SYS_PACCT
-    jnc .sys_getrlimit_eperm
-    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], 0
-    je .sys_ret_zero
-    jmp .sys_path_rdi_enoent
-
-.sys_vhangup:
-    ; M316: vhangup() needs CAP_SYS_TTY_CONFIG; the console has no other
-    ; sessions to hang up, so it then succeeds.
-    call kernel_user_caps_load
-    bt rax, LINUX_CAP_SYS_TTY_CONFIG
-    jnc .sys_getrlimit_eperm
-    jmp .sys_ret_zero
-
-.sys_syslog:
-    ; M315: syslog(type, buf, len) over an empty kernel log. READ_ALL (3)
-    ; and SIZE_BUFFER (10) are unprivileged; actions 0-9 need CAP_SYSLOG.
-    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    cmp eax, 10
-    ja .sys_dup_einval
-    je .sys_syslog_size
-    cmp eax, 3
-    je .sys_syslog_read
-    push rax
-    call kernel_user_caps_load
-    bt rax, LINUX_CAP_SYSLOG
-    pop rax
-    jnc .sys_getrlimit_eperm
-    cmp eax, 2
-    je .sys_syslog_read
-    cmp eax, 4
-    je .sys_syslog_read
-    jmp .sys_ret_zero
-.sys_syslog_read:
-    ; NULL buf or negative len is -EINVAL; len 0 reads nothing.
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    test rdi, rdi
-    jz .sys_dup_einval
-    movsxd rsi, dword [rbx + IRQ_FRAME_RDX_OFFSET]
-    test rsi, rsi
-    js .sys_dup_einval
-    jz .sys_ret_zero
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    jmp .sys_ret_zero
-.sys_syslog_size:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYSLOG_BUFFER
     xor eax, eax
     jmp .user_exit_return
 
@@ -11192,21 +11067,10 @@ kernel_user_exit_handler:
     jnz .sys_read_isdir
     jmp .sys_ret_ebadf
 .sys_read_pipe_read:
-    ; M286: read from a pipe read end (a write end is -EBADF). An empty pipe
-    ; with no writer left is end of file; with a writer it would block
-    ; forever (the process has one thread), so it reports -EAGAIN.
-    and eax, LINUX_FD_PIPE_INDEX_MASK
-    imul eax, eax, LINUX_PIPE_SIZE
-    lea r13, [rel kernel_user_pipes]
-    add r13, rax
-    mov r14, [rbx + IRQ_FRAME_RDX_OFFSET]
-    test r14, r14
-    jz .sys_ret_zero
-    mov eax, [r13 + LINUX_PIPE_COUNT_OFFSET]
-    test eax, eax
-    jnz .sys_read_pipe_data
-    cmp byte [r13 + LINUX_PIPE_WRITERS_OFFSET], 0
-    je .sys_ret_zero
+    mov rdi, rbx
+    call kernel_user_pipe_read_compat
+    xor eax, eax
+    jmp .user_exit_return
 .sys_pipe_eagain:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EAGAIN
     xor eax, eax
@@ -11251,24 +11115,18 @@ kernel_user_exit_handler:
 .sys_write_pipe:
     test eax, LINUX_FD_EXT4_READ
     jnz .sys_write_ext4
-    ; M286: write to a pipe write end (a read end is -EBADF). With no
-    ; reader left this raises SIGPIPE: the default action ends the process
-    ; (status 128+13); an ignored or handled SIGPIPE gives -EPIPE. A full
-    ; pipe would block forever, so it reports -EAGAIN; a write larger than
-    ; the free space is short.
     test eax, LINUX_FD_EVENTFD
     jnz .sys_write_eventfd
     test eax, LINUX_FD_PIPE_WRITE
     jz .sys_ret_ebadf
-    and eax, LINUX_FD_PIPE_INDEX_MASK
-    imul eax, eax, LINUX_PIPE_SIZE
-    lea r13, [rel kernel_user_pipes]
-    add r13, rax
-    ; M305: a zero-byte write succeeds even with no reader.
-    cmp qword [rbx + IRQ_FRAME_RDX_OFFSET], 0
-    je .sys_ret_zero
-    cmp byte [r13 + LINUX_PIPE_READERS_OFFSET], 0
-    jne .sys_write_pipe_reader
+    mov rdi, rbx
+    call kernel_user_pipe_write_compat
+    test eax, eax
+    jnz .sys_exit
+    xor eax, eax
+    jmp .user_exit_return
+
+; Shared SIGPIPE handling retained for the still-NASM writev pipe path.
 .sys_write_pipe_noreader:
     mov edi, LINUX_SIGPIPE
     call kernel_user_signal_handler
@@ -11278,46 +11136,6 @@ kernel_user_exit_handler:
     jmp .sys_exit
 .sys_write_pipe_epipe:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EPIPE
-    xor eax, eax
-    jmp .user_exit_return
-.sys_write_pipe_reader:
-    mov r14, [rbx + IRQ_FRAME_RDX_OFFSET]
-    test r14, r14
-    jz .sys_ret_zero
-    mov eax, LINUX_PIPE_CAPACITY
-    sub eax, [r13 + LINUX_PIPE_COUNT_OFFSET]
-    jz .sys_pipe_eagain
-    ; M305: writes up to PIPE_BUF (the capacity) are all or -EAGAIN.
-    cmp r14, LINUX_PIPE_CAPACITY
-    ja .sys_write_pipe_clamp
-    cmp r14, rax
-    ja .sys_pipe_eagain
-.sys_write_pipe_clamp:
-    cmp r14, rax
-    cmova r14, rax
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rsi, r14
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov edx, [r13 + LINUX_PIPE_HEAD_OFFSET]
-    add edx, [r13 + LINUX_PIPE_COUNT_OFFSET]
-    and edx, LINUX_PIPE_CAPACITY - 1
-    xor ecx, ecx
-.sys_write_pipe_copy:
-    movzx eax, byte [rsi + rcx]
-    mov [r13 + rdx], al
-    inc edx
-    and edx, LINUX_PIPE_CAPACITY - 1
-    inc rcx
-    cmp rcx, r14
-    jb .sys_write_pipe_copy
-    add [r13 + LINUX_PIPE_COUNT_OFFSET], r14d
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], r14
-    xor eax, eax
-    jmp .user_exit_return
-
     xor eax, eax
     jmp .user_exit_return
 

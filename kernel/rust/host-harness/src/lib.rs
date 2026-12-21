@@ -34,6 +34,8 @@ pub mod mempolicy;
 pub mod numa_pages;
 #[path = "../../src/syscall/fd_table.rs"]
 pub mod fd_table;
+#[path = "../../src/syscall/pipe_io.rs"]
+pub mod pipe_io;
 #[path = "../../src/syscall/rename_link.rs"]
 pub mod rename_link;
 #[path = "../../src/syscall/open.rs"]
@@ -138,6 +140,8 @@ pub mod sched_rr_interval;
 pub mod rt_sigpending;
 #[path = "../../src/syscall/signal_state.rs"]
 pub mod signal_state;
+#[path = "../../src/syscall/system_admin.rs"]
+pub mod system_admin;
 #[path = "../../src/syscall/ioprio.rs"]
 pub mod ioprio;
 #[path = "../../src/syscall/priority.rs"]
