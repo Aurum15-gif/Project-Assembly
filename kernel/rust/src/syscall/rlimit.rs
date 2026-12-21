@@ -1,5 +1,7 @@
 //! Linux getrlimit/prlimit64 fixed resource limits for the current task.
 
+use super::IrqFrame;
+
 const RLIMIT_COUNT: u64 = 16;
 const RLIMIT_STACK: u64 = 3;
 const RLIMIT_NOFILE: u64 = 7;
@@ -13,6 +15,71 @@ const ERRNO_ESRCH: i64 = -3;
 const ERRNO_EFAULT: i64 = -14;
 const ERRNO_EINVAL: i64 = -22;
 const ERRNO_EPERM: i64 = -1;
+
+const SYS_PRLIMIT64: u64 = 302;
+
+#[cfg(target_os = "none")]
+extern "C" {
+    static mut kernel_user_stack_bytes: u64;
+}
+
+#[cfg(not(target_os = "none"))]
+static mut HOST_STACK_BYTES: u64 = 0x8000;
+
+#[cfg(target_os = "none")]
+fn current_stack_bytes() -> u64 {
+    let address: u64;
+    // SAFETY: RIP-relative LEA obtains the NASM-owned stack-size word address
+    // without introducing a GOT relocation into the flat kernel image.
+    unsafe {
+        core::arch::asm!(
+            "lea {}, [rip + {}]",
+            out(reg) address,
+            sym kernel_user_stack_bytes,
+            options(nomem, nostack, preserves_flags)
+        );
+    }
+    // SAFETY: the process stack-size word is kernel-owned and remains resident.
+    unsafe { core::ptr::read_volatile(address as *const u64) }
+}
+
+#[cfg(not(target_os = "none"))]
+fn current_stack_bytes() -> u64 {
+    // SAFETY: host harness tests serialize access to this local process fixture.
+    unsafe { core::ptr::read_volatile(core::ptr::addr_of!(HOST_STACK_BYTES)) }
+}
+
+/// Dispatch the limits syscalls through the existing Rust behavior routines.
+fn dispatch_with_stack_bytes(frame: &IrqFrame, stack_bytes: u64) -> i64 {
+    match frame.rax {
+        SYS_GETRLIMIT | SYS_SETRLIMIT => {
+            #[cfg(target_os = "none")]
+            {
+                kernel_user_getrlimit(frame.rax, frame.rdi, frame.rsi, stack_bytes)
+            }
+            #[cfg(not(target_os = "none"))]
+            {
+                kernel_user_getrlimit_host(frame.rax, frame.rdi, frame.rsi, stack_bytes)
+            }
+        }
+        SYS_PRLIMIT64 => {
+            #[cfg(target_os = "none")]
+            {
+                kernel_user_prlimit64(frame.rdi, frame.rsi, frame.rdx, frame.r10, stack_bytes)
+            }
+            #[cfg(not(target_os = "none"))]
+            {
+                kernel_user_prlimit64_host(frame.rdi, frame.rsi, frame.rdx, frame.r10, stack_bytes)
+            }
+        }
+        _ => ERRNO_EINVAL,
+    }
+}
+
+/// Read the current stack-size state and route the limits syscall in Rust.
+pub fn read_from_frame(frame: &IrqFrame) -> i64 {
+    dispatch_with_stack_bytes(frame, current_stack_bytes())
+}
 
 extern "sysv64" {
     fn kernel_user_range_writable(address: u64, length: u64) -> u32;
@@ -188,6 +255,38 @@ pub extern "sysv64" fn kernel_user_prlimit64_host(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dispatcher_routes_getrlimit_and_setrlimit_from_the_frame() {
+        let mut output = [0u64; 2];
+        let mut frame = IrqFrame::default();
+        frame.rax = SYS_GETRLIMIT;
+        frame.rdi = RLIMIT_STACK;
+        frame.rsi = output.as_mut_ptr() as u64;
+        assert_eq!(dispatch_with_stack_bytes(&frame, 0x9000), 0);
+        assert_eq!(output, [0x9000, 0x9000]);
+
+        output = [11, 22];
+        frame.rax = SYS_SETRLIMIT;
+        assert_eq!(dispatch_with_stack_bytes(&frame, 0x9000), ERRNO_EPERM);
+        assert_eq!(output, [11, 22]);
+    }
+
+    #[test]
+    fn dispatcher_routes_prlimit64_arguments_from_the_frame() {
+        let mut output = [0u64; 2];
+        let mut frame = IrqFrame::default();
+        frame.rax = SYS_PRLIMIT64;
+        frame.rdi = INIT_PID;
+        frame.rsi = RLIMIT_NOFILE;
+        frame.rdx = 0;
+        frame.r10 = output.as_mut_ptr() as u64;
+        assert_eq!(dispatch_with_stack_bytes(&frame, 0x9000), 0);
+        assert_eq!(output, [NOFILE_LIMIT, NOFILE_LIMIT]);
+
+        frame.rdi = INIT_PID + 1;
+        assert_eq!(dispatch_with_stack_bytes(&frame, 0x9000), ERRNO_ESRCH);
+    }
 
     #[test]
     fn returns_stack_nofile_and_infinite_resource_values() {
