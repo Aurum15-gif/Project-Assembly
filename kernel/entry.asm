@@ -114,7 +114,8 @@ EXTERN kernel_user_umask_xor
 EXTERN kernel_user_ioprio_syscall
 EXTERN kernel_user_close_range
 EXTERN kernel_user_dispatch
-EXTERN kernel_user_arch_prctl
+EXTERN kernel_user_fs_saved
+EXTERN kernel_user_saved_fs_base
 EXTERN kernel_user_getrlimit
 EXTERN kernel_user_prlimit64
 EXTERN kernel_user_setgroups
@@ -10391,8 +10392,6 @@ kernel_user_exit_handler:
     je .sys_set_utsname
     cmp rax, LINUX_SYS_SETDOMAINNAME
     je .sys_set_utsname
-    cmp rax, LINUX_SYS_ARCH_PRCTL
-    je .sys_arch_prctl
     cmp rax, LINUX_SYS_SET_MEMPOLICY
     je .sys_memory_policy
     cmp rax, LINUX_SYS_MBIND
@@ -11032,18 +11031,6 @@ kernel_user_exit_handler:
     jmp .sys_ret_zero
 .sys_syslog_size:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYSLOG_BUFFER
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_arch_prctl:
-    ; Rust validates ARCH_SET_FS/ARCH_GET_FS and accesses the FS-base MSR.
-    ; The NASM-owned state words remain for the exit-time restoration path.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    lea rdx, [rel kernel_user_fs_saved]
-    lea rcx, [rel kernel_user_saved_fs_base]
-    call kernel_user_arch_prctl
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
 
@@ -15935,11 +15922,6 @@ kernel_user_image_segments:
     resd 1 ; leading plan segments from the executable
 ; Per-process BSS state uses zero to encode Linux defaults. Rust clears
 ; this range after releasing the process's open descriptors.
-alignb 16
-global kernel_user_saved_fs_base
-kernel_user_saved_fs_base:
-    resq 1
-kernel_user_fs_saved: resb 1
 alignb 8
 kernel_user_current_break: resq 1
 kernel_user_mmap_next: resq 1

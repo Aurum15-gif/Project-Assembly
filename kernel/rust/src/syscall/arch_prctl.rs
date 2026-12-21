@@ -10,6 +10,63 @@ const ERRNO_EFAULT: i64 = -14;
 const ERRNO_EINVAL: i64 = -22;
 const ERRNO_EPERM: i64 = -1;
 
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_fs_saved: u8 = 0;
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_saved_fs_base: u64 = 0;
+
+#[cfg(target_os = "none")]
+macro_rules! fs_state_pointer {
+    ($symbol:ident) => {{
+        let address: u64;
+        // SAFETY: RIP-relative LEA obtains Rust-owned BSS state without a GOT
+        // relocation; the NASM syscall-exit path references these same symbols.
+        unsafe {
+            core::arch::asm!(
+                "lea {}, [rip + {}]",
+                out(reg) address,
+                sym $symbol,
+                options(nomem, nostack, preserves_flags)
+            );
+        }
+        address as *mut _
+    }};
+}
+
+#[cfg(target_os = "none")]
+#[inline]
+fn fs_saved_pointer() -> *mut u8 { fs_state_pointer!(kernel_user_fs_saved) }
+#[cfg(not(target_os = "none"))]
+#[inline]
+fn fs_saved_pointer() -> *mut u8 { core::ptr::addr_of_mut!(kernel_user_fs_saved) }
+
+#[cfg(target_os = "none")]
+#[inline]
+fn saved_fs_base_pointer() -> *mut u64 { fs_state_pointer!(kernel_user_saved_fs_base) }
+#[cfg(not(target_os = "none"))]
+#[inline]
+fn saved_fs_base_pointer() -> *mut u64 { core::ptr::addr_of_mut!(kernel_user_saved_fs_base) }
+
+/// Rust dispatcher entry while retaining state consumed by syscall-exit FS restore.
+#[no_mangle]
+pub extern "sysv64" fn kernel_user_arch_prctl_dispatch(
+    operation: u64,
+    argument: u64,
+) -> i64 {
+    // SAFETY: state words are Rust-owned globals shared with the NASM exit
+    // path; syscall entry serializes access for the single current task.
+    unsafe {
+        kernel_user_arch_prctl(
+            operation,
+            argument,
+            fs_saved_pointer(),
+            saved_fs_base_pointer(),
+        )
+    }
+}
+
 /// Execute arch_prctl using injected range and MSR operations.
 ///
 /// The assembly exit path owns the two persistence words so it can restore

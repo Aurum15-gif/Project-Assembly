@@ -27,6 +27,7 @@ pub const UMASK: u64 = 95;
 pub const KILL: u64 = 62;
 pub const FCNTL: u64 = 72;
 pub const FLOCK: u64 = 73;
+pub const ARCH_PRCTL: u64 = 158;
 pub const GETRUSAGE: u64 = 98;
 pub const SETUID: u64 = 105;
 pub const SETGID: u64 = 106;

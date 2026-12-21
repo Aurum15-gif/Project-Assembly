@@ -217,8 +217,8 @@ pre-mapped RW+NX arena. `munmap` validates ranges without reclaiming space.
 
 The `brk` heap bounds checks and zero-filling of newly exposed bytes are Rust.
 
-Rust handles `arch_prctl` FS-base validation, MSR access and unaligned
-`ARCH_GET_FS` output. NASM restores the original FS base at exit.
+Rust dispatches `arch_prctl` FS-base validation, MSR access and unaligned
+`ARCH_GET_FS` output. Rust owns the restore state shared with NASM syscall exit.
 
 Rust dispatches `getgroups` count queries and copy-out, and checks the
 `setgroups` count, capability, input range and all IDs before replacing the list.
