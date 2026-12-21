@@ -105,8 +105,6 @@ EXTERN kernel_user_reboot
 EXTERN kernel_user_flock
 EXTERN kernel_user_fsync_validate
 EXTERN kernel_user_syncfs_validate
-EXTERN kernel_user_fcntl_getfd
-EXTERN kernel_user_fcntl_setfd
 EXTERN kernel_user_process_reset
 EXTERN kernel_user_exit_return
 EXTERN kernel_user_fd_store
