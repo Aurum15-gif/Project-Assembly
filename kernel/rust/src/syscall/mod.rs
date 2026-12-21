@@ -42,6 +42,7 @@ pub mod sysinfo;
 pub mod user_ids;
 pub mod arch_prctl;
 pub mod personality;
+pub mod pipe_io;
 pub mod reboot;
 pub mod close_range;
 pub mod credentials;

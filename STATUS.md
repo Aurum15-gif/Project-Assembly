@@ -314,6 +314,10 @@ The poll descriptor-array validation and readiness reporting for console,
 ext4, eventfd and pipe descriptors are Rust. The one-task model does not wait
 for poll timeouts.
 
+Rust performs pipe reads and writes against the fixed ring buffers, including
+EOF/EAGAIN, wrapped copies, PIPE_BUF atomicity, large-write short results,
+SIGPIPE process exit and EPIPE when the signal is handled or ignored.
+
 The single-node `mbind`, `set_mempolicy`, `get_mempolicy` and
 `set_mempolicy_home_node` calls validate ranges and node masks in Rust.
 Only the task policy persists. Pages stay on node zero.

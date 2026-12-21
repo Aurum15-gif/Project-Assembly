@@ -1,0 +1,463 @@
+//! Linux pipe read/write operations over the fixed kernel ring buffers.
+
+use super::{
+    fd_table,
+    plan_query::{kernel_user_range_readable, kernel_user_range_writable},
+    IrqFrame,
+};
+
+const ERRNO_EIO: i64 = -5;
+const ERRNO_EBADF: i64 = -9;
+const ERRNO_EFAULT: i64 = -14;
+const ERRNO_EAGAIN: i64 = -11;
+const ERRNO_EPIPE: i64 = -32;
+
+const FD_TYPE_MASK: u32 = 0x7f;
+const PIPE_CAPACITY: u32 = 4096;
+const PIPE_HEAD_OFFSET: usize = 4096;
+const PIPE_COUNT_OFFSET: usize = 4100;
+const PIPE_READERS_OFFSET: usize = fd_table::PIPE_READERS_OFFSET;
+const PIPE_WRITERS_OFFSET: usize = fd_table::PIPE_WRITERS_OFFSET;
+
+const SIGPIPE: u64 = 13;
+const SIGNAL_EXIT_BASE: u64 = 128;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PipeDisposition {
+    Return(i64),
+    Exit(u64),
+}
+
+#[cfg(not(test))]
+unsafe extern "C" {
+    static mut kernel_user_pipes: [u8; fd_table::PIPE_COUNT * fd_table::PIPE_SIZE];
+}
+
+#[cfg(not(test))]
+unsafe extern "sysv64" {
+    fn kernel_user_signal_handler(signum: u64) -> u64;
+}
+
+#[cfg(target_os = "none")]
+#[inline]
+fn pipes_pointer() -> *mut u8 {
+    let address: u64;
+    // SAFETY: RIP-relative LEA obtains the kernel-owned pipe array address
+    // without introducing a GOT relocation into the flat kernel image.
+    unsafe {
+        core::arch::asm!(
+            "lea {}, [rip + {}]",
+            out(reg) address,
+            sym kernel_user_pipes,
+            options(nomem, nostack, preserves_flags)
+        );
+    }
+    address as *mut u8
+}
+
+#[cfg(all(not(target_os = "none"), not(test)))]
+#[inline]
+fn pipes_pointer() -> *mut u8 {
+    // SAFETY: the native harness exports the same fixed pipe array.
+    unsafe { core::ptr::addr_of_mut!(kernel_user_pipes).cast::<u8>() }
+}
+
+#[inline]
+fn pipe_index(state: u32, expected_kind: u32) -> Result<usize, i64> {
+    if state == 0 {
+        return Err(ERRNO_EBADF);
+    }
+    let kind = state & FD_TYPE_MASK;
+    if kind & expected_kind == 0 || kind & (expected_kind ^ fd_table::FD_PIPE_READ ^ fd_table::FD_PIPE_WRITE) != 0 {
+        return Err(ERRNO_EBADF);
+    }
+    let index = (kind & fd_table::FD_PIPE_INDEX_MASK) as usize;
+    if index >= fd_table::PIPE_COUNT {
+        return Err(ERRNO_EBADF);
+    }
+    Ok(index)
+}
+
+#[inline]
+fn pipe_row_offset(index: usize) -> Option<usize> {
+    if index >= fd_table::PIPE_COUNT {
+        return None;
+    }
+    index.checked_mul(fd_table::PIPE_SIZE)
+}
+
+#[cfg(not(test))]
+#[inline]
+fn pipe_row_pointer(index: usize) -> Option<*mut u8> {
+    let offset = pipe_row_offset(index)?;
+    // SAFETY: index is bounded by the fixed resource table and multiplication
+    // is checked before pointer addition.
+    Some(unsafe { pipes_pointer().add(offset) })
+}
+
+#[cfg(not(test))]
+#[inline]
+unsafe fn read_u32(row: *const u8, offset: usize) -> u32 {
+    // SAFETY: the caller supplies a fixed pipe row and a known aligned field.
+    unsafe { core::ptr::read_volatile(row.add(offset).cast::<u32>()) }
+}
+
+#[cfg(not(test))]
+#[inline]
+unsafe fn write_u32(row: *mut u8, offset: usize, value: u32) {
+    // SAFETY: the caller supplies a fixed pipe row and a known aligned field.
+    unsafe { core::ptr::write_volatile(row.add(offset).cast::<u32>(), value) };
+}
+
+#[cfg(not(test))]
+#[inline]
+unsafe fn read_u8(row: *const u8, offset: usize) -> u8 {
+    // SAFETY: the caller supplies a byte field inside the fixed pipe row.
+    unsafe { core::ptr::read_volatile(row.add(offset)) }
+}
+
+/// Empty pipe with no writer is EOF; with a live writer it would block here.
+const fn empty_pipe_result(queued: u32, writers: u8) -> Option<i64> {
+    if queued != 0 {
+        None
+    } else if writers == 0 {
+        Some(0)
+    } else {
+        Some(ERRNO_EAGAIN)
+    }
+}
+
+/// Bound a pipe read to the number of queued bytes.
+fn pipe_read_length(queued: u32, requested: u64) -> Result<u32, i64> {
+    if queued > PIPE_CAPACITY {
+        return Err(ERRNO_EIO);
+    }
+    Ok(core::cmp::min(u64::from(queued), requested) as u32)
+}
+
+/// PIPE_BUF-sized writes are all-or-EAGAIN; larger writes may be short.
+fn pipe_write_length(queued: u32, requested: u64) -> Result<u32, i64> {
+    if queued > PIPE_CAPACITY {
+        return Err(ERRNO_EIO);
+    }
+    let free = PIPE_CAPACITY - queued;
+    if free == 0 {
+        return Err(ERRNO_EAGAIN);
+    }
+    if requested <= u64::from(PIPE_CAPACITY) {
+        if requested > u64::from(free) {
+            return Err(ERRNO_EAGAIN);
+        }
+        return Ok(requested as u32);
+    }
+    Ok(core::cmp::min(requested, u64::from(free)) as u32)
+}
+
+/// Return the ring-buffer split and next cursor for one bounded transfer.
+fn ring_copy_plan(head: u32, length: u32) -> Option<(usize, usize, u32)> {
+    if head >= PIPE_CAPACITY || length > PIPE_CAPACITY {
+        return None;
+    }
+    let first = core::cmp::min(length, PIPE_CAPACITY - head);
+    let wrapped = length - first;
+    let next = head.wrapping_add(length) & (PIPE_CAPACITY - 1);
+    Some((first as usize, wrapped as usize, next))
+}
+
+/// Copy a complete user buffer into the pipe ring.
+/// # Safety
+/// row must be a complete pipe row and source must be readable for length bytes.
+unsafe fn copy_to_ring(
+    row: *mut u8,
+    head: u32,
+    source: u64,
+    length: u32,
+) -> Option<u32> {
+    let (first, wrapped, next) = ring_copy_plan(head, length)?;
+    let second_source = source.checked_add(first as u64)?;
+    // SAFETY: the syscall preflight validated all source bytes and the ring
+    // copy plan keeps both destinations inside the fixed capacity.
+    unsafe {
+        core::ptr::copy_nonoverlapping(source as *const u8, row.add(head as usize), first);
+        if wrapped != 0 {
+            core::ptr::copy_nonoverlapping(second_source as *const u8, row, wrapped);
+        }
+    }
+    Some(next)
+}
+
+/// Copy a complete pipe-ring chunk into the validated user buffer.
+/// # Safety
+/// row must be a complete pipe row and destination must be writable for length bytes.
+unsafe fn copy_from_ring(
+    row: *const u8,
+    head: u32,
+    destination: u64,
+    length: u32,
+) -> Option<u32> {
+    let (first, wrapped, next) = ring_copy_plan(head, length)?;
+    let second_destination = destination.checked_add(first as u64)?;
+    // SAFETY: the syscall checked the complete destination range; the copy
+    // plan bounds both source spans inside the fixed ring.
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            row.add(head as usize),
+            destination as *mut u8,
+            first,
+        );
+        if wrapped != 0 {
+            core::ptr::copy_nonoverlapping(
+                row,
+                second_destination as *mut u8,
+                wrapped,
+            );
+        }
+    }
+    Some(next)
+}
+
+/// Linux read(pipe): preserve zero-count, EOF/EAGAIN and destination-fault order.
+#[cfg(not(test))]
+fn read_pipe(fd: u64, buffer: u64, count: u64) -> i64 {
+    let state = fd_table::kernel_user_fd_state_impl(u64::from(fd as u32));
+    let index = match pipe_index(state, fd_table::FD_PIPE_READ) {
+        Ok(index) => index,
+        Err(error) => return error,
+    };
+    let Some(row) = pipe_row_pointer(index) else {
+        return ERRNO_EIO;
+    };
+    if count == 0 {
+        return 0;
+    }
+    // SAFETY: all fields are inside one fixed resource row.
+    let (queued, writers, head) = unsafe {
+        (
+            read_u32(row, PIPE_COUNT_OFFSET),
+            read_u8(row, PIPE_WRITERS_OFFSET),
+            read_u32(row, PIPE_HEAD_OFFSET),
+        )
+    };
+    if let Some(result) = empty_pipe_result(queued, writers) {
+        return result;
+    }
+    let length = match pipe_read_length(queued, count) {
+        Ok(length) => length,
+        Err(error) => return error,
+    };
+    if head >= PIPE_CAPACITY {
+        return ERRNO_EIO;
+    }
+    if length == 0 {
+        return 0;
+    }
+    if kernel_user_range_writable(buffer, u64::from(length)) == 0 {
+        return ERRNO_EFAULT;
+    }
+    // The one-task model cannot mutate the ring while this syscall runs.
+    // SAFETY: row remains pinned by the open descriptor and the entire
+    // destination span was validated before copying or advancing the head.
+    let Some(next_head) = (unsafe { copy_from_ring(row, head, buffer, length) }) else {
+        return ERRNO_EIO;
+    };
+    // SAFETY: head/count are aligned words in the same fixed resource row.
+    unsafe {
+        write_u32(row, PIPE_HEAD_OFFSET, next_head);
+        write_u32(row, PIPE_COUNT_OFFSET, queued - length);
+    }
+    i64::from(length)
+}
+
+fn sigpipe_disposition(handler: u64) -> PipeDisposition {
+    if handler == 0 {
+        PipeDisposition::Exit(SIGNAL_EXIT_BASE + SIGPIPE)
+    } else {
+        PipeDisposition::Return(ERRNO_EPIPE)
+    }
+}
+
+/// Linux write(pipe): preserve zero-count, SIGPIPE, PIPE_BUF and short-write rules.
+#[cfg(not(test))]
+fn write_pipe(fd: u64, buffer: u64, count: u64) -> PipeDisposition {
+    let state = fd_table::kernel_user_fd_state_impl(u64::from(fd as u32));
+    let index = match pipe_index(state, fd_table::FD_PIPE_WRITE) {
+        Ok(index) => index,
+        Err(error) => return PipeDisposition::Return(error),
+    };
+    let Some(row) = pipe_row_pointer(index) else {
+        return PipeDisposition::Return(ERRNO_EIO);
+    };
+    if count == 0 {
+        return PipeDisposition::Return(0);
+    }
+    // SAFETY: readers/head/count are fields inside this fixed resource row.
+    let (readers, queued, head) = unsafe {
+        (
+            read_u8(row, PIPE_READERS_OFFSET),
+            read_u32(row, PIPE_COUNT_OFFSET),
+            read_u32(row, PIPE_HEAD_OFFSET),
+        )
+    };
+    if readers == 0 {
+        // SAFETY: the signal helper reads the current process's SIGPIPE action.
+        let handler = unsafe { kernel_user_signal_handler(SIGPIPE) };
+        return sigpipe_disposition(handler);
+    }
+    if head >= PIPE_CAPACITY {
+        return PipeDisposition::Return(ERRNO_EIO);
+    }
+    let length = match pipe_write_length(queued, count) {
+        Ok(length) => length,
+        Err(error) => return PipeDisposition::Return(error),
+    };
+    if length == 0 {
+        return PipeDisposition::Return(0);
+    }
+    if kernel_user_range_readable(buffer, u64::from(length)) == 0 {
+        return PipeDisposition::Return(ERRNO_EFAULT);
+    }
+    // SAFETY: the entire input span was validated before any ring mutation.
+    let Some(next_head) = (unsafe {
+        copy_to_ring(row, (head + queued) & (PIPE_CAPACITY - 1), buffer, length)
+    }) else {
+        return PipeDisposition::Return(ERRNO_EIO);
+    };
+    // SAFETY: count is an aligned word in this fixed pipe resource row.
+    unsafe { write_u32(row, PIPE_COUNT_OFFSET, queued + length) };
+    // The head is the consumer cursor. It is not advanced by a write.
+    let _ = next_head;
+    PipeDisposition::Return(i64::from(length))
+}
+
+/// SysV adapter for the assembly read syscall handler.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn kernel_user_pipe_read_compat(frame: *mut IrqFrame) -> u32 {
+    if frame.is_null() {
+        return 0;
+    }
+    // SAFETY: the caller passes the current writable IRQ frame.
+    let frame = unsafe { &mut *frame };
+    frame.rax = read_pipe(frame.rdi, frame.rsi, frame.rdx) as u64;
+    0
+}
+
+/// SysV adapter for the assembly write syscall handler.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn kernel_user_pipe_write_compat(frame: *mut IrqFrame) -> u32 {
+    if frame.is_null() {
+        return 0;
+    }
+    // SAFETY: the caller passes the current writable IRQ frame.
+    let frame = unsafe { &mut *frame };
+    match write_pipe(frame.rdi, frame.rsi, frame.rdx) {
+        PipeDisposition::Return(value) => {
+            frame.rax = value as u64;
+            0
+        }
+        PipeDisposition::Exit(status) => {
+            frame.rdi = status;
+            1
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_descriptor_and_empty_pipe_results_match_linux_single_task_behavior() {
+        assert_eq!(pipe_index(0, fd_table::FD_PIPE_READ), Err(ERRNO_EBADF));
+        assert_eq!(
+            pipe_index(fd_table::FD_PIPE_WRITE | 2, fd_table::FD_PIPE_READ),
+            Err(ERRNO_EBADF)
+        );
+        assert_eq!(
+            pipe_index(fd_table::FD_PIPE_READ | 2, fd_table::FD_PIPE_READ),
+            Ok(2)
+        );
+        assert_eq!(empty_pipe_result(0, 0), Some(0));
+        assert_eq!(empty_pipe_result(0, 1), Some(ERRNO_EAGAIN));
+        assert_eq!(empty_pipe_result(4, 1), None);
+    }
+
+    #[test]
+    fn write_descriptor_and_sigpipe_disposition_are_preserved() {
+        assert_eq!(
+            pipe_index(fd_table::FD_PIPE_READ | 1, fd_table::FD_PIPE_WRITE),
+            Err(ERRNO_EBADF)
+        );
+        assert_eq!(
+            pipe_index(fd_table::FD_PIPE_WRITE | 1, fd_table::FD_PIPE_WRITE),
+            Ok(1)
+        );
+        assert!(matches!(
+            sigpipe_disposition(0),
+            PipeDisposition::Exit(141)
+        ));
+        assert!(matches!(
+            sigpipe_disposition(1),
+            PipeDisposition::Return(ERRNO_EPIPE)
+        ));
+    }
+
+    #[test]
+    fn read_clamps_to_available_data_and_write_preserves_pipe_buf_atomicity() {
+        assert_eq!(pipe_read_length(12, 5), Ok(5));
+        assert_eq!(pipe_read_length(12, 100), Ok(12));
+        assert_eq!(pipe_read_length(PIPE_CAPACITY + 1, 100), Err(ERRNO_EIO));
+        assert_eq!(pipe_write_length(0, 0), Ok(0));
+        assert_eq!(pipe_write_length(0, u64::from(PIPE_CAPACITY)), Ok(PIPE_CAPACITY));
+        assert_eq!(pipe_write_length(3, u64::from(PIPE_CAPACITY)), Err(ERRNO_EAGAIN));
+        assert_eq!(pipe_write_length(PIPE_CAPACITY - 5, 20), Ok(5));
+        assert_eq!(pipe_write_length(PIPE_CAPACITY, 1), Err(ERRNO_EAGAIN));
+    }
+
+    #[test]
+    fn ring_plan_and_copy_helpers_wrap_inside_the_fixed_capacity() {
+        assert_eq!(ring_copy_plan(PIPE_CAPACITY - 4, 8), Some((4, 4, 4)));
+        assert_eq!(ring_copy_plan(PIPE_CAPACITY, 1), None);
+
+        let mut row = [0u8; fd_table::PIPE_SIZE];
+        for (index, byte) in row[..PIPE_CAPACITY as usize].iter_mut().enumerate() {
+            *byte = index.wrapping_mul(13) as u8;
+        }
+        let mut copied = [0u8; 8];
+        // SAFETY: row and copied have enough bytes for this ring-wrapped copy.
+        let next = unsafe {
+            copy_from_ring(
+                row.as_ptr(),
+                PIPE_CAPACITY - 4,
+                copied.as_mut_ptr() as u64,
+                8,
+            )
+        };
+        assert_eq!(next, Some(4));
+        assert_eq!(
+            copied,
+            [
+                row[PIPE_CAPACITY as usize - 4],
+                row[PIPE_CAPACITY as usize - 3],
+                row[PIPE_CAPACITY as usize - 2],
+                row[PIPE_CAPACITY as usize - 1],
+                row[0], row[1], row[2], row[3],
+            ]
+        );
+
+        let input = [21u8,22,23,24,25,26,27,28];
+        let mut target = [0u8; fd_table::PIPE_SIZE];
+        let next = unsafe {
+            copy_to_ring(
+                target.as_mut_ptr(),
+                PIPE_CAPACITY - 4,
+                input.as_ptr() as u64,
+                8,
+            )
+        };
+        assert_eq!(next, Some(4));
+        assert_eq!(&target[PIPE_CAPACITY as usize - 4..PIPE_CAPACITY as usize], &[21,22,23,24]);
+        assert_eq!(&target[..4], &[25,26,27,28]);
+    }
+}
