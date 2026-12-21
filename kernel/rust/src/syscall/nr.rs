@@ -28,6 +28,7 @@ pub const KILL: u64 = 62;
 pub const FCNTL: u64 = 72;
 pub const FLOCK: u64 = 73;
 pub const GETRUSAGE: u64 = 98;
+pub const GETGROUPS: u64 = 115;
 pub const GETUID: u64 = 102;
 pub const GETGID: u64 = 104;
 pub const GETEUID: u64 = 107;

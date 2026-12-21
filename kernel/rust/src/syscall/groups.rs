@@ -11,6 +11,72 @@ const ERRNO_ENOMEM: i64 = -12;
 const ERRNO_EFAULT: i64 = -14;
 const ERRNO_EINVAL: i64 = -22;
 
+#[cfg(not(test))]
+extern "C" {
+    static mut kernel_user_groups: [u32; GROUPS_CAPACITY as usize];
+    static mut kernel_user_group_count: u32;
+}
+
+#[cfg(test)]
+static mut kernel_user_groups: [u32; GROUPS_CAPACITY as usize] = [0; GROUPS_CAPACITY as usize];
+#[cfg(test)]
+static mut kernel_user_group_count: u32 = 0;
+
+#[cfg(target_os = "none")]
+macro_rules! group_global_pointer {
+    ($symbol:ident) => {{
+        let address: u64;
+        // SAFETY: RIP-relative LEA obtains the NASM-owned group storage address
+        // without introducing a GOT relocation into the flat kernel image.
+        unsafe {
+            core::arch::asm!(
+                "lea {}, [rip + {}]",
+                out(reg) address,
+                sym $symbol,
+                options(nomem, nostack, preserves_flags)
+            );
+        }
+        address
+    }};
+}
+
+#[cfg(target_os = "none")]
+#[inline]
+fn group_array_pointer() -> *const u32 {
+    group_global_pointer!(kernel_user_groups) as *const u32
+}
+
+#[cfg(not(target_os = "none"))]
+#[inline]
+fn group_array_pointer() -> *const u32 {
+    unsafe { core::ptr::addr_of!(kernel_user_groups).cast::<u32>() }
+}
+
+#[cfg(target_os = "none")]
+#[inline]
+fn group_count_pointer() -> *const u32 {
+    group_global_pointer!(kernel_user_group_count) as *const u32
+}
+
+#[cfg(not(target_os = "none"))]
+#[inline]
+fn group_count_pointer() -> *const u32 {
+    unsafe { core::ptr::addr_of!(kernel_user_group_count) }
+}
+
+/// Route getgroups through the Rust reader using the current task's list.
+pub fn read_from_frame(frame: &IrqFrame) -> i64 {
+    // SAFETY: the group count and fixed array are kernel-owned. The existing
+    // reader validates the complete user output range before copying any IDs.
+    unsafe {
+        kernel_user_getgroups(
+            frame,
+            group_array_pointer(),
+            core::ptr::read_volatile(group_count_pointer()),
+        )
+    }
+}
+
 /// A size of zero asks only for the count, independent of the pointer.
 ///
 /// # Safety
@@ -150,6 +216,17 @@ pub unsafe extern "sysv64" fn kernel_user_groups_replace(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dispatcher_adapter_returns_the_current_count_for_a_size_zero_query() {
+        // SAFETY: the test owns the private host group-count word.
+        unsafe { core::ptr::write_volatile(group_count_pointer() as *mut u32, 0) };
+        let mut frame = IrqFrame::default();
+        frame.rdi = 0;
+        frame.rsi = 0;
+        assert_eq!(read_from_frame(&frame), 0);
+    }
+
 
     #[test]
     fn copies_groups_to_an_unaligned_user_buffer() {

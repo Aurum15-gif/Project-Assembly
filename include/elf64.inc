@@ -509,7 +509,6 @@ endstruc
 %define LINUX_SCHED_RR         2
 %define LINUX_SCHED_IDLE       5
 %define LINUX_RT_PRIORITY_MAX  99
-%define LINUX_SYS_GETGROUPS    115
 %define LINUX_SYS_GETRLIMIT    97
 %define LINUX_SYS_SETRLIMIT    160
 %define LINUX_SYS_NEWFSTATAT   262
