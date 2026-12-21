@@ -869,7 +869,6 @@ endstruc
 %define LINUX_O_CREAT          0x40
 %define LINUX_O_EXCL           0x80
 %define LINUX_EEXIST           17
-%define LINUX_SYS_UMASK        95
 %define LINUX_DEFAULT_UMASK    0o022
 %define LINUX_RUSAGE_SIZE      144
 %define LINUX_CPUMASK_BYTES    8

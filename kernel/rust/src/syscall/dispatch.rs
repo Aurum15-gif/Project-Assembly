@@ -3,7 +3,7 @@
 use super::{
     fd_close, fd_cloexec, fd_dup, fd_table, futex, getcpu, wait, getrusage, itimer, memory_control as memory, nr, personality, priority, robust_list, rseq,
     sched_getaffinity, sched_policy_query, sched_policy_state, sched_policy_update, sched_priority_range, sched_rr_interval, sched_setaffinity,
-    set_tid_address, task_identity as task, utsname, IrqFrame,
+    set_tid_address, task_identity as task, umask, utsname, IrqFrame,
 };
 
 const FALLBACK: u32 = 0;
@@ -16,6 +16,7 @@ const EXIT: u32 = 2;
 pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
     let (a, b, c) = (frame.rdi, frame.rsi, frame.rdx);
     let result = match frame.rax {
+        nr::UMASK => umask::kernel_user_umask(a),
         nr::UNAME => utsname::kernel_user_uname(a),
         nr::WAIT4 => wait::wait4(c),
         nr::WAITID => wait::waitid(a, frame.r10),

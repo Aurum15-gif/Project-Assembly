@@ -118,7 +118,7 @@ EXTERN kernel_user_setreid
 EXTERN kernel_user_setresid
 EXTERN kernel_user_setid
 EXTERN kernel_user_priority_syscall
-EXTERN kernel_user_umask_update
+EXTERN kernel_user_umask_xor
 EXTERN kernel_user_ioprio_syscall
 EXTERN kernel_user_close_range
 EXTERN kernel_user_dispatch
@@ -10832,8 +10832,6 @@ kernel_user_exit_handler:
     je .sys_getresid
     cmp rax, LINUX_SYS_GETRESGID
     je .sys_getresid
-    cmp rax, LINUX_SYS_UMASK
-    je .sys_umask
     cmp rax, LINUX_SYS_LSEEK
     je .sys_lseek
     cmp rax, LINUX_SYS_GETDENTS64
@@ -12899,16 +12897,6 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
-.sys_umask:
-    ; Rust applies the 9-bit mask and preserves the zero-default XOR storage.
-    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov esi, [rel kernel_user_umask_xor]
-    call kernel_user_umask_update
-    mov [rel kernel_user_umask_xor], eax
-    shr rax, 32
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
 .sys_misc_efault:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
     xor eax, eax
@@ -16223,7 +16211,6 @@ alignb 8
 kernel_user_current_break: resq 1
 kernel_user_mmap_next: resq 1
 alignb 16
-kernel_user_umask_xor: resd 1
 kernel_user_mempolicy: resb 1
 alignb 8
 ; Private normalized legacy timestamp arguments, single bootstrap process.

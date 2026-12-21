@@ -258,8 +258,8 @@ Rust implements Linux dup, dup2 and dup3 and the fcntl F_DUPFD, F_DUPFD_CLOEXEC,
 The fsync/fdatasync ext4-file and directory eligibility checks and syncfs
 open-descriptor validation are Rust; snapshot writeback remains on the existing kernel path.
 
-The umask update preserves the zero-filled BSS default and applies the Linux
-9-bit file-creation mask in Rust.
+The umask syscall and shared zero-default mask state are Rust; NASM file
+creation reads the shared Rust symbol and applies the Linux 9-bit permission mask.
 
 The Linux ioprio_get and ioprio_set argument validation and per-task priority
 state are Rust.

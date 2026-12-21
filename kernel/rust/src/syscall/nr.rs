@@ -21,6 +21,7 @@ pub const SCHED_GETPARAM: u64 = 143;
 pub const SCHED_SETSCHEDULER: u64 = 144;
 pub const SCHED_GETSCHEDULER: u64 = 145;
 pub const WAIT4: u64 = 61;
+pub const UMASK: u64 = 95;
 pub const KILL: u64 = 62;
 pub const FCNTL: u64 = 72;
 pub const GETRUSAGE: u64 = 98;
