@@ -122,6 +122,7 @@ EXTERN kernel_user_set_utsname
 EXTERN kernel_user_signal_handler
 EXTERN kernel_user_ioctl_readonly
 EXTERN kernel_user_poll
+EXTERN kernel_user_fallocate_compat
 EXTERN ext4_node_permission
 EXTERN ext4_mutation_permission
 EXTERN time_calibrate_tsc
@@ -10933,28 +10934,9 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_fallocate:
-    ; M321: fallocate(fd, mode, offset, len): bad fd -EBADF; offset < 0
-    ; or len <= 0 -EINVAL; unknown mode bits -EOPNOTSUPP; a pipe's read
-    ; end -EBADF, its write end -ESPIPE; console/eventfd -ENODEV.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_fd_state
-    test eax, eax
-    jz .sys_ret_ebadf
-    cmp qword [rbx + IRQ_FRAME_RDX_OFFSET], 0
-    jl .sys_dup_einval
-    cmp qword [rbx + IRQ_FRAME_R10_OFFSET], 0
-    jle .sys_dup_einval
-    test dword [rbx + IRQ_FRAME_RSI_OFFSET], ~0x7F
-    jnz .sys_fallocate_eopnotsupp
-    test eax, LINUX_FD_PIPE_READ
-    jnz .sys_ret_ebadf
-    test eax, LINUX_FD_PIPE_WRITE
-    jnz .sys_lseek
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENODEV
-    xor eax, eax
-    jmp .user_exit_return
-.sys_fallocate_eopnotsupp:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EOPNOTSUPP
+    mov rdi, rbx
+    call kernel_user_fallocate_compat
+    mov rax, [rbx + IRQ_FRAME_RAX_OFFSET]
     xor eax, eax
     jmp .user_exit_return
 

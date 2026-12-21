@@ -177,6 +177,8 @@ permissions and disk or mixed-view lookup in Rust.
 
 The user capability snapshot loader (effective, permitted and inheritable sets) is Rust.
 
+Rust implements fallocate(2) mode-zero allocation for writable regular files, materializing original rows and extending the bounded volatile snapshot without shrinking existing files.
+
 The Rust syscall dispatcher reads the validated interrupt frame and routes
 task identity, CPU affinity, priority bounds, round-robin interval, yield,
 resource usage, interval timer queries, personality and thread registration

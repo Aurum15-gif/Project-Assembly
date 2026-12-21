@@ -623,6 +623,16 @@ block-rounded logical RAM allocation in st_blocks, not on-disk allocation.
 Dirty state still rejects durability operations; no on-disk writes, inode
 creation, append, permission enforcement or deletion are added here.
 
+## Volatile fallocate
+
+`fallocate(fd, 0, offset, len)` accepts a writable regular-file description,
+checks nonnegative signed offsets and a positive length, and materializes the
+selected snapshot row. It extends the logical file to `max(current_size,
+offset + len)` with zero-filled growth; a range already inside EOF does not
+shrink the file. Other allocation modes return `EOPNOTSUPP`. This is bounded
+RAM preallocation only: it does not reserve on-disk ext4 blocks or make data
+durable. The snapshot arena can return `ENOSPC` when capacity is exhausted.
+
 ## M403 bounded regular-file creation
 
 `open` and `openat` with O_CREAT, and `creat`, can create an empty
