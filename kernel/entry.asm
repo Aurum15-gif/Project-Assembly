@@ -115,8 +115,6 @@ EXTERN kernel_user_ioprio_syscall
 EXTERN kernel_user_close_range
 EXTERN kernel_user_dispatch
 EXTERN kernel_user_arch_prctl
-EXTERN kernel_user_getrlimit
-EXTERN kernel_user_prlimit64
 EXTERN kernel_user_setgroups
 EXTERN kernel_user_set_utsname
 EXTERN kernel_user_signal_handler
@@ -10481,8 +10479,6 @@ kernel_user_exit_handler:
     je .sys_setgroups
     cmp rax, LINUX_SYS_CLOSE_RANGE
     je .sys_close_range
-    cmp rax, LINUX_SYS_PRLIMIT64
-    je .sys_prlimit64
     cmp rax, LINUX_SYS_GETCWD
     je .sys_getcwd
     ; M385: open/openat expose the Stage 5 cached ext4 /hello.txt file read-only.
@@ -10734,8 +10730,6 @@ kernel_user_exit_handler:
     je .sys_eventfd
     cmp rax, LINUX_SYS_EVENTFD2
     je .sys_eventfd2
-    cmp rax, LINUX_SYS_GETRLIMIT
-    je .sys_getrlimit
     cmp rax, LINUX_SYS_NEWFSTATAT
     je .sys_newfstatat
     cmp rax, LINUX_SYS_STATX
@@ -10754,8 +10748,6 @@ kernel_user_exit_handler:
     je .sys_capget
     cmp rax, LINUX_SYS_CAPSET
     je .sys_capget
-    cmp rax, LINUX_SYS_SETRLIMIT
-    je .sys_getrlimit
     cmp rax, LINUX_SYS_LSEEK
     je .sys_lseek
     cmp rax, LINUX_SYS_GETDENTS64
@@ -14725,17 +14717,6 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
-.sys_getrlimit:
-    ; Rust validates the resource and returns the fixed current limit.
-    mov rdi, [rbx + IRQ_FRAME_RAX_OFFSET]
-    mov rsi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rdx, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rcx, [rel kernel_user_stack_bytes]
-    call kernel_user_getrlimit
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
 .sys_getrlimit_eperm:
     ; Shared EPERM return path for syscall argument validators.
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EPERM
@@ -15025,18 +15006,6 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 .sys_getcwd_range:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ERANGE
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_prlimit64:
-    ; Rust validates PID/resource, rejects updates and writes old limits.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rdx, [rbx + IRQ_FRAME_RDX_OFFSET]
-    mov rcx, [rbx + IRQ_FRAME_R10_OFFSET]
-    mov r8, [rel kernel_user_stack_bytes]
-    call kernel_user_prlimit64
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
 
@@ -15930,7 +15899,9 @@ kernel_user_heap_base: resq 1
 kernel_user_heap_limit: resq 1
 kernel_user_mmap_base: resq 1
 kernel_user_mmap_limit: resq 1
-kernel_user_stack_bytes: resq 1
+global kernel_user_stack_bytes
+kernel_user_stack_bytes:
+    resq 1
 kernel_user_image_segments:
     resd 1 ; leading plan segments from the executable
 ; Per-process BSS state uses zero to encode Linux defaults. Rust clears

@@ -357,8 +357,8 @@ release and registry-rebase checks.
 
 The `getcpu` CPU/node output handling, including per-pointer writable-range checks and zero-valued current CPU/node results, is Rust.
 
-The getrlimit/setrlimit and prlimit64 resource validation, fixed stack/no-file
-limits, unlimited defaults and validated rlimit copy-out are Rust.
+Rust dispatches getrlimit, setrlimit and prlimit64 to the existing resource
+limit validators, using the current process stack size and fixed no-file limit.
 
 The getrusage selector validation, complete writable-range check and zeroed 144-byte usage record are Rust.
 
