@@ -9238,8 +9238,6 @@ kernel_user_exit_handler:
     je .sys_poll
     cmp rax, LINUX_SYS_FCNTL
     je .sys_fcntl
-    cmp rax, LINUX_SYS_PREADV2
-    je .sys_preadv2
     cmp rax, LINUX_SYS_EPOLL_CREATE
     je .sys_epoll_create
     cmp rax, LINUX_SYS_INOTIFY_INIT
@@ -9425,12 +9423,6 @@ kernel_user_exit_handler:
     je .sys_epoll_wait
     cmp rax, LINUX_SYS_EPOLL_PWAIT2
     je .sys_epoll_wait
-    cmp rax, LINUX_SYS_PWRITEV2
-    je .sys_preadv2
-    cmp rax, LINUX_SYS_PREADV
-    je .sys_preadv
-    cmp rax, LINUX_SYS_PWRITEV
-    je .sys_preadv
     cmp rax, LINUX_SYS_PIPE
     je .sys_pipe
     cmp rax, LINUX_SYS_PIPE2
@@ -11023,17 +11015,6 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
-.sys_readv:
-    ; PREADV2 with position -1 shares readv semantics. Its Rust helper
-    ; validates and scatters the already-selected pipe/console input.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rdx, [rbx + IRQ_FRAME_RDX_OFFSET]
-    call kernel_user_readv
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
 .sys_fchown:
     mov r15d, [rbx + IRQ_FRAME_RDI_OFFSET]
     mov r12d, [rbx + IRQ_FRAME_RSI_OFFSET]
@@ -11772,44 +11753,6 @@ kernel_user_exit_handler:
     test eax, eax
     jz .sys_ret_ebadf
     jmp .sys_dup_einval
-.sys_preadv2:
-    ; M359: preadv2/pwritev2(fd, iov, count, pos_l, pos_h, flags). RWF
-    ; flags past RWF_ATOMIC (0x7F) are -EOPNOTSUPP. A position of -1 means
-    ; the current file position, so the call is readv/writev (the same
-    ; fd, iov and count registers); otherwise it follows preadv/pwritev.
-    test qword [rbx + IRQ_FRAME_R9_OFFSET], ~0x7F
-    jnz .sys_landlock
-    cmp qword [rbx + IRQ_FRAME_R10_OFFSET], -1
-    jne .sys_preadv
-    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_PREADV2
-    je .sys_readv
-    ; PWRITEV2 with position -1 is handled by the Rust dispatcher above.
-    ; Reaching this fallback means the flags/arguments were not accepted.
-    jmp .sys_dup_einval
-.sys_preadv:
-    ; M312: preadv/pwritev(fd, iov, count, pos): a negative position is
-    ; -EINVAL; then the fd rules of lseek (-EBADF, else -ESPIPE).
-    cmp qword [rbx + IRQ_FRAME_R10_OFFSET], 0
-    jl .sys_dup_einval
-    jmp .sys_positional_io
-.sys_positional_io:
-    ; M386: positional I/O has its own argument layout; it is not lseek.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_fd_state
-    test eax, eax
-    jz .sys_ret_ebadf
-    and eax, LINUX_FD_TYPE_MASK
-    test eax, LINUX_FD_EXT4_READ
-    jnz .sys_positional_io_file
-.sys_positional_io_espipe:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ESPIPE
-    xor eax, eax
-    jmp .user_exit_return
-.sys_positional_io_file:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EOPNOTSUPP
-    xor eax, eax
-    jmp .user_exit_return
-
 .sys_ret_ebadf:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EBADF
     xor eax, eax

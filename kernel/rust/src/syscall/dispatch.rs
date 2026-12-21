@@ -96,8 +96,8 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         #[cfg(not(test))]
         nr::WRITEV => return super::writev::kernel_user_writev(frame),
         #[cfg(not(test))]
-        nr::PWRITEV2 if frame.r10 == u64::MAX && frame.r9 & !0x7f == 0 => {
-            return super::writev::kernel_user_writev(frame);
+        nr::PREADV | nr::PWRITEV | nr::PREADV2 | nr::PWRITEV2 => {
+            return super::positional_io::kernel_user_positional_vector(frame);
         }
         #[cfg(not(test))]
         nr::PWRITE64 => super::write::kernel_user_pwrite64(a, b, c, frame.r10),
