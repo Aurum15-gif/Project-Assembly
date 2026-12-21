@@ -13127,6 +13127,19 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
+; Shared SIGPIPE handling retained for the still-NASM writev pipe path.
+.sys_write_pipe_noreader:
+    mov edi, LINUX_SIGPIPE
+    call kernel_user_signal_handler
+    test rax, rax
+    jnz .sys_write_pipe_epipe
+    mov qword [rbx + IRQ_FRAME_RDI_OFFSET], LINUX_SIGNAL_EXIT_BASE + LINUX_SIGPIPE
+    jmp .sys_exit
+.sys_write_pipe_epipe:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EPIPE
+    xor eax, eax
+    jmp .user_exit_return
+
 .sys_readv:
     ; M258: readv on fds 0-2 reports end of input, like read (M247).
     ; M287: readv on a pipe read end scatters its bytes over the iovecs.
