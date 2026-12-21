@@ -333,8 +333,13 @@ The `read(2)` and `write(2)` dispatch is Rust. Read preserves console EOF and fi
 
 The `lseek(2)` file offsets and validated directory cookies are Rust. File offsets remain shared by duplicated open descriptions, and directory seeks must land on validated record boundaries.
 
-Rust dispatches every system call except the directory-entry changes (mkdir,
-rmdir, link, unlink, rename, symlink and their *at forms) and the sync family.
+Rust owns the system-call entry handler, the process-exit path and every
+system call. An unknown number returns ENOSYS.
+Rust creates files, directories and symlinks and handles link, rename, unlink,
+rmdir and their *at forms. Space for the parent and the new inode is reserved
+before a name is published. The sync family checks its descriptor in Rust and
+enters the kernel root only for data that can be written; the ext4 writeback
+code itself is still NASM.
 Calls whose facility does not exist yet, such as sockets, epoll, inotify,
 System V IPC, extended attributes, kernel modules and new tasks, check
 privileges, flags, user memory and descriptors before returning their errno.

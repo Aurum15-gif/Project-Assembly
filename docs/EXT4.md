@@ -691,7 +691,7 @@ child dirent cookies remain unchanged if backing moves (M488). Directory descrip
 retain their byte cookies, including old EOF at the new block boundary;
 stat reports the new size and logical block allocation. The superseded
 reservation is not reclaimed. Changes remain volatile, without on-disk
-allocation or checksum updates. Unlink and mkdir remain deferred.
+allocation or checksum updates.
 
 ## Volatile file unlink
 

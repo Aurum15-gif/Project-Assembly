@@ -237,7 +237,9 @@ pub fn validate(cache: &[u8], block_size: u32, inode_count: u32, has_filetype: b
 /// after a parent grows and its byte range moves within the snapshot.
 pub(super) struct Record<'a> {
     pub(super) offset: usize,
+    pub(super) length: usize,
     pub(super) inode: u32,
+    pub(super) kind: u8,
     pub(super) name: &'a [u8],
 }
 
@@ -250,7 +252,7 @@ pub(super) fn records(bytes: &[u8]) -> impl Iterator<Item = Record<'_>> {
         let length = usize::from(u16_at(tail, 4));
         let entry = tail.get(..length)?;
         let name = entry.get(8..8 + usize::from(*entry.get(6)?))?;
-        let record = Record { offset, inode: u32_at(entry, 0), name };
+        let record = Record { offset, length, inode: u32_at(entry, 0), kind: *entry.get(7)?, name };
         offset += length;
         Some(record)
     })

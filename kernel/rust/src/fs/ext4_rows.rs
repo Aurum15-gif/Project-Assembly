@@ -32,15 +32,15 @@ pub mod node {
     pub const KIND: u64 = 56;
 }
 pub const NAMESPACE_BLOCK_SIZE: u64 = 16;
-const NAMESPACE_HAS_FILETYPE: u64 = 24;
+pub(super) const NAMESPACE_HAS_FILETYPE: u64 = 24;
 pub const NAMESPACE_RO_COMPAT: u64 = 28;
 pub const NAMESPACE_COUNT: u64 = 48;
-const NAMESPACE_INODE_COUNT: u64 = 20;
+pub(super) const NAMESPACE_INODE_COUNT: u64 = 20;
 const NAMESPACE_READ_INODE: u64 = 32;
 pub const NAMESPACE_INODE_SIZE: u64 = 52;
 pub const NAMESPACE_NODES: u64 = 56;
-const NODE_TIMES_BYTES: u64 = 48;
-const NAMESPACE_TIMES: u64 = NAMESPACE_NODES + MAX_NODES as u64 * NODE_SIZE;
+pub(super) const NODE_TIMES_BYTES: u64 = 48;
+pub(super) const NAMESPACE_TIMES: u64 = NAMESPACE_NODES + MAX_NODES as u64 * NODE_SIZE;
 const NAMESPACE_BYTES: u64 = NAMESPACE_TIMES + MAX_NODES as u64 * NODE_TIMES_BYTES;
 
 /// Return a complete block pointer only when both its start and end are

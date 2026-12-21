@@ -81,6 +81,8 @@ pub mod readv;
 pub mod getdents64;
 #[path = "../../src/syscall/stat.rs"]
 pub mod stat;
+#[path = "../../src/syscall/directory_entries.rs"]
+pub mod directory_entries;
 #[path = "../../src/syscall/attributes.rs"]
 pub mod attributes;
 #[path = "../../src/syscall/positional_io.rs"]
@@ -321,6 +323,8 @@ mod ext4_roots;
 pub mod ext4_stream;
 #[path = "../../src/fs/ext4_user.rs"]
 pub mod ext4_user;
+#[path = "../../src/fs/ext4_entries.rs"]
+pub mod ext4_entries;
 #[path = "../../src/fs/ext4_mutation.rs"]
 pub mod ext4_mutation;
 #[path = "../../src/fs/ext4_path.rs"]
@@ -1693,19 +1697,4 @@ pub extern "sysv64" fn paging_space_unmap_page(
         paging_global_lock_release();
         status
     }
-}
-
-
-// The production kernel links ext4_snapshot_create from kernel/entry.asm.
-// The native Rust-only host harness does not assemble that file; keep a
-// host-only ABI symbol so unrelated host tests can load the shared library.
-// Open/create mutation integration is exercised by the kernel/OVMF path.
-#[cfg(not(target_os = "none"))]
-#[no_mangle]
-pub extern "sysv64" fn ext4_snapshot_create(
-    _parent: u64,
-    _mode: u32,
-    _kind: u32,
-) -> i64 {
-    -95 // EOPNOTSUPP: the host harness has no NASM snapshot mutation backend.
 }

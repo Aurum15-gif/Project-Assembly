@@ -11395,13 +11395,9 @@ class _RustDispatchCase(unittest.TestCase):
 
 
 class RustTaskDispatchTests(_RustDispatchCase):
-    def test_unknown_number_preserves_entire_frame(self):
-        for number in (0xFFFFFFFFFFFFFFFF, (1 << 32) | 39):
-            frame = _SyscallFrame(*range(1, 23))
-            frame.rax = number
-            before = bytes(frame)
-            self.assertEqual(self.dispatch(frame), 0)
-            self.assertEqual(bytes(frame), before)
+    def test_unknown_number_reports_enosys_and_changes_only_rax(self):
+        for number in (0xFFFFFFFFFFFFFFFF, (1 << 32) | 39, 1000):
+            self.assertEqual(self.syscall(number, *range(1, 7)), -38)
 
     def test_identity_and_leader_error_precedence(self):
         for nr, expected in ((39, 1), (186, 1), (110, 0), (111, 1), (112, -1)):

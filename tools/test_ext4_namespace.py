@@ -2444,6 +2444,294 @@ class SnapshotDirectoryStreamTests(SnapshotIOFixture):
         self.assert_root_pairs(2)
 
 
+class SnapshotEntrySyscallTests(SnapshotPathFixture):
+    """Calls that add, remove or move names, and those that write them back."""
+    FSYNC, FDATASYNC, SYNC, SYNCFS = 74, 75, 162, 306
+    RENAME, MKDIR, RMDIR, LINK, UNLINK, SYMLINK = 82, 83, 84, 86, 87, 88
+    MKDIRAT, UNLINKAT, RENAMEAT, LINKAT, SYMLINKAT, RENAMEAT2 = 258, 263, 264, 265, 266, 316
+    AT_FDCWD, EMPTY = -100, 0x1000
+
+    def setUp(self):
+        super().setUp()
+        self.record(c.c_uint32, "kernel_user_umask_xor")
+        self.fds[4] = 0x87  # A directory descriptor for the root.
+        struct.pack_into("<QIIQQ", self.files, 3 * 32, self.root, 1, 1, 0, 24)
+
+    def open_child(self):
+        self.fds[3] = 0x8c
+        struct.pack_into("<QIIQQ", self.files, 4 * 32, 0, 1, 1, 0, self.row)
+
+    def node(self, index):
+        return ROW.unpack_from(self.ns, HEADER.size + index * ROW.size)
+
+    def add_row(self, index, number, mode, kind, *, nlink=1, data=0, size=0, cookie=0):
+        ROW.pack_into(self.ns, HEADER.size + index * ROW.size, number, mode, 0, 0, nlink,
+                      size, 2, data, self.root, cookie, kind, 1)
+        self.count.value = max(self.count.value, index + 1)
+
+    def names(self, index):
+        """Live (name, inode, type) entries of a directory row, without its dots."""
+        fields = self.node(index)
+        block, found, offset = c.string_at(fields[7], fields[5]), [], 0
+        while offset < len(block):
+            number, length, size, kind = struct.unpack_from("<IHBB", block, offset)
+            if number:
+                found.append((block[offset + 8:offset + 8 + size], number, kind))
+            offset += length
+        self.assertEqual([entry[0] for entry in found[:2]], [b".", b".."])
+        return found[2:]
+
+    def reject(self, *rows):
+        """Failed calls leave every name, row, block and flag alone."""
+        before = self.snapshot()
+        for error, *args in rows:
+            with self.subTest(args=args):
+                self.assertEqual(self.syscall(*args), error)
+                self.assertEqual(self.snapshot(), before)
+
+    def test_mkdir_writes_the_record_row_and_dot_entries(self):
+        self.fsids[1] = 7
+        new, = self.paths(b"new//")
+        self.assertEqual(self.syscall(self.MKDIR, new, 0o1777), 0)
+        self.assertEqual(self.node(2), (12, 0o040755, 0, 7, 2, 1024, 2, self.base + 1024,
+                                        self.root, 41, 2, 1))
+        self.assertEqual((self.count.value, self.used.value, self.saved[2]), (3, 2048, 1024))
+        self.assertEqual((self.root_links.value, self.state.value), (3, 1))
+        self.assertEqual(bytes(self.arena[:1024]),
+                         directory(2, 2, (11, b"child", 1), (12, b"new", 2), size=1024))
+        self.assertEqual(bytes(self.arena[1024:2048]), directory(12, 2, size=1024))
+        stamps = TIMES.unpack_from(self.ns, self.times + 2 * TIMES.size)
+        self.assertGreaterEqual(stamps[0], 100)
+        self.assertEqual(stamps[:2], stamps[2:4])
+        self.assertEqual(stamps[:2], stamps[4:])
+
+    def test_mkdir_errors_and_group_inheritance(self):
+        child, dot, root, missing, below, new = self.paths(
+            b"child", b".", b"/", b"missing/x", b"child/x", b"new")
+        self.reject((-17, self.MKDIR, child, 0), (-17, self.MKDIR, dot, 0),
+                    (-17, self.MKDIR, root, 0), (-2, self.MKDIR, missing, 0),
+                    (-20, self.MKDIR, below, 0), (-14, self.MKDIR, 0, 0),
+                    (-9, self.MKDIRAT, 9, new, 0))
+        self.fsids[0] = 1
+        self.reject((-13, self.MKDIR, new, 0o700))
+        self.fsids[0] = 0
+        self.sparse.value = 1  # No inode on disk can be proven free.
+        self.reject((-28, self.MKDIR, new, 0o700))
+        self.sparse.value = 0
+        struct.pack_into("<III", self.ns, HEADER.size + 4, 0o042755, 0, 42)
+        self.assertEqual(self.syscall(self.MKDIRAT, 4, new, 0o777), 0)
+        self.assertEqual(self.node(2)[1:4], (0o042755, 0, 42))
+
+    def test_growing_the_parent_accounts_for_the_new_directory(self):
+        fill = [(11, letter * size, 1) for letter, size in
+                ((b"x", 255), (b"y", 255), (b"z", 255), (b"w", 170))]
+        self.entries((11, b"child", 1), *fill)
+        new, = self.paths(b"newdir")
+        capacity = c.c_uint32.from_buffer(self.ns, 8)
+        capacity.value = 2048
+        self.reject((-28, self.MKDIR, new, 0o755))
+        capacity.value = 3072
+        self.assertEqual(self.syscall(self.MKDIR, new, 0o755), 0)
+        root, child = self.node(0), self.node(2)
+        self.assertEqual((root[5], root[7]), (2048, self.base + 1024))
+        # The child fits only in the block that the parent moved out of.
+        self.assertEqual((child[7], child[9]), (self.base, 1025))
+        self.assertEqual((self.used.value, self.free[0]), (3072, 0))
+        self.assertEqual(self.names(0), [(b"child", 11, 1)]
+                         + [(name, 11, 1) for _, name, _ in fill] + [(b"newdir", 12, 2)])
+
+    def test_symlink_keeps_its_target_opaque_and_ignores_umask(self):
+        c.c_uint32.in_dll(self.lib, "kernel_user_umask_xor").value = 0o077 ^ 0o022
+        target, name, second, slash, child, empty = self.paths(
+            b"../no/such//file", b"link", b"second", b"other/", b"child", b"")
+        self.assertEqual(self.syscall(self.SYMLINK, target, name), 0)
+        self.assertEqual(self.node(2), (12, 0o120777, 0, 0, 1, 16, 2, self.base + 1024,
+                                        self.root, 41, 7, 1))
+        self.assertEqual(c.string_at(self.base + 1024, 17), b"../no/such//file\0")
+        self.assertEqual(self.syscall(self.SYMLINKAT, target, 4, second), 0)
+        self.assertEqual(self.names(0), [(b"child", 11, 1), (b"link", 12, 7), (b"second", 13, 7)])
+        self.reject((-17, self.SYMLINK, target, name), (-17, self.SYMLINK, target, child),
+                    (-2, self.SYMLINK, target, slash), (-2, self.SYMLINK, empty, name),
+                    (-2, self.SYMLINK, target, empty), (-14, self.SYMLINK, 0, name),
+                    (-9, self.SYMLINKAT, target, 9, name))
+        long = c.create_string_buffer(b"x" * 4096)
+        self.map_segments((c.addressof(long), 4097, 4))
+        self.reject((-36, self.SYMLINK, c.addressof(long), 0))
+        self.map_segments((c.addressof(long), 4095, 4))
+        self.reject((-14, self.SYMLINK, c.addressof(long), 0))
+
+    def test_creation_reuses_a_detached_row_only_after_its_last_close(self):
+        child, again, other = self.paths(b"child", b"again", b"other")
+        self.data.value, self.used.value = self.base + 1024, 2048
+        c.memset(self.base + 1024, 0xA5, 1024)
+        self.open_child()
+        self.assertEqual(self.syscall(self.UNLINK, child), 0)
+        self.assertEqual(self.syscall(self.MKDIR, again, 0o755), 0)
+        self.assertEqual((self.count.value, self.node(2)[0]), (3, 12))
+        self.fds[3] = 0
+        c.c_uint32.from_buffer(self.files, 4 * 32 + 12).value = 0
+        self.assertEqual(self.syscall(self.MKDIR, other, 0o700), 0)
+        self.assertEqual((self.count.value, self.used.value, self.saved[1]), (3, 3072, 1024))
+        self.assertEqual(self.node(1)[:8], (11, 0o040700, 0, 0, 2, 1024, 2, self.base + 1024))
+        self.assertEqual(bytes(self.arena[1024:2048]), directory(11, 2, size=1024))
+
+    def test_reuse_releases_a_reservation_that_is_too_small(self):
+        child, target, name = self.paths(b"child", b"t" * 1500, b"link")
+        self.data.value, self.used.value = self.base + 1024, 2048
+        self.assertEqual(self.syscall(self.UNLINK, child), 0)
+        self.assertEqual(self.syscall(self.SYMLINK, target, name), 0)
+        self.assertEqual(self.node(1)[4:8], (1, 1500, 4, self.base + 2048))
+        self.assertEqual((self.saved[1], self.used.value, list(self.free[:4])),
+                         (2048, 4096, [0, 1, 0, 0]))
+        self.assertEqual(c.string_at(self.base + 2048, 2048), b"t" * 1500 + bytes(548))
+
+    def test_open_creates_an_empty_file(self):
+        name, = self.paths(b"made")
+        self.assertEqual(self.syscall(2, name, 0xC1, 0o666), 3)
+        self.assertEqual(self.node(2), (12, 0o100644, 0, 0, 1, 0, 0, self.base, self.root, 41, 1, 1))
+        self.assertEqual(struct.unpack_from("<Q", self.files, 4 * 32 + 24)[0], self.root + 2 * ROW.size)
+        self.assertEqual((self.used.value, self.names(0)), (1024, [(b"child", 11, 1), (b"made", 12, 1)]))
+        self.reject((-17, 2, name, 0xC1, 0o666))
+
+    def test_link_adds_a_name_without_moving_the_canonical_one(self):
+        child, alias, slash, dot, missing = self.paths(b"child", b"alias", b"new/", b".", b"no")
+        self.reject((-17, self.LINK, child, child), (-1, self.LINK, dot, alias),
+                    (-2, self.LINK, missing, alias), (-2, self.LINK, child, slash),
+                    (-22, self.LINKAT, 4, child, 4, alias, 1))
+        self.assertEqual(self.syscall(self.LINK, child, alias), 0)
+        self.assertEqual((self.links.value, self.refs.value, self.cookie.value), (2, 2, 25))
+        self.assertEqual(bytes(self.arena[:1024]),
+                         directory(2, 2, (11, b"child", 1), (11, b"alias", 1), size=1024))
+        stamps = TIMES.unpack_from(self.ns, self.times + TIMES.size)
+        self.assertEqual(stamps[:4], (0, 0, 0, 0))
+        self.assertGreaterEqual(stamps[4], 100)
+        self.links.value = 65000
+        self.reject((-31, self.LINK, child, missing))
+        self.links.value = 0
+        self.reject((-2, self.LINK, child, missing))
+
+    def test_link_from_a_descriptor_needs_a_capability(self):
+        self.open_child()
+        empty, alias = self.paths(b"", b"alias")
+        self.reject((-2, self.LINKAT, 3, empty, 4, alias, self.EMPTY),
+                    (-14, self.LINKAT, 3, 0, 4, alias, self.EMPTY))
+        self.caps.value = 1 << 2
+        self.reject(*((error, self.LINKAT, fd, empty, 4, alias, self.EMPTY) for error, fd in
+                      ((-1, 4), (-1, self.AT_FDCWD), (-18, 1), (-9, 9))))
+        self.assertEqual(self.syscall(self.LINKAT, 3, empty, 4, alias, self.EMPTY), 0)
+        self.assertEqual(self.names(0), [(b"child", 11, 1), (b"alias", 11, 1)])
+
+    def test_unlink_and_rmdir_check_the_type_and_flags(self):
+        child, root, dot = self.paths(b"child", b"/", b".")
+        self.reject((-20, self.RMDIR, child), (-16, self.RMDIR, root), (-22, self.RMDIR, dot),
+                    (-21, self.UNLINK, dot), (-22, self.UNLINKAT, 4, child, 1),
+                    (-20, self.UNLINKAT, 4, child, 0x200))
+        self.assertEqual(self.syscall(self.UNLINKAT, 4, child, 0), 0)
+        self.assertEqual((self.names(0), self.links.value), ([], 0))
+        self.reject((-2, self.UNLINK, child))
+        self.child_directory()
+        slash, = self.paths(b"child/")
+        self.assertEqual(self.syscall(self.RMDIR, slash), 0)
+        self.assertEqual((self.names(0), self.root_links.value), ([], 2))
+
+    def test_rename_in_place_replacement_and_aliases(self):
+        self.entries((11, b"child", 1), (12, b"second", 1))
+        self.add_row(2, 12, 0o100644, 1, cookie=41)
+        child, second, moved = self.paths(b"child", b"second", b"a-longer-name")
+        self.reject((-17, self.RENAMEAT2, 4, child, 4, second, 1))
+        self.assertEqual(self.syscall(self.RENAME, child, second), 0)
+        self.assertEqual(self.names(0), [(b"second", 11, 1)])
+        self.assertEqual((self.node(2)[4], self.node(2)[9], self.node(2)[11]), (0, 0, 0))
+        self.assertEqual((self.links.value, self.cookie.value), (1, 41))
+        self.assertGreaterEqual(TIMES.unpack_from(self.ns, self.times + 2 * TIMES.size)[4], 100)
+        self.assertEqual(self.syscall(self.RENAMEAT, 4, second, self.AT_FDCWD, moved), 0)
+        self.assertEqual((self.names(0), self.cookie.value), ([(b"a-longer-name", 11, 1)], 41))
+        # Two links to one inode: success, and both names stay.
+        self.entries((11, b"child", 1), (11, b"second", 1))
+        self.reject((0, self.RENAME, child, second), (-17, self.RENAMEAT2, 4, child, 4, second, 1))
+
+    def test_rename_moves_a_name_that_no_longer_fits_its_record(self):
+        self.entries((11, b"child", 1), (11, b"second", 1))
+        self.links.value = self.refs.value = 2
+        child, second, moved = self.paths(b"child", b"second", b"a-longer-name")
+        self.assertEqual(self.syscall(self.RENAME, child, moved), 0)
+        self.assertEqual(self.names(0), [(b"second", 11, 1), (b"a-longer-name", 11, 1)])
+        self.assertEqual((self.cookie.value, self.links.value), (57, 2))
+        # The other link moves without taking the canonical record with it.
+        self.assertEqual(self.syscall(self.RENAME, second, child), 0)
+        self.assertEqual(self.names(0), [(b"child", 11, 1), (b"a-longer-name", 11, 1)])
+        self.assertEqual(self.cookie.value, 57)
+
+    def test_rename_errors_do_not_publish(self):
+        child, dot, root, slash, missing, new = self.paths(
+            b"child", b".", b"/", b"child/", b"missing", b"new")
+        at = (self.RENAMEAT2, 4, child, 4, new)
+        self.reject((-22, *at, 3), (-22, *at, 8), (-95, *at, 2), (-95, *at, 4), (-95, *at, 5),
+                    (-16, self.RENAME, dot, new), (-16, self.RENAME, root, new),
+                    (-16, self.RENAME, child, dot), (-2, self.RENAME, missing, new),
+                    (-20, self.RENAME, slash, new), (-14, self.RENAME, child, 0))
+        self.fsids[0] = 5
+        self.reject((-13, self.RENAME, child, new))
+        c.c_uint32.from_address(self.root + 4).value = 0o041777
+        self.reject((-1, self.RENAME, child, new))
+
+    def test_rename_directories_between_parents(self):
+        self.entries((11, b"a", 2), (12, b"b", 2), (13, b"file", 1))
+        for index, number, cookie in ((1, 11, 25), (2, 12, 37)):
+            data = self.base + 1024 * index
+            c.memmove(data, directory(number, 2, size=1024), 1024)
+            self.add_row(index, number, 0o040755, 2, nlink=2, data=data, size=1024, cookie=cookie)
+        self.add_row(3, 13, 0o100644, 1, cookie=49)
+        self.used.value, self.root_links.value = 3072, 4
+        a, b, bare, inner, below, file, last = self.paths(
+            b"a", b"b/", b"b", b"b/a/", b"b/a/x", b"file", b"c")
+        self.reject((-20, self.RENAME, a, file), (-21, self.RENAME, file, bare))
+
+        root_mode, b_mode = (c.c_uint32.from_address(self.root + index * ROW.size + 4)
+                             for index in (0, 2))
+        root_mode.value = b_mode.value = 0o040777
+        self.fsids[0] = 5  # Moving a directory rewrites its "..".
+        self.reject((-13, self.RENAME, a, inner))
+        self.fsids[0] = 0
+
+        b_row = self.root + 2 * ROW.size
+        self.assertEqual(self.syscall(self.RENAME, a, inner), 0)
+        self.assertEqual((self.root_links.value, self.node(2)[4]), (3, 3))
+        self.assertEqual((self.node(1)[8], self.node(1)[9]), (b_row, 25))
+        self.assertEqual(c.string_at(self.base + 1024, 1024), directory(11, 12, size=1024))
+        self.assertEqual((self.names(0), self.names(2)),
+                         ([(b"b", 12, 2), (b"file", 13, 1)], [(b"a", 11, 2)]))
+        self.reject((-22, self.RENAME, b, below), (-39, self.RENAME, inner, b),
+                    (0, self.RENAME, inner, inner))
+
+        self.assertEqual(self.syscall(self.RENAME, inner, last), 0)
+        self.assertEqual((self.root_links.value, self.node(2)[4]), (4, 2))
+        self.assertEqual(self.syscall(self.RENAME, last, b), 0)  # Replace an empty directory.
+        self.assertEqual((self.root_links.value, self.node(2)[4], self.node(2)[11]), (3, 0, 0))
+        self.assertEqual(self.names(0), [(b"b", 11, 2), (b"file", 13, 1)])
+        self.assertEqual(self.node(1)[8], self.root)
+        self.assertEqual(c.string_at(self.base + 1024, 1024), directory(11, 2, size=1024))
+
+    def test_sync_switches_roots_only_for_eligible_data(self):
+        self.open_child()
+        calls = self.record(c.c_uint32 * 2, "ext4_host_sync_calls")
+        result = self.record(c.c_int64, "ext4_host_sync_result")
+        for state, failed, status in ((0, 0, 0), (1, 0, -95), (2, 1, -5)):
+            self.state.value, self.failed.value, result.value = state, failed, status
+            self.assertEqual(self.syscall(self.SYNC), status)
+        self.assertEqual(list(calls), [3, 0])
+        self.assert_root_pairs(0)
+        self.failed.value = 0
+        for pairs, args in enumerate(((self.SYNC,), (self.FSYNC, 3), (self.FDATASYNC, 4),
+                                      (self.SYNCFS, 1)), 1):
+            self.assertEqual(self.syscall(*args), -5)
+            self.assertEqual(list(calls), [3 + pairs, 2 * pairs - 1])
+            self.assert_root_pairs(pairs)
+        for error, *args in ((-22, self.FSYNC, 1), (-9, self.FDATASYNC, 9), (-9, self.SYNCFS, 9)):
+            self.assertEqual(self.syscall(*args), error)
+        self.assertEqual(calls[0], 7)
+
+
 class SnapshotAttributeSyscallTests(SnapshotPathFixture):
     CHMOD, FCHMOD, CHOWN, FCHOWN, LCHOWN = 90, 91, 92, 93, 94
     FCHOWNAT, FCHMODAT, FCHMODAT2 = 260, 268, 452

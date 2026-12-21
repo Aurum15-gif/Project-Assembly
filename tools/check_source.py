@@ -1170,11 +1170,7 @@ if not (_isolation.count("cmp eax, PAGING_ERROR_NOT_PRESENT") == 2
     raise AssertionError("M181 must prove the firmware root page and null page are absent from the kernel root")
 
 
-# User exit preparation is Rust; the assembly boundary supplies the linked
-# kernel-root trampoline and preserves the checked invalid-frame return path.
-_exit = KERNEL.split(".sys_exit:", 1)[1].split(".user_exit_return:", 1)[0]
-if "call kernel_user_process_exit_prepare" not in _exit:
-    raise AssertionError("User exit must delegate FS restoration and IRET frame preparation to Rust")
+# The user exit path, including its IRET frame, is Rust.
 _PROCESS_RESET_RUST = (ROOT / "kernel/rust/src/syscall/process_reset.rs").read_text()
 for _token in (
     "frame.cs = KERNEL_CS_SELECTOR",

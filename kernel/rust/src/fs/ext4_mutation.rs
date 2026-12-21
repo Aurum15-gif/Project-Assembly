@@ -113,26 +113,40 @@ pub(super) unsafe fn mark_volatile() {
     unsafe { dirty.write_volatile(1) };
 }
 
-/// Return the active record address, zero on a miss, or a negative errno.
+/// Return the byte offset of the active record with the private basename.
 ///
 /// # Safety
 /// The caller owns the private basename and pins the parent on the process
-/// root. The address stays valid only until the directory next grows.
-#[no_mangle]
-pub unsafe extern "sysv64" fn ext4_snapshot_rename_find(parent: u64) -> i64 {
+/// root.
+pub(super) unsafe fn find_record(parent: u64) -> Result<Option<usize>, i64> {
     // SAFETY: the parent and private name remain stable while checking links
     // and validating the entire materialized directory.
-    let search = || unsafe {
+    unsafe {
         check_directory(parent)?;
         if r32(parent + node::NLINK) == 0 {
             return Err(ENOENT);
         }
         let name = basename()?;
-        let data = directory(parent)?;
-        let hit = records(data).find(|r| r.inode != 0 && r.name == name);
-        Ok(hit.map_or(0, |r| (data.as_ptr() as usize + r.offset) as i64))
-    };
-    search().unwrap_or_else(|error| error)
+        let mut entries = records(directory(parent)?);
+        Ok(entries.find(|r| r.inode != 0 && r.name == name).map(|r| r.offset))
+    }
+}
+
+/// Host-test entry: the record's address, zero on a miss, or an errno.
+///
+/// # Safety
+/// Same requirements as find_record.
+#[cfg(not(target_os = "none"))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_snapshot_rename_find(parent: u64) -> i64 {
+    // SAFETY: a hit proves that the parent is a complete published row.
+    unsafe {
+        match find_record(parent) {
+            Ok(Some(offset)) => (r64(parent + node::DATA) + offset as u64) as i64,
+            Ok(None) => 0,
+            Err(error) => error,
+        }
+    }
 }
 
 /// # Safety
