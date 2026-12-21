@@ -90,6 +90,16 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::SETSID => task::setsid(),
 
         nr::EXIT | nr::EXIT_GROUP => return EXIT,
+        nr::PIDFD_SEND_SIGNAL => match super::pidfd::kernel_user_pidfd_send_signal(frame) {
+            super::signal_state::Delivery::Return(result) => result,
+            super::signal_state::Delivery::Terminate(status) => {
+                frame.rdi = status;
+                return EXIT;
+            }
+        },
+        nr::PIDFD_OPEN => super::pidfd::kernel_user_pidfd_open(a, b),
+        nr::PIDFD_GETFD => super::pidfd::kernel_user_pidfd_getfd(a, b, c),
+        nr::PROCESS_MRELEASE => super::pidfd::kernel_user_process_mrelease(a, b),
         nr::KILL | nr::TKILL | nr::TGKILL => match super::signal_state::send(frame) {
             super::signal_state::Delivery::Return(result) => result,
             super::signal_state::Delivery::Terminate(status) => {

@@ -23,6 +23,7 @@ pub mod memory_control;
 pub mod process_reset;
 pub mod process_vm;
 pub mod task_identity;
+pub mod pidfd;
 pub mod dispatch;
 pub mod nr;
 pub mod rseq;

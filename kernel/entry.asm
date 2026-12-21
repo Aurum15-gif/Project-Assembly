@@ -9997,12 +9997,6 @@ kernel_user_exit_handler:
     je .sys_path_rdi_enoent
     cmp rax, LINUX_SYS_USTAT
     je .sys_dup_einval
-    cmp rax, LINUX_SYS_PIDFD_SEND_SIGNAL
-    je .sys_pidfd_send_signal
-    cmp rax, LINUX_SYS_PIDFD_GETFD
-    je .sys_pidfd_getfd
-    cmp rax, LINUX_SYS_PROCESS_MRELEASE
-    je .sys_process_mrelease
     cmp rax, LINUX_SYS_SET_MEMPOLICY_HOME_NODE
     je .sys_memory_policy
     cmp rax, LINUX_SYS_GET_MEMPOLICY
@@ -10048,8 +10042,6 @@ kernel_user_exit_handler:
     je .sys_epoll_enosys
     cmp rax, LINUX_SYS_FANOTIFY_INIT
     je .sys_fanotify_init
-    cmp rax, LINUX_SYS_PIDFD_OPEN
-    je .sys_pidfd_open
     cmp rax, LINUX_SYS_CLONE3
     je .sys_clone3
     cmp rax, LINUX_SYS_CLONE
@@ -10536,22 +10528,6 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
-.sys_pidfd_send_signal:
-    ; M336: pidfd_send_signal(pidfd, sig, info, flags), pidfd_getfd(pidfd,
-    ; fd, flags) and process_mrelease(pidfd, flags). Nonzero flags are
-    ; -EINVAL first; there is no pidfd_open yet, so no descriptor is a
-    ; pidfd and every call is then -EBADF.
-    cmp dword [rbx + IRQ_FRAME_R10_OFFSET], 0
-    jne .sys_dup_einval
-    jmp .sys_ret_ebadf
-.sys_pidfd_getfd:
-    cmp dword [rbx + IRQ_FRAME_RDX_OFFSET], 0
-    jne .sys_dup_einval
-    jmp .sys_ret_ebadf
-.sys_process_mrelease:
-    cmp dword [rbx + IRQ_FRAME_RSI_OFFSET], 0
-    jne .sys_dup_einval
-    jmp .sys_ret_ebadf
     ; M339: uselib(path) looks its library up (-ENOENT, -EFAULT or
     ; -ENAMETOOLONG: there are no files); ustat(dev, ubuf) finds no
     ; mounted block device for any dev (-EINVAL).
@@ -13435,18 +13411,6 @@ kernel_user_exit_handler:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_E2BIG
     xor eax, eax
     jmp .user_exit_return
-.sys_pidfd_open:
-    ; M363: pidfd_open(pid, flags). Flags past PIDFD_NONBLOCK (O_NONBLOCK)
-    ; and PIDFD_THREAD (O_EXCL, 0x80) or a pid below 1 are -EINVAL; only
-    ; the one process exists (-ESRCH). pidfds are not implemented yet, so
-    ; the caller's own pid is -ENOSYS.
-    test dword [rbx + IRQ_FRAME_RSI_OFFSET], ~(LINUX_O_NONBLOCK | 0x80)
-    jnz .sys_dup_einval
-    cmp dword [rbx + IRQ_FRAME_RDI_OFFSET], 0
-    jle .sys_dup_einval
-    cmp dword [rbx + IRQ_FRAME_RDI_OFFSET], LINUX_INIT_PID
-    jne .sys_kcmp_esrch
-    jmp .sys_epoll_enosys
 .sys_fanotify_init:
     ; M362: fanotify_init(flags, event_f_flags) needs CAP_SYS_ADMIN
     ; (-EPERM) and known FAN_* init flags (-EINVAL); groups are not
