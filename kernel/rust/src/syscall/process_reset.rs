@@ -229,6 +229,9 @@ pub extern "sysv64" fn kernel_user_process_reset() {
         // delimit a writable byte range whose lifetime spans this call.
         unsafe { clear_bytes(start, length) };
     }
+    // Capability storage is Rust-owned and lives beyond the process-state
+    // range; restore root credentials explicitly before the next image runs.
+    crate::user_capabilities::reset();
 
     #[cfg(all(not(target_os = "none"), not(test)))]
     {
