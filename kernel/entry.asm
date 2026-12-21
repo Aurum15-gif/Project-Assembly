@@ -10947,7 +10947,7 @@ kernel_user_exit_handler:
     test eax, LINUX_FD_PIPE_READ
     jnz .sys_ret_ebadf
     test eax, LINUX_FD_PIPE_WRITE
-    jnz .sys_lseek
+    jnz .sys_positional_io_espipe
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENODEV
     xor eax, eax
     jmp .user_exit_return
