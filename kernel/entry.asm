@@ -81,8 +81,6 @@ global kernel_user_image_segments
 EXTERN kernel_elf64_build_plan
 EXTERN kernel_elf64_test_dynamic_plan
 EXTERN kernel_elf64_copy_interpreter_path
-EXTERN kernel_user_brk
-EXTERN kernel_user_initial_break
 EXTERN kernel_user_range_readable
 EXTERN kernel_user_range_writable
 EXTERN kernel_user_mmap_base
@@ -9145,8 +9143,6 @@ kernel_user_exit_handler:
 
 .sys_dispatch_remaining:
     mov rax, [rbx + IRQ_FRAME_RAX_OFFSET]
-    cmp rax, LINUX_SYS_BRK
-    je .sys_brk
     cmp rax, LINUX_SYS_WRITEV
     je .sys_writev
     cmp rax, LINUX_SYS_MKNOD
@@ -9468,23 +9464,6 @@ kernel_user_exit_handler:
     cmp rax, LINUX_SYS_GETDENTS64
     je .sys_getdents64
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOSYS
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_brk:
-    ; Resolve the initial image break once, including on a brk(0) query.
-    mov rdi, [rel kernel_user_current_break]
-    test rdi, rdi
-    jnz .sys_brk_have_break
-    call kernel_user_initial_break
-    mov rdi, rax
-.sys_brk_have_break:
-    mov rsi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rdx, [rel kernel_user_heap_base]
-    mov rcx, [rel kernel_user_heap_limit]
-    call kernel_user_brk
-    mov [rel kernel_user_current_break], rax
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
 
@@ -12655,7 +12634,6 @@ kernel_user_saved_fs_base:
     resq 1
 kernel_user_fs_saved: resb 1
 alignb 8
-kernel_user_current_break: resq 1
 alignb 16
 alignb 8
 global kernel_user_fd_xor

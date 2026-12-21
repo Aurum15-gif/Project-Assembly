@@ -87,6 +87,8 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::GETCWD => super::getcwd::kernel_user_getcwd(a, b),
         nr::UNAME => utsname::kernel_user_uname(a),
         nr::WAIT4 => wait::wait4(c),
+        #[cfg(not(test))]
+        nr::BRK => super::brk::kernel_user_brk_syscall(a),
         nr::WAITID => wait::waitid(a, frame.r10),
         #[cfg(not(test))]
         #[cfg(not(test))]

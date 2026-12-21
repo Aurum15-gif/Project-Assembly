@@ -256,6 +256,12 @@ pub static mut kernel_elf64_test_plan: plan::LoadPlan = plan::LoadPlan::ZERO;
 #[allow(non_upper_case_globals)]
 #[no_mangle]
 pub static mut kernel_user_image_segments: u32 = 0;
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_heap_base: u64 = 0;
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_heap_limit: u64 = 0;
 
 #[path = "../../src/fs/ext4_directory.rs"]
 pub mod ext4_directory;
