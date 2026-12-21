@@ -61,13 +61,11 @@ from qemu_boot_test import (
     SCHEDULER_OUTPUT_SEQUENCE,
     BOOT_PROGRESS_MARKERS,
     NVME_LBA0_MARKER,
-    NVME_LBA0_PREFIX,
     EXT4_SUPERBLOCK_MARKER,
-    EXT4_SUPERBLOCK_PREFIX,
     EXT4_FILE_MARKER,
-    EXT4_FILE_PREFIX,
     EXT4_WRITE_MARKER,
-    EXT4_WRITE_PREFIX,
+    EXT4_DIRECTORIES_DEFERRED_MARKER,
+    EXT4_NAMESPACE_PREFIX,
     FATAL_MARKERS,
     READY_MARKER,
     apic_timer_tick_count,
@@ -363,19 +361,8 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_kernel_root_activated",
             "serial_kernel_root_walk_ready",
             "serial_kernel_root_isolation_ready",
-            "serial_nvme_registers_ready",
-            "serial_nvme_enabled",
-            "serial_nvme_identify_ready",
-            "serial_nvme_io_queues_ready",
-            "serial_nvme_lba0_read",
-            "serial_nvme_write_verified",
-            "serial_ext4_superblock_ready",
-            "serial_ext4_file_read",
-            "serial_ext4_file_written",
             "serial_kernel_elf64_plan_ready",
             "serial_kernel_elf64_page_plan_ready",
-            "serial_ext4_namespace_ready",
-            "serial_ext4_directories_deferred",
             "serial_kernel_elf64_backing_ready",
             "serial_kernel_elf64_initial_stack_ready",
             "serial_kernel_elf64_process_map_ready",
@@ -399,12 +386,20 @@ class QemuBootHarnessTests(unittest.TestCase):
         )
         # The user program, not the kernel, prints ELF64_USER_HELLO_OUTPUT and
         # ELF64_USER_EXT4_READ_MARKER (M385).
-        # The NVMe LBA 0 marker ends with the image signature the disk returns;
-        # the kernel itself prints only the prefix.
-        kernel_markers = tuple(
-            {NVME_LBA0_MARKER: NVME_LBA0_PREFIX, EXT4_SUPERBLOCK_MARKER: EXT4_SUPERBLOCK_PREFIX, EXT4_FILE_MARKER: EXT4_FILE_PREFIX, EXT4_WRITE_MARKER: EXT4_WRITE_PREFIX}.get(m, m)
-            for m in BOOT_PROGRESS_MARKERS if m not in (ELF64_USER_HELLO_OUTPUT, ELF64_USER_EXT4_READ_MARKER, "Project Assembly: two kernel threads alternated output A-B-A-B")
-        )
+        # Rust starts and mounts the disk, and reports it.
+        elsewhere = {
+            ELF64_USER_HELLO_OUTPUT, ELF64_USER_EXT4_READ_MARKER,
+            "Project Assembly: two kernel threads alternated output A-B-A-B",
+            "Project Assembly: NVMe controller registers readable; version 1.0 or newer",
+            "Project Assembly: NVMe controller enabled with a 16-entry admin queue pair",
+            "Project Assembly: NVMe Identify Controller completed; model: ",
+            "Project Assembly: NVMe I/O queue pair 1 created",
+            NVME_LBA0_MARKER,
+            "Project Assembly: NVMe wrote LBA 1 and read it back identical",
+            EXT4_SUPERBLOCK_MARKER, EXT4_FILE_MARKER, EXT4_WRITE_MARKER,
+            EXT4_NAMESPACE_PREFIX, EXT4_DIRECTORIES_DEFERRED_MARKER,
+        }
+        kernel_markers = tuple(m for m in BOOT_PROGRESS_MARKERS if m not in elsewhere)
         self.assertEqual(len(serial_labels), len(kernel_markers))
         call_positions = []
         for marker, label in zip(kernel_markers, serial_labels):

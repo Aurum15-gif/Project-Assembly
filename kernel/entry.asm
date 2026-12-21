@@ -62,7 +62,10 @@ global kernel_user_groups
 global kernel_user_fsids
 global kernel_user_cwd_node
 global ext4_checksum_type
+EXTERN kernel_storage_start
+EXTERN kernel_storage_mount
 global nvme_mapping_status
+global kernel_elf64_direct_alias_context
 global ext4_writeback_failed
 global ext4_snapshot_capacities
 global ext4_reclaim_protected
@@ -79,88 +82,22 @@ global kernel_stack_top
 global kernel_elf64_test_plan
 global kernel_user_image_segments
 EXTERN kernel_elf64_build_plan
-EXTERN kernel_elf64_test_dynamic_plan
-EXTERN kernel_elf64_copy_interpreter_path
 EXTERN kernel_user_mmap_base
 EXTERN kernel_user_mmap_limit
-EXTERN kernel_elf64_interpreter_plan_is_acceptable
-EXTERN kernel_elf64_place_interpreter_plan
-EXTERN ext4_map_extent_block
-EXTERN ext4_checksum_seed
-EXTERN ext4_crc32c
-EXTERN ext4_read_inode_record
-EXTERN kernel_user_read_ext4_compat
-EXTERN ext4_user_read_range
-EXTERN ext4_root_mode
-EXTERN ext4_path_buffer
-EXTERN ext4_user_canonical_entry
-EXTERN ext4_user_symlink_target
-EXTERN ext4_read_block
-EXTERN ext4_write_block
-EXTERN ext4_cached_read_block
-EXTERN ext4_read_cache_tags
-EXTERN nvme_submit_and_poll
-EXTERN ext4_inode_first_block
-EXTERN kernel_init_parse_script
-EXTERN kernel_random_qword
-EXTERN kernel_user_process_reset
 EXTERN kernel_elf64_run_init_packed
-EXTERN kernel_user_fd_store
-EXTERN kernel_user_fd_lowest_free
-EXTERN kernel_user_fd_acquire
-EXTERN kernel_user_fd_release
-EXTERN kernel_user_priority_syscall
-EXTERN kernel_user_pipe_read_compat
-EXTERN kernel_user_pipe_write_compat
-EXTERN kernel_user_eventfd_read_compat
-EXTERN kernel_user_eventfd_write_compat
-EXTERN kernel_user_readv
 EXTERN kernel_enter_user_smoke
-EXTERN ext4_load_inode
-EXTERN ext4_namespace_read_inode
-EXTERN ext4_namespace_copy_block
-EXTERN ext4_stream_directory_block
 EXTERN time_calibrate_tsc
 EXTERN time_read_rtc
-EXTERN kernel_tsc_hz
-EXTERN kernel_tsc_base
-EXTERN kernel_boot_epoch_seconds
-global nvme_io_sq
-global nvme_io_cq
 global ext4_block_count
 global ext4_block_size
-global ext4_lba_shift
-global ext4_lbas_per_block
 global ext4_inode_reader
 global nvme_info_record
-global ext4_inode_disk_block
-global ext4_inode_offset
 global ext4_gdt_block
 global ext4_inode_block
 global ext4_data_block
-EXTERN ext4_validate_directory
-EXTERN ext4_directory_stream_lookup
-EXTERN ext4_namespace_build_metadata
-EXTERN ext4_namespace_build_sparse_metadata
-EXTERN ext4_namespace_build_demand_metadata
-EXTERN ext4_discover_regular_row
-EXTERN ext4_reclaim_metadata_rows
-EXTERN ext4_snapshot_free_blocks
-EXTERN ext4_materialize_row
-EXTERN ext4_user_resize_file
-EXTERN ext4_namespace_find
-EXTERN ext4_namespace_lookup
-EXTERN page_allocator_allocate
-EXTERN page_allocator_release
-EXTERN page_allocator_mapping_resolve_direct_alias
 EXTERN kernel_elf64_build_page_plan
-EXTERN kernel_elf64_combine_page_plans
 EXTERN kernel_elf64_materialize_backing
 EXTERN kernel_elf64_prepare_initial_stack
-EXTERN kernel_elf64_append_process_reserves
-EXTERN kernel_elf64_phdr_address
-EXTERN kernel_elf64_prepare_linux_stack
-EXTERN kernel_elf64_apply_relative_relocations
 EXTERN kernel_elf64_initial_stack_rsp
 EXTERN kernel_elf64_initial_stack_argv0
 EXTERN kernel_elf64_initial_stack_diag_stage
@@ -168,7 +105,6 @@ EXTERN kernel_elf64_map_backing_smoke
 EXTERN kernel_elf64_process_map_context
 EXTERN kernel_elf64_process_state
 EXTERN paging_space_seal_for_activation
-EXTERN paging_root_set_unregister_inactive
 EXTERN kernel_elf64_process_map_diag_stage
 EXTERN kernel_elf64_process_map_diag_segment
 EXTERN kernel_elf64_process_map_diag_page
@@ -299,7 +235,6 @@ extern fadt_parse
 extern pci_enumerate
 extern pci_find_nvme
 extern nvme_mapping_target_validate
-extern pci_nvme_enable_dma
 extern madt_parse
 extern mcfg_parse
 extern aml_inventory_system_tables
@@ -3340,402 +3275,8 @@ kernel_idle:
     lea rdi, [rel serial_kernel_root_isolation_ready]
     call arch_serial_write
 
-    ; M220: with the kernel root live, read the NVMe controller's CAP and VS
-    ; registers through the UC identity mapping. Read-only: CC is not written.
-    cmp dword [rel nvme_mapping_status], 1
-    jne .nvme_registers_done
-    mov rbx, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
-    mov rax, [rbx + NVME_REG_CAP]
-    mov [rel nvme_cap_value], rax
-    mov eax, [rbx + NVME_REG_VS]
-    mov [rel nvme_vs_value], eax
-    lea rdi, [rel serial_nvme_cap]
-    call arch_serial_write
-    mov rdi, [rel nvme_cap_value]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_nvme_vs]
-    call arch_serial_write
-    mov edi, [rel nvme_vs_value]
-    call arch_serial_write_hex64
-    ; A real controller reports VS >= 1.0 and nonzero CAP.MQES.
-    cmp dword [rel nvme_vs_value], 0x00010000
-    jb .nvme_registers_done
-    test word [rel nvme_cap_value], 0xFFFF
-    jz .nvme_registers_done
-    lea rdi, [rel serial_nvme_registers_ready]
-    call arch_serial_write
-
-    ; M221: reset the controller, publish a 16-entry admin queue pair that
-    ; lives in identity-mapped kernel BSS, enable it, and issue Identify
-    ; Controller by polling the completion phase bit (no interrupts yet).
-    lea rdi, [rel nvme_info_record]
-    call pci_nvme_enable_dma
-    test eax, 0x4
-    jz .nvme_admin_failed
-    mov rbx, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
-    mov dword [rbx + NVME_REG_CC], 0
-    mov ecx, NVME_POLL_LIMIT
-.nvme_wait_disabled:
-    test dword [rbx + NVME_REG_CSTS], NVME_CSTS_RDY
-    jz .nvme_disabled
-    pause
-    dec ecx
-    jnz .nvme_wait_disabled
-    jmp .nvme_admin_failed
-.nvme_disabled:
-    lea rdi, [rel nvme_admin_sq]
-    xor eax, eax
-    mov ecx, (4096 * 6) / 8
-    rep stosq
-    mov dword [rbx + NVME_REG_AQA], ((NVME_ADMIN_ENTRIES - 1) << 16) | (NVME_ADMIN_ENTRIES - 1)
-    lea rax, [rel nvme_admin_sq]
-    mov [rbx + NVME_REG_ASQ], rax
-    lea rax, [rel nvme_admin_cq]
-    mov [rbx + NVME_REG_ACQ], rax
-    mov dword [rbx + NVME_REG_CC], NVME_CC_ENABLE_VALUE
-    mov ecx, NVME_POLL_LIMIT
-.nvme_wait_ready:
-    mov eax, [rbx + NVME_REG_CSTS]
-    test eax, NVME_CSTS_CFS
-    jnz .nvme_admin_failed
-    test eax, NVME_CSTS_RDY
-    jnz .nvme_ready
-    pause
-    dec ecx
-    jnz .nvme_wait_ready
-    jmp .nvme_admin_failed
-.nvme_ready:
-    lea rdi, [rel serial_nvme_enabled]
-    call arch_serial_write
-
-    ; Identify Controller: opcode 06h, CID 1, NSID 0, PRP1 = 4-KiB buffer, CNS 1.
-    lea rdi, [rel nvme_admin_sq]
-    mov dword [rdi + 0], (1 << 16) | NVME_ADMIN_IDENTIFY
-    lea rax, [rel nvme_identify_buffer]
-    mov [rdi + 24], rax
-    mov dword [rdi + 40], 1
-    mfence
-    mov dword [rbx + 0x1000], 1                 ; SQ0 tail doorbell (CAP.DSTRD = 0)
-    lea rsi, [rel nvme_admin_cq]
-    mov ecx, NVME_POLL_LIMIT
-.nvme_wait_completion:
-    test dword [rsi + 12], (1 << 16)            ; phase tag of CQ entry 0
-    jnz .nvme_completed
-    pause
-    dec ecx
-    jnz .nvme_wait_completion
-    jmp .nvme_admin_failed
-.nvme_completed:
-    mov eax, [rsi + 12]
-    mov dword [rbx + 0x1004], 1                 ; CQ0 head doorbell
-    shr eax, 17
-    test eax, 0x7FFF
-    jnz .nvme_admin_failed
-    cmp word [rsi + 12], 1                      ; completed CID
-    jne .nvme_admin_failed
-    ; Report the 40-byte model number (Identify bytes 24..63).
-    lea rsi, [rel nvme_identify_buffer + 24]
-    lea rdi, [rel nvme_model_text]
-    mov ecx, 40
-    rep movsb
-    mov byte [rdi], 0
-    lea rdi, [rel serial_nvme_identify_ready]
-    call arch_serial_write
-    lea rdi, [rel nvme_model_text]
-    call arch_serial_write
-    lea rdi, [rel serial_crlf]
-    call arch_serial_write
-
-    ; Identify Namespace 1 (CNS=0) before issuing I/O commands. This driver
-    ; uses 512-byte logical blocks and does not transfer per-LBA metadata.
-    lea rdi, [rel nvme_admin_sq + 1 * 64]
-    mov dword [rdi + 0], (2 << 16) | NVME_ADMIN_IDENTIFY
-    mov dword [rdi + 4], 1                      ; NSID 1
-    lea rax, [rel nvme_identify_buffer]
-    mov [rdi + 24], rax
-    mov dword [rdi + 40], 0                     ; CNS=0: Identify Namespace
-    mov r8d, 2
-    lea rsi, [rel nvme_admin_cq + 1 * 16]
-    mov edx, 2
-    mov ecx, 0x1000                             ; admin SQ0 tail doorbell
-    call nvme_submit_and_poll
-    test eax, eax
-    jnz .nvme_admin_failed
-    mov dword [rbx + 0x1004], 2                 ; consume CQ entries 0-1
-
-    ; NSZE/NCAP must describe an active, non-empty namespace.
-    mov rax, [rel nvme_identify_buffer + NVME_NS_NSZE]
-    test rax, rax
-    jz .nvme_admin_failed
-    mov rcx, [rel nvme_identify_buffer + NVME_NS_NCAP]
-    test rcx, rcx
-    jz .nvme_admin_failed
-    cmp rcx, rax
-    ja .nvme_admin_failed
-    ; Namespace utilization must never exceed its allocatable capacity.
-    mov rdx, [rel nvme_identify_buffer + NVME_NS_NUSE]
-    cmp rdx, rcx
-    ja .nvme_admin_failed
-    ; Accept the original optimization hint and OPTPERF_ALL (bits 5:4
-    ; both set by QEMU 10). Neither changes the active LBA format.
-    movzx edx, byte [rel nvme_identify_buffer + NVME_NS_NSFEAT]
-    test edx, 0xC0
-    jnz .nvme_admin_failed
-    and edx, 0x30
-    cmp edx, 0x20                              ; unsupported hint encoding
-    je .nvme_admin_failed
-    ; A smaller NCAP is legal only with THINP.
-    test byte [rel nvme_identify_buffer + NVME_NS_NSFEAT], 0x01
-    jnz .nvme_namespace_thin_ok
-    cmp rcx, rax
-    jne .nvme_admin_failed
-.nvme_namespace_thin_ok:
-    mov [rel nvme_namespace_lba_count], rax
-
-    ; NVMe 1.4 FLBAS[7:5] is reserved, and bit 4 selects extended metadata.
-    ; Require an active supported format with no metadata and 512-byte data.
-    movzx eax, byte [rel nvme_identify_buffer + NVME_NS_NLBAF]
-    cmp eax, NVME_NS_LBAF_COUNT_MAX - 1
-    ja .nvme_admin_failed
-    movzx ecx, byte [rel nvme_identify_buffer + NVME_NS_FLBAS]
-    test ecx, 0xF0
-    jnz .nvme_admin_failed
-    mov edx, ecx
-    and edx, 0x0F
-    cmp edx, eax                               ; active index <= NLBAF
-    ja .nvme_admin_failed
-    shl edx, 2
-    lea rsi, [rel nvme_identify_buffer + NVME_NS_LBAF]
-    add rsi, rdx
-    cmp word [rsi + NVME_NS_LBAF_METADATA], 0
-    jne .nvme_admin_failed
-    cmp byte [rsi + NVME_NS_LBAF_DATA_SIZE], 9
-    jne .nvme_admin_failed
-
-    ; M222: create I/O completion queue 1 and I/O submission queue 1.
-    ; The Identify Namespace command consumed admin SQ/CQ entry 1.
-    lea rdi, [rel nvme_admin_sq + 2 * 64]
-    mov dword [rdi + 0], (3 << 16) | NVME_ADMIN_CREATE_IO_CQ
-    lea rax, [rel nvme_io_cq]
-    mov [rdi + 24], rax
-    mov dword [rdi + 40], ((NVME_IO_ENTRIES - 1) << 16) | 1
-    mov dword [rdi + 44], 1                     ; physically contiguous, IEN=0
-    mov r8d, 3
-    lea rsi, [rel nvme_admin_cq + 2 * 16]
-    mov edx, 3
-    mov ecx, 0x1000                             ; SQ0 tail doorbell
-    call nvme_submit_and_poll
-    test eax, eax
-    jnz .nvme_admin_failed
-    mov dword [rbx + 0x1004], 3
-
-    lea rdi, [rel nvme_admin_sq + 3 * 64]
-    mov dword [rdi + 0], (4 << 16) | NVME_ADMIN_CREATE_IO_SQ
-    lea rax, [rel nvme_io_sq]
-    mov [rdi + 24], rax
-    mov dword [rdi + 40], ((NVME_IO_ENTRIES - 1) << 16) | 1
-    mov dword [rdi + 44], (1 << 16) | 1         ; CQID 1, physically contiguous
-    mov r8d, 4
-    lea rsi, [rel nvme_admin_cq + 3 * 16]
-    mov edx, 4
-    mov ecx, 0x1000
-    call nvme_submit_and_poll
-    test eax, eax
-    jnz .nvme_admin_failed
-    mov dword [rbx + 0x1004], 4
-    lea rdi, [rel serial_nvme_io_queues_ready]
-    call arch_serial_write
-
-    lea rdi, [rel nvme_io_sq]
-    mov dword [rdi + 0], (4 << 16) | NVME_IO_READ
-    mov dword [rdi + 4], 1                      ; NSID 1
-    lea rax, [rel nvme_read_buffer]
-    mov [rdi + 24], rax
-    mov dword [rdi + 40], 0                     ; SLBA low
-    mov dword [rdi + 44], 0                     ; SLBA high
-    mov dword [rdi + 48], 0                     ; NLB - 1 = one block
-    mov r8d, 1
-    lea rsi, [rel nvme_io_cq]
-    mov edx, 4
-    mov ecx, 0x1008                             ; SQ1 tail doorbell
-    call nvme_submit_and_poll
-    test eax, eax
-    jnz .nvme_admin_failed
-    mov dword [rbx + 0x100C], 1                 ; CQ1 head doorbell
-    lea rsi, [rel nvme_read_buffer]
-    lea rdi, [rel nvme_model_text]
-    mov ecx, 32
-    rep movsb
-    mov byte [rdi], 0
-    lea rdi, [rel serial_nvme_lba0_read]
-    call arch_serial_write
-    lea rdi, [rel nvme_model_text]
-    call arch_serial_write
-    lea rdi, [rel serial_crlf]
-    call arch_serial_write
-
-    ; M223: write a known pattern to LBA 1, read it back into a cleared
-    ; buffer, and compare. The identify page is reused as the write buffer.
-    lea rdi, [rel nvme_identify_buffer]
-    xor eax, eax
-    mov ecx, 4096 / 8
-    rep stosq
-    lea rsi, [rel nvme_write_pattern]
-    lea rdi, [rel nvme_identify_buffer]
-    mov ecx, NVME_WRITE_PATTERN_BYTES
-    rep movsb
-    lea rdi, [rel nvme_io_sq + 1 * 64]
-    mov dword [rdi + 0], (5 << 16) | NVME_IO_WRITE
-    mov dword [rdi + 4], 1
-    lea rax, [rel nvme_identify_buffer]
-    mov [rdi + 24], rax
-    mov dword [rdi + 40], 1                     ; SLBA 1
-    mov r8d, 2
-    lea rsi, [rel nvme_io_cq + 1 * 16]
-    mov edx, 5
-    mov ecx, 0x1008
-    call nvme_submit_and_poll
-    test eax, eax
-    jnz .nvme_admin_failed
-    mov dword [rbx + 0x100C], 2
-
-    lea rdi, [rel nvme_read_buffer]
-    xor eax, eax
-    mov ecx, 4096 / 8
-    rep stosq
-    lea rdi, [rel nvme_io_sq + 2 * 64]
-    mov dword [rdi + 0], (6 << 16) | NVME_IO_READ
-    mov dword [rdi + 4], 1
-    lea rax, [rel nvme_read_buffer]
-    mov [rdi + 24], rax
-    mov dword [rdi + 40], 1                     ; SLBA 1
-    mov r8d, 3
-    lea rsi, [rel nvme_io_cq + 2 * 16]
-    mov edx, 6
-    mov ecx, 0x1008
-    call nvme_submit_and_poll
-    test eax, eax
-    jnz .nvme_admin_failed
-    mov dword [rbx + 0x100C], 3
-    lea rsi, [rel nvme_write_pattern]
-    lea rdi, [rel nvme_read_buffer]
-    mov ecx, NVME_WRITE_PATTERN_BYTES
-    repe cmpsb
-    jne .nvme_admin_failed
-    lea rdi, [rel serial_nvme_write_verified]
-    call arch_serial_write
-
-    ; M224: read the ext4 superblock (byte 1024 = LBAs 2-3 with 512-byte
-    ; LBAs), check its magic and block-size field, and report the label.
-    lea rdi, [rel nvme_read_buffer]
-    xor eax, eax
-    mov ecx, 4096 / 8
-    rep stosq
-    lea rdi, [rel nvme_io_sq + 3 * 64]
-    mov dword [rdi + 0], (7 << 16) | NVME_IO_READ
-    mov dword [rdi + 4], 1
-    lea rax, [rel nvme_read_buffer]
-    mov [rdi + 24], rax
-    mov dword [rdi + 40], EXT4_SUPERBLOCK_LBA
-    mov dword [rdi + 48], 1                     ; NLB - 1: two 512-byte blocks
-    mov r8d, 4
-    lea rsi, [rel nvme_io_cq + 3 * 16]
-    mov edx, 7
-    mov ecx, 0x1008
-    call nvme_submit_and_poll
-    test eax, eax
-    jnz .nvme_admin_failed
-    mov dword [rbx + 0x100C], 4
-    lea rsi, [rel nvme_read_buffer]
-    cmp word [rsi + EXT4_SB_MAGIC], EXT4_SUPER_MAGIC
-    jne .ext4_superblock_invalid
-    mov ecx, [rsi + EXT4_SB_LOG_BLOCK_SIZE]
-    cmp ecx, 6                                  ; 1 KiB .. 64 KiB blocks
-    ja .ext4_superblock_invalid
-    mov eax, 1024
-    shl eax, cl
-    mov [rel ext4_block_size], eax
-    lea rsi, [rel nvme_read_buffer + EXT4_SB_VOLUME_NAME]
-    lea rdi, [rel nvme_model_text]
-    mov ecx, 16
-    rep movsb
-    mov byte [rdi], 0
-    lea rdi, [rel serial_ext4_superblock_ready]
-    call arch_serial_write
-    lea rdi, [rel nvme_model_text]
-    call arch_serial_write
-    lea rdi, [rel serial_ext4_block_size]
-    call arch_serial_write
-    mov edi, [rel ext4_block_size]
-    call arch_serial_write_hex64
-
-    ; The Rust queue cursor starts after these four completed commands.
-    call ext4_read_hello
-    test eax, eax
-    jnz .ext4_read_failed
-    lea rdi, [rel serial_ext4_file_read]
-    call arch_serial_write
-    lea rdi, [rel ext4_file_text]
-    call arch_serial_write
-    lea rdi, [rel serial_crlf]
-    call arch_serial_write
-
-    ; M226: overwrite /hello.txt in place with same-length text. The size,
-    ; extent, and inode (and so its metadata checksum) are unchanged; only the
-    ; data block is rewritten. Then re-walk the filesystem from the superblock
-    ; and require the new contents.
-    mov eax, [rel ext4_file_size]
-    cmp eax, ext4_new_text_len
-    jne .ext4_write_failed
-    lea rsi, [rel ext4_new_text]
-    lea rdi, [rel ext4_data_block]
-    mov ecx, ext4_new_text_len
-    rep movsb
-    lea rdi, [rel ext4_data_block]
-    mov rsi, [rel ext4_file_block]
-    call ext4_write_block
-    test eax, eax
-    jnz .ext4_write_failed
-    lea rdi, [rel ext4_data_block]
-    xor eax, eax
-    mov ecx, 4096 / 8
-    rep stosq
-    call ext4_read_hello
-    test eax, eax
-    jnz .ext4_write_failed
-    lea rsi, [rel ext4_new_text]
-    lea rdi, [rel ext4_file_text]
-    mov ecx, ext4_new_text_len - 1              ; newline is stripped on read
-    repe cmpsb
-    jne .ext4_write_failed
-    lea rdi, [rel serial_ext4_file_written]
-    call arch_serial_write
-    lea rdi, [rel ext4_file_text]
-    call arch_serial_write
-    lea rdi, [rel serial_crlf]
-    call arch_serial_write
-    jmp .nvme_registers_done
-.ext4_write_failed:
-    lea rdi, [rel serial_ext4_write_failed]
-    call arch_serial_write
-    jmp .nvme_registers_done
-.ext4_read_failed:
-    sub rsp, 16
-    mov [rsp], eax                         ; UART polling clobbers AL
-    lea rdi, [rel serial_ext4_file_failed]
-    call arch_serial_write
-    mov edi, [rsp]
-    add rsp, 16
-    call arch_serial_write_hex64
-    jmp .nvme_registers_done
-.ext4_superblock_invalid:
-    lea rdi, [rel serial_ext4_superblock_invalid]
-    call arch_serial_write
-    jmp .nvme_registers_done
-.nvme_admin_failed:
-    lea rdi, [rel serial_nvme_admin_failed]
-    call arch_serial_write
-.nvme_registers_done:
+    ; With the kernel root live, start the disk and check its filesystem.
+    call kernel_storage_start
 
     ; M205: run the real kernel ELF64 parser against a valid static ET_EXEC
     ; fixture and a truncated copy. Seed the output as a previously published
@@ -3938,15 +3479,7 @@ kernel_idle:
 
     ; Snapshot the volume before allocating any user-image frames. The
     ; process inherits the supervisor direct map, never the NVMe doorbells.
-    call ext4_namespace_mount
-    test eax, eax
-    jnz .ext4_namespace_failed
-    lea rdi, [rel serial_ext4_namespace_ready]
-    call arch_serial_write
-    mov edi, [rel ext4_namespace + EXT4_NAMESPACE.count]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_ext4_directories_deferred]
-    call arch_serial_write
+    call kernel_storage_mount
 
     lea rdi, [rel kernel_elf64_test_image]
     lea rsi, [rel kernel_elf64_test_page_plan]
@@ -5215,14 +4748,6 @@ kernel_idle:
 .ap_timer_delivery_halt:
     jmp kernel_halt
 
-.ext4_namespace_failed:
-    mov [rel ext4_namespace_error], eax
-    lea rdi, [rel serial_ext4_namespace_failed]
-    call arch_serial_write
-    mov edi, [rel ext4_namespace_error]
-    call arch_serial_write_hex64
-    jmp kernel_halt
-
 .elf64_plan_failed:
     mov eax, [rel kernel_elf64_test_status]
     test eax, eax
@@ -5395,522 +4920,6 @@ kernel_idle:
     call arch_serial_write_hex64
     jmp kernel_halt
 
-; ext4_load_inode(EDI=inode number) -> pointer to the requested inode or zero.
-; Preserve the existing writeback location outputs.
-; ext4_inode_map_block(RDI=inode, RSI=logical block, RBX=NVMe BAR0).
-; The BSP owns the NVMe queue and the mapper scratch page during boot.
-; ext4_inode_first_block(RDI=inode) -> RAX=physical block of logical block 0.
-; The bootstrap helper is implemented in Rust and maps holes/errors to zero.
-; The paging lock covers claims and alias proofs only. The BSP is still
-; alone during all NVMe reads. Retain the claim for the lifetime of the
-; snapshot, independently of the user image's access registry.
-ext4_namespace_mount:
-    push rbx
-    push r12
-    push r13
-    pushfq
-    pop r13
-    cli
-    mov ebx, 7
-    cmp dword [rel ext4_file_inode_num], 0
-    je .return
-    lea r12, [rel ext4_namespace]
-    call paging_global_lock_try_acquire
-    test eax, eax
-    jz .return
-    lea rdi, [rel page_allocator_info_record]
-    mov esi, EXT4_CACHE_PAGE_COUNT
-    mov edx, 1
-    mov ecx, PAGE_OWNER_DRIVER
-    lea r8, [rel ext4_namespace_physical]
-    call page_allocator_allocate
-    test eax, eax
-    jz .unlock
-    lea rdi, [rel page_allocator_info_record]
-    mov rsi, [rel ext4_namespace_physical]
-    test rsi, rsi
-    jz .rollback
-    mov rdx, rsi
-    add rdx, EXT4_CACHE_BYTES
-    jc .rollback
-    mov ecx, PAGE_OWNER_DRIVER
-    call page_access_owner_contains
-    test eax, eax
-    jnz .rollback
-    mov rdi, [rel ext4_namespace_physical]
-    mov esi, EXT4_CACHE_PAGE_COUNT
-    lea rdx, [rel kernel_elf64_direct_alias_context]
-    call page_allocator_mapping_resolve_direct_alias
-    test rax, rax
-    jz .rollback
-    mov [r12 + EXT4_NAMESPACE.arena], rax
-    call paging_global_lock_release
-    mov dword [r12 + EXT4_NAMESPACE.capacity], EXT4_CACHE_BYTES
-    mov eax, [rel ext4_block_size]
-    mov [r12 + EXT4_NAMESPACE.block_size], eax
-    mov eax, [rel ext4_inode_count]
-    mov [r12 + EXT4_NAMESPACE.inode_count], eax
-    movzx eax, byte [rel ext4_dirent_has_filetype]
-    mov [r12 + EXT4_NAMESPACE.has_filetype], eax
-    mov eax, [rel ext4_feature_ro_compat]
-    mov [r12 + EXT4_NAMESPACE.ro_compat], eax
-    mov eax, [rel ext4_inode_size]
-    mov [r12 + EXT4_NAMESPACE.inode_size], eax
-    lea rax, [rel ext4_namespace_read_inode]
-    mov [r12 + EXT4_NAMESPACE.read_inode], rax
-    lea rax, [rel ext4_namespace_copy_block]
-    mov [r12 + EXT4_NAMESPACE.copy_block], rax
-    mov rdi, r12
-    mov byte [rel ext4_namespace_sparse], 0
-    call ext4_namespace_build_demand_metadata
-    test eax, eax
-    jnz .mount_result
-    ; Child metadata is resolved from its containing directory on demand.
-    mov byte [rel ext4_namespace_sparse], 1
-.mount_result:
-    mov ebx, eax
-    test eax, eax
-    jnz .discard
-    ; A successful boot must have deferred all original data reservations.
-    mov ebx, 5
-    cmp dword [r12 + EXT4_NAMESPACE.used], 0
-    jne .discard
-    mov ecx, [r12 + EXT4_NAMESPACE.count]
-    test ecx, ecx
-    jz .discard
-    lea rax, [r12 + EXT4_NAMESPACE.nodes]
-    cmp dword [rax + EXT4_NODE.kind], 2
-    jne .discard
-.verify_deferred:
-    cmp qword [rax + EXT4_NODE.data], 0
-    jne .discard
-    add rax, EXT4_NODE_size
-    dec ecx
-    jnz .verify_deferred
-    ; No abandoned ranges exist immediately after a successful mount.
-    lea rdi, [rel ext4_snapshot_free_blocks]
-    xor eax, eax
-    mov ecx, EXT4_CACHE_BYTES / 1024
-    cld
-    rep stosb
-    ; The existing user probe must read exactly the post-write file, even
-    ; after the DMA scratch page has been reused for unrelated files.
-    mov ebx, 8
-    mov rdi, r12
-    mov esi, [rel ext4_file_inode_num]
-    call ext4_namespace_find
-    test rax, rax
-    jnz .hello_row
-    mov rdi, r12
-    lea rsi, [r12 + EXT4_NAMESPACE.nodes]
-    mov edx, [rel ext4_file_inode_num]
-    call ext4_discover_regular_row
-    test rax, rax
-    jz .discard
-.hello_row:
-    cmp dword [rax + EXT4_NODE.kind], 1
-    jne .discard
-    cmp dword [rax + EXT4_NODE.size], ext4_new_text_len
-    jne .discard
-    sub rsp, 16
-    mov [rsp], rax
-    mov rdi, rax
-    call ext4_materialize_row
-    mov rdx, [rsp]
-    add rsp, 16
-    test rax, rax
-    jnz .discard
-    mov rax, rdx
-    mov rsi, [rax + EXT4_NODE.data]
-    lea rdi, [rel ext4_new_text]
-    mov ecx, ext4_new_text_len
-    cld
-    repe cmpsb
-    jne .discard
-    mov [rel ext4_hello_cached], rax
-    xor ebx, ebx
-    jmp .return
-.discard:
-    mov dword [r12 + EXT4_NAMESPACE.count], 0
-    call paging_global_lock_try_acquire
-    test eax, eax
-    jz .release_failed
-.rollback:
-    mov qword [r12 + EXT4_NAMESPACE.arena], 0
-    lea rdi, [rel page_allocator_info_record]
-    mov rsi, [rel ext4_namespace_physical]
-    mov edx, EXT4_CACHE_PAGE_COUNT
-    mov ecx, PAGE_OWNER_DRIVER
-    call page_allocator_release
-    test eax, eax
-    jz .unlock_failed
-    mov qword [rel ext4_namespace_physical], 0
-.unlock:
-    call paging_global_lock_release
-    jmp .return
-.unlock_failed:
-    call paging_global_lock_release
-.release_failed:
-    mov ebx, 9
-.return:
-    push r13
-    popfq
-    mov eax, ebx
-    pop r13
-    pop r12
-    pop rbx
-    ret
-
-; DMA targets only an identity-mapped page. The destination is a supervisor
-; direct alias and must never be passed to the NVMe controller as a PRP.
-; Stream callback: RDI=inode, ESI=logical block, RDX=aligned scratch.
-; EAX=0 on transfer, 1 for invalid mapping/hole, -1 for I/O failure.
-; ext4_read_hello -> EAX=0 and ext4_file_text filled with /hello.txt (up to
-; 63 bytes, trailing newline removed), or a nonzero stage code.
-ext4_read_hello:
-%assign cache_slot 0
-%rep EXT4_READ_CACHE_SLOTS
-    mov qword [rel ext4_read_cache_tags + cache_slot * 8], 0
-%assign cache_slot cache_slot + 1
-%endrep
-    sub rsp, 8                                  ; keep calls 16-byte aligned
-    mov dword [rel ext4_root_mode], 0           ; publish root only after directory validation
-    mov dword [rel ext4_file_inode_num], 0      ; publish file only after its data is cached
-    mov dword [rel ext4_dirent_has_filetype], 0
-    lea rsi, [rel nvme_read_buffer]
-    ; The inode osd2 UID/GID high words have Linux-specific meanings.
-    cmp dword [rsi + EXT4_SB_CREATOR_OS], EXT4_OS_LINUX
-    jne .hello_fail_1
-    ; Refuse layouts/features this bounded ext4 reader does not implement.
-    ; Extents are mandatory; FILETYPE, 64BIT, FLEX_BG, and CSUM_SEED are
-    ; layout-tolerated. Metadata checksums are not verified by this reader.
-    mov eax, [rsi + EXT4_SB_FEATURE_INCOMPAT]
-    test eax, EXT4_FEATURE_INCOMPAT_EXTENTS
-    jz .hello_fail_1
-    ; This reader assumes extent block addresses use filesystem-block units.
-    ; BIGALLOC changes extent addressing to clusters, so reject it up front.
-    test dword [rsi + EXT4_SB_FEATURE_RO_COMPAT], EXT4_FEATURE_RO_COMPAT_BIGALLOC
-    jnz .hello_fail_1
-    ; CSUM_SEED is defined only for metadata_csum filesystems.
-    test eax, EXT4_FEATURE_INCOMPAT_CSUM_SEED
-    jz .hello_csum_seed_ready
-    test dword [rsi + EXT4_SB_FEATURE_RO_COMPAT], EXT4_FEATURE_RO_COMPAT_METADATA_CSUM
-    jz .hello_fail_1
-.hello_csum_seed_ready:
-    mov edx, eax
-    and edx, ~EXT4_FEATURE_INCOMPAT_SUPPORTED
-    jnz .hello_fail_1
-    ; Every active root dirent inode must refer to an allocated inode number.
-    mov eax, [rsi + EXT4_SB_INODES_COUNT]
-    cmp eax, EXT4_ROOT_INODE
-    jb .hello_fail_1
-    mov [rel ext4_inode_count], eax
-    mov eax, [rsi + EXT4_SB_FEATURE_RO_COMPAT]
-    mov [rel ext4_feature_ro_compat], eax
-    mov al, [rsi + EXT4_SB_CHECKSUM_TYPE]
-    mov [rel ext4_checksum_type], al
-    test dword [rsi + EXT4_SB_FEATURE_INCOMPAT], EXT4_FEATURE_INCOMPAT_CSUM_SEED
-    jz .hello_uuid_seed
-    mov eax, [rsi + EXT4_SB_CHECKSUM_SEED]
-    jmp .hello_seed_ready
-.hello_uuid_seed:
-    mov eax, -1
-    lea rdi, [rsi + EXT4_SB_UUID]
-    mov ecx, 16
-    call ext4_crc32c
-.hello_seed_ready:
-    mov [rel ext4_checksum_seed], eax
-    ; Cache the filesystem block count so extents cannot address beyond it.
-    mov eax, [rsi + EXT4_SB_BLOCKS_COUNT_LO]
-    mov [rel ext4_block_count], eax
-    mov dword [rel ext4_block_count + 4], 0
-    test dword [rsi + EXT4_SB_FEATURE_INCOMPAT], EXT4_FEATURE_INCOMPAT_64BIT
-    jz .hello_blocks_count_ready
-    mov eax, [rsi + EXT4_SB_BLOCKS_COUNT_HI]
-    mov [rel ext4_block_count + 4], eax
-.hello_blocks_count_ready:
-    cmp qword [rel ext4_block_count], 0
-    je .hello_fail_1
-    test dword [rsi + EXT4_SB_FEATURE_INCOMPAT], EXT4_FEATURE_INCOMPAT_FILETYPE
-    setnz byte [rel ext4_dirent_has_filetype]
-    mov eax, [rsi + EXT4_SB_INODES_PER_GROUP]
-    test eax, eax
-    jz .hello_fail_1
-    mov [rel ext4_inodes_per_group], eax
-    movzx eax, word [rsi + EXT4_SB_INODE_SIZE]
-    cmp eax, 128
-    jb .hello_fail_1
-    cmp eax, [rel ext4_block_size]
-    ja .hello_fail_1
-    mov [rel ext4_inode_size], eax
-    ; An inode record must fit in one block. This also keeps the computed
-    ; within-block offset from crossing into the next inode-table block.
-    mov ecx, eax
-    mov eax, [rel ext4_block_size]
-    xor edx, edx
-    div ecx
-    test edx, edx
-    jnz .hello_fail_1
-    ; ext4 requires at least one inode block per group and caps the inode
-    ; bitmap at one bit per filesystem block-size byte.
-    mov eax, [rel ext4_block_size]
-    xor edx, edx
-    div dword [rel ext4_inode_size]
-    cmp [rel ext4_inodes_per_group], eax
-    jb .hello_fail_1
-    mov eax, [rel ext4_block_size]
-    shl eax, 3
-    cmp [rel ext4_inodes_per_group], eax
-    ja .hello_fail_1
-    mov dword [rel ext4_desc_size], 32
-    test dword [rsi + EXT4_SB_FEATURE_INCOMPAT], EXT4_FEATURE_INCOMPAT_64BIT
-    jz .hello_desc_ready
-    movzx eax, word [rsi + EXT4_SB_DESC_SIZE]
-    cmp eax, 64
-    jb .hello_fail_1
-    cmp eax, 1024
-    ja .hello_fail_1
-    cmp eax, [rel ext4_block_size]
-    ja .hello_fail_1
-    test eax, 7
-    jnz .hello_fail_1
-    ; ext4 group descriptors are powers of two; block_size is also a
-    ; power of two, so divisibility validates both size and alignment.
-    mov ecx, eax
-    mov eax, [rel ext4_block_size]
-    xor edx, edx
-    div ecx
-    test edx, edx
-    jnz .hello_fail_1
-    mov [rel ext4_desc_size], ecx
-.hello_desc_ready:
-    mov eax, [rel ext4_block_size]
-    cmp eax, 4096                               ; buffers are one page each
-    ja .hello_fail_1
-    bsf ecx, eax
-    sub ecx, 9
-    mov [rel ext4_lba_shift], ecx
-    mov edx, 1
-    shl edx, cl
-    mov [rel ext4_lbas_per_block], edx
-    ; The complete ext4 volume must fit in namespace 1's 512-byte LBA range.
-    mov rax, [rel ext4_block_count]
-    mov ecx, [rel ext4_lbas_per_block]
-    mul rcx
-    test rdx, rdx
-    jnz .hello_fail_1
-    cmp rax, [rel nvme_namespace_lba_count]
-    ja .hello_fail_1
-    ; NCAP counts allocated LBAs, not the namespace's addressable LBA range.
-    ; The ext4 filesystem's block address space is bounded by NSZE above.
-    ; META_BG is unsupported, so the primary descriptor table is contiguous.
-    mov esi, [rsi + EXT4_SB_FIRST_DATA_BLOCK]
-    xor eax, eax
-    cmp dword [rel ext4_block_size], 1024
-    sete al
-    cmp esi, eax
-    jne .hello_fail_1
-    inc esi
-    lea rdi, [rel ext4_inode_reader]
-    mov [rdi + EXT4_INODE_READER.gdt_start], rsi
-    mov qword [rdi + EXT4_INODE_READER.cached_gdt], 0
-    mov rax, [rel ext4_block_count]
-    mov [rdi + EXT4_INODE_READER.block_count], rax
-    mov eax, [rel ext4_inode_count]
-    mov [rdi + EXT4_INODE_READER.inode_count], eax
-    mov eax, [rel ext4_inodes_per_group]
-    mov [rdi + EXT4_INODE_READER.inodes_per_group], eax
-    mov eax, [rel ext4_block_size]
-    mov [rdi + EXT4_INODE_READER.block_size], eax
-    mov eax, [rel ext4_inode_size]
-    mov [rdi + EXT4_INODE_READER.inode_size], eax
-    mov eax, [rel ext4_desc_size]
-    mov [rdi + EXT4_INODE_READER.desc_size], eax
-    lea rdi, [rel ext4_gdt_block]
-    call ext4_read_block
-    test eax, eax
-    jnz .hello_fail_2
-    mov rax, [rel ext4_inode_reader + EXT4_INODE_READER.gdt_start]
-    mov [rel ext4_inode_reader + EXT4_INODE_READER.cached_gdt], rax
-    mov edi, EXT4_ROOT_INODE
-    call ext4_load_inode
-    test rax, rax
-    jz .hello_fail_3
-    ; Retain the root directory's inode metadata and all mapped blocks.
-    movzx edx, word [rax + EXT4_INODE_MODE]
-    mov [rel ext4_root_mode_pending], edx
-    and edx, 0xF000
-    cmp edx, 0x4000
-    jne .hello_fail_4
-    ; The Linux ext4 osd2 fields carry the upper 16 owner bits.
-    movzx edx, word [rax + EXT4_INODE_UID_LO]
-    movzx ecx, word [rax + EXT4_INODE_UID_HI]
-    shl ecx, 16
-    or edx, ecx
-    mov [rel ext4_root_uid], edx
-    ; The Linux ext4 osd2 fields carry the upper 16 owner bits.
-    movzx edx, word [rax + EXT4_INODE_GID_LO]
-    movzx ecx, word [rax + EXT4_INODE_GID_HI]
-    shl ecx, 16
-    or edx, ecx
-    mov [rel ext4_root_gid], edx
-    movzx edx, word [rax + EXT4_INODE_LINKS]
-    mov [rel ext4_root_nlink], edx
-    ; Linux i_blocks is 48-bit. Normally it is measured in 512-byte
-    ; sectors; HUGE_FILE_FL switches this inode to filesystem-block units.
-    mov r8d, [rax + EXT4_INODE_FLAGS]
-    mov edx, [rax + EXT4_INODE_BLOCKS_LO]
-    movzx ecx, word [rax + EXT4_INODE_BLOCKS_HI]
-    shl rcx, 32
-    or rdx, rcx
-    test r8d, EXT4_INODE_HUGE_FILE_FL
-    jz .root_blocks_ready
-    test dword [rel ext4_feature_ro_compat], EXT4_FEATURE_RO_COMPAT_HUGE_FILE
-    jz .hello_fail_4
-    mov ecx, [rel ext4_lba_shift]
-    shl rdx, cl
-.root_blocks_ready:
-    mov [rel ext4_root_blocks], rdx
-    mov rdi, rax
-    lea rsi, [rel ext4_hello_name]
-    mov edx, ext4_hello_name_len
-    sub rsp, EXT4_DIRECTORY_STREAM_size
-    mov rcx, rsp
-    mov eax, [rel ext4_block_size]
-    mov [rcx + EXT4_DIRECTORY_STREAM.block_size], eax
-    mov eax, [rel ext4_inode_count]
-    mov [rcx + EXT4_DIRECTORY_STREAM.inode_count], eax
-    movzx eax, byte [rel ext4_dirent_has_filetype]
-    mov [rcx + EXT4_DIRECTORY_STREAM.has_filetype], eax
-    mov dword [rcx + EXT4_DIRECTORY_STREAM.reserved], 0
-    lea rax, [rel ext4_stream_directory_block]
-    mov [rcx + EXT4_DIRECTORY_STREAM.read_block], rax
-    lea rax, [rel ext4_data_block]
-    mov [rcx + EXT4_DIRECTORY_STREAM.scratch], rax
-    call ext4_directory_stream_lookup
-    add rsp, EXT4_DIRECTORY_STREAM_size
-    cmp rax, -1
-    je .hello_fail_4
-    cmp rax, -2
-    je .hello_fail_5
-    test rax, rax
-    jle .hello_fail_6
-    mov edx, [rel ext4_root_mode_pending]
-    mov [rel ext4_root_mode], edx
-    mov edi, eax
-    mov [rel ext4_file_inode_pending], edi
-    call ext4_load_inode
-    test rax, rax
-    jz .hello_fail_7
-    ; M387: retain metadata only after verifying the root entry is regular.
-    movzx edx, word [rax + EXT4_INODE_MODE]
-    mov [rel ext4_file_mode], edx
-    and edx, 0xF000
-    cmp edx, 0x8000
-    jne .hello_fail_8
-    ; The Linux ext4 osd2 fields carry the upper 16 owner bits.
-    movzx edx, word [rax + EXT4_INODE_UID_LO]
-    movzx ecx, word [rax + EXT4_INODE_UID_HI]
-    shl ecx, 16
-    or edx, ecx
-    mov [rel ext4_file_uid], edx
-    ; The Linux ext4 osd2 fields carry the upper 16 owner bits.
-    movzx edx, word [rax + EXT4_INODE_GID_LO]
-    movzx ecx, word [rax + EXT4_INODE_GID_HI]
-    shl ecx, 16
-    or edx, ecx
-    mov [rel ext4_file_gid], edx
-    movzx edx, word [rax + EXT4_INODE_LINKS]
-    mov [rel ext4_file_nlink], edx
-    ; Linux i_blocks is 48-bit. Normally it is measured in 512-byte
-    ; sectors; HUGE_FILE_FL switches this inode to filesystem-block units.
-    mov r8d, [rax + EXT4_INODE_FLAGS]
-    mov edx, [rax + EXT4_INODE_BLOCKS_LO]
-    movzx ecx, word [rax + EXT4_INODE_BLOCKS_HI]
-    shl rcx, 32
-    or rdx, rcx
-    test r8d, EXT4_INODE_HUGE_FILE_FL
-    jz .file_blocks_ready
-    test dword [rel ext4_feature_ro_compat], EXT4_FEATURE_RO_COMPAT_HUGE_FILE
-    jz .hello_fail_8
-    mov ecx, [rel ext4_lba_shift]
-    shl rdx, cl
-.file_blocks_ready:
-    mov [rel ext4_file_blocks], rdx
-    mov ecx, [rax + EXT4_INODE_SIZE_LO]
-    cmp dword [rax + EXT4_INODE_SIZE_HI], 0
-    jne .hello_fail_8
-    cmp ecx, [rel ext4_block_size]
-    ja .hello_fail_8
-    mov [rel ext4_file_size], ecx
-    mov rdi, rax
-    call ext4_inode_first_block
-    test rax, rax
-    jz .hello_fail_8
-    mov [rel ext4_file_block], rax
-    lea rdi, [rel ext4_data_block]
-    mov rsi, rax
-    call ext4_read_block
-    test eax, eax
-    jnz .hello_fail_9
-    mov ecx, [rel ext4_file_size]
-    cmp ecx, 63
-    jbe .hello_copy
-    mov ecx, 63
-.hello_copy:
-    lea rsi, [rel ext4_data_block]
-    lea rdi, [rel ext4_file_text]
-    rep movsb
-    mov byte [rdi], 0
-    lea rax, [rel ext4_file_text]
-    cmp rdi, rax
-    je .hello_done
-    cmp byte [rdi - 1], 10
-    jne .hello_done
-    mov byte [rdi - 1], 0
-.hello_done:
-    mov eax, [rel ext4_file_inode_pending]
-    mov [rel ext4_file_inode_num], eax
-    xor eax, eax
-    add rsp, 8
-    ret
-.hello_fail_1:
-    mov eax, 0xE401
-    add rsp, 8
-    ret
-.hello_fail_2:
-    mov eax, 0xE402
-    add rsp, 8
-    ret
-.hello_fail_3:
-    mov eax, 0xE403
-    add rsp, 8
-    ret
-.hello_fail_4:
-    mov eax, 0xE404
-    add rsp, 8
-    ret
-.hello_fail_5:
-    mov eax, 0xE405
-    add rsp, 8
-    ret
-.hello_fail_6:
-    mov eax, 0xE406
-    add rsp, 8
-    ret
-.hello_fail_7:
-    mov eax, 0xE407
-    add rsp, 8
-    ret
-.hello_fail_8:
-    mov eax, 0xE408
-    add rsp, 8
-    ret
-.hello_fail_9:
-    mov eax, 0xE409
-    add rsp, 8
-    ret
-
 ; Final long-mode landing point supplied to the SIPI trampoline. The BSP
 ; pre-populates the AP stack top in the CPU-local record. Install this AP's
 ; private GDT/TSS/IST state and load the shared immutable IDT before publishing
@@ -5963,12 +4972,6 @@ serial_kernel_elf64_page_plan_ready:
     db 'Project Assembly: ELF64 page-granular mapping plan passed; ELF segment pages not mapped yet', 13, 10, 0
 serial_kernel_elf64_page_plan_failed:
     db 'Project Assembly: ELF64 page-plan preparation failed; status (hex): ', 0
-serial_ext4_namespace_ready:
-    db 'Project Assembly: ext4 namespace loaded, unique inodes (hex): ', 0
-serial_ext4_directories_deferred:
-    db 'Project Assembly: ext4 original directory backing deferred at mount; symlink backing also deferred', 13, 10, 0
-serial_ext4_namespace_failed:
-    db 'Project Assembly: ext4 namespace rejected, status (hex): ', 0
 serial_kernel_elf64_backing_ready:
     db 'Project Assembly: ELF64 image pages allocated, verified, zeroed and populated; still supervisor-only', 13, 10, 0
 serial_kernel_elf64_initial_stack_ready:
@@ -6085,49 +5088,8 @@ serial_nvme_mapping_installed:
     db 'Project Assembly: NVMe BAR0 register and doorbell pages mapped UC in the private kernel root', 13, 10, 0
 serial_nvme_mapping_unavailable:
     db 'Project Assembly: NVMe BAR0 register page mapping unavailable', 13, 10, 0
-serial_nvme_cap:
-    db 'Project Assembly: NVMe CAP (hex): ', 0
-serial_nvme_vs:
-    db 'Project Assembly: NVMe VS (hex): ', 0
-serial_nvme_registers_ready:
-    db 'Project Assembly: NVMe controller registers readable; version 1.0 or newer', 13, 10, 0
-serial_nvme_enabled:
-    db 'Project Assembly: NVMe controller enabled with a 16-entry admin queue pair', 13, 10, 0
-serial_nvme_identify_ready:
-    db 'Project Assembly: NVMe Identify Controller completed; model: ', 0
-serial_nvme_admin_failed:
-    db 'Project Assembly: NVMe admin bring-up failed', 13, 10, 0
 serial_crlf:
     db 13, 10, 0
-serial_nvme_io_queues_ready:
-    db 'Project Assembly: NVMe I/O queue pair 1 created', 13, 10, 0
-serial_nvme_lba0_read:
-    db 'Project Assembly: NVMe read LBA 0 of namespace 1: ', 0
-serial_nvme_write_verified:
-    db 'Project Assembly: NVMe wrote LBA 1 and read it back identical', 13, 10, 0
-nvme_write_pattern:
-    db 'PA-NVME-WRITE-LBA1-VERIFY-0001', 13, 10
-NVME_WRITE_PATTERN_BYTES equ $ - nvme_write_pattern
-serial_ext4_superblock_ready:
-    db 'Project Assembly: ext4 superblock valid on NVMe namespace 1; volume label: ', 0
-serial_ext4_block_size:
-    db '; block size (hex): ', 0
-serial_ext4_superblock_invalid:
-    db 'Project Assembly: NVMe namespace 1 has no valid ext4 superblock', 13, 10, 0
-serial_ext4_file_read:
-    db 'Project Assembly: ext4 read /hello.txt: ', 0
-serial_ext4_file_failed:
-    db 'Project Assembly: ext4 /hello.txt read failed; stage (hex): ', 0
-ext4_hello_name:
-    db 'hello.txt'
-ext4_hello_name_len equ $ - ext4_hello_name
-serial_ext4_file_written:
-    db 'Project Assembly: ext4 rewrote /hello.txt and read back: ', 0
-serial_ext4_write_failed:
-    db 'Project Assembly: ext4 /hello.txt write/readback failed', 13, 10, 0
-ext4_new_text:
-    db 'Overwritten in place by the Project Assembly OS.', 10
-ext4_new_text_len equ $ - ext4_new_text
 serial_syscall_ready:
     db 'Project Assembly: SYSCALL entry enabled (EFER.SCE, STAR, LSTAR, SFMASK)', 13, 10, 0
 serial_user_exit_status:
@@ -6493,8 +5455,6 @@ global kernel_user_fs_saved
 kernel_user_fs_saved:
     resb 1
 alignb 8
-alignb 16
-alignb 8
 global kernel_user_fd_xor
 kernel_user_fd_xor:
     resb LINUX_NOFILE_LIMIT
@@ -6580,8 +5540,6 @@ nvme_mmio_handle:
     resb MMIO_REGISTRY_HANDLE_size
 nvme_claim_status:
     resd 1
-nvme_vs_value:
-    resd 1
 nvme_mapping_status:
     resd 1
 nvme_mapping_begin_status:
@@ -6595,33 +5553,15 @@ nvme_mapping_ledger_status:
 nvme_mapping_end_status:
     resd 1
 alignb 8
-nvme_cap_value:
-    resq 1
-nvme_namespace_lba_count:
-    resq 1
 nvme_map_page_physical:
     resq 1
 nvme_map_page_index:
     resd 1
 ext4_block_size:
     resd 1
-ext4_inodes_per_group:
-    resd 1
-ext4_inode_size:
-    resd 1
-ext4_desc_size:
-    resd 1
-ext4_lba_shift:
-    resd 1
-ext4_lbas_per_block:
-    resd 1
-ext4_inode_offset:
-    resd 1
 ext4_checksum_type:
     resb 1
 alignb 8
-ext4_inode_disk_block:
-    resq 1
 ext4_block_count:
     resq 1
 ext4_inode_reader:
@@ -6639,14 +5579,6 @@ ext4_snapshot_dirty_rows:
 ext4_reclaim_protected:
     resb EXT4_CACHE_MAX_NODES
 alignb 8
-alignb 8
-alignb 8
-ext4_namespace_physical:
-    resq 1
-ext4_hello_cached:
-    resq 1
-ext4_namespace_error:
-    resd 1
 ext4_namespace_sparse:
     resb 1
 alignb 4
@@ -6656,56 +5588,7 @@ ext4_inode_count:
 global ext4_dirent_has_filetype
 ext4_dirent_has_filetype:
     resd 1
-ext4_feature_ro_compat:
-    resd 1
-ext4_file_size:
-    resd 1
-ext4_file_inode_num:
-    resd 1
-ext4_file_inode_pending:
-    resd 1
-ext4_file_mode:
-    resd 1
-ext4_file_uid:
-    resd 1
-ext4_file_gid:
-    resd 1
-ext4_file_nlink:
-    resd 1
-alignb 8
-ext4_file_blocks:
-    resq 1
-ext4_root_mode_pending:
-    resd 1
-ext4_root_uid:
-    resd 1
-ext4_root_gid:
-    resd 1
-ext4_root_nlink:
-    resd 1
-alignb 8
-ext4_root_blocks:
-    resq 1
-ext4_file_text:
-    resb 64
-alignb 8
-ext4_file_block:
-    resq 1
-nvme_model_text:
-    resb 48
 alignb 4096
-nvme_admin_sq:
-    resb 4096
-nvme_admin_cq:
-    resb 4096
-nvme_identify_buffer:
-    resb 4096
-nvme_io_sq:
-    resb 4096
-nvme_io_cq:
-    resb 4096
-nvme_read_buffer:
-    resb 4096
 ext4_gdt_block:
     resb 4096
 ext4_inode_block:

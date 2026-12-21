@@ -320,6 +320,10 @@ pub mod ext4_directory;
 pub mod process_map;
 mod ext4_roots;
 mod ext4_disk;
+#[path = "../../src/fs/ext4_superblock.rs"]
+pub mod ext4_superblock;
+#[path = "../../src/fs/ext4_boot.rs"]
+pub mod ext4_boot;
 #[path = "../../src/fs/ext4_checksum.rs"]
 pub mod ext4_checksum;
 #[path = "../../src/fs/ext4_writeback/mod.rs"]
@@ -439,16 +443,6 @@ pub unsafe extern "sysv64" fn ext4_inode_map_block(inode: *const u8, logical: u6
             Some(ext4_cached_read_block),
         )
     }
-}
-
-#[no_mangle]
-pub unsafe extern "sysv64" fn ext4_inode_first_block(inode: *const u8) -> u64 {
-    if inode.is_null() {
-        return 0;
-    }
-    // SAFETY: the extent mapper checks the complete inode and its extent tree.
-    let mapped = unsafe { ext4_inode_map_block(inode, 0) };
-    ext4_extents::first_block_result(mapped)
 }
 
 #[path = "../../src/fs/ext4_permissions.rs"]

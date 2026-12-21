@@ -49,7 +49,7 @@ success. The BSP serializes the cache with its NVMe queue.
 
 All NVM writes, including FUA and writes that subsequently fail, clear
 all cache tags and the separate primary descriptor tag before submission.
-The geometry setup also clears the tags. Writeback verification reads
+Writeback verification reads
 continue to use the uncached device path. This is a clean read cache,
 not a writeback cache or a replacement for the eager namespace.
 
