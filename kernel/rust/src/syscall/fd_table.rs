@@ -202,6 +202,65 @@ pub extern "sysv64" fn kernel_user_fd_state_impl(fd: u64) -> u32 {
     u32::from(decode_state(fd, stored))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Ext4DescriptorLocation {
+    index: usize,
+    row_offset: usize,
+}
+
+const ERRNO_EIO: i64 = -5;
+const ERRNO_EPERM: i64 = -1;
+
+fn ext4_descriptor_location(state: u32) -> Result<Ext4DescriptorLocation, i64> {
+    if state == 0 {
+        return Err(EBADF);
+    }
+    let kind = state & 0x7f;
+    if kind & FD_EXT4_READ != 0 {
+        Ok(Ext4DescriptorLocation {
+            index: (state & FD_PIPE_INDEX_MASK) as usize,
+            row_offset: 24,
+        })
+    } else if kind & (FD_EVENTFD | FD_PIPE_READ | FD_PIPE_WRITE) != 0 {
+        Err(ERRNO_EPERM)
+    } else if kind & FD_EXT4_DIR != 0 {
+        Ok(Ext4DescriptorLocation {
+            index: (state & FD_EXT4_DIR_INDEX_MASK) as usize,
+            row_offset: 0,
+        })
+    } else {
+        Err(ERRNO_EPERM)
+    }
+}
+
+/// Resolve an ext4 file or directory descriptor to its pinned namespace row.
+pub fn ext4_row_from_fd(fd: u64) -> Result<u64, i64> {
+    let state = kernel_user_fd_state_impl(fd);
+    let location = ext4_descriptor_location(state)?;
+    if location.index >= EXT4_FD_COUNT {
+        return Err(EBADF);
+    }
+    let slot_offset = location.index.checked_mul(EXT4_FD_SIZE).ok_or(ERRNO_EIO)?;
+    let base = ext4_files_pointer();
+    // SAFETY: location.index is bounded by EXT4_FD_COUNT and the table has
+    // exactly EXT4_FD_COUNT fixed-size slots.
+    let (in_use, row) = unsafe {
+        let slot = base.add(slot_offset);
+        let in_use = read_u32(slot, EXT4_FD_IN_USE_OFFSET);
+        let row = core::ptr::read_volatile(
+            slot.add(location.row_offset).cast::<u64>()
+        );
+        (in_use, row)
+    };
+    if in_use != 1 {
+        return Err(EBADF);
+    }
+    if row == 0 {
+        return Err(ERRNO_EIO);
+    }
+    Ok(row)
+}
+
 /// `kernel_user_fd_store(RDI=fd, ESI=state)`; out-of-range stores are ignored.
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_fd_store_impl(fd: u64, state: u32) {
@@ -660,6 +719,27 @@ core::arch::global_asm!(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ext4_descriptor_location_classifies_file_and_directory_rows() {
+        assert_eq!(
+            ext4_descriptor_location(FD_EXT4_READ | 5),
+            Ok(Ext4DescriptorLocation { index: 5, row_offset: 24 })
+        );
+        assert_eq!(
+            ext4_descriptor_location(FD_EXT4_DIR | 2),
+            Ok(Ext4DescriptorLocation { index: 2, row_offset: 0 })
+        );
+    }
+
+    #[test]
+    fn ext4_descriptor_location_rejects_closed_and_special_descriptors() {
+        assert_eq!(ext4_descriptor_location(0), Err(EBADF));
+        assert_eq!(ext4_descriptor_location(u32::from(FD_CONSOLE)), Err(ERRNO_EPERM));
+        assert_eq!(ext4_descriptor_location(FD_EVENTFD), Err(ERRNO_EPERM));
+        assert_eq!(ext4_descriptor_location(FD_PIPE_READ), Err(ERRNO_EPERM));
+        assert_eq!(ext4_descriptor_location(FD_PIPE_WRITE), Err(ERRNO_EPERM));
+    }
 
     fn reset_table() {
         // SAFETY: this test module is the only user of the test table.
