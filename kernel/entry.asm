@@ -13976,6 +13976,11 @@ kernel_user_exit_handler:
     test rax, rax
     js .sys_open_error
     jmp .sys_ret_zero
+.sys_symlink_path_error:
+    cmp edx, 1
+    je .sys_ret_eio
+    jmp .sys_open_error
+
 .sys_iopl:
     ; M376: iopl(level). level > 3 -> EINVAL; 0 is a no-op; raising
     ; needs CAP_SYS_RAWIO, and user port I/O is never granted.
