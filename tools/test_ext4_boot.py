@@ -157,8 +157,15 @@ class BootTests(unittest.TestCase):
                 self.assertEqual(self.read()[0], 0)
 
     def test_device_errors_name_the_failed_read(self):
-        _, directory = self.root_directory()
-        for stage, block in ((2, 1), (3, self.image.table), (5, directory // BLOCK), (9, self.extent)):
+        # Move the directory between the inode table and the file, so that the
+        # order of the blocks is the order of the reads.
+        root, old = self.root_directory()
+        directory, data = self.image.table + 100, self.image.data
+        self.assertLess(directory, self.extent)
+        data[directory * BLOCK:(directory + 1) * BLOCK] = data[old:old + BLOCK]
+        self.image.put("<I", root + 0x28 + 20, directory)
+        self.assertEqual(self.read()[0], 0)
+        for stage, block in ((2, 1), (3, self.image.table), (5, directory), (9, self.extent)):
             with self.subTest(stage=stage):
                 self.readable = block  # This block and all later ones fail.
                 self.fails(stage)
