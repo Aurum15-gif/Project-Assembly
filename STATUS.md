@@ -175,6 +175,10 @@ and empty-directory removal are Rust. The user pathname adapter handles
 segment-checked copies, cwd and dirfd selection, basename splitting, search
 permissions and disk or mixed-view lookup in Rust.
 
+Rust handles utime, utimes, futimesat and utimensat. It validates both
+timestamps before updating a snapshot row, samples the clock once for
+current times and ctime, and tracks changes for writeback when supported.
+
 The user capability snapshot loader (effective, permitted and inheritable sets) is Rust.
 
 The Rust syscall dispatcher reads the validated interrupt frame and routes

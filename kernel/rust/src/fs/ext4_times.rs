@@ -1,4 +1,4 @@
-//! Automatic ext4 snapshot atime, mtime and ctime updates.
+//! Automatic and explicit ext4 snapshot atime, mtime and ctime updates.
 
 use super::ext4_rows::{MAX_NODES, NODE_SIZE, NAMESPACE_NODES};
 
@@ -245,6 +245,82 @@ unsafe fn write_pair(slot: u64, offset: u64, seconds: u64, nanoseconds: u64) {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RequestedTime {
+    Now,
+    Omit,
+    Explicit(u64, u64),
+}
+
+fn persistent_times(state: u8, kind: u32, mode: u32) -> bool {
+    state != 1 && match kind {
+        1 | 7 => mode & 0o7000 == 0,
+        2 => mode & 0o4000 == 0,
+        _ => false,
+    }
+}
+
+/// Apply an authorized update with a single clock sample and no fallible
+/// operations between the first timestamp write and dirty-state publication.
+///
+/// # Safety
+/// The caller exclusively owns a validated namespace timestamp slot and row.
+unsafe fn commit_times(
+    slot: u64, index: u64, times: [RequestedTime; 2], now: (u64, u64), persistent: bool,
+) {
+    for (offset, time) in [0, 16].into_iter().zip(times) {
+        let (sec, nsec) = match time {
+            RequestedTime::Now => now,
+            RequestedTime::Omit => continue,
+            RequestedTime::Explicit(sec, nsec) => (sec, nsec),
+        };
+        // SAFETY: offsets 0 and 16 are the first two pairs in the checked slot.
+        unsafe { write_pair(slot, offset, sec, nsec) };
+    }
+    // SAFETY: the last pair is ctime. The checked slot index also bounds
+    // the dirty map, and the BSP owns the writable snapshot state byte.
+    unsafe {
+        write_pair(slot, 32, now.0, now.1);
+        if persistent {
+            let flags = dirty_rows_pointer().add(index as usize);
+            flags.write_volatile(flags.read_volatile() | 8);
+        }
+        snapshot_dirty_pointer().cast_mut().write_volatile(if persistent { 2 } else { 1 });
+    }
+}
+
+/// # Safety
+/// The caller owns the current process credentials and the mounted namespace.
+/// Both-omit requests have already returned without resolving a path.
+#[cfg(not(test))]
+pub unsafe fn set_user_times(row: u64, times: [RequestedTime; 2]) -> i64 {
+    use super::ext4_permissions::{ext4_node_permission, owner_or_fowner};
+    use super::ext4_rows::{node, r32};
+    let Some((slot, index)) = timestamp_slot(row as *mut u8) else {
+        return -5;
+    };
+    // SAFETY: timestamp_slot requires an aligned and complete namespace row.
+    let (uid, kind, mode) = unsafe {
+        (r32(row + node::UID), r32(row + node::KIND), r32(row + node::MODE))
+    };
+    if !owner_or_fowner(uid) {
+        if times != [RequestedTime::Now; 2] {
+            return -1;
+        }
+        // SAFETY: the row remains pinned while the write permission is checked.
+        let error = unsafe { ext4_node_permission(row as *const u8, 2, 0) };
+        if error != 0 {
+            return error;
+        }
+    }
+    let Some(now) = realtime_now() else { return -22 };
+    // SAFETY: the syscall has exclusive access to the mounted snapshot.
+    let state = unsafe { snapshot_dirty_pointer().read_volatile() };
+    // SAFETY: the slot and index came from timestamp_slot for this live row.
+    unsafe { commit_times(slot, index, times, now, persistent_times(state, kind, mode)) };
+    0
+}
+
 fn touch(row: *mut u8, kind: u32) {
     let Some((seconds, nanoseconds)) = realtime_now() else {
         return;
@@ -316,6 +392,37 @@ pub extern "sysv64" fn ext4_snapshot_touch_atime(row: *mut u8) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_update_preserves_omitted_fields_and_prior_dirty_bits() {
+        let mut record = [1u64, 2, 3, 4, 5, 6];
+        let slot = record.as_mut_ptr() as u64;
+        // SAFETY: this test alone owns the test-only dirty map and state,
+        // and record is a complete aligned timestamp slot.
+        unsafe {
+            dirty_rows_pointer().write(0x20);
+            commit_times(slot, 0, [RequestedTime::Omit, RequestedTime::Explicit(7, 8)],
+                         (9, 10), true);
+            assert_eq!(record, [1, 2, 7, 8, 9, 10]);
+            assert_eq!(dirty_rows_pointer().read(), 0x28);
+            assert_eq!(snapshot_dirty_pointer().read(), 2);
+            commit_times(slot, 0, [RequestedTime::Now; 2], (11, 12), false);
+            assert_eq!(record, [11, 12, 11, 12, 11, 12]);
+            assert_eq!(snapshot_dirty_pointer().read(), 1);
+            assert_eq!(dirty_rows_pointer().read(), 0x28);
+        }
+    }
+
+    #[test]
+    fn persistence_depends_on_snapshot_and_inode_mode() {
+        assert!(persistent_times(0, 1, 0o100644));
+        assert!(persistent_times(2, 7, 0o120777));
+        assert!(persistent_times(2, 2, 0o043755));
+        assert!(!persistent_times(1, 1, 0o100644));
+        assert!(!persistent_times(0, 1, 0o101644));
+        assert!(!persistent_times(2, 2, 0o044755));
+        assert!(!persistent_times(2, 3, 0));
+    }
 
     #[test]
     fn converts_tsc_samples_to_normalized_realtime() {

@@ -1971,6 +1971,12 @@ class SnapshotUtimeSyscallTests(SnapshotPathFixture):
         for entry in (cls.utime, cls.utimes, cls.futimesat, cls.utimensat):
             entry.restype = c.c_int64
 
+    def map_times(self, record):
+        spans = [(c.addressof(buf), c.sizeof(buf), 4)
+                 for buf in getattr(self, "user_paths", ())]
+        self.map_segments(*spans, (c.addressof(record), c.sizeof(record), 4))
+        return c.addressof(record)
+
     def timestamp_slot(self):
         node_start = c.addressof(self.ns) + 56
         index = (self.row - node_start) // 64
@@ -1986,7 +1992,7 @@ class SnapshotUtimeSyscallTests(SnapshotPathFixture):
     def test_utime_and_utimes_write_seconds_and_convert_microseconds(self):
         (path,) = self.paths(b"child\0")
         utimbuf = (c.c_int64 * 2)(123, 456)
-        self.assertEqual(self.utime(path, c.addressof(utimbuf)), 0)
+        self.assertEqual(self.utime(path, self.map_times(utimbuf)), 0)
         slot = self.timestamp_slot()
         self.assertEqual(c.c_uint64.from_address(slot).value, 123)
         self.assertEqual(c.c_uint64.from_address(slot + 8).value, 0)
@@ -1994,7 +2000,7 @@ class SnapshotUtimeSyscallTests(SnapshotPathFixture):
         self.assertEqual(c.c_uint64.from_address(slot + 24).value, 0)
 
         timeval = (c.c_int64 * 4)(789, 123456, 987, 654321)
-        self.assertEqual(self.utimes(path, c.addressof(timeval)), 0)
+        self.assertEqual(self.utimes(path, self.map_times(timeval)), 0)
         self.assertEqual(c.c_uint64.from_address(slot).value, 789)
         self.assertEqual(c.c_uint64.from_address(slot + 8).value, 123456000)
         self.assertEqual(c.c_uint64.from_address(slot + 16).value, 987)
@@ -2011,7 +2017,7 @@ class SnapshotUtimeSyscallTests(SnapshotPathFixture):
         index = (self.row - (c.addressof(self.ns) + 56)) // 64
         self.dirty[index] = 0
         timespec = (c.c_uint64 * 4)(0, 0x3ffffffe, 345, 678)
-        self.assertEqual(self.utimensat((1 << 64) - 100, path, c.addressof(timespec), 0), 0)
+        self.assertEqual(self.utimensat((1 << 64) - 100, path, self.map_times(timespec), 0), 0)
         self.assertEqual(c.c_uint64.from_address(slot).value, 11)
         self.assertEqual(c.c_uint64.from_address(slot + 8).value, 12)
         self.assertEqual(c.c_uint64.from_address(slot + 16).value, 345)
@@ -2023,7 +2029,7 @@ class SnapshotUtimeSyscallTests(SnapshotPathFixture):
         (path,) = self.paths(b"child\0")
         slot = self.timestamp_slot()
         timespec = (c.c_uint64 * 4)(0, 0x3fffffff, 0, 0x3fffffff)
-        self.assertEqual(self.utimensat((1 << 64) - 100, path, c.addressof(timespec), 0), 0)
+        self.assertEqual(self.utimensat((1 << 64) - 100, path, self.map_times(timespec), 0), 0)
         atime = c.c_uint64.from_address(slot).value
         atime_nsec = c.c_uint64.from_address(slot + 8).value
         mtime = c.c_uint64.from_address(slot + 16).value
@@ -2038,26 +2044,26 @@ class SnapshotUtimeSyscallTests(SnapshotPathFixture):
         slot = self.timestamp_slot()
         before = bytes(c.string_at(slot, 48))
         invalid_nsec = (c.c_uint64 * 4)(1, 1_000_000_000, 2, 0)
-        self.assertEqual(self.utimensat((1 << 64) - 100, path, c.addressof(invalid_nsec), 0), -22)
+        self.assertEqual(self.utimensat((1 << 64) - 100, path, self.map_times(invalid_nsec), 0), -22)
         self.assertEqual(self.utimensat((1 << 64) - 100, 0, 0, 4), -22)
         self.assertEqual(bytes(c.string_at(slot, 48)), before)
 
     def test_both_omit_is_a_noop_before_path_lookup_and_permissions(self):
         both_omit = (c.c_uint64 * 4)(0, 0x3ffffffe, 0, 0x3ffffffe)
         self.fsids[0] = 9999
-        self.assertEqual(self.utimensat((1 << 64) - 100, 0, c.addressof(both_omit), 0), 0)
+        self.assertEqual(self.utimensat((1 << 64) - 100, 0, self.map_times(both_omit), 0), 0)
         self.assertEqual(self.utimensat((1 << 64) - 100, 0, 0, 4), -22)
 
     def test_futimesat_null_path_uses_fd_and_non_ext4_null_times_is_noop(self):
         self.assertEqual(self.futimesat(1, 0, 0), 0)
         timeval = (c.c_int64 * 4)(1, 2, 3, 4)
-        self.assertEqual(self.futimesat(1, 0, c.addressof(timeval)), -95)
+        self.assertEqual(self.futimesat(1, 0, self.map_times(timeval)), -95)
         self.assertEqual(self.futimesat(9, 0, 0), -9)
 
     def test_futimesat_updates_an_ext4_open_file_description(self):
         self.open_ext4_file()
         timeval = (c.c_int64 * 4)(21, 22, 23, 24)
-        self.assertEqual(self.futimesat(3, 0, c.addressof(timeval)), 0)
+        self.assertEqual(self.futimesat(3, 0, self.map_times(timeval)), 0)
         slot = self.timestamp_slot()
         self.assertEqual(c.c_uint64.from_address(slot).value, 21)
         self.assertEqual(c.c_uint64.from_address(slot + 8).value, 22000)
@@ -2069,9 +2075,48 @@ class SnapshotUtimeSyscallTests(SnapshotPathFixture):
         self.fsids[0] = 1234
         c.c_uint32.from_address(self.row + 4).value = 0o100666
         explicit = (c.c_uint64 * 4)(1, 2, 3, 4)
-        self.assertEqual(self.utimensat((1 << 64) - 100, path, c.addressof(explicit), 0), -1)
+        self.assertEqual(self.utimensat((1 << 64) - 100, path, self.map_times(explicit), 0), -1)
         now = (c.c_uint64 * 4)(0, 0x3fffffff, 0, 0x3fffffff)
-        self.assertEqual(self.utimensat((1 << 64) - 100, path, c.addressof(now), 0), 0)
+        self.assertEqual(self.utimensat((1 << 64) - 100, path, self.map_times(now), 0), 0)
+
+
+    def test_flags_and_partial_user_records_fail_without_a_timestamp_write(self):
+        (path,) = self.paths(b"child\0")
+        record = (c.c_uint64 * 4)(1, 2, 3, 4)
+        pointer = c.addressof(record)
+        self.map_segments((path, 6, 4), (pointer, 31, 4))
+        before = self.snapshot()
+        self.assertEqual(self.utimensat(-100, path, pointer, 4), -22)
+        self.assertEqual(self.utimensat(-100, path, pointer, 0), -14)
+        self.assertEqual(self.utime(0, 0), -14)
+        self.assertEqual(self.utimes(0, 0), -14)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_empty_path_and_missing_clock_preserve_previous_state_on_failure(self):
+        (empty,) = self.paths(b"\0")
+        self.cwd.value = self.row
+        self.hz.value = 0
+        before = self.snapshot()
+        self.assertEqual(self.utimensat(-100, empty, 0, 0x1000), -22)
+        self.assertEqual(self.snapshot(), before)
+        self.hz.value = 1 << 40
+        self.assertEqual(self.utimensat(-100, empty, 0, 0x1000), 0)
+        a, b, m, n, changed, frac = struct.unpack("<6Q", c.string_at(self.timestamp_slot(), 48))
+        self.assertGreaterEqual(a, 100)
+        self.assertEqual((a, b), (m, n))
+        self.assertEqual((a, b), (changed, frac))
+        self.assertEqual(self.state.value, 1)
+
+    def test_non_owner_write_denial_and_fowner_override(self):
+        self.open_ext4_file()
+        self.fsids[0] = 1234
+        c.c_uint32.from_address(self.row + 4).value = 0o100444
+        self.assertEqual(self.futimesat(3, 0, 0), -13)
+        self.caps.value = 1 << 3
+        timeval = (c.c_int64 * 4)(-2, 999999, 10, 0)
+        self.assertEqual(self.futimesat(3, 0, self.map_times(timeval)), 0)
+        self.assertEqual(c.c_int64.from_address(self.timestamp_slot()).value, -2)
+
 
 class SnapshotRemovalTests(SnapshotMutationFixture):
     @classmethod

@@ -213,6 +213,56 @@ pub(super) unsafe fn resolve(address: u64, dirfd: i32, flags: u32) -> Result<u64
     Ok(row)
 }
 
+/// Resolve a timestamp target. A null path always denotes a descriptor.
+/// An empty AT_EMPTY_PATH string can also name the current directory.
+/// Non-filesystem descriptors have no timestamp row.
+///
+/// # Safety
+/// The current process owns its pinned descriptors, mount and load plan.
+pub unsafe fn timestamp_target(
+    dirfd: i32, path: u64, empty: bool, follow: bool,
+) -> Result<Option<u64>, i64> {
+    if path != 0 && !empty {
+        let flags = if follow { FLAG_FOLLOW_FINAL } else { 0 };
+        // SAFETY: resolve validates the whole user path before accessing it.
+        return unsafe { resolve(path, dirfd, flags) }.map(Some);
+    }
+    if empty && dirfd == AT_FDCWD {
+        let ns = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
+        // SAFETY: the namespace header and pinned cwd are stable on this BSP.
+        unsafe {
+            if r32(ns + NAMESPACE_COUNT) == 0 {
+                return Err(ENOENT);
+            }
+            return start_directory(ns + NAMESPACE_NODES, false, dirfd).map(Some);
+        }
+    }
+    let state = fd_table::kernel_user_fd_state_impl(dirfd as u64);
+    if state == 0 {
+        return Err(EBADF);
+    }
+    if state & fd_table::FD_EXT4_READ != 0 {
+        let files = kernel_symbol_pointer!(kernel_user_ext4_files, *const u8) as u64;
+        let index = (state & fd_table::FD_PIPE_INDEX_MASK) as usize;
+        let description = files + (index * fd_table::EXT4_FD_SIZE) as u64;
+        // SAFETY: the three-bit index selects one of eight 32-byte records.
+        // A regular file stores its pinned node in the final word.
+        unsafe {
+            if r32(description + fd_table::EXT4_FD_IN_USE_OFFSET as u64) != 1 {
+                return Err(EBADF);
+            }
+            return Ok(Some(r64(description + 24)));
+        }
+    }
+    let other = fd_table::FD_EVENTFD | fd_table::FD_PIPE_READ | fd_table::FD_PIPE_WRITE;
+    if state & other != 0 || state & fd_table::FD_EXT4_DIR == 0 {
+        return Ok(None);
+    }
+    // SAFETY: dirfd names a directory, so start_directory reads its live
+    // description and never uses the fallback mount root.
+    unsafe { start_directory(0, false, dirfd) }.map(Some)
+}
+
 /// SysV returns two INTEGER eightbytes in RAX and RDX respectively.
 #[repr(C)]
 pub struct PathResult {
