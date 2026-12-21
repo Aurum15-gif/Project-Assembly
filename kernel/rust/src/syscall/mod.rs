@@ -11,6 +11,7 @@ pub mod numa_pages;
 pub mod open;
 pub mod fd_table;
 pub mod fallocate;
+pub mod read_ext4;
 pub mod wait;
 pub mod fd_close;
 pub mod fd_dup;
