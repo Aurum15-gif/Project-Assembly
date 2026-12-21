@@ -37,6 +37,7 @@ pub mod time;
 pub mod utime;
 pub mod itimer;
 pub mod futex;
+pub mod lseek;
 pub mod sigaltstack;
 pub mod getrandom;
 pub mod getcwd;

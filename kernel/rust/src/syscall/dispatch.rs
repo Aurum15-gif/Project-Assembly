@@ -193,6 +193,7 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::GETITIMER => itimer::kernel_user_getitimer(a, b),
         nr::PRCTL => super::prctl::prctl(frame),
         nr::PERSONALITY => personality::kernel_user_personality(a) as i64,
+        nr::LSEEK => super::lseek::kernel_user_lseek(a, b, c),
         nr::FUTEX => futex::kernel_user_futex_syscall(a, b, c),
         nr::SET_TID_ADDRESS => set_tid_address::kernel_user_set_tid_address(a) as i64,
         nr::SET_ROBUST_LIST => robust_list::kernel_user_set_robust_list(a, b),
