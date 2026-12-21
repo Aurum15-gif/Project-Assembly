@@ -286,6 +286,10 @@ no-ops because the data is resident.
 The getpriority selector checks, Linux nice-value translation and setpriority
 clamping are Rust.
 
+Rust dispatches access, faccessat and faccessat2 to ext4 inode permission
+checks, including real-ID versus filesystem-ID selection, final-symlink policy
+and AT_EMPTY_PATH descriptor/current-directory handling.
+
 The mincore address alignment, overflow-safe page rounding, range validation
 and resident-vector copy-out are Rust; the no-paging model reports every mapped page resident.
 

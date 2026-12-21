@@ -34,6 +34,8 @@ pub mod numa_pages;
 pub mod fd_table;
 #[path = "../../src/syscall/open.rs"]
 pub mod open;
+#[path = "../../src/syscall/access.rs"]
+pub mod access;
 #[path = "../../src/syscall/wait.rs"]
 pub mod wait;
 #[path = "../../src/syscall/fd_close.rs"]
