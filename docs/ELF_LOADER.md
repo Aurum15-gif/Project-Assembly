@@ -32,7 +32,7 @@ still be ambiguous; this initial mapper chooses a clear rejection over
 permission merging. All segments remain within the canonical lower-half user
 range, and the total mapping is capped at 65,536 pages.
 
-The QEMU boot smoke runs the assembly builder against the valid M205 fixture,
+The boot check runs the builder against the valid M205 fixture,
 checks the RX/file-backed and RW/BSS-only descriptors and their flags, then
 uses a modified kernel-owned plan to prove that byte-disjoint same-page
 segments are rejected and stale output validity/counts are cleared. No
@@ -123,7 +123,7 @@ the test process image. User-stack setup and CPL3 entry remain later work.
 
 `kernel_elf64_build_plan(image, image_size, plan)` uses the System V AMD64
 calling convention. It returns one of the `ELF64_STATUS_*` values in
-`include/elf64.inc`. A successful plan has `ELF64_PLAN_FLAG_VALID`,
+`kernel/rust/src/elf64/plan.rs`. A successful plan has `ELF64_PLAN_FLAG_VALID`,
 a nonzero `segment_count`, the image size, entry point, and ordered load
 segments. Invalid or unsupported input clears the published plan validity and
 segment count. The validator is a pure parser: it does not retain the source
@@ -256,7 +256,8 @@ open until QEMU demonstrates the actual user output and exit on boot.
 
 ## Starting `/init` from the ext4 snapshot
 
-Once the CPL3 smoke has exited, the Rust `kernel_run_init` adapter starts
+Once the CPL3 smoke has exited, the loader in
+`elf64/init/kernel.rs` starts
 `/init` from the ext4 snapshot as a new initial task. The path is resolved
 with `ext4_namespace_lookup`, following symbolic links and checking search
 permission on every directory. The final inode must be a regular file that
@@ -269,11 +270,11 @@ prints `Project Assembly: init: /init could not be started; status (hex): `
 followed by the loader stage and errno, which the QEMU boot test treats as
 fatal.
 
-The compatibility entry in `kernel/entry.asm` is only a small ABI shim. Rust
+`kernel_first_programs_run` calls the loader and prints the result. The loader
 owns path lookup, script handling, static and dynamic image selection,
 backing materialization, relocation, stack construction, process-root
-mapping, sealing and entry. The shim preserves the previous EAX loader-status
-and EDX task-exit-status return convention.
+mapping, sealing and entry. It returns its status in the low 32 bits and the
+exit status of the task in the high 32 bits.
 
 | Stage | Step | Status |
 | --- | --- | --- |

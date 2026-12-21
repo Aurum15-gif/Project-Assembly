@@ -855,22 +855,10 @@ for name in (
 ):
     if f"call {name}" in KERNEL:
         raise AssertionError(f"Unrelated address-space lifecycle mutation must remain disconnected from startup: {name}")
-# The initial process-root smoke remains the one NASM-owned startup seal.
-# The /init loader is Rust-owned and shares one map/stack/seal helper between
-# static and dynamic images, so its two execution paths are checked in Rust.
-if KERNEL.count("call paging_space_seal_for_activation") != 1:
-    raise AssertionError("Only the initial smoke-root seal should remain in NASM")
-_seal = KERNEL.index("call paging_space_seal_for_activation")
-if "; Seal the retained process ledger only after both user and supervisor" not in KERNEL[max(0, _seal - 800):_seal]:
-    raise AssertionError("The initial process-root ledger must be rewalked before sealing")
-if KERNEL.index("serial_kernel_elf64_process_map_ready") > _seal:
-    raise AssertionError("The ELF process root must be mapped and rewalked before it is sealed")
-_init_shim_start = KERNEL.index("kernel_run_init:")
-_init_shim_end = KERNEL.index("\n    ret\n", _init_shim_start)
-_init_shim = KERNEL[_init_shim_start:_init_shim_end]
-for _token in ("call kernel_elf64_run_init_packed", "mov rdx, rax", "shr rdx, 32"):
-    if _token not in _init_shim:
-        raise AssertionError(f"kernel_run_init ABI shim is missing {_token}")
+# Rust maps, seals and enters every process root. The /init loader shares one
+# map/stack/seal helper between static and dynamic images.
+if "call paging_space_seal_for_activation" in KERNEL:
+    raise AssertionError("Process roots are sealed in Rust only")
 
 INIT_RUST = (ROOT / "kernel/rust/src/elf64/init/kernel.rs").read_text(encoding="utf-8")
 _init_entry_start = INIT_RUST.index('pub extern "sysv64" fn kernel_elf64_run_init_packed')
