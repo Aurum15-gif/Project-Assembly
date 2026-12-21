@@ -6,7 +6,7 @@ use super::initial_stack::{
     BOOTSTRAP_SEGMENT_COUNT, BOOTSTRAP_STACK_BASE, BOOTSTRAP_STACK_FRAME_OFFSET,
     BOOTSTRAP_STACK_PAGE_COUNT, BOOTSTRAP_TOTAL_PAGES,
 };
-use super::page_plan::build_page_plan;
+use super::page_plan::kernel_elf64_build_page_plan;
 use super::parse::build_plan;
 use super::plan::*;
 use super::process_map::{ProcessState, PROCESS_STATE_RETAINED_FLAGS};
@@ -95,10 +95,16 @@ fn page_plan_correct(plan: &LoadPlan, pages: &PagePlan) -> bool {
         })
 }
 
+/// The exported builder, which also clears `pages` when it fails.
+fn build_pages(plan: &LoadPlan, pages: &mut PagePlan) -> u32 {
+    // SAFETY: both references are live, and they cannot overlap.
+    unsafe { kernel_elf64_build_page_plan(plan, pages) }
+}
+
 /// Derive the pages of a plan checked by [`plan_image`], after checking that
 /// two segments on one page are rejected and clear an earlier page plan.
 pub fn plan_pages(plan: &LoadPlan, pages: &mut PagePlan) -> Result<(), u32> {
-    let status = build_page_plan(plan, pages);
+    let status = build_pages(plan, pages);
     if status != STATUS_OK || !page_plan_correct(plan, pages) {
         return Err(failure(status));
     }
@@ -108,14 +114,14 @@ pub fn plan_pages(plan: &LoadPlan, pages: &mut PagePlan) -> Result<(), u32> {
     let mut overlap = *plan;
     overlap.segments[1].virtual_address = ENTRY + 0x18;
     overlap.segments[1].alignment = 1;
-    let status = build_page_plan(&overlap, pages);
+    let status = build_pages(&overlap, pages);
     if status != STATUS_INVALID || pages.flags != 0 || pages.segment_count != 0
         || pages.total_page_count != 0
     {
         return Err(failure(status));
     }
 
-    let status = build_page_plan(plan, pages);
+    let status = build_pages(plan, pages);
     if status == STATUS_OK && page_plan_correct(plan, pages) { Ok(()) } else { Err(failure(status)) }
 }
 

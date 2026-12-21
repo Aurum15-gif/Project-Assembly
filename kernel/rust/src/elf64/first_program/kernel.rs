@@ -146,12 +146,15 @@ fn publish_contexts() {
         stack_segment_index: BOOTSTRAP_STACK_SEGMENT_INDEX as u32,
         reserved2: 0,
     };
+    let direct_alias_record = address!(kernel_elf64_direct_alias_context) as *mut DirectAliasContext;
+    let backing_record = address!(kernel_elf64_backing_context) as *mut BackingContext;
+    let map_record = address!(kernel_elf64_process_map_context) as *mut ProcessMapContext;
     // SAFETY: each symbol names a record of the written type, and only the
     // boot processor runs.
     unsafe {
-        (address!(kernel_elf64_direct_alias_context) as *mut DirectAliasContext).write(direct_alias);
-        (address!(kernel_elf64_backing_context) as *mut BackingContext).write(backing);
-        (address!(kernel_elf64_process_map_context) as *mut ProcessMapContext).write(map);
+        direct_alias_record.write(direct_alias);
+        backing_record.write(backing);
+        map_record.write(map);
     }
 }
 
@@ -170,14 +173,11 @@ fn backing_correct() -> bool {
         })
     });
     let mut result = PagingResult::default();
+    let root = address!(inactive_root_smoke_target_info) as *mut PagingInfo;
+    let resolver = address!(direct_map_resolve_table);
+    let cookie = address!(kernel_root_resolver_context);
     // SAFETY: the paging snapshot and resolver context describe the live root.
-    let walk = unsafe {
-        paging_walk_virtual(
-            address!(inactive_root_smoke_target_info) as *mut PagingInfo, ENTRY,
-            address!(direct_map_resolve_table), address!(kernel_root_resolver_context),
-            addr_of_mut!(result),
-        )
-    };
+    let walk = unsafe { paging_walk_virtual(root, ENTRY, resolver, cookie, addr_of_mut!(result)) };
     registered && owned && walk == WALK_NOT_PRESENT
 }
 
@@ -232,11 +232,9 @@ fn run_built_in() -> Result<(), Failure> {
     }
     print!("ELF64 initial user stack frame verified: argc=1 argv[0]=hello envp=empty auxv=AT_PAGESZ,AT_ENTRY,AT_NULL RSP aligned\r\n");
 
+    let map = address!(kernel_elf64_process_map_context) as *const ProcessMapContext;
     // SAFETY: as above; the mapper builds a separate, inactive root.
-    let status = unsafe {
-        kernel_elf64_map_backing_smoke(pages, backing,
-            address!(kernel_elf64_process_map_context) as *const ProcessMapContext)
-    };
+    let status = unsafe { kernel_elf64_map_backing_smoke(pages, backing, map) };
     let kernel_root = read!(inactive_root_smoke_target_info, PagingInfo).root_physical;
     if status != 0 || !process_ready(&process_state(), kernel_root) {
         return Err(Failure::Map(failure(status)));
@@ -263,8 +261,9 @@ fn run_built_in() -> Result<(), Failure> {
 fn report_map() {
     macro_rules! word {
         ($name:ident, $atomic:ty) => {{
+            let word = address!($name) as *const $atomic;
             // SAFETY: the symbol names a resident atomic of this type.
-            unsafe { &*(address!($name) as *const $atomic) }.load(Relaxed).into()
+            unsafe { &*word }.load(Relaxed).into()
         }};
     }
     print!("M209 diagnostic stage: ", word!(kernel_elf64_process_map_diag_stage, AtomicU32));
