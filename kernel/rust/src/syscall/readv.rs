@@ -122,7 +122,7 @@ const fn readable_open_flags(flags: u32) -> bool {
     matches!(flags & O_ACCMODE, 0 | 2)
 }
 
-const fn clipped_file_read_length(offset: u64, size: u64, requested: u64) -> u64 {
+fn clipped_file_read_length(offset: u64, size: u64, requested: u64) -> u64 {
     if requested == 0 || offset >= size {
         0
     } else {
