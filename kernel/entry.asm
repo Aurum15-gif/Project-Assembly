@@ -108,6 +108,7 @@ EXTERN kernel_user_setid
 EXTERN kernel_user_sched_getaffinity
 EXTERN kernel_user_sched_policy_update
 EXTERN kernel_user_getitimer
+EXTERN kernel_user_futex_syscall
 EXTERN kernel_user_sigaltstack
 EXTERN kernel_user_priority_syscall
 EXTERN kernel_user_sched_priority_range
@@ -14604,56 +14605,12 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_futex:
-    ; M248: futex for the single user thread. WAKE has no waiters (0).
-    ; WAIT returns -EAGAIN if *uaddr != val; otherwise nothing else could
-    ; ever wake the caller, so it returns -ETIMEDOUT instead of hanging.
-    mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]
-    and eax, LINUX_FUTEX_CMD_MASK
-    cmp eax, LINUX_FUTEX_WAKE
-    je .sys_futex_wake
-    cmp eax, LINUX_FUTEX_WAIT
-    je .sys_futex_wait
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOSYS
-    xor eax, eax
-    jmp .user_exit_return
-.sys_futex_wake:
-    ; M306: WAKE needs a 4-aligned address (else -EINVAL); a shared
-    ; (non-private) futex must also be readable (else -EFAULT).
+    ; Rust handles supported WAIT/WAKE commands and current single-task limits.
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    test dil, 3
-    jnz .sys_dup_einval
-    test qword [rbx + IRQ_FRAME_RSI_OFFSET], LINUX_FUTEX_PRIVATE_FLAG
-    jnz .sys_ret_zero
-    mov esi, 4
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
-    jmp .sys_ret_zero
-.sys_futex_wait:
-    mov r13, [rbx + IRQ_FRAME_RDI_OFFSET]
-    test r13, 3
-    jz .sys_futex_aligned
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
-    xor eax, eax
-    jmp .user_exit_return
-.sys_futex_aligned:
-    mov rdi, r13
-    mov esi, 4
-    call kernel_user_range_readable
-    test eax, eax
-    jnz .sys_futex_compare
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
-    xor eax, eax
-    jmp .user_exit_return
-.sys_futex_compare:
-    mov eax, [r13]
-    cmp eax, [rbx + IRQ_FRAME_RDX_OFFSET]
-    je .sys_futex_timeout
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EAGAIN
-    xor eax, eax
-    jmp .user_exit_return
-.sys_futex_timeout:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ETIMEDOUT
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rdx, [rbx + IRQ_FRAME_RDX_OFFSET]
+    call kernel_user_futex_syscall
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
 
