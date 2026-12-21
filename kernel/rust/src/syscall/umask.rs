@@ -3,6 +3,48 @@
 pub const DEFAULT_UMASK: u32 = 0o022;
 const PERMISSION_MASK: u32 = 0o777;
 
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_umask_xor: u32 = 0;
+
+#[cfg(target_os = "none")]
+#[inline]
+fn stored_xor_pointer() -> *mut u32 {
+    let address: u64;
+    // SAFETY: RIP-relative LEA obtains the Rust-owned BSS symbol address
+    // without producing a GOT relocation in the flat kernel image.
+    unsafe {
+        core::arch::asm!(
+            "lea {}, [rip + {}]",
+            out(reg) address,
+            sym kernel_user_umask_xor,
+            options(nomem, nostack, preserves_flags)
+        );
+    }
+    address as *mut u32
+}
+
+#[cfg(not(target_os = "none"))]
+#[inline]
+fn stored_xor_pointer() -> *mut u32 {
+    core::ptr::addr_of_mut!(kernel_user_umask_xor)
+}
+
+/// Update the process umask and return its previous value.
+#[no_mangle]
+pub extern "sysv64" fn kernel_user_umask(mask: u64) -> i64 {
+    // The Linux syscall argument is an unsigned 32-bit mode mask.
+    // SAFETY: syscall dispatch serializes updates and NASM file creation
+    // reads the same shared symbol.
+    unsafe {
+        let pointer = stored_xor_pointer();
+        let stored = core::ptr::read_volatile(pointer);
+        let result = kernel_user_umask_update(mask as u32, stored);
+        core::ptr::write_volatile(pointer, result as u32);
+        (result >> 32) as i64
+    }
+}
+
 /// Return the previous umask in the high word and the stored XOR value low.
 ///
 /// The kernel stores `mask ^ DEFAULT_UMASK`, so a zero-filled BSS word
@@ -34,6 +76,20 @@ mod tests {
         let second = kernel_user_umask_update(0o027, first as u32);
         assert_eq!(second >> 32, 0o077);
         assert_eq!(second as u32, 0o027 ^ DEFAULT_UMASK);
+    }
+
+    #[test]
+    fn syscall_updates_shared_zero_default_state_and_returns_previous_mask() {
+        // SAFETY: this test is the only test that mutates the shared umask word.
+        unsafe { core::ptr::write_volatile(stored_xor_pointer(), 0) };
+        assert_eq!(kernel_user_umask(0o077), i64::from(DEFAULT_UMASK));
+        // SAFETY: reading the module's state through its raw-pointer accessor.
+        let stored = unsafe { core::ptr::read_volatile(stored_xor_pointer()) };
+        assert_eq!(stored, 0o077 ^ DEFAULT_UMASK);
+        assert_eq!(kernel_user_umask((1u64 << 32) | 0o027), 0o077);
+        // SAFETY: reading the module's state through its raw-pointer accessor.
+        let stored = unsafe { core::ptr::read_volatile(stored_xor_pointer()) };
+        assert_eq!(stored, 0o027 ^ DEFAULT_UMASK);
     }
 
     #[test]
