@@ -103,6 +103,7 @@ EXTERN kernel_user_caps_load
 EXTERN kernel_user_ids_read
 EXTERN kernel_user_sched_getaffinity
 EXTERN kernel_user_sched_policy_update
+EXTERN kernel_user_getitimer
 EXTERN kernel_user_priority_syscall
 EXTERN kernel_user_sched_priority_range
 EXTERN kernel_user_membarrier_syscall
@@ -15329,22 +15330,13 @@ kernel_user_exit_handler:
     jmp .sys_ret_zero
 
 .sys_getitimer:
-    ; M383: getitimer(which, curr): REAL/VIRTUAL/PROF only. No interval
-    ; timer is ever armed, so the 32-byte itimerval reads back as zero.
-    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], 2
-    ja .sys_dup_einval
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov esi, 32
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    ; Rust validates the timer selector and writes the inactive timer state.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    call kernel_user_getitimer
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
-    mov [rdi], rax
-    mov [rdi + 8], rax
-    mov [rdi + 16], rax
-    mov [rdi + 24], rax
-    jmp .sys_ret_zero
+    jmp .user_exit_return
 .sys_fchown:
     mov r15d, [rbx + IRQ_FRAME_RDI_OFFSET]
     mov r12d, [rbx + IRQ_FRAME_RSI_OFFSET]

@@ -11990,5 +11990,21 @@ class RustRtSigpendingTests(unittest.TestCase):
         self.assertEqual(self.clear_pending(None, 1), -14)
 
 
+class RustGetitimerTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.getitimer = cls.library.kernel_user_getitimer
+        cls.getitimer.argtypes = [ctypes.c_uint64, ctypes.c_uint64]
+        cls.getitimer.restype = ctypes.c_int64
+
+    def test_rejects_invalid_selectors_before_output_validation(self):
+        for which in (3, 1 << 32, (1 << 64) - 1):
+            with self.subTest(which=which):
+                self.assertEqual(self.getitimer(which, 0), -22)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
