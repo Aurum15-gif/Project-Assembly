@@ -64,6 +64,8 @@ pub mod sleep;
 pub mod sysinfo;
 #[path = "../../src/syscall/user_ids.rs"]
 pub mod user_ids;
+#[path = "../../src/syscall/arch_prctl.rs"]
+pub mod arch_prctl;
 #[path = "../../src/syscall/personality.rs"]
 pub mod personality;
 #[path = "../../src/syscall/credentials.rs"]

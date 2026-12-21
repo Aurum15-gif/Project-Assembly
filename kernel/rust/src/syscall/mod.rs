@@ -23,6 +23,7 @@ pub mod clock;
 pub mod sleep;
 pub mod sysinfo;
 pub mod user_ids;
+pub mod arch_prctl;
 pub mod personality;
 pub mod credentials;
 pub mod sched_rr_interval;

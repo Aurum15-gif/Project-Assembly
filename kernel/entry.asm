@@ -129,6 +129,7 @@ EXTERN kernel_user_task_identity_read
 EXTERN kernel_user_set_robust_list
 EXTERN kernel_user_get_robust_list
 EXTERN kernel_user_set_tid_address
+EXTERN kernel_user_arch_prctl
 EXTERN kernel_user_time_read
 EXTERN kernel_user_getrandom_fill
 EXTERN kernel_user_getcpu
@@ -11622,58 +11623,14 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_arch_prctl:
-    ; M233: arch_prctl(ARCH_SET_FS/ARCH_GET_FS, addr) for libc TLS. The
-    ; kernel's own FS base is saved on first use and restored at exit.
-    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    cmp rax, LINUX_ARCH_SET_FS
-    je .sys_set_fs
-    cmp rax, LINUX_ARCH_GET_FS
-    je .sys_get_fs
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
-    xor eax, eax
-    jmp .user_exit_return
-.sys_set_fs:
-    mov r13, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rax, ELF64_USER_ADDRESS_LIMIT
-    cmp r13, rax
-    jb .sys_set_fs_ok
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EPERM
-    xor eax, eax
-    jmp .user_exit_return
-.sys_set_fs_ok:
-    cmp byte [rel kernel_user_fs_saved], 0
-    jne .sys_set_fs_write
-    mov ecx, LINUX_MSR_FS_BASE
-    rdmsr
-    mov [rel kernel_user_saved_fs_base], eax
-    mov [rel kernel_user_saved_fs_base + 4], edx
-    mov byte [rel kernel_user_fs_saved], 1
-.sys_set_fs_write:
-    mov ecx, LINUX_MSR_FS_BASE
-    mov eax, r13d
-    mov rdx, r13
-    shr rdx, 32
-    wrmsr
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], 0
-    xor eax, eax
-    jmp .user_exit_return
-.sys_get_fs:
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov esi, 8
-    call kernel_user_range_writable
-    test eax, eax
-    jnz .sys_get_fs_ok
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
-    xor eax, eax
-    jmp .user_exit_return
-.sys_get_fs_ok:
-    mov ecx, LINUX_MSR_FS_BASE
-    rdmsr
-    shl rdx, 32
-    or rax, rdx
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov [rdi], rax
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], 0
+    ; Rust validates ARCH_SET_FS/ARCH_GET_FS and accesses the FS-base MSR.
+    ; The NASM-owned state words remain for the exit-time restoration path.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    lea rdx, [rel kernel_user_fs_saved]
+    lea rcx, [rel kernel_user_saved_fs_base]
+    call kernel_user_arch_prctl
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
 

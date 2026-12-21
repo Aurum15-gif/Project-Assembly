@@ -200,6 +200,9 @@ including nonblocking variants, are Rust; the one-task model grants supported lo
 
 The `brk` heap bounds checks and zero-filling of newly exposed bytes are Rust.
 
+Rust handles `arch_prctl` FS-base validation, MSR access and unaligned
+`ARCH_GET_FS` output. NASM restores the original FS base at exit.
+
 The `getgroups` copy-out and `setgroups` validated, atomic group-list replacement are Rust; capability and user-range checks remain in syscall entry.
 
 The `time` and `times` syscalls' TSC-to-epoch and USER_HZ conversions are Rust,
@@ -309,7 +312,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 14 | 19,376 |
+| 14 | `kernel/entry.asm` (syscalls, processes, startup) | `wc -l kernel/entry.asm` |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 
