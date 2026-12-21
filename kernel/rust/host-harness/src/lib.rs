@@ -24,6 +24,8 @@ pub mod fd_table;
 pub mod process_reset;
 #[path = "../../src/syscall/task_identity.rs"]
 pub mod task_identity;
+#[path = "../../src/syscall/sched_rr_interval.rs"]
+pub mod sched_rr_interval;
 
 #[allow(non_upper_case_globals)]
 #[no_mangle]
