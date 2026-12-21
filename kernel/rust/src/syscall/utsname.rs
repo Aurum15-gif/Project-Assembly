@@ -1,5 +1,13 @@
 //! Linux uname(), sethostname() and setdomainname() record storage.
 
+use super::plan_query::{kernel_user_range_readable, kernel_user_range_writable};
+use super::IrqFrame;
+
+const SYS_SETHOSTNAME: u64 = 170;
+const SYS_SETDOMAINNAME: u64 = 171;
+const CAP_SYS_ADMIN: u64 = 1 << 21;
+const ERRNO_EPERM: i64 = -1;
+
 pub const UTSNAME_FIELD_SIZE: usize = 65;
 pub const UTSNAME_FIELD_COUNT: usize = 6;
 pub const UTSNAME_SIZE: usize = UTSNAME_FIELD_SIZE * UTSNAME_FIELD_COUNT;
@@ -59,6 +67,40 @@ fn update_field(
     };
     destination.copy_from_slice(name);
     Ok(())
+}
+
+/// Check all six fields before copying the first byte to userspace.
+#[no_mangle]
+pub extern "sysv64" fn kernel_user_uname(output: u64) -> i64 {
+    if kernel_user_range_writable(output, UTSNAME_SIZE as u64) == 0 {
+        return ERRNO_EFAULT;
+    }
+    // SAFETY: the complete user record is writable and disjoint from kernel data.
+    unsafe { kernel_user_utsname_write(output as *mut u8) }
+}
+
+/// Validate privilege before the length and input range. Even an empty name
+/// must designate a readable position in the current task's load plan.
+#[no_mangle]
+pub extern "sysv64" fn kernel_user_set_utsname(frame: &IrqFrame, effective: u64) -> i64 {
+    let field = match frame.rax {
+        SYS_SETHOSTNAME => 1,
+        SYS_SETDOMAINNAME => 5,
+        _ => return ERRNO_EINVAL,
+    };
+    if effective & CAP_SYS_ADMIN == 0 {
+        return ERRNO_EPERM;
+    }
+    let (name, length) = (frame.rdi, frame.rsi);
+    if length > UTSNAME_NAME_MAX {
+        return ERRNO_EINVAL;
+    }
+    if kernel_user_range_readable(name, length) == 0 {
+        return ERRNO_EFAULT;
+    }
+    // SAFETY: the source is readable for length bytes and the single task
+    // has exclusive access to the kernel's UTS record during the update.
+    unsafe { kernel_user_utsname_set(field, name as *const u8, length) }
 }
 
 /// Copy the current 390-byte Linux struct utsname to a validated user buffer.

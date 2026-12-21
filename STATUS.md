@@ -229,8 +229,8 @@ queries, including validation of the complete output range.
 The Linux sysinfo output is assembled in Rust: calibrated TSC uptime, page-allocator
 RAM totals, one process and a 4-KiB memory unit; unused fields remain zero.
 
-The `uname`, `sethostname` and `setdomainname` record storage and padded field
-updates are Rust; capability checks and user-range validation remain in syscall entry.
+Rust handles `uname`, `sethostname` and `setdomainname`, including capability
+checks, user-range validation and zero-padding of updated fields.
 
 The RDRAND-gated kernel_random_qword helper and its bounded TSC-mix fallback are Rust.
 
