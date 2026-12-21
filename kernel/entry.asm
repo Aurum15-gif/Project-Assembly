@@ -62,6 +62,7 @@ global kernel_user_image_segments
 EXTERN kernel_elf64_build_plan
 EXTERN kernel_elf64_test_dynamic_plan
 EXTERN kernel_elf64_copy_interpreter_path
+EXTERN kernel_user_brk
 EXTERN kernel_user_initial_break
 EXTERN kernel_user_range_readable
 EXTERN kernel_user_range_writable
@@ -11212,35 +11213,19 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_brk:
-    ; M238: brk moves the break inside the pre-mapped heap reserve. Requests
-    ; outside [initial break, heap limit] leave it unchanged (Linux's failure
-    ; convention). Growth zero-fills, as fresh Linux heap pages are zero.
-    ; M470: the reserve comes from the running process's layout.
-    mov r13, [rel kernel_user_current_break]
-    test r13, r13
+    ; Resolve the initial image break once, including on a brk(0) query.
+    mov rdi, [rel kernel_user_current_break]
+    test rdi, rdi
     jnz .sys_brk_have_break
     call kernel_user_initial_break
-    mov r13, rax
-    mov [rel kernel_user_current_break], r13
+    mov rdi, rax
 .sys_brk_have_break:
-    mov r14, [rbx + IRQ_FRAME_RDI_OFFSET]
-    cmp r14, [rel kernel_user_heap_base]
-    jb .sys_brk_return
-    cmp r14, [rel kernel_user_heap_limit]
-    ja .sys_brk_return
-    cmp r14, r13
-    jbe .sys_brk_set
-    mov rdi, r13
-    mov rcx, r14
-    sub rcx, r13
-    xor eax, eax
-    cld
-    rep stosb
-.sys_brk_set:
-    mov r13, r14
-    mov [rel kernel_user_current_break], r13
-.sys_brk_return:
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], r13
+    mov rsi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rdx, [rel kernel_user_heap_base]
+    mov rcx, [rel kernel_user_heap_limit]
+    call kernel_user_brk
+    mov [rel kernel_user_current_break], rax
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
 

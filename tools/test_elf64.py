@@ -10518,6 +10518,44 @@ class _UserBreakPlan(ctypes.Structure):
     ]
 
 
+class RustBrkSyscallTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.brk = cls.library.kernel_user_brk
+        cls.brk.argtypes = [ctypes.c_uint64] * 4
+        cls.brk.restype = ctypes.c_uint64
+
+    def setUp(self):
+        self.heap = (ctypes.c_uint8 * 34)(*([0xAB] * 34))
+        self.base = ctypes.addressof(self.heap) + 1
+        self.limit = self.base + 32
+
+    def test_shrink_then_regrow_clears_only_exposed_bytes(self):
+        base, limit = self.base, self.limit
+        self.assertEqual(self.brk(limit, base + 3, base, limit), base + 3)
+        self.assertEqual(bytes(self.heap), b"\xab" * 34)
+        self.assertEqual(self.brk(base + 3, base + 11, base, limit), base + 11)
+        self.assertEqual(bytes(self.heap), b"\xab" * 4 + bytes(8) + b"\xab" * 22)
+        self.assertEqual(self.brk(base + 11, base, base, limit), base)
+        self.assertEqual(self.brk(base, limit, base, limit), limit)
+        self.assertEqual(bytes(self.heap), b"\xab" + bytes(32) + b"\xab")
+
+    def test_queries_and_rejected_requests_leave_heap_unchanged(self):
+        current = self.base + 7
+        for address in (0, current, self.base - 1, self.limit + 1, 2**64 - 1):
+            with self.subTest(address=address):
+                self.assertEqual(self.brk(current, address, self.base, self.limit), current)
+        self.assertEqual(bytes(self.heap), b"\xab" * 34)
+
+    def test_invalid_current_break_cannot_extend_the_write_range(self):
+        for current in (self.base - 1, self.limit + 1):
+            self.assertEqual(self.brk(current, self.limit, self.base, self.limit), current)
+        self.assertEqual(bytes(self.heap), b"\xab" * 34)
+
+
 class RustUserInitialBreakTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
