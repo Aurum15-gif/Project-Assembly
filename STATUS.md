@@ -281,6 +281,9 @@ release and registry-rebase checks.
 
 The `getcpu` CPU/node output handling, including per-pointer writable-range checks and zero-valued current CPU/node results, is Rust.
 
+The getrlimit/setrlimit and prlimit64 resource validation, fixed stack/no-file
+limits, unlimited defaults and validated rlimit copy-out are Rust.
+
 The Linux `getrandom` syscall's bounded RDRAND retries, partial-read behavior and little-endian buffer filling are Rust; flags and user-range validation remain in syscall entry.
 
 **Still assembly**, in the order to port them (leaf modules first, so each
@@ -288,7 +291,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 19,506 |
+| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 19,470 |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 
