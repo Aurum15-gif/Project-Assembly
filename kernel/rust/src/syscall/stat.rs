@@ -1,5 +1,7 @@
 //! Linux stat and lstat path resolution and struct stat output.
 
+use super::fd_table;
+
 const AT_FDCWD: i32 = -100;
 const AT_SYMLINK_NOFOLLOW: u32 = 0x100;
 const AT_EMPTY_PATH: u32 = 0x1000;
