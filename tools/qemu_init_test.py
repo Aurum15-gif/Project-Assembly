@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Boot QEMU with probe executables and dynamic images at /init.
 
-The probe checks its entry stack and process memory syscalls from CPL3, prints
-PA_INIT_PROBE_OK and exits with status 6 + argc. Cases cover a normal
-executable, execute-permission rejection, a shebang script with a symlinked
+The CPL3 probe checks its entry stack, process memory calls, pidfd open,
+self-signaling, descriptor duplication and process_mrelease on a live target.
+It prints PA_INIT_PROBE_OK and exits with status 6 + argc. Cases cover
+a normal executable, permission failures, a shebang script with a symlinked
 interpreter, a missing script interpreter, missing/static/non-executable
 PT_INTERP targets, a valid dynamic interpreter that checks AT_BASE, AT_ENTRY
 and both images' relocated words, and rejection of unsupported PLT relocation
