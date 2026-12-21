@@ -409,7 +409,8 @@ mod tests {
     #[test]
     fn validates_sync_flags_and_reserved_mask() {
         assert_eq!(validate_request(0, 0), Ok(()));
-        assert_eq!(validate_request(VALID_FLAGS, 0), Ok(()));
+        assert_eq!(validate_request(0x1900 | 0x2000, 0), Ok(()));
+        assert_eq!(validate_request(0x1900 | 0x4000, 0), Ok(()));
         assert_eq!(validate_request(1, 0), Err(EINVAL));
         assert_eq!(validate_request(SYNC_TYPE, 0), Err(EINVAL));
         assert_eq!(validate_request(0, RESERVED_MASK), Err(EINVAL));
