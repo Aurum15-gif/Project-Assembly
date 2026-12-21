@@ -10407,8 +10407,6 @@ kernel_user_exit_handler:
     je .sys_quotactl
     cmp rax, LINUX_SYS_SYSFS
     je .sys_sysfs
-    cmp rax, LINUX_SYS_FACCESSAT2
-    je .sys_faccessat2
     cmp rax, LINUX_SYS_FCHMODAT2
     je .sys_fchmodat2
     cmp rax, LINUX_SYS_MOUNT_SETATTR
@@ -10488,8 +10486,6 @@ kernel_user_exit_handler:
     ; M385: open/openat expose the Stage 5 cached ext4 /hello.txt file read-only.
     cmp rax, LINUX_SYS_OPEN
     je .sys_open
-    cmp rax, LINUX_SYS_ACCESS
-    je .sys_access
     cmp rax, LINUX_SYS_CHDIR            ; M388: root-only cwd resolution
     je .sys_chdir
     cmp rax, LINUX_SYS_FCHDIR
@@ -10504,8 +10500,6 @@ kernel_user_exit_handler:
     je .sys_openat
     cmp rax, LINUX_SYS_READLINKAT
     je .sys_readlinkat
-    cmp rax, LINUX_SYS_FACCESSAT
-    je .sys_faccessat
     cmp rax, LINUX_SYS_FSTAT
     je .sys_fstat
     cmp rax, LINUX_SYS_READ
@@ -11101,101 +11095,6 @@ kernel_user_exit_handler:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ESTALE
     xor eax, eax
     jmp .user_exit_return
-.sys_access:
-    mov r14, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov r15d, LINUX_AT_FDCWD
-    mov r12d, [rbx + IRQ_FRAME_RSI_OFFSET]
-    xor r13d, r13d
-    jmp .sys_access_common
-.sys_faccessat:
-    xor r13d, r13d
-    jmp .sys_access_at_args
-.sys_faccessat2:
-    mov r13d, [rbx + IRQ_FRAME_R10_OFFSET]
-    test r13d, ~0x1300
-    jnz .sys_dup_einval
-.sys_access_at_args:
-    mov r15d, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov r12d, [rbx + IRQ_FRAME_RDX_OFFSET]
-.sys_access_common:
-    ; M416: resolve an ext4 inode, then test the requested mode against
-    ; owner/group/other bits and the selected credentials. Never mutate.
-    test r12d, ~7
-    jnz .sys_dup_einval
-    test r13d, LINUX_AT_EMPTY_PATH
-    jz .sys_access_path
-    mov rdi, r14
-    mov esi, 1
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
-    cmp byte [r14], 0
-    jne .sys_access_path
-    cmp r15d, LINUX_AT_FDCWD
-    je .sys_access_cwd
-    movsxd rdi, r15d
-    call kernel_user_fd_state
-    test eax, eax
-    jz .sys_ret_ebadf
-    and eax, LINUX_FD_TYPE_MASK
-    test eax, LINUX_FD_EXT4_READ
-    jnz .sys_access_file
-    test eax, LINUX_FD_EVENTFD | LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
-    jnz .sys_landlock
-    test eax, LINUX_FD_EXT4_DIR
-    jz .sys_landlock
-    and eax, LINUX_FD_EXT4_DIR_INDEX_MASK
-    imul eax, eax, LINUX_EXT4_FD_SIZE
-    lea rcx, [rel kernel_user_ext4_files]
-    add rcx, rax
-    cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 1
-    jne .sys_ret_ebadf
-    mov r14, [rcx + LINUX_EXT4_FD_DIR_NODE]
-    jmp .sys_access_node
-.sys_access_file:
-    and eax, LINUX_FD_PIPE_INDEX_MASK
-    imul eax, eax, LINUX_EXT4_FD_SIZE
-    lea rcx, [rel kernel_user_ext4_files]
-    add rcx, rax
-    cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 1
-    jne .sys_ret_ebadf
-    mov r14, [rcx + LINUX_EXT4_FD_NODE]
-    jmp .sys_access_node
-.sys_access_cwd:
-    cmp dword [rel ext4_namespace + EXT4_NAMESPACE.count], 0
-    je .sys_ret_enoent
-    lea r14, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
-    mov rax, [rel kernel_user_cwd_node]
-    test rax, rax
-    cmovnz r14, rax
-    jmp .sys_access_node
-.sys_access_path:
-    mov rdi, r14
-    mov esi, r15d
-    xor edx, edx
-    test r13d, LINUX_AT_SYMLINK_NOFOLLOW
-    setz dl
-    test r13d, 0x200
-    jnz .sys_access_walk
-    or edx, 8                       ; real credentials throughout access walk
-.sys_access_walk:
-    call ext4_root_path_lookup
-    test edx, edx
-    jnz .sys_access_path_error
-    mov r14, rax
-.sys_access_node:
-    mov rdi, r14
-    mov esi, r12d
-    xor edx, edx
-    test r13d, 0x200                 ; AT_EACCESS: filesystem credentials
-    setz dl
-    call ext4_node_permission
-    jmp .sys_open_error
-.sys_access_path_error:
-    cmp edx, 1
-    je .sys_ret_eio
-    jmp .sys_open_error
 .sys_lsm_get_self_attr:
     ; M345: lsm_get_self_attr(attr, ctx, size, flags) and
     ; lsm_list_modules(ids, size, flags) with no security modules. Bad

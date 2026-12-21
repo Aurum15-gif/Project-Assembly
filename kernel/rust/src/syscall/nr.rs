@@ -2,6 +2,7 @@
 
 pub const CLOSE: u64 = 3;
 pub const MPROTECT: u64 = 10;
+pub const ACCESS: u64 = 21;
 pub const RT_SIGACTION: u64 = 13;
 pub const RT_SIGPROCMASK: u64 = 14;
 pub const SCHED_YIELD: u64 = 24;
@@ -21,6 +22,8 @@ pub const SCHED_GETPARAM: u64 = 143;
 pub const SCHED_SETSCHEDULER: u64 = 144;
 pub const SCHED_GETSCHEDULER: u64 = 145;
 pub const WAIT4: u64 = 61;
+pub const FACCESSAT: u64 = 269;
+pub const FACCESSAT2: u64 = 439;
 pub const READAHEAD: u64 = 187;
 pub const FADVISE64: u64 = 221;
 pub const UMASK: u64 = 95;

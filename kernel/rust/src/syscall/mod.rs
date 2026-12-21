@@ -3,6 +3,7 @@
 pub(crate) use crate::elf64::{plan, plan_query};
 pub(crate) use crate::irq_frame::IrqFrame;
 
+pub mod access;
 pub mod brk;
 pub mod mapping;
 pub mod mempolicy;
