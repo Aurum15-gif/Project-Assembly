@@ -15,12 +15,15 @@ Read this file at the start of every task. Follow the owner's decisions in
 
 - A request to continue, advance, or work on Project Assembly is an execution
   request, not a request for a plan, permission check, or status report.
-- After reading the required instructions, immediately inspect the relevant
-  source files, `STATUS.md` and existing PRs. Select the highest-priority
-  actionable slice.
+- After reading the required instructions, list the open PRs first. If any
+  exist, the work for this turn is to get them merged, oldest first (see
+  "Finish open PRs before starting new ones"). Only when no open PR remains,
+  inspect `STATUS.md` and the relevant source files and select the
+  highest-priority actionable slice.
 - In the same turn, implement a coherent change, publish it through the
   branch/PR workflow, and inspect applicable exact-head CI results as available.
-  Correct failures and continue useful work without waiting for pending CI.
+  Correct failures. While CI runs, prepare the next change locally; do not
+  publish it until the current PR has merged.
 - Reading files, identifying a target, and describing
   intended work are prerequisites, not completed work. Do not issue a final
   response at any of these points while an actionable tool operation remains.
@@ -45,6 +48,10 @@ Read this file at the start of every task. Follow the owner's decisions in
   GitHub merges the PR after all required checks and approvals pass. Do not
   wait for the owner to perform a manual merge. After the merge, confirm
   `main` updated and continue from its new head.
+- Auto-merge does not bring a PR up to date. `main` requires branches to be
+  up to date before merging, so every merge leaves every other open PR
+  "behind", and auto-merge then waits forever. A PR is finished only when it
+  has merged, not when it is opened, green, or has auto-merge enabled.
 - If GitHub refuses auto-merge because of a concrete permission, approval or
   branch-protection requirement, report that exact blocker; do not create
   another branch or PR to work around it.
@@ -257,18 +264,42 @@ Read this file at the start of every task. Follow the owner's decisions in
 - Use GitHub's native auto-merge; do not install a custom PR-merge workflow.
   Enable squash auto-merge on each ready, non-draft PR and let GitHub enforce
   the required exact-head checks and approvals before merging.
+### Finish open PRs before starting new ones (mandatory)
+
+Almost every port edits the same shared files (`syscall/dispatch.rs`,
+`syscall/nr.rs`, `syscall/mod.rs`, `host-harness/src/lib.rs`,
+`kernel/entry.asm`, `include/elf64.inc`, `Makefile`, `STATUS.md`). Parallel
+PRs therefore always conflict: as soon as one merges, the others become
+"behind" or conflicted, and auto-merge cannot merge them. Opening one PR
+after another without finishing them is what left dozens of stranded PRs
+and branches in this repository. So:
+
+- **At most one open PR at a time** across the repository. Do not push a
+  new branch or open a new PR while any other PR is open.
+- At the start of every turn, and before any new work, take each open PR,
+  oldest first, and drive it to merged:
+  - Conflicted ("dirty"): merge or rebase the latest `main` into that same
+    branch, resolve the conflicts keeping both sides' changes, and push to
+    that same branch.
+  - Behind (clean but out of date): merge the latest `main` into that same
+    branch and push, so the required check runs on the new head.
+  - Failing: read the logs, fix it on that same branch.
+  - Green and current with auto-merge on: it will merge; confirm it did.
+  - Obsolete (its work already landed or is no longer wanted): close it with
+    a one-line reason and delete its branch.
+- A remote branch with no open PR is either opened as that item's one PR
+  (when it is the next item to finish) or deleted if obsolete. Never leave it.
 - **Never block on CI.** Do not run sleep/poll loops, foreground waits, or
   any command whose purpose is waiting for a check, merge or workflow run,
-  and do not stop to say you are waiting. Either check status once and move
-  on, or run the monitor in the background while you keep working. There is
-  always other work: the next independent PR, or drafting the next ported
-  module and its tests in scratch space.
-- While a PR's checks run:
-  - If it depends on the pending PR, write it now on a local branch from the
-    pending PR's head (do not push it as a PR targeting that branch), then
-    rebase it onto `main` and publish it as soon as the pending PR merges.
-    Publishing it is its first and only push as a new branch.
-  - Otherwise review the diff, and draft the next Rust module and its tests.
+  and do not stop to say you are waiting. Check status once, then keep
+  working locally: review the diff, and draft the next Rust module and its
+  tests on a local branch. Do not push that local branch or open its PR
+  until the current PR has merged; then update it onto the new `main` and
+  publish it. Publishing it is its first and only push as a new branch.
+- Before ending a turn, leave at most one open PR, and leave it up to date
+  with `main`, with its exact-head checks passing or running, and auto-merge
+  on. Never end a turn with a PR that is conflicted, behind or failing
+  unless you report the concrete blocker.
 - On failure, switch to the failing PR immediately. Read the relevant logs,
   diagnose the cause, push the correction to that same branch and keep
   working while the new head runs. Never weaken checks or use empty commits.
