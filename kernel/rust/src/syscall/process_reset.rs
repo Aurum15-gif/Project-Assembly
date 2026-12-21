@@ -20,7 +20,7 @@ extern "C" {
     #[cfg(target_os = "none")]
     static mut kernel_user_saved_fs_base: u64;
     #[cfg(target_os = "none")]
-    static mut kernel_user_cap_inheritable: u64;
+    static mut kernel_user_process_state_end: u8;
 
     #[cfg(not(target_os = "none"))]
     static mut kernel_user_process_state_host: [u8; HOST_PROCESS_STATE_BYTES];
@@ -69,8 +69,7 @@ macro_rules! kernel_symbol_pointer {
 #[cfg(target_os = "none")]
 fn process_state_range() -> Option<(*mut u8, usize)> {
     let start = kernel_symbol_pointer!(kernel_user_saved_fs_base);
-    let capability_word = kernel_symbol_pointer!(kernel_user_cap_inheritable);
-    let end = capability_word.checked_add(core::mem::size_of::<u64>())?;
+    let end = kernel_symbol_pointer!(kernel_user_process_state_end);
     let length = end.checked_sub(start)?;
     Some((start as *mut u8, length))
 }
@@ -230,6 +229,9 @@ pub extern "sysv64" fn kernel_user_process_reset() {
         // delimit a writable byte range whose lifetime spans this call.
         unsafe { clear_bytes(start, length) };
     }
+    // Capability storage is Rust-owned and lives beyond the process-state
+    // range; restore root credentials explicitly before the next image runs.
+    crate::user_capabilities::reset();
 
     #[cfg(all(not(target_os = "none"), not(test)))]
     {

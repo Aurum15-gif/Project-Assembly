@@ -84,4 +84,149 @@ mod tests {
             (ALL_CAPABILITIES | outside, ALL_CAPABILITIES | outside, outside)
         );
     }
+
+    #[test]
+    fn reset_restores_the_initial_root_capability_sets() {
+        // SAFETY: this unit test has exclusive access to the state globals.
+        unsafe {
+            core::ptr::write_volatile(
+                core::ptr::addr_of_mut!(kernel_user_cap_effective_dropped),
+                1 << 4,
+            );
+            core::ptr::write_volatile(
+                core::ptr::addr_of_mut!(kernel_user_cap_permitted_dropped),
+                1 << 7,
+            );
+            core::ptr::write_volatile(
+                core::ptr::addr_of_mut!(kernel_user_cap_inheritable),
+                1 << 39,
+            );
+        }
+        reset();
+        // SAFETY: this unit test has exclusive access to the state globals.
+        unsafe {
+            assert_eq!(
+                core::ptr::read_volatile(core::ptr::addr_of!(kernel_user_cap_effective_dropped)),
+                0
+            );
+            assert_eq!(
+                core::ptr::read_volatile(core::ptr::addr_of!(kernel_user_cap_permitted_dropped)),
+                0
+            );
+            assert_eq!(
+                core::ptr::read_volatile(core::ptr::addr_of!(kernel_user_cap_inheritable)),
+                0
+            );
+        }
+    }
+}
+
+/// Kernel-owned capability state consumed by the assembly ABI leaf above.
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_cap_effective_dropped: u64 = 0;
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_cap_permitted_dropped: u64 = 0;
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_cap_inheritable: u64 = 0;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CapabilityRegisters {
+    pub effective: u64,
+    pub permitted: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CapabilitySets {
+    pub effective: u64,
+    pub permitted: u64,
+    pub inheritable: u64,
+}
+
+#[cfg(not(test))]
+unsafe extern "sysv64" {
+    fn kernel_user_caps_load() -> CapabilityRegisters;
+    fn kernel_user_caps_store(effective: u64, permitted: u64);
+}
+
+/// Return the fixed BSS address without creating a GOT-relative reference.
+#[cfg(target_os = "none")]
+#[inline]
+fn inheritable_capabilities_pointer() -> *mut u64 {
+    let address: u64;
+    // SAFETY: RIP-relative LEA forms the fixed kernel symbol address directly.
+    // This avoids a GOT relocation in the flat, relocation-audited kernel image.
+    unsafe {
+        core::arch::asm!(
+            "lea {}, [rip + {}]",
+            out(reg) address,
+            sym kernel_user_cap_inheritable,
+            options(nomem, nostack, preserves_flags)
+        );
+    }
+    address as *mut u64
+}
+
+/// The native host harness links the same exported BSS word into its shared library.
+#[cfg(all(not(target_os = "none"), not(test)))]
+#[inline]
+fn inheritable_capabilities_pointer() -> *mut u64 {
+    core::ptr::addr_of_mut!(kernel_user_cap_inheritable)
+}
+
+/// Read the current task's three capability sets.
+#[cfg(not(test))]
+pub fn current_sets() -> CapabilitySets {
+    // SAFETY: the ABI leaf reads only fixed kernel-owned capability state.
+    let registers = unsafe { kernel_user_caps_load() };
+    let pointer = inheritable_capabilities_pointer();
+    // SAFETY: the helper returns the aligned kernel-owned inheritable-set word.
+    let inheritable = unsafe { core::ptr::read_volatile(pointer) };
+    CapabilitySets {
+        effective: registers.effective,
+        permitted: registers.permitted,
+        inheritable,
+    }
+}
+
+/// Publish a prevalidated replacement capability state.
+#[cfg(not(test))]
+pub fn publish_sets(sets: CapabilitySets) {
+    // SAFETY: the ABI leaf updates only the two kernel-owned dropped masks.
+    unsafe { kernel_user_caps_store(sets.effective, sets.permitted) };
+    let pointer = inheritable_capabilities_pointer();
+    // SAFETY: the helper returns the aligned kernel-owned inheritable-set word.
+    unsafe { core::ptr::write_volatile(pointer, sets.inheritable) };
+}
+
+/// Restore the initial task's root capability sets during process reset.
+#[cfg(not(test))]
+pub fn reset() {
+    publish_sets(CapabilitySets {
+        effective: ALL_CAPABILITIES,
+        permitted: ALL_CAPABILITIES,
+        inheritable: 0,
+    });
+}
+
+#[cfg(test)]
+pub fn reset() {
+    // SAFETY: unit tests exclusively own these capability-state globals.
+    unsafe {
+        core::ptr::write_volatile(
+            core::ptr::addr_of_mut!(kernel_user_cap_effective_dropped),
+            0,
+        );
+        core::ptr::write_volatile(
+            core::ptr::addr_of_mut!(kernel_user_cap_permitted_dropped),
+            0,
+        );
+        core::ptr::write_volatile(
+            core::ptr::addr_of_mut!(kernel_user_cap_inheritable),
+            0,
+        );
+    }
 }

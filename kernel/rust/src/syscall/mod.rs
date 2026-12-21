@@ -64,6 +64,7 @@ pub mod positional_io;
 pub mod reboot;
 pub mod close_range;
 pub mod credentials;
+pub mod capabilities;
 pub mod sched_rr_interval;
 pub mod rt_sigpending;
 pub mod signal_state;
