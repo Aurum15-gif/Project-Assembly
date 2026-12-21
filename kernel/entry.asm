@@ -128,6 +128,7 @@ EXTERN kernel_user_set_tid_address
 EXTERN kernel_user_time_read
 EXTERN kernel_user_getrandom_fill
 EXTERN kernel_user_getcpu
+EXTERN kernel_user_getrusage
 EXTERN kernel_user_getrlimit
 EXTERN kernel_user_prlimit64
 EXTERN kernel_user_personality
@@ -14425,28 +14426,13 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 .sys_getrusage:
-    ; M251: getrusage(who, usage) for SELF, CHILDREN (-1) or THREAD reports
-    ; zeroed usage: CPU time and fault accounting do not exist yet.
-    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    cmp rax, 1
-    jbe .sys_getrusage_who_ok
-    cmp rax, -1
-    je .sys_getrusage_who_ok
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
+    ; Rust validates who, checks the complete output range, and zeroes rusage.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    call kernel_user_getrusage
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
-.sys_getrusage_who_ok:
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov esi, LINUX_RUSAGE_SIZE
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    xor eax, eax
-    mov ecx, LINUX_RUSAGE_SIZE
-    cld
-    rep stosb
-    jmp .sys_ret_zero
 
 .sys_sched_getaffinity:
     ; Rust validates the PID/length, checks the output range and writes the CPU mask.

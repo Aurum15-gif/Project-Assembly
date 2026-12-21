@@ -12620,5 +12620,20 @@ class RustFcntlDescriptorFlagTests(unittest.TestCase):
         self.assertEqual(self.setfd(1024, 1), -9)
 
 
+class RustGetrusageTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.getrusage = cls.library.kernel_user_getrusage
+        cls.getrusage.argtypes = [ctypes.c_int64, ctypes.c_uint64]
+        cls.getrusage.restype = ctypes.c_int64
+
+    def test_rejects_invalid_who_before_touching_usage_pointer(self):
+        for who in (-2, 2, -(1 << 63), (1 << 63) - 1):
+            with self.subTest(who=who):
+                self.assertEqual(self.getrusage(who, 0), -22)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
