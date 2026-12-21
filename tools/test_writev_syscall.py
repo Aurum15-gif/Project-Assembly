@@ -42,6 +42,9 @@ class WritevSyscallTests(unittest.TestCase):
         cls.writev = cls.library.kernel_user_writev_host
         cls.writev.argtypes = (c.c_uint64, c.c_uint64, c.c_uint64)
         cls.writev.restype = c.c_int64
+        cls.pwritev2_minus_one = cls.library.kernel_user_pwritev2_minus_one_host
+        cls.pwritev2_minus_one.argtypes = (c.c_uint64, c.c_uint64, c.c_uint64, c.c_uint64)
+        cls.pwritev2_minus_one.restype = c.c_int64
         cls.store_fd = cls.library.kernel_user_fd_store
         cls.store_fd.argtypes = (c.c_uint64, c.c_uint32)
         cls.store_fd.restype = None
@@ -129,6 +132,15 @@ class WritevSyscallTests(unittest.TestCase):
         self.assertEqual(self.writev(1, c.addressof(vectors), 2), 0)
         self.assertEqual(self.serial_len.value, 0)
         self.assertEqual(self.write_count.value, 0)
+
+    def test_pwritev2_position_minus_one_uses_the_rust_writev_dispatch(self) -> None:
+        vectors, _buffers = self.make_iovecs([b"position", b"-one"])
+        self.assertEqual(
+            self.pwritev2_minus_one(1, c.addressof(vectors), 2, 0),
+            len(b"position-one"),
+        )
+        self.assertEqual(bytes(self.serial[:self.serial_len.value]), b"position-one")
+        self.assertEqual(self.write_count.value, 1)
 
     def test_descriptor_and_iovec_count_errors_precede_pointer_access(self) -> None:
         self.assertEqual(self.writev(90, 0, 0), EBADF)

@@ -11786,7 +11786,9 @@ kernel_user_exit_handler:
     jne .sys_preadv
     cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_PREADV2
     je .sys_readv
-    jmp .sys_writev
+    ; PWRITEV2 with position -1 is handled by the Rust dispatcher above.
+    ; Reaching this fallback means the flags/arguments were not accepted.
+    jmp .sys_dup_einval
 .sys_preadv:
     ; M312: preadv/pwritev(fd, iov, count, pos): a negative position is
     ; -EINVAL; then the fd rules of lseek (-EBADF, else -ESPIPE).
