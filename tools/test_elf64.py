@@ -11809,7 +11809,7 @@ class RustPrctlNameTests(unittest.TestCase):
         self.assertEqual(bytes(output), b"init" + bytes(12))
 
     def test_set_name_stops_at_nul_and_get_name_returns_padded_record(self):
-        source = (ctypes.c_ubyte * 16).from_buffer_copy(b"ab\\x00c" + bytes(12))
+        source = (ctypes.c_ubyte * 16).from_buffer_copy(b"ab" + bytes([0]) + b"c" + bytes(12))
         current = (ctypes.c_ubyte * 16)(*([0xA5] * 16))
         flag = ctypes.c_ubyte(0)
         self.assertEqual(
@@ -11847,7 +11847,7 @@ class RustPrctlNameTests(unittest.TestCase):
             ),
             0,
         )
-        self.assertEqual(bytes(current), b"abcdefghijklmno\\x00")
+        self.assertEqual(bytes(current), b"abcdefghijklmno" + bytes([0]))
 
     def test_name_helpers_reject_null_pointers(self):
         self.assertEqual(self.get_name(None, None, None, None), -14)
