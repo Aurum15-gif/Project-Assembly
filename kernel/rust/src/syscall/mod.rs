@@ -44,6 +44,7 @@ pub mod lseek;
 pub mod sigaltstack;
 pub mod getrandom;
 pub mod getcwd;
+pub mod getdents64;
 pub mod adjtimex;
 pub mod prctl_name;
 pub mod prctl;
