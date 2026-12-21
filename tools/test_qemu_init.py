@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Host tests for the M470 /init QEMU test: its serial-log verdicts, and the
-probe executable's process layout under the ELF64 reference model."""
+"""Host tests for the /init QEMU test verdicts and the ELF64 reference model."""
 from __future__ import annotations
 
 import shutil

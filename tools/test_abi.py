@@ -15,7 +15,8 @@ class AbiAuditTests(unittest.TestCase):
         errors, global_count, checked_calls = audit()
         self.assertEqual(errors, [])
         self.assertGreaterEqual(global_count, 50)
-        # Every discovered call site is checked; the count decreases as NASM code is ported to Rust.
+        # Ensure the audit still checks live call sites as assembly moves to Rust.
+        self.assertGreater(checked_calls, 0)
 
     def test_rust_sysv_exports_resolve_nasm_externs(self) -> None:
         self.assertIn("pcie_ecam_validate_physical_address", rust_exports())

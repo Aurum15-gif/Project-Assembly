@@ -1,16 +1,24 @@
-; M470 /init probe: a static x86-64 ELF executable that the kernel starts from
-; the ext4 snapshot. Assemble with `nasm -f bin`. It checks the Linux entry
-; stack (argv, envp, auxv) and the brk, mmap, arch_prctl and prlimit64
-; behavior of its process layout, prints PA_INIT_PROBE_OK and exits with
-; status 6 + argc. Started as /init, argv is {"/init"} (status 7). M472: as
-; the interpreter of the script "#!/init-link -x  y", argv is
+; /init probe: a static x86-64 ELF executable started from the ext4 snapshot.
+; Assemble with `nasm -f bin`. It checks the Linux entry stack, process
+; memory syscalls, descriptor behavior and pidfd self-process operations,
+; prints PA_INIT_PROBE_OK and exits with status 6 + argc. As /init, argv is
+; {"/init"} (status 7); as a script interpreter, argv is
 ; {"/init-link", "-x  y", "/init"} (status 9). A failed check prints
-; PA_INIT_PROBE_FAIL and exits with its number.
+; PA_INIT_PROBE_FAIL and exits with its check number.
 bits 64
 default rel
 org 0x400000
 
 %define SYS_WRITE        1
+%define SYS_FCNTL         72
+%define SYS_PIDFD_SEND_SIGNAL 424
+%define SYS_PIDFD_OPEN    434
+%define SYS_PIDFD_GETFD   438
+%define SYS_PROCESS_MRELEASE 448
+%define F_GETFD           1
+%define FD_CLOEXEC        1
+%define PIDFD_NONBLOCK    0x800
+%define PIDFD_THREAD      0x80
 %define SYS_MMAP         9
 %define SYS_MUNMAP       11
 %define SYS_BRK          12
@@ -32,7 +40,7 @@ org 0x400000
 %define HEAP_BYTES       0x100000     ; ELF64_PROCESS_HEAP_PAGE_COUNT pages
 
 ehdr:
-    ; M471: EI_OSABI 3 (GNU), as static glibc marks executables with IFUNCs.
+    ; EI_OSABI 3 (GNU), accepted by Linux for static executables.
     db 0x7F, 'E', 'L', 'F', 2, 1, 1, 3
     dq 0
     dw 2, 62                          ; ET_EXEC, EM_X86_64
@@ -343,6 +351,138 @@ _start:
     cmp dword [rsp + 20], -14         ; -EFAULT
     jne fail
     add rsp, 32
+
+    ; Open a pidfd for the current task. Linux sets FD_CLOEXEC by default.
+    ; This model has one process and one thread, so both accepted open flags
+    ; refer to the same initial task.
+    mov rdi, 1
+    mov esi, PIDFD_NONBLOCK | PIDFD_THREAD
+    mov eax, SYS_PIDFD_OPEN
+    syscall
+    mov edi, 39
+    cmp rax, 3
+    jb fail
+    cmp rax, -4096
+    jae fail
+    mov r14, rax
+    mov rdi, r14
+    mov esi, F_GETFD
+    mov eax, SYS_FCNTL
+    syscall
+    mov edi, 40
+    cmp rax, FD_CLOEXEC
+    jne fail
+
+    ; pidfd points to this live process: mrelease must return EINVAL.
+    mov rdi, r14
+    xor esi, esi
+    mov eax, SYS_PROCESS_MRELEASE
+    syscall
+    mov edi, 50
+    cmp rax, -22                    ; -EINVAL: target is not dying
+    jne fail
+
+    ; Flags are checked before pidfd validity.
+    mov rdi, -1
+    mov esi, 1
+    mov eax, SYS_PROCESS_MRELEASE
+    syscall
+    mov edi, 51
+    cmp rax, -22                    ; -EINVAL
+    jne fail
+
+    mov rdi, -1
+    xor esi, esi
+    mov eax, SYS_PROCESS_MRELEASE
+    syscall
+    mov edi, 52
+    cmp rax, -9                     ; -EBADF
+    jne fail
+
+    ; pidfd_getfd duplicates this task's stdout as a close-on-exec fd.
+    mov rdi, r14
+    xor esi, esi
+    xor edx, edx
+    mov eax, SYS_PIDFD_GETFD
+    syscall
+    mov edi, 41
+    cmp rax, 4
+    jne fail
+    mov r9, rax
+    mov rdi, r9
+    mov esi, F_GETFD
+    mov eax, SYS_FCNTL
+    syscall
+    mov edi, 42
+    cmp rax, FD_CLOEXEC
+    jne fail
+
+    ; Signal zero checks that the pidfd target still exists. Invalid flags,
+    ; invalid descriptors and absent PIDs retain the Linux errno results.
+    mov rdi, r14
+    xor esi, esi
+    xor edx, edx
+    xor r10d, r10d
+    mov eax, SYS_PIDFD_SEND_SIGNAL
+    syscall
+    mov edi, 43
+    test rax, rax
+    jnz fail
+
+    mov rdi, r14
+    xor esi, esi
+    xor edx, edx
+    mov r10d, 1
+    mov eax, SYS_PIDFD_SEND_SIGNAL
+    syscall
+    mov edi, 44
+    cmp rax, -22                    ; -EINVAL
+    jne fail
+
+    mov rdi, -1
+    xor esi, esi
+    xor edx, edx
+    xor r10d, r10d
+    mov eax, SYS_PIDFD_SEND_SIGNAL
+    syscall
+    mov edi, 45
+    cmp rax, -9                     ; -EBADF
+    jne fail
+
+    mov rdi, r14
+    mov esi, 1024
+    xor edx, edx
+    mov eax, SYS_PIDFD_GETFD
+    syscall
+    mov edi, 46
+    cmp rax, -9                     ; -EBADF
+    jne fail
+
+    mov rdi, 2
+    xor esi, esi
+    mov eax, SYS_PIDFD_OPEN
+    syscall
+    mov edi, 47
+    cmp rax, -3                     ; -ESRCH
+    jne fail
+
+    mov rdi, 1
+    mov esi, 1
+    mov eax, SYS_PIDFD_OPEN
+    syscall
+    mov edi, 48
+    cmp rax, -22                    ; -EINVAL
+    jne fail
+
+    ; Invalid syscall flags are rejected before target-fd lookup.
+    mov rdi, r14
+    xor esi, esi
+    mov edx, 1
+    mov eax, SYS_PIDFD_GETFD
+    syscall
+    mov edi, 49
+    cmp rax, -22                    ; -EINVAL
+    jne fail
 
     mov edi, 1
     lea rsi, [msg_ok]

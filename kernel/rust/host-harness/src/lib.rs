@@ -20,6 +20,8 @@ pub static mut kernel_init_script: [u8; script::BINPRM_BUF_SIZE] = [0; script::B
 
 #[path = "../../src/irq_frame.rs"]
 pub mod irq_frame;
+#[path = "../../src/cpu/ap_entry.rs"]
+pub mod cpu_ap_entry;
 pub use irq_frame::IrqFrame;
 
 #[path = "../../src/syscall/brk.rs"]
@@ -34,6 +36,8 @@ pub mod numa_pages;
 pub mod fd_table;
 #[path = "../../src/syscall/open.rs"]
 pub mod open;
+#[path = "../../src/syscall/access.rs"]
+pub mod access;
 #[path = "../../src/syscall/wait.rs"]
 pub mod wait;
 #[path = "../../src/syscall/fd_close.rs"]
@@ -46,6 +50,8 @@ pub mod fd_cloexec;
 pub mod sync;
 #[path = "../../src/syscall/fadvise.rs"]
 pub mod fadvise;
+#[path = "../../src/syscall/fallocate.rs"]
+pub mod fallocate;
 #[path = "../../src/syscall/flock.rs"]
 pub mod flock;
 #[path = "../../src/syscall/reboot.rs"]
@@ -54,10 +60,14 @@ pub mod reboot;
 pub mod mincore;
 #[path = "../../src/syscall/memory_control.rs"]
 pub mod memory_control;
+#[path = "../../src/syscall/process_vm.rs"]
+pub mod process_vm;
 #[path = "../../src/syscall/process_reset.rs"]
 pub mod process_reset;
 #[path = "../../src/syscall/task_identity.rs"]
 pub mod task_identity;
+#[path = "../../src/syscall/pidfd.rs"]
+pub mod pidfd;
 #[path = "../../src/syscall/dispatch.rs"]
 pub mod dispatch;
 #[path = "../../src/syscall/nr.rs"]
