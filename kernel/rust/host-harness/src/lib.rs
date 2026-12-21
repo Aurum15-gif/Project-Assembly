@@ -44,6 +44,8 @@ pub mod open;
 pub mod read_ext4;
 #[path = "../../src/syscall/readlink.rs"]
 pub mod readlink;
+#[path = "../../src/syscall/io_port.rs"]
+pub mod io_port;
 #[path = "../../src/syscall/access.rs"]
 pub mod access;
 #[path = "../../src/syscall/wait.rs"]

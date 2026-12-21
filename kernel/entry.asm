@@ -144,6 +144,8 @@ EXTERN kernel_user_eventfd_compat
 EXTERN kernel_user_eventfd_read_compat
 EXTERN kernel_user_eventfd_write_compat
 EXTERN kernel_user_readlink_compat
+EXTERN kernel_user_iopl_compat
+EXTERN kernel_user_ioperm_compat
 EXTERN kernel_user_readv
 EXTERN kernel_enter_user_smoke
 EXTERN ext4_node_permission
@@ -11584,32 +11586,19 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 .sys_iopl:
-    ; M376: iopl(level). level > 3 -> EINVAL; 0 is a no-op; raising
-    ; needs CAP_SYS_RAWIO, and user port I/O is never granted.
-    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    cmp eax, 3
-    ja .sys_dup_einval
-    test eax, eax
-    jz .sys_ret_zero
-    jmp .sys_ioperm_cap
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_iopl_compat
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
 .sys_ioperm:
-    ; M376: ioperm(from, num, turn_on): range within 65536 ports.
-    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rcx, [rbx + IRQ_FRAME_RSI_OFFSET]
-    add rcx, rax
-    jc .sys_dup_einval
-    cmp rcx, rax
-    jbe .sys_dup_einval
-    cmp rcx, 65536
-    ja .sys_dup_einval
-    mov rax, [rbx + IRQ_FRAME_RDX_OFFSET]
-    test eax, eax
-    jz .sys_ret_zero
-.sys_ioperm_cap:
-    call kernel_user_caps_load
-    bt rax, LINUX_CAP_SYS_RAWIO
-    jnc .sys_getrlimit_eperm
-    jmp .sys_landlock
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rdx, [rbx + IRQ_FRAME_RDX_OFFSET]
+    call kernel_user_ioperm_compat
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
 .sys_socket:
     ; M375: no network stack. Validate domain/type, then no family is supported.
     mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]
