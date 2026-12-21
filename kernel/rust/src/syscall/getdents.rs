@@ -31,9 +31,9 @@ struct SourceRecord {
     file_type: u8,
 }
 
-extern "sysv64" {
-    unsafe fn ext4_user_validate_directory(cookie: u64, row: u64) -> u32;
-    unsafe fn ext4_user_directory_record(row: u64, cookie: u64) -> u64;
+unsafe extern "sysv64" {
+    fn ext4_user_validate_directory(cookie: u64, row: u64) -> u32;
+    fn ext4_user_directory_record(row: u64, cookie: u64) -> u64;
     fn ext4_snapshot_touch_atime(row: *mut u8);
 }
 
