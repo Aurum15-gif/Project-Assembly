@@ -195,6 +195,9 @@ The setuid/setgid, setreuid/setregid, setresuid/setresgid and
 setfsuid/setfsgid updates, filesystem-ID synchronization and UID capability
 transitions are Rust.
 
+The `reboot` capability and magic checks, command results and Ctrl-Alt-Del
+policy updates are Rust. Hardware restart and shutdown remain unsupported.
+
 The flock descriptor validation and shared/exclusive/unlock operation handling,
 including nonblocking variants, are Rust; the one-task model grants supported locks immediately.
 
@@ -309,7 +312,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 14 | 19,376 |
+| 14 | `kernel/entry.asm` (syscalls, processes, startup) | `wc -l kernel/entry.asm` |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 

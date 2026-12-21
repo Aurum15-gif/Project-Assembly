@@ -96,6 +96,7 @@ EXTERN kernel_random_qword
 EXTERN kernel_user_fd_state
 EXTERN kernel_user_fadvise64
 EXTERN kernel_user_readahead
+EXTERN kernel_user_reboot
 EXTERN kernel_user_flock
 EXTERN kernel_user_fcntl_getfd
 EXTERN kernel_user_fcntl_setfd
@@ -11369,50 +11370,16 @@ kernel_user_exit_handler:
     jmp rcx
 
 .sys_reboot:
-    ; M324: reboot(magic1, magic2, cmd, arg) needs CAP_SYS_BOOT, then the
-    ; Linux magic numbers. CAD_ON/CAD_OFF set the Ctrl-Alt-Del flag;
-    ; there is no kexec image (-EINVAL) or hibernation (-ENOSYS), and
-    ; restart, halt and power-off are not supported yet (-ENOSYS).
     call kernel_user_caps_load
-    bt rax, LINUX_CAP_SYS_BOOT
-    jnc .sys_getrlimit_eperm
-    cmp dword [rbx + IRQ_FRAME_RDI_OFFSET], LINUX_REBOOT_MAGIC1
-    jne .sys_dup_einval
-    mov eax, [rbx + IRQ_FRAME_RSI_OFFSET]
-    cmp eax, 672274793
-    je .sys_reboot_cmd
-    cmp eax, 85072278
-    je .sys_reboot_cmd
-    cmp eax, 369367448
-    je .sys_reboot_cmd
-    cmp eax, 537993216
-    jne .sys_dup_einval
-.sys_reboot_cmd:
-    mov eax, [rbx + IRQ_FRAME_RDX_OFFSET]
-    test eax, eax
-    jz .sys_reboot_cad
-    cmp eax, LINUX_REBOOT_CMD_CAD_ON
-    je .sys_reboot_cad
-    cmp eax, LINUX_REBOOT_CMD_KEXEC
-    je .sys_dup_einval
-    cmp eax, 0x01234567
-    je .sys_reboot_enosys
-    cmp eax, 0xCDEF0123
-    je .sys_reboot_enosys
-    cmp eax, 0x4321FEDC
-    je .sys_reboot_enosys
-    cmp eax, 0xA1B2C3D4
-    je .sys_reboot_enosys
-    cmp eax, LINUX_REBOOT_CMD_SW_SUSPEND
-    jne .sys_dup_einval
-.sys_reboot_enosys:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOSYS
+    mov rdi, rax
+    mov esi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov edx, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov ecx, [rbx + IRQ_FRAME_RDX_OFFSET]
+    lea r8, [rel kernel_user_cad_enabled]
+    call kernel_user_reboot
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
-.sys_reboot_cad:
-    test eax, eax
-    setnz byte [rel kernel_user_cad_enabled]
-    jmp .sys_ret_zero
 
 .sys_init_module:
     ; M323: init_module(image, len, args): there is no module loader, so a
