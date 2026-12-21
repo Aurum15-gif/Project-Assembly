@@ -52,6 +52,7 @@ global kernel_user_cwd_node
 global ext4_checksum_type
 EXTERN kernel_storage_start
 EXTERN kernel_first_programs_run
+EXTERN kernel_interrupts_check
 global nvme_mapping_status
 global ext4_writeback_failed
 global ext4_snapshot_capacities
@@ -168,21 +169,12 @@ extern __kernel_memory_size
 extern arch_init_descriptors
 extern arch_verify_user_descriptors
 extern arch_init_syscall
-extern arch_register_timer_irq_handler
 extern arch_serial_init
 extern kernel_draw_boot_screen
 extern arch_serial_write
 extern arch_serial_write_hex64
-extern kernel_breakpoint_count
-extern kernel_breakpoint_test_rsp
-extern kernel_breakpoint_test_rflags
 extern kernel_scheduler_init
 extern kernel_scheduler_ap_idle
-extern kernel_irq_smoke_handler
-extern kernel_irq_smoke_count
-extern kernel_irq_smoke_frame_error
-extern kernel_apic_timer_ticks
-extern kernel_measure_bsp_timer
 extern cpu_detect
 extern acpi_discover
 extern fadt_parse
@@ -3226,137 +3218,10 @@ kernel_idle:
     ; then run /init.
     call kernel_first_programs_run
 
-    ; Verify IRETQ restores every interrupted GPR, the exact stack pointer,
-    ; and selected RFLAGS bits. Preserve startup's register state around the
-    ; sentinel test; no function calls occur until the original state is back.
-    push rax
-    push rbx
-    push rcx
-    push rdx
-    push rbp
-    push rsi
-    push rdi
-    push r8
-    push r9
-    push r10
-    push r11
-    push r12
-    push r13
-    push r14
-    push r15
-    mov rax, 0x01010101
-    mov rbx, 0x02020202
-    mov rcx, 0x03030303
-    mov rdx, 0x04040404
-    mov rbp, 0x05050505
-    mov rsi, 0x06060606
-    mov rdi, 0x07070707
-    mov r8,  0x08080808
-    mov r9,  0x09090909
-    mov r10, 0x10101010
-    mov r11, 0x11111111
-    mov r12, 0x12121212
-    mov r13, 0x13131313
-    mov r14, 0x14141414
-    mov r15, 0x15151515
-    mov [rel kernel_breakpoint_test_rsp], rsp
-    std
-    int3
-    pushfq
-    pop qword [rel kernel_breakpoint_test_rflags]
-    cld
-    cmp rsp, [rel kernel_breakpoint_test_rsp]
-    jne .breakpoint_exception_smoke_failed
-    cmp rax, 0x01010101
-    jne .breakpoint_exception_smoke_failed
-    cmp rbx, 0x02020202
-    jne .breakpoint_exception_smoke_failed
-    cmp rcx, 0x03030303
-    jne .breakpoint_exception_smoke_failed
-    cmp rdx, 0x04040404
-    jne .breakpoint_exception_smoke_failed
-    cmp rbp, 0x05050505
-    jne .breakpoint_exception_smoke_failed
-    cmp rsi, 0x06060606
-    jne .breakpoint_exception_smoke_failed
-    cmp rdi, 0x07070707
-    jne .breakpoint_exception_smoke_failed
-    cmp r8, 0x08080808
-    jne .breakpoint_exception_smoke_failed
-    cmp r9, 0x09090909
-    jne .breakpoint_exception_smoke_failed
-    cmp r10, 0x10101010
-    jne .breakpoint_exception_smoke_failed
-    cmp r11, 0x11111111
-    jne .breakpoint_exception_smoke_failed
-    cmp r12, 0x12121212
-    jne .breakpoint_exception_smoke_failed
-    cmp r13, 0x13131313
-    jne .breakpoint_exception_smoke_failed
-    cmp r14, 0x14141414
-    jne .breakpoint_exception_smoke_failed
-    cmp r15, 0x15151515
-    jne .breakpoint_exception_smoke_failed
-    test qword [rel kernel_breakpoint_test_rflags], 0x400
-    jz .breakpoint_exception_smoke_failed
-    test qword [rel kernel_breakpoint_test_rflags], 0x200
-    jnz .breakpoint_exception_smoke_failed
-    test qword [rel kernel_breakpoint_test_rflags], 0x2
-    jz .breakpoint_exception_smoke_failed
-    cmp qword [rel kernel_breakpoint_count], 1
-    jne .breakpoint_exception_smoke_failed
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop r11
-    pop r10
-    pop r9
-    pop r8
-    pop rdi
-    pop rsi
-    pop rbp
-    pop rdx
-    pop rcx
-    pop rbx
-    pop rax
-    lea rdi, [rel serial_breakpoint_exception_ready]
-    call arch_serial_write
-
-    ; Register one vector-32 callback. The software INT below exercises the
-    ; normalized frame with saved IF=0; hardware APIC timer deliveries arrive
-    ; with saved IF=1 and take the EOI/counting path in the same callback.
-    lea rdi, [rel kernel_irq_smoke_handler]
-    call arch_register_timer_irq_handler
-    test eax, eax
-    jnz .irq_dispatch_smoke_failed
-    ; Registration is one-shot and must not replace the first callback.
-    lea rdi, [rel kernel_irq_smoke_handler]
-    call arch_register_timer_irq_handler
-    cmp eax, 1
-    jne .irq_dispatch_smoke_failed
-    int 0x20
-    cmp qword [rel kernel_irq_smoke_count], 1
-    jne .irq_dispatch_smoke_failed
-    cmp qword [rel kernel_irq_smoke_frame_error], 0
-    jne .irq_dispatch_smoke_failed
-    lea rdi, [rel serial_irq_dispatch_smoke_ready]
-    call arch_serial_write
-
-    ; The timer gate requires a published APIC and a live guarded mapping
-    ; for xAPIC. It returns with IF clear even on a PIT timeout.
+    ; Check breakpoint return, vector-32 dispatch and the local APIC timer.
+    ; The timer stays on as the scheduler clock; IF is clear on return.
     mov edi, [rel apic_probe_status]
-    call kernel_measure_bsp_timer
-    test eax, eax
-    jnz .apic_timer_failed
-.apic_timer_measurement_complete:
-    ; Keep periodic vector-32 delivery active as the scheduler clock.
-    cmp qword [rel kernel_apic_timer_ticks], 0
-    je .apic_timer_failed
-    lea rdi, [rel serial_apic_timer_ready]
-    call arch_serial_write
-    mov rdi, [rel kernel_apic_timer_ticks]
-    call arch_serial_write_hex64
+    call kernel_interrupts_check
 
     ; Select the first enabled non-BSP MADT processor and deliver the
     ; bounded INIT assert/deassert pair. The AP remains offline pending
@@ -4252,19 +4117,6 @@ kernel_idle:
 .ap_timer_delivery_halt:
     jmp kernel_halt
 
-.breakpoint_exception_smoke_failed:
-    lea rdi, [rel serial_breakpoint_exception_failed]
-    call arch_serial_write
-    jmp kernel_halt
-.irq_dispatch_smoke_failed:
-    lea rdi, [rel serial_irq_dispatch_smoke_failed]
-    call arch_serial_write
-    jmp kernel_halt
-.apic_timer_failed:
-    cli
-    lea rdi, [rel serial_apic_timer_failed]
-    call arch_serial_write
-    jmp kernel_halt
 .idle_loop:
     sti
     hlt
@@ -4333,16 +4185,10 @@ serial_kernel_root_walk_ready:
     db 'Project Assembly: kernel root self-walk via high direct map verified code RX, stack RW+NX, and root-table alias', 13, 10, 0
 serial_kernel_root_isolation_ready:
     db 'Project Assembly: firmware root page and null page are not present in the live kernel root', 13, 10, 0
-serial_breakpoint_exception_ready:
-    db 'Project Assembly: recoverable breakpoint exception preserved all GPRs, RSP, and DF/IF RFLAGS through IRETQ', 13, 10, 0
-serial_breakpoint_exception_failed:
-    db 'Project Assembly: recoverable breakpoint exception smoke failed', 13, 10, 0
 serial_kernel_root_walk_failed:
     db 'Project Assembly: kernel root self-walk failed; stage, VA, flags (hex): ', 0
 serial_kernel_root_activation_failed:
     db 'Project Assembly: kernel-root CR3 activation failed; status (hex): ', 0
-serial_irq_dispatch_smoke_ready:
-    db 'Project Assembly: software interrupt vector 32 frame, error-code, IF-clear, dispatch, duplicate-registration, and IRET smoke passed', 13, 10, 0
 serial_ap_init_ready:
     db 'Project Assembly: BSP INIT delivered to APIC ID: ', 0
 serial_ap_init_skipped:
@@ -4353,18 +4199,12 @@ serial_ap_init_failed:
     db 'Project Assembly: BSP AP INIT transport failed', 13, 10, 0
 serial_ap_init_diag_target:
     db 'AP INIT target: ', 0
-serial_apic_timer_ready:
-    db 'Project Assembly: APIC timer ticks counted on serial for 1 s: ', 0
-serial_apic_timer_failed:
-    db 'Project Assembly: APIC timer failed to deliver ticks during the one-second test', 13, 10, 0
 serial_tlb_ipi_ready:
     db 'Project Assembly: BSP TLB IPI vector delivered, validated, and EOI completed', 13, 10, 0
 serial_tlb_ipi_failed:
     db 'Project Assembly: BSP TLB IPI transport or self-delivery failed', 13, 10, 0
 serial_scheduler_failed:
     db 'Project Assembly: kernel scheduler initialization failed', 13, 10, 0
-serial_irq_dispatch_smoke_failed:
-    db 'Project Assembly: software interrupt vector 32 dispatch smoke failed', 13, 10, 0
 serial_cpu_discovery:
     db 'Project Assembly: CPU capability discovery complete', 13, 10, 0
 serial_acpi_discovery:

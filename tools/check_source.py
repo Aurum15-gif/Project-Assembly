@@ -1059,15 +1059,8 @@ if not (KERNEL.index("serial_ap_online") <
     raise AssertionError("M200 remote TLB flush must complete before BSP scheduler startup")
 if "serial_remote_tlb_skipped" not in KERNEL or "serial_remote_tlb_failed" not in KERNEL:
     raise AssertionError("M200 no-AP and failure paths must be explicit")
-apic_timer_startup = KERNEL.split("kernel_idle:", 1)[1].split(".idle_loop:", 1)[0]
-for token in (
-    "call arch_register_timer_irq_handler",
-    "serial_apic_timer_ready",
-):
-    if token not in apic_timer_startup:
-        raise AssertionError(f"Stage 1 APIC timer startup is missing: {token}")
-if "Project Assembly: APIC timer ticks counted on serial for 1 s:" not in KERNEL:
-    raise AssertionError("Stage 1 timer completion must be reported on serial")
+if KERNEL.index("call kernel_interrupts_check") > KERNEL.index("call kernel_scheduler_init"):
+    raise AssertionError("The timer callback and clock must be checked before the scheduler starts")
 if "call kernel_scheduler_init" not in KERNEL:
     raise AssertionError("BSP scheduler is not connected to startup")
 if "Project Assembly: two kernel threads alternated output A-B-A-B" not in SCHEDULER_RUST:

@@ -26,6 +26,7 @@ pub mod exception;
 pub mod idt_gate;
 #[cfg(any(target_os = "none", test))]
 mod interrupt_entry;
+pub mod interrupt_check;
 mod pit;
 mod timekeeping;
 pub mod syscall_msr;
