@@ -601,8 +601,9 @@ class QemuBootHarnessTests(unittest.TestCase):
         self.assertIn("AP_TRAMPOLINE_STATE_READY", entry[ready - 3000:ready])
         self.assertIn("AP_TRAMPOLINE_STATE_LONG_MODE", entry[sipi:arrived])
         ap_entry = (Path(__file__).resolve().parents[1] / "kernel" / "rust" / "src" / "cpu" / "ap_entry" / "kernel.rs").read_text(encoding="utf-8")
-        self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED", ap_entry)
-        self.assertLess(ap_entry.index("kernel_scheduler_ap_init"), ap_entry.index("AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED"))
+        arrival_store = "ptr::write_volatile(ptr::addr_of_mut!((*record).state),AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED)"
+        self.assertIn(arrival_store, ap_entry)
+        self.assertLess(ap_entry.index("kernel_scheduler_ap_init"), ap_entry.index(arrival_store))
         self.assertIn("PAGING_SMP_INFO.online_count], 1", entry[sipi:arrived])
 
     def test_tlb_ipi_marker_requires_hardware_self_delivery_before_scheduler(self):
