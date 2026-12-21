@@ -110,6 +110,7 @@ EXTERN kernel_user_ioprio_syscall
 EXTERN kernel_user_sched_rr_interval_validate
 EXTERN kernel_user_task_identity_read
 EXTERN kernel_user_time_read
+EXTERN kernel_user_getcpu
 EXTERN kernel_user_adjtimex_read
 EXTERN kernel_user_prctl_name_get
 EXTERN kernel_user_prctl_name_set
@@ -13658,28 +13659,13 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 .sys_getcpu:
-    ; M272: getcpu(cpu, node, tcache). The process runs on CPU 0, NUMA
-    ; node 0; a NULL pointer is skipped, an unwritable one is -EFAULT.
-    mov r13, [rbx + IRQ_FRAME_RDI_OFFSET]
-    test r13, r13
-    jz .sys_getcpu_node
-    mov rdi, r13
-    mov esi, 4
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    mov dword [r13], 0
-.sys_getcpu_node:
-    mov r13, [rbx + IRQ_FRAME_RSI_OFFSET]
-    test r13, r13
-    jz .sys_ret_zero
-    mov rdi, r13
-    mov esi, 4
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    mov dword [r13], 0
-    jmp .sys_ret_zero
+    ; Rust checks each non-NULL output pointer and writes the current CPU/node.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    call kernel_user_getcpu
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
 
 .sys_statx:
     ; M271: statx(dirfd, path, flags, mask, buf). Same path rules as

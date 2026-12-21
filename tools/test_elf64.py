@@ -11889,5 +11889,19 @@ class RustAdjtimexSyscallTests(unittest.TestCase):
         self.assertEqual(self.read_timex(None, 0, 0, 1_700_000_000), -14)
 
 
+class RustGetcpuTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.getcpu = cls.library.kernel_user_getcpu
+        cls.getcpu.argtypes = [ctypes.c_uint64, ctypes.c_uint64]
+        cls.getcpu.restype = ctypes.c_int64
+
+    def test_null_output_pointers_are_accepted(self):
+        self.assertEqual(self.getcpu(0, 0), 0)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

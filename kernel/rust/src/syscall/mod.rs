@@ -14,6 +14,7 @@ pub mod user_ids;
 pub mod sched_rr_interval;
 pub mod ioprio;
 pub mod priority;
+pub mod getcpu;
 pub mod sched_getaffinity;
 pub mod sched_policy_update;
 pub mod membarrier;

@@ -241,12 +241,14 @@ active-root alias proofs, registry-capacity admission, and publication/zeroing
 gate. The runtime smoke preserves allocator ownership, lock, zero-denial,
 release and registry-rebase checks.
 
+The `getcpu` CPU/node output handling, including per-pointer writable-range checks and zero-valued current CPU/node results, is Rust.
+
 **Still assembly**, in the order to port them (leaf modules first, so each
 step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 20,122 |
+| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 20,108 |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 
