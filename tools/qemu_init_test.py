@@ -2,38 +2,12 @@
 """Boot QEMU with probe executables and dynamic images at /init.
 
 The probe checks its entry stack and process memory syscalls from CPL3, prints
-PA_INIT_PROBE_OK and exits with status 6 + argc. The cases cover a normal
+PA_INIT_PROBE_OK and exits with status 6 + argc. Cases cover a normal
 executable, execute-permission rejection, a shebang script with a symlinked
 interpreter, a missing script interpreter, missing/static/non-executable
 PT_INTERP targets, a valid dynamic interpreter that checks AT_BASE, AT_ENTRY
 and both images' relocated words, and rejection of unsupported PLT relocation
 metadata.
-"""Boot QEMU with a probe executable at /init and require that the kernel
-starts it from the ext4 snapshot as a Linux process (M470).
-
-The probe (tools/fixtures/init_probe.asm) checks its own entry stack and the
-brk, mmap, arch_prctl and prlimit64 behavior of its address-space layout from
-CPL3, prints PA_INIT_PROBE_OK and exits with status 6 + argc. The boots:
-
-- probe: /init is the probe; it exits with status 7.
-- not-executable: /init is the probe without execute permission, which the
-  kernel must refuse with EACCES before mapping anything.
-- script (M472): /init is "#!/init-link -x  y", and /init-link is a symlink
-  to the probe, which runs with argv {"/init-link", "-x  y", "/init"} and
-  exits with status 9.
-- missing-interpreter (M472): /init names an interpreter that does not
-  exist, which the kernel must refuse with ENOENT.
-- dynamic-interpreter-missing (M601): a PIE PT_INTERP target is absent and
-  ext4 lookup must return ENOENT.
-- dynamic-interpreter-static (M601): the target exists but is ET_EXEC, so
-  the kernel must reject it as an invalid dynamic linker.
-- dynamic-interpreter-valid (M607/M608/M610): the kernel resolves and validates a
-  non-nested ET_DYN interpreter, materializes both images, applies bounded
-  symbol-free R_X86_64_RELATIVE relocations, publishes AT_BASE, maps the
-  combined root and enters a synthetic interpreter. The interpreter checks
-  AT_BASE, AT_ENTRY, both relocated words and initial process-identity syscalls before exiting.
-- dynamic-main-jmprel (M612): add only DT_JMPREL to the main dynamic
-  table and require refusal before the valid interpreter exits.
 """
 from __future__ import annotations
 
