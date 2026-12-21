@@ -9,7 +9,11 @@ use crate::mm::{
     allocator_mapping::{page_allocator_mapping_resolve_direct_alias, page_allocator_mapping_resolve_direct_alias_one},
     allocator_owner_validation::{page_allocator_validate_mapping_owner_claim, page_allocator_validate_table_owner_claim},
     allocator_tables::Allocation,
-    direct_map_install::{PageAllocatorInfo, TableAllocContext, TableAllocCookie},
+    direct_map_install::{
+        InstallContext as DirectMapInstallContext, InstallInfo as DirectMapInstallInfo,
+        PageAllocatorInfo, TableAllocContext, TableAllocCookie,
+    },
+    direct_map_resolver::ResolverContext,
     full::paging_commit_map_full,
     unmap::paging_space_unmap_page,
     page_access::{page_access_init, page_access_register_verified},
@@ -20,7 +24,8 @@ use crate::mm::{
 };
 use core::arch::asm;
 use core::mem::size_of;
-use core::ptr::{addr_of, addr_of_mut};
+use core::ptr::{self, addr_of, addr_of_mut};
+use crate::address_space::MappingOwnerContext;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 const MAX_TABLES: usize = 256;
@@ -41,9 +46,20 @@ extern "sysv64" {
     fn paging_space_register_verified(info: u64, context: u64, request: u64) -> u32;
     fn paging_root_set_retire_inactive(set: u64, root: u64, info: u64, context: u64) -> u32;
     fn paging_root_set_finalize_retired(context: u64) -> u32;
-    fn kernel_elf64_build_process_kernel_mappings(
-        paging: u64, space: u64, context: u64, descriptor: u64, tables: u64,
-    ) -> u32;
+    fn paging_space_validate_pair(info: u64, context: u64) -> u32;
+    fn paging_space_validate_ledger(info: u64, context: u64) -> u32;
+}
+
+extern "C" {
+    static mut direct_map_edit_context: PagingEditContext;
+    static mut direct_map_commit_context: PagingCommitContext;
+    static mut direct_map_install_context: DirectMapInstallContext;
+    static mut boot_map_edit_context: PagingEditContext;
+    static mut boot_map_commit_context: PagingCommitContext;
+    static mut boot_map_context_record: ProcessBootMapContext;
+    static mut address_space_mapping_owner_context_record: MappingOwnerContext;
+    static mut kernel_process_direct_map_install_info: DirectMapInstallInfo;
+    static mut kernel_process_address_space_build_info: KernelMapBuildInfo;
 }
 
 // Keep callback and external data addresses PC-relative in the flat image.
@@ -526,6 +542,466 @@ fn outside<T>(ptr: *const T, work: u64) -> bool {
     !ptr.is_null() && ptr.is_aligned()
         && base.checked_add(size_of::<T>() as u64)
             .is_some_and(|end| end <= work || base >= work + size_of::<Workspace>() as u64)
+}
+
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct ProcessBootMapContext {
+    boot_info: u64,
+    memory_map_info: u64,
+    cache_policy_info: u64,
+    target_paging_info: u64,
+    direct_map_install_info: u64,
+    edit_context: u64,
+    commit_context: u64,
+    table_alloc_context: u64,
+    page_allocator_info: u64,
+    plan_info: u64,
+    install_info: u64,
+    install_lock: u64,
+    ranges_pointer: u64,
+    ranges_capacity: u32,
+    flags: u32,
+    reserved: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct ProcessAddressSpaceBuildContext {
+    direct_map_context: u64,
+    boot_map_context: u64,
+    build_info: u64,
+    flags: u32,
+    reserved: u32,
+    paging_space_info: u64,
+    paging_space_context: u64,
+    activation_report: u64,
+    root_set: u64,
+    root_descriptor: u64,
+    mapping_owner_context: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct ProcessActivationReport {
+    flags: u32,
+    last_error: u32,
+    root_physical: u64,
+    space_generation: u64,
+    allocator_generation: u64,
+    activation_generation: u64,
+    required_cr3_flush: u32,
+    pcid: u32,
+}
+
+const _: () = {
+    assert!(size_of::<ProcessBootMapContext>() == 120);
+    assert!(size_of::<ProcessAddressSpaceBuildContext>() == 80);
+    assert!(size_of::<ProcessActivationReport>() == 48);
+};
+
+#[repr(C, align(16))]
+struct ProcessKernelMapWorkspace {
+    direct_edit: PagingEditContext,
+    direct_commit: PagingCommitContext,
+    direct_install: DirectMapInstallContext,
+    direct_install_info: DirectMapInstallInfo,
+    direct_plan_scratch: PagingEditPlan,
+    direct_install_lock: u64,
+    boot_edit: PagingEditContext,
+    boot_commit: PagingCommitContext,
+    boot_context: ProcessBootMapContext,
+    boot_install_info: KernelMapBootInstallInfo,
+    boot_install_lock: u64,
+    mapping_owner: MappingOwnerContext,
+    build_context: ProcessAddressSpaceBuildContext,
+    build_info: KernelMapBuildInfo,
+    activation_report: ProcessActivationReport,
+}
+
+// SAFETY: every field is a C-layout record of integer fields. The BSP owns this
+// one retained workspace and does not reuse it after process-root publication.
+static mut PROCESS_KERNEL_MAP_WORKSPACE: ProcessKernelMapWorkspace =
+    unsafe { core::mem::zeroed() };
+
+struct InterruptFlagsGuard {
+    saved: u64,
+}
+
+impl InterruptFlagsGuard {
+    unsafe fn disable() -> Self {
+        let saved: u64;
+        // SAFETY: this BSP-only transaction saves and restores the caller's
+        // flags while preventing interrupt-side paging state mutation.
+        unsafe {
+            asm!("pushfq", "pop {}", "cli", out(reg) saved);
+        }
+        Self { saved }
+    }
+}
+
+impl Drop for InterruptFlagsGuard {
+    fn drop(&mut self) {
+        // SAFETY: restore the exact flags captured by disable().
+        unsafe {
+            asm!("push {}", "popfq", in(reg) self.saved);
+        }
+    }
+}
+
+fn process_map_extent_valid(address: u64, length: usize) -> bool {
+    address != 0
+        && address & 7 == 0
+        && address.checked_add(length as u64).is_some()
+}
+
+fn process_map_active_root_matches(root: u64, physical_bits: u32) -> bool {
+    if !(32..=52).contains(&physical_bits) {
+        return false;
+    }
+    let cr3: u64;
+    // SAFETY: the function is called only on the BSP at CPL0.
+    unsafe {
+        asm!("mov {}, cr3", out(reg) cr3, options(nomem, nostack, preserves_flags));
+    }
+    let mask = ((1u64 << physical_bits) - 1) & !PAGE_MASK;
+    cr3 & mask == root
+}
+
+/// Add supervisor kernel mappings to the already populated inactive process root.
+///
+/// The function leaves the live CR3 unchanged. It clones the current kernel
+/// installer contexts into a private, persistent workspace, installs the
+/// allocator direct map and boot-continuity map, independently verifies both,
+/// and publishes the build context only after all result and ledger checks pass.
+///
+/// # Safety
+/// The BSP supplies the pinned process paging records, allocator table context,
+/// active-root context and descriptor storage produced by the process mapper.
+/// Every pointer remains resident and exclusively owned for this transaction.
+#[no_mangle]
+pub unsafe extern "sysv64" fn kernel_elf64_build_process_kernel_mappings(
+    paging: u64,
+    space: u64,
+    context: u64,
+    descriptor: u64,
+    tables: u64,
+) -> u32 {
+    if !process_map_extent_valid(paging, size_of::<PagingInfo>())
+        || !process_map_extent_valid(space, size_of::<PagingSpaceInfo>())
+        || !process_map_extent_valid(context, size_of::<PagingSpaceContext>())
+        || !process_map_extent_valid(descriptor, size_of::<PagingRootDescriptor>())
+        || !process_map_extent_valid(tables, size_of::<TableAllocContext>())
+    {
+        return INPUT;
+    }
+
+    // SAFETY: this routine is serialized by the BSP process loader.
+    let _interrupts = unsafe { InterruptFlagsGuard::disable() };
+    // SAFETY: keep the x86 string-operation direction flag clear throughout the
+    // Rust transaction, matching the original assembly entry contract.
+    unsafe { asm!("cld", options(nomem, nostack)) };
+    error(0);
+
+    let process_context_address = address!(kernel_elf64_process_map_context);
+    // SAFETY: the process-map context is a pinned static record initialized
+    // immediately before the call by the process mapper.
+    let process_context = unsafe {
+        ptr::read(process_context_address as *const ProcessMapContext)
+    };
+    if !process_context.valid() || process_context.flags != (VALID | KEEP_ROOT) {
+        return INPUT;
+    }
+
+    let active_address = process_context.active_paging_info;
+    if !process_map_extent_valid(active_address, size_of::<PagingInfo>())
+        || !process_map_extent_valid(
+            process_context.direct_map_context,
+            size_of::<ResolverContext>(),
+        )
+    {
+        return INPUT;
+    }
+    // SAFETY: all input extents and the active-root pointer were checked above.
+    let (active, target, space_info, space_context, root_descriptor, resolver) = unsafe {
+        (
+            ptr::read(active_address as *const PagingInfo),
+            ptr::read(paging as *const PagingInfo),
+            ptr::read(space as *const PagingSpaceInfo),
+            ptr::read(context as *const PagingSpaceContext),
+            ptr::read(descriptor as *const PagingRootDescriptor),
+            ptr::read(process_context.direct_map_context as *const ResolverContext),
+        )
+    };
+    if active.flags & PAGING_FLAG_VALID == 0
+        || target.flags & PAGING_FLAG_VALID == 0
+        || target.reserved != 0
+        || target.root_physical & PAGE_MASK != 0
+        || target.root_physical == active.root_physical
+        || space_info.flags
+            != (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED)
+        || space_info.pcid != 0
+        || space_info.root_physical != target.root_physical
+        || space_context.flags != SPACE_CONTEXT_VALID
+        || space_context.reserved != 0
+        || space_context.target_paging_info != paging
+        || space_context.active_paging_info != active_address
+        || root_descriptor.flags != INACTIVE
+        || root_descriptor.paging_info != paging
+        || resolver.flags != 1
+        || resolver.reserved != 0
+        || resolver.plan_info == 0
+        || resolver.plan_info & 7 != 0
+    {
+        return INPUT;
+    }
+
+    // SAFETY: the checked paging-space records and their callbacks remain
+    // resident for the full inactive-root transaction.
+    if unsafe { paging_space_validate_pair(space, context) } != 0
+        || unsafe { paging_space_validate_ledger(space, context) } != 0
+    {
+        return INPUT;
+    }
+
+    let mapping_count = space_info.mapping_count;
+    let Some(mapping_bytes) = (mapping_count as u64)
+        .checked_mul(size_of::<PagingSpaceMapping>() as u64)
+    else {
+        return INPUT;
+    };
+    if mapping_count == 0
+        || mapping_count > space_info.mapping_capacity
+        || space_info.generation == 0
+        || space_info.mappings_pointer == 0
+        || space_info.mappings_pointer & 7 != 0
+        || space_info.mappings_pointer.checked_add(mapping_bytes).is_none()
+    {
+        return INPUT;
+    }
+    // SAFETY: the paging-space validator checked the ledger and the complete
+    // row extent was checked above.
+    let rows = unsafe {
+        core::slice::from_raw_parts(
+            space_info.mappings_pointer as *const PagingSpaceMapping,
+            mapping_count as usize,
+        )
+    };
+    for row in rows {
+        if row.owner_id != USER_IMAGE
+            || row.flags != MAP_FLAG_VALID
+            || row.reserved != 0
+            || row.map_flags & PAGING_MAP_FLAG_USER == 0
+            || row.map_flags & !(PAGING_MAP_FLAG_USER | PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX) != 0
+        {
+            return INPUT;
+        }
+    }
+
+    if !process_map_active_root_matches(active.root_physical, active.physical_address_bits) {
+        return INPUT;
+    }
+    let previous_mapping_count = mapping_count;
+    let previous_generation = space_info.generation;
+
+    let workspace_address = address!(PROCESS_KERNEL_MAP_WORKSPACE);
+    let workspace = workspace_address as *mut ProcessKernelMapWorkspace;
+    // SAFETY: a single BSP transaction owns this static scratch and retained
+    // workspace. Reset all nested installer records before copying templates.
+    unsafe {
+        ptr::write_bytes(
+            workspace.cast::<u8>(),
+            0,
+            size_of::<ProcessKernelMapWorkspace>(),
+        );
+    }
+
+    let direct_edit_address = unsafe { addr_of_mut!((*workspace).direct_edit) as u64 };
+    let direct_commit_address = unsafe { addr_of_mut!((*workspace).direct_commit) as u64 };
+    let direct_install_address = unsafe { addr_of_mut!((*workspace).direct_install) as u64 };
+    let direct_info_address = unsafe { addr_of_mut!((*workspace).direct_install_info) as u64 };
+    let direct_plan_address = unsafe { addr_of_mut!((*workspace).direct_plan_scratch) as u64 };
+    let direct_lock_address = unsafe { addr_of_mut!((*workspace).direct_install_lock) as u64 };
+    let boot_edit_address = unsafe { addr_of_mut!((*workspace).boot_edit) as u64 };
+    let boot_commit_address = unsafe { addr_of_mut!((*workspace).boot_commit) as u64 };
+    let boot_context_address = unsafe { addr_of_mut!((*workspace).boot_context) as u64 };
+    let boot_info_address = unsafe { addr_of_mut!((*workspace).boot_install_info) as u64 };
+    let boot_lock_address = unsafe { addr_of_mut!((*workspace).boot_install_lock) as u64 };
+    let owner_address = unsafe { addr_of_mut!((*workspace).mapping_owner) as u64 };
+    let build_context_address = unsafe { addr_of_mut!((*workspace).build_context) as u64 };
+    let build_info_address = unsafe { addr_of_mut!((*workspace).build_info) as u64 };
+    let activation_report_address = unsafe { addr_of_mut!((*workspace).activation_report) as u64 };
+
+    // Clone and retarget the direct-map installer. The original active-root
+    // installer and its lock/resolver state remain untouched.
+    let mut direct_edit = unsafe {
+        ptr::read(address!(direct_map_edit_context) as *const PagingEditContext)
+    };
+    direct_edit.target_cookie = resolver.plan_info;
+    direct_edit.paging_info = paging;
+    direct_edit.table_resolver = address!(direct_map_resolve_table);
+    direct_edit.resolver_cookie = process_context.direct_map_context;
+    unsafe { ptr::write(direct_edit_address as *mut PagingEditContext, direct_edit) };
+
+    let mut direct_commit = unsafe {
+        ptr::read(address!(direct_map_commit_context) as *const PagingCommitContext)
+    };
+    direct_commit.edit_context = direct_edit_address;
+    direct_commit.active_paging_info = active_address;
+    direct_commit.writable_alias_resolver =
+        address!(page_allocator_mapping_resolve_direct_alias_one);
+    direct_commit.writable_cookie = process_context.direct_alias_context;
+    direct_commit.serialization_lock = address!(paging_global_mutation_lock);
+    unsafe { ptr::write(direct_commit_address as *mut PagingCommitContext, direct_commit) };
+
+    let mut direct_install = unsafe {
+        ptr::read(address!(direct_map_install_context) as *const DirectMapInstallContext)
+    };
+    direct_install.target_paging_info = paging;
+    direct_install.edit_context = direct_edit_address;
+    direct_install.commit_context = direct_commit_address;
+    direct_install.table_alloc_context = tables;
+    direct_install.plan_scratch = direct_plan_address;
+    direct_install.install_info = direct_info_address;
+    direct_install.install_lock = direct_lock_address;
+    unsafe { ptr::write(direct_install_address as *mut DirectMapInstallContext, direct_install) };
+
+    // Clone and retarget the boot-continuity installer to the same root and
+    // table-allocation journal used by the direct-map transaction.
+    let mut boot_edit = unsafe {
+        ptr::read(address!(boot_map_edit_context) as *const PagingEditContext)
+    };
+    boot_edit.paging_info = paging;
+    boot_edit.table_resolver = address!(direct_map_resolve_table);
+    boot_edit.resolver_cookie = process_context.direct_map_context;
+    unsafe { ptr::write(boot_edit_address as *mut PagingEditContext, boot_edit) };
+
+    let mut boot_commit = unsafe {
+        ptr::read(address!(boot_map_commit_context) as *const PagingCommitContext)
+    };
+    boot_commit.edit_context = boot_edit_address;
+    boot_commit.active_paging_info = active_address;
+    boot_commit.writable_alias_resolver =
+        address!(page_allocator_mapping_resolve_direct_alias_one);
+    boot_commit.writable_cookie = process_context.direct_alias_context;
+    boot_commit.serialization_lock = address!(paging_global_mutation_lock);
+    unsafe { ptr::write(boot_commit_address as *mut PagingCommitContext, boot_commit) };
+
+    let mut boot_map = unsafe {
+        ptr::read(address!(boot_map_context_record) as *const ProcessBootMapContext)
+    };
+    boot_map.target_paging_info = paging;
+    boot_map.direct_map_install_info = direct_info_address;
+    boot_map.edit_context = boot_edit_address;
+    boot_map.commit_context = boot_commit_address;
+    boot_map.table_alloc_context = tables;
+    boot_map.install_info = boot_info_address;
+    boot_map.install_lock = boot_lock_address;
+    unsafe { ptr::write(boot_context_address as *mut ProcessBootMapContext, boot_map) };
+
+    let mut mapping_owner = unsafe {
+        ptr::read(address!(address_space_mapping_owner_context_record) as *const MappingOwnerContext)
+    };
+    mapping_owner.boot_map_context = boot_context_address;
+    unsafe { ptr::write(owner_address as *mut MappingOwnerContext, mapping_owner) };
+
+    let build_context = ProcessAddressSpaceBuildContext {
+        direct_map_context: direct_install_address,
+        boot_map_context: boot_context_address,
+        build_info: build_info_address,
+        flags: 1,
+        reserved: 0,
+        paging_space_info: space,
+        paging_space_context: context,
+        activation_report: activation_report_address,
+        root_set: process_context.root_set,
+        root_descriptor: descriptor,
+        mapping_owner_context: owner_address,
+    };
+    unsafe {
+        ptr::write(
+            build_context_address as *mut ProcessAddressSpaceBuildContext,
+            build_context,
+        );
+    }
+
+    // The ordered builder installs direct-map RAM, then boot-continuity
+    // identity mappings and registers the latter in the paging-space ledger.
+    let build_status = unsafe {
+        crate::address_space_build::address_space_build_inactive(build_context_address)
+    };
+    // Preserve the fields consumed by the existing serial failure diagnostics.
+    // SAFETY: the output records are retained in the workspace for the BSP.
+    let (build_snapshot, direct_snapshot) = unsafe {
+        (
+            ptr::read(build_info_address as *const KernelMapBuildInfo),
+            ptr::read(direct_info_address as *const DirectMapInstallInfo),
+        )
+    };
+    unsafe {
+        ptr::write(
+            address!(kernel_process_address_space_build_info) as *mut KernelMapBuildInfo,
+            build_snapshot,
+        );
+        ptr::write(
+            address!(kernel_process_direct_map_install_info) as *mut DirectMapInstallInfo,
+            direct_snapshot,
+        );
+    }
+    error(build_status);
+    if build_status != 0 {
+        return INPUT;
+    }
+
+    // Independently rewalk both mapping classes after the installer returns.
+    let boot_verify = unsafe {
+        crate::address_space_build::address_space_build_verify_boot_mappings(build_context_address)
+    };
+    if boot_verify != 0 {
+        error(boot_verify);
+        return INPUT;
+    }
+    let direct_verify = unsafe {
+        crate::address_space_build::address_space_build_verify_direct_mappings(build_context_address)
+    };
+    if direct_verify != 0 {
+        error(direct_verify);
+        return INPUT;
+    }
+
+    // SAFETY: the builder returned synchronously and owns the records in this
+    // workspace; the process-space ledger is still pinned by the caller.
+    let (build_info, direct_info, boot_info, final_space) = unsafe {
+        (
+            ptr::read(build_info_address as *const KernelMapBuildInfo),
+            ptr::read(direct_info_address as *const DirectMapInstallInfo),
+            ptr::read(boot_info_address as *const KernelMapBootInstallInfo),
+            ptr::read(space as *const PagingSpaceInfo),
+        )
+    };
+    if !kernel_mapping_installations_complete(
+        target.root_physical,
+        previous_mapping_count,
+        previous_generation,
+        &build_info,
+        &direct_info,
+        &boot_info,
+        &final_space,
+    ) || !process_map_active_root_matches(active.root_physical, active.physical_address_bits)
+    {
+        return INPUT;
+    }
+
+    // Publish the retained kernel-root identity and the exact context that
+    // keeps its installer/owner records resident for activation and exit.
+    let state = state_ptr();
+    unsafe {
+        (*state).kernel_root_physical = active.root_physical;
+        (*state).kernel_build_context = build_context_address;
+    }
+    error(0);
+    0
 }
 
 /// RDI = page plan, RSI = backing plan, RDX = process-map context.
