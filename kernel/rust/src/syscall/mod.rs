@@ -10,6 +10,7 @@ pub mod mempolicy;
 pub mod numa_pages;
 pub mod open;
 pub mod fd_table;
+pub mod unlink;
 pub mod fallocate;
 pub mod read_ext4;
 pub mod wait;
