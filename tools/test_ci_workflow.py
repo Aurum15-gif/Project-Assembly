@@ -2,6 +2,7 @@
 """Guard the native-validation workflow against losing critical build gates."""
 from __future__ import annotations
 
+import shlex
 import unittest
 from pathlib import Path
 
@@ -224,20 +225,21 @@ class NativeValidationWorkflowTests(unittest.TestCase):
             with self.subTest(output=output):
                 self.assertIn(f"steps.host-validation.outputs.{output}", gate)
 
-    def test_merged_branch_cleanup_uses_dedicated_cleanup_script(self) -> None:
+    def test_workflows_reference_existing_scripts(self) -> None:
         import yaml
 
-        workflow_path = ROOT / ".github" / "workflows" / "delete-merged-branches.yml"
-        workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
-        triggers = workflow[True]
-        for trigger in ("pull_request", "schedule", "workflow_dispatch"):
-            self.assertIn(trigger, triggers)
-        steps = workflow["jobs"]["delete"]["steps"]
-        self.assertTrue(any(
-            step.get("run") == "python3 .github/scripts/delete_merged_branches.py"
-            for step in steps
-        ))
-        self.assertTrue((ROOT / ".github" / "scripts" / "delete_merged_branches.py").is_file())
+        # Include conditional jobs that may never run during PR validation.
+        for path in WORKFLOW.parent.iterdir():
+            if path.suffix not in (".yml", ".yaml"):
+                continue
+            workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+            for job in workflow["jobs"].values():
+                for step in job.get("steps", []):
+                    for word in shlex.split(step.get("run", ""), comments=True):
+                        script = Path(word)
+                        if script.suffix in (".py", ".sh") and script.parts[0] in ("tools", ".github"):
+                            with self.subTest(workflow=path.name, script=word):
+                                self.assertTrue((ROOT / script).is_file(), f"Missing script: {word}")
 
     def test_workflow_does_not_target_physical_disks(self) -> None:
         forbidden = ("/dev/sd", "/dev/nvme", "mkfs.", "dd if=")
