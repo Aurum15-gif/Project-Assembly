@@ -16,7 +16,7 @@ const EXIT: u32 = 2;
 pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
     let (a, b, c) = (frame.rdi, frame.rsi, frame.rdx);
     let result = match frame.rax {
-        nr::STATX => statx::kernel_user_statx(a, b, c, d, e),
+        nr::STATX => statx::kernel_user_statx(a, b, c, frame.r10, frame.r8),
         #[cfg(not(test))]
         nr::SETUID | nr::SETGID | nr::SETREUID | nr::SETREGID
         | nr::SETRESUID | nr::SETRESGID | nr::SETFSUID | nr::SETFSGID => {
