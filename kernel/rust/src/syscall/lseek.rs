@@ -13,9 +13,12 @@ const SEEK_CUR: u32 = 1;
 const SEEK_END: u32 = 2;
 
 const FD_TYPE_MASK: u32 = 0x7f;
+// The shared description overlays the file offset with the directory node
+// and the file node with the directory cookie (include/elf64.inc).
+const EXT4_FD_POSITION_OFFSET: u64 = 0;
 const EXT4_FD_NODE_OFFSET: u64 = 24;
 const EXT4_FD_DIR_NODE_OFFSET: u64 = 0;
-const EXT4_FD_POSITION_OFFSET: u64 = 24;
+const EXT4_FD_DIR_POSITION_OFFSET: u64 = 24;
 const NODE_SIZE_OFFSET: u64 = 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -157,9 +160,11 @@ fn lseek_file_or_directory(
     offset: i64,
     whence: u32,
 ) -> i64 {
-    let (index, node_offset) = match description {
-        SeekDescription::File(index) => (index, EXT4_FD_NODE_OFFSET),
-        SeekDescription::Directory(index) => (index, EXT4_FD_DIR_NODE_OFFSET),
+    let (index, node_offset, position_offset) = match description {
+        SeekDescription::File(index) => (index, EXT4_FD_NODE_OFFSET, EXT4_FD_POSITION_OFFSET),
+        SeekDescription::Directory(index) => {
+            (index, EXT4_FD_DIR_NODE_OFFSET, EXT4_FD_DIR_POSITION_OFFSET)
+        }
     };
     let record = match descriptor_record(index) {
         Ok(record) => record,
@@ -186,7 +191,7 @@ fn lseek_file_or_directory(
     // The current EXT4_NODE ABI stores size as a 32-bit field.
     // SAFETY: size_address is inside the pinned node.
     let size = u64::from(unsafe { read_u32(size_address) });
-    let Some(position_address) = record.checked_add(EXT4_FD_POSITION_OFFSET) else {
+    let Some(position_address) = record.checked_add(position_offset) else {
         return ERRNO_EIO;
     };
     // SAFETY: this word is the shared open-description offset/cookie.
