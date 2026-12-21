@@ -123,6 +123,7 @@ EXTERN kernel_user_set_tid_address
 EXTERN kernel_user_time_read
 EXTERN kernel_user_getrandom_fill
 EXTERN kernel_user_getcpu
+EXTERN kernel_user_personality
 EXTERN kernel_user_rseq
 EXTERN kernel_user_adjtimex_read
 EXTERN kernel_user_prctl_name_get
@@ -13583,15 +13584,10 @@ kernel_user_exit_handler:
     jmp .sys_dup_einval
 
 .sys_personality:
-    ; M277: personality(persona). Any 32-bit persona is stored and the
-    ; previous one returned; 0xFFFFFFFF only queries. Starts as PER_LINUX.
-    mov eax, [rel kernel_user_personality]
+    ; Rust stores or queries the current task's 32-bit personality.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_personality
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    cmp eax, LINUX_PERSONALITY_QUERY
-    je .sys_personality_done
-    mov [rel kernel_user_personality], eax
-.sys_personality_done:
     xor eax, eax
     jmp .user_exit_return
 
@@ -18624,7 +18620,6 @@ kernel_user_mmap_next: resq 1
 alignb 16
 kernel_user_umask_xor: resd 1
 kernel_user_nice: resd 1
-kernel_user_personality: resd 1
 kernel_user_comm_set: resb 1
 kernel_user_membarrier_registered: resb 1
 kernel_user_sched_policy: resb 1
