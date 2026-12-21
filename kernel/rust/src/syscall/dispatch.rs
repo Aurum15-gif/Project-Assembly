@@ -17,7 +17,9 @@ const EXIT: u32 = 2;
 pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
     let (a, b, c) = (frame.rdi, frame.rsi, frame.rdx);
     let result = match frame.rax {
+        #[cfg(not(test))]
         nr::CHDIR => chdir::kernel_user_chdir(a),
+        #[cfg(not(test))]
         nr::FCHDIR => chdir::kernel_user_fchdir(a),
         #[cfg(not(test))]
         nr::SETUID | nr::SETGID | nr::SETREUID | nr::SETREGID
