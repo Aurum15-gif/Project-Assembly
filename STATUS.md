@@ -51,10 +51,6 @@ switch, the real-mode AP trampoline) live in Rust files as `asm!`,
 `global_asm!` or naked functions.
 
 **Already Rust:** physical page allocator initialization, transactional claims,
-The truncate and ftruncate syscall dispatch, signed-size checks, path
-resolution, write-permission checks, descriptor validation and snapshot resize
-calls are Rust. Size changes remain volatile; durable resize writeback is deferred.
-
 aligned first-fit allocation, release, owner validation, table allocation
 and rollback, process-root release, writable identity and direct-map alias
 verification, access-registry refresh, and the allocator, inactive-root and
@@ -379,6 +375,10 @@ step links against callers that are still NASM):
 
 Large files are ported in pieces, one coherent group of functions per pull
 request. Remove a row when its file is deleted.
+
+The truncate and ftruncate syscall dispatch, signed-size checks, path
+resolution, write-permission checks, descriptor validation and snapshot resize
+calls are Rust. Size changes remain volatile; durable resize writeback is deferred.
 
 ## Still to build, in order
 
