@@ -346,6 +346,19 @@ mod tests {
     }
 
     #[test]
+    fn accepts_the_full_iovec_count_limit_with_empty_buffers() {
+        let local = [IoVec::default(); MAX_IOV];
+        let remote = [IoVec::default(); MAX_IOV];
+        let f = frame(nr::PROCESS_VM_READV, 1, &local, &remote);
+        let readable = [
+            region(local.as_ptr() as u64, core::mem::size_of_val(&local)),
+            region(remote.as_ptr() as u64, core::mem::size_of_val(&remote)),
+        ];
+        let mut scratch = Workspace::new();
+        assert_eq!(invoke(&f, &mut scratch, &readable, &[]), 0);
+    }
+
+    #[test]
     fn process_vm_readv_copies_across_iovec_boundaries() {
         let mut first = [0u8; 2];
         let mut second = [0u8; 5];
@@ -393,6 +406,7 @@ mod tests {
     #[test]
     fn returns_the_shorter_stream_and_supports_overlapping_self_copy() {
         let mut data = *b"abcdef";
+        // SAFETY: offset one is within the six-byte source/destination buffer.
         let local = [iovec(unsafe { data.as_mut_ptr().add(1) }, 3)];
         let remote = [iovec(data.as_mut_ptr(), 5)];
         let f = frame(nr::PROCESS_VM_READV, 1, &local, &remote);
@@ -422,6 +436,19 @@ mod tests {
         let mut scratch = Workspace::new();
         assert_eq!(invoke(&f, &mut scratch, &readable, &[]), EFAULT);
         assert_eq!(&destination, &[0; 4]);
+
+        let source = *b"data";
+        let mut remote_destination = [0u8; 4];
+        let local_write = [iovec(source.as_ptr() as *mut u8, 4)];
+        let remote_write = [iovec(remote_destination.as_mut_ptr(), 4)];
+        let write_frame = frame(nr::PROCESS_VM_WRITEV, 1, &local_write, &remote_write);
+        let write_readable = [
+            region(local_write.as_ptr() as u64, core::mem::size_of_val(&local_write)),
+            region(remote_write.as_ptr() as u64, core::mem::size_of_val(&remote_write)),
+            region(source.as_ptr() as u64, 4),
+        ];
+        assert_eq!(invoke(&write_frame, &mut scratch, &write_readable, &[]), EFAULT);
+        assert_eq!(&remote_destination, &[0; 4]);
 
         let wrapping = [IoVec { base: u64::MAX - 2, length: 8 }];
         let local_source = [iovec(destination.as_mut_ptr(), 4)];
