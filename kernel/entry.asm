@@ -122,6 +122,8 @@ EXTERN kernel_user_set_utsname
 EXTERN kernel_user_signal_handler
 EXTERN kernel_user_ioctl_readonly
 EXTERN kernel_user_poll
+EXTERN kernel_user_eventfd_read
+EXTERN kernel_user_eventfd_write
 EXTERN ext4_node_permission
 EXTERN ext4_mutation_permission
 EXTERN time_calibrate_tsc
@@ -14774,57 +14776,20 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_read_eventfd:
-    ; M288: read takes the whole counter (1 with EFD_SEMAPHORE) as 8
-    ; bytes; a zero counter would block forever (one thread): -EAGAIN.
-    and eax, LINUX_FD_PIPE_INDEX_MASK
-    shl eax, 4                          ; LINUX_EVENTFD_SIZE
-    lea r13, [rel kernel_user_eventfds]
-    add r13, rax
-    cmp qword [rbx + IRQ_FRAME_RDX_OFFSET], 8
-    jb .sys_dup_einval
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov esi, 8
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rax, [r13 + LINUX_EVENTFD_COUNTER_OFFSET]
-    test rax, rax
-    jz .sys_pipe_eagain
-    test byte [r13 + LINUX_EVENTFD_FLAGS_OFFSET], LINUX_EVENTFD_SEMAPHORE_FLAG
-    jz .sys_read_eventfd_take
-    mov eax, 1
-.sys_read_eventfd_take:
-    sub [r13 + LINUX_EVENTFD_COUNTER_OFFSET], rax
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov [rdi], rax
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], 8
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rdx, [rbx + IRQ_FRAME_RDX_OFFSET]
+    call kernel_user_eventfd_read
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
 
 .sys_write_eventfd:
-    ; M288: write adds an 8-byte value (all ones is -EINVAL); a sum above
-    ; 0xFFFFFFFFFFFFFFFE would block forever: -EAGAIN.
-    and eax, LINUX_FD_PIPE_INDEX_MASK
-    shl eax, 4                          ; LINUX_EVENTFD_SIZE
-    lea r13, [rel kernel_user_eventfds]
-    add r13, rax
-    cmp qword [rbx + IRQ_FRAME_RDX_OFFSET], 8
-    jb .sys_dup_einval
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov esi, 8
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rax, [rdi]
-    cmp rax, -1
-    je .sys_dup_einval
-    mov rdx, -2
-    sub rdx, [r13 + LINUX_EVENTFD_COUNTER_OFFSET]
-    cmp rax, rdx
-    ja .sys_pipe_eagain
-    add [r13 + LINUX_EVENTFD_COUNTER_OFFSET], rax
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], 8
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rdx, [rbx + IRQ_FRAME_RDX_OFFSET]
+    call kernel_user_eventfd_write
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
 

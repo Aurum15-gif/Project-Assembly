@@ -255,9 +255,9 @@ writes including Force Unit Access, ext4 block-to-LBA conversion and cache
 invalidation are Rust.
 
 The zero-default Linux descriptor table, including state decoding, stores,
-lowest-free descriptor selection, eventfd/eventfd2 resource creation, the close
-syscall and reference-counted pipe, eventfd and ext4 resource acquisition and
-release, are Rust.
+lowest-free descriptor selection, eventfd/eventfd2 creation and read/write
+operations, the close syscall and reference-counted pipe, eventfd and ext4
+resource acquisition and release, are Rust.
 
 Rust implements Linux dup, dup2 and dup3 and the fcntl F_DUPFD, F_DUPFD_CLOEXEC, F_GETFD, F_SETFD, F_GETFL and F_SETFL commands. Descriptor type bits, close-on-exec state, shared-resource reference counts and per-description status flags are preserved.
 
