@@ -2,6 +2,8 @@
 
 pub const CLOSE: u64 = 3;
 pub const MPROTECT: u64 = 10;
+pub const MMAP: u64 = 9;
+pub const MUNMAP: u64 = 11;
 pub const RT_SIGACTION: u64 = 13;
 pub const RT_SIGPROCMASK: u64 = 14;
 pub const SCHED_YIELD: u64 = 24;

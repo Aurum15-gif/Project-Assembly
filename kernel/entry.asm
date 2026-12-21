@@ -63,8 +63,6 @@ EXTERN kernel_elf64_build_plan
 EXTERN kernel_elf64_test_dynamic_plan
 EXTERN kernel_elf64_copy_interpreter_path
 EXTERN kernel_user_brk
-EXTERN kernel_user_mmap
-EXTERN kernel_user_munmap
 EXTERN kernel_user_memory_policy
 EXTERN kernel_user_move_pages
 EXTERN kernel_user_migrate_pages
@@ -10347,10 +10345,6 @@ kernel_user_exit_handler:
     je .sys_writev
     cmp rax, LINUX_SYS_IOCTL
     je .sys_ioctl
-    cmp rax, LINUX_SYS_MMAP
-    je .sys_mmap
-    cmp rax, LINUX_SYS_MUNMAP
-    je .sys_munmap
     cmp rax, LINUX_SYS_MKNOD
     je .sys_mknod
     cmp rax, LINUX_SYS_MKNODAT
@@ -10777,24 +10771,6 @@ kernel_user_exit_handler:
     mov rcx, [rel kernel_user_heap_limit]
     call kernel_user_brk
     mov [rel kernel_user_current_break], rax
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_mmap:
-    mov rdi, rbx
-    mov rsi, [rel kernel_user_mmap_base]
-    mov rdx, [rel kernel_user_mmap_limit]
-    lea rcx, [rel kernel_user_mmap_next]
-    call kernel_user_mmap
-    jmp .sys_mapping_result
-.sys_munmap:
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rdx, [rel kernel_user_mmap_base]
-    mov rcx, [rel kernel_user_mmap_limit]
-    call kernel_user_munmap
-.sys_mapping_result:
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return

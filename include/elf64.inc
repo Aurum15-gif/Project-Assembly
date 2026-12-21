@@ -497,8 +497,6 @@ endstruc
 %define LINUX_EAGAIN           11
 %define RDRAND_RETRY_LIMIT     10
 %define FIXTURE_RANDOM_BYTES   16
-%define LINUX_SYS_MMAP         9
-%define LINUX_SYS_MUNMAP       11
 %define LINUX_ENOMEM           12
 %define LINUX_SYS_IOCTL        16
 %define LINUX_SYS_WRITEV       20

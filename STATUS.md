@@ -212,8 +212,9 @@ Rust dispatches flock to the descriptor validation and shared/exclusive/unlock
 operation handler, including nonblocking variants; the one-task model grants
 supported locks immediately.
 
-Rust allocates and zeroes whole pages for private anonymous `mmap` in the
-pre-mapped RW+NX arena. `munmap` validates ranges without reclaiming space.
+Rust dispatches `mmap` and `munmap`, allocates and zeroes whole pages for
+private anonymous mappings in the pre-mapped RW+NX arena, and validates
+unmap ranges without reclaiming space.
 
 The `brk` heap bounds checks and zero-filling of newly exposed bytes are Rust.
 
