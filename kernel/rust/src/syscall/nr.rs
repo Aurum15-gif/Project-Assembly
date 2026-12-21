@@ -26,6 +26,7 @@ pub const FADVISE64: u64 = 221;
 pub const UMASK: u64 = 95;
 pub const KILL: u64 = 62;
 pub const FCNTL: u64 = 72;
+pub const FLOCK: u64 = 73;
 pub const GETRUSAGE: u64 = 98;
 pub const GETUID: u64 = 102;
 pub const GETGID: u64 = 104;

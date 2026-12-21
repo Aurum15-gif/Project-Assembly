@@ -100,7 +100,6 @@ EXTERN kernel_init_parse_script
 EXTERN kernel_random_qword
 EXTERN kernel_user_fd_state
 EXTERN kernel_user_reboot
-EXTERN kernel_user_flock
 EXTERN kernel_user_fsync_validate
 EXTERN kernel_user_syncfs_validate
 EXTERN kernel_user_process_reset
@@ -10775,8 +10774,6 @@ kernel_user_exit_handler:
     je .sys_snapshot_sync
     cmp rax, LINUX_SYS_SYNCFS
     je .sys_syncfs
-    cmp rax, LINUX_SYS_FLOCK
-    je .sys_flock
     cmp rax, LINUX_SYS_FTRUNCATE
     je .sys_ftruncate
     cmp rax, LINUX_SYS_CAPGET
@@ -12385,14 +12382,6 @@ kernel_user_exit_handler:
     call ext4_snapshot_sync
     jmp .sys_open_error
 
-.sys_flock:
-    ; Rust validates the open descriptor and LOCK_* operation bits.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    call kernel_user_flock
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
 .sys_statx:
     ; M271: statx(dirfd, path, flags, mask, buf). Same path rules as
     ; newfstatat (M270); fds 0-2 report the terminal with the basic stats.
