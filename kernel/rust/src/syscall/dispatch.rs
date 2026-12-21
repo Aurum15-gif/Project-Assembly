@@ -1,6 +1,7 @@
 //! Linux x86-64 syscall routing on the validated, normalized interrupt frame.
 
 use super::{
+    module_control,
     fd_close, clock_entry, fd_cloexec, fd_dup, fd_table, flock, ioctl_readonly, futex, getcpu, wait, getrusage, itimer, memory_control as memory, nr, personality, priority, robust_list, rseq,
     sched_getaffinity, sched_policy_query, sched_policy_state, sched_policy_update, sched_priority_range, sched_rr_interval, sched_setaffinity,
     set_tid_address, task_identity as task, credentials, fadvise, getrandom, groups, reboot, rlimit, sleep, sysinfo, umask, user_ids, utsname, IrqFrame,
@@ -16,6 +17,12 @@ const EXIT: u32 = 2;
 pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
     let (a, b, c) = (frame.rdi, frame.rsi, frame.rdx);
     let result = match frame.rax {
+        #[cfg(not(test))]
+        nr::INIT_MODULE => module_control::kernel_user_init_module(a, b, c),
+        #[cfg(not(test))]
+        nr::FINIT_MODULE => module_control::kernel_user_finit_module(a, b, c),
+        #[cfg(not(test))]
+        nr::DELETE_MODULE => module_control::kernel_user_delete_module(a, b),
         nr::SETHOSTNAME | nr::SETDOMAINNAME => utsname::set_utsname_dispatch(frame),
         #[cfg(not(test))]
         nr::REBOOT => reboot::read_from_frame(frame),

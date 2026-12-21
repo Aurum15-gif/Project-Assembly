@@ -9178,12 +9178,6 @@ kernel_user_exit_handler:
     je .sys_mknod
     cmp rax, LINUX_SYS_MKNODAT
     je .sys_mknodat
-    cmp rax, LINUX_SYS_INIT_MODULE
-    je .sys_init_module
-    cmp rax, LINUX_SYS_FINIT_MODULE
-    je .sys_finit_module
-    cmp rax, LINUX_SYS_DELETE_MODULE
-    je .sys_delete_module
     cmp rax, LINUX_SYS_SYNC_FILE_RANGE
     je .sys_sync_file_range
     cmp rax, LINUX_SYS_FALLOCATE
@@ -9564,52 +9558,6 @@ kernel_user_exit_handler:
 .sys_mknod_ok:
     jmp rcx
 
-
-.sys_init_module:
-    ; M323: init_module(image, len, args): there is no module loader, so a
-    ; readable image of at least an ELF header is still -ENOEXEC.
-    ; M323: module calls need CAP_SYS_MODULE.
-    call kernel_user_caps_load
-    bt rax, LINUX_CAP_SYS_MODULE
-    jnc .sys_getrlimit_eperm
-    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    cmp rsi, 64
-    jb .sys_module_enoexec
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
-.sys_module_enoexec:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOEXEC
-    xor eax, eax
-    jmp .user_exit_return
-.sys_finit_module:
-    ; M323: finit_module(fd, args, flags): flags beyond 7 -EINVAL, a
-    ; closed fd -EBADF; no open fd is a regular file, so -EINVAL.
-    ; M323: module calls need CAP_SYS_MODULE.
-    call kernel_user_caps_load
-    bt rax, LINUX_CAP_SYS_MODULE
-    jnc .sys_getrlimit_eperm
-    test dword [rbx + IRQ_FRAME_RDX_OFFSET], ~7
-    jnz .sys_dup_einval
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_fd_state
-    test eax, eax
-    jz .sys_ret_ebadf
-    jmp .sys_dup_einval
-.sys_delete_module:
-    ; M323: delete_module(name, flags): the name must be readable; no
-    ; module is loaded, so -ENOENT.
-    ; M323: module calls need CAP_SYS_MODULE.
-    call kernel_user_caps_load
-    bt rax, LINUX_CAP_SYS_MODULE
-    jnc .sys_getrlimit_eperm
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov esi, 1
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
-    jmp .sys_ret_enoent
 
 .sys_sync_file_range:
     mov rdi, rbx

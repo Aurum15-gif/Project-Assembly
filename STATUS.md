@@ -194,6 +194,8 @@ current times and ctime, and tracks changes for writeback when supported.
 
 The user capability snapshot loader (effective, permitted and inheritable sets) is Rust.
 
+The Rust syscall dispatcher validates `init_module`, `finit_module` and `delete_module` privileges and arguments; loading actual kernel modules remains unavailable.
+
 Rust handles open(2), openat(2) and creat(2), including ext4 path and symlink resolution, file and directory permission checks, creation/truncation order, separate directory/file descriptions, and close-on-exec descriptors.
 Rust implements fallocate(2) mode-zero allocation for writable regular files, materializing original rows and extending the bounded volatile snapshot without shrinking existing files.
 
