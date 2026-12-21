@@ -11777,5 +11777,82 @@ class RustGroupsSyscallTests(unittest.TestCase):
         self.assertEqual(self.copy_groups(None, None, 0), 0)
 
 
+class RustPrctlNameTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.get_name = cls.library.kernel_user_prctl_name_get
+        cls.get_name.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p
+        ]
+        cls.get_name.restype = ctypes.c_int64
+        cls.set_name = cls.library.kernel_user_prctl_name_set
+        cls.set_name.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+        cls.set_name.restype = ctypes.c_int64
+
+    def test_get_name_uses_the_initial_default_record(self):
+        output = (ctypes.c_ubyte * 16)(*([0xA5] * 16))
+        current = (ctypes.c_ubyte * 16)(*([0xCC] * 16))
+        flag = ctypes.c_ubyte(0)
+        default = (ctypes.c_ubyte * 16).from_buffer_copy(b"init" + bytes(12))
+        self.assertEqual(
+            self.get_name(
+                ctypes.cast(output, ctypes.c_void_p),
+                ctypes.cast(current, ctypes.c_void_p),
+                ctypes.byref(flag),
+                ctypes.cast(default, ctypes.c_void_p),
+            ),
+            0,
+        )
+        self.assertEqual(bytes(output), b"init" + bytes(12))
+
+    def test_set_name_stops_at_nul_and_get_name_returns_padded_record(self):
+        source = (ctypes.c_ubyte * 16).from_buffer_copy(b"ab\\x00c" + bytes(12))
+        current = (ctypes.c_ubyte * 16)(*([0xA5] * 16))
+        flag = ctypes.c_ubyte(0)
+        self.assertEqual(
+            self.set_name(
+                ctypes.cast(source, ctypes.c_void_p),
+                ctypes.cast(current, ctypes.c_void_p),
+                ctypes.byref(flag),
+            ),
+            0,
+        )
+        self.assertEqual(flag.value, 1)
+        self.assertEqual(bytes(current), b"ab" + bytes(14))
+        output = (ctypes.c_ubyte * 16)()
+        default = (ctypes.c_ubyte * 16).from_buffer_copy(b"init" + bytes(12))
+        self.assertEqual(
+            self.get_name(
+                ctypes.cast(output, ctypes.c_void_p),
+                ctypes.cast(current, ctypes.c_void_p),
+                ctypes.byref(flag),
+                ctypes.cast(default, ctypes.c_void_p),
+            ),
+            0,
+        )
+        self.assertEqual(bytes(output), bytes(current))
+
+    def test_set_name_truncates_to_fifteen_bytes(self):
+        source = (ctypes.c_ubyte * 16).from_buffer_copy(b"abcdefghijklmnop")
+        current = (ctypes.c_ubyte * 16)()
+        flag = ctypes.c_ubyte(0)
+        self.assertEqual(
+            self.set_name(
+                ctypes.cast(source, ctypes.c_void_p),
+                ctypes.cast(current, ctypes.c_void_p),
+                ctypes.byref(flag),
+            ),
+            0,
+        )
+        self.assertEqual(bytes(current), b"abcdefghijklmno\\x00")
+
+    def test_name_helpers_reject_null_pointers(self):
+        self.assertEqual(self.get_name(None, None, None, None), -14)
+        self.assertEqual(self.set_name(None, None, None), -14)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

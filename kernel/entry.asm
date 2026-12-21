@@ -110,6 +110,8 @@ EXTERN kernel_user_ioprio_syscall
 EXTERN kernel_user_sched_rr_interval_validate
 EXTERN kernel_user_task_identity_read
 EXTERN kernel_user_time_read
+EXTERN kernel_user_prctl_name_get
+EXTERN kernel_user_prctl_name_set
 EXTERN kernel_user_groups_copy
 EXTERN kernel_user_groups_replace
 EXTERN kernel_user_utsname_write
@@ -17257,8 +17259,7 @@ kernel_user_exit_handler:
     jmp .sys_ret_zero
 
 .sys_prctl:
-    ; M266: prctl(PR_SET_NAME / PR_GET_NAME, name). The task name is 16
-    ; bytes: at most 15 characters, NUL-padded. Other options: -EINVAL.
+    ; PR_SET_NAME stores up to 15 characters; PR_GET_NAME returns 16 bytes.
     mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
     cmp rax, LINUX_PR_SET_NAME
     je .sys_prctl_set_name
@@ -17303,14 +17304,13 @@ kernel_user_exit_handler:
     jz .sys_misc_efault
     mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
     lea rsi, [rel kernel_user_comm]
-    lea rax, [rel kernel_user_comm_default]
-    cmp byte [rel kernel_user_comm_set], 0
-    cmove rsi, rax                      ; BSS starts zeroed: default "init"
-    mov rax, [rsi]
-    mov [rdi], rax
-    mov rax, [rsi + 8]
-    mov [rdi + 8], rax
-    jmp .sys_ret_zero
+    lea rdx, [rel kernel_user_comm_set]
+    lea rcx, [rel kernel_user_comm_default]
+    call kernel_user_prctl_name_get
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
+
 .sys_prctl_set_pdeathsig:
     ; M282: the prctl options browser sandboxes use. PDEATHSIG is stored
     ; (the parent never dies first: the process is init), DUMPABLE starts
@@ -17439,27 +17439,14 @@ kernel_user_exit_handler:
     call kernel_user_range_readable
     test eax, eax
     jz .sys_misc_efault
-    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    lea rdi, [rel kernel_user_comm]
-    xor ecx, ecx
-    xor edx, edx                        ; becomes 0xFF once a NUL is seen
-.sys_prctl_copy:
-    movzx eax, byte [rsi + rcx]
-    test eax, eax
-    jnz .sys_prctl_char
-    mov edx, 0xFF
-.sys_prctl_char:
-    test edx, edx
-    jz .sys_prctl_store
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    lea rsi, [rel kernel_user_comm]
+    lea rdx, [rel kernel_user_comm_set]
+    call kernel_user_prctl_name_set
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
-.sys_prctl_store:
-    mov [rdi + rcx], al
-    inc ecx
-    cmp ecx, LINUX_TASK_COMM_LEN - 1
-    jb .sys_prctl_copy
-    mov byte [rdi + LINUX_TASK_COMM_LEN - 1], 0
-    mov byte [rel kernel_user_comm_set], 1
-    jmp .sys_ret_zero
+    jmp .user_exit_return
+
 
 .sys_sched_prio_range:
     ; M265: sched_get_priority_max/min(policy). SCHED_OTHER, BATCH and IDLE
