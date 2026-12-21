@@ -1,14 +1,14 @@
 //! BSP-only `kernel_run_init` orchestration.
 
 use super::{failure_status, packed_result, relocation_failure_status, script_argv};
-use super::plan::{
+use crate::elf64::plan::{
     BackingContext, BackingPlan, LoadPlan, ProcessLayout, ET_DYN, ET_EXEC,
     BACKING_PLAN_FLAG_VALID, STATUS_INVALID, STATUS_UNSUPPORTED,
 };
-use super::materialize::{BackingSource, BackingSourceTable, SOURCE_TABLE_VALID};
-use super::page_plan::PagePlan;
-use super::linux_stack::ExecArgs;
-use super::process_map::{ProcessMapContext, ProcessState};
+use crate::elf64::materialize::{BackingSource, BackingSourceTable, SOURCE_TABLE_VALID};
+use crate::elf64::page_plan::PagePlan;
+use crate::elf64::linux_stack::ExecArgs;
+use crate::elf64::process_map::{ProcessMapContext, ProcessState};
 use crate::cpu_info::CpuInfo;
 use crate::mm::direct_map_install::PageAllocatorInfo;
 use crate::mm::records::PagingSpaceInfo;

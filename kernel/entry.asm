@@ -15357,11 +15357,16 @@ alignb 8
 kernel_user_termios: resb LINUX_TERMIOS_SIZE
 ; M470: the running process's address-space layout, set before it is entered.
 alignb 8
-kernel_user_heap_base: resq 1
-kernel_user_heap_limit: resq 1
-kernel_user_mmap_base: resq 1
-kernel_user_mmap_limit: resq 1
-kernel_user_stack_bytes: resq 1
+kernel_user_heap_base:
+    resq 1
+kernel_user_heap_limit:
+    resq 1
+kernel_user_mmap_base:
+    resq 1
+kernel_user_mmap_limit:
+    resq 1
+kernel_user_stack_bytes:
+    resq 1
 kernel_user_image_segments:
     resd 1 ; leading plan segments from the executable
 ; Per-process BSS state uses zero to encode Linux defaults. Rust clears
@@ -15418,7 +15423,8 @@ kernel_user_cap_inheritable:
 alignb 16
 ; /init's argv, envp, layout and Linux entry-stack inputs.
 alignb 8
-kernel_init_argv: resq 3        ; interpreter, argument, "/init"
+kernel_init_argv:
+    resq 3        ; interpreter, argument, "/init"
 global kernel_init_interp_name
 kernel_init_interp_name:
     resq 1
@@ -15428,10 +15434,13 @@ kernel_init_interp_arg:
 global kernel_init_script
 kernel_init_script:
     resb LINUX_BINPRM_BUF_SIZE
-kernel_init_envp: resq 3
-kernel_init_layout: resb ELF64_PROCESS_LAYOUT_size
+kernel_init_envp:
+    resq 3
+kernel_init_layout:
+    resb ELF64_PROCESS_LAYOUT_size
 alignb 8
-kernel_init_exec_args: resb ELF64_EXEC_ARGS_size
+kernel_init_exec_args:
+    resb ELF64_EXEC_ARGS_size
 
 alignb 16
 paging_info_record:

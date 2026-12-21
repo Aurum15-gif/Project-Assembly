@@ -51,7 +51,7 @@ mod tests {
 
     #[test]
     fn packed_result_preserves_both_return_values() {
-        assert_eq!(packed_result(0, 0x2a), 0x2a00_0000_0000);
+        assert_eq!(packed_result(0, 0x2a), 0x0000_002a_0000_0000);
         assert_eq!(packed_result(0x48f, 0), 0x48f);
         assert_eq!(packed_result(1, 0x1234), 0x1234_0000_0001);
     }
