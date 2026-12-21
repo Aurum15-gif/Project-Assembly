@@ -237,6 +237,9 @@ quantum remains a current-task result.
 The rt_sigpending output-set clearing is Rust; the one-task model has no
 pending signals.
 
+The rt_sigaction disposition table and rt_sigprocmask blocked-signal mask,
+including unblockable-signal filtering, are Rust; signal delivery remains future work.
+
 The sched_getaffinity PID/length validation, writable mask check and CPU-0
 mask output are Rust.
 
@@ -272,7 +275,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 19,902 |
+| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 19,817 |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 

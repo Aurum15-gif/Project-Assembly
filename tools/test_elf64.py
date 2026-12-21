@@ -12164,5 +12164,123 @@ class RustSleepSyscallTests(unittest.TestCase):
         self.assertEqual(self.nanosleep(pointer, 0), -22)
 
 
+class RustSignalActionMaskTests(unittest.TestCase):
+    class SigAction(ctypes.Structure):
+        _fields_ = [
+            ("handler", ctypes.c_uint64),
+            ("flags", ctypes.c_uint64),
+            ("restorer", ctypes.c_uint64),
+            ("mask", ctypes.c_uint64),
+        ]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.reset = cls.library.kernel_user_signal_state_reset
+        cls.reset.argtypes = []
+        cls.reset.restype = None
+        cls.rt_sigaction = cls.library.kernel_user_rt_sigaction_host
+        cls.rt_sigaction.argtypes = [ctypes.c_uint64] * 4
+        cls.rt_sigaction.restype = ctypes.c_int64
+        cls.rt_sigprocmask = cls.library.kernel_user_rt_sigprocmask_host
+        cls.rt_sigprocmask.argtypes = [ctypes.c_uint64] * 4
+        cls.rt_sigprocmask.restype = ctypes.c_int64
+        cls.signal_handler = cls.library.kernel_user_signal_handler
+        cls.signal_handler.argtypes = [ctypes.c_uint64]
+        cls.signal_handler.restype = ctypes.c_uint64
+
+    def setUp(self):
+        self.reset()
+
+    def test_sigaction_installs_and_reads_back_the_complete_record(self):
+        requested = self.SigAction(0x401000, 0x04000000, 0x402000, 0x12345678)
+        previous = self.SigAction(1, 1, 1, 1)
+        self.assertEqual(
+            self.rt_sigaction(2, ctypes.addressof(requested),
+                              ctypes.addressof(previous), 8), 0
+        )
+        self.assertEqual(
+            (previous.handler, previous.flags, previous.restorer, previous.mask),
+            (0, 0, 0, 0),
+        )
+        self.assertEqual(self.signal_handler(2), requested.handler)
+
+        observed = self.SigAction()
+        self.assertEqual(self.rt_sigaction(2, 0, ctypes.addressof(observed), 8), 0)
+        self.assertEqual(
+            (observed.handler, observed.flags, observed.restorer, observed.mask),
+            (requested.handler, requested.flags, requested.restorer, requested.mask),
+        )
+
+    def test_sigaction_snapshots_input_when_input_and_output_alias(self):
+        shared = self.SigAction(0x123456789ABCDEF0, 0x55, 0xFEDCBA9876543210, 0xAA)
+        pointer = ctypes.addressof(shared)
+        self.assertEqual(self.rt_sigaction(13, pointer, pointer, 8), 0)
+        self.assertEqual(
+            (shared.handler, shared.flags, shared.restorer, shared.mask), (0, 0, 0, 0)
+        )
+        self.assertEqual(self.signal_handler(13), 0x123456789ABCDEF0)
+
+    def test_sigaction_rejects_invalid_signals_sizes_and_unmodifiable_actions(self):
+        requested = self.SigAction(0x401000, 0, 0, 0)
+        pointer = ctypes.addressof(requested)
+        for signum in (0, 65, 1 << 32, (1 << 64) - 1):
+            with self.subTest(signum=signum):
+                self.assertEqual(self.rt_sigaction(signum, 0, 0, 8), -22)
+        self.assertEqual(self.rt_sigaction(2, 0, 0, 4), -22)
+        self.assertEqual(self.rt_sigaction(9, pointer, 0, 8), -22)
+        self.assertEqual(self.rt_sigaction(19, pointer, 0, 8), -22)
+        old = self.SigAction()
+        self.assertEqual(self.rt_sigaction(9, 0, ctypes.addressof(old), 8), 0)
+
+    def test_sigprocmask_blocks_unblocks_and_filters_sigkill_and_sigstop(self):
+        requested = ctypes.c_uint64((1 << 1) | (1 << 8) | (1 << 18))
+        previous = ctypes.c_uint64(0xFFFFFFFFFFFFFFFF)
+        self.assertEqual(
+            self.rt_sigprocmask(2, ctypes.addressof(requested),
+                                ctypes.addressof(previous), 8), 0
+        )
+        self.assertEqual(previous.value, 0)
+
+        current = ctypes.c_uint64()
+        # A NULL set queries the old mask; the how argument is then ignored.
+        self.assertEqual(self.rt_sigprocmask(99, 0, ctypes.addressof(current), 8), 0)
+        self.assertEqual(current.value, 1 << 1)
+
+        block = ctypes.c_uint64(1 << 3)
+        previous = ctypes.c_uint64()
+        self.assertEqual(
+            self.rt_sigprocmask(0, ctypes.addressof(block),
+                                ctypes.addressof(previous), 8), 0
+        )
+        self.assertEqual(previous.value, 1 << 1)
+
+        unblock = ctypes.c_uint64(1 << 1)
+        self.assertEqual(self.rt_sigprocmask(1, ctypes.addressof(unblock), 0, 8), 0)
+        self.assertEqual(
+            self.rt_sigprocmask(99, 0, ctypes.addressof(current), 8), 0
+        )
+        self.assertEqual(current.value, 1 << 3)
+
+    def test_sigprocmask_snapshots_aliased_set_before_old_mask_copyout(self):
+        initial = ctypes.c_uint64(1 << 2)
+        self.assertEqual(self.rt_sigprocmask(2, ctypes.addressof(initial), 0, 8), 0)
+        shared = ctypes.c_uint64(1 << 7)
+        pointer = ctypes.addressof(shared)
+        self.assertEqual(self.rt_sigprocmask(2, pointer, pointer, 8), 0)
+        self.assertEqual(shared.value, 1 << 2)
+        current = ctypes.c_uint64()
+        self.assertEqual(self.rt_sigprocmask(99, 0, ctypes.addressof(current), 8), 0)
+        self.assertEqual(current.value, 1 << 7)
+
+    def test_sigprocmask_rejects_bad_size_and_how_only_when_set_is_present(self):
+        requested = ctypes.c_uint64(1)
+        self.assertEqual(self.rt_sigprocmask(0, ctypes.addressof(requested), 0, 4), -22)
+        self.assertEqual(self.rt_sigprocmask(3, ctypes.addressof(requested), 0, 8), -22)
+        self.assertEqual(self.rt_sigprocmask(99, 0, 0, 8), 0)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
