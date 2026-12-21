@@ -54,6 +54,8 @@ pub mod getcpu;
 pub mod sched_getaffinity;
 #[path = "../../src/syscall/sched_policy_update.rs"]
 pub mod sched_policy_update;
+#[path = "../../src/syscall/sched_priority_range.rs"]
+pub mod sched_priority_range;
 #[path = "../../src/syscall/membarrier.rs"]
 pub mod membarrier;
 #[path = "../../src/syscall/umask.rs"]

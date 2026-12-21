@@ -11933,5 +11933,36 @@ class RustGetrandomSyscallTests(unittest.TestCase):
         self.assertNotEqual(bytes(storage)[:4096], bytes([0xA5]) * 4096)
 
 
+class RustSchedPriorityRangeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.priority_range = cls.library.kernel_user_sched_priority_range
+        cls.priority_range.argtypes = [ctypes.c_uint64, ctypes.c_uint64]
+        cls.priority_range.restype = ctypes.c_int64
+
+    def test_non_realtime_policies_have_zero_priority_bounds(self):
+        for operation in (146, 147):
+            for policy in (0, 3, 5):
+                with self.subTest(operation=operation, policy=policy):
+                    self.assertEqual(self.priority_range(operation, policy), 0)
+
+    def test_fifo_and_round_robin_priority_bounds(self):
+        for policy in (1, 2):
+            with self.subTest(policy=policy):
+                self.assertEqual(self.priority_range(147, policy), 1)
+                self.assertEqual(self.priority_range(146, policy), 99)
+
+    def test_rejects_unsupported_policies_without_truncating(self):
+        for policy in (4, 6, 7, 1 << 32, (1 << 64) - 1):
+            with self.subTest(policy=policy):
+                self.assertEqual(self.priority_range(146, policy), -22)
+
+    def test_rejects_unknown_operation(self):
+        self.assertEqual(self.priority_range(999, 0), -22)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
