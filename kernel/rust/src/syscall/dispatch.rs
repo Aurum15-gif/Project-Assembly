@@ -79,6 +79,7 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::MINCORE => super::mincore::kernel_user_mincore(a, b, c),
         nr::MEMBARRIER => super::membarrier::membarrier(a as u32, b as u32),
 
+        nr::PROCESS_VM_READV | nr::PROCESS_VM_WRITEV => super::process_vm::kernel_user_process_vm(frame),
         nr::GETPID => task::current(task::PID_OFFSET, 0),
         nr::GETTID => task::current(task::TID_OFFSET, 0),
         nr::GETPPID => task::current(task::PPID_OFFSET, 0),

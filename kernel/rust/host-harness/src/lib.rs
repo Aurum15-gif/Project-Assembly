@@ -56,6 +56,8 @@ pub mod reboot;
 pub mod mincore;
 #[path = "../../src/syscall/memory_control.rs"]
 pub mod memory_control;
+#[path = "../../src/syscall/process_vm.rs"]
+pub mod process_vm;
 #[path = "../../src/syscall/process_reset.rs"]
 pub mod process_reset;
 #[path = "../../src/syscall/task_identity.rs"]

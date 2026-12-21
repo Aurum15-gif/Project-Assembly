@@ -192,6 +192,14 @@ resource usage, interval timer queries, personality and thread registration
 and futex calls. Rust owns the initial task identity and enforces the PID
 and session leader rules for getpgid, getsid, setpgid and setsid.
 
+Rust implements `process_vm_readv` and `process_vm_writev` within the
+single initial task. It imports both iovec arrays before copying, checks the
+correct read/write permissions for every nonempty range, supports overlapping
+self-copies and returns the shorter stream length. Flags, oversized iovec
+counts and aggregate lengths return `EINVAL`; non-current PIDs return
+`ESRCH`. Cross-process transfers remain unsupported until process objects
+and cross-address-space access are implemented.
+
 The rseq registration/unregistration state, 32-byte alignment and length checks,
 and initial cpu_id_start/cpu_id clearing are Rust.
 
