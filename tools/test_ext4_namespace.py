@@ -2450,18 +2450,25 @@ class SnapshotTruncateSyscallTests(SnapshotPathFixture):
     def test_truncate_checks_signed_size_then_resolves_and_resizes_path(self):
         self.assertEqual(self.truncate(0, 1 << 63), -22)
         self.assertEqual(self.reads, [])
+        self.assert_root_pairs(0)
         (path,) = self.paths(b"child\0")
         self.assertEqual(self.truncate(path, 3), 0)
         self.assertEqual(self.size.value, 3)
         self.assertEqual(c.string_at(self.data.value, 3), b"AAA")
-        self.assert_root_pairs(1)
+        # Path lookup and materialization each enter and leave the kernel root.
+        self.assert_root_pairs(2)
 
     def test_truncate_preserves_directory_and_path_errors(self):
+        before = self.snapshot()
         (root_path,) = self.paths(b"/\0")
         self.assertEqual(self.truncate(root_path, 0), -21)
+        self.assert_root_pairs(1)
         (missing_path,) = self.paths(b"missing\0")
         self.assertEqual(self.truncate(missing_path, 0), -2)
-        self.assert_root_pairs(0)
+        # Both lookups restore the process root. Neither reaches the resize.
+        self.assert_root_pairs(2)
+        self.assertEqual(self.reads, [])
+        self.assertEqual(self.snapshot(), before)
 
     def test_ftruncate_checks_fd_before_signed_size_and_resizes_writable_description(self):
         self.assertEqual(self.ftruncate(9, 1 << 63), -9)
