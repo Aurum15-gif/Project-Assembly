@@ -16,6 +16,7 @@ const EXIT: u32 = 2;
 pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
     let (a, b, c) = (frame.rdi, frame.rsi, frame.rdx);
     let result = match frame.rax {
+        #[cfg(not(test))]
         nr::LSEEK => lseek::kernel_user_lseek(a, b, c),
         #[cfg(not(test))]
         nr::SETUID | nr::SETGID | nr::SETREUID | nr::SETREGID
