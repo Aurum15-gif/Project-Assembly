@@ -8,6 +8,181 @@ const MEM_UNIT_OFFSET: usize = 104;
 const PAGE_SIZE_BYTES: u32 = 4096;
 const ERRNO_EFAULT: i64 = -14;
 
+use super::IrqFrame;
+
+const PAGE_ALLOCATOR_INFO_SIZE: usize = 72;
+const TOTAL_PAGES_OFFSET: usize = 24;
+const FREE_PAGES_OFFSET: usize = 32;
+const SYSINFO_TOTALRAM_OFFSET: usize = 32;
+const SYSINFO_FREERAM_OFFSET: usize = 40;
+
+extern "sysv64" {
+    fn kernel_user_range_writable(address: u64, length: u64) -> u32;
+}
+
+extern "C" {
+    static mut kernel_tsc_base: u64;
+    static mut kernel_tsc_hz: u64;
+}
+
+#[cfg(target_os = "none")]
+extern "C" {
+    static mut page_allocator_info_record: [u8; PAGE_ALLOCATOR_INFO_SIZE];
+}
+
+#[cfg(not(target_os = "none"))]
+static mut HOST_PAGE_ALLOCATOR_INFO: [u8; PAGE_ALLOCATOR_INFO_SIZE] =
+    [0; PAGE_ALLOCATOR_INFO_SIZE];
+
+#[cfg(target_os = "none")]
+macro_rules! sysinfo_symbol_pointer {
+    ($symbol:ident) => {{
+        let address: u64;
+        // SAFETY: RIP-relative LEA obtains the flat-image symbol address
+        // without introducing an unsupported GOT relocation.
+        unsafe {
+            core::arch::asm!(
+                "lea {}, [rip + {}]",
+                out(reg) address,
+                sym $symbol,
+                options(nomem, nostack, preserves_flags)
+            );
+        }
+        address
+    }};
+}
+
+#[cfg(target_os = "none")]
+#[inline]
+fn tsc_base_pointer() -> *const u64 {
+    sysinfo_symbol_pointer!(kernel_tsc_base) as *const u64
+}
+
+#[cfg(not(target_os = "none"))]
+#[inline]
+fn tsc_base_pointer() -> *const u64 {
+    core::ptr::addr_of!(kernel_tsc_base)
+}
+
+#[cfg(target_os = "none")]
+#[inline]
+fn tsc_hz_pointer() -> *const u64 {
+    sysinfo_symbol_pointer!(kernel_tsc_hz) as *const u64
+}
+
+#[cfg(not(target_os = "none"))]
+#[inline]
+fn tsc_hz_pointer() -> *const u64 {
+    core::ptr::addr_of!(kernel_tsc_hz)
+}
+
+#[cfg(target_os = "none")]
+#[inline]
+fn allocator_info_pointer() -> *const u8 {
+    sysinfo_symbol_pointer!(page_allocator_info_record) as *const u8
+}
+
+#[cfg(not(target_os = "none"))]
+#[inline]
+fn allocator_info_pointer() -> *const u8 {
+    core::ptr::addr_of!(HOST_PAGE_ALLOCATOR_INFO).cast::<u8>()
+}
+
+/// Keep the writable-range check ahead of all kernel state reads, matching
+/// the syscall entry's prior validation/error ordering.
+fn sysinfo_with_hooks<V, S>(
+    output: u64,
+    mut is_writable: V,
+    mut snapshot: S,
+) -> i64
+where
+    V: FnMut(u64, u64) -> bool,
+    S: FnMut() -> (u64, u64, u64, u64),
+{
+    if !is_writable(output, SYSINFO_SIZE as u64) {
+        return ERRNO_EFAULT;
+    }
+    let (tsc_base, tsc_hz, total_pages, free_pages) = snapshot();
+    // SAFETY: the complete 112-byte output range was accepted above.
+    unsafe {
+        kernel_user_sysinfo_write(
+            output as *mut u8,
+            tsc_base,
+            tsc_hz,
+            total_pages,
+            free_pages,
+        )
+    }
+}
+
+/// Route Linux sysinfo(2) through the existing Rust record writer.
+pub fn read_from_frame(frame: &IrqFrame) -> i64 {
+    sysinfo_with_hooks(
+        frame.rdi,
+        |address, length| {
+            // SAFETY: the kernel range checker validates the complete user output.
+            unsafe { kernel_user_range_writable(address, length) != 0 }
+        },
+        || {
+            // SAFETY: these globals are kernel-owned. The allocator ABI is a
+            // fixed 72-byte record; total_pages/free_pages are u64 fields at
+            // offsets 24 and 32, as specified by PAGE_ALLOCATOR_INFO.
+            unsafe {
+                let tsc_base = core::ptr::read_volatile(tsc_base_pointer());
+                let tsc_hz = core::ptr::read_volatile(tsc_hz_pointer());
+                let info = allocator_info_pointer();
+                let total_pages = core::ptr::read_unaligned(
+                    info.add(TOTAL_PAGES_OFFSET).cast::<u64>(),
+                );
+                let free_pages = core::ptr::read_unaligned(
+                    info.add(FREE_PAGES_OFFSET).cast::<u64>(),
+                );
+                (tsc_base, tsc_hz, total_pages, free_pages)
+            }
+        },
+    )
+}
+
+#[cfg(test)]
+mod syscall_adapter_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_invalid_output_before_reading_kernel_state() {
+        let mut snapshot_calls = 0;
+        let result = sysinfo_with_hooks(
+            0,
+            |address, length| address != 0 && length == SYSINFO_SIZE as u64,
+            || {
+                snapshot_calls += 1;
+                (1, 2, 3, 4)
+            },
+        );
+        assert_eq!(result, ERRNO_EFAULT);
+        assert_eq!(snapshot_calls, 0);
+    }
+
+    #[test]
+    fn writes_the_sysinfo_record_only_after_the_full_range_is_accepted() {
+        let mut output = [0u8; SYSINFO_SIZE];
+        let address = output.as_mut_ptr() as u64;
+        let result = sysinfo_with_hooks(
+            address,
+            |candidate, length| candidate == address && length == SYSINFO_SIZE as u64,
+            || (0, 0, 4096, 2048),
+        );
+        assert_eq!(result, 0);
+        assert_eq!(
+            u64::from_le_bytes(output[SYSINFO_TOTALRAM_OFFSET..SYSINFO_TOTALRAM_OFFSET + 8].try_into().unwrap()),
+            4096
+        );
+        assert_eq!(
+            u64::from_le_bytes(output[SYSINFO_FREERAM_OFFSET..SYSINFO_FREERAM_OFFSET + 8].try_into().unwrap()),
+            2048
+        );
+    }
+}
+
 #[inline]
 fn read_tsc() -> u64 {
     let low: u32;

@@ -240,8 +240,9 @@ capabilities and modes and fill the unsynchronized timex record in Rust.
 Rust handles console `TIOCGWINSZ`, `TIOCGPGRP`, `TIOCGSID` and `FIONREAD`
 queries, including validation of the complete output range.
 
-The Linux sysinfo output is assembled in Rust: calibrated TSC uptime, page-allocator
-RAM totals, one process and a 4-KiB memory unit; unused fields remain zero.
+Rust dispatches sysinfo(2), validates the complete 112-byte user output
+before reading kernel state, and supplies TSC uptime plus page-allocator RAM
+totals to the existing Rust record writer.
 
 Rust dispatches `uname` and handles `sethostname` and `setdomainname`, including capability
 checks, user-range validation and zero-padding of updated fields.
