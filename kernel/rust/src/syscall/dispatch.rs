@@ -23,6 +23,8 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         }
         nr::SYSINFO => sysinfo::read_from_frame(frame),
         nr::GETGROUPS => groups::read_from_frame(frame),
+        #[cfg(not(test))]
+        nr::SETGROUPS => groups::set_from_frame(frame),
         nr::FLOCK => flock::kernel_user_flock(a, b),
         nr::GETUID | nr::GETGID | nr::GETEUID | nr::GETEGID
         | nr::GETRESUID | nr::GETRESGID => user_ids::read_from_frame(frame),

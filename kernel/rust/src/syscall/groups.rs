@@ -77,6 +77,74 @@ pub fn read_from_frame(frame: &IrqFrame) -> i64 {
     }
 }
 
+#[cfg(target_os = "none")]
+#[inline]
+fn group_array_mut_pointer() -> *mut u32 {
+    group_global_pointer!(kernel_user_groups) as *mut u32
+}
+
+#[cfg(not(target_os = "none"))]
+#[inline]
+fn group_array_mut_pointer() -> *mut u32 {
+    core::ptr::addr_of_mut!(kernel_user_groups).cast::<u32>()
+}
+
+#[cfg(target_os = "none")]
+#[inline]
+fn group_count_mut_pointer() -> *mut u32 {
+    group_global_pointer!(kernel_user_group_count) as *mut u32
+}
+
+#[cfg(not(target_os = "none"))]
+#[inline]
+fn group_count_mut_pointer() -> *mut u32 {
+    core::ptr::addr_of_mut!(kernel_user_group_count)
+}
+
+#[cfg(not(test))]
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CapabilityRegisters {
+    effective: u64,
+    permitted: u64,
+}
+
+#[cfg(not(test))]
+extern "sysv64" {
+    fn kernel_user_caps_load() -> CapabilityRegisters;
+}
+
+/// Exercise the real setgroups validation transaction with an explicit
+/// effective capability set. Used by the syscall adapter and unit tests.
+fn setgroups_with_state(
+    frame: &IrqFrame,
+    groups: &mut [u32; GROUPS_CAPACITY as usize],
+    group_count: &mut u32,
+    effective: u64,
+) -> i64 {
+    // SAFETY: the arrays are the caller's live fixed-capacity kernel group
+    // storage; the syscall helper validates user input before mutating either.
+    unsafe { kernel_user_setgroups(frame, groups.as_mut_ptr(), group_count, effective) }
+}
+
+/// Route setgroups through Rust using the current task's group storage and
+/// effective capability set.
+#[cfg(not(test))]
+pub fn set_from_frame(frame: &IrqFrame) -> i64 {
+    // SAFETY: kernel_user_caps_load reads only the current capability snapshot.
+    let capabilities = unsafe { kernel_user_caps_load() };
+    // SAFETY: the pointers refer to the complete, disjoint kernel-owned
+    // supplementary-group array and count word.
+    unsafe {
+        setgroups_with_state(
+            frame,
+            &mut *group_array_mut_pointer().cast::<[u32; GROUPS_CAPACITY as usize]>(),
+            &mut *group_count_mut_pointer(),
+            capabilities.effective,
+        )
+    }
+}
+
 /// A size of zero asks only for the count, independent of the pointer.
 ///
 /// # Safety
@@ -227,6 +295,39 @@ mod tests {
         assert_eq!(read_from_frame(&frame), 0);
     }
 
+
+    #[test]
+    fn setgroups_preserves_linux_count_privilege_and_storage_error_order() {
+        let mut groups = [7u32; GROUPS_CAPACITY as usize];
+        let mut count = 2u32;
+        let mut frame = IrqFrame::default();
+
+        frame.rdi = u64::from(NGROUPS_MAX) + 1;
+        assert_eq!(
+            setgroups_with_state(&frame, &mut groups, &mut count, 0),
+            ERRNO_EINVAL
+        );
+        frame.rdi = 1;
+        assert_eq!(
+            setgroups_with_state(&frame, &mut groups, &mut count, 0),
+            ERRNO_EPERM
+        );
+        frame.rdi = u64::from(GROUPS_CAPACITY + 1);
+        assert_eq!(
+            setgroups_with_state(&frame, &mut groups, &mut count, CAP_SETGID),
+            ERRNO_ENOMEM
+        );
+        assert_eq!(count, 2);
+        assert!(groups.iter().all(|gid| *gid == 7));
+
+        frame.rdi = 0;
+        assert_eq!(
+            setgroups_with_state(&frame, &mut groups, &mut count, CAP_SETGID),
+            0
+        );
+        assert_eq!(count, 0);
+        assert!(groups.iter().all(|gid| *gid == 7));
+    }
 
     #[test]
     fn copies_groups_to_an_unaligned_user_buffer() {

@@ -117,7 +117,6 @@ EXTERN kernel_user_dispatch
 EXTERN kernel_user_arch_prctl
 EXTERN kernel_user_getrlimit
 EXTERN kernel_user_prlimit64
-EXTERN kernel_user_setgroups
 EXTERN kernel_user_set_utsname
 EXTERN kernel_user_signal_handler
 EXTERN kernel_user_ioctl_readonly
@@ -10477,8 +10476,6 @@ kernel_user_exit_handler:
     je .sys_memory_policy
     cmp rax, LINUX_SYS_KCMP
     je .sys_kcmp
-    cmp rax, LINUX_SYS_SETGROUPS
-    je .sys_setgroups
     cmp rax, LINUX_SYS_CLOSE_RANGE
     je .sys_close_range
     cmp rax, LINUX_SYS_PRLIMIT64
@@ -14739,18 +14736,6 @@ kernel_user_exit_handler:
 .sys_getrlimit_eperm:
     ; Shared EPERM return path for syscall argument validators.
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EPERM
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_setgroups:
-    call kernel_user_caps_load
-    mov rcx, rax
-    mov rdi, rbx
-    lea rsi, [rel kernel_user_groups]
-    lea rdx, [rel kernel_user_group_count]
-    call kernel_user_setgroups
-.sys_groups_return:
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
 
