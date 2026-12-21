@@ -880,10 +880,6 @@ endstruc
 %define LINUX_SYSINFO_FREERAM_OFFSET  40
 %define LINUX_SYSINFO_PROCS_OFFSET    80
 %define LINUX_SYSINFO_MEM_UNIT_OFFSET 104
-%define LINUX_F_GETFD          1
-%define LINUX_F_SETFD          2
-%define LINUX_F_GETFL          3
-%define LINUX_O_RDWR           2
 %define LINUX_O_TRUNC          0x200
 %define LINUX_O_CREAT          0x40
 %define LINUX_O_EXCL           0x80
@@ -897,7 +893,6 @@ endstruc
 %define LINUX_POLLIN           0x1
 %define LINUX_POLLERR          0x8
 %define LINUX_POLLHUP          0x10
-%define LINUX_F_SETFL          4
 %define LINUX_FIFO_MODE        0o010600
 %define LINUX_ANON_INODE_MODE  0o600
 %define LINUX_SYS_EVENTFD      284

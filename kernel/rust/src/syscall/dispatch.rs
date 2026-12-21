@@ -1,7 +1,7 @@
 //! Linux x86-64 syscall routing on the validated, normalized interrupt frame.
 
 use super::{
-    fd_dup, futex, getcpu, getrusage, itimer, memory_control as memory, nr, personality, robust_list, rseq,
+    fd_dup, fd_table, futex, getcpu, getrusage, itimer, memory_control as memory, nr, personality, robust_list, rseq,
     sched_getaffinity, sched_priority_range, sched_rr_interval, sched_setaffinity,
     set_tid_address, task_identity as task, IrqFrame,
 };
@@ -17,6 +17,10 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
     let (a, b, c) = (frame.rdi, frame.rsi, frame.rdx);
     let result = match frame.rax {
         nr::FCNTL => match b as u32 {
+            fd_cloexec::F_GETFD => fd_cloexec::kernel_user_fcntl_getfd(a),
+            fd_cloexec::F_SETFD => fd_cloexec::kernel_user_fcntl_setfd(a, c),
+            fd_table::F_GETFL => fd_table::get_status_flags(a),
+            fd_table::F_SETFL => fd_table::set_status_flags(a, c),
             fd_dup::F_DUPFD => fd_dup::fcntl_dupfd(a, c, false),
             fd_dup::F_DUPFD_CLOEXEC => fd_dup::fcntl_dupfd(a, c, true),
             _ => return FALLBACK,
