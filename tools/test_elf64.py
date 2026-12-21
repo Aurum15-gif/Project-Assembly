@@ -11318,5 +11318,35 @@ class RustIoprioTests(unittest.TestCase):
         self.assertEqual(self.ioprio(252, 1, 0, 0, None), -22)
 
 
+class RustUmaskTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.update_umask = cls.library.kernel_user_umask_update
+        cls.update_umask.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
+        cls.update_umask.restype = ctypes.c_uint64
+
+    def test_zero_filled_storage_has_linux_default_umask(self):
+        result = self.update_umask(0, 0)
+        self.assertEqual(result >> 32, 0o022)
+        self.assertEqual(result & 0xffffffff, 0o022)
+
+    def test_updates_return_previous_mask_and_store_masked_value(self):
+        result = self.update_umask(0o077, 0)
+        self.assertEqual(result >> 32, 0o022)
+        self.assertEqual(result & 0xffffffff, 0o077 ^ 0o022)
+
+        next_result = self.update_umask(0o027, result & 0xffffffff)
+        self.assertEqual(next_result >> 32, 0o077)
+        self.assertEqual(next_result & 0xffffffff, 0o027 ^ 0o022)
+
+    def test_discards_bits_outside_linux_permission_mask(self):
+        result = self.update_umask(0xffffffff, 0)
+        self.assertEqual(result >> 32, 0o022)
+        self.assertEqual(result & 0xffffffff, 0o777 ^ 0o022)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

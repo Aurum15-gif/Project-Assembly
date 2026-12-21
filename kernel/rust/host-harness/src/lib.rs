@@ -28,6 +28,8 @@ pub mod task_identity;
 pub mod sched_rr_interval;
 #[path = "../../src/syscall/ioprio.rs"]
 pub mod ioprio;
+#[path = "../../src/syscall/umask.rs"]
+pub mod umask;
 
 #[allow(non_upper_case_globals)]
 #[no_mangle]

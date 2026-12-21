@@ -5,3 +5,4 @@ pub mod process_reset;
 pub mod task_identity;
 pub mod sched_rr_interval;
 pub mod ioprio;
+pub mod umask;
