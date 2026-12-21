@@ -2,7 +2,8 @@
 """Boot QEMU with probe executables and dynamic images at /init.
 
 The probe checks its Linux entry stack, process-memory syscalls, pidfd open,
-self-signal and self-fd duplication from CPL3. It also exercises a normal
+self-signal, self-fd duplication and live-target process_mrelease behavior
+from CPL3. It also exercises a normal
 static executable, execute-permission rejection, a shebang script with a
 symlinked interpreter, a missing script interpreter, missing/static/non-
 executable PT_INTERP targets, a valid dynamic interpreter with relative
