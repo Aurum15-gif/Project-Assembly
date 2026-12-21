@@ -328,6 +328,15 @@ stack segment for the mapper, which requires it to be a nonempty user RW+NX
 extent with a non-present guard page and a 16-byte-aligned top inside user
 space, and publishes the stack base and top from it.
 
+### Single-node page queries
+
+`move_pages` validates the arrays in the active process load plan before
+writing any status. A readable address reports node 0. An unreadable address
+reports `-EFAULT`. A nonzero target node takes precedence and reports
+`-ENODEV`. `migrate_pages` validates the supplied masks without relocating
+pages. The CPL3 init probe queries a data page and the unmapped null page
+in one call and checks both output slots.
+
 ### Linux entry stack
 
 `kernel_elf64_prepare_linux_stack` lays out the entry stack as Linux's

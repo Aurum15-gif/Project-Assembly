@@ -66,6 +66,8 @@ EXTERN kernel_user_brk
 EXTERN kernel_user_mmap
 EXTERN kernel_user_munmap
 EXTERN kernel_user_memory_policy
+EXTERN kernel_user_move_pages
+EXTERN kernel_user_migrate_pages
 EXTERN kernel_user_initial_break
 EXTERN kernel_user_range_readable
 EXTERN kernel_user_range_writable
@@ -12320,101 +12322,19 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 .sys_move_pages:
-    ; M334: move_pages(pid, count, pages, nodes, status, flags) with one
-    ; NUMA node. Flags other than MPOL_MF_MOVE/MOVE_ALL are -EINVAL and
-    ; MOVE_ALL needs CAP_SYS_NICE; the pid must be this process. Each
-    ; status is 0 for a mapped page on node 0, -EFAULT for an unmapped
-    ; page and -ENODEV for a target node other than 0.
-    mov eax, [rbx + IRQ_FRAME_R9_OFFSET]
-    test eax, ~6
-    jnz .sys_dup_einval
-    test eax, 4
-    jz .sys_move_pages_pid
     call kernel_user_caps_load
-    bt rax, LINUX_CAP_SYS_NICE
-    jnc .sys_getrlimit_eperm
-.sys_move_pages_pid:
-    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    test eax, eax
-    jz .sys_move_pages_arrays
-    cmp eax, LINUX_INIT_PID
-    jne .sys_kcmp_esrch
-.sys_move_pages_arrays:
-    mov r13, [rbx + IRQ_FRAME_RSI_OFFSET]
-    test r13, r13
-    jz .sys_ret_zero
-    mov rax, r13
-    shr rax, 28
-    jnz .sys_misc_efault
-    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
-    lea rsi, [r13 * 8]
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rdi, [rbx + IRQ_FRAME_R10_OFFSET]
-    test rdi, rdi
-    jz .sys_move_pages_status
-    lea rsi, [r13 * 4]
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
-.sys_move_pages_status:
-    mov rdi, [rbx + IRQ_FRAME_R8_OFFSET]
-    lea rsi, [r13 * 4]
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    xor r12d, r12d
-.sys_move_pages_loop:
-    mov rdx, [rbx + IRQ_FRAME_R10_OFFSET]
-    test rdx, rdx
-    jz .sys_move_pages_page
-    cmp dword [rdx + r12 * 4], 0
-    mov eax, -LINUX_ENODEV
-    jne .sys_move_pages_store
-.sys_move_pages_page:
-    mov rdx, [rbx + IRQ_FRAME_RDX_OFFSET]
-    mov rdi, [rdx + r12 * 8]
-    mov esi, 1
-    call kernel_user_range_readable
-    neg eax
-    and eax, LINUX_EFAULT
-    neg eax
-.sys_move_pages_store:
-    mov rdx, [rbx + IRQ_FRAME_R8_OFFSET]
-    mov [rdx + r12 * 4], eax
-    inc r12
-    cmp r12, r13
-    jb .sys_move_pages_loop
-    jmp .sys_ret_zero
+    mov rsi, rax
+    mov rdi, rbx
+    call kernel_user_move_pages
+    jmp .sys_page_query_result
 .sys_migrate_pages:
-    ; M333: migrate_pages(pid, maxnode, old_nodes, new_nodes) with one NUMA
-    ; node: the pid must be this process (0 or init, else -ESRCH), present
-    ; nodemasks must be readable (-EFAULT), and nothing ever moves (0).
-    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    test eax, eax
-    jz .sys_migrate_pages_old
-    cmp eax, LINUX_INIT_PID
-    jne .sys_kcmp_esrch
-.sys_migrate_pages_old:
-    cmp qword [rbx + IRQ_FRAME_RSI_OFFSET], 1
-    jbe .sys_ret_zero
-    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
-    test rdi, rdi
-    jz .sys_migrate_pages_new
-    mov esi, 8
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
-.sys_migrate_pages_new:
-    mov rdi, [rbx + IRQ_FRAME_R10_OFFSET]
-    test rdi, rdi
-    jz .sys_ret_zero
-    mov esi, 8
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
-    jmp .sys_ret_zero
+    mov rdi, rbx
+    call kernel_user_migrate_pages
+.sys_page_query_result:
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
+
 .sys_kcmp:
     ; M330: kcmp(pid1, pid2, type, idx1, idx2). Both pids must be the one
     ; process (0 means the caller, else -ESRCH); a type past KCMP_EPOLL_TFD

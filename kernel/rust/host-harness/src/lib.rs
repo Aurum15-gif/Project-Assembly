@@ -28,6 +28,8 @@ pub mod brk;
 pub mod mapping;
 #[path = "../../src/syscall/mempolicy.rs"]
 pub mod mempolicy;
+#[path = "../../src/syscall/numa_pages.rs"]
+pub mod numa_pages;
 #[path = "../../src/syscall/fd_table.rs"]
 pub mod fd_table;
 #[path = "../../src/syscall/fd_cloexec.rs"]

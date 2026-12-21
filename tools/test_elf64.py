@@ -11560,6 +11560,74 @@ class RustUmaskTests(unittest.TestCase):
         self.assertEqual(result & 0xffffffff, 0o777 ^ 0o022)
 
 
+class RustNumaPagesTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.move = cls.library.kernel_user_move_pages
+        cls.move.argtypes = [ctypes.POINTER(_SyscallFrame), ctypes.c_uint64]
+        cls.move.restype = ctypes.c_int64
+        cls.migrate = cls.library.kernel_user_migrate_pages
+        cls.migrate.argtypes = [ctypes.POINTER(_SyscallFrame)]
+        cls.migrate.restype = ctypes.c_int64
+
+    def setUp(self):
+        self.pages = ctypes.create_string_buffer(25)
+        self.nodes = ctypes.create_string_buffer(13)
+        self.status = ctypes.create_string_buffer(b"\xa5" * 14, 14)
+        pages = ctypes.addressof(self.pages) + 1
+        nodes = ctypes.addressof(self.nodes) + 1
+        status = ctypes.addressof(self.status) + 1
+        struct.pack_into("<QQQ", self.pages, 1, pages, 0, 1)
+        struct.pack_into("<iii", self.nodes, 1, 0, 0, -1)
+        self.plan = _install_user_plan(self, (pages, 24, 4), (nodes, 12, 4), (status, 12, 2))
+        self.frame = _SyscallFrame(rax=LINUX_SYS_MOVE_PAGES, rdi=1, rsi=3, rdx=pages,
+                                   r10=nodes, r8=status, r9=2)
+
+    def test_per_page_results_and_target_node_precedence(self):
+        self.assertEqual(self.move(self.frame, 0), 0)
+        self.assertEqual(bytes(self.status), b"\xa5" + struct.pack("<iii", 0, -14, -19) + b"\xa5")
+        self.frame.r10 = 0
+        self.frame.r9 = 0
+        self.assertEqual(self.move(self.frame, 0), 0)
+        self.assertEqual(struct.unpack_from("<iii", self.status, 1), (0, -14, -14))
+
+    def test_all_arrays_must_fit_before_the_first_store(self):
+        for index in range(3):
+            with self.subTest(index=index):
+                segment = self.plan.segments[index]
+                segment.memory_size -= 1
+                self.assertEqual(self.move(self.frame, 0), -14)
+                self.assertEqual(bytes(self.status), b"\xa5" * 14)
+                segment.memory_size += 1
+        self.frame.rsi = 1 << 28
+        self.assertEqual(self.move(self.frame, 0), -14)
+
+    def test_flags_capability_and_pid_precede_empty_array_success(self):
+        frame = _SyscallFrame(rax=LINUX_SYS_MOVE_PAGES, rdi=2, r9=5)
+        self.assertEqual(self.move(frame, 0), -22)
+        frame.r9 = (1 << 32) | 4
+        self.assertEqual(self.move(frame, 0), -1)
+        self.assertEqual(self.move(frame, 1 << 23), -3)
+        frame.rdi = (1 << 32) | 1
+        self.assertEqual(self.move(frame, 1 << 23), 0)
+
+    def test_migrate_validates_only_present_masks_with_active_bits(self):
+        frame = _SyscallFrame(rax=LINUX_SYS_MIGRATE_PAGES, rdi=2, rsi=2, rdx=1, r10=1)
+        self.assertEqual(self.migrate(frame), -3)
+        frame.rdi = 0
+        self.assertEqual(self.migrate(frame), -14)
+        frame.rdx = self.frame.rdx
+        self.assertEqual(self.migrate(frame), -14)
+        frame.r10 = self.frame.r10
+        self.assertEqual(self.migrate(frame), 0)
+        frame.rdx = frame.r10 = 1
+        frame.rsi = 1
+        self.assertEqual(self.migrate(frame), 0)
+
+
 class RustMemoryPolicyTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
