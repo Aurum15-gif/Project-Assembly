@@ -322,11 +322,12 @@ previous-value return are Rust.
 The sched_setaffinity PID/length validation, readable mask check and
 CPU-0 membership test are Rust.
 
-The sched_getscheduler and sched_getparam PID validation, current-policy read
-and zero static-priority copy-out are Rust.
+The sched_getscheduler and sched_getparam dispatch, PID validation,
+current-policy read and zero static-priority copy-out are Rust.
 
-The sched_setscheduler/sched_setparam policy and priority validation, parameter
-read, and current-policy update are Rust.
+The sched_setscheduler/sched_setparam dispatch, policy and priority validation,
+parameter read, and current-policy update are Rust. getpriority/setpriority
+dispatch and the per-process nice state are Rust.
 
 The getitimer selector validation and zero-initialized 32-byte itimerval output
 are Rust; no interval timer is armed in the current task model.

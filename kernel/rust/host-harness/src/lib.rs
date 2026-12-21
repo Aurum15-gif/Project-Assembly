@@ -128,6 +128,8 @@ pub mod sched_setaffinity;
 pub mod sched_policy_update;
 #[path = "../../src/syscall/sched_policy_query.rs"]
 pub mod sched_policy_query;
+#[path = "../../src/syscall/sched_policy_state.rs"]
+pub mod sched_policy_state;
 #[path = "../../src/syscall/sched_priority_range.rs"]
 pub mod sched_priority_range;
 #[path = "../../src/syscall/membarrier.rs"]

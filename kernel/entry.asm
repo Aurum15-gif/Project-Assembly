@@ -117,8 +117,6 @@ EXTERN kernel_user_setfsid
 EXTERN kernel_user_setreid
 EXTERN kernel_user_setresid
 EXTERN kernel_user_setid
-EXTERN kernel_user_sched_policy_update
-EXTERN kernel_user_sched_policy_query
 EXTERN kernel_user_priority_syscall
 EXTERN kernel_user_umask_update
 EXTERN kernel_user_ioprio_syscall
@@ -10807,8 +10805,6 @@ kernel_user_exit_handler:
     je .sys_eventfd
     cmp rax, LINUX_SYS_EVENTFD2
     je .sys_eventfd2
-    cmp rax, LINUX_SYS_GETPRIORITY
-    je .sys_priority
     cmp rax, LINUX_SYS_GETGROUPS
     je .sys_getgroups
     cmp rax, LINUX_SYS_GETRLIMIT
@@ -10817,8 +10813,6 @@ kernel_user_exit_handler:
     je .sys_newfstatat
     cmp rax, LINUX_SYS_STATX
     je .sys_statx
-    cmp rax, LINUX_SYS_SCHED_SETSCHEDULER
-    je .sys_sched_setscheduler
     cmp rax, LINUX_SYS_FSYNC
     je .sys_fsync
     cmp rax, LINUX_SYS_FDATASYNC
@@ -10835,20 +10829,12 @@ kernel_user_exit_handler:
     je .sys_capget
     cmp rax, LINUX_SYS_CAPSET
     je .sys_capget
-    cmp rax, LINUX_SYS_SCHED_SETPARAM
-    je .sys_sched_setscheduler
     cmp rax, LINUX_SYS_SETRLIMIT
     je .sys_getrlimit
     cmp rax, LINUX_SYS_GETRESUID
     je .sys_getresid
     cmp rax, LINUX_SYS_GETRESGID
     je .sys_getresid
-    cmp rax, LINUX_SYS_SCHED_GETSCHEDULER
-    je .sys_sched_query
-    cmp rax, LINUX_SYS_SCHED_GETPARAM
-    je .sys_sched_query
-    cmp rax, LINUX_SYS_SETPRIORITY
-    je .sys_priority
     cmp rax, LINUX_SYS_UMASK
     je .sys_umask
     cmp rax, LINUX_SYS_LSEEK
@@ -12258,7 +12244,7 @@ kernel_user_exit_handler:
     js .sys_dup_einval
     jz .sys_capget_pid_ok
     cmp eax, LINUX_INIT_PID
-    jne .sys_priority_esrch
+    jne .sys_ret_esrch
 .sys_capget_pid_ok:
     mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
     test r14, r14
@@ -12498,21 +12484,6 @@ kernel_user_exit_handler:
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
     mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
     call kernel_user_flock
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-.sys_sched_setscheduler:
-    ; Rust validates sched_setparam/sched_setscheduler and updates the recorded policy.
-    mov rdi, [rbx + IRQ_FRAME_RAX_OFFSET]
-    mov rsi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rdx, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rcx, [rbx + IRQ_FRAME_RDX_OFFSET]
-    movzx r8d, byte [rel kernel_user_sched_policy]
-    call kernel_user_sched_policy_update
-    mov ecx, eax
-    shr rax, 32
-    mov [rel kernel_user_sched_policy], al
-    movsxd rax, ecx
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
@@ -15009,35 +14980,11 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
-.sys_sched_query:
-    ; Rust validates the current PID and writes the zero static priority.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rsi, rax
-    movzx edx, byte [rel kernel_user_sched_policy]
-    mov rcx, [rbx + IRQ_FRAME_RSI_OFFSET]
-    call kernel_user_sched_policy_query
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-.sys_priority:
-    ; Rust validates priority selectors, translates getpriority, and clamps setpriority.
-    mov rdi, [rbx + IRQ_FRAME_RAX_OFFSET]
-    mov rsi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rdx, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov ecx, [rbx + IRQ_FRAME_RDX_OFFSET]
-    movsxd r8, dword [rel kernel_user_nice]
-    call kernel_user_priority_syscall
-    mov ecx, eax
-    shr rax, 32
-    mov [rel kernel_user_nice], eax
-    movsxd rax, ecx
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-.sys_priority_esrch:
+.sys_ret_esrch:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ESRCH
     xor eax, eax
     jmp .user_exit_return
+
 .sys_ret_emfile:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EMFILE
     xor eax, eax
@@ -16284,8 +16231,6 @@ kernel_user_current_break: resq 1
 kernel_user_mmap_next: resq 1
 alignb 16
 kernel_user_umask_xor: resd 1
-kernel_user_nice: resd 1
-kernel_user_sched_policy: resb 1
 kernel_user_mempolicy: resb 1
 alignb 8
 ; Private normalized legacy timestamp arguments, single bootstrap process.
