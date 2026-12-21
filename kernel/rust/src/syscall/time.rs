@@ -1,7 +1,7 @@
 //! Linux time() and times() syscalls backed by the calibrated TSC.
 
 const USER_HZ: u64 = 100;
-const TMS_SIZE: usize = 32;
+pub(super) const TMS_SIZE: usize = 32;
 
 #[inline]
 fn read_tsc() -> u64 {

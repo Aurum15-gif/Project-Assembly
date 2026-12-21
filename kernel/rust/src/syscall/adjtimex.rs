@@ -1,6 +1,6 @@
 //! Read-only Linux adjtimex() and CLOCK_REALTIME clock_adjtime() output.
 
-const TIMEX_SIZE: usize = 208;
+pub(super) const TIMEX_SIZE: usize = 208;
 const NSEC_PER_SEC: u64 = 1_000_000_000;
 const NSEC_PER_USEC: u64 = 1_000;
 const ERRNO_EFAULT: i64 = -14;

@@ -6,7 +6,7 @@ const ERRNO_EFAULT: i64 = -14;
 const ERRNO_EINVAL: i64 = -22;
 
 #[inline]
-fn read_tsc() -> u64 {
+pub(super) fn read_tsc() -> u64 {
     let low: u32;
     let high: u32;
     // SAFETY: RDTSC is available on the target x86-64 CPU. It reads the

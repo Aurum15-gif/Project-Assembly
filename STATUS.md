@@ -211,17 +211,17 @@ Rust handles `arch_prctl` FS-base validation, MSR access and unaligned
 
 The `getgroups` copy-out and `setgroups` validated, atomic group-list replacement are Rust; capability and user-range checks remain in syscall entry.
 
-The `time` and `times` syscalls' TSC-to-epoch and USER_HZ conversions are Rust,
-including the optional unaligned `time_t` store and zeroed 32-byte `tms` output.
-
-The `clock_gettime`, `clock_getres` and `gettimeofday` time conversions and
-output records are Rust; clock selection and user-range checks remain in syscall entry.
+Rust handles `time`, `times`, `clock_gettime`, `clock_getres` and
+`gettimeofday`, including clock selection, TSC conversions and user ranges.
+`clock_settime` and `settimeofday` check input and privilege in Rust, update
+the whole-second epoch and retain the timezone for later queries.
 
 The nanosleep and clock_nanosleep timespec validation, TSC deadline calculation
 and calibrated spin waits are Rust; scheduler wait queues and interrupted remainder
 handling are not implemented in the current single-task model.
 
-The read-only `adjtimex` and `clock_adjtime` timex record construction and TSC-to-wall-time conversion are Rust; syscall mode, capability and clock-ID checks remain in entry.
+The read-only `adjtimex` and `clock_adjtime` paths validate clock IDs,
+capabilities and modes and fill the unsynchronized timex record in Rust.
 
 Rust handles console `TIOCGWINSZ`, `TIOCGPGRP`, `TIOCGSID` and `FIONREAD`
 queries, including validation of the complete output range.
