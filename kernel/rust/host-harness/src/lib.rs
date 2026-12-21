@@ -34,6 +34,8 @@ pub mod numa_pages;
 pub mod fd_table;
 #[path = "../../src/syscall/mkdir.rs"]
 pub mod mkdir;
+#[path = "../../src/syscall/symlink.rs"]
+pub mod symlink;
 #[path = "../../src/syscall/wait.rs"]
 pub mod wait;
 #[path = "../../src/syscall/fd_close.rs"]

@@ -3,6 +3,8 @@
 pub const CLOSE: u64 = 3;
 pub const MKDIR: u64 = 83;
 pub const MKDIRAT: u64 = 258;
+pub const SYMLINK: u64 = 88;
+pub const SYMLINKAT: u64 = 266;
 pub const MPROTECT: u64 = 10;
 pub const RT_SIGACTION: u64 = 13;
 pub const RT_SIGPROCMASK: u64 = 14;

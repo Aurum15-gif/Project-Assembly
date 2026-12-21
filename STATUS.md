@@ -170,7 +170,7 @@ switching are Rust. The regular-file syscall range reader and its supervisor
 bounce page are Rust as well. Rust handles directory validation and record
 streaming for syscalls, canonical-name lookup, symlink target access,
 private mutation lookups, sparse row discovery and inode reference checks.
-The mkdir and mkdirat syscall path resolution and mode/parent handoff to the ext4 snapshot creator are Rust.
+The mkdir/mkdirat and symlink/symlinkat syscall path resolution, mode/target handling and snapshot-creator handoff are Rust.
 The snapshot basename buffer, validated rename record search, file unlink
 and empty-directory removal are Rust. The user pathname adapter handles
 segment-checked copies, cwd and dirfd selection, basename splitting, search
