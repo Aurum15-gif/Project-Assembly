@@ -76,6 +76,9 @@ global boot_map_ranges_end
 global kernel_stack_bottom
 global kernel_stack_top
 global kernel_user_exit_handler
+global ext4_snapshot_create
+global ext4_symlink_target
+global ext4_symlink_target_length
 global kernel_elf64_test_plan
 global kernel_user_image_segments
 EXTERN kernel_elf64_build_plan
@@ -9313,8 +9316,6 @@ kernel_user_exit_handler:
     cmp rax, LINUX_SYS_FCHOWN
     je .sys_fchown
     ; M378: *at path-mutating calls: flag checks, then the path lookup.
-    cmp rax, LINUX_SYS_MKDIRAT
-    je .sys_mkdirat
     cmp rax, LINUX_SYS_FCHMODAT
     je .sys_fchmodat
     cmp rax, LINUX_SYS_RENAMEAT
@@ -9327,13 +9328,9 @@ kernel_user_exit_handler:
     je .sys_linkat
     cmp rax, LINUX_SYS_FCHOWNAT
     je .sys_fchownat
-    cmp rax, LINUX_SYS_SYMLINKAT
-    je .sys_symlinkat
     ; M377: legacy path-mutating calls: no path resolves yet.
     cmp rax, LINUX_SYS_RENAME
     je .sys_rename
-    cmp rax, LINUX_SYS_MKDIR
-    je .sys_mkdir
     cmp rax, LINUX_SYS_RMDIR
     je .sys_rmdir
     cmp rax, LINUX_SYS_LINK
@@ -9346,8 +9343,6 @@ kernel_user_exit_handler:
     je .sys_chown
     cmp rax, LINUX_SYS_LCHOWN
     je .sys_lchown
-    cmp rax, LINUX_SYS_SYMLINK
-    je .sys_symlink
     cmp rax, LINUX_SYS_IOPL
     je .sys_iopl
     cmp rax, LINUX_SYS_IOPERM
@@ -11257,33 +11252,6 @@ kernel_user_exit_handler:
     mov r15d, [rbx + IRQ_FRAME_RDI_OFFSET]
     mov r12d, [rbx + IRQ_FRAME_RSI_OFFSET]
     jmp .sys_chmod_fd
-.sys_mkdirat:
-    mov r12d, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov r15d, [rbx + IRQ_FRAME_RDX_OFFSET]
-    jmp .sys_mkdir_common
-.sys_mkdir:
-    mov r12d, LINUX_AT_FDCWD
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov r15d, [rbx + IRQ_FRAME_RSI_OFFSET]
-.sys_mkdir_common:
-    mov esi, r12d
-    mov edx, 7                       ; resolve parent, trim trailing slash
-    call ext4_root_path_lookup
-    test edx, edx
-    jz .sys_mkdir_parent
-    cmp edx, 1
-    je .sys_ret_eio
-    jmp .sys_open_error
-.sys_mkdir_parent:
-    mov rdi, rax
-    mov esi, r15d
-    mov edx, 2                       ; directory
-    call ext4_snapshot_create
-    test rax, rax
-    js .sys_open_error
-    jmp .sys_ret_zero
-
 .sys_unlinkat:
     test dword [rbx + IRQ_FRAME_RDX_OFFSET], ~0x200
     jnz .sys_dup_einval
@@ -11599,53 +11567,6 @@ kernel_user_exit_handler:
 .sys_chown_touch:
     mov rdi, r14
     call ext4_snapshot_touch_ctime
-    jmp .sys_ret_zero
-.sys_symlink:
-    mov r12d, LINUX_AT_FDCWD
-    mov r13, [rbx + IRQ_FRAME_RSI_OFFSET]
-    jmp .sys_symlink_common
-.sys_symlinkat:
-    mov r12d, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov r13, [rbx + IRQ_FRAME_RDX_OFFSET]
-.sys_symlink_common:
-    ; Copy the opaque target first, checking every byte. It need not exist.
-    mov r14, [rbx + IRQ_FRAME_RDI_OFFSET]
-    xor r15d, r15d
-.sys_symlink_target_byte:
-    cmp r15d, LINUX_PATH_MAX
-    jae .sys_path_scan_toolong
-    lea rdi, [r14 + r15]
-    cmp rdi, r14
-    jb .sys_misc_efault
-    mov esi, 1
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
-    mov al, [r14 + r15]
-    test al, al
-    jz .sys_symlink_target_ready
-    lea rdx, [rel ext4_symlink_target]
-    mov [rdx + r15], al
-    inc r15d
-    jmp .sys_symlink_target_byte
-.sys_symlink_target_ready:
-    test r15d, r15d
-    jz .sys_ret_enoent
-    mov [rel ext4_symlink_target_length], r15d
-    mov rdi, r13
-    mov esi, r12d
-    mov edx, 7
-    call ext4_root_path_lookup
-    test edx, edx
-    jnz .sys_symlink_path_error
-    cmp byte [rel ext4_create_trailing], 0
-    jne .sys_ret_enoent
-    mov rdi, rax
-    mov esi, 0o777
-    mov edx, 7
-    call ext4_snapshot_create
-    test rax, rax
-    js .sys_open_error
     jmp .sys_ret_zero
 .sys_symlink_path_error:
     cmp edx, 1

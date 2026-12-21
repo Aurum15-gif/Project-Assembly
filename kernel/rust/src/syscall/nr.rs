@@ -1,6 +1,10 @@
 //! Linux x86-64 system-call numbers handled by the Rust dispatcher.
 
 pub const CLOSE: u64 = 3;
+pub const MKDIR: u64 = 83;
+pub const MKDIRAT: u64 = 258;
+pub const SYMLINK: u64 = 88;
+pub const SYMLINKAT: u64 = 266;
 pub const IOCTL: u64 = 16;
 pub const MPROTECT: u64 = 10;
 pub const MMAP: u64 = 9;

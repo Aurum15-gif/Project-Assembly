@@ -2,7 +2,7 @@
 
 use super::{
     system_admin,
-    fd_close, clock_entry, fd_cloexec, fd_dup, fd_table, flock, ioctl_readonly, futex, getcpu, wait, getrusage, itimer, memory_control as memory, nr, personality, priority, robust_list, rseq,
+    fd_close, clock_entry, fd_cloexec, fd_dup, fd_table, flock, ioctl_readonly, mkdir, symlink, futex, getcpu, wait, getrusage, itimer, memory_control as memory, nr, personality, priority, robust_list, rseq,
     sched_getaffinity, sched_policy_query, sched_policy_state, sched_policy_update, sched_priority_range, sched_rr_interval, sched_setaffinity,
     set_tid_address, task_identity as task, credentials, fadvise, getrandom, groups, reboot, rlimit, sleep, sysinfo, umask, user_ids, utsname, IrqFrame,
 };
@@ -17,6 +17,14 @@ const EXIT: u32 = 2;
 pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
     let (a, b, c) = (frame.rdi, frame.rsi, frame.rdx);
     let result = match frame.rax {
+        #[cfg(target_os = "none")]
+        nr::SYMLINK => symlink::kernel_user_symlink(a, b),
+        #[cfg(target_os = "none")]
+        nr::SYMLINKAT => symlink::kernel_user_symlinkat(a, b, c),
+        #[cfg(target_os = "none")]
+        nr::MKDIR => mkdir::kernel_user_mkdir(a, b),
+        #[cfg(target_os = "none")]
+        nr::MKDIRAT => mkdir::kernel_user_mkdirat(a, b, c),
         #[cfg(not(test))]
         nr::CHROOT => system_admin::kernel_user_chroot(a),
         #[cfg(not(test))]

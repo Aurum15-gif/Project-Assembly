@@ -34,6 +34,10 @@ pub mod mempolicy;
 pub mod numa_pages;
 #[path = "../../src/syscall/fd_table.rs"]
 pub mod fd_table;
+#[path = "../../src/syscall/mkdir.rs"]
+pub mod mkdir;
+#[path = "../../src/syscall/symlink.rs"]
+pub mod symlink;
 #[path = "../../src/syscall/open.rs"]
 pub mod open;
 #[path = "../../src/syscall/read_ext4.rs"]
