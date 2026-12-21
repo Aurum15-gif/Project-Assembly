@@ -128,7 +128,6 @@ EXTERN kernel_user_getrlimit
 EXTERN kernel_user_prlimit64
 EXTERN kernel_user_getgroups
 EXTERN kernel_user_setgroups
-EXTERN kernel_user_uname
 EXTERN kernel_user_set_utsname
 EXTERN kernel_user_clock_syscall
 EXTERN kernel_user_signal_handler
@@ -10368,8 +10367,6 @@ kernel_user_exit_handler:
     je .sys_mmap
     cmp rax, LINUX_SYS_MUNMAP
     je .sys_munmap
-    cmp rax, LINUX_SYS_UNAME
-    je .sys_uname
     cmp rax, LINUX_SYS_MKNOD
     je .sys_mknod
     cmp rax, LINUX_SYS_MKNODAT
@@ -10880,10 +10877,6 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
-.sys_uname:
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_uname
-    jmp .sys_utsname_result
 .sys_set_utsname:
     call kernel_user_caps_load
     mov rsi, rax
