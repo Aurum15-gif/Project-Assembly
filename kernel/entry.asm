@@ -110,6 +110,7 @@ EXTERN kernel_user_ioprio_syscall
 EXTERN kernel_user_sched_rr_interval_validate
 EXTERN kernel_user_task_identity_read
 EXTERN kernel_user_time_read
+EXTERN kernel_user_sysinfo_write
 EXTERN kernel_user_times_read
 EXTERN ext4_node_permission
 EXTERN ext4_mutation_permission
@@ -14321,37 +14322,21 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 .sys_sysinfo:
-    ; M253: sysinfo(info): uptime from the calibrated TSC (0 if uncalibrated),
-    ; RAM totals from the page allocator in page units, one process.
+    ; Rust writes uptime, RAM totals, process count and the 4-KiB mem_unit.
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
     mov esi, LINUX_SYSINFO_SIZE
     call kernel_user_range_writable
     test eax, eax
     jz .sys_misc_efault
-    mov r13, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rdi, r13
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rsi, [rel kernel_tsc_base]
+    mov rdx, [rel kernel_tsc_hz]
+    mov rcx, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.total_pages]
+    mov r8, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.free_pages]
+    call kernel_user_sysinfo_write
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
-    mov ecx, LINUX_SYSINFO_SIZE
-    cld
-    rep stosb
-    mov rcx, [rel kernel_tsc_hz]
-    test rcx, rcx
-    jz .sys_sysinfo_memory
-    rdtsc
-    shl rdx, 32
-    or rax, rdx
-    sub rax, [rel kernel_tsc_base]
-    xor edx, edx
-    div rcx
-    mov [r13], rax
-.sys_sysinfo_memory:
-    mov rax, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.total_pages]
-    mov [r13 + LINUX_SYSINFO_TOTALRAM_OFFSET], rax
-    mov rax, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.free_pages]
-    mov [r13 + LINUX_SYSINFO_FREERAM_OFFSET], rax
-    mov word [r13 + LINUX_SYSINFO_PROCS_OFFSET], 1
-    mov dword [r13 + LINUX_SYSINFO_MEM_UNIT_OFFSET], ELF64_PAGE_SIZE
-    jmp .sys_ret_zero
+    jmp .user_exit_return
 
 .sys_fcntl:
     ; fd and cmd are Linux unsigned-int syscall arguments.

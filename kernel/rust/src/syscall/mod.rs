@@ -4,6 +4,7 @@ pub mod fd_table;
 pub mod process_reset;
 pub mod task_identity;
 pub mod time;
+pub mod sysinfo;
 pub mod user_ids;
 pub mod sched_rr_interval;
 pub mod ioprio;

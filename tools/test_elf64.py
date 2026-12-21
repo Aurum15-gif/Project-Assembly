@@ -11542,5 +11542,35 @@ class RustTimeSyscallTests(unittest.TestCase):
         self.assertLessEqual(result, 100)
 
 
+class RustSysinfoTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.write_sysinfo = cls.library.kernel_user_sysinfo_write
+        cls.write_sysinfo.argtypes = [
+            ctypes.c_void_p, ctypes.c_uint64, ctypes.c_uint64,
+            ctypes.c_uint64, ctypes.c_uint64,
+        ]
+        cls.write_sysinfo.restype = ctypes.c_int64
+
+    def test_writes_sysinfo_fields_and_zeroes_the_rest_of_an_unaligned_buffer(self):
+        storage = (ctypes.c_ubyte * 113)(*([0xA5] * 113))
+        output = ctypes.c_void_p(ctypes.addressof(storage) + 1)
+        self.assertEqual(self.write_sysinfo(output, 123, 0, 4096, 2048), 0)
+
+        expected = bytearray(112)
+        expected[32:40] = (4096).to_bytes(8, "little")
+        expected[40:48] = (2048).to_bytes(8, "little")
+        expected[80:82] = (1).to_bytes(2, "little")
+        expected[104:108] = (4096).to_bytes(4, "little")
+        self.assertEqual(bytes(storage)[0], 0xA5)
+        self.assertEqual(bytes(storage)[1:113], bytes(expected))
+
+    def test_returns_efault_for_null_output(self):
+        self.assertEqual(self.write_sysinfo(None, 0, 0, 1, 1), -14)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
