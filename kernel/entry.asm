@@ -133,7 +133,6 @@ EXTERN kernel_user_umask_xor
 EXTERN kernel_user_close_range
 EXTERN kernel_user_exit_preflight
 EXTERN kernel_user_arch_prctl
-EXTERN kernel_user_signal_handler
 EXTERN kernel_user_poll
 EXTERN kernel_user_pipe_read_compat
 EXTERN kernel_user_pipe_write_compat
@@ -9143,8 +9142,6 @@ kernel_user_exit_handler:
 
 .sys_dispatch_remaining:
     mov rax, [rbx + IRQ_FRAME_RAX_OFFSET]
-    cmp rax, LINUX_SYS_WRITEV
-    je .sys_writev
     cmp rax, LINUX_SYS_MKNOD
     je .sys_mknod
     cmp rax, LINUX_SYS_MKNODAT
@@ -11029,18 +11026,6 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
-.sys_write_pipe_noreader:
-    mov edi, LINUX_SIGPIPE
-    call kernel_user_signal_handler
-    test rax, rax
-    jnz .sys_write_pipe_epipe
-    mov qword [rbx + IRQ_FRAME_RDI_OFFSET], LINUX_SIGNAL_EXIT_BASE + LINUX_SIGPIPE
-    jmp .sys_exit
-.sys_write_pipe_epipe:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EPIPE
-    xor eax, eax
-    jmp .user_exit_return
-
 .sys_readv:
     ; PREADV2 with position -1 shares readv semantics. Its Rust helper
     ; validates and scatters the already-selected pipe/console input.
@@ -11916,145 +11901,6 @@ kernel_user_exit_handler:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], 0
     xor eax, eax
     jmp .user_exit_return
-
-.sys_writev:
-    ; M240: writev(fd, iov, iovcnt) to the serial console. Every iovec and
-    ; every non-empty buffer must be readable before any byte is written.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_fd_state
-    test eax, eax
-    jz .sys_ret_ebadf
-    and eax, LINUX_FD_TYPE_MASK
-    cmp eax, LINUX_FD_CONSOLE
-    je .sys_writev_fd_ok
-    test eax, LINUX_FD_EVENTFD          ; M288: no vectored eventfd I/O
-    jnz .sys_dup_einval
-    test eax, LINUX_FD_PIPE_WRITE       ; M287: a pipe write end gathers too
-    jz .sys_ret_ebadf
-.sys_writev_fd_ok:
-    mov r14, [rbx + IRQ_FRAME_RDX_OFFSET]
-    test r14, r14
-    jz .sys_writev_zero
-    cmp r14, LINUX_IOV_MAX
-    jbe .sys_writev_count_ok
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
-    xor eax, eax
-    jmp .user_exit_return
-.sys_writev_count_ok:
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rsi, r14
-    shl rsi, 4
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_writev_efault
-    mov r12, [rbx + IRQ_FRAME_RSI_OFFSET]
-    xor r15d, r15d
-    xor r13d, r13d                   ; total bytes
-.sys_writev_check:
-    cmp r15, r14
-    jae .sys_writev_emit
-    mov rsi, [r12 + 8]
-    test rsi, rsi
-    jz .sys_writev_check_next
-    mov rdi, [r12]
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_writev_efault
-    add r13, [r12 + 8]
-.sys_writev_check_next:
-    add r12, LINUX_IOVEC_SIZE
-    inc r15
-    jmp .sys_writev_check
-.sys_writev_emit:
-    test r13, r13
-    jz .sys_writev_zero
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_fd_state
-    and eax, LINUX_FD_TYPE_MASK
-    cmp eax, LINUX_FD_CONSOLE
-    jne .sys_writev_pipe
-    mov r12, [rbx + IRQ_FRAME_RSI_OFFSET]
-    xor r15d, r15d
-.sys_writev_write:
-    cmp r15, r14
-    jae .sys_writev_written
-    mov rsi, [r12 + 8]
-    test rsi, rsi
-    jz .sys_writev_write_next
-    mov rdi, [r12]
-    call arch_serial_write_bytes
-.sys_writev_write_next:
-    add r12, LINUX_IOVEC_SIZE
-    inc r15
-    jmp .sys_writev_write
-.sys_writev_written:
-    inc qword [rel kernel_user_write_count]
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], r13
-    xor eax, eax
-    jmp .user_exit_return
-.sys_writev_pipe:
-    ; M287: gather the validated iovecs into the pipe, as write does (M286):
-    ; SIGPIPE with no reader, -EAGAIN when full, short when nearly full.
-    mov r10, r13                        ; total bytes requested
-    and eax, LINUX_FD_PIPE_INDEX_MASK
-    imul eax, eax, LINUX_PIPE_SIZE
-    lea r13, [rel kernel_user_pipes]
-    add r13, rax
-    cmp byte [r13 + LINUX_PIPE_READERS_OFFSET], 0
-    je .sys_write_pipe_noreader
-    mov eax, [r13 + LINUX_PIPE_COUNT_OFFSET]
-    cmp eax, LINUX_PIPE_CAPACITY
-    jae .sys_ret_eagain
-    ; M310: a total up to PIPE_BUF (the capacity) is all or -EAGAIN.
-    cmp r10, LINUX_PIPE_CAPACITY
-    ja .sys_writev_pipe_fits
-    mov edx, LINUX_PIPE_CAPACITY
-    sub edx, eax
-    cmp r10, rdx
-    ja .sys_ret_eagain
-.sys_writev_pipe_fits:
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax  ; count before, for the result
-    mov r12, [rbx + IRQ_FRAME_RSI_OFFSET]
-    xor r15d, r15d
-.sys_writev_pipe_iov:
-    cmp r15, r14
-    jae .sys_writev_pipe_done
-    mov rsi, [r12]
-    mov rcx, [r12 + 8]
-.sys_writev_pipe_byte:
-    test rcx, rcx
-    jz .sys_writev_pipe_next
-    mov eax, [r13 + LINUX_PIPE_COUNT_OFFSET]
-    cmp eax, LINUX_PIPE_CAPACITY
-    jae .sys_writev_pipe_done
-    mov edx, [r13 + LINUX_PIPE_HEAD_OFFSET]
-    add edx, eax
-    and edx, LINUX_PIPE_CAPACITY - 1
-    movzx eax, byte [rsi]
-    mov [r13 + rdx], al
-    inc dword [r13 + LINUX_PIPE_COUNT_OFFSET]
-    inc rsi
-    dec rcx
-    jmp .sys_writev_pipe_byte
-.sys_writev_pipe_next:
-    add r12, LINUX_IOVEC_SIZE
-    inc r15
-    jmp .sys_writev_pipe_iov
-.sys_writev_pipe_done:
-    mov eax, [r13 + LINUX_PIPE_COUNT_OFFSET]
-    sub rax, [rbx + IRQ_FRAME_RAX_OFFSET]
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-.sys_writev_zero:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], 0
-    xor eax, eax
-    jmp .user_exit_return
-.sys_writev_efault:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
-    xor eax, eax
-    jmp .user_exit_return
-
 
 .sys_exit:
     mov rdi, rbx

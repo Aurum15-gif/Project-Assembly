@@ -438,6 +438,12 @@ The getrusage selector validation, complete writable-range check and zeroed 144-
 
 The readv syscall dispatch, iovec validation, console EOF behavior, pipe scatter reads and regular-file ext4 reads are Rust. Regular-file vector reads preserve the shared open-description offset, per-vector range checks, partial-read results and atime updates; eventfd readv remains unsupported.
 
+The `writev(2)` dispatch is Rust for console and pipe descriptors. It validates
+the complete iovec array and every non-empty source span before any output,
+writes console vectors in order, and gathers pipe vectors while preserving
+PIPE_BUF atomicity, short writes and SIGPIPE behavior. Eventfd and regular-file
+writev remain unsupported.
+
 The Linux `getrandom` flags, zero-count handling, RDRAND feature gate, capped user-range validation, bounded retries, partial-read behavior and little-endian buffer filling are Rust.
 
 **Still assembly**, in the order to port them (leaf modules first, so each
