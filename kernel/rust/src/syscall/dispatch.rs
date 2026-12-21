@@ -40,6 +40,8 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         #[cfg(not(test))]
         nr::IOCTL => ioctl_readonly::read_from_frame(frame),
         #[cfg(not(test))]
+        nr::CAPGET | nr::CAPSET => super::capabilities::read_from_frame(frame),
+        #[cfg(not(test))]
         nr::SETUID | nr::SETGID | nr::SETREUID | nr::SETREGID
         | nr::SETRESUID | nr::SETRESGID | nr::SETFSUID | nr::SETFSGID => {
             credentials::read_from_frame(frame)
