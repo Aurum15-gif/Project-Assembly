@@ -123,6 +123,7 @@ EXTERN kernel_user_set_tid_address
 EXTERN kernel_user_time_read
 EXTERN kernel_user_getrandom_fill
 EXTERN kernel_user_getcpu
+EXTERN kernel_user_rseq
 EXTERN kernel_user_adjtimex_read
 EXTERN kernel_user_prctl_name_get
 EXTERN kernel_user_prctl_name_set
@@ -16826,64 +16827,15 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 .sys_rseq:
-    ; M300: rseq(ptr, len, flags, sig). One 32-byte-aligned area of at
-    ; least 32 bytes; flag 1 unregisters (ptr/len must match, else -EINVAL;
-    ; sig must match, else -EPERM). Registering twice: -EBUSY when it
-    ; matches. Registration writes cpu_id_start = cpu_id = 0.
-    mov r12, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov r13d, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov eax, [rbx + IRQ_FRAME_RDX_OFFSET]
-    mov r14d, [rbx + IRQ_FRAME_R10_OFFSET]
-    test eax, ~1
-    jnz .sys_dup_einval
-    mov rcx, [rel kernel_user_rseq_ptr]
-    test eax, eax
-    jz .sys_rseq_register
-    test rcx, rcx
-    jz .sys_dup_einval
-    call .sys_rseq_match
-    mov qword [rel kernel_user_rseq_ptr], 0
-    jmp .sys_ret_zero
-.sys_rseq_register:
-    test rcx, rcx
-    jz .sys_rseq_new
-    call .sys_rseq_match
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EBUSY
+    ; Rust validates registration, initializes cpu_id fields and tracks one area.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rdx, [rbx + IRQ_FRAME_RDX_OFFSET]
+    mov rcx, [rbx + IRQ_FRAME_R10_OFFSET]
+    call kernel_user_rseq
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
-.sys_rseq_match:
-    ; Registered area must equal (r12, r13d), else -EINVAL; sig r14d,
-    ; else -EPERM. Failing drops the return address.
-    cmp rcx, r12
-    jne .sys_rseq_einval
-    cmp r13d, [rel kernel_user_rseq_len]
-    jne .sys_rseq_einval
-    cmp r14d, [rel kernel_user_rseq_sig]
-    jne .sys_rseq_eperm
-    ret
-.sys_rseq_einval:
-    add rsp, 8
-    jmp .sys_dup_einval
-.sys_rseq_eperm:
-    add rsp, 8
-    jmp .sys_getrlimit_eperm
-.sys_rseq_new:
-    cmp r13d, 32
-    jb .sys_dup_einval
-    test r12, r12
-    jz .sys_dup_einval
-    test r12b, 31
-    jnz .sys_dup_einval
-    mov rdi, r12
-    mov esi, r13d
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    mov qword [r12], 0
-    mov [rel kernel_user_rseq_ptr], r12
-    mov [rel kernel_user_rseq_len], r13d
-    mov [rel kernel_user_rseq_sig], r14d
-    jmp .sys_ret_zero
 
 .sys_setfsid:
     ; Rust checks filesystem-ID changes against current IDs and CAP_SET*.
@@ -18717,9 +18669,6 @@ kernel_user_groups:
     resd LINUX_GROUPS_CAPACITY
 kernel_user_fsids:
     resd 2
-kernel_user_rseq_ptr: resq 1
-kernel_user_rseq_len: resd 1
-kernel_user_rseq_sig: resd 1
 global kernel_user_cap_effective_dropped
 kernel_user_cap_effective_dropped:
     resq 1
