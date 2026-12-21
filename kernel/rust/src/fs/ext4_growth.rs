@@ -110,7 +110,7 @@ mod abi {
     use super::super::ext4_rows::{
         ext4_materialize_snapshot_row, ext4_namespace, ext4_snapshot_capacities, ext4_snapshot_dirty_rows,
         kernel_symbol_pointer, kernel_user_snapshot_dirty, node, r32, r64,
-        row_index, w32, w64, MAX_NODES, NAMESPACE_BLOCK_SIZE, NAMESPACE_COUNT, NAMESPACE_NODES,
+        published_index as published, w32, w64, NAMESPACE_BLOCK_SIZE,
     };
     use super::super::ext4_times::ext4_snapshot_touch_data_times;
     use core::ops::Range;
@@ -147,13 +147,6 @@ mod abi {
                 r32(ns + CAPACITY) as usize,
             )
         }
-    }
-
-    unsafe fn published(ns: u64, row: u64) -> Option<usize> {
-        let index = row_index(ns + NAMESPACE_NODES, row)?;
-        // SAFETY: the published length is in the namespace header.
-        let count = unsafe { r32(ns + NAMESPACE_COUNT) };
-        (count <= MAX_NODES && index < count as usize).then_some(index)
     }
 
     unsafe fn backing(arena: Arena, map: &FreeMap, row: u64, index: usize) -> Option<Range<usize>> {

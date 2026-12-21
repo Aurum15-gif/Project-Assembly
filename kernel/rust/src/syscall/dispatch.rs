@@ -127,6 +127,11 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
             super::stat::read_from_frame(frame)
         }
         #[cfg(not(test))]
+        nr::CHMOD | nr::FCHMOD | nr::FCHMODAT | nr::FCHMODAT2
+        | nr::CHOWN | nr::FCHOWN | nr::LCHOWN | nr::FCHOWNAT => {
+            super::attributes::read_from_frame(frame)
+        }
+        #[cfg(not(test))]
         nr::READ => super::read::kernel_user_read(frame),
         #[cfg(not(test))]
         nr::READV => super::readv::kernel_user_readv(a, b, c),

@@ -608,6 +608,18 @@ pub(super) fn row_index(nodes: u64, pointer: u64) -> Option<usize> {
     usize::try_from(displacement / NODE_SIZE).ok()
 }
 
+/// Validate a candidate row before accessing it or a parallel side table.
+///
+/// # Safety
+/// The caller owns the mounted namespace header for the duration of the check.
+#[cfg(not(test))]
+pub(super) unsafe fn published_index(ns: u64, row: u64) -> Option<usize> {
+    let index = row_index(ns + NAMESPACE_NODES, row)?;
+    // SAFETY: the published length is in the fixed namespace header.
+    let count = unsafe { r32(ns + NAMESPACE_COUNT) };
+    (count <= MAX_NODES && index < count as usize).then_some(index)
+}
+
 /// A copy of the fields visible through stat, including the parallel
 /// seconds/nanoseconds pairs in atime, mtime, ctime order.
 #[cfg(not(test))]
@@ -628,13 +640,8 @@ pub(crate) struct InodeMetadata {
 #[cfg(not(test))]
 pub(crate) unsafe fn metadata(row: u64) -> Option<InodeMetadata> {
     let ns = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
-    let index = row_index(ns + NAMESPACE_NODES, row)? as u64;
-    // SAFETY: the header is always readable. Check the publication limit
-    // before reading this slot or its corresponding timestamp record.
-    let count = unsafe { r32(ns + NAMESPACE_COUNT) };
-    if count > MAX_NODES || index >= u64::from(count) {
-        return None;
-    }
+    // SAFETY: the serialized lookup pins the namespace throughout this read.
+    let index = unsafe { published_index(ns, row) }? as u64;
     let times = ns + NAMESPACE_TIMES + index * NODE_TIMES_BYTES;
     // SAFETY: index selects a complete 64-byte node and 48-byte times slot.
     // One serialized snapshot supplies both Linux record formats.

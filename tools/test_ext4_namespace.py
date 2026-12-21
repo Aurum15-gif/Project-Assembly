@@ -2444,6 +2444,152 @@ class SnapshotDirectoryStreamTests(SnapshotIOFixture):
         self.assert_root_pairs(2)
 
 
+class SnapshotAttributeSyscallTests(SnapshotPathFixture):
+    CHMOD, FCHMOD, CHOWN, FCHOWN, LCHOWN = 90, 91, 92, 93, 94
+    FCHOWNAT, FCHMODAT, FCHMODAT2 = 260, 268, 452
+    AT_FDCWD, EMPTY, NOFOLLOW = -100, 0x1000, 0x100
+
+    def setUp(self):
+        super().setUp()
+        self.fds[3], self.fds[4] = 0x8c, 0x87
+        struct.pack_into("<QIIQQ", self.files, 4 * 32, 71, 1, 1, 0, self.row)
+        struct.pack_into("<QIIQQ", self.files, 3 * 32, self.root, 1, 1, 0, 24)
+        self.group_count = c.c_uint32.in_dll(self.lib, "kernel_user_group_count")
+        self.groups = self.record(c.c_uint32 * 32, "kernel_user_groups")
+        self.file_mode = c.c_uint32.from_address(self.row + 4)
+        self.uid = c.c_uint32.from_address(self.row + 8)
+        self.gid = c.c_uint32.from_address(self.row + 12)
+
+    def test_chmod_masks_type_follows_alias_and_uses_supplementary_groups(self):
+        self.entries((11, b"child", 1), (11, b"alias", 1))
+        child, alias = self.paths(b"child", b"alias")
+        self.gid.value = 42
+        self.assertEqual(self.syscall(self.CHMOD, child, 0o042751), 0)
+        self.assertEqual(self.file_mode.value, 0o100751)
+        self.groups[31], self.group_count.value = 42, 32
+        self.assertEqual(self.syscall(self.FCHMODAT, 4, alias, 0o2750, -1), 0)
+        self.assertEqual(self.file_mode.value, 0o102750)
+        self.group_count.value = 33
+        before = self.snapshot()
+        self.assertEqual(self.syscall(self.FCHMOD, 3, 0o2700), -5)
+        self.assertEqual(self.snapshot(), before)
+        self.fsids[0] = 1001
+        self.caps.value = 1 << 4
+        self.assertEqual(self.syscall(self.FCHMOD, 3, 0o2700), -1)
+        self.caps.value |= 1 << 3
+        self.assertEqual(self.syscall(self.FCHMOD, 3, 0o2700), 0)
+        self.assertEqual(self.file_mode.value, 0o102700)
+
+    def test_ownership_requires_owner_and_permitted_group_or_cap_chown(self):
+        (child,) = self.paths(b"child")
+        self.fsids[1] = 13
+        self.groups[0], self.group_count.value = 19, 1
+        before = self.snapshot()
+        for uid, gid in ((1, 13), (0, 18)):
+            self.assertEqual(self.syscall(self.CHOWN, child, uid, gid), -1)
+            self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.syscall(self.CHOWN, child, -1, 13), 0)
+        self.assertEqual(self.gid.value, 13)
+        self.assertEqual(self.syscall(self.FCHOWNAT, 4, child, 0, 19, 0), 0)
+        self.assertEqual(self.gid.value, 19)
+        self.fsids[0] = 5
+        self.caps.value = 1 << 3
+        self.assertEqual(self.syscall(self.FCHOWN, 3, 0, 19), -1)
+        self.caps.value = 1
+        self.assertEqual(self.syscall(self.FCHOWN, 3, 0xfedcba98, 0x76543210), 0)
+        self.assertEqual((self.uid.value, self.gid.value), (0xfedcba98, 0x76543210))
+
+    def test_explicit_owner_clears_executable_setid_and_preserves_dirty_bits(self):
+        self.state.value, self.dirty[1] = 2, 1
+        self.file_mode.value = 0o106755
+        self.links.value = 0
+        self.refs.value = 0
+        empty, = self.paths(b"")
+        before = self.snapshot()
+        self.assertEqual(self.syscall(self.FCHOWN, 3, -1, -1), 0)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.syscall(self.FCHOWNAT, 3, empty, 0, -1, self.EMPTY), 0)
+        self.assertEqual((self.file_mode.value, self.state.value, self.dirty[1]),
+                         (0o100755, 2, 0x17))
+        stamps = TIMES.unpack_from(self.ns, self.times + TIMES.size)
+        self.assertEqual(stamps[:4], (0, 0, 0, 0))
+        self.assertGreaterEqual(stamps[4], 100)
+        self.assertEqual(struct.unpack_from("<Q", self.files, 4 * 32)[0], 71)
+        self.file_mode.value = 0o106644
+        self.assertEqual(self.syscall(self.FCHOWN, 3, 0, -1), 0)
+        self.assertEqual((self.file_mode.value, self.state.value, self.dirty[1]),
+                         (0o102644, 1, 0x17))
+
+    def test_noop_and_changes_to_pinned_directory_cwd_and_file(self):
+        self.state.value = 0
+        empty, = self.paths(b"")
+        before = self.snapshot()
+        self.assertEqual(self.syscall(self.FCHMOD, 3, 0o644), 0)
+        self.assertEqual(self.syscall(self.FCHOWN, 3, -1, 0), 0)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.syscall(self.FCHMODAT2, 3, empty, 0o640, self.EMPTY), 0)
+        self.assertEqual((self.file_mode.value, self.dirty[1], self.state.value),
+                         (0o100640, 0x12, 2))
+        self.assertEqual(self.syscall(self.FCHMOD, 4, 0o3770), 0)
+        self.assertEqual(self.dirty[0], 0x12)
+        self.fsids[1] = 11
+        self.assertEqual(self.syscall(self.FCHOWNAT, self.AT_FDCWD, empty,
+                                      -1, 11, self.EMPTY), 0)
+        self.assertEqual(struct.unpack_from("<III", self.ns, HEADER.size + 4),
+                         (0o043770, 0, 11))
+        self.assertEqual((self.dirty[0], self.state.value), (0x16, 2))
+        self.assertEqual(self.syscall(self.FCHMOD, 3, 0o4644), 0)
+        self.assertEqual((self.dirty[1], self.state.value), (0x12, 1))
+
+    def test_link_itself_can_change_owner_but_rejects_chmod(self):
+        self.entries((11, b"child", 1), (12, b"alias", 7))
+        self.count.value = 3
+        c.memmove(self.base + 1024, b"child", 5)
+        ROW.pack_into(self.ns, HEADER.size + 2 * ROW.size,
+                      12, 0o120777, 0, 0, 1, 5, 0, self.base + 1024, self.root, 41, 7, 1)
+        alias, = self.paths(b"alias")
+        self.caps.value = 1
+        self.assertEqual(self.syscall(self.FCHMODAT2, 4, alias, 0o600, self.NOFOLLOW), -95)
+        self.assertEqual(self.syscall(self.CHMOD, alias, 0o600), 0)
+        self.assertEqual(self.file_mode.value, 0o100600)
+        self.assertEqual(self.syscall(self.LCHOWN, alias, 5, 6), 0)
+        self.assertEqual(self.syscall(self.FCHOWNAT, 4, alias, -1, 7, self.NOFOLLOW), 0)
+        self.assertEqual(struct.unpack_from("<III", self.ns, HEADER.size + 2 * ROW.size + 4),
+                         (0o120777, 5, 7))
+        self.assertEqual((self.uid.value, self.gid.value), (0, 0))
+        self.assertEqual(self.syscall(self.CHOWN, alias, 8, -1), 0)
+        self.assertEqual((self.uid.value, self.gid.value), (8, 0))
+        self.assertEqual((self.state.value, bytes(self.dirty)), (1, bytes(128)))
+
+    def test_bad_flags_paths_fds_and_rows_do_not_publish(self):
+        empty, missing = self.paths(b"", b"missing")
+        before = self.snapshot()
+        for args, error in (
+            ((self.FCHMODAT2, 3, 0, 0, 2), -22),
+            ((self.FCHOWNAT, 3, 0, 0, 0, 2), -22),
+            ((self.FCHMODAT2, 3, 0, 0, self.EMPTY), -14),
+            ((self.FCHOWNAT, 3, 1, -1, -1, self.EMPTY), -14),
+            ((self.CHMOD, 0, 0), -14),
+            ((self.CHOWN, missing, -1, -1), -2),
+            ((self.FCHMODAT, 4, empty, 0), -2),
+            ((self.FCHMOD, self.AT_FDCWD, 0), -9),
+            ((self.FCHOWN, 200, -1, -1), -9),
+        ):
+            self.assertEqual(self.syscall(*args), error)
+        for state in (0x81, 0x14, 0x24, 0xc4):
+            self.fds[5] = state
+            self.assertEqual(self.syscall(self.FCHMOD, 5, 0), -1)
+            self.assertEqual(self.syscall(self.FCHOWN, 5, 0, -1), -1)
+            self.assertEqual(self.syscall(self.FCHOWN, 5, -1, -1), 0)
+        for node in (0, self.row + 1, self.row + ROW.size):
+            struct.pack_into("<Q", self.files, 4 * 32 + 24, node)
+            self.assertEqual(self.syscall(self.FCHMOD, 3, 0), -5)
+            self.assertEqual(self.syscall(self.FCHOWN, 3, -1, -1), -5)
+        struct.pack_into("<I", self.files, 4 * 32 + 12, 0)
+        self.assertEqual(self.syscall(self.FCHOWN, 3, -1, -1), -9)
+        self.assertEqual(self.snapshot(), before)
+
+
 class SnapshotStatSyscallTests(SnapshotPathFixture):
     STAT, FSTAT, LSTAT, NEWFSTATAT, STATX = 4, 5, 6, 262, 332
     AT_FDCWD, AT_EMPTY_PATH, AT_SYMLINK_NOFOLLOW = -100, 0x1000, 0x100

@@ -9160,8 +9160,6 @@ kernel_user_exit_handler:
     je .sys_quotactl
     cmp rax, LINUX_SYS_SYSFS
     je .sys_sysfs
-    cmp rax, LINUX_SYS_FCHMODAT2
-    je .sys_fchmodat2
     cmp rax, LINUX_SYS_MOUNT_SETATTR
     je .sys_mount_setattr
     cmp rax, LINUX_SYS_OPENAT2
@@ -9252,16 +9250,9 @@ kernel_user_exit_handler:
     ; M381: creat(path, mode) = open(path, O_CREAT|O_WRONLY|O_TRUNC).
     cmp rax, LINUX_SYS_CREAT
     je .sys_creat
-    ; M380: attribute changes on fds.
-    cmp rax, LINUX_SYS_FCHMOD
-    je .sys_fchmod
-    cmp rax, LINUX_SYS_FCHOWN
-    je .sys_fchown
     ; M378: *at path-mutating calls: flag checks, then the path lookup.
     cmp rax, LINUX_SYS_MKDIRAT
     je .sys_mkdirat
-    cmp rax, LINUX_SYS_FCHMODAT
-    je .sys_fchmodat
     cmp rax, LINUX_SYS_RENAMEAT
     je .sys_renameat
     cmp rax, LINUX_SYS_UNLINKAT
@@ -9270,8 +9261,6 @@ kernel_user_exit_handler:
     je .sys_renameat2
     cmp rax, LINUX_SYS_LINKAT
     je .sys_linkat
-    cmp rax, LINUX_SYS_FCHOWNAT
-    je .sys_fchownat
     cmp rax, LINUX_SYS_SYMLINKAT
     je .sys_symlinkat
     ; M377: legacy path-mutating calls: no path resolves yet.
@@ -9285,12 +9274,6 @@ kernel_user_exit_handler:
     je .sys_link
     cmp rax, LINUX_SYS_UNLINK
     je .sys_unlink
-    cmp rax, LINUX_SYS_CHMOD
-    je .sys_chmod
-    cmp rax, LINUX_SYS_CHOWN
-    je .sys_chown
-    cmp rax, LINUX_SYS_LCHOWN
-    je .sys_lchown
     cmp rax, LINUX_SYS_SYMLINK
     je .sys_symlink
     cmp rax, LINUX_SYS_IOPL
@@ -9807,169 +9790,6 @@ kernel_user_exit_handler:
     test eax, eax
     jz .sys_misc_efault
     jmp .sys_path_rsi_enoent
-.sys_chmod:
-    mov r14, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov r15d, LINUX_AT_FDCWD
-    mov r12d, [rbx + IRQ_FRAME_RSI_OFFSET]
-    xor r13d, r13d
-    jmp .sys_chmod_common
-.sys_fchmodat:
-    xor r13d, r13d
-    jmp .sys_chmod_at_args
-.sys_fchmodat2:
-    mov r13d, [rbx + IRQ_FRAME_R10_OFFSET]
-    test r13d, ~0x1100
-    jnz .sys_dup_einval
-.sys_chmod_at_args:
-    mov r15d, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov r12d, [rbx + IRQ_FRAME_RDX_OFFSET]
-.sys_chmod_common:
-    ; M417: resolve path or empty-path pinned inode before authorization.
-    test r13d, LINUX_AT_EMPTY_PATH
-    jz .sys_chmod_path
-    mov rdi, r14
-    mov esi, 1
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
-    cmp byte [r14], 0
-    jne .sys_chmod_path
-    cmp r15d, LINUX_AT_FDCWD
-    je .sys_chmod_cwd
-.sys_chmod_fd:
-    mov edi, r15d
-    call kernel_user_fd_state
-    test eax, eax
-    jz .sys_ret_ebadf
-    and eax, LINUX_FD_TYPE_MASK
-    test eax, LINUX_FD_EXT4_READ
-    jnz .sys_chmod_file
-    test eax, LINUX_FD_EVENTFD | LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
-    jnz .sys_getrlimit_eperm
-    test eax, LINUX_FD_EXT4_DIR
-    jz .sys_getrlimit_eperm
-    and eax, LINUX_FD_EXT4_DIR_INDEX_MASK
-    imul eax, eax, LINUX_EXT4_FD_SIZE
-    lea rcx, [rel kernel_user_ext4_files]
-    add rcx, rax
-    cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 1
-    jne .sys_ret_ebadf
-    mov r14, [rcx + LINUX_EXT4_FD_DIR_NODE]
-    jmp .sys_chmod_node
-.sys_chmod_file:
-    and eax, LINUX_FD_PIPE_INDEX_MASK
-    imul eax, eax, LINUX_EXT4_FD_SIZE
-    lea rcx, [rel kernel_user_ext4_files]
-    add rcx, rax
-    cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 1
-    jne .sys_ret_ebadf
-    mov r14, [rcx + LINUX_EXT4_FD_NODE]
-    jmp .sys_chmod_node
-.sys_chmod_cwd:
-    cmp dword [rel ext4_namespace + EXT4_NAMESPACE.count], 0
-    je .sys_ret_enoent
-    lea r14, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
-    mov rax, [rel kernel_user_cwd_node]
-    test rax, rax
-    cmovnz r14, rax
-    jmp .sys_chmod_node
-.sys_chmod_path:
-    mov rdi, r14
-    mov esi, r15d
-    xor edx, edx
-    test r13d, LINUX_AT_SYMLINK_NOFOLLOW
-    setz dl
-    call ext4_root_path_lookup
-    test edx, edx
-    jz .sys_chmod_path_ready
-    cmp edx, 1
-    je .sys_ret_eio
-    jmp .sys_open_error
-.sys_chmod_path_ready:
-    mov r14, rax
-.sys_chmod_node:
-    test r14, r14
-    jz .sys_ret_eio
-    cmp dword [r14 + EXT4_NODE.kind], 7
-    je .sys_landlock                ; Linux does not chmod symlink itself
-    call kernel_user_caps_load
-    mov edx, [rel kernel_user_fsids]
-    cmp edx, [r14 + EXT4_NODE.uid]
-    je .sys_chmod_owner
-    bt rax, LINUX_CAP_FOWNER
-    jnc .sys_getrlimit_eperm
-.sys_chmod_owner:
-    and r12d, 0o7777                ; ignore supplied type/upper bits
-    test r12d, 0o2000
-    jz .sys_chmod_publish
-    bt rax, LINUX_CAP_FSETID
-    jc .sys_chmod_publish
-    mov edx, [r14 + EXT4_NODE.gid]
-    cmp edx, [rel kernel_user_fsids + 4]
-    je .sys_chmod_publish
-    mov ecx, [rel kernel_user_group_count]
-    cmp ecx, LINUX_GROUPS_CAPACITY
-    ja .sys_ret_eio
-    lea rsi, [rel kernel_user_groups]
-.sys_chmod_group_scan:
-    test ecx, ecx
-    jz .sys_chmod_strip_sgid
-    cmp [rsi], edx
-    je .sys_chmod_publish
-    add rsi, 4
-    dec ecx
-    jmp .sys_chmod_group_scan
-.sys_chmod_strip_sgid:
-    and r12d, ~0o2000
-.sys_chmod_publish:
-    mov eax, [r14 + EXT4_NODE.mode]
-    and eax, ~0o7777
-    or eax, r12d
-    cmp eax, [r14 + EXT4_NODE.mode]
-    je .sys_ret_zero
-    ; Namespace mutations and unsupported special-mode changes stay volatile.
-    cmp byte [rel kernel_user_snapshot_dirty], 1
-    je .sys_chmod_volatile
-    cmp dword [r14 + EXT4_NODE.kind], 1
-    je .sys_chmod_kind_ready
-    cmp dword [r14 + EXT4_NODE.kind], 2
-    jne .sys_chmod_volatile
-.sys_chmod_kind_ready:
-    mov edx, [r14 + EXT4_NODE.mode]
-    cmp dword [r14 + EXT4_NODE.kind], 1
-    jne .sys_chmod_other_kind
-    test edx, 0o1000
-    jnz .sys_chmod_volatile
-    test eax, 0o7000
-    jnz .sys_chmod_volatile
-    jmp .sys_chmod_mode_checked
-.sys_chmod_other_kind:
-    or edx, eax
-    mov ecx, 0o7000
-    cmp dword [r14 + EXT4_NODE.kind], 2
-    jne .sys_chmod_mask_ready
-    mov ecx, 0o4000
-.sys_chmod_mask_ready:
-    test edx, ecx
-    jnz .sys_chmod_volatile
-.sys_chmod_mode_checked:
-    mov [r14 + EXT4_NODE.mode], eax
-    lea rax, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
-    mov rdx, r14
-    sub rdx, rax
-    shr rdx, 6
-    lea rax, [rel ext4_snapshot_dirty_rows]
-    or byte [rax + rdx], 2
-    mov byte [rel kernel_user_snapshot_dirty], 2
-    jmp .sys_chmod_touch
-.sys_chmod_volatile:
-    mov [r14 + EXT4_NODE.mode], eax
-    mov byte [rel kernel_user_snapshot_dirty], 1
-.sys_chmod_touch:
-    mov rdi, r14
-    call ext4_snapshot_touch_ctime
-    jmp .sys_ret_zero
 .sys_sysfs:
     ; M340: sysfs(option, arg1, arg2) with no filesystem types registered.
     ; Option 3 counts them (0); option 2 indexes past the end (-EINVAL);
@@ -10210,16 +10030,6 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
-.sys_fchown:
-    mov r15d, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov r12d, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov r13d, [rbx + IRQ_FRAME_RDX_OFFSET]
-    jmp .sys_chown_fd
-.sys_fchmod:
-    ; Direct fd arguments are unsigned, not AT_FDCWD.
-    mov r15d, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov r12d, [rbx + IRQ_FRAME_RSI_OFFSET]
-    jmp .sys_chmod_fd
 .sys_mkdirat:
     mov r12d, [rbx + IRQ_FRAME_RDI_OFFSET]
     mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
@@ -10361,208 +10171,6 @@ kernel_user_exit_handler:
 .sys_link_common:
     call ext4_snapshot_link
     jmp .sys_open_error
-.sys_chown:
-    xor r10d, r10d
-    jmp .sys_chown_legacy
-.sys_lchown:
-    mov r10d, LINUX_AT_SYMLINK_NOFOLLOW
-.sys_chown_legacy:
-    mov r14, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov r15d, LINUX_AT_FDCWD
-    mov r12d, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov r13d, [rbx + IRQ_FRAME_RDX_OFFSET]
-    jmp .sys_chown_path
-.sys_fchownat:
-    mov r10d, [rbx + IRQ_FRAME_R8_OFFSET]
-    test r10d, ~0x1100
-    jnz .sys_dup_einval
-    mov r15d, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov r12d, [rbx + IRQ_FRAME_RDX_OFFSET]
-    mov r13d, [rbx + IRQ_FRAME_R10_OFFSET]
-    test r10d, LINUX_AT_EMPTY_PATH
-    jz .sys_chown_path
-    mov rdi, r14
-    mov esi, 1
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
-    cmp byte [r14], 0
-    jne .sys_chown_at_path
-    cmp r15d, LINUX_AT_FDCWD
-    je .sys_chown_cwd
-.sys_chown_fd:
-    mov edi, r15d
-    call kernel_user_fd_state
-    test eax, eax
-    jz .sys_ret_ebadf
-    and eax, LINUX_FD_TYPE_MASK
-    test eax, LINUX_FD_EXT4_READ
-    jnz .sys_chown_file
-    test eax, LINUX_FD_EVENTFD | LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
-    jnz .sys_chown_non_ext4
-    test eax, LINUX_FD_EXT4_DIR
-    jz .sys_chown_non_ext4
-    and eax, LINUX_FD_EXT4_DIR_INDEX_MASK
-    imul eax, eax, LINUX_EXT4_FD_SIZE
-    lea rcx, [rel kernel_user_ext4_files]
-    add rcx, rax
-    cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 1
-    jne .sys_ret_ebadf
-    mov r14, [rcx + LINUX_EXT4_FD_DIR_NODE]
-    jmp .sys_chown_node
-.sys_chown_file:
-    and eax, LINUX_FD_PIPE_INDEX_MASK
-    imul eax, eax, LINUX_EXT4_FD_SIZE
-    lea rcx, [rel kernel_user_ext4_files]
-    add rcx, rax
-    cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 1
-    jne .sys_ret_ebadf
-    mov r14, [rcx + LINUX_EXT4_FD_NODE]
-    jmp .sys_chown_node
-.sys_chown_non_ext4:
-    cmp r12d, -1
-    jne .sys_getrlimit_eperm
-    cmp r13d, -1
-    jne .sys_getrlimit_eperm
-    jmp .sys_ret_zero
-.sys_chown_cwd:
-    cmp dword [rel ext4_namespace + EXT4_NAMESPACE.count], 0
-    je .sys_ret_enoent
-    lea r14, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
-    mov rax, [rel kernel_user_cwd_node]
-    test rax, rax
-    cmovnz r14, rax
-    jmp .sys_chown_node
-.sys_chown_at_path:
-    mov r10d, [rbx + IRQ_FRAME_R8_OFFSET]
-.sys_chown_path:
-    mov rdi, r14
-    mov esi, r15d
-    xor edx, edx
-    test r10d, LINUX_AT_SYMLINK_NOFOLLOW
-    setz dl
-    call ext4_root_path_lookup
-    test edx, edx
-    jz .sys_chown_path_ready
-    cmp edx, 1
-    je .sys_ret_eio
-    jmp .sys_open_error
-.sys_chown_path_ready:
-    mov r14, rax
-.sys_chown_node:
-    ; M418: -1 is an omitted uid/gid. Nonprivileged owners may retain
-    ; uid and choose their existing group or a group they belong to.
-    test r14, r14
-    jz .sys_ret_eio
-    cmp r12d, -1
-    jne .sys_chown_authorize
-    cmp r13d, -1
-    je .sys_ret_zero
-.sys_chown_authorize:
-    call kernel_user_caps_load
-    bt rax, LINUX_CAP_CHOWN
-    jc .sys_chown_prepare
-    mov edx, [r14 + EXT4_NODE.uid]
-    cmp edx, [rel kernel_user_fsids]
-    jne .sys_getrlimit_eperm
-    cmp r12d, -1
-    je .sys_chown_group
-    cmp r12d, edx
-    jne .sys_getrlimit_eperm
-.sys_chown_group:
-    cmp r13d, -1
-    je .sys_chown_prepare
-    cmp r13d, [r14 + EXT4_NODE.gid]
-    je .sys_chown_prepare
-    cmp r13d, [rel kernel_user_fsids + 4]
-    je .sys_chown_prepare
-    mov ecx, [rel kernel_user_group_count]
-    cmp ecx, LINUX_GROUPS_CAPACITY
-    ja .sys_ret_eio
-    lea rsi, [rel kernel_user_groups]
-.sys_chown_scan_groups:
-    test ecx, ecx
-    jz .sys_getrlimit_eperm
-    cmp r13d, [rsi]
-    je .sys_chown_prepare
-    add rsi, 4
-    dec ecx
-    jmp .sys_chown_scan_groups
-.sys_chown_prepare:
-    cmp r12d, -1
-    cmove r12d, [r14 + EXT4_NODE.uid]
-    cmp r13d, -1
-    cmove r13d, [r14 + EXT4_NODE.gid]
-    mov eax, [r14 + EXT4_NODE.mode]
-    cmp dword [r14 + EXT4_NODE.kind], 1
-    jne .sys_chown_publish
-    ; Explicit chown strips setuid and executable setgid on regular files.
-    ; Non-executable setgid (mandatory-lock marker) and directory bits stay.
-    and eax, ~0o4000
-    test eax, 0o010
-    jz .sys_chown_publish
-    and eax, ~0o2000
-.sys_chown_publish:
-    cmp r12d, [r14 + EXT4_NODE.uid]
-    jne .sys_chown_store
-    cmp r13d, [r14 + EXT4_NODE.gid]
-    jne .sys_chown_store
-    cmp eax, [r14 + EXT4_NODE.mode]
-    je .sys_ret_zero
-.sys_chown_store:
-    cmp byte [rel kernel_user_snapshot_dirty], 1
-    je .sys_chown_volatile
-    cmp dword [r14 + EXT4_NODE.kind], 1
-    je .sys_chown_kind_ready
-    cmp dword [r14 + EXT4_NODE.kind], 2
-    je .sys_chown_kind_ready
-    cmp dword [r14 + EXT4_NODE.kind], 7
-    jne .sys_chown_volatile
-.sys_chown_kind_ready:
-    mov edx, [r14 + EXT4_NODE.mode]
-    cmp dword [r14 + EXT4_NODE.kind], 1
-    jne .sys_chown_other_kind
-    test edx, 0o1000
-    jnz .sys_chown_volatile
-    test eax, 0o7000
-    jnz .sys_chown_volatile
-    jmp .sys_chown_mode_checked
-.sys_chown_other_kind:
-    or edx, eax
-    mov ecx, 0o7000
-    cmp dword [r14 + EXT4_NODE.kind], 2
-    jne .sys_chown_mask_ready
-    mov ecx, 0o4000
-.sys_chown_mask_ready:
-    test edx, ecx
-    jnz .sys_chown_volatile
-.sys_chown_mode_checked:
-    mov ecx, 4
-    cmp eax, [r14 + EXT4_NODE.mode]
-    je .sys_chown_dirty_ready
-    or ecx, 2
-.sys_chown_dirty_ready:
-    mov [r14 + EXT4_NODE.uid], r12d
-    mov [r14 + EXT4_NODE.gid], r13d
-    mov [r14 + EXT4_NODE.mode], eax
-    lea rax, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
-    mov rdx, r14
-    sub rdx, rax
-    shr rdx, 6
-    lea rax, [rel ext4_snapshot_dirty_rows]
-    or byte [rax + rdx], cl
-    mov byte [rel kernel_user_snapshot_dirty], 2
-    jmp .sys_chown_touch
-.sys_chown_volatile:
-    mov [r14 + EXT4_NODE.uid], r12d
-    mov [r14 + EXT4_NODE.gid], r13d
-    mov [r14 + EXT4_NODE.mode], eax
-    mov byte [rel kernel_user_snapshot_dirty], 1
-.sys_chown_touch:
-    mov rdi, r14
-    call ext4_snapshot_touch_ctime
-    jmp .sys_ret_zero
 .sys_symlink:
     mov r12d, LINUX_AT_FDCWD
     mov r13, [rbx + IRQ_FRAME_RSI_OFFSET]
