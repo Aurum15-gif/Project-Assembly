@@ -362,6 +362,10 @@ limits, unlimited defaults and validated rlimit copy-out are Rust.
 
 The getrusage selector validation, complete writable-range check and zeroed 144-byte usage record are Rust.
 
+The getdents64 syscall dispatch, descriptor validation, directory cookie handling,
+Linux dirent64 encoding, deleted-entry skipping and partial-read/error behavior
+are Rust, using the shared Rust ext4 directory validator and stream.
+
 The Linux `getrandom` flags, zero-count handling, RDRAND feature gate, capped user-range validation, bounded retries, partial-read behavior and little-endian buffer filling are Rust.
 
 **Still assembly**, in the order to port them (leaf modules first, so each

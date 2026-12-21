@@ -15,6 +15,7 @@ pub mod fd_cloexec;
 pub mod sync;
 pub mod fadvise;
 pub mod flock;
+pub mod getdents;
 pub mod mincore;
 pub mod memory_control;
 pub mod process_reset;

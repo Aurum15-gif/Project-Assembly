@@ -866,7 +866,6 @@ endstruc
 %define LINUX_ETIMEDOUT        110
 %define LINUX_SYS_FSTAT        5
 %define LINUX_SYS_LSEEK        8
-%define LINUX_SYS_GETDENTS64   217
 %define LINUX_DT_UNKNOWN       0
 %define LINUX_DT_FIFO          1
 %define LINUX_DT_CHR           2
