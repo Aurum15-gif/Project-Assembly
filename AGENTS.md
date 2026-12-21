@@ -153,8 +153,6 @@ Read this file at the start of every task. Follow the owner's decisions in
 
 ## How to make changes
 
-- Keep each PR to one small, coherent slice. Prefer the smallest implementation
-  that advances the current item and preserves existing behavior.
 - For code work, make a real behavior change or add a test of real behavior.
   Documentation-only work is valid when documentation is the requested task
   or when behavior/contract changes require it.
