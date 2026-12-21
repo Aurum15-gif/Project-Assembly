@@ -32,7 +32,22 @@ pub const PIPE_IN_USE_OFFSET: usize = 4107;
 pub const EVENTFD_COUNT: usize = 8;
 pub const EVENTFD_SIZE: usize = 16;
 pub const EVENTFD_REFS_OFFSET: usize = 8;
+pub const EVENTFD_FLAGS_OFFSET: usize = 12;
 pub const EVENTFD_IN_USE_OFFSET: usize = 13;
+pub const EVENTFD_SEMAPHORE_FLAG: u8 = 1;
+pub const EVENTFD_NONBLOCK_FLAG: u8 = 2;
+
+pub const EXT4_FD_FLAGS_OFFSET: usize = 16;
+pub const PIPE_FLAGS_OFFSET: usize = 4106;
+pub const PIPE_NONBLOCK_READ: u8 = 1;
+pub const PIPE_NONBLOCK_WRITE: u8 = 2;
+
+pub const F_GETFL: u32 = 3;
+pub const F_SETFL: u32 = 4;
+pub const O_NONBLOCK: u32 = 0x800;
+const O_WRONLY: i64 = 1;
+const O_RDWR: i64 = 2;
+const EBADF: i64 = -9;
 
 const fn initial_state(fd: u64) -> u8 {
     if fd < 3 { FD_CONSOLE } else { 0 }
@@ -370,6 +385,164 @@ pub extern "sysv64" fn kernel_user_fd_release_impl(fd: u64) {
     }
 }
 
+/// Linux fcntl(F_GETFL): report open-file status flags for one descriptor.
+pub fn get_status_flags(fd: u64) -> i64 {
+    // The syscall ABI supplies an unsigned-int descriptor.
+    let fd = u64::from(fd as u32);
+    let state = kernel_user_fd_state_impl(fd);
+    if state == 0 {
+        return EBADF;
+    }
+
+    let kind = state & 0x7f;
+    if kind == u32::from(FD_CONSOLE) {
+        return O_RDWR;
+    }
+
+    if kind & u32::from(FD_EXT4_READ) != 0 {
+        let index = (kind & FD_PIPE_INDEX_MASK) as usize;
+        let offset = index * EXT4_FD_SIZE + EXT4_FD_FLAGS_OFFSET;
+        // SAFETY: FD_EXT4_READ encodes an index in 0..EXT4_FD_COUNT and the
+        // flags word is aligned and contained in that fixed-size row.
+        return unsafe { read_u32(ext4_files_pointer(), offset) } as i64;
+    }
+
+    if kind & u32::from(FD_EVENTFD) != 0 {
+        let index = (kind & FD_PIPE_INDEX_MASK) as usize;
+        let offset = index * EVENTFD_SIZE + EVENTFD_FLAGS_OFFSET;
+        // SAFETY: FD_EVENTFD encodes an index in 0..EVENTFD_COUNT; the flags
+        // byte is contained in the selected eventfd row.
+        let flags = unsafe { read_u8(eventfds_pointer(), offset) };
+        return O_RDWR
+            | if flags & EVENTFD_NONBLOCK_FLAG != 0 {
+                i64::from(O_NONBLOCK)
+            } else {
+                0
+            };
+    }
+
+    if kind & (u32::from(FD_PIPE_READ) | u32::from(FD_PIPE_WRITE)) != 0 {
+        let index = (kind & FD_PIPE_INDEX_MASK) as usize;
+        let offset = index * PIPE_SIZE + PIPE_FLAGS_OFFSET;
+        // SAFETY: pipe descriptors encode an index in 0..PIPE_COUNT and the
+        // status byte is contained in the selected pipe row.
+        let flags = unsafe { read_u8(pipes_pointer(), offset) };
+        let (access, nonblock) = if kind & u32::from(FD_PIPE_READ) != 0 {
+            (0, flags & PIPE_NONBLOCK_READ != 0)
+        } else {
+            (
+                O_WRONLY,
+                flags & PIPE_NONBLOCK_WRITE != 0,
+            )
+        };
+        return access
+            | if nonblock {
+                i64::from(O_NONBLOCK)
+            } else {
+                0
+            };
+    }
+
+    if kind & u32::from(FD_EXT4_DIR) != 0 {
+        let index = (kind & FD_EXT4_DIR_INDEX_MASK) as usize;
+        let offset = index * EXT4_FD_SIZE + EXT4_FD_FLAGS_OFFSET;
+        // SAFETY: FD_EXT4_DIR encodes an index in 0..4 and the flags word is
+        // aligned and contained in the selected ext4 descriptor row.
+        return unsafe { read_u32(ext4_files_pointer(), offset) } as i64;
+    }
+
+    O_RDWR
+}
+
+/// Linux fcntl(F_SETFL): update only the mutable O_NONBLOCK status bit.
+pub fn set_status_flags(fd: u64, flags: u64) -> i64 {
+    // The syscall ABI supplies an unsigned-int descriptor.
+    let fd = u64::from(fd as u32);
+    let state = kernel_user_fd_state_impl(fd);
+    if state == 0 {
+        return EBADF;
+    }
+
+    let kind = state & 0x7f;
+    let set_nonblock = (flags as u32) & O_NONBLOCK != 0;
+
+    if kind == u32::from(FD_CONSOLE) {
+        return 0;
+    }
+
+    if kind & u32::from(FD_EXT4_READ) != 0 {
+        let index = (kind & FD_PIPE_INDEX_MASK) as usize;
+        let offset = index * EXT4_FD_SIZE + EXT4_FD_FLAGS_OFFSET;
+        // SAFETY: FD_EXT4_READ encodes an index in 0..EXT4_FD_COUNT and the
+        // flags word is aligned and contained in that fixed-size row.
+        unsafe {
+            let base = ext4_files_pointer();
+            let current = read_u32(base, offset);
+            let updated = (current & !O_NONBLOCK)
+                | if set_nonblock { O_NONBLOCK } else { 0 };
+            write_u32(base, offset, updated);
+        }
+        return 0;
+    }
+
+    if kind & u32::from(FD_EVENTFD) != 0 {
+        let index = (kind & FD_PIPE_INDEX_MASK) as usize;
+        let offset = index * EVENTFD_SIZE + EVENTFD_FLAGS_OFFSET;
+        // SAFETY: FD_EVENTFD encodes an index in 0..EVENTFD_COUNT and the
+        // flags byte is contained in the selected eventfd row.
+        unsafe {
+            let base = eventfds_pointer();
+            let current = read_u8(base, offset);
+            let updated = if set_nonblock {
+                current | EVENTFD_NONBLOCK_FLAG
+            } else {
+                current & !EVENTFD_NONBLOCK_FLAG
+            };
+            write_u8(base, offset, updated);
+        }
+        return 0;
+    }
+
+    if kind & (u32::from(FD_PIPE_READ) | u32::from(FD_PIPE_WRITE)) != 0 {
+        let index = (kind & FD_PIPE_INDEX_MASK) as usize;
+        let offset = index * PIPE_SIZE + PIPE_FLAGS_OFFSET;
+        let mask = if kind & u32::from(FD_PIPE_READ) != 0 {
+            PIPE_NONBLOCK_READ
+        } else {
+            PIPE_NONBLOCK_WRITE
+        };
+        // SAFETY: pipe descriptors encode an index in 0..PIPE_COUNT and the
+        // flags byte is contained in the selected pipe row.
+        unsafe {
+            let base = pipes_pointer();
+            let current = read_u8(base, offset);
+            let updated = if set_nonblock {
+                current | mask
+            } else {
+                current & !mask
+            };
+            write_u8(base, offset, updated);
+        }
+        return 0;
+    }
+
+    if kind & u32::from(FD_EXT4_DIR) != 0 {
+        let index = (kind & FD_EXT4_DIR_INDEX_MASK) as usize;
+        let offset = index * EXT4_FD_SIZE + EXT4_FD_FLAGS_OFFSET;
+        // SAFETY: FD_EXT4_DIR encodes an index in 0..4 and the flags word is
+        // aligned and contained in the selected ext4 descriptor row.
+        unsafe {
+            let base = ext4_files_pointer();
+            let current = read_u32(base, offset);
+            let updated = (current & !O_NONBLOCK)
+                | if set_nonblock { O_NONBLOCK } else { 0 };
+            write_u32(base, offset, updated);
+        }
+    }
+
+    0
+}
+
 /// `kernel_user_fd_lowest_free(RDI=first) -> RAX=fd|-1`.
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_fd_lowest_free_impl(first: u64) -> u64 {
@@ -644,5 +817,65 @@ mod tests {
             assert_eq!(read_u8(pipes, 6 * PIPE_SIZE + PIPE_WRITERS_OFFSET), 0);
             assert_eq!(read_u8(pipes, 6 * PIPE_SIZE + PIPE_IN_USE_OFFSET), 0);
         }
+
+        // F_GETFL/F_SETFL cover console, shared ext4 rows, eventfd and each
+        // independent pipe end. Only O_NONBLOCK changes for mutable resources.
+        assert_eq!(get_status_flags(1), O_RDWR);
+        assert_eq!(set_status_flags(1, u64::from(O_NONBLOCK)), 0);
+        assert_eq!(get_status_flags(1), O_RDWR);
+        assert_eq!(get_status_flags((1u64 << 32) | 1), O_RDWR);
+        assert_eq!(get_status_flags(1024), EBADF);
+        assert_eq!(set_status_flags(1024, u64::from(O_NONBLOCK)), EBADF);
+
+        unsafe {
+            let files = core::ptr::addr_of_mut!(kernel_user_ext4_files.0).cast::<u8>();
+            write_u32(files, 2 * EXT4_FD_SIZE + EXT4_FD_FLAGS_OFFSET, 0x4001);
+            write_u32(files, 3 * EXT4_FD_SIZE + EXT4_FD_FLAGS_OFFSET, 0x10001);
+            let eventfds = core::ptr::addr_of_mut!(kernel_user_eventfds.0).cast::<u8>();
+            write_u8(eventfds, 5 * EVENTFD_SIZE + EVENTFD_FLAGS_OFFSET, EVENTFD_SEMAPHORE_FLAG);
+        }
+        kernel_user_fd_store_impl(30, FD_EXT4_READ | 2);
+        kernel_user_fd_store_impl(31, FD_EXT4_DIR | 3);
+        kernel_user_fd_store_impl(32, FD_EVENTFD | 5);
+        assert_eq!(get_status_flags(30), 0x4001);
+        assert_eq!(set_status_flags(30, u64::from(O_NONBLOCK)), 0);
+        assert_eq!(get_status_flags(30), 0x4801);
+        assert_eq!(set_status_flags(30, 0), 0);
+        assert_eq!(get_status_flags(30), 0x4001);
+        assert_eq!(get_status_flags(31), 0x10001);
+        assert_eq!(set_status_flags(31, u64::from(O_NONBLOCK)), 0);
+        assert_eq!(get_status_flags(31), 0x10801);
+        assert_eq!(get_status_flags(32), O_RDWR);
+        assert_eq!(set_status_flags(32, u64::from(O_NONBLOCK)), 0);
+        assert_eq!(get_status_flags(32), O_RDWR | i64::from(O_NONBLOCK));
+        assert_eq!(set_status_flags(32, 0), 0);
+        unsafe {
+            let eventfds = core::ptr::addr_of_mut!(kernel_user_eventfds.0).cast::<u8>();
+            assert_eq!(
+                read_u8(eventfds, 5 * EVENTFD_SIZE + EVENTFD_FLAGS_OFFSET),
+                EVENTFD_SEMAPHORE_FLAG
+            );
+        }
+
+        kernel_user_fd_store_impl(33, FD_PIPE_READ | 6);
+        kernel_user_fd_store_impl(34, FD_PIPE_WRITE | 6);
+        assert_eq!(get_status_flags(33), 0);
+        assert_eq!(get_status_flags(34), O_WRONLY);
+        assert_eq!(set_status_flags(33, u64::from(O_NONBLOCK)), 0);
+        assert_eq!(get_status_flags(33), i64::from(O_NONBLOCK));
+        assert_eq!(get_status_flags(34), O_WRONLY);
+        assert_eq!(set_status_flags(34, u64::from(O_NONBLOCK)), 0);
+        assert_eq!(get_status_flags(34), O_WRONLY | i64::from(O_NONBLOCK));
+        assert_eq!(set_status_flags(33, 0), 0);
+        assert_eq!(get_status_flags(33), 0);
+        assert_eq!(get_status_flags(34), O_WRONLY | i64::from(O_NONBLOCK));
+        unsafe {
+            let pipes = core::ptr::addr_of_mut!(kernel_user_pipes.0).cast::<u8>();
+            assert_eq!(
+                read_u8(pipes, 6 * PIPE_SIZE + PIPE_FLAGS_OFFSET),
+                PIPE_NONBLOCK_WRITE
+            );
+        }
+        assert_eq!(set_status_flags(35, 0), EBADF);
     }
 }

@@ -1,6 +1,8 @@
 //! Linux fcntl close-on-exec descriptor flag operations.
 
 const FD_TYPE_MASK: u32 = 0x7f;
+pub const F_GETFD: u32 = 1;
+pub const F_SETFD: u32 = 2;
 const FD_CLOEXEC_STATE: u32 = 0x80;
 const FD_CLOEXEC: u64 = 1;
 const ERRNO_EBADF: i64 = -9;

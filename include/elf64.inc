@@ -509,9 +509,6 @@ endstruc
 %define LINUX_SYS_IOCTL        16
 %define LINUX_SYS_WRITEV       20
 %define LINUX_IOV_MAX          1024
-%define LINUX_SYS_DUP          32
-%define LINUX_SYS_DUP2         33
-%define LINUX_SYS_DUP3         292
 %define LINUX_SYS_GETPRIORITY  140
 %define LINUX_SYS_SETPRIORITY  141
 %define LINUX_PRIO_USER        2
@@ -626,8 +623,6 @@ endstruc
 %define LINUX_TIOCSPGRP        0x5410
 %define LINUX_TIOCSWINSZ       0x5414
 %define LINUX_FIONREAD         0x541B
-%define LINUX_F_DUPFD          0
-%define LINUX_F_DUPFD_CLOEXEC  1030
 %define LINUX_FD_CLOEXEC       1
 %define LINUX_FD_CONSOLE       1
 %define LINUX_FD_CLOEXEC_STATE 0x80
@@ -885,10 +880,6 @@ endstruc
 %define LINUX_SYSINFO_FREERAM_OFFSET  40
 %define LINUX_SYSINFO_PROCS_OFFSET    80
 %define LINUX_SYSINFO_MEM_UNIT_OFFSET 104
-%define LINUX_F_GETFD          1
-%define LINUX_F_SETFD          2
-%define LINUX_F_GETFL          3
-%define LINUX_O_RDWR           2
 %define LINUX_O_TRUNC          0x200
 %define LINUX_O_CREAT          0x40
 %define LINUX_O_EXCL           0x80
@@ -902,7 +893,6 @@ endstruc
 %define LINUX_POLLIN           0x1
 %define LINUX_POLLERR          0x8
 %define LINUX_POLLHUP          0x10
-%define LINUX_F_SETFL          4
 %define LINUX_FIFO_MODE        0o010600
 %define LINUX_ANON_INODE_MODE  0o600
 %define LINUX_SYS_EVENTFD      284
