@@ -7,6 +7,7 @@ pub const WRITE: u64 = 1;
 pub const WRITEV: u64 = 20;
 pub const PWRITEV2: u64 = 328;
 pub const LSEEK: u64 = 8;
+pub const PREAD64: u64 = 17;
 pub const PWRITE64: u64 = 18;
 pub const IOCTL: u64 = 16;
 pub const MPROTECT: u64 = 10;

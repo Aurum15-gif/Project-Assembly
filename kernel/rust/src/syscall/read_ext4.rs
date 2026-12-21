@@ -6,6 +6,8 @@ const ERRNO_EIO: i64 = -5;
 const ERRNO_EBADF: i64 = -9;
 const ERRNO_EFAULT: i64 = -14;
 const ERRNO_EINVAL: i64 = -22;
+const ERRNO_EISDIR: i64 = -21;
+const ERRNO_ESPIPE: i64 = -29;
 
 const FD_TYPE_MASK: u32 = 0x7f;
 const O_ACCMODE: u32 = 3;
@@ -54,6 +56,31 @@ fn selected_read_offset(current: u64, explicit: Option<u64>) -> Result<u64, i64>
         Some(offset) => Ok(offset),
         None => Ok(current),
     }
+}
+
+/// Preserve pread64's error precedence and descriptor-type routing.
+///
+/// The signed explicit offset is checked before descriptor lookup. Regular
+/// files continue through the shared ext4 reader; pipes and eventfds report
+/// ESPIPE, directories EISDIR, and other open descriptor kinds ESPIPE.
+fn pread64_target_result(state: u32, offset: u64) -> Result<(), i64> {
+    if selected_read_offset(0, Some(offset)).is_err() {
+        return Err(ERRNO_EINVAL);
+    }
+    if state == 0 {
+        return Err(ERRNO_EBADF);
+    }
+    let kind = state & FD_TYPE_MASK;
+    if kind & fd_table::FD_EXT4_READ != 0 {
+        return Ok(());
+    }
+    if kind & (fd_table::FD_EVENTFD | fd_table::FD_PIPE_READ | fd_table::FD_PIPE_WRITE) != 0 {
+        return Err(ERRNO_ESPIPE);
+    }
+    if kind & fd_table::FD_EXT4_DIR != 0 {
+        return Err(ERRNO_EISDIR);
+    }
+    Err(ERRNO_ESPIPE)
 }
 
 /// Compute the new shared file position; pread64 leaves it unchanged.
@@ -265,6 +292,41 @@ pub unsafe extern "sysv64" fn kernel_user_pread_ext4_compat(frame: *mut IrqFrame
     0
 }
 
+/// Linux pread64(2) routing for the normalized syscall frame.
+#[cfg(not(test))]
+pub fn kernel_user_pread64(frame: &mut IrqFrame) -> i64 {
+    let fd = u64::from(frame.rdi as u32);
+    let state = fd_table::kernel_user_fd_state_impl(fd);
+    if let Err(error) = pread64_target_result(state, frame.r10) {
+        return error;
+    }
+    read_regular_file_at(fd, frame.rsi, frame.rdx, Some(frame.r10))
+}
+
+/// Host adapter that exercises the production pread64 dispatcher.
+#[cfg(all(not(test), not(target_os = "none")))]
+#[no_mangle]
+pub extern "sysv64" fn kernel_user_pread64_host(
+    fd: u64,
+    buffer: u64,
+    count: u64,
+    offset: u64,
+) -> i64 {
+    let mut frame = IrqFrame {
+        rax: super::nr::PREAD64,
+        rdi: fd,
+        rsi: buffer,
+        rdx: count,
+        r10: offset,
+        ..IrqFrame::default()
+    };
+    if super::dispatch::kernel_user_dispatch(&mut frame) == 1 {
+        frame.rax as i64
+    } else {
+        -38
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -297,6 +359,41 @@ mod tests {
         assert_eq!(selected_read_offset(17, Some(u64::MAX)), Err(ERRNO_EINVAL));
         assert_eq!(next_position_after_read(17, 8, false), Some(25));
         assert_eq!(next_position_after_read(17, 8, true), Some(17));
+    }
+
+    #[test]
+    fn pread64_checks_signed_offset_before_descriptor_and_preserves_routing_errors() {
+        assert_eq!(pread64_target_result(0, u64::MAX), Err(ERRNO_EINVAL));
+        assert_eq!(pread64_target_result(0, 0), Err(ERRNO_EBADF));
+        assert_eq!(
+            pread64_target_result(fd_table::FD_PIPE_READ | 1, 0),
+            Err(ERRNO_ESPIPE)
+        );
+        assert_eq!(
+            pread64_target_result(fd_table::FD_PIPE_WRITE | 1, 0),
+            Err(ERRNO_ESPIPE)
+        );
+        assert_eq!(
+            pread64_target_result(fd_table::FD_EVENTFD | 1, 0),
+            Err(ERRNO_ESPIPE)
+        );
+        assert_eq!(
+            pread64_target_result(fd_table::FD_EXT4_DIR | 1, 0),
+            Err(ERRNO_EISDIR)
+        );
+        assert_eq!(
+            pread64_target_result(2, 0),
+            Err(ERRNO_ESPIPE)
+        );
+        assert_eq!(
+            pread64_target_result(fd_table::FD_EXT4_READ | 4, 0),
+            Ok(())
+        );
+        // The legacy routing checks EXT4_READ before other resource bits.
+        assert_eq!(
+            pread64_target_result(fd_table::FD_EXT4_READ | fd_table::FD_EVENTFD | 4, 0),
+            Ok(())
+        );
     }
 
     #[test]

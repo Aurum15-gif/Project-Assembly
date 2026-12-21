@@ -94,7 +94,6 @@ EXTERN ext4_inode_checksum
 EXTERN ext4_group0_checksum
 EXTERN ext4_read_inode_record
 EXTERN kernel_user_read_ext4_compat
-EXTERN kernel_user_pread_ext4_compat
 EXTERN ext4_user_read_range
 EXTERN ext4_root_path_lookup
 EXTERN ext4_root_mode
@@ -9239,8 +9238,6 @@ kernel_user_exit_handler:
     je .sys_poll
     cmp rax, LINUX_SYS_FCNTL
     je .sys_fcntl
-    cmp rax, LINUX_SYS_PREAD64
-    je .sys_pread64
     cmp rax, LINUX_SYS_PREADV2
     je .sys_preadv2
     cmp rax, LINUX_SYS_EPOLL_CREATE
@@ -11795,31 +11792,6 @@ kernel_user_exit_handler:
     cmp qword [rbx + IRQ_FRAME_R10_OFFSET], 0
     jl .sys_dup_einval
     jmp .sys_positional_io
-.sys_pread64:
-    ; M398: read a regular file at a signed 64-bit position without
-    ; modifying its shared open description. Keep the read hot path intact.
-    mov r15, [rbx + IRQ_FRAME_R10_OFFSET]
-    test r15, r15
-    js .sys_dup_einval
-    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_fd_state
-    test eax, eax
-    jz .sys_ret_ebadf
-    and eax, LINUX_FD_TYPE_MASK
-    test eax, LINUX_FD_EXT4_READ
-    jnz .sys_pread64_file
-    test eax, LINUX_FD_EVENTFD | LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
-    jnz .sys_positional_io_espipe
-    test eax, LINUX_FD_EXT4_DIR
-    jnz .sys_ret_eisdir
-    jmp .sys_positional_io_espipe
-.sys_pread64_file:
-    mov rdi, rbx
-    call kernel_user_pread_ext4_compat
-    mov rax, [rbx + IRQ_FRAME_RAX_OFFSET]
-    xor eax, eax
-    jmp .user_exit_return
-
 .sys_positional_io:
     ; M386: positional I/O has its own argument layout; it is not lseek.
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
