@@ -331,6 +331,8 @@ no-ops because the data is resident.
 
 The regular-file branches of read(2) and pread64(2) run in Rust. Both validate the pinned open description and access mode, clip the writable user range at EOF and read through the shared ext4 snapshot/disk view. read advances the shared file offset; pread64 uses its explicit offset without changing it. Both stamp atime after positive reads.
 
+The readlink(2) and readlinkat(2) handlers are Rust. They resolve the final component without following it, reject non-symlinks, validate the output span, return an unterminated target prefix, and update atime after a positive copy.
+
 The getpriority selector checks, Linux nice-value translation and setpriority
 clamping are Rust.
 

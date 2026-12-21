@@ -143,6 +143,7 @@ EXTERN kernel_user_pipe_create_compat
 EXTERN kernel_user_eventfd_compat
 EXTERN kernel_user_eventfd_read_compat
 EXTERN kernel_user_eventfd_write_compat
+EXTERN kernel_user_readlink_compat
 EXTERN kernel_user_readv
 EXTERN kernel_enter_user_smoke
 EXTERN ext4_node_permission
@@ -11569,47 +11570,19 @@ kernel_user_exit_handler:
 .sys_readlink:
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
     mov esi, LINUX_AT_FDCWD
-    mov r12, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov r13d, [rbx + IRQ_FRAME_RDX_OFFSET]
+    mov rdx, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rcx, [rbx + IRQ_FRAME_RDX_OFFSET]
     jmp .sys_readlink_common
 .sys_readlinkat:
-    mov esi, [rbx + IRQ_FRAME_RDI_OFFSET]
     mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov r12, [rbx + IRQ_FRAME_RDX_OFFSET]
-    mov r13d, [rbx + IRQ_FRAME_R10_OFFSET]
+    mov esi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rdx, [rbx + IRQ_FRAME_RDX_OFFSET]
+    mov rcx, [rbx + IRQ_FRAME_R10_OFFSET]
 .sys_readlink_common:
-    test r13d, r13d
-    jle .sys_dup_einval
-    xor edx, edx
-    call ext4_root_path_lookup
-    test edx, edx
-    jnz .sys_symlink_path_error
-    cmp dword [rax + EXT4_NODE.kind], 7
-    jne .sys_dup_einval
-    mov r14, rax
-    cmp r13d, [r14 + EXT4_NODE.size]
-    cmova r13d, [r14 + EXT4_NODE.size]
-    mov rdi, r12
-    mov esi, r13d
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rdi, r14
-    call ext4_user_symlink_target
-    test rax, rax
-    jz .sys_ret_eio
-    mov rdi, r12
-    mov rsi, rax
-    mov ecx, r13d
-    cld
-    rep movsb                       ; readlink never appends a NUL
-    test r13, r13
-    jz .sys_readlink_return
-    mov rdi, r14
-    call ext4_snapshot_touch_atime
-.sys_readlink_return:
-    mov rax, r13
-    jmp .sys_open_error
+    call kernel_user_readlink_compat
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
 .sys_iopl:
     ; M376: iopl(level). level > 3 -> EINVAL; 0 is a no-op; raising
     ; needs CAP_SYS_RAWIO, and user port I/O is never granted.
