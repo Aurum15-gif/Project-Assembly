@@ -236,6 +236,9 @@ resource acquisition and release, is Rust.
 
 The fcntl F_GETFD/F_SETFD close-on-exec queries and updates are Rust; descriptor type bits and 32-bit fd semantics are preserved.
 
+The fsync/fdatasync ext4-file and directory eligibility checks and syncfs
+open-descriptor validation are Rust; snapshot writeback remains on the existing kernel path.
+
 The umask update preserves the zero-filled BSS default and applies the Linux
 9-bit file-creation mask in Rust.
 

@@ -98,6 +98,8 @@ EXTERN kernel_user_fadvise64
 EXTERN kernel_user_readahead
 EXTERN kernel_user_reboot
 EXTERN kernel_user_flock
+EXTERN kernel_user_fsync_validate
+EXTERN kernel_user_syncfs_validate
 EXTERN kernel_user_fcntl_getfd
 EXTERN kernel_user_fcntl_setfd
 EXTERN kernel_user_process_reset
@@ -13338,23 +13340,12 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_fsync:
-    ; fsync/fdatasync accept cached ext4 file and directory descriptors.
-    ; M422 synchronizes the eligible data-only snapshot as a whole.
-    ; fd is an unsigned-int syscall argument.
-    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_fd_state
-    test eax, eax
-    jz .sys_ret_ebadf
-    and eax, LINUX_FD_TYPE_MASK
-    test eax, LINUX_FD_EXT4_READ
-    jnz .sys_snapshot_sync
-    test eax, LINUX_FD_EVENTFD
-    jnz .sys_dup_einval
-    test eax, LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
-    jnz .sys_dup_einval
-    test eax, LINUX_FD_EXT4_DIR
-    jnz .sys_snapshot_sync
-    jmp .sys_dup_einval
+    ; Rust validates fsync/fdatasync descriptors before snapshot writeback.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fsync_validate
+    test rax, rax
+    js .sys_sync_validation_error
+    jmp .sys_snapshot_sync
 
 .sys_mincore:
     ; M290: mincore(addr, len, vec). Nothing is ever paged out, so each
@@ -13460,13 +13451,17 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_syncfs:
-    ; M289: syncfs(fd): nothing is cached, so only the descriptor is checked.
-    ; fd is truncated to its 32-bit syscall argument type.
-    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_fd_state
-    test eax, eax
-    jz .sys_ret_ebadf
+    ; Rust validates the unsigned-int descriptor for syncfs.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_syncfs_validate
+    test rax, rax
+    js .sys_sync_validation_error
     jmp .sys_snapshot_sync
+.sys_sync_validation_error:
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
+
 .sys_snapshot_sync:
     ; The process root deliberately excludes device MMIO. Only eligible
     ; writeback needs the kernel root, and no user pointer is used there.
