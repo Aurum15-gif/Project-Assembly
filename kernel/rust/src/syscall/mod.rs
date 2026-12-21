@@ -6,6 +6,7 @@ pub(crate) use crate::irq_frame::IrqFrame;
 pub mod brk;
 pub mod mapping;
 pub mod mempolicy;
+pub mod numa_pages;
 pub mod fd_table;
 pub mod fd_cloexec;
 pub mod sync;

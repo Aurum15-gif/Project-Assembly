@@ -22,6 +22,7 @@ org 0x400000
 %define SYS_GETTID       186
 %define SYS_ARCH_PRCTL   158
 %define SYS_EXIT_GROUP   231
+%define SYS_MOVE_PAGES   279
 %define SYS_PRLIMIT64    302
 %define ARCH_SET_FS      0x1002
 %define RLIMIT_STACK     3
@@ -318,6 +319,30 @@ _start:
     mov edi, 37
     cmp rax, -3
     jne fail
+
+    ; Query one readable page and the unmapped null page. Start both
+    ; output slots with sentinels so a skipped store cannot pass.
+    sub rsp, 32
+    lea rax, [data]
+    mov [rsp], rax
+    mov qword [rsp + 8], 0
+    mov qword [rsp + 16], -1
+    xor edi, edi
+    mov esi, 2
+    mov rdx, rsp
+    xor r10d, r10d
+    lea r8, [rsp + 16]
+    xor r9d, r9d
+    mov eax, SYS_MOVE_PAGES
+    syscall
+    mov edi, 38
+    test rax, rax
+    jnz fail
+    cmp dword [rsp + 16], 0
+    jne fail
+    cmp dword [rsp + 20], -14         ; -EFAULT
+    jne fail
+    add rsp, 32
 
     mov edi, 1
     lea rsi, [msg_ok]
