@@ -108,6 +108,7 @@ EXTERN kernel_user_setid
 EXTERN kernel_user_sched_getaffinity
 EXTERN kernel_user_sched_setaffinity
 EXTERN kernel_user_sched_policy_update
+EXTERN kernel_user_sched_policy_query
 EXTERN kernel_user_getitimer
 EXTERN kernel_user_futex_syscall
 EXTERN kernel_user_sigaltstack
@@ -17019,33 +17020,15 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_sched_query:
-    ; M265: sched_getscheduler(pid) / sched_getparam(pid, param). The one
-    ; process runs under SCHED_OTHER with static priority 0.
-    mov rdx, [rbx + IRQ_FRAME_RDI_OFFSET]
-    test rdx, rdx
-    js .sys_dup_einval
-    jz .sys_sched_query_ok
-    cmp rdx, LINUX_INIT_PID
-    jne .sys_priority_esrch
-.sys_sched_query_ok:
-    cmp rax, LINUX_SYS_SCHED_GETSCHEDULER
-    jne .sys_sched_query_param
-    movzx eax, byte [rel kernel_user_sched_policy]
+    ; Rust validates the current PID and writes the zero static priority.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rsi, rax
+    movzx edx, byte [rel kernel_user_sched_policy]
+    mov rcx, [rbx + IRQ_FRAME_RSI_OFFSET]
+    call kernel_user_sched_policy_query
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
-.sys_sched_query_param:
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    test rdi, rdi
-    jz .sys_dup_einval
-    mov esi, 4
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov dword [rdi], 0
-    jmp .sys_ret_zero
-
 .sys_priority:
     ; Rust validates priority selectors, translates getpriority, and clamps setpriority.
     mov rdi, [rbx + IRQ_FRAME_RAX_OFFSET]

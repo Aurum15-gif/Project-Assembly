@@ -259,6 +259,9 @@ previous-value return are Rust.
 The sched_setaffinity PID/length validation, readable mask check and
 CPU-0 membership test are Rust.
 
+The sched_getscheduler and sched_getparam PID validation, current-policy read
+and zero static-priority copy-out are Rust.
+
 The sched_setscheduler/sched_setparam policy and priority validation, parameter
 read, and current-policy update are Rust.
 
@@ -294,7 +297,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 19,456 |
+| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 19,439 |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 
