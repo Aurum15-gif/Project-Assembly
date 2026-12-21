@@ -110,6 +110,9 @@ EXTERN kernel_user_ioprio_syscall
 EXTERN kernel_user_sched_rr_interval_validate
 EXTERN kernel_user_task_identity_read
 EXTERN kernel_user_time_read
+EXTERN kernel_user_clock_gettime
+EXTERN kernel_user_clock_getres
+EXTERN kernel_user_gettimeofday
 EXTERN kernel_user_sysinfo_write
 EXTERN kernel_user_times_read
 EXTERN ext4_node_permission
@@ -11702,8 +11705,8 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_clock_gettime:
-    ; M234: monotonic clocks from the calibrated TSC, counted from calibration.
-    xor r14d, r14d                   ; R14 = seconds added to the monotonic value
+    ; Rust converts calibrated TSC uptime to the selected clock's timespec.
+    xor r14d, r14d                   ; seconds added to the monotonic value
     mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
     cmp rax, LINUX_CLOCK_REALTIME
     jne .sys_clock_not_realtime
@@ -11735,20 +11738,12 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 .sys_clock_buffer_ok:
-    rdtsc
-    shl rdx, 32
-    or rax, rdx
-    sub rax, [rel kernel_tsc_base]
-    mov ecx, LINUX_NSEC_PER_SEC
-    mul rcx
-    div r13                          ; RAX = nanoseconds since calibration
-    xor edx, edx
-    div rcx                          ; RAX = seconds, RDX = nanoseconds
-    add rax, r14
     mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov [rdi], rax
-    mov [rdi + 8], rdx
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], 0
+    mov rsi, [rel kernel_tsc_base]
+    mov rdx, r13
+    mov rcx, r14
+    call kernel_user_clock_gettime
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
 
@@ -14094,8 +14089,7 @@ kernel_user_exit_handler:
     jmp .sys_stat_node
 
 .sys_clock_getres:
-    ; M255: clock_getres reports 1 ns for every clock clock_gettime serves
-    ; (the TSC-derived clocks are nanosecond-granular).
+    ; One-nanosecond resolution for the supported TSC-derived clocks.
     mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
     cmp rax, LINUX_CLOCK_REALTIME
     je .sys_getres_ok
@@ -14117,13 +14111,14 @@ kernel_user_exit_handler:
     call kernel_user_range_writable
     test eax, eax
     jz .sys_misc_efault
-    mov qword [r13], 0
-    mov qword [r13 + 8], 1
-    jmp .sys_ret_zero
+    mov rdi, r13
+    call kernel_user_clock_getres
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
 
 .sys_gettimeofday:
-    ; M256: gettimeofday(tv, tz): RTC boot epoch plus TSC uptime as seconds
-    ; and microseconds; a non-null tz is zeroed (UTC, no DST).
+    ; Validate both optional outputs before Rust publishes either one.
     mov r13, [rbx + IRQ_FRAME_RDI_OFFSET]
     mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
     test r13, r13
@@ -14135,43 +14130,23 @@ kernel_user_exit_handler:
     jz .sys_misc_efault
 .sys_gtod_check_tz:
     test r14, r14
-    jz .sys_gtod_fill
+    jz .sys_gtod_call
     mov rdi, r14
     mov esi, 8
     call kernel_user_range_writable
     test eax, eax
     jz .sys_misc_efault
-    mov rax, [rel kernel_user_timezone]
-    mov [r14], rax                   ; M327: as settimeofday stored it
-.sys_gtod_fill:
-    test r13, r13
-    jz .sys_ret_zero
-    xor eax, eax
-    xor edx, edx
+.sys_gtod_call:
+    mov rdi, r13
+    mov rsi, r14
+    mov rdx, [rel kernel_tsc_base]
     mov rcx, [rel kernel_tsc_hz]
-    test rcx, rcx
-    jz .sys_gtod_store
-    rdtsc
-    shl rdx, 32
-    or rax, rdx
-    sub rax, [rel kernel_tsc_base]
-    mov r8d, LINUX_NSEC_PER_SEC
-    mul r8
-    div rcx                          ; RAX = nanoseconds since calibration
-    xor edx, edx
-    div r8                           ; RAX = seconds, RDX = nanoseconds
-    mov r9, rax
-    mov rax, rdx
-    xor edx, edx
-    mov r8d, LINUX_NSEC_PER_USEC
-    div r8
-    mov rdx, rax                     ; RDX = microseconds
-    mov rax, r9
-.sys_gtod_store:
-    add rax, [rel kernel_boot_epoch_seconds]
-    mov [r13], rax
-    mov [r13 + 8], rdx
-    jmp .sys_ret_zero
+    mov r8, [rel kernel_boot_epoch_seconds]
+    mov r9, [rel kernel_user_timezone]
+    call kernel_user_gettimeofday
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
 
 .sys_clock_adjtime:
     ; M329: clock_adjtime(clockid, buf): CLOCK_REALTIME is adjtimex; the
