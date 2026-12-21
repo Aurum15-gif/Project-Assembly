@@ -72,6 +72,8 @@ pub mod getrandom;
 pub mod adjtimex;
 #[path = "../../src/syscall/prctl_name.rs"]
 pub mod prctl_name;
+#[path = "../../src/syscall/prctl.rs"]
+pub mod prctl;
 #[path = "../../src/syscall/groups.rs"]
 pub mod groups;
 #[path = "../../src/syscall/utsname.rs"]
@@ -335,9 +337,6 @@ pub static mut kernel_user_groups: [u32; ext4_permissions::GROUPS_CAPACITY] =
 #[allow(non_upper_case_globals)]
 #[no_mangle]
 pub static mut kernel_user_fsids: [u32; 2] = [0; 2];
-#[allow(non_upper_case_globals)]
-#[no_mangle]
-pub static mut kernel_user_keepcaps: u8 = 0;
 #[allow(non_upper_case_globals)]
 #[no_mangle]
 pub static mut kernel_user_test_effective_caps: u64 = 0;

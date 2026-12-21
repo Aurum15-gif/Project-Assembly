@@ -231,6 +231,8 @@ pub extern "sysv64" fn kernel_user_process_reset() {
         unsafe { clear_host_descriptor_tables() };
     }
 
+    super::prctl::reset();
+
     // These counters live outside the per-process state range.
     unsafe {
         core::ptr::write_volatile(exit_status_pointer(), 0);

@@ -133,8 +133,6 @@ EXTERN kernel_user_getrandom_fill
 EXTERN kernel_user_mincore
 EXTERN kernel_user_getrlimit
 EXTERN kernel_user_prlimit64
-EXTERN kernel_user_prctl_name_get
-EXTERN kernel_user_prctl_name_set
 EXTERN kernel_user_getgroups
 EXTERN kernel_user_setgroups
 EXTERN kernel_user_uname
@@ -11083,8 +11081,6 @@ kernel_user_exit_handler:
     je .sys_rt_sigpending
     cmp rax, LINUX_SYS_GETPRIORITY
     je .sys_priority
-    cmp rax, LINUX_SYS_PRCTL
-    je .sys_prctl
     cmp rax, LINUX_SYS_GETGROUPS
     je .sys_getgroups
     cmp rax, LINUX_SYS_GETRLIMIT
@@ -15788,196 +15784,6 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
-.sys_prctl:
-    ; PR_SET_NAME stores up to 15 characters; PR_GET_NAME returns 16 bytes.
-    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    cmp rax, LINUX_PR_SET_NAME
-    je .sys_prctl_set_name
-    cmp rax, LINUX_PR_SET_PDEATHSIG
-    je .sys_prctl_set_pdeathsig
-    cmp rax, LINUX_PR_GET_PDEATHSIG
-    je .sys_prctl_get_pdeathsig
-    cmp rax, LINUX_PR_GET_DUMPABLE
-    je .sys_prctl_get_dumpable
-    cmp rax, LINUX_PR_SET_DUMPABLE
-    je .sys_prctl_set_dumpable
-    cmp rax, LINUX_PR_CAPBSET_READ
-    je .sys_prctl_capbset_read
-    cmp rax, LINUX_PR_GET_KEEPCAPS
-    je .sys_prctl_get_keepcaps
-    cmp rax, LINUX_PR_GET_SECCOMP
-    je .sys_ret_zero
-    cmp rax, LINUX_PR_SET_THP_DISABLE
-    je .sys_prctl_set_thp
-    cmp rax, LINUX_PR_GET_THP_DISABLE
-    je .sys_prctl_get_thp
-    cmp rax, LINUX_PR_SET_TIMERSLACK
-    je .sys_prctl_set_timerslack
-    cmp rax, LINUX_PR_GET_TIMERSLACK
-    je .sys_prctl_get_timerslack
-    cmp rax, LINUX_PR_SET_CHILD_SUBREAPER
-    je .sys_prctl_set_subreaper
-    cmp rax, LINUX_PR_GET_CHILD_SUBREAPER
-    je .sys_prctl_get_subreaper
-    cmp rax, LINUX_PR_SET_KEEPCAPS
-    je .sys_prctl_set_keepcaps
-    cmp rax, LINUX_PR_SET_NO_NEW_PRIVS
-    je .sys_prctl_set_no_new_privs
-    cmp rax, LINUX_PR_GET_NO_NEW_PRIVS
-    je .sys_prctl_get_no_new_privs
-    cmp rax, LINUX_PR_GET_NAME
-    jne .sys_dup_einval
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov esi, LINUX_TASK_COMM_LEN
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    lea rsi, [rel kernel_user_comm]
-    lea rdx, [rel kernel_user_comm_set]
-    lea rcx, [rel kernel_user_comm_default]
-    call kernel_user_prctl_name_get
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_prctl_set_pdeathsig:
-    ; M282: the prctl options browser sandboxes use. PDEATHSIG is stored
-    ; (the parent never dies first: the process is init), DUMPABLE starts
-    ; at 1 (kept as its complement so zeroed BSS is the default),
-    ; NO_NEW_PRIVS is sticky once set, and the bounding set holds 0..40.
-    mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]
-    cmp rax, LINUX_SIGNAL_MAX
-    ja .sys_dup_einval
-    mov [rel kernel_user_pdeathsig], al
-    jmp .sys_ret_zero
-.sys_prctl_get_pdeathsig:
-    mov r13, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rdi, r13
-    mov esi, 4
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    movzx eax, byte [rel kernel_user_pdeathsig]
-    mov [r13], eax
-    jmp .sys_ret_zero
-.sys_prctl_get_dumpable:
-    movzx eax, byte [rel kernel_user_not_dumpable]
-    xor eax, 1
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-.sys_prctl_set_dumpable:
-    mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]
-    cmp rax, 1
-    ja .sys_dup_einval
-    xor eax, 1
-    mov [rel kernel_user_not_dumpable], al
-    jmp .sys_ret_zero
-.sys_prctl_capbset_read:
-    cmp qword [rbx + IRQ_FRAME_RSI_OFFSET], LINUX_CAP_LAST_CAP
-    ja .sys_dup_einval
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], 1
-    xor eax, eax
-    jmp .user_exit_return
-.sys_prctl_set_no_new_privs:
-    cmp qword [rbx + IRQ_FRAME_RSI_OFFSET], 1
-    jne .sys_dup_einval
-    call .sys_prctl_rest_zero
-    jnz .sys_dup_einval
-    mov byte [rel kernel_user_no_new_privs], 1
-    jmp .sys_ret_zero
-.sys_prctl_get_no_new_privs:
-    cmp qword [rbx + IRQ_FRAME_RSI_OFFSET], 0
-    jne .sys_dup_einval
-    call .sys_prctl_rest_zero
-    jnz .sys_dup_einval
-    movzx eax, byte [rel kernel_user_no_new_privs]
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-.sys_prctl_set_timerslack:
-    ; M302: timer slack in ns, stored XOR the 50 us default so zeroed BSS
-    ; means the default; setting 0 restores it.
-    mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]
-    test rax, rax
-    jnz .sys_prctl_timerslack_store
-    mov eax, LINUX_TIMER_SLACK_DEFAULT
-.sys_prctl_timerslack_store:
-    xor rax, LINUX_TIMER_SLACK_DEFAULT
-    mov [rel kernel_user_timer_slack_xor], rax
-    jmp .sys_ret_zero
-.sys_prctl_get_timerslack:
-    mov rax, [rel kernel_user_timer_slack_xor]
-    xor rax, LINUX_TIMER_SLACK_DEFAULT
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-.sys_prctl_set_subreaper:
-    ; M302: PR_SET_CHILD_SUBREAPER / PR_GET_CHILD_SUBREAPER (int at arg2).
-    cmp qword [rbx + IRQ_FRAME_RSI_OFFSET], 0
-    setne byte [rel kernel_user_child_subreaper]
-    jmp .sys_ret_zero
-.sys_prctl_get_subreaper:
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov esi, 4
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    movzx eax, byte [rel kernel_user_child_subreaper]
-    mov [rdi], eax
-    jmp .sys_ret_zero
-.sys_prctl_set_thp:
-    ; M303: PR_SET_THP_DISABLE / PR_GET_THP_DISABLE; PR_GET_SECCOMP is 0.
-    call .sys_prctl_rest_zero
-    jnz .sys_dup_einval
-    cmp qword [rbx + IRQ_FRAME_RSI_OFFSET], 0
-    setne byte [rel kernel_user_thp_disable]
-    jmp .sys_ret_zero
-.sys_prctl_get_thp:
-    cmp qword [rbx + IRQ_FRAME_RSI_OFFSET], 0
-    jne .sys_dup_einval
-    call .sys_prctl_rest_zero
-    jnz .sys_dup_einval
-    movzx eax, byte [rel kernel_user_thp_disable]
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-.sys_prctl_get_keepcaps:
-    ; M301: PR_GET_KEEPCAPS / PR_SET_KEEPCAPS (0 or 1, else -EINVAL).
-    movzx eax, byte [rel kernel_user_keepcaps]
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-.sys_prctl_set_keepcaps:
-    mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]
-    cmp rax, 1
-    ja .sys_dup_einval
-    mov [rel kernel_user_keepcaps], al
-    jmp .sys_ret_zero
-.sys_prctl_rest_zero:
-    ; ZF=1 when prctl arguments 3..5 (RDX, R10, R8) are all zero.
-    mov rax, [rbx + IRQ_FRAME_RDX_OFFSET]
-    or rax, [rbx + IRQ_FRAME_R10_OFFSET]
-    or rax, [rbx + IRQ_FRAME_R8_OFFSET]
-    ret
-
-.sys_prctl_set_name:
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov esi, LINUX_TASK_COMM_LEN
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    lea rsi, [rel kernel_user_comm]
-    lea rdx, [rel kernel_user_comm_set]
-    call kernel_user_prctl_name_set
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
-
 .sys_sched_query:
     ; Rust validates the current PID and writes the zero static priority.
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
@@ -16853,7 +16659,6 @@ kernel_user_termios_default:
     db 0
     db 0x3, 0x1c, 0x7f, 0x15, 0x4, 0x0, 0x1, 0x0, 0x11, 0x13, 0x1a, 0x0, 0x12, 0xf, 0x17, 0x16, 0x0, 0x0, 0x0
     align 8, db 0
-kernel_user_comm_default: db "init", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 serial_kernel_start:
     db 'Project Assembly: kernel entry reached', 13, 10, 0
 kernel_load_base_diagnostic:
@@ -17423,24 +17228,13 @@ kernel_user_mmap_next: resq 1
 alignb 16
 kernel_user_umask_xor: resd 1
 kernel_user_nice: resd 1
-kernel_user_comm_set: resb 1
 kernel_user_membarrier_registered: resb 1
 kernel_user_sched_policy: resb 1
-kernel_user_pdeathsig: resb 1
-kernel_user_not_dumpable: resb 1
-kernel_user_no_new_privs: resb 1
-global kernel_user_keepcaps
-kernel_user_keepcaps:
-    resb 1
-kernel_user_child_subreaper: resb 1
-kernel_user_thp_disable: resb 1
 kernel_user_mempolicy: resb 1
 alignb 8
-kernel_user_timer_slack_xor: resq 1
 ; Private normalized legacy timestamp arguments, single bootstrap process.
 kernel_user_timestamp_args: resq 4
 alignb 8
-kernel_user_comm: resb LINUX_TASK_COMM_LEN
 global kernel_user_fd_xor
 kernel_user_fd_xor:
     resb LINUX_NOFILE_LIMIT

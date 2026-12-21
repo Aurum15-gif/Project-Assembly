@@ -27,6 +27,7 @@ pub mod sigaltstack;
 pub mod getrandom;
 pub mod adjtimex;
 pub mod prctl_name;
+pub mod prctl;
 pub mod groups;
 pub mod utsname;
 pub mod ioctl_readonly;
