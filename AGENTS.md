@@ -40,9 +40,14 @@ Read this file at the start of every task. Follow the owner's decisions in
 
 ## Working autonomously
 
-- After a PR passes all required checks, leave it ready for owner review.
-  When the owner merges it, confirm `main` has updated, branch from it and
-  start the next item.
+- After a coherent PR is ready for review, enable GitHub native auto-merge
+  with the `squash` method. The repository has Allow auto-merge enabled.
+  GitHub merges the PR after all required checks and approvals pass. Do not
+  wait for the owner to perform a manual merge. After the merge, confirm
+  `main` updated and continue from its new head.
+- If GitHub refuses auto-merge because of a concrete permission, approval or
+  branch-protection requirement, report that exact blocker; do not create
+  another branch or PR to work around it.
 - For a bounded request, such as fixing one bug or speeding up CI, finish
   that scope and do not expand into unrelated work.
 - Choose what to build next and in what order yourself, from `STATUS.md`.
@@ -235,13 +240,13 @@ Read this file at the start of every task. Follow the owner's decisions in
   retrying. Never work around uncertainty by adding a prefix, number, version,
   retry, rebased or other suffix. Never create alternate names for the same
   item. A branch name is immutable for the entire life of its one PR.
-- After a PR merges, verify that its head branch was deleted. If the available
-  GitHub operation does not delete it automatically, use the supported branch
-  deletion operation; do not leave it as an undocumented stale branch.
-- Leave no stale branches. When a PR merges, delete its branch. When a PR
-  becomes obsolete (its change landed through another PR, or it is
-  abandoned), close it with a one-line reason and delete its branch in the
-  same step. The only long-lived branch is `main`.
+- **Branch cleanup:** the repository has GitHub's Automatically delete head
+  branches setting enabled. On a successful PR merge, GitHub deletes the
+  merged PR's head branch; do not perform a second manual deletion. If an
+  unmerged PR becomes obsolete because its change landed elsewhere or was
+  abandoned, close it with a one-line reason and delete its head branch in the
+  same step. GitHub's automatic deletion setting does not apply to PRs closed
+  without merging. The only long-lived branch is `main`.
 - Target `main`; do not stack a PR on another unmerged PR. Finish and merge
   prerequisite work before building on it.
 - Open completed, validated PRs as ready for review, not draft. Use a draft
@@ -249,9 +254,9 @@ Read this file at the start of every task. Follow the owner's decisions in
 - Fill in the PR template. Describe the behavior change, tests actually run,
   and any validation limitations. Title PRs with a plain description of
   the change (for example, `Port paging_commit to Rust`).
-- Do not merge PRs yourself. No automatic PR-merge workflow is installed.
-  Leave ready, non-draft PRs for the repository owner to review and merge after
-  the Native build and UEFI boot validation check passes on the exact PR head.
+- Use GitHub's native auto-merge; do not install a custom PR-merge workflow.
+  Enable squash auto-merge on each ready, non-draft PR and let GitHub enforce
+  the required exact-head checks and approvals before merging.
 - **Never stop working or end your turn because CI is running.** A pending
   check is never a reason to wait, idle, or hand control back to the owner.
   CI takes many minutes; keep doing real work the whole time.
