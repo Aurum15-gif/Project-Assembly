@@ -443,8 +443,6 @@ if 'extern paging_walk_virtual' not in KERNEL or 'call paging_walk_virtual' not 
     raise AssertionError("Kernel does not exercise the trusted paging resolver")
 if 'extern paging_resolve_uefi_identity' not in KERNEL or 'paging_resolve_uefi_identity]' not in KERNEL:
     raise AssertionError("Kernel does not supply the UEFI identity resolver callback")
-if "call paging_plan_map_4k" not in KERNEL:
-    raise AssertionError("The BSP xAPIC LAPIC mapping preflight must run during startup")
 if KERNEL.index("call cpu_detect") > KERNEL.index("call paging_capture_context"):
     raise AssertionError("Paging context capture must follow CPU capability discovery")
 if KERNEL.index("cmp dword [r12 + BI_SIZE], BOOTINFO_SIZE") > KERNEL.index("call paging_walk_virtual"):
@@ -510,8 +508,6 @@ for struct_name, (expected_size, expected_fields) in paging_structs.items():
 
 # The 4-KiB inactive-root commit is Rust (kernel/rust/src/mm/commit.rs); its
 # guard order and single leaf store are covered by the Rust unit tests.
-if "call paging_commit_map_4k_guarded" not in KERNEL:
-    raise AssertionError("The BSP xAPIC LAPIC mapping must use the exact-guarded commit path")
 if re.search(r"call\s+paging_commit_map_4k(?:\s|$)", KERNEL):
     raise AssertionError("Startup must not use the unguarded 4-KiB page-table commit entry")
 commit_struct = re.search(r"struc PAGING_COMMIT_CONTEXT\n(.*?)endstruc", PAGING_INFO, re.S)
@@ -942,11 +938,9 @@ if KERNEL.index("call ap_trampoline_resources_map") > KERNEL.index("call address
     raise AssertionError("AP resource mappings must be ledgered before the kernel root is sealed")
 if KERNEL.index("call ap_trampoline_resources_initialize") > KERNEL.index("call address_space_build_seal"):
     raise AssertionError("AP resource initialization must complete before the kernel root is sealed")
-lapic_lifecycle_startup = KERNEL.split("; A claimed xAPIC page is mapped only after", 1)[1].split(".lapic_mapping_done:", 1)[0]
-nvme_lifecycle_startup = KERNEL.split("; M220: map the claimed NVMe BAR0 register page", 1)[1].split("._nvme_map_done:", 1)[0]
-if (KERNEL.count("call paging_space_register_verified") != 2 or "call paging_space_register_verified" not in lapic_lifecycle_startup
-        or "call paging_space_register_verified" not in nvme_lifecycle_startup):
-    raise AssertionError("Startup may publish only the exact guarded BSP LAPIC and NVMe BAR0 mappings in the lifecycle ledger")
+if not (KERNEL.index("call address_space_build_inactive") < KERNEL.index("call kernel_device_registers_map")
+        < KERNEL.index("call ap_trampoline_resources_map")):
+    raise AssertionError("Device registers must be mapped after the new page tables are built and before processor stacks")
 if "APIC_INFO_size != 48" not in APIC_INFO or "APIC_IPI_SEQUENCE_size != 24" not in APIC_INFO:
     raise AssertionError("BSP APIC discovery ABI sizes changed without review")
 for earlier, later in (

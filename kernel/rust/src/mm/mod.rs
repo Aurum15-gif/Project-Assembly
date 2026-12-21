@@ -29,6 +29,7 @@ pub mod direct_map_cache;
 pub mod direct_map_build;
 pub mod bucket_delta;
 pub mod direct_map_estimate;
+pub mod device_map;
 pub mod direct_map_install;
 pub mod root_set_init;
 pub mod root_set_validate;

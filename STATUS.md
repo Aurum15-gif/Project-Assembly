@@ -101,7 +101,8 @@ entry, timer frame restoration, exception and TLB interrupt dispatch, and
 fatal fault diagnostics; exclusive MMIO claim registry and mapping authorization;
 PAT and MTRR capture, live snapshot validation and WB and UC range checks;
 the UEFI identity-map page-table resolver; paging-mode capture, the
-page-table walker and the 4-KiB/2-MiB mapping planner; the direct-map
+page-table walker and the 4-KiB/2-MiB mapping planner; the guarded mapping
+of the interrupt-controller and NVMe registers at start-up; the direct-map
 layout planner, page-table resolver, plan address translation, write-back
 cache validation, and the direct-map installer (preflight, budget estimate,
 leaf target validator and verified leaf commits into an inactive root); the
