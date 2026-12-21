@@ -14,6 +14,7 @@ pub mod prctl_name;
 pub mod groups;
 pub mod utsname;
 pub mod clock;
+pub mod sleep;
 pub mod sysinfo;
 pub mod user_ids;
 pub mod sched_rr_interval;

@@ -12119,5 +12119,50 @@ class RustRobustListTests(unittest.TestCase):
                 self.assertEqual(self.get_robust_list(pid, 0, 0), -3)
 
 
+class RustSleepSyscallTests(unittest.TestCase):
+    class Timespec(ctypes.Structure):
+        _fields_ = [("seconds", ctypes.c_uint64), ("nanoseconds", ctypes.c_uint64)]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.nanosleep = cls.library.kernel_user_nanosleep_host
+        cls.nanosleep.argtypes = [ctypes.c_uint64, ctypes.c_uint64]
+        cls.nanosleep.restype = ctypes.c_int64
+        cls.clock_nanosleep = cls.library.kernel_user_clock_nanosleep_host
+        cls.clock_nanosleep.argtypes = [ctypes.c_uint64] * 6
+        cls.clock_nanosleep.restype = ctypes.c_int64
+
+    def test_relative_nanosleep_accepts_zero_duration(self):
+        request = self.Timespec(0, 0)
+        self.assertEqual(self.nanosleep(ctypes.addressof(request), 1_000_000_000), 0)
+
+    def test_clock_nanosleep_accepts_relative_and_past_absolute_deadlines(self):
+        relative = self.Timespec(0, 0)
+        self.assertEqual(
+            self.clock_nanosleep(1, 0, ctypes.addressof(relative), 0,
+                                 1_000_000_000, 1_700_000_000),
+            0,
+        )
+        past_realtime = self.Timespec(1_699_999_999, 999_999_999)
+        self.assertEqual(
+            self.clock_nanosleep(0, 1, ctypes.addressof(past_realtime), 0,
+                                 1_000_000_000, 1_700_000_000),
+            0,
+        )
+
+    def test_rejects_invalid_clock_flags_timespec_and_rate(self):
+        request = self.Timespec(0, 0)
+        pointer = ctypes.addressof(request)
+        self.assertEqual(self.clock_nanosleep(2, 0, 0, 0, 1_000_000_000, 0), -22)
+        self.assertEqual(self.clock_nanosleep(1, 2, 0, 0, 1_000_000_000, 0), -22)
+        self.assertEqual(self.nanosleep(0, 1_000_000_000), -14)
+        invalid_nsec = self.Timespec(0, 1_000_000_000)
+        self.assertEqual(self.nanosleep(ctypes.addressof(invalid_nsec), 1_000_000_000), -22)
+        self.assertEqual(self.nanosleep(pointer, 0), -22)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

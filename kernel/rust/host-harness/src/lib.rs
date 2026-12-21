@@ -46,6 +46,8 @@ pub mod groups;
 pub mod utsname;
 #[path = "../../src/syscall/clock.rs"]
 pub mod clock;
+#[path = "../../src/syscall/sleep.rs"]
+pub mod sleep;
 #[path = "../../src/syscall/sysinfo.rs"]
 pub mod sysinfo;
 #[path = "../../src/syscall/user_ids.rs"]

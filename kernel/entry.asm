@@ -127,6 +127,8 @@ EXTERN kernel_user_groups_replace
 EXTERN kernel_user_utsname_write
 EXTERN kernel_user_utsname_set
 EXTERN kernel_user_clock_gettime
+EXTERN kernel_user_nanosleep
+EXTERN kernel_user_clock_nanosleep
 EXTERN kernel_user_clock_getres
 EXTERN kernel_user_gettimeofday
 EXTERN kernel_user_sysinfo_write
@@ -18174,98 +18176,26 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_clock_nanosleep:
-    ; M257: clock_nanosleep(clock, flags, req, rem). A relative request
-    ; reuses the nanosleep spin; TIMER_ABSTIME spins until the clock reaches
-    ; req (REALTIME deadlines subtract the RTC boot epoch first).
-    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    cmp rax, LINUX_CLOCK_REALTIME
-    je .sys_cns_clock_ok
-    cmp rax, LINUX_CLOCK_MONOTONIC
-    je .sys_cns_clock_ok
-    cmp rax, LINUX_CLOCK_MONOTONIC_RAW
-    je .sys_cns_clock_ok
-    cmp rax, LINUX_CLOCK_BOOTTIME
-    jne .sys_signal_einval
-.sys_cns_clock_ok:
-    mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]
-    test rax, ~LINUX_TIMER_ABSTIME
-    jnz .sys_signal_einval
-    test rax, rax
-    jnz .sys_cns_absolute
-    mov rax, [rbx + IRQ_FRAME_RDX_OFFSET]
-    mov [rbx + IRQ_FRAME_RDI_OFFSET], rax
-    jmp .sys_nanosleep
-.sys_cns_absolute:
-    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
-    mov esi, 16
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_signal_efault
-    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
-    mov r13, [rdi]
-    mov r14, [rdi + 8]
-    test r13, r13
-    js .sys_signal_einval
-    cmp r14, LINUX_NSEC_PER_SEC
-    jae .sys_signal_einval
-    mov r15, [rel kernel_tsc_hz]
-    test r15, r15
-    jz .sys_signal_einval
-    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], LINUX_CLOCK_REALTIME
-    jne .sys_cns_bound
-    sub r13, [rel kernel_boot_epoch_seconds]
-    jb .sys_ret_zero                 ; deadline before boot: already passed
-.sys_cns_bound:
-    cmp r13, LINUX_SLEEP_MAX_SECONDS
-    ja .sys_signal_einval
-    mov rax, r13
-    mov ecx, LINUX_NSEC_PER_SEC
-    mul rcx
-    add rax, r14
-    mul r15
-    div rcx                          ; RAX = deadline in TSC ticks since base
-    add rax, [rel kernel_tsc_base]
-    mov r13, rax
-    jmp .sys_nanosleep_spin
+    ; Rust validates clock/flags/timespec and spins to an absolute or relative TSC deadline.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rdx, [rbx + IRQ_FRAME_RDX_OFFSET]
+    mov rcx, [rel kernel_tsc_base]
+    mov r8, [rel kernel_tsc_hz]
+    mov r9, [rel kernel_boot_epoch_seconds]
+    call kernel_user_clock_nanosleep
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
 
 .sys_nanosleep:
-    ; M242: sleep by spinning on the calibrated TSC. There is one user
-    ; process and no user scheduler yet, so nothing else could run anyway;
-    ; interrupts stay masked as for every system call (SFMASK).
+    ; Rust validates the request and spins for the requested calibrated duration.
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov esi, 16
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_signal_efault
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov r13, [rdi]                   ; tv_sec
-    mov r14, [rdi + 8]               ; tv_nsec
-    cmp r13, LINUX_SLEEP_MAX_SECONDS
-    ja .sys_signal_einval            ; also rejects negative seconds
-    cmp r14, LINUX_NSEC_PER_SEC
-    jae .sys_signal_einval           ; also rejects negative nanoseconds
-    mov r15, [rel kernel_tsc_hz]
-    test r15, r15
-    jz .sys_signal_einval
-    mov rax, r13
-    mov ecx, LINUX_NSEC_PER_SEC
-    mul rcx
-    add rax, r14                     ; RAX = requested nanoseconds (< 2^60)
-    mul r15
-    div rcx                          ; RAX = TSC ticks to wait
-    mov r13, rax
-    rdtsc
-    shl rdx, 32
-    or rax, rdx
-    add r13, rax                     ; R13 = deadline
-.sys_nanosleep_spin:
-    pause
-    rdtsc
-    shl rdx, 32
-    or rax, rdx
-    cmp rax, r13
-    jb .sys_nanosleep_spin
-    jmp .sys_ret_zero
+    mov rsi, [rel kernel_tsc_hz]
+    call kernel_user_nanosleep
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
 
 .sys_ioctl:
     ; fd and cmd are Linux unsigned-int syscall arguments.
