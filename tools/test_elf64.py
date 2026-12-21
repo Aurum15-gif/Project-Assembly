@@ -11665,6 +11665,70 @@ class RustClockSyscallTests(unittest.TestCase):
         self.assertEqual(int.from_bytes(bytes(tz_storage), "little"), 42)
 
 
+class RustConsoleIoctlQueryTests(unittest.TestCase):
+    TIOCGPGRP = 0x540F
+    TIOCGWINSZ = 0x5413
+    FIONREAD = 0x541B
+    TIOCGSID = 0x5429
+
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.query = cls.library.kernel_user_ioctl_readonly
+        cls.query.argtypes = [ctypes.c_uint64] * 4
+        cls.query.restype = ctypes.c_int64
+
+    def setUp(self):
+        self.plan = _UserBreakPlan.in_dll(self.library, "kernel_elf64_test_plan")
+        original = bytes(self.plan)
+        self.addCleanup(ctypes.memmove, ctypes.addressof(self.plan), original, len(original))
+        ctypes.memset(ctypes.addressof(self.plan), 0, len(original))
+        self.plan.flags = 1
+        self.plan.segment_count = 1
+
+    def map_output(self, address, size):
+        self.plan.segments[0].virtual_address = address
+        self.plan.segments[0].memory_size = size
+        self.plan.segments[0].flags = 2
+
+    def test_pgrp_sid_and_fionread_write_expected_unaligned_words(self):
+        for request, expected in (
+            (self.TIOCGPGRP, 1),
+            ((1 << 32) | self.TIOCGPGRP, 1),
+            (self.TIOCGSID, 1),
+            (self.FIONREAD, 0),
+        ):
+            with self.subTest(request=request):
+                storage = (ctypes.c_ubyte * 6)(*([0xA5] * 6))
+                pointer = ctypes.addressof(storage) + 1
+                self.map_output(pointer, 4)
+                self.assertEqual(self.query(request, pointer, 0, 0), 0)
+                self.assertEqual(bytes(storage)[1:5], expected.to_bytes(4, "little"))
+                self.assertEqual(storage[0], 0xA5)
+                self.assertEqual(storage[5], 0xA5)
+
+    def test_winsize_reports_default_dimensions_and_saved_record(self):
+        storage = (ctypes.c_ubyte * 10)(*([0xA5] * 10))
+        pointer = ctypes.addressof(storage) + 1
+        self.map_output(pointer, 8)
+        self.assertEqual(self.query(self.TIOCGWINSZ, pointer, 0, 0xFFFFFFFFFFFFFFFF), 0)
+        self.assertEqual(bytes(storage)[1:9], struct.pack("<HHHH", 24, 80, 0, 0))
+        saved = 0x123456789ABCDEF0
+        self.assertEqual(self.query(self.TIOCGWINSZ, pointer, 1, saved), 0)
+        self.assertEqual(bytes(storage)[1:9], saved.to_bytes(8, "little"))
+
+    def test_bad_output_range_and_unknown_request_preserve_errors(self):
+        storage = (ctypes.c_ubyte * 8)(*([0xA5] * 8))
+        self.assertEqual(self.query(self.TIOCGWINSZ, 0, 0, 0), -14)
+        pointer = ctypes.addressof(storage)
+        self.map_output(pointer, 7)
+        self.assertEqual(self.query(self.TIOCGWINSZ, pointer, 0, 0), -14)
+        self.assertEqual(bytes(storage), bytes([0xA5] * 8))
+        self.assertEqual(self.query(0xDEAD, 0, 0, 0), -25)
+
+
 class RustUtsnameSyscallTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

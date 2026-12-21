@@ -56,6 +56,8 @@ pub mod prctl_name;
 pub mod groups;
 #[path = "../../src/syscall/utsname.rs"]
 pub mod utsname;
+#[path = "../../src/syscall/ioctl_readonly.rs"]
+pub mod ioctl_readonly;
 #[path = "../../src/syscall/clock.rs"]
 pub mod clock;
 #[path = "../../src/syscall/sleep.rs"]

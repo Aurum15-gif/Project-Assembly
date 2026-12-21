@@ -152,6 +152,7 @@ EXTERN kernel_user_nanosleep
 EXTERN kernel_user_clock_nanosleep
 EXTERN kernel_user_clock_getres
 EXTERN kernel_user_gettimeofday
+EXTERN kernel_user_ioctl_readonly
 EXTERN kernel_user_sysinfo_write
 EXTERN kernel_user_times_read
 EXTERN ext4_node_permission
@@ -17677,11 +17678,8 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_ioctl:
-    ; fd and cmd are Linux unsigned-int syscall arguments.
-    ; M240/M283: fds 0-2 are a serial terminal, matching fstat (M246):
-    ; TCGETS/TCSETS* read and replace a stored termios (sane defaults),
-    ; TIOCGWINSZ reports 24x80 and TIOCGPGRP group 1. Other requests are
-    ; -ENOTTY, any other fd -EBADF. M286: pipes are not terminals.
+    ; Consoles share a serial terminal. The read-only query path also
+    ; returns ENOTTY for unsupported commands. Pipe handling is separate.
     mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_state
     test eax, eax
@@ -17693,22 +17691,14 @@ kernel_user_exit_handler:
     mov r13, [rbx + IRQ_FRAME_RDX_OFFSET]
     cmp eax, LINUX_TCGETS
     je .sys_ioctl_tcgets
-    cmp eax, LINUX_TIOCGWINSZ
-    je .sys_ioctl_winsize
-    cmp eax, LINUX_TIOCGPGRP
-    je .sys_ioctl_pgrp
-    cmp eax, LINUX_TIOCGSID
-    je .sys_ioctl_pgrp
-    cmp eax, LINUX_FIONREAD
-    je .sys_ioctl_fionread
     cmp eax, LINUX_TIOCSWINSZ
     je .sys_ioctl_set_winsize
     cmp eax, LINUX_TIOCSPGRP
     je .sys_ioctl_set_pgrp
     cmp eax, LINUX_TCSETS
-    jb .sys_ioctl_notty
+    jb .sys_ioctl_readonly
     cmp eax, LINUX_TCSETSF
-    ja .sys_ioctl_notty
+    ja .sys_ioctl_readonly
     mov rdi, r13
     mov esi, LINUX_TERMIOS_SIZE
     call kernel_user_range_readable
@@ -17736,26 +17726,8 @@ kernel_user_exit_handler:
     cld
     rep movsb
     jmp .sys_ret_zero
-.sys_ioctl_winsize:
-    mov rdi, r13
-    mov esi, LINUX_WINSIZE_SIZE
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    cmp byte [rel kernel_user_winsize_set], 0
-    jne .sys_ioctl_winsize_stored
-    mov word [r13], LINUX_CONSOLE_ROWS
-    mov word [r13 + 2], LINUX_CONSOLE_COLS
-    mov dword [r13 + 4], 0
-    jmp .sys_ret_zero
-.sys_ioctl_winsize_stored:
-    mov rax, [rel kernel_user_winsize]
-    mov [r13], rax
-    jmp .sys_ret_zero
 .sys_ioctl_set_winsize:
-    ; M284: TIOCSWINSZ stores the size as given; TIOCSPGRP accepts the one
-    ; group (1) and refuses others (-EPERM, not in the session); TIOCGSID
-    ; reports session 1; FIONREAD reports no pending input.
+    ; TIOCSWINSZ stores the complete winsize as given.
     mov rdi, r13
     mov esi, LINUX_WINSIZE_SIZE
     call kernel_user_range_readable
@@ -17777,22 +17749,17 @@ kernel_user_exit_handler:
     cmp eax, LINUX_INIT_PID
     je .sys_ret_zero
     jmp .sys_getrlimit_eperm
-.sys_ioctl_fionread:
-    mov rdi, r13
-    mov esi, 4
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    mov dword [r13], 0
-    jmp .sys_ret_zero
-.sys_ioctl_pgrp:
-    mov rdi, r13
-    mov esi, 4
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    mov dword [r13], LINUX_INIT_PID
-    jmp .sys_ret_zero
+.sys_ioctl_readonly:
+    ; Rust writes the fixed console query result after validating its full output.
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rsi, r13
+    movzx edx, byte [rel kernel_user_winsize_set]
+    mov rcx, [rel kernel_user_winsize]
+    call kernel_user_ioctl_readonly
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
+
 .sys_ioctl_pipe:
     ; M287: FIONREAD on a pipe end counts its buffered bytes. A directory
     ; descriptor is not a pipe and receives the ordinary non-terminal error.

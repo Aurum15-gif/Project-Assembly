@@ -214,6 +214,9 @@ handling are not implemented in the current single-task model.
 
 The read-only `adjtimex` and `clock_adjtime` timex record construction and TSC-to-wall-time conversion are Rust; syscall mode, capability and clock-ID checks remain in entry.
 
+Rust handles console `TIOCGWINSZ`, `TIOCGPGRP`, `TIOCGSID` and `FIONREAD`
+queries, including validation of the complete output range.
+
 The Linux sysinfo output is assembled in Rust: calibrated TSC uptime, page-allocator
 RAM totals, one process and a 4-KiB memory unit; unused fields remain zero.
 
@@ -309,7 +312,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 14 | 19,376 |
+| 14 | `kernel/entry.asm` (syscalls, processes, startup) | `wc -l kernel/entry.asm` |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 

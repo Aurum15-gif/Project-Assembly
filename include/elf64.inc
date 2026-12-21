@@ -703,16 +703,11 @@ endstruc
 %define LINUX_TCGETS           0x5401
 %define LINUX_TCSETS           0x5402
 %define LINUX_TCSETSF          0x5404
-%define LINUX_TIOCGPGRP        0x540F
-%define LINUX_TIOCGWINSZ       0x5413
 %define LINUX_TERMIOS_SIZE     36
 %define LINUX_WINSIZE_SIZE     8
-%define LINUX_CONSOLE_ROWS     24
-%define LINUX_CONSOLE_COLS     80
 %define LINUX_TIOCSPGRP        0x5410
 %define LINUX_TIOCSWINSZ       0x5414
 %define LINUX_FIONREAD         0x541B
-%define LINUX_TIOCGSID         0x5429
 %define LINUX_F_DUPFD          0
 %define LINUX_F_DUPFD_CLOEXEC  1030
 %define LINUX_FD_CLOEXEC       1
