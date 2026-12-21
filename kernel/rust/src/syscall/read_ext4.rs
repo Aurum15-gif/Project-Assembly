@@ -50,7 +50,7 @@ const fn clipped_read_length(offset: u64, file_size: u64, requested: u64) -> u64
 /// Select the shared read offset or a caller-supplied positional offset.
 fn selected_read_offset(current: u64, explicit: Option<u64>) -> Result<u64, i64> {
     match explicit {
-        Some(offset) if offset as i64 < 0 => Err(ERRNO_EINVAL),
+        Some(offset) if (offset as i64) < 0 => Err(ERRNO_EINVAL),
         Some(offset) => Ok(offset),
         None => Ok(current),
     }
