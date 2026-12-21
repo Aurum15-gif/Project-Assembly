@@ -10813,8 +10813,6 @@ kernel_user_exit_handler:
     je .sys_getgroups
     cmp rax, LINUX_SYS_GETRLIMIT
     je .sys_getrlimit
-    cmp rax, LINUX_SYS_WAIT4
-    je .sys_wait4
     cmp rax, LINUX_SYS_NEWFSTATAT
     je .sys_newfstatat
     cmp rax, LINUX_SYS_STATX
@@ -10839,8 +10837,6 @@ kernel_user_exit_handler:
     je .sys_capget
     cmp rax, LINUX_SYS_SCHED_SETPARAM
     je .sys_sched_setscheduler
-    cmp rax, LINUX_SYS_WAITID
-    je .sys_waitid
     cmp rax, LINUX_SYS_SETRLIMIT
     je .sys_getrlimit
     cmp rax, LINUX_SYS_GETRESUID
@@ -14915,30 +14911,6 @@ kernel_user_exit_handler:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EBADF
     xor eax, eax
     jmp .user_exit_return
-
-.sys_wait4:
-    ; M269: wait4(pid, status, options, rusage). The one process has no
-    ; children: valid options give -ECHILD, unknown bits -EINVAL.
-    mov eax, [rbx + IRQ_FRAME_RDX_OFFSET]
-    test eax, ~LINUX_WAIT4_VALID_OPTIONS
-    jnz .sys_dup_einval
-.sys_wait_echild:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ECHILD
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_waitid:
-    ; M269: waitid(idtype, id, infop, options): idtype at most P_PIDFD,
-    ; only known option bits, and at least one of WEXITED, WSTOPPED or
-    ; WCONTINUED; then -ECHILD.
-    cmp dword [rbx + IRQ_FRAME_RDI_OFFSET], LINUX_P_PIDFD
-    ja .sys_dup_einval
-    mov eax, [rbx + IRQ_FRAME_R10_OFFSET]
-    test eax, ~LINUX_WAITID_VALID_OPTIONS
-    jnz .sys_dup_einval
-    test eax, LINUX_WAITID_EVENT_OPTIONS
-    jz .sys_dup_einval
-    jmp .sys_wait_echild
 
 .sys_getrlimit:
     ; Rust validates the resource and returns the fixed current limit.

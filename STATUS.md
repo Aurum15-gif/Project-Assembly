@@ -287,6 +287,9 @@ private-expedited registration flag for each process.
 The sched_rr_get_interval PID validation and zeroed 16-byte timespec copy-out
 are Rust; the scheduler quantum remains zero in the current task model.
 
+The wait4 and waitid option/id-type validation and no-child ECHILD result are
+Rust; child status and resource-usage collection remain unimplemented.
+
 Rust validates and clears the complete rt_sigpending output set. The one-task
 model has no pending signals.
 
