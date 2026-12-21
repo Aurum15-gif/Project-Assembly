@@ -85,3 +85,64 @@ mod tests {
         );
     }
 }
+
+/// Kernel-owned capability state consumed by the assembly ABI leaf above.
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_cap_effective_dropped: u64 = 0;
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_cap_permitted_dropped: u64 = 0;
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_cap_inheritable: u64 = 0;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CapabilityRegisters {
+    pub effective: u64,
+    pub permitted: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CapabilitySets {
+    pub effective: u64,
+    pub permitted: u64,
+    pub inheritable: u64,
+}
+
+#[cfg(not(test))]
+unsafe extern "sysv64" {
+    fn kernel_user_caps_load() -> CapabilityRegisters;
+    fn kernel_user_caps_store(effective: u64, permitted: u64);
+}
+
+/// Read the current task's three capability sets.
+#[cfg(not(test))]
+pub fn current_sets() -> CapabilitySets {
+    // SAFETY: the ABI leaf reads only fixed kernel-owned capability state.
+    let registers = unsafe { kernel_user_caps_load() };
+    // SAFETY: this aligned word is the kernel-owned inheritable capability set.
+    let inheritable = unsafe {
+        core::ptr::read_volatile(core::ptr::addr_of!(kernel_user_cap_inheritable))
+    };
+    CapabilitySets {
+        effective: registers.effective,
+        permitted: registers.permitted,
+        inheritable,
+    }
+}
+
+/// Publish a prevalidated replacement capability state.
+#[cfg(not(test))]
+pub fn publish_sets(sets: CapabilitySets) {
+    // SAFETY: the ABI leaf updates only the two kernel-owned dropped masks.
+    unsafe { kernel_user_caps_store(sets.effective, sets.permitted) };
+    // SAFETY: this aligned word is the kernel-owned inheritable capability set.
+    unsafe {
+        core::ptr::write_volatile(
+            core::ptr::addr_of_mut!(kernel_user_cap_inheritable),
+            sets.inheritable,
+        );
+    }
+}
