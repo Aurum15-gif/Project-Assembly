@@ -1,8 +1,8 @@
 //! Linux x86-64 syscall routing on the validated, normalized interrupt frame.
 
 use super::{
-    fd_close, fd_cloexec, fd_dup, fd_table, futex, getcpu, wait, getrusage, itimer, memory_control as memory, nr, personality, robust_list, rseq,
-    sched_getaffinity, sched_priority_range, sched_rr_interval, sched_setaffinity,
+    fd_close, fd_cloexec, fd_dup, fd_table, futex, getcpu, wait, getrusage, itimer, memory_control as memory, nr, personality, priority, robust_list, rseq,
+    sched_getaffinity, sched_policy_query, sched_policy_state, sched_policy_update, sched_priority_range, sched_rr_interval, sched_setaffinity,
     set_tid_address, task_identity as task, IrqFrame,
 };
 
@@ -66,6 +66,28 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::SIGALTSTACK => super::sigaltstack::kernel_user_sigaltstack(a, b),
 
         nr::SCHED_YIELD => 0, // No other runnable user task.
+        nr::SCHED_SETPARAM | nr::SCHED_SETSCHEDULER => {
+            let packed = sched_policy_update::kernel_user_sched_policy_update(
+                frame.rax, a, b, c, sched_policy_state::current_policy(),
+            );
+            sched_policy_state::set_policy((packed >> 32) as u32);
+            (packed as u32 as i32) as i64
+        }
+        nr::SCHED_GETPARAM | nr::SCHED_GETSCHEDULER => {
+            // SAFETY: the helper validates its complete output range before writing.
+            unsafe {
+                sched_policy_query::kernel_user_sched_policy_query(
+                    a, frame.rax, u64::from(sched_policy_state::current_policy()), b,
+                )
+            }
+        }
+        nr::GETPRIORITY | nr::SETPRIORITY => {
+            let packed = priority::kernel_user_priority_syscall(
+                frame.rax, a, b, c as u32, sched_policy_state::current_nice(),
+            );
+            sched_policy_state::set_nice((packed >> 32) as u32 as i32);
+            (packed as u32 as i32) as i64
+        }
         nr::SCHED_GET_PRIORITY_MAX | nr::SCHED_GET_PRIORITY_MIN => {
             sched_priority_range::kernel_user_sched_priority_range(frame.rax, a)
         }
