@@ -35,7 +35,7 @@ Each area lists what works today and the test that shows it.
 | Linux syscalls | Files, directories, paths, symlinks, `stat` family, memory mapping, process identity, enough to run a BusyBox shell script | `make busybox-test` |
 | Dynamic executables (partial) | Loads a PIE main program and its `PT_INTERP` interpreter, builds the initial stack with `AT_BASE`/`AT_ENTRY`, applies `R_X86_64_RELATIVE` relocations | boot test (synthetic interpreter fixture) |
 | Rust | Kernel crate `kernel/rust` linked into the kernel image alongside the remaining assembly (see the Rust port below) | `cargo test` in `make check-boot`, boot test |
-| CI | Path-selected host checks, native build and QEMU boot tests on every PR; auto-merge on a green exact-head run | GitHub Actions |
+| CI | Path-selected host checks, native build and QEMU boot tests on every PR; the repository owner reviews and merges validated PRs | GitHub Actions |
 
 ## Being built now: the Rust port
 
