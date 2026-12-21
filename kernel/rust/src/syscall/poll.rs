@@ -37,6 +37,50 @@ static mut kernel_user_pipes: [u8; fd_table::PIPE_COUNT * fd_table::PIPE_SIZE] =
 static mut kernel_user_eventfds: [u8; fd_table::EVENTFD_COUNT * fd_table::EVENTFD_SIZE] =
     [0; fd_table::EVENTFD_COUNT * fd_table::EVENTFD_SIZE];
 
+#[cfg(target_os = "none")]
+macro_rules! kernel_symbol_pointer {
+    ($symbol:ident) => {{
+        let address: u64;
+        // SAFETY: RIP-relative LEA obtains a flat-image symbol address without
+        // introducing a GOT relocation into the kernel text section.
+        unsafe {
+            core::arch::asm!(
+                "lea {}, [rip + {}]",
+                out(reg) address,
+                sym $symbol,
+                options(nomem, nostack, preserves_flags)
+            );
+        }
+        address as *mut u8
+    }};
+}
+
+#[cfg(target_os = "none")]
+#[inline]
+fn pipes_pointer() -> *mut u8 {
+    kernel_symbol_pointer!(kernel_user_pipes)
+}
+
+#[cfg(not(target_os = "none"))]
+#[inline]
+fn pipes_pointer() -> *mut u8 {
+    // SAFETY: the test/harness storage is a fixed-size descriptor array.
+    unsafe { core::ptr::addr_of_mut!(kernel_user_pipes).cast::<u8>() }
+}
+
+#[cfg(target_os = "none")]
+#[inline]
+fn eventfds_pointer() -> *mut u8 {
+    kernel_symbol_pointer!(kernel_user_eventfds)
+}
+
+#[cfg(not(target_os = "none"))]
+#[inline]
+fn eventfds_pointer() -> *mut u8 {
+    // SAFETY: the test/harness storage is a fixed-size descriptor array.
+    unsafe { core::ptr::addr_of_mut!(kernel_user_eventfds).cast::<u8>() }
+}
+
 #[cfg(test)]
 fn user_range_is_writable(address: u64, length: u64) -> bool {
     address != 0 && length != 0
@@ -51,7 +95,7 @@ fn user_range_is_writable(address: u64, length: u64) -> bool {
 
 fn eventfd_counter(index: usize) -> u64 {
     let offset = index * fd_table::EVENTFD_SIZE + EVENTFD_COUNTER_OFFSET;
-    let base = core::ptr::addr_of!(kernel_user_eventfds).cast::<u8>();
+    let base = eventfds_pointer();
     // SAFETY: the eventfd index is masked to 0..EVENTFD_COUNT by the descriptor
     // encoding and the 8-byte counter is contained in the selected row.
     unsafe { core::ptr::read_unaligned(base.wrapping_add(offset).cast::<u64>()) }
@@ -59,7 +103,7 @@ fn eventfd_counter(index: usize) -> u64 {
 
 fn pipe_state(index: usize) -> (u32, u8, u8) {
     let offset = index * fd_table::PIPE_SIZE;
-    let base = core::ptr::addr_of!(kernel_user_pipes).cast::<u8>();
+    let base = pipes_pointer();
     // SAFETY: the pipe index is masked to 0..PIPE_COUNT by the descriptor
     // encoding; count, readers and writers are all inside the selected row.
     unsafe {
