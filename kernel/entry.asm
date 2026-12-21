@@ -53,6 +53,7 @@ global ext4_checksum_type
 EXTERN kernel_storage_start
 EXTERN kernel_first_programs_run
 EXTERN kernel_interrupts_check
+EXTERN kernel_processors_online
 global nvme_mapping_status
 global ext4_writeback_failed
 global ext4_snapshot_capacities
@@ -97,6 +98,9 @@ global paging_uefi_resolver_context
 global apic_info_record
 global lapic_mapping_status
 global paging_smp_info_record
+global ap_startup_resource_slot_count
+global ap_startup_resource_requests
+global ap_startup_resource_records
 global paging_smp_ipi_smoke_armed
 global paging_smp_ipi_smoke_count
 global paging_smp_ipi_last_error
@@ -261,14 +265,9 @@ extern mmio_registry_claim
 extern mmio_registry_authorize_mapping
 extern cache_policy_range_is_uc
 extern paging_smp_init
-extern paging_smp_set_ipi_sender
-extern paging_smp_tlb_shootdown
-extern paging_smp_find_cpu
 extern paging_smp_bsp_root_handoff
 extern paging_global_lock_try_acquire
 extern paging_global_lock_release
-extern apic_send_fixed_ipi
-extern apic_send_tlb_ipi
 extern paging_smp_init_failure_stage
 extern apic_probe_bsp
 extern apic_prepare_startup_sequence
@@ -3810,313 +3809,15 @@ kernel_idle:
     lea rdi, [rel serial_ap_init_complete]
     call arch_serial_write
 
-    ; Publish the bounded fixed-IPI transport only after the APIC mode, xAPIC
-    ; UC mapping (when needed), and kernel-root handoff are all verified.
-    ; The write-once SMP callback is installed under the owner-aware lock.
-    call paging_global_lock_try_acquire
-    test eax, eax
-    jz .tlb_ipi_failed
-    mov dword [rel paging_smp_ipi_last_error], 0
-    lea rdi, [rel paging_smp_info_record]
-    lea rsi, [rel apic_send_tlb_ipi]
-    lea rdx, [rel apic_info_record]
-    call paging_smp_set_ipi_sender
-    mov [rel paging_smp_ipi_setup_status], eax
-    call paging_global_lock_release
-    cmp qword [rel paging_global_mutation_lock], 0
-    jne .tlb_ipi_failed
-    cmp dword [rel paging_smp_ipi_setup_status], PAGING_SMP_STATUS_OK
-    jne .tlb_ipi_failed
+    ; Admit the launched processors and check their shootdown and timers.
+    call kernel_processors_online
 
-    ; Deliver the reserved TLB vector to the BSP itself. The handler's armed
-    ; smoke branch verifies the current APIC ID, clears the arm, and EOIs.
-    ; This is a real ICR/MSR delivery test, not a software INT instruction.
-    call paging_global_lock_try_acquire
-    test eax, eax
-    jz .tlb_ipi_failed
-    mov qword [rel paging_smp_ipi_smoke_count], 0
-    mov dword [rel paging_smp_ipi_last_error], 0
-    mov byte [rel paging_smp_ipi_smoke_armed], 1
-    lea rdi, [rel apic_info_record]
-    mov esi, [rel apic_info_record + APIC_INFO.bsp_apic_id]
-    mov edx, PAGING_SMP_VECTOR_TLB
-    call apic_send_fixed_ipi
-    mov [rel paging_smp_ipi_send_status], eax
-    call paging_global_lock_release
-    cmp qword [rel paging_global_mutation_lock], 0
-    jne .tlb_ipi_failed
-    cmp dword [rel paging_smp_ipi_send_status], APIC_STATUS_OK
-    jne .tlb_ipi_failed
-    sti
-    mov ecx, 0x01000000
-.tlb_ipi_wait:
-    cmp qword [rel paging_smp_ipi_smoke_count], 1
-    je .tlb_ipi_wait_complete
-    pause
-    dec ecx
-    jnz .tlb_ipi_wait
-    cli
-    jmp .tlb_ipi_failed
-.tlb_ipi_wait_complete:
-    cli
-    cmp byte [rel paging_smp_ipi_smoke_armed], 0
-    jne .tlb_ipi_failed
-    cmp dword [rel paging_smp_ipi_last_error], 0
-    jne .tlb_ipi_failed
-    lea rdi, [rel serial_tlb_ipi_ready]
-    call arch_serial_write
-
-    ; Admission is requested only after the immutable TLB-IPI transport is
-    ; installed and the BSP self-delivery smoke has passed. The AP performs
-    ; paging_smp_cpu_online itself with IF clear, then enables interrupts.
-    cmp dword [rel apic_info_record + APIC_INFO.ap_candidate_count], 0
-    je .ap_online_admission_skipped
-    mov dword [rel ap_startup_slot_index], 0
-.ap_online_admission_slot_loop:
-    mov eax, [rel ap_startup_slot_index]
-    cmp eax, [rel ap_startup_resource_slot_count]
-    jae .ap_online_admission_all_observed
-    imul rax, AP_TRAMPOLINE_REQUEST_size
-    lea rdx, [rel ap_startup_resource_requests]
-    add rdx, rax
-    mov rbx, [rdx + AP_TRAMPOLINE_REQUEST.cpu_local]
-    test rbx, rbx
-    jz .ap_online_admission_failed
-    mov dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_flags], (AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_OFFLINE | AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ADMIT_REQUEST)
-    mfence
-    mov ecx, 0x04000000
-.ap_online_admission_wait:
-    cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_state], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FAILED
-    je .ap_online_admission_failed
-    cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_flags], (AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ONLINE | AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_INTERRUPTS_ENABLED)
-    je .ap_online_admission_observed
-    pause
-    dec ecx
-    jnz .ap_online_admission_wait
-    jmp .ap_online_admission_failed
-.ap_online_admission_observed:
-    mov eax, [rel ap_startup_slot_index]
-    add eax, 2                       ; BSP plus every AP admitted so far
-    cmp [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], eax
-    jne .ap_online_admission_failed
-    mov eax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.apic_id]
-    mov edx, [rel ap_startup_slot_index]
-    imul rdx, AP_TRAMPOLINE_RESOURCE_RECORD_size
-    lea rsi, [rel ap_startup_resource_records]
-    add rsi, rdx
-    cmp eax, [rsi + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id]
-    jne .ap_online_admission_failed
-    lea rdi, [rel serial_ap_online]
-    call arch_serial_write
-    mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.apic_id]
-    call arch_serial_write_hex64
-    inc dword [rel ap_startup_slot_index]
-    jmp .ap_online_admission_slot_loop
-.ap_online_admission_all_observed:
-    jmp .ap_remote_tlb_shootdown
-.ap_online_admission_skipped:
-    cmp dword [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], 1
-    jne .ap_online_admission_failed
-    lea rdi, [rel serial_ap_online_skipped]
-    call arch_serial_write
-    lea rdi, [rel serial_remote_tlb_skipped]
-    call arch_serial_write
-    jmp .ap_online_admission_complete
-.ap_online_admission_failed:
-    mov dword [rel apic_init_failure_stage], 9
-    cli
-    lea rdi, [rel serial_ap_online_failed]
-    call arch_serial_write
-    mov edi, [rel apic_init_failure_stage]
-    call arch_serial_write_hex64
-    jmp kernel_halt
-.ap_remote_tlb_shootdown:
-    ; Exercise the real remote vector/invalidation/ack path before scheduler
-    ; startup. This global flush also clears translations retained from AP
-    ; trampoline execution and the initial kernel-root transition.
-    call paging_global_lock_try_acquire
-    test eax, eax
-    jz .remote_tlb_lock_failed
-    lea rdi, [rel paging_smp_info_record]
-    mov rsi, cr3
-    and rsi, -4096
-    mov rax, [rel paging_smp_info_record + PAGING_SMP_INFO.root_set]
-    test rax, rax
-    jz .remote_tlb_root_failed
-    mov rdx, [rax + PAGING_ROOT_SET_INFO.generation]
-    xor ecx, ecx
-    mov r8d, PAGING_SMP_SCOPE_GLOBAL
-    mov r9d, 10000000
-    call paging_smp_tlb_shootdown
-    mov [rel remote_tlb_failure_status], eax
-    test eax, eax
-    jnz .remote_tlb_release_failed
-    mov dword [rel ap_startup_slot_index], 0
-.remote_tlb_ack_loop:
-    mov eax, [rel ap_startup_slot_index]
-    cmp eax, [rel ap_startup_resource_slot_count]
-    jae .remote_tlb_ack_all
-    imul rax, AP_TRAMPOLINE_RESOURCE_RECORD_size
-    lea rdx, [rel ap_startup_resource_records]
-    add rdx, rax
-    mov esi, [rdx + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id]
-    lea rdi, [rel paging_smp_info_record]
-    call paging_smp_find_cpu
-    test rax, rax
-    jz .remote_tlb_ack_failed
-    mov rbx, rax
-    test dword [rbx + PAGING_SMP_CPU.flags], PAGING_SMP_CPU_FLAG_ONLINE
-    jz .remote_tlb_ack_failed
-    mov rdx, [rel paging_smp_info_record + PAGING_SMP_INFO.next_shootdown_generation]
-    test rdx, rdx
-    jz .remote_tlb_ack_failed
-    cmp [rbx + PAGING_SMP_CPU.request_generation], rdx
-    jne .remote_tlb_ack_failed
-    cmp [rbx + PAGING_SMP_CPU.acknowledge_generation], rdx
-    jne .remote_tlb_ack_failed
-    cmp dword [rbx + PAGING_SMP_CPU.last_error], 0
-    jne .remote_tlb_ack_failed
-    lea rdi, [rel serial_remote_tlb_ready]
-    call arch_serial_write
-    mov eax, [rel ap_startup_slot_index]
-    imul rax, AP_TRAMPOLINE_RESOURCE_RECORD_size
-    lea rdx, [rel ap_startup_resource_records]
-    add rdx, rax
-    mov edi, [rdx + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id]
-    call arch_serial_write_hex64
-    inc dword [rel ap_startup_slot_index]
-    jmp .remote_tlb_ack_loop
-.remote_tlb_ack_all:
-    test dword [rel paging_smp_info_record + PAGING_SMP_INFO.flags], PAGING_SMP_FLAG_SHOOTDOWN_PENDING
-    jnz .remote_tlb_ack_failed
-    call paging_global_lock_release
-    jmp .ap_online_admission_complete
-.remote_tlb_root_failed:
-    mov dword [rel remote_tlb_failure_status], PAGING_SMP_STATUS_ROOT
-    jmp .remote_tlb_release_failed
-.remote_tlb_ack_failed:
-    mov dword [rel remote_tlb_failure_status], PAGING_SMP_STATUS_ACK
-.remote_tlb_release_failed:
-    call paging_global_lock_release
-    jmp .remote_tlb_failed
-.remote_tlb_lock_failed:
-    mov dword [rel remote_tlb_failure_status], PAGING_SMP_STATUS_BUSY
-.remote_tlb_failed:
-    cli
-    lea rdi, [rel serial_remote_tlb_failed]
-    call arch_serial_write
-    mov edi, [rel remote_tlb_failure_status]
-    call arch_serial_write_hex64
-    jmp kernel_halt
-.ap_online_admission_complete:
-    ; M201: require a real AP-local periodic timer interrupt before starting
-    ; the BSP scheduler. A one-CPU firmware configuration reports an explicit
-    ; skip; a two-CPU configuration must observe a tick on the admitted AP.
-    mov eax, [rel ap_startup_resource_slot_count]
-    inc eax
-    cmp [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], eax
-    jne .ap_timer_delivery_failed
-    cmp dword [rel ap_startup_resource_slot_count], 0
-    jne .ap_timer_wait_for_tick
-    lea rdi, [rel serial_ap_timer_skipped]
-    call arch_serial_write
-    lea rdi, [rel serial_ap_dispatch_skipped]
-    call arch_serial_write
-    jmp .ap_timer_delivery_complete
-.ap_timer_wait_for_tick:
-    ; Every admitted AP has its own timer and private two-thread dispatcher.
-    ; Open and verify each local dispatch gate independently after the global
-    ; TLB acknowledgement barrier.
-    mov dword [rel ap_startup_slot_index], 0
-.ap_timer_slot_loop:
-    mov eax, [rel ap_startup_slot_index]
-    cmp eax, [rel ap_startup_resource_slot_count]
-    jae .ap_timer_all_observed
-    imul rax, AP_TRAMPOLINE_REQUEST_size
-    lea rdx, [rel ap_startup_resource_requests]
-    add rdx, rax
-    mov rbx, [rdx + AP_TRAMPOLINE_REQUEST.cpu_local]
-    test rbx, rbx
-    jz .ap_timer_delivery_failed
-    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local], rbx
-    mov dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_dispatch_enabled], 1
-    mfence
-    mov r8d, 1000
-.ap_timer_tick_poll:
-    cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_error], 0
-    jne .ap_timer_delivery_failed
-    cmp qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_tick_count], 0
-    je .ap_timer_tick_wait
-    cmp qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_a_runs], 0
-    je .ap_timer_tick_wait
-    cmp qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_b_runs], 0
-    je .ap_timer_tick_wait
-    cmp qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_switch_count], 2
-    jae .ap_timer_tick_observed
-.ap_timer_tick_wait:
-    sti
-    hlt
-    cli
-    dec r8d
-    jnz .ap_timer_tick_poll
-    jmp .ap_timer_delivery_failed
-.ap_timer_tick_observed:
-    lea rdi, [rel serial_ap_timer_ready]
-    call arch_serial_write
-    mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.apic_id]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_ap_timer_count]
-    call arch_serial_write
-    mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_tick_count]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_ap_dispatch_ready]
-    call arch_serial_write
-    mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.apic_id]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_ap_scheduler_a_runs]
-    call arch_serial_write
-    mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_a_runs]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_ap_scheduler_b_runs]
-    call arch_serial_write
-    mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_b_runs]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_ap_scheduler_switches]
-    call arch_serial_write
-    mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_switch_count]
-    call arch_serial_write_hex64
-    inc dword [rel ap_startup_slot_index]
-    jmp .ap_timer_slot_loop
-.ap_timer_all_observed:
-.ap_timer_delivery_complete:
     ; Keep the BSP scheduler's global dispatch state quiescent during init.
     cli
     call kernel_scheduler_init
     test eax, eax
     jnz .scheduler_failed
     jmp .idle_loop
-.ap_timer_delivery_failed:
-    cli
-    lea rdi, [rel serial_ap_timer_failed]
-    call arch_serial_write
-    mov rbx, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
-    test rbx, rbx
-    jz .ap_timer_delivery_halt
-    lea rdi, [rel serial_ap_timer_error]
-    call arch_serial_write
-    mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_error]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_ap_timer_ticks]
-    call arch_serial_write
-    mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_tick_count]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_ap_timer_mode]
-    call arch_serial_write
-    mov edi, [rel apic_info_record + APIC_INFO.mode]
-    call arch_serial_write_hex64
-.ap_timer_delivery_halt:
-    jmp kernel_halt
-
 .idle_loop:
     sti
     hlt
@@ -4133,11 +3834,6 @@ kernel_idle:
     call arch_serial_write
     mov edi, [rel apic_init_target_id]
     call arch_serial_write_hex64
-    jmp kernel_halt
-.tlb_ipi_failed:
-    cli
-    lea rdi, [rel serial_tlb_ipi_failed]
-    call arch_serial_write
     jmp kernel_halt
 .scheduler_failed:
     lea rdi, [rel serial_scheduler_failed]
@@ -4199,10 +3895,6 @@ serial_ap_init_failed:
     db 'Project Assembly: BSP AP INIT transport failed', 13, 10, 0
 serial_ap_init_diag_target:
     db 'AP INIT target: ', 0
-serial_tlb_ipi_ready:
-    db 'Project Assembly: BSP TLB IPI vector delivered, validated, and EOI completed', 13, 10, 0
-serial_tlb_ipi_failed:
-    db 'Project Assembly: BSP TLB IPI transport or self-delivery failed', 13, 10, 0
 serial_scheduler_failed:
     db 'Project Assembly: kernel scheduler initialization failed', 13, 10, 0
 serial_cpu_discovery:
@@ -4407,42 +4099,6 @@ serial_ap_scheduler_idle_running:
     db 'Project Assembly: AP entered its local idle thread for APIC ID: ', 0
 serial_ap_scheduler_idle_skipped:
     db 'Project Assembly: no enabled AP candidate; AP idle thread startup skipped', 13, 10, 0
-serial_ap_online:
-    db 'Project Assembly: AP admitted online with interrupts enabled for APIC ID: ', 0
-serial_ap_online_skipped:
-    db 'Project Assembly: no enabled AP candidate; online admission skipped', 13, 10, 0
-serial_ap_online_failed:
-    db 'Project Assembly: AP online admission failed; stage (hex): ', 0
-serial_remote_tlb_ready:
-    db 'Project Assembly: remote global TLB invalidation completed and AP acknowledged generation for APIC ID: ', 0
-serial_remote_tlb_skipped:
-    db 'Project Assembly: no enabled AP candidate; remote TLB invalidation skipped', 13, 10, 0
-serial_remote_tlb_failed:
-    db 'Project Assembly: remote TLB invalidation failed; status (hex): ', 0
-serial_ap_timer_ready:
-    db 'Project Assembly: AP-local APIC timer ticks observed for APIC ID: ', 0
-serial_ap_timer_count:
-    db 'Project Assembly: AP-local APIC timer tick count: ', 0
-serial_ap_timer_skipped:
-    db 'Project Assembly: no admitted AP; AP-local timer delivery skipped', 13, 10, 0
-serial_ap_timer_failed:
-    db 'Project Assembly: AP-local APIC timer delivery failed', 13, 10, 0
-serial_ap_timer_error:
-    db 'AP-local timer scheduler error: ', 0
-serial_ap_timer_ticks:
-    db 'AP-local timer ticks: ', 0
-serial_ap_timer_mode:
-    db 'APIC mode: ', 0
-serial_ap_dispatch_ready:
-    db 'Project Assembly: AP-local scheduler ran both threads for APIC ID: ', 0
-serial_ap_scheduler_a_runs:
-    db 'Project Assembly: AP-local scheduler thread A run count: ', 0
-serial_ap_scheduler_b_runs:
-    db 'Project Assembly: AP-local scheduler thread B run count: ', 0
-serial_ap_scheduler_switches:
-    db 'Project Assembly: AP-local scheduler switch count: ', 0
-serial_ap_dispatch_skipped:
-    db 'Project Assembly: no admitted AP; AP-local thread dispatch skipped', 13, 10, 0
 serial_ap_trampoline_arrived_skipped:
     db 'Project Assembly: no enabled AP candidate; AP entry launch skipped', 13, 10, 0
 serial_ap_trampoline_sipi_failed:
@@ -4737,15 +4393,9 @@ apic_init_transport_status:
     resd 1
 apic_init_failure_stage:
     resd 1
-remote_tlb_failure_status:
-    resd 1
 apic_init_target_id:
     resd 1
 alignb 16
-paging_smp_ipi_setup_status:
-    resd 1
-paging_smp_ipi_send_status:
-    resd 1
 paging_smp_ipi_last_error:
     resd 1
 alignb 8

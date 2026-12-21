@@ -18,11 +18,11 @@ const REQUIRED: u32 = 0x17; // valid, enabled, BSP and complete topology
 #[derive(Default)]
 pub struct ApicInfo {
     flags: u32,
-    mode: u32,
+    pub(super) mode: u32,
     base: u64,
-    bsp: u32,
+    pub(super) bsp: u32,
     processors: u32,
-    candidates: u32,
+    pub(super) candidates: u32,
     eligible: u32,
     madt: u64,
     reserved: u64,

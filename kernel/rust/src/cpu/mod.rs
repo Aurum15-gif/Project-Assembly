@@ -28,6 +28,7 @@ pub mod idt_gate;
 mod interrupt_entry;
 pub mod interrupt_check;
 mod pit;
+pub mod processors_online;
 mod timekeeping;
 pub mod syscall_msr;
 pub mod timer_irq;

@@ -1026,39 +1026,10 @@ if ("call apic_prepare_startup_sequence" not in KERNEL or
         "serial_ap_init_complete" not in KERNEL or
         "PAGING_SMP_INFO.online_count], 1" not in KERNEL):
     raise AssertionError("bounded AP INIT transport and offline-state gate are not connected")
-if ("call paging_smp_set_ipi_sender" not in KERNEL or
-        "call apic_send_fixed_ipi" not in KERNEL or
-        "serial_tlb_ipi_ready" not in KERNEL):
-    raise AssertionError("BSP fixed TLB IPI transport and self-delivery smoke are not connected")
-if not (KERNEL.index("call paging_smp_set_ipi_sender") <
-        KERNEL.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ADMIT_REQUEST") <
-        KERNEL.index("serial_ap_online")):
-    raise AssertionError("M199 BSP must install TLB-IPI transport before requesting AP admission")
-if ("add eax, 2" not in KERNEL or
-        "cmp [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], eax" not in KERNEL or
-        "cmp eax, [rel ap_startup_resource_slot_count]" not in KERNEL or
-        "serial_ap_online_skipped" not in KERNEL or
-        "serial_ap_online_failed" not in KERNEL):
-    raise AssertionError("M204 must verify each AP's ordered online-count admission and fail-closed reporting")
-remote_tlb = KERNEL.split(".ap_remote_tlb_shootdown:", 1)[1].split(
-    ".ap_online_admission_complete:", 1
-)[0]
-for token in (
-    "call paging_smp_tlb_shootdown",
-    "PAGING_SMP_SCOPE_GLOBAL",
-    "PAGING_SMP_INFO.next_shootdown_generation",
-    "PAGING_SMP_CPU.acknowledge_generation",
-    "PAGING_SMP_FLAG_SHOOTDOWN_PENDING",
-):
-    if token not in remote_tlb:
-        raise AssertionError(f"M200 remote TLB acknowledgement check is missing: {token}")
-if not (KERNEL.index("serial_ap_online") <
-        KERNEL.index("call paging_smp_tlb_shootdown") <
-        KERNEL.index("serial_remote_tlb_ready") <
+if not (KERNEL.index("serial_ap_init_complete]") <
+        KERNEL.index("call kernel_processors_online") <
         KERNEL.index("call kernel_scheduler_init")):
-    raise AssertionError("M200 remote TLB flush must complete before BSP scheduler startup")
-if "serial_remote_tlb_skipped" not in KERNEL or "serial_remote_tlb_failed" not in KERNEL:
-    raise AssertionError("M200 no-AP and failure paths must be explicit")
+    raise AssertionError("Launched processors must come online before the scheduler starts")
 if KERNEL.index("call kernel_interrupts_check") > KERNEL.index("call kernel_scheduler_init"):
     raise AssertionError("The timer callback and clock must be checked before the scheduler starts")
 if "call kernel_scheduler_init" not in KERNEL:
@@ -1066,14 +1037,6 @@ if "call kernel_scheduler_init" not in KERNEL:
 if "Project Assembly: two kernel threads alternated output A-B-A-B" not in SCHEDULER_RUST:
     raise AssertionError("Stage 2 Rust scheduler completion marker is missing")
 print("BSP APIC: Stage 1 timer gate remains active as the Stage 2 preemptive scheduler clock; two kernel threads run on private stacks.")
-
-ap_timer_wait = KERNEL.split(".ap_timer_wait_for_tick:", 1)[1].split(
-    ".ap_timer_delivery_complete:", 1
-)[0]
-if ("AP_TRAMPOLINE_CPU_LOCAL.scheduler_tick_count]" not in ap_timer_wait or
-        KERNEL.index(".ap_timer_delivery_complete:") > KERNEL.index("call kernel_scheduler_init")):
-    raise AssertionError("M201 BSP must observe a real AP timer tick before scheduler startup")
-print("AP-local APIC timer: vector 33 is isolated from BSP scheduling; the admitted AP's real periodic tick is required before READY.")
 
 # M202 adds AP-local preemptive dispatch using two private worker stacks.
 AP_TRAMPOLINE_ABI = (ROOT / "include/ap_trampoline.inc").read_text()
@@ -1088,16 +1051,6 @@ if ("AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count], 6" not in KERNEL or
         "PAGE_OWNER_RANGE.page_count], 6" not in KERNEL or
         "add rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_bytes]" not in KERNEL):
     raise AssertionError("M202 AP stack reservation and mapped stack-top calculation must agree")
-ap_scheduler_wait = KERNEL.split(".ap_timer_tick_poll:", 1)[1].split(
-    ".ap_timer_delivery_complete:", 1
-)[0]
-for token in ("scheduler_thread_a_runs", "scheduler_thread_b_runs", "scheduler_switch_count"):
-    if token not in ap_scheduler_wait:
-        raise AssertionError(f"M202 BSP readiness gate does not require {token}")
-if not (KERNEL.rindex("call paging_smp_tlb_shootdown") <
-        KERNEL.index("scheduler_dispatch_enabled], 1") <
-        KERNEL.index(".ap_timer_tick_poll:")):
-    raise AssertionError("M202 AP thread dispatch must remain gated until remote TLB acknowledgement")
 print("AP-local preemptive scheduler: vector 33 saves and restores per-CPU thread frames; both AP worker threads must run before READY.")
 
 
