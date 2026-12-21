@@ -273,6 +273,9 @@ clamping are Rust.
 The mincore address alignment, overflow-safe page rounding, range validation
 and resident-vector copy-out are Rust; the no-paging model reports every mapped page resident.
 
+The close_range descriptor bounds and flag validation, range clamping,
+close-on-exec marking and resource-aware descriptor release are Rust.
+
 Rust validates and rounds ranges for msync, mlock, munlock, mlock2 and
 mincore. It handles mlockall and munlockall in the resident memory model,
 mprotect and madvise alignment checks and protection-key validation. Page
