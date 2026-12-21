@@ -100,6 +100,7 @@ EXTERN kernel_user_fd_lowest_free
 EXTERN kernel_user_fd_acquire
 EXTERN kernel_user_fd_release
 EXTERN kernel_user_caps_load
+EXTERN kernel_user_ids_read
 EXTERN kernel_user_sched_getaffinity
 EXTERN kernel_user_sched_policy_update
 EXTERN kernel_user_priority_syscall
@@ -17013,59 +17014,28 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_getresid:
-    ; M267: getresuid/getresgid(r, e, s). All IDs are 0 (root). Every
-    ; pointer is checked before any is written.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov esi, 4
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov esi, 4
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
-    mov esi, 4
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    lea rcx, [rel kernel_user_ids]      ; M295: real, effective, saved
-    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_GETRESUID
-    je .sys_getresid_ids
-    add rcx, 12
-.sys_getresid_ids:
-    mov eax, [rcx]
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov [rdi], eax
-    mov eax, [rcx + 4]
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov [rdi], eax
-    mov eax, [rcx + 8]
-    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
-    mov [rdi], eax
-    jmp .sys_ret_zero
-
-.sys_getid:
-    ; M295: getuid/geteuid/getgid/getegid read kernel_user_ids
-    ; (uid real, effective, saved, then gid real, effective, saved).
-    lea rcx, [rel kernel_user_ids]
-    mov rax, [rbx + IRQ_FRAME_RAX_OFFSET]
-    cmp rax, LINUX_SYS_GETUID
-    je .sys_getid_load
-    add rcx, 4
-    cmp rax, LINUX_SYS_GETEUID
-    je .sys_getid_load
-    add rcx, 8
-    cmp rax, LINUX_SYS_GETGID
-    je .sys_getid_load
-    add rcx, 4
-.sys_getid_load:
-    mov eax, [rcx]
+    ; Rust validates all three output words before writing real/effective/saved IDs.
+    mov rdi, [rbx + IRQ_FRAME_RAX_OFFSET]
+    mov rsi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rdx, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rcx, [rbx + IRQ_FRAME_RDX_OFFSET]
+    lea r8, [rel kernel_user_ids]
+    call kernel_user_ids_read
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
 
+.sys_getid:
+    ; Rust reads the real/effective UID/GID from the six-word kernel table.
+    mov rdi, [rbx + IRQ_FRAME_RAX_OFFSET]
+    xor esi, esi
+    xor edx, edx
+    xor ecx, ecx
+    lea r8, [rel kernel_user_ids]
+    call kernel_user_ids_read
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
 .sys_rseq:
     ; M300: rseq(ptr, len, flags, sig). One 32-byte-aligned area of at
     ; least 32 bytes; flag 1 unregisters (ptr/len must match, else -EINVAL;
