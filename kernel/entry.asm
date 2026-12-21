@@ -120,7 +120,6 @@ EXTERN kernel_user_prlimit64
 EXTERN kernel_user_setgroups
 EXTERN kernel_user_set_utsname
 EXTERN kernel_user_signal_handler
-EXTERN kernel_user_ioctl_readonly
 EXTERN kernel_user_poll
 EXTERN ext4_node_permission
 EXTERN ext4_mutation_permission
@@ -15244,9 +15243,9 @@ kernel_user_exit_handler:
     cmp eax, LINUX_TIOCSPGRP
     je .sys_ioctl_set_pgrp
     cmp eax, LINUX_TCSETS
-    jb .sys_ioctl_readonly
+    jb .sys_ioctl_notty
     cmp eax, LINUX_TCSETSF
-    ja .sys_ioctl_readonly
+    ja .sys_ioctl_notty
     mov rdi, r13
     mov esi, LINUX_TERMIOS_SIZE
     call kernel_user_range_readable
@@ -15297,17 +15296,6 @@ kernel_user_exit_handler:
     cmp eax, LINUX_INIT_PID
     je .sys_ret_zero
     jmp .sys_getrlimit_eperm
-.sys_ioctl_readonly:
-    ; Rust writes the fixed console query result after validating its full output.
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rsi, r13
-    movzx edx, byte [rel kernel_user_winsize_set]
-    mov rcx, [rel kernel_user_winsize]
-    call kernel_user_ioctl_readonly
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
 .sys_ioctl_pipe:
     ; M287: FIONREAD on a pipe end counts its buffered bytes. A directory
     ; descriptor is not a pipe and receives the ordinary non-terminal error.
@@ -15913,9 +15901,13 @@ alignb 8
 
 ; System-wide state that outlives a process: the console terminal, the UTS
 ; and time-zone settings, the reboot policy and the ext4 snapshot status.
-kernel_user_winsize: resq 1
+global kernel_user_winsize
+kernel_user_winsize:
+    resq 1
 kernel_user_termios_set: resb 1
-kernel_user_winsize_set: resb 1
+global kernel_user_winsize_set
+kernel_user_winsize_set:
+    resb 1
 kernel_user_cad_enabled: resb 1
 global kernel_user_snapshot_dirty
 kernel_user_snapshot_dirty:

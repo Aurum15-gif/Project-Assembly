@@ -237,7 +237,7 @@ model.
 The read-only `adjtimex` and `clock_adjtime` paths validate clock IDs,
 capabilities and modes and fill the unsynchronized timex record in Rust.
 
-Rust handles console `TIOCGWINSZ`, `TIOCGPGRP`, `TIOCGSID` and `FIONREAD`
+The Rust syscall dispatcher handles console `TIOCGWINSZ`, `TIOCGPGRP`, `TIOCGSID` and `FIONREAD`
 queries, including validation of the complete output range.
 
 Rust dispatches sysinfo(2), validates the complete 112-byte user output
