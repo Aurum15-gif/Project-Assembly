@@ -17,10 +17,7 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
     let (a, b, c) = (frame.rdi, frame.rsi, frame.rdx);
     let result = match frame.rax {
         #[cfg(not(test))]
-        nr::IOCTL => match ioctl_readonly::read_from_frame(frame) {
-            Some(result) => result,
-            None => return FALLBACK,
-        },
+        nr::IOCTL => ioctl_readonly::read_from_frame(frame),
         #[cfg(not(test))]
         nr::SETUID | nr::SETGID | nr::SETREUID | nr::SETREGID
         | nr::SETRESUID | nr::SETRESGID | nr::SETFSUID | nr::SETFSGID => {

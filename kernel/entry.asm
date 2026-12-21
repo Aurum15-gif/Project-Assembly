@@ -10344,8 +10344,6 @@ kernel_user_exit_handler:
     je .sys_brk
     cmp rax, LINUX_SYS_WRITEV
     je .sys_writev
-    cmp rax, LINUX_SYS_IOCTL
-    je .sys_ioctl
     cmp rax, LINUX_SYS_MMAP
     je .sys_mmap
     cmp rax, LINUX_SYS_MUNMAP
@@ -15224,104 +15222,6 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
-.sys_ioctl:
-    ; Consoles share a serial terminal. The read-only query path also
-    ; returns ENOTTY for unsupported commands. Pipe handling is separate.
-    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_fd_state
-    test eax, eax
-    jz .sys_ret_ebadf
-    and eax, LINUX_FD_TYPE_MASK
-    cmp eax, LINUX_FD_CONSOLE
-    jne .sys_ioctl_pipe
-    mov eax, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov r13, [rbx + IRQ_FRAME_RDX_OFFSET]
-    cmp eax, LINUX_TCGETS
-    je .sys_ioctl_tcgets
-    cmp eax, LINUX_TIOCSWINSZ
-    je .sys_ioctl_set_winsize
-    cmp eax, LINUX_TIOCSPGRP
-    je .sys_ioctl_set_pgrp
-    cmp eax, LINUX_TCSETS
-    jb .sys_ioctl_notty
-    cmp eax, LINUX_TCSETSF
-    ja .sys_ioctl_notty
-    mov rdi, r13
-    mov esi, LINUX_TERMIOS_SIZE
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rsi, r13
-    lea rdi, [rel kernel_user_termios]
-    mov ecx, LINUX_TERMIOS_SIZE
-    cld
-    rep movsb
-    mov byte [rel kernel_user_termios_set], 1
-    jmp .sys_ret_zero
-.sys_ioctl_tcgets:
-    mov rdi, r13
-    mov esi, LINUX_TERMIOS_SIZE
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    lea rsi, [rel kernel_user_termios]
-    lea rax, [rel kernel_user_termios_default]
-    cmp byte [rel kernel_user_termios_set], 0
-    cmove rsi, rax
-    mov rdi, r13
-    mov ecx, LINUX_TERMIOS_SIZE
-    cld
-    rep movsb
-    jmp .sys_ret_zero
-.sys_ioctl_set_winsize:
-    ; TIOCSWINSZ stores the complete winsize as given.
-    mov rdi, r13
-    mov esi, LINUX_WINSIZE_SIZE
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rax, [r13]
-    mov [rel kernel_user_winsize], rax
-    mov byte [rel kernel_user_winsize_set], 1
-    jmp .sys_ret_zero
-.sys_ioctl_set_pgrp:
-    mov rdi, r13
-    mov esi, 4
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
-    mov eax, [r13]
-    test eax, eax
-    js .sys_dup_einval
-    cmp eax, LINUX_INIT_PID
-    je .sys_ret_zero
-    jmp .sys_getrlimit_eperm
-.sys_ioctl_pipe:
-    ; M287: FIONREAD on a pipe end counts its buffered bytes. A directory
-    ; descriptor is not a pipe and receives the ordinary non-terminal error.
-    test eax, LINUX_FD_EVENTFD
-    jnz .sys_ioctl_notty
-    test eax, LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
-    jz .sys_ioctl_notty
-    cmp dword [rbx + IRQ_FRAME_RSI_OFFSET], LINUX_FIONREAD
-    jne .sys_ioctl_notty
-    and eax, LINUX_FD_PIPE_INDEX_MASK
-    imul eax, eax, LINUX_PIPE_SIZE
-    lea r14, [rel kernel_user_pipes]
-    add r14, rax
-    mov r13, [rbx + IRQ_FRAME_RDX_OFFSET]
-    mov rdi, r13
-    mov esi, 4
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    mov eax, [r14 + LINUX_PIPE_COUNT_OFFSET]
-    mov [r13], eax
-    jmp .sys_ret_zero
-.sys_ioctl_notty:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOTTY
-    xor eax, eax
-    jmp .user_exit_return
 
 .sys_exit:
     ; Restore the kernel FS base if the process changed it (M233).
@@ -15371,12 +15271,6 @@ kernel_user_exit_handler:
 
 section .rdata progbits alloc noexec nowrite align=8
 align 8, db 0
-kernel_user_termios_default:
-    ; M283: sane serial-terminal termios (iflag, oflag, cflag, lflag, line, c_cc[19]).
-    dd 0x500, 0x5, 0xBF, 0x8A3B
-    db 0
-    db 0x3, 0x1c, 0x7f, 0x15, 0x4, 0x0, 0x1, 0x0, 0x11, 0x13, 0x1a, 0x0, 0x12, 0xf, 0x17, 0x16, 0x0, 0x0, 0x0
-    align 8, db 0
 serial_kernel_start:
     db 'Project Assembly: kernel entry reached', 13, 10, 0
 kernel_load_base_diagnostic:
@@ -15901,21 +15795,12 @@ alignb 8
 
 ; System-wide state that outlives a process: the console terminal, the UTS
 ; and time-zone settings, the reboot policy and the ext4 snapshot status.
-global kernel_user_winsize
-kernel_user_winsize:
-    resq 1
-kernel_user_termios_set: resb 1
-global kernel_user_winsize_set
-kernel_user_winsize_set:
-    resb 1
 kernel_user_cad_enabled: resb 1
 global kernel_user_snapshot_dirty
 kernel_user_snapshot_dirty:
     resb 1 ; 0 clean, 1 unsupported, 2 file data only
 ext4_writeback_failed:
     resb 1
-alignb 8
-kernel_user_termios: resb LINUX_TERMIOS_SIZE
 ; M470: the running process's address-space layout, set before it is entered.
 alignb 8
 kernel_user_heap_base: resq 1
