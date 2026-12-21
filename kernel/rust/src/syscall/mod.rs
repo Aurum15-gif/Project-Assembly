@@ -60,6 +60,7 @@ pub mod personality;
 pub mod pipe_io;
 pub mod eventfd;
 pub mod readv;
+pub mod positional_io;
 pub mod reboot;
 pub mod close_range;
 pub mod credentials;
