@@ -55,6 +55,8 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
                 sleep::kernel_user_clock_nanosleep(a, b, c, tsc_base, tsc_hz, boot_epoch)
             }
         }
+        nr::TRUNCATE => super::truncate::kernel_user_truncate(a, b),
+        nr::FTRUNCATE => super::truncate::kernel_user_ftruncate(a, b),
         nr::FADVISE64 => fadvise::kernel_user_fadvise64(a, b as i64, c as i64, frame.r10),
         nr::READAHEAD => fadvise::kernel_user_readahead(a, b as i64, c as i64),
         nr::GETRANDOM => getrandom::kernel_user_getrandom(a, b, c),

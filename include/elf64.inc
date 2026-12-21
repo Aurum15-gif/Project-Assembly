@@ -559,7 +559,6 @@ endstruc
 %define LINUX_ENOTDIR          20
 %define LINUX_ELOOP            40
 %define LINUX_EISDIR            21
-%define LINUX_SYS_FTRUNCATE    77
 %define LINUX_SYS_FSYNC        74
 %define LINUX_SYS_FDATASYNC    75
 %define LINUX_SYS_SYNC         162
@@ -735,7 +734,6 @@ endstruc
 %define LINUX_SYS_IOPL 172
 %define LINUX_SYS_IOPERM 173
 %define LINUX_CAP_SYS_RAWIO 17
-%define LINUX_SYS_TRUNCATE 76
 %define LINUX_SYS_RENAME 82
 %define LINUX_SYS_MKDIR 83
 %define LINUX_SYS_RMDIR 84

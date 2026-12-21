@@ -56,6 +56,8 @@ pub mod sync_file_range;
 pub mod fadvise;
 #[path = "../../src/syscall/fallocate.rs"]
 pub mod fallocate;
+#[path = "../../src/syscall/truncate.rs"]
+pub mod truncate;
 #[path = "../../src/syscall/flock.rs"]
 pub mod flock;
 #[path = "../../src/syscall/readv.rs"]

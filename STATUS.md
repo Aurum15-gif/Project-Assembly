@@ -430,6 +430,10 @@ step links against callers that are still NASM):
 Large files are ported in pieces, one coherent group of functions per pull
 request. Remove a row when its file is deleted.
 
+The truncate and ftruncate syscall dispatch, signed-size checks, path
+resolution, write-permission checks, descriptor validation and snapshot resize
+calls are Rust. Size changes remain volatile; durable resize writeback is deferred.
+
 ## Still to build, in order
 
 Each item starts when the one before it is done. Where an item needs
