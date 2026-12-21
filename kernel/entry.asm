@@ -9443,10 +9443,6 @@ kernel_user_exit_handler:
     je .sys_snapshot_sync
     cmp rax, LINUX_SYS_SYNCFS
     je .sys_syncfs
-    cmp rax, LINUX_SYS_CAPGET
-    je .sys_capget
-    cmp rax, LINUX_SYS_CAPSET
-    je .sys_capget
     cmp rax, LINUX_SYS_GETDENTS64
     je .sys_getdents64
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOSYS
@@ -10176,115 +10172,6 @@ kernel_user_exit_handler:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOTDIR
     xor eax, eax
     jmp .user_exit_return
-
-.sys_capget:
-    ; M280: capget(header, data). Root holds every capability (0..40)
-    ; effective and permitted, none inheritable. Only version 3 is served:
-    ; another version gets version 3 written back and -EINVAL (the probe
-    ; libcap uses). A NULL data pointer is a valid version probe.
-    mov r13, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rdi, r13
-    mov esi, 8
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    cmp dword [r13], LINUX_CAPABILITY_VERSION_3
-    je .sys_capget_version_ok
-    mov dword [r13], LINUX_CAPABILITY_VERSION_3
-    jmp .sys_dup_einval
-.sys_capget_version_ok:
-    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_CAPSET
-    je .sys_capset
-    mov eax, [r13 + 4]
-    test eax, eax
-    js .sys_dup_einval
-    jz .sys_capget_pid_ok
-    cmp eax, LINUX_INIT_PID
-    jne .sys_ret_esrch
-.sys_capget_pid_ok:
-    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
-    test r14, r14
-    jz .sys_ret_zero
-    mov rdi, r14
-    mov esi, 24
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    call kernel_user_caps_load          ; rax=effective rdx=permitted rcx=inheritable
-    mov [r14], eax
-    mov [r14 + 4], edx
-    mov [r14 + 8], ecx
-    shr rax, 32
-    shr rdx, 32
-    shr rcx, 32
-    mov [r14 + 12], eax
-    mov [r14 + 16], edx
-    mov [r14 + 20], ecx
-    jmp .sys_ret_zero
-
-.sys_capset:
-    ; M281: capset(header, data) may only drop capabilities, as Linux allows
-    ; root: permitted must shrink, effective must stay within the new
-    ; permitted set, and without CAP_SETPCAP inheritable stays within the
-    ; old inheritable | permitted. Other pids: -EPERM. Bits above
-    ; capability 40 are ignored. The state is stored as the capabilities
-    ; dropped from the root set so zeroed BSS means full root.
-    mov eax, [r13 + 4]
-    test eax, eax
-    jz .sys_capset_pid_ok
-    cmp eax, LINUX_INIT_PID
-    jne .sys_getrlimit_eperm
-.sys_capset_pid_ok:
-    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rdi, r14
-    mov esi, 24
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
-    call kernel_user_caps_load
-    mov r8, rax                         ; old effective
-    mov r9, rdx                         ; old permitted
-    mov r10, rcx                        ; old inheritable
-    mov r11, (LINUX_CAP_HIGH_ALL << 32) | LINUX_CAP_LOW_ALL
-    mov eax, [r14 + 12]                 ; new effective
-    shl rax, 32
-    mov ecx, [r14]
-    or rax, rcx
-    and rax, r11
-    mov r15d, [r14 + 16]                ; new permitted
-    shl r15, 32
-    mov ecx, [r14 + 4]
-    or r15, rcx
-    and r15, r11
-    mov edx, [r14 + 20]                 ; new inheritable
-    shl rdx, 32
-    mov ecx, [r14 + 8]
-    or rdx, rcx
-    and rdx, r11
-    bt r8, LINUX_CAP_SETPCAP
-    jc .sys_capset_inheritable_ok
-    mov rcx, r10
-    or rcx, r9
-    not rcx
-    test rdx, rcx
-    jnz .sys_capset_eperm
-.sys_capset_inheritable_ok:
-    mov rcx, r9
-    not rcx
-    test r15, rcx
-    jnz .sys_capset_eperm
-    mov rcx, r15
-    not rcx
-    test rax, rcx
-    jnz .sys_capset_eperm
-    xor rax, r11                        ; store dropped effective/permitted
-    xor r15, r11
-    mov [rel kernel_user_cap_effective_dropped], rax
-    mov [rel kernel_user_cap_permitted_dropped], r15
-    mov [rel kernel_user_cap_inheritable], rdx
-    jmp .sys_ret_zero
-.sys_capset_eperm:
-    jmp .sys_getrlimit_eperm
 
 .sys_fsync:
     ; Rust validates fsync/fdatasync descriptors before snapshot writeback.
@@ -12427,15 +12314,6 @@ kernel_user_groups:
     resd LINUX_GROUPS_CAPACITY
 kernel_user_fsids:
     resd 2
-global kernel_user_cap_effective_dropped
-kernel_user_cap_effective_dropped:
-    resq 1
-global kernel_user_cap_permitted_dropped
-kernel_user_cap_permitted_dropped:
-    resq 1
-global kernel_user_cap_inheritable
-kernel_user_cap_inheritable:
-    resq 1
 alignb 16
 ; /init's argv, envp, layout and Linux entry-stack inputs.
 alignb 8
