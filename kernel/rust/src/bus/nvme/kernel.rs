@@ -22,6 +22,7 @@ extern "sysv64" {
     static mut ext4_inode_reader: InodeReader;
     static ext4_block_count: u64;
     static ext4_block_size: u32;
+    static mut ext4_data_block: u8;
     static ext4_lba_shift: u32;
     static ext4_lbas_per_block: u32;
 }
@@ -164,6 +165,50 @@ pub unsafe extern "sysv64" fn ext4_read_block(page: *mut u8, block: u64) -> i32 
 
 extern "sysv64" fn read_block(page: u64, block: u64, bar: u64) -> u32 {
     block_io(Operation::Read, page, block, bar)
+}
+
+/// Verify one 4-KiB ext4 metadata write before its caller publishes references
+/// to the new block. The caller supplies the mapped BAR in RBX, as the legacy
+/// assembly entry did.
+///
+/// # Safety
+/// The BSP serializes the queue and supplies a live, aligned kernel-owned DMA
+/// page; ext4_data_block is a separate aligned page reserved for readback.
+#[inline(never)]
+unsafe extern "sysv64" fn verify_write(page: u64, block: u64, bar: u64) -> u32 {
+    if page == 0 || page & 4095 != 0 || field!(ext4_block_size, u32) != 4096 {
+        return 1;
+    }
+    let Some((lba, nlb)) = block_range(
+        block,
+        field!(ext4_block_count, u64),
+        field!(ext4_lba_shift, u32),
+        field!(ext4_lbas_per_block, u32),
+    ) else {
+        return 1;
+    };
+    if write_fua(page, lba, nlb, bar) != 0 {
+        return 1;
+    }
+
+    let readback = address!(ext4_data_block) as *mut u8;
+    if read_block(readback as u64, block, bar) != 0 {
+        return 1;
+    }
+
+    // SAFETY: the serialized caller owns the source metadata page for the
+    // whole operation. read_block has filled the aligned 4-KiB scratch page.
+    let expected = unsafe { &*(page as *const [u8; 4096]) };
+    let actual = unsafe { &*(readback as *const [u8; 4096]) };
+    u32::from(!super::metadata_page_matches(expected, actual))
+}
+
+/// Preserve the hidden-RBX BAR argument used by ext4_alloc_write_verify's
+/// assembly callers, forwarding it explicitly to the Rust implementation.
+#[no_mangle]
+#[unsafe(naked)]
+pub unsafe extern "sysv64" fn ext4_alloc_write_verify(page: u64, block: u64) -> u32 {
+    naked_asm!("mov rdx, rbx", "jmp {body}", body = sym verify_write)
 }
 
 /// # Safety
