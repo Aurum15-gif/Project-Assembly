@@ -11572,5 +11572,60 @@ class RustSysinfoTests(unittest.TestCase):
         self.assertEqual(self.write_sysinfo(None, 0, 0, 1, 1), -14)
 
 
+class RustClockSyscallTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.clock_gettime = cls.library.kernel_user_clock_gettime
+        cls.clock_gettime.argtypes = [
+            ctypes.c_void_p, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64
+        ]
+        cls.clock_gettime.restype = ctypes.c_int64
+        cls.clock_getres = cls.library.kernel_user_clock_getres
+        cls.clock_getres.argtypes = [ctypes.c_void_p]
+        cls.clock_getres.restype = ctypes.c_int64
+        cls.gettimeofday = cls.library.kernel_user_gettimeofday
+        cls.gettimeofday.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint64,
+            ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64
+        ]
+        cls.gettimeofday.restype = ctypes.c_int64
+
+    def test_clock_gettime_writes_an_unaligned_timespec(self):
+        storage = (ctypes.c_ubyte * 17)(*([0xA5] * 17))
+        output = ctypes.c_void_p(ctypes.addressof(storage) + 1)
+        self.assertEqual(self.clock_gettime(output, 0, (1 << 64) - 1, 7), 0)
+        self.assertEqual(int.from_bytes(bytes(storage)[1:9], "little"), 7)
+        self.assertLess(int.from_bytes(bytes(storage)[9:17], "little"), 1_000_000_000)
+
+    def test_clock_getres_accepts_null_and_writes_one_nanosecond(self):
+        self.assertEqual(self.clock_getres(None), 0)
+        storage = (ctypes.c_ubyte * 17)(*([0xA5] * 17))
+        output = ctypes.c_void_p(ctypes.addressof(storage) + 1)
+        self.assertEqual(self.clock_getres(output), 0)
+        self.assertEqual(int.from_bytes(bytes(storage)[1:9], "little"), 0)
+        self.assertEqual(int.from_bytes(bytes(storage)[9:17], "little"), 1)
+
+    def test_gettimeofday_writes_unaligned_timeval_and_timezone(self):
+        tv_storage = (ctypes.c_ubyte * 17)(*([0xA5] * 17))
+        tz_storage = (ctypes.c_ubyte * 9)(*([0xA5] * 9))
+        tv = ctypes.c_void_p(ctypes.addressof(tv_storage) + 1)
+        tz = ctypes.c_void_p(ctypes.addressof(tz_storage) + 1)
+        timezone = 0xFFFFFFFFFFFFFFC4
+        self.assertEqual(self.gettimeofday(tv, tz, 0, 0, 1_700_000_000, timezone), 0)
+        self.assertEqual(int.from_bytes(bytes(tv_storage)[1:9], "little"), 1_700_000_000)
+        self.assertEqual(int.from_bytes(bytes(tv_storage)[9:17], "little"), 0)
+        self.assertEqual(int.from_bytes(bytes(tz_storage)[1:9], "little"), timezone)
+
+    def test_gettimeofday_allows_a_null_timeval_when_timezone_is_requested(self):
+        tz_storage = (ctypes.c_ubyte * 8)()
+        self.assertEqual(
+            self.gettimeofday(None, ctypes.cast(tz_storage, ctypes.c_void_p), 0, 0, 1, 42), 0
+        )
+        self.assertEqual(int.from_bytes(bytes(tz_storage), "little"), 42)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
