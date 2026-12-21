@@ -1,10 +1,10 @@
 
 use core::mem::{offset_of,size_of};
-const CACHE_STATE_BUSY:u32=1;
-const CACHE_STATE_READY:u32=2;
-const CACHE_STATE_FAILED:u32=3;
-const DESCRIPTOR_STATE_READY:u32=1;
-const CPU_LOCAL_STATE_ARRIVED:u32=1;
+const AP_TRAMPOLINE_CPU_LOCAL_CACHE_STATE_BUSY:u32=1;
+const AP_TRAMPOLINE_CPU_LOCAL_CACHE_STATE_READY:u32=2;
+const AP_TRAMPOLINE_CPU_LOCAL_CACHE_STATE_FAILED:u32=3;
+const AP_TRAMPOLINE_CPU_LOCAL_DESCRIPTOR_STATE_READY:u32=1;
+const AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED:u32=1;
 #[repr(C,align(16))]
 pub struct ApCpuLocal {
  state:u32, apic_id:u32, launch_generation:u64, root_generation:u64, stack_top:u64,
@@ -55,8 +55,8 @@ mod tests{
   assert!(!entry_inputs_valid(0x1000,1,0));
  }
  #[test] fn state_values_match_shared_abi(){
-  assert_eq!(CACHE_STATE_BUSY,1); assert_eq!(CACHE_STATE_READY,2);
-  assert_eq!(CACHE_STATE_FAILED,3); assert_eq!(DESCRIPTOR_STATE_READY,1);
-  assert_eq!(CPU_LOCAL_STATE_ARRIVED,1);
+  assert_eq!(AP_TRAMPOLINE_CPU_LOCAL_CACHE_STATE_BUSY,1); assert_eq!(AP_TRAMPOLINE_CPU_LOCAL_CACHE_STATE_READY,2);
+  assert_eq!(AP_TRAMPOLINE_CPU_LOCAL_CACHE_STATE_FAILED,3); assert_eq!(AP_TRAMPOLINE_CPU_LOCAL_DESCRIPTOR_STATE_READY,1);
+  assert_eq!(AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED,1);
  }
 }
