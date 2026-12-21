@@ -18,7 +18,18 @@ EFAULT = -14
 EISDIR = -21
 EINVAL = -22
 EAGAIN = -11
+ESPIPE = -29
 LOAD_PLAN_BYTES = 848
+EXT4_FD_COUNT = 8
+EXT4_FD_SIZE = 32
+EXT4_NAMESPACE_BYTES = 56 + 128 * (64 + 48)
+NAMESPACE_COUNT_OFFSET = 48
+NAMESPACE_NODES_OFFSET = 56
+NODE_SIZE = 64
+NODE_SIZE_OFFSET = 20
+NODE_DATA_OFFSET = 32
+NODE_KIND_OFFSET = 56
+REGULAR_ROW_INDEX = 4
 PIPE_COUNT = 8
 PIPE_SIZE = 4112
 PIPE_CAPACITY = 4096
@@ -43,6 +54,9 @@ class ReadSyscallTests(unittest.TestCase):
         cls.read = cls.library.kernel_user_read_host
         cls.read.argtypes = (c.c_uint64, c.c_uint64, c.c_uint64)
         cls.read.restype = c.c_int64
+        cls.pread64 = cls.library.kernel_user_pread64_host
+        cls.pread64.argtypes = (c.c_uint64, c.c_uint64, c.c_uint64, c.c_uint64)
+        cls.pread64.restype = c.c_int64
         cls.store_fd = cls.library.kernel_user_fd_store
         cls.store_fd.argtypes = (c.c_uint64, c.c_uint32)
         cls.store_fd.restype = None
@@ -62,6 +76,11 @@ class ReadSyscallTests(unittest.TestCase):
         self.eventfds = self.record(
             c.c_uint8 * (EVENTFD_COUNT * EVENTFD_SIZE), "kernel_user_eventfds"
         )
+        self.ext4_files = self.record(
+            c.c_uint8 * (EXT4_FD_COUNT * EXT4_FD_SIZE), "kernel_user_ext4_files"
+        )
+        self.namespace = self.record(c.c_uint8 * EXT4_NAMESPACE_BYTES, "ext4_namespace")
+        self.snapshot_state = self.record(c.c_uint8, "kernel_user_snapshot_dirty")
         self.plan = self.record(c.c_uint8 * LOAD_PLAN_BYTES, "kernel_elf64_test_plan")
 
     def set_writable_plan(self, address: int, length: int) -> None:
@@ -72,6 +91,48 @@ class ReadSyscallTests(unittest.TestCase):
         c.c_uint64.from_buffer(self.plan, 80 + 8).value = address
         c.c_uint64.from_buffer(self.plan, 80 + 24).value = length
         c.c_uint32.from_buffer(self.plan, 80 + 32).value = 2
+
+    def install_regular_file(
+        self, fd: int, data, *, file_size: int, offset: int = 0, flags: int = 0
+    ) -> None:
+        row_offset = NAMESPACE_NODES_OFFSET + REGULAR_ROW_INDEX * NODE_SIZE
+        node_address = c.addressof(self.namespace) + row_offset
+        c.c_uint32.from_buffer(self.namespace, NAMESPACE_COUNT_OFFSET).value = REGULAR_ROW_INDEX + 1
+        c.c_uint32.from_buffer(self.namespace, row_offset + NODE_SIZE_OFFSET).value = file_size
+        c.c_uint64.from_buffer(self.namespace, row_offset + NODE_DATA_OFFSET).value = c.addressof(data)
+        c.c_uint32.from_buffer(self.namespace, row_offset + NODE_KIND_OFFSET).value = 1
+
+        descriptor_offset = REGULAR_ROW_INDEX * EXT4_FD_SIZE
+        c.c_uint64.from_buffer(self.ext4_files, descriptor_offset).value = offset
+        c.c_uint32.from_buffer(self.ext4_files, descriptor_offset + 12).value = 1
+        c.c_uint32.from_buffer(self.ext4_files, descriptor_offset + 16).value = flags
+        c.c_uint64.from_buffer(self.ext4_files, descriptor_offset + 24).value = node_address
+        self.store_fd(fd, FD_EXT4_READ | REGULAR_ROW_INDEX)
+        self.snapshot_state.value = 2
+
+    def test_pread64_reads_at_the_explicit_offset_without_advancing_the_open_description(self) -> None:
+        data = c.create_string_buffer(b"abcdefgh")
+        fd = 40
+        self.install_regular_file(fd, data, file_size=8, offset=6, flags=0)
+        output = c.create_string_buffer(b"--------")
+        self.set_writable_plan(c.addressof(output), c.sizeof(output))
+
+        self.assertEqual(self.pread64(fd, c.addressof(output), 3, 2), 3)
+        self.assertEqual(output.raw[:3], b"cde")
+        descriptor_offset = REGULAR_ROW_INDEX * EXT4_FD_SIZE
+        self.assertEqual(c.c_uint64.from_buffer(self.ext4_files, descriptor_offset).value, 6)
+
+    def test_pread64_preserves_offset_and_descriptor_error_precedence(self) -> None:
+        self.assertEqual(self.pread64(90, 0, 0, (1 << 64) - 1), EINVAL)
+        self.assertEqual(self.pread64(90, 0, 0, 0), EBADF)
+        self.store_fd(91, FD_PIPE_READ | 1)
+        self.assertEqual(self.pread64(91, 0, 0, 0), ESPIPE)
+        self.store_fd(92, FD_PIPE_WRITE | 1)
+        self.assertEqual(self.pread64(92, 0, 0, 0), ESPIPE)
+        self.store_fd(93, FD_EVENTFD | 1)
+        self.assertEqual(self.pread64(93, 0, 0, 0), ESPIPE)
+        self.store_fd(94, FD_EXT4_DIR)
+        self.assertEqual(self.pread64(94, 0, 0, 0), EISDIR)
 
     def test_console_read_reports_eof_after_validating_one_byte(self) -> None:
         output = (c.c_uint8 * 8)()
