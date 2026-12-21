@@ -50,7 +50,7 @@ const fn writable_open_flags(flags: u32) -> bool {
 /// Resolve write(2)'s shared offset or pwrite64(2)'s explicit signed offset.
 fn write_offset(syscall: u64, current: u64, explicit: u64) -> Result<u64, i64> {
     if syscall == SYS_PWRITE64 {
-        if explicit as i64 < 0 {
+        if (explicit as i64) < 0 {
             return Err(ERRNO_EINVAL);
         }
         Ok(explicit)
