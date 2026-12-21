@@ -260,6 +260,8 @@ pipe, eventfd and ext4 resource acquisition and release, are Rust.
 
 Rust implements Linux dup, dup2 and dup3 and the fcntl F_DUPFD, F_DUPFD_CLOEXEC, F_GETFD, F_SETFD, F_GETFL and F_SETFL commands. Descriptor type bits, close-on-exec state, shared-resource reference counts and per-description status flags are preserved.
 
+Rust handles regular-file write and pwrite64 through pinned ext4 descriptions, including writable-open checks, checked file growth, zero-filled gaps, snapshot dirty-row publication, data timestamps and shared-offset updates.
+
 The fsync/fdatasync ext4-file and directory eligibility checks and syncfs
 open-descriptor validation are Rust; snapshot writeback remains on the existing kernel path.
 
