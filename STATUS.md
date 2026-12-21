@@ -358,13 +358,12 @@ The poll descriptor-array validation and readiness reporting for console,
 ext4, eventfd and pipe descriptors are Rust. The one-task model does not wait
 for poll timeouts.
 
-The single-node `mbind`, `set_mempolicy`, `get_mempolicy` and
-`set_mempolicy_home_node` calls validate ranges and node masks in Rust.
-Only the task policy persists. Pages stay on node zero.
-
-Rust validates `migrate_pages` masks and `move_pages` arrays. Each readable
-page reports node zero, each unreadable page reports `-EFAULT`, and a
-nonzero target node reports `-ENODEV`.
+Rust dispatches the single-node `mbind`, `set_mempolicy`,
+`get_mempolicy`, `set_mempolicy_home_node`, `migrate_pages` and
+`move_pages` syscalls. It validates ranges, node masks, capabilities and
+page-location arrays; task policy state is Rust-owned. Each readable page
+reports node zero, each unreadable page reports `-EFAULT`, and a nonzero
+target node reports `-ENODEV`.
 
 The personality syscall's current-task 32-bit value, query sentinel and
 previous-value return are Rust.

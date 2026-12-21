@@ -63,9 +63,6 @@ EXTERN kernel_elf64_build_plan
 EXTERN kernel_elf64_test_dynamic_plan
 EXTERN kernel_elf64_copy_interpreter_path
 EXTERN kernel_user_brk
-EXTERN kernel_user_memory_policy
-EXTERN kernel_user_move_pages
-EXTERN kernel_user_migrate_pages
 EXTERN kernel_user_initial_break
 EXTERN kernel_user_range_readable
 EXTERN kernel_user_range_writable
@@ -9854,14 +9851,6 @@ kernel_user_exit_handler:
     je .sys_set_utsname
     cmp rax, LINUX_SYS_ARCH_PRCTL
     je .sys_arch_prctl
-    cmp rax, LINUX_SYS_SET_MEMPOLICY
-    je .sys_memory_policy
-    cmp rax, LINUX_SYS_MBIND
-    je .sys_memory_policy
-    cmp rax, LINUX_SYS_MIGRATE_PAGES
-    je .sys_migrate_pages
-    cmp rax, LINUX_SYS_MOVE_PAGES
-    je .sys_move_pages
     cmp rax, LINUX_SYS_MSEAL
     je .sys_mseal
     cmp rax, LINUX_SYS_QUOTACTL
@@ -9920,10 +9909,6 @@ kernel_user_exit_handler:
     je .sys_path_rdi_enoent
     cmp rax, LINUX_SYS_USTAT
     je .sys_dup_einval
-    cmp rax, LINUX_SYS_SET_MEMPOLICY_HOME_NODE
-    je .sys_memory_policy
-    cmp rax, LINUX_SYS_GET_MEMPOLICY
-    je .sys_memory_policy
     cmp rax, LINUX_SYS_KCMP
     je .sys_kcmp
     cmp rax, LINUX_SYS_SETGROUPS
@@ -10414,14 +10399,6 @@ kernel_user_exit_handler:
     lea rdx, [rel kernel_user_fs_saved]
     lea rcx, [rel kernel_user_saved_fs_base]
     call kernel_user_arch_prctl
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_memory_policy:
-    mov rdi, rbx
-    lea rsi, [rel kernel_user_mempolicy]
-    call kernel_user_memory_policy
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
@@ -10919,20 +10896,6 @@ kernel_user_exit_handler:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOMEM
     xor eax, eax
     jmp .user_exit_return
-.sys_move_pages:
-    call kernel_user_caps_load
-    mov rsi, rax
-    mov rdi, rbx
-    call kernel_user_move_pages
-    jmp .sys_page_query_result
-.sys_migrate_pages:
-    mov rdi, rbx
-    call kernel_user_migrate_pages
-.sys_page_query_result:
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
 .sys_kcmp:
     ; M330: kcmp(pid1, pid2, type, idx1, idx2). Both pids must be the one
     ; process (0 means the caller, else -ESRCH); a type past KCMP_EPOLL_TFD
@@ -14490,7 +14453,6 @@ kernel_user_fs_saved: resb 1
 alignb 8
 kernel_user_current_break: resq 1
 alignb 16
-kernel_user_mempolicy: resb 1
 alignb 8
 global kernel_user_fd_xor
 kernel_user_fd_xor:

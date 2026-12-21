@@ -84,6 +84,11 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::PKEY_MPROTECT => memory::memory_hint(a, frame.r10),
         nr::PKEY_ALLOC => memory::pkey_alloc(a, b),
         nr::PKEY_FREE => memory::EINVAL, // No key can have been allocated.
+        nr::MBIND | nr::SET_MEMPOLICY | nr::GET_MEMPOLICY | nr::SET_MEMPOLICY_HOME_NODE => {
+            super::mempolicy::kernel_user_memory_policy_dispatch(frame)
+        }
+        nr::MIGRATE_PAGES => super::numa_pages::kernel_user_migrate_pages(frame),
+        nr::MOVE_PAGES => super::numa_pages::kernel_user_move_pages_dispatch(frame),
         nr::MINCORE => super::mincore::kernel_user_mincore(a, b, c),
         nr::MEMBARRIER => super::membarrier::membarrier(a as u32, b as u32),
 
