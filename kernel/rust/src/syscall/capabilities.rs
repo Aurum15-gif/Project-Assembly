@@ -1,8 +1,17 @@
 //! Linux capget(2) and capset(2) for the initial process capability sets.
 
 use super::plan_query::{kernel_user_range_readable, kernel_user_range_writable};
-use crate::fs::ext4_permissions::CapabilityRegisters;
-use crate::user_capabilities::ALL_CAPABILITIES;
+
+// Match the two-word return ABI of kernel_user_caps_load without depending on
+// the filesystem module path used by the standalone native host harness.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CapabilityRegisters {
+    effective: u64,
+    permitted: u64,
+}
+
+const ALL_CAPABILITIES: u64 = (0x1ff_u64 << 32) | 0xffff_ffff;
 
 const ERRNO_EPERM: i64 = -1;
 const ERRNO_ESRCH: i64 = -3;
