@@ -77,6 +77,8 @@ pub mod truncate;
 pub mod flock;
 #[path = "../../src/syscall/readv.rs"]
 pub mod readv;
+#[path = "../../src/syscall/getdents64.rs"]
+pub mod getdents64;
 #[path = "../../src/syscall/positional_io.rs"]
 pub mod positional_io;
 #[path = "../../src/syscall/reboot.rs"]
