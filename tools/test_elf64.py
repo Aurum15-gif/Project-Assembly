@@ -11627,5 +11627,68 @@ class RustClockSyscallTests(unittest.TestCase):
         self.assertEqual(int.from_bytes(bytes(tz_storage), "little"), 42)
 
 
+class RustUtsnameSyscallTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.write_utsname = cls.library.kernel_user_utsname_write
+        cls.write_utsname.argtypes = [ctypes.c_void_p]
+        cls.write_utsname.restype = ctypes.c_int64
+        cls.set_utsname = cls.library.kernel_user_utsname_set
+        cls.set_utsname.argtypes = [ctypes.c_uint64, ctypes.c_void_p, ctypes.c_uint64]
+        cls.set_utsname.restype = ctypes.c_int64
+
+    def setUp(self):
+        for field, value in ((1, b"project-assembly"), (5, b"(none)")):
+            source = ctypes.create_string_buffer(value)
+            self.assertEqual(
+                self.set_utsname(field, ctypes.cast(source, ctypes.c_void_p), len(value)),
+                0,
+            )
+
+    def test_uname_returns_all_six_padded_default_fields(self):
+        storage = (ctypes.c_ubyte * 391)(*([0xA5] * 391))
+        output = ctypes.c_void_p(ctypes.addressof(storage) + 1)
+        self.assertEqual(self.write_utsname(output), 0)
+        fields = [
+            b"Linux",
+            b"project-assembly",
+            b"6.1.0-project-assembly",
+            b"#1 Project Assembly",
+            b"x86_64",
+            b"(none)",
+        ]
+        expected = b"".join(value + bytes(65 - len(value)) for value in fields)
+        self.assertEqual(bytes(storage)[0], 0xA5)
+        self.assertEqual(bytes(storage)[1:391], expected)
+
+    def test_sethostname_and_setdomainname_update_their_fields_with_zero_padding(self):
+        hostname = ctypes.create_string_buffer(b"node")
+        self.assertEqual(
+            self.set_utsname(1, ctypes.cast(hostname, ctypes.c_void_p), 4), 0
+        )
+        self.assertEqual(self.set_utsname(5, None, 0), 0)
+
+        storage = (ctypes.c_ubyte * 390)()
+        self.assertEqual(
+            self.write_utsname(ctypes.cast(storage, ctypes.c_void_p)), 0
+        )
+        record = bytes(storage)
+        self.assertEqual(record[65:130], b"node" + bytes(61))
+        self.assertEqual(record[325:390], bytes(65))
+        self.assertEqual(record[:65], b"Linux" + bytes(60))
+        version = b"6.1.0-project-assembly"
+        self.assertEqual(record[130:195], version + bytes(65 - len(version)))
+
+    def test_rejects_unknown_fields_oversized_names_and_bad_pointers(self):
+        self.assertEqual(self.set_utsname(0, None, 0), -22)
+        self.assertEqual(self.set_utsname(6, None, 0), -22)
+        self.assertEqual(self.set_utsname(1, None, 65), -22)
+        self.assertEqual(self.set_utsname(1, None, 1), -14)
+        self.assertEqual(self.write_utsname(None), -14)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

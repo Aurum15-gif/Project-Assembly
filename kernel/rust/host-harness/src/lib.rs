@@ -26,6 +26,8 @@ pub mod process_reset;
 pub mod task_identity;
 #[path = "../../src/syscall/time.rs"]
 pub mod time;
+#[path = "../../src/syscall/utsname.rs"]
+pub mod utsname;
 #[path = "../../src/syscall/clock.rs"]
 pub mod clock;
 #[path = "../../src/syscall/sysinfo.rs"]
