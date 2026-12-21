@@ -1,0 +1,283 @@
+//! Linux arch_prctl FS-base syscalls for the single current task.
+
+pub const ARCH_SET_FS: u64 = 0x1002;
+pub const ARCH_GET_FS: u64 = 0x1003;
+pub const USER_ADDRESS_LIMIT: u64 = 0x0000_8000_0000_0000;
+pub const MSR_FS_BASE: u32 = 0xC000_0100;
+const FS_BASE_SIZE: u64 = 8;
+
+const ERRNO_EFAULT: i64 = -14;
+const ERRNO_EINVAL: i64 = -22;
+const ERRNO_EPERM: i64 = -1;
+
+/// Execute arch_prctl using injected range and MSR operations.
+///
+/// The assembly exit path owns the two persistence words so it can restore
+/// the kernel FS base even after the syscall returns to user mode.
+unsafe fn arch_prctl_with_ops<F, R, W>(
+    operation: u64,
+    argument: u64,
+    fs_saved: &mut u8,
+    saved_fs_base: &mut u64,
+    mut is_writable: F,
+    mut read_fs_base: R,
+    mut write_fs_base: W,
+) -> i64
+where
+    F: FnMut(u64, u64) -> bool,
+    R: FnMut() -> u64,
+    W: FnMut(u64),
+{
+    match operation {
+        ARCH_SET_FS => {
+            if argument >= USER_ADDRESS_LIMIT {
+                return ERRNO_EPERM;
+            }
+            if *fs_saved == 0 {
+                *saved_fs_base = read_fs_base();
+                *fs_saved = 1;
+            }
+            write_fs_base(argument);
+            0
+        }
+        ARCH_GET_FS => {
+            if !is_writable(argument, FS_BASE_SIZE) {
+                return ERRNO_EFAULT;
+            }
+            let value = read_fs_base();
+            // SAFETY: the caller validated the complete output word. An
+            // unaligned store matches the original x86 syscall behavior.
+            unsafe { core::ptr::write_unaligned(argument as *mut u64, value) };
+            0
+        }
+        _ => ERRNO_EINVAL,
+    }
+}
+
+extern "sysv64" {
+    fn kernel_user_range_writable(address: u64, length: u64) -> u32;
+}
+
+/// Read the current IA32_FS_BASE MSR.
+///
+/// # Safety
+/// This must execute in ring 0 on an x86-64 CPU that supports the FS-base MSR.
+unsafe fn read_fs_base() -> u64 {
+    let low: u32;
+    let high: u32;
+    // SAFETY: this ring-0 syscall path reads the architectural FS-base MSR.
+    unsafe {
+        core::arch::asm!(
+            "rdmsr",
+            in("ecx") MSR_FS_BASE,
+            lateout("eax") low,
+            lateout("edx") high,
+            options(nostack, preserves_flags)
+        );
+    }
+    (u64::from(high) << 32) | u64::from(low)
+}
+
+/// Write the current IA32_FS_BASE MSR.
+///
+/// # Safety
+/// This must execute in ring 0 on an x86-64 CPU that supports the FS-base MSR.
+unsafe fn write_fs_base(value: u64) {
+    // SAFETY: this ring-0 syscall path updates the architectural FS-base MSR.
+    unsafe {
+        core::arch::asm!(
+            "wrmsr",
+            in("ecx") MSR_FS_BASE,
+            in("eax") value as u32,
+            in("edx") (value >> 32) as u32,
+            options(nostack, preserves_flags)
+        );
+    }
+}
+
+/// Linux arch_prctl(operation, argument) implementation.
+///
+/// The state pointers are NASM-owned words also consumed by the exit-time
+/// FS-base restore path.
+///
+/// # Safety
+/// fs_saved and saved_fs_base must point to live writable kernel state words
+/// for the current task. A successful ARCH_GET_FS range check guarantees the
+/// output word remains writable through the unaligned store.
+#[no_mangle]
+pub unsafe extern "sysv64" fn kernel_user_arch_prctl(
+    operation: u64,
+    argument: u64,
+    fs_saved: *mut u8,
+    saved_fs_base: *mut u64,
+) -> i64 {
+    if fs_saved.is_null() || saved_fs_base.is_null() {
+        return ERRNO_EINVAL;
+    }
+    // SAFETY: NASM passes addresses of the current task's kernel-owned BSS words.
+    unsafe {
+        arch_prctl_with_ops(
+            operation,
+            argument,
+            &mut *fs_saved,
+            &mut *saved_fs_base,
+            |address, length| {
+                // SAFETY: kernel_user_range_writable checks the complete user range.
+                unsafe { kernel_user_range_writable(address, length) != 0 }
+            },
+            || {
+                // SAFETY: this function is reached from ring-0 syscall entry.
+                unsafe { read_fs_base() }
+            },
+            |value| {
+                // SAFETY: this function is reached from ring-0 syscall entry.
+                unsafe { write_fs_base(value) }
+            },
+        )
+    }
+}
+
+/// Host-only implementation that substitutes a normal memory word for the FS MSR.
+#[cfg(not(target_os = "none"))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn kernel_user_arch_prctl_host(
+    operation: u64,
+    argument: u64,
+    fs_saved: *mut u8,
+    saved_fs_base: *mut u64,
+    current_fs_base: *mut u64,
+    output_writable: u64,
+) -> i64 {
+    if fs_saved.is_null() || saved_fs_base.is_null() || current_fs_base.is_null() {
+        return ERRNO_EINVAL;
+    }
+    // SAFETY: host tests pass live state words and a simulated FS-base word.
+    unsafe {
+        arch_prctl_with_ops(
+            operation,
+            argument,
+            &mut *fs_saved,
+            &mut *saved_fs_base,
+            |_, length| output_writable != 0 && length == FS_BASE_SIZE,
+            || core::ptr::read_volatile(current_fs_base),
+            |value| core::ptr::write_volatile(current_fs_base, value),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::cell::Cell;
+
+    fn execute<F>(
+        operation: u64,
+        argument: u64,
+        saved: &mut u8,
+        previous: &mut u64,
+        current: &Cell<u64>,
+        validator: F,
+    ) -> i64
+    where
+        F: FnMut(u64, u64) -> bool,
+    {
+        // SAFETY: GET_FS tests provide a live output buffer or a validator that
+        // rejects before access. The state references are live local words.
+        unsafe {
+            arch_prctl_with_ops(
+                operation,
+                argument,
+                saved,
+                previous,
+                validator,
+                || current.get(),
+                |value| current.set(value),
+            )
+        }
+    }
+
+    #[test]
+    fn set_fs_saves_the_original_value_only_on_first_use() {
+        let mut saved = 0;
+        let mut previous = 0;
+        let current = Cell::new(0x1234_5678_9abc_def0);
+        assert_eq!(
+            execute(
+                ARCH_SET_FS, 0x0000_2222_3333_4444,
+                &mut saved, &mut previous, &current, |_, _| false
+            ),
+            0
+        );
+        assert_eq!(saved, 1);
+        assert_eq!(previous, 0x1234_5678_9abc_def0);
+        assert_eq!(current.get(), 0x0000_2222_3333_4444);
+        assert_eq!(
+            execute(
+                ARCH_SET_FS, 0x0000_5555_6666_7777,
+                &mut saved, &mut previous, &current, |_, _| false
+            ),
+            0
+        );
+        assert_eq!(previous, 0x1234_5678_9abc_def0);
+        assert_eq!(current.get(), 0x0000_5555_6666_7777);
+    }
+
+    #[test]
+    fn get_fs_writes_the_full_unaligned_value() {
+        let mut saved = 0;
+        let mut previous = 0;
+        let current = Cell::new(0x1234_5678_9abc_def0);
+        let mut bytes = [0xA5u8; 10];
+        let output = bytes.as_mut_ptr().wrapping_add(1) as u64;
+        assert_eq!(
+            execute(
+                ARCH_GET_FS, output,
+                &mut saved, &mut previous, &current,
+                |_, size| size == FS_BASE_SIZE
+            ),
+            0
+        );
+        assert_eq!(bytes[0], 0xA5);
+        assert_eq!(bytes[9], 0xA5);
+        assert_eq!(u64::from_ne_bytes(bytes[1..9].try_into().unwrap()), current.get());
+    }
+
+    #[test]
+    fn rejects_invalid_addresses_and_preserves_state() {
+        let mut saved = 0;
+        let mut previous = 0xDEAD_BEEF;
+        let current = Cell::new(0x1234);
+        assert_eq!(
+            execute(
+                ARCH_SET_FS, USER_ADDRESS_LIMIT,
+                &mut saved, &mut previous, &current, |_, _| true
+            ),
+            ERRNO_EPERM
+        );
+        assert_eq!((saved, previous, current.get()), (0, 0xDEAD_BEEF, 0x1234));
+        assert_eq!(
+            execute(
+                ARCH_GET_FS, 0,
+                &mut saved, &mut previous, &current, |_, _| false
+            ),
+            ERRNO_EFAULT
+        );
+        assert_eq!((saved, previous, current.get()), (0, 0xDEAD_BEEF, 0x1234));
+    }
+
+    #[test]
+    fn unknown_operations_return_einval_before_user_range_checks() {
+        let mut calls = 0;
+        let mut saved = 0;
+        let mut previous = 0;
+        let current = Cell::new(0);
+        assert_eq!(
+            execute(
+                0x9999, 0, &mut saved, &mut previous, &current,
+                |_, _| { calls += 1; false }
+            ),
+            ERRNO_EINVAL
+        );
+        assert_eq!(calls, 0);
+    }
+}

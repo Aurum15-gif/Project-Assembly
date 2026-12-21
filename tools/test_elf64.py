@@ -11926,6 +11926,62 @@ class RustGroupsSyscallTests(unittest.TestCase):
         self.assertEqual(self.copy_groups(None, None, 0), 0)
 
 
+class RustArchPrctlTests(unittest.TestCase):
+    ARCH_SET_FS = 0x1002
+    ARCH_GET_FS = 0x1003
+    USER_LIMIT = 0x0000800000000000
+
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.arch_prctl = cls.library.kernel_user_arch_prctl_host
+        cls.arch_prctl.argtypes = [ctypes.c_uint64] * 6
+        cls.arch_prctl.restype = ctypes.c_int64
+
+    def setUp(self):
+        self.saved_flag = ctypes.c_uint8(0)
+        self.saved_base = ctypes.c_uint64(0xDEADBEEF)
+        self.current_base = ctypes.c_uint64(0x123456789ABCDEF0)
+
+    def call_arch_prctl(self, operation, argument, writable=1):
+        return self.arch_prctl(
+            operation,
+            argument,
+            ctypes.addressof(self.saved_flag),
+            ctypes.addressof(self.saved_base),
+            ctypes.addressof(self.current_base),
+            writable,
+        )
+
+    def test_set_fs_saves_original_base_only_once(self):
+        self.assertEqual(self.call_arch_prctl(self.ARCH_SET_FS, 0x0000222233334444), 0)
+        self.assertEqual(self.saved_flag.value, 1)
+        self.assertEqual(self.saved_base.value, 0x123456789ABCDEF0)
+        self.assertEqual(self.current_base.value, 0x0000222233334444)
+        self.assertEqual(self.call_arch_prctl(self.ARCH_SET_FS, 0x0000555566667777), 0)
+        self.assertEqual(self.saved_flag.value, 1)
+        self.assertEqual(self.saved_base.value, 0x123456789ABCDEF0)
+        self.assertEqual(self.current_base.value, 0x0000555566667777)
+
+    def test_get_fs_writes_the_full_unaligned_value(self):
+        output = ctypes.create_string_buffer(16)
+        pointer = ctypes.addressof(output) + 1
+        self.assertEqual(self.call_arch_prctl(self.ARCH_GET_FS, pointer), 0)
+        self.assertEqual(ctypes.c_uint64.from_buffer(output, 1).value, 0x123456789ABCDEF0)
+
+    def test_invalid_get_pointer_and_invalid_set_address_return_linux_errors(self):
+        self.assertEqual(self.call_arch_prctl(self.ARCH_GET_FS, 0, writable=0), -14)
+        self.assertEqual(self.call_arch_prctl(self.ARCH_SET_FS, self.USER_LIMIT), -1)
+        self.assertEqual(self.saved_flag.value, 0)
+        self.assertEqual(self.saved_base.value, 0xDEADBEEF)
+        self.assertEqual(self.current_base.value, 0x123456789ABCDEF0)
+
+    def test_unknown_operation_returns_einval_before_pointer_validation(self):
+        self.assertEqual(self.call_arch_prctl(0x9999, 0, writable=0), -22)
+
+
 class RustPrctlNameTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

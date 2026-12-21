@@ -25,6 +25,7 @@ pub mod clock;
 pub mod sleep;
 pub mod sysinfo;
 pub mod user_ids;
+pub mod arch_prctl;
 pub mod personality;
 pub mod reboot;
 pub mod credentials;

@@ -479,8 +479,6 @@ endstruc
 %define LINUX_UTSNAME_FIELD    65
 %define LINUX_UTSNAME_SIZE     (6 * LINUX_UTSNAME_FIELD)
 %define LINUX_SYS_ARCH_PRCTL   158
-%define LINUX_ARCH_SET_FS      0x1002
-%define LINUX_ARCH_GET_FS      0x1003
 %define LINUX_EPERM            1
 %define LINUX_EACCES          13
 %define LINUX_EIO              5
