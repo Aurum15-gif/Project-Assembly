@@ -16,8 +16,11 @@ const EXIT: u32 = 2;
 pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
     let (a, b, c) = (frame.rdi, frame.rsi, frame.rdx);
     let result = match frame.rax {
+        #[cfg(not(test))]
         nr::UNLINK => unlink::kernel_user_unlink(a),
+        #[cfg(not(test))]
         nr::UNLINKAT => unlink::kernel_user_unlinkat(a, b, c),
+        #[cfg(not(test))]
         nr::RMDIR => unlink::kernel_user_rmdir(a),
         #[cfg(not(test))]
         nr::SETUID | nr::SETGID | nr::SETREUID | nr::SETREGID
