@@ -288,7 +288,7 @@ Rust dispatches sysinfo(2), validates the complete 112-byte user output
 before reading kernel state, and supplies TSC uptime plus page-allocator RAM
 totals to the existing Rust record writer.
 
-Rust dispatches `uname` and handles `sethostname` and `setdomainname`, including capability
+Rust dispatches `uname`, `sethostname` and `setdomainname`, including capability
 checks, user-range validation and zero-padding of updated fields.
 
 The RDRAND-gated kernel_random_qword helper and its bounded TSC-mix fallback are Rust.

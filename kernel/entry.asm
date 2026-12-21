@@ -134,7 +134,6 @@ EXTERN kernel_user_umask_xor
 EXTERN kernel_user_close_range
 EXTERN kernel_user_exit_preflight
 EXTERN kernel_user_arch_prctl
-EXTERN kernel_user_set_utsname
 EXTERN kernel_user_signal_handler
 EXTERN kernel_user_poll
 EXTERN kernel_user_readv
@@ -9205,10 +9204,6 @@ kernel_user_exit_handler:
     je .sys_vhangup
     cmp rax, LINUX_SYS_SYSLOG
     je .sys_syslog
-    cmp rax, LINUX_SYS_SETHOSTNAME
-    je .sys_set_utsname
-    cmp rax, LINUX_SYS_SETDOMAINNAME
-    je .sys_set_utsname
     cmp rax, LINUX_SYS_ARCH_PRCTL
     je .sys_arch_prctl
     cmp rax, LINUX_SYS_MSEAL
@@ -9540,15 +9535,6 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
-.sys_set_utsname:
-    call kernel_user_caps_load
-    mov rsi, rax
-    mov rdi, rbx
-    call kernel_user_set_utsname
-.sys_utsname_result:
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
 
 .sys_mknod:
     ; M325: mknod(path, mode, dev) / mknodat(dirfd, path, mode, dev). The

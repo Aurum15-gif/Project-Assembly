@@ -16,6 +16,7 @@ const EXIT: u32 = 2;
 pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
     let (a, b, c) = (frame.rdi, frame.rsi, frame.rdx);
     let result = match frame.rax {
+        nr::SETHOSTNAME | nr::SETDOMAINNAME => utsname::set_utsname_dispatch(frame),
         #[cfg(not(test))]
         nr::REBOOT => reboot::read_from_frame(frame),
         nr::GETRLIMIT | nr::SETRLIMIT | nr::PRLIMIT64 => rlimit::read_from_frame(frame),
