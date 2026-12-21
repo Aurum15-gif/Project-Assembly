@@ -41,7 +41,8 @@ const fn clipped_read_length(offset: u64, file_size: u64, requested: u64) -> u64
     if requested == 0 || offset >= file_size {
         0
     } else {
-        core::cmp::min(requested, file_size - offset)
+        let remaining = file_size - offset;
+        if requested < remaining { requested } else { remaining }
     }
 }
 
