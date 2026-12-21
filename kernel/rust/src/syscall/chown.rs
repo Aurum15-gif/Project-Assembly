@@ -274,8 +274,7 @@ fn ownership_result<F>(
 #[inline]
 fn mode_after_chown(kind:u32,mode:u32)->u32 {
     if kind != KIND_REGULAR { return mode; }
-    let next=mode & !SUID;
-    if next & GROUP_EXECUTE != 0 { next & !SGID } else { next }
+    mode & !(SUID | SGID)
 }
 
 fn persistent_metadata_update(snapshot_dirty:u8,kind:u32,old_mode:u32,new_mode:u32)->bool {
