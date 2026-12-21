@@ -220,6 +220,24 @@ Read this file at the start of every task. Follow the owner's decisions in
 - Before starting an item, list open PRs and remote branches. If one already
   covers the item, continue that branch instead of starting another. Do not
   start an item another open PR is working on.
+- **Branch-creation gate (mandatory):** before calling `create_branch`, inspect
+  the complete remote branch list and open PRs, including each PR's head branch,
+  title, description and changed files. Determine whether the same functions,
+  files or behavior are already being worked on; similar wording alone does not
+  make distinct syscall slices duplicates.
+- Choose one canonical short-kebab branch name only after that inspection. If
+  the canonical branch already exists, fetch and continue that branch; do not
+  call `create_branch` again. If an open PR already covers the same work under
+  another branch name, continue that PR's existing head branch instead of
+  creating a parallel branch or PR.
+- Call `create_branch` exactly once for a genuinely new item. If the call
+  returns ambiguously, re-list branches and inspect the intended ref before
+  retrying. Never work around uncertainty by adding a prefix, number, version,
+  retry, rebased or other suffix. Never create alternate names for the same
+  item. A branch name is immutable for the entire life of its one PR.
+- After a PR merges, verify that its head branch was deleted. If the available
+  GitHub operation does not delete it automatically, use the supported branch
+  deletion operation; do not leave it as an undocumented stale branch.
 - Leave no stale branches. When a PR merges, delete its branch. When a PR
   becomes obsolete (its change landed through another PR, or it is
   abandoned), close it with a one-line reason and delete its branch in the
