@@ -42,9 +42,6 @@ global kernel_user_group_count
 global kernel_user_groups
 global kernel_user_fsids
 global kernel_user_cwd_node
-global kernel_user_mmap_base
-global kernel_user_mmap_limit
-global kernel_user_mmap_next
 global ext4_writeback_failed
 global ext4_snapshot_capacities
 global ext4_reclaim_protected
@@ -72,6 +69,9 @@ EXTERN kernel_user_migrate_pages
 EXTERN kernel_user_initial_break
 EXTERN kernel_user_range_readable
 EXTERN kernel_user_range_writable
+EXTERN kernel_user_mmap_base
+EXTERN kernel_user_mmap_limit
+EXTERN kernel_user_mmap_next
 EXTERN kernel_elf64_interpreter_plan_is_acceptable
 EXTERN kernel_elf64_place_interpreter_plan
 EXTERN ext4_map_extent_block
@@ -15907,8 +15907,6 @@ kernel_user_termios: resb LINUX_TERMIOS_SIZE
 alignb 8
 kernel_user_heap_base: resq 1
 kernel_user_heap_limit: resq 1
-kernel_user_mmap_base: resq 1
-kernel_user_mmap_limit: resq 1
 kernel_user_stack_bytes: resq 1
 kernel_user_image_segments:
     resd 1 ; leading plan segments from the executable
@@ -15921,7 +15919,6 @@ kernel_user_saved_fs_base:
 kernel_user_fs_saved: resb 1
 alignb 8
 kernel_user_current_break: resq 1
-kernel_user_mmap_next: resq 1
 alignb 16
 kernel_user_mempolicy: resb 1
 alignb 8

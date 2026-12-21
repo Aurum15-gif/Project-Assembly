@@ -11,22 +11,12 @@ const MAP_ANONYMOUS: u64 = 0x20;
 const EINVAL: i64 = -22;
 const ENOMEM: i64 = -12;
 
-#[cfg(target_os = "none")]
-extern "sysv64" {
-    static mut kernel_user_mmap_base: u64;
-    static mut kernel_user_mmap_limit: u64;
-    static mut kernel_user_mmap_next: u64;
-}
-
-#[cfg(not(target_os = "none"))]
 #[allow(non_upper_case_globals)]
 #[no_mangle]
 pub static mut kernel_user_mmap_base: u64 = 0;
-#[cfg(not(target_os = "none"))]
 #[allow(non_upper_case_globals)]
 #[no_mangle]
 pub static mut kernel_user_mmap_limit: u64 = 0;
-#[cfg(not(target_os = "none"))]
 #[allow(non_upper_case_globals)]
 #[no_mangle]
 pub static mut kernel_user_mmap_next: u64 = 0;
