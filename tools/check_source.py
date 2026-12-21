@@ -916,11 +916,20 @@ for _token in ("DYN_ALIGNMENT", "kernel_elf64_combined_page_plan", "kernel_elf64
                "0x486", "0x487", "0x488"):
     if _token not in _dynamic_body:
         raise AssertionError(f"Dynamic /init path is missing {_token}")
+_interp_page = _dynamic_body.index("kernel_elf64_build_page_plan(interp_plan_addr")
+_reserves = _dynamic_body.index("kernel_elf64_append_process_reserves")
+_main_page = _dynamic_body.index("kernel_elf64_build_page_plan(main_plan_addr")
+_combine = _dynamic_body.index("kernel_elf64_combine_page_plans")
+if not (_interp_page < _reserves < _main_page < _combine):
+    raise AssertionError("Dynamic /init must plan the interpreter first, then append main process reserves, plan the main image and combine both")
+_static_start = _init_entry.index("if main_plan.image_type!=ET_EXEC")
+_static_body = _init_entry[_static_start:]
 if not (
-    _init_entry.index("kernel_elf64_append_process_reserves")
-    < _init_entry.index("kernel_elf64_build_page_plan")
+    _static_body.index("kernel_elf64_append_process_reserves")
+    < _static_body.index("kernel_elf64_build_page_plan")
+    < _static_body.index("kernel_elf64_materialize_backing")
 ):
-    raise AssertionError("Both /init paths must append process reserves before page-plan construction")
+    raise AssertionError("Static /init must append reserves before page planning and materialize only after planning")
 ap_startup_resource_mapping = KERNEL.split("; M204 maps and zero-initializes every retained AP", 1)[1].split(".ap_startup_map_gate:", 1)[0]
 for token in (
     "ap_startup_resource_slot_count",
