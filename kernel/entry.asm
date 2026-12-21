@@ -31,7 +31,6 @@ default rel
 %include "include/mmio_registry.inc"
 %include "include/paging_smp.inc"
 %include "include/apic_info.inc"
-%include "include/irq_dispatch.inc"
 %include "include/x86_64_descriptor.inc"
 %include "include/ap_trampoline.inc"
 %include "include/elf64.inc"
@@ -53,6 +52,7 @@ global ext4_checksum_type
 EXTERN kernel_storage_start
 EXTERN kernel_first_programs_run
 EXTERN kernel_interrupts_check
+EXTERN kernel_processors_launch
 EXTERN kernel_processors_online
 global nvme_mapping_status
 global ext4_writeback_failed
@@ -79,7 +79,6 @@ global ext4_gdt_block
 global ext4_inode_block
 global ext4_data_block
 EXTERN kernel_halt
-global ap_entry
 global ap_startup_resource_request
 global ap_startup_resource_record
 global inactive_root_smoke_target_info
@@ -98,6 +97,7 @@ global paging_uefi_resolver_context
 global apic_info_record
 global lapic_mapping_status
 global paging_smp_info_record
+global memory_map_info_record
 global ap_startup_resource_slot_count
 global ap_startup_resource_requests
 global ap_startup_resource_records
@@ -163,7 +163,6 @@ global ap_startup_kernel_reservation_count
 global ap_startup_kernel_reservation_base
 global ap_startup_kernel_reservation_length
 global ap_startup_kernel_reservation_match_count
-EXTERN kernel_ap_entry_rust
 global ap_startup_local_cache_stage
 global ap_startup_local_cache_context
 global ap_startup_mtrr_raw
@@ -178,7 +177,6 @@ extern kernel_draw_boot_screen
 extern arch_serial_write
 extern arch_serial_write_hex64
 extern kernel_scheduler_init
-extern kernel_scheduler_ap_idle
 extern cpu_detect
 extern acpi_discover
 extern fadt_parse
@@ -229,10 +227,6 @@ extern ap_trampoline_resources_runtime_smoke
 extern ap_trampoline_resources_allocate
 extern ap_trampoline_resources_map
 extern ap_trampoline_resources_initialize
-extern ap_trampoline_resources_bind
-extern ap_trampoline_prepare
-extern ap_trampoline_validate_page
-extern ap_trampoline_validate_root
 extern page_access_init
 extern paging_space_init
 extern paging_space_register_verified
@@ -270,9 +264,6 @@ extern paging_global_lock_try_acquire
 extern paging_global_lock_release
 extern paging_smp_init_failure_stage
 extern apic_probe_bsp
-extern apic_prepare_startup_sequence
-extern apic_send_init_sequence
-extern apic_send_startup_sequence
 extern lapic_validate_resource_ownership
 extern lapic_mapping_target_validate
 
@@ -3222,592 +3213,9 @@ kernel_idle:
     mov edi, [rel apic_probe_status]
     call kernel_interrupts_check
 
-    ; Select the first enabled non-BSP MADT processor and deliver the
-    ; bounded INIT assert/deassert pair. The AP remains offline pending
-    ; SIPI/trampoline admission in the next startup milestone.
-    mov dword [rel apic_init_failure_stage], 0
-    mov dword [rel apic_init_transport_status], 0
-    mov rbx, [rel apic_info_record + APIC_INFO.madt_info]
-    test rbx, rbx
-    jnz .apic_init_have_madt
-    mov dword [rel apic_init_failure_stage], 1
-    jmp .apic_init_failed
-.apic_init_have_madt:
-    cmp dword [rel apic_info_record + APIC_INFO.ap_candidate_count], 0
-    jne .apic_init_have_candidate
-    lea rdi, [rel serial_ap_init_skipped]
-    call arch_serial_write
-    jmp .apic_init_complete
-.apic_init_have_candidate:
-    mov dword [rel ap_startup_slot_index], 0
-.apic_init_load_slot:
-    mov eax, [rel ap_startup_slot_index]
-    cmp eax, [rel ap_startup_resource_slot_count]
-    jae .apic_init_all_launched
-    ; Load this AP's mapped resource pair. APs are launched serially while
-    ; every previously started AP remains OFFLINE with IF clear.
-    imul rax, AP_TRAMPOLINE_RESOURCE_RECORD_size
-    lea rsi, [rel ap_startup_resource_records]
-    add rsi, rax
-    lea rdi, [rel ap_startup_resource_record]
-    mov ecx, AP_TRAMPOLINE_RESOURCE_RECORD_size / 8
-    rep movsq
-    mov eax, [rel ap_startup_slot_index]
-    imul rax, AP_TRAMPOLINE_REQUEST_size
-    lea rsi, [rel ap_startup_resource_requests]
-    add rsi, rax
-    lea rdi, [rel ap_startup_resource_request]
-    mov ecx, AP_TRAMPOLINE_REQUEST_size / 8
-    rep movsq
-    mov eax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id]
-    mov [rel apic_init_target_id], eax
-    lea rdi, [rel apic_info_record]
-    mov esi, eax
-    lea rdx, [rel apic_startup_sequence_record]
-    call apic_prepare_startup_sequence
-    test eax, eax
-    jz .apic_init_template_ready
-    mov [rel apic_init_transport_status], eax
-    mov dword [rel apic_init_failure_stage], 4
-    jmp .apic_init_failed
-.apic_init_template_ready:
-    call paging_global_lock_try_acquire
-    test eax, eax
-    jnz .apic_init_lock_ready
-    mov dword [rel apic_init_transport_status], APIC_STATUS_LOCK
-    mov dword [rel apic_init_failure_stage], 5
-    jmp .apic_init_failed
-.apic_init_lock_ready:
-    lea rdi, [rel apic_info_record]
-    lea rsi, [rel apic_startup_sequence_record]
-    call apic_send_init_sequence
-    mov [rel apic_init_transport_status], eax
-    call paging_global_lock_release
-    cmp qword [rel paging_global_mutation_lock], 0
-    je .apic_init_lock_released
-    mov dword [rel apic_init_failure_stage], 6
-    jmp .apic_init_failed
-.apic_init_lock_released:
-    cmp dword [rel apic_init_transport_status], 0
-    je .apic_init_transport_ok
-    mov dword [rel apic_init_failure_stage], 7
-    jmp .apic_init_failed
-.apic_init_transport_ok:
-    lea rdi, [rel serial_ap_init_ready]
-    call arch_serial_write
-    mov edi, [rel apic_init_target_id]
-
-    call arch_serial_write_hex64
-
-    ; M193 binds the retained stack/local extents to a real, kernel-owned AP
-    ; entry and publishes a READY mailbox. M194 launches it with the bounded
-    ; SIPI transport and requires a matching AP-side ARRIVED publication.
-    mov rax, [rel kernel_boot_info_pointer]
-    mov rax, [rax + BI_AP_TRAMPOLINE_BASE]
-    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.image_virtual], rax
-    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.image_physical], rax
-    lea rax, [rel apic_info_record]
-    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.apic_info], rax
-    lea rax, [rel apic_startup_sequence_record]
-    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.sequence], rax
-    mov rax, [rel inactive_root_smoke_target_info + PAGING_INFO.root_physical]
-    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.root_physical], rax
-    ; Mapping stored each AP's private virtual stack top and CPU-local
-    ; pointer in its retained request slot. Do not reuse the last map journal.
-    mov rdx, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.stack_top]
-    test rdx, rdx
-    jz .ap_trampoline_prepare_failed
-    mov rax, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
-    test rax, rax
-    jz .ap_trampoline_prepare_failed
-    mov [rax + AP_TRAMPOLINE_CPU_LOCAL.stack_top], rdx
-    mov dword [rax + AP_TRAMPOLINE_CPU_LOCAL.descriptor_state], AP_TRAMPOLINE_CPU_LOCAL_DESCRIPTOR_EMPTY
-    mov dword [rax + AP_TRAMPOLINE_CPU_LOCAL.cache_state], AP_TRAMPOLINE_CPU_LOCAL_CACHE_EMPTY
-    mov dword [rax + AP_TRAMPOLINE_CPU_LOCAL.cache_error], 0
-    lea rax, [rel ap_entry]
-    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.entry], rax
-    mov rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.launch_generation]
-    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.launch_generation], rax
-    mov rax, [rel paging_root_set_info_record + PAGING_ROOT_SET_INFO.generation]
-    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.root_generation], rax
-    lea rax, [rel ap_trampoline_validate_page]
-    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.validate_page], rax
-    lea rax, [rel ap_trampoline_validate_root]
-    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.validate_root], rax
-    lea rax, [rel ap_startup_validate_context]
-    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cookie], rax
-    mov eax, [rel inactive_root_smoke_target_info + PAGING_INFO.virtual_address_bits]
-    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.virtual_address_bits], eax
-    mov dword [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.flags], 0
-    mov qword [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.reserved], 0
-    mov qword [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.reserved2], 0
-
-    ; Bind the image reservation, executable AP-entry extent, resource owner
-    ; rows, and target-root translations independently.
-    mov rax, [rel kernel_boot_info_pointer]
-    mov [rel ap_startup_validate_context + AP_TRAMPOLINE_VALIDATE_CONTEXT.boot_info], rax
-    lea rax, [rel memory_map_info_record]
-    mov [rel ap_startup_validate_context + AP_TRAMPOLINE_VALIDATE_CONTEXT.memory_map_info], rax
-    lea rax, [rel inactive_root_smoke_target_info]
-    mov [rel ap_startup_validate_context + AP_TRAMPOLINE_VALIDATE_CONTEXT.target_paging_info], rax
-    lea rax, [rel direct_map_resolve_table]
-    mov [rel ap_startup_validate_context + AP_TRAMPOLINE_VALIDATE_CONTEXT.table_resolver], rax
-    lea rax, [rel kernel_root_resolver_context]
-    mov [rel ap_startup_validate_context + AP_TRAMPOLINE_VALIDATE_CONTEXT.resolver_cookie], rax
-    lea rax, [rel cache_policy_info_record]
-    mov [rel ap_startup_validate_context + AP_TRAMPOLINE_VALIDATE_CONTEXT.cache_policy_info], rax
-    mov rax, [rel paging_root_set_info_record + PAGING_ROOT_SET_INFO.generation]
-    mov [rel ap_startup_validate_context + AP_TRAMPOLINE_VALIDATE_CONTEXT.expected_root_generation], rax
-    mov dword [rel ap_startup_validate_context + AP_TRAMPOLINE_VALIDATE_CONTEXT.flags], AP_TRAMPOLINE_VALIDATE_CONTEXT_VALID
-    mov dword [rel ap_startup_validate_context + AP_TRAMPOLINE_VALIDATE_CONTEXT.reserved], 0
-    lea rax, [rel page_allocator_info_record]
-    mov [rel ap_startup_validate_context + AP_TRAMPOLINE_VALIDATE_CONTEXT.allocator_info], rax
-    mov rax, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.generation]
-    mov [rel ap_startup_validate_context + AP_TRAMPOLINE_VALIDATE_CONTEXT.expected_allocator_generation], rax
-    mov rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_bytes]
-    mov [rel ap_startup_validate_context + AP_TRAMPOLINE_VALIDATE_CONTEXT.stack_size], rax
-    mov rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_bytes]
-    mov [rel ap_startup_validate_context + AP_TRAMPOLINE_VALIDATE_CONTEXT.cpu_local_size], rax
-    lea rax, [rel ap_entry]
-    mov [rel ap_startup_validate_context + AP_TRAMPOLINE_VALIDATE_CONTEXT.entry_code_base], rax
-    lea rdx, [rel ap_entry_end]
-    sub rdx, rax
-    mov [rel ap_startup_validate_context + AP_TRAMPOLINE_VALIDATE_CONTEXT.entry_code_size], rdx
-    mov rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
-    mov [rel ap_startup_validate_context + AP_TRAMPOLINE_VALIDATE_CONTEXT.stack_physical_base], rax
-    mov rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
-    mov [rel ap_startup_validate_context + AP_TRAMPOLINE_VALIDATE_CONTEXT.cpu_local_physical_base], rax
-
-    call paging_global_lock_try_acquire
-    test eax, eax
-    jz .ap_trampoline_prepare_lock_failed
-    mov dword [rel ap_startup_root_validate_stage], 0
-    mov dword [rel ap_startup_code_range_stage], 0
-    mov dword [rel ap_startup_page_validate_stage], 0
-    lea rdi, [rel ap_startup_resource_request]
-    call ap_trampoline_validate_root
-    mov [rel ap_startup_root_validate_status], eax
-    cmp eax, 1
-    jne .ap_trampoline_prepare_release_failed
-    lea rdi, [rel ap_startup_resource_record]
-    lea rsi, [rel ap_startup_resource_request]
-    lea rdx, [rel ap_startup_validate_context]
-    call ap_trampoline_resources_bind
-    mov [rel ap_startup_bind_status], eax
-    cmp eax, 1
-    jne .ap_trampoline_prepare_release_failed
-    mov rax, [rel kernel_boot_info_pointer]
-    mov rax, [rax + BI_AP_TRAMPOLINE_BASE]
-    mov eax, [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.state]
-    mov [rel ap_startup_mailbox_state_before], eax
-    lea rdi, [rel ap_startup_resource_request]
-    call ap_trampoline_prepare
-    mov [rel ap_startup_prepare_status], eax
-    call paging_global_lock_release
-    cmp qword [rel paging_global_mutation_lock], 0
-    jne .ap_trampoline_prepare_lock_failed
-    cmp dword [rel ap_startup_prepare_status], AP_TRAMPOLINE_STATUS_OK
-    jne .ap_trampoline_prepare_failed
-    mov rax, [rel kernel_boot_info_pointer]
-    mov rax, [rax + BI_AP_TRAMPOLINE_BASE]
-    cmp dword [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.state], AP_TRAMPOLINE_STATE_READY
-    jne .ap_trampoline_prepare_failed
-    mov edx, [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.apic_id]
-    cmp edx, [rel apic_init_target_id]
-    jne .ap_trampoline_prepare_failed
-    mov rdx, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.entry]
-    cmp [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.entry], rdx
-    jne .ap_trampoline_prepare_failed
-    lea rdi, [rel serial_ap_trampoline_ready]
-    call arch_serial_write
-    mov edi, [rel apic_init_target_id]
-    call arch_serial_write_hex64
-    jmp .ap_trampoline_prepare_complete
-
-.ap_trampoline_prepare_release_failed:
-    call paging_global_lock_release
-.ap_trampoline_prepare_lock_failed:
-    mov dword [rel ap_startup_prepare_status], AP_TRAMPOLINE_STATUS_BUSY
-.ap_trampoline_prepare_failed:
-    lea rdi, [rel serial_ap_trampoline_failed]
-    call arch_serial_write
-    mov edi, [rel ap_startup_bind_status]
-    call arch_serial_write_hex64
-    mov edi, [rel ap_startup_prepare_status]
-    call arch_serial_write_hex64
-    mov edi, [rel ap_startup_root_validate_status]
-    call arch_serial_write_hex64
-    mov edi, [rel ap_startup_root_validate_stage]
-    call arch_serial_write_hex64
-    mov edi, [rel ap_startup_page_validate_stage]
-    call arch_serial_write_hex64
-    mov edi, [rel ap_startup_page_descriptor_index]
-    call arch_serial_write_hex64
-    mov edi, [rel ap_startup_page_descriptor_flags]
-    call arch_serial_write_hex64
-    mov edi, [rel ap_startup_page_descriptor_type]
-    call arch_serial_write_hex64
-    mov rdi, [rel ap_startup_page_descriptor_base]
-    call arch_serial_write_hex64
-    mov rdi, [rel ap_startup_page_descriptor_length]
-    call arch_serial_write_hex64
-    mov rdi, [rel ap_startup_page_descriptor_attributes]
-    call arch_serial_write_hex64
-    mov edi, [rel ap_startup_page_walk_status]
-    call arch_serial_write_hex64
-    mov rdi, [rel ap_startup_page_walk_physical]
-    call arch_serial_write_hex64
-    mov rdi, [rel ap_startup_page_walk_size]
-    call arch_serial_write_hex64
-    mov rdi, [rel ap_startup_page_walk_flags]
-    call arch_serial_write_hex64
-    mov edi, [rel ap_startup_code_range_stage]
-    call arch_serial_write_hex64
-    mov rdi, [rel ap_startup_code_physical]
-    call arch_serial_write_hex64
-    mov edi, [rel ap_startup_kernel_reservation_count]
-    call arch_serial_write_hex64
-    mov rdi, [rel ap_startup_kernel_reservation_base]
-    call arch_serial_write_hex64
-    mov rdi, [rel ap_startup_kernel_reservation_length]
-    call arch_serial_write_hex64
-    mov edi, [rel ap_startup_kernel_reservation_match_count]
-    call arch_serial_write_hex64
-    mov rdi, [rel ap_startup_owned_virtual_page]
-    call arch_serial_write_hex64
-    mov rdi, [rel ap_startup_owned_actual_physical]
-    call arch_serial_write_hex64
-    mov rdi, [rel ap_startup_owned_expected_physical]
-    call arch_serial_write_hex64
-    mov edi, [rel ap_startup_owned_owner]
-    call arch_serial_write_hex64
-    mov edi, [rel ap_startup_owned_owner_status]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_ap_trampoline_mailbox_state]
-    call arch_serial_write
-    mov edi, [rel ap_startup_mailbox_state_before]
-    call arch_serial_write_hex64
-    mov edi, [rel ap_startup_mailbox_state_first]
-    call arch_serial_write_hex64
-    mov edi, [rel ap_startup_mailbox_state_second]
-    call arch_serial_write_hex64
-    jmp kernel_halt
-
-.ap_trampoline_prepare_complete:
-    ; The READY mailbox and its exact request are now immutable. Send the
-    ; bounded pair of SIPIs only while the BSP owns the global mutation lock
-    ; with IF clear; the sender independently revalidates the full request.
-    call paging_global_lock_try_acquire
-    test eax, eax
-    jnz .ap_trampoline_sipi_lock_ready
-    mov dword [rel ap_startup_sipi_status], APIC_STATUS_LOCK
-    jmp .ap_trampoline_sipi_failed
-.ap_trampoline_sipi_lock_ready:
-    mov dword [rel ap_startup_local_cache_stage], 0
-    ; Snapshot the exact BSP variable-MTRR base/mask MSRs. The AP receives
-    ; INIT-reset MTRR state, so it must install this validated snapshot before
-    ; enabling caches and capturing its own local cache-policy record.
-    mov r9d, [rel cache_policy_info_record + CACHE_POLICY_INFO.variable_count]
-    cmp r9d, CACHE_POLICY_MAX_VARIABLE_MTRRS
-    ja .ap_trampoline_cache_snapshot_failed
-    xor r8d, r8d
-    mov ecx, 0x200
-.ap_trampoline_capture_mtrr_pair:
-    cmp r8d, r9d
-    jae .ap_trampoline_capture_mtrr_done
-    rdmsr
-    shl rdx, 32
-    or rax, rdx
-    mov r10, r8
-    shl r10, 4
-    lea r11, [rel ap_startup_mtrr_raw]
-    add r11, r10
-    mov [r11], rax
-    inc ecx
-    rdmsr
-    shl rdx, 32
-    or rax, rdx
-    mov [r11 + 8], rax
-    inc ecx
-    inc r8d
-    jmp .ap_trampoline_capture_mtrr_pair
-.ap_trampoline_capture_mtrr_done:
-    mfence
-    lea rax, [rel ap_startup_resource_request]
-    mov [rel ap_startup_local_cache_context + AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT.request], rax
-    lea rax, [rel ap_startup_local_cache_cpu_info]
-    mov [rel ap_startup_local_cache_context + AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT.cpu_info], rax
-    lea rax, [rel ap_startup_local_cache_paging_info]
-    mov [rel ap_startup_local_cache_context + AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT.paging_info], rax
-    lea rax, [rel ap_startup_local_cache_policy_info]
-    mov [rel ap_startup_local_cache_context + AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT.cache_policy_info], rax
-    lea rax, [rel ap_startup_local_cache_mtrr_ranges]
-    mov [rel ap_startup_local_cache_context + AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT.mtrr_ranges], rax
-    mov dword [rel ap_startup_local_cache_context + AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT.mtrr_capacity], CACHE_POLICY_MAX_VARIABLE_MTRRS
-    mov dword [rel ap_startup_local_cache_context + AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT.flags], AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT_VALID
-    mov qword [rel ap_startup_local_cache_context + AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT.reserved], 0
-    mfence
-    lea rdi, [rel apic_info_record]
-    lea rsi, [rel apic_startup_sequence_record]
-    lea rdx, [rel ap_startup_resource_request]
-    call apic_send_startup_sequence
-    mov [rel ap_startup_sipi_status], eax
-    cmp dword [rel ap_startup_sipi_status], APIC_STATUS_OK
-    jne .ap_trampoline_sipi_send_failed_locked
-
-    ; Keep the BSP mutation lock owned while the AP captures its own CPU,
-    ; paging, PAT, and MTRR state and revalidates the complete resource root.
-    ; The AP's read-only gate checks this exact BSP owner before and after.
-    ; Release only after the AP publishes cache-qualified ARRIVED.
-    mov rbx, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
-    mov ecx, 0x04000000
-.ap_trampoline_arrival_wait:
-    mfence
-    cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.cache_state], AP_TRAMPOLINE_CPU_LOCAL_CACHE_FAILED
-    je .ap_trampoline_cache_failed
-    cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_state], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FAILED
-    je .ap_trampoline_scheduler_failed
-    cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.state], AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED
-    je .ap_trampoline_arrival_observed
-    mov rax, [rel kernel_boot_info_pointer]
-    mov rax, [rax + BI_AP_TRAMPOLINE_BASE]
-    cmp dword [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.state], AP_TRAMPOLINE_STATE_FAILED
-    je .ap_trampoline_arrival_failed
-    pause
-    dec ecx
-    jnz .ap_trampoline_arrival_wait
-    mov dword [rel ap_startup_arrival_failure_stage], 1
-    jmp .ap_trampoline_arrival_failed
-
-.ap_trampoline_arrival_observed:
-    ; ARRIVED is published before IRETQ. Wait for the AP's first idle-thread
-    ; instruction to publish RUNNING, with a finite startup budget.
-    mov ecx, 0x04000000
-.ap_trampoline_scheduler_running_wait:
-    mfence
-    cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_state], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FAILED
-    je .ap_trampoline_scheduler_failed
-    cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_state], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_RUNNING
-    je .ap_trampoline_scheduler_running_observed
-    pause
-    dec ecx
-    jnz .ap_trampoline_scheduler_running_wait
-    mov dword [rel ap_startup_arrival_failure_stage], 6
-    jmp .ap_trampoline_arrival_failed
-.ap_trampoline_scheduler_running_observed:
-    mfence
-    cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.cache_state], AP_TRAMPOLINE_CPU_LOCAL_CACHE_READY
-    jne .ap_trampoline_arrival_bad_record
-    cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.cache_error], 0
-    jne .ap_trampoline_arrival_bad_record
-    cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.descriptor_state], AP_TRAMPOLINE_CPU_LOCAL_DESCRIPTOR_READY
-    jne .ap_trampoline_arrival_bad_record
-    cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_state], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_RUNNING
-    jne .ap_trampoline_arrival_bad_record
-    cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_flags], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_OFFLINE
-    jne .ap_trampoline_arrival_bad_record
-    mov rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.stack_top]
-    sub rax, AP_TRAMPOLINE_STACK_SLICE_SIZE
-    cmp [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_current_thread], rax
-    jne .ap_trampoline_arrival_bad_record
-    mov rdx, rax
-    cmp qword [rdx + IRQ_FRAME_RDI_OFFSET], rbx
-    jne .ap_trampoline_arrival_bad_record
-    lea rax, [rel kernel_scheduler_ap_idle]
-    cmp [rdx + IRQ_FRAME_RIP_OFFSET], rax
-    jne .ap_trampoline_arrival_bad_record
-    cmp qword [rdx + IRQ_FRAME_CS_OFFSET], BSP_KERNEL_CS_SELECTOR
-    jne .ap_trampoline_arrival_bad_record
-    cmp qword [rdx + IRQ_FRAME_RFLAGS_OFFSET], 0x2
-    jne .ap_trampoline_arrival_bad_record
-    mov rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.stack_top]
-    sub rax, 8
-    cmp [rdx + IRQ_FRAME_RSP_OFFSET], rax
-    jne .ap_trampoline_arrival_bad_record
-    cmp qword [rdx + IRQ_FRAME_SS_OFFSET], BSP_KERNEL_DS_SELECTOR
-    jne .ap_trampoline_arrival_bad_record
-    lea rax, [rel kernel_scheduler_ap_idle]
-    cmp [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_idle_entry], rax
-    jne .ap_trampoline_arrival_bad_record
-    mov rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_idle_stack_top]
-    cmp rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.stack_top]
-    jne .ap_trampoline_arrival_bad_record
-    cmp qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_tick_count], 0
-    jne .ap_trampoline_arrival_bad_record
-    cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_error], 0
-    jne .ap_trampoline_arrival_bad_record
-    mov eax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.apic_id]
-    cmp eax, [rel apic_init_target_id]
-    jne .ap_trampoline_arrival_bad_record
-    mov rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.launch_generation]
-    cmp rax, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.launch_generation]
-    jne .ap_trampoline_arrival_bad_record
-    mov rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.root_generation]
-    cmp rax, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.root_generation]
-    jne .ap_trampoline_arrival_bad_record
-    mov rax, [rel kernel_boot_info_pointer]
-    mov rax, [rax + BI_AP_TRAMPOLINE_BASE]
-    cmp dword [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.state], AP_TRAMPOLINE_STATE_LONG_MODE
-    jne .ap_trampoline_arrival_bad_record
-    cmp dword [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.error], AP_TRAMPOLINE_ERROR_NONE
-    jne .ap_trampoline_arrival_bad_record
-    mov edx, [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.apic_id]
-    cmp edx, [rel apic_init_target_id]
-    jne .ap_trampoline_arrival_bad_record
-    cmp dword [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], 1
-    jne .ap_trampoline_arrival_bad_record
-    ; The AP has completed the trampoline and published scheduler RUNNING.
-    ; Its mailbox is no longer read, so clear it under the lock for the next
-    ; serialized AP launch.
-    mov dword [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.state], AP_TRAMPOLINE_STATE_EMPTY
-    mfence
-    call paging_global_lock_release
-    cmp qword [rel paging_global_mutation_lock], 0
-    jne .ap_trampoline_sipi_lock_release_failed
-    lea rdi, [rel serial_ap_trampoline_arrived]
-    call arch_serial_write
-    mov edi, [rel apic_init_target_id]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_ap_scheduler_ready]
-    call arch_serial_write
-    mov edi, [rel apic_init_target_id]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_ap_scheduler_idle_running]
-    call arch_serial_write
-    mov edi, [rel apic_init_target_id]
-    call arch_serial_write_hex64
-    ; Preserve the fully bound request and resource record before preparing
-    ; the next AP in the validated MADT order.
-    mov eax, [rel ap_startup_slot_index]
-    imul rax, AP_TRAMPOLINE_RESOURCE_RECORD_size
-    lea rdi, [rel ap_startup_resource_records]
-    add rdi, rax
-    lea rsi, [rel ap_startup_resource_record]
-    mov ecx, AP_TRAMPOLINE_RESOURCE_RECORD_size / 8
-    rep movsq
-    mov eax, [rel ap_startup_slot_index]
-    imul rax, AP_TRAMPOLINE_REQUEST_size
-    lea rdi, [rel ap_startup_resource_requests]
-    add rdi, rax
-    lea rsi, [rel ap_startup_resource_request]
-    mov ecx, AP_TRAMPOLINE_REQUEST_size / 8
-    rep movsq
-    inc dword [rel ap_startup_slot_index]
-    mov eax, [rel ap_startup_slot_index]
-    cmp eax, [rel ap_startup_resource_slot_count]
-    jb .apic_init_load_slot
-    jmp .apic_init_all_launched
-
-.apic_init_all_launched:
-    jmp .apic_init_complete
-
-.ap_trampoline_sipi_send_failed_locked:
-    call paging_global_lock_release
-    cmp qword [rel paging_global_mutation_lock], 0
-    jne .ap_trampoline_sipi_lock_release_failed
-    jmp .ap_trampoline_sipi_failed
-
-.ap_trampoline_cache_snapshot_failed:
-    mov dword [rel ap_startup_arrival_failure_stage], 4
-    jmp .ap_trampoline_arrival_failed
-
-.ap_trampoline_scheduler_failed:
-    mov dword [rel ap_startup_arrival_failure_stage], 5
-    jmp .ap_trampoline_arrival_failed
-
-.ap_trampoline_cache_failed:
-    mov dword [rel ap_startup_arrival_failure_stage], 3
-    jmp .ap_trampoline_arrival_failed
-
-.ap_trampoline_sipi_lock_release_failed:
-    mov dword [rel ap_startup_sipi_status], APIC_STATUS_LOCK
-.ap_trampoline_sipi_failed:
-    lea rdi, [rel serial_ap_trampoline_sipi_failed]
-    call arch_serial_write
-    mov edi, [rel ap_startup_sipi_status]
-    call arch_serial_write_hex64
-    jmp kernel_halt
-
-.ap_trampoline_arrival_bad_record:
-    mov dword [rel ap_startup_arrival_failure_stage], 2
-.ap_trampoline_arrival_failed:
-    call paging_global_lock_release
-    cmp qword [rel paging_global_mutation_lock], 0
-    jne .ap_trampoline_sipi_lock_release_failed
-    lea rdi, [rel serial_ap_trampoline_arrival_failed]
-    call arch_serial_write
-    mov edi, [rel ap_startup_arrival_failure_stage]
-    call arch_serial_write_hex64
-    mov edi, [rel ap_startup_sipi_status]
-    call arch_serial_write_hex64
-    mov r12, [rel kernel_boot_info_pointer]
-    mov r12, [r12 + BI_AP_TRAMPOLINE_BASE]
-    mov edi, [r12 + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.state]
-    call arch_serial_write_hex64
-    mov edi, [r12 + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.error]
-    call arch_serial_write_hex64
-    mov rbx, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
-    mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.state]
-    call arch_serial_write_hex64
-    mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.cache_state]
-    call arch_serial_write_hex64
-    mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.cache_error]
-    call arch_serial_write_hex64
-    mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.descriptor_state]
-    call arch_serial_write_hex64
-    mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_state]
-    call arch_serial_write_hex64
-    mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_flags]
-    call arch_serial_write_hex64
-    mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_error]
-    call arch_serial_write_hex64
-    mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.stack_top]
-    call arch_serial_write_hex64
-    mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_current_thread]
-    call arch_serial_write_hex64
-    mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_idle_entry]
-    call arch_serial_write_hex64
-    mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_a_frame]
-    call arch_serial_write_hex64
-    mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_b_frame]
-    call arch_serial_write_hex64
-    mov edi, [rel ap_startup_local_cache_policy_info + CACHE_POLICY_INFO.last_error]
-    call arch_serial_write_hex64
-    mov edi, [rel ap_startup_local_cache_policy_info + CACHE_POLICY_INFO.flags]
-    call arch_serial_write_hex64
-    mov rdi, [rel ap_startup_local_cache_policy_info + CACHE_POLICY_INFO.mtrr_def_type]
-    call arch_serial_write_hex64
-    mov rdi, [rel ap_startup_local_cache_policy_info + CACHE_POLICY_INFO.mtrr_cap]
-    call arch_serial_write_hex64
-    mov rdi, [rel ap_startup_local_cache_policy_info + CACHE_POLICY_INFO.pat_msr]
-    call arch_serial_write_hex64
-    mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.apic_id]
-    call arch_serial_write_hex64
-    mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.launch_generation]
-    call arch_serial_write_hex64
-    mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.root_generation]
-    call arch_serial_write_hex64
-    jmp kernel_halt
-
-.apic_init_complete:
-    cmp dword [rel apic_info_record + APIC_INFO.ap_candidate_count], 0
-    jne .apic_init_online_count_check
-    lea rdi, [rel serial_ap_trampoline_skipped]
-    call arch_serial_write
-    lea rdi, [rel serial_ap_trampoline_arrived_skipped]
-    call arch_serial_write
-    lea rdi, [rel serial_ap_scheduler_skipped]
-    call arch_serial_write
-    lea rdi, [rel serial_ap_scheduler_idle_skipped]
-    call arch_serial_write
-.apic_init_online_count_check:
-    cmp dword [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], 1
-    je .apic_init_online_count_ok
-    mov dword [rel apic_init_failure_stage], 8
-    jmp .apic_init_failed
-.apic_init_online_count_ok:
-    lea rdi, [rel serial_ap_init_complete]
-    call arch_serial_write
+    ; Start every other processor. They stay offline until admitted below.
+    mov rdi, [rel kernel_boot_info_pointer]
+    call kernel_processors_launch
 
     ; Admit the launched processors and check their shootdown and timers.
     call kernel_processors_online
@@ -3822,19 +3230,6 @@ kernel_idle:
     sti
     hlt
     jmp .idle_loop
-.apic_init_failed:
-    cli
-    lea rdi, [rel serial_ap_init_failed]
-    call arch_serial_write
-    mov edi, [rel apic_init_failure_stage]
-    call arch_serial_write_hex64
-    mov edi, [rel apic_init_transport_status]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_ap_init_diag_target]
-    call arch_serial_write
-    mov edi, [rel apic_init_target_id]
-    call arch_serial_write_hex64
-    jmp kernel_halt
 .scheduler_failed:
     lea rdi, [rel serial_scheduler_failed]
     call arch_serial_write
@@ -3857,14 +3252,6 @@ kernel_idle:
     call arch_serial_write_hex64
     jmp kernel_halt
 
-; Final long-mode landing point supplied to the SIPI trampoline. The BSP
-; pre-populates the AP stack top in the CPU-local record. Install this AP's
-; private GDT/TSS/IST state and load the shared immutable IDT before publishing
-; ARRIVED; the AP remains offline and interrupts stay disabled.
-ap_entry:
-    jmp kernel_ap_entry_rust
-ap_entry_end:
-
 section .rdata progbits alloc noexec nowrite align=8
 align 8, db 0
 serial_kernel_start:
@@ -3885,16 +3272,6 @@ serial_kernel_root_walk_failed:
     db 'Project Assembly: kernel root self-walk failed; stage, VA, flags (hex): ', 0
 serial_kernel_root_activation_failed:
     db 'Project Assembly: kernel-root CR3 activation failed; status (hex): ', 0
-serial_ap_init_ready:
-    db 'Project Assembly: BSP INIT delivered to APIC ID: ', 0
-serial_ap_init_skipped:
-    db 'Project Assembly: no enabled AP candidate; INIT transport skipped', 13, 10, 0
-serial_ap_init_complete:
-    db 'Project Assembly: AP INIT startup gate complete', 13, 10, 0
-serial_ap_init_failed:
-    db 'Project Assembly: BSP AP INIT transport failed', 13, 10, 0
-serial_ap_init_diag_target:
-    db 'AP INIT target: ', 0
 serial_scheduler_failed:
     db 'Project Assembly: kernel scheduler initialization failed', 13, 10, 0
 serial_cpu_discovery:
@@ -4087,30 +3464,6 @@ serial_ap_startup_resources_map_gate_ready:
     db 'Project Assembly: AP startup resource mapping and initialization gate complete', 13, 10, 0
 serial_ap_startup_resource_mapping_failed:
     db 'Project Assembly: AP startup resource mapping or initialization failed; stage (hex): ', 0
-serial_ap_trampoline_ready:
-    db 'Project Assembly: AP trampoline mailbox READY for APIC ID: ', 0
-serial_ap_trampoline_arrived:
-    db 'Project Assembly: AP passed local cache qualification and published ARRIVED for APIC ID: ', 0
-serial_ap_scheduler_ready:
-    db 'Project Assembly: AP-local scheduler context initialized offline for APIC ID: ', 0
-serial_ap_scheduler_skipped:
-    db 'Project Assembly: no enabled AP candidate; AP scheduler initialization skipped', 13, 10, 0
-serial_ap_scheduler_idle_running:
-    db 'Project Assembly: AP entered its local idle thread for APIC ID: ', 0
-serial_ap_scheduler_idle_skipped:
-    db 'Project Assembly: no enabled AP candidate; AP idle thread startup skipped', 13, 10, 0
-serial_ap_trampoline_arrived_skipped:
-    db 'Project Assembly: no enabled AP candidate; AP entry launch skipped', 13, 10, 0
-serial_ap_trampoline_sipi_failed:
-    db 'Project Assembly: AP SIPI transport failed; status (hex): ', 0
-serial_ap_trampoline_arrival_failed:
-    db 'Project Assembly: AP failed to publish a valid ARRIVED record; stage and state diagnostics (hex): ', 0
-serial_ap_trampoline_skipped:
-    db 'Project Assembly: no enabled AP candidate; AP trampoline preparation skipped', 13, 10, 0
-serial_ap_trampoline_failed:
-    db 'Project Assembly: AP resource binding or trampoline preparation failed; bind/preparation status (hex): ', 0
-serial_ap_trampoline_mailbox_state:
-    db 'Project Assembly: AP trampoline mailbox state before/after prepare (hex): ', 0
 serial_ap_startup_map_transaction_state:
     db 'Project Assembly: AP map transaction state/stack/local progress (hex): ', 0
 serial_ap_startup_init_stage:
@@ -4387,12 +3740,6 @@ alignb 16
 apic_info_record:
     resb APIC_INFO_size
 alignb 16
-apic_startup_sequence_record:
-    resb APIC_IPI_SEQUENCE_size
-apic_init_transport_status:
-    resd 1
-apic_init_failure_stage:
-    resd 1
 apic_init_target_id:
     resd 1
 alignb 16
@@ -4576,9 +3923,6 @@ alignb 8
 kernel_boot_info_pointer:
     resq 1
 alignb 16
-ap_startup_validate_context:
-    resb AP_TRAMPOLINE_VALIDATE_CONTEXT_size
-alignb 16
 ap_startup_local_cache_stage:
     resd 1
 alignb 16
@@ -4588,33 +3932,9 @@ alignb 16
 ap_startup_local_cache_context:
     resb AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT_size
 alignb 16
-ap_startup_local_cache_cpu_info:
-    resb CPU_INFO_size
-alignb 16
-ap_startup_local_cache_paging_info:
-    resb PAGING_INFO_size
-alignb 16
-ap_startup_local_cache_policy_info:
-    resb CACHE_POLICY_INFO_size
-alignb 16
-ap_startup_local_cache_mtrr_ranges:
-    resb CACHE_POLICY_MAX_VARIABLE_MTRRS * CACHE_MTRR_RANGE_size
-alignb 16
-ap_startup_bind_status:
-    resd 1
-ap_startup_prepare_status:
-    resd 1
-ap_startup_sipi_status:
-    resd 1
-ap_startup_arrival_failure_stage:
-    resd 1
-ap_startup_mailbox_state_before:
-    resd 1
 ap_startup_mailbox_state_first:
     resd 1
 ap_startup_mailbox_state_second:
-    resd 1
-ap_startup_root_validate_status:
     resd 1
 ap_startup_root_validate_stage:
     resd 1
@@ -4846,50 +4166,11 @@ alignb 16
 address_space_activation_report_record:
     resb ADDRESS_SPACE_ACTIVATION_REPORT_size
 alignb 16
-kernel_process_direct_map_edit_context:
-    resb PAGING_EDIT_CONTEXT_size
-alignb 16
-kernel_process_direct_map_commit_context:
-    resb PAGING_COMMIT_CONTEXT_size
-alignb 16
-kernel_process_direct_map_install_context:
-    resb DIRECT_MAP_INSTALL_CONTEXT_size
-alignb 16
 kernel_process_direct_map_install_info:
     resb DIRECT_MAP_INSTALL_INFO_size
 alignb 16
-kernel_process_direct_map_plan_scratch:
-    resb PAGING_EDIT_PLAN_size
-alignb 16
-kernel_process_direct_map_install_lock:
-    resq 1
-alignb 16
-kernel_process_boot_map_edit_context:
-    resb PAGING_EDIT_CONTEXT_size
-alignb 16
-kernel_process_boot_map_commit_context:
-    resb PAGING_COMMIT_CONTEXT_size
-alignb 16
-kernel_process_boot_map_context:
-    resb BOOT_MAP_CONTEXT_size
-alignb 16
-kernel_process_boot_map_install_info:
-    resb BOOT_MAP_INSTALL_INFO_size
-alignb 16
-kernel_process_boot_map_install_lock:
-    resq 1
-alignb 16
-kernel_process_mapping_owner_context:
-    resb ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_size
-alignb 16
-kernel_process_address_space_build_context:
-    resb ADDRESS_SPACE_BUILD_CONTEXT_size
-alignb 16
 kernel_process_address_space_build_info:
     resb ADDRESS_SPACE_BUILD_INFO_size
-alignb 16
-kernel_process_address_space_activation_report:
-    resb ADDRESS_SPACE_ACTIVATION_REPORT_size
 alignb 16
 kernel_root_inventory_preflight_status: resd 1
 kernel_root_activation_status: resd 1

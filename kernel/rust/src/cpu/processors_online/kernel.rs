@@ -32,6 +32,7 @@ extern "sysv64" {
     static paging_smp_info_record: u8;
     static ap_startup_resource_slot_count: u32;
     static ap_startup_resource_requests: u8;
+    static mut ap_startup_resource_request: u8;
     static ap_startup_resource_records: u8;
     static paging_global_mutation_lock: AtomicU64;
     static paging_smp_ipi_last_error: AtomicU32;
@@ -269,6 +270,10 @@ fn shoot_down() -> Result<(), u32> {
 
 /// Let one processor switch threads, and wait for its own timer to do so.
 fn dispatches(record: *mut ApCpuLocal) -> bool {
+    // A timer tick that lost its record reports to the one named here.
+    let request = address!(ap_startup_resource_request) as *mut Request;
+    // SAFETY: every processor has started, so only that report reads it.
+    unsafe { addr_of_mut!((*request).cpu_local).write_volatile(record as u64) };
     // SAFETY: the resident record's owner polls this word.
     unsafe { addr_of_mut!((*record).scheduler_dispatch_enabled).write_volatile(1) };
     fence(SeqCst);

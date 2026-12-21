@@ -962,21 +962,6 @@ for earlier, later in (
         raise AssertionError(f"BSP APIC startup ordering is invalid: {earlier} must precede {later}")
 if KERNEL.count("call acpi_discover") != 1 or KERNEL.count("call madt_parse") != 1:
     raise AssertionError("ACPI root and MADT discovery must each execute exactly once")
-if ("call ap_trampoline_resources_bind" not in KERNEL or
-        "call ap_trampoline_prepare" not in KERNEL or
-        "serial_ap_trampoline_ready" not in KERNEL or
-        "serial_ap_trampoline_skipped" not in KERNEL):
-    raise AssertionError("M193 AP resource binding and READY mailbox preparation are not connected to startup")
-if ("call apic_send_startup_sequence" not in KERNEL or
-        "serial_ap_trampoline_arrived" not in KERNEL or
-        "serial_ap_trampoline_arrived_skipped" not in KERNEL or
-        "AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED" not in KERNEL):
-    raise AssertionError("M194 SIPI launch and AP-side ARRIVED validation are not connected to startup")
-if "call apic_send_sipi_sequence" in KERNEL or KERNEL.count("call apic_send_startup_sequence") != 1:
-    raise AssertionError("M194 must use exactly one validated bounded SIPI sender call")
-ap_entry = KERNEL.split("ap_entry:", 1)[1].split("ap_entry_end:", 1)[0]
-if ap_entry.strip() != "jmp kernel_ap_entry_rust":
-    raise AssertionError("AP long-mode landing must be a narrow Rust handoff shim")
 AP_ENTRY = (ROOT / "kernel/rust/src/cpu/ap_entry.rs").read_text(encoding="utf-8")
 AP_ENTRY_KERNEL = (ROOT / "kernel/rust/src/cpu/ap_entry/kernel.rs").read_text(encoding="utf-8")
 for _token in ("arch_init_ap_descriptors", "ap_trampoline_validate_local_cache",
@@ -1000,17 +985,6 @@ if not (AP_ENTRY_KERNEL.index(_cache_stage_read)
     raise AssertionError("Rust AP cache failure must publish the validator diagnostic before marking the cache gate failed")
 if "global ap_startup_local_cache_context" not in KERNEL:
     raise AssertionError("AP cache context is not exported for the Rust qualifier")
-if "AP passed local cache qualification and published ARRIVED" not in KERNEL:
-    raise AssertionError("M196 AP cache qualification serial gate is missing")
-for earlier, later in (
-    ("call apic_send_init_sequence", "call ap_trampoline_resources_bind"),
-    ("call ap_trampoline_resources_bind", "call ap_trampoline_prepare"),
-    ("call ap_trampoline_prepare", "serial_ap_trampoline_ready"),
-    ("serial_ap_trampoline_ready", "call apic_send_startup_sequence"),
-    ("call apic_send_startup_sequence", "serial_ap_trampoline_arrived"),
-):
-    if earlier not in KERNEL or later not in KERNEL or KERNEL.index(earlier) >= KERNEL.index(later):
-        raise AssertionError(f"M194 AP launch ordering is invalid: {earlier} must precede {later}")
 if ("call ap_trampoline_resources_allocate" not in KERNEL or
         "serial_ap_startup_resources_ready" not in KERNEL or
         "PAGE_OWNER_AP_STACK" not in KERNEL or
@@ -1019,17 +993,10 @@ if ("call ap_trampoline_resources_allocate" not in KERNEL or
     raise AssertionError("M191 AP startup resource reservation is not connected to the live allocator")
 if KERNEL.index("call ap_trampoline_resources_allocate") > KERNEL.index("call page_access_init"):
     raise AssertionError("AP resource reservation must precede the allocator-generation access-registry snapshot")
-if ("call apic_prepare_startup_sequence" not in KERNEL or
-        "call apic_send_init_sequence" not in KERNEL or
-        "serial_ap_init_ready" not in KERNEL or
-        "serial_ap_init_skipped" not in KERNEL or
-        "serial_ap_init_complete" not in KERNEL or
-        "PAGING_SMP_INFO.online_count], 1" not in KERNEL):
-    raise AssertionError("bounded AP INIT transport and offline-state gate are not connected")
-if not (KERNEL.index("serial_ap_init_complete]") <
+if not (KERNEL.index("call kernel_processors_launch") <
         KERNEL.index("call kernel_processors_online") <
         KERNEL.index("call kernel_scheduler_init")):
-    raise AssertionError("Launched processors must come online before the scheduler starts")
+    raise AssertionError("Processors must be launched, then come online, before the scheduler starts")
 if KERNEL.index("call kernel_interrupts_check") > KERNEL.index("call kernel_scheduler_init"):
     raise AssertionError("The timer callback and clock must be checked before the scheduler starts")
 if "call kernel_scheduler_init" not in KERNEL:

@@ -7,12 +7,12 @@ const AP_TRAMPOLINE_CPU_LOCAL_DESCRIPTOR_STATE_READY:u32=1;
 const AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED:u32=1;
 #[repr(C,align(16))]
 pub struct ApCpuLocal {
- state:u32, pub(super) apic_id:u32, launch_generation:u64, root_generation:u64, stack_top:u64,
- descriptor_state:u32, descriptor_pad:u32, gdt:[u8;56], tss:[u8;104],
- gdtr:[u8;10], idtr:[u8;10], cache_state:u32, cache_error:u32,
+ pub(super) state:u32, pub(super) apic_id:u32, pub(super) launch_generation:u64, pub(super) root_generation:u64, pub(super) stack_top:u64,
+ pub(super) descriptor_state:u32, descriptor_pad:u32, gdt:[u8;56], tss:[u8;104],
+ gdtr:[u8;10], idtr:[u8;10], pub(super) cache_state:u32, pub(super) cache_error:u32,
  pub(super) scheduler_state:u32, pub(super) scheduler_flags:u32, pub(super) scheduler_error:u32,
- scheduler_current_thread:u64, scheduler_idle_entry:u64, scheduler_idle_stack_top:u64,
- pub(super) scheduler_tick_count:u64, scheduler_thread_a_frame:u64, scheduler_thread_b_frame:u64,
+ pub(super) scheduler_current_thread:u64, pub(super) scheduler_idle_entry:u64, pub(super) scheduler_idle_stack_top:u64,
+ pub(super) scheduler_tick_count:u64, pub(super) scheduler_thread_a_frame:u64, pub(super) scheduler_thread_b_frame:u64,
  scheduler_current_index:u32, scheduler_dispatch_started:u32,
  pub(super) scheduler_thread_a_runs:u64, pub(super) scheduler_thread_b_runs:u64, pub(super) scheduler_switch_count:u64,
  pub(super) scheduler_dispatch_enabled:u32, scheduler_reserved:[u32;3],
