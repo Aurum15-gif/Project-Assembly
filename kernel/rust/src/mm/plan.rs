@@ -28,9 +28,9 @@ pub const MAP_FLAG_PWT: u32 = 1 << 4;
 pub const MAP_FLAG_PCD: u32 = 1 << 5;
 const MAP_FLAG_CACHE_MASK: u32 = MAP_FLAG_PWT | MAP_FLAG_PCD;
 const MAP_FLAG_MASK: u32 = 0x3F;
-const PLAN_FLAG_VALID: u32 = 1 << 0;
-const PLAN_FLAG_MISSING: u32 = 1 << 1;
-const EDIT_CONTEXT_VALID: u32 = 1 << 0;
+pub(crate) const PLAN_FLAG_VALID: u32 = 1 << 0;
+pub(crate) const PLAN_FLAG_MISSING: u32 = 1 << 1;
+pub(crate) const EDIT_CONTEXT_VALID: u32 = 1 << 0;
 const ENTRY_ADDRESS: u64 = 0x000F_FFFF_FFFF_F000;
 
 /// The services the planner calls; tests supply fakes.
@@ -244,6 +244,9 @@ unsafe fn run<P: PlanPlatform>(
 fn check(status: u32) -> Result<(), u32> {
     if status == 0 { Ok(()) } else { Err(status) }
 }
+
+#[cfg(target_os = "none")]
+pub(crate) use kernel::paging_plan_map_4k;
 
 #[cfg(not(test))]
 mod kernel {

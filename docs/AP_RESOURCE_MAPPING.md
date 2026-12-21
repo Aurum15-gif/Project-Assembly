@@ -112,7 +112,17 @@ the target root remains inactive and no AP entry is launched. Milestone 88
 adds a root-scoped, unmapped guard page below each AP stack; see
 `docs/AP_STACK_GUARD.md`.
 
-## Mapping adapter callback ABI (Milestone 84 foundation)
+## Mapping adapter callback ABI
+
+The BSP adapter in `kernel/rust/src/cpu/ap_startup_pages.rs` requires the
+current AP resource record as the cookie and the inactive kernel root as
+the target. It obtains the request, edit and commit contexts, plan scratch,
+allocator, resolver and cache policy directly from the fixed startup records.
+The map callback accepts an aligned page only at its matching physical
+offset in a READY stack or CPU-local allocation. Only a valid one-page plan,
+with or without missing tables, can reach the full commit backend. The
+verifier does a fresh walk and checks the 4 KiB leaf, supervisor write and
+NX permissions, PAT index zero and effective write-back policy.
 
 `AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT` is a separate fixed 40-byte callback
 contract. Its `map_page` callback receives the target `PAGING_INFO`, one VA,

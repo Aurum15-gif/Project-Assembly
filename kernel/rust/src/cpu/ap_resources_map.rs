@@ -78,7 +78,7 @@ pub mod txn {
     pub const RESERVED: u64 = 132;
 }
 
-const STATE_READY: u32 = 2;
+pub(super) const STATE_READY: u32 = 2;
 const RECORD_FLAG_VALID: u32 = 1;
 const RECORD_SIZE: u64 = 96;
 mod record {
