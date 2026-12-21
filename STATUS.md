@@ -276,6 +276,9 @@ no-ops because the data is resident.
 The getpriority selector checks, Linux nice-value translation and setpriority
 clamping are Rust.
 
+Rust dispatches chdir and fchdir through the Rust ext4 path and descriptor
+validation helpers, checking directory search permission before updating cwd.
+
 The mincore address alignment, overflow-safe page rounding, range validation
 and resident-vector copy-out are Rust; the no-paging model reports every mapped page resident.
 

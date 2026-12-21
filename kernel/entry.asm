@@ -10490,10 +10490,6 @@ kernel_user_exit_handler:
     je .sys_open
     cmp rax, LINUX_SYS_ACCESS
     je .sys_access
-    cmp rax, LINUX_SYS_CHDIR            ; M388: root-only cwd resolution
-    je .sys_chdir
-    cmp rax, LINUX_SYS_FCHDIR
-    je .sys_fchdir
     cmp rax, LINUX_SYS_IOPRIO_GET
     je .sys_ioprio
     cmp rax, LINUX_SYS_IOPRIO_SET
@@ -11767,33 +11763,6 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
-.sys_chdir:
-    ; M400: follow the same checked snapshot walk as open/stat.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov esi, LINUX_AT_FDCWD
-    mov edx, 1
-    call ext4_root_path_lookup
-    test edx, edx
-    jz .sys_chdir_node
-    cmp edx, 1
-    je .sys_ret_eio
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-.sys_chdir_node:
-    cmp dword [rax + EXT4_NODE.kind], 2
-    jne .sys_ret_enotdir
-    mov r13, rax
-.sys_chdir_permission:
-    mov rdi, r13
-    mov esi, 1
-    xor edx, edx
-    call ext4_node_permission
-    test rax, rax
-    js .sys_open_error
-    mov [rel kernel_user_cwd_node], r13
-    jmp .sys_ret_zero
-
 .sys_path_rdi_enoent:
     ; M309: open/access/chdir/readlink read their path (RDI) first.
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
@@ -12281,35 +12250,6 @@ kernel_user_exit_handler:
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
-.sys_fchdir:
-    ; M400: the pinned directory node survives closing its descriptor.
-    ; fd is an unsigned-int syscall argument.
-    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_fd_state
-    test eax, eax
-    jz .sys_ret_ebadf
-    and eax, LINUX_FD_TYPE_MASK
-    test eax, LINUX_FD_EXT4_READ
-    jnz .sys_fchdir_notdir
-    test eax, LINUX_FD_EVENTFD
-    jnz .sys_fchdir_notdir
-    test eax, LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
-    jnz .sys_fchdir_notdir
-    test eax, LINUX_FD_EXT4_DIR
-    jz .sys_fchdir_notdir
-    and eax, LINUX_FD_EXT4_DIR_INDEX_MASK
-    imul eax, eax, LINUX_EXT4_FD_SIZE
-    lea rcx, [rel kernel_user_ext4_files]
-    add rcx, rax
-    cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 1
-    jne .sys_ret_ebadf
-    mov r13, [rcx + LINUX_EXT4_FD_DIR_NODE]
-    jmp .sys_chdir_permission
-.sys_fchdir_notdir:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOTDIR
-    xor eax, eax
-    jmp .user_exit_return
-
 .sys_syncfs:
     ; Rust validates the unsigned-int descriptor for syncfs.
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
