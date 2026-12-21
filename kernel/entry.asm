@@ -10363,10 +10363,6 @@ kernel_user_exit_handler:
     je .sys_finit_module
     cmp rax, LINUX_SYS_DELETE_MODULE
     je .sys_delete_module
-    cmp rax, LINUX_SYS_UNSHARE
-    je .sys_unshare
-    cmp rax, LINUX_SYS_SETNS
-    je .sys_setns
     cmp rax, LINUX_SYS_SYNC_FILE_RANGE
     je .sys_sync_file_range
     cmp rax, LINUX_SYS_FALLOCATE
@@ -10894,22 +10890,6 @@ kernel_user_exit_handler:
     test eax, eax
     jz .sys_misc_efault
     jmp .sys_ret_enoent
-
-.sys_unshare:
-    ; M322: unshare(flags). The one single-threaded process already owns
-    ; its VM, fs, files, signal handlers and SysV undo list; there are no
-    ; namespaces, so any other bit is -EINVAL.
-    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    test rax, ~LINUX_UNSHARE_NOOP_FLAGS
-    jnz .sys_dup_einval
-    jmp .sys_ret_zero
-.sys_setns:
-    ; M322: setns(fd, nstype): no fd refers to a namespace.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_fd_state
-    test eax, eax
-    jz .sys_ret_ebadf
-    jmp .sys_dup_einval
 
 .sys_sync_file_range:
     ; M321: sync_file_range(fd, offset, nbytes, flags): bad fd -EBADF;

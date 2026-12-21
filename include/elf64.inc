@@ -544,7 +544,6 @@ endstruc
 %define LINUX_SYS_CHROOT       161
 %define LINUX_SYS_SYNC_FILE_RANGE 277
 %define LINUX_SYS_FALLOCATE    285
-%define LINUX_SYS_UNSHARE      272
 %define LINUX_SYS_INIT_MODULE  175
 %define LINUX_SYS_REBOOT       169
 %define LINUX_SYS_MKNOD        133
@@ -555,9 +554,7 @@ endstruc
 %define LINUX_SYS_FINIT_MODULE 313
 %define LINUX_CAP_SYS_MODULE   16
 %define LINUX_ENOEXEC          8
-%define LINUX_SYS_SETNS        308
 ; M322: CLONE_VM|FS|FILES|SIGHAND|THREAD|SYSVSEM: no-ops for one process.
-%define LINUX_UNSHARE_NOOP_FLAGS 0x00050F00
 %define LINUX_SYS_SWAPON       167
 %define LINUX_SYS_SWAPOFF      168
 %define LINUX_UMOUNT_FLAGS     15
