@@ -90,6 +90,25 @@ unsafe fn update_break(current: u64, requested: u64, base: u64, limit: u64) -> u
     requested
 }
 
+
+/// Preserve the former four-argument leaf-helper ABI for native regression
+/// tests. Kernel syscall dispatch uses `kernel_user_brk_syscall` instead.
+///
+/// # Safety
+/// The caller must supply a writable, exclusively accessible mapped reserve
+/// [base, limit), and a current break within that reserve.
+#[cfg(all(not(test), not(target_os = "none")))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn kernel_user_brk(
+    current: u64,
+    requested: u64,
+    base: u64,
+    limit: u64,
+) -> u64 {
+    // SAFETY: the host test caller supplies the documented mapped interval.
+    unsafe { update_break(current, requested, base, limit) }
+}
+
 /// Linux brk(2), including lazy initialization from the validated ELF plan.
 ///
 /// The current break is kept in per-process Rust state, reset before the next
