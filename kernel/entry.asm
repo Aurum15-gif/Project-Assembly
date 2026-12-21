@@ -10571,8 +10571,6 @@ kernel_user_exit_handler:
     je .sys_fchmodat
     cmp rax, LINUX_SYS_RENAMEAT
     je .sys_renameat
-    cmp rax, LINUX_SYS_UNLINKAT
-    je .sys_unlinkat
     cmp rax, LINUX_SYS_RENAMEAT2
     je .sys_renameat2
     cmp rax, LINUX_SYS_LINKAT
@@ -10588,12 +10586,8 @@ kernel_user_exit_handler:
     je .sys_rename
     cmp rax, LINUX_SYS_MKDIR
     je .sys_mkdir
-    cmp rax, LINUX_SYS_RMDIR
-    je .sys_rmdir
     cmp rax, LINUX_SYS_LINK
     je .sys_link
-    cmp rax, LINUX_SYS_UNLINK
-    je .sys_unlink
     cmp rax, LINUX_SYS_CHMOD
     je .sys_chmod
     cmp rax, LINUX_SYS_CHOWN
@@ -13617,71 +13611,6 @@ kernel_user_exit_handler:
     js .sys_open_error
     jmp .sys_ret_zero
 
-.sys_unlinkat:
-    test dword [rbx + IRQ_FRAME_RDX_OFFSET], ~0x200
-    jnz .sys_dup_einval
-    mov r12d, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov r15, [rbx + IRQ_FRAME_RSI_OFFSET]
-    test dword [rbx + IRQ_FRAME_RDX_OFFSET], 0x200
-    jnz .sys_rmdir_common
-    jmp .sys_unlink_common
-.sys_rmdir:
-    mov r12d, LINUX_AT_FDCWD
-    mov r15, [rbx + IRQ_FRAME_RDI_OFFSET]
-.sys_rmdir_common:
-    ; Resolve parent first, trimming trailing slashes but never following
-    ; the final name (even if it is a symlink with a trailing slash).
-    mov rdi, r15
-    mov esi, r12d
-    mov edx, 7
-    call ext4_root_path_lookup
-    test edx, edx
-    jz .sys_rmdir_parent
-    cmp edx, 1
-    je .sys_ret_eio
-    cmp rax, -LINUX_EEXIST
-    jne .sys_open_error
-    mov rax, -LINUX_EBUSY
-    jmp .sys_open_error
-.sys_rmdir_parent:
-    mov rdi, rax
-    call ext4_snapshot_rmdir
-    jmp .sys_open_error
-.sys_unlink:
-    mov r12d, LINUX_AT_FDCWD
-    mov r15, [rbx + IRQ_FRAME_RDI_OFFSET]
-.sys_unlink_common:
-    ; Resolve without following the final symlink; reject directory removal.
-    mov rdi, r15
-    mov esi, r12d
-    xor edx, edx
-    call ext4_root_path_lookup
-    test edx, edx
-    jz .sys_unlink_node
-    cmp edx, 1
-    je .sys_ret_eio
-    jmp .sys_open_error
-.sys_unlink_node:
-    mov r13, rax
-    cmp dword [r13 + EXT4_NODE.kind], 2
-    je .sys_read_isdir
-    ; Resolve the actual parent and basename, not the inode's canonical
-    ; entry: multiple hard links can name the same pinned regular-file row.
-    mov rdi, r15
-    mov esi, r12d
-    mov edx, 3
-    call ext4_root_path_lookup
-    test edx, edx
-    jz .sys_unlink_parent
-    cmp edx, 1
-    je .sys_ret_eio
-    jmp .sys_open_error
-.sys_unlink_parent:
-    mov rdi, rax
-    mov rsi, r13
-    xor edx, edx
-    call ext4_snapshot_unlink
-    jmp .sys_open_error
 .sys_rename:
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
     mov esi, LINUX_AT_FDCWD
