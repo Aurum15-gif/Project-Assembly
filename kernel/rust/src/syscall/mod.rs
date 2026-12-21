@@ -3,6 +3,7 @@
 pub mod fd_table;
 pub mod process_reset;
 pub mod task_identity;
+pub mod robust_list;
 pub mod set_tid_address;
 pub mod time;
 pub mod itimer;
