@@ -62,7 +62,7 @@ fn validate_header(address: u64, operation: CapabilityOperation) -> Result<(), i
 
 #[inline]
 const fn combine_words(low: u32, high: u32) -> u64 {
-    u64::from(low) | (u64::from(high) << 32)
+    low as u64 | ((high as u64) << 32)
 }
 
 #[inline]
