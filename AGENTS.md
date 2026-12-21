@@ -40,8 +40,9 @@ Read this file at the start of every task. Follow the owner's decisions in
 
 ## Working autonomously
 
-- After a PR passes all required checks and auto-merges, confirm `main` has
-  updated, branch from it and start the next item.
+- After a PR passes all required checks, leave it ready for owner review.
+  When the owner merges it, confirm `main` has updated, branch from it and
+  start the next item.
 - For a bounded request, such as fixing one bug or speeding up CI, finish
   that scope and do not expand into unrelated work.
 - Choose what to build next and in what order yourself, from `STATUS.md`.
@@ -230,10 +231,9 @@ Read this file at the start of every task. Follow the owner's decisions in
 - Fill in the PR template. Describe the behavior change, tests actually run,
   and any validation limitations. Title PRs with a plain description of
   the change (for example, `Port paging_commit to Rust`).
-- Do not merge PRs yourself. The repository's Auto-merge workflow
-  squash-merges a ready, non-draft PR only when the Native build and UEFI boot
-  validation check passes on the exact PR head. Do not ask the owner whether
-  to merge.
+- Do not merge PRs yourself. No automatic PR-merge workflow is installed.
+  Leave ready, non-draft PRs for the repository owner to review and merge after
+  the Native build and UEFI boot validation check passes on the exact PR head.
 - **Never stop working or end your turn because CI is running.** A pending
   check is never a reason to wait, idle, or hand control back to the owner.
   CI takes many minutes; keep doing real work the whole time.
