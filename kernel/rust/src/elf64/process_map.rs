@@ -12,6 +12,10 @@ use crate::mm::{
     records::*, root_set_validate::INACTIVE, space_ledger::MAP_FLAG_VALID, space_ops::MapRequest,
     walk::ERROR_NOT_PRESENT,
 };
+use crate::mm::direct_map_install::{
+    InstallInfo as DirectMapInstallInfo, INFO_BUILT_INACTIVE as DIRECT_MAP_INSTALL_INFO_BUILT_INACTIVE,
+    INFO_VALID as DIRECT_MAP_INSTALL_INFO_VALID,
+};
 use crate::paging_flags::{PAGING_MAP_FLAG_NX, PAGING_MAP_FLAG_USER, PAGING_MAP_FLAG_WRITE};
 
 #[cfg(target_os = "none")]
@@ -295,6 +299,74 @@ fn retained(
         && space.pcid == 0 && space.mapping_count != 0 && space.generation != 0
         && context.target_paging_info == target && context.active_paging_info == active
         && root_generation != 0
+}
+
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct KernelMapBuildInfo {
+    flags: u32,
+    last_error: u32,
+    root_physical: u64,
+    direct_error: u32,
+    boot_error: u32,
+    sealed_generation: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct KernelMapBootInstallInfo {
+    flags: u32,
+    last_error: u32,
+    root_physical: u64,
+    expected_pages: u64,
+    committed_pages: u64,
+    committed_bytes: u64,
+    estimated_table_pages: u64,
+    failed_physical: u64,
+    current_range: u32,
+    plan_error: u32,
+    allocator_generation: u64,
+}
+
+const KERNEL_MAP_BUILD_READY_FLAGS: u32 =
+    (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3) | (1 << 6);
+const KERNEL_MAP_BOOT_INSTALL_READY_FLAGS: u32 = (1 << 0) | (1 << 3);
+
+const _: () = {
+    assert!(core::mem::size_of::<KernelMapBuildInfo>() == 32);
+    assert!(core::mem::size_of::<KernelMapBootInstallInfo>() == 72);
+};
+
+fn kernel_mapping_installations_complete(
+    root_physical: u64,
+    previous_mapping_count: u32,
+    previous_generation: u64,
+    build: &KernelMapBuildInfo,
+    direct: &DirectMapInstallInfo,
+    boot: &KernelMapBootInstallInfo,
+    space: &PagingSpaceInfo,
+) -> bool {
+    build.flags == KERNEL_MAP_BUILD_READY_FLAGS
+        && build.last_error == 0
+        && build.root_physical == root_physical
+        && direct.flags == (DIRECT_MAP_INSTALL_INFO_VALID | DIRECT_MAP_INSTALL_INFO_BUILT_INACTIVE)
+        && direct.last_error == 0
+        && direct.reserved == 0
+        && direct.root_physical == root_physical
+        && direct.expected_4k_leaves == direct.committed_4k_leaves
+        && direct.expected_2m_leaves == direct.committed_2m_leaves
+        && boot.flags == KERNEL_MAP_BOOT_INSTALL_READY_FLAGS
+        && boot.last_error == 0
+        && boot.plan_error == 0
+        && boot.root_physical == root_physical
+        && boot.expected_pages == boot.committed_pages
+        && boot.committed_bytes != 0
+        && space.flags == (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED)
+        && space.pcid == 0
+        && space.root_physical == root_physical
+        && space.mapping_count > previous_mapping_count
+        && space.generation > previous_generation
 }
 
 fn publication_flags(state: &ProcessState) -> Result<u32, u32> {
