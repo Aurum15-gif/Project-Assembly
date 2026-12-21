@@ -110,6 +110,8 @@ EXTERN kernel_user_ioprio_syscall
 EXTERN kernel_user_sched_rr_interval_validate
 EXTERN kernel_user_task_identity_read
 EXTERN kernel_user_time_read
+EXTERN kernel_user_utsname_write
+EXTERN kernel_user_utsname_set
 EXTERN kernel_user_clock_gettime
 EXTERN kernel_user_clock_getres
 EXTERN kernel_user_gettimeofday
@@ -11273,7 +11275,7 @@ kernel_user_exit_handler:
     jmp .sys_ret_zero
 
 .sys_uname:
-    ; M232: uname(buf) fills a struct utsname inside one writable PT_LOAD.
+    ; Copy the fixed six-field utsname record after validating the user buffer.
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
     mov esi, LINUX_UTSNAME_SIZE
     call kernel_user_range_writable
@@ -11283,38 +11285,21 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 .sys_uname_ok:
-    call .sys_utsname_init
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    lea rsi, [rel kernel_user_utsname]
-    mov ecx, LINUX_UTSNAME_SIZE
-    cld
-    rep movsb
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], 0
+    call kernel_user_utsname_write
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
 
-.sys_utsname_init:
-    ; M314: the live utsname starts as a copy of the template.
-    cmp byte [rel kernel_user_utsname_set], 0
-    jne .sys_utsname_init_done
-    lea rdi, [rel kernel_user_utsname]
-    lea rsi, [rel kernel_utsname_template]
-    mov ecx, LINUX_UTSNAME_SIZE
-    cld
-    rep movsb
-    mov byte [rel kernel_user_utsname_set], 1
-.sys_utsname_init_done:
-    ret
-
 .sys_sethostname:
-    ; M314: sethostname(name, len) replaces utsname.nodename.
-    mov r12d, LINUX_UTSNAME_FIELD
+    ; Replace the nodename field.
+    mov r12d, 1
     jmp .sys_setutsfield
 .sys_setdomainname:
-    ; M314: setdomainname(name, len) replaces utsname.domainname.
-    mov r12d, 5 * LINUX_UTSNAME_FIELD
+    ; Replace the domainname field.
+    mov r12d, 5
 .sys_setutsfield:
-    ; Needs CAP_SYS_ADMIN; len above 64 is -EINVAL; unreadable is -EFAULT.
+    ; Needs CAP_SYS_ADMIN; names longer than 64 are -EINVAL; unreadable is -EFAULT.
     call kernel_user_caps_load
     bt rax, LINUX_CAP_SYS_ADMIN
     jnc .sys_getrlimit_eperm
@@ -11326,19 +11311,13 @@ kernel_user_exit_handler:
     call kernel_user_range_readable
     test eax, eax
     jz .sys_misc_efault
-    call .sys_utsname_init
-    lea rdi, [rel kernel_user_utsname]
-    add rdi, r12
-    push rdi
-    xor eax, eax
-    mov ecx, LINUX_UTSNAME_FIELD
-    cld
-    rep stosb
-    pop rdi
+    mov rdi, r12
     mov rsi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rcx, r13
-    rep movsb
-    jmp .sys_ret_zero
+    mov rdx, r13
+    call kernel_user_utsname_set
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
 
 .sys_mknod:
     ; M325: mknod(path, mode, dev) / mknodat(dirfd, path, mode, dev). The
@@ -18680,24 +18659,6 @@ kernel_user_termios_default:
     db 0x3, 0x1c, 0x7f, 0x15, 0x4, 0x0, 0x1, 0x0, 0x11, 0x13, 0x1a, 0x0, 0x12, 0xf, 0x17, 0x16, 0x0, 0x0, 0x0
     align 8, db 0
 kernel_user_comm_default: db "init", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
-%macro UTSNAME_FIELD 1
-%%start:
-    db %1
-    times (LINUX_UTSNAME_FIELD - ($ - %%start)) db 0
-%endmacro
-; M232 struct utsname: sysname, nodename, release, version, machine, domainname.
-kernel_utsname_template:
-    UTSNAME_FIELD 'Linux'
-    UTSNAME_FIELD 'project-assembly'
-    UTSNAME_FIELD '6.1.0-project-assembly'
-    UTSNAME_FIELD '#1 Project Assembly'
-    UTSNAME_FIELD 'x86_64'
-    UTSNAME_FIELD '(none)'
-kernel_utsname_template_end:
-%if (kernel_utsname_template_end - kernel_utsname_template) != LINUX_UTSNAME_SIZE
-    %error "struct utsname template size changed"
-%endif
-
 serial_kernel_start:
     db 'Project Assembly: kernel entry reached', 13, 10, 0
 kernel_load_base_diagnostic:
@@ -19237,7 +19198,6 @@ kernel_user_winsize: resq 1
 kernel_user_timezone: resq 1
 kernel_user_termios_set: resb 1
 kernel_user_winsize_set: resb 1
-kernel_user_utsname_set: resb 1
 kernel_user_cad_enabled: resb 1
 global kernel_user_snapshot_dirty
 kernel_user_snapshot_dirty:
@@ -19246,7 +19206,6 @@ ext4_writeback_failed:
     resb 1
 alignb 8
 kernel_user_termios: resb LINUX_TERMIOS_SIZE
-kernel_user_utsname: resb LINUX_UTSNAME_SIZE
 ; M470: the running process's address-space layout, set before it is entered.
 alignb 8
 kernel_user_heap_base: resq 1
