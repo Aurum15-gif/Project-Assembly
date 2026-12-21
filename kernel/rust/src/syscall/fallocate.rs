@@ -15,6 +15,7 @@ const NODE_KIND_OFFSET: u64 = 56;
 const NODE_SIZE_OFFSET: u64 = 20;
 const NODE_KIND_REGULAR: u32 = 1;
 const O_ACCMODE: u32 = 3;
+const REGULAR_FD_BASE: usize = 4;
 
 #[cfg(not(test))]
 unsafe extern "C" {
@@ -67,7 +68,7 @@ fn descriptor_index(state: u32) -> Result<usize, i64> {
         return Err(ERRNO_ENODEV);
     }
     let index = (kind & fd_table::FD_PIPE_INDEX_MASK) as usize;
-    if index >= fd_table::EXT4_FD_COUNT {
+    if index < REGULAR_FD_BASE || index >= fd_table::EXT4_FD_COUNT {
         return Err(ERRNO_EBADF);
     }
     Ok(index)
@@ -90,6 +91,12 @@ fn request_end(mode: u32, offset: u64, length: u64) -> Result<u64, i64> {
 }
 
 const ERRNO_EFBIG: i64 = -27;
+
+
+#[inline]
+const fn writable_open_flags(flags: u32) -> bool {
+    matches!(flags & O_ACCMODE, 1 | 2)
+}
 
 /// Fallocate extends but never shrinks the logical file length.
 #[inline]
@@ -160,7 +167,7 @@ fn fallocate_file(fd: u64, mode: u64, offset: u64, length: u64) -> i64 {
     };
     // SAFETY: the flags word is within this validated descriptor row.
     let flags = unsafe { read_u32(flags_address) };
-    if flags & O_ACCMODE == 0 || flags & O_ACCMODE == O_ACCMODE {
+    if !writable_open_flags(flags) {
         return ERRNO_EBADF;
     }
     let Some(node_address) = record.checked_add(24) else {
@@ -253,6 +260,22 @@ mod tests {
             pipe_descriptor_error(fd_table::FD_EXT4_READ | 6),
             Ok(6)
         );
+    }
+
+
+    #[test]
+    fn regular_file_rows_exclude_the_directory_description_slots() {
+        assert_eq!(descriptor_index(fd_table::FD_EXT4_READ | 3), Err(ERRNO_EBADF));
+        assert_eq!(descriptor_index(fd_table::FD_EXT4_READ | 4), Ok(4));
+        assert_eq!(descriptor_index(fd_table::FD_EXT4_READ | 7), Ok(7));
+    }
+
+    #[test]
+    fn fallocate_requires_a_writable_open_description() {
+        assert!(!writable_open_flags(0));
+        assert!(writable_open_flags(1));
+        assert!(writable_open_flags(2));
+        assert!(!writable_open_flags(3));
     }
 
     #[test]
