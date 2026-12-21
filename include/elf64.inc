@@ -475,7 +475,6 @@ endstruc
 %define LINUX_SYS_BRK          12
 %define LINUX_EPERM            1
 %define LINUX_EACCES          13
-%define LINUX_EIO              5
 %define LINUX_EROFS            30
 %define LINUX_EXDEV 18
 %define LINUX_EINVAL           22
@@ -486,7 +485,6 @@ endstruc
 %define LINUX_NAME_MAX         255
 %define LINUX_EBUSY            16
 %define LINUX_ENOTEMPTY        39
-%define LINUX_ENOSPC           28
 %define LINUX_EMLINK           31
 %define LINUX_MSR_FS_BASE      0xC0000100
 %define FIXTURE_MIN_EPOCH_SECONDS 1700000000 ; 2023-11-14, sanity floor only
@@ -650,7 +648,6 @@ endstruc
 %define LINUX_SEEK_END         2
 %define LINUX_ESPIPE           29
 %define LINUX_ENODEV           19
-%define LINUX_EOPNOTSUPP       95
 %define LINUX_ERANGE           34
 %define LINUX_RLIM_NLIMITS     16
 %define LINUX_RLIMIT_STACK     3

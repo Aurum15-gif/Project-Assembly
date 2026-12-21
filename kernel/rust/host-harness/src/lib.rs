@@ -319,6 +319,11 @@ pub mod ext4_directory;
 #[path = "../../src/elf64/process_map/state.rs"]
 pub mod process_map;
 mod ext4_roots;
+mod ext4_disk;
+#[path = "../../src/fs/ext4_checksum.rs"]
+pub mod ext4_checksum;
+#[path = "../../src/fs/ext4_writeback/mod.rs"]
+pub mod ext4_writeback;
 #[path = "../../src/fs/ext4_stream.rs"]
 pub mod ext4_stream;
 #[path = "../../src/fs/ext4_user.rs"]
@@ -394,6 +399,12 @@ pub static mut ext4_test_cached_extent: [u8; 4096] = [0; 4096];
 
 #[no_mangle]
 pub unsafe extern "sysv64" fn ext4_cached_read_block(page: *mut u8, block: u64) -> i32 {
+    // SAFETY: tests that supply an image read every block from it.
+    unsafe {
+        if ext4_disk::ext4_host_disk != 0 && !page.is_null() {
+            return ext4_disk::ext4_device_read(page, block, 0) as i32;
+        }
+    }
     if block != 20 || page.is_null() {
         return 1;
     }

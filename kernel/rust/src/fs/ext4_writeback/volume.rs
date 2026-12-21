@@ -1,0 +1,132 @@
+//! Block access and geometry of the mounted filesystem.
+
+use super::{inode::Inode, intact, Refusal, Result};
+use super::super::ext4_checksum;
+use super::super::ext4_extents::{map_extent_block, read_inode_record, InodeReader, ReadFn, MAP_HOLE};
+use super::super::ext4_rows::kernel_symbol_pointer;
+
+const CHECKSUM_CRC32C: u8 = 1;
+const RO_COMPAT_METADATA_CSUM: u32 = 0x400;
+
+extern "sysv64" {
+    static mut ext4_inode_reader: InodeReader;
+    static mut ext4_gdt_block: [u8; 4096];
+    static mut ext4_checksum_type: u8;
+    fn ext4_cached_read_block(page: *mut u8, block: u64) -> i32;
+    /// The mapped controller registers, or zero without a usable device.
+    fn ext4_device_registers() -> u64;
+    fn ext4_device_read(page: *mut u8, block: u64, registers: u64) -> u32;
+    /// Write one block durably and compare it with a fresh read.
+    fn ext4_device_write_verified(page: *const u8, block: u64, registers: u64) -> u32;
+}
+
+/// One aligned transfer page.
+#[repr(C, align(4096))]
+pub(super) struct Page(pub(super) [u8; 4096]);
+
+impl Page {
+    pub(super) const ZERO: Self = Self([0; 4096]);
+}
+
+pub(super) struct Volume {
+    registers: u64,
+    pub(super) block_count: u64,
+    pub(super) block_size: u32,
+    pub(super) inode_size: u32,
+    pub(super) inodes_per_group: u32,
+    pub(super) descriptor_size: u32,
+    pub(super) seed: u32,
+}
+
+fn cached_reader() -> ReadFn {
+    #[cfg(target_os = "none")]
+    {
+        let reader: ReadFn;
+        // SAFETY: LEA forms the address of a function with exactly this ABI,
+        // without a load from a GOT the flat image does not have.
+        unsafe {
+            core::arch::asm!("lea {}, [rip + {}]", out(reg) reader, sym ext4_cached_read_block,
+                options(nomem, nostack, preserves_flags));
+        }
+        reader
+    }
+    #[cfg(not(target_os = "none"))]
+    { ext4_cached_read_block }
+}
+
+impl Volume {
+    pub(super) fn open() -> Result<Self> {
+        // SAFETY: this only reads the published device record.
+        let registers = unsafe { ext4_device_registers() };
+        intact(registers != 0)?;
+        let reader = kernel_symbol_pointer!(ext4_inode_reader, *const InodeReader);
+        // SAFETY: the mount filled this resident record.
+        let reader = unsafe { reader.read() };
+        intact(matches!(reader.block_size, 1024 | 2048 | 4096))?;
+        Ok(Self {
+            registers,
+            block_count: reader.block_count,
+            block_size: reader.block_size,
+            inode_size: reader.inode_size,
+            inodes_per_group: reader.inodes_per_group,
+            descriptor_size: reader.desc_size,
+            seed: ext4_checksum::filesystem_seed(),
+        })
+    }
+
+    /// Whether metadata carries the CRC32C checksums this writer updates.
+    pub(super) fn checksummed(&self, features: u32) -> bool {
+        let kind = kernel_symbol_pointer!(ext4_checksum_type, *const u8);
+        // SAFETY: a resident byte set by the mount.
+        features & RO_COMPAT_METADATA_CSUM != 0 && unsafe { kind.read() } == CHECKSUM_CRC32C
+    }
+
+    pub(super) fn read(&self, block: u64, page: &mut Page) -> Result<()> {
+        // SAFETY: the page is an exclusive, aligned transfer buffer.
+        intact(unsafe { ext4_device_read(page.0.as_mut_ptr(), block, self.registers) } == 0)
+    }
+
+    pub(super) fn write(&self, block: u64, page: &Page) -> Result<()> {
+        // SAFETY: the page is aligned and stays unchanged during the call.
+        intact(unsafe { ext4_device_write_verified(page.0.as_ptr(), block, self.registers) } == 0)
+    }
+
+    /// A block that can hold extent metadata or data.
+    pub(super) fn allocatable(&self, block: u64) -> bool {
+        block >= 2 && block < self.block_count
+    }
+
+    /// The physical block of `logical`, or `None` for a hole.
+    pub(super) fn map(&self, inode: &Inode, logical: u32) -> Result<Option<u64>> {
+        // SAFETY: the serialized writer owns the extent scratch page, and the
+        // cached reader follows the callback contract with these registers.
+        let mapped = unsafe {
+            map_extent_block(&inode.bytes, u64::from(logical), self.block_count, self.block_size,
+                             Some(cached_reader()), self.registers)
+        };
+        match mapped {
+            MAP_HOLE => Ok(None),
+            block => u64::try_from(block).map(Some).map_err(|_| Refusal::Damaged),
+        }
+    }
+
+    /// Read an inode and leave its whole table block in `page`.
+    pub(super) fn load_inode(&self, number: u32, page: &mut Page) -> Result<Inode> {
+        let reader = kernel_symbol_pointer!(ext4_inode_reader, *mut InodeReader);
+        let descriptors = kernel_symbol_pointer!(ext4_gdt_block, *mut u8);
+        // SAFETY: the serialized writer owns the reader and its descriptor
+        // page. Both transfer pages are aligned and distinct.
+        let (offset, block) = unsafe {
+            let offset = read_inode_record(number, &mut *reader, Some(cached_reader()), descriptors,
+                                           page.0.as_mut_ptr(), self.registers);
+            (offset, (*reader).disk_block)
+        };
+        let offset = offset.ok_or(Refusal::Damaged)?;
+        let length = super::inode::BYTES.min(self.inode_size as usize);
+        let record = page.0.get(offset..).and_then(|rest| rest.get(..length))
+            .ok_or(Refusal::Damaged)?;
+        let mut inode = Inode { bytes: [0; super::inode::BYTES], block, offset };
+        inode.bytes.get_mut(..length).ok_or(Refusal::Damaged)?.copy_from_slice(record);
+        Ok(inode)
+    }
+}

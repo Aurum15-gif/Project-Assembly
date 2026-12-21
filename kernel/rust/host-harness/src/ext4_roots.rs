@@ -36,23 +36,6 @@ pub unsafe extern "sysv64" fn paging_root_set_switch_active_root(
 }
 
 #[no_mangle]
-pub static mut ext4_host_sync_result: i64 = 0;
-/// Calls to the snapshot writer, and the root switches seen by the last one.
-#[no_mangle]
-pub static mut ext4_host_sync_calls: [u32; 2] = [0; 2];
-
-/// The snapshot writer needs the NVMe device, so host tests supply its result.
-#[no_mangle]
-pub extern "sysv64" fn ext4_snapshot_sync() -> i64 {
-    // SAFETY: host tests own these records and run one call at a time.
-    unsafe {
-        let calls = &mut *core::ptr::addr_of_mut!(ext4_host_sync_calls);
-        *calls = [calls[0].wrapping_add(1), ext4_host_switch_count];
-        ext4_host_sync_result
-    }
-}
-
-#[no_mangle]
 pub extern "sysv64" fn kernel_halt() -> ! {
     // SAFETY: terminate the host process on an unexpected fatal transition.
     unsafe { core::arch::asm!("ud2", options(noreturn, nostack)) }

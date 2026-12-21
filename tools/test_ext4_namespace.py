@@ -2714,22 +2714,24 @@ class SnapshotEntrySyscallTests(SnapshotPathFixture):
 
     def test_sync_switches_roots_only_for_eligible_data(self):
         self.open_child()
-        calls = self.record(c.c_uint32 * 2, "ext4_host_sync_calls")
-        result = self.record(c.c_int64, "ext4_host_sync_result")
+        # Without a device, an eligible snapshot fails after the root switch.
+        self.record(c.c_uint64, "ext4_host_disk")
+        seen = self.record(c.c_uint32 * 2, "ext4_host_disk_switches")
         for state, failed, status in ((0, 0, 0), (1, 0, -95), (2, 1, -5)):
-            self.state.value, self.failed.value, result.value = state, failed, status
+            self.state.value, self.failed.value = state, failed
             self.assertEqual(self.syscall(self.SYNC), status)
-        self.assertEqual(list(calls), [3, 0])
+        self.assertEqual(list(seen), [0, 0])
         self.assert_root_pairs(0)
-        self.failed.value = 0
         for pairs, args in enumerate(((self.SYNC,), (self.FSYNC, 3), (self.FDATASYNC, 4),
                                       (self.SYNCFS, 1)), 1):
+            self.failed.value = 0
             self.assertEqual(self.syscall(*args), -5)
-            self.assertEqual(list(calls), [3 + pairs, 2 * pairs - 1])
+            self.assertEqual((self.failed.value, self.state.value), (1, 2))
+            self.assertEqual(list(seen), [pairs, 2 * pairs - 1])
             self.assert_root_pairs(pairs)
         for error, *args in ((-22, self.FSYNC, 1), (-9, self.FDATASYNC, 9), (-9, self.SYNCFS, 9)):
             self.assertEqual(self.syscall(*args), error)
-        self.assertEqual(calls[0], 7)
+        self.assertEqual(seen[0], 4)
 
 
 class SnapshotAttributeSyscallTests(SnapshotPathFixture):

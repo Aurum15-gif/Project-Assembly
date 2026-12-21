@@ -339,7 +339,8 @@ Rust creates files, directories and symlinks and handles link, rename, unlink,
 rmdir and their *at forms. Space for the parent and the new inode is reserved
 before a name is published. The sync family checks its descriptor in Rust and
 enters the kernel root only for data that can be written; the ext4 writeback
-code itself is still NASM.
+code is Rust too. Its host tests write the snapshot into real filesystem images,
+including growing and shrinking extent trees, and check them with e2fsck.
 Calls whose facility does not exist yet, such as sockets, epoll, inotify,
 System V IPC, extended attributes, kernel modules and new tasks, check
 privileges, flags, user memory and descriptors before returning their errno.

@@ -77,13 +77,19 @@ pub fn group_zero(seed: u32, bytes: &[u8; GROUP_BYTES]) -> u32 {
 pub static ext4_checksum_seed: AtomicU32 = AtomicU32::new(0);
 
 pub fn filesystem_seed() -> u32 {
-    let ptr: *const AtomicU32;
-    // SAFETY: RIP-relative address of the resident aligned seed word.
-    unsafe {
-        core::arch::asm!("lea {}, [rip + {}]", out(reg) ptr, sym ext4_checksum_seed,
-            options(nostack, nomem, preserves_flags));
-        (*ptr).load(Ordering::Relaxed)
-    }
+    #[cfg(target_os = "none")]
+    let seed = {
+        let ptr: *const AtomicU32;
+        // SAFETY: RIP-relative address of the resident aligned seed word.
+        unsafe {
+            core::arch::asm!("lea {}, [rip + {}]", out(reg) ptr, sym ext4_checksum_seed,
+                options(nostack, nomem, preserves_flags));
+            &*ptr
+        }
+    };
+    #[cfg(not(target_os = "none"))]
+    let seed = &ext4_checksum_seed;
+    seed.load(Ordering::Relaxed)
 }
 
 /// # Safety
@@ -110,23 +116,6 @@ unsafe extern "sysv64" fn crc_entry(bytes: *const u8, len: u32, initial: u32) ->
     }
     // SAFETY: the caller supplies len bytes in a validated metadata buffer.
     crc32c(initial, unsafe { core::slice::from_raw_parts(bytes, len as usize) })
-}
-
-/// # Safety
-/// The caller has validated a readable 256-byte inode with extra_isize
-/// large enough for both checksum halves.
-#[no_mangle]
-pub unsafe extern "sysv64" fn ext4_inode_checksum(ptr: *const [u8; INODE_BYTES], number: u32) -> u32 {
-    // SAFETY: the validated inode remains readable throughout the call.
-    inode(filesystem_seed(), number, unsafe { &*ptr })
-}
-
-/// # Safety
-/// The caller supplies the validated 64-byte group zero descriptor.
-#[no_mangle]
-pub unsafe extern "sysv64" fn ext4_group0_checksum(ptr: *const [u8; GROUP_BYTES]) -> u32 {
-    // SAFETY: the validated descriptor remains readable throughout the call.
-    group_zero(filesystem_seed(), unsafe { &*ptr })
 }
 
 #[cfg(test)]

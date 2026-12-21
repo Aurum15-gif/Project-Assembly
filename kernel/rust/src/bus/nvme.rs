@@ -133,6 +133,6 @@ pub fn block_range(block: u64, count: u64, shift: u32, sectors: u32) -> Option<(
  * The writeback path must not publish ext4 metadata until every byte of the
  * FUA-written page has been read back unchanged.
  */
-fn metadata_page_matches(expected: &[u8; 4096], actual: &[u8; 4096]) -> bool {
+fn metadata_page_matches(expected: &[u8], actual: &[u8]) -> bool {
     expected == actual
 }
