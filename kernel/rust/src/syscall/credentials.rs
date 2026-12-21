@@ -16,6 +16,41 @@ const ERRNO_EPERM: i64 = -1;
 const ERRNO_EINVAL: i64 = -22;
 const ALL_CAPABILITIES: u64 = (0x1ffu64 << 32) | 0xffff_ffff;
 
+use super::IrqFrame;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CredentialCall {
+    SingleId,
+    IdPair,
+    IdTriplet,
+    FilesystemId,
+}
+
+#[inline]
+fn credential_call(operation: u64) -> Option<CredentialCall> {
+    match operation {
+        SYS_SETUID | SYS_SETGID => Some(CredentialCall::SingleId),
+        SYS_SETREUID | SYS_SETREGID => Some(CredentialCall::IdPair),
+        SYS_SETRESUID | SYS_SETRESGID => Some(CredentialCall::IdTriplet),
+        SYS_SETFSUID | SYS_SETFSGID => Some(CredentialCall::FilesystemId),
+        _ => None,
+    }
+}
+
+/// Route UID/GID mutation calls to the existing Rust credential transactions.
+#[cfg(not(test))]
+pub fn read_from_frame(frame: &IrqFrame) -> i64 {
+    match credential_call(frame.rax) {
+        Some(CredentialCall::SingleId) => kernel_user_setid(frame.rax, frame.rdi),
+        Some(CredentialCall::IdPair) => kernel_user_setreid(frame.rax, frame.rdi, frame.rsi),
+        Some(CredentialCall::IdTriplet) => {
+            kernel_user_setresid(frame.rax, frame.rdi, frame.rsi, frame.rdx)
+        }
+        Some(CredentialCall::FilesystemId) => kernel_user_setfsid(frame.rax, frame.rdi),
+        None => ERRNO_EINVAL,
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct CapabilityRegisters {
@@ -370,6 +405,23 @@ pub extern "sysv64" fn kernel_user_setid(operation: u64, id: u64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn credential_dispatch_classifies_all_uid_and_gid_update_syscalls() {
+        for (operation, expected) in [
+            (SYS_SETUID, CredentialCall::SingleId),
+            (SYS_SETGID, CredentialCall::SingleId),
+            (SYS_SETREUID, CredentialCall::IdPair),
+            (SYS_SETREGID, CredentialCall::IdPair),
+            (SYS_SETRESUID, CredentialCall::IdTriplet),
+            (SYS_SETRESGID, CredentialCall::IdTriplet),
+            (SYS_SETFSUID, CredentialCall::FilesystemId),
+            (SYS_SETFSGID, CredentialCall::FilesystemId),
+        ] {
+            assert_eq!(credential_call(operation), Some(expected));
+        }
+        assert_eq!(credential_call(u64::MAX), None);
+    }
 
     fn root_state() -> CredentialState {
         CredentialState {
