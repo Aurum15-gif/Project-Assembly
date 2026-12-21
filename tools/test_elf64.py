@@ -12549,6 +12549,88 @@ class RustArchPrctlTests(unittest.TestCase):
         self.assertEqual(self.call_arch_prctl(0x9999, 0, writable=0), -22)
 
 
+class RustPrctlDispatchTests(_RustDispatchCase):
+    def setUp(self):
+        self.reset = self.library.kernel_user_process_reset
+        self.reset.argtypes = []
+        self.reset.restype = None
+        self.reset()
+        self.addCleanup(self.reset)
+
+    def test_names_require_full_records_and_reset(self):
+        source = ctypes.create_string_buffer(b"abcdefghijklmnop", 16)
+        target = ctypes.create_string_buffer(16)
+        src, dst = ctypes.addressof(source), ctypes.addressof(target)
+        _install_user_plan(self, (src, 16, 4), (dst, 16, 2))
+        self.assertEqual(self.syscall(157, 16, dst), 0)
+        self.assertEqual(target.raw, b"init" + bytes(12))
+        self.assertEqual(self.syscall(157, 15, src), 0)
+        self.assertEqual(self.syscall(157, 15, src + 1), -14)
+        self.assertEqual(self.syscall(157, 15, dst), -14)
+        self.assertEqual(self.syscall(157, 16, src), -14)
+        self.assertEqual(self.syscall(157, 16, dst + 1), -14)
+        self.assertEqual(target.raw, b"init" + bytes(12))
+        self.assertEqual(self.syscall(157, 16, dst), 0)
+        self.assertEqual(target.raw, b"abcdefghijklmno\0")
+        self.reset()
+        self.assertEqual(self.syscall(157, 16, dst), 0)
+        self.assertEqual(target.raw, b"init" + bytes(12))
+
+    def test_unaligned_integer_outputs_are_checked_before_storing(self):
+        word = ctypes.create_string_buffer(b"abcdef", 6)
+        addr = ctypes.addressof(word) + 1
+        _install_user_plan(self, (addr, 4, 2))
+        self.assertEqual(self.syscall(157, 1, 64), 0)
+        self.assertEqual(self.syscall(157, 1, 65), -22)
+        self.assertEqual(self.syscall(157, 2, addr + 1), -14)
+        self.assertEqual(word.raw, b"abcdef")
+        self.assertEqual(self.syscall(157, 2, addr), 0)
+        self.assertEqual(word.raw, b"a@" + bytes(3) + b"f")
+        self.assertEqual(self.syscall(157, 36, 1 << 40), 0)
+        self.assertEqual(self.syscall(157, 37, 0), -14)
+        self.assertEqual(self.syscall(157, 37, addr), 0)
+        self.assertEqual(word.raw, b"a\x01" + bytes(3) + b"f")
+
+    def test_option_bounds_defaults_and_shared_keepcaps(self):
+        keep = ctypes.c_uint8.in_dll(self.library, "kernel_user_keepcaps")
+        self.assertEqual(self.syscall(157, 3), 1)
+        self.assertEqual(self.syscall(157, 4, 0), 0)
+        self.assertEqual(self.syscall(157, 4, 2), -22)
+        self.assertEqual(self.syscall(157, 3), 0)
+        self.assertEqual(self.syscall(157, 8, 1), 0)
+        self.assertEqual(self.syscall(157, 8, 1 << 32), -22)
+        self.assertEqual(self.syscall(157, 7), 1)
+        self.assertEqual(keep.value, 1)
+        self.assertEqual(self.syscall(157, 21), 0)
+        self.assertEqual(self.syscall(157, 23, 40), 1)
+        self.assertEqual(self.syscall(157, 23, 41), -22)
+        self.assertEqual(self.syscall(157, (1 << 32) | 3), -22)
+        self.assertEqual(self.syscall(157, 30), 50000)
+        self.assertEqual(self.syscall(157, 29, 1 << 40), 0)
+        self.assertEqual(self.syscall(157, 30), 1 << 40)
+        self.assertEqual(self.syscall(157, 29, 0), 0)
+        self.assertEqual(self.syscall(157, 30), 50000)
+        self.reset()
+        self.assertEqual(keep.value, 0)
+        self.assertEqual(self.syscall(157, 3), 1)
+
+    def test_required_zero_arguments_and_sticky_no_new_privileges(self):
+        for setter, getter in ((38, 39), (41, 42)):
+            for rest in ((1, 0, 0), (0, 1, 0), (0, 0, 1)):
+                self.assertEqual(self.syscall(157, setter, 1, *rest), -22)
+                self.assertEqual(self.syscall(157, getter, 0, *rest), -22)
+            self.assertEqual(self.syscall(157, getter, 1), -22)
+            self.assertEqual(self.syscall(157, getter), 0)
+            self.assertEqual(self.syscall(157, setter, 1, 0, 0, 0, 42), 0)
+            self.assertEqual(self.syscall(157, getter), 1)
+        self.assertEqual(self.syscall(157, 38, 0), -22)
+        self.assertEqual(self.syscall(157, 39), 1)
+        self.assertEqual(self.syscall(157, 41, 0), 0)
+        self.assertEqual(self.syscall(157, 42), 0)
+        self.reset()
+        self.assertEqual(self.syscall(157, 39), 0)
+
+
 class RustPrctlNameTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

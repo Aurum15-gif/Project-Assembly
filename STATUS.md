@@ -189,7 +189,10 @@ The robust-futex list head registration, current-task PID validation and
 The set_tid_address clear-child-TID pointer storage and current-TID return are
 Rust; thread-exit clearing remains future work.
 
-The `PR_SET_NAME` and `PR_GET_NAME` task-name copy, truncation and default-record handling are Rust; user-range validation remains in syscall entry.
+Rust handles `prctl` name and integer buffers, parent-death signal, dumpability,
+keep-caps, bounding set and seccomp queries, timer slack, subreaper,
+no-new-privileges and transparent huge page flags. Process reset restores the
+initial controls and credential changes read the same keep-caps flag.
 
 The getuid/geteuid/getgid/getegid and getresuid/getresgid reads from the
 six-word process identity table are Rust.

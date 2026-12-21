@@ -1,6 +1,6 @@
 //! Linux PR_SET_NAME and PR_GET_NAME task-name record helpers.
 
-const TASK_COMM_LEN: usize = 16;
+pub(super) const TASK_COMM_LEN: usize = 16;
 const ERRNO_EFAULT: i64 = -14;
 
 /// Copy either the current task name or its initial default to the caller.

@@ -14,6 +14,7 @@ pub const PERSONALITY: u64 = 135;
 pub const SCHED_GET_PRIORITY_MAX: u64 = 146;
 pub const SCHED_GET_PRIORITY_MIN: u64 = 147;
 pub const SCHED_RR_GET_INTERVAL: u64 = 148;
+pub const PRCTL: u64 = 157;
 pub const GETTID: u64 = 186;
 pub const FUTEX: u64 = 202;
 pub const SCHED_SETAFFINITY: u64 = 203;

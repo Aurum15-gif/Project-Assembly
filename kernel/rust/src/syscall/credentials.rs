@@ -189,7 +189,6 @@ fn setid_state(state: &mut CredentialState, is_gid: bool, id: u32) -> i64 {
 extern "C" {
     static mut kernel_user_ids: [u32; 6];
     static mut kernel_user_fsids: [u32; 2];
-    static mut kernel_user_keepcaps: u8;
 }
 
 extern "sysv64" {
@@ -226,7 +225,6 @@ macro_rules! kernel_symbol_pointer {
 unsafe fn load_current_state() -> CredentialState {
     let ids = kernel_symbol_pointer!(kernel_user_ids, *const u32);
     let fsids = kernel_symbol_pointer!(kernel_user_fsids, *const u32);
-    let keepcaps = kernel_symbol_pointer!(kernel_user_keepcaps, *const u8);
     // SAFETY: the serialized one-task syscall path owns these aligned BSS records.
     let identity = unsafe {
         [
@@ -238,7 +236,7 @@ unsafe fn load_current_state() -> CredentialState {
             core::ptr::read_volatile(ids.add(5)),
         ]
     };
-    // SAFETY: these are the kernel-owned filesystem ID and keepcaps records.
+    // SAFETY: these are the two kernel-owned filesystem IDs.
     let filesystem_ids = unsafe {
         [
             core::ptr::read_volatile(fsids),
@@ -246,8 +244,7 @@ unsafe fn load_current_state() -> CredentialState {
         ]
     };
     let capabilities = unsafe { kernel_user_caps_load() };
-    // SAFETY: PR_SET_KEEPCAPS and syscall entry serialize access to this byte.
-    let keep_capabilities = unsafe { core::ptr::read_volatile(keepcaps) != 0 };
+    let keep_capabilities = super::prctl::keep_caps();
 
     CredentialState {
         ids: identity,
