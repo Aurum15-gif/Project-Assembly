@@ -257,11 +257,6 @@ Read this file at the start of every task. Follow the owner's decisions in
 - Use GitHub's native auto-merge; do not install a custom PR-merge workflow.
   Enable squash auto-merge on each ready, non-draft PR and let GitHub enforce
   the required exact-head checks and approvals before merging.
-- **Never stop working or end your turn because CI is running.** A pending
-  check is never a reason to wait, idle, or hand control back to the owner.
-  CI takes many minutes; keep doing real work the whole time.
-- After every push, immediately start the next piece of work. Check the
-  exact-head CI status only between work steps, not in a waiting loop.
 - **Never block on CI.** Do not run sleep/poll loops, foreground waits, or
   any command whose purpose is waiting for a check, merge or workflow run,
   and do not stop to say you are waiting. Either check status once and move
@@ -269,9 +264,6 @@ Read this file at the start of every task. Follow the owner's decisions in
   always other work: the next independent PR, or drafting the next ported
   module and its tests in scratch space.
 - While a PR's checks run:
-  - If the next item does not depend on the pending PR, branch it
-    from `main`, implement it and open its own PR. Several independent PRs
-    may be open at once; that is not stacking.
   - If it depends on the pending PR, write it now on a local branch from the
     pending PR's head (do not push it as a PR targeting that branch), then
     rebase it onto `main` and publish it as soon as the pending PR merges.
