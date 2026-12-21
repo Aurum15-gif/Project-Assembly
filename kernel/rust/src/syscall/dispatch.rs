@@ -118,6 +118,7 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
                 )
             }
         }
+        nr::IOPRIO_GET | nr::IOPRIO_SET => super::ioprio::read_from_frame(frame),
         nr::GETPRIORITY | nr::SETPRIORITY => {
             let packed = priority::kernel_user_priority_syscall(
                 frame.rax, a, b, c as u32, sched_policy_state::current_nice(),

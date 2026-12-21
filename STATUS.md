@@ -284,8 +284,8 @@ open-descriptor validation are Rust; snapshot writeback remains on the existing 
 The umask syscall and shared zero-default mask state are Rust; NASM file
 creation reads the shared Rust symbol and applies the Linux 9-bit permission mask.
 
-The Linux ioprio_get and ioprio_set argument validation and per-task priority
-state are Rust.
+Rust dispatches ioprio_get/ioprio_set to the existing validator using the
+current task's kernel-owned priority word.
 
 The fadvise64 and readahead syscall dispatch, descriptor/type, advice,
 signed-offset and length validation are Rust; supported ext4 hints remain
