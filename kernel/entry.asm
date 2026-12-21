@@ -9244,8 +9244,6 @@ kernel_user_exit_handler:
     je .sys_readlinkat
     cmp rax, LINUX_SYS_FSTAT
     je .sys_fstat
-    cmp rax, LINUX_SYS_READ
-    je .sys_read
     cmp rax, LINUX_SYS_POLL
     je .sys_poll
     cmp rax, LINUX_SYS_FCNTL
@@ -11046,84 +11044,8 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
-.sys_read:
-    ; Linux declares fd as unsigned int; discard the unused upper register bits.
-    ; M247: there is no input device yet, so reading fds 0-2 reports end of
-    ; input (0) after checking the buffer start lies in a writable segment.
-    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_fd_state
-    test eax, eax
-    jz .sys_ret_ebadf
-    and eax, LINUX_FD_TYPE_MASK
-    cmp eax, LINUX_FD_CONSOLE
-    jne .sys_read_pipe
-    cmp qword [rbx + IRQ_FRAME_RDX_OFFSET], 0
-    je .sys_ret_zero
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov esi, 1
-    call kernel_user_range_writable
-    test eax, eax
-    jnz .sys_ret_zero
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_read_pipe:
-    test eax, LINUX_FD_EXT4_READ
-    jnz .sys_read_ext4
-    ; Pipe/eventfd slot indices use the same low bits as the directory marker.
-    test eax, LINUX_FD_EVENTFD
-    jnz .sys_read_eventfd
-    test eax, LINUX_FD_PIPE_READ
-    jnz .sys_read_pipe_read
-    test eax, LINUX_FD_PIPE_WRITE
-    jnz .sys_ret_ebadf
-    test eax, LINUX_FD_EXT4_DIR
-    jnz .sys_read_isdir
-    jmp .sys_ret_ebadf
-.sys_read_pipe_read:
-    mov rdi, rbx
-    call kernel_user_pipe_read_compat
-    xor eax, eax
-    jmp .user_exit_return
-.sys_pipe_eagain:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EAGAIN
-    xor eax, eax
-    jmp .user_exit_return
-.sys_read_isdir:
+.sys_ret_eisdir:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EISDIR
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_read_ext4:
-    mov rdi, rbx
-    call kernel_user_read_ext4_compat
-    mov rax, [rbx + IRQ_FRAME_RAX_OFFSET]
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_read_pipe_data:
-    cmp r14, rax
-    cmova r14, rax
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rsi, r14
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov edx, [r13 + LINUX_PIPE_HEAD_OFFSET]
-    xor ecx, ecx
-.sys_read_pipe_copy:
-    movzx eax, byte [r13 + rdx]
-    mov [rdi + rcx], al
-    inc edx
-    and edx, LINUX_PIPE_CAPACITY - 1
-    inc rcx
-    cmp rcx, r14
-    jb .sys_read_pipe_copy
-    mov [r13 + LINUX_PIPE_HEAD_OFFSET], edx
-    sub [r13 + LINUX_PIPE_COUNT_OFFSET], r14d
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], r14
     xor eax, eax
     jmp .user_exit_return
 
@@ -12026,7 +11948,7 @@ kernel_user_exit_handler:
     test eax, LINUX_FD_EVENTFD | LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
     jnz .sys_positional_io_espipe
     test eax, LINUX_FD_EXT4_DIR
-    jnz .sys_read_isdir
+    jnz .sys_ret_eisdir
     jmp .sys_positional_io_espipe
 .sys_pread64_file:
     mov rdi, rbx
@@ -12095,11 +12017,6 @@ kernel_user_exit_handler:
 .sys_eventfd_common:
     mov rdi, rbx
     call kernel_user_eventfd_compat
-    xor eax, eax
-    jmp .user_exit_return
-.sys_read_eventfd:
-    mov rdi, rbx
-    call kernel_user_eventfd_read_compat
     xor eax, eax
     jmp .user_exit_return
 
