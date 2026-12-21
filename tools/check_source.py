@@ -989,16 +989,17 @@ for _token in ("arch_init_ap_descriptors", "ap_trampoline_validate_local_cache",
 _cache_ready_store = "ptr::write_volatile(ptr::addr_of_mut!((*record).cache_state),AP_TRAMPOLINE_CPU_LOCAL_CACHE_STATE_READY)"
 _arrived_store = "ptr::write_volatile(ptr::addr_of_mut!((*record).state),AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED)"
 _cache_failed_store = "ptr::write_volatile(ptr::addr_of_mut!((*record).cache_state),AP_TRAMPOLINE_CPU_LOCAL_CACHE_STATE_FAILED)"
+_cache_stage_read = "ptr::read_volatile(address_of!(ap_startup_local_cache_stage)"
 if not (AP_ENTRY_KERNEL.index("arch_init_ap_descriptors")
         < AP_ENTRY_KERNEL.index("ap_trampoline_validate_local_cache")
         < AP_ENTRY_KERNEL.index(_cache_ready_store)
         < AP_ENTRY_KERNEL.index("kernel_scheduler_ap_init")
-        < AP_ENTRY_KERNEL.index("_arrived_store"[:0] + _arrived_store)
+        < AP_ENTRY_KERNEL.index(_arrived_store)
         < AP_ENTRY_KERNEL.index('"iretq')):
     raise AssertionError("Rust AP descriptor/cache/scheduler/ARRIVED/IRETQ ordering is invalid")
-if not (AP_ENTRY_KERNEL.index(_cache_failed_store)
-        < AP_ENTRY_KERNEL.index("ap_startup_local_cache_stage")):
-    raise AssertionError("Rust AP cache failure must retain the cache-validator diagnostic")
+if not (AP_ENTRY_KERNEL.index(_cache_stage_read)
+        < AP_ENTRY_KERNEL.index(_cache_failed_store)):
+    raise AssertionError("Rust AP cache failure must publish the validator diagnostic before marking the cache gate failed")
 if "global ap_startup_local_cache_context" not in KERNEL:
     raise AssertionError("AP cache context is not exported for the Rust qualifier")
 if "AP passed local cache qualification and published ARRIVED" not in KERNEL:
