@@ -2,7 +2,7 @@
 
 use super::{
     system_admin,
-    fd_close, clock_entry, fd_cloexec, fd_dup, fd_table, flock, ioctl_readonly, futex, getcpu, wait, getrusage, itimer, memory_control as memory, nr, personality, priority, robust_list, rseq,
+    fd_close, clock_entry, fd_cloexec, fd_dup, fd_table, eventfd, flock, ioctl_readonly, futex, getcpu, wait, getrusage, itimer, memory_control as memory, nr, personality, priority, robust_list, rseq,
     sched_getaffinity, sched_policy_query, sched_policy_state, sched_policy_update, sched_priority_range, sched_rr_interval, sched_setaffinity,
     set_tid_address, task_identity as task, credentials, fadvise, getrandom, groups, reboot, rlimit, sleep, sysinfo, umask, user_ids, utsname, IrqFrame,
 };
@@ -17,6 +17,8 @@ const EXIT: u32 = 2;
 pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
     let (a, b, c) = (frame.rdi, frame.rsi, frame.rdx);
     let result = match frame.rax {
+        #[cfg(not(test))]
+        nr::EVENTFD | nr::EVENTFD2 => eventfd::kernel_user_eventfd(a, b, frame.rax),
         #[cfg(not(test))]
         nr::CHROOT => system_admin::kernel_user_chroot(a),
         #[cfg(not(test))]
