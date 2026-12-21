@@ -44,6 +44,7 @@ pub mod arch_prctl;
 pub mod personality;
 pub mod reboot;
 pub mod close_range;
+pub mod capabilities;
 pub mod credentials;
 pub mod sched_rr_interval;
 pub mod rt_sigpending;

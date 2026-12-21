@@ -576,12 +576,6 @@ endstruc
 %define LINUX_SYS_SYNC         162
 %define LINUX_SYS_SYNCFS       306
 %define LINUX_PERSONALITY_QUERY 0xFFFFFFFF
-%define LINUX_SYS_CAPGET       125
-%define LINUX_CAPABILITY_VERSION_3 0x20080522
-%define LINUX_CAP_LOW_ALL      0xFFFFFFFF
-%define LINUX_CAP_HIGH_ALL     0x000001FF
-%define LINUX_SYS_CAPSET       126
-%define LINUX_CAP_SETPCAP      8
 %define LINUX_TCGETS           0x5401
 %define LINUX_TCSETS           0x5402
 %define LINUX_TCSETSF          0x5404
