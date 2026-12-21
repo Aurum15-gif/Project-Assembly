@@ -990,10 +990,10 @@ _cache_ready_store = "ptr::write_volatile(ptr::addr_of_mut!((*record).cache_stat
 _arrived_store = "ptr::write_volatile(ptr::addr_of_mut!((*record).state),AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED)"
 _cache_failed_store = "ptr::write_volatile(ptr::addr_of_mut!((*record).cache_state),AP_TRAMPOLINE_CPU_LOCAL_CACHE_STATE_FAILED)"
 _cache_stage_read = "ptr::read_volatile(address_of!(ap_startup_local_cache_stage)"
-if not (AP_ENTRY_KERNEL.index("arch_init_ap_descriptors")
-        < AP_ENTRY_KERNEL.index("ap_trampoline_validate_local_cache")
+if not (AP_ENTRY_KERNEL.index("arch_init_ap_descriptors(cpu_local,stack_top)")
+        < AP_ENTRY_KERNEL.index("ap_trampoline_validate_local_cache(context)")
         < AP_ENTRY_KERNEL.index(_cache_ready_store)
-        < AP_ENTRY_KERNEL.index("kernel_scheduler_ap_init")
+        < AP_ENTRY_KERNEL.index("kernel_scheduler_ap_init(cpu_local)")
         < AP_ENTRY_KERNEL.index(_arrived_store)
         < AP_ENTRY_KERNEL.index('"iretq')):
     raise AssertionError("Rust AP descriptor/cache/scheduler/ARRIVED/IRETQ ordering is invalid")
