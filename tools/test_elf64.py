@@ -11192,5 +11192,51 @@ class Ext4NodePermissionRustTests(unittest.TestCase):
         self.permitted_caps.value = 1 << 1
         self.assertEqual(self.check(mismatch, 2, real_ids=True), 0)
 
+class RustTaskIdentityTests(unittest.TestCase):
+    class Identity(ctypes.Structure):
+        _fields_ = [
+            ("pid", ctypes.c_uint32),
+            ("tid", ctypes.c_uint32),
+            ("ppid", ctypes.c_uint32),
+            ("pgid", ctypes.c_uint32),
+            ("sid", ctypes.c_uint32),
+        ]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.read_identity = cls.library.kernel_user_task_identity_read
+        cls.read_identity.argtypes = [
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+            ctypes.POINTER(cls.Identity),
+        ]
+        cls.read_identity.restype = ctypes.c_int64
+
+    def setUp(self):
+        self.identity = self.Identity(41, 42, 7, 41, 41)
+        self.identity_ptr = ctypes.byref(self.identity)
+
+    def test_reads_each_identity_field(self):
+        expected = [(0, 41), (4, 42), (8, 7), (12, 41), (16, 41)]
+        for offset, value in expected:
+            with self.subTest(offset=offset):
+                self.assertEqual(
+                    self.read_identity(999, offset, 0, self.identity_ptr), value
+                )
+
+    def test_pid_validation_matches_linux_getpgid_and_getsid_rules(self):
+        self.assertEqual(self.read_identity(0, 12, 1, self.identity_ptr), 41)
+        self.assertEqual(self.read_identity(41, 16, 1, self.identity_ptr), 41)
+        self.assertEqual(self.read_identity(99, 12, 1, self.identity_ptr), -3)
+
+    def test_rejects_invalid_field_offsets_and_null_records(self):
+        self.assertEqual(self.read_identity(0, 20, 0, self.identity_ptr), -22)
+        self.assertEqual(self.read_identity(0, 0, 0, None), -3)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

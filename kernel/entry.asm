@@ -100,6 +100,7 @@ EXTERN kernel_user_fd_lowest_free
 EXTERN kernel_user_fd_acquire
 EXTERN kernel_user_fd_release
 EXTERN kernel_user_caps_load
+EXTERN kernel_user_task_identity_read
 EXTERN ext4_node_permission
 EXTERN ext4_mutation_permission
 EXTERN time_calibrate_tsc
@@ -14427,26 +14428,13 @@ kernel_user_exit_handler:
 ; ESI selects a DWORD in the current task's identity record. EDX=1 requests
 ; Linux getpgid/getsid PID validation; PID 0 means the current task.
 .sys_task_identity_read:
-.task_identity_base_instruction:
-    lea rdi, [rel kernel_user_init_task_identity]
-    test edx, edx
-    jz .sys_task_identity_load
-    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    test eax, eax
-    jz .sys_task_identity_load
-    cmp eax, [rdi + LINUX_TASK_IDENTITY.pid]
-    jne .sys_task_identity_esrch
-.sys_task_identity_load:
-.task_identity_read_instruction:
-    mov eax, [rdi + rsi]
+    ; EDI=request PID, ESI=identity field offset, EDX=validate PID, RCX=record.
+    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    lea rcx, [rel kernel_user_init_task_identity]
+    call kernel_user_task_identity_read
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
-.sys_task_identity_esrch:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ESRCH
-    xor eax, eax
-    jmp .user_exit_return
-
 .sys_sysinfo:
     ; M253: sysinfo(info): uptime from the calibrated TSC (0 if uncalibrated),
     ; RAM totals from the page allocator in page units, one process.

@@ -1,0 +1,140 @@
+//! Current-task Linux PID, TID, parent, process-group and session identity reads.
+
+pub const PID_OFFSET: u32 = 0;
+pub const TID_OFFSET: u32 = 4;
+pub const PPID_OFFSET: u32 = 8;
+pub const PGID_OFFSET: u32 = 12;
+pub const SID_OFFSET: u32 = 16;
+
+const ERRNO_ESRCH: i64 = -3;
+const ERRNO_EINVAL: i64 = -22;
+
+/// The five-word identity record shared with the syscall entry code.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TaskIdentity {
+    pub pid: u32,
+    pub tid: u32,
+    pub ppid: u32,
+    pub pgid: u32,
+    pub sid: u32,
+}
+
+const _: [(); 20] = [(); core::mem::size_of::<TaskIdentity>()];
+
+/// Read one identity word, optionally requiring the supplied PID to match.
+///
+/// field_offset is one of the byte offsets in TaskIdentity. A zero
+/// requested_pid means the current task, as in Linux getpgid/getsid.
+///
+/// # Safety
+/// record must be null or point to a live, aligned TaskIdentity record that
+/// remains readable for the duration of this call. A null pointer returns ESRCH.
+#[no_mangle]
+pub unsafe extern "sysv64" fn kernel_user_task_identity_read(
+    requested_pid: u32,
+    field_offset: u32,
+    validate_pid: u32,
+    record: *const TaskIdentity,
+) -> i64 {
+    if record.is_null() {
+        return ERRNO_ESRCH;
+    }
+
+    if validate_pid != 0 && requested_pid != 0 {
+        // SAFETY: the syscall entry caller passes the address of the aligned,
+        // kernel-owned kernel_user_init_task_identity record.
+        let current_pid =
+            unsafe { core::ptr::read_volatile(core::ptr::addr_of!((*record).pid)) };
+        if requested_pid != current_pid {
+            return ERRNO_ESRCH;
+        }
+    }
+
+    // SAFETY: the same caller-owned record remains live for the duration of
+    // this call; each selected field is a u32 within the 20-byte ABI record.
+    let value = unsafe {
+        match field_offset {
+            PID_OFFSET => core::ptr::read_volatile(core::ptr::addr_of!((*record).pid)),
+            TID_OFFSET => core::ptr::read_volatile(core::ptr::addr_of!((*record).tid)),
+            PPID_OFFSET => core::ptr::read_volatile(core::ptr::addr_of!((*record).ppid)),
+            PGID_OFFSET => core::ptr::read_volatile(core::ptr::addr_of!((*record).pgid)),
+            SID_OFFSET => core::ptr::read_volatile(core::ptr::addr_of!((*record).sid)),
+            _ => return ERRNO_EINVAL,
+        }
+    };
+    i64::from(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read_identity(
+        requested_pid: u32,
+        field_offset: u32,
+        validate_pid: u32,
+        record: *const TaskIdentity,
+    ) -> i64 {
+        // SAFETY: tests pass a live local record or null; null is handled before dereference.
+        unsafe { kernel_user_task_identity_read(requested_pid, field_offset, validate_pid, record) }
+    }
+
+    fn sample() -> TaskIdentity {
+        TaskIdentity {
+            pid: 41,
+            tid: 42,
+            ppid: 7,
+            pgid: 41,
+            sid: 41,
+        }
+    }
+
+    #[test]
+    fn reads_every_abi_field() {
+        let identity = sample();
+        let record = &identity as *const TaskIdentity;
+        let fields = [
+            (PID_OFFSET, 41),
+            (TID_OFFSET, 42),
+            (PPID_OFFSET, 7),
+            (PGID_OFFSET, 41),
+            (SID_OFFSET, 41),
+        ];
+        for (offset, expected) in fields {
+            assert_eq!(read_identity(999, offset, 0, record), expected);
+        }
+    }
+
+    #[test]
+    fn validates_explicit_pid_and_accepts_current_task() {
+        let identity = sample();
+        let record = &identity as *const TaskIdentity;
+        assert_eq!(
+            read_identity(0, PGID_OFFSET, 1, record),
+            41
+        );
+        assert_eq!(
+            read_identity(41, SID_OFFSET, 1, record),
+            41
+        );
+        assert_eq!(
+            read_identity(99, PGID_OFFSET, 1, record),
+            ERRNO_ESRCH
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_field_offsets_and_null_records() {
+        let identity = sample();
+        let record = &identity as *const TaskIdentity;
+        assert_eq!(
+            read_identity(0, 20, 0, record),
+            ERRNO_EINVAL
+        );
+        assert_eq!(
+            read_identity(0, PID_OFFSET, 0, core::ptr::null()),
+            ERRNO_ESRCH
+        );
+    }
+}
