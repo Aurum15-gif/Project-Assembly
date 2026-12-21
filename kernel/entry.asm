@@ -71,6 +71,7 @@ EXTERN kernel_user_migrate_pages
 EXTERN kernel_user_initial_break
 EXTERN kernel_user_range_readable
 EXTERN kernel_user_range_writable
+EXTERN kernel_user_stat_write
 EXTERN kernel_elf64_interpreter_plan_is_acceptable
 EXTERN kernel_elf64_place_interpreter_plan
 EXTERN ext4_map_extent_block
@@ -10543,10 +10544,6 @@ kernel_user_exit_handler:
     cmp rax, LINUX_SYS_FUTEX_WAITV
     je .sys_futex_waitv
     ; M388: stat/lstat resolve the cached root and hello.txt path entries.
-    cmp rax, LINUX_SYS_STAT
-    je .sys_stat_path
-    cmp rax, LINUX_SYS_LSTAT
-    je .sys_lstat_path
     ; M381: creat(path, mode) = open(path, O_CREAT|O_WRONLY|O_TRUNC).
     cmp rax, LINUX_SYS_CREAT
     je .sys_creat
@@ -12477,82 +12474,15 @@ kernel_user_exit_handler:
     mov r14, [rcx + LINUX_EXT4_FD_NODE]
     jmp .sys_statx_node
 
-.sys_stat_path:
-    ; stat/lstat(path, statbuf): resolve the path from AT_FDCWD (root).
-    mov edx, 1
-    jmp .sys_stat_path_lookup
-.sys_lstat_path:
-    xor edx, edx
-.sys_stat_path_lookup:
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov esi, LINUX_AT_FDCWD
-    call ext4_root_path_lookup
-    jmp .sys_stat_path_result
-
-.sys_stat_path_result:
-    test edx, edx
-    jz .sys_stat_path_inode
-    cmp edx, 1
-    je .sys_ret_eio
+.sys_stat_node:
+    ; The shared Rust writer emits the 144-byte Linux struct stat.
+    mov rdi, r14
+    mov rsi, r13
+    call kernel_user_stat_write
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
 
-.sys_stat_path_inode:
-    mov r14, rax
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov esi, LINUX_STAT_SIZE
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    jmp .sys_stat_node
-
-; M397: RDI=writable user struct stat, R14=ext4 snapshot row.
-.sys_stat_node:
-    mov r13, rdi
-    xor eax, eax
-    mov ecx, LINUX_STAT_SIZE
-    cld
-    rep stosb
-    mov eax, [r14 + EXT4_NODE.inode]
-    mov [r13 + LINUX_STAT_INO_OFFSET], rax
-    mov eax, [r14 + EXT4_NODE.nlink]
-    mov [r13 + LINUX_STAT_NLINK_OFFSET], rax
-    mov eax, [r14 + EXT4_NODE.mode]
-    mov [r13 + LINUX_STAT_MODE_OFFSET], eax
-    mov eax, [r14 + EXT4_NODE.uid]
-    mov [r13 + LINUX_STAT_UID_OFFSET], eax
-    mov eax, [r14 + EXT4_NODE.gid]
-    mov [r13 + LINUX_STAT_GID_OFFSET], eax
-    mov eax, [r14 + EXT4_NODE.size]
-    mov [r13 + LINUX_STAT_SIZE_OFFSET], rax
-    mov eax, [rel ext4_block_size]
-    mov [r13 + LINUX_STAT_BLKSIZE_OFFSET], eax
-    mov rax, [r14 + EXT4_NODE.blocks]
-    mov [r13 + LINUX_STAT_BLOCKS_OFFSET], rax
-    mov rdx, r14
-    lea rcx, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
-    sub rdx, rcx
-    shr rdx, 6
-    imul edx, EXT4_NODE_TIMES_SIZE
-    lea rcx, [rel ext4_namespace + EXT4_NAMESPACE.times]
-    add rdx, rcx
-    mov rax, [rdx + 0]
-    mov [r13 + 72], rax
-    mov rax, [rdx + 8]
-    mov [r13 + 80], rax
-    mov rax, [rdx + 16]
-    mov [r13 + 88], rax
-    mov rax, [rdx + 24]
-    mov [r13 + 96], rax
-    mov rax, [rdx + 32]
-    mov [r13 + 104], rax
-    mov rax, [rdx + 40]
-    mov [r13 + 112], rax
-    jmp .sys_ret_zero
-
-; M397: R13=user struct statx (checked writable), R14=ext4 snapshot row.
 .sys_statx_node:
     mov rdi, r13
     xor eax, eax
