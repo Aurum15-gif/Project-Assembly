@@ -11903,5 +11903,35 @@ class RustGetcpuTests(unittest.TestCase):
         self.assertEqual(self.getcpu(0, 0), 0)
 
 
+class RustGetrandomSyscallTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.fill = cls.library.kernel_user_getrandom_fill
+        cls.fill.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
+        cls.fill.restype = ctypes.c_int64
+        cls.rdrand_supported = cls.library.kernel_user_getrandom_rdrand_supported
+        cls.rdrand_supported.argtypes = []
+        cls.rdrand_supported.restype = ctypes.c_uint32
+        cls.has_rdrand = bool(cls.rdrand_supported())
+
+    def test_zero_count_accepts_a_null_buffer(self):
+        self.assertEqual(self.fill(None, 0), 0)
+
+    def test_nonzero_count_rejects_a_null_buffer(self):
+        self.assertEqual(self.fill(None, 1), -14)
+
+    def test_generates_random_bytes_and_caps_the_short_read_at_4096(self):
+        if not self.has_rdrand:
+            self.skipTest("host CPU does not advertise RDRAND")
+        storage = (ctypes.c_ubyte * 4097)(*([0xA5] * 4097))
+        output = ctypes.cast(storage, ctypes.c_void_p)
+        self.assertEqual(self.fill(output, 4097), 4096)
+        self.assertEqual(bytes(storage)[4096], 0xA5)
+        self.assertNotEqual(bytes(storage)[:4096], bytes([0xA5]) * 4096)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
