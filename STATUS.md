@@ -174,8 +174,9 @@ The snapshot basename buffer, validated rename record search, file unlink
 and empty-directory removal are Rust. The user pathname adapter handles
 segment-checked copies, cwd and dirfd selection, basename splitting, search
 permissions and disk or mixed-view lookup in Rust. The stat/lstat path,
-metadata conversion and shared struct-stat writer are Rust; newfstatat/fstat
-retain their assembly descriptor and dirfd selection adapters.
+metadata conversion and shared struct-stat writer are Rust. The
+fstat/newfstatat descriptor, dirfd, AT_EMPTY_PATH and special-file metadata
+handling are Rust as well.
 
 The user capability snapshot loader (effective, permitted and inheritable sets) is Rust.
 

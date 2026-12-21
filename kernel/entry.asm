@@ -71,7 +71,6 @@ EXTERN kernel_user_migrate_pages
 EXTERN kernel_user_initial_break
 EXTERN kernel_user_range_readable
 EXTERN kernel_user_range_writable
-EXTERN kernel_user_stat_write
 EXTERN kernel_elf64_interpreter_plan_is_acceptable
 EXTERN kernel_elf64_place_interpreter_plan
 EXTERN ext4_map_extent_block
@@ -10507,8 +10506,6 @@ kernel_user_exit_handler:
     je .sys_readlinkat
     cmp rax, LINUX_SYS_FACCESSAT
     je .sys_faccessat
-    cmp rax, LINUX_SYS_FSTAT
-    je .sys_fstat
     cmp rax, LINUX_SYS_READ
     je .sys_read
     cmp rax, LINUX_SYS_POLL
@@ -10733,8 +10730,6 @@ kernel_user_exit_handler:
     je .sys_eventfd2
     cmp rax, LINUX_SYS_GETRLIMIT
     je .sys_getrlimit
-    cmp rax, LINUX_SYS_NEWFSTATAT
-    je .sys_newfstatat
     cmp rax, LINUX_SYS_STATX
     je .sys_statx
     cmp rax, LINUX_SYS_FSYNC
@@ -12474,15 +12469,6 @@ kernel_user_exit_handler:
     mov r14, [rcx + LINUX_EXT4_FD_NODE]
     jmp .sys_statx_node
 
-.sys_stat_node:
-    ; The shared Rust writer emits the 144-byte Linux struct stat.
-    mov rdi, r14
-    mov rsi, r13
-    call kernel_user_stat_write
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
 .sys_statx_node:
     mov rdi, r13
     xor eax, eax
@@ -12526,156 +12512,6 @@ kernel_user_exit_handler:
     mov rax, [rdx + 40]
     mov [r13 + 104], rax
     jmp .sys_ret_zero
-
-.sys_newfstatat:
-    ; M270/M388: empty-path AT_EMPTY_PATH is fstat(dirfd); nonempty paths
-    ; resolve against AT_FDCWD or a root-directory fd. Absolute paths ignore
-    ; dirfd. Unknown flags: -EINVAL.
-    mov eax, [rbx + IRQ_FRAME_R10_OFFSET]
-    test eax, ~LINUX_NEWFSTATAT_VALID_FLAGS
-    jnz .sys_dup_einval
-    ; M390: with AT_EMPTY_PATH, Linux treats a NULL pathname as empty.
-    cmp qword [rbx + IRQ_FRAME_RSI_OFFSET], 0
-    jne .sys_newfstatat_read_path
-    test dword [rbx + IRQ_FRAME_R10_OFFSET], LINUX_AT_EMPTY_PATH
-    jnz .sys_newfstatat_empty
-.sys_newfstatat_read_path:
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov esi, 1
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    cmp byte [rdi], 0
-    je .sys_newfstatat_empty
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov esi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    xor edx, edx
-    test dword [rbx + IRQ_FRAME_R10_OFFSET], LINUX_AT_SYMLINK_NOFOLLOW
-    setz dl
-    call ext4_root_path_lookup
-    test edx, edx
-    jz .sys_newfstatat_path_inode
-    cmp edx, 1
-    je .sys_ret_eio
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-.sys_newfstatat_path_inode:
-    mov r14, rax
-    mov r13, [rbx + IRQ_FRAME_RDX_OFFSET]
-    mov rdi, r13
-    mov esi, LINUX_STAT_SIZE
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rdi, r13
-    jmp .sys_stat_node
-.sys_newfstatat_empty:
-    test dword [rbx + IRQ_FRAME_R10_OFFSET], LINUX_AT_EMPTY_PATH
-    jz .sys_ret_enoent
-    movsxd rdi, dword [rbx + IRQ_FRAME_RDI_OFFSET]
-    cmp rdi, LINUX_AT_FDCWD
-    je .sys_newfstatat_empty_cwd
-    call kernel_user_fd_state
-    test eax, eax
-    jz .sys_ret_ebadf
-    and eax, LINUX_FD_TYPE_MASK
-    mov r15d, eax
-    jmp .sys_newfstatat_empty_buffer
-.sys_newfstatat_empty_cwd:
-    mov r15d, LINUX_FD_EXT4_DIR
-.sys_newfstatat_empty_buffer:
-    mov r13, [rbx + IRQ_FRAME_RDX_OFFSET]
-    mov rdi, r13
-    mov esi, LINUX_STAT_SIZE
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rdi, r13
-    jmp .sys_fstat_store_rdi
-
-.sys_fstat:
-    ; Linux declares fd as unsigned int; discard the unused upper register bits.
-    ; M246: fstat on fds 0-2 describes the serial console as a terminal
-    ; (S_IFCHR, /dev/pts/0) so libc picks line buffering for stdout.
-    ; M285: any open descriptor (all of them are the console).
-    ; M287: a pipe end is a FIFO (R15D holds the descriptor type).
-    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_fd_state
-    test eax, eax
-    jz .sys_ret_ebadf
-    and eax, LINUX_FD_TYPE_MASK
-    mov r15d, eax
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov esi, LINUX_STAT_SIZE
-    call kernel_user_range_writable
-    test eax, eax
-    jnz .sys_fstat_store
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
-    xor eax, eax
-    jmp .user_exit_return
-.sys_fstat_store:
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-.sys_fstat_store_rdi:
-    mov r13, rdi
-    xor eax, eax
-    mov ecx, LINUX_STAT_SIZE
-    cld
-    rep stosb
-    test r15d, LINUX_FD_EXT4_READ
-    jnz .sys_fstat_ext4
-    test r15d, LINUX_FD_EVENTFD | LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
-    jnz .sys_fstat_non_ext4
-    test r15d, LINUX_FD_EXT4_DIR
-    jnz .sys_fstat_ext4
-.sys_fstat_non_ext4:
-    mov qword [r13 + LINUX_STAT_NLINK_OFFSET], 1
-    mov dword [r13 + LINUX_STAT_MODE_OFFSET], LINUX_TTY_MODE
-    mov qword [r13 + LINUX_STAT_RDEV_OFFSET], LINUX_TTY_RDEV
-    mov qword [r13 + LINUX_STAT_BLKSIZE_OFFSET], LINUX_TTY_BLKSIZE
-    cmp r15d, LINUX_FD_CONSOLE
-    je .sys_ret_zero
-    mov dword [r13 + LINUX_STAT_MODE_OFFSET], LINUX_FIFO_MODE
-    mov qword [r13 + LINUX_STAT_RDEV_OFFSET], 0
-    mov qword [r13 + LINUX_STAT_BLKSIZE_OFFSET], LINUX_PIPE_CAPACITY
-    test r15d, LINUX_FD_EVENTFD         ; M288: eventfd is an anonymous inode
-    jz .sys_ret_zero
-    mov dword [r13 + LINUX_STAT_MODE_OFFSET], LINUX_ANON_INODE_MODE
-    jmp .sys_ret_zero
-.sys_fstat_ext4:
-    test r15d, LINUX_FD_EXT4_READ
-    jz .sys_fstat_ext4_dir
-    mov eax, r15d
-    and eax, LINUX_FD_PIPE_INDEX_MASK
-    imul eax, eax, LINUX_EXT4_FD_SIZE
-    lea rcx, [rel kernel_user_ext4_files]
-    add rcx, rax
-    cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 1
-    jne .sys_ret_ebadf
-    mov r14, [rcx + LINUX_EXT4_FD_NODE]
-    mov rdi, r13
-    jmp .sys_stat_node
-.sys_fstat_ext4_dir:
-    cmp dword [rbx + IRQ_FRAME_RDI_OFFSET], LINUX_AT_FDCWD
-    je .sys_fstat_root_node
-    mov eax, r15d
-    and eax, LINUX_FD_EXT4_DIR_INDEX_MASK
-    imul eax, eax, LINUX_EXT4_FD_SIZE
-    lea rcx, [rel kernel_user_ext4_files]
-    add rcx, rax
-    cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 1
-    jne .sys_ret_ebadf
-    mov r14, [rcx + LINUX_EXT4_FD_DIR_NODE]
-    mov rdi, r13
-    jmp .sys_stat_node
-.sys_fstat_root_node:
-    lea r14, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
-    mov rax, [rel kernel_user_cwd_node]
-    test rax, rax
-    cmovnz r14, rax
-    mov rdi, r13
-    jmp .sys_stat_node
 
 .sys_fcntl:
     ; Implemented descriptor commands are handled by the Rust dispatcher.

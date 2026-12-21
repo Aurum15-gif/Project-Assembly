@@ -1,6 +1,20 @@
 //! Linux stat and lstat path resolution and struct stat output.
 
 const AT_FDCWD: i32 = -100;
+const AT_SYMLINK_NOFOLLOW: u32 = 0x100;
+const AT_EMPTY_PATH: u32 = 0x1000;
+const NEWFSTATAT_VALID_FLAGS: u32 = 0x1900;
+const FD_TYPE_MASK: u32 = 0x7f;
+const RDEV_OFFSET: usize = 40;
+const TTY_RDEV: u64 = 0x8800;
+const TTY_BLOCK_SIZE: u64 = 1024;
+const TTY_MODE: u32 = 0o020620;
+const FIFO_MODE: u32 = 0o010600;
+const ANON_INODE_MODE: u32 = 0o600;
+const PIPE_CAPACITY: u64 = 4096;
+const EBADF: i64 = -9;
+const ENOENT: i64 = -2;
+const EINVAL: i64 = -22;
 const STAT_SIZE: usize = 144;
 const INO_OFFSET: usize = 8;
 const NLINK_OFFSET: usize = 16;
@@ -44,8 +58,11 @@ struct StatInfo {
 unsafe extern "sysv64" {
     static mut ext4_namespace: [u8; crate::fs::ext4_times::NAMESPACE_BYTES];
     static mut ext4_block_size: u32;
+    static mut kernel_user_cwd_node: u64;
+    static mut kernel_user_ext4_files: [u8; fd_table::EXT4_FD_COUNT * fd_table::EXT4_FD_SIZE];
     fn ext4_root_path_lookup(path: u64, dirfd: i32, follow_final: u32) -> PathResult;
     fn kernel_user_range_writable(address: u64, length: u64) -> u32;
+    fn kernel_user_range_readable(address: u64, length: u64) -> u32;
 }
 
 #[cfg(target_os = "none")]
@@ -217,9 +234,189 @@ pub unsafe extern "sysv64" fn kernel_user_stat_path(
     kernel_user_stat_write(result.value as u64, output)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StatTarget {
+    Row(u64),
+    CurrentDirectory,
+    Ext4File(u32),
+    Ext4Directory(u32),
+    Special(u32),
+}
+
+fn cwd_row() -> Result<u64, i64> {
+    let pointer = stat_symbol_pointer!(kernel_user_cwd_node, *const u64);
+    // SAFETY: cwd is a kernel-owned row pointer or zero for root.
+    let cwd = unsafe { core::ptr::read_volatile(pointer) };
+    if cwd != 0 { return Ok(cwd); }
+    namespace_address()
+        .checked_add(crate::fs::ext4_rows::NAMESPACE_NODES)
+        .ok_or(EIO)
+}
+
+fn row_for_descriptor(state: u32, directory: bool) -> Result<u64, i64> {
+    let mask = if directory { fd_table::FD_EXT4_DIR_INDEX_MASK } else { fd_table::FD_PIPE_INDEX_MASK };
+    let index = u64::from(state & mask);
+    let offset = index.checked_mul(fd_table::EXT4_FD_SIZE as u64).ok_or(EIO)?;
+    let files = stat_symbol_pointer!(kernel_user_ext4_files, *const u8) as u64;
+    let in_use = read_u32_at(
+        files,
+        offset.checked_add(fd_table::EXT4_FD_IN_USE_OFFSET as u64).ok_or(EIO)?,
+    ).ok_or(EIO)?;
+    if in_use != 1 { return Err(EBADF); }
+    let row_offset = if directory { 0 } else { 24 };
+    let row = read_u64_at(files, offset.checked_add(row_offset).ok_or(EIO)?).ok_or(EIO)?;
+    if row == 0 { return Err(EIO); }
+    Ok(row)
+}
+
+fn empty_path_target(dirfd: i32) -> Result<StatTarget, i64> {
+    if dirfd == AT_FDCWD { return Ok(StatTarget::CurrentDirectory); }
+    let state = fd_table::kernel_user_fd_state_impl(u64::from(dirfd as u32));
+    if state == 0 { return Err(EBADF); }
+    let kind = state & FD_TYPE_MASK;
+    if kind & u32::from(fd_table::FD_EXT4_READ) != 0 {
+        return Ok(StatTarget::Ext4File(state));
+    }
+    if kind & u32::from(fd_table::FD_EVENTFD | fd_table::FD_PIPE_READ | fd_table::FD_PIPE_WRITE) != 0 {
+        return Ok(StatTarget::Special(kind));
+    }
+    if kind & u32::from(fd_table::FD_EXT4_DIR) != 0 {
+        return Ok(StatTarget::Ext4Directory(state));
+    }
+    Ok(StatTarget::Special(kind))
+}
+
+fn resolve_newfstatat_target(dirfd: i32, path: u64, flags: u32) -> Result<StatTarget, i64> {
+    if path == 0 {
+        if flags & AT_EMPTY_PATH == 0 { return Err(EFAULT); }
+        return empty_path_target(dirfd);
+    }
+    // SAFETY: validate the first pathname byte before reading it.
+    if unsafe { kernel_user_range_readable(path, 1) } == 0 { return Err(EFAULT); }
+    // SAFETY: the one-byte range was validated above.
+    let first = unsafe { core::ptr::read_volatile(path as *const u8) };
+    if first == 0 {
+        if flags & AT_EMPTY_PATH == 0 { return Err(ENOENT); }
+        return empty_path_target(dirfd);
+    }
+    // SAFETY: the resolver validates the remaining pathname and pins its row.
+    let result = unsafe {
+        ext4_root_path_lookup(path, dirfd, if flags & AT_SYMLINK_NOFOLLOW == 0 { 1 } else { 0 })
+    };
+    if let Some(error) = path_error(result) { return Err(error); }
+    if result.value <= 0 { return Err(EIO); }
+    Ok(StatTarget::Row(result.value as u64))
+}
+
+fn fill_special_stat(record: &mut [u8; STAT_SIZE], kind: u32) -> bool {
+    record.fill(0);
+    if !put_u64(record, NLINK_OFFSET, 1)
+        || !put_u32(record, MODE_OFFSET, TTY_MODE)
+        || !put_u64(record, RDEV_OFFSET, TTY_RDEV)
+        || !put_u64(record, BLKSIZE_OFFSET, TTY_BLOCK_SIZE)
+    { return false; }
+    if kind == u32::from(fd_table::FD_CONSOLE) { return true; }
+    if !put_u32(record, MODE_OFFSET, FIFO_MODE)
+        || !put_u64(record, RDEV_OFFSET, 0)
+        || !put_u64(record, BLKSIZE_OFFSET, PIPE_CAPACITY)
+    { return false; }
+    if kind & u32::from(fd_table::FD_EVENTFD) != 0
+        && !put_u32(record, MODE_OFFSET, ANON_INODE_MODE)
+    { return false; }
+    true
+}
+
+fn copy_validated_record(output: u64, record: &[u8; STAT_SIZE]) -> i64 {
+    // SAFETY: callers validate the entire output range before entering here.
+    unsafe { core::ptr::copy_nonoverlapping(record.as_ptr(), output as *mut u8, STAT_SIZE); }
+    0
+}
+
+fn write_stat_target(output: u64, target: StatTarget) -> i64 {
+    // Preserve buffer-before-row-slot validation for empty descriptor paths.
+    // SAFETY: validate all 144 bytes before touching the row or slot.
+    if unsafe { kernel_user_range_writable(output, STAT_SIZE as u64) } == 0 { return EFAULT; }
+    let row = match target {
+        StatTarget::Row(row) => Some(row),
+        StatTarget::CurrentDirectory => match cwd_row() {
+            Ok(row) => Some(row), Err(error) => return error,
+        },
+        StatTarget::Ext4File(state) => match row_for_descriptor(state, false) {
+            Ok(row) => Some(row), Err(error) => return error,
+        },
+        StatTarget::Ext4Directory(state) => match row_for_descriptor(state, true) {
+            Ok(row) => Some(row), Err(error) => return error,
+        },
+        StatTarget::Special(kind) => {
+            let mut record = [0u8; STAT_SIZE];
+            if !fill_special_stat(&mut record, kind) { return EIO; }
+            return copy_validated_record(output, &record);
+        }
+    };
+    let Some(row) = row else { return EIO };
+    let Some(info) = row_info(row) else { return EIO };
+    let mut record = [0u8; STAT_SIZE];
+    if !fill_stat_record(&mut record, info) { return EIO; }
+    copy_validated_record(output, &record)
+}
+
+/// Linux fstat(2), including console, pipes, eventfd and ext4 descriptors.
+#[no_mangle]
+pub extern "sysv64" fn kernel_user_fstat(fd: u64, output: u64) -> i64 {
+    let state = fd_table::kernel_user_fd_state_impl(u64::from(fd as u32));
+    if state == 0 { return EBADF; }
+    let kind = state & FD_TYPE_MASK;
+    let target = if kind & u32::from(fd_table::FD_EXT4_READ) != 0 {
+        StatTarget::Ext4File(state)
+    } else if kind & u32::from(fd_table::FD_EVENTFD | fd_table::FD_PIPE_READ | fd_table::FD_PIPE_WRITE) != 0 {
+        StatTarget::Special(kind)
+    } else if kind & u32::from(fd_table::FD_EXT4_DIR) != 0 {
+        StatTarget::Ext4Directory(state)
+    } else {
+        StatTarget::Special(kind)
+    };
+    write_stat_target(output, target)
+}
+
+/// Linux newfstatat(2), including dirfd lookup and AT_EMPTY_PATH semantics.
+#[no_mangle]
+pub extern "sysv64" fn kernel_user_newfstatat(dirfd: u64, path: u64, output: u64, flags: u64) -> i64 {
+    let flags = flags as u32;
+    if flags & !NEWFSTATAT_VALID_FLAGS != 0 { return EINVAL; }
+    let target = match resolve_newfstatat_target(dirfd as u32 as i32, path, flags) {
+        Ok(value) => value, Err(error) => return error,
+    };
+    write_stat_target(output, target)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn special_stat_records_match_console_pipe_and_eventfd() {
+        let mut record = [0xa5u8; STAT_SIZE];
+        assert!(fill_special_stat(&mut record, u32::from(fd_table::FD_CONSOLE)));
+        assert_eq!(u64::from_le_bytes(record[16..24].try_into().unwrap()), 1);
+        assert_eq!(u32::from_le_bytes(record[24..28].try_into().unwrap()), TTY_MODE);
+        assert_eq!(u64::from_le_bytes(record[40..48].try_into().unwrap()), TTY_RDEV);
+        assert_eq!(u64::from_le_bytes(record[56..64].try_into().unwrap()), TTY_BLOCK_SIZE);
+
+        assert!(fill_special_stat(&mut record, u32::from(fd_table::FD_PIPE_READ)));
+        assert_eq!(u32::from_le_bytes(record[24..28].try_into().unwrap()), FIFO_MODE);
+        assert_eq!(u64::from_le_bytes(record[40..48].try_into().unwrap()), 0);
+        assert_eq!(u64::from_le_bytes(record[56..64].try_into().unwrap()), PIPE_CAPACITY);
+
+        assert!(fill_special_stat(&mut record, u32::from(fd_table::FD_EVENTFD)));
+        assert_eq!(u32::from_le_bytes(record[24..28].try_into().unwrap()), ANON_INODE_MODE);
+    }
+
+    #[test]
+    fn newfstatat_flag_mask_includes_empty_path_and_no_follow() {
+        assert_eq!(NEWFSTATAT_VALID_FLAGS & AT_EMPTY_PATH, AT_EMPTY_PATH);
+        assert_eq!(NEWFSTATAT_VALID_FLAGS & AT_SYMLINK_NOFOLLOW, AT_SYMLINK_NOFOLLOW);
+        assert_ne!(0x8000u32 & !NEWFSTATAT_VALID_FLAGS, 0);
+    }
 
     #[test]
     fn stat_record_uses_linux_offsets_and_zeroes_reserved_fields() {

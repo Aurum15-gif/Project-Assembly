@@ -18,6 +18,8 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
     let result = match frame.rax {
         nr::STAT => unsafe { stat::kernel_user_stat_path(a, b, 1) },
         nr::LSTAT => unsafe { stat::kernel_user_stat_path(a, b, 0) },
+        nr::FSTAT => stat::kernel_user_fstat(a, b),
+        nr::NEWFSTATAT => stat::kernel_user_newfstatat(a, b, c, frame.r10),
         #[cfg(not(test))]
         nr::SETUID | nr::SETGID | nr::SETREUID | nr::SETREGID
         | nr::SETRESUID | nr::SETRESGID | nr::SETFSUID | nr::SETFSGID => {
