@@ -141,10 +141,8 @@ fn read_regular_file(fd: u64, buffer: u64, count: u64) -> i64 {
 
 #[cfg(not(test))]
 fn read_regular_file_at(fd: u64, buffer: u64, count: u64, explicit_offset: Option<u64>) -> i64 {
-    if let Some(offset) = explicit_offset {
-        if offset as i64 < 0 {
-            return ERRNO_EINVAL;
-        }
+    if selected_read_offset(0, explicit_offset).is_err() {
+        return ERRNO_EINVAL;
     }
     // The Linux read(2) ABI declares fd as an unsigned int.
     let fd = u64::from(fd as u32);
@@ -184,7 +182,10 @@ fn read_regular_file_at(fd: u64, buffer: u64, count: u64, explicit_offset: Optio
     if node == 0 {
         return ERRNO_EIO;
     }
-    let offset = explicit_offset.unwrap_or(shared_offset);
+    let offset = match selected_read_offset(shared_offset, explicit_offset) {
+        Ok(offset) => offset,
+        Err(error) => return error,
+    };
 
     // SAFETY: the open description pins this namespace row.
     let file_size = unsafe { ext4_user_regular_file_size(node) };
@@ -212,10 +213,12 @@ fn read_regular_file_at(fd: u64, buffer: u64, count: u64, explicit_offset: Optio
     if bytes_read > length {
         return ERRNO_EIO;
     }
+    let Some(next_offset) =
+        next_position_after_read(offset, bytes_read, explicit_offset.is_some())
+    else {
+        return ERRNO_EIO;
+    };
     if explicit_offset.is_none() {
-        let Some(next_offset) = next_read_offset(offset, bytes_read) else {
-            return ERRNO_EIO;
-        };
         // SAFETY: syscall entry serializes updates to this shared open description.
         unsafe { write_record_u64(record, FILE_OFFSET_OFFSET, next_offset) };
     }
