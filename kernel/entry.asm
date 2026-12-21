@@ -121,7 +121,6 @@ EXTERN kernel_user_dispatch
 EXTERN kernel_user_arch_prctl
 EXTERN kernel_user_getrlimit
 EXTERN kernel_user_prlimit64
-EXTERN kernel_user_getgroups
 EXTERN kernel_user_setgroups
 EXTERN kernel_user_set_utsname
 EXTERN kernel_user_signal_handler
@@ -10758,8 +10757,6 @@ kernel_user_exit_handler:
     je .sys_eventfd
     cmp rax, LINUX_SYS_EVENTFD2
     je .sys_eventfd2
-    cmp rax, LINUX_SYS_GETGROUPS
-    je .sys_getgroups
     cmp rax, LINUX_SYS_GETRLIMIT
     je .sys_getrlimit
     cmp rax, LINUX_SYS_NEWFSTATAT
@@ -14785,12 +14782,6 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
-.sys_getgroups:
-    mov rdi, rbx
-    lea rsi, [rel kernel_user_groups]
-    mov edx, [rel kernel_user_group_count]
-    call kernel_user_getgroups
-    jmp .sys_groups_return
 .sys_setgroups:
     call kernel_user_caps_load
     mov rcx, rax
