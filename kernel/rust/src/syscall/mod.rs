@@ -7,6 +7,7 @@ pub mod brk;
 pub mod mapping;
 pub mod mempolicy;
 pub mod numa_pages;
+pub mod open;
 pub mod fd_table;
 pub mod fallocate;
 pub mod wait;
