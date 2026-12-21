@@ -130,6 +130,8 @@ pub mod arch_prctl;
 pub mod personality;
 #[path = "../../src/syscall/credentials.rs"]
 pub mod credentials;
+#[path = "../../src/syscall/capabilities.rs"]
+pub mod capabilities;
 #[path = "../../src/syscall/sched_rr_interval.rs"]
 pub mod sched_rr_interval;
 #[path = "../../src/syscall/rt_sigpending.rs"]
@@ -381,6 +383,9 @@ pub static mut kernel_user_test_effective_caps: u64 = 0;
 #[allow(non_upper_case_globals)]
 #[no_mangle]
 pub static mut kernel_user_test_permitted_caps: u64 = 0;
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_cap_inheritable: u64 = 0;
 
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_caps_load() -> ext4_permissions::CapabilityRegisters {
