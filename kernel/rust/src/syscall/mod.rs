@@ -2,7 +2,7 @@
 
 pub(crate) use crate::elf64::{plan, plan_query};
 #[cfg(not(test))]
-pub(crate) use crate::fs::{ext4_directory, ext4_path, ext4_rows, ext4_stream, ext4_times};
+pub(crate) use crate::fs::{ext4_directory, ext4_path, ext4_permissions, ext4_rows, ext4_stream, ext4_times};
 pub(crate) use crate::irq_frame::IrqFrame;
 
 pub mod access;
@@ -49,6 +49,8 @@ pub mod getcwd;
 pub mod getdents64;
 #[cfg(not(test))]
 pub mod stat;
+#[cfg(not(test))]
+pub mod attributes;
 pub mod adjtimex;
 pub mod prctl_name;
 pub mod prctl;

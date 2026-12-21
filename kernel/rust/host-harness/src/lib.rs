@@ -81,6 +81,8 @@ pub mod readv;
 pub mod getdents64;
 #[path = "../../src/syscall/stat.rs"]
 pub mod stat;
+#[path = "../../src/syscall/attributes.rs"]
+pub mod attributes;
 #[path = "../../src/syscall/positional_io.rs"]
 pub mod positional_io;
 #[path = "../../src/syscall/reboot.rs"]

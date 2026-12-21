@@ -333,6 +333,11 @@ The `read(2)` and `write(2)` dispatch is Rust. Read preserves console EOF and fi
 
 The `lseek(2)` file offsets and validated directory cookies are Rust. File offsets remain shared by duplicated open descriptions, and directory seeks must land on validated record boundaries.
 
+Rust handles chmod, fchmod, fchmodat, fchmodat2, chown, lchown, fchown
+and fchownat. The shared inode is updated after ownership, capability and
+group checks. Actual changes update ctime and record which fields can be
+written back to the original ext4 inode.
+
 Rust handles stat, lstat, fstat, newfstatat and statx. Path queries and
 pinned descriptors share the ext4 inode and timestamp snapshot. Console,
 pipe and eventfd metadata use their Linux layouts. The output record is

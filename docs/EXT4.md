@@ -887,7 +887,7 @@ insufficient final-inode permissions return EACCES. These checks do not yet
 enforce directory search permission at every path component, ACLs, or access
 policy in other filesystem operations. All metadata remains volatile.
 
-## M417 mode modification
+## Mode modification
 
 `chmod`, `fchmod`, `fchmodat` and `fchmodat2` change the low twelve
 permission and special mode bits of regular-file and directory rows, leaving
@@ -902,10 +902,12 @@ Direct fchmod uses an unsigned fd and also works on pinned unlinked rows.
 Non-ext4 descriptors retain the existing EPERM behavior. Invalid flags,
 paths and unauthorized changes leave metadata unchanged. Changes are visible
 through every hard link and open description, including stat and access
-queries; an unchanged mode does not mark the snapshot dirty. No persistence,
-ACL mutation, or full path-component authorization is provided yet.
+queries. An unchanged mode leaves ctime and dirty state intact. Rust checks
+the published row before writing it or its dirty byte. Ordinary file modes
+and directory sticky/setgid changes can be written back as described below.
+ACL mutation remains unsupported.
 
-## M418 ownership modification
+## Ownership modification
 
 `chown`, `fchown`, `lchown` and `fchownat` update the shared uid/gid on
 regular files, directories and symbolic links. A 32-bit all-ones ID leaves
@@ -920,9 +922,10 @@ lchown and AT_SYMLINK_NOFOLLOW target the link itself. AT_EMPTY_PATH
 accepts an empty string for a pinned ext4 descriptor or cwd. Non-ext4
 fd ownership changes retain their prior behavior. Successful changes
 are visible through aliases, existing open descriptions and stat/access
-queries; denied requests do not alter metadata or dirty state. Ownership
-and mode changes remain volatile. ACLs, file capabilities and full path
-authorization are not implemented.
+queries. Denied requests leave metadata and dirty state intact. Rust marks
+ownership changes for writeback on supported regular files, directories and
+symlinks. An explicit request that clears set-id bits marks the mode too.
+Volatile namespaces stay volatile. ACLs and file capabilities are unsupported.
 
 ## M419 open and cwd permission enforcement
 
