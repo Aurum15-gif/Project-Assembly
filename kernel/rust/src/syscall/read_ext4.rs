@@ -5,6 +5,7 @@ use super::{fd_table, plan_query::kernel_user_range_writable, IrqFrame};
 const ERRNO_EIO: i64 = -5;
 const ERRNO_EBADF: i64 = -9;
 const ERRNO_EFAULT: i64 = -14;
+const ERRNO_EINVAL: i64 = -22;
 
 const FD_TYPE_MASK: u32 = 0x7f;
 const O_ACCMODE: u32 = 3;
@@ -42,6 +43,21 @@ const fn clipped_read_length(offset: u64, file_size: u64, requested: u64) -> u64
     } else {
         core::cmp::min(requested, file_size - offset)
     }
+}
+
+
+/// Select the shared read offset or a caller-supplied positional offset.
+fn selected_read_offset(current: u64, explicit: Option<u64>) -> Result<u64, i64> {
+    match explicit {
+        Some(offset) if offset as i64 < 0 => Err(ERRNO_EINVAL),
+        Some(offset) => Ok(offset),
+        None => Ok(current),
+    }
+}
+
+/// Compute the new shared file position; pread64 leaves it unchanged.
+fn next_position_after_read(offset: u64, bytes: u64, positional: bool) -> Option<u64> {
+    if positional { Some(offset) } else { next_read_offset(offset, bytes) }
 }
 
 /// Calculate the next shared open-description offset after a positive read.
@@ -120,6 +136,16 @@ fn descriptor_record(index: usize) -> Result<*mut u8, i64> {
 
 #[cfg(not(test))]
 fn read_regular_file(fd: u64, buffer: u64, count: u64) -> i64 {
+    read_regular_file_at(fd, buffer, count, None)
+}
+
+#[cfg(not(test))]
+fn read_regular_file_at(fd: u64, buffer: u64, count: u64, explicit_offset: Option<u64>) -> i64 {
+    if let Some(offset) = explicit_offset {
+        if offset as i64 < 0 {
+            return ERRNO_EINVAL;
+        }
+    }
     // The Linux read(2) ABI declares fd as an unsigned int.
     let fd = u64::from(fd as u32);
     let state = fd_table::kernel_user_fd_state_impl(fd);
@@ -149,7 +175,7 @@ fn read_regular_file(fd: u64, buffer: u64, count: u64) -> i64 {
 
     // SAFETY: offset and node are in the fixed description row. Open keeps
     // the node pinned through the reference count until this description closes.
-    let (offset, node) = unsafe {
+    let (shared_offset, node) = unsafe {
         (
             read_record_u64(record, FILE_OFFSET_OFFSET),
             read_record_u64(record, FILE_NODE_OFFSET),
@@ -158,6 +184,7 @@ fn read_regular_file(fd: u64, buffer: u64, count: u64) -> i64 {
     if node == 0 {
         return ERRNO_EIO;
     }
+    let offset = explicit_offset.unwrap_or(shared_offset);
 
     // SAFETY: the open description pins this namespace row.
     let file_size = unsafe { ext4_user_regular_file_size(node) };
@@ -185,12 +212,13 @@ fn read_regular_file(fd: u64, buffer: u64, count: u64) -> i64 {
     if bytes_read > length {
         return ERRNO_EIO;
     }
-    let Some(next_offset) = next_read_offset(offset, bytes_read) else {
-        return ERRNO_EIO;
-    };
-
-    // SAFETY: syscall entry serializes updates to this shared open description.
-    unsafe { write_record_u64(record, FILE_OFFSET_OFFSET, next_offset) };
+    if explicit_offset.is_none() {
+        let Some(next_offset) = next_read_offset(offset, bytes_read) else {
+            return ERRNO_EIO;
+        };
+        // SAFETY: syscall entry serializes updates to this shared open description.
+        unsafe { write_record_u64(record, FILE_OFFSET_OFFSET, next_offset) };
+    }
     // SAFETY: node remains pinned for the duration of the successful read.
     unsafe { ext4_snapshot_touch_atime(node as *mut u8) };
     bytes_read as i64
@@ -209,6 +237,27 @@ pub unsafe extern "sysv64" fn kernel_user_read_ext4_compat(frame: *mut IrqFrame)
     // SAFETY: entry.asm passes the current mutable IRQ frame.
     let frame = unsafe { &mut *frame };
     frame.rax = read_regular_file(frame.rdi, frame.rsi, frame.rdx) as u64;
+    0
+}
+
+/// SysV adapter for the regular-file branch of pread64(fd, buffer, count, offset).
+///
+/// # Safety
+/// frame must point to the current writable, kernel-owned IRQ frame.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn kernel_user_pread_ext4_compat(frame: *mut IrqFrame) -> u32 {
+    if frame.is_null() {
+        return 0;
+    }
+    // SAFETY: entry.asm passes the current mutable IRQ frame.
+    let frame = unsafe { &mut *frame };
+    frame.rax = read_regular_file_at(
+        frame.rdi,
+        frame.rsi,
+        frame.rdx,
+        Some(frame.r10),
+    ) as u64;
     0
 }
 
@@ -233,6 +282,17 @@ mod tests {
         assert!(readable_open_flags(2));
         assert!(!readable_open_flags(3));
         assert!(!readable_open_flags(0x800 | 1));
+    }
+
+
+    #[test]
+    fn pread64_uses_an_explicit_nonnegative_offset_and_never_advances_shared_state() {
+        assert_eq!(selected_read_offset(17, None), Ok(17));
+        assert_eq!(selected_read_offset(17, Some(0)), Ok(0));
+        assert_eq!(selected_read_offset(17, Some(23)), Ok(23));
+        assert_eq!(selected_read_offset(17, Some(u64::MAX)), Err(ERRNO_EINVAL));
+        assert_eq!(next_position_after_read(17, 8, false), Some(25));
+        assert_eq!(next_position_after_read(17, 8, true), Some(17));
     }
 
     #[test]
