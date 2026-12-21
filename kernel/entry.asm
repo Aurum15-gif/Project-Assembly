@@ -42,6 +42,7 @@ global kernel_user_group_count
 global kernel_user_groups
 global kernel_user_fsids
 global kernel_user_cwd_node
+global ext4_snapshot_create
 global ext4_writeback_failed
 global ext4_snapshot_capacities
 global ext4_reclaim_protected
@@ -55,7 +56,6 @@ global boot_map_ranges
 global boot_map_ranges_end
 global kernel_stack_bottom
 global kernel_stack_top
-global kernel_elf64_build_process_kernel_mappings
 global kernel_user_exit_handler
 global kernel_elf64_test_plan
 global kernel_user_image_segments
@@ -113,14 +113,13 @@ EXTERN kernel_user_priority_syscall
 EXTERN kernel_user_umask_xor
 EXTERN kernel_user_ioprio_syscall
 EXTERN kernel_user_close_range
-EXTERN kernel_user_dispatch
+EXTERN kernel_user_exit_preflight
 EXTERN kernel_user_arch_prctl
-EXTERN kernel_user_getrlimit
-EXTERN kernel_user_prlimit64
 EXTERN kernel_user_set_utsname
 EXTERN kernel_user_signal_handler
 EXTERN kernel_user_ioctl_readonly
 EXTERN kernel_user_poll
+EXTERN kernel_enter_user_smoke
 EXTERN ext4_node_permission
 EXTERN ext4_mutation_permission
 EXTERN time_calibrate_tsc
@@ -150,7 +149,6 @@ EXTERN ext4_snapshot_free_blocks
 EXTERN ext4_snapshot_allocate_growth
 EXTERN ext4_snapshot_plan_directory
 EXTERN ext4_snapshot_resize
-EXTERN ext4_reclaim_at_syscall_boundary
 EXTERN ext4_snapshot_reusable_row
 EXTERN ext4_symlink_metadata_target_valid
 EXTERN ext4_user_find_row
@@ -166,6 +164,8 @@ EXTERN ext4_snapshot_rename_find
 EXTERN ext4_materialize_row
 EXTERN ext4_user_materialize_row
 EXTERN ext4_user_resize_file
+EXTERN kernel_user_open_compat
+EXTERN kernel_user_openat2_compat
 EXTERN ext4_namespace_find
 EXTERN ext4_namespace_lookup
 EXTERN page_allocator_allocate
@@ -208,6 +208,11 @@ global ap_startup_resource_record
 global inactive_root_smoke_target_info
 global direct_map_edit_context
 global direct_map_commit_context
+global direct_map_install_context
+global boot_map_edit_context
+global boot_map_commit_context
+global kernel_process_direct_map_install_info
+global kernel_process_address_space_build_info
 global direct_map_table_alloc_context
 global direct_map_install_plan_scratch
 global address_space_mapping_owner_context_record
@@ -9237,401 +9242,6 @@ ap_entry:
     jmp .ap_entry_halt
 ap_entry_end:
 
-kernel_elf64_build_process_kernel_mappings:
-    test rdi, rdi
-    jz .process_kernel_map_input
-    test rsi, rsi
-    jz .process_kernel_map_input
-    test rdx, rdx
-    jz .process_kernel_map_input
-    test rcx, rcx
-    jz .process_kernel_map_input
-    test r8, r8
-    jz .process_kernel_map_input
-    test rdi, 7
-    jnz .process_kernel_map_input
-    test rsi, 7
-    jnz .process_kernel_map_input
-    test rdx, 7
-    jnz .process_kernel_map_input
-    test rcx, 7
-    jnz .process_kernel_map_input
-    test r8, 7
-    jnz .process_kernel_map_input
-
-    push rbx
-    push rbp
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 168
-    cld
-    mov [rsp + 0], rdi
-    mov [rsp + 8], rsi
-    mov [rsp + 16], rdx
-    mov [rsp + 24], rcx
-    mov [rsp + 32], r8
-    pushfq
-    pop rax
-    mov [rsp + 40], rax
-    cli
-    mov dword [rsp + 48], ADDRESS_SPACE_BUILD_ERROR_INPUT
-
-    mov rbx, [rsp + 0]
-    mov rbp, [rsp + 8]
-    mov r12, [rsp + 16]
-    mov r13, [rsp + 24]
-    mov r14, [rsp + 32]
-
-    cmp dword [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.flags], (ELF64_PROCESS_MAP_CONTEXT_VALID | ELF64_PROCESS_MAP_CONTEXT_KEEP_ROOT)
-    jne .process_kernel_map_return
-    cmp dword [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.reserved], 0
-    jne .process_kernel_map_return
-    mov r15, [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.active_paging_info]
-    test r15, r15
-    jz .process_kernel_map_return
-    test r15, 7
-    jnz .process_kernel_map_return
-    test dword [r15 + PAGING_INFO.flags], PAGING_FLAG_VALID
-    jz .process_kernel_map_return
-    test dword [rbx + PAGING_INFO.flags], PAGING_FLAG_VALID
-    jz .process_kernel_map_return
-    cmp dword [rbx + PAGING_INFO.reserved], 0
-    jne .process_kernel_map_return
-    mov rax, [rbx + PAGING_INFO.root_physical]
-    test rax, 0xFFF
-    jnz .process_kernel_map_return
-    cmp rax, [r15 + PAGING_INFO.root_physical]
-    je .process_kernel_map_return
-    mov [rsp + 80], rax
-
-    cmp dword [rbp + PAGING_SPACE_INFO.flags], (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED)
-    jne .process_kernel_map_return
-    cmp dword [rbp + PAGING_SPACE_INFO.pcid], 0
-    jne .process_kernel_map_return
-    cmp [rbp + PAGING_SPACE_INFO.root_physical], rax
-    jne .process_kernel_map_return
-    cmp dword [r12 + PAGING_SPACE_CONTEXT.flags], PAGING_SPACE_CONTEXT_VALID
-    jne .process_kernel_map_return
-    cmp [r12 + PAGING_SPACE_CONTEXT.target_paging_info], rbx
-    jne .process_kernel_map_return
-    cmp [r12 + PAGING_SPACE_CONTEXT.active_paging_info], r15
-    jne .process_kernel_map_return
-    cmp dword [r13 + PAGING_ROOT_DESCRIPTOR.flags], (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE)
-    jne .process_kernel_map_return
-    cmp [r13 + PAGING_ROOT_DESCRIPTOR.paging_info], rbx
-    jne .process_kernel_map_return
-
-    ; The pre-existing ledger must consist only of valid allocator-owned user
-    ; pages. Kernel direct-map physical aliases are checked by their installer.
-    mov rdi, rbp
-    mov rsi, r12
-    call paging_space_validate_pair
-    test eax, eax
-    jnz .process_kernel_map_return
-    mov rdi, rbp
-    mov rsi, r12
-    call paging_space_validate_ledger
-    test eax, eax
-    jnz .process_kernel_map_return
-    mov eax, [rbp + PAGING_SPACE_INFO.mapping_count]
-    test eax, eax
-    jz .process_kernel_map_return
-    cmp eax, [rbp + PAGING_SPACE_INFO.mapping_capacity]
-    ja .process_kernel_map_return
-    mov [rsp + 64], rax
-    mov rax, [rbp + PAGING_SPACE_INFO.generation]
-    test rax, rax
-    jz .process_kernel_map_return
-    mov [rsp + 72], rax
-
-    mov rdx, [rbp + PAGING_SPACE_INFO.mappings_pointer]
-    test rdx, rdx
-    jz .process_kernel_map_return
-    xor r10d, r10d
-.process_kernel_map_ledger:
-    cmp r10, [rsp + 64]
-    jae .process_kernel_map_ledger_done
-    mov rax, r10
-    imul rax, PAGING_SPACE_MAPPING_size
-    add rax, rdx
-    cmp dword [rax + PAGING_SPACE_MAPPING.owner_id], PAGE_OWNER_USER_IMAGE
-    jne .process_kernel_map_return
-    cmp dword [rax + PAGING_SPACE_MAPPING.flags], PAGING_SPACE_MAP_FLAG_VALID
-    jne .process_kernel_map_return
-    mov ecx, [rax + PAGING_SPACE_MAPPING.map_flags]
-    test ecx, PAGING_MAP_FLAG_USER
-    jz .process_kernel_map_return
-    test ecx, ~(PAGING_MAP_FLAG_USER | PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
-    jnz .process_kernel_map_return
-    inc r10
-    jmp .process_kernel_map_ledger
-.process_kernel_map_ledger_done:
-
-    ; Verify CR3 still identifies the active kernel root used for page-table
-    ; reads and writable aliases; the process root is never loaded here.
-    mov ecx, [r15 + PAGING_INFO.physical_address_bits]
-    cmp ecx, 32
-    jb .process_kernel_map_return
-    cmp ecx, 52
-    ja .process_kernel_map_return
-    mov rax, 1
-    shl rax, cl
-    dec rax
-    and rax, -4096
-    mov rdx, cr3
-    and rdx, rax
-    cmp rdx, [r15 + PAGING_INFO.root_physical]
-    jne .process_kernel_map_return
-    mov [rsp + 88], rdx
-
-    ; Keep the active root's installer/resolver state intact.
-    lea rdi, [rel kernel_process_direct_map_install_info]
-    xor eax, eax
-    mov ecx, DIRECT_MAP_INSTALL_INFO_size / 8
-    rep stosq
-    lea rdi, [rel kernel_process_direct_map_plan_scratch]
-    xor eax, eax
-    mov ecx, PAGING_EDIT_PLAN_size / 8
-    rep stosq
-    mov qword [rel kernel_process_direct_map_install_lock], 0
-    lea rdi, [rel kernel_process_boot_map_install_info]
-    xor eax, eax
-    mov ecx, BOOT_MAP_INSTALL_INFO_size / 8
-    rep stosq
-    mov qword [rel kernel_process_boot_map_install_lock], 0
-    lea rdi, [rel kernel_process_address_space_build_info]
-    xor eax, eax
-    mov ecx, ADDRESS_SPACE_BUILD_INFO_size / 8
-    rep stosq
-    lea rdi, [rel kernel_process_address_space_activation_report]
-    xor eax, eax
-    mov ecx, ADDRESS_SPACE_ACTIVATION_REPORT_size / 8
-    rep stosq
-
-    ; Clone and retarget the direct-map installer.
-    lea rdi, [rel kernel_process_direct_map_edit_context]
-    lea rsi, [rel direct_map_edit_context]
-    mov ecx, PAGING_EDIT_CONTEXT_size / 8
-    rep movsq
-    mov rax, [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.direct_map_context]
-    mov rdx, [rax + DIRECT_MAP_RESOLVER_CONTEXT.plan_info]
-    mov [rel kernel_process_direct_map_edit_context + PAGING_EDIT_CONTEXT.target_cookie], rdx
-    mov [rel kernel_process_direct_map_edit_context + PAGING_EDIT_CONTEXT.paging_info], rbx
-    lea rdx, [rel direct_map_resolve_table]
-    mov [rel kernel_process_direct_map_edit_context + PAGING_EDIT_CONTEXT.table_resolver], rdx
-    mov [rel kernel_process_direct_map_edit_context + PAGING_EDIT_CONTEXT.resolver_cookie], rax
-
-    lea rdi, [rel kernel_process_direct_map_commit_context]
-    lea rsi, [rel direct_map_commit_context]
-    mov ecx, PAGING_COMMIT_CONTEXT_size / 8
-    rep movsq
-    lea rax, [rel kernel_process_direct_map_edit_context]
-    mov [rel kernel_process_direct_map_commit_context + PAGING_COMMIT_CONTEXT.edit_context], rax
-    mov [rel kernel_process_direct_map_commit_context + PAGING_COMMIT_CONTEXT.active_paging_info], r15
-    lea rax, [rel page_allocator_mapping_resolve_direct_alias_one]
-    mov [rel kernel_process_direct_map_commit_context + PAGING_COMMIT_CONTEXT.writable_alias_resolver], rax
-    mov rax, [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.direct_alias_context]
-    mov [rel kernel_process_direct_map_commit_context + PAGING_COMMIT_CONTEXT.writable_cookie], rax
-    lea rax, [rel paging_global_mutation_lock]
-    mov [rel kernel_process_direct_map_commit_context + PAGING_COMMIT_CONTEXT.serialization_lock], rax
-
-    lea rdi, [rel kernel_process_direct_map_install_context]
-    lea rsi, [rel direct_map_install_context]
-    mov ecx, DIRECT_MAP_INSTALL_CONTEXT_size / 8
-    rep movsq
-    mov [rel kernel_process_direct_map_install_context + DIRECT_MAP_INSTALL_CONTEXT.target_paging_info], rbx
-    lea rax, [rel kernel_process_direct_map_edit_context]
-    mov [rel kernel_process_direct_map_install_context + DIRECT_MAP_INSTALL_CONTEXT.edit_context], rax
-    lea rax, [rel kernel_process_direct_map_commit_context]
-    mov [rel kernel_process_direct_map_install_context + DIRECT_MAP_INSTALL_CONTEXT.commit_context], rax
-    mov [rel kernel_process_direct_map_install_context + DIRECT_MAP_INSTALL_CONTEXT.table_alloc_context], r14
-    lea rax, [rel kernel_process_direct_map_plan_scratch]
-    mov [rel kernel_process_direct_map_install_context + DIRECT_MAP_INSTALL_CONTEXT.plan_scratch], rax
-    lea rax, [rel kernel_process_direct_map_install_info]
-    mov [rel kernel_process_direct_map_install_context + DIRECT_MAP_INSTALL_CONTEXT.install_info], rax
-    lea rax, [rel kernel_process_direct_map_install_lock]
-    mov [rel kernel_process_direct_map_install_context + DIRECT_MAP_INSTALL_CONTEXT.install_lock], rax
-
-    ; Clone and retarget the boot-continuity installer to the same root/journal.
-    lea rdi, [rel kernel_process_boot_map_edit_context]
-    lea rsi, [rel boot_map_edit_context]
-    mov ecx, PAGING_EDIT_CONTEXT_size / 8
-    rep movsq
-    mov [rel kernel_process_boot_map_edit_context + PAGING_EDIT_CONTEXT.paging_info], rbx
-    lea rax, [rel direct_map_resolve_table]
-    mov [rel kernel_process_boot_map_edit_context + PAGING_EDIT_CONTEXT.table_resolver], rax
-    mov rax, [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.direct_map_context]
-    mov [rel kernel_process_boot_map_edit_context + PAGING_EDIT_CONTEXT.resolver_cookie], rax
-
-    lea rdi, [rel kernel_process_boot_map_commit_context]
-    lea rsi, [rel boot_map_commit_context]
-    mov ecx, PAGING_COMMIT_CONTEXT_size / 8
-    rep movsq
-    lea rax, [rel kernel_process_boot_map_edit_context]
-    mov [rel kernel_process_boot_map_commit_context + PAGING_COMMIT_CONTEXT.edit_context], rax
-    mov [rel kernel_process_boot_map_commit_context + PAGING_COMMIT_CONTEXT.active_paging_info], r15
-    lea rax, [rel page_allocator_mapping_resolve_direct_alias_one]
-    mov [rel kernel_process_boot_map_commit_context + PAGING_COMMIT_CONTEXT.writable_alias_resolver], rax
-    mov rax, [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.direct_alias_context]
-    mov [rel kernel_process_boot_map_commit_context + PAGING_COMMIT_CONTEXT.writable_cookie], rax
-    lea rax, [rel paging_global_mutation_lock]
-    mov [rel kernel_process_boot_map_commit_context + PAGING_COMMIT_CONTEXT.serialization_lock], rax
-
-    lea rdi, [rel kernel_process_boot_map_context]
-    lea rsi, [rel boot_map_context_record]
-    mov ecx, BOOT_MAP_CONTEXT_size / 8
-    rep movsq
-    mov [rel kernel_process_boot_map_context + BOOT_MAP_CONTEXT.target_paging_info], rbx
-    lea rax, [rel kernel_process_direct_map_install_info]
-    mov [rel kernel_process_boot_map_context + BOOT_MAP_CONTEXT.direct_map_install_info], rax
-    lea rax, [rel kernel_process_boot_map_edit_context]
-    mov [rel kernel_process_boot_map_context + BOOT_MAP_CONTEXT.edit_context], rax
-    lea rax, [rel kernel_process_boot_map_commit_context]
-    mov [rel kernel_process_boot_map_context + BOOT_MAP_CONTEXT.commit_context], rax
-    mov [rel kernel_process_boot_map_context + BOOT_MAP_CONTEXT.table_alloc_context], r14
-    lea rax, [rel kernel_process_boot_map_install_info]
-    mov [rel kernel_process_boot_map_context + BOOT_MAP_CONTEXT.install_info], rax
-    lea rax, [rel kernel_process_boot_map_install_lock]
-    mov [rel kernel_process_boot_map_context + BOOT_MAP_CONTEXT.install_lock], rax
-
-    lea rdi, [rel kernel_process_mapping_owner_context]
-    lea rsi, [rel address_space_mapping_owner_context_record]
-    mov ecx, ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_size / 8
-    rep movsq
-    lea rax, [rel kernel_process_boot_map_context]
-    mov [rel kernel_process_mapping_owner_context + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.boot_map_context], rax
-
-    ; Append supervisor mappings after the user leaves. Existing user ancestors
-    ; may carry U/S=1, while each supervisor leaf must still have U/S=0.
-    lea rdi, [rel kernel_process_address_space_build_context]
-    xor eax, eax
-    mov ecx, ADDRESS_SPACE_BUILD_CONTEXT_size / 8
-    rep stosq
-    lea rax, [rel kernel_process_direct_map_install_context]
-    mov [rel kernel_process_address_space_build_context + ADDRESS_SPACE_BUILD_CONTEXT.direct_map_context], rax
-    lea rax, [rel kernel_process_boot_map_context]
-    mov [rel kernel_process_address_space_build_context + ADDRESS_SPACE_BUILD_CONTEXT.boot_map_context], rax
-    lea rax, [rel kernel_process_address_space_build_info]
-    mov [rel kernel_process_address_space_build_context + ADDRESS_SPACE_BUILD_CONTEXT.build_info], rax
-    mov dword [rel kernel_process_address_space_build_context + ADDRESS_SPACE_BUILD_CONTEXT.flags], ADDRESS_SPACE_BUILD_CONTEXT_VALID
-    mov dword [rel kernel_process_address_space_build_context + ADDRESS_SPACE_BUILD_CONTEXT.reserved], 0
-    mov [rel kernel_process_address_space_build_context + ADDRESS_SPACE_BUILD_CONTEXT.paging_space_info], rbp
-    mov [rel kernel_process_address_space_build_context + ADDRESS_SPACE_BUILD_CONTEXT.paging_space_context], r12
-    lea rax, [rel kernel_process_address_space_activation_report]
-    mov [rel kernel_process_address_space_build_context + ADDRESS_SPACE_BUILD_CONTEXT.activation_report], rax
-    mov rax, [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.root_set]
-    mov [rel kernel_process_address_space_build_context + ADDRESS_SPACE_BUILD_CONTEXT.root_set], rax
-    mov [rel kernel_process_address_space_build_context + ADDRESS_SPACE_BUILD_CONTEXT.root_descriptor], r13
-    lea rax, [rel kernel_process_mapping_owner_context]
-    mov [rel kernel_process_address_space_build_context + ADDRESS_SPACE_BUILD_CONTEXT.mapping_owner_context], rax
-
-    lea rdi, [rel kernel_process_address_space_build_context]
-    call address_space_build_inactive
-    mov [rel kernel_elf64_process_map_diag_error], eax
-    test eax, eax
-    jnz .process_kernel_map_return
-
-    ; Rewalk boot identity and direct-map leaves after the installer returns.
-    lea rdi, [rel kernel_process_address_space_build_context]
-    call address_space_build_verify_boot_mappings
-    test eax, eax
-    jnz .process_kernel_map_verify_error
-    lea rdi, [rel kernel_process_address_space_build_context]
-    call address_space_build_verify_direct_mappings
-    test eax, eax
-    jnz .process_kernel_map_verify_error
-
-    mov eax, [rel kernel_process_address_space_build_info + ADDRESS_SPACE_BUILD_INFO.flags]
-    cmp eax, (ADDRESS_SPACE_BUILD_FLAG_VALID | ADDRESS_SPACE_BUILD_FLAG_STARTED | ADDRESS_SPACE_BUILD_FLAG_DIRECT_OK | ADDRESS_SPACE_BUILD_FLAG_BOOT_OK | ADDRESS_SPACE_BUILD_FLAG_LEDGER_OK)
-    jne .process_kernel_map_return
-    cmp dword [rel kernel_process_address_space_build_info + ADDRESS_SPACE_BUILD_INFO.last_error], ADDRESS_SPACE_BUILD_ERROR_NONE
-    jne .process_kernel_map_return
-
-    cmp dword [rel kernel_process_direct_map_install_info + DIRECT_MAP_INSTALL_INFO.flags], (DIRECT_MAP_INSTALL_FLAG_VALID | DIRECT_MAP_INSTALL_FLAG_BUILT_INACTIVE)
-    jne .process_kernel_map_return
-    cmp dword [rel kernel_process_direct_map_install_info + DIRECT_MAP_INSTALL_INFO.last_error], DIRECT_MAP_INSTALL_ERROR_NONE
-    jne .process_kernel_map_return
-    cmp dword [rel kernel_process_direct_map_install_info + DIRECT_MAP_INSTALL_INFO.reserved], 0
-    jne .process_kernel_map_return
-    mov rax, [rel kernel_process_direct_map_install_info + DIRECT_MAP_INSTALL_INFO.root_physical]
-    cmp rax, [rsp + 80]
-    jne .process_kernel_map_return
-    mov rax, [rel kernel_process_direct_map_install_info + DIRECT_MAP_INSTALL_INFO.expected_4k_leaves]
-    cmp rax, [rel kernel_process_direct_map_install_info + DIRECT_MAP_INSTALL_INFO.committed_4k_leaves]
-    jne .process_kernel_map_return
-    mov rax, [rel kernel_process_direct_map_install_info + DIRECT_MAP_INSTALL_INFO.expected_2m_leaves]
-    cmp rax, [rel kernel_process_direct_map_install_info + DIRECT_MAP_INSTALL_INFO.committed_2m_leaves]
-    jne .process_kernel_map_return
-
-    cmp dword [rel kernel_process_boot_map_install_info + BOOT_MAP_INSTALL_INFO.flags], (BOOT_MAP_INSTALL_FLAG_VALID | BOOT_MAP_INSTALL_FLAG_BUILT_INACTIVE)
-    jne .process_kernel_map_return
-    cmp dword [rel kernel_process_boot_map_install_info + BOOT_MAP_INSTALL_INFO.last_error], BOOT_MAP_ERROR_NONE
-    jne .process_kernel_map_return
-    cmp dword [rel kernel_process_boot_map_install_info + BOOT_MAP_INSTALL_INFO.plan_error], 0
-    jne .process_kernel_map_return
-    mov rax, [rel kernel_process_boot_map_install_info + BOOT_MAP_INSTALL_INFO.root_physical]
-    cmp rax, [rsp + 80]
-    jne .process_kernel_map_return
-    mov rax, [rel kernel_process_boot_map_install_info + BOOT_MAP_INSTALL_INFO.expected_pages]
-    cmp rax, [rel kernel_process_boot_map_install_info + BOOT_MAP_INSTALL_INFO.committed_pages]
-    jne .process_kernel_map_return
-    mov rax, [rel kernel_process_boot_map_install_info + BOOT_MAP_INSTALL_INFO.committed_bytes]
-    test rax, rax
-    jz .process_kernel_map_return
-
-    cmp dword [rbp + PAGING_SPACE_INFO.flags], (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED)
-    jne .process_kernel_map_return
-    cmp dword [rbp + PAGING_SPACE_INFO.pcid], 0
-    jne .process_kernel_map_return
-    mov eax, [rbp + PAGING_SPACE_INFO.mapping_count]
-    cmp rax, [rsp + 64]
-    jbe .process_kernel_map_return
-    mov rax, [rbp + PAGING_SPACE_INFO.generation]
-    cmp rax, [rsp + 72]
-    jbe .process_kernel_map_return
-
-    ; Confirm the active root identity did not change during inactive edits.
-    mov ecx, [r15 + PAGING_INFO.physical_address_bits]
-    cmp ecx, 32
-    jb .process_kernel_map_return
-    cmp ecx, 52
-    ja .process_kernel_map_return
-    mov rdx, 1
-    shl rdx, cl
-    dec rdx
-    and rdx, -4096
-    mov rax, cr3
-    and rax, rdx
-    cmp rax, [rsp + 88]
-    jne .process_kernel_map_return
-
-    mov rax, [r15 + PAGING_INFO.root_physical]
-    mov [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical], rax
-    lea rax, [rel kernel_process_address_space_build_context]
-    mov [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_build_context], rax
-    mov dword [rsp + 48], ADDRESS_SPACE_BUILD_ERROR_NONE
-    jmp .process_kernel_map_return
-
-.process_kernel_map_verify_error:
-    mov [rel kernel_elf64_process_map_diag_error], eax
-.process_kernel_map_return:
-    mov eax, [rsp + 48]
-    push qword [rsp + 40]
-    popfq
-    add rsp, 168
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbp
-    pop rbx
-    ret
-.process_kernel_map_input:
-    mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT
-    ret
-
 ; Start /init from the ext4 snapshot as a new process, using the Linux
 ; interpreter argv convention for a validated #! script. Its PT_LOADs are
 ; followed by stack, brk-heap and mmap reserves. Returns EAX = 0 after /init
@@ -10244,47 +9854,6 @@ mov r13d, [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segment_count]
     pop rbx
     ret
 
-; Enter the retained process root only while the BSP is the sole online CPU.
-; The function's prologue is retained in kernel_user_return_rsp so a successful
-; vector-0x80 exit can discard the temporary TSS stack and resume this caller.
-kernel_enter_user_smoke:
-    push rbx
-    push rbp
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 8
-    mov [rel kernel_user_return_rsp], rsp
-
-    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
-    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_physical]
-    test rdi, rdi
-    jz kernel_halt
-    test rsi, rsi
-    jz kernel_halt
-    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
-    mov rcx, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
-    lea r8, [rel inactive_root_smoke_space_info]
-    call paging_root_set_switch_active_root
-    test eax, eax
-    jnz kernel_halt
-
-    ; A failed post-switch identity check is fatal; never continue on the wrong root.
-    mov rax, cr3
-    and rax, -4096
-    cmp rax, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_physical]
-    jne kernel_halt
-
-    ; IRETQ consumes the five-word privilege frame and establishes the
-    ; validated user selectors, user entry, and initial System V stack.
-    push qword BSP_USER_DS_SELECTOR
-    push qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.initial_rsp]
-    push qword 2
-    push qword BSP_USER_CS_SELECTOR
-    push qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.entry_point]
-    iretq
-
 kernel_user_exit_handler:
     test rdi, rdi
     jz .user_exit_invalid_nostack
@@ -10297,38 +9866,10 @@ kernel_user_exit_handler:
     sub rsp, 8
     mov rbx, rdi
 
-    cmp qword [rbx + IRQ_FRAME_VECTOR_OFFSET], BSP_USER_SYSCALL_VECTOR
-    jne .user_exit_invalid
-    cmp qword [rbx + IRQ_FRAME_CS_OFFSET], BSP_USER_CS_SELECTOR
-    jne .user_exit_invalid
-    cmp qword [rbx + IRQ_FRAME_SS_OFFSET], BSP_USER_DS_SELECTOR
-    jne .user_exit_invalid
-    cmp qword [rel kernel_user_exit_count], 0
-    jne .user_exit_invalid
-    cmp dword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.flags], ELF64_PROCESS_STATE_RETAINED_FLAGS
-    jne .user_exit_invalid
-
-    mov rax, cr3
-    and rax, -4096
-    cmp rax, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_physical]
-    jne .user_exit_invalid
-    mov r12, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
-    test r12, r12
-    jz .user_exit_invalid
-    cmp dword [r12 + PAGING_SPACE_INFO.flags], (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED)
-    jne .user_exit_invalid
-
-    ; Require the retained kernel-root destination before accepting either ABI call.
-    cmp qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set], 0
-    je .user_exit_invalid
-    cmp qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical], 0
-    je .user_exit_invalid
-
-    call ext4_reclaim_at_syscall_boundary
-
-    ; Dispatch results: zero falls through, one returns to user, two exits.
     mov rdi, rbx
-    call kernel_user_dispatch
+    call kernel_user_exit_preflight
+    cmp eax, 3
+    je .user_exit_invalid
     cmp eax, 2
     je .sys_exit
     test eax, eax
@@ -10478,8 +10019,6 @@ kernel_user_exit_handler:
     je .sys_kcmp
     cmp rax, LINUX_SYS_CLOSE_RANGE
     je .sys_close_range
-    cmp rax, LINUX_SYS_PRLIMIT64
-    je .sys_prlimit64
     cmp rax, LINUX_SYS_GETCWD
     je .sys_getcwd
     ; M385: open/openat expose the Stage 5 cached ext4 /hello.txt file read-only.
@@ -10731,8 +10270,6 @@ kernel_user_exit_handler:
     je .sys_eventfd
     cmp rax, LINUX_SYS_EVENTFD2
     je .sys_eventfd2
-    cmp rax, LINUX_SYS_GETRLIMIT
-    je .sys_getrlimit
     cmp rax, LINUX_SYS_NEWFSTATAT
     je .sys_newfstatat
     cmp rax, LINUX_SYS_STATX
@@ -10751,8 +10288,6 @@ kernel_user_exit_handler:
     je .sys_capget
     cmp rax, LINUX_SYS_CAPSET
     je .sys_capget
-    cmp rax, LINUX_SYS_SETRLIMIT
-    je .sys_getrlimit
     cmp rax, LINUX_SYS_LSEEK
     je .sys_lseek
     cmp rax, LINUX_SYS_GETDENTS64
@@ -11432,38 +10967,12 @@ kernel_user_exit_handler:
     jb .sys_dup_einval
     jmp .sys_ret_enoent
 .sys_openat2:
-    ; M344: openat2(dirfd, path, how, size). A size below OPEN_HOW_SIZE_VER0
-    ; (24) is -EINVAL, past a page -E2BIG; how must be readable (-EFAULT).
-    ; Flags above 32 bits, a mode without O_CREAT or O_TMPFILE, or
-    ; unknown RESOLVE_* bits are -EINVAL; the path then ends in -ENOENT.
-    mov rsi, [rbx + IRQ_FRAME_R10_OFFSET]
-    cmp rsi, 24
-    jb .sys_dup_einval
-    cmp rsi, 4096
-    ja .sys_openat2_e2big
-    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
-    mov rax, [rdi]
-    mov rcx, rax
-    shr rcx, 32
-    jnz .sys_dup_einval
-    test qword [rdi + 16], ~0x3F
-    jnz .sys_dup_einval
-    cmp qword [rdi + 8], 0
-    je .sys_path_rsi_enoent
-    test eax, 0x40
-    jnz .sys_path_rsi_enoent
-    and eax, 0x410000
-    cmp eax, 0x410000
-    jne .sys_dup_einval
-    jmp .sys_path_rsi_enoent
-.sys_openat2_e2big:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_E2BIG
+    mov rdi, rbx
+    call kernel_user_openat2_compat
+    mov rax, [rbx + IRQ_FRAME_RAX_OFFSET]
     xor eax, eax
     jmp .user_exit_return
+
 .sys_mount_setattr:
     ; M343: mount_setattr(dirfd, path, flags, uattr, usize). Lookup flags
     ; beyond AT_SYMLINK_NOFOLLOW|AT_NO_AUTOMOUNT|AT_EMPTY_PATH|AT_RECURSIVE
@@ -11829,265 +11338,16 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_openat:
-    ; M398: absolute paths ignore dirfd; relative paths may use the ext4 root
-    ; directory descriptor (or AT_FDCWD, whose current directory is root).
-    ; dirfd is a signed 32-bit Linux syscall argument.
-    movsxd r12, dword [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov r15, [rbx + IRQ_FRAME_RDX_OFFSET]
-    jmp .sys_open_common
 .sys_open:
-    mov r12, LINUX_AT_FDCWD
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov r15, [rbx + IRQ_FRAME_RSI_OFFSET]
-    jmp .sys_open_common
 .sys_creat:
-    mov r12, LINUX_AT_FDCWD
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov r15d, LINUX_O_CREAT | 1 | LINUX_O_TRUNC
-.sys_open_common:
-    mov r15d, r15d
-    ; M398: resolve the entire path against the pinned namespace. Directory
-    ; descriptors still name only inode 2; regular files may live anywhere.
-    mov esi, r12d
-    xor edx, edx
-    test r15d, LINUX_O_NOFOLLOW
-    setz dl
-    mov eax, r15d
-    and eax, LINUX_O_CREAT | LINUX_O_EXCL
-    cmp eax, LINUX_O_CREAT | LINUX_O_EXCL
-    jne .sys_open_lookup
-    xor edx, edx
-.sys_open_lookup:
-    call ext4_root_path_lookup
-    test edx, edx
-    jz .sys_open_node
-    cmp edx, 1
-    je .sys_ret_eio
-    cmp rax, -LINUX_ENOENT
-    jne .sys_open_error
-    test r15d, LINUX_O_CREAT
-    jz .sys_open_error
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_OPENAT
-    cmove rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov esi, r12d
-    mov edx, 3
-    call ext4_root_path_lookup
-    test edx, edx
-    jz .sys_open_create_parent
-    cmp edx, 1
-    je .sys_ret_eio
+    mov rdi, rbx
+    call kernel_user_open_compat
+    mov rax, [rbx + IRQ_FRAME_RAX_OFFSET]
+    xor eax, eax
+    jmp .user_exit_return
+
 .sys_open_error:
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-.sys_open_create_parent:
-    mov r13, rax
-    cmp dword [r13 + EXT4_NODE.kind], 2
-    jne .sys_ret_enotdir
-    bts r15, 63
-    jmp .sys_open_regular_flags
-.sys_open_node:
-    mov r13, rax
-    mov eax, r15d
-    and eax, LINUX_O_CREAT | LINUX_O_EXCL
-    cmp eax, LINUX_O_CREAT | LINUX_O_EXCL
-    jne .sys_open_existing
-    mov rax, -LINUX_EEXIST
-    jmp .sys_open_error
-.sys_open_existing:
-    ; A final unfollowed symlink is not an openable regular file. Linux
-    ; reports ENOTDIR instead when O_DIRECTORY is also present.
-    cmp dword [r13 + EXT4_NODE.kind], 7
-    jne .sys_open_not_link
-    test r15d, LINUX_O_DIRECTORY
-    jnz .sys_ret_enotdir
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ELOOP
-    xor eax, eax
-    jmp .user_exit_return
-.sys_open_not_link:
-    cmp dword [r13 + EXT4_NODE.kind], 2
-    jne .sys_open_regular
-    jmp .sys_open_directory
-.sys_open_regular:
-    cmp dword [r13 + EXT4_NODE.kind], 1
-    jne .sys_ret_enoent
-.sys_open_regular_flags:
-    test r15d, LINUX_O_DIRECTORY
-    jnz .sys_ret_enotdir
-    mov eax, r15d
-    and eax, 3
-    cmp eax, 3
-    jae .sys_dup_einval
-    test r15d, ~(3 | LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK | LINUX_O_DIRECTORY | LINUX_O_NOFOLLOW | LINUX_O_TRUNC | LINUX_O_CREAT | LINUX_O_EXCL)
-    jnz .sys_dup_einval
-    test r15d, LINUX_O_TRUNC
-    jz .sys_open_check_permissions
-    test r15d, 3
-    jz .sys_dup_einval
-.sys_open_check_permissions:
-    ; Existing regular file: enforce the access mode. Creation checks the
-    ; parent, not the new mode (O_CREAT may create a mode-000 file).
-    mov esi, 3                     ; parent write + search
-    bt r15, 63
-    jc .sys_open_permission_ready
-    mov eax, r15d
-    and eax, 3
-    mov esi, 4
-    test eax, eax
-    jz .sys_open_permission_ready
-    mov esi, 2
-    cmp eax, 1
-    je .sys_open_permission_ready
-    mov esi, 6
-.sys_open_permission_ready:
-    mov rdi, r13
-    xor edx, edx
-    call ext4_node_permission
-    test rax, rax
-    js .sys_open_error
-    jmp .sys_open_allocate_file
-.sys_open_directory:
-    test r15d, LINUX_O_CREAT
-    jnz .sys_open_dir_access
-    ; M399: directory rows pin the selected snapshot node and a shared cookie.
-    cmp dword [rel ext4_root_mode], 0
-    je .sys_ret_enoent
-    mov eax, r15d
-    and eax, 3
-    cmp eax, 3
-    jae .sys_dup_einval
-    test eax, eax
-    jnz .sys_open_dir_access
-    test r15d, ~(LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK | LINUX_O_DIRECTORY | LINUX_O_NOFOLLOW)
-    jnz .sys_dup_einval
-    mov rdi, r13
-    mov esi, 4                     ; opening a directory requires read
-    xor edx, edx
-    call ext4_node_permission
-    test rax, rax
-    js .sys_open_error
-    xor edi, edi
-    call kernel_user_fd_lowest_free
-    test rax, rax
-    js .sys_ret_emfile
-    mov r14, rax
-    lea rcx, [rel kernel_user_ext4_files]
-    xor eax, eax
-.sys_open_dir_slot_scan:
-    cmp eax, LINUX_EXT4_DIR_FD_COUNT
-    jae .sys_ret_emfile
-    cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 0
-    je .sys_open_dir_slot_found
-    add rcx, LINUX_EXT4_FD_SIZE
-    inc eax
-    jmp .sys_open_dir_slot_scan
-.sys_open_dir_slot_found:
-    mov r12d, eax
-    mov [rcx + LINUX_EXT4_FD_DIR_NODE], r13
-    mov qword [rcx + LINUX_EXT4_FD_DIR_POS], 0
-    mov dword [rcx + LINUX_EXT4_FD_REFS], 0
-    mov dword [rcx + LINUX_EXT4_FD_IN_USE], 1
-    mov eax, r15d
-    and eax, LINUX_O_NONBLOCK | LINUX_O_DIRECTORY | LINUX_O_NOFOLLOW
-    or eax, LINUX_O_LARGEFILE
-    mov [rcx + LINUX_EXT4_FD_FLAGS], eax
-    mov esi, r12d
-    or esi, LINUX_FD_EXT4_DIR
-    test r15d, LINUX_O_CLOEXEC
-    jz .sys_open_dir_store
-    or esi, LINUX_FD_CLOEXEC_STATE
-.sys_open_dir_store:
-    call kernel_user_fd_acquire
-    mov rdi, r14
-    call kernel_user_fd_store
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], r14
-    xor eax, eax
-    jmp .user_exit_return
-.sys_open_allocate_file:
-    xor edi, edi
-    call kernel_user_fd_lowest_free
-    test rax, rax
-    js .sys_ret_emfile
-    mov r14, rax
-    ; Rows 0-3 are reserved for directory descriptors. File descriptions
-    ; use rows 4-7 so opening files first cannot starve the root directory.
-    lea rcx, [rel kernel_user_ext4_files + LINUX_EXT4_FILE_FD_BASE * LINUX_EXT4_FD_SIZE]
-    mov eax, LINUX_EXT4_FILE_FD_BASE
-.sys_open_slot_scan:
-    cmp eax, (LINUX_EXT4_FILE_FD_BASE + LINUX_EXT4_FILE_FD_COUNT)
-    jae .sys_ret_emfile
-    cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 0
-    je .sys_open_slot_found
-    add rcx, LINUX_EXT4_FD_SIZE
-    inc eax
-    jmp .sys_open_slot_scan
-.sys_open_slot_found:
-    mov r12d, eax
-    bt r15, 63
-    jnc .sys_open_maybe_truncate
-    mov esi, [rbx + IRQ_FRAME_RDX_OFFSET]
-    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_OPENAT
-    jne .sys_open_create_not_at
-    mov esi, [rbx + IRQ_FRAME_R10_OFFSET]
-    jmp .sys_open_create
-.sys_open_create_not_at:
-    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_CREAT
-    jne .sys_open_create
-    mov esi, [rbx + IRQ_FRAME_RSI_OFFSET]
-.sys_open_create:
-    mov rdi, r13
-    mov edx, 1                       ; regular file
-    call ext4_snapshot_create
-    test rax, rax
-    js .sys_open_error
-    mov r13, rax
-    mov eax, r12d
-    imul eax, eax, LINUX_EXT4_FD_SIZE
-    lea rcx, [rel kernel_user_ext4_files]
-    add rcx, rax
-    jmp .sys_open_file_init
-.sys_open_maybe_truncate:
-    ; Only truncate after both fd and description slot are available.
-    test r15d, LINUX_O_TRUNC
-    jz .sys_open_file_init
-    mov rdi, r13
-    xor esi, esi
-    call ext4_user_resize_file
-    test rax, rax
-    js .sys_open_error
-    mov eax, r12d
-    imul eax, eax, LINUX_EXT4_FD_SIZE
-    lea rcx, [rel kernel_user_ext4_files]
-    add rcx, rax
-.sys_open_file_init:
-    mov [rcx + LINUX_EXT4_FD_NODE], r13
-    mov qword [rcx + LINUX_EXT4_FD_OFFSET], 0
-    mov dword [rcx + LINUX_EXT4_FD_REFS], 0
-    mov dword [rcx + LINUX_EXT4_FD_IN_USE], 1
-    mov eax, r15d
-    and eax, 3 | LINUX_O_NONBLOCK | LINUX_O_NOFOLLOW
-    or eax, LINUX_O_LARGEFILE
-    mov [rcx + LINUX_EXT4_FD_FLAGS], eax
-    mov esi, r12d
-    or esi, LINUX_FD_EXT4_READ
-    test r15d, LINUX_O_CLOEXEC
-    jz .sys_open_store
-    or esi, LINUX_FD_CLOEXEC_STATE
-.sys_open_store:
-    call kernel_user_fd_acquire
-    mov rdi, r14
-    call kernel_user_fd_store
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], r14
-    xor eax, eax
-    jmp .user_exit_return
-.sys_open_dir_access:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EISDIR
-    xor eax, eax
-    jmp .user_exit_return
-.sys_open_rofs:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EROFS
     xor eax, eax
     jmp .user_exit_return
 .sys_ret_enotdir:
@@ -14722,17 +13982,6 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
-.sys_getrlimit:
-    ; Rust validates the resource and returns the fixed current limit.
-    mov rdi, [rbx + IRQ_FRAME_RAX_OFFSET]
-    mov rsi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rdx, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rcx, [rel kernel_user_stack_bytes]
-    call kernel_user_getrlimit
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
 .sys_getrlimit_eperm:
     ; Shared EPERM return path for syscall argument validators.
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EPERM
@@ -15010,18 +14259,6 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 .sys_getcwd_range:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ERANGE
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_prlimit64:
-    ; Rust validates PID/resource, rejects updates and writes old limits.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rdx, [rbx + IRQ_FRAME_RDX_OFFSET]
-    mov rcx, [rbx + IRQ_FRAME_R10_OFFSET]
-    mov r8, [rel kernel_user_stack_bytes]
-    call kernel_user_prlimit64
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
 
@@ -15915,7 +15152,9 @@ kernel_user_heap_base: resq 1
 kernel_user_heap_limit: resq 1
 kernel_user_mmap_base: resq 1
 kernel_user_mmap_limit: resq 1
-kernel_user_stack_bytes: resq 1
+global kernel_user_stack_bytes
+kernel_user_stack_bytes:
+    resq 1
 kernel_user_image_segments:
     resd 1 ; leading plan segments from the executable
 ; Per-process BSS state uses zero to encode Linux defaults. Rust clears
