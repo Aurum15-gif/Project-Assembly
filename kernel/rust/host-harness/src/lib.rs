@@ -52,6 +52,8 @@ pub mod sleep;
 pub mod sysinfo;
 #[path = "../../src/syscall/user_ids.rs"]
 pub mod user_ids;
+#[path = "../../src/syscall/credentials.rs"]
+pub mod credentials;
 #[path = "../../src/syscall/sched_rr_interval.rs"]
 pub mod sched_rr_interval;
 #[path = "../../src/syscall/rt_sigpending.rs"]
@@ -287,6 +289,9 @@ pub static mut kernel_user_groups: [u32; ext4_permissions::GROUPS_CAPACITY] =
 pub static mut kernel_user_fsids: [u32; 2] = [0; 2];
 #[allow(non_upper_case_globals)]
 #[no_mangle]
+pub static mut kernel_user_keepcaps: u8 = 0;
+#[allow(non_upper_case_globals)]
+#[no_mangle]
 pub static mut kernel_user_test_effective_caps: u64 = 0;
 #[allow(non_upper_case_globals)]
 #[no_mangle]
@@ -304,6 +309,21 @@ pub extern "sysv64" fn kernel_user_caps_load() -> ext4_permissions::CapabilityRe
                 core::ptr::addr_of!(kernel_user_test_permitted_caps),
             ),
         }
+    }
+}
+
+#[no_mangle]
+pub extern "sysv64" fn kernel_user_caps_store(effective: u64, permitted: u64) {
+    // SAFETY: credential tests serialize updates to these host capability fixtures.
+    unsafe {
+        core::ptr::write_volatile(
+            core::ptr::addr_of_mut!(kernel_user_test_effective_caps),
+            effective,
+        );
+        core::ptr::write_volatile(
+            core::ptr::addr_of_mut!(kernel_user_test_permitted_caps),
+            permitted,
+        );
     }
 }
 

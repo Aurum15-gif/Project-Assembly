@@ -12282,5 +12282,134 @@ class RustSignalActionMaskTests(unittest.TestCase):
         self.assertEqual(self.rt_sigprocmask(99, 0, 0, 8), 0)
 
 
+class RustCredentialUpdateTests(unittest.TestCase):
+    ALL_CAPABILITIES = 0x1FFFFFFFFF
+    CAP_SETGID = 1 << 6
+    CAP_SETUID = 1 << 7
+
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.setfsid = cls.library.kernel_user_setfsid
+        cls.setfsid.argtypes = [ctypes.c_uint64, ctypes.c_uint64]
+        cls.setfsid.restype = ctypes.c_int64
+        cls.setreid = cls.library.kernel_user_setreid
+        cls.setreid.argtypes = [ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64]
+        cls.setreid.restype = ctypes.c_int64
+        cls.setresid = cls.library.kernel_user_setresid
+        cls.setresid.argtypes = [ctypes.c_uint64] * 4
+        cls.setresid.restype = ctypes.c_int64
+        cls.setid = cls.library.kernel_user_setid
+        cls.setid.argtypes = [ctypes.c_uint64, ctypes.c_uint64]
+        cls.setid.restype = ctypes.c_int64
+        cls.ids = (ctypes.c_uint32 * 6).in_dll(cls.library, "kernel_user_ids")
+        cls.fsids = (ctypes.c_uint32 * 2).in_dll(cls.library, "kernel_user_fsids")
+        cls.effective = ctypes.c_uint64.in_dll(cls.library, "kernel_user_test_effective_caps")
+        cls.permitted = ctypes.c_uint64.in_dll(cls.library, "kernel_user_test_permitted_caps")
+        cls.keepcaps = ctypes.c_uint8.in_dll(cls.library, "kernel_user_keepcaps")
+
+    def setUp(self):
+        self.ids[:] = (0, 0, 0, 0, 0, 0)
+        self.fsids[:] = (0, 0)
+        self.effective.value = self.ALL_CAPABILITIES
+        self.permitted.value = self.ALL_CAPABILITIES
+        self.keepcaps.value = 0
+
+    def test_setuid_and_setgid_privileged_and_unprivileged_rules(self):
+        self.assertEqual(self.setid(105, 1000), 0)
+        self.assertEqual(tuple(self.ids[:3]), (1000, 1000, 1000))
+        self.assertEqual(self.fsids[0], 1000)
+        self.assertEqual((self.effective.value, self.permitted.value), (0, 0))
+        before = tuple(self.ids[:])
+        self.assertEqual(self.setid(105, 0), -1)
+        self.assertEqual(tuple(self.ids[:]), before)
+
+        self.effective.value = self.CAP_SETGID
+        self.permitted.value = self.ALL_CAPABILITIES
+        self.assertEqual(self.setid(106, 2000), 0)
+        self.assertEqual(tuple(self.ids[3:]), (2000, 2000, 2000))
+        self.assertEqual(self.fsids[1], 2000)
+        self.assertEqual(self.permitted.value, self.ALL_CAPABILITIES)
+
+    def test_setuid_keepcaps_preserves_permitted_but_drops_effective(self):
+        self.keepcaps.value = 1
+        self.assertEqual(self.setid(105, 1000), 0)
+        self.assertEqual(tuple(self.ids[:3]), (1000, 1000, 1000))
+        self.assertEqual(self.effective.value, 0)
+        self.assertEqual(self.permitted.value, self.ALL_CAPABILITIES)
+        self.assertEqual(self.keepcaps.value, 1)
+
+    def test_setreuid_saved_id_rules_and_unprivileged_validation(self):
+        self.ids[:] = (10, 11, 12, 20, 21, 22)
+        self.fsids[:] = (11, 21)
+        self.effective.value = 0
+        self.permitted.value = 0
+        self.assertEqual(self.setreid(113, 11, 0xFFFFFFFF), 0)
+        self.assertEqual(tuple(self.ids[:3]), (11, 11, 11))
+        self.assertEqual(self.fsids[0], 11)
+        before = tuple(self.ids[:])
+        self.assertEqual(self.setreid(113, 13, 0xFFFFFFFF), -1)
+        self.assertEqual(tuple(self.ids[:]), before)
+        self.assertEqual(self.setreid(114, 0xFFFFFFFF, 22), 0)
+        self.assertEqual(tuple(self.ids[3:]), (20, 22, 22))
+        self.assertEqual(self.fsids[1], 22)
+
+    def test_setresuid_and_setresgid_validate_before_mutation(self):
+        self.ids[:] = (10, 11, 12, 20, 21, 22)
+        self.fsids[:] = (11, 21)
+        self.effective.value = 0
+        self.permitted.value = 0
+        self.assertEqual(self.setresid(117, 12, 10, 0xFFFFFFFF), 0)
+        self.assertEqual(tuple(self.ids[:3]), (12, 10, 12))
+        self.assertEqual(self.fsids[0], 10)
+        old_ids = tuple(self.ids[:])
+        old_fsids = tuple(self.fsids[:])
+        self.assertEqual(self.setresid(117, 12, 99, 0xFFFFFFFF), -1)
+        self.assertEqual(tuple(self.ids[:]), old_ids)
+        self.assertEqual(tuple(self.fsids[:]), old_fsids)
+        self.assertEqual(self.setresid(119, 22, 20, 0xFFFFFFFF), 0)
+        self.assertEqual(tuple(self.ids[3:]), (22, 20, 22))
+        self.assertEqual(self.fsids[1], 20)
+
+    def test_setfsuid_and_setfsgid_return_old_value_and_validate_candidates(self):
+        self.ids[:] = (1000, 1001, 1002, 2000, 2001, 2002)
+        self.fsids[:] = (3000, 4000)
+        self.effective.value = 0
+        self.permitted.value = 0
+        self.assertEqual(self.setfsid(122, 1002), 3000)
+        self.assertEqual(self.fsids[0], 1002)
+        self.assertEqual(self.setfsid(122, 5000), 1002)
+        self.assertEqual(self.fsids[0], 1002)
+        self.assertEqual(self.setfsid(123, 2002), 4000)
+        self.assertEqual(self.fsids[1], 2002)
+        self.assertEqual(self.setfsid(123, 6000), 2002)
+        self.assertEqual(self.fsids[1], 2002)
+
+    def test_setfsid_capabilities_sentinel_and_argument_truncation(self):
+        self.ids[:] = (1, 2, 3, 4, 5, 6)
+        self.fsids[:] = (7, 8)
+        self.effective.value = self.CAP_SETUID
+        self.permitted.value = self.ALL_CAPABILITIES
+        self.assertEqual(self.setfsid(122, (1 << 32) | 9000), 7)
+        self.assertEqual(self.fsids[0], 9000)
+        self.assertEqual(self.setfsid(122, 0xFFFFFFFF), 9000)
+        self.effective.value = self.CAP_SETGID
+        self.assertEqual(self.setfsid(123, 9001), 8)
+        self.assertEqual(self.fsids[1], 9001)
+
+    def test_all_minus_one_forms_are_no_ops_and_setuid_minus_one_is_einval(self):
+        self.ids[:] = (10, 11, 12, 20, 21, 22)
+        self.fsids[:] = (13, 23)
+        self.effective.value = 0
+        self.permitted.value = 0
+        before = (tuple(self.ids[:]), tuple(self.fsids[:]))
+        self.assertEqual(self.setreid(113, 0xFFFFFFFF, 0xFFFFFFFF), 0)
+        self.assertEqual(self.setresid(119, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF), 0)
+        self.assertEqual(self.setid(105, 0xFFFFFFFF), -22)
+        self.assertEqual((tuple(self.ids[:]), tuple(self.fsids[:])), before)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

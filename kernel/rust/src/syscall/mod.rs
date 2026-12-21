@@ -17,6 +17,7 @@ pub mod clock;
 pub mod sleep;
 pub mod sysinfo;
 pub mod user_ids;
+pub mod credentials;
 pub mod sched_rr_interval;
 pub mod rt_sigpending;
 pub mod signal_state;

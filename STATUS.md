@@ -188,6 +188,10 @@ The `PR_SET_NAME` and `PR_GET_NAME` task-name copy, truncation and default-recor
 The getuid/geteuid/getgid/getegid and getresuid/getresgid reads from the
 six-word process identity table are Rust.
 
+The setuid/setgid, setreuid/setregid, setresuid/setresgid and
+setfsuid/setfsgid updates, filesystem-ID synchronization and UID capability
+transitions are Rust.
+
 The `getgroups` copy-out and `setgroups` validated, atomic group-list replacement are Rust; capability and user-range checks remain in syscall entry.
 
 The `time` and `times` syscalls' TSC-to-epoch and USER_HZ conversions are Rust,
@@ -275,7 +279,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 19,817 |
+| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 19,605 |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 

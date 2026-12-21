@@ -34,6 +34,15 @@ core::arch::global_asm!(
     "xor rdx, qword ptr [rip + kernel_user_cap_permitted_dropped]",
     "mov rcx, qword ptr [rip + kernel_user_cap_inheritable]",
     "ret",
+    ".global kernel_user_caps_store",
+    "kernel_user_caps_store:",
+    "mov rax, {all_capabilities}",
+    "xor rax, rdi",
+    "mov qword ptr [rip + kernel_user_cap_effective_dropped], rax",
+    "mov rax, {all_capabilities}",
+    "xor rax, rsi",
+    "mov qword ptr [rip + kernel_user_cap_permitted_dropped], rax",
+    "ret",
     all_capabilities = const ALL_CAPABILITIES,
 );
 
