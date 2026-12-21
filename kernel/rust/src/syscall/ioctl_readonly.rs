@@ -38,12 +38,23 @@ const DEFAULT_TERMIOS: [u8; TERMIOS_SIZE as usize] = [
     0x11, 0x13, 0x1a, 0x00, 0x12, 0x0f, 0x17, 0x16, 0x00, 0x00, 0x00,
 ];
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub(super) struct ConsoleIoctlState {
     termios: [u8; TERMIOS_SIZE as usize],
     termios_set: u8,
     winsize: u64,
     winsize_set: u8,
+}
+
+impl Default for ConsoleIoctlState {
+    fn default() -> Self {
+        Self {
+            termios: [0; TERMIOS_SIZE as usize],
+            termios_set: 0,
+            winsize: 0,
+            winsize_set: 0,
+        }
+    }
 }
 
 static mut CONSOLE_STATE: ConsoleIoctlState = ConsoleIoctlState {
