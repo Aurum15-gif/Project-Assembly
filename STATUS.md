@@ -181,7 +181,9 @@ The Rust syscall dispatcher reads the validated interrupt frame and routes
 task identity, CPU affinity, priority bounds, round-robin interval, yield,
 resource usage, interval timer queries, personality and thread registration
 and futex calls. Rust owns the initial task identity and enforces the PID
-and session leader rules for getpgid, getsid, setpgid and setsid.
+and session leader rules for getpgid, getsid, setpgid and setsid. Clone's CLONE_THREAD/CLONE_SIGHAND/CLONE_VM and CLONE_FS namespace
+flag dependencies, fork/vfork task-limit results and clone3 size/readability
+validation are also Rust; actual multi-task creation remains future work.
 
 The rseq registration/unregistration state, 32-byte alignment and length checks,
 and initial cpu_id_start/cpu_id clearing are Rust.

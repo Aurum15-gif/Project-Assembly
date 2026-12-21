@@ -102,6 +102,8 @@ pub mod user_ids;
 pub mod arch_prctl;
 #[path = "../../src/syscall/personality.rs"]
 pub mod personality;
+#[path = "../../src/syscall/process_create.rs"]
+pub mod process_create;
 #[path = "../../src/syscall/credentials.rs"]
 pub mod credentials;
 #[path = "../../src/syscall/sched_rr_interval.rs"]
