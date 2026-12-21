@@ -1,23 +1,33 @@
 //! Linux lseek(2) for shared ext4 open descriptions and directory cookies.
 
+#[cfg(not(test))]
 use super::fd_table;
 
 const ERRNO_EIO: i64 = -5;
+#[cfg(not(test))]
 const ERRNO_EBADF: i64 = -9;
 const ERRNO_EINVAL: i64 = -22;
+#[cfg(not(test))]
 const ERRNO_ESPIPE: i64 = -29;
 const ERRNO_EOVERFLOW: i64 = -75;
 
+#[cfg(not(test))]
 const FD_TYPE_MASK: u32 = 0x7f;
 const SEEK_SET: u32 = 0;
 const SEEK_CUR: u32 = 1;
 const SEEK_END: u32 = 2;
 
+#[cfg(not(test))]
 const FD_IN_USE_OFFSET: usize = fd_table::EXT4_FD_IN_USE_OFFSET;
+#[cfg(not(test))]
 const FILE_OFFSET_OFFSET: usize = 0;
+#[cfg(not(test))]
 const FILE_NODE_OFFSET: usize = 24;
+#[cfg(not(test))]
 const DIRECTORY_NODE_OFFSET: usize = 0;
+#[cfg(not(test))]
 const DIRECTORY_POSITION_OFFSET: usize = 24;
+#[cfg(not(test))]
 const NODE_SIZE_OFFSET: usize = 20;
 
 #[cfg(not(test))]
@@ -25,16 +35,12 @@ unsafe extern "C" {
     static mut kernel_user_ext4_files: [u8; fd_table::EXT4_FD_COUNT * fd_table::EXT4_FD_SIZE];
 }
 
-#[cfg(test)]
-static mut kernel_user_ext4_files: [u8; fd_table::EXT4_FD_COUNT * fd_table::EXT4_FD_SIZE] =
-    [0; fd_table::EXT4_FD_COUNT * fd_table::EXT4_FD_SIZE];
-
 #[cfg(not(test))]
 unsafe extern "sysv64" {
     fn ext4_user_validate_directory(cookie: u64, row: u64) -> u32;
 }
 
-#[cfg(target_os = "none")]
+#[cfg(all(not(test), target_os = "none"))]
 #[inline]
 fn ext4_files_pointer() -> *mut u8 {
     let address: u64;
@@ -51,7 +57,7 @@ fn ext4_files_pointer() -> *mut u8 {
     address as *mut u8
 }
 
-#[cfg(not(target_os = "none"))]
+#[cfg(all(not(test), not(target_os = "none")))]
 #[inline]
 fn ext4_files_pointer() -> *mut u8 {
     // SAFETY: the host harness exports the same fixed descriptor table;
@@ -60,18 +66,21 @@ fn ext4_files_pointer() -> *mut u8 {
 }
 
 #[inline]
+#[cfg(not(test))]
 unsafe fn read_u32(base: *const u8, offset: usize) -> u32 {
     // SAFETY: callers keep offset within a selected fixed-size row or node.
     unsafe { core::ptr::read_unaligned(base.add(offset).cast::<u32>()) }
 }
 
 #[inline]
+#[cfg(not(test))]
 unsafe fn read_u64(base: *const u8, offset: usize) -> u64 {
     // SAFETY: callers keep offset within a selected fixed-size row.
     unsafe { core::ptr::read_unaligned(base.add(offset).cast::<u64>()) }
 }
 
 #[inline]
+#[cfg(not(test))]
 unsafe fn write_u64(base: *mut u8, offset: usize, value: u64) {
     // SAFETY: callers keep offset within a selected fixed-size row.
     unsafe { core::ptr::write_unaligned(base.add(offset).cast::<u64>(), value) };
@@ -106,6 +115,7 @@ fn directory_validation_error(status: u32) -> Option<i64> {
 
 /// Run lseek against the shared descriptor records. The directory validator
 /// is injected so the exact status mapping can be unit-tested independently.
+#[cfg(not(test))]
 fn lseek_with_validator<F>(fd: u64, offset: u64, whence: u64, mut validate_directory: F) -> i64
 where
     F: FnMut(u64, u64) -> u32,
