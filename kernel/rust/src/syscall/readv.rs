@@ -107,7 +107,7 @@ fn regular_file_index(state: u32) -> Result<usize, i64> {
     }
     let kind = state & FD_TYPE_MASK;
     if kind & fd_table::FD_EXT4_READ == 0
-        || kind & (fd_table::FD_EXT4_DIR | fd_table::FD_PIPE_READ | fd_table::FD_PIPE_WRITE | fd_table::FD_EVENTFD) != 0
+        || kind & (fd_table::FD_PIPE_READ | fd_table::FD_PIPE_WRITE | fd_table::FD_EVENTFD) != 0
     {
         return Err(ERRNO_EBADF);
     }
@@ -255,7 +255,7 @@ fn readv_target(state: u32) -> Result<ReadvTarget, i64> {
         return Ok(ReadvTarget::Console);
     }
     if kind & fd_table::FD_EXT4_READ != 0 {
-        if kind & (fd_table::FD_EXT4_DIR | fd_table::FD_PIPE_READ | fd_table::FD_PIPE_WRITE | fd_table::FD_EVENTFD) != 0 {
+        if kind & (fd_table::FD_PIPE_READ | fd_table::FD_PIPE_WRITE | fd_table::FD_EVENTFD) != 0 {
             return Err(ERRNO_EBADF);
         }
         let index = (kind & fd_table::FD_PIPE_INDEX_MASK) as usize;
