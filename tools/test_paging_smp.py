@@ -759,7 +759,7 @@ class SourceContractTests(unittest.TestCase):
     def test_bsp_root_handoff_precedes_sender_installation(self):
         handoff = ENTRY.index("call paging_root_set_activate_kernel_root")
         rebase = ENTRY.index("call paging_smp_bsp_root_handoff")
-        sender = ENTRY.index("call paging_smp_set_ipi_sender")
+        sender = ENTRY.index("call kernel_processors_online")
         self.assertLess(handoff, rebase)
         self.assertLess(rebase, sender)
 
@@ -806,20 +806,6 @@ class SourceContractTests(unittest.TestCase):
         self.assertLess(alias, smp)
         self.assertLess(smp, mmio)
         self.assertIn(".paging_smp_unavailable:", ENTRY)
-
-    def test_startup_installs_tlb_sender_and_self_tests_the_real_ipi(self):
-        activation = ENTRY.index("call paging_root_set_activate_kernel_root")
-        install = ENTRY.index("call paging_smp_set_ipi_sender")
-        send = ENTRY.index("call apic_send_fixed_ipi")
-        marker = ENTRY.index("lea rdi, [rel serial_tlb_ipi_ready]")
-        scheduler = ENTRY.index("call kernel_scheduler_init", marker)
-        self.assertLess(activation, install)
-        self.assertLess(install, send)
-        self.assertLess(send, marker)
-        self.assertLess(marker, scheduler)
-        self.assertIn("lea rsi, [rel apic_send_tlb_ipi]", ENTRY[install - 160:install + 120])
-        self.assertIn("PAGING_SMP_VECTOR_TLB", ENTRY[send - 120:send + 160])
-        self.assertIn("paging_smp_ipi_smoke_count", ENTRY[send:scheduler])
 
     def test_allocator_and_map_policy_are_gated_by_smp_barriers(self):
         self.assertIn("paging_smp_reclamation_allowed", ALLOCATOR_CLAIM)

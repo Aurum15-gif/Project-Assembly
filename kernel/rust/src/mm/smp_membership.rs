@@ -16,22 +16,22 @@ const ONLINE: u32 = 8;
 
 #[repr(C, align(128))]
 #[derive(Default)]
-pub(super) struct Cpu {
-    pub(super) apic_id: u32,
-    pub(super) flags: u32,
-    pub(super) active_root: u64,
-    pub(super) active_generation: u64,
-    pub(super) request: u64,
-    pub(super) acknowledgement: u64,
-    pub(super) request_root: u64,
-    pub(super) address: u64,
-    pub(super) request_root_generation: u64,
-    pub(super) scope: u32,
-    pub(super) last_error: u32,
-    pub(super) virtual_bits: u32,
-    pub(super) levels: u32,
-    pub(super) paging_flags: u32,
-    pub(super) reserved: u32,
+pub(crate) struct Cpu {
+    pub(crate) apic_id: u32,
+    pub(crate) flags: u32,
+    pub(crate) active_root: u64,
+    pub(crate) active_generation: u64,
+    pub(crate) request: u64,
+    pub(crate) acknowledgement: u64,
+    pub(crate) request_root: u64,
+    pub(crate) address: u64,
+    pub(crate) request_root_generation: u64,
+    pub(crate) scope: u32,
+    pub(crate) last_error: u32,
+    pub(crate) virtual_bits: u32,
+    pub(crate) levels: u32,
+    pub(crate) paging_flags: u32,
+    pub(crate) reserved: u32,
 }
 
 const _: [(); 128] = [(); core::mem::size_of::<Cpu>()];

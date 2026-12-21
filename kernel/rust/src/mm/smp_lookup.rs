@@ -9,25 +9,25 @@ const CPU_BYTES: u64 = 128;
 /// PAGING_SMP_INFO from include/paging_smp.inc.
 #[repr(C)]
 #[derive(Default)]
-pub(super) struct Info {
-    pub(super) flags: AtomicU32,
-    pub(super) cpu_count: u32,
-    pub(super) capacity: u32,
-    pub(super) online_count: u32,
-    pub(super) cpus_pointer: u64,
-    pub(super) root_set: u64,
-    pub(super) generation: u64,
-    pub(super) next_shootdown_generation: u64,
-    pub(super) pending_generation: u64,
-    pub(super) pending_root_physical: u64,
-    pub(super) pending_root_generation: u64,
-    pub(super) pending_virtual_address: u64,
-    pub(super) pending_target_mask: u64,
-    pub(super) pending_ack_mask: u64,
-    pub(super) pending_scope: u32,
-    pub(super) pending_count: u32,
-    pub(super) send_ipi: u64,
-    pub(super) send_cookie: u64,
+pub(crate) struct Info {
+    pub(crate) flags: AtomicU32,
+    pub(crate) cpu_count: u32,
+    pub(crate) capacity: u32,
+    pub(crate) online_count: u32,
+    pub(crate) cpus_pointer: u64,
+    pub(crate) root_set: u64,
+    pub(crate) generation: u64,
+    pub(crate) next_shootdown_generation: u64,
+    pub(crate) pending_generation: u64,
+    pub(crate) pending_root_physical: u64,
+    pub(crate) pending_root_generation: u64,
+    pub(crate) pending_virtual_address: u64,
+    pub(crate) pending_target_mask: u64,
+    pub(crate) pending_ack_mask: u64,
+    pub(crate) pending_scope: u32,
+    pub(crate) pending_count: u32,
+    pub(crate) send_ipi: u64,
+    pub(crate) send_cookie: u64,
 }
 
 const _: [(); 120] = [(); core::mem::size_of::<Info>()];

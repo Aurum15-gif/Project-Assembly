@@ -368,11 +368,6 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_ap_scheduler_ready",
             "serial_ap_scheduler_idle_running",
             "serial_ap_init_complete",
-            "serial_tlb_ipi_ready",
-            "serial_ap_online",
-            "serial_remote_tlb_ready",
-            "serial_ap_timer_ready",
-            "serial_ap_dispatch_ready",
         )
         # The user program, not the kernel, prints ELF64_USER_HELLO_OUTPUT and
         # ELF64_USER_EXT4_READ_MARKER (M385).
@@ -389,6 +384,10 @@ class QemuBootHarnessTests(unittest.TestCase):
             "Project Assembly: recoverable breakpoint exception preserved all GPRs, RSP, and DF/IF RFLAGS through IRETQ",
             "Project Assembly: software interrupt vector 32 frame, error-code, IF-clear, dispatch, duplicate-registration, and IRET smoke passed",
             APIC_TIMER_MARKER,
+            # Rust also brings the other processors online.
+            "Project Assembly: BSP TLB IPI vector delivered, validated, and EOI completed",
+            AP_ONLINE_MARKER, AP_REMOTE_TLB_MARKER,
+            AP_LOCAL_TIMER_MARKER, AP_LOCAL_SCHEDULER_MARKER,
             "Project Assembly: two kernel threads alternated output A-B-A-B",
             "Project Assembly: NVMe controller registers readable; version 1.0 or newer",
             "Project Assembly: NVMe controller enabled with a 16-entry admin queue pair",
@@ -517,7 +516,7 @@ class QemuBootHarnessTests(unittest.TestCase):
         prepare = entry.index("call apic_prepare_startup_sequence")
         send = entry.index("call apic_send_init_sequence")
         marker = entry.index("lea rdi, [rel serial_ap_init_ready]")
-        tlb = entry.index("call apic_send_fixed_ipi")
+        tlb = entry.index("call kernel_processors_online")
         scheduler = entry.index("call kernel_scheduler_init")
         self.assertLess(prepare, send)
         self.assertLess(send, marker)
@@ -586,7 +585,7 @@ class QemuBootHarnessTests(unittest.TestCase):
         ready = entry.index("lea rdi, [rel serial_ap_trampoline_ready]")
         sipi = entry.index("call apic_send_startup_sequence")
         arrived = entry.index("lea rdi, [rel serial_ap_trampoline_arrived]")
-        tlb = entry.index("call apic_send_fixed_ipi")
+        tlb = entry.index("call kernel_processors_online")
         self.assertLess(init_send, bind)
         self.assertLess(bind, prepare)
         self.assertLess(prepare, ready)
@@ -600,23 +599,6 @@ class QemuBootHarnessTests(unittest.TestCase):
         self.assertIn(arrival_store, ap_entry)
         self.assertLess(ap_entry.index("kernel_scheduler_ap_init(cpu_local)"), ap_entry.index(arrival_store))
         self.assertIn("PAGING_SMP_INFO.online_count], 1", entry[sipi:arrived])
-
-    def test_tlb_ipi_marker_requires_hardware_self_delivery_before_scheduler(self):
-        entry = (Path(__file__).resolve().parents[1] / "kernel" / "entry.asm").read_text(encoding="utf-8")
-        sender = entry.index("call apic_send_fixed_ipi")
-        enable = entry.index("sti", sender)
-        wait = entry.index(".tlb_ipi_wait:", enable)
-        marker = entry.index("lea rdi, [rel serial_tlb_ipi_ready]", wait)
-        scheduler = entry.index("call kernel_scheduler_init", marker)
-        vector = entry.index("mov edx, PAGING_SMP_VECTOR_TLB")
-        self.assertLess(vector, sender)
-        self.assertLess(sender, enable)
-        self.assertLess(enable, wait)
-        self.assertLess(wait, marker)
-        self.assertLess(marker, scheduler)
-        self.assertIn("apic_send_fixed_ipi", entry[vector:enable])
-        self.assertIn("paging_smp_ipi_smoke_count", entry[wait:marker])
-        self.assertIn("call paging_smp_set_ipi_sender", entry[:sender])
 
     def test_scheduler_marker_requires_actual_alternating_thread_output(self):
         output = ready_progress_output()
