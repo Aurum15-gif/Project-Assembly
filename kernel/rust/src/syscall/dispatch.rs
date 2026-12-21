@@ -1,9 +1,9 @@
 //! Linux x86-64 syscall routing on the validated, normalized interrupt frame.
 
 use super::{
-    fd_close, clock_entry, fd_cloexec, fd_dup, fd_table, flock, futex, mapping, getcpu, wait, getrusage, itimer, memory_control as memory, nr, personality, priority, robust_list, rseq,
+    fd_close, clock_entry, fd_cloexec, fd_dup, fd_table, flock, futex, getcpu, wait, getrusage, itimer, memory_control as memory, nr, personality, priority, robust_list, rseq,
     sched_getaffinity, sched_policy_query, sched_policy_state, sched_policy_update, sched_priority_range, sched_rr_interval, sched_setaffinity,
-    set_tid_address, task_identity as task, credentials, fadvise, getrandom, groups, sleep, sysinfo, umask, user_ids, utsname, IrqFrame,
+    set_tid_address, task_identity as task, credentials, fadvise, getrandom, groups, rlimit, sleep, sysinfo, umask, user_ids, utsname, IrqFrame,
 };
 
 const FALLBACK: u32 = 0;
@@ -16,7 +16,7 @@ const EXIT: u32 = 2;
 pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
     let (a, b, c) = (frame.rdi, frame.rsi, frame.rdx);
     let result = match frame.rax {
-        nr::MMAP | nr::MUNMAP => mapping::kernel_user_mapping_dispatch(frame),
+        nr::GETRLIMIT | nr::SETRLIMIT | nr::PRLIMIT64 => rlimit::read_from_frame(frame),
         #[cfg(not(test))]
         nr::SETUID | nr::SETGID | nr::SETREUID | nr::SETREGID
         | nr::SETRESUID | nr::SETRESGID | nr::SETFSUID | nr::SETFSGID => {
@@ -63,6 +63,7 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::DUP => fd_dup::dup(a),
         nr::DUP2 => fd_dup::dup2(a, b),
         nr::DUP3 => fd_dup::dup3(a, b, c),
+        nr::MMAP | nr::MUNMAP => super::mapping::kernel_user_mapping_dispatch(frame),
         nr::MLOCK | nr::MUNLOCK => memory::lock_pages(a, b, 0),
         nr::MLOCK2 => memory::lock_pages(a, b, c as u32),
         nr::MLOCKALL => memory::lock_all(a as u32),
