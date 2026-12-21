@@ -54,7 +54,6 @@ global kernel_elf64_test_page_plan
 global kernel_elf64_test_backing_plan
 global kernel_elf64_backing_context
 global page_access_info_record
-global page_allocator_info_record
 global kernel_user_heap_base
 global kernel_user_heap_limit
 global kernel_user_mmap_base
