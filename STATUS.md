@@ -362,7 +362,7 @@ limits, unlimited defaults and validated rlimit copy-out are Rust.
 
 The getrusage selector validation, complete writable-range check and zeroed 144-byte usage record are Rust.
 
-The readv syscall dispatch, iovec validation, console EOF behavior, pipe scatter reads and ring-buffer cursor updates are Rust; vectored reads from regular files and eventfds retain their existing errno results.
+The readv syscall dispatch, iovec validation, console EOF behavior, pipe scatter reads and regular-file ext4 reads are Rust. Regular-file vector reads preserve the shared open-description offset, per-vector range checks, partial-read results and atime updates; eventfd readv remains unsupported.
 
 The Linux `getrandom` flags, zero-count handling, RDRAND feature gate, capped user-range validation, bounded retries, partial-read behavior and little-endian buffer filling are Rust.
 
