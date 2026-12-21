@@ -976,17 +976,28 @@ if ("call apic_send_startup_sequence" not in KERNEL or
     raise AssertionError("M194 SIPI launch and AP-side ARRIVED validation are not connected to startup")
 if "call apic_send_sipi_sequence" in KERNEL or KERNEL.count("call apic_send_startup_sequence") != 1:
     raise AssertionError("M194 must use exactly one validated bounded SIPI sender call")
-if "call ap_trampoline_validate_local_cache" not in KERNEL:
-    raise AssertionError("M196 AP-local cache qualification is not connected to the AP entry")
 ap_entry = KERNEL.split("ap_entry:", 1)[1].split("ap_entry_end:", 1)[0]
-if (ap_entry.count("call ap_trampoline_validate_local_cache") != 1 or
-        "AP_TRAMPOLINE_CPU_LOCAL_CACHE_READY" not in ap_entry or
-        "AP_TRAMPOLINE_CPU_LOCAL_CACHE_FAILED" not in ap_entry):
-    raise AssertionError("M196 AP entry must fail closed unless local cache qualification succeeds")
-if not (ap_entry.index("call arch_init_ap_descriptors") <
-        ap_entry.index("call ap_trampoline_validate_local_cache") <
-        ap_entry.index("AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED")):
-    raise AssertionError("M196 AP descriptors and local cache qualification must precede ARRIVED")
+if ap_entry.strip() != "jmp kernel_ap_entry_rust":
+    raise AssertionError("AP long-mode landing must be a narrow Rust handoff shim")
+AP_ENTRY = (ROOT / "kernel/rust/src/cpu/ap_entry.rs").read_text(encoding="utf-8")
+AP_ENTRY_KERNEL = (ROOT / "kernel/rust/src/cpu/ap_entry/kernel.rs").read_text(encoding="utf-8")
+for _token in ("arch_init_ap_descriptors", "ap_trampoline_validate_local_cache",
+               "kernel_scheduler_ap_init", "AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED",
+               "CACHE_STATE_READY", "CACHE_STATE_FAILED"):
+    if _token not in AP_ENTRY + AP_ENTRY_KERNEL:
+        raise AssertionError(f"Rust AP entry sequence is missing {_token}")
+if not (AP_ENTRY_KERNEL.index("arch_init_ap_descriptors")
+        < AP_ENTRY_KERNEL.index("ap_trampoline_validate_local_cache")
+        < AP_ENTRY_KERNEL.index("CACHE_STATE_READY")
+        < AP_ENTRY_KERNEL.index("kernel_scheduler_ap_init")
+        < AP_ENTRY_KERNEL.index("CPU_LOCAL_STATE_ARRIVED")
+        < AP_ENTRY_KERNEL.index('"iretq')):
+    raise AssertionError("Rust AP descriptor/cache/scheduler/ARRIVED/IRETQ ordering is invalid")
+if not (AP_ENTRY_KERNEL.index("CACHE_STATE_FAILED")
+        < AP_ENTRY_KERNEL.index("ap_startup_local_cache_stage")):
+    raise AssertionError("Rust AP cache failure must retain the cache-validator diagnostic")
+if "global ap_startup_local_cache_context" not in KERNEL:
+    raise AssertionError("AP cache context is not exported for the Rust qualifier")
 if "AP passed local cache qualification and published ARRIVED" not in KERNEL:
     raise AssertionError("M196 AP cache qualification serial gate is missing")
 for earlier, later in (
