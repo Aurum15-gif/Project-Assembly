@@ -775,7 +775,6 @@ endstruc
 %define LINUX_ENOENT           2
 %define LINUX_SYS_OPEN         2
 %define LINUX_SYS_READ         0
-%define LINUX_SYS_POLL         7
 %define LINUX_SYS_FCNTL        72
 %define LINUX_SYS_PREAD64      17
 %define LINUX_SYS_PWRITE64     18

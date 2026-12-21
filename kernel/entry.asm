@@ -135,7 +135,6 @@ EXTERN kernel_user_close_range
 EXTERN kernel_user_exit_preflight
 EXTERN kernel_user_arch_prctl
 EXTERN kernel_user_signal_handler
-EXTERN kernel_user_poll
 EXTERN kernel_user_readv
 EXTERN kernel_enter_user_smoke
 EXTERN ext4_node_permission
@@ -9285,8 +9284,6 @@ kernel_user_exit_handler:
     je .sys_fstat
     cmp rax, LINUX_SYS_READ
     je .sys_read
-    cmp rax, LINUX_SYS_POLL
-    je .sys_poll
     cmp rax, LINUX_SYS_FCNTL
     je .sys_fcntl
     cmp rax, LINUX_SYS_PREAD64
@@ -10935,13 +10932,6 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
-.sys_poll:
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    call kernel_user_poll
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
 
 .sys_getdents64:
     ; Enumerate clean or unbacked original directories from disk, and

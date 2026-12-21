@@ -26,6 +26,8 @@ pub use irq_frame::IrqFrame;
 
 #[path = "../../src/syscall/brk.rs"]
 pub mod brk;
+#[path = "../../src/syscall/poll.rs"]
+pub mod poll;
 #[path = "../../src/syscall/mapping.rs"]
 pub mod mapping;
 #[path = "../../src/syscall/mempolicy.rs"]

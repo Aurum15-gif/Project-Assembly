@@ -362,9 +362,9 @@ frames and job control are still missing.
 The sched_getaffinity PID/length validation, writable mask check and CPU-0
 mask output are Rust.
 
-The poll descriptor-array validation and readiness reporting for console,
-ext4, eventfd and pipe descriptors are Rust. The one-task model does not wait
-for poll timeouts.
+Rust dispatches `poll` to the descriptor-array validation and readiness
+reporting for console, ext4, eventfd and pipe descriptors. The one-task model
+does not wait for poll timeouts.
 
 Rust dispatches the single-node `mbind`, `set_mempolicy`,
 `get_mempolicy`, `set_mempolicy_home_node`, `migrate_pages` and

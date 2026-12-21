@@ -1,6 +1,7 @@
 //! Linux x86-64 system-call numbers handled by the Rust dispatcher.
 
 pub const CLOSE: u64 = 3;
+pub const POLL: u64 = 7;
 pub const IOCTL: u64 = 16;
 pub const MPROTECT: u64 = 10;
 pub const MMAP: u64 = 9;
