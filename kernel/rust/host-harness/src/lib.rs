@@ -22,6 +22,8 @@ pub static mut kernel_init_script: [u8; script::BINPRM_BUF_SIZE] = [0; script::B
 pub mod fd_table;
 #[path = "../../src/syscall/process_reset.rs"]
 pub mod process_reset;
+#[path = "../../src/syscall/task_identity.rs"]
+pub mod task_identity;
 
 #[allow(non_upper_case_globals)]
 #[no_mangle]

@@ -174,6 +174,9 @@ permissions and disk or mixed-view lookup in Rust.
 
 The user capability snapshot loader (effective, permitted and inheritable sets) is Rust.
 
+The current-task PID, TID, parent PID, process-group and session identity reads,
+including PID validation for getpgid and getsid, are Rust.
+
 The RDRAND-gated kernel_random_qword helper and its bounded TSC-mix fallback are Rust.
 
 
@@ -201,7 +204,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 20,455 |
+| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 20,443 |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 
