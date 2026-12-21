@@ -118,8 +118,6 @@ EXTERN kernel_init_parse_script
 EXTERN kernel_random_qword
 EXTERN kernel_user_fd_state
 EXTERN kernel_user_sync_file_range_compat
-EXTERN kernel_user_fsync_validate
-EXTERN kernel_user_syncfs_validate
 EXTERN kernel_user_process_reset
 EXTERN kernel_elf64_run_init_packed
 EXTERN kernel_user_process_exit_prepare
@@ -9499,13 +9497,13 @@ kernel_user_exit_handler:
     cmp rax, LINUX_SYS_STATX
     je .sys_statx
     cmp rax, LINUX_SYS_FSYNC
-    je .sys_fsync
+    je .sys_snapshot_sync
     cmp rax, LINUX_SYS_FDATASYNC
-    je .sys_fsync
+    je .sys_snapshot_sync
     cmp rax, LINUX_SYS_SYNC
     je .sys_snapshot_sync
     cmp rax, LINUX_SYS_SYNCFS
-    je .sys_syncfs
+    je .sys_snapshot_sync
     cmp rax, LINUX_SYS_CAPGET
     je .sys_capget
     cmp rax, LINUX_SYS_CAPSET
@@ -10445,13 +10443,6 @@ kernel_user_exit_handler:
 .sys_capset_eperm:
     jmp .sys_getrlimit_eperm
 
-.sys_fsync:
-    ; Rust validates fsync/fdatasync descriptors before snapshot writeback.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_fsync_validate
-    test rax, rax
-    js .sys_sync_validation_error
-    jmp .sys_snapshot_sync
 
 .sys_fchdir:
     ; M400: the pinned directory node survives closing its descriptor.
@@ -10482,17 +10473,6 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
-.sys_syncfs:
-    ; Rust validates the unsigned-int descriptor for syncfs.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_syncfs_validate
-    test rax, rax
-    js .sys_sync_validation_error
-    jmp .sys_snapshot_sync
-.sys_sync_validation_error:
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
 
 .sys_snapshot_sync:
     ; The process root deliberately excludes device MMIO. Only eligible

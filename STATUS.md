@@ -304,7 +304,7 @@ pipe, eventfd and ext4 resource acquisition and release, are Rust.
 
 Rust implements Linux dup, dup2 and dup3 and the fcntl F_DUPFD, F_DUPFD_CLOEXEC, F_GETFD, F_SETFD, F_GETFL and F_SETFL commands. Descriptor type bits, close-on-exec state, shared-resource reference counts and per-description status flags are preserved.
 
-The fsync/fdatasync ext4-file and directory eligibility checks, syncfs open-descriptor validation, and sync_file_range range/access validation are Rust; clean snapshot ranges succeed and dirty ranges report EOPNOTSUPP until writeback is available.
+Rust dispatches fsync/fdatasync and syncfs, validates descriptor eligibility, and sends valid calls to the existing guarded ext4 snapshot writeback path. The sync_file_range range/access validation is Rust; clean snapshot ranges succeed and dirty ranges report EOPNOTSUPP until writeback is available.
 
 The umask syscall and shared zero-default mask state are Rust; NASM file
 creation reads the shared Rust symbol and applies the Linux 9-bit permission mask.

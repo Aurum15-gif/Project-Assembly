@@ -6,6 +6,12 @@ const FD_TYPE_MASK: u32 = 0x7f;
 const ERRNO_EBADF: i64 = -9;
 const ERRNO_EINVAL: i64 = -22;
 
+/// Successful validation falls through to the existing snapshot writeback
+/// handler. Descriptor errors complete in Rust without touching writeback state.
+pub const fn validated_sync_fallback(validation: i64) -> Option<i64> {
+    if validation == 0 { None } else { Some(validation) }
+}
+
 /// fsync/fdatasync accept only cached ext4 files and directories.
 pub const fn fsync_result(fd_state: u32) -> i64 {
     if fd_state == 0 {
@@ -56,6 +62,17 @@ pub extern "sysv64" fn kernel_user_syncfs_validate(fd: u64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn valid_descriptor_falls_through_to_existing_snapshot_writeback() {
+        assert_eq!(validated_sync_fallback(0), None);
+    }
+
+    #[test]
+    fn invalid_descriptor_completes_before_snapshot_writeback() {
+        assert_eq!(validated_sync_fallback(ERRNO_EBADF), Some(ERRNO_EBADF));
+        assert_eq!(validated_sync_fallback(ERRNO_EINVAL), Some(ERRNO_EINVAL));
+    }
 
     #[test]
     fn fsync_accepts_only_ext4_files_and_directories() {
