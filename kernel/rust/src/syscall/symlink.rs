@@ -169,14 +169,14 @@ fn symlink_common(target: u64, dirfd: i32, link_path: u64) -> i64 {
 /// Linux symlink(target, linkpath).
 #[cfg(target_os = "none")]
 #[no_mangle]
-pub unsafe extern "sysv64" fn kernel_user_symlink(target: u64, link_path: u64) -> i64 {
+pub extern "sysv64" fn kernel_user_symlink(target: u64, link_path: u64) -> i64 {
     symlink_common(target, AT_FDCWD, link_path)
 }
 
 /// Linux symlinkat(target, dirfd, linkpath).
 #[cfg(target_os = "none")]
 #[no_mangle]
-pub unsafe extern "sysv64" fn kernel_user_symlinkat(
+pub extern "sysv64" fn kernel_user_symlinkat(
     target: u64,
     dirfd: u64,
     link_path: u64,
