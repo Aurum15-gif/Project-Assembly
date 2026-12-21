@@ -35,7 +35,7 @@ Each area lists what works today and the test that shows it.
 | Linux syscalls | Files, directories, paths, symlinks, `stat` family, memory mapping, process identity, enough to run a BusyBox shell script | `make busybox-test` |
 | Dynamic executables (partial) | Loads a PIE main program and its `PT_INTERP` interpreter, builds the initial stack with `AT_BASE`/`AT_ENTRY`, applies `R_X86_64_RELATIVE` relocations | boot test (synthetic interpreter fixture) |
 | Rust | Kernel crate `kernel/rust` linked into the kernel image alongside the remaining assembly (see the Rust port below) | `cargo test` in `make check-boot`, boot test |
-| CI | Path-selected host checks, native build and QEMU boot tests on every PR; auto-merge on a green exact-head run | GitHub Actions |
+| CI | Path-selected host checks, native build and QEMU boot tests on every PR; the repository owner reviews and merges validated PRs | GitHub Actions |
 
 ## Being built now: the Rust port
 
@@ -80,9 +80,12 @@ process descriptor and syscall-state reset, process
 stack, heap and mmap reserves, page-plan building and combination, the
 bootstrap and Linux process-entry stacks, `R_X86_64_RELATIVE` relocation,
 image backing materialization, private process-root mapping and
-verification, retention and teardown, the embedded CPL3 test program, the
+verification, retention and teardown, the Rust adapter that adds verified
+supervisor direct-map and boot-continuity mappings to the retained process root,
+the embedded CPL3 test program, the
 boot-time dynamic-loading self-test, `AT_PHDR` lookup, user-range read/write
-validation and page-rounded initial-user-image break calculation; BSP
+validation and page-rounded initial-user-image break calculation; CPL3
+syscall-frame and active-root preflight, Rust syscall dispatch handoff, BSP
 transition-state capture, the pre-user-mode descriptor check, timer-callback
 registration and dispatch, SYSCALL MSR setup, IDT gate encoding, BSP and AP
 descriptor installation, resident tables and stacks, interrupt and SYSCALL
@@ -112,6 +115,10 @@ validates idle CPU membership before mapping changes or physical reuse.
 
 The BSP two-thread demonstration scheduler and its readiness/idle diagnostics, and the per-AP scheduler (frame
 setup, idle-thread admission, vector-33 worker dispatch) are Rust.
+
+The CPL3 entry adapter is Rust: it saves the exact return frame, switches to
+the retained process root, verifies CR3 against the published root, and builds
+the validated IRETQ privilege frame from the process state and user selectors.
 
 The AP trampoline mailbox preparer (request, image, APIC, SIPI sequence,
 MADT revalidation, provenance callbacks and READY publication) is Rust. The
@@ -178,11 +185,32 @@ canonical component copy and NUL-inclusive user-buffer validation are Rust.
 
 The user capability snapshot loader (effective, permitted and inheritable sets) is Rust.
 
+Rust handles open(2), openat(2) and creat(2), including ext4 path and symlink resolution, file and directory permission checks, creation/truncation order, separate directory/file descriptions, and close-on-exec descriptors.
+Rust implements fallocate(2) mode-zero allocation for writable regular files, materializing original rows and extending the bounded volatile snapshot without shrinking existing files.
+
 The Rust syscall dispatcher reads the validated interrupt frame and routes
 task identity, CPU affinity, priority bounds, round-robin interval, yield,
 resource usage, interval timer queries, personality and thread registration
 and futex calls. Rust owns the initial task identity and enforces the PID
-and session leader rules for getpgid, getsid, setpgid and setsid.
+and session leader rules for getpgid, getsid, setpgid and setsid. Rust
+implements self-process `pidfd_open`, `pidfd_send_signal`, `pidfd_getfd` and
+`process_mrelease`. Pidfds are real descriptor-table entries for the one
+initial process; signal delivery uses the existing process signal policy and
+`pidfd_getfd` returns a close-on-exec duplicate. A live self-target for
+`process_mrelease` correctly returns `EINVAL` because it is not exiting.
+Cross-process pidfds, custom siginfo payloads, process-exit readiness and
+child reaping remain unavailable until general process objects and signal
+frames are implemented. The CPL3 `/init` probe checks pidfd creation,
+close-on-exec, self-signal zero, self-`getfd`, live-target `process_mrelease`
+and invalid pidfd arguments.
+
+Rust implements `process_vm_readv` and `process_vm_writev` within the
+single initial task. It imports both iovec arrays before copying, checks the
+correct read/write permissions for every nonempty range, supports overlapping
+self-copies and returns the shorter stream length. Flags, oversized iovec
+counts and aggregate lengths return `EINVAL`; non-current PIDs return
+`ESRCH`. Cross-process transfers remain unsupported until process objects
+and cross-address-space access are implemented.
 
 The rseq registration/unregistration state, 32-byte alignment and length checks,
 and initial cpu_id_start/cpu_id clearing are Rust.
@@ -213,8 +241,9 @@ Rust dispatches flock to the descriptor validation and shared/exclusive/unlock
 operation handler, including nonblocking variants; the one-task model grants
 supported locks immediately.
 
-Rust allocates and zeroes whole pages for private anonymous `mmap` in the
-pre-mapped RW+NX arena. `munmap` validates ranges without reclaiming space.
+Rust dispatches `mmap` and `munmap`, allocates and zeroes whole pages for
+private anonymous mappings in the pre-mapped RW+NX arena, resets the allocation
+cursor between processes, and validates unmap ranges without reclaiming space.
 
 The `brk` heap bounds checks and zero-filling of newly exposed bytes are Rust.
 
@@ -267,8 +296,8 @@ open-descriptor validation are Rust; snapshot writeback remains on the existing 
 The umask syscall and shared zero-default mask state are Rust; NASM file
 creation reads the shared Rust symbol and applies the Linux 9-bit permission mask.
 
-The Linux ioprio_get and ioprio_set argument validation and per-task priority
-state are Rust.
+Rust dispatches ioprio_get/ioprio_set to the existing validator using the
+current task's kernel-owned priority word.
 
 The fadvise64 and readahead syscall dispatch, descriptor/type, advice,
 signed-offset and length validation are Rust; supported ext4 hints remain
@@ -276,6 +305,10 @@ no-ops because the data is resident.
 
 The getpriority selector checks, Linux nice-value translation and setpriority
 clamping are Rust.
+
+Rust dispatches access, faccessat and faccessat2 to ext4 inode permission
+checks, including real-ID versus filesystem-ID selection, final-symlink policy
+and AT_EMPTY_PATH descriptor/current-directory handling.
 
 The mincore address alignment, overflow-safe page rounding, range validation
 and resident-vector copy-out are Rust; the no-paging model reports every mapped page resident.
@@ -306,7 +339,10 @@ Rust; wake has no waiters and a matching wait value times out in the one-task mo
 Rust routes signal calls and exit requests. It validates kill, tkill and
 tgkill targets, handles probes and ignored signals, and passes terminating
 signals to the kernel exit path. Process reset clears the action table, mask
-and alternate stack. User handler frames and job control are still missing.
+and alternate stack. The exit adapter restores a saved FS base, truncates the
+exit status to eight bits, and prepares the CPL0 IRET frame in Rust; the
+kernel-root exit trampoline performs the retained-root switch. User handler
+frames and job control are still missing.
 
 The sched_getaffinity PID/length validation, writable mask check and CPU-0
 mask output are Rust.
@@ -350,6 +386,8 @@ banner rasterizer are Rust.
 
 The complete boot-continuity planner and inactive-root installer are Rust. Descriptor lookup, BootInfo/memory-map validation, linker-bound verification, kernel/AP/ACPI/framebuffer emission, target paging/cache policy, normalization, table estimation, per-page ownership validation, page commits, independent rewalk verification and partial-failure diagnostics are implemented in kernel/rust/src/boot_map.rs. The former NASM boot-map translation unit is removed from the build.
 
+The AP long-mode landing sequence is Rust: CPU-local identity publication, descriptor installation, AP-local PAT/MTRR qualification, scheduler-frame initialization, ARRIVED publication and initial IRETQ restore. NASM retains only the entry jump shim.
+
 The complete AP resource initializer and BSP runtime smoke are Rust. The
 initializer owns the SysV64 control/state/stack/allocator preflight sequence,
 active-root alias proofs, registry-capacity admission, and publication/zeroing
@@ -358,8 +396,8 @@ release and registry-rebase checks.
 
 The `getcpu` CPU/node output handling, including per-pointer writable-range checks and zero-valued current CPU/node results, is Rust.
 
-The getrlimit/setrlimit and prlimit64 resource validation, fixed stack/no-file
-limits, unlimited defaults and validated rlimit copy-out are Rust.
+Rust dispatches getrlimit, setrlimit and prlimit64 to the existing resource
+limit validators, using the current process stack size and fixed no-file limit.
 
 The getrusage selector validation, complete writable-range check and zeroed 144-byte usage record are Rust.
 
