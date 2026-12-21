@@ -428,11 +428,12 @@ impl Work {
             let block = self.page.0.get_mut(..volume.block_size as usize).ok_or(Refusal::Damaged)?;
             let (body, tail) = block.split_at_mut_checked(write.length as usize)
                 .ok_or(Refusal::Damaged)?;
-            // SAFETY: the planned source is within the row's checked backing
-            // and disjoint from this private page.
-            body.copy_from_slice(unsafe {
-                core::slice::from_raw_parts(write.source as *const u8, write.length as usize)
-            });
+            // SAFETY: `body` is `write.length` bytes of this private page, and
+            // the planned source has as many in the row's checked backing.
+            unsafe {
+                core::ptr::copy_nonoverlapping(
+                    write.source as *const u8, body.as_mut_ptr(), body.len());
+            }
             if write.clear {
                 tail.fill(0);
             }
