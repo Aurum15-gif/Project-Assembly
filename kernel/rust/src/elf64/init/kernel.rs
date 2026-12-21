@@ -6,7 +6,7 @@ use crate::elf64::plan::{
     BACKING_PLAN_FLAG_VALID, STATUS_INVALID, STATUS_UNSUPPORTED,
 };
 use crate::elf64::materialize::{BackingSource, BackingSourceTable, SOURCE_TABLE_VALID};
-use crate::elf64::page_plan::PagePlan;
+use crate::elf64::plan::PagePlan;
 use crate::elf64::linux_stack::ExecArgs;
 use crate::elf64::process_map::{ProcessMapContext, ProcessState};
 use crate::cpu_info::CpuInfo;
