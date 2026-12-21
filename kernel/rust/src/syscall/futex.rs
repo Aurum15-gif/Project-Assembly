@@ -262,7 +262,7 @@ unsafe fn futex2_wait_with_validator<F>(
     address:u64,expected:u64,mask:u64,flags:u64,_timeout:u64,clockid:u64,mut readable:F
 )->i64 where F:FnMut(u64,u64)->bool {
     if flags & 0xffff_ffff_0000_0000!=0
-        || (flags as u32) & !WAITV_PRIVATE!=FUTEX_32
+        || (flags as u32) & !WAITV_PRIVATE != FUTEX_32 as u32
         || address & (FUTEX_WORD_SIZE-1)!=0
         || mask as u32==0
         || clockid>1
