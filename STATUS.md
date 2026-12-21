@@ -208,8 +208,9 @@ transitions are Rust.
 The `reboot` capability and magic checks, command results and Ctrl-Alt-Del
 policy updates are Rust. Hardware restart and shutdown remain unsupported.
 
-The flock descriptor validation and shared/exclusive/unlock operation handling,
-including nonblocking variants, are Rust; the one-task model grants supported locks immediately.
+Rust dispatches flock to the descriptor validation and shared/exclusive/unlock
+operation handler, including nonblocking variants; the one-task model grants
+supported locks immediately.
 
 Rust allocates and zeroes whole pages for private anonymous `mmap` in the
 pre-mapped RW+NX arena. `munmap` validates ranges without reclaiming space.
