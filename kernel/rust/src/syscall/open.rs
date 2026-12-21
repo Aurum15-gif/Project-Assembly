@@ -1,0 +1,690 @@
+//! Linux open(2), openat(2) and creat(2) over the pinned ext4 namespace.
+
+use super::{fd_table, IrqFrame};
+
+const SYS_OPEN: u64 = 2;
+const SYS_CREAT: u64 = 85;
+const SYS_OPENAT: u64 = 257;
+
+const ERRNO_EIO: i64 = -5;
+const ERRNO_EBADF: i64 = -9;
+const ERRNO_EMFILE: i64 = -24;
+const ERRNO_ENOENT: i64 = -2;
+const ERRNO_EEXIST: i64 = -17;
+const ERRNO_ENOTDIR: i64 = -20;
+const ERRNO_EISDIR: i64 = -21;
+const ERRNO_EINVAL: i64 = -22;
+const ERRNO_ELOOP: i64 = -40;
+
+const AT_FDCWD: i32 = -100;
+const O_WRONLY: u32 = 1;
+const O_RDWR: u32 = 2;
+const O_ACCMODE: u32 = 3;
+const O_CREAT: u32 = 0x40;
+const O_EXCL: u32 = 0x80;
+const O_NOCTTY: u32 = 0x100;
+const O_TRUNC: u32 = 0x200;
+const O_NONBLOCK: u32 = 0x800;
+const O_LARGEFILE: u32 = 0x8000;
+const O_DIRECTORY: u32 = 0x10000;
+const O_NOFOLLOW: u32 = 0x20000;
+const O_CLOEXEC: u32 = 0x80000;
+
+const O_CREAT_EXCL: u32 = O_CREAT | O_EXCL;
+const REGULAR_ALLOWED_FLAGS: u32 =
+    O_ACCMODE | O_CLOEXEC | O_LARGEFILE | O_NOCTTY | O_NONBLOCK
+        | O_DIRECTORY | O_NOFOLLOW | O_TRUNC | O_CREAT | O_EXCL;
+const DIRECTORY_ALLOWED_FLAGS: u32 =
+    O_CLOEXEC | O_LARGEFILE | O_NOCTTY | O_NONBLOCK | O_DIRECTORY | O_NOFOLLOW;
+
+const PATH_FOLLOW_FINAL: u32 = 1;
+const PATH_PARENT: u32 = 3;
+
+const NODE_KIND_OFFSET: u64 = 56;
+const NODE_KIND_REGULAR: u32 = 1;
+const NODE_KIND_DIRECTORY: u32 = 2;
+const NODE_KIND_SYMLINK: u32 = 7;
+
+const DIRECTORY_FD_COUNT: usize = 4;
+const FILE_FD_BASE: usize = 4;
+const FILE_FD_COUNT: usize = 4;
+const EXT4_FD_DIR_NODE_OFFSET: usize = 0;
+const EXT4_FD_DIR_POS_OFFSET: usize = 24;
+const EXT4_FD_FILE_OFFSET_OFFSET: usize = 0;
+const EXT4_FD_FILE_NODE_OFFSET: usize = 24;
+const FD_CLOEXEC_STATE: u32 = 0x80;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct OpenRequest {
+    dirfd: i32,
+    path: u64,
+    flags: u32,
+    mode: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExistingNode {
+    Regular,
+    Directory,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PathResult {
+    value: i64,
+    status: u64,
+}
+
+fn decode_request(
+    syscall: u64,
+    rdi: u64,
+    rsi: u64,
+    rdx: u64,
+    r10: u64,
+) -> Result<OpenRequest, i64> {
+    match syscall {
+        SYS_OPEN => Ok(OpenRequest {
+            dirfd: AT_FDCWD,
+            path: rdi,
+            flags: rsi as u32,
+            mode: rdx as u32,
+        }),
+        SYS_CREAT => Ok(OpenRequest {
+            dirfd: AT_FDCWD,
+            path: rdi,
+            flags: O_CREAT | O_WRONLY | O_TRUNC,
+            mode: rsi as u32,
+        }),
+        SYS_OPENAT => Ok(OpenRequest {
+            dirfd: rdi as u32 as i32,
+            path: rsi,
+            flags: rdx as u32,
+            mode: r10 as u32,
+        }),
+        _ => Err(ERRNO_EINVAL),
+    }
+}
+
+/// Use the same final-component policy as the original syscall path resolver.
+const fn path_lookup_flags(flags: u32) -> u32 {
+    if flags & O_NOFOLLOW == 0 && flags & O_CREAT_EXCL != O_CREAT_EXCL {
+        PATH_FOLLOW_FINAL
+    } else {
+        0
+    }
+}
+
+/// Decode the path resolver's RAX/RDX result into a pinned node or errno.
+fn path_lookup_result(result: PathResult) -> Result<u64, i64> {
+    match result.status {
+        0 if result.value != 0 => Ok(result.value as u64),
+        0 | 1 => Err(ERRNO_EIO),
+        2 => Err(result.value),
+        _ => Err(ERRNO_EIO),
+    }
+}
+
+/// Check existing nodes in the same order as openat's old handler.
+fn classify_existing_node(kind: u32, flags: u32) -> Result<ExistingNode, i64> {
+    if flags & O_CREAT_EXCL == O_CREAT_EXCL {
+        return Err(ERRNO_EEXIST);
+    }
+    match kind {
+        NODE_KIND_REGULAR => Ok(ExistingNode::Regular),
+        NODE_KIND_DIRECTORY => Ok(ExistingNode::Directory),
+        NODE_KIND_SYMLINK => {
+            if flags & O_DIRECTORY != 0 {
+                Err(ERRNO_ENOTDIR)
+            } else {
+                Err(ERRNO_ELOOP)
+            }
+        }
+        _ => Err(ERRNO_ENOENT),
+    }
+}
+
+/// Validate regular-file flags and return the DAC permission request.
+fn regular_permission_request(flags: u32, creating: bool) -> Result<u32, i64> {
+    if flags & O_DIRECTORY != 0 {
+        return Err(ERRNO_ENOTDIR);
+    }
+    let access = flags & O_ACCMODE;
+    if access == O_ACCMODE || flags & !REGULAR_ALLOWED_FLAGS != 0 {
+        return Err(ERRNO_EINVAL);
+    }
+    if flags & O_TRUNC != 0 && access == 0 {
+        return Err(ERRNO_EINVAL);
+    }
+    if creating {
+        return Ok(3); // parent write and search
+    }
+    Ok(match access {
+        0 => 4, // read
+        O_WRONLY => 2, // write
+        O_RDWR => 6, // read and write
+        _ => return Err(ERRNO_EINVAL),
+    })
+}
+
+/// Preserve directory-open error precedence before checking permissions.
+fn directory_open_result(root_mounted: bool, flags: u32) -> Result<(), i64> {
+    if flags & O_CREAT != 0 {
+        return Err(ERRNO_EISDIR);
+    }
+    if !root_mounted {
+        return Err(ERRNO_ENOENT);
+    }
+    let access = flags & O_ACCMODE;
+    if access == O_ACCMODE {
+        return Err(ERRNO_EINVAL);
+    }
+    if access != 0 {
+        return Err(ERRNO_EISDIR);
+    }
+    if flags & !DIRECTORY_ALLOWED_FLAGS != 0 {
+        return Err(ERRNO_EINVAL);
+    }
+    Ok(())
+}
+
+#[inline]
+const fn file_record_flags(flags: u32) -> u32 {
+    (flags & (O_ACCMODE | O_NONBLOCK | O_NOFOLLOW)) | O_LARGEFILE
+}
+
+#[inline]
+const fn directory_record_flags(flags: u32) -> u32 {
+    (flags & (O_NONBLOCK | O_DIRECTORY | O_NOFOLLOW)) | O_LARGEFILE
+}
+
+#[inline]
+const fn descriptor_state(index: usize, directory: bool, flags: u32) -> u32 {
+    (if directory {
+        fd_table::FD_EXT4_DIR
+    } else {
+        fd_table::FD_EXT4_READ
+    }) | index as u32
+        | if flags & O_CLOEXEC != 0 {
+            FD_CLOEXEC_STATE
+        } else {
+            0
+        }
+}
+
+/// Select the first free row in the supplied half-open range.
+fn first_free_slot(
+    start: usize,
+    end: usize,
+    mut is_in_use: impl FnMut(usize) -> bool,
+) -> Option<usize> {
+    let mut index = start;
+    while index < end {
+        if !is_in_use(index) {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
+
+#[cfg(not(test))]
+unsafe extern "C" {
+    static mut kernel_user_ext4_files: u8;
+    static mut ext4_root_mode: u32;
+}
+
+#[cfg(not(test))]
+unsafe extern "sysv64" {
+    fn ext4_root_path_lookup(address: u64, dirfd: i32, flags: u32) -> PathResult;
+    fn ext4_node_permission(node: *const u8, requested: u32, real_ids: u32) -> i64;
+    fn ext4_snapshot_create(parent: u64, mode: u32, kind: u32) -> i64;
+    fn ext4_user_resize_file(row: u64, size: usize) -> i64;
+}
+
+#[cfg(target_os = "none")]
+macro_rules! kernel_symbol_pointer {
+    ($symbol:ident, $pointer:ty) => {{
+        let address: u64;
+        // SAFETY: RIP-relative LEA obtains a flat-image kernel symbol address
+        // without introducing a GOT relocation into kernel text.
+        unsafe {
+            core::arch::asm!(
+                "lea {}, [rip + {}]",
+                out(reg) address,
+                sym $symbol,
+                options(nomem, nostack, preserves_flags)
+            );
+        }
+        address as $pointer
+    }};
+}
+
+#[cfg(all(not(target_os = "none"), not(test)))]
+macro_rules! kernel_symbol_pointer {
+    ($symbol:ident, $pointer:ty) => {{
+        // SAFETY: the native harness exports matching fixed kernel records.
+        unsafe { core::ptr::addr_of_mut!($symbol) as $pointer }
+    }};
+}
+
+#[cfg(not(test))]
+#[inline]
+fn ext4_files_pointer() -> *mut u8 {
+    kernel_symbol_pointer!(kernel_user_ext4_files, *mut u8)
+}
+
+#[cfg(not(test))]
+#[inline]
+fn root_mode_pointer() -> *const u32 {
+    kernel_symbol_pointer!(ext4_root_mode, *const u32)
+}
+
+#[cfg(not(test))]
+fn descriptor_record(index: usize) -> Option<*mut u8> {
+    if index >= fd_table::EXT4_FD_COUNT {
+        return None;
+    }
+    let offset = index.checked_mul(fd_table::EXT4_FD_SIZE)?;
+    let base = ext4_files_pointer() as u64;
+    let address = base.checked_add(offset as u64)?;
+    Some(address as *mut u8)
+}
+
+#[cfg(not(test))]
+#[inline]
+unsafe fn read_record_u32(record: *const u8, offset: usize) -> u32 {
+    // SAFETY: record is one of the fixed 32-byte descriptor rows and offset
+    // names an in-row u32 field.
+    unsafe { core::ptr::read_unaligned(record.add(offset).cast::<u32>()) }
+}
+
+#[cfg(not(test))]
+#[inline]
+unsafe fn write_record_u32(record: *mut u8, offset: usize, value: u32) {
+    // SAFETY: record is one of the fixed 32-byte descriptor rows and offset
+    // names an in-row u32 field.
+    unsafe { core::ptr::write_unaligned(record.add(offset).cast::<u32>(), value) };
+}
+
+#[cfg(not(test))]
+#[inline]
+unsafe fn write_record_u64(record: *mut u8, offset: usize, value: u64) {
+    // SAFETY: record is one of the fixed 32-byte descriptor rows and offset
+    // names an in-row u64 field.
+    unsafe { core::ptr::write_unaligned(record.add(offset).cast::<u64>(), value) };
+}
+
+#[cfg(not(test))]
+fn first_unused_record(start: usize, end: usize) -> Option<usize> {
+    first_free_slot(start, end, |index| {
+        let Some(record) = descriptor_record(index) else {
+            return true;
+        };
+        // SAFETY: descriptor_record checked the index and returned its fixed row.
+        unsafe { read_record_u32(record, fd_table::EXT4_FD_IN_USE_OFFSET) != 0 }
+    })
+}
+
+#[cfg(not(test))]
+fn initialize_directory_record(index: usize, node: u64, flags: u32) -> Result<(), i64> {
+    let Some(record) = descriptor_record(index) else {
+        return Err(ERRNO_EIO);
+    };
+    // SAFETY: index is within the first four fixed descriptor rows. All
+    // fields written below are part of the 32-byte directory description.
+    unsafe {
+        write_record_u64(record, EXT4_FD_DIR_NODE_OFFSET, node);
+        write_record_u64(record, EXT4_FD_DIR_POS_OFFSET, 0);
+        write_record_u32(record, fd_table::EXT4_FD_REFS_OFFSET, 0);
+        write_record_u32(record, fd_table::EXT4_FD_IN_USE_OFFSET, 1);
+        write_record_u32(record, fd_table::EXT4_FD_FLAGS_OFFSET, directory_record_flags(flags));
+    }
+    Ok(())
+}
+
+#[cfg(not(test))]
+fn initialize_file_record(index: usize, node: u64, flags: u32) -> Result<(), i64> {
+    let Some(record) = descriptor_record(index) else {
+        return Err(ERRNO_EIO);
+    };
+    // SAFETY: index is within the final four fixed descriptor rows. All
+    // fields written below are part of the 32-byte regular-file description.
+    unsafe {
+        write_record_u64(record, EXT4_FD_FILE_OFFSET_OFFSET, 0);
+        write_record_u64(record, EXT4_FD_FILE_NODE_OFFSET, node);
+        write_record_u32(record, fd_table::EXT4_FD_REFS_OFFSET, 0);
+        write_record_u32(record, fd_table::EXT4_FD_IN_USE_OFFSET, 1);
+        write_record_u32(record, fd_table::EXT4_FD_FLAGS_OFFSET, file_record_flags(flags));
+    }
+    Ok(())
+}
+
+#[cfg(not(test))]
+fn publish_descriptor(fd: u64, index: usize, directory: bool, flags: u32) -> i64 {
+    let state = descriptor_state(index, directory, flags);
+    // SAFETY: index was selected from the bounded directory or file row range;
+    // the descriptor helpers bounds-check the Linux fd before publishing it.
+    fd_table::kernel_user_fd_acquire_impl(fd, state);
+    fd_table::kernel_user_fd_store_impl(fd, state);
+    fd as i64
+}
+
+#[cfg(not(test))]
+fn open_directory(row: u64, flags: u32) -> i64 {
+    // SAFETY: ext4 path lookup returned a pinned row and root_mode is a
+    // kernel-owned mount state word.
+    let mounted = unsafe { core::ptr::read_volatile(root_mode_pointer()) != 0 };
+    if let Err(error) = directory_open_result(mounted, flags) {
+        return error;
+    }
+    // SAFETY: the resolver pinned the directory row for this serialized call.
+    let permission = unsafe { ext4_node_permission(row as *const u8, 4, 0) };
+    if permission < 0 {
+        return permission;
+    }
+    let fd = fd_table::kernel_user_fd_lowest_free_impl(0);
+    if fd == u64::MAX {
+        return ERRNO_EMFILE;
+    }
+    let Some(index) = first_unused_record(0, DIRECTORY_FD_COUNT) else {
+        return ERRNO_EMFILE;
+    };
+    if let Err(error) = initialize_directory_record(index, row, flags) {
+        return error;
+    }
+    publish_descriptor(fd, index, true, flags)
+}
+
+#[cfg(not(test))]
+fn open_regular(row_or_parent: u64, flags: u32, mode: u32, creating: bool) -> i64 {
+    let requested = match regular_permission_request(flags, creating) {
+        Ok(requested) => requested,
+        Err(error) => return error,
+    };
+    // Creation checks the parent write/search permission; an existing file
+    // checks the selected inode against the requested open access mode.
+    // SAFETY: row_or_parent is pinned by the path resolver for this syscall.
+    let permission = unsafe {
+        ext4_node_permission(row_or_parent as *const u8, requested, 0)
+    };
+    if permission < 0 {
+        return permission;
+    }
+
+    let fd = fd_table::kernel_user_fd_lowest_free_impl(0);
+    if fd == u64::MAX {
+        return ERRNO_EMFILE;
+    }
+    let Some(index) = first_unused_record(FILE_FD_BASE, FILE_FD_BASE + FILE_FD_COUNT) else {
+        return ERRNO_EMFILE;
+    };
+
+    let row = if creating {
+        // SAFETY: the path resolver populated the private basename for this
+        // pinned parent. ext4_snapshot_create owns its mutation checks and
+        // publishes only a complete row.
+        let created = unsafe { ext4_snapshot_create(row_or_parent, mode, NODE_KIND_REGULAR) };
+        if created < 0 {
+            return created;
+        }
+        if created == 0 {
+            return ERRNO_EIO;
+        }
+        created as u64
+    } else {
+        if flags & O_TRUNC != 0 {
+            // SAFETY: row is the pinned existing regular-file row.
+            let status = unsafe { ext4_user_resize_file(row_or_parent, 0) };
+            if status < 0 {
+                return status;
+            }
+        }
+        row_or_parent
+    };
+
+    if let Err(error) = initialize_file_record(index, row, flags) {
+        return error;
+    }
+    publish_descriptor(fd, index, false, flags)
+}
+
+#[cfg(not(test))]
+fn open_existing(row: u64, flags: u32, mode: u32) -> i64 {
+    if row == 0 {
+        return ERRNO_EIO;
+    }
+    let Some(kind_address) = row.checked_add(NODE_KIND_OFFSET) else {
+        return ERRNO_EIO;
+    };
+    // SAFETY: the path resolver returned a complete, pinned 64-byte node row.
+    let kind = unsafe { core::ptr::read_unaligned(kind_address as *const u32) };
+    match classify_existing_node(kind, flags) {
+        Ok(ExistingNode::Directory) => open_directory(row, flags),
+        Ok(ExistingNode::Regular) => open_regular(row, flags, mode, false),
+        Err(error) => error,
+    }
+}
+
+#[cfg(not(test))]
+fn lookup_path(path: u64, dirfd: i32, flags: u32) -> Result<u64, i64> {
+    // SAFETY: the ext4 resolver validates and copies every user path segment;
+    // the process root and pinned cwd are stable during syscall entry.
+    let result = unsafe { ext4_root_path_lookup(path, dirfd, flags) };
+    path_lookup_result(result)
+}
+
+#[cfg(not(test))]
+fn open_request(request: OpenRequest) -> i64 {
+    match lookup_path(
+        request.path,
+        request.dirfd,
+        path_lookup_flags(request.flags),
+    ) {
+        Ok(row) => open_existing(row, request.flags, request.mode),
+        Err(ERRNO_ENOENT) if request.flags & O_CREAT != 0 => {
+            match lookup_path(request.path, request.dirfd, PATH_PARENT) {
+                Ok(parent) => {
+                    if parent == 0 {
+                        return ERRNO_EIO;
+                    }
+                    let Some(kind_address) = parent.checked_add(NODE_KIND_OFFSET) else {
+                        return ERRNO_EIO;
+                    };
+                    // SAFETY: parent is the path resolver's pinned final directory.
+                    let kind = unsafe {
+                        core::ptr::read_unaligned(kind_address as *const u32)
+                    };
+                    if kind != NODE_KIND_DIRECTORY {
+                        return ERRNO_ENOTDIR;
+                    }
+                    open_regular(parent, request.flags, request.mode, true)
+                }
+                Err(error) => error,
+            }
+        }
+        Err(error) => error,
+    }
+}
+
+/// SysV adapter for the open/openat/creat syscall branches in entry.asm.
+///
+/// # Safety
+/// frame must point to the current writable, kernel-owned IRQ frame.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn kernel_user_open_compat(frame: *mut IrqFrame) -> u32 {
+    if frame.is_null() {
+        return 0;
+    }
+    // SAFETY: entry.asm passes the current mutable IRQ frame.
+    let frame = unsafe { &mut *frame };
+    let request = decode_request(
+        frame.rax,
+        frame.rdi,
+        frame.rsi,
+        frame.rdx,
+        frame.r10,
+    );
+    let result = match request {
+        Ok(request) => open_request(request),
+        Err(error) => error,
+    };
+    frame.rax = result as u64;
+    0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn syscall_abi_decodes_open_openat_and_creat_arguments() {
+        assert_eq!(
+            decode_request(SYS_OPEN, 0x1000, O_RDWR as u64, 0o640, 0),
+            Ok(OpenRequest {
+                dirfd: AT_FDCWD,
+                path: 0x1000,
+                flags: O_RDWR,
+                mode: 0o640,
+            })
+        );
+        assert_eq!(
+            decode_request(SYS_OPENAT, 7, 0x2000, O_CREAT as u64, 0o600),
+            Ok(OpenRequest {
+                dirfd: 7,
+                path: 0x2000,
+                flags: O_CREAT,
+                mode: 0o600,
+            })
+        );
+        assert_eq!(
+            decode_request(SYS_CREAT, 0x3000, 0o644, 0, 0),
+            Ok(OpenRequest {
+                dirfd: AT_FDCWD,
+                path: 0x3000,
+                flags: O_CREAT | O_WRONLY | O_TRUNC,
+                mode: 0o644,
+            })
+        );
+        assert_eq!(decode_request(999, 0, 0, 0, 0), Err(ERRNO_EINVAL));
+    }
+
+    #[test]
+    fn path_lookup_follows_final_links_unless_nofollow_or_exclusive_create() {
+        assert_eq!(path_lookup_flags(0), PATH_FOLLOW_FINAL);
+        assert_eq!(path_lookup_flags(O_CREAT), PATH_FOLLOW_FINAL);
+        assert_eq!(path_lookup_flags(O_NOFOLLOW), 0);
+        assert_eq!(path_lookup_flags(O_CREAT_EXCL), 0);
+        assert_eq!(path_lookup_flags(O_CREAT | O_EXCL | O_NOFOLLOW), 0);
+    }
+
+    #[test]
+    fn exclusive_creation_wins_before_existing_node_type_checks() {
+        assert_eq!(
+            classify_existing_node(NODE_KIND_REGULAR, O_CREAT_EXCL),
+            Err(ERRNO_EEXIST)
+        );
+        assert_eq!(
+            classify_existing_node(NODE_KIND_DIRECTORY, O_CREAT_EXCL),
+            Err(ERRNO_EEXIST)
+        );
+        assert_eq!(
+            classify_existing_node(NODE_KIND_SYMLINK, O_CREAT_EXCL),
+            Err(ERRNO_EEXIST)
+        );
+        assert_eq!(
+            classify_existing_node(NODE_KIND_SYMLINK, O_NOFOLLOW),
+            Err(ERRNO_ELOOP)
+        );
+        assert_eq!(
+            classify_existing_node(NODE_KIND_SYMLINK, O_NOFOLLOW | O_DIRECTORY),
+            Err(ERRNO_ENOTDIR)
+        );
+        assert_eq!(
+            classify_existing_node(NODE_KIND_DIRECTORY, 0),
+            Ok(ExistingNode::Directory)
+        );
+        assert_eq!(
+            classify_existing_node(NODE_KIND_REGULAR, 0),
+            Ok(ExistingNode::Regular)
+        );
+        assert_eq!(classify_existing_node(99, 0), Err(ERRNO_ENOENT));
+    }
+
+    #[test]
+    fn regular_file_flag_validation_and_permissions_match_open_modes() {
+        assert_eq!(regular_permission_request(0, false), Ok(4));
+        assert_eq!(regular_permission_request(O_WRONLY, false), Ok(2));
+        assert_eq!(regular_permission_request(O_RDWR, false), Ok(6));
+        assert_eq!(regular_permission_request(O_CREAT | O_WRONLY, true), Ok(3));
+        assert_eq!(regular_permission_request(3, false), Err(ERRNO_EINVAL));
+        assert_eq!(regular_permission_request(O_TRUNC, false), Err(ERRNO_EINVAL));
+        assert_eq!(regular_permission_request(O_DIRECTORY, false), Err(ERRNO_ENOTDIR));
+        assert_eq!(regular_permission_request(0x40000000, false), Err(ERRNO_EINVAL));
+    }
+
+    #[test]
+    fn directory_error_precedence_matches_the_existing_handler() {
+        assert_eq!(directory_open_result(false, O_CREAT), Err(ERRNO_EISDIR));
+        assert_eq!(directory_open_result(false, 0), Err(ERRNO_ENOENT));
+        assert_eq!(directory_open_result(true, O_ACCMODE), Err(ERRNO_EINVAL));
+        assert_eq!(directory_open_result(true, O_WRONLY), Err(ERRNO_EISDIR));
+        assert_eq!(directory_open_result(true, O_RDWR), Err(ERRNO_EISDIR));
+        assert_eq!(directory_open_result(true, O_TRUNC), Err(ERRNO_EINVAL));
+        assert_eq!(directory_open_result(true, O_DIRECTORY | O_CLOEXEC), Ok(()));
+    }
+
+    #[test]
+    fn file_and_directory_rows_are_allocated_from_disjoint_ranges() {
+        let used = [true, true, false, true, true, false, false, false];
+        assert_eq!(
+            first_free_slot(0, DIRECTORY_FD_COUNT, |index| used[index]),
+            Some(2)
+        );
+        assert_eq!(
+            first_free_slot(FILE_FD_BASE, FILE_FD_BASE + FILE_FD_COUNT, |index| used[index]),
+            Some(5)
+        );
+        assert_eq!(
+            first_free_slot(0, DIRECTORY_FD_COUNT, |_| true),
+            None
+        );
+    }
+
+    #[test]
+    fn descriptor_bits_keep_directory_file_and_cloexec_kinds_separate() {
+        assert_eq!(descriptor_state(2, true, 0), fd_table::FD_EXT4_DIR | 2);
+        assert_eq!(
+            descriptor_state(6, false, O_CLOEXEC),
+            fd_table::FD_EXT4_READ | 6 | FD_CLOEXEC_STATE
+        );
+        assert_eq!(
+            file_record_flags(O_RDWR | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC),
+            O_RDWR | O_NONBLOCK | O_NOFOLLOW | O_LARGEFILE
+        );
+        assert_eq!(
+            directory_record_flags(O_DIRECTORY | O_NONBLOCK | O_CLOEXEC),
+            O_DIRECTORY | O_NONBLOCK | O_LARGEFILE
+        );
+    }
+
+    #[test]
+    fn path_result_maps_lookup_io_and_errno_statuses() {
+        assert_eq!(
+            path_lookup_result(PathResult { value: 0x1000, status: 0 }),
+            Ok(0x1000)
+        );
+        assert_eq!(
+            path_lookup_result(PathResult { value: 0, status: 0 }),
+            Err(ERRNO_EIO)
+        );
+        assert_eq!(
+            path_lookup_result(PathResult { value: 0, status: 1 }),
+            Err(ERRNO_EIO)
+        );
+        assert_eq!(
+            path_lookup_result(PathResult { value: ERRNO_ENOENT, status: 2 }),
+            Err(ERRNO_ENOENT)
+        );
+    }
+}
