@@ -11560,6 +11560,96 @@ class RustUmaskTests(unittest.TestCase):
         self.assertEqual(result & 0xffffffff, 0o777 ^ 0o022)
 
 
+class RustMemoryPolicyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.policy = cls.library.kernel_user_memory_policy
+        cls.policy.argtypes = [ctypes.POINTER(_SyscallFrame), ctypes.POINTER(ctypes.c_uint8)]
+        cls.policy.restype = ctypes.c_int64
+
+    def setUp(self):
+        self.current = ctypes.c_uint8(3)
+        self.storage = ctypes.create_string_buffer(0x2000)
+        self.page = (ctypes.addressof(self.storage) + 0xFFF) & ~0xFFF
+        self.mask = self.page + 1
+        self.output = self.page + 33
+        self.plan = _install_user_plan(self, (self.page, 4096, 6))
+
+    def call(self, number, a=0, b=0, c=0, d=0, e=0):
+        frame = _SyscallFrame(rax=number, rdi=a, rsi=b, rdx=c, r10=d, r8=e)
+        return self.policy(frame, self.current)
+
+    def test_task_modes_flags_and_nodemask_bit_count(self):
+        set_policy = LINUX_SYS_SET_MEMPOLICY
+        ctypes.c_uint64.from_address(self.mask).value = 1 << 63
+        self.assertEqual(self.call(set_policy, 0, self.mask, 64), 0)
+        self.assertEqual(self.call(set_policy, 0, self.mask, 65), -22)
+        self.assertEqual(self.current.value, 0)
+        for mode in (2, 3, 5, 6):
+            with self.subTest(mode=mode):
+                self.assertEqual(self.call(set_policy, mode, self.mask, 65), -22)
+                ctypes.c_uint64.from_address(self.mask).value = 1
+                self.assertEqual(self.call(set_policy, mode, self.mask, 1), -22)
+                self.assertEqual(self.call(set_policy, mode | 0xA000, self.mask, 2), 0)
+                self.assertEqual(self.current.value, mode)
+                ctypes.c_uint64.from_address(self.mask).value = 1 << 63
+        self.assertEqual(self.call(set_policy, (1 << 32) | 1, 1, 1), 0)
+        for mode, error in ((7, -22), (0xC001, -22), (2, -14)):
+            self.assertEqual(self.call(set_policy, mode, 1, 64), error)
+            self.assertEqual(self.current.value, 1)
+
+    def test_query_writes_rounded_words_and_normalizes_local_mode(self):
+        for mode, flags, address, expected, nodes in (
+            (2, 0, 0, 2, 1), (4, 0, 0, 0, 0), (0, 4, 0, 0, 1),
+            (3, 2, self.page, 0, 0), (3, 3, self.page, 0, 0),
+            (5, 1 << 32, 0, 5, 1),
+        ):
+            with self.subTest(mode=mode, flags=flags):
+                self.current.value = mode
+                ctypes.memset(self.page, 0xA5, 64)
+                self.assertEqual(self.call(LINUX_SYS_GET_MEMPOLICY, self.output, self.mask,
+                                           65, address, flags), 0)
+                self.assertEqual(ctypes.string_at(self.page, 18),
+                                 b"\xa5" + nodes.to_bytes(16, "little") + b"\xa5")
+                self.assertEqual(ctypes.string_at(self.output - 1, 6),
+                                 b"\xa5" + expected.to_bytes(4, "little") + b"\xa5")
+
+    def test_query_rejects_invalid_flags_before_copy_and_writes_mode_before_mask(self):
+        get_policy = LINUX_SYS_GET_MEMPOLICY
+        ctypes.memset(self.page, 0xA5, 4096)
+        for bits, address, flags, error in (
+            (0, 0, 0, -22), (32769, 0, 0, -22), (64, 0, 1, -22),
+            (64, 0, 6, -22), (64, 0, 8, -22), (64, 1, 0, -22),
+            (64, 1, 2, -14),
+        ):
+            self.assertEqual(self.call(get_policy, self.output, self.mask, bits, address, flags), error)
+        self.assertEqual(ctypes.string_at(self.output, 4), b"\xa5" * 4)
+        self.assertEqual(self.call(get_policy, self.output, self.mask, 32768), -14)
+        self.assertEqual(ctypes.c_uint32.from_address(self.output).value, 3)
+        self.assertEqual(ctypes.string_at(self.mask, 8), b"\xa5" * 8)
+        self.assertEqual(self.call(get_policy, 0, self.page, 32768), 0)
+        self.assertEqual(ctypes.string_at(self.page, 4096), b"\x01" + bytes(4095))
+
+    def test_mbind_and_home_node_leave_task_policy_alone(self):
+        ctypes.c_uint64.from_address(self.mask).value = 1
+        bind = LINUX_SYS_MBIND
+        self.assertEqual(self.call(bind, self.page, 4096, 2, self.mask, 64), 0)
+        self.assertEqual(self.call(bind, self.page + 1, 0), -22)
+        self.assertEqual(self.call(bind, self.page, 4097, 7), -22)
+        self.assertEqual(self.call(bind, self.page, 4097, 0), -14)
+        self.assertEqual(self.call(bind, self.page, 0, 2, 1, 64), -14)
+        self.assertEqual(self.call(bind, self.page, 0, 4, self.mask, 64), -22)
+        self.assertEqual(self.call(bind, 0, 0, 1), 0)
+        home = LINUX_SYS_SET_MEMPOLICY_HOME_NODE
+        self.assertEqual(self.call(home, self.page, 4096), 0)
+        for args in ((1, 0), (0, 0, 1), (0, 0, 0, 1), (2**64 - 4096, 4096)):
+            self.assertEqual(self.call(home, *args), -22)
+        self.assertEqual(self.current.value, 3)
+
+
 class RustMembarrierTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

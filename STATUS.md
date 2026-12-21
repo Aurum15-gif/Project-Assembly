@@ -281,6 +281,10 @@ including unblockable-signal filtering, are Rust; signal delivery remains future
 The sched_getaffinity PID/length validation, writable mask check and CPU-0
 mask output are Rust.
 
+The single-node `mbind`, `set_mempolicy`, `get_mempolicy` and
+`set_mempolicy_home_node` calls validate ranges and node masks in Rust.
+Only the task policy persists. Pages stay on node zero.
+
 The personality syscall's current-task 32-bit value, query sentinel and
 previous-value return are Rust.
 
