@@ -376,6 +376,10 @@ step links against callers that are still NASM):
 Large files are ported in pieces, one coherent group of functions per pull
 request. Remove a row when its file is deleted.
 
+The chmod, fchmod, fchmodat and fchmodat2 syscall dispatch and argument
+handling are Rust. The ext4 snapshot mode update preserves owner/CAP_FOWNER
+checks, setgid clearing, ctime updates and metadata-persistence policy.
+
 ## Still to build, in order
 
 Each item starts when the one before it is done. Where an item needs
