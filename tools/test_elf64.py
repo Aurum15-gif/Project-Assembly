@@ -12167,6 +12167,15 @@ class RustGroupsSyscallTests(unittest.TestCase):
         cls.library = rust_harness.load()
         if cls.library is None:
             raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.getgroups = cls.library.kernel_user_getgroups
+        cls.getgroups.argtypes = [ctypes.POINTER(_SyscallFrame), ctypes.c_void_p, ctypes.c_uint32]
+        cls.getgroups.restype = ctypes.c_int64
+        cls.setgroups = cls.library.kernel_user_setgroups
+        cls.setgroups.argtypes = [
+            ctypes.POINTER(_SyscallFrame), ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32),
+            ctypes.c_uint64,
+        ]
+        cls.setgroups.restype = ctypes.c_int64
         cls.copy_groups = cls.library.kernel_user_groups_copy
         cls.copy_groups.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32]
         cls.copy_groups.restype = ctypes.c_int64
@@ -12179,6 +12188,49 @@ class RustGroupsSyscallTests(unittest.TestCase):
     def setUp(self):
         self.groups = (ctypes.c_uint32 * 32)(*([99] * 32))
         self.count = ctypes.c_uint32(2)
+
+    def test_count_queries_and_size_errors_precede_output_validation(self):
+        _install_user_plan(self)
+        for size, result in ((0, 2), (1 << 32, 2), (1, -22), (0xFFFFFFFF, -22), (2, -14)):
+            with self.subTest(size=size):
+                frame = _SyscallFrame(rdi=size)
+                self.assertEqual(self.getgroups(frame, self.groups, self.count), result)
+        self.assertEqual(self.getgroups(_SyscallFrame(rdi=10), self.groups, 0), 0)
+
+    def test_setgroups_error_order_uses_the_32_bit_count(self):
+        _install_user_plan(self)
+        for size, caps, error in (
+            (65537, 0, -22), (65536, 0, -1), (0, 0, -1),
+            (65536, 64, -12), (33, 64, -12), (32, 64, -14),
+        ):
+            with self.subTest(size=size, caps=caps):
+                frame = _SyscallFrame(rdi=size)
+                self.assertEqual(self.setgroups(frame, self.groups, self.count, caps), error)
+                self.assertEqual(self.count.value, 2)
+                self.assertEqual(list(self.groups), [99] * 32)
+        self.assertEqual(self.setgroups(_SyscallFrame(rdi=1 << 32), self.groups, self.count, 64), 0)
+        self.assertEqual(self.count.value, 0)
+
+    def test_full_group_list_round_trip_checks_all_input_before_commit(self):
+        data = ctypes.create_string_buffer(130)
+        output = ctypes.create_string_buffer(b"\xa5" * 130, 130)
+        src = ctypes.addressof(data) + 1
+        dest = ctypes.addressof(output) + 1
+        plan = _install_user_plan(self, (src, 128, 4), (dest, 127, 2))
+        frame = _SyscallFrame(rdi=(1 << 32) | 32, rsi=src)
+        struct.pack_into("<32I", data, 1, *range(31), 0xFFFFFFFF)
+        self.assertEqual(self.setgroups(frame, self.groups, self.count, 64), -22)
+        self.assertEqual(list(self.groups), [99] * 32)
+        self.assertEqual(self.count.value, 2)
+        struct.pack_into("<I", data, 125, 31)
+        self.assertEqual(self.setgroups(frame, self.groups, self.count, 64), 0)
+        self.assertEqual(self.count.value, 32)
+        frame.rdi, frame.rsi = 100, dest
+        self.assertEqual(self.getgroups(frame, self.groups, self.count), -14)
+        self.assertEqual(bytes(output), b"\xa5" * 130)
+        plan.segments[1].memory_size = 128
+        self.assertEqual(self.getgroups(frame, self.groups, self.count), 32)
+        self.assertEqual(bytes(output), b"\xa5" + bytes(data)[1:129] + b"\xa5")
 
     def test_getgroups_copies_unaligned_group_ids(self):
         self.groups[0], self.groups[1], self.groups[2] = 10, 20, 30
