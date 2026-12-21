@@ -38,12 +38,14 @@ pub extern "sysv64" fn kernel_user_task_identity_read(
         return ERRNO_ESRCH;
     }
 
-    // SAFETY: the syscall entry caller passes the address of the aligned,
-    // kernel-owned kernel_user_init_task_identity record.
-    let current_pid =
-        unsafe { core::ptr::read_volatile(core::ptr::addr_of!((*record).pid)) };
-    if validate_pid != 0 && requested_pid != 0 && requested_pid != current_pid {
-        return ERRNO_ESRCH;
+    if validate_pid != 0 && requested_pid != 0 {
+        // SAFETY: the syscall entry caller passes the address of the aligned,
+        // kernel-owned kernel_user_init_task_identity record.
+        let current_pid =
+            unsafe { core::ptr::read_volatile(core::ptr::addr_of!((*record).pid)) };
+        if requested_pid != current_pid {
+            return ERRNO_ESRCH;
+        }
     }
 
     // SAFETY: the same caller-owned record remains live for the duration of
