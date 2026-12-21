@@ -13,6 +13,7 @@ pub mod fd_close;
 pub mod fd_dup;
 pub mod fd_cloexec;
 pub mod sync;
+pub mod sync_file_range;
 pub mod fadvise;
 pub mod flock;
 pub mod mincore;

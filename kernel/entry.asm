@@ -122,6 +122,7 @@ EXTERN kernel_user_set_utsname
 EXTERN kernel_user_signal_handler
 EXTERN kernel_user_ioctl_readonly
 EXTERN kernel_user_poll
+EXTERN kernel_user_sync_file_range_compat
 EXTERN ext4_node_permission
 EXTERN ext4_mutation_permission
 EXTERN time_calibrate_tsc
@@ -10912,23 +10913,9 @@ kernel_user_exit_handler:
     jmp .sys_dup_einval
 
 .sys_sync_file_range:
-    ; M321: sync_file_range(fd, offset, nbytes, flags): bad fd -EBADF;
-    ; flags beyond 7, a negative range or one that overflows -EINVAL; no
-    ; open fd is a regular file, so -ESPIPE.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_fd_state
-    test eax, eax
-    jz .sys_ret_ebadf
-    test dword [rbx + IRQ_FRAME_R10_OFFSET], ~7
-    jnz .sys_dup_einval
-    mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]
-    test rax, rax
-    js .sys_dup_einval
-    add rax, [rbx + IRQ_FRAME_RDX_OFFSET]
-    js .sys_dup_einval
-    cmp qword [rbx + IRQ_FRAME_RDX_OFFSET], 0
-    jl .sys_dup_einval
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ESPIPE
+    mov rdi, rbx
+    call kernel_user_sync_file_range_compat
+    mov rax, [rbx + IRQ_FRAME_RAX_OFFSET]
     xor eax, eax
     jmp .user_exit_return
 
