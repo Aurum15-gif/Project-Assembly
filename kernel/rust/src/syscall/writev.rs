@@ -1,6 +1,6 @@
 //! Linux writev(2) to the serial console and bounded pipe ring buffers.
 
-use super::{fd_table, plan_query::kernel_user_range_readable};
+use super::{fd_table, plan_query::kernel_user_range_readable, IrqFrame};
 
 const ERRNO_EIO: i64 = -5;
 const ERRNO_EBADF: i64 = -9;
@@ -47,8 +47,15 @@ unsafe extern "C" {
 #[cfg(not(test))]
 unsafe extern "sysv64" {
     fn kernel_user_signal_handler(signum: u64) -> u64;
+}
+
+#[cfg(target_os = "none")]
+unsafe extern "sysv64" {
     fn arch_serial_write_bytes(data: *const u8, count: usize);
 }
+
+#[cfg(all(not(target_os = "none"), not(test)))]
+fn arch_serial_write_bytes(_data: *const u8, _count: usize) {}
 
 #[cfg(target_os = "none")]
 #[inline]
@@ -276,6 +283,9 @@ fn write_console(iov: u64, count: u64, total: u64) -> i64 {
         if vector.length != 0 {
             // SAFETY: every non-empty buffer was validated in the full preflight.
             unsafe {
+                #[cfg(target_os = "none")]
+                arch_serial_write_bytes(vector.base as *const u8, vector.length as usize);
+                #[cfg(all(not(target_os = "none"), not(test)))]
                 arch_serial_write_bytes(vector.base as *const u8, vector.length as usize);
             }
         }
@@ -380,6 +390,31 @@ pub(super) fn kernel_user_writev(
     match target {
         WritevTarget::Console => WritevDisposition::Return(write_console(iov, iovcnt, total)),
         WritevTarget::Pipe(index) => write_pipe(index, iov, iovcnt, total),
+    }
+}
+
+
+/// SysV adapter for the PWRITEV2 current-position path retained in entry.asm.
+///
+/// # Safety
+/// frame must be a writable pointer to the current kernel-owned IRQ frame.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn kernel_user_writev_compat(frame: *mut IrqFrame) -> u32 {
+    if frame.is_null() {
+        return 0;
+    }
+    // SAFETY: the assembly adapter passes the current writable IRQ frame.
+    let frame = unsafe { &mut *frame };
+    match kernel_user_writev(frame.rdi, frame.rsi, frame.rdx) {
+        WritevDisposition::Return(value) => {
+            frame.rax = value as u64;
+            0
+        }
+        WritevDisposition::Exit(status) => {
+            frame.rdi = status;
+            1
+        }
     }
 }
 
