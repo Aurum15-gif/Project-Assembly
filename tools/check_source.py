@@ -1145,15 +1145,20 @@ if not (_isolation.count("cmp eax, PAGING_ERROR_NOT_PRESENT") == 2
     raise AssertionError("M181 must prove the firmware root page and null page are absent from the kernel root")
 
 
-# M217: a CPL0 IRETQ target must not reuse the user SS (RPL3): #GP(0x18).
-_exit = KERNEL.split("kernel_user_exit_handler:", 1)[1].split(".user_exit_invalid:", 1)[0]
+# User exit preparation is Rust; the assembly boundary supplies the linked
+# kernel-root trampoline and preserves the checked invalid-frame return path.
+_exit = KERNEL.split(".sys_exit:", 1)[1].split(".user_exit_return:", 1)[0]
+if "call kernel_user_process_exit_prepare" not in _exit:
+    raise AssertionError("User exit must delegate FS restoration and IRET frame preparation to Rust")
+_PROCESS_RESET_RUST = (ROOT / "kernel/rust/src/syscall/process_reset.rs").read_text()
 for _token in (
-    "mov qword [rbx + IRQ_FRAME_CS_OFFSET], BSP_KERNEL_CS_SELECTOR",
-    "mov qword [rbx + IRQ_FRAME_SS_OFFSET], BSP_KERNEL_DS_SELECTOR",
-    "mov [rbx + IRQ_FRAME_RSP_OFFSET], rax",
+    "frame.cs = KERNEL_CS_SELECTOR",
+    "frame.ss = KERNEL_DS_SELECTOR",
+    "frame.rflags = 2",
+    "core::mem::size_of::<IrqFrame>()",
 ):
-    if _token not in _exit:
-        raise AssertionError(f"User exit must return to a CPL0 code and stack frame: {_token}")
+    if _token not in _PROCESS_RESET_RUST:
+        raise AssertionError(f"Rust user-exit frame preparation is missing {_token}")
 
 # M218: NVMe discovery is read-only and requires a 64-bit memory BAR0.
 # NVMe discovery is Rust (kernel/rust/src/bus/pci.rs, M646).

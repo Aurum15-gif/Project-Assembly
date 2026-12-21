@@ -319,7 +319,10 @@ Rust; wake has no waiters and a matching wait value times out in the one-task mo
 Rust routes signal calls and exit requests. It validates kill, tkill and
 tgkill targets, handles probes and ignored signals, and passes terminating
 signals to the kernel exit path. Process reset clears the action table, mask
-and alternate stack. User handler frames and job control are still missing.
+and alternate stack. The exit adapter restores a saved FS base, truncates the
+exit status to eight bits, and prepares the CPL0 IRET frame in Rust; the
+kernel-root exit trampoline performs the retained-root switch. User handler
+frames and job control are still missing.
 
 The sched_getaffinity PID/length validation, writable mask check and CPU-0
 mask output are Rust.

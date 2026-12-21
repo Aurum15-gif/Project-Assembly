@@ -103,6 +103,7 @@ EXTERN kernel_user_reboot
 EXTERN kernel_user_fsync_validate
 EXTERN kernel_user_syncfs_validate
 EXTERN kernel_user_process_reset
+EXTERN kernel_user_process_exit_prepare
 EXTERN kernel_user_exit_return
 EXTERN kernel_user_fd_store
 EXTERN kernel_user_fd_lowest_free
@@ -14450,38 +14451,18 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_exit:
-    ; Restore the kernel FS base if the process changed it (M233).
-    cmp byte [rel kernel_user_fs_saved], 0
-    je .sys_exit_fs_done
-    mov ecx, LINUX_MSR_FS_BASE
-    mov eax, [rel kernel_user_saved_fs_base]
-    mov edx, [rel kernel_user_saved_fs_base + 4]
-    wrmsr
-    mov byte [rel kernel_user_fs_saved], 0
-.sys_exit_fs_done:
-    ; exit/exit_group(status): Linux reports only the low 8 bits.
-    movzx eax, byte [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov [rbx + IRQ_FRAME_RDI_OFFSET], rax
-.user_exit_accept:
-
-    ; IRETQ first leaves interrupt context. Root restoration and root-set
-    ; mutation happen later in kernel_user_exit_return on the TSS RSP0 stack.
-    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov [rel kernel_user_exit_status], rax
-    mov qword [rbx + IRQ_FRAME_CS_OFFSET], BSP_KERNEL_CS_SELECTOR
-    ; A CPL0 IRETQ target needs a CPL0 stack: keep the user SS/RSP and the
-    ; CPU raises #GP(0x18). Resume on the TSS.RSP0 stack top just above this
-    ; frame, with the kernel data selector.
-    mov qword [rbx + IRQ_FRAME_SS_OFFSET], BSP_KERNEL_DS_SELECTOR
-    lea rax, [rbx + IRQ_FRAME_SS_OFFSET + 8]
-    mov [rbx + IRQ_FRAME_RSP_OFFSET], rax
-    lea rax, [rel kernel_user_exit_return]
-    mov [rbx + IRQ_FRAME_RIP_OFFSET], rax
-    mov qword [rbx + IRQ_FRAME_RFLAGS_OFFSET], 2
+    mov rdi, rbx
+    lea rsi, [rel kernel_user_exit_return]
+    call kernel_user_process_exit_prepare
+    test eax, eax
+    jnz .user_exit_invalid
     xor eax, eax
     jmp .user_exit_return
+
 .user_exit_invalid:
     mov eax, 1
+    jmp .user_exit_return
+
 .user_exit_return:
     add rsp, 8
     pop r15
