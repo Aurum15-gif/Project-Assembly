@@ -180,6 +180,8 @@ including PID validation for getpgid and getsid, are Rust.
 The getuid/geteuid/getgid/getegid and getresuid/getresgid reads from the
 six-word process identity table are Rust.
 
+The `getgroups` copy-out and `setgroups` validated, atomic group-list replacement are Rust; capability and user-range checks remain in syscall entry.
+
 The `time` and `times` syscalls' TSC-to-epoch and USER_HZ conversions are Rust,
 including the optional unaligned `time_t` store and zeroed 32-byte `tms` output.
 
@@ -240,7 +242,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 20,171 |
+| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 20,170 |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 

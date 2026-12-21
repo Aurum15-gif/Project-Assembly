@@ -11690,5 +11690,92 @@ class RustUtsnameSyscallTests(unittest.TestCase):
         self.assertEqual(self.write_utsname(None), -14)
 
 
+class RustGroupsSyscallTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.copy_groups = cls.library.kernel_user_groups_copy
+        cls.copy_groups.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32]
+        cls.copy_groups.restype = ctypes.c_int64
+        cls.replace_groups = cls.library.kernel_user_groups_replace
+        cls.replace_groups.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32
+        ]
+        cls.replace_groups.restype = ctypes.c_int64
+
+    def setUp(self):
+        self.groups = (ctypes.c_uint32 * 32)(*([99] * 32))
+        self.count = ctypes.c_uint32(2)
+
+    def test_getgroups_copies_unaligned_group_ids(self):
+        self.groups[0], self.groups[1], self.groups[2] = 10, 20, 30
+        storage = (ctypes.c_ubyte * 13)(*([0xA5] * 13))
+        output = ctypes.c_void_p(ctypes.addressof(storage) + 1)
+        self.assertEqual(
+            self.copy_groups(output, ctypes.cast(self.groups, ctypes.c_void_p), 3),
+            0,
+        )
+        self.assertEqual(bytes(storage)[0], 0xA5)
+        self.assertEqual(
+            bytes(storage)[1:13],
+            b"".join(x.to_bytes(4, "little") for x in (10, 20, 30)),
+        )
+
+    def test_setgroups_replaces_values_and_publishes_count(self):
+        values = (ctypes.c_uint32 * 3)(10, 20, 30)
+        self.assertEqual(
+            self.replace_groups(
+                ctypes.cast(self.groups, ctypes.c_void_p),
+                ctypes.byref(self.count),
+                ctypes.cast(values, ctypes.c_void_p),
+                3,
+            ),
+            0,
+        )
+        self.assertEqual(self.count.value, 3)
+        self.assertEqual(list(self.groups[:3]), [10, 20, 30])
+        self.assertEqual(self.groups[3], 99)
+
+    def test_invalid_gid_leaves_old_group_state_unchanged(self):
+        values = (ctypes.c_uint32 * 2)(10, 0xFFFFFFFF)
+        before = list(self.groups)
+        self.assertEqual(
+            self.replace_groups(
+                ctypes.cast(self.groups, ctypes.c_void_p),
+                ctypes.byref(self.count),
+                ctypes.cast(values, ctypes.c_void_p),
+                2,
+            ),
+            -22,
+        )
+        self.assertEqual(self.count.value, 2)
+        self.assertEqual(list(self.groups), before)
+
+    def test_zero_count_capacity_and_pointer_errors(self):
+        self.assertEqual(
+            self.replace_groups(
+                ctypes.cast(self.groups, ctypes.c_void_p), ctypes.byref(self.count), None, 0
+            ),
+            0,
+        )
+        self.assertEqual(self.count.value, 0)
+        values = (ctypes.c_uint32 * 1)(1)
+        self.assertEqual(
+            self.replace_groups(
+                ctypes.cast(self.groups, ctypes.c_void_p),
+                ctypes.byref(self.count),
+                ctypes.cast(values, ctypes.c_void_p),
+                33,
+            ),
+            -12,
+        )
+        self.assertEqual(
+            self.copy_groups(None, ctypes.cast(self.groups, ctypes.c_void_p), 1), -14
+        )
+        self.assertEqual(self.copy_groups(None, None, 0), 0)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

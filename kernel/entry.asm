@@ -110,6 +110,8 @@ EXTERN kernel_user_ioprio_syscall
 EXTERN kernel_user_sched_rr_interval_validate
 EXTERN kernel_user_task_identity_read
 EXTERN kernel_user_time_read
+EXTERN kernel_user_groups_copy
+EXTERN kernel_user_groups_replace
 EXTERN kernel_user_utsname_write
 EXTERN kernel_user_utsname_set
 EXTERN kernel_user_clock_gettime
@@ -16851,9 +16853,7 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_getgroups:
-    ; M267/M296: getgroups(size, list). Size 0 returns the count; a size
-    ; below the count or negative is -EINVAL; otherwise the groups setgroups
-    ; stored are copied out.
+    ; size zero returns the count; undersized buffers fail before copy-out.
     mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
     test eax, eax
     js .sys_dup_einval
@@ -16871,16 +16871,18 @@ kernel_user_exit_handler:
     jz .sys_misc_efault
     mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
     lea rsi, [rel kernel_user_groups]
-    mov ecx, r13d
-    rep movsd
+    mov edx, r13d
+    call kernel_user_groups_copy
+    test rax, rax
+    jnz .sys_groups_return
 .sys_getgroups_count:
     mov [rbx + IRQ_FRAME_RAX_OFFSET], r13
     xor eax, eax
     jmp .user_exit_return
 
 .sys_setgroups:
-    ; M296: setgroups(size, list). Needs CAP_SETGID; above NGROUPS_MAX
-    ; (65536) is -EINVAL; only 32 groups fit (more is -ENOMEM).
+    ; CAP_SETGID, NGROUPS_MAX and user-readable range are checked in entry.
+    ; Rust validates every GID before publishing the replacement set.
     mov r13d, [rbx + IRQ_FRAME_RDI_OFFSET]
     cmp r13d, 65536
     ja .sys_dup_einval
@@ -16890,30 +16892,27 @@ kernel_user_exit_handler:
     cmp r13d, LINUX_GROUPS_CAPACITY
     ja .sys_setgroups_enomem
     test r13d, r13d
-    jz .sys_setgroups_store
+    jz .sys_setgroups_call
     mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
     lea esi, [r13d * 4]
     call kernel_user_range_readable
     test eax, eax
     jz .sys_misc_efault
-    ; M304: a -1 gid anywhere in the list is -EINVAL, list unchanged.
-    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov ecx, r13d
-.sys_setgroups_scan:
-    cmp dword [rsi], -1
-    je .sys_dup_einval
-    add rsi, 4
-    dec ecx
-    jnz .sys_setgroups_scan
-    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+.sys_setgroups_call:
     lea rdi, [rel kernel_user_groups]
+    lea rsi, [rel kernel_user_group_count]
+    mov rdx, [rbx + IRQ_FRAME_RSI_OFFSET]
     mov ecx, r13d
-    rep movsd
-.sys_setgroups_store:
-    mov [rel kernel_user_group_count], r13d
-    jmp .sys_ret_zero
+    call kernel_user_groups_replace
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
 .sys_setgroups_enomem:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOMEM
+    xor eax, eax
+    jmp .user_exit_return
+.sys_groups_return:
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
 
