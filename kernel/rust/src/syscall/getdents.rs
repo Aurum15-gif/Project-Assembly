@@ -488,10 +488,10 @@ mod tests {
             None
         );
         record[4..6].copy_from_slice(&280u16.to_le_bytes());
-        record[6] = 255;
-        // SAFETY: parser only reads the fixed header and rejects this record length.
+        record[6..8].copy_from_slice(&256u16.to_le_bytes());
+        // SAFETY: parser reads the fixed legacy header and rejects name_len > 255.
         assert_eq!(
-            unsafe { source_record_header(record.as_ptr() as u64, true) },
+            unsafe { source_record_header(record.as_ptr() as u64, false) },
             None
         );
     }
