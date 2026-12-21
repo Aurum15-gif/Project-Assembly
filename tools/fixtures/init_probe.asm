@@ -14,6 +14,7 @@ org 0x400000
 %define SYS_PIDFD_SEND_SIGNAL 424
 %define SYS_PIDFD_OPEN    434
 %define SYS_PIDFD_GETFD   438
+%define SYS_PROCESS_MRELEASE 448
 %define F_GETFD           1
 %define FD_CLOEXEC        1
 %define PIDFD_NONBLOCK    0x800
@@ -370,6 +371,32 @@ _start:
     syscall
     mov edi, 40
     cmp rax, FD_CLOEXEC
+    jne fail
+
+    ; pidfd points to this live process: mrelease must return EINVAL.
+    mov rdi, r14
+    xor esi, esi
+    mov eax, SYS_PROCESS_MRELEASE
+    syscall
+    mov edi, 50
+    cmp rax, -22                    ; -EINVAL: target is not dying
+    jne fail
+
+    ; Flags are checked before pidfd validity.
+    mov rdi, -1
+    mov esi, 1
+    mov eax, SYS_PROCESS_MRELEASE
+    syscall
+    mov edi, 51
+    cmp rax, -22                    ; -EINVAL
+    jne fail
+
+    mov rdi, -1
+    xor esi, esi
+    mov eax, SYS_PROCESS_MRELEASE
+    syscall
+    mov edi, 52
+    cmp rax, -9                     ; -EBADF
     jne fail
 
     ; pidfd_getfd duplicates this task's stdout as a close-on-exec fd.

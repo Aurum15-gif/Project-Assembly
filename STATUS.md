@@ -182,14 +182,16 @@ task identity, CPU affinity, priority bounds, round-robin interval, yield,
 resource usage, interval timer queries, personality and thread registration
 and futex calls. Rust owns the initial task identity and enforces the PID
 and session leader rules for getpgid, getsid, setpgid and setsid. Rust
-implements self-process `pidfd_open`, `pidfd_send_signal` and `pidfd_getfd`.
-Pidfds are real descriptor-table entries for the one initial process; signal
-delivery uses the existing process signal policy and `pidfd_getfd` returns a
-close-on-exec duplicate. Cross-process pidfds, custom siginfo payloads,
-process-exit readiness and child reaping remain unavailable until general
-process objects and signal frames are implemented. The CPL3 `/init` probe
-checks pidfd creation, close-on-exec, self-signal zero, self-`getfd` and
-invalid pidfd arguments.
+implements self-process `pidfd_open`, `pidfd_send_signal`, `pidfd_getfd` and
+`process_mrelease`. Pidfds are real descriptor-table entries for the one
+initial process; signal delivery uses the existing process signal policy and
+`pidfd_getfd` returns a close-on-exec duplicate. A live self-target for
+`process_mrelease` correctly returns `EINVAL` because it is not exiting.
+Cross-process pidfds, custom siginfo payloads, process-exit readiness and
+child reaping remain unavailable until general process objects and signal
+frames are implemented. The CPL3 `/init` probe checks pidfd creation,
+close-on-exec, self-signal zero, self-`getfd`, live-target `process_mrelease`
+and invalid pidfd arguments.
 
 The rseq registration/unregistration state, 32-byte alignment and length checks,
 and initial cpu_id_start/cpu_id clearing are Rust.

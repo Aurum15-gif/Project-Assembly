@@ -10465,8 +10465,6 @@ kernel_user_exit_handler:
     je .sys_path_rdi_enoent
     cmp rax, LINUX_SYS_USTAT
     je .sys_dup_einval
-    cmp rax, LINUX_SYS_PROCESS_MRELEASE
-    je .sys_process_mrelease
     cmp rax, LINUX_SYS_SET_MEMPOLICY_HOME_NODE
     je .sys_memory_policy
     cmp rax, LINUX_SYS_GET_MEMPOLICY
@@ -11049,10 +11047,6 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
-.sys_process_mrelease:
-    cmp dword [rbx + IRQ_FRAME_RSI_OFFSET], 0
-    jne .sys_dup_einval
-    jmp .sys_ret_ebadf
     ; M339: uselib(path) looks its library up (-ENOENT, -EFAULT or
     ; -ENAMETOOLONG: there are no files); ustat(dev, ubuf) finds no
     ; mounted block device for any dev (-EINVAL).

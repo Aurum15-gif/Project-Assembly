@@ -15,6 +15,7 @@ pub const GETPID: u64 = 39;
 pub const PIDFD_SEND_SIGNAL: u64 = 424;
 pub const PIDFD_OPEN: u64 = 434;
 pub const PIDFD_GETFD: u64 = 438;
+pub const PROCESS_MRELEASE: u64 = 448;
 pub const EXIT: u64 = 60;
 pub const UNAME: u64 = 63;
 pub const GETPRIORITY: u64 = 140;

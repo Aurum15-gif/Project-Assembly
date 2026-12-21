@@ -83,6 +83,7 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         },
         nr::PIDFD_OPEN => pidfd::kernel_user_pidfd_open(a, b),
         nr::PIDFD_GETFD => pidfd::kernel_user_pidfd_getfd(a, b, c),
+        nr::PROCESS_MRELEASE => pidfd::kernel_user_process_mrelease(a, b),
         nr::GETPID => task::current(task::PID_OFFSET, 0),
         nr::GETTID => task::current(task::TID_OFFSET, 0),
         nr::GETPPID => task::current(task::PPID_OFFSET, 0),

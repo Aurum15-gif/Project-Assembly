@@ -127,6 +127,26 @@ where
     send(signal)
 }
 
+/// Validate process_mrelease(pidfd, flags) for the current-task-only model.
+/// The descriptor target is alive and is not exiting while it invokes this call,
+/// so Linux's live-task result is EINVAL after the pidfd/flags checks.
+fn mrelease_with(pidfd_state: u32, flags: u32) -> i64 {
+    if flags != 0 {
+        return EINVAL;
+    }
+    if pidfd_state & FD_TYPE_MASK != fd_table::FD_PIDFD {
+        return EBADF;
+    }
+    EINVAL
+}
+
+/// process_mrelease(pidfd, flags): a live self-target cannot be reaped.
+pub fn kernel_user_process_mrelease(pidfd: u64, flags: u64) -> i64 {
+    let pidfd = u64::from(pidfd as u32);
+    let state = fd_table::kernel_user_fd_state_impl(pidfd);
+    mrelease_with(state, flags as u32)
+}
+
 /// pidfd_send_signal(pidfd, sig, info, flags) for the current process.
 pub(super) fn kernel_user_pidfd_send_signal(
     frame: &IrqFrame,
@@ -230,6 +250,14 @@ mod tests {
         assert_eq!(getfd_with(0, 7, 0, |_, _| 10), EBADF);
         assert_eq!(getfd_with(fd_table::FD_PIDFD, 7, 1, |_, _| 10), EINVAL);
         assert_eq!(getfd_with(fd_table::FD_PIDFD, 1024, 0, |_, _| EBADF), EBADF);
+    }
+
+    #[test]
+    fn process_mrelease_checks_flags_before_pidfd_and_rejects_a_live_target() {
+        assert_eq!(mrelease_with(0, 1), EINVAL);
+        assert_eq!(mrelease_with(0, 0), EBADF);
+        assert_eq!(mrelease_with(fd_table::FD_PIDFD | FD_CLOEXEC, 1), EINVAL);
+        assert_eq!(mrelease_with(fd_table::FD_PIDFD | FD_CLOEXEC, 0), EINVAL);
     }
 
     #[test]

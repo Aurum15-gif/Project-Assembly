@@ -805,7 +805,6 @@ endstruc
 %define LINUX_CAP_FOWNER 3
 %define LINUX_CAP_FSETID 4
 %define LINUX_ESTALE           116
-%define LINUX_SYS_PROCESS_MRELEASE 448
 %define LINUX_SYS_SET_MEMPOLICY_HOME_NODE 450
 %define LINUX_KCMP_TYPES       8
 %define LINUX_INIT_PID         1
