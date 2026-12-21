@@ -855,71 +855,72 @@ for name in (
 ):
     if f"call {name}" in KERNEL:
         raise AssertionError(f"Unrelated address-space lifecycle mutation must remain disconnected from startup: {name}")
-# Stage 4 (M211) retains the smoke root; M470 seals the static /init root;
-# M605 additionally seals the combined main/interpreter root after its initial
-# stack is prepared and both images plus process reserves are mapped.
-if KERNEL.count("call paging_space_seal_for_activation") != 3:
-    raise AssertionError("Startup must seal the M211 smoke, M470 /init and M605 combined dynamic-image roots")
+# M211 remains the one NASM-owned startup seal. The /init loader is
+# Rust-owned and shares one map/stack/seal helper between static and dynamic
+# images, so its two execution paths are checked in the Rust source below.
+if KERNEL.count("call paging_space_seal_for_activation") != 1:
+    raise AssertionError("Only the M211 smoke-root seal should remain in NASM")
 _seal = KERNEL.index("call paging_space_seal_for_activation")
 if "; M211: seal the retained process ledger" not in KERNEL[max(0, _seal - 800):_seal]:
     raise AssertionError("The first startup seal must be the M211 ELF process-root seal")
 if KERNEL.index("serial_kernel_elf64_process_map_ready") > _seal:
     raise AssertionError("The ELF process root must be mapped and rewalked before it is sealed")
-_init_body_start = KERNEL.index("kernel_run_init:")
-_init_body_end = KERNEL.index(".init_absent:", _init_body_start)
-_init_body = KERNEL[_init_body_start:_init_body_end]
-_init_seals = []
-_cursor = 0
-while True:
-    _position = _init_body.find("call paging_space_seal_for_activation", _cursor)
-    if _position < 0:
-        break
-    _init_seals.append(_position)
-    _cursor = _position + 1
-_init_maps = []
-_cursor = 0
-while True:
-    _position = _init_body.find("call kernel_elf64_map_backing_smoke", _cursor)
-    if _position < 0:
-        break
-    _init_maps.append(_position)
-    _cursor = _position + 1
-if len(_init_seals) != 2 or len(_init_maps) != 2 or not (
-    _init_maps[0] < _init_seals[0] < _init_maps[1] < _init_seals[1]
-):
-    raise AssertionError("Static and dynamic /init roots must each be mapped before their own seal")
-_m605_start = _init_body.index("; M605: construct the main executable's Linux entry stack")
-_m605_end = _init_body.index(".init_stack_invalid:", _m605_start)
-_m605_body = _init_body[_m605_start:_m605_end]
-for _token in (
-    ".dynamic_interp_base_zero_instruction:",
-    "call kernel_elf64_prepare_linux_stack",
-    "call kernel_elf64_map_backing_smoke",
-    "call paging_space_seal_for_activation",
-):
-    if _token not in _m605_body:
-        raise AssertionError(f"M605 dynamic process-root sequence is incomplete: {_token}")
-if not (
-    _m605_body.index(".dynamic_interp_base_zero_instruction:")
-    < _m605_body.index("call kernel_elf64_prepare_linux_stack")
-    < _m605_body.index("call kernel_elf64_map_backing_smoke")
-    < _m605_body.index("call paging_space_seal_for_activation")
-):
-    raise AssertionError("M605 must keep AT_BASE zero, prepare the main stack, map the combined root and then seal it")
+_init_shim_start = KERNEL.index("kernel_run_init:")
+_init_shim_end = KERNEL.index("; Enter the retained process root only while the BSP is the sole online CPU.", _init_shim_start)
+_init_shim = KERNEL[_init_shim_start:_init_shim_end]
+for _token in ("call kernel_elf64_run_init_packed", "mov rdx, rax", "shr rdx, 32"):
+    if _token not in _init_shim:
+        raise AssertionError(f"kernel_run_init ABI shim is missing {_token}")
 
+INIT_RUST = (ROOT / "kernel/rust/src/elf64/init/kernel.rs").read_text(encoding="utf-8")
+_init_entry_start = INIT_RUST.index('pub extern "sysv64" fn kernel_elf64_run_init_packed')
+_init_entry = INIT_RUST[_init_entry_start:]
+_prepare_start = INIT_RUST.index("fn prepare_and_enter(")
+_prepare_end = INIT_RUST.index("#[no_mangle]", _prepare_start)
+_prepare_body = INIT_RUST[_prepare_start:_prepare_end]
+for _token in (
+    "kernel_elf64_prepare_linux_stack",
+    "kernel_elf64_map_backing_smoke",
+    "seal_root()",
+    "set_process_globals(layout)",
+    "kernel_enter_user_smoke",
+):
+    if _token not in _prepare_body:
+        raise AssertionError(f"Rust /init map/stack/seal helper is missing {_token}")
+if not (
+    _prepare_body.index("kernel_elf64_prepare_linux_stack")
+    < _prepare_body.index("kernel_elf64_map_backing_smoke")
+    < _prepare_body.index("seal_root()")
+    < _prepare_body.index("set_process_globals(layout)")
+    < _prepare_body.index("kernel_enter_user_smoke")
+):
+    raise AssertionError("Rust /init must prepare its stack, map, seal and publish layout before entry")
+if _init_entry.count("prepare_and_enter(") != 2:
+    raise AssertionError("Static and dynamic /init images must both use the shared Rust map/stack/seal helper")
+_dynamic_start = _init_entry.index("if main_plan.image_type==ET_DYN&&main_plan.interpreter_size!=0")
+_dynamic_end = _init_entry.index("if main_plan.image_type!=ET_EXEC", _dynamic_start)
+_dynamic_body = _init_entry[_dynamic_start:_dynamic_end]
 _reloc_calls = []
 _cursor = 0
 while True:
-    _position = _init_body.find("call kernel_elf64_apply_relative_relocations", _cursor)
+    _position = _dynamic_body.find("kernel_elf64_apply_relative_relocations(", _cursor)
     if _position < 0:
         break
     _reloc_calls.append(_position)
     _cursor = _position + 1
 if len(_reloc_calls) != 2 or not (
-    _reloc_calls[0] < _reloc_calls[1] < _m605_start
+    _reloc_calls[0] < _reloc_calls[1] < _dynamic_body.index("prepare_and_enter(")
 ):
-    raise AssertionError("M606 must relocate main and interpreter backing before stack construction")
-
+    raise AssertionError("Dynamic /init must relocate both images before stack construction and mapping")
+for _token in ("DYN_ALIGNMENT", "kernel_elf64_combined_page_plan", "kernel_elf64_combined_backing_plan",
+               "0x486", "0x487", "0x488"):
+    if _token not in _dynamic_body:
+        raise AssertionError(f"Dynamic /init path is missing {_token}")
+if not (
+    _init_entry.index("kernel_elf64_append_process_reserves")
+    < _init_entry.index("kernel_elf64_build_page_plan")
+):
+    raise AssertionError("Both /init paths must append process reserves before page-plan construction")
 ap_startup_resource_mapping = KERNEL.split("; M204 maps and zero-initializes every retained AP", 1)[1].split(".ap_startup_map_gate:", 1)[0]
 for token in (
     "ap_startup_resource_slot_count",
