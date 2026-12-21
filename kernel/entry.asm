@@ -110,7 +110,6 @@ EXTERN kernel_user_fd_lowest_free
 EXTERN kernel_user_fd_acquire
 EXTERN kernel_user_fd_release
 EXTERN kernel_user_caps_load
-EXTERN kernel_user_ids_read
 EXTERN kernel_user_setfsid
 EXTERN kernel_user_setreid
 EXTERN kernel_user_setresid
@@ -10485,14 +10484,6 @@ kernel_user_exit_handler:
     je .sys_memory_policy
     cmp rax, LINUX_SYS_KCMP
     je .sys_kcmp
-    cmp rax, LINUX_SYS_GETUID           ; M295: IDs as setuid/setgid left them
-    je .sys_getid
-    cmp rax, LINUX_SYS_GETGID
-    je .sys_getid
-    cmp rax, LINUX_SYS_GETEUID
-    je .sys_getid
-    cmp rax, LINUX_SYS_GETEGID
-    je .sys_getid
     cmp rax, LINUX_SYS_SETUID
     je .sys_setid
     cmp rax, LINUX_SYS_SETGID
@@ -10794,10 +10785,6 @@ kernel_user_exit_handler:
     je .sys_capget
     cmp rax, LINUX_SYS_SETRLIMIT
     je .sys_getrlimit
-    cmp rax, LINUX_SYS_GETRESUID
-    je .sys_getresid
-    cmp rax, LINUX_SYS_GETRESGID
-    je .sys_getresid
     cmp rax, LINUX_SYS_LSEEK
     je .sys_lseek
     cmp rax, LINUX_SYS_GETDENTS64
@@ -14827,29 +14814,6 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
-.sys_getresid:
-    ; Rust validates all three output words before writing real/effective/saved IDs.
-    mov rdi, [rbx + IRQ_FRAME_RAX_OFFSET]
-    mov rsi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rdx, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rcx, [rbx + IRQ_FRAME_RDX_OFFSET]
-    lea r8, [rel kernel_user_ids]
-    call kernel_user_ids_read
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_getid:
-    ; Rust reads the real/effective UID/GID from the six-word kernel table.
-    mov rdi, [rbx + IRQ_FRAME_RAX_OFFSET]
-    xor esi, esi
-    xor edx, edx
-    xor ecx, ecx
-    lea r8, [rel kernel_user_ids]
-    call kernel_user_ids_read
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
 .sys_setfsid:
     ; Rust checks filesystem-ID changes against current IDs and CAP_SET*.
     mov rdi, [rbx + IRQ_FRAME_RAX_OFFSET]

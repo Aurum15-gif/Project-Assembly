@@ -197,8 +197,9 @@ keep-caps, bounding set and seccomp queries, timer slack, subreaper,
 no-new-privileges and transparent huge page flags. Process reset restores the
 initial controls and credential changes read the same keep-caps flag.
 
-The getuid/geteuid/getgid/getegid and getresuid/getresgid reads from the
-six-word process identity table are Rust.
+Rust dispatches getuid/geteuid/getgid/getegid and getresuid/getresgid through
+the shared six-word process identity table; getres* validates all output
+ranges before copying the three-word ID triplet.
 
 The setuid/setgid, setreuid/setregid, setresuid/setresgid and
 setfsuid/setfsgid updates, filesystem-ID synchronization and UID capability
