@@ -286,6 +286,14 @@ fn empty_path_target(dirfd: i32) -> Result<StatTarget, i64> {
     Ok(StatTarget::Special(kind))
 }
 
+fn validate_newfstatat_flags(flags: u32) -> Result<(), i64> {
+    if flags & !NEWFSTATAT_VALID_FLAGS != 0 {
+        Err(EINVAL)
+    } else {
+        Ok(())
+    }
+}
+
 fn resolve_newfstatat_target(dirfd: i32, path: u64, flags: u32) -> Result<StatTarget, i64> {
     if path == 0 {
         if flags & AT_EMPTY_PATH == 0 { return Err(EFAULT); }
@@ -382,7 +390,9 @@ pub extern "sysv64" fn kernel_user_fstat(fd: u64, output: u64) -> i64 {
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_newfstatat(dirfd: u64, path: u64, output: u64, flags: u64) -> i64 {
     let flags = flags as u32;
-    if flags & !NEWFSTATAT_VALID_FLAGS != 0 { return EINVAL; }
+    if let Err(error) = validate_newfstatat_flags(flags) {
+        return error;
+    }
     let target = match resolve_newfstatat_target(dirfd as u32 as i32, path, flags) {
         Ok(value) => value, Err(error) => return error,
     };
@@ -412,10 +422,11 @@ mod tests {
     }
 
     #[test]
-    fn newfstatat_flag_mask_includes_empty_path_and_no_follow() {
-        assert_eq!(NEWFSTATAT_VALID_FLAGS & AT_EMPTY_PATH, AT_EMPTY_PATH);
-        assert_eq!(NEWFSTATAT_VALID_FLAGS & AT_SYMLINK_NOFOLLOW, AT_SYMLINK_NOFOLLOW);
-        assert_ne!(0x8000u32 & !NEWFSTATAT_VALID_FLAGS, 0);
+    fn newfstatat_rejects_unknown_flags_and_accepts_supported_empty_path_flags() {
+        assert_eq!(validate_newfstatat_flags(0), Ok(()));
+        assert_eq!(validate_newfstatat_flags(AT_EMPTY_PATH | AT_SYMLINK_NOFOLLOW), Ok(()));
+        assert_eq!(validate_newfstatat_flags(NEWFSTATAT_VALID_FLAGS), Ok(()));
+        assert_eq!(validate_newfstatat_flags(0x8000), Err(EINVAL));
     }
 
     #[test]
