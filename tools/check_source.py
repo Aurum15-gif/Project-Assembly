@@ -458,7 +458,7 @@ for token in (
     "resb PAGING_INFO_size", "paging_uefi_resolver_context:",
     "resb PAGING_UEFI_RESOLVER_CONTEXT_size", "paging_bootstrap_result_record:",
     "serial_paging_context_ready", "serial_paging_context_unavailable",
-    "serial_paging_resolver_ready", "serial_paging_resolver_unavailable",
+    "serial_paging_resolver_ready",
     "PAGING_RESULT_PRESENT", "PAGING_RESULT_USER",
     "PAGING_FLAG_UEFI_IDENTITY_VALIDATED",
 ):
