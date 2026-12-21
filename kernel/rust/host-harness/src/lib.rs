@@ -50,6 +50,8 @@ pub mod fd_dup;
 pub mod fd_cloexec;
 #[path = "../../src/syscall/sync.rs"]
 pub mod sync;
+#[path = "../../src/syscall/sync_file_range.rs"]
+pub mod sync_file_range;
 #[path = "../../src/syscall/fadvise.rs"]
 pub mod fadvise;
 #[path = "../../src/syscall/fallocate.rs"]

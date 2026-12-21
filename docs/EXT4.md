@@ -605,6 +605,10 @@ pwrite64 never advances it. Check the clipped source range before mutation.
 The first nonempty successful write marks the snapshot dirty. fsync,
 fdatasync, syncfs and sync reject dirty snapshots with EOPNOTSUPP because
 no writeback exists. These are volatile changes, not durable ext4 writes.
+`sync_file_range` validates the file descriptor, signed range and allowed
+WAIT_BEFORE/WRITE/WAIT_AFTER flags. A clean regular-file snapshot is already
+synchronized and returns success; dirty or failed-writeback snapshots return
+EOPNOTSUPP because this filesystem has no durable writeback path.
 Size changes, creation, truncation, append, vectored writes, permission
 checks and disk persistence remain unsupported. The synthetic model fixture
 without a mounted namespace remains read-only.
