@@ -35,7 +35,7 @@ Each area lists what works today and the test that shows it.
 | Linux syscalls | Files, directories, paths, symlinks, `stat` family, memory mapping, process identity, enough to run a BusyBox shell script | `make busybox-test` |
 | Dynamic executables (partial) | Loads a PIE main program and its `PT_INTERP` interpreter, builds the initial stack with `AT_BASE`/`AT_ENTRY`, applies `R_X86_64_RELATIVE` relocations | boot test (synthetic interpreter fixture) |
 | Rust | Kernel crate `kernel/rust` linked into the kernel image alongside the remaining assembly (see the Rust port below) | `cargo test` in `make check-boot`, boot test |
-| CI | Path-selected host checks, native build and QEMU boot tests on every PR; auto-merge on a green exact-head run | GitHub Actions |
+| CI | Path-selected host checks, native build and QEMU boot tests on every PR; the repository owner reviews and merges validated PRs | GitHub Actions |
 
 ## Being built now: the Rust port
 
@@ -80,9 +80,12 @@ process descriptor and syscall-state reset, process
 stack, heap and mmap reserves, page-plan building and combination, the
 bootstrap and Linux process-entry stacks, `R_X86_64_RELATIVE` relocation,
 image backing materialization, private process-root mapping and
-verification, retention and teardown, the embedded CPL3 test program, the
+verification, retention and teardown, the Rust adapter that adds verified
+supervisor direct-map and boot-continuity mappings to the retained process root,
+the embedded CPL3 test program, the
 boot-time dynamic-loading self-test, `AT_PHDR` lookup, user-range read/write
-validation and page-rounded initial-user-image break calculation; BSP
+validation and page-rounded initial-user-image break calculation; CPL3
+syscall-frame and active-root preflight, Rust syscall dispatch handoff, BSP
 transition-state capture, the pre-user-mode descriptor check, timer-callback
 registration and dispatch, SYSCALL MSR setup, IDT gate encoding, BSP and AP
 descriptor installation, resident tables and stacks, interrupt and SYSCALL
@@ -112,6 +115,10 @@ validates idle CPU membership before mapping changes or physical reuse.
 
 The BSP two-thread demonstration scheduler and its readiness/idle diagnostics, and the per-AP scheduler (frame
 setup, idle-thread admission, vector-33 worker dispatch) are Rust.
+
+The CPL3 entry adapter is Rust: it saves the exact return frame, switches to
+the retained process root, verifies CR3 against the published root, and builds
+the validated IRETQ privilege frame from the process state and user selectors.
 
 The AP trampoline mailbox preparer (request, image, APIC, SIPI sequence,
 MADT revalidation, provenance callbacks and READY publication) is Rust. The
@@ -176,6 +183,8 @@ segment-checked copies, cwd and dirfd selection, basename splitting, search
 permissions and disk or mixed-view lookup in Rust.
 
 The user capability snapshot loader (effective, permitted and inheritable sets) is Rust.
+
+Rust handles open(2), openat(2) and creat(2), including ext4 path and symlink resolution, file and directory permission checks, creation/truncation order, separate directory/file descriptions, and close-on-exec descriptors.
 
 The Rust syscall dispatcher reads the validated interrupt frame and routes
 task identity, CPU affinity, priority bounds, round-robin interval, yield,
@@ -356,8 +365,8 @@ release and registry-rebase checks.
 
 The `getcpu` CPU/node output handling, including per-pointer writable-range checks and zero-valued current CPU/node results, is Rust.
 
-The getrlimit/setrlimit and prlimit64 resource validation, fixed stack/no-file
-limits, unlimited defaults and validated rlimit copy-out are Rust.
+Rust dispatches getrlimit, setrlimit and prlimit64 to the existing resource
+limit validators, using the current process stack size and fixed no-file limit.
 
 The getrusage selector validation, complete writable-range check and zeroed 144-byte usage record are Rust.
 
