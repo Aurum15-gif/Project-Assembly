@@ -123,7 +123,6 @@ EXTERN kernel_user_ioprio_syscall
 EXTERN kernel_user_close_range
 EXTERN kernel_user_dispatch
 EXTERN kernel_user_arch_prctl
-EXTERN kernel_user_getrandom_fill
 EXTERN kernel_user_getrlimit
 EXTERN kernel_user_prlimit64
 EXTERN kernel_user_getgroups
@@ -10423,8 +10422,6 @@ kernel_user_exit_handler:
     je .sys_clock_control
     cmp rax, LINUX_SYS_CLOCK_GETTIME
     je .sys_clock_query
-    cmp rax, LINUX_SYS_GETRANDOM
-    je .sys_getrandom
     cmp rax, LINUX_SYS_SET_MEMPOLICY
     je .sys_memory_policy
     cmp rax, LINUX_SYS_MBIND
@@ -15243,43 +15240,6 @@ kernel_user_exit_handler:
     mov rcx, [rbx + IRQ_FRAME_R10_OFFSET]
     mov r8, [rel kernel_user_stack_bytes]
     call kernel_user_prlimit64
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_getrandom:
-    ; Flags are validated before the zero-count fast path.
-    test qword [rbx + IRQ_FRAME_RDX_OFFSET], ~LINUX_GRND_VALID_FLAGS
-    jz .sys_getrandom_flags_ok
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
-    xor eax, eax
-    jmp .user_exit_return
-.sys_getrandom_flags_ok:
-    mov r13, [rbx + IRQ_FRAME_RSI_OFFSET]
-    test r13, r13
-    jz .sys_ret_zero
-    test dword [rel cpu_info_record + CPU_INFO.leaf1_ecx], CPUID1_ECX_RDRAND
-    jnz .sys_getrandom_supported
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOSYS
-    xor eax, eax
-    jmp .user_exit_return
-.sys_getrandom_supported:
-    cmp r13, LINUX_WRITE_MAX_BYTES
-    jbe .sys_getrandom_count_ok
-    mov r13, LINUX_WRITE_MAX_BYTES
-.sys_getrandom_count_ok:
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rsi, r13
-    call kernel_user_range_writable
-    test eax, eax
-    jnz .sys_getrandom_fill
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
-    xor eax, eax
-    jmp .user_exit_return
-.sys_getrandom_fill:
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rsi, r13
-    call kernel_user_getrandom_fill
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return

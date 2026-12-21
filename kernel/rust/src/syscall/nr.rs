@@ -25,6 +25,7 @@ pub const UMASK: u64 = 95;
 pub const KILL: u64 = 62;
 pub const FCNTL: u64 = 72;
 pub const GETRUSAGE: u64 = 98;
+pub const GETRANDOM: u64 = 318;
 pub const SETPGID: u64 = 109;
 pub const GETPPID: u64 = 110;
 pub const GETPGRP: u64 = 111;
