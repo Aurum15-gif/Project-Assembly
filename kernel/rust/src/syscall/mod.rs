@@ -1,5 +1,6 @@
 //! Linux syscall support shared by the NASM entry path and Rust kernel code.
 
+pub mod brk;
 pub mod fd_table;
 pub mod fd_cloexec;
 pub mod fadvise;
