@@ -169,6 +169,7 @@ EXTERN ext4_materialize_row
 EXTERN ext4_user_materialize_row
 EXTERN ext4_user_resize_file
 EXTERN kernel_user_open_compat
+EXTERN kernel_user_openat2_compat
 EXTERN ext4_namespace_find
 EXTERN ext4_namespace_lookup
 EXTERN page_allocator_allocate
@@ -11437,38 +11438,12 @@ kernel_user_exit_handler:
     jb .sys_dup_einval
     jmp .sys_ret_enoent
 .sys_openat2:
-    ; M344: openat2(dirfd, path, how, size). A size below OPEN_HOW_SIZE_VER0
-    ; (24) is -EINVAL, past a page -E2BIG; how must be readable (-EFAULT).
-    ; Flags above 32 bits, a mode without O_CREAT or O_TMPFILE, or
-    ; unknown RESOLVE_* bits are -EINVAL; the path then ends in -ENOENT.
-    mov rsi, [rbx + IRQ_FRAME_R10_OFFSET]
-    cmp rsi, 24
-    jb .sys_dup_einval
-    cmp rsi, 4096
-    ja .sys_openat2_e2big
-    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
-    mov rax, [rdi]
-    mov rcx, rax
-    shr rcx, 32
-    jnz .sys_dup_einval
-    test qword [rdi + 16], ~0x3F
-    jnz .sys_dup_einval
-    cmp qword [rdi + 8], 0
-    je .sys_path_rsi_enoent
-    test eax, 0x40
-    jnz .sys_path_rsi_enoent
-    and eax, 0x410000
-    cmp eax, 0x410000
-    jne .sys_dup_einval
-    jmp .sys_path_rsi_enoent
-.sys_openat2_e2big:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_E2BIG
+    mov rdi, rbx
+    call kernel_user_openat2_compat
+    mov rax, [rbx + IRQ_FRAME_RAX_OFFSET]
     xor eax, eax
     jmp .user_exit_return
+
 .sys_mount_setattr:
     ; M343: mount_setattr(dirfd, path, flags, uattr, usize). Lookup flags
     ; beyond AT_SYMLINK_NOFOLLOW|AT_NO_AUTOMOUNT|AT_EMPTY_PATH|AT_RECURSIVE

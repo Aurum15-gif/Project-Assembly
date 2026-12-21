@@ -1,10 +1,12 @@
 //! Linux open(2), openat(2) and creat(2) over the pinned ext4 namespace.
 
-use super::{fd_table, IrqFrame};
+use super::{fd_table, plan_query::kernel_user_range_readable, IrqFrame};
 
 const SYS_OPEN: u64 = 2;
 const SYS_CREAT: u64 = 85;
 const SYS_OPENAT: u64 = 257;
+const OPEN_HOW_SIZE_VER0: u64 = 24;
+const OPEN_HOW_SIZE_MAX: u64 = 4096;
 
 const ERRNO_EIO: i64 = -5;
 const ERRNO_EBADF: i64 = -9;
@@ -15,6 +17,9 @@ const ERRNO_ENOTDIR: i64 = -20;
 const ERRNO_EISDIR: i64 = -21;
 const ERRNO_EINVAL: i64 = -22;
 const ERRNO_ELOOP: i64 = -40;
+const ERRNO_EFAULT: i64 = -14;
+const ERRNO_E2BIG: i64 = -7;
+const ERRNO_EOPNOTSUPP: i64 = -95;
 
 const AT_FDCWD: i32 = -100;
 const O_WRONLY: u32 = 1;
@@ -29,6 +34,7 @@ const O_LARGEFILE: u32 = 0x8000;
 const O_DIRECTORY: u32 = 0x10000;
 const O_NOFOLLOW: u32 = 0x20000;
 const O_CLOEXEC: u32 = 0x80000;
+const O_TMPFILE: u32 = 0x410000;
 
 const O_CREAT_EXCL: u32 = O_CREAT | O_EXCL;
 const REGULAR_ALLOWED_FLAGS: u32 =
@@ -506,6 +512,49 @@ fn open_request(request: OpenRequest) -> i64 {
     }
 }
 
+
+/// Validate the variable-sized open_how ABI before touching its user fields.
+fn openat2_size(size: u64) -> Result<(), i64> {
+    if size < OPEN_HOW_SIZE_VER0 {
+        Err(ERRNO_EINVAL)
+    } else if size > OPEN_HOW_SIZE_MAX {
+        Err(ERRNO_E2BIG)
+    } else {
+        Ok(())
+    }
+}
+
+/// Decode the fields supported by this single-ext4-root path walker.
+/// NO_XDEV and NO_MAGICLINKS are inherently satisfied because there are no
+/// mount transitions or magic-link objects in the mounted snapshot.
+fn decode_openat2_fields(
+    flags: u64,
+    mode: u64,
+    resolve: u64,
+) -> Result<(u32, u32), i64> {
+    if flags >> 32 != 0 || mode >> 32 != 0 {
+        return Err(ERRNO_EINVAL);
+    }
+    if resolve & !0x3f != 0 {
+        return Err(ERRNO_EINVAL);
+    }
+    if resolve & !(0x01 | 0x02) != 0 {
+        return Err(ERRNO_EOPNOTSUPP);
+    }
+    let flags = flags as u32;
+    let mode = mode as u32;
+    if mode & !0o7777 != 0 {
+        return Err(ERRNO_EINVAL);
+    }
+    if flags & O_TMPFILE == O_TMPFILE {
+        return Err(ERRNO_EOPNOTSUPP);
+    }
+    if mode != 0 && flags & O_CREAT == 0 {
+        return Err(ERRNO_EINVAL);
+    }
+    Ok((flags, mode))
+}
+
 /// SysV adapter for the open/openat/creat syscall branches in entry.asm.
 ///
 /// # Safety
@@ -533,9 +582,90 @@ pub unsafe extern "sysv64" fn kernel_user_open_compat(frame: *mut IrqFrame) -> u
     0
 }
 
+
+/// SysV adapter for openat2(dirfd, pathname, how, size).
+///
+/// # Safety
+/// frame must point to the current writable, kernel-owned IRQ frame.
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "sysv64" fn kernel_user_openat2_compat(frame: *mut IrqFrame) -> u32 {
+    if frame.is_null() {
+        return 0;
+    }
+    // SAFETY: entry.asm passes the current mutable IRQ frame.
+    let frame = unsafe { &mut *frame };
+    let result = match openat2_size(frame.r10) {
+        Err(error) => error,
+        Ok(()) => {
+            if kernel_user_range_readable(frame.rdx, frame.r10) == 0 {
+                ERRNO_EFAULT
+            } else {
+                let Some(mode_address) = frame.rdx.checked_add(8) else {
+                    frame.rax = ERRNO_EFAULT as u64;
+                    return 0;
+                };
+                let Some(resolve_address) = frame.rdx.checked_add(16) else {
+                    frame.rax = ERRNO_EFAULT as u64;
+                    return 0;
+                };
+                // SAFETY: the complete open_how user range was validated above.
+                let (flags, mode, resolve) = unsafe {
+                    (
+                        core::ptr::read_unaligned(frame.rdx as *const u64),
+                        core::ptr::read_unaligned(mode_address as *const u64),
+                        core::ptr::read_unaligned(resolve_address as *const u64),
+                    )
+                };
+                match decode_openat2_fields(flags, mode, resolve) {
+                    Ok((flags, mode)) => open_request(OpenRequest {
+                        dirfd: frame.rdi as u32 as i32,
+                        path: frame.rsi,
+                        flags,
+                        mode,
+                    }),
+                    Err(error) => error,
+                }
+            }
+        }
+    };
+    frame.rax = result as u64;
+    0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+
+    #[test]
+    fn openat2_checks_open_how_size_and_full_flag_width() {
+        assert_eq!(openat2_size(OPEN_HOW_SIZE_VER0 - 1), Err(ERRNO_EINVAL));
+        assert_eq!(openat2_size(OPEN_HOW_SIZE_VER0), Ok(()));
+        assert_eq!(openat2_size(OPEN_HOW_SIZE_MAX), Ok(()));
+        assert_eq!(openat2_size(OPEN_HOW_SIZE_MAX + 1), Err(ERRNO_E2BIG));
+        assert_eq!(decode_openat2_fields(1u64 << 32, 0, 0), Err(ERRNO_EINVAL));
+        assert_eq!(decode_openat2_fields(0, 1u64 << 32, 0), Err(ERRNO_EINVAL));
+    }
+
+    #[test]
+    fn openat2_supports_simple_create_and_single_root_resolve_constraints() {
+        assert_eq!(
+            decode_openat2_fields(O_CREAT as u64, 0o640, 0),
+            Ok((O_CREAT, 0o640))
+        );
+        assert_eq!(
+            decode_openat2_fields(O_CLOEXEC as u64, 0, 0x01 | 0x02),
+            Ok((O_CLOEXEC, 0))
+        );
+        assert_eq!(decode_openat2_fields(0, 0o600, 0), Err(ERRNO_EINVAL));
+        assert_eq!(
+            decode_openat2_fields(O_TMPFILE as u64, 0o600, 0),
+            Err(ERRNO_EOPNOTSUPP)
+        );
+        assert_eq!(decode_openat2_fields(0, 0, 0x04), Err(ERRNO_EOPNOTSUPP));
+        assert_eq!(decode_openat2_fields(0, 0, 0x40), Err(ERRNO_EINVAL));
+    }
 
     #[test]
     fn syscall_abi_decodes_open_openat_and_creat_arguments() {
