@@ -9418,9 +9418,9 @@ kernel_user_exit_handler:
     jbe .sys_xattr
 .sys_not_xattr:
     cmp rax, LINUX_SYS_FORK
-    je .sys_pipe_eagain
+    je .sys_ret_eagain
     cmp rax, LINUX_SYS_VFORK
-    je .sys_pipe_eagain
+    je .sys_ret_eagain
     cmp rax, LINUX_SYS_FANOTIFY_MARK
     je .sys_inotify_rm_watch
     cmp rax, LINUX_SYS_INOTIFY_INIT1
@@ -11049,6 +11049,11 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
+.sys_ret_eagain:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EAGAIN
+    xor eax, eax
+    jmp .user_exit_return
+
 .sys_write_pipe:
     test eax, LINUX_FD_EXT4_READ
     jnz .sys_write_ext4
@@ -11171,7 +11176,7 @@ kernel_user_exit_handler:
 .sys_unlink_node:
     mov r13, rax
     cmp dword [r13 + EXT4_NODE.kind], 2
-    je .sys_read_isdir
+    je .sys_ret_eisdir
     ; Resolve the actual parent and basename, not the inode's canonical
     ; entry: multiple hard links can name the same pinned regular-file row.
     mov rdi, r15
@@ -11735,10 +11740,10 @@ kernel_user_exit_handler:
     jz .sys_dup_einval
 .sys_clone_fs:
     test eax, 0x200
-    jz .sys_pipe_eagain
+    jz .sys_ret_eagain
     test eax, 0x10020000
     jnz .sys_dup_einval
-    jmp .sys_pipe_eagain
+    jmp .sys_ret_eagain
 .sys_clone3:
     ; M364: clone3(args, size). size below CLONE_ARGS_SIZE_VER0 (64) is
     ; -EINVAL and above a page -E2BIG; the struct must be readable
@@ -12172,14 +12177,14 @@ kernel_user_exit_handler:
     je .sys_write_pipe_noreader
     mov eax, [r13 + LINUX_PIPE_COUNT_OFFSET]
     cmp eax, LINUX_PIPE_CAPACITY
-    jae .sys_pipe_eagain
+    jae .sys_ret_eagain
     ; M310: a total up to PIPE_BUF (the capacity) is all or -EAGAIN.
     cmp r10, LINUX_PIPE_CAPACITY
     ja .sys_writev_pipe_fits
     mov edx, LINUX_PIPE_CAPACITY
     sub edx, eax
     cmp r10, rdx
-    ja .sys_pipe_eagain
+    ja .sys_ret_eagain
 .sys_writev_pipe_fits:
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax  ; count before, for the result
     mov r12, [rbx + IRQ_FRAME_RSI_OFFSET]
