@@ -10567,8 +10567,6 @@ kernel_user_exit_handler:
     je .sys_readlinkat
     cmp rax, LINUX_SYS_FACCESSAT
     je .sys_faccessat
-    cmp rax, LINUX_SYS_CLOSE
-    je .sys_close
     cmp rax, LINUX_SYS_FSTAT
     je .sys_fstat
     cmp rax, LINUX_SYS_READ
@@ -15076,18 +15074,6 @@ kernel_user_exit_handler:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
     xor eax, eax
     jmp .user_exit_return
-
-.sys_close:
-    ; close's fd argument is Linux unsigned int.
-    ; M245/M285: closing frees the descriptor number for reuse; M286: and
-    ; drops its pipe reference (the pipe is freed with its last end).
-    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_fd_state
-    test eax, eax
-    jz .sys_ret_ebadf
-    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_fd_release
-    jmp .sys_ret_zero
 
 .sys_close_range:
     mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]

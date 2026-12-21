@@ -32,6 +32,8 @@ pub mod mempolicy;
 pub mod numa_pages;
 #[path = "../../src/syscall/fd_table.rs"]
 pub mod fd_table;
+#[path = "../../src/syscall/fd_close.rs"]
+pub mod fd_close;
 #[path = "../../src/syscall/fd_dup.rs"]
 pub mod fd_dup;
 #[path = "../../src/syscall/fd_cloexec.rs"]

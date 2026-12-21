@@ -855,7 +855,6 @@ endstruc
 %define LINUX_SYS_GETCWD       79
 %define LINUX_ENOENT           2
 %define LINUX_SYS_OPEN         2
-%define LINUX_SYS_CLOSE        3
 %define LINUX_SYS_READ         0
 %define LINUX_SYS_POLL         7
 %define LINUX_SYS_FCNTL        72
