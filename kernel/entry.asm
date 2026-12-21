@@ -109,6 +109,8 @@ EXTERN kernel_user_umask_update
 EXTERN kernel_user_ioprio_syscall
 EXTERN kernel_user_sched_rr_interval_validate
 EXTERN kernel_user_task_identity_read
+EXTERN kernel_user_time_read
+EXTERN kernel_user_times_read
 EXTERN ext4_node_permission
 EXTERN ext4_mutation_permission
 EXTERN time_calibrate_tsc
@@ -14247,75 +14249,38 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_time:
-    ; M255: time(tloc) returns epoch seconds: the RTC boot epoch plus the
-    ; TSC-measured uptime, also stored at tloc when it is non-null.
-    mov r13, [rbx + IRQ_FRAME_RDI_OFFSET]
-    test r13, r13
-    jz .sys_time_compute
-    mov rdi, r13
+    ; time(tloc) returns epoch seconds and optionally stores the same value.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    test rdi, rdi
+    jz .sys_time_call
     mov esi, 8
     call kernel_user_range_writable
     test eax, eax
     jz .sys_misc_efault
-.sys_time_compute:
-    xor eax, eax
-    mov rcx, [rel kernel_tsc_hz]
-    test rcx, rcx
-    jz .sys_time_add_epoch
-    rdtsc
-    shl rdx, 32
-    or rax, rdx
-    sub rax, [rel kernel_tsc_base]
-    xor edx, edx
-    div rcx
-.sys_time_add_epoch:
-    add rax, [rel kernel_boot_epoch_seconds]
+.sys_time_call:
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rsi, [rel kernel_tsc_base]
+    mov rdx, [rel kernel_tsc_hz]
+    mov rcx, [rel kernel_boot_epoch_seconds]
+    call kernel_user_time_read
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    test r13, r13
-    jz .sys_time_done
-    mov [r13], rax
-.sys_time_done:
     xor eax, eax
     jmp .user_exit_return
 
 .sys_times:
-    ; M254: times(buf) zeroes struct tms (no CPU accounting yet) and
-    ; returns clock ticks (USER_HZ) since TSC calibration.
-    mov r13, [rbx + IRQ_FRAME_RDI_OFFSET]
-    test r13, r13
-    jz .sys_times_ticks
-    mov rdi, r13
+    ; times(buf) zeroes struct tms and returns elapsed USER_HZ clock ticks.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    test rdi, rdi
+    jz .sys_times_call
     mov esi, LINUX_TMS_SIZE
     call kernel_user_range_writable
     test eax, eax
     jz .sys_misc_efault
-    xor eax, eax
-    mov [r13], rax
-    mov [r13 + 8], rax
-    mov [r13 + 16], rax
-    mov [r13 + 24], rax
-.sys_times_ticks:
-    xor eax, eax
-    mov rcx, [rel kernel_tsc_hz]
-    test rcx, rcx
-    jz .sys_times_store
-    mov r8d, LINUX_USER_HZ
-    xor edx, edx
-    mov rax, rcx
-    div r8                          ; RCX/100 = TSC ticks per clock tick
-    mov rcx, rax
-    test rcx, rcx
-    jz .sys_times_zero
-    rdtsc
-    shl rdx, 32
-    or rax, rdx
-    sub rax, [rel kernel_tsc_base]
-    xor edx, edx
-    div rcx
-    jmp .sys_times_store
-.sys_times_zero:
-    xor eax, eax
-.sys_times_store:
+.sys_times_call:
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rsi, [rel kernel_tsc_base]
+    mov rdx, [rel kernel_tsc_hz]
+    call kernel_user_times_read
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return

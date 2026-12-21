@@ -11498,5 +11498,49 @@ class RustUserIdReadTests(unittest.TestCase):
                 )
 
 
+class RustTimeSyscallTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.time_read = cls.library.kernel_user_time_read
+        cls.time_read.argtypes = [
+            ctypes.c_void_p, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64
+        ]
+        cls.time_read.restype = ctypes.c_int64
+        cls.times_read = cls.library.kernel_user_times_read
+        cls.times_read.argtypes = [ctypes.c_void_p, ctypes.c_uint64, ctypes.c_uint64]
+        cls.times_read.restype = ctypes.c_int64
+
+    def test_time_returns_epoch_when_tsc_is_uncalibrated(self):
+        self.assertEqual(self.time_read(None, 123, 0, 1_700_000_000), 1_700_000_000)
+
+    def test_time_stores_calibrated_value_to_unaligned_output(self):
+        storage = (ctypes.c_ubyte * 9)(*([0xA5] * 9))
+        output = ctypes.c_void_p(ctypes.addressof(storage) + 1)
+        epoch = 42
+        result = self.time_read(output, 0, (1 << 64) - 1, epoch)
+        self.assertIn(result, (epoch, epoch + 1))
+        self.assertEqual(int.from_bytes(bytes(storage)[1:9], "little"), result)
+
+    def test_times_zeroes_all_32_bytes_of_an_unaligned_tms_record(self):
+        storage = (ctypes.c_ubyte * 33)(*([0xA5] * 33))
+        output = ctypes.c_void_p(ctypes.addressof(storage) + 1)
+        self.assertEqual(self.times_read(output, 0, 0), 0)
+        self.assertEqual(bytes(storage)[1:33], b"\x00" * 32)
+
+    def test_times_returns_zero_when_tsc_rate_is_below_user_hz(self):
+        storage = (ctypes.c_ubyte * 32)(*([0xA5] * 32))
+        self.assertEqual(self.times_read(ctypes.cast(storage, ctypes.c_void_p), 0, 99), 0)
+        self.assertEqual(bytes(storage), b"\x00" * 32)
+        self.assertEqual(self.times_read(None, 0, 0), 0)
+
+    def test_times_returns_bounded_ticks_with_a_calibrated_tsc(self):
+        result = self.times_read(None, 0, (1 << 64) - 1)
+        self.assertGreaterEqual(result, 0)
+        self.assertLessEqual(result, 100)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
