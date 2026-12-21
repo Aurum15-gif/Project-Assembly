@@ -176,11 +176,6 @@ where
     if unsafe { read_u32(row, FD_IN_USE_OFFSET) } != 1 {
         return ERRNO_EBADF;
     }
-    // SAFETY: the directory descriptor pins its node in the first qword.
-    let node = unsafe { read_u64(row, DIRECTORY_NODE_OFFSET) };
-    if node == 0 {
-        return ERRNO_EIO;
-    }
     let current = if whence as u32 == SEEK_CUR {
         // SAFETY: the directory cookie is the last qword in its row.
         unsafe { read_u64(row, DIRECTORY_POSITION_OFFSET) }
@@ -188,6 +183,12 @@ where
         0
     };
     let end = if whence as u32 == SEEK_END {
+        // SAFETY: this directory descriptor stores its pinned node pointer
+        // in the first qword of the selected row.
+        let node = unsafe { read_u64(row, DIRECTORY_NODE_OFFSET) };
+        if node == 0 {
+            return ERRNO_EIO;
+        }
         // SAFETY: the pinned EXT4_NODE has a 32-bit size field at offset 20.
         u64::from(unsafe { read_u32(node as *const u8, NODE_SIZE_OFFSET) })
     } else {
@@ -197,6 +198,13 @@ where
         Ok(value) => value,
         Err(error) => return error,
     };
+    // Match the old handler's validation order: reject an unsupported whence
+    // or negative result before loading the pinned directory node pointer.
+    // SAFETY: the directory descriptor pins its node in the first qword.
+    let node = unsafe { read_u64(row, DIRECTORY_NODE_OFFSET) };
+    if node == 0 {
+        return ERRNO_EIO;
+    }
     if let Some(error) = directory_validation_error(validate_directory(position, node)) {
         return error;
     }
