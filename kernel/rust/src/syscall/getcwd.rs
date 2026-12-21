@@ -1,0 +1,355 @@
+//! Linux getcwd syscall over pinned ext4 namespace rows.
+
+const ROOT_INODE: u32 = 2;
+const MAX_DEPTH: usize = 128;
+const PATH_MAX: usize = 4096;
+const NAME_MAX: usize = 255;
+
+const ENOENT: i64 = -2;
+const EIO: i64 = -5;
+const EFAULT: i64 = -14;
+const ERANGE: i64 = -34;
+const ENAMETOOLONG: i64 = -36;
+
+const NODE_INODE: u64 = 0;
+const NODE_NLINK: u64 = 16;
+const NODE_PARENT: u64 = 40;
+const DIRENT_NAME_LENGTH: u64 = 6;
+const DIRENT_NAME: u64 = 8;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RowInfo {
+    inode: u32,
+    nlink: u32,
+    parent: u64,
+}
+
+extern "sysv64" {
+    static mut kernel_user_cwd_node: u64;
+    fn ext4_user_canonical_entry(row: u64) -> u64;
+    fn kernel_user_range_writable(address: u64, length: u64) -> u32;
+}
+
+fn build_path<N, C>(
+    cwd: u64,
+    output: &mut [u8; PATH_MAX],
+    mut row_info: N,
+    mut canonical_name: C,
+) -> Result<(usize, usize), i64>
+where
+    N: FnMut(u64) -> Option<RowInfo>,
+    C: FnMut(u64, &mut [u8; NAME_MAX]) -> Option<usize>,
+{
+    let mut cursor = PATH_MAX.checked_sub(1).ok_or(EIO)?;
+    *output.get_mut(cursor).ok_or(EIO)? = 0;
+    let mut current = cwd;
+    let mut depth = MAX_DEPTH;
+    let mut reached_root = current == 0;
+
+    while current != 0 {
+        let info = row_info(current).ok_or(EIO)?;
+        if info.inode == ROOT_INODE {
+            reached_root = true;
+            break;
+        }
+        depth = depth.checked_sub(1).ok_or(EIO)?;
+        if depth == 0 {
+            return Err(EIO);
+        }
+        if info.nlink == 0 {
+            return Err(ENOENT);
+        }
+
+        let mut name = [0u8; NAME_MAX];
+        let length = canonical_name(current, &mut name).ok_or(EIO)?;
+        if length == 0 || length > NAME_MAX {
+            return Err(EIO);
+        }
+        let needed = length.checked_add(1).ok_or(ENAMETOOLONG)?;
+        cursor = cursor.checked_sub(needed).ok_or(ENAMETOOLONG)?;
+        *output.get_mut(cursor).ok_or(EIO)? = b'/';
+        let name_start = cursor.checked_add(1).ok_or(EIO)?;
+        let name_end = name_start.checked_add(length).ok_or(EIO)?;
+        let destination = output.get_mut(name_start..name_end).ok_or(EIO)?;
+        let source = name.get(..length).ok_or(EIO)?;
+        destination.copy_from_slice(source);
+
+        current = info.parent;
+        if current == 0 {
+            return Err(EIO);
+        }
+    }
+
+    if !reached_root {
+        return Err(EIO);
+    }
+    if cursor == PATH_MAX - 1 {
+        cursor = cursor.checked_sub(1).ok_or(EIO)?;
+        *output.get_mut(cursor).ok_or(EIO)? = b'/';
+    }
+    let length = PATH_MAX.checked_sub(cursor).ok_or(EIO)?;
+    Ok((cursor, length))
+}
+
+fn getcwd_with_hooks<N, C, V, W>(
+    output: u64,
+    size: u64,
+    cwd: u64,
+    row_info: N,
+    canonical_name: C,
+    mut is_writable: V,
+    mut copy_to_user: W,
+) -> i64
+where
+    N: FnMut(u64) -> Option<RowInfo>,
+    C: FnMut(u64, &mut [u8; NAME_MAX]) -> Option<usize>,
+    V: FnMut(u64, u64) -> bool,
+    W: FnMut(u64, &[u8]) -> bool,
+{
+    let mut path = [0u8; PATH_MAX];
+    let (start, length) = match build_path(cwd, &mut path, row_info, canonical_name) {
+        Ok(value) => value,
+        Err(error) => return error,
+    };
+    if size < length as u64 {
+        return ERANGE;
+    }
+    if !is_writable(output, length as u64) {
+        return EFAULT;
+    }
+    let end = match start.checked_add(length) {
+        Some(value) => value,
+        None => return EIO,
+    };
+    let bytes = match path.get(start..end) {
+        Some(value) => value,
+        None => return EIO,
+    };
+    if !copy_to_user(output, bytes) {
+        return EFAULT;
+    }
+    length as i64
+}
+
+fn kernel_row_info(row: u64) -> Option<RowInfo> {
+    if row == 0 {
+        return None;
+    }
+    let inode_address = row.checked_add(NODE_INODE)?;
+    let nlink_address = row.checked_add(NODE_NLINK)?;
+    let parent_address = row.checked_add(NODE_PARENT)?;
+    // SAFETY: cwd and parent pointers identify pinned kernel namespace rows.
+    let (inode, nlink, parent) = unsafe {
+        (
+            core::ptr::read_unaligned(inode_address as *const u32),
+            core::ptr::read_unaligned(nlink_address as *const u32),
+            core::ptr::read_unaligned(parent_address as *const u64),
+        )
+    };
+    Some(RowInfo { inode, nlink, parent })
+}
+
+fn kernel_canonical_name(row: u64, output: &mut [u8; NAME_MAX]) -> Option<usize> {
+    // SAFETY: this validates the row and returns a record in the pinned parent view.
+    let record = unsafe { ext4_user_canonical_entry(row) };
+    if record == 0 {
+        return None;
+    }
+    let length_address = record.checked_add(DIRENT_NAME_LENGTH)?;
+    let name_address = record.checked_add(DIRENT_NAME)?;
+    // SAFETY: the canonical-entry helper supplies a validated dirent header.
+    let length = unsafe { core::ptr::read_volatile(length_address as *const u8) } as usize;
+    if length == 0 || length > NAME_MAX {
+        return None;
+    }
+    // SAFETY: the dirent name is validated and fits the 255-byte kernel buffer.
+    unsafe {
+        core::ptr::copy_nonoverlapping(name_address as *const u8, output.as_mut_ptr(), length);
+    }
+    Some(length)
+}
+
+#[cfg(target_os = "none")]
+fn cwd_pointer() -> *const u64 {
+    let address: u64;
+    // SAFETY: RIP-relative LEA forms the BSS symbol address without a GOT
+    // relocation in the kernel image.
+    unsafe {
+        core::arch::asm!(
+            "lea {}, [rip + {}]",
+            out(reg) address,
+            sym kernel_user_cwd_node,
+            options(nomem, nostack, preserves_flags)
+        );
+    }
+    address as *const u64
+}
+
+#[cfg(not(target_os = "none"))]
+fn cwd_pointer() -> *const u64 {
+    // SAFETY: the host harness supplies the matching kernel-state fixture.
+    unsafe { core::ptr::addr_of_mut!(kernel_user_cwd_node) as *const u64 }
+}
+
+/// Linux getcwd(2), returning the path length including its terminating NUL.
+#[no_mangle]
+pub extern "sysv64" fn kernel_user_getcwd(output: u64, size: u64) -> i64 {
+    // SAFETY: the current-directory word is kernel-owned; zero denotes root.
+    let cwd = unsafe { core::ptr::read_volatile(cwd_pointer()) };
+    getcwd_with_hooks(
+        output,
+        size,
+        cwd,
+        kernel_row_info,
+        kernel_canonical_name,
+        |address, length| {
+            // SAFETY: validate the complete user output range.
+            unsafe { kernel_user_range_writable(address, length) != 0 }
+        },
+        |address, bytes| {
+            if address == 0 {
+                return false;
+            }
+            // SAFETY: the output range was checked immediately before copying.
+            unsafe {
+                core::ptr::copy_nonoverlapping(bytes.as_ptr(), address as *mut u8, bytes.len());
+            }
+            true
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_row(row: u64) -> Option<RowInfo> {
+        match row {
+            1 => Some(RowInfo { inode: 10, nlink: 1, parent: 2 }),
+            2 => Some(RowInfo { inode: 11, nlink: 1, parent: 3 }),
+            3 => Some(RowInfo { inode: ROOT_INODE, nlink: 2, parent: 0 }),
+            _ => None,
+        }
+    }
+
+    fn sample_name(row: u64, output: &mut [u8; NAME_MAX]) -> Option<usize> {
+        let name: &[u8] = match row {
+            1 => b"user",
+            2 => b"home",
+            _ => return None,
+        };
+        output.get_mut(..name.len())?.copy_from_slice(name);
+        Some(name.len())
+    }
+
+    #[test]
+    fn mount_root_returns_slash_and_nul_included_length() {
+        let mut copied = [0u8; 2];
+        let result = getcwd_with_hooks(
+            0x1000, 2, 0, |_| None, |_, _| None,
+            |_, length| length == 2,
+            |_, bytes| { copied.copy_from_slice(bytes); true },
+        );
+        assert_eq!(result, 2);
+        assert_eq!(copied, *b"/\0");
+    }
+
+    #[test]
+    fn nested_path_uses_the_pinned_parent_chain() {
+        let mut copied = [0u8; 11];
+        let result = getcwd_with_hooks(
+            0x2000, 11, 1, sample_row, sample_name,
+            |_, length| length == 11,
+            |_, bytes| { copied.copy_from_slice(bytes); true },
+        );
+        assert_eq!(result, 11);
+        assert_eq!(&copied, b"/home/user\0");
+    }
+
+    #[test]
+    fn insufficient_size_precedes_user_range_validation() {
+        let mut writable_calls = 0;
+        let result = getcwd_with_hooks(
+            0x2000, 10, 1, sample_row, sample_name,
+            |_, _| { writable_calls += 1; true },
+            |_, _| panic!("copy must not run for a short buffer"),
+        );
+        assert_eq!(result, ERANGE);
+        assert_eq!(writable_calls, 0);
+    }
+
+    #[test]
+    fn invalid_output_range_returns_efault_without_copying() {
+        let mut copy_calls = 0;
+        let result = getcwd_with_hooks(
+            0x2000, 11, 1, sample_row, sample_name,
+            |_, _| false,
+            |_, _| { copy_calls += 1; true },
+        );
+        assert_eq!(result, EFAULT);
+        assert_eq!(copy_calls, 0);
+    }
+
+    #[test]
+    fn dead_rows_missing_names_and_missing_parents_fail_closed() {
+        assert_eq!(
+            build_path(
+                4, &mut [0u8; PATH_MAX],
+                |_| Some(RowInfo { inode: 12, nlink: 0, parent: 3 }),
+                |_, _| Some(1),
+            ),
+            Err(ENOENT)
+        );
+        assert_eq!(
+            build_path(
+                1, &mut [0u8; PATH_MAX],
+                |_| Some(RowInfo { inode: 12, nlink: 1, parent: 2 }),
+                |_, _| None,
+            ),
+            Err(EIO)
+        );
+        assert_eq!(
+            build_path(
+                1, &mut [0u8; PATH_MAX],
+                |_| Some(RowInfo { inode: 12, nlink: 1, parent: 0 }),
+                |_, _| Some(1),
+            ),
+            Err(EIO)
+        );
+    }
+
+    #[test]
+    fn excessive_depth_and_path_length_are_rejected() {
+        let depth = build_path(
+            1, &mut [0u8; PATH_MAX],
+            |row| {
+                Some(if row == (MAX_DEPTH as u64) + 1 {
+                    RowInfo { inode: ROOT_INODE, nlink: 2, parent: 0 }
+                } else {
+                    RowInfo { inode: 12, nlink: 1, parent: row + 1 }
+                })
+            },
+            |_, output| {
+                *output.get_mut(0)? = b'x';
+                Some(1)
+            },
+        );
+        assert_eq!(depth, Err(EIO));
+
+        let long_path = build_path(
+            1, &mut [0u8; PATH_MAX],
+            |row| {
+                Some(if row == 17 {
+                    RowInfo { inode: ROOT_INODE, nlink: 2, parent: 0 }
+                } else {
+                    RowInfo { inode: 12, nlink: 1, parent: row + 1 }
+                })
+            },
+            |_, output| {
+                output.fill(b'x');
+                Some(NAME_MAX)
+            },
+        );
+        assert_eq!(long_path, Err(ENAMETOOLONG));
+    }
+}

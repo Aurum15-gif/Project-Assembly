@@ -58,6 +58,7 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::FACCESSAT => super::access::kernel_user_faccessat(a, b, c),
         nr::FACCESSAT2 => super::access::kernel_user_faccessat2(a, b, c, frame.r10),
         nr::UMASK => umask::kernel_user_umask(a),
+        nr::GETCWD => super::getcwd::kernel_user_getcwd(a, b),
         nr::UNAME => utsname::kernel_user_uname(a),
         nr::WAIT4 => wait::wait4(c),
         nr::WAITID => wait::waitid(a, frame.r10),

@@ -22,6 +22,7 @@ pub const PIDFD_GETFD: u64 = 438;
 pub const PROCESS_MRELEASE: u64 = 448;
 pub const EXIT: u64 = 60;
 pub const UNAME: u64 = 63;
+pub const GETCWD: u64 = 79;
 pub const GETPRIORITY: u64 = 140;
 pub const SETPRIORITY: u64 = 141;
 pub const IOPRIO_SET: u64 = 251;

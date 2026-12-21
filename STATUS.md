@@ -180,7 +180,8 @@ private mutation lookups, sparse row discovery and inode reference checks.
 The snapshot basename buffer, validated rename record search, file unlink
 and empty-directory removal are Rust. The user pathname adapter handles
 segment-checked copies, cwd and dirfd selection, basename splitting, search
-permissions and disk or mixed-view lookup in Rust.
+permissions and disk or mixed-view lookup in Rust. The getcwd parent walk,
+canonical component copy and NUL-inclusive user-buffer validation are Rust.
 
 Rust handles utime, utimes, futimesat and utimensat. It validates both
 timestamps before updating a snapshot row, samples the clock once for

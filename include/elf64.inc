@@ -787,7 +787,6 @@ endstruc
 %define LINUX_KCMP_TYPES       8
 %define LINUX_INIT_PID         1
 
-%define LINUX_SYS_GETCWD       79
 %define LINUX_ENOENT           2
 %define LINUX_SYS_OPEN         2
 %define LINUX_SYS_READ         0
