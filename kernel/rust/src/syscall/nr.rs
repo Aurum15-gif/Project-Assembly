@@ -1,7 +1,6 @@
 //! Linux x86-64 system-call numbers handled by the Rust dispatcher.
 
 pub const CLOSE: u64 = 3;
-pub const LSEEK: u64 = 8;
 pub const RMDIR: u64 = 84;
 pub const UNLINK: u64 = 87;
 pub const UNLINKAT: u64 = 263;
