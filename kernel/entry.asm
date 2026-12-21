@@ -106,6 +106,7 @@ EXTERN ext4_user_directory_record
 EXTERN ext4_user_canonical_entry
 EXTERN ext4_user_symlink_target
 EXTERN ext4_read_block
+EXTERN ext4_alloc_write_verify
 EXTERN ext4_write_block
 EXTERN ext4_cached_read_block
 EXTERN ext4_read_cache_tags
@@ -6551,41 +6552,6 @@ ext4_alloc_prepare:
     pop rbp
     ret
 
-; RDI=aligned metadata block buffer, RSI=validated physical block.
-; FUA followed by full-block comparison against an independent DMA buffer.
-ext4_alloc_write_verify:
-    push r12
-    push r13
-    sub rsp, 8
-    mov r12, rdi
-    mov r13, rsi
-    cmp rsi, [rel ext4_block_count]
-    jae .bad
-    shl rsi, 3
-    mov edx, 7
-    call nvme_io_write_lba_fua
-    test eax, eax
-    jnz .bad
-    lea rdi, [rel ext4_data_block]
-    mov rsi, r13
-    call ext4_read_block
-    test eax, eax
-    jnz .bad
-    lea rdi, [rel ext4_data_block]
-    mov rsi, r12
-    mov ecx, 4096
-    cld
-    repe cmpsb
-    jne .bad
-    xor eax, eax
-    jmp .return
-.bad:
-    mov eax, 1
-.return:
-    add rsp, 8
-    pop r13
-    pop r12
-    ret
 
 ; Publish a staged external leaf and verify every byte of its readback.
 ext4_alloc_leaf_publish:
