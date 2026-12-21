@@ -76,9 +76,9 @@ pub fn group_zero(seed: u32, bytes: &[u8; GROUP_BYTES]) -> u32 {
 #[no_mangle]
 pub static ext4_checksum_seed: AtomicU32 = AtomicU32::new(0);
 
-pub fn filesystem_seed() -> u32 {
+fn seed_word() -> &'static AtomicU32 {
     #[cfg(target_os = "none")]
-    let seed = {
+    {
         let ptr: *const AtomicU32;
         // SAFETY: RIP-relative address of the resident aligned seed word.
         unsafe {
@@ -86,36 +86,17 @@ pub fn filesystem_seed() -> u32 {
                 options(nostack, nomem, preserves_flags));
             &*ptr
         }
-    };
-    #[cfg(not(target_os = "none"))]
-    let seed = &ext4_checksum_seed;
-    seed.load(Ordering::Relaxed)
-}
-
-/// # Safety
-/// The legacy ABI supplies EAX=state, RDI=readable buffer, ECX=length.
-/// In particular the superblock reader keeps a live pointer in RSI.
-#[no_mangle]
-#[unsafe(naked)]
-pub unsafe extern "sysv64" fn ext4_crc32c() -> u32 {
-    core::arch::naked_asm!(
-        "push rbp", "mov rbp, rsp",
-        "push rsi", "push r8", "push r9", "push r10", "push r11",
-        "mov esi, ecx", "mov edx, eax", "and rsp, -16",
-        "call {body}",
-        "lea rsp, [rbp - 40]",
-        "pop r11", "pop r10", "pop r9", "pop r8", "pop rsi",
-        "pop rbp", "ret",
-        body = sym crc_entry,
-    )
-}
-
-unsafe extern "sysv64" fn crc_entry(bytes: *const u8, len: u32, initial: u32) -> u32 {
-    if len == 0 {
-        return initial;
     }
-    // SAFETY: the caller supplies len bytes in a validated metadata buffer.
-    crc32c(initial, unsafe { core::slice::from_raw_parts(bytes, len as usize) })
+    #[cfg(not(target_os = "none"))]
+    { &ext4_checksum_seed }
+}
+
+pub fn filesystem_seed() -> u32 {
+    seed_word().load(Ordering::Relaxed)
+}
+
+pub fn set_filesystem_seed(seed: u32) {
+    seed_word().store(seed, Ordering::Relaxed);
 }
 
 #[cfg(test)]
@@ -142,29 +123,6 @@ mod tests {
             for at in [0, 1, 16, 64, 256, 1020, 4092, 4096] {
                 assert_eq!(crc32c(crc32c(seed, &bytes[..at]), &bytes[at..]), full);
             }
-        }
-    }
-
-    #[test]
-    fn legacy_entry_consumes_eax_and_ecx_and_keeps_the_superblock_pointer() {
-        let data = *b"0123456789abcdef";
-        for length in [0u32, 16] {
-            let ptr = if length == 0 { core::ptr::null() } else { data.as_ptr() };
-            let kept: u64;
-            let mut state = 0x8031_1a2bu32;
-            let expected = reference(state, &data[..length as usize]);
-            // SAFETY: call the actual legacy register ABI. The empty case
-            // intentionally supplies no input bytes.
-            unsafe {
-                core::arch::asm!(
-                    "call {entry}", entry = sym ext4_crc32c,
-                    inout("eax") state, in("rdi") ptr, in("ecx") length,
-                    inout("rsi") 0x1234_5678_90ab_cdefu64 => kept,
-                    clobber_abi("sysv64"),
-                );
-            }
-            assert_eq!(kept, 0x1234_5678_90ab_cdef);
-            assert_eq!(state, expected);
         }
     }
 

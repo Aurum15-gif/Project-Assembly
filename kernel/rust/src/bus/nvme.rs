@@ -4,11 +4,13 @@
 
 #[cfg(target_os = "none")]
 pub(crate) mod kernel;
+pub mod start;
 #[cfg(test)]
 mod tests;
 
 pub const POLL_LIMIT: u32 = 0x0400_0000;
 pub const ENTRIES: u32 = 16;
+/// Doorbell registers.
 pub const ADMIN_SQ: u32 = 0x1000;
 pub const ADMIN_CQ: u32 = 0x1004;
 pub const IO_SQ: u32 = 0x1008;
@@ -70,18 +72,6 @@ pub fn wait(
     None
 }
 
-/// The prebuilt admin and first I/O commands are all on their first pass.
-/// Their caller acknowledges the CQ separately after checking the result.
-pub fn submit_initial(
-    io: &mut impl Transport, doorbell: u32, tail: u32, cid: u16, budget: u32,
-) -> u32 {
-    if !matches!(doorbell, ADMIN_SQ | IO_SQ) || tail >= ENTRIES {
-        return 1;
-    }
-    io.submit(doorbell, tail);
-    wait(io, 0, 1, cid, budget).unwrap_or(1)
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Queue {
     pub tail: u32,
@@ -122,10 +112,11 @@ impl Queue {
 
 /// Convert a filesystem block to its first 512-byte LBA and zero-based
 /// count. Reject inconsistent geometry before touching a DMA buffer.
-pub fn block_range(block: u64, count: u64, shift: u32, sectors: u32) -> Option<(u64, u32)> {
-    if block >= count || !(1..=3).contains(&shift) || sectors != 1 << shift {
+pub fn block_range(block: u64, count: u64, block_size: u32) -> Option<(u64, u32)> {
+    if block >= count || !matches!(block_size, 1024 | 2048 | 4096) {
         return None;
     }
+    let sectors = block_size / 512;
     Some((block.checked_mul(u64::from(sectors))?, sectors - 1))
 }
 

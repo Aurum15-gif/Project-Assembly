@@ -22,20 +22,20 @@ extern "sysv64" {
 
 /// One aligned transfer page.
 #[repr(C, align(4096))]
-pub(super) struct Page(pub(super) [u8; 4096]);
+pub(crate) struct Page(pub(crate) [u8; 4096]);
 
 impl Page {
-    pub(super) const ZERO: Self = Self([0; 4096]);
+    pub(crate) const ZERO: Self = Self([0; 4096]);
 }
 
-pub(super) struct Volume {
+pub(crate) struct Volume {
     registers: u64,
-    pub(super) block_count: u64,
-    pub(super) block_size: u32,
-    pub(super) inode_size: u32,
-    pub(super) inodes_per_group: u32,
-    pub(super) descriptor_size: u32,
-    pub(super) seed: u32,
+    pub(crate) block_count: u64,
+    pub(crate) block_size: u32,
+    pub(crate) inode_size: u32,
+    pub(crate) inodes_per_group: u32,
+    pub(crate) descriptor_size: u32,
+    pub(crate) seed: u32,
 }
 
 fn cached_reader() -> ReadFn {
@@ -55,7 +55,7 @@ fn cached_reader() -> ReadFn {
 }
 
 impl Volume {
-    pub(super) fn open() -> Result<Self> {
+    pub(crate) fn open() -> Result<Self> {
         // SAFETY: this only reads the published device record.
         let registers = unsafe { ext4_device_registers() };
         intact(registers != 0)?;
@@ -75,33 +75,38 @@ impl Volume {
     }
 
     /// Whether metadata carries the CRC32C checksums this writer updates.
-    pub(super) fn checksummed(&self, features: u32) -> bool {
+    pub(crate) fn checksummed(&self, features: u32) -> bool {
         let kind = kernel_symbol_pointer!(ext4_checksum_type, *const u8);
         // SAFETY: a resident byte set by the mount.
         features & RO_COMPAT_METADATA_CSUM != 0 && unsafe { kind.read() } == CHECKSUM_CRC32C
     }
 
-    pub(super) fn read(&self, block: u64, page: &mut Page) -> Result<()> {
+    pub(crate) fn read(&self, block: u64, page: &mut Page) -> Result<()> {
         // SAFETY: the page is an exclusive, aligned transfer buffer.
         intact(unsafe { ext4_device_read(page.0.as_mut_ptr(), block, self.registers) } == 0)
     }
 
-    pub(super) fn write(&self, block: u64, page: &Page) -> Result<()> {
+    pub(crate) fn write(&self, block: u64, page: &Page) -> Result<()> {
         // SAFETY: the page is aligned and stays unchanged during the call.
         intact(unsafe { ext4_device_write_verified(page.0.as_ptr(), block, self.registers) } == 0)
     }
 
     /// A block that can hold extent metadata or data.
-    pub(super) fn allocatable(&self, block: u64) -> bool {
+    pub(crate) fn allocatable(&self, block: u64) -> bool {
         block >= 2 && block < self.block_count
     }
 
     /// The physical block of `logical`, or `None` for a hole.
-    pub(super) fn map(&self, inode: &Inode, logical: u32) -> Result<Option<u64>> {
+    pub(crate) fn map(&self, inode: &Inode, logical: u32) -> Result<Option<u64>> {
+        self.map_record(&inode.bytes, logical)
+    }
+
+    /// As `map`, for a record of at least 128 bytes.
+    pub(crate) fn map_record(&self, record: &[u8], logical: u32) -> Result<Option<u64>> {
         // SAFETY: the serialized writer owns the extent scratch page, and the
         // cached reader follows the callback contract with these registers.
         let mapped = unsafe {
-            map_extent_block(&inode.bytes, u64::from(logical), self.block_count, self.block_size,
+            map_extent_block(record, u64::from(logical), self.block_count, self.block_size,
                              Some(cached_reader()), self.registers)
         };
         match mapped {
@@ -111,7 +116,7 @@ impl Volume {
     }
 
     /// Read an inode and leave its whole table block in `page`.
-    pub(super) fn load_inode(&self, number: u32, page: &mut Page) -> Result<Inode> {
+    pub(crate) fn load_inode(&self, number: u32, page: &mut Page) -> Result<Inode> {
         let reader = kernel_symbol_pointer!(ext4_inode_reader, *mut InodeReader);
         let descriptors = kernel_symbol_pointer!(ext4_gdt_block, *mut u8);
         // SAFETY: the serialized writer owns the reader and its descriptor

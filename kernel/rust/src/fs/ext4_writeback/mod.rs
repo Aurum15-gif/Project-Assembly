@@ -10,9 +10,9 @@
 //! snapshot volatile. Damaged metadata or an I/O error stops all later writes.
 
 mod allocation;
-mod inode;
+pub(crate) mod inode;
 mod node;
-mod volume;
+pub(crate) mod volume;
 
 use super::ext4_rows::{
     ext4_namespace, ext4_snapshot_dirty_rows, ext4_writeback_failed, kernel_symbol_pointer,
@@ -31,7 +31,7 @@ const EOPNOTSUPP: i64 = -95;
 
 /// Why a snapshot cannot be written back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Refusal {
+pub(crate) enum Refusal {
     /// A valid layout or change this writer does not handle.
     Unsupported,
     NoSpace,
@@ -39,7 +39,7 @@ enum Refusal {
     Damaged,
 }
 
-type Result<T> = core::result::Result<T, Refusal>;
+pub(crate) type Result<T> = core::result::Result<T, Refusal>;
 
 fn require(condition: bool, refusal: Refusal) -> Result<()> {
     if condition { Ok(()) } else { Err(refusal) }

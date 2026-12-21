@@ -4,7 +4,7 @@
 //! paths) so tools/rust_harness.py can also build it into the host library
 //! that the Python reference-model tests drive.
 //!
-//! The kernel's stream callback (`ext4_stream_directory_block`) expects the
+//! The kernel's stream callback (in `ext4_boot.rs`) expects the
 //! caller's RBX (NVMe BAR0) unchanged, so the export is a naked shim that
 //! hands RBX to the Rust code and [`call_read_block`] restores it.
 

@@ -95,24 +95,116 @@ fn wrong_identifier_consumes_one_failed_completion() {
     assert_eq!(queue.head, 5);
 }
 
+/// Controller registers that answer status reads from a list.
+#[derive(Default)]
+struct Registers {
+    writes: Vec<(u32, u64)>,
+    status: std::collections::VecDeque<u32>,
+    pauses: u32,
+}
+
+impl start::Registers for Registers {
+    fn read(&mut self, offset: u32) -> u32 {
+        assert_eq!(offset, 0x1C);
+        self.status.pop_front().expect("unexpected status read")
+    }
+    fn write(&mut self, offset: u32, value: u32) { self.writes.push((offset, value.into())); }
+    fn write_wide(&mut self, offset: u32, value: u64) { self.writes.push((offset, value)); }
+    fn pause(&mut self) { self.pauses += 1; }
+}
+
+fn registers(status: &[u32]) -> Registers {
+    Registers { status: status.iter().copied().collect(), ..Registers::default() }
+}
+
 #[test]
-fn prebuilt_commands_leave_acknowledgement_to_caller() {
-    for doorbell in [ADMIN_SQ, IO_SQ] {
+fn reset_waits_for_not_ready_within_its_budget() {
+    let mut io = registers(&[1, 1, 0]);
+    assert!(start::disable(&mut io, 3));
+    assert_eq!((io.writes, io.pauses), (vec![(0x14, 0)], 2));
+    assert!(!start::disable(&mut registers(&[1, 1, 1]), 3));
+}
+
+#[test]
+fn enable_publishes_the_queues_first_and_stops_on_a_fatal_status() {
+    let mut io = registers(&[0, 1]);
+    assert!(start::enable(&mut io, 0x1_2345_6000, 0x9000, 2));
+    assert_eq!(io.writes, [
+        (0x24, 0x000F_000F), (0x28, 0x1_2345_6000), (0x30, 0x9000), (0x14, 0x0046_0001),
+    ]);
+    assert!(!start::enable(&mut registers(&[0, 3]), 0x1000, 0x2000, 5));
+    assert!(!start::enable(&mut registers(&[0, 0]), 0x1000, 0x2000, 2));
+}
+
+#[test]
+fn only_a_plausible_controller_is_started() {
+    assert!(start::usable(0x7FF, 0x0001_0000));
+    assert!(!start::usable(0x7FF, 0x0000_FFFF));
+    assert!(!start::usable(0xFFFF_0000, 0x0001_0400));
+}
+
+#[test]
+fn first_commands_have_the_specified_fields() {
+    let page = 0x1_2345_6000;
+    let command = |dw0, namespace, dw10, dw11| {
+        [dw0, namespace, 0, 0, 0, 0, 0x2345_6000, 1, 0, 0, dw10, dw11, 0, 0, 0, 0]
+    };
+    assert_eq!(start::identify_controller(1, page), command(0x1_0006, 0, 1, 0));
+    assert_eq!(start::identify_namespace(2, page), command(0x2_0006, 1, 0, 0));
+    assert_eq!(start::create_completion_queue(3, page), command(0x3_0005, 0, 0xF_0001, 1));
+    assert_eq!(start::create_submission_queue(4, page), command(0x4_0001, 0, 0xF_0001, 0x1_0001));
+}
+
+#[test]
+fn first_pass_uses_one_slot_and_consumes_failures() {
+    let command = start::identify_controller(42, 0x1000);
+    for (status, passed) in [(0, true), (5, false)] {
         let mut device = Device::default();
-        device.replies.extend([0, completion(42, 1, 0)]);
-        assert_eq!(submit_initial(&mut device, doorbell, 3, 42, 2), 0);
-        assert_eq!(device.events, [Submit(doorbell, 3), Poll(0), Pause, Poll(0)]);
+        device.replies.extend([0, completion(42, 1, status)]);
+        assert_eq!(start::first_pass(&mut device, ADMIN_SQ, 2, command, 2), passed);
+        assert_eq!(device.events, [
+            Stage(2, command), Submit(ADMIN_SQ, 3), Poll(2), Pause, Poll(2), Consume(3),
+        ]);
+    }
+    let mut device = Device::default();
+    device.replies.push_back(0);
+    assert!(!start::first_pass(&mut device, IO_SQ, 0, command, 1));
+    assert_eq!(device.events.last(), Some(&Pause));
+    assert!(!start::first_pass(&mut device, IO_SQ, ENTRIES - 1, command, 1));
+}
+
+#[test]
+fn namespace_must_be_active_with_plain_512_byte_sectors() {
+    // Size, capacity and use of 100 sectors; format 1 of 2 is active.
+    let edit = |changes: &[(usize, u8)]| {
+        let mut data = [0u8; 4096];
+        for &(offset, value) in [(0, 100), (8, 100), (16, 50), (0x19, 1), (0x1A, 1), (0x86, 9)]
+            .iter().chain(changes) {
+            data[offset] = value;
+        }
+        start::namespace_sectors(&data)
+    };
+    assert_eq!(edit(&[]), Some(100));
+    assert_eq!(edit(&[(0x18, 0x34)]), Some(100)); // QEMU 10
+    assert_eq!(edit(&[(8, 60), (0x18, 1)]), Some(100)); // thin provisioning
+    for changes in [
+        &[(0, 0), (8, 0), (16, 0)][..], &[(8, 0), (16, 0), (0x18, 1)], &[(8, 101)], &[(16, 101)],
+        &[(8, 60)], &[(0x18, 0x40)], &[(0x18, 0x20)], &[(0x19, 16)], &[(0x1A, 0x11)],
+        &[(0x1A, 2)], &[(0x84, 8)], &[(0x86, 12)],
+    ] {
+        assert_eq!(edit(changes), None, "{changes:x?}");
     }
 }
 
 #[test]
 fn rejects_invalid_ranges_before_dma_and_checks_ext4_lba_overflow() {
-    for shift in 1..=3 {
-        let sectors = 1 << shift;
-        assert_eq!(block_range(9, 10, shift, sectors), Some((9 << shift, sectors - 1)));
-        assert_eq!(block_range(10, 10, shift, sectors), None);
-        assert_eq!(block_range((u64::MAX >> shift) + 1, u64::MAX, shift, sectors), None);
-        assert_eq!(block_range(9, 10, shift, sectors + 1), None);
+    for (size, shift) in [(1024, 1), (2048, 2), (4096, 3)] {
+        assert_eq!(block_range(9, 10, size), Some((9 << shift, (1 << shift) - 1)));
+        assert_eq!(block_range(10, 10, size), None);
+        assert_eq!(block_range((u64::MAX >> shift) + 1, u64::MAX, size), None);
+    }
+    for size in [0, 512, 1536, 8192] {
+        assert_eq!(block_range(9, 10, size), None);
     }
     let mut device = Device::default();
     let mut queue = Queue::after_superblock();
@@ -124,7 +216,6 @@ fn rejects_invalid_ranges_before_dma_and_checks_ext4_lba_overflow() {
         assert_eq!(queue.transfer(&mut device, bad, 1), 1);
     }
     assert_eq!(queue, Queue::after_superblock());
-    assert_eq!(submit_initial(&mut device, IO_CQ, 0, 1, 1), 1);
     assert!(device.events.is_empty());
 }
 

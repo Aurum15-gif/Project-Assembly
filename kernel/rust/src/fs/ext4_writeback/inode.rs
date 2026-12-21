@@ -3,7 +3,7 @@
 use super::super::ext4_checksum;
 use super::volume::Volume;
 
-pub(super) const BYTES: usize = 256;
+pub(crate) const BYTES: usize = 256;
 pub(super) const ROOT_BYTES: usize = 60;
 /// The only inode flag this writer accepts.
 pub(super) const EXTENTS: u32 = 0x0008_0000;
@@ -55,8 +55,8 @@ fn encode((seconds, nanoseconds): Stamp) -> (u32, u32) {
 }
 
 /// A copy of an inode, with the location it was read from.
-pub(super) struct Inode {
-    pub(super) bytes: [u8; BYTES],
+pub(crate) struct Inode {
+    pub(crate) bytes: [u8; BYTES],
     pub(super) block: u64,
     pub(super) offset: usize,
 }
@@ -84,10 +84,10 @@ impl Inode {
             value.to_le_bytes();
     }
 
-    pub(super) fn mode(&self) -> u16 { self.u16::<MODE>() }
-    pub(super) fn size(&self) -> u32 { self.u32::<SIZE_LOW>() }
-    pub(super) fn size_high(&self) -> u32 { self.u32::<SIZE_HIGH>() }
-    pub(super) fn flags(&self) -> u32 { self.u32::<FLAGS>() }
+    pub(crate) fn mode(&self) -> u16 { self.u16::<MODE>() }
+    pub(crate) fn size(&self) -> u32 { self.u32::<SIZE_LOW>() }
+    pub(crate) fn size_high(&self) -> u32 { self.u32::<SIZE_HIGH>() }
+    pub(crate) fn flags(&self) -> u32 { self.u32::<FLAGS>() }
     pub(super) fn sectors(&self) -> u32 { self.u32::<SECTORS_LOW>() }
     pub(super) fn sectors_high(&self) -> u16 { self.u16::<SECTORS_HIGH>() }
     pub(super) fn generation(&self) -> u32 { self.u32::<GENERATION>() }

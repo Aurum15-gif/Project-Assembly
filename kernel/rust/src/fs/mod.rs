@@ -1,5 +1,7 @@
 //! Filesystems.
 
+#[cfg(not(test))]
+pub mod ext4_boot;
 pub mod ext4_checksum;
 pub mod ext4_directory;
 pub mod ext4_extents;
@@ -18,6 +20,7 @@ pub mod ext4_path;
 pub mod ext4_original;
 pub mod ext4_reference;
 pub mod ext4_rows;
+pub mod ext4_superblock;
 #[cfg(not(test))]
 pub mod ext4_user;
 #[cfg(not(test))]

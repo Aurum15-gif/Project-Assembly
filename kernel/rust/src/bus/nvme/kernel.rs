@@ -1,13 +1,17 @@
-//! Queue-1 DMA pages, MMIO transport, and block callbacks. The BSP serializes
+//! DMA pages, MMIO transport, startup, and block callbacks. The BSP serializes
 //! all accesses with the ext4 reader and synchronous writeback.
 
 use super::*;
 use crate::fs::ext4_extents::{read_cached_block, InodeReader, ReadFn};
+use crate::fs::ext4_superblock;
 use crate::pci_info::PciNvmeInfo;
+use crate::serial::hardware::{arch_serial_write, arch_serial_write_hex64};
 use core::arch::{asm, naked_asm};
+use core::ptr::{addr_of, addr_of_mut};
+use core::sync::atomic::{fence, Ordering};
 
-// The initial four commands use explicit CQ pointers. This cursor first
-// participates after the superblock read has completed and been consumed.
+// Startup runs the first four commands itself. This cursor takes over after
+// the superblock read has completed and been consumed.
 static mut IO: Queue = Queue::after_superblock();
 
 #[no_mangle]
@@ -17,15 +21,10 @@ struct Cache([u8; 4 * 4096]);
 static mut CACHE: Cache = Cache([0; 4 * 4096]);
 
 extern "sysv64" {
-    // The reset routine clears six contiguous DMA pages, including these.
-    static mut nvme_io_sq: u8;
-    static mut nvme_io_cq: u8;
     static mut ext4_inode_reader: InodeReader;
     static ext4_block_count: u64;
     static ext4_block_size: u32;
     static mut ext4_data_block: u8;
-    static ext4_lba_shift: u32;
-    static ext4_lbas_per_block: u32;
     static nvme_mapping_status: u32;
     static nvme_info_record: PciNvmeInfo;
 }
@@ -48,9 +47,47 @@ macro_rules! field {
     }};
 }
 
+/// The pages the controller transfers. Startup clears them during the reset.
+#[repr(C, align(4096))]
+struct Dma {
+    admin_sq: [u8; 4096],
+    admin_cq: [u8; 4096],
+    io_sq: [u8; 4096],
+    io_cq: [u8; 4096],
+    /// Identify data, then the contents of the test write.
+    identify: [u8; 4096],
+    data: [u8; 4096],
+}
+static mut DMA: Dma = Dma {
+    admin_sq: [0; 4096], admin_cq: [0; 4096], io_sq: [0; 4096], io_cq: [0; 4096],
+    identify: [0; 4096], data: [0; 4096],
+};
+
+/// One queue pair of the controller at `bar`.
 struct Device {
     bar: u64,
-    cq: u64,
+    sq: *mut Command,
+    cq: *const [u32; 4],
+    /// The doorbell of the completion queue.
+    head: u32,
+}
+
+impl Device {
+    fn admin(bar: u64) -> Self {
+        // SAFETY: these are only the addresses of the resident pages.
+        let (sq, cq) = unsafe { (addr_of_mut!(DMA.admin_sq), addr_of!(DMA.admin_cq)) };
+        Self { bar, sq: sq.cast(), cq: cq.cast(), head: ADMIN_CQ }
+    }
+
+    fn io(bar: u64) -> Self {
+        // SAFETY: these are only the addresses of the resident pages.
+        let (sq, cq) = unsafe { (addr_of_mut!(DMA.io_sq), addr_of!(DMA.io_cq)) };
+        Self { bar, sq: sq.cast(), cq: cq.cast(), head: IO_CQ }
+    }
+
+    fn register(&self, offset: u32) -> u64 {
+        self.bar + u64::from(offset)
+    }
 }
 
 impl Transport for Device {
@@ -66,9 +103,8 @@ impl Transport for Device {
     }
 
     fn stage(&mut self, index: u32, command: Command) {
-        let sq = address!(nvme_io_sq) as *mut Command;
-        // SAFETY: the cursor has checked the slot and no command is live in it.
-        unsafe { sq.add(index as usize).write_volatile(command) };
+        // SAFETY: the caller has checked the slot and no command is live in it.
+        unsafe { self.sq.add(index as usize).write_volatile(command) };
     }
 
     fn submit(&mut self, doorbell: u32, tail: u32) {
@@ -76,79 +112,36 @@ impl Transport for Device {
         // descriptor and data writes before notifying the controller.
         unsafe {
             asm!("mfence", options(nostack, preserves_flags));
-            ((self.bar + u64::from(doorbell)) as *mut u32).write_volatile(tail);
+            (self.register(doorbell) as *mut u32).write_volatile(tail);
         }
     }
 
     fn completion(&mut self, index: u32) -> u32 {
-        let address = self.cq + u64::from(index) * 16 + 12;
         // SAFETY: aligned DW3 of the expected DMA completion entry.
-        unsafe { (address as *const u32).read_volatile() }
+        let word = unsafe { addr_of!((*self.cq.add(index as usize))[3]).read_volatile() };
+        // Read transferred data only after the completion that covers it.
+        fence(Ordering::Acquire);
+        word
     }
 
     fn pause(&mut self) { core::hint::spin_loop() }
 
     fn consume(&mut self, head: u32) {
-        // SAFETY: queue 1 uses the CQ doorbell within the mapped second page.
-        unsafe { ((self.bar + u64::from(IO_CQ)) as *mut u32).write_volatile(head) }
+        // SAFETY: both CQ doorbells are within the mapped second page.
+        unsafe { (self.register(self.head) as *mut u32).write_volatile(head) }
     }
-}
-
-/// # Safety
-/// RBX is the mapped BAR, RSI the expected CQ entry, EDX the command ID,
-/// ECX the SQ doorbell offset, and R8D the next tail.
-#[no_mangle]
-#[unsafe(naked)]
-pub unsafe extern "sysv64" fn nvme_submit_and_poll() -> u32 {
-    naked_asm!("mov rdi, rbx", "jmp {body}", body = sym initial)
-}
-
-extern "sysv64" fn initial(bar: u64, cq: u64, cid: u16, doorbell: u32, tail: u32) -> u32 {
-    submit_initial(&mut Device { bar, cq }, doorbell, tail, cid, POLL_LIMIT)
 }
 
 fn issue(bar: u64, request: Request) -> u32 {
     let cursor = address!(IO) as *mut Queue;
-    let mut io = Device { bar, cq: address!(nvme_io_cq) };
+    let mut io = Device::io(bar);
     // SAFETY: the BSP owns the queue throughout this non-reentrant call.
     unsafe { (&mut *cursor).transfer(&mut io, request, POLL_LIMIT) }
-}
-
-/// # Safety
-/// RBX is the mapped BAR and the destination is one writable DMA page.
-#[no_mangle]
-#[unsafe(naked)]
-pub unsafe extern "sysv64" fn nvme_io_read_lba(page: u64, lba: u64, nlb: u32) -> u32 {
-    naked_asm!("mov rcx, rbx", "jmp {body}", body = sym read)
-}
-
-extern "sysv64" fn read(page: u64, lba: u64, nlb: u32, bar: u64) -> u32 {
-    issue(bar, Request { op: Operation::Read, page, lba, nlb })
-}
-
-/// # Safety
-/// RBX is the mapped BAR and the source is one readable DMA page.
-#[no_mangle]
-#[unsafe(naked)]
-pub unsafe extern "sysv64" fn nvme_io_write_lba(page: u64, lba: u64, nlb: u32) -> u32 {
-    naked_asm!("mov rcx, rbx", "jmp {body}", body = sym write)
-}
-
-extern "sysv64" fn write(page: u64, lba: u64, nlb: u32, bar: u64) -> u32 {
-    issue(bar, Request { op: Operation::Write, page, lba, nlb })
 }
 
 /// Force Unit Access is required for writeback.
 extern "sysv64" fn write_fua(page: u64, lba: u64, nlb: u32, bar: u64) -> u32 {
     issue(bar, Request { op: Operation::WriteFua, page, lba, nlb })
-}
-
-fn block_io(op: Operation, page: u64, block: u64, bar: u64) -> u32 {
-    let Some((lba, nlb)) = block_range(
-        block, field!(ext4_block_count, u64), field!(ext4_lba_shift, u32),
-        field!(ext4_lbas_per_block, u32),
-    ) else { return 1 };
-    issue(bar, Request { op, page, lba, nlb })
 }
 
 /// # Safety
@@ -160,7 +153,10 @@ pub unsafe extern "sysv64" fn ext4_read_block(page: *mut u8, block: u64) -> i32 
 }
 
 extern "sysv64" fn read_block(page: u64, block: u64, bar: u64) -> u32 {
-    block_io(Operation::Read, page, block, bar)
+    let Some((lba, nlb)) = block_range(
+        block, field!(ext4_block_count, u64), field!(ext4_block_size, u32),
+    ) else { return 1 };
+    issue(bar, Request { op: Operation::Read, page, lba, nlb })
 }
 
 /// The mapped controller registers, or zero if the device is not mapped.
@@ -193,8 +189,7 @@ pub unsafe extern "sysv64" fn ext4_device_write_verified(page: *const u8, block:
         return 1;
     }
     let Some((lba, nlb)) = block_range(
-        block, field!(ext4_block_count, u64), field!(ext4_lba_shift, u32),
-        field!(ext4_lbas_per_block, u32),
+        block, field!(ext4_block_count, u64), field!(ext4_block_size, u32),
     ) else { return 1 };
     if write_fua(page, lba, nlb, bar) != 0 {
         return 1;
@@ -214,18 +209,6 @@ pub unsafe extern "sysv64" fn ext4_device_write_verified(page: *const u8, block:
          core::slice::from_raw_parts(readback, length))
     };
     u32::from(!super::metadata_page_matches(expected, actual))
-}
-
-/// # Safety
-/// RBX is the mapped BAR and the source is one readable DMA page.
-#[no_mangle]
-#[unsafe(naked)]
-pub unsafe extern "sysv64" fn ext4_write_block(page: u64, block: u64) -> u32 {
-    naked_asm!("mov rdx, rbx", "jmp {body}", body = sym write_block)
-}
-
-extern "sysv64" fn write_block(page: u64, block: u64, bar: u64) -> u32 {
-    block_io(Operation::Write, page, block, bar)
 }
 
 /// # Safety
@@ -250,5 +233,198 @@ unsafe extern "sysv64" fn cached(page: *mut u8, block: u64, bar: u64) -> u32 {
         asm!("lea {}, [rip + {}]", out(reg) raw, sym ext4_read_block,
             options(nomem, nostack, preserves_flags));
         u32::from(!read_cached_block(page, block, tags, slots, size, Some(raw), bar))
+    }
+}
+
+impl start::Registers for Device {
+    fn read(&mut self, offset: u32) -> u32 {
+        // SAFETY: an aligned register in the mapped first page.
+        unsafe { (self.register(offset) as *const u32).read_volatile() }
+    }
+
+    fn write(&mut self, offset: u32, value: u32) {
+        // SAFETY: as above.
+        unsafe { (self.register(offset) as *mut u32).write_volatile(value) }
+    }
+
+    fn write_wide(&mut self, offset: u32, value: u64) {
+        // SAFETY: as above, aligned to eight bytes.
+        unsafe { (self.register(offset) as *mut u64).write_volatile(value) }
+    }
+
+    fn pause(&mut self) { core::hint::spin_loop() }
+}
+
+/// Startup writes this to sector 1, which ext4 never uses, and reads it back.
+const PATTERN: &[u8; 32] = b"PA-NVME-WRITE-LBA1-VERIFY-0001\r\n";
+const SUPERBLOCK_SECTOR: u64 = 2;
+
+/// Write a zero-terminated literal to the serial port.
+macro_rules! say {
+    ($text:literal) => {{
+        // SAFETY: startup has initialized the port, and the text ends in zero.
+        unsafe { arch_serial_write(concat!($text, "\0").as_ptr()) }
+    }};
+}
+
+/// Write device text, which may end early with a zero.
+fn say_bytes(bytes: &[u8]) {
+    let mut text = [0u8; 65];
+    for (target, byte) in text.iter_mut().zip(bytes.iter().take(64)) {
+        *target = *byte;
+    }
+    // SAFETY: the last byte of the buffer is always zero.
+    unsafe { arch_serial_write(text.as_ptr()) }
+}
+
+fn say_hex(value: u64) {
+    // SAFETY: startup has initialized the port.
+    unsafe { arch_serial_write_hex64(value) }
+}
+
+/// Run one of the first commands on I/O queue 1.
+fn transfer(bar: u64, index: u32, cid: u16, request: Request) -> Option<()> {
+    let command = request.command(cid)?;
+    start::first_pass(&mut Device::io(bar), IO_SQ, index, command, POLL_LIMIT).then_some(())
+}
+
+/// Reset the controller, create its queues and check them with transfers.
+/// Leaves the superblock in the data page and returns the sector count.
+fn start_controller(bar: u64) -> Option<u64> {
+    // SAFETY: the published device record names the claimed controller.
+    let command = unsafe {
+        crate::bus::pci::pci_nvme_enable_dma(address!(nvme_info_record) as *const PciNvmeInfo)
+    };
+    if command & 4 == 0 {
+        return None; // not a bus master
+    }
+    let mut admin = Device::admin(bar);
+    if !start::disable(&mut admin, POLL_LIMIT) {
+        return None;
+    }
+    let pages = addr_of_mut!(DMA);
+    // SAFETY: the stopped controller no longer accesses these pages, whose
+    // addresses are also their physical addresses.
+    let (admin_cq, io_sq, io_cq, identify, data) = unsafe {
+        pages.write_bytes(0, 1);
+        (addr_of!((*pages).admin_cq) as u64, addr_of!((*pages).io_sq) as u64,
+         addr_of!((*pages).io_cq) as u64, addr_of_mut!((*pages).identify),
+         addr_of_mut!((*pages).data))
+    };
+    let admin_sq = admin.sq as u64;
+    if !start::enable(&mut admin, admin_sq, admin_cq, POLL_LIMIT) {
+        return None;
+    }
+    say!("Project Assembly: NVMe controller enabled with a 16-entry admin queue pair\r\n");
+
+    let mut run = |index, command| {
+        start::first_pass(&mut admin, ADMIN_SQ, index, command, POLL_LIMIT).then_some(())
+    };
+    run(0, start::identify_controller(1, identify as u64))?;
+    say!("Project Assembly: NVMe Identify Controller completed; model: ");
+    // SAFETY: the transfer into this page has completed.
+    say_bytes(unsafe { &*identify }.get(24..64)?);
+    say!("\r\n");
+    run(1, start::identify_namespace(2, identify as u64))?;
+    // SAFETY: as above.
+    let sectors = start::namespace_sectors(unsafe { &*identify })?;
+    run(2, start::create_completion_queue(3, io_cq))?;
+    run(3, start::create_submission_queue(4, io_sq))?;
+    say!("Project Assembly: NVMe I/O queue pair 1 created\r\n");
+
+    let read = |lba, nlb| Request { op: Operation::Read, page: data as u64, lba, nlb };
+    transfer(bar, 0, 4, read(0, 0))?;
+    say!("Project Assembly: NVMe read LBA 0 of namespace 1: ");
+    // SAFETY: the transfer into this page has completed.
+    say_bytes(unsafe { &*data }.get(..32)?);
+    say!("\r\n");
+
+    // SAFETY: no transfer uses either page between two commands.
+    unsafe {
+        identify.write_bytes(0, 1);
+        *(&mut *identify).first_chunk_mut()? = *PATTERN;
+    }
+    transfer(bar, 1, 5, Request { op: Operation::Write, page: identify as u64, lba: 1, nlb: 0 })?;
+    // SAFETY: as above. A read that moves no data must not look correct.
+    unsafe { data.write_bytes(0, 1) };
+    transfer(bar, 2, 6, read(1, 0))?;
+    // SAFETY: the transfer into this page has completed.
+    if unsafe { &*data }.first_chunk() != Some(PATTERN) {
+        return None;
+    }
+    say!("Project Assembly: NVMe wrote LBA 1 and read it back identical\r\n");
+
+    // SAFETY: no transfer uses this page between two commands.
+    unsafe { data.write_bytes(0, 1) };
+    transfer(bar, 3, 7, read(SUPERBLOCK_SECTOR, 1))?;
+    Some(sectors)
+}
+
+/// Check the filesystem with one small file: read it, then overwrite it.
+fn check_filesystem(sectors: u64) {
+    // SAFETY: the superblock read into this page has completed, and later
+    // filesystem transfers use other pages.
+    let page = unsafe { &*addr_of!(DMA.data) };
+    let superblock = page.first_chunk::<{ ext4_superblock::BYTES }>();
+    let Some((superblock, size)) = superblock.and_then(|bytes| {
+        Some((bytes, ext4_superblock::block_size(bytes)?))
+    }) else {
+        say!("Project Assembly: NVMe namespace 1 has no valid ext4 superblock\r\n");
+        return;
+    };
+    say!("Project Assembly: ext4 superblock valid on NVMe namespace 1; volume label: ");
+    say_bytes(ext4_superblock::volume_name(superblock));
+    say!("; block size (hex): ");
+    say_hex(u64::from(size));
+
+    let mut text = [0u8; 64];
+    // SAFETY: the boot processor owns the started device, and both buffers
+    // have the required sizes.
+    let stage = unsafe { crate::fs::ext4_boot::ext4_boot_read(superblock, sectors, &mut text) };
+    if stage != 0 {
+        say!("Project Assembly: ext4 /hello.txt read failed; stage (hex): ");
+        say_hex(u64::from(stage));
+        return;
+    }
+    say!("Project Assembly: ext4 read /hello.txt: ");
+    say_bytes(&text);
+    say!("\r\n");
+    // SAFETY: as above.
+    if unsafe { crate::fs::ext4_boot::ext4_boot_rewrite(superblock, sectors, &mut text) } != 0 {
+        say!("Project Assembly: ext4 /hello.txt write/readback failed\r\n");
+        return;
+    }
+    say!("Project Assembly: ext4 rewrote /hello.txt and read back: ");
+    say_bytes(&text);
+    say!("\r\n");
+}
+
+/// Start the claimed NVMe controller and check its ext4 filesystem. Failures
+/// are reported on the serial port, and the mount then refuses to continue.
+///
+/// # Safety
+/// Only the boot processor runs, on the kernel root that maps the controller
+/// registers and identity-maps the kernel image.
+#[no_mangle]
+pub unsafe extern "sysv64" fn kernel_storage_start() {
+    let bar = ext4_device_registers();
+    if bar == 0 {
+        return;
+    }
+    // SAFETY: aligned registers in the mapped first page.
+    let (capabilities, version) = unsafe {
+        ((bar as *const u64).read_volatile(), ((bar + 8) as *const u32).read_volatile())
+    };
+    say!("Project Assembly: NVMe CAP (hex): ");
+    say_hex(capabilities);
+    say!("Project Assembly: NVMe VS (hex): ");
+    say_hex(u64::from(version));
+    if !start::usable(capabilities, version) {
+        return;
+    }
+    say!("Project Assembly: NVMe controller registers readable; version 1.0 or newer\r\n");
+    match start_controller(bar) {
+        Some(sectors) => check_filesystem(sectors),
+        None => say!("Project Assembly: NVMe admin bring-up failed\r\n"),
     }
 }

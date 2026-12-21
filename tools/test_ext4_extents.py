@@ -364,9 +364,6 @@ class Ext4InodeMapAdapterTests(unittest.TestCase):
         cls.map_block = cls.library.ext4_inode_map_block
         cls.map_block.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
         cls.map_block.restype = ctypes.c_int64
-        cls.first_block = cls.library.ext4_inode_first_block
-        cls.first_block.argtypes = [ctypes.c_void_p]
-        cls.first_block.restype = ctypes.c_uint64
         cls.block_count = ctypes.c_uint64.in_dll(cls.library, "ext4_block_count")
         cls.block_size = ctypes.c_uint32.in_dll(cls.library, "ext4_block_size")
         cls.child = (ctypes.c_uint8 * 4096).in_dll(
@@ -400,18 +397,6 @@ class Ext4InodeMapAdapterTests(unittest.TestCase):
         self.block_count.value = MAX_BLOCKS
         self.block_size.value = 512
         self.assertEqual(self.lookup(root, 3), -1)
-
-    def test_first_block_helper_maps_only_logical_zero_and_fails_closed(self):
-        mapped = self.inode_for(node(0, (0, 1, 90)))
-        hole = self.inode_for(node(0))
-        later_only = self.inode_for(node(0, (1, 1, 90)))
-        malformed = self.inode_for(node(0, (0, 0, 90)))
-
-        self.assertEqual(self.first_block(ctypes.addressof(mapped)), 90)
-        self.assertEqual(self.first_block(ctypes.addressof(hole)), 0)
-        self.assertEqual(self.first_block(ctypes.addressof(later_only)), 0)
-        self.assertEqual(self.first_block(ctypes.addressof(malformed)), 0)
-        self.assertEqual(self.first_block(None), 0)
 
     def test_index_read_uses_the_cached_callback(self):
         child = node(0, (3, 2, 100), size=4096)

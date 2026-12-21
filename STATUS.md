@@ -304,7 +304,9 @@ The RDRAND-gated kernel_random_qword helper and its bounded TSC-mix fallback are
 
 NVMe command submission, bounded completion polling, queue-1 reads and
 writes including Force Unit Access, ext4 block-to-LBA conversion and cache
-invalidation are Rust.
+invalidation are Rust. So is the whole disk start-up: controller reset, admin
+and I/O queue creation, Identify checks, the transfer self-test, superblock
+validation, the `/hello.txt` read and in-place overwrite, and the namespace mount.
 
 The ext4 allocation metadata write verifier performs FUA writes and checks the
 complete 4-KiB readback before callers publish the new metadata block.
