@@ -183,6 +183,12 @@ resource usage, interval timer queries, personality and thread registration
 and futex calls. Rust owns the initial task identity and enforces the PID
 and session leader rules for getpgid, getsid, setpgid and setsid.
 
+Rust dispatches `process_vm_readv` and `process_vm_writev` with the existing
+single-task contract: unsupported flags and iovec counts above 1024 return
+`EINVAL`, non-current PIDs return `ESRCH`, an empty iovec side returns zero,
+and non-empty copies remain `ENOSYS` until process-address-space copying is
+implemented.
+
 The rseq registration/unregistration state, 32-byte alignment and length checks,
 and initial cpu_id_start/cpu_id clearing are Rust.
 
