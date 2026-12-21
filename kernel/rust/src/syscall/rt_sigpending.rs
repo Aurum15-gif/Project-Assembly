@@ -5,6 +5,22 @@ pub const SIGSET_BYTES: u64 = 8;
 const ERRNO_EFAULT: i64 = -14;
 const ERRNO_EINVAL: i64 = -22;
 
+extern "sysv64" {
+    fn kernel_user_range_writable(address: u64, length: u64) -> u32;
+}
+
+pub(super) fn pending(output: u64, size: u64) -> i64 {
+    if size > SIGSET_BYTES {
+        return ERRNO_EINVAL;
+    }
+    // SAFETY: the current task's plan stays fixed during the check and store.
+    if size != 0 && unsafe { kernel_user_range_writable(output, size) } == 0 {
+        return ERRNO_EFAULT;
+    }
+    // SAFETY: every nonempty output has been checked in full.
+    unsafe { kernel_user_rt_sigpending_zero(output as *mut u8, size) }
+}
+
 /// Clear the caller's pending-signal set output.
 ///
 /// Syscall entry has already validated the complete writable user range.

@@ -273,14 +273,16 @@ private-expedited registration state are Rust.
 The sched_rr_get_interval PID validation and zeroed 16-byte timespec copy-out
 are Rust; the scheduler quantum remains zero in the current task model.
 
-The rt_sigpending output-set clearing is Rust; the one-task model has no
-pending signals.
+Rust validates and clears the complete rt_sigpending output set. The one-task
+model has no pending signals.
 
 The futex WAIT/WAKE command, alignment, readable-range and value checks are
 Rust; wake has no waiters and a matching wait value times out in the one-task model.
 
-The rt_sigaction disposition table and rt_sigprocmask blocked-signal mask,
-including unblockable-signal filtering, are Rust; signal delivery remains future work.
+Rust routes signal calls and exit requests. It validates kill, tkill and
+tgkill targets, handles probes and ignored signals, and passes terminating
+signals to the kernel exit path. Process reset clears the action table, mask
+and alternate stack. User handler frames and job control are still missing.
 
 The sched_getaffinity PID/length validation, writable mask check and CPU-0
 mask output are Rust.

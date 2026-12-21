@@ -22,11 +22,18 @@ struct AltStackState {
     enabled: bool,
 }
 
-static mut ALTSTACK_STATE: AltStackState = AltStackState {
+const DISABLED: AltStackState = AltStackState {
     sp: 0,
     size: 0,
     enabled: false,
 };
+
+static mut ALTSTACK_STATE: AltStackState = DISABLED;
+
+pub(super) fn reset() {
+    // SAFETY: process setup has exclusive access to the single task's stack record.
+    unsafe { core::ptr::write(core::ptr::addr_of_mut!(ALTSTACK_STATE), DISABLED) };
+}
 
 extern "sysv64" {
     fn kernel_user_range_readable(address: u64, length: u64) -> u32;

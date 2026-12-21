@@ -121,12 +121,10 @@ EXTERN kernel_user_setresid
 EXTERN kernel_user_setid
 EXTERN kernel_user_sched_policy_update
 EXTERN kernel_user_sched_policy_query
-EXTERN kernel_user_sigaltstack
 EXTERN kernel_user_priority_syscall
 EXTERN kernel_user_membarrier_syscall
 EXTERN kernel_user_umask_update
 EXTERN kernel_user_ioprio_syscall
-EXTERN kernel_user_rt_sigpending_zero
 EXTERN kernel_user_dispatch
 EXTERN kernel_user_arch_prctl
 EXTERN kernel_user_getrandom_fill
@@ -140,8 +138,6 @@ EXTERN kernel_user_setgroups
 EXTERN kernel_user_uname
 EXTERN kernel_user_set_utsname
 EXTERN kernel_user_clock_syscall
-EXTERN kernel_user_rt_sigaction
-EXTERN kernel_user_rt_sigprocmask
 EXTERN kernel_user_signal_handler
 EXTERN kernel_user_nanosleep
 EXTERN kernel_user_clock_nanosleep
@@ -10594,9 +10590,11 @@ kernel_user_exit_handler:
 
     call ext4_reclaim_at_syscall_boundary
 
-    ; Rust returns one for a completed syscall, including negative results.
+    ; Dispatch results: zero falls through, one returns to user, two exits.
     mov rdi, rbx
     call kernel_user_dispatch
+    cmp eax, 2
+    je .sys_exit
     test eax, eax
     jz .sys_dispatch_remaining
     xor eax, eax
@@ -10606,16 +10604,8 @@ kernel_user_exit_handler:
     mov rax, [rbx + IRQ_FRAME_RAX_OFFSET]
     cmp rax, LINUX_SYS_WRITE
     je .sys_write
-    cmp rax, LINUX_SYS_EXIT
-    je .sys_exit
-    cmp rax, LINUX_SYS_EXIT_GROUP
-    je .sys_exit
     cmp rax, LINUX_SYS_BRK
     je .sys_brk
-    cmp rax, LINUX_SYS_RT_SIGACTION
-    je .sys_rt_sigaction
-    cmp rax, LINUX_SYS_RT_SIGPROCMASK
-    je .sys_rt_sigprocmask
     cmp rax, LINUX_SYS_NANOSLEEP
     je .sys_nanosleep
     cmp rax, LINUX_SYS_WRITEV
@@ -10829,8 +10819,6 @@ kernel_user_exit_handler:
     je .sys_fstat
     cmp rax, LINUX_SYS_READ
     je .sys_read
-    cmp rax, LINUX_SYS_SIGALTSTACK
-    je .sys_sigaltstack
     cmp rax, LINUX_SYS_POLL
     je .sys_poll
     cmp rax, LINUX_SYS_FCNTL
@@ -11059,12 +11047,6 @@ kernel_user_exit_handler:
     je .sys_preadv
     cmp rax, LINUX_SYS_READV
     je .sys_readv
-    cmp rax, LINUX_SYS_KILL
-    je .sys_kill
-    cmp rax, LINUX_SYS_TKILL
-    je .sys_tkill
-    cmp rax, LINUX_SYS_TGKILL
-    je .sys_tgkill
     cmp rax, LINUX_SYS_DUP
     je .sys_dup
     cmp rax, LINUX_SYS_DUP2
@@ -11079,8 +11061,6 @@ kernel_user_exit_handler:
     je .sys_eventfd
     cmp rax, LINUX_SYS_EVENTFD2
     je .sys_eventfd2
-    cmp rax, LINUX_SYS_RT_SIGPENDING
-    je .sys_rt_sigpending
     cmp rax, LINUX_SYS_GETPRIORITY
     je .sys_priority
     cmp rax, LINUX_SYS_PRCTL
@@ -13627,15 +13607,6 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
-.sys_sigaltstack:
-    ; Rust validates stack_t input/output, snapshots aliases, and updates state.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    call kernel_user_sigaltstack
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
 .sys_getdents64:
     ; Enumerate clean or unbacked original directories from disk, and
     ; materialized dirty-namespace directories from RAM, into Linux dirent64
@@ -14079,61 +14050,6 @@ kernel_user_exit_handler:
     test qword [rbx + IRQ_FRAME_RDI_OFFSET], ELF64_PAGE_SIZE - 1
     jz .sys_ret_zero
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_kill:
-    ; M259: kill/tkill/tgkill can only name the single process (pid/tid 1;
-    ; kill also takes 0; -1 excludes the caller so finds nobody). Signal 0
-    ; probes existence. M260: SIG_IGN and default-ignore/stop signals are
-    ; discarded, default-terminate signals end the process with exit status
-    ; 128+sig, and installed handlers return -ENOSYS until delivery exists.
-    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov r13, [rbx + IRQ_FRAME_RSI_OFFSET]
-    test rax, rax
-    jz .sys_kill_signal
-    jmp .sys_kill_pid_one
-.sys_tkill:
-    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov r13, [rbx + IRQ_FRAME_RSI_OFFSET]
-    jmp .sys_kill_pid_one
-.sys_tgkill:
-    mov r13, [rbx + IRQ_FRAME_RDX_OFFSET]
-    cmp r13, LINUX_NSIG
-    ja .sys_signal_einval
-    cmp qword [rbx + IRQ_FRAME_RSI_OFFSET], LINUX_INIT_PID
-    jne .sys_kill_esrch
-    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
-.sys_kill_pid_one:
-    cmp r13, LINUX_NSIG
-    ja .sys_signal_einval
-    cmp rax, LINUX_INIT_PID
-    jne .sys_kill_esrch
-.sys_kill_signal:
-    cmp r13, LINUX_NSIG
-    ja .sys_signal_einval
-    test r13, r13
-    jz .sys_ret_zero
-    mov rdi, r13
-    call kernel_user_signal_handler
-    cmp rax, LINUX_SIG_IGN
-    je .sys_ret_zero
-    test rax, rax
-    jz .sys_kill_default
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOSYS
-    xor eax, eax
-    jmp .user_exit_return
-.sys_kill_default:
-    lea ecx, [r13d - 1]
-    mov eax, 1
-    shl rax, cl
-    test rax, LINUX_DEFAULT_NO_TERMINATE_MASK
-    jnz .sys_ret_zero
-    lea rax, [r13 + LINUX_SIGNAL_EXIT_BASE]
-    mov [rbx + IRQ_FRAME_RDI_OFFSET], rax
-    jmp .sys_exit
-.sys_kill_esrch:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ESRCH
     xor eax, eax
     jmp .user_exit_return
 
@@ -16007,24 +15923,6 @@ kernel_user_exit_handler:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ESRCH
     xor eax, eax
     jmp .user_exit_return
-.sys_rt_sigpending:
-    ; M263: the one-task model has no pending signals; Rust clears the set.
-    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    cmp rsi, LINUX_SIGSET_BYTES
-    ja .sys_dup_einval
-    test rsi, rsi
-    jz .sys_ret_zero
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    call kernel_user_rt_sigpending_zero
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
 .sys_dup3:
     ; dup3 oldfd, newfd and flags are Linux 32-bit syscall arguments.
     ; M262: dup3 rejects flags other than O_CLOEXEC and oldfd == newfd.
@@ -16632,37 +16530,6 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 .sys_writev_efault:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_rt_sigaction:
-    ; Rust validates, snapshots and records the signal disposition.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rdx, [rbx + IRQ_FRAME_RDX_OFFSET]
-    mov rcx, [rbx + IRQ_FRAME_R10_OFFSET]
-    call kernel_user_rt_sigaction
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_rt_sigprocmask:
-    ; Rust validates, snapshots and updates the blocked-signal mask.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rdx, [rbx + IRQ_FRAME_RDX_OFFSET]
-    mov rcx, [rbx + IRQ_FRAME_R10_OFFSET]
-    call kernel_user_rt_sigprocmask
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_signal_einval:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
-    xor eax, eax
-    jmp .user_exit_return
-.sys_signal_efault:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
     xor eax, eax
     jmp .user_exit_return

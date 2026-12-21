@@ -12736,6 +12736,79 @@ class RustSchedPriorityRangeTests(unittest.TestCase):
         self.assertEqual(self.priority_range(999, 0), -22)
 
 
+class RustSignalDispatchTests(_RustDispatchCase):
+    def setUp(self):
+        self.reset = self.library.kernel_user_process_reset
+        self.reset.argtypes = []
+        self.reset.restype = None
+        self.reset()
+        self.addCleanup(self.reset)
+
+    def check_exit(self, nr, a, b, c, status):
+        frame = _SyscallFrame(rax=nr, rdi=a, rsi=b, rdx=c, rip=0x401000, cs=0x23)
+        expected = _SyscallFrame.from_buffer_copy(frame)
+        expected.rdi = status
+        self.assertEqual(self.dispatch(frame), 2)
+        self.assertEqual(bytes(frame), bytes(expected))
+
+    def test_probes_errors_and_termination_use_distinct_returns(self):
+        for nr in (60, 231):
+            self.check_exit(nr, 0x1234, 0, 0, 0x1234)
+        self.assertEqual(self.syscall(62, 0, 0), 0)
+        self.assertEqual(self.syscall(62, -1, 0), -3)
+        self.assertEqual(self.syscall(200, 0, 0), -3)
+        self.assertEqual(self.syscall(200, 1, 0), 0)
+        self.assertEqual(self.syscall(234, 1, 1, 0), 0)
+        self.assertEqual(self.syscall(234, 1, 2, 0), -3)
+        self.assertEqual(self.syscall(234, 2, 1, 0), -3)
+        self.assertEqual(self.syscall(234, 2, 2, 65), -22)
+        self.assertEqual(self.syscall(62, 2, -1), -22)
+        for sig in (17, 18, 19, 20, 21, 22, 23, 28):
+            self.assertEqual(self.syscall(62, 1, sig), 0)
+        self.check_exit(62, 0, 15, 0, 143)
+        self.check_exit(200, 1, 9, 0, 137)
+        self.check_exit(234, 1, 1, 64, 192)
+
+    def test_installed_actions_and_failed_replacement(self):
+        action = (ctypes.c_uint64 * 4)(1, 0, 0, 0)
+        addr = ctypes.addressof(action)
+        _install_user_plan(self, (addr, 32, 6))
+        self.assertEqual(self.syscall(13, 10, addr, 0, 8), 0)
+        self.assertEqual(self.syscall(234, 1, 1, 10), 0)
+        action[0] = 0x401000
+        self.assertEqual(self.syscall(13, 10, addr, addr + 1, 8), -14)
+        self.assertEqual(self.syscall(62, 1, 10), 0)
+        self.assertEqual(self.syscall(13, 10, addr, 0, 8), 0)
+        self.assertEqual(self.syscall(62, 1, 10), -38)
+        self.reset()
+        self.check_exit(62, 1, 10, 0, 138)
+
+    def test_pending_set_size_and_guard_bytes(self):
+        out = (ctypes.c_uint8 * 10)(*[0xA5] * 10)
+        addr = ctypes.addressof(out) + 1
+        _install_user_plan(self, (addr, 8, 2))
+        self.assertEqual(self.syscall(127, 0, 0), 0)
+        self.assertEqual(self.syscall(127, 0, 9), -22)
+        self.assertEqual(self.syscall(127, addr + 1, 8), -14)
+        self.assertEqual(list(out), [0xA5] * 10)
+        self.assertEqual(self.syscall(127, addr, 7), 0)
+        self.assertEqual(list(out), [0xA5] + [0] * 7 + [0xA5] * 2)
+
+    def test_mask_and_altstack_reset_between_processes(self):
+        words = (ctypes.c_uint64 * 4)(0x500000, 0, 8192, 0x40)
+        addr = ctypes.addressof(words)
+        _install_user_plan(self, (addr, 32, 6))
+        self.assertEqual(self.syscall(131, addr, 0), 0)
+        self.assertEqual(self.syscall(14, 2, addr + 24, 0, 8), 0)
+        words[3] = 0
+        self.assertEqual(self.syscall(14, 0, 0, addr + 24, 8), 0)
+        self.assertEqual(words[3], 0x40)
+        self.reset()
+        self.assertEqual(self.syscall(131, 0, addr), 0)
+        self.assertEqual(self.syscall(14, 0, 0, addr + 24, 8), 0)
+        self.assertEqual(list(words), [0, 2, 0, 0])
+
+
 class RustRtSigpendingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
