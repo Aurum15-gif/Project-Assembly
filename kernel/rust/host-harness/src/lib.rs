@@ -80,6 +80,8 @@ pub mod robust_list;
 pub mod set_tid_address;
 #[path = "../../src/syscall/time.rs"]
 pub mod time;
+#[path = "../../src/syscall/utime.rs"]
+pub mod utime;
 #[path = "../../src/syscall/itimer.rs"]
 pub mod itimer;
 #[path = "../../src/syscall/futex.rs"]

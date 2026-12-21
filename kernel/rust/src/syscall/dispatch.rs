@@ -31,6 +31,14 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         | nr::SETTIMEOFDAY | nr::CLOCK_SETTIME | nr::ADJTIMEX | nr::CLOCK_ADJTIME => {
             clock_entry::kernel_user_clock_dispatch(frame)
         }
+        #[cfg(not(test))]
+        nr::UTIME => super::utime::kernel_user_utime(a, b),
+        #[cfg(not(test))]
+        nr::UTIMES => super::utime::kernel_user_utimes(a, b),
+        #[cfg(not(test))]
+        nr::FUTIMESAT => super::utime::kernel_user_futimesat(a, b, c),
+        #[cfg(not(test))]
+        nr::UTIMENSAT => super::utime::kernel_user_utimensat(a, b, c, frame.r10),
         nr::NANOSLEEP => {
             let (_, tsc_hz, _) = clock_entry::clock_snapshot();
             // SAFETY: the sleep helper validates the complete user timespec.
