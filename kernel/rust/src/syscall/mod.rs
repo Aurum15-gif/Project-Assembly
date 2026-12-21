@@ -28,6 +28,7 @@ pub mod signal_state;
 pub mod ioprio;
 pub mod priority;
 pub mod getcpu;
+pub mod getrusage;
 pub mod rlimit;
 pub mod sched_getaffinity;
 pub mod sched_setaffinity;
