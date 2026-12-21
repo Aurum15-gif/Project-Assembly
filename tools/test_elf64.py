@@ -12564,5 +12564,61 @@ class RustRlimitTests(unittest.TestCase):
 
 
 
+class RustFcntlDescriptorFlagTests(unittest.TestCase):
+    FD_EXT4_READ = 0x08
+    FD_EXT4_DIR = 0x04
+    FD_CLOEXEC_STATE = 0x80
+
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.fd_state = cls.library.kernel_user_fd_state_impl
+        cls.fd_state.argtypes = [ctypes.c_uint64]
+        cls.fd_state.restype = ctypes.c_uint32
+        cls.fd_store = cls.library.kernel_user_fd_store_impl
+        cls.fd_store.argtypes = [ctypes.c_uint64, ctypes.c_uint32]
+        cls.fd_store.restype = None
+        cls.getfd = cls.library.kernel_user_fcntl_getfd
+        cls.getfd.argtypes = [ctypes.c_uint64]
+        cls.getfd.restype = ctypes.c_int64
+        cls.setfd = cls.library.kernel_user_fcntl_setfd
+        cls.setfd.argtypes = [ctypes.c_uint64, ctypes.c_uint64]
+        cls.setfd.restype = ctypes.c_int64
+
+    def setUp(self):
+        self.fd = 1000
+        self.original_state = self.fd_state(self.fd)
+        self.fd_store(self.fd, self.FD_EXT4_READ)
+
+    def tearDown(self):
+        self.fd_store(self.fd, self.original_state)
+
+    def test_getfd_and_setfd_toggle_close_on_exec(self):
+        self.assertEqual(self.getfd(self.fd), 0)
+        self.assertEqual(self.setfd(self.fd, 1), 0)
+        self.assertEqual(self.fd_state(self.fd), self.FD_EXT4_READ | self.FD_CLOEXEC_STATE)
+        self.assertEqual(self.getfd(self.fd), 1)
+        self.assertEqual(self.setfd(self.fd, 0x100), 0)
+        self.assertEqual(self.fd_state(self.fd), self.FD_EXT4_READ)
+        self.assertEqual(self.getfd(self.fd), 0)
+        self.assertEqual(self.setfd(self.fd, 0x101), 0)
+        self.assertEqual(self.getfd(self.fd), 1)
+
+    def test_descriptor_type_is_preserved_and_unsigned_int_fd_is_truncated(self):
+        self.fd_store(self.fd, self.FD_EXT4_DIR)
+        self.assertEqual(self.setfd((1 << 32) | self.fd, 1), 0)
+        self.assertEqual(self.fd_state(self.fd), self.FD_EXT4_DIR | self.FD_CLOEXEC_STATE)
+        self.assertEqual(self.getfd((1 << 32) | self.fd), 1)
+
+    def test_closed_and_out_of_range_descriptors_return_ebadf(self):
+        self.fd_store(self.fd, 0)
+        self.assertEqual(self.getfd(self.fd), -9)
+        self.assertEqual(self.setfd(self.fd, 1), -9)
+        self.assertEqual(self.getfd(1024), -9)
+        self.assertEqual(self.setfd(1024, 1), -9)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
