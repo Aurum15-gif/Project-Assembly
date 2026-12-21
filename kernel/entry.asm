@@ -14826,6 +14826,10 @@ kernel_user_exit_handler:
     mov [rbx + IRQ_FRAME_RAX_OFFSET], r13
     xor eax, eax
     jmp .user_exit_return
+.sys_pipe_enfile:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENFILE
+    xor eax, eax
+    jmp .user_exit_return
 .sys_read_eventfd:
     ; M288: read takes the whole counter (1 with EFD_SEMAPHORE) as 8
     ; bytes; a zero counter would block forever (one thread): -EAGAIN.
