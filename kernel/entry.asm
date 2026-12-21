@@ -119,33 +119,20 @@ EXTERN kernel_user_setfsid
 EXTERN kernel_user_setreid
 EXTERN kernel_user_setresid
 EXTERN kernel_user_setid
-EXTERN kernel_user_sched_getaffinity
-EXTERN kernel_user_sched_setaffinity
 EXTERN kernel_user_sched_policy_update
 EXTERN kernel_user_sched_policy_query
-EXTERN kernel_user_getitimer
-EXTERN kernel_user_futex_syscall
 EXTERN kernel_user_sigaltstack
 EXTERN kernel_user_priority_syscall
-EXTERN kernel_user_sched_priority_range
 EXTERN kernel_user_membarrier_syscall
 EXTERN kernel_user_umask_update
 EXTERN kernel_user_ioprio_syscall
-EXTERN kernel_user_sched_rr_interval
 EXTERN kernel_user_rt_sigpending_zero
-EXTERN kernel_user_task_identity_read
-EXTERN kernel_user_set_robust_list
-EXTERN kernel_user_get_robust_list
-EXTERN kernel_user_set_tid_address
+EXTERN kernel_user_dispatch
 EXTERN kernel_user_arch_prctl
 EXTERN kernel_user_getrandom_fill
-EXTERN kernel_user_getcpu
 EXTERN kernel_user_mincore
-EXTERN kernel_user_getrusage
 EXTERN kernel_user_getrlimit
 EXTERN kernel_user_prlimit64
-EXTERN kernel_user_personality
-EXTERN kernel_user_rseq
 EXTERN kernel_user_prctl_name_get
 EXTERN kernel_user_prctl_name_set
 EXTERN kernel_user_getgroups
@@ -10607,8 +10594,15 @@ kernel_user_exit_handler:
 
     call ext4_reclaim_at_syscall_boundary
 
-    ; M228: Linux x86-64 system-call table. RAX = number; arguments in RDI,
-    ; RSI, RDX, R10, R8, R9; the result (or -errno) returns in RAX.
+    ; Rust returns one for a completed syscall, including negative results.
+    mov rdi, rbx
+    call kernel_user_dispatch
+    test eax, eax
+    jz .sys_dispatch_remaining
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_dispatch_remaining:
     mov rax, [rbx + IRQ_FRAME_RAX_OFFSET]
     cmp rax, LINUX_SYS_WRITE
     je .sys_write
@@ -10616,15 +10610,12 @@ kernel_user_exit_handler:
     je .sys_exit
     cmp rax, LINUX_SYS_EXIT_GROUP
     je .sys_exit
-    ; M229: identity calls. The only process is PID/TID 1, parent 0, root.
     cmp rax, LINUX_SYS_BRK
     je .sys_brk
     cmp rax, LINUX_SYS_RT_SIGACTION
     je .sys_rt_sigaction
     cmp rax, LINUX_SYS_RT_SIGPROCMASK
     je .sys_rt_sigprocmask
-    cmp rax, LINUX_SYS_SCHED_YIELD
-    je .sys_ret_zero
     cmp rax, LINUX_SYS_NANOSLEEP
     je .sys_nanosleep
     cmp rax, LINUX_SYS_WRITEV
@@ -10693,10 +10684,6 @@ kernel_user_exit_handler:
     je .sys_clock_control
     cmp rax, LINUX_SYS_CLOCK_GETTIME
     je .sys_clock_query
-    cmp rax, LINUX_SYS_SET_TID_ADDRESS
-    je .sys_set_tid_address
-    cmp rax, LINUX_SYS_SET_ROBUST_LIST
-    je .sys_set_robust_list
     cmp rax, LINUX_SYS_GETRANDOM
     je .sys_getrandom
     cmp rax, LINUX_SYS_SET_MEMPOLICY
@@ -10783,12 +10770,6 @@ kernel_user_exit_handler:
     je .sys_memory_policy
     cmp rax, LINUX_SYS_KCMP
     je .sys_kcmp
-    cmp rax, LINUX_SYS_GETPID
-    je .sys_getpid
-    cmp rax, LINUX_SYS_GETTID
-    je .sys_gettid
-    cmp rax, LINUX_SYS_GETPPID
-    je .sys_getppid
     cmp rax, LINUX_SYS_GETUID           ; M295: IDs as setuid/setgid left them
     je .sys_getid
     cmp rax, LINUX_SYS_GETGID
@@ -10809,8 +10790,6 @@ kernel_user_exit_handler:
     je .sys_setreid
     cmp rax, LINUX_SYS_SETFSUID
     je .sys_setfsid
-    cmp rax, LINUX_SYS_RSEQ
-    je .sys_rseq
     cmp rax, LINUX_SYS_CLOSE_RANGE
     je .sys_close_range
     cmp rax, LINUX_SYS_SETFSGID
@@ -10832,12 +10811,8 @@ kernel_user_exit_handler:
     je .sys_chdir
     cmp rax, LINUX_SYS_FCHDIR
     je .sys_fchdir
-    cmp rax, LINUX_SYS_SCHED_RR_GET_INTERVAL
-    je .sys_rr_interval
     cmp rax, LINUX_SYS_IOPRIO_GET
     je .sys_ioprio
-    cmp rax, LINUX_SYS_GET_ROBUST_LIST
-    je .sys_get_robust_list
     cmp rax, LINUX_SYS_IOPRIO_SET
     je .sys_ioprio
     cmp rax, LINUX_SYS_READLINK
@@ -10854,14 +10829,10 @@ kernel_user_exit_handler:
     je .sys_fstat
     cmp rax, LINUX_SYS_READ
     je .sys_read
-    cmp rax, LINUX_SYS_FUTEX
-    je .sys_futex
     cmp rax, LINUX_SYS_SIGALTSTACK
     je .sys_sigaltstack
     cmp rax, LINUX_SYS_POLL
     je .sys_poll
-    cmp rax, LINUX_SYS_GETRUSAGE
-    je .sys_getrusage
     cmp rax, LINUX_SYS_FCNTL
     je .sys_fcntl
     cmp rax, LINUX_SYS_SYSINFO
@@ -10904,8 +10875,6 @@ kernel_user_exit_handler:
     je .sys_futex2_wait
     cmp rax, LINUX_SYS_FUTEX_WAITV
     je .sys_futex_waitv
-    cmp rax, LINUX_SYS_GETITIMER
-    je .sys_getitimer
     ; M388: stat/lstat resolve the cached root and hello.txt path entries.
     cmp rax, LINUX_SYS_STAT
     je .sys_stat_path
@@ -11126,18 +11095,10 @@ kernel_user_exit_handler:
     je .sys_newfstatat
     cmp rax, LINUX_SYS_STATX
     je .sys_statx
-    cmp rax, LINUX_SYS_GETCPU
-    je .sys_getcpu
     cmp rax, LINUX_SYS_MEMBARRIER
     je .sys_membarrier
-    cmp rax, LINUX_SYS_SCHED_SETAFFINITY
-    je .sys_sched_setaffinity
     cmp rax, LINUX_SYS_SCHED_SETSCHEDULER
     je .sys_sched_setscheduler
-    cmp rax, LINUX_SYS_SETSID
-    je .sys_ret_eperm_leader
-    cmp rax, LINUX_SYS_PERSONALITY
-    je .sys_personality
     cmp rax, LINUX_SYS_FSYNC
     je .sys_fsync
     cmp rax, LINUX_SYS_FDATASYNC
@@ -11168,8 +11129,6 @@ kernel_user_exit_handler:
     je .sys_mlock
     cmp rax, LINUX_SYS_MLOCK2
     je .sys_mlock2
-    cmp rax, LINUX_SYS_SETPGID
-    je .sys_setpgid
     cmp rax, LINUX_SYS_SCHED_SETPARAM
     je .sys_sched_setscheduler
     cmp rax, LINUX_SYS_WAITID
@@ -11180,26 +11139,14 @@ kernel_user_exit_handler:
     je .sys_getresid
     cmp rax, LINUX_SYS_GETRESGID
     je .sys_getresid
-    cmp rax, LINUX_SYS_SCHED_GET_PRIORITY_MAX
-    je .sys_sched_prio_range
-    cmp rax, LINUX_SYS_SCHED_GET_PRIORITY_MIN
-    je .sys_sched_prio_range
     cmp rax, LINUX_SYS_SCHED_GETSCHEDULER
     je .sys_sched_query
     cmp rax, LINUX_SYS_SCHED_GETPARAM
     je .sys_sched_query
     cmp rax, LINUX_SYS_SETPRIORITY
     je .sys_priority
-    cmp rax, LINUX_SYS_GETPGRP
-    je .sys_getpgrp
-    cmp rax, LINUX_SYS_GETPGID
-    je .sys_getpgid
-    cmp rax, LINUX_SYS_GETSID
-    je .sys_getsid
     cmp rax, LINUX_SYS_UMASK
     je .sys_umask
-    cmp rax, LINUX_SYS_SCHED_GETAFFINITY
-    je .sys_sched_getaffinity
     cmp rax, LINUX_SYS_MPROTECT
     je .sys_memory_hint
     cmp rax, LINUX_SYS_PKEY_MPROTECT
@@ -12263,13 +12210,6 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
-.sys_set_tid_address:
-    ; Rust stores the clear_child_tid pointer and returns the current TID.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_set_tid_address
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
 .sys_chdir:
     ; M400: follow the same checked snapshot walk as open/stat.
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
@@ -12848,16 +12788,6 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
-.sys_get_robust_list:
-    ; Rust validates the current-task PID and both output words.
-    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rdx, [rbx + IRQ_FRAME_RDX_OFFSET]
-    call kernel_user_get_robust_list
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
 .sys_ioprio:
     ; Keep ioprio argument validation and per-task state in Rust.
     mov rdi, [rbx + IRQ_FRAME_RAX_OFFSET]
@@ -12869,15 +12799,6 @@ kernel_user_exit_handler:
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
-.sys_rr_interval:
-    ; Rust validates PID and writes the zero scheduler interval.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    call kernel_user_sched_rr_interval
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
 .sys_fchdir:
     ; M400: the pinned directory node survives closing its descriptor.
     ; fd is an unsigned-int syscall argument.
@@ -12961,31 +12882,6 @@ kernel_user_exit_handler:
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
-.sys_personality:
-    ; Rust stores or queries the current task's 32-bit personality.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_personality
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_setpgid:
-    ; M276: setpgid(pid, pgid). The one process (pid 1) already leads its
-    ; session, and a session leader cannot change group: -EPERM. A negative
-    ; pgid is -EINVAL; other pids -ESRCH.
-    test dword [rbx + IRQ_FRAME_RSI_OFFSET], 0x80000000
-    jnz .sys_dup_einval
-    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    test eax, eax
-    jz .sys_ret_eperm_leader
-    cmp eax, LINUX_INIT_PID
-    jne .sys_priority_esrch
-.sys_ret_eperm_leader:
-    ; setsid: the process already leads session and group 1 (-EPERM).
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EPERM
-    xor eax, eax
-    jmp .user_exit_return
-
 .sys_sched_setscheduler:
     ; Rust validates sched_setparam/sched_setscheduler and updates the recorded policy.
     mov rdi, [rbx + IRQ_FRAME_RAX_OFFSET]
@@ -13001,16 +12897,6 @@ kernel_user_exit_handler:
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
-.sys_sched_setaffinity:
-    ; Rust validates PID/mask arguments and checks the user mask before reading it.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rdx, [rbx + IRQ_FRAME_RDX_OFFSET]
-    call kernel_user_sched_setaffinity
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
 .sys_membarrier:
     ; Rust validates commands and returns the updated per-process registration state.
     mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
@@ -13024,15 +12910,6 @@ kernel_user_exit_handler:
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
-.sys_getcpu:
-    ; Rust checks each non-NULL output pointer and writes the current CPU/node.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    call kernel_user_getcpu
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
 .sys_statx:
     ; M271: statx(dirfd, path, flags, mask, buf). Same path rules as
     ; newfstatat (M270); fds 0-2 report the terminal with the basic stats.
@@ -13424,41 +13301,6 @@ kernel_user_exit_handler:
     mov rdi, r13
     jmp .sys_stat_node
 
-.sys_getpid:
-    mov esi, LINUX_TASK_IDENTITY.pid
-    xor edx, edx
-    jmp .sys_task_identity_read
-.sys_gettid:
-    mov esi, LINUX_TASK_IDENTITY.tid
-    xor edx, edx
-    jmp .sys_task_identity_read
-.sys_getppid:
-    mov esi, LINUX_TASK_IDENTITY.ppid
-    xor edx, edx
-    jmp .sys_task_identity_read
-.sys_getpgrp:
-    mov esi, LINUX_TASK_IDENTITY.pgid
-    xor edx, edx
-    jmp .sys_task_identity_read
-.sys_getpgid:
-    mov esi, LINUX_TASK_IDENTITY.pgid
-    mov edx, 1
-    jmp .sys_task_identity_read
-.sys_getsid:
-    mov esi, LINUX_TASK_IDENTITY.sid
-    mov edx, 1
-    jmp .sys_task_identity_read
-
-; ESI selects a DWORD in the current task's identity record. EDX=1 requests
-; Linux getpgid/getsid PID validation; PID 0 means the current task.
-.sys_task_identity_read:
-    ; EDI=request PID, ESI=identity field offset, EDX=validate PID, RCX=record.
-    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    lea rcx, [rel kernel_user_init_task_identity]
-    call kernel_user_task_identity_read
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
 .sys_sysinfo:
     ; Rust writes uptime, RAM totals, process count and the 4-KiB mem_unit.
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
@@ -13658,24 +13500,6 @@ kernel_user_exit_handler:
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
-.sys_getrusage:
-    ; Rust validates who, checks the complete output range, and zeroes rusage.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    call kernel_user_getrusage
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_sched_getaffinity:
-    ; Rust validates the PID/length, checks the output range and writes the CPU mask.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rdx, [rbx + IRQ_FRAME_RDX_OFFSET]
-    call kernel_user_sched_getaffinity
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
 .sys_misc_efault:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
     xor eax, eax
@@ -13808,16 +13632,6 @@ kernel_user_exit_handler:
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
     mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
     call kernel_user_sigaltstack
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_futex:
-    ; Rust handles supported WAIT/WAKE commands and current single-task limits.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rdx, [rbx + IRQ_FRAME_RDX_OFFSET]
-    call kernel_user_futex_syscall
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
@@ -14429,14 +14243,6 @@ kernel_user_exit_handler:
     jz .sys_misc_efault
     jmp .sys_ret_zero
 
-.sys_getitimer:
-    ; Rust validates the timer selector and writes the inactive timer state.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    call kernel_user_getitimer
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
 .sys_fchown:
     mov r15d, [rbx + IRQ_FRAME_RDI_OFFSET]
     mov r12d, [rbx + IRQ_FRAME_RSI_OFFSET]
@@ -15943,17 +15749,6 @@ kernel_user_exit_handler:
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
-.sys_rseq:
-    ; Rust validates registration, initializes cpu_id fields and tracks one area.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rdx, [rbx + IRQ_FRAME_RDX_OFFSET]
-    mov rcx, [rbx + IRQ_FRAME_R10_OFFSET]
-    call kernel_user_rseq
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
 .sys_setfsid:
     ; Rust checks filesystem-ID changes against current IDs and CAP_SET*.
     mov rdi, [rbx + IRQ_FRAME_RAX_OFFSET]
@@ -16182,15 +15977,6 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
-
-.sys_sched_prio_range:
-    ; Rust validates the policy and returns the Linux static priority bound.
-    mov rdi, [rbx + IRQ_FRAME_RAX_OFFSET]
-    mov rsi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_sched_priority_range
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
 
 .sys_sched_query:
     ; Rust validates the current PID and writes the zero static priority.
@@ -16628,15 +16414,6 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
-.sys_set_robust_list:
-    ; Rust validates the ABI head size and stores the robust-list pointer.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    call kernel_user_set_robust_list
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
 .sys_getrandom:
     ; Flags are validated before the zero-count fast path.
     test qword [rbx + IRQ_FRAME_RDX_OFFSET], ~LINUX_GRND_VALID_FLAGS
@@ -17070,9 +16847,6 @@ kernel_user_exit_handler:
 
 section .rdata progbits alloc noexec nowrite align=8
 align 8, db 0
-kernel_user_init_task_identity:
-    dd LINUX_INIT_PID, LINUX_INIT_PID, 0, LINUX_INIT_PID, LINUX_INIT_PID
-    align 8, db 0
 kernel_user_termios_default:
     ; M283: sane serial-terminal termios (iflag, oflag, cflag, lflag, line, c_cc[19]).
     dd 0x500, 0x5, 0xBF, 0x8A3B

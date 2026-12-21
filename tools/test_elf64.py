@@ -11362,6 +11362,85 @@ class Ext4NodePermissionRustTests(unittest.TestCase):
         self.permitted_caps.value = 1 << 1
         self.assertEqual(self.check(mismatch, 2, real_ids=True), 0)
 
+class _RustDispatchCase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.dispatch = cls.library.kernel_user_dispatch
+        cls.dispatch.argtypes = [ctypes.POINTER(_SyscallFrame)]
+        cls.dispatch.restype = ctypes.c_uint32
+
+    def syscall(self, nr, a=0, b=0, c=0, d=0, e=0, f=0):
+        frame = _SyscallFrame(rax=nr, rdi=a, rsi=b, rdx=c, r10=d, r8=e, r9=f,
+                              rcx=0xAAAA, rip=0x123456, rsp=0xABCDEF, cs=0x23)
+        before = bytes(frame)
+        self.assertEqual(self.dispatch(frame), 1, nr)
+        result = ctypes.c_int64(frame.rax).value
+        frame.rax = nr
+        self.assertEqual(bytes(frame), before)
+        return result
+
+
+class RustTaskDispatchTests(_RustDispatchCase):
+    def test_unknown_number_preserves_entire_frame(self):
+        for number in (0xFFFFFFFFFFFFFFFF, (1 << 32) | 39):
+            frame = _SyscallFrame(*range(1, 23))
+            frame.rax = number
+            before = bytes(frame)
+            self.assertEqual(self.dispatch(frame), 0)
+            self.assertEqual(bytes(frame), before)
+
+    def test_identity_and_leader_error_precedence(self):
+        for nr, expected in ((39, 1), (186, 1), (110, 0), (111, 1), (112, -1)):
+            self.assertEqual(self.syscall(nr, 27), expected)
+        for nr in (121, 124):
+            for pid in (0, 1, (1 << 32) | 1):
+                self.assertEqual(self.syscall(nr, pid), 1)
+            self.assertEqual(self.syscall(nr, -1), -3)
+        self.assertEqual(self.syscall(109, 27, 0x80000000), -22)
+        self.assertEqual(self.syscall(109, 27, 1), -3)
+        self.assertEqual(self.syscall(109, 1 << 32, 1), -1)
+        self.assertEqual(self.syscall(109, 1, 0), -1)
+
+    def test_scheduler_outputs_and_argument_order(self):
+        mask = ctypes.c_uint64(0)
+        addr = ctypes.addressof(mask)
+        _install_user_plan(self, (addr, 8, 6))
+        self.assertEqual(self.syscall(24), 0)
+        self.assertEqual(self.syscall(146, 1), 99)
+        self.assertEqual(self.syscall(147, 1), 1)
+        self.assertEqual(self.syscall(148, 0, addr), -14)
+        self.assertEqual(self.syscall(204, 0, 8, addr), 8)
+        self.assertEqual(mask.value, 1)
+        self.assertEqual(self.syscall(203, 1, 8, addr), 0)
+        self.assertEqual(self.syscall(202, addr, 0, 1), -110)
+        self.assertEqual(self.syscall(202, addr, 0, 2), -11)
+        self.assertEqual(self.syscall(309, addr, addr + 8), -14)
+        self.assertEqual(mask.value, 0)
+        self.assertEqual(self.syscall(98, 0, addr), -14)
+        self.assertEqual(self.syscall(36, 0, addr), -14)
+
+    def test_thread_state_and_fourth_argument(self):
+        self.library.kernel_user_rseq_reset()
+        self.addCleanup(self.library.kernel_user_rseq_reset)
+        area = (ctypes.c_uint8 * 64)(*[0xA5] * 64)
+        addr = (ctypes.addressof(area) + 31) & ~31
+        _install_user_plan(self, (addr, 32, 6))
+        self.library.kernel_user_personality_reset()
+        self.addCleanup(self.library.kernel_user_personality_reset)
+        self.assertEqual(self.syscall(135, 0x80000000), 0)
+        self.assertEqual(self.syscall(135, -1), 0x80000000)
+        self.assertEqual(self.syscall(218, 0), 1)
+        self.assertEqual(self.syscall(273, addr, 16), -22)
+        self.assertEqual(self.syscall(274, 2, addr, addr + 8), -3)
+        self.assertEqual(self.syscall(334, addr, 32, 0, 0x1234), 0)
+        self.assertEqual(ctypes.string_at(addr, 9), bytes(8) + b"\xa5")
+        self.assertEqual(self.syscall(334, addr, 32, 1, 0x5678), -1)
+        self.assertEqual(self.syscall(334, addr, 32, 1, 0x1234), 0)
+
+
 class RustTaskIdentityTests(unittest.TestCase):
     class Identity(ctypes.Structure):
         _fields_ = [

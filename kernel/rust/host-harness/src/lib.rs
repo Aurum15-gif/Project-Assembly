@@ -48,6 +48,10 @@ pub mod mincore;
 pub mod process_reset;
 #[path = "../../src/syscall/task_identity.rs"]
 pub mod task_identity;
+#[path = "../../src/syscall/dispatch.rs"]
+pub mod dispatch;
+#[path = "../../src/syscall/nr.rs"]
+pub mod nr;
 #[path = "../../src/syscall/rseq.rs"]
 pub mod rseq;
 #[path = "../../src/syscall/robust_list.rs"]

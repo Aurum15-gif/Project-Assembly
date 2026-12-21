@@ -328,6 +328,20 @@ stack segment for the mapper, which requires it to be a nonempty user RW+NX
 extent with a non-present guard page and a 16-byte-aligned top inside user
 space, and publishes the stack base and top from it.
 
+### System call dispatch
+
+After the entry checks on the saved user context and retained kernel root,
+the Linux dispatcher reads the full number in `rax` from the normalized
+interrupt frame. Arguments come from `rdi`, `rsi`, `rdx`, `r10`, `r8` and `r9`.
+A completed Rust call replaces only saved `rax` with its result and returns
+one to the entry code. Zero leaves the frame intact for the remaining
+assembly handlers. Both paths use the existing interrupt return sequence.
+
+The initial task is PID and TID 1 with parent 0, process group 1 and session
+1. Group and session queries accept PID 0 or 1. A negative destination group
+takes precedence over PID lookup in `setpgid`. The session leader cannot
+change group or create a new session.
+
 ### Single-node page queries
 
 `move_pages` validates the arrays in the active process load plan before

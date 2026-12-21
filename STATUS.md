@@ -174,8 +174,11 @@ permissions and disk or mixed-view lookup in Rust.
 
 The user capability snapshot loader (effective, permitted and inheritable sets) is Rust.
 
-The current-task PID, TID, parent PID, process-group and session identity reads,
-including PID validation for getpgid and getsid, are Rust.
+The Rust syscall dispatcher reads the validated interrupt frame and routes
+task identity, CPU affinity, priority bounds, round-robin interval, yield,
+resource usage, interval timer queries, personality and thread registration
+and futex calls. Rust owns the initial task identity and enforces the PID
+and session leader rules for getpgid, getsid, setpgid and setsid.
 
 The rseq registration/unregistration state, 32-byte alignment and length checks,
 and initial cpu_id_start/cpu_id clearing are Rust.

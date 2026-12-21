@@ -498,8 +498,6 @@ endstruc
 %define LINUX_SYS_CLOCK_SETTIME 227
 %define FIXTURE_MIN_EPOCH_SECONDS 1700000000 ; 2023-11-14, sanity floor only
 %define LINUX_NSEC_PER_SEC     1000000000
-%define LINUX_SYS_SET_TID_ADDRESS 218
-%define LINUX_SYS_SET_ROBUST_LIST 273
 %define LINUX_ROBUST_LIST_HEAD_SIZE 24
 %define LINUX_SYS_GETRANDOM    318
 %define LINUX_GRND_VALID_FLAGS 7 ; NONBLOCK | RANDOM | INSECURE
@@ -528,8 +526,6 @@ endstruc
 %define LINUX_NICE_MAX         19
 %define LINUX_SYS_SCHED_GETPARAM 143
 %define LINUX_SYS_SCHED_GETSCHEDULER 145
-%define LINUX_SYS_SCHED_GET_PRIORITY_MAX 146
-%define LINUX_SYS_SCHED_GET_PRIORITY_MIN 147
 %define LINUX_SCHED_RR         2
 %define LINUX_SCHED_IDLE       5
 %define LINUX_RT_PRIORITY_MAX  99
@@ -560,26 +556,19 @@ endstruc
 %define LINUX_STATX_RESERVED   0x80000000
 %define LINUX_STATX_BASIC_STATS 0x7FF
 %define LINUX_TTY_RDEV_MAJOR   136
-%define LINUX_SYS_GETCPU       309
 %define LINUX_SYS_MEMBARRIER   324
 %define LINUX_MEMBARRIER_CMD_GLOBAL 1
 %define LINUX_MEMBARRIER_CMD_PRIVATE_EXPEDITED 8
 %define LINUX_MEMBARRIER_CMD_REGISTER_PRIVATE_EXPEDITED 16
 %define LINUX_MEMBARRIER_SUPPORTED 25
-%define LINUX_SYS_SCHED_SETAFFINITY 203
 %define LINUX_SYS_SCHED_SETPARAM 142
 %define LINUX_SYS_SCHED_SETSCHEDULER 144
 %define LINUX_SCHED_RESET_ON_FORK 0x40000000
-%define LINUX_SYS_SETPGID      109
-%define LINUX_SYS_SETSID       112
-%define LINUX_SYS_PERSONALITY  135
 %define LINUX_SYS_FLOCK        73
 %define LINUX_SYS_CHDIR        80
 %define LINUX_SYS_FCHDIR       81
-%define LINUX_SYS_SCHED_RR_GET_INTERVAL 148
 %define LINUX_SYS_IOPRIO_SET    251
 %define LINUX_SYS_IOPRIO_GET    252
-%define LINUX_SYS_GET_ROBUST_LIST 274
 %define LINUX_SYS_SETUID       105
 %define LINUX_SYS_SETGID       106
 %define LINUX_SYS_SETGROUPS    116
@@ -589,7 +578,6 @@ endstruc
 %define LINUX_SYS_SETRESGID   119
 %define LINUX_SYS_SETFSUID    122
 %define LINUX_SYS_SETFSGID    123
-%define LINUX_SYS_RSEQ        334
 %define LINUX_SYS_PREADV      295
 %define LINUX_SYS_PWRITEV     296
 %define LINUX_SYS_CLOSE_RANGE 436
@@ -775,11 +763,9 @@ endstruc
 %define LINUX_SIG_UNBLOCK      1
 %define LINUX_SIG_SETMASK      2
 %define LINUX_UNBLOCKABLE_MASK ((1 << (LINUX_SIGKILL - 1)) | (1 << (LINUX_SIGSTOP - 1)))
-%define LINUX_SYS_SCHED_YIELD  24
 %define LINUX_SYS_NANOSLEEP    35
 %define LINUX_SLEEP_MAX_SECONDS 1000000000
 %define FIXTURE_SLEEP_NSEC     1000000 ; 1 ms
-%define LINUX_SYS_GETPID       39
 %define LINUX_SYS_KCMP         312
 %define LINUX_SYS_GET_MEMPOLICY 239
 %define LINUX_SYS_SET_MEMPOLICY 238
@@ -911,7 +897,6 @@ endstruc
 %define LINUX_SYS_CREAT 85
 %define LINUX_SYS_STAT 4
 %define LINUX_SYS_LSTAT 6
-%define LINUX_SYS_GETITIMER 36
 %define LINUX_ENOTSOCK 88
 %define LINUX_EAFNOSUPPORT 97
 %define LINUX_CAP_BPF 39
@@ -937,32 +922,16 @@ endstruc
 %define LINUX_SYS_GETGID       104
 %define LINUX_SYS_GETEUID      107
 %define LINUX_SYS_GETEGID      108
-%define LINUX_SYS_GETPPID      110
-%define LINUX_SYS_GETTID       186
 %define LINUX_INIT_PID         1
 
-; M610: immutable identity record for the bootstrap task. Future process
-; creation will allocate mutable per-task records from this layout.
-struc LINUX_TASK_IDENTITY
-    .pid:   resd 1
-    .tid:   resd 1
-    .ppid:  resd 1
-    .pgid:  resd 1
-    .sid:   resd 1
-endstruc
-%if LINUX_TASK_IDENTITY.pid != 0 || LINUX_TASK_IDENTITY.tid != 4 || LINUX_TASK_IDENTITY.ppid != 8 || LINUX_TASK_IDENTITY.pgid != 12 || LINUX_TASK_IDENTITY.sid != 16 || LINUX_TASK_IDENTITY_size != 20
-    %error "Linux task-identity ABI changed"
-%endif
 %define LINUX_SYS_PRLIMIT64    302
 %define LINUX_SYS_GETCWD       79
 %define LINUX_ENOENT           2
 %define LINUX_SYS_OPEN         2
 %define LINUX_SYS_CLOSE        3
 %define LINUX_SYS_READ         0
-%define LINUX_SYS_FUTEX        202
 %define LINUX_SYS_SIGALTSTACK  131
 %define LINUX_SYS_POLL         7
-%define LINUX_SYS_GETRUSAGE    98
 %define LINUX_SYS_FCNTL        72
 %define LINUX_SYS_SYSINFO      99
 %define LINUX_SYS_TIMES        100
@@ -980,9 +949,6 @@ endstruc
 %define LINUX_TIMER_ABSTIME    1
 %define LINUX_NSEC_PER_USEC    1000
 %define LINUX_USER_HZ          100
-%define LINUX_SYS_GETPGRP      111
-%define LINUX_SYS_GETPGID      121
-%define LINUX_SYS_GETSID       124
 %define LINUX_SYSINFO_SIZE     112
 %define LINUX_SYSINFO_TOTALRAM_OFFSET 32
 %define LINUX_SYSINFO_FREERAM_OFFSET  40
@@ -999,7 +965,6 @@ endstruc
 %define LINUX_SYS_UMASK        95
 %define LINUX_DEFAULT_UMASK    0o022
 %define LINUX_RUSAGE_SIZE      144
-%define LINUX_SYS_SCHED_GETAFFINITY 204
 %define LINUX_CPUMASK_BYTES    8
 %define LINUX_POLLOUT          0x4
 %define LINUX_POLLNVAL         0x20

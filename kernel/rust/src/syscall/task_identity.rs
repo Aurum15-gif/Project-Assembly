@@ -6,10 +6,11 @@ pub const PPID_OFFSET: u32 = 8;
 pub const PGID_OFFSET: u32 = 12;
 pub const SID_OFFSET: u32 = 16;
 
+const ERRNO_EPERM: i64 = -1;
 const ERRNO_ESRCH: i64 = -3;
 const ERRNO_EINVAL: i64 = -22;
 
-/// The five-word identity record shared with the syscall entry code.
+/// The five-word task record used by identity queries.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TaskIdentity {
@@ -20,7 +21,44 @@ pub struct TaskIdentity {
     pub sid: u32,
 }
 
-const _: [(); 20] = [(); core::mem::size_of::<TaskIdentity>()];
+const _: () = {
+    use core::mem::{offset_of, size_of};
+    assert!(size_of::<TaskIdentity>() == 20);
+    assert!(offset_of!(TaskIdentity, pid) == PID_OFFSET as usize);
+    assert!(offset_of!(TaskIdentity, tid) == TID_OFFSET as usize);
+    assert!(offset_of!(TaskIdentity, ppid) == PPID_OFFSET as usize);
+    assert!(offset_of!(TaskIdentity, pgid) == PGID_OFFSET as usize);
+    assert!(offset_of!(TaskIdentity, sid) == SID_OFFSET as usize);
+};
+
+static INIT: TaskIdentity = TaskIdentity {
+    pid: 1,
+    tid: 1,
+    ppid: 0,
+    pgid: 1,
+    sid: 1,
+};
+
+pub(super) fn current(field: u32, pid: u32) -> i64 {
+    // SAFETY: INIT is an aligned immutable record with static lifetime.
+    unsafe { kernel_user_task_identity_read(pid, field, 1, &INIT) }
+}
+
+pub(super) fn setpgid(pid: u32, pgid: i32) -> i64 {
+    if pgid < 0 {
+        ERRNO_EINVAL
+    } else if pid != 0 && pid != INIT.pid {
+        ERRNO_ESRCH
+    } else {
+        // A session leader cannot change its process group.
+        ERRNO_EPERM
+    }
+}
+
+pub(super) fn setsid() -> i64 {
+    // The initial task already leads its process group.
+    ERRNO_EPERM
+}
 
 /// Read one identity word, optionally requiring the supplied PID to match.
 ///
@@ -42,8 +80,7 @@ pub unsafe extern "sysv64" fn kernel_user_task_identity_read(
     }
 
     if validate_pid != 0 && requested_pid != 0 {
-        // SAFETY: the syscall entry caller passes the address of the aligned,
-        // kernel-owned kernel_user_init_task_identity record.
+        // SAFETY: the caller supplied a live aligned record.
         let current_pid =
             unsafe { core::ptr::read_volatile(core::ptr::addr_of!((*record).pid)) };
         if requested_pid != current_pid {

@@ -15,6 +15,8 @@ pub mod flock;
 pub mod mincore;
 pub mod process_reset;
 pub mod task_identity;
+pub mod dispatch;
+pub mod nr;
 pub mod rseq;
 pub mod robust_list;
 pub mod set_tid_address;
