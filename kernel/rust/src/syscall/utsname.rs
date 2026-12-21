@@ -31,8 +31,11 @@ const UTSNAME_TEMPLATE: [[u8; UTSNAME_FIELD_SIZE]; UTSNAME_FIELD_COUNT] = [
 ];
 
 /// System-wide struct utsname storage, initialized to the platform defaults.
-#[no_mangle]
-pub static mut kernel_user_utsname: [[u8; UTSNAME_FIELD_SIZE]; UTSNAME_FIELD_COUNT] =
+///
+/// Keep this symbol private to the Rust crate: an exported global in the flat
+/// kernel image would require an unsupported GOTPCREL relocation when Rust
+/// takes its address.
+static mut KERNEL_USER_UTSNAME: [[u8; UTSNAME_FIELD_SIZE]; UTSNAME_FIELD_COUNT] =
     UTSNAME_TEMPLATE;
 
 #[cfg(test)]
@@ -68,7 +71,7 @@ pub unsafe extern "sysv64" fn kernel_user_utsname_write(output: *mut u8) -> i64 
     if output.is_null() {
         return ERRNO_EFAULT;
     }
-    let source = core::ptr::addr_of!(kernel_user_utsname).cast::<u8>();
+    let source = core::ptr::addr_of!(KERNEL_USER_UTSNAME).cast::<u8>();
     // SAFETY: syscall entry validated the complete user output range. Both
     // pointers refer to disjoint ranges of at least UTSNAME_SIZE bytes.
     unsafe {
@@ -100,7 +103,7 @@ pub unsafe extern "sysv64" fn kernel_user_utsname_set(
     }
 
     let offset = (field_index as usize) * UTSNAME_FIELD_SIZE;
-    let storage = core::ptr::addr_of_mut!(kernel_user_utsname).cast::<u8>();
+    let storage = core::ptr::addr_of_mut!(KERNEL_USER_UTSNAME).cast::<u8>();
     // SAFETY: field_index is restricted to 1 or 5, so offset identifies one
     // complete 65-byte field within the six-field kernel-owned record.
     let destination = unsafe { storage.add(offset) };
