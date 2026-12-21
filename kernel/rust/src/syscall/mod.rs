@@ -45,6 +45,7 @@ pub mod groups;
 pub mod utsname;
 pub mod ioctl_readonly;
 pub mod clock;
+pub mod console_io;
 pub mod clock_entry;
 pub mod sleep;
 pub mod sysinfo;

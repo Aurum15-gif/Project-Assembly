@@ -419,6 +419,8 @@ The readv syscall dispatch, iovec validation, console EOF behavior, pipe scatter
 
 The Linux `getrandom` flags, zero-count handling, RDRAND feature gate, capped user-range validation, bounded retries, partial-read behavior and little-endian buffer filling are Rust.
 
+The console branches of read(2) and write(2) are Rust. Reads validate the first output byte and return EOF; writes validate the clipped source range before serial output and increment the shared diagnostic write count once per nonempty call.
+
 **Still assembly**, in the order to port them (leaf modules first, so each
 step links against callers that are still NASM):
 

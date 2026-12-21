@@ -136,6 +136,8 @@ EXTERN kernel_user_exit_preflight
 EXTERN kernel_user_arch_prctl
 EXTERN kernel_user_signal_handler
 EXTERN kernel_user_poll
+EXTERN kernel_user_console_read_compat
+EXTERN kernel_user_console_write_compat
 EXTERN kernel_user_readv
 EXTERN kernel_enter_user_smoke
 EXTERN ext4_node_permission
@@ -11165,9 +11167,7 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_read:
-    ; Linux declares fd as unsigned int; discard the unused upper register bits.
-    ; M247: there is no input device yet, so reading fds 0-2 reports end of
-    ; input (0) after checking the buffer start lies in a writable segment.
+    ; Linux declares fd as unsigned int; validate the open descriptor first.
     mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_state
     test eax, eax
@@ -11175,14 +11175,9 @@ kernel_user_exit_handler:
     and eax, LINUX_FD_TYPE_MASK
     cmp eax, LINUX_FD_CONSOLE
     jne .sys_read_pipe
-    cmp qword [rbx + IRQ_FRAME_RDX_OFFSET], 0
-    je .sys_ret_zero
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov esi, 1
-    call kernel_user_range_writable
-    test eax, eax
-    jnz .sys_ret_zero
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
+    mov rdi, rbx
+    call kernel_user_console_read_compat
+    mov rax, [rbx + IRQ_FRAME_RAX_OFFSET]
     xor eax, eax
     jmp .user_exit_return
 
@@ -12660,10 +12655,7 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_write:
-    ; fd is a Linux unsigned-int syscall argument.
-    ; write(fd, buf, count): stdout/stderr go to the serial console. The
-    ; buffer must lie entirely inside one readable PT_LOAD of the process.
-    ; M285: any open descriptor (the console terminal, opened O_RDWR).
+    ; Non-console descriptors continue through the shared pipe/ext4 path.
     mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_state
     test eax, eax
@@ -12672,28 +12664,9 @@ kernel_user_exit_handler:
     cmp eax, LINUX_FD_CONSOLE
     jne .sys_write_pipe
 .sys_write_fd_ok:
-    mov r13, [rbx + IRQ_FRAME_RDX_OFFSET]
-    test r13, r13
-    jz .sys_write_done
-    cmp r13, LINUX_WRITE_MAX_BYTES
-    jbe .sys_write_count_ok
-    mov r13, LINUX_WRITE_MAX_BYTES              ; short write, as Linux allows
-.sys_write_count_ok:
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rsi, r13
-    call kernel_user_range_readable
-    test eax, eax
-    jnz .sys_write_range_ok
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
-    xor eax, eax
-    jmp .user_exit_return
-.sys_write_range_ok:
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rsi, r13
-    call arch_serial_write_bytes
-    inc qword [rel kernel_user_write_count]
-.sys_write_done:
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], r13
+    mov rdi, rbx
+    call kernel_user_console_write_compat
+    mov rax, [rbx + IRQ_FRAME_RAX_OFFSET]
     xor eax, eax
     jmp .user_exit_return
 
