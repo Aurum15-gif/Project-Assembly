@@ -130,6 +130,8 @@ pub mod arch_prctl;
 pub mod personality;
 #[path = "../../src/syscall/credentials.rs"]
 pub mod credentials;
+#[path = "../../src/syscall/io_permissions.rs"]
+pub mod io_permissions;
 #[path = "../../src/syscall/sched_rr_interval.rs"]
 pub mod sched_rr_interval;
 #[path = "../../src/syscall/rt_sigpending.rs"]

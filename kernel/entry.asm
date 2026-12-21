@@ -9364,10 +9364,6 @@ kernel_user_exit_handler:
     je .sys_lchown
     cmp rax, LINUX_SYS_SYMLINK
     je .sys_symlink
-    cmp rax, LINUX_SYS_IOPL
-    je .sys_iopl
-    cmp rax, LINUX_SYS_IOPERM
-    je .sys_ioperm
     cmp rax, LINUX_SYS_SOCKET
     je .sys_socket
     cmp rax, LINUX_SYS_SOCKETPAIR
@@ -11788,33 +11784,6 @@ kernel_user_exit_handler:
 .sys_readlink_return:
     mov rax, r13
     jmp .sys_open_error
-.sys_iopl:
-    ; M376: iopl(level). level > 3 -> EINVAL; 0 is a no-op; raising
-    ; needs CAP_SYS_RAWIO, and user port I/O is never granted.
-    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    cmp eax, 3
-    ja .sys_dup_einval
-    test eax, eax
-    jz .sys_ret_zero
-    jmp .sys_ioperm_cap
-.sys_ioperm:
-    ; M376: ioperm(from, num, turn_on): range within 65536 ports.
-    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rcx, [rbx + IRQ_FRAME_RSI_OFFSET]
-    add rcx, rax
-    jc .sys_dup_einval
-    cmp rcx, rax
-    jbe .sys_dup_einval
-    cmp rcx, 65536
-    ja .sys_dup_einval
-    mov rax, [rbx + IRQ_FRAME_RDX_OFFSET]
-    test eax, eax
-    jz .sys_ret_zero
-.sys_ioperm_cap:
-    call kernel_user_caps_load
-    bt rax, LINUX_CAP_SYS_RAWIO
-    jnc .sys_getrlimit_eperm
-    jmp .sys_landlock
 .sys_socket:
     ; M375: no network stack. Validate domain/type, then no family is supported.
     mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]

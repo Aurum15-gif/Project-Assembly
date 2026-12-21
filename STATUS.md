@@ -192,7 +192,7 @@ Rust handles utime, utimes, futimesat and utimensat. It validates both
 timestamps before updating a snapshot row, samples the clock once for
 current times and ctime, and tracks changes for writeback when supported.
 
-The user capability snapshot loader (effective, permitted and inheritable sets) is Rust.
+The user capability snapshot loader (effective, permitted and inheritable sets) is Rust. The iopl/ioperm level, port-range and CAP_SYS_RAWIO checks are also Rust; the kernel does not grant user port-I/O access.
 
 Rust handles open(2), openat(2) and creat(2), including ext4 path and symlink resolution, file and directory permission checks, creation/truncation order, separate directory/file descriptions, and close-on-exec descriptors.
 Rust implements fallocate(2) mode-zero allocation for writable regular files, materializing original rows and extending the bounded volatile snapshot without shrinking existing files.
