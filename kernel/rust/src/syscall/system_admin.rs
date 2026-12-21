@@ -153,7 +153,7 @@ where
 }
 
 #[cfg(not(test))]
-fn scan_user_path(path: u64) -> i64 {
+pub(super) fn scan_user_path(path: u64) -> i64 {
     path_scan_with_hooks(
         path,
         |address| kernel_user_range_readable(address, 1) != 0,

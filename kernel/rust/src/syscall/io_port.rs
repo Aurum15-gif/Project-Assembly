@@ -63,7 +63,7 @@ fn ioperm_result(
     port_access_result(load_effective)
 }
 
-/// SysV adapter used by the NASM syscall entry.
+/// SysV adapter used by the syscall dispatcher.
 #[cfg(not(test))]
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_iopl_compat(level: u64) -> i64 {
@@ -74,7 +74,7 @@ pub extern "sysv64" fn kernel_user_iopl_compat(level: u64) -> i64 {
     })
 }
 
-/// SysV adapter used by the NASM syscall entry.
+/// SysV adapter used by the syscall dispatcher.
 #[cfg(not(test))]
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_ioperm_compat(

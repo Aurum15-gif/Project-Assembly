@@ -223,7 +223,7 @@ pub unsafe extern "sysv64" fn kernel_user_fallocate_compat(frame: *mut IrqFrame)
     if frame.is_null() {
         return 0;
     }
-    // SAFETY: entry.asm passes the current mutable IRQ frame.
+    // SAFETY: the dispatcher passes the current mutable IRQ frame.
     let frame = unsafe { &mut *frame };
     frame.rax = fallocate_file(frame.rdi, frame.rsi, frame.rdx, frame.r10) as u64;
     0

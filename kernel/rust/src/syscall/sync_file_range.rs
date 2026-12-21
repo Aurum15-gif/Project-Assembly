@@ -93,7 +93,7 @@ pub unsafe extern "sysv64" fn kernel_user_sync_file_range_compat(
     if frame.is_null() {
         return 0;
     }
-    // SAFETY: entry.asm passes the current mutable IRQ frame.
+    // SAFETY: the dispatcher passes the current mutable IRQ frame.
     let frame = unsafe { &mut *frame };
     frame.rax = sync_file_range(frame.rdi, frame.rsi, frame.rdx, frame.r10) as u64;
     0

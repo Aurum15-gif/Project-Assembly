@@ -137,6 +137,31 @@ pub unsafe extern "sysv64" fn kernel_user_arch_prctl(
     }
 }
 
+/// arch_prctl for the running task, with its saved FS-base words.
+#[cfg(target_os = "none")]
+pub(super) fn current_arch_prctl(operation: u64, argument: u64) -> i64 {
+    unsafe extern "C" {
+        static mut kernel_user_fs_saved: u8;
+        static mut kernel_user_saved_fs_base: u64;
+    }
+    let fs_saved: *mut u8;
+    let saved_fs_base: *mut u64;
+    // SAFETY: RIP-relative LEA forms the addresses without GOT relocations.
+    unsafe {
+        core::arch::asm!(
+            "lea {}, [rip + {}]",
+            "lea {}, [rip + {}]",
+            out(reg) fs_saved,
+            sym kernel_user_fs_saved,
+            out(reg) saved_fs_base,
+            sym kernel_user_saved_fs_base,
+            options(nomem, nostack, preserves_flags)
+        );
+    }
+    // SAFETY: both words are live BSS state owned by the serialized syscall.
+    unsafe { kernel_user_arch_prctl(operation, argument, fs_saved, saved_fs_base) }
+}
+
 /// Host-only implementation that substitutes a normal memory word for the FS MSR.
 #[cfg(not(target_os = "none"))]
 #[no_mangle]

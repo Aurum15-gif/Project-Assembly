@@ -11452,6 +11452,206 @@ class RustTaskDispatchTests(_RustDispatchCase):
         self.assertEqual(self.syscall(334, addr, 32, 1, 0x1234), 0)
 
 
+class RustUnavailableFacilityTests(_RustDispatchCase):
+    """Argument checks of calls whose facility does not exist yet."""
+    CLOSED = 900
+
+    def setUp(self):
+        table = (ctypes.c_uint8 * 1024).in_dll(self.library, "kernel_user_fd_xor")
+        self.caps = ctypes.c_uint64.in_dll(self.library, "kernel_user_test_effective_caps")
+        saved, caps = bytes(table), self.caps.value
+        self.addCleanup(ctypes.memmove, ctypes.addressof(table), saved, len(saved))
+        self.addCleanup(setattr, self.caps, "value", caps)
+        ctypes.memset(ctypes.addressof(table), 0, len(saved))  # 0-2 are the console
+        self.caps.value = 0
+        # The first page is writable, the second only readable.
+        self.memory = (ctypes.c_uint8 * 8192)(*[0xA5] * 8192)
+        self.rw = ctypes.addressof(self.memory)
+        self.ro = self.rw + 4096
+        self.bad = self.ro + 4096
+        _install_user_plan(self, (self.rw, 4096, 6), (self.ro, 4096, 4))
+
+    def put(self, offset, data):
+        ctypes.memmove(self.rw + offset, data, len(data))
+        return self.rw + offset
+
+    def expect(self, *rows):
+        for expected, nr, *args in rows:
+            with self.subTest(nr=nr, args=args):
+                self.assertEqual(self.syscall(nr, *args), expected)
+
+    def test_calls_without_a_facility_report_it_after_no_checks(self):
+        self.expect(*((-95, nr, self.bad) for nr in (444, 445, 446, 453)))
+        self.expect(*((-22, nr, 1, 2, 3) for nr in
+                      (30, 31, 65, 66, 67, 69, 70, 71, 136, 216, 220)))
+        self.expect(*((-9, nr) for nr in (242, 243, 244, 245)))
+        self.expect((-11, 57), (-11, 58), (-38, 253))
+
+    def test_path_calls_scan_the_name_after_their_flags(self):
+        name = self.put(0, b"missing\0")
+        self.expect(
+            (-2, 134, name), (-14, 134, self.bad), (-36, 134, self.rw + 8),
+            (-36, 134, self.ro), (-14, 134, self.ro + 1),  # no NUL in PATH_MAX, or before the end
+            (-2, 241, name), (-2, 240, name), (-28, 240, self.bad, 0x40),
+            (-2, 303, 0, name, 0, 0, 0x1400), (-22, 303, 0, name, 0, 0, 1),
+            (-22, 179, 3, name), (-2, 179, 0, name), (0, 179, 0x80000100, 0),
+            (-14, 179, 0x80000200, self.bad),
+            (0, 139, 3), (-22, 139, 2), (-22, 139, 1, name), (-14, 139, 1, self.bad),
+            (-22, 442, 0, name, 1, self.rw, 32), (-22, 442, 0, name, 0, self.rw, 31),
+            (-7, 442, 0, name, 0, self.bad, 4097), (-14, 442, 0, name, 0, self.bad, 32),
+            (-2, 442, 0, name, 0x9900, self.rw, 32),
+        )
+
+    def test_mknod_checks_the_type_before_the_path(self):
+        name = self.put(0, b"node\0")
+        for kind in (0, 0o010000, 0o020000, 0o060000, 0o100000, 0o140000):
+            self.expect((-2, 133, name, kind | 0o644), (-2, 259, -100, name, kind))
+        self.expect((-1, 133, self.bad, 0o040000), (-22, 259, 0, self.bad, 0o030000),
+                    (-14, 133, self.bad, 0o100000))
+
+    def test_module_and_kexec_privilege_comes_first(self):
+        self.expect(*((-1, nr, self.bad, 99, 99, 0, 99) for nr in (175, 176, 313, 246, 320)))
+        self.caps.value = 1 << 16
+        self.expect((-8, 175, self.bad, 63), (-14, 175, self.bad, 64), (-8, 175, self.rw, 64),
+                    (-22, 313, self.CLOSED, 0, 8), (-9, 313, self.CLOSED), (-22, 313, 1, 0, 7),
+                    (-14, 176, self.bad), (-2, 176, self.rw))
+        self.caps.value = 1 << 22
+        self.expect((-22, 246, 0, 17), (-95, 246, 0, 16), (-22, 320, 1, 0, 0, 0, 0x20),
+                    (-9, 320, self.CLOSED), (-95, 320, 1, 0, 0, 0, 0x1F))
+
+    def test_other_privileged_calls(self):
+        self.expect((-22, 323, 2), (-1, 323, 0x80800), (-38, 323, 0x80801),
+                    (-1, 321, 0, self.bad, 5000), (-1, 304, self.CLOSED), (-1, 300, -1))
+        self.caps.value = 1 << 19
+        self.expect((-38, 323, 0))
+        for bit in (21, 39):
+            self.caps.value = 1 << bit
+            self.expect((-7, 321, 0, self.bad, 4097), (-14, 321, 0, self.bad, 8),
+                        (-38, 321, 0, self.ro, 4096))
+        self.caps.value = 1 << 21
+        self.expect((-22, 300, 0x4000), (-38, 300, 0x3FFF))
+        self.caps.value = 1 << 2
+        self.expect((-9, 304, self.CLOSED, self.bad), (-14, 304, 1, self.bad),
+                    (-116, 304, 1, self.ro))
+
+    def test_kcmp_compares_only_descriptors(self):
+        self.library.kernel_user_fd_store(ctypes.c_uint64(5), ctypes.c_uint32(0x40))
+        self.library.kernel_user_fd_store(ctypes.c_uint64(6), ctypes.c_uint32(0xC0))
+        self.expect((-3, 312, 2, 1, 9), (-3, 312, 0, 2), (-22, 312, 0, 1, 7),
+                    *((0, 312, 1, 0, kind) for kind in range(1, 7)),
+                    (-9, 312, 0, 0, 0, self.CLOSED, 1), (-9, 312, 0, 0, 0, 1, self.CLOSED),
+                    (0, 312, 0, 0, 0, 0, 2), (0, 312, 0, 0, 0, 5, 6),
+                    (1, 312, 0, 0, 0, 1, 5), (2, 312, 0, 0, 0, 5, 1))
+
+    def test_mseal_rounds_and_requires_a_complete_mapping(self):
+        page = 0x40000000
+        _install_user_plan(self, (page, 0x2000, 4))
+        self.expect((-22, 462, page, 1, 1), (-22, 462, page + 1, 1), (-22, 462, page, -1),
+                    (-22, 462, -4096, 4096), (0, 462, 0, 0), (0, 462, page, 0x1001),
+                    (-12, 462, page, 0x2001))
+
+    def test_futex2_wake_and_requeue(self):
+        self.expect((0, 454, self.bad & ~3, 1, 1, 0x82), (-22, 454, self.rw + 1, 1, 1, 2),
+                    (-22, 454, self.rw, 1 << 32, 1, 2), (-22, 454, self.rw, 1, 1, 3),
+                    (-22, 454, self.rw, 1, 1, (1 << 32) | 2))
+        entry = lambda address=8, flags=2, zero=0: struct.pack("<QQII", 0, address, flags, zero)
+        self.put(0, entry() + entry(flags=0x82))
+        self.expect((0, 456, self.rw), (-22, 456, self.bad, 1), (-14, 456, self.bad - 47))
+        for bad in (entry(address=6), entry(flags=1), entry(zero=1)):
+            for pair in (bad + entry(), entry() + bad):
+                self.put(0, pair)
+                self.expect((-22, 456, self.rw))
+
+    def test_mount_queries_validate_the_request_size(self):
+        self.put(0, struct.pack("<I", 24))
+        self.put(64, struct.pack("<I", 23))
+        self.expect((-22, 457, self.bad, 0, 0, 1), (-22, 458, self.bad, 0, 0, 2))
+        for nr in (457, 458):
+            self.expect((-2, nr, self.rw), (-22, nr, self.rw + 64), (-14, nr, self.bad - 23))
+        self.expect((-2, 458, self.rw, 0, 0, 1))
+
+    def test_outputs_are_complete_or_untouched(self):
+        self.expect((-14, 451, self.CLOSED, self.bad, self.rw, 1),
+                    (-22, 451, self.CLOSED, self.ro, self.rw, 1),
+                    (-9, 451, self.CLOSED, self.ro, self.rw), (-14, 451, 1, self.ro, self.ro - 39),
+                    (-22, 459, 0, 0, self.rw, 2), (-14, 459, 0, 0, self.ro),
+                    (-22, 461, 0, self.rw, 1), (-14, 461, 0, self.ro))
+        self.assertEqual(bytes(self.memory), b"\xa5" * 8192)
+        self.expect((0, 451, 1, self.ro, self.rw + 1), (0, 459, 0, 0, self.rw + 65, 1),
+                    (0, 461, 0, self.rw + 81))
+        zeros = {*range(1, 41), *range(65, 69), *range(81, 85)}
+        self.assertEqual([i for i, byte in enumerate(self.memory) if byte == 0], sorted(zeros))
+
+    def test_descriptor_calls_reject_closed_descriptors(self):
+        sockets = (*range(42, 53), 54, 55, 288, 299, 307)
+        for number, error in ((*((nr, -88) for nr in sockets),
+                               (426, -95), (427, -95), (255, -22), (301, -22))):
+            self.expect((-9, number, self.CLOSED), (error, number, 1))
+        self.expect((-22, 326, self.CLOSED, 0, 1, 0, 0, 1), (-9, 326, self.CLOSED, 0, 1),
+                    (-9, 326, 1, 0, self.CLOSED), (-18, 326, 1, 0, 2),
+                    (-22, 254, self.CLOSED, 0, 0x1000), (-9, 254, self.CLOSED, 0, 1),
+                    (-22, 254, 1, 0, 1), (-9, 72, self.CLOSED, 99), (-22, 72, 1, 99),
+                    (-22, 440, 1, self.bad, 1, 0, 1), (-22, 440, 1, self.bad, 1025),
+                    (-14, 440, 1, self.bad, 1), (-9, 440, 1, self.bad, 0),
+                    (-9, 440, 1, self.rw, 256),
+                    (-22, 298, self.bad, 0, 0, 0, 16), (-14, 298, self.bad), (-2, 298, self.ro))
+
+    def test_epoll_and_inotify_arguments(self):
+        self.expect((-22, 213, 0), (-22, 213, 0x80000000), (-38, 213, 1),
+                    (-22, 291, 1), (-38, 291, 0x80000), (-22, 294, 1), (-38, 294, 0x80800),
+                    (-9, 233, self.CLOSED, 0, 1), (-9, 233, 1, 0, self.CLOSED), (-22, 233, 1, 0, 2))
+        for nr in (232, 281, 441):
+            self.expect((-22, nr, self.CLOSED, 0, 0), (-22, nr, self.CLOSED, 0, -1),
+                        (-22, nr, self.CLOSED, 0, 0x7FFFFFFF // 12 + 1),
+                        (-9, nr, self.CLOSED, 0, 0x7FFFFFFF // 12), (-22, nr, 1, 0, 1))
+
+    def test_socket_and_ipc_creation(self):
+        for nr in (41, 53):
+            self.expect(*((-97, nr, 2, kind | 0x80800) for kind in (1, 2, 3, 5, 6)),
+                        *((-22, nr, 2, kind) for kind in (0, 4, 7, 15, 0x11)))
+        self.expect((-28, 29, 0), (-28, 29, 5, 1, 0x200), (-2, 29, 5, 1),
+                    (-22, 64, 0, 32001), (-28, 64, 0, 32000), (-2, 64, 5, 1),
+                    (-28, 68, 5, 0x200), (-2, 68, 5, 0, 0x200))
+
+    def test_keys_io_uring_and_clone(self):
+        self.expect((-7, 248, self.bad, 0, 0, 0x100000), (-14, 248, self.rw, 0, self.bad, 1),
+                    (-14, 248, self.bad), (-38, 248, self.rw, 0, self.ro, 8),
+                    (-14, 249, self.bad), (-38, 249, self.rw), (-95, 250, 33), (-38, 250, 32))
+        self.put(8, struct.pack("<I", 0))
+        self.expect((-22, 425, 0, self.bad), (-14, 425, 1, self.ro), (-38, 425, 32768, self.rw),
+                    (-14, 425, 32769, self.bad), (-22, 425, 32769, self.rw))
+        self.put(8, struct.pack("<I", 0x10))
+        self.expect((-38, 425, 32769, self.rw))
+        self.expect((-22, 56, 0x10000), (-22, 56, 0x800), (-22, 56, 0x20200),
+                    (-22, 56, 0x10000200), (-11, 56, 0x10900), (-11, 56, 0x200), (-11, 56, 17),
+                    (-22, 435, self.bad, 63), (-7, 435, self.bad, 4097), (-14, 435, self.bad, 64),
+                    (-38, 435, self.ro, 4096))
+
+    def test_extended_attributes_by_path_and_descriptor(self):
+        name, empty = self.put(0, b"file\0"), self.put(16, b"\0")
+        for nr in range(188, 200):
+            if nr % 3 == 1:
+                self.expect((-9, nr, self.CLOSED), (0 if nr == 196 else -95, nr, 1))
+            else:
+                self.expect((-2, nr, name), (-14, nr, self.bad))
+        for nr in range(463, 467):
+            self.expect((-22, nr, 1, name, 1), (-2, nr, 1, name, 0x1100), (-2, nr, 1, empty),
+                        (-14, nr, 1, self.bad, 0x1000), (-9, nr, self.CLOSED, empty, 0x1000),
+                        (0 if nr == 465 else -95, nr, 1, empty, 0x1000))
+
+    def test_adapters_receive_their_own_arguments(self):
+        fds = ctypes.c_uint32 * 2
+        self.expect((-22, 293, self.rw, 1), (-14, 22, self.bad, 1), (0, 22, self.rw, 1))
+        self.assertEqual(list(fds.from_address(self.rw)), [3, 4])
+        self.expect((-22, 290, 0, 2), (5, 284, 7, 2))
+        self.put(0, struct.pack("<iHH", 5, 5, 0))
+        self.expect((1, 7, self.rw, 1), (-22, 7, self.rw, 1025), (-14, 7, self.ro, 1))
+        self.assertEqual(struct.unpack_from("<iHH", self.memory), (5, 5, 5))
+        self.expect((-22, 436, 4, 3), (0, 436, 3, 5), (-9, 72, 5, 99))
+        self.expect((-22, 172, 4), (-1, 172, 1), (-22, 173, 65536, 1, 1), (0, 173, 0, 1, 0))
+        self.expect((-9, 277, self.CLOSED), (-9, 285, self.CLOSED))
+
+
 class RustTaskIdentityTests(unittest.TestCase):
     class Identity(ctypes.Structure):
         _fields_ = [

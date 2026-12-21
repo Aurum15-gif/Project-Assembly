@@ -519,7 +519,7 @@ fn write_pipe(fd: u64, buffer: u64, count: u64) -> PipeDisposition {
     PipeDisposition::Return(i64::from(length))
 }
 
-/// SysV adapter for the assembly pipe/pipe2 syscall handler.
+/// SysV adapter for the pipe and pipe2 syscalls.
 ///
 /// RDI points to the two-int output array and RSI contains pipe2 flags.
 #[cfg(not(test))]

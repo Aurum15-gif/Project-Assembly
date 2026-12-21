@@ -212,7 +212,7 @@ pub unsafe extern "sysv64" fn kernel_user_eventfd_compat(
     flags: u32,
 ) -> u32 {
     if frame.is_null() { return 0; }
-    // SAFETY: the assembly entry passes the current writable interrupt frame.
+    // SAFETY: the dispatcher passes the current writable interrupt frame.
     let frame = unsafe { &mut *frame };
     frame.rax = create_eventfd(u64::from(frame.rdi as u32), flags) as u64;
     0
@@ -225,7 +225,7 @@ pub unsafe extern "sysv64" fn kernel_user_eventfd_read_compat(
     frame: *mut super::IrqFrame,
 ) -> u32 {
     if frame.is_null() { return 0; }
-    // SAFETY: the assembly entry passes the current writable interrupt frame.
+    // SAFETY: the dispatcher passes the current writable interrupt frame.
     let frame = unsafe { &mut *frame };
     let result = match descriptor_row(u64::from(frame.rdi as u32)) {
         Ok(row) => {
@@ -256,7 +256,7 @@ pub unsafe extern "sysv64" fn kernel_user_eventfd_write_compat(
     frame: *mut super::IrqFrame,
 ) -> u32 {
     if frame.is_null() { return 0; }
-    // SAFETY: the assembly entry passes the current writable interrupt frame.
+    // SAFETY: the dispatcher passes the current writable interrupt frame.
     let frame = unsafe { &mut *frame };
     let result = match descriptor_row(u64::from(frame.rdi as u32)) {
         Ok(row) => {

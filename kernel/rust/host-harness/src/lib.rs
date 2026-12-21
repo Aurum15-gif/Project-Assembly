@@ -167,6 +167,12 @@ pub mod rt_sigpending;
 pub mod signal_state;
 #[path = "../../src/syscall/system_admin.rs"]
 pub mod system_admin;
+#[path = "../../src/syscall/unavailable.rs"]
+pub mod unavailable;
+#[path = "../../src/syscall/poll.rs"]
+pub mod poll;
+#[path = "../../src/syscall/close_range.rs"]
+pub mod close_range;
 #[path = "../../src/syscall/ioprio.rs"]
 pub mod ioprio;
 #[path = "../../src/syscall/priority.rs"]

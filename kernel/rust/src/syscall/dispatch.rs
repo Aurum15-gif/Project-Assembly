@@ -108,7 +108,6 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::BRK => super::brk::kernel_user_brk_syscall(a),
         nr::WAITID => wait::waitid(a, frame.r10),
         #[cfg(not(test))]
-        #[cfg(not(test))]
         nr::WRITE => return super::write::kernel_user_write(frame),
         #[cfg(not(test))]
         nr::WRITEV => return super::writev::kernel_user_writev(frame),
@@ -143,7 +142,9 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
             fd_table::F_SETFL => fd_table::set_status_flags(a, c),
             fd_dup::F_DUPFD => fd_dup::fcntl_dupfd(a, c, false),
             fd_dup::F_DUPFD_CLOEXEC => fd_dup::fcntl_dupfd(a, c, true),
-            _ => return FALLBACK,
+            // A closed descriptor is reported before an unknown command.
+            _ if fd_table::kernel_user_fd_state_impl(u64::from(a as u32)) == 0 => -9,
+            _ => -22,
         },
         nr::DUP => fd_dup::dup(a),
         nr::DUP2 => fd_dup::dup2(a, b),
@@ -186,6 +187,61 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
                 return EXIT;
             }
         },
+        #[cfg(target_os = "none")]
+        nr::ARCH_PRCTL => super::arch_prctl::current_arch_prctl(a, b),
+        #[cfg(not(test))]
+        nr::OPEN | nr::OPENAT | nr::CREAT => {
+            // SAFETY: the dispatcher owns the live writable frame.
+            unsafe { super::open::kernel_user_open_compat(frame) };
+            return COMPLETED;
+        }
+        #[cfg(not(test))]
+        nr::OPENAT2 => {
+            // SAFETY: the dispatcher owns the live writable frame.
+            unsafe { super::open::kernel_user_openat2_compat(frame) };
+            return COMPLETED;
+        }
+        #[cfg(not(test))]
+        nr::SYNC_FILE_RANGE => {
+            // SAFETY: the dispatcher owns the live writable frame.
+            unsafe { super::sync_file_range::kernel_user_sync_file_range_compat(frame) };
+            return COMPLETED;
+        }
+        #[cfg(not(test))]
+        nr::FALLOCATE => {
+            // SAFETY: the dispatcher owns the live writable frame.
+            unsafe { super::fallocate::kernel_user_fallocate_compat(frame) };
+            return COMPLETED;
+        }
+        #[cfg(not(test))]
+        nr::EVENTFD | nr::EVENTFD2 => {
+            let flags = if frame.rax == nr::EVENTFD { 0 } else { b as u32 };
+            // SAFETY: the dispatcher owns the live writable frame.
+            unsafe { super::eventfd::kernel_user_eventfd_compat(frame, flags) };
+            return COMPLETED;
+        }
+        #[cfg(not(test))]
+        nr::PIPE => super::pipe_io::kernel_user_pipe_create_compat(a, 0),
+        #[cfg(not(test))]
+        nr::PIPE2 => super::pipe_io::kernel_user_pipe_create_compat(a, b as u32),
+        #[cfg(not(test))]
+        nr::READLINK => super::readlink::kernel_user_readlink_compat(
+            a, super::ext4_path::AT_FDCWD, b, c,
+        ),
+        #[cfg(not(test))]
+        nr::READLINKAT => super::readlink::kernel_user_readlink_compat(b, a as i32, c, frame.r10),
+        #[cfg(not(test))]
+        nr::IOPL => super::io_port::kernel_user_iopl_compat(a),
+        #[cfg(not(test))]
+        nr::IOPERM => super::io_port::kernel_user_ioperm_compat(a, b, c),
+        nr::POLL => super::poll::kernel_user_poll(a, b),
+        nr::CLOSE_RANGE => super::close_range::kernel_user_close_range(a, b, c),
+        nr::FUTEX_WAITV => {
+            futex::kernel_user_futex_waitv_compat(a, b, c, frame.r10, frame.r8)
+        }
+        nr::FUTEX_WAIT => {
+            futex::kernel_user_futex2_wait_compat(a, b, c, frame.r10, frame.r8, frame.r9)
+        }
         nr::PIDFD_OPEN => super::pidfd::kernel_user_pidfd_open(a, b),
         nr::PIDFD_GETFD => super::pidfd::kernel_user_pidfd_getfd(a, b, c),
         nr::PROCESS_MRELEASE => super::pidfd::kernel_user_process_mrelease(a, b),
@@ -245,6 +301,12 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::SET_ROBUST_LIST => robust_list::kernel_user_set_robust_list(a, b),
         nr::GET_ROBUST_LIST => robust_list::kernel_user_get_robust_list(a as u32, b, c),
         nr::RSEQ => rseq::kernel_user_rseq(a, b, c, frame.r10),
+        #[cfg(not(test))]
+        _ => match super::unavailable::read_from_frame(frame) {
+            Some(result) => result,
+            None => return FALLBACK,
+        },
+        #[cfg(test)]
         _ => return FALLBACK,
     };
 
