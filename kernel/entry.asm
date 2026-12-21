@@ -13032,10 +13032,8 @@ kernel_user_exit_handler:
 .sys_read_pipe_read:
     mov rdi, rbx
     call kernel_user_pipe_read_compat
-    mov rax, [rbx + IRQ_FRAME_RAX_OFFSET]
     xor eax, eax
     jmp .user_exit_return
-
 .sys_pipe_eagain:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EAGAIN
     xor eax, eax
@@ -13090,12 +13088,1732 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
+.sys_read_pipe_data:
+    cmp r14, rax
+    cmova r14, rax
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rsi, r14
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov edx, [r13 + LINUX_PIPE_HEAD_OFFSET]
+    xor ecx, ecx
+.sys_read_pipe_copy:
+    movzx eax, byte [r13 + rdx]
+    mov [rdi + rcx], al
+    inc edx
+    and edx, LINUX_PIPE_CAPACITY - 1
+    inc rcx
+    cmp rcx, r14
+    jb .sys_read_pipe_copy
+    mov [r13 + LINUX_PIPE_HEAD_OFFSET], edx
+    sub [r13 + LINUX_PIPE_COUNT_OFFSET], r14d
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], r14
+    xor eax, eax
+    jmp .user_exit_return
+
 .sys_write_pipe:
+    test eax, LINUX_FD_EXT4_READ
+    jnz .sys_write_ext4
+    test eax, LINUX_FD_EVENTFD
+    jnz .sys_write_eventfd
+    test eax, LINUX_FD_PIPE_WRITE
+    jz .sys_ret_ebadf
     mov rdi, rbx
     call kernel_user_pipe_write_compat
     test eax, eax
     jnz .sys_exit
-    mov rax, [rbx + IRQ_FRAME_RAX_OFFSET]
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_readv:
+    ; M258: readv on fds 0-2 reports end of input, like read (M247).
+    ; M287: readv on a pipe read end scatters its bytes over the iovecs.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    and eax, LINUX_FD_TYPE_MASK
+    cmp eax, LINUX_FD_CONSOLE
+    je .sys_readv_console
+    test eax, LINUX_FD_EXT4_READ
+    jnz .sys_ret_ebadf                   ; regular-file readv is not implemented
+    test eax, LINUX_FD_EVENTFD          ; M288: no vectored eventfd I/O
+    jnz .sys_dup_einval
+    test eax, LINUX_FD_PIPE_READ
+    jnz .sys_readv_pipe
+    test eax, LINUX_FD_PIPE_WRITE
+    jnz .sys_ret_ebadf
+    test eax, LINUX_FD_EXT4_DIR
+    jnz .sys_read_isdir
+    jmp .sys_ret_ebadf
+.sys_readv_pipe:
+    mov r14, [rbx + IRQ_FRAME_RDX_OFFSET]
+    cmp r14, LINUX_IOV_MAX
+    ja .sys_dup_einval
+    test r14, r14
+    jz .sys_ret_zero
+    ; M307: the iovec array must be readable before anything else.
+    mov r12d, eax
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rsi, r14
+    shl rsi, 4
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov eax, r12d
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    imul eax, eax, LINUX_PIPE_SIZE
+    lea r13, [rel kernel_user_pipes]
+    add r13, rax
+    cmp dword [r13 + LINUX_PIPE_COUNT_OFFSET], 0
+    jne .sys_readv_pipe_table
+    cmp byte [r13 + LINUX_PIPE_WRITERS_OFFSET], 0
+    je .sys_ret_zero
+    jmp .sys_pipe_eagain
+.sys_readv_pipe_table:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], 0   ; bytes copied so far
+    mov r12, [rbx + IRQ_FRAME_RSI_OFFSET]
+    xor r15d, r15d
+.sys_readv_pipe_iov:
+    cmp r15, r14
+    jae .sys_readv_pipe_done
+    cmp dword [r13 + LINUX_PIPE_COUNT_OFFSET], 0
+    je .sys_readv_pipe_done
+    mov rsi, [r12 + 8]
+    mov eax, [r13 + LINUX_PIPE_COUNT_OFFSET]
+    cmp rsi, rax
+    cmova rsi, rax
+    test rsi, rsi
+    jz .sys_readv_pipe_next
+    mov rdi, [r12]
+    call kernel_user_range_writable
+    test eax, eax
+    jnz .sys_readv_pipe_copy
+    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], 0
+    je .sys_misc_efault
+    jmp .sys_readv_pipe_done
+.sys_readv_pipe_copy:
+    mov rsi, [r12 + 8]                  ; recompute the chunk after the call
+    mov eax, [r13 + LINUX_PIPE_COUNT_OFFSET]
+    cmp rsi, rax
+    cmova rsi, rax
+    add [rbx + IRQ_FRAME_RAX_OFFSET], rsi
+    sub [r13 + LINUX_PIPE_COUNT_OFFSET], esi
+    mov rdi, [r12]
+    mov edx, [r13 + LINUX_PIPE_HEAD_OFFSET]
+.sys_readv_pipe_byte:
+    movzx eax, byte [r13 + rdx]
+    mov [rdi], al
+    inc rdi
+    inc edx
+    and edx, LINUX_PIPE_CAPACITY - 1
+    dec rsi
+    jnz .sys_readv_pipe_byte
+    mov [r13 + LINUX_PIPE_HEAD_OFFSET], edx
+.sys_readv_pipe_next:
+    add r12, LINUX_IOVEC_SIZE
+    inc r15
+    jmp .sys_readv_pipe_iov
+.sys_readv_pipe_done:
+    xor eax, eax
+    jmp .user_exit_return
+.sys_readv_console:
+    mov rsi, [rbx + IRQ_FRAME_RDX_OFFSET]
+    cmp rsi, LINUX_IOV_MAX
+    ja .sys_dup_einval
+    test rsi, rsi
+    jz .sys_ret_zero
+    ; M307: end of input only after the iovec array proves readable.
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    shl rsi, 4
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    jmp .sys_ret_zero
+
+.sys_fchown:
+    mov r15d, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov r12d, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov r13d, [rbx + IRQ_FRAME_RDX_OFFSET]
+    jmp .sys_chown_fd
+.sys_fchmod:
+    ; Direct fd arguments are unsigned, not AT_FDCWD.
+    mov r15d, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov r12d, [rbx + IRQ_FRAME_RSI_OFFSET]
+    jmp .sys_chmod_fd
+.sys_utime:
+    ; M461: legacy utimbuf contains two signed 64-bit seconds.
+    mov r14, [rbx + IRQ_FRAME_RDI_OFFSET]
+    test r14, r14
+    jz .sys_misc_efault
+    mov r15d, LINUX_AT_FDCWD
+    xor r13d, r13d
+    mov r12, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test r12, r12
+    jz .sys_utimens_resolve
+    mov rdi, r12
+    mov esi, 16
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rax, [r12]
+    mov rdx, [r12 + 8]
+    lea r12, [rel kernel_user_timestamp_args]
+    mov [r12], rax
+    mov qword [r12 + 8], 0
+    mov [r12 + 16], rdx
+    mov qword [r12 + 24], 0
+    jmp .sys_utimens_resolve
+.sys_utimes:
+    mov r14, [rbx + IRQ_FRAME_RDI_OFFSET]
+    test r14, r14
+    jz .sys_misc_efault
+    mov r15d, LINUX_AT_FDCWD
+    mov r12, [rbx + IRQ_FRAME_RSI_OFFSET]
+    jmp .sys_timeval_common
+.sys_futimesat:
+    mov r15d, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov r12, [rbx + IRQ_FRAME_RDX_OFFSET]
+.sys_timeval_common:
+    xor r13d, r13d
+    test r12, r12
+    jz .sys_utimens_resolve
+    mov rdi, r12
+    mov esi, 32
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rax, [r12 + 8]
+    mov rdx, [r12 + 24]
+    cmp rax, 999999
+    ja .sys_dup_einval
+    cmp rdx, 999999
+    ja .sys_dup_einval
+    imul rax, 1000
+    imul rdx, 1000
+    mov rcx, [r12]
+    mov r8, [r12 + 16]
+    lea r12, [rel kernel_user_timestamp_args]
+    mov [r12], rcx
+    mov [r12 + 8], rax
+    mov [r12 + 16], r8
+    mov [r12 + 24], rdx
+    jmp .sys_utimens_resolve
+.sys_utimensat:
+    ; M460: update the shared atime/mtime pair and ctime in RAM.
+    mov r15d, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov r13d, [rbx + IRQ_FRAME_R10_OFFSET]
+    test r13d, ~0x1100
+    jnz .sys_dup_einval
+    mov r12, [rbx + IRQ_FRAME_RDX_OFFSET]
+    test r12, r12
+    jz .sys_utimens_resolve
+    mov rdi, r12
+    mov esi, 32
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rax, [r12 + 8]
+    cmp rax, 999999999
+    jbe .sys_utimens_second
+    cmp rax, 0x3ffffffe             ; UTIME_OMIT
+    je .sys_utimens_second
+    cmp rax, 0x3fffffff             ; UTIME_NOW
+    jne .sys_dup_einval
+.sys_utimens_second:
+    mov rdx, [r12 + 24]
+    cmp rdx, 999999999
+    jbe .sys_utimens_valid
+    cmp rdx, 0x3ffffffe
+    je .sys_utimens_valid
+    cmp rdx, 0x3fffffff
+    jne .sys_dup_einval
+.sys_utimens_valid:
+    cmp rax, 0x3ffffffe
+    jne .sys_utimens_resolve
+    cmp rdx, 0x3ffffffe
+    je .sys_ret_zero                 ; two OMITs need no inode lookup
+.sys_utimens_resolve:
+    test r14, r14
+    jnz .sys_utimens_nonnull
+    test r13d, r13d
+    jnz .sys_dup_einval
+    jmp .sys_utimens_fd
+.sys_utimens_nonnull:
+    test r13d, LINUX_AT_EMPTY_PATH
+    jz .sys_utimens_path
+    mov rdi, r14
+    mov esi, 1
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    cmp byte [r14], 0
+    jne .sys_utimens_path
+    cmp r15d, LINUX_AT_FDCWD
+    je .sys_utimens_cwd
+.sys_utimens_fd:
+    mov edi, r15d
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    and eax, LINUX_FD_TYPE_MASK
+    test eax, LINUX_FD_EXT4_READ
+    jnz .sys_utimens_file
+    test eax, LINUX_FD_EVENTFD | LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
+    jnz .sys_utimens_other_fd
+    test eax, LINUX_FD_EXT4_DIR
+    jz .sys_utimens_other_fd
+    and eax, LINUX_FD_EXT4_DIR_INDEX_MASK
+    imul eax, eax, LINUX_EXT4_FD_SIZE
+    lea rcx, [rel kernel_user_ext4_files]
+    add rcx, rax
+    cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 1
+    jne .sys_ret_ebadf
+    mov r14, [rcx + LINUX_EXT4_FD_DIR_NODE]
+    jmp .sys_utimens_node
+.sys_utimens_file:
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    imul eax, eax, LINUX_EXT4_FD_SIZE
+    lea rcx, [rel kernel_user_ext4_files]
+    add rcx, rax
+    cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 1
+    jne .sys_ret_ebadf
+    mov r14, [rcx + LINUX_EXT4_FD_NODE]
+    jmp .sys_utimens_node
+.sys_utimens_other_fd:
+    ; Preserve the existing no-times console/pipe behavior.
+    test r12, r12
+    jz .sys_ret_zero
+    jmp .sys_landlock
+.sys_utimens_cwd:
+    cmp dword [rel ext4_namespace + EXT4_NAMESPACE.count], 0
+    je .sys_ret_enoent
+    lea r14, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
+    mov rax, [rel kernel_user_cwd_node]
+    test rax, rax
+    cmovnz r14, rax
+    jmp .sys_utimens_node
+.sys_utimens_path:
+    mov rdi, r14
+    mov esi, r15d
+    xor edx, edx
+    test r13d, LINUX_AT_SYMLINK_NOFOLLOW
+    setz dl
+    call ext4_root_path_lookup
+    test edx, edx
+    jz .sys_utimens_path_ready
+    cmp edx, 1
+    je .sys_ret_eio
+    jmp .sys_open_error
+.sys_utimens_path_ready:
+    mov r14, rax
+.sys_utimens_node:
+    test r14, r14
+    jz .sys_ret_eio
+    call kernel_user_caps_load
+    mov edx, [rel kernel_user_fsids]
+    cmp edx, [r14 + EXT4_NODE.uid]
+    je .sys_utimens_authorized
+    bt rax, LINUX_CAP_FOWNER
+    jc .sys_utimens_authorized
+    ; Only NULL or two NOW values allow a nonowner with write access.
+    test r12, r12
+    jz .sys_utimens_write
+    cmp qword [r12 + 8], 0x3fffffff
+    jne .sys_getrlimit_eperm
+    cmp qword [r12 + 24], 0x3fffffff
+    jne .sys_getrlimit_eperm
+.sys_utimens_write:
+    mov rdi, r14
+    mov esi, 2
+    xor edx, edx
+    call ext4_node_permission
+    test rax, rax
+    jnz .sys_open_error
+.sys_utimens_authorized:
+    ; Sample realtime once, including for the change timestamp.
+    mov r13, [rel kernel_boot_epoch_seconds]
+    test r13, r13
+    jz .sys_dup_einval
+    mov r15, [rel kernel_tsc_hz]
+    test r15, r15
+    jz .sys_dup_einval
+    rdtsc
+    shl rdx, 32
+    or rax, rdx
+    sub rax, [rel kernel_tsc_base]
+    mov ecx, LINUX_NSEC_PER_SEC
+    mul rcx
+    div r15
+    xor edx, edx
+    div rcx
+    add rax, r13
+    mov r8, rax
+    mov r9, rdx
+    mov r15, r14
+    lea rcx, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
+    sub r15, rcx
+    shr r15, 6
+    imul r15d, EXT4_NODE_TIMES_SIZE
+    lea rcx, [rel ext4_namespace + EXT4_NAMESPACE.times]
+    add r15, rcx
+    test r12, r12
+    jz .sys_utimens_both_now
+    mov rcx, [r12 + 8]
+    cmp rcx, 0x3ffffffe
+    je .sys_utimens_mtime
+    mov rax, [r12]
+    cmp rcx, 0x3fffffff
+    jne .sys_utimens_atime_store
+    mov rax, r8
+    mov rcx, r9
+.sys_utimens_atime_store:
+    mov [r15], rax
+    mov [r15 + 8], rcx
+.sys_utimens_mtime:
+    mov rcx, [r12 + 24]
+    cmp rcx, 0x3ffffffe
+    je .sys_utimens_ctime
+    mov rax, [r12 + 16]
+    cmp rcx, 0x3fffffff
+    jne .sys_utimens_mtime_store
+    mov rax, r8
+    mov rcx, r9
+.sys_utimens_mtime_store:
+    mov [r15 + 16], rax
+    mov [r15 + 24], rcx
+    jmp .sys_utimens_ctime
+.sys_utimens_both_now:
+    mov [r15], r8
+    mov [r15 + 8], r9
+    mov [r15 + 16], r8
+    mov [r15 + 24], r9
+.sys_utimens_ctime:
+    mov [r15 + 32], r8
+    mov [r15 + 40], r9
+    cmp byte [rel kernel_user_snapshot_dirty], 1
+    je .sys_utimens_volatile
+    cmp dword [r14 + EXT4_NODE.kind], 2
+    je .sys_utimens_directory_mode
+    cmp dword [r14 + EXT4_NODE.kind], 1
+    je .sys_utimens_regular_link_mode
+    cmp dword [r14 + EXT4_NODE.kind], 7
+    jne .sys_utimens_volatile
+.sys_utimens_regular_link_mode:
+    test dword [r14 + EXT4_NODE.mode], 0o7000
+    jnz .sys_utimens_volatile
+    jmp .sys_utimens_mark_time
+.sys_utimens_directory_mode:
+    test dword [r14 + EXT4_NODE.mode], 0o4000
+    jnz .sys_utimens_volatile
+.sys_utimens_mark_time:
+    lea rax, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
+    mov rdx, r14
+    sub rdx, rax
+    shr rdx, 6
+    lea rax, [rel ext4_snapshot_dirty_rows]
+    or byte [rax + rdx], 8
+    mov byte [rel kernel_user_snapshot_dirty], 2
+    jmp .sys_ret_zero
+.sys_utimens_volatile:
+    mov byte [rel kernel_user_snapshot_dirty], 1
+    jmp .sys_ret_zero
+.sys_mkdirat:
+    mov r12d, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov r15d, [rbx + IRQ_FRAME_RDX_OFFSET]
+    jmp .sys_mkdir_common
+.sys_mkdir:
+    mov r12d, LINUX_AT_FDCWD
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov r15d, [rbx + IRQ_FRAME_RSI_OFFSET]
+.sys_mkdir_common:
+    mov esi, r12d
+    mov edx, 7                       ; resolve parent, trim trailing slash
+    call ext4_root_path_lookup
+    test edx, edx
+    jz .sys_mkdir_parent
+    cmp edx, 1
+    je .sys_ret_eio
+    jmp .sys_open_error
+.sys_mkdir_parent:
+    mov rdi, rax
+    mov esi, r15d
+    mov edx, 2                       ; directory
+    call ext4_snapshot_create
+    test rax, rax
+    js .sys_open_error
+    jmp .sys_ret_zero
+
+.sys_unlinkat:
+    test dword [rbx + IRQ_FRAME_RDX_OFFSET], ~0x200
+    jnz .sys_dup_einval
+    mov r12d, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov r15, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test dword [rbx + IRQ_FRAME_RDX_OFFSET], 0x200
+    jnz .sys_rmdir_common
+    jmp .sys_unlink_common
+.sys_rmdir:
+    mov r12d, LINUX_AT_FDCWD
+    mov r15, [rbx + IRQ_FRAME_RDI_OFFSET]
+.sys_rmdir_common:
+    ; Resolve parent first, trimming trailing slashes but never following
+    ; the final name (even if it is a symlink with a trailing slash).
+    mov rdi, r15
+    mov esi, r12d
+    mov edx, 7
+    call ext4_root_path_lookup
+    test edx, edx
+    jz .sys_rmdir_parent
+    cmp edx, 1
+    je .sys_ret_eio
+    cmp rax, -LINUX_EEXIST
+    jne .sys_open_error
+    mov rax, -LINUX_EBUSY
+    jmp .sys_open_error
+.sys_rmdir_parent:
+    mov rdi, rax
+    call ext4_snapshot_rmdir
+    jmp .sys_open_error
+.sys_unlink:
+    mov r12d, LINUX_AT_FDCWD
+    mov r15, [rbx + IRQ_FRAME_RDI_OFFSET]
+.sys_unlink_common:
+    ; Resolve without following the final symlink; reject directory removal.
+    mov rdi, r15
+    mov esi, r12d
+    xor edx, edx
+    call ext4_root_path_lookup
+    test edx, edx
+    jz .sys_unlink_node
+    cmp edx, 1
+    je .sys_ret_eio
+    jmp .sys_open_error
+.sys_unlink_node:
+    mov r13, rax
+    cmp dword [r13 + EXT4_NODE.kind], 2
+    je .sys_read_isdir
+    ; Resolve the actual parent and basename, not the inode's canonical
+    ; entry: multiple hard links can name the same pinned regular-file row.
+    mov rdi, r15
+    mov esi, r12d
+    mov edx, 3
+    call ext4_root_path_lookup
+    test edx, edx
+    jz .sys_unlink_parent
+    cmp edx, 1
+    je .sys_ret_eio
+    jmp .sys_open_error
+.sys_unlink_parent:
+    mov rdi, rax
+    mov rsi, r13
+    xor edx, edx
+    call ext4_snapshot_unlink
+    jmp .sys_open_error
+.sys_rename:
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov esi, LINUX_AT_FDCWD
+    mov rdx, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov ecx, LINUX_AT_FDCWD
+    xor r8d, r8d
+    jmp .sys_rename_common
+.sys_renameat2:
+    mov r8d, [rbx + IRQ_FRAME_R8_OFFSET]
+    test r8d, ~7
+    jnz .sys_dup_einval
+    mov eax, r8d
+    and eax, 3
+    cmp eax, 3
+    je .sys_dup_einval
+    test r8d, ~1
+    jnz .sys_rename_unsupported
+    jmp .sys_renameat_args
+.sys_renameat:
+    xor r8d, r8d
+.sys_renameat_args:
+    mov esi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov ecx, [rbx + IRQ_FRAME_RDX_OFFSET]
+    mov rdx, [rbx + IRQ_FRAME_R10_OFFSET]
+.sys_rename_common:
+    call ext4_snapshot_rename
+    jmp .sys_open_error
+.sys_rename_unsupported:
+    mov rax, -LINUX_EOPNOTSUPP
+    jmp .sys_open_error
+.sys_link:
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov esi, LINUX_AT_FDCWD
+    mov rdx, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov ecx, LINUX_AT_FDCWD
+    xor r8d, r8d
+    jmp .sys_link_common
+.sys_linkat:
+    mov r8d, [rbx + IRQ_FRAME_R8_OFFSET]
+    test r8d, ~0x1400
+    jnz .sys_dup_einval
+    mov esi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov ecx, [rbx + IRQ_FRAME_RDX_OFFSET]
+    mov rdx, [rbx + IRQ_FRAME_R10_OFFSET]
+.sys_link_common:
+    call ext4_snapshot_link
+    jmp .sys_open_error
+.sys_chown:
+    xor r10d, r10d
+    jmp .sys_chown_legacy
+.sys_lchown:
+    mov r10d, LINUX_AT_SYMLINK_NOFOLLOW
+.sys_chown_legacy:
+    mov r14, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov r15d, LINUX_AT_FDCWD
+    mov r12d, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov r13d, [rbx + IRQ_FRAME_RDX_OFFSET]
+    jmp .sys_chown_path
+.sys_fchownat:
+    mov r10d, [rbx + IRQ_FRAME_R8_OFFSET]
+    test r10d, ~0x1100
+    jnz .sys_dup_einval
+    mov r15d, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov r12d, [rbx + IRQ_FRAME_RDX_OFFSET]
+    mov r13d, [rbx + IRQ_FRAME_R10_OFFSET]
+    test r10d, LINUX_AT_EMPTY_PATH
+    jz .sys_chown_path
+    mov rdi, r14
+    mov esi, 1
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    cmp byte [r14], 0
+    jne .sys_chown_at_path
+    cmp r15d, LINUX_AT_FDCWD
+    je .sys_chown_cwd
+.sys_chown_fd:
+    mov edi, r15d
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    and eax, LINUX_FD_TYPE_MASK
+    test eax, LINUX_FD_EXT4_READ
+    jnz .sys_chown_file
+    test eax, LINUX_FD_EVENTFD | LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
+    jnz .sys_chown_non_ext4
+    test eax, LINUX_FD_EXT4_DIR
+    jz .sys_chown_non_ext4
+    and eax, LINUX_FD_EXT4_DIR_INDEX_MASK
+    imul eax, eax, LINUX_EXT4_FD_SIZE
+    lea rcx, [rel kernel_user_ext4_files]
+    add rcx, rax
+    cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 1
+    jne .sys_ret_ebadf
+    mov r14, [rcx + LINUX_EXT4_FD_DIR_NODE]
+    jmp .sys_chown_node
+.sys_chown_file:
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    imul eax, eax, LINUX_EXT4_FD_SIZE
+    lea rcx, [rel kernel_user_ext4_files]
+    add rcx, rax
+    cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 1
+    jne .sys_ret_ebadf
+    mov r14, [rcx + LINUX_EXT4_FD_NODE]
+    jmp .sys_chown_node
+.sys_chown_non_ext4:
+    cmp r12d, -1
+    jne .sys_getrlimit_eperm
+    cmp r13d, -1
+    jne .sys_getrlimit_eperm
+    jmp .sys_ret_zero
+.sys_chown_cwd:
+    cmp dword [rel ext4_namespace + EXT4_NAMESPACE.count], 0
+    je .sys_ret_enoent
+    lea r14, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
+    mov rax, [rel kernel_user_cwd_node]
+    test rax, rax
+    cmovnz r14, rax
+    jmp .sys_chown_node
+.sys_chown_at_path:
+    mov r10d, [rbx + IRQ_FRAME_R8_OFFSET]
+.sys_chown_path:
+    mov rdi, r14
+    mov esi, r15d
+    xor edx, edx
+    test r10d, LINUX_AT_SYMLINK_NOFOLLOW
+    setz dl
+    call ext4_root_path_lookup
+    test edx, edx
+    jz .sys_chown_path_ready
+    cmp edx, 1
+    je .sys_ret_eio
+    jmp .sys_open_error
+.sys_chown_path_ready:
+    mov r14, rax
+.sys_chown_node:
+    ; M418: -1 is an omitted uid/gid. Nonprivileged owners may retain
+    ; uid and choose their existing group or a group they belong to.
+    test r14, r14
+    jz .sys_ret_eio
+    cmp r12d, -1
+    jne .sys_chown_authorize
+    cmp r13d, -1
+    je .sys_ret_zero
+.sys_chown_authorize:
+    call kernel_user_caps_load
+    bt rax, LINUX_CAP_CHOWN
+    jc .sys_chown_prepare
+    mov edx, [r14 + EXT4_NODE.uid]
+    cmp edx, [rel kernel_user_fsids]
+    jne .sys_getrlimit_eperm
+    cmp r12d, -1
+    je .sys_chown_group
+    cmp r12d, edx
+    jne .sys_getrlimit_eperm
+.sys_chown_group:
+    cmp r13d, -1
+    je .sys_chown_prepare
+    cmp r13d, [r14 + EXT4_NODE.gid]
+    je .sys_chown_prepare
+    cmp r13d, [rel kernel_user_fsids + 4]
+    je .sys_chown_prepare
+    mov ecx, [rel kernel_user_group_count]
+    cmp ecx, LINUX_GROUPS_CAPACITY
+    ja .sys_ret_eio
+    lea rsi, [rel kernel_user_groups]
+.sys_chown_scan_groups:
+    test ecx, ecx
+    jz .sys_getrlimit_eperm
+    cmp r13d, [rsi]
+    je .sys_chown_prepare
+    add rsi, 4
+    dec ecx
+    jmp .sys_chown_scan_groups
+.sys_chown_prepare:
+    cmp r12d, -1
+    cmove r12d, [r14 + EXT4_NODE.uid]
+    cmp r13d, -1
+    cmove r13d, [r14 + EXT4_NODE.gid]
+    mov eax, [r14 + EXT4_NODE.mode]
+    cmp dword [r14 + EXT4_NODE.kind], 1
+    jne .sys_chown_publish
+    ; Explicit chown strips setuid and executable setgid on regular files.
+    ; Non-executable setgid (mandatory-lock marker) and directory bits stay.
+    and eax, ~0o4000
+    test eax, 0o010
+    jz .sys_chown_publish
+    and eax, ~0o2000
+.sys_chown_publish:
+    cmp r12d, [r14 + EXT4_NODE.uid]
+    jne .sys_chown_store
+    cmp r13d, [r14 + EXT4_NODE.gid]
+    jne .sys_chown_store
+    cmp eax, [r14 + EXT4_NODE.mode]
+    je .sys_ret_zero
+.sys_chown_store:
+    cmp byte [rel kernel_user_snapshot_dirty], 1
+    je .sys_chown_volatile
+    cmp dword [r14 + EXT4_NODE.kind], 1
+    je .sys_chown_kind_ready
+    cmp dword [r14 + EXT4_NODE.kind], 2
+    je .sys_chown_kind_ready
+    cmp dword [r14 + EXT4_NODE.kind], 7
+    jne .sys_chown_volatile
+.sys_chown_kind_ready:
+    mov edx, [r14 + EXT4_NODE.mode]
+    cmp dword [r14 + EXT4_NODE.kind], 1
+    jne .sys_chown_other_kind
+    test edx, 0o1000
+    jnz .sys_chown_volatile
+    test eax, 0o7000
+    jnz .sys_chown_volatile
+    jmp .sys_chown_mode_checked
+.sys_chown_other_kind:
+    or edx, eax
+    mov ecx, 0o7000
+    cmp dword [r14 + EXT4_NODE.kind], 2
+    jne .sys_chown_mask_ready
+    mov ecx, 0o4000
+.sys_chown_mask_ready:
+    test edx, ecx
+    jnz .sys_chown_volatile
+.sys_chown_mode_checked:
+    mov ecx, 4
+    cmp eax, [r14 + EXT4_NODE.mode]
+    je .sys_chown_dirty_ready
+    or ecx, 2
+.sys_chown_dirty_ready:
+    mov [r14 + EXT4_NODE.uid], r12d
+    mov [r14 + EXT4_NODE.gid], r13d
+    mov [r14 + EXT4_NODE.mode], eax
+    lea rax, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
+    mov rdx, r14
+    sub rdx, rax
+    shr rdx, 6
+    lea rax, [rel ext4_snapshot_dirty_rows]
+    or byte [rax + rdx], cl
+    mov byte [rel kernel_user_snapshot_dirty], 2
+    jmp .sys_chown_touch
+.sys_chown_volatile:
+    mov [r14 + EXT4_NODE.uid], r12d
+    mov [r14 + EXT4_NODE.gid], r13d
+    mov [r14 + EXT4_NODE.mode], eax
+    mov byte [rel kernel_user_snapshot_dirty], 1
+.sys_chown_touch:
+    mov rdi, r14
+    call ext4_snapshot_touch_ctime
+    jmp .sys_ret_zero
+.sys_symlink:
+    mov r12d, LINUX_AT_FDCWD
+    mov r13, [rbx + IRQ_FRAME_RSI_OFFSET]
+    jmp .sys_symlink_common
+.sys_symlinkat:
+    mov r12d, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov r13, [rbx + IRQ_FRAME_RDX_OFFSET]
+.sys_symlink_common:
+    ; Copy the opaque target first, checking every byte. It need not exist.
+    mov r14, [rbx + IRQ_FRAME_RDI_OFFSET]
+    xor r15d, r15d
+.sys_symlink_target_byte:
+    cmp r15d, LINUX_PATH_MAX
+    jae .sys_path_scan_toolong
+    lea rdi, [r14 + r15]
+    cmp rdi, r14
+    jb .sys_misc_efault
+    mov esi, 1
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov al, [r14 + r15]
+    test al, al
+    jz .sys_symlink_target_ready
+    lea rdx, [rel ext4_symlink_target]
+    mov [rdx + r15], al
+    inc r15d
+    jmp .sys_symlink_target_byte
+.sys_symlink_target_ready:
+    test r15d, r15d
+    jz .sys_ret_enoent
+    mov [rel ext4_symlink_target_length], r15d
+    mov rdi, r13
+    mov esi, r12d
+    mov edx, 7
+    call ext4_root_path_lookup
+    test edx, edx
+    jnz .sys_symlink_path_error
+    cmp byte [rel ext4_create_trailing], 0
+    jne .sys_ret_enoent
+    mov rdi, rax
+    mov esi, 0o777
+    mov edx, 7
+    call ext4_snapshot_create
+    test rax, rax
+    js .sys_open_error
+    jmp .sys_ret_zero
+.sys_symlink_path_error:
+    cmp edx, 1
+    je .sys_ret_eio
+    jmp .sys_open_error
+.sys_readlink:
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov esi, LINUX_AT_FDCWD
+    mov r12, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov r13d, [rbx + IRQ_FRAME_RDX_OFFSET]
+    jmp .sys_readlink_common
+.sys_readlinkat:
+    mov esi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov r12, [rbx + IRQ_FRAME_RDX_OFFSET]
+    mov r13d, [rbx + IRQ_FRAME_R10_OFFSET]
+.sys_readlink_common:
+    test r13d, r13d
+    jle .sys_dup_einval
+    xor edx, edx
+    call ext4_root_path_lookup
+    test edx, edx
+    jnz .sys_symlink_path_error
+    cmp dword [rax + EXT4_NODE.kind], 7
+    jne .sys_dup_einval
+    mov r14, rax
+    cmp r13d, [r14 + EXT4_NODE.size]
+    cmova r13d, [r14 + EXT4_NODE.size]
+    mov rdi, r12
+    mov esi, r13d
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, r14
+    call ext4_user_symlink_target
+    test rax, rax
+    jz .sys_ret_eio
+    mov rdi, r12
+    mov rsi, rax
+    mov ecx, r13d
+    cld
+    rep movsb                       ; readlink never appends a NUL
+    test r13, r13
+    jz .sys_readlink_return
+    mov rdi, r14
+    call ext4_snapshot_touch_atime
+.sys_readlink_return:
+    mov rax, r13
+    jmp .sys_open_error
+.sys_iopl:
+    ; M376: iopl(level). level > 3 -> EINVAL; 0 is a no-op; raising
+    ; needs CAP_SYS_RAWIO, and user port I/O is never granted.
+    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    cmp eax, 3
+    ja .sys_dup_einval
+    test eax, eax
+    jz .sys_ret_zero
+    jmp .sys_ioperm_cap
+.sys_ioperm:
+    ; M376: ioperm(from, num, turn_on): range within 65536 ports.
+    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rcx, [rbx + IRQ_FRAME_RSI_OFFSET]
+    add rcx, rax
+    jc .sys_dup_einval
+    cmp rcx, rax
+    jbe .sys_dup_einval
+    cmp rcx, 65536
+    ja .sys_dup_einval
+    mov rax, [rbx + IRQ_FRAME_RDX_OFFSET]
+    test eax, eax
+    jz .sys_ret_zero
+.sys_ioperm_cap:
+    call kernel_user_caps_load
+    bt rax, LINUX_CAP_SYS_RAWIO
+    jnc .sys_getrlimit_eperm
+    jmp .sys_landlock
+.sys_socket:
+    ; M375: no network stack. Validate domain/type, then no family is supported.
+    mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test eax, ~0x8080F
+    jnz .sys_dup_einval
+    and eax, 0xF
+    jz .sys_dup_einval
+    cmp eax, 7
+    jae .sys_dup_einval
+    cmp eax, 4
+    je .sys_dup_einval
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EAFNOSUPPORT
+    xor eax, eax
+    jmp .user_exit_return
+.sys_sock_fd:
+    ; M375: socket calls on fds: closed -> EBADF, otherwise not a socket.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOTSOCK
+    xor eax, eax
+    jmp .user_exit_return
+.sys_mq_open:
+    ; M374: no message queues; O_CREAT needs storage we lack.
+    mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test eax, 0x40
+    jnz .sys_ipcget_enospc
+    jmp .sys_path_rdi_enoent
+.sys_semget:
+    ; M373: SysV IPC. semget nsems must be 0..32000.
+    mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]
+    cmp eax, 32000
+    ja .sys_dup_einval
+.sys_ipcget:
+    ; M373: no IPC objects exist; creating one needs storage we lack.
+    mov rcx, [rbx + IRQ_FRAME_RDX_OFFSET]
+    jmp .sys_ipcget_key
+.sys_msgget:
+    mov rcx, [rbx + IRQ_FRAME_RSI_OFFSET]
+.sys_ipcget_key:
+    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    test eax, eax
+    jz .sys_ipcget_enospc
+    test ecx, 0x200
+    jnz .sys_ipcget_enospc
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOENT
+    xor eax, eax
+    jmp .user_exit_return
+.sys_ipcget_enospc:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOSPC
+    xor eax, eax
+    jmp .user_exit_return
+.sys_futex_waitv:
+    ; M372: futex_waitv(waiters, nr, flags, timeout, clockid). flags must
+    ; be 0, nr 1..FUTEX_WAITV_MAX (128) and, with a timeout, the clock
+    ; REALTIME or MONOTONIC (-EINVAL). The nr 24-byte entries must be
+    ; readable (-EFAULT) and each valid as in M348 (-EINVAL). Each futex
+    ; word is then read (-EFAULT); a changed value is -EAGAIN, otherwise
+    ; the only thread would wait for good, so it times out.
+    cmp dword [rbx + IRQ_FRAME_RDX_OFFSET], 0
+    jne .sys_dup_einval
+    mov r13d, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test r13d, r13d
+    jz .sys_dup_einval
+    cmp r13d, 128
+    ja .sys_dup_einval
+    cmp qword [rbx + IRQ_FRAME_R10_OFFSET], 0
+    je .sys_futex_waitv_read
+    cmp qword [rbx + IRQ_FRAME_R8_OFFSET], 1
+    ja .sys_dup_einval
+.sys_futex_waitv_read:
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    imul esi, r13d, 24
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov r12, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov ecx, r13d
+.sys_futex_waitv_check:
+    mov eax, [r12 + 16]
+    and eax, ~128
+    cmp eax, 2
+    jne .sys_dup_einval
+    cmp dword [r12 + 20], 0
+    jne .sys_dup_einval
+    test byte [r12 + 8], 3
+    jnz .sys_dup_einval
+    add r12, 24
+    dec ecx
+    jnz .sys_futex_waitv_check
+    mov r12, [rbx + IRQ_FRAME_RDI_OFFSET]
+.sys_futex_waitv_word:
+    mov rdi, [r12 + 8]
+    mov esi, 4
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [r12 + 8]
+    mov eax, [rdi]
+    cmp eax, [r12]
+    jne .sys_pipe_eagain
+    add r12, 24
+    dec r13d
+    jnz .sys_futex_waitv_word
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ETIMEDOUT
+    xor eax, eax
+    jmp .user_exit_return
+.sys_futex2_wait:
+    ; M371: futex_wait(uaddr, val, mask, flags, timeout, clockid). The
+    ; flag, alignment and mask rules of futex_wake apply (-EINVAL), and the
+    ; clock must be CLOCK_REALTIME or CLOCK_MONOTONIC (-EINVAL). As with
+    ; FUTEX_WAIT (M306): an unreadable word is -EFAULT, a changed value
+    ; -EAGAIN, and a match would wait on the only thread, so it times out.
+    mov eax, [rbx + IRQ_FRAME_R10_OFFSET]
+    and eax, ~128
+    cmp eax, 2
+    jne .sys_dup_einval
+    cmp dword [rbx + IRQ_FRAME_R10_OFFSET + 4], 0
+    jne .sys_dup_einval
+    test byte [rbx + IRQ_FRAME_RDI_OFFSET], 3
+    jnz .sys_dup_einval
+    cmp dword [rbx + IRQ_FRAME_RDX_OFFSET], 0
+    je .sys_dup_einval
+    cmp qword [rbx + IRQ_FRAME_R9_OFFSET], 1
+    ja .sys_dup_einval
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov esi, 4
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov eax, [rdi]
+    cmp eax, [rbx + IRQ_FRAME_RSI_OFFSET]
+    jne .sys_pipe_eagain
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ETIMEDOUT
+    xor eax, eax
+    jmp .user_exit_return
+.sys_add_key:
+    ; M370: key management. add_key(type, desc, payload, plen, ring): a
+    ; payload past 1 MiB - 1 is -E2BIG and must be readable (-EFAULT).
+    ; add_key and request_key read their type string (-EFAULT). keyctl
+    ; operations past KEYCTL_WATCH_KEY (32) are -EOPNOTSUPP. There are no
+    ; keyrings yet, so the rest is -ENOSYS, as without CONFIG_KEYS.
+    cmp qword [rbx + IRQ_FRAME_R10_OFFSET], 0xFFFFF
+    ja .sys_clone3_e2big
+    mov rsi, [rbx + IRQ_FRAME_R10_OFFSET]
+    test rsi, rsi
+    jz .sys_request_key
+    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+.sys_request_key:
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov esi, 1
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    jmp .sys_epoll_enosys
+.sys_keyctl:
+    cmp dword [rbx + IRQ_FRAME_RDI_OFFSET], 32
+    ja .sys_landlock
+    jmp .sys_epoll_enosys
+.sys_io_uring_setup:
+    ; M369: io_uring_setup(entries, params). 0 entries, or more than
+    ; IORING_MAX_ENTRIES (32768) without IORING_SETUP_CLAMP, is -EINVAL;
+    ; the 120-byte params must be readable and writable (-EFAULT). Rings
+    ; are not implemented yet (-ENOSYS), so liburing callers fall back to
+    ; plain syscalls. enter/register need an open fd (-EBADF); no fd is a
+    ; ring (-EOPNOTSUPP).
+    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    test eax, eax
+    jz .sys_dup_einval
+    cmp eax, 32768
+    jbe .sys_io_uring_params
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov esi, 120
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test dword [rdi + 8], 0x10
+    jz .sys_dup_einval
+.sys_io_uring_params:
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov esi, 120
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    jmp .sys_epoll_enosys
+.sys_io_uring_fd:
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    jmp .sys_landlock
+.sys_bpf:
+    ; M368: bpf(cmd, attr, size). As with kernel.unprivileged_bpf_disabled
+    ; set, it needs CAP_BPF or CAP_SYS_ADMIN (-EPERM); attr past a page is
+    ; -E2BIG and must be readable (-EFAULT). There is no BPF verifier or
+    ; JIT, so every command is -ENOSYS (as on a kernel without BPF).
+    call kernel_user_caps_load
+    bt rax, LINUX_CAP_BPF
+    jc .sys_bpf_size
+    bt rax, LINUX_CAP_SYS_ADMIN
+    jnc .sys_getrlimit_eperm
+.sys_bpf_size:
+    mov esi, [rbx + IRQ_FRAME_RDX_OFFSET]
+    cmp esi, 4096
+    ja .sys_clone3_e2big
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    jmp .sys_epoll_enosys
+.sys_xattrat:
+    ; M367: setxattrat/getxattrat/listxattrat/removexattrat(dfd, path,
+    ; at_flags, ...). at_flags past AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH are
+    ; -EINVAL. An empty path with AT_EMPTY_PATH acts on dfd like the fd
+    ; forms of M366; any other path is looked up (-ENOENT and friends).
+    test dword [rbx + IRQ_FRAME_RDX_OFFSET], ~0x1100
+    jnz .sys_dup_einval
+    test dword [rbx + IRQ_FRAME_RDX_OFFSET], 0x1000
+    jz .sys_path_rsi_enoent
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov esi, 1
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    cmp byte [rdi], 0
+    jne .sys_path_rsi_enoent
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_LISTXATTRAT
+    je .sys_ret_zero
+    jmp .sys_landlock
+.sys_xattr:
+    ; M366: the twelve xattr calls (188-199) come in threes: path, lpath,
+    ; fd. The path forms look their path up first (no files: -ENOENT,
+    ; -EFAULT or -ENAMETOOLONG). The fd forms need an open fd (-EBADF);
+    ; consoles, pipes and eventfds carry no extended attributes, so
+    ; flistxattr lists none (0) and the rest are -EOPNOTSUPP.
+    sub eax, LINUX_SYS_SETXATTR
+    xor edx, edx
+    mov ecx, 3
+    div ecx
+    cmp edx, 2
+    jne .sys_path_rdi_enoent
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_FLISTXATTR
+    je .sys_ret_zero
+    jmp .sys_landlock
+.sys_clone:
+    ; M365: clone(flags, stack, ptid, ctid, tls). The flag combinations
+    ; Linux rejects are -EINVAL: CLONE_THREAD needs CLONE_SIGHAND,
+    ; CLONE_SIGHAND needs CLONE_VM, and CLONE_FS cannot go with
+    ; CLONE_NEWNS or CLONE_NEWUSER. No second task can be created yet, so
+    ; clone, fork and vfork report the task limit (-EAGAIN), which
+    ; callers already handle.
+    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    test eax, 0x10000
+    jz .sys_clone_sighand
+    test eax, 0x800
+    jz .sys_dup_einval
+.sys_clone_sighand:
+    test eax, 0x800
+    jz .sys_clone_fs
+    test eax, 0x100
+    jz .sys_dup_einval
+.sys_clone_fs:
+    test eax, 0x200
+    jz .sys_pipe_eagain
+    test eax, 0x10020000
+    jnz .sys_dup_einval
+    jmp .sys_pipe_eagain
+.sys_clone3:
+    ; M364: clone3(args, size). size below CLONE_ARGS_SIZE_VER0 (64) is
+    ; -EINVAL and above a page -E2BIG; the struct must be readable
+    ; (-EFAULT). New tasks are not implemented yet (-ENOSYS), so libc
+    ; falls back the way it does on kernels without clone3.
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    cmp rsi, 64
+    jb .sys_dup_einval
+    cmp rsi, 4096
+    ja .sys_clone3_e2big
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    jmp .sys_epoll_enosys
+.sys_clone3_e2big:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_E2BIG
+    xor eax, eax
+    jmp .user_exit_return
+.sys_pidfd_open:
+    ; M363: pidfd_open(pid, flags). Flags past PIDFD_NONBLOCK (O_NONBLOCK)
+    ; and PIDFD_THREAD (O_EXCL, 0x80) or a pid below 1 are -EINVAL; only
+    ; the one process exists (-ESRCH). pidfds are not implemented yet, so
+    ; the caller's own pid is -ENOSYS.
+    test dword [rbx + IRQ_FRAME_RSI_OFFSET], ~(LINUX_O_NONBLOCK | 0x80)
+    jnz .sys_dup_einval
+    cmp dword [rbx + IRQ_FRAME_RDI_OFFSET], 0
+    jle .sys_dup_einval
+    cmp dword [rbx + IRQ_FRAME_RDI_OFFSET], LINUX_INIT_PID
+    jne .sys_kcmp_esrch
+    jmp .sys_epoll_enosys
+.sys_fanotify_init:
+    ; M362: fanotify_init(flags, event_f_flags) needs CAP_SYS_ADMIN
+    ; (-EPERM) and known FAN_* init flags (-EINVAL); groups are not
+    ; implemented yet (-ENOSYS). fanotify_mark shares inotify_rm_watch:
+    ; a closed fd is -EBADF, any open one is not a group (-EINVAL).
+    call kernel_user_caps_load
+    bt rax, LINUX_CAP_SYS_ADMIN
+    jnc .sys_getrlimit_eperm
+    test dword [rbx + IRQ_FRAME_RDI_OFFSET], ~0x3FFF
+    jnz .sys_dup_einval
+    jmp .sys_epoll_enosys
+.sys_inotify_init1:
+    ; M361: inotify argument checks, ahead of inotify instances (the init
+    ; calls are -ENOSYS for now, sharing the epoll exit). inotify_init1
+    ; takes only IN_CLOEXEC and IN_NONBLOCK (-EINVAL). add_watch needs an
+    ; event bit in the mask (-EINVAL), then an open fd (-EBADF); no fd is
+    ; an inotify instance, so both watch calls end in -EINVAL.
+    test dword [rbx + IRQ_FRAME_RDI_OFFSET], ~(LINUX_O_CLOEXEC | LINUX_O_NONBLOCK)
+    jnz .sys_dup_einval
+    jmp .sys_epoll_enosys
+.sys_inotify_add_watch:
+    test dword [rbx + IRQ_FRAME_RDX_OFFSET], 0xFFF
+    jz .sys_dup_einval
+.sys_inotify_rm_watch:
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    jmp .sys_dup_einval
+.sys_epoll_create:
+    ; M360: epoll argument checks, ahead of epoll instances. epoll_create
+    ; needs a positive size and epoll_create1 only EPOLL_CLOEXEC (-EINVAL);
+    ; instances themselves are not implemented yet (-ENOSYS), so no open
+    ; descriptor is an epoll fd: epoll_ctl and the waits check their fds
+    ; (-EBADF) and then report the epoll fd as not one (-EINVAL).
+    cmp dword [rbx + IRQ_FRAME_RDI_OFFSET], 0
+    jle .sys_dup_einval
+    jmp .sys_epoll_enosys
+.sys_epoll_create1:
+    test dword [rbx + IRQ_FRAME_RDI_OFFSET], ~LINUX_O_CLOEXEC
+    jnz .sys_dup_einval
+.sys_epoll_enosys:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOSYS
+    xor eax, eax
+    jmp .user_exit_return
+.sys_epoll_ctl:
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    jmp .sys_dup_einval
+.sys_epoll_wait:
+    ; maxevents must be 1..EP_MAX_EVENTS (INT_MAX / 12).
+    mov eax, [rbx + IRQ_FRAME_RDX_OFFSET]
+    cmp eax, 0
+    jle .sys_dup_einval
+    cmp eax, 0x7FFFFFFF / 12
+    ja .sys_dup_einval
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    jmp .sys_dup_einval
+.sys_preadv2:
+    ; M359: preadv2/pwritev2(fd, iov, count, pos_l, pos_h, flags). RWF
+    ; flags past RWF_ATOMIC (0x7F) are -EOPNOTSUPP. A position of -1 means
+    ; the current file position, so the call is readv/writev (the same
+    ; fd, iov and count registers); otherwise it follows preadv/pwritev.
+    test qword [rbx + IRQ_FRAME_R9_OFFSET], ~0x7F
+    jnz .sys_landlock
+    cmp qword [rbx + IRQ_FRAME_R10_OFFSET], -1
+    jne .sys_preadv
+    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_PREADV2
+    je .sys_readv
+    jmp .sys_writev
+.sys_preadv:
+    ; M312: preadv/pwritev(fd, iov, count, pos): a negative position is
+    ; -EINVAL; then the fd rules of lseek (-EBADF, else -ESPIPE).
+    cmp qword [rbx + IRQ_FRAME_R10_OFFSET], 0
+    jl .sys_dup_einval
+    jmp .sys_positional_io
+.sys_pwrite64:
+    ; Explicit position is signed; unlike write, never advance the OFD.
+    cmp qword [rbx + IRQ_FRAME_R10_OFFSET], 0
+    jl .sys_dup_einval
+    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    and eax, LINUX_FD_TYPE_MASK
+    test eax, LINUX_FD_EXT4_READ
+    jnz .sys_write_ext4
+    test eax, LINUX_FD_EVENTFD | LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
+    jnz .sys_positional_io_espipe
+    test eax, LINUX_FD_EXT4_DIR
+    jnz .sys_ret_ebadf
+    jmp .sys_positional_io_espipe
+
+.sys_write_ext4:
+    ; M402: grow the pinned volatile file when the complete write fits.
+    ; M423: synchronization of mapped in-place file writes uses DMA.
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    imul eax, eax, LINUX_EXT4_FD_SIZE
+    lea r13, [rel kernel_user_ext4_files]
+    add r13, rax
+    cmp dword [r13 + LINUX_EXT4_FD_IN_USE], 1
+    jne .sys_ret_ebadf
+    test dword [r13 + LINUX_EXT4_FD_FLAGS], 3
+    jz .sys_ret_ebadf
+    mov r14, [rbx + IRQ_FRAME_RDX_OFFSET]
+    test r14, r14
+    jz .sys_ret_zero
+    mov r15, [r13 + LINUX_EXT4_FD_OFFSET]
+    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_PWRITE64
+    cmove r15, [rbx + IRQ_FRAME_R10_OFFSET]
+    mov r12, [r13 + LINUX_EXT4_FD_NODE]
+    mov rax, r15
+    add rax, r14
+    jc .sys_write_ext4_full
+    cmp rax, EXT4_CACHE_BYTES
+    ja .sys_write_ext4_full
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rsi, r14
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, r12
+    call ext4_user_materialize_row
+    test rax, rax
+    js .sys_open_error
+    lea rsi, [r15 + r14]
+    cmp esi, [r12 + EXT4_NODE.size]
+    jbe .sys_write_ext4_copy
+    mov rdi, r12
+    call ext4_snapshot_resize
+    test rax, rax
+    jnz .sys_write_ext4_full
+.sys_write_ext4_copy:
+    mov rdi, [r12 + EXT4_NODE.data]
+    add rdi, r15
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rcx, r14
+    cld
+    rep movsb
+    cmp byte [rel kernel_user_snapshot_dirty], 1
+    je .sys_write_ext4_dirty_done
+    ; Only eligible data or tail-resize writes reach here without state 1. Track the
+    ; stable inode row, not the descriptor, so aliases share dirty state.
+    lea rax, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
+    mov rdx, r12
+    sub rdx, rax
+    shr rdx, 6
+    lea rax, [rel ext4_snapshot_dirty_rows]
+    or byte [rax + rdx], 1
+    mov byte [rel kernel_user_snapshot_dirty], 2
+.sys_write_ext4_dirty_done:
+    mov rdi, r12
+    call ext4_snapshot_touch_data_times
+    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_PWRITE64
+    je .sys_write_ext4_done
+    add [r13 + LINUX_EXT4_FD_OFFSET], r14
+.sys_write_ext4_done:
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], r14
+    xor eax, eax
+    jmp .user_exit_return
+.sys_write_ext4_full:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOSPC
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_pread64:
+    ; M398: read a regular file at a signed 64-bit position without
+    ; modifying its shared open description. Keep the read hot path intact.
+    mov r15, [rbx + IRQ_FRAME_R10_OFFSET]
+    test r15, r15
+    js .sys_dup_einval
+    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    and eax, LINUX_FD_TYPE_MASK
+    test eax, LINUX_FD_EXT4_READ
+    jnz .sys_pread64_file
+    test eax, LINUX_FD_EVENTFD | LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
+    jnz .sys_positional_io_espipe
+    test eax, LINUX_FD_EXT4_DIR
+    jnz .sys_read_isdir
+    jmp .sys_positional_io_espipe
+.sys_pread64_file:
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    imul eax, eax, LINUX_EXT4_FD_SIZE
+    lea r13, [rel kernel_user_ext4_files]
+    add r13, rax
+    cmp dword [r13 + LINUX_EXT4_FD_IN_USE], 1
+    jne .sys_ret_ebadf
+    mov eax, [r13 + LINUX_EXT4_FD_FLAGS]
+    and eax, 3
+    cmp eax, 1
+    je .sys_ret_ebadf
+    mov r13, [r13 + LINUX_EXT4_FD_NODE]
+    mov edx, [r13 + EXT4_NODE.size]
+    cmp r15, rdx
+    jae .sys_ret_zero
+    sub rdx, r15
+    mov r14, [rbx + IRQ_FRAME_RDX_OFFSET]
+    cmp r14, rdx
+    cmova r14, rdx
+    test r14, r14
+    jz .sys_ret_zero
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rsi, r14
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, r13
+    mov rsi, r15
+    mov rdx, r14
+    mov rcx, [rbx + IRQ_FRAME_RSI_OFFSET]
+    call ext4_user_read_range
+    test rax, rax
+    js .sys_open_error
+    jz .sys_ret_zero
+    mov r14, rax
+    mov rdi, r13
+    call ext4_snapshot_touch_atime
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], r14
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_positional_io:
+    ; M386: positional I/O has its own argument layout; it is not lseek.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    and eax, LINUX_FD_TYPE_MASK
+    test eax, LINUX_FD_EXT4_READ
+    jnz .sys_positional_io_file
+.sys_positional_io_espipe:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ESPIPE
+    xor eax, eax
+    jmp .user_exit_return
+.sys_positional_io_file:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EOPNOTSUPP
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_lseek:
+    ; M386/M388: regular-file offsets and cached-root directory cookies are
+    ; shared by duplicated descriptors in their open-description rows.
+    ; fd and whence are Linux unsigned-int syscall arguments; offset is 64-bit.
+    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    and eax, LINUX_FD_TYPE_MASK
+    test eax, LINUX_FD_EXT4_READ
+    jnz .sys_lseek_file
+    ; The directory marker overlaps file/pipe/eventfd index bits. Classify
+    ; those object types before treating the marker as a directory handle.
+    test eax, LINUX_FD_EVENTFD
+    jnz .sys_positional_io_espipe
+    test eax, LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
+    jnz .sys_positional_io_espipe
+    test eax, LINUX_FD_EXT4_DIR
+    jz .sys_positional_io_espipe
+    and eax, LINUX_FD_EXT4_DIR_INDEX_MASK
+    imul eax, eax, LINUX_EXT4_FD_SIZE
+    lea r13, [rel kernel_user_ext4_files]
+    add r13, rax
+    cmp dword [r13 + LINUX_EXT4_FD_IN_USE], 1
+    jne .sys_ret_ebadf
+    mov r15d, [rbx + IRQ_FRAME_RDX_OFFSET]
+    cmp r15, LINUX_SEEK_SET
+    je .sys_lseek_dir_set
+    cmp r15, LINUX_SEEK_CUR
+    je .sys_lseek_dir_cur
+    cmp r15, LINUX_SEEK_END
+    jne .sys_dup_einval
+    mov rax, [r13 + LINUX_EXT4_FD_DIR_NODE]
+    mov eax, [rax + EXT4_NODE.size]
+    jmp .sys_lseek_dir_add
+.sys_lseek_dir_set:
+    xor eax, eax
+    jmp .sys_lseek_dir_add
+.sys_lseek_dir_cur:
+    mov rax, [r13 + LINUX_EXT4_FD_DIR_POS]
+.sys_lseek_dir_add:
+    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
+    add rax, r14
+    jo .sys_lseek_overflow
+    test rax, rax
+    js .sys_dup_einval
+    mov r14, rax
+    mov rdi, r14
+    mov rsi, [r13 + LINUX_EXT4_FD_DIR_NODE]
+    call ext4_user_validate_directory
+    cmp eax, 1
+    je .sys_lseek_dir_eio
+    test eax, eax
+    jnz .sys_dup_einval
+.sys_lseek_dir_ready:
+    mov [r13 + LINUX_EXT4_FD_DIR_POS], r14
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], r14
+    xor eax, eax
+    jmp .user_exit_return
+.sys_lseek_dir_eio:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EIO
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_lseek_file:
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    imul eax, eax, LINUX_EXT4_FD_SIZE
+    lea r13, [rel kernel_user_ext4_files]
+    add r13, rax
+    cmp dword [r13 + LINUX_EXT4_FD_IN_USE], 1
+    jne .sys_ret_ebadf
+    mov r15d, [rbx + IRQ_FRAME_RDX_OFFSET]
+    cmp r15, LINUX_SEEK_SET
+    je .sys_lseek_set
+    cmp r15, LINUX_SEEK_CUR
+    je .sys_lseek_cur
+    cmp r15, LINUX_SEEK_END
+    jne .sys_dup_einval
+    mov rax, [r13 + LINUX_EXT4_FD_NODE]
+    mov eax, [rax + EXT4_NODE.size]
+    jmp .sys_lseek_add
+.sys_lseek_set:
+    xor eax, eax
+    jmp .sys_lseek_add
+.sys_lseek_cur:
+    mov rax, [r13 + LINUX_EXT4_FD_OFFSET]
+.sys_lseek_add:
+    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
+    add rax, r14
+    jo .sys_lseek_overflow
+    test rax, rax
+    js .sys_dup_einval
+    mov [r13 + LINUX_EXT4_FD_OFFSET], rax
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
+.sys_lseek_overflow:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EOVERFLOW
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_ret_ebadf:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EBADF
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_getrlimit:
+    ; Rust validates the resource and returns the fixed current limit.
+    mov rdi, [rbx + IRQ_FRAME_RAX_OFFSET]
+    mov rsi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rdx, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rcx, [rel kernel_user_stack_bytes]
+    call kernel_user_getrlimit
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_getrlimit_eperm:
+    ; Shared EPERM return path for syscall argument validators.
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EPERM
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_setgroups:
+    call kernel_user_caps_load
+    mov rcx, rax
+    mov rdi, rbx
+    lea rsi, [rel kernel_user_groups]
+    lea rdx, [rel kernel_user_group_count]
+    call kernel_user_setgroups
+.sys_groups_return:
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_ret_esrch:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ESRCH
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_ret_emfile:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EMFILE
+    xor eax, eax
+    jmp .user_exit_return
+.sys_dup_einval:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_close_range:
+    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov esi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov edx, [rbx + IRQ_FRAME_RDX_OFFSET]
+    call kernel_user_close_range
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_eventfd:
+    ; M288: eventfd(initval) / eventfd2(initval, flags): up to 8 counters
+    ; on the lowest free descriptor. Flags: EFD_CLOEXEC, EFD_NONBLOCK,
+    ; EFD_SEMAPHORE; others -EINVAL. The initial value is 32-bit.
+    xor r14d, r14d
+    jmp .sys_eventfd_common
+.sys_eventfd2:
+    mov r14d, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test r14d, ~(LINUX_O_CLOEXEC | LINUX_O_NONBLOCK | LINUX_EFD_SEMAPHORE)
+    jnz .sys_dup_einval
+.sys_eventfd_common:
+    xor edi, edi
+    call kernel_user_fd_lowest_free
+    test rax, rax
+    js .sys_ret_emfile
+    mov r13, rax
+    lea rcx, [rel kernel_user_eventfds]
+    xor eax, eax
+.sys_eventfd_find:
+    cmp eax, LINUX_EVENTFD_COUNT
+    jae .sys_pipe_enfile
+    cmp byte [rcx + LINUX_EVENTFD_IN_USE_OFFSET], 0
+    je .sys_eventfd_found
+    add rcx, LINUX_EVENTFD_SIZE
+    inc eax
+    jmp .sys_eventfd_find
+.sys_eventfd_found:
+    mov edx, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov [rcx + LINUX_EVENTFD_COUNTER_OFFSET], rdx
+    mov dword [rcx + LINUX_EVENTFD_REFS_OFFSET], 0
+    mov byte [rcx + LINUX_EVENTFD_IN_USE_OFFSET], 1
+    xor edx, edx
+    test r14d, LINUX_EFD_SEMAPHORE
+    jz .sys_eventfd_nonblock
+    or edx, LINUX_EVENTFD_SEMAPHORE_FLAG
+.sys_eventfd_nonblock:
+    test r14d, LINUX_O_NONBLOCK
+    jz .sys_eventfd_flags
+    or edx, LINUX_EVENTFD_NONBLOCK_FLAG
+.sys_eventfd_flags:
+    mov [rcx + LINUX_EVENTFD_FLAGS_OFFSET], dl
+    or eax, LINUX_FD_EVENTFD
+    test r14d, LINUX_O_CLOEXEC
+    jz .sys_eventfd_state
+    or eax, LINUX_FD_CLOEXEC_STATE
+.sys_eventfd_state:
+    mov esi, eax
+    call kernel_user_fd_acquire
+    mov rdi, r13
+    call kernel_user_fd_store
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], r13
+    xor eax, eax
+    jmp .user_exit_return
+.sys_read_eventfd:
+    ; M288: read takes the whole counter (1 with EFD_SEMAPHORE) as 8
+    ; bytes; a zero counter would block forever (one thread): -EAGAIN.
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    shl eax, 4                          ; LINUX_EVENTFD_SIZE
+    lea r13, [rel kernel_user_eventfds]
+    add r13, rax
+    cmp qword [rbx + IRQ_FRAME_RDX_OFFSET], 8
+    jb .sys_dup_einval
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov esi, 8
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rax, [r13 + LINUX_EVENTFD_COUNTER_OFFSET]
+    test rax, rax
+    jz .sys_pipe_eagain
+    test byte [r13 + LINUX_EVENTFD_FLAGS_OFFSET], LINUX_EVENTFD_SEMAPHORE_FLAG
+    jz .sys_read_eventfd_take
+    mov eax, 1
+.sys_read_eventfd_take:
+    sub [r13 + LINUX_EVENTFD_COUNTER_OFFSET], rax
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov [rdi], rax
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], 8
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_write_eventfd:
+    ; M288: write adds an 8-byte value (all ones is -EINVAL); a sum above
+    ; 0xFFFFFFFFFFFFFFFE would block forever: -EAGAIN.
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    shl eax, 4                          ; LINUX_EVENTFD_SIZE
+    lea r13, [rel kernel_user_eventfds]
+    add r13, rax
+    cmp qword [rbx + IRQ_FRAME_RDX_OFFSET], 8
+    jb .sys_dup_einval
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov esi, 8
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rax, [rdi]
+    cmp rax, -1
+    je .sys_dup_einval
+    mov rdx, -2
+    sub rdx, [r13 + LINUX_EVENTFD_COUNTER_OFFSET]
+    cmp rax, rdx
+    ja .sys_pipe_eagain
+    add [r13 + LINUX_EVENTFD_COUNTER_OFFSET], rax
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], 8
     xor eax, eax
     jmp .user_exit_return
 

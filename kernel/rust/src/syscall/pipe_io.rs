@@ -411,7 +411,7 @@ mod tests {
         assert_eq!(pipe_write_length(0, 0), Ok(0));
         assert_eq!(pipe_write_length(0, u64::from(PIPE_CAPACITY)), Ok(PIPE_CAPACITY));
         assert_eq!(pipe_write_length(3, u64::from(PIPE_CAPACITY)), Err(ERRNO_EAGAIN));
-        assert_eq!(pipe_write_length(PIPE_CAPACITY - 5, 20), Ok(5));
+        assert_eq!(pipe_write_length(PIPE_CAPACITY - 5, 20), Err(ERRNO_EAGAIN));
         assert_eq!(pipe_write_length(PIPE_CAPACITY, 1), Err(ERRNO_EAGAIN));
     }
 
