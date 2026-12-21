@@ -192,6 +192,8 @@ Rust handles utime, utimes, futimesat and utimensat. It validates both
 timestamps before updating a snapshot row, samples the clock once for
 current times and ctime, and tracks changes for writeback when supported.
 
+The Rust syscall dispatcher validates capability-gated chroot, pivot_root, umount2, swapon, swapoff and acct requests, plus vhangup and syslog action/buffer arguments. There is no mount backend or kernel log content yet.
+
 The user capability snapshot loader (effective, permitted and inheritable sets) is Rust.
 
 Rust handles open(2), openat(2) and creat(2), including ext4 path and symlink resolution, file and directory permission checks, creation/truncation order, separate directory/file descriptions, and close-on-exec descriptors.

@@ -58,6 +58,7 @@ pub mod credentials;
 pub mod sched_rr_interval;
 pub mod rt_sigpending;
 pub mod signal_state;
+pub mod system_admin;
 pub mod ioprio;
 pub mod priority;
 pub mod getcpu;

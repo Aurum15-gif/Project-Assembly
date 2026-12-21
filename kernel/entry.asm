@@ -9188,22 +9188,6 @@ kernel_user_exit_handler:
     je .sys_sync_file_range
     cmp rax, LINUX_SYS_FALLOCATE
     je .sys_fallocate
-    cmp rax, LINUX_SYS_CHROOT
-    je .sys_path_rdi_enoent
-    cmp rax, LINUX_SYS_PIVOT_ROOT
-    je .sys_pivot_root
-    cmp rax, LINUX_SYS_UMOUNT2
-    je .sys_umount2
-    cmp rax, LINUX_SYS_SWAPON
-    je .sys_swap_path
-    cmp rax, LINUX_SYS_SWAPOFF
-    je .sys_swap_path
-    cmp rax, LINUX_SYS_ACCT
-    je .sys_acct
-    cmp rax, LINUX_SYS_VHANGUP
-    je .sys_vhangup
-    cmp rax, LINUX_SYS_SYSLOG
-    je .sys_syslog
     cmp rax, LINUX_SYS_ARCH_PRCTL
     je .sys_arch_prctl
     cmp rax, LINUX_SYS_MSEAL
@@ -9622,83 +9606,6 @@ kernel_user_exit_handler:
     mov rdi, rbx
     call kernel_user_fallocate_compat
     mov rax, [rbx + IRQ_FRAME_RAX_OFFSET]
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_pivot_root:
-    ; M319: pivot_root(new_root, put_old) needs CAP_SYS_ADMIN; both paths
-    ; are read and new_root is not found. chroot (path lookup first, as
-    ; Linux) is -ENOENT through .sys_path_rdi_enoent.
-    call kernel_user_caps_load
-    bt rax, LINUX_CAP_SYS_ADMIN
-    jnc .sys_getrlimit_eperm
-    jmp .sys_path_rdi_enoent
-
-.sys_umount2:
-    ; M318: umount2(target, flags): flags beyond FORCE|DETACH|EXPIRE|
-    ; NOFOLLOW are -EINVAL; then like swapon/swapoff.
-    test qword [rbx + IRQ_FRAME_RSI_OFFSET], ~LINUX_UMOUNT_FLAGS
-    jnz .sys_dup_einval
-.sys_swap_path:
-    ; M318: swapon/swapoff/umount2 need CAP_SYS_ADMIN; there is no file
-    ; or mount to name, so a readable path is -ENOENT.
-    call kernel_user_caps_load
-    bt rax, LINUX_CAP_SYS_ADMIN
-    jnc .sys_getrlimit_eperm
-    jmp .sys_path_rdi_enoent
-
-.sys_acct:
-    ; M317: acct(path) needs CAP_SYS_PACCT. acct(NULL) turns accounting
-    ; off (it is never on); any file path is read and is not found.
-    call kernel_user_caps_load
-    bt rax, LINUX_CAP_SYS_PACCT
-    jnc .sys_getrlimit_eperm
-    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], 0
-    je .sys_ret_zero
-    jmp .sys_path_rdi_enoent
-
-.sys_vhangup:
-    ; M316: vhangup() needs CAP_SYS_TTY_CONFIG; the console has no other
-    ; sessions to hang up, so it then succeeds.
-    call kernel_user_caps_load
-    bt rax, LINUX_CAP_SYS_TTY_CONFIG
-    jnc .sys_getrlimit_eperm
-    jmp .sys_ret_zero
-
-.sys_syslog:
-    ; M315: syslog(type, buf, len) over an empty kernel log. READ_ALL (3)
-    ; and SIZE_BUFFER (10) are unprivileged; actions 0-9 need CAP_SYSLOG.
-    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    cmp eax, 10
-    ja .sys_dup_einval
-    je .sys_syslog_size
-    cmp eax, 3
-    je .sys_syslog_read
-    push rax
-    call kernel_user_caps_load
-    bt rax, LINUX_CAP_SYSLOG
-    pop rax
-    jnc .sys_getrlimit_eperm
-    cmp eax, 2
-    je .sys_syslog_read
-    cmp eax, 4
-    je .sys_syslog_read
-    jmp .sys_ret_zero
-.sys_syslog_read:
-    ; NULL buf or negative len is -EINVAL; len 0 reads nothing.
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    test rdi, rdi
-    jz .sys_dup_einval
-    movsxd rsi, dword [rbx + IRQ_FRAME_RDX_OFFSET]
-    test rsi, rsi
-    js .sys_dup_einval
-    jz .sys_ret_zero
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    jmp .sys_ret_zero
-.sys_syslog_size:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYSLOG_BUFFER
     xor eax, eax
     jmp .user_exit_return
 
