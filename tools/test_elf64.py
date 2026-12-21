@@ -12459,5 +12459,36 @@ class RustRseqSyscallTests(unittest.TestCase):
         )
 
 
+class RustPersonalitySyscallTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.personality = cls.library.kernel_user_personality
+        cls.personality.argtypes = [ctypes.c_uint64]
+        cls.personality.restype = ctypes.c_uint64
+        cls.reset = cls.library.kernel_user_personality_reset
+        cls.reset.argtypes = []
+        cls.reset.restype = None
+
+    def setUp(self):
+        self.reset()
+
+    def test_default_query_set_and_previous_value_return(self):
+        self.assertEqual(self.personality(0xFFFFFFFF), 0)
+        self.assertEqual(self.personality(0x0040000), 0)
+        self.assertEqual(self.personality(0xFFFFFFFF), 0x0040000)
+        self.assertEqual(self.personality(0), 0x0040000)
+        self.assertEqual(self.personality(0xFFFFFFFF), 0)
+
+    def test_all_ones_and_full_width_arguments_use_the_32_bit_persona(self):
+        self.assertEqual(self.personality((1 << 32) | 0x1234), 0)
+        self.assertEqual(self.personality(0xFFFFFFFF), 0x1234)
+        self.assertEqual(self.personality((1 << 64) - 1), 0x1234)
+        self.assertEqual(self.personality((1 << 32) | 0xFFFFFFFF), 0x1234)
+        self.assertEqual(self.personality(0xFFFFFFFF), 0x1234)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

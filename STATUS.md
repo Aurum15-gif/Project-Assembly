@@ -250,6 +250,9 @@ including unblockable-signal filtering, are Rust; signal delivery remains future
 The sched_getaffinity PID/length validation, writable mask check and CPU-0
 mask output are Rust.
 
+The personality syscall's current-task 32-bit value, query sentinel and
+previous-value return are Rust.
+
 The sched_setscheduler/sched_setparam policy and priority validation, parameter
 read, and current-policy update are Rust.
 
@@ -282,7 +285,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 19,554 |
+| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 19,549 |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 
