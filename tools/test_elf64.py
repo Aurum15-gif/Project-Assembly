@@ -11425,5 +11425,31 @@ class RustPrioritySyscallTests(unittest.TestCase):
         self.assertEqual(self.priority(140, 0, 0x1_0000_0001, 0, 0) & 0xffffffff, 0xffff_fffd)
 
 
+class RustSchedPolicyUpdateTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.update = cls.library.kernel_user_sched_policy_update
+        cls.update.argtypes = [
+            ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64,
+            ctypes.c_uint64, ctypes.c_uint32,
+        ]
+        cls.update.restype = ctypes.c_uint64
+
+    def test_invalid_pid_and_null_parameter_return_linux_errors(self):
+        self.assertEqual(self.update(144, (1 << 64) - 1, 0, 0, 0) & 0xffffffff, 0xffff_ffea)
+        self.assertEqual(self.update(144, 1, 0, 0, 0) & 0xffffffff, 0xffff_ffea)
+        param = ctypes.c_uint32(0)
+        self.assertEqual(
+            self.update(144, 2, 0, ctypes.addressof(param), 0) & 0xffffffff,
+            0xffff_fffd,
+        )
+
+    def test_unknown_operation_is_rejected(self):
+        self.assertEqual(self.update(999, 1, 0, 0, 0) & 0xffffffff, 0xffff_ffea)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -100,6 +100,7 @@ EXTERN kernel_user_fd_lowest_free
 EXTERN kernel_user_fd_acquire
 EXTERN kernel_user_fd_release
 EXTERN kernel_user_caps_load
+EXTERN kernel_user_sched_policy_update
 EXTERN kernel_user_priority_syscall
 EXTERN kernel_user_membarrier_syscall
 EXTERN kernel_user_umask_update
@@ -13620,60 +13621,20 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_sched_setscheduler:
-    ; M275: sched_setscheduler(pid, policy, param) / sched_setparam(pid,
-    ; param). SCHED_OTHER, BATCH and IDLE with priority 0 are recorded
-    ; (sched_getscheduler reports them); there is no real-time class yet,
-    ; so a valid FIFO/RR request (priority 1..99) is -EPERM.
-    mov rdx, [rbx + IRQ_FRAME_RDI_OFFSET]
-    test rdx, rdx
-    js .sys_dup_einval
-    cmp rax, LINUX_SYS_SCHED_SETSCHEDULER
-    jne .sys_setparam_args
-    mov r13d, [rbx + IRQ_FRAME_RSI_OFFSET]
-    and r13d, ~LINUX_SCHED_RESET_ON_FORK
-    js .sys_dup_einval
-    mov r14, [rbx + IRQ_FRAME_RDX_OFFSET]
-    jmp .sys_setsched_have_args
-.sys_setparam_args:
-    movzx r13d, byte [rel kernel_user_sched_policy]
-    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
-.sys_setsched_have_args:
-    test r14, r14
-    jz .sys_dup_einval
-    test rdx, rdx
-    jz .sys_setsched_pid_ok
-    cmp rdx, LINUX_INIT_PID
-    jne .sys_priority_esrch
-.sys_setsched_pid_ok:
-    mov rdi, r14
-    mov esi, 4
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
-    mov eax, [r14]
-    cmp r13d, 1
-    je .sys_setsched_rt
-    cmp r13d, LINUX_SCHED_RR
-    je .sys_setsched_rt
-    test eax, eax
-    jnz .sys_dup_einval
-    test r13d, r13d
-    jz .sys_setsched_store
-    cmp r13d, 3
-    je .sys_setsched_store
-    cmp r13d, LINUX_SCHED_IDLE
-    jne .sys_dup_einval
-.sys_setsched_store:
-    mov [rel kernel_user_sched_policy], r13b
-    jmp .sys_ret_zero
-.sys_setsched_rt:
-    sub eax, 1
-    cmp eax, LINUX_RT_PRIORITY_MAX - 1
-    ja .sys_dup_einval
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EPERM
+    ; Rust validates sched_setparam/sched_setscheduler and updates the recorded policy.
+    mov rdi, [rbx + IRQ_FRAME_RAX_OFFSET]
+    mov rsi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rdx, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rcx, [rbx + IRQ_FRAME_RDX_OFFSET]
+    movzx r8d, byte [rel kernel_user_sched_policy]
+    call kernel_user_sched_policy_update
+    mov ecx, eax
+    shr rax, 32
+    mov [rel kernel_user_sched_policy], al
+    movsxd rax, ecx
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
-
 .sys_sched_setaffinity:
     ; M274: sched_setaffinity(pid, len, mask). Only CPU 0 exists, so a mask
     ; that includes it is accepted (the process already runs there) and one
