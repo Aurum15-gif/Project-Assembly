@@ -196,6 +196,8 @@ pub extern "sysv64" fn kernel_user_fd_release(fd: u64) {
 
 #[path = "../../src/elf64/plan.rs"]
 pub mod plan;
+#[path = "../../src/elf64/init.rs"]
+pub mod elf64_init;
 #[path = "../../src/elf64/plan_query.rs"]
 pub mod plan_query;
 

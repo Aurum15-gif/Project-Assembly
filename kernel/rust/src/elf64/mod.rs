@@ -1,6 +1,7 @@
 //! ELF64 program loading and the embedded CPL3 smoke program.
 
 pub mod dynamic_self_test;
+pub mod init;
 mod fixture;
 pub mod initial_stack;
 pub mod interpreter;
