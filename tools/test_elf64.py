@@ -10711,6 +10711,55 @@ class RustUserInitialBreakTests(unittest.TestCase):
 
 
 
+class RustMincoreTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.mincore = cls.library.kernel_user_mincore
+        cls.mincore.argtypes = [ctypes.c_uint64] * 3
+        cls.mincore.restype = ctypes.c_int64
+
+    def setUp(self):
+        self.storage = ctypes.create_string_buffer(0x4000)
+        self.address = (ctypes.addressof(self.storage) + 0xFFF) & ~0xFFF
+        self.plan = _install_user_plan(self, (self.address, 0x3000, 4), (0, 0, 2))
+
+    def map_vector(self, vector):
+        self.plan.segments[1].virtual_address = ctypes.addressof(vector)
+        self.plan.segments[1].memory_size = ctypes.sizeof(vector)
+
+    def test_marks_every_rounded_page_resident_in_native_buffer(self):
+        address = self.address
+        vector = (ctypes.c_ubyte * 4)(0xA5, 0xA5, 0xA5, 0xA5)
+        self.map_vector(vector)
+        self.assertEqual(self.mincore(address, 0x2001, ctypes.addressof(vector)), 0)
+        self.assertEqual(list(vector), [1, 1, 1, 0xA5])
+
+    def test_unaligned_address_and_unwritable_vector_keep_linux_errors(self):
+        address = self.address
+        vector = (ctypes.c_ubyte * 1)(0xA5)
+        self.assertEqual(self.mincore(address + 1, 1, ctypes.addressof(vector)), -22)
+        self.assertEqual(self.mincore(address, 0x1000, 0), -14)
+        self.assertEqual(vector[0], 0xA5)
+
+    def test_partial_ranges_fail_without_writing_a_prefix(self):
+        address = self.address
+        vector = (ctypes.c_ubyte * 3)(0xA5, 0xA5, 0xA5)
+        self.map_vector(vector)
+        self.plan.segments[0].memory_size = 0x2001
+        self.plan.segments[1].memory_size = 2
+        self.assertEqual(self.mincore(address, 0x2001, ctypes.addressof(vector)), -14)
+        self.plan.segments[1].memory_size = 3
+        self.assertEqual(self.mincore(address, 0x2001, ctypes.addressof(vector)), -12)
+        self.assertEqual(list(vector), [0xA5] * 3)
+
+    def test_zero_length_and_range_overflow(self):
+        self.assertEqual(self.mincore(0x400000, 0, 0), 0)
+        self.assertEqual(self.mincore(0xFFFFFFFFFFFFF000, 0x1000, 0), -12)
+
+
 class RustUserFdTableTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
