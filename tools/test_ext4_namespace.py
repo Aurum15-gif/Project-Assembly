@@ -2541,11 +2541,32 @@ class SnapshotGetdents64SyscallTests(SnapshotPathFixture):
         self.assertEqual(self.position.value, 2048)
         self.assert_root_pairs(5)
 
+    def test_refill_rechecks_the_cookie_before_exposing_a_name(self):
+        self.original(1024, kind=2)
+        self.position.value = 24
+        self.blocks[0] = directory(11, 2, (12, b"one", 1), size=1024)
+        _, transfer = self.callbacks
+
+        @COPY_BLOCK
+        def changed_block(pointer, logical, dest):
+            status = transfer(pointer, logical, dest)
+            if self.switches.value > 1:
+                # A valid replacement block now ends with "..". The old
+                # entry still exists in its padding, outside the chain.
+                c.c_uint16.from_address(dest + 16).value = 1012
+            return status
+
+        struct.pack_into("<Q", self.ns, 40, c.cast(changed_block, c.c_void_p).value)
+        self.assertEqual(self.getdents(3, self.dest, 24), -5)
+        self.assertEqual((self.position.value, self.atime.value), (24, 0))
+        self.assert_output(b"")
+        self.assert_root_pairs(2)
+
     def test_refill_failure_after_prefix_leaves_pending_entry_untouched(self):
         self.original(2048, kind=2)
         self.blocks[0] = directory(11, 2, (12, b"one", 1), size=1024)
         self.blocks[1] = directory(11, 2, (13, b"two", 7), size=1024)
-        load, transfer = self.callbacks
+        _, transfer = self.callbacks
 
         @COPY_BLOCK
         def fail_lookahead(pointer, logical, dest):

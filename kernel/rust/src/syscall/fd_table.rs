@@ -175,6 +175,7 @@ fn ext4_files_pointer() -> *mut u8 {
 ///
 /// The index is derived from the validated descriptor type bits. Returning a
 /// raw pointer keeps ownership of the descriptor row with the shared table.
+#[cfg(not(test))]
 pub(crate) fn ext4_descriptor_row(index: usize) -> Option<*mut u8> {
     if index >= EXT4_FD_COUNT {
         return None;

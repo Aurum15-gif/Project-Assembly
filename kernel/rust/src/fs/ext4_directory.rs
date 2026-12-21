@@ -104,7 +104,8 @@ fn ext4_dirent_filetype_pointer() -> *const u8 {
 ///
 /// The mount geometry is immutable while pinned directory descriptions are
 /// active, so a volatile read is sufficient for the syscall serializer.
-pub fn ext4_directory_has_filetype() -> bool {
+#[cfg(not(test))]
+pub(crate) fn ext4_directory_has_filetype() -> bool {
     // SAFETY: the pointer resolves to the mount-owned, initialized geometry byte.
     unsafe { core::ptr::read_volatile(ext4_dirent_filetype_pointer()) != 0 }
 }

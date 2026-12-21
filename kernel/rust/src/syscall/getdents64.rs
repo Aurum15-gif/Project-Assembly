@@ -6,14 +6,22 @@ use super::{
     IrqFrame,
 };
 
+#[cfg(not(test))]
 const ERRNO_EBADF: i64 = -9;
+#[cfg(not(test))]
 const ERRNO_EFAULT: i64 = -14;
+#[cfg(not(test))]
 const ERRNO_EIO: i64 = -5;
+#[cfg(not(test))]
 const ERRNO_EINVAL: i64 = -22;
+#[cfg(not(test))]
 const ERRNO_ENOTDIR: i64 = -20;
 
+#[cfg(not(test))]
 const FD_TYPE_MASK: u32 = 0x7f;
+#[cfg(not(test))]
 const DIR_NODE_OFFSET: usize = 0;
+#[cfg(not(test))]
 const DIR_POSITION_OFFSET: usize = 24;
 
 const DT_UNKNOWN: u8 = 0;

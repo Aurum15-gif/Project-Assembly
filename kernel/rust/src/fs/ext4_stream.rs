@@ -142,7 +142,13 @@ pub(crate) unsafe extern "sysv64" fn record(row: u64, cookie: u64) -> u64 {
         // SAFETY: namespace and row are live, and the page is private and aligned.
         unsafe {
             (*state).logical = u32::MAX;
-            if with_kernel_root(|| ext4_original_directory_block(ns, row, logical, page(), 0)) != 0 {
+            // Recheck the requested boundary against the bytes just read.
+            // A changed block can still be well formed while an old cookie
+            // now lies inside a different record's padding.
+            let status = with_kernel_root(|| {
+                ext4_original_directory_block(ns, row, logical, page(), u64::from(within))
+            });
+            if status != 0 {
                 return 0;
             }
             (*state).logical = logical;
