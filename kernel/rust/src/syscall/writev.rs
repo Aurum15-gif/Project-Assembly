@@ -46,7 +46,6 @@ unsafe extern "C" {
 
 #[cfg(not(test))]
 unsafe extern "sysv64" {
-    fn kernel_user_range_readable(address: u64, length: u64) -> u32;
     fn kernel_user_signal_handler(signum: u64) -> u64;
     fn arch_serial_write_bytes(data: *const u8, count: usize);
 }
@@ -119,7 +118,7 @@ fn validate_iovec_array(address: u64, count: u64) -> Result<bool, i64> {
         None => return Ok(false),
     };
     // SAFETY: this helper only validates a user virtual range and reads no memory.
-    if unsafe { kernel_user_range_readable(address, bytes) } == 0 {
+    if kernel_user_range_readable(address, bytes) == 0 {
         return Err(ERRNO_EFAULT);
     }
     Ok(true)
@@ -155,7 +154,7 @@ fn validate_iovec_buffers(address: u64, count: u64) -> Result<u64, i64> {
         };
         if vector.length != 0 {
             // SAFETY: validates the entire data buffer without reading it.
-            if unsafe { kernel_user_range_readable(vector.base, vector.length) } == 0 {
+            if kernel_user_range_readable(vector.base, vector.length) == 0 {
                 return Err(ERRNO_EFAULT);
             }
             let Some(next) = total.checked_add(vector.length) else {
@@ -368,7 +367,7 @@ pub(super) fn kernel_user_writev(
         Err(error) => return WritevDisposition::Return(error),
     };
     // SAFETY: this helper checks the user iovec metadata range.
-    if unsafe { kernel_user_range_readable(iov, bytes) } == 0 {
+    if kernel_user_range_readable(iov, bytes) == 0 {
         return WritevDisposition::Return(ERRNO_EFAULT);
     }
     let total = match validate_iovec_buffers(iov, iovcnt) {
