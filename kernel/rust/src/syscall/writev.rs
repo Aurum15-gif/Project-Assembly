@@ -41,7 +41,6 @@ pub(super) enum WritevDisposition {
 #[cfg(not(test))]
 unsafe extern "C" {
     static mut kernel_user_pipes: [u8; fd_table::PIPE_COUNT * fd_table::PIPE_SIZE];
-    static mut kernel_user_write_count: u64;
 }
 
 #[cfg(not(test))]
@@ -294,7 +293,7 @@ fn write_console(iov: u64, count: u64, total: u64) -> i64 {
     // Match writev's one-count-per-syscall behavior for console output.
     // SAFETY: syscall entry serializes updates to this diagnostic counter.
     unsafe {
-        let counter = core::ptr::addr_of_mut!(kernel_user_write_count);
+        let counter = super::process_reset::write_count_pointer();
         core::ptr::write_volatile(counter, core::ptr::read_volatile(counter).wrapping_add(1));
     }
     0

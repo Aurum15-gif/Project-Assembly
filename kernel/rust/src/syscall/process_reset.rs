@@ -130,12 +130,12 @@ fn exit_count_pointer() -> *mut u64 {
 
 #[cfg(target_os = "none")]
 #[inline]
-fn write_count_pointer() -> *mut u64 {
+pub(super) fn write_count_pointer() -> *mut u64 {
     kernel_symbol_pointer!(kernel_user_write_count) as *mut u64
 }
 #[cfg(all(not(target_os = "none"), not(test)))]
 #[inline]
-fn write_count_pointer() -> *mut u64 {
+pub(super) fn write_count_pointer() -> *mut u64 {
     // SAFETY: the host harness exports the matching u64 counter.
     unsafe { core::ptr::addr_of_mut!(kernel_user_write_count) }
 }
