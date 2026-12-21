@@ -72,7 +72,7 @@ mutation fills, byte-range reads, namespace mount builders, namespace path
 lookup and aligned shared original-data scratch storage, pinned directory
 validation, automatic snapshot timestamps and dirty-row tracking, inode
 access and sticky-directory mutation checks with real and filesystem IDs,
-supplementary groups and DAC capabilities; ext4 extent lookup, inode reader, block cache, inode logical-block adapter
+supplementary groups and DAC capabilities; ext4 extent lookup, inode reader, block cache, namespace inode and block-copy callbacks, directory-stream callback, inode logical-block adapter
 and first-block helper; the ELF64 image parser and load-plan builder,
 interpreter-path copy, interpreter-line script parsing, interpreter-plan
 acceptance and placement, kernel-root restoration after CPL3 exit, fresh-

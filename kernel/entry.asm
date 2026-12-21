@@ -123,6 +123,9 @@ EXTERN kernel_user_signal_handler
 EXTERN kernel_user_ioctl_readonly
 EXTERN kernel_user_poll
 EXTERN ext4_node_permission
+EXTERN ext4_load_inode
+EXTERN ext4_namespace_read_inode
+EXTERN ext4_namespace_copy_block
 EXTERN ext4_mutation_permission
 EXTERN time_calibrate_tsc
 EXTERN time_read_rtc
@@ -136,6 +139,12 @@ global ext4_block_size
 global ext4_lba_shift
 global ext4_lbas_per_block
 global ext4_inode_reader
+global nvme_info_record
+global ext4_inode_disk_block
+global ext4_inode_offset
+global ext4_gdt_block
+global ext4_inode_block
+global ext4_data_block
 EXTERN ext4_validate_directory
 EXTERN ext4_snapshot_touch_ctime
 EXTERN ext4_snapshot_touch_data_times
@@ -7544,20 +7553,6 @@ ext4_snapshot_sync:
 
 ; ext4_load_inode(EDI=inode number) -> pointer to the requested inode or zero.
 ; Preserve the existing writeback location outputs.
-ext4_load_inode:
-    sub rsp, 8
-    lea rsi, [rel ext4_inode_reader]
-    lea rdx, [rel ext4_cached_read_block]
-    lea rcx, [rel ext4_gdt_block]
-    lea r8, [rel ext4_inode_block]
-    call ext4_read_inode_record
-    mov rdx, [rel ext4_inode_reader + EXT4_INODE_READER.disk_block]
-    mov [rel ext4_inode_disk_block], rdx
-    mov edx, [rel ext4_inode_reader + EXT4_INODE_READER.inode_offset]
-    mov [rel ext4_inode_offset], edx
-    add rsp, 8
-    ret
-
 ; ext4_inode_map_block(RDI=inode, RSI=logical block, RBX=NVMe BAR0).
 ; The BSP owns the NVMe queue and the mapper scratch page during boot.
 ; ext4_inode_first_block(RDI=inode) -> RAX=physical block of logical block 0.
@@ -7722,69 +7717,10 @@ ext4_namespace_mount:
     pop rbx
     ret
 
-ext4_namespace_read_inode:
-    push rbx
-    mov rbx, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
-    call ext4_load_inode
-    pop rbx
-    ret
-
 ; DMA targets only an identity-mapped page. The destination is a supervisor
 ; direct alias and must never be passed to the NVMe controller as a PRP.
-ext4_namespace_copy_block:
-    push rbx
-    push r12
-    push r13
-    mov r12, rdx
-    mov rbx, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
-    call ext4_inode_map_block
-    test rax, rax
-    js .bad
-    jz .hole
-    mov rsi, rax
-    lea rdi, [rel ext4_data_block]
-    call ext4_cached_read_block
-    test eax, eax
-    jnz .bad
-    mov rdi, r12
-    lea rsi, [rel ext4_data_block]
-    mov ecx, [rel ext4_block_size]
-    cld
-    rep movsb
-    xor eax, eax
-    jmp .return
-.hole:
-    mov eax, 1
-    jmp .return
-.bad:
-    mov eax, -1
-.return:
-    pop r13
-    pop r12
-    pop rbx
-    ret
-
 ; Stream callback: RDI=inode, ESI=logical block, RDX=aligned scratch.
 ; EAX=0 on transfer, 1 for invalid mapping/hole, -1 for I/O failure.
-ext4_stream_directory_block:
-    push r12
-    mov r12, rdx
-    call ext4_inode_map_block
-    test rax, rax
-    jle .mapping
-    mov rsi, rax
-    mov rdi, r12
-    call ext4_cached_read_block
-    test eax, eax
-    jz .done
-    mov eax, -1
-    jmp .done
-.mapping:
-    mov eax, 1
-.done:
-    pop r12
-    ret
-
 ; ext4_read_hello -> EAX=0 and ext4_file_text filled with /hello.txt (up to
 ; 63 bytes, trailing newline removed), or a nonzero stage code.
 ext4_read_hello:
