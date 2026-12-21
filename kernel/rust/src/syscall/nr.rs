@@ -1,6 +1,11 @@
 //! Linux x86-64 system-call numbers handled by the Rust dispatcher.
 
 pub const CLOSE: u64 = 3;
+pub const RENAME: u64 = 82;
+pub const LINK: u64 = 86;
+pub const RENAMEAT: u64 = 264;
+pub const LINKAT: u64 = 265;
+pub const RENAMEAT2: u64 = 316;
 pub const MPROTECT: u64 = 10;
 pub const RT_SIGACTION: u64 = 13;
 pub const RT_SIGPROCMASK: u64 = 14;

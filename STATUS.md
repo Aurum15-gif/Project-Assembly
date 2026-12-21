@@ -170,6 +170,7 @@ switching are Rust. The regular-file syscall range reader and its supervisor
 bounce page are Rust as well. Rust handles directory validation and record
 streaming for syscalls, canonical-name lookup, symlink target access,
 private mutation lookups, sparse row discovery and inode reference checks.
+The rename/renameat/renameat2 and link/linkat syscall argument/flag handling is Rust; ext4 snapshot mutation remains in the existing helpers.
 The snapshot basename buffer, validated rename record search, file unlink
 and empty-directory removal are Rust. The user pathname adapter handles
 segment-checked copies, cwd and dirfd selection, basename splitting, search

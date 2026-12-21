@@ -57,6 +57,8 @@ global kernel_stack_bottom
 global kernel_stack_top
 global kernel_elf64_build_process_kernel_mappings
 global kernel_user_exit_handler
+global ext4_snapshot_rename
+global ext4_snapshot_link
 global kernel_elf64_test_plan
 global kernel_user_image_segments
 EXTERN kernel_elf64_build_plan
@@ -10569,14 +10571,8 @@ kernel_user_exit_handler:
     je .sys_mkdirat
     cmp rax, LINUX_SYS_FCHMODAT
     je .sys_fchmodat
-    cmp rax, LINUX_SYS_RENAMEAT
-    je .sys_renameat
     cmp rax, LINUX_SYS_UNLINKAT
     je .sys_unlinkat
-    cmp rax, LINUX_SYS_RENAMEAT2
-    je .sys_renameat2
-    cmp rax, LINUX_SYS_LINKAT
-    je .sys_linkat
     cmp rax, LINUX_SYS_FCHOWNAT
     je .sys_fchownat
     cmp rax, LINUX_SYS_SYMLINKAT
@@ -10584,14 +10580,10 @@ kernel_user_exit_handler:
     ; M377: legacy path-mutating calls: no path resolves yet.
     cmp rax, LINUX_SYS_TRUNCATE
     je .sys_truncate
-    cmp rax, LINUX_SYS_RENAME
-    je .sys_rename
     cmp rax, LINUX_SYS_MKDIR
     je .sys_mkdir
     cmp rax, LINUX_SYS_RMDIR
     je .sys_rmdir
-    cmp rax, LINUX_SYS_LINK
-    je .sys_link
     cmp rax, LINUX_SYS_UNLINK
     je .sys_unlink
     cmp rax, LINUX_SYS_CHMOD
@@ -13681,55 +13673,6 @@ kernel_user_exit_handler:
     mov rsi, r13
     xor edx, edx
     call ext4_snapshot_unlink
-    jmp .sys_open_error
-.sys_rename:
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov esi, LINUX_AT_FDCWD
-    mov rdx, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov ecx, LINUX_AT_FDCWD
-    xor r8d, r8d
-    jmp .sys_rename_common
-.sys_renameat2:
-    mov r8d, [rbx + IRQ_FRAME_R8_OFFSET]
-    test r8d, ~7
-    jnz .sys_dup_einval
-    mov eax, r8d
-    and eax, 3
-    cmp eax, 3
-    je .sys_dup_einval
-    test r8d, ~1
-    jnz .sys_rename_unsupported
-    jmp .sys_renameat_args
-.sys_renameat:
-    xor r8d, r8d
-.sys_renameat_args:
-    mov esi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov ecx, [rbx + IRQ_FRAME_RDX_OFFSET]
-    mov rdx, [rbx + IRQ_FRAME_R10_OFFSET]
-.sys_rename_common:
-    call ext4_snapshot_rename
-    jmp .sys_open_error
-.sys_rename_unsupported:
-    mov rax, -LINUX_EOPNOTSUPP
-    jmp .sys_open_error
-.sys_link:
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov esi, LINUX_AT_FDCWD
-    mov rdx, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov ecx, LINUX_AT_FDCWD
-    xor r8d, r8d
-    jmp .sys_link_common
-.sys_linkat:
-    mov r8d, [rbx + IRQ_FRAME_R8_OFFSET]
-    test r8d, ~0x1400
-    jnz .sys_dup_einval
-    mov esi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov ecx, [rbx + IRQ_FRAME_RDX_OFFSET]
-    mov rdx, [rbx + IRQ_FRAME_R10_OFFSET]
-.sys_link_common:
-    call ext4_snapshot_link
     jmp .sys_open_error
 .sys_chown:
     xor r10d, r10d
