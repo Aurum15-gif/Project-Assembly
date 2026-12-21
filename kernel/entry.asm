@@ -10483,8 +10483,6 @@ kernel_user_exit_handler:
     je .sys_close_range
     cmp rax, LINUX_SYS_PRLIMIT64
     je .sys_prlimit64
-    cmp rax, LINUX_SYS_GETCWD
-    je .sys_getcwd
     ; M385: open/openat expose the Stage 5 cached ext4 /hello.txt file read-only.
     cmp rax, LINUX_SYS_OPEN
     je .sys_open
@@ -14958,75 +14956,6 @@ kernel_user_exit_handler:
     mov [rdi], r13d
     mov [rdi + 4], r15d
     jmp .sys_ret_zero
-
-.sys_getcwd:
-    ; M400: prepend each verified parent entry into the bounded scratch
-    ; buffer, including the NUL. A zero cwd pointer denotes initial root.
-    lea r12, [rel ext4_path_buffer]
-    lea r13, [r12 + LINUX_PATH_MAX - 1]
-    mov byte [r13], 0
-    mov r14, [rel kernel_user_cwd_node]
-    mov r15d, EXT4_CACHE_MAX_NODES
-    test r14, r14
-    jz .sys_getcwd_root
-.sys_getcwd_component:
-    cmp dword [r14 + EXT4_NODE.inode], EXT4_ROOT_INODE
-    je .sys_getcwd_root
-    dec r15d
-    jz .sys_ret_eio
-    cmp dword [r14 + EXT4_NODE.nlink], 0
-    je .sys_ret_enoent
-    mov rdi, r14
-    call ext4_user_canonical_entry
-    mov rsi, rax
-    test rsi, rsi
-    jz .sys_ret_eio
-    movzx ecx, byte [rsi + 6]
-    test ecx, ecx
-    jz .sys_ret_eio
-    mov rax, r13
-    sub rax, r12
-    lea edx, [ecx + 1]
-    cmp rax, rdx
-    jb .sys_path_scan_toolong
-    sub r13, rdx
-    mov byte [r13], '/'
-    lea rdi, [r13 + 1]
-    add rsi, 8
-    cld
-    rep movsb
-    mov r14, [r14 + EXT4_NODE.parent]
-    test r14, r14
-    jz .sys_ret_eio
-    jmp .sys_getcwd_component
-.sys_getcwd_root:
-    lea rax, [r12 + LINUX_PATH_MAX - 1]
-    cmp r13, rax
-    jne .sys_getcwd_length
-    dec r13
-    mov byte [r13], '/'
-.sys_getcwd_length:
-    lea r14, [r12 + LINUX_PATH_MAX]
-    sub r14, r13
-    cmp [rbx + IRQ_FRAME_RSI_OFFSET], r14
-    jb .sys_getcwd_range
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rsi, r14
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rsi, r13
-    mov rcx, r14
-    cld
-    rep movsb
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], r14
-    xor eax, eax
-    jmp .user_exit_return
-.sys_getcwd_range:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ERANGE
-    xor eax, eax
-    jmp .user_exit_return
 
 .sys_prlimit64:
     ; Rust validates PID/resource, rejects updates and writes old limits.
